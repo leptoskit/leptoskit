@@ -238,6 +238,7 @@ pub fn build(
 					.child(
 						View()
 							.class(style::SECTION_TABS)
+							.test_id("section-tabs")
 							.role(Role::Navigation)
 							.accessibility_label(format!("In {}", place.environment.name))
 							.children(sections.into_iter().map(|(words, href, current)| {
@@ -517,19 +518,30 @@ pub fn view(
 		.child(running)
 		.child(scale)
 		.children(users)
-		.child(in_the_terminal(&console, environment, shipped, suspended, failed))
+		.child(in_the_terminal(
+			&console,
+			environment,
+			page.organization.role,
+			shipped,
+			suspended,
+			failed,
+		))
 }
 
 /// What's done from a terminal rather than here: logs, variables,
 /// secrets, domains and going back, each as the commands that do it,
-/// pointed at this environment so they run as printed.
+/// pointed at this environment so they run as printed. Only what `role`
+/// may do is offered: a viewer or a billing member reads its logs and
+/// deployments, and is told who changes the rest.
 fn in_the_terminal(
 	console: &Console,
 	environment: &EnvironmentSummary,
+	role: leptoskit_cloud::access::Role,
 	shipped: bool,
 	suspended: Option<SuspendReason>,
 	failed: bool,
 ) -> Element {
+	let may = |permission: Permission| role.allows(permission);
 	// At the cap, the cloud refuses a deploy, a rollback and a scale
 	// change until the month turns or the plan or cap changes. Over the
 	// plan's limits, a scale the plan allows starts it again: its card has
@@ -556,7 +568,7 @@ fn in_the_terminal(
 			vec![format!("lk cloud deploy{environment}")],
 		);
 		// At the cap nothing new ships.
-		if !capped {
+		if !capped && may(Permission::Deploy) {
 			rows.push(if suspended.is_some() {
 				deploy
 			} else {
@@ -568,9 +580,13 @@ fn in_the_terminal(
 		// window (the default is the last hour, which has none), not a
 		// stream that waits.
 		if !failed {
-			rows.push(if suspended.is_some() {
+			rows.push(if let Some(reason) = suspended {
 				TerminalRow::new(
-					"Read the last lines it logged before it stopped",
+					if reason == SuspendReason::IdleHibernation {
+						"Read the last lines it logged before it hibernated, from the past week"
+					} else {
+						"Read the last lines it logged before it stopped, from the past week"
+					},
 					vec![here("lk cloud logs --since-minutes 10080")],
 				)
 			} else {
@@ -578,17 +594,20 @@ fn in_the_terminal(
 			});
 		}
 	}
-	rows.extend([
-		TerminalRow::new("Set a variable", vec![here("lk cloud var set <NAME> <value>")]),
-		TerminalRow::new(
-			"Keep a secret, read from a variable in your shell",
-			vec![here("lk cloud secret set <NAME> --from-env <VARIABLE>")],
-		),
-	]);
+	let configures = may(Permission::ManageConfig);
+	if configures {
+		rows.extend([
+			TerminalRow::new("Set a variable", vec![here("lk cloud var set <NAME> <value>")]),
+			TerminalRow::new(
+				"Keep a secret, read from a variable in your shell",
+				vec![here("lk cloud secret set <NAME> --from-env <VARIABLE>")],
+			),
+		]);
+	}
 	// A plan with no custom domains says so, and where another plan is,
 	// rather than offer a command the cloud refuses.
 	let plan = super::plan_of(&console, &organization);
-	rows.push(match plan.filter(|plan| plan.limits.custom_domains == Some(0)) {
+	let domains = match plan.filter(|plan| plan.limits.custom_domains == Some(0)) {
 		Some(plan) => TerminalRow {
 			what: format!(
 				"Custom domains come with another plan: {} has none, and the app keeps its own \
@@ -610,20 +629,28 @@ fn in_the_terminal(
 				here("lk cloud domain verify <hostname>"),
 			],
 		),
-	});
-	if shipped && !failed && !capped {
+	};
+	if configures {
+		rows.push(domains);
+	}
+	if shipped && !failed && !capped && may(Permission::Deploy) {
 		rows.push(TerminalRow::new(
 			"Go back to an earlier deployment that ran: find its number, then roll back",
 			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
 		));
 	}
 	// Over the plan's limits, its card has the scale change.
-	if !capped && !over {
-		rows.push(super::scale_row(&console, &organization, &environment.name, "its", |command| {
-			super::command_here(&console, None, command)
-		}));
+	if !capped && !over && may(Permission::ManageEnvironments) {
+		rows.push(super::scale_row(
+			&console,
+			&organization,
+			&environment.name,
+			Some(environment.scale.app.size),
+			"its",
+			|command| super::command_here(&console, None, command),
+		));
 	}
-	if super::named(environment).is_some() {
+	if super::named(environment).is_some() && may(Permission::DeleteEnvironment) {
 		rows.push(TerminalRow::danger(
 			format!(
 				"Delete {name} with its database, files and addresses, while production and the \
@@ -641,10 +668,38 @@ fn in_the_terminal(
 		));
 	}
 
+	// Someone who only reads: what they can run, then who changes the
+	// rest, and where to see who that is.
+	let reads_only = !may(Permission::Deploy) && !configures;
+	if reads_only {
+		if shipped {
+			rows.push(TerminalRow::new(
+				"See its deployments, the newest first",
+				vec![here("lk cloud deployments")],
+			));
+		}
+		rows.push(TerminalRow {
+			what: "Owners, admins and developers ship it and change its variables, secrets, \
+			       domains and scale."
+				.to_owned(),
+			commands: Vec::new(),
+			link: Some((
+				"See the members and their roles in Organisation settings →".to_owned(),
+				format!("/{organization}/settings/organization"),
+			)),
+			danger: false,
+			pinned: false,
+		});
+	}
+
 	super::terminal_card(
 		&console,
 		"environment-terminal",
-		if capped {
+		if reads_only && shipped {
+			"These work from any folder, and read what it's doing."
+		} else if reads_only {
+			"Nothing has shipped to it yet, so there's nothing to read."
+		} else if capped {
 			"These work from any folder. Variables, secrets and domains take effect at the next \
 			 deployment, once it can ship again."
 		} else if shipped {
@@ -961,16 +1016,23 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 				None => None,
 			};
 			let mut front = vec![if let Some(silent) = silent {
-				View()
-					.class("max-w-[560px] flex-row flex-wrap gap-x-1")
-					.test_id("prose")
-					.child(Text(hostname.to_owned()).class(style::FIGURE_INLINE).test_id("address"))
-					.child(
-						Text(crate::components::glue_last(&format!(
-							" isn't answering {silent}."
-						)))
-						.class(style::SECONDARY),
-					)
+				// One sentence, its lines even (`balanced`).
+				View().test_id("balanced").child(
+					View()
+						.class("max-w-[560px] flex-row flex-wrap gap-x-1")
+						.test_id("prose")
+						.child(
+							Text(hostname.to_owned())
+								.class(style::FIGURE_INLINE)
+								.test_id("address"),
+						)
+						.child(
+							Text(crate::components::glue_last(&format!(
+								" isn't answering {silent}."
+							)))
+							.class(style::SECONDARY),
+						),
+				)
 			} else {
 				crate::components::link_code(format!("{hostname} ↗"), format!("https://{hostname}"))
 			}];
@@ -1221,15 +1283,39 @@ fn stopped(
 			let allows = offered
 				.as_ref()
 				.and_then(|offered| super::scale_limits(&offered.limits));
-			let fits = offered.as_ref().map_or_else(
-				|| "--size xs --min 0 --max 1 --sleep when-idle".to_owned(),
-				|offered| super::fitting_scale(&offered.limits),
-			);
-			let scale = super::command_here(
-				console,
-				None,
-				&format!("lk cloud env update {name} {fits}", name = environment.name),
-			);
+			// Each process that asks for more than the plan allows, the
+			// app first: `--process` names a service. Without the plan's
+			// limits, the app.
+			let scale = &environment.scale;
+			let over: Vec<(&str, &leptoskit_cloud::projects::ProcessScale)> = offered
+				.as_ref()
+				.map(|offered| {
+					std::iter::once(("app", &scale.app))
+						.chain(scale.services.iter().map(|(name, scale)| (name.as_str(), scale)))
+						.filter(|(_, scale)| super::over_plan(scale, &offered.limits))
+						.collect()
+				})
+				.filter(|over: &Vec<_>| !over.is_empty())
+				.unwrap_or_else(|| vec![("app", &scale.app)]);
+			let commands: Vec<String> = over
+				.iter()
+				.map(|(process, scale)| {
+					let fits = offered.as_ref().map_or_else(
+						|| "--size xs --min 0 --max 1 --sleep when-idle".to_owned(),
+						|offered| super::fitting_scale(&offered.limits, Some(scale.size)),
+					);
+					let flag = if *process == "app" {
+						String::new()
+					} else {
+						format!(" --process {process}")
+					};
+					super::command_here(
+						console,
+						None,
+						&format!("lk cloud env update {name}{flag} {fits}", name = environment.name),
+					)
+				})
+				.collect();
 			let why = allows.map_or_else(
 				|| {
 					format!(
@@ -1269,10 +1355,22 @@ fn stopped(
 				style::SECONDARY,
 			))
 			.chain(rescales.then(|| {
+				let several = commands.len() > 1;
 				View()
 					.class("flex-col gap-2")
-					.child(Text("Change its scale, from any folder").class(style::LABEL))
-					.child(CommandLine { command: scale }.build(console.copied))
+					.child(
+						Text(if several {
+							"Change each one's scale, from any folder"
+						} else {
+							"Change its scale, from any folder"
+						})
+						.class(style::LABEL),
+					)
+					.children(
+						commands
+							.into_iter()
+							.map(|command| CommandLine { command }.build(console.copied)),
+					)
 			}))
 			.chain(onward(
 				format!("Change {org}'s plan in Billing →"),
@@ -1280,25 +1378,39 @@ fn stopped(
 			))
 			.collect()
 		}
-		SuspendReason::IdleHibernation => vec![
-			said(
+		SuspendReason::IdleHibernation => {
+			let mut steps = vec![said(
 				"It went unused for a long time, so the cloud hibernated it. A visit won't wake it; \
 				 its data, domains and secrets are kept.",
-			),
+			)];
 			if organization.role.allows(Permission::Deploy) {
-				View()
-					.class("flex-col gap-2")
-					.child(Text("Wake it").class(style::LABEL))
-					.child(
-						CommandLine {
-							command: super::command_here(console, Some(environment), "lk cloud env wake"),
-						}
-						.build(console.copied),
-					)
+				steps.push(
+					View()
+						.class("flex-col gap-2")
+						.child(Text("Wake it").class(style::LABEL))
+						.child(
+							CommandLine {
+								command: super::command_here(
+									console,
+									Some(environment),
+									"lk cloud env wake",
+								),
+							}
+							.build(console.copied),
+						),
+				);
 			} else {
-				said("Owners, admins and developers wake it.")
-			},
-		],
+				// Who wakes it, and where to see who they are.
+				steps.extend([
+					Text("Owners, admins and developers wake it.").class(style::SECONDARY),
+					link(
+						"See the members and their roles in Organisation settings →",
+						format!("/{}/settings/organization", organization.slug),
+					),
+				]);
+			}
+			steps
+		}
 	}
 }
 
@@ -1317,10 +1429,13 @@ fn failed_logs(
 		return None;
 	}
 
+	// Its last lines rather than a follow: a follow starts at the last
+	// hour, and the failure may be older than that. A day reaches it, and
+	// the command prints the newest lines in the window.
 	let command = if several {
-		format!("lk cloud logs --follow --process {}", process.name)
+		format!("lk cloud logs --since-minutes 1440 --process {}", process.name)
 	} else {
-		"lk cloud logs --follow".to_owned()
+		"lk cloud logs --since-minutes 1440".to_owned()
 	};
 	let here = |command: &str| super::command_here(console, Some(environment), command);
 	let step = |label: &str, commands: Vec<String>| {
@@ -1338,7 +1453,7 @@ fn failed_logs(
 		View()
 			.class("flex-col gap-3 pl-[22px]")
 			.test_id("failed-logs")
-			.child(step("Its logs say why", vec![here(&command)]))
+			.child(step("Its last lines from the past day say why", vec![here(&command)]))
 			.children(way_back.then(|| {
 				step(
 					"Or go back to an earlier deployment that ran: find its number, then roll back",

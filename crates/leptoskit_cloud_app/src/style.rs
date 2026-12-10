@@ -45,12 +45,16 @@ pub const TOKENS: &[Token] = &[
 	// The desk a sheet lies on: a shade under the sheet in light, the page
 	// itself in dark, where the sheet is lifted toward the reader instead.
 	token("desk", "#fdf3e4", "#1b1720"),
+	// The desk's dot grid: ink at 13% in light and 8% in dark, as the
+	// shared paper's.
+	token("dot", "#34283f21", "#f3ebdf14"),
 	// Rules: decorative hairlines, then edges a person must see.
 	token("line", "#d9cdc1", "#463c4d"),
 	token("control-line", "#8a7f96", "#827591"),
-	// Ink: text, then secondary text (ink at 80% on paper), then quiet.
+	// Ink: text, then secondary text (ink at 80% in paper, mixed in OKLab,
+	// as the shared language mixes it), then quiet.
 	token("ink", "#34283f", "#f3ebdf"),
-	token("ink-2", "#5d5262", "#c8c1b9"),
+	token("ink-2", "#584d60", "#c3bbb5"),
 	token("ink-3", "#6f6273", "#b9adbd"),
 	// Coral, the shared accent. Coral itself
 	// is for marks and large text; coral text is for words at body size.
@@ -245,9 +249,9 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 /// It also holds the few rules a class can't say, each for the browser only:
 ///
 /// - **Focus.** Every control shows the shared ring after keyboard
-///   navigation: a dashed 2.5px coral line 3px outside it, which never moves
+///   navigation: a dashed 2.5px coral line 4px outside it, which never moves
 ///   the layout (`docs/agents/design-language.md`, Components). A sun
-///   button's ring sits 7px out, clear of its offset block, and the heading
+///   button's ring sits 8px out, clear of its offset block, and the heading
 ///   the console moves focus to after a page change shows none. A rounded
 ///   control is clipped to its corners (leptoskit's `rounded-*` adds a
 ///   `clip-path`), which would cut the ring away: focused, it isn't, and
@@ -264,7 +268,14 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 ///   least 35rem across too, so a portrait phone whose keyboard leaves it
 ///   wider than tall still doesn't count, whatever the keyboard's height;
 ///   under 17rem tall beside a mouse (a 1280×1024 screen at 400%, WCAG's
-///   320×256) any shape does, so a field taking focus never trips it.
+///   320×256) any shape does, so a field taking focus never trips it. While it's on,
+///   the rail stays in view beside the page (`position: sticky`), so a
+///   phone held sideways always has its sections.
+/// - **Typing on a short phone.** With a field focused on a touch screen
+///   under 768px wide and 40rem tall (a keyboard is up), the tab bar steps
+///   aside, as a native app's does, so the field and its words have the
+///   room.
+/// - **Reduced motion.** A press keeps its move but not its 75ms ease.
 /// - **Text size.** A phone held sideways keeps the text at its size
 ///   (`text-size-adjust`), as the shared language sets it.
 /// - **Fields on a touch screen** are 16px at every width, so iOS never
@@ -277,18 +288,18 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 #[must_use]
 pub fn document_css() -> String {
 	format!(
-		"{}{}html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}html,body{{-webkit-tap-highlight-color:transparent;margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
+		"{}{}html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}html,body{{-webkit-tap-highlight-color:rgba(255,204,77,.35);margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
 		 var(--cloud-font-sketch);font-synthesis:none;overflow-wrap:break-word}}:focus-visible{{outline:2.5px dashed \
-		 var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
-		 focus-visible{{outline-offset:7px}}h1[tabindex=\"-1\"]:focus-visible,#page:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
-		 2.5px dashed var(--cloud-focus);outline-offset:3px}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
-		 dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[data-testid=rail-filter] \
+		 var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
+		 focus-visible{{outline-offset:8px}}h1[tabindex=\"-1\"]:focus-visible,#page:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
+		 2.5px dashed var(--cloud-focus);outline-offset:4px}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
+		 dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label^=Console] \
-		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
+		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
 		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{align-items:flex-start!important;padding-top:2px}}[data-testid=top-bar]:has([aria-label=\"Where you are\"])>*{{align-self:flex-start!important}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
-		 important}}}}@media (max-height:34rem) and (min-aspect-ratio:5/4) and (min-width:35rem),(max-height:34rem) and (min-aspect-ratio:5/4) and (pointer:fine),(max-height:17rem) and (pointer:fine){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;min-width:0!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media (pointer:coarse){{input,textarea,select{{font-size:16px!important}}}}@media \
+		 important}}}}@media (max-height:34rem) and (min-aspect-ratio:5/4) and (min-width:35rem),(max-height:34rem) and (min-aspect-ratio:5/4) and (pointer:fine),(max-height:17rem) and (pointer:fine){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;min-width:0!important}}[aria-label^=\"Console:\"]{{position:sticky;top:0;align-self:flex-start;max-height:100dvh}}}}@media (pointer:coarse) and (max-width:767px) and (max-height:40rem){{[data-testid=console]:has(:is(input,textarea,select):focus) :is([data-testid=tab-bar],[data-testid=tab-rule]){{display:none!important}}}}@media (prefers-reduced-motion:reduce){{[class~=transition-transform]{{transition:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media (pointer:coarse){{input,textarea,select{{font-size:16px!important}}}}@media \
 		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
 		 [aria-current=false]),[role=tab][aria-selected=true]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
@@ -327,8 +338,14 @@ const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid
 const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=organization-settin\
                       gs] [aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--cloud-ink)}";
 
-/// Lines break as a person would set them: no word left alone on a
-/// paragraph's last line, and headings in even lines. Capitals labels are written
+/// The desk under a sheet (first run, signing in, a terminal's sign-in)
+/// carries the shared paper's dot grid, every 24px, plain where more
+/// contrast is asked for; the working pages stay plain, as the quieter
+/// register. Tab rows (the environment's sections, the drop-ins' tabs) lie on a
+/// dashed rule, as the shared language draws tabs. Lines break as a person
+/// would set them: no word left alone on a paragraph's last line, and
+/// headings, a terminal row's label and a state card's one-sentence lead
+/// in even lines. Capitals labels are written
 /// in sentence case and set in capitals here, so a screen reader reads
 /// words rather than spelling them out, and spaced at the shared
 /// language's 0.08em (the class compiler has no arbitrary tracking, so
@@ -336,11 +353,11 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
 /// Identifiers in the drop-in's organisation form are set in mono, as the
 /// console's own are. Asked for more contrast, the drawn faces give way to
 /// the system's, as everywhere in the shared language.
-const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}@media (max-width:359px){[data-testid=state-header]{flex-wrap:wrap-reverse!important;align-items:center!important}}[data-testid=state-title]{display:block!important;text-wrap:pretty}[data-testid=state-title]>*{display:inline!important}[data-testid=state-title]>[data-testid=held]{display:inline-block!important}:where([class~=tracking-widest]){letter-\
+const WRAP: &str = "[class~=\"bg-[var(--cloud-desk)]\"]{background-image:radial-gradient(circle,var(--cloud-dot) 1px,transparent 1.5px);background-size:24px 24px;background-position:12px 12px}:is([data-testid=section-tabs],[data-testid=account] [role=tablist],[data-testid=organization-settings] [role=tablist]){border-bottom-style:dashed!important}[data-testid=row-label],[data-testid=balanced]>*{text-wrap:balance}body{text-wrap:pretty}h1,h2{text-wrap:balance}@media (max-width:359px){[data-testid=state-header]{flex-wrap:wrap-reverse!important;align-items:center!important}}[data-testid=state-title]{display:block!important;text-wrap:pretty}[data-testid=state-title]>*{display:inline!important}[data-testid=state-title]>[data-testid=held]{display:inline-block!important}:where([class~=tracking-widest]){letter-\
                     spacing:.08em!important}:where([class~=tracking-widest]:not(input)){text-transform:uppercase}[data-testid=organization-settin\
                     gs] input:is([aria-describedby~=organization-slug-hint],[aria-describedby~=\
                     organization-logo-hint]){font-family:var(--cloud-font-mono)}@media (prefers-co\
-                    ntrast:more){:root{--cloud-font-sketch:system-ui,-apple-system,\"Segoe UI\",Rob\
+                    ntrast:more){[class~=\"bg-[var(--cloud-desk)]\"]{background-image:none!important}:root{--cloud-font-sketch:system-ui,-apple-system,\"Segoe UI\",Rob\
                     oto,sans-serif;--cloud-font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,mon\
                     ospace}}";
 
@@ -380,7 +397,7 @@ const UNDERSIDE_FOCUS: &str =
 /// announced.
 const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:-10000px!\
                     important;top:8px!important;z-index:50}[data-testid=skip-to-page]:focus{left:\
-                    8px!important}[data-testid=skip-to-page]:focus-visible{outline-offset:3px}\
+                    8px!important}[data-testid=skip-to-page]:focus-visible{outline-offset:4px}\
                     [data-testid=copied-note],[data-testid=refresh-note],[data-testid=said]{position:absolute!important;width:1px!important;\
                     height:1px!important;overflow:hidden!important;clip-path:inset(50%);\
                     white-space:nowrap}[data-testid=prose]{display:block!important;font-size:0}[data-testid=prose] *{d\
@@ -594,10 +611,27 @@ pub const AMOUNT_HEADLINE: &str =
 /// A receipt's total, a size up from [`AMOUNT`].
 pub const AMOUNT_TOTAL: &str =
 	"font-[var(--cloud-font-mono)] text-lg tabular-nums text-[var(--cloud-ink)]";
-/// Code inside a sentence: [`CODE`] on the sunken chip, as the shared
-/// language sets inline code, so the change of face reads as meant.
-pub const CODE_CHIP: &str = "font-[var(--cloud-font-mono)] text-[13px] leading-relaxed \
+/// Code inside a sentence: the mono face on the sunken chip, as the shared
+/// language sets inline code, so the change of face reads as meant, at
+/// 14px, 0.94 of the 15px words around it, where the mono's lower case
+/// stands as tall as the sketch face's.
+pub const CODE_CHIP: &str = "font-[var(--cloud-font-mono)] text-[14px] leading-relaxed \
                              text-[var(--cloud-ink)] rounded bg-[var(--cloud-sunken)] px-1";
+/// [`CODE_CHIP`] in a 13px sentence, such as a terminal row's label: 12px,
+/// 0.94 of its words, the mono face's floor.
+pub const CODE_CHIP_SMALL: &str = "font-[var(--cloud-font-mono)] text-[12px] leading-relaxed \
+                                   text-[var(--cloud-ink)] rounded bg-[var(--cloud-sunken)] px-1";
+
+/// The chip for code in a sentence set in `words`: 0.94 of its size, so
+/// [`CODE_CHIP`] among 15px words and [`CODE_CHIP_SMALL`] among 13px ones.
+#[must_use]
+pub fn chip_for(words: &str) -> &'static str {
+	if words.contains("text-[13px]") {
+		CODE_CHIP_SMALL
+	} else {
+		CODE_CHIP
+	}
+}
 
 /// The primary button, as on the website and in the docs: sun, framed and
 /// lettered in ink. Sits on [`BUTTON_PRIMARY_BLOCK`]; one per view.
@@ -617,13 +651,19 @@ pub const BUTTON_SECONDARY: &str = "min-h-11 flex-row items-center justify-cente
 pub const BUTTON_QUIET: &str =
 	"min-h-11 min-w-11 flex-row items-center justify-center gap-2 self-start text-[15px] \
 	 text-[var(--cloud-ink)] cursor-pointer";
-/// Copy, in a code block's title strip: small and quiet, off the code. Wide
-/// enough for "Copied", its widest word, under wider text spacing too, so
-/// the command beside it never reflows as it changes; its word keeps to the
-/// well's right edge, as its `$` keeps to the left.
+/// Copy's 44px target, in a code block's title strip or at a command's
+/// end: wide enough for "Copied", its widest word, under wider text spacing
+/// too, so the command beside it never reflows as it changes; its face
+/// ([`COPY_FACE`]) keeps to the well's right edge, 12px in, as its `$`
+/// keeps to the left. Pressed, it gives way a pixel ([`PRESS`]).
 pub const COPY_BUTTON: &str = "min-h-11 min-w-[5rem] flex-row items-center justify-end gap-1.5 rounded-lg px-3 text-[13px] \
-                               text-[var(--cloud-ink)] cursor-pointer \
-                               hover:bg-[var(--cloud-surface)] active:bg-[var(--cloud-surface)]";
+                               text-[var(--cloud-ink)] cursor-pointer";
+/// Copy's face, as the shared language draws every Copy: an ink frame on
+/// paper in the body face, one width whether it says "Copy" or "Copied"
+/// (5.2em), so nothing beside it moves.
+pub const COPY_FACE: &str = "min-w-[68px] flex-row items-center justify-center rounded-md border \
+                             border-[var(--cloud-ink)] bg-[var(--cloud-paper)] px-2 py-0.5 \
+                             hover:bg-[var(--cloud-surface)]";
 /// One command in a line of prose: the paper tint, its words, and a small
 /// Copy at the top of a column of its own at the end. Under 640px, Copy goes
 /// under the words at the right when the command takes the whole line, so
@@ -705,12 +745,14 @@ pub const UNDERSIDE_TAB_FACE: &str = "flex-row items-center rounded-full border 
                                       text-[13px] text-[var(--cloud-on-underside)] \
                                       hover:bg-[var(--cloud-underside-hover)]";
 /// Copy on the back of a card: light words on ink, its 44px target
-/// reaching past the line it sits on, as wide as "Copied", its word at the
-/// right.
+/// reaching past the line it sits on, as wide as "Copied", its face at the
+/// right ([`UNDERSIDE_COPY_FACE`]).
 pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[5rem] -my-3 ml-auto shrink-0 flex-row items-center justify-end rounded-lg px-3 \
-                                  text-[13px] text-[var(--cloud-on-underside)] cursor-pointer \
-                                  hover:bg-[var(--cloud-underside-hover)] \
-                                  active:bg-[var(--cloud-underside-hover)]";
+                                  text-[13px] text-[var(--cloud-on-underside)] cursor-pointer";
+/// [`COPY_FACE`] on a card's ink back: the light ink's frame on the ink.
+pub const UNDERSIDE_COPY_FACE: &str = "min-w-[68px] flex-row items-center justify-center \
+                                       rounded-md border border-[var(--cloud-on-underside-2)] px-2 \
+                                       py-0.5 hover:bg-[var(--cloud-underside-hover)]";
 /// A value in the mono face on the back of a card, such as a code shown
 /// once: [`UNDERSIDE_DATA`], one size for a value on the back.
 pub const UNDERSIDE_CODE: &str = UNDERSIDE_DATA;
@@ -754,7 +796,7 @@ pub const RULE_SUBTOTAL: &str = "h-px w-full bg-[var(--cloud-ink)]";
 /// The rule over a receipt's total: 2px of ink, a view like every rule.
 pub const RULE_TOTAL: &str = "h-[2px] w-full bg-[var(--cloud-ink)]";
 /// A 1px rule down the page.
-pub const RULE_DOWN: &str = "w-px h-full bg-[var(--cloud-line)]";
+pub const RULE_DOWN: &str = "w-px self-stretch shrink-0 bg-[var(--cloud-line)]";
 /// The rail, from 768px: below that, phones and small tablets have the tab
 /// bar, so no width shows the rail as bare icons. Its left edge clears a
 /// landscape phone's sensor housing.
@@ -804,8 +846,9 @@ pub const DEVICE_CODE: &str =
 /// pill.
 pub const SWITCH_WORDS: &str = "text-[13px] text-[var(--cloud-ink)]";
 /// The quieter ink of a command's `$` and of the flags that only say where
-/// it acts, on paper.
-pub const COMMAND_QUIET: &str = "text-[var(--cloud-ink-3)]";
+/// it acts, on paper: the secondary ink, which holds 6:1 on the sunken
+/// well, past the 5.5:1 the shared language asks of small mono on a tint.
+pub const COMMAND_QUIET: &str = "text-[var(--cloud-ink-2)]";
 /// [`COMMAND_QUIET`] on a card's ink underside.
 pub const UNDERSIDE_QUIET: &str = "text-[var(--cloud-on-underside-2)]";
 /// A command's words on a card's ink underside.
@@ -822,9 +865,12 @@ pub const ICON_BUTTON: &str = "rounded-lg cursor-pointer hover:bg-[var(--cloud-s
                                active:bg-[var(--cloud-sunken)]";
 /// An icon in the secondary ink.
 pub const ICON_INK: &str = "text-[var(--cloud-ink-2)]";
-/// A pressable's press: it dims while held, the same everywhere it's
-/// pressed (links, crumbs, chips, tabs), and only on a pressable.
-pub const PRESS: &str = "active:opacity-70";
+/// A pressable's press: it gives way a pixel while held, as the shared
+/// language presses (a raised button moves onto its block; nothing dims),
+/// the same everywhere it's pressed (links, crumbs, chips, tabs), and only
+/// on a pressable. A touch screen's tap also shows a sun wash
+/// (`-webkit-tap-highlight-color` in [`document_css`]).
+pub const PRESS: &str = "active:translate-y-px";
 /// A round target, such as the avatar's link, so its focus ring is round.
 pub const ROUND: &str = "rounded-full";
 /// The drawn mark an empty or missing page opens with: a 48px well, the
@@ -946,7 +992,7 @@ pub const NOTE_TEXT: &str = "text-[15px] leading-normal text-[var(--cloud-ink-2)
 pub const SKELETON: &str = "rounded-xl border border-[var(--cloud-line)] bg-[var(--cloud-sunken)]";
 /// The wrapper around a control whose focus the console follows. In the
 /// browser the ring itself is the document's `:focus-visible` outline
-/// ([`document_css`]): a dashed coral ring 3px outside the control, drawn
+/// ([`document_css`]): a dashed coral ring 4px outside the control, as on every surface, drawn
 /// only after keyboard navigation and never moving the layout.
 pub const FOCUS_RING: &str = "";
 /// The same wrapper while its control isn't focused.

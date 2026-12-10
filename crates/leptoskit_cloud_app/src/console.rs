@@ -202,7 +202,29 @@ pub fn rpc_problem(error: &FnError) -> String {
 /// `sentence` made plain: no backticks, a capital, one full stop.
 #[must_use]
 pub fn plain_sentence(sentence: &str) -> String {
-	let sentence = sentence.replace('`', "");
+	// The server names a plan by its id ("the `hobby` plan"); the console
+	// says its name, as Billing and the plan chip do.
+	let mut named = String::with_capacity(sentence.len());
+	let mut rest = sentence;
+	while let Some(start) = rest.find("the `") {
+		let after = &rest[start + 5..];
+		match after.find("` plan") {
+			Some(end) if !after[..end].contains([' ', '`']) => {
+				let mut id = after[..end].chars();
+				named.push_str(&rest[..start]);
+				named.push_str("the ");
+				named.extend(id.next().into_iter().flat_map(char::to_uppercase));
+				named.extend(id);
+				rest = &after[end + 1..];
+			}
+			_ => {
+				named.push_str(&rest[..start + 5]);
+				rest = after;
+			}
+		}
+	}
+	named.push_str(rest);
+	let sentence = named.replace('`', "");
 	let sentence = sentence.trim().trim_end_matches('.');
 	let mut letters = sentence.chars();
 	let first = letters
@@ -1643,6 +1665,15 @@ pub fn route_of(path: &str) -> Option<Route> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_plan_is_named_as_the_console_names_it() {
+		assert_eq!(
+			plain_sentence("the `hobby` plan allows 3 projects, and `ana` has 3"),
+			"The Hobby plan allows 3 projects, and ana has 3."
+		);
+		assert_eq!(plain_sentence("the `lk` command"), "The lk command.");
+	}
 
 	#[test]
 	fn codes_are_read_in_any_case_with_or_without_the_dash() {

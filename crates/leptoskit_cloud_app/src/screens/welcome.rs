@@ -132,7 +132,6 @@ pub fn page(navigation: &Navigation) -> Element {
 					.data()
 					.and_then(|subscription| subscription.grant)
 					.as_ref(),
-				None,
 			),
 			organization: organization.slug,
 		},
@@ -211,8 +210,9 @@ mod tests {
 
 	#[test]
 	fn the_plan_is_named_without_terms_the_cloud_has_not_given() {
-		let terms = plan_terms(None, "hobby", None, None);
-		assert_eq!(terms.lead, "You're on Hobby.");
+		let terms = plan_terms(None, "hobby", None);
+		assert_eq!(terms.headline, "Hobby");
+		assert_eq!(terms.lead, None);
 		assert_eq!(terms.included, None);
 		assert!(terms.unpaid);
 	}
@@ -232,7 +232,8 @@ mod tests {
 			"prices": []
 		}))
 		.unwrap_or_else(|error| panic!("plans: {error}"));
-		let hobby = plan_terms(Some(&plans), "hobby", None, None);
+		let hobby = plan_terms(Some(&plans), "hobby", None);
+		assert_eq!(hobby.headline, "Hobby, free");
 		assert_eq!(hobby.included.as_deref(), Some("$5.00"));
 		let grant = GrantedPlan {
 			plan: "pro".to_owned(),
@@ -240,11 +241,12 @@ mod tests {
 			trial: true,
 			unbilled: true,
 		};
-		let trial = plan_terms(Some(&plans), "pro", Some(&grant), None);
-		assert_eq!(trial.lead, "You're on a Pro trial, then Hobby.");
+		let trial = plan_terms(Some(&plans), "pro", Some(&grant));
+		assert_eq!(trial.headline, "Pro");
+		assert_eq!(trial.lead.as_deref(), Some("A trial, then Hobby."));
 		assert!(trial.unpaid);
-		let pro = plan_terms(Some(&plans), "pro", None, Some("Acme"));
-		assert_eq!(pro.lead, "Acme is on Pro.");
+		let pro = plan_terms(Some(&plans), "pro", None);
+		assert_eq!(pro.headline, "Pro, $20.00 a month");
 		assert!(!pro.unpaid);
 	}
 }

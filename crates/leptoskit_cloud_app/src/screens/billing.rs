@@ -269,7 +269,26 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 				View()
 					.class(style::CARD)
 					.child(plan_heading())
-					.child(Text(plan_name(&organization.plan)).class(style::CARD_HEADLINE))
+					// Headed as the full card and the first-run card are:
+					// "Hobby, free".
+					.child(
+						Text(
+							crate::data::plan_terms(
+								console.billing.plans.data().as_ref(),
+								&organization.plan,
+								None,
+							)
+							.headline,
+						)
+						.class(style::CARD_HEADLINE),
+					)
+					// What the plan allows, which a developer whose scale
+					// was refused comes here to read.
+					.children(
+						super::plan_of(&console, &organization.slug)
+							.and_then(|plan| super::plan_allows(&plan.limits))
+							.map(|allows| crate::components::prose(&allows, style::SECONDARY)),
+					)
 					.child(Text(who).class(style::SECONDARY))
 					// Who they are is on the organisation's Members tab; a
 					// cloud's operators aren't, so there's no list to send
@@ -2087,9 +2106,6 @@ mod tests {
 		assert_eq!(parse_major("-5", "usd"), None);
 		assert_eq!(parse_major("", "usd"), None);
 		assert_eq!(parse_major("ten", "usd"), None);
-		assert_eq!(major(5000, "usd"), "50");
-		assert_eq!(major(1250, "usd"), "12.50");
-		assert_eq!(major(1005, "kwd"), "1.005");
 	}
 
 	#[test]

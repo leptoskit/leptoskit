@@ -437,6 +437,7 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 			// Its name stays put: the status beside it says "Copied" once.
 			Pressable(format!("Copy {}", super::command_block::verb(command)))
 			.class(style::UNDERSIDE_COPY)
+			.class(style::PRESS)
 			.on_press({
 				let text = command.to_owned();
 				move || super::command_block::copy(&text, copied)
@@ -451,7 +452,7 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 				turned.blur(&blur_id);
 				EventOutcome::Unhandled
 			})
-			.child(Text(state.label())),
+			.child(View().class(style::UNDERSIDE_COPY_FACE).child(Text(state.label()))),
 			super::command_block::copied_note(state, style::UNDERSIDE_COPY_NOTE),
 		)
 	});

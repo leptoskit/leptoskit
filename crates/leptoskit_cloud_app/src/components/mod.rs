@@ -655,7 +655,7 @@ fn chip(code: &str, glued: Option<&str>, class: &'static str) -> Element {
 	// only a long one, such as an address, may.
 	let whole = code.chars().count() <= 20;
 	let chip = Text(code.to_owned())
-		.class(style::CODE_CHIP)
+		.class(style::chip_for(class))
 		.class("max-w-full min-w-0 shrink")
 		.test_id(if whole { "chip-whole" } else { "chip" });
 	match glued {
@@ -787,7 +787,8 @@ pub(crate) fn amount_line(amount: &str, words: &str) -> Element {
 /// An organisation's plan as the first-run pages say it, in the words
 /// Billing uses: what it's on, what a free plan includes each month and
 /// what happens once that's used, and that nothing charges for it. It's a
-/// card under the Plan eyebrow, as Billing's plan card is, so it reads
+/// card under the Plan eyebrow, headed as Billing's plan card is ("Hobby,
+/// free") and saying what the plan allows as Billing does, so it reads
 /// apart from the page's steps and as the same thing Billing shows.
 pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 	// The way past a free plan is a paid one only where the cloud sells
@@ -804,21 +805,23 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 		(false, false) => None,
 	};
 
+	// A heading, not a landmark: on a first-run sheet the steps are the
+	// page's subject, and the plan is one part of it.
 	View()
 		.class(style::CARD)
 		.class("w-full")
-		.role(leptoskit::native::Role::Region)
-		.accessibility_label("Plan")
 		.test_id("plan-terms")
 		.child(Heading(2, "Plan").class(style::GROUP_LABEL))
-		.child(Text(terms.lead.clone()).class(style::BODY))
+		.child(Text(terms.headline.clone()).class(style::CARD_HEADLINE))
+		.children(terms.lead.clone().map(|lead| Text(lead).class(style::BODY)))
 		.children(
 			terms
 				.included
 				.as_deref()
 				.map(|money| amount_line(money, "of usage included each month")),
 		)
-		.children(after.map(|after| Text(after).class(style::SECONDARY).class("mt-1")))
+		.children(terms.allows.as_deref().map(|allows| prose(allows, style::SECONDARY)))
+		.children(after.map(|after| Text(after).class(style::SECONDARY)))
 }
 
 /// Words over the coral pen line, as links and quiet buttons draw them.

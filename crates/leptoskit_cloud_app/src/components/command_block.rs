@@ -110,13 +110,14 @@ impl CommandBlock {
 						// "Copied" once.
 						Pressable(format!("Copy {}", and_list(&names)))
 						.class(style::COPY_BUTTON)
+						.class(style::PRESS)
 						.class("-my-2")
 						.test_id("copy-commands")
 						.on_press({
 							let text = text.clone();
 							move || copy(&text, copied)
 						})
-						.child(Text(state.label())),
+						.child(View().class(style::COPY_FACE).child(Text(state.label()))),
 					),
 			)
 			.child(View().class(style::RULE_ACROSS).aria_hidden(true))
@@ -158,12 +159,13 @@ impl CommandLine {
 					.child(
 						Pressable(format!("Copy {}", verb(&self.command)))
 							.class(style::COPY_BUTTON)
+							.class(style::PRESS)
 							.class("-my-3 ml-auto shrink-0")
 							.on_press({
 								let text = self.command.clone();
 								move || copy(&text, copied)
 							})
-							.child(Text(state.label())),
+							.child(View().class(style::COPY_FACE).child(Text(state.label()))),
 					),
 			)
 			.child(copied_note(state, style::COPY_NOTE))

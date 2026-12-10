@@ -367,9 +367,14 @@ pub enum EnvCommand {
 		#[arg(long, default_value = "staging", value_parser = kind)]
 		kind: projects::EnvironmentKind,
 	},
-	/// Reads the current revision and changes the app's scale.
+	/// Reads the current revision and changes a process's scale: the app's,
+	/// or with `--process`, a service's.
 	Update {
 		name: String,
+		/// The process to change: `app` (the default) or a service's name,
+		/// as `lk cloud status` lists them.
+		#[arg(long)]
+		process: Option<String>,
 		#[arg(long, value_parser = size)]
 		size: Option<leptoskit_cloud::size::Size>,
 		#[arg(long)]
@@ -619,6 +624,7 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 			command: EnvCommand::Wake { .. },
 		} => ship::wake_text(result),
 		CloudCommand::Notifications => ship::notifications_text(result),
+		CloudCommand::Logs { .. } => deploy::logs_text(result),
 		CloudCommand::Billing {
 			command: billing::BillingCommand::Status,
 		} => billing::status_text(result),
@@ -922,6 +928,7 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 		}
 		EnvCommand::Update {
 			name,
+			process,
 			size,
 			min,
 			max,
@@ -936,17 +943,26 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				.find(|env| &env.name == name)
 				.context("Environment not found. Check `lk cloud env list`.")?;
 			let mut scale = current.scale;
+			let target = match process.as_deref() {
+				None | Some("app") => &mut scale.app,
+				Some(service) => scale.services.get_mut(service).with_context(|| {
+					format!(
+						"{name} has no service named `{service}`. Its scale lists `app` and its \
+						 services; check `lk cloud env list`."
+					)
+				})?,
+			};
 			if let Some(size) = size {
-				scale.app.size = *size;
+				target.size = *size;
 			}
 			if let Some(min) = min {
-				scale.app.min = *min;
+				target.min = *min;
 			}
 			if let Some(max) = max {
-				scale.app.max = *max;
+				target.max = *max;
 			}
 			if let Some(sleep) = sleep {
-				scale.app.sleep = *sleep;
+				target.sleep = *sleep;
 			}
 			scale.check().map_err(anyhow::Error::msg)?;
 			value(client.update_environment(projects::UpdateEnvironment {

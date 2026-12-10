@@ -306,7 +306,8 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 			View()
 				.class("flex md:hidden")
 				.class(style::RULE_ACROSS)
-				.aria_hidden(true),
+				.aria_hidden(true)
+				.test_id("tab-rule"),
 		)
 		.child(tab_bar(chrome))
 }
@@ -693,15 +694,23 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 				.then(|| filter(console)),
 		)
 		.children(rail_projects(console, chrome, &organization.slug))
-		.child(rail_item(
-			console.focus,
-			"rail-new",
-			"New project",
-			"New project",
-			ICON_PLUS,
-			&format!("/{}/new", organization.slug),
-			matches!(&chrome.route, Route::OrgNew(route) if route.org == organization.slug),
-		))
+		// Only for those who may make one.
+		.children(
+			organization
+				.role
+				.allows(leptoskit_cloud::access::Permission::CreateProject)
+				.then(|| {
+					rail_item(
+						console.focus,
+						"rail-new",
+						"New project",
+						"New project",
+						ICON_PLUS,
+						&format!("/{}/new", organization.slug),
+						matches!(&chrome.route, Route::OrgNew(route) if route.org == organization.slug),
+					)
+				}),
+		)
 		.child(rail_group(
 			"Organisation",
 			vec![

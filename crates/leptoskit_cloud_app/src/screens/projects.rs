@@ -74,7 +74,6 @@ impl ProjectsPage {
 								.data()
 								.and_then(|subscription| subscription.grant)
 								.as_ref(),
-							(!organization.personal).then_some(organization.name.as_str()),
 						),
 						organization: organization.clone(),
 						projects: Load::of(&console.projects, rpc_problem),
@@ -184,7 +183,12 @@ fn header(console: &Console, organization: Option<&OrganizationSummary>) -> Elem
 						.child(crate::components::link("Your organisations →", "/organizations"))
 				})),
 		)
-		.children(organization.map(|organization| {
+		.children(
+			organization
+				.filter(|organization| {
+					organization.role.allows(leptoskit_cloud::access::Permission::CreateProject)
+				})
+				.map(|organization| {
 			focus_ring(
 				console.focus,
 				"projects-new",
@@ -195,7 +199,8 @@ fn header(console: &Console, organization: Option<&OrganizationSummary>) -> Elem
 				),
 			)
 			.class("-my-1")
-		}))
+		}),
+		)
 }
 
 fn card(
@@ -256,6 +261,35 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 	let console = *console;
 	let org = &organization.slug;
 	let several = matches!(console.me(), Load::Ready(me) if me.organizations.len() > 1);
+	// Someone who can't make projects is told who does, rather than shown
+	// steps the cloud would refuse.
+	if !organization
+		.role
+		.allows(leptoskit_cloud::access::Permission::CreateProject)
+	{
+		return View()
+			.class("flex-col items-start w-full")
+			.test_id("projects-empty")
+			.child(crate::components::wide_sheet(vec![
+				View()
+					.class("flex-col gap-2")
+					.child(Heading(1, "No projects yet").class(style::DISPLAY))
+					.child(
+						Text(format!(
+							"A project is one app here: its environments, its deployments and \
+							 what they cost. Owners, admins and developers make them in {}; once \
+							 they do, they show here.",
+							organization.name
+						))
+						.class(style::SECONDARY),
+					),
+				crate::components::link(
+					"See the members and their roles in Organisation settings →",
+					format!("/{org}/settings/organization"),
+				),
+				crate::components::plan_terms(plan),
+			]));
+	}
 	let lines = vec![
 		View()
 			.class("flex-col gap-2")

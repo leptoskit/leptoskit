@@ -176,6 +176,29 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 			})]
 		}
 		NewProjectPage::NotFound { slug } => vec![super::no_organization(slug)],
+		// Someone who can't make one is told who does.
+		NewProjectPage::Ready { organization, .. }
+			if !organization
+				.role
+				.allows(leptoskit_cloud::access::Permission::CreateProject) =>
+		{
+			vec![
+				View()
+					.class("flex-col gap-2")
+					.child(Heading(1, "New project").class(style::PAGE_TITLE))
+					.child(
+						Text(format!(
+							"Owners, admins and developers make projects in {}.",
+							organization.name
+						))
+						.class(style::SECONDARY),
+					),
+				link(
+					"See the members and their roles in Organisation settings →",
+					format!("/{}/settings/organization", organization.slug),
+				),
+			]
+		}
 		NewProjectPage::Ready { organization, form } => vec![
 			View()
 				.class("flex-col gap-2")

@@ -10,6 +10,7 @@
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit::rpc::FnError;
+use leptoskit_cloud::access::Permission;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::projects::EnvironmentKind;
 use leptoskit_cloud::projects::EnvironmentSummary;
@@ -234,21 +235,38 @@ fn from_your_terminal(
 		project: None,
 		..scope
 	};
-	let rows = vec![
-		TerminalRow::new(
-			"Ship to production: sign in and link the app's folder once, then deploy from it",
-			crate::commands::first_ship(&host, &organization.slug, &project.slug, None),
-		)
-		.pinned(),
-		TerminalRow::new(
-			"Add another environment, its name in place of `<name>`; for a throwaway one, such as \
-			 for a pull request, use `--kind preview` instead of `--kind staging`",
-			vec![scope.command("lk cloud env create <name> --kind staging")],
-		),
-		super::scale_row(console, &organization.slug, "<name>", "an environment's", |command| {
-			scope.command(command)
-		}),
-		TerminalRow::danger(
+	// Only what the person's role may do: a viewer or a billing member is
+	// told who ships and changes it.
+	let may = |permission: Permission| organization.role.allows(permission);
+	let mut rows = Vec::new();
+	if may(Permission::Deploy) {
+		rows.push(
+			TerminalRow::new(
+				"Ship to production: sign in and link the app's folder once, then deploy from it",
+				crate::commands::first_ship(&host, &organization.slug, &project.slug, None),
+			)
+			.pinned(),
+		);
+	}
+	if may(Permission::ManageEnvironments) {
+		rows.extend([
+			TerminalRow::new(
+				"Add another environment, its name in place of `<name>`; for a throwaway one, such \
+				 as for a pull request, use `--kind preview` instead of `--kind staging`",
+				vec![scope.command("lk cloud env create <name> --kind staging")],
+			),
+			super::scale_row(
+				console,
+				&organization.slug,
+				"<name>",
+				None,
+				"an environment's",
+				|command| scope.command(command),
+			),
+		]);
+	}
+	if may(Permission::DeleteProject) {
+		rows.push(TerminalRow::danger(
 			format!(
 				"Delete the project with its environments, their databases, files and \
 				 addresses: type `{slug}`, its slug, in place of `<project>`",
@@ -258,13 +276,38 @@ fn from_your_terminal(
 				"lk cloud project delete {slug} --confirm <project>",
 				slug = project.slug
 			))],
-		),
-	];
+		));
+	}
+	let reads_only = rows.is_empty();
+	if reads_only {
+		rows.extend([
+			TerminalRow::new(
+				"See its environments and their scale",
+				vec![scope.command("lk cloud env list")],
+			),
+			TerminalRow {
+				what: "Owners, admins and developers ship it and add environments.".to_owned(),
+				commands: Vec::new(),
+				link: Some((
+					"See the members and their roles in Organisation settings →".to_owned(),
+					format!("/{}/settings/organization", organization.slug),
+				)),
+				danger: false,
+				pinned: false,
+			},
+		]);
+	}
 
 	super::terminal_card(
 		console,
 		"project-terminal",
-		"Link and deploy run in the app's folder; the rest work from any folder.",
+		if reads_only {
+			"These work from any folder, and read what it runs."
+		} else if may(Permission::Deploy) {
+			"Link and deploy run in the app's folder; the rest work from any folder."
+		} else {
+			"These work from any folder."
+		},
 		rows,
 	)
 }

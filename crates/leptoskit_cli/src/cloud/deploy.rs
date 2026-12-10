@@ -558,13 +558,38 @@ pub(super) fn logs(
 				anstream::println!("[{prefix}] {}", printable(&line.text));
 			}
 		}
-		if let Some(next) = page.next
-			&& !page.lines.is_empty()
-		{
-			after = Some(next);
+		// The next poll starts after the last line shown: the server only
+		// says `next` for a full page, so a quiet app's lines would
+		// otherwise print again on every poll.
+		if let Some(line) = page.lines.last() {
+			after = Some(line.n);
 		}
 		std::thread::sleep(POLL);
 	}
+}
+
+/// `lk cloud logs` without `--follow`, as a person reads it: each line led
+/// by its process, as `--follow` prints them, or a sentence when the window
+/// holds none.
+pub(super) fn logs_text(result: &Value) -> String {
+	let lines = result
+		.get("lines")
+		.and_then(Value::as_array)
+		.map(Vec::as_slice)
+		.unwrap_or_default();
+	if lines.is_empty() {
+		return "No log lines in that window. Pass `--since-minutes` to read further back."
+			.to_owned();
+	}
+	lines
+		.iter()
+		.map(|line| {
+			let process = line.get("process").and_then(Value::as_str).unwrap_or("app");
+			let text = line.get("text").and_then(Value::as_str).unwrap_or_default();
+			format!("[{process}] {}", printable(text))
+		})
+		.collect::<Vec<_>>()
+		.join("\n")
 }
 
 /// Opens (or prints) the live URL of the selected environment.

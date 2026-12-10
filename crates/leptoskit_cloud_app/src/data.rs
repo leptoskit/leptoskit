@@ -46,8 +46,14 @@ pub enum Spend {
 /// projects and Billing share ([`crate::components::plan_terms`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanTerms {
-	/// What it's on: "You're on Hobby.", or a trial and its end.
-	pub lead: String,
+	/// The plan as Billing's card heads it: "Hobby, free", "Pro, $20.00 a
+	/// month", or its name alone when the price isn't known.
+	pub headline: String,
+	/// How it came to be on it, for a plan the cloud's operators gave: a
+	/// trial and what follows it, or a grant and its end.
+	pub lead: Option<String>,
+	/// What it allows, as Billing says it (`screens::plan_allows`).
+	pub allows: Option<String>,
 	/// What a free plan includes each month, as money: "$5.00".
 	pub included: Option<String>,
 	/// Whether nothing charges for it, so the page says so.
@@ -102,19 +108,17 @@ pub fn next_month(period: &str) -> String {
 
 /// The terms of the plan `slug`, from the catalogue's `plans` when the
 /// console has them, and the organisation's `grant` when it knows it: a
-/// trial says when it ends and what comes after. `holder` is a team
-/// organisation's name, which holds the plan; a personal one's is "you".
+/// trial says when it ends and what comes after.
 #[must_use]
 pub fn plan_terms(
 	plans: Option<&leptoskit_cloud::billing::PlanList>,
 	slug: &str,
 	grant: Option<&leptoskit_cloud::billing::GrantedPlan>,
-	holder: Option<&str>,
 ) -> PlanTerms {
-	let on = holder.map_or_else(|| "You're on".to_owned(), |name| format!("{name} is on"));
 	let sells = plans.map(|plans| plans.sells);
 	let plan = plans.and_then(|plans| plans.plans.iter().find(|plan| plan.id == slug));
 	let name = plan.map_or_else(|| plan_name(slug), |plan| plan.name.clone());
+	let allows = plan.and_then(|plan| crate::screens::plan_allows(&plan.limits));
 	let until = |grant: &leptoskit_cloud::billing::GrantedPlan| {
 		grant.expires_at.as_ref().map_or_else(String::new, |ends| {
 			format!(" until {}", crate::screens::account::date(ends))
@@ -125,39 +129,54 @@ pub fn plan_terms(
 		let free = plans.and_then(|plans| plans.plans.iter().find(|plan| plan.monthly == Some(0)));
 		let lead = if grant.trial {
 			let then = free.map_or_else(String::new, |free| format!(", then {}", free.name));
-			format!("{on} a {name} trial{}{then}.", until(grant))
+			format!("A trial{}{then}.", until(grant))
 		} else {
-			format!("{on} {name}{}, given by this cloud's operators.", until(grant))
+			format!("Given by this cloud's operators{}.", until(grant))
 		};
 		return PlanTerms {
-			lead,
+			headline: name,
+			lead: Some(lead),
+			allows,
 			included: None,
 			unpaid: grant.unbilled,
 			sells,
 		};
 	}
 
-	let lead = format!("{on} {name}.");
+	let currency = plans.and_then(|plans| plans.currency.as_deref());
+	let headline = match (plan.and_then(|plan| plan.monthly), currency) {
+		(Some(0), Some(_)) => format!("{name}, free"),
+		(Some(monthly), Some(currency)) => format!(
+			"{name}, {} a month",
+			crate::screens::billing::money(currency, monthly)
+		),
+		_ => name,
+	};
 	match plan {
 		Some(plan) if plan.monthly == Some(0) => PlanTerms {
-			lead,
-			included: plans
-				.and_then(|plans| plans.currency.as_deref())
+			headline,
+			lead: None,
+			allows,
+			included: currency
 				.filter(|_| plan.included_usage > 0)
 				.map(|currency| crate::screens::billing::money(currency, plan.included_usage)),
 			unpaid: true,
 			sells,
 		},
-		// A paid plan: its price is on Billing.
+		// A paid plan: its price is in the headline, its usage on Billing.
 		Some(_) => PlanTerms {
-			lead,
+			headline,
+			lead: None,
+			allows,
 			included: None,
 			unpaid: false,
 			sells,
 		},
 		// The console can't tell yet; a new organisation's plan is free.
 		None => PlanTerms {
-			lead,
+			headline,
+			lead: None,
+			allows,
 			included: None,
 			unpaid: true,
 			sells,

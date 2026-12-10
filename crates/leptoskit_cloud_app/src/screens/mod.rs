@@ -573,6 +573,7 @@ pub(crate) fn scale_row(
 	console: &Console,
 	organization: &str,
 	environment: &str,
+	current: Option<leptoskit_cloud::size::Size>,
 	whose: &str,
 	command: impl Fn(&str) -> String,
 ) -> TerminalRow {
@@ -611,7 +612,7 @@ pub(crate) fn scale_row(
 		};
 	}
 
-	let scale = fitting_scale(&limits);
+	let scale = fitting_scale(&limits, current);
 	// What the plan allows, in the words Billing's plan card uses, its
 	// sleep included, so the example's `--sleep` reads as asked for.
 	let what = scale_limits(&limits).map_or_else(
@@ -629,29 +630,41 @@ pub(crate) fn scale_row(
 /// limits. Billing says it, so the scale card and the refusals that send
 /// people there name limits they can find.
 pub(crate) fn plan_allows(limits: &leptoskit_cloud::billing::PlanLimits) -> Option<String> {
+	// One is said as a word ("one custom domain"), as the scale's "one
+	// instance" is, so the sentence doesn't mix "one" and "1".
 	let count = |number: u64, one: &str, many: &str| {
-		format!("{number} {}", if number == 1 { one } else { many })
+		if number == 1 {
+			format!("one {one}")
+		} else {
+			format!("up to {number} {many}")
+		}
 	};
-	let mut parts = Vec::new();
-	if let Some(scale) = scale_limits(limits) {
-		parts.push(format!("{scale} for each process"));
-	}
+	// The scale is its own clause, since it has an "and" of its own; the
+	// counts follow after a semicolon.
+	let scale = scale_limits(limits).map(|scale| format!("{scale} for each process"));
+	let mut counts = Vec::new();
 	if let Some(projects) = limits.projects {
-		parts.push(format!("up to {}", count(projects, "project", "projects")));
+		counts.push(count(projects, "project", "projects"));
 	}
 	match limits.custom_domains {
-		Some(0) => parts.push("no custom domains".to_owned()),
-		Some(domains) => parts.push(format!(
-			"up to {}",
-			count(domains, "custom domain", "custom domains")
-		)),
+		Some(0) => counts.push("no custom domains".to_owned()),
+		Some(domains) => counts.push(count(domains, "custom domain", "custom domains")),
 		None => {}
 	}
-	let last = parts.pop()?;
-	Some(if parts.is_empty() {
-		format!("It allows {last}.")
-	} else {
-		format!("It allows {}, and {last}.", parts.join(", "))
+	let counts = match counts.as_slice() {
+		[] => None,
+		[one] => Some(one.clone()),
+		[first, second] => Some(format!("{first} and {second}")),
+		[rest @ .., last] => Some(format!("{}, and {last}", rest.join(", "))),
+	};
+	// Two sentences, so the scale's own "and" doesn't run into the list.
+	Some(match (scale, counts) {
+		(Some(scale), Some(counts)) => {
+			format!("It allows {scale}. The organisation can have {counts}.")
+		}
+		(Some(scale), None) => format!("It allows {scale}."),
+		(None, Some(counts)) => format!("The organisation can have {counts}."),
+		(None, None) => return None,
 	})
 }
 
@@ -675,17 +688,39 @@ pub(crate) fn plan_of(
 /// when the plan asks for that), the most (three at most), and the sleep
 /// that goes with the fewest, written out, as the command keeps an
 /// environment's own sleep otherwise and refuses one that doesn't match.
-pub(crate) fn fitting_scale(limits: &leptoskit_cloud::billing::PlanLimits) -> String {
+pub(crate) fn fitting_scale(
+	limits: &leptoskit_cloud::billing::PlanLimits,
+	current: Option<leptoskit_cloud::size::Size>,
+) -> String {
 	use leptoskit_cloud::size::Size;
 
 	let largest = limits.max_size.unwrap_or(Size::Xl);
 	let least = u32::from(!limits.require_sleep);
+	// The size it has where the plan allows it, so copying the example
+	// never makes it larger than it is.
+	let size = current
+		.filter(|size| *size <= largest)
+		.unwrap_or_else(|| largest.min(Size::M));
 	format!(
-		"--size {} --min {least} --max {} --sleep {}",
-		largest.min(Size::M),
+		"--size {size} --min {least} --max {} --sleep {}",
 		limits.max_replicas.unwrap_or(3).min(3),
 		if least == 0 { "when-idle" } else { "never" },
 	)
+}
+
+/// Whether `scale` asks for more than `limits` allow, as the server
+/// decides it: a larger size, more instances, or staying awake on a plan
+/// that asks for sleep.
+pub(crate) fn over_plan(
+	scale: &leptoskit_cloud::projects::ProcessScale,
+	limits: &leptoskit_cloud::billing::PlanLimits,
+) -> bool {
+	limits.max_size.is_some_and(|largest| scale.size > largest)
+		|| limits
+			.max_replicas
+			.is_some_and(|most| scale.max > most || scale.min > most)
+		|| (limits.require_sleep
+			&& (scale.min > 0 || scale.sleep != leptoskit_cloud::size::Sleep::WhenIdle))
 }
 
 /// The environment's name as `--environment` takes it, or `None` for

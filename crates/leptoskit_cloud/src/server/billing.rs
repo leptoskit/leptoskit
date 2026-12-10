@@ -856,10 +856,10 @@ pub(crate) async fn refuse_over_cap(
 	} else {
 		format!(
 			"spend_cap_reached: `{}`'s usage this month ({month}) has reached its spend cap \
-			 beyond what the `{}` plan includes; an owner or a billing member can see it with \
-			 `lk cloud usage` and raise the cap in the console's Billing. Nothing new ships, and \
-			 its environments stay stopped until the cap is raised or next month begins. Their \
-			 data, domains and secrets are kept",
+			 beyond what the `{}` plan includes. Owners, admins and billing members see it in \
+			 the console's Billing, or with `lk cloud usage`, and owners and billing members \
+			 raise the cap there. Nothing new ships, and its environments stay stopped until the \
+			 cap is raised or next month begins. Their data, domains and secrets are kept",
 			organization.slug, plan.id
 		)
 	}))
