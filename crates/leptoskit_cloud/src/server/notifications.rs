@@ -625,7 +625,7 @@ pub(crate) async fn for_rollback(
 ) -> rpc::Result<(DatabaseStep, ClusterNotifications, Uuid)> {
 	let unavailable = |why: &str| {
 		rpc::Error::conflict(format!(
-			"rollback_unavailable: #{number} uses hosted notifications, and {why}"
+			"rollback_unavailable: deployment #{number} uses hosted notifications, and {why}"
 		))
 	};
 	let Some(row) = for_environment(db, environment.id).await? else {

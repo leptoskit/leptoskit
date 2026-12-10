@@ -329,7 +329,7 @@ pub(super) fn domain(
 			hostname,
 			confirm: confirmation,
 		} => {
-			confirm(hostname, confirmation)?;
+			confirm(hostname, confirmation, "remove the domain", "its hostname")?;
 			client.detach_domain(domains::DetachDomain {
 				organization,
 				project,
@@ -490,7 +490,7 @@ pub(super) fn cancel_text(result: &Value) -> String {
 		return super::human(result);
 	};
 	format!(
-		"#{} of `{}` is cancelled: nothing it built ships.",
+		"Deployment #{} of `{}` is cancelled: nothing it built ships.",
 		deployment.number,
 		super::printable(&deployment.environment)
 	)
@@ -567,7 +567,12 @@ pub(super) fn db(command: &DbCommand, args: &CloudArgs, context: &Context) -> Re
 			backup,
 			confirm: confirmation,
 		} => {
-			confirm(&format!("{project}/{environment}"), confirmation)?;
+			confirm(
+				&format!("{project}/{environment}"),
+				confirmation,
+				"replace the environment's database with the backup",
+				"its path",
+			)?;
 			value(client.restore_backup(databases::RestoreBackup {
 				organization,
 				project,

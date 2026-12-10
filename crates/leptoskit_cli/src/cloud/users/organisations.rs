@@ -227,7 +227,7 @@ pub(super) fn run(
 			organisation,
 			confirm,
 		} => {
-			super::super::confirm(organisation, confirm)?;
+			super::super::confirm(organisation, confirm, "delete the organisation", "the same slug or ID")?;
 			let id = organisation_id(place, context, organisation)?;
 			send(
 				args,

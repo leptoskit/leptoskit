@@ -124,13 +124,6 @@ pub fn refusal(typed: &str, message: &str) -> String {
 				.trim_end_matches('.')
 				.replace("the slug", "your username"),
 		);
-		// The cloud names a deployment by its number alone, which reads
-		// as a sentence's start only with the word before it.
-		let what = if what.starts_with('#') {
-			format!("deployment {what}")
-		} else {
-			what
-		};
 		format!("Your username wasn't changed: {what}. Change it once that's done.")
 	} else {
 		format!(
@@ -243,9 +236,10 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		let slug = form.typed.clone();
 
 		// A press refused for what's typed puts focus on the field, so its
-		// problem is read with it; one refused for anything else keeps focus
-		// on Save, which tries again, and the form says why after its
-		// buttons.
+		// problem is read with it; one refused for anything else puts focus
+		// on Save (after Enter in the field too, so a phone's keyboard goes
+		// down and doesn't hide it), which tries again, and the form says
+		// why after its buttons.
 		move || {
 			state.refused.set(None);
 			if wrong {
@@ -283,6 +277,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 							state
 								.refused
 								.set(Some(crate::console::UNREACHABLE.to_owned()));
+							state.save_focus.request();
 							state.reveal.request();
 						}
 						error => {
@@ -292,6 +287,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 								state.problem.set(Some(refusal(&typed, &message)));
 							} else {
 								state.refused.set(Some(refusal(&typed, &message)));
+								state.save_focus.request();
 								state.reveal.request();
 							}
 						}
@@ -329,7 +325,8 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		"Save",
 		form.saving.then_some("Saving…"),
 		save,
-	);
+	)
+	.focus_on(state.save_focus);
 
 	let host = console.host();
 	let consequences = if form.typed.is_empty() || form.typed == current {
@@ -381,9 +378,13 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 			),
 		],
 	)
+	// Brought into view with a little room under it, so on a phone it
+	// stops short of the tab bar.
 	.child(
-		crate::components::problem_kept(form.refused.as_deref())
-			.reveal_on(state.reveal, ScrollAlign::Nearest),
+		View()
+			.class(if form.refused.is_some() { "pb-3" } else { "" })
+			.reveal_on(state.reveal, ScrollAlign::Nearest)
+			.child(crate::components::problem_kept(form.refused.as_deref())),
 	)
 	.role(Role::Form)
 	.accessibility_label("Change your username")
@@ -393,9 +394,9 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 mod tests {
 	#[test]
 	fn a_deployment_under_way_is_named_as_a_sentence_says_it() {
-		let message = "deployment_in_flight: #7 of `blog/production` is building, and its build \
-		               carries the slug; change the slug once it's done (`lk cloud deployments \
-		               --org ana --project blog --environment production` lists it)";
+		let message = "deployment_in_flight: deployment #7 of `blog/production` is building, and \
+		               its build carries the slug; change the slug once it's done (`lk cloud \
+		               deployments --org ana --project blog --environment production` lists it)";
 
 		assert_eq!(
 			super::refusal("ana-lima", message),

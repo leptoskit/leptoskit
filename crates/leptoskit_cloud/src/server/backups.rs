@@ -454,8 +454,8 @@ pub(crate) async fn restore_backup(
 
 	if confirm != expected {
 		return Err(rpc::Error::invalid(format!(
-			"confirmation_mismatch: to replace its database with the backup, confirm with its \
-			 path, `{expected}`"
+			"confirmation_mismatch: to replace the environment's database with the backup, \
+			 confirm with its path, `{expected}`"
 		)));
 	}
 

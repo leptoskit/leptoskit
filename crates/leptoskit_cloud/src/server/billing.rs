@@ -996,14 +996,12 @@ async fn at_the_cap_for(
 		PastTheCap::PaidPlan => Some("change the plan"),
 		PastTheCap::Subscription => Some("subscribe"),
 	};
-	let grant = if operates {
-		format!(
-			" You can grant `{slug}` another plan in the console's Operator, or with `lk cloud \
-			 operator plan grant {slug} --plan <plan>`."
-		)
-	} else {
-		String::new()
-	};
+	// An operator grants it in the console's Operator or with a command:
+	// said with the usage, in one sentence, where they see that too.
+	let grant = format!(
+		"grant `{slug}` another plan in the console's Operator or with `lk cloud operator plan \
+		 grant {slug} --plan <plan>`"
+	);
 	// The way on comes last, after what stops and what's kept, said to the
 	// reader: what they can do themselves (see the usage, change the
 	// plan), then whose the rest is and how to find them.
@@ -1017,6 +1015,7 @@ async fn at_the_cap_for(
 			" You can {step} in the console's Billing, and see the usage there (or with `lk cloud \
 			 usage`)."
 		),
+		(_, true, None) if operates => format!(" You can see the usage in {usage}, and {grant}."),
 		(_, true, None) => format!(" You can see the usage in {usage}."),
 		(false, true, Some(step)) => format!(
 			" You can see the usage in {usage}; the {} of `{slug}` {step} there (`lk cloud org \
@@ -1028,11 +1027,12 @@ async fn at_the_cap_for(
 			 lists them).",
 			crate::access::who_may(Permission::ManageBilling)
 		),
+		(_, false, None) if operates => format!(" You can {grant}."),
 		(_, false, None) => String::new(),
 	};
 	Ok(format!(
 		"spend_cap_reached: {reached}. Nothing new ships, and its environments stay stopped \
-		 {until}. Their data, domains and secrets are kept.{step}{grant}"
+		 {until}. Their data, domains and secrets are kept.{step}"
 	))
 }
 

@@ -662,7 +662,7 @@ pub(crate) fn grant_link(
 		back,
 	};
 	crate::components::link(
-		format!("Grant {} a plan in Operator →", organization.name),
+		format!("Grant {} another plan in Operator →", organization.name),
 		"/operator",
 	)
 	.on_press(move || {
@@ -782,7 +782,7 @@ fn grant_ends(
 fn granted(grant: &GrantedPlan, pays: bool) -> Element {
 	let name = plan_name(&grant.plan);
 	let until = grant.expires_at.as_ref().map_or_else(
-		|| "Until it is taken away".to_owned(),
+		|| "Until it's revoked".to_owned(),
 		|ends| format!("Until {}", date(ends)),
 	);
 	let mut well = View()

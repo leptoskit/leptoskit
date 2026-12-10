@@ -3261,7 +3261,10 @@ fn cloud_users_say_what_to_do_when_the_cloud_refuses() {
 	.unwrap_err();
 	assert_eq!(
 		error.to_string(),
-		"Pass the exact slug or ID with --confirm."
+		format!(
+			"To delete the user, confirm with the same address or ID, `{APP_USER}`. `--confirm` \
+			 takes it."
+		)
 	);
 
 	// An API token reads, with the `users` scope, and a change is a
@@ -3543,7 +3546,8 @@ fn cloud_users_orgs_say_what_is_wrong() {
 	.unwrap_err();
 	assert_eq!(
 		error.to_string(),
-		"Pass the exact slug or ID with --confirm."
+		"To delete the organisation, confirm with the same slug or ID, `acme`. `--confirm` takes \
+		 it."
 	);
 
 	// An app with nothing to set up.
@@ -3752,9 +3756,9 @@ fn status_and_deployments_read_as_the_console_says() {
 							2026). Nothing new ships, and its environments stay stopped until 1 \
 							January or until you or another operator grants `acme` another plan. \
 							Their data, domains and secrets are kept. You can see the usage in the \
-							console's Billing (or with `lk cloud usage`). You can grant `acme` \
-							another plan in the console's Operator, or with `lk cloud operator plan \
-							grant acme --plan <plan>`.",
+							console's Billing (or with `lk cloud usage`), and grant `acme` another \
+							plan in the console's Operator or with `lk cloud operator plan grant \
+							acme --plan <plan>`.",
 			})),
 		),
 		(

@@ -278,7 +278,7 @@ impl PlanChoice {
 					self.days_problem.as_deref(),
 					// What an empty field means stays said as it's typed in,
 					// as the invite's expiry says it.
-					Text("Left empty, it lasts until it's taken away.").class(style::MUTED),
+					Text("Left empty, it lasts until it's revoked.").class(style::MUTED),
 				)
 				// A field of its own under the choices, as far from them as
 				// the form's fields are from each other.

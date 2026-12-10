@@ -232,7 +232,7 @@ pub(super) fn run(command: &UsersCommand, args: &CloudArgs, context: &Context) -
 		}
 		UsersCommand::SignOut { user } => change(args, context, &place, user, "sign-out", None),
 		UsersCommand::Delete { user, confirm } => {
-			super::confirm(user, confirm)?;
+			super::confirm(user, confirm, "delete the user", "the same address or ID")?;
 			change(args, context, &place, user, "delete", None)
 		}
 		UsersCommand::Impersonate {

@@ -493,6 +493,9 @@ pub struct UsernameState {
 	/// Brings that refusal into view as it comes, since on a short phone
 	/// it can arrive below the screen's edge.
 	pub reveal: Reveal,
+	/// Save, where such a refusal puts focus: after Enter in the field a
+	/// phone's keyboard would hide the refusal, and Save tries again.
+	pub save_focus: FocusRequest,
 	/// Whether the last save went through, which a status says once.
 	pub saved: RwSignal<bool>,
 	/// Renaming the person's own organisation.
@@ -1215,6 +1218,7 @@ impl UsernameState {
 			problem: RwSignal::new(None),
 			refused: RwSignal::new(None),
 			reveal: Reveal::new(),
+			save_focus: FocusRequest::new(),
 			saved: RwSignal::new(false),
 			rename: use_mutation(mutation_scope::<RenameOrganization>().with_on_success(
 				move |args| {

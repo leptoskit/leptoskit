@@ -242,7 +242,7 @@ pub(crate) async fn refuse_in_flight(
 			"wait for it to finish: `lk cloud deployments` lists it".to_owned()
 		};
 		return Err(rpc::Error::conflict(format!(
-			"deployment_in_flight: #{} of `{}` is {}{unknown}; {then}",
+			"deployment_in_flight: deployment #{} of `{}` is {}{unknown}; {then}",
 			row.number,
 			environment.name,
 			row.state.0.name().replace('_', " ")
@@ -572,8 +572,8 @@ pub(crate) async fn verified_archive(
 		.await?
 		.ok_or_else(|| {
 			rpc::Error::not_found(format!(
-				"archive_not_found: there is no uploaded archive {digest}; upload it with \
-				 `begin_upload` and `complete_upload` first"
+				"archive_not_found: there is no uploaded archive {digest}; run `lk cloud deploy` \
+				 again, which uploads it"
 			))
 		})
 }
@@ -2274,8 +2274,8 @@ pub(crate) async fn cancel_deployment(
 		DeploymentState::Queued | DeploymentState::Building => {}
 		DeploymentState::Migrating | DeploymentState::RollingOut => {
 			return Err(rpc::Error::conflict(format!(
-				"not_cancellable: #{number} of `{name}` is {}, past where it can be stopped; wait \
-				 for it to finish: `lk cloud deployments` lists it",
+				"not_cancellable: deployment #{number} of `{name}` is {}, past where it can be \
+				 stopped; wait for it to finish: `lk cloud deployments` lists it",
 				row.state.0.name().replace('_', " ")
 			)));
 		}
@@ -2290,8 +2290,8 @@ pub(crate) async fn cancel_deployment(
 				_ => "is already cancelled",
 			};
 			return Err(rpc::Error::conflict(format!(
-				"not_cancellable: #{number} of `{name}` {state}, so there's nothing to stop; only \
-				 a queued or building deployment can be"
+				"not_cancellable: deployment #{number} of `{name}` {state}, so there's nothing to \
+				 stop; only a queued or building deployment can be"
 			)));
 		}
 	}
@@ -2544,8 +2544,8 @@ pub(crate) async fn before_removal(
 			stop_jobs(tx, row.id).await?;
 		} else {
 			return Err(rpc::Error::conflict(format!(
-				"deployment_in_flight: #{} of `{}` is {}; wait for it to finish before deleting \
-				 the environment (`lk cloud deployments` lists it)",
+				"deployment_in_flight: deployment #{} of `{}` is {}; wait for it to finish before \
+				 deleting the environment (`lk cloud deployments` lists it)",
 				row.number,
 				environment.name,
 				row.state.0.name().replace('_', " ")

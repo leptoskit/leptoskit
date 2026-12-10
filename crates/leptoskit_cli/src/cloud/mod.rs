@@ -554,10 +554,15 @@ fn check_token_origin(token: bool, explicit: Option<&str>, url: &str) -> Result<
 fn value(value: impl Serialize) -> Result<Value> {
 	Ok(serde_json::to_value(value)?)
 }
-fn confirm(actual: &impl ToString, confirmation: &str) -> Result<()> {
+/// Refuses unless `confirmation` is `actual` again, in the cloud's words
+/// for a confirmation that doesn't match ("To delete the project, confirm
+/// with its slug, `notes`"), checked here so nothing is sent first.
+fn confirm(actual: &impl ToString, confirmation: &str, doing: &str, what: &str) -> Result<()> {
+	let actual = actual.to_string();
 	ensure!(
-		actual.to_string() == confirmation,
-		"Pass the exact slug or ID with --confirm."
+		actual == confirmation,
+		"To {doing}, confirm with {what}, `{}`. `--confirm` takes it.",
+		printable(&actual)
 	);
 	Ok(())
 }
@@ -1075,7 +1080,7 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			invitation,
 			confirm: confirmation,
 		} => {
-			confirm(invitation, confirmation)?;
+			confirm(invitation, confirmation, "revoke the invitation", "its ID")?;
 			client.revoke_invitation(account::RevokeInvitation {
 				organization: organization.clone(),
 				invitation: *invitation,
@@ -1099,7 +1104,7 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			account,
 			confirm: confirmation,
 		} => {
-			confirm(account, confirmation)?;
+			confirm(account, confirmation, "remove the member", "their ID")?;
 			client.remove_member(account::RemoveMember {
 				organization: organization.clone(),
 				account: *account,
@@ -1131,7 +1136,7 @@ fn project(command: &ProjectCommand, args: &CloudArgs, context: &Context) -> Res
 			slug,
 			confirm: confirmation,
 		} => {
-			confirm(slug, confirmation)?;
+			confirm(slug, confirmation, "delete the project", "its slug")?;
 			client.delete_project(projects::DeleteProject {
 				organization,
 				project: slug.clone(),
@@ -1189,11 +1194,12 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				None | Some("app") => &mut scale.app,
 				Some(service) => scale.services.get_mut(service).with_context(|| {
 					format!(
-						"`{}` has no process `{}`: its scale has `app` and its services, which `lk \
-						 cloud env list{}` lists.",
+						"`{}` has no process `{}`: its processes are `app` and its services, which \
+						 `lk cloud status{}{}` lists.",
 						printable(name),
 						printable(service),
-						scope_flags(args)
+						scope_flags(args),
+						environment_flag(args)
 					)
 				})?,
 			};
@@ -1263,7 +1269,7 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 			name,
 			confirm: confirmation,
 		} => {
-			confirm(name, confirmation)?;
+			confirm(name, confirmation, "delete the environment", "its name")?;
 			client.delete_environment(projects::DeleteEnvironment {
 				organization,
 				project,
@@ -1302,7 +1308,7 @@ fn token(command: &TokenCommand, args: &CloudArgs, context: &Context) -> Result<
 			token,
 			confirm: confirmation,
 		} => {
-			confirm(token, confirmation)?;
+			confirm(token, confirmation, "revoke the token", "its ID")?;
 			client.revoke_token(tokens::RevokeToken {
 				organization,
 				token: *token,

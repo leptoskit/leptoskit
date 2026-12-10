@@ -504,7 +504,7 @@ fn follow_deployment(
 			DeploymentState::Cancelled => {
 				// As `lk cloud cancel` says it, whoever stopped it.
 				bail!(
-					"#{number} of `{}` is cancelled: nothing it built ships.",
+					"Deployment #{number} of `{}` is cancelled: nothing it built ships.",
 					printable(env_name)
 				);
 			}

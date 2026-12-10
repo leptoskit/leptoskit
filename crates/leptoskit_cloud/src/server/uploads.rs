@@ -366,7 +366,8 @@ async fn complete(cx: &rpc::MutationCx, args: Completing) -> rpc::Result<Complet
 	let organization = access.organization.id;
 	let not_found = || {
 		rpc::Error::not_found(format!(
-			"upload_not_found: no upload of {} was begun, or it expired; call `begin_upload` again",
+			"upload_not_found: no upload of {} was begun, or it expired; run `lk cloud deploy` \
+			 again, which uploads it afresh",
 			args.digest
 		))
 	};

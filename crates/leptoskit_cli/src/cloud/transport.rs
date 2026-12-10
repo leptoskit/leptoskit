@@ -308,7 +308,7 @@ fn message(code: &str) -> Option<&'static str> {
 		"stale_revision" => {
 			"Someone else changed this environment. Retry to read its current revision."
 		}
-		"confirmation_mismatch" => "Confirmation didn't match. Pass the exact slug with --confirm.",
+		"confirmation_mismatch" => "That confirmation didn't match. `--confirm` takes what the command names, again.",
 		"production" => "Production cannot be deleted. Delete the project to remove it.",
 		"slug_taken" => "That slug is in use. Choose another slug.",
 		"name_taken" => "That name is in use. Choose another name.",
@@ -700,8 +700,8 @@ mod scope_tests {
 			status: 409,
 			code: "deployment_in_flight".to_owned(),
 			message:
-				"#7 of `staging` is building; wait for it (`lk cloud deployments` lists it), or \
-				 stop it with `lk cloud cancel 7`; `lk cloud org members acme` lists who"
+				"deployment #7 of `staging` is building; wait for it (`lk cloud deployments` lists \
+				 it), or stop it with `lk cloud cancel 7`; `lk cloud org members acme` lists who"
 					.to_owned(),
 			scope: String::new(),
 			environment: String::new(),
@@ -711,7 +711,7 @@ mod scope_tests {
 				.scoped(" --org acme")
 				.in_environment(" --environment staging")
 				.to_string(),
-			"#7 of `staging` is building; wait for it (`lk cloud deployments --org acme \
+			"Deployment #7 of `staging` is building; wait for it (`lk cloud deployments --org acme \
 			 --environment staging` lists it), or stop it with `lk cloud cancel 7 --org acme \
 			 --environment staging`; `lk cloud org members acme` lists who."
 		);

@@ -125,7 +125,7 @@ pub fn render_sign_in_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 			stamp: "Sign-in",
 			label: "Code",
 			heading: "Your sign-in code",
-			lead: format!("Enter this sign-in code in {app} to finish signing in as "),
+			lead: format!("Enter this code in {app} to finish signing in as "),
 			tail: ".",
 			safety: "If you didn't ask for this code, you can ignore this email: nobody can sign in \
 			         without it.",
@@ -151,7 +151,7 @@ pub fn render_confirm_email_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 			stamp: "Confirmation",
 			label: "Code",
 			heading: "Confirm your email address",
-			lead: format!("Enter this confirmation code in {app} to add "),
+			lead: format!("Enter this code in {app} to add "),
 			tail: " to your account.",
 			safety: "If you didn't ask for this code, you can ignore this email: the address isn't \
 			         added without it.",
@@ -387,8 +387,8 @@ pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origi
 	// The plain text says what the HTML says, in its order.
 	let text = format!(
 		"You're in\n\n{WAITLIST_LEAD}\n\nOrganisation: {organization}\nPlan: {plan}\nSign in \
-		 as: {to}\n\nSign in: {origin}\n\nOr run `{login}` in a terminal (`lk` is the leptoskit \
-		 command line). {WAITLIST_SAFETY}\n"
+		 as: {to}\n\nSign in: {origin}\n\nOr run `{login}` in a terminal (`lk` is short for the \
+		 `leptoskit` command line). {WAITLIST_SAFETY}\n"
 	);
 	let preheader = format!("Your organisation {organization} is ready on the {plan} plan.");
 
@@ -412,12 +412,15 @@ pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origi
 			sentence(WAITLIST_LEAD).into_node(),
 			details.into_node(),
 			primary("Sign in", origin).into_node(),
+			// `lk` is code, so it's a chip as the console sets it: in the
+			// reader's sans, "lk" reads as "Ik".
 			fine("Or run ")
 				.child(chip(login))
-				.child(format!(
-					" in a terminal (`lk` is the leptoskit command line). {}",
-					held(WAITLIST_SAFETY)
-				))
+				.child(" in a terminal (")
+				.child(chip("lk"))
+				.child(" is short for the ")
+				.child(chip("leptoskit"))
+				.child(format!(" command line). {}", held(WAITLIST_SAFETY)))
 				.into_node(),
 		]),
 	);
@@ -486,8 +489,9 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 			.class("my-5")
 			.child(label.class("mb-1"))
 			.child(breaking(
-				Text(held(&hold_times(advice)))
-					.class(format!("m-0 text-[15px] leading-relaxed {INK}")),
+				Text("")
+					.class(format!("m-0 text-[15px] leading-relaxed {INK}"))
+					.child(timed(advice)),
 			))
 	});
 
@@ -530,7 +534,12 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 		info.recipient,
 		Fragment([
 			heading(info.title).into_node(),
-			sentence(hold_times(summary)).into_node(),
+			breaking(
+				Text("")
+					.class(format!("m-0 text-[15px] leading-relaxed {INK_2}"))
+					.child(timed(summary)),
+			)
+			.into_node(),
 			guidance.into_node(),
 			account_cta.into_node(),
 			locked.into_node(),
@@ -591,40 +600,55 @@ fn in_console_words(message: &str) -> Cow<'_, str> {
 	}
 }
 
-/// `text` with each date and time auth writes (`2026-12-10 14:05 UTC`)
-/// held on one line: its hyphens no-break hyphens, its spaces no-break
-/// spaces.
-fn hold_times(text: &str) -> String {
-	fn stamp_at(bytes: &[u8]) -> usize {
-		let shape = b"dddd-dd-dd dd:dd";
-		let fits = bytes.len() >= shape.len()
-			&& shape.iter().zip(bytes).all(|(want, got)| match want {
-				b'd' => got.is_ascii_digit(),
-				other => other == got,
-			});
-		match (fits, bytes.get(shape.len()..shape.len() + 4)) {
-			(false, _) => 0,
-			(true, Some(b" UTC")) => shape.len() + 4,
-			(true, _) => shape.len(),
-		}
-	}
-	let mut out = String::with_capacity(text.len());
+/// `text` as words, each date and time auth writes (`2026-12-10 14:05
+/// UTC`) held on one line with its time in the mono, as every time in
+/// Cloud's emails is set, and its last two words held together.
+fn timed(text: &str) -> Element {
+	let mut words = Span("");
+	let mut plain = String::new();
 	let mut rest = text;
 	while let Some(next) = rest.chars().next() {
-		let length = stamp_at(rest.as_bytes());
+		let length = time_stamp_at(rest.as_bytes());
 		if length > 0 {
-			out.extend(rest[..length].chars().map(|character| match character {
-				'-' => '\u{2011}',
-				' ' => '\u{a0}',
-				other => other,
-			}));
+			if !plain.is_empty() {
+				words = words.child(std::mem::take(&mut plain));
+			}
+			let (date, time) = rest[..length].split_at(10);
+			let (clock, zone) = time.trim_start().split_once(' ').unwrap_or((time.trim_start(), ""));
+			let mut stamp = Span("")
+				.style("white-space", "nowrap")
+				.child(format!("{date} "))
+				.child(figure(clock));
+			if !zone.is_empty() {
+				stamp = stamp.child(format!(" {zone}"));
+			}
+			words = words.child(stamp);
 			rest = &rest[length..];
 		} else {
-			out.push(next);
+			plain.push(next);
 			rest = &rest[next.len_utf8()..];
 		}
 	}
-	out
+	if !plain.is_empty() {
+		words = words.child(held(&plain));
+	}
+	words
+}
+
+/// The length of the date and time auth writes (`2026-12-10 14:05`, with
+/// ` UTC` if it follows) at the start of `bytes`, or 0.
+fn time_stamp_at(bytes: &[u8]) -> usize {
+	let shape = b"dddd-dd-dd dd:dd";
+	let fits = bytes.len() >= shape.len()
+		&& shape.iter().zip(bytes).all(|(want, got)| match want {
+			b'd' => got.is_ascii_digit(),
+			other => other == got,
+		});
+	match (fits, bytes.get(shape.len()..shape.len() + 4)) {
+		(false, _) => 0,
+		(true, Some(b" UTC")) => shape.len() + 4,
+		(true, _) => shape.len(),
+	}
 }
 
 /// How a tracked control-plane environment variable changed relative to the
@@ -1159,23 +1183,29 @@ fn marked_label(glyph: &str, text: &str, ink: &str, edge: &str) -> Element {
 
 /// `text` with places to break offered by `<wbr>`: after each of `after`
 /// and before each of `before` ("…@example.com" breaks before the `@`,
-/// a `.` and a `-`), but never so that five characters or fewer are left
-/// alone (".com", "_FROM"). The runs between are held whole (no break
-/// after a hyphen of the browser's own), so a long address or name breaks
-/// at a seam, never inside a word; a run longer than a phone's line may
-/// still break inside, rather than run past the sheet.
+/// a `.` and a `-`), but never so that five characters or fewer stand
+/// alone on either side (".com", "_FROM", "lkinv"). Each run between is
+/// an inline block no wider than its line, so it moves to the next line
+/// whole (no break after a hyphen of the browser's own) and still breaks
+/// inside where a line can't hold it, as under enlarged text.
 fn seams(text: &str, after: &[char], before: &[char]) -> Element {
-	const SHORTEST_TAIL: usize = 5;
+	seams_as(text, after, before, "")
+}
+
+/// [`seams`] with `look` on each run, for a link: a line under a link
+/// isn't drawn under the inline blocks inside it.
+fn seams_as(text: &str, after: &[char], before: &[char], look: &str) -> Element {
+	const SHORTEST: usize = 5;
 	let characters: Vec<char> = text.chars().collect();
 	let mut runs: Vec<String> = Vec::new();
 	let mut run = String::new();
 	for (index, &character) in characters.iter().enumerate() {
 		let rest = characters.len() - index;
-		if before.contains(&character) && !run.is_empty() && rest > SHORTEST_TAIL {
+		if before.contains(&character) && run.chars().count() > SHORTEST && rest > SHORTEST {
 			runs.push(std::mem::take(&mut run));
 		}
 		run.push(character);
-		if after.contains(&character) && rest - 1 > SHORTEST_TAIL {
+		if after.contains(&character) && run.chars().count() > SHORTEST && rest - 1 > SHORTEST {
 			runs.push(std::mem::take(&mut run));
 		}
 	}
@@ -1187,11 +1217,10 @@ fn seams(text: &str, after: &[char], before: &[char]) -> Element {
 		if index > 0 {
 			words = words.child(Element::void("wbr"));
 		}
-		words = if run.chars().count() <= WHOLE_UP_TO {
-			words.child(Span(run).style("white-space", "nowrap"))
-		} else {
-			words.child(run)
-		};
+		let run = Span(run)
+			.style("display", "inline-block")
+			.style("max-width", "100%");
+		words = words.child(if look.is_empty() { run } else { run.class(look) });
 	}
 	words
 }
@@ -1202,9 +1231,14 @@ fn host(text: &str) -> Element {
 	url(text)
 }
 
+/// The seams print breaks a web address at, after its `//`: before a
+/// `/`, `.`, `-`, `_`, `?`, `#` or `%`, after an `=` or `&`.
+const URL_AFTER: &[char] = &['=', '&'];
+const URL_BEFORE: &[char] = &['/', '.', '-', '_', '?', '#', '%'];
+
 /// A web address after its `//`, with the seams print breaks one at.
 fn url(text: &str) -> Element {
-	seams(text, &['=', '&'], &['/', '.', '-', '_', '?', '#', '%'])
+	seams(text, URL_AFTER, URL_BEFORE)
 }
 
 /// A preview line under the subject: whole sentences up to the 200
@@ -1231,7 +1265,7 @@ fn previewed(text: &str) -> String {
 fn state_mark(glyph: &str, ink: &str, edge: &str) -> Element {
 	Span(glyph)
 		.class(format!(
-			"inline-block font-mono text-[11px] leading-[14px] text-center rounded-full border \
+			"inline-block font-mono text-[12px] leading-[14px] text-center rounded-full border \
 			 border-solid {ink} {edge}"
 		))
 		.attr("aria-hidden", "true")
@@ -1281,11 +1315,25 @@ fn figure(text: impl Into<String>) -> Element {
 
 /// A command in a sentence: the mono on the sunken fill.
 fn chip(text: impl Into<String>) -> Element {
-	Span(text)
-		.class(format!(
-			"font-mono {SUNKEN} {INK} rounded whitespace-nowrap"
-		))
-		.style("padding", "1px 3px")
+	const WHOLE_CODE_UP_TO: usize = 20;
+	let text = text.into();
+	let chip = Span("")
+		.class(format!("font-mono {SUNKEN} {INK} rounded"))
+		.style("padding", "1px 3px");
+	// Code of up to 20 characters never breaks; longer code with spaces
+	// wraps at them, each word kept whole, as the shared language sets
+	// inline code (`lk cloud login --url https://…` on a phone).
+	if text.chars().count() <= WHOLE_CODE_UP_TO || !text.contains(' ') {
+		return chip.style("white-space", "nowrap").child(text);
+	}
+	let mut chip = chip;
+	for (index, word) in text.split(' ').enumerate() {
+		if index > 0 {
+			chip = chip.child(" ");
+		}
+		chip = chip.child(Span(word.to_owned()).style("white-space", "nowrap"));
+	}
+	chip
 }
 
 /// The one sun button, on a 2px ink edge with its offset block, as the
@@ -1315,7 +1363,12 @@ fn link_well(link: &str) -> Element {
 			.child(Span(format!("{scheme}//")).style("white-space", "nowrap"))
 			.child(Element::void("wbr"));
 	}
-	let words = words.child(url(rest));
+	let words = words.child(seams_as(
+		rest,
+		URL_AFTER,
+		URL_BEFORE,
+		&format!("{INK} {LINK_LINE}"),
+	));
 	well()
 		.class("mb-5 py-3")
 		.child(fine("Or open this link in your browser:").class("mb-1"))
@@ -1763,8 +1816,24 @@ mod tests {
 			key_rotated_without_previous_key: false,
 		});
 
+		let confirm = render_confirm_email_code(&SignInCodeEmail {
+			app_name: "LeptosKit Cloud",
+			origin: Some(origin),
+			recipient: "ada@acme.dev",
+			code: "842917",
+			expires_minutes: 10,
+		});
+		let waitlist = waitlist_admission_mail(
+			"dave@acme.dev".to_owned(),
+			"dave",
+			"pro",
+			"https://cloud.example.com",
+		);
+
 		let samples: &[(&str, &str, Option<&str>)] = &[
 			("01_sign_in_code", &sign_in.text, sign_in.html.as_deref()),
+			("10_confirmation_code", &confirm.text, confirm.html.as_deref()),
+			("11_waitlist_welcome", &waitlist.text, waitlist.html.as_deref()),
 			(
 				"02_organization_invitation",
 				&invite.text,
@@ -1816,6 +1885,9 @@ mod tests {
 			let html = html.expect("HTML version");
 			assert!(!text.is_empty(), "{name} has plain-text fallback");
 			assert!(html.starts_with("<!DOCTYPE html"), "{name} has DOCTYPE");
+			// Code in the HTML is a chip: a backtick there is markup
+			// that wasn't drawn.
+			assert!(!read(html).contains('`'), "{name} draws its code as chips");
 			if let Some(dir) = &export_dir {
 				let path = std::path::Path::new(dir);
 				std::fs::write(path.join(format!("{name}.html")), html).unwrap();
@@ -1921,7 +1993,9 @@ mod tests {
 		assert!(!rendered.text.contains("everywhere"));
 		let html = rendered.html.expect("HTML version");
 		assert!(html.contains("Open your account"));
-		assert!(html.contains("2026\u{2011}12\u{2011}10\u{a0}14:05\u{a0}UTC"));
+		// The date and time is held on one line, its time in the mono.
+		assert!(html.contains("white-space:nowrap\">2026-12-10 <span"));
+		assert!(html.contains(">14:05</span> UTC"));
 		assert!(html.contains("still signed in on"));
 		assert!(
 			html.contains("Didn&#x27;t recognise this?") || html.contains("Didn't recognise this?")

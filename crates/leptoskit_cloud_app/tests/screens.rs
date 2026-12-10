@@ -3100,7 +3100,7 @@ fn granting_a_plan_says_why_the_server_refused() {
 	let plans = vec![("pro".to_owned(), "Pro".to_owned())];
 	let refusals = [
 		(
-			"organization_not_found: there is no `acme` organisation",
+			"organization_not_found: there is no organisation `acme`",
 			"✕ There's no organisation called acme.",
 		),
 		(

@@ -1490,7 +1490,7 @@ fn admitting(
 /// How long a grant lasts, in a sentence's words: `until 3 Jan 2027`.
 fn until(expires_at: Option<&Timestamp>) -> String {
 	expires_at.map_or_else(
-		|| "until it's taken away".to_owned(),
+		|| "until it's revoked".to_owned(),
 		|ends| format!("until {}", date(ends)),
 	)
 }
@@ -1917,7 +1917,7 @@ mod tests {
 			"They pay for a subscription; a grant is not given to an organisation that pays."
 		);
 		assert_eq!(
-			said("organization_not_found: there is no `acme` organisation"),
+			said("organization_not_found: there is no organisation `acme`"),
 			"There's no organisation called acme."
 		);
 		assert_eq!(

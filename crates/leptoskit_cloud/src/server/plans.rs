@@ -940,7 +940,7 @@ async fn organization_named(
 ) -> rpc::Result<Org> {
 	Org::by_slug(db, slug).await?.ok_or_else(|| {
 		rpc::Error::not_found(format!(
-			"organization_not_found: there is no `{}` organisation",
+			"organization_not_found: there is no organisation `{}`",
 			super::shown(slug)
 		))
 	})
