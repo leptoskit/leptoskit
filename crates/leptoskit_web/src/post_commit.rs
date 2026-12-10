@@ -423,271 +423,64 @@ fn follow_the_viewport(window: &web_sys::Window) {
 }
 
 fn scroll_after_render() {
-	queue_microtask(|| {
-		const APPLIED: &str = "data-lk-scrolled";
-
-		let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-			return;
-		};
-		let Ok(targets) = document.query_selector_all("[data-lk-scroll]") else {
-			return;
-		};
-
-		for index in 0..targets.length() {
-			let Some(element) = targets
-				.item(index)
-				.and_then(|node| node.dyn_into::<web_sys::Element>().ok())
-			else {
-				continue;
-			};
-			let Some(target) = element.get_attribute("data-lk-scroll") else {
-				continue;
-			};
-			if element.get_attribute(APPLIED).as_deref() == Some(target.as_str()) {
-				continue;
-			}
-
-			let mut parts = target.split(' ');
-			let (Some(Ok(x)), Some(Ok(y))) = (
-				parts.next().map(str::parse::<f64>),
-				parts.next().map(str::parse::<f64>),
-			) else {
-				continue;
-			};
-			let options = web_sys::ScrollToOptions::new();
-			options.set_left(x);
-			options.set_top(y);
-			options.set_behavior(if parts.next() == Some("smooth") {
-				web_sys::ScrollBehavior::Smooth
-			} else {
-				web_sys::ScrollBehavior::Instant
-			});
-
-			element.scroll_to_with_scroll_to_options(&options);
-			let _ = element.set_attribute(APPLIED, &target);
-		}
-	});
+	queue_microtask(scroll_requested);
 }
 
 fn reveal_after_render() {
 	queue_microtask(|| {
 		thread_local! {
-			static ANSWERED: Cell<u64> = const { Cell::new(0) };
+			static ANSWERED: Cell<f64> = const { Cell::new(0.0) };
 		}
 
-		let Some(window) = web_sys::window() else {
-			return;
-		};
-		let Some(document) = window.document() else {
-			return;
-		};
-		let Ok(candidates) = document.query_selector_all("[data-lk-reveal]") else {
-			return;
-		};
-		let newest = (0..candidates.length())
-			.filter_map(|index| candidates.item(index)?.dyn_into::<web_sys::Element>().ok())
-			.filter_map(|element| {
-				let request = element.get_attribute("data-lk-reveal")?;
-				let (serial, align) = request.split_once(' ')?;
-				Some((serial.parse::<u64>().ok()?, align.to_owned(), element))
-			})
-			.max_by_key(|(serial, ..)| *serial);
-		let Some((serial, align, target)) = newest.filter(|(serial, ..)| *serial > ANSWERED.get())
-		else {
-			return;
-		};
-		ANSWERED.set(serial);
-
-		let still = window
-			.match_media("(prefers-reduced-motion: reduce)")
-			.ok()
-			.flatten()
-			.is_some_and(|query| query.matches());
-		reveal_in_scrollers(
-			&window,
-			&target,
-			&align,
-			if still {
-				web_sys::ScrollBehavior::Instant
-			} else {
-				web_sys::ScrollBehavior::Smooth
-			},
-		);
+		ANSWERED.set(reveal_newest(ANSWERED.get()));
 	});
-}
-
-/// Scrolls `target` into view in its nearest scroller on each axis, and in
-/// nothing else. `scrollIntoView` would scroll every ancestor, including
-/// one with `overflow: hidden`, which a pointer can't scroll back: a pane
-/// that clips its content would hide what sits above the target, such as a
-/// toolbar, for good. Where no element scrolls on an axis, the page does.
-fn reveal_in_scrollers(
-	window: &web_sys::Window,
-	target: &web_sys::Element,
-	align: &str,
-	behavior: web_sys::ScrollBehavior,
-) {
-	let scrolls = |value: String| value == "auto" || value == "scroll";
-	let mut vertical = None;
-	let mut horizontal = None;
-	let mut node = target.parent_element();
-	while let Some(element) = node {
-		if vertical.is_some() && horizontal.is_some() {
-			break;
-		}
-		if let Some(style) = window.get_computed_style(&element).ok().flatten() {
-			if vertical.is_none()
-				&& element.scroll_height() > element.client_height()
-				&& scrolls(style.get_property_value("overflow-y").unwrap_or_default())
-			{
-				vertical = Some(element.clone());
-			}
-			if horizontal.is_none()
-				&& element.scroll_width() > element.client_width()
-				&& scrolls(style.get_property_value("overflow-x").unwrap_or_default())
-			{
-				horizontal = Some(element.clone());
-			}
-		}
-		node = element.parent_element();
-	}
-	let page = window
-		.document()
-		.and_then(|document| document.scrolling_element());
-	let rect = target.get_bounding_client_rect();
-
-	// Where the scroller's visible box starts and how long it is on an
-	// axis: its padding box, or the window for the page.
-	let place = |scroller: &web_sys::Element, down: bool| -> (f64, f64, f64) {
-		let is_page = page.as_ref() == Some(scroller);
-		let bounds = scroller.get_bounding_client_rect();
-		if down {
-			let start = if is_page {
-				0.0
-			} else {
-				bounds.top() + f64::from(scroller.client_top())
-			};
-			(
-				start,
-				f64::from(scroller.client_height()),
-				f64::from(scroller.scroll_top()),
-			)
-		} else {
-			let start = if is_page {
-				0.0
-			} else {
-				bounds.left() + f64::from(scroller.client_left())
-			};
-			(
-				start,
-				f64::from(scroller.client_width()),
-				f64::from(scroller.scroll_left()),
-			)
-		}
-	};
-	// The scroll position that brings `low..high` into a view `size` long.
-	let next = |low: f64, high: f64, size: f64, current: f64, align: &str| -> Option<f64> {
-		let length = high - low;
-		match align {
-			"start" => Some(current + low),
-			"center" => Some(current + low - (size - length) / 2.0),
-			"end" => Some(current + high - size),
-			_ if low < 0.0 || length > size => Some(current + low),
-			_ if high > size => Some(current + high - size),
-			_ => None,
-		}
-	};
-
-	if let Some(scroller) = vertical.or_else(|| page.clone()) {
-		let (start, size, current) = place(&scroller, true);
-		if let Some(top) = next(
-			rect.top() - start,
-			rect.bottom() - start,
-			size,
-			current,
-			align,
-		) {
-			let options = web_sys::ScrollToOptions::new();
-			options.set_top(top.max(0.0));
-			options.set_behavior(behavior);
-			scroller.scroll_to_with_scroll_to_options(&options);
-		}
-	}
-	if let Some(scroller) = horizontal.or_else(|| page.clone()) {
-		let (start, size, current) = place(&scroller, false);
-		if let Some(left) = next(
-			rect.left() - start,
-			rect.right() - start,
-			size,
-			current,
-			"nearest",
-		) {
-			let options = web_sys::ScrollToOptions::new();
-			options.set_left(left.max(0.0));
-			options.set_behavior(behavior);
-			scroller.scroll_to_with_scroll_to_options(&options);
-		}
-	}
 }
 
 fn focus_after_render() {
 	request_animation_frame(|| {
-		let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-			return;
-		};
-		if focus_requested(&document) {
-			return;
+		thread_local! {
+			static ANSWERED: Cell<f64> = const { Cell::new(0.0) };
 		}
 
-		let Ok(candidates) = document.query_selector_all("[data-lk-focus]") else {
-			return;
-		};
-		let target = candidates
-			.length()
-			.checked_sub(1)
-			.and_then(|last| candidates.item(last))
-			.and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok());
-
-		if let Some(target) = target {
-			let active = document.active_element();
-			if active.as_ref() != Some(target.as_ref()) {
-				let _ = target.focus();
-			}
-		}
+		ANSWERED.set(focus_newest(ANSWERED.get()));
 	});
 }
 
-fn focus_requested(document: &web_sys::Document) -> bool {
-	thread_local! {
-		static ANSWERED: Cell<u64> = const { Cell::new(0) };
-	}
-
-	let Ok(candidates) = document.query_selector_all("[data-lk-focus-request]") else {
-		return false;
-	};
-	let newest = (0..candidates.length())
-		.filter_map(|index| {
-			candidates
-				.item(index)?
-				.dyn_into::<web_sys::HtmlElement>()
-				.ok()
-		})
-		.filter_map(|element| {
-			let serial = element
-				.get_attribute("data-lk-focus-request")?
-				.parse::<u64>()
-				.ok()?;
-			Some((serial, element))
-		})
-		.max_by_key(|(serial, _)| *serial);
-	let Some((serial, target)) = newest.filter(|(serial, _)| *serial > ANSWERED.get()) else {
-		return false;
-	};
-	ANSWERED.set(serial);
-
-	if target.tab_index() < 0 && !target.has_attribute("tabindex") {
-		let _ = target.set_attribute("tabindex", "-1");
-	}
-	let _ = target.focus();
-	true
+// Scroll, reveal and focus requests, in script: as `web_sys` calls they
+// would cost the download several times their size.
+//
+// `scroll()` scrolls each `data-lk-scroll` element ("<x> <y> [smooth]") to
+// its offset once per request, marking it with `data-lk-scrolled`.
+//
+// `reveal(answered)` reveals the element with the newest `data-lk-reveal`
+// request ("<serial> <align>") past `answered`, and answers the newest serial
+// seen. It scrolls the element into view in its nearest scroller on each
+// axis, and in nothing else, aligned on the vertical axis by the request
+// ("start", "center", "end", or nearest), at once when the person asks for
+// reduced motion. `scrollIntoView` would scroll every ancestor, including one
+// with `overflow: hidden`, which a pointer can't scroll back: a pane that
+// clips its content would hide what sits above the target, such as a
+// toolbar, for good. Where no element scrolls on an axis, the page does.
+//
+// `focus(answered)` focuses the element with the newest `data-lk-focus-request`
+// serial past `answered` (making it focusable when it isn't) and answers that
+// serial. With no new request it focuses the last `data-lk-focus` element
+// unless it already has focus, and answers `answered`.
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function scroll(){for(const e of document.querySelectorAll("[data-lk-scroll]")){const t=e.getAttribute("data-lk-scroll"),[x,y,s]=t.split(" ");if(t!=e.getAttribute("data-lk-scrolled")){e.scrollTo({left:+x,top:+y,behavior:s?"smooth":"instant"});e.setAttribute("data-lk-scrolled",t)}}}
+export function reveal(n){let t,a,m=n;for(const e of document.querySelectorAll("[data-lk-reveal]")){const[k,l]=e.getAttribute("data-lk-reveal").split(" ");if(+k>m&&l){m=+k;t=e;a=l}}if(!t)return n;
+const p=document.scrollingElement,r=t.getBoundingClientRect(),b=matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth";
+for(const d of[1,0]){const k=d?"Height":"Width";let o=t.parentElement;while(o&&!(o["scroll"+k]>o["client"+k]&&/auto|scroll/.test(getComputedStyle(o)[d?"overflowY":"overflowX"])))o=o.parentElement;o=o||p;if(!o)continue;
+const q=o.getBoundingClientRect(),s=o==p?0:d?q.top+o.clientTop:q.left+o.clientLeft,z=o["client"+k],c=d?o.scrollTop:o.scrollLeft,l=(d?r.top:r.left)-s,h=(d?r.bottom:r.right)-s,g=h-l,w=d?a:"",
+v=w=="start"?c+l:w=="center"?c+l-(z-g)/2:w=="end"?c+h-z:l<0||g>z?c+l:h>z?c+h-z:null;if(v!=null)o.scrollTo({[d?"top":"left"]:Math.max(0,v),behavior:b})}return m}
+export function focus(n){let t,m=n;for(const e of document.querySelectorAll("[data-lk-focus-request]")){const k=+e.getAttribute("data-lk-focus-request");if(k>n&&k>=m){m=k;t=e}}
+if(t){t.tabIndex<0&&!t.hasAttribute("tabindex")&&t.setAttribute("tabindex","-1");t.focus();return m}const f=document.querySelectorAll("[data-lk-focus]"),l=f[f.length-1];l&&l!=document.activeElement&&l.focus();return n}
+"#)]
+extern "C" {
+	#[wasm_bindgen(js_name = scroll)]
+	fn scroll_requested();
+	#[wasm_bindgen(js_name = reveal)]
+	fn reveal_newest(answered: f64) -> f64;
+	#[wasm_bindgen(js_name = focus)]
+	fn focus_newest(answered: f64) -> f64;
 }
