@@ -70,6 +70,10 @@ pub const TOKENS: &[Token] = &[
 	token("focus", "#b2412a", "#f08e76"),
 	// Sun: the primary button's fill (`button`, lettered in `button-text`).
 	token("sun", "#ffcc4d", "#f2c14e"),
+	// A tap's wash on a touch screen: sun, thin enough that every word it
+	// falls on keeps 4.5:1 (15% in light, 12% in dark, where sun over the
+	// dark grounds would sink `bad` and `ink-3` words).
+	token("tap", "#ffcc4d26", "#f2c14e1f"),
 	// Lilac: a margin note's edge rule, never text.
 	token("lilac", "#9c7bd4", "#b89ce6"),
 	// Mint: machinery. The wash is for what just changed: mint at 18% in
@@ -79,9 +83,9 @@ pub const TOKENS: &[Token] = &[
 	token("mint-wash", "#e0ede2", "#293338"),
 	// The back of a card stays ink in both appearances.
 	token("underside", "#34283f", "#34283f"),
-	// What dims the page behind a dialog: the ink, thinned, so the page
-	// reads through it in the palette's own hue, never a grey.
-	token("scrim", "#34283f8c", "#0d0a10b8"),
+	// What dims the page behind a dialog, in the palette's own values,
+	// never a grey: the ink at 55% in light, the dark paper at 85% in dark.
+	token("scrim", "#34283f8c", "#1b1720d9"),
 	// Its edge: the ink itself on light paper; in dark, where the ink is
 	// near the page, a line that shows the card is turned over.
 	token("underside-edge", "#34283f", "#827591"),
@@ -299,7 +303,7 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 #[must_use]
 pub fn document_css() -> String {
 	format!(
-		"{}{}html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}html,body{{-webkit-tap-highlight-color:color-mix(in oklch,var(--cloud-sun) 35%,transparent);margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
+		"{}{}html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}html,body{{-webkit-tap-highlight-color:var(--cloud-tap);margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
 		 var(--cloud-font-sketch);font-synthesis:none;overflow-wrap:break-word}}:focus-visible{{outline:2.5px dashed \
 		 var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
 		 focus-visible{{outline-offset:8px}}h1[tabindex=\"-1\"]:focus-visible,#page:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
@@ -307,7 +311,7 @@ pub fn document_css() -> String {
 		 dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}button:focus-visible:has(>[data-testid=copy-face]){{outline:none!important}}button:focus-visible>[data-testid=copy-face]{{outline:2.5px dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{align-items:flex-start!important;padding-top:2px}}[data-testid=top-bar]:has([aria-label=\"Where you are\"])>*{{align-self:flex-start!important}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}a[aria-current=page] [data-testid=crumb-text]{{-webkit-line-clamp:3}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{align-items:flex-start!important;padding-top:2px}}[data-testid=top-bar]:has([aria-label=\"Where you are\"])>*{{align-self:flex-start!important}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}@media (max-height:34rem) and (min-aspect-ratio:5/4) and (min-width:35rem),(max-height:34rem) and (min-aspect-ratio:5/4) and (pointer:fine),(max-height:17rem) and (pointer:fine){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;min-width:0!important}}[aria-label^=\"Console:\"]{{position:sticky;top:0;align-self:flex-start;max-height:100dvh;background-image:linear-gradient(var(--cloud-surface),var(--cloud-surface)),linear-gradient(var(--cloud-surface),var(--cloud-surface)),linear-gradient(color-mix(in oklch,var(--cloud-ink) 18%,transparent),transparent),linear-gradient(to top,color-mix(in oklch,var(--cloud-ink) 18%,transparent),transparent);background-position:center top,center bottom,center top,center bottom;background-size:100% 20px,100% 20px,100% 16px,100% 16px;background-repeat:no-repeat;background-attachment:local,local,scroll,scroll}}}}@media (pointer:coarse) and (max-width:767px) and (max-height:40rem){{[data-testid=console]:has(:is(input,textarea,select):focus) :is([data-testid=tab-bar],[data-testid=tab-rule]){{height:0!important;min-height:0!important;padding:0!important;overflow:hidden!important}}}}@media (prefers-reduced-motion:reduce){{[class~=transition-transform]{{transition:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media (pointer:coarse){{input,textarea,select{{font-size:16px!important}}}}@media \
 		 (forced-colors:active){{:focus-visible,:focus-visible>[data-testid=copy-face],:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
@@ -497,7 +501,7 @@ const DROP_IN: &str = ":where([data-testid=account] h1,[data-testid=organization
                        ext-decoration-thickness:2px;text-underline-offset:.22em}@media (hover:hover){\
                        :is([data-testid=account],[data-testid=organization-settings]) [class~=\"bo\
                        rder-b-2\"][class~=\"border-[var(--cloud-coral)]\"]:hover{text-decoration\
-                       -color:var(--cloud-link-hover);text-decoration-thickness:3px}}:is([data-testid=account],[data-testid=organization-settings]) [class~=flex-row]>[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{align-self:center!important}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]:focus-visible{border-radius:8px}:is([data-tes\
+                       -color:var(--cloud-link-hover);text-decoration-thickness:3px}}:is([data-testid=account],[data-testid=organization-settings]) [class~=flex-row]>[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{align-self:center!important}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{border-radius:8px}:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]::before{content:\"\";flex-shrink:0;width:6px;height:6px;margin:8px 5px 0;border-radius:50%;background-color:var(--cloud-ink-3)}:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]>*{flex:1 1 0%;min-width:0}:is([data-testid=account],[data-testid=organization-settings]) input[aria-invalid=true]{border:2px solid var(--cloud-bad)!important}:is([data-tes\
                        tid=account],[data-testid=organization-settings]) [role=alert][class~=\"bord\
                        er-0\"]::before{content:\"\";flex-shrink:0;width:16px;height:16px;margin-t\
                        op:4px;background-color:currentColor;forced-color-adjust:none;-webkit-mask:\
@@ -535,6 +539,9 @@ pub const PAGE: &str = "bg-[var(--cloud-paper)] text-[var(--cloud-ink)]";
 /// A card: surface, hairline border, rounded, padded.
 pub const CARD: &str = "flex-col gap-3 rounded-xl border border-[var(--cloud-line)] \
                         bg-[var(--cloud-surface)] p-4 md:p-5";
+/// A page's head: its title and the sentence or facts under it, 4px
+/// apart on every page, so moving between pages the lede never jumps.
+pub const PAGE_HEAD: &str = "flex-col gap-1";
 /// A field that takes a count, such as uses or days: a few digits wide at
 /// every width, its hint keeping its column's measure.
 pub const NUMBER_INPUT: &str = "max-w-[8rem]";
@@ -979,7 +986,7 @@ pub const NOTE_HEAD: &str = "flex-row items-center gap-1.5 text-[var(--cloud-ink
 pub const SLUG_PATH: &str = FIGURE_QUIET;
 /// A section of a page, as a tab on the dashed rule: an environment's
 /// Overview, App users and App organisations.
-pub const SECTION_TAB: &str = "min-h-11 -mb-px flex-col justify-center rounded-none \
+pub const SECTION_TAB: &str = "min-h-11 -mb-px flex-col justify-center rounded-t-lg \
                                border-b-[3px] border-transparent px-2 text-[15px] \
                                text-[var(--cloud-ink-3)] hover:text-[var(--cloud-ink)] \
                                active:text-[var(--cloud-ink)] active:translate-y-px \
@@ -987,7 +994,7 @@ pub const SECTION_TAB: &str = "min-h-11 -mb-px flex-col justify-center rounded-n
 /// The section you're on: ink words over a square-ended 3px coral bar,
 /// as wide as the tab and lying on the dashed rule, as the shared language
 /// marks a chosen tab and the drop-ins' tabs draw theirs (`own_look`).
-pub const SECTION_TAB_CURRENT: &str = "min-h-11 -mb-px flex-col justify-center rounded-none \
+pub const SECTION_TAB_CURRENT: &str = "min-h-11 -mb-px flex-col justify-center rounded-t-lg \
                                        border-b-[3px] border-[var(--cloud-coral)] px-2 \
                                        text-[15px] text-[var(--cloud-ink)] cursor-pointer \
                                        active:translate-y-px";
@@ -1080,7 +1087,8 @@ pub const FIELD_ERROR: &str = "text-[15px] leading-normal text-[var(--cloud-bad)
 /// A choice in a radio group, at rest.
 pub const CHOICE: &str = "min-h-11 flex-row items-center gap-2 rounded-lg border \
                           border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 \
-                          text-[15px] text-[var(--cloud-ink-2)] active:translate-y-px";
+                          text-[15px] text-[var(--cloud-ink-2)] active:text-[var(--cloud-ink)] \
+                          active:translate-y-px";
 /// The empty ring before an unchosen choice's name, where the chosen one's
 /// ✓ goes: the radio's cue, in the control line.
 pub const CHOICE_RING: &str = "h-3.5 w-3.5 rounded-full border border-[var(--cloud-control-line)]";

@@ -228,7 +228,7 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 	// organisation's settings do.
 	let named = |name: &str| {
 		View()
-			.class("flex-col gap-1")
+			.class(style::PAGE_HEAD)
 			.child(Heading(1, "Billing").class(style::PAGE_TITLE))
 			.child(Text(format!("Plan and usage for {name}.")).class(style::SECONDARY))
 	};
@@ -353,19 +353,34 @@ fn eyebrow(words: &str) -> Element {
 /// subscription pays for. Its cap stays at zero, so there's none to set,
 /// and once what it includes is used up, the plan is.
 /// How a stop at the cap ends besides next month, as the server's
-/// refusals and the stopped environment's card say it: " or until …", or
-/// nothing while the console doesn't know whether this cloud takes payment.
-fn way_on(billing: &Billing) -> String {
+/// refusals and the stopped environment's card say it (one
+/// [`PastTheCap`](leptoskit_cloud::billing::PastTheCap) for all three):
+/// " or until …", or nothing while the console doesn't know whether this
+/// cloud takes payment. Said to an operator, the grant is theirs to give.
+fn way_on(billing: &Billing, operator: bool) -> String {
+	use leptoskit_cloud::billing::PastTheCap;
 	let Load::Ready(subscription) = &billing.subscription else {
 		return String::new();
 	};
 	let org = &billing.organization.name;
-	if !(subscription.payments || subscription.solana_payments) {
-		format!(" or until this cloud's operators grant {org} another plan")
-	} else if nothing_pays(billing) {
-		format!(" or until {org} moves to a paid plan")
-	} else {
-		" or until the cap is raised".to_owned()
+	let free = matches!(
+		&billing.plans,
+		Load::Ready(plans) if plans
+			.plans
+			.iter()
+			.any(|plan| plan.id == billing.organization.plan && plan.monthly == Some(0))
+	);
+	let sells = subscription.payments || subscription.solana_payments;
+	match PastTheCap::of(sells, free, nothing_pays(billing)) {
+		PastTheCap::CapRaised => " or until the cap is raised".to_owned(),
+		PastTheCap::PaidPlan => format!(" or until {org} moves to a paid plan"),
+		PastTheCap::Subscription => " or until a subscription pays for more".to_owned(),
+		PastTheCap::OperatorsGrant if operator => {
+			format!(" or until you or another operator grants {org} another plan")
+		}
+		PastTheCap::OperatorsGrant => {
+			format!(" or until this cloud's operators grant {org} another plan")
+		}
 	}
 }
 
@@ -493,8 +508,8 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 			.child(
 				Text(if operator {
 					format!(
-						"This cloud doesn't take payment. As one of its operators, you can grant {} \
-						 another plan.",
+						"This cloud doesn't take payment. As one of this cloud's operators, you can \
+						 grant {} another plan.",
 						billing.organization.name
 					)
 				} else {
@@ -1440,7 +1455,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 				"nothing new ships, and {}'s environments stay stopped until {until}{}. Their \
 				 data, domains and secrets are kept.",
 				billing.organization.name,
-				way_on(billing)
+				way_on(billing, matches!(console.me(), Load::Ready(me) if me.operator))
 			),
 		));
 	}
@@ -1692,7 +1707,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 						 data, domains and secrets are kept.",
 						billing.organization.name,
 						crate::data::next_month(&report.period),
-						way_on(billing)
+						way_on(billing, matches!(console.me(), Load::Ready(me) if me.operator))
 					),
 				)
 			});

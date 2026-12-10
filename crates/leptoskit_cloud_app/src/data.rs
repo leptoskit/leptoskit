@@ -91,7 +91,7 @@ pub const NO_CHARGE_GRANTED: &str =
 
 /// [`NO_CHARGE_GRANTED`], said to one of those operators.
 pub const NO_CHARGE_GRANTED_BY_YOU: &str =
-	"Nothing here charges you: as one of this cloud's operators, you grant its other plans.";
+	"Nothing here charges you, and as one of this cloud's operators, you can grant another plan.";
 
 /// [`NO_CHARGE`] before the console knows whether this cloud takes payment.
 pub const NO_CHARGE_PLAIN: &str = "Nothing charges you for it.";

@@ -172,11 +172,14 @@ pub fn status_lead(tone: Tone, lead: Vec<Element>, rest: Element) -> Element {
 /// [`status_lead`] with plain words: `lead` in the state's colour, `rest`
 /// in the secondary ink with its figures and sums in mono.
 pub fn status_said(tone: Tone, lead: &str, rest: &str) -> Element {
-	status_lead(
-		tone,
-		vec![Text(lead.to_owned()).class(style::STATE_WORDS)],
-		figured(rest, style::SECONDARY, style::FIGURE_INLINE),
-	)
+	// Code in the sentence is chipped as anywhere else (`prose`, which sets
+	// figures as `figured` does).
+	let rest = if rest.contains('`') {
+		prose(rest, style::SECONDARY)
+	} else {
+		figured(rest, style::SECONDARY, style::FIGURE_INLINE)
+	};
+	status_lead(tone, vec![Text(lead.to_owned()).class(style::STATE_WORDS)], rest)
 }
 
 /// A sentence that says something went wrong, announced as it appears, with

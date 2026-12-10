@@ -2683,7 +2683,11 @@ fn cloud_env_wake_defaults_to_environment_and_formats_output() {
 		staging,
 		json!({ "queued": false, "environment": "staging" })
 	);
-	assert_eq!(ship::wake_text(&staging), "staging is already awake.");
+	assert_eq!(
+		ship::wake_text(&staging),
+		"staging isn't hibernating, so there's nothing to wake: a process asleep when idle wakes \
+		 at its next request."
+	);
 
 	// Positional environment overrides `-e`.
 	let preview = execute(&parsed(&["env", "wake", "preview", "-e", "staging"]), &ctx).unwrap();
@@ -3604,9 +3608,23 @@ fn a_scale_change_says_what_it_did() {
 			 production --org acme` starts it.",
 		),
 		(
+			json!({
+				"changed": true,
+				"shipped": true,
+				"suspended": "plan_limit_exceeded",
+				"still_over": [{
+					"process": "worker",
+					"fits": {"size": "xs", "min": 0, "max": 1, "sleep": "when-idle"},
+				}],
+			}),
+			"production stays stopped: `worker` is still over its plan's limits. Change it too: \
+			 `lk cloud env update production --process worker --size xs --min 0 --max 1 --sleep \
+			 when-idle --org acme`.",
+		),
+		(
 			json!({"changed": true, "shipped": true, "suspended": "plan_limit_exceeded"}),
-			"production stays stopped: another of its processes is still over its plan's limits. \
-			 Change that one's scale too, and it starts again.",
+			"Every process fits production's plan now, and it's still stopped: `lk cloud env wake \
+			 production --org acme` starts it.",
 		),
 	] {
 		assert_eq!(

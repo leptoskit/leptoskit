@@ -102,7 +102,8 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 		.test_id("operator")
 		.child(
 			View()
-				.class("flex-col gap-2 w-full")
+				.class(style::PAGE_HEAD)
+				.class("w-full")
 				.child(
 					// Refresh's words on the title's baseline.
 					View()
@@ -122,6 +123,14 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 					)
 						.class(style::SECONDARY),
 				),
+		)
+		// Stacked on a phone, the waitlist and the grants are screens
+		// down under the invite form: these take focus to their headings.
+		.child(
+			View()
+				.class("flex-row flex-wrap gap-x-6 -my-2 md:hidden")
+				.child(jump(console, "Waitlist ↓", "operator-waitlist"))
+				.child(jump(console, "Plan grants ↓", "operator-grants")),
 		)
 		// Its cards are one stack, 16px apart, as cards stack everywhere.
 		.child(
@@ -518,6 +527,23 @@ fn edit_rows(state: &OperatorState, edit: OperatorEdit, back: Option<OperatorCon
 
 	state.edit.set(edit);
 	state.row_focus.request();
+}
+
+/// A same-page jump to `card`: focus lands on its heading, which brings
+/// it into view.
+fn jump(console: &Console, words: &'static str, card: &'static str) -> Element {
+	let state = console.operator;
+	focus_ring(
+		console.focus,
+		match card {
+			"operator-waitlist" => "operator-jump-waitlist",
+			_ => "operator-jump-grants",
+		},
+		plain_button(Kind::Quiet, words, None, move || {
+			state.landing.set(Some(card));
+			state.card_focus.request();
+		}),
+	)
 }
 
 /// Closes the rows after an action that removed the control that had

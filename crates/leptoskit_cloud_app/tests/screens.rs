@@ -3747,6 +3747,7 @@ fn environment(
 		revision: 3,
 		scale_differs: kind == EnvironmentKind::Staging,
 		restarts: false,
+		still_over: Vec::new(),
 		created_at: serde_json::from_value(json!(created)).expect("a time"),
 		updated_at: serde_json::from_value(json!("2026-11-20T09:30:00Z")).expect("a time"),
 	}

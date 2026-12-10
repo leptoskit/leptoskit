@@ -67,6 +67,35 @@ impl std::fmt::Display for Rejected {
 	}
 }
 
+impl Rejected {
+	/// This refusal with `scope` (` --org acme --project shop`) added to
+	/// each `lk cloud` command it quotes that names neither, so the command
+	/// reaches what the person typed.
+	#[must_use]
+	pub fn scoped(mut self, scope: &str) -> Self {
+		if scope.is_empty() {
+			return self;
+		}
+		let mut out = String::with_capacity(self.message.len());
+		for (index, part) in self.message.split('`').enumerate() {
+			if index > 0 {
+				out.push('`');
+			}
+			out.push_str(part);
+			let quoted = index % 2 == 1;
+			if quoted
+				&& part.starts_with("lk cloud ")
+				&& !part.contains("--org")
+				&& !part.contains("--project")
+			{
+				out.push_str(scope);
+			}
+		}
+		self.message = out;
+		self
+	}
+}
+
 impl std::error::Error for Rejected {}
 
 fn message(code: &str) -> Option<&'static str> {
@@ -79,7 +108,7 @@ fn message(code: &str) -> Option<&'static str> {
 		"project_not_found" => "Project not found. Check `lk cloud project list`.",
 		"environment_not_found" => "Environment not found. Check `lk cloud env list`.",
 		"insufficient_role" => {
-			"Your role doesn't allow this. Ask an organization owner for access."
+			"Your role doesn't allow this. Ask an owner or an admin of the organization for access."
 		}
 		"insufficient_scope" => {
 			"This token doesn't allow this. Use a token with the required scope."
@@ -132,7 +161,8 @@ fn message(code: &str) -> Option<&'static str> {
 			 grant or active subscription. Check `lk cloud billing status`."
 		}
 		"invitation_invalid" => {
-			"That invitation is no longer valid. Ask an organization owner for a new invitation."
+			"That invitation is no longer valid. Ask an owner or an admin of the organization for a new \
+			 invitation."
 		}
 		"invitation_not_found" => "Invitation not found. Check `lk cloud org invitations`.",
 		"member_not_found" => "Member not found. Check `lk cloud org members`.",
@@ -430,4 +460,25 @@ pub(super) fn put(
 		 again."
 	);
 	Ok(())
+}
+
+#[cfg(test)]
+mod scope_tests {
+	use super::Rejected;
+
+	#[test]
+	fn a_refusal_s_commands_keep_the_scope_typed() {
+		let rejected = Rejected {
+			status: 409,
+			code: "plan_limit_exceeded".to_owned(),
+			message: "`production` is over: change it with `lk cloud env update production --max 1`, \
+			          or see `lk cloud usage --org acme`"
+				.to_owned(),
+		};
+		assert_eq!(
+			rejected.scoped(" --org acme --project shop").to_string(),
+			"`production` is over: change it with `lk cloud env update production --max 1 --org \
+			 acme --project shop`, or see `lk cloud usage --org acme`"
+		);
+	}
 }

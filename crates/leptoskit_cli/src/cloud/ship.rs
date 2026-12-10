@@ -516,6 +516,9 @@ pub(super) fn wake_text(result: &Value) -> String {
 	if result["queued"].as_bool() == Some(true) {
 		format!("Waking {environment} (release job queued).")
 	} else {
-		format!("{environment} is already awake.")
+		format!(
+			"{environment} isn't hibernating, so there's nothing to wake: a process asleep when \
+			 idle wakes at its next request."
+		)
 	}
 }

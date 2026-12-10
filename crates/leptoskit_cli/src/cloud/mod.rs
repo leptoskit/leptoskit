@@ -600,7 +600,14 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 		return external::run_external(args, argv);
 	}
 	let context = Context::load(args)?;
-	let result = execute(args, &context)?;
+	let result = execute(args, &context).map_err(|error| {
+		// A command the cloud's refusal suggests reaches the environment
+		// the person typed: it carries their `--org` and `--project`.
+		match error.downcast::<transport::Rejected>() {
+			Ok(rejected) => anyhow::Error::new(rejected.scoped(&scope_flags(args))),
+			Err(error) => error,
+		}
+	})?;
 	if args.json {
 		anstream::println!("{}", serde_json::to_string_pretty(&result)?);
 		return Ok(());
@@ -640,6 +647,15 @@ fn format_human(args: &CloudArgs, result: &Value) -> String {
 			command: WaitlistCommand::Join,
 		} => waitlist_text(result),
 		_ => human(result),
+	}
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(items: &[String]) -> String {
+	match items {
+		[] => String::new(),
+		[one] => one.clone(),
+		[head @ .., last] => format!("{} and {last}", head.join(", ")),
 	}
 }
 
@@ -692,11 +708,42 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 	let changed = result["changed"].as_bool() != Some(false);
 	let restarts = result["restarts"].as_bool() == Some(true);
 	let shipped = result["shipped"].as_bool();
+	// Still stopped over the plan's limits: the processes the cloud says
+	// are still over them, each with a scale the plan allows.
+	let still_over: Vec<projects::ProcessOver> =
+		serde_json::from_value(result["still_over"].clone()).unwrap_or_default();
 	let then = match result["suspended"].as_str() {
-		Some("plan_limit_exceeded") => format!(
-			"{name} stays stopped: another of its processes is still over its plan's limits. \
-			 Change that one's scale too, and it starts again."
+		Some("plan_limit_exceeded") if still_over.is_empty() => format!(
+			"Every process fits {name}'s plan now, and it's still stopped: `lk cloud env wake \
+			 {name}{scope}` starts it."
 		),
+		Some("plan_limit_exceeded") => {
+			let names = still_over
+				.iter()
+				.map(|over| format!("`{}`", printable(&over.process)))
+				.collect::<Vec<_>>();
+			let commands = still_over
+				.iter()
+				.map(|over| {
+					let which = if over.process == "app" {
+						String::new()
+					} else {
+						format!(" --process {}", printable(&over.process))
+					};
+					format!("`lk cloud env update {name}{which} {}{scope}`", over.fits.flags())
+				})
+				.collect::<Vec<_>>();
+			let (is, it) = if names.len() == 1 {
+				("is", "it")
+			} else {
+				("are", "them")
+			};
+			format!(
+				"{name} stays stopped: {} {is} still over its plan's limits. Change {it} too: {}.",
+				and_list(&names),
+				commands.join("; ")
+			)
+		}
 		// The release the edit queued ends the hibernation.
 		Some("idle_hibernation") if restarts => {
 			format!("{name} was hibernating: it restarts at that scale now, which wakes it.")

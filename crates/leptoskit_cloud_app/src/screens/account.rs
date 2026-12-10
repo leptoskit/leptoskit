@@ -154,7 +154,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// which are card titles.
 		Part::Title => crate::style::CARD_HEADLINE,
 		// A field's label as the console's own: the reading size in ink.
-		Part::Label => "text-[15px] text-[var(--cloud-ink)]",
+		Part::Label => crate::style::FIELD_LABEL,
 		// The console's leading for its prose, so a drop-in reads like the
 		// pages around it.
 		Part::Subtitle | Part::SectionDescription | Part::Loading | Part::Empty => {
@@ -170,7 +170,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		}
 		Part::SecondaryButton | Part::ProviderButton => {
 			"self-start border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
-			 hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-surface)] active:translate-y-px"
+			 hover:bg-[var(--cloud-sunken)] active:translate-y-px"
 		}
 		// 15px, the body size; a touch screen's fields are 16px
 		// (`style::document_css`), so iOS doesn't zoom in on focus.
@@ -195,13 +195,13 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			 text-[var(--cloud-ink)] hover:opacity-100 hover:text-[var(--cloud-coral-text)]"
 		}
 		Part::NavigationItem => {
-			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-transparent \
+			"min-h-11 -mb-px justify-start rounded-t-lg border-b-[3px] border-transparent \
 			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink-3)] hover:bg-transparent \
 			 hover:text-[var(--cloud-ink)] active:text-[var(--cloud-ink)] \
 			 active:bg-transparent active:translate-y-px"
 		}
 		Part::NavigationItemActive => {
-			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-[var(--cloud-coral)] \
+			"min-h-11 -mb-px justify-start rounded-t-lg border-b-[3px] border-[var(--cloud-coral)] \
 			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink)] active:bg-transparent \
 			 active:translate-y-px"
 		}
@@ -214,7 +214,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// in the code face.
 		Part::Choice => {
 			"rounded-lg border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
-			 text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-surface)] \
+			 text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-surface)] active:text-[var(--cloud-ink)] \
 			 active:translate-y-px"
 		}
 		// A chosen toggle: ink on the well, with the drawn check the
@@ -226,15 +226,15 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::DangerButton => {
 			"min-h-11 self-start rounded-lg border border-[var(--cloud-bad)] \
 			 bg-[var(--cloud-surface)] px-4 py-2 text-[15px] text-[var(--cloud-bad)] \
-			 hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-surface)] active:translate-y-px"
+			 hover:bg-[var(--cloud-sunken)] active:translate-y-px"
 		}
 		Part::MenuItem => {
 			"rounded-lg text-[15px] text-[var(--cloud-ink)] hover:bg-[var(--cloud-sunken)] \
-			 active:bg-transparent active:translate-y-px"
+			 active:translate-y-px"
 		}
 		Part::MenuItemDanger => {
 			"rounded-lg text-[15px] text-[var(--cloud-bad)] hover:bg-[var(--cloud-sunken)] \
-			 active:bg-transparent active:translate-y-px"
+			 active:translate-y-px"
 		}
 		// A secret in a well, as the console's commands are, at the size an
 		// identifier standing alone is (`style::FIGURE`).
@@ -252,7 +252,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// What went wrong, as the console says it (`components::problem`):
 		// words in the bad ink after a drawn cross (`style::document_css`),
 		// no box of its own.
-		Part::Alert => {
+		Part::Alert | Part::FieldError => {
 			"max-w-[560px] flex-row items-start gap-2 border-0 bg-transparent px-0 py-0 \
 			 text-[15px] leading-normal text-[var(--cloud-bad)]"
 		}
@@ -261,10 +261,13 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::Badge => "border-[var(--cloud-line)] text-[var(--cloud-ink-2)]",
 		// Something to know, such as that a code was sent: said in the
 		// secondary ink as the console's own notes are (`style::SECONDARY`),
-		// with no box, so a box is kept for what's wrong.
+		// after the quiet info dot (`style::document_css`) where what went
+		// wrong has its cross, so the two are told apart by their marks
+		// and their inks, neither in a box. The field it's about names it
+		// as its description.
 		Part::Notice => {
-			"max-w-[560px] rounded-none border-0 bg-transparent px-0 py-0 text-[15px] \
-			 leading-normal text-[var(--cloud-ink-2)]"
+			"max-w-[560px] flex-row items-start rounded-none border-0 bg-transparent px-0 py-0 \
+			 text-[15px] leading-normal text-[var(--cloud-ink-2)]"
 		}
 		// The backup codes and what a client asks for sit in the console's
 		// well (`style::WELL`): sunken, with no line of its own.
@@ -275,10 +278,13 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// A dialog, such as the one that asks to confirm it's you: a console card
 		// (`style::CARD`) on the palette's scrim.
 		Part::Overlay => "bg-[var(--cloud-scrim)]",
+		// Over the scrim, a dialog's and a menu's edge is the control line,
+		// so it holds 3:1 where a card's hairline wouldn't.
 		Part::Card => {
-			"gap-5 rounded-xl border border-[var(--cloud-line)] bg-[var(--cloud-surface)] px-4 \
-			 py-4 md:px-5 md:py-5"
+			"gap-5 rounded-xl border border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
+			 px-4 py-4 md:px-5 md:py-5"
 		}
+		Part::Menu => "rounded-xl border-[var(--cloud-control-line)] bg-[var(--cloud-surface)]",
 		_ => return None,
 	})
 }

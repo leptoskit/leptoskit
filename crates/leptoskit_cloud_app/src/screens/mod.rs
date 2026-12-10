@@ -210,8 +210,12 @@ pub(crate) fn missing_page(sentence: String, links: Vec<(String, String)>) -> El
 		.class("flex-col items-start gap-3")
 		.class(style::PAGE_NARROW)
 		.child(empty_mark(crate::components::ICON_SEARCH))
-		.child(Heading(1, "Page not found").class(style::PAGE_TITLE))
-		.child(Text(sentence).class(style::SECONDARY))
+		.child(
+			View()
+				.class(style::PAGE_HEAD)
+				.child(Heading(1, "Page not found").class(style::PAGE_TITLE))
+				.child(Text(sentence).class(style::SECONDARY)),
+		)
 		.child(
 			View()
 				.class("flex-row flex-wrap gap-x-6")
@@ -764,8 +768,10 @@ pub(crate) fn fitting_scale(
 	let largest = limits.max_size.unwrap_or(Size::Xl);
 	let most = limits.max_replicas.unwrap_or(3);
 	match current {
-		// The server's refusal offers the same (`ProcessScale::within`).
-		Some(current) => current.within(largest, most, limits.require_sleep).flags(),
+		// The server's refusal offers the same, from the same function.
+		Some(current) => current
+			.within_plan(limits.max_size, limits.max_replicas, limits.require_sleep)
+			.flags(),
 		None => {
 			let min = u32::from(!limits.require_sleep);
 			leptoskit_cloud::projects::ProcessScale {

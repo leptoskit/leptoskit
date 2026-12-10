@@ -502,6 +502,14 @@ pub struct EnvironmentStatus {
 	/// out, its scale is over the plan's limits, or it hibernated unused.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub suspended: Option<crate::workers::SuspendReason>,
+	/// Stopped at the cap, how it starts again before next month.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub past_the_cap: Option<crate::billing::PastTheCap>,
+	/// Whether the scale saved for it waits for its next deployment: it
+	/// changed after the release it runs, or is starting, was made. A scale
+	/// the cloud restarted it at, or is restarting it at, doesn't.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub scale_pending: bool,
 }
 
 /// Starts uploading a source archive: says whether the organisation has

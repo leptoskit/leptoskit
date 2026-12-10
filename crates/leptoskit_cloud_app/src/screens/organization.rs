@@ -334,15 +334,15 @@ impl Messages for Words {
 		// a count of seconds.
 		if error.error == "rate_limited" {
 			return format!(
-				"Too many tries. {}",
+				"Too many tries from this network. {}",
 				super::sign_in::retry_sentence(error.retry_after)
 			);
 		}
 		// A wrong code may be entered again until its tries run out; the
 		// server doesn't say which it was, so the words cover both.
 		if error.error == "invalid_code" {
-			return "That code didn't work. Check it and enter it again; if it has expired, cancel \
-			        and start again for a new one."
+			return "That code didn't match, or it has expired. Check it and enter it again, or \
+			        cancel and start again for a new one."
 				.to_owned();
 		}
 		spelled(&English.error(error))

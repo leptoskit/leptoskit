@@ -38,6 +38,43 @@ pub struct MeterQuantity {
 	pub quantity: u64,
 }
 
+/// How an environment the cloud stopped at its organisation's cap starts
+/// again before next month: the one way the server's refusals, `lk cloud`
+/// and the console all name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PastTheCap {
+	/// A plan a subscription pays for: once its cap is raised.
+	CapRaised,
+	/// A free plan, where this cloud sells plans: once it moves to a paid
+	/// one.
+	PaidPlan,
+	/// A paid plan given without payment (a trial, a grant), where this
+	/// cloud sells plans: once a subscription pays for more.
+	Subscription,
+	/// Where this cloud takes no payment: once its operators grant another
+	/// plan.
+	OperatorsGrant,
+}
+
+impl PastTheCap {
+	/// The way past the cap for a plan that's `free` or that nothing pays
+	/// for (`unpaid`: free, or a paid plan given without payment), on a
+	/// cloud that `sells` plans or not.
+	#[must_use]
+	pub const fn of(sells: bool, free: bool, unpaid: bool) -> Self {
+		if !free && !unpaid {
+			Self::CapRaised
+		} else if !sells {
+			Self::OperatorsGrant
+		} else if free {
+			Self::PaidPlan
+		} else {
+			Self::Subscription
+		}
+	}
+}
+
 /// What an organisation on a plan may have at once. `None` is no limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanLimits {

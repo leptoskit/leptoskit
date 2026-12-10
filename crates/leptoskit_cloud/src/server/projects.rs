@@ -79,6 +79,7 @@ fn environment_summary(environment: &Environment) -> EnvironmentSummary {
 		revision: environment.revision,
 		scale_differs: environment.scale_differs,
 		restarts: false,
+		still_over: Vec::new(),
 		created_at: environment.created_at,
 		updated_at: environment.updated_at,
 	}
@@ -443,8 +444,24 @@ pub(crate) async fn update_environment(
 		.await?;
 	}
 
+	// Stopped over the limits after the change, the processes still over
+	// them, so the reply names what to change next.
+	let environment_id = row.id;
+	let still_over = if crate::tables::Placement::query()
+		.filter(|placement| placement.environment_id.eq(environment_id))
+		.first(cx.tx())
+		.await?
+		.is_some_and(|placement| {
+			placement.suspended_reason.as_deref() == Some("plan_limit_exceeded")
+		}) {
+		super::billing::over_limits(services.shipping(), &access.organization, &row.scale.0)
+	} else {
+		Vec::new()
+	};
+
 	Ok(EnvironmentSummary {
 		restarts,
+		still_over,
 		..environment_summary(&row)
 	})
 }

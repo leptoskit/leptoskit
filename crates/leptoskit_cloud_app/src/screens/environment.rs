@@ -271,7 +271,8 @@ pub fn build(
 					.class("flex-col gap-3")
 					.child(
 						View()
-							.class("flex-col gap-1 items-start")
+							.class(style::PAGE_HEAD)
+							.class("items-start")
 							.child(
 								Heading(1, place.environment.name.clone())
 									.class(style::PAGE_TITLE)
@@ -494,7 +495,18 @@ pub fn view(
 	};
 
 	// What a visit does to a sleeping app is news only while it runs.
-	let scale = scale_facts(environment, shipped, shipped && suspended.is_none() && !down);
+	// Whether a scale set here or from a terminal waits for the next
+	// deployment, as the cloud says; until it says, that it does.
+	let pending = match &page.status {
+		Load::Ready(status) => status.scale_pending,
+		Load::Loading | Load::Failed(_) => true,
+	};
+	let scale = scale_facts(
+		environment,
+		shipped,
+		pending,
+		shipped && suspended.is_none() && !down,
+	);
 	let scale = TurnCard {
 		id: "environment-scale".to_owned(),
 		title: "Scale".to_owned(),
@@ -731,7 +743,7 @@ fn in_the_terminal(
 		if reads_only && shipped {
 			"These work from any folder, and read what it's doing."
 		} else if reads_only {
-			"Nothing has shipped to it yet, so there's nothing to read."
+			"Once it ships, what it's doing reads from here."
 		} else if capped {
 			"These work from any folder. Variables, secrets and domains take effect at the next \
 			 deployment, once it can ship again."
@@ -914,7 +926,12 @@ fn list_or_none(items: impl Iterator<Item = String>) -> String {
 /// The environment's scale as facts, a label over each value: per process,
 /// its size, how many instances, and what it does when idle; a note when it
 /// was changed here since the last deployment.
-fn scale_facts(environment: &EnvironmentSummary, shipped: bool, runs: bool) -> Vec<Element> {
+fn scale_facts(
+	environment: &EnvironmentSummary,
+	shipped: bool,
+	pending: bool,
+	runs: bool,
+) -> Vec<Element> {
 	use leptoskit_cloud::size::Sleep;
 
 	let scale = &environment.scale;
@@ -1001,15 +1018,18 @@ fn scale_facts(environment: &EnvironmentSummary, shipped: bool, runs: bool) -> V
 	}
 
 	if environment.scale_differs {
-		// Changed from a terminal or here: news, not a problem, saying when
-		// it takes effect.
+		// Changed from a terminal or here: news, not a problem, saying
+		// what the cloud did with it, as the cloud says it.
 		lines.push(crate::components::status_said(
 			Tone::Info,
 			"Scale changed:",
-			if shipped {
+			if !shipped {
+				"it takes effect at the first deployment."
+			} else if pending {
 				"it takes effect at the next deployment."
 			} else {
-				"it takes effect at the first deployment."
+				"it runs at this scale now, and the next deployment keeps it rather than \
+				 `leptoskit.toml`'s."
 			},
 		));
 	}
@@ -1271,13 +1291,11 @@ fn stopped(
 			who.into_iter().chain([then]).collect()
 		}
 	};
-	let another_plan = if granted && page.operator {
+	let another_plan = if page.operator {
 		// Said to an operator, who can do it.
 		format!("or until you or another operator grants {org} another plan")
-	} else if granted {
-		format!("or until this cloud's operators grant {org} another plan")
 	} else {
-		format!("or until {org} moves to a paid plan")
+		format!("or until this cloud's operators grant {org} another plan")
 	};
 	let said = |sentence: &str| {
 		crate::components::figured(sentence, style::SECONDARY, style::FIGURE_INLINE)
@@ -1285,14 +1303,37 @@ fn stopped(
 
 	match reason {
 		SuspendReason::SpendCapReached => {
-			let (why, way_on, step, who) = match page.free {
-				Some(true) => (
-					format!("{org} used all that {plan} includes this month."),
+			use leptoskit_cloud::billing::PastTheCap;
+			// The way past the cap is the cloud's to say (a trial or a
+			// grant on a cloud that sells is past it once a subscription
+			// pays): the refusals and Billing name the same one.
+			let past = status.past_the_cap.or(match page.free {
+				Some(true) if granted => Some(PastTheCap::OperatorsGrant),
+				Some(true) => Some(PastTheCap::PaidPlan),
+				Some(false) => Some(PastTheCap::CapRaised),
+				None => None,
+			});
+			let used_all = format!("{org} used all that {plan} includes this month.");
+			let (why, way_on, step, who) = match past {
+				Some(PastTheCap::OperatorsGrant) => (
+					used_all,
 					another_plan,
 					format!("Change {org}'s plan in Billing →"),
 					"Owners and billing members change the plan.",
 				),
-				Some(false) => (
+				Some(PastTheCap::PaidPlan) => (
+					used_all,
+					format!("or until {org} moves to a paid plan"),
+					format!("Change {org}'s plan in Billing →"),
+					"Owners and billing members change the plan.",
+				),
+				Some(PastTheCap::Subscription) => (
+					used_all,
+					"or until a subscription pays for more".to_owned(),
+					format!("Subscribe to {plan} in Billing →"),
+					"Owners and billing members subscribe.",
+				),
+				Some(PastTheCap::CapRaised) => (
 					format!("{org} reached its spend cap for this month."),
 					"or until the cap is raised".to_owned(),
 					format!("Raise {org}'s cap in Billing →"),
@@ -1386,11 +1427,16 @@ fn stopped(
 			// is told who does.
 			let rescales = organization.role.allows(Permission::ManageEnvironments);
 			std::iter::once(crate::components::prose(
-				&if rescales {
+				&if rescales && !environment.scale_differs {
 					format!(
 						"{why} Change its scale to one {plan} allows and it starts again; a \
 						 deployment that asks for one in `leptoskit.toml` starts it too.{or_plan}"
 					)
+				} else if rescales {
+					// A scale set here or from a terminal outranks
+					// `leptoskit.toml`'s until a deployment ships it, so
+					// only a scale change starts it.
+					format!("{why} Change its scale to one {plan} allows and it starts again.{or_plan}")
 				} else {
 					format!(
 						"{why} It starts again once an owner, an admin or a developer changes its \

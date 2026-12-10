@@ -184,7 +184,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 		{
 			vec![
 				View()
-					.class("flex-col gap-2")
+					.class(style::PAGE_HEAD)
 					.child(Heading(1, "New project").class(style::PAGE_TITLE))
 					.child(
 						Text(format!(
@@ -209,7 +209,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 		}
 		NewProjectPage::Ready { organization, form } => vec![
 			View()
-				.class("flex-col gap-2")
+				.class(style::PAGE_HEAD)
 				.child(Heading(1, "New project").class(style::PAGE_TITLE))
 				.child(
 					Text(format!(

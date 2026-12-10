@@ -10,6 +10,7 @@ use crate::deployments::EnvironmentStatus;
 use crate::deployments::ProcessCondition;
 use crate::deployments::ProcessStatus;
 use crate::tables::Cluster;
+use crate::tables::Deployment;
 use crate::tables::Placement;
 use crate::tables::StatusReport;
 use crate::workers::SuspendReason;
@@ -20,7 +21,7 @@ pub(crate) async fn environment_status(
 	project: &str,
 	environment_name: &str,
 ) -> rpc::Result<EnvironmentStatus> {
-	let (_, project) = authorize::project(
+	let (access, project) = authorize::project(
 		cx.db(),
 		cx.context(),
 		organization,
@@ -85,10 +86,41 @@ pub(crate) async fn environment_status(
 			"idle_hibernation" => Some(SuspendReason::IdleHibernation),
 			_ => None,
 		});
+	let past_the_cap = match suspended {
+		Some(SuspendReason::SpendCapReached) => Some(
+			super::billing::past_the_cap(
+				cx.db(),
+				super::services(cx.context())?.shipping(),
+				&access.organization,
+			)
+			.await?,
+		),
+		_ => None,
+	};
+	// A saved scale waits for the next deployment when it changed after
+	// the newest release it runs or is starting was made: the release a
+	// scale change queues is made in the same transaction, after it.
+	let scale_pending = environment.scale_differs && placement.is_some() && {
+		let live = Deployment::query()
+			.filter(|row| row.live_environment.eq(Some(environment_id)))
+			.first(cx.db())
+			.await?;
+		let starting = Deployment::query()
+			.filter(|row| row.in_flight_environment.eq(Some(environment_id)))
+			.first(cx.db())
+			.await?;
+		live.iter()
+			.chain(starting.iter())
+			.map(|row| row.created_at)
+			.max()
+			.is_none_or(|newest| newest < environment.updated_at)
+	};
 	Ok(EnvironmentStatus {
 		environment: environment.name.clone(),
 		cluster,
 		suspended,
+		past_the_cap,
+		scale_pending,
 		hostname: placement.map(|placement| placement.hostname),
 		reported_at: report.map(|report| report.reported_at),
 		processes,

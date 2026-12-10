@@ -101,7 +101,7 @@ pub fn device_problem(error: &ErrorResponse) -> String {
 	match error.error.as_str() {
 		// The one rate-limit sentence, as sign-in and the account say it.
 		"rate_limited" => format!(
-			"Too many tries. {}",
+			"Too many tries from this network. {}",
 			super::sign_in::retry_sentence(error.retry_after)
 		),
 		"not_found" => EXPIRED.to_owned(),

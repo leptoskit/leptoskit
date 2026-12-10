@@ -79,6 +79,13 @@ pub(crate) struct EmailsState {
 	problem: RwSignal<Option<ErrorResponse>>,
 }
 
+
+/// The id of the section's notice, which the open form's field names as
+/// its description.
+const NOTICE_ID: &str = "lk-emails-notice";
+/// The id of what went wrong with the open form, under its field.
+const PROBLEM_ID: &str = "lk-emails-problem";
+
 impl EmailsState {
 	pub(crate) fn new(proof: Proof, enabled: impl Fn() -> bool + Send + Sync + 'static) -> Self {
 		Self {
@@ -120,9 +127,14 @@ impl EmailsState {
 			(None, _) => None,
 		};
 		// First, so it keeps its place however many addresses there are,
-		// and its words are announced when they come.
-		body.insert(0, notice(said));
-		body.extend(problem(self.problem.get()));
+		// and its words are announced when they come. The field it's about
+		// names it as its description.
+		body.insert(0, notice(said).id(NOTICE_ID));
+		// With a form open, what went wrong is said under its field
+		// (`adding`), which is marked invalid; otherwise here.
+		if matches!(self.adding.get(), Adding::Closed) {
+			body.extend(problem(self.problem.get()));
+		}
 		body.push(self.adding());
 
 		section(messages.emails_title(), messages.emails_description(), body)
@@ -183,6 +195,21 @@ impl EmailsState {
 		let messages = use_messages();
 		let this = *self;
 		let busy = self.is_busy();
+		// What went wrong with the open form: said under its field, which
+		// is marked invalid and described by it, and by the notice above.
+		let refused = self.problem.get();
+		let invalid = refused.is_some();
+		let described = |notice: bool| {
+			let mut ids = Vec::new();
+			if invalid {
+				ids.push(PROBLEM_ID.to_owned());
+			}
+			if notice {
+				ids.push(NOTICE_ID.to_owned());
+			}
+			ids
+		};
+		let said = move || problem(refused.clone()).map(|alert| alert.id(PROBLEM_ID));
 
 		match self.adding.get() {
 			Adding::Closed => Button(messages.add_email())
@@ -208,8 +235,11 @@ impl EmailsState {
 							.on_change(move |text| address.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.send()))
+							.aria_invalid(invalid)
+							.aria_described_by(described(false))
 							.class(appearance.class(Part::Input)),
 					))
+					.children(said())
 					.child(self.buttons(
 						if sending {
 							messages.working()
@@ -242,8 +272,11 @@ impl EmailsState {
 							.on_change(move |text| code.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.confirm()))
+							.aria_invalid(invalid)
+							.aria_described_by(described(true))
 							.class(appearance.class(Part::CodeInput)),
 					))
+					.children(said())
 					.child(self.buttons(
 						if confirming {
 							messages.working()

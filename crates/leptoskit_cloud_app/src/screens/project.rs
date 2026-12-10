@@ -163,7 +163,7 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 
 			vec![
 				View()
-					.class("flex-col gap-2")
+					.class(style::PAGE_HEAD)
 					.child(Heading(1, project.name.clone()).class(style::PAGE_TITLE))
 					.child(
 						View()
@@ -368,12 +368,13 @@ pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 		.collect();
 
 	if environment.scale_differs {
-		// Changed from a terminal or here: news, not a problem. Whether
-		// anything has shipped isn't known here, so it's "its next".
+		// Changed from a terminal or here: news, not a problem. Whether it
+		// runs at it yet is the environment's page to say; what's true
+		// either way is that it outranks `leptoskit.toml`'s.
 		lines.push(crate::components::status_said(
 			Tone::Info,
 			"Scale changed:",
-			"it takes effect at its next deployment.",
+			"set here or from a terminal, it's kept over `leptoskit.toml`'s.",
 		));
 	}
 
