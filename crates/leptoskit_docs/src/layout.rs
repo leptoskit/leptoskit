@@ -947,9 +947,9 @@ fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 			// The current chapter's words sit in a span its marker is drawn
 			// under, so the marker is as wide as the words, not the row.
 			if here {
-				link.child(html::span().class("lk-nav-label").children(label(&title)))
+				link.child(label(&title, "lk-nav-label"))
 			} else {
-				link.children(label(&title))
+				link.child(label(&title, "lk-label"))
 			}
 		}
 		None => html::span()
@@ -1009,8 +1009,9 @@ fn contents_items(headings: &[Heading]) -> Option<Vec<HtmlElement>> {
 						.attr("href", format!("#{}", heading.id))
 						// An attribute keeps its `#` with its bracket: a line
 						// break between them reads as a stray "#".
-						.children(label(
+						.child(label(
 							&apostrophes(&heading.text).replace("#[", "#\u{2060}["),
+							"lk-label",
 						)),
 				)
 			})
@@ -1065,13 +1066,11 @@ fn open_graph(property: &'static str, content: impl Into<String>) -> HtmlElement
 		.attr("property", property)
 }
 
-/// A title or heading as the page shows it: an apostrophe between letters
-/// ("What's", "runtime's") is the typographer's `’`, as in the prose. Other
-/// quotes are left alone, since a heading's text may come from code.
 /// A label for a narrow column (the sidebar, the contents): a hyphenated
 /// word ("signed-in", "over-the-air") is kept whole, so a line never ends
-/// on its hyphen.
-fn label(text: &str) -> Vec<HtmlNode> {
+/// on its hyphen. The label is one span (`class`, such as the current
+/// chapter's `lk-nav-label`).
+fn label(text: &str, class: &'static str) -> HtmlElement {
 	let mut nodes = Vec::new();
 	let mut plain = String::new();
 	for (index, word) in text.split(' ').enumerate() {
@@ -1093,9 +1092,15 @@ fn label(text: &str) -> Vec<HtmlNode> {
 	if !plain.is_empty() {
 		nodes.push(HtmlNode::text(plain));
 	}
-	nodes
+	// One span around the whole label: a touch screen sets these links as
+	// flex boxes, where loose text beside a span would become items of
+	// their own and lose the spaces between them.
+	html::span().class(class).children(nodes)
 }
 
+/// A title or heading as the page shows it: an apostrophe between letters
+/// ("What's", "runtime's") is the typographer's `’`, as in the prose. Other
+/// quotes are left alone, since a heading's text may come from code.
 fn apostrophes(text: &str) -> String {
 	let characters = text.chars().collect::<Vec<_>>();
 	characters

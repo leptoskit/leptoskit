@@ -70,6 +70,10 @@
 		width: 2.75rem;
 		height: 2.75rem;
 	}
+
+	.lk-play .lk-play-switch button {
+		min-height: 2.75rem;
+	}
 }
 
 .lk-play-bar svg {
@@ -182,6 +186,19 @@
 			calc((100svh - 10rem) * var(--lk-play-ratio, 390 / 844) + 2px)
 		)
 	);
+}
+
+/* A touch toolbar's 44px buttons need a little more (17rem). */
+@media (pointer: coarse) {
+	.lk-play:not(.lk-play-wide) :is(.lk-play-device, figcaption) {
+		max-width: min(
+			var(--lk-play-width),
+			max(
+				17rem,
+				calc((100svh - 10rem) * var(--lk-play-ratio, 390 / 844) + 2px)
+			)
+		);
+	}
 }
 
 @container (max-width: 35rem) {

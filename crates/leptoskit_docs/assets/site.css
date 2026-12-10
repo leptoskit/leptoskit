@@ -873,8 +873,14 @@ a > code {
  * large text, where even a short name and the buttons can't share a line,
  * the buttons take the next line, at the right. */
 .lk-code-head > :is(.lk-code-lang, .lk-code-title) {
-	flex: 1 1 8rem;
+	flex: 1 1 auto;
 	margin-right: auto;
+}
+
+/* A title gives way down to 6rem beside the buttons (Wrap holds its
+ * place while hidden), so a 320px phone keeps one row. */
+.lk-code-head > .lk-code-title {
+	flex-basis: 6rem;
 }
 
 .lk-code-head .lk-code-title {
@@ -1830,10 +1836,10 @@ a.lk-card .lk-card-title::after {
 
 .lk-search {
 	width: min(40rem, calc(100vw - 2rem));
-	max-height: min(36rem, calc(100vh - 6rem));
+	max-height: min(44rem, calc(100vh - 6rem));
 	/* The dynamic viewport, so a phone's browser bars don't push its foot
 	 * out of sight. */
-	max-height: min(36rem, calc(100dvh - 6rem));
+	max-height: min(44rem, calc(100dvh - 6rem));
 	margin: 5rem auto auto;
 	padding: 0;
 	overflow: hidden;
@@ -2247,8 +2253,10 @@ a.lk-card .lk-card-title::after {
 		padding: 1.75rem 0 2rem;
 	}
 
+	/* Clearly more room above an H2 than an H3 (2.25rem), so a section
+	 * still reads as a section on a phone. */
 	.lk-article h2 {
-		margin-top: 2.5rem;
+		margin-top: 3rem;
 		font-size: 1.5rem;
 	}
 

@@ -410,19 +410,17 @@ html {
 		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
 	}
 }
-/* Where the header has room the switch says what it does, as in the
- * docs: on wide screens, and wherever the links have a row of their own. */
-@media (min-width: 1400px), (max-width: 75rem) {
-	#nav-lettering {
-		width: auto;
-		padding-inline: 0.5rem;
-		gap: 0.35rem;
-		grid-auto-flow: column;
-	}
-	#nav-lettering::after {
-		content: "Plain";
-		font-size: 0.85em;
-	}
+/* The switch says what it does, as in the docs, at every width: a reader
+ * who needs plainer letters has to find it. */
+#nav-lettering {
+	width: auto;
+	padding-inline: 0.5rem;
+	gap: 0.35rem;
+	grid-auto-flow: column;
+}
+#nav-lettering::after {
+	content: "Plain";
+	font-size: 0.85em;
 }
 #nav-lettering[aria-pressed="true"] {
 	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
@@ -594,6 +592,16 @@ html {
 		no-repeat;
 }
 
+/* On a phone the hero's own "Get started" is in the first screen, so the
+ * header's is drawn on paper: one sun fill marks the call to action, and
+ * the sticky row still offers it, framed, on every screen after. */
+@media (max-width: 700px) {
+	#nav-start {
+		background: var(--sk-paper);
+		color: var(--ink);
+	}
+}
+
 /* Prose built from runs flows as one paragraph. */
 #site [data-prose] {
 	display: block;
@@ -655,7 +663,7 @@ html {
 }
 /* Short labels and notes break into even lines, not one word left over. */
 #preview-caption,
-#hero-links a,
+#hero-compare,
 #cloud-note,
 #preview-native,
 #hero-note {
@@ -798,25 +806,25 @@ html {
 }
 @media (pointer: coarse) {
 	#hero-install-copy {
-		min-height: 2.5rem;
+		min-height: 2.75rem;
 	}
 }
+/* One quiet row under the install line: the version and where things
+ * stand, then the one link on, which takes the next line where the row
+ * is too narrow, a full line's gap below. */
 #hero-note {
-	/* Wide enough for both links on one line beside a laptop's fan, in
-	 * the fallback face as well, so the row doesn't rewrap when the drawn
-	 * face arrives. */
 	max-width: 40rem;
 	display: flex;
 	flex-direction: row;
 	flex-wrap: wrap;
-	gap: 0.25rem 0.75rem;
+	gap: 0.5rem 1.25rem;
 	align-items: baseline;
 	color: var(--quiet);
 	font-size: 0.95rem;
 }
 #hero-note > p,
-#hero-links > a,
-#hero-links > a > span {
+#hero-compare,
+#hero-compare > span {
 	flex-shrink: 1;
 	min-width: 0;
 }
@@ -832,20 +840,10 @@ html {
 #hero-release {
 	display: inline;
 }
-#hero-links {
-	flex: 1 1 100%;
-	min-width: 0;
-	display: flex;
-	flex-direction: row;
-	flex-wrap: wrap;
-	gap: 0.5rem 1.5rem;
-	margin-top: 0.35rem;
-}
 /* The note's links are footnotes to the version line, set in its quiet
  * ink with a quiet underline, like the docs' page tools: below the
  * buttons and the install line, not a third kind of call to action. */
 #hero-release,
-#hero-status,
 #hero-compare {
 	color: var(--quiet);
 	/* 3:1 against the paper: the words share the text's ink, so the
@@ -856,7 +854,6 @@ html {
 }
 @media (hover: hover) {
 	#hero-release:hover,
-	#hero-status:hover,
 	#hero-compare:hover {
 		color: var(--ink);
 	}
@@ -1000,12 +997,12 @@ html {
 		color-mix(in srgb, var(--warm) 70%, var(--paper));
 }
 /* On dark paper the sun's shadow reads as mustard: it takes the web
- * world's amber instead. */
+ * world's amber instead, strong enough (70%) to stay amber, not mocha. */
 :root[data-theme="dark"] #fan-tree {
 	box-shadow: 0.5rem 0.6rem 0 0
 		color-mix(
 			in oklab,
-			color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 45%,
+			color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
 			var(--paper)
 		);
 }
@@ -1014,7 +1011,7 @@ html {
 		box-shadow: 0.5rem 0.6rem 0 0
 			color-mix(
 				in oklab,
-				color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 45%,
+				color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
 				var(--paper)
 			);
 	}
@@ -2438,22 +2435,21 @@ html {
 	--hue: 300;
 	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
 }
-/* Two warm cards side by side: in dark, sign-in is ochre and motion a
- * brick red, each lifted a little, so hue rather than a trace of brown
- * tells them apart (and the brick stays clear of the Agents card's plum).
- * The ochre sits at hue 68 with more chroma: at hue 80 it read as khaki. */
+/* Two warm cards side by side: in dark, sign-in is ochre (hue 68; at 80
+ * it read as khaki) and motion a brick red (hue 25, clear of the Agents
+ * card's plum), so hue tells them apart. They keep the other cards'
+ * lightness and only a little more chroma: lifted or richer, a warm hue
+ * on dark paper turns umber and oxblood. */
 #feature-identity {
 	--hue: 68;
-	--chroma: 0.055;
-	--dark-l: 0.3;
+	--chroma: 0.038;
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
 /* Motion takes a peach (coral warmed by sun), so it never reads as the
  * Agents card's pink beside it. */
 #feature-motion {
 	--hue: 25;
-	--chroma: 0.05;
-	--dark-l: 0.29;
+	--chroma: 0.038;
 	background-color: color-mix(
 		in oklch,
 		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
@@ -2520,11 +2516,10 @@ a#cloud-note {
  * target, without moving anything around it. */
 @media (pointer: coarse) {
 	/* Far enough apart that their targets don't overlap. */
-	#hero-links {
+	#hero-note {
 		row-gap: 1.4rem;
 	}
 	#hero-release,
-	#hero-status,
 	#hero-compare,
 	a#cloud-note,
 	#ticker-skip,
@@ -2633,6 +2628,8 @@ a#cloud-note {
 	display: grid;
 	grid-template-columns: repeat(5, max-content);
 	justify-content: end;
+	/* On one baseline, though "llms.txt" is set smaller in the code face. */
+	align-items: baseline;
 	gap: 0 1.75rem;
 }
 /* A file name is code: "llms.txt" in the sketch face reads "Ilms.txt". */
@@ -2917,10 +2914,11 @@ noscript {
 }
 /* A tablet held upright: closer links let all six fit the row, closer
  * still just above the phone breakpoint, where "Deploy" would otherwise
- * slip under the fade. */
+ * slip under the fade; the gap opens again as soon as the row has room,
+ * so the stroke between pages and sections never sits in a cramped gap. */
 @media (min-width: 700.02px) and (max-width: 56.24rem) {
 	#nav {
-		--nav-gap: clamp(0.75rem, 2vw - 0.1rem, 1rem);
+		--nav-gap: clamp(0.8rem, 10.6vw - 3.84rem, 1.25rem);
 		gap: var(--nav-gap);
 	}
 }
@@ -3396,6 +3394,12 @@ noscript {
 	#ticker > a[aria-current="true"] {
 		text-decoration: underline 2px;
 		text-underline-offset: 0.35em;
+	}
+	/* Plain lettering's wash is dropped here: a Highlight edge says it is
+	 * on. */
+	#nav-lettering[aria-pressed="true"] {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
 	}
 }
 

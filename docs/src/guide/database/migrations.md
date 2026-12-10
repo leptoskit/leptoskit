@@ -18,7 +18,7 @@ It needs no database, so it gives the same result on every machine.
 - **Data changes.** `--empty` writes a migration with no schema changes, for SQL you write yourself.
 - **SQLite rebuilds.** Changes that SQLite can't make in place, such as adding a check, rebuild the table and copy its rows across.
 
-Run `leptoskit db check` in CI. It fails when the tables changed without a migration. With sign-in's tables, it also fails when a table that holds an account's data can't follow a merge of two accounts; see [when two accounts merge](../22-database.md#when-two-accounts-merge).
+Run `leptoskit db check` in CI. It fails when the tables changed without a migration. With sign-in's tables, it also fails when a table that holds an account's data can't follow a merge of two accounts; see [when two accounts merge](account-merges.md).
 
 ## While `leptoskit dev` runs
 

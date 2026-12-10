@@ -602,9 +602,10 @@ fn hero() -> Element {
 						.id("hero-note")
 						.motion(rise(420))
 						// Where the platforms stand, in a line, for a reader
-						// who only skims the first screen; each scene's caption
-						// and the first link say more.
-						// The version leads to its release notes.
+						// who only skims the first screen (each scene's caption
+						// and its "Platform details" say more), and one link
+						// on to how leptoskit compares. The version leads to
+						// its release notes.
 						.child(
 							View()
 								.role(Role::Paragraph)
@@ -618,22 +619,13 @@ fn hero() -> Element {
 									" · Web in production, native in development · Unlicense",
 								)),
 						)
-						.child(
-							View()
-								.id("hero-links")
-								.child(link(
-									"hero-status",
-									"Where each platform stands →",
-									"/docs/platforms/index.html#each-platforms-maturity",
-								))
-								.child(link(
-									"hero-compare",
-									"How it compares →",
-									// Beside Leptos, Dioxus, Tauri, Flutter and React
-									// Native; the figures are further down this page.
-									"/docs/overview.html#how-it-compares",
-								)),
-						),
+						.child(link(
+							"hero-compare",
+							"How it compares →",
+							// Beside Leptos, Dioxus, Tauri, Flutter and React
+							// Native; the figures are further down this page.
+							"/docs/overview.html#how-it-compares",
+						)),
 				),
 		)
 		.child(fan())
@@ -1180,8 +1172,8 @@ fn workflow() -> Element {
 			"leptoskit deploy",
 			"Rolls releases out to LeptosKit Cloud or your own servers, with migration history \
 			 and a route back. Native apps take signed code pushes.",
-			"Choosing a deployment track →",
-			"/docs/guide/41-leptoskit-cloud.html#choosing-a-deployment-track",
+			"Choosing how to deploy →",
+			"/docs/guide/39-choosing-how-to-deploy.html",
 		),
 	]
 	.into_iter()
@@ -1440,7 +1432,7 @@ fn cloud(mode: Mode) -> Element {
 			Mode::Public => link(
 				"cloud-note",
 				note,
-				"/docs/guide/41-leptoskit-cloud.html#choosing-a-deployment-track",
+				"/docs/guide/39-choosing-how-to-deploy.html",
 			),
 			Mode::Hosted => text("cloud-note", note),
 		})

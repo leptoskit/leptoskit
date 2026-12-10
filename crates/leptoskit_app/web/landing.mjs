@@ -346,6 +346,13 @@ if (scenes) {
 			event.preventDefault();
 			markerOf(link)?.scrollIntoView({ block: "start", behavior: "smooth" });
 		});
+		// Tabbing along the names turns the stage with the focus, so the
+		// focus ring and the platform on stage never name two platforms.
+		link.addEventListener("focus", () => {
+			if (!staged() || !link.matches(":focus-visible")) return;
+			if (link.getAttribute("aria-current") === "true") return;
+			markerOf(link)?.scrollIntoView({ block: "start", behavior: "smooth" });
+		});
 	}
 	// The hero's fan of devices names the same platforms. Off the pinned
 	// stage a card brings its own scene into view (turning the phone's row

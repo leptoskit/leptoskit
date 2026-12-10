@@ -1295,6 +1295,13 @@ button.lk-nav-part + .lk-nav-list {
 	font-size: 1.3rem;
 }
 
+/* A chip in the lead stays near the code blocks' size rather than growing
+ * with the lead, so the same command doesn't jump a third in size from the
+ * lead to the block under it. */
+.lk-article > h1 + p code {
+	font-size: 0.82em;
+}
+
 .lk-article li::marker {
 	color: var(--sk-coral);
 }
@@ -1475,13 +1482,15 @@ kbd {
 
 /* On a wide screen a long name of up to 44 characters (the generator marks
  * it) keeps whole and moves to the next line, rather than reading as two
- * names split at an underscore. Its seams are for phones. */
+ * names split at an underscore. Its seams are for phones, and for a line
+ * that keeping it whole would leave more than a quarter empty (site.js
+ * marks the name `data-gap`). */
 @media (min-width: 64rem) {
-	.lk-article :not(pre) > code[data-fits] {
+	.lk-article :not(pre) > code[data-fits]:not([data-gap]) {
 		white-space: nowrap;
 	}
 
-	.lk-article :not(pre) > code[data-fits] wbr {
+	.lk-article :not(pre) > code[data-fits]:not([data-gap]) wbr {
 		display: none;
 	}
 }
@@ -1812,6 +1821,9 @@ kbd {
 	 * page. */
 	.lk-table:has(th:nth-child(3)) tr {
 		position: relative;
+		/* A clear gap between two drawn frames: at 0.75rem their edges
+		 * ran 12px apart and read as one doubled rule. */
+		margin-bottom: 1.5rem;
 		border: 0;
 		border-radius: 0;
 		background: var(--sk-paper-2);
@@ -2797,7 +2809,7 @@ dialog.lk-search {
 		font-size: 1.15rem;
 	}
 
-	/* The lead stays a step above the body text, which is 1.05rem here. */
+	/* The lead stays a step above the body text, which is 1rem here. */
 	.lk-article > h1 + p {
 		font-size: 1.15rem;
 	}
@@ -3257,9 +3269,18 @@ summary {
 		}
 	}
 
-	.lk-play-switch button[aria-pressed="true"] {
+	.lk-play-switch button[aria-pressed="true"],
+	.lk-tab-button[aria-selected="true"] {
 		text-decoration: underline 2px;
 		text-underline-offset: 0.3em;
+	}
+
+	/* A pressed switch's wash and inset line are dropped here: a
+	 * Highlight edge says it is on. */
+	.lk-lettering[aria-pressed="true"],
+	.lk-wrap[aria-pressed="true"] {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
 	}
 
 	.lk-sidebar a[aria-current="page"] {

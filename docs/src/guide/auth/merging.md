@@ -57,7 +57,7 @@ merge.mutate(MergeInput {
 Both modes, in one transaction:
 
 1. Move the other account's verified email addresses, connected providers, passkeys, and wallets here. Its authenticator and recovery codes are discarded; this account's stay.
-2. With `BringData`, move its rows in your tables here, each table as its `on_account_merge` strategy says (see [when two accounts merge](../22-database.md#when-two-accounts-merge)), and run your `OnMerge` for the tables you move yourself. With `MoveLogin`, its rows are deleted with it through `on_delete = cascade`.
+2. With `BringData`, move its rows in your tables here, each table as its `on_account_merge` strategy says (see [when two accounts merge](../database/account-merges.md)), and run your `OnMerge` for the tables you move yourself. With `MoveLogin`, its rows are deleted with it through `on_delete = cascade`.
 3. Sign it out everywhere, delete it, and leave a tombstone, so `auth.resolve_merged(old_id)` returns this account for links you stored.
 4. Record it in this account's history, which keeps the other account's history too, and email this account's primary address.
 

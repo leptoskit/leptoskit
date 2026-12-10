@@ -4,7 +4,7 @@ Most full-stack Rust apps slow down at the same place: you already have a workin
 
 **LeptosKit Cloud** ships your app straight from the `leptoskit.toml` you already have. One command creates and links the project, previews the monthly cost, uploads a deterministic source archive, builds an OCI image, provisions managed Postgres when `[db]` is configured, and serves the app over HTTPS with optional scale-to-zero.
 
-This page takes you from the first deploy to the commands you run every day. Two subjects have pages of their own:
+This page takes you from the first deploy to the commands you run every day. To weigh Cloud against running the app on servers you own, see [Choosing how to deploy](39-choosing-how-to-deploy.md). Two subjects have pages of their own:
 
 - [Plans, invites, and billing](cloud/billing.md): invite-only clouds, and paid plans through Stripe or Solana Subscriptions with a hard spend cap.
 - [Managed Postgres](cloud/postgres.md): the database tiers, backups, and what happens when an idle environment hibernates.
@@ -19,21 +19,6 @@ lk cloud invite redeem lki_01234567_89abcdef0123456789abcdef01234567
 ```
 
 No code yet? `lk cloud waitlist join` takes a place in the queue with the email address you verified when you signed in, and you get a mail there when you are let in. [Invite-only clouds](cloud/billing.md#invite-only-clouds) has the details. Until then, [Self-hosting a server](24-deploying.md) ships the same app to machines you own.
-
-## Choosing a deployment track
-
-leptoskit keeps deployment simple with two primary tracks:
-
-<!-- {=deploymentTracks} -->
-
-| Track                         | Best for                                                                               | Primary commands                                                                     | What it manages                                                                                                                                                                          |
-| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents           | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, notifications hub, and usage metering from `[cloud]` in `leptoskit.toml` |
-| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                                         |
-
-<!-- {/deploymentTracks} -->
-
-If you want to run everything on your own Hetzner or DigitalOcean VMs with OpenTofu and Kamal, follow [Self-hosting a server](24-deploying.md).
 
 ## Quickstart
 

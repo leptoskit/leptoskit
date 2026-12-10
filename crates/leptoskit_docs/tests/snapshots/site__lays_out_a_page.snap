@@ -82,7 +82,9 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <nav aria-label="Chapters">
 <ul class="lk-nav-list">
 <li>
-<a href="../index.html">Welcome</a>
+<a href="../index.html">
+<span class="lk-label">Welcome</span>
+</a>
 </li>
 </ul>
 <button type="button" id="lk-part-1" class="lk-nav-part" data-open aria-controls="lk-part-1-list">Guide<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -103,7 +105,9 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </div>
 <ul>
 <li>
-<a href="../guide/macos.html">On macOS</a>
+<a href="../guide/macos.html">
+<span class="lk-label">On macOS</span>
+</a>
 </li>
 </ul>
 </li>
@@ -114,7 +118,9 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <hr class="lk-nav-separator">
 <ul class="lk-nav-list">
 <li>
-<a href="../reference.html">Reference</a>
+<a href="../reference.html">
+<span class="lk-label">Reference</span>
+</a>
 </li>
 </ul>
 <a href="https://github.com/example/project" class="lk-sidebar-repository">Source on GitHub</a>
@@ -126,16 +132,24 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <p class="lk-toc-title">On this page</p>
 <ul>
 <li class="lk-toc-2">
-<a href="#requirements">Requirements</a>
+<a href="#requirements">
+<span class="lk-label">Requirements</span>
+</a>
 </li>
 <li class="lk-toc-2">
-<a href="#steps">Steps</a>
+<a href="#steps">
+<span class="lk-label">Steps</span>
+</a>
 </li>
 <li class="lk-toc-3">
-<a href="#download">Download</a>
+<a href="#download">
+<span class="lk-label">Download</span>
+</a>
 </li>
 <li class="lk-toc-3">
-<a href="#run">Run</a>
+<a href="#run">
+<span class="lk-label">Run</span>
+</a>
 </li>
 </ul>
 </nav>
@@ -170,16 +184,24 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <nav aria-label="On this page">
 <ul>
 <li class="lk-toc-2">
-<a href="#requirements">Requirements</a>
+<a href="#requirements">
+<span class="lk-label">Requirements</span>
+</a>
 </li>
 <li class="lk-toc-2">
-<a href="#steps">Steps</a>
+<a href="#steps">
+<span class="lk-label">Steps</span>
+</a>
 </li>
 <li class="lk-toc-3">
-<a href="#download">Download</a>
+<a href="#download">
+<span class="lk-label">Download</span>
+</a>
 </li>
 <li class="lk-toc-3">
-<a href="#run">Run</a>
+<a href="#run">
+<span class="lk-label">Run</span>
+</a>
 </li>
 </ul>
 </nav>

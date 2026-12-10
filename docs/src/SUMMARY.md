@@ -86,11 +86,14 @@
   - [Links between tables](guide/database/links.md)
   - [Who may see and change what](guide/database/policies.md)
   - [Run your own code when rows change](guide/database/hooks.md)
+  - [Shared and computed columns](guide/database/columns.md)
   - [Views](guide/database/views.md)
   - [Search text](guide/database/search.md)
   - [Places and shapes](guide/database/places.md)
   - [Similar meaning](guide/database/similar-meaning.md)
   - [Refetch what changed](guide/database/live.md)
+  - [Tables that come from a library](guide/database/packs.md)
+  - [When two accounts merge](guide/database/account-merges.md)
   - [Migrations](guide/database/migrations.md)
 - [Real-time screens](guide/24-real-time.md)
 - [Background work](guide/24-background-work.md)
@@ -170,6 +173,7 @@
 
 # Shipping and production
 
+- [Choosing how to deploy](guide/39-choosing-how-to-deploy.md)
 - [LeptosKit Cloud](guide/41-leptoskit-cloud.md)
   - [Plans, invites, and billing](guide/cloud/billing.md)
   - [Managed Postgres](guide/cloud/postgres.md)

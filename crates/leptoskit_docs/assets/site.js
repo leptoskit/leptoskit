@@ -125,11 +125,53 @@
 	const chips = document.querySelectorAll(
 		".lk-article :not(pre) > code:is([data-long], [data-words])",
 	);
+	// A long name kept whole on a wide screen (`data-fits`) may break at its
+	// seams after all where keeping it whole would leave more than a quarter
+	// of the line before it empty (`data-gap`): a ragged hole reads worse
+	// than a name carried over at its `/` or `::`.
+	const wholes = document.querySelectorAll(
+		".lk-article :is(p, li) > code[data-fits]",
+	);
+	const wide = matchMedia("(min-width: 64rem)");
+	const fitWholes = () => {
+		for (const chip of wholes) chip.removeAttribute("data-gap");
+		if (!wide.matches) return;
+		for (const chip of wholes) {
+			const block = chip.parentElement;
+			const range = document.createRange();
+			range.setStart(block, 0);
+			range.setEndBefore(chip);
+			const lines = [...range.getClientRects()].filter((rect) => rect.width);
+			const before = lines.at(-1);
+			const first = chip.getClientRects()[0];
+			if (!before || !first || first.top < before.bottom - 1) continue;
+			const edge = block.getBoundingClientRect();
+			const style = getComputedStyle(block);
+			const right = edge.right - parseFloat(style.paddingRight);
+			const width = right - edge.left - parseFloat(style.paddingLeft);
+			if (right - before.right > width / 4) {
+				chip.setAttribute("data-gap", "");
+			}
+		}
+	};
 	const markSplit = () => {
 		for (const chip of chips) {
 			chip.toggleAttribute("data-split", chip.getClientRects().length > 1);
 		}
 	};
+	if (wholes.length) {
+		let width = 0;
+		new ResizeObserver(([entry]) => {
+			if (entry.contentRect.width === width) return;
+			width = entry.contentRect.width;
+			fitWholes();
+			markSplit();
+		}).observe(wholes[0].closest(".lk-article") ?? document.body);
+		document.fonts?.ready.then(() => {
+			fitWholes();
+			markSplit();
+		});
+	}
 	if (chips.length) {
 		// Only a change of width remeasures: marking a chip reflows its
 		// paragraph, which must not set off another measure.
@@ -154,6 +196,7 @@
 			);
 		}
 		measureTitle();
+		fitWholes();
 		markSplit();
 	};
 	pressed();
@@ -829,6 +872,17 @@
 				(end < text.length ? "…" : "");
 		};
 
+		/** A table row's snippet, for a result found by the name in its
+		 * first cell: from that name on, not the table's first row.
+		 * @param {string} text @param {string} name */
+		const rowOf = (text, name) => {
+			let at = text.startsWith(name) ? 0 : text.indexOf(`· ${name}`);
+			if (at > 0) at += 2;
+			if (at < 0) at = text.indexOf(name);
+			if (at <= 0) return excerpt(text, []);
+			return "…" + excerpt(text.slice(at), []);
+		};
+
 		const highlight = () => {
 			const options = [...results.querySelectorAll('[role="option"]')];
 			input.setAttribute("aria-expanded", String(options.length > 0));
@@ -895,12 +949,12 @@
 			"log in": ["Sign-in"],
 			auth: ["Sign-in"],
 			deploy: [
-				"LeptosKit Cloud#Choosing a deployment track",
+				"Choosing how to deploy",
 				"LeptosKit Cloud",
 				"Self-hosting a server",
 			],
 			deployment: [
-				"LeptosKit Cloud#Choosing a deployment track",
+				"Choosing how to deploy",
 				"LeptosKit Cloud",
 				"Self-hosting a server",
 			],
@@ -1335,14 +1389,20 @@
 						} <span class="lk-result-page">· ${escape(entry.page)}</span>`
 						: `${badge}${mark(entry.page, terms)}`;
 					// Matched by its name, a result's snippet is how its section
-					// starts, not the first table row that mentions the name.
+					// starts, not the first table row that mentions the name;
+					// a name from a table shows its own row.
 					const name = (named || entry.heading || entry.page).toLowerCase();
 					const byName = answer ||
 						terms.every((term) => name.includes(term));
 					return `<li role="none"><a role="option" tabindex="-1" href="${root}${
 						escape(entry.url)
 					}"><span class="lk-result-title">${title}</span><span class="lk-result-text">${
-						mark(excerpt(entry.text, byName ? [] : terms), terms)
+						mark(
+							named
+								? rowOf(entry.text, named)
+								: excerpt(entry.text, byName ? [] : terms),
+							terms,
+						)
 					}</span></a></li>`;
 				})
 				.join("") +

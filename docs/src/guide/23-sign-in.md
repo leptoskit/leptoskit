@@ -84,7 +84,7 @@ Existing `mod auth;` and `mod sign_in;` declarations keep their formatting and v
 
 ## Add the auth tables
 
-Sign-in keeps its tables in your database as a [schema pack](22-database.md#tables-that-come-from-a-library). Turn on the `auth` feature next to your database feature, then add the pack in the crate that declares your tables:
+Sign-in keeps its tables in your database as a [schema pack](database/packs.md). Turn on the `auth` feature next to your database feature, then add the pack in the crate that declares your tables:
 
 ```toml
 leptoskit = { version = "…", features = ["auth", "db-postgres"] }

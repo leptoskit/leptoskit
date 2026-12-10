@@ -22,7 +22,7 @@ cd my_app && leptoskit dev
 
 <Cards>
 	<Card title="Building UI" href="guide/07-shared-components.md">
-		Compose screens with uppercase builder components, signals, and built-in Tailwind on every target.
+		Compose screens from builder functions such as `View`, `Text` and `Button`, with signals and built-in Tailwind on every target.
 	</Card>
 	<Card title="Component gallery" href="components/readme.md">
 		Interact with forms, overlays, navigation, and rich-content components live in your browser.
@@ -39,7 +39,7 @@ cd my_app && leptoskit dev
 	<Card title="AI and agents" href="guide/43-mcp.md">
 		Expose a spec-compliant MCP server from your app, render generative UI, and drive live DevTools.
 	</Card>
-	<Card title="Shipping and production" href="guide/41-leptoskit-cloud.md#choosing-a-deployment-track">
+	<Card title="Shipping and production" href="guide/39-choosing-how-to-deploy.md">
 		Deploy to servers you own with `leptoskit infra`, or launch on LeptosKit Cloud; both read the same `leptoskit.toml`.
 	</Card>
 	<Card title="Reference" href="reference/components.md">
@@ -47,7 +47,12 @@ cd my_app && leptoskit dev
 	</Card>
 </Cards>
 
-Also in the docs: [Interaction and accessibility](guide/15-accessibility.md), [Motion and media](guide/32-animations.md), [Services and notifications](guide/32-services.md), and [Quality and debugging](guide/08-testing.md).
+Also in the docs:
+
+- [Interaction and accessibility](guide/15-accessibility.md)
+- [Motion and media](guide/32-animations.md)
+- [Services and notifications](guide/32-services.md)
+- [Quality and debugging](guide/08-testing.md)
 
 ## A screen in leptoskit
 
