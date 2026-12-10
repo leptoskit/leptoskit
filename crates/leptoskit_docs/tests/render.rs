@@ -252,7 +252,9 @@ fn indexes_the_names_a_table_lists() {
 		 `<button>` |\n| `TextInput<T>` | `<input>` |\n| `.on_press()` | none |\n| plain | text |\n| \
 		 `leptoskit_platform_harmonyos new` | command |\n| `.on_change(Fn(&str))` | method |\n| \
 		 `water_app/src/routes/index.rs` | file |\n| `leptoskit build --platform web` | command |\n| \
-		 `lk run` | command |\n| `.option_item(SelectOption),` | method |\n",
+		 `lk run` | command |\n| `.option_item(SelectOption),` | method |\n| \
+		 `ASWebAuthenticationSession` | type |\n| `LEPTOSKIT_RPC_TRANSPORT=wire` | setting |\n| \
+		 `NSButton` | type |\n",
 	)
 	.unwrap();
 	let rendered = Renderer::new(&components).render(&document).unwrap();
@@ -262,11 +264,21 @@ fn indexes_the_names_a_table_lists() {
 		.iter()
 		.find(|section| section.id.as_deref() == Some("controls"))
 		.unwrap();
-	assert_eq!(controls.terms, ["Button", "TextInput"]);
+	assert_eq!(
+		controls.terms,
+		[
+			"Button",
+			"TextInput",
+			"ASWebAuthenticationSession",
+			"NSButton"
+		]
+	);
 
 	let html = rendered.view.to_html_string();
 	assert!(
-		html.contains("<td data-label=\"Component\"><code data-short>Button(label)</code></td>"),
+		html.contains(
+			"<td role=\"cell\" data-label=\"Component\"><code data-short>Button(label)</code></td>"
+		),
 		"a call keeps its parentheses with its name: {html}"
 	);
 	assert!(
@@ -304,6 +316,18 @@ fn indexes_the_names_a_table_lists() {
 	assert!(
 		html.contains("<code>.option_item(<wbr>SelectOption),</code>"),
 		"a long argument may start a new line after its call's paren: {html}"
+	);
+	assert!(
+		html.contains("ASWeb<wbr>Authentication<wbr>Session</code>"),
+		"a long CamelCase name breaks between its words: {html}"
+	);
+	assert!(
+		html.contains("LEPTOSKIT_RPC_TRANSPORT=<wbr>wire</code>"),
+		"a long setting may leave its value for the next line: {html}"
+	);
+	assert!(
+		html.contains(">NSButton</code>"),
+		"a short CamelCase name stays whole: {html}"
 	);
 }
 

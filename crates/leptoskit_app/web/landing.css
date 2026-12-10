@@ -290,6 +290,7 @@ a:focus-visible, button:focus-visible {
 #site #hero-eyebrow {
 	text-transform: none;
 	letter-spacing: 0.02em;
+	text-wrap: balance;
 }
 
 /* Header ------------------------------------------------------------------ */
@@ -816,16 +817,6 @@ html {
 }
 #hero-release {
 	display: inline;
-	color: inherit;
-	text-decoration: underline 1px;
-	text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
-	text-underline-offset: 0.25em;
-}
-@media (hover: hover) {
-	#hero-release:hover {
-		color: var(--ink);
-		text-decoration-color: currentColor;
-	}
 }
 #hero-links {
 	flex: 1 1 100%;
@@ -839,6 +830,7 @@ html {
 /* The note's links are footnotes to the version line, set in its quiet
  * ink with a quiet underline, like the docs' page tools: below the
  * buttons and the install line, not a third kind of call to action. */
+#hero-release,
 #hero-status,
 #hero-compare {
 	color: var(--quiet);
@@ -847,6 +839,7 @@ html {
 	text-underline-offset: 0.3em;
 }
 @media (hover: hover) {
+	#hero-release:hover,
 	#hero-status:hover,
 	#hero-compare:hover {
 		color: var(--ink);
@@ -880,7 +873,7 @@ html {
 	flex-direction: column;
 	width: 10.8rem;
 	height: 14.2rem;
-	padding: 0.45rem 0.45rem 0;
+	padding: 0 0.45rem 0.45rem;
 	border-radius: 0.9rem;
 	background: var(--sk-paper);
 	box-shadow:
@@ -943,7 +936,10 @@ html {
 	background: color-mix(in oklch, var(--accent) 45%, var(--sk-paper));
 	color: var(--screen-ink);
 }
+/* Each card's name heads it, above the screen, where the code card in
+ * front never covers it. */
 #fan-cards [id$="-name"] {
+	order: -1;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -968,11 +964,11 @@ html {
 }
 #fan-tree-label {
 	color: var(--ember-text);
-	font-size: 0.72rem;
+	font-size: 0.75rem;
 }
 #fan-tree-code {
 	white-space: pre;
-	font: 0.78rem/1.85 var(--code);
+	font: 0.78rem/1.6 var(--code);
 }
 
 /* The screens ------------------------------------------------------------- */
@@ -1788,7 +1784,9 @@ html {
 				"ticker ticker";
 			gap: 1.5rem 3rem;
 			padding-top: clamp(2rem, 5svh, 3.5rem);
-			padding-bottom: clamp(1.5rem, 4svh, 2.5rem);
+			/* Room under the ticker for the progress rule, which sits clear
+			 * of the band's edge rather than doubling it. */
+			padding-bottom: clamp(2.5rem, 4svh + 1rem, 3.5rem);
 			overflow: clip;
 		}
 		#stage-intro {
@@ -1869,7 +1867,7 @@ html {
 			position: absolute;
 			left: calc(var(--gutter) - 0.5rem);
 			right: calc(var(--gutter) - 0.5rem);
-			bottom: 0.6rem;
+			bottom: 1.4rem;
 			height: 8px;
 			background: var(--ink);
 			opacity: 0.55;
@@ -1953,7 +1951,7 @@ html {
 #source-code {
 	white-space: pre;
 	overflow-x: auto;
-	font: 0.86rem/1.85 var(--code);
+	font: 0.86rem/1.6 var(--code);
 }
 #source-guide, #source-motion, #edit-code, #preview-native {
 	align-self: flex-start;
@@ -2173,9 +2171,12 @@ html {
 		grid-row: 3;
 		grid-column: 1 / span 2;
 	}
+	/* Its words start on the caveat's first line: its tap padding sits
+	 * above them. */
 	#proof-link {
 		grid-row: 3;
 		grid-column: 3;
+		margin-top: -0.4rem;
 	}
 }
 #proof-link {
@@ -2446,6 +2447,7 @@ a#cloud-note {
 	#hero-links {
 		row-gap: 1.4rem;
 	}
+	#hero-release,
 	#hero-status,
 	#hero-compare,
 	a#cloud-note,
@@ -2556,6 +2558,11 @@ a#cloud-note {
 	grid-template-columns: repeat(5, max-content);
 	justify-content: end;
 	gap: 0 1.75rem;
+}
+/* A file name is code: "llms.txt" in the sketch face reads "Ilms.txt". */
+#footer-llms {
+	font-family: var(--code);
+	font-size: 0.92em;
 }
 #footer-links a {
 	padding: 0.4rem 0;
@@ -2826,10 +2833,12 @@ noscript {
 		}
 	}
 }
-/* A tablet held upright: closer links let all six fit the row. */
+/* A tablet held upright: closer links let all six fit the row, closer
+ * still just above the phone breakpoint, where "Deploy" would otherwise
+ * slip under the fade. */
 @media (min-width: 700.02px) and (max-width: 56.24rem) {
 	#nav {
-		--nav-gap: 1rem;
+		--nav-gap: clamp(0.75rem, 2vw, 1rem);
 		gap: var(--nav-gap);
 	}
 }
@@ -2903,7 +2912,7 @@ noscript {
 		top: 40px;
 		width: 7.8rem;
 		height: 10.4rem;
-		padding: 0.3rem 0.3rem 0;
+		padding: 0 0.3rem 0.3rem;
 	}
 	#fan-cards [id$="-name"] {
 		height: 1.5rem;

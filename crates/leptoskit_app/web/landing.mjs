@@ -207,10 +207,15 @@ if (scenes) {
 			const scene = sceneOf(link);
 			if (!row.matches || !scene) return;
 			event.preventDefault();
+			const behavior = still.matches ? "auto" : "smooth";
 			scenes.scrollTo({
 				left: scene.offsetLeft - scenes.firstElementChild.offsetLeft,
-				behavior: still.matches ? "auto" : "smooth",
+				behavior,
 			});
+			// The row may sit partly under the sticky header; bring all of it
+			// below the header (the root's scroll-padding) without moving a
+			// row that is already in view.
+			scenes.scrollIntoView({ block: "nearest", behavior });
 		});
 	}
 

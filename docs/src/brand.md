@@ -7,10 +7,10 @@ The two **ember** boxes form an `L`. They are layout boxes: elements placed by t
 In the wordmark, the dot on the `i` is that same mint piece.
 
 <Logos>
-	<Logo src="assets/logo-light.svg" label="logo-light.svg" />
-	<Logo src="assets/logo-dark.svg" label="logo-dark.svg" ink />
-	<Logo src="assets/mark.svg" label="mark.svg" />
-	<Logo src="assets/icon.svg" label="icon.svg" />
+	<Logo src="assets/logo-light.svg" label="logo-light.svg" alt="The leptoskit logo, for light backgrounds" />
+	<Logo src="assets/logo-dark.svg" label="logo-dark.svg" alt="The leptoskit logo, for dark backgrounds" ink />
+	<Logo src="assets/mark.svg" label="mark.svg" alt="The leptoskit mark on its own" />
+	<Logo src="assets/icon.svg" label="icon.svg" alt="The leptoskit app icon" />
 </Logos>
 
 ## Files

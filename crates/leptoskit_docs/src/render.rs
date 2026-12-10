@@ -554,7 +554,17 @@ impl<'d> Walker<'d, '_> {
 		let language = code.lang.as_deref().and_then(highlight::language);
 		let title = code.meta.as_deref().and_then(code_title);
 		let lang = language.unwrap_or("text");
-		let body = self.highlighted(&code.value, language, at);
+		// A file tree drawn with box rules reaches a screen reader as a
+		// nested list instead: the drawing, read out, is a run of "├──".
+		let files = language.is_none().then(|| file_tree(&code.value)).flatten();
+		let body = if files.is_some() {
+			html::code()
+				.attr("aria-hidden", "true")
+				.text(&code.value)
+				.into()
+		} else {
+			self.highlighted(&code.value, language, at)
+		};
 
 		// The head is part of the page, not added by the script, so the block
 		// keeps its height as the page loads. Its copy button stays hidden
@@ -565,14 +575,19 @@ impl<'d> Walker<'d, '_> {
 			.attr("aria-label", "Copy code")
 			.bool_attr("hidden", true)
 			.text("Copy");
-		let head = match title {
-			Some(title) => html::figcaption()
-				.class("lk-code-head")
-				.child(html::span().class("lk-code-title").text(title)),
-			None => html::div()
-				.class("lk-code-head")
-				.child(html::span().class("lk-code-lang").text(code_label(lang))),
-		};
+		let head =
+			match title {
+				Some(title) => html::figcaption()
+					.class("lk-code-head")
+					.child(html::span().class("lk-code-title").text(title)),
+				None => html::div().class("lk-code-head").child(
+					html::span().class("lk-code-lang").text(if files.is_some() {
+						"file tree".to_owned()
+					} else {
+						code_label(lang)
+					}),
+				),
+			};
 
 		// Plain output (an error message, a log line) wraps on a narrow
 		// screen like prose rather than scrolling a long line out of sight.
@@ -595,6 +610,13 @@ impl<'d> Walker<'d, '_> {
 			.class("lk-code")
 			.child(head.child(copy))
 			.child(html::pre().child(body))
+			.child(files.map_or(HtmlNode::Fragment(Vec::new()), |files| {
+				html::ul()
+					.class("lk-visually-hidden")
+					.attr("aria-label", "File tree")
+					.children(files)
+					.into()
+			}))
 			.into()
 	}
 
@@ -710,11 +732,11 @@ impl<'d> Walker<'d, '_> {
 				)
 			});
 		// A table of three or more columns stacks into cards on a phone, and
-		// a glossary into a list, and a browser that drops a table's
-		// semantics with its display (WebKit has) would read them as loose
-		// text: explicit roles keep the rows, cells and headings a screen
-		// reader announces.
-		let roles = labels.len() >= 3 || glossary;
+		// a glossary (or a two-column table too wide for the phone) into a
+		// list, and a browser that drops a table's semantics with its display
+		// (WebKit has) would read them as loose text: explicit roles keep the
+		// rows, cells and headings a screen reader announces.
+		let roles = labels.len() >= 2 || glossary;
 		self.in_table += 1;
 		let head = rows
 			.next()
@@ -1144,6 +1166,84 @@ fn words_of(code: &str, breaks: bool) -> Vec<HtmlNode> {
 	nodes
 }
 
+/// A file tree drawn with box rules (`├── src/`, `│   └── lib.rs`) as the
+/// items of a nested list, each its name and, after two spaces, its note:
+/// `leptoskit.toml: app name, platforms`. A line with a rule but no branch
+/// continues the note above it. A drawing with corners or joints is a
+/// diagram, not a tree, and gives `None`.
+fn file_tree(source: &str) -> Option<Vec<HtmlNode>> {
+	let rule = |c: char| matches!(c, '├' | '└' | '│' | '─');
+	let drawn = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
+	if source.chars().any(|c| drawn(c) && !rule(c))
+		|| !(source.contains("├──") || source.contains("└──"))
+	{
+		return None;
+	}
+	let mut items: Vec<(usize, String)> = Vec::new();
+	for line in source.lines().filter(|line| !line.trim().is_empty()) {
+		let characters = line.chars().collect::<Vec<_>>();
+		let prefix = characters
+			.iter()
+			.take_while(|c| rule(**c) || **c == ' ')
+			.count();
+		let rest = characters[prefix..]
+			.iter()
+			.collect::<String>()
+			.replace('`', "");
+		let rest = rest.trim();
+		match characters[..prefix]
+			.iter()
+			.position(|c| matches!(c, '├' | '└'))
+		{
+			Some(branch) => {
+				// Names come first, two spaces apart (`web/  assets/`), then
+				// the note: the first part that isn't a single path.
+				let parts = rest
+					.split("  ")
+					.map(str::trim)
+					.filter(|part| !part.is_empty());
+				let (mut names, mut note) = (Vec::new(), Vec::new());
+				for (index, part) in parts.enumerate() {
+					let path = !part.contains(' ') && (part.contains('/') || part.contains('.'));
+					if note.is_empty() && (index == 0 || path) {
+						names.push(part);
+					} else {
+						note.push(part);
+					}
+				}
+				let (names, note) = (names.join(", "), note.join(" "));
+				let text = if note.is_empty() {
+					names
+				} else {
+					format!("{names}: {note}")
+				};
+				items.push((branch / 4 + 1, text));
+			}
+			None if prefix > 0 => {
+				if let Some((_, text)) = items.last_mut() {
+					text.push_str(if text.contains(": ") { " " } else { ": " });
+					text.push_str(rest);
+				}
+			}
+			None => items.push((0, rest.to_owned())),
+		}
+	}
+
+	fn list(items: &[(usize, String)], at: &mut usize, depth: usize) -> Vec<HtmlNode> {
+		let mut nodes = Vec::new();
+		while let Some((level, text)) = items.get(*at).filter(|(level, _)| *level >= depth) {
+			*at += 1;
+			let mut item = html::li().text(text);
+			if items.get(*at).is_some_and(|(next, _)| next > level) {
+				item = item.child(html::ul().children(list(items, at, level + 1)));
+			}
+			nodes.push(item.into());
+		}
+		nodes
+	}
+	Some(list(&items, &mut 0, 0))
+}
+
 /// `code` as text with `<wbr>` break opportunities where code reads well
 /// split: before a `.` that starts a method or a field (never before a short
 /// file extension such as `.rs`), after `,`, `/`, `|` and `::`, after a `-`
@@ -1174,8 +1274,9 @@ fn breakable(code: &str) -> Vec<HtmlNode> {
 		characters[start] == '-'
 	};
 	// The length of the name a call's `(` at `at` follows: a long one
-	// (`ActivityIndicator(` / `running)`) may leave its argument for the
-	// next line, a short one (`.size(12)`) keeps it.
+	// (`ActivityIndicator(` / `running)`, `.indeterminate(` / `bool)`) may
+	// leave its argument for the next line, a short one (`.size(12)`) keeps
+	// it.
 	let call_name = |at: usize| {
 		characters[..at]
 			.iter()
@@ -1197,9 +1298,23 @@ fn breakable(code: &str) -> Vec<HtmlNode> {
 			|| matches!(before, ',' | '/' | '|')
 			|| (before == '('
 				&& (word_after_here(at) >= 8
-					|| (call_name(at - 1) >= 8 && characters.len() - at >= 7)))
+					|| (call_name(at - 1) >= 8 && characters.len() - at >= 5)))
 			|| (here == '[' && word(&before) && characters.len() - at >= 8)
 			|| (before == '=' && here == '"')
+			// `LEPTOSKIT_RPC_TRANSPORT=` / `wire`: a long setting may leave
+			// its value for the next line.
+			|| (before == '=' && word(&here) && identifier(at - 1) >= 12)
+			// A long CamelCase name breaks between its words
+			// (`ASWeb` / `Authentication` / `Session`), never inside one, and
+			// a short one (`UIKit`, `NSButton`) stays whole.
+			|| (before.is_lowercase()
+				&& here.is_uppercase()
+				&& identifier(at) >= 16
+				&& characters[..at].iter().rev().take_while(|c| word(c)).count() >= 4
+				&& characters[at + 1..]
+					.iter()
+					.take_while(|c| c.is_lowercase())
+					.count() >= 3)
 			|| (before == '-' && at >= 2 && word(&characters[at - 2]) && word(&here) && !flag(at))
 			|| (before == ':' && at >= 2 && characters[at - 2] == ':' && here != ':')
 			|| (before == '_'
@@ -1300,6 +1415,20 @@ mod tests {
 		);
 		assert_eq!(smart_quotes("\", then"), "\u{201d}, then");
 		assert_eq!(smart_quotes("no quotes"), "no quotes");
+	}
+
+	#[test]
+	fn reads_a_file_tree_as_a_list() {
+		let tree = "water/\n├── leptoskit.toml   app name\n├── web/  assets/   pages\n│   └── \
+		            src/\n│                 continued\n└── ios/  android/\n";
+		let html = HtmlNode::Fragment(file_tree(tree).unwrap()).to_html_string();
+		assert_eq!(
+			html,
+			"<li>water/<ul><li>leptoskit.toml: app name</li><li>web/, assets/: \
+			 pages<ul><li>src/: continued</li></ul></li><li>ios/, android/</li></ul></li>"
+		);
+		assert!(file_tree("┌──┐\n│ a │\n└──┘").is_none());
+		assert!(file_tree("a | b\n").is_none());
 	}
 
 	#[test]

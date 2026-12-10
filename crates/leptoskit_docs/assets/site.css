@@ -494,7 +494,7 @@ kbd {
 }
 
 .lk-sidebar {
-	padding: 2rem 0.5rem 3rem 0;
+	padding: 2.5rem 0.5rem 3rem 0;
 }
 
 /* Placed by the grid: the contents list comes before the page's column in
@@ -1068,10 +1068,17 @@ a > code {
 	}
 }
 
-/* On a phone a table of three or more columns would scroll sideways, so each
- * row becomes a card: the first cell is its title and the others are listed
- * under their column headings, which the generator copies onto each cell. */
-@media (max-width: 40rem) {
+/* In a narrow column a table of three or more columns would scroll
+ * sideways, so each row becomes a card: the first cell is its title and the
+ * others are listed under their column headings, which the generator copies
+ * onto each cell. The column is the measure, not the screen: on a phone, and
+ * on a tablet or a small laptop, where the sidebar and the page's contents
+ * leave the article about 500px. */
+.lk-article {
+	container: lk-article / inline-size;
+}
+
+@container lk-article (max-width: 42rem) {
 	.lk-table:has(th:nth-child(3)) {
 		border: 0;
 		background: none;
@@ -1171,12 +1178,16 @@ a > code {
 
 	/* A two-column table of names (the generator marks it) reads as a list
 	 * in its frame: each name on a line of its own, and what it is under it
-	 * at the full width, not in the half the names leave. */
-	.lk-table[data-terms] :is(table, tbody, tr, td) {
+	 * at the full width, not in the half the names leave. So does any other
+	 * two-column table still too wide for the phone (site.js marks it
+	 * tight), whose names (`LEPTOSKIT_IOS_CERTIFICATE_P12`) leave no room
+	 * beside them. */
+	.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3))))
+		:is(table, tbody, tr, td) {
 		display: block;
 	}
 
-	.lk-table[data-terms] thead {
+	.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3)))) thead {
 		display: block;
 		position: absolute;
 		width: 1px;
@@ -1186,12 +1197,13 @@ a > code {
 		white-space: nowrap;
 	}
 
-	.lk-table[data-terms] td:first-child {
+	.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3))))
+		td:first-child {
 		padding-bottom: 0;
 		border-bottom: 0;
 	}
 
-	.lk-table[data-terms] td + td {
+	.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3)))) td + td {
 		padding-top: 0.3rem;
 	}
 }

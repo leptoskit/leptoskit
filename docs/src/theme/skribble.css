@@ -534,8 +534,8 @@
 		--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
-		--sk-strong-ink: inherit;
-		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 72%, transparent);
+		--sk-strong-ink: var(--sk-sun);
+		--sk-strong-band: transparent;
 		--sk-strong-from: 76%;
 
 		color-scheme: dark;
@@ -574,8 +574,8 @@
 	--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
-	--sk-strong-ink: inherit;
-	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 72%, transparent);
+	--sk-strong-ink: var(--sk-sun);
+	--sk-strong-band: transparent;
 	--sk-strong-from: 76%;
 
 	color-scheme: dark;
@@ -1028,32 +1028,34 @@ kbd {
 }
 
 /* On dark paper any see-through wash behind the words turns to mud (sun
- * or amber, it reads brown), so there the marker is a bright sun stroke
- * under the words, as bold has: straight and yellow, where a link's
- * underline is wavy and coral. */
+ * or amber, it reads brown) and a stroke under them reads as a link's
+ * underline, so there the highlighter is the ink itself: the words are
+ * set in sun, as bold is, beside the ink tick. Links are never coloured,
+ * only underlined, so sun words don't read as links. */
+:root[data-theme="dark"] .lk-sidebar a[aria-current="page"] > .lk-nav-label {
+	color: var(--sk-sun);
+}
+
 :root[data-theme="dark"]
 	.lk-sidebar
 	a[aria-current="page"]
 	> .lk-nav-label::before {
-	--sk-ink-tone: color-mix(in srgb, var(--sk-sun) 72%, transparent);
-	inset: auto -0.1em 0.2em;
-	height: 0.28em;
-	border-radius: 0.14em;
-	-webkit-mask: none;
-	mask: none;
+	content: none;
 }
 
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"])
 		.lk-sidebar
 		a[aria-current="page"]
+		> .lk-nav-label {
+		color: var(--sk-sun);
+	}
+
+	:root:not([data-theme="light"])
+		.lk-sidebar
+		a[aria-current="page"]
 		> .lk-nav-label::before {
-		--sk-ink-tone: color-mix(in srgb, var(--sk-sun) 72%, transparent);
-		inset: auto -0.1em 0.2em;
-		height: 0.28em;
-		border-radius: 0.14em;
-		-webkit-mask: none;
-		mask: none;
+		content: none;
 	}
 }
 
@@ -1699,9 +1701,10 @@ kbd {
 	}
 }
 
-/* A phone stacks wide tables into one card per row (see site.css); each card
- * is a small hand-drawn box, and the table's own frame is dropped. */
-@media (max-width: 40rem) {
+/* A narrow column stacks wide tables into one card per row (see site.css);
+ * each card is a small hand-drawn box, and the table's own frame is
+ * dropped. */
+@container lk-article (max-width: 42rem) {
 	.lk-article .lk-table:has(th:nth-child(3)) {
 		padding: 0;
 		background: none;
@@ -2285,13 +2288,10 @@ dialog.lk-search {
 	border-bottom: 0;
 }
 
-/* Focus shows on the drawn rule itself, not as a crisp line across it. */
+/* The dashed ring below shows focus; the drawn rule keeps its ink, so two
+ * coral strokes never stack. */
 .lk-search-field:has(input:focus-visible) {
 	box-shadow: none;
-}
-
-.lk-search-field:has(input:focus-visible)::after {
-	--sk-ink-tone: var(--sk-coral);
 }
 
 /* Focus is never a change of colour alone: the field takes the dashed ring
@@ -2526,6 +2526,11 @@ dialog.lk-search {
 .lk-nav-toggle {
 	border-radius: var(--sk-wobbly-small);
 	color: var(--sk-quiet);
+}
+
+/* A chapter's chevron ends on the same right edge as its group's. */
+.lk-nav-row > .lk-nav-toggle {
+	margin-right: 0.3rem;
 }
 
 @media (hover: hover) {
@@ -2819,11 +2824,11 @@ summary {
 	min-width: 18ch;
 }
 
-/* On a phone a table is a stack of cards as wide as the screen: a name too
- * long for one (an environment variable, a whole builder chain) breaks
- * anywhere rather than running off it. The words of a command still stay
- * whole. */
-@media (max-width: 40rem) {
+/* In a narrow column a table is a stack of cards as wide as the column: a
+ * name too long for one (an environment variable, a whole builder chain)
+ * breaks anywhere rather than running off it. The words of a command still
+ * stay whole. */
+@container lk-article (max-width: 42rem) {
 	/* Written to outrank the rule that keeps short names whole. Only in a
 	 * table stacked as cards: a two-column table stays a table, and its
 	 * short names stay whole rather than splitting mid-word. */
@@ -2849,14 +2854,12 @@ summary {
 	}
 }
 
-/* On a phone, plain output (an error, a log line) wraps like prose rather
- * than scrolling a long line out of sight; the generator marks the blocks
- * that don't draw with their columns. */
-@media (max-width: 40rem) {
-	.lk-code[data-wrap] pre {
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
+/* Plain output (an error, a log line) wraps like prose at every width
+ * rather than scrolling a 200-character message out of sight; the
+ * generator marks the blocks that don't draw with their columns. */
+.lk-code[data-wrap] pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 
 /* On the narrowest phones, or under a reader's wider text spacing, a name
@@ -2879,7 +2882,9 @@ summary {
 		width: 32%;
 	}
 
-	.lk-article .lk-table[data-terms] td:first-child {
+	.lk-article
+		.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3))))
+		td:first-child {
 		width: auto;
 	}
 
@@ -2890,20 +2895,25 @@ summary {
 }
 
 /* A glossary's name and what it is make one item, ruled off below it. */
-@media (max-width: 40rem) {
-	.lk-article .lk-table[data-terms] td:first-child {
+@container lk-article (max-width: 42rem) {
+	.lk-article
+		.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3))))
+		td:first-child {
 		border-bottom: 0;
 	}
 
-	.lk-article .lk-table[data-terms] tr:last-child td {
+	.lk-article
+		.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3))))
+		tr:last-child
+		td {
 		border-bottom: 0;
 	}
 }
 
-/* Five columns share the prose column: a size smaller and tighter cells
- * help them fit, but the names in them stay 13px and up; a table still too
- * wide scrolls inside its frame. */
-@media (min-width: 40.01rem) {
+/* Where the column keeps tables as tables, five columns share it: a size
+ * smaller and tighter cells help them fit, but the names in them stay 13px
+ * and up; a table still too wide scrolls inside its frame. */
+@container lk-article (min-width: 42.01rem) {
 	.lk-table:has(th:nth-child(5)) table {
 		font-size: 0.92rem;
 	}
@@ -2990,6 +3000,14 @@ summary {
 
 	.lk-table[data-tight] th {
 		white-space: normal;
+	}
+
+	/* A tight table's columns of names give up a little of the room every
+	 * column keeps, down to 6rem, before the table scrolls. */
+	.lk-article
+		.lk-table[data-tight]:has(th:nth-child(5))
+		:is(th, td):not([data-fit], [data-prose]) {
+		min-width: 6rem;
 	}
 
 	/* Five columns that miss the column by a little may narrow their

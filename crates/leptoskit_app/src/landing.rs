@@ -605,7 +605,7 @@ fn hero() -> Element {
 								.id("hero-version")
 								.child(link(
 									"hero-release",
-									&format!("Version {}", release()),
+									&format!("Version {} ↗", release()),
 									&format!("{REPOSITORY}/releases"),
 								))
 								.child(Text(
@@ -746,8 +746,8 @@ fn stage() -> Element {
 				"stage-intro",
 				"01 / Platforms",
 				"Same tree.\nDifferent worlds.",
-				"One component becomes each platform’s own widgets: a UIButton on iOS, an \
-				 NSButton on the Mac, a <button> on the web. The code never changes; the \
+				"One component becomes each platform’s own widgets: a `UIButton` on iOS, an \
+				 `NSButton` on the Mac, a `<button>` on the web. The code never changes; the \
 				 renderer does. Each screen here is a sketch of what its renderer draws, and \
 				 its caption says how far along that renderer is.",
 			))
@@ -928,7 +928,9 @@ fn studio() -> Element {
 		.child(
 			View()
 				.id("studio-board")
-				.motion(arrive(Pose::new().y(80.0).scale(0.96), 0))
+				// It fades in where it stands: the page's links jump to it, and
+				// a board still rising into place would end under the header.
+				.motion(arrive(Pose::new().opacity(0.0), 0))
 				// The card comes first, in reading order and on screen, with the
 				// code that makes it beside or under it.
 				.child(

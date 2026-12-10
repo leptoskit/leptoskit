@@ -47,7 +47,7 @@ cd my_app && leptoskit dev
 	</Card>
 </Cards>
 
-Also in the docs: [Interaction and accessibility](guide/15-accessibility.md) · [Motion and media](guide/32-animations.md) · [Services and notifications](guide/32-services.md) · [Quality and debugging](guide/08-testing.md).
+Also in the docs: [Interaction and accessibility](guide/15-accessibility.md), [Motion and media](guide/32-animations.md), [Services and notifications](guide/32-services.md), and [Quality and debugging](guide/08-testing.md).
 
 ## A screen in leptoskit
 

@@ -111,8 +111,9 @@ pub fn components() -> Components {
 				.url("src")
 				.ok_or_else(|| PropError::new("<Logo> needs a `src` image"))??;
 			let label = props.require("label")?;
+			let alt = props.require("alt")?;
 			let ink = props.parse("ink")?.unwrap_or(false);
-			Ok(logo(src, label, ink))
+			Ok(logo(src, label, alt, ink))
 		})
 }
 
@@ -458,14 +459,16 @@ fn swatch(name: &str, color: &str) -> HtmlNode {
 		.into()
 }
 
-fn logo(src: String, label: &str, ink: bool) -> HtmlNode {
+/// A logo file on the brand page: on that page the logos are the content,
+/// so each says what it shows (`alt`), and its caption names its file.
+fn logo(src: String, label: &str, alt: &str, ink: bool) -> HtmlNode {
 	html::figure()
 		.class(if ink {
 			"lk-logo-tile lk-on-ink"
 		} else {
 			"lk-logo-tile"
 		})
-		.child(html::img().attr("src", src).attr("alt", ""))
+		.child(html::img().attr("src", src).attr("alt", alt))
 		.child(html::figcaption().text(label))
 		.into()
 }
