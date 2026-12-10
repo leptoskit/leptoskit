@@ -282,10 +282,12 @@ pub fn render_ssr() -> leptoskit::web::HtmlNode {
 		);
 		meta.set_title(title);
 		// Cover the whole screen, so the tab bar's safe-area padding works
-		// on phones with a home indicator.
+		// on phones with a home indicator; an open keyboard shrinks the
+		// frame, so a low field and the top bar both stay in view.
 		meta.set_meta(
 			"viewport",
-			"width=device-width, initial-scale=1, viewport-fit=cover",
+			"width=device-width, initial-scale=1, viewport-fit=cover, \
+			 interactive-widget=resizes-content",
 		);
 		meta.set_meta("color-scheme", "light dark");
 		// A phone's browser bar takes the top bar's surface, in each scheme.

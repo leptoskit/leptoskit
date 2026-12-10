@@ -320,6 +320,14 @@ fn spelled(text: &str) -> String {
 }
 
 impl Messages for Words {
+	// Dates as the console writes them, the day held to its month and the
+	// time to its zone, so neither is left alone at a line's end.
+	fn date(&self, at: leptoskit::db::Timestamp) -> String {
+		super::account::date(&at)
+	}
+	fn date_time(&self, at: leptoskit::db::Timestamp) -> String {
+		format!("{}, {}\u{a0}UTC", super::account::date(&at), at.format("%H:%M"))
+	}
 	// The server's refusals are in US spelling, as auth writes them.
 	fn error(&self, error: &leptoskit::auth::ErrorResponse) -> String {
 		spelled(&English.error(error))

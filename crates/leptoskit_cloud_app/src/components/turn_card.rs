@@ -309,20 +309,13 @@ impl TurnCard {
 		let title = if self.href.is_some() {
 			title
 		} else if let Some(tone) = self.state {
-			// The icon keeps to the title's first line, the size and the
-			// edge a status line's has, so their words line up.
-			View()
-				.class("flex-1 min-w-0 flex-row items-start gap-1.5")
-				.child(
-					View()
-						.class("h-[23px] shrink-0 justify-center")
-						.class(tone.text())
-						.aria_hidden(true)
-						.child(super::glyph(tone.icon())),
-				)
-				.child(title.class("flex-1 min-w-0"))
+			// The icon keeps to the title's first line.
+			super::state_title(tone, title).test_id("turn-title")
 		} else {
-			title.class("flex-1 min-w-0")
+			// Under 360px the title has the row, and the tab its own under
+			// it (`[data-testid=turn-title]`), so a state isn't squeezed
+			// into a narrow column.
+			title.class("flex-1 min-w-0").test_id("turn-title")
 		};
 		let header = View()
 			.class(style::TURN_HEADER)

@@ -141,9 +141,7 @@ fn row(console: &Console, username: &Username) -> Element {
 		.class("flex-row flex-wrap items-center gap-3")
 		.class(if username.editable { "-my-2.5" } else { "" })
 		.child(
-			Text(username.slug.clone())
-				.class(style::MONO)
-				.class("text-[15px] leading-normal text-[var(--cloud-ink)]"),
+			Text(username.slug.clone()).class(style::CODE_READING),
 		)
 		.children(username.editable.then(|| {
 			focus_ring(

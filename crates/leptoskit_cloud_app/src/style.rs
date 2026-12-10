@@ -277,7 +277,7 @@ pub fn document_css() -> String {
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label^=Console] \
 		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]{{align-items:flex-start!important;padding-top:2px}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem;padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}@media (max-height:34rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
 		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
@@ -380,7 +380,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     d=code-pieces]){display:block!important}:is([data-testid=command-words],[data-test\
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
-                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}@media (max-width:359px){[data-testid=failed-logs]{padding-left:0!important}}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
+                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:anywhere}@media (max-width:359px){[data-testid=turn-title]{flex-basis:100%!important}}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
                     important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
 
 /// The account and organisation drop-ins: their links underlined line by
@@ -522,9 +522,11 @@ pub const HERO_NUMBER: &str =
 /// Inline code on paper.
 pub const CODE: &str =
 	"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[var(--cloud-ink)]";
-/// A machine figure among facts, such as a size or a count: the mono face
-/// at code's size, so "xs, 128 MiB", "up to 1", a path and a region read
-/// as one kind of value, one size, wherever they're shown.
+/// A machine value among facts, standing alone, such as a size, a path or
+/// a region: the mono face at code's size, so "xs, 128 MiB", a path and a
+/// region read as one kind of value, one size, wherever they're shown. A
+/// figure inside words, such as the "1" of "up to 1", takes the words' size
+/// ([`FIGURE_BODY`], [`FIGURE_INLINE`]).
 pub const FIGURE: &str =
 	"font-[var(--cloud-font-mono)] text-[13px] leading-normal text-[var(--cloud-ink)]";
 /// [`FIGURE`] among secondary words, in their quieter ink.
@@ -535,6 +537,10 @@ pub const FIGURE_QUIET: &str =
 /// ([`AMOUNT`]). [`FIGURE`]'s 13px is for facts rows.
 pub const FIGURE_INLINE: &str =
 	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink-2)]";
+/// [`FIGURE_INLINE`] in a [`BODY`] sentence or fact, in ink, such as the
+/// "30" of "In the last 30 days".
+pub const FIGURE_BODY: &str =
+	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink)]";
 /// [`FIGURE_INLINE`] in a [`MUTED`] sentence, such as the time in
 /// "Reported 10 December 2026, 00:18 UTC.".
 pub const FIGURE_MUTED: &str =
@@ -542,9 +548,25 @@ pub const FIGURE_MUTED: &str =
 /// A state's lead words, such as "app failed:": the reading size, in the
 /// colour of the state around them.
 pub const STATE_WORDS: &str = "text-[15px] leading-normal";
-/// A name in a state's lead, such as a process's: the mono face, in the
-/// colour of the state around it.
-pub const STATE_CODE: &str = "font-[var(--cloud-font-mono)] text-[13px] leading-normal";
+/// A name in a state's lead, such as a process's: the mono face at the
+/// sentence's size, as its figures are, in the colour of the state around
+/// it.
+pub const STATE_CODE: &str = "font-[var(--cloud-font-mono)] text-[15px] leading-normal";
+
+/// The figure class for figures in words set in `words`: the mono face at
+/// the words' size and in their ink, so a number in a sentence is never a
+/// size smaller than the sentence ([`FIGURE_BODY`], [`FIGURE_INLINE`],
+/// [`FIGURE_MUTED`]).
+#[must_use]
+pub fn figure_for(words: &str) -> &'static str {
+	if words.contains("--cloud-ink-3") {
+		FIGURE_MUTED
+	} else if words.contains("--cloud-ink-2") {
+		FIGURE_INLINE
+	} else {
+		FIGURE_BODY
+	}
+}
 /// An amount of money in a sentence or a receipt's column: the mono face
 /// at the reading size, its figures lined up.
 pub const AMOUNT: &str =
@@ -724,8 +746,32 @@ pub const RAIL_ITEM: &str = "min-h-11 flex-row items-center gap-3 rounded-lg bor
 pub const RAIL_ITEM_CURRENT: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border-2 \
                                      border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] \
                                      px-[11px] text-[15px] text-[var(--cloud-ink)]";
-/// A rail entry's words.
-pub const RAIL_WORDS: &str = "flex-1 truncate";
+/// A rail entry's words: up to three lines, so a long name is read whole
+/// beside the page rather than cut (`[data-testid=rail-words]` in
+/// [`document_css`]).
+pub const RAIL_WORDS: &str = "flex-1 min-w-0";
+/// The rail's filter: its search icon in the quiet ink, inside the field's
+/// frame ([`INPUT`]).
+pub const RAIL_FILTER: &str = "flex-row items-center gap-2 text-[var(--cloud-ink-3)]";
+/// The filter's own input, borderless inside [`RAIL_FILTER`]'s frame.
+pub const RAIL_FILTER_INPUT: &str = "flex-1 min-w-0 min-h-11 border border-transparent \
+                                     bg-transparent text-[15px] text-[var(--cloud-ink)]";
+/// A rail project's initial, in a small tile in the control ink.
+pub const RAIL_TILE: &str = "h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border                              border-[var(--cloud-control-line)]";
+/// The initial in [`RAIL_TILE`].
+pub const RAIL_INITIAL: &str = "text-[13px] leading-none";
+/// A page's section tabs, as words on a hairline: an environment's
+/// Overview, App users and App organisations.
+pub const SECTION_TABS: &str = "flex-row flex-wrap items-end gap-1 border-b border-[var(--cloud-line)]";
+/// A value set in the reading size in the mono face, in ink, such as a
+/// username: what's copied, not read.
+pub const CODE_READING: &str =
+	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink)]";
+/// "✓ Current" among an organisation's facts: the check and the word in ink.
+pub const CURRENT_FACT: &str = "flex-row items-center gap-1 text-[var(--cloud-ink)]";
+/// A slug or a path under a name, such as an organisation's "/acme" or a
+/// project's "/ana/blog": [`FIGURE_QUIET`].
+pub const SLUG_PATH: &str = FIGURE_QUIET;
 /// A section of a page, as a tab on a hairline: an environment's Overview,
 /// App users and App organisations.
 pub const SECTION_TAB: &str = "min-h-11 -mb-px flex-col justify-center rounded-none \

@@ -25,8 +25,8 @@ use crate::console::Console;
 use crate::console::Load;
 use crate::routes::Navigation;
 
-/// A date as the console writes it: `18 Nov 2026`, in UTC, so the server's
-/// page and the browser's agree.
+/// A date as the console writes it: `18 November 2026`, the day held to its
+/// month, in UTC, so the server's page and the browser's agree.
 #[must_use]
 pub fn date(at: &leptoskit::db::Timestamp) -> String {
 	// The month in words, as a sentence's "until 1 January" has it, the day
@@ -147,17 +147,17 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// The page heading is the console's (`style::document_css` sets the
 		// h1's size); a tab's heading is a step above its sections' titles,
 		// which are card titles.
-		Part::Title => "text-xl leading-[1.3] text-[var(--cloud-ink)]",
+		Part::Title => crate::style::CARD_HEADLINE,
 		// A field's label as the console's own: the reading size in ink.
 		Part::Label => "text-[15px] text-[var(--cloud-ink)]",
 		// The console's leading for its prose, so a drop-in reads like the
 		// pages around it.
 		Part::Subtitle | Part::SectionDescription | Part::Loading | Part::Empty => {
-			"max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-2)]"
+			crate::style::SECONDARY
 		}
 		// A field's hint is the console's own (`style::MUTED`): its size and
 		// its quieter ink; a row's details are fine print.
-		Part::Hint => "max-w-[560px] text-[15px] leading-normal text-[var(--cloud-ink-3)]",
+		Part::Hint => crate::style::MUTED,
 		Part::RowDetail => "max-w-[560px] text-[13px] leading-snug text-[var(--cloud-ink-2)]",
 		Part::PrimaryButton => {
 			"self-start border-2 border-[var(--cloud-button-line)] bg-[var(--cloud-button)] \
@@ -230,7 +230,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			"rounded-lg bg-[var(--cloud-sunken)] px-3 py-2 font-[var(--cloud-font-mono)] \
 			 text-[13px] leading-relaxed tracking-normal text-[var(--cloud-ink)]"
 		}
-		Part::SectionTitle => "text-lg leading-[1.3] text-[var(--cloud-ink)]",
+		Part::SectionTitle => crate::style::CARD_TITLE,
 		Part::Avatar | Part::OrganizationLogo => {
 			"border border-[var(--cloud-line)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]"
 		}
@@ -281,6 +281,9 @@ pub fn view(console: &Console, navigation: &Navigation) -> Element {
 			typing.set(false);
 			EventOutcome::Unhandled
 		})
+		// On a phone, the way to them comes first, in reach without
+		// scrolling past the account's cards.
+		.child(elsewhere(&console))
 		.child(
 			Account::new()
 				.profile_details(move || username(&console))
@@ -292,7 +295,6 @@ pub fn view(console: &Console, navigation: &Navigation) -> Element {
 				})
 				.into_view(),
 		)
-		.child(elsewhere(&console))
 		.children(problem)
 		.child(focus_ring(
 			console.focus,
@@ -361,8 +363,8 @@ fn username(console: &Console) -> Element {
 /// The other pages about the person: their organisations, the operator's
 /// screen for the cloud's operators, and the docs. Below 768px there's no
 /// rail and the top bar is only the trail and the appearance, and the tab
-/// bar's Account leads here, so they're listed after the account; wider,
-/// the rail and the bar have them.
+/// bar's Account leads here, so they're listed first, above the account's
+/// cards; wider, the rail and the bar have them.
 fn elsewhere(console: &Console) -> Element {
 	let operator = matches!(console.me(), Load::Ready(me) if me.operator);
 

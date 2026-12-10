@@ -666,10 +666,13 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			View()
 				.class("flex-row items-center gap-2 px-3 min-h-11")
 				.aria_hidden(true)
+				// Whole, over two lines if it must: beside the page from 768px,
+				// the top bar leaves the organisation's name to the rail.
 				.child(
 					Text(organization.name.clone())
 						.class(style::CARD_TITLE)
-						.class("flex-1 truncate"),
+						.class(style::RAIL_WORDS)
+						.test_id("rail-words"),
 				),
 		)
 		.children(switch)
@@ -802,17 +805,14 @@ fn filter(console: &Console) -> Element {
 		.child(
 			View()
 				.class(style::INPUT)
-				.class("flex-row items-center gap-2 text-[var(--cloud-ink-3)]")
+				.class(style::RAIL_FILTER)
 				.test_id("rail-filter")
 				.child(icon(ICON_SEARCH))
 				.child(
 					input
 						.id("rail-filter")
 						.aria_label("Filter projects")
-						.class(
-							"flex-1 min-w-0 min-h-11 border border-transparent bg-transparent \
-							 text-[15px] text-[var(--cloud-ink)]",
-						),
+						.class(style::RAIL_FILTER_INPUT),
 				),
 		)
 }
@@ -884,14 +884,15 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Opti
 					})
 					.child(
 						View()
-							.class(
-								"h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border \
-								 border-[var(--cloud-control-line)]",
-							)
+							.class(style::RAIL_TILE)
 							.aria_hidden(true)
-							.child(Text(initial).class("text-[13px] leading-none")),
+							.child(Text(initial).class(style::RAIL_INITIAL)),
 					)
-					.child(Text(project.name.clone()).class(style::RAIL_WORDS));
+					.child(
+						Text(project.name.clone())
+							.class(style::RAIL_WORDS)
+							.test_id("rail-words"),
+					);
 
 				// The overview is the project's page; on one of its
 				// environments' pages the project is where the person is.
@@ -930,7 +931,7 @@ fn rail_item(
 			style::RAIL_ITEM
 		})
 		.child(icon(path))
-		.child(Text(words).class(style::RAIL_WORDS));
+		.child(Text(words).class(style::RAIL_WORDS).test_id("rail-words"));
 
 	if current {
 		item = item.aria_current(Current::Page);
@@ -1013,7 +1014,14 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 			View().class(style::TAB_BAR_SPACE)
 		})
 		.child(icon(path))
-		.child(Text(label).class("max-w-full truncate").aria_hidden(true));
+		// Two lines if it must, never cut, under larger text or wider
+		// spacing.
+		.child(
+			Text(label)
+				.class("max-w-full leading-tight")
+				.test_id("tab-label")
+				.aria_hidden(true),
+		);
 
 	if let Some(current) = current {
 		tab = tab.aria_current(current);

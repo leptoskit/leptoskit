@@ -529,6 +529,28 @@ impl TerminalRow {
 	}
 }
 
+/// What a plan's limits allow each of an environment's processes, in
+/// words with its sizes as code: "size `xs` or `s` and one instance".
+/// `None` when it limits neither.
+pub(crate) fn scale_limits(limits: &leptoskit_cloud::billing::PlanLimits) -> Option<String> {
+	use leptoskit_cloud::size::Size;
+
+	let sizes = limits.max_size.map(|largest| match largest {
+		Size::Xs => "size `xs`".to_owned(),
+		Size::S => "size `xs` or `s`".to_owned(),
+		largest => format!("sizes `xs` to `{largest}`"),
+	});
+	let instances = limits.max_replicas.map(|most| match most {
+		1 => "one instance".to_owned(),
+		most => format!("up to {most} instances"),
+	});
+	match (sizes, instances) {
+		(Some(sizes), Some(instances)) => Some(format!("{sizes} and {instances}")),
+		(Some(one), None) | (None, Some(one)) => Some(one),
+		(None, None) => None,
+	}
+}
+
 /// How to change an environment's scale, within the limits of the plan
 /// `organization` is on: the example never asks for more than the plan
 /// allows. On a plan that allows one size and one instance there's nothing to

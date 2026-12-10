@@ -77,6 +77,9 @@ pub enum BillingPage {
 	NotAllowed {
 		/// The organisation.
 		organization: OrganizationSummary,
+		/// Whether this cloud sells its plans, once known: where it
+		/// doesn't, its operators grant them.
+		sells: Option<bool>,
 	},
 	/// The organisation's billing.
 	Billing(Box<Billing>),
@@ -146,6 +149,7 @@ impl BillingPage {
 				if !organization.role.allows(Permission::ViewBilling) {
 					return Self::NotAllowed {
 						organization: organization.clone(),
+						sells: console.billing.plans.data().map(|plans| plans.sells),
 					};
 				}
 
@@ -246,20 +250,27 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 			]
 		}
 		BillingPage::NotFound { slug } => vec![super::no_organization(slug)],
-		BillingPage::NotAllowed { organization } => {
+		BillingPage::NotAllowed { organization, sells } => {
+			// Where the cloud sells no plan, its operators grant them: who
+			// changes the plan is then nobody in the organisation.
+			let who = if *sells == Some(false) {
+				format!(
+					"Owners, admins and billing members see Billing. This cloud doesn't take \
+					 payment: its operators grant {} another plan.",
+					organization.name
+				)
+			} else {
+				"Owners, admins and billing members see Billing; owners and billing members \
+				 change the plan."
+					.to_owned()
+			};
 			vec![
 				named(&organization.name),
 				View()
 					.class(style::CARD)
 					.child(plan_heading())
 					.child(Text(plan_name(&organization.plan)).class(style::CARD_HEADLINE))
-					.child(
-						Text(
-							"Owners, admins and billing members see Billing; owners and billing \
-							 members change the plan.",
-						)
-						.class(style::SECONDARY),
-					)
+					.child(Text(who).class(style::SECONDARY))
 					// Who they are is on the organisation's Members tab.
 					.child(crate::components::link(
 						"See who they are in Organisation settings →",
@@ -288,7 +299,12 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 						View()
 							.class("flex-col gap-4 w-full xl:flex-1")
 							.child(plan(&console, billing).class("xl:flex-1"))
-							.children((!no_payment || reached).then(|| cap(&console, billing))),
+							// Where nothing pays for more than the plan
+							// includes, the cap stays at zero: no card to set it.
+							.children(
+								(!nothing_pays(billing) && (!no_payment || reached))
+									.then(|| cap(&console, billing)),
+							),
 					)
 					.child(
 						View()
@@ -309,6 +325,30 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 /// as the plan's name. It's heard as `words`, not spelled out.
 fn eyebrow(words: &str) -> Element {
 	Heading(2, words).class(style::GROUP_LABEL)
+}
+
+/// Whether nothing pays for usage beyond what the plan includes, as the
+/// server decides it: a plan that costs nothing, or a grant no
+/// subscription pays for. Its cap stays at zero, so there's none to set,
+/// and once what it includes is used up, the plan is.
+fn nothing_pays(billing: &Billing) -> bool {
+	let Load::Ready(plans) = &billing.plans else {
+		return false;
+	};
+	let Some(plan) = plans
+		.plans
+		.iter()
+		.find(|plan| plan.id == billing.organization.plan)
+	else {
+		return false;
+	};
+	let unbilled = matches!(
+		&billing.subscription,
+		Load::Ready(subscription)
+			if subscription.grant.is_some()
+				&& !subscription.status.is_some_and(SubscriptionStatus::keeps_plan)
+	);
+	plan.monthly == Some(0) || (unbilled && plan.monthly.is_some())
 }
 
 /// The plan card's heading.
@@ -373,8 +413,12 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		));
 
 		// What a free plan does once that's used, as the first-run pages
-		// say it too.
-		if offered.monthly == Some(0) && subscription.grant.is_none() {
+		// say it too. Once it is, the usage card says so instead.
+		let used_up = matches!(
+			&billing.usage,
+			Load::Ready(UsageReport { cost: UsageCost::Bill(bill), .. }) if bill.cap_reached
+		);
+		if offered.monthly == Some(0) && subscription.grant.is_none() && !used_up {
 			lines.push(Text(crate::data::USED_UP).class(style::SECONDARY));
 		}
 	}
@@ -410,7 +454,14 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 				.class(style::MUTED),
 			)
 			.children(operator.then(|| {
-				grant_link(&console, &billing.organization.name, &billing.organization.slug)
+				grant_link(
+					&console,
+					&billing.organization,
+					(
+						format!("{}'s billing", billing.organization.name),
+						format!("/{}/settings/billing", billing.organization.slug),
+					),
+				)
 			}));
 	}
 
@@ -529,18 +580,38 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 /// For an operator, the way to give `name` (`slug`) another plan on a
 /// cloud that takes no payment: Operator's grant form, opened with this
 /// organisation in it and focus on its plan, the one thing left to choose.
-pub(crate) fn grant_link(console: &Console, name: &str, slug: &str) -> Element {
+pub(crate) fn grant_link(
+	console: &Console,
+	organization: &OrganizationSummary,
+	back: (String, String),
+) -> Element {
 	let form = console.operator.grant_form;
+	let notice = console.operator.grant_notice;
+	let returning = console.operator.grant_back;
 	let plan = console.operator.fields.grant_plan;
-	let slug = slug.to_owned();
 	let navigation = console.navigation();
-	crate::components::link(format!("Grant {name} a plan in Operator →"), "/operator").on_press(
-		move || {
-			form.update(|form| form.organization.clone_from(&slug));
-			navigation.navigate(crate::routes::Route::Operator);
-			plan.request();
-		},
+	// The form keeps who sent it, so its notice names the organisation as
+	// the link did and leads back.
+	let from = crate::console::GrantFrom {
+		slug: organization.slug.clone(),
+		name: organization.name.clone(),
+		plan: organization.plan.clone(),
+		back,
+	};
+	crate::components::link(
+		format!("Grant {} a plan in Operator →", organization.name),
+		"/operator",
 	)
+	.on_press(move || {
+		form.update(|form| {
+			form.organization.clone_from(&from.slug);
+			form.from = Some(from.clone());
+		});
+		notice.set(None);
+		returning.set(None);
+		navigation.navigate(crate::routes::Route::Operator);
+		plan.request();
+	})
 }
 
 /// Secondary button that opens the payment provider's customer portal.
@@ -1533,15 +1604,10 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					.map_or(0, |plan| plan.included_usage),
 				_ => 0,
 			};
-			// Once it's all used, a free plan's environments stop: the state
-			// the stopped environment's card shows, as the plan card says.
-			let free = matches!(
-				&billing.plans,
-				Load::Ready(plans) if plans
-					.plans
-					.iter()
-					.any(|plan| plan.id == billing.organization.plan && plan.monthly == Some(0))
-			);
+			// Once it's all used, where nothing pays for more, the
+			// environments stop: the state the stopped environment's card
+			// shows, as the plan card says.
+			let free = nothing_pays(billing);
 			let left = (included > 0 && !bill.lines.is_empty()).then(|| {
 				let remaining = included.saturating_sub(bill.included);
 				if remaining > 0 {

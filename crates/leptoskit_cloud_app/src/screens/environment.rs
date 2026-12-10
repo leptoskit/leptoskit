@@ -237,7 +237,7 @@ pub fn build(
 					.class("flex-col -mt-2")
 					.child(
 						View()
-							.class("flex-row flex-wrap items-end gap-1 border-b border-[var(--cloud-line)]")
+							.class(style::SECTION_TABS)
 							.role(Role::Navigation)
 							.accessibility_label(format!("In {}", place.environment.name))
 							.children(sections.into_iter().map(|(words, href, current)| {
@@ -330,7 +330,9 @@ pub struct EnvironmentPage {
 	pub users: Option<AppUsers>,
 	/// Its organisation, which a stopped environment's words name.
 	pub organization: OrganizationSummary,
-	/// Whether the organisation's plan is free, once the plans are known.
+	/// Whether nothing pays for more than the organisation's plan
+	/// includes, once the plans are known: it's free, or granted on a cloud
+	/// that sells none.
 	pub free: Option<bool>,
 	/// Whether this cloud takes payment for a plan, once the plans are
 	/// known: without it, another plan is one its operators grant.
@@ -375,11 +377,14 @@ impl EnvironmentPage {
 			// cluster: no app to ask.
 			Load::Ready(_) | Load::Failed(_) => None,
 		};
+		// Nothing pays for more than the plan includes: it costs nothing,
+		// or the cloud sells none, so it's granted. Once that's used, the
+		// plan is used up, with no cap to raise.
 		let free = console.billing.plans.data().map(|plans| {
-			plans
-				.plans
-				.iter()
-				.any(|plan| plan.id == place.organization.plan && plan.monthly == Some(0))
+			plans.plans.iter().any(|plan| {
+				plan.id == place.organization.plan
+					&& (plan.monthly == Some(0) || (!plans.sells && plan.monthly.is_some()))
+			})
 		});
 
 		Some(Self {
@@ -447,19 +452,22 @@ pub fn view(
 		Load::Loading | Load::Failed(_) => true,
 	};
 	// Stopped by the cloud, or with a failed process: the running card
-	// carries those steps, so the terminal card doesn't repeat them.
-	let (stopped, failed) = match &page.status {
+	// carries those steps, so the terminal card doesn't repeat them, nor
+	// offer what the cloud refuses while it's stopped.
+	let (suspended, failed, down) = match &page.status {
 		Load::Ready(status) => (
-			status.suspended.is_some(),
+			status.suspended,
 			status
 				.processes
 				.iter()
 				.any(|process| matches!(process.state, ProcessCondition::Failed { .. })),
+			app_failed(status),
 		),
-		Load::Loading | Load::Failed(_) => (false, false),
+		Load::Loading | Load::Failed(_) => (None, false, false),
 	};
 
-	let scale = scale_facts(environment, shipped, shipped && !stopped);
+	// What a visit does to a sleeping app is news only while it runs.
+	let scale = scale_facts(environment, shipped, shipped && suspended.is_none() && !down);
 	let scale = TurnCard {
 		id: "environment-scale".to_owned(),
 		title: "Scale".to_owned(),
@@ -488,7 +496,7 @@ pub fn view(
 		.child(running)
 		.child(scale)
 		.children(users)
-		.child(in_the_terminal(&console, environment, shipped, stopped, failed))
+		.child(in_the_terminal(&console, environment, shipped, suspended, failed))
 }
 
 /// What's done from a terminal rather than here: logs, variables,
@@ -498,9 +506,15 @@ fn in_the_terminal(
 	console: &Console,
 	environment: &EnvironmentSummary,
 	shipped: bool,
-	stopped: bool,
+	suspended: Option<SuspendReason>,
 	failed: bool,
 ) -> Element {
+	// At the cap, the cloud refuses a deploy, a rollback and a scale
+	// change until the month turns or the plan or cap changes; over the
+	// plan's limits, a scale change (a deploy that fits starts it again,
+	// as its card says).
+	let capped = suspended == Some(SuspendReason::SpendCapReached);
+	let over = suspended == Some(SuspendReason::PlanLimitExceeded);
 	let console = *console;
 	let here = |command: &str| super::command_here(&console, Some(environment), command);
 	let route = console.navigation().current();
@@ -514,13 +528,19 @@ fn in_the_terminal(
 	if shipped {
 		let environment = super::named(environment)
 			.map_or_else(String::new, |name| format!(" --environment {name}"));
-		// While the cloud has it stopped, nothing new ships: the deploy
-		// isn't the one line a phone shows.
+		// While the cloud has it stopped, the deploy isn't the one line a
+		// phone shows; at the cap, nothing new ships at all.
 		let deploy = TerminalRow::new(
 			"Ship a new version from the app's folder, once it's linked",
 			vec![format!("lk cloud deploy{environment}")],
 		);
-		rows.push(if stopped { deploy } else { deploy.pinned() });
+		if !capped {
+			rows.push(if suspended.is_some() {
+				deploy
+			} else {
+				deploy.pinned()
+			});
+		}
 		// A failed process has its logs and the way back on its card.
 		if !failed {
 			rows.push(TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")]));
@@ -540,15 +560,17 @@ fn in_the_terminal(
 			],
 		),
 	]);
-	if shipped && !failed {
+	if shipped && !failed && !capped {
 		rows.push(TerminalRow::new(
 			"Go back to an earlier deployment: find its number, then roll back",
 			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
 		));
 	}
-	rows.push(super::scale_row(&console, &organization, &environment.name, "its", |command| {
-		super::command_here(&console, None, command)
-	}));
+	if !capped && !over {
+		rows.push(super::scale_row(&console, &organization, &environment.name, "its", |command| {
+			super::command_here(&console, None, command)
+		}));
+	}
 	if super::named(environment).is_some() {
 		rows.push(TerminalRow::danger(
 			format!(
@@ -570,7 +592,10 @@ fn in_the_terminal(
 	super::terminal_card(
 		&console,
 		"environment-terminal",
-		if shipped {
+		if capped {
+			"These work from any folder. Variables, secrets and domains take effect at the next \
+			 deployment."
+		} else if shipped {
 			"Deploy runs in the app's folder; the rest work from any folder. Variables, secrets \
 			 and domains take effect at the next deployment."
 		} else {
@@ -607,7 +632,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 				})
 				.class(style::SECONDARY),
 			),
-		Text(lately(summary)).class(style::BODY),
+		crate::components::figured(&lately(summary), style::BODY, style::FIGURE_BODY),
 		Text(ways_in(summary)).class(style::BODY),
 		Text(second_step(summary)).class(style::BODY),
 		crate::components::prose(
@@ -812,7 +837,7 @@ fn scale_facts(environment: &EnvironmentSummary, shipped: bool, runs: bool) -> V
 						))
 						.child(fact(
 							"Instances",
-							crate::components::figured(&replicas, style::BODY, style::FIGURE),
+							crate::components::figured(&replicas, style::BODY, style::FIGURE_BODY),
 						))
 						.child(fact("When idle", Text(idle).class(style::BODY))),
 				)
@@ -876,10 +901,13 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 			// it's named, not linked, in the same mono and the same place
 			// as the link.
 			let mut front = vec![if status.suspended.is_some() {
+				// Said, not only heard: a bare address reads as a link that
+				// lost its line.
 				View()
-					.class("min-h-11 justify-center")
-					.child(Text("Its address, not answering while it's stopped: ").test_id("spoken"))
-					.child(Text(hostname.clone()).class(style::FIGURE_QUIET))
+					.class("min-h-11 flex-row flex-wrap items-center gap-x-2")
+					.child(Text(hostname.clone()).class(style::FIGURE_QUIET).test_id("address"))
+					// At the address's size, so the line keeps one size.
+					.child(Text("isn't answering while it's stopped.").class(style::LABEL))
 			} else {
 				crate::components::link_code(format!("{hostname} ↗"), format!("https://{hostname}"))
 			}];
@@ -1040,19 +1068,34 @@ fn stopped(
 	// way on: the step itself for those who can take it (Billing's, or on
 	// a cloud that takes no payment, Operator's grant for an operator),
 	// Billing for those who only see it, and for anyone else, who can.
+	// Where the sentence already names who (a cloud's operators, whom the
+	// organisation can't list), nothing repeats it.
 	let manage = organization.role.allows(Permission::ManageBilling);
+	let sees_billing = organization.role.allows(Permission::ViewBilling);
 	let billing = format!("/{}/settings/billing", organization.slug);
 	let granted = page.sells == Some(false);
+	let to_billing = || link("Plan and usage in Billing →", billing.clone());
 	let onward = |step: String, who: &str| {
 		if granted && page.operator {
-			vec![super::billing::grant_link(console, org, &organization.slug)]
-		} else if manage && !granted {
+			vec![super::billing::grant_link(
+				console,
+				organization,
+				(
+					format!("{}'s overview", environment.name),
+					crate::console::project_in(&leptoskit::reactive::untrack(|| {
+						console.navigation().current()
+					}))
+					.map_or_else(String::new, |(organization, project)| {
+						format!("/{organization}/{project}/{}", environment.name)
+					}),
+				),
+			)]
+		} else if granted {
+			sees_billing.then(to_billing).into_iter().collect()
+		} else if manage {
 			vec![link(step, billing.clone())]
-		} else if organization.role.allows(Permission::ViewBilling) {
-			vec![
-				Text(who.to_owned()).class(style::SECONDARY),
-				link("Plan and usage in Billing →", billing.clone()),
-			]
+		} else if sees_billing {
+			vec![Text(who.to_owned()).class(style::SECONDARY), to_billing()]
 		} else {
 			vec![
 				Text(who.to_owned()).class(style::SECONDARY),
@@ -1062,12 +1105,6 @@ fn stopped(
 				),
 			]
 		}
-	};
-	// Who changes the plan: on a cloud that takes no payment, its operators.
-	let changes_plan = if granted {
-		format!("This cloud's operators can grant {org} another plan.")
-	} else {
-		"An owner or billing member can change the plan.".to_owned()
 	};
 	let another_plan = if granted {
 		format!("or until this cloud's operators grant {org} another plan")
@@ -1085,42 +1122,71 @@ fn stopped(
 					format!("{org} used all that {plan} includes this month."),
 					another_plan,
 					format!("Change {org}'s plan in Billing →"),
-					changes_plan,
+					"Owners and billing members change the plan.",
 				),
 				Some(false) => (
 					format!("{org} reached its spend cap for this month."),
 					"or until the cap is raised".to_owned(),
 					format!("Raise {org}'s cap in Billing →"),
-					"An owner or billing member can raise the cap.".to_owned(),
+					"Owners and billing members change the cap.",
 				),
 				None => (
 					format!("{org}'s usage ran out for this month."),
 					"or until its plan or cap changes".to_owned(),
 					"Plan and usage in Billing →".to_owned(),
-					"An owner or billing member can change the plan or the cap.".to_owned(),
+					"Owners and billing members change the plan and the cap.",
 				),
 			};
 			std::iter::once(said(&format!(
 				"{why} Nothing new ships, and its environments stay stopped until {until} {way_on}."
 			)))
-			.chain(onward(step, &who))
+			.chain(onward(step, who))
 			.collect()
 		}
 		SuspendReason::PlanLimitExceeded => {
 			// The cloud refuses a scale change while it's stopped: a
-			// deployment with a smaller one in `[cloud.environments]`
-			// starts it again.
+			// deployment whose scale fits, in `[cloud.environments]`,
+			// starts it again. What fits is the plan's to say.
 			let deploy = format!(
 				"lk cloud deploy{}",
 				super::named(environment)
 					.map_or_else(String::new, |name| format!(" --environment {name}"))
 			);
+			let allows = console
+				.billing
+				.plans
+				.data()
+				.and_then(|plans| {
+					plans
+						.plans
+						.into_iter()
+						.find(|offered| offered.id == organization.plan)
+				})
+				.and_then(|offered| super::scale_limits(&offered.limits));
+			let why = allows.map_or_else(
+				|| format!("Its scale is more than {plan} allows {org}, so the cloud stopped it."),
+				|allows| {
+					format!(
+						"{plan} allows {org} {allows} for each process; this environment asks for \
+						 more, so the cloud stopped it."
+					)
+				},
+			);
+			let or_plan = if granted {
+				format!(" This cloud's operators can also grant {org} another plan.")
+			} else {
+				format!(", or move {org} to another plan.")
+			};
 			std::iter::once(crate::components::prose(
 				&format!(
-					"Its scale is more than {plan} allows {org}, so the cloud stopped it. Deploy it \
-					 again with a smaller size or scale under `[cloud.environments.{name}]` in \
-					 `leptoskit.toml` to start it, or change the plan.",
-					name = environment.name
+					"{why} Deploy it again with a scale that fits, under \
+					 `[cloud.environments.{name}]` in `leptoskit.toml`, to start it{or_plan}",
+					name = environment.name,
+					or_plan = if granted {
+						format!(".{or_plan}")
+					} else {
+						or_plan
+					},
 				),
 				style::SECONDARY,
 			))
@@ -1130,7 +1196,10 @@ fn stopped(
 					.child(Text("From the app's folder, once its scale fits").class(style::LABEL))
 					.child(CommandLine { command: deploy }.build(console.copied)),
 			))
-			.chain(onward(format!("Change {org}'s plan in Billing →"), &changes_plan))
+			.chain(onward(
+				format!("Change {org}'s plan in Billing →"),
+				"Owners and billing members change the plan.",
+			))
 			.collect()
 		}
 		SuspendReason::IdleHibernation => vec![

@@ -66,6 +66,9 @@ pub enum Section {
 		environment: EnvironmentSummary,
 		/// Whether its app failed, rather than the cloud stopping it.
 		failed: bool,
+		/// Whether the cloud hibernated it, unused, rather than stopping
+		/// it for its plan.
+		hibernating: bool,
 	},
 	/// The app's users, through the cloud's routes.
 	Ready(Reach),
@@ -116,10 +119,13 @@ impl Section {
 			Load::Ready(status) if status.suspended.is_some() => Self::Stopped {
 				environment: place.environment,
 				failed: false,
+				hibernating: status.suspended
+					== Some(leptoskit_cloud::workers::SuspendReason::IdleHibernation),
 			},
 			Load::Ready(status) if super::environment::app_failed(&status) => Self::Stopped {
 				environment: place.environment,
 				failed: true,
+				hibernating: false,
 			},
 			// When the status didn't load, the app may still answer: ask it.
 			Load::Ready(_) | Load::Failed(_) => Self::Ready(Reach {
@@ -345,7 +351,9 @@ pub fn view(
 			vec![
 				View()
 					.class(style::CARD)
-					.role(leptoskit::native::Role::Region)
+					// A group, not a landmark: an empty state is no section of
+					// the page to jump to.
+					.role(leptoskit::native::Role::Group)
 					.accessibility_label(title)
 					.child(super::empty_mark(match kind {
 						Kind::Users => crate::components::ICON_ACCOUNT,
@@ -372,6 +380,7 @@ pub fn view(
 		Section::Stopped {
 			environment,
 			failed,
+			hibernating,
 		} => {
 			// The console reads an app's users from the app itself: say so,
 			// and what they're called on this page.
@@ -389,6 +398,14 @@ pub fn view(
 						 failed."
 					),
 				)
+			} else if *hibernating {
+				(
+					format!("{name} is hibernating"),
+					format!(
+						"The console reads {name}'s {what} from the app, and the cloud hibernated \
+						 it, unused. Its {what} show here once it's woken; the overview says how."
+					),
+				)
 			} else {
 				(
 					format!("{name} isn't running"),
@@ -398,6 +415,12 @@ pub fn view(
 					),
 				)
 			};
+			// The state's mark, as the overview's title has it.
+			let tone = if *hibernating {
+				crate::components::Tone::Info
+			} else {
+				crate::components::Tone::Bad
+			};
 			let navigation = console.navigation();
 			let route = leptoskit::reactive::untrack(|| navigation.current());
 			let overview = crate::console::project_in(&route).map_or_else(String::new, |(organization, project)| {
@@ -406,13 +429,17 @@ pub fn view(
 			vec![
 				View()
 					.class(style::CARD)
-					.role(leptoskit::native::Role::Region)
+					// A group, not a landmark: the page's one card.
+					.role(leptoskit::native::Role::Group)
 					// Named by its heading, as the not-shipped card is.
 					.accessibility_label(title.clone())
 					.child(
 						View()
 							.class(style::CARD_HEAD)
-							.child(Heading(2, title).class(style::CARD_TITLE))
+							.child(crate::components::state_title(
+								tone,
+								Heading(2, title).class(style::CARD_TITLE),
+							))
 							.child(Text(sentence).class(style::SECONDARY)),
 					)
 					.child(crate::components::link(

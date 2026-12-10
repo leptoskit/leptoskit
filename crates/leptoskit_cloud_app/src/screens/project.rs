@@ -177,7 +177,7 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 										.child(Text("Address: ").test_id("spoken"))
 										.child(
 											Text(format!("/{}/{}", organization.slug, project.slug))
-												.class(style::FIGURE_QUIET)
+												.class(style::SLUG_PATH)
 												.class("min-w-0 shrink")
 												.test_id("address"),
 										),

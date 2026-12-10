@@ -453,6 +453,12 @@ pub fn plain_button(
 /// chip and the word before it, so no line holds one word alone.
 pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 	if !text.contains('`') {
+		// Figures in it are set as `figured` sets them, at the sentence's
+		// size in the mono face.
+		let words: Vec<&str> = text.split(' ').collect();
+		if (0..words.len()).any(|index| is_figure(&words, index)) {
+			return figured(text, class, style::figure_for(class));
+		}
 		return Text(glue_last(text)).class(class).class("max-w-[560px]");
 	}
 
@@ -507,7 +513,7 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		.test_id("prose")
 		.children(pieces.into_iter().enumerate().flat_map(move |(index, piece)| {
 			let piece = match piece {
-				Piece::Word(word) => Text(word).class(class),
+				Piece::Word(word) => word_run(&word, class),
 				Piece::Chip(code, glued) => chip(&code, glued.as_deref(), class),
 				Piece::Led(word, code, glued) => View()
 					.class("flex-row gap-x-1 max-w-full min-w-0")
@@ -518,6 +524,69 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 			let space = (index + 1 < count).then(|| Text(" ").class(class));
 			std::iter::once(piece).chain(space)
 		}))
+}
+
+/// A title that says a state: its icon in the state's colour on the
+/// title's first line, the size and the edge a status line's has, so their
+/// words line up, and the words in ink. As `TurnCard::state` draws it.
+pub(crate) fn state_title(tone: Tone, title: Element) -> Element {
+	View()
+		.class("flex-1 min-w-0 flex-row items-start gap-1.5")
+		.child(
+			View()
+				.class("h-[23px] shrink-0 justify-center")
+				.class(tone.text())
+				.aria_hidden(true)
+				.child(glyph(tone.icon())),
+		)
+		.child(title.class("flex-1 min-w-0"))
+}
+
+/// A [`prose`] word, or its last two held together by a no-break space,
+/// in `class`, a figure among them in the mono face at the same size.
+fn word_run(word: &str, class: &'static str) -> Element {
+	let parts: Vec<&str> = word.split('\u{a0}').collect();
+	if !(0..parts.len()).any(|index| is_figure(&parts, index)) {
+		return Text(word.to_owned()).class(class);
+	}
+	let figure = style::figure_for(class);
+	let count = parts.len();
+	let runs: Vec<Element> = parts
+		.iter()
+		.enumerate()
+		.flat_map(|(index, part)| {
+			let run = if is_figure(&parts, index) {
+				let bare = part.trim_end_matches(['.', ',', ';', ':']);
+				let after = &part[bare.len()..];
+				vec![
+					Some(Text(bare.to_owned()).class(figure)),
+					(!after.is_empty()).then(|| Text(after.to_owned()).class(class)),
+				]
+			} else {
+				vec![Some(Text((*part).to_owned()).class(class))]
+			};
+			run.into_iter()
+				.flatten()
+				.chain((index + 1 < count).then(|| Text("\u{a0}").class(class)))
+				.collect::<Vec<_>>()
+		})
+		.collect();
+	View().class("flex-row").test_id("led").children(runs)
+}
+
+/// Whether `words[index]` is a figure: a number or a sum of money, not a
+/// date's day or year, which are words ("1 January", "10 December 2026").
+/// A time is a figure.
+fn is_figure(words: &[&str], index: usize) -> bool {
+	let word = words[index];
+	word.trim_start_matches(['$', '€', '£', '–', '−'])
+		.starts_with(|character: char| character.is_ascii_digit())
+		&& !in_a_date(word)
+		&& !words.get(index + 1).is_some_and(|after| is_month(after))
+		&& !index
+			.checked_sub(1)
+			.and_then(|before| words.get(before))
+			.is_some_and(|before| is_month(before) || in_a_date(before))
 }
 
 /// A piece of a [`prose`] sentence.
@@ -599,25 +668,19 @@ pub(crate) fn choice_mark(chosen: bool) -> Element {
 /// Words with figures in them, such as "up to 3 instances": the words in
 /// `words`, each figure in `figure` (the mono face), as one run of text.
 pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> Element {
-	let count = text.split(' ').count();
+	let all: Vec<String> = text.split(' ').map(str::to_owned).collect();
+	let count = all.len();
 	// The reading measure, as a paragraph's: its runs are inline in a
 	// browser, so the sentence holds to 560px, not each run.
 	View()
 		.class("max-w-[560px] flex-row flex-wrap gap-x-1")
 		.test_id("prose")
-		.children(text.split(' ').enumerate().flat_map(move |(index, word)| {
+		.children(all.clone().into_iter().enumerate().flat_map(move |(index, word)| {
 			// A figure is a number or a sum of money; the stop or comma after
-			// it is the sentence's. A date is words, its day and year
-			// included: "1 January", "10 December 2026". A time is a figure.
-			let is_figure = word
-				.trim_start_matches(['$', '€', '£', '–'])
-				.starts_with(|character: char| character.is_ascii_digit())
-				&& !in_a_date(word)
-				&& !text.split(' ').nth(index + 1).is_some_and(is_month)
-				&& !index
-					.checked_sub(1)
-					.and_then(|before| text.split(' ').nth(before))
-					.is_some_and(|before| is_month(before) || in_a_date(before));
+			// it is the sentence's.
+			let borrowed: Vec<&str> = all.iter().map(String::as_str).collect();
+			let is_figure = is_figure(&borrowed, index);
+			let word = word.as_str();
 			let (word, after) = if is_figure {
 				let figure = word.trim_end_matches(['.', ',', ';', ':']);
 				(figure, &word[figure.len()..])
@@ -626,7 +689,11 @@ pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> 
 			};
 			let word = Text(word.to_owned()).class(if is_figure { figure } else { words });
 			let after = (!after.is_empty()).then(|| Text(after.to_owned()).class(words));
-			let space = (index + 1 < count).then(|| Text(" ").class(words));
+			// The last two words go together, so the last line is never
+			// one word alone.
+			let space = (index + 1 < count).then(|| {
+				Text(if index + 2 == count { "\u{a0}" } else { " " }).class(words)
+			});
 			std::iter::once(word).chain(after).chain(space)
 		}))
 }

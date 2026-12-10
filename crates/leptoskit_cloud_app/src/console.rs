@@ -602,6 +602,9 @@ pub struct OperatorState {
 	pub revoke_grant: MutationHandle<RevokePlanGrant, PlanGrantSummary, FnError>,
 	/// What the grants card last did.
 	pub grant_notice: RwSignal<Option<String>>,
+	/// After a grant from a page that sent someone here, the way back to
+	/// it: its words and its address.
+	pub grant_back: RwSignal<Option<(String, String)>>,
 	/// Where Refresh is: not pressed, fetching, or done, which a screen
 	/// reader hears.
 	pub refresh: RwSignal<Refresh>,
@@ -695,6 +698,22 @@ pub struct GrantForm {
 	pub days: String,
 	/// What it's for.
 	pub note: String,
+	/// The page that sent someone here to grant it, when one did.
+	pub from: Option<GrantFrom>,
+}
+
+/// A page that sends an operator to Operator's grant form for one
+/// organisation: a stopped environment, or its Billing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GrantFrom {
+	/// The organisation's slug, as the form was filled with it.
+	pub slug: String,
+	/// Its name, which the link said.
+	pub name: String,
+	/// The plan it's on, which granting again changes nothing.
+	pub plan: String,
+	/// The way back: its words and its address.
+	pub back: (String, String),
 }
 
 /// What's wrong with a form: the field it's about, when it's about one,
@@ -829,6 +848,7 @@ impl OperatorState {
 					.with_on_success_async(|args| plans_changed(&args.client)),
 			),
 			grant_notice: RwSignal::new(None),
+			grant_back: RwSignal::new(None),
 			edit: RwSignal::new(OperatorEdit::Idle),
 			row_problem: RwSignal::new(None),
 			back: RwSignal::new(None),

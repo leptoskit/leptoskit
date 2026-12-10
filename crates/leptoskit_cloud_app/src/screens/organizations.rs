@@ -204,7 +204,7 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 	if current {
 		facts.push(
 			View()
-				.class("flex-row items-center gap-1 text-[var(--cloud-ink)]")
+				.class(style::CURRENT_FACT)
 				.child(crate::components::glyph(crate::components::ICON_CHECK))
 				.child(Text("Current").class(style::FIELD_LABEL)),
 		);
@@ -245,10 +245,17 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 								.aria_hidden(true),
 						),
 				))
+				// Seen as a path; heard as what it is.
 				.child(
-					Text(format!("/{}", organization.slug))
-						.class(style::CODE)
-						.class("text-[var(--cloud-ink-3)]"),
+					View()
+						.class("flex-row min-w-0 shrink")
+						.child(Text("Address: ").test_id("spoken"))
+						.child(
+							Text(format!("/{}", organization.slug))
+								.class(style::SLUG_PATH)
+								.class("min-w-0 shrink")
+								.test_id("address"),
+						),
 				),
 		)
 		.child(crate::components::facts_row(facts))
@@ -414,8 +421,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 					} else {
 						format!("/{}", form.slug)
 					})
-					.class(style::CODE)
-					.class("text-[var(--cloud-ink-2)]"),
+					.class(style::SLUG_PATH),
 				),
 		))
 		.children(form.problem.as_ref().map(|text| problem(text.clone())))

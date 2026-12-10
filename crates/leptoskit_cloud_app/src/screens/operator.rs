@@ -728,13 +728,13 @@ pub fn invite_spent(
 	}
 }
 
-/// An invite's details on one line: uses, the plan it grants, its expiry.
+/// An invite's details as facts: uses, the plan it grants, its expiry.
 #[must_use]
 pub fn invite_details(
 	invite: &CloudInviteSummary,
 	catalogue: &Catalogue,
 	now: Timestamp,
-) -> String {
+) -> Vec<String> {
 	let mut parts = vec![format!("{} of {} used", invite.uses, invite.max_uses)];
 
 	if let Some(plan) = &invite.plan {
@@ -751,7 +751,18 @@ pub fn invite_details(
 		None => "never expires".to_owned(),
 	});
 
-	parts.join(" · ")
+	parts
+}
+
+/// Facts in a row, their figures at the words' size in the mono face, as
+/// an invite's or a grant's details.
+fn details_row(facts: Vec<String>) -> Element {
+	crate::components::facts_row(
+		facts
+			.iter()
+			.map(|fact| crate::components::figured(fact, style::MUTED, style::FIGURE_MUTED))
+			.collect(),
+	)
 }
 
 /// What an invite is called in a sentence: its note, or its code's start.
@@ -1116,7 +1127,7 @@ fn invite_row(
 					.clone()
 					.map(|email| Text(email).class(style::MUTED)),
 			)
-			.child(Text(invite_details(invite, catalogue, now)).class(style::MUTED)),
+			.child(details_row(invite_details(invite, catalogue, now))),
 	];
 
 	if spent.is_none() {
@@ -1460,6 +1471,15 @@ fn grants(console: &Console, catalogue: &Catalogue, now: Timestamp) -> Vec<Eleme
 	];
 	// There before it speaks, so what it says is announced.
 	body.push(notice(state.grant_notice.get().unwrap_or_default()));
+	// After a grant someone was sent here for, the way back to where they
+	// were.
+	if let Some((words, href)) = state
+		.grant_back
+		.get()
+		.filter(|_| state.grant_notice.get().is_some())
+	{
+		body.push(crate::components::link(format!("Back to {words} →"), href));
+	}
 
 	let load = Load::of(&state.grants, rpc_problem);
 	let grants = state.grants;
@@ -1541,10 +1561,20 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		about(problem.as_ref(), "organization"),
 		crate::components::prose("The slug in its address, such as `acme`.", style::MUTED),
 	);
+	// Sent here for an organisation, the plan it's on is no choice: granting
+	// it again changes nothing.
+	let offered: Catalogue = match &form.from {
+		Some(from) if from.slug == form.organization.trim() => catalogue
+			.iter()
+			.filter(|(id, _)| *id != from.plan)
+			.cloned()
+			.collect(),
+		_ => catalogue.clone(),
+	};
 	let plan = PlanChoice {
 		id: "operator-grant".to_owned(),
 		label: "Plan".to_owned(),
-		plans: catalogue.clone(),
+		plans: offered,
 		chosen: form.plan.clone(),
 		none: None,
 		days: form.days.clone(),
@@ -1633,8 +1663,15 @@ fn grant(state: &OperatorState, catalogue: &Catalogue) {
 		Ok(args) => {
 			let catalogue = catalogue.clone();
 			let refused = catalogue.clone();
+			// Who sent someone here, if the form is still theirs.
+			let from = state
+				.grant_form
+				.get_untracked()
+				.from
+				.filter(|from| from.slug == args.organization);
 			state.grant_problem.set(None);
 			state.grant_notice.set(None);
+			state.grant_back.set(None);
 			state.grant.mutate_with(
 				args,
 				MutateCallbacks::new()
@@ -1651,12 +1688,18 @@ fn grant(state: &OperatorState, catalogue: &Catalogue) {
 					move |args: SuccessArgs<PlanGrantSummary, GrantPlan, ()>| {
 						let grant = args.data;
 						state.grant_form.set(GrantForm::default());
+						// Named as the link that sent them named it, and what
+						// the new plan does to what the old one stopped.
+						let name = from
+							.as_ref()
+							.map_or_else(|| grant.organization.clone(), |from| from.name.clone());
 						state.grant_notice.set(Some(format!(
-							"Granted {} the {} plan {}.",
-							grant.organization,
+							"Granted {name} the {} plan {}. Environments the plan allows start \
+							 again.",
 							named(&catalogue, &grant.plan),
 							until(grant.expires_at.as_ref())
 						)));
+						state.grant_back.set(from.clone().map(|from| from.back));
 					},
 				),
 			);
@@ -1735,16 +1778,18 @@ fn grant_row(
 		details.push("from an invite".to_owned());
 	}
 
-	let details = details.join(" · ");
-	let details = format!(
-		"{}{}",
-		details
-			.chars()
-			.next()
-			.map(|first| first.to_uppercase().to_string())
-			.unwrap_or_default(),
-		details.chars().skip(1).collect::<String>()
-	);
+	// The first fact starts the line, so it starts with a capital.
+	if let Some(first) = details.first_mut() {
+		*first = format!(
+			"{}{}",
+			first
+				.chars()
+				.next()
+				.map(|letter| letter.to_uppercase().to_string())
+				.unwrap_or_default(),
+			first.chars().skip(1).collect::<String>()
+		);
+	}
 	let line = vec![
 		View()
 			.class("flex-1 flex-col gap-0.5 min-w-[200px]")
@@ -1759,7 +1804,7 @@ fn grant_row(
 							.then(|| line_stamp("Trial", "Trial", &grant.id.to_string())),
 					),
 			)
-			.child(Text(details).class(style::MUTED))
+			.child(details_row(details))
 			.children(
 				(!grant.note.trim().is_empty())
 					.then(|| Text(grant.note.clone()).class(style::MUTED)),

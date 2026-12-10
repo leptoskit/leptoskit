@@ -206,10 +206,16 @@ fn card(
 ) -> Element {
 	let console = *console;
 	let front = vec![
-		Text(format!("/{}/{}", organization.slug, project.slug))
-			.class(style::FIGURE_QUIET)
-			.class("min-w-0 shrink")
-			.test_id("address"),
+		// Seen as a path; heard as what it is, as the project page says it.
+		View()
+			.class("flex-row min-w-0 shrink")
+			.child(Text("Address: ").test_id("spoken"))
+			.child(
+				Text(format!("/{}/{}", organization.slug, project.slug))
+					.class(style::SLUG_PATH)
+					.class("min-w-0 shrink")
+					.test_id("address"),
+			),
 		super::project::region_line(&project.region, &project.created_at),
 	];
 	let back = vec![
