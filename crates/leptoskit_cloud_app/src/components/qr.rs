@@ -43,7 +43,7 @@ impl QrCode {
 
 		Some(
 			Vector(view_box)
-				.class("h-40 w-40 rounded-lg bg-[#ffffff]")
+				.class(style::QR_TILE)
 				.role(Role::Img)
 				.accessibility_label(self.label.clone())
 				.path(VectorPath::new(path).fill(Color::rgba(0, 0, 0, 255))),

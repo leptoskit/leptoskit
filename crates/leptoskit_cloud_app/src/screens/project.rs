@@ -372,12 +372,17 @@ fn scale_line(name: Option<&str>, scale: &ProcessScale) -> Element {
 		.enumerate()
 		.map(|(index, fact)| {
 			// The size is the cloud's own name for it, after the process's;
-			// instances and sleep are plain words.
+			// instances and sleep are plain words. One mono size on the
+			// line: the size, the process's name and the instances' figure
+			// at the words' size.
 			if index == 0 {
 				View()
 					.class("flex-row items-center gap-x-2")
-					.children(name.map(|name| Text(format!("{name}:")).class(style::CODE)))
-					.child(Text(fact.to_owned()).class(style::FIGURE_QUIET))
+					.test_id("pair")
+					.children(name.map(|name| {
+						Text(format!("{name}:")).class(style::figure_for(style::BODY))
+					}))
+					.child(Text(fact.to_owned()).class(style::figure_for(style::SECONDARY)))
 			} else {
 				crate::components::figured(fact, style::SECONDARY, style::figure_for(style::SECONDARY))
 			}

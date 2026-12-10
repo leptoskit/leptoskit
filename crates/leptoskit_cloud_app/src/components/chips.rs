@@ -136,7 +136,7 @@ impl ShippingChip {
 						// screen moves on its own.
 						.child(
 							View()
-								.class("text-[var(--cloud-ink-2)]")
+								.class(style::ICON_INK)
 								.aria_hidden(true)
 								.child(super::glyph(super::ICON_DOT)),
 						)
@@ -332,7 +332,7 @@ impl OfflineChip {
 				// for the state alone.
 				View()
 					.class(style::CHIP_FACE)
-					.class("text-[13px]")
+					.class(style::CHIP_WORDS)
 					.class(Tone::Warn.text())
 					.test_id("offline-chip")
 					.child(Text(said).test_id("said"))

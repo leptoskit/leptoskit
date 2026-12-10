@@ -1019,7 +1019,7 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 		// spacing.
 		.child(
 			Text(label)
-				.class("max-w-full leading-tight")
+				.class(style::TAB_LABEL)
 				.test_id("tab-label")
 				.aria_hidden(true),
 		);
@@ -1059,7 +1059,8 @@ fn crumb_words(words: Element, current: bool) -> Element {
 		.class("min-w-0 shrink flex-row items-start gap-1")
 		.child(
 			View()
-				.class("flex sm:hidden shrink-0 mt-1.5 text-[var(--cloud-ink-2)]")
+				.class("flex sm:hidden shrink-0 mt-1.5")
+				.class(style::ICON_INK)
 				.aria_hidden(true)
 				.child(crate::components::glyph(crate::components::ICON_BACK)),
 		)

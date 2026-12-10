@@ -206,7 +206,9 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 			View()
 				.class(style::CURRENT_FACT)
 				.child(crate::components::glyph(crate::components::ICON_CHECK))
-				.child(Text("Current").class(style::FIELD_LABEL)),
+				// The word gives the fact its baseline, so it sits on the
+				// line the other facts do; the check is centred on it.
+				.child(Text("Current").class(style::FIELD_LABEL).test_id("baseline")),
 		);
 	}
 	// Each fact says what it is in its own words, seen and heard alike:
@@ -224,6 +226,9 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 		.child(
 			View()
 				.class(style::CARD_HEADER)
+				// The name and the slug beside it share a baseline, though
+				// their sizes and faces differ.
+				.test_id("pair")
 				.child(focus_ring(
 					console.focus,
 					&format!("organization-{}", organization.slug),
@@ -244,7 +249,9 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 								.test_id("link-line")
 								.aria_hidden(true),
 						),
-				))
+				)
+				// On the name's baseline, not the header's top.
+				.test_id("baseline"))
 				// Seen as a path; heard as what it is.
 				.child(
 					View()

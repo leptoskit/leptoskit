@@ -1394,11 +1394,15 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			"Spend cap reached:",
 			&if pays && billing.manage {
 				format!(
-					"nothing new ships, and its environments stay stopped until {until} or until \
-					 the cap is raised."
+					"nothing new ships, and {}'s environments stay stopped until {until} or until \
+					 the cap is raised.",
+					billing.organization.name
 				)
 			} else {
-				format!("nothing new ships, and its environments stay stopped until {until}.")
+				format!(
+					"nothing new ships, and {}'s environments stay stopped until {until}.",
+					billing.organization.name
+				)
 			},
 		));
 	}
@@ -1593,6 +1597,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					})
 					.collect(),
 				"Usage by meter",
+				None,
 			)),
 		UsageCost::Bill(bill) => {
 			let currency = &bill.currency;
@@ -1645,7 +1650,8 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					Tone::Bad,
 					&format!("{} is used up:", plan_name(&billing.organization.plan)),
 					&format!(
-						"nothing new ships, and its environments stay stopped until {}.",
+						"nothing new ships, and {}'s environments stay stopped until {}.",
+						billing.organization.name,
 						crate::data::next_month(&report.period)
 					),
 				)
@@ -1718,7 +1724,11 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 							.class(style::MUTED),
 						)
 				}))
-				.children((!lines.is_empty()).then(|| rows(lines, "This month's charges")))
+				// "All usage" follows the meters: a subtotal, set off by
+				// an ink rule above it.
+				.children((!lines.is_empty()).then(|| {
+					rows(lines, "This month's charges", (!unused).then_some(bill.lines.len()))
+				}))
 				.children((!nothing).then(|| total("Total so far", money(currency, bill.total))))
 				.children(left);
 
@@ -1743,9 +1753,10 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 }
 
 /// A table of label, quantity and amount, the amounts in a right-aligned
-/// column of figures. A hairline parts the rows; the last sits on the
-/// total's ink rule alone.
-fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
+/// column of figures. A hairline parts the rows, and a 1px ink rule sits
+/// over the `subtotal` line, so the lines it adds up end there; the last
+/// sits on the total's ink rule alone.
+fn rows(lines: Vec<(String, String, String)>, name: &str, subtotal: Option<usize>) -> Element {
 	let last = lines.len().saturating_sub(1);
 
 	View()
@@ -1792,9 +1803,15 @@ fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
 								.class("shrink-0 min-w-16 sm:min-w-24 text-end"),
 						}),
 				)
-				.children(
-					(index != last).then(|| View().class(style::RULE_ACROSS).aria_hidden(true)),
-				)
+				.children((index != last).then(|| {
+					View()
+						.class(if subtotal == Some(index + 1) {
+							style::RULE_SUBTOTAL
+						} else {
+							style::RULE_ACROSS
+						})
+						.aria_hidden(true)
+				}))
 		}))
 }
 

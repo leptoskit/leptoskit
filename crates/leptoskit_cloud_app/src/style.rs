@@ -259,7 +259,11 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 ///   the control, where the screen's edge can't cut it; the rail's entries
 ///   are 4px apart, so theirs sits on the entry's edge, clear of the next.
 /// - **Height.** A full-height frame is the dynamic viewport where the
-///   browser knows it, so a phone's toolbars don't hide the tab bar.
+///   browser knows it, so a phone's toolbars don't hide the tab bar. On a
+///   short, wide screen (a phone held sideways, or a desktop zoomed far
+///   in) the page scrolls as a whole, its bars with it; the page keeps the
+///   screen's width. Wide means 3:2 or wider, so a portrait phone whose
+///   keyboard takes half its height never counts.
 /// - **Placeholders** are quiet ink, at 4.5:1 on a sunken field.
 /// - **Forced colours.** A cue drawn as a background (a link's coral line,
 ///   the tab marks) is drawn in the system's colours instead, a link's as
@@ -277,9 +281,9 @@ pub fn document_css() -> String {
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label^=Console] \
 		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{align-items:flex-start!important;padding-top:2px}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{align-items:flex-start!important;padding-top:2px}}[data-testid=top-bar]:has([aria-label=\"Where you are\"])>*{{align-self:flex-start!important}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
-		 important}}}}@media (max-height:34rem) and (orientation:landscape){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
+		 important}}}}@media (max-height:34rem) and (min-aspect-ratio:3/2){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;min-width:0!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
 		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
 		 [aria-current=false]),[role=tab][aria-selected=true]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
@@ -380,7 +384,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     d=code-pieces]){display:block!important}:is([data-testid=command-words],[data-test\
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
-                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
+                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[data-testid=baseline]{align-self:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
                     important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
 
 /// The account and organisation drop-ins: their links underlined line by
@@ -602,9 +606,10 @@ pub const BUTTON_QUIET: &str =
 	"min-h-11 min-w-11 flex-row items-center justify-center gap-2 self-start text-[15px] \
 	 text-[var(--cloud-ink)] cursor-pointer active:opacity-70";
 /// Copy, in a code block's title strip: small and quiet, off the code. Wide
-/// enough for "Copied", so the command doesn't reflow as it changes, and
-/// its word centred, so its focus ring sits evenly around it.
-pub const COPY_BUTTON: &str = "min-h-11 min-w-[4.5rem] flex-row items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] \
+/// enough for its widest word, "Can't copy", so the command beside it
+/// never reflows as it changes, and its word centred, so its focus ring
+/// sits evenly around it.
+pub const COPY_BUTTON: &str = "min-h-11 min-w-[6rem] flex-row items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] \
                                text-[var(--cloud-ink)] cursor-pointer \
                                hover:bg-[var(--cloud-surface)] active:bg-[var(--cloud-surface)]";
 /// One command in a line of prose: the paper tint, its words, and a small
@@ -685,8 +690,8 @@ pub const UNDERSIDE_TAB_FACE: &str = "flex-row items-center rounded-full border 
                                       text-[13px] text-[var(--cloud-on-underside)] \
                                       hover:bg-[var(--cloud-underside-hover)]";
 /// Copy on the back of a card: light words on ink, its 44px target
-/// reaching past the line it sits on.
-pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[4.5rem] -my-3 ml-auto shrink-0 flex-row items-center justify-center rounded-lg px-3 \
+/// reaching past the line it sits on, as wide as "Can't copy".
+pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[6rem] -my-3 ml-auto shrink-0 flex-row items-center justify-center rounded-lg px-3 \
                                   text-[13px] text-[var(--cloud-on-underside)] cursor-pointer \
                                   hover:bg-[var(--cloud-underside-hover)] \
                                   active:bg-[var(--cloud-underside-hover)]";
@@ -728,6 +733,9 @@ pub const TOP_BAR: &str = "h-12 md:h-14 flex-row items-center gap-3 pl-safe-offs
                            sm:pr-safe-offset-6 md:pr-safe-offset-4 bg-[var(--cloud-surface)]";
 /// A 1px rule across the page.
 pub const RULE_ACROSS: &str = "h-px w-full bg-[var(--cloud-line)]";
+/// The rule over a receipt's subtotal ("All usage"): 1px of ink, so the
+/// meters it adds up end above it.
+pub const RULE_SUBTOTAL: &str = "h-px w-full bg-[var(--cloud-ink)]";
 /// The rule over a receipt's total: 2px of ink, a view like every rule.
 pub const RULE_TOTAL: &str = "h-[2px] w-full bg-[var(--cloud-ink)]";
 /// A 1px rule down the page.
@@ -759,7 +767,8 @@ pub const RAIL_FILTER: &str = "flex-row items-center gap-2 text-[var(--cloud-ink
 pub const RAIL_FILTER_INPUT: &str = "flex-1 min-w-0 min-h-11 border border-transparent \
                                      bg-transparent text-[15px] text-[var(--cloud-ink)]";
 /// A rail project's initial, in a small tile in the control ink.
-pub const RAIL_TILE: &str = "h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border                              border-[var(--cloud-control-line)]";
+pub const RAIL_TILE: &str =
+	"h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-[var(--cloud-control-line)]";
 /// The initial in [`RAIL_TILE`].
 pub const RAIL_INITIAL: &str = "text-[13px] leading-none";
 /// A page's section tabs, as words on a hairline: an environment's
@@ -799,6 +808,30 @@ pub const ICON_BUTTON: &str = "rounded-lg cursor-pointer hover:bg-[var(--cloud-s
                                active:bg-[var(--cloud-sunken)]";
 /// An icon in the secondary ink.
 pub const ICON_INK: &str = "text-[var(--cloud-ink-2)]";
+/// The offline chip's words: the chip's own small size.
+pub const CHIP_WORDS: &str = "text-[13px]";
+/// A tab bar label: tight lines, so two fit the tab under larger text.
+pub const TAB_LABEL: &str = "max-w-full leading-tight";
+/// The QR code's tile: white in both appearances, as a phone's camera reads
+/// a code best on white (a departure from the palette, `cloud-design.md`
+/// §4).
+pub const QR_TILE: &str = "h-40 w-40 rounded-lg bg-[#ffffff]";
+/// A tone's colour, for its words and marks: good, warn, bad, info.
+pub const TONE_GOOD: &str = "text-[var(--cloud-good)]";
+/// [`TONE_GOOD`] for a warning.
+pub const TONE_WARN: &str = "text-[var(--cloud-warn)]";
+/// [`TONE_GOOD`] for what failed or stopped.
+pub const TONE_BAD: &str = "text-[var(--cloud-bad)]";
+/// [`TONE_GOOD`] for news.
+pub const TONE_INFO: &str = "text-[var(--cloud-info)]";
+/// A tone's edge, for stamps: good, warn, bad, info.
+pub const TONE_GOOD_EDGE: &str = "border-[var(--cloud-good)]";
+/// [`TONE_GOOD_EDGE`] for a warning.
+pub const TONE_WARN_EDGE: &str = "border-[var(--cloud-warn)]";
+/// [`TONE_GOOD_EDGE`] for what failed or stopped.
+pub const TONE_BAD_EDGE: &str = "border-[var(--cloud-bad)]";
+/// [`TONE_GOOD_EDGE`] for news.
+pub const TONE_INFO_EDGE: &str = "border-[var(--cloud-info)]";
 /// An icon that does what can't be undone, in the bad ink.
 pub const ICON_DANGER: &str = "text-[var(--cloud-bad)]";
 /// Code in the secondary ink, such as the address beside a QR code.

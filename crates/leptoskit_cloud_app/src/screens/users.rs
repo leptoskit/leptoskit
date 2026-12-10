@@ -69,6 +69,9 @@ pub enum Section {
 		/// Whether the cloud hibernated it, unused, rather than stopping
 		/// it for its plan.
 		hibernating: bool,
+		/// Why the cloud stopped it, as the overview's title says it
+		/// (`environment::stop_reason`), when it did.
+		why: Option<String>,
 	},
 	/// The app's users, through the cloud's routes.
 	Ready(Reach),
@@ -116,16 +119,21 @@ impl Section {
 			// before it.
 			Load::Ready(status) if status.environment != place.environment.name => Self::Loading,
 			Load::Ready(status) if status.hostname.is_none() => Self::NotShipped(place.environment),
-			Load::Ready(status) if status.suspended.is_some() => Self::Stopped {
+			Load::Ready(status) if let Some(reason) = status.suspended => Self::Stopped {
 				environment: place.environment,
 				failed: false,
-				hibernating: status.suspended
-					== Some(leptoskit_cloud::workers::SuspendReason::IdleHibernation),
+				hibernating: reason == leptoskit_cloud::workers::SuspendReason::IdleHibernation,
+				why: Some(super::environment::stop_reason(
+					reason,
+					super::environment::nothing_pays(console, &place.organization.plan),
+					&place.organization.plan,
+				)),
 			},
 			Load::Ready(status) if super::environment::app_failed(&status) => Self::Stopped {
 				environment: place.environment,
 				failed: true,
 				hibernating: false,
+				why: None,
 			},
 			// When the status didn't load, the app may still answer: ask it.
 			Load::Ready(_) | Load::Failed(_) => Self::Ready(Reach {
@@ -349,12 +357,10 @@ pub fn view(
 			};
 
 			vec![
+				// No landmark or named group: an empty state is no section of
+				// the page to jump to, and its heading already names it.
 				View()
 					.class(style::CARD)
-					// A group, not a landmark: an empty state is no section of
-					// the page to jump to.
-					.role(leptoskit::native::Role::Group)
-					.accessibility_label(title)
 					.child(super::empty_mark(match kind {
 						Kind::Users => crate::components::ICON_ACCOUNT,
 						Kind::Organisations => crate::components::ICON_PEOPLE,
@@ -381,6 +387,7 @@ pub fn view(
 			environment,
 			failed,
 			hibernating,
+			why,
 		} => {
 			// The console reads an app's users from the app itself: say so,
 			// and what they're called on this page.
@@ -407,11 +414,17 @@ pub fn view(
 					),
 				)
 			} else {
+				// The overview's reason after the colon, so the state reads the
+				// same on all three tabs.
 				(
-					format!("{name} is stopped"),
+					why.as_ref().map_or_else(
+						|| format!("{name} is stopped"),
+						|why| format!("{name} is stopped: {why}"),
+					),
 					format!(
 						"The console reads {name}'s {what} from the app, and the cloud stopped it. \
-						 Its {what} show here once it runs again; the overview says why it stopped."
+						 Its {what} show here once it runs again; the overview says what starts it \
+						 again."
 					),
 				)
 			};
@@ -427,12 +440,10 @@ pub fn view(
 				format!("/{organization}/{project}/{}", environment.name)
 			});
 			vec![
+				// No landmark or named group: the page's one card, named by
+				// its heading, so its title is said once.
 				View()
 					.class(style::CARD)
-					// A group, not a landmark: the page's one card.
-					.role(leptoskit::native::Role::Group)
-					// Named by its heading, as the not-shipped card is.
-					.accessibility_label(title.clone())
 					.child(
 						View()
 							.class(style::CARD_HEAD)

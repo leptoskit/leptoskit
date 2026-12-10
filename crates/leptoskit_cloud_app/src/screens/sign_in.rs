@@ -476,7 +476,7 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 			.children(
 				[
 					"Ship an app from its folder",
-					"Go back to any earlier deployment",
+					"Go back to an earlier deployment that ran",
 					// True on every cloud, whether or not it sells a plan.
 					"Start free, with no card asked for",
 				]
@@ -1161,10 +1161,13 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			resend_button
 		})
 		.children(waiting.then(|| {
-			Text(format!("in {}", clock(state.resend_in)))
-				.class(style::MUTED)
-				.class("tabular-nums")
-				.aria_hidden(true)
+			// The wait's figures in mono, as every time is.
+			crate::components::figured(
+				&format!("in {}", clock(state.resend_in)),
+				style::MUTED,
+				style::FIGURE_MUTED,
+			)
+			.aria_hidden(true)
 		}));
 
 	let mut lines = vec![
@@ -1201,8 +1204,8 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			input,
 			state.problem.as_deref(),
 			crate::components::prose(
-				"Eight letters and digits, such as `K7QM-R2XD`. Not there after a minute? Look in \
-				 spam, or send another below.",
+				"Eight letters and digits, such as `K7QM-R2XD`; the dash can be left out. Not \
+				 there after a minute? Look in spam, or send another below.",
 				style::MUTED,
 			),
 			"sign-in-sent",

@@ -109,10 +109,10 @@ impl Tone {
 	#[must_use]
 	pub const fn text(self) -> &'static str {
 		match self {
-			Self::Good => "text-[var(--cloud-good)]",
-			Self::Warn => "text-[var(--cloud-warn)]",
-			Self::Bad => "text-[var(--cloud-bad)]",
-			Self::Info => "text-[var(--cloud-info)]",
+			Self::Good => style::TONE_GOOD,
+			Self::Warn => style::TONE_WARN,
+			Self::Bad => style::TONE_BAD,
+			Self::Info => style::TONE_INFO,
 		}
 	}
 
@@ -120,10 +120,10 @@ impl Tone {
 	#[must_use]
 	pub const fn border(self) -> &'static str {
 		match self {
-			Self::Good => "border-[var(--cloud-good)]",
-			Self::Warn => "border-[var(--cloud-warn)]",
-			Self::Bad => "border-[var(--cloud-bad)]",
-			Self::Info => "border-[var(--cloud-info)]",
+			Self::Good => style::TONE_GOOD_EDGE,
+			Self::Warn => style::TONE_WARN_EDGE,
+			Self::Bad => style::TONE_BAD_EDGE,
+			Self::Info => style::TONE_INFO_EDGE,
 		}
 	}
 }
@@ -140,7 +140,7 @@ pub fn status_word(tone: Tone, word: impl Into<String>) -> Element {
 		.class("max-w-full flex-row items-start gap-1.5")
 		.class(tone.text())
 		.child(View().class("h-[23px] shrink-0 justify-center").child(glyph(tone.icon())))
-		.child(Text(word.into()).class("min-w-0 shrink text-[15px] leading-normal"))
+		.child(Text(word.into()).class(style::STATE_WORDS).class("min-w-0 shrink"))
 }
 
 /// A state said in a short lead and what it means: the icon and the lead
@@ -528,11 +528,12 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 
 /// A state title's words after its colon held together by no-break
 /// spaces, so a title that wraps parts at its colon ("Stopped:" over
-/// "Hobby is used up"), never inside what follows it. A long reason wraps
-/// as it must.
+/// "Hobby is used up"), never inside what follows it. A reason longer than
+/// 18 characters wraps between its words as it must, so under wider text
+/// spacing at 320px it never has to break inside a word.
 pub(crate) fn held_after_colon(title: &str) -> String {
 	match title.split_once(": ") {
-		Some((state, why)) if why.chars().count() <= 24 => {
+		Some((state, why)) if why.chars().count() <= 18 => {
 			format!("{state}: {}", why.replace(' ', "\u{a0}"))
 		}
 		_ => title.to_owned(),

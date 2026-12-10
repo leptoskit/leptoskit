@@ -507,11 +507,16 @@ impl BillingState {
 				{
 					let navigation = navigation.clone();
 					// And on the first-run pages, which say what the plan
-					// includes.
+					// includes, and an environment's App users and App orgs,
+					// which name why the cloud stopped it as its overview does.
 					move || match navigation.current() {
 						Route::OrgBilling(_)
 						| Route::OrgProject(_)
 						| Route::OrgProjectEnv(_)
+						| Route::EnvUsers(_)
+						| Route::EnvUser(_)
+						| Route::EnvOrganizations(_)
+						| Route::EnvOrganization(_)
 						| Route::Org(_)
 						| Route::Welcome => Some(Args::new(Plans {})),
 						_ => None,

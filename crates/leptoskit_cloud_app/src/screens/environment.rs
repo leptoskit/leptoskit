@@ -377,15 +377,7 @@ impl EnvironmentPage {
 			// cluster: no app to ask.
 			Load::Ready(_) | Load::Failed(_) => None,
 		};
-		// Nothing pays for more than the plan includes: it costs nothing,
-		// or the cloud sells none, so it's granted. Once that's used, the
-		// plan is used up, with no cap to raise.
-		let free = console.billing.plans.data().map(|plans| {
-			plans.plans.iter().any(|plan| {
-				plan.id == place.organization.plan
-					&& (plan.monthly == Some(0) || (!plans.sells && plan.monthly.is_some()))
-			})
-		});
+		let free = nothing_pays(console, &place.organization.plan);
 
 		Some(Self {
 			organization: place.organization,
@@ -407,6 +399,35 @@ impl EnvironmentPage {
 #[must_use]
 pub fn answers(status: &EnvironmentStatus) -> bool {
 	status.hostname.is_some() && status.suspended.is_none() && !app_failed(status)
+}
+
+/// Whether nothing pays for more than `plan` includes, once the plans are
+/// known: it costs nothing, or the cloud sells none, so it's granted. Once
+/// that's used, the plan is used up, with no cap to raise.
+#[must_use]
+pub fn nothing_pays(console: &Console, plan: &str) -> Option<bool> {
+	console.billing.plans.data().map(|plans| {
+		plans.plans.iter().any(|offered| {
+			offered.id == plan
+				&& (offered.monthly == Some(0) || (!plans.sells && offered.monthly.is_some()))
+		})
+	})
+}
+
+/// Why the cloud stopped an environment, as its title says it after
+/// "Stopped:", and its App users and App orgs tabs after "is stopped:".
+/// `free` is [`nothing_pays`] for the organisation's `plan`.
+#[must_use]
+pub fn stop_reason(reason: SuspendReason, free: Option<bool>, plan: &str) -> String {
+	match reason {
+		SuspendReason::SpendCapReached => match free {
+			Some(true) => format!("{} is used up", crate::data::plan_name(plan)),
+			Some(false) => "spend cap reached".to_owned(),
+			None => "usage ran out".to_owned(),
+		},
+		SuspendReason::PlanLimitExceeded => "over the plan's limits".to_owned(),
+		SuspendReason::IdleHibernation => "hibernating".to_owned(),
+	}
 }
 
 /// Whether the process that serves the app's address failed.
@@ -1001,27 +1022,22 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 		("Not running yet".to_owned(), Some(Tone::Info))
 	} else if let Some(reason) = status.suspended {
 		match reason {
-			SuspendReason::SpendCapReached => (
-				match page.free {
-					Some(true) => format!(
-						"Stopped: {} is used up",
-						crate::data::plan_name(&page.organization.plan)
-					),
-					Some(false) => "Stopped: spend cap reached".to_owned(),
-					None => "Stopped: usage ran out".to_owned(),
-				},
+			SuspendReason::IdleHibernation => ("Hibernating".to_owned(), Some(Tone::Info)),
+			reason => (
+				format!(
+					"Stopped: {}",
+					stop_reason(reason, page.free, &page.organization.plan)
+				),
 				Some(Tone::Bad),
 			),
-			SuspendReason::PlanLimitExceeded => {
-				("Stopped: over the plan's limits".to_owned(), Some(Tone::Bad))
-			}
-			SuspendReason::IdleHibernation => ("Hibernating".to_owned(), Some(Tone::Info)),
 		}
-	} else if failed > 0 && failed == status.processes.len() {
-		("Not running: it failed".to_owned(), Some(Tone::Bad))
 	} else if app_failed(status) {
-		// The process that serves its address is down, whatever else runs.
+		// The process that serves its address is down, whatever else runs
+		// or failed: the words its address line and its tabs use too.
 		("Down: the app failed".to_owned(), Some(Tone::Bad))
+	} else if failed > 0 && failed == status.processes.len() {
+		// Nothing serves an address, and everything that ran failed.
+		("Not running: it failed".to_owned(), Some(Tone::Bad))
 	} else if failed > 0 {
 		("Partly running".to_owned(), Some(Tone::Warn))
 	} else {
@@ -1045,9 +1061,10 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 		source: super::command_here(&console, Some(environment), "lk cloud status"),
 		index: 0,
 		front,
-		// Before a first ship its sentence says how to get one running: the
-		// card's head, close under the title.
-		lead: status.hostname.is_none(),
+		// Before a first ship its sentence says how to get one running, and
+		// while its address answers nothing, the sentence that says so: the
+		// card's head, close under the title, as every card's lead is.
+		lead: !answers(status),
 		back,
 	}
 	.build(console.turned)
@@ -1113,7 +1130,10 @@ fn stopped(
 			]
 		}
 	};
-	let another_plan = if granted {
+	let another_plan = if granted && page.operator {
+		// Said to an operator, who can do it.
+		format!("or until you or another operator grants {org} another plan")
+	} else if granted {
 		format!("or until this cloud's operators grant {org} another plan")
 	} else {
 		format!("or until {org} moves to another plan")

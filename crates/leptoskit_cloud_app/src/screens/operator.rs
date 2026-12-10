@@ -1578,9 +1578,9 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 	};
 	let on_now = sent.map(|from| {
 		format!(
-			"For {}, on {} now, so that isn't offered.",
-			from.name,
-			named(catalogue, &from.plan)
+			"{} isn't offered: {} is on it now.",
+			named(catalogue, &from.plan),
+			from.name
 		)
 	});
 	let plan = PlanChoice {
