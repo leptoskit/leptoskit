@@ -202,7 +202,8 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		}
 		Part::NavigationItemActive => {
 			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-[var(--cloud-coral)] \
-			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink)]"
+			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink)] active:bg-transparent \
+			 active:translate-y-px"
 		}
 		// The organisation's logo and name under the page heading, on the
 		// page's edge.

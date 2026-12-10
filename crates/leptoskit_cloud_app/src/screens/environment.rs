@@ -676,6 +676,7 @@ fn in_the_terminal(
 			&organization,
 			&environment.name,
 			&environment.scale.app,
+			(!environment.scale.services.is_empty()).then_some("app"),
 			|command| super::command_here(&console, None, command),
 		));
 	}
@@ -1249,16 +1250,18 @@ fn stopped(
 			sees_billing.then(to_billing).into_iter().collect()
 		} else if manage {
 			vec![link(step, billing.clone())]
-		} else if sees_billing {
-			vec![Text(who.to_owned()).class(style::SECONDARY), to_billing()]
 		} else {
-			vec![
-				Text(who.to_owned()).class(style::SECONDARY),
+			// Who changes it, unless the sentence above already said so.
+			let who = (!who.is_empty()).then(|| Text(who.to_owned()).class(style::SECONDARY));
+			let then = if sees_billing {
+				to_billing()
+			} else {
 				link(
 					"See the members and their roles in Organisation settings →",
 					format!("/{}/settings/organization", organization.slug),
-				),
-			]
+				)
+			};
+			who.into_iter().chain([then]).collect()
 		}
 	};
 	let another_plan = if granted && page.operator {
@@ -1366,8 +1369,11 @@ fn stopped(
 				format!(" You or another operator can also grant {org} another plan.")
 			} else if granted {
 				format!(" This cloud's operators can also grant {org} another plan.")
-			} else {
+			} else if manage {
 				format!(" Or move {org} to a plan that allows more.")
+			} else {
+				// Said to someone who can't: who can.
+				format!(" An owner or a billing member can also move {org} to a plan that allows more.")
 			};
 			// The scale is changed by those who may change it; anyone else
 			// is told who does.
@@ -1391,6 +1397,11 @@ fn stopped(
 				// the commands is said.
 				let names: Vec<String> = over.iter().map(|(name, _)| format!("`{name}`")).collect();
 				let label = match names.as_slice() {
+					// A service is named, so "its" isn't read as the
+					// environment's.
+					[only] if over.first().is_some_and(|(name, _)| *name != "app") => {
+						format!("Change {only}'s scale, from any folder")
+					}
 					[_] => "Change its scale, from any folder".to_owned(),
 					[first, second] => format!(
 						"Change the scale of {first} and {second}, both over the plan, from any \
@@ -1412,10 +1423,8 @@ fn stopped(
 							.map(|command| CommandLine { command }.build(console.copied)),
 					)
 			}))
-			.chain(onward(
-				format!("Change {org}'s plan in Billing →"),
-				"Owners and billing members change the plan.",
-			))
+			// Who changes the plan is said in the sentence above.
+			.chain(onward(format!("Change {org}'s plan in Billing →"), ""))
 			.collect()
 		}
 		SuspendReason::IdleHibernation => {

@@ -296,7 +296,7 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 #[must_use]
 pub fn document_css() -> String {
 	format!(
-		"{}{}html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}html,body{{-webkit-tap-highlight-color:rgba(255,204,77,.35);-webkit-tap-highlight-color:color-mix(in oklch,var(--cloud-sun) 35%,transparent);margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
+		"{}{}html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}html,body{{-webkit-tap-highlight-color:color-mix(in oklch,var(--cloud-sun) 35%,transparent);margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
 		 var(--cloud-font-sketch);font-synthesis:none;overflow-wrap:break-word}}:focus-visible{{outline:2.5px dashed \
 		 var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
 		 focus-visible{{outline-offset:8px}}h1[tabindex=\"-1\"]:focus-visible,#page:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
@@ -390,13 +390,20 @@ const DISABLED: &str = "button[disabled]:not([aria-busy=true]){cursor:not-allowe
 
 /// A control whose face is smaller than its 44px target, such as Copy or
 /// an environment's pill: a tap washes the face in sun, as a tap elsewhere
-/// washes its target, rather than lighting the target's box round it.
-const TAP: &str = ":is(a,button):is(:has(>[data-testid=copy-face]),:has(>[class~=rounded-full]:is([class~=bo\
-                   rder],[class~=border-2]):only-child)){-webkit-tap-highlight-color:transparent}@media (\
-                   pointer:coarse){:is(a,button):active>:is([data-testid=copy-face],[class~=rounded-full]:i\
-                   s([class~=border],[class~=border-2]):only-child){background-image:linear-gradient(colo\
-                   r-mix(in oklch,var(--cloud-sun) 35%,transparent),color-mix(in oklch,var(--cloud-sun) 3\
-                   5%,transparent))}}";
+/// washes its target, rather than lighting the target's box round it, and
+/// its words and edge go to ink while pressed, so they hold 4.5:1 on the
+/// wash in dark too (a card's back keeps its own light words).
+const TAP: &str = "@media (any-pointer:coarse){:is(a,button):is(:has(>[data-testid=copy-face]),:has(>[cl\
+                   ass~=rounded-full]:is([class~=border],[class~=border-2]):only-child)){-webkit-tap-high\
+                   light-color:transparent}:is(a,button):active>:is([data-testid=copy-face],[class~=roun\
+                   ded-full]:is([class~=border],[class~=border-2]):only-child){background-image:linear-gr\
+                   adient(color-mix(in oklch,var(--cloud-sun) 35%,transparent),color-mix(in oklch,var(--\
+                   cloud-sun) 35%,transparent))}:is(a,button):not([class~=\"bg-[var(--cloud-underside)]\"\
+                   ] *):active>:is([data-testid=copy-face],[class~=rounded-full]:is([class~=border],[clas\
+                   s~=border-2]):only-child){border-color:var(--cloud-ink)!important}:is(a,button):not([\
+                   class~=\"bg-[var(--cloud-underside)]\"] *):active>:is([data-testid=copy-face],[class~=r\
+                   ounded-full]:is([class~=border],[class~=border-2]):only-child) *{color:var(--cloud-ink\
+                   )!important}}";
 
 /// The back of a card is ink in both themes: the focus ring there is the
 /// lighter coral, at 3:1 or more against it.
@@ -414,8 +421,13 @@ const UNDERSIDE_FOCUS: &str =
 /// runs of one line of text in the same way, so a selection copies them as
 /// one line and a screen reader reads them as one. A status with nothing
 /// to say yet takes no room: it's there early so that what it says later is
-/// announced. From 768px a crumb's ring sits on its own edge, clear of the
-/// "/" beside it.
+/// announced. A link in the top bar has the 8px ring corners every link
+/// has. From 768px a crumb's ring, and the mark's, sit on their own edge,
+/// clear of the "/" and the first crumb beside them; on a phone a crumb's
+/// ring is 2px inside its edge, clear of its back arrow. A terminal card
+/// whose last row is a note ending in a link sets "Day-to-day commands"
+/// right under that link, two links in one stack, rather than a row's gap
+/// below it.
 const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:-10000px!\
                     important;top:8px!important;z-index:50}[data-testid=skip-to-page]:focus{left:\
                     8px!important}[data-testid=skip-to-page]:focus-visible{outline-offset:4px}\
@@ -430,7 +442,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
                     inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}[data-testid=command-words]>:nth-child(even){white-space:normal}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[data-testid=baseline]{align-self:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
-                    important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}@media (min-width:768px){[aria-label=\"Where you are\"] a:focus-visible{outline-offset:0}}";
+                    important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}[data-testid=top-bar] a:focus-visible{border-radius:8px}@media (min-width:768px){:is([aria-label=\"Where you are\"] a,[data-testid=top-bar] a[aria-label^=\"LeptosKit Cloud\"]):focus-visible{outline-offset:0}}@media (max-width:767px){[aria-label=\"Where you are\"] a:focus-visible{outline-offset:-2px}}ul[aria-label=Commands]:has(>[data-testid=row-note]:last-child>a:last-child)+a{margin-top:-1.5rem}";
 
 /// The account and organisation drop-ins: their links underlined line by
 /// line, as the console's own are (`LINKS`), their page heading at the
@@ -480,7 +492,7 @@ const DROP_IN: &str = ":where([data-testid=account] h1,[data-testid=organization
                        ext-decoration-thickness:2px;text-underline-offset:.22em}@media (hover:hover){\
                        :is([data-testid=account],[data-testid=organization-settings]) [class~=\"bo\
                        rder-b-2\"][class~=\"border-[var(--cloud-coral)]\"]:hover{text-decoration\
-                       -color:var(--cloud-link-hover);text-decoration-thickness:3px}}:is([data-testid=account],[data-testid=organization-settings]) [class~=flex-row]>[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{align-self:center!important}:is([data-tes\
+                       -color:var(--cloud-link-hover);text-decoration-thickness:3px}}:is([data-testid=account],[data-testid=organization-settings]) [class~=flex-row]>[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{align-self:center!important}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]:focus-visible{border-radius:8px}:is([data-tes\
                        tid=account],[data-testid=organization-settings]) [role=alert][class~=\"bord\
                        er-0\"]::before{content:\"\";flex-shrink:0;width:16px;height:16px;margin-t\
                        op:4px;background-color:currentColor;forced-color-adjust:none;-webkit-mask:\
@@ -774,13 +786,14 @@ pub const UNDERSIDE_BUTTON: &str = "min-h-11 flex-row items-center justify-cente
                                     rounded-lg border border-[var(--cloud-control-line)] px-4 \
                                     py-2 text-[15px] text-[var(--cloud-on-underside)] \
                                     cursor-pointer hover:bg-[var(--cloud-underside-hover)] \
-                                    active:translate-y-px";
+                                    hover:border-[var(--cloud-on-underside-2)] active:translate-y-px";
 /// The face of "Turn back", the mint tab's twin on the back of a card: a
 /// small pill in a 44px target ([`MINT_TAB`]).
 pub const UNDERSIDE_TAB_FACE: &str = "flex-row items-center rounded-full border \
                                       border-[var(--cloud-control-line)] px-2.5 py-0.5 \
                                       text-[13px] text-[var(--cloud-on-underside)] \
-                                      hover:bg-[var(--cloud-underside-hover)]";
+                                      hover:bg-[var(--cloud-underside-hover)] \
+                                      hover:border-[var(--cloud-on-underside-2)]";
 /// Copy on the back of a card: light words on ink, its 44px target
 /// reaching past the line it sits on, as wide as "Copied", its face at the
 /// right ([`UNDERSIDE_COPY_FACE`]).
@@ -970,7 +983,8 @@ pub const SECTION_TAB: &str = "min-h-11 -mb-px flex-col justify-center rounded-n
 /// marks a chosen tab and the drop-ins' tabs draw theirs (`own_look`).
 pub const SECTION_TAB_CURRENT: &str = "min-h-11 -mb-px flex-col justify-center rounded-none \
                                        border-b-[3px] border-[var(--cloud-coral)] px-2 \
-                                       text-[15px] text-[var(--cloud-ink)] cursor-pointer";
+                                       text-[15px] text-[var(--cloud-ink)] cursor-pointer \
+                                       active:translate-y-px";
 /// The phones' tab bar, clear of the home indicator below and of a
 /// sideways phone's notch at the sides, as the bars above it are.
 pub const TAB_BAR: &str =

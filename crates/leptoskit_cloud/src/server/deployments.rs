@@ -3165,7 +3165,11 @@ pub(crate) async fn wake_environment(
 			.await?);
 		}
 		Some("plan_limit_exceeded") => {
-			return Err(super::billing::stopped_over_limits(services.shipping()));
+			return Err(super::billing::stopped_over_limits(
+				services.shipping(),
+				&access.organization,
+				&environment,
+			));
 		}
 		Some("idle_hibernation") => {}
 		Some(other) => {

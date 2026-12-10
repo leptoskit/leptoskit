@@ -644,8 +644,9 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 }
 
 /// What `lk cloud env update` did, in words: the process's new scale, then
-/// whether it runs at it now, waits for its first deployment, or stays
-/// stopped because another of its processes is still over the plan.
+/// whether it restarts at it now (waking it from hibernation), waits for
+/// its first deployment, changed nothing, or stays stopped because another
+/// of its processes is still over the plan.
 fn scale_text(name: &str, process: Option<&str>, result: &Value) -> String {
 	let name = printable(name);
 	let which = process.unwrap_or("app");
@@ -671,20 +672,31 @@ fn scale_text(name: &str, process: Option<&str>, result: &Value) -> String {
 		"Saved {name}'s scale: `{}` at `{size}`, {instances}{sleeps}.",
 		printable(which)
 	);
+	// The cloud refuses a scale edit while an environment is stopped at its
+	// cap, so a saved edit is never stopped for that.
+	let changed = result["changed"].as_bool() != Some(false);
 	let then = match result["suspended"].as_str() {
 		Some("plan_limit_exceeded") => format!(
 			"{name} stays stopped: another of its processes is still over its plan's limits. \
 			 Change that one's scale too, and it starts again."
 		),
-		Some("spend_cap_reached") => format!(
-			"{name} stays stopped until its organisation's plan or spend cap allows more."
+		// A new scale starts a release, and the release ends the
+		// hibernation; the same scale again starts nothing.
+		Some("idle_hibernation") if changed => {
+			format!("{name} was hibernating: it restarts at that scale now, which wakes it.")
+		}
+		Some("idle_hibernation") => format!(
+			"{name} is hibernating, and that's the scale it already had: `lk cloud env wake {name}` \
+			 starts it."
 		),
-		Some("idle_hibernation") => format!("{name} is asleep; its next request wakes it."),
 		_ if result["shipped"].as_bool() == Some(false) => {
 			format!("It takes effect when {name} first ships.")
 		}
+		_ if result["shipped"].as_bool() == Some(true) && changed => {
+			format!("{name} restarts at that scale now.")
+		}
 		_ if result["shipped"].as_bool() == Some(true) => {
-			format!("{name} restarts at it now.")
+			format!("That's the scale {name} already runs at, so nothing restarts.")
 		}
 		_ => String::new(),
 	};
@@ -997,6 +1009,7 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				.into_iter()
 				.find(|env| &env.name == name)
 				.context("Environment not found. Check `lk cloud env list`.")?;
+			let before = serde_json::to_value(&current.scale).ok();
 			let mut scale = current.scale;
 			let target = match process.as_deref() {
 				None | Some("app") => &mut scale.app,
@@ -1020,6 +1033,9 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				target.sleep = *sleep;
 			}
 			scale.check().map_err(anyhow::Error::msg)?;
+			// Whether the edit changes anything: the same scale again starts
+			// nothing, so a hibernating environment stays so.
+			let changed = before != serde_json::to_value(&scale).ok();
 			let mut updated = value(client.update_environment(projects::UpdateEnvironment {
 				organization: organization.clone(),
 				project: project.clone(),
@@ -1031,6 +1047,9 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 			// still has it stopped (another process over its plan's limits),
 			// so the text can say so. Best effort: the change is made either
 			// way.
+			if let Value::Object(fields) = &mut updated {
+				fields.insert("changed".to_owned(), Value::Bool(changed));
+			}
 			if let (Ok(status), Value::Object(fields)) = (
 				client.environment_status(projects::EnvironmentStatus {
 					organization,

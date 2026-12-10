@@ -592,9 +592,14 @@ pub(crate) fn scale_row(
 	organization: &str,
 	environment: &str,
 	current: &leptoskit_cloud::projects::ProcessScale,
+	process: Option<&str>,
 	command: impl Fn(&str) -> String,
 ) -> TerminalRow {
 	use leptoskit_cloud::size::Size;
+
+	// "Its" where the environment is one process; its name where it has
+	// services, so the change isn't read as the whole environment's.
+	let its = process.map_or_else(|| "its".to_owned(), |name| format!("`{name}`'s"));
 
 	let neighbour = |largest: Size| {
 		let index = Size::ALL.iter().position(|size| *size == current.size).unwrap_or(0);
@@ -605,7 +610,7 @@ pub(crate) fn scale_row(
 	let resize = |to: Size, allows: &str| {
 		TerminalRow::new(
 			format!(
-				"Change its scale, such as to size\u{a0}`{to}`, {} than its `{}` now; {allows}",
+				"Change {its} scale, such as to size\u{a0}`{to}`, {} than its `{}` now; {allows}",
 				if to < current.size { "smaller" } else { "larger" },
 				current.size
 			),
@@ -617,7 +622,7 @@ pub(crate) fn scale_row(
 		return match neighbour(Size::Xl) {
 			Some(to) => resize(to, "sizes run from `xs` to `xl`"),
 			None => TerminalRow::new(
-				"Change its scale: sizes run from `xs` to `xl`",
+				format!("Change {its} scale: sizes run from `xs` to `xl`"),
 				vec![command(&format!("lk cloud env update {environment} --size s"))],
 			),
 		};
@@ -674,7 +679,7 @@ pub(crate) fn scale_row(
 	};
 	TerminalRow::new(
 		format!(
-			"Change its scale, such as to {to} instance{} at most, {} than now; {allows}",
+			"Change {its} scale, such as to {to} instance{} at most, {} than now; {allows}",
 			if to == 1 { "" } else { "s" },
 			if to < current.max { "fewer" } else { "more" },
 		),

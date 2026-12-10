@@ -330,6 +330,14 @@ impl Messages for Words {
 	}
 	// The server's refusals are in US spelling, as auth writes them.
 	fn error(&self, error: &leptoskit::auth::ErrorResponse) -> String {
+		// A wait in minutes, as sign-in and the terminal page say it, not
+		// a count of seconds.
+		if error.error == "rate_limited" {
+			return format!(
+				"Too many tries. {}",
+				super::sign_in::retry_sentence(error.retry_after)
+			);
+		}
 		spelled(&English.error(error))
 	}
 	// One name for the page wherever it's named: the top bar, the tab's

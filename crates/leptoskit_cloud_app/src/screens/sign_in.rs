@@ -302,7 +302,7 @@ pub fn sign_in_problem(error: &ErrorResponse) -> String {
 }
 
 /// "Try again in 12 minutes.", from the server's 720 seconds.
-fn retry_sentence(seconds: Option<u64>) -> String {
+pub(crate) fn retry_sentence(seconds: Option<u64>) -> String {
 	match seconds {
 		Some(seconds) if seconds >= 90 => format!("Try again in {} minutes.", seconds.div_ceil(60)),
 		Some(seconds) => {
@@ -316,7 +316,7 @@ fn retry_sentence(seconds: Option<u64>) -> String {
 }
 
 /// The server's message as a sentence: a capital and a full stop.
-fn sentence(message: &str) -> String {
+pub(crate) fn sentence(message: &str) -> String {
 	let mut chars = message.trim().chars();
 	let mut sentence: String = chars
 		.next()

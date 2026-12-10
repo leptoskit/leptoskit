@@ -754,6 +754,15 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 			if operation == "update_environment" && path == "/rpc/environments" {
 				return json_response(json!([environment]));
 			}
+			if operation == "update_environment" && path == "/rpc/environment_status" {
+				return json_response(json!({
+					"environment": "staging",
+					"cluster": null,
+					"hostname": null,
+					"reported_at": null,
+					"processes": [],
+				}));
+			}
 			assert_eq!(path, format!("/rpc/{operation}"));
 			assert_eq!(serde_json::from_str::<Value>(body).unwrap(), expected);
 			*count.lock().unwrap() += 1;
@@ -781,6 +790,16 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 			file: None,
 		};
 		let output = execute(&args, &context).unwrap();
+		// A scale change also says whether it changed anything and whether
+		// the environment has shipped, from its status.
+		let response = if operation == "update_environment" {
+			let mut response = response;
+			response["changed"] = Value::Bool(true);
+			response["shipped"] = Value::Bool(false);
+			response
+		} else {
+			response
+		};
 		assert_eq!(output, response);
 		assert_eq!(*seen.lock().unwrap(), 1);
 		insta::assert_snapshot!(format!("cloud_output_{operation}"), human(&output));
@@ -3539,5 +3558,61 @@ fn cloud_users_orgs_say_what_is_wrong() {
 	assert_eq!(
 		error.to_string(),
 		"This app has nothing a setup link sets up: no domains, single sign-on or directory sync."
+	);
+}
+
+#[test]
+fn a_scale_change_says_what_it_did() {
+	let result = |extra: Value| {
+		let mut result = json!({
+			"name": "production",
+			"scale": {
+				"app": {"size": "s", "min": 0, "max": 1, "sleep": "when-idle"},
+				"services": {"worker": {"size": "xs", "min": 2, "max": 3, "sleep": "never"}},
+			},
+		});
+		for (key, value) in extra.as_object().unwrap() {
+			result[key] = value.clone();
+		}
+		result
+	};
+	let app = "Saved production's scale: `app` at `s`, one instance, sleeping when idle.";
+	for (extra, then) in [
+		(
+			json!({"changed": true, "shipped": true}),
+			"production restarts at that scale now.",
+		),
+		(
+			json!({"changed": false, "shipped": true}),
+			"That's the scale production already runs at, so nothing restarts.",
+		),
+		(
+			json!({"changed": true, "shipped": false}),
+			"It takes effect when production first ships.",
+		),
+		(
+			json!({"changed": true, "shipped": true, "suspended": "idle_hibernation"}),
+			"production was hibernating: it restarts at that scale now, which wakes it.",
+		),
+		(
+			json!({"changed": false, "shipped": true, "suspended": "idle_hibernation"}),
+			"production is hibernating, and that's the scale it already had: `lk cloud env wake \
+			 production` starts it.",
+		),
+		(
+			json!({"changed": true, "shipped": true, "suspended": "plan_limit_exceeded"}),
+			"production stays stopped: another of its processes is still over its plan's limits. \
+			 Change that one's scale too, and it starts again.",
+		),
+	] {
+		assert_eq!(
+			scale_text("production", None, &result(extra)),
+			format!("{app}\n{then}")
+		);
+	}
+	// A service's scale, and nothing to add when the cloud didn't say.
+	assert_eq!(
+		scale_text("production", Some("worker"), &result(json!({}))),
+		"Saved production's scale: `worker` at `xs`, 2 to 3 instances."
 	);
 }

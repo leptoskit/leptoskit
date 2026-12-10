@@ -880,15 +880,15 @@ pub(crate) async fn stopped_at_cap(
 	organization: &Org,
 ) -> rpc::Result<rpc::Error> {
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
-	let granted = "or once this cloud's operators grant it another plan";
+	let granted = "or once this cloud's operators grant the organisation another plan";
 	let starts = match priced(shipping, organization) {
 		Ok((_, plan)) if plan.is_free() => format!(
-			"This environment starts again next month {}",
+			"This environment starts again next month, {}",
 			if sells { "or once the organisation moves to a paid plan" } else { granted }
 		),
 		Ok((_, plan)) if nothing_pays(plan, cap_basis(db, shipping, organization.id).await?) => {
 			format!(
-				"This environment starts again next month {}",
+				"This environment starts again next month, {}",
 				if sells { "or once a subscription pays for more" } else { granted }
 			)
 		}
@@ -904,14 +904,38 @@ pub(crate) async fn stopped_at_cap(
 }
 
 /// The refusal for an environment the cloud stopped over its plan's
-/// limits: a scale the plan allows starts it again, or, where this cloud
+/// limits: it names the processes over them, as the console's card does; a
+/// scale the plan allows for each starts it again, or, where this cloud
 /// sells plans, a plan that allows this one; where it sells none, its
 /// operators grant one.
-pub(crate) fn stopped_over_limits(shipping: &Shipping) -> rpc::Error {
+pub(crate) fn stopped_over_limits(
+	shipping: &Shipping,
+	organization: &Org,
+	environment: &Environment,
+) -> rpc::Error {
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
+	let name = &environment.name;
+	let over = processes_over(shipping, organization, &environment.scale.0);
+	let (named, change, process) = match over.as_slice() {
+		[] => (String::new(), "its scale", String::new()),
+		[one] => (
+			format!(" (`{one}` is over them)"),
+			"its scale",
+			if one == "app" { String::new() } else { format!(" --process {one}") },
+		),
+		[head @ .., last] => (
+			format!(
+				" (`{}` and `{last}` are over them)",
+				head.join("`, `")
+			),
+			"each one's scale",
+			" --process <name>".to_owned(),
+		),
+	};
 	rpc::Error::conflict(format!(
-		"plan_limit_exceeded: this environment asks for more than the organisation's plan \
-		 allows; change its scale to one the plan allows (`lk cloud env update`), {}, to start it \
+		"plan_limit_exceeded: `{name}` asks for more than the organisation's plan allows{named}; \
+		 change {change} to one the plan allows, as the environment's page in the console offers \
+		 (`lk cloud env update {name}{process} --size <size> --max <instances>`), {}, to start it \
 		 again",
 		if sells {
 			"or move the organisation to a plan that allows this one"
@@ -919,6 +943,27 @@ pub(crate) fn stopped_over_limits(shipping: &Shipping) -> rpc::Error {
 			"or ask this cloud's operators to grant the organisation a plan that allows this one"
 		}
 	))
+}
+
+/// The processes of `scale` over `organization`'s plan limits, by name,
+/// the app first.
+fn processes_over(
+	shipping: &Shipping,
+	organization: &Org,
+	scale: &crate::projects::EnvironmentScale,
+) -> Vec<String> {
+	let over = |process: &crate::projects::ProcessScale| {
+		let alone = crate::projects::EnvironmentScale {
+			app: process.clone(),
+			services: std::collections::BTreeMap::new(),
+		};
+		refuse_scale_above_plan(shipping, organization, &alone).is_err()
+	};
+	std::iter::once(("app", &scale.app))
+		.chain(scale.services.iter().map(|(name, process)| (name.as_str(), process)))
+		.filter(|(_, process)| over(process))
+		.map(|(name, _)| name.to_owned())
+		.collect()
 }
 
 /// Who sees an organisation's usage, and where: the one phrase every
@@ -1103,7 +1148,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 			&& (process.max > max_replicas || process.min > max_replicas)
 		{
 			return Err(rpc::Error::forbidden(format!(
-				"quota_exceeded: the `{}` plan allows at most {max_replicas} replica{}, and \
+				"quota_exceeded: the `{}` plan allows at most {max_replicas} instance{}, and \
 				 `{name}` asks for up to {}",
 				organization.plan,
 				if max_replicas == 1 { "" } else { "s" },
@@ -1392,11 +1437,7 @@ pub(crate) async fn refuse_plan_limits_for_live(
 		live,
 		cluster.facts.0.wakes_sleeping,
 	) {
-		return Err(rpc::Error::conflict(
-			"plan_limit_exceeded: this environment asks for more than the organisation's \
-			 plan allows; change its scale to one the plan allows (`lk cloud env update`), or \
-			 move the organisation to a plan that allows this one, to start it again",
-		));
+		return Err(stopped_over_limits(shipping, organization, environment));
 	}
 	Ok(())
 }

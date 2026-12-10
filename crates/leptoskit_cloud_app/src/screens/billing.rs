@@ -263,7 +263,8 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 			};
 			// The plan card the first-run pages show, word for word, then
 			// who sees the rest and where they're listed; as wide as one of
-			// Billing's two cards.
+			// Billing's two cards, its note in the quiet ink Billing's own
+			// plan notes take.
 			let terms = crate::data::plan_terms(
 				console.billing.plans.data().as_ref(),
 				&organization.plan,
@@ -277,10 +278,13 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 						Text(format!("The plan {} is on.", organization.name))
 							.class(style::SECONDARY),
 					),
-				View().class(style::PAGE_NARROW).child(crate::components::plan_terms_and(
+				View()
+					.class("flex-col xl:flex-row gap-4 w-full")
+					.child(View().class("flex-col w-full xl:flex-1").child(
+						crate::components::plan_terms_and(
 					&terms,
 					vec![
-						Text(who).class(style::SECONDARY),
+						Text(who).class(style::MUTED),
 						// Who sees Billing is on the organisation's
 						// Members tab, as every role-bound page says.
 						crate::components::link(
@@ -288,7 +292,10 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 							format!("/{}/settings/organization", organization.slug),
 						),
 					],
-				)),
+				)))
+					// The second column's room, left empty, so the card is
+					// one of Billing's two.
+					.child(View().class("hidden xl:flex xl:flex-1").aria_hidden(true)),
 			]
 		}
 		BillingPage::Billing(billing) => {
