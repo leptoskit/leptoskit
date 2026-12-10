@@ -36,6 +36,8 @@ Inside a project it checks the tools for each native platform the app ships — 
 leptoskit completions zsh > ~/.zfunc/_leptoskit
 ```
 
+That's everything you need to start. **Next: [Creating a project](02-creating.md).**
+
 The rest of this page is for later: the binaryen release a release build needs, and pinning the CLI inside a repository or a CI image.
 
 ## Binaryen

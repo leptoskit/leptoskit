@@ -988,17 +988,17 @@ fn proof() -> Element {
 	for (index, (value, label, against)) in [
 		(
 			"108 ms",
-			"to put 1,000 cards on the screen.",
+			"for leptoskit to put 1,000 cards on the screen.",
 			"React\u{a0}Native\u{a0}745 ·\u{a0}Lynx\u{a0}443 ·\u{a0}Flutter\u{a0}253\u{a0}ms",
 		),
 		(
 			"5 ms/s",
-			"of stutter while 300 numbers change on every frame.",
+			"of stutter in leptoskit while 300 numbers change on every frame.",
 			"React\u{a0}Native\u{a0}478 ·\u{a0}Lynx\u{a0}130 ·\u{a0}Flutter\u{a0}579\u{a0}ms/s",
 		),
 		(
 			"0 ms/s",
-			"of stutter in a native scroll while your code is busy.",
+			"of stutter in leptoskit’s native scroll while your code is busy.",
 			"React\u{a0}Native\u{a0}314 ·\u{a0}Lynx\u{a0}579 ·\u{a0}Flutter\u{a0}342\u{a0}ms/s",
 		),
 	]
@@ -1017,7 +1017,10 @@ fn proof() -> Element {
 	}
 	View()
 		.id("proof")
-		.child(Heading(3, "Measured on a phone, not promised.").id("proof-title"))
+		// A heading of the page's own level, so a list of headings shows the
+		// benchmarks the hero's "How it compares" leads to, not only the
+		// demo above them; CSS keeps its size a step under a section title.
+		.child(Heading(2, "Measured on a phone, not promised.").id("proof-title"))
 		.child(figures)
 		// How it was measured, then how to read it: two paragraphs, which
 		// wide screens set side by side.

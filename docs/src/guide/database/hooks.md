@@ -13,9 +13,17 @@ pub struct Order {
 }
 
 impl db::BeforeWrite for Order {
-	fn before_write(&mut self, cx: &db::WriteContext<'_, Self>) -> db::Result<()> {
-		if cx.old().is_some_and(|old| old.status == Status::Shipped) && self.status != Status::Shipped {
-			return Err(DbError::Forbidden { table: "orders".into(), message: "Shipped orders stay shipped".into() });
+	fn before_write(
+		&mut self,
+		cx: &db::WriteContext<'_, Self>,
+	) -> db::Result<()> {
+		if cx.old().is_some_and(|old| old.status == Status::Shipped)
+			&& self.status != Status::Shipped
+		{
+			return Err(DbError::Forbidden {
+				table: "orders".into(),
+				message: "Shipped orders stay shipped".into(),
+			});
 		}
 
 		self.total = self.quantity * self.unit_price;
@@ -24,9 +32,15 @@ impl db::BeforeWrite for Order {
 }
 
 impl db::AfterUpdate for Order {
-	async fn after_update(old: &Self, new: &Self, tx: &impl db::Connection) -> db::Result<()> {
+	async fn after_update(
+		old: &Self,
+		new: &Self,
+		tx: &impl db::Connection,
+	) -> db::Result<()> {
 		if old.status != new.status {
-			NewOrderEvent { order_id: new.id, status: new.status }.insert(tx).await?;
+			NewOrderEvent { order_id: new.id, status: new.status }
+				.insert(tx)
+				.await?;
 		}
 
 		Ok(())
@@ -84,8 +98,9 @@ pub struct Article {
 	pub deleted_at: Option<Timestamp>,
 }
 
-let first = NewArticle { title: "Hello, World!".into() }.insert(&db).await?;  // hello-world
-let second = NewArticle { title: "Hello world".into() }.insert(&db).await?;   // hello-world-2
+let first =
+	NewArticle { title: "Hello, World!".into() }.insert(&db).await?; // hello-world
+let second = NewArticle { title: "Hello world".into() }.insert(&db).await?; // hello-world-2
 ```
 
 The slug keeps its ASCII letters and digits, lowercased, with a hyphen for everything else, and is cut to 80 characters; text without either becomes `untitled`. It's set once: saving the row, or upserting over it, keeps it, so links to it keep working. Make a new one in a `before_write` hook with `Slug::from_text` if you need to. `unique(except = deleted_at)` frees a soft-deleted row's slug. Two requests inserting the same title at the same moment can pick the same slug, and the second fails with `DbError::Conflict`.
@@ -127,7 +142,10 @@ let cx = cx.with(AuditReader::matching(|entry, cx| match cx.actor() {
 }));
 
 let history = AuditEntry::for_row(&invoice)?.all(&db).await?;
-let purged = AuditEntry::query().filter(|entry| entry.at.lt(cutoff)).destroy(&db.system("retention")).await?;
+let purged = AuditEntry::query()
+	.filter(|entry| entry.at.lt(cutoff))
+	.destroy(&db.system("retention"))
+	.await?;
 ```
 
 The log also records the rows the database changes on its own when a row is deleted for good: rows it removes through `on_delete = cascade`, as deletes, and links it empties through `set_null`, as updates. Before such a delete, the database layer reads and locks them, so the record matches what the delete did. Raw SQL isn't recorded.

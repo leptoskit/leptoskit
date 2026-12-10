@@ -95,7 +95,8 @@ use leptoskit::web::ShellOptions;
 use leptoskit::web::SsrOptions;
 
 pub fn router(options: ShellOptions, site_root: &Path) -> Router {
-	let ssr = SsrOptions::new(options.islands(true)).timeout(Duration::from_secs(10));
+	let ssr =
+		SsrOptions::new(options.islands(true)).timeout(Duration::from_secs(10));
 	Router::new()
 		// The load balancer's probe: no render, just `ok`.
 		.route("/_leptoskit/health", get(|| async { "ok" }))
@@ -141,7 +142,8 @@ use leptoskit::web::ShellOptions;
 async fn main() {
 	let options = ShellOptions::from_env();
 	let site_root = std::path::PathBuf::from(
-		std::env::var("LEPTOSKIT_SITE_ROOT").unwrap_or_else(|_| "dist".to_owned()),
+		std::env::var("LEPTOSKIT_SITE_ROOT")
+			.unwrap_or_else(|_| "dist".to_owned()),
 	);
 	let address: std::net::SocketAddr = std::env::var("LEPTOSKIT_SITE_ADDR")
 		.unwrap_or_else(|_| "127.0.0.1:3000".to_owned())
@@ -234,7 +236,9 @@ replica_url_envs = ["DATABASE_REPLICA_URL"]
 ```
 
 ```rust
-let db = leptoskit::db::Db::connect(&url).await?.with_replicas_from_env(&["DATABASE_REPLICA_URL"])?;
+let db = leptoskit::db::Db::connect(&url)
+	.await?
+	.with_replicas_from_env(&["DATABASE_REPLICA_URL"])?;
 ```
 
 Every other read stays on the primary, where it sees the request's own writes. For reads that can be a moment stale, such as reports or search pages, opt in with `db.on_replica()`; its `SELECT` queries go to a replica, and its writes still go to the primary. SQLite has no replicas.

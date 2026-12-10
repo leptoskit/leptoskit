@@ -10,45 +10,54 @@ A campaign is one send. For a message that goes out again and again on a schedul
 
 ```rust
 use leptoskit_notifications::campaign::{
-    CampaignDraft, CreateCampaign, LaunchCampaign, TestCampaign, UpdateCampaign,
+	CampaignDraft, CreateCampaign, LaunchCampaign, TestCampaign,
+	UpdateCampaign,
 };
 
 // Save a draft. Only the name is needed.
 let saved = call_as_app(CreateCampaign {
-    draft: CampaignDraft { name: "Spring sale".into(), ..CampaignDraft::default() },
-    by: admin_name.clone(),
+	draft: CampaignDraft {
+		name: "Spring sale".into(),
+		..CampaignDraft::default()
+	},
+	by: admin_name.clone(),
 })
 .await?;
 
 // Fill it in. The revision says which version this change was made from.
 let saved = call_as_app(UpdateCampaign {
-    id: saved.id,
-    revision: saved.revision,
-    draft: CampaignDraft {
-        name: "Spring sale".into(),
-        spec: SendSpec {
-            category: "offers".into(),
-            title: "Half price".into(),
-            body: "Today only.".into(),
-            ..SendSpec::default()
-        },
-        target: Some(SendTarget::Condition("user.plan == 'pro'".into())),
-        note: Some("Check the wording with legal.".into()),
-    },
-    by: admin_name.clone(),
+	id: saved.id,
+	revision: saved.revision,
+	draft: CampaignDraft {
+		name: "Spring sale".into(),
+		spec: SendSpec {
+			category: "offers".into(),
+			title: "Half price".into(),
+			body: "Today only.".into(),
+			..SendSpec::default()
+		},
+		target: Some(SendTarget::Condition("user.plan == 'pro'".into())),
+		note: Some("Check the wording with legal.".into()),
+	},
+	by: admin_name.clone(),
 })
 .await?;
 
 // Try it on one person's devices. No inbox row is written.
-call_as_app(TestCampaign { id: saved.id, person: my_account, endpoint: None, by: admin_name.clone() })
-    .await?;
+call_as_app(TestCampaign {
+	id: saved.id,
+	person: my_account,
+	endpoint: None,
+	by: admin_name.clone(),
+})
+.await?;
 
 // Send it.
 let launched = call_as_app(LaunchCampaign {
-    id: saved.id,
-    revision: saved.revision,
-    by: admin_name,
-    broadcast: false,
+	id: saved.id,
+	revision: saved.revision,
+	by: admin_name,
+	broadcast: false,
 })
 .await?;
 ```

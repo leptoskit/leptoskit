@@ -24,11 +24,13 @@ On the client, in the web app or the native app's interface, tag queries with th
 use leptoskit_query::live::{row_tag, table_tag};
 
 fn posts() -> QueryScope<(), Vec<PublicPost>, ServerFnError> {
-	QueryScope::new(|()| list_posts()).with_tags_for(|()| vec![table_tag("posts")])
+	QueryScope::new(|()| list_posts())
+		.with_tags_for(|()| vec![table_tag("posts")])
 }
 
 fn post() -> QueryScope<Id<Post>, PublicPost, ServerFnError> {
-	QueryScope::new(get_post).with_tags_for(|id| vec![row_tag("posts", [id])])
+	QueryScope::new(get_post)
+		.with_tags_for(|id| vec![row_tag("posts", [id])])
 }
 
 client.apply_invalidation(&invalidation);
@@ -63,7 +65,10 @@ A skipped column is still named when an update changes it, but its value never e
 Old entries are pruned on a schedule. The background job workers (`rpc::server::Jobs`, see [Background work](../24-background-work.md)) do it for you, keeping the last 15 minutes unless `[db] live_retention_minutes` says otherwise. An app without job workers starts the same upkeep when its server starts:
 
 ```rust
-let upkeep = db.live_maintenance(Duration::from_secs(15 * 60), Duration::from_secs(60));
+let upkeep = db.live_maintenance(
+	Duration::from_secs(15 * 60),
+	Duration::from_secs(60),
+);
 // …and at shutdown:
 upkeep.shutdown().await;
 ```

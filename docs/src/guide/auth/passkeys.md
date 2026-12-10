@@ -25,8 +25,8 @@ use leptoskit::auth::client::PasskeyMode;
 use leptoskit::auth::client::passkey_sign_in;
 
 let passkey = use_mutation(passkey_sign_in());
-passkey.mutate(PasskeyMode::Prompt);           // "Sign in with a passkey"
-passkey.mutate(PasskeyMode::Autofill);         // offered in the email field's suggestions
+passkey.mutate(PasskeyMode::Prompt); // "Sign in with a passkey"
+passkey.mutate(PasskeyMode::Autofill); // offered in the email field's suggestions
 ```
 
 No email address is needed: the device offers the person's passkeys for your site. `Autofill` waits for them to pick one from the email field's suggestions, so start it when the screen opens, and give the field `.autocomplete("username webauthn")`. `cancel_passkey_sign_in()` stops it when they choose another way. A passkey that checks who's holding the device is two factors at once, so passkey sign-in starts an `aal2` session, with no second step.

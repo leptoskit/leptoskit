@@ -124,7 +124,12 @@ The issuer, the address tokens name and apps discover you at, is `[auth] origin`
 
 ```rust
 impl idp::Claims for User {
-	async fn claims(db: &Db, account: Id<auth::Account>, scopes: &idp::GrantedScopes, out: &mut idp::ClaimSet) -> idp::Result<()> {
+	async fn claims(
+		db: &Db,
+		account: Id<auth::Account>,
+		scopes: &idp::GrantedScopes,
+		out: &mut idp::ClaimSet,
+	) -> idp::Result<()> {
 		if scopes.has("profile") {
 			if let Some(user) = User::find(db, account).await? {
 				out.name(&user.name).preferred_username(&user.handle);
@@ -363,7 +368,10 @@ That's how an MCP client such as Claude finds where to sign in, as the [MCP auth
 The handler runs as the person who consented, so `SignedIn`, `auth::current_session()` and your policies work as in any other route. The token itself is in the request's extensions, for checking scopes:
 
 ```rust
-async fn mcp(Extension(token): Extension<idp::AccessToken>, me: auth::SignedIn) -> Response {
+async fn mcp(
+	Extension(token): Extension<idp::AccessToken>,
+	me: auth::SignedIn,
+) -> Response {
 	if !token.scopes.iter().any(|scope| scope == "notes:read") {
 		return StatusCode::FORBIDDEN.into_response();
 	}
@@ -521,7 +529,10 @@ That's your provider and a generic OpenID Connect client, which `leptoskit::auth
 
 ```rust
 impl auth::Roles for User {
-	async fn roles(db: &Db, account: Id<auth::Account>) -> auth::Result<Vec<String>> {
+	async fn roles(
+		db: &Db,
+		account: Id<auth::Account>,
+	) -> auth::Result<Vec<String>> {
 		match User::find(db, account).await? {
 			Some(user) if user.admin => Ok(vec!["admin".into()]),
 			_ => Ok(Vec::new()),
@@ -537,9 +548,15 @@ Register it with `.roles::<User>()` next to your other hooks, and register the a
 ```rust
 let auth = auth::Auth::from_config(&db, &config)?
 	.provider(
-		auth::Provider::oidc("main", "Notes", "https://notes.example", &client_id, Some(client_secret))?
-			.userinfo(true)
-			.scopes(["openid", "email", "profile", "roles"]),
+		auth::Provider::oidc(
+			"main",
+			"Notes",
+			"https://notes.example",
+			&client_id,
+			Some(client_secret),
+		)?
+		.userinfo(true)
+		.scopes(["openid", "email", "profile", "roles"]),
 	)
 	.gate(AdminGate)
 	.build()?;
@@ -569,7 +586,10 @@ The gate runs once per sign-in, whatever the method — through a provider, an e
 
 ```rust
 impl auth::Roles for AdminRoles {
-	async fn roles(db: &Db, account: Id<auth::Account>) -> auth::Result<Vec<String>> {
+	async fn roles(
+		db: &Db,
+		account: Id<auth::Account>,
+	) -> auth::Result<Vec<String>> {
 		// the account's `main` identity names the subject; the roles row
 		// recorded at sign-in says what they may do here
 	}

@@ -154,7 +154,8 @@ pub async fn history(
 	channel: Id<Channel>,
 	page: rpc::PageArgs,
 ) -> rpc::Result<rpc::Page<Message>> {
-	let messages = Message::query().filter(|message| message.channel.eq(channel));
+	let messages =
+		Message::query().filter(|message| message.channel.eq(channel));
 	rpc::paginate(
 		cx.db(),
 		messages,
@@ -402,7 +403,7 @@ The database capture, the invalidation feed, and the policy check are described 
 
 An app that publishes its RPC with `#[api]` already gets `/openapi.json` for the one-shot operations. `leptoskit_rpc::spec::openapi_router` also serves `/asyncapi.json`: an AsyncAPI 3.0 document describing the live side, where a query or a stream is a `receive` operation and a mutation or action is a `send` one, with each operation's arguments and result (a stream's: one item) as message payloads. Event-driven tooling can read it the way OpenAPI tooling reads the HTTP side.
 
-[Huddle](../examples.md#huddle), a team chat with a task board, puts every piece here together — live queries, channels and presence, typing indicators, background jobs, and the same interface in the browser and as native apps — with a test that runs two people against its server.
+[Huddle](../examples/run.md#huddle), a team chat with a task board, puts every piece here together — live queries, channels and presence, typing indicators, background jobs, and the same interface in the browser and as native apps — with a test that runs two people against its server.
 
 ## Channels and presence
 

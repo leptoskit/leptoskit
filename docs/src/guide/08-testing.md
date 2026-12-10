@@ -82,20 +82,20 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 #[component]
 fn Counter(count: RwSignal<u32>) -> Element {
-    View()
-        .child(Text(format!("Count: {}", count.get())))
-        .child(Button("Increment").on_press(move || count.update(|count| *count += 1)))
+	View().child(Text(format!("Count: {}", count.get()))).child(
+		Button("Increment").on_press(move || count.update(|count| *count += 1)),
+	)
 }
 
 #[wasm_bindgen_test]
 async fn increments() -> Result<(), TestError> {
-    let count = RwSignal::new(0);
-    let screen = render(move || Counter(count));
+	let count = RwSignal::new(0);
+	let screen = render(move || Counter(count));
 
-    screen.get_by_text("Count: 0")?;
-    screen.tap(&Finder::aria_role(Role::Button, "Increment")).await?;
-    screen.get_by_text("Count: 1")?;
-    Ok(())
+	screen.get_by_text("Count: 0")?;
+	screen.tap(&Finder::aria_role(Role::Button, "Increment")).await?;
+	screen.get_by_text("Count: 1")?;
+	Ok(())
 }
 ```
 

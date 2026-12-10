@@ -26,7 +26,11 @@ A view's query reads every row of its tables, whatever their policies (unless [t
 `materialized` keeps the rows the query returned until you refresh it, for queries too slow to run on every read:
 
 ```rust
-#[db::view(name = "leaderboard", materialized, sql = "SELECT author_id, count(*) FROM posts GROUP BY author_id")]
+#[db::view(
+	name = "leaderboard",
+	materialized,
+	sql = "SELECT author_id, count(*) FROM posts GROUP BY author_id"
+)]
 pub struct Leaderboard {
 	pub author_id: Id<User>,
 	pub posts: i64,

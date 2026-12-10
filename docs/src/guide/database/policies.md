@@ -25,7 +25,7 @@ Give each request a `Db` that knows who it's for:
 ```rust
 let db = db.with_context(Context::new().with(Viewer(session.author_id)));
 
-let visible = Article::query().all(&db).await?;   // published, plus this author's drafts
+let visible = Article::query().all(&db).await?; // published, plus this author's drafts
 ```
 
 A rule is `|row, cx| …`, a condition built the same way as a `filter`, that can read the request's globals. A global is any value you add to the `Context`, found by its type. `cx.global(|viewer: &Viewer| …)` builds a condition from one, and matches nothing when the request doesn't have it, so a signed-out request is never mistaken for an author.

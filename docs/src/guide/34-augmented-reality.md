@@ -69,11 +69,9 @@ async fn start_hunt() -> Result<leptoskit_xr::Session, leptoskit_xr::Error> {
 		ask_for_the_camera().await?;
 	}
 
-	xr.start(
-		SessionConfig::new(mode)
-			.require(Features::HIT_TEST)
-			.prefer(Features::PLANES | Features::DEPTH | Features::LIGHT_ESTIMATION),
-	)
+	xr.start(SessionConfig::new(mode).require(Features::HIT_TEST).prefer(
+		Features::PLANES | Features::DEPTH | Features::LIGHT_ESTIMATION,
+	))
 	.await
 }
 ```
@@ -128,10 +126,12 @@ fn Hunt() -> Element {
 }
 
 fn hunt_config(mode: Mode) -> SessionConfig {
-	SessionConfig::new(mode).prefer(Features::CAMERA_IMAGE | Features::DEPTH | Features::PLANES)
+	SessionConfig::new(mode)
+		.prefer(Features::CAMERA_IMAGE | Features::DEPTH | Features::PLANES)
 }
 
-async fn show_the_room() -> Result<(), leptoskit::scene3d::client::ClientError> {
+async fn show_the_room() -> Result<(), leptoskit::scene3d::client::ClientError>
+{
 	let scene = Scene::new(ROOM);
 	scene.push(Op::SetBackdrop(Backdrop::Camera));
 	scene.flush().await
@@ -166,7 +166,11 @@ use leptoskit_xr::Session;
 
 /// Pins a trap where the user tapped, `x` and `y` from 0 to 1 across and
 /// down the screen. Returns the anchor, or `None` when the tap hit nothing.
-async fn place_trap(session: &Session, x: f32, y: f32) -> Result<Option<u64>, leptoskit_xr::Error> {
+async fn place_trap(
+	session: &Session,
+	x: f32,
+	y: f32,
+) -> Result<Option<u64>, leptoskit_xr::Error> {
 	let hits = session.hit_test(HitTestRequest::screen(x, y)).await?;
 
 	match hits.first() {

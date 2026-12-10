@@ -32,7 +32,13 @@ export AUTH_ENCRYPTION_KEYS="$(date +%Y-%m):$(openssl rand 32 | basenc --base64u
 leptoskit dev
 ```
 
-The app opens on a sign-in screen. Type any address, then open `/_leptoskit/mail` to read the code, which a debug build keeps instead of sending. Once you're signed in, the button at the top shows your initials and opens a menu: "Manage account" opens the account page, with your email addresses, [connected accounts](auth/providers/readme.md), [passkeys](auth/passkeys.md), [two-step verification](auth/two-step.md), where you're signed in, and what happened lately, and "Sign out" signs you out. The home screen under it is a notes screen that calls the shared `Notes` and `AddNote` operations: it shows loading, empty, failed, and loaded states, validates the body, and reports the save result. Signing out drops it, and signing in as someone else clears the previous account's cached list before loading theirs; each account sees only its own notes because the server runs every operation as the caller. The browser keeps the list current over `/live`; native apps use the HTTP plugin and Refresh, and the Windows and terminal hosts report that they can't reach the server because they don't host plugins yet. The project has a SQLite database unless `--db postgres` picks Postgres, a `User` table that gets a row for each new account, and the server's routes and layer.
+The app opens on a sign-in screen. Type any address, then open `/_leptoskit/mail` to read the code, which a debug build keeps instead of sending. What you get:
+
+- **An account menu.** Once you're signed in, the button at the top shows your initials. "Manage account" opens the account page, with your email addresses, [connected accounts](auth/providers/readme.md), [passkeys](auth/passkeys.md), [two-step verification](auth/two-step.md), where you're signed in, and what happened lately; "Sign out" signs you out.
+- **A notes screen.** The home screen calls the shared `Notes` and `AddNote` operations. It shows loading, empty, failed, and loaded states, validates the body, and reports the save result.
+- **One account's notes at a time.** The server runs every operation as the caller, so each account sees only its own notes. Signing out drops the list, and signing in as someone else clears the cached list before loading theirs.
+- **A list that stays current.** The browser follows it over `/live`. Native apps use the HTTP plugin and Refresh; the Windows and terminal hosts say they can't reach the server, because they don't host plugins yet.
+- **A database.** SQLite, unless `--db postgres` picks Postgres, with a `User` table that gets a row for each new account, and the server's routes and layer.
 
 For an app you already have, generate the screens:
 
@@ -118,7 +124,11 @@ Create the user's row when the account is created, with `OnSignUp`. It runs insi
 
 ```rust
 impl auth::OnSignUp for User {
-	async fn on_sign_up(tx: &db::Tx, account: Id<auth::Account>, profile: &auth::Profile) -> auth::Result<()> {
+	async fn on_sign_up(
+		tx: &db::Tx,
+		account: Id<auth::Account>,
+		profile: &auth::Profile,
+	) -> auth::Result<()> {
 		let name = profile.name.clone().unwrap_or_else(|| "New user".into());
 		NewUser { id: account, name }.insert(tx).await?;
 		Ok(())

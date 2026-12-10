@@ -45,8 +45,12 @@ pub fn DeployForm(
 				.name("region")
 				.required(true)
 				.value(region)
-				.option_item(SelectOption::new("us-east", "US East").group("Americas"))
-				.option_item(SelectOption::new("eu-west", "EU West").group("Europe"))
+				.option_item(
+					SelectOption::new("us-east", "US East").group("Americas"),
+				)
+				.option_item(
+					SelectOption::new("eu-west", "EU West").group("Europe"),
+				)
 				.option_item(
 					SelectOption::new("ap-south", "AP South (soon)")
 						.group("Asia Pacific")
@@ -55,11 +59,9 @@ pub fn DeployForm(
 				.on_change(on_region)
 				.class("w-full h-10 px-3 rounded-lg border border-slate-300"),
 		)
-		.child(
-			Button("Deploy")
-				.submit()
-				.class("px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold"),
-		)
+		.child(Button("Deploy").submit().class(
+			"px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold",
+		))
 }
 ```
 

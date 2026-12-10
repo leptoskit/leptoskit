@@ -109,15 +109,16 @@ use leptoskit::watch::WorkoutActivity;
 use leptoskit::watch::WorkoutLocation;
 use leptoskit::watch::WorkoutSession;
 
-let mut dial = RotaryState::new(CrownConfig::new(0.0, 60.0, 5.0).unwrap(), 15.0);
-let detents = dial.apply(CrownEvent {
-	delta: 10.0,
-	velocity: 2.0,
-	idle: false,
-});
+let mut dial =
+	RotaryState::new(CrownConfig::new(0.0, 60.0, 5.0).unwrap(), 15.0);
+let detents =
+	dial.apply(CrownEvent { delta: 10.0, velocity: 2.0, idle: false });
 assert_eq!(detents, 2);
 
-let mut run = WorkoutSession::prepare(WorkoutActivity::Running, WorkoutLocation::Outdoor);
+let mut run = WorkoutSession::prepare(
+	WorkoutActivity::Running,
+	WorkoutLocation::Outdoor,
+);
 run.start().unwrap();
 run.pause().unwrap();
 run.resume().unwrap();

@@ -11,12 +11,12 @@ use leptoskit::auth::client::confirm_totp;
 use leptoskit::auth::client::enroll_totp;
 use leptoskit::auth::client::use_mfa;
 
-let status = use_mfa();                         // MfaStatus { totp, recovery_codes }
+let status = use_mfa(); // MfaStatus { totp, recovery_codes }
 let enroll = use_mutation(enroll_totp());
 let confirm = use_mutation(confirm_totp());
 
-enroll.mutate(());                              // TotpSetup { secret, uri }
-confirm.mutate(code_from_the_app);              // TotpConfirmation { session, recovery_codes }
+enroll.mutate(()); // TotpSetup { secret, uri }
+confirm.mutate(code_from_the_app); // TotpConfirmation { session, recovery_codes }
 ```
 
 1. `enroll_totp()` makes a new secret. Show its `uri` as a QR code for the phone's camera, and its `secret`, grouped for typing. `auth::client::qr_code(&setup.uri)` makes the code on the device, so the secret never goes to another service; draw its `path()` in a `Vector` (every platform but HarmonyOS draws one), or use its `svg()` on the web.
@@ -38,7 +38,7 @@ use leptoskit::auth::client::complete_sign_in;
 let finish = use_mutation(complete_sign_in());
 
 // after verify answered SignInStep::SecondFactor(prompt):
-finish.mutate(code);                            // the session query now holds the session
+finish.mutate(code); // the session query now holds the session
 ```
 
 - The second step lasts five minutes and allows five attempts; then it answers `sign_in_expired`, and the person starts again from the email.
@@ -53,7 +53,7 @@ Some actions should need more than a session that was opened days ago: changing 
 ```rust
 #[server]
 pub async fn delete_account() -> Result<(), ServerFnError> {
-	let me = auth::require_step_up(auth::STEP_UP_WINDOW)?;   // a code within the last ten minutes
+	let me = auth::require_step_up(auth::STEP_UP_WINDOW)?; // a code within the last ten minutes
 	// …
 	Ok(())
 }
@@ -103,7 +103,10 @@ For `required_for`, tell sign-in how to read an account's roles:
 
 ```rust
 impl auth::Roles for User {
-	async fn roles(db: &db::Db, account: db::Id<auth::Account>) -> auth::Result<Vec<String>> {
+	async fn roles(
+		db: &db::Db,
+		account: db::Id<auth::Account>,
+	) -> auth::Result<Vec<String>> {
 		let user = User::get(db, account.into()).await?;
 		Ok(vec![user.role.to_string()])
 	}

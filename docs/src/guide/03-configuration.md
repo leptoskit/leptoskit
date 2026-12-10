@@ -352,6 +352,7 @@ sleep = "never"
 ```rust,no_run
 use leptoskit_config::LeptoskitConfig;
 
-let (config, root) = LeptoskitConfig::load().expect("a leptoskit.toml in this directory or a parent");
+let (config, root) = LeptoskitConfig::load()
+	.expect("a leptoskit.toml in this directory or a parent");
 println!("{} at {}", config.app.name, root.display());
 ```

@@ -137,7 +137,11 @@ pub struct Event {
 
 /// Records one event. Anyone may call it: a browser sends its visitor id.
 #[rpc::mutation(service = "analytics")]
-pub async fn capture(cx: &rpc::MutationCx, event: String, distinct_id: String) -> rpc::Result<()> {
+pub async fn capture(
+	cx: &rpc::MutationCx,
+	event: String,
+	distinct_id: String,
+) -> rpc::Result<()> {
 	NewEvent { name: event, distinct_id }.insert(cx.tx()).await?;
 	Ok(())
 }
@@ -145,7 +149,10 @@ pub async fn capture(cx: &rpc::MutationCx, event: String, distinct_id: String) -
 /// Counts per event over the last `days` days: an aggregate, so anyone may
 /// watch it, live.
 #[rpc::query(service = "analytics")]
-pub async fn summary(cx: &rpc::QueryCx, days: u32) -> rpc::Result<EventSummary> {
+pub async fn summary(
+	cx: &rpc::QueryCx,
+	days: u32,
+) -> rpc::Result<EventSummary> {
 	// …
 }
 ```
@@ -191,15 +198,20 @@ use leptoskit_rpc::server::Anonymous;
 use leptoskit_rpc::server::Server;
 use leptoskit_rpc::server::ServiceCallers;
 
-static MIGRATIONS: &[leptoskit_db::Migration] = leptoskit_db::migrations!("migrations");
+static MIGRATIONS: &[leptoskit_db::Migration] =
+	leptoskit_db::migrations!("migrations");
 
 leptoskit_axum::service::main!(analytics_service, run);
 
-async fn run(env: ServiceEnv) -> Result<Router, Box<dyn std::error::Error + Send + Sync>> {
+async fn run(
+	env: ServiceEnv,
+) -> Result<Router, Box<dyn std::error::Error + Send + Sync>> {
 	// Under any other name, the app's calls would go somewhere this isn't.
 	env.expect_name(SERVICE)?;
 
-	let db = Db::connect(env.database_url().ok_or("the service has no database")?).await?;
+	let db =
+		Db::connect(env.database_url().ok_or("the service has no database")?)
+			.await?;
 	db.migrate(MIGRATIONS).await?;
 
 	let rpc = Server::new(db)
@@ -211,7 +223,8 @@ async fn run(env: ServiceEnv) -> Result<Router, Box<dyn std::error::Error + Send
 	};
 	live.start().await?;
 
-	Ok(Router::new().nest(&env.public_prefix(), rpc.router().merge(live.router())))
+	Ok(Router::new()
+		.nest(&env.public_prefix(), rpc.router().merge(live.router())))
 }
 ```
 
@@ -228,9 +241,14 @@ Its first argument is your library's name, which keeps the library's operations 
 ```rust
 /// The latest events, visitor ids and all. Only the app may call it.
 #[rpc::query(service = "analytics")]
-pub async fn recent(cx: &rpc::QueryCx, limit: u32) -> rpc::Result<Vec<RecentEvent>> {
+pub async fn recent(
+	cx: &rpc::QueryCx,
+	limit: u32,
+) -> rpc::Result<Vec<RecentEvent>> {
 	if cx.identity().caller.as_deref() != Some(rpc::server::APP_CALLER) {
-		return Err(rpc::Error::forbidden("only the app reads individual events"));
+		return Err(rpc::Error::forbidden(
+			"only the app reads individual events",
+		));
 	}
 	// …
 }
@@ -279,9 +297,12 @@ pub fn Signups() -> Element {
 
 	View()
 		.class("flex-col gap-2 p-4")
-		.child(Text(
-			move || format!("{} events this week", summary.data().map_or(0, |s| s.total)),
-		))
+		.child(Text(move || {
+			format!(
+				"{} events this week",
+				summary.data().map_or(0, |s| s.total)
+			)
+		}))
 		.child(Button("Sign up").on_press(sign_up))
 }
 ```
@@ -398,8 +419,13 @@ The service's operations then see the person. Here is the analytics example's `m
 ```rust
 /// The signed-in person's own latest events, newest first.
 #[rpc::query(service = "analytics")]
-pub async fn mine(cx: &rpc::QueryCx, limit: u32) -> rpc::Result<Vec<RecentEvent>> {
-	let Some(me) = cx.identity().context.get::<rpc::server::ForwardedIdentity>() else {
+pub async fn mine(
+	cx: &rpc::QueryCx,
+	limit: u32,
+) -> rpc::Result<Vec<RecentEvent>> {
+	let Some(me) =
+		cx.identity().context.get::<rpc::server::ForwardedIdentity>()
+	else {
 		return Err(rpc::Error::forbidden("sign in to see your own events"));
 	};
 	// `me.person` is the person's id: their account's, with `leptoskit_auth`.

@@ -15,7 +15,13 @@ The starter comes set up to:
 - lint for the builder style its screens are written in (`[lint]`);
 - build with a pinned toolchain (`rust-toolchain.toml`), so its `edition = "2024"` workspace builds even when rustup's default toolchain is older.
 
-`leptoskit dev` builds the app, starts a server at `http://127.0.0.1:3000`, and rebuilds when you save. Open that address and you get the starter: a home screen with an **Add one** button, a Kit tab of the shared controls, and a Platforms tab. The server renders the page as HTML first, and the browser then takes it over, so the button works. The same screens are what every native app shows: `dev` also opens them in the iOS Simulator, on an Android emulator, and as a desktop app, on every platform this machine can run, and updates them all when you save. It also prints a QR code. The LeptosKit app on a phone, in `examples/dev_client`, scans that code and runs the same guest. [Building and serving](04-building.md#leptoskit-dev) lists what runs where.
+`leptoskit dev` builds the app, starts a server at `http://127.0.0.1:3000`, and rebuilds when you save. Open that address and you get the starter:
+
+- **Three screens:** a home screen with an **Add one** button, a Kit tab of the shared controls, and a Platforms tab. The server renders the page as HTML first, and the browser then takes it over, so the button works.
+- **The same screens natively:** `dev` also opens them in the iOS Simulator, on an Android emulator, and as a desktop app, on every platform this machine can run, and updates them all when you save.
+- **A QR code for your phone:** the LeptosKit app, in `examples/dev_client`, scans it and runs the same guest.
+
+[Building and serving](04-building.md#leptoskit-dev) lists what runs where.
 
 ## What's in the project
 
@@ -100,24 +106,29 @@ pub fn Page() -> Element {
 	let counter = state.clone();
 
 	View()
-		.class("min-h-screen items-center justify-center gap-6 p-6 bg-sky-950 text-white")
+		.class(
+			"min-h-screen items-center justify-center gap-6 p-6 bg-sky-950 text-white",
+		)
 		.child(Text("Water today").class("text-3xl font-bold"))
 		.child(Text(format!("{glasses} of {GOAL} glasses")).class("text-xl"))
 		// A progress bar made of two boxes: the inner one is a
 		// fraction of the outer one's width.
-		.child(
-			View().class("h-3 w-64 rounded-[6px] bg-sky-800").child(
-				View()
-					.class("h-full rounded-[6px] bg-sky-400")
-					.with_style(move |style| style.width = Dimension::Percent(filled)),
+		.child(View().class("h-3 w-64 rounded-[6px] bg-sky-800").child(
+			View().class("h-full rounded-[6px] bg-sky-400").with_style(
+				move |style| style.width = Dimension::Percent(filled),
 			),
-		)
+		))
 		.child(
 			Button("Drink a glass")
-				.class("rounded-lg bg-sky-400 px-6 py-3 font-semibold text-sky-950")
+				.class(
+					"rounded-lg bg-sky-400 px-6 py-3 font-semibold text-sky-950",
+				)
 				.on_press(move || counter.increment()),
 		)
-		.child(Text(format!("Drawn with {}", toolkit())).class("text-sm text-sky-200"))
+		.child(
+			Text(format!("Drawn with {}", toolkit()))
+				.class("text-sm text-sky-200"),
+		)
 }
 
 /// The toolkit that draws this build. Each build turns on exactly one

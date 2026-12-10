@@ -69,16 +69,30 @@ impl auth::OnOrganization for Workspace {
 	) -> auth::Result<()> {
 		match change {
 			auth::OrganizationChange::Create { .. } => {
-				NewWorkspace { id: organization.into(), plan: "free".into() }.insert(tx).await?;
+				NewWorkspace {
+					id: organization.into(),
+					plan: "free".into(),
+				}
+				.insert(tx)
+				.await?;
 			}
 			auth::OrganizationChange::Delete => {
-				if Project::query().filter(|p| p.organization_id.eq(organization)).exists(tx).await? {
-					return Err(auth::AuthError::organization_refused("delete its projects first"));
+				if Project::query()
+					.filter(|p| p.organization_id.eq(organization))
+					.exists(tx)
+					.await?
+				{
+					return Err(auth::AuthError::organization_refused(
+						"delete its projects first",
+					));
 				}
 			}
 			auth::OrganizationChange::Leave { account, .. } => {
 				ApiToken::query()
-					.filter(|token| token.organization_id.eq(organization) & token.created_by.eq(account))
+					.filter(|token| {
+						token.organization_id.eq(organization)
+							& token.created_by.eq(account)
+					})
 					.delete(tx)
 					.await?;
 			}
@@ -88,7 +102,9 @@ impl auth::OnOrganization for Workspace {
 	}
 }
 
-let auth = Auth::from_config(&db, &config)?.on_organization::<Workspace>().build()?;
+let auth = Auth::from_config(&db, &config)?
+	.on_organization::<Workspace>()
+	.build()?;
 ```
 
 Each change says the organization as it will be (`Update` its name, slug and logo, `Invite` the address and role, `Join` the account, role, and what let them in as `Joining`, `Role` the old and new role, `Leave` the role they had and why as `Leaving`), and runs before auth writes it, so the tables still say what was; `Create` runs once the organization and its first owner exist, so your rows can point at it. `actor` is who's making the change, an [operator](operators.md#help-an-organization) included, or `None` for an identity provider, a directory, or the [platform hosting the app](operators.md#let-the-platform-hosting-it-help). Your own code's changes to the tables don't come through here, and neither do memberships an account's deletion ends (that's `OnDeleteAccount`'s) or a [merge](providers/readme.md#connecting-disconnecting-and-merging) moves (`OnMerge`'s).
@@ -103,7 +119,15 @@ let system = tx.system("teams made through the app's API")?;
 let rows = auth::organization_rows(&system);
 let team = rows.create("acme", "Acme", me.account).await?;
 rows.add_member(team.id, colleague, "billing").await?;
-rows.invite(auth::InvitationRow { organization: team.id, email: &address, role: "member", token_hash: &sha256(&token), expires_at, invited_by: Some(me.account) }).await?;
+rows.invite(auth::InvitationRow {
+	organization: team.id,
+	email: &address,
+	role: "member",
+	token_hash: &sha256(&token),
+	expires_at,
+	invited_by: Some(me.account),
+})
+.await?;
 tx.commit().await?;
 ```
 
@@ -145,9 +169,9 @@ auth.set_organization_policy(
 	&me,
 	organization,
 	&OrganizationPolicy {
-		require_sso: true,          // through its single sign-on, while that's on
-		require_second_step: true,  // their own, or the provider's where it's trusted
-		session_hours: Some(12),    // signed in within the last 12 hours
+		require_sso: true, // through its single sign-on, while that's on
+		require_second_step: true, // their own, or the provider's where it's trusted
+		session_hours: Some(12), // signed in within the last 12 hours
 	},
 	&request,
 )

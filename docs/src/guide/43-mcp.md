@@ -112,7 +112,8 @@ impl BearerVerifier for BackendVerifier {
 	fn verify<'a>(
 		&'a self,
 		token: &'a str,
-	) -> Pin<Box<dyn Future<Output = leptoskit::mcp::Result<Caller>> + Send + 'a>> {
+	) -> Pin<Box<dyn Future<Output = leptoskit::mcp::Result<Caller>> + Send + 'a>>
+	{
 		Box::pin(async move {
 			// Ask the backend who owns `token` and which level it carries.
 			let user_id = "user-1".to_owned();
@@ -172,11 +173,20 @@ pub fn budget_guide() -> Guide {
 			"- Always call `list_envelopes` before proposing transfers.\n\
 			 - Pass currency amounts as integer cents (`amount_cents`).",
 		)
-		.section("Rounding", "Never split single-cent remainders across envelopes.")
+		.section(
+			"Rounding",
+			"Never split single-cent remainders across envelopes.",
+		)
 		.level_instructions(|level: BudgetLevel| match level {
-			BudgetLevel::Read => "Inspect envelopes and balances without modifying data.",
-			BudgetLevel::Propose => "Use `propose_allocation` so changes wait for user approval.",
-			BudgetLevel::Write => "Destructive operations require explicit confirmation.",
+			BudgetLevel::Read => {
+				"Inspect envelopes and balances without modifying data."
+			}
+			BudgetLevel::Propose => {
+				"Use `propose_allocation` so changes wait for user approval."
+			}
+			BudgetLevel::Write => {
+				"Destructive operations require explicit confirmation."
+			}
 		})
 }
 ```
@@ -230,7 +240,10 @@ Standard `#[deprecated]` attributes on tool functions are automatically forwarde
 Write MCP-only tools, URI-template resources, and typed prompts directly with `#[mcp::tool]`, `#[mcp::resource]`, and `#[mcp::prompt]`:
 
 ```rust
-use leptoskit::mcp::{CallToolResult, PromptCx, PromptMessages, ResourceContent, ResourceCx, ToolCx};
+use leptoskit::mcp::{
+	CallToolResult, PromptCx, PromptMessages, ResourceContent, ResourceCx,
+	ToolCx,
+};
 use serde_json::json;
 
 /// Clears all funds from an envelope after explicit user confirmation.
@@ -243,7 +256,10 @@ use serde_json::json;
 	scope = BudgetLevel::Write,
 	confirm = "Clear all budgeted funds from {envelope}?"
 )]
-pub async fn clear_envelope(_cx: &ToolCx, envelope: String) -> leptoskit::mcp::Result<CallToolResult> {
+pub async fn clear_envelope(
+	_cx: &ToolCx,
+	envelope: String,
+) -> leptoskit::mcp::Result<CallToolResult> {
 	Ok(CallToolResult::structured(json!({ "cleared": envelope })))
 }
 
@@ -253,7 +269,10 @@ pub async fn clear_envelope(_cx: &ToolCx, envelope: String) -> leptoskit::mcp::R
 ///
 /// * `rows` - Number of statement rows to import.
 #[leptoskit::mcp::tool(task = true, scope = BudgetLevel::Write)]
-pub async fn import_statement(_cx: &ToolCx, rows: u32) -> leptoskit::mcp::Result<CallToolResult> {
+pub async fn import_statement(
+	_cx: &ToolCx,
+	rows: u32,
+) -> leptoskit::mcp::Result<CallToolResult> {
 	Ok(CallToolResult::structured(json!({ "importedRows": rows })))
 }
 
@@ -262,14 +281,22 @@ pub async fn import_statement(_cx: &ToolCx, rows: u32) -> leptoskit::mcp::Result
 	mime_type = "text/markdown",
 	scope = BudgetLevel::Read
 )]
-pub async fn read_envelope(_cx: &ResourceCx, name: String) -> leptoskit::mcp::Result<ResourceContent> {
+pub async fn read_envelope(
+	_cx: &ResourceCx,
+	name: String,
+) -> leptoskit::mcp::Result<ResourceContent> {
 	Ok(ResourceContent::markdown(format!("# Envelope: {name}\n")))
 }
 
 #[leptoskit::mcp::prompt(name = "monthly_review", scope = BudgetLevel::Read)]
-pub async fn monthly_review(_cx: &PromptCx, month: Option<String>) -> leptoskit::mcp::Result<PromptMessages> {
+pub async fn monthly_review(
+	_cx: &PromptCx,
+	month: Option<String>,
+) -> leptoskit::mcp::Result<PromptMessages> {
 	let target = month.unwrap_or_else(|| "this month".to_owned());
-	Ok(PromptMessages::user(format!("Summarize spending for {target} and suggest adjustments.")))
+	Ok(PromptMessages::user(format!(
+		"Summarize spending for {target} and suggest adjustments."
+	)))
 }
 ```
 

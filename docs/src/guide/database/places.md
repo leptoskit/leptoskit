@@ -8,7 +8,9 @@ leptoskit = { version = "…", features = ["db-geo"] }
 ```
 
 ```rust
-use leptoskit::db::geo::{Geo, Geography, Meters, MultiPolygon, Point, Polygon, Srid, point};
+use leptoskit::db::geo::{
+	Geo, Geography, Meters, MultiPolygon, Point, Polygon, Srid, point,
+};
 
 #[table(name = "shops", public)]
 pub struct Shop {

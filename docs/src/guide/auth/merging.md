@@ -49,7 +49,7 @@ let merge = use_mutation(merge_accounts());
 merge.mutate(MergeInput {
 	mode: Some(MergeMode::BringData),
 	confirm: true,
-	code: Some(code_from_its_authenticator),   // when the other account has two-step verification
+	code: Some(code_from_its_authenticator), // when the other account has two-step verification
 	..MergeInput::default()
 });
 ```
@@ -70,17 +70,36 @@ Tables marked `custom` are yours to move, and `merge_profile` copies what's wort
 ```rust
 impl auth::OnMerge for User {
 	/// Optional: the preview's own words, instead of counts by table.
-	async fn summary(db: &Db, absorbed: Id<auth::Account>) -> auth::Result<Option<Vec<auth::MergeData>>> {
-		let posts = Post::query().filter(|post| post.author_id.eq(absorbed)).count(db).await?;
-		Ok(Some(vec![auth::MergeData { label: "posts".into(), count: posts, fate: auth::MergeFate::Moves }]))
+	async fn summary(
+		db: &Db,
+		absorbed: Id<auth::Account>,
+	) -> auth::Result<Option<Vec<auth::MergeData>>> {
+		let posts = Post::query()
+			.filter(|post| post.author_id.eq(absorbed))
+			.count(db)
+			.await?;
+		Ok(Some(vec![auth::MergeData {
+			label: "posts".into(),
+			count: posts,
+			fate: auth::MergeFate::Moves,
+		}]))
 	}
 
-	async fn merge_profile(tx: &Tx, survivor: Id<auth::Account>, absorbed: Id<auth::Account>) -> auth::Result<()> {
+	async fn merge_profile(
+		tx: &Tx,
+		survivor: Id<auth::Account>,
+		absorbed: Id<auth::Account>,
+	) -> auth::Result<()> {
 		// Keep the old bio if the main account has none.
 		Ok(())
 	}
 
-	async fn merge_custom(tx: &Tx, table: &TableName, survivor: Id<auth::Account>, absorbed: Id<auth::Account>) -> auth::Result<()> {
+	async fn merge_custom(
+		tx: &Tx,
+		table: &TableName,
+		survivor: Id<auth::Account>,
+		absorbed: Id<auth::Account>,
+	) -> auth::Result<()> {
 		// `balances`: add the two together.
 		Ok(())
 	}

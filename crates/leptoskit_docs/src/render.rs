@@ -344,10 +344,15 @@ impl<'d> Walker<'d, '_> {
 				// A flag or name of 16 characters or fewer fits any column,
 				// so a narrow screen never splits it (`--` / `cloud`).
 				let short = length <= SHORT_CODE && !code.value.contains(' ');
+				// A long name that a wide prose column still holds on a line
+				// keeps whole there; only a phone breaks it at its seams.
+				let fits =
+					long && self.in_table == 0 && length <= WIDE_CODE && !code.value.contains(' ');
 				let element = html::code()
 					.bool_attr("data-long", long)
 					.bool_attr("data-words", words)
-					.bool_attr("data-short", short);
+					.bool_attr("data-short", short)
+					.bool_attr("data-fits", fits);
 				if words {
 					element.children(words_of(&code.value, breaks)).into()
 				} else if breaks {
@@ -1028,6 +1033,10 @@ const FIGURE_VALUE: usize = 16;
 /// The longest inline code, without spaces, that never breaks: it fits the
 /// narrowest phone's column even under a reader's wider letter spacing.
 const SHORT_CODE: usize = 16;
+
+/// The longest inline code, without spaces, that a wide screen's prose
+/// column holds whole, with room to spare on its line.
+const WIDE_CODE: usize = 44;
 
 /// Where a list item or a table cell ends in a section's search text, so a
 /// result's snippet doesn't run two cells or two items into one sentence.

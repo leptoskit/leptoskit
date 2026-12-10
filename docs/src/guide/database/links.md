@@ -18,13 +18,21 @@ pub struct Post {
 
 let author: User = post.author(&db).await?;
 let editor: Option<User> = post.editor(&db).await?;
-let theirs = Post::by_author(user.id).order_by(|post| post.title.asc()).all(&db).await?;
+let theirs = Post::by_author(user.id)
+	.order_by(|post| post.title.asc())
+	.all(&db)
+	.await?;
 ```
 
 `backlink = posts` adds the reverse to `User`: `user.posts()` is the same query as `Post::by_author(user.id)`, so it filters, orders, and counts like any other:
 
 ```rust
-let latest = user.posts().order_by(|post| post.title.desc()).limit(5).all(&db).await?;
+let latest = user
+	.posts()
+	.order_by(|post| post.title.desc())
+	.limit(5)
+	.all(&db)
+	.await?;
 ```
 
 Links follow the same rule as every query: a soft-deleted row isn't there. A required link to one fails with `DbError::NotFound`, and an optional link returns `None`. A backlink can only be added to a table declared in the same crate, because Rust only allows a type's own crate to add methods to it. For a table from another crate, use `Post::by_author(user.id)`.
@@ -73,7 +81,8 @@ pub struct PostTag {
 
 post.tags().add(&db, tag.id, PostTagProperties { position: 0 }).await?;
 
-let tags: Vec<(Tag, PostTag)> = post.tags().order_by(|link| link.position.asc()).all(&db).await?;
+let tags: Vec<(Tag, PostTag)> =
+	post.tags().order_by(|link| link.position.asc()).all(&db).await?;
 let ids: Vec<Id<Tag>> = post.tags().ids(&db).await?;
 let tagged = tag.posts().count(&db).await?;
 let has_it = post.tags().contains(&db, tag.id).await?;
@@ -81,7 +90,15 @@ let has_it = post.tags().contains(&db, tag.id).await?;
 post.tags().remove(&db, tag.id).await?;
 
 // Exactly these tags, in this order: the rest are removed.
-post.tags().set(&db, [(rust, PostTagProperties { position: 0 }), (sql, PostTagProperties { position: 1 })]).await?;
+post.tags()
+	.set(
+		&db,
+		[
+			(rust, PostTagProperties { position: 0 }),
+			(sql, PostTagProperties { position: 1 }),
+		],
+	)
+	.await?;
 ```
 
 The macro adds the two ends, `post_id` and `tag_id`, which together are the table's key, so a post holds each tag once. Adding the same tag again replaces the link's properties. Deleting a post or a tag for good deletes its links. `PostTagProperties` holds everything an insert would provide except the two ends; a link with nothing else on it takes `()`. Write it as `db::link`: a bare `#[link]` is Rust's own attribute for native libraries.
@@ -128,7 +145,9 @@ pub struct Budget {
 	pub name: String,
 }
 
-let budget = NewBudget { owner_id: team.id.upcast(), name: "Q3".into() }.insert(&db).await?;
+let budget = NewBudget { owner_id: team.id.upcast(), name: "Q3".into() }
+	.insert(&db)
+	.await?;
 
 match budget.owner(&db).await? {
 	Actor::Person(person) => println!("{}'s budget", person.name),
@@ -136,8 +155,10 @@ match budget.owner(&db).await? {
 }
 
 let everyone: Vec<Actor> = Actor::query().all(&db).await?;
-let teams = Actor::query().only([ActorKind::Team]).limit(20).all(&db).await?;
-let theirs = Actor::get(&db, budget.owner_id).await?.budgets().all(&db).await?;
+let teams =
+	Actor::query().only([ActorKind::Team]).limit(20).all(&db).await?;
+let theirs =
+	Actor::get(&db, budget.owner_id).await?.budgets().all(&db).await?;
 ```
 
 The `match` must handle every variant, so adding one, say `Actor::Bot`, points the compiler at every place that has to deal with it. Each table that is a variant says so with `extends`, and the enum lists it; the build fails if either is missing.

@@ -81,7 +81,9 @@ pub fn TodoView(props: TodoViewProps) -> Element {
 		.class("gap-3")
 		.child(Show(move || todo.is_loading(), || Text("Loading…")))
 		.child(Show(move || todo.is_error(), || Text("Something went wrong")))
-		.child(Text(move || todo.data().map(|item| item.title).unwrap_or_default()))
+		.child(Text(move || {
+			todo.data().map(|item| item.title).unwrap_or_default()
+		}))
 		.child(Button("Refresh").on_press(move || {
 			todo.refetch();
 		}))
@@ -113,15 +115,17 @@ fn add_todo() -> MutationScope<String, Todo, ApiError, Option<Vec<Todo>>> {
 		})
 		.with_on_error(|args| {
 			match args.context {
-				Some(previous) => args.client.set_query_data(&todos(), (), previous),
+				Some(previous) => {
+					args.client.set_query_data(&todos(), (), previous)
+				}
 				// Nothing was cached before, so the optimistic list goes too.
-				None => args.client.remove_queries(QueryFilter::key(&todos(), &())),
+				None => {
+					args.client.remove_queries(QueryFilter::key(&todos(), &()))
+				}
 			}
 		})
-		.with_on_settled_async(|args| {
-			async move {
-				args.client.invalidate_scope(&todos()).await;
-			}
+		.with_on_settled_async(|args| async move {
+			args.client.invalidate_scope(&todos()).await;
 		})
 }
 ```

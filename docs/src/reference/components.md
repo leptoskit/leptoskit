@@ -160,7 +160,8 @@ use leptoskit::prelude::*;
 fn Underline() -> Element {
 	let ink = Color::rgba(0x1e, 0x40, 0xaf, 0xff);
 	let stroke = Stroke::new(ink, 3.0).expect("a positive width").round();
-	let wave = PathData::parse("M2 6 C20 2 38 9 56 5 S86 2 98 6").expect("valid path data");
+	let wave = PathData::parse("M2 6 C20 2 38 9 56 5 S86 2 98 6")
+		.expect("valid path data");
 
 	View().class("w-[180px] h-[12px]").child(
 		Vector(ViewBox::new(0.0, 0.0, 100.0, 10.0).expect("a positive size"))
@@ -202,8 +203,9 @@ use std::sync::LazyLock;
 
 use leptoskit::prelude::*;
 
-static CHECK: LazyLock<Drawing> =
-	LazyLock::new(|| Drawing::parse_svg(include_str!("check.svg")).expect("the icon imports"));
+static CHECK: LazyLock<Drawing> = LazyLock::new(|| {
+	Drawing::parse_svg(include_str!("check.svg")).expect("the icon imports")
+});
 
 #[component]
 fn Check() -> Element {

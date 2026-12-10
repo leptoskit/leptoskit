@@ -132,3 +132,8 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Wide tables keep their columns readable and scroll instead; a figure stays with its unit; box-drawn trees join; prose links clear descenders; code chips are 0.94em.
 - `Site::version` shows the documented version beside the name in the footer; "Writing docs" and "Brand" move to a "Contributing" group.
 - The landing hero shows its drawing after the buttons on a phone, its code sample fits a phone, its captions read as sentences, its map labels never rest half faded, and its install Copy matches the docs'.
+- Copy buttons now truly hold their place before the script shows them (they outrank the base `[hidden]` rule).
+- Rust samples are wrapped at 80 columns; a long name stays whole on a wide screen; table headings follow plain lettering.
+- Installation ends with the next step, "Running the examples" is its own page, long paragraphs in Sign-in, Creating a project and the Platform overview are lists, and searching "signal" finds Screen state.
+- Search fills a short window; tab lists are named; the landing's benchmarks have their own heading and say which figures are leptoskit's.
+- Landing: opaque header, the hero's one-sentence eyebrow in sentence case, even hero spacing, a phone row of links that rests on whole links, the wordmark kept at 320px, and no dimming on press.

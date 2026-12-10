@@ -33,14 +33,22 @@ pub fn Hunt() -> Element {
 
 	leptoskit::reactive::spawn_local(async move {
 		let Ok(audio) = Audio::new() else { return };
-		let Ok(music) = audio.load(Source::Asset("music/hunt.ogg"), LoadMode::Stream).await else {
+		let Ok(music) =
+			audio.load(Source::Asset("music/hunt.ogg"), LoadMode::Stream).await
+		else {
 			return;
 		};
 		let _ = audio
-			.play(music.sound, Play::new().looping(true).fade_in(Duration::from_secs(2)))
+			.play(
+				music.sound,
+				Play::new().looping(true).fade_in(Duration::from_secs(2)),
+			)
 			.await;
 
-		if let Ok(effect) = audio.load(Source::Asset("effects/swing.wav"), LoadMode::Memory).await {
+		if let Ok(effect) = audio
+			.load(Source::Asset("effects/swing.wav"), LoadMode::Memory)
+			.await
+		{
 			swing.set_value(Some(effect.sound));
 		}
 	});
@@ -70,7 +78,10 @@ pub fn Hunt() -> Element {
 	View()
 		.class("flex-col gap-4 p-4")
 		.child(Button("Strike").on_press(strike))
-		.child(Button(move || if paused.get() { "Resume" } else { "Pause" }).on_press(toggle_menu))
+		.child(
+			Button(move || if paused.get() { "Resume" } else { "Pause" })
+				.on_press(toggle_menu),
+		)
 }
 ```
 
@@ -88,9 +99,15 @@ Every change takes at least five milliseconds, even one you ask for at once, so 
 `crossfade` brings a new piece in while the old one falls away over the same time:
 
 ```rust
-let next = audio.load(Source::Asset("music/rift.ogg"), LoadMode::Stream).await?;
+let next =
+	audio.load(Source::Asset("music/rift.ogg"), LoadMode::Stream).await?;
 let rift = audio
-	.crossfade(Some(hunt), next.sound, Play::new().looping(true), Duration::from_secs(3))
+	.crossfade(
+		Some(hunt),
+		next.sound,
+		Play::new().looping(true),
+		Duration::from_secs(3),
+	)
 	.await?;
 ```
 

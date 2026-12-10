@@ -138,7 +138,9 @@ use leptoskit_router::navigators::StackGesture;
 pub fn navigator() -> Stack<Route> {
 	Stack::new()
 		.gesture(StackGesture::EdgeSwipe)
-		.present(Presentation::Sheet, |route| matches!(route, Route::Compose(_)))
+		.present(Presentation::Sheet, |route| {
+			matches!(route, Route::Compose(_))
+		})
 		.present(Presentation::Modal, |route| matches!(route, Route::Photo(_)))
 }
 ```
@@ -171,10 +173,14 @@ pub fn navigator() -> Tabs<Route> {
 
 ```rust
 Stack::new()
-	.present(Presentation::Sheet, |route| matches!(route, Route::Compose(_)))
+	.present(Presentation::Sheet, |route| {
+		matches!(route, Route::Compose(_))
+	})
 	.surface(|_, screen| {
 		View()
-			.class("absolute inset-x-0 bottom-0 top-16 rounded-t-3xl bg-amber-50")
+			.class(
+				"absolute inset-x-0 bottom-0 top-16 rounded-t-3xl bg-amber-50",
+			)
 			.child(screen)
 	})
 ```

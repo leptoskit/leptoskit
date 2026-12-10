@@ -119,7 +119,10 @@ The list updates by itself when a send reaches this person, on this device or af
 **3. Mark it read.** One mutation, and the row is read on every device:
 
 ```rust
-leptoskit_rpc::client::call(leptoskit_notifications::MarkRead { notification: id }).await?;
+leptoskit_rpc::client::call(leptoskit_notifications::MarkRead {
+	notification: id,
+})
+.await?;
 ```
 
 [The inbox](inbox.md) has the unread badge, dismissing, filters, and category opt-outs.

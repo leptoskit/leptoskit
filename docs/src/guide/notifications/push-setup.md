@@ -124,10 +124,16 @@ That removes every endpoint the person holds and answers how many. Their inbox, 
 List and revoke are the person's own. The list is one bounded page at a time, oldest first, and it includes invalidated endpoints with their state — a device list that hides them can't explain them:
 
 ```rust
-let page = leptoskit_rpc::client::call(leptoskit_notifications::push::PushEndpoints {
-    page: Default::default(),
-}).await?;
-leptoskit_rpc::client::call(leptoskit_notifications::push::RevokePushEndpoint { endpoint: id }).await?;
+let page = leptoskit_rpc::client::call(
+	leptoskit_notifications::push::PushEndpoints {
+		page: Default::default(),
+	},
+)
+.await?;
+leptoskit_rpc::client::call(
+	leptoskit_notifications::push::RevokePushEndpoint { endpoint: id },
+)
+.await?;
 ```
 
 Revoking deletes the endpoint and skips everything still queued for it as `endpoint_revoked`. Each attempt checks endpoint liveness immediately before sending: an attempt that passed that check before revocation committed may still reach the provider. Revocation does not recall provider delivery already in flight or visible banners. Another person's endpoint — or an id nobody holds — is `404`, exactly as if it didn't exist.
@@ -338,7 +344,8 @@ use axum::response::{IntoResponse, Response};
 
 async fn sw_js() -> Response {
 	match leptoskit_notifications::browser::receiver_script("/inbox") {
-		Ok(script) => ([(header::CONTENT_TYPE, "text/javascript")], script).into_response(),
+		Ok(script) => ([(header::CONTENT_TYPE, "text/javascript")], script)
+			.into_response(),
 		Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
 	}
 }
@@ -351,7 +358,9 @@ The route is the only URL a notification click may open, checked against the wor
 ```rust
 use leptoskit_notifications::browser;
 
-let registration = browser::register("/sw.js", browser::RegisterOptions::default()).await?;
+let registration =
+	browser::register("/sw.js", browser::RegisterOptions::default())
+		.await?;
 let _ = browser::ready().await?;
 ```
 

@@ -2177,3 +2177,17 @@ a.lk-card .lk-card-title::after {
 		margin-top: 1rem;
 	}
 }
+
+/* On a short window (a phone on its side, or 400% zoom) the dialog takes
+ * nearly all the height, so more than a line of results shows. */
+@media (max-height: 32rem) {
+	.lk-search {
+		max-height: calc(100vh - 1rem);
+		max-height: calc(100dvh - 1rem);
+		margin-block: 0.5rem auto;
+	}
+
+	.lk-search-field {
+		padding-block: 0.5rem;
+	}
+}

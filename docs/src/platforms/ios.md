@@ -224,19 +224,19 @@ let file_section = IosMenuSection::new(
 	"file.notes",
 	"Notes",
 	IosMenuPlacement::File,
-	vec![
-		Command("new_note")
-			.label("New Note")
-			.accelerator("Cmd+N")
-			.into(),
-	],
+	vec![Command("new_note").label("New Note").accelerator("Cmd+N").into()],
 )
 .unwrap();
 
-let quick_open = KeyCommand::new("quick_open", "Quick Open", "k", [KeyModifier::Command])
-	.unwrap()
-	.discoverability_title("Jump to any note")
-	.unwrap();
+let quick_open = KeyCommand::new(
+	"quick_open",
+	"Quick Open",
+	"k",
+	[KeyModifier::Command],
+)
+.unwrap()
+.discoverability_title("Jump to any note")
+.unwrap();
 
 let menu_bar = IosMenuBar::new()
 	.section(file_section)

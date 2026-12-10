@@ -468,6 +468,19 @@
 		const list = document.createElement("div");
 		list.className = "lk-tab-list";
 		list.setAttribute("role", "tablist");
+		// The list is named by the section it sits in, or failing that by its
+		// choices, so a screen reader says what the tabs choose between.
+		let heading = group.previousElementSibling;
+		while (heading && !/^H[2-6]$/.test(heading.tagName)) {
+			heading = heading.previousElementSibling;
+		}
+		if (heading?.id) list.setAttribute("aria-labelledby", heading.id);
+		else {
+			list.setAttribute(
+				"aria-label",
+				tabs.map((tab) => tab.dataset.label).join(", "),
+			);
+		}
 
 		for (const [index, tab] of tabs.entries()) {
 			const id = `lk-tab-${groupIndex}-${index}`;
@@ -851,6 +864,13 @@
 			"env vars": ["Secret management", "Configuration"],
 			"environment variable": ["Secret management", "Configuration"],
 			"environment variables": ["Secret management", "Configuration"],
+			// The reactive core the landing page's sample starts from.
+			signal: ["Screen state"],
+			signals: ["Screen state"],
+			rwsignal: ["Screen state"],
+			reactive: ["Screen state"],
+			reactivity: ["Screen state"],
+			state: ["Screen state"],
 		};
 		// Each sign-in provider's page answers its name, with or without
 		// "sign in" or "login" around it.

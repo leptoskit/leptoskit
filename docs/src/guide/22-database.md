@@ -156,10 +156,15 @@ use leptoskit_db::Scalar;
 
 /// A public handle.
 #[derive(Scalar, Clone, Debug, PartialEq, Eq, Hash)]
-#[db(min_len = 4, max_len = 20, regex = "^[a-z0-9_]+$", normalize(trim, lowercase))]
+#[db(
+	min_len = 4,
+	max_len = 20,
+	regex = "^[a-z0-9_]+$",
+	normalize(trim, lowercase)
+)]
 pub struct Handle(String);
 
-let handle = Handle::parse(" Ifiok_Jr ")?;   // "ifiok_jr"
+let handle = Handle::parse(" Ifiok_Jr ")?; // "ifiok_jr"
 assert!(Handle::parse("no").is_err());
 ```
 
@@ -175,7 +180,10 @@ pub struct User {
 	pub email: Email,
 }
 
-User::query().filter(|user| user.handle.eq(Handle::parse("Ada")?)).first(&db).await?;
+User::query()
+	.filter(|user| user.handle.eq(Handle::parse("Ada")?))
+	.first(&db)
+	.await?;
 ```
 
 The same type works on the client. `PublicUser` carries a `Handle`. Deserializing one goes through `parse`, so bad input never reaches a server function, and its JSON Schema carries the rules for generated clients. A form can call `Handle::parse` before it sends anything.
@@ -238,7 +246,7 @@ pub struct Order {
 	pub times: db::Timestamps,
 }
 
-order.billing.city;                                         // fields live where you'd expect
+order.billing.city; // fields live where you'd expect
 Order::query().filter(|order| order.billing_city.eq("Lagos")); // columns keep flat names
 ```
 
@@ -274,7 +282,10 @@ pub struct User {
 	pub handle: String,
 	#[db(generated = "lower(handle)", unique)]
 	pub handle_key: String,
-	#[db(generated(postgres = "char_length(handle)", sqlite = "length(handle)"))]
+	#[db(generated(
+		postgres = "char_length(handle)",
+		sqlite = "length(handle)"
+	))]
 	pub handle_length: i32,
 }
 
@@ -330,9 +341,13 @@ Transactions commit when the closure returns `Ok` and roll back otherwise:
 let post = db
 	.transaction(async |tx| {
 		let author = NewUser { /* ... */ }.insert(tx).await?;
-		NewPost { author_id: author.id, title: "Hello".into(), status: "draft".into() }
-			.insert(tx)
-			.await
+		NewPost {
+			author_id: author.id,
+			title: "Hello".into(),
+			status: "draft".into(),
+		}
+		.insert(tx)
+		.await
 	})
 	.await?;
 ```
@@ -345,7 +360,10 @@ A helper that only looks things up shouldn't be able to change anything by mista
 
 ```rust
 async fn unread_count(db: &impl db::Read, user: Id<User>) -> db::Result<u64> {
-	Message::query().filter(|message| message.to_id.eq(user) & message.read_at.is_null()).count(db).await
+	Message::query()
+		.filter(|message| message.to_id.eq(user) & message.read_at.is_null())
+		.count(db)
+		.await
 }
 ```
 
@@ -354,10 +372,13 @@ Every query, count, `get`, `find`, link accessor, shape, search, and nearest-pla
 `db::Tracked` wraps a connection and records what each read through it looked at: the table, the filter combined with the access policy and soft deletes, the order and limit, and the keys of the rows it returned. It only reads. An `#[rpc::query]` body reads through one, which is why a query can't write, and how real-time queries tell which writes can change their results. SQL you write yourself has to say which tables it reads before a tracked connection will run it:
 
 ```rust
-let rows = db::Statement::new("SELECT count(*) FROM posts WHERE score > $1", vec![db::Value::Int(10)])
-	.reads::<Post>()
-	.fetch(&tracked)
-	.await?;
+let rows = db::Statement::new(
+	"SELECT count(*) FROM posts WHERE score > $1",
+	vec![db::Value::Int(10)],
+)
+.reads::<Post>()
+.fetch(&tracked)
+.await?;
 ```
 
 ## Tables that come from a library
@@ -400,20 +421,20 @@ With [sign-in](23-sign-in.md), people can merge a second account into their main
 The schema already knows which tables hold an account's data: every foreign key to `auth.accounts`, or to a table that shares the account's key, such as your `users`. Each table's rows move by its `on_account_merge` strategy:
 
 ```rust
-#[table(name = "posts")]                                                   // reassign, the default
-pub struct Post { /* author_id: Id<Account> */ }
+#[table(name = "posts")] // reassign, the default
+pub struct Post {/* author_id: Id<Account> */}
 
 #[table(name = "follows", unique(follower_id, topic), on_account_merge = reassign_skip_conflicts)]
-pub struct Follow { /* follower_id: Id<Account>, topic: String */ }
+pub struct Follow {/* follower_id: Id<Account>, topic: String */}
 
-#[table(name = "prefs", on_account_merge = keep_newest)]                   // one row each, with updated_at
-pub struct Pref { /* #[db(unique)] user_id: Id<Account>, … */ }
+#[table(name = "prefs", on_account_merge = keep_newest)] // one row each, with updated_at
+pub struct Pref {/* #[db(unique)] user_id: Id<Account>, … */}
 
 #[table(name = "drafts", on_account_merge = keep_survivor)]
-pub struct Draft { /* user_id: Id<Account> */ }
+pub struct Draft {/* user_id: Id<Account> */}
 
-#[table(name = "balances", on_account_merge = custom)]                     // your OnMerge moves them
-pub struct Balance { /* #[db(unique)] user_id: Id<Account>, cents: i64 */ }
+#[table(name = "balances", on_account_merge = custom)] // your OnMerge moves them
+pub struct Balance {/* #[db(unique)] user_id: Id<Account>, cents: i64 */}
 ```
 
 | Strategy                  | What happens to the other account's rows                                                  |

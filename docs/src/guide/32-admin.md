@@ -213,13 +213,15 @@ Your site's roles decide this too. By default, anyone with an admin role may rea
 
 ```rust
 impl auth::Roles for User {
-    async fn roles(db: &Db, account: Id<Account>) -> auth::Result<Vec<String>> {
-        match User::find(db, account).await? {
-            Some(user) if user.owner => Ok(vec!["admin".into(), "notifications.broadcast".into()]),
-            Some(user) if user.admin => Ok(vec!["admin".into()]),
-            _ => Ok(Vec::new()),
-        }
-    }
+	async fn roles(db: &Db, account: Id<Account>) -> auth::Result<Vec<String>> {
+		match User::find(db, account).await? {
+			Some(user) if user.owner => {
+				Ok(vec!["admin".into(), "notifications.broadcast".into()])
+			}
+			Some(user) if user.admin => Ok(vec!["admin".into()]),
+			_ => Ok(Vec::new()),
+		}
+	}
 }
 ```
 
@@ -249,9 +251,11 @@ The library gives an action two things to ask for one. `admin.signed_in_within(&
 use leptoskit_admin::FRESH_SIGN_IN;
 
 if !admin.signed_in_within(&me, FRESH_SIGN_IN) {
-    // `here` is the page they were on, such as the composer.
-    let Some(again) = admin.fresh_sign_in_path(&here) else { return bad_request() };
-    return Redirect::to(&again).into_response();
+	// `here` is the page they were on, such as the composer.
+	let Some(again) = admin.fresh_sign_in_path(&here) else {
+		return bad_request();
+	};
+	return Redirect::to(&again).into_response();
 }
 ```
 

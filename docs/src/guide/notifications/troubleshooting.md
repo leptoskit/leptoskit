@@ -27,14 +27,17 @@ Before a send goes to thousands of people, try it on one real device. `send_test
 
 ```rust
 let outcomes = call_as_app(leptoskit_notifications::SendTest {
-    spec: test_spec,
-    person: alice_id,
-    endpoint: None, // or Some(endpoint_id), to try a single device
+	spec: test_spec,
+	person: alice_id,
+	endpoint: None, // or Some(endpoint_id), to try a single device
 })
 .await?;
 
 for outcome in &outcomes {
-    println!("{:?}: {:?} {:?}", outcome.platform, outcome.state, outcome.reason);
+	println!(
+		"{:?}: {:?} {:?}",
+		outcome.platform, outcome.state, outcome.reason
+	);
 }
 ```
 
@@ -57,16 +60,20 @@ use leptoskit_notifications::push::PushDeliveries;
 use leptoskit_rpc::PageArgs;
 
 let page = call_as_app(PushDeliveries {
-    send_key: "invoice-paid-42".into(),
-    page: PageArgs { after: None, until: None, limit: 50 },
+	send_key: "invoice-paid-42".into(),
+	page: PageArgs { after: None, until: None, limit: 50 },
 })
 .await?;
 
 for delivery in &page.items {
-    println!(
-        "{} on {:?}: {:?} {:?} after {} attempts",
-        delivery.person, delivery.platform, delivery.state, delivery.reason, delivery.attempts,
-    );
+	println!(
+		"{} on {:?}: {:?} {:?} after {} attempts",
+		delivery.person,
+		delivery.platform,
+		delivery.state,
+		delivery.reason,
+		delivery.attempts,
+	);
 }
 ```
 

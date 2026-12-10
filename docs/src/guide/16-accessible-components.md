@@ -139,28 +139,27 @@ A confirmation should stop the person until they answer it: nothing behind it ca
 #[component]
 fn Draft() -> Element {
 	let asking = remember(|| false);
-	let dialog = Dialog::new("discard", "Discard draft?").description("This cannot be undone.");
+	let dialog = Dialog::new("discard", "Discard draft?")
+		.description("This cannot be undone.");
 
-	View()
-		.child(Button("Discard").on_press(move || asking.set(true)))
-		.child(
-			dialog
-				.modal(asking.get())
-				.on_dismiss(move || asking.set(false))
-				.initial_focus("keep")
-				.child(
-					View()
-						.class("gap-3 rounded-xl bg-white p-6")
-						.child(dialog.title_element(2))
-						.child(dialog.description_element())
-						.child(
-							Button("Keep writing")
-								.id("keep")
-								.on_press(move || asking.set(false)),
-						)
-						.child(Button("Discard").on_press(discard)),
-				),
-		)
+	View().child(Button("Discard").on_press(move || asking.set(true))).child(
+		dialog
+			.modal(asking.get())
+			.on_dismiss(move || asking.set(false))
+			.initial_focus("keep")
+			.child(
+				View()
+					.class("gap-3 rounded-xl bg-white p-6")
+					.child(dialog.title_element(2))
+					.child(dialog.description_element())
+					.child(
+						Button("Keep writing")
+							.id("keep")
+							.on_press(move || asking.set(false)),
+					)
+					.child(Button("Discard").on_press(discard)),
+			),
+	)
 }
 ```
 

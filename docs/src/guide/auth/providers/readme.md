@@ -32,9 +32,13 @@ use leptoskit::auth::client::provider_outcome;
 use leptoskit::auth::client::sign_in_with_provider;
 use leptoskit::auth::client::use_providers;
 
-let providers = use_providers();               // [ProviderInfo { id: "google", name: "Google" }, …]
+let providers = use_providers(); // [ProviderInfo { id: "google", name: "Google" }, …]
 let start = use_mutation(sign_in_with_provider());
-start.mutate(StartProvider { provider: "google".into(), redirect_to: Some("/notes".into()), prompt: None });
+start.mutate(StartProvider {
+	provider: "google".into(),
+	redirect_to: Some("/notes".into()),
+	prompt: None,
+});
 ```
 
 `prompt` asks the provider what to show before it answers. `Some(Prompt::Login)` signs the person in again even when someone is signed in there already, so they can switch accounts. `Some(Prompt::SelectAccount)` shows the provider's account picker. `None` lets the provider decide, which usually means it reuses whoever is signed in there. It is OpenID Connect's `prompt` parameter, and a provider that doesn't know it ignores it.
@@ -77,10 +81,13 @@ Only Google and Apple host the addresses they vouch for, so `"authoritative"` on
 An address the provider doesn't vouch for is kept on the connected account, and the person adds it by typing a code sent to it, as in [managing addresses](../screens.md#manage-their-email-addresses). `use_identities()` says which addresses are waiting: a connected account whose `email_confirmed` is false has one to offer.
 
 ```rust
-let waiting = identities.iter().find(|identity| !identity.email_confirmed).and_then(|identity| identity.email.clone());
+let waiting = identities
+	.iter()
+	.find(|identity| !identity.email_confirmed)
+	.and_then(|identity| identity.email.clone());
 
 if let Some(address) = waiting {
-    add.mutate(address);                        // "Add it to your account?": emails it a code
+	add.mutate(address); // "Add it to your account?": emails it a code
 }
 ```
 
@@ -96,7 +103,13 @@ use std::time::Duration;
 use leptoskit::auth::ProviderOptions;
 
 // In an axum handler: a 303 to the provider, with the cookie that binds the flow to this browser.
-auth.provider_sign_in_redirect("main", Some("/danger"), ProviderOptions::fresh(Duration::from_mins(5)), &request).await
+auth.provider_sign_in_redirect(
+	"main",
+	Some("/danger"),
+	ProviderOptions::fresh(Duration::from_mins(5)),
+	&request,
+)
+.await
 ```
 
 `Auth::start_provider_with` does the same and returns the URL and the binding, for a route that sets the cookie itself. `ProviderOptions::new().max_age(…)` asks for the maximum age without `prompt=login`.
@@ -121,7 +134,12 @@ use leptoskit::auth::client::MergeInput;
 use leptoskit::auth::client::merge_accounts;
 
 let merge = use_mutation(merge_accounts());
-merge.mutate(MergeInput { mode: Some(MergeMode::BringData), confirm: true, code: Some(code_from_its_authenticator), ..MergeInput::default() });
+merge.mutate(MergeInput {
+	mode: Some(MergeMode::BringData),
+	confirm: true,
+	code: Some(code_from_its_authenticator),
+	..MergeInput::default()
+});
 ```
 
 Merging moves the other account's email addresses, connected accounts, passkeys, and wallets here, and either brings its data along, as your tables' `on_account_merge` strategies say, or deletes it. It can't be undone, and needs a recent sign-in or step-up on this account and the other account's second factor when it has one. [Merging accounts](../merging.md) covers both modes, the preview, and your own merge code.

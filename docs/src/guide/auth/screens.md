@@ -10,8 +10,8 @@ use leptoskit::auth::client::configure;
 
 configure(
 	ClientConfig::new()
-		.origin("https://myapp.com")                 // where the server is
-		.device_name("Ada's iPhone"),                // optional: this device in the device list
+		.origin("https://myapp.com") // where the server is
+		.device_name("Ada's iPhone"), // optional: this device in the device list
 );
 ```
 
@@ -38,13 +38,13 @@ use leptoskit::auth::client::use_auth;
 use leptoskit::auth::client::verify_code;
 use leptoskit::query::use_mutation;
 
-let auth = use_auth();                          // the session query
+let auth = use_auth(); // the session query
 let send = use_mutation(send_code());
 let verify = use_mutation(verify_code());
 let sign_out = use_mutation(sign_out_mutation());
 
-send.mutate(email.clone());                     // step 1: email a code
-verify.mutate(EmailCode { email, code });       // step 2: sign in, or SignInStep::SecondFactor
+send.mutate(email.clone()); // step 1: email a code
+verify.mutate(EmailCode { email, code }); // step 2: sign in, or SignInStep::SecondFactor
 ```
 
 - `auth.data()` is `Some(Some(session))` when signed in, and `Some(None)` when signed out.
@@ -68,8 +68,13 @@ use leptoskit::auth::client::use_last_sign_in;
 let last = use_last_sign_in();
 
 match last.data().flatten() {
-	Some(SignInMethod::Provider(provider)) => { /* "google": its button goes first */ }
-	Some(SignInMethod::Email | SignInMethod::Password | SignInMethod::Passkey) => { /* … */ }
+	Some(SignInMethod::Provider(provider)) => { /* "google": its button goes first */
+	}
+	Some(
+		SignInMethod::Email
+		| SignInMethod::Password
+		| SignInMethod::Passkey,
+	) => { /* … */ }
 	Some(SignInMethod::Wallet(app)) => { /* "Phantom" */ }
 	_ => { /* never signed in here */ }
 }
@@ -87,14 +92,14 @@ use leptoskit::auth::client::revoke_other_devices;
 use leptoskit::auth::client::sign_out_everywhere_mutation;
 use leptoskit::auth::client::use_devices;
 
-let devices = use_devices();                    // Vec<Device>, most recently used first
+let devices = use_devices(); // Vec<Device>, most recently used first
 let revoke = use_mutation(revoke_device());
 let others = use_mutation(revoke_other_devices());
 let everywhere = use_mutation(sign_out_everywhere_mutation());
 
-revoke.mutate(device.session.id);               // end one device; `true` if it was still signed in
-others.mutate(());                              // end every device but this one
-everywhere.mutate(());                          // end them all, this one included
+revoke.mutate(device.session.id); // end one device; `true` if it was still signed in
+others.mutate(()); // end every device but this one
+everywhere.mutate(()); // end them all, this one included
 ```
 
 Each `Device` has what you need to tell devices apart:
@@ -135,15 +140,15 @@ use leptoskit::auth::client::make_email_primary;
 use leptoskit::auth::client::remove_email;
 use leptoskit::auth::client::use_emails;
 
-let emails = use_emails();                      // Vec<EmailInfo>, the primary one first
+let emails = use_emails(); // Vec<EmailInfo>, the primary one first
 let add = use_mutation(add_email());
 let confirm = use_mutation(confirm_email());
 let primary = use_mutation(make_email_primary());
 let remove = use_mutation(remove_email());
 
-add.mutate("ada@work.example".into());          // emails it a code
+add.mutate("ada@work.example".into()); // emails it a code
 confirm.mutate(ConfirmEmail { email: "ada@work.example".into(), code });
-primary.mutate(email.id);                       // send the account's mail there
+primary.mutate(email.id); // send the account's mail there
 remove.mutate(email.id);
 ```
 
@@ -160,8 +165,9 @@ use leptoskit::auth::ActivityQuery;
 use leptoskit::auth::client::activity;
 use leptoskit::auth::client::use_activity;
 
-let newest = use_activity();                    // Vec<Activity>, 50 at most, newest first
-let older = use_query(activity(), move || ActivityQuery { before: Some(last.id) });
+let newest = use_activity(); // Vec<Activity>, 50 at most, newest first
+let older =
+	use_query(activity(), move || ActivityQuery { before: Some(last.id) });
 ```
 
 Each `Activity` has its `kind` (an `EventKind`, such as `SignedIn` or `PasskeyAdded`), `at`, and a `detail` for some kinds, such as the name of a connected app. Like a [`Device`](#show-where-theyre-signed-in), it has the `browser`, `browser_version`, `os`, `ip_address`, and `place`. Asking for the entries `before` the last one pages back through the rest. On the server it's `auth.activity(account, before)`, and over HTTP `GET /auth/activity?before=<id>`. Each person sees only their own account's entries, and never a credential.
@@ -174,7 +180,7 @@ People can delete their own account. Apple's and Google's stores require it of a
 use leptoskit::auth::client::delete_account;
 
 let delete = use_mutation(delete_account());
-delete.mutate(());                              // gone: every device signed out, the session query `None`
+delete.mutate(()); // gone: every device signed out, the session query `None`
 ```
 
 It asks for proof first, as the other dangerous changes do: a [step-up](two-step.md#sensitive-actions-step-up) when the account has a second factor, otherwise a sign-in within the last 10 minutes. Until then it answers `step_up_required` or `reauthenticate`. Then the account goes for good: its sign-in methods, sessions, and history, the provider tokens it kept (revoked first, where providers allow it), and every row of yours whose foreign key to the account says `on_delete = cascade`. One audit entry, which names only the account's ID, says it went, and the address its mail went to hears that it's gone. On the server it's `auth.delete_own_account(&me, &request)`, and over HTTP `POST /auth/account/delete`.
@@ -183,9 +189,18 @@ Rows you keep after someone leaves, such as posts others replied to, or an accou
 
 ```rust
 impl auth::OnDeleteAccount for User {
-	async fn on_delete_account(tx: &Tx, account: Id<auth::Account>) -> auth::Result<()> {
-		if Team::query().filter(|team| team.owner_id.eq(account.into())).exists(tx).await? {
-			return Err(auth::AuthError::delete_refused("hand your teams to someone else first"));
+	async fn on_delete_account(
+		tx: &Tx,
+		account: Id<auth::Account>,
+	) -> auth::Result<()> {
+		if Team::query()
+			.filter(|team| team.owner_id.eq(account.into()))
+			.exists(tx)
+			.await?
+		{
+			return Err(auth::AuthError::delete_refused(
+				"hand your teams to someone else first",
+			));
 		}
 		Post::update()
 			.filter(|post| post.author_id.eq(Some(account.into())))
@@ -196,7 +211,10 @@ impl auth::OnDeleteAccount for User {
 	}
 }
 
-let auth = Auth::from_config(&db, &config)?.on_sign_up::<User>().on_delete_account::<User>().build()?;
+let auth = Auth::from_config(&db, &config)?
+	.on_sign_up::<User>()
+	.on_delete_account::<User>()
+	.build()?;
 ```
 
 The person sees your reason, with the error `delete_refused`. Where accounts are closed some other way, such as by your support team, turn it off with `account_deletion = false` under `[auth]`, or `.account_deletion(false)` on the builder; `auth.delete_account(account, &request)` still deletes one, for an administrator.

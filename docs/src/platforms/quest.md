@@ -65,12 +65,17 @@ use leptoskit_xr::ReferenceSpace;
 use leptoskit_xr::SessionConfig;
 use leptoskit_xr::Xr;
 
-async fn enter_the_hunt(scene: u32) -> Result<leptoskit_xr::Session, leptoskit_xr::Error> {
+async fn enter_the_hunt(
+	scene: u32,
+) -> Result<leptoskit_xr::Session, leptoskit_xr::Error> {
 	let session = Xr::new()?
 		.start(
 			SessionConfig::new(Mode::ImmersiveAr)
 				.reference_space(ReferenceSpace::LocalFloor)
-				.prefer(Features::CONTROLLERS | Features::HANDS | Features::PASSTHROUGH),
+				.prefer(
+					Features::CONTROLLERS
+						| Features::HANDS | Features::PASSTHROUGH,
+				),
 		)
 		.await?;
 	session.present(Some(scene)).await?;

@@ -18,7 +18,13 @@ Someone signs up with an emailed code, as always, then sets a password while the
 
 ```rust
 auth.set_password(&me, "correct horse battery staple", &request).await?;
-let step = auth.sign_in_with_password("ada@example.com", "correct horse battery staple", &request).await?;
+let step = auth
+	.sign_in_with_password(
+		"ada@example.com",
+		"correct horse battery staple",
+		&request,
+	)
+	.await?;
 ```
 
 `sign_in_with_password` answers like an emailed code: a session, or the second step when the account has two-step verification. On a device the account hasn't used, it may ask for an emailed code too: see [On a new device](#on-a-new-device). A password is one factor, so two-step verification and step-up work as they do after an emailed code. `remove_password(&me, …)` turns it off again; the account keeps its other ways to sign in. The routes are `POST /auth/password/sign-in`, `POST /auth/password` (set or change), `POST /auth/password/remove`, `POST /auth/password/reset`, and `GET /auth/password/config`, which says whether passwords are on and how long they must be.
@@ -32,9 +38,9 @@ use leptoskit::auth::client::EmailPassword;
 use leptoskit::auth::client::sign_in_with_password;
 use leptoskit::auth::client::use_password_settings;
 
-let settings = use_password_settings();              // PasswordSettings { enabled, min_length, max_length }
+let settings = use_password_settings(); // PasswordSettings { enabled, min_length, max_length }
 let sign_in = use_mutation(sign_in_with_password());
-sign_in.mutate(EmailPassword { email, password });   // SignInStep, as `verify_code()` answers
+sign_in.mutate(EmailPassword { email, password }); // SignInStep, as `verify_code()` answers
 ```
 
 `set_password()` and `remove_password()` change the signed-in person's password, answering `step_up_required` or `reauthenticate` when their sign-in isn't fresh, as turning on an authenticator does; `reset_password()` takes a `PasswordReset { email, code, password }`, with the code from `send_code()`. Errors are `invalid_password`, `new_device` (below), `weak_password` (its message says what's wrong), and `rate_limited`.
@@ -77,7 +83,14 @@ A refused password fails with `AuthError::WeakPassword`, naming the problem: too
 A reset is an emailed code plus a new password: send a code with `send_email_code` (the one sign-in uses), then
 
 ```rust
-let step = auth.reset_password("ada@example.com", &code, "a new and longer phrase", &request).await?;
+let step = auth
+	.reset_password(
+		"ada@example.com",
+		&code,
+		"a new and longer phrase",
+		&request,
+	)
+	.await?;
 ```
 
 The new password is checked before the code is used, so a refused one leaves the code working. A reset ends every session the account has, and starts a new one. When the account has two-step verification, it gets the second step first, and nothing changes until that succeeds, so someone who gets into the inbox still can't reset their way past an authenticator app or a passkey.

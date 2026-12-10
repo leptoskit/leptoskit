@@ -58,7 +58,9 @@ Vector columns are private: `PublicArticle` leaves `embedding` out, since embedd
 
 ```rust
 let results = Article::query()
-	.hybrid(|h| h.text("passkeys in rust").vector(|a| a.embedding, &query_embedding))
+	.hybrid(|h| {
+		h.text("passkeys in rust").vector(|a| a.embedding, &query_embedding)
+	})
 	.limit(10)
 	.all(&db)
 	.await?;
@@ -75,12 +77,15 @@ An embedding made from an article's text is out of date as soon as someone edits
 ```rust
 use leptoskit::db::vector::{Embedder, Vector};
 
-struct Model { /* a client for your model */ }
+struct Model {/* a client for your model */}
 
 impl Embedder<Vector<1536>> for Model {
 	type Error = ModelError;
 
-	async fn embed(&self, texts: &[String]) -> Result<Vec<Vector<1536>>, ModelError> {
+	async fn embed(
+		&self,
+		texts: &[String],
+	) -> Result<Vec<Vector<1536>>, ModelError> {
 		// One vector for each text, in the same order.
 	}
 }

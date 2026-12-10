@@ -10,6 +10,7 @@
 - [Configuration](guide/03-configuration.md)
 - [Building and serving](guide/04-building.md)
 - [Examples](examples.md)
+  - [Running the examples](examples/run.md)
 
 # Building UI
 

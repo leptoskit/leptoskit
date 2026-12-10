@@ -284,6 +284,13 @@ a:focus-visible, button:focus-visible {
 [id^="feature-"][id$="-icon"] {
 	text-transform: uppercase;
 }
+/* Except the hero's: it is the page's one plain sentence of what leptoskit
+ * is, and a sentence in capitals reads slowly, more so over two lines on
+ * a phone. */
+#site #hero-eyebrow {
+	text-transform: none;
+	letter-spacing: 0.02em;
+}
 
 /* Header ------------------------------------------------------------------ */
 
@@ -310,10 +317,9 @@ html {
 	align-items: center;
 	min-height: var(--header-h);
 	padding: 0.75rem var(--gutter);
-	/* Nearly opaque: display lettering passing under it would ghost. */
-	background: color-mix(in srgb, var(--paper) 97%, transparent);
-	-webkit-backdrop-filter: blur(8px);
-	backdrop-filter: blur(8px);
+	/* Opaque: a tinted panel or display lettering passing under it would
+	 * smudge through any see-through paper. */
+	background: var(--paper);
 }
 #header-actions {
 	grid-column: 3;
@@ -704,9 +710,6 @@ html {
 	}
 }
 #hero-install {
-	/* It belongs with the buttons above it: a step closer than the copy's
-	 * other blocks. */
-	margin-top: -0.5rem;
 	display: flex;
 	flex-direction: row;
 	gap: 0.6rem;
@@ -2294,6 +2297,12 @@ html {
 [id^="feature-"][id$="-link"]:active {
 	filter: none;
 }
+/* Every control shows its press the brand's way (a button moves onto its
+ * block): the renderer's dimming would turn a hovered coral button a
+ * washed-out pink that reads as disabled. */
+#site :is(a, button):active {
+	filter: none;
+}
 [id^="feature-"]:has(> [id$="-link"]:active) {
 	opacity: 0.85;
 }
@@ -2839,9 +2848,6 @@ noscript {
 	#hero-note {
 		order: 2;
 	}
-	#hero-install {
-		margin-top: 0;
-	}
 	#hero-eyebrow {
 		font-size: 0.8125rem;
 	}
@@ -3004,9 +3010,6 @@ noscript {
 		--spread: 0.4;
 	}
 }
-/* Below 360px the mark stands alone (its name is still read out), so the
- * brand, plain lettering, the theme and "Get started" fit inside the
- * gutters. */
 /* On a phone closer links and a shorter fade show part of the next link
  * past the edge of the row, and a platform brought into view stops clear
  * of the sticky row of links. */
@@ -3015,10 +3018,14 @@ noscript {
 	#scenes > div {
 		scroll-margin-top: 4.5rem;
 	}
+	/* A swipe always comes to rest with a whole link just past the left
+	 * fade, never on half a word. */
 	#nav {
 		--nav-gap: 1.25rem;
 		gap: var(--nav-gap);
 		animation-name: nav-fade-narrow;
+		scroll-snap-type: x mandatory;
+		scroll-padding-inline: 1.25rem;
 	}
 }
 @media (max-width: 22.49rem) {
@@ -3032,13 +3039,6 @@ noscript {
 	#brand-mark {
 		width: 1.9rem;
 		height: 1.9rem;
-	}
-	#brand > span {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
 	}
 	#nav-start {
 		padding-inline: 0.6rem;

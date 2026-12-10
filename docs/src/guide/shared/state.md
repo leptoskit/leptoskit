@@ -89,7 +89,11 @@ use leptoskit::prelude::*;
 fn CopyButton(text: String) -> Element {
 	let copied = remember(|| false);
 	let clock = use_clock(Duration::from_millis(100));
-	let clear = use_timeout_fn(clock, move || copied.set(false), Duration::from_millis(1200));
+	let clear = use_timeout_fn(
+		clock,
+		move || copied.set(false),
+		Duration::from_millis(1200),
+	);
 	(clear.stop)();
 
 	Pressable("Copy")
@@ -144,7 +148,10 @@ let open = library.clone().open();
 View()
 	.class("gap-2")
 	.child(Text(move || library.clone().title().get()))
-	.child(Button("Toggle").on_press(move || open.update(|open| *open = !*open)));
+	.child(
+		Button("Toggle")
+			.on_press(move || open.update(|open| *open = !*open)),
+	);
 ```
 
 The generated getters take the store by value, so an `ArcStore` is cloned for each field — a reference bump — or kept as the field handle `open` is above. Writing a field notifies the readers of that field, and of the fields that contain it, but never of its siblings: a screen that shows the title does not rebuild because the library opened. The same code runs on every platform — web, iOS, Android, macOS, Windows, Linux, the terminal, and HarmonyOS (experimental) — because a field is a signal like any other: on native a binding over it rewrites its own node, and on the web the binding updates in place when the field changes.
@@ -163,7 +170,10 @@ use leptoskit::guest::next_frame;
 use crate::Counter;
 
 /// Adds one to the counter on each of the next `frames` display frames.
-async fn count_frames(counter: Counter, frames: u32) -> Result<(), leptoskit::guest::Error> {
+async fn count_frames(
+	counter: Counter,
+	frames: u32,
+) -> Result<(), leptoskit::guest::Error> {
 	for _ in 0..frames {
 		next_frame().await?;
 		counter.increment();
@@ -218,8 +228,13 @@ On macOS, Windows, Linux, the terminal, and HarmonyOS both calls return `leptosk
 Enable the `storage` feature to use `leptoskit::hooks::use_async_storage` with persistent preferences. The browser host opens a `LocalStorage<T>` namespace. A native host opens an application-private data directory. Both implement the same `AsyncStorage<T>` contract and return the same reactive handle for shared screen code.
 
 ```rust
-let initialize =
-	owner.with(|| leptoskit::hooks::use_async_storage(storage, "name", String::from("Guest")));
+let initialize = owner.with(|| {
+	leptoskit::hooks::use_async_storage(
+		storage,
+		"name",
+		String::from("Guest"),
+	)
+});
 let preferences = initialize.await?;
 ```
 

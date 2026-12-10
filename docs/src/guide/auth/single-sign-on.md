@@ -49,13 +49,20 @@ Then save the identity provider's metadata, as its XML or the `https` URL it pub
 
 ```rust
 let sso = auth
-	.save_organization_sso(&me, organization, &SaveSsoConnection {
-		name: "Okta".into(),
-		protocol: SsoProtocol::Saml,
-		metadata: Some("https://acme.okta.com/app/exk1/sso/saml/metadata".into()),
-		enabled: true,
-		..SaveSsoConnection::default()
-	}, &request)
+	.save_organization_sso(
+		&me,
+		organization,
+		&SaveSsoConnection {
+			name: "Okta".into(),
+			protocol: SsoProtocol::Saml,
+			metadata: Some(
+				"https://acme.okta.com/app/exk1/sso/saml/metadata".into(),
+			),
+			enabled: true,
+			..SaveSsoConnection::default()
+		},
+		&request,
+	)
 	.await?;
 ```
 
@@ -107,7 +114,11 @@ let made = auth
 		organization,
 		&CreateSetupLink {
 			email: Some("it@acme.com".into()),
-			parts: SetupParts { sso: true, directory: true, ..SetupParts::default() },
+			parts: SetupParts {
+				sso: true,
+				directory: true,
+				..SetupParts::default()
+			},
 		},
 		&request,
 	)

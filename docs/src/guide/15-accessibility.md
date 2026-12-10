@@ -130,7 +130,10 @@ fn SignIn() -> Element {
 
 	View()
 		.class("gap-2")
-		.child(Button("Send code").on_press(move || { send_code(); to_code.request(); }))
+		.child(Button("Send code").on_press(move || {
+			send_code();
+			to_code.request();
+		}))
 		.child(TextInput().aria_label("Code").focus_on(to_code))
 }
 ```
@@ -160,8 +163,12 @@ fn Notes() -> Element {
 	let drawer = RwSignal::new(false);
 
 	use_shortcut(Shortcut::primary("k"), move || search.request());
-	use_shortcut(Shortcut::key("w").unless_typing(), move || drawer.update(|open| *open = !*open));
-	use_shortcut(Shortcut::key("w").shift().unless_typing(), move || drawer.set(false));
+	use_shortcut(Shortcut::key("w").unless_typing(), move || {
+		drawer.update(|open| *open = !*open)
+	});
+	use_shortcut(Shortcut::key("w").shift().unless_typing(), move || {
+		drawer.set(false)
+	});
 
 	TextInput().aria_label("Search").focus_on(search)
 }

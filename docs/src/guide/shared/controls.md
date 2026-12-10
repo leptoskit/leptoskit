@@ -109,8 +109,10 @@ Before you save, check the value the same way the field does:
 match Keyboard::DateTime.check(&send_at.get(), Some(earliest), None) {
 	Ok(()) => {}
 	Err(DateTimeError::Empty) => { /* not set yet */ }
-	Err(DateTimeError::Malformed) => { /* "Write it as 2026-12-24T18:30" */ }
-	Err(DateTimeError::BeforeMin | DateTimeError::AfterMax) => { /* out of range */ }
+	Err(DateTimeError::Malformed) => { /* "Write it as 2026-12-24T18:30" */
+	}
+	Err(DateTimeError::BeforeMin | DateTimeError::AfterMax) => { /* out of range */
+	}
 }
 ```
 
@@ -166,18 +168,17 @@ use leptoskit::components::helpers::ListTile;
 use leptoskit::prelude::*;
 
 #[component]
-pub fn Preferences(checked: bool, update: impl Fn(bool) + Send + Sync + 'static) -> Element {
+pub fn Preferences(
+	checked: bool,
+	update: impl Fn(bool) + Send + Sync + 'static,
+) -> Element {
 	Card()
 		.class("gap-4")
 		.child(Text("Preferences").class("text-xl font-semibold"))
 		.child(ListTile(
 			None,
 			Text("Notifications"),
-			Some(
-				Switch(checked)
-					.aria_label("Notifications")
-					.on_toggle(update),
-			),
+			Some(Switch(checked).aria_label("Notifications").on_toggle(update)),
 		))
 }
 ```

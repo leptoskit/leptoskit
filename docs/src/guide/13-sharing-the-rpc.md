@@ -153,7 +153,10 @@ use leptoskit_rpc as rpc;
 /// The caller's notes, newest first.
 #[api(tag = "notes")]
 #[rpc::query]
-pub async fn notes(cx: &rpc::QueryCx, limit: u32) -> rpc::Result<Vec<PublicNote>> {
+pub async fn notes(
+	cx: &rpc::QueryCx,
+	limit: u32,
+) -> rpc::Result<Vec<PublicNote>> {
 	let notes = Note::query()
 		.order_by(|note| note.created_at.desc())
 		.limit(u64::from(limit.min(100)))
@@ -165,7 +168,10 @@ pub async fn notes(cx: &rpc::QueryCx, limit: u32) -> rpc::Result<Vec<PublicNote>
 /// Keeps a note for the signed-in person.
 #[api(tag = "notes")]
 #[rpc::mutation]
-pub async fn add_note(cx: &rpc::MutationCx, title: String) -> rpc::Result<Id<Note>> {
+pub async fn add_note(
+	cx: &rpc::MutationCx,
+	title: String,
+) -> rpc::Result<Id<Note>> {
 	let me = cx.require::<auth::SignedIn>()?;
 	if title.trim().is_empty() {
 		return Err(rpc::Error::invalid("a note needs a title"));
@@ -209,7 +215,10 @@ A screen often has to say why something didn't happen, and what to do about it: 
 
 ```rust
 #[rpc::mutation]
-pub async fn add_note(cx: &rpc::MutationCx, title: String) -> rpc::Result<Id<Note>> {
+pub async fn add_note(
+	cx: &rpc::MutationCx,
+	title: String,
+) -> rpc::Result<Id<Note>> {
 	let me = cx.require::<auth::SignedIn>()?;
 	if let Some(wait) = too_soon(cx, &me).await? {
 		// 429, with a `Retry-After` header.
@@ -231,11 +240,19 @@ let notice = RwSignal::new(String::new());
 let save = move |title: String| async move {
 	match rpc::client::call(AddNote { title }).await {
 		Ok(_) => notice.set(String::new()),
-		Err(FnError::Refused { code, retry_after: Some(wait), .. }) if code == rpc::RATE_LIMITED => {
-			notice.set(format!("Too fast. Try again in {} seconds.", wait.as_secs()));
+		Err(FnError::Refused { code, retry_after: Some(wait), .. })
+			if code == rpc::RATE_LIMITED =>
+		{
+			notice.set(format!(
+				"Too fast. Try again in {} seconds.",
+				wait.as_secs()
+			));
 		}
 		Err(FnError::Refused { code, .. }) if code == "notes_full" => {
-			notice.set("Your notebook is full. Delete a note to make room.".to_owned());
+			notice.set(
+				"Your notebook is full. Delete a note to make room."
+					.to_owned(),
+			);
 		}
 		Err(error) => notice.set(error.message().to_owned()),
 	}
@@ -258,7 +275,8 @@ This works the same on every platform and over every way an operation is called:
 The server merges one router, which answers `POST /api/<name>` for every query and mutation. With [sign-in](23-sign-in.md), each runs as the signed-in person:
 
 ```rust
-let rpc = leptoskit::rpc::server::Server::new(db.clone()).identify(auth.clone());
+let rpc =
+	leptoskit::rpc::server::Server::new(db.clone()).identify(auth.clone());
 let app = Router::new()
 	.merge(rpc.router())
 	.merge(auth.router())
@@ -314,8 +332,12 @@ use leptoskit::rpc::server::{Call, Guard};
 struct SignedInOnly;
 
 impl Guard for SignedInOnly {
-	fn check<'a>(&'a self, call: &'a Call<'a>) -> BoxFuture<'a, rpc::Result<()>> {
-		let allowed = call.name.starts_with("public.") || call.identity.caller.is_some();
+	fn check<'a>(
+		&'a self,
+		call: &'a Call<'a>,
+	) -> BoxFuture<'a, rpc::Result<()>> {
+		let allowed = call.name.starts_with("public.")
+			|| call.identity.caller.is_some();
 		Box::pin(std::future::ready(if allowed {
 			Ok(())
 		} else {
@@ -324,7 +346,10 @@ impl Guard for SignedInOnly {
 	}
 }
 
-let rpc = Server::new(db).identify(auth).rate_limit(RateLimit::new()).guard(SignedInOnly);
+let rpc = Server::new(db)
+	.identify(auth)
+	.rate_limit(RateLimit::new())
+	.guard(SignedInOnly);
 ```
 
 The rate limit counts first, then guards run in the order you add them.
@@ -343,9 +368,11 @@ The app's own client does this for you: every `call` of a mutation sends a fresh
 
 ```rust
 let notes = use_rpc_query(move || Notes { limit: 20 });
-let add = use_mutation(mutation_scope::<AddNote>().with_on_success_async(|args| async move {
-	args.client.invalidate_scope(&query_scope::<Notes>()).await;
-}));
+let add = use_mutation(mutation_scope::<AddNote>().with_on_success_async(
+	|args| async move {
+		args.client.invalidate_scope(&query_scope::<Notes>()).await;
+	},
+));
 add.mutate(AddNote { title: "Milk".into() });
 ```
 
@@ -664,13 +691,19 @@ for signal := range room.Signals() { showTyping(signal.From) }
 Rust, on tokio (the crate's default `live` feature):
 
 ```rust
-let api = Client::with_server_url("https://notes.example").with_live_token(|| Some(access_token()));
+let api = Client::with_server_url("https://notes.example")
+	.with_live_token(|| Some(access_token()));
 
 let mut notes = api.notes_watch(20); // a `Stream` of every new value
-while let Some(value) = notes.next().await { render(value?); }
+while let Some(value) = notes.next().await {
+	render(value?);
+}
 
 let id = api.add_note_live("Milk".into()).await?;
-let mut room = api.join_notebook_room(NotebookRoom { notebook: "groceries".into() }, Some(Reader { name: "Ada".into() }));
+let mut room = api.join_notebook_room(
+	NotebookRoom { notebook: "groceries".into() },
+	Some(Reader { name: "Ada".into() }),
+);
 room.signal(&Typing { until_ms: 3_000 });
 ```
 

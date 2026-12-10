@@ -24,18 +24,26 @@ use leptoskit_xr::ReferenceSpace;
 use leptoskit_xr::SessionConfig;
 use leptoskit_xr::Xr;
 
-async fn enter_the_room() -> Result<leptoskit_xr::Session, leptoskit_xr::Error> {
+async fn enter_the_room() -> Result<leptoskit_xr::Session, leptoskit_xr::Error>
+{
 	let xr = Xr::new()?;
 	let mode = xr
 		.capabilities()
 		.await?
-		.first_of(&[Mode::ImmersiveAr, Mode::ImmersiveVr, Mode::PhoneAr, Mode::Orientation])
+		.first_of(&[
+			Mode::ImmersiveAr,
+			Mode::ImmersiveVr,
+			Mode::PhoneAr,
+			Mode::Orientation,
+		])
 		.ok_or(leptoskit_xr::Error::Unavailable)?;
 
 	xr.start(
 		SessionConfig::new(mode)
 			.reference_space(ReferenceSpace::LocalFloor)
-			.prefer(Features::CONTROLLERS | Features::HANDS | Features::PASSTHROUGH)
+			.prefer(
+				Features::CONTROLLERS | Features::HANDS | Features::PASSTHROUGH,
+			)
 			.frame_rate(72),
 	)
 	.await
@@ -53,7 +61,9 @@ use leptoskit::scene3d::SceneId;
 
 const ROOM: SceneId = SceneId(1);
 
-async fn show_the_room(session: &leptoskit_xr::Session) -> Result<(), leptoskit_xr::Error> {
+async fn show_the_room(
+	session: &leptoskit_xr::Session,
+) -> Result<(), leptoskit_xr::Error> {
 	session.present(Some(ROOM.0)).await
 }
 ```

@@ -8,7 +8,10 @@ A shared screen returns an `Element` tree built with leptoskit components. Nativ
 use leptoskit::prelude::*;
 
 #[component]
-pub fn Counter(count: usize, increment: impl Fn() + Send + Sync + 'static) -> Element {
+pub fn Counter(
+	count: usize,
+	increment: impl Fn() + Send + Sync + 'static,
+) -> Element {
 	View()
 		.class("w-full gap-4 p-6 md:flex-row")
 		.child(Text(format!("Count: {count}")).class("text-3xl font-bold"))

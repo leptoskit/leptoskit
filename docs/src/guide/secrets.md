@@ -64,7 +64,8 @@ Browser Wasm and native Wasm guests receive values explicitly from their trusted
 use leptoskit::secrets::{Client, ExposeSecret};
 
 // Use the signed-in person's token supplied by your host here.
-let secrets = Client::from_values([("SESSION_TOKEN".into(), "example-token".into())]);
+let secrets =
+	Client::from_values([("SESSION_TOKEN".into(), "example-token".into())]);
 let token = secrets.get("SESSION_TOKEN")?.expose_secret();
 ```
 

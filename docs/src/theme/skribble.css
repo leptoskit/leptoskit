@@ -1445,6 +1445,19 @@ kbd {
 	overflow-wrap: break-word;
 }
 
+/* On a wide screen a long name of up to 44 characters (the generator marks
+ * it) keeps whole and moves to the next line, rather than reading as two
+ * names split at an underscore. Its seams are for phones. */
+@media (min-width: 64rem) {
+	.lk-article :not(pre) > code[data-fits] {
+		white-space: nowrap;
+	}
+
+	.lk-article :not(pre) > code[data-fits] wbr {
+		display: none;
+	}
+}
+
 .lk-code {
 	overflow: visible;
 	margin: 0.4rem 0 1.6rem;
@@ -1567,7 +1580,8 @@ kbd {
  * no line of the page. */
 .lk-copy[hidden],
 .lk-copy-md[hidden] {
-	display: inline-block;
+	/* Outranks the base `[hidden] { display: none !important }`. */
+	display: inline-block !important;
 	visibility: hidden;
 }
 
@@ -1658,7 +1672,8 @@ kbd {
 	background: none;
 	white-space: normal;
 	color: var(--sk-quiet);
-	font-family: var(--sk-mono);
+	/* The code face's variable, so plain lettering reaches the headings. */
+	font-family: var(--lk-font-mono);
 	font-weight: 400;
 	font-size: 0.8125rem;
 	line-height: 1.4;

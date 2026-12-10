@@ -6,10 +6,16 @@ Build your screen from native primitives such as `View`, `Text`, `Image`, `Scrol
 use leptoskit::prelude::*;
 
 #[component]
-pub fn Counter(count: usize, on_increment: impl Fn() + Send + Sync + 'static) -> Element {
+pub fn Counter(
+	count: usize,
+	on_increment: impl Fn() + Send + Sync + 'static,
+) -> Element {
 	View()
 		.class("w-full gap-4 p-6 bg-slate-100 dark:bg-slate-950")
-		.child(Text(format!("Count: {count}")).class("text-3xl font-bold text-indigo-500"))
+		.child(
+			Text(format!("Count: {count}"))
+				.class("text-3xl font-bold text-indigo-500"),
+		)
 		.child(
 			Button("Increment")
 				.class("rounded-lg bg-indigo-500 px-4 py-2 text-white")
@@ -40,10 +46,15 @@ pub struct CounterProps<F> {
 }
 
 #[component]
-pub fn Counter<F: Fn() + Send + Sync + 'static>(props: CounterProps<F>) -> Element {
+pub fn Counter<F: Fn() + Send + Sync + 'static>(
+	props: CounterProps<F>,
+) -> Element {
 	View()
 		.class("w-full gap-4 p-6 bg-slate-100 dark:bg-slate-950")
-		.child(Text(format!("Count: {}", props.count)).class("text-3xl font-bold text-indigo-500"))
+		.child(
+			Text(format!("Count: {}", props.count))
+				.class("text-3xl font-bold text-indigo-500"),
+		)
 		.child(
 			Button("Increment")
 				.class("rounded-lg bg-indigo-500 px-4 py-2 text-white")
@@ -179,9 +190,17 @@ use leptoskit::prelude::*;
 pub fn AppearancePicker() -> Element {
 	View()
 		.class("flex-row gap-2")
-		.child(Button("Light").on_press(move || appearance::set(Appearance::Light)))
-		.child(Button("Dark").on_press(move || appearance::set(Appearance::Dark)))
-		.child(Button("Match device").on_press(move || appearance::set(Appearance::System)))
+		.child(
+			Button("Light")
+				.on_press(move || appearance::set(Appearance::Light)),
+		)
+		.child(
+			Button("Dark").on_press(move || appearance::set(Appearance::Dark)),
+		)
+		.child(
+			Button("Match device")
+				.on_press(move || appearance::set(Appearance::System)),
+		)
 }
 ```
 
@@ -204,7 +223,9 @@ use leptoskit::prelude::*;
 #[component]
 pub fn AddButton(increment: impl Fn() + Send + Sync + 'static) -> Element {
 	Button("Add one")
-		.class("rounded-lg bg-indigo-500 px-6 py-3 text-white active:bg-indigo-700")
+		.class(
+			"rounded-lg bg-indigo-500 px-6 py-3 text-white active:bg-indigo-700",
+		)
 		.on_press(increment)
 }
 ```
@@ -250,9 +271,9 @@ Keep glass on the controls that float above content, and don't stack glass on gl
 Phones draw system UI over the edges of the screen. Padding utilities with a `safe` value pad by the inset the host reports for each edge, and `safe-offset-*` adds a spacing value to that inset. The names follow the `tailwindcss-safe-area` plugin:
 
 ```rust
-let screen = ScrollView()
-	.class("w-full h-full bg-white")
-	.child(View().class("min-h-full px-6 pt-safe-offset-4 pb-safe-offset-4 gap-6"));
+let screen = ScrollView().class("w-full h-full bg-white").child(
+	View().class("min-h-full px-6 pt-safe-offset-4 pb-safe-offset-4 gap-6"),
+);
 ```
 
 `p`, `px`, `py`, `pt`, `pr`, `pb`, and `pl` accept both forms. `UIKitHost` reads the controller view's `safeAreaInsets`. Other native hosts call `NativeSurface::set_safe_area` with the edges covered by system UI, in logical pixels; on Android, those are the window insets for system bars and display cutouts. Desktop windows report no insets, so the padding is just the offset. In a browser, the utilities emit `env(safe-area-inset-*)`, which needs `viewport-fit=cover` in the page's viewport meta tag.
@@ -268,7 +289,8 @@ pub fn panel(classes: &str) -> Result<Element, ClassError> {
 	View().try_class(classes)
 }
 
-let error = panel("md:hover:bg-red-500").expect_err("hover styles are unsupported");
+let error =
+	panel("md:hover:bg-red-500").expect_err("hover styles are unsupported");
 assert_eq!(error.class, "md:hover:bg-red-500");
 ```
 

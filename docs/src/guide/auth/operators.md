@@ -28,10 +28,13 @@ The drop-in screens put them on a page. `auth_ui::operator::Users` lists the acc
 use leptoskit::auth_ui::operator::User;
 use leptoskit::auth_ui::operator::Users;
 
-let list = Users::new().on_open(|account| navigate(&format!("/support/{account}")));
+let list = Users::new()
+	.on_open(|account| navigate(&format!("/support/{account}")));
 let page = User::new(account)
 	.on_deleted(|| navigate("/support"))
-	.on_organization(|organization| navigate(&format!("/support/organizations/{organization}")));
+	.on_organization(|organization| {
+		navigate(&format!("/support/organizations/{organization}"))
+	});
 ```
 
 Both read this site's `/auth/operator` routes. `.routes("/admin/api/operator")` reads them through another path instead, such as an admin site's that passes them on to the main site. In the client, `operator_accounts()`, `operator_account()`, `operator_activity()`, `operator_change()`, and `operator_impersonate()` call them, and take that path as their first part (`client::OPERATOR_ROUTES` for this site's own).

@@ -77,7 +77,8 @@ let store = leptoskit_plugin_store::StoreStorage::<Settings>::new(
 **3. Persist through the hook.** `set` and `remove` commit before the signal updates, and a failed write keeps the last committed value:
 
 ```rust
-let preferences = use_async_storage(store, "profile", Settings::default()).await?;
+let preferences =
+	use_async_storage(store, "profile", Settings::default()).await?;
 (preferences.set_value)(updated).await?;
 ```
 

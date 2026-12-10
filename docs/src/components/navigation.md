@@ -54,13 +54,16 @@ pub fn WorkspaceHeader(
 				AccordionItem::new(
 					"proration",
 					"How does proration work?",
-					Text("Plan changes prorate automatically by the hour.").class("text-sm"),
+					Text("Plan changes prorate automatically by the hour.")
+						.class("text-sm"),
 				),
 				AccordionItem::new(
 					"cancel",
 					"Can I cancel any time?",
-					Text("Yes, subscriptions stay active through the end of the period.")
-						.class("text-sm"),
+					Text(
+						"Yes, subscriptions stay active through the end of the period.",
+					)
+					.class("text-sm"),
 				),
 			],
 			open_faq,
@@ -85,7 +88,11 @@ pub fn SummaryRow(on_create: impl Fn() + Send + Sync + 'static) -> Element {
 		.child(
 			View()
 				.class("grid grid-cols-1 md:grid-cols-3 gap-4")
-				.child(StatCard("Active users", "12,480", Some("+14% this month")))
+				.child(StatCard(
+					"Active users",
+					"12,480",
+					Some("+14% this month"),
+				))
 				.child(StatCard("Error rate", "0.02%", Some("Healthy")))
 				.child(StatCard("P95 latency", "38 ms", None)),
 		)
@@ -101,7 +108,9 @@ pub fn SummaryRow(on_create: impl Fn() + Send + Sync + 'static) -> Element {
 			"Create a webhook to receive deployment status events.",
 			Some(
 				Button("Add webhook")
-					.class("px-4 py-2 rounded-lg bg-slate-900 text-white text-sm")
+					.class(
+						"px-4 py-2 rounded-lg bg-slate-900 text-white text-sm",
+					)
 					.on_press(on_create),
 			),
 		))

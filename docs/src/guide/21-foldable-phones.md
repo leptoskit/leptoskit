@@ -27,10 +27,11 @@ let fold = use_posture(posture);
 Then keep the signal up to date. The plugin's `watch` future reports the current posture and every change after it, until you drop it. That is how you react to fold-driven configuration changes: folding updates WindowManager (Android), hinge geometry (iOS), or viewport segments (browsers), and `watch` delivers the new `Posture`. In a native build, set the signal and render after each change, and poll the future from your app's executor, the one its `leptoskit_poll` export drives:
 
 ```rust
-let watching = leptoskit_plugin_posture::guest::DevicePosture::new()?.watch(move |current| {
-	posture.set(current.clone());
-	leptoskit::guest::render();
-});
+let watching = leptoskit_plugin_posture::guest::DevicePosture::new()?
+	.watch(move |current| {
+		posture.set(current.clone());
+		leptoskit::guest::render();
+	});
 ```
 
 In a browser build, `leptoskit_plugin_posture::web::watch` takes the same callback, and the web renderer updates automatically.
@@ -67,7 +68,9 @@ fn Screen(posture: &Posture) -> Element {
 			.class("h-screen")
 			.child(player().class(format!("h-[{}%]", panes[0].height * 100.0)))
 			.child(View().class(format!("h-[{}%]", fold * 100.0)))
-			.child(controls().class(format!("h-[{}%]", panes[1].height * 100.0)))
+			.child(
+				controls().class(format!("h-[{}%]", panes[1].height * 100.0)),
+			)
 	} else {
 		View().class("h-screen").child(player()).child(controls())
 	}

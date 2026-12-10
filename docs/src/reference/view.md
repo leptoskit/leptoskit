@@ -33,12 +33,14 @@ pub fn Card(props: CardProps) -> Element {
 		.child(
 			View()
 				.class("flex-col gap-0.5")
-				.child(Text(props.header.title).class("text-base font-semibold"))
+				.child(
+					Text(props.header.title)
+						.class("text-base font-semibold"),
+				)
 				.children(
-					props
-						.header
-						.subtitle
-						.map(|sub| Text(sub).class("text-sm text-slate-500")),
+					props.header.subtitle.map(|sub| {
+						Text(sub).class("text-sm text-slate-500")
+					}),
 				),
 		)
 		.children(props.children)
@@ -46,10 +48,7 @@ pub fn Card(props: CardProps) -> Element {
 
 let card = Card::builder()
 	.header(
-		CardHeader::builder()
-			.title("Wi-Fi")
-			.subtitle("Home 5G")
-			.build(),
+		CardHeader::builder().title("Wi-Fi").subtitle("Home 5G").build(),
 	)
 	.child(Text("Connected"))
 	.build();
