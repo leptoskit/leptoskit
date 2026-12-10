@@ -2,23 +2,38 @@
 
 A leptoskit app is one tree of components. The web renders it directly to HTML and the DOM through `leptoskit_web`. Every other platform renders it with that platform's own widgets, laid out by leptoskit's layout engine. This page lists the platforms, how to build for each, and what each one doesn't do yet.
 
-| Platform           | Drawn with                          | Build command                               | Components in a new app                                      |
-| ------------------ | ----------------------------------- | ------------------------------------------- | ------------------------------------------------------------ |
-| Web                | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform web`            | All                                                          |
-| Windows            | Win32 common controls               | `leptoskit build --platform windows`        | All                                                          |
-| Linux              | GTK 4 widgets                       | `leptoskit build --platform linux`          | All                                                          |
-| macOS              | AppKit (`NSView`, `NSButton`, …)    | `leptoskit build --platform macos`          | All built-in controls (see below)                            |
-| iOS                | UIKit (`UIView`, `UIButton`, …)     | `leptoskit build --platform ios`            | All built-in controls (see below)                            |
-| Android            | Android views (`View`, `Button`, …) | `leptoskit build --platform android`        | All built-in controls (see below)                            |
-| HarmonyOS          | ArkUI components                    | `leptoskit native build harmonyos`          | Eight, experimental                                          |
-| Wear OS            | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare wearos`           | Experimental stubs (no APK yet)                              |
-| watchOS            | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare watchos`          | Experimental stubs (no app yet)                              |
-| Meta Quest         | Android views, or OpenXR in 3D      | `leptoskit build --platform quest`          | Android's, in panel mode; experimental                       |
-| Meta Horizon       | `horizon/ui` TypeScript or MHCP zip | `leptoskit native platform package horizon` | Six `horizon/ui` widgets or the full web build; experimental |
-| Terminal           | Characters in the terminal's cells  | `leptoskit build --platform tui`            | All except `Rive`; `Scene3d` is a placeholder                |
-| Browser extensions | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform extension`      | All                                                          |
+| Platform                           | Drawn with                          | Build command                               | Components in a new app                                      |
+| ---------------------------------- | ----------------------------------- | ------------------------------------------- | ------------------------------------------------------------ |
+| [Web](web.md)                      | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform web`            | All                                                          |
+| [Windows](windows-linux.md)        | Win32 common controls               | `leptoskit build --platform windows`        | All                                                          |
+| [Linux](windows-linux.md)          | GTK 4 widgets                       | `leptoskit build --platform linux`          | All                                                          |
+| [macOS](macos.md)                  | AppKit (`NSView`, `NSButton`, …)    | `leptoskit build --platform macos`          | All built-in controls (see below)                            |
+| [iOS](ios.md)                      | UIKit (`UIView`, `UIButton`, …)     | `leptoskit build --platform ios`            | All built-in controls (see below)                            |
+| [Android](android.md)              | Android views (`View`, `Button`, …) | `leptoskit build --platform android`        | All built-in controls (see below)                            |
+| [HarmonyOS](harmonyos.md)          | ArkUI components                    | `leptoskit native build harmonyos`          | Eight, experimental                                          |
+| [Wear OS](wearos.md)               | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare wearos`           | Experimental stubs (no APK yet)                              |
+| [watchOS](watchos.md)              | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare watchos`          | Experimental stubs (no app yet)                              |
+| [Meta Quest](quest.md)             | Android views, or OpenXR in 3D      | `leptoskit build --platform quest`          | Android's, in panel mode; experimental                       |
+| [Meta Horizon](horizon.md)         | `horizon/ui` TypeScript or MHCP zip | `leptoskit native platform package horizon` | Six `horizon/ui` widgets or the full web build; experimental |
+| [Terminal](tui.md)                 | Characters in the terminal's cells  | `leptoskit build --platform tui`            | All except `Rive`; `Scene3d` is a placeholder                |
+| [Browser extensions](extension.md) | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform extension`      | All                                                          |
 
 macOS and iOS apps build on a Mac, the Windows app on Windows, and the Linux app on Linux. `leptoskit native build` takes the same platforms plus simulator and architecture variants: `ios-simulator`, `android-x86_64` for x86-64 emulators, and `harmonyos-x86_64`. [Host projects](host-projects.md) lists the tools each platform needs.
+
+## Pages in this section
+
+- [Code reuse](code-reuse.md): what you write once, what you write per platform, and where the seams are.
+- [Platform-specific features](platform-specific.md): detect the active platform, branch with `PlatformSwitch`, query capabilities, and opt into OS-specific features.
+- [Web](web.md): server rendering, hydration, and serving.
+- [Browser extensions](extension.md): popup, side panel, options, new tab, content scripts, and devtools panels for Chromium, Firefox, and Safari.
+- [iOS](ios.md), [Android](android.md), [macOS](macos.md), and [Windows and Linux](windows-linux.md): each platform's build, run, and release steps.
+- [Electron concepts](electron.md): mapping Electron desktop APIs (windows, trays, menus, shortcuts, deep links, auto-updater) to leptoskit.
+- [HarmonyOS](harmonyos.md): the experimental target and its limits.
+- [Meta Quest](quest.md) and [Meta Horizon extension](horizon.md): Quest headset builds, Meta Horizon Store publishing, Horizon Worlds `horizon/ui` templates, and MHCP offline web-zip packaging.
+- [Watch UIs](watch.md), [Wear OS](wearos.md), and [watchOS](watchos.md): experimental watch surfaces.
+- [Terminal](tui.md): the same screens in an interactive terminal, for long-lived apps.
+- [Host projects](host-projects.md): the platform folders in your project, their requirements, and plugin registration.
+- [Runtime plugins](plugins.md) and the [plugin support matrix](plugin-inventory.md): operating-system services such as the clipboard, location, and notifications.
 
 ## Where each platform stands
 
@@ -125,21 +140,6 @@ the platform's real widgets
 ```
 
 Your screens run as WebAssembly inside a small interpreter that ships in the app. That is what lets [code push](../guide/05-code-push.md) replace them without an app store release: the interpreter, the renderer, and the widgets stay in the installed app, and only the WebAssembly changes. The interpreter is `wasmi`, which does not generate machine code at runtime. Distributing an interpreter or an interface update still requires compliance with the target store’s policies.
-
-## Pages in this section
-
-- [Code reuse](code-reuse.md): what you write once, what you write per platform, and where the seams are.
-- [Platform-specific features](platform-specific.md): detect the active platform, branch with `PlatformSwitch`, query capabilities, and opt into OS-specific features.
-- [Web](web.md): server rendering, hydration, and serving.
-- [Browser extensions](extension.md): popup, side panel, options, new tab, content scripts, and devtools panels for Chromium, Firefox, and Safari.
-- [iOS](ios.md), [Android](android.md), [macOS](macos.md), and [Windows and Linux](windows-linux.md): each platform's build, run, and release steps.
-- [Electron concepts](electron.md): mapping Electron desktop APIs (windows, trays, menus, shortcuts, deep links, auto-updater) to leptoskit.
-- [HarmonyOS](harmonyos.md): the experimental target and its limits.
-- [Meta Quest](quest.md) and [Meta Horizon extension](horizon.md): Quest headset builds, Meta Horizon Store publishing, Horizon Worlds `horizon/ui` templates, and MHCP offline web-zip packaging.
-- [Watch UIs](watch.md), [Wear OS](wearos.md), and [watchOS](watchos.md): experimental watch surfaces.
-- [Terminal](tui.md): the same screens in an interactive terminal, for long-lived apps.
-- [Host projects](host-projects.md): the platform folders in your project, their requirements, and plugin registration.
-- [Runtime plugins](plugins.md) and the [plugin support matrix](plugin-inventory.md): operating-system services such as the clipboard, location, and notifications.
 
 ## Cross-cutting notes
 

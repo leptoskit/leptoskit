@@ -21,28 +21,28 @@ cd my_app && leptoskit dev
 ## Explore the docs
 
 <Cards>
-	<Card title="Building UI" href="guide/07-shared-components.md">
+	<Card title="Building UI" href="guide/07-shared-components.md" level="3">
 		Compose screens from builder functions such as `View`, `Text` and `Button`, with signals and built-in Tailwind on every target.
 	</Card>
-	<Card title="Component gallery" href="components/readme.md">
+	<Card title="Component gallery" href="components/readme.md" level="3">
 		Interact with forms, overlays, navigation, and rich-content components live in your browser.
 	</Card>
-	<Card title="Platforms" href="platforms/readme.md">
+	<Card title="Platforms" href="platforms/readme.md" level="3">
 		See what every target renders, how native hosts work, and where each platform stands today.
 	</Card>
-	<Card title="Backend and data" href="guide/06-server-functions.md">
+	<Card title="Backend and data" href="guide/06-server-functions.md" level="3">
 		Typed server functions, a database with migrations, and real-time screens, in the same Rust codebase.
 	</Card>
-	<Card title="Sign-in and identity" href="guide/23-sign-in.md">
+	<Card title="Sign-in and identity" href="guide/23-sign-in.md" level="3">
 		Passkeys, passwords, other sites' sign-in, organizations, and single sign-on, with the screens already built.
 	</Card>
-	<Card title="AI and agents" href="guide/43-mcp.md">
+	<Card title="AI and agents" href="guide/43-mcp.md" level="3">
 		Expose a spec-compliant MCP server from your app, render generative UI, and drive live DevTools.
 	</Card>
-	<Card title="Shipping and production" href="guide/39-choosing-how-to-deploy.md">
+	<Card title="Shipping and production" href="guide/39-choosing-how-to-deploy.md" level="3">
 		Deploy to servers you own with `leptoskit infra`, or launch on LeptosKit Cloud; both read the same `leptoskit.toml`.
 	</Card>
-	<Card title="Reference" href="reference/components.md">
+	<Card title="Reference" href="reference/components.md" level="3">
 		Every component's API, the crates, the configuration schema, and the RPC wire format.
 	</Card>
 </Cards>
@@ -50,7 +50,7 @@ cd my_app && leptoskit dev
 Also in the docs:
 
 - [Project structure](platforms/code-reuse.md)
-- [Interaction and accessibility](guide/15-accessibility.md)
+- [Accessibility and gestures](guide/15-accessibility.md)
 - [Motion and media](guide/32-animations.md)
 - [Services and notifications](guide/32-services.md)
 - [Quality and debugging](guide/08-testing.md)

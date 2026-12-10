@@ -67,29 +67,50 @@ impl Components {
 			})
 			.with("Card", |props, children| {
 				let title = props.require("title")?;
+				// `level="3"` makes the title a heading of that level, so a
+				// page's entry points (the docs home's cards, under an `##`)
+				// are in its outline and a screen reader's list of headings.
+				let level = match props.parse::<u8>("level")? {
+					Some(level @ 2..=6) => Some(level),
+					Some(level) => {
+						return Err(PropError::new(format!(
+							"`level=\"{level}\"` on <Card> is invalid: a card's heading is level 2 to 6"
+						)));
+					}
+					None => None,
+				};
 				let body = html::span().class("lk-card-body").child(children());
 				// A linked card's link is its title, stretched over the whole
 				// card (site.css), so a screen reader's list of links reads
 				// "Building UI", and the link's name is the words it shows.
-				Ok(match props.url("href") {
-					Some(Ok(href)) => html::div()
-						.class("lk-card")
-						.bool_attr("data-link", true)
-						.child(
-							html::a()
-								.attr("href", href)
-								.class("lk-card-title")
-								.text(title),
-						)
-						.child(body)
-						.into(),
+				let (title, linked) = match props.url("href") {
+					Some(Ok(href)) => (
+						html::a()
+							.attr("href", href)
+							.class("lk-card-title")
+							.text(title),
+						true,
+					),
 					Some(Err(error)) => return Err(error),
-					None => html::div()
-						.class("lk-card")
-						.child(html::span().class("lk-card-title").text(title))
-						.child(body)
-						.into(),
-				})
+					None => (html::span().class("lk-card-title").text(title), false),
+				};
+				// The heading is a role on a wrapper rather than an `<h3>`, so
+				// the article's heading styles and the page's contents leave
+				// it alone.
+				let title = match level {
+					Some(level) => html::div()
+						.class("lk-card-heading")
+						.attr("role", "heading")
+						.attr("aria-level", level.to_string())
+						.child(title),
+					None => title,
+				};
+				Ok(html::div()
+					.class("lk-card")
+					.bool_attr("data-link", linked)
+					.child(title)
+					.child(body)
+					.into())
 			})
 			.with("Tabs", |_props, children| {
 				Ok(html::div()

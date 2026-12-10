@@ -55,20 +55,13 @@
 	color-scheme: light;
 }
 
-/* Just past the drawer's breakpoint the sidebar takes 15rem, so the
- * reading column keeps about 55 characters a line rather than 45. */
-@media (min-width: 54.01rem) and (max-width: 64rem) {
-	:root {
-		--lk-sidebar: 15rem;
-	}
-}
-
-/* Where the reading column keeps its full measure beside it, the sidebar
- * widens so its longer names ("Interaction and accessibility") stay on one
- * line. */
+/* Where the reading column keeps its full measure beside them, the
+ * sidebar widens so its longer names ("Services and notifications") stay
+ * on one line, and the page's contents so more headings do. */
 @media (min-width: 90rem) {
 	:root {
 		--lk-sidebar: 18.5rem;
+		--lk-toc: 15.5rem;
 	}
 }
 
@@ -1124,11 +1117,13 @@ a > code {
 
 /* Where a dense table's cards have the room (a laptop's column), their
  * values sit two to a line under the row's title, so a card of short
- * values isn't a stack of mostly empty lines. */
+ * values isn't a stack of mostly empty lines. The first is as wide as it
+ * needs (up to half), so a short value ("In development") doesn't leave
+ * half the card empty while a list beside it wraps to six lines. */
 @container lk-article (min-width: 34rem) and (max-width: 42rem) {
 	.lk-table-dense .lk-table:has(th:nth-child(3)) tr {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-template-columns: fit-content(50%) minmax(0, 1fr);
 		column-gap: 1.5rem;
 	}
 
@@ -1410,6 +1405,13 @@ a > code {
 	font-size: 1.08rem;
 	font-weight: 700;
 	letter-spacing: -0.01em;
+}
+
+/* A title made a heading (`level`) sits in a wrapper that adds nothing
+ * around it: as a flex box, its line is the title's own. */
+.lk-card-heading {
+	display: flex;
+	margin: 0;
 }
 
 /* A linked card's title is its link, stretched over the card: the whole

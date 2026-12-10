@@ -334,6 +334,13 @@ html {
 	justify-self: end;
 	font-size: 0.95rem;
 }
+/* GitHub and the lettering, spaced as the actions are. */
+#header-top {
+	display: flex;
+	flex-direction: row;
+	gap: inherit;
+	align-items: center;
+}
 /* The docs' theme button: the sun in light, the moon in dark, drawn in ink.
  * Its word stays for the button's text but isn't shown. */
 #nav-theme {
@@ -856,16 +863,19 @@ html {
 	display: block;
 }
 #hero-version > span,
-#hero-release > span {
+#hero-release > span,
+#hero-source > span {
 	display: inline;
 }
-#hero-release {
+#hero-release,
+#hero-source {
 	display: inline;
 }
 /* The note's links are footnotes to the version line, set in its quiet
  * ink with a quiet underline, like the docs' page tools: below the
  * buttons and the install line, not a third kind of call to action. */
 #hero-release,
+#hero-source,
 #hero-compare {
 	color: var(--quiet);
 	/* 3:1 against the paper: the words share the text's ink, so the
@@ -876,6 +886,7 @@ html {
 }
 @media (hover: hover) {
 	#hero-release:hover,
+	#hero-source:hover,
 	#hero-compare:hover {
 		color: var(--ink);
 	}
@@ -1548,12 +1559,13 @@ html {
 	grid-column: 1;
 	white-space: pre;
 }
+/* The colour marks what each call becomes; no bold, which the drawn mono
+ * doesn't have (it showed only under Plain lettering). */
 [id$="-swap"] {
 	display: grid;
 	position: relative;
 	padding-left: 1.6rem;
 	color: var(--ember-text);
-	font-weight: 700;
 }
 [id$="-swap"]::before {
 	content: "→";
@@ -2065,10 +2077,11 @@ html {
 }
 /* The links from the code share a row at the pane's foot (wrapping on a
  * narrow pane), so the code's pane is no taller than the card's. */
+/* Short names, so the three hold one line beside a laptop's code. */
 #source-links {
 	flex-direction: row;
 	flex-wrap: wrap;
-	gap: 0.75rem 1.75rem;
+	gap: 0.75rem 1.5rem;
 	margin-top: auto;
 }
 /* The landing's one way to the same screens drawn by real native
@@ -2527,19 +2540,21 @@ html {
 }
 /* Two warm cards side by side: in dark, sign-in is ochre (hue 68; at 80
  * it read as khaki) and motion a brick red (hue 25, clear of the Agents
- * card's plum), so hue tells them apart. They keep the other cards'
- * lightness and only a little more chroma: lifted or richer, a warm hue
- * on dark paper turns umber and oxblood. */
+ * card's plum), so hue tells them apart. They sit a step lighter than the
+ * other cards and a little greyer: at the others' lightness and more
+ * chroma they read as brown and maroon beside the navy and green. */
 #feature-identity {
 	--hue: 68;
-	--chroma: 0.038;
+	--chroma: 0.03;
+	--dark-l: 0.28;
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
 /* Motion takes a peach (coral warmed by sun), so it never reads as the
  * Agents card's pink beside it. */
 #feature-motion {
 	--hue: 25;
-	--chroma: 0.038;
+	--chroma: 0.03;
+	--dark-l: 0.28;
 	background-color: color-mix(
 		in oklch,
 		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
@@ -2612,6 +2627,7 @@ a#cloud-note {
 		row-gap: 1.4rem;
 	}
 	#hero-release,
+	#hero-source,
 	#hero-compare,
 	a#cloud-note,
 	#ticker-skip,
@@ -2619,11 +2635,29 @@ a#cloud-note {
 	#source-guide,
 	#source-motion,
 	#edit-code,
+	#ownership-customer-link,
+	#ownership-managed-link,
 	[id^="step-"][id$="-link"],
 	[id^="feature-"][id$="-link"],
 	#proof-link {
 		padding-block: 0.6rem;
 		margin-block: -0.6rem;
+	}
+}
+/* On a touch tablet's pinned stage each platform name is a 44px target:
+ * it reaches into the gap on either side (never over its neighbour's) and
+ * above and below, without moving the name. */
+@media (pointer: coarse) and (min-width: 701px) {
+	#ticker {
+		row-gap: 0.6rem;
+	}
+	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip) {
+		position: relative;
+	}
+	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip)::before {
+		content: "";
+		position: absolute;
+		inset: -0.3rem -0.5rem;
 	}
 }
 
@@ -2888,7 +2922,7 @@ noscript {
 	}
 	/* A keyboard user tabbing into the top row brings it back into view,
 	 * rather than focusing controls above the screen. */
-	#header:has(#brand:focus-visible, #header-actions :focus-visible) {
+	#header:has(#brand:focus-visible, #nav-github:focus-visible, #nav-lettering:focus-visible) {
 		top: 0;
 	}
 	/* The top row's buttons span the whole row, ending at the gutter, so
@@ -2950,6 +2984,34 @@ noscript {
 	syntax: "<length>";
 	inherits: false;
 	initial-value: 0px;
+}
+/* From 701px the sticky row has room for the theme beside "Get started",
+ * so a reader can switch it anywhere on the page, as in the docs' bar: the
+ * actions give up their own box (`display: contents`), GitHub and the
+ * lettering stay together at the end of the top row, and the theme takes
+ * a column of its own below, before "Get started". */
+@media (min-width: 701px) and (max-width: 85.37rem) {
+	#header {
+		grid-template-columns: minmax(0, 1fr) auto auto;
+	}
+	#header-actions {
+		display: contents;
+	}
+	#header-top {
+		grid-column: 1 / -1;
+		grid-row: 1;
+		justify-self: end;
+		gap: 1rem;
+	}
+	#nav-theme {
+		grid-column: 2;
+		grid-row: 2;
+		justify-self: end;
+		margin: 0;
+	}
+	#nav-console, #nav-start {
+		grid-column: 3;
+	}
 }
 /* Each fade is at full width as soon as there is anything behind it, so
  * a word at either edge always fades out rather than being cut. */
@@ -3046,8 +3108,10 @@ noscript {
 	 * it peeks above the fold; the install line, the version and the links
 	 * close the hero under it. The copy's blocks join the hero's own
 	 * column for that, keeping their spacing. */
+	/* Its foot leaves room under the last link's wavy line before the
+	 * platform band's colour starts, as the wide hero does. */
 	#hero {
-		padding: 2.5rem 0 1rem;
+		padding: 2.5rem 0 3rem;
 		gap: 1.25rem;
 	}
 	#hero-copy {
@@ -3244,6 +3308,15 @@ noscript {
 		scroll-snap-type: x mandatory;
 		scroll-padding-inline: 1.25rem;
 	}
+	/* The phone's row holds only the pages and Sections, which fit it, so
+	 * it wraps rather than scrolls: with a reader's wider letter and word
+	 * spacing a link takes a second line instead of hiding past the
+	 * edge (a row that doesn't scroll has no fade). */
+	#nav {
+		flex-wrap: wrap;
+		row-gap: 0;
+		overflow-x: visible;
+	}
 	/* Finger-high links and button, their words centred in them (each is
 	 * a column flex box, so it is justify-content that centres them, level
 	 * with the Sections button's). */
@@ -3255,14 +3328,14 @@ noscript {
 		justify-content: center;
 	}
 }
-/* Below 1000px the row can't hold all five sections beside "Get
- * started", so it holds the site's pages (Docs, Examples) and then
+/* Below 1060px the row can't hold all five sections beside the theme
+ * and "Get started", so it holds the site's pages (Docs, Examples) and then
  * Sections, a menu of all five: one place for them, rather than a row
  * that drops one section at one width and two at another with no way to
  * reach them. On a phone a row of eight that scrolled showed three links
  * and part of a fourth, and even at 700px the sections showed half cut
  * under the fade. */
-@media (max-width: 62.49rem) {
+@media (max-width: 66.24rem) {
 	#nav > :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
 		display: none;
 	}
@@ -3276,7 +3349,7 @@ noscript {
 #nav-menu {
 	display: none;
 }
-@media (max-width: 62.49rem) {
+@media (max-width: 66.24rem) {
 	#nav-sections {
 		display: flex;
 		flex-direction: row;
@@ -3364,9 +3437,42 @@ noscript {
 		border-top: 1px dashed var(--line);
 		padding-top: 0.35rem;
 	}
+	/* The top row's switches, set as the links are, after a dashed rule
+	 * (GitHub's, where it is in the menu). Plain lettering shows a tick
+	 * when it is on. */
+	#nav-menu > button {
+		display: block;
+		width: fit-content;
+		min-block-size: 2.75rem;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	#nav-menu > #menu-lettering[aria-pressed="true"]::after {
+		content: "✓" / "";
+		margin-inline-start: 0.5rem;
+		color: var(--ember-text);
+	}
 }
 @media (min-width: 30.01rem) {
 	#nav-menu > #menu-repository {
+		display: none;
+	}
+	#nav-menu > #menu-lettering {
+		margin-top: 0.35rem;
+		border-top: 1px dashed var(--line);
+		padding-top: 0.35rem;
+	}
+}
+/* From 701px the theme stays in the sticky row (below), so the menu
+ * needs no copy of it. */
+@media (min-width: 701px) {
+	#nav-menu > #menu-theme {
 		display: none;
 	}
 }

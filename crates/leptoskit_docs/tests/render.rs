@@ -438,6 +438,35 @@ fn link_props_with_a_script_scheme_are_refused() {
 }
 
 #[test]
+fn a_card_title_can_be_a_heading() {
+	let html = render_to_html(
+		"<Cards>\n\t<Card title=\"Launch\" href=\"launch.md\" level=\"3\">\n\t\tGo.\n\t</Card>\n</Cards>",
+		&Components::new(),
+	)
+	.unwrap();
+	assert!(
+		html.contains(
+			"<div class=\"lk-card-heading\" role=\"heading\" aria-level=\"3\"><a href=\"launch.md\" \
+			 class=\"lk-card-title\">Launch</a></div>"
+		),
+		"{html}"
+	);
+
+	let diagnostics = render_to_html(
+		"<Cards>\n\t<Card title=\"Launch\" level=\"7\">\n\t\tGo.\n\t</Card>\n</Cards>",
+		&Components::new(),
+	)
+	.unwrap_err();
+	let messages: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
+	assert!(
+		messages
+			.iter()
+			.any(|message| message.contains("level 2 to 6")),
+		"got {messages:?}"
+	);
+}
+
+#[test]
 fn renders_nothing_for_an_empty_document() {
 	assert_eq!(render_to_html("", &Components::new()).unwrap(), "");
 }

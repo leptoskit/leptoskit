@@ -474,7 +474,17 @@ fn header(mode: Mode) -> Element {
 						.child(link("menu-cloud", "Deploy", "#cloud"))
 						// Phones drop GitHub from the buttons above; it
 						// stays in reach here (and in the footer).
-						.child(link("menu-repository", "GitHub ↗", REPOSITORY)),
+						.child(link("menu-repository", "GitHub ↗", REPOSITORY))
+						// The top row scrolls away with the page, so its
+						// switches are here too (landing.mjs passes a press
+						// on to them and keeps the words in step): the
+						// lettering, and on a phone the theme.
+						.child(
+							Button("Plain lettering")
+								.id("menu-lettering")
+								.aria_pressed(false),
+						)
+						.child(Button("Switch to dark").id("menu-theme")),
 				)
 				.child(link("nav-tree", "Platforms", "#tree"))
 				.child(link("nav-toolkit", "Live demo", "#studio-board"))
@@ -486,15 +496,21 @@ fn header(mode: Mode) -> Element {
 			View()
 				.id("header-actions")
 				// In the docs' order: the repository, then the lettering and
-				// the theme.
-				.child(link("nav-github", "GitHub ↗", REPOSITORY))
-				// The docs' plain-lettering switch: the text in the system's
-				// face, saved where the docs read it.
+				// the theme. The first two are a group of their own, which
+				// stays in the top row where the theme moves down to the row
+				// that stays in view (landing.css).
 				.child(
-					Button("Aa")
-						.id("nav-lettering")
-						.data("lettering-toggle", "")
-						.accessibility_label("Aa Plain lettering"),
+					View()
+						.id("header-top")
+						.child(link("nav-github", "GitHub ↗", REPOSITORY))
+						// The docs' plain-lettering switch: the text in the
+						// system's face, saved where the docs read it.
+						.child(
+							Button("Aa")
+								.id("nav-lettering")
+								.data("lettering-toggle", "")
+								.accessibility_label("Aa Plain lettering"),
+						),
 				)
 				// landing.mjs names the theme it switches to and saves the
 				// choice where the docs read it.
@@ -638,8 +654,18 @@ fn hero() -> Element {
 									&format!("Version {} ↗", release()),
 									&format!("{REPOSITORY}/releases"),
 								))
+								// The last dot is held to "Unlicense", so a
+								// wrapped line never starts with one.
 								.child(Text(
-									" · Web in production, native in development · Unlicense",
+									" · Web in production, native in development · Unlicense\u{a0}· ",
+								))
+								// The plainest proof there is, in the first
+								// screen rather than only the footer: this
+								// page, and its source.
+								.child(link(
+									"hero-source",
+									"Built with leptoskit ↗",
+									&format!("{REPOSITORY}/tree/main/crates/leptoskit_app"),
 								)),
 						)
 						.child(link(
@@ -1019,15 +1045,15 @@ fn studio() -> Element {
 								.id("source-links")
 								.child(link(
 									"source-guide",
-									"Shared components and Tailwind →",
+									"Components and Tailwind →",
 									"/docs/guide/07-shared-components.html",
 								))
 								.child(link(
 									"source-motion",
-									"Learn about motion →",
+									"The motion guide →",
 									"/docs/guide/32-motion.html",
 								))
-								.child(link("edit-code", "Open the playground →", "/play/")),
+								.child(link("edit-code", "Playground →", "/play/")),
 						),
 				),
 		)

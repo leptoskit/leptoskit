@@ -8,7 +8,7 @@ This page takes a screen from a table to live updates. The rest has pages of its
 
 - [Long lists, a page at a time](real-time/pages.md): pages that stay right while rows are inserted above the reader.
 - [Streams](real-time/streams.md): a model's answer, a log or a file, sent a piece at a time over the same connection.
-- [Signing in and out](real-time/signing-in.md): the live connection following the sign-in, without a reload.
+- [Sign-in on a live connection](real-time/signing-in.md): the live connection following the sign-in, without a reload.
 - [Offline and reconnecting](real-time/offline.md): writes that go out once, in order, after a tunnel, and a connection that resumes where it was.
 - [Several servers and limits](real-time/servers-and-limits.md): copies of the server behind a load balancer, and the limits on every connection.
 - [Channels and presence](real-time/channels.md): messages worth showing but not keeping, such as who is typing or looking.

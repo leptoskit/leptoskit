@@ -224,6 +224,42 @@ if (letteringButton) {
 	});
 }
 
+// The menu's switches ---------------------------------------------------------
+// The top row scrolls away with the page, so the Sections menu repeats its
+// switches: a press is passed on to the top row's own button, and the
+// menu's words follow what that button would do.
+const menuLettering = document.getElementById("menu-lettering");
+const menuTheme = document.getElementById("menu-theme");
+
+if (menuLettering && letteringButton) {
+	const sync = () =>
+		menuLettering.setAttribute(
+			"aria-pressed",
+			letteringButton.getAttribute("aria-pressed") || "false",
+		);
+	sync();
+	menuLettering.addEventListener("click", () => {
+		letteringButton.click();
+		sync();
+	});
+}
+
+if (menuTheme && themeButton) {
+	const root = document.documentElement;
+	const system = matchMedia("(prefers-color-scheme: dark)");
+	const sync = () => {
+		const dark = root.dataset.theme === "dark" ||
+			(!root.dataset.theme && system.matches);
+		menuTheme.textContent = dark ? "Switch to light" : "Switch to dark";
+	};
+	sync();
+	system.addEventListener("change", sync);
+	menuTheme.addEventListener("click", () => {
+		themeButton.click();
+		sync();
+	});
+}
+
 // Install command -------------------------------------------------------------
 // Copies the hero's command and says so, aloud too, like the docs' code.
 const copyButton = document.getElementById("hero-install-copy");

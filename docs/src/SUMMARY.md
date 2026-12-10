@@ -7,7 +7,6 @@
 - [How leptoskit works](overview.md)
 - [Installation](guide/01-installation.md)
 - [Creating a project](guide/02-creating.md)
-- [Configuration](guide/03-configuration.md)
 - [Building and serving](guide/04-building.md)
 - [Examples](examples.md)
   - [Running the examples](examples/run.md)
@@ -31,6 +30,10 @@
 - [Images and other assets](guide/36-assets.md)
 - [Fonts](guide/42-fonts.md)
 - [Localization](guide/19-localization.md)
+- [Accessibility basics](guide/15-accessibility.md)
+- [Accessible components](guide/16-accessible-components.md)
+- [Gestures](guide/38-gestures.md)
+- [Foldable phones](guide/21-foldable-phones.md)
 
 # Platforms
 
@@ -60,13 +63,6 @@
   - [Plugin support matrix](platforms/plugin-inventory.md)
 - [Several targets in one application](guide/34-application-targets.md)
 - [Applications in one workspace](guide/33-workspaces.md)
-
-# Interaction and accessibility
-
-- [Accessibility basics](guide/15-accessibility.md)
-- [Accessible components](guide/16-accessible-components.md)
-- [Gestures](guide/38-gestures.md)
-- [Foldable phones](guide/21-foldable-phones.md)
 
 # Motion and media
 
@@ -106,7 +102,7 @@
 - [Real-time screens](guide/24-real-time.md)
   - [Long lists, a page at a time](guide/real-time/pages.md)
   - [Streams](guide/real-time/streams.md)
-  - [Signing in and out](guide/real-time/signing-in.md)
+  - [Sign-in on a live connection](guide/real-time/signing-in.md)
   - [Offline and reconnecting](guide/real-time/offline.md)
   - [Several servers and limits](guide/real-time/servers-and-limits.md)
   - [Channels and presence](guide/real-time/channels.md)
@@ -203,6 +199,7 @@
 
 # Reference
 
+- [Configuration](guide/03-configuration.md)
 - [Component API reference](reference/components.md)
 - [The crates](reference/crates.md)
 - [Component macros](reference/view.md)

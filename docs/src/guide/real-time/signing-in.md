@@ -1,4 +1,4 @@
-# Signing in and out
+# Sign-in on a live connection
 
 A screen that shows someone's private channels should show them the moment they sign in, and drop them the moment they sign out, without a reload.
 

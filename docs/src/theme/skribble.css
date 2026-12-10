@@ -1272,7 +1272,7 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 /* A heading with code chips in it gets room between its lines, so chips
  * on two lines don't touch. */
 .lk-article :is(h2, h3, h4):has(code) {
-	line-height: 1.4;
+	line-height: 1.3;
 }
 
 /* The rule's drawn stroke stops short of its box, so the box reaches past
@@ -2368,6 +2368,16 @@ kbd {
 	}
 }
 
+/* A list of links (the docs home's "Also in the docs") and a table's links
+ * are finger-high on a touch screen too: padding on an inline link widens
+ * what a tap hits without moving a line, and a long link still wraps. */
+@media (pointer: coarse) {
+	.lk-article li > a:only-child,
+	.lk-table td a {
+		padding-block: 0.6rem;
+	}
+}
+
 .lk-edit {
 	position: relative;
 	min-height: 1.5rem;
@@ -2514,6 +2524,42 @@ dialog.lk-search {
 		color: var(--sk-ink);
 		text-decoration: underline wavy var(--sk-coral) 1.5px;
 		text-underline-offset: 0.3em;
+	}
+}
+
+/* At 360px and less a query keeps room: the dialog nearly fills the
+ * width, the field's insets close up, and Close is a 44px cross (its name
+ * is still "Close search"). The word took a third of the field at 320px. */
+@media (max-width: 22.5rem) {
+	.lk-search {
+		width: calc(100vw - 1rem);
+	}
+
+	dialog.lk-search {
+		padding-inline: 0.6rem;
+	}
+
+	.lk-search-field {
+		gap: 0.45rem;
+		padding-inline: 0.6rem;
+	}
+
+	.lk-search-close {
+		justify-content: center;
+		min-width: 2.75rem;
+		padding-inline: 0;
+		color: var(--sk-ink);
+		font-size: 1.6rem;
+		line-height: 1;
+		text-decoration: none;
+	}
+
+	.lk-search-close::before {
+		content: "×" / "";
+	}
+
+	.lk-search-close .lk-search-close-word {
+		display: none;
 	}
 }
 
@@ -3506,6 +3552,19 @@ summary {
 
 	.lk-column::before {
 		left: -1.875rem;
+	}
+}
+
+/* Just past the drawer the gap closes up, so the reading column keeps
+ * about 52 characters a line beside a sidebar wide enough for its longest
+ * part names ("Services and notifications") on one line. */
+@media (min-width: 54.01rem) and (max-width: 64rem) {
+	.lk-layout {
+		column-gap: 3rem;
+	}
+
+	.lk-column::before {
+		left: -1.375rem;
 	}
 }
 

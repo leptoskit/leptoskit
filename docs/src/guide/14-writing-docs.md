@@ -116,7 +116,7 @@ Every `###` heading inside `<Steps>` becomes a numbered step.
 </Cards>
 ```
 
-Card links are checked like any other link.
+Card links are checked like any other link. Add `level="3"` (2 to 6) to make a card's title a heading of that level, so cards that are a page's entry points show in a screen reader's list of headings; pick the level under the heading the cards sit beneath.
 
 </Tab>
 <Tab label="Tabs">
