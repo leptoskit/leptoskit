@@ -837,8 +837,8 @@ pub(crate) async fn refuse_over_cap(
 	Err(rpc::Error::forbidden(if plan.is_free() {
 		format!(
 			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
-			 ({month}); nothing new ships, and its environments stay stopped until next month \
-			 {}. Their data, domains and secrets are kept",
+			 ({month}); {WHO_SEES_USAGE}. Nothing new ships, and its environments stay stopped \
+			 until next month {}. Their data, domains and secrets are kept",
 			organization.slug,
 			plan.id,
 			if sells { "or until it moves to a paid plan" } else { granted },
@@ -846,9 +846,9 @@ pub(crate) async fn refuse_over_cap(
 	} else if nothing_pays(plan, basis) {
 		format!(
 			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
-			 ({month}), and no subscription pays for more while the plan is granted; nothing new \
-			 ships, and its environments stay stopped until next month {}. Their data, domains \
-			 and secrets are kept",
+			 ({month}), and no subscription pays for more while the plan is granted; \
+			 {WHO_SEES_USAGE}. Nothing new ships, and its environments stay stopped until next \
+			 month {}. Their data, domains and secrets are kept",
 			organization.slug,
 			plan.id,
 			if sells { "or until a subscription pays for more" } else { granted },
@@ -856,14 +856,19 @@ pub(crate) async fn refuse_over_cap(
 	} else {
 		format!(
 			"spend_cap_reached: `{}`'s usage this month ({month}) has reached its spend cap \
-			 beyond what the `{}` plan includes. Owners, admins and billing members see it in \
-			 the console's Billing, or with `lk cloud usage`, and owners and billing members \
-			 raise the cap there. Nothing new ships, and its environments stay stopped until the \
-			 cap is raised or next month begins. Their data, domains and secrets are kept",
+			 beyond what the `{}` plan includes; {WHO_SEES_USAGE}, and owners and billing \
+			 members raise the cap there. Nothing new ships, and its environments stay stopped \
+			 until the cap is raised or next month begins. Their data, domains and secrets are \
+			 kept",
 			organization.slug, plan.id
 		)
 	}))
 }
+
+/// Who sees an organisation's usage, and where: the one phrase every
+/// spend-cap refusal uses, as the console's Billing words it.
+pub(crate) const WHO_SEES_USAGE: &str = "owners, admins and billing members see the usage in \
+	the console's Billing, or with `lk cloud usage`";
 
 /// `Forbidden` (`quota_exceeded`) when `account` has made as many unpaid
 /// organisations (on the starting plan, or on a live grant, with no
@@ -978,10 +983,10 @@ pub(crate) async fn refuse_another_project(
 
 	if count >= limit {
 		return Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: the `{}` plan allows {limit} project{}, and `{}` has {count}",
+			"quota_exceeded: the `{}` plan allows {limit} project{}, and the organisation has \
+			 {count}",
 			organization.plan,
 			if limit == 1 { "" } else { "s" },
-			organization.slug
 		)));
 	}
 
@@ -998,6 +1003,27 @@ pub(crate) async fn refuse_another_project(
 pub(crate) fn refuse_scale_above_plan(
 	shipping: &Shipping,
 	organization: &Org,
+	scale: &crate::projects::EnvironmentScale,
+) -> rpc::Result<()> {
+	refuse_changed_scale_above_plan(shipping, organization, None, scale)
+}
+
+/// [`refuse_scale_above_plan`] for an edit of `before`: only a process the
+/// edit changes, or names for the first time, is held to the plan. A
+/// process left as it was isn't refused, so an environment with several
+/// processes over its plan's limits is brought within them one process at
+/// a time, as the console's over-the-limits card offers; the edit that
+/// leaves none over is the one that starts it again
+/// (`deployments::apply_live_scale`).
+///
+/// # Errors
+///
+/// `Forbidden` (`quota_exceeded`) when a process the edit changes asks for
+/// more than the plan allows.
+pub(crate) fn refuse_changed_scale_above_plan(
+	shipping: &Shipping,
+	organization: &Org,
+	before: Option<&crate::projects::EnvironmentScale>,
 	scale: &crate::projects::EnvironmentScale,
 ) -> rpc::Result<()> {
 	if let Some(error) = unpriced_error(shipping, organization) {
@@ -1042,10 +1068,14 @@ pub(crate) fn refuse_scale_above_plan(
 		Ok(())
 	};
 
-	check_process("app", &scale.app)?;
+	if before.is_none_or(|before| before.app != scale.app) {
+		check_process("app", &scale.app)?;
+	}
 
 	for (name, service) in &scale.services {
-		check_process(name, service)?;
+		if before.is_none_or(|before| before.services.get(name) != Some(service)) {
+			check_process(name, service)?;
+		}
 	}
 
 	Ok(())
@@ -1108,11 +1138,10 @@ pub(crate) async fn refuse_another_domain(
 			)
 		} else {
 			format!(
-				"quota_exceeded: the `{}` plan allows {limit} custom domain{}, and `{}` has that \
-				 many over all its projects",
+				"quota_exceeded: the `{}` plan allows {limit} custom domain{}, and the \
+				 organisation has that many over all its projects",
 				organization.plan,
 				if limit == 1 { "" } else { "s" },
-				organization.slug
 			)
 		}));
 	}

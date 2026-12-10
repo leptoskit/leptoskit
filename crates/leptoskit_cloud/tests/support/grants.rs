@@ -2047,6 +2047,141 @@ pub async fn a_deploy_that_fits_starts_an_oversized_environment(app: &App) {
 	assert_eq!(placement().await.suspended_reason, None);
 }
 
+/// An environment stopped with two processes over its plan's limits is
+/// brought within them one process at a time, as the console's card offers
+/// a command for each: an edit is held to the plan only for the process it
+/// changes, the stop holds while one is still over, and the edit that
+/// brings the last one within the plan starts it again.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn each_process_is_brought_within_the_plan_in_turn(app: &App) {
+	let shop = Shop::open(app).await;
+	let (org, ana, ops) = (shop.org.as_str(), shop.as_ana(), shop.as_ops());
+	let placement = || async {
+		Placement::query()
+			.first(&app.system())
+			.await
+			.expect("placement")
+			.expect("placement exists")
+	};
+	let scale = |app_size: &str, worker_size: &str| {
+		let process = |size: &str| {
+			if size == "xs" {
+				json!({ "size": "xs", "min": 0, "max": 1, "sleep": "when-idle" })
+			} else {
+				json!({ "size": size, "min": 1, "max": 1, "sleep": "never" })
+			}
+		};
+		json!({ "app": process(app_size), "services": { "worker": process(worker_size) } })
+	};
+	let update = |scale: Value| async move {
+		let revision = app
+			.call(
+				"environments",
+				json!({ "organization": org, "project": "notes" }),
+				ana,
+			)
+			.await
+			.expect(200)
+			.json()[0]["revision"]
+			.as_i64()
+			.expect("a revision");
+		app.call(
+			"update_environment",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"revision": revision,
+				"scale": scale,
+			}),
+			ana,
+		)
+		.await
+	};
+
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "days": 1 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	update(scale("m", "m")).await.expect(200);
+	// An app with a `worker` service, so both are processes it runs.
+	let digest = shop.upload(b"two-over").await;
+	shop.deploy(
+		"production",
+		&digest,
+		json!({ "database": "sqlite", "services": { "worker": {} } }),
+	)
+	.await
+	.expect(200);
+	let build = shop.build.take().await;
+	let mut built = shipping::built(&build, b"two-over", &[]);
+	built["processes"]
+		.as_array_mut()
+		.expect("processes")
+		.push(json!({
+			"name": "worker",
+			"command": ["/app/server", "worker"],
+			"port": 8081,
+			"ready_path": "/readyz",
+			"live_path": "/healthz",
+		}));
+	shop.build.finish(&build, built).await.expect(200);
+	let release = shop.cluster.take().await;
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+
+	// The grant ends: the sweep stops it over Hobby's limits.
+	ends_now(app, org).await;
+	app.control.sweep().await.expect("sweep");
+	assert_eq!(
+		placement().await.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	let suspend = shop.cluster.take().await;
+	assert_eq!(suspend["input"]["kind"], "suspend_environment");
+	shop.cluster
+		.finish(
+			&suspend,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// The app's command: kept, though the worker is still over, and the
+	// environment stays stopped.
+	update(scale("xs", "m")).await.expect(200);
+	assert_eq!(
+		placement().await.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	assert!(shop.cluster.claim().await.is_none());
+
+	// A change that keeps the worker over is still refused.
+	update(scale("xs", "l"))
+		.await
+		.refused(403, "quota_exceeded");
+
+	// The worker's command: nothing is over now, and it starts again.
+	update(scale("xs", "xs")).await.expect(200);
+	assert_eq!(placement().await.suspended_reason, None);
+	let release = shop.cluster.take().await;
+	assert_eq!(release["input"]["kind"], "release");
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+	assert_eq!(placement().await.suspended_reason, None);
+}
+
 /// Concurrent check-then-insert mutations on unique keys retry against the
 /// committed state instead of surfacing a raw `409 Conflict`, while real
 /// conflicts such as `slug_taken` are preserved.

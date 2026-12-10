@@ -226,8 +226,8 @@ pub fn build(
 		EnvironmentFrame::NotFound(missing) => vec![not_here(missing)],
 		EnvironmentFrame::Environment(place) => {
 			let sections = sections(route, place);
-			// The sections are tabs on a hairline, the current one in ink over
-			// a coral bar lying on the hairline, as the shared language marks
+			// The sections are tabs on a dashed rule, the current one in ink
+			// over a coral bar lying on the rule, as the shared language marks
 			// a chosen tab and as the drop-ins' tabs draw it: the bar starts
 			// on the page's edge and the words sit in by the tab's padding.
 			// It sits a little closer to the switcher than the page's gap: the
@@ -264,7 +264,9 @@ pub fn build(
 					)
 			});
 
-			vec![
+			// Without the tabs (someone who can't see the app's users), no
+			// empty row takes a gap of its own under the pills.
+			[Some(
 				View()
 					.class("flex-col gap-3")
 					.child(
@@ -306,9 +308,12 @@ pub fn build(
 						}
 						.build(),
 					),
-				nav.unwrap_or_else(View),
-				View().class("flex-col gap-6 w-full").children(children),
-			]
+			),
+			nav,
+			Some(View().class("flex-col gap-6 w-full").children(children))]
+			.into_iter()
+			.flatten()
+			.collect()
 		}
 	};
 
@@ -583,9 +588,9 @@ fn in_the_terminal(
 			rows.push(if let Some(reason) = suspended {
 				TerminalRow::new(
 					if reason == SuspendReason::IdleHibernation {
-						"Read the last lines it logged before it hibernated, from the past week"
+						"Read the last lines it logged before it hibernated"
 					} else {
-						"Read the last lines it logged before it stopped, from the past week"
+						"Read the last lines it logged before it stopped"
 					},
 					vec![here("lk cloud logs --since-minutes 10080")],
 				)
@@ -645,8 +650,7 @@ fn in_the_terminal(
 			&console,
 			&organization,
 			&environment.name,
-			Some(environment.scale.app.size),
-			"its",
+			&environment.scale.app,
 			|command| super::command_here(&console, None, command),
 		));
 	}

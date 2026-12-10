@@ -1635,6 +1635,15 @@ mod grants {
 		}
 	}
 
+	#[tokio::test]
+	async fn each_process_is_brought_within_the_plan_in_turn() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting_with_scale_limits(&till)).await;
+			grants::each_process_is_brought_within_the_plan_in_turn(&app).await;
+		}
+	}
+
 	#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 	async fn concurrent_grant_and_invite_mutations_retry_unique_races() {
 		if let Some((_postgres, db)) = db().await {

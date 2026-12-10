@@ -345,8 +345,9 @@ pub(crate) fn command_here(
 /// A card of things done from a terminal: what each does, then the commands
 /// that do it, one copyable line each, and the guide's list of them all.
 /// A row that can't be undone comes last, set apart. Below `lg` (phones
-/// and tablets) the list is folded under a button, so the page's own
-/// content comes first.
+/// and tablets) a list of more than two commands is folded under a button,
+/// so the page's own content comes first; two or fewer are shown as they
+/// are.
 pub(crate) fn terminal_card(
 	console: &Console,
 	id: &str,
@@ -362,11 +363,15 @@ pub(crate) fn terminal_card(
 	let (kept, dangerous): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| !row.danger);
 	// One name, open or not, for what it holds: aria-expanded says which
 	// way it's turned, and the chevron shows it.
-	let words = if pinned.is_empty() {
-		format!("All {count} commands")
-	} else {
-		format!("The other {count} commands")
+	let words = match (pinned.is_empty(), count) {
+		(true, _) => format!("All {count} commands"),
+		(false, 1) => "The other command".to_owned(),
+		(false, 2) => "The other two commands".to_owned(),
+		(false, _) => format!("The other {count} commands"),
 	};
+	// A short list is no longer than the button that would fold it.
+	let folds = count > 2;
+	let is_shown = is_shown || !folds;
 	let toggle = Pressable(words.clone())
 		.class(style::BUTTON_QUIET)
 		.class(style::PRESS)
@@ -399,7 +404,9 @@ pub(crate) fn terminal_card(
 				.accessibility_label("Start here")
 				.children(pinned.into_iter().map(move |row| terminal_row(row, copied)))
 		}))
-		.child(focus_ring(console.focus, &format!("{id}-toggle"), toggle).class("lg:hidden"))
+		.children(
+			folds.then(|| focus_ring(console.focus, &format!("{id}-toggle"), toggle).class("lg:hidden")),
+		)
 		.child(
 			View()
 				.id(list_id)
@@ -453,6 +460,16 @@ pub(crate) fn terminal_card(
 }
 
 fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
+	// A row with nothing to run is a note: a sentence in the body's words,
+	// its link right under it.
+	if row.commands.is_empty() {
+		return View()
+			.class("flex-col gap-1")
+			.role(Role::ListItem)
+			.test_id("row-note")
+			.child(crate::components::prose(&row.what, style::SECONDARY))
+			.children(row.link.map(|(label, href)| link(label, href)));
+	}
 	View()
 		.class("flex-col gap-2")
 		.role(Role::ListItem)
@@ -536,9 +553,10 @@ pub(crate) fn scale_limits(limits: &leptoskit_cloud::billing::PlanLimits) -> Opt
 	use leptoskit_cloud::size::Size;
 
 	let sizes = limits.max_size.map(|largest| match largest {
-		Size::Xs => "size `xs`".to_owned(),
-		Size::S => "size `xs` or `s`".to_owned(),
-		largest => format!("sizes `xs` to `{largest}`"),
+		// A no-break space keeps "size" on the line of its chip.
+		Size::Xs => "size\u{a0}`xs`".to_owned(),
+		Size::S => "size\u{a0}`xs` or `s`".to_owned(),
+		largest => format!("sizes\u{a0}`xs` to `{largest}`"),
 	});
 	// A plan that asks for sleep says so with its instances, so a scale
 	// that stays awake reads as what's over.
@@ -564,28 +582,46 @@ pub(crate) fn scale_limits(limits: &leptoskit_cloud::billing::PlanLimits) -> Opt
 }
 
 /// How to change an environment's scale, within the limits of the plan
-/// `organization` is on: the example never asks for more than the plan
-/// allows. On a plan that allows one size and one instance there's nothing to
-/// change, so the row says what the plan runs and leads to Billing.
-/// `command` scopes the example; `whose` is whose scale it is, "its" or
-/// "an environment's".
+/// `organization` is on. The example is a real change the plan allows, and
+/// its words say what it does: the app moves to the size beside its own,
+/// smaller where it can be, or, on a plan with one size, to another number
+/// of instances. On a plan that allows one size and one instance there's
+/// nothing to change, so the row says what the plan runs and leads to
+/// Billing. `command` scopes the example.
 pub(crate) fn scale_row(
 	console: &Console,
 	organization: &str,
 	environment: &str,
-	current: Option<leptoskit_cloud::size::Size>,
-	whose: &str,
+	current: &leptoskit_cloud::projects::ProcessScale,
 	command: impl Fn(&str) -> String,
 ) -> TerminalRow {
 	use leptoskit_cloud::size::Size;
 
+	let neighbour = |largest: Size| {
+		let index = Size::ALL.iter().position(|size| *size == current.size).unwrap_or(0);
+		let smaller = index.checked_sub(1).map(|index| Size::ALL[index]);
+		let larger = Size::ALL.get(index + 1).copied().filter(|size| *size <= largest);
+		smaller.or(larger)
+	};
+	let resize = |to: Size, allows: &str| {
+		TerminalRow::new(
+			format!(
+				"Run it at `{to}`, {} than `{}` now; {allows}",
+				if to < current.size { "smaller" } else { "larger" },
+				current.size
+			),
+			vec![command(&format!("lk cloud env update {environment} --size {to}"))],
+		)
+	};
+
 	let Some(plan) = plan_of(console, organization) else {
-		return TerminalRow::new(
-			format!("Change {whose} scale: sizes run from `xs` to `xl`"),
-			vec![command(&format!(
-				"lk cloud env update {environment} --size m --min 1 --max 3 --sleep never"
-			))],
-		);
+		return match neighbour(Size::Xl) {
+			Some(to) => resize(to, "sizes run from `xs` to `xl`"),
+			None => TerminalRow::new(
+				"Change its scale: sizes run from `xs` to `xl`",
+				vec![command(&format!("lk cloud env update {environment} --size s"))],
+			),
+		};
 	};
 	let limits = plan.limits;
 	let largest = limits.max_size.unwrap_or(Size::Xl);
@@ -612,16 +648,32 @@ pub(crate) fn scale_row(
 		};
 	}
 
-	let scale = fitting_scale(&limits, current);
-	// What the plan allows, in the words Billing's plan card uses, its
-	// sleep included, so the example's `--sleep` reads as asked for.
-	let what = scale_limits(&limits).map_or_else(
-		|| format!("Change {whose} scale: on {}, sizes run from `xs` to `{largest}`", plan.name),
-		|allowed| format!("Change {whose} scale: {} allows {allowed}", plan.name),
+	// What the plan allows, in the words Billing's plan card uses.
+	let allows = scale_limits(&limits).map_or_else(
+		|| format!("on {}, sizes run from `xs` to `{largest}`", plan.name),
+		|allowed| format!("{} allows {allowed}", plan.name),
 	);
+	if over_plan(current, &limits) {
+		return TerminalRow::new(
+			format!("Bring it within its plan: {allows}"),
+			vec![command(&format!(
+				"lk cloud env update {environment} {}",
+				fitting_scale(&limits, Some(current.size))
+			))],
+		);
+	}
+	if let Some(to) = neighbour(largest) {
+		return resize(to, &allows);
+	}
+	// One size: the number of instances is what changes.
+	let to = if current.max > 1 { 1 } else { most };
 	TerminalRow::new(
-		what,
-		vec![command(&format!("lk cloud env update {environment} {scale}"))],
+		format!(
+			"Let it run up to {to} instance{}, {} than now; {allows}",
+			if to == 1 { "" } else { "s" },
+			if to < current.max { "fewer" } else { "more" },
+		),
+		vec![command(&format!("lk cloud env update {environment} --max {to}"))],
 	)
 }
 

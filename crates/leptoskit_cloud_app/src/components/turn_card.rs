@@ -452,7 +452,7 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 				turned.blur(&blur_id);
 				EventOutcome::Unhandled
 			})
-			.child(View().class(style::UNDERSIDE_COPY_FACE).child(Text(state.label()))),
+			.child(View().class(style::UNDERSIDE_COPY_FACE).test_id("copy-face").child(Text(state.label()))),
 			super::command_block::copied_note(state, style::UNDERSIDE_COPY_NOTE),
 		)
 	});

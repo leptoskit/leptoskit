@@ -405,7 +405,12 @@ pub(crate) async fn update_environment(
 		.check()
 		.map_err(|error| rpc::Error::invalid(format!("invalid_scale: {error}")))?;
 	let services = services(cx.context())?;
-	super::billing::refuse_scale_above_plan(services.shipping(), &access.organization, &scale)?;
+	super::billing::refuse_changed_scale_above_plan(
+		services.shipping(),
+		&access.organization,
+		Some(&row.scale.0),
+		&scale,
+	)?;
 
 	if row.scale.0 != scale {
 		row.scale = Json(scale);

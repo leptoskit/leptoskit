@@ -1904,10 +1904,12 @@ fn rescale_processes(
 /// A spend-cap suspension holds against a scale edit: it would queue a
 /// release that wakes the environment, and only the sweep's resume and
 /// `wake_environment`, which re-check the cap first, may end it. A plan
-/// limit ends here: `update_environment` refused a scale the plan doesn't
-/// allow before it saved this one, so the release that applies it starts
-/// the environment again within the plan, as the refusals say ("change its
-/// scale to one the plan allows"); the answer is `true` then. An idle
+/// limit ends here once every process fits: `update_environment` held each
+/// process it changed to the plan before it saved this scale, and
+/// `apply_live_scale` queues nothing while one it left alone is still over,
+/// so the release that applies the last fix starts the environment again
+/// within the plan, as the refusals say ("change its scale to one the plan
+/// allows"); the answer is `true` then. An idle
 /// hibernation is one a release may end too. The cap's refusal is the one
 /// `wake_environment` gives, and a scale edit takes no other operation's
 /// turn.
@@ -1924,12 +1926,12 @@ async fn refuse_suspended_scale(
 	match placement.suspended_reason.as_deref() {
 		None | Some("idle_hibernation" | "plan_limit_exceeded") => {}
 		Some("spend_cap_reached") => {
-			return Err(rpc::Error::conflict(
+			return Err(rpc::Error::conflict(format!(
 				"spend_cap_reached: the organisation has used what its plan and its cap allow \
-				 this month; this environment starts again next month, or once its plan or its \
-				 cap allows more (owners, admins and billing members see which in Billing, or with \
-				 `lk cloud usage`)",
-			));
+				 this month; {}. This environment starts again next month, or once its plan or \
+				 its cap allows more",
+				super::billing::WHO_SEES_USAGE
+			)));
 		}
 		Some(other) => {
 			return Err(rpc::Error::conflict(format!(
@@ -1979,6 +1981,18 @@ pub(crate) async fn apply_live_scale(
 		return Ok(());
 	};
 	let lifts = refuse_suspended_scale(cx.tx(), &placement, environment).await?;
+	let services = services(cx.context())?;
+	if let Err(over) = super::billing::refuse_scale_above_plan(
+		services.shipping(),
+		&access.organization,
+		&environment.scale.0,
+	) {
+		// Stopped over the plan's limits, a process the edit left alone is
+		// still over: the edit is kept, and the stop holds until the edit
+		// that brings the last one within them. A running environment
+		// takes no release with a process over its plan.
+		return if lifts { Ok(()) } else { Err(over) };
+	}
 	let (Some(build), Some(mut spec)) = (live.build.0.clone(), live.spec.0.clone()) else {
 		return Ok(());
 	};
@@ -1994,7 +2008,6 @@ pub(crate) async fn apply_live_scale(
 		return Ok(());
 	}
 
-	let services = services(cx.context())?;
 	if is_scaling_up(&previous_processes, &spec.processes) {
 		super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
 	}
@@ -3140,12 +3153,12 @@ pub(crate) async fn wake_environment(
 			});
 		}
 		Some("spend_cap_reached") => {
-			return Err(rpc::Error::conflict(
+			return Err(rpc::Error::conflict(format!(
 				"spend_cap_reached: the organisation has used what its plan and its cap allow \
-				 this month; this environment starts again next month, or once its plan or its \
-				 cap allows more (owners, admins and billing members see which in Billing, or with \
-				 `lk cloud usage`)",
-			));
+				 this month; {}. This environment starts again next month, or once its plan or \
+				 its cap allows more",
+				super::billing::WHO_SEES_USAGE
+			)));
 		}
 		Some("plan_limit_exceeded") => {
 			return Err(rpc::Error::conflict(

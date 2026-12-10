@@ -578,8 +578,19 @@ pub(super) fn logs_text(result: &Value) -> String {
 		.map(Vec::as_slice)
 		.unwrap_or_default();
 	if lines.is_empty() {
-		return "No log lines in that window. Pass `--since-minutes` to read further back."
-			.to_owned();
+		// The server reads no further back than it keeps logs, whatever
+		// `--since-minutes` asks, so the hint says how far that is.
+		return match result.get("retention_days").and_then(Value::as_u64) {
+			Some(1) => "No log lines in that window. This cloud keeps a day of them; pass \
+			            `--since-minutes` to read further back within it."
+				.to_owned(),
+			Some(days @ 2..) => format!(
+				"No log lines in that window. This cloud keeps {days} days of them; pass \
+				 `--since-minutes` to read further back within those."
+			),
+			_ => "No log lines in that window. Pass `--since-minutes` to read further back."
+				.to_owned(),
+		};
 	}
 	lines
 		.iter()

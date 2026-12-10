@@ -283,10 +283,19 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 						))
 						.class(style::SECONDARY),
 					),
-				crate::components::link(
-					"See the members and their roles in Organisation settings →",
-					format!("/{org}/settings/organization"),
-				),
+				View()
+					.class("flex-col gap-1")
+					.child(crate::components::link(
+						"See the members and their roles in Organisation settings →",
+						format!("/{org}/settings/organization"),
+					))
+					// A phone has no rail: the way to another organisation,
+					// as the creator's page ends with it.
+					.children(several.then(|| {
+						View()
+							.class("flex md:hidden")
+							.child(crate::components::link("Your organisations →", "/organizations"))
+					})),
 				crate::components::plan_terms(plan),
 			]));
 	}

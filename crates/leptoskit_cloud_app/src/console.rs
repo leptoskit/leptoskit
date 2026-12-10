@@ -1669,8 +1669,8 @@ mod tests {
 	#[test]
 	fn a_plan_is_named_as_the_console_names_it() {
 		assert_eq!(
-			plain_sentence("the `hobby` plan allows 3 projects, and `ana` has 3"),
-			"The Hobby plan allows 3 projects, and ana has 3."
+			plain_sentence("the `hobby` plan allows 3 projects, and the organisation has 3"),
+			"The Hobby plan allows 3 projects, and the organisation has 3."
 		);
 		assert_eq!(plain_sentence("the `lk` command"), "The lk command.");
 	}

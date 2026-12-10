@@ -193,10 +193,18 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 						))
 						.class(style::SECONDARY),
 					),
-				link(
-					"See the members and their roles in Organisation settings →",
-					format!("/{}/settings/organization", organization.slug),
-				),
+				// The members, then the way back, as the creator's page
+				// ends with it.
+				View()
+					.class("flex-col gap-1")
+					.child(link(
+						"See the members and their roles in Organisation settings →",
+						format!("/{}/settings/organization", organization.slug),
+					))
+					.child(link(
+						format!("Projects in {} →", organization.name),
+						format!("/{}", organization.slug),
+					)),
 			]
 		}
 		NewProjectPage::Ready { organization, form } => vec![
@@ -393,10 +401,19 @@ fn empty_form(
 		create,
 	);
 
-	let address = if form.slug.is_empty() {
-		format!("/{}/…", organization.slug)
+	// Before a name is typed, the hint gives an example rather than a cut-off
+	// address ("…" reads as code that was cut short).
+	let hint = if form.slug.is_empty() {
+		format!(
+			"3 to 40 lower-case letters, digits and hyphens, such as `my-app`; its address is \
+			 then `/{}/my-app`",
+			organization.slug
+		)
 	} else {
-		format!("/{}/{}", organization.slug, form.slug)
+		format!(
+			"3 to 40 lower-case letters, digits and hyphens. Its address: `/{}/{}`",
+			organization.slug, form.slug
+		)
 	};
 
 	View()
@@ -428,12 +445,7 @@ fn empty_form(
 			form.slug_problem
 				.as_deref()
 				.filter(|_| form.slug_refused || new.slug.get().is_some() || new.tried.get()),
-			crate::components::prose(
-				&format!(
-					"3 to 40 lower-case letters, digits and hyphens. Its address: `{address}`"
-				),
-				style::MUTED,
-			),
+			crate::components::prose(&hint, style::MUTED),
 		))
 		.children(form.problem.as_ref().map(|text| problem(text.clone())))
 		.child(focus_ring(

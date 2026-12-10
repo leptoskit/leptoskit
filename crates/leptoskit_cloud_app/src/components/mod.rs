@@ -430,8 +430,9 @@ pub fn plain_button(
 			}
 		});
 
-	// Words alone fade when pressed, as a link does; the others take the
-	// sunken fill their own classes give them.
+	// Every kind gives way a pixel when pressed: words alone take the press
+	// here, the framed kinds carry it in their own classes, and a raised
+	// button moves onto its block.
 	if kind == Kind::Quiet {
 		button = button.class(style::PRESS);
 	}

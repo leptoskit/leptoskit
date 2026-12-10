@@ -166,7 +166,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		}
 		Part::SecondaryButton | Part::ProviderButton => {
 			"self-start border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
-			 hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]"
+			 hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-surface)] active:translate-y-px"
 		}
 		// 15px, the body size; a touch screen's fields are 16px
 		// (`style::document_css`), so iOS doesn't zoom in on focus.
@@ -194,7 +194,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-transparent \
 			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink-3)] hover:bg-transparent \
 			 hover:text-[var(--cloud-ink)] active:text-[var(--cloud-ink)] \
-			 active:bg-[var(--cloud-sunken)]"
+			 active:bg-transparent active:translate-y-px"
 		}
 		Part::NavigationItemActive => {
 			"min-h-11 -mb-px justify-start rounded-none border-b-[3px] border-[var(--cloud-coral)] \
@@ -209,7 +209,8 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// in the code face.
 		Part::Choice => {
 			"rounded-lg border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
-			 text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]"
+			 text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-surface)] \
+			 active:translate-y-px"
 		}
 		// A chosen toggle: ink on the well, with the drawn check the
 		// console's style puts before its name. The line stays 1px, so a
@@ -220,15 +221,15 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::DangerButton => {
 			"min-h-11 self-start rounded-lg border border-[var(--cloud-bad)] \
 			 bg-[var(--cloud-surface)] px-4 py-2 text-[15px] text-[var(--cloud-bad)] \
-			 hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]"
+			 hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-surface)] active:translate-y-px"
 		}
 		Part::MenuItem => {
 			"rounded-lg text-[15px] text-[var(--cloud-ink)] hover:bg-[var(--cloud-sunken)] \
-			 active:bg-[var(--cloud-sunken)]"
+			 active:bg-transparent active:translate-y-px"
 		}
 		Part::MenuItemDanger => {
 			"rounded-lg text-[15px] text-[var(--cloud-bad)] hover:bg-[var(--cloud-sunken)] \
-			 active:bg-[var(--cloud-sunken)]"
+			 active:bg-transparent active:translate-y-px"
 		}
 		// A secret in a well, as the console's commands are, at the size an
 		// identifier standing alone is (`style::FIGURE`).

@@ -290,15 +290,12 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 							.map(|allows| crate::components::prose(&allows, style::SECONDARY)),
 					)
 					.child(Text(who).class(style::SECONDARY))
-					// Who they are is on the organisation's Members tab; a
-					// cloud's operators aren't, so there's no list to send
-					// anyone to for them.
-					.children((*sells != Some(false)).then(|| {
-						crate::components::link(
-							"See the members and their roles in Organisation settings →",
-							format!("/{}/settings/organization", organization.slug),
-						)
-					})),
+					// Who sees Billing is on the organisation's Members
+					// tab, as every role-bound page says.
+					.child(crate::components::link(
+						"See the members and their roles in Organisation settings →",
+						format!("/{}/settings/organization", organization.slug),
+					)),
 			]
 		}
 		BillingPage::Billing(billing) => {
@@ -427,6 +424,10 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		],
 	};
 
+	// In the order the first-run plan card has (`components::plan_terms`):
+	// what's included, what the plan allows, then what happens once it's
+	// used up.
+	let mut used_up_line = None;
 	if let Some((Some(currency), offered)) = &offered
 		&& offered.included_usage > 0
 	{
@@ -442,7 +443,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 			Load::Ready(UsageReport { cost: UsageCost::Bill(bill), .. }) if bill.cap_reached
 		);
 		if offered.monthly == Some(0) && subscription.grant.is_none() && !used_up {
-			lines.push(Text(crate::data::USED_UP).class(style::SECONDARY));
+			used_up_line = Some(Text(crate::data::USED_UP).class(style::SECONDARY));
 		}
 	}
 
@@ -454,6 +455,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	{
 		lines.push(crate::components::prose(&allows, style::SECONDARY));
 	}
+	lines.extend(used_up_line);
 
 	if let Some((tone, sentence)) = standing(subscription, &crate::data::free_plan(plans)) {
 		lines.push(status_word(tone, sentence));

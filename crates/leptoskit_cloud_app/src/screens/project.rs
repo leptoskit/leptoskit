@@ -248,22 +248,14 @@ fn from_your_terminal(
 			.pinned(),
 		);
 	}
+	// An environment's scale is changed from its own page, where the
+	// example starts from the scale it has.
 	if may(Permission::ManageEnvironments) {
-		rows.extend([
-			TerminalRow::new(
-				"Add another environment, its name in place of `<name>`; for a throwaway one, such \
-				 as for a pull request, use `--kind preview` instead of `--kind staging`",
-				vec![scope.command("lk cloud env create <name> --kind staging")],
-			),
-			super::scale_row(
-				console,
-				&organization.slug,
-				"<name>",
-				None,
-				"an environment's",
-				|command| scope.command(command),
-			),
-		]);
+		rows.push(TerminalRow::new(
+			"Add another environment, its name in place of `<name>`; for a throwaway one, such as \
+			 for a pull request, use `--kind preview` instead of `--kind staging`",
+			vec![scope.command("lk cloud env create <name> --kind staging")],
+		));
 	}
 	if may(Permission::DeleteProject) {
 		rows.push(TerminalRow::danger(

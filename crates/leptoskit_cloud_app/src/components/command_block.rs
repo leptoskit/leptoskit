@@ -117,7 +117,7 @@ impl CommandBlock {
 							let text = text.clone();
 							move || copy(&text, copied)
 						})
-						.child(View().class(style::COPY_FACE).child(Text(state.label()))),
+						.child(View().class(style::COPY_FACE).test_id("copy-face").child(Text(state.label()))),
 					),
 			)
 			.child(View().class(style::RULE_ACROSS).aria_hidden(true))
@@ -165,7 +165,7 @@ impl CommandLine {
 								let text = self.command.clone();
 								move || copy(&text, copied)
 							})
-							.child(View().class(style::COPY_FACE).child(Text(state.label()))),
+							.child(View().class(style::COPY_FACE).test_id("copy-face").child(Text(state.label()))),
 					),
 			)
 			.child(copied_note(state, style::COPY_NOTE))

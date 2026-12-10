@@ -293,6 +293,13 @@ async fn a_deploy_that_fits_starts_an_oversized_environment() {
 }
 
 #[tokio::test]
+async fn each_process_is_brought_within_the_plan_in_turn() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::each_process_is_brought_within_the_plan_in_turn(&app).await;
+}
+
+#[tokio::test]
 async fn concurrent_grant_and_invite_mutations_retry_unique_races() {
 	let till = support::subscriptions::Till::default();
 	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
