@@ -29,14 +29,9 @@
 - [Toasts](guide/33-toasts.md)
 - [Images and other assets](guide/36-assets.md)
 - [Fonts](guide/42-fonts.md)
+- [Localization](guide/19-localization.md)
 - [Gestures](guide/38-gestures.md)
 - [Foldable phones](guide/21-foldable-phones.md)
-
-# Accessibility and localization
-
-- [Accessibility basics](guide/15-accessibility.md)
-- [Accessible components](guide/16-accessible-components.md)
-- [Localization](guide/19-localization.md)
 
 # Platforms
 
@@ -77,6 +72,11 @@
 - [Game engine](guide/39-game-engine.md)
 - [Augmented reality on phones](guide/34-augmented-reality.md)
 - [VR and AR on headsets](guide/35-headsets.md)
+
+# Accessibility
+
+- [Accessibility basics](guide/15-accessibility.md)
+- [Accessible components](guide/16-accessible-components.md)
 
 # Backend and data
 

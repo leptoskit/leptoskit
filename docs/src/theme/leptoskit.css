@@ -72,11 +72,18 @@
 	 * does. */
 	color: var(--sk-prose);
 	font-size: 1.3rem;
+	line-height: 1.5;
 }
 
 @media (max-width: 54rem) {
 	.lk-hero-copy > p:not(.lk-hero-actions) {
 		font-size: 1.15rem;
+	}
+}
+
+@media (max-width: 40rem) {
+	.lk-hero-copy > p:not(.lk-hero-actions) {
+		font-size: 1.075rem;
 	}
 }
 

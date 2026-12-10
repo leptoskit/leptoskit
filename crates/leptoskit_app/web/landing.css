@@ -122,6 +122,9 @@
 	--link-hover: var(--sk-coral-text);
 	--mint: var(--sk-mint);
 	--line: var(--sk-rule);
+	/* One leading for the page's 16px prose (notes, figures' sentences,
+	 * steps, cards), the docs' body leading. */
+	--leading-prose: 1.65;
 	--display: var(--sk-font);
 	--body: var(--sk-font);
 	--code: var(--sk-mono);
@@ -762,7 +765,7 @@ html {
 	/* A step up from the section ledes (18px), to 20px on a laptop. */
 	max-width: 500px;
 	font-size: clamp(1.15rem, 0.95rem + 0.4vw, 1.25rem);
-	line-height: 1.65;
+	line-height: 1.5;
 	color: var(--prose);
 }
 #hero-actions, #start-actions {
@@ -1737,7 +1740,7 @@ html {
 /* The device is centred in the room above its caption, and the caption
  * sits on the tile's foot, so captions keep one line as the stage turns
  * whatever the device's height. */
-#scenes > div {
+#scenes > li {
 	position: relative;
 	display: grid;
 	grid-template-rows: 1fr auto;
@@ -1758,7 +1761,7 @@ html {
  * in the dot grid, so the stage still changes colour as it turns. The
  * feature cards take one lightness of their own hue (--hue). */
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) #scenes > div {
+	:root:not([data-theme="light"]) #scenes > li {
 		background:
 			radial-gradient(
 				color-mix(in oklch, var(--tint-dark, var(--tint)) 60%, transparent) 1px,
@@ -1791,7 +1794,7 @@ html {
 		color: oklch(0.84 0.1 var(--hue));
 	}
 }
-:root[data-theme="dark"] #scenes > div {
+:root[data-theme="dark"] #scenes > li {
 	background:
 		radial-gradient(
 			color-mix(in oklch, var(--tint-dark, var(--tint)) 60%, transparent) 1px,
@@ -1863,7 +1866,7 @@ html {
 #scene-harmonyos {
 	--tint: color-mix(in oklab, var(--sk-sky) 50%, var(--sk-mint));
 }
-#scenes > div::after {
+#scenes > li::after {
 	content: "";
 	position: absolute;
 	pointer-events: none;
@@ -2059,7 +2062,7 @@ html {
 			container-type: size;
 			font-size: clamp(9px, 2svh, 17px);
 		}
-		#scenes > div {
+		#scenes > li {
 			position: absolute;
 			inset: 0;
 			min-height: 0;
@@ -2163,9 +2166,10 @@ html {
 #studio-board {
 	position: relative;
 	display: grid;
-	/* The card's pane a little wider than the code's, whose lines are
-	 * short: neither pane holds a wide strip of empty paper. */
-	grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+	/* The card's pane about as wide as its 28rem column and padding, the
+	 * rest to the code: at 1.1fr the card's pane held a third of itself
+	 * as empty paper beside the card. */
+	grid-template-columns: minmax(0, 0.75fr) minmax(0, 1fr);
 	gap: 1px;
 	border-radius: var(--sk-wobbly-small);
 }
@@ -2339,7 +2343,7 @@ html {
 #demo-description {
 	color: var(--prose);
 	font-size: 1rem;
-	line-height: 1.6;
+	line-height: var(--leading-prose);
 }
 #demo-increment {
 	padding: 0.8rem 1rem;
@@ -2364,7 +2368,7 @@ html {
  * column starts at the pane's padding, as the code's does beside it, so
  * the two captions share their line and their inset. */
 #preview-panel {
-	--preview-column: 25rem;
+	--preview-column: 28rem;
 }
 #preview-caption,
 #preview-note,
@@ -2378,7 +2382,7 @@ html {
 	margin: 0;
 	color: var(--prose);
 	font-size: 1rem;
-	line-height: 1.6;
+	line-height: var(--leading-prose);
 }
 
 /* The journey and the foundations ----------------------------------------- */
@@ -2407,7 +2411,7 @@ html {
 [id^="proof-"][id$="-label"] {
 	color: var(--prose);
 	font-size: 1rem;
-	line-height: 1.6;
+	line-height: var(--leading-prose);
 }
 #proof-figures > li {
 	position: relative;
@@ -2454,7 +2458,7 @@ html {
 	max-width: 32.5rem;
 	color: var(--prose);
 	font-size: 1rem;
-	line-height: 1.65;
+	line-height: var(--leading-prose);
 }
 /* Under the figures' columns, how to read them takes the first two and
  * its link the third, level with its first line, so no column of the
@@ -2558,7 +2562,7 @@ html {
 [id^="step-0"][id$="-description"] {
 	color: var(--prose);
 	font-size: 1rem;
-	line-height: 1.7;
+	line-height: var(--leading-prose);
 }
 [id^="step-"][id$="-link"],
 [id^="feature-"][id$="-link"],
@@ -2654,7 +2658,7 @@ html {
 [id^="feature-"] > p {
 	color: var(--prose);
 	font-size: 1rem;
-	line-height: 1.7;
+	line-height: var(--leading-prose);
 }
 /* Every card has a faint tint of its own, from the stage's palette, so
  * none looks picked out at random. On dark paper a mix with the paper
@@ -2735,7 +2739,7 @@ html {
 	color: var(--prose);
 	max-width: 440px;
 	font-size: 1rem;
-	line-height: 1.75;
+	line-height: var(--leading-prose);
 }
 #ownership-customer-label, #ownership-managed-label {
 	color: var(--ember-text);
@@ -2743,7 +2747,7 @@ html {
 #cloud-note {
 	color: var(--quiet);
 	font-size: 0.95rem;
-	line-height: 1.75;
+	line-height: var(--leading-prose);
 	max-width: 740px;
 }
 /* Where the note is a link it looks like every other link here. */
@@ -2839,7 +2843,10 @@ a#cloud-note {
 #footer {
 	position: relative;
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
+	/* The links take their width; the lockup and tagline the rest, the
+	 * tagline wrapping there if a reader's wider spacing needs it (kept on
+	 * one line, it ran under the links). */
+	grid-template-columns: minmax(0, 1fr) auto;
 	gap: 0.35rem 3rem;
 	align-items: center;
 	padding: 2rem var(--gutter);
@@ -2854,12 +2861,15 @@ a#cloud-note {
 	display: block;
 	grid-column: 1;
 	grid-row: 2;
-	white-space: nowrap;
 }
 #footer-tagline > span,
-#footer-source,
 #footer-source > span {
 	display: inline;
+}
+/* Where the tagline wraps, the link moves to the next line whole. */
+#footer-source {
+	display: inline-block;
+	max-width: 100%;
 }
 #footer-links {
 	grid-column: 2;
@@ -2870,8 +2880,9 @@ a#cloud-note {
 	content: "";
 	position: absolute;
 	pointer-events: none;
-	left: 0;
-	right: 0;
+	/* The header rule's insets. */
+	left: 0.5rem;
+	right: 0.5rem;
 	top: -6px;
 	height: 12px;
 	background: var(--ink);
@@ -3469,8 +3480,21 @@ noscript {
  * of the sticky row of links. */
 @media (max-width: 700px) {
 	#scenes,
-	#scenes > div {
+	#scenes > li {
 		scroll-margin-top: 4.5rem;
+	}
+	/* The row runs to the screen's edges: its focus ring is drawn inside
+	 * it, or its sides would be off the screen. */
+	#scenes:focus-visible {
+		outline-offset: -4px;
+	}
+	/* The two actions stack here, at one width, so the pair doesn't read
+	 * ragged. */
+	#hero-primary,
+	#hero-secondary {
+		min-width: 15rem;
+		justify-content: center;
+		text-align: center;
 	}
 	/* A swipe always comes to rest with a whole link just past the left
 	 * fade, never on half a word. */
@@ -3751,7 +3775,7 @@ noscript {
 		scroll-padding-inline: var(--gutter);
 		scrollbar-width: none;
 	}
-	#scenes > div {
+	#scenes > li {
 		scroll-snap-align: start;
 	}
 	#ticker {

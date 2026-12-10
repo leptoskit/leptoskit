@@ -167,16 +167,30 @@ if (sectionsButton && sectionsMenu && "popover" in HTMLElement.prototype) {
 		sectionsMenu.style.setProperty("--menu-top", `${box.bottom + 8}px`);
 		sectionsMenu.style.setProperty("--menu-left", `${box.left - 20}px`);
 	};
+	let openedAt = 0;
 	sectionsMenu.addEventListener("beforetoggle", (event) => {
 		const open = event.newState === "open";
-		if (open) place();
+		if (open) {
+			place();
+			openedAt = scrollY;
+		}
 		sectionsButton.setAttribute("aria-expanded", String(open));
 	});
 	// Where the header scrolls away (a short screen), the list follows it.
+	// A reader who scrolls on has moved past it, so it closes, unless
+	// keyboard focus is in it (focus moving down the list scrolls too).
 	addEventListener(
 		"scroll",
 		() => {
-			if (sectionsMenu.matches(":popover-open")) place();
+			if (!sectionsMenu.matches(":popover-open")) return;
+			if (
+				Math.abs(scrollY - openedAt) > 40 &&
+				!sectionsMenu.contains(document.activeElement)
+			) {
+				sectionsMenu.hidePopover();
+			} else {
+				place();
+			}
 		},
 		{ passive: true },
 	);

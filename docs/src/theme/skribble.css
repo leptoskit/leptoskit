@@ -1255,6 +1255,13 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 	text-wrap: pretty;
 }
 
+/* A subsection's entry reads as one level down, not as a sibling nudged
+ * over: a step smaller and further in. */
+.lk-toc .lk-toc-3 a {
+	padding-left: 1.85rem;
+	font-size: 0.9em;
+}
+
 /* The current entry is marked as the sidebar marks the current page: an
  * ink tick on the list's rule beside it, and its words in ink, never a
  * line under them that would read as a link. */
@@ -1609,7 +1616,10 @@ kbd {
  * stretched over a tall block turns its top edge into loops. They are framed instead by
  * four ruled edges at a fixed 12px thickness, each stretched only along its
  * own length, so a 40-line block wobbles exactly like a 3-line one. Each edge
- * is drawn 6px into its strip, so the strips sit 6px outside the box. */
+ * is drawn 6px into its strip, so the strips sit 6px outside the box. The
+ * side edges run between the two rules' lines (6px in from each end), so
+ * the corners meet as a drawn box's do at any height: full length, they
+ * crossed by 6px, unlike every other frame. */
 .lk-code::after,
 .lk-callout::before,
 .lk-table::after,
@@ -1624,13 +1634,13 @@ kbd {
 	-webkit-mask:
 		var(--sk-top) top / 100% 12px no-repeat,
 		var(--sk-bottom) bottom / 100% 12px no-repeat,
-		var(--sk-left) left / 12px 100% no-repeat,
-		var(--sk-right) right / 12px 100% no-repeat;
+		var(--sk-left) left center / 12px calc(100% - 12px) no-repeat,
+		var(--sk-right) right center / 12px calc(100% - 12px) no-repeat;
 	mask:
 		var(--sk-top) top / 100% 12px no-repeat,
 		var(--sk-bottom) bottom / 100% 12px no-repeat,
-		var(--sk-left) left / 12px 100% no-repeat,
-		var(--sk-right) right / 12px 100% no-repeat;
+		var(--sk-left) left center / 12px calc(100% - 12px) no-repeat,
+		var(--sk-right) right center / 12px calc(100% - 12px) no-repeat;
 }
 
 .lk-article .lk-code:nth-of-type(3n+2)::after,
@@ -2022,13 +2032,13 @@ kbd {
 		-webkit-mask:
 			var(--sk-top) top / 100% 12px no-repeat,
 			var(--sk-bottom) bottom / 100% 12px no-repeat,
-			var(--sk-left) left / 12px 100% no-repeat,
-			var(--sk-right) right / 12px 100% no-repeat;
+			var(--sk-left) left center / 12px calc(100% - 12px) no-repeat,
+			var(--sk-right) right center / 12px calc(100% - 12px) no-repeat;
 		mask:
 			var(--sk-top) top / 100% 12px no-repeat,
 			var(--sk-bottom) bottom / 100% 12px no-repeat,
-			var(--sk-left) left / 12px 100% no-repeat,
-			var(--sk-right) right / 12px 100% no-repeat;
+			var(--sk-left) left center / 12px calc(100% - 12px) no-repeat,
+			var(--sk-right) right center / 12px calc(100% - 12px) no-repeat;
 	}
 
 	.lk-table:has(th:nth-child(3)) tr:nth-child(2n)::after {
@@ -3284,6 +3294,12 @@ summary {
  * past it, 71 characters a line). */
 .lk-article > h1 + p {
 	max-width: 32em;
+}
+
+/* Plain lettering narrows the prose to 33em of its narrower letters; the
+ * lead follows, so it still ends about where the prose does. */
+:root[data-lettering="plain"] .lk-article > h1 + p {
+	max-width: 29.5em;
 }
 
 .lk-article {

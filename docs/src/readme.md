@@ -15,9 +15,6 @@ leptoskit is a full-stack Rust toolkit. Build an app once, with its backend in t
 	<Card title="Component gallery" href="components/readme.md" level="3">
 		Interact with forms, overlays, navigation, and rich-content components live in your browser.
 	</Card>
-	<Card title="Accessibility and localization" href="guide/15-accessibility.md" level="3">
-		ARIA on every platform, ready-made accessible widget behavior, and messages in every language, plurals included.
-	</Card>
 	<Card title="Platforms" href="platforms/readme.md" level="3">
 		See what every target renders, how native hosts work, and where each platform stands today.
 	</Card>
@@ -26,6 +23,9 @@ leptoskit is a full-stack Rust toolkit. Build an app once, with its backend in t
 	</Card>
 	<Card title="Motion and media" href="guide/32-animations.md" level="3">
 		Animations on every platform, scroll and entrance motion on the web, Rive, sound, 3D scenes, and headsets.
+	</Card>
+	<Card title="Accessibility" href="guide/15-accessibility.md" level="3">
+		The ARIA roles and states every platform maps for its screen reader, and ready-made accessible widget behavior.
 	</Card>
 	<Card title="Backend and data" href="guide/06-server-functions.md" level="3">
 		Typed server functions, a database with migrations, and real-time screens, in the same Rust codebase.
