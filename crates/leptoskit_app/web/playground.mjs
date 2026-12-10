@@ -47,7 +47,7 @@ function mount() {
 
 	frame = document.createElement("iframe");
 	bundleSent = false;
-	frame.title = "Your compiled LeptosKit app";
+	frame.title = "Your compiled leptoskit app";
 	frame.sandbox = "allow-scripts";
 	frame.src = "/play/frame.html";
 	output.replaceChildren(frame);

@@ -69,9 +69,25 @@
 			"change",
 			labelTheme,
 		);
+		// Switching back to the system's own theme follows the system again
+		// rather than saving a choice that would outlast a change of its
+		// setting.
 		themeButton.addEventListener("click", () => {
-			html.dataset.theme = isDark() ? "light" : "dark";
-			save("lk-theme", html.dataset.theme);
+			const theme = isDark() ? "light" : "dark";
+			const followed = matchMedia("(prefers-color-scheme: dark)").matches
+				? "dark"
+				: "light";
+			if (theme === followed) {
+				delete html.dataset.theme;
+				try {
+					localStorage.removeItem("lk-theme");
+				} catch {
+					// Storage can be disabled; nothing was saved.
+				}
+			} else {
+				html.dataset.theme = theme;
+				save("lk-theme", theme);
+			}
 			labelTheme();
 			paintBar();
 		});
@@ -622,8 +638,33 @@
 			);
 		};
 
+		// A result's badge names its sidebar group, in the group's first
+		// words ("Sign-in" for "Sign-in and identity"), so a hit says where
+		// it lives in the book; a page outside the groups falls back to its
+		// folder.
+		const groups = new Map();
+		for (
+			const list of document.querySelectorAll(
+				".lk-sidebar ul[aria-labelledby]",
+			)
+		) {
+			const name = document
+				.getElementById(list.getAttribute("aria-labelledby") ?? "")
+				?.textContent?.trim()
+				.split(" and ")[0];
+			if (!name) continue;
+			for (const link of list.querySelectorAll("a[href]")) {
+				const path = new URL(link.getAttribute("href") ?? "", location.href)
+					.pathname;
+				if (!groups.has(path)) groups.set(path, name);
+			}
+		}
 		/** @param {string} url */
 		const sectionFor = (url) => {
+			const group = groups.get(
+				new URL(root + url.split("#")[0], location.href).pathname,
+			);
+			if (group) return group;
 			const first = url.split("/")[0];
 			if (first === "guide") return "Guide";
 			if (first === "components") return "Components";

@@ -16,7 +16,7 @@ leptoskit new my_app
 cd my_app && leptoskit dev
 ```
 
-`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short, as some guides write it. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made, and the [Overview](overview.md) shows how the pieces fit.
+`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short, as some guides write it. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made, and the [Overview](overview.md) shows how the pieces fit. To try it before installing anything, the [playground](https://leptoskit.dev/play/) compiles and runs a component in your browser.
 
 ## Explore the docs
 
@@ -47,6 +47,8 @@ cd my_app && leptoskit dev
 	</Card>
 </Cards>
 
+Also in the docs: [Interaction and accessibility](guide/15-accessibility.md) · [Motion and media](guide/32-animations.md) · [Services and notifications](guide/32-services.md) · [Quality and debugging](guide/08-testing.md).
+
 ## A screen in leptoskit
 
 A screen is a Rust function returning an `Element`. Built-in Tailwind utilities style it on the web and on native targets without a JavaScript build step:
@@ -70,6 +72,10 @@ pub fn Welcome(name: &str, on_start: impl Fn() + Send + Sync + 'static) -> Eleme
 
 The same function renders as DOM elements in a browser and as AppKit views (`NSView`), UIKit views (`UIView`), Android views, GTK 4 widgets, Win32 controls, terminal cells, or ArkUI components natively. Start with the [shared components guide](guide/07-shared-components.md) and the [component API reference](reference/components.md).
 
+## Where things stand
+
+The web and browser extensions are in production. iOS, Android, macOS, Linux, Windows and the terminal render every built-in control and are in active development. HarmonyOS, Meta Quest and the watches are experimental. [Where each platform stands](platforms/readme.md#where-each-platform-stands) lists what works on each today and its gaps, and the [plugin support matrix](platforms/plugin-inventory.md) goes feature by feature.
+
 ## See it render
 
 This screen is a real leptoskit element tree running here as its web build: press **Add one**. Switch the player to **AppKit** to see the same Rust tree committed as real macOS AppKit views rendered offscreen. [Examples](examples.md) has a dozen more.
@@ -77,10 +83,6 @@ This screen is a real leptoskit element tree running here as its web build: pres
 <Gallery>
 	<Play app="gallery" start="?screen=counter" title="Daily taps" description="A counter screen: a large count of 12, a progress bar at 60%, and a round minus button beside an Add one button." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/counter.png">A centred card, a progress bar of nested flex boxes, and a pill button. Press **Add one**.</Play>
 </Gallery>
-
-## Where things stand
-
-The web and browser extensions are in production. iOS, Android, macOS, Linux, Windows and the terminal render every built-in control and are in active development. HarmonyOS, Meta Quest and the watches are experimental. [Where each platform stands](platforms/readme.md#where-each-platform-stands) lists what works on each today and its gaps, and the [plugin support matrix](platforms/plugin-inventory.md) goes feature by feature.
 
 ## For coding agents and LLMs
 

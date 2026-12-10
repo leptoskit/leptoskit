@@ -430,8 +430,9 @@
 	--sk-marker-opacity: 0.85;
 	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 26%, var(--sk-paper));
 	/* Bold text: a highlighter stroke through the lower part of the words,
-	 * fainter in dark (30%), where a strong band of sun turns olive and
-	 * coloured words would read as links. */
+	 * fainter in dark (amber at 35%), where a strong band of sun turns olive,
+	 * a bright bar under the words reads as a link's underline and coloured
+	 * words read as links. */
 	--sk-strong-ink: inherit;
 	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 70%, transparent);
 	--sk-strong-from: 56%;
@@ -528,9 +529,9 @@
 		--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
-		--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
-		--sk-strong-band: color-mix(in srgb, var(--sk-amber) 70%, transparent);
-		--sk-strong-from: 66%;
+		--sk-strong-ink: inherit;
+		--sk-strong-band: color-mix(in srgb, var(--sk-amber) 35%, transparent);
+		--sk-strong-from: 50%;
 
 		color-scheme: dark;
 	}
@@ -568,9 +569,9 @@
 	--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
-	--sk-strong-ink: color-mix(in oklch, var(--sk-sun) 35%, var(--sk-ink));
-	--sk-strong-band: color-mix(in srgb, var(--sk-amber) 70%, transparent);
-	--sk-strong-from: 66%;
+	--sk-strong-ink: inherit;
+	--sk-strong-band: color-mix(in srgb, var(--sk-amber) 35%, transparent);
+	--sk-strong-from: 50%;
 
 	color-scheme: dark;
 }
@@ -958,14 +959,15 @@ kbd {
 	z-index: -1;
 }
 
-/* On dark paper thin see-through stripes, or a wide wash, turn to mud, so
- * there the marker is a bright amber band under the foot of the words. */
+/* On dark paper thin see-through stripes turn to mud and a bright bar
+ * under the words reads as a link's underline, so there the marker is a
+ * soft solid amber wash behind the lower half of the words, as bold has. */
 :root[data-theme="dark"]
 	.lk-sidebar
 	a[aria-current="page"]
 	> .lk-nav-label::before {
-	--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 70%, transparent);
-	inset: 68% -0.15em 2px;
+	--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 35%, transparent);
+	inset: 52% -0.15em 1px;
 	border-radius: 0.3em;
 	-webkit-mask: none;
 	mask: none;
@@ -976,8 +978,8 @@ kbd {
 		.lk-sidebar
 		a[aria-current="page"]
 		> .lk-nav-label::before {
-		--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 70%, transparent);
-		inset: 68% -0.15em 2px;
+		--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 35%, transparent);
+		inset: 52% -0.15em 1px;
 		border-radius: 0.3em;
 		-webkit-mask: none;
 		mask: none;
@@ -1343,7 +1345,7 @@ kbd {
 }
 
 :not(pre) > code {
-	padding-inline: 0.25em;
+	padding-inline: 0.18em;
 }
 
 .lk-article :not(pre) > code[data-long] {
@@ -1732,13 +1734,20 @@ kbd {
 }
 
 /* On dark paper, frames in full cream outshine the text of a long chapter:
- * code, tables and cards are drawn a little softer there. */
-:root[data-theme="dark"] :is(.lk-code, .lk-table, .lk-card)::after {
+ * every frame in a page (code, tables, cards, callouts, the pager, the
+ * contents box and players) is drawn a little softer there, all alike. */
+:root[data-theme="dark"]
+	:is(.lk-code, .lk-table, .lk-card, .lk-pager
+		a, .lk-toc-mobile, .lk-play-device)::after,
+:root[data-theme="dark"] .lk-callout::before {
 	--sk-ink-tone: color-mix(in oklch, var(--sk-ink) 72%, var(--sk-paper));
 }
 
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) :is(.lk-code, .lk-table, .lk-card)::after {
+	:root:not([data-theme="light"])
+		:is(.lk-code, .lk-table, .lk-card, .lk-pager
+			a, .lk-toc-mobile, .lk-play-device)::after,
+	:root:not([data-theme="light"]) .lk-callout::before {
 		--sk-ink-tone: color-mix(in oklch, var(--sk-ink) 72%, var(--sk-paper));
 	}
 }
@@ -1957,6 +1966,25 @@ a.lk-card .lk-card-title::after {
 
 /* Finger-high crumbs on a touch screen; the row's height takes up the
  * padding, so the line doesn't move. */
+/* On a touch screen every row of the sidebar is a finger's height, as the
+ * contents box's rows and the header's buttons are. */
+@media (pointer: coarse) {
+	.lk-sidebar a {
+		display: flex;
+		align-items: center;
+		min-height: 2.75rem;
+	}
+
+	.lk-nav-toggle {
+		width: 2.75rem;
+		height: 2.75rem;
+	}
+
+	button.lk-nav-part {
+		min-height: 2.75rem;
+	}
+}
+
 @media (pointer: coarse) {
 	.lk-breadcrumb a {
 		display: inline-block;
@@ -2176,7 +2204,8 @@ dialog.lk-search {
 
 .lk-search-field::after {
 	--sk-mask: url("../_leptoskit/generated/rule-4.svg");
-	--sk-ink-tone: var(--sk-rule);
+	/* The field's only outline, so it holds 3:1 even unfocused. */
+	--sk-ink-tone: var(--sk-quiet);
 	left: 0.5rem;
 	right: 0.5rem;
 	bottom: -6px;
@@ -2216,14 +2245,13 @@ dialog.lk-search {
 	color: var(--sk-on-accent);
 }
 
-/* On the dark dialog a solid sun block glares and a wash turns tan: a
- * bright amber band under the foot of the words, as bold has, and the
- * text's own colour. */
+/* On the dark dialog a solid sun block glares: a soft amber wash behind
+ * the lower half of the words, as bold has, and the text's own colour. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) .lk-search-results mark {
 		background: linear-gradient(
-			transparent 66%,
-			color-mix(in srgb, var(--sk-amber) 70%, transparent) 66% 92%,
+			transparent 50%,
+			color-mix(in srgb, var(--sk-amber) 40%, transparent) 50% 92%,
 			transparent 92%
 		);
 		color: var(--sk-ink);
@@ -2232,8 +2260,8 @@ dialog.lk-search {
 
 :root[data-theme="dark"] .lk-search-results mark {
 	background: linear-gradient(
-		transparent 66%,
-		color-mix(in srgb, var(--sk-amber) 70%, transparent) 66% 92%,
+		transparent 50%,
+		color-mix(in srgb, var(--sk-amber) 40%, transparent) 50% 92%,
 		transparent 92%
 	);
 	color: var(--sk-ink);
@@ -2553,10 +2581,11 @@ summary {
 
 /* Reading ------------------------------------------------------------------- */
 
-/* Prose holds to about 68 characters a line; code, tables and figures keep
- * the full column. */
+/* Prose holds to about 66 characters a line at every text size (the
+ * measure is in em, so it narrows with a tablet's smaller text); code,
+ * tables and figures keep the full column. */
 .lk-article > :is(p, ul, ol, dl, blockquote) {
-	max-width: 40rem;
+	max-width: 35.5em;
 }
 
 .lk-article {
@@ -2647,6 +2676,11 @@ summary {
 
 	.lk-article .lk-table[data-terms] td:first-child {
 		width: auto;
+	}
+
+	/* An address in a cell breaks anywhere rather than scrolling the table. */
+	.lk-table td a {
+		overflow-wrap: anywhere;
 	}
 }
 
@@ -2814,7 +2848,7 @@ summary {
 /* Stuck, the contents bar tucks its drawn top edge under the header, whose
  * own rule becomes the bar's top: one line, and no gap for text to show
  * through. */
-@media (max-width: 75rem) and (min-height: 34.01rem) {
+@media (max-width: 80rem) and (min-height: 34.01rem) {
 	.lk-toc-mobile {
 		top: calc(var(--lk-header) - 8px);
 	}
@@ -2834,7 +2868,7 @@ summary {
 /* Plain lettering sets narrower letters than the drawn face, so its lines
  * would run past 75 characters at the drawn face's measure. */
 :root[data-lettering="plain"] .lk-article > :is(p, ul, ol, dl, blockquote) {
-	max-width: 37rem;
+	max-width: 33em;
 }
 
 /* The ruled margin keeps clear of the prose on both sides, and sits midway

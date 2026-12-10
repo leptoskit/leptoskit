@@ -1114,7 +1114,7 @@ a > code {
 		margin-bottom: 0.15rem;
 		color: var(--lk-muted);
 		font-family: var(--lk-font-mono);
-		font-size: 0.75rem;
+		font-size: 0.8125rem;
 		line-height: 1.35;
 		letter-spacing: 0.04em;
 	}
@@ -1939,7 +1939,7 @@ a.lk-card .lk-card-title::after {
 
 /* Narrow screens ------------------------------------------------------------ */
 
-@media (max-width: 75rem) {
+@media (max-width: 80rem) {
 	.lk-layout {
 		grid-template-columns: var(--lk-sidebar) minmax(0, 1fr);
 	}

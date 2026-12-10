@@ -65,6 +65,13 @@
 	color: var(--lk-heading);
 }
 
+@media (pointer: coarse) {
+	.lk-play-bar .lk-icon-button {
+		width: 2.75rem;
+		height: 2.75rem;
+	}
+}
+
 .lk-play-bar svg {
 	fill: none;
 	stroke: currentColor;
@@ -81,22 +88,14 @@
 	background: transparent;
 }
 
+/* The label wraps rather than losing its end, at any zoom or spacing. */
 .lk-play-label {
 	flex: 1;
 	min-width: 0;
-	overflow: hidden;
 	padding-inline: 0.25rem;
 	font-size: 0.8125rem;
+	line-height: 1.35;
 	color: var(--lk-muted);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-/* On the narrowest phones the label wraps rather than losing its end. */
-@media (max-width: 24rem) {
-	.lk-play-label {
-		white-space: normal;
-	}
 }
 
 .lk-play-switch {

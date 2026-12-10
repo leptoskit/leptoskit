@@ -15,7 +15,7 @@ pub fn html(origin: &str) -> String {
 				html::main()
 					.id("playground")
 					.attr("data-service", SERVICE)
-					.child(html::a().attr("href", "/").text("← LeptosKit"))
+					.child(html::a().attr("href", "/").text("← leptoskit"))
 					.child(html::p().class("eyebrow").text("YOUR NEXT SMALL IDEA"))
 					.child(html::h1().text("Make something move."))
 					.child(
@@ -64,9 +64,9 @@ fn page_head(origin: &str) -> HtmlElement {
 		)
 		.child(html::meta().attr("name", "description").attr(
 			"content",
-			"Write real Rust, compile LeptosKit components, and run them in your browser.",
+			"Write real Rust, compile leptoskit components, and run them in your browser.",
 		))
-		.child(html::title().text("LeptosKit Playground · Make something move"))
+		.child(html::title().text("leptoskit playground · Make something move"))
 		.child(
 			html::link()
 				.attr("rel", "canonical")

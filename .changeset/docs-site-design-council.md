@@ -85,3 +85,9 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Escape closes the narrow-screen "On this page" box and returns focus to it. The search results list is out of the tab order (`tabindex="-1"`): the search field drives it. The search announces "Top 12 of N results" when it shows fewer than it found.
 - In forced colours, the search dialog has an edge, the chosen result an outline, and the current "On this page" entry a Highlight underline.
 - The docs paint a phone's browser bar the paper's colour (`theme-color`) and repaint it when the theme changes. Taps show a sun wash, pressed controls give way a pixel, and on a touch screen a section's `#` shows faintly.
+- In dark, bold text and the current sidebar entry take a soft amber wash behind the lower half of the words, in the words' own ink, and every frame on a page (callouts, the pager, the contents box and players too) is drawn equally soft.
+- The "On this page" column shows from 80rem; below it the contents bar takes over, so the article never narrows to about 500px.
+- A search result's badge names its sidebar group ("Sign-in", "Backend") rather than its folder. The search field's rule keeps 3:1 when unfocused.
+- Prose is measured in em (35.5em, 33em in plain lettering), so lines stay about 66 characters on a tablet. Phone table labels are 13px, and code chips pad less.
+- On a touch screen sidebar rows, toggles, group names and the player's buttons are 44px. A player's label wraps rather than being cut off. An address in a narrow table cell wraps.
+- Switching the theme back to the system's own forgets the saved choice.

@@ -420,7 +420,7 @@ fn header(mode: Mode) -> Element {
 		.child(
 			View()
 				.role(Role::Navigation)
-				.accessibility_label("Main navigation")
+				.accessibility_label("Main")
 				.id("nav")
 				// The pages come first, where a phone's row of links shows
 				// them without a swipe, then the sections of this page,
@@ -525,7 +525,11 @@ fn hero() -> Element {
 							"Get started  →",
 							"/docs/guide/01-installation.html",
 						))
-						.child(link("hero-secondary", "Watch it render  ↓", "#tree")),
+						.child(link(
+							"hero-secondary",
+							"See it on every platform  ↓",
+							"#tree",
+						)),
 				)
 				.child(
 					View()
@@ -797,7 +801,7 @@ fn scenes() -> Element {
 		.children(PLATFORMS.iter().enumerate().map(|(index, platform)| {
 			let id = format!("scene-{}", platform.id);
 			// The first platform is on stage from the start, finished: a reader
-			// who follows "Watch it render" lands on a whole scene, not one
+			// who follows "See it on every platform" lands on a whole scene, not one
 			// still drawing itself.
 			let first = index == 0;
 			let device = device("stage", platform, (!first).then_some(index)).aria_hidden(true);
@@ -1427,7 +1431,7 @@ fn footer(mode: Mode) -> Element {
 				)
 				.child(text("footer-name", "leptoskit")),
 		)
-		.child(Text("Made of Rust. Open by design."))
+		.child(text("footer-tagline", "Made of Rust. Open by design."))
 		.child(
 			View()
 				.role(Role::Navigation)

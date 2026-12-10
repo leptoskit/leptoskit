@@ -260,7 +260,7 @@ a:focus-visible, button:focus-visible {
 #map-head-becomes {
 	font-family: var(--code);
 	/* The drawn mono's strokes break up below 12px. */
-	font-size: 0.78rem;
+	font-size: 0.8125rem;
 	line-height: 1.7;
 	letter-spacing: 0.08em;
 }
@@ -606,7 +606,7 @@ html {
 /* The one line that says plainly what leptoskit is reads in ink. */
 #hero-eyebrow {
 	color: var(--ink);
-	font-size: 0.85rem;
+	font-size: 0.875rem;
 }
 #hero-title {
 	display: flex;
@@ -709,7 +709,7 @@ html {
 	padding: 0.55rem 0.9rem;
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper-3);
-	font: 0.88rem/1.5 var(--code);
+	font: 0.875rem/1.5 var(--code);
 }
 /* Commands and code use the mono's dotted zero, as in the docs. */
 #hero-install,
@@ -1321,6 +1321,29 @@ html {
 	max-width: 720px;
 	gap: 1.25rem;
 }
+/* Unpinned on a wide screen (reduced motion, or no scroll timelines), the
+ * map sits beside the introduction, as every section pairs its title with
+ * its copy, above the grid of scenes. The pinned stage's areas replace
+ * this. */
+@media (min-width: 1181px) {
+	#stage {
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: var(--columns-gap);
+	}
+	#stage-intro {
+		grid-column: 1;
+		grid-row: 1;
+	}
+	#widget-map {
+		grid-column: 2;
+		grid-row: 1;
+		align-self: end;
+	}
+	#scenes,
+	#ticker {
+		grid-column: 1 / -1;
+	}
+}
 #stage-intro-eyebrow,
 #studio-intro-eyebrow,
 #workflow-intro-eyebrow,
@@ -1635,7 +1658,7 @@ html {
 	align-items: center;
 }
 #ticker-more {
-	font-size: 0.85rem;
+	font-size: 0.875rem;
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
 }
@@ -1799,7 +1822,7 @@ html {
 			margin-left: auto;
 		}
 		#ticker > #ticker-skip {
-			font-size: 0.85rem;
+			font-size: 0.875rem;
 			text-decoration: underline wavy var(--ember) 2px;
 			text-underline-offset: 0.3em;
 		}
@@ -1892,7 +1915,7 @@ html {
 #source-code {
 	white-space: pre;
 	overflow-x: auto;
-	font: 0.82rem/1.85 var(--code);
+	font: 0.86rem/1.85 var(--code);
 }
 #source-guide, #source-motion, #edit-code, #preview-native {
 	align-self: flex-start;
@@ -1907,7 +1930,7 @@ html {
 /* Under the card, it starts where the note's lines do. */
 #preview-native {
 	align-self: center;
-	width: min(340px, 100%);
+	width: min(330px, 100%);
 }
 #preview-native > span {
 	flex-shrink: 1;
@@ -2053,7 +2076,7 @@ html {
 }
 [id^="proof-"][id$="-label"] {
 	color: var(--prose);
-	font-size: 0.98rem;
+	font-size: 1rem;
 	line-height: 1.6;
 }
 #proof-figures > li {
@@ -2089,14 +2112,39 @@ html {
 }
 [id^="proof-"][id$="-against"] {
 	color: var(--quiet);
-	font: 0.85rem/1.5 var(--code);
+	font: 0.875rem/1.5 var(--code);
 }
 #proof-note {
 	/* About 64 characters a line, as the docs' prose. */
 	max-width: 31rem;
 	color: var(--quiet);
-	font-size: 0.92rem;
+	font-size: 0.95rem;
 	line-height: 1.65;
+}
+/* Beside the figures' columns, the fine print takes the first two as two
+ * columns of text, and its link the third, level with its first line, so
+ * no column of the grid stands empty under them. */
+@media (min-width: 900px) {
+	#proof {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		column-gap: var(--columns-gap);
+		align-items: start;
+	}
+	#proof-title,
+	#proof-figures {
+		grid-column: 1 / -1;
+	}
+	#proof-note {
+		grid-column: 1 / span 2;
+		max-width: none;
+		columns: 2;
+		column-gap: var(--columns-gap);
+	}
+	#proof-link {
+		grid-column: 3;
+		margin-top: -0.4rem;
+	}
 }
 #proof-link {
 	align-self: flex-start;
@@ -2124,7 +2172,7 @@ html {
 [id^="step-0"][id$="-number"] {
 	font-family: var(--code);
 	color: var(--ember-text);
-	font-size: 0.8rem;
+	font-size: 0.8125rem;
 }
 /* The steps' and the feature cards' titles are one size of h3. */
 [id^="step-0"][id$="-title"] {
@@ -2141,7 +2189,7 @@ html {
 	padding: 0.4rem 0.8rem;
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper-3);
-	font: 0.88rem/1.5 var(--code);
+	font: 0.875rem/1.5 var(--code);
 }
 [id^="step-0"][id$="-prompt"] {
 	color: color-mix(in oklch, var(--ember-text) 78%, var(--sk-ink));
@@ -2154,7 +2202,7 @@ html {
 }
 [id^="step-0"][id$="-description"] {
 	color: var(--prose);
-	font-size: 0.98rem;
+	font-size: 1rem;
 	line-height: 1.7;
 }
 [id^="step-"][id$="-link"],
@@ -2236,7 +2284,7 @@ html {
 	border-radius: var(--sk-wobbly-small);
 	background: var(--paper);
 	color: var(--ember-text);
-	font: 0.78rem/1.5 var(--code);
+	font: 0.8125rem/1.5 var(--code);
 	letter-spacing: 0.08em;
 }
 [id^="feature-"] h3 {
@@ -2244,7 +2292,7 @@ html {
 }
 [id^="feature-"] > p {
 	color: var(--prose);
-	font-size: 0.98rem;
+	font-size: 1rem;
 	line-height: 1.7;
 }
 /* Every card has a faint tint of its own, from the stage's palette, so
@@ -2306,7 +2354,7 @@ html {
 #ownership > div > p {
 	color: var(--prose);
 	max-width: 440px;
-	font-size: 0.98rem;
+	font-size: 1rem;
 	line-height: 1.75;
 }
 #ownership-customer-label, #ownership-managed-label {
@@ -2386,15 +2434,32 @@ a#cloud-note {
 #start-actions {
 	justify-content: center;
 }
+/* The tagline sits under the lockup, on one line, and the links take the
+ * rest of the row, wrapping from the right edge, so neither squeezes the
+ * other at any width. */
 #footer {
 	position: relative;
 	display: grid;
-	grid-template-columns: auto 1fr auto;
-	gap: 2rem;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 0.35rem 3rem;
 	align-items: center;
 	padding: 2rem var(--gutter);
 	font-size: 0.95rem;
 	color: var(--quiet);
+}
+#footer-brand {
+	grid-column: 1;
+	grid-row: 1;
+}
+#footer-tagline {
+	grid-column: 1;
+	grid-row: 2;
+	white-space: nowrap;
+}
+#footer-links {
+	grid-column: 2;
+	grid-row: 1 / span 2;
+	justify-self: end;
 }
 #footer::before {
 	content: "";
@@ -2422,7 +2487,8 @@ a#cloud-note {
 	display: flex;
 	flex-direction: row;
 	flex-wrap: wrap;
-	gap: 1.4rem;
+	justify-content: flex-end;
+	gap: 0.2rem 1.4rem;
 }
 #footer-links a {
 	padding: 0.4rem 0;
@@ -2439,17 +2505,19 @@ a#cloud-note {
 		padding-block: 0.7rem;
 	}
 }
-/* Below 80rem the links take a row of their own, so they never squeeze the
- * tagline into a column of single words. */
-@media (max-width: 80rem) {
+/* Below 64rem the links take a row of their own under the lockup. */
+@media (max-width: 64rem) {
 	#footer {
-		grid-template-columns: auto 1fr;
-		row-gap: 1rem;
+		grid-template-columns: minmax(0, 1fr);
 	}
 	#footer-links {
-		grid-column: 1 / -1;
+		grid-column: 1;
+		grid-row: 3;
+		justify-self: start;
+		margin-top: 0.75rem;
 	}
 	#footer-list {
+		justify-content: flex-start;
 		column-gap: 1.75rem;
 		row-gap: 0;
 	}
@@ -2485,7 +2553,7 @@ noscript {
 		scale: none;
 	}
 	#source-code {
-		font-size: 0.8rem;
+		font-size: 0.86rem;
 	}
 	#capability-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2531,7 +2599,7 @@ noscript {
 			font-size: 0.75rem;
 		}
 		#scenes {
-			font-size: clamp(7px, 1.35svh, 12px);
+			font-size: clamp(7px, 1.35svh, 14px);
 		}
 		#ticker {
 			gap: 0.2rem 1rem;
@@ -2724,7 +2792,7 @@ noscript {
 		gap: 1.25rem;
 	}
 	#hero-eyebrow {
-		font-size: 0.8rem;
+		font-size: 0.8125rem;
 	}
 	#hero-title {
 		font-size: clamp(2.5rem, 12.5vw, 3.5rem);
@@ -2809,10 +2877,12 @@ noscript {
 		font-size: clamp(2.3rem, 10.5vw, 3.4rem);
 	}
 	#footer {
-		grid-template-columns: minmax(0, 1fr);
-		gap: 0.75rem;
+		row-gap: 0.35rem;
 		padding-top: 1.5rem;
 		padding-bottom: 1.5rem;
+	}
+	#footer-tagline {
+		white-space: normal;
 	}
 	/* Two even columns of links instead of ragged rows. */
 	#footer-list {
@@ -2991,9 +3061,12 @@ noscript {
 		}
 	}
 }
-/* Below 360px the longest call fits the map only at 12px. */
+/* Below 360px the longest call fits the map only at 12px, and its column
+ * labels take the mono's 12px floor too. */
 @media (max-width: 22.49rem) {
-	#widget-map {
+	#widget-map,
+	#map-head-tree,
+	#map-head-becomes {
 		font-size: 0.75rem;
 	}
 }

@@ -38,12 +38,22 @@ if (themeButton) {
 		label();
 		paintBar();
 	});
+	// Switching back to the system's own theme follows the system again
+	// rather than saving a choice that would outlast a change of its setting.
 	themeButton.addEventListener("click", () => {
-		root.dataset.theme = isDark() ? "light" : "dark";
+		const theme = isDark() ? "light" : "dark";
+		const followed = system.matches ? "dark" : "light";
 		try {
-			localStorage.setItem("lk-theme", root.dataset.theme);
+			if (theme === followed) {
+				delete root.dataset.theme;
+				localStorage.removeItem("lk-theme");
+			} else {
+				root.dataset.theme = theme;
+				localStorage.setItem("lk-theme", theme);
+			}
 		} catch {
 			// Without storage the choice lasts until the page is left.
+			root.dataset.theme = theme;
 		}
 		label();
 		paintBar();
@@ -294,8 +304,15 @@ if (scenes) {
 	// scroll that stops while it redraws carries on, in the reader's
 	// direction, only as far as the redraw's end, so the page moves as
 	// little as it can after they stop.
+	// A keyboard's scroll is left where the reader put it: a step that went
+	// on by itself would lose a magnifier user's place.
+	let keyed = 0;
+	addEventListener("keydown", () => {
+		keyed = performance.now();
+	}, { passive: true });
 	addEventListener("scrollend", () => {
 		if (!staged() || markers.length < 2) return;
+		if (performance.now() - keyed < 1500) return;
 		const past = offsets();
 		const last = past.length - 1;
 		if (past[0] < 0 || past[last] > 0) return;
