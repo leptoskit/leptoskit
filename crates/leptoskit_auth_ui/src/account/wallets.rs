@@ -18,6 +18,7 @@ use leptoskit_auth::client::wallet_settings;
 use leptoskit_auth::client::wallets;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
@@ -31,25 +32,36 @@ use leptoskit_query::use_query_with;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 
 use super::merge::short;
 use crate::Element as Part;
 use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
-use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::proof::Proof;
 use crate::use_appearance;
 use crate::use_messages;
 
-/// What linking ended with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What linking or unlinking ended with.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Linked {
 	/// It's linked now.
 	New,
 	/// It was already.
 	Again,
+	/// It's unlinked, by this name.
+	Gone(String),
+}
+
+/// Which of a wallet's switches was pressed: showing it, or signing in
+/// with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Switch {
+	Shown,
+	SignsIn,
 }
 
 /// The wallets section's state.
@@ -64,6 +76,12 @@ pub(crate) struct WalletsState {
 	unlink: MutationHandle<Id<Wallet>, (), ErrorResponse>,
 	linked: RwSignal<Option<Linked>>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// The switch just pressed, which takes focus back as its row is drawn
+	/// again with its new words.
+	switched: RwSignal<Option<(Id<Wallet>, Switch)>>,
+	switch_focus: FocusRequest,
+	/// The section's title, which takes focus once a row goes.
+	title_focus: FocusRequest,
 }
 
 impl WalletsState {
@@ -98,6 +116,9 @@ impl WalletsState {
 			unlink: use_mutation(unlink_wallet()),
 			linked: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			switched: RwSignal::new(None),
+			switch_focus: FocusRequest::new(),
+			title_focus: FocusRequest::new(),
 		}
 	}
 
@@ -121,11 +142,11 @@ impl WalletsState {
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
 		}
 
-		body.push(notice(
-			self.linked
-				.get()
-				.map(|linked| messages.wallet_linked(linked == Linked::Again)),
-		));
+		body.push(notice(self.linked.get().map(|linked| match linked {
+			Linked::New => messages.wallet_linked(false),
+			Linked::Again => messages.wallet_linked(true),
+			Linked::Gone(name) => messages.wallet_unlinked(&name),
+		})));
 		body.extend(problem(self.problem.get()));
 
 		match (self.apps.data(), self.apps.error()) {
@@ -142,8 +163,9 @@ impl WalletsState {
 						} else {
 							messages.link_wallet(&app.name)
 						})
-						.enabled(!busy)
-						.aria_busy(linking)
+						// Pressable while busy, so focus stays on it; the
+						// press is ignored then.
+						.aria_busy(busy)
 						.on_press(move || this.link(name.clone()))
 						.class(appearance.class(Part::SecondaryButton))
 					}),
@@ -155,10 +177,11 @@ impl WalletsState {
 			(None, None) => {}
 		}
 
-		Some(section(
+		Some(section_focusing(
 			messages.wallets_title(),
 			messages.wallets_description(),
 			body,
+			self.title_focus,
 		))
 	}
 
@@ -181,33 +204,46 @@ impl WalletsState {
 			badges.push(messages.wallet_can_sign_in());
 		}
 
-		let mut actions = vec![
+		let switched = self.switched.get();
+		// The switch just pressed takes focus back once it's drawn with its
+		// new words, which are then read.
+		let refocus = |button: Element, switch: Switch| {
+			if switched == Some((id, switch)) {
+				button.focus_on(self.switch_focus)
+			} else {
+				button
+			}
+		};
+		let mut actions = vec![refocus(
 			Button(if shown {
 				messages.hide_wallet()
 			} else {
 				messages.show_wallet()
 			})
 			.aria_label(messages.show_wallet_label(&name, shown))
-			.enabled(!busy)
+			.aria_busy(busy)
 			.on_press(move || this.change(id, None, Some(!shown)))
 			.class(appearance.class(Part::LinkButton)),
-		];
+			Switch::Shown,
+		)];
 
 		if may_sign_in {
-			actions.push(
+			actions.push(refocus(
 				Button(messages.wallet_sign_in(signs_in))
 					.aria_label(messages.wallet_sign_in_label(&name, signs_in))
-					.enabled(!busy)
+					.aria_busy(busy)
 					.on_press(move || this.change(id, Some(!signs_in), None))
 					.class(appearance.class(Part::LinkButton)),
-			);
+				Switch::SignsIn,
+			));
 		}
 
+		let gone = name.clone();
 		actions.push(
 			Button(messages.unlink())
 				.aria_label(messages.unlink_label(&name))
-				.enabled(!busy)
-				.on_press(move || this.remove(id))
+				.aria_busy(busy)
+				.on_press(move || this.remove(id, gone.clone()))
 				.class(appearance.class(Part::LinkButton)),
 		);
 
@@ -216,8 +252,12 @@ impl WalletsState {
 
 	/// Links a wallet with the app called `wallet`, which asks the person
 	/// to sign a message for this site.
+	fn is_busy(&self) -> bool {
+		self.link.is_pending() || self.update.is_pending() || self.unlink.is_pending()
+	}
+
 	fn link(&self, wallet: String) {
-		if self.link.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 		let this = *self;
@@ -248,9 +288,18 @@ impl WalletsState {
 
 	/// Shows or hides a wallet on the profile, or lets it sign in or not.
 	fn change(&self, id: Id<Wallet>, can_sign_in: Option<bool>, is_public: Option<bool>) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		let this = *self;
 		self.linked.set(None);
 		self.problem.set(None);
+		let switch = if is_public.is_some() {
+			Switch::Shown
+		} else {
+			Switch::SignsIn
+		};
+		self.switched.set(Some((id, switch)));
 		self.update.mutate_with(
 			UpdateWallet {
 				id,
@@ -258,20 +307,35 @@ impl WalletsState {
 				can_sign_in,
 				is_public,
 			},
-			MutateCallbacks::new().on_error(move |args| {
-				this.failed(args.error, move || this.change(id, can_sign_in, is_public));
-			}),
+			MutateCallbacks::new()
+				.on_success(move |_| this.switch_focus.request())
+				.on_error(move |args| {
+					this.failed(args.error, move || this.change(id, can_sign_in, is_public));
+				}),
 		);
 	}
 
-	fn remove(&self, id: Id<Wallet>) {
+	/// Unlinks a wallet. Its row goes, so focus moves to the section's
+	/// title, and the notice says it's done.
+	fn remove(&self, id: Id<Wallet>, name: String) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		let this = *self;
 		self.linked.set(None);
 		self.problem.set(None);
+		let gone = name.clone();
 		self.unlink.mutate_with(
 			id,
 			MutateCallbacks::new()
-				.on_error(move |args| this.failed(args.error, move || this.remove(id))),
+				.on_success(move |_| {
+					this.linked.set(Some(Linked::Gone(gone.clone())));
+					this.title_focus.request();
+				})
+				.on_error(move |args| {
+					let name = name.clone();
+					this.failed(args.error, move || this.remove(id, name.clone()));
+				}),
 		);
 	}
 

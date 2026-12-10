@@ -107,6 +107,15 @@ impl Rejected {
 			let server = sentence(&self.message);
 			return write!(f, "{server} Ask one of them: `lk cloud org members` lists them.");
 		}
+		// The server says which rule a slug breaks, as the console does.
+		if self.code == "invalid_slug" && !self.message.is_empty() {
+			let server = sentence(&self.message);
+			return write!(
+				f,
+				"{server} A slug is 3 to 40 lower-case letters, digits and hyphens, starting with \
+				 a letter."
+			);
+		}
 		match message(&self.code) {
 			Some(message) => f.write_str(message),
 			None => f.write_str(&sentence(&self.message)),
@@ -182,8 +191,8 @@ fn message(code: &str) -> Option<&'static str> {
 		"invalid_email" => "That email address isn't valid. Check the address and retry.",
 		"invalid_name" => "That name isn't valid. Choose a nonempty name and retry.",
 		"invalid_slug" => {
-			"That slug isn't valid. Use 3 to 40 lowercase letters, digits and hyphens, starting \
-			 with a letter."
+			"That slug isn't valid. A slug is 3 to 40 lower-case letters, digits and hyphens, \
+			 starting with a letter."
 		}
 		"invalid_detected" => {
 			"Detected targets or variable names aren't valid. Send names only and retry."

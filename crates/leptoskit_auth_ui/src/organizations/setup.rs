@@ -15,6 +15,7 @@ use leptoskit_auth::client::setup_invitation;
 use leptoskit_auth::client::use_auth;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::IntoView;
 use leptoskit_native::Role;
 use leptoskit_native::components::Alert;
@@ -125,6 +126,8 @@ impl OrganizationSetup {
 				messages.setup_title(Some(&organization)),
 				None,
 				Status(messages.setup_finished(&organization))
+					.tab_index(-1)
+					.focus_on(state.finished_focus)
 					.class(appearance.class(Part::Notice)),
 			));
 		}
@@ -236,6 +239,10 @@ pub(crate) struct SetupState {
 	directory: DirectoryState,
 	/// The organization the IT admin said they're done with.
 	finished: RwSignal<Option<String>>,
+	/// Focus on the page's title once the link opens, and on what's said
+	/// once it's done: each takes the place of the button pressed.
+	title_focus: FocusRequest,
+	finished_focus: FocusRequest,
 }
 
 impl SetupState {
@@ -293,6 +300,8 @@ impl SetupState {
 			sso,
 			directory,
 			finished: RwSignal::new(None),
+			title_focus: FocusRequest::new(),
+			finished_focus: FocusRequest::new(),
 		}
 	}
 
@@ -335,7 +344,6 @@ impl SetupState {
 					} else {
 						messages.setup_start()
 					})
-					.enabled(!starting)
 					.aria_busy(starting)
 					.on_press(move || this.begin(token.clone()))
 					.class(appearance.class(Part::PrimaryButton)),
@@ -345,9 +353,15 @@ impl SetupState {
 
 	/// Opens the link; the page then shows what it sets up.
 	fn begin(&self, token: String) {
-		if !self.claim.is_pending() {
-			self.claim.mutate(token);
+		if self.claim.is_pending() {
+			return;
 		}
+
+		let title_focus = self.title_focus;
+		self.claim.mutate_with(
+			token,
+			MutateCallbacks::new().on_success(move |_| title_focus.request()),
+		);
 	}
 
 	/// The sections the link covers, and "I'm done".
@@ -379,7 +393,12 @@ impl SetupState {
 					View()
 						.class(appearance.class(Part::MenuHeader))
 						.child(logo(access.image_url.as_deref(), &access.name).aria_hidden(true))
-						.child(Heading(1, title).class(appearance.class(Part::Title))),
+						.child(
+							Heading(1, title)
+								.tab_index(-1)
+								.focus_on(self.title_focus)
+								.class(appearance.class(Part::Title)),
+						),
 				)
 				.child(
 					Text(messages.setup_until(&messages.date(invitation.expires_at)))
@@ -413,7 +432,6 @@ impl SetupState {
 					} else {
 						messages.setup_done()
 					})
-					.enabled(!finishing)
 					.aria_busy(finishing)
 					.on_press(move || this.end(organization, name.clone(), done.clone()))
 					.class(appearance.class(Part::PrimaryButton)),
@@ -428,10 +446,12 @@ impl SetupState {
 		}
 
 		let finished = self.finished;
+		let finished_focus = self.finished_focus;
 		self.finish.mutate_with(
 			organization,
 			MutateCallbacks::new().on_success(move |_| {
 				finished.set(Some(name.clone()));
+				finished_focus.request();
 
 				if let Some(done) = &done {
 					done();

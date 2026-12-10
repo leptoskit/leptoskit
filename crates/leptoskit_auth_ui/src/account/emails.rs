@@ -30,7 +30,9 @@ use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::Update;
 use leptoskit_reactive::With;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
 use crate::parts::CODE_REFUSALS;
@@ -67,6 +69,10 @@ enum Added {
 	Address(String),
 	/// Another account of the person's has it, and can be merged.
 	Merge,
+	/// This address is the primary one now.
+	Primary(String),
+	/// This address is off the account.
+	Removed(String),
 }
 
 /// The email addresses section's state.
@@ -83,6 +89,9 @@ pub(crate) struct EmailsState {
 	code: RwSignal<String>,
 	notice: RwSignal<Option<Added>>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// How many codes went to the address being added: past the first,
+	/// the notice says a new one went.
+	sends: RwSignal<u32>,
 	/// Moves focus to the open form's field: as it opens, as it moves on
 	/// to the code, and when what was typed is refused.
 	field_focus: FocusRequest,
@@ -115,6 +124,7 @@ impl EmailsState {
 			code: RwSignal::new(String::new()),
 			notice: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			sends: RwSignal::new(0),
 			field_focus: FocusRequest::new(),
 			opener_focus: FocusRequest::new(),
 		}
@@ -146,6 +156,11 @@ impl EmailsState {
 		let said = match (self.notice.get(), self.adding.get()) {
 			(Some(Added::Address(email)), _) => Some(messages.email_added(&email)),
 			(Some(Added::Merge), _) => Some(messages.email_on_another_account()),
+			(Some(Added::Primary(email)), _) => Some(messages.email_made_primary(&email)),
+			(Some(Added::Removed(email)), _) => Some(messages.email_removed(&email)),
+			(None, Adding::Code(email)) if self.sends.get() > 1 => {
+				Some(messages.new_code_sent(&email))
+			}
 			(None, Adding::Code(email)) => Some(messages.code_sent(&email)),
 			(None, _) => None,
 		};
@@ -185,11 +200,14 @@ impl EmailsState {
 		if !address.primary && address.verified_at.is_some() {
 			let this = *self;
 			let id = address.id;
+			let email = address.email.clone();
 			actions.push(
 				Button(messages.make_primary())
 					.aria_label(messages.make_primary_label(&address.email))
-					.enabled(!busy)
-					.on_press(move || this.make_primary(id))
+					// Pressable while busy, so focus stays on it; the press
+					// is ignored then.
+					.aria_busy(busy)
+					.on_press(move || this.make_primary(id, email.clone()))
 					.class(appearance.class(Part::LinkButton)),
 			);
 		}
@@ -197,11 +215,12 @@ impl EmailsState {
 		if !address.primary {
 			let this = *self;
 			let id = address.id;
+			let email = address.email.clone();
 			actions.push(
 				Button(messages.remove())
 					.aria_label(messages.remove_email_label(&address.email))
-					.enabled(!busy)
-					.on_press(move || this.remove(id))
+					.aria_busy(busy)
+					.on_press(move || this.remove(id, email.clone()))
 					.class(appearance.class(Part::LinkButton)),
 			);
 		}
@@ -223,7 +242,7 @@ impl EmailsState {
 
 		match self.adding.get() {
 			Adding::Closed => Button(messages.add_email())
-				.enabled(!busy)
+				.aria_busy(busy)
 				.focus_on(self.opener_focus)
 				.on_press(move || this.open())
 				.class(appearance.class(Part::SecondaryButton)),
@@ -301,6 +320,14 @@ impl EmailsState {
 						confirming,
 						move || this.confirm(),
 					))
+					.child(
+						View().class(appearance.class(Part::RowActions)).child(
+							Button(messages.send_new_code())
+								.aria_busy(self.add.is_pending())
+								.on_press(move || this.send())
+								.class(appearance.class(Part::LinkButton)),
+						),
+					)
 					.children(form_problem(CODE_REFUSALS))
 			}
 		}
@@ -338,10 +365,14 @@ impl EmailsState {
 	}
 
 	fn open(&self) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		self.address.set(String::new());
 		self.code.set(String::new());
 		self.notice.set(None);
 		self.problem.set(None);
+		self.sends.set(0);
 		self.adding.set(Adding::Address);
 		self.field_focus.request();
 	}
@@ -365,16 +396,18 @@ impl EmailsState {
 	/// Sends a code to the address typed.
 	fn send(&self) {
 		let email = self.address.get_untracked().trim().to_owned();
-		if email.is_empty() || self.add.is_pending() {
+		if email.is_empty() || untrack(|| self.is_busy()) {
 			return;
 		}
 		let this = *self;
 		self.problem.set(None);
+		self.notice.set(None);
 		self.add.mutate_with(
 			email.clone(),
 			MutateCallbacks::new()
 				.on_success(move |_| {
 					this.code.set(String::new());
+					this.sends.update(|sends| *sends += 1);
 					this.adding.set(Adding::Code(email.clone()));
 					this.field_focus.request();
 				})
@@ -407,26 +440,62 @@ impl EmailsState {
 		);
 	}
 
-	fn make_primary(&self, id: Id<EmailAddress>) {
+	/// Makes `email` the primary address. Its button goes away, so focus
+	/// moves to the section's own button, and the notice says it's done.
+	fn make_primary(&self, id: Id<EmailAddress>, email: String) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		let this = *self;
 		self.notice.set(None);
 		self.problem.set(None);
+		let again = email.clone();
 		self.primary.mutate_with(
 			id,
 			MutateCallbacks::new()
-				.on_error(move |args| this.failed(args.error, move || this.make_primary(id))),
+				.on_success(move |_| {
+					this.notice.set(Some(Added::Primary(email.clone())));
+					this.settle_focus();
+				})
+				.on_error(move |args| {
+					let again = again.clone();
+					this.failed(args.error, move || this.make_primary(id, again.clone()));
+				}),
 		);
 	}
 
-	fn remove(&self, id: Id<EmailAddress>) {
+	/// Removes `email`. Its row goes away, so focus moves to the section's
+	/// own button, and the notice says it's done.
+	fn remove(&self, id: Id<EmailAddress>, email: String) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		let this = *self;
 		self.notice.set(None);
 		self.problem.set(None);
+		let again = email.clone();
 		self.remove.mutate_with(
 			id,
 			MutateCallbacks::new()
-				.on_error(move |args| this.failed(args.error, move || this.remove(id))),
+				.on_success(move |_| {
+					this.notice.set(Some(Added::Removed(email.clone())));
+					this.settle_focus();
+				})
+				.on_error(move |args| {
+					let again = again.clone();
+					this.failed(args.error, move || this.remove(id, again.clone()));
+				}),
 		);
+	}
+
+	/// After a row's button goes away: focus to the open form's field, or
+	/// to "Add an email address".
+	fn settle_focus(&self) {
+		if matches!(self.adding.get_untracked(), Adding::Closed) {
+			self.opener_focus.request();
+		} else {
+			self.field_focus.request();
+		}
 	}
 
 	/// Asks for proof when the server wants it, then tries again with

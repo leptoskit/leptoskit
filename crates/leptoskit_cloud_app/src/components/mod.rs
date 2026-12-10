@@ -238,11 +238,31 @@ fn problem_slot(text: Option<&str>) -> Element {
 		)
 }
 
-/// A sentence that reports progress or an outcome politely.
+/// A sentence that reports progress or an outcome politely, after the
+/// quiet ring the drop-ins' notices carry, so an outcome reads the same
+/// on every page. With nothing to say it's the bare slot, out of the flow,
+/// there before the words so they're announced as they come.
 pub fn notice(text: impl Into<String>) -> Element {
-	Status(text.into())
-		.aria_live(Live::Polite)
-		.class(style::SECONDARY)
+	let text = text.into();
+
+	if text.is_empty() {
+		return Status(text).aria_live(Live::Polite).class(style::SECONDARY);
+	}
+
+	View()
+		.class("flex-row items-start gap-2")
+		.child(
+			View()
+				.class("h-6 shrink-0 justify-center text-[var(--cloud-ink-3)]")
+				.aria_hidden(true)
+				.child(glyph(ICON_DOT_PATH)),
+		)
+		.child(
+			Status(text)
+				.aria_live(Live::Polite)
+				.class(style::SECONDARY)
+				.class("flex-1"),
+		)
 }
 
 /// What a button looks like.

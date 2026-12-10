@@ -14,6 +14,7 @@ use leptoskit_idp::client::rotate_app_secret;
 use leptoskit_idp::default_grant_types;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
@@ -31,13 +32,16 @@ use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
 use crate::parts::problem;
 use crate::parts::row;
+use crate::parts::notice;
 use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::use_appearance;
 use crate::use_messages;
@@ -77,6 +81,16 @@ pub(crate) struct DevelopersState {
 	register: MutationHandle<NewApp, RegisteredApp, ErrorResponse>,
 	rotate: MutationHandle<String, RegisteredApp, ErrorResponse>,
 	delete: MutationHandle<String, bool, ErrorResponse>,
+	/// The question's button as it opens; the button that opened it, as
+	/// it closes (`asked`); the new secret as it shows; the apps' title
+	/// once an app goes.
+	ask_focus: FocusRequest,
+	asked: RwSignal<Option<Asking>>,
+	back_focus: FocusRequest,
+	secret_focus: FocusRequest,
+	title_focus: FocusRequest,
+	/// The app just deleted, by name, said in the notice.
+	deleted: RwSignal<Option<String>>,
 }
 
 impl DevelopersState {
@@ -100,6 +114,12 @@ impl DevelopersState {
 			register: use_mutation(register_app()),
 			rotate: use_mutation(rotate_app_secret()),
 			delete: use_mutation(delete_app()),
+			ask_focus: FocusRequest::new(),
+			asked: RwSignal::new(None),
+			back_focus: FocusRequest::new(),
+			secret_focus: FocusRequest::new(),
+			title_focus: FocusRequest::new(),
+			deleted: RwSignal::new(None),
 		}
 	}
 
@@ -128,16 +148,23 @@ impl DevelopersState {
 
 			let busy = self.rotate.is_pending() || self.delete.is_pending();
 			body.extend(apps.iter().map(|app| self.row(app, busy)));
+			// Always there, so an app deleted is announced.
+			body.push(notice(
+				self.deleted
+					.get()
+					.map(|name| messages.developer_app_deleted(&name)),
+			));
 			body.extend(problem(self.failed.get()));
 		} else {
 			let list = self.list;
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
 		}
 
-		section(
+		section_focusing(
 			messages.developer_apps_title(),
 			messages.developer_apps_description(),
 			body,
+			self.title_focus,
 		)
 	}
 
@@ -152,9 +179,12 @@ impl DevelopersState {
 		Some(
 			View()
 				.class(appearance.class(Part::Form))
+				// It takes focus as it shows, so its words are read first.
 				.child(
 					Status(messages.app_secret_once(&made.app.name))
-						.class(appearance.class(Part::Notice)),
+						.class(appearance.class(Part::Notice))
+						.tab_index(-1)
+						.focus_on(self.secret_focus),
 				)
 				.child(field(
 					messages.client_id_label(),
@@ -167,7 +197,13 @@ impl DevelopersState {
 				.child(
 					View().class(appearance.class(Part::RowActions)).child(
 						Button(messages.copied_secret())
-							.on_press(move || shown.set(None))
+							.on_press({
+								let title = self.title_focus;
+								move || {
+									shown.set(None);
+									title.request();
+								}
+							})
 							.class(appearance.class(Part::PrimaryButton)),
 					),
 				),
@@ -207,8 +243,9 @@ impl DevelopersState {
 				_ => return row(app.name.clone(), [], details, self.actions(app, busy)),
 			};
 
-		// The question goes under the app, where there's room for it.
-		let asking = self.asking;
+		// The question goes under the app, where there's room for it; its
+		// button takes focus, and Cancel gives it back to the button that
+		// asked. Both stay pressable while it runs, so focus stays put.
 		View()
 			.class(appearance.class(Part::Form))
 			.child(row(app.name.clone(), [], details, []))
@@ -218,15 +255,15 @@ impl DevelopersState {
 					.class(appearance.class(Part::RowActions))
 					.child(
 						Button(label)
-							.enabled(!busy)
 							.aria_busy(busy)
+							.focus_on(self.ask_focus)
 							.on_press(go)
 							.class(appearance.class(Part::DangerButton)),
 					)
 					.child(
 						Button(messages.cancel())
-							.enabled(!busy)
-							.on_press(move || asking.set(None))
+							.aria_busy(busy)
+							.on_press(move || this.stop_asking())
 							.class(appearance.class(Part::LinkButton)),
 					),
 			)
@@ -236,25 +273,48 @@ impl DevelopersState {
 	fn actions(&self, app: &ClientInfo, busy: bool) -> Vec<Element> {
 		let appearance = use_appearance();
 		let messages = use_messages();
-		let asking = self.asking;
 		let id = app.client_id.clone();
 		let secret_id = id.clone();
 		let has_secret = matches!(
 			app.auth_method,
 			ClientAuth::SecretBasic | ClientAuth::SecretPost
 		);
+		let this = *self;
+		let asked = self.asked.get();
+		// The button that asked takes focus back as the question closes.
+		let back = |button: Element, question: &Asking| {
+			if asked.as_ref() == Some(question) {
+				button.focus_on(self.back_focus)
+			} else {
+				button
+			}
+		};
 		let rotate = has_secret.then(|| {
-			Button(messages.new_secret())
-				.aria_label(messages.new_secret_label(&app.name))
-				.enabled(!busy)
-				.on_press(move || asking.set(Some(Asking::NewSecret(secret_id.clone()))))
-				.class(appearance.class(Part::LinkButton))
+			let question = Asking::NewSecret(secret_id.clone());
+			back(
+				Button(messages.new_secret())
+					.aria_label(messages.new_secret_label(&app.name))
+					.aria_busy(busy)
+					.on_press({
+						let question = question.clone();
+						move || this.ask(question.clone())
+					})
+					.class(appearance.class(Part::LinkButton)),
+				&question,
+			)
 		});
-		let delete = Button(messages.delete_app())
-			.aria_label(messages.delete_app_label(&app.name))
-			.enabled(!busy)
-			.on_press(move || asking.set(Some(Asking::Delete(id.clone()))))
-			.class(appearance.class(Part::LinkButton));
+		let question = Asking::Delete(id.clone());
+		let delete = back(
+			Button(messages.delete_app())
+				.aria_label(messages.delete_app_label(&app.name))
+				.aria_busy(busy)
+				.on_press({
+					let question = question.clone();
+					move || this.ask(question.clone())
+				})
+				.class(appearance.class(Part::LinkButton)),
+			&question,
+		);
 
 		rotate.into_iter().chain([delete]).collect()
 	}
@@ -317,14 +377,13 @@ impl DevelopersState {
 							} else {
 								messages.register_with_secret()
 							})
-							.enabled(!registering)
 							.aria_busy(registering)
 							.on_press(move || this.submit(ClientAuth::SecretBasic))
 							.class(appearance.class(Part::PrimaryButton)),
 						)
 						.child(
 							Button(messages.register_without_secret())
-								.enabled(!registering)
+								.aria_busy(registering)
 								.on_press(move || this.submit(ClientAuth::None))
 								.class(appearance.class(Part::SecondaryButton)),
 						),
@@ -376,6 +435,7 @@ impl DevelopersState {
 					this.redirect_uri.set(String::new());
 					this.scopes.set(String::new());
 					this.made.set(Some(registered.data));
+					this.secret_focus.request();
 				},
 			),
 		);
@@ -387,7 +447,31 @@ impl DevelopersState {
 		self.made.set(Some(made));
 	}
 
+	/// Asks before a change that can't be taken back, focus going to the
+	/// question's button.
+	fn ask(&self, question: Asking) {
+		if untrack(|| self.rotate.is_pending() || self.delete.is_pending()) {
+			return;
+		}
+		self.deleted.set(None);
+		self.asked.set(Some(question.clone()));
+		self.asking.set(Some(question));
+		self.ask_focus.request();
+	}
+
+	/// Closes the question, focus going back to the button that asked.
+	fn stop_asking(&self) {
+		if untrack(|| self.rotate.is_pending() || self.delete.is_pending()) {
+			return;
+		}
+		self.asking.set(None);
+		self.back_focus.request();
+	}
+
 	fn make_secret(&self, client_id: String) {
+		if untrack(|| self.rotate.is_pending() || self.delete.is_pending()) {
+			return;
+		}
 		let this = *self;
 		self.failed.set(None);
 		self.made.set(None);
@@ -397,18 +481,33 @@ impl DevelopersState {
 				.on_success(move |made: SuccessArgs<RegisteredApp, String, ()>| {
 					this.asking.set(None);
 					this.made.set(Some(made.data));
+					this.secret_focus.request();
 				})
 				.on_error(move |args| this.failed.set(Some(args.error))),
 		);
 	}
 
+	/// Deletes an app. Its row goes, so focus moves to the section's
+	/// title, and the notice says it's done.
 	fn remove(&self, client_id: String) {
+		if untrack(|| self.rotate.is_pending() || self.delete.is_pending()) {
+			return;
+		}
 		let this = *self;
 		self.failed.set(None);
+		let name = self
+			.list
+			.data()
+			.and_then(|apps| apps.into_iter().find(|app| app.client_id == client_id))
+			.map(|app| app.name);
 		self.delete.mutate_with(
 			client_id,
 			MutateCallbacks::new()
-				.on_success(move |_| this.asking.set(None))
+				.on_success(move |_| {
+					this.asking.set(None);
+					this.deleted.set(name.clone());
+					this.title_focus.request();
+				})
 				.on_error(move |args| this.failed.set(Some(args.error))),
 		);
 	}

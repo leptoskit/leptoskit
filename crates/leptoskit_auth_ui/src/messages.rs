@@ -160,6 +160,10 @@ pub trait Messages: Send + Sync + 'static {
 	fn code_sent(&self, email: &str) -> String {
 		format!("We sent a code to {email}. Enter it to add the address.")
 	}
+	/// Said once another code goes to an address being added.
+	fn new_code_sent(&self, email: &str) -> String {
+		format!("We sent a new code to {email}. Enter the newest one.")
+	}
 	fn code_label(&self) -> String {
 		"Code".to_owned()
 	}
@@ -168,6 +172,12 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn email_added(&self, email: &str) -> String {
 		format!("{email} is added.")
+	}
+	fn email_made_primary(&self, email: &str) -> String {
+		format!("{email} is your primary address now.")
+	}
+	fn email_removed(&self, email: &str) -> String {
+		format!("{email} is removed.")
 	}
 	fn email_on_another_account(&self) -> String {
 		"That address is on another account of yours, which you can merge into this one.".to_owned()
@@ -206,6 +216,9 @@ pub trait Messages: Send + Sync + 'static {
 	fn disconnect(&self) -> String {
 		"Disconnect".to_owned()
 	}
+	fn app_disconnected(&self, name: &str) -> String {
+		format!("{name} can't use your account any more.")
+	}
 	fn disconnect_label(&self, provider: &str) -> String {
 		format!("Disconnect {provider}")
 	}
@@ -215,6 +228,9 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn provider_linked(&self) -> String {
 		"It's connected.".to_owned()
+	}
+	fn provider_disconnected(&self, name: &str) -> String {
+		format!("{name} is disconnected: it no longer signs you in.")
 	}
 	fn provider_already_linked(&self) -> String {
 		"That account was already connected.".to_owned()
@@ -293,6 +309,9 @@ pub trait Messages: Send + Sync + 'static {
 	fn merge_needs_factor(&self) -> String {
 		"Enter a code from the other account's authenticator app, or use its passkey.".to_owned()
 	}
+	fn merge_declined(&self) -> String {
+		"The accounts stay apart.".to_owned()
+	}
 	fn merged(&self) -> String {
 		"The accounts are merged.".to_owned()
 	}
@@ -342,6 +361,9 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn unlink(&self) -> String {
 		"Unlink".to_owned()
+	}
+	fn wallet_unlinked(&self, name: &str) -> String {
+		format!("{name} is unlinked.")
 	}
 	fn unlink_label(&self, wallet: &str) -> String {
 		format!("Unlink {wallet}")
@@ -471,6 +493,12 @@ pub trait Messages: Send + Sync + 'static {
 	fn rename_passkey_label(&self, name: &str) -> String {
 		format!("Rename {name}")
 	}
+	fn passkey_renamed(&self, name: &str) -> String {
+		format!("It's called {name} now.")
+	}
+	fn passkey_removed(&self, name: &str) -> String {
+		format!("{name} is removed.")
+	}
 	fn remove_passkey_label(&self, name: &str) -> String {
 		format!("Remove {name}")
 	}
@@ -518,6 +546,17 @@ pub trait Messages: Send + Sync + 'static {
 	fn turn_off(&self) -> String {
 		"Turn off".to_owned()
 	}
+	fn turn_off_authenticator_question(&self) -> String {
+		"Turn it off? Signing in won't ask for a code from the app any more.".to_owned()
+	}
+	/// That the authenticator app went on (`true`) or off.
+	fn authenticator_turned(&self, on: bool) -> String {
+		if on {
+			"The authenticator app is on.".to_owned()
+		} else {
+			"The authenticator app is off.".to_owned()
+		}
+	}
 	fn turn_off_authenticator_label(&self) -> String {
 		"Turn off the authenticator app".to_owned()
 	}
@@ -562,7 +601,7 @@ pub trait Messages: Send + Sync + 'static {
 		"Make new codes".to_owned()
 	}
 	fn make_new_codes_hint(&self) -> String {
-		"The old ones stop working.".to_owned()
+		"Making new ones stops the old ones working.".to_owned()
 	}
 	fn save_codes(&self) -> String {
 		"Save these backup codes somewhere safe, such as a password manager. Each one works once \
@@ -608,6 +647,12 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn sign_out_device_label(&self, device: &str) -> String {
 		format!("Sign out {device}")
+	}
+	fn device_signed_out(&self, name: &str) -> String {
+		format!("{name} is signed out.")
+	}
+	fn other_devices_signed_out(&self) -> String {
+		"Every other device is signed out.".to_owned()
 	}
 	fn sign_out_others(&self) -> String {
 		"Sign out of every other device".to_owned()
@@ -1177,6 +1222,23 @@ pub trait Messages: Send + Sync + 'static {
 	fn invitation_sent(&self, email: &str) -> String {
 		format!("Invitation sent to {email}.")
 	}
+	/// Said once a member's role changes; `role` is worded by
+	/// [`Messages::organization_role`].
+	fn member_role_changed(&self, who: &str, role: &str) -> String {
+		format!("{who}'s role is {role} now.")
+	}
+	fn member_removed(&self, who: &str) -> String {
+		format!("{who} is no longer a member.")
+	}
+	fn request_accepted(&self, who: &str) -> String {
+		format!("{who} is a member now.")
+	}
+	fn request_declined(&self, who: &str) -> String {
+		format!("You turned down {who}'s request to join.")
+	}
+	fn invitation_revoked(&self, email: &str) -> String {
+		format!("The invitation to {email} is taken back: its link no longer works.")
+	}
 	fn pending_invitations_title(&self) -> String {
 		"Pending invitations".to_owned()
 	}
@@ -1324,6 +1386,14 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn domain_verified(&self, domain: &str) -> String {
 		format!("{domain} is verified.")
+	}
+	fn domain_removed(&self, domain: &str) -> String {
+		format!("{domain} is removed: people there join only by invitation now.")
+	}
+	/// Said once a domain's enrollment changes; `how` is worded by
+	/// [`Messages::enrollment`].
+	fn enrollment_changed(&self, domain: &str, how: &str) -> String {
+		format!("People at {domain}: {}.", how.to_lowercase())
 	}
 
 	// An organization's single sign-on.
@@ -2089,6 +2159,9 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn delete_app(&self) -> String {
 		"Delete".to_owned()
+	}
+	fn developer_app_deleted(&self, name: &str) -> String {
+		format!("{name} is deleted.")
 	}
 	fn delete_app_label(&self, app: &str) -> String {
 		format!("Delete {app}")

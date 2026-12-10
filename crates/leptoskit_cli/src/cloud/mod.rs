@@ -301,8 +301,10 @@ pub enum OrgCommand {
 		#[arg(long)]
 		name: Option<String>,
 	},
-	/// Lists the members of an organization.
-	Members { organization: String },
+	/// Lists the members of an organization, with their roles: the one
+	/// named, or else the selected one (`--org`, or `[cloud].organization`
+	/// in `leptoskit.toml`).
+	Members { organization: Option<String> },
 	/// Emails an invitation to join.
 	Invite {
 		organization: String,
@@ -773,7 +775,7 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 			format!("[cloud.environments.{name}.services.{}]", printable(which))
 		};
 		format!(
-			"The next deployment keeps this scale; the one after takes `leptoskit.toml`'s, so set \
+			"The next deployment keeps this scale; the one after takes `leptoskit.toml`'s, so put \
 			 it under `{table}` there to keep it."
 		)
 	} else {
@@ -865,6 +867,12 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Waitlist {
 			command: WaitlistCommand::Join,
 		} => value(client.join_waitlist(account::JoinWaitlist {})?),
+		// With no organization named, the selected one's members.
+		CloudCommand::Org {
+			command: OrgCommand::Members { organization: None },
+		} => value(client.members(account::Members {
+			organization: context.organization(args)?,
+		})?),
 		CloudCommand::Org { command } => organization(command, client),
 		CloudCommand::Project { command } => project(command, args, context),
 		CloudCommand::Env { command } => environment(command, args, context),
@@ -967,7 +975,9 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			name: name.clone(),
 		})?),
 		OrgCommand::Members { organization } => value(client.members(account::Members {
-			organization: organization.clone(),
+			organization: organization
+				.clone()
+				.context("Name the organization: `lk cloud org members <org>`.")?,
 		})?),
 		OrgCommand::Invite {
 			organization,

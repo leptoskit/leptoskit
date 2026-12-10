@@ -36,6 +36,7 @@ use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
 use crate::parts::field;
@@ -80,6 +81,12 @@ pub(crate) struct TwoStepState {
 	opener_focus: FocusRequest,
 	/// Moves focus to "I've saved them" as new backup codes show.
 	codes_focus: FocusRequest,
+	/// Whether Turn off asks to be sure, and the focus its question's
+	/// button takes.
+	turning_off: RwSignal<bool>,
+	off_focus: FocusRequest,
+	/// Whether the app just went on (`true`) or off, said in the notice.
+	turned: RwSignal<Option<bool>>,
 }
 
 impl TwoStepState {
@@ -103,6 +110,9 @@ impl TwoStepState {
 			field_focus: FocusRequest::new(),
 			opener_focus: FocusRequest::new(),
 			codes_focus: FocusRequest::new(),
+			turning_off: RwSignal::new(false),
+			off_focus: FocusRequest::new(),
+			turned: RwSignal::new(None),
 		}
 	}
 
@@ -111,8 +121,16 @@ impl TwoStepState {
 		let mut body = Vec::new();
 		let codes = self.codes.get();
 
-		// Always there, so "Save these codes" is announced as they show.
-		body.push(notice(codes.as_ref().map(|_| messages.save_codes())));
+		// Always there, so "Save these codes" is announced as they show,
+		// and the app going on or off as it does.
+		body.push(notice(codes.as_ref().map_or_else(
+			|| {
+				self.turned
+					.get()
+					.map(|on| messages.authenticator_turned(on))
+			},
+			|_| Some(messages.save_codes()),
+		)));
 		if let Some(codes) = codes {
 			body.push(self.codes(&codes));
 		} else if let Some(setup) = self.setup.get() {
@@ -154,7 +172,34 @@ impl TwoStepState {
 		let busy = self.is_busy();
 		let mut rows = Vec::new();
 
-		rows.push(if status.totp {
+		rows.push(if status.totp && self.turning_off.get() {
+			// Asked once more, as a row that removes something is: what
+			// it stops, then the button that does it, and Cancel.
+			let turning = self.disable.is_pending();
+			row(
+				messages.authenticator_app(),
+				Self::default_badge(status, Factor::Totp),
+				[messages.turn_off_authenticator_question()],
+				[
+					Button(if turning {
+						messages.working()
+					} else {
+						messages.turn_off()
+					})
+					.aria_label(messages.turn_off_authenticator_label())
+					.aria_busy(turning)
+					.focus_on(self.off_focus)
+					.on_press(move || this.turn_off())
+					.class(appearance.class(Part::DangerButton)),
+					Button(messages.cancel())
+						.on_press(move || {
+							this.turning_off.set(false);
+							this.opener_focus.request();
+						})
+						.class(appearance.class(Part::LinkButton)),
+				],
+			)
+		} else if status.totp {
 			row(
 				messages.authenticator_app(),
 				Self::default_badge(status, Factor::Totp),
@@ -163,10 +208,17 @@ impl TwoStepState {
 					.into_iter()
 					.chain([Button(messages.turn_off())
 						.aria_label(messages.turn_off_authenticator_label())
-						.enabled(!busy)
+						// Pressable while busy, so focus stays on it; the
+						// press is ignored then.
+						.aria_busy(busy)
 						.focus_on(self.opener_focus)
-						.aria_busy(self.disable.is_pending())
-						.on_press(move || this.turn_off())
+						.on_press(move || {
+							if !untrack(|| this.is_busy()) {
+								this.turned.set(None);
+								this.turning_off.set(true);
+								this.off_focus.request();
+							}
+						})
 						.class(appearance.class(Part::LinkButton))]),
 			)
 		} else {
@@ -180,8 +232,7 @@ impl TwoStepState {
 				} else {
 					messages.set_up_authenticator()
 				})
-				.enabled(!busy)
-				.aria_busy(starting)
+				.aria_busy(busy)
 				.focus_on(self.opener_focus)
 				.on_press(move || this.start())
 				.class(appearance.class(Part::SecondaryButton))],
@@ -201,11 +252,14 @@ impl TwoStepState {
 			rows.push(row(
 				messages.backup_codes(),
 				[],
-				[messages.backup_codes_left(status.recovery_codes)],
+				// What making new ones does is said, not only heard.
+				[
+					messages.backup_codes_left(status.recovery_codes),
+					messages.make_new_codes_hint(),
+				],
 				[Button(messages.make_new_codes())
 					.aria_description(messages.make_new_codes_hint())
-					.enabled(!busy)
-					.aria_busy(self.regenerate.is_pending())
+					.aria_busy(busy)
 					.on_press(move || this.make_new_codes())
 					.class(appearance.class(Part::LinkButton))],
 			));
@@ -230,8 +284,7 @@ impl TwoStepState {
 		Some(
 			Button(messages.make_default())
 				.aria_label(messages.make_default_label(factor))
-				.enabled(!self.is_busy())
-				.aria_busy(self.default.is_pending())
+				.aria_busy(self.is_busy())
 				.on_press(move || this.choose(factor))
 				.class(use_appearance().class(Part::LinkButton)),
 		)
@@ -239,7 +292,7 @@ impl TwoStepState {
 
 	/// Asks for `factor` first from now on.
 	fn choose(&self, factor: Factor) {
-		if self.is_busy() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -324,8 +377,10 @@ impl TwoStepState {
 		View()
 			.class(appearance.class(Part::Form))
 			.child(
+				// A named group, so the codes are heard as one set.
 				View()
 					.class(appearance.class(Part::Codes))
+					.role(leptoskit_native::Role::Group)
 					.aria_label(messages.backup_codes())
 					.children(
 						codes
@@ -348,11 +403,12 @@ impl TwoStepState {
 
 	/// Starts setting up the app: the server makes its secret.
 	fn start(&self) {
-		if self.enroll.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 		let this = *self;
 		self.problem.set(None);
+		self.turned.set(None);
 		self.enroll.mutate_with(
 			(),
 			MutateCallbacks::new()
@@ -390,6 +446,7 @@ impl TwoStepState {
 			MutateCallbacks::new()
 				.on_success(move |args: SuccessArgs<TotpConfirmation, String, ()>| {
 					this.stop();
+					this.turned.set(Some(true));
 					if let Some(codes) = &args.data.recovery_codes {
 						this.codes.set(Some(codes.codes.clone()));
 						this.codes_focus.request();
@@ -401,19 +458,33 @@ impl TwoStepState {
 		);
 	}
 
+	/// Turns the app off, once asked. Its row goes back to Set up, which
+	/// takes focus, and the notice says it's off.
 	fn turn_off(&self) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		let this = *self;
 		self.problem.set(None);
 		self.disable.mutate_with(
 			(),
 			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.turning_off.set(false);
+					this.turned.set(Some(false));
+					this.opener_focus.request();
+				})
 				.on_error(move |args| this.failed(args.error, move || this.turn_off())),
 		);
 	}
 
 	fn make_new_codes(&self) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		let this = *self;
 		self.problem.set(None);
+		self.turned.set(None);
 		self.regenerate.mutate_with(
 			(),
 			MutateCallbacks::new()

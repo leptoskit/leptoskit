@@ -182,49 +182,49 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 				.role
 				.allows(leptoskit_cloud::access::Permission::CreateProject) =>
 		{
-			use leptoskit_cloud::access::Role as OrganizationRole;
-			let role = match organization.role {
-				OrganizationRole::Billing => "a billing member",
-				OrganizationRole::Viewer => "a viewer",
-				OrganizationRole::Developer => "a developer",
-				OrganizationRole::Admin => "an admin",
-				OrganizationRole::Owner => "an owner",
-			};
+			use leptoskit_cloud::access::Permission;
+			use leptoskit_cloud::access::who_may;
+			// Who makes projects and who gives roles, from the rule the
+			// server refuses by, so the words never drift from it.
+			let makers = who_may(Permission::CreateProject);
+			let givers = who_may(Permission::ManageMembers).replace(" and ", " or ");
 			vec![
 				View()
 					.class(style::PAGE_HEAD)
 					.child(Heading(1, "New project").class(style::PAGE_TITLE))
 					.child(
 						Text(format!(
-							"Owners, admins and developers make projects in {}.",
+							"As {} in {}, you can't make projects.",
+							organization.role.in_a_sentence(),
 							organization.name
 						))
 						.class(style::SECONDARY),
 					),
 				// Who to ask, on a card as the creator's two ways are, with
-				// the members' list it points to.
-				View()
-					.class(style::CARD)
-					.role(Role::Region)
-					.accessibility_label("Ask for a project")
-					.child(
-						View()
-							.class(style::CARD_HEAD)
-							.child(Heading(2, "Ask for a project").class(style::CARD_TITLE))
-							.child(
-								Text(format!(
-									"You're {role} in {}. One of its owners, admins or developers \
-									 can make the project, or give you the developer role so you \
-									 can.",
-									organization.name
-								))
-								.class(style::SECONDARY),
-							),
-					)
-					.child(link(
-						"See the members and their roles in Organisation settings →",
-						format!("/{}/settings/organization", organization.slug),
-					)),
+				// the members' list it points to; as wide as a form.
+				View().class(style::PAGE_NARROW).child(
+					View()
+						.class(style::CARD)
+						.role(Role::Region)
+						.accessibility_label("Ask for a project")
+						.child(
+							View()
+								.class(style::CARD_HEAD)
+								.child(Heading(2, "Ask for a project").class(style::CARD_TITLE))
+								.child(
+									Text(format!(
+										"{}'s {makers} make them: ask one of them to make it, or \
+										 ask one of its {givers} to give you the developer role.",
+										organization.name,
+									))
+									.class(style::SECONDARY),
+								),
+						)
+						.child(link(
+							"See the members and their roles in Organisation settings →",
+							format!("/{}/settings/organization", organization.slug),
+						)),
+				),
 				// The way back, as the creator's page ends with it.
 				link(
 					format!("Projects in {} →", organization.name),

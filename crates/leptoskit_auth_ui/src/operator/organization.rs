@@ -26,6 +26,7 @@ use leptoskit_auth::client::use_auth;
 use leptoskit_db::Id;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::IntoView;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
@@ -48,6 +49,7 @@ use leptoskit_reactive::Set;
 use leptoskit_reactive::Update;
 use leptoskit_reactive::With;
 use leptoskit_reactive::WithUntracked;
+use leptoskit_reactive::untrack;
 
 use super::Open;
 use super::Then;
@@ -55,10 +57,12 @@ use super::pages;
 use crate::Element as Part;
 use crate::SetupPart;
 use crate::parts::field;
+use crate::parts::notice;
 use crate::parts::on_enter;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::proof::Proof;
 use crate::screens;
@@ -224,6 +228,19 @@ pub(crate) struct OrganizationState {
 	/// The organization this page deleted.
 	deleted: RwSignal<Option<Id<Org>>>,
 	problem: RwSignal<Option<(Spot, ErrorResponse)>>,
+	/// The last question asked, whose button takes focus back as it
+	/// closes.
+	asked: RwSignal<Option<Asking>>,
+	/// Focus: what answers a question, as it opens; the button that
+	/// asked, as it closes; the members' title once a member's buttons go;
+	/// the link just made; End, once it's copied; the setup link's title,
+	/// once the link ends.
+	answer_focus: FocusRequest,
+	back_focus: FocusRequest,
+	members_focus: FocusRequest,
+	made_focus: FocusRequest,
+	end_focus: FocusRequest,
+	link_focus: FocusRequest,
 }
 
 impl OrganizationState {
@@ -263,6 +280,13 @@ impl OrganizationState {
 			notice: RwSignal::new(None),
 			deleted: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			asked: RwSignal::new(None),
+			answer_focus: FocusRequest::new(),
+			back_focus: FocusRequest::new(),
+			members_focus: FocusRequest::new(),
+			made_focus: FocusRequest::new(),
+			end_focus: FocusRequest::new(),
+			link_focus: FocusRequest::new(),
 		}
 	}
 
@@ -328,10 +352,13 @@ impl OrganizationState {
 		let this = *self;
 		let asking = self.asking.get();
 		let delete = asking.is_none().then(|| {
-			Button(messages.operator_delete_organization())
-				.enabled(!self.is_busy())
-				.on_press(move || this.ask(Asking::Delete))
-				.class(appearance.class(Part::DangerButton))
+			self.back(
+				Button(messages.operator_delete_organization())
+					.aria_busy(self.is_busy())
+					.on_press(move || this.ask(Asking::Delete))
+					.class(appearance.class(Part::DangerButton)),
+				Asking::Delete,
+			)
 		});
 		let mut body = vec![row(
 			overview.name.clone(),
@@ -395,6 +422,7 @@ impl OrganizationState {
 					.on_change(move |text| typed.set(text.to_owned()))
 					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(delete))
+					.focus_on(self.answer_focus)
 					.class(appearance.class(Part::Input)),
 			))
 			.children(self.problem_at(Spot::Organization))
@@ -407,9 +435,12 @@ impl OrganizationState {
 						} else {
 							messages.operator_delete_organization()
 						})
-						.enabled(!busy && matches)
+						.enabled(matches)
 						.aria_busy(busy)
 						.on_press(move || {
+							if untrack(|| this.is_busy()) {
+								return;
+							}
 							this.change(
 								OrganizationAction::Delete,
 								Spot::Organization,
@@ -452,19 +483,18 @@ impl OrganizationState {
 			body.extend(self.problem_at(Spot::Members));
 		}
 
-		body.extend(self.notice.get().and_then(|done| {
-			let notice = match done {
-				Done::Owner(who) => messages.operator_made_owner(&who),
-				Done::Removed(who) => messages.operator_removed(&who),
-				Done::LinkEnded => return None,
-			};
-			Some(Status(notice).class(appearance.class(Part::Notice)))
-		}));
+		// Always there, so a change is announced as it happens.
+		body.push(notice(self.notice.get().and_then(|done| match done {
+			Done::Owner(who) => Some(messages.operator_made_owner(&who)),
+			Done::Removed(who) => Some(messages.operator_removed(&who)),
+			Done::LinkEnded => None,
+		})));
 
-		section(
+		section_focusing(
 			messages.members_title(),
 			messages.operator_members_description(),
 			body,
+			self.members_focus,
 		)
 	}
 
@@ -502,22 +532,24 @@ impl OrganizationState {
 			let busy = self.is_busy();
 
 			if member.role != OWNER_ROLE {
-				actions.push(
+				actions.push(self.back(
 					Button(messages.operator_make_owner())
 						.aria_label(messages.operator_make_owner_label(&who))
-						.enabled(!busy)
+						.aria_busy(busy)
 						.on_press(move || this.ask(Asking::Owner(id)))
 						.class(appearance.class(Part::LinkButton)),
-				);
+					Asking::Owner(id),
+				));
 			}
 
-			actions.push(
+			actions.push(self.back(
 				Button(messages.remove())
 					.aria_label(messages.remove_member_label(&who))
-					.enabled(!busy)
+					.aria_busy(busy)
 					.on_press(move || this.ask(Asking::Remove(id)))
 					.class(appearance.class(Part::LinkButton)),
-			);
+				Asking::Remove(id),
+			));
 		}
 
 		row(
@@ -576,9 +608,13 @@ impl OrganizationState {
 					.class(appearance.class(Part::RowActions))
 					.child(
 						Button(if busy { messages.working() } else { label })
-							.enabled(!busy)
 							.aria_busy(busy)
-							.on_press(go)
+							.on_press(move || {
+								if !untrack(|| this.is_busy()) {
+									go();
+								}
+							})
+							.focus_on(self.answer_focus)
 							.class(appearance.class(class)),
 					)
 					.child(self.cancel()),
@@ -592,7 +628,6 @@ impl OrganizationState {
 			return None;
 		}
 
-		let appearance = use_appearance();
 		let messages = use_messages();
 		let mut body = Vec::new();
 		body.extend(self.made());
@@ -605,16 +640,17 @@ impl OrganizationState {
 			None => {}
 		}
 
-		body.extend(
-			matches!(self.notice.get(), Some(Done::LinkEnded))
-				.then(|| Status(messages.setup_link_ended()).class(appearance.class(Part::Notice))),
-		);
+		// Always there, so ending the link is announced as it happens.
+		body.push(notice(
+			matches!(self.notice.get(), Some(Done::LinkEnded)).then(|| messages.setup_link_ended()),
+		));
 		body.extend(self.problem_at(Spot::SetupLink));
 
-		Some(section(
+		Some(section_focusing(
 			messages.setup_link_title(),
 			messages.operator_setup_link_description(),
 			body,
+			self.link_focus,
 		))
 	}
 
@@ -624,12 +660,16 @@ impl OrganizationState {
 		let messages = use_messages();
 		let made = self.made.get()?;
 		let shown = self.made;
+		let end_focus = self.end_focus;
 
 		Some(
 			View()
 				.class(appearance.class(Part::Form))
 				.child(
+					// Focus comes here as it's shown, so it's read first.
 					Status(messages.setup_link_once(made.emailed.as_deref()))
+						.tab_index(-1)
+						.focus_on(self.made_focus)
 						.class(appearance.class(Part::Notice)),
 				)
 				.child(field(
@@ -639,7 +679,10 @@ impl OrganizationState {
 				.child(
 					View().class(appearance.class(Part::RowActions)).child(
 						Button(messages.copied_secret())
-							.on_press(move || shown.set(None))
+							.on_press(move || {
+								shown.set(None);
+								end_focus.request();
+							})
 							.class(appearance.class(Part::PrimaryButton)),
 					),
 				),
@@ -677,8 +720,12 @@ impl OrganizationState {
 				messages.setup_link_end()
 			})
 			.aria_label(messages.setup_link_end_label())
-			.enabled(!busy)
+			.aria_busy(busy)
+			.focus_on(self.end_focus)
 			.on_press(move || {
+				if untrack(|| this.is_busy()) {
+					return;
+				}
 				this.change(
 					OrganizationAction::RevokeSetupLink,
 					Spot::SetupLink,
@@ -717,8 +764,12 @@ impl OrganizationState {
 						Pressable(name.clone())
 							.aria_pressed(on)
 							.aria_description(detail.clone())
-							.enabled(!busy)
-							.on_press(move || parts.update(|parts| *parts = part.set(*parts, !on)))
+							.aria_busy(busy)
+							.on_press(move || {
+								if !untrack(|| this.is_busy()) {
+									parts.update(|parts| *parts = part.set(*parts, !on));
+								}
+							})
 							.class(appearance.class(if on {
 								Part::ChoiceSelected
 							} else {
@@ -754,9 +805,13 @@ impl OrganizationState {
 					} else {
 						messages.setup_link_make()
 					})
-					.enabled(!busy && !chosen.is_empty())
-					.aria_busy(making)
-					.on_press(move || this.make_link(offers))
+					.enabled(!chosen.is_empty())
+					.aria_busy(busy)
+					.on_press(move || {
+						if !untrack(|| this.is_busy()) {
+							this.make_link(offers);
+						}
+					})
 					.class(appearance.class(Part::PrimaryButton)),
 				),
 			)
@@ -766,8 +821,25 @@ impl OrganizationState {
 		let this = *self;
 
 		Button(use_messages().cancel())
-			.on_press(move || this.close())
+			.aria_busy(self.is_busy())
+			.on_press(move || {
+				if untrack(|| this.is_busy()) {
+					return;
+				}
+				this.close();
+				this.back_focus.request();
+			})
 			.class(use_appearance().class(Part::LinkButton))
+	}
+
+	/// `button`, which asked `asking`: it takes focus back as the question
+	/// closes.
+	fn back(&self, button: Element, asking: Asking) -> Element {
+		if self.asked.get() == Some(asking) {
+			button.focus_on(self.back_focus)
+		} else {
+			button
+		}
 	}
 
 	/// What went wrong with the change asked in `spot`.
@@ -784,12 +856,18 @@ impl OrganizationState {
 		self.change.is_pending() || self.create.is_pending() || self.proof.is_asking()
 	}
 
-	/// Asks before it acts.
+	/// Asks before it acts, with focus on what answers.
 	fn ask(&self, asking: Asking) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		self.typed.set(String::new());
 		self.problem.set(None);
 		self.notice.set(None);
+		self.asked.set(Some(asking));
 		self.asking.set(Some(asking));
+		self.answer_focus.request();
 	}
 
 	/// Stops asking, and forgets what was typed.
@@ -838,8 +916,13 @@ impl OrganizationState {
 							then();
 						}
 					} else {
+						// The buttons pressed go with the change: focus
+						// goes to the section's title, where it's said.
 						if matches!(done, Some(Done::LinkEnded)) {
 							this.made.set(None);
+							this.link_focus.request();
+						} else {
+							this.members_focus.request();
 						}
 
 						this.notice.set(done);
@@ -898,6 +981,7 @@ impl OrganizationState {
 							link: made.link,
 							emailed,
 						}));
+						this.made_focus.request();
 					},
 				)
 				.on_error(move |args| {

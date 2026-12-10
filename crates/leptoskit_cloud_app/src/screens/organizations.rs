@@ -476,7 +476,18 @@ mod tests {
 		let (_, problem) = slug_for("", Some("ab"));
 		assert_eq!(
 			problem.as_deref(),
-			Some("A slug has 3 to 40 characters.")
+			Some("A slug has 3 to 40 characters, and this has 2; choose another.")
+		);
+		// What's wrong is named, with the nearest slug that keeps the rules.
+		let (_, problem) = slug_for("", Some("my app"));
+		assert_eq!(
+			problem.as_deref(),
+			Some("A slug is lower-case letters, digits and hyphens, so no spaces: try “my-app”.")
+		);
+		let (_, problem) = slug_for("", Some("1acme"));
+		assert_eq!(
+			problem.as_deref(),
+			Some("A slug starts with a lower-case letter: try “acme”.")
 		);
 		let (slug, problem) = slug_for("Go", None);
 		assert_eq!(slug, "");

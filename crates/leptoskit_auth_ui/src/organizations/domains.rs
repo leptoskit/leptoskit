@@ -26,6 +26,7 @@ use leptoskit_auth::client::set_domain_enrollment;
 use leptoskit_db::Id;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Capitalize;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
@@ -44,8 +45,10 @@ use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::Signal;
+use leptoskit_reactive::Update;
 use leptoskit_reactive::With;
 use leptoskit_reactive::WithUntracked;
+use leptoskit_reactive::untrack;
 
 use super::menus::Choice;
 use super::menus::OpenMenu;
@@ -56,7 +59,7 @@ use crate::parts::on_enter;
 use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
-use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::use_appearance;
 use crate::use_messages;
@@ -75,6 +78,13 @@ enum Step {
 	Address,
 	/// A code went to this address.
 	Code(String),
+}
+
+/// What a domain's button just did, besides verifying it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Said {
+	Removed(String),
+	Enrollment(String, DomainEnrollment),
 }
 
 /// The verified domains section's state.
@@ -102,6 +112,23 @@ pub(super) struct DomainsState {
 	problem: RwSignal<Option<ErrorResponse>>,
 	/// Why verifying failed.
 	refused: RwSignal<Option<ErrorResponse>>,
+	/// A domain removed, or how people join through one changed.
+	said: RwSignal<Option<Said>>,
+	/// How many codes went to the address being verified: past the first,
+	/// the notice says a new one went.
+	sends: RwSignal<u32>,
+	/// The domain whose Verify takes focus back as its ways to verify
+	/// close.
+	verify_of: RwSignal<Option<Id<OrganizationDomain>>>,
+	/// Focus: the first thing to answer as verifying opens or moves on;
+	/// that domain's Verify as it closes; the domain field as adding
+	/// opens; Add a domain as it closes; the section's title as a row
+	/// goes.
+	verify_focus: FocusRequest,
+	verify_back: FocusRequest,
+	add_focus: FocusRequest,
+	add_opener: FocusRequest,
+	title_focus: FocusRequest,
 }
 
 impl DomainsState {
@@ -140,6 +167,14 @@ impl DomainsState {
 			verified: RwSignal::new(None),
 			problem: RwSignal::new(None),
 			refused: RwSignal::new(None),
+			said: RwSignal::new(None),
+			sends: RwSignal::new(0),
+			verify_of: RwSignal::new(None),
+			verify_focus: FocusRequest::new(),
+			verify_back: FocusRequest::new(),
+			add_focus: FocusRequest::new(),
+			add_opener: FocusRequest::new(),
+			title_focus: FocusRequest::new(),
 		}
 	}
 
@@ -194,27 +229,36 @@ impl DomainsState {
 			.verifying
 			.get()
 			.and_then(|(_, step)| match step {
+				Step::Code(email) if self.sends.get() > 1 => Some(messages.new_code_sent(&email)),
 				Step::Code(email) => Some(messages.domain_code_sent(&email)),
 				Step::Address => None,
 			});
 		// First, so it keeps its place however many domains there are, and
 		// its words are announced when they come.
+		let said = self.said.get().map(|said| match said {
+			Said::Removed(domain) => messages.domain_removed(&domain),
+			Said::Enrollment(domain, enrollment) => {
+				messages.enrollment_changed(&domain, &messages.enrollment(enrollment))
+			}
+		});
 		body.insert(
 			0,
 			notice(
 				self.verified
 					.get()
 					.map(|domain| messages.domain_verified(&domain))
-					.or(sent),
+					.or(sent)
+					.or(said),
 			),
 		);
 		body.extend(problem(self.problem.get()));
 		body.push(self.adding(organization.id));
 
-		Some(section(
+		Some(section_focusing(
 			messages.domains_title(),
 			messages.domains_description(),
 			body,
+			self.title_focus,
 		))
 	}
 
@@ -278,7 +322,10 @@ impl DomainsState {
 			self.open,
 			verified,
 			busy,
-			move |enrollment| this.set_enrollment(organization, id, enrollment),
+			{
+				let name = name.clone();
+				move |enrollment| this.set_enrollment(organization, id, &name, enrollment)
+			},
 		);
 		let open = self
 			.verifying
@@ -290,15 +337,23 @@ impl DomainsState {
 				messages.verify()
 			})
 			.aria_label(messages.verify_domain_label(&name))
-			.enabled(!busy)
+			.aria_busy(busy)
 			.on_press(move || this.start_verifying(id))
 			.class(appearance.class(Part::LinkButton))
 		});
+		let verify = verify.map(|verify| {
+			if self.verify_of.get() == Some(id) {
+				verify.focus_on(self.verify_back)
+			} else {
+				verify
+			}
+		});
 		let remove = member.then(|| {
+			let removed = name.clone();
 			Button(messages.remove())
 				.aria_label(messages.remove_domain_label(&name))
-				.enabled(!busy)
-				.on_press(move || this.remove(organization, id))
+				.aria_busy(busy)
+				.on_press(move || this.remove(organization, id, &removed))
 				.class(appearance.class(Part::LinkButton))
 		});
 		let actions = member
@@ -349,6 +404,7 @@ impl DomainsState {
 							.on_change(move |text| address.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(send))
+							.focus_on(self.verify_focus)
 							.class(appearance.class(Part::Input)),
 					))
 					.child(
@@ -358,8 +414,8 @@ impl DomainsState {
 							} else {
 								messages.send_code()
 							})
-							.enabled(!busy && address.with(|address| !address.trim().is_empty()))
-							.aria_busy(sending)
+							.enabled(address.with(|address| !address.trim().is_empty()))
+							.aria_busy(busy)
 							.on_press(send)
 							.class(appearance.class(Part::PrimaryButton)),
 						),
@@ -387,6 +443,7 @@ impl DomainsState {
 							.on_change(move |text| code.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(send))
+							.focus_on(self.verify_focus)
 							.class(appearance.class(Part::CodeInput)),
 					))
 					.child(
@@ -396,15 +453,39 @@ impl DomainsState {
 							} else {
 								messages.verify()
 							})
-							.enabled(!busy && code.with(|code| !code.trim().is_empty()))
-							.aria_busy(confirming)
+							.enabled(code.with(|code| !code.trim().is_empty()))
+							.aria_busy(busy)
 							.on_press(send)
 							.class(appearance.class(Part::PrimaryButton)),
+						),
+					)
+					// Another code to the same address, without starting
+					// over.
+					.child(
+						View().class(appearance.class(Part::RowActions)).child(
+							Button(messages.send_new_code())
+								.aria_busy(busy)
+								.on_press(move || this.send_code(organization, id))
+								.class(appearance.class(Part::LinkButton)),
 						),
 					)
 			}
 		});
 		let checking = self.check.is_pending();
+		let check = Button(if checking {
+			messages.working()
+		} else {
+			messages.check_dns_record()
+		})
+		.aria_busy(busy)
+		.on_press(move || this.check(organization, id))
+		.class(appearance.class(Part::SecondaryButton));
+		// A verified domain has no address step: its check takes focus.
+		let check = if domain.verified() {
+			check.focus_on(self.verify_focus)
+		} else {
+			check
+		};
 		let by_dns = View()
 			.class(appearance.class(Part::Form))
 			.child(
@@ -426,21 +507,11 @@ impl DomainsState {
 			.child(
 				View()
 					.class(appearance.class(Part::RowActions))
-					.child(
-						Button(if checking {
-							messages.working()
-						} else {
-							messages.check_dns_record()
-						})
-						.enabled(!busy)
-						.aria_busy(checking)
-						.on_press(move || this.check(organization, id))
-						.class(appearance.class(Part::SecondaryButton)),
-					)
+					.child(check)
 					.child(
 						Button(messages.cancel())
-							.enabled(!busy)
-							.on_press(move || this.stop_verifying())
+							.aria_busy(busy)
+							.on_press(move || this.cancel_verifying())
 							.class(appearance.class(Part::LinkButton)),
 					),
 			);
@@ -462,12 +533,17 @@ impl DomainsState {
 		if !self.adding.get() {
 			return View().class(appearance.class(Part::RowActions)).child(
 				Button(messages.add_domain())
-					.enabled(!busy)
+					.aria_busy(busy)
 					.on_press(move || {
+						if untrack(|| this.is_busy()) {
+							return;
+						}
 						this.add.reset();
 						this.typed.set(String::new());
 						this.adding.set(true);
+						this.add_focus.request();
 					})
+					.focus_on(self.add_opener)
 					.class(appearance.class(Part::SecondaryButton)),
 			);
 		}
@@ -494,6 +570,7 @@ impl DomainsState {
 							.on_change(move |text| typed.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(send))
+							.focus_on(self.add_focus)
 							.class(appearance.class(Part::Input)),
 					)
 					.child(Text(messages.domain_hint()).class(appearance.class(Part::Hint))),
@@ -508,18 +585,22 @@ impl DomainsState {
 						} else {
 							messages.add()
 						})
-						.enabled(!busy && typed.with(|typed| !typed.trim().is_empty()))
-						.aria_busy(sending)
+						.enabled(typed.with(|typed| !typed.trim().is_empty()))
+						.aria_busy(busy)
 						.on_press(send)
 						.class(appearance.class(Part::PrimaryButton)),
 					)
 					.child(
 						Button(messages.cancel())
-							.enabled(!sending)
+							.aria_busy(sending)
 							.on_press(move || {
+								if untrack(|| this.add.is_pending()) {
+									return;
+								}
 								this.adding.set(false);
 								this.typed.set(String::new());
 								this.add.reset();
+								this.add_opener.request();
 							})
 							.class(appearance.class(Part::LinkButton)),
 					),
@@ -531,12 +612,13 @@ impl DomainsState {
 	fn add(&self, organization: Id<Organization>) {
 		let domain = self.typed.get_untracked().trim().to_owned();
 
-		if domain.is_empty() || self.add.is_pending() {
+		if domain.is_empty() || untrack(|| self.is_busy()) {
 			return;
 		}
 
 		let this = *self;
 		self.verified.set(None);
+		self.said.set(None);
 		self.problem.set(None);
 		self.add.mutate_with(
 			NewDomain {
@@ -548,20 +630,30 @@ impl DomainsState {
 					this.adding.set(false);
 					this.typed.set(String::new());
 
+					// The form goes: focus to Add a domain, or to the new
+					// domain's first way to verify it.
 					if args.data.verified() {
 						this.verified.set(Some(args.data.domain));
+						this.add_opener.request();
 					} else {
-						this.start_verifying(args.data.id);
+						this.open_verifying(args.data.id);
 					}
 				},
 			),
 		);
 	}
 
-	fn remove(&self, organization: Id<Organization>, domain: Id<OrganizationDomain>) {
+	/// Removes `name`. Its row goes, so focus goes to the section's title.
+	fn remove(&self, organization: Id<Organization>, domain: Id<OrganizationDomain>, name: &str) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		let this = *self;
+		let name = name.to_owned();
 		self.problem.set(None);
 		self.verified.set(None);
+		self.said.set(None);
 
 		if self
 			.verifying
@@ -575,33 +667,78 @@ impl DomainsState {
 				organization,
 				domain,
 			},
-			MutateCallbacks::new().on_error(move |args| this.problem.set(Some(args.error))),
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.said.set(Some(Said::Removed(name.clone())));
+					this.title_focus.request();
+				})
+				.on_error(move |args| this.problem.set(Some(args.error))),
 		);
 	}
 
+	/// Changes how people at `name` join; the menu puts focus back on its
+	/// button, and the notice says what it is now.
 	fn set_enrollment(
 		&self,
 		organization: Id<Organization>,
 		domain: Id<OrganizationDomain>,
+		name: &str,
 		enrollment: DomainEnrollment,
 	) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		let this = *self;
+		let name = name.to_owned();
 		self.problem.set(None);
+		self.verified.set(None);
+		self.said.set(None);
 		self.enrollment.mutate_with(
 			DomainChange {
 				organization,
 				domain,
 				enrollment,
 			},
-			MutateCallbacks::new().on_error(move |args| this.problem.set(Some(args.error))),
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.said
+						.set(Some(Said::Enrollment(name.clone(), enrollment)));
+				})
+				.on_error(move |args| this.problem.set(Some(args.error))),
 		);
 	}
 
-	/// Opens the ways to verify `domain`, starting with an address there.
+	/// Verify, pressed: opens the ways to verify `domain`.
 	fn start_verifying(&self, domain: Id<OrganizationDomain>) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
+		self.open_verifying(domain);
+	}
+
+	/// Opens the ways to verify `domain`, starting with an address there,
+	/// with focus on the first thing to answer.
+	fn open_verifying(&self, domain: Id<OrganizationDomain>) {
 		self.stop_verifying();
 		self.verified.set(None);
+		self.said.set(None);
+		self.verify_of.set(Some(domain));
+		self.sends.set(0);
 		self.verifying.set(Some((domain, Step::Address)));
+		self.verify_focus.request();
+	}
+
+	/// Cancel, pressed: closes them, with focus back on that domain's
+	/// Verify.
+	fn cancel_verifying(&self) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
+		self.stop_verifying();
+		self.verify_back.request();
 	}
 
 	/// Closes them, keeping nothing typed.
@@ -622,7 +759,7 @@ impl DomainsState {
 	fn send_code(&self, organization: Id<Organization>, domain: Id<OrganizationDomain>) {
 		let email = self.address.get_untracked().trim().to_owned();
 
-		if email.is_empty() || self.send_code.is_pending() {
+		if email.is_empty() || untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -637,8 +774,11 @@ impl DomainsState {
 			MutateCallbacks::new()
 				.on_success(move |_| {
 					this.code.set(String::new());
+					this.sends.update(|sends| *sends += 1);
 					this.verifying
 						.set(Some((domain, Step::Code(email.clone()))));
+					// The address field gives way to the code's.
+					this.verify_focus.request();
 				})
 				.on_error(move |args| this.refused.set(Some(args.error))),
 		);
@@ -651,7 +791,7 @@ impl DomainsState {
 		};
 		let code = self.code.get_untracked().trim().to_owned();
 
-		if code.is_empty() || self.confirm.is_pending() {
+		if code.is_empty() || untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -667,6 +807,8 @@ impl DomainsState {
 				.on_success(
 					move |args: SuccessArgs<DomainInfo, DomainConfirmation, ()>| {
 						this.done(args.data.domain);
+						// Verify by DNS stays on its row.
+						this.verify_back.request();
 					},
 				)
 				.on_error(move |args| this.refused.set(Some(args.error))),
@@ -675,7 +817,7 @@ impl DomainsState {
 
 	/// Looks for the domain's DNS record.
 	fn check(&self, organization: Id<Organization>, domain: Id<OrganizationDomain>) {
-		if self.check.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -689,6 +831,9 @@ impl DomainsState {
 			MutateCallbacks::new()
 				.on_success(move |args: SuccessArgs<DomainInfo, DomainOf, ()>| {
 					this.done(args.data.domain);
+					// Its DNS record proves it: no Verify is left on its
+					// row, so focus goes to the section's title.
+					this.title_focus.request();
 				})
 				.on_error(move |args| this.refused.set(Some(args.error))),
 		);

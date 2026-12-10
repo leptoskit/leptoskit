@@ -11,6 +11,7 @@ use leptoskit_auth::client::revoke_device;
 use leptoskit_auth::client::revoke_other_devices;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::components::Button;
 use leptoskit_query::MutateCallbacks;
 use leptoskit_query::MutationHandle;
@@ -21,12 +22,14 @@ use leptoskit_query::use_query_with;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
 use crate::Messages;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
-use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::proof::Proof;
 use crate::use_appearance;
@@ -40,6 +43,11 @@ pub(crate) struct DevicesState {
 	revoke: MutationHandle<Id<Session>, bool, ErrorResponse>,
 	others: MutationHandle<(), (), ErrorResponse>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// The device just signed out, by name, or `None` for every other one,
+	/// said in the notice.
+	signed_out: RwSignal<Option<Option<String>>>,
+	/// The section's title, which takes focus once a row's button goes.
+	title_focus: FocusRequest,
 }
 
 impl DevicesState {
@@ -54,6 +62,8 @@ impl DevicesState {
 			revoke: use_mutation(revoke_device()),
 			others: use_mutation(revoke_other_devices()),
 			problem: RwSignal::new(None),
+			signed_out: RwSignal::new(None),
+			title_focus: FocusRequest::new(),
 		}
 	}
 
@@ -65,14 +75,20 @@ impl DevicesState {
 		if let Some(devices) = self.list.data() {
 			let busy = self.revoke.is_pending() || self.others.is_pending();
 			body.extend(devices.iter().map(|device| self.row(device, busy)));
+			// Always there, so a device signed out is announced.
+			body.push(notice(self.signed_out.get().map(|device| match device {
+				Some(name) => messages.device_signed_out(&name),
+				None => messages.other_devices_signed_out(),
+			})));
 			body.extend(problem(self.problem.get()));
 
 			if devices.iter().any(|device| !device.current) {
 				let this = *self;
 				body.push(
 					Button(messages.sign_out_others())
-						.enabled(!busy)
-						.aria_busy(self.others.is_pending())
+						// Pressable while busy, so focus stays on it; the
+						// press is ignored then.
+						.aria_busy(busy)
 						.on_press(move || this.sign_out_others())
 						.class(appearance.class(Part::SecondaryButton)),
 				);
@@ -82,10 +98,11 @@ impl DevicesState {
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
 		}
 
-		section(
+		section_focusing(
 			messages.devices_title(),
 			messages.devices_description(),
 			body,
+			self.title_focus,
 		)
 	}
 
@@ -109,31 +126,58 @@ impl DevicesState {
 
 		let this = *self;
 		let id = device.session.id;
+		let named = name.clone();
 		let sign_out = Button(messages.sign_out_device())
 			.aria_label(messages.sign_out_device_label(&name))
-			.enabled(!busy)
-			.on_press(move || this.sign_out(id))
+			.aria_busy(busy)
+			.on_press(move || this.sign_out(id, named.clone()))
 			.class(appearance.class(Part::LinkButton));
 
 		row(name, [], details, [sign_out])
 	}
 
-	fn sign_out(&self, id: Id<Session>) {
+	fn is_busy(&self) -> bool {
+		self.revoke.is_pending() || self.others.is_pending()
+	}
+
+	/// Signs a device out. Its row goes, so focus moves to the section's
+	/// title, and the notice says it's done.
+	fn sign_out(&self, id: Id<Session>, name: String) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		let this = *self;
 		self.problem.set(None);
+		self.signed_out.set(None);
+		let gone = name.clone();
 		self.revoke.mutate_with(
 			id,
 			MutateCallbacks::new()
-				.on_error(move |args| this.failed(args.error, move || this.sign_out(id))),
+				.on_success(move |_| {
+					this.signed_out.set(Some(Some(gone.clone())));
+					this.title_focus.request();
+				})
+				.on_error(move |args| {
+					let name = name.clone();
+					this.failed(args.error, move || this.sign_out(id, name.clone()));
+				}),
 		);
 	}
 
 	fn sign_out_others(&self) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		let this = *self;
 		self.problem.set(None);
+		self.signed_out.set(None);
 		self.others.mutate_with(
 			(),
 			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.signed_out.set(Some(None));
+					this.title_focus.request();
+				})
 				.on_error(move |args| this.failed(args.error, move || this.sign_out_others())),
 		);
 	}

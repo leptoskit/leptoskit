@@ -146,18 +146,51 @@ pub fn rpc_code(error: &FnError) -> Option<String> {
 /// it's typed doesn't repeat itself at every key.
 #[must_use]
 pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
+	use leptoskit_cloud::slug::Slug;
 	use leptoskit_cloud::slug::SlugError;
 
-	match error {
-		SlugError::Length { .. } => "A slug has 3 to 40 characters.",
-		SlugError::Start(_) => "A slug starts with a lower-case letter.",
-		SlugError::End(_) => "A slug ends with a lower-case letter or a digit.",
-		SlugError::Character { .. } => "A slug is lower-case letters, digits and hyphens.",
-		SlugError::DoubleHyphen(_) => "A slug has one hyphen between words, not two.",
-		SlugError::Reserved(_) => "That slug is one of the console's own addresses; choose another.",
-		SlugError::NoLetters(_) => "Choose a slug: 3 to 40 lower-case letters, digits and hyphens.",
+	// What's wrong, and with what was typed.
+	let (wrong, typed) = match error {
+		SlugError::Length { slug, length } => (
+			format!("A slug has 3 to 40 characters, and this has {length}"),
+			slug,
+		),
+		SlugError::Start(slug) => ("A slug starts with a lower-case letter".to_owned(), slug),
+		SlugError::End(slug) => (
+			"A slug ends with a lower-case letter or a digit".to_owned(),
+			slug,
+		),
+		SlugError::Character { slug, character } => (
+			format!(
+				"A slug is lower-case letters, digits and hyphens, so no {}",
+				match character {
+					' ' => "spaces".to_owned(),
+					letter if letter.is_uppercase() => "capitals".to_owned(),
+					other => format!("“{other}”"),
+				}
+			),
+			slug,
+		),
+		SlugError::DoubleHyphen(slug) => (
+			"A slug has one hyphen between words, not two".to_owned(),
+			slug,
+		),
+		SlugError::Reserved(slug) => (
+			"That slug is one of the console's own addresses".to_owned(),
+			slug,
+		),
+		SlugError::NoLetters(_) => {
+			return "Choose a slug: 3 to 40 lower-case letters, digits and hyphens.".to_owned();
+		}
+	};
+	// The nearest slug that keeps the rules, where there is one.
+	match Slug::suggest(typed)
+		.ok()
+		.filter(|suggestion| suggestion.as_str() != typed)
+	{
+		Some(suggestion) => format!("{wrong}: try “{}”.", suggestion.as_str()),
+		None => format!("{wrong}; choose another."),
 	}
-	.to_owned()
 }
 
 /// Says a slug someone chose is taken, as every form with a slug says it.

@@ -278,7 +278,11 @@ fn from_your_terminal(
 				vec![scope.command("lk cloud env list")],
 			),
 			TerminalRow {
-				what: "Owners, admins and developers ship it and add environments.".to_owned(),
+				// Who, from the rule the server refuses by.
+				what: format!(
+					"{} ship it and add environments.",
+					super::capitalised(&leptoskit_cloud::access::who_may(Permission::Deploy))
+				),
 				commands: Vec::new(),
 				link: Some((
 					"See the members and their roles in Organisation settings →".to_owned(),
@@ -286,6 +290,7 @@ fn from_your_terminal(
 				)),
 				danger: false,
 				pinned: false,
+				note: None,
 			},
 		]);
 	}

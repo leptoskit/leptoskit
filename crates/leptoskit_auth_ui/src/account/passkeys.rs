@@ -13,6 +13,7 @@ use leptoskit_auth::client::rename_passkey;
 use leptoskit_db::Id;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
 use leptoskit_native::components::TextInput;
@@ -29,9 +30,11 @@ use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
 use crate::parts::field;
+use crate::parts::notice;
 use crate::parts::on_enter;
 use crate::parts::problem;
 use crate::parts::row;
@@ -40,6 +43,15 @@ use crate::parts::unloaded;
 use crate::proof::Proof;
 use crate::use_appearance;
 use crate::use_messages;
+
+/// What was just done to a passkey.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Done {
+	/// Its new name is saved.
+	Renamed(String),
+	/// It's gone, by this name.
+	Removed(String),
+}
 
 /// The passkeys section's state.
 #[derive(Clone, Copy)]
@@ -55,6 +67,15 @@ pub(crate) struct PasskeysState {
 	/// Backup codes a first second factor brought, to show once.
 	codes: RwSignal<Option<Vec<String>>>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// What was just done, said in the notice.
+	done: RwSignal<Option<Done>>,
+	/// The passkey whose Rename takes focus back as its renaming closes.
+	renamed: RwSignal<Option<Id<Passkey>>>,
+	/// Focus for the name field as renaming opens, for that passkey's
+	/// Rename as it closes, and for Add a passkey once a row goes.
+	name_focus: FocusRequest,
+	rename_focus: FocusRequest,
+	add_focus: FocusRequest,
 }
 
 impl PasskeysState {
@@ -77,6 +98,11 @@ impl PasskeysState {
 			name: RwSignal::new(String::new()),
 			codes,
 			problem: RwSignal::new(None),
+			done: RwSignal::new(None),
+			renamed: RwSignal::new(None),
+			name_focus: FocusRequest::new(),
+			rename_focus: FocusRequest::new(),
+			add_focus: FocusRequest::new(),
 		}
 	}
 
@@ -105,6 +131,11 @@ impl PasskeysState {
 		}
 
 		let adding = self.add.is_pending();
+		// Always there, so a passkey renamed or removed is announced.
+		body.push(notice(self.done.get().map(|done| match done {
+			Done::Renamed(name) => messages.passkey_renamed(&name),
+			Done::Removed(name) => messages.passkey_removed(&name),
+		})));
 		body.extend(problem(self.problem.get()));
 		body.push(
 			Button(if adding {
@@ -112,8 +143,10 @@ impl PasskeysState {
 			} else {
 				messages.add_passkey()
 			})
-			.enabled(!busy)
-			.aria_busy(adding)
+			// Pressable while busy, so focus stays on it; the press is
+			// ignored then.
+			.aria_busy(busy)
+			.focus_on(self.add_focus)
 			.on_press(move || this.add())
 			.class(appearance.class(Part::SecondaryButton)),
 		);
@@ -146,20 +179,26 @@ impl PasskeysState {
 				.then(|| messages.passkey_saved_automatically()),
 		);
 
+		let mut rename = Button(messages.rename())
+			.aria_label(messages.rename_passkey_label(&passkey.name))
+			.aria_busy(busy)
+			.on_press(move || this.start_renaming(id, &name))
+			.class(appearance.class(Part::LinkButton));
+		if self.renamed.get() == Some(id) {
+			rename = rename.focus_on(self.rename_focus);
+		}
+		let removed = passkey.name.clone();
+
 		row(
 			passkey.name.clone(),
 			[],
 			details,
 			[
-				Button(messages.rename())
-					.aria_label(messages.rename_passkey_label(&passkey.name))
-					.enabled(!busy)
-					.on_press(move || this.start_renaming(id, &name))
-					.class(appearance.class(Part::LinkButton)),
+				rename,
 				Button(messages.remove())
 					.aria_label(messages.remove_passkey_label(&passkey.name))
-					.enabled(!busy)
-					.on_press(move || this.remove(id))
+					.aria_busy(busy)
+					.on_press(move || this.remove(id, removed.clone()))
 					.class(appearance.class(Part::LinkButton)),
 			],
 		)
@@ -187,6 +226,7 @@ impl PasskeysState {
 					.on_change(move |text| name.set(text.to_owned()))
 					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.save_name(id)))
+					.focus_on(self.name_focus)
 					.class(appearance.class(Part::Input)),
 			))
 			.child(
@@ -198,14 +238,14 @@ impl PasskeysState {
 						} else {
 							messages.save()
 						})
-						.enabled(!saving && name.with(|name| !name.trim().is_empty()))
+						.enabled(name.with(|name| !name.trim().is_empty()))
 						.aria_busy(saving)
 						.on_press(move || this.save_name(id))
 						.class(appearance.class(Part::PrimaryButton)),
 					)
 					.child(
 						Button(messages.cancel())
-							.on_press(move || this.renaming.set(None))
+							.on_press(move || this.stop_renaming())
 							.class(appearance.class(Part::LinkButton)),
 					),
 			)
@@ -213,11 +253,12 @@ impl PasskeysState {
 
 	/// Adds a passkey, named after the device unless the person renames it.
 	fn add(&self) {
-		if self.add.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 		let this = *self;
 		self.problem.set(None);
+		self.done.set(None);
 		self.add.mutate_with(
 			None,
 			MutateCallbacks::new()
@@ -230,10 +271,27 @@ impl PasskeysState {
 		);
 	}
 
+	fn is_busy(&self) -> bool {
+		self.add.is_pending() || self.rename.is_pending() || self.remove.is_pending()
+	}
+
+	/// Opens renaming, focus going to the name.
 	fn start_renaming(&self, id: Id<Passkey>, name: &str) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		self.problem.set(None);
+		self.done.set(None);
 		self.name.set(name.to_owned());
+		self.renamed.set(Some(id));
 		self.renaming.set(Some(id));
+		self.name_focus.request();
+	}
+
+	/// Closes renaming, focus going back to that passkey's Rename.
+	fn stop_renaming(&self) {
+		self.renaming.set(None);
+		self.rename_focus.request();
 	}
 
 	fn save_name(&self, id: Id<Passkey>) {
@@ -243,21 +301,39 @@ impl PasskeysState {
 		}
 		let this = *self;
 		self.problem.set(None);
+		let named = name.clone();
 		self.rename.mutate_with(
 			RenamePasskey { id, name },
 			MutateCallbacks::new()
-				.on_success(move |_| this.renaming.set(None))
+				.on_success(move |_| {
+					this.done.set(Some(Done::Renamed(named.clone())));
+					this.stop_renaming();
+				})
 				.on_error(move |args| this.failed(args.error, move || this.save_name(id))),
 		);
 	}
 
-	fn remove(&self, id: Id<Passkey>) {
+	/// Removes a passkey. Its row goes, so focus moves to Add a passkey,
+	/// and the notice says it's done.
+	fn remove(&self, id: Id<Passkey>, name: String) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
 		let this = *self;
 		self.problem.set(None);
+		self.done.set(None);
+		let gone = name.clone();
 		self.remove.mutate_with(
 			id,
 			MutateCallbacks::new()
-				.on_error(move |args| this.failed(args.error, move || this.remove(id))),
+				.on_success(move |_| {
+					this.done.set(Some(Done::Removed(gone.clone())));
+					this.add_focus.request();
+				})
+				.on_error(move |args| {
+					let name = name.clone();
+					this.failed(args.error, move || this.remove(id, name.clone()));
+				}),
 		);
 	}
 

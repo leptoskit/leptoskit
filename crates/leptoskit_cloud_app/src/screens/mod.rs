@@ -504,7 +504,20 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 				)
 			}
 		}))
+		.children(
+			row.note
+				.map(|note| crate::components::prose(&note, style::SECONDARY)),
+		)
 		.children(row.link.map(|(label, href)| link(label, href)))
+}
+
+/// `words` with a capital first letter, for a list of roles that starts a
+/// sentence.
+pub(crate) fn capitalised(words: &str) -> String {
+	let mut letters = words.chars();
+	letters.next().map_or_else(String::new, |first| {
+		first.to_uppercase().chain(letters).collect()
+	})
 }
 
 /// One thing to do from the terminal: what it does, its commands, and a
@@ -518,6 +531,9 @@ pub(crate) struct TerminalRow {
 	/// Whether it's the card's main row, shown above the fold on phones and
 	/// tablets, such as a project's first deploy.
 	pub pinned: bool,
+	/// A quiet sentence under its commands: what running one leaves
+	/// behind, such as how long a scale lasts.
+	pub note: Option<String>,
 }
 
 impl TerminalRow {
@@ -529,6 +545,15 @@ impl TerminalRow {
 			link: None,
 			danger: false,
 			pinned: false,
+			note: None,
+		}
+	}
+
+	/// This row, with `note` under its commands.
+	pub(crate) fn noting(self, note: &str) -> Self {
+		Self {
+			note: Some(note.to_owned()),
+			..self
 		}
 	}
 
@@ -606,8 +631,10 @@ pub(crate) fn scale_row(
 	let its = process.map_or_else(|| "its".to_owned(), |name| format!("`{name}`'s"));
 
 	// A saved scale lasts one deployment, as the Scale card says once it's
-	// changed: said here too, before the command is run.
-	const LASTS: &str = " (it lasts through the next deployment; `leptoskit.toml` keeps it for good)";
+	// changed: said here too, before the command is run, in the card's
+	// words, on its own quiet line under the command.
+	const LASTS: &str = "The next deployment keeps it; the one after takes `leptoskit.toml`'s, so \
+	                     put it there to keep it.";
 	let neighbour = |largest: Size| {
 		let index = Size::ALL.iter().position(|size| *size == current.size).unwrap_or(0);
 		let smaller = index.checked_sub(1).map(|index| Size::ALL[index]);
@@ -617,21 +644,23 @@ pub(crate) fn scale_row(
 	let resize = |to: Size, allows: &str| {
 		TerminalRow::new(
 			format!(
-				"Change {its} scale, such as to size\u{a0}`{to}`, {} than its `{}` now; {allows}{LASTS}",
+				"Change {its} scale, such as to size\u{a0}`{to}`, {} than its `{}` now; {allows}",
 				if to < current.size { "smaller" } else { "larger" },
 				current.size
 			),
 			vec![command(&format!("lk cloud env update {environment} --size {to}"))],
 		)
+		.noting(LASTS)
 	};
 
 	let Some(plan) = plan_of(console, organization) else {
 		return match neighbour(Size::Xl) {
 			Some(to) => resize(to, "sizes run from `xs` to `xl`"),
 			None => TerminalRow::new(
-				format!("Change {its} scale: sizes run from `xs` to `xl`{LASTS}"),
+				format!("Change {its} scale: sizes run from `xs` to `xl`"),
 				vec![command(&format!("lk cloud env update {environment} --size s"))],
-			),
+			)
+			.noting(LASTS),
 		};
 	};
 	let limits = plan.limits;
@@ -656,6 +685,7 @@ pub(crate) fn scale_row(
 			)),
 			danger: false,
 			pinned: false,
+			note: None,
 		};
 	}
 
@@ -666,12 +696,13 @@ pub(crate) fn scale_row(
 	);
 	if over_plan(current, &limits) {
 		return TerminalRow::new(
-			format!("Bring {its} scale within the plan: {allows}{LASTS}"),
+			format!("Bring {its} scale within the plan: {allows}"),
 			vec![command(&format!(
 				"lk cloud env update {environment} {}",
 				fitting_scale(&limits, current)
 			))],
-		);
+		)
+		.noting(LASTS);
 	}
 	if let Some(to) = neighbour(largest) {
 		return resize(to, &allows);
@@ -686,7 +717,7 @@ pub(crate) fn scale_row(
 	};
 	TerminalRow::new(
 		format!(
-			"Change {its} scale, such as to {to} instance{} at most, {} than now; {allows}{LASTS}",
+			"Change {its} scale, such as to {to} instance{} at most, {} than now; {allows}",
 			if to == 1 { "" } else { "s" },
 			if to < current.max { "fewer" } else { "more" },
 		),
@@ -694,6 +725,7 @@ pub(crate) fn scale_row(
 			"lk cloud env update {environment} --max {to}{fewest}"
 		))],
 	)
+	.noting(LASTS)
 }
 
 /// What a plan allows, as a sentence for its card: each process's scale,

@@ -859,15 +859,35 @@ pub(crate) async fn refuse_over_cap(
 		&organization.slug,
 	);
 	let raise = if plan.is_free() || pays_nothing {
-		""
+		String::new()
 	} else {
-		", and owners and billing members raise the cap there"
+		raise_the_cap()
 	};
 	Err(rpc::Error::forbidden(format!(
 		"spend_cap_reached: {}; {WHO_SEES_USAGE}{raise}. Nothing new ships, and its environments \
 		 stay stopped {until}. Their data, domains and secrets are kept",
 		at_the_cap(&organization.slug, plan, pays_nothing),
 	)))
+}
+
+/// Who raises a paid plan's spend cap, and where: the clause after
+/// [`WHO_SEES_USAGE`] in a refusal at the cap.
+fn raise_the_cap() -> String {
+	format!(
+		", and {} raise the cap in the console's Billing",
+		crate::access::who_may(Permission::ManageBilling)
+	)
+}
+
+/// The way to a plan that allows more than `slug`'s does: in the
+/// console's Billing where this cloud sells plans, or from its operators
+/// where it sells none.
+fn way_to_more(shipping: &Shipping, slug: &str) -> String {
+	if shipping.payments.is_some() || shipping.solana_payments.is_some() {
+		format!("move `{slug}` to a plan that allows more in the console's Billing")
+	} else {
+		format!("ask this cloud's operators to grant `{slug}` a plan that allows more")
+	}
 }
 
 /// What reaching the cap is, for `plan` and whether anything pays beyond
@@ -959,9 +979,9 @@ pub(crate) async fn stopped_at_cap(
 		Ok((_, plan)) => {
 			let pays_nothing = nothing_pays(plan, cap_basis(db, shipping, organization.id).await?);
 			let raise = if plan.is_free() || pays_nothing {
-				""
+				String::new()
 			} else {
-				", and owners and billing members raise the cap there"
+				raise_the_cap()
 			};
 			(at_the_cap(slug, plan, pays_nothing), raise)
 		}
@@ -970,7 +990,7 @@ pub(crate) async fn stopped_at_cap(
 				"`{slug}` has used what its plan allows this month ({})",
 				month_words(leptoskit_db::now())
 			),
-			"",
+			String::new(),
 		),
 	};
 	Ok(rpc::Error::conflict(format!(
@@ -1038,13 +1058,12 @@ pub(crate) fn stopped_over_limits(
 	let change = match over.as_slice() {
 		[] => "change its scale to one the plan allows".to_owned(),
 		[one] => format!(
-			"`{}` is over them; change `{}`'s scale with {}",
-			one.process,
+			"the `{}` process is over the plan's limits; change its scale with {}",
 			one.process,
 			command(one)
 		),
 		several => format!(
-			"{} are over them; change each one's scale: {}",
+			"the {} processes are over the plan's limits; change each one's scale: {}",
 			list(&several.iter().map(|one| format!("`{}`", one.process)).collect::<Vec<_>>()),
 			list(&several.iter().map(command).collect::<Vec<_>>())
 		),
@@ -1168,11 +1187,22 @@ pub(crate) async fn refuse_another_organization(
 	let count = u64::try_from(count).unwrap_or(u64::MAX);
 
 	if count >= limit {
+		let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
+		let starting = shipping
+			.catalogue
+			.as_ref()
+			.and_then(|catalogue| catalogue.plan(plan))
+			.map_or_else(|| plan.to_owned(), |plan| plan.name.clone());
 		return Err(rpc::Error::forbidden(format!(
 			"quota_exceeded: one person can make {limit} organisation{} without a paid \
-			 subscription (on `{plan}` or by grant), their own included, and you have made that \
-			 many",
+			 subscription (on the {starting} plan or by grant), their own included, and you have \
+			 made that many: {}",
 			if limit == 1 { "" } else { "s" },
+			if sells {
+				"a subscription for one of them, in the console's Billing, lets you make another"
+			} else {
+				"ask this cloud's operators for another"
+			},
 		)));
 	}
 
@@ -1207,11 +1237,13 @@ pub(crate) async fn refuse_another_project(
 		.await?;
 
 	if count >= limit {
+		let slug = &organization.slug;
 		return Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: the {} plan allows {limit} project{}, and the organisation has \
-			 {count}",
+			"quota_exceeded: `{slug}`'s {} plan allows {limit} project{}, and it has {count}: \
+			 delete one it no longer needs (`lk cloud project list` lists them), or {}",
 			plan_called(shipping, organization),
 			if limit == 1 { "" } else { "s" },
+			way_to_more(shipping, slug),
 		)));
 	}
 
@@ -1470,17 +1502,21 @@ pub(crate) async fn refuse_another_domain(
 	};
 
 	if count >= limit {
+		let slug = &organization.slug;
 		return Err(rpc::Error::forbidden(if limit == 0 {
 			format!(
-				"quota_exceeded: custom domains aren't part of the {} plan",
-				plan_called(shipping, organization)
+				"quota_exceeded: custom domains aren't part of `{slug}`'s {} plan: to add one, {}",
+				plan_called(shipping, organization),
+				way_to_more(shipping, slug),
 			)
 		} else {
 			format!(
-				"quota_exceeded: the {} plan allows {limit} custom domain{}, and the \
-				 organisation has that many over all its projects",
+				"quota_exceeded: `{slug}`'s {} plan allows {limit} custom domain{}, and it has \
+				 that many over all its projects: remove one it no longer needs (`lk cloud domain \
+				 list` lists an environment's), or {}",
 				plan_called(shipping, organization),
 				if limit == 1 { "" } else { "s" },
+				way_to_more(shipping, slug),
 			)
 		}));
 	}

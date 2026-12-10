@@ -4,7 +4,6 @@
 
 use leptoskit::native::Role;
 use leptoskit::native::Capitalize;
-use leptoskit::native::Live;
 use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
@@ -120,9 +119,7 @@ pub fn view(console: &Console, username: &Username) -> Element {
 		.class("flex-col gap-2 w-full")
 		.child(shown)
 		.child(
-			Status(if saved { "Username saved." } else { "" })
-				.aria_live(Live::Polite)
-				.class(style::SECONDARY)
+			crate::components::notice(if saved { "Username saved." } else { "" })
 				.test_id("username-saved"),
 		)
 }

@@ -17,6 +17,7 @@ use leptoskit_auth::client::organization_directory;
 use leptoskit_auth::client::remove_directory;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
@@ -33,12 +34,14 @@ use leptoskit_reactive::Get;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::Signal;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
 use crate::parts::field;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
-use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::proof::Proof;
 use crate::use_appearance;
@@ -68,6 +71,16 @@ pub(super) struct DirectoryState {
 	turned_off: RwSignal<bool>,
 	/// Why making a token or turning it off failed.
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// The button that asked, which takes focus back as the question
+	/// closes.
+	asked: RwSignal<Option<Asking>>,
+	/// Focus: the button that answers, as a question opens; the one that
+	/// asked, as it closes; the token, once it's made; the section's
+	/// title, once it's copied or turned off.
+	answer_focus: FocusRequest,
+	back_focus: FocusRequest,
+	token_focus: FocusRequest,
+	title_focus: FocusRequest,
 }
 
 impl DirectoryState {
@@ -99,6 +112,11 @@ impl DirectoryState {
 			asking: RwSignal::new(None),
 			turned_off: RwSignal::new(false),
 			problem: RwSignal::new(None),
+			asked: RwSignal::new(None),
+			answer_focus: FocusRequest::new(),
+			back_focus: FocusRequest::new(),
+			token_focus: FocusRequest::new(),
+			title_focus: FocusRequest::new(),
 		}
 	}
 
@@ -154,15 +172,19 @@ impl DirectoryState {
 			}
 		}
 
-		body.extend(self.turned_off.get().then(|| {
-			Status(messages.directory_turned_off()).class(appearance.class(Part::Notice))
-		}));
+		// Always there, so turning it off is announced as it happens.
+		body.push(notice(
+			self.turned_off
+				.get()
+				.then(|| messages.directory_turned_off()),
+		));
 		body.extend(problem(self.problem.get()));
 
-		Some(section(
+		Some(section_focusing(
 			messages.directory_title(),
 			messages.directory_description(),
 			body,
+			self.title_focus,
 		))
 	}
 
@@ -183,8 +205,7 @@ impl DirectoryState {
 			} else {
 				messages.directory_set_up()
 			})
-			.enabled(!self.is_busy())
-			.aria_busy(making)
+			.aria_busy(self.is_busy())
 			.on_press(move || this.make_token(organization))
 			.class(appearance.class(Part::SecondaryButton)),
 		)
@@ -196,12 +217,17 @@ impl DirectoryState {
 		let messages = use_messages();
 		let token = self.token.get()?;
 		let shown = self.token;
+		let this = *self;
 
 		Some(
 			View()
 				.class(appearance.class(Part::Form))
 				.child(
-					Status(messages.directory_token_once()).class(appearance.class(Part::Notice)),
+					// Focus comes here as it's shown, so it's read first.
+					Status(messages.directory_token_once())
+						.tab_index(-1)
+						.focus_on(self.token_focus)
+						.class(appearance.class(Part::Notice)),
 				)
 				.child(field(
 					messages.directory_token_label(),
@@ -210,7 +236,10 @@ impl DirectoryState {
 				.child(
 					View().class(appearance.class(Part::RowActions)).child(
 						Button(messages.copied_secret())
-							.on_press(move || shown.set(None))
+							.on_press(move || {
+								shown.set(None);
+								this.title_focus.request();
+							})
 							.class(appearance.class(Part::PrimaryButton)),
 					),
 				),
@@ -265,18 +294,24 @@ impl DirectoryState {
 					.class(appearance.class(Part::RowActions))
 					.child(
 						Button(if working { messages.working() } else { label })
-							.enabled(!busy)
-							.aria_busy(working)
+							.aria_busy(busy)
 							.on_press(move || match asking {
 								Asking::NewToken => this.make_token(organization),
 								Asking::TurnOff => this.turn_off(organization),
 							})
+							.focus_on(self.answer_focus)
 							.class(appearance.class(Part::DangerButton)),
 					)
 					.child(
 						Button(messages.cancel())
-							.enabled(!busy)
-							.on_press(move || asked.set(None))
+							.aria_busy(busy)
+							.on_press(move || {
+								if untrack(|| this.is_busy()) {
+									return;
+								}
+								asked.set(None);
+								this.back_focus.request();
+							})
 							.class(appearance.class(Part::LinkButton)),
 					),
 			)
@@ -288,29 +323,49 @@ impl DirectoryState {
 		let messages = use_messages();
 		let this = *self;
 		let ask = move |asking| {
+			if untrack(|| this.is_busy()) {
+				return;
+			}
 			this.problem.set(None);
 			this.turned_off.set(false);
+			this.asked.set(Some(asking));
 			this.asking.set(Some(asking));
+			this.answer_focus.request();
+		};
+		let asked = self.asked.get();
+		// The button that asked takes focus back as the question closes.
+		let back = |button: Element, asking: Asking| {
+			if asked == Some(asking) {
+				button.focus_on(self.back_focus)
+			} else {
+				button
+			}
 		};
 
 		[
-			Button(messages.directory_new_token())
-				.aria_label(messages.directory_new_token_label())
-				.enabled(!busy)
-				.on_press(move || ask(Asking::NewToken))
-				.class(appearance.class(Part::LinkButton)),
-			Button(messages.directory_turn_off())
-				.aria_label(messages.directory_turn_off_label())
-				.enabled(!busy)
-				.on_press(move || ask(Asking::TurnOff))
-				.class(appearance.class(Part::LinkButton)),
+			back(
+				Button(messages.directory_new_token())
+					.aria_label(messages.directory_new_token_label())
+					.aria_busy(busy)
+					.on_press(move || ask(Asking::NewToken))
+					.class(appearance.class(Part::LinkButton)),
+				Asking::NewToken,
+			),
+			back(
+				Button(messages.directory_turn_off())
+					.aria_label(messages.directory_turn_off_label())
+					.aria_busy(busy)
+					.on_press(move || ask(Asking::TurnOff))
+					.class(appearance.class(Part::LinkButton)),
+				Asking::TurnOff,
+			),
 		]
 	}
 
 	/// Makes a token, once the person proves it's them if the server asks,
 	/// and shows it.
 	fn make_token(&self, organization: Id<Organization>) {
-		if self.create.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -342,11 +397,12 @@ impl DirectoryState {
 	pub(super) fn show_token(&self, made: DirectoryToken) {
 		self.asking.set(None);
 		self.token.set(Some(made.token));
+		self.token_focus.request();
 	}
 
-	/// Turns it off.
+	/// Turns it off. Its row goes, so focus goes to the section's title.
 	fn turn_off(&self, organization: Id<Organization>) {
-		if self.remove.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -359,6 +415,7 @@ impl DirectoryState {
 					this.asking.set(None);
 					this.token.set(None);
 					this.turned_off.set(true);
+					this.title_focus.request();
 				})
 				.on_error(move |args| this.problem.set(Some(args.error))),
 		);

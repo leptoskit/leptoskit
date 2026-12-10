@@ -24,6 +24,31 @@ pub(crate) fn section(
 	description: String,
 	body: impl IntoIterator<Item = Element>,
 ) -> Element {
+	section_titled(Heading(3, title), description, body)
+}
+
+/// [`section`], whose title takes `focus` when it's asked for: where a
+/// row's button goes with its row (a device signed out, an app's access
+/// ended) and the section has no button of its own to go to, focus goes
+/// to the section's title rather than to the page.
+pub(crate) fn section_focusing(
+	title: String,
+	description: String,
+	body: impl IntoIterator<Item = Element>,
+	focus: leptoskit_native::FocusRequest,
+) -> Element {
+	section_titled(
+		Heading(3, title).tab_index(-1).focus_on(focus),
+		description,
+		body,
+	)
+}
+
+fn section_titled(
+	title: Element,
+	description: String,
+	body: impl IntoIterator<Item = Element>,
+) -> Element {
 	let appearance = use_appearance();
 	let body: Vec<Element> = body.into_iter().collect();
 
@@ -35,7 +60,7 @@ pub(crate) fn section(
 		.child(
 			View()
 				.class(appearance.class(Part::SectionHeader))
-				.child(Heading(3, title).class(appearance.class(Part::SectionTitle)))
+				.child(title.class(appearance.class(Part::SectionTitle)))
 				.child(Text(description).class(appearance.class(Part::SectionDescription))),
 		)
 		.children((!body.is_empty()).then(|| {

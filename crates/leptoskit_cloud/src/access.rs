@@ -110,6 +110,24 @@ pub enum Role {
 	Viewer,
 }
 
+/// The roles that [`Role::allows`] `permission`, as a sentence lists them:
+/// "owners, admins and developers". Derived from the rule, so the words
+/// never drift from it.
+#[must_use]
+pub fn who_may(permission: Permission) -> String {
+	let roles: Vec<&str> = Role::ALL
+		.into_iter()
+		.filter(|role| role.allows(permission))
+		.map(Role::plural)
+		.collect();
+
+	match roles.as_slice() {
+		[] => "no one".to_owned(),
+		[one] => (*one).to_owned(),
+		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+	}
+}
+
 impl Role {
 	/// Every role, strongest first.
 	pub const ALL: [Self; 5] = [
@@ -119,6 +137,31 @@ impl Role {
 		Self::Billing,
 		Self::Viewer,
 	];
+
+	/// The role as a sentence names it: "a viewer", "an admin". The
+	/// console, the CLI and the server's refusals all say it so.
+	#[must_use]
+	pub const fn in_a_sentence(self) -> &'static str {
+		match self {
+			Self::Owner => "an owner",
+			Self::Admin => "an admin",
+			Self::Developer => "a developer",
+			Self::Billing => "a billing member",
+			Self::Viewer => "a viewer",
+		}
+	}
+
+	/// Those who have the role, as a sentence names them: "owners".
+	#[must_use]
+	pub const fn plural(self) -> &'static str {
+		match self {
+			Self::Owner => "owners",
+			Self::Admin => "admins",
+			Self::Developer => "developers",
+			Self::Billing => "billing members",
+			Self::Viewer => "viewers",
+		}
+	}
 
 	/// Whether this role has `permission`: the table in the [module
 	/// docs](self).

@@ -11,6 +11,7 @@ use leptoskit_auth::client::cancel_merge;
 use leptoskit_auth::client::merge_accounts;
 use leptoskit_auth::client::merge_offer;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
@@ -29,6 +30,7 @@ use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
 use crate::Messages;
@@ -59,8 +61,13 @@ pub(crate) struct MergeState {
 	cancel: MutationHandle<(), (), ErrorResponse>,
 	mode: RwSignal<Option<MergeMode>>,
 	code: RwSignal<String>,
-	merged: RwSignal<bool>,
+	/// Whether the accounts merged (`true`) or the offer was turned down,
+	/// once one of them happened.
+	merged: RwSignal<Option<bool>>,
 	problem: RwSignal<Option<Problem>>,
+	/// The notice, which takes focus as the offer goes, so what happened
+	/// is read where the offer was.
+	done_focus: FocusRequest,
 }
 
 impl MergeState {
@@ -76,8 +83,9 @@ impl MergeState {
 			cancel: use_mutation(cancel_merge()),
 			mode: RwSignal::new(None),
 			code: RwSignal::new(String::new()),
-			merged: RwSignal::new(false),
+			merged: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			done_focus: FocusRequest::new(),
 		}
 	}
 
@@ -87,8 +95,19 @@ impl MergeState {
 		let messages = use_messages();
 
 		let Some(offer) = self.offer.data().flatten() else {
-			// Always there while there's no offer, so "merged" is announced.
-			return Some(notice(self.merged.get().then(|| messages.merged())));
+			// Always there while there's no offer, so what happened is
+			// announced; it takes focus as the offer goes.
+			return Some(
+				notice(self.merged.get().map(|merged| {
+					if merged {
+						messages.merged()
+					} else {
+						messages.merge_declined()
+					}
+				}))
+				.tab_index(-1)
+				.focus_on(self.done_focus),
+			);
 		};
 
 		let this = *self;
@@ -172,20 +191,21 @@ impl MergeState {
 					} else {
 						messages.merge_accounts()
 					})
-					.enabled(!merging)
+					// Pressable while it runs, so focus stays on it; a
+					// second press does nothing.
 					.aria_busy(merging)
 					.on_press(move || this.merge(false))
 					.class(appearance.class(Part::DangerButton)),
 				)
 				.children(needs_passkey.then(|| {
 					Button(messages.merge_use_passkey())
-						.enabled(!merging)
+						.aria_busy(merging)
 						.on_press(move || this.merge(true))
 						.class(appearance.class(Part::SecondaryButton))
 				}))
 				.child(
 					Button(messages.cancel())
-						.enabled(!merging)
+						.aria_busy(merging)
 						.on_press(move || this.drop_offer())
 						.class(appearance.class(Part::LinkButton)),
 				),
@@ -211,7 +231,7 @@ impl MergeState {
 	/// Merges the other account in, with its code or passkey when it has
 	/// two-step verification.
 	fn merge(&self, passkey: bool) {
-		if self.merge.is_pending() {
+		if untrack(|| self.merge.is_pending() || self.cancel.is_pending()) {
 			return;
 		}
 		let Some(offer) = self.offer.data().flatten() else {
@@ -232,7 +252,8 @@ impl MergeState {
 			MutateCallbacks::new()
 				.on_success(move |_| {
 					this.code.set(String::new());
-					this.merged.set(true);
+					this.merged.set(Some(true));
+					this.done_focus.request();
 				})
 				.on_error(move |args: ErrorArgs<ErrorResponse, MergeInput, ()>| {
 					let missing = args.error.error == "step_up_required"
@@ -250,10 +271,21 @@ impl MergeState {
 		);
 	}
 
+	/// Turns the offer down; the notice says so, and takes focus.
 	fn drop_offer(&self) {
+		if untrack(|| self.merge.is_pending() || self.cancel.is_pending()) {
+			return;
+		}
+		let this = *self;
 		self.code.set(String::new());
 		self.problem.set(None);
-		self.cancel.mutate(());
+		self.cancel.mutate_with(
+			(),
+			MutateCallbacks::new().on_success(move |_| {
+				this.merged.set(Some(false));
+				this.done_focus.request();
+			}),
+		);
 	}
 }
 

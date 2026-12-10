@@ -29,6 +29,7 @@ use leptoskit_auth::client::set_member_role;
 use leptoskit_db::Id;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Text;
@@ -46,6 +47,7 @@ use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
+use leptoskit_reactive::untrack;
 
 use super::menus::OpenMenu;
 use super::menus::role_menu;
@@ -56,6 +58,7 @@ use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::use_appearance;
 use crate::use_messages;
@@ -65,6 +68,18 @@ const MANAGE: &str = "members:manage";
 
 /// The `id` of the invite form's role chooser.
 const INVITE_ROLE: &str = "lk-invite-role";
+
+/// What a member's or an invitation's button just did, said in the list's
+/// notice slot: the words come from the view, where the messages are.
+#[derive(Clone, PartialEq)]
+enum Done {
+	/// Someone's role changed: who, and to what.
+	Role(String, String),
+	Removed(String),
+	Accepted(String),
+	Declined(String),
+	Revoked(String),
+}
 
 /// The Members page's state.
 #[derive(Clone, Copy)]
@@ -93,6 +108,14 @@ pub(super) struct MembersState {
 	invite_problem: RwSignal<Option<ErrorResponse>>,
 	/// Why answering a request failed.
 	answer_problem: RwSignal<Option<ErrorResponse>>,
+	/// What a row's button just did.
+	done: RwSignal<Option<Done>>,
+	/// Where focus goes when a row's button goes with its row: the list's
+	/// title (members, and requests answered), or the invitations'.
+	members_focus: FocusRequest,
+	pending_focus: FocusRequest,
+	/// Back to the address field once an invitation's sent, for the next.
+	email_focus: FocusRequest,
 }
 
 impl MembersState {
@@ -149,6 +172,10 @@ impl MembersState {
 			problem: RwSignal::new(None),
 			invite_problem: RwSignal::new(None),
 			answer_problem: RwSignal::new(None),
+			done: RwSignal::new(None),
+			members_focus: FocusRequest::new(),
+			pending_focus: FocusRequest::new(),
+			email_focus: FocusRequest::new(),
 		}
 	}
 
@@ -161,6 +188,7 @@ impl MembersState {
 		self.problem.set(None);
 		self.invite_problem.set(None);
 		self.answer_problem.set(None);
+		self.done.set(None);
 	}
 
 	/// The page's sections.
@@ -179,10 +207,11 @@ impl MembersState {
 		let messages = use_messages();
 		let manages = organization.can(MANAGE);
 
-		[section(
+		[section_focusing(
 			messages.members_title(),
 			messages.members_description(),
 			self.members(organization, manages),
+			self.members_focus,
 		)]
 		.into_iter()
 		.chain(manages.then(|| self.requests(organization.id)).flatten())
@@ -194,10 +223,11 @@ impl MembersState {
 			)
 		}))
 		.chain(manages.then(|| {
-			section(
+			section_focusing(
 				messages.pending_invitations_title(),
 				messages.pending_invitations_description(),
 				self.pending(organization.id),
+				self.pending_focus,
 			)
 		}))
 		.collect()
@@ -264,30 +294,73 @@ impl MembersState {
 			[
 				Button(messages.accept())
 					.aria_label(messages.accept_request_label(&who))
-					.enabled(!busy)
-					.on_press(move || this.answer(organization, id, true))
+					.aria_busy(busy)
+					.on_press({
+						let who = who.clone();
+						move || this.answer(organization, id, &who, true)
+					})
 					.class(appearance.class(Part::SecondaryButton)),
 				Button(messages.decline())
 					.aria_label(messages.decline_request_label(&who))
-					.enabled(!busy)
-					.on_press(move || this.answer(organization, id, false))
+					.aria_busy(busy)
+					.on_press({
+						let who = who.clone();
+						move || this.answer(organization, id, &who, false)
+					})
 					.class(appearance.class(Part::LinkButton)),
 			],
 		)
 	}
 
-	/// Lets someone in who asked to, or turns them away.
-	fn answer(&self, organization: Id<Organization>, request: Id<MembershipRequest>, accept: bool) {
+	/// Lets someone in who asked to, or turns them away. The request's row
+	/// goes, so focus goes to the members' title, where the notice says
+	/// what happened.
+	fn answer(
+		&self,
+		organization: Id<Organization>,
+		request: Id<MembershipRequest>,
+		who: &str,
+		accept: bool,
+	) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		let this = *self;
+		let who = who.to_owned();
 		let mutation = if accept { self.accept } else { self.decline };
 		self.answer_problem.set(None);
+		self.done.set(None);
 		mutation.mutate_with(
 			RequestOf {
 				organization,
 				request,
 			},
-			MutateCallbacks::new().on_error(move |args| this.answer_problem.set(Some(args.error))),
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.done.set(Some(if accept {
+						Done::Accepted(who.clone())
+					} else {
+						Done::Declined(who.clone())
+					}));
+					this.members_focus.request();
+				})
+				.on_error(move |args| this.answer_problem.set(Some(args.error))),
 		);
+	}
+
+	/// What a row's button just did, in words.
+	fn done_words(&self) -> Option<String> {
+		let messages = use_messages();
+		self.done.get().map(|done| match done {
+			Done::Role(who, role) => {
+				messages.member_role_changed(&who, &messages.organization_role(&role))
+			}
+			Done::Removed(who) => messages.member_removed(&who),
+			Done::Accepted(who) => messages.request_accepted(&who),
+			Done::Declined(who) => messages.request_declined(&who),
+			Done::Revoked(email) => messages.invitation_revoked(&email),
+		})
 	}
 
 	/// Who's in it: each with their role, which those who manage members
@@ -300,6 +373,11 @@ impl MembersState {
 		let messages = use_messages();
 		let busy = self.is_busy();
 		let owner = organization.role == OWNER_ROLE;
+		// Everything but an invitation revoked is said here, the list
+		// answering a request ends up in.
+		let said = self
+			.done_words()
+			.filter(|_| !matches!(self.done.get(), Some(Done::Revoked(_))));
 		// Only an owner gives or changes the owner role.
 		let roles: Vec<RoleInfo> = self
 			.roles
@@ -334,6 +412,7 @@ impl MembersState {
 				)
 			})
 			.chain(problem(self.problem.get()))
+			.chain([notice(said)])
 			.collect()
 	}
 
@@ -350,6 +429,7 @@ impl MembersState {
 		let messages = use_messages();
 		let this = *self;
 		let account = member.account_id;
+		let named = who.to_owned();
 		let [chooser, menu] = role_menu(
 			&format!("lk-role-{account}"),
 			messages.role_of(who),
@@ -358,16 +438,17 @@ impl MembersState {
 			self.open,
 			!roles.is_empty(),
 			busy,
-			move |role| this.set_role(organization, account, role),
+			move |role| this.set_role(organization, account, &named, role),
 		);
+		let named = who.to_owned();
 
 		vec![
 			chooser,
 			menu,
 			Button(messages.remove())
 				.aria_label(messages.remove_member_label(who))
-				.enabled(!busy)
-				.on_press(move || this.remove(organization, account))
+				.aria_busy(busy)
+				.on_press(move || this.remove(organization, account, &named))
 				.class(appearance.class(Part::LinkButton)),
 		]
 	}
@@ -428,6 +509,7 @@ impl MembersState {
 					.on_change(move |text| email.set(text.to_owned()))
 					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(send))
+					.focus_on(self.email_focus)
 					.class(appearance.class(Part::Input)),
 			))
 			.children(chooser)
@@ -459,9 +541,14 @@ impl MembersState {
 		let appearance = use_appearance();
 		let messages = use_messages();
 
+		let said = self
+			.done_words()
+			.filter(|_| matches!(self.done.get(), Some(Done::Revoked(_))));
+
 		if invitations.is_empty() {
 			return vec![
 				Text(messages.no_pending_invitations()).class(appearance.class(Part::RowDetail)),
+				notice(said),
 			];
 		}
 
@@ -481,42 +568,70 @@ impl MembersState {
 					[detail],
 					[Button(messages.revoke())
 						.aria_label(messages.revoke_invitation_label(&email))
-						.enabled(!busy)
-						.on_press(move || this.revoke(organization, id))
+						.aria_busy(busy)
+						.on_press({
+							let email = email.clone();
+							move || this.revoke(organization, id, &email)
+						})
 						.class(appearance.class(Part::LinkButton))],
 				)
 			})
+			.chain([notice(said)])
 			.collect()
 	}
 
+	/// Gives `who` another role; the menu puts focus back on its button,
+	/// and the notice says the role they have now.
 	fn set_role(
 		&self,
 		organization: Id<Organization>,
 		account: Id<leptoskit_auth::Account>,
+		who: &str,
 		role: String,
 	) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		let this = *self;
+		let who = who.to_owned();
+		let given = role.clone();
 		self.problem.set(None);
+		self.done.set(None);
 		self.set_role.mutate_with(
 			MemberChange {
 				organization,
 				account,
 				role: Some(role),
 			},
-			MutateCallbacks::new().on_error(move |args| this.problem.set(Some(args.error))),
+			MutateCallbacks::new()
+				.on_success(move |_| this.done.set(Some(Done::Role(who.clone(), given.clone()))))
+				.on_error(move |args| this.problem.set(Some(args.error))),
 		);
 	}
 
-	fn remove(&self, organization: Id<Organization>, account: Id<leptoskit_auth::Account>) {
+	/// Takes `who` out. Their row goes, so focus goes to the list's title.
+	fn remove(&self, organization: Id<Organization>, account: Id<leptoskit_auth::Account>, who: &str) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		let this = *self;
+		let who = who.to_owned();
 		self.problem.set(None);
+		self.done.set(None);
 		self.remove.mutate_with(
 			MemberChange {
 				organization,
 				account,
 				role: None,
 			},
-			MutateCallbacks::new().on_error(move |args| this.problem.set(Some(args.error))),
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.done.set(Some(Done::Removed(who.clone())));
+					this.members_focus.request();
+				})
+				.on_error(move |args| this.problem.set(Some(args.error))),
 		);
 	}
 
@@ -543,20 +658,41 @@ impl MembersState {
 				.on_success(move |args: SuccessArgs<InvitationInfo, Invite, ()>| {
 					this.email.set(String::new());
 					this.sent.set(Some(args.data.email.as_str().to_owned()));
+					// Send goes off with the address, so focus goes back to
+					// the field for the next.
+					this.email_focus.request();
 				})
 				.on_error(move |args| this.invite_problem.set(Some(args.error))),
 		);
 	}
 
-	fn revoke(&self, organization: Id<Organization>, invitation: Id<leptoskit_auth::Invitation>) {
+	/// Takes an invitation back. Its row goes, so focus goes to the
+	/// invitations' title.
+	fn revoke(
+		&self,
+		organization: Id<Organization>,
+		invitation: Id<leptoskit_auth::Invitation>,
+		email: &str,
+	) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		let this = *self;
+		let email = email.to_owned();
 		self.problem.set(None);
+		self.done.set(None);
 		self.revoke.mutate_with(
 			InvitationOf {
 				organization,
 				invitation,
 			},
-			MutateCallbacks::new().on_error(move |args| this.problem.set(Some(args.error))),
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.done.set(Some(Done::Revoked(email.clone())));
+					this.pending_focus.request();
+				})
+				.on_error(move |args| this.problem.set(Some(args.error))),
 		);
 	}
 }

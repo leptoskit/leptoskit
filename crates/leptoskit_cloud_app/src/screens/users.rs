@@ -336,6 +336,10 @@ pub fn view(
 				Kind::Users => "users",
 				Kind::Organisations => "organisations",
 			};
+			// Who does, from the rule the server refuses by.
+			let seers = leptoskit_cloud::access::who_may(
+				Permission::ViewUsers,
+			);
 			// A card with a title, as the tab's other states are.
 			vec![
 				View()
@@ -344,13 +348,13 @@ pub fn view(
 						View()
 							.class(style::CARD_HEAD)
 							.child(
-								Heading(2, "Owners, admins and developers only")
+								Heading(2, format!("{} only", super::capitalised(&seers)))
 									.class(style::CARD_TITLE),
 							)
 							.child(
 								Text(format!(
-									"As {} of {organization}, you don't see the app's {what}.",
-									role_words(*role)
+									"As {} in {organization}, you don't see the app's {what}.",
+									role.in_a_sentence()
 								))
 								.class(style::SECONDARY),
 							),
@@ -501,10 +505,13 @@ pub fn view(
 			let mut body = Vec::new();
 
 			if !reach.changes {
+				// Only a developer, in production, sees without changing.
 				body.push(notice(format!(
-					"As a developer, you can see {}'s users. An owner or an admin can change \
-					 them.",
-					reach.environment.name
+					"As a developer, you can see {}'s users; the organisation's {} change them.",
+					reach.environment.name,
+					leptoskit_cloud::access::who_may(
+						Permission::ManageProductionUsers,
+					),
 				)));
 			}
 
@@ -528,15 +535,4 @@ fn missing(section: &Section, sentence: &str) -> Element {
 
 	super::respond_with(404);
 	Text(sentence.to_owned()).class(style::SECONDARY)
-}
-
-/// A role, as a sentence names it: "a viewer", "an admin".
-fn role_words(role: Role) -> &'static str {
-	match role {
-		Role::Owner => "an owner",
-		Role::Admin => "an admin",
-		Role::Developer => "a developer",
-		Role::Billing => "a billing member",
-		Role::Viewer => "a viewer",
-	}
 }

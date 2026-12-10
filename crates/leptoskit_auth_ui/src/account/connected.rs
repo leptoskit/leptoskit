@@ -14,6 +14,7 @@ use leptoskit_auth::client::providers;
 use leptoskit_auth::client::unlink_identity;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
@@ -26,14 +27,16 @@ use leptoskit_query::use_mutation;
 use leptoskit_query::use_query_with;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Effect;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 
 use super::emails::EmailsState;
 use crate::Element as Part;
 use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
-use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::proof::Proof;
 use crate::use_appearance;
@@ -52,6 +55,10 @@ pub(crate) struct ConnectedState {
 	/// the provider.
 	pub(super) outcome: RwSignal<Option<ProviderOutcome>>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// The provider just disconnected, by name, said in the notice.
+	disconnected: RwSignal<Option<String>>,
+	/// The section's title, which takes focus once a row goes.
+	title_focus: FocusRequest,
 }
 
 impl ConnectedState {
@@ -60,14 +67,32 @@ impl ConnectedState {
 		emails: &EmailsState,
 		enabled: impl Fn() -> bool + Clone + Send + Sync + 'static,
 	) -> Self {
+		let list = use_query_with(
+			identities(),
+			|| (),
+			QueryObserverOptions::default().with_enabled(enabled.clone()),
+		);
+		// In the browser, the page came back from the provider with the
+		// outcome in its query. It's said once the section is drawn, with
+		// its notice empty, so the words are announced as they arrive.
+		let outcome = RwSignal::new(None);
+		if let Some(arrived) = provider_outcome() {
+			Effect::new(move |said: Option<bool>| {
+				if said == Some(true) {
+					return true;
+				}
+				let drawn = list.data().is_some();
+				if drawn {
+					outcome.set(Some(arrived.clone()));
+				}
+				drawn
+			});
+		}
+
 		Self {
 			proof,
 			emails: *emails,
-			list: use_query_with(
-				identities(),
-				|| (),
-				QueryObserverOptions::default().with_enabled(enabled.clone()),
-			),
+			list,
 			providers: use_query_with(
 				providers(),
 				|| (),
@@ -75,10 +100,10 @@ impl ConnectedState {
 			),
 			link: use_mutation(link_provider()),
 			unlink: use_mutation(unlink_identity()),
-			// In the browser, the page came back from the provider with the
-			// outcome in its query.
-			outcome: RwSignal::new(provider_outcome()),
+			outcome,
 			problem: RwSignal::new(None),
+			disconnected: RwSignal::new(None),
+			title_focus: FocusRequest::new(),
 		}
 	}
 
@@ -94,10 +119,11 @@ impl ConnectedState {
 		let Some(connected) = self.list.data() else {
 			let list = self.list;
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
-			return Some(section(
+			return Some(section_focusing(
 				messages.connected_title(),
 				messages.connected_description(),
 				body,
+				self.title_focus,
 			));
 		};
 		let offered = self.providers.data().unwrap_or_default();
@@ -123,9 +149,10 @@ impl ConnectedState {
 			})
 			.map(|provider| {
 				let id = provider.id.clone();
+				// Pressable while busy, so focus stays on it; the press is
+				// ignored then.
 				Button(messages.connect_provider(&provider.name))
-					.enabled(!busy)
-					.aria_busy(self.link.is_pending())
+					.aria_busy(busy)
 					.on_press(move || this.connect(id.clone()))
 					.class(appearance.class(Part::SecondaryButton))
 			})
@@ -139,10 +166,11 @@ impl ConnectedState {
 			);
 		}
 
-		Some(section(
+		Some(section_focusing(
 			messages.connected_title(),
 			messages.connected_description(),
 			body,
+			self.title_focus,
 		))
 	}
 
@@ -162,17 +190,18 @@ impl ConnectedState {
 			let emails = self.emails;
 			actions.push(
 				Button(messages.add_provider_email(&email))
-					.enabled(!busy)
+					.aria_busy(busy)
 					.on_press(move || emails.add_address(&email))
 					.class(appearance.class(Part::LinkButton)),
 			);
 		}
 
+		let name = identity.provider_name.clone();
 		actions.push(
 			Button(messages.disconnect())
 				.aria_label(messages.disconnect_label(&identity.provider_name))
-				.enabled(!busy)
-				.on_press(move || this.disconnect(id))
+				.aria_busy(busy)
+				.on_press(move || this.disconnect(id, name.clone()))
 				.class(appearance.class(Part::LinkButton)),
 		);
 
@@ -195,7 +224,11 @@ impl ConnectedState {
 			Some(ProviderOutcome::Failed(code)) => {
 				Some(Alert(messages.provider_failed(&code)).class(appearance.class(Part::Alert)))
 			}
-			_ => Some(notice(None)),
+			_ => Some(notice(
+				self.disconnected
+					.get()
+					.map(|name| messages.provider_disconnected(&name)),
+			)),
 		}
 	}
 
@@ -203,11 +236,12 @@ impl ConnectedState {
 	/// comes back to it; a native app resolves once the system browser
 	/// closes.
 	fn connect(&self, provider: String) {
-		if self.link.is_pending() {
+		if untrack(|| self.link.is_pending() || self.unlink.is_pending()) {
 			return;
 		}
 		let this = *self;
 		self.outcome.set(None);
+		self.disconnected.set(None);
 		self.problem.set(None);
 		self.link.mutate_with(
 			StartProvider {
@@ -224,14 +258,28 @@ impl ConnectedState {
 		);
 	}
 
-	fn disconnect(&self, id: Id<Identity>) {
+	/// Disconnects a provider. Its row goes, so focus moves to the
+	/// section's title, and the notice says it's done.
+	fn disconnect(&self, id: Id<Identity>, name: String) {
+		if untrack(|| self.link.is_pending() || self.unlink.is_pending()) {
+			return;
+		}
 		let this = *self;
 		self.outcome.set(None);
+		self.disconnected.set(None);
 		self.problem.set(None);
+		let gone = name.clone();
 		self.unlink.mutate_with(
 			id,
 			MutateCallbacks::new()
-				.on_error(move |args| this.failed(args.error, move || this.disconnect(id))),
+				.on_success(move |_| {
+					this.disconnected.set(Some(gone.clone()));
+					this.title_focus.request();
+				})
+				.on_error(move |args| {
+					let name = name.clone();
+					this.failed(args.error, move || this.disconnect(id, name.clone()));
+				}),
 		);
 	}
 

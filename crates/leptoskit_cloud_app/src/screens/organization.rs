@@ -341,8 +341,9 @@ impl Messages for Words {
 		// A wrong code may be entered again until its tries run out; the
 		// server doesn't say which it was, so the words cover both.
 		if error.error == "invalid_code" {
+			// Each code form offers "Send a new code" beside it.
 			return "That code didn't match, or it has expired. Check it and enter it again, or \
-			        cancel and start again for a new one."
+			        send a new one."
 				.to_owned();
 		}
 		spelled(&English.error(error))

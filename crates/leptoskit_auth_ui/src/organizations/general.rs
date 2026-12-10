@@ -79,6 +79,14 @@ pub(super) struct GeneralState {
 	slug_focus: FocusRequest,
 	/// Whether "Leave" asks to be sure.
 	leaving: RwSignal<bool>,
+	/// Focus on the button that leaves, as the question opens, and back on
+	/// "Leave organization" as it closes.
+	leave_focus: FocusRequest,
+	leave_opener: FocusRequest,
+	/// Focus on the name field, as the delete form opens, and back on
+	/// "Delete organization" as it closes.
+	delete_focus: FocusRequest,
+	delete_opener: FocusRequest,
 	/// Whether the form that deletes it is open, and what's typed there.
 	deleting: RwSignal<bool>,
 	typed: RwSignal<String>,
@@ -102,6 +110,10 @@ impl GeneralState {
 			name_focus: FocusRequest::new(),
 			slug_focus: FocusRequest::new(),
 			leaving: RwSignal::new(false),
+			leave_focus: FocusRequest::new(),
+			leave_opener: FocusRequest::new(),
+			delete_focus: FocusRequest::new(),
+			delete_opener: FocusRequest::new(),
 			deleting: RwSignal::new(false),
 			typed: RwSignal::new(String::new()),
 			refused: RwSignal::new(None),
@@ -217,13 +229,15 @@ impl GeneralState {
 		};
 		let no_refusal = FieldRefusal::saying(None, "");
 		// The hint is the field's description, so it's heard on reaching
-		// the field, not only when reading on.
+		// the field, not only when reading on. What went wrong goes right
+		// under the field, above the hint: seen where the eye is, and read
+		// in the order the field's description gives them.
 		let hinted = |input: Element, hint: String, id: &'static str, wrong: &FieldRefusal| {
 			View()
 				.class(appearance.class(Part::Field))
 				.child(wrong.mark(input, &[id]))
-				.child(Text(hint).id(id).class(appearance.class(Part::Hint)))
 				.children(wrong.said())
+				.child(Text(hint).id(id).class(appearance.class(Part::Hint)))
 		};
 
 		vec![
@@ -372,13 +386,13 @@ impl GeneralState {
 		let busy = self.leave.is_pending() || self.delete.is_pending();
 
 		if !self.leaving.get() {
+			// Pressable while busy, so focus stays on it; the press does
+			// nothing then.
 			return View().class(appearance.class(Part::RowActions)).child(
 				Button(messages.leave_organization())
-					.enabled(!busy)
-					.on_press(move || {
-						this.close();
-						this.leaving.set(true);
-					})
+					.aria_busy(busy)
+					.on_press(move || this.open(true))
+					.focus_on(self.leave_opener)
 					.class(appearance.class(Part::DangerButton)),
 			);
 		}
@@ -397,15 +411,15 @@ impl GeneralState {
 						} else {
 							messages.leave_organization_confirm(&organization.name)
 						})
-						.enabled(!busy)
-						.aria_busy(going)
+						.aria_busy(busy)
 						.on_press(move || this.leave(id, left.clone()))
+						.focus_on(self.leave_focus)
 						.class(appearance.class(Part::DangerButton)),
 					)
 					.child(
 						Button(messages.cancel())
-							.enabled(!going)
-							.on_press(move || this.close())
+							.aria_busy(going)
+							.on_press(move || this.cancel())
 							.class(appearance.class(Part::LinkButton)),
 					),
 			)
@@ -423,11 +437,9 @@ impl GeneralState {
 		if !self.deleting.get() {
 			return View().class(appearance.class(Part::RowActions)).child(
 				Button(messages.delete_organization())
-					.enabled(!busy)
-					.on_press(move || {
-						this.close();
-						this.deleting.set(true);
-					})
+					.aria_busy(busy)
+					.on_press(move || this.open(false))
+					.focus_on(self.delete_opener)
 					.class(appearance.class(Part::DangerButton)),
 			);
 		}
@@ -460,6 +472,7 @@ impl GeneralState {
 					.on_change(move |text| typed.set(text.to_owned()))
 					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(send.clone()))
+					.focus_on(self.delete_focus)
 					.class(appearance.class(Part::Input)),
 			))
 			.children(problem(self.refused.get()))
@@ -472,18 +485,55 @@ impl GeneralState {
 						} else {
 							messages.delete_organization_confirm()
 						})
-						.enabled(matches && !busy)
-						.aria_busy(deleting)
+						.enabled(matches)
+						.aria_busy(busy)
 						.on_press(send)
 						.class(appearance.class(Part::DangerButton)),
 					)
 					.child(
 						Button(messages.cancel())
-							.enabled(!deleting)
-							.on_press(move || this.close())
+							.aria_busy(deleting)
+							.on_press(move || this.cancel())
 							.class(appearance.class(Part::LinkButton)),
 					),
 			)
+	}
+
+	/// Whether leaving or deleting is on its way.
+	fn going(&self) -> bool {
+		self.leave.is_pending() || self.delete.is_pending()
+	}
+
+	/// Opens the question that leaves (`leave`) or the form that deletes,
+	/// with focus on what answers it.
+	fn open(&self, leave: bool) {
+		if untrack(|| self.going()) {
+			return;
+		}
+
+		self.close();
+		if leave {
+			self.leaving.set(true);
+			self.leave_focus.request();
+		} else {
+			self.deleting.set(true);
+			self.delete_focus.request();
+		}
+	}
+
+	/// Closes the open question or form, with focus back on its button.
+	fn cancel(&self) {
+		if untrack(|| self.going()) {
+			return;
+		}
+
+		let leaving = self.leaving.get_untracked();
+		self.close();
+		if leaving {
+			self.leave_opener.request();
+		} else {
+			self.delete_opener.request();
+		}
 	}
 
 	/// Closes "Leave" and "Delete", keeping nothing typed.

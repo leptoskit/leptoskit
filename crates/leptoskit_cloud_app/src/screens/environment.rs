@@ -670,6 +670,7 @@ fn in_the_terminal(
 			)),
 			danger: false,
 			pinned: false,
+			note: None,
 		},
 		None => TerminalRow::new(
 			"Add a domain: it prints the DNS records to set; once they're up, verify it",
@@ -735,9 +736,11 @@ fn in_the_terminal(
 			));
 		}
 		rows.push(TerminalRow {
-			what: "Owners, admins and developers ship it and change its variables, secrets, \
-			       domains and scale."
-				.to_owned(),
+			// Who, from the rule the server refuses by.
+			what: format!(
+				"{} ship it and change its variables, secrets, domains and scale.",
+				super::capitalised(&leptoskit_cloud::access::who_may(Permission::Deploy))
+			),
 			commands: Vec::new(),
 			// Once, where the stopped card above hasn't linked them.
 			link: (!members_above).then(|| {
@@ -748,6 +751,7 @@ fn in_the_terminal(
 			}),
 			danger: false,
 			pinned: false,
+			note: None,
 		});
 	}
 

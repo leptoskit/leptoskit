@@ -21,6 +21,7 @@ use super::organizations::Org;
 use super::organizations::membership_of;
 use crate::access::Permission;
 use crate::access::Role;
+use crate::access::who_may;
 use crate::account::Via;
 use crate::tables::Project;
 
@@ -46,7 +47,7 @@ impl Access {
 		if !self.role.allows(permission) {
 			return Err(rpc::Error::forbidden(format!(
 				"insufficient_role: you're {} in `{}`, and only {} can {}",
-				role_words(self.role),
+				self.role.in_a_sentence(),
 				self.organization.slug,
 				who_may(permission),
 				describe(permission)
@@ -213,40 +214,6 @@ async fn signed_in_as_asked(context: &Context, organization: &Org) -> rpc::Resul
 }
 
 /// What a permission lets someone do, for errors.
-/// A role, as a sentence names it: "a viewer", "an admin", the console's
-/// words for it.
-fn role_words(role: Role) -> &'static str {
-	match role {
-		Role::Owner => "an owner",
-		Role::Admin => "an admin",
-		Role::Developer => "a developer",
-		Role::Billing => "a billing member",
-		Role::Viewer => "a viewer",
-	}
-}
-
-/// The roles that [`Role::allows`] `permission`, as a sentence lists them.
-fn who_may(permission: Permission) -> String {
-	let plural = |role: Role| match role {
-		Role::Owner => "owners",
-		Role::Admin => "admins",
-		Role::Developer => "developers",
-		Role::Billing => "billing members",
-		Role::Viewer => "viewers",
-	};
-	let roles: Vec<&str> = Role::ALL
-		.into_iter()
-		.filter(|role| role.allows(permission))
-		.map(plural)
-		.collect();
-
-	match roles.as_slice() {
-		[] => "no one".to_owned(),
-		[one] => (*one).to_owned(),
-		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-	}
-}
-
 fn describe(permission: Permission) -> &'static str {
 	match permission {
 		Permission::ViewOrganization => "see this organisation",
@@ -283,7 +250,7 @@ mod tests {
 		);
 		assert_eq!(who_may(Permission::ManageBilling), "owners and billing members");
 		assert_eq!(who_may(Permission::ManageOwners), "owners");
-		assert_eq!(role_words(Role::Admin), "an admin");
-		assert_eq!(role_words(Role::Billing), "a billing member");
+		assert_eq!(Role::in_a_sentence(Role::Admin), "an admin");
+		assert_eq!(Role::in_a_sentence(Role::Billing), "a billing member");
 	}
 }

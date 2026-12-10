@@ -7,6 +7,7 @@ use leptoskit_idp::ConnectedApp;
 use leptoskit_idp::client::connected_apps;
 use leptoskit_idp::client::disconnect_app;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
 use leptoskit_query::MutateCallbacks;
@@ -18,11 +19,13 @@ use leptoskit_query::use_query_with;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
-use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::use_appearance;
 use crate::use_messages;
@@ -33,6 +36,10 @@ pub(crate) struct AppsState {
 	list: QueryHandle<Vec<ConnectedApp>, ErrorResponse>,
 	disconnect: MutationHandle<String, bool, ErrorResponse>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// The app just disconnected, by name, said in the notice.
+	disconnected: RwSignal<Option<String>>,
+	/// The section's title, which takes focus once a row goes.
+	title_focus: FocusRequest,
 }
 
 impl AppsState {
@@ -45,6 +52,8 @@ impl AppsState {
 			),
 			disconnect: use_mutation(disconnect_app()),
 			problem: RwSignal::new(None),
+			disconnected: RwSignal::new(None),
+			title_focus: FocusRequest::new(),
 		}
 	}
 
@@ -62,16 +71,23 @@ impl AppsState {
 
 			let busy = self.disconnect.is_pending();
 			body.extend(apps.iter().map(|app| self.row(app, busy)));
+			// Always there, so an app disconnected is announced.
+			body.push(notice(
+				self.disconnected
+					.get()
+					.map(|name| messages.app_disconnected(&name)),
+			));
 			body.extend(problem(self.problem.get()));
 		} else {
 			let list = self.list;
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
 		}
 
-		section(
+		section_focusing(
 			messages.connected_apps_title(),
 			messages.connected_apps_description(),
 			body,
+			self.title_focus,
 		)
 	}
 
@@ -108,21 +124,35 @@ impl AppsState {
 
 		let this = *self;
 		let client_id = app.app.client_id.clone();
+		let name = app.app.name.clone();
+		// Pressable while busy, so focus stays on it; the press is ignored
+		// then.
 		let disconnect = Button(messages.disconnect())
 			.aria_label(messages.disconnect_label(&app.app.name))
-			.enabled(!busy)
-			.on_press(move || this.disconnect(client_id.clone()))
+			.aria_busy(busy)
+			.on_press(move || this.disconnect(client_id.clone(), name.clone()))
 			.class(appearance.class(Part::LinkButton));
 
 		row(app.app.name.clone(), [], details, [disconnect])
 	}
 
-	fn disconnect(&self, client_id: String) {
-		let problem = self.problem;
-		problem.set(None);
+	/// Disconnects an app. Its row goes, so focus moves to the section's
+	/// title, and the notice says it's done.
+	fn disconnect(&self, client_id: String, name: String) {
+		if untrack(|| self.disconnect.is_pending()) {
+			return;
+		}
+		let this = *self;
+		self.problem.set(None);
+		self.disconnected.set(None);
 		self.disconnect.mutate_with(
 			client_id,
-			MutateCallbacks::new().on_error(move |args| problem.set(Some(args.error))),
+			MutateCallbacks::new()
+				.on_success(move |_| {
+					this.disconnected.set(Some(name.clone()));
+					this.title_focus.request();
+				})
+				.on_error(move |args| this.problem.set(Some(args.error))),
 		);
 	}
 }

@@ -132,14 +132,18 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::Sidebar => "md:w-full",
 		// Title and what it's for close together, as a console card's head
 		// (`style::CARD_HEAD`).
-		Part::SectionHeader => "md:w-full gap-1",
+		// Its head 28px over its body, as a console form card's
+		// (`style::FORM_HEAD`): the body's 20px gap and 8px more.
+		Part::SectionHeader => "md:w-full gap-1 mb-2",
+		// A card's or a dialog's head as the console's: left-aligned, its
+		// title and what it's for 4px apart (`style::CARD_HEAD`).
+		Part::Header => "items-start gap-1",
 		// The sections as the environment page's tabs: words on a hairline,
 		// the current one in ink over a coral bar.
 		Part::Navigation => "flex-wrap md:flex-row gap-x-1 border-b border-[var(--cloud-line)]",
 		// Each section a console card, the page's sections a column of
-		// them, as the console's own pages are; its head 20px over its
-		// body, the space between the body's own rows and fields, so the
-		// title reads with what it heads.
+		// them, as the console's own pages are; its body's rows and fields
+		// 20px apart, and its head 8px more over them (`SectionHeader`).
 		Part::Section => {
 			"md:flex-col gap-5 rounded-xl border border-[var(--cloud-line)] \
 			 bg-[var(--cloud-surface)] px-4 py-4 md:px-5 md:py-5"
@@ -167,7 +171,8 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::RowDetail => "max-w-[560px] text-[13px] leading-snug text-[var(--cloud-ink-2)]",
 		Part::PrimaryButton => {
 			"self-start border-2 border-[var(--cloud-button-line)] bg-[var(--cloud-button)] \
-			 text-[var(--cloud-button-text)] hover:bg-[var(--cloud-button)]"
+			 text-[var(--cloud-button-text)] hover:bg-[var(--cloud-button)] \
+			 active:bg-[var(--cloud-button)]"
 		}
 		Part::SecondaryButton | Part::ProviderButton => {
 			"self-start border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
@@ -196,7 +201,8 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		}
 		Part::FooterLink => {
 			"self-start rounded-none border-b-2 border-[var(--cloud-coral)] \
-			 text-[var(--cloud-ink)] hover:opacity-100 hover:text-[var(--cloud-coral-text)]"
+			 text-[var(--cloud-ink)] hover:opacity-100 hover:text-[var(--cloud-coral-text)] \
+			 active:translate-y-px"
 		}
 		Part::NavigationItem => {
 			"min-h-11 -mb-px justify-start rounded-none rounded-t-lg border-b-[3px] border-transparent \
@@ -226,7 +232,8 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// console's style puts before its name. The line stays 1px, so a
 		// row of toggles doesn't shift as they're pressed.
 		Part::ChoiceSelected => {
-			"rounded-lg border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]"
+			"rounded-lg border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)] \
+			 active:bg-[var(--cloud-sunken)] active:translate-y-px"
 		}
 		Part::DangerButton => {
 			"min-h-11 self-start rounded-lg border border-[var(--cloud-bad)] \
