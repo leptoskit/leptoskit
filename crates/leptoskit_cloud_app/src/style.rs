@@ -277,7 +277,7 @@ pub fn document_css() -> String {
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label^=Console] \
 		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:767px){{[data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;padding-bottom:4px}}}}[data-testid=cost-chip][aria-current=page]>*{{border-color:var(--cloud-ink);background:var(--cloud-sunken);color:var(--cloud-ink)}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}@media (max-height:34rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
 		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
@@ -527,6 +527,10 @@ pub const FIGURE_QUIET: &str =
 /// at the reading size, its figures lined up.
 pub const AMOUNT: &str =
 	"font-[var(--cloud-font-mono)] text-[15px] tabular-nums text-[var(--cloud-ink)]";
+/// A price in a card's headline, such as Billing's "Pro, $20.00 a month":
+/// [`AMOUNT`] at the headline's size.
+pub const AMOUNT_HEADLINE: &str =
+	"font-[var(--cloud-font-mono)] text-xl leading-[1.3] tabular-nums text-[var(--cloud-ink)]";
 /// A receipt's total, a size up from [`AMOUNT`].
 pub const AMOUNT_TOTAL: &str =
 	"font-[var(--cloud-font-mono)] text-lg tabular-nums text-[var(--cloud-ink)]";
@@ -558,18 +562,19 @@ pub const COPY_BUTTON: &str = "min-h-11 min-w-[5.5rem] flex-row items-center jus
                                text-[var(--cloud-ink)] cursor-pointer \
                                hover:bg-[var(--cloud-surface)] active:bg-[var(--cloud-surface)]";
 /// One command in a line of prose: the paper tint, its words, and a small
-/// Copy at the top of a column of its own at the end. On a phone, Copy goes
+/// Copy at the top of a column of its own at the end. Under 640px, Copy goes
 /// under the words at the right when the command takes the whole line, so
-/// its words never wrap to make room for it. The row gap clears Copy's 44px
+/// its words never wrap to make room for it; from 640px it keeps beside
+/// them. The row gap clears Copy's 44px
 /// target, which reaches past its line.
-pub const COMMAND_LINE: &str = "w-full flex-row flex-wrap md:flex-nowrap items-start gap-x-2 \
-                                gap-y-3 rounded-lg bg-[var(--cloud-sunken)] pl-3 pr-2 md:pr-1 \
+pub const COMMAND_LINE: &str = "w-full flex-row flex-wrap sm:flex-nowrap items-start gap-x-2 \
+                                gap-y-3 rounded-lg bg-[var(--cloud-sunken)] pl-3 pr-2 sm:pr-1 \
                                 py-1.5";
 /// [`COMMAND_LINE`] on the back of a card: the well in the ink.
-pub const UNDERSIDE_COMMAND_LINE: &str = "w-full flex-row flex-wrap md:flex-nowrap items-start \
+pub const UNDERSIDE_COMMAND_LINE: &str = "w-full flex-row flex-wrap sm:flex-nowrap items-start \
                                           gap-x-2 gap-y-3 rounded-lg border \
                                           border-[var(--cloud-underside-line)] \
-                                          bg-[var(--cloud-underside-well)] pl-3 pr-2 md:pr-1 py-1.5";
+                                          bg-[var(--cloud-underside-well)] pl-3 pr-2 sm:pr-1 py-1.5";
 /// A command's `$` and words inside [`COMMAND_LINE`]: as wide as the
 /// command, and no wider than the line.
 pub const COMMAND_WORDS: &str = "flex-row gap-2 grow shrink min-w-0";
@@ -666,7 +671,8 @@ pub const SHELL: &str = "h-screen flex-col bg-[var(--cloud-paper)] text-[var(--c
 /// with the page's 16px edge, and 12px in beside the rail, over its icons;
 /// both edges clear a landscape phone's sensor housing.
 pub const TOP_BAR: &str = "h-12 md:h-14 flex-row items-center gap-3 pl-safe-offset-1.5 \
-                           md:pl-safe-offset-3 pr-safe-offset-4 bg-[var(--cloud-surface)]";
+                           sm:pl-safe-offset-4 md:pl-safe-offset-3 pr-safe-offset-4 \
+                           sm:pr-safe-offset-6 md:pr-safe-offset-4 bg-[var(--cloud-surface)]";
 /// A 1px rule across the page.
 pub const RULE_ACROSS: &str = "h-px w-full bg-[var(--cloud-line)]";
 /// The rule over a receipt's total: 2px of ink, a view like every rule.
@@ -721,7 +727,8 @@ pub const TAB_BAR_MARK: &str = "h-[3px] w-6 shrink-0 rounded-full bg-[var(--clou
 pub const TAB_BAR_SPACE: &str = "h-[3px] w-6 shrink-0";
 /// The page's own column. Its edges clear a landscape phone's sensor
 /// housing; beside the rail, the rail does on the left.
-pub const CONTENT: &str = "flex-1 pl-safe-offset-4 pr-safe-offset-4 md:pl-6 md:pr-safe-offset-6 \
+pub const CONTENT: &str = "flex-1 pl-safe-offset-4 pr-safe-offset-4 sm:pl-safe-offset-6 \
+                           sm:pr-safe-offset-6 md:pl-6 md:pr-safe-offset-6 \
                            xl:pl-8 xl:pr-safe-offset-8 py-6 gap-6 max-w-[1200px] w-full";
 /// A page of one column (an organisation list, a form, the account): 720px
 /// at most, so every such page shares one measure and its title's action

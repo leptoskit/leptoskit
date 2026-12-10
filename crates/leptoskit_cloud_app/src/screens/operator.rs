@@ -116,32 +116,37 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 				.child(
 					Text(
 						"While this cloud is invite-only, invites and the waitlist decide who gets \
-						 in. Plan grants give an organisation a plan without payment, at any time.",
+						 in. Plan grants give an organisation a plan without payment.",
 					)
 						.class(style::SECONDARY),
 				),
 		)
-		.child(card(
-			&console.operator,
-			"Invites",
-			"operator-invites",
-			"A code lets someone in while this cloud is invite-only.",
-			invites(console, &catalogue, now),
-		))
-		.child(card(
-			&console.operator,
-			"Waitlist",
-			"operator-waitlist",
-			"People who asked to get in, the longest waiting first.",
-			waitlist(console, &catalogue),
-		))
-		.child(card(
-			&console.operator,
-			"Plan grants",
-			"operator-grants",
-			"A plan for an organisation without payment, for as long as you say.",
-			grants(console, &catalogue, now),
-		))
+		// Its cards are one stack, 16px apart, as cards stack everywhere.
+		.child(
+			View()
+				.class("flex-col gap-4 w-full")
+				.child(card(
+					&console.operator,
+					"Invites",
+					"operator-invites",
+					"A code lets someone in while this cloud is invite-only.",
+					invites(console, &catalogue, now),
+				))
+				.child(card(
+					&console.operator,
+					"Waitlist",
+					"operator-waitlist",
+					"People who asked to get in, the longest waiting first.",
+					waitlist(console, &catalogue),
+				))
+				.child(card(
+					&console.operator,
+					"Plan grants",
+					"operator-grants",
+					"A plan for an organisation without payment, for as long as you say.",
+					grants(console, &catalogue, now),
+				)),
+		)
 }
 
 /// Asks again for every list on the page. The lists are asked for again on
@@ -846,7 +851,7 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 	};
 	let note = crate::components::field_focused_hinted(
 		"operator-invite-note",
-		"Who it's for",
+		"Note (optional)",
 		text_input(
 			console,
 			&form.note,
@@ -859,7 +864,8 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		.focus_on(fields.invite_note)
 		.max_length(MAX_INVITE_NOTE_LEN),
 		about(problem.as_ref(), "note"),
-		Text("Such as Beta group. Only operators see it, in this list.").class(style::MUTED),
+		Text("Who it's for, such as Beta group. Only operators see it, in this list.")
+			.class(style::MUTED),
 	);
 	// What an empty field means is a hint, not a placeholder that goes
 	// as soon as something is typed.

@@ -191,6 +191,11 @@ pub struct TurnCard {
 	pub id: String,
 	/// The card's title, on both faces.
 	pub title: String,
+	/// What the back is about, when the front's title says a state, such
+	/// as "Not running yet": the back names the thing ("Workings:
+	/// production") and says what it shows. `None` keeps the title and the
+	/// usual sentence.
+	pub about: Option<(String, String)>,
 	/// The title's heading level: 2, or 3 under a heading of the page's
 	/// own, such as the project page's "Environments".
 	pub level: u8,
@@ -212,6 +217,11 @@ pub struct TurnCard {
 }
 
 impl TurnCard {
+	/// What the back is named for: [`Self::about`]'s name, or the title.
+	fn subject(&self) -> &str {
+		self.about.as_ref().map_or(&self.title, |(name, _)| name)
+	}
+
 	/// The card, on whichever face `turned` says.
 	#[must_use]
 	pub fn build(self, turned: Turned) -> Element {
@@ -257,7 +267,7 @@ impl TurnCard {
 		// doesn't read as a row of identical buttons.
 		let blur_id = self.id.clone();
 		let tab = mint_tab(&self.id, &self.source)
-			.accessibility_label(format!("Workings: {}", self.title))
+			.accessibility_label(format!("Workings: {}", self.subject()))
 			.aria_description("How this card is made, and the command that shows it")
 			.on_press(move || turned.turn(&id))
 			.on(NativeEventSlot::Focus, move |_| {
@@ -320,7 +330,7 @@ impl TurnCard {
 	fn back_face(&self, turned: Turned, take_focus: bool) -> Element {
 		let id = self.id.clone();
 		let focus_id = self.id.clone();
-		let back = Pressable(format!("Turn back: {}", self.title))
+		let back = Pressable(format!("Turn back: {}", self.subject()))
 			.class(style::MINT_TAB)
 			.test_id(format!("turn-back:{}", self.id))
 			.on_press(move || turned.turn(&id))
@@ -346,30 +356,42 @@ impl TurnCard {
 			back
 		};
 
+		let sentence = self.about.as_ref().map_or(
+			"Where this card's facts come from, and the command that prints them in a terminal.",
+			|(_, sentence)| sentence.as_str(),
+		);
+
 		View()
 			.class(style::UNDERSIDE)
 			.child(
-				// Where the title wraps, the mint piece and Turn back keep to
-				// its first line, and a short name keeps together on a line
-				// of its own rather than parting after "Workings:".
+				// The back's head is the front's: its title, and what it's
+				// for close under it, so turning doesn't move the sentence.
 				View()
-					.class("flex-row items-start gap-2")
+					.class(style::CARD_HEAD)
 					.child(
+						// Where the title wraps, the mint piece and Turn back
+						// keep to its first line, and a short name keeps together
+						// on a line of its own rather than parting after
+						// "Workings:".
 						View()
-							.class("h-[23px] flex-row items-center shrink-0")
-							.aria_hidden(true)
-							.child(View().class(style::MINT_PIECE)),
+							.class("flex-row items-start gap-2")
+							.child(
+								View()
+									.class("h-[23px] flex-row items-center shrink-0")
+									.aria_hidden(true)
+									.child(View().class(style::MINT_PIECE)),
+							)
+							.child(
+								Heading(
+									self.level,
+									format!("Workings: {}", together(self.subject())),
+								)
+								.class(style::UNDERSIDE_TITLE)
+								.class("flex-1 min-w-0"),
+							)
+							.child(back),
 					)
-					.child(
-						Heading(self.level, format!("Workings: {}", together(&self.title)))
-							.class(style::UNDERSIDE_TITLE)
-							.class("flex-1 min-w-0"),
-					)
-					.child(back),
-			)
-			.child(
-				Text("Where this card's facts come from, and the command that prints them in a terminal.")
-					.class(style::UNDERSIDE_TEXT),
+					.child(Text(sentence.to_owned()).class(style::UNDERSIDE_TEXT)),
 			)
 			.child(command_row(&self.source, turned, &self.id))
 			.children(self.back.iter().cloned())

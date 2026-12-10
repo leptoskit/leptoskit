@@ -498,6 +498,10 @@ pub struct EnvironmentStatus {
 	/// When the cluster worker last reported; `None` when it never has.
 	pub reported_at: Option<Timestamp>,
 	pub processes: Vec<ProcessStatus>,
+	/// Why the cloud stopped it, when it did: its organisation's usage ran
+	/// out, its scale is over the plan's limits, or it hibernated unused.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub suspended: Option<crate::workers::SuspendReason>,
 }
 
 /// Starts uploading a source archive: says whether the organisation has

@@ -406,7 +406,9 @@ fn empty_form(
 				.as_deref()
 				.filter(|_| form.slug_refused || new.slug.get().is_some() || new.tried.get()),
 			crate::components::prose(
-				&format!("Its address: `{address}`"),
+				&format!(
+					"3 to 40 lower-case letters, digits and hyphens. Its address: `{address}`"
+				),
 				style::MUTED,
 			),
 		))

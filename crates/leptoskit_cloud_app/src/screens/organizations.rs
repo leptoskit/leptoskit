@@ -167,7 +167,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 			})
 		}
 		Load::Ready(organizations) => View()
-			.class("flex-col gap-3")
+			.class("flex-col gap-4")
 			.role(Role::List)
 			.accessibility_label("Your organisations")
 			.children(

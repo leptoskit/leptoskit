@@ -21,6 +21,7 @@ use leptoskit_cloud::deployments::ProcessCondition;
 use leptoskit_cloud::deployments::ProcessStatus;
 use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::projects::ProjectSummary;
+use leptoskit_cloud::workers::SuspendReason;
 
 use super::project::Missing;
 use super::project::ProjectPage;
@@ -359,10 +360,11 @@ impl EnvironmentPage {
 		let summary = match &status {
 			_ if !place.organization.role.allows(Permission::ViewUsers) => None,
 			Load::Loading => Some(Load::Loading),
-			Load::Ready(status) if status.hostname.is_some() => {
+			Load::Ready(status) if status.hostname.is_some() && status.suspended.is_none() => {
 				Some(Load::of(&console.app_summary, auth_problem))
 			}
-			// Nothing shipped, or no word from the cluster: no app to ask.
+			// Nothing shipped, stopped by the cloud, or no word from the
+			// cluster: no app to ask.
 			Load::Ready(_) | Load::Failed(_) => None,
 		};
 
@@ -415,6 +417,7 @@ pub fn view(
 	let scale = TurnCard {
 		id: "environment-scale".to_owned(),
 		title: "Scale".to_owned(),
+		about: None,
 		level: 2,
 		href: None,
 		source: super::command_here(&console, None, "lk cloud env list"),
@@ -590,6 +593,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 	TurnCard {
 		id: "environment-users".to_owned(),
 		title: "App users".to_owned(),
+		about: None,
 		level: 2,
 		href: Some(users.href.clone()),
 		source: super::command_here(&console, Some(environment), "lk cloud users summary"),
@@ -788,7 +792,7 @@ fn running(
 					"Nothing has shipped to {name} yet. In the app's folder, sign in and link it \
 					 once, then deploy:"
 				))
-				.class(style::BODY),
+				.class(style::SECONDARY),
 				CommandBlock {
 					commands: first_ship_commands(&console, environment),
 				}
@@ -806,31 +810,18 @@ fn running(
 				fact_code("Host", hostname),
 			];
 
-			// A process that failed says why in its logs: the next step is
-			// beside it, not folded away with the other commands.
-			if status
-				.processes
-				.iter()
-				.any(|process| matches!(process.state, ProcessCondition::Failed { .. }))
-			{
-				front.push(
-					View()
-						.class("flex-col gap-2")
-						.child(Text("Its logs say why").class(style::LABEL))
-						.child(
-							CommandLine {
-								command: super::command_here(
-									&console,
-									Some(environment),
-									"lk cloud logs --follow",
-								),
-							}
-							.build(console.copied),
-						),
+			let several = status.processes.len() > 1;
+			if let Some(reason) = status.suspended {
+				// Stopped by the cloud, not by its processes: why, and the
+				// way on, rather than processes that read as asleep.
+				front.extend(stopped(&console, environment, reason));
+				back.extend(
+					status
+						.processes
+						.iter()
+						.map(|process| fact_code(&process.name, &process.image)),
 				);
-			}
-
-			if status.processes.is_empty() {
+			} else if status.processes.is_empty() {
 				front.push(
 					Text("Its cluster hasn't said what's running yet.").class(style::SECONDARY),
 				);
@@ -841,7 +832,11 @@ fn running(
 						.role(Role::List)
 						.accessibility_label("Processes")
 						.children(status.processes.iter().map(|process| {
-							View().role(Role::ListItem).child(process_line(process))
+							View()
+								.role(Role::ListItem)
+								.class("flex-col gap-2")
+								.child(process_line(process))
+								.children(failed_logs(&console, environment, process, several))
 						})),
 				);
 				back.extend(
@@ -864,15 +859,40 @@ fn running(
 		}
 	};
 
+	// Its title says what's true: nothing runs before a first ship, nor
+	// once every process has failed.
+	let failed = status
+		.processes
+		.iter()
+		.filter(|process| matches!(process.state, ProcessCondition::Failed { .. }))
+		.count();
+	let title = if status.hostname.is_none() {
+		"Not running yet"
+	} else if let Some(reason) = status.suspended {
+		match reason {
+			SuspendReason::SpendCapReached => "Stopped: usage ran out",
+			SuspendReason::PlanLimitExceeded => "Stopped: over the plan's limits",
+			SuspendReason::IdleHibernation => "Hibernating",
+		}
+	} else if failed > 0 && failed == status.processes.len() {
+		"Not running: it failed"
+	} else if failed > 0 {
+		"Partly running"
+	} else {
+		"Now running"
+	};
+
 	TurnCard {
 		id: "environment-running".to_owned(),
-		// Its title says what's true: nothing runs before a first ship.
-		title: if status.hostname.is_none() {
-			"Not running yet"
-		} else {
-			"Now running"
-		}
-		.to_owned(),
+		title: title.to_owned(),
+		// Its title is a state; the back is about the environment.
+		about: Some((
+			name.clone(),
+			format!(
+				"What runs in {name}, as its cluster reports it, and the command that prints it \
+				 in a terminal."
+			),
+		)),
 		level: 2,
 		href: None,
 		source: super::command_here(&console, Some(environment), "lk cloud status"),
@@ -884,6 +904,84 @@ fn running(
 		back,
 	}
 	.build(console.turned)
+}
+
+/// Why the cloud stopped an environment, and the way on: Billing for a
+/// plan's usage or limits, the wake command for one that hibernated.
+fn stopped(console: &Console, environment: &EnvironmentSummary, reason: SuspendReason) -> Vec<Element> {
+	let navigation = console.navigation();
+	let route = leptoskit::reactive::untrack(|| navigation.current());
+	let billing = crate::console::project_in(&route)
+		.map(|(organization, _)| format!("/{organization}/settings/billing"));
+
+	match reason {
+		SuspendReason::SpendCapReached => vec![
+			status_word(
+				Tone::Warn,
+				"Its organisation used what its plan includes, or reached its spend cap: it \
+				 starts again next month, or once the plan or cap changes",
+			),
+		]
+		.into_iter()
+		.chain(billing.map(|href| link("Plan and usage in Billing →", href)))
+		.collect(),
+		SuspendReason::PlanLimitExceeded => vec![
+			status_word(
+				Tone::Warn,
+				"Its scale is more than its organisation's plan allows: scale it down, or change \
+				 the plan",
+			),
+		]
+		.into_iter()
+		.chain(billing.map(|href| link("Plan and usage in Billing →", href)))
+		.collect(),
+		SuspendReason::IdleHibernation => vec![
+			status_word(
+				Tone::Info,
+				"Put away after a long time unused; its data, domains and secrets are kept",
+			),
+			View()
+				.class("flex-col gap-2")
+				.child(Text("Wake it").class(style::LABEL))
+				.child(
+					CommandLine {
+						command: super::command_here(console, Some(environment), "lk cloud env wake"),
+					}
+					.build(console.copied),
+				),
+		],
+	}
+}
+
+/// Under a process that failed, the next step: its logs say why, and the
+/// command that follows them, for that process when there are several.
+fn failed_logs(
+	console: &Console,
+	environment: &EnvironmentSummary,
+	process: &ProcessStatus,
+	several: bool,
+) -> Option<Element> {
+	if !matches!(process.state, ProcessCondition::Failed { .. }) {
+		return None;
+	}
+
+	let command = if several {
+		format!("lk cloud logs --follow --process {}", process.name)
+	} else {
+		"lk cloud logs --follow".to_owned()
+	};
+
+	Some(
+		View()
+			.class("flex-col gap-2 pl-[22px]")
+			.child(Text(format!("{}'s logs say why", process.name)).class(style::LABEL))
+			.child(
+				CommandLine {
+					command: super::command_here(console, Some(environment), &command),
+				}
+				.build(console.copied),
+			),
+	)
 }
 
 /// A process's state in words, with its icon: `✓ app: 2 of 2 ready`.

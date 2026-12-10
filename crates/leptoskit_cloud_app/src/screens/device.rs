@@ -601,8 +601,8 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 	// Named for the page it opens: without an organisation, the list of
 	// them.
 	let (next, label) = organization.map_or_else(
-		|| ("/organizations".to_owned(), "Go to your organisations"),
-		|org| (format!("/{org}"), "Go to your projects"),
+		|| ("/organizations".to_owned(), "Your organisations"),
+		|org| (format!("/{org}"), "Your projects"),
 	);
 	lines.push(focus_ring(
 		console.focus,
@@ -636,7 +636,7 @@ fn denied(console: &Console) -> Vec<Element> {
 			 link; you don't need to do anything else.",
 		)
 		.class(style::BODY),
-		link("Go to your projects →", "/"),
+		link("Your projects →", "/"),
 	]
 }
 

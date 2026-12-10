@@ -938,7 +938,11 @@ fn app_summary(
 				})
 			});
 			let shipped = environment
-				.with_data(|status| status.environment == route.env && status.hostname.is_some());
+				.with_data(|status| {
+					status.environment == route.env
+						&& status.hostname.is_some()
+						&& status.suspended.is_none()
+				});
 
 			(mounted.get() && sees_users == Some(true) && shipped == Some(true)).then(|| {
 				leptoskit_cloud::users::operator_routes(&route.org, &route.project, &route.env)

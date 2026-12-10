@@ -222,6 +222,7 @@ fn card(
 	TurnCard {
 		id: format!("project-{}", project.slug),
 		title: project.name.clone(),
+		about: None,
 		level: 2,
 		href: Some(format!("/{}/{}", organization.slug, project.slug)),
 		source: crate::commands::Scope {

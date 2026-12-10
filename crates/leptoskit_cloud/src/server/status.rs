@@ -12,6 +12,7 @@ use crate::deployments::ProcessStatus;
 use crate::tables::Cluster;
 use crate::tables::Placement;
 use crate::tables::StatusReport;
+use crate::workers::SuspendReason;
 
 pub(crate) async fn environment_status(
 	cx: &rpc::QueryCx,
@@ -75,9 +76,19 @@ pub(crate) async fn environment_status(
 				.collect()
 		})
 		.unwrap_or_default();
+	let suspended = placement
+		.as_ref()
+		.and_then(|placement| placement.suspended_reason.as_deref())
+		.and_then(|reason| match reason {
+			"spend_cap_reached" => Some(SuspendReason::SpendCapReached),
+			"plan_limit_exceeded" => Some(SuspendReason::PlanLimitExceeded),
+			"idle_hibernation" => Some(SuspendReason::IdleHibernation),
+			_ => None,
+		});
 	Ok(EnvironmentStatus {
 		environment: environment.name.clone(),
 		cluster,
+		suspended,
 		hostname: placement.map(|placement| placement.hostname),
 		reported_at: report.map(|report| report.reported_at),
 		processes,

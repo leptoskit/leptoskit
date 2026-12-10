@@ -49,6 +49,8 @@ pub enum Section {
 	NotAllowed {
 		/// The organisation's name.
 		organization: String,
+		/// Its slug, for the link to who can.
+		slug: String,
 		/// The person's role in it.
 		role: Role,
 	},
@@ -56,6 +58,9 @@ pub enum Section {
 	Loading,
 	/// Nothing has shipped to it, so there are no users to show.
 	NotShipped(EnvironmentSummary),
+	/// The cloud stopped it (its organisation's usage, its plan's limits,
+	/// or hibernation), so its app can't be asked.
+	Stopped(EnvironmentSummary),
 	/// The app's users, through the cloud's routes.
 	Ready(Reach),
 }
@@ -84,6 +89,7 @@ impl Section {
 		if !role.allows(Permission::ViewUsers) {
 			return Self::NotAllowed {
 				organization: place.organization.name.clone(),
+				slug: place.organization.slug.clone(),
 				role,
 			};
 		}
@@ -101,6 +107,7 @@ impl Section {
 			// before it.
 			Load::Ready(status) if status.environment != place.environment.name => Self::Loading,
 			Load::Ready(status) if status.hostname.is_none() => Self::NotShipped(place.environment),
+			Load::Ready(status) if status.suspended.is_some() => Self::Stopped(place.environment),
 			// When the status didn't load, the app may still answer: ask it.
 			Load::Ready(_) | Load::Failed(_) => Self::Ready(Reach {
 				routes: operator_routes(
@@ -279,13 +286,23 @@ pub fn view(
 	let console = *console;
 	let body = match section {
 		Section::Hidden => Vec::new(),
-		Section::NotAllowed { organization, role } => vec![
+		Section::NotAllowed {
+			organization,
+			slug,
+			role,
+		} => vec![
 			Text(format!(
 				"As {} of {organization}, you don't see the app's users. Owners, admins and \
 				 developers do.",
 				role_words(*role)
 			))
 			.class(style::SECONDARY),
+			// Who they are is on the organisation's Members tab, as Billing
+			// says too.
+			crate::components::link(
+				"See who they are in Organisation settings →",
+				format!("/{slug}/settings/organization"),
+			),
 		],
 		Section::Loading => vec![super::loading(
 			"Loading the app's users",
@@ -337,6 +354,39 @@ pub fn view(
 						}
 						.build(console.copied),
 					),
+			]
+		}
+		Section::Stopped(environment) => {
+			let title = match kind {
+				Kind::Users => "App users",
+				Kind::Organisations => "App organisations",
+			};
+			let navigation = console.navigation();
+			let route = leptoskit::reactive::untrack(|| navigation.current());
+			let overview = crate::console::project_in(&route).map_or_else(String::new, |(organization, project)| {
+				format!("/{organization}/{project}/{}", environment.name)
+			});
+			vec![
+				View()
+					.class(style::CARD)
+					.role(leptoskit::native::Role::Region)
+					.accessibility_label(title)
+					.child(
+						View()
+							.class(style::CARD_HEAD)
+							.child(Heading(2, format!("{} isn't running", environment.name)).class(style::CARD_TITLE))
+							.child(
+								Text(
+									"The cloud stopped it, so its app can't be asked. They show here \
+									 once it runs again; its overview says why it stopped.",
+								)
+								.class(style::SECONDARY),
+							),
+					)
+					.child(crate::components::link(
+						format!("{}'s overview →", environment.name),
+						overview,
+					)),
 			]
 		}
 		Section::Ready(reach) => {

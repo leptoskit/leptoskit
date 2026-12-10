@@ -363,9 +363,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			// organisation beside them isn't the way back, so it's named, not
 			// linked, and leads up from 640px.
 			let tab_page = matches!(chrome.route, Route::OrgBilling(_) | Route::OrgSettings(_));
+			// It gives way before the project's name, which on an
+			// environment's pages shows nowhere else.
 			let mut crumb = Pressable(format!("{}: projects", org.name))
 				.href(home.clone())
-				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
+				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink-3 active:opacity-70")
 				.class(if in_environment || tab_page {
 					"hidden sm:flex"
 				} else {
@@ -425,13 +427,12 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				link,
 			];
 
-			// On one of an environment's pages, such as Users, the way back
-			// to its overview. The overview itself has the environment as
-			// its heading and in its switcher already, so the bar leaves it
-			// out, as a phone's does everywhere.
-			if let Some((_, _, env)) = environment_in(&chrome.route)
-				&& !matches!(chrome.route, Route::OrgProjectEnv(_))
-			{
+			// On an environment's pages, the environment: on one such as
+			// Users the way back to its overview, and on the overview the
+			// place you are, so its three tabs share one trail. A phone
+			// shows only the project, the way up.
+			if let Some((_, _, env)) = environment_in(&chrome.route) {
+				let overview = matches!(chrome.route, Route::OrgProjectEnv(_));
 				// A crumb like the others: the pills are the switcher's.
 				crumbs.push(
 					Text("/")
@@ -445,11 +446,15 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						// The environment's name is short and the place you
 						// are: it keeps whole, and the names before it give
 						// way first.
-						.class("min-h-11 min-w-0 max-w-[12rem] px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink-0 active:opacity-70")
-						.aria_current(Current::Location)
+						.class("min-h-11 min-w-0 max-w-[9rem] px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink-0 active:opacity-70")
+						.aria_current(if overview {
+							Current::Page
+						} else {
+							Current::Location
+						})
 						.child(crumb_words(
 							Text(env.to_owned()).class(style::CARD_TITLE).class("truncate"),
-							false,
+							overview,
 						)),
 				);
 			}

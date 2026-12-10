@@ -120,7 +120,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 	Some(match part {
 		// No frame of its own: the page is the console's, like Billing's.
 		Part::Page => {
-			"md:flex-col max-w-[720px] gap-8 p-0 md:p-0 border-0 rounded-none \
+			"md:flex-col max-w-[720px] gap-6 p-0 md:p-0 border-0 rounded-none \
 			 bg-[var(--cloud-paper)]"
 		}
 		// The heading and its sections' list across the top at every width,

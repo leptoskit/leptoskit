@@ -252,7 +252,7 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 				View()
 					.class(style::CARD)
 					.child(plan_heading())
-					.child(Text(plan_name(&organization.plan)).class(style::BODY))
+					.child(Text(plan_name(&organization.plan)).class(style::CARD_HEADLINE))
 					.child(
 						Text("Billing is for owners and billing members.").class(style::SECONDARY),
 					)
@@ -351,7 +351,12 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		// The plan is the card's headline, under its small heading, as
 		// the month is the usage card's.
 		None => vec![
-			Text(plan_line(subscription, plans)).class(style::CARD_HEADLINE),
+			// Its price in the mono face money is set in.
+			crate::components::figured(
+				&plan_line(subscription, plans),
+				style::CARD_HEADLINE,
+				style::AMOUNT_HEADLINE,
+			),
 		],
 	};
 
@@ -1264,12 +1269,25 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			..
 		}) => bill,
 	};
-	let mut card = card.child(Text(cap_line(bill)).class(style::BODY));
+	let mut card = card.child(crate::components::figured(
+		&cap_line(bill),
+		style::BODY,
+		style::AMOUNT,
+	));
 
 	if bill.cap_reached {
+		// A higher cap is a way on only where it can be paid for.
+		let pays = matches!(
+			&billing.subscription,
+			Load::Ready(subscription) if subscription.payments || subscription.solana_payments
+		);
 		card = card.child(status_word(
 			Tone::Bad,
-			"The cap is reached: new deployments wait until next month or a higher cap",
+			if pays && billing.manage {
+				"The cap is reached: new deployments wait until next month or a higher cap"
+			} else {
+				"The cap is reached: new deployments wait until next month"
+			},
 		));
 	}
 
@@ -1383,7 +1401,11 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 		input,
 		typed_problem.as_deref(),
 	))
-	.children(preview.map(|preview| Text(preview).class(style::SECONDARY)))
+	.children(
+		preview.map(|preview| {
+			crate::components::figured(&preview, style::SECONDARY, style::AMOUNT)
+		}),
+	)
 	.child(
 		View()
 			.class("flex-row flex-wrap items-center gap-3")
@@ -1474,7 +1496,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 			// noughts that reads like another meter.
 			let unused = bill.lines.is_empty();
 			if !unused {
-				lines.push(("Usage".to_owned(), String::new(), money(currency, bill.usage)));
+				lines.push(("All usage".to_owned(), String::new(), money(currency, bill.usage)));
 			}
 
 			if bill.included > 0 {
@@ -1495,14 +1517,38 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					.map_or(0, |plan| plan.included_usage),
 				_ => 0,
 			};
+			// Once it's all used, a free plan's environments sleep: a warning,
+			// as the plan card says it would.
+			let free = matches!(
+				&billing.plans,
+				Load::Ready(plans) if plans
+					.plans
+					.iter()
+					.any(|plan| plan.id == billing.organization.plan && plan.monthly == Some(0))
+			);
 			let left = (included > 0 && !bill.lines.is_empty()).then(|| {
-				Text(format!(
-					"{} of the {} included is used; {} is left this month.",
-					money(currency, bill.included.min(included)),
-					money(currency, included),
-					money(currency, included.saturating_sub(bill.included)),
-				))
-				.class(style::SECONDARY)
+				let remaining = included.saturating_sub(bill.included);
+				if remaining > 0 {
+					crate::components::figured(
+						&format!(
+							"{} of the {} included is used; {} is left this month.",
+							money(currency, bill.included.min(included)),
+							money(currency, included),
+							money(currency, remaining),
+						),
+						style::SECONDARY,
+						style::AMOUNT,
+					)
+				} else if free {
+					status_word(
+						Tone::Warn,
+						"All that the plan includes is used: running environments sleep until \
+						 next month",
+					)
+				} else {
+					Text("All that the plan includes is used; the rest of this month's usage is billed.")
+						.class(style::SECONDARY)
+				}
 			});
 
 			// A free plan's price is no line of its own.

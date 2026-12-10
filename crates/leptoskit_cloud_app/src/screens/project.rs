@@ -234,8 +234,8 @@ fn from_your_terminal(
 		)
 		.pinned(),
 		TerminalRow::new(
-			"Add another environment: its name goes in place of `<name>`; `--kind preview` makes \
-			 a throwaway one, such as for a pull request, to delete when you're done",
+			"Add another environment: put its name in place of `<name>`. For a throwaway one, \
+			 such as for a pull request, use `--kind preview` instead of `--kind staging`",
 			vec![scope.command("lk cloud env create <name> --kind staging")],
 		),
 		super::scale_row(console, &organization.slug, "<name>", "an environment's", |command| {
@@ -284,6 +284,7 @@ fn card(console: &Console, base: &str, environment: &EnvironmentSummary, index: 
 	TurnCard {
 		id: format!("environment-{}", environment.name),
 		title: environment.name.clone(),
+		about: None,
 		level: 3,
 		href: Some(format!("{base}/{}", environment.name)),
 		source: super::command_here(console, None, "lk cloud env list"),
@@ -301,8 +302,8 @@ fn card(console: &Console, base: &str, environment: &EnvironmentSummary, index: 
 pub fn purpose(kind: EnvironmentKind) -> &'static str {
 	match kind {
 		EnvironmentKind::Production => "What people use.",
-		EnvironmentKind::Staging => "For trying things before production.",
-		EnvironmentKind::Preview => "A throwaway environment, such as one for a pull request.",
+		EnvironmentKind::Staging => "Where you try things before production.",
+		EnvironmentKind::Preview => "One to throw away, such as for a pull request.",
 	}
 }
 

@@ -39,6 +39,7 @@ pub use mark::ICON_ACCOUNT;
 pub use mark::ICON_ALERT;
 pub use mark::ICON_APPS;
 pub use mark::ICON_ARROW;
+pub use mark::ICON_ARROW_DOWN;
 pub use mark::ICON_BACK;
 pub use mark::ICON_CHECK;
 pub use mark::ICON_CHEVRON_DOWN;
@@ -134,11 +135,12 @@ const ICON_DOT_PATH: &str = ICON_DOT;
 
 /// A state word with its drawn icon: a tick and "Approved".
 pub fn status_word(tone: Tone, word: impl Into<String>) -> Element {
+	// The icon keeps to the first line when the words wrap.
 	View()
-		.class("flex-row items-center gap-1.5")
+		.class("max-w-full flex-row items-start gap-1.5")
 		.class(tone.text())
-		.child(glyph(tone.icon()))
-		.child(Text(word.into()).class("text-[15px] leading-normal"))
+		.child(View().class("h-[23px] shrink-0 justify-center").child(glyph(tone.icon())))
+		.child(Text(word.into()).class("min-w-0 shrink text-[15px] leading-normal"))
 }
 
 /// A sentence that says something went wrong, announced as it appears, with
@@ -311,7 +313,7 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 		)
 }
 
-/// A link label's words, and the drawn arrow its trailing ` →` or ` ↗`
+/// A link label's words, and the drawn arrow its trailing ` →`, ` ↗` or ` ↓`
 /// asks for.
 #[must_use]
 pub fn split_arrow(label: &str) -> (&str, Option<&'static str>) {
@@ -319,6 +321,8 @@ pub fn split_arrow(label: &str) -> (&str, Option<&'static str>) {
 		(words, Some(ICON_ARROW))
 	} else if let Some(words) = label.strip_suffix(" ↗") {
 		(words, Some(ICON_EXTERNAL))
+	} else if let Some(words) = label.strip_suffix(" ↓") {
+		(words, Some(ICON_ARROW_DOWN))
 	} else {
 		(label, None)
 	}
@@ -356,6 +360,14 @@ pub fn plain_button(
 ) -> Element {
 	let label = label.into();
 	let text = busy.map_or_else(|| label.clone(), str::to_owned);
+	// A quiet button's arrow is drawn after its underline, as a link's is,
+	// and screen readers hear only the words.
+	let (text, arrow) = if kind == Kind::Quiet {
+		let (words, arrow) = split_arrow(&text);
+		(words.to_owned(), arrow)
+	} else {
+		(text, None)
+	};
 	// Busy, it ignores presses but keeps focus, so a keyboard user whose
 	// request fails is still where they were.
 	let busy_now = busy.is_some();
@@ -374,7 +386,12 @@ pub fn plain_button(
 	}
 
 	if kind == Kind::Quiet {
-		return button.child(underlined(Text(text)));
+		return button.child(
+			View()
+				.class("min-w-0 flex-row items-center gap-1")
+				.child(underlined(Text(text)))
+				.children(arrow.map(glyph)),
+		);
 	}
 
 	button.child(Text(text))
@@ -541,10 +558,21 @@ pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> 
 		.class("flex-row flex-wrap gap-x-1")
 		.test_id("prose")
 		.children(text.split(' ').enumerate().flat_map(move |(index, word)| {
-			let is_figure = word.starts_with(|character: char| character.is_ascii_digit());
+			// A figure is a number or a sum of money; the stop or comma after
+			// it is the sentence's.
+			let is_figure = word
+				.trim_start_matches(['$', '€', '£', '−'])
+				.starts_with(|character: char| character.is_ascii_digit());
+			let (word, after) = if is_figure {
+				let figure = word.trim_end_matches(['.', ',', ';', ':']);
+				(figure, &word[figure.len()..])
+			} else {
+				(word, "")
+			};
 			let word = Text(word.to_owned()).class(if is_figure { figure } else { words });
+			let after = (!after.is_empty()).then(|| Text(after.to_owned()).class(words));
 			let space = (index + 1 < count).then(|| Text(" ").class(words));
-			std::iter::once(word).chain(space)
+			std::iter::once(word).chain(after).chain(space)
 		}))
 }
 
