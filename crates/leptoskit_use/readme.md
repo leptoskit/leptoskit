@@ -148,7 +148,7 @@ Hook results are leptos signals, so they read and write by being called on any t
 
 <!-- {=useSummary} -->
 
-The hooks read leptos signals and accept host services explicitly, so the same code runs in a browser and in a native guest. It is the utility layer beneath app screens, not a UI framework.
+Cross-platform reactive hooks and utilities built on `leptoskit_reactive` signals and explicit host services, so the same hook code runs in browsers and inside native Wasm guests without browser coupling.
 
 <!-- {/useSummary} -->
 

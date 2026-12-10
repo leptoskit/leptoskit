@@ -7,7 +7,7 @@
 //! the way a timer does.
 //!
 //! leptoskit keeps the same six names. `caps` and `boot` run in this process
-//! and in `setup/scripts/budgets.py`, and fail when the dev profile grows a
+//! and in `setup/scripts/budgets.sh`, and fail when the dev profile grows a
 //! link-time optimization or the scaffold's boot graph grows. `build`,
 //! `test`, `lint`, and `workspace` are the workspace clippy, test, and format
 //! commands CI already runs; they do not fit in 65 seconds, so this command
@@ -498,8 +498,8 @@ pub fn commands() -> &'static [(&'static str, &'static str)] {
 			"lint",
 			"cargo clippy --locked --all-features --keep-going --config 'build.warnings=\"deny\"'",
 		),
-		("caps", "python3 setup/scripts/budgets.py"),
-		("boot", "python3 setup/scripts/budgets.py"),
+		("caps", "bash setup/scripts/budgets.sh"),
+		("boot", "bash setup/scripts/budgets.sh"),
 		(
 			"workspace",
 			"cargo clippy --locked --keep-going --config 'build.warnings=\"deny\"' --workspace \
@@ -717,11 +717,24 @@ mod tests {
 
 	#[test]
 	fn the_repo_script_agrees() {
-		let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../setup/scripts/budgets.py");
-		let output = std::process::Command::new("python3")
+		let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../setup/scripts/budgets.sh");
+		let bash = if cfg!(windows) {
+			std::env::var_os("BASH")
+				.filter(|value| Path::new(value).is_file())
+				.or_else(|| {
+					let git_bash = Path::new(r"C:\Program Files\Git\bin\bash.exe");
+					git_bash
+						.is_file()
+						.then(|| git_bash.as_os_str().to_os_string())
+				})
+				.unwrap_or_else(|| std::ffi::OsString::from("bash"))
+		} else {
+			std::ffi::OsString::from("bash")
+		};
+		let output = std::process::Command::new(bash)
 			.arg(&script)
 			.output()
-			.expect("python3");
+			.expect("bash");
 		assert!(
 			output.status.success(),
 			"{}{}",

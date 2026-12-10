@@ -1,8 +1,8 @@
 //! <!-- {=rive_runtimeSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Applications use `leptoskit_rive`; this crate exposes no application API.
-//! Its separate Cargo build lets changes to the Rust player or image adapter
-//! reuse the C++ compilation cache.
+//! Applications use `leptoskit_rive`; this crate exposes no application API. Its separate
+//! Cargo build lets changes to the Rust player or image adapter reuse the C++ compilation
+//! cache.
 //!
 //! <!-- {/rive_runtimeSummary} -->
 //!

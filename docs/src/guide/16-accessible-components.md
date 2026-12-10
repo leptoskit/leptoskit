@@ -4,7 +4,7 @@ The [accessibility guide](15-accessibility.md) covers the declarative model: eve
 
 ```toml
 [dependencies]
-leptoskit_aria = "0.1"
+leptoskit_aria = "0.4"
 ```
 
 Or enable `leptoskit`'s `aria` feature and import `leptoskit::aria::*`.
@@ -64,7 +64,7 @@ One `Tabs` describes a tab set (its id prefix, how many tabs it has, and which o
 
 ```rust
 #[component]
-fn Settings() -> impl IntoView {
+fn Settings() -> Element {
 	let selected = remember(|| 0_usize);
 	let tabs = Tabs::new("settings", 2, selected.get());
 
@@ -96,7 +96,7 @@ The native `Radio` is a small circle next to a label. A plan picker or a persona
 
 ```rust
 #[component]
-fn Persona() -> impl IntoView {
+fn Persona() -> Element {
 	let chosen = remember(|| None::<usize>);
 	let group = RadioGroup::new("persona", ["Ada", "Grace"], chosen.get())
 		.option(0, Card().child(Text("Ada")).child(Text("Writes the engine")))
@@ -137,7 +137,7 @@ A confirmation should stop the person until they answer it: nothing behind it ca
 
 ```rust
 #[component]
-fn Draft() -> impl IntoView {
+fn Draft() -> Element {
 	let asking = remember(|| false);
 	let dialog = Dialog::new("discard", "Discard draft?").description("This cannot be undone.");
 
@@ -176,7 +176,7 @@ One `Dialog` carries the id, the title, and an optional description. `dialog.tit
 - **Linux (GTK):** a modal window above the app's own, which Tab and the screen reader stay inside. Escape asks to close.
 - **Windows:** a popup window above the app's own, which Tab stays inside while the window behind takes no input. Escape and Alt+F4 ask to close.
 
-`dialog.container(open)` is the older form: a dialog laid out in the page where you put it, shown or collapsed, with no top layer and no focus handling. Use it for a panel that is a dialog in name only, such as an inline confirmation inside a card. It is not marked `aria-modal`, because nothing keeps focus inside it.
+`dialog.container(open)` is the inline form: a dialog laid out in the page where you put it, shown or collapsed, with no top layer and no focus handling. Use it for an inline confirmation inside a card. It is not marked `aria-modal`, because nothing keeps focus inside it.
 
 ### Menu
 
@@ -186,7 +186,7 @@ An account menu is a button that opens a short list of actions. The keyboard con
 
 ```rust
 #[component]
-fn Account() -> impl IntoView {
+fn Account() -> Element {
 	let open = remember(|| false);
 	let menu = Menu::new("account", open.get())
 		.button(Button("Account"))
@@ -224,7 +224,7 @@ A notification's audience is picked from long lists: categories, topics, attribu
 
 ```rust
 #[component]
-fn CategoryPicker() -> impl IntoView {
+fn CategoryPicker() -> Element {
 	let state = remember(ComboBoxState::default);
 	let field = Field::new("category", "Category");
 	let combobox = ComboBox::new("category", state.get())

@@ -52,20 +52,10 @@ fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 json="$cache/webdriver-${version}.json"
-python3 - "$binary" "$json" "$repo_root/webdriver.json" <<'PY'
-import json
-import os
-import sys
-
-binary, path, base_path = sys.argv[1], sys.argv[2], sys.argv[3]
-config = {}
-if os.path.isfile(base_path):
-    with open(base_path, "r", encoding="utf-8") as base:
-        config = json.load(base)
-chrome_options = config.setdefault("goog:chromeOptions", {})
-chrome_options["binary"] = binary
-with open(path, "w", encoding="utf-8") as out:
-    json.dump(config, out)
-    out.write("\n")
-PY
+if [ -f "$repo_root/webdriver.json" ]; then
+	jq -c --arg binary "$binary" '."goog:chromeOptions" = ((."goog:chromeOptions" // {}) + {binary: $binary})' \
+		"$repo_root/webdriver.json" >"$json"
+else
+	jq -nc --arg binary "$binary" '{"goog:chromeOptions": {binary: $binary}}' >"$json"
+fi
 printf '%s\n' "$json"

@@ -8,23 +8,23 @@ This note is the contract every cloud pull request builds against. When a slice 
 
 <!-- {=deploymentTracks} -->
 
-| Track                         | Best for                                                                               | Primary commands                                                                     | What it manages                                                                                                                                                       |
-| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents           | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, and usage metering from `[cloud]` in `leptoskit.toml` |
-| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                      |
-
-`lk console` is the legacy operator-enrolled deployment dashboard and agent API; new projects should pick either **LeptosKit Cloud** (`lk cloud`) or **Self-hosted** (`lk infra`).
+| Track                         | Best for                                                                               | Primary commands                                                                     | What it manages                                                                                                                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents           | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, notifications hub, and usage metering from `[cloud]` in `leptoskit.toml` |
+| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                                         |
 
 <!-- {/deploymentTracks} -->
 
 <!-- {=cloudQuickstart} -->
+
+> The default control plane URL (`https://cloud.leptoskit.dev`) is not yet open to the public; point `LEPTOSKIT_CLOUD_URL` (or `[cloud].url`) at your operator's deployment.
 
 ```sh
 # 1. Create a cloud-ready app (add --web-only to skip mobile/desktop runners)
 lk new notes --cloud --auth --web-only
 cd notes
 
-# 2. Set your operator's control-plane URL and approve the device code
+# 2. Point at your control-plane URL and approve the device code
 export LEPTOSKIT_CLOUD_URL=https://cloud.example.com
 lk cloud login
 
@@ -41,7 +41,7 @@ lk cloud logs --follow
 
 <!-- {=cloudLimits} -->
 
-- **Live cluster validation:** end-to-end provisioning on live Hetzner, Cloudflare, S3/R2, and Stripe accounts is still gated on operator acceptance runs (live gVisor isolation, sleep/wake traffic, live cluster backups, and Stripe checkout verification); Solana Subscriptions RPC compatibility has been exercised against live Solana devnet, while mainnet production collections await operator launch.
+- **Live cluster validation:** end-to-end provisioning on live Hetzner, Cloudflare, S3/R2, and Stripe accounts is gated on operator acceptance runs (live gVisor isolation, sleep/wake traffic, live cluster backups, and Stripe checkout verification); Solana Subscriptions RPC compatibility is exercised against live Solana devnet, while mainnet production collections await operator launch.
 - The Solana collector needs an operator-configured conversion between catalogue currency and token mint. It collects the catalogue base and any enabled metered usage within the signed period allowance.
 - Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
 - **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.
@@ -195,7 +195,7 @@ The repository already deploys apps in three ways, and all three keep working un
 | The hosted pilot (`leptoskit_deploy_console::hosted`)         | An operator-enrolled broker: customers bring their own compute and a worker. |
 | `lk publish` (`crates/leptoskit_cli/src/publish`)             | Uploads to six stores from the developer's machine.                          |
 
-The cloud adds public sign-up, organisations and teams, shared compute on Kubernetes, cloud builds, managed Postgres, custom domains, metering and billing, and store publishing from cloud build machines. [The deployment control plane note](deployment-control-plane.md) said, under "Hosted operation", not to turn the single-owner executor into a multi-tenant one by adding an organisation ID. The cloud is the separate design it asked for.
+The cloud adds public sign-up, organisations and teams, shared compute on Kubernetes, cloud builds, managed Postgres, custom domains, metering and billing, and store publishing from cloud build machines. Rather than turning the single-owner executor into a multi-tenant one by adding an organisation ID, the cloud is a dedicated control-plane design.
 
 What makes it ours rather than another host:
 
@@ -276,7 +276,7 @@ queued → building → migrating → rolling_out → live → superseded
 
 - A rollback is a new deployment whose source names an earlier one, and it goes from `queued` straight to `migrating`. `DeploymentState::can_become` allows that edge; `DeploymentState::advance` also checks the source, so an upload can't skip its build.
 - `failed` records the stage it failed in and a `Blocker`: `build_failed`, `builder_unavailable`, `schema_incompatible`, `migration_failed`, `not_ready`, `quota_exceeded`, `spend_cap_reached`, `payment_required`, `cluster_unavailable`, `interrupted` or `secret_unavailable`. Each has a stable code for errors and the wire.
-- A worker that dies mid-job leaves the deployment `failed` with `interrupted` only after an operator or the reconciler has confirmed what the cluster is actually running. An expired lease doesn't prove the old process stopped; see "Durability" in [the control plane note](deployment-control-plane.md).
+- A worker that dies mid-job leaves the deployment `failed` with `interrupted` only after an operator or the reconciler has confirmed what the cluster is actually running (an expired lease alone does not prove the old process stopped).
 - A queued deployment fails, in the `queued` stage, only for a reason that stops it before any work starts: `builder_unavailable`, `quota_exceeded`, `spend_cap_reached` or `payment_required` (`Blocker::fails_queued`). Every other blocker needs the stage it names, so a deployment never fails `queued` with, say, `migration_failed`.
 
 ### Deployment sources

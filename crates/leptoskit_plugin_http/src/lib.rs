@@ -1,12 +1,12 @@
 //! <!-- {=p_httpSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Add `leptoskit_plugin_http` as a direct dependency and select the `http`
-//! plugin in `native.plugins`; supported generated hosts discover it from Cargo
-//! metadata. Generated Linux hosts register it where it has a Linux Rust
-//! implementation; generated Windows and terminal hosts currently omit runtime
-//! plugins, so use explicit registration in a custom host there. Native
-//! requests use reqwest with rustls and need a Tokio runtime; the browser uses
-//! fetch with incremental body reading. Redirects are not followed, and every
+//! Add `leptoskit_plugin_http` as a direct dependency and select the
+//! `http` plugin in `native.plugins`;
+//! supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and
+//! terminal hosts automatically register it where it has a Rust implementation (`Sync`,
+//! `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration
+//! in a custom host. Native requests use reqwest with rustls and need a Tokio runtime; the
+//! browser uses fetch with incremental body reading. Redirects are not followed, and every
 //! destination origin is explicit.
 //!
 //! <!-- {/p_httpSummary} -->

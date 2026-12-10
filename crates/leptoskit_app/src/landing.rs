@@ -47,7 +47,7 @@ const PLATFORMS: [Platform; 8] = [
 	Platform {
 		id: "web",
 		name: "Web",
-		toolkit: "Leptos and the DOM",
+		toolkit: "HTML and the DOM",
 		form: Form::Browser,
 		widgets: ["<div>", "<h3>", "<span>", "<button>"],
 	},
@@ -1002,15 +1002,15 @@ fn cloud(mode: Mode) -> Element {
 				"Connect your cloud credentials to a dedicated worker. Use the console for \
 					 reviewed plans, releases, encrypted state, and deployment history.",
 				"Connect your infrastructure ↗",
-				"/docs/guide/29-hosted-deployments.html",
+				"/docs/guide/41-leptoskit-cloud.html",
 			),
 			(
 				"A dedicated place\nto get started.",
-				"LeptosKit-managed DigitalOcean capacity starts with an operator-approved \
-					 quote and an isolated worker. Cloud usage is separate from the management \
+				"LeptosKit-managed capacity starts with an operator-approved quote and an \
+					 isolated environment. Cloud usage is separate from the management \
 					 subscription.",
-				"Read about the hosted pilot ↗",
-				"/docs/guide/29-hosted-deployments.html",
+				"Read about LeptosKit Cloud ↗",
+				"/docs/guide/41-leptoskit-cloud.html",
 			),
 		),
 	};

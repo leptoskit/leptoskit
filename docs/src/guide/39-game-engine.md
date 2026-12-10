@@ -6,13 +6,15 @@ The host commits that component tree through the native renderer, the same mutat
 
 This runs as a desktop binary on Linux, macOS, and Windows. It does not build an iOS, Android, or browser app, and it does not open a window: it writes the last frame as a PNG and prints the numbers the menu published. The picture uses Vulkan on Linux, Metal on macOS, and Direct3D 12 on Windows. A machine with no GPU adapter paints the same frame on the CPU, and the report says `painter: cpu`. `View`, `Text`, and `Button` are drawn. Other widgets still commit and take a frame, but only their background colour and text are painted.
 
+## Implementing `Game`
+
 Enable the `game` feature and implement `Game`. `setup` builds the world once. `tick` advances one fixed step, sixty to a second, which does not follow the display. A button calls `post`; the message arrives on the next tick.
 
 ```rust
-use leptoskit::game::post;
 use leptoskit::game::Game;
 use leptoskit::game::Input;
 use leptoskit::game::World;
+use leptoskit::game::post;
 use leptoskit::prelude::*;
 
 struct Lantern;
@@ -53,7 +55,9 @@ fn hud(world: &World) -> Element {
 }
 ```
 
-`game/lantern` is a small game in that shape: a lantern drifts, and Restart puts it back. From the repository:
+## Building and running
+
+[`game/lantern`](https://github.com/leptoskit/leptoskit/tree/main/game/lantern) is a complete sample game in that shape: a lantern drifts across the scene, and pressing **Restart** resets it:
 
 ```sh
 leptoskit game run --frames 12 --painter cpu --out artifacts/frame.png
@@ -61,4 +65,4 @@ leptoskit game run --frames 12 --painter cpu --out artifacts/frame.png
 
 The report names the painter, the tick, the mean frame time in microseconds (`frame_us`), and each number the world published. The wgpu device is created once for the run, and HUD text is stamped onto the picture instead of being a separate GPU shape for every pixel. A missing adapter is remembered, so the frames after the first do not ask for a GPU again. `--hold move` keeps an action down. `--tap Restart` presses that label halfway through, which needs at least two frames so a later tick can read it. `--painter gpu` refuses to fall back when no adapter is available.
 
-`leptoskit game build` only compiles the crate. Pass a directory to build a game that is not `game/lantern`.
+`leptoskit game build` compiles a game crate without running it. Pass a directory argument to build or run your own game crate instead of `game/lantern`.

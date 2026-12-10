@@ -1,6 +1,6 @@
 # Code reuse across platforms
 
-A shared screen returns an `Element` tree built with leptoskit components. Native surfaces and the optional Leptos web renderer consume the same tree. Application code can share its screen construction, state, and callbacks without a second HTML implementation.
+A shared screen returns an `Element` tree built with leptoskit components. Native surfaces and the leptoskit web renderer (`leptoskit_web`) consume the same tree. Application code can share its screen construction, state, and callbacks without a second HTML implementation.
 
 ## One screen function
 
@@ -64,7 +64,7 @@ The owned `leptoskit_web` renderer maps the shared controls to semantic DOM elem
 
 ## Platform boundaries
 
-The screen tree is shared. The host still owns its window, run loop, viewport, appearance updates, asset locations, and application lifecycle. Every native backend sends press, text change, submit, focus, blur, toggle, and value change events. Scroll events come from every native backend and the web, but not yet from the generated macOS, iOS, and Android apps, which also draw only ten components; see [platforms](readme.md#generated-apps-and-backend-crates). [Rive](../guide/20-rive.md) renders trusted vector files across the web and native hosts.
+The screen tree is shared. The host still owns its window, run loop, viewport, appearance updates, asset locations, and application lifecycle. Every native backend sends press, text change, submit, focus, blur, toggle, and value change events, and the generated macOS, iOS, Android, Linux, and Windows apps draw all built-in controls; see [platforms](readme.md#generated-apps-and-backend-crates). [Rive](../guide/20-rive.md) renders trusted vector files across the web and native hosts.
 
 `NativeKind::Custom` and `NativeProps::extra` belong to platform integrations. The web renderer rejects custom native widgets. It also rejects children of `Image` and `TextInput`, which map to void HTML controls.
 
@@ -72,14 +72,14 @@ The screen tree is shared. The host still owns its window, run loop, viewport, a
 
 ## Shared layers
 
-| Layer                             | Shared implementation                     |
-| --------------------------------- | ----------------------------------------- |
-| Components and callbacks          | `leptoskit::components` and `Element`     |
-| Reactive graph and stores         | `leptoskit_reactive`                      |
-| Tailwind parsing and declarations | `leptoskit_native::tailwind`              |
-| Native layout and reconciliation  | `leptoskit_yoga` and `leptoskit_native`   |
+| Layer                             | Shared implementation                             |
+| --------------------------------- | ------------------------------------------------- |
+| Components and callbacks          | `leptoskit::components` and `Element`             |
+| Reactive graph and stores         | `leptoskit_reactive`                              |
+| Tailwind parsing and declarations | `leptoskit_native::tailwind`                      |
+| Native layout and reconciliation  | `leptoskit_yoga` and `leptoskit_native`           |
 | Browser DOM, SSR, and islands     | `leptoskit_web` (re-exported at `leptoskit::web`) |
-| Native wasm runtime and updates   | `leptoskit_wasm` and `leptoskit_codepush` |
-| Configuration                     | `leptoskit_config`                        |
+| Native wasm runtime and updates   | `leptoskit_wasm` and `leptoskit_codepush`         |
+| Configuration                     | `leptoskit_config`                                |
 
 The [shared component guide](../guide/07-shared-components.md) covers class validation, typed base styles, controls, and scrolling. The [platform probe](https://github.com/leptoskit/leptoskit/tree/main/examples/platform_probe) exercises native runtime and update contracts. It does not substitute for a platform widget backend or CSS conformance tests.

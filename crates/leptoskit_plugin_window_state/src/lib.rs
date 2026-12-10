@@ -1,9 +1,9 @@
 //! <!-- {=p_window_stateSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Native hosts construct it explicitly; it is not a guest plugin and installs
-//! nothing by default. The portable state and placement API works everywhere;
-//! native capture and restore adapters currently ship for macOS, and the host
-//! owns persistence and which window is restored.
+//! Native hosts construct it explicitly; it is not a guest plugin and installs nothing by
+//! default. The portable state and placement API works everywhere; native capture and
+//! restore adapters currently ship for macOS, and the host owns persistence and which
+//! window is restored.
 //!
 //! <!-- {/p_window_stateSummary} -->
 //!

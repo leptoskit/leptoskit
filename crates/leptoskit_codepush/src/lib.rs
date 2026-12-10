@@ -1,8 +1,8 @@
 //! <!-- {=codepushSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! `leptoskit codepush` uses it to pack and publish, `leptoskit_axum` serves
-//! it, and `leptoskit_wasm` consumes it on the device. It is the React Native
-//! update model applied to the interface bundle.
+//! `leptoskit codepush` uses it to pack and publish, `leptoskit_axum` serves it, and
+//! `leptoskit_wasm` consumes it on the device. It is the React Native update model applied
+//! to the interface bundle.
 //!
 //! <!-- {/codepushSummary} -->
 //!

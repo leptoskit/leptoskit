@@ -62,7 +62,7 @@ pub fn router(api: Router, assets: &Path, docs: &Path, origin: &str) -> Result<R
 	for file in [
 		"index.html",
 		"guide/01-installation.html",
-		"guide/29-hosted-deployments.html",
+		"guide/41-leptoskit-cloud.html",
 		"schema.json",
 		"llms.txt",
 		"llms-full.txt",

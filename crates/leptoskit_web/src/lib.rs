@@ -1,3 +1,13 @@
+//! <!-- {=webSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Fine-grained, zero-Tachys web runtime for leptoskit: direct keyed DOM renderer for
+//! `leptoskit_native::Element` trees, fast single-buffer and async SSR with
+//! `SuspenseContext` and `MetaContext`, single-pass hydration, partial-hydration islands,
+//! lightweight HTML builders, direct Axum SSR routes, and zero-PII flight-recorder
+//! breadcrumbs.
+//!
+//! <!-- {/webSummary} -->
+//!
 //! Zero-Tachys fine-grained DOM renderer, Async SSR, single-pass hydrator,
 //! partial-hydration islands, lightweight HTML builder, and direct Axum
 //! integration for `leptoskit`.

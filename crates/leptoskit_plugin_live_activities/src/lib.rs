@@ -1,16 +1,15 @@
 //! <!-- {=p_live_activitiesSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_live_activities` as a direct dependency and select the
-//! `live-activities` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Linux hosts register it where it
-//! has a Linux Rust implementation; generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse
-//! `guest::LiveActivities` rather than resolving the plugin on every call. Only
-//! iOS implements `ActivityKit`; other platforms return `Unavailable`. Starting
-//! an activity does not prove Lock Screen or Dynamic Island UI appeared: the
-//! app must ship a Widget Extension that renders
-//! `LeptosKitLiveActivityAttributes`.
+//! `live-activities` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::LiveActivities` rather than resolving the plugin on every call. Only iOS
+//! implements `ActivityKit`; other platforms return `Unavailable`. Starting an activity
+//! does not prove Lock Screen or Dynamic Island UI appeared: the app must ship a Widget
+//! Extension that renders `LeptosKitLiveActivityAttributes`.
 //!
 //! <!-- {/p_live_activitiesSummary} -->
 

@@ -1,8 +1,8 @@
 //! <!-- {=db_macrosSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Apps use them through `leptoskit::db` or `leptoskit_db`; this crate is the
-//! macro implementation. Every mistake it can catch is a compile error that
-//! says what to write instead.
+//! Apps use them through `leptoskit::db` or `leptoskit_db`; this crate is the macro
+//! implementation. Every mistake it can catch is a compile error that says what to write
+//! instead.
 //!
 //! <!-- {/db_macrosSummary} -->
 //!

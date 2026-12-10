@@ -1,20 +1,28 @@
 # Connect AI agents with MCP
 
-People increasingly reach for Claude, ChatGPT, Gemini, Grok, Meta Muse, Cursor, or VS Code to check balances, summarize records, and draft changes in the apps they already use. Handing an external assistant a user's password or an unrestricted API key is unsafe, and building a custom integration server for every provider duplicates your authentication, authorization, and validation code.
+People increasingly reach for Claude, ChatGPT, Gemini, Grok, Meta Muse, Cursor, or VS Code to inspect records, summarize accounts, and draft changes in the apps they already use. Handing an external assistant a user's password or an unrestricted API key is unsafe, and writing custom integration servers per provider duplicates your authentication, authorization, and validation logic.
 
-`leptoskit::mcp` turns your existing LeptosKit app into a hardened **Model Context Protocol (MCP)** server with one `[mcp]` table in `leptoskit.toml`. It speaks MCP `2026-07-28` (and stays statelessly compatible with `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`), reuses your [server functions](06-server-functions.md), [database access policies](22-database.md), and [OAuth 2.1 identity provider](25-sign-in-with-your-app.md), adds scoped Personal Access Tokens (`pat_…`), generates portable plugin bundles for every major provider, and ships cross-platform screens so users can connect and revoke AI assistants inside your app.
+`leptoskit::mcp` turns your LeptosKit app into a hardened **Model Context Protocol (MCP)** server with one `[mcp]` table in `leptoskit.toml`. It speaks MCP `2026-07-28` (with stateless compatibility for `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`), reuses your [server functions](06-server-functions.md), [database row-level policies](22-database.md), and [OAuth 2.1 identity provider](25-sign-in-with-your-app.md), adds scoped Personal Access Tokens (`pat_…`), generates portable plugin bundles for 10+ AI clients, and ships cross-platform UI screens so users can connect and revoke AI assistants inside your app.
 
-The MCP server runs on your backend host (Linux, macOS, or Windows). The connection, connected-apps, token, and consent screens render with shared builder components on web, iOS, Android, macOS, Windows, Linux, the terminal, HarmonyOS (experimental), and Wear OS / watchOS (experimental); see [Platform notes](#platform-notes) for what differs per platform.
+> [!NOTE] **App MCP server vs. CLI developer MCP server:** This page covers building an MCP server **inside your app** (`leptoskit::mcp`) so end users can connect external AI assistants to your product. For the developer MCP server built into the CLI (`lk mcp serve` / `lk mcp http`) that lets coding agents inspect your app's DevTools, reactive graph, traces, devices, and LeptosKit Cloud, see [Debugging with DevTools](26-devtools.md), [Replaying crashes with traces](43-trace-replay.md), and [LeptosKit Cloud](41-leptoskit-cloud.md).
+
+The MCP server runs on your backend host (Linux, macOS, or Windows). The connection, connected-apps, token, and consent screens render with shared builder components on web, iOS, Android, macOS, Windows, Linux, the terminal, HarmonyOS (experimental), and Wear OS / watchOS (experimental); see [Platform notes](#platform-notes).
 
 ## Turn on MCP
 
-Enable the `mcp` and `mcp-ui` features on `leptoskit` alongside your server and database features:
+Enable `mcp` and `mcp-ui` alongside `rpc`, `query`, `auth`, `auth-ui`, `idp`, your database backend, and `server`:
 
 ```toml
-leptoskit = { version = "0.4", features = ["auth", "auth-ui", "idp", "mcp", "mcp-ui", "db-sqlite", "server"] }
+[dependencies]
+leptoskit = { version = "0.4", features = ["auth", "auth-ui", "db-sqlite", "idp", "mcp", "mcp-ui", "query", "rpc", "server"] }
+# Optional: add `leptoskit_mcp` directly if you want to omit `crate = "leptoskit::mcp"`
+# on `#[mcp::tool]` / `#[mcp::resource]` / `#[mcp::prompt]` / `#[mcp::app]` / `#[mcp::event]`.
+leptoskit_mcp = { version = "0.4", features = ["server"] }
 ```
 
-Add `[mcp]` to `leptoskit.toml`, or run `leptoskit mcp enable` to scaffold the configuration and optional `[auth.idp]` defaults for you:
+> [!IMPORTANT] **Proc-macro crate path:** `#[mcp::tool]`, `#[mcp::hidden]`, `#[mcp::resource]`, `#[mcp::prompt]`, `#[mcp::app]`, and `#[mcp::event]` resolve generated paths through `::leptoskit_mcp` by default. Either add `leptoskit_mcp` as a direct dependency (as above) or pass `crate = "leptoskit::mcp"` on each attribute (for example `#[leptoskit::mcp::tool(crate = "leptoskit::mcp", read_only)]`). Declarative `leptoskit::mcp::levels!` works without a direct `leptoskit_mcp` dependency.
+
+Add `[mcp]` to `leptoskit.toml`, or run `lk mcp enable` (`--expose annotated|scoped|public`, `--auth auto|idp|pat|idp-and-pat|bearer|none`, `--dry-run`) to scaffold `[mcp]` and `[auth.idp]` cleanly while preserving comments:
 
 ```toml
 [auth]
@@ -28,43 +36,59 @@ client_documents = true
 dynamic_registration = true
 
 [mcp]
+enabled = true
 path = "/mcp"
 title = "My Budget"
 expose = "annotated"
 auth = "idp_and_pat"
 scope_visibility = "filtered"
+allowed_origins = ["https://budget.example.com"]
+max_body_bytes = 1048576
+rate_limit_per_minute = 120
+apps = true
+tasks = true
+events = false
+serve_connect_metadata = true
+
+[mcp.providers.google]
+non_rotating_refresh = true
+
+[mcp.providers.openai]
+domain_challenge_env = "OPENAI_APPS_CHALLENGE"
 ```
 
 ### Default exposure policy
 
-By default, `[mcp].expose` is `"annotated"` so nothing is published to AI clients by accident. You can change the app-wide default in `leptoskit.toml` and still override individual operations with `#[mcp::tool]` or `#[mcp::hidden]`:
+By default, `[mcp].expose` is `"annotated"` so nothing is published to AI clients accidentally:
 
-| `expose` value          | What becomes an MCP tool by default                                                                   | Per-operation override                                                                                 |
-| ----------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `"annotated"` (default) | Only `#[api]` operations explicitly marked `#[mcp::tool]`, plus standalone `#[mcp::tool]` functions.  | Add `#[mcp::tool]` to expose.                                                                          |
-| `"scoped"`              | Every `#[api(scope = ...)]` operation with declared scopes, plus standalone `#[mcp::tool]` functions. | Add `#[mcp::hidden]` to keep private; add `#[mcp::tool]` to customize or expose an unscoped operation. |
-| `"public"`              | Every `#[api]` operation that is not excluded or marked `#[mcp::hidden]`.                             | Add `#[mcp::hidden]` or list the name in `[mcp].exclude`.                                              |
+| `expose` value          | What becomes an MCP tool by default                                                                                      | Per-operation override                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `"annotated"` (default) | Only `#[api]` / `#[rpc::*]` operations marked `#[mcp::tool]`, plus standalone `#[mcp::tool]` functions.                  | Add `#[mcp::tool]` to expose.                                                                          |
+| `"scoped"`              | Every `#[api(scope = ...)]` operation with declared scopes, plus standalone `#[mcp::tool]` functions.                    | Add `#[mcp::hidden]` to keep private; add `#[mcp::tool]` to customize or expose an unscoped operation. |
+| `"public"`              | Every `#[api]` operation not listed in `[mcp].exclude` or marked `#[mcp::hidden]`. Blocked by `lk mcp doctor --release`. | Add `#[mcp::hidden]` or list the name in `[mcp].exclude`.                                              |
+
+Use `[mcp].tags = [...]` to restrict RPC exposure to matching tags and `[mcp].exclude = [...]` to exclude specific operation names.
 
 ### Authentication modes and Personal Access Tokens
 
 `[mcp].auth` selects how callers authenticate on `/mcp`:
 
-| `auth` value       | Behavior                                                                                                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `"auto"` (default) | Requires `leptoskit_idp` OAuth 2.1 tokens whenever `[auth.idp]` is attached; otherwise runs unauthenticated (useful for local development or public read-only servers).       |
-| `"idp"`            | OAuth 2.1 access tokens issued by `leptoskit_idp` with RFC 9728 Protected Resource Metadata discovery and in-band `_meta["mcp/www_authenticate"]` step-up challenges.         |
-| `"pat"`            | Scoped Personal Access Tokens (`pat_…`) stored as SHA-256 hashes in the `mcp` database pack.                                                                                  |
-| `"idp_and_pat"`    | Accepts both OAuth 2.1 tokens (for Claude, ChatGPT, Gemini, Cursor, VS Code) and scoped PATs (for xAI/Grok API, CI scripts, and headless agents) on the same `/mcp` endpoint. |
-| `"bearer"`         | Delegates bearer token verification to your own `BearerVerifier` implementation.                                                                                              |
-| `"none"`           | Allows unauthenticated access.                                                                                                                                                |
+| `auth` value       | Behavior                                                                                                                                                                                              |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"auto"` (default) | Requires `leptoskit_idp` OAuth 2.1 tokens whenever `[auth.idp]` is attached; otherwise allows anonymous access for local development or public read-only servers.                                     |
+| `"idp"`            | OAuth 2.1 access tokens issued by `leptoskit_idp` with RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) and in-band `_meta["mcp/www_authenticate"]` step-up challenges. |
+| `"pat"`            | Scoped Personal Access Tokens (`pat_…`) stored as SHA-256 hashes in the `mcp` database pack.                                                                                                          |
+| `"idp_and_pat"`    | Accepts both OAuth 2.1 tokens (Claude, ChatGPT, Gemini, Cursor, VS Code) and scoped PATs (xAI/Grok API, CI scripts, headless agents) on the same `/mcp` endpoint.                                     |
+| `"bearer"`         | Delegates bearer token verification to your own `BearerVerifier` implementation via `ServerBuilder::bearer_verifier(...)`.                                                                            |
+| `"none"`           | Allows unauthenticated access.                                                                                                                                                                        |
 
-When using PATs, register the `mcp` database pack next to `auth` and `idp`:
+Whenever you enable PATs (`"pat"` or `"idp_and_pat"`), register the `leptoskit_mcp` schema pack alongside `leptoskit_auth` and `leptoskit_idp` and attach your database:
 
 ```rust
 leptoskit::db::packs!(leptoskit_auth, leptoskit_idp, leptoskit_mcp);
 ```
 
-Your next migration creates `mcp_personal_access_tokens`. Plaintext secrets are returned once at creation time, stored only as SHA-256 hashes, and verified in constant time. First-party browser/native user sessions manage PATs through `GET`/`POST /mcp-tokens` and `DELETE /mcp-tokens/{id}`; delegated OAuth tokens and PATs themselves are forbidden from minting or revoking tokens.
+Your next migration creates `personal_access_tokens` with row-level security scoped to `SignedIn`. Plaintext `pat_…` secrets are returned once at creation time, hashed with SHA-256, verified in constant time, and capped at 3,650 days expiry. First-party user sessions manage PATs via `GET`/`POST /mcp-tokens` and `DELETE /mcp-tokens/{id}`; OAuth tokens and PATs themselves cannot mint or revoke tokens.
 
 ### Check tokens with another service
 
@@ -105,7 +129,7 @@ Return `McpError::Unauthorized` for a token the service refused: the client gets
 
 ## Define hierarchical access levels
 
-Flat OAuth scopes are hard for end users to reason about. `mcp::levels!` lets you declare cumulative permission tiers—where each tier implies every tier below it—and pick a safer `#[default_cap = ...]` that preselects a lower tier on the consent screen even when an AI client asks for full access:
+Flat OAuth scopes are hard for end users to reason about. `mcp::levels!` declares cumulative permission tiers—where each tier implies every tier below it—and sets a safe `#[default_cap = ...]` that preselects a lower tier on the consent screen even when an AI client requests full access:
 
 ```rust
 leptoskit::mcp::levels! {
@@ -124,13 +148,13 @@ leptoskit::mcp::levels! {
 }
 ```
 
-`mcp::levels!` implements `leptoskit_rpc::Scopes`, so the exact same enum works on `#[api(scope = BudgetLevel::Read)]`, `#[mcp::tool(scope = BudgetLevel::Write)]`, your OAuth consent screen, and Personal Access Token creation.
+`mcp::levels!` implements both `leptoskit_rpc::Scopes` and `AccessLevels`, so the exact same enum works on `#[api(scope = BudgetLevel::Read)]`, `#[mcp::tool(scope = BudgetLevel::Write)]`, your OAuth consent screen, and PAT creation.
 
-When `scope_visibility = "filtered"` (the default), `tools/list` hides tools above the caller's granted tier so models stay focused on what they can actually run. If a caller invokes a higher-tier tool anyway, the server returns an in-band tool error with an RFC 9728 `_meta["mcp/www_authenticate"]` step-up challenge naming the required scope.
+When `scope_visibility = "filtered"` (the default), `tools/list`, `resources/list`, and `prompts/list` hide items above the caller's granted tier so models stay focused on what they can actually execute. Setting `scope_visibility = "all"` lists every item and returns an in-band `isError: true` response carrying `_meta["mcp/www_authenticate"]` with OAuth step-up or PAT remediation guidance when a caller lacks a required scope.
 
 ## Author one domain guide
 
-Instead of repeating instructions across server prompts, `SKILL.md`, `GEMINI.md`, and `TOOLS.md`, define a single `Guide`:
+Define domain rules, safety instructions, and per-level guidance once in a `Guide`:
 
 ```rust
 use leptoskit::mcp::Guide;
@@ -148,6 +172,7 @@ pub fn budget_guide() -> Guide {
 			"- Always call `list_envelopes` before proposing transfers.\n\
 			 - Pass currency amounts as integer cents (`amount_cents`).",
 		)
+		.section("Rounding", "Never split single-cent remainders across envelopes.")
 		.level_instructions(|level: BudgetLevel| match level {
 			BudgetLevel::Read => "Inspect envelopes and balances without modifying data.",
 			BudgetLevel::Propose => "Use `propose_allocation` so changes wait for user approval.",
@@ -156,18 +181,18 @@ pub fn budget_guide() -> Guide {
 }
 ```
 
-Attaching `.guide(budget_guide())` automatically publishes the guide as:
+Attaching `.guide(budget_guide())` publishes that single source as:
 
-- Caller-level-aware `instructions` in `initialize` and `server/discover`
+- Caller-level-aware `instructions` in `initialize` and `server/discover` (with `DEFAULT_PROMPT_INJECTION_GUARD` enabled by default; toggle with `.prompt_injection_guard(bool)`)
 - A readable MCP resource (`budget://guide/rules`) and prompt (`budget_onboarding`)
-- An `io.modelcontextprotocol/skills` manifest with `sha256:` content digests
-- Generated `SKILL.md`, `GEMINI.md`, and `TOOLS.md` files in your provider plugin bundle
+- An `io.modelcontextprotocol/skills` manifest (`skills/list` and `skills/get`, SEP-2640) with `sha256:` content digests
+- Generated `SKILL.md` and `GEMINI.md` files inside your provider plugin bundles
 
 ## Expose tools, resources, prompts, apps, and events
 
-### Bridge existing `#[api]` operations
+### Bridge existing `#[api]` / `#[rpc::*]` operations
 
-Stack `#[mcp::tool]` directly above any `#[api]` or `#[rpc::*]` operation to expose it without duplicating business logic. Every MCP call runs through your normal RPC pipeline (`Via::Mcp`)—preserving database row-level security, guards, rate limits, and idempotency keys:
+Stack `#[mcp::tool]` **above** `#[api]` or `#[rpc::*]` to expose an existing RPC operation without duplicating business logic. Every MCP invocation flows through your normal RPC pipeline (`Via::Mcp`)—preserving database row-level security, guards, rate limits, and idempotency keys:
 
 ```rust
 #[leptoskit::mcp::tool(
@@ -182,9 +207,27 @@ pub async fn list_envelopes(cx: rpc::Cx) -> Result<Vec<Envelope>, rpc::Error> {
 }
 ```
 
+Default annotations are derived automatically from RPC operation kinds (`Query` → `read_only = true, idempotent = true`; `Mutation` → `idempotent = true`; `Action` → `open_world = true`). Place `#[mcp::hidden]` above `#[api]` to exclude an operation under `expose = "scoped"` or `"public"`.
+
+### Complete `#[mcp::tool]` attribute reference
+
+| Option                                                  | Effect                                                                                                                                                    |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name = "..."`, `title = "..."`, `description = "..."`  | Overrides wire name, display title, or description. Doc comment `# Arguments` (`- arg: desc`) populates parameter JSON Schema descriptions automatically. |
+| `read_only`, `destructive`, `idempotent`, `open_world`  | Sets MCP tool annotation hints (`= true` / `= false` or bare flag).                                                                                       |
+| `confirm = "Message with {arg}"`                        | Triggers stateless MRTR confirmation on `2026-07-28` and defaults `destructive = true`.                                                                   |
+| `ui = "ui://..."`                                       | Links an MCP App widget (`_meta.ui.resourceUri`).                                                                                                         |
+| `task`                                                  | Executes asynchronously via MCP Tasks (`SEP-2663`).                                                                                                       |
+| `scope = "..."` or `scope = MyLevel::Variant`           | Repeatable scope requirement.                                                                                                                             |
+| `cache_secs = 60`                                       | Advertises client result cache TTL (`cache_ttl_ms`).                                                                                                      |
+| `review_class = "read" \| "write" \| "sensitive_write"` | Overrides derived review classification for `TOOLS.md`.                                                                                                   |
+| `crate = "leptoskit::mcp"`                              | Overrides generated crate path when not depending on `leptoskit_mcp` directly.                                                                            |
+
+Standard `#[deprecated]` attributes on tool functions are automatically forwarded into tool metadata.
+
 ### Standalone tools, confirmations, and MCP Tasks
 
-Write MCP-only tools, resources, and prompts directly with `#[mcp::tool]`, `#[mcp::resource]`, and `#[mcp::prompt]`:
+Write MCP-only tools, URI-template resources, and typed prompts directly with `#[mcp::tool]`, `#[mcp::resource]`, and `#[mcp::prompt]`:
 
 ```rust
 use leptoskit::mcp::{CallToolResult, PromptCx, PromptMessages, ResourceContent, ResourceCx, ToolCx};
@@ -230,13 +273,14 @@ pub async fn monthly_review(_cx: &PromptCx, month: Option<String>) -> leptoskit:
 }
 ```
 
-- **Stateless confirmations & form elicitations (`2026-07-28` MRTR):** `confirm = "…"` (or `cx.confirm(…)` / `cx.elicit::<Form>(…)`) pauses on round-trip 1 with `resultType: "input_required"` and an HMAC-SHA256-sealed continuation token bound to caller identity, tool name, argument digest, and expiry. Pass `.elicitation_secret(secret)` on `ServerBuilder` so any load-balanced replica can verify round-trip 2 without sticky sessions. Clients on older protocol versions degrade cleanly using `destructiveHint`.
-- **MCP Tasks (`io.modelcontextprotocol/tasks`):** Tools marked `task = true` (or called with `params.task`) return `resultType: "task"` and support `tasks/get`, `tasks/result`, `tasks/list`, and `tasks/cancel` with strict per-caller tenant isolation. Plug in a persistent backend via `.task_backend(...)` if tasks must survive server restarts.
-- **Dynamic runtime registration:** Register tools, resources, or prompts at runtime with `ServerBuilder::tool(DynamicTool::new(…))`, `.resource(DynamicResource::new(…))`, and `.prompt(DynamicPrompt::new(…))`.
+- **Stateless confirmations & form elicitations (`2026-07-28` MRTR):** `confirm = "…"` (or `cx.confirm(prompt_id, message)?` / `cx.elicit::<Form>(prompt_id, message, schema)?`) pauses on round-trip 1 with `resultType: "input_required"` and an HMAC-SHA256-sealed continuation token bound to caller identity, tool name, canonical argument SHA-256, and expiry (default 5 minutes).
+- **Important security note for older protocol clients:** On clients negotiating protocol versions older than `2026-07-28`, `confirm = "…"` and `cx.confirm(…)` pass through without pausing (older clients rely on `destructiveHint`). Always protect destructive tools with an elevated `mcp::levels!` scope so older clients still require explicit higher-tier OAuth consent. By contrast, `cx.elicit::<T>(…)` always pauses with `InputRequired`.
+- **Multi-replica deployments:** The default `ElicitationSealer::ephemeral()` uses a random per-process key and `InMemoryTaskBackend` stores task state in process memory. In multi-replica production, call `.elicitation_secret(secret)` (from your secrets store) and provide a persistent `.task_backend(...)` or delegate long work to `#[rpc::job]`.
+- **Dynamic runtime registration:** Register programmatic items on `ServerBuilder` with `.tool(DynamicTool::new(…))`, `.resource(DynamicResource::new(…))`, `.prompt(DynamicPrompt::new(…))`, `.app(McpApp::…)` (or `.collect_inventory(false)` for isolated test servers).
 
 ### Interactive MCP Apps (`io.modelcontextprotocol/ui`)
 
-Attach an interactive card to any tool with `#[mcp::app(uri = "ui://…")]` and link it via `ui = "ui://…"`. Hosts supporting MCP Apps render the sandboxed iframe with matching theme CSS variables and strict Content Security Policy declarations, while text-only clients receive the tool's normal `content` and `structuredContent`:
+Attach an interactive widget to any tool with `#[mcp::app(uri = "ui://…")]` (URIs must begin with `ui://`) and link it via `ui = "ui://…"`. Hosts supporting MCP Apps render the sandboxed iframe with matching theme tokens and strict Content Security Policy declarations, while text-only clients receive normal `content` and `structuredContent`:
 
 ```rust
 use leptoskit::mcp::{McpApp, McpAppCsp};
@@ -295,7 +339,7 @@ Put the language reference from `AgentUi::reference` in your guide or a resource
 
 ### Opt-in events and Standard Webhooks
 
-Set `events = true` under `[mcp]` (disabled by default) to enable typed `#[mcp::event]` broadcasts over authenticated caller-scoped SSE (`GET /mcp/events`) and Standard Webhooks HMAC-SHA256 subscriptions (`subscriptions/create`, `subscriptions/list`, `subscriptions/delete`):
+Set `events = true` under `[mcp]` (off by default) to publish typed `#[mcp::event]` broadcasts over authenticated caller-scoped SSE (`GET /mcp/events`) and Standard Webhooks HMAC-SHA256 subscriptions (`subscriptions/create`, `subscriptions/list`, `subscriptions/delete`):
 
 ```rust
 use serde::{Deserialize, Serialize};
@@ -310,9 +354,9 @@ pub struct EnvelopeUpdated {
 
 Publish from any server handler with `server.event_hub().publish(Some(caller_key), &event)`.
 
-## Mount the server or run over `stdio`
+## Mount the server, test in process, or run over `stdio`
 
-Compose `server.router()`, `server.layer()` (for `pat_…` tokens), and `idp.layer()` (for OAuth 2.1 tokens) on your Axum app, and call `export_manifest_if_requested()` before opening databases so the CLI can inspect your compiled tools cleanly:
+Compose `server.router()`, `server.layer()`, and `idp.layer()` on your Axum router, and call `export_manifest_if_requested()` before opening sockets so `lk mcp spec` and `lk mcp plugin generate` can inspect your compiled tools cleanly:
 
 ```rust
 use leptoskit::mcp::Server;
@@ -322,12 +366,14 @@ pub fn build_mcp_server(
 	config: &LeptoskitConfig,
 	rpc: &leptoskit::rpc::server::Server,
 	idp: &leptoskit::idp::Idp,
+	elicitation_secret: &[u8],
 ) -> leptoskit::mcp::Result<Server> {
 	Server::from_rpc(rpc)
 		.from_config(config)?
 		.idp(idp)
 		.levels::<BudgetLevel>()
 		.guide(budget_guide())
+		.elicitation_secret(elicitation_secret)
 		.build()
 }
 ```
@@ -335,7 +381,7 @@ pub fn build_mcp_server(
 On startup:
 
 ```rust
-let mcp = build_mcp_server(&config, &rpc, &idp)?;
+let mcp = build_mcp_server(&config, &rpc, &idp, &secret)?;
 mcp.export_manifest_if_requested();
 
 let app = axum::Router::new()
@@ -345,7 +391,19 @@ let app = axum::Router::new()
 	.layer(mcp.layer());
 ```
 
-For local desktop or CLI tools without HTTP, call `mcp.serve_stdio(Caller::anonymous()).await` (or pass a scoped `Caller`) instead.
+For local desktop or CLI tools without HTTP, run `mcp.serve_stdio(Caller::anonymous()).await` (or pass a scoped `Caller`).
+
+### Testing your MCP server in process
+
+Use `leptoskit::mcp::testing::TestClient` in integration tests to exercise tool discovery, scope filtering, MRTR confirmations, resources, prompts, and skills without binding a port:
+
+```rust
+use leptoskit::mcp::testing::TestClient;
+
+let client = TestClient::new(mcp).as_caller(caller);
+let tools = client.list_tools().await?;
+let result = client.call_tool("list_envelopes", serde_json::json!({})).await?;
+```
 
 ### Hardening built in
 
@@ -354,11 +412,25 @@ Every Streamable HTTP endpoint enforces:
 - **Strict browser `Origin` allowlist (`403 Forbidden`):** non-browser CLIs and desktop apps without an `Origin` header are allowed; browser requests must match `[auth].origin` or `[mcp].allowed_origins`.
 - **Pre-auth body cap (`413 Payload Too Large`):** defaults to 1 MiB (`[mcp].max_body_bytes`), enforced before token verification.
 - **Per-caller sliding-window rate limit (`429 Too Many Requests`):** defaults to 120 requests/minute (`[mcp].rate_limit_per_minute`), keyed per isolated grant or PAT so one misbehaving agent cannot starve another.
-- **Secret-free audit trail:** every request emits an `AuditEvent` (method, target, client ID, grant ID, auth kind, level, duration, outcome, W3C `traceparent` — never bearer tokens or argument values) to `AuditSink`.
+- **Secret-free audit trail:** every request emits an `AuditEvent` (method, target, client ID, grant ID, auth kind, level, duration, outcome, W3C `traceparent` — never bearer tokens, arguments, or outputs) to your `AuditSink` (default `LogAuditSink`).
+
+## Best practices
+
+<!-- {=mcpAppBestPractices} -->
+
+1. **Default to least privilege:** Keep `expose = "annotated"` and `scope_visibility = "filtered"` in `[mcp]`, define cumulative scopes with `mcp::levels!`, and set `#[default_cap = ...]` to a safe non-destructive tier. Never ship `expose = "public"` (`lk mcp doctor --release` blocks it).
+2. **Attribute order & crate path:** Always place `#[mcp::tool]` and `#[mcp::hidden]` **above** `#[api]` or `#[rpc::*]`. If your crate depends only on `leptoskit = { features = ["mcp", ...] }` without a direct `leptoskit_mcp` dependency, pass `crate = "leptoskit::mcp"` on each proc-macro attribute (or add `leptoskit_mcp` directly).
+3. **Never rely solely on `confirm = "..."` for legacy clients:** Declarative `confirm = "..."` and `cx.confirm(...)` trigger stateless MRTR confirmations on MCP `2026-07-28`, but pass through on older protocol versions (`< 2026-07-28`) that lack MRTR elicitation. Put destructive operations in a higher `mcp::levels!` scope so older clients still require explicit higher-tier OAuth consent.
+4. **Configure shared secrets & durable tasks for multi-replica production:** The default `ElicitationSealer::ephemeral()` uses a random per-process key and `InMemoryTaskBackend` stores task state in process memory. In multi-replica deployments, pass a shared `.elicitation_secret(...)` from your secrets vault and back long-running work with a persistent `TaskBackend` or `#[rpc::job]`.
+5. **Single source of truth for agent instructions:** Define workflows, safety rules, and per-level instructions once in `mcp::Guide` (keeping `.prompt_injection_guard(true)` enabled). That single guide feeds `initialize`/`server/discover` `instructions`, `prompts/get`, `resources/read`, `skills/list` + `skills/get` (SEP-2640), and generated provider plugin files (`SKILL.md`, `GEMINI.md`).
+6. **Prevent provider plugin drift in CI:** Call `server.export_manifest_if_requested()` before binding your HTTP listener, then gate CI on `lk mcp plugin generate --check` and `lk mcp doctor --release --from <spec.json>`.
+7. **Scoped PAT hygiene:** When using `auth = "pat"` or `"idp_and_pat"`, register the `leptoskit_mcp` schema pack (`leptoskit::db::packs!(leptoskit_auth, leptoskit_idp, leptoskit_mcp)`), scope PATs to the minimum required `AccessLevels` tier, and attach an `AuditSink` (which is guaranteed secret-free and payload-free).
+
+<!-- {/mcpAppBestPractices} -->
 
 ## Add in-app connection and consent screens
 
-`leptoskit::mcp_ui` provides drop-in builder screens so people can connect AI assistants, review active OAuth grants and PATs in one list, mint/revoke scoped tokens, and downgrade permissions during OAuth consent:
+`leptoskit::mcp_ui` provides drop-in cross-platform builder screens so people can connect AI assistants, review active OAuth grants and PATs in one list, mint/revoke scoped tokens, and downgrade permissions during OAuth consent:
 
 ```rust
 use leptoskit::auth_ui::Consent;
@@ -373,6 +445,14 @@ pub fn AiSettingsScreen() -> Element {
 		.class("flex-col gap-6 p-6")
 		.child(
 			ConnectAi::new()
+				.on_copy(|text| {
+					// Wire to leptoskit_plugin_clipboard or browser clipboard
+					let _ = text;
+				})
+				.on_open_url(|url| {
+					// Wire to leptoskit_plugin_linking (handles cursor:// and vscode: deeplinks)
+					let _ = url;
+				})
 				.customize_providers(|registry| {
 					registry.add(
 						ProviderCard::new("acme", "Acme AI", "Internal team assistant.")
@@ -394,40 +474,52 @@ pub fn BudgetConsentScreen(request: Option<String>) -> Element {
 }
 ```
 
-`ProviderCardRegistry` ships with cards for Claude & Claude Code, ChatGPT & Codex, Google Gemini & Gemini CLI, Grok & xAI API, Meta Muse & Muse Code, Cursor (with one-click deeplink), and VS Code (with one-click deeplink). Use `.add(...)`, `.hide(...)`, and `.order(...)` to add future or internal providers without modifying LeptosKit.
+`ProviderCardRegistry` ships with cards for Claude & Claude Code, ChatGPT & Codex, Google Gemini & Gemini CLI, Grok & xAI API, Meta Muse & Muse Code, Cursor, and VS Code. Pass `.on_open_url(...)` so custom-scheme editor deeplinks (`cursor://`, `vscode:`) launch cleanly on desktop and web hosts. Use `.add(...)`, `.hide(...)`, and `.order(...)` to customize cards without modifying LeptosKit.
 
 ## Generate provider plugins and verify with the CLI
 
-Once your app compiles, the `leptoskit mcp` CLI inspects your server, generates portable plugin bundles, verifies live endpoints, and installs local configs:
+Once your app compiles, the `lk mcp` CLI inspects your compiled manifest, generates portable plugin bundles, audits production readiness, and installs local client configs:
 
 ```bash
-# Export the compiled MCP manifest JSON
-leptoskit mcp spec
+# Export the compiled MCP manifest JSON (set LEPTOSKIT_MCP_EXPORT_TIMEOUT_SECS for large builds)
+lk mcp spec --out mcp-spec.json
 
-# List all tools, annotations, scopes, resources, and prompts
-leptoskit mcp list
+# List all access levels, tools, review classes, scopes, resources, and prompts
+lk mcp list --from mcp-spec.json
 
-# Generate portable plugins for every configured provider under integrations/<app>/
-leptoskit mcp plugin generate
+# List available built-in and custom provider plugin generators
+lk mcp plugin list
 
-# Verify checked-in generated plugins match your current code (fails on drift)
-leptoskit mcp plugin generate --check
+# Generate portable plugins for configured providers under integrations/<app>/
+lk mcp plugin generate --from mcp-spec.json
 
-# Audit your live server (401 challenge, RFC 9728/8414 metadata, CORS, Origin check, protocol versions)
-leptoskit mcp doctor https://budget.example.com/mcp
+# Verify checked-in generated plugins match your current code (fails on drift in CI)
+lk mcp plugin generate --from mcp-spec.json --check
 
-# Install your endpoint into Claude Desktop, Claude Code, Cursor, VS Code, or Gemini CLI
-leptoskit mcp install --client cursor --url https://budget.example.com/mcp
+# Audit [mcp], [auth.idp], HTTPS origin, non-public exposure, provider settings, and plugin drift
+lk mcp doctor --release --from mcp-spec.json
 
-# Smoke-test any MCP tool from the terminal
-leptoskit mcp call list_envelopes --url http://localhost:3000/mcp --token "$MCP_TOKEN"
+# Install your endpoint into a local client config (use --local for repo config, --dry-run to preview)
+lk mcp install cursor --url https://budget.example.com/mcp
+lk mcp install claude --url https://budget.example.com/mcp --local --dry-run
+
+# Smoke-test any MCP tool over Streamable HTTP (reads LEPTOSKIT_MCP_TOKEN if --token is omitted)
+lk mcp call list_envelopes --url https://budget.example.com/mcp --token "$MCP_TOKEN" --args '{}'
 ```
 
 ### Extend with custom providers
 
-Built-in generators cover `claude`, `claude-desktop` (deterministic `.mcpb` archive), `chatgpt`, `gemini`, `grok`, `muse`, `cursor`, `vscode`, `registry` (`server.json`), and `generic`. You can add any future or internal provider in `leptoskit.toml` without touching Rust code, using declarative options, a `template` file with `{{name}}`, `{{title}}`, `{{endpoint}}`, and `{{option.<key>}}` placeholders, or an external `command`:
+Built-in generators cover `claude`, `claude-desktop` (deterministic `.mcpb` ZIP archive), `chatgpt`, `gemini`, `grok`, `muse`, `cursor`, `vscode`, `registry` (Official MCP Registry `server.json`), and `generic`. Configure metadata and add future or internal providers under `[mcp.plugins]` in `leptoskit.toml`:
 
 ```toml
+[mcp.plugins]
+out = "integrations"
+marketplace = true
+homepage = "https://budget.example.com"
+repository = "https://github.com/example/my-budget"
+license = "MIT"
+providers = ["all"]
+
 [mcp.plugins.custom.acme]
 name = "Acme Assistant"
 template = "plugin-templates/acme/acme-mcp.json"
@@ -437,18 +529,18 @@ manifest_path = "acme/acme-mcp.json"
 vendor = "Acme Assistant"
 ```
 
-For Rust-side codegen extensions, implement `ProviderPlugin` and register it on `ProviderRegistry` in `leptoskit_mcp_codegen`.
+Custom providers support three modes: a declarative JSON manifest with `[mcp.plugins.custom.<id>.options]`, a `template` file supporting `{{id}}`, `{{name}}`, `{{slug}}`, `{{title}}`, `{{version}}`, `{{description}}`, `{{endpoint}}`, `{{origin}}`, `{{homepage}}`, `{{repository}}`, `{{license}}`, `{{tools_json}}`, `{{manifest_json}}`, and `{{option.<key>}}`, or an external `command = [...]` that reads manifest JSON on stdin and emits generated files on stdout. For Rust-side codegen extensions, implement `ProviderPlugin` and register it on `ProviderRegistry` in `leptoskit_mcp_codegen`.
 
 ## Platform notes
 
-| Platform                             | What works                                                                                                                                                                                     | Specific differences or limits                                                                                                                                                                           |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Server (Linux, macOS, Windows)**   | Full Streamable HTTP `/mcp`, `stdio`, OAuth 2.1 + PATs, MRTR elicitations, MCP Tasks, MCP Apps, opt-in Events/SSE, and CLI codegen/doctor.                                                     | Run the server on a host reachable over HTTPS for remote AI clients (ChatGPT, Claude Web, Gemini, Grok). Local `http://localhost:3000/mcp` and `stdio` work for desktop/CLI clients on the same machine. |
-| **Web**                              | `ConnectAi`, `ConnectedAiApps`, `PersonalAccessTokens`, and downgradeable `Consent` screens render as DOM elements and talk to `/.well-known/mcp-connect.json`, `/mcp-tokens`, and `/oauth/*`. | Browser security blocks arbitrary `cursor://` / `vscode:` protocol opens unless the user confirms the OS prompt; copyable setup steps and endpoints always remain available.                             |
-| **macOS, Windows, Linux (native)**   | All `leptoskit::mcp_ui` and `Consent` screens render as native widgets (AppKit, Win32, GTK 4).                                                                                                 | Pass `on_copy` and `on_open_url` callbacks on `ConnectAi` to wire your host's clipboard and URL opener plugins; desktop deeplinks launch installed local editors directly.                               |
-| **iOS and Android**                  | All `leptoskit::mcp_ui` and `Consent` screens render as native mobile controls (UIKit, Android views).                                                                                         | Desktop editor deeplinks (`cursor://`, `vscode:`) do not open desktop IDEs on phones; users copy the endpoint URL or connect mobile/cloud AI apps through OAuth.                                         |
-| **Terminal**                         | `ConnectAi`, `ConnectedAiApps`, `PersonalAccessTokens`, and `Consent` render in TUI layouts, and `leptoskit mcp` CLI commands work directly.                                                   | Protocol deeplinks cannot launch GUI editors in headless terminals; use `leptoskit mcp install` or copy the endpoint URL instead.                                                                        |
-| **HarmonyOS (experimental)**         | Shared `mcp_ui` screens use standard built-in widgets (`View`, `Text`, `Button`, `Radio`, `TextInput`).                                                                                        | Device-side OAuth redirect handoff and clipboard integration have not yet been validated on HarmonyOS hardware.                                                                                          |
-| **Wear OS / watchOS (experimental)** | Not targeted for MCP settings or OAuth consent flows.                                                                                                                                          | Direct users to manage AI connections and Personal Access Tokens from your phone, desktop, or web app.                                                                                                   |
+| Platform                             | What works                                                                                                                                                                                    | Specific differences or limits                                                                                                                                               |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Server (Linux, macOS, Windows)**   | Full Streamable HTTP `/mcp`, `stdio`, OAuth 2.1 + PATs, MRTR elicitations, MCP Tasks, MCP Apps, opt-in Events/SSE, and CLI codegen/doctor.                                                    | Run behind HTTPS for remote AI clients (ChatGPT, Claude Web, Gemini, Grok). Loopback `http://127.0.0.1:3000/mcp` and `stdio` work for local desktop/CLI clients.             |
+| **Web**                              | `ConnectAi`, `ConnectedAiApps`, `PersonalAccessTokens`, and downgradeable `Consent` screens render as DOM elements talking to `/.well-known/mcp-connect.json`, `/mcp-tokens`, and `/oauth/*`. | Pass `on_open_url` and `on_copy` on `ConnectAi`; browser security may prompt before opening `cursor://` or `vscode:` URLs, and copyable setup steps always remain available. |
+| **macOS, Windows, Linux (native)**   | All `leptoskit::mcp_ui` and `Consent` screens render as native widgets (AppKit, Win32, GTK 4).                                                                                                | Pass `on_copy` and `on_open_url` callbacks on `ConnectAi` wired to `leptoskit_plugin_clipboard` and `leptoskit_plugin_linking` to launch local editors directly.             |
+| **iOS and Android**                  | All `leptoskit::mcp_ui` and `Consent` screens render as native mobile controls (UIKit, Android views).                                                                                        | Desktop IDE deeplinks (`cursor://`, `vscode:`) do not open desktop editors on phones; users copy the endpoint URL or connect mobile/cloud AI apps through OAuth.             |
+| **Terminal**                         | `ConnectAi`, `ConnectedAiApps`, `PersonalAccessTokens`, and `Consent` render in TUI layouts, and `lk mcp` CLI commands run directly.                                                          | Protocol deeplinks cannot launch GUI editors in headless terminals; use `lk mcp install` or copy the endpoint URL instead.                                                   |
+| **HarmonyOS (experimental)**         | Shared `mcp_ui` screens use standard built-in widgets (`View`, `Text`, `Button`, `Radio`, `TextInput`).                                                                                       | Device-side OAuth redirect handoff and clipboard integration have not yet been validated on HarmonyOS hardware.                                                              |
+| **Wear OS / watchOS (experimental)** | Not targeted for MCP settings or OAuth consent flows.                                                                                                                                         | Direct users to manage AI connections and Personal Access Tokens from your phone, desktop, or web app.                                                                       |
 
 See the complete working reference example in [`examples/mcp_budget`](https://github.com/leptoskit/leptoskit/tree/main/examples/mcp_budget) (and [Examples](../examples.md)).

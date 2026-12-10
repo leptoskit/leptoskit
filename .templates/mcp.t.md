@@ -1,0 +1,73 @@
+# Shared MCP, DevTools, trace replay, and device-control blocks
+
+Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
+
+<!-- {@mcpDevtoolsTools} -->
+| Tool | What it inspects or controls |
+| --- | --- |
+| `devtools_sessions` | Lists connected web, desktop, mobile, and terminal sessions with platform and build metadata |
+| `inspect_tree` | Returns the live component & element hierarchy with IDs, roles, and bounds |
+| `inspect_node` | Inspects one element's props, text, ARIA attributes, layout box, and handlers |
+| `explain_styles` | Explains every computed Tailwind utility and resolved style value on a node |
+| `query_cache` | Lists cached `leptoskit_query` entries, staleness, inflight status, and last error |
+| `navigate` | Navigates a running app to a route path |
+| `highlight` | Highlights a node visually in the live window or browser tab |
+| `set_state` | Updates an inspectable signal or state slot during debugging |
+| `runtime_errors` | Returns captured panics, hydration mismatches, and uncaught runtime errors |
+| `performance` | Reads frame timings, layout/diff durations, and render counters |
+| `inspect_reactive_graph` | Dumps live reactive signals, memos, effects, owners, and dependency edges |
+| `why_rendered` | Explains the exact causal signal/transaction chain that triggered a component render |
+| `flight_recorder` | Reads zero-PII production/dev reactive + DOM commit breadcrumbs with source locations |
+<!-- {/mcpDevtoolsTools} -->
+
+<!-- {@mcpTraceTools} -->
+| Tool | CLI equivalent | What it does |
+| --- | --- | --- |
+| `trace_list` | `lk debug traces` | Lists recorded `.lktrace` crash and session files with target, timestamp, and error summary |
+| `trace_show` | `lk debug trace show <trace>` | Shows trace metadata, outcome, observation counts, and trailing inputs in plain words |
+| `trace_replay` | `lk debug replay <trace>` | Deterministically replays a sealed `.lktrace` against a Wasm guest and reports `Reproduced`, `Diverged`, or `NotReproduced` |
+| `trace_inspect` | `lk debug replay <trace> --until <step>` | Replays up to before a tape step and prints the committed element tree at that moment |
+<!-- {/mcpTraceTools} -->
+
+<!-- {@mcpCloudTools} -->
+| Tool | What it does |
+| --- | --- |
+| `cloud_estimate` | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying |
+| `cloud_deploy` | Archives source and triggers a rolling deployment to LeptosKit Cloud |
+| `cloud_status` | Reads environment state, readiness, live URL, and replica health |
+| `cloud_logs` | Fetches recent runtime logs for an environment |
+| `cloud_secrets_list` | Lists secret **names** only (never reveals secret values) |
+| `cloud_invite_redeem` | Redeems an operator invite code for invite-only clouds |
+| `cloud_env_wake` | Wakes a hibernated preview or scale-to-zero environment |
+| `cloud_billing_status` | Checks current plan, usage metering, and payment status |
+| `cloud_billing_solana_prepare` | Builds an unsigned Solana Subscriptions transaction for wallet approval |
+| `cloud_billing_solana_verify` | Verifies a signed Solana billing transaction on-chain |
+| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction |
+| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction |
+| `db_check` | Validates Rust database schemas and migration drift before deploying |
+<!-- {/mcpCloudTools} -->
+
+<!-- {@mcpCloudSecurityRules} -->
+- **No secret exfiltration:** `cloud_secrets_list` returns key names only; secret values are never exposed over MCP.
+- **No private keys:** Solana billing tools return unsigned transactions for an external wallet to sign — private keys never touch the CLI or MCP server.
+- **Explicit URLs only:** Cloud tools never follow untrusted redirects or accept arbitrary override URLs outside configured `api_url` / `rpc_url` endpoints.
+- **Authenticated HTTP transport:** `lk mcp http` binds to loopback (`127.0.0.1:7331` by default), requires a `0o600` bearer token from `$XDG_CONFIG_HOME/leptoskit/mcp-http.token` (or `~/.config/leptoskit/mcp-http.token`), enforces `application/json`, validates `Host`, and rejects browser `Origin` / `Sec-Fetch-Site` headers.
+<!-- {/mcpCloudSecurityRules} -->
+
+<!-- {@deviceSnapshotLoop} -->
+Prefer `snapshot` over `screenshot` when driving simulators, emulators, or desktop windows:
+
+1. Call `snapshot` to capture the accessibility tree with stable `@eN` locator refs (and `eN@<hash>` drift guards). Pass `unchanged_since` to skip redundant payload transfer when the UI has not changed.
+2. Call `control` using the `@eN` ref (press, type, scroll, back, deep link) rather than fragile pixel coordinates.
+3. Fall back to `screenshot` only when inspecting visual styling or pixel layout; `max_edge` defaults to `1568` px (pass `0` for native resolution) and returns `scale_x` / `scale_y` factors when mapping coordinates.
+<!-- {/deviceSnapshotLoop} -->
+
+<!-- {@mcpAppBestPractices} -->
+1. **Default to least privilege:** Keep `expose = "annotated"` and `scope_visibility = "filtered"` in `[mcp]`, define cumulative scopes with `mcp::levels!`, and set `#[default_cap = ...]` to a safe non-destructive tier. Never ship `expose = "public"` (`lk mcp doctor --release` blocks it).
+2. **Attribute order & crate path:** Always place `#[mcp::tool]` and `#[mcp::hidden]` **above** `#[api]` or `#[rpc::*]`. If your crate depends only on `leptoskit = { features = ["mcp", ...] }` without a direct `leptoskit_mcp` dependency, pass `crate = "leptoskit::mcp"` on each proc-macro attribute (or add `leptoskit_mcp` directly).
+3. **Never rely solely on `confirm = "..."` for legacy clients:** Declarative `confirm = "..."` and `cx.confirm(...)` trigger stateless MRTR confirmations on MCP `2026-07-28`, but pass through on older protocol versions (`< 2026-07-28`) that lack MRTR elicitation. Put destructive operations in a higher `mcp::levels!` scope so older clients still require explicit higher-tier OAuth consent.
+4. **Configure shared secrets & durable tasks for multi-replica production:** The default `ElicitationSealer::ephemeral()` uses a random per-process key and `InMemoryTaskBackend` stores task state in process memory. In multi-replica deployments, pass a shared `.elicitation_secret(...)` from your secrets vault and back long-running work with a persistent `TaskBackend` or `#[rpc::job]`.
+5. **Single source of truth for agent instructions:** Define workflows, safety rules, and per-level instructions once in `mcp::Guide` (keeping `.prompt_injection_guard(true)` enabled). That single guide feeds `initialize`/`server/discover` `instructions`, `prompts/get`, `resources/read`, `skills/list` + `skills/get` (SEP-2640), and generated provider plugin files (`SKILL.md`, `GEMINI.md`).
+6. **Prevent provider plugin drift in CI:** Call `server.export_manifest_if_requested()` before binding your HTTP listener, then gate CI on `lk mcp plugin generate --check` and `lk mcp doctor --release --from <spec.json>`.
+7. **Scoped PAT hygiene:** When using `auth = "pat"` or `"idp_and_pat"`, register the `leptoskit_mcp` schema pack (`leptoskit::db::packs!(leptoskit_auth, leptoskit_idp, leptoskit_mcp)`), scope PATs to the minimum required `AccessLevels` tier, and attach an `AuditSink` (which is guaranteed secret-free and payload-free).
+<!-- {/mcpAppBestPractices} -->

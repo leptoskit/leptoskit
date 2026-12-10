@@ -1,14 +1,14 @@
 //! <!-- {=p_accelerometerSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_accelerometer` as a direct dependency and select the
-//! `accelerometer` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Linux hosts register it where it
-//! has a Linux Rust implementation; generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse
-//! `guest::Accelerometer` rather than resolving the plugin on every call. iOS
-//! and Android use real system sensors, desktop has no sensor, and the browser
-//! uses Generic Sensor or `DeviceMotion`.
+//! `accelerometer` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::Accelerometer` rather than resolving the plugin on every call. iOS and Android
+//! use real system sensors, desktop has no sensor, and the browser uses Generic Sensor or
+//! `DeviceMotion`.
 //!
 //! <!-- {/p_accelerometerSummary} -->
 

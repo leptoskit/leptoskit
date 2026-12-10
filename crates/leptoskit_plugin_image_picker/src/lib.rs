@@ -1,12 +1,12 @@
 //! <!-- {=p_image_pickerSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_image_picker` as a direct dependency and select the
-//! `image-picker` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. The user picks one library image or video; the app receives a
-//! temporary URI and metadata under a size limit, never a persistent gallery
-//! grant. Camera capture is deferred to a later `camera` plugin.
+//! `image-picker` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`). The user picks one library image or
+//! video; the app receives a temporary URI and metadata under a size limit, never a
+//! persistent gallery grant. For live camera capture, use `leptoskit_plugin_camera`.
 //!
 //! <!-- {/p_image_pickerSummary} -->
 //!

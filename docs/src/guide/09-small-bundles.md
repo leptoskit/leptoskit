@@ -1,6 +1,6 @@
 # Small bundles
 
-Every byte of wasm is a byte the browser downloads, compiles, and runs before your page responds, and in a native app it is a byte that travels over the air with each update. leptos gives you two big levers for shipping less: render on the server so the client only hydrates, and hydrate only the islands that are interactive. leptoskit makes each one a line in `leptoskit.toml`, compiles the result as small as it goes, and tells you what you shipped.
+Every byte of wasm is a byte the browser downloads, compiles, and runs before your page responds, and in a native app it is a byte that travels over the air with each update. leptoskit gives you two big levers for shipping less: render on the server so the client only hydrates, and hydrate only the islands that are interactive. Each one is a line in `leptoskit.toml`; leptoskit compiles the result as small as it goes and tells you what you shipped.
 
 ## Pick a render mode
 
@@ -15,7 +15,7 @@ render = "islands"
 | `"ssr"`     | the server renders every page, the browser hydrates all of it   | every component                 |
 | `"islands"` | the server renders every page, the browser hydrates the islands | only the `#[island]` components |
 
-When `render` is omitted from `leptoskit.toml`, the config default is `"csr"`. New projects from `leptoskit new` set `"ssr"` explicitly; leave that alone unless you intend a client-only build. The two server-rendering modes follow the convention every leptos app already uses: leptoskit builds the server package with its `ssr` feature and the wasm client with its `hydrate` feature, and in islands mode turns on `leptos/islands` for both. Since the mode is set in one place, the server and the client can't disagree about it.
+When `render` is omitted from `leptoskit.toml`, the config default is `"csr"`. New projects from `leptoskit new` set `"ssr"` explicitly; leave that alone unless you intend a client-only build. In server-rendering modes, leptoskit builds the server package with its `ssr` feature and the wasm client with its `hydrate` feature, and in islands mode turns on `leptoskit/islands` (or `leptoskit_web/hydrate`) for both. Since the mode is set in one place, the server and the client can't disagree about it.
 
 ## An islands app
 
@@ -31,60 +31,60 @@ path = "src/main.rs"
 required-features = ["ssr"]
 
 [dependencies]
-leptos = { version = "0.9.0-rc0", features = ["islands"] }
-leptos_router = "0.9.0-rc0"
+leptoskit = "0.4"
+leptoskit_web = "0.4"
 serde = { version = "1", features = ["derive"] }
-wasm-bindgen = "=0.2.129"
-leptoskit = { version = "0.1", features = ["server"], optional = true }
+serde_json = "1"
+wasm-bindgen = { version = "=0.2.129", optional = true }
+console_error_panic_hook = { version = "0.1", optional = true }
 
 [features]
-ssr = ["dep:leptoskit", "leptos/ssr", "leptos_router/ssr"]
-hydrate = ["leptos/hydrate"]
+ssr = ["leptoskit/server", "leptoskit_web/axum"]
+hydrate = [
+	"dep:console_error_panic_hook",
+	"dep:wasm-bindgen",
+	"leptoskit/hydrate",
+	"leptoskit/islands",
+	"leptoskit_web/hydrate",
+]
 ```
 
-`render = "islands"` turns `leptos/islands` on for leptoskit's builds whatever the manifest says. Keep it in `Cargo.toml` too, because `cargo check` and rust-analyzer don't read `leptoskit.toml`, and `#[island]` doesn't compile without it. Island props cross from the server to the client as JSON, so the crate depends on `serde` directly.
+`render = "islands"` turns `leptoskit/islands` on for leptoskit's builds whatever the manifest says. Keep it in `Cargo.toml` too, so `cargo check` and rust-analyzer resolve islands identically. Island props cross from the server to the client as JSON, so the crate depends on `serde` and `serde_json`.
 
-The server side is one dependency. `leptoskit`'s `server` feature re-exports `axum`, `tokio`, `tower`, `tower-http`, and `leptos_axum` under `leptoskit::server`, at the versions leptoskit was built against, so the crate names none of them itself (see [one dependency for the server](04-building.md#one-dependency-for-the-server)). `leptos` stays a dependency of its own because its macros expand to `::leptos::` paths, which only a direct dependency resolves.
+The server side comes through one dependency: `leptoskit`'s `server` feature re-exports `axum`, `tokio`, `tower`, `tower-http`, and `LeptoskitRoutes` under `leptoskit::server`, at the exact versions leptoskit was built against (see [one dependency for the server](04-building.md#one-dependency-for-the-server)).
 
-The client entry point hydrates the islands, and nothing else:
+The client entry point registers and hydrates the islands, and nothing else:
 
 ```rust,ignore
-#[cfg(feature = "hydrate")]
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn hydrate() {
+pub fn hydrate_islands() {
 	console_error_panic_hook::set_once();
-	leptos::mount::hydrate_islands();
+	app::register_islands();
+	leptoskit::web::hydrate_islands();
 }
 ```
 
-The shell asks `HydrationScripts` for the islands loader:
+On the server, `ShellOptions::from_env().islands(true)` tells `leptoskit_web`'s SSR shell to emit the selective islands loader script rather than full-page hydration. The server mounts routes with `LeptoskitRoutes`, serves the built site behind them with [`static_files`](https://docs.rs/leptoskit_axum/latest/leptoskit_axum/fn.static_files.html), and hands the router to [`serve_listener`](https://docs.rs/leptoskit_axum/latest/leptoskit_axum/fn.serve_listener.html), which stops cleanly on Ctrl-C or `SIGTERM`:
 
 ```rust,ignore
-<HydrationScripts options islands=true />
-```
-
-The server renders the routes and serves the built site behind them with [`static_files`](https://docs.rs/leptoskit_axum/latest/leptoskit_axum/fn.static_files.html), then hands the router to [`serve_listener`](https://docs.rs/leptoskit_axum/latest/leptoskit_axum/fn.serve_listener.html), which stops cleanly on Ctrl-C or `SIGTERM`:
-
-```rust,ignore
-use leptoskit::server::leptos_axum::LeptosRoutes;
-use leptoskit::server::leptos_axum::generate_route_list;
+use leptoskit::server::LeptoskitRoutes as _;
+use leptoskit::server::axum::Router;
 use leptoskit::server::tokio;
+use leptoskit::web::ShellOptions;
+use leptoskit::web::SsrOptions;
 
-let options = get_configuration(None)?.leptos_options;
-let address = options.site_addr;
-let site_root = std::path::PathBuf::from(options.site_root.as_ref());
-let app = leptoskit::server::axum::Router::new()
-	.leptos_routes(&options, generate_route_list(App), {
-		let options = options.clone();
-		move || shell(options.clone())
-	})
-	.fallback_service(leptoskit::server::static_files(&site_root))
-	.with_state(options);
+let shell = ShellOptions::from_env().islands(true);
+let ssr = SsrOptions::new(shell);
+let app = Router::new()
+	.leptoskit_routes(ssr.clone(), ["/"], crate::app::notes_page)
+	.leptoskit_routes(ssr, ["/lab"], crate::app::lab_page)
+	.fallback_service(leptoskit::server::static_files(&site_root));
 let listener = tokio::net::TcpListener::bind(address).await?;
 leptoskit::server::serve_listener(listener, app).await?;
 ```
 
-`leptoskit dev` and `leptoskit serve` start that binary with `LEPTOS_OUTPUT_NAME`, `LEPTOS_SITE_ROOT`, `LEPTOS_SITE_PKG_DIR`, `LEPTOS_SITE_ADDR`, and `LEPTOS_ENV` set, so `get_configuration(None)` finds the built site with no `[package.metadata.leptos]` table. To run it yourself in production, set the same variables: `LEPTOS_SITE_ROOT` is the `--out` directory and `LEPTOS_OUTPUT_NAME` is the client's library name.
+`leptoskit dev` and `leptoskit serve` start that binary with `LEPTOSKIT_OUTPUT_NAME`, `LEPTOSKIT_SITE_ROOT`, `LEPTOSKIT_SITE_PKG_DIR`, `LEPTOSKIT_SITE_ADDR`, and `LEPTOSKIT_ENV` set, so `ShellOptions::from_env()` finds the built site automatically. To run it yourself in production, set `LEPTOSKIT_SITE_ROOT` to the `--out` directory and `LEPTOSKIT_OUTPUT_NAME` to the client's library name.
 
 Mark a component `#[island]` only when it needs to run in the browser. Everything else, including the components that wrap islands, renders on the server and never reaches the wasm.
 
@@ -171,15 +171,15 @@ Islands keep static content out of the wasm. Code splitting goes further: an isl
 
 Splitting is enabled by default. Mark the code that can wait; no build switch or extra CLI is needed. Clients without lazy code skip the splitting phase and generate no chunk loader or manifest.
 
-leptos has three ways to mark code lazy, and leptoskit handles all of them:
+leptoskit has three ways to mark code lazy:
 
 - **`#[island(lazy)]`**: the island's code loads when a page that renders it hydrates.
-- **`#[lazy]`** on a function: its code loads the first time it's called.
-- **Lazy routes**, `#[lazy_route]` on an `impl LazyRoute`: the route's data and view load when you navigate to it.
+- **`#[leptoskit::lazy]`** on a function: its code loads the first time it's called.
+- **Lazy file routes**: `#[lazy]` (or `pub async fn page`) on a route page loads its view when you navigate to it (see [Lazy routes and code splitting](10-file-routes.md#lazy-routes-and-code-splitting)).
 
-With `split` on, leptoskit links the client with `-Clink-args=--emit-relocs`, runs [wasm-split](https://github.com/WorldSEnder/wasm-split-prototype) over it in process, writes the chunks, their loader, and `__wasm_split_manifest.json` into `pkg/`, and only then runs wasm-bindgen. Release builds run `wasm-opt -Oz` over every chunk too. When the server calls a `#[lazy]` function while rendering, `HydrationScripts` reads the manifest and preloads that function's chunk. This needs `leptos_meta`'s `<MetaTags/>` in your shell. A lazy island's chunk loads while the island hydrates.
+With `split` on, leptoskit links the client with `-Clink-args=--emit-relocs`, runs [wasm-split](https://github.com/WorldSEnder/wasm-split-prototype) over it in process, writes the chunks, their loader, and `__wasm_split_manifest.json` into `pkg/`, and only then runs wasm-bindgen. Release builds run `wasm-opt -Oz` over every chunk too. When the server renders a route or calls a `#[lazy]` function, `leptoskit_web`'s SSR shell reads the manifest and emits preload links for its chunks in the document `<head>`. A lazy island's chunk loads while the island hydrates.
 
-In the `islands` example, the colour mixer on `/lab` is `#[island(lazy)]`. With the default `optimize = "fast"`, building it as an ordinary island puts the initial load at 86.8 KiB brotli-compressed on every page. Split, the notes page loads 78.7 KiB and never fetches the mixer's 25.5 KiB chunk. That's 9% less on every page that doesn't use the mixer.
+In the `islands` example, the colour mixer on `/lab` is a lazy island. With the default `optimize = "fast"`, building it as an ordinary island puts the initial load at 86.8 KiB brotli-compressed on every page. Split, the notes page loads 78.7 KiB and never fetches the mixer's 25.5 KiB chunk. That's 9% less on every page that doesn't use the mixer.
 
 Lazy code needs splitting to run: without wasm-split, the client imports a chunk loader that doesn't exist, and the page fails to load. So a build with `#[lazy]` code and `split = false` stops and tells you to turn it on, rather than shipping a broken page.
 
@@ -187,7 +187,7 @@ Lazy code needs splitting to run: without wasm-split, the client imports a chunk
 
 `CARGO_ENCODED_RUSTFLAGS` takes precedence over `RUSTFLAGS` and has the same requirement. Clients without lazy code still build with either variable set. Set `[bundle] split = false` to disable splitting explicitly; lazy code then produces an actionable build error.
 
-Choose boundaries around optional screens and expensive interactions, rather than every small component. Keep the first screen's essential code eager. Start route data loading alongside code loading, as Leptos's [`LazyRoute`](https://book.leptos.dev/deployment/binary_size.html#lazy_route) does, so a chunk download does not delay the start of the data request. A smaller initial transfer is useful evidence, but measure first interaction and navigation latency in the browser before claiming a faster load.
+Choose boundaries around optional screens and expensive interactions, rather than every small component. Keep the first screen's essential code eager, and start route data loading alongside code loading so a chunk download does not delay the start of the data request. A smaller initial transfer is useful evidence, but measure first interaction and navigation latency in the browser before claiming a faster load.
 
 ### Native apps and code push
 

@@ -1,4 +1,4 @@
-//! `<PersonalAccessTokens />` creation sheet and active token manager for
+//! [`PersonalAccessTokens`] creation sheet and active token manager for
 //! headless AI clients, scripts, CI, and xAI Responses API integrations.
 
 use std::sync::Arc;

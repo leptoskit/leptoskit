@@ -267,67 +267,60 @@ patch)
 			' "$FAKE_STATE" >"$tmp"
 			mv "$tmp" "$FAKE_STATE"
 		fi
-		python3 - "$FAKE_STATE" "$bucket" "$key" "$patch_file" <<'JSON_PATCH_PY'
-import copy, json, sys
-
-state_path, bucket, key, patch_path = sys.argv[1:5]
-with open(state_path, "r", encoding="utf-8") as fh:
-    state = json.load(fh)
-with open(patch_path, "r", encoding="utf-8") as fh:
-    ops = json.load(fh)
-
-doc = copy.deepcopy(state[bucket][key])
-
-def unescape(seg: str) -> str:
-    return seg.replace("~1", "/").replace("~0", "~")
-
-def resolve_parent(obj, path: str):
-    if not path.startswith("/"):
-        raise ValueError(f"invalid path: {path}")
-    parts = [unescape(p) for p in path[1:].split("/")]
-    cur = obj
-    for seg in parts[:-1]:
-        if not isinstance(cur, dict) or seg not in cur:
-            return None, None
-        cur = cur[seg]
-    return cur, parts[-1]
-
-for op in ops:
-    kind = op["op"]
-    path = op["path"]
-    parent, leaf = resolve_parent(doc, path)
-    if parent is None or not isinstance(parent, dict):
-        print(f'Error from server (Invalid): the server rejected our request due to an error in our request (missing path {path})', file=sys.stderr)
-        sys.exit(1)
-    if kind == "test":
-        if leaf not in parent or parent[leaf] != op["value"]:
-            if path == "/metadata/resourceVersion":
-                print('Error from server (Conflict): Operation cannot be fulfilled on deployments.apps "control": the object has been modified (409)', file=sys.stderr)
-            else:
-                print(f'Error from server (Invalid): the server rejected our request due to an error in our request (test operation failed at {path}, 422)', file=sys.stderr)
-            sys.exit(1)
-    elif kind == "add":
-        parent[leaf] = op["value"]
-    elif kind == "replace":
-        if leaf not in parent:
-            print(f'Error from server (Invalid): missing path {path} for replace (422)', file=sys.stderr)
-            sys.exit(1)
-        parent[leaf] = op["value"]
-    elif kind == "remove":
-        if leaf not in parent:
-            print(f'Error from server (Invalid): missing path {path} for remove (422)', file=sys.stderr)
-            sys.exit(1)
-        del parent[leaf]
-    else:
-        print(f'Error from server (Invalid): unsupported json patch op {kind}', file=sys.stderr)
-        sys.exit(1)
-
-meta = doc.setdefault("metadata", {})
-meta["resourceVersion"] = str(int(meta.get("resourceVersion", "1")) + 1)
-state[bucket][key] = doc
-with open(state_path + ".tmp", "w", encoding="utf-8") as fh:
-    json.dump(state, fh)
-JSON_PATCH_PY
+		jq --arg b "$bucket" --arg k "$key" --slurpfile ops "$patch_file" '
+			def unescape: gsub("~1"; "/") | gsub("~0"; "~");
+			def parse_ptr:
+				if startswith("/") then (.[1:] | split("/") | map(unescape))
+				else error("invalid path: " + .) end;
+			def apply_op($op):
+				. as $doc
+				| ($op.path | parse_ptr) as $parts
+				| ($parts[:-1]) as $parent_path
+				| ($parts[-1]) as $leaf
+				| (reduce $parent_path[] as $seg ({ok: true, cur: $doc};
+					if .ok and (.cur | type) == "object" and (.cur | has($seg)) then
+						{ok: true, cur: .cur[$seg]}
+					else
+						{ok: false, cur: null}
+					end
+				)) as $walk
+				| if ($walk.ok | not) or ($walk.cur | type) != "object" then
+					error("Error from server (Invalid): the server rejected our request due to an error in our request (missing path " + $op.path + ")")
+				elif $op.op == "test" then
+					if (($walk.cur | has($leaf)) | not) or $walk.cur[$leaf] != $op.value then
+						if $op.path == "/metadata/resourceVersion" then
+							error("Error from server (Conflict): Operation cannot be fulfilled on deployments.apps \"control\": the object has been modified (409)")
+						else
+							error("Error from server (Invalid): the server rejected our request due to an error in our request (test operation failed at " + $op.path + ", 422)")
+						end
+					else $doc end
+				elif $op.op == "add" then
+					setpath($parts; $op.value)
+				elif $op.op == "replace" then
+					if ($walk.cur | has($leaf)) | not then
+						error("Error from server (Invalid): missing path " + $op.path + " for replace (422)")
+					else setpath($parts; $op.value) end
+				elif $op.op == "remove" then
+					if ($walk.cur | has($leaf)) | not then
+						error("Error from server (Invalid): missing path " + $op.path + " for remove (422)")
+					else delpaths([$parts]) end
+				else
+					error("Error from server (Invalid): unsupported json patch op " + $op.op)
+				end;
+			. as $state
+			| try (
+				(reduce $ops[0][] as $op ($state[$b][$k]; apply_op($op))) as $doc
+				| ($doc | .metadata = ((.metadata // {}) | .resourceVersion = (((.resourceVersion // "1") | tonumber) + 1 | tostring))) as $updated
+				| {ok: true, state: ($state | .[$b][$k] = $updated)}
+			) catch {ok: false, err: .}
+		' "$FAKE_STATE" >"$FAKE_STATE.patch"
+		if [ "$(jq -r '.ok' "$FAKE_STATE.patch")" != "true" ]; then
+			jq -r '.err' "$FAKE_STATE.patch" >&2
+			rm -f "$FAKE_STATE.patch"
+			exit 1
+		fi
+		jq -c '.state' "$FAKE_STATE.patch" >"$FAKE_STATE.tmp"
+		rm -f "$FAKE_STATE.patch"
 		mv "$FAKE_STATE.tmp" "$FAKE_STATE"
 		printf 'patch %s %s/%s\n' "$kind" "$ns" "$name" >>"$FAKE_MUTATION_LOG"
 		exit 0
@@ -530,7 +523,7 @@ run_adapter() {
 		FAKE_NOTIFY_MUTATE_MARKER_AT="${TEST_NOTIFY_MUTATE_MARKER_AT:-}" \
 		FAKE_ACTIVE_JOB_TICKS="${TEST_ACTIVE_JOB_TICKS:-0}" \
 		CLOUD_RELEASE_CURL="${TEST_CURL:-curl}" \
-		CLOUD_RELEASE_NOTIFIER="${TEST_NOTIFIER:-$root/setup/scripts/notify_cloud_secret_change.py}" \
+		CLOUD_RELEASE_NOTIFIER="${TEST_NOTIFIER:-$root/setup/scripts/notify_cloud_secret_change.sh}" \
 		CLOUD_RELEASE_READYZ_ATTEMPTS="${TEST_READYZ_ATTEMPTS:-3}" \
 		CLOUD_RELEASE_READYZ_SLEEP_SECONDS="${TEST_READYZ_SLEEP:-0}" \
 		GITHUB_STEP_SUMMARY="${TEST_STEP_SUMMARY:-}" \
@@ -921,7 +914,17 @@ fi
 
 # --- Test 5b: LK_DEPLOY_VERIFY_SMTP=1 fails preflight and live rollout BEFORE any cluster mutation when SMTP refuses connection ---
 setup_case "smtp-preflight-refused"
-closed_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); p=s.getsockname()[1]; s.close(); print(p)')"
+closed_port=""
+for _ in $(seq 1 64); do
+	candidate=$((32768 + (RANDOM % 28232)))
+	probe_rc=0
+	curl --silent --connect-timeout 1 --max-time 1 "http://127.0.0.1:${candidate}/" >/dev/null 2>&1 || probe_rc=$?
+	if [ "$probe_rc" -eq 7 ]; then
+		closed_port="$candidate"
+		break
+	fi
+done
+[ -n "$closed_port" ] || fail_case "Could not find a closed loopback port"
 cp "$case_dir/state.json" "$case_dir/before.json"
 TEST_PREFLIGHT=1 TEST_VERIFY_SMTP=1 TEST_SMTP="smtps://cloud:CANARY-SMTP-PASS@127.0.0.1:${closed_port}" run_adapter
 if [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&

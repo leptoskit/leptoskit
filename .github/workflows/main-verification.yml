@@ -4,7 +4,7 @@ name: main verification
 # Pull requests keep ci.yml fast (Linux formatting, clippy, and core unit/runtime
 # tests); every push to main verifies Linux shards, compiled Wasm guests, browser
 # suites, macOS, Windows, iOS simulator, and Android emulator (including end-to-end
-# signed code push and rollback).
+# signed code push and rollback). Each job is scoped to finish within ~20 minutes.
 
 on:
   push:
@@ -75,12 +75,18 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['linux-shards'] }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         shard:
           - workspace
+          - cloud-core
+          - cloud-control
+          - cloud-apps
+          - services
+          - plugins
+          - examples
           - cli
           - database
           - compile-errors
@@ -105,8 +111,37 @@ jobs:
         with:
           persist-credentials: false
 
+      # Some runners reach the Ubuntu archive mirror at a crawl: a shard spent
+      # 37 of its 40 minutes downloading these packages on 2026-12-09 while
+      # the others took under a minute. The downloads are kept in the Actions
+      # cache, once per runner image and package set, so a slow mirror costs
+      # only the run that fills it.
+      - name: name the apt download cache
+        id: apt-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$SHARD" in
+            compile-errors | plugins) set_name=base ;;
+            *) set_name=services ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/apt-archives/partial"
+          {
+            echo "set=$set_name"
+            echo "key=main-linux-apt-$set_name-${ImageOS:-image}-${ImageVersion:-unknown}-$RUNNER_ARCH"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: restore apt downloads
+        id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: ${{ steps.apt-key.outputs.key }}
+
       - name: install native libraries and test services
         shell: bash
+        env:
+          APT_SET: ${{ steps.apt-key.outputs.set }}
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -114,7 +149,7 @@ jobs:
             build-essential pkg-config libssl-dev cmake clang libclang-dev
             libgtk-4-dev libasound2-dev xvfb dbus-x11 xdotool at-spi2-core fonts-dejavu-core
           )
-          if [ "$SHARD" != "compile-errors" ]; then
+          if [ "$APT_SET" = services ]; then
             # Extension packages follow the image's default major. ubuntu-latest
             # is 26.04, whose `postgresql` metapackage is 18; the 16 packages
             # from 24.04 are not in that archive.
@@ -131,7 +166,23 @@ jobs:
               nats-server
             )
           fi
-          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          archives="$RUNNER_TEMP/apt-archives"
+          # apt downloads as `_apt`, which needs to own the partial directory.
+          sudo chown _apt "$archives/partial"
+          sudo apt-get install -y --no-install-recommends \
+            -o "Dir::Cache::Archives=$archives" \
+            -o APT::Keep-Downloaded-Packages=true \
+            "${packages[@]}"
+          # The cache save runs as the runner user.
+          sudo rm -rf "$archives/partial" "$archives/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$archives"
+
+      - name: save apt downloads
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: ${{ steps.apt-key.outputs.key }}
 
       - name: install rust
         uses: ./.github/actions/rust
@@ -142,20 +193,27 @@ jobs:
           prefix-key: main-linux-${{ matrix.shard }}
           cache-on-failure: false
 
-      - name: fetch crates for offline compile-fail fixtures
-        if: matrix.shard == 'compile-errors'
+      - name: fetch crates for offline tests
+        if: >-
+          matrix.shard == 'compile-errors'
+          || matrix.shard == 'cloud-core'
+          || matrix.shard == 'cloud-apps'
+          || matrix.shard == 'services'
+          || matrix.shard == 'workspace'
         shell: bash
         run: |
           set -euo pipefail
           test_host="$(rustc -vV | sed -n 's/^host: //p')"
-          cargo fetch --locked --target "$test_host"
+          cargo fetch --locked --target "$test_host" --target wasm32-unknown-unknown
 
       - name: run shard tests
         shell: bash
         run: |
           set -euo pipefail
-          if [ "$SHARD" = "workspace" ]; then
-            bash setup/scripts/run_displayed.sh bash setup/scripts/test-shard.sh workspace --no-fail-fast
+          if [ "$SHARD" = "workspace" ] || [ "$SHARD" = "plugins" ]; then
+            bash setup/scripts/run_displayed.sh bash setup/scripts/test-shard.sh "$SHARD" --no-fail-fast
+          elif [ "$SHARD" = "examples" ]; then
+            bash setup/scripts/run_displayed.sh bash setup/scripts/test-shard.sh examples --no-fail-fast
             bash setup/scripts/run_displayed.sh cargo test --locked --manifest-path examples/file_routes/Cargo.toml
             cargo test --locked --manifest-path examples/dev_client/Cargo.toml
             cargo test --locked --manifest-path devtools/Cargo.toml
@@ -168,7 +226,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['linux-guests-and-jni'] }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 40
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -313,7 +371,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['linux-wasm-and-browser'] }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 40
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -403,18 +461,55 @@ jobs:
             --package leptoskit_plugin_video \
             --package leptoskit_sensor
 
-  macos:
-    name: macOS Clippy, AppKit/plugins, platform probe, and Swift bridge
+  macos-clippy:
+    name: macOS Clippy (${{ matrix.shard }})
     needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos'] }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-clippy'] }}
     runs-on: macos-latest
-    # macOS runners are short on capacity and slow: this job has taken up
-    # to 106 minutes when its steps all passed.
-    timeout-minutes: 180
-    # Package.swift links the host static library for macOS 14. The runner's
-    # rustc otherwise records the SDK version (26.5), and ld warns once per
-    # object. That flood is what ran this job into its time limit.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - cloud-and-cli
+          - data-and-plugins
+          - core-and-examples
     env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-macos-clippy-${{ matrix.shard }}
+          cache-on-failure: false
+
+      - name: lint macOS host shard
+        shell: bash
+        run: bash setup/scripts/clippy.sh --shard "$SHARD"
+
+  macos-tests:
+    name: macOS AppKit, plugin tests, and platform probe
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-tests'] }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - name: checkout repository
@@ -428,12 +523,8 @@ jobs:
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: main-macos
+          prefix-key: main-macos-tests
           cache-on-failure: false
-
-      - name: lint macOS host
-        shell: bash
-        run: bash setup/scripts/clippy.sh
 
       - name: run macOS platform shard and probe
         shell: bash
@@ -442,6 +533,35 @@ jobs:
           bash setup/scripts/test-shard.sh macos --no-fail-fast
           cargo run --locked --release --package platform_probe
 
+  macos-swift-bridge:
+    name: macOS SwiftLint and Swift bridge tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-swift-bridge'] }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    # Package.swift links the host static library for macOS 14. The runner's
+    # rustc otherwise records the SDK version (26.5), and ld warns once per
+    # object.
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-macos-swift-bridge
+          cache-on-failure: false
+
       - name: lint Swift
         shell: bash
         run: |
@@ -449,7 +569,7 @@ jobs:
           command -v swiftlint >/dev/null || brew install swiftlint
           swiftlint lint --strict --config .swiftlint.yml
 
-      - name: test Swift bridge and Apple plugin packages
+      - name: test Swift bridge
         shell: bash
         run: |
           set -euo pipefail
@@ -458,50 +578,72 @@ jobs:
           cargo build --locked --package leptoskit_bridge_ffi --features async-host
           rust_lib="$PWD/target/debug"
           swift test --package-path crates/leptoskit_bridge_ffi -Xlinker -L -Xlinker "$rust_lib"
-          sim_sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-          for manifest in crates/leptoskit_plugin_*/Package.swift crates/leptoskit_sensor/Package.swift; do
-            plugin="$(dirname "$manifest")"
-            if [ -d "$plugin/apple-tests" ] || [ -d "$plugin/tests/apple" ]; then
-              swift test --package-path "$plugin" -Xlinker -L -Xlinker "$rust_lib"
-            else
-              swift build --package-path "$plugin" -Xlinker -L -Xlinker "$rust_lib"
-            fi
-            swift build --package-path "$plugin" \
-              --triple arm64-apple-ios17.0-simulator \
-              --sdk "$sim_sdk"
-          done
 
-  macos-cli:
-    name: macOS CLI tests
-    needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-cli'] }}
+      - name: upload Swift bridge static library
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-swift-bridge-lib
+          retention-days: 1
+          path: target/debug/libleptoskit_bridge_ffi.a
+
+  macos-swift-plugins:
+    name: Apple Swift plugins (${{ matrix.shard }}/4)
+    needs:
+      - gate
+      - macos-swift-bridge
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-swift-plugins'] && needs.macos-swift-bridge.result != 'failure' && needs.macos-swift-bridge.result != 'cancelled' }}
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      SHARD: ${{ matrix.shard }}
     steps:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
-      - name: install rust
+      - name: download prebuilt Swift bridge static library
+        if: ${{ needs.macos-swift-bridge.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-swift-bridge-lib
+          path: target/debug
+
+      - name: install rust if bridge library artifact was skipped
+        if: ${{ needs.macos-swift-bridge.result != 'success' }}
         uses: ./.github/actions/rust
 
-      - name: cache rust artifacts
+      - name: cache rust artifacts if bridge library artifact was skipped
+        if: ${{ needs.macos-swift-bridge.result != 'success' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: main-macos-cli
+          shared-key: main-macos-swift-plugins
           cache-on-failure: false
 
-      - name: run macOS CLI shard
+      - name: test Apple Swift plugin slice
         shell: bash
-        run: bash setup/scripts/test-shard.sh macos-cli --no-fail-fast
+        env:
+          SKIP_BRIDGE_BUILD: ${{ needs.macos-swift-bridge.result == 'success' && '1' || '0' }}
+        run: bash setup/scripts/apple_swift_plugins.sh "$SHARD" 4
 
-  windows:
-    name: Windows Clippy, Win32/plugins, and platform probe
+  macos-cli-lib:
+    name: macOS CLI unit tests
     needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows'] }}
-    runs-on: windows-latest
-    timeout-minutes: 90
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-cli-lib'] }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -514,14 +656,106 @@ jobs:
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: main-windows
+          prefix-key: main-macos-cli-lib
           cache-on-failure: false
 
-      - name: lint Windows host
+      - name: run macOS CLI unit tests
         shell: bash
-        run: bash setup/scripts/clippy.sh
+        run: bash setup/scripts/test-shard.sh macos-cli --lib --bins --no-fail-fast
 
-      - name: run Windows platform shard and probe
+  macos-cli-tests:
+    name: macOS CLI integration tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['macos-cli-tests'] }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-macos-cli-tests
+          cache-on-failure: false
+
+      - name: run macOS CLI integration tests
+        shell: bash
+        run: bash setup/scripts/test-shard.sh macos-cli --tests --no-fail-fast
+
+  windows-clippy:
+    name: Windows Clippy (${{ matrix.shard }})
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows-clippy'] }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - cloud-and-cli
+          - data-and-plugins
+          - core-and-examples
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-windows-clippy-${{ matrix.shard }}
+          cache-on-failure: false
+
+      - name: lint Windows host shard
+        shell: bash
+        run: bash setup/scripts/clippy.sh --shard "$SHARD"
+
+  windows-tests:
+    name: Windows Win32 and plugin tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows-tests'] }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-windows-tests
+          cache-on-failure: false
+
+      - name: run Windows platform shard
         shell: bash
         run: |
           set -euo pipefail
@@ -529,14 +763,16 @@ jobs:
             export PATH="/c/Strawberry/perl/bin:$PATH"
           fi
           bash setup/scripts/test-shard.sh windows --no-fail-fast
-          cargo run --locked --release --package platform_probe
 
-  windows-cli:
-    name: Windows CLI and app broker tests
+  windows-probe:
+    name: Windows platform probe
     needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows-cli'] }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows-probe'] }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
     steps:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -549,26 +785,135 @@ jobs:
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: main-windows-cli
+          prefix-key: main-windows-probe
           cache-on-failure: false
 
-      - name: run Windows CLI shard
+      - name: run Windows platform probe
         shell: bash
         run: |
           set -euo pipefail
           if [ -d /c/Strawberry/perl/bin ]; then
             export PATH="/c/Strawberry/perl/bin:$PATH"
           fi
-          bash setup/scripts/test-shard.sh windows-cli --no-fail-fast
+          cargo run --locked --release --package platform_probe
 
-  ios:
-    name: iOS Clippy, simulator probe, and mobile code push
+  windows-cli-lib:
+    name: Windows CLI and app unit tests
     needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios'] }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows-cli-lib'] }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-windows-cli-lib
+          cache-on-failure: false
+
+      - name: run Windows CLI unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /c/Strawberry/perl/bin ]; then
+            export PATH="/c/Strawberry/perl/bin:$PATH"
+          fi
+          bash setup/scripts/test-shard.sh windows-cli --lib --bins --no-fail-fast
+
+  windows-cli-tests:
+    name: Windows CLI and app broker integration tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows-cli-tests'] }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-windows-cli-tests
+          cache-on-failure: false
+
+      - name: run Windows CLI integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d /c/Strawberry/perl/bin ]; then
+            export PATH="/c/Strawberry/perl/bin:$PATH"
+          fi
+          bash setup/scripts/test-shard.sh windows-cli --tests --no-fail-fast
+
+  ios-clippy:
+    name: iOS Clippy (${{ matrix.shard }})
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios-clippy'] }}
     runs-on: macos-latest
-    # The simulator journey alone has taken 13 to 63 minutes on these runners,
-    # and a whole job ran 120 minutes on 2026-12-08 with every step passing.
-    timeout-minutes: 180
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - cloud-and-cli
+          - data-and-plugins
+          - core-and-examples
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+        with:
+          targets: aarch64-apple-ios
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-ios-clippy-${{ matrix.shard }}
+          cache-on-failure: false
+
+      - name: lint iOS target shard
+        shell: bash
+        run: bash setup/scripts/clippy.sh --shard "$SHARD" aarch64-apple-ios
+
+  ios-probe:
+    name: iOS simulator platform probe
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios-probe'] }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
     steps:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -584,7 +929,7 @@ jobs:
             | sort_by(.version | split(".") | map(tonumber)) | last
             | "\(.identifier) \([.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+$"))]
               | sort_by(.name | ltrimstr("iPhone ") | tonumber) | last | .identifier)"')
-          udid="$(xcrun simctl create "Leptoskit iOS verification" "$device_type" "$runtime")"
+          udid="$(xcrun simctl create "Leptoskit iOS probe" "$device_type" "$runtime")"
           xcrun simctl boot "$udid"
           echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
           echo "SIMULATOR_BOOT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -592,25 +937,18 @@ jobs:
       - name: install rust
         uses: ./.github/actions/rust
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios-sim
 
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: main-ios
+          prefix-key: main-ios-probe
           cache-on-failure: false
-
-      - name: lint iOS target
-        shell: bash
-        run: bash setup/scripts/clippy.sh aarch64-apple-ios
 
       - name: wait for simulator boot
         shell: bash
         run: |
           set -euo pipefail
-          # Clippy runs while the simulator boots, so the deadline starts here.
-          # Measuring from the boot request lets the lint consume the 900 seconds
-          # and kill an already-booted device.
           booted="$(xcrun simctl list devices booted)"
           if [[ "$booted" == *"$SIMULATOR_UDID"* ]]; then
             echo "Simulator $SIMULATOR_UDID is booted ($(($(date +%s) - SIMULATOR_BOOT_STARTED)) seconds after boot started)"
@@ -635,17 +973,151 @@ jobs:
         shell: bash
         run: bash setup/scripts/ios_probe_run.sh
 
-      - name: run iOS simulator code push and rollback journey
+  ios-codepush-build:
+    name: iOS code push build CLI and runner
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios-codepush-build'] }}
+    runs-on: macos-latest
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-ios-codepush-build
+          cache-on-failure: false
+
+      - name: build CLI and mobile_codepush runner
+        shell: bash
+        run: cargo build --locked -p leptoskit_cli --bin leptoskit --example mobile_codepush
+
+      - name: upload CLI and mobile_codepush binaries
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-codepush-bins
+          retention-days: 1
+          path: |
+            target/debug/leptoskit
+            target/debug/examples/mobile_codepush
+
+  ios-codepush:
+    name: iOS simulator code push and rollback journey
+    needs:
+      - gate
+      - ios-codepush-build
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios-codepush'] && needs.ios-codepush-build.result != 'failure' && needs.ios-codepush-build.result != 'cancelled' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: boot iPhone simulator
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked -p leptoskit_cli --bin leptoskit
-          cargo run --locked -p leptoskit_cli --example mobile_codepush -- \
+          read -r runtime device_type < <(xcrun simctl list runtimes available --json | jq -er '
+            [.runtimes[] | select(.platform == "iOS")]
+            | sort_by(.version | split(".") | map(tonumber)) | last
+            | "\(.identifier) \([.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+$"))]
+              | sort_by(.name | ltrimstr("iPhone ") | tonumber) | last | .identifier)"')
+          udid="$(xcrun simctl create "Leptoskit iOS codepush" "$device_type" "$runtime")"
+          xcrun simctl boot "$udid"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          echo "SIMULATOR_BOOT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: install rust
+        uses: ./.github/actions/rust
+        with:
+          targets: aarch64-apple-ios-sim
+
+      - name: download prebuilt CLI and mobile_codepush runner
+        if: ${{ needs.ios-codepush-build.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ios-codepush-bins
+          path: target/debug
+
+      - name: build CLI and mobile_codepush runner if prebuilt artifact was skipped
+        if: ${{ needs.ios-codepush-build.result != 'success' }}
+        shell: bash
+        run: cargo build --locked -p leptoskit_cli --bin leptoskit --example mobile_codepush
+
+      - name: wait for simulator boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          booted="$(xcrun simctl list devices booted)"
+          if [[ "$booted" == *"$SIMULATOR_UDID"* ]]; then
+            echo "Simulator $SIMULATOR_UDID is booted ($(($(date +%s) - SIMULATOR_BOOT_STARTED)) seconds after boot started)"
+            exit 0
+          fi
+          boot_deadline=$(($(date +%s) + 900))
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b &
+          boot=$!
+          while kill -0 "$boot" 2>/dev/null; do
+            if [ "$(date +%s)" -ge "$boot_deadline" ]; then
+              kill "$boot"
+              echo "Simulator $SIMULATOR_UDID did not finish booting within 900 seconds" >&2
+              xcrun simctl list devices >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          wait "$boot"
+          echo "Simulator ready by $(($(date +%s) - SIMULATOR_BOOT_STARTED)) seconds after boot started"
+
+      - name: restore iOS code push cargo target cache
+        id: ios-codepush-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ${{ runner.temp }}/ios-codepush-target
+          key: main-ios-codepush-target-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            main-ios-codepush-target-${{ runner.os }}-
+
+      - name: run iOS simulator code push and rollback journey
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/ios-codepush-target
+        run: |
+          set -euo pipefail
+          chmod +x target/debug/leptoskit target/debug/examples/mobile_codepush
+          target/debug/examples/mobile_codepush \
             --platform ios \
             --device "$SIMULATOR_UDID" \
             --sdk-path . \
             --cli target/debug/leptoskit \
             --output "$RUNNER_TEMP/mobile-codepush-ios"
+
+      - name: save iOS code push cargo target cache
+        if: steps.ios-codepush-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ${{ runner.temp }}/ios-codepush-target
+          key: ${{ steps.ios-codepush-cache.outputs.cache-primary-key }}
 
       - name: retain iOS code push evidence
         if: always()
@@ -657,14 +1129,17 @@ jobs:
             ${{ runner.temp }}/mobile-codepush-ios/milestone.xcresult
           if-no-files-found: ignore
 
-  android:
-    name: Android Clippy, emulator probe, and mobile code push
+  android-clippy:
+    name: Android Clippy
     needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['android'] }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['android-clippy'] }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 35
     env:
       NDK_VERSION: 27.1.12297006
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - name: free disk space
         run: |
@@ -679,12 +1154,110 @@ jobs:
       - name: install rust
         uses: ./.github/actions/rust
         with:
-          targets: aarch64-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android
 
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: main-android
+          prefix-key: main-android-clippy
+          cache-on-failure: false
+
+      - name: install the Android NDK
+        shell: bash
+        run: bash setup/scripts/android_sdk_install.sh "ndk;${NDK_VERSION}"
+
+      - name: lint Android target
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          bash setup/scripts/clippy.sh aarch64-linux-android
+
+  android-probe:
+    name: Android emulator platform probe
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['android-probe'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NDK_VERSION: 27.1.12297006
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+        with:
+          targets: x86_64-linux-android
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-android-probe
+          cache-on-failure: false
+
+      - name: install the android sdk packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash setup/scripts/android_sdk_install.sh \
+            "ndk;${NDK_VERSION}" \
+            emulator "system-images;android-35;default;x86_64" platform-tools
+
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: run Android emulator platform probe
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: bash setup/scripts/android_emulator_journey.sh probe
+
+  android-codepush:
+    name: Android emulator code push and rollback journey
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['android-codepush'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NDK_VERSION: 27.1.12297006
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+        with:
+          targets: x86_64-linux-android
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: main-android-codepush
           cache-on-failure: false
 
       - name: install the android sdk packages
@@ -696,15 +1269,8 @@ jobs:
             "build-tools;36.0.0" "build-tools;37.0.0" \
             emulator "system-images;android-35;default;x86_64" platform-tools
 
-      - name: lint Android target
-        shell: bash
-        run: |
-          set -euo pipefail
-          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
-          bash setup/scripts/clippy.sh aarch64-linux-android
-
-      - name: build the CLI
-        run: cargo build --locked -p leptoskit_cli --bin leptoskit
+      - name: build CLI and mobile_codepush runner
+        run: cargo build --locked -p leptoskit_cli --bin leptoskit --example mobile_codepush
 
       - name: enable KVM
         run: |
@@ -712,8 +1278,19 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: run Android emulator platform probe and code push journey
+      - name: restore Android code push cargo target cache
+        id: android-codepush-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/android-codepush-target
+          key: main-android-codepush-target-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            main-android-codepush-target-${{ runner.os }}-
+
+      - name: run Android emulator code push journey
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/android-codepush-target
         with:
           api-level: 35
           arch: x86_64
@@ -722,7 +1299,14 @@ jobs:
           # journey is one file invoked once. A block here would run each line
           # without `set -e` or the NDK export, and its continuations would
           # arrive as arguments.
-          script: bash setup/scripts/android_emulator_journey.sh
+          script: bash setup/scripts/android_emulator_journey.sh codepush
+
+      - name: save Android code push cargo target cache
+        if: steps.android-codepush-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/android-codepush-target
+          key: ${{ steps.android-codepush-cache.outputs.cache-primary-key }}
 
       - name: retain Android code push evidence
         if: always()
@@ -741,12 +1325,24 @@ jobs:
       - linux-shards
       - linux-guests-and-jni
       - linux-wasm-and-browser
-      - macos
-      - macos-cli
-      - windows
-      - windows-cli
-      - ios
-      - android
+      - macos-clippy
+      - macos-tests
+      - macos-swift-bridge
+      - macos-swift-plugins
+      - macos-cli-lib
+      - macos-cli-tests
+      - windows-clippy
+      - windows-tests
+      - windows-probe
+      - windows-cli-lib
+      - windows-cli-tests
+      - ios-clippy
+      - ios-probe
+      - ios-codepush-build
+      - ios-codepush
+      - android-clippy
+      - android-probe
+      - android-codepush
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read

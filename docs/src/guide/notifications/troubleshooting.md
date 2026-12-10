@@ -167,15 +167,14 @@ In Rust the error is a `leptoskit_rpc::FnError`. A `400` arrives as `FnError::In
 
 ### `404`: not found
 
-| Message                                                         | Cause                                                                                                                  |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `no send with this idempotency key exists`                      | the key is wrong, or the send's record was deleted by retention                                                        |
-| `no notification with this id is in your inbox`                 | the id is wrong, belongs to someone else, or the row was deleted                                                       |
-| `no endpoint with this id is yours`                             | the device was already removed, or belongs to someone else                                                             |
-| `no live endpoint with this id is this person's`                | `send_test` or `test_campaign` named a device that is not that person's, or that a provider invalidated                |
-| `this enrollment is gone: …`                                    | a launch tried to renew an enrollment the server revoked. `reconcile` handles this for you and answers that it is gone |
-| `no campaign with this id exists`                               | the id is wrong                                                                                                        |
-| `this send was made before the service kept a send's message …` | `duplicate_send` on a send from an older version, which has nothing to copy                                            |
+| Message                                          | Cause                                                                                                                  |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `no send with this idempotency key exists`       | the key is wrong, or the send's record was deleted by retention                                                        |
+| `no notification with this id is in your inbox`  | the id is wrong, belongs to someone else, or the row was deleted                                                       |
+| `no endpoint with this id is yours`              | the device was already removed, or belongs to someone else                                                             |
+| `no live endpoint with this id is this person's` | `send_test` or `test_campaign` named a device that is not that person's, or that a provider invalidated                |
+| `this enrollment is gone: …`                     | a launch tried to renew an enrollment the server revoked. `reconcile` handles this for you and answers that it is gone |
+| `no campaign with this id exists`                | the id is wrong                                                                                                        |
 
 Another person's notification, endpoint, or send is always "not found", never "forbidden": the service does not confirm that something exists to someone who may not see it.
 

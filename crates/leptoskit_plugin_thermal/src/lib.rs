@@ -1,12 +1,12 @@
 //! <!-- {=p_thermalSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_thermal` as a direct dependency and select the
-//! `thermal` plugin in `native.plugins`; generated iOS, Android, and macOS
-//! hosts discover it from Cargo metadata. Guests enable the `guest` feature and
-//! reuse `guest::Thermal` rather than resolving the plugin on every call. A
-//! platform that cannot report its thermal state answers `Unknown` instead of
-//! pretending the device is cool, and Android's finer throttling status is kept
-//! alongside the shared four-level state.
+//! `thermal` plugin in
+//! `native.plugins`; generated iOS, Android, and macOS hosts discover it from Cargo
+//! metadata. Guests enable the `guest` feature and reuse `guest::Thermal` rather than
+//! resolving the plugin on every call. A platform that cannot report its thermal state
+//! answers `Unknown` instead of pretending the device is cool, and Android's finer
+//! throttling status is kept alongside the shared four-level state.
 //!
 //! <!-- {/p_thermalSummary} -->
 //!

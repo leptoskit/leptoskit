@@ -1,5 +1,5 @@
 //! The response checks against responses signed by another implementation
-//! (`tests/data/saml/make_fixtures.py`) and by the tests' own identity
+//! (`tests/data/saml/make_fixtures.sh`) and by the tests' own identity
 //! provider, which turns each knob a check looks at; and the request,
 //! metadata, and certificate handling.
 

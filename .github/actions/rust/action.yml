@@ -21,42 +21,87 @@ runs:
         EXTRA_TARGETS: ${{ inputs.targets }}
       run: |
         set -euo pipefail
-        if command -v python3 >/dev/null 2>&1; then
-          py=python3
-        else
-          py=python
-        fi
-        "$py" - <<'PY'
-        import os
-        import re
-        from pathlib import Path
-
-        text = Path(os.environ["GITHUB_WORKSPACE"], "rust-toolchain.toml").read_text()
-        channel = re.search(r'(?m)^channel = "([^"]+)"', text)
-        if channel is None:
-            raise SystemExit("rust-toolchain.toml has no channel")
-
-        def strings(section):
-            match = re.search(rf"(?m)^{section} = \[(.*?)\]", text, re.S)
-            if match is None:
-                return []
-            return re.findall(r'"([^"]+)"', match.group(1))
-
-        components = [item for item in strings("components") if item != "cargo"]
-        targets = strings("targets")
-        extra = [
-            item
-            for item in os.environ.get("EXTRA_TARGETS", "").replace(" ", ",").split(",")
-            if item
-        ]
-        for item in extra:
-            if item not in targets:
-                targets.append(item)
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-            output.write(f"channel={channel.group(1)}\n")
-            output.write(f"components={','.join(components)}\n")
-            output.write(f"targets={','.join(targets)}\n")
-        PY
+        parsed="$(
+          awk '
+            function extract_strings(buf, arr,    rest, val, n) {
+              n = 0
+              rest = buf
+              while (match(rest, /"[^"]+"/)) {
+                val = substr(rest, RSTART + 1, RLENGTH - 2)
+                arr[++n] = val
+                rest = substr(rest, RSTART + RLENGTH)
+              }
+              return n
+            }
+            {
+              sub(/\r$/, "")
+              if (in_section != "") {
+                buf = buf " " $0
+                if (index($0, "]") > 0) {
+                  sub(/\].*$/, "", buf)
+                  if (in_section == "components") comp_buf = buf
+                  else if (in_section == "targets") targ_buf = buf
+                  in_section = ""
+                  buf = ""
+                }
+                next
+              }
+              if ($0 ~ /^channel = "[^"]+"/) {
+                val = $0
+                sub(/^channel = "/, "", val)
+                sub(/".*$/, "", val)
+                channel = val
+                next
+              }
+              if ($0 ~ /^(components|targets) = \[/) {
+                sec = $0
+                sub(/ = \[.*$/, "", sec)
+                rest = $0
+                sub(/^[^[]*\[/, "", rest)
+                if (index(rest, "]") > 0) {
+                  sub(/\].*$/, "", rest)
+                  if (sec == "components") comp_buf = rest
+                  else if (sec == "targets") targ_buf = rest
+                } else {
+                  in_section = sec
+                  buf = rest
+                }
+              }
+            }
+            END {
+              if (channel == "") {
+                print "rust-toolchain.toml has no channel" > "/dev/stderr"
+                exit 1
+              }
+              nc = extract_strings(comp_buf, raw_c)
+              comp_out = ""
+              for (i = 1; i <= nc; i++) {
+                if (raw_c[i] != "cargo") {
+                  comp_out = (comp_out == "" ? raw_c[i] : comp_out "," raw_c[i])
+                }
+              }
+              nt = extract_strings(targ_buf, raw_t)
+              targ_out = ""
+              for (i = 1; i <= nt; i++) {
+                if (!(raw_t[i] in seen_t)) {
+                  seen_t[raw_t[i]] = 1
+                  targ_out = (targ_out == "" ? raw_t[i] : targ_out "," raw_t[i])
+                }
+              }
+              extra = ENVIRON["EXTRA_TARGETS"]
+              gsub(/[[:space:]]+/, ",", extra)
+              ne = split(extra, raw_e, ",")
+              for (i = 1; i <= ne; i++) {
+                if (raw_e[i] != "" && !(raw_e[i] in seen_t)) {
+                  seen_t[raw_e[i]] = 1
+                  targ_out = (targ_out == "" ? raw_e[i] : targ_out "," raw_e[i])
+                }
+              }
+              printf "channel=%s\ncomponents=%s\ntargets=%s\n", channel, comp_out, targ_out
+            }
+          ' "$GITHUB_WORKSPACE/rust-toolchain.toml"
+        )"
+        printf '%s\n' "$parsed" >> "$GITHUB_OUTPUT"
 
     - name: install the pinned toolchain
       uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15

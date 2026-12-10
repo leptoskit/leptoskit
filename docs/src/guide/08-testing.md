@@ -71,11 +71,10 @@ Each family comes `_by_text`, `_by_label`, `_by_role` (an ARIA role and accessib
 
 A widget test runs your screen against leptoskit's renderer, not a browser. To check what web users get, with real DOM, CSS, and browser events, mount the same component in Chrome or Firefox with `leptoskit_testing_library`. These tests target the web only (`wasm32-unknown-unknown`); for iOS, Android, macOS, Windows, Linux, and HarmonyOS, use `WidgetTester` and the device runners below.
 
-Add `leptoskit_testing_library` and `wasm-bindgen-test` as development dependencies for `wasm32`, with Leptos's `csr` feature enabled in the test build, then write the test:
+Add `leptoskit_testing_library` and `wasm-bindgen-test` as development dependencies for `wasm32`, with `leptoskit`'s `csr` feature enabled in the test build, then write the test:
 
 ```rust
-use leptos::prelude::{Get, RwSignal, Update};
-use leptoskit::prelude::{Button, Element, Text, View, component};
+use leptoskit::prelude::*;
 use leptoskit_testing_library::{Finder, Queries, Role, TestError, render};
 use wasm_bindgen_test::*;
 
@@ -104,7 +103,7 @@ async fn increments() -> Result<(), TestError> {
 
 - **Queries.** `Screen` implements `Queries`: `get_by_text`, `query_by_label`, `get_all_by_role`, and the rest behave as in widget tests. Roles come from the HTML the renderer emits, so a `Button` is a `button`, a heading is a `heading`, and a `Switch` is a `switch`. Mark an element with `.test_id("save")` and the browser sees `data-testid="save"`.
 - **Waiting.** `find_by_text`, `find_by_label`, `find_by_role`, `find_by_test_id`, and `find_all_by` wait for content that arrives later, such as after a request, checking until it appears or one second passes. `screen.with_timeout(Duration::from_secs(5))` changes the limit.
-- **Actions.** `tap`, `enter_text`, and `toggle` find exactly one enabled control, dispatch the click or `input` event a user's action would, and let Leptos re-render before returning. `pump().await` settles Leptos on its own.
+- **Actions.** `tap`, `enter_text`, and `toggle` find exactly one enabled control, dispatch the click or `input` event a user's action would, and let the reactive runtime re-render before returning. `pump().await` settles pending reactive updates on its own.
 - **Failures.** Hidden elements (`hidden`, `aria-hidden`, `display: none`, `visibility: hidden`) never match. Every failed query or action returns a `TestError` that includes the rendered markup.
 
 Run the tests in a browser:

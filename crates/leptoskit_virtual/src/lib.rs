@@ -1,8 +1,7 @@
 //! <!-- {=virtualSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It decides which items a viewport intersects so a long list only builds the
-//! visible rows, on web and native alike. Infinite queries and tables use the
-//! same model.
+//! It decides which items a viewport intersects so a long list only builds the visible
+//! rows, on web and native alike. Infinite queries and tables use the same model.
 //!
 //! <!-- {/virtualSummary} -->
 //!

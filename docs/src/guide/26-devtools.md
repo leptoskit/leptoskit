@@ -15,7 +15,29 @@ leptoskit DevTools fills that gap. Every app that `leptoskit dev` runs reports t
 
 Open the hub's address in any browser. It needs no extension and no account, which also makes it the way to inspect an app running in the iOS Simulator or on an Android emulator.
 
-`leptoskit debug` prints that same tree in the terminal, without opening a browser. `leptoskit debug errors` lists failed plugin calls and server attempts, and `leptoskit debug performance` lists render commits. `leptoskit debug open` prints the hub address when you want the page. An agent connected to `leptoskit mcp` reads the same things with `inspect_tree`, `runtime_errors`, and `performance`.
+`lk debug` prints that same tree in the terminal without opening a browser. `lk debug errors` lists failed plugin calls and server attempts, `lk debug performance` lists render commits, and `lk debug open` prints the hub address.
+
+Coding agents connected to `lk mcp serve` or `lk mcp http` inspect live sessions, reactive signal graphs, render causes, and flight-recorder breadcrumbs through the DevTools MCP tools:
+
+<!-- {=mcpDevtoolsTools} -->
+
+| Tool                     | What it inspects or controls                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------- |
+| `devtools_sessions`      | Lists connected web, desktop, mobile, and terminal sessions with platform and build metadata |
+| `inspect_tree`           | Returns the live component & element hierarchy with IDs, roles, and bounds                   |
+| `inspect_node`           | Inspects one element's props, text, ARIA attributes, layout box, and handlers                |
+| `explain_styles`         | Explains every computed Tailwind utility and resolved style value on a node                  |
+| `query_cache`            | Lists cached `leptoskit_query` entries, staleness, inflight status, and last error           |
+| `navigate`               | Navigates a running app to a route path                                                      |
+| `highlight`              | Highlights a node visually in the live window or browser tab                                 |
+| `set_state`              | Updates an inspectable signal or state slot during debugging                                 |
+| `runtime_errors`         | Returns captured panics, hydration mismatches, and uncaught runtime errors                   |
+| `performance`            | Reads frame timings, layout/diff durations, and render counters                              |
+| `inspect_reactive_graph` | Dumps live reactive signals, memos, effects, owners, and dependency edges                    |
+| `why_rendered`           | Explains the exact causal signal/transaction chain that triggered a component render         |
+| `flight_recorder`        | Reads zero-PII production/dev reactive + DOM commit breadcrumbs with source locations        |
+
+<!-- {/mcpDevtoolsTools} -->
 
 | Flag                     | What it does                            |
 | ------------------------ | --------------------------------------- |
@@ -62,14 +84,14 @@ When the code of a native app changes, `leptoskit dev` replaces the interface in
 
 DevTools sees every element on its own, but not your router, your query cache, your forms, or your signals. You hand each one over with a line in `leptoskit::devtools`, behind your app's `devtools` feature like `install`. Outside `leptoskit dev` these calls do nothing, and release builds don't contain them.
 
-This browser app, with [file routes](10-file-routes.md), a [query cache](11-fetching-data.md), and a cart counter, fills the Route, Queries, Mutations, and State panels:
+This app, with [file routes](10-file-routes.md), a [query cache](11-fetching-data.md), and a cart counter, fills the Route, Queries, Mutations, and State panels:
 
 ```rust
-#[leptos::component]
-pub fn App() -> impl leptos::prelude::IntoView {
-	use leptos::prelude::*;
-	use leptoskit::query::QueryClient;
+use leptoskit::prelude::*;
+use leptoskit::query::QueryClient;
 
+#[component]
+pub fn App() -> Element {
 	let navigation = routes::Navigation::from_browser()
 		.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Index));
 	let client = QueryClient::new();
@@ -83,7 +105,7 @@ pub fn App() -> impl leptos::prelude::IntoView {
 		leptoskit::devtools::expose("cart.count", cart);
 	}
 
-	move || leptoskit::web::render(navigation.render())
+	navigation.render()
 }
 ```
 

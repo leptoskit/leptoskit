@@ -1,3 +1,11 @@
+//! <!-- {=authUiSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Drop-in cross-platform authentication and account management screens (`SignIn`,
+//! `SecondStep`, `Account`, `Consent`) styled with Tailwind classes and rendered
+//! identically across web, iOS, Android, macOS, Windows, and Linux.
+//!
+//! <!-- {/authUiSummary} -->
+//!
 //! Drop-in sign-in and account screens for leptoskit apps, restyled with
 //! Tailwind classes. One screen renders in the browser and as native
 //! widgets on iOS, Android, macOS, Windows, and Linux.

@@ -72,11 +72,11 @@ The HarmonyOS starter keeps its host and guest in two crates. Add the plugin to 
 ```toml
 # Cargo.toml (the host)
 [dependencies]
-leptoskit_plugin_posture = "0.1"
+leptoskit_plugin_posture = "0.4"
 
 # guest/Cargo.toml
 [dependencies]
-leptoskit_plugin_posture = { version = "0.1", features = ["guest"] }
+leptoskit_plugin_posture = { version = "0.4", features = ["guest"] }
 
 # leptoskit.toml
 [native]
@@ -110,11 +110,9 @@ For a physical device, enable developer mode and debugging, connect it, authoriz
 
 ### Run the generated native UI test
 
-New projects include `entry/src/ohosTest/ets/test/Counter.test.ets`, a runner, and an `ohosTest` build target. The test uses [Hypium and UiTest](https://github.com/openharmony/docs/blob/master/en/application-dev/application-test/uitest-guidelines.md) to launch `EntryAbility`, tap the native **Increment** button three times, and verify the displayed count after each tap. It re-finds controls and waits for visible results with a deadline. It does not mock Rust, the guest, the bridge, or ArkUI.
+New projects include `entry/src/ohosTest/ets/test/Counter.test.ets`, a runner, and an `ohosTest` build target (using `@ohos/hypium` 1.0.22 for API 12). The test uses [Hypium and UiTest](https://github.com/openharmony/docs/blob/master/en/application-dev/application-test/uitest-guidelines.md) to launch `EntryAbility`, tap the native **Increment** button three times, and verify the displayed count after each tap. It re-finds controls and waits for visible results with a deadline. It does not mock Rust, the guest, the bridge, or ArkUI.
 
 Stop the running app before each test run so its in-memory counter starts at zero. Right-click `Counter.test.ets` in DevEco and run it as an **Instrument Test**, selecting the same target. Inspect the test result panel: `HarmonyCounter.incrementsThroughNativeWidgets` must pass. Change this starter journey when you replace the counter; add journeys for text entry and other controls your app uses.
-
-For a project generated before the test scaffold was added, run `leptoskit native prepare harmonyos` with the updated CLI. This adds missing test sources, but deliberately preserves your root `oh-package.json5`: add `"@ohos/hypium": "1.0.22"` to its `devDependencies`, then run `ohpm install`. This version supports the scaffold's API 12 baseline. The regenerated entry build profile includes the test target. Existing test sources remain application-owned.
 
 ### Run instrumentation from a terminal
 
@@ -159,7 +157,7 @@ hdc -t "$HDC_TARGET" file recv /data/local/tmp/leptoskit.json test-artifacts/har
 
 Also check rotation/resizing, background/foreground transitions, Back followed by relaunch (the counter resets), large text and accessibility labels, and repeated launch/exit cycles. Test hardware APIs and performance on a physical device once your app uses them. Retain screenshots from failed runs instead of treating a HAP build as a UI test.
 
-`leptoskit test run` does not yet orchestrate HarmonyOS HAP installation or instrumentation. Use DevEco or `hdc` for this target. Automated hardware CI needs a provisioned runner with the licensed SDK, a booted emulator or authorized device, and appropriate debug signing. The dedicated hosted CI job above validates SDK builds and guest/render behavior; hardware UI execution is not enabled.
+`leptoskit test run` does not yet orchestrate HarmonyOS HAP installation or instrumentation. Use DevEco or `hdc` for this target. Automated hardware CI needs a provisioned runner with the licensed SDK, a booted emulator or authorized device, and appropriate debug signing.
 
 ## How it works
 
@@ -167,7 +165,7 @@ Edit `guest/src/lib.rs` for your app and the sources under `hosts/harmonyos` for
 
 The bridge owns each runtime through a Node-API object that closes once, explicitly or when it is garbage-collected. The runtime stays on the UI thread, and each render updates the ArkUI components with the frames leptoskit's layout engine computed. Text input, submit, focus, blur, and button events go back to your Rust code. Leaving the page cancels pending work and destroys the runtime.
 
-ArkTS plugins run on the same UI thread. Each prepare regenerates `entry/src/main/ets/leptoskit` with the selected plugins and a registrant that creates them; don't edit it. The page registers them before the runtime starts, hands each render's plugin calls to them, and returns their answers on a later turn. When your Rust code stops waiting for a call, the plugin is told and its answer is dropped. Projects created before ArkTS plugins existed keep their own `Index.ets` and `index.d.ts`, which don't wire plugins up: copy both from a newly created starter to use them.
+ArkTS plugins run on the same UI thread. Each prepare regenerates `entry/src/main/ets/leptoskit` with the selected plugins and a registrant that creates them; don't edit it. The page registers them before the runtime starts, hands each render's plugin calls to them, and returns their answers on a later turn. When your Rust code stops waiting for a call, the plugin is told and its answer is dropped.
 
 ## Guest timers
 

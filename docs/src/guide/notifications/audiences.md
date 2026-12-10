@@ -63,7 +63,7 @@ use leptoskit_rpc::client::call;
 use leptoskit_rpc::use_live_paginated;
 
 #[component]
-pub fn BreakingNews() -> impl IntoView {
+pub fn BreakingNews() -> Element {
     let topics = use_live_paginated(
         move |page| leptoskit_notifications::MyTopics { page },
         20,
@@ -75,7 +75,7 @@ pub fn BreakingNews() -> impl IntoView {
             .any(|topic| topic == "news.breaking")
     };
     let toggle = move || {
-        leptos::task::spawn_local(async move {
+        leptoskit::reactive::spawn_local(async move {
             let _ = if following() {
                 call(leptoskit_notifications::Unsubscribe {
                     topic: "news.breaking".into(),
@@ -97,7 +97,7 @@ pub fn BreakingNews() -> impl IntoView {
 
 ## Target with conditions
 
-A topic is one audience; a product usually wants the overlap — everyone in `news.sports` who is also in `alerts.local`, or in one and not the other. A condition writes that, in the same grammar Firebase Cloud Messaging uses, so a migration is a paste:
+A topic is one audience; a product usually wants the overlap — everyone in `news.sports` who is also in `alerts.local`, or in one and not the other. A condition writes that using familiar boolean topic syntax:
 
 ```text
 'news.sports' in topics && 'alerts.local' in topics
@@ -202,7 +202,7 @@ Keys are 1 to 64 bytes of `a-z`, `0-9`, and `_`; values are strings of at most 2
 
 Two keys mean something to the service itself: `locale` is the language a person reads [translated sends](shaping-messages.md#say-it-in-each-persons-language) in, and `time_zone` is where they are for [local-time sends](#send-at-each-persons-local-time). Both are ordinary attributes that conditions can read too. Set them when your app knows better than the person's device does.
 
-Setting an attribute also registers the person with the service, because an attribute is one of the things that makes someone an audience: the registry the service keeps is who "everyone" means. Someone who subscribes to a topic, sets a category preference, or enrolls a push endpoint is registered too — including by the migration that adds the registry, which backfills it from those tables. Someone who only ever received a recipients send is not registered: naming people in a send never puts them in an audience.
+Setting an attribute also registers the person with the service, because an attribute is one of the things that makes someone an audience: the registry the service keeps is who "everyone" means. Someone who subscribes to a topic, sets a category preference, or enrolls a push endpoint is registered too. Someone who only ever received a recipients send is not registered: naming people in a send never puts them in an audience.
 
 ### Erase a person
 
@@ -463,15 +463,15 @@ let estimate = call_as_app(EstimateAudience {
 .await?;
 ```
 
-| Call                     | Answers                                                                                                                                                                                                                                                                  |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `notifications_overview` | how many people the service knows, how many have a working device on each platform and whether that platform is configured, how many topics exist, and which topic patterns are open to self-subscription                                                                |
-| `topics`                 | topics with at least one subscriber, in name order, each with its subscriber count and whether it is open; `prefix` narrows the list                                                                                                                                     |
-| `attribute_keys`         | the attribute keys anyone holds, each with how many people hold it                                                                                                                                                                                                       |
-| `attribute_values`       | the values people hold for one key, each with how many people hold it; `prefix` narrows the list                                                                                                                                                                         |
-| `categories`             | the categories you have sent in or that anyone set a preference for, each with how many people opted out and when you last sent in it                                                                                                                                    |
-| `estimate_audience`      | for a target: how many people it matches, how many of them opted out of the category, how many would get it, and how many of those have a device on each platform                                                                                                        |
-| `person_endpoints`       | one person's devices, as the person's own device list shows them: platform, dates, the details the device reported, and `imported: true` for an endpoint your server [imported](coming-from-firebase.md#moving-step-by-step) that the device has not enrolled itself yet |
+| Call                     | Answers                                                                                                                                                                                                                                                          |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notifications_overview` | how many people the service knows, how many have a working device on each platform and whether that platform is configured, how many topics exist, and which topic patterns are open to self-subscription                                                        |
+| `topics`                 | topics with at least one subscriber, in name order, each with its subscriber count and whether it is open; `prefix` narrows the list                                                                                                                             |
+| `attribute_keys`         | the attribute keys anyone holds, each with how many people hold it                                                                                                                                                                                               |
+| `attribute_values`       | the values people hold for one key, each with how many people hold it; `prefix` narrows the list                                                                                                                                                                 |
+| `categories`             | the categories you have sent in or that anyone set a preference for, each with how many people opted out and when you last sent in it                                                                                                                            |
+| `estimate_audience`      | for a target: how many people it matches, how many of them opted out of the category, how many would get it, and how many of those have a device on each platform                                                                                                |
+| `person_endpoints`       | one person's devices, as the person's own device list shows them: platform, dates, the details the device reported, and `imported: true` for an endpoint your server [imported](push-setup.md#importing-push-tokens) that the device has not enrolled itself yet |
 
 **Counts stop at a cap and say so.** Counting every subscriber of a topic with ten million of them would take as long as reading them. So every count is a `Count { count, exact }`: when `exact` is `false`, the real number is larger than `count`, and a screen should show "100,000+". A topic, attribute, or category count stops at 100,000. The overview's counts of people stop at 1,000,000 and its count of topics at 1,000.
 

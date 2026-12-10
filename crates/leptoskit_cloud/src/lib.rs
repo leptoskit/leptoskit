@@ -1,3 +1,13 @@
+//! <!-- {=cloudSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Shared types, deterministic source archive, price estimator, authorization matrix, and
+//! control-plane backend for LeptosKit Cloud. Feature-free builds compile for
+//! `wasm32-unknown-unknown`; the `server` feature provides typed RPC routes,
+//! envelope-encrypted secrets, deployments, domains, managed Postgres records, metering,
+//! and both Stripe and Solana Subscriptions billing.
+//!
+//! <!-- {/cloudSummary} -->
+//!
 //! The shared vocabulary of `LeptosKit` Cloud, the hosted platform that runs
 //! any leptoskit app from the `leptoskit.toml` it already has.
 //!

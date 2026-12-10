@@ -100,6 +100,16 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </nav>
 </aside>
 <main id="content" class="lk-main">
+<nav aria-label="Breadcrumb" class="lk-breadcrumb">
+<ol>
+<li>
+<span class="lk-crumb-part">Guide</span>
+</li>
+<li>
+<span aria-current="page" class="lk-crumb-current">Install</span>
+</li>
+</ol>
+</nav>
 <article class="lk-article">
 <h1 id="install">Install<a href="#install" aria-label="Link to this section" class="lk-anchor">#</a>
 </h1>
@@ -119,7 +129,11 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </div>
 </article>
 <footer class="lk-page-footer">
+<div class="lk-page-actions">
 <a href="https://github.com/example/project/edit/main/docs/guide/install.md" class="lk-edit">Edit this page</a>
+<a href="../guide/install.md" data-lk-md="../guide/install.md" class="lk-edit lk-md-link">View Markdown</a>
+<a href="../llms.txt" class="lk-edit lk-llms-link">llms.txt</a>
+</div>
 <nav aria-label="Pages" class="lk-pager">
 <a href="../index.html" class="lk-pager-previous">
 <span class="lk-pager-label">Previous</span>

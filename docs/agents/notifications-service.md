@@ -175,7 +175,7 @@ Every delivery has a deadline: the earliest of notification expiry, the end of t
 
 ## Client hosts
 
-Added 18 November 2026, from the push-clients review ([`notifications-handoff/reviews/clients.md`](notifications-handoff/reviews/clients.md), findings 2, 3, 6 to 9, 12 and 13). What a push-enabled host needs beyond a token, and how far each piece is proven.
+Added 18 November 2026, from the push-clients review (findings 2, 3, 6 to 9, 12 and 13). What a push-enabled host needs beyond a token, and how far each piece is proven.
 
 - **Gradle.** The scaffold's script applies each id in `.leptoskit/android/gradle-plugins.txt` with `apply(plugin = plugin)`. The positional form is `apply(from = …)`, a script path. `validate_android_push` refuses an app script that still has the positional loop and names the change, since the script is app-owned and never rewritten. Proven by text only: no Gradle runs in the Rust tests, and CI's Android job builds no push-enabled app, because that needs a `google-services.json`.
 - **Messaging service.** `ServiceComponent` carries intent-filter actions, and the generated `LeptosKitMessagingService` is declared with `com.google.firebase.MESSAGING_EVENT`. It overrides `onNewToken` and, since the receiving work (below), `onMessageReceived`.
@@ -224,7 +224,7 @@ Added 18 November 2026, from rows 19, 29, 48 and 66 and plan item 8 of the Fireb
 
 ## Send history, audience catalogue and push previews
 
-Added 18 November 2026, as S1 to S4 of the compose-screen plan (`notifications-handoff/reviews/compose-screen-plan.md`). What the service answers so that a screen can list sends, build an audience, and show a push before it goes. All of it is app-only, read-only, and bounded. No screen is part of this.
+Added 18 November 2026 (S1 to S4 of the compose-screen work). What the service answers so that a screen can list sends, build an audience, and show a push before it goes. All of it is app-only, read-only, and bounded. No screen is part of this.
 
 - **Conditions render to text (S1).** `impl Display for Condition` writes one canonical spelling: single spaces around binary operators, parentheses only where precedence or grouping needs them, `!(…)` always parenthesized, values through `quoted`, and a number in exponent form only when its plain form is longer than 24 characters. The parser builds `&&` and `||` chains to the left, so a right operand that is the same operator is parenthesized; without that the round trip changes the tree (three tests fail when the rule is removed). The plan's `targetable` flag on attribute values is not built: every value `check_attribute_value` accepts, the empty value included, has a literal, and a test walks the boundary cases.
 - **The history's order (S2).** `notification_sends.history_id` is a UUID v7 assigned when the send is written, nullable, indexed alone. The plan proposed a block of denormalized columns on `notification_sends`; this keeps `notification_sends` as it was and stores the spec for every kind of send instead, so the list reads the title, kind and schedule from the spec it already holds. `notification_sends.category` is the one denormalized column, because `categories` needs the latest send per category as an index seek (`(category, history_id)`). Paging on `created_at` was rejected: two sends in one millisecond would share a cursor.

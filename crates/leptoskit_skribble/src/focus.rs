@@ -2,9 +2,9 @@
 //!
 //! <!-- {=skribbleFocusRule|trim|linePrefix:"//! ":true} -->
 //!
-//! A focused Skribble control shows focus by redrawing its own hand-drawn outline in the focus
-//! colour with a heavier stroke. No host-drawn or rectangular focus ring ever appears on a
-//! Skribble control, on any host.
+//! A focused Skribble control shows focus by redrawing its own hand-drawn outline in the
+//! focus colour with a heavier stroke. No host-drawn or rectangular focus ring ever appears
+//! on a Skribble control, on any host.
 //!
 //! <!-- {/skribbleFocusRule} -->
 //!

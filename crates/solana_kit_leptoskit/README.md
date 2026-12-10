@@ -1,6 +1,22 @@
 # Solana Kit for `LeptosKit`
 
-Use Solana Kit RPC transports and wallet controls in a `LeptosKit` app. The interpreted guest uses typed clients while the native host owns network connections, signing sessions and platform access.
+<!-- {=crateBadges|replace:"CRATE_NAME":"solana_kit_leptoskit"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/solana_kit_leptoskit"><img alt="crates.io" src="https://img.shields.io/crates/v/solana_kit_leptoskit.svg"></a>
+  <a href="https://docs.rs/solana_kit_leptoskit"><img alt="docs.rs" src="https://docs.rs/solana_kit_leptoskit/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
+<!-- {=solanaKitSummary} -->
+
+Explicit leptoskit RPC transports and optional wallet controls for off-chain Solana Kit clients. Interpreted Wasm guests use typed clients while the native host owns network connections, signing sessions, and platform access; published in lockstep with leptoskit.
+
+<!-- {/solanaKitSummary} -->
 
 This adapter is published on crates.io in lockstep with `LeptosKit`, so use the version that matches your `LeptosKit` release. For a source build, scaffold your app with `leptoskit new --sdk-path /path/to/leptoskit my_app` and depend on `solana_kit_leptoskit` from that same checkout. If your app also depends directly on Solana Kit crates, use compatible crates.io versions matching the `LeptosKit` workspace so shared Rust types keep one Cargo identity.
 

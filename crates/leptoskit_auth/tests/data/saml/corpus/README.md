@@ -1,6 +1,6 @@
 # Responses from real identity providers
 
-The SAML checks (`src/saml.rs`, `src/xmldsig.rs`) were written against responses signed by the tests' own identity provider and by `make_fixtures.py`. These responses come from other implementations: identity providers that teams have shipped, as two open-source service providers published them for their own tests. `src/saml/corpus.rs` checks each one against `cases.json`.
+The SAML checks (`src/saml.rs`, `src/xmldsig.rs`) were written against responses signed by the tests' own identity provider and by `make_fixtures.sh`. These responses come from other implementations: identity providers that teams have shipped, as two open-source service providers published them for their own tests. `src/saml/corpus.rs` checks each one against `cases.json`.
 
 ## What is here
 

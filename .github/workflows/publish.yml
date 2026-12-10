@@ -743,7 +743,7 @@ jobs:
         # combinations used by browser, guest, database and auth consumers.
         run: |
           set -euo pipefail
-          python3 setup/scripts/packaged-consumers.py \
+          bash setup/scripts/packaged-consumers.sh \
             --archives "${CARGO_TARGET_DIR:-target}/package" \
             --output "$RUNNER_TEMP/packaged-consumers"
 
@@ -815,7 +815,7 @@ jobs:
           done
           # validate-crates already compiled the packages and consumers.
           cargo package --workspace --locked --allow-dirty --no-verify "${excludes[@]}"
-          python3 setup/scripts/packaged-consumers.py \
+          bash setup/scripts/packaged-consumers.sh \
             --archives "${CARGO_TARGET_DIR:-target}/package" \
             --verify-report "$RUNNER_TEMP/consumer-evidence/acceptance.json"
 
@@ -1273,155 +1273,138 @@ jobs:
           cp "$crate_path" "$out_dir/solana_kit_leptoskit-0.4.0.crate"
           (cd "$out_dir" && sha256sum "solana_kit_leptoskit-0.4.0.crate" > "solana_kit_leptoskit-0.4.0.crate.sha256")
 
-          CRATE_PATH="$crate_path" python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path, PurePosixPath
-          import tarfile
-          import tomllib
+          archive_sha256="$(sha256sum "$crate_path" | awk '{print $1}')"
+          root="solana_kit_leptoskit-0.4.0"
 
-          REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
-          crate_path = Path(os.environ["CRATE_PATH"])
-          revision = os.environ["BACKFILL_REVISION"]
-          root = "solana_kit_leptoskit-0.4.0"
+          while IFS= read -r member_name; do
+            if [[ -z "$member_name" || "$member_name" == /* || "/$member_name/" == *"/../"* || "${member_name%%/*}" != "$root" ]]; then
+              echo "::error::unexpected archive member: ${member_name}"
+              exit 1
+            fi
+          done < <(tar -tzf "$crate_path")
 
-          with crate_path.open("rb") as stream:
-              archive_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+          tar_listing="$(tar -tvzf "$crate_path")"
+          for req in "Cargo.toml" ".cargo_vcs_info.json" "Cargo.lock" "android/MwaPlatform.kt"; do
+            full="${root}/${req}"
+            if ! awk -v target="$full" '$1 ~ /^-/ && $NF == target { found = 1 } END { exit (found ? 0 : 1) }' <<<"$tar_listing"; then
+              echo "::error::missing required archive file: ${full}"
+              exit 1
+            fi
+          done
 
-          with tarfile.open(crate_path, "r:gz") as bundle:
-              members = {}
-              for member in bundle.getmembers():
-                  path = PurePosixPath(member.name)
-                  if path.is_absolute() or ".." in path.parts or not path.parts or path.parts[0] != root:
-                      raise SystemExit(f"unexpected archive member: {member.name}")
-                  members[member.name] = member
+          manifest_json="$(tar -xzOf "$crate_path" "${root}/Cargo.toml" | yq -p toml -o json)"
+          vcs_json="$(tar -xzOf "$crate_path" "${root}/.cargo_vcs_info.json")"
+          lock_json="$(tar -xzOf "$crate_path" "${root}/Cargo.lock" | yq -p toml -o json)"
 
-              def read_text(rel_path):
-                  full = f"{root}/{rel_path}"
-                  member = members.get(full)
-                  if member is None or not member.isfile():
-                      raise SystemExit(f"missing required archive file: {full}")
-                  with bundle.extractfile(member) as stream:
-                      return stream.read().decode("utf-8")
+          verify_json="$(
+            jq -n \
+              --arg revision "$BACKFILL_REVISION" \
+              --argjson manifest "$manifest_json" \
+              --argjson vcs "$vcs_json" \
+              --argjson lock "$lock_json" \
+              '
+                def fail($msg): error($msg);
+                def registry: "registry+https://github.com/rust-lang/crates.io-index";
+                ($manifest.package // {}) as $pkg
+                | if $pkg.name != "solana_kit_leptoskit" or $pkg.version != "0.4.0" then
+                    fail("unexpected package identity: \($pkg.name) \($pkg.version)")
+                  elif ($vcs.git.sha1 // "") != $revision then
+                    fail(".cargo_vcs_info.json revision \($vcs.git.sha1 // "null") != \($revision)")
+                  elif ($pkg.metadata.leptoskit.runtime."android-source-dependencies" // null) != ["solana_kit_native"] then
+                    fail("unexpected android-source-dependencies: \($pkg.metadata.leptoskit.runtime."android-source-dependencies" | tojson)")
+                  elif ($manifest | has("patch")) or ($manifest | has("replace")) then
+                    fail("normalized Cargo.toml must not contain [patch] or [replace]")
+                  else . end
+                | (
+                    [("dependencies", "dev-dependencies", "build-dependencies") as $sec
+                      | select($manifest | has($sec))
+                      | {section: $sec, table: $manifest[$sec]}]
+                    + [($manifest.target // {} | to_entries[]) as $t
+                      | ("dependencies", "dev-dependencies", "build-dependencies") as $sec
+                      | select($t.value | has($sec))
+                      | {section: ("target." + $t.key + "." + $sec), table: $t.value[$sec]}]
+                  ) as $dep_tables
+                | [
+                    $dep_tables[] | .section as $sec | .table | to_entries[]
+                    | (
+                        if (.value | type) == "string" then
+                          {crate_name: .key, req: .value}
+                        elif (.value | type) == "object" then
+                          .value as $val
+                          | if any(("path", "git", "branch", "tag", "rev"); . as $f | $val | has($f)) then
+                            fail("\($sec).\(.key) has forbidden path/git field")
+                          else
+                            {crate_name: ($val.package // .key), req: ($val.version // null)}
+                          end
+                        else
+                          fail("\($sec).\(.key) has unexpected spec type: \(.value | type)")
+                        end
+                      )
+                    | if (.crate_name | startswith("leptoskit")) and .req != "0.4.0" then
+                        fail("\($sec).\(.key) (\(.crate_name)) has requirement \(.req | tojson), expected \"0.4.0\"")
+                      else . end
+                  ] as $all_deps
+                | ($all_deps | map(select(.crate_name | startswith("leptoskit"))) | map(.crate_name) | unique) as $lk_deps
+                | ($all_deps | map(select(.crate_name | startswith("solana_kit_"))) | map(.crate_name) | unique) as $sk_deps
+                | if ($lk_deps | length) == 0 then fail("no leptoskit* dependencies found in normalized Cargo.toml")
+                  elif ($sk_deps | length) == 0 then fail("no solana_kit_* dependencies found in normalized Cargo.toml")
+                  else . end
+                | (($lock.package // []) | group_by(.name) | map({key: .[0].name, value: .}) | from_entries) as $locked
+                | ($locked.solana_kit_leptoskit // []) as $self_entries
+                | if ($self_entries | length) != 1 or $self_entries[0].version != "0.4.0" or ($self_entries[0].source // null) != null then
+                    fail("unexpected root entry in packaged Cargo.lock: \($self_entries | tojson)")
+                  else . end
+                | (reduce ($lk_deps + $sk_deps)[] as $dep (null;
+                    if ($locked | has($dep)) | not then fail("direct dependency \($dep) missing from packaged Cargo.lock") else . end
+                  ))
+                | (
+                    $locked | to_entries
+                    | map(select(.key | startswith("leptoskit")))
+                    | map(
+                        .key as $name
+                        | if any(.value[]; .version != "0.4.0" or .source != registry) then
+                            fail("packaged Cargo.lock resolved \($name) from unexpected version/source")
+                          else
+                            {key: $name, value: ([.value[].version] | unique | sort)}
+                          end
+                      )
+                    | sort_by(.key) | from_entries
+                  ) as $resolved_lk
+                | (
+                    $locked | to_entries
+                    | map(select((.key | startswith("solana_kit_")) and .key != "solana_kit_leptoskit"))
+                    | map(
+                        .key as $name
+                        | if any(.value[]; .source != registry) then
+                            fail("packaged Cargo.lock resolved \($name) from non-registry source")
+                          else
+                            {key: $name, value: ([.value[].version] | unique | sort)}
+                          end
+                      )
+                    | sort_by(.key) | from_entries
+                  ) as $resolved_sk
+                | {resolved_leptoskit: $resolved_lk, resolved_solana: $resolved_sk}
+              '
+          )"
 
-              manifest = tomllib.loads(read_text("Cargo.toml"))
-              vcs = json.loads(read_text(".cargo_vcs_info.json"))
-              lock = tomllib.loads(read_text("Cargo.lock"))
+          echo "crate_sha256=${archive_sha256}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### solana_kit_leptoskit 0.4.0 backfill rehearsal"
+            echo ""
+            echo "- **Version:** \`0.4.0\`"
+            echo "- **Revision:** \`${BACKFILL_REVISION}\`"
+            echo "- **Archive:** \`solana_kit_leptoskit-0.4.0.crate\`"
+            echo "- **SHA-256:** \`${archive_sha256}\`"
+            echo ""
+            echo "#### Resolved \`leptoskit*\` crates (crates.io)"
+            jq -r '.resolved_leptoskit | to_entries[] | "- `\(.key)`: \(.value | join(", "))"' <<<"$verify_json"
+            echo ""
+            echo "#### Resolved \`solana_kit_*\` crates (crates.io)"
+            jq -r '.resolved_solana | to_entries[] | "- `\(.key)`: \(.value | join(", "))"' <<<"$verify_json"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
-              # (d) Android Kotlin source file and runtime metadata
-              if f"{root}/android/MwaPlatform.kt" not in members or not members[f"{root}/android/MwaPlatform.kt"].isfile():
-                  raise SystemExit("archive is missing android/MwaPlatform.kt")
-
-          pkg = manifest.get("package", {})
-          if pkg.get("name") != "solana_kit_leptoskit" or pkg.get("version") != "0.4.0":
-              raise SystemExit(f"unexpected package identity: {pkg.get('name')} {pkg.get('version')}")
-
-          if vcs.get("git", {}).get("sha1") != revision:
-              raise SystemExit(f".cargo_vcs_info.json revision {vcs.get('git', {}).get('sha1')} != {revision}")
-
-          runtime_meta = pkg.get("metadata", {}).get("leptoskit", {}).get("runtime", {})
-          android_deps = runtime_meta.get("android-source-dependencies")
-          if android_deps != ["solana_kit_native"]:
-              raise SystemExit(f"unexpected android-source-dependencies: {android_deps!r}")
-
-          if "patch" in manifest or "replace" in manifest:
-              raise SystemExit("normalized Cargo.toml must not contain [patch] or [replace]")
-
-          dep_tables = []
-          for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-              if section in manifest:
-                  dep_tables.append((section, manifest[section]))
-          for cfg, target_table in manifest.get("target", {}).items():
-              for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-                  if section in target_table:
-                      dep_tables.append((f"target.{cfg}.{section}", target_table[section]))
-
-          leptoskit_deps = set()
-          solana_kit_deps = set()
-          for section, table in dep_tables:
-              for key, spec in table.items():
-                  if isinstance(spec, str):
-                      crate_name = key
-                      req = spec
-                  elif isinstance(spec, dict):
-                      for forbidden in ("path", "git", "branch", "tag", "rev"):
-                          if forbidden in spec:
-                              raise SystemExit(f"{section}.{key} has forbidden '{forbidden}' field")
-                      crate_name = spec.get("package", key)
-                      req = spec.get("version")
-                  else:
-                      raise SystemExit(f"{section}.{key} has unexpected spec type: {type(spec).__name__}")
-
-                  if crate_name.startswith("leptoskit"):
-                      if req != "0.4.0":
-                          raise SystemExit(f"{section}.{key} ({crate_name}) has requirement {req!r}, expected '0.4.0'")
-                      leptoskit_deps.add(crate_name)
-                  elif crate_name.startswith("solana_kit_"):
-                      solana_kit_deps.add(crate_name)
-
-          if not leptoskit_deps:
-              raise SystemExit("no leptoskit* dependencies found in normalized Cargo.toml")
-          if not solana_kit_deps:
-              raise SystemExit("no solana_kit_* dependencies found in normalized Cargo.toml")
-
-          locked_by_name = {}
-          for entry in lock.get("package", []):
-              locked_by_name.setdefault(entry["name"], []).append(entry)
-
-          self_entries = locked_by_name.get("solana_kit_leptoskit", [])
-          if len(self_entries) != 1 or self_entries[0].get("version") != "0.4.0" or self_entries[0].get("source") is not None:
-              raise SystemExit(f"unexpected root entry in packaged Cargo.lock: {self_entries!r}")
-
-          resolved_leptoskit = {}
-          resolved_solana = {}
-
-          for dep in sorted(leptoskit_deps):
-              if dep not in locked_by_name:
-                  raise SystemExit(f"direct dependency {dep} missing from packaged Cargo.lock")
-          for dep in sorted(solana_kit_deps):
-              if dep not in locked_by_name:
-                  raise SystemExit(f"direct dependency {dep} missing from packaged Cargo.lock")
-
-          for name, entries in sorted(locked_by_name.items()):
-              if name.startswith("leptoskit"):
-                  for entry in entries:
-                      if entry.get("version") != "0.4.0" or entry.get("source") != REGISTRY:
-                          raise SystemExit(
-                              f"packaged Cargo.lock resolved {name} to version={entry.get('version')!r} source={entry.get('source')!r}"
-                          )
-                  resolved_leptoskit[name] = sorted({entry["version"] for entry in entries})
-              elif name.startswith("solana_kit_") and name != "solana_kit_leptoskit":
-                  for entry in entries:
-                      if entry.get("source") != REGISTRY:
-                          raise SystemExit(
-                              f"packaged Cargo.lock resolved {name} from non-registry source={entry.get('source')!r}"
-                          )
-                  resolved_solana[name] = sorted({entry["version"] for entry in entries})
-
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              output.write(f"crate_sha256={archive_sha256}\n")
-
-          summary_lines = [
-              "### solana_kit_leptoskit 0.4.0 backfill rehearsal",
-              "",
-              f"- **Version:** `0.4.0`",
-              f"- **Revision:** `{revision}`",
-              f"- **Archive:** `solana_kit_leptoskit-0.4.0.crate`",
-              f"- **SHA-256:** `{archive_sha256}`",
-              "",
-              "#### Resolved `leptoskit*` crates (crates.io)",
-              *[f"- `{name}`: {', '.join(versions)}" for name, versions in resolved_leptoskit.items()],
-              "",
-              "#### Resolved `solana_kit_*` crates (crates.io)",
-              *[f"- `{name}`: {', '.join(versions)}" for name, versions in resolved_solana.items()],
-              "",
-          ]
-          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
-              summary.write("\n".join(summary_lines))
-
-          print(f"Verified solana_kit_leptoskit-0.4.0.crate (sha256: {archive_sha256})")
-          PY
+          echo "Verified solana_kit_leptoskit-0.4.0.crate (sha256: ${archive_sha256})"
 
       - name: upload rehearsed adapter archive
         if: steps.index-check.outputs.already_published != 'true'

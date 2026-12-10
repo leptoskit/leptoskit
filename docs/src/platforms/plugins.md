@@ -14,7 +14,7 @@ Here is the clipboard plugin in an app named `water`. It needs three changes.
 
 ```toml
 [dependencies]
-leptoskit_plugin_clipboard = "0.1"
+leptoskit_plugin_clipboard = "0.4"
 
 [features]
 native = ["leptoskit/guest", "leptoskit_plugin_clipboard/guest"]
@@ -46,7 +46,7 @@ plugins = ["clipboard"]
 
 The next native build registers the plugin with the host and grants your app its methods. A plugin that is a host dependency but isn't listed stays unregistered, and one that is listed but missing from the host stops the build. A plugin with no implementation for the platform being built, such as `haptics` on Linux, is left out with a warning, and calls to it fail with `Unavailable` there; [plugins a platform can't run](host-projects.md#plugins-a-platform-cant-run) lists what each platform leaves out. [Host projects](host-projects.md#automatic-plugin-registration) covers the details.
 
-The generated Linux app registers the plugins written in Rust, such as `os`, `crypto`, `store`, and `http`, the same way the mobile and macOS hosts do. The generated Windows and terminal runners can't host plugins yet. A build for one of them leaves out everything in `native.plugins` and warns that it did, so the same `leptoskit.toml` still builds there; your app's calls to those plugins fail as unavailable, which each plugin's client reports as an error.
+The generated Linux, Windows, and terminal apps register plugins written in Rust (`Sync`, `Worker`, and `Async` flavours) that declare support for that target—such as `os`, `crypto`, `store`, `sqlite`, `filesystem`, `http`, `websocket`, and `clipboard`—the same way the mobile and macOS hosts do. Plugins whose only implementation is Swift or Kotlin, or app-owned `Service` plugins, are left out with a warning and fail with `Unavailable`.
 
 Granting a plugin doesn't grant operating-system permissions. Plugins that need one, such as location or the camera, say which `Info.plist` strings, manifest permissions, or entitlements to add, and your app still asks the user at run time.
 
@@ -195,8 +195,8 @@ origins = ["wss://live.example.com"]
 - **Pedometer:** iOS reports steps for an interval, Android a running count since boot; they aren't the same number. It needs `NSMotionUsageDescription` on iOS and `ACTIVITY_RECOGNITION` on Android.
 - **Recorder:** records the microphone continuously in the background as timed AAC-LC mono `.m4a` segments, rotated with no gap, for apps that upload and transcribe them. Ask through its own `request_permission`; nothing else prompts. `next_segment` is a cancellable wait returning each segment's path, start time, duration, size, peak dBFS and `active_ms` (the milliseconds of 30 ms frames above the configured threshold), so the app can skip quiet segments without decoding them. The plugin never deletes a delivered segment and never decides whether one is silent. An append-only journal makes the next `start` (or `recover`) deliver a crash's leftover finalised files and delete the unreadable truncated ones. iOS records through an `AVAudioEngine` tap with a `.playAndRecord` session mixed with others, so the owner's music and calls keep working; recording can only start in the foreground there, and interruptions close the segment and resume when the system allows. Android needs the `background` plugin's microphone-typed foreground service to record in the background (its `start` fails with `Unavailable` otherwise), reports `Silenced` when another app holds the microphone, and after a reboot the owner must open the app once, because Android 14 will not start a microphone foreground service from `BOOT_COMPLETED`. The app supplies its `NSMicrophoneUsageDescription` purpose string; the CLI merges `RECORD_AUDIO` and the iOS `audio` background mode.
 - **Health:** reads only; Android stores heart-rate variability as RMSSD and iOS as SDNN, reported as distinct data types and never converted. iOS cannot reveal read authorization, so its grants return an empty mask with `exact = false`; this means unknown, not denied. Request permission and attempt the read rather than treating the mask as a denial. Health Connect change tokens expire after 30 days; the reply says so, and the app reads again from scratch.
-- **Live Activities:** iOS only. Start, update, and end ActivityKit activities, and wait for a per-activity push token when remote updates are enabled. Set `NSSupportsLiveActivities` in the iOS `Info.plist`, ship a Widget Extension that renders `LeptosKitLiveActivityAttributes`, and enable Push Notifications for push tokens. Other platforms return `Unavailable`.
-- **Desktop services:** global shortcuts need the platform's event loop running, and need X11 on Linux. Their accelerators use the same `CmdOrCtrl+…` strings as menu items; register a chord in only one place when you need predictable routing, because menus stay app-local while global shortcuts claim the OS. Window state works on the app's own macOS window. Autostart and the single-instance guard take the app's identity from the host, and the guard must be acquired before the app starts. Second launches can leave arguments through `notify_running` for the owner to poll. Power-monitor events are host-pushed; idle-time queries are Windows-first. Deep links need packaging to declare schemes/file types, then the host pushes activations into `deep_link`. Native installers use `updater` backends; Wasm interface updates stay on [code push](../guide/05-code-push.md). Menus use chained builders (`MenuBar`, `Submenu`, `Command`, `Check`) and reject duplicate accelerators; macOS installs with `ApplicationMenu::install`, Windows with an owned HWND lease, and Linux feeds trays only. See [macOS application menus](macos.md#application-menus), [Windows and Linux](windows-linux.md), and [Electron concepts](electron.md).
+- **Live Activities:** iOS and Android. On iOS, start, update, and end ActivityKit activities (including Dynamic Island slots and per-activity / push-to-start tokens); set `NSSupportsLiveActivities` in `ios/Info.plist`, ship a Widget Extension for `LeptosKitLiveActivityAttributes`, and enable Push Notifications for push tokens. On Android, `post_android_live_update` / `end_android_live_update` post Android 16+ promoted Live Updates (`Notification.ProgressStyle`) with a standard ongoing progress notification fallback below API 36. Desktop and browser hosts return `Unavailable`.
+- **Desktop services:** global shortcuts need the platform's event loop running, and need X11 on Linux. Their accelerators use the same `CmdOrCtrl+…` strings as menu items; register a chord in only one place when you need predictable routing, because menus stay app-local while global shortcuts claim the OS. Window state works on desktop hosts (`WindowOptions`, `WindowController`, macOS vibrancy, Windows Mica/Acrylic). Autostart and the single-instance guard take the app's identity from the host, and the guard must be acquired before the app starts. Second launches can leave arguments through `notify_running` for the owner to poll. Power-monitor events are host-pushed; idle-time queries are Windows-first. Deep links need packaging to declare schemes/file types, then the host pushes activations into `deep_link`. Native installers use `updater` backends; Wasm interface updates stay on [code push](../guide/05-code-push.md). Menus use chained builders (`MenuBar`, `Submenu`, `Command`, `Check`, `Radio`, `Role`, `ContextMenu`) and reject duplicate accelerators; macOS installs with `ApplicationMenu::install`, Windows with an owned HWND lease, Linux feeds trays, and iOS/iPadOS builds `UIMenuBuilder` menus. See [macOS application menus](macos.md#application-menus), [Windows and Linux](windows-linux.md), and [Electron concepts](electron.md).
 - **Sensors and brightness on macOS:** the handlers compile and register, but return `Unavailable` where the Mac has no such hardware or control.
 
 Cancelling a plugin call stops it if it hasn't started. A call already inside the operating system may still finish, so cancelling doesn't undo a write.
@@ -244,25 +244,4 @@ The `background` plugin keeps an app's process alive on Android with a foregroun
 - **Battery optimisation.** Doze and app standby can defer or kill background work. The plugin can ask the user to exempt the app (`request_ignore_battery_optimizations`), which the user can always refuse.
 - **No fixed cadence is promised.** The foreground service wakes the app on the configured interval while it is allowed to run; the WorkManager fallback runs at most every 15 minutes and only when the system permits it. The system can still kill a service it judges abusive.
 
-On iOS, the same plugin registers `BGTaskScheduler` app-refresh and processing tasks. iOS gives no guarantee of continuous execution: the system schedules those tasks at its own discretion, so an app cannot promise a fixed wake interval there.
-
-iOS only accepts those tasks while the app is still launching, and ends an app that registers one later. The generated app delegate registers them for you in `application(_:willFinishLaunchingWithOptions:)`, and `start` then only schedules the next wake. `hosts/ios/App.swift` is written once, when the host is first generated, and is yours from then on, so an app generated before this needs the call added by hand:
-
-```swift
-#if canImport(LeptosKitBackground)
-import LeptosKitBackground
-#endif
-
-func application(
-    _ application: UIApplication,
-    willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
-) -> Bool {
-    #if canImport(LeptosKitBackground)
-    BackgroundPlugin.registerLaunchHandlers()
-    #endif
-
-    return true
-}
-```
-
-Without it the app still launches, and `start` answers `Unavailable` on iOS instead of scheduling anything. The task identifiers and background modes come from the plugin and are merged into the generated `Info.plist` on every build.
+On iOS, the same plugin registers `BGTaskScheduler` app-refresh and processing tasks in `ios/App.swift` during `application(_:willFinishLaunchingWithOptions:)` via `BackgroundPlugin.registerLaunchHandlers()`. The task identifiers and background modes come from the plugin and are merged into the generated `Info.plist` on every build. iOS schedules those tasks at its own discretion, so an app cannot promise a fixed wake interval there.

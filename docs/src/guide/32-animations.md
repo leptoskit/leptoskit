@@ -71,14 +71,16 @@ Springs come with presets (`Spring::DEFAULT`, `GENTLE`, `SNAPPY`, `STIFF`, `WOBB
 
 If you know Reanimated, the pieces map like this:
 
-| Reanimated                        | leptoskit                                   |
-| --------------------------------- | ------------------------------------------- |
-| `withTiming(v, { duration })`     | `Transition::timing(duration, easing)`      |
-| `withSpring(v, config)`           | `Transition::spring(Spring::new(..))`       |
-| `withRepeat(withSequence(..))`    | `Keyframes::new(..).forever()`              |
-| `entering={FadeIn.duration(300)}` | `entering=Presence::fade().duration(300.0)` |
-| `exiting={SlideOutLeft}`          | `exiting=Presence::slide(Edge::Left)`       |
-| `layout={LinearTransition}`       | `layout_transition=Curve::DEFAULT`          |
+| Reanimated                        | leptoskit                                             |
+| --------------------------------- | ----------------------------------------------------- |
+| `withTiming(v, { duration })`     | `Transition::timing(duration, easing)`                |
+| `withSpring(v, config)`           | `Transition::spring(Spring::new(stiffness, damping))` |
+| `withRepeat(withSequence(..))`    | `Keyframes::new(..).forever()`                        |
+| `entering={FadeIn.duration(300)}` | `.entering(Presence::fade().duration(300.0))`         |
+| `exiting={SlideOutLeft}`          | `.exiting(Presence::slide(Edge::Left))`               |
+| `layout={LinearTransition}`       | `.layout_transition(Curve::DEFAULT)`                  |
+
+> [!TIP] **Animations vs. Motion:** Use this API (`leptoskit::native::animation` + Tailwind transitions) for **cross-platform** compositor animations on iOS, macOS, Android, and Web. For **web-specific** scroll-driven timelines, viewport-entry choreography, and container staggering, see [Motion](32-motion.md).
 
 Every value is checked before it reaches the platform. Durations and delays are capped at a minute, numbers that aren't finite are dropped, and a sequence keeps at most sixteen keyframes.
 

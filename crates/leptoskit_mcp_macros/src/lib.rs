@@ -1,3 +1,11 @@
+//! <!-- {=mcpMacrosSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Procedural macros (`#[mcp::tool]`, `#[mcp::hidden]`, `#[mcp::resource]`,
+//! `#[mcp::prompt]`, `#[mcp::app]`, `#[mcp::event]`) for publishing typed RPC operations
+//! and standalone handlers as MCP capabilities through `leptoskit_mcp` or `leptoskit::mcp`.
+//!
+//! <!-- {/mcpMacrosSummary} -->
+//!
 //! Procedural macros for `leptoskit_mcp`.
 //!
 //! Use these attributes through `leptoskit_mcp` (or `leptoskit::mcp`):

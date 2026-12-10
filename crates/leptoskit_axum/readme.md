@@ -43,7 +43,7 @@ Axum is the one supported server. This crate wraps the pieces every deployment n
 
 <!-- {=axumSummary} -->
 
-The generated server mounts it beside `leptos_axum`; apps that serve their own assets use the same functions. It stays leptos-free so the server binary only pays for what it uses.
+Axum middleware, asset serving, compression, and HTTP helpers for leptoskit servers. Mounts cleanly beside `leptoskit_web` SSR and `leptoskit_rpc` routes while staying independent of the UI runtime.
 
 <!-- {/axumSummary} -->
 

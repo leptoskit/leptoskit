@@ -1,8 +1,8 @@
 //! <!-- {=bridge_ffiSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Generated macOS, iOS, Android, and HarmonyOS shells link against it; the
-//! Rust backends are used by tests and by hosts that embed leptoskit directly.
-//! It is the boundary between the platform's UI thread and the guest.
+//! Generated macOS, iOS, Android, and HarmonyOS shells link against it; the Rust backends
+//! are used by tests and by hosts that embed leptoskit directly. It is the boundary between
+//! the platform's UI thread and the guest.
 //!
 //! <!-- {/bridge_ffiSummary} -->
 //!

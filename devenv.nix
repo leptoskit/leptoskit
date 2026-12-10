@@ -76,6 +76,7 @@ in
       rustup
       shfmt
       sql-formatter
+      sqlite
       taplo
       unzip
       uv
@@ -1543,7 +1544,40 @@ in
         cargo build --locked -p leptoskit_app --features site --bin leptoskit-site
         "$repo_root/target/debug/leptoskit-site" --public-only --url http://127.0.0.1:4400 \
           --cli "$repo_root/target/debug/leptoskit" --out "$repo_root/docs/dist"
-        python3 -m http.server 4400 --bind 127.0.0.1 --directory "$repo_root/docs/dist"
+        node -e '
+          const http = require("node:http");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const root = path.resolve(process.argv[1]);
+          const mime = {
+            ".html": "text/html; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".js": "text/javascript; charset=utf-8",
+            ".mjs": "text/javascript; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+            ".wasm": "application/wasm",
+            ".svg": "image/svg+xml",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".webp": "image/webp",
+            ".woff2": "font/woff2",
+            ".txt": "text/plain; charset=utf-8",
+            ".md": "text/markdown; charset=utf-8",
+            ".riv": "application/octet-stream",
+          };
+          http.createServer((req, res) => {
+            const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+            let target = path.resolve(root, "." + urlPath);
+            if (!target.startsWith(root)) { res.writeHead(403); res.end(); return; }
+            if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+              if (!urlPath.endsWith("/")) { res.writeHead(308, { Location: urlPath + "/" }); res.end(); return; }
+              target = path.join(target, "index.html");
+            }
+            if (!fs.existsSync(target) || !fs.statSync(target).isFile()) { res.writeHead(404); res.end("Not found"); return; }
+            res.writeHead(200, { "Content-Type": mime[path.extname(target)] || "application/octet-stream" });
+            fs.createReadStream(target).pipe(res);
+          }).listen(4400, "127.0.0.1", () => console.log("Serving " + root + " on http://127.0.0.1:4400"));
+        ' "$repo_root/docs/dist"
       '';
       description = "Package and serve the full public website including playable Wasm examples.";
       binary = "bash";

@@ -1,5 +1,23 @@
 # leptoskit_notifications
 
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_notifications"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_notifications"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_notifications.svg"></a>
+  <a href="https://docs.rs/leptoskit_notifications"><img alt="docs.rs" src="https://docs.rs/leptoskit_notifications/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
+<!-- {=notificationsSummary} -->
+
+Durable notifications service and client inbox for leptoskit apps. Send to explicit users, topic subscribers, attribute-filtered audiences, or everyone; store one durable inbox row per recipient in a dedicated database; and deliver push alerts over APNs, FCM, and Web Push with background retries.
+
+<!-- {/notificationsSummary} -->
+
 Durable notifications for LeptosKit apps: a first-party service, the send format its app's server uses, and the inbox its clients read.
 
 An app's server sends to explicit user ids, to a topic's subscribers, or to the people a condition matches — FCM's grammar, `'TopicA' in topics && ('TopicB' in topics || !('TopicC' in topics))` — and the service stores one durable inbox row per recipient, in a database of its own, with idempotency by send key: the same key with the same intent answers the first run's result across restarts — whenever it is asked, expiry included — and the same key with a different intent is a conflict. Recipients read their own inbox from any device their app signs in on — the web, a native app, or the server while it renders — paginated and bounded, with per-person read, dismissed, and cancelled state shared across devices. Categories and opt-out preferences are enforced at send time and at visibility, and changing one reaches screens that are already open. Scheduled sends become visible when their time comes and can be cancelled until then; expired rows leave every view. Open screens follow all of it live: the service runs wake jobs at each send's turning points, so what time changes, the watching screen re-reads.

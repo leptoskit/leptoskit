@@ -37,15 +37,14 @@ pub fn Page(navigation: &Navigation) -> Element {
 
 	View()
 		.class("flex-1 items-center justify-center")
-		.child(crate::logo::Logo::builder().build().into_view())
+		.child(crate::logo::Logo())
 		.child(
 			View().class(format!("mt-8 {PROMPT_WIDTH}")).child(
 				Prompt::builder()
 					.store(&store)
 					.placeholder(SUGGESTION)
 					.submit(submit)
-					.build()
-					.into_view(),
+					.build(),
 			),
 		)
 		.child(
@@ -55,8 +54,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 				.child(
 					Hints::builder()
 						.pairs(&[("shift+tab", "agents"), ("ctrl+p", "commands")])
-						.build()
-						.into_view(),
+						.build(),
 				),
 		)
 		.child(Text(VERSION).class("absolute bottom-4 right-4 text-[#808080]"))

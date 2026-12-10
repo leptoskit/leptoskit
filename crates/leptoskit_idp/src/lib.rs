@@ -1,8 +1,7 @@
 //! <!-- {=idpSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It turns the accounts `leptoskit_auth` already manages into an identity
-//! provider, without a second user store. Authorization, consent, and token
-//! issuance stay in the app.
+//! It turns the accounts `leptoskit_auth` already manages into an identity provider,
+//! without a second user store. Authorization, consent, and token issuance stay in the app.
 //!
 //! <!-- {/idpSummary} -->
 //!

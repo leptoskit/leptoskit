@@ -1,8 +1,8 @@
 //! <!-- {=traceSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Portable trace format, compressed codec, text redaction, and replay outcome types for
-//! deterministic record-and-replay of native Wasm guests. It has no platform code, so hosts,
-//! replayers, CLI commands, and debugger front ends share one format.
+//! deterministic record-and-replay of native Wasm guests. It has no platform code, so
+//! hosts, replayers, CLI commands, and debugger front ends share one format.
 //!
 //! <!-- {/traceSummary} -->
 //!

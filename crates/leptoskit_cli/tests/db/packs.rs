@@ -42,11 +42,11 @@ fn latest_schema(root: &Path) -> Schema {
 }
 
 fn database_state(root: &Path) -> Value {
-	let output = Command::new("python3")
-		.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schema_pack_state.py"))
+	let output = Command::new("bash")
+		.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schema_pack_state.sh"))
 		.arg(root.join("notes.sqlite3"))
 		.output()
-		.expect("Python 3 with SQLite is required for generated pack acceptance");
+		.expect("bash with sqlite3 and jq is required for generated pack acceptance");
 	serde_json::from_str(&succeeds(&output)).unwrap()
 }
 

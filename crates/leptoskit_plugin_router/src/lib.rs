@@ -1,8 +1,7 @@
 //! <!-- {=p_routerSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Generated apps enable it by default, so `src/routes/` is always in step with
-//! the build. The runtime and derive live in `leptoskit_router`; this crate
-//! only owns the build hook.
+//! Generated apps enable it by default, so `src/routes/` is always in step with the build.
+//! The runtime and derive live in `leptoskit_router`; this crate only owns the build hook.
 //!
 //! <!-- {/p_routerSummary} -->
 //!

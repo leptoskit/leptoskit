@@ -180,7 +180,7 @@ expression: resources
         "ssh_keys": [
           "123"
         ],
-        "user_data": "#cloud-config\nssh_pwauth: false\ndisable_root: false\npackage_update: true\npackages:\n  - docker.io\n  - unattended-upgrades\n  - restic\n  - python3\nwrite_files:\n  - path: /etc/ssh/sshd_config.d/00-leptoskit.conf\n    content: |\n      PasswordAuthentication no\n      PermitRootLogin prohibit-password\n  - path: /etc/docker/daemon.json\n    content: '{\"log-driver\":\"local\",\"log-opts\":{\"max-size\":\"10m\",\"max-file\":\"3\"}}'\nruncmd:\n  - systemctl enable --now docker\n  - sshd -t\n  - systemctl restart ssh\n"
+        "user_data": "#cloud-config\nssh_pwauth: false\ndisable_root: false\npackage_update: true\npackages:\n  - docker.io\n  - unattended-upgrades\n  - restic\n  - jq\n  - curl\nwrite_files:\n  - path: /etc/ssh/sshd_config.d/00-leptoskit.conf\n    content: |\n      PasswordAuthentication no\n      PermitRootLogin prohibit-password\n  - path: /etc/docker/daemon.json\n    content: '{\"log-driver\":\"local\",\"log-opts\":{\"max-size\":\"10m\",\"max-file\":\"3\"}}'\nruncmd:\n  - systemctl enable --now docker\n  - sshd -t\n  - systemctl restart ssh\n"
       },
       "replica": {
         "depends_on": [
@@ -209,7 +209,7 @@ expression: resources
         "ssh_keys": [
           "123"
         ],
-        "user_data": "#cloud-config\nssh_pwauth: false\ndisable_root: false\npackage_update: true\npackages:\n  - docker.io\n  - unattended-upgrades\n  - restic\n  - python3\nwrite_files:\n  - path: /etc/ssh/sshd_config.d/00-leptoskit.conf\n    content: |\n      PasswordAuthentication no\n      PermitRootLogin prohibit-password\n  - path: /etc/docker/daemon.json\n    content: '{\"log-driver\":\"local\",\"log-opts\":{\"max-size\":\"10m\",\"max-file\":\"3\"}}'\nruncmd:\n  - systemctl enable --now docker\n  - sshd -t\n  - systemctl restart ssh\n"
+        "user_data": "#cloud-config\nssh_pwauth: false\ndisable_root: false\npackage_update: true\npackages:\n  - docker.io\n  - unattended-upgrades\n  - restic\n  - jq\n  - curl\nwrite_files:\n  - path: /etc/ssh/sshd_config.d/00-leptoskit.conf\n    content: |\n      PasswordAuthentication no\n      PermitRootLogin prohibit-password\n  - path: /etc/docker/daemon.json\n    content: '{\"log-driver\":\"local\",\"log-opts\":{\"max-size\":\"10m\",\"max-file\":\"3\"}}'\nruncmd:\n  - systemctl enable --now docker\n  - sshd -t\n  - systemctl restart ssh\n"
       }
     }
   },

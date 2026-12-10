@@ -30,8 +30,7 @@ pub fn Page(route: &Note, navigation: &Navigation) -> Element {
 			NoteCard::builder()
 				.note(route.note)
 				.highlight(route.highlight)
-				.build()
-				.into_view(),
+				.build(),
 		)
 		.child(
 			navigation

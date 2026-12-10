@@ -1,10 +1,9 @@
 //! <!-- {=apmSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! See which application routes are failing or slow. The app keeps bounded
-//! minute aggregates and a small correlation buffer in memory. Connect the
-//! optional deployment service for durable fleet history, or use the
-//! per-process endpoint without an extra observability service. Unexported
-//! in-memory data resets on restart.
+//! Track slow and failing application routes without external infrastructure. The crate
+//! keeps bounded minute aggregates and a small correlation buffer in memory, exposes a
+//! per-process endpoint, and connects to `lk infra apm` or LeptosKit Cloud when you want
+//! durable fleet history. Unexported in-memory data resets on restart.
 //!
 //! <!-- {/apmSummary} -->
 //!

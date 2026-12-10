@@ -225,67 +225,60 @@ patch)
 			' "$FAKE_STATE" >"$tmp"
 			mv "$tmp" "$FAKE_STATE"
 		fi
-		python3 - "$FAKE_STATE" "$bucket" "$key" "$patch_file" <<'JSON_PATCH_PY'
-import copy, json, sys
-
-state_path, bucket, key, patch_path = sys.argv[1:5]
-with open(state_path, "r", encoding="utf-8") as fh:
-    state = json.load(fh)
-with open(patch_path, "r", encoding="utf-8") as fh:
-    ops = json.load(fh)
-
-doc = copy.deepcopy(state[bucket][key])
-
-def unescape(seg: str) -> str:
-    return seg.replace("~1", "/").replace("~0", "~")
-
-def resolve_parent(obj, path: str):
-    if not path.startswith("/"):
-        raise ValueError(f"invalid path: {path}")
-    parts = [unescape(p) for p in path[1:].split("/")]
-    cur = obj
-    for seg in parts[:-1]:
-        if not isinstance(cur, dict) or seg not in cur:
-            return None, None
-        cur = cur[seg]
-    return cur, parts[-1]
-
-for op in ops:
-    kind = op["op"]
-    path = op["path"]
-    parent, leaf = resolve_parent(doc, path)
-    if parent is None or not isinstance(parent, dict):
-        print(f'Error from server (Invalid): the server rejected our request due to an error in our request (missing path {path})', file=sys.stderr)
-        sys.exit(1)
-    if kind == "test":
-        if leaf not in parent or parent[leaf] != op["value"]:
-            if path == "/metadata/resourceVersion":
-                print('Error from server (Conflict): Operation cannot be fulfilled on deployments.apps "control": the object has been modified (409)', file=sys.stderr)
-            else:
-                print(f'Error from server (Invalid): the server rejected our request due to an error in our request (test operation failed at {path}, 422)', file=sys.stderr)
-            sys.exit(1)
-    elif kind == "add":
-        parent[leaf] = op["value"]
-    elif kind == "replace":
-        if leaf not in parent:
-            print(f'Error from server (Invalid): missing path {path} for replace (422)', file=sys.stderr)
-            sys.exit(1)
-        parent[leaf] = op["value"]
-    elif kind == "remove":
-        if leaf not in parent:
-            print(f'Error from server (Invalid): missing path {path} for remove (422)', file=sys.stderr)
-            sys.exit(1)
-        del parent[leaf]
-    else:
-        print(f'Error from server (Invalid): unsupported json patch op {kind}', file=sys.stderr)
-        sys.exit(1)
-
-meta = doc.setdefault("metadata", {})
-meta["resourceVersion"] = str(int(meta.get("resourceVersion", "1")) + 1)
-state[bucket][key] = doc
-with open(state_path + ".tmp", "w", encoding="utf-8") as fh:
-    json.dump(state, fh)
-JSON_PATCH_PY
+		jq --arg b "$bucket" --arg k "$key" --slurpfile ops "$patch_file" '
+			def unescape: gsub("~1"; "/") | gsub("~0"; "~");
+			def parse_ptr:
+				if startswith("/") then (.[1:] | split("/") | map(unescape))
+				else error("invalid path: " + .) end;
+			def apply_op($op):
+				. as $doc
+				| ($op.path | parse_ptr) as $parts
+				| ($parts[:-1]) as $parent_path
+				| ($parts[-1]) as $leaf
+				| (reduce $parent_path[] as $seg ({ok: true, cur: $doc};
+					if .ok and (.cur | type) == "object" and (.cur | has($seg)) then
+						{ok: true, cur: .cur[$seg]}
+					else
+						{ok: false, cur: null}
+					end
+				)) as $walk
+				| if ($walk.ok | not) or ($walk.cur | type) != "object" then
+					error("Error from server (Invalid): the server rejected our request due to an error in our request (missing path " + $op.path + ")")
+				elif $op.op == "test" then
+					if (($walk.cur | has($leaf)) | not) or $walk.cur[$leaf] != $op.value then
+						if $op.path == "/metadata/resourceVersion" then
+							error("Error from server (Conflict): Operation cannot be fulfilled on deployments.apps \"control\": the object has been modified (409)")
+						else
+							error("Error from server (Invalid): the server rejected our request due to an error in our request (test operation failed at " + $op.path + ", 422)")
+						end
+					else $doc end
+				elif $op.op == "add" then
+					setpath($parts; $op.value)
+				elif $op.op == "replace" then
+					if ($walk.cur | has($leaf)) | not then
+						error("Error from server (Invalid): missing path " + $op.path + " for replace (422)")
+					else setpath($parts; $op.value) end
+				elif $op.op == "remove" then
+					if ($walk.cur | has($leaf)) | not then
+						error("Error from server (Invalid): missing path " + $op.path + " for remove (422)")
+					else delpaths([$parts]) end
+				else
+					error("Error from server (Invalid): unsupported json patch op " + $op.op)
+				end;
+			. as $state
+			| try (
+				(reduce $ops[0][] as $op ($state[$b][$k]; apply_op($op))) as $doc
+				| ($doc | .metadata = ((.metadata // {}) | .resourceVersion = (((.resourceVersion // "1") | tonumber) + 1 | tostring))) as $updated
+				| {ok: true, state: ($state | .[$b][$k] = $updated)}
+			) catch {ok: false, err: .}
+		' "$FAKE_STATE" >"$FAKE_STATE.patch"
+		if [ "$(jq -r '.ok' "$FAKE_STATE.patch")" != "true" ]; then
+			jq -r '.err' "$FAKE_STATE.patch" >&2
+			rm -f "$FAKE_STATE.patch"
+			exit 1
+		fi
+		jq -c '.state' "$FAKE_STATE.patch" >"$FAKE_STATE.tmp"
+		rm -f "$FAKE_STATE.patch"
 		mv "$FAKE_STATE.tmp" "$FAKE_STATE"
 		printf 'patch %s %s/%s\n' "$kind" "$ns" "$name" >>"$FAKE_MUTATION_LOG"
 		exit 0
@@ -785,8 +778,8 @@ for bad_case in cli-arg shared-keys short-key dup-key-id plain-smtp bad-mail-fro
 done
 [ "$guards_ok" = yes ] && pass_case "Offline guards reject CLI args, shared auth/vault keys, short/duplicate keys, non-TLS SMTP, bad mail-from, bad alert email, and bad kubeconfig"
 
-# --- Test 5b: Direct offline tests for setup/scripts/notify_cloud_secret_change.py ---
-notifier_script="$root/setup/scripts/notify_cloud_secret_change.py"
+# --- Test 5b: Direct offline tests for setup/scripts/notify_cloud_secret_change.sh ---
+notifier_script="$root/setup/scripts/notify_cloud_secret_change.sh"
 notify_case="$work/cases/notifier-unit"
 mkdir -p "$notify_case"
 jq -nc --arg u "$CANARY_SMTP" --arg f "$CANARY_MAIL" '{smtp_url:$u,mail_from:$f}' >"$notify_case/auth.json"
@@ -821,12 +814,12 @@ jq -nc '{recipient:"ops@example.com",source:"sync-cloud-secrets",changed_env_var
 jq -nc '{recipient:"ops@example.com\nBcc:evil@example.com",source:"sync-cloud-secrets",changed_env_vars:["LEPTOSKIT_CLOUD_MAIL_FROM"]}' >"$notify_case/event-bad-rcpt.json"
 ! "$notifier_script" "$notify_case/auth.json" "$notify_case/event-bad-rcpt.json" --render-only >/dev/null 2>&1 || notifier_ok=no
 if [ "$notifier_ok" = yes ]; then
-	pass_case "notify_cloud_secret_change.py renders strict-TLS alerts without leaking credentials and rejects bad modes, plaintext SMTP, unknown vars, and header injection"
+	pass_case "notify_cloud_secret_change.sh renders strict-TLS alerts without leaking credentials and rejects bad modes, plaintext SMTP, unknown vars, and header injection"
 else
-	fail_case "notify_cloud_secret_change.py unit check failed: $(cat "$notify_case/render.err" 2>/dev/null || true)"
+	fail_case "notify_cloud_secret_change.sh unit check failed: $(cat "$notify_case/render.err" 2>/dev/null || true)"
 fi
 
-# --- Test 5c: Real local Python TLS (SMTP_SSL & STARTTLS) mock SMTP server tests for --verify-connectivity + sync preflight ---
+# --- Test 5c: Real local TLS (SMTPS & STARTTLS) mock SMTP server tests for --verify-connectivity + sync preflight ---
 smtp_case="$work/cases/notifier-live-tls-mock"
 mkdir -p "$smtp_case"
 cat >"$smtp_case/ca.cnf" <<'EOF'
@@ -860,241 +853,248 @@ openssl x509 -req -in "$smtp_case/smtp-srv.csr" \
 	-extfile "$smtp_case/ext.cnf" -days 1 \
 	-out "$smtp_case/smtp-srv.crt" >/dev/null 2>&1
 
-cat >"$smtp_case/mock_smtp.py" <<'MOCK_SMTP'
-import base64
-import json
-import socket
-import ssl
-import subprocess
-import sys
-import threading
+cat >"$smtp_case/mock_smtp.mjs" <<'MOCK_SMTP'
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import tls from "node:tls";
 
-notifier_script, ca_crt, srv_crt, srv_key, case_dir = sys.argv[1:6]
-EXPECT_USER = "mockuser"
-EXPECT_PASS = "MOCK-SECRET-SMTP-PASS-999"
+const [notifierScript, caCrt, srvCrt, srvKey, caseDir] = process.argv.slice(2);
+const EXPECT_USER = "mockuser";
+const EXPECT_PASS = "MOCK-SECRET-SMTP-PASS-999";
+const tlsOptions = {
+	cert: fs.readFileSync(srvCrt),
+	key: fs.readFileSync(srvKey),
+};
 
+function startServer(mode, commandsOut) {
+	return new Promise((resolve, reject) => {
+		const handleSocket = (initialSock, initialTls) => {
+			let sock = initialSock;
+			let tlsActive = initialTls;
+			let buf = "";
+			let awaitingAuthPlain = false;
 
-def run_server(mode: str, commands_out: list[str]):
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(certfile=srv_crt, keyfile=srv_key)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.listen(5)
+			const attach = (s) => {
+				s.setEncoding("utf8");
+				s.on("error", () => {});
+				s.on("data", (chunk) => {
+					buf += chunk;
+					while (true) {
+						const idx = buf.indexOf("\r\n");
+						if (idx === -1) break;
+						const line = buf.slice(0, idx);
+						buf = buf.slice(idx + 2);
+						if (awaitingAuthPlain) {
+							awaitingAuthPlain = false;
+							const decoded = Buffer.from(line.trim(), "base64").toString("utf8");
+							const creds = decoded.split("\0");
+							if (creds.length === 3 && creds[1] === EXPECT_USER && creds[2] === EXPECT_PASS) {
+								sock.write("235 2.7.0 Authentication successful\r\n");
+							} else {
+								sock.write("535 5.7.8 Authentication credentials invalid\r\n");
+							}
+							continue;
+						}
+						const parts = line.trim().split(/\s+/).filter(Boolean);
+						if (parts.length === 0) continue;
+						const verb = parts[0].toUpperCase();
+						commandsOut.push(verb);
+						if (verb === "EHLO") {
+							if (tlsActive) {
+								sock.write("250-localhost\r\n250 AUTH PLAIN\r\n");
+							} else {
+								sock.write("250-localhost\r\n250 STARTTLS\r\n");
+							}
+						} else if (verb === "STARTTLS" && !tlsActive) {
+							sock.removeAllListeners("data");
+							sock.write("220 Ready to start TLS\r\n");
+							const upgraded = new tls.TLSSocket(sock, {
+								...tlsOptions,
+								isServer: true,
+							});
+							sock = upgraded;
+							tlsActive = true;
+							buf = "";
+							attach(sock);
+							break;
+						} else if (verb === "AUTH") {
+							const mech = (parts[1] || "").toUpperCase();
+							if (mech === "PLAIN") {
+								const b64 = parts[2] || "";
+								if (!b64) {
+									awaitingAuthPlain = true;
+									sock.write("334 \r\n");
+								} else {
+									const decoded = Buffer.from(b64, "base64").toString("utf8");
+									const creds = decoded.split("\0");
+									if (creds.length === 3 && creds[1] === EXPECT_USER && creds[2] === EXPECT_PASS) {
+										sock.write("235 2.7.0 Authentication successful\r\n");
+									} else {
+										sock.write("535 5.7.8 Authentication credentials invalid\r\n");
+									}
+								}
+							} else {
+								sock.write("504 Unrecognized authentication type\r\n");
+							}
+						} else if (verb === "NOOP") {
+							sock.write("250 OK\r\n");
+						} else if (verb === "QUIT") {
+							sock.end("221 Bye\r\n");
+							return;
+						} else {
+							sock.write("500 Unexpected command\r\n");
+						}
+					}
+				});
+			};
 
-    stop_event = threading.Event()
+			attach(sock);
+			sock.write("220 localhost ESMTP\r\n");
+		};
 
-    def handle_conn(raw_conn):
-        conn = raw_conn
-        try:
-            conn.settimeout(5.0)
-            if mode == "smtps":
-                conn = ctx.wrap_socket(conn, server_side=True)
-                tls_active = True
-            else:
-                tls_active = False
-            conn.sendall(b"220 localhost ESMTP\r\n")
-            buf = b""
-            while True:
-                while b"\r\n" not in buf:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        return
-                    buf += chunk
-                line_bytes, buf = buf.split(b"\r\n", 1)
-                line = line_bytes.decode("utf-8", errors="replace")
-                parts = line.split()
-                if not parts:
-                    continue
-                verb = parts[0].upper()
-                commands_out.append(verb)
-                if verb == "EHLO":
-                    if tls_active:
-                        conn.sendall(b"250-localhost\r\n250 AUTH PLAIN\r\n")
-                    else:
-                        conn.sendall(b"250-localhost\r\n250 STARTTLS\r\n")
-                elif verb == "STARTTLS" and not tls_active:
-                    conn.sendall(b"220 Ready to start TLS\r\n")
-                    conn = ctx.wrap_socket(conn, server_side=True)
-                    tls_active = True
-                    buf = b""
-                elif verb == "AUTH":
-                    mech = parts[1].upper() if len(parts) > 1 else ""
-                    if mech == "PLAIN":
-                        b64_payload = parts[2] if len(parts) > 2 else ""
-                        if not b64_payload:
-                            conn.sendall(b"334 \r\n")
-                            while b"\r\n" not in buf:
-                                buf += conn.recv(4096)
-                            b64_line, buf = buf.split(b"\r\n", 1)
-                            b64_payload = b64_line.decode("utf-8").strip()
-                        decoded = base64.b64decode(b64_payload).decode("utf-8")
-                        creds = decoded.split("\x00")
-                        if len(creds) == 3 and creds[1] == EXPECT_USER and creds[2] == EXPECT_PASS:
-                            conn.sendall(b"235 2.7.0 Authentication successful\r\n")
-                        else:
-                            conn.sendall(b"535 5.7.8 Authentication credentials invalid\r\n")
-                    else:
-                        conn.sendall(b"504 Unrecognized authentication type\r\n")
-                elif verb == "NOOP":
-                    conn.sendall(b"250 OK\r\n")
-                elif verb == "QUIT":
-                    conn.sendall(b"221 Bye\r\n")
-                    return
-                else:
-                    conn.sendall(b"500 Unexpected command\r\n")
-        except Exception:
-            pass
-        finally:
-            try:
-                conn.close()
-            except Exception:
-                pass
+		const server = mode === "smtps"
+			? tls.createServer(tlsOptions, (s) => handleSocket(s, true))
+			: net.createServer((s) => handleSocket(s, false));
+		server.on("tlsClientError", () => {});
+		server.on("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			resolve({ server, port: server.address().port });
+		});
+	});
+}
 
-    def serve():
-        sock.settimeout(0.2)
-        while not stop_event.is_set():
-            try:
-                c, _ = sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            t = threading.Thread(target=handle_conn, args=(c,), daemon=True)
-            t.start()
+function writeAuth(name, url) {
+	const file = `${caseDir}/${name}.json`;
+	fs.writeFileSync(
+		file,
+		JSON.stringify({ smtp_url: url, mail_from: "LeptosKit Cloud <cloud@example.com>" }),
+		{ mode: 0o600 },
+	);
+	fs.chmodSync(file, 0o600);
+	return file;
+}
 
-    thread = threading.Thread(target=serve, daemon=True)
-    thread.start()
-    return sock, port, stop_event, thread
+function runProbe(authPath, trustCa = true) {
+	return new Promise((resolve) => {
+		const env = { ...process.env };
+		delete env.NIX_SSL_CERT_FILE;
+		delete env.SSL_CERT_DIR;
+		if (trustCa) {
+			env.SSL_CERT_FILE = caCrt;
+		} else {
+			delete env.SSL_CERT_FILE;
+		}
+		const child = spawn(notifierScript, [authPath, "--verify-connectivity"], {
+			env,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		let stdout = "";
+		let stderr = "";
+		child.stdout.on("data", (d) => { stdout += d.toString(); });
+		child.stderr.on("data", (d) => { stderr += d.toString(); });
+		child.on("close", (code) => resolve({ code, stdout, stderr }));
+	});
+}
 
+function assertNoLeaks(text) {
+	for (const secret of [EXPECT_USER, EXPECT_PASS, "127.0.0.1", "localhost"]) {
+		assert.ok(!text.includes(secret), `leaked ${secret} in output: ${text}`);
+	}
+}
 
-def write_auth(name: str, url: str) -> str:
-    import os
-    path = f"{case_dir}/{name}.json"
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump({"smtp_url": url, "mail_from": "LeptosKit Cloud <cloud@example.com>"}, fh)
-    os.chmod(path, 0o600)
-    return path
+async function getClosedPort() {
+	return new Promise((resolve, reject) => {
+		const s = net.createServer();
+		s.on("error", reject);
+		s.listen(0, "127.0.0.1", () => {
+			const port = s.address().port;
+			s.close(() => resolve(port));
+		});
+	});
+}
 
+const smtpsCmds = [];
+const s1 = await startServer("smtps", smtpsCmds);
+try {
+	const auth1 = writeAuth("auth-smtps", `smtps://${EXPECT_USER}:${EXPECT_PASS}@127.0.0.1:${s1.port}`);
+	const res1 = await runProbe(auth1);
+	assert.equal(res1.code, 0, `smtps probe failed: ${res1.stderr}`);
+	assert.ok(res1.stdout.includes(`scheme=smtps, port=${s1.port}`), res1.stdout);
+	assert.ok(res1.stdout.includes("zero email sent"), res1.stdout);
+	assertNoLeaks(res1.stdout + res1.stderr);
+	for (const req of ["EHLO", "AUTH", "NOOP", "QUIT"]) {
+		assert.ok(smtpsCmds.includes(req), `missing ${req} in ${JSON.stringify(smtpsCmds)}`);
+	}
+	for (const forb of ["MAIL", "RCPT", "DATA"]) {
+		assert.ok(!smtpsCmds.includes(forb), `unexpected ${forb} in ${JSON.stringify(smtpsCmds)}`);
+	}
 
-def run_probe(auth_path: str, trust_ca: bool = True):
-    import os
-    env = os.environ.copy()
-    env.pop("NIX_SSL_CERT_FILE", None)
-    env.pop("SSL_CERT_DIR", None)
-    if trust_ca:
-        env["SSL_CERT_FILE"] = ca_crt
-    else:
-        env.pop("SSL_CERT_FILE", None)
-    return subprocess.run(
-        [notifier_script, auth_path, "--verify-connectivity"],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+	const authBad = writeAuth("auth-bad", `smtps://${EXPECT_USER}:WRONG-PASS-CANARY@127.0.0.1:${s1.port}`);
+	const resBad = await runProbe(authBad);
+	assert.notEqual(resBad.code, 0, "expected bad auth to fail");
+	assert.ok(resBad.stderr.includes(`scheme=smtps, port=${s1.port}, code=535`), resBad.stderr);
+	assert.ok(!(resBad.stdout + resBad.stderr).includes("WRONG-PASS-CANARY"));
+	assertNoLeaks(resBad.stdout + resBad.stderr);
 
+	const noauthStart = smtpsCmds.length;
+	const authNoauth = writeAuth("auth-noauth", `smtps://127.0.0.1:${s1.port}`);
+	const resNoauth = await runProbe(authNoauth);
+	assert.equal(resNoauth.code, 0, `no-auth smtps probe failed: ${resNoauth.stderr}`);
+	const noauthCmds = smtpsCmds.slice(noauthStart);
+	for (const req of ["EHLO", "NOOP", "QUIT"]) {
+		assert.ok(noauthCmds.includes(req), `missing ${req} in ${JSON.stringify(noauthCmds)}`);
+	}
+	for (const forb of ["AUTH", "MAIL", "RCPT", "DATA"]) {
+		assert.ok(!noauthCmds.includes(forb), `unexpected ${forb} in ${JSON.stringify(noauthCmds)}`);
+	}
+	assertNoLeaks(resNoauth.stdout + resNoauth.stderr);
 
-def assert_no_leaks(text: str):
-    for secret in (EXPECT_USER, EXPECT_PASS, "127.0.0.1", "localhost"):
-        assert secret not in text, f"leaked {secret!r} in output: {text!r}"
+	const resUntrusted = await runProbe(auth1, false);
+	assert.notEqual(resUntrusted.code, 0, "expected untrusted TLS cert to fail");
+	assert.ok(resUntrusted.stderr.includes("SSLCertVerificationError"), resUntrusted.stderr);
+	assertNoLeaks(resUntrusted.stdout + resUntrusted.stderr);
+} finally {
+	await new Promise((r) => s1.server.close(r));
+}
 
+const starttlsCmds = [];
+const s2 = await startServer("starttls", starttlsCmds);
+try {
+	const auth2 = writeAuth("auth-starttls", `smtp://${EXPECT_USER}:${EXPECT_PASS}@localhost:${s2.port}?tls=required`);
+	const res2 = await runProbe(auth2);
+	assert.equal(res2.code, 0, `starttls probe failed: ${res2.stderr}`);
+	assert.ok(res2.stdout.includes(`scheme=smtp+starttls, port=${s2.port}`), res2.stdout);
+	assert.ok(res2.stdout.includes("zero email sent"), res2.stdout);
+	assertNoLeaks(res2.stdout + res2.stderr);
+	for (const req of ["EHLO", "STARTTLS", "AUTH", "NOOP", "QUIT"]) {
+		assert.ok(starttlsCmds.includes(req), `missing ${req} in ${JSON.stringify(starttlsCmds)}`);
+	}
+	for (const forb of ["MAIL", "RCPT", "DATA"]) {
+		assert.ok(!starttlsCmds.includes(forb), `unexpected ${forb} in ${JSON.stringify(starttlsCmds)}`);
+	}
+} finally {
+	await new Promise((r) => s2.server.close(r));
+}
 
-# 1. SMTP_SSL (smtps://) success: TLS + EHLO + AUTH + NOOP + QUIT, zero MAIL/RCPT/DATA
-smtps_cmds: list[str] = []
-s1, p1, stop1, t1 = run_server("smtps", smtps_cmds)
-try:
-    auth1 = write_auth("auth-smtps", f"smtps://{EXPECT_USER}:{EXPECT_PASS}@127.0.0.1:{p1}")
-    res1 = run_probe(auth1)
-    assert res1.returncode == 0, f"smtps probe failed: {res1.stderr}"
-    assert f"scheme=smtps, port={p1}" in res1.stdout, res1.stdout
-    assert "zero email sent" in res1.stdout, res1.stdout
-    assert_no_leaks(res1.stdout + res1.stderr)
-    for required in ("EHLO", "AUTH", "NOOP", "QUIT"):
-        assert required in smtps_cmds, f"missing {required} in {smtps_cmds}"
-    for forbidden in ("MAIL", "RCPT", "DATA"):
-        assert forbidden not in smtps_cmds, f"unexpected {forbidden} in {smtps_cmds}"
+const closedPort = await getClosedPort();
+const authClosed = writeAuth("auth-closed", `smtps://${EXPECT_USER}:${EXPECT_PASS}@127.0.0.1:${closedPort}`);
+const resClosed = await runProbe(authClosed);
+assert.notEqual(resClosed.code, 0, "expected closed port to fail");
+assert.ok(resClosed.stderr.includes(`scheme=smtps, port=${closedPort}, error=ConnectionRefusedError`), resClosed.stderr);
+assertNoLeaks(resClosed.stdout + resClosed.stderr);
 
-    # 2. Bad password against SMTP_SSL: fails with code=535 and leaks neither creds nor host
-    auth_bad = write_auth("auth-bad", f"smtps://{EXPECT_USER}:WRONG-PASS-CANARY@127.0.0.1:{p1}")
-    res_bad = run_probe(auth_bad)
-    assert res_bad.returncode != 0, "expected bad auth to fail"
-    assert f"scheme=smtps, port={p1}, code=535" in res_bad.stderr, res_bad.stderr
-    assert "WRONG-PASS-CANARY" not in (res_bad.stdout + res_bad.stderr)
-    assert_no_leaks(res_bad.stdout + res_bad.stderr)
+const authMalformed = writeAuth("auth-malformed", `smtps://${EXPECT_USER}:${EXPECT_PASS}@[bad-ipv6:465`);
+const resMalformed = await runProbe(authMalformed);
+assert.notEqual(resMalformed.code, 0, "expected malformed URL to fail");
+assert.ok(!(resMalformed.stdout + resMalformed.stderr).includes("Traceback"));
+assertNoLeaks(resMalformed.stdout + resMalformed.stderr);
 
-    # 2b. No-auth SMTP_SSL (no credentials in URL): EHLO + NOOP + QUIT, zero AUTH/MAIL/RCPT/DATA
-    noauth_start = len(smtps_cmds)
-    auth_noauth = write_auth("auth-noauth", f"smtps://127.0.0.1:{p1}")
-    res_noauth = run_probe(auth_noauth)
-    assert res_noauth.returncode == 0, f"no-auth smtps probe failed: {res_noauth.stderr}"
-    noauth_cmds = smtps_cmds[noauth_start:]
-    for required in ("EHLO", "NOOP", "QUIT"):
-        assert required in noauth_cmds, f"missing {required} in {noauth_cmds}"
-    for forbidden in ("AUTH", "MAIL", "RCPT", "DATA"):
-        assert forbidden not in noauth_cmds, f"unexpected {forbidden} in {noauth_cmds}"
-    assert_no_leaks(res_noauth.stdout + res_noauth.stderr)
-
-    # 2c. Strict TLS rejects untrusted certificate without leaking host or credentials
-    res_untrusted = run_probe(auth1, trust_ca=False)
-    assert res_untrusted.returncode != 0, "expected untrusted TLS cert to fail"
-    assert "SSLCertVerificationError" in res_untrusted.stderr, res_untrusted.stderr
-    assert_no_leaks(res_untrusted.stdout + res_untrusted.stderr)
-finally:
-    stop1.set()
-    s1.close()
-    t1.join(timeout=2)
-
-# 3. STARTTLS (smtp://...?tls=required) success: EHLO + STARTTLS + EHLO + AUTH + NOOP + QUIT, zero MAIL/RCPT/DATA
-starttls_cmds: list[str] = []
-s2, p2, stop2, t2 = run_server("starttls", starttls_cmds)
-try:
-    auth2 = write_auth(
-        "auth-starttls",
-        f"smtp://{EXPECT_USER}:{EXPECT_PASS}@localhost:{p2}?tls=required",
-    )
-    res2 = run_probe(auth2)
-    assert res2.returncode == 0, f"starttls probe failed: {res2.stderr}"
-    assert f"scheme=smtp+starttls, port={p2}" in res2.stdout, res2.stdout
-    assert "zero email sent" in res2.stdout, res2.stdout
-    assert_no_leaks(res2.stdout + res2.stderr)
-    for required in ("EHLO", "STARTTLS", "AUTH", "NOOP", "QUIT"):
-        assert required in starttls_cmds, f"missing {required} in {starttls_cmds}"
-    for forbidden in ("MAIL", "RCPT", "DATA"):
-        assert forbidden not in starttls_cmds, f"unexpected {forbidden} in {starttls_cmds}"
-finally:
-    stop2.set()
-    s2.close()
-    t2.join(timeout=2)
-
-# 4. ConnectionRefusedError on closed port: reports scheme, port, ConnectionRefusedError without leaking host or creds
-closed = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-closed.bind(("127.0.0.1", 0))
-closed_port = closed.getsockname()[1]
-closed.close()
-auth_closed = write_auth(
-    "auth-closed", f"smtps://{EXPECT_USER}:{EXPECT_PASS}@127.0.0.1:{closed_port}"
-)
-res_closed = run_probe(auth_closed)
-assert res_closed.returncode != 0, "expected closed port to fail"
-assert (
-    f"scheme=smtps, port={closed_port}, error=ConnectionRefusedError" in res_closed.stderr
-), res_closed.stderr
-assert_no_leaks(res_closed.stdout + res_closed.stderr)
-
-# 5. Malformed URL fails cleanly without traceback or leaking credentials/host
-auth_malformed = write_auth(
-    "auth-malformed", f"smtps://{EXPECT_USER}:{EXPECT_PASS}@[bad-ipv6:465"
-)
-res_malformed = run_probe(auth_malformed)
-assert res_malformed.returncode != 0, "expected malformed URL to fail"
-assert "Traceback" not in (res_malformed.stdout + res_malformed.stderr)
-assert_no_leaks(res_malformed.stdout + res_malformed.stderr)
-print(f"OK {closed_port}")
+console.log(`OK ${closedPort}`);
 MOCK_SMTP
 
-if mock_out="$(python3 "$smtp_case/mock_smtp.py" "$notifier_script" "$smtp_case/smtp-ca.crt" "$smtp_case/smtp-srv.crt" "$smtp_case/smtp-srv.key" "$smtp_case" 2>"$smtp_case/mock.err")"; then
+if mock_out="$(node "$smtp_case/mock_smtp.mjs" "$notifier_script" "$smtp_case/smtp-ca.crt" "$smtp_case/smtp-srv.crt" "$smtp_case/smtp-srv.key" "$smtp_case" 2>"$smtp_case/mock.err")"; then
 	closed_port="${mock_out#OK }"
 	# Also verify end-to-end sync_cloud_secrets.sh with LK_DEPLOY_VERIFY_SMTP=1:
 	# 1. Preflight + closed port fails at [preflight: smtp] with zero mutations.

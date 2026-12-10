@@ -1,0 +1,17 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+assertion_line: 250
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Prints one skill topic offline (e.g. `overview`, `components`, `mcp-and-agents`, `platforms`)
+
+Usage: leptoskit skill show [OPTIONS] <TOPIC>
+
+Arguments:
+  <TOPIC>  Topic slug (`overview`, `components`, `mcp-and-agents`, ...) or relative path (`SKILL.md`, `references/components.md`)
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --ref <GIT_REF>      Fetch a different git revision from GitHub (such as `main`) instead of reading the skill embedded in this CLI binary
+  -h, --help               Print help
+  -V, --version            Print version

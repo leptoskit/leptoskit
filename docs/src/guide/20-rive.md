@@ -33,7 +33,7 @@ Newly generated hosts for those native platforms include playback scheduling. Ex
 
 ## Set up the browser runtime
 
-The shared element renders a browser canvas, including on server-rendered pages. Before rendering it in the browser's root Leptos owner, supply the app-owned runtime once:
+The shared element renders a browser canvas, including on server-rendered pages. Before rendering it in the browser's root reactive owner, supply the app-owned runtime once:
 
 ```rust,ignore
 let runtime = leptoskit::rive::web::Runtime::from_global("/assets/rive.wasm")?;
@@ -75,7 +75,7 @@ player.ready().await?;
 player.set_input(&Name::new("progress")?, Input::Number(50.0))?;
 ```
 
-Here `canvas` is an attached `HtmlCanvasElement` with a definite CSS width and height. The script is the official runtime served by your app; its Wasm file must come from the same package version. If you use a JavaScript bundler instead, pass its imported namespace to `Runtime::new`. Hold the player in owner-local state for the canvas's lifetime and release it in the Leptos owner's cleanup. It must stay on the browser thread that created it.
+Here `canvas` is an attached `HtmlCanvasElement` with a definite CSS width and height. The script is the official runtime served by your app; its Wasm file must come from the same package version. If you use a JavaScript bundler instead, pass its imported namespace to `Runtime::new`. Hold the player in owner-local state for the canvas's lifetime and release it in the reactive owner's cleanup. It must stay on the browser thread that created it.
 
 `ready()` returns an error for a rejected file, missing scene, external asset, or a load that takes more than 15 seconds. `set_input` returns an error for an unknown name, incorrect type, or non-finite number. `Input::Boolean` sets a boolean, and `Input::Trigger` fires a trigger. These methods support existing files that use Rive's legacy state-machine inputs; they do not expose view-model data binding yet.
 

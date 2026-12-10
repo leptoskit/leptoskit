@@ -3,8 +3,8 @@ use serde_json::Value;
 use serde_json::json;
 
 const EXTERNAL_CLOUD_INIT: &str = "#cloud-config\nssh_pwauth: false\ndisable_root: false\npackage_update: true\npackages:\n  - \
-	 ca-certificates\n  - libstdc++6\n  - unattended-upgrades\n  - restic\n  - \
-	 python3\nwrite_files:\n  - path: /etc/ssh/sshd_config.d/00-leptoskit.conf\n    content: |\n      \
+	 ca-certificates\n  - libstdc++6\n  - unattended-upgrades\n  - restic\n  - jq\n  - \
+	 curl\nwrite_files:\n  - path: /etc/ssh/sshd_config.d/00-leptoskit.conf\n    content: |\n      \
 	 PasswordAuthentication no\n      PermitRootLogin prohibit-password\nruncmd:\n  - sshd -t\n  \
 	 - systemctl restart ssh\n";
 
@@ -72,7 +72,7 @@ fn extend(value: &mut Value, c: &InfraConfig) {
 		.expect("generated server");
 	server["user_data"] = json!(server["user_data"].as_str().expect("cloud init").replace(
 		"  - unattended-upgrades\n",
-		"  - unattended-upgrades\n  - restic\n  - python3\n"
+		"  - unattended-upgrades\n  - restic\n  - jq\n  - curl\n"
 	));
 	let cloud_init = server["user_data"].clone();
 

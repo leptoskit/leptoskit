@@ -1,16 +1,15 @@
 //! <!-- {=p_device_policySummary|trim|linePrefix:"//! ":true} -->
 //!
 //! Add `leptoskit_plugin_device_policy` as a direct dependency and select the
-//! `device-policy` plugin in `native.plugins`; supported generated hosts
-//! discover it from Cargo metadata. Generated Linux hosts register it where it
-//! has a Linux Rust implementation; generated Windows and terminal hosts
-//! currently omit runtime plugins, so use explicit registration in a custom
-//! host there. Guests enable the `guest` feature and reuse
-//! `guest::DevicePolicy` rather than resolving the plugin on every call. Only
-//! Android implements Device Admin / Device Policy Manager capabilities; every
-//! other platform returns `Unavailable`. Status never prompts. Privileged
-//! actions require an active device admin the user enabled, and wipe requires
-//! an explicit confirmation token.
+//! `device-policy` plugin in
+//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
+//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
+//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
+//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `guest::DevicePolicy` rather than resolving the plugin on every call. Only Android
+//! implements Device Admin / Device Policy Manager capabilities; every other platform
+//! returns `Unavailable`. Status never prompts. Privileged actions require an active device
+//! admin the user enabled, and wipe requires an explicit confirmation token.
 //!
 //! <!-- {/p_device_policySummary} -->
 //!

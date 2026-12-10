@@ -271,6 +271,18 @@ mod tests {
 
 	use super::*;
 
+	/// muda sends every menu activation down one process-wide channel, and
+	/// libtest runs these tests in parallel: each holds this from draining the
+	/// channel until it has read its own activation back, or the other test's
+	/// drain can take it first.
+	static MENU_EVENTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+	fn hold_menu_events() -> std::sync::MutexGuard<'static, ()> {
+		MENU_EVENTS
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+	}
+
 	fn model(menu: Option<MenuSnapshotHandle>) -> Model {
 		let events = Arc::new(Events {
 			queue: parking_lot::Mutex::new(super::super::Queue::default()),
@@ -328,6 +340,7 @@ mod tests {
 
 	#[test]
 	fn menus_project_every_item_kind_and_respect_disabled_ancestors() {
+		let _events = hold_menu_events();
 		let menu = DesktopMenu::new(
 			Definition::new(vec![
 				Item::Command {
@@ -391,6 +404,7 @@ mod tests {
 
 	#[test]
 	fn toggles_activate_unsupported_items_are_inert_and_wake_panics_are_reported() {
+		let _events = hold_menu_events();
 		let menu = DesktopMenu::new(
 			Definition::new(vec![Item::Check {
 				id: "pin".into(),

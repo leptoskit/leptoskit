@@ -1,7 +1,7 @@
 name: notifications native
 # The notifications plugin's Swift and Kotlin hosts only run on a Mac and on an
 # Android emulator. Pull requests run these jobs when the gate asks for them,
-# and every night runs both.
+# and every night runs all four.
 on:
   pull_request:
   schedule:
@@ -13,6 +13,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_RETRY: 10
+  CARGO_BUILD_JOBS: "4"
 concurrency:
   group: notifications-native-${{ github.ref }}
   cancel-in-progress: true
@@ -50,12 +51,16 @@ jobs:
         with:
           on-error: run-all
 
-  apple:
-    name: notifications on macOS and the iOS simulator
+  apple-swift:
+    name: notifications SwiftLint and Swift host tests
     needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-apple'] }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-apple-swift'] }}
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - name: checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -68,7 +73,7 @@ jobs:
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: notifications-apple
+          prefix-key: notifications-apple-swift
 
       - name: lint Swift
         shell: bash
@@ -90,6 +95,31 @@ jobs:
             --triple arm64-apple-ios17.0-simulator \
             --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)"
 
+  apple-typecheck:
+    name: notifications generated app Swift typecheck
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-apple-typecheck'] }}
+    runs-on: macos-latest
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: notifications-apple-typecheck
+
       # The generated iOS and macOS App.swift compile against the real
       # bridge and notifications modules, with and without the plugin.
       - name: typecheck the generated app Swift
@@ -98,16 +128,19 @@ jobs:
           set -euo pipefail
           cargo test --locked --package leptoskit_cli --lib generated_app_swift_typechecks -- --test-threads=1 --nocapture
 
-  android:
-    name: notifications on an Android emulator
+  android-mobile:
+    name: notifications on Android emulator (push off)
     needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-android'] }}
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-android-mobile'] }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 40
     env:
       NDK_VERSION: 27.1.12297006
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
     steps:
-      # The NDK, the generated applications, and the emulator image outgrow
+      # The NDK, the generated application, and the emulator image outgrow
       # the runner's free disk.
       - name: free disk space
         run: |
@@ -127,7 +160,7 @@ jobs:
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: notifications-android
+          shared-key: notifications-android
 
       # Installs everything the emulator step needs too, with retries, so the
       # emulator runner's own sdkmanager call downloads nothing.
@@ -137,22 +170,17 @@ jobs:
           bash setup/scripts/android_sdk_install.sh "ndk;${NDK_VERSION}" "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" \
             emulator "system-images;android-35;default;x86_64" "build-tools;37.0.0" platform-tools
 
-      - name: build the CLI
-        run: cargo build --locked -p leptoskit_cli --bin leptoskit
+      - name: build the CLI and native plugin suite runner
+        run: cargo build --locked -p leptoskit_cli --bin leptoskit --example native_plugin_suite
 
-      # The first app is push-off, as NotificationsPluginTest requires. The
-      # second turns [native.android] push on with a fake google-services.json,
-      # so the Firebase messaging service is compiled and NotificationsPushTest
-      # runs against it.
-      - name: prepare the generated Android applications
+      # Push-off fixture required by NotificationsPluginTest.
+      - name: prepare the generated Android application
         shell: bash
         run: |
           set -euo pipefail
           export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
-          cargo run --locked -p leptoskit_cli --example native_plugin_suite -- \
+          target/debug/examples/native_plugin_suite \
             --cli target/debug/leptoskit --destination "$RUNNER_TEMP/mobile-app" --target android-x86_64
-          cargo run --locked -p leptoskit_cli --example native_plugin_suite -- \
-            --cli target/debug/leptoskit --destination "$RUNNER_TEMP/push-app" --target android-x86_64 --push
 
       - name: enable KVM
         run: |
@@ -169,16 +197,91 @@ jobs:
           script: |
             bash setup/scripts/android_settle.sh emulator-5554
             cd "$RUNNER_TEMP/mobile-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.leptoskit.plugins.notifications.NotificationsPluginTest
+
+      - name: retain the Android test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: notifications-android-mobile
+          path: |
+            ${{ runner.temp }}/mobile-app/android/app/build/reports/androidTests
+            ${{ runner.temp }}/mobile-app/android/app/build/outputs/androidTest-results
+          if-no-files-found: ignore
+
+  android-push:
+    name: notifications on Android emulator (push on)
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-android-push'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NDK_VERSION: 27.1.12297006
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+        with:
+          targets: x86_64-linux-android
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: notifications-android
+
+      - name: install the android sdk packages
+        run: |
+          set -euo pipefail
+          bash setup/scripts/android_sdk_install.sh "ndk;${NDK_VERSION}" "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" \
+            emulator "system-images;android-35;default;x86_64" "build-tools;37.0.0" platform-tools
+
+      - name: build the CLI and native plugin suite runner
+        run: cargo build --locked -p leptoskit_cli --bin leptoskit --example native_plugin_suite
+
+      # Turns [native.android] push on with a fake google-services.json, so the
+      # Firebase messaging service is compiled and NotificationsPushTest runs
+      # against it.
+      - name: prepare the generated Android push application
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          target/debug/examples/native_plugin_suite \
+            --cli target/debug/leptoskit --destination "$RUNNER_TEMP/push-app" --target android-x86_64 --push
+
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: run the push notifications tests on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: |
+            bash setup/scripts/android_settle.sh emulator-5554
             cd "$RUNNER_TEMP/push-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest
 
       - name: retain the Android test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: notifications-android
+          name: notifications-android-push
           path: |
-            ${{ runner.temp }}/mobile-app/android/app/build/reports/androidTests
-            ${{ runner.temp }}/mobile-app/android/app/build/outputs/androidTest-results
             ${{ runner.temp }}/push-app/android/app/build/reports/androidTests
             ${{ runner.temp }}/push-app/android/app/build/outputs/androidTest-results
           if-no-files-found: ignore

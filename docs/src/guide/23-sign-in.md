@@ -216,7 +216,7 @@ async fn drafts(me: auth::SignedIn, Extension(db): Extension<Db>) -> Result<Json
 
 - `auth::SignedIn` answers `401` for a signed-out request, and `Option<auth::SignedIn>` accepts both.
 - `Extension<Db>` is the database, acting for the request. Don't add your own `Extension(db)` as well.
-- In a leptos server function, `auth::require_signed_in()?` and `auth::request_db()?` do the same.
+- In a server function, `auth::require_signed_in()?` and `auth::request_db()?` do the same.
 
 The routes take and return JSON:
 

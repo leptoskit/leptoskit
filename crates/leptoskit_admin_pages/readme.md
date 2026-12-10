@@ -32,6 +32,12 @@
 
 <!-- {/crateBadges} -->
 
+<!-- {=adminPagesSummary} -->
+
+Shared component trees for `leptoskit_admin` that render on the server from a typed `Model` and hydrate in the browser as WebAssembly with no hand-written JavaScript.
+
+<!-- {/adminPagesSummary} -->
+
 <br>
 
 ## Overview

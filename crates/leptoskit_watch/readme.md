@@ -27,6 +27,12 @@
 
 <!-- {/crateBadges} -->
 
+<!-- {=watchSummary} -->
+
+Watch apps are not phone apps with a smaller viewport. This crate models the surfaces Wear OS and watchOS actually give you — interactive pages, tiles, glances, and complications — and lets each one carry a leptoskit `Element` tree under a hard layout budget. Phone file routes do not map onto these surfaces.
+
+<!-- {/watchSummary} -->
+
 <br>
 
 ## Overview

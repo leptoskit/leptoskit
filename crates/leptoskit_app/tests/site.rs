@@ -67,7 +67,7 @@ async fn one_origin_serves_the_landing_real_docs_console_and_api() {
 		"/playground.css",
 		"/console/",
 		"/docs/",
-		"/docs/guide/29-hosted-deployments.html",
+		"/docs/guide/41-leptoskit-cloud.html",
 		"/docs/_leptoskit/theme.js",
 		"/docs/_leptoskit/search.json",
 		"/docs/assets/fonts/skribble/SkribbleNotoSketch-Regular.woff2",

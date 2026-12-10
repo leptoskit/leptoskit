@@ -18,6 +18,12 @@
 
 <!-- {/crateBadges} -->
 
+<!-- {=watchosSummary} -->
+
+Experimental watchOS backend for `leptoskit_watch` surfaces. Builds on every host as a recording stub so guests and tests compile; the Swift files under `swift/` name the `WatchKit` / `WidgetKit` entry points a real device host will bind later.
+
+<!-- {/watchosSummary} -->
+
 <br>
 
 ## Status

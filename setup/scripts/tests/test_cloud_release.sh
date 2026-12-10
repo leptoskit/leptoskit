@@ -435,7 +435,7 @@ exit 0
 EOF
 printf 'signature\n' >"$fixtures/op/op.sig"
 chmod +x "$fixtures/op/op"
-(cd "$fixtures/op" && python3 -m zipfile -c "$fixtures/op.zip" op op.sig)
+(cd "$fixtures/op" && zip -q "$fixtures/op.zip" op op.sig)
 op_sha="$(sha256_file "$fixtures/op.zip")"
 
 cat >"$fixtures/kubectl" <<'EOF'

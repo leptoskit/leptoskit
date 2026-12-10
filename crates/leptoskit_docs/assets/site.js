@@ -1,8 +1,10 @@
 // leptoskit_docs: progressive enhancement for the static pages.
 //
 // Every page reads in full without this script. It adds the theme switch, the
-// chapter drawer on small screens, search, copy buttons, tabs, the current
-// section in "On this page", and live reload under `Site::serve`.
+// chapter drawer on small screens, collapsible nested sidebar branches, mobile
+// table of contents, search with keyboard/pointer navigation, code block
+// headers & copy buttons, Copy-for-LLM Markdown, tabs, active section tracking
+// in "On this page", and live reload under `Site::serve`.
 
 (() => {
 	"use strict";
@@ -41,7 +43,7 @@
 		});
 	}
 
-	// Chapter drawer ----------------------------------------------------------
+	// Chapter drawer & collapsible nested branches ----------------------------
 	const menu = document.querySelector("[data-lk-menu]");
 	/** @param {boolean} open */
 	const setDrawer = (open) => {
@@ -59,31 +61,133 @@
 	document.addEventListener("keydown", (event) => {
 		if (event.key === "Escape") setDrawer(false);
 	});
+
+	for (const li of document.querySelectorAll(".lk-sidebar li")) {
+		const sublist = li.querySelector(":scope > ul");
+		const lead = li.querySelector(":scope > a, :scope > .lk-nav-draft");
+		if (!sublist || !lead) continue;
+
+		const hasCurrent = li.querySelector('[aria-current="page"]') !== null;
+		const row = document.createElement("div");
+		row.className = "lk-nav-row";
+		lead.before(row);
+		row.append(lead);
+
+		const toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.className = "lk-nav-toggle";
+		toggle.setAttribute("aria-expanded", String(hasCurrent));
+		toggle.setAttribute(
+			"aria-label",
+			`Toggle ${lead.textContent?.trim() || "section"}`,
+		);
+		toggle.innerHTML =
+			'<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5.5 3.5 10.5 8l-5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+		sublist.hidden = !hasCurrent;
+		toggle.addEventListener("click", () => {
+			const expanded = toggle.getAttribute("aria-expanded") === "true";
+			toggle.setAttribute("aria-expanded", String(!expanded));
+			sublist.hidden = expanded;
+		});
+		row.append(toggle);
+	}
+
 	document.querySelector('.lk-sidebar [aria-current="page"]')?.scrollIntoView({
 		block: "center",
 	});
 
-	// Copy buttons ------------------------------------------------------------
+	// Code block headers & copy buttons ---------------------------------------
+	const LANG_LABELS = {
+		bash: "bash",
+		sh: "sh",
+		shell: "sh",
+		rust: "rust",
+		toml: "toml",
+		json: "json",
+		yaml: "yaml",
+		sql: "sql",
+		swift: "swift",
+		kotlin: "kotlin",
+		typescript: "ts",
+		javascript: "js",
+		html: "html",
+		css: "css",
+		markdown: "md",
+		diff: "diff",
+	};
+
 	for (const figure of document.querySelectorAll(".lk-code")) {
-		if (!figure.querySelector("pre") || !navigator.clipboard) continue;
+		const pre = figure.querySelector("pre");
+		if (!pre) continue;
 
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = "lk-copy";
-		button.textContent = "Copy";
-		button.addEventListener("click", async () => {
-			const code = figure.querySelector("pre");
-			if (!code) return;
+		const lang = (figure.dataset.lang || "").toLowerCase();
+		const title = figure.querySelector(":scope > .lk-code-title");
+		const langLabel = LANG_LABELS[lang] ||
+			(lang && lang !== "text" ? lang : "");
+		const canCopy = Boolean(navigator.clipboard);
+		if (!title && !langLabel && !canCopy) continue;
 
-			await navigator.clipboard.writeText(code.innerText.replace(/\n$/, ""));
-			button.textContent = "Copied";
-			button.setAttribute("data-copied", "");
-			setTimeout(() => {
-				button.textContent = "Copy";
-				button.removeAttribute("data-copied");
-			}, 1600);
+		const head = document.createElement("div");
+		head.className = "lk-code-head";
+		if (title) {
+			head.append(title);
+		} else {
+			const pill = document.createElement("span");
+			pill.className = "lk-code-lang";
+			pill.textContent = langLabel || "code";
+			head.append(pill);
+		}
+
+		if (canCopy) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "lk-copy";
+			button.textContent = "Copy";
+			button.addEventListener("click", async () => {
+				try {
+					await navigator.clipboard.writeText(
+						pre.innerText.replace(/\n$/, ""),
+					);
+					button.textContent = "Copied";
+					button.setAttribute("data-copied", "");
+					setTimeout(() => {
+						button.textContent = "Copy";
+						button.removeAttribute("data-copied");
+					}, 1600);
+				} catch {
+					// Clipboard permission denied; keep button unchanged.
+				}
+			});
+			head.append(button);
+		}
+
+		figure.prepend(head);
+	}
+
+	// Copy page Markdown for LLMs ---------------------------------------------
+	const mdLink = document.querySelector("[data-lk-md]");
+	if (mdLink instanceof HTMLAnchorElement && navigator.clipboard) {
+		const mdUrl = mdLink.getAttribute("data-lk-md") || mdLink.href;
+		const copyMd = document.createElement("button");
+		copyMd.type = "button";
+		copyMd.className = "lk-edit lk-copy-md";
+		copyMd.textContent = "Copy Markdown";
+		copyMd.addEventListener("click", async () => {
+			try {
+				const response = await fetch(mdUrl);
+				if (!response.ok) return;
+				await navigator.clipboard.writeText(await response.text());
+				copyMd.textContent = "Copied Markdown";
+				copyMd.setAttribute("data-copied", "");
+				setTimeout(() => {
+					copyMd.textContent = "Copy Markdown";
+					copyMd.removeAttribute("data-copied");
+				}, 1800);
+			} catch {
+				// Ignore offline or clipboard failures gracefully.
+			}
 		});
-		(figure.querySelector(".lk-code-bar") || figure).append(button);
+		mdLink.after(copyMd);
 	}
 
 	// Tabs --------------------------------------------------------------------
@@ -152,7 +256,8 @@
 	const rememberedTab = load("lk-tab");
 	if (rememberedTab) selectTab(rememberedTab, false);
 
-	// On this page ------------------------------------------------------------
+	// On this page (desktop observer + mobile collapsible details) ------------
+	const toc = document.querySelector(".lk-toc");
 	const tocLinks = new Map(
 		[...document.querySelectorAll(".lk-toc a")].map((link) => [
 			decodeURIComponent(link.getAttribute("href")?.slice(1) || ""),
@@ -162,6 +267,25 @@
 	const headings = [...tocLinks.keys()]
 		.map((id) => document.getElementById(id))
 		.filter((heading) => heading !== null);
+
+	if (toc && headings.length >= 2) {
+		const h1 = document.querySelector(".lk-article h1");
+		const list = toc.querySelector("ul");
+		if (h1 && list && !h1.closest(".lk-hero")) {
+			const mobileToc = document.createElement("details");
+			mobileToc.className = "lk-toc-mobile";
+			const summary = document.createElement("summary");
+			summary.textContent = "On this page";
+			const cloned = list.cloneNode(true);
+			mobileToc.append(summary, cloned);
+			mobileToc.addEventListener("click", (event) => {
+				if (event.target instanceof Element && event.target.closest("a")) {
+					mobileToc.open = false;
+				}
+			});
+			h1.after(mobileToc);
+		}
+	}
 
 	if (headings.length > 0 && "IntersectionObserver" in window) {
 		const visible = new Set();
@@ -214,17 +338,29 @@
 		const escape = (text) =>
 			text.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);
 
-		/** @param {string} text @param {string[]} terms */
+		/** Single-pass highlighting prevents later terms from corrupting earlier `<mark>` tags.
+		 * @param {string} text @param {string[]} terms */
 		const mark = (text, terms) => {
-			let marked = escape(text);
-			for (const term of terms) {
-				const pattern = new RegExp(
-					`(${escape(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`,
-					"gi",
-				);
-				marked = marked.replace(pattern, "<mark>$1</mark>");
-			}
-			return marked;
+			const escaped = escape(text);
+			const patterns = [...new Set(terms.filter(Boolean))]
+				.sort((a, b) => b.length - a.length)
+				.map((term) => escape(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+			if (patterns.length === 0) return escaped;
+			return escaped.replace(
+				new RegExp(`(${patterns.join("|")})`, "gi"),
+				"<mark>$1</mark>",
+			);
+		};
+
+		/** @param {string} url */
+		const sectionFor = (url) => {
+			const first = url.split("/")[0];
+			if (first === "guide") return "Guide";
+			if (first === "components") return "Components";
+			if (first === "platforms") return "Platforms";
+			if (first === "reference") return "Reference";
+			if (first === "rpc") return "RPC";
+			return "Docs";
 		};
 
 		/** @param {string} text @param {string[]} terms */
@@ -238,17 +374,43 @@
 		};
 
 		const highlight = () => {
-			for (const [position, item] of [...results.children].entries()) {
+			const options = [...results.querySelectorAll('[role="option"]')];
+			for (const [position, item] of options.entries()) {
 				item.setAttribute("aria-selected", String(position === selected));
 				if (position === selected) item.scrollIntoView({ block: "nearest" });
 			}
+		};
+
+		const renderQuickLinks = () => {
+			const links = [
+				...document.querySelectorAll(
+					".lk-sidebar > nav > ul.lk-nav-list > li > a, .lk-sidebar > nav > ul.lk-nav-list > li > .lk-nav-row > a",
+				),
+			].slice(0, 6);
+			if (links.length === 0) {
+				results.replaceChildren();
+				return;
+			}
+			selected = 0;
+			results.innerHTML =
+				`<li class="lk-search-heading" aria-hidden="true">Jump to</li>` +
+				links
+					.map((link) => {
+						const href = link.getAttribute("href") || "#";
+						const label = link.textContent?.trim() || "";
+						return `<li role="option"><a href="${
+							escape(href)
+						}"><span class="lk-result-title">${escape(label)}</span></a></li>`;
+					})
+					.join("");
+			highlight();
 		};
 
 		const search = async () => {
 			const query = input.value.trim().toLowerCase();
 			const terms = query.split(/\s+/).filter(Boolean);
 			if (terms.length === 0) {
-				results.replaceChildren();
+				renderQuickLinks();
 				return;
 			}
 
@@ -285,14 +447,18 @@
 				return;
 			}
 
+			const MAX_SEARCH_RESULTS = 12;
 			results.innerHTML = scored
-				.slice(0, 12)
+				.slice(0, MAX_SEARCH_RESULTS)
 				.map(({ entry }) => {
+					const badge = `<span class="lk-result-badge">${
+						escape(sectionFor(entry.url))
+					}</span>`;
 					const title = entry.heading
-						? `${mark(entry.heading, terms)} <span class="lk-result-page">· ${
-							escape(entry.page)
-						}</span>`
-						: mark(entry.page, terms);
+						? `${badge}${
+							mark(entry.heading, terms)
+						} <span class="lk-result-page">· ${escape(entry.page)}</span>`
+						: `${badge}${mark(entry.page, terms)}`;
 					return `<li role="option"><a href="${root}${
 						escape(entry.url)
 					}"><span class="lk-result-title">${title}</span><span class="lk-result-text">${
@@ -307,13 +473,15 @@
 			if (dialog.open) return;
 			dialog.showModal();
 			input.select();
+			if (!input.value.trim()) renderQuickLinks();
 			loadIndex();
 		};
 
 		openButton.addEventListener("click", open);
 		input.addEventListener("input", search);
 		input.addEventListener("keydown", (event) => {
-			const count = results.querySelectorAll("a").length;
+			const options = results.querySelectorAll('[role="option"] a');
+			const count = options.length;
 			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 				event.preventDefault();
 				if (count === 0) return;
@@ -321,11 +489,23 @@
 					count;
 				highlight();
 			} else if (event.key === "Enter") {
-				const link = results.querySelectorAll("a")[selected];
-				if (link) {
+				const link = options[selected];
+				if (link instanceof HTMLAnchorElement) {
 					event.preventDefault();
 					location.href = link.href;
 				}
+			}
+		});
+		results.addEventListener("pointermove", (event) => {
+			const option = event.target instanceof Element
+				? event.target.closest('[role="option"]')
+				: null;
+			if (!option) return;
+			const options = [...results.querySelectorAll('[role="option"]')];
+			const idx = options.indexOf(option);
+			if (idx >= 0 && idx !== selected) {
+				selected = idx;
+				highlight();
 			}
 		});
 		dialog.addEventListener("click", (event) => {
@@ -341,10 +521,11 @@
 			const typing = event.target instanceof HTMLElement &&
 				(event.target.isContentEditable ||
 					/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName));
-			if (
-				(event.key === "/" && !typing) ||
-				(event.key === "k" && (event.metaKey || event.ctrlKey))
-			) {
+			if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
+				event.preventDefault();
+				if (dialog.open) dialog.close();
+				else open();
+			} else if (event.key === "/" && !typing && !dialog.open) {
 				event.preventDefault();
 				open();
 			}

@@ -1,8 +1,7 @@
 //! <!-- {=p_devtoolsSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Apps never select it. The shared runtime installs it in `leptoskit dev`
-//! builds, and the host merges the guest's route, state, forms, and queries
-//! into the session it reports.
+//! Apps never select it. The shared runtime installs it in `leptoskit dev` builds, and the
+//! host merges the guest's route, state, forms, and queries into the session it reports.
 //!
 //! <!-- {/p_devtoolsSummary} -->
 //!

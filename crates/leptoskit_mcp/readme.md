@@ -1,5 +1,23 @@
 # leptoskit_mcp
 
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_mcp"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_mcp"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_mcp.svg"></a>
+  <a href="https://docs.rs/leptoskit_mcp"><img alt="docs.rs" src="https://docs.rs/leptoskit_mcp/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
+<!-- {=mcpSummary} -->
+
+First-class Model Context Protocol (MCP) server framework for leptoskit apps. Implements MCP `2026-07-28` plus stateless legacy protocol compatibility over Streamable HTTP and stdio, with cumulative `mcp::levels!`, single-source `Guide` instructions, stateless MRTR confirmations, MCP Tasks, sandboxed `ui://` MCP Apps, opt-in Events, OAuth 2.1 via `leptoskit_idp`, and scoped Personal Access Tokens.
+
+<!-- {/mcpSummary} -->
+
 First-class Model Context Protocol (MCP) support for LeptosKit apps: turn your existing `#[api]` / `#[rpc::*]` operations, `leptoskit_idp` OAuth 2.1 provider, and database row-level security into a hardened MCP server reachable from Claude, ChatGPT, Gemini, Grok, Meta Muse, Cursor, VS Code, and custom agents.
 
 ## What it provides

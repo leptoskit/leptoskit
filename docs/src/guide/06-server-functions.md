@@ -1,8 +1,9 @@
 # Server functions
 
-A leptos `#[server]` function is already a typed RPC that works on both sides of the wire. What it leaves to you is everything around the call: retrying a flaky network, telling a dropped connection apart from bad input, and giving the UI one type for loading, success, and failure. [`leptoskit_rpc`](https://docs.rs/leptoskit_rpc) adds that layer and nothing else.
+[`leptoskit_rpc`](https://docs.rs/leptoskit_rpc) is the typed boundary between your UI and your Axum server. It provides two complementary layers:
 
-The same calls work in the browser and during SSR, on the web target. Native apps on iOS, Android, macOS, Windows, Linux, and HarmonyOS run their interface as a Wasm guest that contains no server-function code, so these calls don't exist there: a native app reaches your server through the [HTTP plugin](../platforms/plugins.md#plugins-that-need-a-policy) instead. Axum is the only supported server.
+- **Typed RPC operations** (`#[rpc::query]`, `#[rpc::mutation]`, `#[rpc::action]`, `#[rpc::channel]`, `#[rpc::stream]`, `#[rpc::job]`) that run on the server and are called from the browser, during SSR, and from native Wasm guests on iOS, Android, macOS, Windows, and Linux through `leptoskit_rpc::client::call` (over JSON or the [binary wire transport](../rpc/wire.md)). See [Sharing the RPC](13-sharing-the-rpc.md) and [Real-time data](24-real-time.md).
+- **Server functions (`leptoskit::rpc::server_fn::server`)** wrapped with retry policies (`query`, `mutation`, `mutation_with_retry`) and structured error classification (`FnError`), so flaky networks, refusals, and validation failures are handled cleanly in the UI.
 
 [`examples/harbor`](https://github.com/leptoskit/leptoskit/tree/main/examples/harbor) reads its server functions through `leptoskit_query`, and runs them in-process in its tests.
 
@@ -19,7 +20,7 @@ The same calls work in the browser and during SSR, on the web target. Native app
 | `Other`   | registration and response errors          | no        |
 | `Refused` | an operation that said no with a reason   | no        |
 
-`Refused` comes from [queries and mutations](13-sharing-the-rpc.md#saying-no-with-a-reason), which can name why they refused and how long to wait. A `#[server]` function can't produce one.
+`Refused` comes from [queries and mutations](13-sharing-the-rpc.md#saying-no-with-a-reason), which can name why they refused and how long to wait. A plain `#[server]` function returns `Server` instead.
 
 `Server` errors aren't retried because they are also how a function says no. `ServerFnError::new("not found")` and a database outage arrive the same way, and retrying a refusal only makes the user wait longer for it. When you know a failure is temporary, decide for yourself: a [`leptoskit_query`](11-fetching-data.md) scope takes `Retry::decide`, which sees the `FnError` and can retry `Server` errors you recognize.
 
@@ -52,7 +53,7 @@ Only network failures are retried. An `Invalid` or `Server` answer comes back st
 
 ## Mutations
 
-`mutation` wraps a call in a leptos `Action` that returns the same `Result<_, FnError>`. Mutations don't retry, because sending the same POST again without checking is usually a bug. If the call is idempotent, use `mutation_with_retry`:
+`mutation` wraps a call in a reactive `Action` that returns the same `Result<_, FnError>`. Mutations don't retry, because sending the same POST again without checking is usually a bug. If the call is idempotent, use `mutation_with_retry`:
 
 ```rust,ignore
 use leptoskit_rpc::FnError;
@@ -79,4 +80,4 @@ let rename = mutation_with_retry(RetryPolicy::reads(), |input: &(u64, String)| {
 | `RetryPolicy::reads()`      | 3        | 150ms, doubling, up to 2s  |
 | `RetryPolicy::aggressive()` | 5        | 250ms, doubling, up to 10s |
 
-Backoff waits use the same timer as `leptoskit_query`: `setTimeout` in a browser window or worker, Tokio's timer when a Tokio runtime is running on the server, and a helper thread when none is. A generated native app's guest uses the host's real, cancellable timer, so retries wait between attempts. A host that is none of those installs its own with `leptoskit_query::install_sleep`; an older host reports `Unavailable`, and `has_timer` lets a client avoid spinning.
+Backoff waits use the same timer as `leptoskit_query`: `setTimeout` in a browser window or worker, Tokio's timer when a Tokio runtime is running on the server, and a helper thread when none is. Every generated native app provides a real, cancellable timer to its guest so retries wait between attempts. A custom host outside those environments can install its own sleeper with `leptoskit_query::install_sleep`.

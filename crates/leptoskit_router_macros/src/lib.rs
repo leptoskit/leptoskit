@@ -1,8 +1,8 @@
 //! <!-- {=router_macrosSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! It is an implementation detail of `leptoskit_router`, which re-exports the
-//! derive. `Option<T>` may be absent, `Vec<T>` takes every value, and other
-//! types are required unless the field is `#[route(default)]`.
+//! It is an implementation detail of `leptoskit_router`, which re-exports the derive.
+//! `Option<T>` may be absent, `Vec<T>` takes every value, and other types are required
+//! unless the field is `#[route(default)]`.
 //!
 //! <!-- {/router_macrosSummary} -->
 //!

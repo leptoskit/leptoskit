@@ -1,8 +1,8 @@
 //! <!-- {=bridgeSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Plugins define methods, payload limits, cancellation, and error codes once;
-//! the guest and the Swift, Kotlin, or C++ host then speak the same protocol.
-//! Most apps never name it directly, but every runtime plugin does.
+//! Plugins define methods, payload limits, cancellation, and error codes once; the guest
+//! and the Swift, Kotlin, or C++ host then speak the same protocol. Most apps never name it
+//! directly, but every runtime plugin does.
 //!
 //! <!-- {/bridgeSummary} -->
 //!

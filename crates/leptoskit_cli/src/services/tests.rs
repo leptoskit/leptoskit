@@ -240,6 +240,13 @@ fn a_fetch_never_runs_the_programs_the_project_cargo_configuration_names() {
 	use std::sync::atomic::AtomicBool;
 	use std::sync::atomic::Ordering;
 
+	if !crate::test_process::alone(
+		module_path!(),
+		"a_fetch_never_runs_the_programs_the_project_cargo_configuration_names",
+	) {
+		return;
+	}
+
 	let dir = project();
 	let root = dir.path();
 	let marker = root.join("provider-ran");

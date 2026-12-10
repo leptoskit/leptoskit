@@ -3882,6 +3882,12 @@ exit "${LEPTOSKIT_TEST_POD_STATUS:-0}"
 
 	#[test]
 	fn watch_prepare_and_build_use_the_experimental_host_path() {
+		if !crate::test_process::alone(
+			module_path!(),
+			"watch_prepare_and_build_use_the_experimental_host_path",
+		) {
+			return;
+		}
 		let previous = std::env::current_dir().unwrap();
 		for (native, target) in [
 			(leptoskit_config::NativeTarget::Wearos, Target::Wearos),

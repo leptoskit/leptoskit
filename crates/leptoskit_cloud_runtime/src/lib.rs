@@ -1,3 +1,12 @@
+//! <!-- {=cloudRuntimeSummary|trim|linePrefix:"//! ":true} -->
+//!
+//! Desired-state `ReleaseSpec`, `Runtime` adapter trait, deterministic Kubernetes manifest
+//! generator, and `kube` cluster adapter for LeptosKit Cloud environments: `gVisor`
+//! sandboxing, default-deny `NetworkPolicy`, KEDA HTTP scale-to-zero, CPU autoscaling,
+//! custom-domain TLS, bounded log reads, and environment status observation.
+//!
+//! <!-- {/cloudRuntimeSummary} -->
+//!
 //! The runtime side of `LeptosKit` Cloud: the desired state of one
 //! environment as plain data, the boundary a place that runs environments
 //! sits behind, and the Kubernetes manifests for one release.

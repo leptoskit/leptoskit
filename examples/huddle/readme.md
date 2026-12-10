@@ -31,7 +31,7 @@ examples/huddle/
 ├── leptoskit.toml   # web, iOS, macOS, and Linux; client-rendered; SQLite; [auth]; [rpc.jobs]
 ├── huddle_db/       # the tables, their policies, the auth and rpc packs, and the sign-up hook
 ├── huddle_api/      # queries, mutations, the room, jobs, and actions, shared by the server and every client
-├── huddle_app/      # one interface for the browser and the native guest, in view! markup
+├── huddle_app/      # one builder-component interface for the browser and the native guest
 ├── huddle_server/   # the `huddle` binary: the site, /api, /live, /auth, the job workers, /healthz and /readyz
 ├── load/            # huddle-load: thousands of simulated clients over the live protocol
 ├── migrations/      # written by `leptoskit db migration create`

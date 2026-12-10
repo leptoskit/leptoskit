@@ -1,8 +1,8 @@
 //! <!-- {=l10nSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! Messages live in one ARB file per locale; `leptoskit l10n` writes the typed
-//! module, and app code calls getters instead of parsing ARB at runtime. It
-//! works in SSR, the browser, and native guests.
+//! Messages live in one ARB file per locale; `leptoskit l10n` writes the typed module, and
+//! app code calls getters instead of parsing ARB at runtime. It works in SSR, the browser,
+//! and native guests.
 //!
 //! <!-- {/l10nSummary} -->
 //!

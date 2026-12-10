@@ -80,46 +80,42 @@ surface
 
 `HeadlessBackend` lays the screen out without drawing it, which is useful in tests. A real host uses a platform backend instead, such as `AppKitBackend` on macOS or `UIKitBackend` on iOS. The apps `leptoskit new` generates do all of this for you; you only need a surface when you write your own host. Rebuild and commit the screen when your application state changes: native event callbacks update your state, and the host decides when to call `set_root` again.
 
-## Render the same screen with Leptos
+## Render the same screen on the web
 
-Enable the optional `web` feature:
+Enable the `web` feature (or `csr`, `hydrate`, `ssr`, `islands`):
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.1", features = ["web"] }
-leptos = "0.9.0-rc0"
+leptoskit = { version = "0.4", features = ["web"] }
 ```
 
-Select Leptos's `csr`, `hydrate`, or `ssr` feature for your browser or server target. Wrap `web::render` in a reactive closure when the screen reads signals:
+In the browser, mount your reactive screen with `leptoskit::web::mount_element_to_body`:
 
 ```rust
-use leptos::prelude::Get;
-use leptos::prelude::IntoView;
-use leptos::prelude::RwSignal;
-use leptos::prelude::Update;
+use leptoskit::prelude::*;
 
-#[leptos::component]
-pub fn BrowserRoot() -> impl IntoView {
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
 	let count = RwSignal::new(0usize);
-	move || {
-		leptoskit::web::render(
-			Counter::builder()
-				.count(count.get())
-				.on_increment(move || count.update(|count| *count += 1))
-				.build(),
-		)
-	}
+	leptoskit::web::mount_element_to_body(move || {
+		Counter::builder()
+			.count(count.get())
+			.on_increment(move || count.update(|count| *count += 1))
+			.build()
+	})
+	.forget();
 }
 ```
 
-`Counter` is the same component used by the native surface. The web renderer creates semantic DOM controls and attaches the existing event handlers. Leptos owns DOM updates, server rendering, and hydration.
+`Counter` is the same component used by the native surface. `leptoskit_web` creates semantic DOM controls, attaches the existing event handlers, and drives fine-grained DOM updates, server rendering, and hydration without any external web framework dependency.
 
-Signals and the hooks in `leptoskit::hooks` (the `use` feature) also work in native apps on iOS, Android, macOS, Windows, and Linux. The view you pass to `leptoskit::guest::mount` runs again when it reads a signal that later changes. A value you bind, and a list or a condition you put in `For` or `Show`, updates on its own: writing the signal is enough, including from an event handler, and you do not call `leptoskit::guest::render()` afterwards. `leptoskit::prelude` carries the signal type, `For`, `Show`, and the reading and writing traits: `Get`, `Set`, and their untracked and reference-taking twins. A hook you scope yourself also needs an owner: add `reactive_graph = "0.3.0-rc0"` for `reactive_graph::owner::Owner`:
+Signals and the hooks in `leptoskit::hooks` (the `use` feature) also work in native apps on iOS, Android, macOS, Windows, and Linux. The view you pass to `leptoskit::guest::mount` runs again when it reads a signal that later changes. A value you bind, and a list or a condition you put in `For` or `Show`, updates on its own: writing the signal is enough, including from an event handler, and you do not call `leptoskit::guest::render()` afterwards. `leptoskit::prelude` carries `RwSignal`, `For`, `Show`, `ErrorBoundary`, `Suspense`, `ThemeScope`, and the reading and writing traits (`Get`, `Set`, `Update`, `With`, and their untracked twins). A hook you scope yourself uses `leptoskit::reactive::Owner`:
 
 ```rust
 use leptoskit::hooks::use_toggle;
 use leptoskit::prelude::*;
-use reactive_graph::owner::Owner;
+use leptoskit::reactive::Owner;
 
 let owner = Owner::new();
 let switch = owner.with(|| use_toggle(false));
@@ -174,7 +170,7 @@ The view function runs again when it reads a signal. `let n = count.get();` in t
 
 Keep a signal in application state, or in [`remember`](#keep-a-screens-own-state-across-rebuilds), rather than creating one inside a view function: a signal lives as long as the guest, so one created on every render is never freed.
 
-On the web the same tree shows the value read at build time, and leptos re-runs the screen when the signal changes, so nothing else is needed there. `leptoskit::prelude` exports leptos's own `RwSignal`, so a screen shared with the browser keeps one signal type.
+On the web, `leptoskit_web` patches the same reactive bindings in place when their signals change, using the same `RwSignal` from `leptoskit::prelude`.
 
 ## Keep a screen's own state across rebuilds
 
@@ -200,7 +196,7 @@ This works the same on the web and on every native platform. Each `remember` cal
 
 A value lives as long as the screen keeps asking for it. When a whole rebuild finishes without reaching a `remember` call — you navigated to another route, or a branch stopped rendering — its value is released, and coming back starts from the closure again. State that must outlive a screen, such as a signed-in user, still goes in a signal you create before mounting the app.
 
-`leptoskit::guest::mount` keeps the values for a native app. In the browser, render the screen with `leptoskit::web::screen(move || …)` where you would write `move || leptoskit::web::render(…)`: it rebuilds the same way and keeps the values. Outside both, as in a test that builds a screen once, `remember` is `RwSignal::new`.
+`leptoskit::guest::mount` keeps remembered values for a native app. In the browser, `leptoskit::web::mount_element_to_body(move || …)` (or `hydrate_element_body`) rebuilds reactively and keeps remembered values; `leptoskit::web::screen` performs a single-pass render with its own `remember` scope for SSR. Outside both, as in a test that builds a screen once, `remember` falls back to `RwSignal::new`.
 
 ## Count time passing
 
@@ -216,14 +212,20 @@ use leptoskit::hooks::use_timeout_fn;
 use leptoskit::prelude::*;
 
 #[component]
-fn CopyButton(text: String) -> impl IntoView {
-	let copied = RwSignal::new(false);
+fn CopyButton(text: String) -> Element {
+	let copied = remember(|| false);
 	let clock = use_clock(Duration::from_millis(100));
 	let clear = use_timeout_fn(clock, move || copied.set(false), Duration::from_millis(1200));
 	(clear.stop)();
 
-	Button(move || if copied.get() { "Copied" } else { "Copy" })
-		.on_press(move || { copy(&text); copied.set(true); (clear.start)(); })
+	Pressable("Copy")
+		.class("rounded-lg px-3 py-2")
+		.on_press(move || {
+			copy(&text);
+			copied.set(true);
+			(clear.start)();
+		})
+		.child(Text(move || if copied.get() { "Copied" } else { "Copy" }))
 }
 ```
 
@@ -244,20 +246,19 @@ Call `use_clock` where code runs once: in a component whose body reads no signal
 
 - **Web:** the clock runs on `setTimeout`, and stops when the component that made it leaves the page. Browsers slow timers in background tabs, so the clock moves in larger steps there and still shows the right time.
 - **macOS, iOS, Android, Windows, Linux and terminal apps:** the clock runs on the app's timer plugin. A native app keeps its state for as long as it runs, so a clock made there keeps going after its screen leaves. Make one for the app and share it. Each tick wakes the app, so prefer one second to a few milliseconds.
-- **A native host built before the timer plugin existed:** the clock stays at zero.
 - **On the server:** the clock reads zero while the page renders.
 
 ## Group a state struct into a store
 
 A screen's state outgrows one value: a form has its fields, a session has its messages. Keeping the whole struct in one `RwSignal` works, but the signal cannot tell the fields apart, so every screen that read any of them rebuilds when any field changes. Wrapping each field in its own signal by hand fixes that, at the cost of the struct no longer being a plain value.
 
-A store keeps the struct a plain Rust value and gives each field its own signal. Derive `Store` on the struct, hold it in an `ArcStore`, and read and write fields through the getters the derive adds:
+A store keeps the struct a plain Rust value and gives each field its own signal. Derive `leptoskit::store::Store` on the struct, hold it in an `ArcStore`, and read and write fields through the getters the derive adds:
 
 ```rust
 use leptoskit::prelude::*;
 use leptoskit::store::ArcStore;
 
-#[derive(Default, reactive_stores::Store)]
+#[derive(Default, leptoskit::store::Store)]
 struct Library {
 	title: String,
 	open: bool,
@@ -272,11 +273,11 @@ View()
 	.child(Button("Toggle").on_press(move || open.update(|open| *open = !*open)));
 ```
 
-The generated getters take the store by value, so an `ArcStore` is cloned for each field — a reference bump — or kept as the field handle `open` is above. Writing a field notifies the readers of that field, and of the fields that contain it, but never of its siblings: a screen that shows the title does not rebuild because the library opened. The same code runs on every platform — web, iOS, Android, macOS, Windows, Linux, the terminal, and HarmonyOS (experimental) — because a field is a signal like any other: on native a binding over it rewrites its own node, and on the web the render closure runs again when the field it read changes.
+The generated getters take the store by value, so an `ArcStore` is cloned for each field — a reference bump — or kept as the field handle `open` is above. Writing a field notifies the readers of that field, and of the fields that contain it, but never of its siblings: a screen that shows the title does not rebuild because the library opened. The same code runs on every platform — web, iOS, Android, macOS, Windows, Linux, the terminal, and HarmonyOS (experimental) — because a field is a signal like any other: on native a binding over it rewrites its own node, and on the web the binding updates in place when the field changes.
 
-Deriving `Patch` on the same structs adds `.patch(next)`: apply a whole new value — a reducer's output, or fresh data from the server — and only the fields that changed notify. Every field type must take part in patching, which the primitives, `String`, `Option`, `Vec`, and tuples do, and any other struct or enum that derives `Patch` does; when field types come from a crate that should stay free of the reactive crates, write the fields directly instead. The `opencode` example runs its whole state this way, with `Patch` for its actions, and `commonplace` writes one field at a time.
+Deriving `leptoskit::store::Patch` on the same structs adds `.patch(next)`: apply a whole new value — a reducer's output, or fresh data from the server — and only the fields that changed notify. Every field type must take part in patching, which the primitives, `String`, `Option`, `Vec`, and tuples do, and any other struct or enum that derives `Patch` does; when field types come from a crate that should stay free of reactive types, write the fields directly instead. The `opencode` example runs its whole state this way, with `Patch` for its actions, and `commonplace` writes one field at a time.
 
-The derives come from the `reactive_stores` crate, so add it next to leptoskit (`reactive_stores = "0.5.0-rc0"`), the same way the owner above adds `reactive_graph`; `leptoskit::store` re-exports the types. `ArcStore` lives as long as a clone of it does, like `ArcRwSignal`, which suits state a whole app shares. `Store::new` instead follows the reactive owner that is current where it was created, is disposed with it, and is `Copy`, so its getters need no clone. Two neighbours still apply: handles and values that must never notify, such as a subscription key, stay in `StoredValue`, and state whose names are decided at run time — a document's variables, say — stays one signal per value in a map.
+Both `Store` and `Patch` derives and the store types (`ArcStore`, `Store`) are re-exported directly from `leptoskit::store` (and `leptoskit::reactive`), with no extra dependency. `ArcStore` lives as long as a clone of it does, like `ArcRwSignal`, which suits state a whole app shares. `Store::new` follows the current reactive owner, is disposed with it, and is `Copy`, so its getters need no clone. Two neighbours still apply: handles and values that must never notify, such as a subscription key, stay in `StoredValue`, and state whose names are decided at run time — a document's variables, say — stays one signal per value in a map.
 
 ## Animate from app code
 
@@ -300,7 +301,7 @@ async fn count_frames(counter: Counter, frames: u32) -> Result<(), leptoskit::gu
 
 Run it on your app's executor, as you would any other async plugin call. The `Frame` it returns carries `timestamp_ns` and `period_ns`, the frame's time and the display's refresh period, for motion that should follow elapsed time rather than the number of frames. On iOS and macOS, frames come from `CADisplayLink`; on Android, from the `Choreographer`. Your render happens inside that frame's callback, so a render that fits in one frame never waits an extra one. The display link runs only while your code waits for a frame.
 
-On Windows, Linux, and HarmonyOS, `next_frame` returns `leptoskit::guest::Error::Unavailable`, and so do apps built before leptoskit had a frame clock, which a code push update can still reach. Fall back to a timer there rather than treating it as a failure. `leptoskit::guest::sleep(Duration)` waits on the host's real timer across generated macOS, iOS, Android, Windows, Linux, and terminal apps; experimental HarmonyOS and hosts older than the timer plugin answer `Unavailable`, so drive those from input or a host event instead of a frame wait.
+On Windows, Linux, and HarmonyOS, `next_frame` returns `leptoskit::guest::Error::Unavailable`. Fall back to `leptoskit::guest::sleep(Duration)` there rather than treating it as a failure: `sleep` waits on the host's real timer across generated macOS, iOS, Android, Windows, Linux, and terminal apps (experimental HarmonyOS answers `Unavailable`, so drive updates from input or host events there).
 
 While the app is not on screen no frames come: a wait lasts until the person is back, as it does in a browser's hidden tab. Motion that follows elapsed time then sees one long gap, so cap the step you take from it.
 
@@ -336,7 +337,7 @@ async fn follow_the_app(game: Game) -> Result<(), leptoskit::lifecycle::Error> {
 
 `is_visible()` is true for the first two. Pause on `Background` rather than `Inactive` when the person should keep seeing the app move, such as behind a permission dialog your own screen asked for.
 
-On macOS, Windows, Linux, the terminal, and HarmonyOS both calls return `leptoskit::lifecycle::Error::Unavailable`, and so do apps built before leptoskit had a lifecycle, which a code push update can still reach. Treat that as `Active`: the example above simply ends, with the game running.
+On macOS, Windows, Linux, the terminal, and HarmonyOS both calls return `leptoskit::lifecycle::Error::Unavailable`. Treat that as `Active`: the example above simply ends, with the game running.
 
 ## Combine typed styles and classes
 
@@ -572,25 +573,25 @@ Text the application sets is never rewritten by capitalization or correction; th
 `min` and `max` bound it, in the same format, and `Keyboard::check` checks a value against the format, the calendar, and the bounds:
 
 ```rust
-let (send_at, set_send_at) = signal(String::new());
+let send_at = RwSignal::new(String::new());
 let earliest = "2026-12-02T09:00";
 
 TextInput()
-    .keyboard(Keyboard::DateTime)
-    .min(earliest)
-    .value(send_at)
-    .aria_label("Send at")
-    .on_change(set_send_at)
+	.keyboard(Keyboard::DateTime)
+	.min(earliest)
+	.value(send_at.get())
+	.aria_label("Send at")
+	.on_change(move |next| send_at.set(next.to_owned()))
 ```
 
 Before you save, check the value the same way the field does:
 
 ```rust
 match Keyboard::DateTime.check(&send_at.get(), Some(earliest), None) {
-    Ok(()) => {}
-    Err(DateTimeError::Empty) => { /* not set yet */ }
-    Err(DateTimeError::Malformed) => { /* "Write it as 2026-12-24T18:30" */ }
-    Err(DateTimeError::BeforeMin | DateTimeError::AfterMax) => { /* out of range */ }
+	Ok(()) => {}
+	Err(DateTimeError::Empty) => { /* not set yet */ }
+	Err(DateTimeError::Malformed) => { /* "Write it as 2026-12-24T18:30" */ }
+	Err(DateTimeError::BeforeMin | DateTimeError::AfterMax) => { /* out of range */ }
 }
 ```
 
@@ -622,7 +623,7 @@ View()
 	.child(Button("Save").on_press(save))
 ```
 
-It is controlled the same way as `TextInput`: `on:change` receives the proposed text, lines separated by `\n` on every platform, and the field shows the `value` you render next. `placeholder`, `read_only`, `max_length`, `capitalize`, `autocorrect`, and `autocomplete` work as they do on a `TextInput`. Because Enter adds a line, a `TextArea` never raises a `Submit` event; give the form a button, or handle a key chord with `on:key` where the platform delivers key presses.
+It is controlled the same way as `TextInput`: `.on_change` receives the proposed text, lines separated by `\n` on every platform, and the field shows the `value` you render next. `placeholder`, `read_only`, `max_length`, `capitalize`, `autocorrect`, and `autocomplete` work as they do on a `TextInput`. Because Enter adds a line, a `TextArea` never raises a `Submit` event; give the form a button, or handle a key chord with `.on_key` where the platform delivers key presses.
 
 Give it a height, such as `h-32`. Without one it is as tall as its text, so it starts one line tall and grows as lines are added.
 
@@ -666,7 +667,7 @@ pub fn Preferences(checked: bool, update: impl Fn(bool) + Send + Sync + 'static)
 
 Use `Pressable("Accessible name")` for custom decorative button content. Register its action with `on_press`, then add text, images, and layout containers as children. Nested controls, scrolling descendants, and descendant event handlers are invalid. `Pressable` currently provides activation rather than React Native's full press lifecycle.
 
-Use `ScrollView()` for a scroll container. `View().class("overflow-scroll")` also becomes a native scroll widget during resolution. Scroll views scroll on both axes. To react to scrolling, register a handler with `.on(NativeEventSlot::Scroll, handler)`: the web and every native backend report the scroll offset. The generated macOS, iOS, and Android apps don't report scroll events yet.
+Use `ScrollView()` for a scroll container. `View().class("overflow-scroll")` also becomes a native scroll widget during resolution. Scroll views scroll on both axes. To react to scrolling, register a handler with `.on(NativeEventSlot::Scroll, handler)`: the web, the generated macOS, iOS, Android, Windows, and Linux apps, and every native backend crate report scroll offsets (HarmonyOS does not yet).
 
 ### Scroll an element into view
 
@@ -676,14 +677,17 @@ Create a `Reveal`, give it to the element with `reveal_on`, and call `request()`
 
 ```rust
 #[component]
-fn Settings() -> impl IntoView {
+fn Settings() -> Element {
 	let to_notice = Reveal::new();
 
 	ScrollView()
 		.class("h-full")
 		.child(Text("Saved.").reveal_on(to_notice, ScrollAlign::Nearest))
-		.child(SettingsForm::builder().build().into_view())
-		.child(Button("Save").on_press(move || { save(); to_notice.request(); }))
+		.child(SettingsForm::builder().build())
+		.child(Button("Save").on_press(move || {
+			save();
+			to_notice.request();
+		}))
 }
 ```
 
@@ -739,10 +743,10 @@ let links = View()
 	);
 ```
 
-- `target={LinkTarget::NewTab}` opens the link in a new tab and leaves the page as it is.
-- `download="person-7.json"` saves what the link points at as a file with that name, instead of opening it. The name is one file name, not a path: a name with a `/` or a `\` in it is ignored, and the link opens as usual.
+- `.target(LinkTarget::NewTab)` opens the link in a new tab and leaves the page as it is.
+- `.download("person-7.json")` saves what the link points at as a file with that name, instead of opening it. The name is one file name, not a path: a name with a `/` or a `\` in it is ignored, and the link opens as usual.
 
-A link with an `on:press` handler is yours: the handler runs and nothing is opened, so a link inside the app can change the route without loading a page. Leave the handler off a link that should simply go somewhere.
+A link with an `.on_press` handler is yours: the handler runs and nothing is opened, so a link inside the app can change the route without loading a page. Leave the handler off a link that should simply go somewhere.
 
 How each platform treats them:
 
@@ -755,8 +759,8 @@ Turn the feature on in `Cargo.toml`, and for a phone app add the plugin to `lept
 
 ```toml
 # Cargo.toml
-leptoskit = { version = "0.3", features = ["links"] }
-leptoskit_plugin_linking = "0.3"
+leptoskit = { version = "0.4", features = ["links"] }
+leptoskit_plugin_linking = "0.4"
 ```
 
 ```toml
@@ -765,7 +769,7 @@ leptoskit_plugin_linking = "0.3"
 plugins = ["linking"]
 ```
 
-A file behind a sign-in can't be fetched by the person's browser from a native app, because the browser doesn't have your app's session. There, fetch it with the [HTTP plugin](../platforms/plugin-inventory.md) from an `on:press` handler, then hand the bytes to the dialog plugin's `save_file` on a desktop or to the share sheet on a phone.
+A file behind a sign-in can't be fetched by the person's browser from a native app, because the browser doesn't have your app's session. There, fetch it with the [HTTP plugin](../platforms/plugin-inventory.md) from an `.on_press` handler, then hand the bytes to the dialog plugin's `save_file` on a desktop or to the share sheet on a phone.
 
 ## Show a dialog or a menu above the screen
 
@@ -800,9 +804,9 @@ View()
 	)
 ```
 
-Both stay in the tree while closed and show nothing. Your state says whether one is open. A dismissal is a request: `on:dismiss` runs when the person presses Escape or presses outside, and the overlay closes when you render it with `open` false. Leave the state alone to refuse, for example while a form inside is saving. Without an `on:dismiss` handler, only something inside the overlay can close it.
+Both stay in the tree while closed and show nothing. Your state says whether one is open. A dismissal is a request: `.on_dismiss` runs when the person presses Escape or presses outside, and the overlay closes when you render it with `open` false. Leave the state alone to refuse, for example while a form inside is saving. Without an `.on_dismiss` handler, only something inside the overlay can close it.
 
-A `Modal` covers the whole screen, and what it holds sits in the middle. The `Modal` itself is the backdrop: give it a class such as `bg-black/50` to dim the screen, and style the panel inside it. `initial_focus` names the element that takes focus when it opens, by `id`. Without one, the first control inside does, so in a confirmation name the safe choice. Give a `Modal` an accessible name with `aria_label` or `aria_labelledby`; it has the `dialog` role already.
+A `Modal` covers the whole screen, and what it holds sits in the middle. The `Modal` itself is the backdrop: give it a class such as `bg-black/50` to dim the screen, and style the panel inside it. `initial_focus` names the element that takes focus when it opens, by `id`. Without one, the first control inside does, so in a confirmation name the safe choice. Give a `Modal` an accessible name with `.aria_label(...)` or `.aria_labelled_by([...])`; it has the `dialog` role already.
 
 A `Popover` names the element it hangs from by `id`, and `placement` picks the side:
 
@@ -828,8 +832,6 @@ View()
 ```
 
 The placements are `BelowStart` (the default), `Below`, `BelowEnd`, `AboveStart`, `Above` and `AboveEnd`. Start and end follow the reading direction. A popover with no room on its side opens on the other side, and one that would leave the screen is moved back inside it. A press on the anchor of an open popover is left to the anchor's own handler, so a button that toggles its menu closes it once. A popover is as large as what it holds, and it has no role of its own: give its content the role that fits, such as `menu`.
-
-In builder code these are `Modal(open)` and `Popover(anchor, open)`, with `.on_dismiss(...)`, `.initial_focus(...)` and `.placement(...)`.
 
 For a confirmation with a title and a description, or a menu of actions with arrow keys, [`Dialog` and `Menu`](16-accessible-components.md#dialog) build on these and do the wiring for you.
 

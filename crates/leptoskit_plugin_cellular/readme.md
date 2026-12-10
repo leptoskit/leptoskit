@@ -55,7 +55,7 @@ API reference: [Expo Cellular](https://docs.expo.dev/versions/latest/sdk/cellula
 
 <!-- {=p_cellularSummary} -->
 
-Add `leptoskit_plugin_cellular` as a direct dependency and select the `cellular` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux hosts register it where it has a Linux Rust implementation; generated Windows and terminal hosts currently omit runtime plugins, so use explicit registration in a custom host there. Guests enable the `guest` feature and reuse `guest::Cellular` rather than resolving the plugin on every call. Carrier name, MCC/MNC, radio generation, and `VoIP` allowance stay Unknown, Unavailable, or Restricted when the platform does not expose them — values are never invented.
+Add `leptoskit_plugin_cellular` as a direct dependency and select the `cellular` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. Guests enable the `guest` feature and reuse `guest::Cellular` rather than resolving the plugin on every call. Carrier name, MCC/MNC, radio generation, and `VoIP` allowance stay Unknown, Unavailable, or Restricted when the platform does not expose them — values are never invented.
 
 <!-- {/p_cellularSummary} -->
 

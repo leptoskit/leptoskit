@@ -4,6 +4,15 @@ Use [Monosecret](secrets.md) to manage the server and deployment credentials in 
 
 Getting an app into a store is where a release usually loses a day. Every store has its own upload API, its own version rules, its own review form, and pages that can only be filled in by hand. `leptoskit publish` does the uploading, and finishes by telling you exactly what is left in each store's dashboard, with the text to paste.
 
+<!-- {=publishingTwoHalves} -->
+
+`lk publish` separates **artifact upload** from **store submission**:
+
+1. **Upload (automated by CLI):** builds the signed release artifact, validates store metadata/icons/screenshots, uploads it to the store API (App Store Connect, Google Play, Meta Horizon, Solana dApp Store, Chrome Web Store, Firefox Add-ons, Edge Add-ons), and writes a machine-readable `next-steps.json` describing what remains.
+2. **Submit (human or explicit approval):** review screenshots, privacy declarations, and release notes in the store dashboard (or pass `--submit` where supported) before releasing to end users.
+
+<!-- {/publishingTwoHalves} -->
+
 Today it publishes [browser extensions](../platforms/extension.md) to the Chrome Web Store, Microsoft Edge Add-ons, and addons.mozilla.org, [iOS apps](../platforms/ios.md) to TestFlight and the App Store, [Android apps](../platforms/android.md) to Google Play and the [Solana dApp Store](#the-solana-dapp-store), [Meta Quest apps](../platforms/quest.md) to the [Meta Horizon Store](#the-meta-horizon-store), and [macOS apps](../platforms/macos.md) as notarized downloads.
 
 ## An example

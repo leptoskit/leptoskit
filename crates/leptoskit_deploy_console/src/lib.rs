@@ -1,9 +1,7 @@
 //! <!-- {=deploy_consoleSummary|trim|linePrefix:"//! ":true} -->
 //!
-//! One optional service hosts the dashboard, durable operation queue, scoped
-//! agent API and analytics history. It uses SQLite and reuses the existing
-//! `OpenTofu`/Kamal engine through fixed CLI operations. No Redis or separate
-//! monitoring database is required.
+//! Internal operator deployment broker and durable operation queue backed by SQLite,
+//! driving the `OpenTofu` and Kamal deployment engine through fixed CLI operations.
 //!
 //! <!-- {/deploy_consoleSummary} -->
 

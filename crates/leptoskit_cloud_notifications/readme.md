@@ -1,6 +1,22 @@
 # leptoskit_cloud_notifications
 
-`LeptosKit` Cloud's notifications hub (`leptoskit-cloud-notifications`). It serves the hosted notifications of every environment on one cluster from a single process.
+<!-- {=crateBadges|replace:"CRATE_NAME":"leptoskit_cloud_notifications"} -->
+
+<p align="center">
+  <a href="https://crates.io/crates/leptoskit_cloud_notifications"><img alt="crates.io" src="https://img.shields.io/crates/v/leptoskit_cloud_notifications.svg"></a>
+  <a href="https://docs.rs/leptoskit_cloud_notifications"><img alt="docs.rs" src="https://docs.rs/leptoskit_cloud_notifications/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leptoskit/leptoskit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/leptoskit/leptoskit/blob/main/Cargo.toml"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.95.0-blue.svg"></a>
+  <a href="https://opensource.org/license/unlicense"><img alt="License: Unlicense" src="https://img.shields.io/badge/license-Unlicense-blue.svg"></a>
+</p>
+
+<!-- {/crateBadges} -->
+
+<!-- {=cloudNotificationsSummary} -->
+
+Multi-tenant hosted notifications hub (`leptoskit-cloud-notifications`) for LeptosKit Cloud clusters. Serves `[services.notifications]` tenants from one cluster-level process with isolated per-environment Postgres databases and push transport credentials.
+
+<!-- {/cloudNotificationsSummary} -->
 
 An app that declares `[services.notifications]` with the registry crate `leptoskit_notifications` runs no process of its own for the service in the cloud. Its environment becomes a tenant of its cluster's hub instead. Each tenant has its own database on the cluster's Postgres server, made by the cluster's worker, and a token that only the app and the hub hold. Its push settings are the environment's `LEPTOSKIT_NOTIFICATIONS_*` secrets and variables, and only the hub is given them.
 

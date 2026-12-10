@@ -110,19 +110,14 @@ fn PendingRow(huddle: &Huddle, message: Pending) -> Element {
 	View()
 		.class("flex-row gap-3 items-start opacity-50")
 		.aria_busy(!message.failed)
-		.child(
-			Avatar::builder()
-				.name(
-					&huddle
-						.me
-						.data()
-						.flatten()
-						.map(|me| me.name)
-						.unwrap_or_default(),
-				)
-				.build()
-				.into_view(),
-		)
+		.child(Avatar(
+			&huddle
+				.me
+				.data()
+				.flatten()
+				.map(|me| me.name)
+				.unwrap_or_default(),
+		))
 		.child(
 			View()
 				.class("flex-1 min-w-0 gap-0.5")
