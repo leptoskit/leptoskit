@@ -560,7 +560,7 @@ impl<'d> Walker<'d, '_> {
 		let body = if files.is_some() {
 			html::code()
 				.attr("aria-hidden", "true")
-				.text(&code.value)
+				.children(tree_lines(&code.value))
 				.into()
 		} else {
 			self.highlighted(&code.value, language, at)
@@ -1166,6 +1166,106 @@ fn words_of(code: &str, breaks: bool) -> Vec<HtmlNode> {
 	nodes
 }
 
+/// A drawn file tree's lines as the page shows them, each note (`app name,
+/// platforms`) in a span of its own after the gap that sets it in its
+/// column. A narrow column hides the gap and shows the break before it
+/// instead, so the note sits on a line of its own under its name rather
+/// than past the edge; `data-column` is the name's column, which the note
+/// keeps.
+fn tree_lines(source: &str) -> Vec<HtmlNode> {
+	let rule = |c: char| matches!(c, '├' | '└' | '│' | '─');
+	let mut nodes = Vec::new();
+	let mut name_column = 0;
+	for (index, line) in source.lines().enumerate() {
+		if index > 0 {
+			nodes.push(HtmlNode::text("\n"));
+		}
+		let characters = line.chars().collect::<Vec<_>>();
+		let text = |range: std::ops::Range<usize>| characters[range].iter().collect::<String>();
+		let prefix = characters
+			.iter()
+			.take_while(|c| rule(**c) || **c == ' ')
+			.count();
+		let branch = characters[..prefix].iter().any(|c| matches!(c, '├' | '└'));
+		if branch && prefix < characters.len() {
+			name_column = prefix;
+		}
+		let note = |start: usize| {
+			html::span()
+				.class("lk-tree-note")
+				.attr("data-column", name_column.to_string())
+				.text(text(start..characters.len()))
+		};
+		if branch && prefix < characters.len() {
+			// The names come first, two spaces apart (`web/  assets/`), then
+			// the note: the first part after them that isn't a single path.
+			let (mut at, mut first, mut start) = (prefix, true, None);
+			while at < characters.len() {
+				let end = (at..characters.len())
+					.find(|&i| characters[i] == ' ' && characters.get(i + 1) == Some(&' '))
+					.unwrap_or(characters.len());
+				let part = text(at..end);
+				let path = !part.contains(' ') && (part.contains('/') || part.contains('.'));
+				if !first && !path {
+					start = Some(at);
+					break;
+				}
+				first = false;
+				at = (end..characters.len())
+					.find(|&i| characters[i] != ' ')
+					.unwrap_or(characters.len());
+			}
+			let Some(start) = start else {
+				nodes.push(HtmlNode::text(line));
+				continue;
+			};
+			let gap = (prefix..start)
+				.rev()
+				.find(|&i| characters[i] != ' ')
+				.map_or(prefix, |i| i + 1);
+			// The rules carried down to the note's own line: a branch that
+			// has more below keeps its line, the last one ends.
+			let carried = characters[..prefix]
+				.iter()
+				.map(|c| {
+					if matches!(c, '├' | '│') {
+						'│'
+					} else {
+						' '
+					}
+				})
+				.collect::<String>();
+			nodes.push(HtmlNode::text(text(0..gap)));
+			nodes.push(
+				html::span()
+					.class("lk-tree-gap")
+					.text(text(gap..start))
+					.into(),
+			);
+			nodes.push(
+				html::span()
+					.class("lk-tree-break")
+					.text(format!("\n{carried}"))
+					.into(),
+			);
+			nodes.push(note(start).into());
+		} else if !branch && name_column > 0 && prefix > name_column && prefix < characters.len() {
+			// A note's next line sits under its name too.
+			nodes.push(HtmlNode::text(text(0..name_column)));
+			nodes.push(
+				html::span()
+					.class("lk-tree-gap")
+					.text(text(name_column..prefix))
+					.into(),
+			);
+			nodes.push(note(prefix).into());
+		} else {
+			nodes.push(HtmlNode::text(line));
+		}
+	}
+	nodes
+}
+
 /// A file tree drawn with box rules (`├── src/`, `│   └── lib.rs`) as the
 /// items of a nested list, each its name and, after two spaces, its note:
 /// `leptoskit.toml: app name, platforms`. A line with a rule but no branch
@@ -1429,6 +1529,23 @@ mod tests {
 		);
 		assert!(file_tree("┌──┐\n│ a │\n└──┘").is_none());
 		assert!(file_tree("a | b\n").is_none());
+	}
+
+	#[test]
+	fn sets_a_file_trees_notes_apart() {
+		let tree = "water/\n├── leptoskit.toml   app name\n│   └── src/   code\n│              \
+		            more\n└── ios/";
+		let html = HtmlNode::Fragment(tree_lines(tree)).to_html_string();
+		assert_eq!(
+			html,
+			"water/\n├── leptoskit.toml<span class=\"lk-tree-gap\">   </span><span \
+			 class=\"lk-tree-break\">\n│   </span><span class=\"lk-tree-note\" \
+			 data-column=\"4\">app name</span>\n│   └── src/<span class=\"lk-tree-gap\">   \
+			 </span><span class=\"lk-tree-break\">\n│       </span><span \
+			 class=\"lk-tree-note\" data-column=\"8\">code</span>\n│       <span \
+			 class=\"lk-tree-gap\">       </span><span class=\"lk-tree-note\" \
+			 data-column=\"8\">more</span>\n└── ios/"
+		);
 	}
 
 	#[test]

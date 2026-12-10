@@ -93,7 +93,7 @@
 	flex: 1;
 	min-width: 0;
 	padding-inline: 0.25rem;
-	font-size: 0.8125rem;
+	font-size: 0.875rem;
 	line-height: 1.35;
 	color: var(--lk-muted);
 }

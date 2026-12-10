@@ -16,7 +16,7 @@ leptoskit new my_app
 cd my_app && leptoskit dev
 ```
 
-`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short, as some guides write it. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made, and the [Overview](overview.md) shows how the pieces fit. To try it before installing anything, the [playground](https://leptoskit.dev/play/) compiles and runs a component in your browser.
+`leptoskit dev` serves the app at `http://127.0.0.1:3000` and opens it in every simulator and desktop shell this machine can run, rebuilding on save. The CLI also answers to `lk` for short, as some guides write it. [Installation](guide/01-installation.md) checks your setup with `leptoskit doctor`, and [Creating a project](guide/02-creating.md) walks through what you just made, and [How leptoskit works](overview.md) shows how the pieces fit. To try it before installing anything, the [playground](https://leptoskit.dev/play/) compiles and runs a component in your browser.
 
 ## Explore the docs
 

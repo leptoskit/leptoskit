@@ -12,11 +12,9 @@ This page sets a database up, declares tables, and reads and writes them. The re
 - [Run your own code when rows change](database/hooks.md): hooks on writes, and an audit log.
 - [Views](database/views.md), [search text](database/search.md), [places and shapes](database/places.md), and [similar meaning](database/similar-meaning.md).
 - [Refetch what changed](database/live.md): live tables, so clients see other people's writes.
-- [Migrations](database/migrations.md): how `leptoskit db` writes, runs, and rolls them back.
+- [Migrations](database/migrations.md): how `leptoskit db` writes, runs, and [rolls them back](database/migrations.md#rolling-back-a-migration).
 
 ## Start with a database
-
-To undo a schema release, see [rolling back a migration](database/migrations.md#rolling-back-a-migration).
 
 ```sh
 leptoskit new my_app --db          # Postgres

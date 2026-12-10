@@ -1043,14 +1043,14 @@ fn proof() -> Element {
 			"Measured on a phone,\nnot promised.",
 			"The same app, built the idiomatic way in each framework and timed from screen \
 			 recordings on an Android\u{a0}16 phone: medians of five runs, \
-			 1\u{a0}November\u{a0}2026.",
+			 1\u{a0}November\u{a0}2026. Stutter is how many milliseconds late the frames \
+			 run per second of motion (ms/s); under\u{a0}5 feels smooth.",
 		))
 		.child(figures)
 		.child(
 			prose(
-				"Stutter is milliseconds late per second of motion; under 5 feels smooth. Not \
-				 every row is a win: when your code drives a scroll itself, Flutter and Lynx run \
-				 smoother.",
+				"Not every row is a win: when your code drives a scroll itself, Flutter and Lynx \
+				 run smoother.",
 			)
 			.id("proof-caveat"),
 		)

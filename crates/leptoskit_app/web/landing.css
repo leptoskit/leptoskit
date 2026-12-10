@@ -265,8 +265,9 @@ a:focus-visible, button:focus-visible {
 #map-head-tree,
 #map-head-becomes {
 	font-family: var(--code);
-	/* The drawn mono's strokes break up below 12px. */
-	font-size: 0.8125rem;
+	/* 14px: the smallest text on the page carries a platform's status, and
+	 * the drawn mono's strokes break up below 12px. */
+	font-size: 0.875rem;
 	line-height: 1.7;
 	letter-spacing: 0.08em;
 }
@@ -567,8 +568,16 @@ html {
 		transform: translateY(-2px) rotate(-0.6deg);
 	}
 }
-#hero-primary:active, #start-primary:active, #demo-increment:active {
+#hero-primary:active,
+#start-primary:active,
+#demo-increment:active,
+#nav-start:active,
+#nav-console:active {
 	transform: translateY(1px) scale(0.98);
+}
+/* The install line's Copy presses like the docs' Copy buttons. */
+#hero-install-copy:active {
+	transform: translate(1px, 1px);
 }
 #hero-primary::after,
 #start-primary::after,
@@ -673,8 +682,9 @@ html {
 		no-repeat;
 }
 #hero-description {
-	max-width: 470px;
-	font-size: 1.15rem;
+	/* A step up from the section ledes (18px), to 20px on a laptop. */
+	max-width: 500px;
+	font-size: clamp(1.15rem, 0.95rem + 0.4vw, 1.25rem);
 	line-height: 1.65;
 	color: var(--prose);
 }
@@ -1558,7 +1568,7 @@ html {
 	}
 	:root:not([data-theme="light"])
 		:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-		background-color: oklch(0.275 0.034 var(--hue));
+		background-color: oklch(0.275 var(--chroma, 0.034) var(--hue));
 	}
 }
 :root[data-theme="dark"] #scenes > div {
@@ -1580,7 +1590,7 @@ html {
 }
 :root[data-theme="dark"]
 	:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-	background-color: oklch(0.275 0.034 var(--hue));
+	background-color: oklch(0.275 var(--chroma, 0.034) var(--hue));
 }
 /* Each platform gets a world of its own colour. */
 /* On dark paper a little yellow reads as olive, so the web's world and the
@@ -1632,10 +1642,10 @@ html {
 }
 [id^="scene-"][id$="-caption"] {
 	align-self: end;
-	/* The drawn mono's strokes break up below 13px on a tinted tile. A
-	 * caption is a sentence-case phrase, not a label, so it isn't spaced
-	 * out like one. */
-	font-size: 0.8125rem;
+	/* 14px: the caption carries the platform's status, and the drawn
+	 * mono's strokes break up below 13px on a tinted tile. A caption is a
+	 * sentence-case phrase, not a label, so it isn't spaced out like one. */
+	font-size: 0.875rem;
 	letter-spacing: 0.02em;
 	text-align: center;
 	justify-content: center;
@@ -1826,7 +1836,7 @@ html {
 			font-size: min(1em, 2.5cqh);
 		}
 		[id^="scene-"][id$="-caption"] {
-			font-size: 0.8125rem;
+			font-size: 0.875rem;
 		}
 		/* The map says it; the captions' widget lists stay for screen
 		 * readers, which read every scene in order. */
@@ -2342,7 +2352,7 @@ html {
 	border-radius: var(--sk-wobbly-small);
 	background: var(--paper);
 	color: var(--ember-text);
-	font: 0.8125rem/1.5 var(--code);
+	font: 0.875rem/1.5 var(--code);
 	letter-spacing: 0.08em;
 }
 [id^="feature-"] h3 {
@@ -2370,14 +2380,18 @@ html {
 	--hue: 300;
 	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
 }
+/* Warm hues at the cards' dark lightness read as olive and brown, so they
+ * carry less of their colour there. */
 #feature-identity {
-	--hue: 85;
+	--hue: 75;
+	--chroma: 0.02;
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
 /* Motion takes a peach (coral warmed by sun), so it never reads as the
  * Agents card's pink beside it. */
 #feature-motion {
-	--hue: 40;
+	--hue: 35;
+	--chroma: 0.024;
 	background-color: color-mix(
 		in oklch,
 		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
@@ -2713,7 +2727,8 @@ noscript {
 		 * the other. (reading-flow: grid-rows skipped controls in
 		 * Chromium.) */
 		grid-template-rows: var(--header-row) auto;
-		gap: var(--header-gap) 1rem;
+		/* The links' fade ends clear of "Get started". */
+		gap: var(--header-gap) 1.25rem;
 		min-height: 0;
 		padding-top: var(--header-pad);
 		padding-bottom: 0.6rem;
@@ -2801,16 +2816,18 @@ noscript {
 		--nav-fade-end: 0px;
 	}
 }
+/* On a phone the far edge fades over 2rem, so the next link visibly
+ * trails off into the row rather than looking cut at "Get started". */
 @keyframes nav-fade-narrow {
 	0% {
 		--nav-fade-start: 0px;
-		--nav-fade-end: 1.25rem;
+		--nav-fade-end: 2rem;
 	}
 	6% {
 		--nav-fade-start: 1.25rem;
 	}
 	94% {
-		--nav-fade-end: 1.25rem;
+		--nav-fade-end: 2rem;
 	}
 	100% {
 		--nav-fade-start: 1.25rem;
@@ -3096,15 +3113,10 @@ noscript {
 	}
 }
 
-/* On a phone the drawn mono labels keep 13px, a margin above the 12px
- * its strokes need. */
+/* On a phone the hero's sentence keeps 13px; the drawn mono labels keep
+ * the 14px they have everywhere. */
 @media (max-width: 700px) {
-	#hero-eyebrow,
-	[id$="-eyebrow"],
-	#source-caption,
-	#preview-caption,
-	#ownership-customer-label,
-	#ownership-managed-label {
+	#hero-eyebrow {
 		font-size: 0.8125rem;
 	}
 }

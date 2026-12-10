@@ -197,6 +197,9 @@
 		if (!sidebar || !item) return;
 		const box = sidebar.getBoundingClientRect();
 		const at = item.getBoundingClientRect();
+		// An entry already in view stays put, so the list keeps its first
+		// entry clear of the header rather than nudging it under.
+		if (at.top >= box.top && at.bottom <= box.bottom - 96) return;
 		sidebar.scrollTop += at.top - box.top - (box.height - at.height) / 2;
 	};
 
@@ -883,6 +886,20 @@
 			plans: ["Plans, invites, and billing"],
 			billing: ["Plans, invites, and billing"],
 			cost: ["Plans, invites, and billing"],
+			// A file or engine's name finds the page that sets it up before
+			// the sections that mention it in passing.
+			"leptoskit.toml": ["Configuration"],
+			"leptoskit toml": ["Configuration"],
+			toml: ["Configuration"],
+			config: ["Configuration"],
+			sqlite: ["The database", "A database while you develop"],
+			postgres: ["The database", "A database while you develop"],
+			postgresql: ["The database", "A database while you develop"],
+			database: ["The database"],
+			db: ["The database"],
+			migration: ["Migrations"],
+			migrations: ["Migrations"],
+			migrate: ["Migrations"],
 		};
 		// Each sign-in provider's page answers its name, with or without
 		// "sign in" or "login" around it.

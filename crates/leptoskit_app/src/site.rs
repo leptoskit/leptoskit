@@ -17,6 +17,7 @@ use axum::response::Redirect;
 use axum::response::Response;
 use axum::routing::get;
 use leptoskit::reactive::Owner;
+use leptoskit::web::HtmlElement;
 use leptoskit::web::RawHtml;
 use leptoskit::web::html;
 use tower_http::services::ServeDir;
@@ -238,6 +239,16 @@ pub const LANDING_FONTS: [&str; 2] = [
 /// The hosted broker renders the pilot page; the public-only packager renders
 /// [`Mode::Public`] so the static artifact offers no console or account
 /// action its absent backend could not honor.
+/// The preview image a shared link to the landing page shows, the docs'
+/// own (`docs/site/src/lib.rs` sets it there).
+const SOCIAL_IMAGE: &str = "https://f002.backblazeb2.com/file/leptoskit/docs/social.png";
+
+fn open_graph(property: &'static str, content: impl Into<String>) -> HtmlElement {
+	html::meta()
+		.attr("property", property)
+		.attr("content", content)
+}
+
 pub fn landing_html(origin: &str, mode: Mode) -> String {
 	let owner = Owner::new();
 	let html = owner.with(|| {
@@ -276,6 +287,22 @@ pub fn landing_html(origin: &str, mode: Mode) -> String {
 						html::link()
 							.attr("rel", "canonical")
 							.attr("href", format!("{}/", origin.trim_end_matches('/'))),
+					)
+					// The most shared address gets the same preview card as
+					// every docs page.
+					.child(open_graph("og:type", "website"))
+					.child(open_graph("og:site_name", "leptoskit"))
+					.child(open_graph("og:title", title))
+					.child(open_graph("og:description", description))
+					.child(open_graph(
+						"og:url",
+						format!("{}/", origin.trim_end_matches('/')),
+					))
+					.child(open_graph("og:image", SOCIAL_IMAGE))
+					.child(
+						html::meta()
+							.attr("name", "twitter:card")
+							.attr("content", "summary_large_image"),
 					)
 					.child(
 						html::link()

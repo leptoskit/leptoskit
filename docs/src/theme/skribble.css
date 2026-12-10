@@ -1329,9 +1329,20 @@ button.lk-nav-part + .lk-nav-list {
 }
 
 /* In a tinted callout the highlighter takes the callout's own colour, so
- * it doesn't turn muddy over the tint. */
+ * it doesn't turn muddy over the tint. In dark, bold is sun words with no
+ * band, as everywhere else: a band under sun words read as a link. */
 .lk-callout strong {
 	--sk-strong-band: color-mix(in oklch, var(--lk-callout) 45%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .lk-callout strong {
+		--sk-strong-band: transparent;
+	}
+}
+
+:root[data-theme="dark"] .lk-callout strong {
+	--sk-strong-band: transparent;
 }
 
 /* In a callout a code chip takes a deeper wash of the callout's own
@@ -1521,7 +1532,7 @@ kbd {
 
 .lk-code-lang {
 	color: var(--sk-quiet);
-	font-size: 0.8125rem;
+	font-size: 0.875rem;
 }
 
 .lk-code-title {
@@ -1552,6 +1563,50 @@ kbd {
  * that pitch does each vertical rule join the next line's. */
 .lk-code[data-tree] pre {
 	line-height: 1.2;
+}
+
+/* A file tree's notes stay beside their names where the column has room.
+ * In a narrow one (a phone) each note takes a line of its own under its
+ * name, in the quiet ink, and wraps there at the column's edge rather than
+ * running off it; the tree's rules carry down beside it. */
+.lk-tree-break {
+	display: none;
+}
+
+@container lk-article (max-width: 30rem) {
+	.lk-code[data-tree] .lk-tree-gap {
+		display: none;
+	}
+
+	.lk-code[data-tree] .lk-tree-break {
+		display: inline;
+	}
+
+	/* Each note wraps a character short of the column's edge: the drawn
+	 * mono's letters run a little wider than its "0", which `ch` is. */
+	.lk-code[data-tree] .lk-tree-note {
+		display: inline-block;
+		max-width: calc(100% - 5ch);
+		vertical-align: top;
+		color: var(--sk-quiet);
+		white-space: normal;
+	}
+
+	.lk-code[data-tree] .lk-tree-note[data-column="8"] {
+		max-width: calc(100% - 9ch);
+	}
+
+	.lk-code[data-tree] .lk-tree-note[data-column="12"] {
+		max-width: calc(100% - 13ch);
+	}
+
+	.lk-code[data-tree] .lk-tree-note[data-column="16"] {
+		max-width: calc(100% - 17ch);
+	}
+
+	.lk-code[data-tree] .lk-tree-note[data-column="20"] {
+		max-width: calc(100% - 21ch);
+	}
 }
 
 .lk-copy {
@@ -2565,8 +2620,11 @@ dialog.lk-search {
 		--lk-header: 3.6rem;
 	}
 
+	/* 16px: the drawn face's x-height (about 9.3px) is still larger than a
+	 * 16px grotesque's, and a phone's line holds about 40 characters
+	 * rather than 37, so a paragraph of code chips breaks less raggedly. */
 	body {
-		font-size: 1.05rem;
+		font-size: 1rem;
 	}
 
 	.lk-sidebar {
@@ -2788,7 +2846,9 @@ summary {
 }
 
 .lk-article li + li {
-	margin-top: 0.4rem;
+	/* Far enough apart that a list of long items doesn't read as one
+	 * block. */
+	margin-top: 0.6em;
 }
 
 /* Tables: code in a cell wraps only where the generator marked a seam (a
@@ -3046,6 +3106,23 @@ summary {
 	mask-image: none;
 }
 
+/* A matrix that scrolls sideways (the benchmarks, the plugin inventory)
+ * keeps its row names in view: the first column stays put on the paper,
+ * on one line, ruled off from the figures sliding under it. */
+@container lk-article (min-width: 42.01rem) {
+	.lk-article
+		.lk-table[data-overflow]:has(th:nth-child(5))
+		:is(th, td):first-child {
+		position: sticky;
+		left: 0;
+		z-index: 1;
+		background: var(--sk-paper);
+		box-shadow: inset -1.5px 0 0 var(--sk-rule);
+		white-space: nowrap;
+		text-align: start !important;
+	}
+}
+
 /* The fade's mask hides a scroller's own focus ring, so a code block or a
  * table that takes focus to scroll shows the ring around its frame. */
 .lk-code:has(pre:focus-visible),
@@ -3099,12 +3176,23 @@ summary {
 		border: 1px solid ButtonText;
 	}
 
+	/* Its drawn frame, forced to a Canvas fill, would paint over that
+	 * edge. */
+	.lk-toc-mobile::after {
+		display: none;
+	}
+
 	:not(pre) > code {
 		outline: 1px solid CanvasText;
 		outline-offset: 1px;
 	}
 
-	.lk-article strong {
+	/* A search match is drawn only with a gradient in dark, which forced
+	 * colours drop: MarkText on the dark Canvas would hide the word. */
+	/* (`:not(.lk-x)` matches the dark theme's own rule, which comes
+	 * earlier.) */
+	.lk-article strong,
+	:root:not(.lk-x) .lk-search-results mark {
 		forced-color-adjust: none;
 		background: Mark;
 		color: MarkText;
@@ -3144,6 +3232,9 @@ summary {
 .lk-article h1 code,
 .lk-article h1 code:not([data-long], [data-words]) {
 	white-space: normal;
+	/* Only a chip too wide for a line of its own breaks: balancing the
+	 * title must never split `#[derive(Props)]` after its "#". */
+	overflow-wrap: break-word;
 }
 
 /* Stuck, the contents bar tucks its drawn top edge under the header, whose
