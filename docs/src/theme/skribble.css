@@ -1403,8 +1403,10 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 }
 
 /* In a tinted callout the highlighter takes the callout's own colour, so
- * it doesn't turn muddy over the tint. In dark, bold is sun words with no
- * band, as everywhere else: a band under sun words read as a link. */
+ * it doesn't turn muddy over the tint. In dark, bold is words in colour
+ * with no band, as everywhere else (a band under them read as a link),
+ * and in a callout that colour is the callout's own, a light lilac, sky
+ * or mint, so the kinds stay told apart as they are in light. */
 .lk-callout strong {
 	--sk-strong-band: color-mix(in oklch, var(--lk-callout) 45%, transparent);
 }
@@ -1412,11 +1414,13 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) .lk-callout strong {
 		--sk-strong-band: transparent;
+		--sk-strong-ink: color-mix(in oklch, var(--lk-callout) 60%, var(--sk-ink));
 	}
 }
 
 :root[data-theme="dark"] .lk-callout strong {
 	--sk-strong-band: transparent;
+	--sk-strong-ink: color-mix(in oklch, var(--lk-callout) 60%, var(--sk-ink));
 }
 
 /* In a callout a code chip takes a deeper wash of the callout's own
@@ -3546,4 +3550,11 @@ summary {
 		background: var(--sk-coral);
 		box-shadow: inset 0 0 0 2px var(--sk-paper);
 	}
+}
+
+/* For the frame of a theme switch (site.js and the landing's script set
+ * the flag for two frames) nothing eases: a button or a link fading from
+ * its old colours read as a smear on the new paper. */
+:root[data-theme-switching] :is(*, *::before, *::after) {
+	transition: none !important;
 }

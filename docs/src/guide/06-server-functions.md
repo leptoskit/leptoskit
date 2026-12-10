@@ -20,7 +20,7 @@
 | `Other`   | registration and response errors          | no        |
 | `Refused` | an operation that said no with a reason   | no        |
 
-`Refused` comes from [queries and mutations](13-sharing-the-rpc.md#saying-no-with-a-reason), which can name why they refused and how long to wait. A plain `#[server]` function returns `Server` instead.
+`Refused` comes from [queries and mutations](sharing-the-rpc/queries-and-mutations.md#saying-no-with-a-reason), which can name why they refused and how long to wait. A plain `#[server]` function returns `Server` instead.
 
 `Server` errors aren't retried because they are also how a function says no. `ServerFnError::new("not found")` and a database outage arrive the same way, and retrying a refusal only makes the user wait longer for it. When you know a failure is temporary, decide for yourself: a [`leptoskit_query`](11-fetching-data.md) scope takes `Retry::decide`, which sees the `FnError` and can retry `Server` errors you recognize.
 

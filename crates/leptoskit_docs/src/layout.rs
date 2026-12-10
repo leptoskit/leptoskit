@@ -742,12 +742,14 @@ fn search_dialog() -> HtmlElement {
 				)
 				// A key hint on a keyboard, a word on a touch screen; either
 				// way a button a pointer, a finger or a screen reader can use.
-				// Its name holds both words shown, so a voice user can say
-				// either.
+				// Its name starts with the word shown on a touch screen, so a
+				// voice user can say what they see, and the key is named as
+				// its shortcut.
 				.child(
 					html::button()
 						.attr("type", "button")
-						.attr("aria-label", "Esc, close search")
+						.attr("aria-label", "Close search")
+						.attr("aria-keyshortcuts", "Escape")
 						.attr("data-lk-search-close", "")
 						.class("lk-search-close")
 						.child(html::kbd().attr("aria-hidden", "true").text("esc"))

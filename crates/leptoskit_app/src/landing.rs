@@ -1012,17 +1012,23 @@ fn studio() -> Element {
 								.aria_label("The component’s source")
 								.tab_index(0),
 						)
-						.child(link(
-							"source-guide",
-							"Shared components and Tailwind →",
-							"/docs/guide/07-shared-components.html",
-						))
-						.child(link(
-							"source-motion",
-							"Learn about motion →",
-							"/docs/guide/32-motion.html",
-						))
-						.child(link("edit-code", "Open the playground →", "/play/")),
+						// Where to go from the code, in one row under it, so
+						// the two panes end together.
+						.child(
+							View()
+								.id("source-links")
+								.child(link(
+									"source-guide",
+									"Shared components and Tailwind →",
+									"/docs/guide/07-shared-components.html",
+								))
+								.child(link(
+									"source-motion",
+									"Learn about motion →",
+									"/docs/guide/32-motion.html",
+								))
+								.child(link("edit-code", "Open the playground →", "/play/")),
+						),
 				),
 		)
 }

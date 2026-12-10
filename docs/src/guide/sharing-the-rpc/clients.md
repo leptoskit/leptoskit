@@ -1,0 +1,161 @@
+# Generating clients
+
+`leptoskit rpc generate` writes a typed client for the published functions: TypeScript, Python, Go, Rust, Dart, a command line, or OpenAPI.
+
+```bash
+leptoskit rpc generate                     # configured targets, or all
+leptoskit rpc generate --target rust --build   # ...and cargo-check the crates
+leptoskit rpc generate --target typescript --out web/api --package @acme/todos
+leptoskit rpc generate --from spec.json --target cli
+```
+
+| Target       | Writes                                                                                                                                                                                                              |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `typescript` | A dependency-free `index.ts` over `fetch` and `live.ts` over the global `WebSocket`, plus `package.json` and `tsconfig.json`. Errors classify into `FnError`.                                                       |
+| `python`     | A package with `TypedDict` models, a standard-library `Client`, an `httpx`-backed `AsyncClient` (the `async` extra), and `live.py` over `websockets` (the `live` extra).                                            |
+| `go`         | A package over `net/http` with struct models, `json` tags, and string-enum types, and `live.go` over `github.com/gorilla/websocket`.                                                                                |
+| `rust`       | A `reqwest` crate with serde models reproducing the wire shapes — string enums, tagged enums, `Option` — depending on neither `leptoskit` nor `leptoskit_rpc`; its default `live` feature adds `tokio-tungstenite`. |
+| `dart`       | A package over `package:http` with model classes and `fromJson`/`toJson`, and `lib/src/live.dart` over `package:web_socket_channel`.                                                                                |
+| `cli`        | A clap command line, one kebab-case command per function, each `--flag` parsed as JSON into the function's own type; `--watch` on queries, and a `join` command per channel.                                        |
+| `openapi`    | `openapi.json` and `openapi.yaml`.                                                                                                                                                                                  |
+
+Functions whose encodings a client cannot speak (CBOR and friends) are skipped with the reason recorded in that client's README rather than failing the run.
+
+## Schema fidelity and `--strict`
+
+Every schema becomes a type in each client, but some JSON Schemas describe more than a target's type system can carry. By default the generators still produce a client and use the target's broad type where they must:
+
+| Schema                                | TypeScript | Python    | Go                 | Rust / CLI          | Dart            |
+| ------------------------------------- | ---------- | --------- | ------------------ | ------------------- | --------------- |
+| `true`, `{}`, an untyped map or array | `unknown`  | `Any`     | `any`              | `serde_json::Value` | `dynamic`       |
+| A union that is not a serde enum      | a union    | a `Union` | `any`              | `serde_json::Value` | `dynamic`       |
+| A tagged serde enum                   | a union    | a `Union` | `any`              | a Rust enum         | `dynamic`       |
+| A fixed-length tuple (`prefixItems`)  | a tuple    | a `tuple` | `[]any`            | a Rust tuple        | `List<dynamic>` |
+| A `$ref` to a schema the spec lacks   | `unknown`  | `Any`     | `any`              | `serde_json::Value` | `dynamic`       |
+| `type: ["string", "integer"]`         | `unknown`  | `Any`     | `any`              | `serde_json::Value` | `dynamic`       |
+| `allOf` with more than one member     | `unknown`  | `Any`     | `any`              | `serde_json::Value` | `dynamic`       |
+| `int64` / `uint64`                    | `number`   | `int`     | `int64` / `uint64` | `i64` / `u64`       | `int`           |
+
+Free-form JSON is intentional, so it does not produce a warning. Other mappings can lose structure for particular targets. TypeScript's `number` cannot represent every 64-bit integer exactly. Dart's `int` uses signed 64-bit values on the VM and has JavaScript number limits when compiled for the web; see [Dart's integer representation](https://api.dart.dev/dart-core/int-class.html). Strict generation diagnoses both targets unless the schema declares a range within JavaScript's safe integers.
+
+An `Option` argument may be omitted, because the server reads a missing key as `None`, so the spec marks it optional. Generated clients follow the spec’s `required` flag rather than inferring it from nullability. A spec from another server that lists a nullable argument as required produces a required argument, which needs an explicit value or null.
+
+Dart keeps requiredness and nullability separate: a required nullable field or argument is still required, and its `null` is written to JSON. An optional nullable value uses the three-state `Presence` wrapper, so omitting it, sending `null`, and sending a value stay distinct. Go and Rust still omit optional nullable fields, so those fields cannot send explicit null separately from absence. Objects that combine named fields with explicit `additionalProperties` produce a warning because the generated model has no field or index signature for the extra keys.
+
+`leptoskit rpc generate` prints a warning for each such mapping, with the schema path that caused it:
+
+```text
+warning: typescript: components.Account.properties.id: `uint64` is rendered as `number`, which cannot represent integers beyond 2^53-1 exactly
+```
+
+The warning names the generated fallback, not a validation rule the client enforces. Pass `--strict` to fail instead, before any file is written:
+
+```bash
+leptoskit rpc generate --target typescript --strict
+```
+
+Strict runs the same diagnostics for every requested target first. If a diagnostic is found, no client files are written; fix the schema or generate that target without `--strict`. These checks cover known representation losses, not full JSON Schema validation or proof that every value round-trips. The OpenAPI target preserves schema nodes and does not run typed-client diagnostics.
+
+## Optional values in Go
+
+When an endpoint has a default, omitting its argument and sending a zero value can mean different things. Generated Go clients use pointers for optional arguments and fields: `nil` omits the value, while `&enabled` sends `false` when `enabled` is false. The same applies to zero numbers and empty strings. This works in Go clients on any platform, for HTTP and live calls. HTTP and live calls preserve empty collections. Query and form requests encode an empty collection as `key=`, and an explicit null as a bare `key`, matching the server codec. A typed list or map reads `key=` as empty, but a free-form JSON value (`serde_json::Value`) reads it as an empty string, so send free-form values that may be empty collections with JSON encoding. Strict generation reports this encoding limitation for free-form parameters, including nested values and referenced schemas.
+
+Optional nullable fields can still collapse JSON null into absence; `--strict` reports this limitation for fields, and for arguments whose schema declares a default. A plain `Option` argument loses nothing, because the server reads an omitted one as `None`. An `Option` argument with a server default function, `#[server(default = "...")]`, is the exception: Go and Rust clients cannot send an explicit null for it. Exported schemas record `x-leptoskit-server-default: true` for those arguments without running the default function, so `--strict` reports the limitation. A `#[serde(default = "...")]` on an optional nullable model field is also covered by strict field diagnostics.
+
+## Optional values in Python
+
+Omitting an optional argument lets the server apply its default. Passing `None` sends an explicit null. To forward an optional argument without sending it, import `UNSET` from the generated package and pass that value. This works for synchronous, asynchronous and live calls:
+
+```python
+from my_api import Client, UNSET
+
+api = Client()
+api.update_note(note=None)  # clear the nullable note
+api.update_note(note=UNSET)  # leave the argument absent
+```
+
+After regenerating, replace `None` with `UNSET` wherever you previously used `None` to mean omission. Dictionary model fields retain their usual distinction: a missing key is absent, and a key with `None` is null.
+
+## Optional and nullable values in Dart
+
+A Dart nullable type has two states, so it cannot tell an omitted optional field from an explicit `null`. Generated Dart clients therefore keep the two dimensions separate:
+
+- A **required nullable** field or argument is `required` and its type is nullable. Its key is always written, including when its value is `null`.
+- An **optional non-nullable** field or argument is a nullable Dart type. Omitting it leaves the key out; `false`, `0`, an empty string, an empty list, and an empty map are all written to JSON and live payloads. Query-string and form requests preserve empty collections too.
+- An **optional nullable** field or argument is a `Presence<T?>` with three states: `const Presence<T?>.absent()` leaves the key out, `Presence<T?>.present(null)` writes `null`, and `Presence<T?>.present(value)` writes the value. Free-form JSON that admits `null` uses the same wrapper when it is optional.
+
+```dart
+final todo = Todo(
+  id: 1,
+  title: 'Milk',
+  note: const Presence<String?>.present(null), // send "note": null
+  // An optional non-nullable field is simply omitted.
+);
+
+// Reading a nullable optional field:
+if (todo.note.isPresent) {
+  show(todo.note.value); // may be null
+}
+```
+
+A JSON Schema default is an annotation: a field listed as required still needs an explicit value. A null-only schema uses Dart's `Null` value type in fields, collections, and channels. Decoding a model rejects missing required properties, including required nullable properties.
+
+Regenerating changes the Dart signatures of optional nullable fields and arguments from `T?` to `Presence<T?>`. Required nullable fields become required constructor arguments and required operation arguments. An `Option` argument of a server function is optional, so it also becomes `Presence<T?>`: a call that passed `limit: 5` now passes `limit: const Presence<int?>.present(5)`, or leaves `limit` out. JSON, live, query-string and form calls preserve all three states. A channel's optional presence argument also uses `null` for absence, so a presence schema that itself allows `null` is reported too.
+
+## What regeneration overwrites
+
+Every generated file is either **code** — the typed client, the commands, the OpenAPI document — or **scaffolding** — manifests (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pubspec.yaml`), `tsconfig.json`, `.gitignore`, READMEs. Code has to track the RPC and is always rewritten. Generated Rust clients and CLIs now require `serde_qs` 1.1.3 to match the server URL codec. Update an existing generated package’s manifest when regenerating its code.
+
+Scaffolding is yours once it exists, so `--scaffold` (or `scaffold` on a `[[rpc.targets]]` entry) decides how much of a package is generated:
+
+| Mode     | Code   | Scaffolding                                                      |
+| -------- | ------ | ---------------------------------------------------------------- |
+| `create` | always | only where the file does not exist yet — the default             |
+| `full`   | always | always, overwriting your edits (useful for CI or a fresh start)  |
+| `files`  | always | never: you define the package and point it at the generated code |
+
+`leptoskit rpc generate` reports what it kept, and how to rewrite it.
+
+## The clients in use
+
+TypeScript:
+
+```ts
+import { Client, FnError } from "@acme/todos";
+
+const api = new Client({ serverUrl: "https://api.todos.example" });
+try {
+	const todos = await api.listTodos({ filter: "all", limit: 20 }); // Todo[]
+} catch (error) {
+	if (error instanceof FnError && error.retryable) {
+		// a network or server failure: safe to try again
+	}
+}
+```
+
+Python:
+
+```python
+from todos_api import Client, FnError
+
+api = Client("https://api.todos.example")
+try:
+    todos = api.list_todos(filter="all", limit=20)  # list[Todo]
+except FnError as error:
+    ...
+```
+
+The command line:
+
+```bash
+todos-cli --server-url https://api.todos.example list-todos --filter '"all"' --limit '20'
+```
+
+Mutations take an optional idempotency key: `idempotencyKey` in TypeScript's options and Dart's named arguments, `idempotency_key=` in Python, a context from `WithIdempotencyKey` in Go, `Client::with_idempotency_key` in Rust, and `--idempotency-key` on the command line. Send the same key again when a call's answer was lost, and it still runs once.
+
+Every `--flag` takes one JSON value — `'"all"'` for the enum, `'20'` for the number, `'["urgent"]'` for a list — parsed into the function's own type, so invalid input is rejected before anything is sent:
+
+```
+error: invalid value '"bogus"' for '--filter <FILTER>': not valid JSON for this argument:
+unknown variant `bogus`, expected one of `all`, `done`, `pending`
+```

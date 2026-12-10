@@ -274,7 +274,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </svg>
 </span>
 <input type="search" role="combobox" aria-autocomplete="list" aria-controls="lk-search-results" aria-expanded="false" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false">
-<button type="button" aria-label="Esc, close search" data-lk-search-close="" class="lk-search-close">
+<button type="button" aria-label="Close search" aria-keyshortcuts="Escape" data-lk-search-close="" class="lk-search-close">
 <kbd aria-hidden="true">esc</kbd>
 <span aria-hidden="true" class="lk-search-close-word">Close</span>
 </button>

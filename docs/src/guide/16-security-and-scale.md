@@ -171,7 +171,7 @@ Run `leptoskit codepush serve` as a user that can read `releases/` and write not
 
 ### 5. Rate-limit what is left
 
-Your queries, mutations, and actions can limit their callers themselves: `Server::rate_limit(RateLimit::new())` counts every caller, by address or by who they are, and `#[rpc::mutation(rate_limit = 5 / 1h, timeout = 10s, max_body = 16KiB)]` narrows one operation. [Limiting how often, how long, and how much](13-sharing-the-rpc.md#limiting-how-often-how-long-and-how-much) covers both. A per-address limit at the proxy still belongs in front of them, because it stops a flood before your server spends anything on it.
+Your queries, mutations, and actions can limit their callers themselves: `Server::rate_limit(RateLimit::new())` counts every caller, by address or by who they are, and `#[rpc::mutation(rate_limit = 5 / 1h, timeout = 10s, max_body = 16KiB)]` narrows one operation. [Limiting how often, how long, and how much](sharing-the-rpc/queries-and-mutations.md#limiting-how-often-how-long-and-how-much) covers both. A per-address limit at the proxy still belongs in front of them, because it stops a flood before your server spends anything on it.
 
 After the steps above, the registry's dynamic `check` and `delta` routes do more than read a single file: each reads and hashes a container to check delta eligibility, so give both a per-address rate limit at the proxy (`limit_req` above), or block `check`, `download`, and `delta` at the proxy if every client uses the static `index.json` + delta URL layout.
 

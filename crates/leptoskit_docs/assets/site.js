@@ -73,6 +73,12 @@
 		// rather than saving a choice that would outlast a change of its
 		// setting.
 		themeButton.addEventListener("click", () => {
+			// For the frame of the switch nothing fades: a control easing from
+			// its old colours read as a smear on the new paper.
+			html.dataset.themeSwitching = "";
+			requestAnimationFrame(() =>
+				requestAnimationFrame(() => delete html.dataset.themeSwitching)
+			);
 			const theme = isDark() ? "light" : "dark";
 			const followed = matchMedia("(prefers-color-scheme: dark)").matches
 				? "dark"
@@ -676,6 +682,18 @@
 		mobileToc.open = false;
 		mobileToc.querySelector("summary")?.focus();
 	});
+	// Tabbing out of it closes it at once, so the open list's height
+	// collapses before the next control is scrolled into view, never after
+	// (which left that control under the header or above the screen).
+	mobileToc?.addEventListener("focusout", (event) => {
+		const next = event.relatedTarget;
+		if (
+			!mobileToc.open || !(next instanceof Element) ||
+			mobileToc.contains(next)
+		) return;
+		mobileToc.open = false;
+		requestAnimationFrame(() => next.scrollIntoView({ block: "nearest" }));
+	});
 	// A tap or click anywhere else puts it away too, as a menu would.
 	document.addEventListener("pointerdown", (event) => {
 		if (
@@ -735,9 +753,27 @@
 		const track = () => {
 			pending = false;
 			const line = Math.min(innerHeight * 0.2, 160);
-			const current = [...headings].reverse().find((heading) =>
+			let current = [...headings].reverse().find((heading) =>
 				heading.getBoundingClientRect().top <= line
 			);
+			// At the foot of the page a short last section can never reach
+			// the line: there the section a reader jumped to (the address's
+			// heading, if it is in view) or else the last heading in view is
+			// the one being read.
+			const root = document.documentElement;
+			if (scrollY + innerHeight >= root.scrollHeight - 2) {
+				const inView = (heading) => {
+					const top = heading.getBoundingClientRect().top;
+					return top >= 0 && top < innerHeight * 0.9;
+				};
+				const target = location.hash &&
+					document.getElementById(decodeURIComponent(location.hash.slice(1)));
+				if (target && headings.includes(target) && inView(target)) {
+					current = target;
+				} else {
+					current = [...headings].reverse().find(inView) || current;
+				}
+			}
 			if (current === shown) return;
 			shown = current;
 			mark(tocLinks.values(), current?.id);
@@ -759,12 +795,14 @@
 					: "";
 			}
 		};
-		addEventListener("scroll", () => {
+		const schedule = () => {
 			if (!pending) {
 				pending = true;
 				requestAnimationFrame(track);
 			}
-		}, { passive: true });
+		};
+		addEventListener("scroll", schedule, { passive: true });
+		addEventListener("hashchange", schedule);
 		track();
 	}
 

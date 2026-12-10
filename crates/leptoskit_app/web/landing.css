@@ -1536,7 +1536,9 @@ html {
 	flex-direction: row;
 	grid-column: 1 / -1;
 	justify-content: space-between;
-	align-items: flex-end;
+	/* The two column labels share one line at the top, as a pair; the
+	 * platform's name has its own row under "Becomes, on". */
+	align-items: flex-start;
 	gap: 1.5rem;
 	padding-bottom: 0.8rem;
 	margin-bottom: 0.3rem;
@@ -1981,11 +1983,16 @@ html {
 }
 @supports (animation-timeline: view()) {
 	/* A short laptop (1366 by 657 inside the browser) has no room for the
-	 * intro's paragraph above the map; the title says enough. */
+	 * intro's paragraph above the map; the title says enough, and steps
+	 * down with the screen's height so it never runs into the map's top
+	 * rule at 600px. */
 	@media (prefers-reduced-motion: no-preference) and (min-height: 600px) and
 			(max-height: 820px) and (min-width: 1181px) {
 		#site #stage-intro-description {
 			display: none;
+		}
+		#site #stage-intro-title {
+			font-size: clamp(2.25rem, 7.5svh, 3.5rem);
 		}
 	}
 	/* Where the stage doesn't pin, its scenes and the map's rows are at rest:
@@ -2056,7 +2063,12 @@ html {
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
 }
-#source-guide {
+/* The links from the code share a row at the pane's foot (wrapping on a
+ * narrow pane), so the code's pane is no taller than the card's. */
+#source-links {
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 0.75rem 1.75rem;
 	margin-top: auto;
 }
 /* The landing's one way to the same screens drawn by real native
@@ -2128,9 +2140,16 @@ html {
 #preview-try {
 	white-space: nowrap;
 }
+/* Beside the code the card takes the pane's spare height (its button
+ * stays at its foot), so the pane's last line, the AppKit button, ends
+ * level with the code's links rather than under an empty band. */
 #live-demo {
 	width: 100%;
+	flex: 1 0 auto;
 	align-items: center;
+}
+#live-demo > #demo-card {
+	flex: 1 0 auto;
 }
 #demo-card {
 	position: relative;
@@ -2269,9 +2288,10 @@ html {
 }
 [id^="proof-"][id$="-value"] {
 	font-family: var(--display);
-	/* A step under the section titles, so the figures never outrank the
+	/* A step under the section titles at every width (on a phone too,
+	 * where the titles are 34-45px), so the figures never outrank the
 	 * section they sit in. */
-	font-size: clamp(2.4rem, 1.8rem + 1.6vw, 3rem);
+	font-size: clamp(1.9rem, 1rem + 2.6vw, 3rem);
 	line-height: 1;
 	letter-spacing: -0.02em;
 }
@@ -2555,8 +2575,10 @@ html {
 #ownership-customer {
 	border-right: 1px dashed var(--line);
 }
+/* A card's title, a little over the page's other card titles for the
+ * two tracks it offers, never a second section title under the first. */
 #ownership h3 {
-	font-size: clamp(1.9rem, 3vw, 2.6rem);
+	font-size: clamp(1.6rem, 1.2rem + 1.2vw, 2.2rem);
 	white-space: pre-line;
 	line-height: var(--sk-leading-display);
 }

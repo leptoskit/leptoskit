@@ -4,6 +4,15 @@ A screen that reads the database shows what was true when it rendered. Someone e
 
 leptoskit's live queries close that gap without a second API. The database says which tables are worth watching, a query is an ordinary `#[rpc::query]`, and the screen renders the same cached value it already renders. When a write commits, the server re-runs the queries it affects and sends each client only what changed.
 
+This page takes a screen from a table to live updates. The rest has pages of its own:
+
+- [Long lists, a page at a time](real-time/pages.md): pages that stay right while rows are inserted above the reader.
+- [Streams](real-time/streams.md): a model's answer, a log or a file, sent a piece at a time over the same connection.
+- [Signing in and out](real-time/signing-in.md): the live connection following the sign-in, without a reload.
+- [Offline and reconnecting](real-time/offline.md): writes that go out once, in order, after a tunnel, and a connection that resumes where it was.
+- [Several servers and limits](real-time/servers-and-limits.md): copies of the server behind a load balancer, and the limits on every connection.
+- [Channels and presence](real-time/channels.md): messages worth showing but not keeping, such as who is typing or looking.
+
 ## Mark the tables worth watching
 
 A table opts in, once:
@@ -67,7 +76,7 @@ The same router also serves the connection over plain HTTP, for networks that wo
 - `GET /live/events` streams the server's messages as server-sent events.
 - `POST /live/frames?connection=…` takes the client's messages, a JSON array at a time.
 
-Both are checked like the socket: the session cookie and the `Origin` check, or a bearer token in an `auth` message. A post must come from the same caller as the stream it names. You don't call these yourself: the browser client switches to them on its own (see [Reconnecting](#reconnecting)), and the server runs the same session behind either, so every query, mutation, action and channel works the same way.
+Both are checked like the socket: the session cookie and the `Origin` check, or a bearer token in an `auth` message. A post must come from the same caller as the stream it names. You don't call these yourself: the browser client switches to them on its own (see [Reconnecting](real-time/offline.md#reconnecting)), and the server runs the same session behind either, so every query, mutation, action and channel works the same way.
 
 ## Watch from a screen
 
@@ -141,253 +150,6 @@ A mutation that changes nothing the screen is watching still resolves promptly: 
 
 `use_live_mutation::<SendMessage>()` is the same hook under its older name. Actions work the same way with `use_live_action`: an action that runs mutations resolves once their writes are on screen. An action is never sent twice, so if the connection drops before it answers, it fails with a network error rather than risking running again.
 
-## Long lists, a page at a time
-
-A channel's history, an order queue, or a feed is too long to load at once, and it changes while someone scrolls. Paging by offset breaks as soon as a row is inserted above the reader: every later page shifts by one, and a row shows up twice or not at all. A paginated live query keeps every loaded page live and keeps its boundaries where they were.
-
-The query takes a `PageArgs` and returns a `Page`, and `rpc::paginate` reads one page of any query:
-
-```rust
-#[rpc::query]
-pub async fn history(
-	cx: &rpc::QueryCx,
-	channel: Id<Channel>,
-	page: rpc::PageArgs,
-) -> rpc::Result<rpc::Page<Message>> {
-	let messages =
-		Message::query().filter(|message| message.channel.eq(channel));
-	rpc::paginate(
-		cx.db(),
-		messages,
-		&page,
-		|message| message.id.desc(),
-		|message| message.id,
-	)
-	.await
-}
-```
-
-The order must be by a unique column, such as the id (leptoskit's ids are ordered by when they were created, so `id.desc()` is newest first). Leave the query itself unordered: a row's place in that order is its cursor.
-
-On a screen, `use_live_paginated` builds the query for each page and loads them a `page_size` at a time:
-
-```rust
-let history = use_live_paginated(move |page| History { channel, page }, 50);
-
-let rows = move || history.items();
-let older = move || {
-	history.has_more().then(|| {
-		Button("Older messages").on_press(move || {
-			history.load_more();
-		})
-	})
-};
-```
-
-Every loaded page is its own live subscription, written into one `leptoskit_query` infinite query. Loading more pins the last page at the row it ended on, the way Convex's paginated queries do. From then on:
-
-- a row inserted into page one makes page one longer, and page two stays as it was;
-- a row deleted from page one makes it shorter, without pulling a row back from page two;
-- the last page reads up to `page_size` rows after the page before it, so it takes in new rows at its end until the next `load_more`.
-
-So a row is on exactly one page however the data moves, and each page updates live, as a patch of its rows. Each page re-runs only when a write could change its own range.
-
-This works the same on the web and in native apps. While the server renders, and on a platform with no socket, it is an ordinary infinite query that fetches each page once.
-
-## Streams
-
-Some server output isn't a query over rows: a model's answer arriving a token at a time, a long import's log, a file being tailed. A stream sends it over the same connection as the live queries, at the pace the screen takes it:
-
-```rust
-#[rpc::stream]
-pub async fn answer(
-	cx: &rpc::QueryCx,
-	prompt: String,
-) -> rpc::Result<impl Stream<Item = String>> {
-	let me = cx.require_user::<User>()?;
-	Ok(my_model::tokens(me, prompt))
-}
-```
-
-The body runs as the caller, like a query. An item type of `rpc::Result<T>` ends the stream as failed at the first error. On a screen:
-
-```rust
-let answer = use_stream(move || {
-	Answer {
-		prompt: prompt.get(),
-	}
-});
-
-let text = move || answer.items().get().concat();
-let thinking = move || !answer.state().get().is_finished();
-```
-
-`use_stream` opens the stream while the component is mounted, opens it again when its arguments change, and cancels it when the component goes away, so the server stops producing. `state()` is `Opening`, `Open`, `Done`, `Failed(error)`, or `Interrupted`.
-
-The client grants the server room for a number of items, and grants more as the screen takes them. The server reads the next item from the body only when it has room, so a phone on a slow network never makes the server hold more than it asked for.
-
-The server also bounds pending stream output independently of those credits. When output is full, producers wait; ordered items and terminal errors are kept. A stream frame larger than 1 MiB ends that stream with a `413` error, so send large results in smaller items.
-
-A stream ends when the connection does. Mark it `resumable` to have it pick up again after a reconnect. It then takes a `cursor` argument, and its items say where they reached:
-
-```rust
-impl rpc::Resumable for LogLine {
-	type Cursor = u64;
-
-	fn cursor(&self) -> u64 {
-		self.offset
-	}
-}
-
-#[rpc::stream(resumable)]
-pub async fn tail(
-	cx: &rpc::QueryCx,
-	file: String,
-	cursor: Option<u64>,
-) -> rpc::Result<impl Stream<Item = LogLine>> {
-	Ok(read_from(file, cursor.map_or(0, |offset| offset + 1)))
-}
-```
-
-After a reconnect, the client opens it again with `cursor` set to the last item it received, so nothing repeats and nothing is skipped. Any other stream ends as `Interrupted`. When the state could be a row, such as an import's progress, prefer a live query: it survives reconnects and server restarts on its own.
-
-Streams work over the WebSocket and over the server-sent events fallback in the browser, and over the WebSocket in native apps. `#[api]` publishes a stream to the spec as a `stream` operation: it appears in `/asyncapi.json`, describing one item, and not in `/openapi.json`, because there is nothing to call once over HTTP. Generated clients don't open streams yet.
-
-### Streams without a database
-
-Not every server has a database. A service that reports an operation's progress, tails a log, or relays what another system sends has something to stream and no rows to watch. The live server above reads the database's change log, so it can't start there, and until now neither could a stream.
-
-Two things remove the database from a stream. The body takes `rpc::StreamCx`, which holds who is calling and nothing else:
-
-```rust
-/// How far a deploy has got, a step at a time.
-#[rpc::stream]
-pub async fn deploy_progress(
-	cx: &rpc::StreamCx,
-	id: String,
-) -> rpc::Result<impl Stream<Item = Step>> {
-	let operator = cx.require::<Operator>()?;
-	Ok(deploys::watch(operator, id))
-}
-```
-
-And the server mounts `LiveStreams` in place of `Live`:
-
-```rust
-let streams = leptoskit::rpc::server::LiveStreams::new()
-	.identify(api_keys)
-	.origin("https://myapp.com");
-let app = Router::new().merge(streams.router());
-```
-
-A screen reads it exactly as before, and it does not know which kind of server answered:
-
-```rust
-let progress = use_stream(move || DeployProgress { id: id.get() });
-
-Text(move || progress.items().get().last().map(|step| step.label.clone()))
-```
-
-`StreamCx` has `get::<T>()`, `require::<T>()`, `signed_in()`, and `identity()`, the same as a query's context without `db()`. `identify` takes the same `rpc::Identify` the other servers take, so an API-key check or `leptoskit_auth` decides who is calling.
-
-| What you have                | Feature (`leptoskit_rpc`, or through `leptoskit`) | Mount                | Streams it opens                    |
-| ---------------------------- | ------------------------------------------------- | -------------------- | ----------------------------------- |
-| A database, and live queries | `live` and a driver, or `rpc-live`                | `Live::new(db)`      | every stream                        |
-| No database                  | `live-streams`, or `rpc-live-streams`             | `LiveStreams::new()` | those taking `StreamCx`, or nothing |
-
-- A stream that takes `StreamCx` runs on both servers, so start with it and move to `QueryCx` only when the body reads the database.
-- A stream that takes no context argument runs on both too. `rpc::cx()` inside it works only where the server has a database.
-- A stream that takes `QueryCx` needs `Live`. In a build without a database driver it does not compile; opened on a `LiveStreams` in a build that has one, it ends as failed and says why.
-- `LiveStreams` serves the same three routes as `Live` (`GET /live`, `GET /live/events`, `POST /live/frames`) and the same limits apply to streams and frames. A query, a mutation, an action, or a channel sent to it is answered with a `501` that says the server serves streams only.
-- `Live::streams_only()` is another way to write `LiveStreams::new()`, where the build has `live`.
-- `LiveStreams` keeps an identity until it expires or the connection ends. `Live` also drops a connection when the rows its sign-in depends on change, such as a deleted session; without a change log there is nothing to notice that with, so give identities an expiry (`IdentityLease::expires_at`) where that matters.
-- The `live-streams` feature still compiles `leptoskit_db` for its `Context` type, which is what `Identify` returns. It pulls in no driver, opens no connection, and reads no database settings.
-
-This works over the WebSocket and the server-sent events fallback in the browser, and over the WebSocket in a native app, as every stream does.
-
-## Signing in and out
-
-A screen that shows someone's private channels should show them the moment they sign in, and drop them the moment they sign out, without a reload. The live connection follows the sign-in: when `leptoskit_auth`'s client signs in, signs out, or renews a token (with its `rpc` feature on, which `lk generate auth` turns on), it tells the connection, and every live query, channel and stream reads as the new identity.
-
-- **Native apps** (iOS, Android, desktop) send the new access token on the open connection. The server re-runs every subscription and re-checks every channel as the new identity, and sends the new results in one update.
-- **In the browser**, the session is a cookie, which only travels on a new connection, so the client reconnects and takes a fresh value for every query rather than resuming.
-
-Signing out works the same way: results the signed-out person can no longer see become empty or `Forbidden`. A stream opened as the old identity ends as interrupted; a resumable one opens again as the new one. If your app signs in some other way, call `rpc::client::reauthenticate()` after the credentials change.
-
-Ending a session from another device also ends its open connections. With `Live::new(db).identify(auth)`, first-party cookie and bearer sessions are checked when their session or account changes; disabling an account ends all its connections. This works on WebSocket and SSE, including idle connections with no queries. Session and access-token deadlines are enforced even when the database is quiet. Native bearer clients receive a warning up to a minute before access-token expiry and renew through their configured credentials. Shorter token lifetimes warn halfway through; an absolute session deadline is enforced without repeated renewal attempts.
-
-If you implement `Identify` yourself, implement its `lease` method to return the reads and deadlines that keep an identity valid. Make those checks against the primary database. The default lease has no dependencies or deadline; it does not validate a custom session after the connection opens.
-
-In a leptoskit app, refused credentials fail pending live calls and cached values are fetched afresh on the next connection. Generated SDKs report refusal through their auth-refusal callback; close that client and create a fresh one when signing in as another person, so its cached subscriptions belong to that person. An action already running on the server may finish its work; if the connection has since accepted a different identity, its old result is returned as an authorization error.
-
-## Working offline
-
-On a phone, the network comes and goes. A message sent in a tunnel should go out when the train comes out, once, in order. Turn on the offline queue when you configure the client:
-
-```rust
-rpc::client::configure(ClientConfig::new().offline_queue(true));
-```
-
-With it on, mutations and actions dispatched while the connection is down wait, in the order they were dispatched, and go out when it comes back. The queue is also kept on the device, so what was dispatched before the app closed goes out the next time it starts:
-
-- **In the browser**, in `localStorage`, under the page's origin.
-- **In native apps**, in the store plugin's settings file. Grant the app the `store` plugin.
-
-A mutation is replayed with the idempotency key it was dispatched with, so if its first send did reach the server before the network went, the replay runs nothing twice. An action can't be made safe to repeat, so it is kept only until it is sent: an app that closes while an action is in flight never sends it again.
-
-A queued change belongs to the account that dispatched it. Each one is stamped with who queued it, so an app that starts or reconnects as somebody else drops what they queued instead of sending it under the new account, and the calls waiting on those fail. Refreshing the same sign-in's token keeps what is queued.
-
-`use_live_status()` shows what is happening, for a banner:
-
-```rust
-let status = use_live_status();
-let banner = move || {
-	let status = status.get();
-	match status.state {
-		LiveState::Reconnecting { .. } if status.queued > 0 => {
-			Some(format!("{} changes waiting", status.queued))
-		}
-		LiveState::Reconnecting { .. } => Some("Reconnecting…".to_owned()),
-		_ => None,
-	}
-};
-```
-
-`state` is `Connecting`, `Live { version }`, `Reconnecting { attempt, next_in }`, or `Offline` (no live connection in this build, as while the server renders). `queued` counts the mutations and actions still waiting for an answer.
-
-Without the offline queue, a mutation sent while the connection is down goes over HTTP straight away, and fails if that can't get through either.
-
-## Reconnecting
-
-The connection reconnects with exponential backoff and full jitter, from 250 ms to 30 seconds. It **resumes** rather than starting over: it tells the server the version it had reached and the queries it holds, and the server sends one update with only the results that changed while it was away. A phone that drops off the network for a few seconds gets back a few rows, not every list on every screen.
-
-The server keeps the change log for a while, then prunes it (`Db::prune_changes`). A client that was away longer than that gets every result again, which is always correct, just bigger. Pending mutations are re-sent with the same request id — the receipts behind `#[rpc::mutation]` make a re-send run once.
-
-In the browser, if the WebSocket fails to connect twice in a row, the client switches to server-sent events and HTTP posts for the rest of the page's life. Nothing in the app changes: the same hooks, the same updates, the same resume. Native apps always use the WebSocket, through the WebSocket plugin, because their HTTP plugin can't stream a response.
-
-A deployment can drain its connections: call `live.drain()` on `SIGTERM` and every connection receives `reconnect { after_ms }` with jitter, so the new instances don't all get the same reconnect storm. Because clients resume, a deploy costs each one only what changed during the restart.
-
-## Several servers
-
-On Postgres, run as many copies of the server as you like behind a load balancer that passes WebSockets through: any of them can resume any client, and each reads every commit from the database. To share channels between them, take commits from NATS rather than each reading the database, run sockets apart from pages and jobs, or re-run queries on read replicas, see [live apps from one server to many](16-security-and-scale.md#live-apps-from-one-server-to-many).
-
-## Limits
-
-| Limit                               | Default                        | What happens                                                 |
-| ----------------------------------- | ------------------------------ | ------------------------------------------------------------ |
-| Queries per connection              | 256                            | The subscription is refused                                  |
-| Streams per connection              | 64                             | The stream ends as failed                                    |
-| Channels per connection             | 64                             | The join is refused                                          |
-| Running actions and pending results | 16                             | The action is refused with `429`                             |
-| One channel's join arguments        | 4 KiB                          | The join is refused                                          |
-| One member's presence               | 16 KiB                         | The join is refused                                          |
-| One result                          | 512 KiB                        | The subscription fails with a message pointing at pagination |
-| One page                            | 1,000 rows                     | The page holds the first 1,000, and says more follow         |
-| One frame                           | 1 MiB                          | The frame is refused                                         |
-| Frames                              | 256 a second, in bursts of 512 | The connection closes                                        |
-
-Query changes that arrive while a session is busy are combined into one pending batch of current values or errors. Outbound frames have a separate bounded queue. Stream producers wait for capacity, and completed actions keep their admission slots until the session handles their results. These limits bound queued work per connection; application-owned values and the number of connections still affect total memory. A client that stops reading altogether is disconnected after 30 seconds (`Live::stall_timeout`), and its client reconnects and resumes.
-
 ## End to end
 
 The database capture, the invalidation feed, and the policy check are described in [The database](22-database.md). The socket adds:
@@ -404,47 +166,6 @@ The database capture, the invalidation feed, and the policy check are described 
 An app that publishes its RPC with `#[api]` already gets `/openapi.json` for the one-shot operations. `leptoskit_rpc::spec::openapi_router` also serves `/asyncapi.json`: an AsyncAPI 3.0 document describing the live side, where a query or a stream is a `receive` operation and a mutation or action is a `send` one, with each operation's arguments and result (a stream's: one item) as message payloads. Event-driven tooling can read it the way OpenAPI tooling reads the HTTP side.
 
 [Huddle](../examples/run.md#huddle), a team chat with a task board, puts every piece here together — live queries, channels and presence, typing indicators, background jobs, and the same interface in the browser and as native apps — with a test that runs two people against its server.
-
-## Channels and presence
-
-Some things are worth showing while they happen and not worth keeping: who is typing, who is looking at a board, a cursor moving. A channel carries those messages between the connections watching the same thing, with presence.
-
-Declare the join arguments, the message type, the presence each member shows, and the check that decides who may join:
-
-```rust
-#[rpc::channel(message = Typing, presence = Present, authorize = may_join)]
-pub struct Chat {
-	pub channel: Id<Channel>,
-}
-
-async fn may_join(cx: &rpc::QueryCx, chat: &Chat) -> rpc::Result<()> {
-	let me = cx.require_user::<User>()?;
-	Member::query()
-		.filter(|member| member.channel.eq(chat.channel) & member.user.eq(me))
-		.one(cx.db())
-		.await?;
-	Ok(())
-}
-```
-
-`authorize` runs as the caller when the connection joins, and again whenever the connection's identity changes, so signing out or losing a membership takes effect on an open socket.
-
-Join from a screen:
-
-```rust
-let chat = use_channel::<Chat>(move || Chat { channel });
-
-// Who is here, with the presence each joined with.
-let members = chat.members();
-
-// "Ada is typing…", kept newest first (the last 100).
-let typing = chat.signals();
-chat.signal(Typing { who: me.clone() });
-```
-
-Signals go to every other member of the same join instance, at most once, and are never stored. A reconnect rejoins every channel automatically. Presence is a full list on each join or leave, so a missed frame is corrected by the next one.
-
-Channels are not a replacement for live queries: a message that must survive a restart belongs in a table, and a live query shows it.
 
 ## Background jobs
 

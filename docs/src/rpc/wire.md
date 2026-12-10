@@ -81,7 +81,7 @@ Generated multi-language SDKs (`lk rpc generate`) decode `LKW v1` with zero exte
 
 <!-- {/rpcWireClientOptions} -->
 
-See [Sharing the RPC](../guide/13-sharing-the-rpc.md#binary-wire-in-generated-clients) for full SDK examples. Override `[rpc].transports` and `[rpc].default_transport` for a single generation run with `lk rpc generate --transport json,wire --default-transport wire`.
+See [Sharing the RPC](../guide/sharing-the-rpc/wire.md#binary-wire-in-generated-clients) for full SDK examples. Override `[rpc].transports` and `[rpc].default_transport` for a single generation run with `lk rpc generate --transport json,wire --default-transport wire`.
 
 ## What each platform does
 

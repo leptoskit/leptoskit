@@ -41,6 +41,12 @@ if (themeButton) {
 	// Switching back to the system's own theme follows the system again
 	// rather than saving a choice that would outlast a change of its setting.
 	themeButton.addEventListener("click", () => {
+		// For the frame of the switch nothing fades: a control easing from
+		// its old colours read as a smear on the new paper.
+		root.dataset.themeSwitching = "";
+		requestAnimationFrame(() =>
+			requestAnimationFrame(() => delete root.dataset.themeSwitching)
+		);
 		const theme = isDark() ? "light" : "dark";
 		const followed = system.matches ? "dark" : "light";
 		try {
@@ -174,6 +180,20 @@ if (sectionsButton && sectionsMenu && "popover" in HTMLElement.prototype) {
 	sectionsMenu.addEventListener("click", (event) => {
 		if (event.target.closest("a")) sectionsMenu.hidePopover();
 	});
+	// So does focus moving on past it (an auto popover only closes on
+	// Escape or a tap elsewhere): left open, it would cover the controls
+	// a keyboard reaches next.
+	const leave = (event) => {
+		const next = event.relatedTarget;
+		if (
+			next instanceof Node && !sectionsMenu.contains(next) &&
+			next !== sectionsButton && sectionsMenu.matches(":popover-open")
+		) {
+			sectionsMenu.hidePopover();
+		}
+	};
+	sectionsMenu.addEventListener("focusout", leave);
+	sectionsButton.addEventListener("focusout", leave);
 } else if (sectionsButton) {
 	sectionsButton.style.display = "none";
 }
