@@ -393,6 +393,10 @@ pub struct CostLine {
 pub struct CostEstimate {
 	pub currency: String,
 	pub plan: String,
+	/// The plan's name, as the console and the price catalogue write it:
+	/// `Hobby`.
+	#[serde(default)]
+	pub plan_name: String,
 	pub plan_price: Option<u64>,
 	pub lines: Vec<CostLine>,
 	pub usage: u64,

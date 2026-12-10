@@ -160,14 +160,12 @@ pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
 			"A slug ends with a lower-case letter or a digit".to_owned(),
 			slug,
 		),
-		SlugError::Character { slug, character } => (
+		// Every kind at once, as the command line names them, so one fix
+		// isn't followed by another refusal: "capitals and a space".
+		SlugError::Character { slug, .. } => (
 			format!(
-				"A slug is lower-case letters, digits and hyphens, so no {}",
-				match character {
-					' ' => "spaces".to_owned(),
-					letter if letter.is_uppercase() => "capitals".to_owned(),
-					other => format!("“{other}”"),
-				}
+				"A slug is lower-case letters, digits and hyphens, and this has {}",
+				curly(&error.characters().unwrap_or_default())
 			),
 			slug,
 		),
@@ -191,6 +189,23 @@ pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
 		Some(suggestion) => format!("{wrong}: try “{}”.", suggestion.as_str()),
 		None => format!("{wrong}; choose another."),
 	}
+}
+
+/// `text` with its code quotes (`_`) as the console's curly ones (“_”):
+/// a field's problem is plain words.
+fn curly(text: &str) -> String {
+	let mut open = true;
+	text.chars()
+		.map(|character| {
+			if character == '`' {
+				let quote = if open { '“' } else { '”' };
+				open = !open;
+				quote
+			} else {
+				character
+			}
+		})
+		.collect()
 }
 
 /// Says a slug someone chose is taken, as every form with a slug says it.
@@ -384,6 +399,12 @@ pub struct NewOrganization {
 	/// Whether Create was pressed with something missing, so the form says
 	/// what.
 	pub tried: RwSignal<bool>,
+	/// The sentence saying the limit is reached, which a refused press's
+	/// "How to make room ↑" takes focus to.
+	pub full_focus: FocusRequest,
+	/// Brings the buttons back into view once a refusal over them has
+	/// pushed them down, on a phone past the bottom of the screen.
+	pub refused: Reveal,
 }
 
 /// The new project page's form.
@@ -398,6 +419,12 @@ pub struct NewProject {
 	/// Whether Create was pressed with something missing, so the form says
 	/// what.
 	pub tried: RwSignal<bool>,
+	/// The sentence saying the plan's limit is reached, which a refused
+	/// press's "How to make room ↑" takes focus to.
+	pub full_focus: FocusRequest,
+	/// Brings Create back into view once a refusal over it has pushed it
+	/// down, on a phone past the bottom of the screen.
+	pub refused: Reveal,
 }
 
 impl NewProject {
@@ -406,6 +433,8 @@ impl NewProject {
 			name: RwSignal::new(String::new()),
 			slug: RwSignal::new(None),
 			tried: RwSignal::new(false),
+			full_focus: FocusRequest::new(),
+			refused: Reveal::new(),
 			create: use_mutation(mutation_scope::<projects::CreateProject>().with_on_success_async(
 				|args| async move {
 					args.client.invalidate_scope(&query_scope::<Projects>()).await;
@@ -1122,6 +1151,8 @@ impl NewOrganization {
 			name: RwSignal::new(String::new()),
 			slug: RwSignal::new(None),
 			tried: RwSignal::new(false),
+			full_focus: FocusRequest::new(),
+			refused: Reveal::new(),
 			create: use_mutation(
 				mutation_scope::<CreateOrganization>().with_on_success_async(|args| async move {
 					args.client.invalidate_scope(&query_scope::<Whoami>()).await;

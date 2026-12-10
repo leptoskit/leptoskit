@@ -20,7 +20,6 @@ use leptoskit_cloud::slug::Slug;
 use crate::components::GetStarted;
 use crate::components::Kind;
 use crate::components::Tone;
-use crate::components::field_focused;
 use crate::components::field_while_typing;
 use crate::components::focus_ring;
 use crate::components::link;
@@ -54,6 +53,9 @@ pub struct Form {
 	pub creating: bool,
 	/// Why making it failed.
 	pub problem: Option<String>,
+	/// Whether Create was refused at the plan's limit: a way back up to
+	/// what makes room follows it.
+	pub refused_full: bool,
 	/// The organisation has as many projects as its plan allows, said
 	/// before anyone types: how many, and the way on.
 	pub full: Option<Full>,
@@ -65,8 +67,8 @@ pub struct Full {
 	/// The sentence said before anyone types: how many projects it has,
 	/// what the plan allows, and what makes room.
 	pub said: String,
-	/// Said under the form once a press was refused: short, since the
-	/// way on is said above it.
+	/// Said under the form once a press was refused: short, and followed
+	/// by a way back up to what makes room.
 	pub refused: String,
 	/// Billing, where this person can move the organisation to another
 	/// plan.
@@ -116,7 +118,7 @@ fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
 	let has = leptoskit_cloud::billing::projects_at_limit(&organization.name, count, limit, &plan.name);
 	Some(Full {
 		said: format!("{has}, so a new one would be refused. To make room, {delete}, or {move_it}."),
-		refused: format!("The project wasn't created: {has}. What makes room is said above."),
+		refused: format!("The project wasn't created: {has}."),
 		billing: (sells && role.allows(Permission::ManageBilling))
 			.then(|| format!("/{}/settings/billing", organization.slug)),
 		grants: !sells && operator,
@@ -196,6 +198,11 @@ impl NewProjectPage {
 						});
 						let name_problem = (new.tried.get() && name.trim().is_empty())
 							.then(|| "Give it a name.".to_owned());
+						let full_now = full(console, organization);
+						let refused_full = full_now.is_some()
+							&& refused.as_ref().is_some_and(|error| {
+								rpc_code(error).as_deref() == Some("quota_exceeded")
+							});
 						Self::Ready {
 							organization: organization.clone(),
 							form: Form {
@@ -204,13 +211,14 @@ impl NewProjectPage {
 								slug_problem: slug_problem
 									.or_else(|| slug_refused.then(|| slug_taken(&slug))),
 								slug_refused,
+								refused_full,
 								slug,
 								creating: new.create.is_pending(),
 								problem: refused.filter(|_| !slug_refused).map(|error| {
 									// At the plan's limit, the sentence above the
 									// form says it in the console's words.
 									if rpc_code(&error).as_deref() == Some("quota_exceeded") {
-										full(console, organization).map_or_else(
+										full_now.clone().map_or_else(
 											|| {
 												format!(
 													"The project wasn't created: {}'s plan \
@@ -224,7 +232,7 @@ impl NewProjectPage {
 										format!("The project wasn't created. {}", rpc_problem(&error))
 									}
 								}),
-								full: full(console, organization),
+								full: full_now,
 							},
 						}
 					}
@@ -345,6 +353,10 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 						.children(form.full.as_ref().map(|full| {
 							crate::components::status_said(Tone::Warn, "At the plan's limit:", &full.said)
 								.id("new-project-full-said")
+								// A refused press's "How to make room ↑"
+								// brings focus back here.
+								.tab_index(-1)
+								.focus_on(console.new_project.full_focus)
 						}))
 						.children(
 							form.full
@@ -503,6 +515,10 @@ fn empty_form(
 					.on_error(move |error| {
 						if rpc_code(&error.error).as_deref() == Some("slug_taken") {
 							crate::focus::again(next_field);
+						} else {
+							// The refusal over the buttons pushed them down:
+							// they come back into view, focus still on Create.
+							new.refused.request();
 						}
 					})
 					.on_success(move |_| {
@@ -586,7 +602,14 @@ fn empty_form(
 					.class(style::SECONDARY),
 				),
 		)
-		.child(field_focused("project-name", "Name", name, form.name_problem.as_deref()))
+		.child(crate::components::field_focused_also(
+			"project-name",
+			"Name",
+			name,
+			form.name_problem.as_deref(),
+			// At the plan's limit, the warning over the page is heard with it.
+			form.full.is_some().then_some("new-project-full-said"),
+		))
 		.child(slug_field(
 			// A problem a press brought to light moved focus to the field,
 			// which reads it: it isn't said politely as well.
@@ -602,15 +625,34 @@ fn empty_form(
 		))
 		// Kept in place, so the button under it keeps focus as it comes.
 		.child(crate::components::problem_kept(form.problem.as_deref()))
-		.child(focus_ring(
-			console.focus,
-			"project-create",
-			if at_limit {
-				create_button.class("self-start")
-			} else {
-				crate::components::raised(create_button)
-			},
-		))
+		// One row, there whether or not a refusal put a second button in
+		// it, so Create keeps its place, and focus, as the refusal comes.
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-3")
+				.reveal_on(new.refused, ScrollAlign::Nearest)
+				.child(focus_ring(
+					console.focus,
+					"project-create",
+					if at_limit {
+						create_button
+					} else {
+						crate::components::raised(create_button)
+					},
+				))
+				// Refused at the limit: on a phone what makes room is
+				// screens up, so a way back to it is beside Create.
+				.children(form.refused_full.then(|| {
+					let full_focus = new.full_focus;
+					focus_ring(
+						console.focus,
+						"project-room",
+						plain_button(Kind::Quiet, "How to make room ↑", None, move || {
+							full_focus.request();
+						}),
+					)
+				})),
+		)
 }
 
 /// The Slug field, checked as it's typed: a problem is said politely. A

@@ -467,7 +467,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     d=code-pieces]){display:block!important}:is([data-testid=command-words],[data-test\
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
-                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}[data-testid=command-words]>:nth-child(even){white-space:normal}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[data-testid=baseline]{align-self:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
+                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}[data-testid=command-words]>:nth-child(even){white-space:normal}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}@media (max-width:389px){[data-testid=more-links]{flex-direction:column!important;align-items:flex-start!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[data-testid=baseline]{align-self:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
                     important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}[data-testid=top-bar] a{border-radius:8px}@media (min-width:768px){:is([aria-label=\"Where you are\"] a,[data-testid=top-bar] a[aria-label^=\"LeptosKit Cloud\"]):focus-visible{outline-offset:0}}@media (max-width:767px){[aria-label=\"Where you are\"] a:focus-visible{outline-offset:-2px}}ul[aria-label=Commands]:has(>[data-testid=row-note]:last-child>a:last-child)+a{margin-top:-1.5rem}";
 
 /// The account and organisation drop-ins: their links underlined line by
@@ -476,7 +476,10 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
 /// button on its offset block, their links a 44px target around the words,
 /// a ✓ on a toggle that's on, as on the console's own choices, a
 /// chevron on a button that opens a menu (one width for every such
-/// chooser, so a column of them lines up), and two links side by side 24px
+/// chooser, so a column of them lines up, and a role that can't be changed
+/// set in a chooser's place, its words where a chooser's words start; below
+/// 640px every row's role takes its own line under the member, as the
+/// choosers do), and two links side by side 24px
 /// apart, as sign-in sets its pair (the second keeps no indent when it
 /// wraps, as the space is the first's): none of which their own classes
 /// can draw.
@@ -529,7 +532,7 @@ const DROP_IN: &str = ":where([data-testid=account] h1,[data-testid=organization
                        /contain no-repeat}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"text-[var(--cloud-bad)]\"][class~=\"border-0\"]>*{flex:1 1 0%;min-width:0}:is([data-testid=account],[data-testid=organization-settings]) button[class~=\"bg-[var(--cloud-button)]\"][aria-busy=true]:active{box-shadow:4px 4px 0 0 var(--cloud-button-line)!important}:root{--cloud-cross:url(\"data:image/svg+xml,%3Csvg xml\
                        ns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2\
                        3000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3\
-                       E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E\");--cloud-ring:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75'%3E%3Cpath d='M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'/%3E%3C/svg%3E\")}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]:has(+[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]){margin-right:12px}:is([data-testid=account],[data-testid=organization-settings]) button[aria-controls$=\"-menu\"]{min-width:9.5rem;justify-content:space-between}";
+                       E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E\");--cloud-ring:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75'%3E%3Cpath d='M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'/%3E%3C/svg%3E\")}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]:has(+[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]){margin-right:12px}:is([data-testid=account],[data-testid=organization-settings]) button[aria-controls$=\"-menu\"]{min-width:9.5rem;justify-content:space-between}:is([data-testid=account],[data-testid=organization-settings]) :is(section,[role=tabpanel]):has(button[aria-controls$=\"-menu\"]) [data-testid=member-role]{min-width:9.5rem;padding-left:17px;margin-right:73px}@media (max-width:639px){:is([data-testid=account],[data-testid=organization-settings]) :has(>[data-testid=member-role]),:is([data-testid=account],[data-testid=organization-settings]) :has(>button[aria-controls$=\"-menu\"]){flex-basis:100%}:is([data-testid=account],[data-testid=organization-settings]) [data-testid=member-role]{margin-right:0}}";
 
 /// [`DROP_IN`] over every page a drop-in draws: the account and the
 /// organisation's settings it's written for, and the app's users, an
@@ -724,13 +727,20 @@ pub const CODE_CHIP: &str = "font-[var(--cloud-font-mono)] text-[14px] leading-n
 /// size rather than 0.94 of it.
 pub const CODE_CHIP_SMALL: &str = "font-[var(--cloud-font-mono)] text-[13px] leading-none \
                                    text-[var(--cloud-ink)] rounded bg-[var(--cloud-sunken)] px-[3px]";
+/// [`CODE_CHIP_SMALL`] in fine print ([`ROW_NOTE`]): its code in ink-2, a
+/// step over the note's ink-3 words, so the note stays quieter than the
+/// row's commands above it.
+pub const CODE_CHIP_NOTE: &str = "font-[var(--cloud-font-mono)] text-[13px] leading-none \
+                                  text-[var(--cloud-ink-2)] rounded bg-[var(--cloud-sunken)] px-[3px]";
 
 /// The chip for code in a sentence set in `words`: [`CODE_CHIP`], 0.94 of
 /// 15px words, or [`CODE_CHIP_SMALL`] at the size of 13px ones, the least
 /// the shared language sets code at.
 #[must_use]
 pub fn chip_for(words: &str) -> &'static str {
-	if words.contains("text-[13px]") {
+	if words == ROW_NOTE {
+		CODE_CHIP_NOTE
+	} else if words.contains("text-[13px]") {
 		CODE_CHIP_SMALL
 	} else {
 		CODE_CHIP

@@ -84,6 +84,57 @@ pub fn projects_at_limit(organization: &str, count: u64, limit: u64, plan: &str)
 	format!("{organization} has {count} of the {limit} {projects} the {plan} plan allows")
 }
 
+/// An amount in minor units, as people write it, in the console, the
+/// command line and the server's sentences alike: `$20.00`, `€9.12`,
+/// `1,200 JPY`.
+#[must_use]
+pub fn money(currency: &str, minor: u64) -> String {
+	let places = minor_places(currency);
+	let scale = 10_u64.pow(places);
+	let whole = grouped(minor / scale);
+	let amount = if scale == 1 {
+		whole
+	} else {
+		let places = places as usize;
+		format!("{whole}.{:0places$}", minor % scale)
+	};
+
+	match currency.to_ascii_lowercase().as_str() {
+		"usd" => format!("${amount}"),
+		"eur" => format!("€{amount}"),
+		"gbp" => format!("£{amount}"),
+		other => format!("{amount} {}", other.to_uppercase()),
+	}
+}
+
+/// How many decimal places `currency`'s minor unit has, as the payment
+/// provider counts them.
+#[must_use]
+pub fn minor_places(currency: &str) -> u32 {
+	match currency.to_ascii_lowercase().as_str() {
+		"bif" | "clp" | "djf" | "gnf" | "isk" | "jpy" | "kmf" | "krw" | "mga" | "pyg" | "rwf"
+		| "ugx" | "vnd" | "vuv" | "xaf" | "xof" | "xpf" => 0,
+		"bhd" | "iqd" | "jod" | "kwd" | "lyd" | "omr" | "tnd" => 3,
+		_ => 2,
+	}
+}
+
+/// `value` with its thousands grouped: `1,140`.
+#[must_use]
+pub fn grouped(value: u64) -> String {
+	let digits = value.to_string();
+	let mut out = String::new();
+
+	for (index, digit) in digits.chars().enumerate() {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
+			out.push(',');
+		}
+		out.push(digit);
+	}
+
+	out
+}
+
 /// What an organisation on a plan may have at once. `None` is no limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanLimits {

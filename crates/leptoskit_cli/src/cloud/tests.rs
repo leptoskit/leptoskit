@@ -3744,7 +3744,94 @@ fn status_and_deployments_read_as_the_console_says() {
 		deployment(1, json!({"state": "superseded"}), upload, Value::Null, ana),
 	]);
 	writeln!(out, "## deployments\n{}\n", ship::deployments_text(&deployments)).unwrap();
-	writeln!(out, "## no deployments\n{}", ship::deployments_text(&json!([]))).unwrap();
+	writeln!(out, "## no deployments\n{}\n", ship::deployments_text(&json!([]))).unwrap();
+
+	// What `lk cloud launch` asks about, and what a deploy that failed says.
+	use leptoskit_cloud::deployments::Line;
+	use leptoskit_cloud::deployments::LineKind;
+	use leptoskit_cloud::deployments::Stamp;
+	let line = |kind: LineKind, title: &str, detail: &str, stamp: Stamp| Line {
+		kind,
+		title: title.to_owned(),
+		detail: detail.to_owned(),
+		stamp,
+		stamped_at: None,
+		steps: Vec::new(),
+	};
+	let lines = vec![
+		line(LineKind::Server, "Server", "the app folder · xs, 1 instance", Stamp::Pending),
+		line(LineKind::Migrations, "Migrations", "the app has no database", Stamp::Skipped),
+		line(LineKind::WebAssets, "Web assets", "built with the server", Stamp::Pending),
+	];
+	let preview = |cost: leptoskit_cloud::deployments::PreviewCost| {
+		leptoskit_cloud::deployments::ReleasePreview {
+			environment: "production".to_owned(),
+			number: 1,
+			lines: lines.clone(),
+			cost,
+			fine_print: Vec::new(),
+			hostname: "notes-ana.apps.example.test".to_owned(),
+		}
+	};
+	let estimate = leptoskit_cloud::deployments::CostEstimate {
+		currency: "usd".to_owned(),
+		plan: "hobby".to_owned(),
+		plan_name: "Hobby".to_owned(),
+		plan_price: Some(0),
+		lines: Vec::new(),
+		usage: 500,
+		included: 500,
+		total: 500,
+		assumptions: Vec::new(),
+	};
+	writeln!(
+		out,
+		"## launch plan\n{}",
+		deploy::launch_plan_text(&preview(leptoskit_cloud::deployments::PreviewCost::Estimate(estimate)))
+	)
+	.unwrap();
+	writeln!(
+		out,
+		"## launch plan, unpriced\n{}",
+		deploy::launch_plan_text(&preview(leptoskit_cloud::deployments::PreviewCost::Unpriced {
+			reason: "this cloud has no price catalogue".to_owned(),
+		}))
+	)
+	.unwrap();
+	use leptoskit_cloud::deployment::Blocker;
+	use leptoskit_cloud::deployment::Stage;
+	let failed = |detail: &str| vec![line(LineKind::Server, "Server", detail, Stamp::Failed)];
+	for (stage, blocker, lines, flags, organization) in [
+		(
+			Stage::RollingOut,
+			Blocker::NotReady,
+			failed("the new instances weren't ready after 10 minutes"),
+			"",
+			"",
+		),
+		(
+			Stage::Building,
+			Blocker::BuildFailed,
+			failed("`cargo build --release -p notes_server` exited with code 101"),
+			" --environment staging",
+			"",
+		),
+		(Stage::Queued, Blocker::SpendCapReached, Vec::new(), " --org acme", " --org acme"),
+		(
+			Stage::Queued,
+			Blocker::QuotaExceeded,
+			failed("it asks for size `m`; the Hobby plan allows `xs` and `s`"),
+			"",
+			"",
+		),
+	] {
+		writeln!(
+			out,
+			"## deploy failed: {blocker}\n{}\n",
+			deploy::failed_text(4, stage, blocker, &lines, flags, organization)
+		)
+		.unwrap();
+	}
 	assert!(!out.contains("Done."));
 	insta::assert_snapshot!(out);
 }

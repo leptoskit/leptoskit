@@ -1055,8 +1055,16 @@ pub(crate) fn stopped_over_limits(
 		format!("`lk cloud env update {name}{which} {}`", over.fits.flags())
 	};
 	let over = over_limits(shipping, organization, &environment.scale.0);
+	if over.is_empty() {
+		// The plan or the scale changed since it stopped, and nothing has
+		// started it again yet.
+		return rpc::Error::conflict(format!(
+			"plan_limit_exceeded: `{name}` stopped for asking more than the {plan} plan of \
+			 `{slug}` allowed, and every process fits now: `lk cloud env wake {name}` starts \
+			 it again"
+		));
+	}
 	let change = match over.as_slice() {
-		[] => "change its scale to one the plan allows".to_owned(),
 		[one] => format!(
 			"the `{}` process is over the plan's limits; change its scale with {}",
 			one.process,
@@ -1135,7 +1143,7 @@ pub(crate) async fn refuse_another_organization(
 			"quota_exceeded: {} ({}): {}",
 			room.at_limit(),
 			room.counted(),
-			room.way_on()
+			room.way_on(false)
 		))),
 		_ => Ok(()),
 	}

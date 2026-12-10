@@ -266,22 +266,7 @@ pub(super) fn launch(
 			printable(&project_slug),
 			printable(&env_name)
 		);
-		for line in &preview.lines {
-			anstream::eprintln!("  - {:?}", line.kind);
-		}
-		match &preview.cost {
-			deployments::PreviewCost::Estimate(estimate) => {
-				anstream::eprintln!(
-					"  Estimated monthly total ({}): {} {}",
-					estimate.plan,
-					estimate.total,
-					estimate.currency
-				);
-			}
-			deployments::PreviewCost::Unpriced { reason } => {
-				anstream::eprintln!("  Pricing: {}", printable(reason));
-			}
-		}
+		anstream::eprint!("{}", launch_plan_text(&preview));
 		anstream::eprint!("Continue with launch? [y/N] ");
 		std::io::stderr().flush()?;
 		let mut answer = String::new();
@@ -455,7 +440,21 @@ fn follow_deployment(
 				}));
 			}
 			DeploymentState::Failed { stage, blocker } => {
-				bail!("Deployment #{number} failed during {stage:?} ({blocker:?}).");
+				bail!(
+					"{}",
+					failed_text(
+						number,
+						*stage,
+						*blocker,
+						&sheet.lines,
+						&env_flags(args),
+						&args
+							.org
+							.as_ref()
+							.map(|org| format!(" --org {}", printable(org)))
+							.unwrap_or_default(),
+					)
+				);
 			}
 			DeploymentState::Cancelled => {
 				bail!("Deployment #{number} was cancelled.");
@@ -470,7 +469,123 @@ fn follow_deployment(
 	}
 }
 
-/// Shows observed process status and hostname for an environment.
+/// What a launch will ship, line by line, and what a month of it is
+/// expected to cost, on the plan named as the console names it.
+pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String {
+	let mut text = String::new();
+	for line in &preview.lines {
+		text.push_str(&format!(
+			"  {}: {}\n",
+			printable(&line.title),
+			printable(line.detail.trim_end_matches('.'))
+		));
+	}
+	match &preview.cost {
+		deployments::PreviewCost::Estimate(estimate) => {
+			let plan = if estimate.plan_name.is_empty() {
+				let mut letters = estimate.plan.chars();
+				letters
+					.next()
+					.map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+			} else {
+				estimate.plan_name.clone()
+			};
+			text.push_str(&format!(
+				"Expected to cost {} a month on the {} plan.\n",
+				leptoskit_cloud::billing::money(&estimate.currency, estimate.total),
+				printable(&plan)
+			));
+		}
+		deployments::PreviewCost::Unpriced { reason } => {
+			text.push_str(&format!(
+				"No estimate of its cost: {}.\n",
+				printable(reason.trim().trim_end_matches('.'))
+			));
+		}
+	}
+	text
+}
+
+/// The flags that name this environment again in a command printed for
+/// it: `--org`, `--project`, and `--environment` when they were given.
+fn env_flags(args: &CloudArgs) -> String {
+	let mut flags = super::scope_flags(args);
+	if let Some(environment) = &args.environment {
+		flags.push_str(&format!(" --environment {}", printable(environment)));
+	}
+	flags
+}
+
+/// Why deployment `number` failed, in words, and what to run next: the
+/// one live before it keeps serving, and a rollback is offered, unless the
+/// organisation can't ship at all (its cap, a payment), where Billing is
+/// the way on. `flags` name the environment again,
+/// `organization_flag` its organisation, for the commands printed.
+pub(super) fn failed_text(
+	number: u64,
+	stage: leptoskit_cloud::deployment::Stage,
+	blocker: leptoskit_cloud::deployment::Blocker,
+	lines: &[deployments::Line],
+	flags: &str,
+	organization_flag: &str,
+) -> String {
+	use leptoskit_cloud::deployment::Blocker;
+
+	let mut text = format!(
+		"Deployment #{number} failed {}: {}.",
+		stage.words(),
+		blocker.words()
+	);
+	for line in lines
+		.iter()
+		.filter(|line| line.stamp == deployments::Stamp::Failed)
+	{
+		// As the plan's lines are: "Server: the build failed at …".
+		text.push_str(&format!(
+			"\n  {}: {}.",
+			printable(&line.title),
+			printable(line.detail.trim().trim_end_matches('.'))
+		));
+	}
+	match blocker {
+		// At the cap or without a way to pay, nothing ships, a rollback
+		// included: what the organisation does next is in Billing.
+		Blocker::SpendCapReached => {
+			text.push_str(&format!(
+				"\nNothing ships while the organisation is at its cap, a rollback included.\nSee the \
+				 month's usage: `lk cloud usage{organization_flag}`\nRaise the cap or change the plan \
+				 in the console's Billing, then deploy again.\nSee what runs now: `lk cloud \
+				 status{flags}`"
+			));
+		}
+		Blocker::PaymentRequired => {
+			text.push_str(&format!(
+				"\nNothing ships until the organisation has a working payment method, a rollback \
+				 included.\nAdd one in the console's Billing, then deploy again.\nSee what runs now: \
+				 `lk cloud status{flags}`"
+			));
+		}
+		_ => {
+			text.push_str("\nThe deployment live before it, if any, keeps serving.");
+			match blocker {
+				Blocker::QuotaExceeded => text.push_str(
+					"\nAsk for what the plan allows under `[cloud]` in leptoskit.toml, or move to a \
+					 plan that allows this in the console's Billing, then deploy again.",
+				),
+				Blocker::BuildFailed => text.push_str("\nThe build's log is above."),
+				_ => text.push_str(&format!(
+					"\nSee what the app printed: `lk cloud logs --since-minutes 60{flags}`"
+				)),
+			}
+			text.push_str(&format!(
+				"\nList the deployments: `lk cloud deployments{flags}`\nGo back to one that ran: \
+				 `lk cloud rollback <number>{flags}`"
+			));
+		}
+	}
+	text
+}
+
 pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
 	let organization = context.organization(args)?;
 	let project = context.project(args)?;
@@ -599,7 +714,9 @@ pub(super) fn status_text(result: &Value) -> String {
 		};
 		lines.push(format!("`{}` {state}{restarts}.", printable(&process.name)));
 	}
-	if status.scale_pending {
+	// While it's stopped, what starts it again is said above: a saved scale
+	// waiting for a deployment isn't the next thing to know.
+	if status.scale_pending && status.suspended.is_none() {
 		lines.push("Its saved scale waits for its next deployment.".to_owned());
 	}
 	match result["reported_at"].as_str() {

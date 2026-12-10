@@ -460,16 +460,35 @@ impl ResendWait {
 		}
 	}
 
-	/// What a press during the wait said, under the buttons: one status,
-	/// there with or without words, so its words are announced as they
-	/// come; without them it takes no room, as [`notice`] doesn't.
+	/// What a press during the wait said, under the buttons. One status,
+	/// there with or without words and never seen, says the press's words
+	/// once as they come; beside it, for the eye only, the wait counts down
+	/// to the second, so the figure on screen is never stale. Without
+	/// words both take no room, as [`notice`] doesn't.
 	pub(crate) fn status(&self) -> Element {
 		use leptoskit_reactive::Get;
 
-		match self.said.get() {
-			Some(said) => Status(said).class(use_appearance().class(Part::Hint)),
-			None => Status("").class("absolute h-px w-px overflow-hidden"),
-		}
+		let said = self.said.get();
+		// Only after a press during the wait does the count down redraw.
+		let left = said.as_ref().map_or(0, |_| self.left.get());
+		let hidden = "absolute h-px w-px overflow-hidden";
+		let appearance = use_appearance();
+		View()
+			.class(if left > 0 { "" } else { hidden })
+			.child(Status(said.unwrap_or_default()).class(hidden))
+			.child(
+				Text(if left > 0 {
+					use_messages().resend_wait(left)
+				} else {
+					String::new()
+				})
+				.aria_hidden(true)
+				.class(if left > 0 {
+					appearance.class(Part::Hint)
+				} else {
+					hidden
+				}),
+			)
 	}
 }
 

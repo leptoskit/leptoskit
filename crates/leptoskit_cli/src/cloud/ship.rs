@@ -383,13 +383,7 @@ pub(super) fn deployments_text(result: &Value) -> String {
 				DeploymentState::RollingOut => "rolling out".to_owned(),
 				DeploymentState::Live => "live".to_owned(),
 				DeploymentState::Superseded => "ran".to_owned(),
-				DeploymentState::Failed { stage, .. } => format!(
-					"failed while {}",
-					serde_json::to_value(stage)
-						.ok()
-						.and_then(|stage| stage.as_str().map(|stage| stage.replace('_', " ")))
-						.unwrap_or_else(|| "shipping".to_owned())
-				),
+				DeploymentState::Failed { stage, .. } => format!("failed {}", stage.words()),
 				DeploymentState::Cancelled => "cancelled".to_owned(),
 			};
 			// What it shipped, where that's more than the app's folder.

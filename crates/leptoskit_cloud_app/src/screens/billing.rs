@@ -1991,28 +1991,13 @@ fn and_list(names: &[String]) -> String {
 }
 
 fn count(value: u64) -> String {
-	let digits = value.to_string();
-	let mut out = String::new();
-
-	for (index, digit) in digits.chars().enumerate() {
-		if index > 0 && (digits.len() - index).is_multiple_of(3) {
-			out.push(',');
-		}
-		out.push(digit);
-	}
-
-	out
+	leptoskit_cloud::billing::grouped(value)
 }
 
 /// How many decimal places `currency`'s minor unit has, as the payment
 /// provider counts them.
 fn decimals(currency: &str) -> u32 {
-	match currency.to_ascii_lowercase().as_str() {
-		"bif" | "clp" | "djf" | "gnf" | "isk" | "jpy" | "kmf" | "krw" | "mga" | "pyg" | "rwf"
-		| "ugx" | "vnd" | "vuv" | "xaf" | "xof" | "xpf" => 0,
-		"bhd" | "iqd" | "jod" | "kwd" | "lyd" | "omr" | "tnd" => 3,
-		_ => 2,
-	}
+	leptoskit_cloud::billing::minor_places(currency)
 }
 
 /// How many minor units a major unit of `currency` has.
@@ -2020,30 +2005,11 @@ fn scale(currency: &str) -> u64 {
 	10_u64.pow(decimals(currency))
 }
 
-/// The part after the point, padded to `currency`'s decimal places.
-fn fraction(minor: u64, currency: &str) -> String {
-	let places = decimals(currency) as usize;
-	format!("{:0places$}", minor % scale(currency))
-}
-
 /// An amount in minor units, as people write it: `$20.00`, `€9.12`,
-/// `1,200 JPY`.
+/// `1,200 JPY`; the command line writes it the same way.
 #[must_use]
 pub fn money(currency: &str, minor: u64) -> String {
-	let scale = scale(currency);
-	let whole = count(minor / scale);
-	let amount = if scale == 1 {
-		whole
-	} else {
-		format!("{whole}.{}", fraction(minor, currency))
-	};
-
-	match currency.to_ascii_lowercase().as_str() {
-		"usd" => format!("${amount}"),
-		"eur" => format!("€{amount}"),
-		"gbp" => format!("£{amount}"),
-		other => format!("{amount} {}", other.to_uppercase()),
-	}
+	leptoskit_cloud::billing::money(currency, minor)
 }
 
 /// What was typed, in major units, as minor units: `50` is 5000 cents.

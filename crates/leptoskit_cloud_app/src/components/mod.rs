@@ -1025,6 +1025,18 @@ pub fn field_focused_hinted(
 	field_with(id, label, input, error, Said::OnFocus, Some(hint), None)
 }
 
+/// [`field_focused`] also described by a sentence elsewhere, `lead` (by
+/// id), when there is one, such as a warning over the form it's in.
+pub fn field_focused_also(
+	id: &str,
+	label: &str,
+	input: Element,
+	error: Option<&str>,
+	lead: Option<&str>,
+) -> Element {
+	field_with(id, label, input, error, Said::OnFocus, None, lead)
+}
+
 /// [`field_focused_hinted`] also described by a sentence above it, `lead`,
 /// such as how to get what it asks for, said before the hint.
 pub fn field_focused_led(

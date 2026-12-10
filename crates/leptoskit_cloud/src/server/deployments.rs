@@ -938,6 +938,7 @@ pub(crate) fn estimate(
 	CostEstimate {
 		currency: estimate.currency.as_str().to_owned(),
 		plan: estimate.plan.as_str().to_owned(),
+		plan_name: plan.name.clone(),
 		plan_price: estimate.plan_price,
 		lines: estimate
 			.lines

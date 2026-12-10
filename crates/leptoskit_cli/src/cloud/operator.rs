@@ -974,7 +974,15 @@ fn grant_line(grant: &Value) -> String {
 
 fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
 	let organization = value["organization"].as_str().unwrap_or("?");
-	let plan = value["plan"].as_str().unwrap_or("?");
+	// A plan by name, as the console and the server's sentences write it:
+	// "the Pro plan".
+	let plan = {
+		let mut letters = value["plan"].as_str().unwrap_or("?").chars();
+		letters
+			.next()
+			.map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect::<String>())
+	};
+	let plan = plan.as_str();
 
 	match command {
 		OperatorPlanCommand::Grant { .. } => {

@@ -440,8 +440,12 @@ fn elsewhere(console: &Console) -> Element {
 				.aria_hidden(true),
 		)
 		.child(
+			// A row, as long as all three fit on one line; under 390px
+			// one to a line (`more-links` in `document_css`), where a row
+			// left the last alone on a line of its own.
 			View()
 				.class("flex-row flex-wrap items-center gap-x-5")
+				.test_id("more-links")
 				.child(link("Your organisations →", "/organizations"))
 				.children(operator.then(|| link("Operator →", "/operator")))
 				.child(link("Docs ↗", crate::DOCS_URL)),

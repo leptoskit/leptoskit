@@ -592,9 +592,17 @@ impl UserState {
 							.focus_on(self.answer_focus)
 							.class(appearance.class(Part::Input)),
 					))
-					.child(field(
-						messages.operator_disable_for(),
-						pick_one(
+					// The group says its own name: the words over it are
+					// for the eye, so they aren't read twice.
+					.child(
+						View()
+							.class(appearance.class(Part::Field))
+							.child(
+								Text(messages.operator_disable_for())
+									.aria_hidden(true)
+									.class(appearance.class(Part::Label)),
+							)
+							.child(pick_one(
 							messages.operator_disable_for(),
 							appearance.class(Part::RowActions),
 							LENGTHS.len(),
@@ -625,8 +633,8 @@ impl UserState {
 											.class(appearance.class(Part::RowTitle)),
 									)
 							},
-						),
-					));
+						)),
+					);
 
 				Button(working(messages.operator_disable()))
 					.enabled(given)

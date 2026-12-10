@@ -120,6 +120,19 @@ fn named_all(slug: &str) -> String {
 	}
 }
 
+impl SlugError {
+	/// For [`SlugError::Character`], every kind of character the slug has
+	/// that a slug can't, as its message names them: "capitals and a
+	/// space", "spaces and `_`". `None` for every other rule.
+	#[must_use]
+	pub fn characters(&self) -> Option<String> {
+		match self {
+			Self::Character { slug, .. } => Some(named_all(slug)),
+			_ => None,
+		}
+	}
+}
+
 impl Slug {
 	/// Checks `value` against the slug rules.
 	///
