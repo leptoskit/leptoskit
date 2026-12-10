@@ -183,6 +183,18 @@ pub fn status_said(tone: Tone, lead: &str, rest: &str) -> Element {
 	status_lead(tone, vec![Text(lead.to_owned()).class(style::STATE_WORDS)], rest)
 }
 
+/// [`status_said`] whose fact is in the body's ink, a step over the
+/// ink-2 sentence that follows it: the first part of a warning in two
+/// parts, as a limit's ("At the limit: …", then what makes room).
+pub fn status_said_ink(tone: Tone, lead: &str, rest: &str) -> Element {
+	let rest = if rest.contains('`') {
+		prose(rest, style::BODY)
+	} else {
+		figured(rest, style::BODY, style::FIGURE_BODY)
+	};
+	status_lead(tone, vec![Text(lead.to_owned()).class(style::STATE_WORDS)], rest)
+}
+
 /// A sentence that says something went wrong, announced as it appears, with
 /// a drawn cross so it never relies on colour.
 pub fn problem(text: impl Into<String>) -> Element {
@@ -1161,7 +1173,7 @@ fn field_with(
 	// the focus ring, 4px off the field, clears the label's descenders.
 	View()
 		.class("relative flex-col gap-1.5 w-full")
-		.child(Text(label).id(label_id).class(style::FIELD_LABEL).class("pb-0.5"))
+		.child(Text(label).id(label_id).class(style::FIELD_LABEL_ABOVE))
 		.child(input)
 		.children(problem)
 		.children(hint.map(|hint| hint.id(hint_id)))

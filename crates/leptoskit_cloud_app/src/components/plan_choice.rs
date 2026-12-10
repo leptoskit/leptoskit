@@ -205,7 +205,7 @@ impl PlanChoice {
 			.class("flex-col gap-1.5 w-full")
 			.child(
 				Text(self.label.clone())
-					.class(style::FIELD_LABEL)
+					.class(style::FIELD_LABEL_ABOVE)
 					.aria_hidden(true),
 			)
 			.child(group)

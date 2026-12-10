@@ -286,7 +286,7 @@ pub fn masthead() -> Element {
 pub fn signed_out(next: &str) -> Element {
 	sheet([
 		Heading(1, "You've been signed out").class(style::DISPLAY),
-		Text("Sign in and we'll bring you back here.").class(style::SECONDARY),
+		Text("Sign in, and you'll come back here.").class(style::SECONDARY),
 		link_button(Kind::Primary, "Sign in", sign_in_href(next)),
 	])
 	.test_id("signed-out")
@@ -309,7 +309,7 @@ pub fn load_failed(what: &str, error: &str, retry: impl Fn() + Send + Sync + 'st
 	View()
 		.class("flex-col items-start gap-3")
 		.child(problem(format!(
-			"We couldn't load {what}. {}",
+			"Couldn't load {what}. {}",
 			crate::console::plain_sentence(error)
 		)))
 		.child(button(Kind::Secondary, "Try again", None, retry))

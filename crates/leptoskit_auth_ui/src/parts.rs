@@ -457,21 +457,31 @@ impl ResendWait {
 
 	/// Says `words` aloud once, through a status nobody sees, then clears
 	/// it, so reading the page back later finds the figure on screen, not
-	/// a stale one.
+	/// a stale one. The status is emptied for a moment first, so a second
+	/// press with the same words is said again.
 	fn say(&self, words: String) {
 		use leptoskit_reactive::GetUntracked;
 		use leptoskit_reactive::Set;
 		use leptoskit_reactive::Update;
 
-		self.said.set(Some(words));
+		self.said.set(None);
 		self.said_generation
 			.update(|generation| *generation = generation.wrapping_add(1));
 		let this = *self;
 		let generation = self.said_generation.get_untracked();
 		leptoskit_reactive::spawn_local(async move {
-			if leptoskit_query::try_sleep(std::time::Duration::from_secs(3))
+			let current = || this.said_generation.try_get_untracked() == Some(generation);
+			let slept = leptoskit_query::try_sleep(std::time::Duration::from_millis(150))
 				.await
-				.is_ok() && this.said_generation.try_get_untracked() == Some(generation)
+				.is_ok();
+			if !current() {
+				return;
+			}
+			this.said.set(Some(words));
+			if slept
+				&& leptoskit_query::try_sleep(std::time::Duration::from_secs(3))
+					.await
+					.is_ok() && current()
 			{
 				this.said.set(None);
 			}

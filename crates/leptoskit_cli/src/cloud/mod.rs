@@ -388,7 +388,7 @@ pub enum EnvCommand {
 		#[arg(long, value_parser = sleep)]
 		sleep: Option<leptoskit_cloud::size::Sleep>,
 	},
-	/// Starts an environment the cloud stopped again: one hibernating, or
+	/// Starts again an environment the cloud stopped: one hibernating, or
 	/// one stopped over the plan's limits once every process fits.
 	Wake {
 		/// Environment name; defaults to `--environment` or `production`.
@@ -626,11 +626,26 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 		}
 		return Ok(());
 	}
-	anstream::println!("{}", format_human(args, &result));
+	// A rollback is offered only to someone who may make one, while the
+	// cloud would take it.
+	let may_roll_back = match &args.command {
+		CloudCommand::Status | CloudCommand::Deployments { .. } => {
+			deploy::may_roll_back(args, &context)
+		}
+		_ => true,
+	};
+	anstream::println!("{}", format_human_with(args, &result, may_roll_back));
 	Ok(())
 }
 
+#[cfg(test)]
 fn format_human(args: &CloudArgs, result: &Value) -> String {
+	format_human_with(args, result, true)
+}
+
+/// `result` in words; `may_roll_back` says whether `lk cloud status` and
+/// `deployments` offer a rollback ([`deploy::may_roll_back`]).
+fn format_human_with(args: &CloudArgs, result: &Value, may_roll_back: bool) -> String {
 	match &args.command {
 		CloudCommand::Env {
 			command: EnvCommand::Wake { .. },
@@ -639,12 +654,18 @@ fn format_human(args: &CloudArgs, result: &Value) -> String {
 			command: EnvCommand::Update { name, process, .. },
 		} => scale_text(name, process.as_deref(), &scope_flags(args), result),
 		CloudCommand::Notifications => ship::notifications_text(result),
-		CloudCommand::Status => {
-			deploy::status_text(result, &scope_flags(args), &environment_flag(args))
-		}
-		CloudCommand::Deployments { .. } => {
-			ship::deployments_text(result, &scope_flags(args), &environment_flag(args))
-		}
+		CloudCommand::Status => deploy::status_text(
+			result,
+			&scope_flags(args),
+			&environment_flag(args),
+			may_roll_back,
+		),
+		CloudCommand::Deployments { .. } => ship::deployments_text(
+			result,
+			&scope_flags(args),
+			&environment_flag(args),
+			may_roll_back,
+		),
 		CloudCommand::Logs { since_minutes, .. } => deploy::logs_text(result, *since_minutes),
 		CloudCommand::Billing {
 			command: billing::BillingCommand::Status,
@@ -964,6 +985,15 @@ fn invite(command: &InviteCommand, client: &Client) -> Result<Value> {
 	}
 }
 
+/// A plan by name, as the console and the server's sentences write it:
+/// `pro` is "Pro".
+pub(super) fn plan_word(slug: &str) -> String {
+	let mut letters = slug.chars();
+	letters
+		.next()
+		.map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
 /// What `lk cloud waitlist join` says: in already, or waiting since when.
 fn waitlist_text(result: &Value) -> String {
 	if result["admitted"].as_bool().unwrap_or(false) {
@@ -974,7 +1004,7 @@ fn waitlist_text(result: &Value) -> String {
 	format!(
 		"You're on the waitlist, since {}. You'll get a mail at your verified address when an \
 		 operator lets you in.",
-		printable(since)
+		deploy::when(since)
 	)
 }
 

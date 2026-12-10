@@ -16,6 +16,7 @@ use leptoskit::auth::client::PasskeyMode;
 use leptoskit::auth::client::SignInStep;
 use leptoskit::native::Capitalize;
 use leptoskit::native::Keyboard;
+use leptoskit::native::Live;
 use leptoskit::native::FocusRequest;
 use leptoskit::native::Role;
 use leptoskit::native::SubmitLabel;
@@ -612,13 +613,12 @@ fn send_code(flow: SignInFlow, email: String) {
 	flow.sent_to.set(None);
 	flow.resent.set(false);
 	let sent = email.clone();
-	let resend_in = flow.resend_in;
 	let sent_to = flow.sent_to;
 	flow.send.mutate_with(
 		email,
 		MutateCallbacks::new().on_success(move |_| {
 			sent_to.set(Some(sent));
-			countdown(resend_in, RESEND_AFTER);
+			countdown(flow, RESEND_AFTER);
 		}),
 	);
 }
@@ -900,35 +900,57 @@ fn second_step(console: &Console) -> Element {
 }
 
 /// Counts `seconds` down to zero, a second at a time, in the browser. Off
-/// the browser it only sets the start, which the tests read.
-fn countdown(remaining: RwSignal<u32>, seconds: u32) {
-	remaining.set(seconds);
+/// the browser it only sets the start, which the tests read. Whoever
+/// pressed "Send a new code" during the wait hears when it's over.
+fn countdown(flow: SignInFlow, seconds: u32) {
+	flow.wait_pressed.set(false);
+	flow.wait_note.set(None);
+	flow.resend_in.set(seconds);
+	tick(flow, seconds);
+}
 
-	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-	{
-		use std::cell::Cell;
-		use std::rc::Rc;
+/// A second of the wait, then the next: each a timeout of its own, held by
+/// nothing that a redraw cleans up. One that finds the time changed under
+/// it stops: a newer wait counts from there.
+fn tick(flow: SignInFlow, left: u32) {
+	leptoskit::web::set_timeout(
+		move || {
+			if left == 0 || flow.resend_in.get_untracked() != left {
+				return;
+			}
+			let left = left - 1;
+			flow.resend_in.set(left);
+			if left > 0 {
+				tick(flow, left);
+			} else if flow.wait_pressed.get_untracked() {
+				say_wait(flow, "You can send a new one now.".to_owned());
+			}
+		},
+		std::time::Duration::from_secs(1),
+	);
+}
 
-		let handle = Rc::new(Cell::new(None::<leptoskit::web::IntervalHandle>));
-		let held = Rc::clone(&handle);
-		let started = leptoskit::web::set_interval_with_handle(
-			move || {
-				let left = remaining.get_untracked().saturating_sub(1);
-				remaining.set(left);
-
-				if left == 0
-					&& let Some(handle) = held.take()
-				{
-					handle.clear();
-				}
-			},
-			std::time::Duration::from_secs(1),
-		);
-
-		if let Ok(started) = started {
-			handle.set(Some(started));
-		}
-	}
+/// Says `words` once through the wait's status, which nobody sees, then
+/// clears it, so reading the page back finds the time beside the button,
+/// not a stale one. Cleared for a moment first, so a second press with
+/// the same words is said again.
+fn say_wait(flow: SignInFlow, words: String) {
+	let note = flow.wait_note;
+	note.set(None);
+	leptoskit::web::set_timeout(
+		move || {
+			note.set(Some(words.clone()));
+			leptoskit::web::set_timeout(
+				move || {
+					if note.with_untracked(|said| said.as_deref() == Some(words.as_str())) {
+						note.set(None);
+					}
+				},
+				std::time::Duration::from_secs(3),
+			);
+		},
+		std::time::Duration::from_millis(150),
+	);
 }
 
 /// `0:24`.
@@ -1115,7 +1137,6 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	let resend = {
 		let to = to.clone();
 		move || {
-			let resend_in = flow.resend_in;
 			let sent_to = flow.sent_to;
 			let resent = flow.resent;
 			let sent = to.clone();
@@ -1124,27 +1145,28 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				MutateCallbacks::new().on_success(move |_| {
 					sent_to.set(Some(sent));
 					resent.set(true);
-					countdown(resend_in, RESEND_AFTER);
+					countdown(flow, RESEND_AFTER);
 				}),
 			);
 		}
 	};
 	// Waiting, it keeps focus and its name, so a screen reader isn't told
-	// a new name every second; the time left is beside it, to see, and a
-	// press does nothing yet.
+	// a new name every second; the time left is beside it, to see and to
+	// read back, and a press says it instead of sending.
 	let waiting = state.resend_in > 0;
-	let left = state.resend_in;
-	let wait_note = flow.wait_note;
 	let resend_button = plain_button(
 		Kind::Quiet,
 		"Send a new code",
 		(state.waiting == EmailWait::Sending).then_some("Sending…"),
 		move || {
-			if waiting {
-				// A press during the wait says how long is left, once.
-				wait_note.set(Some(format!("You can send a new one in {}.", clock(left))));
+			let left = flow.resend_in.get_untracked();
+			if left > 0 {
+				// A press during the wait says how long is left, once, and
+				// the end of the wait is said when it comes.
+				flow.wait_pressed.set(true);
+				say_wait(flow, format!("You can send a new one in {}.", clock(left)));
 			} else {
-				wait_note.set(None);
+				flow.wait_note.set(None);
 				resend();
 			}
 		},
@@ -1167,7 +1189,6 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				style::MUTED,
 				style::FIGURE_MUTED,
 			)
-			.aria_hidden(true)
 		}));
 
 	let mut lines = vec![
@@ -1176,7 +1197,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			.class("flex-col gap-2")
 			.child(Heading(1, "Check your email").class(style::DISPLAY))
 			.child(
-				Text(format!("We sent a code to {}.", state.to))
+				Text(format!("A code is on its way to {}.", state.to))
 					.class(style::SECONDARY)
 					.id("sign-in-sent"),
 			),
@@ -1231,13 +1252,19 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	}
 
 	// There before it speaks, so it's announced when it does.
-	lines.push(notice(match flow.wait_note.get().filter(|_| state.resend_in > 0) {
-		Some(note) => note,
-		None if state.resent && state.resend_in > 0 => {
-			format!("We sent a new code to {}. Enter the newest one.", state.to)
-		}
-		None => String::new(),
+	lines.push(notice(if state.resent && state.resend_in > 0 {
+		format!("A new code is on its way to {}. Enter the newest one.", state.to)
+	} else {
+		String::new()
 	}));
+	// What a press during the wait says, and the end of the wait, once
+	// each: the time itself is beside the button.
+	lines.push(
+		Status(flow.wait_note.get().unwrap_or_default())
+			.aria_live(Live::Polite)
+			.class("absolute h-px w-px overflow-hidden")
+			.test_id("sign-in-wait"),
+	);
 
 	lines.push(
 		View()

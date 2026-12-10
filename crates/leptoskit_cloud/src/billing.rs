@@ -84,6 +84,72 @@ pub fn projects_at_limit(organization: &str, count: u64, limit: u64, plan: &str)
 	format!("{organization} has {count} of the {limit} {projects} the {plan} plan allows")
 }
 
+/// Where a sentence about making room is read: the console names its own
+/// pages; the command line, and the server's refusals it prints, name
+/// commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+	/// In the console.
+	Console,
+	/// In a terminal.
+	CommandLine,
+}
+
+/// What makes room in an organisation at its plan's project limit, for
+/// someone whose role there is `role`, as the console's New project and a
+/// refused `create_project` both say it: deleting one, which only some
+/// roles may do, or another plan, which the cloud sells (`sells`) or its
+/// operators grant (an `operator` grants it). `name` and `slug` are the
+/// organisation's. "delete one it no longer needs (…), or move it to a
+/// plan that allows more in Billing".
+#[must_use]
+pub fn project_room(
+	name: &str,
+	slug: &str,
+	role: crate::access::Role,
+	sells: bool,
+	operator: bool,
+	said: Said,
+) -> String {
+	use crate::access::Permission;
+	use crate::access::who_may;
+
+	let either = |permission| who_may(permission).replace(" and ", " or ");
+	let delete = match (role.allows(Permission::DeleteProject), said) {
+		(true, Said::Console) => {
+			"delete one it no longer needs (each project's page shows the command)".to_owned()
+		}
+		(true, Said::CommandLine) => {
+			"delete one it no longer needs (`lk cloud project list` lists them)".to_owned()
+		}
+		(false, _) => format!(
+			"ask one of its {} to delete one it no longer needs",
+			either(Permission::DeleteProject)
+		),
+	};
+	let move_it = match (sells, operator, role.allows(Permission::ManageBilling), said) {
+		(false, true, _, Said::Console) => {
+			format!("grant {name} a plan that allows more in Operator")
+		}
+		(false, true, _, Said::CommandLine) => format!(
+			"grant it a plan that allows more (`lk cloud operator plan grant {slug} --plan \
+			 <plan>`)"
+		),
+		(false, false, _, _) => {
+			"ask this cloud's operators to grant it a plan that allows more".to_owned()
+		}
+		(true, _, true, Said::Console) => "move it to a plan that allows more in Billing".to_owned(),
+		(true, _, true, Said::CommandLine) => {
+			"move it to a plan that allows more in the console's Billing".to_owned()
+		}
+		(true, _, false, _) => format!(
+			"ask one of its {} to move it to a plan that allows more",
+			either(Permission::ManageBilling)
+		),
+	};
+	format!("{delete}, or {move_it}")
+}
+
 /// An amount in minor units, as people write it, in the console, the
 /// command line and the server's sentences alike: `$20.00`, `€9.12`,
 /// `1,200 JPY`.

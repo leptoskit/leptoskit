@@ -127,13 +127,17 @@ impl OrganizationRoom {
 
 	/// The limit reached, as the console and a refused
 	/// `create_organization` both say it: "you've made 3 of the 3
-	/// organisations one person may make without a paid subscription".
+	/// organisations one person may make without a paid subscription"
+	/// where the cloud sells subscriptions, "… one person may make" where
+	/// it sells none.
 	#[must_use]
 	pub fn at_limit(&self) -> String {
 		let organizations = if self.limit == 1 { "organisation" } else { "organisations" };
+		// Where the cloud sells none, every one counts: a subscription isn't
+		// a way past it.
+		let unless = if self.sells { " without a paid subscription" } else { "" };
 		format!(
-			"you've made {} of the {} {organizations} one person may make without a paid \
-			 subscription",
+			"you've made {} of the {} {organizations} one person may make{unless}",
 			self.made, self.limit
 		)
 	}

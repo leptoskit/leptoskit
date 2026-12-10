@@ -1337,7 +1337,7 @@ fn stopped(
 				Some(false) => Some(PastTheCap::CapRaised),
 				None => None,
 			});
-			let used_all = format!("{org} used all that {plan} includes this month.");
+			let used_all = format!("{org} has used everything the {plan} plan includes this month.");
 			let (why, way_on, step, who) = match past {
 				Some(PastTheCap::OperatorsGrant) => (
 					used_all,

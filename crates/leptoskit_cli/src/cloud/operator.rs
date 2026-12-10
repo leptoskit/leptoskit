@@ -886,7 +886,7 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 				let _ = write!(out, "\nEmail: {}", printable(email));
 			}
 			if let Some(expires) = invite["expires_at"].as_str() {
-				let _ = write!(out, "\nExpires: {}", printable(expires));
+				let _ = write!(out, "\nExpires: {}", super::deploy::when(expires));
 			}
 			if let Some(note) = invite["note"].as_str().filter(|n| !n.is_empty()) {
 				let _ = write!(out, "\nNote: {}", printable(note));
@@ -961,13 +961,15 @@ fn grant_line(grant: &Value) -> String {
 	} else {
 		"grant"
 	};
-	let ends = grant["expires_at"].as_str().unwrap_or("never");
+	let ends = grant["expires_at"]
+		.as_str()
+		.map_or_else(|| "never".to_owned(), super::deploy::when);
 	let note = grant["note"].as_str().unwrap_or("");
 	format!(
 		"{}\t{}\t{kind}\t{}\t{}",
 		printable(organization),
 		printable(plan),
-		printable(ends),
+		printable(&ends),
 		printable(note)
 	)
 }
@@ -976,12 +978,7 @@ fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
 	let organization = value["organization"].as_str().unwrap_or("?");
 	// A plan by name, as the console and the server's sentences write it:
 	// "the Pro plan".
-	let plan = {
-		let mut letters = value["plan"].as_str().unwrap_or("?").chars();
-		letters
-			.next()
-			.map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect::<String>())
-	};
+	let plan = super::plan_word(value["plan"].as_str().unwrap_or("?"));
 	let plan = plan.as_str();
 
 	match command {
@@ -1027,14 +1024,16 @@ fn format_waitlist(command: &OperatorWaitlistCommand, value: &Value) -> String {
 			let mut out = String::from("ID\tEMAIL\tJOINED\tADMITTED");
 
 			for entry in entries {
-				let admitted = entry["admitted_at"].as_str().unwrap_or("waiting");
+				let admitted = entry["admitted_at"]
+					.as_str()
+					.map_or_else(|| "waiting".to_owned(), super::deploy::when);
 				let _ = write!(
 					out,
 					"\n{}\t{}\t{}\t{}",
 					printable(entry["id"].as_str().unwrap_or("?")),
 					printable(entry["email"].as_str().unwrap_or("?")),
-					printable(entry["joined_at"].as_str().unwrap_or("?")),
-					printable(admitted)
+					super::deploy::when(entry["joined_at"].as_str().unwrap_or("?")),
+					printable(&admitted)
 				);
 			}
 

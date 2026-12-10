@@ -393,8 +393,8 @@ fn waiting(
 ) -> Vec<Element> {
 	let joined = state.joined_at.as_ref().map(date);
 	let sentence = joined.as_ref().map_or_else(
-		|| format!("We'll write to {to} when you're in."),
-		|joined| format!("You joined on {joined}. We'll write to {to} when you're in."),
+		|| format!("An email goes to {to} when you're let in."),
+		|joined| format!("You joined on {joined}. An email goes to {to} when you're let in."),
 	);
 	let stamp_label = joined.as_ref().map_or_else(
 		|| "Waiting".to_owned(),
@@ -485,7 +485,7 @@ fn open(
 			.test_id("invite-waitlist")
 			.child(
 				Text(format!(
-					"No code? Join the waitlist, and we'll write to {to} when you're in."
+					"No code? Join the waitlist, and an email goes to {to} when you're let in."
 				))
 				.class(style::SECONDARY),
 			)
@@ -567,7 +567,7 @@ fn invite_field(
 		.child(
 			Text("Invite code")
 				.id("invite-code-label")
-				.class(style::FIELD_LABEL),
+				.class(style::FIELD_LABEL_ABOVE),
 		)
 		.child(input)
 		.children(

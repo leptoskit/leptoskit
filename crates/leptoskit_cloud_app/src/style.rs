@@ -641,6 +641,11 @@ pub const MUTED: &str = "max-w-[560px] text-[15px] leading-normal text-[var(--cl
 /// A field's label: the reading size in ink, a step above the hint under
 /// the field, which is the same size in the quieter ink.
 pub const FIELD_LABEL: &str = "text-[15px] leading-snug text-[var(--cloud-ink)]";
+/// [`FIELD_LABEL`] over its field: 2px further from it than the column's
+/// gap, so a focused field's ring, 4px out, clears the label's words. Every
+/// label over a field takes it: the console's fields, the invite code, the
+/// plan chooser and the drop-ins'.
+pub const FIELD_LABEL_ABOVE: &str = "text-[15px] leading-snug text-[var(--cloud-ink)] pb-0.5";
 /// A small label: timestamps, labels of facts, fine print. 13px is the smallest
 /// the sketch face is set at.
 pub const LABEL: &str = "text-[13px] leading-[1.4] text-[var(--cloud-ink-2)]";

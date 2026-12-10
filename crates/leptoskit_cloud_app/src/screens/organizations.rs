@@ -173,8 +173,8 @@ impl OrganizationsPage {
 					),
 					way: format!(
 						"Each on the {} plan or a grant counts, your personal one included. To make \
-						 room, delete one you made and no longer need from its Organisation settings, \
-						 once its projects are gone, or {}.",
+						 room, delete one you made and no longer need, at the end of its \
+						 Organisation settings once its projects are gone, or {}.",
 						room.plan,
 						room.or_else(operator)
 					),
@@ -240,7 +240,15 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 				move || {
 					new.create.reset();
 					new.open.set(true);
-					console.field_focus.request();
+					// At the limit, focus lands on what the form says first,
+					// that it would be refused, and no phone keyboard rises
+					// over it for a field that can't be used yet.
+					if full {
+						new.landed.set(true);
+						new.full_focus.request();
+					} else {
+						console.field_focus.request();
+					}
 				},
 			)
 			.focus_on(console.back_focus);
@@ -502,8 +510,13 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		form.creating.then_some("Creating…"),
 		create,
 	).focus_on(new.create_focus);
-	let create_button = if at_limit {
+	// Refused, it's described by nothing more: the refusal is said as it
+	// comes, and Go moves focus here as it does, so a description would
+	// say the limit twice.
+	let create_button = if at_limit && !form.refused_full {
 		create_button.aria_described_by(["organization-full-said"])
+	} else if at_limit {
+		create_button
 	} else {
 		crate::components::raised(create_button)
 	};
@@ -524,14 +537,18 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 				// Create would be refused. A refused press's "How to make
 				// room ↑" brings focus back here, marked as it lands.
 				.children(form.full.as_ref().map(|full| {
+					// Named, so arriving here says where; its ring shows
+					// only where focus was sent.
 					View()
-						.class("pt-2 flex-col gap-2")
-						.test_id("lands-here")
+						.class("pt-2 flex-col gap-3")
+						.test_id(if new.landed.get() { "lands-here" } else { "at-limit" })
 						.id("organization-full")
+						.role(Role::Group)
+						.accessibility_label("At the limit")
 						.tab_index(-1)
 						.focus_on(new.full_focus)
 						.child(
-							crate::components::status_said(
+							crate::components::status_said_ink(
 								crate::components::Tone::Warn,
 								"At the limit:",
 								&full.said,
@@ -546,11 +563,14 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 										.id("organization-full-way"),
 								)
 								.child(
+									// The links' tap height reaches past their
+									// words: the next field keeps the form's
+									// own step from them.
 									View()
-										.class("flex-row flex-wrap gap-x-6")
+										.class("flex-row flex-wrap gap-x-6 -mb-2.5")
 										.children(full.settings.iter().map(|(name, href)| {
 											crate::components::link(
-												format!("Settings of {name} →"),
+												format!("Organisation settings of {name} →"),
 												href.clone(),
 											)
 										})),
@@ -563,10 +583,10 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			"Name",
 			name,
 			name_problem.as_deref(),
-			// At the limit, the warning over the form is heard with it.
-			form.full
-				.is_some()
-				.then_some("organization-full-said organization-full-way"),
+			// At the limit, the warning over the form is heard with it: its
+			// first sentence, short, as Create's is; focus landed on the
+			// whole warning first.
+			form.full.is_some().then_some("organization-full-said"),
 		))
 		.child(super::new_project::slug_field(
 			// A problem a press brought to light moved focus to the field,
@@ -583,18 +603,12 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			// an example until there's a slug, one sentence that wraps as
 			// words do.
 			crate::components::prose(
-				// A slug it can't be gives the example, not an address that
-				// can't exist.
-				&if form.slug.is_empty() || form.slug_problem.is_some() {
-					"3 to 40 lower-case letters, digits and hyphens, such as `acme-labs`; its \
-					 address is then `/acme-labs`"
-						.to_owned()
-				} else {
-					format!(
-						"3 to 40 lower-case letters, digits and hyphens. Its address: `/{}`",
-						form.slug
-					)
-				},
+				&super::new_project::slug_hint(
+					"/",
+					"acme-labs",
+					&form.slug,
+					form.slug_problem.is_some(),
+				),
 				style::MUTED,
 			),
 		))
@@ -608,6 +622,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 					console.focus,
 					"organization-room",
 					plain_button(Kind::Quiet, "How to make room ↑", None, move || {
+						new.landed.set(true);
 						new.full_focus.request();
 					}),
 				)
@@ -628,6 +643,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 					"organization-cancel",
 					plain_button(Kind::Quiet, "Cancel", None, move || {
 						new.open.set(false);
+						new.landed.set(false);
 						new.create.reset();
 						console.back_focus.request();
 					}),

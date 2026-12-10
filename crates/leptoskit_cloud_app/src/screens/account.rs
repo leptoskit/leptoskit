@@ -159,7 +159,7 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// which are card titles.
 		Part::Title => crate::style::CARD_HEADLINE,
 		// A field's label as the console's own: the reading size in ink.
-		Part::Label => crate::style::FIELD_LABEL,
+		Part::Label => crate::style::FIELD_LABEL_ABOVE,
 		// The console's leading for its prose, so a drop-in reads like the
 		// pages around it.
 		Part::Subtitle | Part::SectionDescription | Part::Loading | Part::Empty => {

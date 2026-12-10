@@ -182,11 +182,17 @@ pub(super) fn launch(
 		.map_err(|error| anyhow::anyhow!("Invalid [cloud] configuration: {error}"))?;
 
 	let organization = context.organization(args)?;
-	let personal = context
+	let summary = context
 		.client
 		.organizations(account::Organizations {})?
-		.iter()
-		.any(|org| org.slug == organization && org.personal);
+		.into_iter()
+		.find(|org| org.slug == organization);
+	let personal = summary.as_ref().is_some_and(|org| org.personal);
+	// Whether this person may delete the project a cancelled launch made.
+	let may_delete = summary.as_ref().is_none_or(|org| {
+		org.role
+			.allows(leptoskit_cloud::access::Permission::DeleteProject)
+	});
 
 	let made = args.project.is_none() && cloud.project.is_none();
 	let project_slug = if let Some(existing) = args
@@ -278,11 +284,20 @@ pub(super) fn launch(
 				// The project was made and linked before the question:
 				// say what's left, and the ways on from it.
 				let project = printable(&project_slug);
+				let flags = env_flags(args);
+				let delete = if may_delete {
+					format!(
+						"\nOr delete it, then take `project` out of `[cloud]` in leptoskit.toml: `lk \
+						 cloud project delete {project} --confirm {project}{}`",
+						super::scope_flags(args)
+					)
+				} else {
+					String::new()
+				};
 				bail!(
 					"Launch cancelled: nothing shipped. The project `{project}` was made and linked \
-					 in leptoskit.toml, and counts toward the plan's projects.\nShip it later: `lk \
-					 cloud deploy`\nOr delete it: `lk cloud project delete {project} --confirm \
-					 {project}`"
+					 in leptoskit.toml, and counts toward the plan's projects.\nShip it later, in \
+					 this folder: `lk cloud deploy{flags}`{delete}"
 				);
 			}
 			bail!("Launch cancelled: nothing shipped.");
@@ -461,6 +476,7 @@ fn follow_deployment(
 						&sheet.lines,
 						env_name,
 						&env_flags(args),
+						ran_before(context, organization, project, env_name, number),
 					)
 				);
 			}
@@ -505,8 +521,8 @@ pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String 
 			text.push_str(&match (estimate.total, estimate.usage) {
 				(0, 0) => format!("Expected to cost nothing on the {plan} plan.\n"),
 				(0, usage) => format!(
-					"Expected to cost nothing on the {plan} plan: its {} of usage a month is within \
-					 what the plan includes.\n",
+					"Expected to cost nothing on the {plan} plan: the app's {} of usage a month is \
+					 within what {plan} includes.\n",
 					money(usage)
 				),
 				(total, _) => {
@@ -544,6 +560,7 @@ pub(super) fn failed_text(
 	lines: &[deployments::Line],
 	environment: &str,
 	flags: &str,
+	earlier: bool,
 ) -> String {
 	use leptoskit_cloud::access::Permission;
 	use leptoskit_cloud::access::who_may;
@@ -588,8 +605,9 @@ pub(super) fn failed_text(
 			);
 		}
 		Blocker::QuotaExceeded => format!(
-			"Ask for what the plan allows under `[cloud.environments.{}]` in `leptoskit.toml`, then \
-			 deploy again: {deploy}; or the organisation needs a plan that allows more.",
+			"Ask for what the plan allows in `leptoskit.toml`, under `[cloud.environments.{}]` (a \
+			 service under its `services.<name>`), then deploy again: {deploy}\nWhat the plan \
+			 allows, and the way to one that allows more, is on the console's Billing page.",
 			printable(environment)
 		),
 		Blocker::BuildFailed => {
@@ -618,11 +636,87 @@ pub(super) fn failed_text(
 			 (`lk cloud secret set <NAME>{flags}`), then deploy again: {deploy}"
 		),
 	};
+	// With nothing that ran before it, nothing keeps serving and there's
+	// nothing to go back to: the cloud would refuse the rollback.
+	if !earlier {
+		return format!("{text}\n{next}");
+	}
 	format!(
 		"{text}\nThe deployment live before it, if any, keeps serving.\n{next}\nOr go back to an \
 		 earlier deployment that ran: `lk cloud deployments{flags}` finds its number, `lk cloud \
 		 rollback <number>{flags}` rolls back."
 	)
+}
+
+/// Whether a deployment of `environment` other than `number` went live:
+/// one that ran before a failed one, to keep serving and go back to. When
+/// the list can't be read, it's taken that one did.
+fn ran_before(
+	context: &Context,
+	organization: &str,
+	project: &str,
+	environment: &str,
+	number: u64,
+) -> bool {
+	use leptoskit_cloud::deployment::DeploymentState;
+
+	context
+		.client
+		.deployments(deployments::Deployments {
+			organization: organization.to_owned(),
+			project: project.to_owned(),
+			environment: Some(environment.to_owned()),
+			before: None,
+			limit: Some(50),
+		})
+		.map_or(true, |list| {
+			list.iter().any(|deployment| {
+				deployment.number != number
+					&& matches!(
+						deployment.state,
+						DeploymentState::Live | DeploymentState::Superseded
+					)
+			})
+		})
+}
+
+/// Whether `lk cloud status` and `deployments` offer a rollback: the
+/// caller's role in the organisation lets them deploy, as the console
+/// offers it only then, and the environment isn't stopped at the spend
+/// cap, where the cloud refuses one. What can't be read offers it, and the
+/// cloud says if not.
+pub(super) fn may_roll_back(args: &CloudArgs, context: &Context) -> bool {
+	use leptoskit_cloud::access::Permission;
+	use leptoskit_cloud::workers::SuspendReason;
+
+	let Ok(organization) = context.organization(args) else {
+		return true;
+	};
+	let role = context
+		.client
+		.organizations(account::Organizations {})
+		.ok()
+		.and_then(|organizations| {
+			organizations
+				.into_iter()
+				.find(|summary| summary.slug == organization)
+		})
+		.map(|summary| summary.role);
+	if role.is_some_and(|role| !role.allows(Permission::Deploy)) {
+		return false;
+	}
+	let Ok(project) = context.project(args) else {
+		return true;
+	};
+	let capped = context
+		.client
+		.environment_status(projects::EnvironmentStatus {
+			organization,
+			project,
+			environment: environment(args),
+		})
+		.is_ok_and(|status| status.suspended == Some(SuspendReason::SpendCapReached));
+	!capped
 }
 
 pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
@@ -645,9 +739,15 @@ pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
 /// limits"), where it answers, each process's state, and when its cluster
 /// last reported. Every command it prints names what was asked about:
 /// `scope` (` --org acme --project shop`) and `environment`
-/// (` --environment staging`) as given. The `--json` result keeps every
+/// (` --environment staging`) as given; a rollback only where
+/// `may_roll_back` ([`may_roll_back`]). The `--json` result keeps every
 /// field.
-pub(super) fn status_text(result: &Value, scope: &str, environment: &str) -> String {
+pub(super) fn status_text(
+	result: &Value,
+	scope: &str,
+	environment: &str,
+	may_roll_back: bool,
+) -> String {
 	use leptoskit_cloud::billing::PastTheCap;
 	use leptoskit_cloud::deployments::EnvironmentStatus;
 	use leptoskit_cloud::deployments::ProcessCondition;
@@ -770,9 +870,10 @@ pub(super) fn status_text(result: &Value, scope: &str, environment: &str) -> Str
 			));
 		}
 	}
-	if processes
-		.iter()
-		.any(|process| matches!(process.state, ProcessCondition::Failed { .. }))
+	if may_roll_back
+		&& processes
+			.iter()
+			.any(|process| matches!(process.state, ProcessCondition::Failed { .. }))
 	{
 		lines.push(
 			"Or go back to an earlier deployment that ran: `lk cloud deployments` finds its \

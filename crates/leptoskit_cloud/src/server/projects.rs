@@ -179,6 +179,8 @@ pub(crate) async fn create_project(
 		cx.tx(),
 		services(cx.context())?.shipping(),
 		&access.organization,
+		access.role,
+		access.caller.account(),
 	)
 	.await?;
 

@@ -502,7 +502,7 @@ pub(super) fn status_text(value: &Value) -> String {
 	let plan = value["plan"].as_str().unwrap_or("unknown");
 	let provider = value["provider"].as_str();
 	let status = value["status"].as_str();
-	let mut out = format!("Plan: {}", printable(plan));
+	let mut out = format!("Plan: {}", printable(&super::plan_word(plan)));
 
 	if let Some(provider) = provider {
 		let _ = write!(out, "\nProvider: {}", printable(provider));
@@ -511,13 +511,13 @@ pub(super) fn status_text(value: &Value) -> String {
 		let _ = write!(out, "\nStatus: {}", printable(status));
 	}
 	if let Some(period_end) = value["period_end"].as_str() {
-		let _ = write!(out, "\nPeriod end: {}", printable(period_end));
+		let _ = write!(out, "\nPeriod end: {}", super::deploy::when(period_end));
 	}
 	if value["cancel_at_period_end"].as_bool() == Some(true) {
 		out.push_str("\nCancels at period end: yes");
 	}
 	if let Some(grant) = value.get("grant").filter(|grant| grant.is_object()) {
-		let plan = printable(grant["plan"].as_str().unwrap_or("?"));
+		let plan = printable(&super::plan_word(grant["plan"].as_str().unwrap_or("?")));
 		let kind = if grant["trial"].as_bool() == Some(true) {
 			"Trial"
 		} else {
@@ -525,7 +525,7 @@ pub(super) fn status_text(value: &Value) -> String {
 		};
 		let until = grant["expires_at"].as_str().map_or_else(
 			|| "until revoked".to_owned(),
-			|end| format!("until {}", printable(end)),
+			|end| format!("until {}", super::deploy::when(end)),
 		);
 		let _ = write!(out, "\n{kind}: {plan} {until}");
 		if grant["unbilled"].as_bool() == Some(true) {

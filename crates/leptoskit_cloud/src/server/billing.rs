@@ -1247,6 +1247,8 @@ pub(crate) async fn refuse_another_project(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
 	organization: &Org,
+	role: crate::access::Role,
+	account: Id<Account>,
 ) -> rpc::Result<()> {
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
@@ -1265,17 +1267,26 @@ pub(crate) async fn refuse_another_project(
 		.await?;
 
 	if count >= limit {
-		let slug = &organization.slug;
+		// What makes room depends on who asks, as the console's New project
+		// says it.
+		let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
+		let operator = !sells && super::is_operator(db, account).await?;
 		return Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: {}: delete one it no longer needs (`lk cloud project list` lists \
-			 them), or {}",
+			"quota_exceeded: {}: {}",
 			crate::billing::projects_at_limit(
 				&organization.name,
 				count,
 				limit,
 				&plan_called(shipping, organization)
 			),
-			way_to_more(shipping, slug),
+			crate::billing::project_room(
+				&organization.name,
+				&organization.slug,
+				role,
+				sells,
+				operator,
+				crate::billing::Said::CommandLine,
+			),
 		)));
 	}
 
@@ -1739,9 +1750,10 @@ pub(crate) async fn refuse_plan_limits_for_live(
 			// the environment within the plan.
 			let name = &environment.name;
 			return Err(rpc::Error::conflict(format!(
-				"plan_limit_exceeded: `{name}`'s live deployment asks for more than the {} plan \
-				 of `{}` allows, and its saved scale fits: `lk cloud deploy --environment {name}` \
-				 ships one at the saved scale",
+				"plan_limit_exceeded: the live deployment of `{name}` asks for more than the {} \
+				 plan of `{}` allows, and its saved scale fits: a new deployment, from the app's \
+				 folder, ships the code there now at the saved scale (`lk cloud deploy \
+				 --environment {name}`)",
 				plan_called(shipping, organization),
 				organization.slug,
 			)));

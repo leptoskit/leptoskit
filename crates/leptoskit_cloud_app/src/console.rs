@@ -215,7 +215,7 @@ pub fn slug_taken(slug: &str) -> String {
 }
 
 /// What can't be reached, in the words every screen uses.
-pub const UNREACHABLE: &str = "We can't reach LeptosKit Cloud. Check your connection, then try again.";
+pub const UNREACHABLE: &str = "LeptosKit Cloud can't be reached. Check your connection, then try again.";
 
 /// An operation's error as the console says it: one plain sentence, with no
 /// error code, no backticks, a capital and a full stop. A network failure
@@ -328,9 +328,12 @@ pub struct SignInFlow {
 	pub code_problem: RwSignal<Option<String>>,
 	/// Seconds until another code can be sent.
 	pub resend_in: RwSignal<u32>,
-	/// What a press of "Send a new code" during the wait said: how long
-	/// is left, as it was then.
+	/// What a press of "Send a new code" during the wait says, for a
+	/// moment: how long is left, then that the wait is over.
 	pub wait_note: RwSignal<Option<String>>,
+	/// Whether "Send a new code" was pressed during this wait, so its end
+	/// is said.
+	pub wait_pressed: RwSignal<bool>,
 	/// The provider being opened, by ID.
 	pub opening: RwSignal<Option<String>>,
 	/// Emailing a code.
@@ -408,6 +411,10 @@ pub struct NewOrganization {
 	/// Create, which a refusal moves focus to from a field, so a phone's
 	/// keyboard goes and the refusal can be seen.
 	pub create_focus: FocusRequest,
+	/// Whether focus was sent to the warning at the limit, so it shows the
+	/// ring where it lands (a tap shows no `:focus-visible`), and only
+	/// then.
+	pub landed: RwSignal<bool>,
 }
 
 /// The new project page's form.
@@ -431,6 +438,10 @@ pub struct NewProject {
 	/// Create, which a refusal moves focus to from a field, so a phone's
 	/// keyboard goes and the refusal can be seen.
 	pub create_focus: FocusRequest,
+	/// Whether focus was sent to the warning at the limit, so it shows the
+	/// ring where it lands (a tap shows no `:focus-visible`), and only
+	/// then.
+	pub landed: RwSignal<bool>,
 }
 
 impl NewProject {
@@ -442,6 +453,7 @@ impl NewProject {
 			full_focus: FocusRequest::new(),
 			refused: Reveal::new(),
 			create_focus: FocusRequest::new(),
+			landed: RwSignal::new(false),
 			create: use_mutation(mutation_scope::<projects::CreateProject>().with_on_success_async(
 				|args| async move {
 					args.client.invalidate_scope(&query_scope::<Projects>()).await;
@@ -1081,6 +1093,7 @@ impl SignInFlow {
 			code_problem: RwSignal::new(None),
 			resend_in: RwSignal::new(0),
 			wait_note: RwSignal::new(None),
+			wait_pressed: RwSignal::new(false),
 			opening: RwSignal::new(None),
 			send: use_mutation(leptoskit::auth::client::send_code()),
 			verify: use_mutation(leptoskit::auth::client::verify_code()),
@@ -1161,6 +1174,7 @@ impl NewOrganization {
 			full_focus: FocusRequest::new(),
 			refused: Reveal::new(),
 			create_focus: FocusRequest::new(),
+			landed: RwSignal::new(false),
 			create: use_mutation(
 				mutation_scope::<CreateOrganization>().with_on_success_async(|args| async move {
 					args.client.invalidate_scope(&query_scope::<Whoami>()).await;

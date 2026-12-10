@@ -3723,7 +3723,8 @@ fn status_and_deployments_read_as_the_console_says() {
 		} else {
 			""
 		};
-		writeln!(out, "## {name}\n{}\n", deploy::status_text(&result, "", environment)).unwrap();
+		writeln!(out, "## {name}\n{}\n", deploy::status_text(&result, "", environment, true))
+			.unwrap();
 	}
 
 	let deployment = |number: u64, state: Value, source: Value, rollback_of: Value, by: Value| {
@@ -3749,14 +3750,24 @@ fn status_and_deployments_read_as_the_console_says() {
 		deployment(2, json!({"state": "superseded"}), upload.clone(), Value::Null, ana.clone()),
 		deployment(1, json!({"state": "superseded"}), upload, Value::Null, ana),
 	]);
-	writeln!(out, "## deployments\n{}\n", ship::deployments_text(&deployments, "", "")).unwrap();
+	writeln!(out, "## deployments\n{}\n", ship::deployments_text(&deployments, "", "", true))
+		.unwrap();
+	// A viewer, or anyone while it's stopped at the spend cap, isn't offered
+	// a rollback the cloud would refuse them.
+	writeln!(
+		out,
+		"## deployments, to a viewer\n{}\n",
+		ship::deployments_text(&deployments, "", "", false)
+	)
+	.unwrap();
 	writeln!(
 		out,
 		"## deployments of staging, in another organisation\n{}\n",
-		ship::deployments_text(&deployments, " --org acme", " --environment staging")
+		ship::deployments_text(&deployments, " --org acme", " --environment staging", true)
 	)
 	.unwrap();
-	writeln!(out, "## no deployments\n{}\n", ship::deployments_text(&json!([]), "", "")).unwrap();
+	writeln!(out, "## no deployments\n{}\n", ship::deployments_text(&json!([]), "", "", true))
+		.unwrap();
 
 	// What `lk cloud launch` asks about, and what a deploy that failed says.
 	use leptoskit_cloud::deployments::Line;
@@ -3854,10 +3865,26 @@ fn status_and_deployments_read_as_the_console_says() {
 		writeln!(
 			out,
 			"## deploy failed: {blocker}\n{}\n",
-			deploy::failed_text(4, stage, blocker, &lines, environment, flags)
+			deploy::failed_text(4, stage, blocker, &lines, environment, flags, true)
 		)
 		.unwrap();
 	}
+	// The first deployment: nothing ran before it, so nothing keeps serving
+	// and there's nothing to go back to.
+	writeln!(
+		out,
+		"## first deploy failed: build_failed\n{}\n",
+		deploy::failed_text(
+			1,
+			Stage::Building,
+			Blocker::BuildFailed,
+			&failed("`cargo build --release -p notes_server` exited with code 101"),
+			"production",
+			"",
+			false,
+		)
+	)
+	.unwrap();
 	assert!(!out.contains("Done."));
 	insta::assert_snapshot!(out);
 }

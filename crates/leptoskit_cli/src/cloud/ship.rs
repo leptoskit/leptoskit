@@ -359,9 +359,14 @@ pub(super) fn deployments(
 /// number and state in the console's words (one that was live and was
 /// replaced "ran", and can be rolled back to), what it shipped, who sent
 /// it, and when. Every command it prints names what was asked about:
-/// `scope` and `environment` as given. The `--json` result keeps every
-/// field.
-pub(super) fn deployments_text(result: &Value, scope: &str, environment: &str) -> String {
+/// `scope` and `environment` as given; the rollback only where
+/// `may_roll_back`. The `--json` result keeps every field.
+pub(super) fn deployments_text(
+	result: &Value,
+	scope: &str,
+	environment: &str,
+	may_roll_back: bool,
+) -> String {
 	use leptoskit_cloud::deployment::DeploymentState;
 	use leptoskit_cloud::deployment::Source;
 	use leptoskit_cloud::deployments::DeploymentSummary;
@@ -432,9 +437,10 @@ pub(super) fn deployments_text(result: &Value, scope: &str, environment: &str) -
 			.join(" · ")
 		})
 		.collect();
-	if deployments
-		.iter()
-		.any(|deployment| deployment.state == DeploymentState::Superseded)
+	if may_roll_back
+		&& deployments
+			.iter()
+			.any(|deployment| deployment.state == DeploymentState::Superseded)
 	{
 		lines.push(String::new());
 		lines.push("`lk cloud rollback <number>` goes back to one that ran.".to_owned());
@@ -577,7 +583,7 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 		format!("Database: {}", text("database")),
 	];
 	if let Some(reported) = summary["reported_at"].as_str() {
-		lines.push(format!("Last report: {}", super::printable(reported)));
+		lines.push(format!("Last report: {}", super::deploy::when(reported)));
 	}
 	if summary["pushes_paused"] == true {
 		lines.push(

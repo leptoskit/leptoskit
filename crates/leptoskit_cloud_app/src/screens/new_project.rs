@@ -73,6 +73,9 @@ pub struct Full {
 	/// Said under the form once a press was refused: short, and followed
 	/// by a way back up to what makes room.
 	pub refused: String,
+	/// The projects, by link: for someone who may delete one, where each
+	/// project's page shows the command.
+	pub projects: Option<(String, String)>,
 	/// Billing, where this person can move the organisation to another
 	/// plan.
 	pub billing: Option<String>,
@@ -85,7 +88,6 @@ pub struct Full {
 /// `None` while it has room, or while the plan allows any number.
 fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
 	use leptoskit_cloud::access::Permission;
-	use leptoskit_cloud::access::who_may;
 
 	let plan = super::plan_of(console, &organization.slug)?;
 	let limit = plan.limits.projects?;
@@ -97,32 +99,24 @@ fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
 	let operator = matches!(console.me(), Load::Ready(me) if me.operator);
 	let role = organization.role;
 	// Room is made by deleting one, which only some roles may do, or by
-	// another plan, which the cloud sells or its operators grant.
-	let delete = if role.allows(Permission::DeleteProject) {
-		"delete one it no longer needs (each project's page shows the command)".to_owned()
-	} else {
-		format!(
-			"ask one of its {} to delete one it no longer needs",
-			who_may(Permission::DeleteProject).replace(" and ", " or ")
-		)
-	};
-	let move_it = if !sells && operator {
-		format!("grant {} a plan that allows more in Operator", organization.name)
-	} else if !sells {
-		"ask this cloud's operators to grant it a plan that allows more".to_owned()
-	} else if role.allows(Permission::ManageBilling) {
-		"move it to a plan that allows more in Billing".to_owned()
-	} else {
-		format!(
-			"ask one of its {} to move it to a plan that allows more",
-			who_may(Permission::ManageBilling).replace(" and ", " or ")
-		)
-	};
+	// another plan, which the cloud sells or its operators grant: the
+	// server's refusal says it in the same words.
+	let way = leptoskit_cloud::billing::project_room(
+		&organization.name,
+		&organization.slug,
+		role,
+		sells,
+		operator,
+		leptoskit_cloud::billing::Said::Console,
+	);
 	let has = leptoskit_cloud::billing::projects_at_limit(&organization.name, count, limit, &plan.name);
 	Some(Full {
 		said: format!("{has}, so a new one would be refused."),
-		way: format!("To make room, {delete}, or {move_it}."),
+		way: format!("To make room, {way}."),
 		refused: format!("The project wasn't created: {has}."),
+		projects: role
+			.allows(Permission::DeleteProject)
+			.then(|| (format!("Projects in {} →", organization.name), format!("/{}", organization.slug))),
 		billing: (sells && role.allows(Permission::ManageBilling))
 			.then(|| format!("/{}/settings/billing", organization.slug)),
 		grants: !sells && operator,
@@ -357,14 +351,22 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 						// A refused press's "How to make room ↑" brings
 						// focus back here, marked as it lands.
 						.children(form.full.as_ref().map(|full| {
+							// Named, so arriving here says where; its ring
+							// shows only where a jump landed.
 							View()
-								.class("flex-col gap-2")
-								.test_id("lands-here")
+								.class("flex-col gap-3")
+								.test_id(if console.new_project.landed.get() {
+									"lands-here"
+								} else {
+									"at-limit"
+								})
 								.id("new-project-full-group")
+								.role(Role::Group)
+								.accessibility_label("At the plan's limit")
 								.tab_index(-1)
 								.focus_on(console.new_project.full_focus)
 								.child(
-									crate::components::status_said(
+									crate::components::status_said_ink(
 										Tone::Warn,
 										"At the plan's limit:",
 										&full.said,
@@ -377,6 +379,11 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 										.child(
 											crate::components::prose(&full.way, style::SECONDARY)
 												.id("new-project-full-way"),
+										)
+										.children(
+											full.projects
+												.clone()
+												.map(|(words, href)| link(words, href)),
 										)
 										.children(
 											full.billing
@@ -589,28 +596,21 @@ fn empty_form(
 		create,
 	)
 	.focus_on(new.create_focus);
-	let create_button = if at_limit {
+	// Refused, it's described by nothing more: the refusal is said as it
+	// comes, and Go moves focus here as it does, so a description would
+	// say the limit twice.
+	let create_button = if at_limit && !form.refused_full {
 		create_button.aria_described_by(["new-project-full-said"])
 	} else {
 		create_button
 	};
 
-	// Before a name is typed, the hint gives an example rather than a cut-off
-	// address ("…" reads as code that was cut short).
-	// A slug it can't be gives the example, not an address that can't
-	// exist.
-	let hint = if form.slug.is_empty() || form.slug_problem.is_some() {
-		format!(
-			"3 to 40 lower-case letters, digits and hyphens, such as `my-app`; its address is \
-			 then `/{}/my-app`",
-			organization.slug
-		)
-	} else {
-		format!(
-			"3 to 40 lower-case letters, digits and hyphens. Its address: `/{}/{}`",
-			organization.slug, form.slug
-		)
-	};
+	let hint = slug_hint(
+		&format!("/{}/", organization.slug),
+		"my-app",
+		&form.slug,
+		form.slug_problem.is_some(),
+	);
 
 	View()
 		.class(style::CARD)
@@ -634,10 +634,10 @@ fn empty_form(
 			"Name",
 			name,
 			form.name_problem.as_deref(),
-			// At the plan's limit, the warning over the page is heard with it.
-			form.full
-				.is_some()
-				.then_some("new-project-full-said new-project-full-way"),
+			// At the plan's limit, the warning over the page is heard with it:
+			// its first sentence, short, as Create's is; what makes room is
+			// over the form.
+			form.full.is_some().then_some("new-project-full-said"),
 		))
 		.child(slug_field(
 			// A problem a press brought to light moved focus to the field,
@@ -663,6 +663,7 @@ fn empty_form(
 					console.focus,
 					"project-room",
 					plain_button(Kind::Quiet, "How to make room ↑", None, move || {
+						new.landed.set(true);
 						full_focus.request();
 					}),
 				)
@@ -685,6 +686,31 @@ fn empty_form(
 					},
 				)),
 		)
+}
+
+/// The Slug field's hint: the rule, then the address as code, one
+/// sentence that wraps as words do. Before a slug, and while the one
+/// typed is refused, an example's address rather than one that can't
+/// exist: the slug the refusal suggests, where it suggests one, so the
+/// hint and the refusal never name two slugs; else `example`. `prefix`
+/// is the address up to the slug, `/acme/`.
+pub(crate) fn slug_hint(prefix: &str, example: &str, slug: &str, refused: bool) -> String {
+	if slug.is_empty() || refused {
+		let suggested = (!slug.is_empty())
+			.then(|| Slug::suggest(slug).ok())
+			.flatten()
+			.map(|suggestion| suggestion.as_str().to_owned())
+			.filter(|suggestion| suggestion != slug);
+		let example = suggested.as_deref().unwrap_or(example);
+		format!(
+			"3 to 40 lower-case letters, digits and hyphens, such as `{example}`; its address is \
+			 then `{prefix}{example}`"
+		)
+	} else {
+		format!(
+			"3 to 40 lower-case letters, digits and hyphens; its address is then `{prefix}{slug}`"
+		)
+	}
 }
 
 /// The Slug field, checked as it's typed: a problem is said politely. A
