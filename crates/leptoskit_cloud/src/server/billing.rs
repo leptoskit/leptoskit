@@ -892,10 +892,14 @@ fn at_the_cap(slug: &str, plan: &Plan, pays_nothing: bool) -> String {
 /// How a stop at the cap ends, in the console's words for the way past
 /// it ([`PastTheCap`](crate::billing::PastTheCap)): "until 1 January or
 /// until …", the first day of the next month, as the console dates it.
-fn until_cap_ends(past: crate::billing::PastTheCap, slug: &str) -> String {
+fn until_cap_ends(past: crate::billing::PastTheCap, slug: &str, operates: bool) -> String {
 	use crate::billing::PastTheCap;
 	let way_on = match past {
 		PastTheCap::CapRaised => "the cap is raised".to_owned(),
+		// Said to one of the operators, as the console's stop card says it.
+		PastTheCap::OperatorsGrant if operates => {
+			format!("you or another operator grants `{slug}` another plan")
+		}
 		PastTheCap::OperatorsGrant => format!("this cloud's operators grant `{slug}` another plan"),
 		PastTheCap::PaidPlan => format!("`{slug}` moves to a paid plan"),
 		PastTheCap::Subscription => "a subscription pays for more".to_owned(),
@@ -978,7 +982,12 @@ async fn at_the_cap_for(
 	let (organization, role) = (&access.organization, access.role);
 	let slug = &organization.slug;
 	let past = past_the_cap(db, shipping, organization).await?;
-	let until = until_cap_ends(past, slug);
+	// One of this cloud's operators grants the plan themselves, as the
+	// console's plan card offers them.
+	let operates = past == PastTheCap::OperatorsGrant
+		&& matches!(access.caller, super::identity::Caller::Person { .. })
+		&& super::is_operator(db, access.caller.account()).await?;
+	let until = until_cap_ends(past, slug, operates);
 	let reached = cap_reached(db, shipping, organization).await?;
 	let step = match past {
 		// The way on is the operators', and `until` already says so.
@@ -987,13 +996,11 @@ async fn at_the_cap_for(
 		PastTheCap::PaidPlan => Some("change the plan"),
 		PastTheCap::Subscription => Some("subscribe"),
 	};
-	// One of this cloud's operators grants the plan themselves, as the
-	// console's plan card offers them.
-	let operates = past == PastTheCap::OperatorsGrant
-		&& matches!(access.caller, super::identity::Caller::Person { .. })
-		&& super::is_operator(db, access.caller.account()).await?;
 	let grant = if operates {
-		format!(" As one of them, `lk cloud operator plan grant {slug} --plan <plan>` grants it.")
+		format!(
+			" You can grant `{slug}` another plan in the console's Operator, or with `lk cloud \
+			 operator plan grant {slug} --plan <plan>`."
+		)
 	} else {
 		String::new()
 	};

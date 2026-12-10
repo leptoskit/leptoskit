@@ -490,6 +490,9 @@ pub struct UsernameState {
 	/// under way, a server that couldn't be reached), as the form says it
 	/// after its buttons.
 	pub refused: RwSignal<Option<String>>,
+	/// Brings that refusal into view as it comes, since on a short phone
+	/// it can arrive below the screen's edge.
+	pub reveal: Reveal,
 	/// Whether the last save went through, which a status says once.
 	pub saved: RwSignal<bool>,
 	/// Renaming the person's own organisation.
@@ -1211,6 +1214,7 @@ impl UsernameState {
 			typed: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
 			refused: RwSignal::new(None),
+			reveal: Reveal::new(),
 			saved: RwSignal::new(false),
 			rename: use_mutation(mutation_scope::<RenameOrganization>().with_on_success(
 				move |args| {

@@ -123,7 +123,7 @@ pub fn render_sign_in_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 				"Your {app} sign-in code is {code}. It works once, for the next {minutes} minutes."
 			),
 			stamp: "Sign-in",
-			label: "Sign-in code",
+			label: "Code",
 			heading: "Your sign-in code",
 			lead: format!("Enter this sign-in code in {app} to finish signing in as "),
 			tail: ".",
@@ -149,7 +149,7 @@ pub fn render_confirm_email_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 				 minutes."
 			),
 			stamp: "Confirmation",
-			label: "Confirmation code",
+			label: "Code",
 			heading: "Confirm your email address",
 			lead: format!("Enter this confirmation code in {app} to add "),
 			tail: " to your account.",
@@ -179,15 +179,17 @@ fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
 	let spaced_code = format_code_display(info.code);
 	// The plain text says what the HTML says, in its order.
 	let text = format!(
-		"{}{}{}\n\n{}: {}\n\nIt works once, for the next {minutes} minutes.\n\n{}\n",
-		words.lead, info.recipient, words.tail, words.label, info.code, words.safety
+		"{}\n\n{}{}{}\n\n{}: {}\n\nIt works once, for the next {minutes} minutes.\n\n{}\n",
+		words.heading, words.lead, info.recipient, words.tail, words.label, info.code, words.safety
 	);
 	let preheader = words.preheader.clone();
 
 	// The code is the one thing this email is about: a borderless sunken
 	// well, as a command well lies on a card, the code on one line at every
 	// width. Its size is a phone's unless the client reads the wider rule,
-	// so `K7QM-R2XD` fits 320px in a client that reads no `<style>` too.
+	// so `K7QM-R2XD` fits 320px in a client that reads no `<style>` too,
+	// with room to spare; larger text breaks it at its dash, never past
+	// the well.
 	let code_well = Section().class(format!("{SUNKEN} rounded-lg my-6")).child(
 		Section()
 			.class("px-3 pt-4 pb-5 text-center sm:px-6")
@@ -195,9 +197,9 @@ fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
 			.child(
 				Text(spaced_code)
 					.class(format!(
-						"m-0 font-mono text-[26px] leading-[34px] tracking-[0.12em] \
-							 tabular-nums whitespace-nowrap {INK} sm:text-[34px] \
-							 sm:leading-[42px] sm:tracking-[0.22em] sm:pl-[0.22em]"
+						"m-0 font-mono text-[24px] leading-[32px] tracking-[0.12em] \
+						 tabular-nums {INK} sm:text-[34px] sm:leading-[42px] \
+						 sm:tracking-[0.22em] sm:pl-[0.22em]"
 					))
 					.style("padding-left", "0.12em"),
 			)
@@ -254,10 +256,11 @@ pub fn organization_invitation_mail(
 	};
 	let expires = expires_at.format("%-d %B %Y, %H:%M UTC").to_string();
 	let subject = format!("Join {organization} on LeptosKit Cloud");
+	// The plain text says what the HTML says, in its order.
 	let text = format!(
-		"{who} invited you to join {organization} on LeptosKit Cloud as {article} {role}.\n\nTo \
-		 accept, open this link and sign in as {to}:\n\n{link}\n\nThe link works once, until \
-		 {expires}. If you weren't expecting this, you can ignore it.\n"
+		"Join {organization}\n\n{who} invited you to join {organization} on LeptosKit Cloud as \
+		 {article} {role}.\n\nSign in as: {to}\nWorks until: {expires}\n\nAccept invitation: \
+		 {link}\n\n{INVITATION_SAFETY}\n"
 	);
 	let preheader =
 		format!("{who} invited you to join {organization} on LeptosKit Cloud as {article} {role}.");
@@ -288,8 +291,7 @@ pub fn organization_invitation_mail(
 			details.into_node(),
 			primary("Accept invitation", link).into_node(),
 			link_well(link).into_node(),
-			fine("The link works once. If you weren't expecting this, you can ignore it.")
-				.into_node(),
+			fine(INVITATION_SAFETY).into_node(),
 		]),
 	);
 
@@ -307,17 +309,21 @@ pub fn organization_invitation_mail(
 pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
 	let (organization, parts, days) = (info.organization, info.parts, info.expires_days);
 	let who = info.inviter.unwrap_or("Someone");
-	let with_address = if info.recipient.is_some() {
-		", once you sign in with this address"
-	} else {
-		""
-	};
 	let subject = format!("Set up {organization} on LeptosKit Cloud");
+	// The plain text says what the HTML says, in its order.
+	let safety = format!(
+		"It stops working sooner if you say you're done or they end it. You set up only what the \
+		 link covers, and you don't join {organization}. If you weren't expecting this, you can \
+		 ignore it: nothing changes without you."
+	);
+	let sign_in_as = info
+		.recipient
+		.map(|recipient| format!("Sign in as: {recipient}\n"))
+		.unwrap_or_default();
 	let text = format!(
-		"{who} asked you to set up {parts} for {organization} on LeptosKit Cloud.\n\nOpen this \
-		 link to start{with_address}:\n\n{}\n\nIt works for {days} days, until you say you're \
-		 done, or until they end it. You don't join {organization} by using it. If you weren't \
-		 expecting this, you can ignore it: nothing changes without you.\n",
+		"Set up {organization}\n\n{who} asked you to set up {parts} for {organization} on \
+		 LeptosKit Cloud.\n\n{sign_in_as}Works for: {days} days\n\nStart setting up: {}\n\n\
+		 {safety}\n",
 		info.link
 	);
 	let preheader =
@@ -359,11 +365,7 @@ pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
 			details.into_node(),
 			primary("Start setting up", info.link).into_node(),
 			link_well(info.link).into_node(),
-			fine(format!(
-				"You set up only what the link covers, and you don't join {organization}. If you \
-				 weren't expecting this, you can ignore it: nothing changes without you."
-			))
-			.into_node(),
+			fine(safety.as_str()).into_node(),
 		]),
 	);
 
@@ -381,10 +383,12 @@ pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
 pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origin: &str) -> Mail {
 	let subject = "You're in: LeptosKit Cloud".to_owned();
 	let plan = capitalised(plan);
+	let login = login_command(origin);
 	// The plain text says what the HTML says, in its order.
 	let text = format!(
-		"{WAITLIST_LEAD}\n\nOrganisation: {organization}\nPlan: {plan}\nSign in as: \
-		 {to}\n\nSign in at {origin}, or run `lk cloud login` in a terminal. {WAITLIST_SAFETY}\n"
+		"You're in\n\n{WAITLIST_LEAD}\n\nOrganisation: {organization}\nPlan: {plan}\nSign in \
+		 as: {to}\n\nSign in: {origin}\n\nOr run `{login}` in a terminal (`lk` is the leptoskit \
+		 command line). {WAITLIST_SAFETY}\n"
 	);
 	let preheader = format!("Your organisation {organization} is ready on the {plan} plan.");
 
@@ -409,8 +413,11 @@ pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origi
 			details.into_node(),
 			primary("Sign in", origin).into_node(),
 			fine("Or run ")
-				.child(chip("lk cloud login"))
-				.child(format!(" in a terminal. {}", held(WAITLIST_SAFETY)))
+				.child(chip(login))
+				.child(format!(
+					" in a terminal (`lk` is the leptoskit command line). {}",
+					held(WAITLIST_SAFETY)
+				))
 				.into_node(),
 		]),
 	);
@@ -422,6 +429,21 @@ pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origi
 		html: Some(render_html(&document)),
 	}
 }
+
+/// The command that signs a terminal in to the cloud at `origin`: the
+/// hosted one needs no `--url`.
+fn login_command(origin: &str) -> String {
+	let origin = origin.trim_end_matches('/');
+	if origin == "https://cloud.leptoskit.dev" {
+		"lk cloud login".to_owned()
+	} else {
+		format!("lk cloud login --url {origin}")
+	}
+}
+
+/// The invitation's fine print, in its HTML and plain text alike.
+const INVITATION_SAFETY: &str = "The link works once. If you weren't expecting this, you can ignore \
+                                 it.";
 
 /// What the waitlist email says first, in its HTML and plain text alike.
 const WAITLIST_LEAD: &str = "You're off the LeptosKit Cloud waitlist: your account is in, and \
@@ -437,7 +459,6 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 	let app = info.app_name;
 	let subject = format!("{app}: {}", info.title);
 	let message = in_console_words(info.message);
-	let text = message.clone().into_owned();
 	let is_alert = is_security_alert(info.title);
 	let stamp_tone = if is_alert {
 		StampTone::Alert
@@ -457,9 +478,9 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 	// advice itself in ink.
 	let guidance = advice.map(|advice| {
 		let label = if is_alert {
-			marked_label("!", "Didn't recognise this?", WARN, WARN_EDGE)
+			marked_label("!", ADVICE_LABEL, WARN, WARN_EDGE)
 		} else {
-			label_heading("Didn't recognise this?", INK_2)
+			label_heading(ADVICE_LABEL, INK_2)
 		};
 		well()
 			.class("my-5")
@@ -470,9 +491,11 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 			))
 	});
 
-	let account_cta = info.origin.map(|origin| {
-		let account_url = format!("{}/account", origin.trim_end_matches('/'));
-		primary("Open your account", &account_url).class(if guidance.is_some() {
+	let account_url = info
+		.origin
+		.map(|origin| format!("{}/account", origin.trim_end_matches('/')));
+	let account_cta = account_url.as_deref().map(|account_url| {
+		primary("Open your account", account_url).class(if guidance.is_some() {
 			"mt-1 mb-0"
 		} else {
 			"mt-6 mb-0"
@@ -480,13 +503,22 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 	});
 	// Locked, a new sign-in is refused until the lock ends: the account
 	// opens on a device that's still signed in.
-	let locked = (info.origin.is_some() && info.title.to_ascii_lowercase().contains("locked"))
-		.then(|| {
-			fine(
-				"Open it on a device you're still signed in on: signing in again waits for the lock to end.",
-			)
-			.class("mt-4")
-		});
+	const LOCKED: &str = "Open it on a device you're still signed in on: signing in again waits \
+	                      for the lock to end.";
+	let is_locked = info.origin.is_some() && info.title.to_ascii_lowercase().contains("locked");
+	let locked = is_locked.then(|| fine(LOCKED).class("mt-4"));
+
+	// The plain text says what the HTML says, in its order.
+	let mut text = format!("{}\n\n{summary}\n", info.title);
+	if let Some(advice) = advice {
+		text.push_str(&format!("\n{ADVICE_LABEL}\n{advice}\n"));
+	}
+	if let Some(account_url) = &account_url {
+		text.push_str(&format!("\nOpen your account: {account_url}\n"));
+	}
+	if is_locked {
+		text.push_str(&format!("\n{LOCKED}\n"));
+	}
 
 	// The preview says what happened; the advice is the email's to say.
 	let document = cloud_shell(
@@ -514,7 +546,8 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 
 /// Auth's notices say "sign out everywhere"; the console's Account names
 /// that button "Sign out other devices", so Cloud's emails say what the
-/// button says, and what it does to whoever made the change.
+/// button says, and what it does to whoever made the change. Each advice
+/// says only what the action it names really does.
 fn in_console_words(message: &str) -> Cow<'_, str> {
 	// Turned on by someone else, the authenticator is theirs, so its codes
 	// can't confirm it's you: a passkey signs in at the second step, and
@@ -523,8 +556,9 @@ fn in_console_words(message: &str) -> Cow<'_, str> {
 	// the people who run the cloud.
 	const TWO_STEP_ON: &str = "If you didn't turn this on, sign in and turn it off, then sign out \
 	                           everywhere.";
-	// Removing a passkey signs out every other device by itself.
-	const REMOVE_IT: &str = "remove it, and sign out everywhere.";
+	// Removing a passkey signs out every other device by itself (an email
+	// address's removal doesn't, so this is a passkey's advice only).
+	const REMOVE_PASSKEY: &str = "sign in, remove it, and sign out everywhere.";
 	// The device that made the change is the one left signed in.
 	const OTHERS_OUT: &str = "every other device was signed out";
 
@@ -537,16 +571,19 @@ fn in_console_words(message: &str) -> Cow<'_, str> {
 			 contact this cloud's operators.",
 		);
 	}
+	if words.contains("passkey") {
+		words = words.replace(
+			REMOVE_PASSKEY,
+			"sign in and remove it, which signs out every other device.",
+		);
+	}
 	words = words
-		.replace(REMOVE_IT, "remove it, which signs out every other device.")
-		.replace(
-			OTHERS_OUT,
-			"every device but the one that did it was signed out",
-		)
+		.replace(OTHERS_OUT, "every device but the one that did it was signed out")
 		.replace(
 			"sign out everywhere",
 			"sign out other devices, which signs out whoever did this",
-		);
+		)
+		.replace("contact support", "contact this cloud's operators");
 	if words == message {
 		Cow::Borrowed(message)
 	} else {
@@ -695,7 +732,7 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 	};
 
 	let summary_counts = summarize_change_counts(info.changes);
-	let text = format_env_changes_plain_text(info, &detected, &summary_counts);
+	let text = format_env_changes_plain_text(info, title, &detected, &summary_counts);
 
 	// What changed, under a heading of its own, so a reader moving by
 	// headings finds the facts apart from the advice: where, when, how
@@ -716,7 +753,9 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 	let key_rotation_note = info.key_rotated_without_previous_key.then(|| {
 		well()
 			.class("mb-5")
-			.child(marked_label("!", KEY_LABEL, WARN, WARN_EDGE).class("mb-1"))
+			// A fact about the check, so its label is quiet: the alert's one
+			// action is the advice's.
+			.child(label_heading(KEY_LABEL, INK_2).class("mb-1"))
 			.child(breaking(
 				Text(held(KEY_NOTE)).class(format!("m-0 text-[15px] leading-relaxed {INK}")),
 			))
@@ -776,6 +815,7 @@ const VALUES_NOTE: &str = "Variable values are never in this email, nor stored i
 
 fn format_env_changes_plain_text(
 	info: &EnvironmentVariablesChangedEmail<'_>,
+	title: &str,
 	detected: &str,
 	summary_counts: &str,
 ) -> String {
@@ -788,19 +828,16 @@ fn format_env_changes_plain_text(
 		EnvironmentVariableChangeKind::Removed => 2,
 	});
 	let mut text = String::new();
+	let _ = writeln!(text, "{title}");
+	let _ = writeln!(text);
 	let _ = writeln!(text, "{CONFIG_SUMMARY}");
 	let _ = writeln!(text);
 	let _ = writeln!(text, "{CHANGES_LABEL}");
-	let _ = writeln!(text, "Cloud:     {}", info.origin);
-	let _ = writeln!(text, "Detected:  {detected}");
-	let _ = writeln!(text, "Changes:   {summary_counts}");
+	let _ = writeln!(text, "Cloud: {}", info.origin);
+	let _ = writeln!(text, "Detected: {detected}");
+	let _ = writeln!(text, "Changes: {summary_counts}");
 	for change in ordered {
-		let _ = writeln!(
-			text,
-			"{:<10} {}",
-			format!("{}:", change.kind.badge_label()),
-			change.name
-		);
+		let _ = writeln!(text, "{}: {}", change.kind.badge_label(), change.name);
 	}
 	if info.key_rotated_without_previous_key {
 		let _ = writeln!(text);
@@ -832,7 +869,7 @@ fn changes_rows(changes: &[EnvironmentVariableChange]) -> Vec<Element> {
 				detail_divider(),
 				detail_row(
 					change.kind.badge_label(),
-					seams(&change.name, &['_'], &[]).class(format!("font-mono {INK}")),
+					seams(&change.name, &[], &['_']).class(format!("font-mono {INK}")),
 				),
 			]
 		})
@@ -1122,35 +1159,52 @@ fn marked_label(glyph: &str, text: &str, ink: &str, edge: &str) -> Element {
 
 /// `text` with places to break offered by `<wbr>`: after each of `after`
 /// and before each of `before` ("…@example.com" breaks before the `@`,
-/// a variable's name after each `_`), so a long address or name breaks
-/// at a seam, never inside a word.
+/// a `.` and a `-`), but never so that five characters or fewer are left
+/// alone (".com", "_FROM"). The runs between are held whole (no break
+/// after a hyphen of the browser's own), so a long address or name breaks
+/// at a seam, never inside a word; a run longer than a phone's line may
+/// still break inside, rather than run past the sheet.
 fn seams(text: &str, after: &[char], before: &[char]) -> Element {
-	let mut words = Span("");
+	const SHORTEST_TAIL: usize = 5;
+	let characters: Vec<char> = text.chars().collect();
+	let mut runs: Vec<String> = Vec::new();
 	let mut run = String::new();
-	for character in text.chars() {
-		if before.contains(&character) && !run.is_empty() {
-			words = words
-				.child(std::mem::take(&mut run))
-				.child(Element::void("wbr"));
+	for (index, &character) in characters.iter().enumerate() {
+		let rest = characters.len() - index;
+		if before.contains(&character) && !run.is_empty() && rest > SHORTEST_TAIL {
+			runs.push(std::mem::take(&mut run));
 		}
 		run.push(character);
-		if after.contains(&character) {
-			words = words
-				.child(std::mem::take(&mut run))
-				.child(Element::void("wbr"));
+		if after.contains(&character) && rest - 1 > SHORTEST_TAIL {
+			runs.push(std::mem::take(&mut run));
 		}
 	}
-	if run.is_empty() {
-		words
-	} else {
-		words.child(run)
+	if !run.is_empty() {
+		runs.push(run);
 	}
+	let mut words = Span("");
+	for (index, run) in runs.into_iter().enumerate() {
+		if index > 0 {
+			words = words.child(Element::void("wbr"));
+		}
+		words = if run.chars().count() <= WHOLE_UP_TO {
+			words.child(Span(run).style("white-space", "nowrap"))
+		} else {
+			words.child(run)
+		};
+	}
+	words
 }
 
 /// A host and its path ("cloud.example.com/acme"), breaking before a `.`
-/// and after a `/`, never inside a word.
+/// or a `/`, never inside a word.
 fn host(text: &str) -> Element {
-	seams(text, &['/'], &['.'])
+	url(text)
+}
+
+/// A web address after its `//`, with the seams print breaks one at.
+fn url(text: &str) -> Element {
+	seams(text, &['=', '&'], &['/', '.', '-', '_', '?', '#', '%'])
 }
 
 /// A preview line under the subject: whole sentences up to the 200
@@ -1209,7 +1263,12 @@ const WHOLE_UP_TO: usize = 24;
 /// reads as a stop or a hyphen and the next line reads as going on.
 fn whole(text: &str) -> Element {
 	if text.chars().count() <= WHOLE_UP_TO {
-		Span(text.replace(' ', "\u{a0}")).class("whitespace-nowrap")
+		// One box in the line: it moves to the next line whole, and breaks
+		// inside only where even a line of its own can't hold it (a narrow
+		// well, larger text), so it never runs past the sheet.
+		Span(text.replace(' ', "\u{a0}"))
+			.style("display", "inline-block")
+			.style("max-width", "100%")
 	} else {
 		seams(text, &[], &['@', '.', '-'])
 	}
@@ -1240,24 +1299,23 @@ fn primary(label: &str, href: &str) -> Element {
 }
 
 /// The link again, for a client whose button doesn't open: in a well, in
-/// the mono, ink over a coral line as every link is, breaking only at its
-/// seams (after `/`, `?`, `=`, `&` and `_`).
+/// the mono, ink over a coral line as every link is, breaking only where
+/// print breaks a web address: after its `//`, before a `/`, `.`, `-`,
+/// `_`, `?`, `#` or `%`, and after an `=` or `&`, so no line ends on what
+/// reads as a stop or a hyphen.
 fn link_well(link: &str) -> Element {
+	let (scheme, rest) = link
+		.split_once("//")
+		.map_or(("", link), |(scheme, rest)| (scheme, rest));
 	let mut words = breaking(Link("", link).class(format!(
 		"font-mono text-[13px] leading-relaxed {INK} {LINK_LINE}"
 	)));
-	let mut run = String::new();
-	for character in link.chars() {
-		run.push(character);
-		if matches!(character, '/' | '?' | '=' | '&' | '_') {
-			words = words
-				.child(std::mem::take(&mut run))
-				.child(Element::void("wbr"));
-		}
+	if !scheme.is_empty() {
+		words = words
+			.child(Span(format!("{scheme}//")).style("white-space", "nowrap"))
+			.child(Element::void("wbr"));
 	}
-	if !run.is_empty() {
-		words = words.child(run);
-	}
+	let words = words.child(url(rest));
 	well()
 		.class("mb-5 py-3")
 		.child(fine("Or open this link in your browser:").class("mb-1"))
@@ -1393,7 +1451,16 @@ mod tests {
 			"A new passkey can now sign in to your account. If you didn't add it, sign in, \
 			 remove it, and sign out everywhere.",
 		);
-		assert!(added.ends_with("sign in, remove it, which signs out every other device."));
+		assert!(added.ends_with("sign in and remove it, which signs out every other device."));
+		// Removing an address signs nobody out, so its advice keeps the
+		// sign-out.
+		let address = in_console_words(
+			"ana@work.example was added to your account. If you didn't add it, sign in, remove \
+			 it, and sign out everywhere.",
+		);
+		assert!(address.ends_with(
+			"sign in, remove it, and sign out other devices, which signs out whoever did this."
+		));
 		let removed = in_console_words(
 			"A passkey can no longer sign in to your account, and every other device was signed \
 			 out. If you didn't do this, sign in and sign out everywhere.",
@@ -1406,13 +1473,20 @@ mod tests {
 		);
 	}
 
-	/// `html` as it reads: no offered breaks, and plain spaces.
+	/// `html` as it reads: its words without tags (offered breaks and held
+	/// runs), and plain spaces.
 	fn read(html: &str) -> String {
-		html.replace("<wbr>", "")
-			.replace("<wbr/>", "")
-			.replace("<wbr />", "")
-			.replace('\u{a0}', " ")
-			.replace("&nbsp;", " ")
+		let mut words = String::with_capacity(html.len());
+		let mut in_tag = false;
+		for character in html.chars() {
+			match character {
+				'<' => in_tag = true,
+				'>' => in_tag = false,
+				other if !in_tag => words.push(other),
+				_ => {}
+			}
+		}
+		words.replace('\u{a0}', " ").replace("&nbsp;", " ")
 	}
 
 	#[test]
@@ -1454,7 +1528,7 @@ mod tests {
 		assert!(
 			rendered
 				.text
-				.contains("to add ada@example.com to your account.\n\nConfirmation code: 842917")
+				.contains("to add ada@example.com to your account.\n\nCode: 842917")
 		);
 		let html = rendered.html.expect("HTML version");
 		assert!(html.contains("Confirm your email"));
@@ -1503,8 +1577,8 @@ mod tests {
 			"ana@example.com asked you to set up single sign-on and directory sync for Acme Corp \
 			 on LeptosKit Cloud."
 		));
-		assert!(mail.text.contains("once you sign in with this address"));
-		assert!(mail.text.contains("You don't join Acme Corp by using it."));
+		assert!(mail.text.contains("Works for: "));
+		assert!(mail.text.contains("you don't join Acme Corp."));
 		let html = mail.html.expect("HTML version");
 		assert!(html.contains("Start setting up"));
 		assert!(

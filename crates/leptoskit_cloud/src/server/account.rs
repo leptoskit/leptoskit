@@ -341,7 +341,7 @@ async fn refuse_while_deploying(
 		return Err(rpc::Error::conflict(format!(
 			"deployment_in_flight: #{number} of `{project}/{environment}` is {doing}, and its \
 			 build carries the slug; change the slug once it's done (`lk cloud deployments --org \
-			 {} --project {project} --environment {environment}` shows it as it goes)",
+			 {} --project {project} --environment {environment}` lists it)",
 			organization.slug
 		)));
 	}

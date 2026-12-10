@@ -1189,8 +1189,11 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				None | Some("app") => &mut scale.app,
 				Some(service) => scale.services.get_mut(service).with_context(|| {
 					format!(
-						"{name} has no service named `{service}`. Its scale lists `app` and its \
-						 services; check `lk cloud env list`."
+						"`{}` has no process `{}`: its scale has `app` and its services, which `lk \
+						 cloud env list{}` lists.",
+						printable(name),
+						printable(service),
+						scope_flags(args)
 					)
 				})?,
 			};

@@ -3750,10 +3750,11 @@ fn status_and_deployments_read_as_the_console_says() {
 				"plan": "Hobby",
 				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
 							2026). Nothing new ships, and its environments stay stopped until 1 \
-							January or until this cloud's operators grant `acme` another plan. Their \
-							data, domains and secrets are kept. You can see the usage in the \
-							console's Billing (or with `lk cloud usage`). As one of them, `lk cloud \
-							operator plan grant acme --plan <plan>` grants it.",
+							January or until you or another operator grants `acme` another plan. \
+							Their data, domains and secrets are kept. You can see the usage in the \
+							console's Billing (or with `lk cloud usage`). You can grant `acme` \
+							another plan in the console's Operator, or with `lk cloud operator plan \
+							grant acme --plan <plan>`.",
 			})),
 		),
 		(

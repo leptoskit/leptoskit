@@ -114,14 +114,23 @@ pub fn refusal(typed: &str, message: &str) -> String {
 	} else if code.as_deref() == Some("deployment_in_flight") {
 		// The cloud names the deployment, then the command that follows
 		// it; here, its own words up to that, about the username.
-		let problem = crate::console::rpc_problem(&error);
-		let what = problem
-			.split(';')
-			.next()
-			.unwrap_or_default()
-			.trim_end_matches('.')
-			.replace("the slug", "your username")
-			.replace('`', "");
+		let message = crate::console::rpc_message(&error);
+		let problem = message.split_once(": ").map_or(message.as_str(), |(_, rest)| rest);
+		let what = quoted(
+			&problem
+				.split(';')
+				.next()
+				.unwrap_or_default()
+				.trim_end_matches('.')
+				.replace("the slug", "your username"),
+		);
+		// The cloud names a deployment by its number alone, which reads
+		// as a sentence's start only with the word before it.
+		let what = if what.starts_with('#') {
+			format!("deployment {what}")
+		} else {
+			what
+		};
 		format!("Your username wasn't changed: {what}. Change it once that's done.")
 	} else {
 		format!(
@@ -129,6 +138,22 @@ pub fn refusal(typed: &str, message: &str) -> String {
 			crate::console::rpc_problem(&error)
 		)
 	}
+}
+
+/// `text` with each pair of backticks as quotation marks, since the form
+/// says a refusal as one sentence with no code in it.
+fn quoted(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	let mut open = true;
+	for character in text.chars() {
+		if character == '`' {
+			out.push(if open { '\u{201c}' } else { '\u{201d}' });
+			open = !open;
+		} else {
+			out.push(character);
+		}
+	}
+	out
 }
 
 /// The username's row, or its field while it's open.
@@ -258,6 +283,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 							state
 								.refused
 								.set(Some(crate::console::UNREACHABLE.to_owned()));
+							state.reveal.request();
 						}
 						error => {
 							let message = crate::console::rpc_message(error);
@@ -266,6 +292,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 								state.problem.set(Some(refusal(&typed, &message)));
 							} else {
 								state.refused.set(Some(refusal(&typed, &message)));
+								state.reveal.request();
 							}
 						}
 					}),
@@ -354,7 +381,26 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 			),
 		],
 	)
-	.child(crate::components::problem_kept(form.refused.as_deref()))
+	.child(
+		crate::components::problem_kept(form.refused.as_deref())
+			.reveal_on(state.reveal, ScrollAlign::Nearest),
+	)
 	.role(Role::Form)
 	.accessibility_label("Change your username")
+}
+
+#[cfg(test)]
+mod tests {
+	#[test]
+	fn a_deployment_under_way_is_named_as_a_sentence_says_it() {
+		let message = "deployment_in_flight: #7 of `blog/production` is building, and its build \
+		               carries the slug; change the slug once it's done (`lk cloud deployments \
+		               --org ana --project blog --environment production` lists it)";
+
+		assert_eq!(
+			super::refusal("ana-lima", message),
+			"Your username wasn't changed: deployment #7 of \u{201c}blog/production\u{201d} is \
+			 building, and its build carries your username. Change it once that's done."
+		);
+	}
 }

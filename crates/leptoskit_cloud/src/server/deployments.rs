@@ -234,12 +234,12 @@ pub(crate) async fn refuse_in_flight(
 			DeploymentState::Queued | DeploymentState::Building
 		) {
 			format!(
-				"wait for it (`lk cloud deployments` shows it as it goes), or stop it with `lk \
+				"wait for it (`lk cloud deployments` lists it), or stop it with `lk \
 				 cloud cancel {}`",
 				row.number
 			)
 		} else {
-			"wait for it to finish: `lk cloud deployments` shows it as it goes".to_owned()
+			"wait for it to finish: `lk cloud deployments` lists it".to_owned()
 		};
 		return Err(rpc::Error::conflict(format!(
 			"deployment_in_flight: #{} of `{}` is {}{unknown}; {then}",
@@ -2275,7 +2275,7 @@ pub(crate) async fn cancel_deployment(
 		DeploymentState::Migrating | DeploymentState::RollingOut => {
 			return Err(rpc::Error::conflict(format!(
 				"not_cancellable: #{number} of `{name}` is {}, past where it can be stopped; wait \
-				 for it to finish: `lk cloud deployments` shows it as it goes",
+				 for it to finish: `lk cloud deployments` lists it",
 				row.state.0.name().replace('_', " ")
 			)));
 		}
@@ -2545,7 +2545,7 @@ pub(crate) async fn before_removal(
 		} else {
 			return Err(rpc::Error::conflict(format!(
 				"deployment_in_flight: #{} of `{}` is {}; wait for it to finish before deleting \
-				 the environment (`lk cloud deployments` shows it as it goes)",
+				 the environment (`lk cloud deployments` lists it)",
 				row.number,
 				environment.name,
 				row.state.0.name().replace('_', " ")

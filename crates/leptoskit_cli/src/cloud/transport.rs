@@ -130,12 +130,15 @@ fn scope_commands(text: &str, scope: &str) -> String {
 		}
 		out.push_str(part);
 		let quoted = index % 2 == 1;
-		// `lk cloud org members acme` names its organisation itself.
-		let names_its_organization = part.strip_prefix("lk cloud org ").is_some_and(|rest| {
-			rest.split(' ')
-				.nth(1)
-				.is_some_and(|word| !word.is_empty() && !word.starts_with('-'))
-		});
+		// `lk cloud org members acme` names its organisation itself, and an
+		// operator's command (`lk cloud operator plan grant acme`) works on
+		// the whole cloud, never in a project.
+		let names_its_organization = part.starts_with("lk cloud operator ")
+			|| part.strip_prefix("lk cloud org ").is_some_and(|rest| {
+				rest.split(' ')
+					.nth(1)
+					.is_some_and(|word| !word.is_empty() && !word.starts_with('-'))
+			});
 		if quoted
 			&& part.starts_with("lk cloud ")
 			&& !names_its_organization
@@ -697,9 +700,8 @@ mod scope_tests {
 			status: 409,
 			code: "deployment_in_flight".to_owned(),
 			message:
-				"#7 of `staging` is building; wait for it (`lk cloud deployments` shows it as \
-			          it goes), or stop it with `lk cloud cancel 7`; `lk cloud org members acme` \
-			          lists who"
+				"#7 of `staging` is building; wait for it (`lk cloud deployments` lists it), or \
+				 stop it with `lk cloud cancel 7`; `lk cloud org members acme` lists who"
 					.to_owned(),
 			scope: String::new(),
 			environment: String::new(),
@@ -710,8 +712,8 @@ mod scope_tests {
 				.in_environment(" --environment staging")
 				.to_string(),
 			"#7 of `staging` is building; wait for it (`lk cloud deployments --org acme \
-			 --environment staging` shows it as it goes), or stop it with `lk cloud cancel 7 --org \
-			 acme --environment staging`; `lk cloud org members acme` lists who."
+			 --environment staging` lists it), or stop it with `lk cloud cancel 7 --org acme \
+			 --environment staging`; `lk cloud org members acme` lists who."
 		);
 	}
 }

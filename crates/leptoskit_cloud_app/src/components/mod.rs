@@ -216,10 +216,11 @@ pub fn problem(text: impl Into<String>) -> Element {
 		.child(Alert(text.into()).class(style::FIELD_ERROR).class("flex-1"))
 }
 
-/// [`problem`] in a place kept for it over a form's buttons: always there,
-/// out of the flow while it has nothing to say, so the buttons under it
-/// keep their place in the page as it comes and goes, and the one pressed
-/// keeps focus; its words are an alert, said as they arrive.
+/// [`problem`] in a place kept for it by a form's buttons (over them, or
+/// after them where the field's own problem is over them): always there,
+/// out of the flow while it has nothing to say, so the buttons keep their
+/// place in the page as it comes and goes, and the one pressed keeps
+/// focus; its words are an alert, said as they arrive.
 pub fn problem_kept(text: Option<&str>) -> Element {
 	problem_kept_with(text, None)
 }
