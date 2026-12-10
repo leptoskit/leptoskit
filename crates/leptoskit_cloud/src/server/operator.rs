@@ -426,7 +426,7 @@ pub(crate) async fn set_cluster_facts(
 
 	if facts.postgres.is_none() && super::databases::on_cluster(cx.tx(), cluster.id).await? {
 		return Err(rpc::Error::conflict(format!(
-			"cluster_has_databases: environments keep a database on `{name}`'s Postgres server, \
+			"cluster_has_databases: environments keep a database on the Postgres server of `{name}`, \
 			 so its facts must say where it is"
 		)));
 	}
@@ -435,8 +435,8 @@ pub(crate) async fn set_cluster_facts(
 		for shard in super::databases::in_use_shards_on_cluster(cx.tx(), cluster.id).await? {
 			if postgres.resolve_shard(Some(&shard)).is_none() {
 				return Err(rpc::Error::conflict(format!(
-					"cluster_has_databases: environments keep a database on `{name}`'s Postgres \
-					 shard `{shard}`, so its facts must keep that shard"
+					"cluster_has_databases: environments keep a database on shard `{shard}` of \
+					 the Postgres server of `{name}`, so its facts must keep that shard"
 				)));
 			}
 		}
@@ -453,8 +453,8 @@ pub(crate) async fn set_cluster_facts(
 
 	if facts.postgres.is_none() && super::notifications::on_cluster(cx.tx(), cluster.id).await? {
 		return Err(rpc::Error::conflict(format!(
-			"cluster_has_databases: environments keep a notifications database on `{name}`'s \
-			 Postgres server, so its facts must say where it is"
+			"cluster_has_databases: environments keep a notifications database on the \
+			 Postgres server of `{name}`, so its facts must say where it is"
 		)));
 	}
 

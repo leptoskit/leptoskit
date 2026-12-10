@@ -152,7 +152,7 @@ impl std::error::Error for Rejected {}
 
 /// The server's words for a refusal, printable and on one line, as a
 /// sentence: a capital first and a full stop last.
-fn sentence(server: &str) -> String {
+pub(super) fn sentence(server: &str) -> String {
 	let server = super::printable(server).replace('\n', " ");
 	let server = server.trim().trim_end_matches('.');
 	let mut letters = server.chars();

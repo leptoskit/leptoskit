@@ -90,7 +90,7 @@ fn priced<'s>(
 /// `organization`'s plan as people see it named: the catalogue's name for
 /// it ("Hobby"), or its slug as a name when the catalogue has none, as
 /// the console names it.
-fn plan_called(shipping: &Shipping, organization: &Org) -> String {
+pub(crate) fn plan_called(shipping: &Shipping, organization: &Org) -> String {
 	priced(shipping, organization).map_or_else(
 		|_| {
 			let mut letters = organization.plan.chars();
@@ -905,8 +905,8 @@ fn at_the_cap(slug: &str, plan: &Plan, pays_nothing: bool) -> String {
 		)
 	} else {
 		format!(
-			"`{slug}`'s usage this month ({month}) has reached its spend cap beyond what the \
-			 {name} plan includes"
+			"the usage of `{slug}` this month ({month}) has reached its spend cap beyond what \
+			 the {name} plan includes"
 		)
 	}
 }
@@ -1069,7 +1069,7 @@ pub(crate) fn stopped_over_limits(
 		),
 	};
 	rpc::Error::conflict(format!(
-		"plan_limit_exceeded: `{name}` asks for more than `{slug}`'s {plan} plan allows: \
+		"plan_limit_exceeded: `{name}` asks for more than the {plan} plan of `{slug}` allows: \
 		 {change}. It starts again once every process fits, {}",
 		if sells {
 			format!("or once `{slug}` moves to a plan that allows this one")
@@ -1130,6 +1130,29 @@ pub(crate) async fn refuse_another_organization(
 	shipping: &Shipping,
 	account: Id<Account>,
 ) -> rpc::Result<()> {
+	match organization_room(db, shipping, account).await? {
+		Some(room) if room.full() => Err(rpc::Error::forbidden(format!(
+			"quota_exceeded: {} ({}): {}",
+			room.at_limit(),
+			room.counted(),
+			room.way_on()
+		))),
+		_ => Ok(()),
+	}
+}
+
+/// How many unpaid organisations `account` may make and has made
+/// ([`refuse_another_organization`]'s count), or `None` where the
+/// starting plan sets no limit.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn organization_room(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	account: Id<Account>,
+) -> rpc::Result<Option<crate::account::OrganizationRoom>> {
 	let plan = super::personal::STARTING_PLAN;
 	let Some(limit) = shipping
 		.catalogue
@@ -1137,7 +1160,7 @@ pub(crate) async fn refuse_another_organization(
 		.and_then(|catalogue| catalogue.plan(plan))
 		.and_then(|plan| plan.limits.organizations)
 	else {
-		return Ok(());
+		return Ok(None);
 	};
 	let made: Vec<Id<Organization>> = crate::tables::Tenant::query()
 		.filter(|row| row.created_by.eq(account))
@@ -1186,27 +1209,19 @@ pub(crate) async fn refuse_another_organization(
 		.count();
 	let count = u64::try_from(count).unwrap_or(u64::MAX);
 
-	if count >= limit {
-		let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
-		let starting = shipping
-			.catalogue
-			.as_ref()
-			.and_then(|catalogue| catalogue.plan(plan))
-			.map_or_else(|| plan.to_owned(), |plan| plan.name.clone());
-		return Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: you can have {limit} organisation{} without a paid subscription (on \
-			 the {starting} plan or by grant), your personal one included, and you have that many: \
-			 {}",
-			if limit == 1 { "" } else { "s" },
-			if sells {
-				"a subscription for one of them, in the console's Billing, lets you make another"
-			} else {
-				"ask this cloud's operators for another"
-			},
-		)));
-	}
+	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
+	let starting = shipping
+		.catalogue
+		.as_ref()
+		.and_then(|catalogue| catalogue.plan(plan))
+		.map_or_else(|| plan.to_owned(), |plan| plan.name.clone());
 
-	Ok(())
+	Ok(Some(crate::account::OrganizationRoom {
+		limit,
+		made: count,
+		plan: starting,
+		sells,
+	}))
 }
 
 /// `Forbidden` (`quota_exceeded`) when `organization` has as many projects
@@ -1239,10 +1254,14 @@ pub(crate) async fn refuse_another_project(
 	if count >= limit {
 		let slug = &organization.slug;
 		return Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: `{slug}`'s {} plan allows {limit} project{}, and it has {count}: \
-			 delete one it no longer needs (`lk cloud project list` lists them), or {}",
-			plan_called(shipping, organization),
-			if limit == 1 { "" } else { "s" },
+			"quota_exceeded: {}: delete one it no longer needs (`lk cloud project list` lists \
+			 them), or {}",
+			crate::billing::projects_at_limit(
+				&organization.name,
+				count,
+				limit,
+				&plan_called(shipping, organization)
+			),
 			way_to_more(shipping, slug),
 		)));
 	}
@@ -1388,8 +1407,8 @@ pub(crate) fn refuse_changed_scale_above_plan(
 					// A service over only for staying awake sleeps as the
 					// app does: the command says it whole.
 					return Err(rpc::Error::forbidden(format!(
-						"quota_exceeded: `{name}` asks for {}, and `{slug}`'s {plan} plan allows \
-						 {}; {} fits, {other}",
+						"quota_exceeded: `{name}` asks for {}, and the {plan} plan of `{slug}` \
+						 allows {}; {} fits, {other}",
 						list(&asks),
 						list(&allows),
 						update(environment),
@@ -1409,7 +1428,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 			}
 		};
 		Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: `{name}` asks for {}, and `{slug}`'s {plan} plan allows {}; {way}",
+			"quota_exceeded: `{name}` asks for {}, and the {plan} plan of `{slug}` allows {}; {way}",
 			list(&asks),
 			list(&allows),
 		)))
@@ -1492,13 +1511,13 @@ pub(crate) async fn refuse_another_domain(
 		let slug = &organization.slug;
 		return Err(rpc::Error::forbidden(if limit == 0 {
 			format!(
-				"quota_exceeded: custom domains aren't part of `{slug}`'s {} plan: to add one, {}",
+				"quota_exceeded: custom domains aren't part of the {} plan of `{slug}`: to add one, {}",
 				plan_called(shipping, organization),
 				way_to_more(shipping, slug),
 			)
 		} else {
 			format!(
-				"quota_exceeded: `{slug}`'s {} plan allows {limit} custom domain{}, and it has \
+				"quota_exceeded: the {} plan of `{slug}` allows {limit} custom domain{}, and it has \
 				 that many over all its projects: remove one it no longer needs (`lk cloud domain \
 				 list` lists an environment's), or {}",
 				plan_called(shipping, organization),

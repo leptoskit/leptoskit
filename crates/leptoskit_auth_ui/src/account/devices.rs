@@ -220,8 +220,9 @@ pub(crate) fn browser_name(
 	Some(messages.device_name(browser?, major, os?))
 }
 
-/// Where something came from, such as "Lagos, NG · 203.0.113.9", when the
-/// server knows.
+/// Where something came from, such as "Lagos, NG (203.0.113.9)", when the
+/// server knows: the address in brackets after the place, so a line joining
+/// it to others with commas reads as one part.
 pub(crate) fn whereabouts(place: Option<&Place>, ip_address: Option<&str>) -> Option<String> {
 	let place = place
 		.map(|place| {
@@ -232,10 +233,9 @@ pub(crate) fn whereabouts(place: Option<&Place>, ip_address: Option<&str>) -> Op
 				.join(", ")
 		})
 		.filter(|place| !place.is_empty());
-	let parts: Vec<String> = place
-		.into_iter()
-		.chain(ip_address.map(str::to_owned))
-		.collect();
-
-	(!parts.is_empty()).then(|| parts.join(" · "))
+	match (place, ip_address) {
+		(Some(place), Some(address)) => Some(format!("{place} ({address})")),
+		(Some(place), None) => Some(place),
+		(None, address) => address.map(str::to_owned),
+	}
 }

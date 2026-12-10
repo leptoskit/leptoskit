@@ -86,17 +86,37 @@ pub(crate) async fn environment_status(
 			"idle_hibernation" => Some(SuspendReason::IdleHibernation),
 			_ => None,
 		});
+	let shipping = super::services(cx.context())?.shipping();
 	let past_the_cap = match suspended {
 		Some(SuspendReason::SpendCapReached) => Some(
-			super::billing::past_the_cap(
-				cx.db(),
-				super::services(cx.context())?.shipping(),
-				&access.organization,
-			)
-			.await?,
+			super::billing::past_the_cap(cx.db(), shipping, &access.organization).await?,
 		),
 		_ => None,
 	};
+	// Why the cloud stopped it and how it starts again, in the words of
+	// the refusal a deployment to it gets, so the command line says what
+	// the server does.
+	let stopped = match suspended {
+		Some(SuspendReason::SpendCapReached) => Some(
+			super::billing::stopped_at_cap(cx.db(), shipping, &access.organization).await?,
+		),
+		Some(SuspendReason::PlanLimitExceeded) => Some(super::billing::stopped_over_limits(
+			shipping,
+			&access.organization,
+			&environment,
+		)),
+		_ => None,
+	}
+	.map(|refusal| {
+		let message = refusal.message();
+		message
+			.split_once(": ")
+			.map_or(message, |(_, words)| words)
+			.to_owned()
+	});
+	let plan = suspended
+		.is_some()
+		.then(|| super::billing::plan_called(shipping, &access.organization));
 	// A saved scale waits for the next deployment when it changed after
 	// the newest release it runs or is starting was made: the release a
 	// scale change queues is made in the same transaction, after it.
@@ -120,6 +140,8 @@ pub(crate) async fn environment_status(
 		cluster,
 		suspended,
 		past_the_cap,
+		plan,
+		stopped,
 		scale_pending,
 		hostname: placement.map(|placement| placement.hostname),
 		reported_at: report.map(|report| report.reported_at),

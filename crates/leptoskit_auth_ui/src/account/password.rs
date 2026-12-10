@@ -152,8 +152,10 @@ impl PasswordState {
 								&[RULES_ID],
 							),
 						)
-						.child(Text(rules).id(RULES_ID).class(appearance.class(Part::Hint)))
-						.children(wrong.said()),
+						// What went wrong right under the field, above the
+						// rules: read in the order the description gives.
+						.children(wrong.said())
+						.child(Text(rules).id(RULES_ID).class(appearance.class(Part::Hint))),
 					)
 					.child(
 						View()

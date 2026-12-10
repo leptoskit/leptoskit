@@ -2474,7 +2474,7 @@ pub(crate) async fn before_removal(
 
 	if unsettled {
 		return Err(rpc::Error::conflict(format!(
-			"deployment_in_flight: `{}`'s cluster is still applying or removing a release, or \
+			"deployment_in_flight: the cluster of `{}` is still applying or removing a release, or \
 			 backing up or restoring its database, or it is publishing to a store, or an operator \
 			 hasn't reconciled one; wait for it before deleting the environment",
 			environment.name

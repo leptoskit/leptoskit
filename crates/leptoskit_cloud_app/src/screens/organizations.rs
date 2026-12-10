@@ -16,7 +16,6 @@ use crate::components::Kind;
 use crate::components::field_focused;
 use crate::components::focus_ring;
 use crate::components::plain_button;
-use crate::components::problem;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::rpc_code;
@@ -67,6 +66,15 @@ pub fn slug_for(name: &str, typed: Option<&str>) -> (String, Option<String>) {
 	(slug, problem)
 }
 
+/// `words` with a capital first.
+fn capitalised(words: &str) -> String {
+	let mut letters = words.chars();
+	letters
+		.next()
+		.map(|first| first.to_uppercase().chain(letters).collect())
+		.unwrap_or_default()
+}
+
 /// The form for a new organisation, as it stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Form {
@@ -83,6 +91,9 @@ pub struct Form {
 	pub creating: bool,
 	/// Why making it failed.
 	pub problem: Option<String>,
+	/// At the limit of organisations one person may make, said before
+	/// anyone types: how many, and what makes room.
+	pub full: Option<String>,
 }
 
 /// Everything the page shows.
@@ -107,14 +118,36 @@ impl OrganizationsPage {
 			let slug_refused = refused
 				.as_ref()
 				.is_some_and(|error| rpc_code(error).as_deref() == Some("slug_taken"));
+			let room = match console.me() {
+				Load::Ready(me) => me.organization_room.filter(|room| room.full()),
+				_ => None,
+			};
+			let at_limit = room.as_ref().map(|room| room.at_limit());
 			Form {
+				full: room.map(|room| {
+					format!(
+						"{} ({}), so a new one would be refused. To make room, {}.",
+						capitalised(&room.at_limit()),
+						room.counted(),
+						room.way_on()
+					)
+				}),
 				name,
 				slug_problem: slug_problem.or_else(|| slug_refused.then(|| slug_taken(&slug))),
 				slug_refused,
 				slug,
 				creating: new.create.is_pending(),
 				problem: refused.filter(|_| !slug_refused).map(|error| {
-					format!("The organisation wasn't created. {}", rpc_problem(&error))
+					match (rpc_code(&error).as_deref(), &at_limit) {
+						// The way on is said over the form.
+						(Some("quota_exceeded"), Some(at_limit)) => {
+							format!(
+								"The organisation wasn't created: {at_limit}. What makes room \
+								 is said above."
+							)
+						}
+						_ => format!("The organisation wasn't created. {}", rpc_problem(&error)),
+					}
 				}),
 			}
 		});
@@ -385,12 +418,20 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			EventOutcome::Unhandled
 		}
 	});
+	// At the limit it would be refused: it stays pressable, but isn't the
+	// form's loudest thing, and says why as it's reached.
+	let at_limit = form.full.is_some();
 	let create_button = plain_button(
-		Kind::Primary,
+		if at_limit { Kind::Secondary } else { Kind::Primary },
 		"Create organisation",
 		form.creating.then_some("Creating…"),
 		create,
 	);
+	let create_button = if at_limit {
+		create_button.aria_described_by(["organization-full-said"])
+	} else {
+		crate::components::raised(create_button)
+	};
 
 	View()
 		.class(style::CARD)
@@ -405,6 +446,11 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 						.class(style::SECONDARY),
 				),
 		)
+		// At the limit, before anyone types: Create would be refused.
+		.children(form.full.as_ref().map(|full| {
+			crate::components::status_said(crate::components::Tone::Warn, "At the limit:", full)
+				.id("organization-full-said")
+		}))
 		.child(field_focused("organization-name", "Name", name, name_problem.as_deref()))
 		.child(super::new_project::slug_field(
 			// A problem a press brought to light moved focus to the field,
@@ -431,15 +477,12 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 					.class(style::SLUG_PATH),
 				),
 		))
-		.children(form.problem.as_ref().map(|text| problem(text.clone())))
+		// Kept in place, so the button under it keeps focus as it comes.
+		.child(crate::components::problem_kept(form.problem.as_deref()))
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-3")
-				.child(focus_ring(
-					console.focus,
-					"organization-create",
-					crate::components::raised(create_button),
-				))
+				.child(focus_ring(console.focus, "organization-create", create_button))
 				.child(focus_ring(
 					console.focus,
 					"organization-cancel",

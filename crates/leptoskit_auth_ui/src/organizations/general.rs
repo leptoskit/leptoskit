@@ -39,6 +39,7 @@ use crate::parts::FieldRefusal;
 use crate::parts::field;
 use crate::parts::form_problem;
 use crate::parts::on_enter;
+use crate::parts::on_enter_in;
 use crate::parts::pressed;
 use crate::parts::notice;
 use crate::parts::problem;
@@ -210,13 +211,15 @@ impl GeneralState {
 		// where the screen's context is.
 		let words = messages.clone();
 		let save = move || this.save(id, &current, words.as_ref());
-		let input = |label: String, value: String, signal: RwSignal<Option<String>>| {
+		// Enter in one field while another's refused moves focus there:
+		// each says which it is ([`on_enter_in`]).
+		let input = |label: String, value: String, signal: RwSignal<Option<String>>, refusal| {
 			TextInput()
 				.aria_label(label)
 				.value(signal.get_untracked().unwrap_or(value))
 				.on_change(move |text| signal.set(Some(text.to_owned())))
 				.submit_label(SubmitLabel::Go)
-				.on_key(on_enter(save.clone()))
+				.on_key(on_enter_in(refusal, save.clone()))
 				.class(appearance.class(Part::Input))
 		};
 		// What went wrong: a name or a short name refused is said under its
@@ -251,6 +254,7 @@ impl GeneralState {
 							messages.organization_name_label(),
 							organization.name.clone(),
 							self.name,
+							NAME_PROBLEM_ID,
 						)
 						.aria_required(true)
 						.autocomplete("organization")
@@ -265,6 +269,7 @@ impl GeneralState {
 							messages.organization_slug_label(),
 							organization.slug.clone(),
 							self.slug,
+							SLUG_PROBLEM_ID,
 						)
 						.aria_required(true)
 						.focus_on(self.slug_focus)
@@ -283,6 +288,7 @@ impl GeneralState {
 							messages.organization_logo_label(),
 							organization.image_url.clone().unwrap_or_default(),
 							self.image,
+							"",
 						)
 						.keyboard(Keyboard::Url)
 						.autocomplete("url"),

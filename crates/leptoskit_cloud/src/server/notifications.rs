@@ -259,7 +259,7 @@ pub(crate) async fn ensure(
 		// An environment stays on its cluster, and its tenant with it.
 		if row.cluster_id != cluster {
 			return Err(rpc::Error::conflict(format!(
-				"notifications_moved: `{}`'s notifications are on another cluster than its \
+				"notifications_moved: the notifications of `{}` are on another cluster than its \
 				 deployments; ask the operator",
 				environment.name
 			)));
@@ -771,7 +771,7 @@ pub(crate) async fn credentials(
 	// A row whose owners aren't the release's is never opened for it.
 	if row.organization_id != organization.id || row.cluster_id != cluster || row.removing {
 		return Ok(Err(format!(
-			"`{}`'s notifications aren't on this release's cluster",
+			"the notifications of `{}` aren't on this release's cluster",
 			environment.name
 		)));
 	}

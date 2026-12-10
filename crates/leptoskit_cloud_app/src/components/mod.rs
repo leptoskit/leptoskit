@@ -192,6 +192,30 @@ pub fn problem(text: impl Into<String>) -> Element {
 		.child(Alert(text.into()).class(style::FIELD_ERROR).class("flex-1"))
 }
 
+/// [`problem`] in a place kept for it over a form's buttons: always there,
+/// out of the flow while it has nothing to say, so the buttons under it
+/// keep their place in the page as it comes and goes, and the one pressed
+/// keeps focus; its words are an alert, said as they arrive.
+pub fn problem_kept(text: Option<&str>) -> Element {
+	View()
+		.class(if text.is_some() {
+			"flex-row items-start gap-2"
+		} else {
+			"absolute h-px w-px overflow-hidden"
+		})
+		.class(Tone::Bad.text())
+		.child(
+			View()
+				.class("h-6 shrink-0 justify-center")
+				.children(text.map(|_| glyph(ICON_CROSS_PATH))),
+		)
+		.child(
+			Alert(text.unwrap_or_default().to_owned())
+				.class(style::FIELD_ERROR)
+				.class("flex-1"),
+		)
+}
+
 /// [`problem`] for a field that focus is moved to with it: the field's
 /// description says it as focus arrives, so it isn't an alert as well,
 /// which would be heard twice.
@@ -512,7 +536,7 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		let mut words = part.trim_end();
 		if let Some(before) = code.take() {
 			let glued = words
-				.find(|character: char| !".,;:!?)'’s".contains(character))
+				.find(|character: char| !".,;:!?)'’".contains(character))
 				.unwrap_or(words.len());
 			pieces.push(Piece::Chip(
 				before,

@@ -59,6 +59,7 @@ use crate::parts::on_enter;
 use crate::parts::notice;
 use crate::parts::CODE_REFUSALS;
 use crate::parts::FieldRefusal;
+use crate::parts::ResendWait;
 use crate::parts::form_problem;
 use crate::parts::pressed;
 use crate::parts::problem;
@@ -88,6 +89,8 @@ const DOMAIN_HINT_ID: &str = "lk-domain-hint";
 const VERIFY_PROBLEM_ID: &str = "lk-domain-verify-problem";
 const VERIFY_HINT_ID: &str = "lk-domain-verify-hint";
 const NOTICE_ID: &str = "lk-domains-notice";
+/// Where the code went, over the Code field, which it describes.
+const SENT_ID: &str = "lk-domain-code-sent";
 
 /// How people at a domain may join, in the order its menu offers them.
 const ENROLLMENTS: [DomainEnrollment; 3] = [
@@ -142,6 +145,8 @@ pub(super) struct DomainsState {
 	/// How many codes went to the address being verified: past the first,
 	/// the notice says a new one went.
 	sends: RwSignal<u32>,
+	/// The wait before another code may go to the same address.
+	wait: ResendWait,
 	/// The domain whose Verify takes focus back as its ways to verify
 	/// close.
 	verify_of: RwSignal<Option<Id<OrganizationDomain>>>,
@@ -194,6 +199,7 @@ impl DomainsState {
 			refused: RwSignal::new(None),
 			said: RwSignal::new(None),
 			sends: RwSignal::new(0),
+			wait: ResendWait::new(),
 			verify_of: RwSignal::new(None),
 			verify_focus: FocusRequest::new(),
 			verify_back: FocusRequest::new(),
@@ -249,15 +255,10 @@ impl DomainsState {
 			}
 		}
 
-		// One slot says what happened: a code sent, or a domain verified.
-		let sent = self
-			.verifying
-			.get()
-			.and_then(|(_, step)| match step {
-				Step::Code(email) if self.sends.get() > 1 => Some(messages.new_code_sent(&email)),
-				Step::Code(email) => Some(messages.domain_code_sent(&email)),
-				Step::Address => None,
-			});
+		// One slot says what happened: a domain verified, removed or
+		// changed. Where a code went is the code form's own words, which
+		// its field names as its description: focus moves there as a code
+		// is sent, so they're read once, not announced here as well.
 		// First, so it keeps its place however many domains there are, and
 		// its words are announced when they come.
 		let said = self.said.get().map(|said| match said {
@@ -272,7 +273,6 @@ impl DomainsState {
 				self.verified
 					.get()
 					.map(|domain| messages.domain_verified(&domain))
-					.or(sent)
 					.or(said),
 			)
 			.id(NOTICE_ID),
@@ -415,13 +415,10 @@ impl DomainsState {
 				let wrong =
 					FieldRefusal::of(self.refused.get().as_ref(), ADDRESS_REFUSALS, VERIFY_PROBLEM_ID);
 
+				// The field, what went wrong with it, then its hint, as
+				// every field reads: in the order its description gives.
 				View()
 					.class(appearance.class(Part::Form))
-					.child(
-						Text(messages.domain_email_hint(&name))
-							.id(VERIFY_HINT_ID)
-							.class(appearance.class(Part::Hint)),
-					)
 					.child(
 						field(
 							label.clone(),
@@ -441,7 +438,12 @@ impl DomainsState {
 								&[VERIFY_HINT_ID],
 							),
 						)
-						.children(wrong.said()),
+						.children(wrong.said())
+						.child(
+							Text(messages.domain_email_hint(&name))
+								.id(VERIFY_HINT_ID)
+								.class(appearance.class(Part::Hint)),
+						),
 					)
 					.child(
 						View().class(appearance.class(Part::RowActions)).child(
@@ -457,21 +459,27 @@ impl DomainsState {
 						),
 					)
 			}
-			Step::Code(_) => {
+			Step::Code(email) => {
 				let code = self.code;
 				let label = messages.code_label();
 				let confirming = self.confirm.is_pending();
 				let send = move || this.confirm(organization, id);
 				let wrong =
 					FieldRefusal::of(self.refused.get().as_ref(), CODE_REFUSALS, VERIFY_PROBLEM_ID);
+				let sent = if self.sends.get() > 1 {
+					messages.new_code_sent(&email)
+				} else {
+					messages.domain_code_sent(&email)
+				};
 
 				View()
 					.class(appearance.class(Part::Form))
+					.child(Text(sent).id(SENT_ID).class(appearance.class(Part::Hint)))
 					.child(
 						field(
 							label.clone(),
-							// Described by the notice that says where the code
-							// went.
+							// Described by the words over it that say where
+							// the code went.
 							wrong.mark(
 								TextInput()
 									.aria_label(label)
@@ -487,7 +495,7 @@ impl DomainsState {
 									.on_key(on_enter(send))
 									.focus_on(self.verify_focus)
 									.class(appearance.class(Part::CodeInput)),
-								&[NOTICE_ID],
+								&[SENT_ID],
 							),
 						)
 						.children(wrong.said()),
@@ -509,10 +517,11 @@ impl DomainsState {
 						.child(
 							Button(messages.send_new_code())
 								.aria_busy(busy)
-								.on_press(move || this.send_code(organization, id))
+								.on_press(self.wait.press(move || this.send_code(organization, id)))
 								.class(appearance.class(Part::LinkButton)),
 						),
 					)
+					.child(self.wait.status())
 			}
 		});
 		let checking = self.check.is_pending();
@@ -842,6 +851,7 @@ impl DomainsState {
 				.on_success(move |_| {
 					this.code.set(String::new());
 					this.sends.update(|sends| *sends += 1);
+					this.wait.sent();
 					this.verifying
 						.set(Some((domain, Step::Code(email.clone()))));
 					// The address field gives way to the code's.

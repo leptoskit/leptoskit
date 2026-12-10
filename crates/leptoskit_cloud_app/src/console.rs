@@ -313,7 +313,7 @@ pub struct SignInFlow {
 	pub code_problem: RwSignal<Option<String>>,
 	/// Seconds until another code can be sent.
 	pub resend_in: RwSignal<u32>,
-	/// What a press of "Send another code" during the wait said: how long
+	/// What a press of "Send a new code" during the wait said: how long
 	/// is left, as it was then.
 	pub wait_note: RwSignal<Option<String>>,
 	/// The provider being opened, by ID.

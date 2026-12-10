@@ -113,6 +113,13 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		_ => true,
 	};
 	let waitlisted = !admitted && super::waitlist::is_waiting(cx.db(), account).await?;
+	// Only a person makes organisations.
+	let organization_room = match caller {
+		Caller::Person { .. } => {
+			super::billing::organization_room(cx.db(), services.shipping(), account).await?
+		}
+		_ => None,
+	};
 
 	Ok(WhoAmI {
 		account: account.uuid(),
@@ -123,6 +130,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		waitlisted,
 		organizations,
 		token,
+		organization_room,
 	})
 }
 

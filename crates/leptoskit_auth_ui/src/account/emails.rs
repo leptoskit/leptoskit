@@ -18,6 +18,7 @@ use leptoskit_native::Capitalize;
 use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
+use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
 use leptoskit_query::MutateCallbacks;
@@ -38,6 +39,7 @@ use crate::Element as Part;
 use crate::parts::CODE_REFUSALS;
 use crate::parts::EMAIL_REFUSALS;
 use crate::parts::FieldRefusal;
+use crate::parts::ResendWait;
 use crate::parts::field;
 use crate::parts::form_problem;
 use crate::parts::on_enter;
@@ -93,6 +95,8 @@ pub(crate) struct EmailsState {
 	/// How many codes went to the address being added: past the first,
 	/// the notice says a new one went.
 	sends: RwSignal<u32>,
+	/// The wait before another code may go to the same address.
+	wait: ResendWait,
 	/// Moves focus to the open form's field: as it opens, as it moves on
 	/// to the code, and when what was typed is refused.
 	field_focus: FocusRequest,
@@ -104,6 +108,8 @@ pub(crate) struct EmailsState {
 /// The id of the section's notice, which the open form's field names as
 /// its description.
 const NOTICE_ID: &str = "lk-emails-notice";
+/// Where the code went, over the Code field, which it describes.
+const SENT_ID: &str = "lk-emails-code-sent";
 /// The id of what went wrong with the open form, under its field.
 const PROBLEM_ID: &str = "lk-emails-problem";
 
@@ -126,6 +132,7 @@ impl EmailsState {
 			notice: RwSignal::new(None),
 			problem: RwSignal::new(None),
 			sends: RwSignal::new(0),
+			wait: ResendWait::new(),
 			field_focus: FocusRequest::new(),
 			opener_focus: FocusRequest::new(),
 		}
@@ -151,19 +158,16 @@ impl EmailsState {
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
 		}
 
-		// One slot says what happened: a code sent, or an address added.
-		// It sits just above the form, so "We sent a code" is read with
-		// the Code field it's about, which names it as its description.
-		let said = match (self.notice.get(), self.adding.get()) {
-			(Some(Added::Address(email)), _) => Some(messages.email_added(&email)),
-			(Some(Added::Merge), _) => Some(messages.email_on_another_account()),
-			(Some(Added::Primary(email)), _) => Some(messages.email_made_primary(&email)),
-			(Some(Added::Removed(email)), _) => Some(messages.email_removed(&email)),
-			(None, Adding::Code(email)) if self.sends.get() > 1 => {
-				Some(messages.new_code_sent(&email))
-			}
-			(None, Adding::Code(email)) => Some(messages.code_sent(&email)),
-			(None, _) => None,
+		// One slot says what happened to the addresses. Where a code went
+		// is the code form's own words, which its field names as its
+		// description: focus moves there as a code is sent, so they're
+		// read once, not announced here as well.
+		let said = match self.notice.get() {
+			Some(Added::Address(email)) => Some(messages.email_added(&email)),
+			Some(Added::Merge) => Some(messages.email_on_another_account()),
+			Some(Added::Primary(email)) => Some(messages.email_made_primary(&email)),
+			Some(Added::Removed(email)) => Some(messages.email_removed(&email)),
+			None => None,
 		};
 		body.push(notice(said).id(NOTICE_ID));
 		// With a form open, what went wrong is said in it (`adding`);
@@ -284,14 +288,20 @@ impl EmailsState {
 					))
 					.children(form_problem(EMAIL_REFUSALS))
 			}
-			Adding::Code(_) => {
+			Adding::Code(email) => {
 				let code = self.code;
 				let label = messages.code_label();
 				let confirming = self.confirm.is_pending();
 				let wrong = FieldRefusal::of(refused.as_ref(), CODE_REFUSALS, PROBLEM_ID);
+				let sent = if self.sends.get() > 1 {
+					messages.new_code_sent(&email)
+				} else {
+					messages.code_sent(&email)
+				};
 
 				View()
 					.class(appearance.class(Part::Form))
+					.child(Text(sent).id(SENT_ID).class(appearance.class(Part::Hint)))
 					.child(field(
 						label.clone(),
 						wrong.mark(
@@ -309,7 +319,7 @@ impl EmailsState {
 							.on_key(on_enter(move || this.confirm()))
 							.focus_on(self.field_focus)
 							.class(appearance.class(Part::CodeInput)),
-						&[NOTICE_ID],
+						&[SENT_ID],
 					)).children(wrong.said()))
 					// Another code to the same address, beside Cancel, as
 					// the sign-in page offers it beside its other way.
@@ -327,10 +337,11 @@ impl EmailsState {
 						.child(
 							Button(messages.send_new_code())
 								.aria_busy(self.add.is_pending())
-								.on_press(move || this.send())
+								.on_press(self.wait.press(move || this.send()))
 								.class(appearance.class(Part::LinkButton)),
 						),
 					)
+					.child(self.wait.status())
 					.children(form_problem(CODE_REFUSALS))
 			}
 		}
@@ -411,6 +422,7 @@ impl EmailsState {
 				.on_success(move |_| {
 					this.code.set(String::new());
 					this.sends.update(|sends| *sends += 1);
+					this.wait.sent();
 					this.adding.set(Adding::Code(email.clone()));
 					this.field_focus.request();
 				})

@@ -36,6 +36,7 @@ use crate::Element as Part;
 use crate::Messages;
 use crate::parts::field;
 use crate::parts::notice;
+use crate::parts::pick_one;
 use crate::parts::problem;
 use crate::parts::section;
 use crate::proof::Proof;
@@ -68,6 +69,9 @@ pub(crate) struct MergeState {
 	/// The notice, which takes focus as the offer goes, so what happened
 	/// is read where the offer was.
 	done_focus: FocusRequest,
+	/// The checked way to merge, which takes focus as the arrow keys check
+	/// another.
+	mode_focus: FocusRequest,
 }
 
 impl MergeState {
@@ -86,6 +90,7 @@ impl MergeState {
 			merged: RwSignal::new(None),
 			problem: RwSignal::new(None),
 			done_focus: FocusRequest::new(),
+			mode_focus: FocusRequest::new(),
 		}
 	}
 
@@ -128,34 +133,37 @@ impl MergeState {
 		let mut body = Vec::new();
 
 		if offer.modes.len() > 1 {
-			body.push(
-				View()
-					.class(appearance.class(Part::Form))
-					// One of them is chosen: a look may draw the others as
-					// empty rings.
-					.test_id("pick-one")
-					.children(offer.modes.iter().map(|&choice| {
-						let chosen = choice == mode;
-						let label = match choice {
-							MergeMode::BringData => messages.merge_bring_data(),
-							MergeMode::MoveLogin => messages.merge_move_login(),
-						};
-						let detail = detail(messages.as_ref(), &offer, choice);
-						let pick = self.mode;
+			let modes = offer.modes.clone();
+			let checked = modes.iter().position(|&choice| choice == mode).unwrap_or(0);
+			let pick = self.mode;
+			body.push(pick_one(
+				messages.merge_choice(),
+				appearance.class(Part::Form),
+				modes.len(),
+				checked,
+				self.mode_focus,
+				move |index| pick.set(modes.get(index).copied()),
+				|index, chosen| {
+					let choice = offer.modes[index];
+					let label = match choice {
+						MergeMode::BringData => messages.merge_bring_data(),
+						MergeMode::MoveLogin => messages.merge_move_login(),
+					};
+					let detail = detail(messages.as_ref(), &offer, choice);
+					let pick = self.mode;
 
-						Pressable(label.clone())
-							.aria_pressed(chosen)
-							.aria_description(detail.clone())
-							.on_press(move || pick.set(Some(choice)))
-							.class(appearance.class(if chosen {
-								Part::ChoiceSelected
-							} else {
-								Part::Choice
-							}))
-							.child(Text(label).class(appearance.class(Part::RowTitle)))
-							.child(Text(detail).class(appearance.class(Part::RowDetail)))
-					})),
-			);
+					Pressable(label.clone())
+						.aria_description(detail.clone())
+						.on_press(move || pick.set(Some(choice)))
+						.class(appearance.class(if chosen {
+							Part::ChoiceSelected
+						} else {
+							Part::Choice
+						}))
+						.child(Text(label).class(appearance.class(Part::RowTitle)))
+						.child(Text(detail).class(appearance.class(Part::RowDetail)))
+				},
+			));
 		} else {
 			body.push(
 				Text(detail(messages.as_ref(), &offer, mode)).class(appearance.class(Part::Hint)),

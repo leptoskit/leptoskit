@@ -65,6 +65,7 @@ use crate::account::merge::short;
 use crate::parts::field;
 use crate::parts::notice;
 use crate::parts::on_enter;
+use crate::parts::pick_one;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -284,6 +285,9 @@ pub(crate) struct UserState {
 	/// asked, as it closes; the account's title once a change is made,
 	/// where the notice says what it did.
 	answer_focus: FocusRequest,
+	/// The checked length, which takes focus as the arrow keys check
+	/// another.
+	days_focus: FocusRequest,
 	back_focus: FocusRequest,
 	title_focus: FocusRequest,
 }
@@ -339,6 +343,7 @@ impl UserState {
 			problem: RwSignal::new(None),
 			asked: RwSignal::new(None),
 			answer_focus: FocusRequest::new(),
+			days_focus: FocusRequest::new(),
 			back_focus: FocusRequest::new(),
 			title_focus: FocusRequest::new(),
 		}
@@ -589,14 +594,21 @@ impl UserState {
 					))
 					.child(field(
 						messages.operator_disable_for(),
-						// One of them is chosen: a look may draw the others
-						// as empty rings.
-						View().class(appearance.class(Part::RowActions)).test_id("pick-one").children(
-							LENGTHS.into_iter().map(|length| {
-								let on = chosen == length;
+						pick_one(
+							messages.operator_disable_for(),
+							appearance.class(Part::RowActions),
+							LENGTHS.len(),
+							LENGTHS.iter().position(|&length| length == chosen).unwrap_or(0),
+							self.days_focus,
+							move |index| {
+								if !untrack(|| this.is_busy()) {
+									days.set(LENGTHS[index]);
+								}
+							},
+							|index, on| {
+								let length = LENGTHS[index];
 
 								Pressable(messages.operator_disable_days(length))
-									.aria_pressed(on)
 									.aria_busy(busy)
 									.on_press(move || {
 										if !untrack(|| this.is_busy()) {
@@ -612,7 +624,7 @@ impl UserState {
 										Text(messages.operator_disable_days(length))
 											.class(appearance.class(Part::RowTitle)),
 									)
-							}),
+							},
 						),
 					));
 

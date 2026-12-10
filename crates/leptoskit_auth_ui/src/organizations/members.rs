@@ -53,7 +53,12 @@ use super::menus::OpenMenu;
 use super::menus::role_menu;
 use crate::Element as Part;
 use crate::parts::field;
+use crate::parts::EMAIL_REFUSALS;
+use crate::parts::FieldRefusal;
+use crate::parts::form_problem;
 use crate::parts::on_enter;
+use crate::parts::pressed;
+use crate::parts::refuses;
 use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
@@ -68,6 +73,8 @@ const MANAGE: &str = "members:manage";
 
 /// The `id` of the invite form's role chooser.
 const INVITE_ROLE: &str = "lk-invite-role";
+/// The `id` of what's wrong with the address typed to invite.
+const INVITE_PROBLEM_ID: &str = "lk-invite-problem";
 
 /// What a member's or an invitation's button just did, said in the list's
 /// notice slot: the words come from the view, where the messages are.
@@ -370,6 +377,7 @@ impl MembersState {
 			let list = self.list;
 			return vec![unloaded(self.list.error(), move || drop(list.refetch()))];
 		};
+		let appearance = use_appearance();
 		let messages = use_messages();
 		let busy = self.is_busy();
 		let owner = organization.role == OWNER_ROLE;
@@ -399,21 +407,20 @@ impl MembersState {
 				let joined = messages.joined_on(&messages.date(member.joined_at));
 				// Yourself: leave from the General page instead.
 				let changeable = manages && !member.you && (owner || member.role != OWNER_ROLE);
+				// The role is said once, where every row says it: by the
+				// chooser, or, where it can't be changed, in quiet words in
+				// the chooser's place.
 				let actions: Vec<Element> = if changeable {
 					self.member_actions(organization.id, member, &who, &roles, busy)
 				} else {
-					Vec::new()
+					vec![
+						Text(messages.organization_role(&member.role))
+							.class(appearance.class(Part::RowDetail))
+							.test_id("member-role"),
+					]
 				};
 
-				// The role chooser says the role where there is one, so it's
-				// said once.
-				let details: Vec<String> = if actions.is_empty() {
-					vec![messages.organization_role(&member.role), joined]
-				} else {
-					vec![joined]
-				};
-
-				row(who, badges, details, actions)
+				row(who, badges, [joined], actions)
 			}))
 			.chain(problem(self.problem.get()))
 			.collect()
@@ -498,26 +505,38 @@ impl MembersState {
 			)
 		});
 
+		// An address refused is the Email field's: said under it, which is
+		// marked invalid, and focus goes back there; anything else is the
+		// form's.
+		let refused = self.invite_problem.get();
+		let wrong = FieldRefusal::of(refused.as_ref(), EMAIL_REFUSALS, INVITE_PROBLEM_ID);
+
 		View()
 			.class(appearance.class(Part::Form))
-			.child(field(
-				label.clone(),
-				TextInput()
-					.aria_label(label)
-					.aria_required(true)
-					.keyboard(Keyboard::Email)
-					.autocomplete("off")
-					.placeholder("grace@example.com")
-					.value(email.get_untracked())
-					.on_change(move |text| email.set(text.to_owned()))
-					.submit_label(SubmitLabel::Go)
-					.on_key(on_enter(send))
-					.focus_on(self.email_focus)
-					.class(appearance.class(Part::Input)),
-			))
+			.child(
+				field(
+					label.clone(),
+					wrong.mark(
+						TextInput()
+							.aria_label(label)
+							.aria_required(true)
+							.keyboard(Keyboard::Email)
+							.autocomplete("off")
+							.placeholder("grace@example.com")
+							.value(email.get_untracked())
+							.on_change(move |text| email.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
+							.on_key(on_enter(send))
+							.focus_on(self.email_focus)
+							.class(appearance.class(Part::Input)),
+						&[],
+					),
+				)
+				.children(wrong.said()),
+			)
 			.children(chooser)
 			.child(notice(self.sent.get().map(|to| messages.invitation_sent(&to))))
-			.children(problem(self.invite_problem.get()))
+			.children(form_problem(refused, &[EMAIL_REFUSALS]))
 			.child(
 				View().class(appearance.class(Part::RowActions)).child(
 					Button(if sending {
@@ -527,7 +546,7 @@ impl MembersState {
 					})
 					.enabled(email.with(|email| !email.trim().is_empty()))
 					.aria_busy(sending)
-					.on_press(send)
+					.on_press(pressed(send))
 					.class(appearance.class(Part::PrimaryButton)),
 				),
 			)
@@ -664,7 +683,14 @@ impl MembersState {
 					// the field for the next.
 					this.email_focus.request();
 				})
-				.on_error(move |args| this.invite_problem.set(Some(args.error))),
+				.on_error(move |args| {
+					// The address is the field's to fix: focus goes back to
+					// it, which reads what's wrong.
+					if refuses(Some(&args.error), EMAIL_REFUSALS) {
+						this.email_focus.request();
+					}
+					this.invite_problem.set(Some(args.error));
+				}),
 		);
 	}
 

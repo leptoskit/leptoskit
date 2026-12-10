@@ -520,10 +520,12 @@ pub(super) fn status_text(result: &Value) -> String {
 				 won't wake it; `lk cloud env wake {name}` does."
 			),
 			SuspendReason::PlanLimitExceeded => "Stopped: over the plan's limits.".to_owned(),
-			SuspendReason::SpendCapReached => match status.past_the_cap {
-				Some(PastTheCap::CapRaised) => "Stopped: spend cap reached.".to_owned(),
-				Some(_) => "Stopped: the plan is used up.".to_owned(),
-				None => "Stopped: usage ran out.".to_owned(),
+			// The console's title (`stop_reason`): the plan by name.
+			SuspendReason::SpendCapReached => match (status.past_the_cap, &status.plan) {
+				(Some(PastTheCap::CapRaised), _) => "Stopped: spend cap reached.".to_owned(),
+				(Some(_), Some(plan)) => format!("Stopped: {} is used up.", printable(plan)),
+				(Some(_), None) => "Stopped: the plan is used up.".to_owned(),
+				(None, _) => "Stopped: usage ran out.".to_owned(),
 			},
 		}
 	} else if app_failed {
@@ -537,6 +539,11 @@ pub(super) fn status_text(result: &Value) -> String {
 	};
 
 	let mut lines = vec![format!("{name}: {title}")];
+	// Why, and the way on, in the server's own words: the refusal a
+	// deployment to it gets.
+	if let Some(stopped) = &status.stopped {
+		lines.push(super::transport::sentence(stopped));
+	}
 	// While the cloud has it stopped, or its app is down, its address
 	// answers nothing, and what its processes last reported is history:
 	// said as the console says it.
@@ -561,20 +568,28 @@ pub(super) fn status_text(result: &Value) -> String {
 	for process in processes {
 		let state = match &process.state {
 			ProcessCondition::Ready => format!(
-				"ready, {} of {} {}",
+				"ready: {} of {} {}",
 				process.ready,
 				process.desired,
 				instances(process.desired)
 			),
-			ProcessCondition::Sleeping => "asleep, the next request wakes it".to_owned(),
+			ProcessCondition::Sleeping => "asleep: the next request wakes it".to_owned(),
 			ProcessCondition::Pending => format!(
-				"starting, {} of {} {} ready",
+				"starting: {} of {} {} ready",
 				process.ready,
 				process.desired,
 				instances(process.desired)
 			),
+			// As the console says it (`lower_first`): "failed: exited with
+			// code 1".
 			ProcessCondition::Failed { reason } => {
-				format!("failed: {}", printable(reason.trim().trim_end_matches('.')))
+				let reason = printable(reason.trim().trim_end_matches('.'));
+				let mut letters = reason.chars();
+				let reason: String = letters
+					.next()
+					.map(|first| first.to_lowercase().chain(letters).collect())
+					.unwrap_or_default();
+				format!("failed: {reason}")
 			}
 		};
 		let restarts = match process.restarts {
@@ -582,7 +597,7 @@ pub(super) fn status_text(result: &Value) -> String {
 			1 => " (restarted once)".to_owned(),
 			count => format!(" (restarted {count} times)"),
 		};
-		lines.push(format!("`{}` {state}{restarts}", printable(&process.name)));
+		lines.push(format!("`{}` {state}{restarts}.", printable(&process.name)));
 	}
 	if status.scale_pending {
 		lines.push("Its saved scale waits for its next deployment.".to_owned());

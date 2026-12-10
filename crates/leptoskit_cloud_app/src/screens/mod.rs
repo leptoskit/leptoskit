@@ -504,10 +504,14 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 				)
 			}
 		}))
-		.children(
-			row.note
-				.map(|note| crate::components::prose(&note, style::LABEL)),
-		)
+		// Fine print after the command, set apart from the label over it
+		// by its quieter ink and 4px more room.
+		.children(row.note.map(|note| {
+			View()
+				.class("pt-1")
+				.test_id("row-fine-print")
+				.child(crate::components::prose(&note, style::ROW_NOTE))
+		}))
 		.children(row.link.map(|(label, href)| link(label, href)))
 }
 
@@ -781,7 +785,7 @@ fn scale_note(environment: &str, process: Option<&str>, shipped: bool, keys: &[S
 	if shipped {
 		format!("It restarts at the new scale now, and the next deployment keeps it; {kept}")
 	} else {
-		format!("Its first deployment starts at it; {kept}")
+		format!("The environment's first deployment starts at this scale; {kept}")
 	}
 }
 

@@ -160,6 +160,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn code_sent(&self, email: &str) -> String {
 		format!("We sent a code to {email}. Enter it to add the address.")
 	}
+	/// Said for a press of "Send a new code" before another may go:
+	/// "You can send a new one in 0:24."
+	fn resend_wait(&self, seconds: u32) -> String {
+		format!("You can send a new one in {}:{:02}.", seconds / 60, seconds % 60)
+	}
 	/// Said once another code goes to an address being added.
 	fn new_code_sent(&self, email: &str) -> String {
 		format!("We sent a new code to {email}. Enter the newest one.")
@@ -206,10 +211,11 @@ pub trait Messages: Send + Sync + 'static {
 		format!("Connect {provider}")
 	}
 	/// Who the person is there, and when it was connected, such as
-	/// "ada@example.com · connected 4 December 2026".
+	/// "ada@example.com, connected 4 December 2026": each part kept whole
+	/// ([`whole`]), so a line breaks only between them.
 	fn identity_detail(&self, who: Option<&str>, connected: &str) -> String {
 		match who {
-			Some(who) => format!("{who} · connected {connected}"),
+			Some(who) => format!("{who}, {}", whole(&format!("connected {connected}"))),
 			None => format!("Connected {connected}"),
 		}
 	}
@@ -270,6 +276,10 @@ pub trait Messages: Send + Sync + 'static {
 			1 => "1 passkey".to_owned(),
 			count => format!("{count} passkeys"),
 		}
+	}
+	/// What names the choice between the ways to merge.
+	fn merge_choice(&self) -> String {
+		"How to merge".to_owned()
 	}
 	fn merge_bring_data(&self) -> String {
 		"Bring its data here".to_owned()
@@ -463,11 +473,12 @@ pub trait Messages: Send + Sync + 'static {
 		"Waiting for your passkey…".to_owned()
 	}
 	/// When a passkey was added, and last used, such as "Created 4
-	/// December 2026 · last used 5 December 2026".
+	/// December 2026, last used 5 December 2026", each part kept whole.
 	fn passkey_times(&self, created: &str, last_used: Option<&str>) -> String {
+		let created = whole(&format!("Created {created}"));
 		match last_used {
-			Some(last_used) => format!("Created {created} · last used {last_used}"),
-			None => format!("Created {created} · not used yet"),
+			Some(last_used) => format!("{created}, {}", whole(&format!("last used {last_used}"))),
+			None => format!("{created}, {}", whole("not used yet")),
 		}
 	}
 	/// Whether a passkey is synced, such as through a password manager.
@@ -640,7 +651,11 @@ pub trait Messages: Send + Sync + 'static {
 		.to_owned()
 	}
 	fn device_times(&self, signed_in: &str, last_used: &str) -> String {
-		format!("Signed in {signed_in} · last used {last_used}")
+		format!(
+			"{}, {}",
+			whole(&format!("Signed in {signed_in}")),
+			whole(&format!("last used {last_used}"))
+		)
 	}
 	fn sign_out_device(&self) -> String {
 		"Sign out".to_owned()
@@ -681,12 +696,35 @@ pub trait Messages: Send + Sync + 'static {
 	/// Beside something the app's support staff did, rather than the
 	/// account's owner.
 	fn by_operator(&self) -> String {
-		"By support".to_owned()
+		"by support".to_owned()
 	}
 	/// Who did it, to an operator: one of them, or someone acting for the
 	/// platform hosting the app, such as "LeptosKit Cloud: Ana Lima".
 	fn by_named(&self, name: &str) -> String {
-		format!("By {name}")
+		format!("by {name}")
+	}
+	/// An activity entry's line under what happened: when, who did it if
+	/// it wasn't the person, in which browser, and from where, such as
+	/// "4 December 2026, 09:12 UTC, in Firefox 133 on macOS, from Lagos, NG
+	/// (203.0.113.9)". Each part is kept whole, so a line breaks only
+	/// between them.
+	fn activity_detail(
+		&self,
+		when: &str,
+		by: Option<&str>,
+		browser: Option<&str>,
+		from: Option<&str>,
+	) -> String {
+		[
+			Some(whole(when)),
+			by.map(whole),
+			browser.map(|browser| whole(&format!("in {browser}"))),
+			from.map(|from| whole(&format!("from {from}"))),
+		]
+		.into_iter()
+		.flatten()
+		.collect::<Vec<_>>()
+		.join(", ")
 	}
 
 	// Delete account.
@@ -1250,7 +1288,11 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	/// An invitation's role and when its link stops working.
 	fn invitation_detail(&self, role: &str, expires: &str) -> String {
-		format!("{} · Expires {expires}", self.organization_role(role))
+		format!(
+			"{}, {}",
+			whole(&self.organization_role(role)),
+			whole(&format!("expires {expires}"))
+		)
 	}
 	fn revoke(&self) -> String {
 		"Revoke".to_owned()
@@ -1753,7 +1795,7 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	/// The token's last characters, and the date it was made.
 	fn directory_token(&self, hint: &str, made: &str) -> String {
-		format!("Ends in {hint} · made {made}")
+		format!("{}, {}", whole(&format!("Ends in {hint}")), whole(&format!("made {made}")))
 	}
 	/// When the identity provider last called, or that it hasn't yet.
 	fn directory_last_synced(&self, at: Option<&str>) -> String {
@@ -1893,7 +1935,7 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	/// What a link sets up, and until when.
 	fn setup_link_covers(&self, parts: &str, until: &str) -> String {
-		format!("Sets up {parts} · works until {until}")
+		format!("Sets up {parts}; {}", whole(&format!("works until {until}")))
 	}
 	fn setup_link_end(&self) -> String {
 		"End".to_owned()
@@ -2443,8 +2485,12 @@ pub trait Messages: Send + Sync + 'static {
 	/// When something was added, and last used.
 	fn added_and_used(&self, added: &str, used: Option<&str>) -> String {
 		match used {
-			Some(used) => format!("Added {added} · last used {used}"),
-			None => format!("Added {added} · never used"),
+			Some(used) => format!(
+				"{}, {}",
+				whole(&format!("Added {added}")),
+				whole(&format!("last used {used}"))
+			),
+			None => format!("{}, {}", whole(&format!("Added {added}")), whole("never used")),
 		}
 	}
 	fn operator_devices_description(&self) -> String {
@@ -2639,6 +2685,13 @@ pub fn sentence(message: &str) -> String {
 }
 
 /// "a member", or "an admin".
+/// `text` held together: its spaces are no-break spaces, so a line that
+/// joins it to others with commas breaks only between them, never inside
+/// a date or a name.
+pub(crate) fn whole(text: &str) -> String {
+	text.replace(' ', "\u{a0}")
+}
+
 fn article_with(role: &str) -> String {
 	let lower = role.to_lowercase();
 	let vowel = lower.starts_with(['a', 'e', 'i', 'o', 'u']);

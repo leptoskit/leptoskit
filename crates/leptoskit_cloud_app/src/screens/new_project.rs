@@ -25,7 +25,6 @@ use crate::components::field_while_typing;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::plain_button;
-use crate::components::problem;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::rpc_code;
@@ -66,11 +65,15 @@ pub struct Full {
 	/// The sentence said before anyone types: how many projects it has,
 	/// what the plan allows, and what makes room.
 	pub said: String,
-	/// The same, said once a press was refused.
+	/// Said under the form once a press was refused: short, since the
+	/// way on is said above it.
 	pub refused: String,
 	/// Billing, where this person can move the organisation to another
 	/// plan.
 	pub billing: Option<String>,
+	/// On a cloud that takes no payment, an operator grants the plan:
+	/// Operator's grant form is the way on.
+	pub grants: bool,
 }
 
 /// [`Full`] for `organization`, once its plan and projects have loaded:
@@ -86,19 +89,22 @@ fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
 		return None;
 	}
 	let sells = console.billing.plans.data().is_some_and(|plans| plans.sells);
+	let operator = matches!(console.me(), Load::Ready(me) if me.operator);
 	let role = organization.role;
 	// Room is made by deleting one, which only some roles may do, or by
 	// another plan, which the cloud sells or its operators grant.
 	let delete = if role.allows(Permission::DeleteProject) {
-		"delete one it no longer needs".to_owned()
+		"delete one it no longer needs (each project's page shows the command)".to_owned()
 	} else {
 		format!(
 			"ask one of its {} to delete one it no longer needs",
 			who_may(Permission::DeleteProject).replace(" and ", " or ")
 		)
 	};
-	let move_it = if !sells {
-		"ask this cloud's operators for a plan that allows more".to_owned()
+	let move_it = if !sells && operator {
+		format!("grant {} a plan that allows more in Operator", organization.name)
+	} else if !sells {
+		"ask this cloud's operators to grant it a plan that allows more".to_owned()
 	} else if role.allows(Permission::ManageBilling) {
 		"move it to a plan that allows more in Billing".to_owned()
 	} else {
@@ -107,17 +113,13 @@ fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
 			who_may(Permission::ManageBilling).replace(" and ", " or ")
 		)
 	};
-	let projects = if limit == 1 { "project" } else { "projects" };
-	let has = format!(
-		"{} has {count} of the {limit} {projects} the {} plan allows",
-		organization.name, plan.name
-	);
-	let room = format!("To make room, {delete}, or {move_it}.");
+	let has = leptoskit_cloud::billing::projects_at_limit(&organization.name, count, limit, &plan.name);
 	Some(Full {
-		said: format!("{has}, so a new one would be refused. {room}"),
-		refused: format!("The project wasn't created: {has}. {room}"),
+		said: format!("{has}, so a new one would be refused. To make room, {delete}, or {move_it}."),
+		refused: format!("The project wasn't created: {has}. What makes room is said above."),
 		billing: (sells && role.allows(Permission::ManageBilling))
 			.then(|| format!("/{}/settings/billing", organization.slug)),
+		grants: !sells && operator,
 	})
 }
 
@@ -318,11 +320,48 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 				.class(style::PAGE_HEAD)
 				.child(Heading(1, "New project").class(style::PAGE_TITLE))
 				.child(
-					Text(format!(
-						"Two ways in. Both make a project in {}, with a production environment.",
-						organization.name
-					))
+					Text(if form.full.is_some() {
+						format!(
+							"Once {} has room for another, either way below makes a project in it, \
+							 with a production environment.",
+							organization.name
+						)
+					} else {
+						format!(
+							"Two ways in. Both make a project in {}, with a production environment.",
+							organization.name
+						)
+					})
 					.class(style::SECONDARY),
+				)
+				// At the plan's limit, before anyone types and before the
+				// jump past it: both ways would be refused, so it's said
+				// first, and Create is described by it.
+				.child(
+					View()
+						.class("flex-col gap-3 pt-2")
+						.class(if form.full.is_some() { "" } else { "hidden" })
+						.test_id("new-project-full")
+						.children(form.full.as_ref().map(|full| {
+							crate::components::status_said(Tone::Warn, "At the plan's limit:", &full.said)
+								.id("new-project-full-said")
+						}))
+						.children(
+							form.full
+								.as_ref()
+								.and_then(|full| full.billing.clone())
+								.map(|href| link("Plans in Billing →", href)),
+						)
+						.children(form.full.as_ref().filter(|full| full.grants).map(|_| {
+							super::billing::grant_link(
+								console,
+								organization,
+								(
+									"New project".to_owned(),
+									format!("/{}/new", organization.slug),
+								),
+							)
+						})),
 				)
 				// Stacked, the empty project's form is a long way down:
 				// this takes focus straight to its name.
@@ -337,21 +376,6 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 					)
 					.class("xl:hidden")
 				}),
-			// At the plan's limit, before anyone types: both ways would be
-			// refused, so it's said over both.
-			View()
-				.class("flex-col gap-3")
-				.class(if form.full.is_some() { "" } else { "hidden" })
-				.test_id("new-project-full")
-				.children(form.full.as_ref().map(|full| {
-					crate::components::status_said(Tone::Warn, "At the plan's limit:", &full.said)
-				}))
-				.children(
-					form.full
-						.as_ref()
-						.and_then(|full| full.billing.clone())
-						.map(|href| link("Plans in Billing →", href)),
-				),
 			View()
 				.class("grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch")
 				.child(terminal(console, organization))
@@ -515,12 +539,20 @@ fn empty_form(
 			EventOutcome::Unhandled
 		}
 	});
+	// At the plan's limit it would be refused: it stays pressable, but
+	// isn't the page's loudest thing, and says why as it's reached.
+	let at_limit = form.full.is_some();
 	let create_button = plain_button(
-		Kind::Primary,
+		if at_limit { Kind::Secondary } else { Kind::Primary },
 		"Create project",
 		form.creating.then_some("Creating…"),
 		create,
 	);
+	let create_button = if at_limit {
+		create_button.aria_described_by(["new-project-full-said"])
+	} else {
+		create_button
+	};
 
 	// Before a name is typed, the hint gives an example rather than a cut-off
 	// address ("…" reads as code that was cut short).
@@ -568,11 +600,16 @@ fn empty_form(
 				.filter(|_| form.slug_refused || new.slug.get().is_some() || new.tried.get()),
 			crate::components::prose(&hint, style::MUTED),
 		))
-		.children(form.problem.as_ref().map(|text| problem(text.clone())))
+		// Kept in place, so the button under it keeps focus as it comes.
+		.child(crate::components::problem_kept(form.problem.as_deref()))
 		.child(focus_ring(
 			console.focus,
 			"project-create",
-			crate::components::raised(create_button),
+			if at_limit {
+				create_button.class("self-start")
+			} else {
+				crate::components::raised(create_button)
+			},
 		))
 }
 

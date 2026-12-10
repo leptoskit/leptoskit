@@ -122,11 +122,7 @@ pub(crate) fn entry(activity: &Activity) -> Element {
 		Some(name) => Some(messages.by_named(name)),
 		None => activity.by_operator.then(|| messages.by_operator()),
 	};
-	let detail = [Some(when), by, browser, from]
-		.into_iter()
-		.flatten()
-		.collect::<Vec<_>>()
-		.join(" · ");
+	let detail = messages.activity_detail(&when, by.as_deref(), browser.as_deref(), from.as_deref());
 
 	row(what, [], [detail], [])
 }

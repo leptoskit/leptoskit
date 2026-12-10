@@ -990,9 +990,9 @@ fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
 		}
 		OperatorPlanCommand::Revoke { .. } => {
 			format!(
-				"Revoked `{}`'s grant of the {} plan.",
-				printable(organization),
-				printable(plan)
+				"Revoked the grant of the {} plan to `{}`.",
+				printable(plan),
+				printable(organization)
 			)
 		}
 		OperatorPlanCommand::List => {

@@ -95,6 +95,69 @@ pub struct WhoAmI {
 	pub organizations: Vec<OrganizationSummary>,
 	/// The token, when the call came with one.
 	pub token: Option<CallerToken>,
+	/// For a person, how many unpaid organisations they may make and have
+	/// made, when the cloud limits it: New organisation says so before a
+	/// press is refused.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub organization_room: Option<OrganizationRoom>,
+}
+
+/// How many organisations one person may make without a paid subscription
+/// (on the starting plan or by grant), their personal one included, and how
+/// many they have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OrganizationRoom {
+	/// The most they may have.
+	pub limit: u64,
+	/// How many they have that count.
+	pub made: u64,
+	/// The starting plan, by name: "Hobby".
+	pub plan: String,
+	/// Whether this cloud sells subscriptions, which a paid organisation
+	/// doesn't count against.
+	pub sells: bool,
+}
+
+impl OrganizationRoom {
+	/// Whether another would be refused.
+	#[must_use]
+	pub const fn full(&self) -> bool {
+		self.made >= self.limit
+	}
+
+	/// The limit reached, as the console and a refused
+	/// `create_organization` both say it: "you have 3 of the 3
+	/// organisations one person may have without a paid subscription".
+	#[must_use]
+	pub fn at_limit(&self) -> String {
+		let organizations = if self.limit == 1 { "organisation" } else { "organisations" };
+		format!(
+			"you have {} of the {} {organizations} one person may have without a paid \
+			 subscription",
+			self.made, self.limit
+		)
+	}
+
+	/// What counts: "your personal one included, each on the Hobby plan or
+	/// a grant".
+	#[must_use]
+	pub fn counted(&self) -> String {
+		format!("your personal one included, each on the {} plan or a grant", self.plan)
+	}
+
+	/// What makes room.
+	#[must_use]
+	pub fn way_on(&self) -> String {
+		if self.sells {
+			"delete one you made and no longer need, or start a subscription for one of them in \
+			 its Billing"
+				.to_owned()
+		} else {
+			"delete one you made and no longer need, or ask this cloud's operators to raise the \
+			 limit"
+				.to_owned()
+		}
+	}
 }
 
 /// Someone in an organisation.

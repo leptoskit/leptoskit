@@ -3693,9 +3693,28 @@ fn status_and_deployments_read_as_the_console_says() {
 		),
 		(
 			"stopped at the cap",
-			status(json!({"suspended": "spend_cap_reached", "past_the_cap": "paid_plan"})),
+			status(json!({
+				"suspended": "spend_cap_reached",
+				"past_the_cap": "paid_plan",
+				"plan": "Hobby",
+				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
+				            2026); owners, admins and billing members see the usage in the console's \
+				            Billing, or with `lk cloud usage`. This environment stays stopped until 1 \
+				            January or until `acme` moves to a paid plan",
+			})),
 		),
-		("over the plan", status(json!({"suspended": "plan_limit_exceeded", "scale_pending": true}))),
+		(
+			"over the plan",
+			status(json!({
+				"suspended": "plan_limit_exceeded",
+				"scale_pending": true,
+				"plan": "Hobby",
+				"stopped": "`production` asks for more than the Hobby plan of `acme` allows: the `app` \
+				            process is over the plan's limits; change its scale with `lk cloud env update \
+				            production --size s`. It starts again once every process fits, or once `acme` \
+				            moves to a plan that allows this one",
+			})),
+		),
 		("hibernating", status(json!({"suspended": "idle_hibernation"}))),
 	] {
 		writeln!(out, "## {name}\n{}\n", deploy::status_text(&result)).unwrap();

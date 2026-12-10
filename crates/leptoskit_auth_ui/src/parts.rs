@@ -228,13 +228,13 @@ impl FieldRefusal {
 	/// What went wrong, for under the field. A refusal moves focus to the
 	/// field, whose description says it then, so it's plain words, heard
 	/// once; but when it was sent with Enter in the field, focus is there
-	/// already and doesn't move, so it's an alert ([`sent_from_field`]).
+	/// already and doesn't move, so it's an alert ([`focus_stays`]).
 	pub(crate) fn said(&self) -> Option<Element> {
 		let appearance = use_appearance();
 
 		self.words.clone().map(|words| {
 			// The same box either way, its words inside it, as an alert's are.
-			let said = if sent_from_field() {
+			let said = if focus_stays(self.id) {
 				Alert(words)
 			} else {
 				View().child(Text(words))
@@ -314,40 +314,210 @@ pub(crate) fn row(
 		}))
 }
 
-/// Whether the latest form was sent with Enter in one of its fields,
-/// where focus already is, rather than with its button: a refusal of what
-/// was typed is said differently then ([`FieldRefusal::said`]). One for
-/// every form, as one is sent at a time.
-static FROM_FIELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Where the latest form was sent from: its button (`None`), or Enter in
+/// one of its fields, where focus already is (`Some`), named by the id of
+/// the field's refusal when the form has more than one field that can be
+/// refused. A refusal of what was typed is said differently when focus
+/// won't move to it ([`FieldRefusal::said`]). One for every form, as one is
+/// sent at a time.
+static SENT_FROM: std::sync::Mutex<Option<Option<&'static str>>> = std::sync::Mutex::new(None);
 
-/// [`FROM_FIELD`].
-fn sent_from_field() -> bool {
-	FROM_FIELD.load(std::sync::atomic::Ordering::Relaxed)
+fn sent_from(from: Option<Option<&'static str>>) {
+	if let Ok(mut sent) = SENT_FROM.lock() {
+		*sent = from;
+	}
+}
+
+/// Whether focus stays where the form was sent from when the field whose
+/// refusal is `id` is refused: the form was sent with Enter in that field,
+/// or in the form's only field ([`on_enter`]).
+fn focus_stays(id: &str) -> bool {
+	SENT_FROM.lock().is_ok_and(|sent| match *sent {
+		Some(Some(field)) => field == id,
+		Some(None) => true,
+		None => false,
+	})
 }
 
 /// `send`, for a form's button: the form was sent from the button, so a
 /// refusal of a field moves focus there ([`FieldRefusal::said`]).
 pub(crate) fn pressed(send: impl Fn() + Send + Sync + 'static) -> impl Fn() + Send + Sync + 'static {
 	move || {
-		FROM_FIELD.store(false, std::sync::atomic::Ordering::Relaxed);
+		sent_from(None);
 		send();
 	}
 }
 
-/// A key handler that runs `send` when Enter is pressed, for a field that
-/// sends its form.
+/// A key handler that runs `send` when Enter is pressed, for a form's only
+/// field that can be refused, or a field of a form that has none.
 pub(crate) fn on_enter(
+	send: impl Fn() + Send + Sync + 'static,
+) -> impl Fn(&KeyPress) -> EventOutcome + Send + Sync + 'static {
+	enter(None, send)
+}
+
+/// [`on_enter`] for one of several fields of a form, whose refusal is
+/// `refusal` (the id its [`FieldRefusal`] gives, or `""` for a field that
+/// isn't refused): a refusal of another field moves focus there, so it
+/// isn't said as an alert as well.
+pub(crate) fn on_enter_in(
+	refusal: &'static str,
+	send: impl Fn() + Send + Sync + 'static,
+) -> impl Fn(&KeyPress) -> EventOutcome + Send + Sync + 'static {
+	enter(Some(refusal), send)
+}
+
+fn enter(
+	field: Option<&'static str>,
 	send: impl Fn() + Send + Sync + 'static,
 ) -> impl Fn(&KeyPress) -> EventOutcome + Send + Sync + 'static {
 	move |press| {
 		if press.key == "Enter" && !press.shift && !press.ctrl && !press.alt && !press.meta {
-			FROM_FIELD.store(true, std::sync::atomic::Ordering::Relaxed);
+			sent_from(Some(field));
 			send();
 			EventOutcome::Handled
 		} else {
 			EventOutcome::Unhandled
 		}
 	}
+}
+
+/// The wait between codes sent to one address, as the sign-in page keeps
+/// it: for [`RESEND_AFTER`] seconds after a code went, a press of "Send a
+/// new code" says how long is left instead of sending, so a person never
+/// meets the network's rate limit by pressing again.
+#[derive(Clone, Copy)]
+pub(crate) struct ResendWait {
+	/// Seconds until another code may go.
+	left: leptoskit_reactive::RwSignal<u32>,
+	/// Which countdown is current, so a newer send stops an older one.
+	generation: leptoskit_reactive::RwSignal<u64>,
+	/// What a press during the wait said.
+	said: leptoskit_reactive::RwSignal<Option<String>>,
+}
+
+/// Seconds between codes to one address, as the sign-in page waits.
+pub(crate) const RESEND_AFTER: u32 = 30;
+
+impl ResendWait {
+	pub(crate) fn new() -> Self {
+		Self {
+			left: leptoskit_reactive::RwSignal::new(0),
+			generation: leptoskit_reactive::RwSignal::new(0),
+			said: leptoskit_reactive::RwSignal::new(None),
+		}
+	}
+
+	/// A code just went: the wait starts again.
+	pub(crate) fn sent(&self) {
+		use leptoskit_reactive::GetUntracked;
+		use leptoskit_reactive::Set;
+		use leptoskit_reactive::Update;
+
+		self.said.set(None);
+		self.left.set(RESEND_AFTER);
+		self.generation
+			.update(|generation| *generation = generation.wrapping_add(1));
+		let this = *self;
+		let generation = self.generation.get_untracked();
+		leptoskit_reactive::spawn_local(async move {
+			loop {
+				let slept =
+					leptoskit_query::try_sleep(std::time::Duration::from_secs(1)).await.is_ok();
+				if this.generation.try_get_untracked() != Some(generation) {
+					return;
+				}
+				// Without a timer there's no counting down: the server's
+				// own limit is the wait then.
+				let left = if slept {
+					this.left.get_untracked().saturating_sub(1)
+				} else {
+					0
+				};
+				this.left.set(left);
+				if left == 0 {
+					this.said.set(None);
+					return;
+				}
+			}
+		});
+	}
+
+	/// `send`, for "Send a new code": during the wait it says how long is
+	/// left instead.
+	pub(crate) fn press(&self, send: impl Fn() + Send + Sync + 'static) -> impl Fn() + Send + Sync + 'static {
+		use leptoskit_reactive::GetUntracked;
+		use leptoskit_reactive::Set;
+
+		let this = *self;
+		move || {
+			let left = this.left.get_untracked();
+			if left > 0 {
+				this.said.set(Some(use_messages().resend_wait(left)));
+			} else {
+				send();
+			}
+		}
+	}
+
+	/// What a press during the wait said, under the buttons: one status,
+	/// there with or without words, so its words are announced as they
+	/// come; without them it takes no room, as [`notice`] doesn't.
+	pub(crate) fn status(&self) -> Element {
+		use leptoskit_reactive::Get;
+
+		match self.said.get() {
+			Some(said) => Status(said).class(use_appearance().class(Part::Hint)),
+			None => Status("").class("absolute h-px w-px overflow-hidden"),
+		}
+	}
+}
+
+/// A pick-one group named `name`, of `count` options drawn by `option`
+/// (given its index and whether it's checked): each a radio that says
+/// whether it's checked, the checked one alone in the Tab order, and the
+/// arrow keys moving between them, checking as they go, as
+/// [`section_tabs`] moves between tabs. `focus` is kept across draws, so
+/// the newly checked option takes focus. `class` lays the options out.
+pub(crate) fn pick_one(
+	name: String,
+	class: &str,
+	count: usize,
+	checked: usize,
+	focus: leptoskit_native::FocusRequest,
+	check: impl Fn(usize) + Send + Sync + 'static,
+	option: impl Fn(usize, bool) -> Element,
+) -> Element {
+	use leptoskit_native::Role;
+
+	View()
+		.class(class)
+		// A look may draw the unchecked options as empty rings.
+		.test_id("pick-one")
+		.role(Role::RadioGroup)
+		.aria_label(name)
+		.on_key(move |press: &KeyPress| {
+			if press.shift || press.ctrl || press.alt || press.meta || count == 0 {
+				return EventOutcome::Unhandled;
+			}
+			let next = match press.key.as_str() {
+				"ArrowRight" | "ArrowDown" => (checked + 1) % count,
+				"ArrowLeft" | "ArrowUp" => (checked + count - 1) % count,
+				_ => return EventOutcome::Unhandled,
+			};
+			check(next);
+			focus.request();
+			EventOutcome::Handled
+		})
+		.children((0..count).map(|index| {
+			let on = index == checked;
+			let radio = option(index, on)
+				.role(Role::Radio)
+				.aria_checked(on)
+				.tab_index(if on { 0 } else { -1 });
+
+			if on { radio.focus_on(focus) } else { radio }
+		}))
 }
 
 /// The tabs between a drop-in page's sections, such as Profile and

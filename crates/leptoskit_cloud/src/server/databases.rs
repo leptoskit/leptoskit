@@ -340,7 +340,7 @@ pub(crate) async fn address(
 	// A row whose owners aren't the release's is never opened for it.
 	if row.organization_id != organization.id || row.cluster_id != cluster {
 		return Ok(Err(format!(
-			"`{}`'s database isn't on this release's cluster",
+			"the database of `{}` isn't on this release's cluster",
 			environment.name
 		)));
 	}

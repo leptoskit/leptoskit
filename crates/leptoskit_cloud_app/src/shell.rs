@@ -404,7 +404,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			let named = tab_page.then(|| {
 				Text(org.name.clone())
 					.class(style::CARD_TITLE)
-					.class("truncate min-w-0 sm:self-center flex md:hidden")
+					.class("truncate min-w-0 flex md:hidden")
 					.test_id("crumb-text")
 			});
 
@@ -544,14 +544,15 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					)
 					.children(up)
 			} else if crumb.is_some() || !project.is_empty() {
-				// On a phone's Billing and Settings the organisation is only
-				// named: it stays out of the trail's landmark, which shows
-				// from 640px, so a phone lists no landmark with nothing in it.
+				// Below 768px, Billing and Settings only name the
+				// organisation: it stays out of the trail's landmark, which
+				// shows from 768px with the linked crumb in it, so no width
+				// lists a landmark with nothing in it.
 				let (named, crumb) = crumb.map_or((None, None), |(named, crumb)| (named, Some(crumb)));
 				if let Some(named) = named {
 					trail.child(named).child(
 						View()
-							.class("hidden sm:flex flex-1 min-w-0 flex-row items-center gap-2")
+							.class("hidden md:flex flex-1 min-w-0 flex-row items-center gap-2")
 							.role(Role::Navigation)
 							.accessibility_label("Where you are")
 							.children(crumb)

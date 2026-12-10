@@ -75,6 +75,15 @@ impl PastTheCap {
 	}
 }
 
+/// An organisation at its plan's project limit, as the console and a
+/// refused `create_project` both say it: "Acme Inc has 3 of the 3 projects
+/// the Hobby plan allows".
+#[must_use]
+pub fn projects_at_limit(organization: &str, count: u64, limit: u64, plan: &str) -> String {
+	let projects = if limit == 1 { "project" } else { "projects" };
+	format!("{organization} has {count} of the {limit} {projects} the {plan} plan allows")
+}
+
 /// What an organisation on a plan may have at once. `None` is no limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanLimits {

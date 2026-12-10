@@ -183,7 +183,7 @@ async fn refuse_under_way(
 		""
 	};
 	Err(rpc::Error::conflict(format!(
-		"backup_in_progress: {what} of `{}`'s database is under way{unknown}; wait for it",
+		"backup_in_progress: {what} of the database of `{}` is under way{unknown}; wait for it",
 		environment.name
 	)))
 }
@@ -213,7 +213,7 @@ pub(crate) async fn refuse_restoring(
 
 	if restoring {
 		return Err(rpc::Error::conflict(format!(
-			"database_restoring: a backup is being restored over `{}`'s database; wait for it to \
+			"database_restoring: a backup is being restored over the database of `{}`; wait for it to \
 			 finish before deploying",
 			environment.name
 		)));
@@ -236,8 +236,8 @@ async fn ready_database(
 
 	if !database.ready {
 		return Err(rpc::Error::conflict(format!(
-			"database_not_ready: `{}`'s database isn't made until a release that uses it has been \
-			 applied",
+			"database_not_ready: the database of `{}` isn't made until a release that uses it has \
+			 been applied",
 			environment.name
 		)));
 	}
@@ -302,7 +302,7 @@ pub(crate) async fn create_backup(
 		// The job would carry no shard, which sends the worker to the shared
 		// server rather than the Cluster the environment actually uses.
 		return Err(rpc::Error::conflict(format!(
-			"backups_shared_only: `{}`'s database is a dedicated instance; backups are a \
+			"backups_shared_only: the database of `{}` is a dedicated instance; backups are a \
 			 shared-Postgres feature, and ones for dedicated Postgres aren't built yet",
 			environment.name
 		)));
@@ -477,7 +477,7 @@ pub(crate) async fn restore_backup(
 	let database = ready_database(cx.tx(), &environment).await?;
 	if database.settings.0.size != crate::size::DatabaseSize::Shared {
 		return Err(rpc::Error::conflict(format!(
-			"backups_shared_only: `{}`'s database is a dedicated instance; backups are a \
+			"backups_shared_only: the database of `{}` is a dedicated instance; backups are a \
 			 shared-Postgres feature, and ones for dedicated Postgres aren't built yet",
 			environment.name
 		)));

@@ -64,7 +64,7 @@ pub enum SlugError {
 	/// Has a character other than `a-z`, `0-9`, or `-`.
 	#[error(
 		"`{slug}` has {}; a slug is lower-case letters, digits and hyphens",
-		named(*character)
+		named_all(slug)
 	)]
 	Character {
 		/// The string that was checked.
@@ -76,7 +76,7 @@ pub enum SlugError {
 	#[error("`{0}` has `--`; use one hyphen between words")]
 	DoubleHyphen(String),
 	/// Is one of [`RESERVED_SLUGS`].
-	#[error("`{0}` is one of the cloud's own addresses; choose another name")]
+	#[error("`{0}` is one of the console's own addresses; choose another name")]
 	Reserved(String),
 	/// A name given to [`Slug::suggest`] has no ASCII letter to start a slug
 	/// with.
@@ -91,6 +91,32 @@ fn named(character: char) -> String {
 		' ' => "a space".to_owned(),
 		letter if letter.is_uppercase() => "capitals".to_owned(),
 		other => format!("`{other}`"),
+	}
+}
+
+/// Every kind of character in `slug` that a slug can't have, in the order
+/// they first come, so one refusal names all there is to fix: "capitals
+/// and a space", "spaces and `_`".
+fn named_all(slug: &str) -> String {
+	let mut kinds: Vec<String> = Vec::new();
+	let spaces = slug.chars().filter(|character| *character == ' ').count();
+	for character in slug
+		.chars()
+		.filter(|character| !matches!(character, 'a'..='z' | '0'..='9' | '-'))
+	{
+		let kind = if character == ' ' && spaces > 1 {
+			"spaces".to_owned()
+		} else {
+			named(character)
+		};
+		if !kinds.contains(&kind) {
+			kinds.push(kind);
+		}
+	}
+	match kinds.as_slice() {
+		[] => String::new(),
+		[one] => one.clone(),
+		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
 	}
 }
 
