@@ -70,10 +70,15 @@ pub fn problem(message: impl Into<String>) {
 /// While the hub doesn't answer, an action that would reach the app says
 /// it wasn't sent, and does nothing, so nothing claims to have happened.
 /// What was typed stays, to send once the hub is back.
-fn unreachable() -> bool {
+///
+/// It says so in the hub band, beside Reconnect now, naming the action,
+/// rather than beside wherever the action was pressed.
+fn unreachable(what: &str) -> bool {
 	let lost = peek(|model| model.connection == Connection::Lost && model.desktop.is_none());
 	if lost {
-		say("Not sent: the hub isn't answering.");
+		let words = format!("{what} wasn't sent. Try again once the hub is back.");
+		update(|model| model.refused = Some(words.clone()));
+		announce(words);
 	}
 	lost
 }
@@ -590,7 +595,7 @@ pub fn toolbar_height(height: f32) {
 /// Turns picking in the app on or off.
 pub fn pick() {
 	// Stopping needs no hub: only starting does.
-	if !peek(|model| model.picking) && unreachable() {
+	if !peek(|model| model.picking) && unreachable("Pick") {
 		return;
 	}
 	let (on, targets) = update(|model| {
@@ -679,7 +684,7 @@ pub fn hover(key: Option<&MatchKey>) {
 
 /// Asks the shown session for a fresh snapshot.
 pub fn refresh() {
-	if unreachable() {
+	if unreachable("Refresh") {
 		return;
 	}
 	send(Command::RequestSnapshot);
@@ -708,7 +713,7 @@ pub fn edit_classes(text: &str) {
 
 /// Replaces the selected node's classes in the app.
 pub fn apply_classes() {
-	if unreachable() {
+	if unreachable("Apply") {
 		return;
 	}
 	let change = peek(|model| {
@@ -744,7 +749,7 @@ pub fn apply_classes() {
 /// counterpart in every other session of the app that can change classes,
 /// and says where.
 pub fn apply_classes_everywhere() {
-	if unreachable() {
+	if unreachable("Apply everywhere") {
 		return;
 	}
 	let others = peek(|model| {
@@ -815,7 +820,7 @@ pub fn edit_route(text: &str) {
 
 /// Navigates the app to the route being edited.
 pub fn navigate() {
-	if unreachable() {
+	if unreachable("Go to route") {
 		return;
 	}
 	let href = peek(|model| model.drafts.route.clone()).unwrap_or_default();
@@ -835,7 +840,7 @@ pub fn navigate() {
 
 /// Refetches a query.
 pub fn refetch(key: &str) {
-	if unreachable() {
+	if unreachable("Refetch") {
 		return;
 	}
 	send(Command::RefetchQuery {
@@ -846,7 +851,7 @@ pub fn refetch(key: &str) {
 
 /// Marks a query stale.
 pub fn invalidate(key: &str) {
-	if unreachable() {
+	if unreachable("Invalidate") {
 		return;
 	}
 	send(Command::InvalidateQuery {
@@ -875,7 +880,7 @@ pub fn cancel_query(key: &str) {
 /// the data alone, and the app takes the whole value it sent with its
 /// data replaced.
 pub fn save_query(key: &str) {
-	if unreachable() {
+	if unreachable("Save") {
 		return;
 	}
 	let edit = peek(|model| {
@@ -925,7 +930,7 @@ pub fn cancel_state(name: &str) {
 
 /// Replaces named state with the JSON being edited.
 pub fn save_state(name: &str) {
-	if unreachable() {
+	if unreachable("Save") {
 		return;
 	}
 	let edit = peek(|model| {
@@ -992,7 +997,7 @@ fn json_mistake(error: &serde_json::Error) -> String {
 /// Starts or stops recording commit timings; false when the hub isn't answering, so
 /// nothing was sent.
 pub fn profile(on: bool) -> bool {
-	if unreachable() {
+	if unreachable("Profiling") {
 		return false;
 	}
 	send(if on {
@@ -1005,7 +1010,7 @@ pub fn profile(on: bool) -> bool {
 
 /// Highlights the selected node in every session of the app that has it.
 pub fn highlight_everywhere() {
-	if unreachable() {
+	if unreachable("Highlight everywhere") {
 		return;
 	}
 	let targets = peek(|model| {

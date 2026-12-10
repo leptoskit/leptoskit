@@ -340,6 +340,9 @@ pub struct Model {
 	/// When the stream was lost, in milliseconds since the epoch, while it
 	/// is.
 	pub lost_at_ms: Option<u64>,
+	/// What the person pressed while the hub wasn't answering, and that it
+	/// wasn't sent, until it answers again.
+	pub refused: Option<String>,
 	/// Whether a reconnect the person asked for is under way.
 	pub retrying: bool,
 	/// When the last reconnect the person asked for failed, in milliseconds

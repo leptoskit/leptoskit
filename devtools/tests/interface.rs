@@ -970,3 +970,47 @@ fn the_theme_cycles_through_the_device_light_and_dark() {
 	}
 	tester().find(&Finder::label("Theme: System")).unwrap();
 }
+
+#[test]
+fn commits_after_profiling_stops_keep_the_times_recorded() {
+	load(false);
+	store::show(&ios());
+	// A commit made with profiling off arrives after the profiled one.
+	store::update(|model| {
+		let session = model.sessions.get_mut(&ios()).unwrap();
+		session.view.apply(&Event::Commit {
+			commit: Commit {
+				seq: 2,
+				at_ms: 900,
+				mutations: 1,
+				layout_us: None,
+				apply_us: None,
+			},
+		});
+	});
+	store::panel(Panel::Commits);
+	let tester = tester();
+	// The profiled commit keeps its total, and the median is its own.
+	assert!(
+		!tester
+			.find_all(&Finder::text("median 0.41\u{a0}ms"))
+			.is_empty()
+	);
+	assert!(
+		!tester
+			.find_all(&Finder::label(
+				"Commit #1, at 0.200\u{a0}s, 4 mutations, layout 0.31\u{a0}ms, apply 0.10\u{a0}ms, total 0.41\u{a0}ms, 1.0× the median"
+			))
+			.is_empty(),
+		"{}",
+		tester.tree()
+	);
+	// The one made without profiling says so.
+	assert!(
+		!tester
+			.find_all(&Finder::label(
+				"Commit #2, at 0.900\u{a0}s, 1 mutation, not timed"
+			))
+			.is_empty()
+	);
+}

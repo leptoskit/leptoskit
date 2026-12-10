@@ -62,9 +62,14 @@ pub const TOKENS: &[Token] = &[
 	// Sun at 25% (18% in the dark): the highlighter under the selected row.
 	token("mark", "#ffefcd", "#3e331b"),
 	// State colours at 8% (14–16% in the dark), behind a row in that state.
+	// Warn leans to orange, away from the sun of the highlighter, so a
+	// warning never reads as a selection.
 	token("good-wash", "#e3f3e7", "#1d3124"),
-	token("warn-wash", "#fbe8c8", "#382e18"),
+	token("warn-wash", "#f8e8db", "#3b281d"),
 	token("bad-wash", "#ffe7e7", "#3b2427"),
+	// The empty part of a bar's track: the hairline's colour, kept when
+	// more contrast makes hairlines darker, so bars stay readable on it.
+	token("track", "#d9cdc1", "#463c4d"),
 	// Mint at 18%: a value that just changed.
 	token("mint-wash", "#d4f0eb", "#1c3732"),
 	// Ink at 40% (near-black at 60% in the dark): behind a dialog.

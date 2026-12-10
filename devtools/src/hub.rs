@@ -643,7 +643,10 @@ mod imp {
 	/// scheduled try isn't waited for.
 	pub fn retry() {
 		ATTEMPTS.set(0);
-		store::update(|model| model.retrying = true);
+		store::update(|model| {
+			model.retrying = true;
+			model.refused = None;
+		});
 		STREAM.with_borrow_mut(|stream| {
 			if let Some(old) = stream.take() {
 				old.close();
@@ -764,6 +767,7 @@ mod imp {
 				model.lost_at_ms = None;
 				model.retrying = false;
 				model.retry_failed_at_ms = None;
+				model.refused = None;
 				// The band's going moves the panes: the selected row is
 				// brought back into sight.
 				if lost {
@@ -783,6 +787,7 @@ mod imp {
 
 		let failed = Closure::<dyn FnMut()>::new(|| {
 			let was = store::peek(|model| model.connection == Connection::Live);
+			let first = store::peek(|model| model.connection == Connection::Connecting);
 			let retried = store::peek(|model| model.retrying);
 			let now = js_sys::Date::now() as u64;
 			store::update(|model| {
@@ -801,9 +806,15 @@ mod imp {
 			}
 			// Said once, when it happens; the band under the views keeps
 			// saying it on screen.
+			// The band's own words, its time included.
 			if was {
+				let at = store::peek(|model| crate::view::clock(model, now));
+				store::announce(format!(
+					"The hub stopped answering at {at}. What shows is from then, and nothing reaches the app until it's back."
+				));
+			} else if first {
 				store::announce(
-					"The hub stopped answering. What shows is from then, and nothing reaches the app until it's back.",
+					"The hub isn't sending changes. What shows is from when this page loaded, and nothing reaches the app until it answers.",
 				);
 			}
 			let closed = STREAM.with_borrow(|stream| {
