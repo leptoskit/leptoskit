@@ -373,6 +373,11 @@
 /* Palette ------------------------------------------------------------------ */
 
 :root {
+	/* Running text a reader reads (docs prose, the landing's ledes and card
+	 * text): a step lighter than ink, so headings, bold and code stand out,
+	 * and about 9:1 in both themes. Mixed in OKLab, so in dark the cream
+	 * doesn't turn pink on its way to the aubergine. */
+	--sk-prose: color-mix(in oklab, var(--sk-ink) 86%, var(--sk-paper));
 	/* One focus ring for the landing page and the docs. */
 	--sk-focus-width: 2.5px;
 	--sk-focus-offset: 4px;
@@ -630,6 +635,39 @@ body {
 	font-synthesis: none;
 }
 
+/* Long prose reads on calmer paper: behind the reading column a veil of
+ * paper, feathered at its sides, fades the dot grid to a trace, so a dot
+ * never sits in a word gap like a stray full stop. The margins, the
+ * sidebar and the header keep the full texture. */
+.lk-main {
+	position: relative;
+}
+
+.lk-main::before {
+	content: "";
+	position: absolute;
+	z-index: -1;
+	inset: 0;
+	pointer-events: none;
+	background: linear-gradient(
+		to right,
+		transparent,
+		var(--sk-veil) 1.5rem,
+		var(--sk-veil) calc(100% - 1.5rem),
+		transparent
+	);
+}
+
+@media (min-width: 64rem) {
+	.lk-main::before {
+		inset: 0 -1.5rem;
+	}
+}
+
+:root {
+	--sk-veil: color-mix(in srgb, var(--sk-paper) 72%, transparent);
+}
+
 /* Plain lettering and more contrast are what a reader asks for when
  * texture costs them: the paper is plain there, with no dots under the
  * words. */
@@ -853,9 +891,12 @@ kbd {
 }
 
 /* On a phone, whose header has a search icon rather than a box, "Plain"
- * stands beside "Aa" only where the row has room for the word and the
- * whole name, from 496px. */
-@media (min-width: 31rem) and (max-width: 47.99rem) {
+ * stands beside "Aa" wherever the row has room for the word and the whole
+ * name: from 390px (a little tighter) until GitHub joins the row at 448px,
+ * and again from 496px. A reader who needs plain lettering shouldn't have
+ * to guess what "Aa" does. */
+@media (min-width: 24.375rem) and (max-width: 27.99rem),
+	(min-width: 31rem) and (max-width: 47.99rem) {
 	.lk-lettering {
 		display: inline-flex;
 		gap: 0.35rem;
@@ -866,6 +907,13 @@ kbd {
 	.lk-lettering-word {
 		display: inline;
 		font-size: 0.85em;
+	}
+}
+
+@media (min-width: 24.375rem) and (max-width: 27.99rem) {
+	.lk-lettering {
+		gap: 0.2rem;
+		padding-inline: 0.35rem;
 	}
 }
 
@@ -1029,7 +1077,7 @@ button.lk-nav-part {
 	font-family: var(--lk-font-body);
 }
 
-button.lk-nav-part[aria-expanded="true"] {
+button.lk-nav-part[data-open] {
 	margin-top: 1.8rem;
 }
 
@@ -1047,7 +1095,7 @@ button.lk-nav-part svg {
 
 /* Only the open part is coral; the names of the closed ones are ink, so
  * the eye goes to the reader's part and its current chapter. */
-button.lk-nav-part[aria-expanded="false"] {
+button.lk-nav-part:not([data-open]) {
 	color: var(--sk-ink);
 }
 
@@ -1244,12 +1292,29 @@ button.lk-nav-part + .lk-nav-list {
 	);
 	-webkit-box-decoration-break: clone;
 	box-decoration-break: clone;
+	/* The drawn face has one weight: a hair of stroke outside each letter
+	 * thickens it, so bold still reads as bold where the band can't show
+	 * (around a code chip, to a reader who can't see the faint band). */
+	-webkit-text-stroke: 0.045em currentColor;
+	paint-order: stroke fill;
 }
 
-/* Code chips inside bold text carry their own fill; a stroke running under
- * them and the commas between would read as stripes. */
+/* Code chips inside bold text carry their own fill; a band running under
+ * them and the commas between would read as stripes. The stroke stays. */
 .lk-article strong:has(code) {
 	background: none;
+}
+
+/* The system face's own bold needs no stroke. */
+:root[data-lettering="plain"] .lk-article strong {
+	-webkit-text-stroke: 0;
+}
+
+@media (prefers-contrast: more) {
+	.lk-article strong {
+		font-weight: 650;
+		-webkit-text-stroke: 0;
+	}
 }
 
 /* In a tinted callout the highlighter takes the callout's own colour, so
@@ -2609,7 +2674,7 @@ summary {
  * (still about 9:1 in light and 12:1 in dark). */
 .lk-article > :is(p, ul, ol, dl, blockquote),
 .lk-article td {
-	color: color-mix(in oklab, var(--sk-ink) 88%, var(--sk-paper));
+	color: var(--sk-prose);
 }
 
 /* Prose holds to about 66 characters a line at every text size (the
@@ -2655,6 +2720,13 @@ summary {
 .lk-article .lk-table[data-whole="all"] td code[data-keep] wbr,
 .lk-article .lk-table[data-whole="names"] td code:not([data-long]) wbr {
 	display: none;
+}
+
+/* With only its names whole, a command still breaks at its spaces, but its
+ * column keeps room for about two words a line (`leptoskit build` /
+ * `--platform web`), not one stacked like stairs. */
+.lk-article .lk-table[data-whole="names"] td:has(> code[data-words]) {
+	min-width: 18ch;
 }
 
 /* On a phone a table is a stack of cards as wide as the screen: a name too

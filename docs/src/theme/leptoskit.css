@@ -10,6 +10,9 @@
  * the mark while its piece is landing. */
 .lk-hero {
 	display: grid;
+	/* Never wider than the page: under a reader's wider letter spacing the
+	 * title wraps instead of widening the column. */
+	grid-template-columns: minmax(0, 1fr);
 	gap: 1.75rem;
 	margin: 0.5rem 0 2.5rem;
 }
@@ -36,7 +39,11 @@
 .lk-hero-copy h1 {
 	/* Its underline ends with its words. */
 	width: fit-content;
+	max-width: 100%;
 	margin: 0 0 1.5rem;
+	/* "documentation" fits a 320px screen; under wider letter spacing it
+	 * breaks rather than running off it. */
+	overflow-wrap: anywhere;
 }
 
 /* The title follows the page titles' size, and on a phone stops at a page
@@ -60,8 +67,8 @@
 
 .lk-hero-copy > p:not(.lk-hero-actions) {
 	max-width: 34rem;
-	/* The docs' lede: between ink and quiet, like the landing page's. */
-	color: color-mix(in oklch, var(--lk-text) 82%, var(--lk-bg));
+	/* The docs' lede: the running text colour, like the landing page's. */
+	color: var(--sk-prose);
 	font-size: 1.2rem;
 }
 

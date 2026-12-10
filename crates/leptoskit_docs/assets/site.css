@@ -600,7 +600,7 @@ button.lk-nav-part svg {
 	transition: transform 0.2s var(--lk-ease);
 }
 
-button.lk-nav-part[aria-expanded="true"] svg {
+button.lk-nav-part[data-open] svg {
 	transform: rotate(90deg);
 }
 
@@ -1745,6 +1745,9 @@ a.lk-card .lk-card-title::after {
 .lk-search {
 	width: min(40rem, calc(100vw - 2rem));
 	max-height: min(36rem, calc(100vh - 6rem));
+	/* The dynamic viewport, so a phone's browser bars don't push its foot
+	 * out of sight. */
+	max-height: min(36rem, calc(100dvh - 6rem));
 	margin: 5rem auto auto;
 	padding: 0;
 	overflow: hidden;
@@ -1852,16 +1855,6 @@ a.lk-card .lk-card-title::after {
 	font-weight: 700;
 	letter-spacing: 0.1em;
 	text-transform: uppercase;
-}
-
-/* The note under a list cut short is a sentence, in the body face. */
-.lk-search-more {
-	padding: 0.6rem 0.8rem 0.1rem;
-	font-family: var(--lk-font-body);
-	font-size: 0.875rem;
-	font-weight: 400;
-	letter-spacing: 0;
-	text-transform: none;
 }
 
 .lk-search-results a {

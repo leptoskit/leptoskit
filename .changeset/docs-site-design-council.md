@@ -115,3 +115,14 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Display titles track -0.01em.
 - The landing's comparison lines name their unit once, its footer has ten links in two rows (`llms.txt` added), its GitHub link is plain until hovered, its platform names are 44px targets on a touch screen, the live demo says leptoskit isn't built on Leptos, and an unpinned stage from 64rem puts the widget map beside the introduction.
 - The database chapter names the public type by example (`PublicUser`) instead of `Public…`.
+- A stage scroll that stops inside a scene's redraw goes on to the nearer end of it, back or forward (at most a fifth of a turn), so the stage never rests half wiped.
+- Bold text in the drawn face is thickened by a hair of stroke, so it reads as bold where its band is faint or absent (around code); plain lettering and more contrast use the system face's bold.
+- Behind the docs' reading column a veil of paper fades the dot grid, and running text on the landing and in the docs shares one colour token (`--sk-prose`).
+- The docs home title wraps instead of widening the page under wider text spacing at 320px.
+- "Plain" shows beside "Aa" in the docs phone header from 390px.
+- The sidebar's group buttons carry their state as `data-open` in the page; the script adds `aria-expanded`, so without script no visible list is announced as collapsed.
+- The search list's last option shows all results when it shows only the top 12.
+- A command in a table with only its names kept whole keeps a column wide enough for about two words a line.
+- The two `**Note:**` blockquotes are callouts, and the docs home sample fits its column.
+- The landing source panel is a tab stop and region only while it scrolls; its benchmark figures sit a step under the section titles; the hero's comparison link leads to them; captions and comparison lines break before a dot, which leads the next line.
+- The search dialog's height follows the dynamic viewport on phones.

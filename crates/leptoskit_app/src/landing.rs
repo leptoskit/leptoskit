@@ -595,7 +595,9 @@ fn hero() -> Element {
 								.child(link(
 									"hero-compare",
 									"Compared with React Native and Flutter →",
-									"/docs/benchmarks.html#leptoskit-react-native-lynx-and-flutter",
+									// The figures are on this page, with a link to how
+									// they were measured.
+									"#proof",
 								)),
 						),
 				),
@@ -805,13 +807,14 @@ fn scenes() -> Element {
 			// still drawing itself.
 			let first = index == 0;
 			let device = device("stage", platform, (!first).then_some(index)).aria_hidden(true);
-			// A narrow caption breaks only after a part's dot, never inside
-			// "HTML and the DOM" nor before a dot.
+			// A narrow caption breaks only before a part's dot, which then
+			// leads the next line, never inside "HTML and the DOM": a dot left
+			// at a line's end read as a dangling separator.
 			let whole = |part: &str| part.replace(' ', "\u{a0}");
 			let caption = text(
 				&format!("{id}-caption"),
 				&format!(
-					"{}\u{a0}· {}\u{a0}· {}",
+					"{} ·\u{a0}{} ·\u{a0}{}",
 					whole(platform.name),
 					whole(platform.toolkit),
 					whole(platform.status)
@@ -967,25 +970,25 @@ fn studio() -> Element {
 
 /// Three figures from the benchmarks page, with the frameworks they were
 /// measured against and the row where leptoskit is behind, so the proof is
-/// a measurement rather than a claim. A line breaks only after a dot,
-/// never before one.
+/// a measurement rather than a claim. A line breaks only before a dot,
+/// which leads the next line.
 fn proof() -> Element {
 	let mut figures = View().role(Role::List).id("proof-figures");
 	for (index, (value, label, against)) in [
 		(
 			"108 ms",
 			"to put 1,000 cards on the screen.",
-			"React\u{a0}Native\u{a0}745\u{a0}· Lynx\u{a0}443\u{a0}· Flutter\u{a0}253\u{a0}ms",
+			"React\u{a0}Native\u{a0}745 ·\u{a0}Lynx\u{a0}443 ·\u{a0}Flutter\u{a0}253\u{a0}ms",
 		),
 		(
 			"5 ms/s",
 			"of stutter while 300 numbers change on every frame.",
-			"React\u{a0}Native\u{a0}478\u{a0}· Lynx\u{a0}130\u{a0}· Flutter\u{a0}579\u{a0}ms/s",
+			"React\u{a0}Native\u{a0}478 ·\u{a0}Lynx\u{a0}130 ·\u{a0}Flutter\u{a0}579\u{a0}ms/s",
 		),
 		(
 			"0 ms/s",
 			"of stutter in a native scroll while your code is busy.",
-			"React\u{a0}Native\u{a0}314\u{a0}· Lynx\u{a0}579\u{a0}· Flutter\u{a0}342\u{a0}ms/s",
+			"React\u{a0}Native\u{a0}314 ·\u{a0}Lynx\u{a0}579 ·\u{a0}Flutter\u{a0}342\u{a0}ms/s",
 		),
 	]
 	.into_iter()

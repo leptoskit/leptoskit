@@ -259,9 +259,11 @@
 	for (const label of document.querySelectorAll(".lk-sidebar .lk-nav-part")) {
 		const list = label.nextElementSibling;
 		if (!(label instanceof HTMLButtonElement) || !list) continue;
+		label.setAttribute("aria-expanded", String(!list.hidden));
 		label.addEventListener("click", () => {
-			const expanded = label.getAttribute("aria-expanded") === "true";
+			const expanded = !list.hidden;
 			label.setAttribute("aria-expanded", String(!expanded));
+			label.toggleAttribute("data-open", !expanded);
 			list.hidden = expanded;
 		});
 	}
@@ -653,6 +655,17 @@
 		/** @type {Promise<Array<{page: string, heading: string | null, url: string, text: string}>> | null} */
 		let index = null;
 		let selected = 0;
+		// A search shows its top results; "Show all" lists every one.
+		const MAX_SEARCH_RESULTS = 12;
+		let all = false;
+		/** @type {[any[], string[], string] | null} */
+		let last = null;
+		const showAll = () => {
+			if (!last) return;
+			all = true;
+			show(...last);
+			announce(`Showing all ${last[0].length} results`);
+		};
 
 		const loadIndex = () => {
 			index ??= fetch(`${root}_leptoskit/search.json`).then((response) =>
@@ -1032,6 +1045,7 @@
 		};
 
 		const search = async () => {
+			all = false;
 			const query = input.value.trim().toLowerCase();
 			const typed = query.split(/\s+/).filter(Boolean);
 			// "sign in with google" searches for "sign" and "google"; a query
@@ -1154,7 +1168,8 @@
 		 * searched instead of what was typed.
 		 * @param {any[]} shown @param {string[]} terms @param {string} corrected */
 		const show = (shown, terms, corrected) => {
-			selected = 0;
+			last = [shown, terms, corrected];
+			selected = all ? Math.min(MAX_SEARCH_RESULTS, shown.length - 1) : 0;
 			if (shown.length === 0) {
 				// Nothing found still leaves somewhere to go: the first chapters,
 				// and where to ask.
@@ -1176,8 +1191,9 @@
 				return;
 			}
 
-			const MAX_SEARCH_RESULTS = 12;
-			const count = Math.min(shown.length, MAX_SEARCH_RESULTS);
+			const count = all
+				? shown.length
+				: Math.min(shown.length, MAX_SEARCH_RESULTS);
 			// The count says how many matched, not only how many are shown.
 			announce(
 				`${
@@ -1192,7 +1208,7 @@
 				}”</li>`
 				: "";
 			results.innerHTML = note + shown
-				.slice(0, MAX_SEARCH_RESULTS)
+				.slice(0, count)
 				.map(({ entry, named, answer }) => {
 					const badge = `<span class="lk-result-badge">${
 						escape(sectionFor(entry.url))
@@ -1220,10 +1236,10 @@
 					}</span></a></li>`;
 				})
 				.join("") +
-				// A list cut short says so on screen too, not only to a screen
-				// reader (which heard it announced).
+				// A list cut short says so on screen too, and its last option
+				// shows the rest.
 				(shown.length > count
-					? `<li class="lk-search-heading lk-search-more" aria-hidden="true">Top ${count} of ${shown.length} results. Add a word to narrow them.</li>`
+					? `<li role="none"><a role="option" tabindex="-1" href="#" data-lk-search-all><span class="lk-result-title">Show all ${shown.length} results</span><span class="lk-result-text">These are the top ${count}. Adding a word narrows them.</span></a></li>`
 					: "");
 			highlight();
 		};
@@ -1272,7 +1288,8 @@
 				const link = options[selected];
 				if (link instanceof HTMLAnchorElement) {
 					event.preventDefault();
-					location.href = link.href;
+					if (link.hasAttribute("data-lk-search-all")) showAll();
+					else location.href = link.href;
 				}
 			} else if (event.key === "Escape") {
 				// A search field's Escape would only clear the query; this
@@ -1300,9 +1317,12 @@
 			.querySelector("[data-lk-search-close]")
 			?.addEventListener("click", () => dialog.close());
 		results.addEventListener("click", (event) => {
-			if (event.target instanceof Element && event.target.closest("a")) {
-				dialog.close();
-			}
+			if (!(event.target instanceof Element)) return;
+			if (event.target.closest("[data-lk-search-all]")) {
+				event.preventDefault();
+				showAll();
+				input.focus();
+			} else if (event.target.closest("a")) dialog.close();
 		});
 
 		document.addEventListener("keydown", (event) => {

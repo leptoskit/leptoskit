@@ -251,8 +251,8 @@ if (scenes) {
 	// past one marker per platform (landing.css). The name of the one on
 	// stage is marked for assistive technology too, not only by its
 	// underline; a name pressed there scrolls to its marker and keeps the
-	// focus; and scrolling that stops while a scene is being redrawn
-	// carries on to the next scene in the same direction.
+	// focus; and scrolling that stops while a scene is being redrawn goes
+	// on to the nearer end of the redraw.
 	const pinned = matchMedia(
 		"(prefers-reduced-motion: no-preference) and (min-height: 600px) and (min-width: 1181px), (prefers-reduced-motion: no-preference) and (min-height: 820px) and (min-width: 701px)",
 	);
@@ -288,14 +288,10 @@ if (scenes) {
 			} else if (!row.matches) link.removeAttribute("aria-current");
 		}
 	};
-	let direction = 0;
-	let lastY = scrollY;
 	let queued = false;
 	addEventListener(
 		"scroll",
 		() => {
-			direction = Math.sign(scrollY - lastY) || direction;
-			lastY = scrollY;
 			if (queued) return;
 			queued = true;
 			requestAnimationFrame(() => {
@@ -305,12 +301,12 @@ if (scenes) {
 		},
 		{ passive: true },
 	);
-	// A scene redraws from a little before halfway between two markers
-	// until a little before the next marker; at rest it sits still. A
-	// wheel or touch scroll that stops near the end of a redraw, going
-	// forward, carries on to its end (at most 0.3 of a turn), so the
-	// reader isn't left looking at a scene half wiped; anywhere else the
-	// page stays where they stopped it, and it never moves back.
+	// A scene redraws through the middle third of a turn, from about 0.34
+	// to 0.67 of the way between two markers (the wipe, then the parts
+	// settling behind it); on either side it sits still. A wheel or touch
+	// scroll that stops inside a redraw goes on to the nearer end of it,
+	// before (0.3) or after (0.75), so the reader is never left looking at
+	// a scene half wiped and the page moves at most a fifth of a turn.
 	// A keyboard's scroll, a link's jump or a script's scroll is left
 	// where it was put: a step that went on by itself would lose a
 	// magnifier user's place.
@@ -325,18 +321,17 @@ if (scenes) {
 	}, { passive: true });
 	addEventListener("scrollend", () => {
 		if (!staged() || markers.length < 2) return;
-		if (direction <= 0 || performance.now() - moved > 1000) return;
+		if (performance.now() - moved > 1000) return;
 		const past = offsets();
 		const last = past.length - 1;
 		if (past[0] < 0 || past[last] > 0) return;
 		const index = past.findLastIndex((offset) => offset >= 0);
 		const offset = past[index];
-		if (offset <= 0.32 && offset >= -0.1) return;
+		if (offset <= 0.32 || offset >= 0.73) return;
 		if (index < last && past[index + 1] >= -0.1) return;
 		const turn = markers[1].getBoundingClientRect().top -
 			markers[0].getBoundingClientRect().top;
-		const rest = 0.92;
-		if (rest - offset > 0.3) return;
+		const rest = offset < 0.52 ? 0.3 : 0.75;
 		scrollBy({ top: (rest - offset) * turn, behavior: "smooth" });
 	});
 	for (const link of links) {
@@ -369,6 +364,30 @@ if (scenes) {
 		});
 	}
 	markStage();
+}
+
+// Source ----------------------------------------------------------------------
+// The live example's source is a named region a keyboard can scroll only
+// while it has something to scroll: where every line fits, it would be a
+// tab stop and a landmark that do nothing.
+const source = document.getElementById("source-code");
+if (source) {
+	const label = source.getAttribute("aria-label");
+	const fit = () => {
+		const scrolls = source.scrollWidth > source.clientWidth + 1;
+		if (scrolls) {
+			source.setAttribute("role", "region");
+			source.setAttribute("aria-label", label ?? "The component’s source");
+			source.tabIndex = 0;
+		} else if (document.activeElement !== source) {
+			source.removeAttribute("role");
+			source.removeAttribute("aria-label");
+			source.removeAttribute("tabindex");
+		}
+	};
+	fit();
+	new ResizeObserver(fit).observe(source);
+	document.fonts?.ready.then(fit);
 }
 
 // Live example --------------------------------------------------------------

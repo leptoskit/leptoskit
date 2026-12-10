@@ -792,7 +792,10 @@ fn navigation(summary: &Summary, current: &str, root: &str) -> HtmlNode {
 						.attr("type", "button")
 						.id(id.clone())
 						.class("lk-nav-part")
-						.attr("aria-expanded", open.to_string())
+						// The script names the state (`aria-expanded`): without
+						// it every part's list shows, and a button saying
+						// "collapsed" over visible links would mislead.
+						.bool_attr("data-open", open)
 						.attr("aria-controls", list_id.clone())
 						.text(title)
 						.raw_html(RawHtml::trusted(CHEVRON))

@@ -91,9 +91,9 @@
 	/* The gap between the columns of the steps, the cards and the section
 	 * introductions above them, so their edges line up down the page. */
 	--columns-gap: 2.25rem;
-	/* Prose a visitor reads (ledes, card and step text) sits between ink and
-	 * quiet: about 8:1 on paper, and still lighter than the headings. */
-	--prose: color-mix(in oklch, var(--ink) 82%, var(--paper));
+	/* Prose a visitor reads (ledes, card and step text): the docs' running
+	 * text colour, lighter than the headings. */
+	--prose: var(--sk-prose);
 	/* The mono subset draws the arrows the sketch font lacks, through a face
 	 * of its own that covers only them: with the whole mono family in the
 	 * stack, text would paint in mono until the sketch face arrived, then
@@ -2119,7 +2119,9 @@ html {
 }
 [id^="proof-"][id$="-value"] {
 	font-family: var(--display);
-	font-size: clamp(2.6rem, 2rem + 2vw, 3.6rem);
+	/* A step under the section titles, so the figures never outrank the
+	 * section they sit in. */
+	font-size: clamp(2.4rem, 1.8rem + 1.6vw, 3rem);
 	line-height: 1;
 	letter-spacing: -0.02em;
 }

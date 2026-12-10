@@ -57,7 +57,10 @@ A screen is a Rust function returning an `Element`. Built-in Tailwind utilities 
 use leptoskit::prelude::*;
 
 #[component]
-pub fn Welcome(name: &str, on_start: impl Fn() + Send + Sync + 'static) -> Element {
+pub fn Welcome(
+	name: &str,
+	on_start: impl Fn() + Send + Sync + 'static,
+) -> Element {
 	View()
 		.class("gap-4 rounded-2xl bg-white p-6 dark:bg-slate-900")
 		.child(Text(format!("Hello, {name}")).class("text-2xl font-bold"))
