@@ -107,7 +107,13 @@ fn labelled(mut element: Element, label: &str) -> (Element, Option<String>) {
 		let id = element.props.id.clone().unwrap_or_else(|| {
 			let words: String = label
 				.chars()
-				.map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+				.map(|c| {
+					if c.is_alphanumeric() {
+						c.to_ascii_lowercase()
+					} else {
+						'-'
+					}
+				})
 				.collect();
 			format!("lk-field-{}", words.trim_matches('-'))
 		});
@@ -222,7 +228,9 @@ impl FieldRefusal {
 			.map(str::to_owned)
 			.collect();
 
-		input.aria_invalid(self.invalid()).aria_described_by(described)
+		input
+			.aria_invalid(self.invalid())
+			.aria_described_by(described)
 	}
 
 	/// What went wrong, for under the field. A refusal moves focus to the
@@ -341,7 +349,9 @@ fn focus_stays(id: &str) -> bool {
 
 /// `send`, for a form's button: the form was sent from the button, so a
 /// refusal of a field moves focus there ([`FieldRefusal::said`]).
-pub(crate) fn pressed(send: impl Fn() + Send + Sync + 'static) -> impl Fn() + Send + Sync + 'static {
+pub(crate) fn pressed(
+	send: impl Fn() + Send + Sync + 'static,
+) -> impl Fn() + Send + Sync + 'static {
 	move || {
 		sent_from(None);
 		send();
@@ -431,8 +441,9 @@ impl ResendWait {
 		let generation = self.generation.get_untracked();
 		leptoskit_reactive::spawn_local(async move {
 			loop {
-				let slept =
-					leptoskit_query::try_sleep(std::time::Duration::from_secs(1)).await.is_ok();
+				let slept = leptoskit_query::try_sleep(std::time::Duration::from_secs(1))
+					.await
+					.is_ok();
 				if this.generation.try_get_untracked() != Some(generation) {
 					return;
 				}
@@ -493,7 +504,10 @@ impl ResendWait {
 
 	/// `send`, for "Send a new code": during the wait it says how long is
 	/// left instead.
-	pub(crate) fn press(&self, send: impl Fn() + Send + Sync + 'static) -> impl Fn() + Send + Sync + 'static {
+	pub(crate) fn press(
+		&self,
+		send: impl Fn() + Send + Sync + 'static,
+	) -> impl Fn() + Send + Sync + 'static {
 		use leptoskit_reactive::GetUntracked;
 		use leptoskit_reactive::Set;
 
@@ -533,22 +547,45 @@ impl ResendWait {
 		let read = (shown && left > 0).then(|| use_messages().resend_wait_said(left));
 		let hidden = "absolute h-px w-px overflow-hidden";
 		let appearance = use_appearance();
+		let hint = || appearance.class(Part::Hint);
+		// Where the line holds the clock as the messages write it, only the
+		// clock is hidden from reading and the words for it sit beside it,
+		// so a touch reader finds the line where it's seen; a line an app
+		// words its own way is read in its said words instead.
+		let clock = format!("{}:{:02}", left / 60, left % 60);
+		let line = match (&seen, &read) {
+			(Some(words), Some(said)) => {
+				// "You can send a new one in" is shown and said alike; what
+				// follows it is "0:28." to the eye and "28 seconds." aloud.
+				let shared = words
+					.find(&clock)
+					.map(|at| words[..at].trim_end())
+					.filter(|before| !before.is_empty() && said.starts_with(before));
+				match shared {
+					Some(before) => View()
+						.class("flex-row flex-wrap gap-x-1")
+						.child(Text(before.to_owned()).class(hint()))
+						.child(
+							Text(words[before.len()..].trim_start().to_owned())
+								.class(hint())
+								.aria_hidden(true),
+						)
+						.child(Text(said[before.len()..].trim_start().to_owned()).class(hidden)),
+					None => View()
+						.child(Text(words.clone()).class(hint()).aria_hidden(true))
+						.child(Text(said.clone()).class(hidden)),
+				}
+			}
+			(Some(words), None) => View().child(Text(words.clone()).class(hint())),
+			(None, _) => View().child(Text(String::new()).class(hidden)),
+		};
 		View()
 			.class(if seen.is_some() { "" } else { hidden })
 			// Named, so an app's own look can set it close under the buttons
 			// it answers.
 			.test_id("resend-wait")
 			.child(Status(self.said.get().unwrap_or_default()).class(hidden))
-			.child(
-				Text(seen.clone().unwrap_or_default())
-					.class(if seen.is_some() {
-						appearance.class(Part::Hint)
-					} else {
-						hidden
-					})
-					.aria_hidden(read.is_some()),
-			)
-			.child(Text(read.unwrap_or_default()).class(hidden))
+			.child(line)
 	}
 }
 

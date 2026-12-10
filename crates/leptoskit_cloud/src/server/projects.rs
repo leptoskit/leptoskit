@@ -229,11 +229,13 @@ pub(crate) async fn create_project(
 }
 
 /// `Invalid` unless `confirm` is `expected`, typed back.
-fn confirmed(confirm: &str, expected: &str, what: &str) -> rpc::Result<()> {
+/// `Invalid` (`confirmation_mismatch`) unless `confirm` is `expected`, the
+/// `what` (`slug` or `name`) of the `thing` being deleted. The command line
+/// adds the flag that takes it.
+fn confirmed(confirm: &str, expected: &str, thing: &str, what: &str) -> rpc::Result<()> {
 	if confirm != expected {
 		return Err(rpc::Error::invalid(format!(
-			"confirmation_mismatch: type the {what}'s name, `{expected}`, as `confirm` to delete \
-			 it"
+			"confirmation_mismatch: to delete the {thing}, confirm with its {what}, `{expected}`"
 		)));
 	}
 
@@ -254,7 +256,7 @@ pub(crate) async fn delete_project(
 		Permission::DeleteProject,
 	)
 	.await?;
-	confirmed(confirm, &row.slug, "project")?;
+	confirmed(confirm, &row.slug, "project", "slug")?;
 	let organization_id = access.organization.id;
 	let project_id = row.id;
 	let removals = before_removal(cx, &access.organization, &row).await?;
@@ -492,7 +494,7 @@ pub(crate) async fn delete_environment(
 		));
 	}
 
-	confirmed(confirm, &row.name, "environment")?;
+	confirmed(confirm, &row.name, "environment", "name")?;
 	let removal =
 		super::deployments::before_removal(cx.tx(), &access.organization, &project, &row).await?;
 	let target = format!("{} {}", row.id, row.name);

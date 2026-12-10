@@ -312,7 +312,9 @@ pub(super) fn launch(
 				))
 				.into());
 			}
-			return Err(crate::ui::Declined("Launch cancelled: nothing shipped.".to_owned()).into());
+			return Err(
+				crate::ui::Declined("Launch cancelled: nothing shipped.".to_owned()).into(),
+			);
 		}
 	}
 
@@ -500,7 +502,11 @@ fn follow_deployment(
 				);
 			}
 			DeploymentState::Cancelled => {
-				bail!("Deployment #{number} was cancelled.");
+				// As `lk cloud cancel` says it, whoever stopped it.
+				bail!(
+					"#{number} of `{}` is cancelled: nothing it built ships.",
+					printable(env_name)
+				);
 			}
 			DeploymentState::Queued
 			| DeploymentState::Building
@@ -528,9 +534,9 @@ pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String 
 			let money = |minor| leptoskit_cloud::billing::money(&estimate.currency, minor);
 			let plan = if estimate.plan_name.is_empty() {
 				let mut letters = estimate.plan.chars();
-				letters
-					.next()
-					.map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+				letters.next().map_or_else(String::new, |first| {
+					first.to_uppercase().chain(letters).collect()
+				})
 			} else {
 				estimate.plan_name.clone()
 			};
@@ -545,7 +551,10 @@ pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String 
 					money(usage)
 				),
 				(total, _) => {
-					format!("Expected to cost {} a month on the {plan} plan.\n", money(total))
+					format!(
+						"Expected to cost {} a month on the {plan} plan.\n",
+						money(total)
+					)
 				}
 			});
 		}
@@ -746,7 +755,8 @@ fn standing(
 	Standing {
 		serving: live_before.then(|| status.suspended.is_none() && !app_failed(&status)),
 		roll_back: status.can_roll_back && status.suspended != Some(SuspendReason::SpendCapReached),
-		at_cap: (status.suspended == Some(SuspendReason::SpendCapReached)).then(|| cap_words(&status)),
+		at_cap: (status.suspended == Some(SuspendReason::SpendCapReached))
+			.then(|| cap_words(&status)),
 	}
 }
 
@@ -755,10 +765,9 @@ fn standing(
 fn app_failed(status: &deployments::EnvironmentStatus) -> bool {
 	use leptoskit_cloud::deployments::ProcessCondition;
 
-	status
-		.processes
-		.iter()
-		.any(|process| process.name == "app" && matches!(process.state, ProcessCondition::Failed { .. }))
+	status.processes.iter().any(|process| {
+		process.name == "app" && matches!(process.state, ProcessCondition::Failed { .. })
+	})
 }
 
 /// Stopped at the cap, its state as the console's title names it
@@ -867,7 +876,12 @@ pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
 /// (` --environment staging`) as given; what ships, wakes or rolls it back
 /// only as `offers` says ([`offers`]), and who does it otherwise. The
 /// `--json` result keeps every field.
-pub(super) fn status_text(result: &Value, scope: &str, environment: &str, offers: Offers) -> String {
+pub(super) fn status_text(
+	result: &Value,
+	scope: &str,
+	environment: &str,
+	offers: Offers,
+) -> String {
 	use leptoskit_cloud::access::Permission;
 	use leptoskit_cloud::access::who_may;
 	use leptoskit_cloud::deployments::EnvironmentStatus;

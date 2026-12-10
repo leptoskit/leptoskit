@@ -804,7 +804,10 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 		assert_eq!(*seen.lock().unwrap(), 1);
 		// What the person reads: each command's own words where it has
 		// them (`status`, `deployments`, a scale change), else every field.
-		insta::assert_snapshot!(format!("cloud_output_{operation}"), format_human(&args, &output));
+		insta::assert_snapshot!(
+			format!("cloud_output_{operation}"),
+			format_human(&args, &output)
+		);
 		for secret in ["known-access", "known-refresh", "known-device"] {
 			assert!(!format_human(&args, &output).contains(secret));
 			assert!(!format!("{output:?}").contains(secret));
@@ -2127,10 +2130,7 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 		 verified address when you're let in."
 	);
 	assert_eq!(
-		format_human(
-			&join_args,
-			&json!({ "admitted": true, "joined_at": null })
-		),
+		format_human(&join_args, &json!({ "admitted": true, "joined_at": null })),
 		"You're in already: there is nothing to wait for."
 	);
 
@@ -3704,10 +3704,10 @@ fn status_and_deployments_read_as_the_console_says() {
 				"past_the_cap": "paid_plan",
 				"plan": "Hobby",
 				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
-				            2026). Nothing new ships, and its environments stay stopped until 1 \
-				            January or until `acme` moves to a paid plan. Their data, domains and \
-				            secrets are kept. You can change its plan in the console's Billing, and see \
-				            the usage there (or with `lk cloud usage`).",
+							2026). Nothing new ships, and its environments stay stopped until 1 \
+							January or until `acme` moves to a paid plan. Their data, domains and \
+							secrets are kept. You can change the plan in the console's Billing, and see \
+							the usage there (or with `lk cloud usage`).",
 			})),
 		),
 		(
@@ -3719,10 +3719,10 @@ fn status_and_deployments_read_as_the_console_says() {
 				"past_the_cap": "paid_plan",
 				"plan": "Hobby",
 				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
-				            2026). Nothing new ships, and its environments stay stopped until 1 \
-				            January or until `acme` moves to a paid plan. Their data, domains and \
-				            secrets are kept. The owners and billing members of `acme` change its plan \
-				            in the console's Billing (`lk cloud org members acme` lists them).",
+							2026). Nothing new ships, and its environments stay stopped until 1 \
+							January or until `acme` moves to a paid plan. Their data, domains and \
+							secrets are kept. The owners and billing members of `acme` change the plan \
+							in the console's Billing (`lk cloud org members acme` lists them).",
 			})),
 		),
 		(
@@ -3733,11 +3733,27 @@ fn status_and_deployments_read_as_the_console_says() {
 				"past_the_cap": "paid_plan",
 				"plan": "Hobby",
 				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
-				            2026). Nothing new ships, and its environments stay stopped until 1 \
-				            January or until `acme` moves to a paid plan. Their data, domains and \
-				            secrets are kept. You can see the usage in the console's Billing (or with \
-				            `lk cloud usage`); the owners and billing members of `acme` change its plan \
-				            there (`lk cloud org members acme` lists them).",
+							2026). Nothing new ships, and its environments stay stopped until 1 \
+							January or until `acme` moves to a paid plan. Their data, domains and \
+							secrets are kept. You can see the usage in the console's Billing (or with \
+							`lk cloud usage`); the owners and billing members of `acme` change the plan \
+							there (`lk cloud org members acme` lists them).",
+			})),
+		),
+		(
+			// A cloud that takes no payment: its operators grant the plan,
+			// and one of them is given the command that does.
+			"stopped at the cap, to an operator of a cloud that takes no payment",
+			status(json!({
+				"suspended": "spend_cap_reached",
+				"past_the_cap": "operators_grant",
+				"plan": "Hobby",
+				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
+							2026). Nothing new ships, and its environments stay stopped until 1 \
+							January or until this cloud's operators grant `acme` another plan. Their \
+							data, domains and secrets are kept. You can see the usage in the \
+							console's Billing (or with `lk cloud usage`). As one of them, `lk cloud \
+							operator plan grant acme --plan <plan>` grants it.",
 			})),
 		),
 		(
@@ -3747,12 +3763,15 @@ fn status_and_deployments_read_as_the_console_says() {
 				"scale_pending": true,
 				"plan": "Hobby",
 				"stopped": "`production` asks for more than the Hobby plan of `acme` allows: the `app` \
-				            process is over the plan's limits; change its scale with `lk cloud env update \
-				            production --size s`. It starts again once every process fits, or once `acme` \
-				            moves to a plan that allows this one. Its data, domains and secrets are kept",
+							process is over the plan's limits; change its scale with `lk cloud env update \
+							production --size s`. It starts again once every process fits, or once `acme` \
+							moves to a plan that allows this one. Its data, domains and secrets are kept",
 			})),
 		),
-		("hibernating", status(json!({"suspended": "idle_hibernation"}))),
+		(
+			"hibernating",
+			status(json!({"suspended": "idle_hibernation"})),
+		),
 	] {
 		// Commands printed about staging name it; the rest are production.
 		let environment = if result["environment"] == "staging" {
@@ -3760,8 +3779,12 @@ fn status_and_deployments_read_as_the_console_says() {
 		} else {
 			""
 		};
-		writeln!(out, "## {name}\n{}\n", deploy::status_text(&result, "", environment, deploy::Offers::EVERY))
-			.unwrap();
+		writeln!(
+			out,
+			"## {name}\n{}\n",
+			deploy::status_text(&result, "", environment, deploy::Offers::EVERY)
+		)
+		.unwrap();
 	}
 
 	let deployment = |number: u64, state: Value, source: Value, rollback_of: Value, by: Value| {
@@ -3783,22 +3806,49 @@ fn status_and_deployments_read_as_the_console_says() {
 	let upload = json!({"kind": "upload", "archive": format!("sha256:{}", "a".repeat(64))});
 	let (upload_again, ana_again) = (upload.clone(), ana.clone());
 	let deployments = json!([
-		deployment(4, json!({"state": "live"}), json!({"kind": "rollback", "deployment": "00000000-0000-0000-0000-000000000001"}), json!(2), ana.clone()),
-		deployment(3, json!({"state": "failed", "stage": "rolling_out", "blocker": "not_ready"}), upload.clone(), Value::Null, token),
-		deployment(2, json!({"state": "superseded"}), upload.clone(), Value::Null, ana.clone()),
+		deployment(
+			4,
+			json!({"state": "live"}),
+			json!({"kind": "rollback", "deployment": "00000000-0000-0000-0000-000000000001"}),
+			json!(2),
+			ana.clone()
+		),
+		deployment(
+			3,
+			json!({"state": "failed", "stage": "rolling_out", "blocker": "not_ready"}),
+			upload.clone(),
+			Value::Null,
+			token
+		),
+		deployment(
+			2,
+			json!({"state": "superseded"}),
+			upload.clone(),
+			Value::Null,
+			ana.clone()
+		),
 		deployment(1, json!({"state": "superseded"}), upload, Value::Null, ana),
 	]);
-	writeln!(out, "## deployments\n{}\n", ship::deployments_text(&deployments, "", "", deploy::Offers::EVERY))
-		.unwrap();
+	writeln!(
+		out,
+		"## deployments\n{}\n",
+		ship::deployments_text(&deployments, "", "", deploy::Offers::EVERY)
+	)
+	.unwrap();
 	// A viewer, or anyone while it's stopped at the spend cap, isn't offered
 	// a rollback the cloud would refuse them.
 	writeln!(
 		out,
 		"## deployments, to a viewer\n{}\n",
-		ship::deployments_text(&deployments, "", "", deploy::Offers {
-			deploy: false,
-			roll_back: false,
-		})
+		ship::deployments_text(
+			&deployments,
+			"",
+			"",
+			deploy::Offers {
+				deploy: false,
+				roll_back: false,
+			}
+		)
 	)
 	.unwrap();
 	writeln!(
@@ -3815,16 +3865,39 @@ fn status_and_deployments_read_as_the_console_says() {
 	// One still building can be stopped, and `lk cloud cancel` says what
 	// it did.
 	let building = json!([
-		deployment(5, json!({"state": "building"}), upload_again.clone(), Value::Null, ana_again.clone()),
-		deployment(4, json!({"state": "live"}), upload_again.clone(), Value::Null, ana_again.clone()),
+		deployment(
+			5,
+			json!({"state": "building"}),
+			upload_again.clone(),
+			Value::Null,
+			ana_again.clone()
+		),
+		deployment(
+			4,
+			json!({"state": "live"}),
+			upload_again.clone(),
+			Value::Null,
+			ana_again.clone()
+		),
 	]);
 	writeln!(
 		out,
 		"## deployments, one building\n{}\n",
-		ship::deployments_text(&building, "", " --environment staging", deploy::Offers::EVERY)
+		ship::deployments_text(
+			&building,
+			"",
+			" --environment staging",
+			deploy::Offers::EVERY
+		)
 	)
 	.unwrap();
-	let mut cancelled = deployment(5, json!({"state": "cancelled"}), upload_again, Value::Null, ana_again);
+	let mut cancelled = deployment(
+		5,
+		json!({"state": "cancelled"}),
+		upload_again,
+		Value::Null,
+		ana_again,
+	);
 	cancelled["environment"] = json!("staging");
 	writeln!(out, "## cancel\n{}\n", ship::cancel_text(&cancelled)).unwrap();
 	writeln!(
@@ -3836,10 +3909,15 @@ fn status_and_deployments_read_as_the_console_says() {
 	writeln!(
 		out,
 		"## no deployments, to a viewer\n{}\n",
-		ship::deployments_text(&json!([]), "", "", deploy::Offers {
-			deploy: false,
-			roll_back: false,
-		})
+		ship::deployments_text(
+			&json!([]),
+			"",
+			"",
+			deploy::Offers {
+				deploy: false,
+				roll_back: false,
+			}
+		)
 	)
 	.unwrap();
 
@@ -3862,8 +3940,18 @@ fn status_and_deployments_read_as_the_console_says() {
 			"builds from the archive the CLI uploads · `xs` × 1 · sleeps when idle",
 			Stamp::Pending,
 		),
-		line(LineKind::Migrations, "Migrations", "the app has no database", Stamp::Skipped),
-		line(LineKind::WebAssets, "Web assets", "built with the server", Stamp::Pending),
+		line(
+			LineKind::Migrations,
+			"Migrations",
+			"the app has no database",
+			Stamp::Skipped,
+		),
+		line(
+			LineKind::WebAssets,
+			"Web assets",
+			"built with the server",
+			Stamp::Pending,
+		),
 	];
 	let preview = |cost: leptoskit_cloud::deployments::PreviewCost| {
 		leptoskit_cloud::deployments::ReleasePreview {
@@ -3889,15 +3977,19 @@ fn status_and_deployments_read_as_the_console_says() {
 	writeln!(
 		out,
 		"## launch plan\n{}",
-		deploy::launch_plan_text(&preview(leptoskit_cloud::deployments::PreviewCost::Estimate(estimate)))
+		deploy::launch_plan_text(&preview(
+			leptoskit_cloud::deployments::PreviewCost::Estimate(estimate)
+		))
 	)
 	.unwrap();
 	writeln!(
 		out,
 		"## launch plan, unpriced\n{}",
-		deploy::launch_plan_text(&preview(leptoskit_cloud::deployments::PreviewCost::Unpriced {
-			reason: "this cloud has no price catalogue".to_owned(),
-		}))
+		deploy::launch_plan_text(&preview(
+			leptoskit_cloud::deployments::PreviewCost::Unpriced {
+				reason: "this cloud has no price catalogue".to_owned(),
+			}
+		))
 	)
 	.unwrap();
 	use leptoskit_cloud::deployment::Blocker;
@@ -3918,9 +4010,27 @@ fn status_and_deployments_read_as_the_console_says() {
 			"staging",
 			" --environment staging",
 		),
-		(Stage::Queued, Blocker::SpendCapReached, Vec::new(), "production", " --org acme"),
-		(Stage::Queued, Blocker::PaymentRequired, Vec::new(), "production", ""),
-		(Stage::Queued, Blocker::BuilderUnavailable, Vec::new(), "production", ""),
+		(
+			Stage::Queued,
+			Blocker::SpendCapReached,
+			Vec::new(),
+			"production",
+			" --org acme",
+		),
+		(
+			Stage::Queued,
+			Blocker::PaymentRequired,
+			Vec::new(),
+			"production",
+			"",
+		),
+		(
+			Stage::Queued,
+			Blocker::BuilderUnavailable,
+			Vec::new(),
+			"production",
+			"",
+		),
 		(
 			Stage::RollingOut,
 			Blocker::SecretUnavailable,
@@ -4033,7 +4143,12 @@ fn status_and_deployments_read_as_the_console_says() {
 			}),
 		),
 	] {
-		writeln!(out, "## {name}\n{}\n", deploy::status_text(&result, "", "", viewer)).unwrap();
+		writeln!(
+			out,
+			"## {name}\n{}\n",
+			deploy::status_text(&result, "", "", viewer)
+		)
+		.unwrap();
 	}
 	assert!(!out.contains("Done."));
 	insta::assert_snapshot!(out);

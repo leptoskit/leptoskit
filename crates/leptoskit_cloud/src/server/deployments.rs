@@ -271,7 +271,9 @@ pub(crate) async fn under_way_in(
 	organization: Id<Organization>,
 ) -> leptoskit_db::Result<Option<UnderWay>> {
 	let Some(row) = Deployment::query()
-		.filter(|row| row.organization_id.eq(organization) & row.in_flight_environment.is_not_null())
+		.filter(|row| {
+			row.organization_id.eq(organization) & row.in_flight_environment.is_not_null()
+		})
 		.first(db)
 		.await?
 	else {
@@ -1137,7 +1139,7 @@ pub(crate) async fn deploy(
 	let signer = signer(cx.tx(), &access.caller, host).await?;
 	refuse_in_flight(cx.tx(), &environment).await?;
 	super::backups::refuse_restoring(cx.tx(), &environment).await?;
-	super::billing::refuse_over_cap(cx.tx(), shipping, &organization).await?;
+	super::billing::refuse_over_cap(cx.tx(), shipping, &access).await?;
 	check_config(&config, &organization, &project)?;
 	let resolved = resolve(&config, &environment)?;
 	let requested = requested_scale(&resolved, stored_scale(&environment));
@@ -1675,7 +1677,7 @@ pub(crate) async fn rollback(
 	refuse_rollback(cx.tx(), environment_id, &target, placement.as_ref()).await?;
 	refuse_in_flight(cx.tx(), &environment).await?;
 	super::backups::refuse_restoring(cx.tx(), &environment).await?;
-	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
+	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
 	let (Some(placement), Some(build), Some(spec)) =
 		(placement, target.build.0.clone(), target.spec.0.clone())
 	else {
@@ -2003,7 +2005,7 @@ fn rescale_processes(
 async fn refuse_suspended_scale(
 	tx: &Tx,
 	shipping: &Shipping,
-	organization: &Org,
+	access: &authorize::Access,
 	placement: &Placement,
 	environment: &Environment,
 ) -> rpc::Result<bool> {
@@ -2011,7 +2013,7 @@ async fn refuse_suspended_scale(
 	match placement.suspended_reason.as_deref() {
 		None | Some("idle_hibernation" | "plan_limit_exceeded") => {}
 		Some("spend_cap_reached") => {
-			return Err(super::billing::stopped_at_cap(tx, shipping, organization).await?);
+			return Err(super::billing::stopped_at_cap_for(tx, shipping, access).await?);
 		}
 		Some(other) => {
 			return Err(rpc::Error::conflict(format!(
@@ -2066,7 +2068,7 @@ pub(crate) async fn apply_live_scale(
 	let lifts = refuse_suspended_scale(
 		cx.tx(),
 		services.shipping(),
-		&access.organization,
+		access,
 		&placement,
 		environment,
 	)
@@ -2099,7 +2101,7 @@ pub(crate) async fn apply_live_scale(
 	}
 
 	if is_scaling_up(&previous_processes, &spec.processes) {
-		super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
+		super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
 	}
 
 	let database = rollback_database(cx.tx(), &live, environment, placement.cluster_id).await?;
@@ -3264,12 +3266,9 @@ pub(crate) async fn wake_environment(
 			});
 		}
 		Some("spend_cap_reached") => {
-			return Err(super::billing::stopped_at_cap(
-				cx.tx(),
-				services.shipping(),
-				&access.organization,
-			)
-			.await?);
+			return Err(
+				super::billing::stopped_at_cap_for(cx.tx(), services.shipping(), &access).await?,
+			);
 		}
 		Some("plan_limit_exceeded") => {
 			// A process still over the plan keeps the stop: its refusal names
@@ -3299,8 +3298,7 @@ pub(crate) async fn wake_environment(
 			if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
 				return Err(still_busy(&environment));
 			}
-			super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization)
-				.await?;
+			super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
 			if apply_live_scale(cx, &access, &project, &environment).await? {
 				audit::record(
 					cx.tx(),
@@ -3327,7 +3325,7 @@ pub(crate) async fn wake_environment(
 		}
 	}
 
-	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
+	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
 	let Some(live) = Deployment::query()
 		.filter(|row| row.live_environment.eq(Some(environment_id)))
 		.first(cx.tx())

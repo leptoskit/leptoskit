@@ -15,9 +15,9 @@ use leptoskit::auth::client::EmailCode;
 use leptoskit::auth::client::PasskeyMode;
 use leptoskit::auth::client::SignInStep;
 use leptoskit::native::Capitalize;
+use leptoskit::native::FocusRequest;
 use leptoskit::native::Keyboard;
 use leptoskit::native::Live;
-use leptoskit::native::FocusRequest;
 use leptoskit::native::Role;
 use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
@@ -746,23 +746,21 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool, main: bool)
 	);
 
 	if main {
-		let mut action = plain_button(Kind::Primary, "Email me a code", working, send).class("w-full");
+		let mut action =
+			plain_button(Kind::Primary, "Email me a code", working, send).class("w-full");
 
 		if disabled && working.is_none() {
 			action = action.enabled(false);
 		}
 
-		return View()
-			.class("flex-col gap-4 w-full")
-			.child(field)
-			.child(
-				focus_ring(
-					console.focus,
-					"sign-in-send",
-					crate::components::raised_block(action),
-				)
-				.class("w-full"),
-			);
+		return View().class("flex-col gap-4 w-full").child(field).child(
+			focus_ring(
+				console.focus,
+				"sign-in-send",
+				crate::components::raised_block(action),
+			)
+			.class("w-full"),
+		);
 	}
 
 	let mut action = plain_button(Kind::Secondary, "Email me a code", working, send);
@@ -1013,6 +1011,36 @@ pub fn clock(seconds: u32) -> String {
 	format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// The wait's line while it counts, [`wait_words`] on one line: the time
+/// a clock figure in mono for the eye ("0:28"), hidden from reading, and
+/// beside it the same time in words for a reader ("28 seconds"), so a
+/// touch reader finds the line where it's seen and hears it whole.
+fn wait_line(resent: bool, left: u32) -> Element {
+	let before = if resent {
+		format!("{NEWEST_CODE} You can send a new one in")
+	} else {
+		"You can send a new one in".to_owned()
+	};
+	// Its runs are inline in a browser, as a sentence's are; "in 0:28."
+	// is held together, so the figure never starts a line alone.
+	View()
+		.class("max-w-[560px] flex-row flex-wrap")
+		.test_id("prose")
+		.child(Text(before).class(style::MUTED))
+		.child(Text("\u{a0}").class(style::MUTED))
+		.child(
+			Text(clock(left))
+				.class(style::FIGURE_MUTED)
+				.aria_hidden(true),
+		)
+		.child(Text(".").class(style::MUTED).aria_hidden(true))
+		.child(
+			Text(format!("{}.", leptoskit::auth_ui::seconds_in_words(left)))
+				.class(style::SR_ONLY)
+				.test_id("said"),
+		)
+}
+
 /// Everything the code sheet shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmailSheet {
@@ -1113,8 +1141,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			// An empty press is answered on the field, where focus goes so
 			// it's read.
 			if code.is_empty() {
-				flow
-					.code_problem
+				flow.code_problem
 					.set(Some("Enter the code from the email.".to_owned()));
 				crate::focus::again(land);
 				return;
@@ -1277,7 +1304,11 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		};
 		// After a new code went, the field is described by that too, so
 		// coming back to it says which code to enter.
-		let lead = if newest { "sign-in-sent sign-in-newest" } else { "sign-in-sent" };
+		let lead = if newest {
+			"sign-in-sent sign-in-newest"
+		} else {
+			"sign-in-sent"
+		};
 		lines.push(field(
 			"sign-in-code",
 			"Code from the email",
@@ -1333,16 +1364,19 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	} else {
 		newest.then(|| "A new code is on its way. Enter\u{a0}the\u{a0}newest\u{a0}code.".to_owned())
 	};
-	// A reader reads the figure as a clock time, so while it counts it
-	// reads the same words with the time in words instead ("24 seconds").
-	let read = (flow.wait_pressed.get() && state.resend_in > 0)
-		.then(|| said_wait_words(newest, state.resend_in));
+	// A reader reads the figure as a clock time, so while it counts the
+	// line reads the time in words instead ("24 seconds").
+	let counting = flow.wait_pressed.get() && state.resend_in > 0;
 	let hidden = style::SR_ONLY;
 	lines.push(
 		View()
 			// Close under the buttons it answers: their tap height is taken
 			// back.
-			.class(if seen.is_some() { "flex-col -mt-2.5" } else { hidden })
+			.class(if seen.is_some() {
+				"flex-col -mt-2.5"
+			} else {
+				hidden
+			})
 			.test_id("sign-in-wait")
 			.child(
 				Status(flow.wait_note.get().unwrap_or_default())
@@ -1350,23 +1384,26 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 					.class(hidden),
 			)
 			.child(match &seen {
+				Some(_) if counting => wait_line(newest, state.resend_in).id("sign-in-wait-left"),
 				// The wait's figures in mono, as every time is.
 				Some(words) => crate::components::figured(words, style::MUTED, style::FIGURE_MUTED)
-					.id("sign-in-wait-left")
-					.aria_hidden(read.is_some()),
+					.id("sign-in-wait-left"),
 				None => Text(String::new()).class(hidden),
 			})
-			.child(Text(read.unwrap_or_default()).class(hidden))
 			// What the code field is described by after a new code went:
 			// these words alone, which hold still while the line above
 			// counts down, so coming back to the field never reads out a
 			// time that has moved on. Hidden from reading, as the line
 			// above says them already.
 			.child(
-				Text(if newest { NEWEST_CODE.replace('\u{a0}', " ") } else { String::new() })
-					.class(hidden)
-					.aria_hidden(true)
-					.id("sign-in-newest"),
+				Text(if newest {
+					NEWEST_CODE.replace('\u{a0}', " ")
+				} else {
+					String::new()
+				})
+				.class(hidden)
+				.aria_hidden(true)
+				.id("sign-in-newest"),
 			),
 	);
 

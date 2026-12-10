@@ -666,12 +666,9 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 		CloudCommand::Status => {
 			deploy::status_text(result, &scope_flags(args), &environment_flag(args), offers)
 		}
-		CloudCommand::Deployments { .. } => ship::deployments_text(
-			result,
-			&scope_flags(args),
-			&environment_flag(args),
-			offers,
-		),
+		CloudCommand::Deployments { .. } => {
+			ship::deployments_text(result, &scope_flags(args), &environment_flag(args), offers)
+		}
 		CloudCommand::Logs { since_minutes, .. } => deploy::logs_text(result, *since_minutes),
 		CloudCommand::Billing {
 			command: billing::BillingCommand::Status,
@@ -708,9 +705,7 @@ fn environment_flag(args: &CloudArgs) -> String {
 				EnvCommand::Create { name, .. }
 				| EnvCommand::Update { name, .. }
 				| EnvCommand::Delete { name, .. }
-				| EnvCommand::Wake {
-					name: Some(name),
-				},
+				| EnvCommand::Wake { name: Some(name) },
 		} => Some(name),
 		_ => None,
 	};
@@ -792,7 +787,10 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 					} else {
 						format!(" --process {}", printable(&over.process))
 					};
-					format!("`lk cloud env update {name}{which} {}{scope}`", over.fits.flags())
+					format!(
+						"`lk cloud env update {name}{which} {}{scope}`",
+						over.fits.flags()
+					)
 				})
 				.collect::<Vec<_>>();
 			let (is, it) = if names.len() == 1 {
@@ -1011,9 +1009,9 @@ fn invite(command: &InviteCommand, client: &Client) -> Result<Value> {
 /// `pro` is "Pro".
 pub(super) fn plan_word(slug: &str) -> String {
 	let mut letters = slug.chars();
-	letters
-		.next()
-		.map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+	letters.next().map_or_else(String::new, |first| {
+		first.to_uppercase().chain(letters).collect()
+	})
 }
 
 /// What `lk cloud waitlist join` says: in already, or waiting since when.
@@ -1049,11 +1047,13 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			slug: slug.clone(),
 			name: name.clone(),
 		})?),
-		OrgCommand::Members { organization } => value(client.members(account::Members {
-			organization: organization
-				.clone()
-				.context("Name the organization: `lk cloud org members <org>`.")?,
-		})?),
+		OrgCommand::Members { organization } => value(
+			client.members(account::Members {
+				organization: organization
+					.clone()
+					.context("Name the organization: `lk cloud org members <org>`.")?,
+			})?,
+		),
 		OrgCommand::Invite {
 			organization,
 			email,
@@ -1063,13 +1063,13 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			email: email.clone(),
 			role: *role,
 		})?),
-		OrgCommand::Invitations { organization } => {
-			value(client.invitations(account::Invitations {
+		OrgCommand::Invitations { organization } => value(
+			client.invitations(account::Invitations {
 				organization: organization
 					.clone()
 					.context("Name the organization: `lk cloud org invitations <org>`.")?,
-			})?)
-		}
+			})?,
+		),
 		OrgCommand::RevokeInvitation {
 			organization,
 			invitation,
@@ -1175,8 +1175,10 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				.into_iter()
 				.find(|env| &env.name == name)
 				.with_context(|| {
+					// The cloud's own words for an environment it can't find.
 					format!(
-						"There's no `{}` to change. `lk cloud env list{}` lists the environments.",
+						"`{}` has no environment `{}`. `lk cloud env list{}` lists its environments.",
+						printable(&project),
 						printable(name),
 						scope_flags(args)
 					)

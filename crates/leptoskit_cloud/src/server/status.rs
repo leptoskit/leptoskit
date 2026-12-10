@@ -93,24 +93,18 @@ pub(crate) async fn environment_status(
 		});
 	let shipping = super::services(cx.context())?.shipping();
 	let past_the_cap = match suspended {
-		Some(SuspendReason::SpendCapReached) => Some(
-			super::billing::past_the_cap(cx.db(), shipping, &access.organization).await?,
-		),
+		Some(SuspendReason::SpendCapReached) => {
+			Some(super::billing::past_the_cap(cx.db(), shipping, &access.organization).await?)
+		}
 		_ => None,
 	};
 	// Why the cloud stopped it and how it starts again, in the words of
 	// the refusal a deployment to it gets, so the command line says what
 	// the server does.
 	let stopped = match suspended {
-		Some(SuspendReason::SpendCapReached) => Some(
-			super::billing::stopped_at_cap_for(
-				cx.db(),
-				shipping,
-				&access.organization,
-				access.role,
-			)
-			.await?,
-		),
+		Some(SuspendReason::SpendCapReached) => {
+			Some(super::billing::stopped_at_cap_for(cx.db(), shipping, &access).await?)
+		}
 		// Said to the caller's role: the commands only to who may run them.
 		Some(SuspendReason::PlanLimitExceeded) => Some(super::billing::stopped_over_limits_for(
 			shipping,
@@ -158,9 +152,7 @@ pub(crate) async fn environment_status(
 			.all(cx.db())
 			.await?
 			.iter()
-			.any(|row| {
-				matches!(row.state.0, DeploymentState::Superseded) && row.build.0.is_some()
-			});
+			.any(|row| matches!(row.state.0, DeploymentState::Superseded) && row.build.0.is_some());
 	Ok(EnvironmentStatus {
 		environment: environment.name.clone(),
 		can_roll_back,

@@ -832,8 +832,9 @@ pub(crate) async fn pushes_stopped(
 pub(crate) async fn refuse_over_cap(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
-	organization: &Org,
+	access: &authorize::Access,
 ) -> rpc::Result<()> {
+	let organization = &access.organization;
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
 	}
@@ -849,34 +850,11 @@ pub(crate) async fn refuse_over_cap(
 		return Ok(());
 	}
 
-	// The cap itself is for those who may see the bill: `usage` shows it.
-	// The words are the console's: "stopped", the way on this cloud
-	// offers, and what is kept.
-	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
-	let pays_nothing = nothing_pays(plan, basis);
-	let until = until_cap_ends(
-		crate::billing::PastTheCap::of(sells, plan.is_free(), pays_nothing),
-		&organization.slug,
-	);
-	let raise = if plan.is_free() || pays_nothing {
-		String::new()
-	} else {
-		raise_the_cap()
-	};
-	Err(rpc::Error::forbidden(format!(
-		"spend_cap_reached: {}; {WHO_SEES_USAGE}{raise}. Nothing new ships, and its environments \
-		 stay stopped {until}. Their data, domains and secrets are kept",
-		at_the_cap(&organization.slug, plan, pays_nothing),
-	)))
-}
-
-/// Who raises a paid plan's spend cap, and where: the clause after
-/// [`WHO_SEES_USAGE`] in a refusal at the cap.
-fn raise_the_cap() -> String {
-	format!(
-		", and {} raise the cap in the console's Billing",
-		crate::access::who_may(Permission::ManageBilling)
-	)
+	// The words are the stop's, said to the reader as `lk cloud status`
+	// and the console's stop card say it.
+	Err(rpc::Error::forbidden(
+		at_the_cap_for(db, shipping, access).await?,
+	))
 }
 
 /// The way to a plan that allows more than `slug`'s does: in the
@@ -922,7 +900,10 @@ fn until_cap_ends(past: crate::billing::PastTheCap, slug: &str) -> String {
 		PastTheCap::PaidPlan => format!("`{slug}` moves to a paid plan"),
 		PastTheCap::Subscription => "a subscription pays for more".to_owned(),
 	};
-	format!("until {} or until {way_on}", next_month(leptoskit_db::now()))
+	format!(
+		"until {} or until {way_on}",
+		next_month(leptoskit_db::now())
+	)
 }
 
 /// The first day of the month after `now`'s, as "1 January".
@@ -931,7 +912,10 @@ fn next_month(now: chrono::DateTime<chrono::Utc>) -> String {
 	now.date_naive()
 		.with_day(1)
 		.and_then(|first| first.checked_add_months(chrono::Months::new(1)))
-		.map_or_else(|| "next month".to_owned(), |first| first.format("%-d %B").to_string())
+		.map_or_else(
+			|| "next month".to_owned(),
+			|first| first.format("%-d %B").to_string(),
+		)
 }
 
 /// How an environment of `organization` stopped at the cap starts again
@@ -959,34 +943,8 @@ pub(crate) async fn past_the_cap(
 }
 
 /// The refusal for an environment the cloud stopped at its organisation's
-/// cap, in [`refuse_over_cap`]'s words for the plan it's on: a free or
-/// granted plan has no cap to raise, so it starts again next month, or once
-/// a paid plan (or, where this cloud sells none, its operators) gives it
-/// more; a paid one, once the cap is raised.
-///
-/// # Errors
-///
-/// When the database fails.
-pub(crate) async fn stopped_at_cap(
-	db: &impl leptoskit_db::Read,
-	shipping: &Shipping,
-	organization: &Org,
-) -> rpc::Result<rpc::Error> {
-	let slug = &organization.slug;
-	let until = until_cap_ends(past_the_cap(db, shipping, organization).await?, slug);
-	let (reached, raise) = cap_reached(db, shipping, organization).await?;
-	Ok(rpc::Error::conflict(format!(
-		"spend_cap_reached: {reached}; {WHO_SEES_USAGE}{raise}. Nothing new ships, and its \
-		 environments stay stopped {until}. Their data, domains and secrets are kept"
-	)))
-}
-
-/// [`stopped_at_cap`] as `role` reads it on an environment's status, in
-/// the order of the console's stop card: what happened, what stops and
-/// what's kept, then the way on. Someone who may change the plan and the
-/// cap is told it's theirs; anyone else is told whose it is, and where,
-/// with `lk cloud org members` to find them, and the usage only where
-/// their role may see it.
+/// cap, in [`refuse_over_cap`]'s words, said to the reader as
+/// [`at_the_cap_for`] says it.
 ///
 /// # Errors
 ///
@@ -994,26 +952,54 @@ pub(crate) async fn stopped_at_cap(
 pub(crate) async fn stopped_at_cap_for(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
-	organization: &Org,
-	role: crate::access::Role,
+	access: &authorize::Access,
 ) -> rpc::Result<rpc::Error> {
+	Ok(rpc::Error::conflict(
+		at_the_cap_for(db, shipping, access).await?,
+	))
+}
+
+/// A stop at the cap said to the reader, in the order of the console's
+/// stop card: what happened, what stops and what's kept, then the way on.
+/// A free or granted plan has no cap to raise, so it starts again next
+/// month, or once a paid plan (or, where this cloud sells none, its
+/// operators) gives it more; a paid one, once the cap is raised. Someone
+/// who may change the plan and the cap is told it's theirs; anyone else is
+/// told whose it is, and where, with `lk cloud org members` to find them,
+/// and the usage only where their role may see it; one of this cloud's
+/// operators, where the way on is theirs, the command that grants it.
+async fn at_the_cap_for(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	access: &authorize::Access,
+) -> rpc::Result<String> {
 	use crate::billing::PastTheCap;
 
+	let (organization, role) = (&access.organization, access.role);
 	let slug = &organization.slug;
 	let past = past_the_cap(db, shipping, organization).await?;
 	let until = until_cap_ends(past, slug);
-	let (reached, _) = cap_reached(db, shipping, organization).await?;
+	let reached = cap_reached(db, shipping, organization).await?;
 	let step = match past {
 		// The way on is the operators', and `until` already says so.
 		PastTheCap::OperatorsGrant => None,
 		PastTheCap::CapRaised => Some("raise the cap"),
-		PastTheCap::PaidPlan => Some("change its plan"),
+		PastTheCap::PaidPlan => Some("change the plan"),
 		PastTheCap::Subscription => Some("subscribe"),
 	};
-	// The way on comes last, after what stops and what's kept, as the
-	// console's stop card has it, said to the reader: what they can do
-	// themselves (see the usage, change the plan), then whose the rest is
-	// and how to find them.
+	// One of this cloud's operators grants the plan themselves, as the
+	// console's plan card offers them.
+	let operates = past == PastTheCap::OperatorsGrant
+		&& matches!(access.caller, super::identity::Caller::Person { .. })
+		&& super::is_operator(db, access.caller.account()).await?;
+	let grant = if operates {
+		format!(" As one of them, `lk cloud operator plan grant {slug} --plan <plan>` grants it.")
+	} else {
+		String::new()
+	};
+	// The way on comes last, after what stops and what's kept, said to the
+	// reader: what they can do themselves (see the usage, change the
+	// plan), then whose the rest is and how to find them.
 	let usage = "the console's Billing (or with `lk cloud usage`)";
 	let step = match (
 		role.allows(Permission::ManageBilling),
@@ -1037,37 +1023,28 @@ pub(crate) async fn stopped_at_cap_for(
 		),
 		(_, false, None) => String::new(),
 	};
-	Ok(rpc::Error::conflict(format!(
+	Ok(format!(
 		"spend_cap_reached: {reached}. Nothing new ships, and its environments stay stopped \
-		 {until}. Their data, domains and secrets are kept.{step}"
-	)))
+		 {until}. Their data, domains and secrets are kept.{step}{grant}"
+	))
 }
 
 /// What a refusal at the cap says happened, for the plan `organization`
-/// is on, and who raises a paid plan's cap: the same words as
-/// [`refuse_over_cap`].
+/// is on.
 async fn cap_reached(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
 	organization: &Org,
-) -> rpc::Result<(String, String)> {
+) -> rpc::Result<String> {
 	let slug = &organization.slug;
 	Ok(match priced(shipping, organization) {
 		Ok((_, plan)) => {
 			let pays_nothing = nothing_pays(plan, cap_basis(db, shipping, organization.id).await?);
-			let raise = if plan.is_free() || pays_nothing {
-				String::new()
-			} else {
-				raise_the_cap()
-			};
-			(at_the_cap(slug, plan, pays_nothing), raise)
+			at_the_cap(slug, plan, pays_nothing)
 		}
-		Err(_) => (
-			format!(
-				"`{slug}` has used what its plan allows this month ({})",
-				month_words(leptoskit_db::now())
-			),
-			String::new(),
+		Err(_) => format!(
+			"`{slug}` has used what its plan allows this month ({})",
+			month_words(leptoskit_db::now())
 		),
 	})
 }
@@ -1145,7 +1122,12 @@ pub(crate) fn stopped_over_limits(
 		),
 		several => format!(
 			"the {} processes are over the plan's limits; change each one's scale: {}",
-			list(&several.iter().map(|one| format!("`{}`", one.process)).collect::<Vec<_>>()),
+			list(
+				&several
+					.iter()
+					.map(|one| format!("`{}`", one.process))
+					.collect::<Vec<_>>()
+			),
 			list(&several.iter().map(command).collect::<Vec<_>>())
 		),
 	};
@@ -1233,16 +1215,16 @@ fn processes_over(
 		refuse_scale_above_plan(shipping, organization, &alone, ScaleFrom::Release).is_err()
 	};
 	std::iter::once(("app", &scale.app))
-		.chain(scale.services.iter().map(|(name, process)| (name.as_str(), process)))
+		.chain(
+			scale
+				.services
+				.iter()
+				.map(|(name, process)| (name.as_str(), process)),
+		)
 		.filter(|(_, process)| over(process))
 		.map(|(name, _)| name.to_owned())
 		.collect()
 }
-
-/// Who sees an organisation's usage, and where: the one phrase every
-/// spend-cap refusal uses, as the console's Billing words it.
-pub(crate) const WHO_SEES_USAGE: &str = "owners, admins and billing members see the usage in \
-	the console's Billing, or with `lk cloud usage`";
 
 /// `Forbidden` (`quota_exceeded`) when `account` has made as many unpaid
 /// organisations (on the starting plan, or on a live grant, with no

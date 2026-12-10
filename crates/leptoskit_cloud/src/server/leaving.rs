@@ -179,7 +179,7 @@ pub(crate) async fn before_deleting(
 
 	if renews(tx, organization_id).await? {
 		first.push(format!(
-			"cancel {}'s subscription on its Billing page",
+			"cancel the subscription of {} in the console's Billing",
 			organization.slug
 		));
 	}

@@ -175,7 +175,9 @@ impl Rejected {
 				.filter(|organization| !organization.is_empty())
 				.map_or_else(
 					|| "lk cloud org members".to_owned(),
-					|organization| format!("lk cloud org members {}", super::printable(organization)),
+					|organization| {
+						format!("lk cloud org members {}", super::printable(organization))
+					},
 				);
 			return write!(f, "{server} Ask one of them: `{members}` lists them.");
 		}
@@ -274,6 +276,7 @@ fn next_step(code: &str) -> Option<&'static str> {
 		"invalid_expiry" => "`--expires-in-days` sets it.",
 		"reason_required" => "`--reason` gives it.",
 		"not_shipped" => "`lk cloud deploy`, in the app's folder, ships it.",
+		"confirmation_mismatch" => "`--confirm` takes it.",
 		_ => return None,
 	})
 }
@@ -674,9 +677,10 @@ mod scope_tests {
 		let rejected = Rejected {
 			status: 409,
 			code: "plan_limit_exceeded".to_owned(),
-			message: "`production` is over: change it with `lk cloud env update production --max 1`, \
+			message:
+				"`production` is over: change it with `lk cloud env update production --max 1`, \
 			          or see `lk cloud usage --org acme`"
-				.to_owned(),
+					.to_owned(),
 			scope: String::new(),
 			environment: String::new(),
 		};
@@ -692,10 +696,11 @@ mod scope_tests {
 		let rejected = Rejected {
 			status: 409,
 			code: "deployment_in_flight".to_owned(),
-			message: "#7 of `staging` is building; wait for it (`lk cloud deployments` shows it as \
+			message:
+				"#7 of `staging` is building; wait for it (`lk cloud deployments` shows it as \
 			          it goes), or stop it with `lk cloud cancel 7`; `lk cloud org members acme` \
 			          lists who"
-				.to_owned(),
+					.to_owned(),
 			scope: String::new(),
 			environment: String::new(),
 		};

@@ -2,8 +2,8 @@
 //! person's own organisation, and the inline field that changes it
 //! (`docs/agents/cloud-design.md` §14.5).
 
-use leptoskit::native::Role;
 use leptoskit::native::Capitalize;
+use leptoskit::native::Role;
 use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
@@ -44,6 +44,10 @@ pub struct UsernameForm {
 	/// Whether the problem is the answer to a press, which put focus on
 	/// the field: it's read then. Otherwise it's said politely as typed.
 	pub pressed: bool,
+	/// The server's refusal of the last save when it isn't about the name
+	/// (a deployment under way, a server that couldn't be reached): the
+	/// form's, said after its buttons, and the field stays as typed.
+	pub refused: Option<String>,
 	/// Whether it's being saved.
 	pub saving: bool,
 }
@@ -77,6 +81,7 @@ impl Username {
 				typed,
 				problem,
 				pressed,
+				refused: state.refused.get(),
 				saving: state.rename.is_pending(),
 			}
 		});
@@ -89,7 +94,16 @@ impl Username {
 	}
 }
 
-/// The server's refusal to rename to `typed`, as the field says it.
+/// Whether the server refused the name itself (taken, or not a slug),
+/// which the field says; any other refusal is the form's.
+#[must_use]
+pub fn refuses_the_name(message: &str) -> bool {
+	let code = crate::console::rpc_code(&FnError::Server(message.to_owned()));
+	matches!(code.as_deref(), Some("slug_taken" | "invalid_slug"))
+}
+
+/// The server's refusal to rename to `typed`, as the field or, when it
+/// isn't about the name, the form says it.
 #[must_use]
 pub fn refusal(typed: &str, message: &str) -> String {
 	let error = FnError::Server(message.to_owned());
@@ -106,7 +120,8 @@ pub fn refusal(typed: &str, message: &str) -> String {
 			.next()
 			.unwrap_or_default()
 			.trim_end_matches('.')
-			.replace("the slug", "your username");
+			.replace("the slug", "your username")
+			.replace('`', "");
 		format!("Your username wasn't changed: {what}. Change it once that's done.")
 	} else {
 		format!(
@@ -127,13 +142,10 @@ pub fn view(console: &Console, username: &Username) -> Element {
 	// The status is there before a save, so its words are announced when
 	// one goes through; it's seen too, as the row's confirmation.
 	let saved = console.username.saved.get() && username.editing.is_none();
-	View()
-		.class("flex-col gap-2 w-full")
-		.child(shown)
-		.child(
-			crate::components::notice(if saved { "Username saved." } else { "" })
-				.test_id("username-saved"),
-		)
+	View().class("flex-col gap-2 w-full").child(shown).child(
+		crate::components::notice(if saved { "Username saved." } else { "" })
+			.test_id("username-saved"),
+	)
 }
 
 fn row(console: &Console, username: &Username) -> Element {
@@ -149,9 +161,7 @@ fn row(console: &Console, username: &Username) -> Element {
 	View()
 		.class("flex-row flex-wrap items-center gap-3")
 		.class(if username.editable { "-my-2.5" } else { "" })
-		.child(
-			Text(username.slug.clone()).class(style::CODE_READING),
-		)
+		.child(Text(username.slug.clone()).class(style::CODE_READING))
 		.children(username.editable.then(|| {
 			focus_ring(
 				console.focus,
@@ -186,6 +196,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		.focus_on(console.field_focus)
 		.on_change(move |text: &str| {
 			state.problem.set(None);
+			state.refused.set(None);
 			state.typed.set(text.trim().to_lowercase());
 		})
 		.on(NativeEventSlot::Focus, move |_| {
@@ -206,9 +217,12 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		let organization = current.to_owned();
 		let slug = form.typed.clone();
 
-		// A refused press puts focus on the field, so its problem is read
-		// with it.
+		// A press refused for what's typed puts focus on the field, so its
+		// problem is read with it; one refused for anything else keeps focus
+		// on Save, which tries again, and the form says why after its
+		// buttons.
 		move || {
+			state.refused.set(None);
 			if wrong {
 				crate::focus::again(field);
 				return;
@@ -239,12 +253,21 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 						state.editing.set(false);
 						back.request();
 					})
-					.on_error(move |error| {
-						crate::focus::again(field);
-						state.problem.set(Some(match &error.error {
-							FnError::Network(_) => crate::console::UNREACHABLE.to_owned(),
-							error => refusal(&typed, &crate::console::rpc_message(error)),
-						}));
+					.on_error(move |error| match &error.error {
+						FnError::Network(_) => {
+							state
+								.refused
+								.set(Some(crate::console::UNREACHABLE.to_owned()));
+						}
+						error => {
+							let message = crate::console::rpc_message(error);
+							if refuses_the_name(&message) {
+								crate::focus::again(field);
+								state.problem.set(Some(refusal(&typed, &message)));
+							} else {
+								state.refused.set(Some(refusal(&typed, &message)));
+							}
+						}
 					}),
 			);
 		}
@@ -252,6 +275,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 	let cancel = move || {
 		state.rename.reset();
 		state.problem.set(None);
+		state.refused.set(None);
 		state.editing.set(false);
 		back.request();
 	};
@@ -312,6 +336,9 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		crate::components::prose(&consequences, style::MUTED),
 	);
 
+	// A refusal that isn't about the name is the form's, after its
+	// buttons, in a place that's always there so its words are said as
+	// they come.
 	field_with_buttons(
 		described,
 		[
@@ -327,6 +354,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 			),
 		],
 	)
+	.child(crate::components::problem_kept(form.refused.as_deref()))
 	.role(Role::Form)
 	.accessibility_label("Change your username")
 }

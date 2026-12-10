@@ -375,7 +375,8 @@ pub(super) fn deployments_text(
 	let Ok(deployments) = serde_json::from_value::<Vec<DeploymentSummary>>(result.clone()) else {
 		return super::human(result);
 	};
-	let scoped = |text: &str| super::transport::scope_environment_commands(text, scope, environment);
+	let scoped =
+		|text: &str| super::transport::scope_environment_commands(text, scope, environment);
 	if deployments.is_empty() {
 		if !offers.deploy {
 			// As `lk cloud status` names who ships it, for someone who may not.
@@ -389,7 +390,9 @@ pub(super) fn deployments_text(
 				"No deployments yet. {who} ship the first: `lk cloud org members` lists them."
 			));
 		}
-		return scoped("No deployments yet. `lk cloud deploy`, in the app's folder, ships the first.");
+		return scoped(
+			"No deployments yet. `lk cloud deploy`, in the app's folder, ships the first.",
+		);
 	}
 	let mut lines: Vec<String> = deployments
 		.iter()
@@ -422,7 +425,9 @@ pub(super) fn deployments_text(
 				(Source::Upload { .. }, _) => None,
 			};
 			let who = match &deployment.signer.by {
-				SignedBy::Person { email: Some(email), .. } => super::printable(email),
+				SignedBy::Person {
+					email: Some(email), ..
+				} => super::printable(email),
 				SignedBy::Person { email: None, .. } => "a person".to_owned(),
 				SignedBy::Token { name, .. } => format!("the `{}` token", super::printable(name)),
 			};
@@ -441,7 +446,9 @@ pub(super) fn deployments_text(
 				Some(format!("#{} {state}{quiet}", deployment.number)),
 				what,
 				Some(format!("sent by {who}{from}")),
-				Some(super::deploy::when(raw["created_at"].as_str().unwrap_or_default())),
+				Some(super::deploy::when(
+					raw["created_at"].as_str().unwrap_or_default(),
+				)),
 			]
 			.into_iter()
 			.flatten()
@@ -483,7 +490,7 @@ pub(super) fn cancel_text(result: &Value) -> String {
 		return super::human(result);
 	};
 	format!(
-		"Cancelled #{} of `{}`: nothing it built ships.",
+		"#{} of `{}` is cancelled: nothing it built ships.",
 		deployment.number,
 		super::printable(&deployment.environment)
 	)
@@ -491,7 +498,7 @@ pub(super) fn cancel_text(result: &Value) -> String {
 
 pub(super) fn rollback(args: &CloudArgs, context: &Context, to: u64) -> Result<Value> {
 	let target = Target::of(args, context)?;
-	target.announce(args, &format!("Rolling back to deployment {to}"));
+	target.announce(args, &format!("Rolling back to #{to}"));
 	let Target {
 		organization,
 		project,

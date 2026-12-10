@@ -32,10 +32,10 @@ use leptoskit::query::QueryObserverOptions;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
 use leptoskit::reactive::GetValue as _;
-use leptoskit::reactive::SetValue as _;
-use leptoskit::reactive::WithValue as _;
 use leptoskit::reactive::Owner;
+use leptoskit::reactive::SetValue as _;
 use leptoskit::reactive::StoredValue;
+use leptoskit::reactive::WithValue as _;
 use leptoskit::reactive::provide_context;
 use leptoskit::reactive::use_context;
 use leptoskit::rpc::FnError;
@@ -215,7 +215,8 @@ pub fn slug_taken(slug: &str) -> String {
 }
 
 /// What can't be reached, in the words every screen uses.
-pub const UNREACHABLE: &str = "LeptosKit Cloud can't be reached. Check your connection, then try again.";
+pub const UNREACHABLE: &str =
+	"LeptosKit Cloud can't be reached. Check your connection, then try again.";
 
 /// An operation's error as the console says it: one plain sentence, with no
 /// error code, no backticks, a capital and a full stop. A network failure
@@ -463,11 +464,15 @@ impl NewProject {
 			refused: Reveal::new(),
 			create_focus: FocusRequest::new(),
 			landed: RwSignal::new(false),
-			create: use_mutation(mutation_scope::<projects::CreateProject>().with_on_success_async(
-				|args| async move {
-					args.client.invalidate_scope(&query_scope::<Projects>()).await;
-				},
-			)),
+			create: use_mutation(
+				mutation_scope::<projects::CreateProject>().with_on_success_async(
+					|args| async move {
+						args.client
+							.invalidate_scope(&query_scope::<Projects>())
+							.await;
+					},
+				),
+			),
 		}
 	}
 }
@@ -481,6 +486,10 @@ pub struct UsernameState {
 	pub typed: RwSignal<String>,
 	/// The server's refusal of the last save, as the field says it.
 	pub problem: RwSignal<Option<String>>,
+	/// A refusal of the last save that isn't about the name (a deployment
+	/// under way, a server that couldn't be reached), as the form says it
+	/// after its buttons.
+	pub refused: RwSignal<Option<String>>,
 	/// Whether the last save went through, which a status says once.
 	pub saved: RwSignal<bool>,
 	/// Renaming the person's own organisation.
@@ -599,9 +608,7 @@ impl BillingState {
 									.iter()
 									.find(|organization| {
 										organization.slug == route.org
-											&& organization.role.allows(
-												Permission::ViewBilling,
-											)
+											&& organization.role.allows(Permission::ViewBilling)
 									})
 									.map(|organization| organization.slug.clone())
 							})?,
@@ -1076,10 +1083,9 @@ fn app_summary(
 						&& organization.role.allows(Permission::ViewUsers)
 				})
 			});
-			let shipped = environment
-				.with_data(|status| {
-					status.environment == route.env && crate::screens::environment::answers(status)
-				});
+			let shipped = environment.with_data(|status| {
+				status.environment == route.env && crate::screens::environment::answers(status)
+			});
 
 			(mounted.get() && sees_users == Some(true) && shipped == Some(true)).then(|| {
 				leptoskit_cloud::users::operator_routes(&route.org, &route.project, &route.env)
@@ -1204,6 +1210,7 @@ impl UsernameState {
 			editing: RwSignal::new(false),
 			typed: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
+			refused: RwSignal::new(None),
 			saved: RwSignal::new(false),
 			rename: use_mutation(mutation_scope::<RenameOrganization>().with_on_success(
 				move |args| {
@@ -1629,7 +1636,10 @@ impl Console {
 
 	/// Notes the organisation on screen, for pages that belong to none.
 	pub fn remember_organization(&self, slug: &str) {
-		if self.last_organization.with_value(|last| last.as_deref() != Some(slug)) {
+		if self
+			.last_organization
+			.with_value(|last| last.as_deref() != Some(slug))
+		{
 			self.last_organization.set_value(Some(slug.to_owned()));
 		}
 	}
