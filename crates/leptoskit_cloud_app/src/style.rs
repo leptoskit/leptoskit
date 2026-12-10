@@ -277,9 +277,9 @@ pub fn document_css() -> String {
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label^=Console] \
 		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]{{align-items:flex-start!important;padding-top:2px}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem;padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{align-items:flex-start!important;padding-top:2px}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
-		 important}}}}@media (max-height:34rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
+		 important}}}}@media (max-height:34rem) and (orientation:landscape){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
 		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
 		 [aria-current=false]),[role=tab][aria-selected=true]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
@@ -325,7 +325,7 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
 /// Identifiers in the drop-in's organisation form are set in mono, as the
 /// console's own are. Asked for more contrast, the drawn faces give way to
 /// the system's, as everywhere in the shared language.
-const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}[class~=tracking-widest]{letter-\
+const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}[data-testid=state-title]{text-wrap:pretty}[class~=tracking-widest]{letter-\
                     spacing:.08em!important}[class~=tracking-widest]:not(input){text-transform:uppercase}[data-testid=organization-settin\
                     gs] input:is([aria-describedby~=organization-slug-hint],[aria-describedby~=\
                     organization-logo-hint]){font-family:var(--cloud-font-mono)}@media (prefers-co\
@@ -380,7 +380,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     d=code-pieces]){display:block!important}:is([data-testid=command-words],[data-test\
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
-                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:anywhere}@media (max-width:359px){[data-testid=turn-title]{flex-basis:100%!important}}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
+                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
                     important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
 
 /// The account and organisation drop-ins: their links underlined line by
@@ -601,8 +601,10 @@ pub const BUTTON_SECONDARY: &str = "min-h-11 flex-row items-center justify-cente
 pub const BUTTON_QUIET: &str =
 	"min-h-11 min-w-11 flex-row items-center justify-center gap-2 self-start text-[15px] \
 	 text-[var(--cloud-ink)] cursor-pointer active:opacity-70";
-/// Copy, in a code block's title strip: small and quiet, off the code.
-pub const COPY_BUTTON: &str = "min-h-11 min-w-[5.5rem] flex-row items-center justify-end gap-1.5 rounded-lg px-3 text-[13px] \
+/// Copy, in a code block's title strip: small and quiet, off the code. Wide
+/// enough for "Copied", so the command doesn't reflow as it changes, and
+/// its word centred, so its focus ring sits evenly around it.
+pub const COPY_BUTTON: &str = "min-h-11 min-w-[4.5rem] flex-row items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] \
                                text-[var(--cloud-ink)] cursor-pointer \
                                hover:bg-[var(--cloud-surface)] active:bg-[var(--cloud-surface)]";
 /// One command in a line of prose: the paper tint, its words, and a small
@@ -684,7 +686,7 @@ pub const UNDERSIDE_TAB_FACE: &str = "flex-row items-center rounded-full border 
                                       hover:bg-[var(--cloud-underside-hover)]";
 /// Copy on the back of a card: light words on ink, its 44px target
 /// reaching past the line it sits on.
-pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[5.5rem] -my-3 ml-auto shrink-0 flex-row items-center justify-end rounded-lg px-3 \
+pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[4.5rem] -my-3 ml-auto shrink-0 flex-row items-center justify-center rounded-lg px-3 \
                                   text-[13px] text-[var(--cloud-on-underside)] cursor-pointer \
                                   hover:bg-[var(--cloud-underside-hover)] \
                                   active:bg-[var(--cloud-underside-hover)]";
@@ -769,6 +771,44 @@ pub const CODE_READING: &str =
 	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink)]";
 /// "✓ Current" among an organisation's facts: the check and the word in ink.
 pub const CURRENT_FACT: &str = "flex-row items-center gap-1 text-[var(--cloud-ink)]";
+/// A bullet's mark in a list of points, on the first line's height, in
+/// the secondary ink: a ✓ or a dot.
+pub const LIST_MARK: &str = "h-6 justify-center text-[var(--cloud-ink-2)]";
+/// A terminal's code to type, large, in the mono face.
+pub const DEVICE_CODE: &str =
+	"font-[var(--cloud-font-mono)] text-3xl tracking-wider text-[var(--cloud-ink)]";
+/// The words of the environment being looked at, in its [`SWITCH_CURRENT`]
+/// pill.
+pub const SWITCH_WORDS: &str = "text-[13px] text-[var(--cloud-ink)]";
+/// The quieter ink of a command's `$` and of the flags that only say where
+/// it acts, on paper.
+pub const COMMAND_QUIET: &str = "text-[var(--cloud-ink-3)]";
+/// [`COMMAND_QUIET`] on a card's ink underside.
+pub const UNDERSIDE_QUIET: &str = "text-[var(--cloud-on-underside-2)]";
+/// A command's words on a card's ink underside.
+pub const UNDERSIDE_INK: &str = "text-[var(--cloud-on-underside)]";
+/// What Copy did, said under the command when it couldn't: fine print in
+/// the secondary ink, on the well's inset.
+pub const COPY_NOTE: &str = "w-full px-3 text-[13px] leading-snug text-[var(--cloud-ink-2)]";
+/// [`COPY_NOTE`] on a card's ink underside.
+pub const UNDERSIDE_COPY_NOTE: &str =
+	"w-full px-3 text-[13px] leading-snug text-[var(--cloud-on-underside-2)]";
+/// An icon's button: its 44px target ([`TARGET`]) rounded, sunken under
+/// the pointer and when pressed.
+pub const ICON_BUTTON: &str = "rounded-lg cursor-pointer hover:bg-[var(--cloud-sunken)] \
+                               active:bg-[var(--cloud-sunken)]";
+/// An icon in the secondary ink.
+pub const ICON_INK: &str = "text-[var(--cloud-ink-2)]";
+/// An icon that does what can't be undone, in the bad ink.
+pub const ICON_DANGER: &str = "text-[var(--cloud-bad)]";
+/// Code in the secondary ink, such as the address beside a QR code.
+pub const CODE_QUIET: &str =
+	"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[var(--cloud-ink-2)]";
+/// A link's row of words and arrows, in ink.
+pub const LINK_ROW: &str =
+	"min-w-0 max-w-full flex-row flex-wrap self-start items-center gap-1 text-[var(--cloud-ink)]";
+/// A margin note's head: its icon and its label, in the secondary ink.
+pub const NOTE_HEAD: &str = "flex-row items-center gap-1.5 text-[var(--cloud-ink-2)]";
 /// A slug or a path under a name, such as an organisation's "/acme" or a
 /// project's "/ana/blog": [`FIGURE_QUIET`].
 pub const SLUG_PATH: &str = FIGURE_QUIET;

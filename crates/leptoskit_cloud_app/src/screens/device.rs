@@ -284,8 +284,8 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 /// The code, large, spelled out for a screen reader.
 fn code_text(code: &str) -> Element {
 	Text(code.to_owned())
-		.class(style::MONO)
-		.class("text-3xl tracking-wider self-center")
+		.class(style::DEVICE_CODE)
+		.class("self-center")
 		.accessibility_label(spell_code(code))
 		.test_id("device-code")
 }
@@ -422,7 +422,7 @@ fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 					.role(Role::ListItem)
 					.child(
 						View()
-							.class("h-6 justify-center text-[var(--cloud-ink-2)]")
+							.class(style::LIST_MARK)
 							.child(crate::components::glyph(crate::components::ICON_DOT)),
 					)
 					// Takes the row's width and wraps, rather than running

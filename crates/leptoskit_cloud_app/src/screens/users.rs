@@ -391,7 +391,7 @@ pub fn view(
 			let name = &environment.name;
 			let (title, sentence) = if *failed {
 				(
-					format!("{name}'s app isn't answering"),
+					format!("{name} is down: its app failed"),
 					format!(
 						"The console reads {name}'s {what} from the app, and the app's process \
 						 failed. Its {what} show here once it runs again; the overview says why it \
@@ -408,7 +408,7 @@ pub fn view(
 				)
 			} else {
 				(
-					format!("{name} isn't running"),
+					format!("{name} is stopped"),
 					format!(
 						"The console reads {name}'s {what} from the app, and the cloud stopped it. \
 						 Its {what} show here once it runs again; the overview says why it stopped."
@@ -438,7 +438,8 @@ pub fn view(
 							.class(style::CARD_HEAD)
 							.child(crate::components::state_title(
 								tone,
-								Heading(2, title).class(style::CARD_TITLE),
+								Heading(2, crate::components::held_after_colon(&title))
+									.class(style::CARD_TITLE),
 							))
 							.child(Text(sentence).class(style::SECONDARY)),
 					)

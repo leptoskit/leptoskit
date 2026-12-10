@@ -426,7 +426,7 @@ pub(crate) fn terminal_card(
 								.class("flex-row items-center gap-2")
 								.child(
 									View()
-										.class("text-[var(--cloud-bad)]")
+										.class(crate::components::Tone::Bad.text())
 										.aria_hidden(true)
 										.child(crate::components::glyph(
 											crate::components::ICON_CROSS,
@@ -599,7 +599,7 @@ pub(crate) fn scale_row(
 	if largest == Size::Xs && most <= 1 {
 		return TerminalRow {
 			what: format!(
-				"The {} plan runs one `xs` instance{}. A paid plan runs larger and more.",
+				"The {} plan runs one `xs` instance{}. Another plan runs larger and more.",
 				plan.name,
 				if limits.require_sleep {
 					" that sleeps when idle"

@@ -355,6 +355,7 @@ pub(crate) fn region_facts(region: &str, created_at: &leptoskit::db::Timestamp) 
 	vec![
 		View()
 			.class("flex-row items-end gap-x-1.5")
+			.test_id("pair")
 			.child(Text("Region").class(style::MUTED))
 			.child(Text(region.to_owned()).class(style::FIGURE_QUIET)),
 		Text(format!("Created {}", date(created_at))).class(style::MUTED),
@@ -378,7 +379,7 @@ fn scale_line(name: Option<&str>, scale: &ProcessScale) -> Element {
 					.children(name.map(|name| Text(format!("{name}:")).class(style::CODE)))
 					.child(Text(fact.to_owned()).class(style::FIGURE_QUIET))
 			} else {
-				crate::components::figured(fact, style::SECONDARY, style::FIGURE_QUIET)
+				crate::components::figured(fact, style::SECONDARY, style::figure_for(style::SECONDARY))
 			}
 		})
 		.collect();

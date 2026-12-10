@@ -76,8 +76,7 @@ impl EnvRow {
 						.class(style::SWITCH_CURRENT)
 						.child(super::glyph(super::ICON_CHECK))
 						.child(
-							Text(environment.name().to_owned())
-								.class("text-[13px] text-[var(--cloud-ink)]"),
+							Text(environment.name().to_owned()).class(style::SWITCH_WORDS),
 						)
 				} else {
 					Text(environment.name().to_owned()).class(style::SWITCH)

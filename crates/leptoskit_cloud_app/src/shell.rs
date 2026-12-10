@@ -45,7 +45,8 @@ use crate::style;
 /// window.
 pub fn desk(children: Children) -> Element {
 	ScrollView()
-		.class("h-screen w-full bg-[var(--cloud-paper)]")
+		.class("h-screen w-full")
+		.class(style::PAGE)
 		.class(style::SKETCH)
 		.child(
 			View()

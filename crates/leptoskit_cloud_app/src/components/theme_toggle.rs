@@ -178,10 +178,8 @@ pub fn theme_toggle(console: &Console) -> Element {
 	let button = Pressable(label(showing_dark))
 		.role(Role::Button)
 		.class(style::TARGET)
-		.class(
-			"rounded-lg text-[var(--cloud-ink-2)] cursor-pointer hover:bg-[var(--cloud-sunken)] \
-			 active:bg-[var(--cloud-sunken)]",
-		)
+		.class(style::ICON_BUTTON)
+		.class(style::ICON_INK)
 		.on_press(move || {
 			let chosen = next(showing_dark);
 			leptoskit::appearance::set(chosen);

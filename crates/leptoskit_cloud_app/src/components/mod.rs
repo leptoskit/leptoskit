@@ -345,7 +345,7 @@ fn link_in(label: String, href: String, words_class: &'static str) -> Element {
 		.class("min-h-11 max-w-full self-start justify-center cursor-pointer active:opacity-70")
 		.child(
 			View()
-				.class("min-w-0 max-w-full flex-row flex-wrap self-start items-center gap-1 text-[var(--cloud-ink)]")
+				.class(style::LINK_ROW)
 				.test_id("link-row")
 				.children(back.map(glyph))
 				.children(head.map(|head| underlined_in(Text(head), words_class)))
@@ -526,12 +526,25 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		}))
 }
 
+/// A state title's words after its colon held together by no-break
+/// spaces, so a title that wraps parts at its colon ("Stopped:" over
+/// "Hobby is used up"), never inside what follows it. A long reason wraps
+/// as it must.
+pub(crate) fn held_after_colon(title: &str) -> String {
+	match title.split_once(": ") {
+		Some((state, why)) if why.chars().count() <= 24 => {
+			format!("{state}: {}", why.replace(' ', "\u{a0}"))
+		}
+		_ => title.to_owned(),
+	}
+}
+
 /// A title that says a state: its icon in the state's colour on the
 /// title's first line, the size and the edge a status line's has, so their
 /// words line up, and the words in ink. As `TurnCard::state` draws it.
 pub(crate) fn state_title(tone: Tone, title: Element) -> Element {
 	View()
-		.class("flex-1 min-w-0 flex-row items-start gap-1.5")
+		.class("flex-auto min-w-0 flex-row items-start gap-1.5")
 		.child(
 			View()
 				.class("h-[23px] shrink-0 justify-center")
@@ -539,7 +552,10 @@ pub(crate) fn state_title(tone: Tone, title: Element) -> Element {
 				.aria_hidden(true)
 				.child(glyph(tone.icon())),
 		)
-		.child(title.class("flex-1 min-w-0"))
+		// Filled line by line rather than balanced, so "production is
+		// down: its app failed" parts after its colon, where the words held
+		// together by no-break spaces let it (`style::WRAP`).
+		.child(title.class("flex-1 min-w-0").test_id("state-title"))
 }
 
 /// A [`prose`] word, or its last two held together by a no-break space,
@@ -634,9 +650,12 @@ fn chip(code: &str, glued: Option<&str>, class: &'static str) -> Element {
 /// dot before a line's first fact is never seen: no line starts or ends on
 /// a dot, at any width, and each fact is heard as its own item.
 pub(crate) fn facts_row(facts: Vec<Element>) -> Element {
+	// Its facts share a baseline, words and mono figures alike
+	// (`[data-testid=facts]`).
 	View()
 		.class("min-w-0 shrink flex-row flex-wrap items-center gap-x-5 gap-y-0.5 overflow-hidden")
 		.role(leptoskit::native::Role::List)
+		.test_id("facts")
 		.children(facts.into_iter().map(|fact| {
 			View()
 				.class("min-w-0 shrink -ml-5 flex-row items-center")
@@ -851,7 +870,7 @@ pub fn margin_note(text: impl Into<String>) -> Element {
 				.class("flex-1 flex-col gap-1")
 				.child(
 					View()
-						.class("flex-row items-center gap-1.5 text-[var(--cloud-ink-2)]")
+						.class(style::NOTE_HEAD)
 						.child(glyph(mark::ICON_NOTE))
 						.child(Text("Note").class(style::NOTE_LABEL).aria_hidden(true)),
 				)

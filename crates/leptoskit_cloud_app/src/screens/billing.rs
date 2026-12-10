@@ -271,11 +271,15 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 					.child(plan_heading())
 					.child(Text(plan_name(&organization.plan)).class(style::CARD_HEADLINE))
 					.child(Text(who).class(style::SECONDARY))
-					// Who they are is on the organisation's Members tab.
-					.child(crate::components::link(
-						"See who they are in Organisation settings →",
-						format!("/{}/settings/organization", organization.slug),
-					)),
+					// Who they are is on the organisation's Members tab; a
+					// cloud's operators aren't, so there's no list to send
+					// anyone to for them.
+					.children((*sells != Some(false)).then(|| {
+						crate::components::link(
+							"See who they are in Organisation settings →",
+							format!("/{}/settings/organization", organization.slug),
+						)
+					})),
 			]
 		}
 		BillingPage::Billing(billing) => {
@@ -773,11 +777,32 @@ fn solana_details(solana: &leptoskit_cloud::billing::SolanaSubscriptionInfo) -> 
 	} else {
 		format!("Paid with Solana Subscriptions ({})", solana.cluster)
 	};
+	// A label in the sketch face beside its address in mono, as facts are
+	// set; an address breaks anywhere rather than run off a phone.
+	let fact = |label: &str, value: &str| {
+		View()
+			.role(Role::ListItem)
+			.class("flex-row items-start gap-3")
+			.test_id("pair")
+			.child(Text(label.to_owned()).class(style::LABEL).class("w-24 shrink-0"))
+			.child(
+				Text(value.to_owned())
+					.class(style::CODE)
+					.class("flex-1 min-w-0")
+					.test_id("address"),
+			)
+	};
 	View()
 		.class("flex-col gap-1 pt-2")
 		.child(Text(rail).class(style::SECONDARY))
-		.child(Text(format!("Subscriber: {}", solana.subscriber)).class(style::CODE))
-		.child(Text(format!("Delegation: {}", solana.delegation_pda)).class(style::CODE))
+		.child(
+			View()
+				.class("flex-col gap-1")
+				.role(Role::List)
+				.accessibility_label("Solana accounts")
+				.child(fact("Subscriber", &solana.subscriber))
+				.child(fact("Delegation", &solana.delegation_pda)),
+		)
 }
 
 /// Radio selector when more than one browser Solana wallet is available.
@@ -1608,7 +1633,24 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 			// environments stop: the state the stopped environment's card
 			// shows, as the plan card says.
 			let free = nothing_pays(billing);
-			let left = (included > 0 && !bill.lines.is_empty()).then(|| {
+			let used_up = free
+				&& included > 0
+				&& !bill.lines.is_empty()
+				&& included.saturating_sub(bill.included) == 0;
+			// Used up, the state leads the card, under its month, so a phone
+			// reads why before the rows; otherwise what's left follows the
+			// total.
+			let lead = used_up.then(|| {
+				crate::components::status_said(
+					Tone::Bad,
+					&format!("{} is used up:", plan_name(&billing.organization.plan)),
+					&format!(
+						"nothing new ships, and its environments stay stopped until {}.",
+						crate::data::next_month(&report.period)
+					),
+				)
+			});
+			let left = (included > 0 && !bill.lines.is_empty() && !used_up).then(|| {
 				let remaining = included.saturating_sub(bill.included);
 				if remaining > 0 {
 					crate::components::figured(
@@ -1620,15 +1662,6 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 						),
 						style::SECONDARY,
 						style::AMOUNT,
-					)
-				} else if free {
-					crate::components::status_said(
-						Tone::Bad,
-						&format!("{} is used up:", plan_name(&billing.organization.plan)),
-						&format!(
-							"nothing new ships, and its environments stay stopped until {}.",
-							crate::data::next_month(&report.period)
-						),
 					)
 				} else {
 					Text("All that the plan includes is used; the rest of this month's usage is billed.")
@@ -1645,9 +1678,31 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 				));
 			}
 
+			// What was used past what's charged for (past a cap, or past
+			// what a plan nothing pays for includes) is a row of its own, so
+			// the column adds up to the total.
+			let charged = i128::from(bill.usage) - i128::from(bill.included)
+				+ i128::from(bill.plan_price.unwrap_or(0));
+			let beyond = u64::try_from(charged - i128::from(bill.total)).unwrap_or(0);
+			if beyond > 0 && !unused {
+				lines.push((
+					if free {
+						format!(
+							"Beyond what {} includes, not charged",
+							plan_name(&billing.organization.plan)
+						)
+					} else {
+						"Beyond the cap, not charged".to_owned()
+					},
+					String::new(),
+					format!("–{}", money(currency, beyond)),
+				));
+			}
+
 			// Nothing to add up, nothing to total: the sentence says it.
 			let nothing = lines.is_empty() && bill.total == 0;
 			let mut card = card
+				.children(lead)
 				.children(unused.then(|| {
 					// The card's own gap, so its lines sit level with the plan's.
 					View()
@@ -1704,13 +1759,16 @@ fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
 				.class("flex-col w-full")
 				// The amount keeps its column at the right at every width: a
 				// line's words and quantity wrap beside it, never under it.
+				// Words and amount share a baseline, though their faces
+				// differ (`[data-testid=receipt-row]`).
 				.child(
 					View()
 						.class("flex-row items-start gap-3 py-2")
+						.test_id("receipt-row")
 						.child(
 							View()
 								.class("flex-1 min-w-0 flex-row flex-wrap items-center gap-x-3 gap-y-0.5")
-								.child(crate::components::prose(&label, style::BODY).class("min-w-0"))
+								.child(crate::components::prose(&label, style::BODY).class("min-w-0 shrink"))
 								// Its count in the mono figures facts use, its unit
 								// in words.
 								.children((!quantity.is_empty()).then(|| {
@@ -1749,6 +1807,7 @@ fn total(label: &str, amount: String) -> Element {
 		.child(
 			View()
 				.class("flex-row items-center gap-3")
+				.test_id("receipt-row")
 				.child(Text(label).class(style::CARD_TITLE).class("flex-1"))
 				.child(
 					Text(amount)

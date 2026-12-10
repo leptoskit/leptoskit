@@ -40,10 +40,10 @@ pub fn icon_button(
 	let mut button = Pressable(label)
 		.role(Role::Button)
 		.class(style::TARGET)
-		.class("rounded-lg cursor-pointer hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]")
+		.class(style::ICON_BUTTON)
 		.class(match tone {
-			IconTone::Ink => "text-[var(--cloud-ink-2)]",
-			IconTone::Danger => "text-[var(--cloud-bad)]",
+			IconTone::Ink => style::ICON_INK,
+			IconTone::Danger => style::ICON_DANGER,
 		})
 		.test_id(id)
 		.on_press(action)

@@ -487,7 +487,7 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 						.role(Role::ListItem)
 						.child(
 							View()
-								.class("h-6 justify-center text-[var(--cloud-ink-2)]")
+								.class(style::LIST_MARK)
 								.child(crate::components::glyph(crate::components::ICON_CHECK)),
 						)
 						.child(Text(line).class(style::BODY).class("flex-1"))

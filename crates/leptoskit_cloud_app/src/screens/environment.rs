@@ -534,7 +534,8 @@ fn in_the_terminal(
 			"Ship a new version from the app's folder, once it's linked",
 			vec![format!("lk cloud deploy{environment}")],
 		);
-		if !capped {
+		// Over the plan's limits, the stopped card has the deploy.
+		if !capped && !over {
 			rows.push(if suspended.is_some() {
 				deploy
 			} else {
@@ -594,7 +595,10 @@ fn in_the_terminal(
 		"environment-terminal",
 		if capped {
 			"These work from any folder. Variables, secrets and domains take effect at the next \
-			 deployment."
+			 deployment, once it can ship again."
+		} else if over {
+			"These work from any folder. Variables, secrets and domains take effect at the next \
+			 deployment: the one that starts it again."
 		} else if shipped {
 			"Deploy runs in the app's folder; the rest work from any folder. Variables, secrets \
 			 and domains take effect at the next deployment."
@@ -897,17 +901,20 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 			vec![fact("Cluster", "none yet")],
 		),
 		Some(hostname) => {
-			// While the cloud has it stopped, the address answers nothing:
-			// it's named, not linked, in the same mono and the same place
-			// as the link.
-			let mut front = vec![if status.suspended.is_some() {
-				// Said, not only heard: a bare address reads as a link that
-				// lost its line.
-				View()
-					.class("min-h-11 flex-row flex-wrap items-center gap-x-2")
-					.child(Text(hostname.clone()).class(style::FIGURE_QUIET).test_id("address"))
-					// At the address's size, so the line keeps one size.
-					.child(Text("isn't answering while it's stopped.").class(style::LABEL))
+			// While the cloud has it stopped, or its app is down, the
+			// address answers nothing: it's said in a sentence, in the
+			// state's own word, not linked.
+			let silent = match status.suspended {
+				Some(SuspendReason::IdleHibernation) => Some("while it's hibernating"),
+				Some(_) => Some("while it's stopped"),
+				None if app_failed(status) => Some("while its app is down"),
+				None => None,
+			};
+			let mut front = vec![if let Some(silent) = silent {
+				crate::components::prose(
+					&format!("`{hostname}` isn't answering {silent}."),
+					style::SECONDARY,
+				)
 			} else {
 				crate::components::link_code(format!("{hostname} ↗"), format!("https://{hostname}"))
 			}];
@@ -1138,7 +1145,8 @@ fn stopped(
 				),
 			};
 			std::iter::once(said(&format!(
-				"{why} Nothing new ships, and its environments stay stopped until {until} {way_on}."
+				"{why} Nothing new ships, and its environments stay stopped until {until} {way_on}. \
+				 Their data, domains and secrets are kept."
 			)))
 			.chain(onward(step, who))
 			.collect()
@@ -1164,11 +1172,16 @@ fn stopped(
 				})
 				.and_then(|offered| super::scale_limits(&offered.limits));
 			let why = allows.map_or_else(
-				|| format!("Its scale is more than {plan} allows {org}, so the cloud stopped it."),
+				|| {
+					format!(
+						"Its scale is more than {plan} allows {org}, so the cloud stopped it; its \
+						 data, domains and secrets are kept."
+					)
+				},
 				|allows| {
 					format!(
 						"{plan} allows {org} {allows} for each process; this environment asks for \
-						 more, so the cloud stopped it."
+						 more, so the cloud stopped it. Its data, domains and secrets are kept."
 					)
 				},
 			);

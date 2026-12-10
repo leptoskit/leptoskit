@@ -27,9 +27,7 @@ impl QrCode {
 	/// alone.
 	#[must_use]
 	pub fn build(&self) -> Element {
-		let link = Text(self.url.clone())
-			.class(style::CODE)
-			.class("text-[var(--cloud-ink-2)]");
+		let link = Text(self.url.clone()).class(style::CODE_QUIET);
 
 		View()
 			.class("flex-col items-start gap-2")

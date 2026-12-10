@@ -288,7 +288,12 @@ impl TurnCard {
 			tab
 		};
 
-		let title = Heading(self.level, self.title.clone()).class(style::CARD_TITLE);
+		let words = if self.state.is_some() {
+			super::held_after_colon(&self.title)
+		} else {
+			self.title.clone()
+		};
+		let title = Heading(self.level, words).class(style::CARD_TITLE);
 		let title = match &self.href {
 			Some(href) => Pressable(self.title.clone())
 				.href(href.clone())
@@ -303,19 +308,21 @@ impl TurnCard {
 			None => title,
 		};
 
-		// A plain title takes the room and wraps, so the tab keeps to the
-		// top right at every width; a linked title keeps its underline to
-		// its words, and the tab, if it must wrap, keeps to the right.
+		// A plain title takes its own width and the room left, and wraps;
+		// the tab keeps to the top right beside it while both fit, and
+		// below it, at the right, once they don't. A linked title keeps its
+		// underline to its words, and the tab, if it must wrap, keeps to
+		// the right.
 		let title = if self.href.is_some() {
 			title
 		} else if let Some(tone) = self.state {
 			// The icon keeps to the title's first line.
-			super::state_title(tone, title).test_id("turn-title")
+			super::state_title(tone, title)
 		} else {
-			// Under 360px the title has the row, and the tab its own under
-			// it (`[data-testid=turn-title]`), so a state isn't squeezed
-			// into a narrow column.
-			title.class("flex-1 min-w-0").test_id("turn-title")
+			// Its own width first: the tab drops under it only when the two
+			// don't fit side by side, at any width, so a state is never
+			// squeezed into a narrow column, and a short title keeps its tab.
+			title.class("flex-auto min-w-0")
 		};
 		let header = View()
 			.class(style::TURN_HEADER)
@@ -436,7 +443,7 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 				EventOutcome::Unhandled
 			})
 			.child(Text(state.label())),
-			super::command_block::copied_note(state, "w-full px-3 text-[13px] leading-snug text-[var(--cloud-on-underside-2)]"),
+			super::command_block::copied_note(state, style::UNDERSIDE_COPY_NOTE),
 		)
 	});
 	let (copy, note) = match copy {
@@ -466,13 +473,14 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 						.child(
 							View()
 								.class(style::COMMAND_WORDS)
-								.child(super::command_block::prompt(
-									"self-start text-[var(--cloud-on-underside-2)]",
-								))
+								.child(
+									super::command_block::prompt(style::UNDERSIDE_QUIET)
+										.class("self-start"),
+								)
 								.child(super::command_block::words_in(
 									command,
-									"text-[var(--cloud-on-underside)]",
-									"text-[var(--cloud-on-underside-2)]",
+									style::UNDERSIDE_INK,
+									style::UNDERSIDE_QUIET,
 								)),
 						)
 						.children(copy),

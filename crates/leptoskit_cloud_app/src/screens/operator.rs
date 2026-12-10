@@ -1562,15 +1562,27 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		crate::components::prose("The slug in its address, such as `acme`.", style::MUTED),
 	);
 	// Sent here for an organisation, the plan it's on is no choice: granting
-	// it again changes nothing.
-	let offered: Catalogue = match &form.from {
-		Some(from) if from.slug == form.organization.trim() => catalogue
+	// it again changes nothing. The choice says so, and whose it is, to
+	// whoever lands on it.
+	let sent = form
+		.from
+		.as_ref()
+		.filter(|from| from.slug == form.organization.trim());
+	let offered: Catalogue = match sent {
+		Some(from) => catalogue
 			.iter()
 			.filter(|(id, _)| *id != from.plan)
 			.cloned()
 			.collect(),
-		_ => catalogue.clone(),
+		None => catalogue.clone(),
 	};
+	let on_now = sent.map(|from| {
+		format!(
+			"For {}, on {} now, so that isn't offered.",
+			from.name,
+			named(catalogue, &from.plan)
+		)
+	});
 	let plan = PlanChoice {
 		id: "operator-grant".to_owned(),
 		label: "Plan".to_owned(),
@@ -1581,7 +1593,7 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		days_label: "Days the plan lasts (optional)".to_owned(),
 		days_problem: about(problem.as_ref(), "plan-days").map(str::to_owned),
 		problem: about(problem.as_ref(), "plan").map(str::to_owned),
-		note: None,
+		note: on_now,
 		days_focus: Some(fields.grant_days),
 		days_next: Some(fields.grant_note),
 		enabled: !granting,

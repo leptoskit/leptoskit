@@ -1732,11 +1732,15 @@ fn billing_shows_solana_subscription_without_stripe_portal() {
 		.expect("shows Solana provider and cluster");
 	screen
 		.tester
-		.get_by_text("Subscriber: 11111111111111111111111111111111")
+		.get_by_text("Subscriber")
+		.expect("labels the subscriber pubkey");
+	screen
+		.tester
+		.get_by_text("11111111111111111111111111111111")
 		.expect("shows subscriber pubkey");
 	screen
 		.tester
-		.get_by_text("Delegation: 7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV")
+		.get_by_text("7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV")
 		.expect("shows delegation PDA");
 	screen
 		.tester

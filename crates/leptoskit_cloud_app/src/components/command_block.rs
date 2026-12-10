@@ -78,7 +78,7 @@ impl CommandBlock {
 		let lines = self.commands.iter().map(|command| {
 			View()
 				.class("flex-row gap-2 px-3")
-				.child(prompt("text-[var(--cloud-ink-3)]"))
+				.child(prompt(style::COMMAND_QUIET))
 				.child(words(command))
 		});
 		let names: Vec<String> = self.commands.iter().map(|command| verb(command)).collect();
@@ -120,7 +120,7 @@ impl CommandBlock {
 			)
 			.child(View().class(style::RULE_ACROSS).aria_hidden(true))
 			.child(View().class("flex-col gap-1").children(lines))
-			.child(copied_note(state, "text-[13px] leading-snug text-[var(--cloud-ink-2)] px-3 pb-2"))
+			.child(copied_note(state, style::COPY_NOTE).class("pb-2"))
 	}
 }
 
@@ -151,7 +151,7 @@ impl CommandLine {
 					.child(
 						View()
 							.class(style::COMMAND_WORDS)
-							.child(prompt("self-start text-[var(--cloud-ink-3)]"))
+							.child(prompt(style::COMMAND_QUIET).class("self-start"))
 							.child(words(&self.command)),
 					)
 					.child(
@@ -165,7 +165,7 @@ impl CommandLine {
 							.child(Text(state.label())),
 					),
 			)
-			.child(copied_note(state, "w-full px-3 text-[13px] leading-snug text-[var(--cloud-ink-2)]"))
+			.child(copied_note(state, style::COPY_NOTE))
 	}
 }
 
@@ -247,7 +247,7 @@ pub(crate) fn copied_note(state: Copied, look: &'static str) -> Element {
 /// it acts (`--org`, `--project`, `--environment`, `--url`) are quieter
 /// than what it does.
 pub(crate) fn words(command: &str) -> Element {
-	words_in(command, "", "text-[var(--cloud-ink-3)]")
+	words_in(command, "", style::COMMAND_QUIET)
 }
 
 /// [`words`] in `ink`, the scope flags in `quiet`, for another surface,
