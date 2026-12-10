@@ -370,12 +370,14 @@
 
 /* Caption ------------------------------------------------------------------ */
 
+/* Two to four lines that say what the example shows are read, not
+ * glanced at: body size, a step under the prose's 18px, not small print. */
 .lk-play figcaption {
 	max-width: var(--lk-play-width);
 	margin: 0.75rem auto 0;
 	color: var(--lk-muted);
-	font-size: 0.9rem;
-	line-height: 1.5;
+	font-size: 1rem;
+	line-height: 1.55;
 }
 
 /* A wide example's caption keeps a readable line (small muted text across
@@ -389,7 +391,7 @@
 	display: block;
 	color: var(--lk-heading);
 	font-family: var(--lk-font-display);
-	font-size: 1rem;
+	font-size: 1.125rem;
 }
 
 .lk-play figcaption p {

@@ -1089,6 +1089,23 @@
 			migration: ["Migrations"],
 			migrations: ["Migrations"],
 			migrate: ["Migrations"],
+			// The landing page's comparison link speaks of Leptos and web
+			// views; their names find the comparison, then the figures.
+			leptos: ["How leptoskit works#How it compares", "Benchmarks"],
+			"leptos vs": ["How leptoskit works#How it compares", "Benchmarks"],
+			"vs leptos": ["How leptoskit works#How it compares", "Benchmarks"],
+			dioxus: ["How leptoskit works#How it compares", "Benchmarks"],
+			tauri: ["How leptoskit works#How it compares", "Benchmarks"],
+			flutter: ["How leptoskit works#How it compares", "Benchmarks"],
+			"react native": ["How leptoskit works#How it compares", "Benchmarks"],
+			electron: ["How leptoskit works#How it compares", "Benchmarks"],
+			"web view": ["How leptoskit works#How it compares", "Benchmarks"],
+			webview: ["How leptoskit works#How it compares", "Benchmarks"],
+			compare: ["How leptoskit works#How it compares", "Benchmarks"],
+			comparison: ["How leptoskit works#How it compares", "Benchmarks"],
+			"how it compares": ["How leptoskit works#How it compares", "Benchmarks"],
+			alternative: ["How leptoskit works#How it compares", "Benchmarks"],
+			alternatives: ["How leptoskit works#How it compares", "Benchmarks"],
 		};
 		// Each sign-in provider's page answers its name, with or without
 		// "sign in" or "login" around it.

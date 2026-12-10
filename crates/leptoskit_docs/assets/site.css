@@ -389,7 +389,9 @@ img {
 /* Plain lettering: the text in the system's face; headings keep the site's
  * display face. */
 :root[data-lettering="plain"] {
-	--lk-font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--lk-font-body:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
+		"Helvetica Neue", Arial, system-ui, sans-serif;
 	--lk-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 

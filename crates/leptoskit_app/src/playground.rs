@@ -15,7 +15,20 @@ pub fn html(origin: &str) -> String {
 				html::main()
 					.id("playground")
 					.attr("data-service", SERVICE)
-					.child(html::a().attr("href", "/").text("← leptoskit"))
+					// A way back to the site and on into the docs, so a reader
+					// who liked what they made has somewhere to go next.
+					.child(
+						html::nav()
+							.class("play-nav")
+							.attr("aria-label", "Site")
+							.child(html::a().attr("href", "/").text("← leptoskit"))
+							.child(html::a().attr("href", "/docs/").text("Docs"))
+							.child(
+								html::a()
+									.attr("href", "/docs/guide/01-installation.html")
+									.text("Get started →"),
+							),
+					)
 					.child(html::p().class("eyebrow").text("YOUR NEXT SMALL IDEA"))
 					.child(html::h1().text("Make something move."))
 					.child(

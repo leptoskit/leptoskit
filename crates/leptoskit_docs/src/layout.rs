@@ -112,15 +112,23 @@ pub(crate) fn page(page: Page<'_>) -> String {
 									// On a narrow phone the header has no room for
 									// the repository icon, so the drawer carries the
 									// link.
+									// It leaves the site, and says so, as the footer's do.
 									.child_opt(site.repository.as_ref().map(|repository| {
+										let name = if repository.contains("github.com") {
+											"Source on GitHub"
+										} else {
+											"Source code"
+										};
 										html::a()
 											.attr("href", repository)
+											.attr("aria-label", format!("{name}, external"))
 											.class("lk-sidebar-repository")
-											.text(if repository.contains("github.com") {
-												"Source on GitHub"
-											} else {
-												"Source code"
-											})
+											.text(name)
+											.child(
+												html::span()
+													.attr("aria-hidden", "true")
+													.text("\u{a0}↗"),
+											)
 									}))
 									// Where the header's switch is a bare "Aa", the
 									// sidebar names it in full.
@@ -479,6 +487,17 @@ fn page_actions(site: &Site, source: Option<&str>, markdown: Option<&str>) -> Op
 fn site_footer(site: &Site, root: &str) -> HtmlElement {
 	let at = |path: &str| format!("{root}{path}");
 	let link = |href: String, text: &str| html::li().child(html::a().attr("href", href).text(text));
+	// A link that leaves the site says so, as the landing page's do: an
+	// arrow for the eye, held to its last word, and ", external" in its name.
+	let external = |href: String, text: &str| {
+		html::li().child(
+			html::a()
+				.attr("href", href)
+				.attr("aria-label", format!("{text}, external"))
+				.text(text)
+				.child(html::span().attr("aria-hidden", "true").text("\u{a0}↗")),
+		)
+	};
 	let github = site
 		.repository
 		.as_ref()
@@ -519,17 +538,17 @@ fn site_footer(site: &Site, root: &str) -> HtmlElement {
 					.child_opt(
 						site.repository
 							.as_ref()
-							.map(|repository| link(repository.clone(), "Source code")),
+							.map(|repository| external(repository.clone(), "Source code")),
 					)
 					.child_opt(
 						github
 							.as_ref()
-							.map(|github| link(format!("{github}/releases"), "Releases")),
+							.map(|github| external(format!("{github}/releases"), "Releases")),
 					)
 					.child_opt(
 						github
 							.as_ref()
-							.map(|github| link(format!("{github}/issues"), "Report an issue")),
+							.map(|github| external(format!("{github}/issues"), "Report an issue")),
 					)
 					// A file name is code, as under the landing page: "llms.txt"
 					// in a sans face can read "Ilms.txt".

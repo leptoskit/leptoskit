@@ -123,7 +123,8 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </a>
 </li>
 </ul>
-<a href="https://github.com/example/project" class="lk-sidebar-repository">Source on GitHub</a>
+<a href="https://github.com/example/project" aria-label="Source on GitHub, external" class="lk-sidebar-repository">Source on GitHub<span aria-hidden="true"> ↗</span>
+</a>
 <button type="button" aria-pressed="false" data-lk-lettering="" class="lk-sidebar-lettering">Plain lettering</button>
 </nav>
 </div>
@@ -249,13 +250,16 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <nav aria-label="Site">
 <ul>
 <li>
-<a href="https://github.com/example/project">Source code</a>
+<a href="https://github.com/example/project" aria-label="Source code, external">Source code<span aria-hidden="true"> ↗</span>
+</a>
 </li>
 <li>
-<a href="https://github.com/example/project/releases">Releases</a>
+<a href="https://github.com/example/project/releases" aria-label="Releases, external">Releases<span aria-hidden="true"> ↗</span>
+</a>
 </li>
 <li>
-<a href="https://github.com/example/project/issues">Report an issue</a>
+<a href="https://github.com/example/project/issues" aria-label="Report an issue, external">Report an issue<span aria-hidden="true"> ↗</span>
+</a>
 </li>
 <li>
 <a href="../llms.txt" class="lk-site-footer-file">llms.txt</a>

@@ -4,11 +4,11 @@ Skribble Noto Sketch Regular and Skribble Mono Playful Regular/Bold come from [o
 
 The original TTF files live in `skribble_font_noto_sketch/assets/fonts` and `skribble_font_recursive/assets/fonts`. These WOFF2 exports were made with fonttools 4.68.0 using `TTFont(source, recalcTimestamp=False)`, setting `flavor = "woff2"`, then saving the result. The original SIL Open Font Licenses are included beside the exports. `LICENSE.skribble` is the upstream MIT license for the drawing system.
 
-`SkribbleNotoSketch-Latin.woff2` and `SkribbleMonoPlayful-Latin.woff2` are the Regular exports cut down to printable ASCII and a little punctuation (with `×` for sizes such as 390×844, the units and signs `°`, `²`, `³`, `µ`, `−` and the narrow no-break space, and the mono's `▶` and `◀` for diagrams) for the landing page and the docs, which preload them; any other character loads the full font. They were made with fonttools 4.69.1 (the sketch subset adds `pnum,tnum` to the layout features; the mono subset keeps only these, since its full face's `pnum` would set code in proportional figures):
+`SkribbleNotoSketch-Latin.woff2` and `SkribbleMonoPlayful-Latin.woff2` are the Regular exports cut down to printable ASCII and a little punctuation (with `×` for sizes such as 390×844, the units and signs `°`, `²`, `³`, `µ`, `−` and the narrow no-break space, and the mono's `▶`, `◀`, `▲` and `▼` for diagrams and sort marks, and `≤`, `≥` and `≠`, which the sketch face borrows with the arrows) for the landing page and the docs, which preload them; any other character loads the full font. They were made with fonttools 4.69.1 (the sketch subset adds `pnum,tnum` to the layout features; the mono subset keeps only these, since its full face's `pnum` would set code in proportional figures):
 
 ```sh
 pyftsubset <Regular>.woff2 --flavor=woff2 --output-file=<Latin>.woff2 \
-	--unicodes="U+0020-007E,U+00A0,U+00B0,U+00B2-00B3,U+00B5,U+00B7,U+00D7,U+2013-2014,U+2018-201D,U+2022,U+2026,U+202F,U+2190-2199,U+2212,U+25B6,U+25C0" \
+	--unicodes="U+0020-007E,U+00A0,U+00B0,U+00B2-00B3,U+00B5,U+00B7,U+00D7,U+2013-2014,U+2018-201D,U+2022,U+2026,U+202F,U+2190-2199,U+2212,U+2260,U+2264-2265,U+25B2,U+25B6,U+25BC,U+25C0" \
 	--layout-features='kern,liga,calt,zero'
 ```
 

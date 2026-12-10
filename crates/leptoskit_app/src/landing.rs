@@ -156,6 +156,86 @@ View()
       }),
   )";
 
+/// The kind of each piece of Rust in `code`, for the docs' token colours:
+/// `k` keywords, `s` strings, `n` numbers and constants, `t` types, `f`
+/// calls, `a` macros, `p` punctuation and operators, and `None` for names
+/// and spaces. Enough Rust for the page's own example, not a highlighter.
+fn tokens(code: &str) -> Vec<(Option<&'static str>, &str)> {
+	const KEYWORDS: [&str; 5] = ["let", "match", "move", "fn", "mut"];
+	let bytes = code.as_bytes();
+	let mut pieces: Vec<(Option<&'static str>, &str)> = Vec::new();
+	let mut at = 0;
+	while at < bytes.len() {
+		let start = at;
+		let byte = bytes[at];
+		let kind = if byte == b'"' {
+			at += 1;
+			while at < bytes.len() && bytes[at] != b'"' {
+				at += if bytes[at] == b'\\' { 2 } else { 1 };
+			}
+			at = (at + 1).min(bytes.len());
+			Some("s")
+		} else if byte.is_ascii_digit() {
+			while at < bytes.len() && (bytes[at].is_ascii_digit() || bytes[at] == b'.') {
+				at += 1;
+			}
+			Some("n")
+		} else if byte.is_ascii_alphabetic() || byte == b'_' {
+			while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
+				at += 1;
+			}
+			let word = &code[start..at];
+			if KEYWORDS.contains(&word) {
+				Some("k")
+			} else if bytes.get(at) == Some(&b'!') {
+				at += 1;
+				Some("a")
+			} else if word.len() > 1 && word.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') {
+				Some("n")
+			} else if byte.is_ascii_uppercase() {
+				Some("t")
+			} else if bytes.get(at) == Some(&b'(') {
+				Some("f")
+			} else {
+				None
+			}
+		} else if byte.is_ascii_whitespace() {
+			while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+				at += 1;
+			}
+			None
+		} else {
+			// Punctuation, one character at a time (all of it ASCII here).
+			at += code[at..].chars().next().map_or(1, char::len_utf8);
+			Some("p")
+		};
+		let piece = &code[start..at];
+		match pieces.last_mut() {
+			// Runs of one kind join, so the page holds a span a token.
+			Some((last, text)) if *last == kind && (kind.is_none() || kind == Some("p")) => {
+				let from = text.as_ptr() as usize - code.as_ptr() as usize;
+				*text = &code[from..at];
+			}
+			_ => pieces.push((kind, piece)),
+		}
+	}
+	pieces
+}
+
+/// The live example's source in the docs' token colours, each token a run
+/// of text with its kind in `data-tok`.
+fn source_code() -> Element {
+	tokens(SOURCE)
+		.into_iter()
+		.fold(View().id("source-code"), |code, (kind, piece)| {
+			let run = Text(piece);
+			code.child(match kind {
+				Some(kind) => run.data("tok", kind),
+				None => run,
+			})
+		})
+}
+
 /// The example component's tree, a call a line.
 fn tree() -> String {
 	TREE_LINES.map(|(code, _)| code).join("\n")
@@ -1059,7 +1139,7 @@ fn studio() -> Element {
 						// Narrow screens scroll the source sideways, so a
 						// keyboard can reach and scroll it as a named region.
 						.child(
-							text("source-code", SOURCE)
+							source_code()
 								.role(Role::Region)
 								.aria_label("The component’s source")
 								.tab_index(0),
@@ -1311,8 +1391,8 @@ fn workflow() -> Element {
 			"workflow-intro",
 			"Workflow",
 			"From a blank file\nto a living app.",
-			"Three commands, from an empty folder to an app people use. The install above also \
-			 adds `lk`, a short name for `leptoskit` that some guides use.",
+			"Three commands, from an empty folder to an app people use. Installing \
+			 `leptoskit_cli` also adds `lk`, a short name for `leptoskit` that some guides use.",
 		))
 		.child(steps)
 }
@@ -1604,13 +1684,13 @@ fn footer(mode: Mode) -> Element {
 							link("footer-benchmarks", "Benchmarks", "/docs/benchmarks.html"),
 							link(
 								"footer-releases",
-								"Releases",
+								"Releases ↗",
 								&format!("{REPOSITORY}/releases"),
 							),
-							link("footer-github", "GitHub", REPOSITORY),
+							link("footer-github", "GitHub ↗", REPOSITORY),
 							link(
 								"footer-issues",
-								"Report an issue",
+								"Report an issue ↗",
 								&format!("{REPOSITORY}/issues"),
 							),
 						]
@@ -1672,6 +1752,34 @@ mod tests {
 		for platform in &PLATFORMS {
 			assert_eq!(widgets, (0..platform.widgets.len()).collect::<Vec<_>>());
 		}
+	}
+
+	#[test]
+	fn the_source_is_coloured_without_changing_a_character() {
+		let pieces = tokens(SOURCE);
+		assert_eq!(
+			pieces.iter().map(|(_, text)| *text).collect::<String>(),
+			SOURCE
+		);
+		let kind = |text: &str| {
+			pieces
+				.iter()
+				.find(|(_, piece)| *piece == text)
+				.map(|(kind, _)| *kind)
+		};
+		assert_eq!(kind("let"), Some(Some("k")));
+		assert_eq!(kind("RwSignal"), Some(Some("t")));
+		assert_eq!(kind("\"idea\""), Some(Some("s")));
+		assert_eq!(kind("1.35"), Some(Some("n")));
+		assert_eq!(kind("BOUNCY"), Some(Some("n")));
+		assert_eq!(kind("format!"), Some(Some("a")));
+		assert_eq!(kind("on_press"), Some(Some("f")));
+		// Names stay in the ink, joined with the spaces around them.
+		assert!(
+			pieces
+				.iter()
+				.all(|(kind, piece)| kind.is_none() || !piece.contains("count"))
+		);
 	}
 
 	#[test]

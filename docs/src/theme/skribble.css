@@ -272,7 +272,11 @@
 		U+2026,
 		U+2190-2199,
 		U+2212,
+		U+2260,
+		U+2264-2265,
+		U+25B2,
 		U+25B6,
+		U+25BC,
 		U+25C0;
 }
 
@@ -285,8 +289,9 @@
 	font-display: swap;
 }
 
-/* The sketch face has no arrows, so its stack borrows them from the mono
- * subset, which a docs page loads anyway. A family of its own keeps the
+/* The sketch face has no arrows, triangles or comparison signs (≤ ≥ ≠), so
+ * its stack borrows them from the mono subset, which a docs page loads
+ * anyway (from a system face they broke the drawn line they sat in). A family of its own keeps the
  * borrowing to the arrows: listing the whole mono family would also pull in
  * its 105 KB bold for any bold sketch text. */
 @font-face {
@@ -296,7 +301,14 @@
 	font-weight: 400;
 	font-style: normal;
 	font-display: swap;
-	unicode-range: U+2190-2199;
+	unicode-range:
+		U+2190-2199,
+		U+2260,
+		U+2264-2265,
+		U+25B2,
+		U+25B6,
+		U+25BC,
+		U+25C0;
 }
 
 /* Until the drawn face arrives, text sets in a plain sans scaled to the
@@ -374,7 +386,9 @@
  * when it costs effort. Frames, colours and layout stay. */
 @media (prefers-contrast: more), (forced-colors: active) {
 	:root:root {
-		--sk-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+		--sk-font:
+			-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
+			"Helvetica Neue", Arial, system-ui, sans-serif;
 		--sk-mono:
 			ui-monospace, "SFMono-Regular", Menlo, "Cascadia Mono", Consolas,
 			monospace;
@@ -406,7 +420,7 @@
 	--sk-paper-2: #fdf3e4;
 	--sk-paper-3: #f6e6d8;
 	--sk-ink: #34283f;
-	--sk-quiet: #6f6273;
+	--sk-quiet: #655869;
 	--sk-coral: #e2674d;
 	/* Coral deep enough for small text on the paper (4.9:1 and up). */
 	--sk-coral-text: #b8432b;
@@ -511,7 +525,9 @@
  * callout, card and pager titles), set in the face's bold. The page's title
  * and the brand stay drawn, as the signature; so do the frames. */
 :root:root[data-lettering="plain"] {
-	--lk-font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--lk-font-body:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
+		"Helvetica Neue", Arial, system-ui, sans-serif;
 	--lk-font-display: var(--lk-font-body);
 	--lk-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
@@ -991,6 +1007,36 @@ kbd {
 	.lk-header-actions {
 		flex-shrink: 0;
 	}
+
+	/* Under a reader's larger text (150% and up) the buttons that hold no
+	 * words, and the mark, stop growing at a finger's size, so the row
+	 * keeps its room for the words; with its name standing aside, the
+	 * mark keeps its own width rather than sliding under the search
+	 * button. */
+	.lk-header :is(.lk-menu, .lk-search-button, .lk-repository, .lk-theme) {
+		max-width: 44px;
+		max-height: 44px;
+	}
+
+	.lk-brand::before {
+		max-width: 36px;
+		max-height: 36px;
+	}
+
+	.lk-brand[data-crowded] {
+		flex: none;
+	}
+
+	/* Likewise the row's own margins: 20px, as at the default size. */
+	.lk-header {
+		padding-inline: min(1.25rem, 20px);
+	}
+}
+
+@media (max-width: 22.125rem) {
+	.lk-brand {
+		flex: none;
+	}
 }
 
 /* Below 354px the name would be cut off: the mark stands alone (the link
@@ -1266,6 +1312,9 @@ button.lk-nav-part[data-open] + .lk-nav-list {
  * ink tick on the list's rule beside it, and its words in ink, never a
  * line under them that would read as a link. */
 .lk-toc a[aria-current="true"] {
+	/* The sidebar's wobbly corners too, so the tick is the same drawn
+	 * stroke in both columns, not a ruled bar beside a pen mark. */
+	border-radius: var(--sk-wobbly-small);
 	box-shadow: inset 3px 0 0 var(--sk-ink);
 }
 
@@ -2589,7 +2638,8 @@ kbd {
 	}
 
 	.lk-header .lk-icon-button {
-		min-width: 2.75rem;
+		/* 44px, and no more under larger text (see the crowded header). */
+		min-width: min(2.75rem, 44px);
 		height: 2.75rem;
 	}
 
@@ -3008,7 +3058,11 @@ dialog.lk-search {
 	border-top: 1px dashed var(--sk-rule);
 }
 
+/* Ruled under, not above: its own top rule sat 60px under the header's,
+ * and with the breadcrumb between them a phone page opened on three full
+ * rules. Stuck, the header's rule is its top. */
 .lk-toc-mobile::after {
+	--sk-top: none;
 	--sk-left: none;
 	--sk-right: none;
 }

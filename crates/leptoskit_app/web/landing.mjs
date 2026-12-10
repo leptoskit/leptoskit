@@ -242,6 +242,57 @@ if (letteringButton) {
 	});
 }
 
+// Crowded header -------------------------------------------------------------
+// Under a reader's larger text (150% and up) or wider spacing the header's
+// words would run into each other. As in the docs, they give way in turn:
+// first the name stands aside (the mark still links home, named for the
+// site), then "Plain" (the switch keeps its name). It is measured with
+// everything shown, so the words come back when the room does.
+const header = document.getElementById("header");
+
+if (header) {
+	const parts = [
+		"brand",
+		"nav-docs",
+		"nav-examples",
+		"nav-sections",
+		"nav-github",
+		"nav-lettering",
+		"nav-theme",
+		"nav-start",
+	].map((id) => document.getElementById(id)).filter(Boolean);
+	const collides = () => {
+		const boxes = parts
+			.filter((part) => part.offsetParent !== null)
+			.map((part) => part.getBoundingClientRect())
+			.filter((box) => box.width > 0);
+		return boxes.some((a, i) =>
+			boxes.slice(i + 1).some((b) =>
+				Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+				Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+			)
+		);
+	};
+	const fit = () => {
+		delete header.dataset.crowded;
+		if (!collides()) return;
+		header.dataset.crowded = "name";
+		if (collides()) header.dataset.crowded = "words";
+	};
+	let frame = 0;
+	const refit = () => {
+		cancelAnimationFrame(frame);
+		frame = requestAnimationFrame(fit);
+	};
+	const sizes = new ResizeObserver(refit);
+	for (const part of parts) sizes.observe(part);
+	sizes.observe(header);
+	document.fonts?.ready.then(refit);
+	new MutationObserver(refit).observe(document.documentElement, {
+		attributeFilter: ["data-lettering"],
+	});
+}
+
 // The menu's switches ---------------------------------------------------------
 // The top row scrolls away with the page, so the Sections menu repeats its
 // switches: a press is passed on to the top row's own button, and the

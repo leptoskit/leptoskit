@@ -3,6 +3,13 @@
 	margin: auto;
 	padding: 2rem max(1rem, 4vw);
 }
+/* The site's links, in one row: home, the docs, and the first step. */
+.play-nav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem 1.5rem;
+	align-items: center;
+}
 #playground h1 {
 	font-size: clamp(2.5rem, 6vw, 5rem);
 	margin: 0.4em 0;

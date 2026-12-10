@@ -19,14 +19,16 @@ leptoskit isn't built on Leptos, though its signals will look familiar. Its reac
 
 leptoskit sits between Rust's web frameworks and the cross-platform app toolkits. Each tool below is good at what it was made for; the table is about where they differ (checked December 2026).
 
-| Toolkit      | You write                                   | What draws an installed app                                               | Server code in the same project          | An interface update without a store release                     |
-| ------------ | ------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------- |
-| leptoskit    | Rust                                        | The platform's own widgets: UIKit, AppKit, Android views, GTK 4, Win32    | Yes: server functions, database, sign-in | Built in on iOS and Android: [code push](guide/05-code-push.md) |
-| Leptos       | Rust                                        | No app of its own: it makes web pages, which Tauri can wrap in a web view | Yes: server functions                    | Web pages only                                                  |
-| Dioxus       | Rust                                        | A web view, or its own HTML and CSS renderer                              | Yes: server functions                    | Not built in                                                    |
-| Tauri        | Any web framework, with Rust inside the app | The system's web view                                                     | No: its Rust runs inside the app         | Not built in on phones                                          |
-| Flutter      | Dart                                        | Its own renderer, which draws every pixel                                 | No                                       | Through a separate service                                      |
-| React Native | JavaScript or TypeScript                    | The platform's own widgets                                                | No                                       | Through a separate service, such as Expo's                      |
+| Toolkit      | You write                  | What draws an installed app     | Server code in the project   | Updates without a store release            |
+| ------------ | -------------------------- | ------------------------------- | ---------------------------- | ------------------------------------------ |
+| leptoskit    | Rust                       | The platform's own widgets      | Yes                          | Built in on iOS and Android                |
+| Leptos       | Rust                       | No app of its own: web pages    | Yes                          | Web pages only                             |
+| Dioxus       | Rust                       | A web view, or its own renderer | Yes                          | Not built in                               |
+| Tauri        | A web framework, with Rust | The system's web view           | No: its Rust runs in the app | Not built in on phones                     |
+| Flutter      | Dart                       | Its own renderer                | No                           | Through a separate service                 |
+| React Native | JavaScript or TypeScript   | The platform's own widgets      | No                           | Through a separate service, such as Expo's |
+
+In leptoskit the platform's own widgets are UIKit, AppKit, Android views, GTK 4 and Win32, its server code is server functions, the database and sign-in, and its updates without a store release are [code push](guide/05-code-push.md). Leptos and Dioxus have server functions too. Leptos makes web pages, which Tauri can wrap in a web view; Flutter's renderer draws every pixel itself.
 
 The [benchmarks](benchmarks.md) measure the same app in leptoskit, React Native, Lynx and Flutter on one Android phone.
 
