@@ -133,7 +133,7 @@ fn check_slug(slug: &str, reserved: &[&str], what: &str) -> rpc::Result<()> {
 
 	if reserved.contains(&slug) {
 		return Err(rpc::Error::invalid(format!(
-			"invalid_slug: `{slug}` is reserved for the console's own pages, so it can't name \
+			"invalid_slug: `{slug}` is one of the console's own addresses, so it can't name \
 			 {what}"
 		)));
 	}

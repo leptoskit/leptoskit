@@ -1234,10 +1234,10 @@ pub trait Messages: Send + Sync + 'static {
 		format!("{who} is a member now.")
 	}
 	fn request_declined(&self, who: &str) -> String {
-		format!("You turned down {who}'s request to join.")
+		format!("You declined {who}'s request to join.")
 	}
 	fn invitation_revoked(&self, email: &str) -> String {
-		format!("The invitation to {email} is taken back: its link no longer works.")
+		format!("The invitation to {email} is revoked: its link no longer works.")
 	}
 	fn pending_invitations_title(&self) -> String {
 		"Pending invitations".to_owned()

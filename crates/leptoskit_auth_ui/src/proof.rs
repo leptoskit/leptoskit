@@ -52,6 +52,7 @@ use leptoskit_reactive::use_context;
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::pressed;
 use crate::parts::CODE_REFUSALS;
 use crate::parts::FieldRefusal;
 use crate::parts::form_problem;
@@ -411,7 +412,7 @@ impl Proof {
 						// second press, and focus stays on it.
 						.enabled(!self.code.with(|code| code.trim().is_empty()))
 						.aria_busy(checking)
-						.on_press(move || this.with_code())
+						.on_press(pressed(move || this.with_code()))
 						.class(appearance.class(Part::PrimaryButton)),
 					);
 			}

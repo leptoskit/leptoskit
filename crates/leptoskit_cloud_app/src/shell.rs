@@ -357,9 +357,10 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.filter(|_| !own_page)
 		.map(|org| {
 			let current = in_project.is_none() && matches!(chrome.route, Route::Org(_));
-			// Billing and Settings are tabs of their own on a phone: there the
-			// organisation beside them isn't the way back, so it's named, not
-			// linked, and leads up from 640px.
+			// Billing and Settings are tabs of their own wherever the tab bar
+			// carries them, below 768px: there the organisation beside them
+			// isn't the way back, so it's named, not linked, and leads up
+			// from 768px, beside the rail.
 			let tab_page = matches!(chrome.route, Route::OrgBilling(_) | Route::OrgSettings(_));
 			// It gives way before the project's name, which on an
 			// environment's pages shows nowhere else. There, below 1280px,
@@ -378,7 +379,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				.class(if in_environment {
 					"hidden xl:flex"
 				} else if tab_page {
-					"hidden sm:flex"
+					"hidden md:flex"
 				} else if in_project.is_some() {
 					// Beside the rail, which names it, the project's name
 					// has the trail to itself until 1280px.
@@ -403,7 +404,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			let named = tab_page.then(|| {
 				Text(org.name.clone())
 					.class(style::CARD_TITLE)
-					.class("truncate min-w-0 flex sm:hidden")
+					.class("truncate min-w-0 sm:self-center flex md:hidden")
 					.test_id("crumb-text")
 			});
 

@@ -486,6 +486,125 @@ pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
 	)
 }
 
+/// `lk cloud status` in words, as the console's environment page says it:
+/// the title it gives the state ("Now running", "Stopped: over the plan's
+/// limits"), where it answers, each process's state, and when its cluster
+/// last reported. The `--json` result keeps every field.
+pub(super) fn status_text(result: &Value) -> String {
+	use leptoskit_cloud::billing::PastTheCap;
+	use leptoskit_cloud::deployments::EnvironmentStatus;
+	use leptoskit_cloud::deployments::ProcessCondition;
+	use leptoskit_cloud::workers::SuspendReason;
+
+	let Ok(status) = serde_json::from_value::<EnvironmentStatus>(result.clone()) else {
+		return super::human(result);
+	};
+	let name = printable(&status.environment);
+	let failed = status
+		.processes
+		.iter()
+		.filter(|process| matches!(process.state, ProcessCondition::Failed { .. }))
+		.count();
+	let app_failed = status
+		.processes
+		.iter()
+		.any(|process| process.name == "app" && matches!(process.state, ProcessCondition::Failed { .. }));
+	let title = if status.hostname.is_none() {
+		"Not running yet: nothing has shipped to it. `lk cloud deploy`, in the app's folder, ships \
+		 it."
+			.to_owned()
+	} else if let Some(reason) = status.suspended {
+		match reason {
+			SuspendReason::IdleHibernation => format!(
+				"Hibernating: it went unused for a long time, so the cloud hibernated it. A visit \
+				 won't wake it; `lk cloud env wake {name}` does."
+			),
+			SuspendReason::PlanLimitExceeded => "Stopped: over the plan's limits.".to_owned(),
+			SuspendReason::SpendCapReached => match status.past_the_cap {
+				Some(PastTheCap::CapRaised) => "Stopped: spend cap reached.".to_owned(),
+				Some(_) => "Stopped: the plan is used up.".to_owned(),
+				None => "Stopped: usage ran out.".to_owned(),
+			},
+		}
+	} else if app_failed {
+		"Down: the app failed.".to_owned()
+	} else if failed > 0 && failed == status.processes.len() {
+		"Down: it failed.".to_owned()
+	} else if failed > 0 {
+		"Partly running.".to_owned()
+	} else {
+		"Now running.".to_owned()
+	};
+
+	let mut lines = vec![format!("{name}: {title}")];
+	// While the cloud has it stopped, or its app is down, its address
+	// answers nothing, and what its processes last reported is history:
+	// said as the console says it.
+	let silent = match status.suspended {
+		Some(SuspendReason::IdleHibernation) => Some("while it's hibernating"),
+		Some(_) => Some("while it's stopped"),
+		None if app_failed => Some("while its app is down"),
+		None => None,
+	};
+	if let Some(hostname) = &status.hostname {
+		lines.push(match silent {
+			Some(silent) => format!("{} isn't answering {silent}.", printable(hostname)),
+			None => format!("Address: https://{}", printable(hostname)),
+		});
+	}
+	let instances = |count: u32| if count == 1 { "instance" } else { "instances" };
+	let processes = if status.suspended.is_some() {
+		&[][..]
+	} else {
+		&status.processes[..]
+	};
+	for process in processes {
+		let state = match &process.state {
+			ProcessCondition::Ready => format!(
+				"ready, {} of {} {}",
+				process.ready,
+				process.desired,
+				instances(process.desired)
+			),
+			ProcessCondition::Sleeping => "asleep, the next request wakes it".to_owned(),
+			ProcessCondition::Pending => format!(
+				"starting, {} of {} {} ready",
+				process.ready,
+				process.desired,
+				instances(process.desired)
+			),
+			ProcessCondition::Failed { reason } => {
+				format!("failed: {}", printable(reason.trim().trim_end_matches('.')))
+			}
+		};
+		let restarts = match process.restarts {
+			0 => String::new(),
+			1 => " (restarted once)".to_owned(),
+			count => format!(" (restarted {count} times)"),
+		};
+		lines.push(format!("`{}` {state}{restarts}", printable(&process.name)));
+	}
+	if status.scale_pending {
+		lines.push("Its saved scale waits for its next deployment.".to_owned());
+	}
+	match result["reported_at"].as_str() {
+		Some(at) => lines.push(format!("Reported {}.", when(at))),
+		None if status.hostname.is_some() => {
+			lines.push("Its cluster hasn't reported yet.".to_owned());
+		}
+		None => {}
+	}
+	lines.join("\n")
+}
+
+/// An RFC 3339 time as the CLI prints one: `2026-12-10 00:18 UTC`.
+pub(super) fn when(at: &str) -> String {
+	match (at.get(..10), at.get(11..16)) {
+		(Some(day), Some(time)) if at.ends_with('Z') => format!("{day} {time} UTC"),
+		_ => printable(at),
+	}
+}
+
 /// Reads (and optionally follows) runtime logs for an environment.
 pub(super) fn logs(
 	args: &CloudArgs,

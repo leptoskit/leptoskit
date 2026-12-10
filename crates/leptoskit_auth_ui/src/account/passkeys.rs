@@ -111,7 +111,12 @@ impl PasskeysState {
 		let messages = use_messages();
 		let this = *self;
 		let busy = self.add.is_pending() || self.rename.is_pending() || self.remove.is_pending();
-		let mut body = Vec::new();
+		// Always there and first, so it keeps its place however many
+		// passkeys there are, and one renamed or removed is announced.
+		let mut body = vec![notice(self.done.get().map(|done| match done {
+			Done::Renamed(name) => messages.passkey_renamed(&name),
+			Done::Removed(name) => messages.passkey_removed(&name),
+		}))];
 
 		if let Some(list) = self.list.data() {
 			if list.is_empty() {
@@ -131,11 +136,6 @@ impl PasskeysState {
 		}
 
 		let adding = self.add.is_pending();
-		// Always there, so a passkey renamed or removed is announced.
-		body.push(notice(self.done.get().map(|done| match done {
-			Done::Renamed(name) => messages.passkey_renamed(&name),
-			Done::Removed(name) => messages.passkey_removed(&name),
-		})));
 		body.extend(problem(self.problem.get()));
 		body.push(
 			Button(if adding {

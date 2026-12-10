@@ -353,8 +353,13 @@ const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid
 
 /// A drop-in's chosen toggle: its 1px ink line and a second pixel inside
 /// it, so it reads as the console's 2px chosen outline without moving.
-const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=organization-settin\
-                      gs] [aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--cloud-ink)}";
+const CHOSEN: &str = ":is([data-testid=account],[data-testid=organization-settings],[data-testid=\
+                      app-users],[data-testid=join],[data-testid=organization-setup]) \
+                      [aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--cloud-ink)}[data-test\
+                      id=pick-one]>[aria-pressed=false]>:first-child::before{content:\"\";disp\
+                      lay:inline-block;box-sizing:border-box;width:14px;height:14px;margin-right\
+                      :8px;vertical-align:-2px;border:1px solid var(--cloud-control-line);border\
+                      -radius:9999px}";
 
 /// The desk under a sheet (first run, signing in, a terminal's sign-in)
 /// carries the shared paper's dot grid, every 24px, plain where more
@@ -383,12 +388,17 @@ const WRAP: &str = "[class~=\"bg-[var(--cloud-desk)]\"]{background-image:radial-
 
 /// A button that can't be pressed yet looks it: quiet words, and a framed
 /// one goes flat, a hairline on the paper, and leaves its offset block. A
-/// busy button is also disabled, and keeps its look.
+/// busy button isn't disabled (it keeps focus, and ignores a press): it
+/// keeps its look, shows a progress cursor and takes no press, the
+/// console's and the drop-ins' alike (a drop-in primary keeps its drawn
+/// block, `DROP_IN`).
 ///
 /// The browser's client draws no `data-` attributes but the test id, so
 /// these rules find their elements by a class they always carry, an
 /// accessible name or a test id.
-const DISABLED: &str = "button[disabled]:not([aria-busy=true]){cursor:not-allowed!important;\
+const DISABLED: &str = ":is(button,[role=button])[aria-busy=true]{cursor:progress!important}:is(\
+                        button,[role=button])[aria-busy=true]:active{transform:none!important;\
+                        filter:none!important}button[disabled]:not([aria-busy=true]){cursor:not-allowed!important;\
                         color:var(--cloud-ink-3)!important}button[disabled]:not([aria-busy=true]) \
                         span{color:var(--cloud-ink-3)!important}button[disabled]:not([aria-busy=\
                         true])[class~=border],button[disabled]:not([aria-busy=true])[class~=\
@@ -509,11 +519,11 @@ const DROP_IN: &str = ":where([data-testid=account] h1,[data-testid=organization
                        :is([data-testid=account],[data-testid=organization-settings]) [class~=\"bo\
                        rder-b-2\"][class~=\"border-[var(--cloud-coral)]\"]:hover{text-decoration\
                        -color:var(--cloud-link-hover);text-decoration-thickness:3px}}:is([data-testid=account],[data-testid=organization-settings]) [class~=flex-row]>[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{align-self:center!important}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{border-radius:8px}:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]::before{content:\"\";flex-shrink:0;width:16px;height:16px;margin-top:4px;background-color:var(--cloud-ink-3);forced-color-adjust:none;-webkit-mask:var(--cloud-ring) center/contain no-repeat;mask:var(--cloud-ring) center/contain no-repeat}@media (forced-colors:active){:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]::before{background-color:CanvasText}}:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]>*{flex:1 1 0%;min-width:0}:is([data-testid=account],[data-testid=organization-settings]) input[aria-invalid=true]{border:2px solid var(--cloud-bad)!important}:is([data-testid=account],[data-testid=organization-settings]) input[autocomplete=one-time-code]{text-align:left!important}:is([data-tes\
-                       tid=account],[data-testid=organization-settings]) [role=alert][class~=\"bord\
+                       tid=account],[data-testid=organization-settings]) [class~=\"text-[var(--cloud-bad)]\"][class~=\"bord\
                        er-0\"]::before{content:\"\";flex-shrink:0;width:16px;height:16px;margin-t\
                        op:4px;background-color:currentColor;forced-color-adjust:none;-webkit-mask:\
                        var(--cloud-cross) center/contain no-repeat;mask:var(--cloud-cross) center\
-                       /contain no-repeat}:is([data-testid=account],[data-testid=organization-settings]) [role=alert][class~=\"border-0\"]>*{flex:1 1 0%;min-width:0}:is([data-testid=account],[data-testid=organization-settings]) button[aria-busy=true]{cursor:progress}:is([data-testid=account],[data-testid=organization-settings]) button[aria-busy=true]:active{transform:none!important;filter:none!important}:is([data-testid=account],[data-testid=organization-settings]) button[class~=\"bg-[var(--cloud-button)]\"][aria-busy=true]:active{box-shadow:4px 4px 0 0 var(--cloud-button-line)!important}:root{--cloud-cross:url(\"data:image/svg+xml,%3Csvg xml\
+                       /contain no-repeat}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"text-[var(--cloud-bad)]\"][class~=\"border-0\"]>*{flex:1 1 0%;min-width:0}:is([data-testid=account],[data-testid=organization-settings]) button[class~=\"bg-[var(--cloud-button)]\"][aria-busy=true]:active{box-shadow:4px 4px 0 0 var(--cloud-button-line)!important}:root{--cloud-cross:url(\"data:image/svg+xml,%3Csvg xml\
                        ns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2\
                        3000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3\
                        E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E\");--cloud-ring:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75'%3E%3Cpath d='M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'/%3E%3C/svg%3E\")}";

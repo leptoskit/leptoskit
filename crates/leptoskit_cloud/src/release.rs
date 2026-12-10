@@ -506,9 +506,9 @@ pub fn plan(
 
 	if stored.is_some() {
 		fine_print.push(
-			"Its sizes and scale are the ones set with `lk cloud env update`, which differ \
-			 from `leptoskit.toml`'s; this deployment keeps them, and the one after takes \
-			 `leptoskit.toml`'s, so put them there to keep them."
+			"Its sizes and scale are the ones set with `lk cloud env update`, not the ones in \
+			 `leptoskit.toml`; this deployment keeps them, and after that `leptoskit.toml` sets \
+			 the scale again, so set them there to keep them."
 				.to_owned(),
 		);
 	}

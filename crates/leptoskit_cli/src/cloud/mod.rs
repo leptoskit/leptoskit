@@ -312,8 +312,10 @@ pub enum OrgCommand {
 		#[arg(long, value_parser = role)]
 		role: Role,
 	},
-	/// Lists pending invitations.
-	Invitations { organization: String },
+	/// Lists the pending invitations of an organization: the one named, or
+	/// else the selected one (`--org`, or `[cloud].organization` in
+	/// `leptoskit.toml`).
+	Invitations { organization: Option<String> },
 	/// Revokes an invitation; requires its ID again as confirmation.
 	RevokeInvitation {
 		organization: String,
@@ -636,6 +638,8 @@ fn format_human(args: &CloudArgs, result: &Value) -> String {
 			command: EnvCommand::Update { name, process, .. },
 		} => scale_text(name, process.as_deref(), &scope_flags(args), result),
 		CloudCommand::Notifications => ship::notifications_text(result),
+		CloudCommand::Status => deploy::status_text(result),
+		CloudCommand::Deployments { .. } => ship::deployments_text(result),
 		CloudCommand::Logs { since_minutes, .. } => deploy::logs_text(result, *since_minutes),
 		CloudCommand::Billing {
 			command: billing::BillingCommand::Status,
@@ -775,8 +779,8 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 			format!("[cloud.environments.{name}.services.{}]", printable(which))
 		};
 		format!(
-			"The next deployment keeps this scale; the one after takes `leptoskit.toml`'s, so put \
-			 it under `{table}` there to keep it."
+			"The next deployment keeps this scale; after that `leptoskit.toml` sets the scale \
+			 again, so set it under `{table}` there to keep it."
 		)
 	} else {
 		String::new()
@@ -871,6 +875,11 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Org {
 			command: OrgCommand::Members { organization: None },
 		} => value(client.members(account::Members {
+			organization: context.organization(args)?,
+		})?),
+		CloudCommand::Org {
+			command: OrgCommand::Invitations { organization: None },
+		} => value(client.invitations(account::Invitations {
 			organization: context.organization(args)?,
 		})?),
 		CloudCommand::Org { command } => organization(command, client),
@@ -990,7 +999,9 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 		})?),
 		OrgCommand::Invitations { organization } => {
 			value(client.invitations(account::Invitations {
-				organization: organization.clone(),
+				organization: organization
+					.clone()
+					.context("Name the organization: `lk cloud org invitations <org>`.")?,
 			})?)
 		}
 		OrgCommand::RevokeInvitation {
@@ -1355,8 +1366,10 @@ fn human(value: &Value) -> String {
 		Value::Null => "Done.".into(),
 		Value::Array(values) if values.is_empty() => "None.".into(),
 		Value::Array(values) => values.iter().map(human).collect::<Vec<_>>().join("\n\n"),
+		// A field with no value is left out, not printed as "Done.".
 		Value::Object(fields) => fields
 			.iter()
+			.filter(|(_, value)| !value.is_null())
 			.map(|(key, value)| format!("{}: {}", printable(key), human(value)))
 			.collect::<Vec<_>>()
 			.join("\n"),

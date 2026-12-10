@@ -337,7 +337,7 @@ impl SsoState {
 		}
 
 		// Always there, so what changed is announced as it comes.
-		body.push(notice(self.saved.get().map(|done| match done {
+		body.insert(0, notice(self.saved.get().map(|done| match done {
 			Done::Saved => messages.sso_saved(),
 			Done::TurnedOn => messages.sso_turned_on(),
 			Done::TurnedOff => messages.sso_turned_off(),

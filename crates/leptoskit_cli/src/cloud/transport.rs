@@ -101,20 +101,35 @@ impl Rejected {
 			let server = server.trim_end_matches('.');
 			return write!(f, "{server}. Check `lk cloud billing status`.");
 		}
-		// The server says the person's role and which roles can; `org
-		// members` lists who has them.
+		// The server says the person's role, in which organisation (its
+		// first quoted word) and which roles can; `org members` lists who
+		// has them there, whichever organisation the command named.
 		if self.code == "insufficient_role" && !self.message.is_empty() {
 			let server = sentence(&self.message);
-			return write!(f, "{server} Ask one of them: `lk cloud org members` lists them.");
+			let members = self
+				.message
+				.split('`')
+				.nth(1)
+				.filter(|organization| !organization.is_empty())
+				.map_or_else(
+					|| "lk cloud org members".to_owned(),
+					|organization| format!("lk cloud org members {}", super::printable(organization)),
+				);
+			return write!(f, "{server} Ask one of them: `{members}` lists them.");
 		}
-		// The server says which rule a slug breaks, as the console does.
+		// The server says which rule a slug breaks, as the console does,
+		// and here, as there, the nearest slug that keeps the rules follows
+		// (made from the slug it quotes first).
 		if self.code == "invalid_slug" && !self.message.is_empty() {
 			let server = sentence(&self.message);
-			return write!(
-				f,
-				"{server} A slug is 3 to 40 lower-case letters, digits and hyphens, starting with \
-				 a letter."
-			);
+			let typed = self.message.split('`').nth(1).unwrap_or_default();
+			return match leptoskit_cloud::slug::Slug::suggest(typed)
+				.ok()
+				.filter(|suggestion| suggestion.as_str() != typed)
+			{
+				Some(suggestion) => write!(f, "{server} Try `{}`.", suggestion.as_str()),
+				None => f.write_str(&server),
+			};
 		}
 		match message(&self.code) {
 			Some(message) => f.write_str(message),

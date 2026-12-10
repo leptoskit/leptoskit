@@ -376,12 +376,14 @@ pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 		// Changed from a terminal: news, not a problem. Whether it runs at
 		// it yet is the environment's page to say; what's true either way
 		// is that the next deployment keeps it, and the one after takes
-		// `leptoskit.toml`'s again.
+		// `leptoskit.toml`'s again (`scale_kept`).
 		lines.push(crate::components::status_said(
 			Tone::Info,
 			"Scale changed:",
-			"the next deployment keeps it; the one after takes `leptoskit.toml`'s, so put it \
-			 there to keep it.",
+			&format!(
+				"the next deployment keeps it; {}",
+				super::scale_kept(&environment.name, None, &[])
+			),
 		));
 	}
 

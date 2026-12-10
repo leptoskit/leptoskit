@@ -57,12 +57,37 @@ use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
 use crate::parts::notice;
+use crate::parts::CODE_REFUSALS;
+use crate::parts::FieldRefusal;
+use crate::parts::form_problem;
+use crate::parts::pressed;
 use crate::parts::problem;
+use crate::parts::refuses;
 use crate::parts::row;
 use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::use_appearance;
 use crate::use_messages;
+
+/// The refusals of a domain typed to add: not a domain, a public or
+/// throwaway one, one the organisation has, or one past its tenth.
+const DOMAIN_REFUSALS: &[&str] = &["organization_refused"];
+/// The refusals of an address typed to verify a domain by: not an address,
+/// one the app's rules refuse, or one at another domain.
+const ADDRESS_REFUSALS: &[&str] = &[
+	"invalid_email",
+	"address_not_allowed",
+	"organization_refused",
+];
+/// What the domain field names as its description: its refusal, then its
+/// hint, in the order they're seen.
+const DOMAIN_PROBLEM_ID: &str = "lk-domain-problem";
+const DOMAIN_HINT_ID: &str = "lk-domain-hint";
+/// The same for verifying one: the refusal of the address or code typed,
+/// and the step's hint or the notice that a code was sent.
+const VERIFY_PROBLEM_ID: &str = "lk-domain-verify-problem";
+const VERIFY_HINT_ID: &str = "lk-domain-verify-hint";
+const NOTICE_ID: &str = "lk-domains-notice";
 
 /// How people at a domain may join, in the order its menu offers them.
 const ENROLLMENTS: [DomainEnrollment; 3] = [
@@ -249,7 +274,8 @@ impl DomainsState {
 					.map(|domain| messages.domain_verified(&domain))
 					.or(sent)
 					.or(said),
-			),
+			)
+			.id(NOTICE_ID),
 		);
 		body.extend(problem(self.problem.get()));
 		body.push(self.adding(organization.id));
@@ -386,27 +412,37 @@ impl DomainsState {
 				let label = messages.email_label();
 				let sending = self.send_code.is_pending();
 				let send = move || this.send_code(organization, id);
+				let wrong =
+					FieldRefusal::of(self.refused.get().as_ref(), ADDRESS_REFUSALS, VERIFY_PROBLEM_ID);
 
 				View()
 					.class(appearance.class(Part::Form))
 					.child(
-						Text(messages.domain_email_hint(&name)).class(appearance.class(Part::Hint)),
+						Text(messages.domain_email_hint(&name))
+							.id(VERIFY_HINT_ID)
+							.class(appearance.class(Part::Hint)),
 					)
-					.child(field(
-						label.clone(),
-						TextInput()
-							.aria_label(label)
-							.aria_required(true)
-							.keyboard(Keyboard::Email)
-							.autocomplete("email")
-							.placeholder(format!("you@{name}"))
-							.value(address.get_untracked())
-							.on_change(move |text| address.set(text.to_owned()))
-							.submit_label(SubmitLabel::Go)
-							.on_key(on_enter(send))
-							.focus_on(self.verify_focus)
-							.class(appearance.class(Part::Input)),
-					))
+					.child(
+						field(
+							label.clone(),
+							wrong.mark(
+								TextInput()
+									.aria_label(label)
+									.aria_required(true)
+									.keyboard(Keyboard::Email)
+									.autocomplete("email")
+									.placeholder(format!("you@{name}"))
+									.value(address.get_untracked())
+									.on_change(move |text| address.set(text.to_owned()))
+									.submit_label(SubmitLabel::Go)
+									.on_key(on_enter(send))
+									.focus_on(self.verify_focus)
+									.class(appearance.class(Part::Input)),
+								&[VERIFY_HINT_ID],
+							),
+						)
+						.children(wrong.said()),
+					)
 					.child(
 						View().class(appearance.class(Part::RowActions)).child(
 							Button(if sending {
@@ -416,7 +452,7 @@ impl DomainsState {
 							})
 							.enabled(address.with(|address| !address.trim().is_empty()))
 							.aria_busy(busy)
-							.on_press(send)
+							.on_press(pressed(send))
 							.class(appearance.class(Part::PrimaryButton)),
 						),
 					)
@@ -426,26 +462,36 @@ impl DomainsState {
 				let label = messages.code_label();
 				let confirming = self.confirm.is_pending();
 				let send = move || this.confirm(organization, id);
+				let wrong =
+					FieldRefusal::of(self.refused.get().as_ref(), CODE_REFUSALS, VERIFY_PROBLEM_ID);
 
 				View()
 					.class(appearance.class(Part::Form))
-					.child(field(
-						label.clone(),
-						TextInput()
-							.aria_label(label)
-							.aria_required(true)
-							// Emailed codes have letters: the full keyboard,
-							// in capitals.
-							.capitalize(Capitalize::Characters)
-							.autocorrect(false)
-							.autocomplete("one-time-code")
-							.value(code.get_untracked())
-							.on_change(move |text| code.set(text.to_owned()))
-							.submit_label(SubmitLabel::Go)
-							.on_key(on_enter(send))
-							.focus_on(self.verify_focus)
-							.class(appearance.class(Part::CodeInput)),
-					))
+					.child(
+						field(
+							label.clone(),
+							// Described by the notice that says where the code
+							// went.
+							wrong.mark(
+								TextInput()
+									.aria_label(label)
+									.aria_required(true)
+									// Emailed codes have letters: the full
+									// keyboard, in capitals.
+									.capitalize(Capitalize::Characters)
+									.autocorrect(false)
+									.autocomplete("one-time-code")
+									.value(code.get_untracked())
+									.on_change(move |text| code.set(text.to_owned()))
+									.submit_label(SubmitLabel::Go)
+									.on_key(on_enter(send))
+									.focus_on(self.verify_focus)
+									.class(appearance.class(Part::CodeInput)),
+								&[NOTICE_ID],
+							),
+						)
+						.children(wrong.said()),
+					)
 					.child(
 						View().class(appearance.class(Part::RowActions)).child(
 							Button(if confirming {
@@ -455,14 +501,12 @@ impl DomainsState {
 							})
 							.enabled(code.with(|code| !code.trim().is_empty()))
 							.aria_busy(busy)
-							.on_press(send)
+							.on_press(pressed(send))
 							.class(appearance.class(Part::PrimaryButton)),
-						),
-					)
-					// Another code to the same address, without starting
-					// over.
-					.child(
-						View().class(appearance.class(Part::RowActions)).child(
+						)
+						// Another code to the same address, without
+						// starting over, beside the button that uses it.
+						.child(
 							Button(messages.send_new_code())
 								.aria_busy(busy)
 								.on_press(move || this.send_code(organization, id))
@@ -516,11 +560,18 @@ impl DomainsState {
 					),
 			);
 
+		// A refusal of what was typed is said under its field; any other
+		// (a DNS record not found yet, a rate limit) under the buttons.
+		let fields: &[&[&str]] = match step {
+			Step::Address if !domain.verified() => &[ADDRESS_REFUSALS],
+			Step::Code(_) if !domain.verified() => &[CODE_REFUSALS],
+			_ => &[],
+		};
 		View()
 			.class(appearance.class(Part::Form))
 			.children(by_email)
 			.child(by_dns)
-			.children(problem(self.refused.get()))
+			.children(form_problem(self.refused.get(), fields))
 	}
 
 	/// The button that starts adding a domain, or the form that adds it.
@@ -552,14 +603,18 @@ impl DomainsState {
 		let label = messages.domain_label();
 		let sending = self.add.is_pending();
 		let send = move || this.add(organization);
+		let refused = self.add.error();
+		let wrong = FieldRefusal::of(refused.as_ref(), DOMAIN_REFUSALS, DOMAIN_PROBLEM_ID);
 
 		View()
 			.class(appearance.class(Part::Form))
+			// The field, what's wrong with it, then its hint, in the order
+			// its description names them.
 			.child(field(
 				label.clone(),
 				View()
 					.class(appearance.class(Part::Field))
-					.child(
+					.child(wrong.mark(
 						TextInput()
 							.aria_label(label)
 							.aria_required(true)
@@ -572,10 +627,16 @@ impl DomainsState {
 							.on_key(on_enter(send))
 							.focus_on(self.add_focus)
 							.class(appearance.class(Part::Input)),
-					)
-					.child(Text(messages.domain_hint()).class(appearance.class(Part::Hint))),
+						&[DOMAIN_HINT_ID],
+					))
+					.children(wrong.said())
+					.child(
+						Text(messages.domain_hint())
+							.id(DOMAIN_HINT_ID)
+							.class(appearance.class(Part::Hint)),
+					),
 			))
-			.children(problem(self.add.error()))
+			.children(form_problem(refused, &[DOMAIN_REFUSALS]))
 			.child(
 				View()
 					.class(appearance.class(Part::RowActions))
@@ -587,7 +648,7 @@ impl DomainsState {
 						})
 						.enabled(typed.with(|typed| !typed.trim().is_empty()))
 						.aria_busy(busy)
-						.on_press(send)
+						.on_press(pressed(send))
 						.class(appearance.class(Part::PrimaryButton)),
 					)
 					.child(
@@ -625,8 +686,8 @@ impl DomainsState {
 				organization,
 				domain,
 			},
-			MutateCallbacks::new().on_success(
-				move |args: SuccessArgs<DomainInfo, NewDomain, ()>| {
+			MutateCallbacks::new()
+				.on_success(move |args: SuccessArgs<DomainInfo, NewDomain, ()>| {
 					this.adding.set(false);
 					this.typed.set(String::new());
 
@@ -638,8 +699,14 @@ impl DomainsState {
 					} else {
 						this.open_verifying(args.data.id);
 					}
-				},
-			),
+				})
+				// A refusal of the domain typed: back to the field, which
+				// it now describes.
+				.on_error(move |args| {
+					if refuses(Some(&args.error), DOMAIN_REFUSALS) {
+						this.add_focus.request();
+					}
+				}),
 		);
 	}
 
@@ -780,7 +847,7 @@ impl DomainsState {
 					// The address field gives way to the code's.
 					this.verify_focus.request();
 				})
-				.on_error(move |args| this.refused.set(Some(args.error))),
+				.on_error(move |args| this.refused_field(args.error)),
 		);
 	}
 
@@ -811,8 +878,22 @@ impl DomainsState {
 						this.verify_back.request();
 					},
 				)
-				.on_error(move |args| this.refused.set(Some(args.error))),
+				.on_error(move |args| this.refused_field(args.error)),
 		);
+	}
+
+	/// Says what went wrong sending or confirming a code; when it's what
+	/// was typed, focus goes back to the field, which it now describes.
+	fn refused_field(&self, error: ErrorResponse) {
+		let typed = match self.verifying.get_untracked() {
+			Some((_, Step::Address)) => refuses(Some(&error), ADDRESS_REFUSALS),
+			Some((_, Step::Code(_))) => refuses(Some(&error), CODE_REFUSALS),
+			None => false,
+		};
+		self.refused.set(Some(error));
+		if typed {
+			self.verify_focus.request();
+		}
 	}
 
 	/// Looks for the domain's DNS record.

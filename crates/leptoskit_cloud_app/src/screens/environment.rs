@@ -704,6 +704,7 @@ fn in_the_terminal(
 			&environment.name,
 			&environment.scale.app,
 			(!environment.scale.services.is_empty()).then_some("app"),
+			shipped,
 			|command| super::command_here(&console, None, command),
 		));
 	}
@@ -1039,19 +1040,20 @@ fn scale_facts(
 		// Changed from a terminal: news, not a problem, saying what the
 		// cloud did with it, as the cloud says it. A saved scale outranks
 		// `leptoskit.toml`'s until a deployment ships it; the one after
-		// that takes `leptoskit.toml`'s again.
-		const AFTER: &str = "the one after takes `leptoskit.toml`'s, so put it there to keep it.";
+		// that takes `leptoskit.toml`'s again (`scale_kept`, the scale
+		// row's words).
+		let kept = super::scale_kept(&environment.name, None, &[]);
 		lines.push(crate::components::status_said(
 			Tone::Info,
 			"Scale changed:",
 			&if !shipped {
-				format!("the first deployment starts at it; {AFTER}")
+				format!("the first deployment starts at it; {kept}")
 			} else if pending {
-				format!("the next deployment starts at it; {AFTER}")
+				format!("the next deployment starts at it; {kept}")
 			} else if runs {
-				format!("it runs at this scale now. The next deployment keeps it; {AFTER}")
+				format!("it runs at this scale now, and the next deployment keeps it; {kept}")
 			} else {
-				format!("it starts again at this scale. The next deployment keeps it; {AFTER}")
+				format!("it starts again at this scale, and the next deployment keeps it; {kept}")
 			},
 		));
 	}
@@ -1487,7 +1489,7 @@ fn stopped(
 					// A service is named, so "its" isn't read as the
 					// environment's.
 					[only] if over.first().is_some_and(|(name, _)| *name != "app") => {
-						format!("Change {only}'s scale, from any folder")
+						format!("Change the scale of {only}, from any folder")
 					}
 					[_] => "Change its scale, from any folder".to_owned(),
 					[first, second] => format!(

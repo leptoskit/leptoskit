@@ -190,7 +190,7 @@ pub(crate) fn check_organization_slug(slug: &str) -> rpc::Result<()> {
 
 	if RESERVED_ORGANIZATION_SLUGS.contains(&slug) {
 		return Err(rpc::Error::invalid(format!(
-			"invalid_slug: `{slug}` is reserved for the console's own pages"
+			"invalid_slug: `{slug}` is one of the console's own addresses; choose another"
 		)));
 	}
 

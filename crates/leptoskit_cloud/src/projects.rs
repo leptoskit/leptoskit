@@ -117,6 +117,29 @@ impl ProcessScale {
 		)
 	}
 
+	/// The `leptoskit.toml` keys that change this scale into `to`, as
+	/// they're written there and quoted as code: `` `size = "xs"` ``,
+	/// `` `min = 0` ``. A service has no `sleep` key (`app` is false): it
+	/// sleeps as the app does. The server's refusals and the console's
+	/// scale row both name them, from here.
+	#[must_use]
+	pub fn keys_to(&self, to: &Self, app: bool) -> Vec<String> {
+		let mut keys = Vec::new();
+		if self.size != to.size {
+			keys.push(format!("`size = \"{}\"`", to.size));
+		}
+		if self.min != to.min {
+			keys.push(format!("`min = {}`", to.min));
+		}
+		if self.max != to.max {
+			keys.push(format!("`max = {}`", to.max));
+		}
+		if app && self.sleep != to.sleep {
+			keys.push(format!("`sleep = \"{}\"`", to.sleep));
+		}
+		keys
+	}
+
 	/// Checks the `[cloud]` rules: `min <= max`, `1 <= max <= 20`, and
 	/// sleeping exactly when `min = 0`.
 	///

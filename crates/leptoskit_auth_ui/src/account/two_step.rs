@@ -41,6 +41,7 @@ use leptoskit_reactive::untrack;
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::pressed;
 use crate::parts::CODE_REFUSALS;
 use crate::parts::FieldRefusal;
 use crate::parts::form_problem;
@@ -258,7 +259,6 @@ impl TwoStepState {
 					messages.make_new_codes_hint(),
 				],
 				[Button(messages.make_new_codes())
-					.aria_description(messages.make_new_codes_hint())
 					.aria_busy(busy)
 					.on_press(move || this.make_new_codes())
 					.class(appearance.class(Part::LinkButton))],
@@ -355,7 +355,7 @@ impl TwoStepState {
 						// second press, and focus stays on it.
 						.enabled(code.with(|code| !code.trim().is_empty()))
 						.aria_busy(confirming)
-						.on_press(move || this.turn_on())
+						.on_press(pressed(move || this.turn_on()))
 						.class(appearance.class(Part::PrimaryButton)),
 					)
 					.child(

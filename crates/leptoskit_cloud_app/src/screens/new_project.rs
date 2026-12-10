@@ -19,6 +19,7 @@ use leptoskit_cloud::slug::Slug;
 
 use crate::components::GetStarted;
 use crate::components::Kind;
+use crate::components::Tone;
 use crate::components::field_focused;
 use crate::components::field_while_typing;
 use crate::components::focus_ring;
@@ -54,6 +55,70 @@ pub struct Form {
 	pub creating: bool,
 	/// Why making it failed.
 	pub problem: Option<String>,
+	/// The organisation has as many projects as its plan allows, said
+	/// before anyone types: how many, and the way on.
+	pub full: Option<Full>,
+}
+
+/// An organisation at its plan's project limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Full {
+	/// The sentence said before anyone types: how many projects it has,
+	/// what the plan allows, and what makes room.
+	pub said: String,
+	/// The same, said once a press was refused.
+	pub refused: String,
+	/// Billing, where this person can move the organisation to another
+	/// plan.
+	pub billing: Option<String>,
+}
+
+/// [`Full`] for `organization`, once its plan and projects have loaded:
+/// `None` while it has room, or while the plan allows any number.
+fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
+	use leptoskit_cloud::access::Permission;
+	use leptoskit_cloud::access::who_may;
+
+	let plan = super::plan_of(console, &organization.slug)?;
+	let limit = plan.limits.projects?;
+	let count = u64::try_from(console.projects.data()?.len()).unwrap_or(u64::MAX);
+	if count < limit {
+		return None;
+	}
+	let sells = console.billing.plans.data().is_some_and(|plans| plans.sells);
+	let role = organization.role;
+	// Room is made by deleting one, which only some roles may do, or by
+	// another plan, which the cloud sells or its operators grant.
+	let delete = if role.allows(Permission::DeleteProject) {
+		"delete one it no longer needs".to_owned()
+	} else {
+		format!(
+			"ask one of its {} to delete one it no longer needs",
+			who_may(Permission::DeleteProject).replace(" and ", " or ")
+		)
+	};
+	let move_it = if !sells {
+		"ask this cloud's operators for a plan that allows more".to_owned()
+	} else if role.allows(Permission::ManageBilling) {
+		"move it to a plan that allows more in Billing".to_owned()
+	} else {
+		format!(
+			"ask one of its {} to move it to a plan that allows more",
+			who_may(Permission::ManageBilling).replace(" and ", " or ")
+		)
+	};
+	let projects = if limit == 1 { "project" } else { "projects" };
+	let has = format!(
+		"{} has {count} of the {limit} {projects} the {} plan allows",
+		organization.name, plan.name
+	);
+	let room = format!("To make room, {delete}, or {move_it}.");
+	Some(Full {
+		said: format!("{has}, so a new one would be refused. {room}"),
+		refused: format!("The project wasn't created: {has}. {room}"),
+		billing: (sells && role.allows(Permission::ManageBilling))
+			.then(|| format!("/{}/settings/billing", organization.slug)),
+	})
 }
 
 /// Everything the page shows.
@@ -140,8 +205,24 @@ impl NewProjectPage {
 								slug,
 								creating: new.create.is_pending(),
 								problem: refused.filter(|_| !slug_refused).map(|error| {
-									format!("The project wasn't created. {}", rpc_problem(&error))
+									// At the plan's limit, the sentence above the
+									// form says it in the console's words.
+									if rpc_code(&error).as_deref() == Some("quota_exceeded") {
+										full(console, organization).map_or_else(
+											|| {
+												format!(
+													"The project wasn't created: {}'s plan \
+													 allows no more projects.",
+													organization.name
+												)
+											},
+											|full| full.refused,
+										)
+									} else {
+										format!("The project wasn't created. {}", rpc_problem(&error))
+									}
 								}),
+								full: full(console, organization),
 							},
 						}
 					}
@@ -256,6 +337,21 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 					)
 					.class("xl:hidden")
 				}),
+			// At the plan's limit, before anyone types: both ways would be
+			// refused, so it's said over both.
+			View()
+				.class("flex-col gap-3")
+				.class(if form.full.is_some() { "" } else { "hidden" })
+				.test_id("new-project-full")
+				.children(form.full.as_ref().map(|full| {
+					crate::components::status_said(Tone::Warn, "At the plan's limit:", &full.said)
+				}))
+				.children(
+					form.full
+						.as_ref()
+						.and_then(|full| full.billing.clone())
+						.map(|href| link("Plans in Billing →", href)),
+				),
 			View()
 				.class("grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch")
 				.child(terminal(console, organization))

@@ -225,14 +225,21 @@ impl FieldRefusal {
 		input.aria_invalid(self.invalid()).aria_described_by(described)
 	}
 
-	/// What went wrong, for under the field.
+	/// What went wrong, for under the field. A refusal moves focus to the
+	/// field, whose description says it then, so it's plain words, heard
+	/// once; but when it was sent with Enter in the field, focus is there
+	/// already and doesn't move, so it's an alert ([`sent_from_field`]).
 	pub(crate) fn said(&self) -> Option<Element> {
 		let appearance = use_appearance();
 
 		self.words.clone().map(|words| {
-			Alert(words)
-				.id(self.id)
-				.class(appearance.class(Part::FieldError))
+			// The same box either way, its words inside it, as an alert's are.
+			let said = if sent_from_field() {
+				Alert(words)
+			} else {
+				View().child(Text(words))
+			};
+			said.id(self.id).class(appearance.class(Part::FieldError))
 		})
 	}
 }
@@ -307,6 +314,26 @@ pub(crate) fn row(
 		}))
 }
 
+/// Whether the latest form was sent with Enter in one of its fields,
+/// where focus already is, rather than with its button: a refusal of what
+/// was typed is said differently then ([`FieldRefusal::said`]). One for
+/// every form, as one is sent at a time.
+static FROM_FIELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [`FROM_FIELD`].
+fn sent_from_field() -> bool {
+	FROM_FIELD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `send`, for a form's button: the form was sent from the button, so a
+/// refusal of a field moves focus there ([`FieldRefusal::said`]).
+pub(crate) fn pressed(send: impl Fn() + Send + Sync + 'static) -> impl Fn() + Send + Sync + 'static {
+	move || {
+		FROM_FIELD.store(false, std::sync::atomic::Ordering::Relaxed);
+		send();
+	}
+}
+
 /// A key handler that runs `send` when Enter is pressed, for a field that
 /// sends its form.
 pub(crate) fn on_enter(
@@ -314,6 +341,7 @@ pub(crate) fn on_enter(
 ) -> impl Fn(&KeyPress) -> EventOutcome + Send + Sync + 'static {
 	move |press| {
 		if press.key == "Enter" && !press.shift && !press.ctrl && !press.alt && !press.meta {
+			FROM_FIELD.store(true, std::sync::atomic::Ordering::Relaxed);
 			send();
 			EventOutcome::Handled
 		} else {

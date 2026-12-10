@@ -274,8 +274,8 @@ pub fn sign_in_problem(error: &ErrorResponse) -> String {
 	match error.error.as_str() {
 		"invalid_email" => "That doesn't look like an email address.".to_owned(),
 		"invalid_code" => {
-			"That code didn't match, or it has expired. Use the newest email from LeptosKit Cloud, \
-			 or send another code."
+			"That code didn't match, or it has expired. Check it and enter it again, or send a new \
+			 one."
 				.to_owned()
 		}
 		"rate_limited" => {
@@ -1137,12 +1137,12 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	let wait_note = flow.wait_note;
 	let resend_button = plain_button(
 		Kind::Quiet,
-		"Send another code",
+		"Send a new code",
 		(state.waiting == EmailWait::Sending).then_some("Sending…"),
 		move || {
 			if waiting {
 				// A press during the wait says how long is left, once.
-				wait_note.set(Some(format!("You can send another in {}.", clock(left))));
+				wait_note.set(Some(format!("You can send a new one in {}.", clock(left))));
 			} else {
 				wait_note.set(None);
 				resend();
@@ -1155,7 +1155,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		.class("flex-row items-center gap-2")
 		.child(if waiting {
 			resend_button.aria_description(format!(
-				"You can send another {RESEND_AFTER} seconds after the last one."
+				"You can send a new one {RESEND_AFTER} seconds after the last one."
 			))
 		} else {
 			resend_button
@@ -1205,7 +1205,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			state.problem.as_deref(),
 			crate::components::prose(
 				"Eight letters and digits, such as `K7QM-R2XD`; the dash can be left out. Not \
-				 there after a minute? Look in spam, or send another below.",
+				 there after a minute? Look in spam, or send a new one below.",
 				style::MUTED,
 			),
 			"sign-in-sent",
@@ -1234,7 +1234,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	lines.push(notice(match flow.wait_note.get().filter(|_| state.resend_in > 0) {
 		Some(note) => note,
 		None if state.resent && state.resend_in > 0 => {
-			format!("We sent another code to {}.", state.to)
+			format!("We sent a new code to {}. Enter the newest one.", state.to)
 		}
 		None => String::new(),
 	}));
@@ -1303,8 +1303,8 @@ mod tests {
 		};
 		assert_eq!(
 			sign_in_problem(&error("invalid_code", "that code didn't work")),
-			"That code didn't match, or it has expired. Use the newest email from LeptosKit \
-			 Cloud, or send another code."
+			"That code didn't match, or it has expired. Check it and enter it again, or send a new \
+			 one."
 		);
 		assert_eq!(
 			sign_in_problem(&error("disabled", "this account is disabled")),

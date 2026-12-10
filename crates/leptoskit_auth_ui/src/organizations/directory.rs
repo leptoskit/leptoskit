@@ -173,7 +173,7 @@ impl DirectoryState {
 		}
 
 		// Always there, so turning it off is announced as it happens.
-		body.push(notice(
+		body.insert(0, notice(
 			self.turned_off
 				.get()
 				.then(|| messages.directory_turned_off()),

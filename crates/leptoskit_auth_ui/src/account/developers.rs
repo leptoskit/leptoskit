@@ -140,6 +140,13 @@ impl DevelopersState {
 		body.extend(self.made.get().and_then(|made| self.secret(&made)));
 
 		if let Some(apps) = self.list.data() {
+			// Always there and before the apps, so it keeps its place
+			// however many there are, and an app deleted is announced.
+			body.push(notice(
+				self.deleted
+					.get()
+					.map(|name| messages.developer_app_deleted(&name)),
+			));
 			if apps.is_empty() {
 				body.push(
 					Status(messages.no_developer_apps()).class(appearance.class(Part::Empty)),
@@ -148,12 +155,6 @@ impl DevelopersState {
 
 			let busy = self.rotate.is_pending() || self.delete.is_pending();
 			body.extend(apps.iter().map(|app| self.row(app, busy)));
-			// Always there, so an app deleted is announced.
-			body.push(notice(
-				self.deleted
-					.get()
-					.map(|name| messages.developer_app_deleted(&name)),
-			));
 			body.extend(problem(self.failed.get()));
 		} else {
 			let list = self.list;

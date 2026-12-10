@@ -240,22 +240,25 @@ fn problem_slot(text: Option<&str>) -> Element {
 
 /// A sentence that reports progress or an outcome politely, after the
 /// quiet ring the drop-ins' notices carry, so an outcome reads the same
-/// on every page. With nothing to say it's the bare slot, out of the flow,
-/// there before the words so they're announced as they come.
+/// on every page. It has one shape whatever it says, as `problem_slot`
+/// has: the same box, ring place and status, so the status the words
+/// arrive in is the one that was already there and they're announced.
+/// With nothing to say it's out of the flow.
 pub fn notice(text: impl Into<String>) -> Element {
 	let text = text.into();
-
-	if text.is_empty() {
-		return Status(text).aria_live(Live::Polite).class(style::SECONDARY);
-	}
+	let said = !text.is_empty();
 
 	View()
-		.class("flex-row items-start gap-2")
+		.class(if said {
+			"flex-row items-start gap-2"
+		} else {
+			"absolute h-px w-px overflow-hidden"
+		})
 		.child(
 			View()
 				.class("h-6 shrink-0 justify-center text-[var(--cloud-ink-3)]")
 				.aria_hidden(true)
-				.child(glyph(ICON_DOT_PATH)),
+				.children(said.then(|| glyph(ICON_DOT_PATH))),
 		)
 		.child(
 			Status(text)
@@ -509,7 +512,7 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		let mut words = part.trim_end();
 		if let Some(before) = code.take() {
 			let glued = words
-				.find(|character: char| !".,;:!?)".contains(character))
+				.find(|character: char| !".,;:!?)'’s".contains(character))
 				.unwrap_or(words.len());
 			pieces.push(Piece::Chip(
 				before,

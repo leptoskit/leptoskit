@@ -387,9 +387,10 @@ impl MembersState {
 			.filter(|role| owner || role.name != OWNER_ROLE)
 			.collect();
 
-		people
-			.iter()
-			.map(|member| {
+		// The notice first, so it keeps its place however many members
+		// there are, and its words are announced as they come.
+		std::iter::once(notice(said))
+			.chain(people.iter().map(|member| {
 				let who = member.email.as_ref().map_or_else(
 					|| messages.member_without_email(),
 					|email| email.as_str().to_owned(),
@@ -404,15 +405,17 @@ impl MembersState {
 					Vec::new()
 				};
 
-				row(
-					who,
-					badges,
-					[messages.organization_role(&member.role), joined],
-					actions,
-				)
-			})
+				// The role chooser says the role where there is one, so it's
+				// said once.
+				let details: Vec<String> = if actions.is_empty() {
+					vec![messages.organization_role(&member.role), joined]
+				} else {
+					vec![joined]
+				};
+
+				row(who, badges, details, actions)
+			}))
 			.chain(problem(self.problem.get()))
-			.chain([notice(said)])
 			.collect()
 	}
 
@@ -522,7 +525,7 @@ impl MembersState {
 					} else {
 						messages.send_invitation()
 					})
-					.enabled(!sending && email.with(|email| !email.trim().is_empty()))
+					.enabled(email.with(|email| !email.trim().is_empty()))
 					.aria_busy(sending)
 					.on_press(send)
 					.class(appearance.class(Part::PrimaryButton)),
@@ -547,15 +550,15 @@ impl MembersState {
 
 		if invitations.is_empty() {
 			return vec![
-				Text(messages.no_pending_invitations()).class(appearance.class(Part::RowDetail)),
 				notice(said),
+				Text(messages.no_pending_invitations()).class(appearance.class(Part::RowDetail)),
 			];
 		}
 
 		let busy = self.is_busy();
-		invitations
-			.iter()
-			.map(|invitation| {
+		// The notice first, so it keeps its place as invitations go.
+		std::iter::once(notice(said))
+			.chain(invitations.iter().map(|invitation| {
 				let this = *self;
 				let id = invitation.id;
 				let email = invitation.email.as_str().to_owned();
@@ -575,8 +578,7 @@ impl MembersState {
 						})
 						.class(appearance.class(Part::LinkButton))],
 				)
-			})
-			.chain([notice(said)])
+			}))
 			.collect()
 	}
 

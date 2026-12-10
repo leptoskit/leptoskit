@@ -802,9 +802,11 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 		};
 		assert_eq!(output, response);
 		assert_eq!(*seen.lock().unwrap(), 1);
-		insta::assert_snapshot!(format!("cloud_output_{operation}"), human(&output));
+		// What the person reads: each command's own words where it has
+		// them (`status`, `deployments`, a scale change), else every field.
+		insta::assert_snapshot!(format!("cloud_output_{operation}"), format_human(&args, &output));
 		for secret in ["known-access", "known-refresh", "known-device"] {
-			assert!(!human(&output).contains(secret));
+			assert!(!format_human(&args, &output).contains(secret));
 			assert!(!format!("{output:?}").contains(secret));
 		}
 	}
@@ -3642,4 +3644,88 @@ fn a_scale_change_says_what_it_did() {
 		scope_flags(&parsed(&["env", "update", "production"])),
 		" --org team --project notes"
 	);
+}
+
+/// `lk cloud status` and `lk cloud deployments` say an environment's state
+/// and its deployments in the console's words: "Now running", "Stopped:",
+/// a deployment that was live and was replaced "ran", and nothing empty
+/// is printed as "Done.".
+#[test]
+fn status_and_deployments_read_as_the_console_says() {
+	let process = |name: &str, state: Value, restarts: u64| {
+		json!({
+			"name": name, "ready": 1, "desired": 2, "image": "registry/app@sha256:1",
+			"restarts": restarts, "last_oom_kill_at": null, "state": state,
+		})
+	};
+	let status = |extra: Value| {
+		let mut status = json!({
+			"environment": "production",
+			"cluster": "eu-1",
+			"hostname": "notes-ana.apps.example.test",
+			"reported_at": "2026-12-10T00:18:42Z",
+			"processes": [
+				process("app", json!({"state": "ready"}), 0),
+				process("worker", json!({"state": "sleeping"}), 1),
+			],
+		});
+		for (key, value) in extra.as_object().unwrap() {
+			status[key] = value.clone();
+		}
+		status
+	};
+	let mut out = String::new();
+	for (name, result) in [
+		(
+			"never shipped",
+			json!({
+				"environment": "staging", "cluster": null, "hostname": null,
+				"reported_at": null, "processes": [],
+			}),
+		),
+		("running", status(json!({}))),
+		(
+			"a process failed",
+			status(json!({"processes": [
+				process("app", json!({"state": "ready"}), 0),
+				process("worker", json!({"state": "failed", "reason": "Exited with code 1."}), 4),
+			]})),
+		),
+		(
+			"stopped at the cap",
+			status(json!({"suspended": "spend_cap_reached", "past_the_cap": "paid_plan"})),
+		),
+		("over the plan", status(json!({"suspended": "plan_limit_exceeded", "scale_pending": true}))),
+		("hibernating", status(json!({"suspended": "idle_hibernation"}))),
+	] {
+		writeln!(out, "## {name}\n{}\n", deploy::status_text(&result)).unwrap();
+	}
+
+	let deployment = |number: u64, state: Value, source: Value, rollback_of: Value, by: Value| {
+		json!({
+			"id": "00000000-0000-0000-0000-000000000001",
+			"project": "notes", "environment": "production",
+			"number": number, "state": state, "source": source, "rollback_of": rollback_of,
+			"signer": {"by": by, "via": "cli", "host": "ana-mbp"},
+			"unknown": false,
+			"created_at": format!("2026-12-0{number}T09:30:00Z"),
+			"updated_at": "2026-12-09T09:30:00Z",
+		})
+	};
+	let ana = json!({"kind": "person", "account": "00000000-0000-0000-0000-000000000001", "email": "ana@example.com"});
+	let token = json!({
+		"kind": "token", "token": "00000000-0000-0000-0000-000000000002", "name": "ci",
+		"prefix": "lkc_", "created_by": "00000000-0000-0000-0000-000000000001",
+	});
+	let upload = json!({"kind": "upload", "archive": format!("sha256:{}", "a".repeat(64))});
+	let deployments = json!([
+		deployment(4, json!({"state": "live"}), json!({"kind": "rollback", "deployment": "00000000-0000-0000-0000-000000000001"}), json!(2), ana.clone()),
+		deployment(3, json!({"state": "failed", "stage": "rolling_out", "blocker": "not_ready"}), upload.clone(), Value::Null, token),
+		deployment(2, json!({"state": "superseded"}), upload.clone(), Value::Null, ana.clone()),
+		deployment(1, json!({"state": "superseded"}), upload, Value::Null, ana),
+	]);
+	writeln!(out, "## deployments\n{}\n", ship::deployments_text(&deployments)).unwrap();
+	writeln!(out, "## no deployments\n{}", ship::deployments_text(&json!([]))).unwrap();
+	assert!(!out.contains("Done."));
+	insta::assert_snapshot!(out);
 }

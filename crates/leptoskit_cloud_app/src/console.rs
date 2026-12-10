@@ -562,7 +562,8 @@ impl BillingState {
 				{
 					let navigation = navigation.clone();
 					// And on the first-run pages, which say what the plan
-					// includes, and an environment's App users and App orgs,
+					// includes, New project, which says when the plan has no
+					// room for one, and an environment's App users and App orgs,
 					// which name why the cloud stopped it as its overview does.
 					move || match navigation.current() {
 						Route::OrgBilling(_)
@@ -573,6 +574,7 @@ impl BillingState {
 						| Route::EnvOrganizations(_)
 						| Route::EnvOrganization(_)
 						| Route::Org(_)
+						| Route::OrgNew(_)
 						| Route::Welcome => Some(Args::new(Plans {})),
 						_ => None,
 					}

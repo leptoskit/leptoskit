@@ -483,12 +483,16 @@ impl OrganizationState {
 			body.extend(self.problem_at(Spot::Members));
 		}
 
-		// Always there, so a change is announced as it happens.
-		body.push(notice(self.notice.get().and_then(|done| match done {
-			Done::Owner(who) => Some(messages.operator_made_owner(&who)),
-			Done::Removed(who) => Some(messages.operator_removed(&who)),
-			Done::LinkEnded => None,
-		})));
+		// Always there and first, so it keeps its place however many
+		// members there are, and a change is announced as it happens.
+		body.insert(
+			0,
+			notice(self.notice.get().and_then(|done| match done {
+				Done::Owner(who) => Some(messages.operator_made_owner(&who)),
+				Done::Removed(who) => Some(messages.operator_removed(&who)),
+				Done::LinkEnded => None,
+			})),
+		);
 
 		section_focusing(
 			messages.members_title(),
@@ -640,10 +644,15 @@ impl OrganizationState {
 			None => {}
 		}
 
-		// Always there, so ending the link is announced as it happens.
-		body.push(notice(
-			matches!(self.notice.get(), Some(Done::LinkEnded)).then(|| messages.setup_link_ended()),
-		));
+		// Always there and first, so it keeps its place whatever is shown,
+		// and ending the link is announced as it happens.
+		body.insert(
+			0,
+			notice(
+				matches!(self.notice.get(), Some(Done::LinkEnded))
+					.then(|| messages.setup_link_ended()),
+			),
+		);
 		body.extend(self.problem_at(Spot::SetupLink));
 
 		Some(section_focusing(

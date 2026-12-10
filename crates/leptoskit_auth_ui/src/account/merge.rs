@@ -131,6 +131,9 @@ impl MergeState {
 			body.push(
 				View()
 					.class(appearance.class(Part::Form))
+					// One of them is chosen: a look may draw the others as
+					// empty rings.
+					.test_id("pick-one")
 					.children(offer.modes.iter().map(|&choice| {
 						let chosen = choice == mode;
 						let label = match choice {

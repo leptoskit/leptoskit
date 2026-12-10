@@ -74,12 +74,13 @@ impl DevicesState {
 
 		if let Some(devices) = self.list.data() {
 			let busy = self.revoke.is_pending() || self.others.is_pending();
-			body.extend(devices.iter().map(|device| self.row(device, busy)));
-			// Always there, so a device signed out is announced.
+			// Always there and first, so it keeps its place however many
+			// devices there are, and a device signed out is announced.
 			body.push(notice(self.signed_out.get().map(|device| match device {
 				Some(name) => messages.device_signed_out(&name),
 				None => messages.other_devices_signed_out(),
 			})));
+			body.extend(devices.iter().map(|device| self.row(device, busy)));
 			body.extend(problem(self.problem.get()));
 
 			if devices.iter().any(|device| !device.current) {

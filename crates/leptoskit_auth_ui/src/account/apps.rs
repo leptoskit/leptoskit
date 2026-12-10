@@ -63,6 +63,13 @@ impl AppsState {
 		let mut body = Vec::new();
 
 		if let Some(apps) = self.list.data() {
+			// Always there and first, so it keeps its place however many
+			// apps there are, and an app disconnected is announced.
+			body.push(notice(
+				self.disconnected
+					.get()
+					.map(|name| messages.app_disconnected(&name)),
+			));
 			if apps.is_empty() {
 				body.push(
 					Status(messages.no_connected_apps()).class(appearance.class(Part::Empty)),
@@ -71,12 +78,6 @@ impl AppsState {
 
 			let busy = self.disconnect.is_pending();
 			body.extend(apps.iter().map(|app| self.row(app, busy)));
-			// Always there, so an app disconnected is announced.
-			body.push(notice(
-				self.disconnected
-					.get()
-					.map(|name| messages.app_disconnected(&name)),
-			));
 			body.extend(problem(self.problem.get()));
 		} else {
 			let list = self.list;

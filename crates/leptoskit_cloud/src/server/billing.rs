@@ -1194,9 +1194,9 @@ pub(crate) async fn refuse_another_organization(
 			.and_then(|catalogue| catalogue.plan(plan))
 			.map_or_else(|| plan.to_owned(), |plan| plan.name.clone());
 		return Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: one person can make {limit} organisation{} without a paid \
-			 subscription (on the {starting} plan or by grant), their own included, and you have \
-			 made that many: {}",
+			"quota_exceeded: you can have {limit} organisation{} without a paid subscription (on \
+			 the {starting} plan or by grant), your personal one included, and you have that many: \
+			 {}",
 			if limit == 1 { "" } else { "s" },
 			if sells {
 				"a subscription for one of them, in the console's Billing, lets you make another"
@@ -1401,8 +1401,8 @@ pub(crate) fn refuse_changed_scale_above_plan(
 					format!("[cloud.environments.{environment}.services.{name}]")
 				};
 				format!(
-					"to fit, set {} in `leptoskit.toml`'s `{table}` (for one deployment only, {} \
-					 fits), {other}",
+					"to fit, set {} under `{table}` in `leptoskit.toml` (for one deployment only, \
+					 {} fits), {other}",
 					list(&keys),
 					update(environment),
 				)
@@ -1436,20 +1436,7 @@ fn config_keys(
 	fits: &crate::projects::ProcessScale,
 	app: bool,
 ) -> Vec<String> {
-	let mut keys = Vec::new();
-	if asked.size != fits.size {
-		keys.push(format!("`size = \"{}\"`", fits.size));
-	}
-	if asked.min != fits.min {
-		keys.push(format!("`min = {}`", fits.min));
-	}
-	if asked.max != fits.max {
-		keys.push(format!("`max = {}`", fits.max));
-	}
-	if app && asked.sleep != fits.sleep {
-		keys.push(format!("`sleep = \"{}\"`", fits.sleep));
-	}
-	keys
+	asked.keys_to(fits, app)
 }
 
 /// `Forbidden` (`quota_exceeded`) when `organization` has as many custom

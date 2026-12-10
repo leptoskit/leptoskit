@@ -62,7 +62,10 @@ pub enum SlugError {
 	#[error("`{0}` must end with a lower-case letter or digit")]
 	End(String),
 	/// Has a character other than `a-z`, `0-9`, or `-`.
-	#[error("`{slug}` has `{character}`; a slug is lower-case letters, digits, and hyphens")]
+	#[error(
+		"`{slug}` has {}; a slug is lower-case letters, digits and hyphens",
+		named(*character)
+	)]
 	Character {
 		/// The string that was checked.
 		slug: String,
@@ -73,12 +76,22 @@ pub enum SlugError {
 	#[error("`{0}` has `--`; use one hyphen between words")]
 	DoubleHyphen(String),
 	/// Is one of [`RESERVED_SLUGS`].
-	#[error("`{0}` is reserved for the cloud's own addresses; choose another name")]
+	#[error("`{0}` is one of the cloud's own addresses; choose another name")]
 	Reserved(String),
 	/// A name given to [`Slug::suggest`] has no ASCII letter to start a slug
 	/// with.
 	#[error("`{0}` has no letters a-z to make a slug from; choose a slug yourself")]
 	NoLetters(String),
+}
+
+/// A character a slug can't have, as a sentence names it: "a space",
+/// "capitals", or the character as code.
+fn named(character: char) -> String {
+	match character {
+		' ' => "a space".to_owned(),
+		letter if letter.is_uppercase() => "capitals".to_owned(),
+		other => format!("`{other}`"),
+	}
 }
 
 impl Slug {

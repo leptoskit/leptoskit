@@ -506,7 +506,7 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 		}))
 		.children(
 			row.note
-				.map(|note| crate::components::prose(&note, style::SECONDARY)),
+				.map(|note| crate::components::prose(&note, style::LABEL)),
 		)
 		.children(row.link.map(|(label, href)| link(label, href)))
 }
@@ -622,19 +622,26 @@ pub(crate) fn scale_row(
 	environment: &str,
 	current: &leptoskit_cloud::projects::ProcessScale,
 	process: Option<&str>,
+	shipped: bool,
 	command: impl Fn(&str) -> String,
 ) -> TerminalRow {
 	use leptoskit_cloud::size::Size;
 
-	// "Its" where the environment is one process; its name where it has
-	// services, so the change isn't read as the whole environment's.
-	let its = process.map_or_else(|| "its".to_owned(), |name| format!("`{name}`'s"));
+	// "Its" where the environment is one process; the process named where
+	// it has services, so the change isn't read as the whole environment's.
+	let its = process.map_or_else(
+		|| "its scale".to_owned(),
+		|name| format!("the scale of `{name}`"),
+	);
 
-	// A saved scale lasts one deployment, as the Scale card says once it's
-	// changed: said here too, before the command is run, in the card's
-	// words, on its own quiet line under the command.
-	const LASTS: &str = "The next deployment keeps it; the one after takes `leptoskit.toml`'s, so \
-	                     put it there to keep it.";
+	// When the change takes effect and how long it lasts, as the Scale
+	// card says once it's saved and the CLI says once it's run: said here
+	// too, before the command is run, on its own fine line under it, with
+	// the `leptoskit.toml` keys that keep it.
+	let lasts = |to: &leptoskit_cloud::projects::ProcessScale| {
+		let keys = current.keys_to(to, process.is_none_or(|name| name == "app"));
+		scale_note(environment, process, shipped, &keys)
+	};
 	let neighbour = |largest: Size| {
 		let index = Size::ALL.iter().position(|size| *size == current.size).unwrap_or(0);
 		let smaller = index.checked_sub(1).map(|index| Size::ALL[index]);
@@ -644,23 +651,29 @@ pub(crate) fn scale_row(
 	let resize = |to: Size, allows: &str| {
 		TerminalRow::new(
 			format!(
-				"Change {its} scale, such as to size\u{a0}`{to}`, {} than its `{}` now; {allows}",
+				"Change {its}, such as to size\u{a0}`{to}`, {} than its `{}` now; {allows}",
 				if to < current.size { "smaller" } else { "larger" },
 				current.size
 			),
 			vec![command(&format!("lk cloud env update {environment} --size {to}"))],
 		)
-		.noting(LASTS)
+		.noting(&lasts(&leptoskit_cloud::projects::ProcessScale {
+			size: to,
+			..current.clone()
+		}))
 	};
 
 	let Some(plan) = plan_of(console, organization) else {
 		return match neighbour(Size::Xl) {
 			Some(to) => resize(to, "sizes run from `xs` to `xl`"),
 			None => TerminalRow::new(
-				format!("Change {its} scale: sizes run from `xs` to `xl`"),
+				format!("Change {its}: sizes run from `xs` to `xl`"),
 				vec![command(&format!("lk cloud env update {environment} --size s"))],
 			)
-			.noting(LASTS),
+			.noting(&lasts(&leptoskit_cloud::projects::ProcessScale {
+				size: Size::S,
+				..current.clone()
+			})),
 		};
 	};
 	let limits = plan.limits;
@@ -695,14 +708,15 @@ pub(crate) fn scale_row(
 		|allowed| format!("{} allows {allowed}", plan.name),
 	);
 	if over_plan(current, &limits) {
+		let fits = current.within_plan(limits.max_size, limits.max_replicas, limits.require_sleep);
 		return TerminalRow::new(
-			format!("Bring {its} scale within the plan: {allows}"),
+			format!("Bring {its} within the plan: {allows}"),
 			vec![command(&format!(
 				"lk cloud env update {environment} {}",
-				fitting_scale(&limits, current)
+				fits.flags()
 			))],
 		)
-		.noting(LASTS);
+		.noting(&lasts(&fits));
 	}
 	if let Some(to) = neighbour(largest) {
 		return resize(to, &allows);
@@ -717,7 +731,7 @@ pub(crate) fn scale_row(
 	};
 	TerminalRow::new(
 		format!(
-			"Change {its} scale, such as to {to} instance{} at most, {} than now; {allows}",
+			"Change {its}, such as to {to} instance{} at most, {} than now; {allows}",
 			if to == 1 { "" } else { "s" },
 			if to < current.max { "fewer" } else { "more" },
 		),
@@ -725,7 +739,50 @@ pub(crate) fn scale_row(
 			"lk cloud env update {environment} --max {to}{fewest}"
 		))],
 	)
-	.noting(LASTS)
+	.noting(&lasts(&leptoskit_cloud::projects::ProcessScale {
+		min: current.min.min(to),
+		max: to,
+		..current.clone()
+	}))
+}
+
+/// The `leptoskit.toml` table an environment's process is set under:
+/// the environment's own for the app, a service's under it.
+pub(crate) fn scale_table(environment: &str, process: Option<&str>) -> String {
+	match process {
+		Some(name) if name != "app" => format!("[cloud.environments.{environment}.services.{name}]"),
+		_ => format!("[cloud.environments.{environment}]"),
+	}
+}
+
+/// How long a scale saved from a terminal lasts and how to keep it, the
+/// end of every sentence that says so (the scale row's note, the Scale
+/// card's "Scale changed", the project page's): the deployment after the
+/// one that ships it takes `leptoskit.toml`'s scale again, so `keys`, or
+/// the scale where they're none, go under the process's table there.
+pub(crate) fn scale_kept(environment: &str, process: Option<&str>, keys: &[String]) -> String {
+	let what = match keys {
+		[] => "it".to_owned(),
+		[only] => only.clone(),
+		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+	};
+	format!(
+		"after that `leptoskit.toml` sets the scale again, so set {what} under `{}` there to keep \
+		 it.",
+		scale_table(environment, process)
+	)
+}
+
+/// The scale row's note: when the change takes effect (now, as the cloud
+/// restarts a shipped environment at a saved scale, or at its first
+/// deployment), then [`scale_kept`].
+fn scale_note(environment: &str, process: Option<&str>, shipped: bool, keys: &[String]) -> String {
+	let kept = scale_kept(environment, process, keys);
+	if shipped {
+		format!("It restarts at the new scale now, and the next deployment keeps it; {kept}")
+	} else {
+		format!("Its first deployment starts at it; {kept}")
+	}
 }
 
 /// What a plan allows, as a sentence for its card: each process's scale,

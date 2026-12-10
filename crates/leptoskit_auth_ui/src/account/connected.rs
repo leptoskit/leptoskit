@@ -73,8 +73,10 @@ impl ConnectedState {
 			QueryObserverOptions::default().with_enabled(enabled.clone()),
 		);
 		// In the browser, the page came back from the provider with the
-		// outcome in its query. It's said once the section is drawn, with
-		// its notice empty, so the words are announced as they arrive.
+		// outcome in its query. It's said a moment after the section is
+		// drawn, with its notice there and empty, so the words arrive in a
+		// status that was already there and are announced. Without a timer,
+		// it's said at once.
 		let outcome = RwSignal::new(None);
 		if let Some(arrived) = provider_outcome() {
 			Effect::new(move |said: Option<bool>| {
@@ -83,7 +85,11 @@ impl ConnectedState {
 				}
 				let drawn = list.data().is_some();
 				if drawn {
-					outcome.set(Some(arrived.clone()));
+					let arrived = arrived.clone();
+					leptoskit_reactive::spawn_local(async move {
+						let _ = leptoskit_query::try_sleep(std::time::Duration::from_millis(250)).await;
+						let _ = outcome.try_set(Some(arrived));
+					});
 				}
 				drawn
 			});
@@ -132,12 +138,13 @@ impl ConnectedState {
 			return None;
 		}
 
+		// First, so it keeps its place however many accounts there are.
+		body.extend(self.outcome());
 		if connected.is_empty() {
 			body.push(Status(messages.no_connected()).class(appearance.class(Part::Empty)));
 		}
 
 		body.extend(connected.iter().map(|identity| self.row(identity, busy)));
-		body.extend(self.outcome());
 		body.extend(problem(self.problem.get()));
 
 		let connectable: Vec<Element> = offered

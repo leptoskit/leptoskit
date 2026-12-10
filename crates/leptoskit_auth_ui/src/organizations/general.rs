@@ -39,6 +39,7 @@ use crate::parts::FieldRefusal;
 use crate::parts::field;
 use crate::parts::form_problem;
 use crate::parts::on_enter;
+use crate::parts::pressed;
 use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::refuses;
@@ -302,7 +303,7 @@ impl GeneralState {
 						// focus never lands on a control that then goes away;
 						// `save` ignores a press it has nothing to do for.
 						.aria_busy(saving)
-						.on_press(save)
+						.on_press(pressed(save))
 						.class(appearance.class(Part::PrimaryButton)),
 					),
 				)

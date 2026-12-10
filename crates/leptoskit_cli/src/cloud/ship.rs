@@ -355,6 +355,97 @@ pub(super) fn deployments(
 	})?)
 }
 
+/// `lk cloud deployments` in words, a line each, the newest first: its
+/// number and state in the console's words (one that was live and was
+/// replaced "ran", and can be rolled back to), what it shipped, who sent
+/// it, and when. The `--json` result keeps every field.
+pub(super) fn deployments_text(result: &Value) -> String {
+	use leptoskit_cloud::deployment::DeploymentState;
+	use leptoskit_cloud::deployment::Source;
+	use leptoskit_cloud::deployments::DeploymentSummary;
+	use leptoskit_cloud::deployments::SignedBy;
+
+	let Ok(deployments) = serde_json::from_value::<Vec<DeploymentSummary>>(result.clone()) else {
+		return super::human(result);
+	};
+	if deployments.is_empty() {
+		return "No deployments yet. `lk cloud deploy`, in the app's folder, ships the first."
+			.to_owned();
+	}
+	let mut lines: Vec<String> = deployments
+		.iter()
+		.zip(result.as_array().into_iter().flatten())
+		.map(|(deployment, raw)| {
+			let state = match deployment.state {
+				DeploymentState::Queued => "queued".to_owned(),
+				DeploymentState::Building => "building".to_owned(),
+				DeploymentState::Migrating => "migrating".to_owned(),
+				DeploymentState::RollingOut => "rolling out".to_owned(),
+				DeploymentState::Live => "live".to_owned(),
+				DeploymentState::Superseded => "ran".to_owned(),
+				DeploymentState::Failed { stage, .. } => format!(
+					"failed while {}",
+					serde_json::to_value(stage)
+						.ok()
+						.and_then(|stage| stage.as_str().map(|stage| stage.replace('_', " ")))
+						.unwrap_or_else(|| "shipping".to_owned())
+				),
+				DeploymentState::Cancelled => "cancelled".to_owned(),
+			};
+			// What it shipped, where that's more than the app's folder.
+			let what = match (&deployment.source, deployment.rollback_of) {
+				(Source::Rollback { .. }, Some(of)) => Some(format!("a rollback to #{of}")),
+				(Source::Rollback { .. }, None) => Some("a rollback".to_owned()),
+				(Source::Git { commit, .. }, _) => {
+					let commit = commit.to_string();
+					Some(format!(
+						"commit {}",
+						super::printable(commit.get(..7).unwrap_or(&commit))
+					))
+				}
+				(Source::Template { name }, _) => {
+					Some(format!("the `{}` starter", super::printable(name.as_str())))
+				}
+				(Source::Upload { .. }, _) => None,
+			};
+			let who = match &deployment.signer.by {
+				SignedBy::Person { email: Some(email), .. } => super::printable(email),
+				SignedBy::Person { email: None, .. } => "a person".to_owned(),
+				SignedBy::Token { name, .. } => format!("token {}", super::printable(name)),
+			};
+			let from = deployment
+				.signer
+				.host
+				.as_deref()
+				.map(|host| format!(" from {}", super::printable(host)))
+				.unwrap_or_default();
+			let quiet = if deployment.unknown {
+				" (its cluster went quiet: waiting to hear what it runs)"
+			} else {
+				""
+			};
+			[
+				Some(format!("#{} {state}{quiet}", deployment.number)),
+				what,
+				Some(format!("sent by {who}{from}")),
+				Some(super::deploy::when(raw["created_at"].as_str().unwrap_or_default())),
+			]
+			.into_iter()
+			.flatten()
+			.collect::<Vec<_>>()
+			.join(" · ")
+		})
+		.collect();
+	if deployments
+		.iter()
+		.any(|deployment| deployment.state == DeploymentState::Superseded)
+	{
+		lines.push(String::new());
+		lines.push("`lk cloud rollback <number>` goes back to one that ran.".to_owned());
+	}
+	lines.join("\n")
+}
+
 pub(super) fn rollback(args: &CloudArgs, context: &Context, to: u64) -> Result<Value> {
 	let target = Target::of(args, context)?;
 	target.announce(args, &format!("Rolling back to deployment {to}"));

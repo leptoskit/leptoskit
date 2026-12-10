@@ -191,9 +191,8 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			 text-[15px] tracking-normal font-[var(--cloud-font-mono)]"
 		}
 		// Links: ink words on the coral line, as the console's own.
-		// Pressed, a link gives way a pixel as the console's do; the
-		// footer's link is words inside a pressable, which can't take a
-		// pressed look.
+		// Pressed, a link gives way a pixel as the console's do, the
+		// footer's link too.
 		Part::LinkButton => {
 			"self-start rounded-none border-b-2 border-[var(--cloud-coral)] \
 			 text-[var(--cloud-ink)] hover:opacity-100 hover:text-[var(--cloud-coral-text)] \

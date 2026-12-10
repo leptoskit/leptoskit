@@ -41,6 +41,7 @@ use crate::parts::FieldRefusal;
 use crate::parts::field;
 use crate::parts::form_problem;
 use crate::parts::on_enter;
+use crate::parts::pressed;
 use crate::parts::refuses;
 use crate::parts::notice;
 use crate::parts::problem;
@@ -310,18 +311,20 @@ impl EmailsState {
 							.class(appearance.class(Part::CodeInput)),
 						&[NOTICE_ID],
 					)).children(wrong.said()))
-					.child(self.buttons(
-						if confirming {
-							messages.working()
-						} else {
-							messages.confirm()
-						},
-						code.with(|code| !code.trim().is_empty()),
-						confirming,
-						move || this.confirm(),
-					))
+					// Another code to the same address, beside Cancel, as
+					// the sign-in page offers it beside its other way.
 					.child(
-						View().class(appearance.class(Part::RowActions)).child(
+						self.buttons(
+							if confirming {
+								messages.working()
+							} else {
+								messages.confirm()
+							},
+							code.with(|code| !code.trim().is_empty()),
+							confirming,
+							move || this.confirm(),
+						)
+						.child(
 							Button(messages.send_new_code())
 								.aria_busy(self.add.is_pending())
 								.on_press(move || this.send())
@@ -354,7 +357,7 @@ impl EmailsState {
 				Button(label)
 					.enabled(enabled)
 					.aria_busy(busy)
-					.on_press(send)
+					.on_press(pressed(send))
 					.class(appearance.class(Part::PrimaryButton)),
 			)
 			.child(

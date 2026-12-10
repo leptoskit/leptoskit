@@ -174,7 +174,7 @@ impl SetupLinkState {
 		}
 
 		// Always there, so ending the link is announced as it happens.
-		body.push(notice(
+		body.insert(0, notice(
 			self.ended
 				.get()
 				.then(|| messages.setup_link_ended()),

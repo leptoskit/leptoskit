@@ -129,7 +129,13 @@ impl WalletsState {
 		let settings = self.settings.data().filter(|settings| settings.enabled)?;
 		let this = *self;
 		let busy = self.link.is_pending() || self.update.is_pending() || self.unlink.is_pending();
-		let mut body = Vec::new();
+		// Always there and first, so it keeps its place however many
+		// wallets there are, and its words are announced as they come.
+		let mut body = vec![notice(self.linked.get().map(|linked| match linked {
+			Linked::New => messages.wallet_linked(false),
+			Linked::Again => messages.wallet_linked(true),
+			Linked::Gone(name) => messages.wallet_unlinked(&name),
+		}))];
 
 		if let Some(linked) = self.list.data() {
 			body.extend(
@@ -142,11 +148,6 @@ impl WalletsState {
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
 		}
 
-		body.push(notice(self.linked.get().map(|linked| match linked {
-			Linked::New => messages.wallet_linked(false),
-			Linked::Again => messages.wallet_linked(true),
-			Linked::Gone(name) => messages.wallet_unlinked(&name),
-		})));
 		body.extend(problem(self.problem.get()));
 
 		match (self.apps.data(), self.apps.error()) {

@@ -438,20 +438,22 @@ impl UserState {
 		} else {
 			self.actions(overview)
 		};
-		let mut body = vec![row(name.clone(), badges, details, actions)];
+		// The notice always there and first, so it keeps its place
+		// whatever follows, and a change is announced as it happens.
+		let mut body = vec![
+			notice(
+				self.notice
+					.get()
+					.map(|done| done.notice(messages.as_ref())),
+			),
+			row(name.clone(), badges, details, actions),
+		];
 
 		if let Some(asking) = asking {
 			body.push(self.form(asking, &name, deleted));
 		} else {
 			body.extend(problem(self.problem.get()));
 		}
-
-		// Always there, so a change is announced as it happens.
-		body.push(notice(
-			self.notice
-				.get()
-				.map(|done| done.notice(messages.as_ref())),
-		));
 
 		section_focusing(
 			messages.operator_account_title(),
@@ -587,7 +589,9 @@ impl UserState {
 					))
 					.child(field(
 						messages.operator_disable_for(),
-						View().class(appearance.class(Part::RowActions)).children(
+						// One of them is chosen: a look may draw the others
+						// as empty rings.
+						View().class(appearance.class(Part::RowActions)).test_id("pick-one").children(
 							LENGTHS.into_iter().map(|length| {
 								let on = chosen == length;
 

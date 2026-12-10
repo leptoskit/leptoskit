@@ -29,6 +29,7 @@ use crate::Element as Part;
 use crate::Messages;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::pressed;
 use crate::parts::FieldRefusal;
 use crate::parts::PASSWORD_REFUSALS;
 use crate::parts::form_problem;
@@ -167,7 +168,7 @@ impl PasswordState {
 								// second press, and focus stays on it.
 								.enabled(!self.remove.is_pending())
 								.aria_busy(saving)
-								.on_press(move || this.save(settings))
+								.on_press(pressed(move || this.save(settings)))
 								.class(appearance.class(Part::PrimaryButton)),
 							)
 							.child(
@@ -214,7 +215,7 @@ impl PasswordState {
 		}
 
 		// Always there, so what was done is announced as it's said.
-		body.push(notice(self.done.get().map(|done| match done {
+		body.insert(0, notice(self.done.get().map(|done| match done {
 			Done::Saved { changed } => messages.password_saved(changed),
 			Done::Removed => messages.password_removed(),
 		})));
