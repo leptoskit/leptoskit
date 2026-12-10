@@ -4,6 +4,7 @@ The page `leptoskit dev`'s DevTools hub serves at `/`, the browser DevTools pane
 
 - `src/model.rs`: what the interface shows, desktop connection state, and how hub updates change it.
 - `src/view.rs`: the inspector screens and the desktop connect screen.
+- `src/style.rs`: the interface's colour tokens (`--dt-*`, light and dark) and shared class lists, in the "Working" register of the project's design language. The lettering is in `assets/fonts` (TTF subsets, named in `leptoskit.toml`'s `[theme.fonts]`).
 - `src/store.rs`: the actions the controls run.
 - `src/hub.rs`: the browser hub transport (`fetch`, `EventSource`, panel `postMessage`) and the native desktop transport (`leptoskit_plugin_http` polling and `leptoskit_plugin_store` address persistence).
 - `src/panel.rs`: the browser DevTools panel, which this app becomes when it's built as an extension. It is a small shell: it frames the hub's interface at `http://127.0.0.1:<port>/?embed=panel` rather than bundling it, and passes it the inspected tab's session.
