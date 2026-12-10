@@ -130,6 +130,17 @@ impl rpc::Operation for BeginUpload {
 	}
 }
 
+/// `Invalid` (`archive_too_large`): the app's folder is over the most this
+/// cloud takes, and what keeps the rest out.
+fn too_large() -> rpc::Error {
+	rpc::Error::invalid(format!(
+		"archive_too_large: the app's folder is over {} MiB packed, the most this cloud takes; \
+		 name what the build doesn't need (build output, large assets made at build time) in \
+		 `.leptoskitignore`",
+		MAX_ARCHIVE_BYTES / 1024 / 1024
+	))
+}
+
 async fn begin(cx: &rpc::MutationCx, args: BeginUpload) -> rpc::Result<Began> {
 	let (access, _) = authorize::project(
 		cx.tx(),
@@ -143,18 +154,17 @@ async fn begin(cx: &rpc::MutationCx, args: BeginUpload) -> rpc::Result<Began> {
 	let settings = services.shipping().settings;
 
 	if args.size == 0 {
-		return Err(rpc::Error::invalid("archive_empty: an archive has bytes"));
+		return Err(rpc::Error::invalid(
+			"archive_empty: the upload is empty; `lk cloud deploy` uploads the folder it runs in, \
+			 so run it in the app's folder",
+		));
 	}
 
 	if args.size > MAX_ARCHIVE_BYTES {
-		return Err(rpc::Error::invalid(format!(
-			"archive_too_large: an archive is at most {} MiB",
-			MAX_ARCHIVE_BYTES / 1024 / 1024
-		)));
+		return Err(too_large());
 	}
 
-	let size = i64::try_from(args.size)
-		.map_err(|_| rpc::Error::invalid("archive_too_large: that is too many bytes"))?;
+	let size = i64::try_from(args.size).map_err(|_| too_large())?;
 	let organization = access.organization.id;
 	let now = leptoskit_db::now();
 	let existing = match archive(cx.tx(), organization, &args.digest).await? {

@@ -771,7 +771,12 @@ fn in_the_terminal(
 	super::terminal_card(
 		&console,
 		"environment-terminal",
-		if reads_only && shipped {
+		// Stopped, nothing runs: they read what it did before.
+		if reads_only && shipped && suspended == Some(SuspendReason::IdleHibernation) {
+			"These work from any folder, and read what it did before it hibernated."
+		} else if reads_only && shipped && suspended.is_some() {
+			"These work from any folder, and read what it did before it stopped."
+		} else if reads_only && shipped {
 			"These work from any folder, and read what it's doing."
 		} else if reads_only {
 			"This works from any folder. Once it ships, the commands that read its logs and \
@@ -1465,7 +1470,7 @@ fn stopped(
 				},
 			);
 			let or_plan = if granted && page.operator {
-				format!(" You or another operator can also grant {org} another plan.")
+				format!(" As one of this cloud's operators, you can also grant {org} another plan.")
 			} else if granted {
 				format!(" This cloud's operators can also grant {org} another plan.")
 			} else if manage {
@@ -1608,7 +1613,9 @@ fn failed_logs(
 
 	Some(
 		View()
-			.class("flex-col gap-3 pl-[22px]")
+			// Under the process's name past its icon; on a phone the
+			// commands take the card's width, as every well there does.
+			.class("flex-col gap-3 sm:pl-[22px]")
 			.test_id("failed-logs")
 			.child(step("Its last lines from the past day say why", vec![here(&command)]))
 			.children(way_back.then(|| {

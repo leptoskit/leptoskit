@@ -1037,7 +1037,7 @@ async fn issue_invite(
 		Some(plan) => Some(super::plans::catalogued(services(cx.context())?, plan)?),
 		None if args.plan_days.is_some() => {
 			return Err(rpc::Error::invalid(
-				"invalid_days: plan_days needs a plan to grant",
+				"invalid_days: a grant's length needs a plan to grant",
 			));
 		}
 		None => None,
@@ -1047,7 +1047,7 @@ async fn issue_invite(
 	let max_uses = args.max_uses.unwrap_or(1);
 	if !(1..=crate::operator::MAX_INVITE_USES).contains(&max_uses) {
 		return Err(rpc::Error::invalid(format!(
-			"invalid_max_uses: max_uses must be between 1 and {}",
+			"invalid_max_uses: an invite is used from 1 to {} times",
 			crate::operator::MAX_INVITE_USES
 		)));
 	}
@@ -1057,7 +1057,7 @@ async fn issue_invite(
 		Some(days) => {
 			if !(1..=crate::operator::MAX_INVITE_DAYS).contains(&days) {
 				return Err(rpc::Error::invalid(format!(
-					"invalid_expiry: expires_in_days must be between 1 and {}",
+					"invalid_expiry: an invite lasts from 1 to {} days",
 					crate::operator::MAX_INVITE_DAYS
 				)));
 			}

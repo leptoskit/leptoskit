@@ -185,9 +185,10 @@ async fn mint(cx: &rpc::MutationCx, args: MintToken) -> rpc::Result<CreatedToken
 	let days = expires_in_days.unwrap_or(DEFAULT_LIFETIME_DAYS);
 
 	if !LIFETIMES_DAYS.contains(&days) {
+		let (last, rest) = LIFETIMES_DAYS.split_last().unwrap_or((&0, &[]));
 		return Err(rpc::Error::invalid(format!(
-			"invalid_lifetime: a token lives {} days",
-			LIFETIMES_DAYS.map(|days| days.to_string()).join(", ")
+			"invalid_lifetime: a token lives {} or {last} days",
+			rest.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
 		)));
 	}
 

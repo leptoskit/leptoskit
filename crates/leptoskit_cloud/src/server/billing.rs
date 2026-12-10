@@ -974,8 +974,72 @@ pub(crate) async fn stopped_at_cap(
 ) -> rpc::Result<rpc::Error> {
 	let slug = &organization.slug;
 	let until = until_cap_ends(past_the_cap(db, shipping, organization).await?, slug);
-	// The same words as the refusal at the cap, for the plan it's on.
-	let (reached, raise) = match priced(shipping, organization) {
+	let (reached, raise) = cap_reached(db, shipping, organization).await?;
+	Ok(rpc::Error::conflict(format!(
+		"spend_cap_reached: {reached}; {WHO_SEES_USAGE}{raise}. Nothing new ships, and its \
+		 environments stay stopped {until}. Their data, domains and secrets are kept"
+	)))
+}
+
+/// [`stopped_at_cap`] as `role` reads it on an environment's status:
+/// someone who may change the plan and the cap gets the refusal's words;
+/// anyone else is told who does, and where, with `lk cloud org members` to
+/// find them, as the console tells them, and the usage only where their
+/// role may see it.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn stopped_at_cap_for(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	organization: &Org,
+	role: crate::access::Role,
+) -> rpc::Result<rpc::Error> {
+	use crate::billing::PastTheCap;
+
+	if role.allows(Permission::ManageBilling) {
+		return stopped_at_cap(db, shipping, organization).await;
+	}
+	let slug = &organization.slug;
+	let past = past_the_cap(db, shipping, organization).await?;
+	let until = until_cap_ends(past, slug);
+	let (reached, _) = cap_reached(db, shipping, organization).await?;
+	let sees = if role.allows(Permission::ViewBilling) {
+		format!("; {WHO_SEES_USAGE}")
+	} else {
+		String::new()
+	};
+	let step = match past {
+		// The way on is the operators', and `until` already says so.
+		PastTheCap::OperatorsGrant => None,
+		PastTheCap::CapRaised => Some("raise the cap"),
+		PastTheCap::PaidPlan => Some("change its plan"),
+		PastTheCap::Subscription => Some("subscribe"),
+	};
+	let step = step.map_or_else(String::new, |step| {
+		format!(
+			" The {} of `{slug}` {step} in the console's Billing (`lk cloud org members {slug}` \
+			 lists them).",
+			crate::access::who_may(Permission::ManageBilling)
+		)
+	});
+	Ok(rpc::Error::conflict(format!(
+		"spend_cap_reached: {reached}{sees}. Nothing new ships, and its environments stay \
+		 stopped {until}.{step} Their data, domains and secrets are kept"
+	)))
+}
+
+/// What a refusal at the cap says happened, for the plan `organization`
+/// is on, and who raises a paid plan's cap: the same words as
+/// [`refuse_over_cap`].
+async fn cap_reached(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	organization: &Org,
+) -> rpc::Result<(String, String)> {
+	let slug = &organization.slug;
+	Ok(match priced(shipping, organization) {
 		Ok((_, plan)) => {
 			let pays_nothing = nothing_pays(plan, cap_basis(db, shipping, organization.id).await?);
 			let raise = if plan.is_free() || pays_nothing {
@@ -992,11 +1056,7 @@ pub(crate) async fn stopped_at_cap(
 			),
 			String::new(),
 		),
-	};
-	Ok(rpc::Error::conflict(format!(
-		"spend_cap_reached: {reached}; {WHO_SEES_USAGE}{raise}. Nothing new ships, and every \
-		 environment of `{slug}` stays stopped {until}. Their data, domains and secrets are kept"
-	)))
+	})
 }
 
 /// Each process of `scale` over `organization`'s plan limits, the app

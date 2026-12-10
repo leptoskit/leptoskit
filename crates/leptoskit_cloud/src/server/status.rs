@@ -103,7 +103,13 @@ pub(crate) async fn environment_status(
 	// the server does.
 	let stopped = match suspended {
 		Some(SuspendReason::SpendCapReached) => Some(
-			super::billing::stopped_at_cap(cx.db(), shipping, &access.organization).await?,
+			super::billing::stopped_at_cap_for(
+				cx.db(),
+				shipping,
+				&access.organization,
+				access.role,
+			)
+			.await?,
 		),
 		// Said to the caller's role: the commands only to who may run them.
 		Some(SuspendReason::PlanLimitExceeded) => Some(super::billing::stopped_over_limits_for(

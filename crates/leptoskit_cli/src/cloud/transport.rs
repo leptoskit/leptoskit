@@ -243,6 +243,14 @@ fn next_step(code: &str) -> Option<&'static str> {
 		"deployment_not_found" => "`lk cloud deployments` lists them.",
 		"backup_not_found" => "`lk cloud db backups` lists them.",
 		"publication_not_found" => "`lk cloud publications list` lists them.",
+		// Where the cloud's sentence names a setting, the flag that sets it.
+		"invalid_lifetime" => "`--expires` takes one of them.",
+		"invalid_max_uses" => "`--max-uses` sets it.",
+		"invalid_expiry" => "`--expires-in-days` sets it.",
+		"reason_required" => "`--reason` gives it.",
+		// Where the cloud says to wait, where to watch.
+		"deployment_in_flight" => "`lk cloud status` shows when it's done.",
+		"not_shipped" => "`lk cloud deploy`, in the app's folder, ships it.",
 		_ => return None,
 	})
 }
@@ -400,32 +408,45 @@ fn message(code: &str) -> Option<&'static str> {
 		}
 		"publication_not_found" => "Publish not found. Check `lk cloud publications list`.",
 		"invalid_period" => "Use a month such as 2026-11.",
-		_ => return users_message(code).or_else(|| billing_message(code)),
+		_ => {
+			return users_message(code)
+				.or_else(|| users_route_message(code))
+				.or_else(|| billing_message(code));
+		}
 	})
 }
 
-/// What the cloud's routes for an app's users refuse with
-/// ([`leptoskit_cloud::users`]), and what their app's own auth does.
+/// What an app's own auth refuses with, through the cloud's routes for its
+/// users: its sentence is the app's, so the CLI says it in the cloud's
+/// words.
 fn users_message(code: &str) -> Option<&'static str> {
 	Some(match code {
-		"not_shipped" => {
-			"Nothing has shipped to this environment yet, so its app has no users. Run `lk cloud \
-			 deploy` in the app's folder first."
-		}
-		"platform_unavailable" => {
-			"The live release doesn't take the cloud's calls: it needs [auth] and leptoskit's \
-			 `auth-platform` feature. Ship it again with them."
-		}
-		"app_unavailable" => "The app didn't answer. Try again in a moment.",
-		"reason_required" => {
-			"In production, say why with --reason. The app's activity and the cloud's audit log \
-			 keep it."
-		}
-		"invalid_reason" => "A reason is 200 characters at most.",
 		"step_up_required" | "reauthenticate" => {
 			"Changing an app's users needs a sign-in from the last five minutes. Run `lk cloud \
 			 login --fresh`, then try again."
 		}
+		_ => return None,
+	})
+}
+
+/// The CLI's own words for what the cloud's routes for an app's users
+/// ([`leptoskit_cloud::users`]) refuse with, for a cloud that sent none.
+fn users_route_message(code: &str) -> Option<&'static str> {
+	Some(match code {
+		"not_shipped" => {
+			"Nothing has shipped to this environment yet, so its app has no users: `lk cloud \
+			 deploy`, in the app's folder, ships it."
+		}
+		"platform_unavailable" => {
+			"The live release doesn't take the cloud's calls: it needs `[auth]` and the \
+			 `auth-platform` feature of `leptoskit`, so ship it again with them."
+		}
+		"app_unavailable" => "The app didn't answer. Try again in a moment.",
+		"reason_required" => {
+			"Say why you're signing in as them: in production, their activity and the cloud's \
+			 audit log keep the reason. `--reason` gives it."
+		}
+		"invalid_reason" => "A reason is 200 characters at most.",
 		_ => return None,
 	})
 }

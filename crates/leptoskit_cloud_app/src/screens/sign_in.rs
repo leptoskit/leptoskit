@@ -968,20 +968,25 @@ fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
 
 /// What the line under the buttons says during the wait, `left` seconds
 /// from its end, and what a press in it says: after a new code went, that
-/// the newest one is the one to enter, first. "Enter the newest code" is
-/// held together, so no word of it ends a line alone.
+/// the newest one is the one to enter, first, then the wait in the same
+/// words as before it went (and as the drop-ins say it). "Enter the newest
+/// code" is held together, so no word of it ends a line alone.
 #[must_use]
 pub fn wait_words(resent: bool, left: u32) -> String {
-	match (resent, left) {
-		(true, 0) => "Enter\u{a0}the\u{a0}newest\u{a0}code. You can send another now.".to_owned(),
-		(true, left) => format!(
-			"Enter\u{a0}the\u{a0}newest\u{a0}code. You can send another in {}.",
-			clock(left)
-		),
-		(false, 0) => "You can send a new one now.".to_owned(),
-		(false, left) => format!("You can send a new one in {}.", clock(left)),
+	let wait = match left {
+		0 => "You can send a new one now.".to_owned(),
+		left => format!("You can send a new one in {}.", clock(left)),
+	};
+	if resent {
+		format!("{NEWEST_CODE} {wait}")
+	} else {
+		wait
 	}
 }
+
+/// What the code field is described by once a new code went, a hidden
+/// line that holds still while the one under the buttons counts down.
+const NEWEST_CODE: &str = "Enter\u{a0}the\u{a0}newest\u{a0}code.";
 
 /// `0:24`.
 #[must_use]
@@ -1324,9 +1329,20 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			.child(match &seen {
 				// The wait's figures in mono, as every time is.
 				Some(words) => crate::components::figured(words, style::MUTED, style::FIGURE_MUTED)
-					.id(if newest { "sign-in-newest" } else { "sign-in-wait-left" }),
+					.id("sign-in-wait-left"),
 				None => Text(String::new()).class(hidden),
-			}),
+			})
+			// What the code field is described by after a new code went:
+			// these words alone, which hold still while the line above
+			// counts down, so coming back to the field never reads out a
+			// time that has moved on. Hidden from reading, as the line
+			// above says them already.
+			.child(
+				Text(if newest { NEWEST_CODE.replace('\u{a0}', " ") } else { String::new() })
+					.class(hidden)
+					.aria_hidden(true)
+					.id("sign-in-newest"),
+			),
 	);
 
 	sheet(lines).test_id("sign-in-email")

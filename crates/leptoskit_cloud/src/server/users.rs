@@ -336,7 +336,7 @@ impl Users {
 					StatusCode::CONFLICT,
 					"not_shipped",
 					format!(
-						"`{}` hasn't been shipped yet, so it has no users to show",
+						"nothing has shipped to `{}` yet, so its app has no users to show",
 						environment.name
 					),
 				)

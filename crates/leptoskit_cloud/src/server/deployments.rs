@@ -198,6 +198,17 @@ fn summary(row: &Deployment, project: &str, environment: &str) -> DeploymentSumm
 	}
 }
 
+/// `Conflict` (`deployment_in_flight`) while the cloud still carries out an
+/// earlier change to `environment` (a release, a stop or a wake, a backup or
+/// a restore) that isn't a deployment [`refuse_in_flight`] can name.
+fn still_busy(environment: &Environment) -> rpc::Error {
+	rpc::Error::conflict(format!(
+		"deployment_in_flight: the cloud is still carrying out an earlier change to `{}`; try \
+		 again once it's done",
+		environment.name
+	))
+}
+
 /// `Conflict` (`deployment_in_flight`) while a deployment of `environment`
 /// is queued, building, migrating, or rolling out, naming it.
 pub(crate) async fn refuse_in_flight(
@@ -1951,9 +1962,7 @@ async fn refuse_suspended_scale(
 		}
 	}
 	if super::billing::environment_has_active_job(tx, environment.id).await? {
-		return Err(rpc::Error::conflict(
-			"deployment_in_flight: another operation is already running for this environment",
-		));
+		return Err(still_busy(environment));
 	}
 	Ok(lifts)
 }
@@ -3211,10 +3220,7 @@ pub(crate) async fn wake_environment(
 			refuse_in_flight(cx.tx(), &environment).await?;
 			super::backups::refuse_restoring(cx.tx(), &environment).await?;
 			if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
-				return Err(rpc::Error::conflict(
-					"deployment_in_flight: another operation is already running for this \
-					 environment",
-				));
+				return Err(still_busy(&environment));
 			}
 			super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization)
 				.await?;
@@ -3291,9 +3297,7 @@ pub(crate) async fn wake_environment(
 	}
 	refuse_in_flight(cx.tx(), &environment).await?;
 	if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
-		return Err(rpc::Error::conflict(
-			"deployment_in_flight: another operation is already running for this environment",
-		));
+		return Err(still_busy(&environment));
 	}
 
 	if !queue_resume_release(

@@ -3705,8 +3705,24 @@ fn status_and_deployments_read_as_the_console_says() {
 				"plan": "Hobby",
 				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
 				            2026); owners, admins and billing members see the usage in the console's \
-				            Billing, or with `lk cloud usage`. This environment stays stopped until 1 \
-				            January or until `acme` moves to a paid plan",
+				            Billing, or with `lk cloud usage`. Nothing new ships, and its environments \
+				            stay stopped until 1 January or until `acme` moves to a paid plan. Their \
+				            data, domains and secrets are kept",
+			})),
+		),
+		(
+			// The server says it to the caller's role: a developer is told
+			// who changes the plan, and how to find them.
+			"stopped at the cap, to a developer",
+			status(json!({
+				"suspended": "spend_cap_reached",
+				"past_the_cap": "paid_plan",
+				"plan": "Hobby",
+				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
+				            2026). Nothing new ships, and its environments stay stopped until 1 \
+				            January or until `acme` moves to a paid plan. The owners and billing \
+				            members of `acme` change its plan in the console's Billing (`lk cloud org \
+				            members acme` lists them). Their data, domains and secrets are kept",
 			})),
 		),
 		(
@@ -3718,7 +3734,7 @@ fn status_and_deployments_read_as_the_console_says() {
 				"stopped": "`production` asks for more than the Hobby plan of `acme` allows: the `app` \
 				            process is over the plan's limits; change its scale with `lk cloud env update \
 				            production --size s`. It starts again once every process fits, or once `acme` \
-				            moves to a plan that allows this one",
+				            moves to a plan that allows this one. Its data, domains and secrets are kept",
 			})),
 		),
 		("hibernating", status(json!({"suspended": "idle_hibernation"}))),
