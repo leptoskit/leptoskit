@@ -546,6 +546,19 @@
 		} else measure();
 	}, { passive: true });
 	document.fonts?.ready.then(fitAll);
+	// So does anything that changes the text's width without resizing the
+	// window: the lettering switch, or a reader's own spacing styles (a
+	// stylesheet added to the page, as WCAG's text-spacing check does),
+	// which left four blocks scrolling that a keyboard couldn't reach.
+	let refitting = 0;
+	const refit = () => {
+		cancelAnimationFrame(refitting);
+		refitting = requestAnimationFrame(fitAll);
+	};
+	new MutationObserver(refit).observe(html, {
+		attributeFilter: ["data-lettering"],
+	});
+	new MutationObserver(refit).observe(document.head, { childList: true });
 
 	// Copy page Markdown for LLMs ---------------------------------------------
 	// The page holds the button's place unseen; it shows only where there is

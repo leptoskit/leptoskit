@@ -525,7 +525,9 @@ fn header(mode: Mode) -> Element {
 								.delay(ms(120)),
 						),
 				)
-				.child(Text("leptoskit").class("font-semibold")),
+				// One weight: the drawn face has no bold, so a heavier one
+				// asked for would never show.
+				.child(Text("leptoskit")),
 		)
 		.child(
 			View()

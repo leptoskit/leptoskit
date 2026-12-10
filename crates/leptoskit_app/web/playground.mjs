@@ -26,6 +26,7 @@ const examples = {
 	),
 };
 
+const placeholder = output.querySelector(".play-empty");
 let frame;
 let bundle;
 let bundleSent = false;
@@ -37,6 +38,7 @@ function stop() {
 	frame?.remove();
 	frame = undefined;
 	active?.abort();
+	if (placeholder && !output.firstChild) output.replaceChildren(placeholder);
 	status.textContent = "Stopped · Reload to start the app again";
 }
 
@@ -51,6 +53,11 @@ function mount() {
 	frame.sandbox = "allow-scripts";
 	frame.src = "/play/frame.html";
 	output.replaceChildren(frame);
+	// Stacked on a phone, the preview is under the editor: bring it into
+	// view, or Run would seem to do nothing.
+	if (matchMedia("(max-width: 800px)").matches) {
+		output.scrollIntoView({ block: "nearest" });
+	}
 	lastHeartbeat = Date.now();
 	status.textContent = "Starting preview…";
 }

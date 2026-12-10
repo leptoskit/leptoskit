@@ -2178,6 +2178,13 @@ html {
 		#site #stage-intro-description {
 			display: none;
 		}
+		/* Unless it fits above the map, a step smaller (landing.mjs
+		 * measures it): most laptops have the room. */
+		#site #tree[data-intro-fits] #stage-intro-description {
+			display: block;
+			font-size: 0.95rem;
+			line-height: 1.45;
+		}
 		#site #stage-intro-title {
 			font-size: clamp(2.25rem, 7.5svh, 3.5rem);
 		}
@@ -2249,6 +2256,9 @@ html {
  * block in the docs does, not as a grey wall of ink. */
 #source-code > span {
 	display: inline;
+	/* The renderer's reset gives every run `pre-wrap`, which wrapped a
+	 * phone's long lines back to the first column instead of scrolling. */
+	white-space: inherit;
 }
 #source-code > [data-tok="k"] {
 	color: var(--sk-tok-k);
@@ -2366,8 +2376,12 @@ html {
 #live-demo > #demo-card {
 	flex: 1 0 auto;
 }
+/* Taller than its words where it takes the pane's spare height, it
+ * centres them: the button pushed to its foot left a band of empty card
+ * between the words and the button. */
 #demo-card {
 	position: relative;
+	justify-content: center;
 	width: min(100%, var(--preview-column));
 	min-height: 350px;
 	background: var(--paper);
@@ -2414,7 +2428,7 @@ html {
 }
 #demo-increment {
 	padding: 0.8rem 1rem;
-	margin-top: auto;
+	margin-top: 0.5rem;
 	width: 100%;
 	font-size: 0.95rem;
 }
@@ -3105,11 +3119,19 @@ noscript {
 		#site #stage-intro-description {
 			display: none;
 		}
+		/* As wide as its rows, with each column label over its column (at
+		 * the full width "Becomes, on" sat 320px to the right of the
+		 * widgets it names), and its code larger where there is room. */
 		#widget-map {
-			width: 100%;
+			width: max-content;
+			max-width: 100%;
 			padding: 0.8rem 1rem;
 			gap: 0.15rem 1rem;
-			font-size: 0.75rem;
+			font-size: clamp(0.75rem, 1.4vw, 0.95rem);
+		}
+		#widget-map > #map-head {
+			display: grid;
+			grid-template-columns: subgrid;
 		}
 		#scenes {
 			font-size: clamp(7px, 1.35svh, 14px);
@@ -3122,6 +3144,14 @@ noscript {
 		}
 		#ticker-more {
 			display: none;
+		}
+	}
+	/* A tall tablet (1024 by 1366, 820 by 1180) has room for the paragraph
+	 * as well; at 1024px tall it took a third of the scenes' height. */
+	@media (prefers-reduced-motion: no-preference) and (min-height: 1150px) and
+			(min-width: 701px) and (max-width: 1180px) {
+		#site #stage-intro-description {
+			display: block;
 		}
 	}
 }
@@ -3464,7 +3494,12 @@ noscript {
 	 * as on a laptop, and still under the hero's ("#site h2" would set
 	 * them at the section titles' size). */
 	#site #start-title {
-		font-size: clamp(2.3rem, 11.5vw, 3.2rem);
+		font-size: clamp(2.3rem, 11vw, 3.2rem);
+	}
+	/* Narrower slots, so "One good idea." holds one line from 360px to
+	 * 700px: with 0.15em each side it broke before "idea.". */
+	#start-title > span {
+		padding-inline: 0.05em;
 	}
 	#footer {
 		row-gap: 0.35rem;
@@ -3563,6 +3598,14 @@ noscript {
 		min-width: 15rem;
 		justify-content: center;
 		text-align: center;
+	}
+	/* On a phone they run the column's width, as the install line and the
+	 * drawing under them do, so the block's right edge is one line. */
+	@media (max-width: 480px) {
+		#hero-primary,
+		#hero-secondary {
+			width: 100%;
+		}
 	}
 	/* A swipe always comes to rest with a whole link just past the left
 	 * fade, never on half a word. */

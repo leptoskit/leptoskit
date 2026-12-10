@@ -10,12 +10,16 @@
 	gap: 0.5rem 1.5rem;
 	align-items: center;
 }
+/* A title a step under the landing's, so the editor and its preview start
+ * in the first screen. */
 #playground h1 {
-	font-size: clamp(2.5rem, 6vw, 5rem);
-	margin: 0.4em 0;
+	font-size: clamp(2.25rem, 4.5vw, 3.5rem);
+	line-height: 1.15;
+	margin: 0.3em 0;
+	text-wrap: balance;
 }
 .eyebrow {
-	margin-top: 2.5rem;
+	margin-top: 1.5rem;
 	letter-spacing: 0.14em;
 }
 .play-tools {
@@ -64,10 +68,24 @@
 	resize: vertical;
 }
 #output {
+	display: grid;
 	min-height: 26rem;
 	border: 2px solid var(--ink);
 	border-radius: 8px;
+	background: var(--paper);
+}
+/* The running app draws on white, as it would on its own page. */
+#output:has(iframe) {
 	background: white;
+}
+.play-empty {
+	place-self: center;
+	max-width: 24ch;
+	margin: 0;
+	padding: 1rem;
+	color: var(--quiet);
+	text-align: center;
+	text-wrap: balance;
 }
 #output iframe {
 	display: block;

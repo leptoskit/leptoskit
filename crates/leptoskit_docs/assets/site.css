@@ -1546,7 +1546,7 @@ a > code {
 /* Page footer -------------------------------------------------------------- */
 
 .lk-page-footer {
-	margin-top: 4rem;
+	margin-top: 3rem;
 }
 
 /* The site's footer, at the end of the page's column. */
@@ -1682,7 +1682,9 @@ a > code {
 
 .lk-breadcrumb {
 	margin: 0 0 0.85rem;
-	font-size: 0.86rem;
+	/* 15px: the floor for words in the drawn face (13.8px strokes were too
+	 * uneven to read easily). */
+	font-size: 0.9375rem;
 	color: var(--lk-muted);
 }
 

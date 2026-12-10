@@ -149,7 +149,15 @@ fn output_panel() -> HtmlElement {
 				.child(html::button().id("reload").text("Reload"))
 				.child(html::button().id("stop").text("Stop")),
 		)
-		.child(html::div().id("output"))
+		// Until the first run, the pane says what will appear in it rather
+		// than standing as an empty box.
+		.child(
+			html::div().id("output").child(
+				html::p()
+					.class("play-empty")
+					.text("Press Run and your app appears here."),
+			),
+		)
 }
 
 #[cfg(feature = "server")]
@@ -163,7 +171,8 @@ fn toolbar() -> HtmlElement {
 					.map(|name| html::option().attr("value", name).text(name)),
 			),
 		)
-		.child(html::button().id("run").text("Run ↗"))
+		// "▶" runs it here; "↗" would say it leaves the site.
+		.child(html::button().id("run").text("Run ▶"))
 		.child(html::button().id("share").text("Share link"))
 }
 

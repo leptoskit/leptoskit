@@ -1302,10 +1302,12 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 }
 
 /* A subsection's entry reads as one level down, not as a sibling nudged
- * over: a step smaller and further in. */
+ * over: further in, at the 15px floor for drawn text. */
 .lk-toc .lk-toc-3 a {
 	padding-left: 1.85rem;
-	font-size: 0.9em;
+	/* 15px, no smaller: at 0.9em (13.7px) the drawn strokes were the
+	 * hardest words on the page to read. The inset says the level. */
+	font-size: 0.9375rem;
 }
 
 /* The current entry is marked as the sidebar marks the current page: an
@@ -1617,6 +1619,14 @@ kbd {
 :not(pre) > code[data-split] {
 	-webkit-box-decoration-break: clone;
 	box-decoration-break: clone;
+}
+
+/* In a table cell a command split at its seam reads as one chip cut by the
+ * column's edge, not as two pills (two commands): its pieces stay open
+ * where it breaks. */
+.lk-table td code[data-split] {
+	-webkit-box-decoration-break: slice;
+	box-decoration-break: slice;
 }
 
 /* A flag or a file name reads as one word: it moves to the next line whole
@@ -3218,11 +3228,14 @@ dialog.lk-search {
 	}
 }
 
-/* On a phone the lead is a smaller step up, so it keeps about 38
- * characters a line (a long lead ran to ten lines at 18.4px). */
+/* On a phone the lead is a smaller step up, 18px, so it keeps about 36
+ * characters a line (a long lead ran to ten lines at 18.4px), but still a
+ * clear step over the 16px body (at 17.2px it read as body text set
+ * tighter); at a little more leading than a laptop's. */
 @media (max-width: 40rem) {
 	.lk-article > h1 + p {
-		font-size: 1.075rem;
+		font-size: 1.125rem;
+		line-height: 1.55;
 	}
 }
 
@@ -3421,6 +3434,13 @@ summary {
 		overflow-wrap: anywhere;
 	}
 
+	/* Under a reader's larger text (200%) even a short name or a word of a
+	 * command can be wider than a card: then, and only then, it breaks. */
+	.lk-article .lk-table:has(th:nth-child(3)) td :is(code[data-short], .lk-tok) {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
 	/* A two-column table stays a table, and a name in its first column
 	 * breaks only where it alone would be wider than its column can be:
 	 * `break-word`, not `anywhere`, which would let the table starve the
@@ -3446,7 +3466,8 @@ summary {
  * in prose may break rather than push the page sideways. It breaks only
  * where it would not fit at all, and a short one (a flag) never does. */
 @media (max-width: 24rem) {
-	.lk-article :not(pre) > code:not([data-words], [data-short]) {
+	.lk-article :not(pre) > code:not([data-words], [data-short]),
+	.lk-article :not(pre) > code .lk-tok {
 		white-space: normal;
 		overflow-wrap: anywhere;
 	}

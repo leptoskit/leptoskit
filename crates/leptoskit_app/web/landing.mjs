@@ -583,6 +583,44 @@ if (scenes) {
 	markStage();
 }
 
+// Stage introduction ----------------------------------------------------------
+// On a short laptop the pinned stage may have room above its map for the
+// introduction's paragraph, or may not: that turns on the header's rows and
+// the column's width as much as on the screen's height. So it is measured:
+// the paragraph shows wherever it ends clear of the map (landing.css hides
+// it there until then), rather than by a guess at a height that hid it from
+// most laptops.
+const stageSection = document.getElementById("tree");
+const stageDescription = document.getElementById("stage-intro-description");
+const widgetMap = document.getElementById("widget-map");
+
+if (stageSection && stageDescription && widgetMap) {
+	// Laid-out positions, not drawn ones: until the stage scrolls into
+	// view its parts are still moved by their entrance motion.
+	const top = (element) => {
+		let y = 0;
+		for (let at = element; at; at = at.offsetParent) y += at.offsetTop;
+		return y;
+	};
+	const fitIntro = () => {
+		stageSection.dataset.introFits = "";
+		const room = top(widgetMap) -
+			(top(stageDescription) + stageDescription.offsetHeight);
+		if (!(room >= 16)) delete stageSection.dataset.introFits;
+	};
+	let frame = 0;
+	const refit = () => {
+		cancelAnimationFrame(frame);
+		frame = requestAnimationFrame(fitIntro);
+	};
+	addEventListener("resize", refit);
+	document.fonts?.ready.then(refit);
+	new MutationObserver(refit).observe(document.documentElement, {
+		attributeFilter: ["data-lettering"],
+	});
+	refit();
+}
+
 // Source ----------------------------------------------------------------------
 // The live example's source is a named region a keyboard can scroll only
 // while it has something to scroll: where every line fits, it would be a
