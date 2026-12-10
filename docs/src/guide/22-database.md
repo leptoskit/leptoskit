@@ -296,7 +296,7 @@ pub struct Vault {
 }
 ```
 
-A rule can then say "the owner of this wallet", with the signed-in person's linked wallets; see [wallets in rules](23-sign-in.md#rules-about-the-signed-in-person).
+A rule can then say "the owner of this wallet", with the signed-in person's linked wallets; see [wallets in rules](auth/rules.md).
 
 Postgres checks a `regex` in the database. SQLite leaves it to the app, and a row whose value breaks the pattern can't be read back as the scalar.
 

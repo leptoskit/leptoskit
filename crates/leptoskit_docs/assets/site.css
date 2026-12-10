@@ -466,8 +466,9 @@ kbd {
 	background: var(--lk-surface);
 	color: var(--lk-muted);
 	font-family: var(--lk-font-mono);
-	/* The drawn mono's strokes break up below 12px. */
-	font-size: max(0.75em, 0.75rem);
+	/* 13px at least: the drawn mono's strokes break up below 12px, and
+	 * at 12px a keycap was the smallest text on the page. */
+	font-size: max(0.8125em, 0.8125rem);
 }
 
 /* Layout ----------------------------------------------------------------- */
@@ -1699,9 +1700,17 @@ a > code {
 }
 
 /* The separator ends its crumb, so a trail that wraps never starts a line
- * with "/", and a crumb never splits. */
+ * with "/". A crumb moves whole to the next line first; only a title wider
+ * than the line itself (a long chapter name at 320px) wraps, between its
+ * words, rather than running off the page. */
 .lk-breadcrumb li {
+	max-width: 100%;
 	white-space: nowrap;
+}
+
+.lk-breadcrumb li > :is(a, .lk-crumb-current) {
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 /* A hyphenated word in a sidebar or contents label stays whole. */
@@ -2009,7 +2018,7 @@ html:has(dialog.lk-search[open]) {
 
 .lk-search-keys kbd {
 	padding: 0 0.3rem;
-	font-size: 0.8rem;
+	font-size: 0.8125rem;
 }
 
 @media (pointer: coarse), (max-width: 30rem), (max-height: 34rem) {

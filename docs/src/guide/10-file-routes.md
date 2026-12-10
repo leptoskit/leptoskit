@@ -4,20 +4,20 @@ Your routes are files. Put one file per screen in `src/routes/`, and leptoskit w
 
 ```text
 src/
-├── lib.rs                    mod routes;
-├── routes.rs                 generated, committed
+├── lib.rs                     mod routes;
+├── routes.rs                  generated, committed
 └── routes/
-    ├── _layout.rs            chrome around every screen
-    ├── +not-found.rs         anything unmatched
+    ├── _layout.rs             chrome around every screen
+    ├── +not-found.rs          anything unmatched
     ├── (tabs)/
-    │   ├── index.rs          /
-    │   ├── map.rs            /map?near=
+    │   ├── index.rs           /
+    │   ├── map.rs             /map?near=
     │   └── notes/
-    │       ├── index.rs      /notes
-    │       ├── _note_card.rs a private module, never a route
-    │       └── [note].rs     /notes/:note
-    ├── help/[...topic].rs    /help/*topic
-    └── (auth)/sign-in.rs     /sign-in
+    │       ├── index.rs       /notes
+    │       ├── _note_card.rs  a private module, never a route
+    │       └── [note].rs      /notes/:note
+    ├── help/[...topic].rs     /help/*topic
+    └── (auth)/sign-in.rs      /sign-in
 ```
 
 `leptoskit new` turns the router on for you. Fresh apps declare the plugin and point it at the app crate's routes directory:

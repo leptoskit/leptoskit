@@ -39,7 +39,7 @@ if !auth
 }
 ```
 
-`OrganizationInfo::can` answers the same for the pages, from the permissions `GET /auth/organizations` lists. A [rule](../23-sign-in.md#rules-about-the-signed-in-person) can keep an organization's rows to its members:
+`OrganizationInfo::can` answers the same for the pages, from the permissions `GET /auth/organizations` lists. A [rule](rules.md) can keep an organization's rows to its members:
 
 ```rust
 #[db::table(name = "projects")]

@@ -5,20 +5,21 @@ A leptoskit server function is already an RPC with a route, an encoding, and a t
 This chapter is about **publishing** that RPC: marking which functions are part of it, and generating typed clients — TypeScript, Python, Go, Rust, Dart, and a command line — directly from the codebase, docs included. Nothing new is served: the generated clients call the same routes the app itself uses.
 
 ```text
-app crate ── #[api] #[server] fns ──► spec (routes, schemas, docs) ──► OpenAPI
-                                            │
-                                            └─► leptoskit rpc generate
-                                                ├─► TypeScript client (fetch)
-                                                ├─► Python client (stdlib + optional httpx)
-                                                ├─► Go client (net/http)
-                                                ├─► Rust client crate (reqwest)
-                                                ├─► Dart client (package:http)
-                                                ├─► CLI (one command per function)
-                                                │   (every client also watches queries,
-                                                │    sends mutations, and joins channels
-                                                │    over the live socket)
-                                                └─► openapi.json / openapi.yaml
+the app's #[api] functions
+↓
+spec (routes, schemas, docs)
+├─→ OpenAPI
+└─→ leptoskit rpc generate
+    ├─→ TypeScript (fetch)
+    ├─→ Python (stdlib, httpx)
+    ├─→ Go (net/http)
+    ├─→ Rust crate (reqwest)
+    ├─→ Dart (package:http)
+    ├─→ CLI (one per function)
+    └─→ openapi.json, .yaml
 ```
+
+`leptoskit rpc generate` writes a typed client in each language, and every client also watches queries, sends mutations and joins channels over the live socket.
 
 [`examples/harbor`](https://github.com/leptoskit/leptoskit/tree/main/examples/harbor) publishes three server functions this way and commits the TypeScript client `leptoskit rpc generate` writes for them; its tests fail when the client falls behind the code.
 

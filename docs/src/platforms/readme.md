@@ -37,14 +37,7 @@ macOS and iOS apps build on a Mac, the Windows app on Windows, and the Linux app
 
 ## Where each platform stands
 
-leptoskit is explicit about what works today and where each platform still has gaps. Every platform page and the [plugin support matrix](plugin-inventory.md) maintain the full per-feature breakdown.
-
-### Ready today
-
-- **Web & Server:** Direct browser DOM renderer, Async SSR, single-pass hydration, partial-hydration islands, `wasm-opt`, Axum server toolkit (`LeptoskitRoutes`, `ShellOptions`, `SsrOptions`, readiness, graceful shutdown), and service workers.
-- **UI & Components:** Shared flexbox/grid layout engine (`leptoskit_yoga`), built-in Tailwind compiler with `[theme]` CSS tokens and `[theme.fonts]`, full form primitives (`Form`, `TextInput`, `PasswordInput`, `Select`, `NumberInput`, `DatePicker`, `TimePicker`, `DateTimePicker`, `FileInput`, `ColorPicker`, `RichText`, `Link`), composable UI kit (`AlertDialog`, `Sheet`, `Tooltip`, `Callout`, `Accordion`, `Breadcrumb`, `Pagination`, `SegmentedControl`, `Avatar`, `Skeleton`, `EmptyState`, `StatCard`), toasts, tables, virtualized lists, and typed `l10n` translations.
-- **Native Hosts:** Real widget backends and generated hosts for macOS, iOS, Android, Linux, Windows, browser extensions (Chromium, Firefox, Safari), and the terminal, plus Wasm code push on iOS and Android.
-- **Full-Stack & AI:** File routes, typed RPC (`LKW v1` binary wire + TypeScript/OpenAPI generation), cached queries, real-time live queries/channels/presence, SQLite/Postgres `leptoskit_db`, passkey/OAuth/OIDC sign-in, durable notifications + push (APNs/FCM/Web Push) + transactional email, product analytics, embedded admin console, app MCP servers (`leptoskit::mcp`), CLI developer MCP (`lk mcp`), `leptoskit_agent_ui`, trace flight recorder/replay, and LeptosKit Cloud / `lk infra` deploys.
+Web apps and browser extensions are in production. iOS, Android, macOS, Linux, Windows and the terminal are in development: nearly every control renders, with the gaps listed. The rest are experimental. Each platform's page and the [plugin support matrix](plugin-inventory.md) have the full per-feature breakdown.
 
 ### Production
 
@@ -77,6 +70,14 @@ Builds and runs, with fewer components or surfaces, and not yet tested on every 
 | [HarmonyOS](harmonyos.md)        | 8 core components via ArkUI + Node-API, italic & per-edge borders, sync Rust + ArkTS plugins (`posture`, `health`, wearables) | Other components error; no code push, dark mode, RTL, custom fonts, or worker/async Rust plugins; not yet run on device CI |
 | [Meta Quest & Horizon](quest.md) | Quest APK + OpenXR immersive `Scene3d` + `lk publish quest`; Horizon Worlds `horizon/ui` templates + MHCP web-zip packaging   | Not yet verified on physical Quest hardware or in Horizon Worlds Desktop Editor; immersive mode renders 3D only            |
 | [Wear OS & watchOS](watch.md)    | `WatchApp` / `WearableApp` surfaces (pages, tiles, glances, complications) with layout budgets, Gradle/Xcode build wiring     | No automated watch emulator/simulator CI, code push, or store watch-track upload automation                                |
+
+### Shared by every platform
+
+Every target builds on the same crates. The web and the server ship all of them today; a native target uses them as far as its row above allows.
+
+- **Web and server:** A direct browser DOM renderer, async SSR, single-pass hydration, partial-hydration islands, `wasm-opt`, Axum server toolkit (`LeptoskitRoutes`, `ShellOptions`, `SsrOptions`, readiness, graceful shutdown), and service workers.
+- **UI and components:** A shared flexbox and grid layout engine (`leptoskit_yoga`), built-in Tailwind compiler with `[theme]` CSS tokens and `[theme.fonts]`, full form primitives (`Form`, `TextInput`, `PasswordInput`, `Select`, `NumberInput`, `DatePicker`, `TimePicker`, `DateTimePicker`, `FileInput`, `ColorPicker`, `RichText`, `Link`), composable UI kit (`AlertDialog`, `Sheet`, `Tooltip`, `Callout`, `Accordion`, `Breadcrumb`, `Pagination`, `SegmentedControl`, `Avatar`, `Skeleton`, `EmptyState`, `StatCard`), toasts, tables, virtualized lists, and typed `l10n` translations.
+- **Full stack and AI:** File routes, typed RPC (`LKW v1` binary wire + TypeScript/OpenAPI generation), cached queries, real-time live queries/channels/presence, SQLite/Postgres `leptoskit_db`, passkey/OAuth/OIDC sign-in, durable notifications + push (APNs/FCM/Web Push) + transactional email, product analytics, embedded admin console, app MCP servers (`leptoskit::mcp`), CLI developer MCP (`lk mcp`), `leptoskit_agent_ui`, trace flight recorder/replay, and LeptosKit Cloud / `lk infra` deploys.
 
 [Cross-cutting notes](#cross-cutting-notes) below covers what applies across platforms: styling, native media, plugin storage, DevTools, Cloud and the server framework.
 
@@ -136,8 +137,9 @@ Some limits apply to every native platform:
 ## How a native app is put together
 
 ```text
-your app's screens, as WebAssembly
-  replaced over the air by code push
+your app's screens, as
+  WebAssembly, replaced over
+  the air by code push
         │
         │ a tree of components
         ↓
@@ -145,7 +147,8 @@ the leptoskit renderer
   diffs the tree, lays it out
   with flexbox and grid
         │
-        │ create, update, move, remove
+        │ create, update, move,
+        │ remove
         ↓
 the platform backend
   AppKit, UIKit, Android views,

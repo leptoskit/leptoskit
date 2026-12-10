@@ -350,13 +350,14 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 	let repository = site.repository.as_ref().map(|repository| {
 		html::a()
 			.attr("href", repository)
-			// The same name as the drawer's link to the same place.
+			// The same name as the drawer's link to the same place, which
+			// says it leaves the site.
 			.attr(
 				"aria-label",
 				if repository.contains("github.com") {
-					"Source on GitHub"
+					"Source on GitHub, external"
 				} else {
-					"Source code"
+					"Source code, external"
 				},
 			)
 			.class("lk-icon-button lk-repository")
@@ -990,7 +991,24 @@ fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 	// A branch opens on the current chapter's path and is closed elsewhere,
 	// as the page arrives, so the sidebar never jumps when the script runs.
 	let open = holds(chapter, current);
-	let children = html::ul().bool_attr("hidden", !open).children(
+	// The list's id, from the chapter's page (unique in the book), names
+	// what its toggle opens.
+	let list = format!(
+		"lk-nav-{}",
+		chapter
+			.path
+			.as_ref()
+			.map_or_else(|| chapter.title.clone(), |source| output_path(source))
+			.trim_end_matches(".html")
+			.chars()
+			.map(|c| if c.is_ascii_alphanumeric() {
+				c.to_ascii_lowercase()
+			} else {
+				'-'
+			})
+			.collect::<String>()
+	);
+	let children = html::ul().id(&list).bool_attr("hidden", !open).children(
 		chapter
 			.children
 			.iter()
@@ -999,6 +1017,7 @@ fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 	let toggle = html::button()
 		.attr("type", "button")
 		.class("lk-nav-toggle")
+		.attr("aria-controls", &list)
 		.attr("aria-expanded", open.to_string())
 		.attr("aria-label", format!("Toggle {}", chapter.title))
 		.raw_html(RawHtml::trusted(CHEVRON));

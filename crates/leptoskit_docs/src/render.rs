@@ -1295,7 +1295,10 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 				.find(|&i| characters[i] == ' ' && characters.get(i + 1) == Some(&' '))
 				.unwrap_or(characters.len());
 			let part = text(at..end);
-			let path = !part.contains(' ') && (part.contains('/') || part.contains('.'));
+			// A route (`/notes/:note`) is the note beside a file, not a path.
+			let path = !part.contains(' ')
+				&& !part.starts_with('/')
+				&& (part.contains('/') || part.contains('.'));
 			if !first && !path {
 				start = Some(at);
 				break;
@@ -1499,7 +1502,10 @@ fn file_tree(source: &str) -> Option<Vec<HtmlNode>> {
 					.filter(|part| !part.is_empty());
 				let (mut names, mut note) = (Vec::new(), Vec::new());
 				for (index, part) in parts.enumerate() {
-					let path = !part.contains(' ') && (part.contains('/') || part.contains('.'));
+					// A route (`/notes/:note`) is the note beside a file, not a path.
+					let path = !part.contains(' ')
+						&& !part.starts_with('/')
+						&& (part.contains('/') || part.contains('.'));
 					if note.is_empty() && (index == 0 || path) {
 						names.push(part);
 					} else {

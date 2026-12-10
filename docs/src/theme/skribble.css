@@ -508,7 +508,9 @@
 	--lk-code-bg: var(--sk-paper-2);
 	--lk-code-line: var(--sk-rule);
 	--lk-code-text: var(--sk-ink);
-	--lk-header-bg: color-mix(in srgb, var(--sk-paper) 97%, transparent);
+	/* Solid paper, as on the landing page: at 97% over a blur, a player or
+	 * a code block scrolling under the header showed through as a smudge. */
+	--lk-header-bg: var(--sk-paper);
 	--lk-ember: var(--sk-coral);
 	--lk-ember-warm: var(--sk-coral);
 	/* White on the coral reads at only 3.4:1, and 2.4:1 in the dark. */
@@ -797,6 +799,16 @@ kbd {
 .lk-header {
 	border-bottom: 0;
 	padding-inline: max(1.25rem, calc((100% - 90rem) / 2 + 1.5rem));
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+/* Beside the sidebar the mark stands over the chapters' words, not 12px
+ * left of them. */
+@media (min-width: 54.01rem) {
+	.lk-brand {
+		margin-left: 0.6rem;
+	}
 }
 
 .lk-header::after {
@@ -3435,10 +3447,19 @@ summary {
 	}
 
 	/* Under a reader's larger text (200%) even a short name or a word of a
-	 * command can be wider than a card: then, and only then, it breaks. */
+	 * command can be wider than a card: then, and only then, it breaks. As
+	 * an inline block no wider than the card it moves to the next line
+	 * whole first (`white-space: normal` on its own let `--platform` split
+	 * after its dashes at 320px). */
 	.lk-article .lk-table:has(th:nth-child(3)) td :is(code[data-short], .lk-tok) {
+		display: inline-block;
+		max-width: 100%;
 		white-space: normal;
 		overflow-wrap: anywhere;
+	}
+
+	.lk-article .lk-table:has(th:nth-child(3)) td code[data-short] {
+		line-height: 1.2;
 	}
 
 	/* A two-column table stays a table, and a name in its first column
@@ -3466,10 +3487,27 @@ summary {
  * in prose may break rather than push the page sideways. It breaks only
  * where it would not fit at all, and a short one (a flag) never does. */
 @media (max-width: 24rem) {
-	.lk-article :not(pre) > code:not([data-words], [data-short]),
-	.lk-article :not(pre) > code .lk-tok {
+	.lk-article :not(pre) > code[data-long]:not([data-words]) {
 		white-space: normal;
 		overflow-wrap: anywhere;
+	}
+
+	/* A short command (`--check --strict`) or a word of a long one is an
+	 * inline block no wider than the line: it moves to the next line whole,
+	 * and breaks inside only where it alone is wider than the line (under
+	 * a reader's larger text), never after a flag's dashes. */
+	.lk-article :not(pre) > code:not([data-long], [data-words], [data-short]),
+	.lk-article :not(pre) > code .lk-tok {
+		display: inline-block;
+		max-width: 100%;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	/* A chip's fill covers an inline block's whole line height: at the
+	 * prose's 1.65 it stood a third taller than the chips beside it. */
+	.lk-article :not(pre) > code:not([data-long], [data-words], [data-short]) {
+		line-height: 1.2;
 	}
 
 	/* A two-column table's names take no more than a third of the row, and

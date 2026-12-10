@@ -4,8 +4,11 @@ Sign-in is the part of an app where small mistakes are the most expensive. Sessi
 
 `leptoskit::auth` handles all of these in one place, in your app's own database. It keeps only hashes of tokens and codes, gives the same answer for every address, and limits every attempt. It also tells your access policies who is signed in, so each table's rules apply on every query.
 
-This page sets sign-in up: the tables, the service, emailed codes, sessions, and the rules that use them. Every other way in, and each larger feature, has a page of its own:
+This page sets sign-in up: the tables, the service, and emailed codes. What comes after, every other way in, and each larger feature, has a page of its own:
 
+- [Sessions](auth/sessions.md): how long a device stays signed in, and how to end its session.
+- [Rules about the signed-in person](auth/rules.md): table policies that read who is asking.
+- [Test sign-in](auth/testing.md): sign in from a test with the emailed code.
 - [Serve sign-in](auth/serving.md): the routes, the layer that tells each request who is asking, and the shortcuts for development.
 - [Build the sign-in screen](auth/screens.md): the client functions behind your own screens, and the account pages around them.
 - [Native apps](auth/native.md): how the apps sign in, and how your site vouches for them.
@@ -232,82 +235,3 @@ On a server, [Serve sign-in](auth/serving.md) puts all of this behind HTTP route
 With `--release`, it fails on what a release build mustn't have: a plain `http` origin, the development mailbox, or a plain `http` origin in `[native.plugin-options.http]` origins, which would send a native app's tokens unencrypted. Run it in CI before you ship.
 
 `leptoskit auth rotate-keys` re-encrypts stored authenticator secrets, and sign-ins in progress, under the newest key in `AUTH_ENCRYPTION_KEYS`, so you can retire an old key. It's safe to run while the app is running, and again. Recovery codes and emailed codes are hashes, which can't be re-encrypted: keep the old key listed until people have made new recovery codes, or accept that their old ones stop working.
-
-## Sessions
-
-Every token is 256 random bits. The device keeps it, and the database keeps only its SHA-256 hash, so a copy of the database signs no one in. Tokens aren't signed, and carry nothing a script could read or forge: the server looks each one up on every request, so ending a session takes effect immediately, with no lifetime to wait out. The layer turns the token back into the person on each request; outside a request, `auth.resolve(&token)` does the same.
-
-A session ends after 14 days unused, or after 90 days however often it's used; `SessionLifetimes` changes both, and how long a native app's access token works. A token that is unknown, expired, or revoked, or whose account is disabled, is signed out.
-
-To end sessions from server code:
-
-- `auth.sign_out(&token, &request)` ends the current session.
-- `auth.revoke(&signed_in, session_id, &request)` ends one of the person's other sessions, such as a lost phone's. It never touches anyone else's.
-- `auth.revoke_others(&signed_in, &request)` ends every session but the current one.
-- `auth.sign_out_everywhere(account, &request)` ends every session an account has, the current one included. Use it for a "sign out everywhere" button, or when an account is stolen.
-- `auth.devices(&signed_in)` lists the person's live sessions, the current one marked.
-- `auth.refresh(&refresh_token, &request)` trades a native app's refresh token, as `POST /auth/refresh` does.
-- `auth.rotate(&signed_in, &request)` replaces the current token with a new one, so a token captured earlier stops working. Rotate whenever the person's privileges change.
-- `auth.disable(account, &request)` stops an account from signing in and ends every session it has. `auth.enable(account)` lets it sign in again.
-
-## Rules about the signed-in person
-
-The layer gives each request a database handle that knows who it's for. Outside the layer, build one yourself:
-
-```rust
-let db = db.with_context(auth::context(signed_in));
-```
-
-Policies read the signed-in person through `cx.signed_in`, which matches nothing for a signed-out request:
-
-```rust
-use leptoskit::auth::AuthContext;
-
-#[db::table(name = "posts")]
-#[db::policy(all, |post, cx| {
-	cx.signed_in(|me| post.author_id.eq(me.user_id()))
-})]
-pub struct Post {
-	pub id: Id<Post>,
-	pub author_id: Id<User>,
-	pub body: String,
-}
-```
-
-`me.user_id()` is the person's ID in your user table, since it shares the account's key.
-
-`cx.wallets()` is the addresses of the person's [linked wallets](auth/wallets.md), so a rule can say "whoever holds this wallet". It's empty for a signed-out request, so the rule matches nothing then:
-
-```rust
-#[db::table(name = "vaults")]
-#[db::policy(update, |vault, cx| vault.treasury.in_list(cx.wallets()))]
-pub struct Vault {
-	pub id: Id<Vault>,
-	pub treasury: Pubkey,
-}
-```
-
-`auth.request_context(signed_in)` builds a context with both, as the layer does; `auth::context(signed_in)` has the person without their wallets.
-
-The auth tables have policies of their own. A signed-in person reads only their own account, emails, sessions, and events, and nobody reads codes or rate-limit counters. Only `leptoskit_auth` writes any of them.
-
-## Test sign-in
-
-`auth::Mailbox` keeps the emails a test sends, so a test signs in the way a person would:
-
-```rust
-let mailbox = auth::Mailbox::new();
-let auth = auth::Auth::builder(&db, auth::Keys::single("test", [7; 32]))
-	.mailer(mailbox.clone())
-	.on_sign_up::<User>()
-	.build()?;
-
-auth.send_email_code("ada@example.com", &auth::RequestInfo::default()).await?;
-let mail = mailbox.latest_to("ada@example.com").unwrap();
-let code = mail.subject.rsplit(' ').next().unwrap();
-let sign_in = auth
-	.verify_email_code("ada@example.com", code, &auth::RequestInfo::default())
-	.await?
-	.signed_in()
-	.expect("no second factor yet");
-```

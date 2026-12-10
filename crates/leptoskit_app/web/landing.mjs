@@ -536,10 +536,27 @@ if (scenes) {
 		) return;
 		const past = offsets();
 		const last = past.length - 1;
-		if (past[0] < -0.05 || past[last] > 0.05) return;
-		const index = forward
-			? past.findIndex((offset) => offset < -0.05)
-			: past.findLastIndex((offset) => offset > 0.05);
+		// A page's scroll (about seven eighths of the window) that would
+		// carry past the first platform stops on it, and one back from past
+		// the last stops on the last: from the top, Page Down went straight
+		// to the fourth platform.
+		const line =
+			parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) ||
+			0;
+		const page = (innerHeight - line) * 0.875;
+		const top = (marker) => marker.getBoundingClientRect().top - line;
+		let index;
+		if (past[0] < -0.05) {
+			if (!forward || top(markers[0]) > page) return;
+			index = 0;
+		} else if (past[last] > 0.05) {
+			if (forward || top(markers[last]) < -page) return;
+			index = last;
+		} else {
+			index = forward
+				? past.findIndex((offset) => offset < -0.05)
+				: past.findLastIndex((offset) => offset > 0.05);
+		}
 		if (index < 0) return;
 		event.preventDefault();
 		markers[index].scrollIntoView({ block: "start", behavior: "smooth" });

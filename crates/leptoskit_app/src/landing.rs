@@ -771,12 +771,16 @@ fn hero() -> Element {
 								// line: no line ends or starts on a dot.
 								// The licence before the status, so a phone
 								// holds the version and the licence on one
-								// line and the status whole on the next.
+								// line and the status on the next. The
+								// status names browser extensions, the other
+								// target in production, and is two phrases,
+								// so a phone breaks it between them.
 								.child(Text("Unlicense").id("hero-license"))
 								.child(
-									Text("Web in production, native in development")
+									Text("Web and browser extensions in production")
 										.id("hero-status"),
-								),
+								)
+								.child(Text("Native in development").id("hero-native")),
 						),
 				),
 		)
@@ -1415,8 +1419,9 @@ fn capabilities() -> Element {
 			"live",
 			"Real time",
 			"A little more alive.",
-			"Typed requests, live queries, and relay-backed services that can stay connected. \
-			 Build collaboration around real application state.",
+			// A word joiner keeps "relay-backed" whole at a line's end.
+			"Typed requests, live queries, and relay-\u{2060}backed services that can stay \
+			 connected. Build collaboration around real application state.",
 			"The real-time guide →",
 			"/docs/guide/24-real-time.html",
 		),
@@ -1690,11 +1695,6 @@ fn footer(mode: Mode) -> Element {
 								&format!("{REPOSITORY}/releases"),
 							),
 							link("footer-github", "GitHub ↗", REPOSITORY),
-							link(
-								"footer-issues",
-								"Report an issue ↗",
-								&format!("{REPOSITORY}/issues"),
-							),
 						]
 						.into_iter()
 						// A tenth link, so the links stand in two even rows.
@@ -1702,6 +1702,14 @@ fn footer(mode: Mode) -> Element {
 							Mode::Hosted => link("footer-console", "Console", "/console/"),
 							Mode::Public => link("footer-llms", "llms.txt", "/docs/llms.txt"),
 						}])
+						// The longest name last, under "Platform status", the
+						// other long one: under "Playground" it widened that
+						// column and left a gap three times the others.
+						.chain([link(
+							"footer-issues",
+							"Report an issue ↗",
+							&format!("{REPOSITORY}/issues"),
+						)])
 						.map(|link| View().role(Role::ListItem).child(link)),
 					),
 				),

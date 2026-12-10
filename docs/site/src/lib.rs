@@ -123,9 +123,19 @@ pub fn components() -> Components {
 		})
 }
 
+/// The arrow every call to action on the site ends with: `→` stays on the
+/// site, `↗` leaves it. Hidden from screen readers, which hear the words
+/// alone.
+fn arrow(external: bool) -> HtmlElement {
+	html::span()
+		.attr("aria-hidden", "true")
+		.text(if external { " ↗" } else { " →" })
+}
+
 fn hero(start: String, next: Option<(String, String)>, children: Children) -> HtmlNode {
 	let (next, label) =
 		next.unwrap_or_else(|| (REPOSITORY.to_owned(), "Source on GitHub".to_owned()));
+	let external = next.starts_with("http");
 	html::section()
 		.class("lk-hero")
 		.child(
@@ -145,9 +155,16 @@ fn hero(start: String, next: Option<(String, String)>, children: Children) -> Ht
 						html::a()
 							.attr("href", start)
 							.class("lk-button lk-button-primary")
-							.text("Get started"),
+							.text("Get started")
+							.child(arrow(false)),
 					)
-					.child(html::a().attr("href", next).class("lk-button").text(label)),
+					.child(
+						html::a()
+							.attr("href", next)
+							.class("lk-button")
+							.text(label)
+							.child(arrow(external)),
+					),
 			),
 		)
 		.into()

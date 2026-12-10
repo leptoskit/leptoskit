@@ -115,6 +115,9 @@
 # Sign-in and identity
 
 - [Sign-in](guide/23-sign-in.md)
+  - [Sessions](guide/auth/sessions.md)
+  - [Rules about the signed-in person](guide/auth/rules.md)
+  - [Test sign-in](guide/auth/testing.md)
   - [Serve sign-in](guide/auth/serving.md)
   - [Build the sign-in screen](guide/auth/screens.md)
   - [Sign-in in the native apps](guide/auth/native.md)
