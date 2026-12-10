@@ -370,8 +370,11 @@
 	line-height: 1.5;
 }
 
+/* A wide example's caption keeps a readable line (small muted text across
+ * the whole column ran to 95 characters), set from the frame's left edge. */
 .lk-play-wide figcaption {
-	max-width: none;
+	max-width: 60ch;
+	margin-inline: 0;
 }
 
 .lk-play figcaption > strong:first-child {

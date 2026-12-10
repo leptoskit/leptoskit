@@ -40,7 +40,7 @@ cd my_app && leptoskit dev
 		Expose a spec-compliant MCP server from your app, render generative UI, and drive live DevTools.
 	</Card>
 	<Card title="Shipping and production" href="guide/39-choosing-how-to-deploy.md" level="3">
-		Deploy to servers you own with `leptoskit infra`, or launch on LeptosKit Cloud; both read the same `leptoskit.toml`.
+		Deploy to servers you own with `leptoskit infra`, or launch on LeptosKit Cloud, an invite-only pilot for now; both read the same `leptoskit.toml`.
 	</Card>
 	<Card title="Reference" href="reference/components.md" level="3">
 		Every component's API, the crates, the configuration schema, and the RPC wire format.

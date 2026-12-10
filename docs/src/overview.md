@@ -9,7 +9,7 @@ Most cross-platform toolkits make you choose: a web view everywhere, or a separa
 - **One interface, real native widgets:** you write each screen once as Rust components. The web gets HTML, and every other platform gets its own native controls, with no web view.
 - **The backend beside it:** server functions, routing, a database with generated migrations, sign-in, notifications and background jobs, in the same workspace.
 - **Made to work with coding agents:** builder code the compiler checks, a developer MCP server for live debugging and deploys, and docs an agent can read offline.
-- **Two ways to ship:** deploy to LeptosKit Cloud with `lk deploy`, or run the app on your own Linux servers with `lk infra`.
+- **Two ways to ship:** deploy to LeptosKit Cloud with `lk deploy` ([an invite-only pilot](guide/41-leptoskit-cloud.md#join-the-pilot) for now), or run the app on your own Linux servers with `lk infra`.
 
 [The crates](reference/crates.md) names the crate behind each part, and [Platforms](platforms/readme.md) says what each platform draws with and what it can't do yet.
 
@@ -40,10 +40,10 @@ Twenty crates make up the toolkit, from the `leptoskit` crate your app depends o
 
 <!-- {=deploymentTracks} -->
 
-| Track                         | Best for                                                                               | Primary commands                                                                     | What it manages                                                                                                                                                                          |
-| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents           | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, notifications hub, and usage metering from `[cloud]` in `leptoskit.toml` |
-| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                                         |
+| Track                         | Best for                                                                                                 | Primary commands                                                                     | What it manages                                                                                                                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents (invite-only pilot for now) | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, notifications hub, and usage metering from `[cloud]` in `leptoskit.toml` |
+| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control                   | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                                         |
 
 <!-- {/deploymentTracks} -->
 

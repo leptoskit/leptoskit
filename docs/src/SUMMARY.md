@@ -66,8 +66,8 @@
 
 # Motion and media
 
-- [Animations and transitions](guide/32-animations.md)
-- [Motion and scroll effects](guide/32-motion.md)
+- [Animations (native and web)](guide/32-animations.md)
+- [Scroll and entrance motion (web)](guide/32-motion.md)
 - [Rive animations](guide/20-rive.md)
 - [Playing sound](guide/34-audio.md)
 - [3D scenes](guide/33-3d-scenes.md)
@@ -148,7 +148,6 @@
   - [Organizations](guide/auth/organizations.md)
   - [Single sign-on](guide/auth/single-sign-on.md)
 - [Sign in with your app (OIDC IdP)](guide/25-sign-in-with-your-app.md)
-- [Run an admin for your site](guide/32-admin.md)
 
 # Services and notifications
 
@@ -195,6 +194,7 @@
 - [Verifying a release](guide/30-verifying-releases.md)
 - [Small bundles](guide/09-small-bundles.md)
 - [Application performance (APM)](guide/27-analytics.md)
+- [Run an admin for your site](guide/32-admin.md)
 - [Security and scale](guide/16-security-and-scale.md)
 
 # Reference

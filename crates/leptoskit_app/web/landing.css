@@ -868,23 +868,42 @@ html {
 	min-width: 0;
 }
 /* The version is a link to its release notes, quiet as the line it
- * starts. */
+ * starts. Its phrases wrap as items of a row, a dot in the gap between
+ * two on a line: each item draws the dot before it in its own margin,
+ * and the row reaches a margin's width past the column on the left and
+ * clips that strip, so the dot of an item that starts a line is never
+ * seen. No line ends on a dot or starts with one, and a phrase too long
+ * for a narrow line still wraps inside itself. */
 #hero-version {
-	display: block;
+	--hero-dot: 1.2em;
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: baseline;
+	margin-left: calc(-1 * var(--hero-dot));
+	/* Leaves room for a first link's focus ring (offset and width, 6.5px)
+	 * and hides the dot further left. */
+	clip-path: inset(-1rem -1rem -1rem calc(var(--hero-dot) - 0.5em));
 }
-#hero-version > span,
+#hero-version > * {
+	display: block;
+	position: relative;
+	flex-shrink: 1;
+	min-width: 0;
+	margin-left: var(--hero-dot);
+}
+#hero-version > *::before {
+	content: "\b7" / "";
+	position: absolute;
+	right: 100%;
+	width: var(--hero-dot);
+	text-align: center;
+	text-decoration: none;
+	pointer-events: none;
+}
 #hero-release > span,
 #hero-source > span {
 	display: inline;
-}
-#hero-release,
-#hero-source {
-	display: inline;
-}
-/* The line breaks between its phrases, never inside one. */
-#hero-status,
-#hero-source {
-	white-space: nowrap;
 }
 /* The note's links are footnotes to the version line, set in its quiet
  * ink with a quiet underline, like the docs' page tools: below the
@@ -1684,6 +1703,14 @@ html {
 			oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue))
 		);
 	}
+	:root:not([data-theme="light"]) [id^="feature-"][id$="-icon"] {
+		background: color-mix(
+			in oklab,
+			oklch(0.84 0.1 var(--hue)) 14%,
+			var(--paper)
+		);
+		color: oklch(0.84 0.1 var(--hue));
+	}
 }
 :root[data-theme="dark"] #scenes > div {
 	background:
@@ -1708,6 +1735,13 @@ html {
 		--dark-fill,
 		oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue))
 	);
+}
+/* On the dark paper each card's label is set in its card's hue, light
+ * enough for 8:1, on a wash of it, so the warm cards' faint fills still
+ * read as theirs. */
+:root[data-theme="dark"] [id^="feature-"][id$="-icon"] {
+	background: color-mix(in oklab, oklch(0.84 0.1 var(--hue)) 14%, var(--paper));
+	color: oklch(0.84 0.1 var(--hue));
 }
 /* Each platform gets a world of its own colour. */
 /* On dark paper a little yellow reads as olive, so the web's world and the
@@ -2562,7 +2596,7 @@ html {
 /* Two warm cards side by side. On dark paper any fill of a warm hue is
  * brown or maroon (four rounds of tuning its lightness and strength read
  * as muddy beside the navy and green), so in dark these two are the paper
- * with a trace of their hue (--dark-fill), and their chips carry it. */
+ * with a trace of their hue (--dark-fill), and their labels carry it. */
 #feature-identity {
 	--hue: 68;
 	--dark-fill: color-mix(in oklab, var(--amber) 9%, var(--sk-paper));

@@ -29,7 +29,7 @@ The starter comes set up to:
 water/
 ├── leptoskit.toml        app name, platforms, file router, lint
 ├── Cargo.toml            the web server package and the workspace
-├── src/main.rs           the web server: renders pages and mounts the backend
+├── src/main.rs           the web server: renders pages, mounts the backend
 ├── water_app/            your app: screens, components, state
 │   ├── build.rs          turns on per-platform files
 │   └── src/

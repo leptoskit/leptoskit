@@ -654,16 +654,15 @@ fn hero() -> Element {
 									&format!("Version {} ↗", release()),
 									&format!("{REPOSITORY}/releases"),
 								))
-								// Each dot is held to the phrase before it and
-								// each phrase is kept whole (landing.css), so
-								// a wrapped line breaks between phrases, never
-								// inside one or before a dot.
-								.child(Text("\u{a0}· "))
+								// The phrases are items of a wrapping row, and
+								// landing.css draws the dot between two of them
+								// in the gap, hiding the one that would start a
+								// line: no line ends or starts on a dot.
 								.child(
 									Text("Web in production, native in development")
 										.id("hero-status"),
 								)
-								.child(Text("\u{a0}· Unlicense\u{a0}· "))
+								.child(Text("Unlicense").id("hero-license"))
 								// The plainest proof there is, in the first
 								// screen rather than only the footer: this
 								// site, and its source.
@@ -1059,7 +1058,7 @@ fn studio() -> Element {
 								))
 								.child(link(
 									"source-motion",
-									"The motion guide →",
+									"Motion on the web →",
 									"/docs/guide/32-motion.html",
 								))
 								.child(link("edit-code", "Playground →", "/play/")),
@@ -1344,10 +1343,10 @@ fn capabilities() -> Element {
 			"motion",
 			"Motion",
 			"Make it move like yours.",
-			"Springs, entrances, and scroll-driven choreography as typed builders, plus Rive, \
-			 vector graphics, themes, and localization.",
-			"The motion guide →",
-			"/docs/guide/32-motion.html",
+			"Springs and transitions on each platform's own compositor, scroll choreography on \
+			 the web, plus Rive, vector graphics, themes, and localization.",
+			"The animations guide →",
+			"/docs/guide/32-animations.html",
 		),
 		(
 			"confidence",

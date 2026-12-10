@@ -4,6 +4,8 @@ A menu that fades in, a card that springs back after a drag, a spinner: animatio
 
 On native platforms your interface runs as a Wasm guest in an interpreter, and computing every frame there would stutter whenever the guest is busy. So leptoskit doesn't do that. You describe an animation once, as part of a widget's properties, and the platform runs it on its own compositor: Core Animation on macOS and iOS, the Android animation framework, and CSS transitions and animations in the browser. This is how React Native Reanimated runs animations on the UI thread instead of in JavaScript.
 
+> [!TIP] **Animations or Motion?** This chapter's API (`leptoskit::native::animation` and Tailwind transitions) runs on iOS, macOS, Android, and the web. For scroll-driven timelines, entrances as elements come into view, and staggered children, which run on the web only, see [Scroll and entrance motion](32-motion.md).
+
 The quickest way in is Tailwind. This drawer slides and fades into place whenever `open` changes, and its spinner turns until the content arrives:
 
 ```rust,ignore
@@ -81,8 +83,6 @@ If you know Reanimated, the pieces map like this:
 | `entering={FadeIn.duration(300)}` | `.entering(Presence::fade().duration(300.0))`         |
 | `exiting={SlideOutLeft}`          | `.exiting(Presence::slide(Edge::Left))`               |
 | `layout={LinearTransition}`       | `.layout_transition(Curve::DEFAULT)`                  |
-
-> [!TIP] **Animations vs. Motion:** Use this API (`leptoskit::native::animation` + Tailwind transitions) for **cross-platform** compositor animations on iOS, macOS, Android, and Web. For **web-specific** scroll-driven timelines, viewport-entry choreography, and container staggering, see [Motion](32-motion.md).
 
 Every value is checked before it reaches the platform. Durations and delays are capped at a minute, numbers that aren't finite are dropped, and a sequence keeps at most sixteen keyframes.
 

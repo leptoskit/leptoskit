@@ -496,10 +496,24 @@
 
 /* Plain lettering, chosen with the header's Aa button: text in the system's
  * face for long reading, the sidebar's part names and the contents bar
- * included. Headings, the brand and the drawn frames stay as they are. */
+ * included, and the labels a reader scans while reading (section headings,
+ * callout, card and pager titles), set in the face's bold. The page's title
+ * and the brand stay drawn, as the signature; so do the frames. */
 :root:root[data-lettering="plain"] {
 	--lk-font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--lk-font-display: var(--lk-font-body);
 	--lk-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+:root[data-lettering="plain"] :is(.lk-article h1, .lk-brand-name) {
+	font-family: var(--sk-font);
+}
+
+:root[data-lettering="plain"]
+	:is(.lk-article
+		:is(h2, h3, h4, h5, h6), .lk-callout-title, .lk-card-title, .lk-pager-title, .lk-toc-title, .lk-toc-mobile
+		summary) {
+	font-weight: 650;
 }
 
 .lk-lettering {
@@ -708,16 +722,18 @@ a {
 	}
 }
 
-/* In running text, where links sit among highlights and code, the squiggle
- * is drawn finer so a paragraph doesn't buzz, in the deeper coral so it
- * still marks the link plainly; on hover it takes the sun. */
+/* In running text, where links sit among highlights and code, the line is
+ * straight and finer, in the deeper coral so it still marks the link
+ * plainly: a paragraph of wavy links read as a page of spell-check marks.
+ * Under a hovering pointer it takes the wave, in the sun. */
 .lk-article :is(p, li, td, dd, blockquote) > a:not(:hover) {
 	/* The text shade of coral, so the line alone holds 3:1 and more. */
+	text-decoration-style: solid;
 	text-decoration-thickness: 1.5px;
 	text-decoration-color: var(--sk-coral-text);
 }
 
-/* The wave sits below the sketch face's descenders (0.26em under the
+/* The line sits below the sketch face's descenders (0.26em under the
  * baseline), so it never runs through a g, p or y, and still well clear
  * of the next line's capitals. */
 .lk-article :is(p, li, td, dd, blockquote) > a {
@@ -3567,6 +3583,19 @@ summary {
 
 	.lk-column::before {
 		left: -1.875rem;
+	}
+}
+
+/* From 90rem the sidebar and the contents widen (site.css), so the gaps
+ * close a little to keep the reading column at 728px at 1440: an 80-column
+ * code line fits it, and narrower it would scroll under the fade. */
+@media (min-width: 90rem) {
+	.lk-layout {
+		column-gap: 3.25rem;
+	}
+
+	.lk-column::before {
+		left: -1.5rem;
 	}
 }
 
