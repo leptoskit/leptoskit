@@ -61,16 +61,14 @@ pub const TOKENS: &[Token] = &[
 	// The focus ring: coral text in light, coral in dark, at least 3:1 on
 	// every tint it can sit on.
 	token("focus", "#b2412a", "#f08e76"),
-	// Sun: the primary button's fill, with on-accent ink on it.
+	// Sun: the primary button's fill (`button`, lettered in `button-text`).
 	token("sun", "#ffcc4d", "#f2c14e"),
-	token("on-accent", "#2a2033", "#1d1722"),
 	// Lilac: a margin note's edge rule, never text.
 	token("lilac", "#9c7bd4", "#b89ce6"),
-	// Mint: machinery. Mint text for words, the wash for what just changed:
-	// mint at 18% in the paper, mixed in OKLab (in OKLCH a pale mix takes
-	// the paper's hue, not mint's), so a control's line keeps 3:1 on it.
+	// Mint: machinery. The wash is for what just changed: mint at 18% in
+	// the paper, mixed in OKLab (in OKLCH a pale mix takes the paper's hue,
+	// not mint's), so a control's line keeps 3:1 on it.
 	token("mint", "#3fb3a4", "#5cc8b8"),
-	token("mint-text", "#1d7468", "#5cc8b8"),
 	token("mint-wash", "#e0ede2", "#293338"),
 	// The back of a card stays ink in both appearances.
 	token("underside", "#34283f", "#34283f"),
@@ -262,9 +260,13 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 ///   browser knows it, so a phone's toolbars don't hide the tab bar. On a
 ///   short, wide screen (a phone held sideways, or a desktop zoomed far
 ///   in) the page scrolls as a whole, its bars with it; the page keeps the
-///   screen's width. Wide means 5:4 or wider, so a portrait phone whose
-///   keyboard takes half its height (about 1:1) doesn't count; under 17rem
-///   tall (a 1280×1024 screen at 400%, WCAG's 320×256) any shape does.
+///   screen's width. Wide means 5:4 or wider, and on a touch screen at
+///   least 35rem across too, so a portrait phone whose keyboard leaves it
+///   wider than tall still doesn't count, whatever the keyboard's height;
+///   under 17rem tall beside a mouse (a 1280×1024 screen at 400%, WCAG's
+///   320×256) any shape does, so a field taking focus never trips it.
+/// - **Text size.** A phone held sideways keeps the text at its size
+///   (`text-size-adjust`), as the shared language sets it.
 /// - **Fields on a touch screen** are 16px at every width, so iOS never
 ///   zooms in on one, a phone held sideways or a tablet included.
 /// - **Placeholders** are quiet ink, at 4.5:1 on a sunken field.
@@ -275,7 +277,7 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 #[must_use]
 pub fn document_css() -> String {
 	format!(
-		"{}{}html,body{{-webkit-tap-highlight-color:transparent;margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
+		"{}{}html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}html,body{{-webkit-tap-highlight-color:transparent;margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
 		 var(--cloud-font-sketch);font-synthesis:none;overflow-wrap:break-word}}:focus-visible{{outline:2.5px dashed \
 		 var(--cloud-focus);outline-offset:3px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
 		 focus-visible{{outline-offset:7px}}h1[tabindex=\"-1\"]:focus-visible,#page:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
@@ -286,7 +288,7 @@ pub fn document_css() -> String {
 		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
 		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{align-items:flex-start!important;padding-top:2px}}[data-testid=top-bar]:has([aria-label=\"Where you are\"])>*{{align-self:flex-start!important}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}[data-testid=top-bar]:has([aria-label=\"Where you are\"]){{padding-top:6px}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
-		 important}}}}@media (max-height:34rem) and (min-aspect-ratio:5/4),(max-height:17rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;min-width:0!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media (pointer:coarse){{input,textarea,select{{font-size:16px!important}}}}@media \
+		 important}}}}@media (max-height:34rem) and (min-aspect-ratio:5/4) and (min-width:35rem),(max-height:34rem) and (min-aspect-ratio:5/4) and (pointer:fine),(max-height:17rem) and (pointer:fine){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;min-width:0!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media (pointer:coarse){{input,textarea,select{{font-size:16px!important}}}}@media \
 		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
 		 [aria-current=false]),[role=tab][aria-selected=true]):not(:focus-visible){{outline:2px solid CanvasText;outline-offset:-2px}}[class~=rounded-full]\
 		 [class~=\"h-0.5\"],[class~=rounded-full][class~=\"h-[3px]\"]{{forced-color-adjust:\
@@ -304,7 +306,9 @@ pub fn document_css() -> String {
 /// language's 0.22em, so a label that wraps is underlined on each of its
 /// lines; the drawn line under them (`LINK_LINE`) is for platforms without
 /// text decoration. A link's words and its arrow are one run of text, the
-/// arrow held to the last word.
+/// arrow held to the last word. Hovered, they go coral only where there's
+/// a pointer that hovers, so a tapped link on a touch screen doesn't keep
+/// the colour.
 const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid=link-words]{text-\
                      decoration-line:underline;text-decoration-color:var(--cloud-coral);text-deco\
                      ration-thickness:2px;text-underline-offset:.22em}[data-testid=link-row]{displa\
@@ -312,9 +316,9 @@ const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid
                      has(>svg)){display:inline!important}[data-testid=link-row] span:has(>svg){dis\
                      play:inline-block!important;vertical-align:-.2em}[data-testid=link-tail]{whit\
                      e-space:nowrap}[data-testid=link-words]{white-space:normal!important}[data-testid=link-row]>span:has(>svg):first-child{margin-right:\
-                     4px}[data-testid=link-tail] span:has(>svg){margin-left:4px}:is(a,button):hov\
+                     4px}[data-testid=link-tail] span:has(>svg){margin-left:4px}@media (hover:hover){:is(a,button):hov\
                      er :is([data-testid=link-row],[data-testid=link-words]){color:var(--cloud-co\
-                     ral-text)!important}[data-testid=spoken]{position:absolute!important;width:1px!\
+                     ral-text)!important}}[data-testid=spoken]{position:absolute!important;width:1px!\
                      important;height:1px!important;overflow:hidden!important;clip-path:inset(5\
                      0%)!important;white-space:nowrap!important}";
 
@@ -332,8 +336,8 @@ const CHOSEN: &str = "[data-testid=account] [aria-pressed=true],[data-testid=org
 /// Identifiers in the drop-in's organisation form are set in mono, as the
 /// console's own are. Asked for more contrast, the drawn faces give way to
 /// the system's, as everywhere in the shared language.
-const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}@media (max-width:359px){[data-testid=state-header]{flex-wrap:wrap-reverse!important;align-items:center!important}}[data-testid=state-title]{display:block!important;text-wrap:pretty}[data-testid=state-title]>*{display:inline!important}[data-testid=state-title]>[data-testid=held]{display:inline-block!important}[class~=tracking-widest]{letter-\
-                    spacing:.08em!important}[class~=tracking-widest]:not(input){text-transform:uppercase}[data-testid=organization-settin\
+const WRAP: &str = "body{text-wrap:pretty}h1,h2{text-wrap:balance}@media (max-width:359px){[data-testid=state-header]{flex-wrap:wrap-reverse!important;align-items:center!important}}[data-testid=state-title]{display:block!important;text-wrap:pretty}[data-testid=state-title]>*{display:inline!important}[data-testid=state-title]>[data-testid=held]{display:inline-block!important}:where([class~=tracking-widest]){letter-\
+                    spacing:.08em!important}:where([class~=tracking-widest]:not(input)){text-transform:uppercase}[data-testid=organization-settin\
                     gs] input:is([aria-describedby~=organization-slug-hint],[aria-describedby~=\
                     organization-logo-hint]){font-family:var(--cloud-font-mono)}@media (prefers-co\
                     ntrast:more){:root{--cloud-font-sketch:system-ui,-apple-system,\"Segoe UI\",Rob\
@@ -387,7 +391,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     d=code-pieces]){display:block!important}:is([data-testid=command-words],[data-test\
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
-                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[data-testid=baseline]{align-self:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
+                    inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}[data-testid=command-words]>:nth-child(even){white-space:normal}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[data-testid=baseline]{align-self:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
                     important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
 
 /// The account and organisation drop-ins: their links underlined line by
@@ -397,7 +401,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
 /// a ✓ on a toggle that's on, as on the console's own choices, and a
 /// chevron on a button that opens a menu: none of which their own classes
 /// can draw.
-const DROP_IN: &str = "[data-testid=account] h1,[data-testid=organization-settings] h1{font-size:\
+const DROP_IN: &str = ":where([data-testid=account] h1,[data-testid=organization-settings] h1){font-size:\
                        30px!important;line-height:1.25!important;overflow-wrap:normal!important}[\
                        data-testid=account] button[class~=\"bg-[var(--cloud-button)]\"]:not([disa\
                        bled]),[data-testid=organization-settings] button[class~=\"bg-[var(--cloud\
@@ -609,10 +613,10 @@ pub const BUTTON_SECONDARY: &str = "min-h-11 flex-row items-center justify-cente
 	 border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 py-2 text-[15px] \
 	 text-[var(--cloud-ink)] cursor-pointer hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]";
 /// A quiet button: text only, in ink, so it reads as an action beside
-/// secondary text.
+/// secondary text. Pressed, it fades ([`PRESS`]), as a link does.
 pub const BUTTON_QUIET: &str =
 	"min-h-11 min-w-11 flex-row items-center justify-center gap-2 self-start text-[15px] \
-	 text-[var(--cloud-ink)] cursor-pointer active:opacity-70";
+	 text-[var(--cloud-ink)] cursor-pointer";
 /// Copy, in a code block's title strip: small and quiet, off the code. Wide
 /// enough for "Copied", its widest word, under wider text spacing too, so
 /// the command beside it never reflows as it changes; its word keeps to the
@@ -627,16 +631,18 @@ pub const COPY_BUTTON: &str = "min-h-11 min-w-[5rem] flex-row items-center justi
 /// them. The row gap clears Copy's 44px
 /// target, which reaches past its line.
 pub const COMMAND_LINE: &str = "w-full flex-row flex-wrap sm:flex-nowrap items-start gap-x-2 \
-                                gap-y-3 rounded-lg bg-[var(--cloud-sunken)] pl-3 pr-2 sm:pr-1 \
-                                py-1.5";
+                                gap-y-3 rounded-lg bg-[var(--cloud-sunken)] pl-3 pr-0 py-1.5";
 /// [`COMMAND_LINE`] on the back of a card: the well in the ink.
 pub const UNDERSIDE_COMMAND_LINE: &str = "w-full flex-row flex-wrap sm:flex-nowrap items-start \
                                           gap-x-2 gap-y-3 rounded-lg border \
                                           border-[var(--cloud-underside-line)] \
-                                          bg-[var(--cloud-underside-well)] pl-3 pr-2 sm:pr-1 py-1.5";
+                                          bg-[var(--cloud-underside-well)] pl-3 pr-0 py-1.5";
 /// A command's `$` and words inside [`COMMAND_LINE`]: as wide as the
-/// command, and no wider than the line.
-pub const COMMAND_WORDS: &str = "flex-row gap-2 grow shrink min-w-0";
+/// command, and no wider than the line. The line has no right padding of
+/// its own, so Copy's own 12px sets its word's inset as the `$`'s is set
+/// at the left; the words keep that 12px themselves when Copy wraps under
+/// them.
+pub const COMMAND_WORDS: &str = "flex-row gap-2 grow shrink min-w-0 pr-3";
 /// A danger button: bad text and border.
 pub const BUTTON_DANGER: &str = "min-h-11 flex-row items-center justify-center gap-2 rounded-lg \
                                  border border-[var(--cloud-bad)] bg-[var(--cloud-surface)] px-4 \
@@ -652,8 +658,7 @@ pub const BUTTON_DANGER_QUIET: &str = "min-h-11 flex-row items-center gap-2 roun
 /// into the space around the header rather than making it taller, so a
 /// card with a tab starts its title where one without does.
 pub const MINT_TAB: &str =
-	"min-h-11 -my-2.5 shrink-0 flex-row items-center rounded-full cursor-pointer max-w-full \
-	 active:opacity-70";
+	"min-h-11 -my-2.5 shrink-0 flex-row items-center rounded-full cursor-pointer max-w-full";
 /// The mint tab's visible face: a small pill that sits level with a card
 /// title rather than towering over it.
 /// Quiet, so it's never read as the card's status: a control's line (3:1,
@@ -676,9 +681,11 @@ pub const UNDERSIDE_TEXT: &str = "text-[15px] leading-normal text-[var(--cloud-o
 /// the front.
 pub const UNDERSIDE_LEAD: &str =
 	"max-w-[560px] text-[15px] leading-normal text-[var(--cloud-on-underside-2)]";
-/// A code, a name or a figure in a fact on the back of a card.
+/// A code, a name or a figure in a fact on the back of a card: the mono
+/// face at the reading size, as [`FIGURE`] is on the front, so a value
+/// keeps its size as the card turns over.
 pub const UNDERSIDE_DATA: &str =
-	"font-[var(--cloud-font-mono)] text-[13px] leading-normal text-[var(--cloud-on-underside)]";
+	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-on-underside)]";
 /// A label on the back of a card.
 pub const UNDERSIDE_LABEL: &str =
 	"text-[13px] leading-snug text-[var(--cloud-on-underside-2)]";
@@ -705,11 +712,10 @@ pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[5rem] -my-3 ml-auto shrink-0 f
                                   hover:bg-[var(--cloud-underside-hover)] \
                                   active:bg-[var(--cloud-underside-hover)]";
 /// A value in the mono face on the back of a card, such as a code shown
-/// once.
-pub const UNDERSIDE_CODE: &str =
-	"font-[var(--cloud-font-mono)] text-[15px] leading-relaxed text-[var(--cloud-on-underside)]";
+/// once: [`UNDERSIDE_DATA`], one size for a value on the back.
+pub const UNDERSIDE_CODE: &str = UNDERSIDE_DATA;
 /// A sunken well on paper or a card, for a group that reads apart from
-/// what's around it: a plan's terms, a granted plan.
+/// what's around it, such as a granted plan.
 pub const WELL: &str = "rounded-lg bg-[var(--cloud-sunken)] p-3 md:p-4";
 /// A code block on paper.
 pub const CODE_BLOCK_PAPER: &str = "relative flex-col rounded-lg bg-[var(--cloud-sunken)] py-2.5";
@@ -758,13 +764,13 @@ pub const RAIL: &str =
 /// A rail entry. Its border is there but clear, so the current one's
 /// outline shifts nothing.
 pub const RAIL_ITEM: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border-2 \
-                             border-transparent px-[11px] text-[15px] text-[var(--cloud-ink-2)] \
+                             border-transparent px-[11px] py-1.5 text-[15px] text-[var(--cloud-ink-2)] \
                              hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]";
 /// The rail entry for the page you're on: outlined and filled, in ink, not
 /// colour alone.
 pub const RAIL_ITEM_CURRENT: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border-2 \
                                      border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] \
-                                     px-[11px] text-[15px] text-[var(--cloud-ink)]";
+                                     px-[11px] py-1.5 text-[15px] text-[var(--cloud-ink)]";
 /// A rail entry's words: up to three lines, so a long name is read whole
 /// beside the page rather than cut (`[data-testid=rail-words]` in
 /// [`document_css`]).
@@ -785,8 +791,7 @@ pub const RAIL_INITIAL: &str = "text-[13px] leading-none";
 pub const SECTION_TABS: &str = "flex-row flex-wrap items-end gap-1 border-b border-[var(--cloud-line)]";
 /// A value set in the reading size in the mono face, in ink, such as a
 /// username: what's copied, not read.
-pub const CODE_READING: &str =
-	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink)]";
+pub const CODE_READING: &str = FIGURE;
 /// "✓ Current" among an organisation's facts: the check and the word in ink.
 pub const CURRENT_FACT: &str = "flex-row items-center gap-1 text-[var(--cloud-ink)]";
 /// A bullet's mark in a list of points, on the first line's height, in
@@ -822,8 +827,8 @@ pub const ICON_INK: &str = "text-[var(--cloud-ink-2)]";
 pub const PRESS: &str = "active:opacity-70";
 /// A round target, such as the avatar's link, so its focus ring is round.
 pub const ROUND: &str = "rounded-full";
-/// The drawn mark an empty or missing page opens with: a 48px well in
-/// quiet ink.
+/// The drawn mark an empty or missing page opens with: a 48px well, the
+/// mark in the secondary ink.
 pub const EMPTY_TILE: &str = "h-12 w-12 shrink-0 items-center justify-center rounded-xl \
                               bg-[var(--cloud-sunken)] text-[var(--cloud-ink-2)]";
 /// The offline chip's words: the chip's own small size.
@@ -835,6 +840,9 @@ pub const TAB_LABEL: &str = "max-w-full leading-tight";
 /// contrast: the console's two colours outside the palette
 /// (`cloud-design.md` §4).
 pub const QR_TILE: &str = "h-40 w-40 rounded-lg bg-[#ffffff]";
+/// The QR code's modules: black on [`QR_TILE`]'s white, the other colour
+/// Cloud keeps outside the palette, as scanners read it best.
+pub const QR_INK: Color = Color::rgba(0, 0, 0, 255);
 /// A tone's colour, for its words and marks: good, warn, bad, info.
 pub const TONE_GOOD: &str = "text-[var(--cloud-good)]";
 /// [`TONE_GOOD`] for a warning.
@@ -877,9 +885,10 @@ pub const SECTION_TAB: &str = "min-h-11 -mb-px flex-col justify-center rounded-n
 pub const SECTION_TAB_CURRENT: &str = "min-h-11 -mb-px flex-col justify-center rounded-none \
                                        border-b-[3px] border-[var(--cloud-coral)] px-2 \
                                        text-[15px] text-[var(--cloud-ink)] cursor-pointer";
-/// The phones' tab bar.
+/// The phones' tab bar, clear of the home indicator below and of a
+/// sideways phone's notch at the sides, as the bars above it are.
 pub const TAB_BAR: &str =
-	"flex md:hidden flex-row items-stretch bg-[var(--cloud-surface)] pb-safe";
+	"flex md:hidden flex-row items-stretch bg-[var(--cloud-surface)] pb-safe px-safe";
 /// A tab.
 pub const TAB: &str = "min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 \
                        text-[13px] text-[var(--cloud-ink-3)] active:text-[var(--cloud-ink)] \
@@ -903,15 +912,15 @@ pub const CONTENT: &str = "flex-1 pl-safe-offset-4 pr-safe-offset-4 sm:pl-safe-o
 pub const PAGE_NARROW: &str = "w-full max-w-[720px]";
 /// A text field.
 ///
-/// Its words are 16px on a phone, below which iOS zooms the page in when
-/// the field takes focus, and 15px, the body size, from 768px.
+/// Its words are 15px, the body size, beside a mouse at every width; on a
+/// touch screen every field is 16px (`(pointer:coarse)` in
+/// [`document_css`]), below which iOS zooms the page in when a field takes
+/// focus.
 pub const INPUT: &str = "min-h-11 rounded-lg border border-[var(--cloud-control-line)] \
-                         bg-[var(--cloud-sunken)] px-3 text-base md:text-[15px] \
-                         text-[var(--cloud-ink)]";
+                         bg-[var(--cloud-sunken)] px-3 text-[15px] text-[var(--cloud-ink)]";
 /// A text field whose value is wrong.
 pub const INPUT_ERROR: &str = "min-h-11 rounded-lg border-2 border-[var(--cloud-bad)] \
-                               bg-[var(--cloud-sunken)] px-3 text-base md:text-[15px] \
-                               text-[var(--cloud-ink)]";
+                               bg-[var(--cloud-sunken)] px-3 text-[15px] text-[var(--cloud-ink)]";
 /// An environment in the switcher row: alike whatever its kind.
 pub const SWITCH: &str = "rounded-full border border-[var(--cloud-control-line)] px-3 py-1 \
                           text-[13px] text-[var(--cloud-ink)] hover:bg-[var(--cloud-sunken)]";
@@ -952,8 +961,7 @@ pub const DISPLAY: &str = "text-[32px] sm:text-[36px] leading-[1.15] text-[var(-
 pub const LINK: &str = "text-[15px] text-[var(--cloud-ink)]";
 /// A link's words when they're a machine's, such as a hostname: in mono,
 /// at [`FIGURE`]'s size, as the same words read unlinked.
-pub const LINK_CODE: &str =
-	"font-[var(--cloud-font-mono)] text-[13px] leading-normal text-[var(--cloud-ink)]";
+pub const LINK_CODE: &str = FIGURE;
 /// A link's hover: coral, as every link's words turn, card titles and
 /// crumbs included.
 pub const LINK_HOVER: &str = "hover:text-[var(--cloud-coral-text)]";
@@ -988,7 +996,7 @@ pub const AVATAR_CURRENT: &str = "h-8 w-8 items-center justify-center rounded-fu
 /// The initial in [`AVATAR`].
 pub const AVATAR_INITIAL: &str = "text-base leading-none text-[var(--cloud-ink)]";
 /// The initial in [`AVATAR_CURRENT`].
-pub const AVATAR_INITIAL_CURRENT: &str = "text-base leading-none text-[var(--cloud-ink)]";
+pub const AVATAR_INITIAL_CURRENT: &str = AVATAR_INITIAL;
 /// The product's name beside the mark.
 pub const WORDMARK: &str = "text-lg leading-none text-[var(--cloud-ink)]";
 
@@ -1052,5 +1060,43 @@ pub fn stamp_degrees(class: &str) -> f32 {
 		"rotate-2" => 2.0,
 		"rotate-3" => 3.0,
 		_ => 0.0,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::TOKENS;
+
+	fn value(name: &str) -> (&'static str, &'static str) {
+		let token = TOKENS
+			.iter()
+			.find(|token| token.name == name)
+			.unwrap_or_else(|| panic!("no token {name}"));
+		(token.light, token.dark)
+	}
+
+	/// A token named for its role that shares another's value keeps it, so
+	/// a change to one reaches both: the button is the sun, its frame and a
+	/// raised sheet's block are the ink, and a sheet's rules are the line.
+	#[test]
+	fn role_tokens_keep_the_values_they_share() {
+		assert_eq!(value("button"), value("sun"));
+		assert_eq!(value("button-line"), value("ink"));
+		assert_eq!(value("block"), value("ink"));
+		assert_eq!(value("rule"), value("line"));
+		assert_eq!(value("underside").0, value("ink").0);
+		assert_eq!(value("on-underside").0, value("ink").1);
+	}
+
+	/// Every token is named once.
+	#[test]
+	fn tokens_are_named_once() {
+		for (index, token) in TOKENS.iter().enumerate() {
+			assert!(
+				TOKENS[..index].iter().all(|other| other.name != token.name),
+				"{} is named twice",
+				token.name
+			);
+		}
 	}
 }

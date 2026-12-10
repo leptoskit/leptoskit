@@ -466,7 +466,8 @@ pub async fn usage_is_counted_priced_and_capped(app: &App) {
 		.deploy("production", &digest, json!({ "database": "sqlite" }))
 		.await;
 	refused.refused(403, "spend_cap_reached");
-	assert!(refused.text.contains("set_spend_cap"), "{}", refused.text);
+	// It names where the cap is raised, in words a person can follow.
+	assert!(refused.text.contains("the console's Billing"), "{}", refused.text);
 	// The cap itself is for those who may see the bill.
 	assert!(!refused.text.contains("minor units"), "{}", refused.text);
 	// Back to the plan's own cap, and it deploys.

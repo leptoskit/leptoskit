@@ -1908,6 +1908,143 @@ pub async fn a_grant_wakes_and_sleeps_an_oversized_environment(app: &App) {
 		)
 		.await
 		.expect(200);
+
+	// 4. A scale the plan allows starts it again, as the refusals say: the
+	// scale edit's release lifts the plan limit.
+	let revision = app
+		.call(
+			"environments",
+			json!({ "organization": org, "project": "notes" }),
+			ana,
+		)
+		.await
+		.expect(200)
+		.json()[0]["revision"]
+		.as_i64()
+		.expect("a revision");
+	app.call(
+		"update_environment",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "production",
+			"revision": revision,
+			"scale": {
+				"app": { "size": "xs", "min": 0, "max": 1, "sleep": "when-idle" },
+				"services": {},
+			},
+		}),
+		ana,
+	)
+	.await
+	.expect(200);
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+	let scaled = shop.cluster.take().await;
+	assert_eq!(scaled["input"]["kind"], "release");
+	shop.cluster
+		.finish(&scaled, shipping::applied())
+		.await
+		.expect(200);
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+}
+
+/// Deploys `bytes` to `shop`'s production with `scale` as its
+/// `leptoskit.toml` asks, and finishes its build; the release is left for
+/// the caller to take.
+async fn deploy_scaled(shop: &Shop<'_>, bytes: &[u8], scale: Value) -> Value {
+	let digest = shop.upload(bytes).await;
+	shop.app
+		.call(
+			"deploy",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+				"source": { "kind": "upload", "archive": digest },
+				"config": {
+					"app": { "database": "sqlite" },
+					"cloud": { "environments": { "production": scale } },
+				},
+				"host": "ana-laptop",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200);
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, shipping::built(&build, bytes, &[]))
+		.await
+		.expect(200);
+	shop.cluster.take().await
+}
+
+/// An environment stopped over its plan's limits starts again with a
+/// deployment whose own scale fits the plan, as the refusals say: its
+/// build lifts the stop as it finishes, and its release starts it.
+pub async fn a_deploy_that_fits_starts_an_oversized_environment(app: &App) {
+	let shop = Shop::open(app).await;
+	let (org, ops) = (shop.org.as_str(), shop.as_ops());
+	let placement = || async {
+		Placement::query()
+			.first(&app.system())
+			.await
+			.expect("placement")
+			.expect("placement exists")
+	};
+
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "days": 1 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	// SQLite runs one replica, so the size is what Hobby doesn't allow.
+	let oversized = json!({ "size": "m", "min": 1, "max": 1, "sleep": "never" });
+	let release = deploy_scaled(&shop, b"oversized-config", oversized).await;
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+
+	// The grant ends: the sweep stops it over Hobby's limits.
+	ends_now(app, org).await;
+	app.control.sweep().await.expect("sweep");
+	assert_eq!(
+		placement().await.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	let suspend = shop.cluster.take().await;
+	assert_eq!(suspend["input"]["kind"], "suspend_environment");
+	shop.cluster
+		.finish(
+			&suspend,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// A deployment whose scale Hobby allows ships, and starts it again.
+	let fits = json!({ "size": "xs", "min": 0, "max": 1, "sleep": "when-idle" });
+	let release = deploy_scaled(&shop, b"fits-config", fits).await;
+	assert_eq!(release["input"]["kind"], "release");
+	assert_eq!(placement().await.suspended_reason, None);
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+	assert_eq!(placement().await.suspended_reason, None);
 }
 
 /// Concurrent check-then-insert mutations on unique keys retry against the

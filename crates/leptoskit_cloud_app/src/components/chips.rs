@@ -70,7 +70,9 @@ impl EnvRow {
 			let mut pill = Pressable(environment.name().to_owned())
 				.href(self.href.replace("{env}", environment.name()))
 				// Round, so its focus ring follows the pill.
-				.class("min-h-11 flex-col items-center justify-center rounded-full cursor-pointer").class(style::PRESS)
+				.class("min-h-11 flex-col items-center justify-center cursor-pointer")
+				.class(style::ROUND)
+				.class(style::PRESS)
 				.child(if selected {
 					View()
 						.class(style::SWITCH_CURRENT)

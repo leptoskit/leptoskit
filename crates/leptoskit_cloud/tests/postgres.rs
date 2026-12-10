@@ -1626,6 +1626,15 @@ mod grants {
 		}
 	}
 
+	#[tokio::test]
+	async fn a_deploy_that_fits_starts_an_oversized_environment() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting_with_scale_limits(&till)).await;
+			grants::a_deploy_that_fits_starts_an_oversized_environment(&app).await;
+		}
+	}
+
 	#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 	async fn concurrent_grant_and_invite_mutations_retry_unique_races() {
 		if let Some((_postgres, db)) = db().await {

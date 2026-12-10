@@ -857,8 +857,9 @@ pub(crate) async fn refuse_over_cap(
 		format!(
 			"spend_cap_reached: `{}`'s usage this month ({month}) has reached its spend cap \
 			 beyond what the `{}` plan includes; an owner or a billing member can see it with \
-			 `usage` and raise it with `set_spend_cap`. Its environments stay stopped until the \
-			 cap is raised or next month begins; their data, domains and secrets are kept",
+			 `lk cloud usage` and raise the cap in the console's Billing. Nothing new ships, and \
+			 its environments stay stopped until the cap is raised or next month begins. Their \
+			 data, domains and secrets are kept",
 			organization.slug, plan.id
 		)
 	}))
@@ -1307,8 +1308,9 @@ pub(crate) async fn refuse_plan_limits_for_live(
 		cluster.facts.0.wakes_sleeping,
 	) {
 		return Err(rpc::Error::conflict(
-			"plan_limit_exceeded: this environment's scale exceeds the organisation's current \
-			 plan limits; upgrade the plan or deploy with a smaller scale",
+			"plan_limit_exceeded: this environment asks for more than the organisation's \
+			 plan allows; change its scale to one the plan allows (`lk cloud env update`), or \
+			 move the organisation to a plan that allows this one, to start it again",
 		));
 	}
 	Ok(())

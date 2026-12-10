@@ -53,6 +53,8 @@ pub enum Section {
 		slug: String,
 		/// The person's role in it.
 		role: Role,
+		/// The environment's name, for the way back to its overview.
+		environment: String,
 	},
 	/// What the environment runs hasn't loaded.
 	Loading,
@@ -103,6 +105,7 @@ impl Section {
 				organization: place.organization.name.clone(),
 				slug: place.organization.slug.clone(),
 				role,
+				environment: place.environment.name.clone(),
 			};
 		}
 
@@ -302,6 +305,15 @@ pub enum Kind {
 	Organisations,
 }
 
+/// The overview of `environment` in the project the page is in.
+fn overview_of(console: &Console, environment: &str) -> String {
+	let navigation = console.navigation();
+	let route = leptoskit::reactive::untrack(|| navigation.current());
+	crate::console::project_in(&route).map_or_else(String::new, |(organization, project)| {
+		format!("/{organization}/{project}/{environment}")
+	})
+}
+
 /// The page for `section`, with `screen` drawing the app's own once the
 /// console can reach it.
 pub fn view(
@@ -317,6 +329,7 @@ pub fn view(
 			organization,
 			slug,
 			role,
+			environment,
 		} => {
 			let what = match kind {
 				Kind::Users => "users",
@@ -341,12 +354,22 @@ pub fn view(
 								.class(style::SECONDARY),
 							),
 					)
-					// Who they are is on the organisation's Members tab, as
-					// Billing says too.
-					.child(crate::components::link(
-						"See who they are in Organisation settings →",
-						format!("/{slug}/settings/organization"),
-					)),
+					// The way back first: a viewer has no section tabs, and a
+					// phone's back arrow goes to the project. Who may see the
+					// users is on the organisation's Members tab, as Billing
+					// says too.
+					.child(
+						View()
+							.class("flex-col")
+							.child(crate::components::link(
+								format!("{environment}'s overview →"),
+								overview_of(&console, environment),
+							))
+							.child(crate::components::link(
+								"See the members and their roles in Organisation settings →",
+								format!("/{slug}/settings/organization"),
+							)),
+					),
 			]
 		}
 		Section::Loading => vec![super::loading(
@@ -416,7 +439,7 @@ pub fn view(
 			let name = &environment.name;
 			let (title, sentence) = if *failed {
 				(
-					format!("{name} is down: its app failed"),
+					format!("{name} is down: the app failed"),
 					format!(
 						"The console reads {name}'s {what} from the app, and the app's process \
 						 failed. Its {what} show here once it runs again; the overview says why it \
@@ -441,8 +464,8 @@ pub fn view(
 					),
 					format!(
 						"The console reads {name}'s {what} from the app, and the cloud has stopped \
-						 {name}. Its {what} show here once it runs; the overview says what starts \
-						 it."
+						 {name}. Its {what} show here once it runs again; the overview says what \
+						 starts it."
 					),
 				)
 			};
@@ -452,11 +475,7 @@ pub fn view(
 			} else {
 				crate::components::Tone::Bad
 			};
-			let navigation = console.navigation();
-			let route = leptoskit::reactive::untrack(|| navigation.current());
-			let overview = crate::console::project_in(&route).map_or_else(String::new, |(organization, project)| {
-				format!("/{organization}/{project}/{}", environment.name)
-			});
+			let overview = overview_of(&console, &environment.name);
 			vec![
 				// No landmark or named group: the page's one card, named by
 				// its heading, so its title is said once.

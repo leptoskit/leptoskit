@@ -190,7 +190,7 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 			explain_launch: true,
 		}
 		.build(console.copied),
-		// Then what the plan includes, in its own well, and from 768px the
+		// Then what the plan includes, on its own card, and from 768px the
 		// other way in, as an organisation with no projects has them. The
 		// way on is under the greeting, once.
 		crate::components::plan_terms(&state.plan),

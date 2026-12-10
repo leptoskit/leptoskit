@@ -104,8 +104,10 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 			View()
 				.class("flex-col gap-2 w-full")
 				.child(
+					// Refresh's words on the title's baseline.
 					View()
 						.class("flex-row flex-wrap items-start gap-x-3 gap-y-4 w-full")
+						.test_id("pair")
 						.child(
 							Heading(1, "Operator")
 								.class(style::PAGE_TITLE)
@@ -196,7 +198,6 @@ fn refresh(console: &Console) -> Element {
 	});
 
 	View()
-		.class("-my-1")
 		.child(focus_ring(console.focus, "operator-refresh", button))
 		.child(
 			Status(match now {
@@ -1112,7 +1113,7 @@ fn invite_row(
 			.child(
 				View()
 					.class("flex-row flex-wrap items-center gap-2")
-					.child(Text(format!("lki_{}…", invite.prefix)).class(style::CODE))
+					.child(Text(format!("lki_{}…", invite.prefix)).class(style::FIGURE))
 					.children(
 						spent.map(|(words, label)| line_stamp(words, label, &id.to_string())),
 					),
@@ -1807,8 +1808,11 @@ fn grant_row(
 			.class("flex-1 flex-col gap-0.5 min-w-[200px]")
 			.child(
 				View()
+					// The slug a figure among words, at their size, as it is on
+					// Your organisations; the pair shares a baseline.
 					.class("flex-row flex-wrap items-center gap-2")
-					.child(Text(organization.clone()).class(style::CODE))
+					.test_id("pair")
+					.child(Text(organization.clone()).class(style::FIGURE))
 					.child(Text(plan.clone()).class(style::BODY))
 					.children(
 						grant

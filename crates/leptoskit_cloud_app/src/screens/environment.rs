@@ -531,9 +531,9 @@ fn in_the_terminal(
 	failed: bool,
 ) -> Element {
 	// At the cap, the cloud refuses a deploy, a rollback and a scale
-	// change until the month turns or the plan or cap changes; over the
-	// plan's limits, a scale change (a deploy that fits starts it again,
-	// as its card says).
+	// change until the month turns or the plan or cap changes. Over the
+	// plan's limits, a scale the plan allows starts it again: its card has
+	// that change, and a deploy whose scale fits does it too.
 	let capped = suspended == Some(SuspendReason::SpendCapReached);
 	let over = suspended == Some(SuspendReason::PlanLimitExceeded);
 	let console = *console;
@@ -555,8 +555,8 @@ fn in_the_terminal(
 			"Ship a new version from the app's folder, once it's linked",
 			vec![format!("lk cloud deploy{environment}")],
 		);
-		// Over the plan's limits, the stopped card has the deploy.
-		if !capped && !over {
+		// At the cap nothing new ships.
+		if !capped {
 			rows.push(if suspended.is_some() {
 				deploy
 			} else {
@@ -564,10 +564,15 @@ fn in_the_terminal(
 			});
 		}
 		// A failed process has its logs and the way back on its card.
-		// Stopped, nothing writes: its last lines, not a stream that waits.
+		// Stopped, nothing writes: the last lines it wrote, from a week's
+		// window (the default is the last hour, which has none), not a
+		// stream that waits.
 		if !failed {
 			rows.push(if suspended.is_some() {
-				TerminalRow::new("Read its last logs", vec![here("lk cloud logs")])
+				TerminalRow::new(
+					"Read the last lines it logged before it stopped",
+					vec![here("lk cloud logs --since-minutes 10080")],
+				)
 			} else {
 				TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")])
 			});
@@ -579,20 +584,40 @@ fn in_the_terminal(
 			"Keep a secret, read from a variable in your shell",
 			vec![here("lk cloud secret set <NAME> --from-env <VARIABLE>")],
 		),
-		TerminalRow::new(
+	]);
+	// A plan with no custom domains says so, and where another plan is,
+	// rather than offer a command the cloud refuses.
+	let plan = super::plan_of(&console, &organization);
+	rows.push(match plan.filter(|plan| plan.limits.custom_domains == Some(0)) {
+		Some(plan) => TerminalRow {
+			what: format!(
+				"Custom domains come with another plan: {} has none, and the app keeps its own \
+				 address.",
+				plan.name
+			),
+			commands: Vec::new(),
+			link: Some((
+				"Billing →".to_owned(),
+				format!("/{organization}/settings/billing"),
+			)),
+			danger: false,
+			pinned: false,
+		},
+		None => TerminalRow::new(
 			"Add a domain: it prints the DNS records to set; once they're up, verify it",
 			vec![
 				here("lk cloud domain add <hostname>"),
 				here("lk cloud domain verify <hostname>"),
 			],
 		),
-	]);
+	});
 	if shipped && !failed && !capped {
 		rows.push(TerminalRow::new(
 			"Go back to an earlier deployment that ran: find its number, then roll back",
 			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
 		));
 	}
+	// Over the plan's limits, its card has the scale change.
 	if !capped && !over {
 		rows.push(super::scale_row(&console, &organization, &environment.name, "its", |command| {
 			super::command_here(&console, None, command)
@@ -622,9 +647,6 @@ fn in_the_terminal(
 		if capped {
 			"These work from any folder. Variables, secrets and domains take effect at the next \
 			 deployment, once it can ship again."
-		} else if over {
-			"These work from any folder. Variables, secrets and domains take effect at the next \
-			 deployment: the one that starts it again."
 		} else if shipped {
 			"Deploy runs in the app's folder; the rest work from any folder. Variables, secrets \
 			 and domains take effect at the next deployment."
@@ -846,7 +868,7 @@ fn scale_facts(environment: &EnvironmentSummary, shipped: bool, runs: bool) -> V
 
 			View()
 				.class("flex-col gap-2")
-				.children(several.then(|| Text(name.to_owned()).class(style::CODE)))
+				.children(several.then(|| Text(name.to_owned()).class(style::FIGURE)))
 				.child(
 					// Its labels share a baseline, and so do its values, though a
 					// size is in mono and the others in the hand: from 640px the
@@ -929,7 +951,9 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 		Some(hostname) => {
 			// While the cloud has it stopped, or its app is down, the
 			// address answers nothing: it's said in a sentence, in the
-			// state's own word, not linked.
+			// state's own word, not linked, the address a figure in the
+			// mono face at the sentence's size, as a value standing among
+			// words is, not a chip of code.
 			let silent = match status.suspended {
 				Some(SuspendReason::IdleHibernation) => Some("while it's hibernating"),
 				Some(_) => Some("while it's stopped"),
@@ -937,10 +961,16 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 				None => None,
 			};
 			let mut front = vec![if let Some(silent) = silent {
-				crate::components::prose(
-					&format!("`{hostname}` isn't answering {silent}."),
-					style::SECONDARY,
-				)
+				View()
+					.class("max-w-[560px] flex-row flex-wrap gap-x-1")
+					.test_id("prose")
+					.child(Text(hostname.to_owned()).class(style::FIGURE_INLINE).test_id("address"))
+					.child(
+						Text(crate::components::glue_last(&format!(
+							" isn't answering {silent}."
+						)))
+						.class(style::SECONDARY),
+					)
 			} else {
 				crate::components::link_code(format!("{hostname} ↗"), format!("https://{hostname}"))
 			}];
@@ -989,7 +1019,9 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 									environment,
 									process,
 									several,
-									first_failed == Some(index),
+									// Rolling back is a deploy's to make.
+									first_failed == Some(index)
+										&& page.organization.role.allows(Permission::Deploy),
 								))
 						})),
 				);
@@ -1129,7 +1161,7 @@ fn stopped(
 			vec![
 				Text(who.to_owned()).class(style::SECONDARY),
 				link(
-					"See who they are in Organisation settings →",
+					"See the members and their roles in Organisation settings →",
 					format!("/{}/settings/organization", organization.slug),
 				),
 			]
@@ -1177,25 +1209,27 @@ fn stopped(
 			.collect()
 		}
 		SuspendReason::PlanLimitExceeded => {
-			// The cloud refuses a scale change while it's stopped: a
-			// deployment whose scale fits, in `[cloud.environments]`,
-			// starts it again. What fits is the plan's to say.
-			let deploy = format!(
-				"lk cloud deploy{}",
-				super::named(environment)
-					.map_or_else(String::new, |name| format!(" --environment {name}"))
-			);
-			let allows = console
-				.billing
-				.plans
-				.data()
-				.and_then(|plans| {
-					plans
-						.plans
-						.into_iter()
-						.find(|offered| offered.id == organization.plan)
-				})
+			// A scale the plan allows starts it again: the scale change
+			// releases it at once (a deployment whose own scale fits does
+			// too). What fits is the plan's to say.
+			let offered = console.billing.plans.data().and_then(|plans| {
+				plans
+					.plans
+					.into_iter()
+					.find(|offered| offered.id == organization.plan)
+			});
+			let allows = offered
+				.as_ref()
 				.and_then(|offered| super::scale_limits(&offered.limits));
+			let fits = offered.as_ref().map_or_else(
+				|| "--size xs --min 0 --max 1 --sleep when-idle".to_owned(),
+				|offered| super::fitting_scale(&offered.limits),
+			);
+			let scale = super::command_here(
+				console,
+				None,
+				&format!("lk cloud env update {name} {fits}", name = environment.name),
+			);
 			let why = allows.map_or_else(
 				|| {
 					format!(
@@ -1210,30 +1244,36 @@ fn stopped(
 					)
 				},
 			);
-			let or_plan = if granted {
+			let or_plan = if granted && page.operator {
+				format!(" You or another operator can also grant {org} another plan.")
+			} else if granted {
 				format!(" This cloud's operators can also grant {org} another plan.")
 			} else {
-				format!(", or move {org} to another plan.")
+				format!(" Or move {org} to a plan that allows more.")
 			};
+			// The scale is changed by those who may change it; anyone else
+			// is told who does.
+			let rescales = organization.role.allows(Permission::ManageEnvironments);
 			std::iter::once(crate::components::prose(
-				&format!(
-					"{why} Deploy it again with a scale that fits, under \
-					 `[cloud.environments.{name}]` in `leptoskit.toml`, to start it{or_plan}",
-					name = environment.name,
-					or_plan = if granted {
-						format!(".{or_plan}")
-					} else {
-						or_plan
-					},
-				),
+				&if rescales {
+					format!(
+						"{why} Change its scale to one {plan} allows and it starts again; a \
+						 deployment that asks for one in `leptoskit.toml` starts it too.{or_plan}"
+					)
+				} else {
+					format!(
+						"{why} It starts again once an owner, an admin or a developer changes its \
+						 scale to one {plan} allows.{or_plan}"
+					)
+				},
 				style::SECONDARY,
 			))
-			.chain(std::iter::once(
+			.chain(rescales.then(|| {
 				View()
 					.class("flex-col gap-2")
-					.child(Text("From the app's folder, once its scale fits").class(style::LABEL))
-					.child(CommandLine { command: deploy }.build(console.copied)),
-			))
+					.child(Text("Change its scale, from any folder").class(style::LABEL))
+					.child(CommandLine { command: scale }.build(console.copied))
+			}))
 			.chain(onward(
 				format!("Change {org}'s plan in Billing →"),
 				"Owners and billing members change the plan.",
@@ -1245,15 +1285,19 @@ fn stopped(
 				"It went unused for a long time, so the cloud hibernated it. A visit won't wake it; \
 				 its data, domains and secrets are kept.",
 			),
-			View()
-				.class("flex-col gap-2")
-				.child(Text("Wake it").class(style::LABEL))
-				.child(
-					CommandLine {
-						command: super::command_here(console, Some(environment), "lk cloud env wake"),
-					}
-					.build(console.copied),
-				),
+			if organization.role.allows(Permission::Deploy) {
+				View()
+					.class("flex-col gap-2")
+					.child(Text("Wake it").class(style::LABEL))
+					.child(
+						CommandLine {
+							command: super::command_here(console, Some(environment), "lk cloud env wake"),
+						}
+						.build(console.copied),
+					)
+			} else {
+				said("Owners, admins and developers wake it.")
+			},
 		],
 	}
 }
@@ -1297,7 +1341,7 @@ fn failed_logs(
 			.child(step("Its logs say why", vec![here(&command)]))
 			.children(way_back.then(|| {
 				step(
-					"Or go back to a deployment that ran: find its number, then roll back",
+					"Or go back to an earlier deployment that ran: find its number, then roll back",
 					vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
 				)
 			})),

@@ -369,6 +369,7 @@ pub(crate) fn terminal_card(
 	};
 	let toggle = Pressable(words.clone())
 		.class(style::BUTTON_QUIET)
+		.class(style::PRESS)
 		.aria_expanded(is_shown)
 		.aria_controls([list_id.clone()])
 		.on_press(move || shown.set(!shown.get_untracked()))
@@ -539,10 +540,22 @@ pub(crate) fn scale_limits(limits: &leptoskit_cloud::billing::PlanLimits) -> Opt
 		Size::S => "size `xs` or `s`".to_owned(),
 		largest => format!("sizes `xs` to `{largest}`"),
 	});
-	let instances = limits.max_replicas.map(|most| match most {
-		1 => "one instance".to_owned(),
-		most => format!("up to {most} instances"),
-	});
+	// A plan that asks for sleep says so with its instances, so a scale
+	// that stays awake reads as what's over.
+	let sleeps = |one: bool| {
+		match (limits.require_sleep, one) {
+			(false, _) => "",
+			(true, true) => " that sleeps when idle",
+			(true, false) => " that sleep when idle",
+		}
+	};
+	let instances = match limits.max_replicas {
+		Some(1) => Some(format!("one instance{}", sleeps(true))),
+		Some(most) => Some(format!("up to {most} instances{}", sleeps(false))),
+		None => limits
+			.require_sleep
+			.then(|| format!("instances{}", sleeps(false))),
+	};
 	match (sizes, instances) {
 		(Some(sizes), Some(instances)) => Some(format!("{sizes} and {instances}")),
 		(Some(one), None) | (None, Some(one)) => Some(one),
@@ -565,29 +578,11 @@ pub(crate) fn scale_row(
 ) -> TerminalRow {
 	use leptoskit_cloud::size::Size;
 
-	let plan = console
-		.whoami
-		.data()
-		.and_then(|me| {
-			me.organizations
-				.into_iter()
-				.find(|org| org.slug == organization)
-				.map(|org| org.plan)
-		})
-		.and_then(|plan| {
-			console
-				.billing
-				.plans
-				.data()?
-				.plans
-				.into_iter()
-				.find(|offered| offered.id == plan)
-		});
-	let Some(plan) = plan else {
+	let Some(plan) = plan_of(console, organization) else {
 		return TerminalRow::new(
 			format!("Change {whose} scale: sizes run from `xs` to `xl`"),
 			vec![command(&format!(
-				"lk cloud env update {environment} --size m --min 1 --max 3"
+				"lk cloud env update {environment} --size m --min 1 --max 3 --sleep never"
 			))],
 		);
 	};
@@ -616,19 +611,80 @@ pub(crate) fn scale_row(
 		};
 	}
 
-	let size = largest.min(Size::M);
-	let least = u32::from(!limits.require_sleep);
-	// Two sizes are named as two, not as a range.
-	let sizes = if largest == Size::S {
-		"the sizes are `xs` and `s`".to_owned()
-	} else {
-		format!("sizes run from `xs` to `{largest}`")
-	};
+	let scale = fitting_scale(&limits);
+	// What the plan allows, in the words Billing's plan card uses, its
+	// sleep included, so the example's `--sleep` reads as asked for.
+	let what = scale_limits(&limits).map_or_else(
+		|| format!("Change {whose} scale: on {}, sizes run from `xs` to `{largest}`", plan.name),
+		|allowed| format!("Change {whose} scale: {} allows {allowed}", plan.name),
+	);
 	TerminalRow::new(
-		format!("Change {whose} scale: on {}, {sizes}", plan.name),
-		vec![command(&format!(
-			"lk cloud env update {environment} --size {size} --min {least} --max {most}"
-		))],
+		what,
+		vec![command(&format!("lk cloud env update {environment} {scale}"))],
+	)
+}
+
+/// What a plan allows, as a sentence for its card: each process's scale,
+/// then its projects and custom domains, or `None` for a plan with no
+/// limits. Billing says it, so the scale card and the refusals that send
+/// people there name limits they can find.
+pub(crate) fn plan_allows(limits: &leptoskit_cloud::billing::PlanLimits) -> Option<String> {
+	let count = |number: u64, one: &str, many: &str| {
+		format!("{number} {}", if number == 1 { one } else { many })
+	};
+	let mut parts = Vec::new();
+	if let Some(scale) = scale_limits(limits) {
+		parts.push(format!("{scale} for each process"));
+	}
+	if let Some(projects) = limits.projects {
+		parts.push(format!("up to {}", count(projects, "project", "projects")));
+	}
+	match limits.custom_domains {
+		Some(0) => parts.push("no custom domains".to_owned()),
+		Some(domains) => parts.push(format!(
+			"up to {}",
+			count(domains, "custom domain", "custom domains")
+		)),
+		None => {}
+	}
+	let last = parts.pop()?;
+	Some(if parts.is_empty() {
+		format!("It allows {last}.")
+	} else {
+		format!("It allows {}, and {last}.", parts.join(", "))
+	})
+}
+
+/// The plan `organization` is on, once the console knows it and the plans.
+pub(crate) fn plan_of(
+	console: &Console,
+	organization: &str,
+) -> Option<leptoskit_cloud::billing::PlanSummary> {
+	let plan = console.whoami.data()?.organizations.into_iter().find(|org| org.slug == organization)?.plan;
+	console
+		.billing
+		.plans
+		.data()?
+		.plans
+		.into_iter()
+		.find(|offered| offered.id == plan)
+}
+
+/// A scale `limits` allows, as `lk cloud env update` takes it: the size
+/// (`m` at most, for an example), the fewest instances (none, so it sleeps,
+/// when the plan asks for that), the most (three at most), and the sleep
+/// that goes with the fewest, written out, as the command keeps an
+/// environment's own sleep otherwise and refuses one that doesn't match.
+pub(crate) fn fitting_scale(limits: &leptoskit_cloud::billing::PlanLimits) -> String {
+	use leptoskit_cloud::size::Size;
+
+	let largest = limits.max_size.unwrap_or(Size::Xl);
+	let least = u32::from(!limits.require_sleep);
+	format!(
+		"--size {} --min {least} --max {} --sleep {}",
+		largest.min(Size::M),
+		limits.max_replicas.unwrap_or(3).min(3),
+		if least == 0 { "when-idle" } else { "never" },
 	)
 }
 

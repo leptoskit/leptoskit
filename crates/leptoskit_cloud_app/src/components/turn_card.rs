@@ -171,6 +171,7 @@ impl Turned {
 pub fn mint_tab(drawer: &str, source: &str) -> Element {
 	Pressable(format!("Workings: {source}"))
 		.class(style::MINT_TAB)
+		.class(style::PRESS)
 		.test_id(format!("workings-tab:{drawer}"))
 		.child(
 			View()
@@ -356,6 +357,7 @@ impl TurnCard {
 		let focus_id = self.id.clone();
 		let back = Pressable(format!("Turn back: {}", self.subject()))
 			.class(style::MINT_TAB)
+		.class(style::PRESS)
 			.test_id(format!("turn-back:{}", self.id))
 			.on_press(move || turned.turn(&id))
 			.on(NativeEventSlot::Focus, move |_| {
@@ -509,28 +511,27 @@ fn together(title: &str) -> String {
 
 /// A fact on the back of a card, in words: a date, a state, a list.
 pub fn fact(label: &str, value: &str) -> Element {
-	fact_row(label, "pt-1", Text(value.to_owned()).class(style::UNDERSIDE_TEXT))
+	fact_row(label, Text(value.to_owned()).class(style::UNDERSIDE_TEXT))
 }
 
 /// A fact that is a code, a name or a figure, in mono as the terminal
-/// writes it.
+/// writes it, at the words' size, as on the front.
 pub fn fact_code(label: &str, value: &str) -> Element {
-	fact_row(label, "pt-0.5", Text(value.to_owned()).class(style::UNDERSIDE_DATA))
+	fact_row(label, Text(value.to_owned()).class(style::UNDERSIDE_DATA))
 }
 
 /// A label in a fixed column, so every value on a back starts at one edge,
 /// the edge the Scale card's values start at on a phone, and the value,
-/// which wraps within its own column.
-/// `drop` lowers the label so it sits on the value's first baseline, which
-/// is lower beside words at 15px than beside code at 13px.
-fn fact_row(label: &str, drop: &'static str, value: Element) -> Element {
+/// which wraps within its own column. The label sits on the value's first
+/// baseline (`[data-testid=pair]` in `style::document_css`).
+fn fact_row(label: &str, value: Element) -> Element {
 	View()
 		.class("flex-row items-start gap-3")
+		.test_id("pair")
 		.child(
 			Text(label.to_owned())
 				.class(style::UNDERSIDE_LABEL)
-				.class("w-24 shrink-0")
-				.class(drop),
+				.class("w-24 shrink-0"),
 		)
 		.child(value.class("flex-1 min-w-0"))
 }

@@ -330,7 +330,8 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 			)));
 		}
 		return Err(rpc::Error::conflict(format!(
-			"already_subscribed: `{}` has a subscription; change or cancel it with `portal`",
+			"already_subscribed: `{}` has a subscription; change or cancel it in the console's \
+			 Billing",
 			access.organization.slug
 		)));
 	}

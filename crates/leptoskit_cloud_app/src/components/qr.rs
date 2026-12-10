@@ -2,7 +2,6 @@
 //! code made in Rust, on the device. It always comes with the link as text.
 
 use leptoskit::auth::client::qr_code;
-use leptoskit::native::Color;
 use leptoskit::native::PathData;
 use leptoskit::native::Role;
 use leptoskit::native::VectorPath;
@@ -46,7 +45,7 @@ impl QrCode {
 				.class(style::QR_TILE)
 				.role(Role::Img)
 				.accessibility_label(self.label.clone())
-				.path(VectorPath::new(path).fill(Color::rgba(0, 0, 0, 255))),
+				.path(VectorPath::new(path).fill(style::QR_INK)),
 		)
 	}
 }

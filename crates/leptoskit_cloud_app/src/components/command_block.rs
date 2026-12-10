@@ -98,7 +98,7 @@ impl CommandBlock {
 			.test_id("command-block")
 			.child(
 				View()
-					.class("flex-row items-center gap-2 pl-3 pr-1")
+					.class("flex-row items-center gap-2 pl-3 pr-0")
 					.child(
 						Text("Terminal")
 							.class(style::LABEL)
@@ -289,10 +289,18 @@ pub(crate) fn words_in(command: &str, ink: &'static str, quiet: &'static str) ->
 }
 
 /// Copies `text`, then says so for [`COPIED_FOR`]. When the clipboard
-/// refuses, the button says it can't and a note under it says to select
-/// the words by hand, until the next Copy.
+/// refuses, a note under the command says to select the words by hand,
+/// until the next Copy. Pressed again while it still says so, the status
+/// empties for a moment first, so a screen reader hears the second press
+/// too (a polite region set to the words it already holds says nothing).
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
+	use std::sync::atomic::{AtomicU32, Ordering};
+	// Which press is the latest, so an earlier press's timer never clears
+	// a later one's "Copied" early.
+	static PRESSES: AtomicU32 = AtomicU32::new(0);
+	let press = PRESSES.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+	let latest = move || PRESSES.load(Ordering::Relaxed) == press;
 	let text = text.to_owned();
 	leptoskit::reactive::spawn_local(async move {
 		let said = match leptoskit_plugin_clipboard::web::write_text(&text).await {
@@ -300,21 +308,43 @@ pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
 			Err(_) => format!("{REFUSED}{text}"),
 		};
 
-		let refused = said.starts_with(REFUSED);
-		copied.set(Some(said.clone()));
-		// A refusal stays until the next Copy, so its help can be read.
-		if refused {
-			return;
-		}
-		let reset = move || {
-			if copied.with_untracked(|copied| copied.as_deref() == Some(said.as_str())) {
-				copied.set(None);
+		let show = move |said: String| {
+			let refused = said.starts_with(REFUSED);
+			copied.set(Some(said.clone()));
+			// A refusal stays until the next Copy, so its help can be read.
+			if refused {
+				return;
 			}
+			let reset = move || {
+				if latest()
+					&& copied.with_untracked(|copied| copied.as_deref() == Some(said.as_str()))
+				{
+					copied.set(None);
+				}
+			};
+
+			leptoskit::web::set_timeout(reset, COPIED_FOR);
 		};
 
-		leptoskit::web::set_timeout(reset, COPIED_FOR);
+		if copied.with_untracked(|copied| copied.as_deref() == Some(said.as_str())) {
+			copied.set(None);
+			leptoskit::web::set_timeout(
+				move || {
+					if latest() {
+						show(said);
+					}
+				},
+				AGAIN_AFTER,
+			);
+		} else {
+			show(said);
+		}
 	});
 }
+
+/// How long the status stays empty before it says a repeated Copy again.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+const AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Off the browser there's no clipboard to write to: the press only marks
 /// the block copied, which the component tests read.

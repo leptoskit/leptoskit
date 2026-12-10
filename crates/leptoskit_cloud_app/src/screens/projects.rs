@@ -299,7 +299,7 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 		)
 	});
 	let mut lines = lines;
-	// The plan after the steps, in its own well, as on Welcome.
+	// The plan after the steps, on its own card, as on Welcome.
 	lines.push(crate::components::plan_terms(plan));
 	// Then the other way in, and the ways on: inviting people, and on a
 	// phone, which has no rail, switching to another organisation.

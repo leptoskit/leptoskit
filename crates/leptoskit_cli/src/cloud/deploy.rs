@@ -41,6 +41,11 @@ use super::write_link;
 
 /// How often a followed deployment or log stream polls the control plane.
 const POLL: Duration = Duration::from_secs(2);
+/// Lines a page of logs holds when `--limit` isn't given: the server's
+/// own page.
+const LOG_PAGE: u32 = 200;
+/// The most pages `lk cloud logs` reads to reach the end of its window.
+const MAX_LOG_PAGES: usize = 500;
 
 /// Derives control-plane [`AppFacts`] from a loaded `leptoskit.toml`.
 #[must_use]
@@ -496,16 +501,41 @@ pub(super) fn logs(
 	let env_name = environment(args);
 
 	if !follow {
-		return value(context.client.runtime_logs(deployments::RuntimeLogs {
-			organization,
-			project,
-			environment: env_name,
-			process,
-			since_minutes,
-			contains,
-			after: None,
-			limit,
-		})?);
+		// The most recent lines in the window: pages come oldest first, so
+		// read on to the window's end and keep the last page's worth. A
+		// window a week wide, as a stopped environment's is read with,
+		// shows the lines it wrote last, not the week's first.
+		let keep = usize::try_from(limit.unwrap_or(LOG_PAGE)).unwrap_or(usize::MAX);
+		let mut last = std::collections::VecDeque::new();
+		let mut after = None;
+		let mut retention_days = 0;
+		for _ in 0..MAX_LOG_PAGES {
+			let page = context.client.runtime_logs(deployments::RuntimeLogs {
+				organization: organization.clone(),
+				project: project.clone(),
+				environment: env_name.clone(),
+				process: process.clone(),
+				since_minutes,
+				contains: contains.clone(),
+				after,
+				limit,
+			})?;
+			retention_days = page.retention_days;
+			let more = page.next.filter(|_| !page.lines.is_empty());
+			last.extend(page.lines);
+			while last.len() > keep {
+				last.pop_front();
+			}
+			match more {
+				Some(next) => after = Some(next),
+				None => break,
+			}
+		}
+		return value(deployments::LogPage {
+			lines: last.into(),
+			next: None,
+			retention_days,
+		});
 	}
 
 	let mut after = None;

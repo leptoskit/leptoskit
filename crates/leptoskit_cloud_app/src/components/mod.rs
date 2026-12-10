@@ -335,14 +335,17 @@ fn link_in(label: String, href: String, words_class: &'static str) -> Element {
 		.map(|host| format!("On {host}"));
 	// As wide as its words, so its ring and the place a press lands are
 	// the link's, not its column's. In a browser its words are one run of
-	// text, underlined line by line (`style::document_css`).
+	// text, underlined line by line (`style::document_css`). 11px over and
+	// under its words at any length: one line makes a 44px target, and a
+	// link that wraps keeps the space around it that a one-line link has.
 	let pressable = match site {
 		Some(site) => Pressable(words).aria_description(site),
 		None => Pressable(words),
 	};
 	pressable
 		.href(href)
-		.class("min-h-11 max-w-full self-start justify-center cursor-pointer").class(style::PRESS)
+		.class("min-h-11 py-[11px] max-w-full self-start justify-center cursor-pointer")
+		.class(style::PRESS)
 		.child(
 			View()
 				.class(style::LINK_ROW)
@@ -426,6 +429,12 @@ pub fn plain_button(
 				action();
 			}
 		});
+
+	// Words alone fade when pressed, as a link does; the others take the
+	// sunken fill their own classes give them.
+	if kind == Kind::Quiet {
+		button = button.class(style::PRESS);
+	}
 
 	if busy.is_some() {
 		button = button.child(ActivityIndicator(true).aria_hidden(true));
@@ -532,9 +541,12 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 /// inside a word (`[data-testid=held]` is an inline block in a browser).
 pub(crate) fn state_heading(level: u8, title: &str, class: &'static str) -> Element {
 	match title.split_once(": ") {
+		// Named whole, so a screen reader that stops at each run of an
+		// inline block (VoiceOver on iOS) still says one heading.
 		Some((state, why)) => View()
 			.role(leptoskit::native::Role::Heading)
 			.aria_level(u32::from(level))
+			.accessibility_label(title.to_owned())
 			.class(class)
 			.child(Text(format!("{state}: ")))
 			.child(Text(why.to_owned()).test_id("held")),
@@ -604,7 +616,16 @@ fn is_figure(words: &[&str], index: usize) -> bool {
 		&& !index
 			.checked_sub(1)
 			.and_then(|before| words.get(before))
-			.is_some_and(|before| is_month(before) || in_a_date(before))
+			.is_some_and(|before| is_month(before) || (in_a_date(before) && !has_year(before)))
+}
+
+/// Whether a date held in one word ("10 December 2026,") already ends in
+/// its year, so the figure after it, such as a time, is a figure of its own.
+fn has_year(word: &str) -> bool {
+	word.trim_end_matches([',', '.', ';', ':'])
+		.rsplit('\u{a0}')
+		.next()
+		.is_some_and(|year| year.len() == 4 && year.chars().all(|character| character.is_ascii_digit()))
 }
 
 /// A piece of a [`prose`] sentence.
@@ -620,7 +641,7 @@ enum Piece {
 
 /// `text` with its last two words joined by a no-break space, so a line
 /// that wraps never leaves one word alone at the end.
-fn glue_last(text: &str) -> String {
+pub(crate) fn glue_last(text: &str) -> String {
 	match text.trim_end().rsplit_once(' ') {
 		Some((head, last)) if !head.is_empty() => format!("{head}\u{a0}{last}"),
 		_ => text.to_owned(),
@@ -765,8 +786,9 @@ pub(crate) fn amount_line(amount: &str, words: &str) -> Element {
 
 /// An organisation's plan as the first-run pages say it, in the words
 /// Billing uses: what it's on, what a free plan includes each month and
-/// what happens once that's used, and that nothing charges for it. It sits
-/// in its own sunken well, so it reads apart from the page's steps.
+/// what happens once that's used, and that nothing charges for it. It's a
+/// card under the Plan eyebrow, as Billing's plan card is, so it reads
+/// apart from the page's steps and as the same thing Billing shows.
 pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 	// The way past a free plan is a paid one only where the cloud sells
 	// one.
@@ -783,9 +805,12 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 	};
 
 	View()
-		.class(style::WELL)
-		.class("flex-col gap-2 w-full")
+		.class(style::CARD)
+		.class("w-full")
+		.role(leptoskit::native::Role::Region)
+		.accessibility_label("Plan")
 		.test_id("plan-terms")
+		.child(Heading(2, "Plan").class(style::GROUP_LABEL))
 		.child(Text(terms.lead.clone()).class(style::BODY))
 		.children(
 			terms

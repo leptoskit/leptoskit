@@ -1058,7 +1058,7 @@ pub(crate) async fn deploy(
 		}
 		Source::Rollback { .. } => {
 			return Err(rpc::Error::invalid(
-				"source_unavailable: roll back with `rollback`, which checks the database's \
+				"source_unavailable: roll back with `lk cloud rollback`, which checks the database's \
 				 migrations first",
 			));
 		}
@@ -1901,10 +1901,14 @@ fn rescale_processes(
 /// resources/replicas. When the environment has no live deployment yet (or
 /// already has a deployment or restore in flight, or an uncertain schema),
 /// this is a no-op and the saved scale will apply on the next deploy.
-/// A spend-cap or plan-limit suspension holds against a scale edit: it would
-/// queue a release that wakes the environment, and only the sweep's resume
-/// and `wake_environment`, which re-check the limits first, may end those.
-/// An idle hibernation is the one a release may end. The refusal is the one
+/// A spend-cap suspension holds against a scale edit: it would queue a
+/// release that wakes the environment, and only the sweep's resume and
+/// `wake_environment`, which re-check the cap first, may end it. A plan
+/// limit ends here: `update_environment` refused a scale the plan doesn't
+/// allow before it saved this one, so the release that applies it starts
+/// the environment again within the plan, as the refusals say ("change its
+/// scale to one the plan allows"); the answer is `true` then. An idle
+/// hibernation is one a release may end too. The cap's refusal is the one
 /// `wake_environment` gives, and a scale edit takes no other operation's
 /// turn.
 ///
@@ -1915,21 +1919,16 @@ async fn refuse_suspended_scale(
 	tx: &Tx,
 	placement: &Placement,
 	environment: &Environment,
-) -> rpc::Result<()> {
+) -> rpc::Result<bool> {
+	let lifts = placement.suspended_reason.as_deref() == Some("plan_limit_exceeded");
 	match placement.suspended_reason.as_deref() {
-		None | Some("idle_hibernation") => {}
+		None | Some("idle_hibernation" | "plan_limit_exceeded") => {}
 		Some("spend_cap_reached") => {
 			return Err(rpc::Error::conflict(
 				"spend_cap_reached: the organisation has used what its plan and its cap allow \
 				 this month; this environment starts again next month, or once its plan or its \
-				 cap allows more (`usage` shows which)",
-			));
-		}
-		Some("plan_limit_exceeded") => {
-			return Err(rpc::Error::conflict(
-				"plan_limit_exceeded: this environment asks for more than the organisation's \
-				 plan allows; deploy it with a scale the plan allows, or move the organisation \
-				 to a plan that allows this one, to start it again",
+				 cap allows more (owners, admins and billing members see which in Billing, or with \
+				 `lk cloud usage`)",
 			));
 		}
 		Some(other) => {
@@ -1943,7 +1942,7 @@ async fn refuse_suspended_scale(
 			"deployment_in_flight: another operation is already running for this environment",
 		));
 	}
-	Ok(())
+	Ok(lifts)
 }
 
 pub(crate) async fn apply_live_scale(
@@ -1971,7 +1970,7 @@ pub(crate) async fn apply_live_scale(
 	{
 		return Ok(());
 	}
-	let Some(placement) = Placement::query()
+	let Some(mut placement) = Placement::query()
 		.filter(|row| row.environment_id.eq(environment_id))
 		.first(cx.tx())
 		.await?
@@ -1979,7 +1978,7 @@ pub(crate) async fn apply_live_scale(
 	else {
 		return Ok(());
 	};
-	refuse_suspended_scale(cx.tx(), &placement, environment).await?;
+	let lifts = refuse_suspended_scale(cx.tx(), &placement, environment).await?;
 	let (Some(build), Some(mut spec)) = (live.build.0.clone(), live.spec.0.clone()) else {
 		return Ok(());
 	};
@@ -2101,6 +2100,12 @@ pub(crate) async fn apply_live_scale(
 		},
 	)
 	.await?;
+	// Stopped over the plan's limits, the release that applies a scale the
+	// plan allows starts it again, as `wake_environment`'s does.
+	if lifts {
+		placement.suspended_reason = None;
+		placement.save(cx.tx()).await?;
+	}
 	let waker = services.clone();
 	cx.after_commit(async move { jobs::wake(&waker) });
 	Ok(())
@@ -2598,26 +2603,53 @@ pub(crate) async fn release_claimed(tx: &Tx, job: &Job, attempt: u32) -> rpc::Re
 }
 
 /// Why a finished build may not release: the sweep suspended its placement
-/// for a spend cap or a plan limit while it ran. Queueing its release would
-/// wake the environment, and only the sweep's resume and
-/// `wake_environment`, which re-check the limits first, may end those
-/// suspensions. An idle hibernation is the one a release may end.
+/// for a spend cap, or for a plan limit its own scale still passes, while it
+/// ran or before. Queueing its release would wake the environment, and only
+/// the sweep's resume and `wake_environment`, which re-check the limits
+/// first, may end those suspensions. An idle hibernation is the one a
+/// release may end; a plan limit ends here too when the new deployment's
+/// scale fits the plan as it is now (`deploy` refused it otherwise), as
+/// the refusals say ("change its scale to one the plan allows"): its
+/// release starts the environment again, as `wake_environment`'s does.
 async fn suspended_build_blocker(
 	tx: &Tx,
-	environment: Id<Environment>,
-) -> leptoskit_db::Result<Option<(String, Blocker)>> {
-	let placement = Placement::query()
-		.filter(|placement| placement.environment_id.eq(environment))
+	shipping: &Shipping,
+	deployment: &Deployment,
+) -> rpc::Result<Option<(String, Blocker)>> {
+	let environment_id = deployment.environment_id;
+	let mut placement = Placement::query()
+		.filter(|placement| placement.environment_id.eq(environment_id))
 		.one(tx)
 		.await?;
-	Ok(placement
-		.suspended_reason
-		.as_deref()
-		.and_then(|reason| match reason {
-			"spend_cap_reached" => Some((reason.to_owned(), Blocker::SpendCapReached)),
-			"plan_limit_exceeded" => Some((reason.to_owned(), Blocker::QuotaExceeded)),
-			_ => None,
-		}))
+	match placement.suspended_reason.as_deref() {
+		Some(reason @ "spend_cap_reached") => {
+			Ok(Some((reason.to_owned(), Blocker::SpendCapReached)))
+		}
+		Some(reason @ "plan_limit_exceeded") => {
+			let organization = Org::one(tx, deployment.organization_id).await?;
+			let environment = Environment::query()
+				.filter(|environment| environment.id.eq(environment_id))
+				.one(tx)
+				.await?;
+			let fits = super::billing::refuse_plan_limits_for_live(
+				tx,
+				shipping,
+				&organization,
+				&environment,
+				&placement,
+				deployment,
+			)
+			.await
+			.is_ok();
+			if !fits {
+				return Ok(Some((reason.to_owned(), Blocker::QuotaExceeded)));
+			}
+			placement.suspended_reason = None;
+			placement.save(tx).await?;
+			Ok(None)
+		}
+		_ => Ok(None),
+	}
 }
 
 /// What a build's outcome does to its deployment. A deployment that was
@@ -2631,6 +2663,7 @@ pub(crate) async fn build_finished(
 	job: &Job,
 	outcome: &BuildOutcome,
 	issuer: &str,
+	shipping: &Shipping,
 ) -> rpc::Result<()> {
 	let Some(mut changing) = changing_for(tx, job).await? else {
 		return Ok(());
@@ -2659,7 +2692,7 @@ pub(crate) async fn build_finished(
 			// refuses with, instead of queueing a release past the
 			// suspension.
 			if let Some((reason, blocker)) =
-				suspended_build_blocker(tx, changing.row.environment_id).await?
+				suspended_build_blocker(tx, shipping, &changing.row).await?
 			{
 				changing.stamp(
 					&LineKind::Server,
@@ -3110,14 +3143,15 @@ pub(crate) async fn wake_environment(
 			return Err(rpc::Error::conflict(
 				"spend_cap_reached: the organisation has used what its plan and its cap allow \
 				 this month; this environment starts again next month, or once its plan or its \
-				 cap allows more (`usage` shows which)",
+				 cap allows more (owners, admins and billing members see which in Billing, or with \
+				 `lk cloud usage`)",
 			));
 		}
 		Some("plan_limit_exceeded") => {
 			return Err(rpc::Error::conflict(
 				"plan_limit_exceeded: this environment asks for more than the organisation's \
-				 plan allows; deploy it with a scale the plan allows, or move the organisation \
-				 to a plan that allows this one, to start it again",
+				 plan allows; change its scale to one the plan allows (`lk cloud env update`), \
+				 or move the organisation to a plan that allows this one, to start it again",
 			));
 		}
 		Some("idle_hibernation") => {}
@@ -3285,7 +3319,9 @@ fn migrations_pending(changing: &Changing) -> bool {
 
 /// Clears a placement's suspension only when it was an idle hibernation.
 /// Spend-cap and plan-limit suspensions belong to the sweep's resume and
-/// `wake_environment`, which re-check the limits before queueing a resume.
+/// `wake_environment`, which re-check the limits before queueing a resume;
+/// a plan limit ends too when a scale edit or a build that fits the plan
+/// queues its release (`apply_live_scale`, `suspended_build_blocker`).
 fn wake_if_idle_hibernation(placement: &mut Placement) {
 	if placement
 		.suspended_reason

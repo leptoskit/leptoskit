@@ -276,7 +276,7 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 					// anyone to for them.
 					.children((*sells != Some(false)).then(|| {
 						crate::components::link(
-							"See who they are in Organisation settings →",
+							"See the members and their roles in Organisation settings →",
 							format!("/{}/settings/organization", organization.slug),
 						)
 					})),
@@ -425,6 +425,15 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		if offered.monthly == Some(0) && subscription.grant.is_none() && !used_up {
 			lines.push(Text(crate::data::USED_UP).class(style::SECONDARY));
 		}
+	}
+
+	// What the plan allows, so the limits a stopped environment's card and
+	// the refusals name are here to read.
+	if let Some(allows) = offered
+		.as_ref()
+		.and_then(|(_, offered)| super::plan_allows(&offered.limits))
+	{
+		lines.push(crate::components::prose(&allows, style::SECONDARY));
 	}
 
 	if let Some((tone, sentence)) = standing(subscription, &crate::data::free_plan(plans)) {
@@ -787,7 +796,7 @@ fn solana_details(solana: &leptoskit_cloud::billing::SolanaSubscriptionInfo) -> 
 			.child(Text(label.to_owned()).class(style::LABEL).class("w-24 shrink-0"))
 			.child(
 				Text(value.to_owned())
-					.class(style::CODE)
+					.class(style::FIGURE)
 					.class("flex-1 min-w-0")
 					.test_id("address"),
 			)
@@ -1771,16 +1780,18 @@ fn rows(lines: Vec<(String, String, String)>, name: &str, subtotal: Option<usize
 				.role(Role::ListItem)
 				.class("flex-col w-full")
 				// The amount keeps its column at the right at every width: a
-				// line's words and quantity wrap beside it, never under it.
-				// Words and amount share a baseline, though their faces
-				// differ (`[data-testid=receipt-row]`).
+				// line's words wrap beside it, never under it, and its
+				// quantity always sits on a quiet line of its own under the
+				// words, so every line's quantity starts at one edge. Words
+				// and amount share a baseline, though their faces differ
+				// (`[data-testid=receipt-row]`).
 				.child(
 					View()
 						.class("flex-row items-start gap-3 py-2")
 						.test_id("receipt-row")
 						.child(
 							View()
-								.class("flex-1 min-w-0 flex-row flex-wrap items-center gap-x-3 gap-y-0.5")
+								.class("flex-1 min-w-0 flex-col gap-0.5")
 								.child(crate::components::prose(&label, style::BODY).class("min-w-0 shrink"))
 								// Its count in the mono figures facts use, its unit
 								// in words.
@@ -1856,7 +1867,8 @@ fn month(period: &str) -> String {
 		.split_once('-')
 		.and_then(|(year, month)| {
 			let index = month.parse::<usize>().ok()?.checked_sub(1)?;
-			Some(format!("{} {year}", MONTHS.get(index)?))
+			// The month and its year stay on one line, as dates do.
+			Some(format!("{}\u{a0}{year}", MONTHS.get(index)?))
 		})
 		.unwrap_or_else(|| period.to_owned())
 }
@@ -2082,7 +2094,7 @@ mod tests {
 
 	#[test]
 	fn periods_and_counts_read_as_words() {
-		assert_eq!(month("2026-11"), "November 2026");
+		assert_eq!(month("2026-11"), "November\u{a0}2026");
 		assert_eq!(month("2026-13"), "2026-13");
 		assert_eq!(count(1_140), "1,140");
 		assert_eq!(count(12), "12");

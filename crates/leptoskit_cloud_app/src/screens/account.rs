@@ -30,8 +30,9 @@ use crate::routes::Navigation;
 #[must_use]
 pub fn date(at: &leptoskit::db::Timestamp) -> String {
 	// The month in words, as a sentence's "until 1 January" has it, the day
-	// held to it so the two never part (`data::next_month`).
-	at.format("%-d\u{a0}%B %Y").to_string()
+	// and the year held to it so a date never parts on a narrow screen
+	// (`data::next_month`).
+	at.format("%-d\u{a0}%B\u{a0}%Y").to_string()
 }
 
 /// How the drop-in screens look in the console. Their colours are the
@@ -167,12 +168,15 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			"self-start border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] \
 			 hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]"
 		}
-		// 16px on a phone, so iOS doesn't zoom in on focus.
-		Part::Input => {
-			"border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] text-base \
-			 md:text-[15px]"
+		// 15px, the body size; a touch screen's fields are 16px
+		// (`style::document_css`), so iOS doesn't zoom in on focus.
+		Part::Input => "border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] text-[15px]",
+		// A code to type is an identifier: the mono face at the same size,
+		// as the console sets a code among facts (`style::FIGURE`).
+		Part::CodeInput => {
+			"border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] text-[15px] \
+			 font-[var(--cloud-font-mono)]"
 		}
-		Part::CodeInput => "border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)]",
 		// Links: ink words on the coral line, as the console's own.
 		// Pressed, a link fades as the console's do; the footer's link is
 		// words inside a pressable, which can't take a pressed look.
@@ -225,11 +229,15 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			"rounded-lg text-[15px] text-[var(--cloud-bad)] hover:bg-[var(--cloud-sunken)] \
 			 active:bg-[var(--cloud-sunken)]"
 		}
-		// A secret in a well, as the console's commands are.
+		// A secret in a well, as the console's commands are, at the size an
+		// identifier standing alone is (`style::FIGURE`).
 		Part::Secret => {
 			"rounded-lg bg-[var(--cloud-sunken)] px-3 py-2 font-[var(--cloud-font-mono)] \
-			 text-[13px] leading-relaxed tracking-normal text-[var(--cloud-ink)]"
+			 text-[15px] leading-relaxed tracking-normal text-[var(--cloud-ink)]"
 		}
+		// The QR code on the console's own tile: white in both appearances,
+		// the size the console's own code is.
+		Part::QrCode => crate::style::QR_TILE,
 		Part::SectionTitle => crate::style::CARD_TITLE,
 		Part::Avatar | Part::OrganizationLogo => {
 			"border border-[var(--cloud-line)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]"
