@@ -618,7 +618,7 @@ impl Bridge {
 
 		#[cfg(feature = "devtools")]
 		if let Some(trace) = &mut slot.trace {
-			trace.answered(result.as_ref().ok().map(Bytes::len));
+			trace.answered(result.as_ref().map(Bytes::len).map_err(|error| *error));
 		}
 
 		slot.call = Some(Call::Ready(ReadyReply { result, lease }));

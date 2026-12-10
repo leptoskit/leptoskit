@@ -29,13 +29,21 @@
 //! On the host, for tests, commands, editor links, and desktop connection
 //! requests are recorded instead.
 
+pub use imp::CAN_COPY;
+pub use imp::copy;
 pub use imp::open;
 pub use imp::reconnect;
 pub use imp::refresh_now;
 pub use imp::retry;
+pub use imp::save_setting;
+pub use imp::save_theme;
+pub use imp::saved_setting;
+pub use imp::saved_theme;
 pub use imp::send;
 #[cfg(all(target_arch = "wasm32", any(feature = "web", feature = "native")))]
 pub use imp::start;
+#[cfg(not(all(target_arch = "wasm32", any(feature = "web", feature = "native"))))]
+pub use imp::take_copied;
 #[cfg(not(all(target_arch = "wasm32", any(feature = "web", feature = "native"))))]
 pub use imp::take_opened;
 #[cfg(not(all(target_arch = "wasm32", any(feature = "web", feature = "native"))))]
@@ -516,6 +524,8 @@ mod imp {
 		static STREAM: RefCell<Option<web_sys::EventSource>> = const { RefCell::new(None) };
 		static LOADING: Cell<bool> = const { Cell::new(false) };
 		static RELOAD: Cell<bool> = const { Cell::new(false) };
+		/// Tries of the stream since it last opened.
+		static ATTEMPTS: Cell<u32> = const { Cell::new(0) };
 	}
 
 	/// Reads the page's address, loads the sessions, and follows the stream.
@@ -530,9 +540,12 @@ mod imp {
 			.and_then(|params| params.get("embed"))
 			.is_some_and(|embed| embed == "panel");
 		let session = params.and_then(|params| params.get("session"));
+		// getTimezoneOffset is minutes behind UTC.
+		let offset = -(js_sys::Date::new_0().get_timezone_offset() as i32);
 		store::update(|model| {
 			model.embed = embed;
 			model.wanted = session.map(SessionId::new);
+			model.utc_offset_minutes = offset;
 		});
 
 		follow();
@@ -565,11 +578,117 @@ mod imp {
 		}
 	}
 
+	/// Whether this build can copy to the clipboard.
+	pub const CAN_COPY: bool = true;
+
+	/// Copies text to the clipboard, then says `done` only once the
+	/// browser has written it, or why it couldn't.
+	pub fn copy(text: &str, done: String) {
+		let Some(window) = web_sys::window() else {
+			return;
+		};
+		let written = window.navigator().clipboard().write_text(text);
+		spawn_local(async move {
+			if wasm_bindgen_futures::JsFuture::from(written).await.is_ok() {
+				store::say(done);
+			} else {
+				store::say(
+					"Couldn't copy: the browser blocked the clipboard. Select the text and copy it yourself.",
+				);
+			}
+		});
+	}
+
+	/// Where the browser keeps the theme picked, as the docs site does.
+	const THEME_KEY: &str = "lk-theme";
+
+	/// Keeps the theme picked for the next visit.
+	pub fn save_theme(theme: &str) {
+		if let Some(storage) =
+			web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+		{
+			let _ = storage.set_item(THEME_KEY, theme);
+		}
+	}
+
+	/// The theme picked on an earlier visit.
+	#[must_use]
+	pub fn saved_theme() -> Option<String> {
+		web_sys::window()
+			.and_then(|window| window.local_storage().ok().flatten())
+			.and_then(|storage| storage.get_item(THEME_KEY).ok().flatten())
+	}
+
+	/// Remembers a setting for later visits.
+	pub fn save_setting(key: &str, value: &str) {
+		if let Some(storage) =
+			web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+		{
+			let _ = storage.set_item(key, value);
+		}
+	}
+
+	/// A setting saved on an earlier visit.
+	#[must_use]
+	pub fn saved_setting(key: &str) -> Option<String> {
+		web_sys::window()
+			.and_then(|window| window.local_storage().ok().flatten())
+			.and_then(|storage| storage.get_item(key).ok().flatten())
+	}
+
 	/// Unused in the browser build (which always talks to the page's own origin).
 	pub fn reconnect(_address: &str) {}
 
-	/// Unused in the browser build (`EventSource` reconnects itself).
-	pub fn retry() {}
+	/// Reopens the change stream now: the person asked, so the next
+	/// scheduled try isn't waited for.
+	pub fn retry() {
+		ATTEMPTS.set(0);
+		store::update(|model| {
+			model.retrying = true;
+			model.refused = None;
+		});
+		STREAM.with_borrow_mut(|stream| {
+			if let Some(old) = stream.take() {
+				old.close();
+			}
+		});
+		follow();
+	}
+
+	/// Tries the stream again after a pause that grows with each failed
+	/// try: the browser retries a dropped stream itself, but not one the
+	/// hub refused with an error status, which closes it.
+	fn retry_later() {
+		const PAUSES_MS: [i32; 4] = [1_000, 2_000, 5_000, 10_000];
+		let attempt = ATTEMPTS.get();
+		ATTEMPTS.set(attempt + 1);
+		let pause = PAUSES_MS[(attempt as usize).min(PAUSES_MS.len() - 1)];
+		let Some(window) = web_sys::window() else {
+			return;
+		};
+		let again = Closure::once_into_js(|| {
+			let closed = STREAM.with_borrow(|stream| {
+				stream
+					.as_ref()
+					.is_none_or(|stream| stream.ready_state() == web_sys::EventSource::CLOSED)
+			});
+			if closed {
+				retry_again();
+			}
+		});
+		let _ = window
+			.set_timeout_with_callback_and_timeout_and_arguments_0(again.unchecked_ref(), pause);
+	}
+
+	/// Reopens a closed stream, keeping the count of tries.
+	fn retry_again() {
+		STREAM.with_borrow_mut(|stream| {
+			if let Some(old) = stream.take() {
+				old.close();
+			}
+		});
+		follow();
+	}
 
 	/// Unused in the browser build (updates arrive over `EventSource`).
 	pub fn refresh_now() {}
@@ -635,9 +754,31 @@ mod imp {
 		};
 
 		let opened = Closure::<dyn FnMut()>::new(|| {
+			ATTEMPTS.set(0);
 			let lost = store::peek(|model| model.connection == Connection::Lost);
-			store::update(|model| model.connection = Connection::Live);
+			// Focus in the band that is about to hide goes to the shown
+			// row, not to the page.
+			let in_band = web_sys::window()
+				.and_then(|window| window.document())
+				.and_then(|document| document.active_element())
+				.is_some_and(|element| element.closest("#dt-lost-band").ok().flatten().is_some());
+			store::update(|model| {
+				model.connection = Connection::Live;
+				model.lost_at_ms = None;
+				model.retrying = false;
+				model.retry_failed_at_ms = None;
+				model.refused = None;
+				// The band's going moves the panes: the selected row is
+				// brought back into sight.
+				if lost {
+					model.reveal += 1;
+				}
+			});
+			if in_band {
+				crate::view::focus_shown_row();
+			}
 			if lost {
+				store::announce("The hub is answering again.");
 				spawn_local(load());
 			}
 		});
@@ -645,7 +786,45 @@ mod imp {
 		opened.forget();
 
 		let failed = Closure::<dyn FnMut()>::new(|| {
-			store::update(|model| model.connection = Connection::Lost);
+			let was = store::peek(|model| model.connection == Connection::Live);
+			let first = store::peek(|model| model.connection == Connection::Connecting);
+			let retried = store::peek(|model| model.retrying);
+			let now = js_sys::Date::now() as u64;
+			store::update(|model| {
+				model.connection = Connection::Lost;
+				if was {
+					model.lost_at_ms = Some(now);
+					model.reveal += 1;
+				}
+				if retried {
+					model.retrying = false;
+					model.retry_failed_at_ms = Some(now);
+				}
+			});
+			if retried {
+				store::announce("Still not answering. DevTools keeps trying.");
+			}
+			// Said once, when it happens; the band under the views keeps
+			// saying it on screen.
+			// The band's own words, its time included.
+			if was {
+				let at = store::peek(|model| crate::view::clock(model, now));
+				store::announce(format!(
+					"The hub stopped answering at {at}. What shows is from then, and nothing reaches the app until it's back."
+				));
+			} else if first {
+				store::announce(
+					"The hub isn't sending changes. What shows is from when this page loaded, and nothing reaches the app until it answers.",
+				);
+			}
+			let closed = STREAM.with_borrow(|stream| {
+				stream
+					.as_ref()
+					.is_some_and(|stream| stream.ready_state() == web_sys::EventSource::CLOSED)
+			});
+			if closed {
+				retry_later();
+			}
 		});
 		source.set_onerror(Some(failed.as_ref().unchecked_ref()));
 		failed.forget();
@@ -661,7 +840,7 @@ mod imp {
 					return;
 				};
 				let now = js_sys::Date::now() as u64;
-				if store::update(|model| model.apply(change, now)) {
+				if store::receive(change, now) {
 					spawn_local(load());
 				}
 			});
@@ -893,6 +1072,30 @@ mod imp {
 		});
 	}
 
+	/// The desktop app has no clipboard plugin yet.
+	pub const CAN_COPY: bool = false;
+
+	/// Unused: the desktop app offers no Copy.
+	pub fn copy(_text: &str, _done: String) {}
+
+	/// The desktop app follows the system's theme between runs.
+	pub fn save_theme(_theme: &str) {}
+
+	/// The desktop app keeps no theme between runs.
+	#[must_use]
+	pub fn saved_theme() -> Option<String> {
+		None
+	}
+
+	/// The desktop app keeps no settings between runs.
+	pub fn save_setting(_key: &str, _value: &str) {}
+
+	/// The desktop app keeps no settings between runs.
+	#[must_use]
+	pub fn saved_setting(_key: &str) -> Option<String> {
+		None
+	}
+
 	/// Editor URI schemes (`vscode://`) are not opened through `linking`, which
 	/// intentionally allows only `http(s)`, `mailto`, `tel`, and `sms`.
 	pub fn open(url: &str) {
@@ -1092,6 +1295,7 @@ mod imp {
 	thread_local! {
 		static SENT: RefCell<Vec<(SessionId, Command)>> = const { RefCell::new(Vec::new()) };
 		static OPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+		static COPIED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 		static RECONNECTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 		static RETRIES: Cell<usize> = const { Cell::new(0) };
 	}
@@ -1104,6 +1308,39 @@ mod imp {
 	/// Records an editor link.
 	pub fn open(url: &str) {
 		OPENED.with_borrow_mut(|opened| opened.push(url.to_owned()));
+	}
+
+	/// The host test stub copies, so tests see Copy.
+	pub const CAN_COPY: bool = true;
+
+	/// Records copied text, and says so as the browser would.
+	pub fn copy(text: &str, done: String) {
+		COPIED.with_borrow_mut(|copied| copied.push(text.to_owned()));
+		crate::store::say(done);
+	}
+
+	/// No storage on the host test stub.
+	pub fn save_theme(_theme: &str) {}
+
+	/// No storage on the host test stub.
+	#[must_use]
+	pub fn saved_theme() -> Option<String> {
+		None
+	}
+
+	/// No storage on the host test stub.
+	pub fn save_setting(_key: &str, _value: &str) {}
+
+	/// No storage on the host test stub.
+	#[must_use]
+	pub fn saved_setting(_key: &str) -> Option<String> {
+		None
+	}
+
+	/// The text copied since the last call.
+	#[must_use]
+	pub fn take_copied() -> Vec<String> {
+		COPIED.with_borrow_mut(std::mem::take)
 	}
 
 	/// Records a desktop hub reconnect request.

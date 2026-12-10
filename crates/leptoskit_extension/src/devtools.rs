@@ -470,6 +470,8 @@ mod imp {
 				.map_err(|error| Error::Browser(js::message(&error)))?
 				.unchecked_into();
 			iframe.set_title("leptoskit DevTools");
+			// The interface's Copy buttons write to the clipboard.
+			let _ = iframe.set_attribute("allow", "clipboard-write");
 			let style = iframe.style();
 			for (property, value) in [
 				("position", "fixed"),

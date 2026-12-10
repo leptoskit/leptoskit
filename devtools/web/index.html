@@ -7,8 +7,113 @@
     <link rel="icon" href="data:," />
     <title>leptoskit devtools</title>
     <style>
+      /* Paper and ink before the interface draws, so nothing flashes white
+         (docs/agents/design-language.md). The interface's own tokens are
+         the same values, under --dt-*. */
       html, body { margin: 0; height: 100%; }
-      body { font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; }
+      html {
+        color-scheme: light dark;
+        background: light-dark(#fffaf0, #1b1720);
+        color: light-dark(#34283f, #f3ebdf);
+      }
+      body {
+        font: 15px/1.5 "Skribble Noto Sketch", ui-sans-serif, system-ui, sans-serif;
+        font-synthesis: none;
+        -webkit-font-smoothing: antialiased;
+      }
+      /* The language's focus ring: dashed, coral text in light and coral in
+         dark, never removed. Rows and tabs sit inside scrolling strips, so
+         their ring is drawn inside them. */
+      :focus-visible {
+        outline: 2.5px dashed light-dark(#b8432b, #f08e76);
+        outline-offset: 3px;
+      }
+      [role="treeitem"]:focus-visible,
+      [role="tab"]:focus-visible,
+      [role="option"]:focus-visible,
+      [aria-current]:focus-visible,
+      [role="group"][aria-label="Sort"] :focus-visible,
+      [role="complementary"]:focus-visible,
+      [role="region"]:focus-visible,
+      [role="tabpanel"]:focus-visible,
+      section:focus-visible,
+      aside:focus-visible {
+        outline-offset: -3px;
+      }
+      /* A control scrolled to the edge of its pane keeps room for its
+         ring. */
+      :focus-visible { scroll-margin: 8px; }
+      /* A word longer than its line, such as a URL or an id in a value,
+         breaks rather than running past its frame. */
+      * { overflow-wrap: break-word; }
+      /* The mono keeps a monospace fallback, so figures still line up if
+         the face fails to load. */
+      :root {
+        --dt-mono: "SkribbleMonoPlayful", ui-monospace, Menlo, Consolas, monospace !important;
+      }
+      /* Asked for more contrast, the drawn faces give way to the system's,
+         whose strokes are steadier. */
+      @media (prefers-contrast: more) {
+        :root {
+          --dt-sketch: system-ui, sans-serif !important;
+          --dt-mono: ui-monospace, Menlo, Consolas, monospace !important;
+          /* Hairlines take the control colour, so every pane edge and row
+             rule reads. Hover keeps its light fill, where every state
+             colour still reads at 4.5:1, and gains a frame instead. */
+          --dt-line: light-dark(#8a7f96, #827591) !important;
+          /* Quiet words step toward ink, past AA to about 7:1. */
+          --dt-quiet: light-dark(#554a5b, #cfc6cf) !important;
+        }
+        [role="option"]:hover, [role="treeitem"]:hover, button:hover {
+          box-shadow: inset 0 0 0 1px light-dark(#8a7f96, #827591);
+        }
+      }
+      /* Rounded controls clip to their corners, which would hide the ring
+         drawn outside them. */
+      :focus-visible { clip-path: none !important; }
+      ::placeholder { color: light-dark(#6f6273, #b9adbd); opacity: 1; }
+      @media (prefers-reduced-motion: reduce) {
+        * { transition: none !important; }
+      }
+      /* Selection drawn with fills and edge rules would vanish in forced
+         colours, so selected, current and pressed items take the system
+         highlight there, and the primary button keeps a frame. */
+      @media (forced-colors: active) {
+        :focus-visible { outline-color: Highlight; }
+        /* A selected item is filled with Highlight, so its ring, drawn
+           inside it, takes the text colour on that fill. */
+        [role="tab"][aria-selected="true"]:focus-visible,
+        [role="treeitem"][aria-selected="true"]:focus-visible,
+        [role="option"][aria-selected="true"]:focus-visible,
+        [aria-current="true"]:focus-visible {
+          outline-color: HighlightText !important;
+        }
+        /* The toolkit's own classes outrank attribute selectors, so these
+           win with !important. */
+        [role="tab"][aria-selected="true"],
+        [role="treeitem"][aria-selected="true"],
+        [role="option"][aria-selected="true"],
+        [aria-current="true"],
+        [aria-pressed="true"] {
+          forced-color-adjust: none;
+          background: Highlight !important;
+          color: HighlightText !important;
+        }
+        /* Washes and badges inside a selected item take its colours, so
+           nothing tinted sits on Highlight. */
+        [role="tab"][aria-selected="true"] *,
+        [role="treeitem"][aria-selected="true"] *,
+        [role="option"][aria-selected="true"] *,
+        [aria-current="true"] *,
+        [aria-pressed="true"] * {
+          forced-color-adjust: none;
+          background-color: transparent !important;
+          color: HighlightText !important;
+          border-color: HighlightText !important;
+        }
+      }
+      /* Bars are drawn as borders, which forced colours repaint in the
+         system's text colour rather than dropping, as they do fills. */
     </style>
   </head>
   <body>

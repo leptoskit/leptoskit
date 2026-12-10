@@ -53,7 +53,7 @@ fn block_ready<F: Future>(future: F) -> F::Output {
 }
 
 fn tester() -> WidgetTester {
-	WidgetTester::new(view::page, 1200.0, 800.0).unwrap()
+	WidgetTester::new(view::page, 1440.0, 800.0).unwrap()
 }
 
 fn sample_info(id: &str, platform: Platform, at: u64) -> SessionInfo {
@@ -373,20 +373,20 @@ fn connect_screen_shows_connecting_missing_validation_and_live_transitions() {
 		.find(&Finder::text("Connecting to http://127.0.0.1:7340…"))
 		.unwrap();
 	tester.find(&Finder::text("leptoskit dev")).unwrap();
-	assert!(tester.find(&Finder::text("Retry now")).is_err());
+	assert!(tester.find(&Finder::text("Try again")).is_err());
 
 	// 2. When no hub answers, the connect screen shows the failure and Retry button.
 	store::update(|model| {
 		native::apply_poll_error(model, "No hub answered at that address.".into());
 	});
-	tester = WidgetTester::new(view::page, 1200.0, 800.0).unwrap();
+	tester = WidgetTester::new(view::page, 1440.0, 800.0).unwrap();
 	tester
 		.find(&Finder::text("No hub answered at http://127.0.0.1:7340"))
 		.unwrap();
 	tester
 		.find(&Finder::text("No hub answered at that address."))
 		.unwrap();
-	tester.tap(&Finder::text("Retry now")).unwrap();
+	tester.tap(&Finder::text("Try again")).unwrap();
 	assert_eq!(hub::take_retries(), 1);
 	assert_eq!(
 		store::peek(|model| model.connection.clone()),
@@ -434,12 +434,12 @@ fn connect_screen_shows_connecting_missing_validation_and_live_transitions() {
 			},
 		);
 	});
-	tester = WidgetTester::new(view::page, 1200.0, 800.0).unwrap();
+	tester = WidgetTester::new(view::page, 1440.0, 800.0).unwrap();
 	assert!(tester.find(&Finder::test_id("connect-screen")).is_err());
-	tester.find(&Finder::text("Sessions")).unwrap();
+	tester.find(&Finder::text("COMMONPLACE")).unwrap();
 	tester.find(&Finder::text("Linux · desktop")).unwrap();
 	tester
-		.find(&Finder::text("<App> Text .p-4 “Live widget”"))
+		.find(&Finder::label("App, Text, p-4, “Live widget”"))
 		.unwrap();
 	tester.find(&Finder::text("http://127.0.0.1:7341")).unwrap();
 
@@ -453,5 +453,5 @@ fn connect_screen_shows_connecting_missing_validation_and_live_transitions() {
 		.unwrap();
 	tester.tap(&Finder::text("Back")).unwrap();
 	assert!(tester.find(&Finder::test_id("connect-screen")).is_err());
-	tester.find(&Finder::text("Sessions")).unwrap();
+	tester.find(&Finder::text("COMMONPLACE")).unwrap();
 }

@@ -56,6 +56,19 @@ origins = [
 ]
 timeout_ms = 5000
 
+# The shared design language's two drawn faces (docs/agents/design-language.md),
+# cut to the characters the interface uses: the sketch hand for what a person
+# reads, the mono for what the app reports. `font-[var(--dt-sketch)]` and
+# `font-[var(--dt-mono)]` choose them on every host; assets/fonts/readme.md
+# says how the files were made.
+[theme.fonts.dt-sketch]
+family = "Skribble Noto Sketch"
+faces = [{ file = "fonts/SkribbleNotoSketch-DevTools.ttf" }]
+
+[theme.fonts.dt-mono]
+family = "SkribbleMonoPlayful"
+faces = [{ file = "fonts/SkribbleMonoPlayful-DevTools.ttf" }]
+
 [bundle]
 optimize = "smallest"
 split = false

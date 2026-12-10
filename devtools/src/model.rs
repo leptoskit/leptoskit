@@ -73,6 +73,15 @@ impl Desktop {
 	}
 }
 
+/// A list sorted by one of its columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sort {
+	/// The column, counted from the first.
+	pub column: usize,
+	/// Largest or latest first.
+	pub descending: bool,
+}
+
 /// The panel beside the tree.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Panel {
@@ -110,6 +119,26 @@ impl Panel {
 		Self::Calls,
 		Self::Commits,
 	];
+
+	/// The panels about the selected element, which share the tree's view.
+	pub const ELEMENT: [Self; 2] = [Self::Node, Self::Styles];
+
+	/// The panels about the whole app, each a view of its own.
+	pub const APP: [Self; 7] = [
+		Self::Route,
+		Self::Queries,
+		Self::Mutations,
+		Self::Forms,
+		Self::State,
+		Self::Calls,
+		Self::Commits,
+	];
+
+	/// Whether the panel is about the selected element, beside the tree.
+	#[must_use]
+	pub fn is_element(self) -> bool {
+		matches!(self, Self::Node | Self::Styles)
+	}
 
 	/// The tab's label.
 	#[must_use]
@@ -159,6 +188,28 @@ impl Live {
 		self.info.hello.has(capability)
 	}
 
+	/// Whether the session reports what a panel shows.
+	#[must_use]
+	pub fn reports(&self, panel: Panel) -> bool {
+		// A session that holds values for a view reports it, whatever its
+		// hello said, so a link to them never lands on "doesn't report".
+		let view = &self.view;
+		match panel {
+			Panel::Node | Panel::Styles | Panel::Route => true,
+			Panel::Queries => self.has(Capability::Queries) || !view.queries.is_empty(),
+			Panel::Mutations => self.has(Capability::Mutations) || !view.mutations.is_empty(),
+			Panel::Forms => self.has(Capability::Forms) || !view.forms.is_empty(),
+			Panel::State => self.has(Capability::State) || !view.state.is_empty(),
+			Panel::Calls => {
+				self.has(Capability::Calls)
+					|| self.has(Capability::Rpc)
+					|| !view.calls.is_empty()
+					|| !view.rpc.is_empty()
+			}
+			Panel::Commits => self.has(Capability::Commits) || !view.commits.is_empty(),
+		}
+	}
+
 	/// The session's platform and device, for labels.
 	#[must_use]
 	pub fn label(&self) -> String {
@@ -189,6 +240,27 @@ pub struct Selection {
 	pub key: MatchKey,
 }
 
+/// Where the person was before following a link: the session, the view,
+/// what was picked on it and the selected element, so Back returns there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+	/// The session shown.
+	pub session: SessionId,
+	/// The view shown.
+	pub panel: Panel,
+	/// What was picked on that view.
+	pub picked: Option<String>,
+	/// The selected element.
+	pub selected: Option<Selection>,
+	/// Words naming it, for the Back button: "Commits on iOS".
+	pub name: String,
+	/// Its view or element alone, shown on the Back button: "Commits".
+	pub short: String,
+}
+
+/// How many links back the Back button remembers.
+pub const BACK_PLACES: usize = 20;
+
 /// What the user is typing, before it is sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Drafts {
@@ -200,6 +272,9 @@ pub struct Drafts {
 	pub queries: BTreeMap<String, String>,
 	/// Named state being edited, by name.
 	pub state: BTreeMap<String, String>,
+	/// The query or state whose edit didn't parse, and why, until it is
+	/// edited again or cancelled.
+	pub invalid: Option<(String, String)>,
 }
 
 /// One visible tree row.
@@ -262,6 +337,17 @@ pub struct Model {
 	pub desktop: Option<Desktop>,
 	/// Whether the change stream is connected.
 	pub connection: Connection,
+	/// When the stream was lost, in milliseconds since the epoch, while it
+	/// is.
+	pub lost_at_ms: Option<u64>,
+	/// What the person pressed while the hub wasn't answering, and that it
+	/// wasn't sent, until it answers again.
+	pub refused: Option<String>,
+	/// Whether a reconnect the person asked for is under way.
+	pub retrying: bool,
+	/// When the last reconnect the person asked for failed, in milliseconds
+	/// since the epoch, until the stream opens.
+	pub retry_failed_at_ms: Option<u64>,
 	/// What the hub said about itself.
 	pub hub: Option<HubInfo>,
 	/// Every session, by id.
@@ -287,9 +373,120 @@ pub struct Model {
 	pub drafts: Drafts,
 	/// The last problem, until it is dismissed.
 	pub notice: Option<String>,
+	/// The element "Highlight everywhere" last lit, and in how many
+	/// sessions, until the selection changes.
+	pub highlighted: Option<(MatchKey, usize)>,
+	/// The element whose classes were last applied, and its classes before,
+	/// until the selection changes.
+	pub applied: Option<(MatchKey, String)>,
+	/// The item picked on each of the app's views: a query, a call, a
+	/// commit. A view whose pick is gone shows its first item.
+	pub picked: BTreeMap<Panel, String>,
+	/// Sessions still picking after another session's pick ended it, for
+	/// the store to turn off.
+	pub unpick: Vec<SessionId>,
+	/// The status each of the app's views is filtered to, such as "error".
+	pub filters: BTreeMap<Panel, String>,
+	/// The words each of the app's views is narrowed to, matched against
+	/// what its rows show.
+	pub list_search: BTreeMap<Panel, String>,
+	/// The column each of the app's views is sorted by, when not in the
+	/// order things happened.
+	pub sorts: BTreeMap<Panel, Sort>,
+	/// JSON objects and arrays folded or unfolded against their default,
+	/// by path: the value's name, then each key or index.
+	pub json_toggled: BTreeSet<String>,
+	/// Values shown whole, past the usual number of lines.
+	pub json_all: BTreeSet<String>,
+	/// Minutes ahead of UTC where DevTools runs, for times of day.
+	pub utc_offset_minutes: i32,
+	/// What the last action did, said once to assistive technology and
+	/// shown in the pane it was taken in, until the next.
+	pub said: Option<String>,
+	/// Whether `said` is for assistive technology only, since the change it
+	/// describes shows for itself, as a sorted column's arrow does.
+	pub quiet: bool,
+	/// Grows each time the selection moves by anything but scrolling to it
+	/// (a pick, a session switch, a sort or filter, a key), so the selected
+	/// row is scrolled into view once.
+	pub reveal: u64,
+	/// Where each session's calls and commits lists were last cleared, in
+	/// milliseconds since it opened: only what starts from then on shows.
+	pub cleared: BTreeMap<(SessionId, Panel), u64>,
+	/// The list pane's measured width, to the 8px below, once laid out.
+	/// Columns and other extras show by it; until it is known, by window
+	/// widths worked out from the panes beside the list.
+	pub list_width: Option<u32>,
+	/// The view, item and details width at which the item's status stamp
+	/// wrapped under its name: there the stamp opens the details instead,
+	/// so the strip keeps the list toolbar's height and their rules meet.
+	pub stamp_below: Option<(Panel, String, Option<u32>)>,
+	/// The details pane's measured width, to the 8px below, once laid out:
+	/// a folded JSON line is cut to it at a word.
+	pub details_width: Option<u32>,
+	/// The list toolbar's measured height, once laid out: the details
+	/// strip beside it matches it, so their rules meet when it wraps.
+	pub toolbar_height: Option<u32>,
+	/// Whether the sheet of keyboard keys is open.
+	pub keys_open: bool,
+	/// Whether the person just narrowed a list by typing, so its count is
+	/// said once; data arriving changes the count without a word.
+	pub count_due: bool,
+	/// Where each link followed was taken from, newest last, for Back.
+	pub back: Vec<Place>,
+	/// Whether the question mark, a key pressed alone, no longer opens the
+	/// keys sheet from anywhere, for those whose speech or switch input
+	/// types it by accident.
+	pub question_key_off: bool,
 }
 
 impl Model {
+	/// Where the person is now, to come back to after following a link.
+	#[must_use]
+	pub fn place(&self) -> Option<Place> {
+		let live = self.session()?;
+		let what = if self.panel.is_element() {
+			self.node().map_or_else(
+				|| self.panel.label().to_owned(),
+				|node| node.component.clone().unwrap_or_else(|| node.kind.clone()),
+			)
+		} else {
+			self.panel.label().to_owned()
+		};
+		Some(Place {
+			session: live.info.id.clone(),
+			panel: self.panel,
+			picked: self.picked.get(&self.panel).cloned(),
+			selected: self.selected.clone(),
+			name: format!("{what} on {}", live.label()),
+			short: what,
+		})
+	}
+
+	/// Remembers `place` for Back, unless it is where the person still is.
+	pub fn remember(&mut self, place: Place) {
+		let still = self.place().is_some_and(|here| {
+			here.session == place.session
+				&& here.panel == place.panel
+				&& here.picked == place.picked
+				&& here.selected == place.selected
+		});
+		if still {
+			return;
+		}
+		self.back.push(place);
+		if self.back.len() > BACK_PLACES {
+			self.back.remove(0);
+		}
+	}
+
+	/// Where the shown session's `panel` list was last cleared.
+	#[must_use]
+	pub fn cleared(&self, panel: Panel) -> Option<u64> {
+		let id = self.current.as_ref()?;
+		self.cleared.get(&(id.clone(), panel)).copied()
+	}
+
 	/// The shown session.
 	#[must_use]
 	pub fn session(&self) -> Option<&Live> {
@@ -313,6 +510,29 @@ impl Model {
 				&& other.info.hello.device == live.info.hello.device
 				&& other.info.connected_at_ms > live.info.connected_at_ms
 		})
+	}
+
+	/// Where Pick arms: the shown session and every current session of its
+	/// app that can pick, so an element can be picked on any of them.
+	#[must_use]
+	pub fn pick_targets(&self) -> Vec<SessionId> {
+		let Some(shown) = self.session() else {
+			return Vec::new();
+		};
+
+		std::iter::once(shown.info.id.clone())
+			.chain(
+				self.sessions
+					.values()
+					.filter(|live| {
+						live.info.id != shown.info.id
+							&& live.info.hello.app == shown.info.hello.app
+							&& live.has(Capability::Picking)
+							&& !self.superseded(live)
+					})
+					.map(|live| live.info.id.clone()),
+			)
+			.collect()
 	}
 
 	/// Sessions grouped by app, each group newest first.
@@ -407,6 +627,7 @@ impl Model {
 
 	/// Show a session, or remember it until the hub reports it.
 	pub fn show(&mut self, id: &SessionId) {
+		self.reveal += 1;
 		if !self.sessions.contains_key(id) {
 			self.wanted = Some(id.clone());
 
@@ -424,9 +645,25 @@ impl Model {
 			_ => false,
 		};
 
+		// Picking stops in every session it was armed in, not only the one
+		// left behind.
+		if self.picking {
+			self.unpick = self.pick_targets();
+		}
+
 		self.current = Some(id.clone());
 		self.picking = false;
-		self.drafts = Drafts::default();
+		self.said = None;
+		// A class draft follows the element to its counterpart, so a change
+		// tried on one platform can be checked on another before applying.
+		let classes = self.drafts.classes.take().filter(|_| same_app);
+		self.drafts = Drafts {
+			classes,
+			..Drafts::default()
+		};
+
+		// A view the new session doesn't report stays: it says so, and
+		// offers the sessions that do, so going back finds the view again.
 
 		if same_app {
 			self.reselect();
@@ -446,7 +683,7 @@ impl Model {
 				false
 			}
 			Change::Closed { session } => {
-				self.closed(&session);
+				self.closed(&session, now_ms);
 				false
 			}
 			Change::Event { session, event } => self.event(&session, &event, now_ms),
@@ -473,7 +710,7 @@ impl Model {
 		}
 	}
 
-	fn closed(&mut self, id: &SessionId) {
+	fn closed(&mut self, id: &SessionId, now_ms: u64) {
 		let Some(gone) = self.sessions.remove(id) else {
 			return;
 		};
@@ -481,6 +718,20 @@ impl Model {
 		if self.current.as_ref() != Some(id) {
 			return;
 		}
+
+		// The session shown went away for good: say so, and where the view
+		// went, rather than leave another session's lists to pass for its
+		// own.
+		let seconds =
+			i64::try_from(now_ms / 1000).unwrap_or(0) + i64::from(self.utc_offset_minutes) * 60;
+		let day = seconds.rem_euclid(86_400);
+		let gone_words = format!(
+			"{} disconnected at {:02}:{:02}:{:02}.",
+			gone.label(),
+			day / 3600,
+			day % 3600 / 60,
+			day % 60
+		);
 
 		self.current = None;
 		// Follow the app to its newest session on the same platform, which is
@@ -495,8 +746,12 @@ impl Model {
 			.max_by_key(|live| live.info.connected_at_ms)
 			.map(|live| live.info.id.clone());
 
+		// A reload is the same app carrying on: it needs no notice.
 		match next {
-			Some(next) => self.show(&next),
+			Some(next) => {
+				self.show(&next);
+				return;
+			}
 			None => {
 				self.selected = None;
 				self.picking = false;
@@ -505,6 +760,10 @@ impl Model {
 				}
 			}
 		}
+		self.notice = Some(match self.session() {
+			Some(now) => format!("{gone_words} Showing {} instead.", now.label()),
+			None => gone_words,
+		});
 	}
 
 	fn event(&mut self, id: &SessionId, event: &Event, now_ms: u64) -> bool {
@@ -523,6 +782,29 @@ impl Model {
 
 		live.view.apply(event);
 
+		// Pick arms every session of the app: the first to report a pick
+		// is shown with its element selected, and the others stop.
+		if let Event::Picked { node, key } = event
+			&& self.picking
+		{
+			let targets = self.pick_targets();
+			if !shown && !targets.contains(id) {
+				return false;
+			}
+			self.picking = false;
+			self.show(id);
+			self.unpick = targets.into_iter().filter(|target| target != id).collect();
+			self.select(node.clone(), key.clone());
+
+			if !self.panel.is_element() {
+				self.panel = Panel::Node;
+			}
+
+			self.say_picked();
+
+			return false;
+		}
+
 		if !shown {
 			return false;
 		}
@@ -532,11 +814,29 @@ impl Model {
 			Event::Picked { node, key } => {
 				self.picking = false;
 				self.select(node.clone(), key.clone());
+
+				if !self.panel.is_element() {
+					self.panel = Panel::Node;
+				}
+
+				self.say_picked();
 			}
 			_ => {}
 		}
 
 		false
+	}
+
+	/// Says what a pick selected, and where, for the action line and a
+	/// screen reader.
+	fn say_picked(&mut self) {
+		let picked = self.node().map(|node| node.kind.clone());
+		let place = self.session().map(Live::label);
+
+		if let (Some(kind), Some(place)) = (picked, place) {
+			self.said = Some(format!("Picked {kind} in {place}."));
+			self.quiet = false;
+		}
 	}
 
 	fn command(&mut self, id: &SessionId, command: &Command) {
@@ -557,7 +857,26 @@ impl Model {
 
 	/// Select a node and reveal it in the tree.
 	pub fn select(&mut self, node: NodeRef, key: MatchKey) {
+		self.reveal += 1;
 		self.drafts.classes = None;
+		self.said = None;
+
+		if self
+			.highlighted
+			.as_ref()
+			.is_some_and(|(lit, _)| *lit != key)
+		{
+			self.highlighted = None;
+		}
+
+		if self
+			.applied
+			.as_ref()
+			.is_some_and(|(applied, _)| *applied != key)
+		{
+			self.applied = None;
+		}
+
 		let ancestors = self
 			.session()
 			.map(|live| ancestors(&live.view, &node))
@@ -607,6 +926,25 @@ impl Model {
 		}
 	}
 
+	/// Where the selected row falls among the search's matches, counted
+	/// from one, and how many there are.
+	#[must_use]
+	pub fn match_position(&self) -> (Option<usize>, usize) {
+		let rows = self.rows();
+		let selected = self.selected.as_ref().map(|selection| &selection.node);
+		let mut at = None;
+		let mut count = 0;
+
+		for row in rows.iter().filter(|row| row.matched) {
+			count += 1;
+			if selected == Some(&row.node.id) {
+				at = Some(count);
+			}
+		}
+
+		(at, count)
+	}
+
 	/// The tree rows to draw: every expanded node, or with a search, the
 	/// matches and their ancestors.
 	#[must_use]
@@ -641,21 +979,14 @@ impl Model {
 			}
 
 			let collapsed = search.is_empty() && self.collapsed.contains(id);
-			let parent_component = node
-				.parent
-				.as_ref()
-				.and_then(|parent| nodes.get(parent))
-				.and_then(|parent| parent.component.as_deref());
+			let component = shown_component(&nodes, node);
 			rows.push(Row {
 				node,
 				depth,
 				parent: !node.children.is_empty(),
 				collapsed,
-				matched: !search.is_empty() && matches(node, &search),
-				component: node
-					.component
-					.as_deref()
-					.filter(|component| Some(*component) != parent_component),
+				matched: !search.is_empty() && matches(node, component, &search),
+				component,
 			});
 
 			if !collapsed {
@@ -672,6 +1003,35 @@ impl Model {
 		self.session()
 			.and_then(|live| live.view.tree.as_ref())
 			.map_or(0, |tree| tree.nodes.len())
+	}
+
+	/// The components whose output holds `node`, outermost first: the node
+	/// each one's output starts at, and its name.
+	#[must_use]
+	pub fn owners<'a>(&'a self, node: &'a Node) -> Vec<(&'a Node, &'a str)> {
+		let Some(live) = self.session() else {
+			return Vec::new();
+		};
+		let parent_of = |node: &Node| {
+			node.parent
+				.as_ref()
+				.and_then(|parent| live.view.node(parent))
+		};
+		let mut owners = Vec::new();
+		let mut current = parent_of(node);
+
+		while let Some(ancestor) = current {
+			let parent = parent_of(ancestor);
+			if let Some(component) = ancestor.component.as_deref()
+				&& parent.and_then(|parent| parent.component.as_deref()) != Some(component)
+			{
+				owners.push((ancestor, component));
+			}
+			current = parent;
+		}
+
+		owners.reverse();
+		owners
 	}
 
 	/// The selected node in every other session of the same app.
@@ -718,6 +1078,7 @@ impl Model {
 			.map(Moment::Call)
 			.chain(live.view.rpc.iter().map(Moment::Rpc))
 			.chain(live.reloads.iter().copied().map(Moment::Reload))
+			.filter(|moment| moment.at() >= self.cleared(Panel::Calls).unwrap_or(0))
 			.collect();
 		moments.sort_by_key(Moment::at);
 		moments
@@ -735,6 +1096,7 @@ impl Model {
 			.iter()
 			.map(Moment::Commit)
 			.chain(live.reloads.iter().copied().map(Moment::Reload))
+			.filter(|moment| moment.at() >= self.cleared(Panel::Commits).unwrap_or(0))
 			.collect();
 		moments.sort_by_key(Moment::at);
 		moments
@@ -824,7 +1186,22 @@ pub fn node_ref_text(node: &NodeRef) -> String {
 	}
 }
 
-fn matches(node: &Node, search: &str) -> bool {
+/// The component whose output starts at `node`: its component, when its
+/// parent belongs to another one.
+fn shown_component<'a>(nodes: &BTreeMap<&'a NodeRef, &'a Node>, node: &'a Node) -> Option<&'a str> {
+	let parent_component = node
+		.parent
+		.as_ref()
+		.and_then(|parent| nodes.get(parent))
+		.and_then(|parent| parent.component.as_deref());
+	node.component
+		.as_deref()
+		.filter(|component| Some(*component) != parent_component)
+}
+
+/// Whether `node` matches `search`. A component's name matches only the row
+/// its output starts at, where the tree shows it.
+fn matches(node: &Node, component: Option<&str>, search: &str) -> bool {
 	node.kind.to_lowercase().contains(search)
 		|| node
 			.classes
@@ -835,17 +1212,17 @@ fn matches(node: &Node, search: &str) -> bool {
 			.as_ref()
 			.is_some_and(|text| text.to_lowercase().contains(search))
 		|| node.key.as_str().to_lowercase() == search
-		|| node
-			.component
-			.as_ref()
-			.is_some_and(|component| component.to_lowercase().contains(search))
+		|| component.is_some_and(|component| component.to_lowercase().contains(search))
 }
 
 /// The nodes matching `search`, with every ancestor of each.
 fn matched<'a>(nodes: &BTreeMap<&'a NodeRef, &'a Node>, search: &str) -> BTreeSet<&'a NodeRef> {
 	let mut keep = BTreeSet::new();
 
-	for node in nodes.values().filter(|node| matches(node, search)) {
+	for node in nodes
+		.values()
+		.filter(|node| matches(node, shown_component(nodes, node), search))
+	{
 		let mut current = Some(&node.id);
 
 		while let Some(id) = current
@@ -1082,6 +1459,8 @@ pub(crate) mod tests {
 			4,
 		);
 		assert_eq!(model.current, Some(SessionId::new("web-1")));
+		// A reload is the app carrying on: no notice.
+		assert_eq!(model.notice, None);
 	}
 
 	#[test]
@@ -1094,9 +1473,14 @@ pub(crate) mod tests {
 			Change::Closed {
 				session: SessionId::new("ios"),
 			},
-			3,
+			3_723_000,
 		);
 		assert_eq!(model.current, Some(SessionId::new("web")));
+		// It says where the view went, at the time it went.
+		assert_eq!(
+			model.notice.as_deref(),
+			Some("iOS · iPhone 17 disconnected at 01:02:03. Showing web instead.")
+		);
 	}
 
 	#[test]
@@ -1184,6 +1568,21 @@ pub(crate) mod tests {
 	}
 
 	#[test]
+	fn a_component_name_matches_where_its_output_starts() {
+		let mut nodes = tree().nodes;
+		for node in &mut nodes[2..] {
+			node.component = Some("Toolbar".into());
+		}
+		let nodes: BTreeMap<&NodeRef, &Node> = nodes.iter().map(|node| (&node.id, node)).collect();
+		let found = matched(&nodes, "toolbar");
+		let found: Vec<_> = found.into_iter().map(node_ref_text).collect();
+
+		// `rbc` is inside `<Toolbar>` but doesn't start it, so only `rb` and its
+		// ancestor match.
+		assert_eq!(found, ["r", "rb"]);
+	}
+
+	#[test]
 	fn picking_selects_and_reveals_the_node() {
 		let mut model = Model::default();
 		opened(&mut model, "web", Platform::Web, 1);
@@ -1266,6 +1665,7 @@ pub(crate) mod tests {
 			status: CallStatus::Ok,
 			request_bytes: None,
 			response_bytes: None,
+			error: None,
 		});
 		live.view.rpc.push(leptoskit_devtools_protocol::RpcAttempt {
 			id: 1,

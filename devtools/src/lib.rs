@@ -17,6 +17,7 @@ pub mod hub;
 pub mod model;
 pub mod panel;
 pub mod store;
+pub mod style;
 pub mod view;
 
 /// Mounts the interface when the page loads its Wasm module. The extension's
@@ -25,6 +26,8 @@ pub mod view;
 #[cfg(all(target_arch = "wasm32", feature = "web", not(feature = "extension")))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
+	store::restore_appearance();
+	store::restore_settings();
 	leptoskit_web::mount_element_to_body(view::page).forget();
 	hub::start();
 }

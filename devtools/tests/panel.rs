@@ -64,7 +64,7 @@ fn without_a_hub_the_panel_says_how_to_start_one() {
 			 http://127.0.0.1:7340. If it prints another port, enter it above.",
 		))
 		.unwrap();
-	tester.find(&Finder::text("Look again")).unwrap();
+	tester.find(&Finder::text("Try again")).unwrap();
 	assert!(
 		tester
 			.find(&Finder::text(
@@ -138,7 +138,7 @@ fn a_typed_port_is_looked_for_and_a_bad_one_is_refused() {
 fn looking_again_starts_over() {
 	reset(missing());
 	let mut tester = tester();
-	tester.tap(&Finder::text("Look again")).unwrap();
+	tester.tap(&Finder::text("Try again")).unwrap();
 	assert_eq!(panel::peek(|shell| shell.hub.clone()), Hub::Looking);
 }
 
