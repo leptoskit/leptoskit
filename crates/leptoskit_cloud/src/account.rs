@@ -149,18 +149,28 @@ impl OrganizationRoom {
 	/// set too.
 	#[must_use]
 	pub fn way_on(&self, operator: bool) -> String {
-		let delete = "delete one you made and no longer need (the console's Organisation settings \
-		              for it has Delete, once its projects are gone)";
+		format!(
+			"delete one you made and no longer need (the console's Organisation settings for it \
+			 has Delete, once its projects are gone), or {}",
+			self.or_else(operator)
+		)
+	}
+
+	/// The way on besides deleting one: "start a subscription for one of
+	/// them in its Billing", "raise `limits.organizations` of the Hobby
+	/// plan in this cloud's price catalogue" (for an `operator`), or "ask
+	/// this cloud's operators to raise the limit".
+	#[must_use]
+	pub fn or_else(&self, operator: bool) -> String {
 		if self.sells {
-			format!("{delete}, or start a subscription for one of them in its Billing")
+			"start a subscription for one of them in its Billing".to_owned()
 		} else if operator {
 			format!(
-				"{delete}, or raise `limits.organizations` of the {} plan in this cloud's price \
-				 catalogue",
+				"raise `limits.organizations` of the {} plan in this cloud's price catalogue",
 				self.plan
 			)
 		} else {
-			format!("{delete}, or ask this cloud's operators to raise the limit")
+			"ask this cloud's operators to raise the limit".to_owned()
 		}
 	}
 }

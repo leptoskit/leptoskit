@@ -63,6 +63,52 @@ impl std::fmt::Display for Rejected {
 }
 
 /// `text` with `scope` (` --org acme --project shop`) added to each
+/// `lk cloud` command it quotes that names neither, and `environment`
+/// (` --environment staging`) to each one about an environment that
+/// doesn't name it, so a command copied from what's printed reaches what
+/// the person was looking at. `lk cloud env …` names its environment
+/// itself.
+pub(super) fn scope_environment_commands(text: &str, scope: &str, environment: &str) -> String {
+	const ABOUT_AN_ENVIRONMENT: [&str; 13] = [
+		"deploy",
+		"rollback",
+		"deployments",
+		"logs",
+		"status",
+		"secret",
+		"var",
+		"domain",
+		"db",
+		"notifications",
+		"open",
+		"publish",
+		"users",
+	];
+	let text = scope_commands(text, scope);
+	if environment.is_empty() {
+		return text;
+	}
+	let mut out = String::with_capacity(text.len() + environment.len());
+	for (index, part) in text.split('`').enumerate() {
+		if index > 0 {
+			out.push('`');
+		}
+		let quoted = index % 2 == 1;
+		let about = part
+			.strip_prefix("lk cloud ")
+			.and_then(|rest| rest.split(' ').next())
+			.is_some_and(|command| ABOUT_AN_ENVIRONMENT.contains(&command));
+		if quoted && about && !part.contains("--environment") && !part.contains(" -e ") {
+			out.push_str(part);
+			out.push_str(environment);
+		} else {
+			out.push_str(part);
+		}
+	}
+	out
+}
+
+/// `text` with `scope` (` --org acme --project shop`) added to each
 /// `lk cloud` command it quotes that names neither.
 fn scope_commands(text: &str, scope: &str) -> String {
 	if scope.is_empty() {

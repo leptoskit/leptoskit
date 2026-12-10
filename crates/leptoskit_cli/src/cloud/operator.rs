@@ -988,7 +988,7 @@ fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
 		OperatorPlanCommand::Grant { .. } => {
 			let until = value["expires_at"].as_str().map_or_else(
 				|| "until revoked".to_owned(),
-				|end| format!("until {}", printable(end)),
+				|end| format!("until {}", super::deploy::when(end)),
 			);
 			format!(
 				"Granted `{}` the {} plan {until}.",

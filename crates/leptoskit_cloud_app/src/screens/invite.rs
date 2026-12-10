@@ -567,7 +567,7 @@ fn invite_field(
 		.child(
 			Text("Invite code")
 				.id("invite-code-label")
-				.class(style::LABEL),
+				.class(style::FIELD_LABEL),
 		)
 		.child(input)
 		.children(

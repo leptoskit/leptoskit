@@ -82,6 +82,8 @@ pub const ICON_ARROW: &str = "M5 12h14|M13 6l6 6-6 6";
 pub const ICON_EXTERNAL: &str = "M7 17L17 7|M9 7h8v8";
 /// A jump further down the same page.
 pub const ICON_ARROW_DOWN: &str = "M12 5v14|M6 13l6 6 6-6";
+/// A jump further up the same page.
+pub const ICON_ARROW_UP: &str = "M12 19V5|M6 11l6-6 6 6";
 /// A link up, to the page this one belongs to.
 pub const ICON_BACK: &str = "M19 12H5|M11 6l-6 6 6 6";
 /// A disclosure's chevron, pointing down while what it shows is folded.

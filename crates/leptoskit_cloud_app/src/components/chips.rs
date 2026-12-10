@@ -277,7 +277,8 @@ impl CostMeter {
 }
 
 fn dollars(cents: u64) -> String {
-	format!("${}.{:02}", cents / 100, cents % 100)
+	// As every sum is written: `$1,200.00` (`billing::money`).
+	leptoskit_cloud::billing::money("usd", cents)
 }
 
 /// Where the console's live connection is, as the offline chip reads it.

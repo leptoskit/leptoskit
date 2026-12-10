@@ -92,10 +92,23 @@ pub struct Form {
 	pub problem: Option<String>,
 	/// At the limit of organisations one person may make, said before
 	/// anyone types: how many, and what makes room.
-	pub full: Option<String>,
+	pub full: Option<Full>,
 	/// Whether Create was refused at the limit: a way back up to what
 	/// makes room follows the buttons.
 	pub refused_full: bool,
+}
+
+/// The limit of organisations one person may make, reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Full {
+	/// The limit, and that a new one would be refused: what Create is
+	/// described by.
+	pub said: String,
+	/// What counts, and what makes room.
+	pub way: String,
+	/// The settings of each organisation this person owns that one could
+	/// delete, by name and address: where Delete is.
+	pub settings: Vec<(String, String)>,
 }
 
 /// Everything the page shows.
@@ -133,15 +146,39 @@ impl OrganizationsPage {
 				&& refused
 					.as_ref()
 					.is_some_and(|error| rpc_code(error).as_deref() == Some("quota_exceeded"));
+			// Where Delete is: the settings of each organisation this person
+			// owns, other than their personal one, which can't be deleted.
+			let settings: Vec<(String, String)> = match &console.organizations.data() {
+				Some(organizations) => organizations
+					.iter()
+					.filter(|organization| {
+						!organization.personal
+							&& organization.role == leptoskit_cloud::access::Role::Owner
+					})
+					.map(|organization| {
+						(
+							organization.name.clone(),
+							format!("/{}/settings/organization", organization.slug),
+						)
+					})
+					.collect(),
+				None => Vec::new(),
+			};
 			Form {
 				refused_full,
-				full: room.map(|room| {
-					format!(
-						"{} ({}), so a new one would be refused. To make room, {}.",
-						capitalised(&room.at_limit()),
-						room.counted(),
-						room.way_on(operator)
-					)
+				full: room.map(|room| Full {
+					said: format!(
+						"{}, so a new one would be refused.",
+						capitalised(&room.at_limit())
+					),
+					way: format!(
+						"Each on the {} plan or a grant counts, your personal one included. To make \
+						 room, delete one you made and no longer need from its Organisation settings, \
+						 once its projects are gone, or {}.",
+						room.plan,
+						room.or_else(operator)
+					),
+					settings,
 				}),
 				name,
 				slug_problem: slug_problem.or_else(|| slug_refused.then(|| slug_taken(&slug))),
@@ -164,7 +201,7 @@ impl OrganizationsPage {
 			Load::Ready(me) => me
 				.organization_room
 				.filter(|room| room.full())
-				.map(|room| format!("{}.", capitalised(&room.at_limit()))),
+				.map(|room| format!("{}, so a new one would be refused.", capitalised(&room.at_limit()))),
 			_ => None,
 		};
 		Self {
@@ -218,8 +255,8 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 		.class("flex-col gap-2")
 		.child(header)
 		.children(page.full.as_ref().filter(|_| page.form.is_none()).map(|line| {
-			Text(line.clone())
-				.class(style::MUTED)
+			// Its figures in mono, as every sentence's are.
+			crate::components::figured(line, style::MUTED, style::FIGURE_MUTED)
 				.id("organizations-full-line")
 		}));
 	let list = match &page.list {
@@ -416,7 +453,10 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 							crate::focus::again(next_field);
 						} else {
 							// The refusal over the buttons pushed them down:
-							// they come back into view, focus still on Create.
+							// they come back into view, with focus on Create,
+							// which takes it from a field (the keyboard's Go)
+							// so a phone's keyboard no longer hides them.
+							new.create_focus.request();
 							new.refused.request();
 						}
 					})
@@ -461,7 +501,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		"Create organisation",
 		form.creating.then_some("Creating…"),
 		create,
-	);
+	).focus_on(new.create_focus);
 	let create_button = if at_limit {
 		create_button.aria_described_by(["organization-full-said"])
 	} else {
@@ -482,14 +522,40 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 				)
 				// At the limit, before anyone types, in the form's head:
 				// Create would be refused. A refused press's "How to make
-				// room ↑" brings focus back here.
+				// room ↑" brings focus back here, marked as it lands.
 				.children(form.full.as_ref().map(|full| {
-					View().class("pt-2").child(
-						crate::components::status_said(crate::components::Tone::Warn, "At the limit:", full)
-							.id("organization-full-said")
-							.tab_index(-1)
-							.focus_on(new.full_focus),
-					)
+					View()
+						.class("pt-2 flex-col gap-2")
+						.test_id("lands-here")
+						.id("organization-full")
+						.tab_index(-1)
+						.focus_on(new.full_focus)
+						.child(
+							crate::components::status_said(
+								crate::components::Tone::Warn,
+								"At the limit:",
+								&full.said,
+							)
+							.id("organization-full-said"),
+						)
+						.child(
+							View()
+								.class("pl-[22px] flex-col items-start gap-1")
+								.child(
+									crate::components::prose(&full.way, style::SECONDARY)
+										.id("organization-full-way"),
+								)
+								.child(
+									View()
+										.class("flex-row flex-wrap gap-x-6")
+										.children(full.settings.iter().map(|(name, href)| {
+											crate::components::link(
+												format!("Settings of {name} →"),
+												href.clone(),
+											)
+										})),
+								),
+						)
 				})),
 		)
 		.child(crate::components::field_focused_also(
@@ -498,7 +564,9 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			name,
 			name_problem.as_deref(),
 			// At the limit, the warning over the form is heard with it.
-			form.full.is_some().then_some("organization-full-said"),
+			form.full
+				.is_some()
+				.then_some("organization-full-said organization-full-way"),
 		))
 		.child(super::new_project::slug_field(
 			// A problem a press brought to light moved focus to the field,
@@ -515,7 +583,9 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			// an example until there's a slug, one sentence that wraps as
 			// words do.
 			crate::components::prose(
-				&if form.slug.is_empty() {
+				// A slug it can't be gives the example, not an address that
+				// can't exist.
+				&if form.slug.is_empty() || form.slug_problem.is_some() {
 					"3 to 40 lower-case letters, digits and hyphens, such as `acme-labs`; its \
 					 address is then `/acme-labs`"
 						.to_owned()
@@ -529,12 +599,30 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			),
 		))
 		// Kept in place, so the button under it keeps focus as it comes.
-		.child(crate::components::problem_kept(form.problem.as_deref()))
+		// Refused at the limit, a way back to what makes room ends it:
+		// on a phone that's a screen up.
+		.child(crate::components::problem_kept_with(
+			form.problem.as_deref(),
+			form.refused_full.then(|| {
+				focus_ring(
+					console.focus,
+					"organization-room",
+					plain_button(Kind::Quiet, "How to make room ↑", None, move || {
+						new.full_focus.request();
+					}),
+				)
+			}),
+		))
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-3")
+				.test_id("create-row")
 				.reveal_on(new.refused, ScrollAlign::Nearest)
-				.child(focus_ring(console.focus, "organization-create", create_button))
+				.child(focus_ring(
+					console.focus,
+					"organization-create",
+					create_button,
+				))
 				.child(focus_ring(
 					console.focus,
 					"organization-cancel",
@@ -543,18 +631,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 						new.create.reset();
 						console.back_focus.request();
 					}),
-				))
-				// Refused at the limit: on a phone what makes room is a
-				// screen up, so a way back to it follows the buttons.
-				.children(form.refused_full.then(|| {
-					focus_ring(
-						console.focus,
-						"organization-room",
-						plain_button(Kind::Quiet, "How to make room ↑", None, move || {
-							new.full_focus.request();
-						}),
-					)
-				})),
+				)),
 		)
 }
 

@@ -405,6 +405,9 @@ pub struct NewOrganization {
 	/// Brings the buttons back into view once a refusal over them has
 	/// pushed them down, on a phone past the bottom of the screen.
 	pub refused: Reveal,
+	/// Create, which a refusal moves focus to from a field, so a phone's
+	/// keyboard goes and the refusal can be seen.
+	pub create_focus: FocusRequest,
 }
 
 /// The new project page's form.
@@ -425,6 +428,9 @@ pub struct NewProject {
 	/// Brings Create back into view once a refusal over it has pushed it
 	/// down, on a phone past the bottom of the screen.
 	pub refused: Reveal,
+	/// Create, which a refusal moves focus to from a field, so a phone's
+	/// keyboard goes and the refusal can be seen.
+	pub create_focus: FocusRequest,
 }
 
 impl NewProject {
@@ -435,6 +441,7 @@ impl NewProject {
 			tried: RwSignal::new(false),
 			full_focus: FocusRequest::new(),
 			refused: Reveal::new(),
+			create_focus: FocusRequest::new(),
 			create: use_mutation(mutation_scope::<projects::CreateProject>().with_on_success_async(
 				|args| async move {
 					args.client.invalidate_scope(&query_scope::<Projects>()).await;
@@ -1153,6 +1160,7 @@ impl NewOrganization {
 			tried: RwSignal::new(false),
 			full_focus: FocusRequest::new(),
 			refused: Reveal::new(),
+			create_focus: FocusRequest::new(),
 			create: use_mutation(
 				mutation_scope::<CreateOrganization>().with_on_success_async(|args| async move {
 					args.client.invalidate_scope(&query_scope::<Whoami>()).await;

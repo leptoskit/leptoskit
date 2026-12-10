@@ -358,8 +358,10 @@ pub(super) fn deployments(
 /// `lk cloud deployments` in words, a line each, the newest first: its
 /// number and state in the console's words (one that was live and was
 /// replaced "ran", and can be rolled back to), what it shipped, who sent
-/// it, and when. The `--json` result keeps every field.
-pub(super) fn deployments_text(result: &Value) -> String {
+/// it, and when. Every command it prints names what was asked about:
+/// `scope` and `environment` as given. The `--json` result keeps every
+/// field.
+pub(super) fn deployments_text(result: &Value, scope: &str, environment: &str) -> String {
 	use leptoskit_cloud::deployment::DeploymentState;
 	use leptoskit_cloud::deployment::Source;
 	use leptoskit_cloud::deployments::DeploymentSummary;
@@ -368,9 +370,9 @@ pub(super) fn deployments_text(result: &Value) -> String {
 	let Ok(deployments) = serde_json::from_value::<Vec<DeploymentSummary>>(result.clone()) else {
 		return super::human(result);
 	};
+	let scoped = |text: &str| super::transport::scope_environment_commands(text, scope, environment);
 	if deployments.is_empty() {
-		return "No deployments yet. `lk cloud deploy`, in the app's folder, ships the first."
-			.to_owned();
+		return scoped("No deployments yet. `lk cloud deploy`, in the app's folder, ships the first.");
 	}
 	let mut lines: Vec<String> = deployments
 		.iter()
@@ -405,7 +407,7 @@ pub(super) fn deployments_text(result: &Value) -> String {
 			let who = match &deployment.signer.by {
 				SignedBy::Person { email: Some(email), .. } => super::printable(email),
 				SignedBy::Person { email: None, .. } => "a person".to_owned(),
-				SignedBy::Token { name, .. } => format!("token {}", super::printable(name)),
+				SignedBy::Token { name, .. } => format!("the `{}` token", super::printable(name)),
 			};
 			let from = deployment
 				.signer
@@ -437,7 +439,7 @@ pub(super) fn deployments_text(result: &Value) -> String {
 		lines.push(String::new());
 		lines.push("`lk cloud rollback <number>` goes back to one that ran.".to_owned());
 	}
-	lines.join("\n")
+	scoped(&lines.join("\n"))
 }
 
 pub(super) fn rollback(args: &CloudArgs, context: &Context, to: u64) -> Result<Value> {

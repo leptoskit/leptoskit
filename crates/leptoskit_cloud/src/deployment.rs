@@ -306,7 +306,7 @@ impl Blocker {
 			Self::MigrationFailed => "a migration failed to apply",
 			Self::NotReady => "the new instances never became ready",
 			Self::QuotaExceeded => "it would go past what the organisation's plan allows",
-			Self::SpendCapReached => "the organisation's spend cap is reached",
+			Self::SpendCapReached => "the organisation is at its limit for this month",
 			Self::PaymentRequired => "the organisation needs a working payment method",
 			Self::ClusterUnavailable => "the environment's cluster couldn't be reached",
 			Self::Interrupted => "its worker stopped part way, and the cluster doesn't run it",

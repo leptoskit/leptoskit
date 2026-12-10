@@ -392,8 +392,14 @@ pub(crate) struct ResendWait {
 	left: leptoskit_reactive::RwSignal<u32>,
 	/// Which countdown is current, so a newer send stops an older one.
 	generation: leptoskit_reactive::RwSignal<u64>,
-	/// What a press during the wait said.
+	/// Whether "Send a new code" was pressed during this wait: the wait is
+	/// shown, counting down, from then until the next code goes.
+	shown: leptoskit_reactive::RwSignal<bool>,
+	/// What's being said aloud, for a moment.
 	said: leptoskit_reactive::RwSignal<Option<String>>,
+	/// Which of the things said is current, so an older one's silence
+	/// doesn't cut a newer one short.
+	said_generation: leptoskit_reactive::RwSignal<u64>,
 }
 
 /// Seconds between codes to one address, as the sign-in page waits.
@@ -404,7 +410,9 @@ impl ResendWait {
 		Self {
 			left: leptoskit_reactive::RwSignal::new(0),
 			generation: leptoskit_reactive::RwSignal::new(0),
+			shown: leptoskit_reactive::RwSignal::new(false),
 			said: leptoskit_reactive::RwSignal::new(None),
+			said_generation: leptoskit_reactive::RwSignal::new(0),
 		}
 	}
 
@@ -415,6 +423,7 @@ impl ResendWait {
 		use leptoskit_reactive::Update;
 
 		self.said.set(None);
+		self.shown.set(false);
 		self.left.set(RESEND_AFTER);
 		self.generation
 			.update(|generation| *generation = generation.wrapping_add(1));
@@ -436,9 +445,35 @@ impl ResendWait {
 				};
 				this.left.set(left);
 				if left == 0 {
-					this.said.set(None);
+					// Whoever pressed during the wait hears that it's over.
+					if this.shown.get_untracked() {
+						this.say(use_messages().resend_ready());
+					}
 					return;
 				}
+			}
+		});
+	}
+
+	/// Says `words` aloud once, through a status nobody sees, then clears
+	/// it, so reading the page back later finds the figure on screen, not
+	/// a stale one.
+	fn say(&self, words: String) {
+		use leptoskit_reactive::GetUntracked;
+		use leptoskit_reactive::Set;
+		use leptoskit_reactive::Update;
+
+		self.said.set(Some(words));
+		self.said_generation
+			.update(|generation| *generation = generation.wrapping_add(1));
+		let this = *self;
+		let generation = self.said_generation.get_untracked();
+		leptoskit_reactive::spawn_local(async move {
+			if leptoskit_query::try_sleep(std::time::Duration::from_secs(3))
+				.await
+				.is_ok() && this.said_generation.try_get_untracked() == Some(generation)
+			{
+				this.said.set(None);
 			}
 		});
 	}
@@ -453,42 +488,38 @@ impl ResendWait {
 		move || {
 			let left = this.left.get_untracked();
 			if left > 0 {
-				this.said.set(Some(use_messages().resend_wait(left)));
+				this.shown.set(true);
+				this.say(use_messages().resend_wait(left));
 			} else {
 				send();
 			}
 		}
 	}
 
-	/// What a press during the wait said, under the buttons. One status,
-	/// there with or without words and never seen, says the press's words
-	/// once as they come; beside it, for the eye only, the wait counts down
-	/// to the second, so the figure on screen is never stale. Without
-	/// words both take no room, as [`notice`] doesn't.
+	/// The wait, under the buttons, once a press came during it: the time
+	/// left, counting down to the second, then "You can send a new one
+	/// now.", as words on the page that reading finds as they are. Beside
+	/// them a status nobody sees says the press's words, and the end of the
+	/// wait, once each as they come. Before a press both take no room, as
+	/// [`notice`] doesn't.
 	pub(crate) fn status(&self) -> Element {
 		use leptoskit_reactive::Get;
 
-		let said = self.said.get();
-		// Only after a press during the wait does the count down redraw.
-		let left = said.as_ref().map_or(0, |_| self.left.get());
+		let shown = self.shown.get();
+		let seen = shown.then(|| match self.left.get() {
+			0 => use_messages().resend_ready(),
+			left => use_messages().resend_wait(left),
+		});
 		let hidden = "absolute h-px w-px overflow-hidden";
 		let appearance = use_appearance();
 		View()
-			.class(if left > 0 { "" } else { hidden })
-			.child(Status(said.unwrap_or_default()).class(hidden))
-			.child(
-				Text(if left > 0 {
-					use_messages().resend_wait(left)
-				} else {
-					String::new()
-				})
-				.aria_hidden(true)
-				.class(if left > 0 {
-					appearance.class(Part::Hint)
-				} else {
-					hidden
-				}),
-			)
+			.class(if seen.is_some() { "" } else { hidden })
+			.child(Status(self.said.get().unwrap_or_default()).class(hidden))
+			.child(Text(seen.clone().unwrap_or_default()).class(if seen.is_some() {
+				appearance.class(Part::Hint)
+			} else {
+				hidden
+			}))
 	}
 }
 

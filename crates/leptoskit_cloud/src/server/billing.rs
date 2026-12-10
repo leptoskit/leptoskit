@@ -1139,12 +1139,17 @@ pub(crate) async fn refuse_another_organization(
 	account: Id<Account>,
 ) -> rpc::Result<()> {
 	match organization_room(db, shipping, account).await? {
-		Some(room) if room.full() => Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: {} ({}): {}",
-			room.at_limit(),
-			room.counted(),
-			room.way_on(false)
-		))),
+		Some(room) if room.full() => {
+			// An operator is told where the limit is set, as the console
+			// tells them.
+			let operator = super::is_operator(db, account).await?;
+			Err(rpc::Error::forbidden(format!(
+				"quota_exceeded: {} ({}): {}",
+				room.at_limit(),
+				room.counted(),
+				room.way_on(operator)
+			)))
+		}
 		_ => Ok(()),
 	}
 }
@@ -1718,6 +1723,9 @@ pub(crate) async fn refuse_plan_limits_for_live(
 		.filter(|row| row.id.eq(cluster_id))
 		.one(tx)
 		.await?;
+	if let Some(unpriced) = unpriced_error(shipping, organization) {
+		return Err(unpriced);
+	}
 	if plan_limits_exceeded(
 		shipping,
 		organization,
@@ -1725,6 +1733,19 @@ pub(crate) async fn refuse_plan_limits_for_live(
 		live,
 		cluster.facts.0.wakes_sleeping,
 	) {
+		if over_limits(shipping, organization, &environment.scale.0).is_empty() {
+			// The saved scale fits, but the live deployment was built before
+			// it: waking replays that deployment, so only a new one starts
+			// the environment within the plan.
+			let name = &environment.name;
+			return Err(rpc::Error::conflict(format!(
+				"plan_limit_exceeded: `{name}`'s live deployment asks for more than the {} plan \
+				 of `{}` allows, and its saved scale fits: `lk cloud deploy --environment {name}` \
+				 ships one at the saved scale",
+				plan_called(shipping, organization),
+				organization.slug,
+			)));
+		}
 		return Err(stopped_over_limits(shipping, organization, environment));
 	}
 	Ok(())

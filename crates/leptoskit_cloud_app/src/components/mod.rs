@@ -40,6 +40,7 @@ pub use mark::ICON_ALERT;
 pub use mark::ICON_APPS;
 pub use mark::ICON_ARROW;
 pub use mark::ICON_ARROW_DOWN;
+pub use mark::ICON_ARROW_UP;
 pub use mark::ICON_BACK;
 pub use mark::ICON_CHECK;
 pub use mark::ICON_CHEVRON_DOWN;
@@ -197,6 +198,14 @@ pub fn problem(text: impl Into<String>) -> Element {
 /// keep their place in the page as it comes and goes, and the one pressed
 /// keeps focus; its words are an alert, said as they arrive.
 pub fn problem_kept(text: Option<&str>) -> Element {
+	problem_kept_with(text, None)
+}
+
+/// [`problem_kept`] with something under its words, such as a way to what
+/// makes room ("How to make room ↑"): it comes and goes with them, in a
+/// place of its own that's always there, so nothing around it is drawn
+/// again.
+pub fn problem_kept_with(text: Option<&str>, after: Option<Element>) -> Element {
 	View()
 		.class(if text.is_some() {
 			"flex-row items-start gap-2"
@@ -210,9 +219,14 @@ pub fn problem_kept(text: Option<&str>) -> Element {
 				.children(text.map(|_| glyph(ICON_CROSS_PATH))),
 		)
 		.child(
-			Alert(text.unwrap_or_default().to_owned())
-				.class(style::FIELD_ERROR)
-				.class("flex-1"),
+			View()
+				.class("flex-1 min-w-0 flex-col items-start gap-1")
+				.child(Alert(text.unwrap_or_default().to_owned()).class(style::FIELD_ERROR))
+				.child(
+					View()
+						.class(if after.is_some() { "" } else { "hidden" })
+						.children(after),
+				),
 		)
 }
 
@@ -412,8 +426,8 @@ fn link_in(label: String, href: String, words_class: &'static str) -> Element {
 		)
 }
 
-/// A link label's words, and the drawn arrow its trailing ` →`, ` ↗` or ` ↓`
-/// asks for.
+/// A link label's words, and the drawn arrow its trailing ` →`, ` ↗`, ` ↓`
+/// or ` ↑` asks for.
 #[must_use]
 pub fn split_arrow(label: &str) -> (&str, Option<&'static str>) {
 	if let Some(words) = label.strip_suffix(" →") {
@@ -422,6 +436,8 @@ pub fn split_arrow(label: &str) -> (&str, Option<&'static str>) {
 		(words, Some(ICON_EXTERNAL))
 	} else if let Some(words) = label.strip_suffix(" ↓") {
 		(words, Some(ICON_ARROW_DOWN))
+	} else if let Some(words) = label.strip_suffix(" ↑") {
+		(words, Some(ICON_ARROW_UP))
 	} else {
 		(label, None)
 	}
@@ -1103,7 +1119,8 @@ fn field_with(
 	let described: Vec<String> = error
 		.map(|_| error_id.clone())
 		.into_iter()
-		.chain(lead.map(str::to_owned))
+		// `lead` may name several ids, space-separated, as the attribute does.
+		.chain(lead.into_iter().flat_map(str::split_whitespace).map(str::to_owned))
 		.chain(hint.as_ref().map(|_| hint_id.clone()))
 		.collect();
 	// The label names the field, and in the browser it's the field's
@@ -1140,9 +1157,11 @@ fn field_with(
 		Said::OnFocus => error.map(|error| problem_described(error).id(error_id)),
 	};
 
+	// 2px more under the label than between the field and its words, so
+	// the focus ring, 4px off the field, clears the label's descenders.
 	View()
 		.class("relative flex-col gap-1.5 w-full")
-		.child(Text(label).id(label_id).class(style::FIELD_LABEL))
+		.child(Text(label).id(label_id).class(style::FIELD_LABEL).class("pb-0.5"))
 		.child(input)
 		.children(problem)
 		.children(hint.map(|hint| hint.id(hint_id)))

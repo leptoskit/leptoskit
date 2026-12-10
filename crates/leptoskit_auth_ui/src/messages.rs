@@ -165,6 +165,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn resend_wait(&self, seconds: u32) -> String {
 		format!("You can send a new one in {}:{:02}.", seconds / 60, seconds % 60)
 	}
+	/// Said once the wait between codes is over, to whoever pressed
+	/// during it.
+	fn resend_ready(&self) -> String {
+		"You can send a new one now.".to_owned()
+	}
 	/// Said once another code goes to an address being added.
 	fn new_code_sent(&self, email: &str) -> String {
 		format!("We sent a new code to {email}. Enter the newest one.")

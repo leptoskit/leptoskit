@@ -188,6 +188,7 @@ pub(super) fn launch(
 		.iter()
 		.any(|org| org.slug == organization && org.personal);
 
+	let made = args.project.is_none() && cloud.project.is_none();
 	let project_slug = if let Some(existing) = args
 		.project
 		.clone()
@@ -273,7 +274,18 @@ pub(super) fn launch(
 		std::io::stdin().read_line(&mut answer)?;
 		let trimmed = answer.trim().to_ascii_lowercase();
 		if trimmed != "y" && trimmed != "yes" {
-			bail!("Launch cancelled.");
+			if made {
+				// The project was made and linked before the question:
+				// say what's left, and the ways on from it.
+				let project = printable(&project_slug);
+				bail!(
+					"Launch cancelled: nothing shipped. The project `{project}` was made and linked \
+					 in leptoskit.toml, and counts toward the plan's projects.\nShip it later: `lk \
+					 cloud deploy`\nOr delete it: `lk cloud project delete {project} --confirm \
+					 {project}`"
+				);
+			}
+			bail!("Launch cancelled: nothing shipped.");
 		}
 	}
 
@@ -447,12 +459,8 @@ fn follow_deployment(
 						*stage,
 						*blocker,
 						&sheet.lines,
+						env_name,
 						&env_flags(args),
-						&args
-							.org
-							.as_ref()
-							.map(|org| format!(" --org {}", printable(org)))
-							.unwrap_or_default(),
 					)
 				);
 			}
@@ -482,6 +490,7 @@ pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String 
 	}
 	match &preview.cost {
 		deployments::PreviewCost::Estimate(estimate) => {
+			let money = |minor| leptoskit_cloud::billing::money(&estimate.currency, minor);
 			let plan = if estimate.plan_name.is_empty() {
 				let mut letters = estimate.plan.chars();
 				letters
@@ -490,11 +499,20 @@ pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String 
 			} else {
 				estimate.plan_name.clone()
 			};
-			text.push_str(&format!(
-				"Expected to cost {} a month on the {} plan.\n",
-				leptoskit_cloud::billing::money(&estimate.currency, estimate.total),
-				printable(&plan)
-			));
+			let plan = printable(&plan);
+			// Nothing to pay is said as such, with the usage the plan
+			// covers, rather than as "$0.00".
+			text.push_str(&match (estimate.total, estimate.usage) {
+				(0, 0) => format!("Expected to cost nothing on the {plan} plan.\n"),
+				(0, usage) => format!(
+					"Expected to cost nothing on the {plan} plan: its {} of usage a month is within \
+					 what the plan includes.\n",
+					money(usage)
+				),
+				(total, _) => {
+					format!("Expected to cost {} a month on the {plan} plan.\n", money(total))
+				}
+			});
 		}
 		deployments::PreviewCost::Unpriced { reason } => {
 			text.push_str(&format!(
@@ -509,26 +527,26 @@ pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String 
 /// The flags that name this environment again in a command printed for
 /// it: `--org`, `--project`, and `--environment` when they were given.
 fn env_flags(args: &CloudArgs) -> String {
-	let mut flags = super::scope_flags(args);
-	if let Some(environment) = &args.environment {
-		flags.push_str(&format!(" --environment {}", printable(environment)));
-	}
-	flags
+	super::scope_flags(args) + &super::environment_flag(args)
 }
 
-/// Why deployment `number` failed, in words, and what to run next: the
-/// one live before it keeps serving, and a rollback is offered, unless the
-/// organisation can't ship at all (its cap, a payment), where Billing is
-/// the way on. `flags` name the environment again,
-/// `organization_flag` its organisation, for the commands printed.
+/// Why deployment `number` failed, in words, and what to run next for that
+/// reason: the deployment before it keeps serving, and a rollback is
+/// offered, unless the organisation can't ship at all this month (its
+/// limit, a payment), where `lk cloud status` gives the cloud's own words
+/// for what lifts it. `environment` is the environment's name; `flags`
+/// name it again in each command printed (`--org`, `--project`,
+/// `--environment`, as given).
 pub(super) fn failed_text(
 	number: u64,
 	stage: leptoskit_cloud::deployment::Stage,
 	blocker: leptoskit_cloud::deployment::Blocker,
 	lines: &[deployments::Line],
+	environment: &str,
 	flags: &str,
-	organization_flag: &str,
 ) -> String {
+	use leptoskit_cloud::access::Permission;
+	use leptoskit_cloud::access::who_may;
 	use leptoskit_cloud::deployment::Blocker;
 
 	let mut text = format!(
@@ -547,43 +565,64 @@ pub(super) fn failed_text(
 			printable(line.detail.trim().trim_end_matches('.'))
 		));
 	}
-	match blocker {
-		// At the cap or without a way to pay, nothing ships, a rollback
-		// included: what the organisation does next is in Billing.
+	let deploy = format!("`lk cloud deploy{flags}`");
+	let next = match blocker {
+		// Nothing ships, a rollback included: the cloud's own words for
+		// what lifts it are in the status.
 		Blocker::SpendCapReached => {
-			text.push_str(&format!(
-				"\nNothing ships while the organisation is at its cap, a rollback included.\nSee the \
-				 month's usage: `lk cloud usage{organization_flag}`\nRaise the cap or change the plan \
-				 in the console's Billing, then deploy again.\nSee what runs now: `lk cloud \
-				 status{flags}`"
-			));
+			return format!(
+				"{text}\nNothing ships while it is, a rollback included.\nWhy, and what lifts it: \
+				 `lk cloud status{flags}`"
+			);
 		}
 		Blocker::PaymentRequired => {
-			text.push_str(&format!(
-				"\nNothing ships until the organisation has a working payment method, a rollback \
-				 included.\nAdd one in the console's Billing, then deploy again.\nSee what runs now: \
-				 `lk cloud status{flags}`"
-			));
+			let who = who_may(Permission::ManageBilling);
+			let mut letters = who.chars();
+			let who: String = letters
+				.next()
+				.map(|first| first.to_uppercase().chain(letters).collect())
+				.unwrap_or_default();
+			return format!(
+				"{text}\nNothing ships until it has one, a rollback included. {who} add one in the \
+				 console's Billing, then deploy again: {deploy}"
+			);
 		}
-		_ => {
-			text.push_str("\nThe deployment live before it, if any, keeps serving.");
-			match blocker {
-				Blocker::QuotaExceeded => text.push_str(
-					"\nAsk for what the plan allows under `[cloud]` in leptoskit.toml, or move to a \
-					 plan that allows this in the console's Billing, then deploy again.",
-				),
-				Blocker::BuildFailed => text.push_str("\nThe build's log is above."),
-				_ => text.push_str(&format!(
-					"\nSee what the app printed: `lk cloud logs --since-minutes 60{flags}`"
-				)),
-			}
-			text.push_str(&format!(
-				"\nList the deployments: `lk cloud deployments{flags}`\nGo back to one that ran: \
-				 `lk cloud rollback <number>{flags}`"
-			));
+		Blocker::QuotaExceeded => format!(
+			"Ask for what the plan allows under `[cloud.environments.{}]` in `leptoskit.toml`, then \
+			 deploy again: {deploy}; or the organisation needs a plan that allows more.",
+			printable(environment)
+		),
+		Blocker::BuildFailed => {
+			format!("The build's log is above. Fix what it says, then deploy again: {deploy}")
 		}
-	}
-	text
+		Blocker::BuilderUnavailable => format!(
+			"Nothing was built. Deploy again in a while ({deploy}); if it happens again, this \
+			 cloud's operators need to add a build worker."
+		),
+		Blocker::SchemaIncompatible => format!(
+			"Add the migration the new code needs (`lk db migration create`), then deploy again: \
+			 {deploy}"
+		),
+		Blocker::MigrationFailed => {
+			format!("Fix the migration it names, then deploy again: {deploy}")
+		}
+		Blocker::NotReady => format!(
+			"See what the app printed as it started: `lk cloud logs --since-minutes 60{flags}`\nFix \
+			 it, then deploy again: {deploy}"
+		),
+		Blocker::ClusterUnavailable | Blocker::Interrupted => {
+			format!("Deploy again: {deploy}")
+		}
+		Blocker::SecretUnavailable => format!(
+			"See the secrets it has: `lk cloud secret list{flags}`\nSet the one it needs again \
+			 (`lk cloud secret set <NAME>{flags}`), then deploy again: {deploy}"
+		),
+	};
+	format!(
+		"{text}\nThe deployment live before it, if any, keeps serving.\n{next}\nOr go back to an \
+		 earlier deployment that ran: `lk cloud deployments{flags}` finds its number, `lk cloud \
+		 rollback <number>{flags}` rolls back."
+	)
 }
 
 pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
@@ -604,8 +643,11 @@ pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
 /// `lk cloud status` in words, as the console's environment page says it:
 /// the title it gives the state ("Now running", "Stopped: over the plan's
 /// limits"), where it answers, each process's state, and when its cluster
-/// last reported. The `--json` result keeps every field.
-pub(super) fn status_text(result: &Value) -> String {
+/// last reported. Every command it prints names what was asked about:
+/// `scope` (` --org acme --project shop`) and `environment`
+/// (` --environment staging`) as given. The `--json` result keeps every
+/// field.
+pub(super) fn status_text(result: &Value, scope: &str, environment: &str) -> String {
 	use leptoskit_cloud::billing::PastTheCap;
 	use leptoskit_cloud::deployments::EnvironmentStatus;
 	use leptoskit_cloud::deployments::ProcessCondition;
@@ -713,6 +755,30 @@ pub(super) fn status_text(result: &Value) -> String {
 			count => format!(" (restarted {count} times)"),
 		};
 		lines.push(format!("`{}` {state}{restarts}.", printable(&process.name)));
+		// What the console's failed card offers under it: its last lines
+		// from the past day (the default window is an hour, and a failure
+		// may be older), by process when there are several.
+		if matches!(process.state, ProcessCondition::Failed { .. }) {
+			let which = if processes.len() > 1 {
+				format!(" --process {}", printable(&process.name))
+			} else {
+				String::new()
+			};
+			lines.push(format!(
+				"  Its last lines from the past day say why: `lk cloud logs --since-minutes \
+				 1440{which}`"
+			));
+		}
+	}
+	if processes
+		.iter()
+		.any(|process| matches!(process.state, ProcessCondition::Failed { .. }))
+	{
+		lines.push(
+			"Or go back to an earlier deployment that ran: `lk cloud deployments` finds its \
+			 number, `lk cloud rollback <number>` rolls back."
+				.to_owned(),
+		);
 	}
 	// While it's stopped, what starts it again is said above: a saved scale
 	// waiting for a deployment isn't the next thing to know.
@@ -726,7 +792,7 @@ pub(super) fn status_text(result: &Value) -> String {
 		}
 		None => {}
 	}
-	lines.join("\n")
+	super::transport::scope_environment_commands(&lines.join("\n"), scope, environment)
 }
 
 /// An RFC 3339 time as the CLI prints one: `2026-12-10 00:18 UTC`.

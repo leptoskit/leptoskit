@@ -65,8 +65,11 @@ pub struct Form {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Full {
 	/// The sentence said before anyone types: how many projects it has,
-	/// what the plan allows, and what makes room.
+	/// what the plan allows, and that a new one would be refused. Create
+	/// is described by it.
 	pub said: String,
+	/// What makes room, after it.
+	pub way: String,
 	/// Said under the form once a press was refused: short, and followed
 	/// by a way back up to what makes room.
 	pub refused: String,
@@ -117,7 +120,8 @@ fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
 	};
 	let has = leptoskit_cloud::billing::projects_at_limit(&organization.name, count, limit, &plan.name);
 	Some(Full {
-		said: format!("{has}, so a new one would be refused. To make room, {delete}, or {move_it}."),
+		said: format!("{has}, so a new one would be refused."),
+		way: format!("To make room, {delete}, or {move_it}."),
 		refused: format!("The project wasn't created: {has}."),
 		billing: (sells && role.allows(Permission::ManageBilling))
 			.then(|| format!("/{}/settings/billing", organization.slug)),
@@ -350,29 +354,46 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 						.class("flex-col gap-3 pt-2")
 						.class(if form.full.is_some() { "" } else { "hidden" })
 						.test_id("new-project-full")
+						// A refused press's "How to make room ↑" brings
+						// focus back here, marked as it lands.
 						.children(form.full.as_ref().map(|full| {
-							crate::components::status_said(Tone::Warn, "At the plan's limit:", &full.said)
-								.id("new-project-full-said")
-								// A refused press's "How to make room ↑"
-								// brings focus back here.
+							View()
+								.class("flex-col gap-2")
+								.test_id("lands-here")
+								.id("new-project-full-group")
 								.tab_index(-1)
 								.focus_on(console.new_project.full_focus)
-						}))
-						.children(
-							form.full
-								.as_ref()
-								.and_then(|full| full.billing.clone())
-								.map(|href| link("Plans in Billing →", href)),
-						)
-						.children(form.full.as_ref().filter(|full| full.grants).map(|_| {
-							super::billing::grant_link(
-								console,
-								organization,
-								(
-									"New project".to_owned(),
-									format!("/{}/new", organization.slug),
-								),
-							)
+								.child(
+									crate::components::status_said(
+										Tone::Warn,
+										"At the plan's limit:",
+										&full.said,
+									)
+									.id("new-project-full-said"),
+								)
+								.child(
+									View()
+										.class("pl-[22px] flex-col items-start gap-3")
+										.child(
+											crate::components::prose(&full.way, style::SECONDARY)
+												.id("new-project-full-way"),
+										)
+										.children(
+											full.billing
+												.clone()
+												.map(|href| link("Plans in Billing →", href)),
+										)
+										.children(full.grants.then(|| {
+											super::billing::grant_link(
+												console,
+												organization,
+												(
+													"New project".to_owned(),
+													format!("/{}/new", organization.slug),
+												),
+											)
+										})),
+								)
 						})),
 				)
 				// Stacked, the empty project's form is a long way down:
@@ -516,8 +537,11 @@ fn empty_form(
 						if rpc_code(&error.error).as_deref() == Some("slug_taken") {
 							crate::focus::again(next_field);
 						} else {
-							// The refusal over the buttons pushed them down:
-							// they come back into view, focus still on Create.
+							// The refusal over Create pushed it down: it comes
+							// back into view, with focus, which it takes from a
+							// field (the keyboard's Go) so a phone's keyboard
+							// no longer hides it.
+							new.create_focus.request();
 							new.refused.request();
 						}
 					})
@@ -563,7 +587,8 @@ fn empty_form(
 		"Create project",
 		form.creating.then_some("Creating…"),
 		create,
-	);
+	)
+	.focus_on(new.create_focus);
 	let create_button = if at_limit {
 		create_button.aria_described_by(["new-project-full-said"])
 	} else {
@@ -572,7 +597,9 @@ fn empty_form(
 
 	// Before a name is typed, the hint gives an example rather than a cut-off
 	// address ("…" reads as code that was cut short).
-	let hint = if form.slug.is_empty() {
+	// A slug it can't be gives the example, not an address that can't
+	// exist.
+	let hint = if form.slug.is_empty() || form.slug_problem.is_some() {
 		format!(
 			"3 to 40 lower-case letters, digits and hyphens, such as `my-app`; its address is \
 			 then `/{}/my-app`",
@@ -608,7 +635,9 @@ fn empty_form(
 			name,
 			form.name_problem.as_deref(),
 			// At the plan's limit, the warning over the page is heard with it.
-			form.full.is_some().then_some("new-project-full-said"),
+			form.full
+				.is_some()
+				.then_some("new-project-full-said new-project-full-way"),
 		))
 		.child(slug_field(
 			// A problem a press brought to light moved focus to the field,
@@ -624,12 +653,27 @@ fn empty_form(
 			crate::components::prose(&hint, style::MUTED),
 		))
 		// Kept in place, so the button under it keeps focus as it comes.
-		.child(crate::components::problem_kept(form.problem.as_deref()))
-		// One row, there whether or not a refusal put a second button in
-		// it, so Create keeps its place, and focus, as the refusal comes.
+		// Refused at the limit, a way back to what makes room ends it: on
+		// a phone that's screens up.
+		.child(crate::components::problem_kept_with(
+			form.problem.as_deref(),
+			form.refused_full.then(|| {
+				let full_focus = new.full_focus;
+				focus_ring(
+					console.focus,
+					"project-room",
+					plain_button(Kind::Quiet, "How to make room ↑", None, move || {
+						full_focus.request();
+					}),
+				)
+			}),
+		))
+		// One row, so Create keeps its place, and focus, as the refusal
+		// comes, and is brought back into view after it.
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-3")
+				.test_id("create-row")
 				.reveal_on(new.refused, ScrollAlign::Nearest)
 				.child(focus_ring(
 					console.focus,
@@ -639,19 +683,7 @@ fn empty_form(
 					} else {
 						crate::components::raised(create_button)
 					},
-				))
-				// Refused at the limit: on a phone what makes room is
-				// screens up, so a way back to it is beside Create.
-				.children(form.refused_full.then(|| {
-					let full_focus = new.full_focus;
-					focus_ring(
-						console.focus,
-						"project-room",
-						plain_button(Kind::Quiet, "How to make room ↑", None, move || {
-							full_focus.request();
-						}),
-					)
-				})),
+				)),
 		)
 }
 

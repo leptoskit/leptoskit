@@ -388,7 +388,8 @@ pub enum EnvCommand {
 		#[arg(long, value_parser = sleep)]
 		sleep: Option<leptoskit_cloud::size::Sleep>,
 	},
-	/// Wakes an idle-hibernated environment by queueing a resume release.
+	/// Starts an environment the cloud stopped again: one hibernating, or
+	/// one stopped over the plan's limits once every process fits.
 	Wake {
 		/// Environment name; defaults to `--environment` or `production`.
 		name: Option<String>,
@@ -638,8 +639,12 @@ fn format_human(args: &CloudArgs, result: &Value) -> String {
 			command: EnvCommand::Update { name, process, .. },
 		} => scale_text(name, process.as_deref(), &scope_flags(args), result),
 		CloudCommand::Notifications => ship::notifications_text(result),
-		CloudCommand::Status => deploy::status_text(result),
-		CloudCommand::Deployments { .. } => ship::deployments_text(result),
+		CloudCommand::Status => {
+			deploy::status_text(result, &scope_flags(args), &environment_flag(args))
+		}
+		CloudCommand::Deployments { .. } => {
+			ship::deployments_text(result, &scope_flags(args), &environment_flag(args))
+		}
 		CloudCommand::Logs { since_minutes, .. } => deploy::logs_text(result, *since_minutes),
 		CloudCommand::Billing {
 			command: billing::BillingCommand::Status,
@@ -663,6 +668,15 @@ fn and_list(items: &[String]) -> String {
 		[one] => one.clone(),
 		[head @ .., last] => format!("{} and {last}", head.join(", ")),
 	}
+}
+
+/// ` --environment <name>` when it was given, for the commands printed
+/// about an environment ([`transport::scope_environment_commands`]).
+fn environment_flag(args: &CloudArgs) -> String {
+	args.environment
+		.as_ref()
+		.map(|environment| format!(" --environment {}", printable(environment)))
+		.unwrap_or_default()
 }
 
 /// The `--org` and `--project` flags the person typed, each with a space
