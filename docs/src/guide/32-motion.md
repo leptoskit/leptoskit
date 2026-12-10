@@ -1,4 +1,4 @@
-# Motion
+# Scroll and entrance motion
 
 Movement tells people what changed and where to look: a card that rises as it scrolls into view, a list whose items fall in one after another, a count that pops when it goes up. On the web that usually means hand-written keyframes, a scroll listener, and a check for people who ask for less motion, kept in step with the markup by hand.
 

@@ -557,16 +557,25 @@ impl<'d> Walker<'d, '_> {
 		// A file tree drawn with box rules reaches a screen reader as a
 		// nested list instead: the drawing, read out, is a run of "├──".
 		let files = language.is_none().then(|| file_tree(&code.value)).flatten();
+		let drawn = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
+		// So does any other drawing with box rules (boxes and arrows): its
+		// words, as a list of steps in reading order.
+		let steps = (files.is_none() && language.is_none() && code.value.contains(drawn))
+			.then(|| diagram_steps(&code.value));
 		let body = if files.is_some() {
 			html::code()
 				.attr("aria-hidden", "true")
 				.children(tree_lines(&code.value))
 				.into()
+		} else if steps.is_some() {
+			html::code()
+				.attr("aria-hidden", "true")
+				.text(code.value.as_str())
+				.into()
 		} else {
 			self.highlighted(&code.value, language, at)
 		};
 
-		let drawn = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
 		// The head is part of the page, not added by the script, so the block
 		// keeps its height as the page loads. Its copy button stays hidden
 		// until the script finds a clipboard to write to.
@@ -631,6 +640,13 @@ impl<'d> Walker<'d, '_> {
 					.class("lk-visually-hidden")
 					.attr("aria-label", "File tree")
 					.children(files)
+					.into()
+			}))
+			.child(steps.map_or(HtmlNode::Fragment(Vec::new()), |steps| {
+				html::ol()
+					.class("lk-visually-hidden")
+					.attr("aria-label", "Diagram")
+					.children(steps.into_iter().map(|step| html::li().text(step)))
 					.into()
 			}))
 			.into()
@@ -1331,6 +1347,32 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 	nodes
 }
 
+/// The words of a diagram drawn with box rules and arrows, in reading order:
+/// each line without its rules and arrows, split where boxes stand side by
+/// side (three spaces or more), so a screen reader hears the steps rather
+/// than "box drawings light vertical".
+fn diagram_steps(source: &str) -> Vec<String> {
+	let mark = |c: char| {
+		('\u{2500}'..='\u{257f}').contains(&c)
+			|| ('\u{2190}'..='\u{21ff}').contains(&c)
+			|| ('\u{25a0}'..='\u{25ff}').contains(&c)
+	};
+	source
+		.lines()
+		.map(|line| {
+			line.chars()
+				.map(|c| if mark(c) { ' ' } else { c })
+				.collect::<String>()
+		})
+		.flat_map(|line| {
+			line.split("   ")
+				.map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+				.filter(|part| part.chars().any(char::is_alphanumeric))
+				.collect::<Vec<_>>()
+		})
+		.collect()
+}
+
 /// A file tree drawn with box rules (`├── src/`, `│   └── lib.rs`) as the
 /// items of a nested list, each its name and, after two spaces, its note:
 /// `leptoskit.toml: app name, platforms`. A line with a rule but no branch
@@ -1594,6 +1636,13 @@ mod tests {
 		);
 		assert!(file_tree("┌──┐\n│ a │\n└──┘").is_none());
 		assert!(file_tree("a | b\n").is_none());
+	}
+
+	#[test]
+	fn reads_a_diagram_as_steps() {
+		let diagram = "┌──────────┐   ┌────────┐\n│  Web app │ → │ Server │\n└──────────┘   \
+		               └────────┘\n      ▼\n  one tree";
+		assert_eq!(diagram_steps(diagram), ["Web app", "Server", "one tree"]);
 	}
 
 	#[test]

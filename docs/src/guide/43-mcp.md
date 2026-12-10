@@ -304,9 +304,9 @@ pub async fn monthly_review(
 - **Multi-replica deployments:** The default `ElicitationSealer::ephemeral()` uses a random per-process key and `InMemoryTaskBackend` stores task state in process memory. In multi-replica production, call `.elicitation_secret(secret)` (from your secrets store) and provide a persistent `.task_backend(...)` or delegate long work to `#[rpc::job]`.
 - **Dynamic runtime registration:** Register programmatic items on `ServerBuilder` with `.tool(DynamicTool::new(…))`, `.resource(DynamicResource::new(…))`, `.prompt(DynamicPrompt::new(…))`, `.app(McpApp::…)` (or `.collect_inventory(false)` for isolated test servers).
 
-### Interactive MCP Apps (`io.modelcontextprotocol/ui`)
+### Interactive MCP Apps
 
-Attach an interactive widget to any tool with `#[mcp::app(uri = "ui://…")]` (URIs must begin with `ui://`) and link it via `ui = "ui://…"`. Hosts supporting MCP Apps render the sandboxed iframe with matching theme tokens and strict Content Security Policy declarations, while text-only clients receive normal `content` and `structuredContent`:
+MCP Apps are the `io.modelcontextprotocol/ui` extension. Attach an interactive widget to any tool with `#[mcp::app(uri = "ui://…")]` (URIs must begin with `ui://`) and link it via `ui = "ui://…"`. Hosts supporting MCP Apps render the sandboxed iframe with matching theme tokens and strict Content Security Policy declarations, while text-only clients receive normal `content` and `structuredContent`:
 
 ```rust
 use leptoskit::mcp::{McpApp, McpAppCsp};

@@ -1744,11 +1744,13 @@ kbd {
 	color: var(--sk-on-accent);
 }
 
-/* Wrap, switched on, is pressed: a sun wash and an ink edge, as a chosen
- * tab is. */
+/* Wrap, switched on, is pressed: a sun wash and an ink bar along its foot,
+ * as the lettering switch is (a wash alone is too faint to read as a
+ * state, 1.2:1 against the paper in light). */
 .lk-wrap[aria-pressed="true"] {
 	border-color: var(--sk-ink);
 	background: color-mix(in srgb, var(--sk-sun) 45%, var(--sk-paper));
+	box-shadow: inset 0 -3px 0 var(--sk-ink);
 	color: var(--sk-on-accent);
 }
 
@@ -1776,6 +1778,16 @@ kbd {
 	.lk-code:is([data-lang="bash"], [data-lang="sh"]):not([data-tree])
 		.hl-constant {
 		white-space: nowrap;
+	}
+
+	/* A trailing comment moves to the next line whole, its "#" with it,
+	 * and wraps inside itself, unindented by the hang (which says "the
+	 * command carries on"). */
+	.lk-code:is([data-lang="bash"], [data-lang="sh"]):not([data-tree])
+		.hl-comment {
+		display: inline-block;
+		max-width: 100%;
+		text-indent: 0;
 	}
 }
 
@@ -2084,6 +2096,26 @@ kbd {
 	border: 0;
 	border-radius: var(--sk-wobbly);
 	background: color-mix(in srgb, var(--sk-paper) 70%, transparent);
+}
+
+/* On a phone the docs home's cards are a grid of their titles, two to a
+ * row: with their sentences, twelve cards stacked ran three screens before
+ * the quick start (the drawer lists the same parts). */
+@media (max-width: 40rem) {
+	.lk-article:has(.lk-hero) .lk-cards {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0.9rem;
+	}
+
+	.lk-article:has(.lk-hero) .lk-card {
+		justify-content: center;
+		min-height: 4.5rem;
+		padding: 0.8rem 0.9rem;
+	}
+
+	.lk-article:has(.lk-hero) .lk-card-body {
+		display: none;
+	}
 }
 
 .lk-card::after {

@@ -641,9 +641,10 @@ fn hero() -> Element {
 						.id("hero-note")
 						.motion(rise(420))
 						// Two quiet rows under the install line: the links on
-						// (a Rust reader's first question, answered, and this
-						// site as the plainest proof there is), then the facts
-						// (the version, the licence, where the platforms stand).
+						// (a Rust reader's first question, answered, and the
+						// way to try it with nothing installed), then the
+						// facts (the version, the licence, where the platforms
+						// stand).
 						// Each scene's caption and its "Platform details" say
 						// more about the platforms.
 						.child(
@@ -657,11 +658,7 @@ fn hero() -> Element {
 									// this page.
 									"/docs/overview.html#how-it-compares",
 								))
-								.child(link(
-									"hero-source",
-									"This site is a leptoskit app ↗",
-									&format!("{REPOSITORY}/tree/main/crates/leptoskit_app"),
-								)),
+								.child(link("hero-play", "Try it in your browser →", "/play/")),
 						)
 						.child(
 							View()
@@ -1555,10 +1552,18 @@ fn footer(mode: Mode) -> Element {
 				)
 				.child(text("footer-name", "leptoskit")),
 		)
-		.child(text(
-			"footer-tagline",
-			"Made of Rust. Open by design. This site is a leptoskit app too.",
-		))
+		// The site's own source, the plainest proof there is.
+		.child(
+			View()
+				.role(Role::Paragraph)
+				.id("footer-tagline")
+				.child(Text("Made of Rust. Open by design. "))
+				.child(link(
+					"footer-source",
+					"This site is a leptoskit app too ↗",
+					&format!("{REPOSITORY}/tree/main/crates/leptoskit_app"),
+				)),
+		)
 		.child(
 			View()
 				.role(Role::Navigation)

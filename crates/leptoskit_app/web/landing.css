@@ -94,6 +94,10 @@
 	/* Prose a visitor reads (ledes, card and step text): the docs' running
 	 * text colour, lighter than the headings. */
 	--prose: var(--sk-prose);
+	/* The drawn frames of the page's panels and cards (not its controls or
+	 * the header's rule): full ink in light, and in dark softened as the
+	 * docs soften theirs, so a frame never outshines a card's own words. */
+	--frame: var(--ink);
 	/* The mono subset draws the arrows the sketch font lacks, through a face
 	 * of its own that covers only them: with the whole mono family in the
 	 * stack, text would paint in mono until the sketch face arrived, then
@@ -166,6 +170,7 @@
 		--screen-quiet: #bfb3c2;
 		--screen-line: #463c4d;
 		--bezel: #0f0c12;
+		--frame: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
 	}
 }
 :root[data-theme="dark"] {
@@ -176,6 +181,7 @@
 	--screen-quiet: #bfb3c2;
 	--screen-line: #463c4d;
 	--bezel: #0f0c12;
+	--frame: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
 }
 
 * {
@@ -924,7 +930,8 @@ html {
 	text-decoration: underline solid var(--ember-text) 1.5px;
 	text-underline-offset: 0.3em;
 }
-#hero-release {
+#hero-release,
+#footer-source {
 	color: var(--quiet);
 	text-decoration: underline solid
 		color-mix(in srgb, var(--quiet) 80%, transparent) 1.5px;
@@ -932,7 +939,8 @@ html {
 }
 @media (hover: hover) {
 	#hero-links > a:hover,
-	#hero-release:hover {
+	#hero-release:hover,
+	#footer-source:hover {
 		color: var(--ink);
 		text-decoration-style: wavy;
 	}
@@ -977,9 +985,13 @@ html {
 	padding: 0 0.45rem 0.45rem;
 	border-radius: 0.9rem;
 	background: var(--sk-paper);
+	/* Raised as everything here is, on a hard offset block, opaque so two
+	 * cards' blocks never darken where they overlap (translucent, they read
+	 * as a soft blurred shadow). */
 	box-shadow:
 		0 0 0 1.5px var(--ink),
-		0.35rem 0.45rem 0 -0.05rem color-mix(in srgb, var(--ink) 18%, transparent);
+		0.35rem 0.45rem 0 -0.05rem
+		color-mix(in oklab, var(--ink) 16%, var(--sk-paper));
 	transform-origin: 50% 165%;
 	rotate: calc(var(--angle) * var(--spread, 1));
 	transition:
@@ -1019,7 +1031,8 @@ html {
 		transform: translateY(-1.6rem) scale(1.04);
 		box-shadow:
 			0 0 0 2px var(--ember),
-			0.5rem 0.7rem 0 -0.05rem color-mix(in srgb, var(--ink) 22%, transparent);
+			0.5rem 0.7rem 0 -0.05rem
+			color-mix(in oklab, var(--ink) 20%, var(--sk-paper));
 		z-index: 2;
 	}
 }
@@ -1046,6 +1059,24 @@ html {
  * same way. */
 #fan-cards [id$="-web-device-button"] {
 	background: color-mix(in oklch, var(--warm) 45%, var(--sk-paper));
+}
+/* On the dark paper a washed sun turns olive: there it is the stage's
+ * amber, washed less. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #fan-cards [id$="-web-device-button"] {
+		background: color-mix(
+			in oklab,
+			color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
+			var(--sk-paper)
+		);
+	}
+}
+:root[data-theme="dark"] #fan-cards [id$="-web-device-button"] {
+	background: color-mix(
+		in oklab,
+		color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
+		var(--sk-paper)
+	);
 }
 /* Each card's name heads it, above the screen, where the code card in
  * front never covers it. */
@@ -1581,7 +1612,7 @@ html {
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-card-inset);
-	background: var(--ink);
+	background: var(--frame);
 	mask: url("/docs/_leptoskit/generated/card-2.svg") center / 100% 100%
 		no-repeat;
 }
@@ -1801,7 +1832,7 @@ html {
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-card-inset);
-	background: var(--ink);
+	background: var(--frame);
 	mask: url("/docs/_leptoskit/generated/card-3.svg") center / 100% 100%
 		no-repeat;
 }
@@ -2110,9 +2141,9 @@ html {
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-card-inset);
-	/* Full ink, like the stage's and the map's frames: one strength of
-	 * line for every frame on the page. */
-	background: var(--ink);
+	/* One strength of line for every frame on the page, the stage's and
+	 * the map's too (--frame: softer in dark, as the docs'). */
+	background: var(--frame);
 	mask: url("/docs/_leptoskit/generated/card-1.svg") center / 100% 100%
 		no-repeat;
 }
@@ -2605,24 +2636,21 @@ html {
 	--hue: 300;
 	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
 }
-/* Two warm cards side by side. On dark paper any fill of a warm hue is
- * brown or maroon (four rounds of tuning its lightness and strength read
- * as muddy beside the navy and green), so in dark these two are the paper
- * with a trace of their hue (--dark-fill), and their labels carry it. */
+/* The warm row in dark: each card one lightness and strength of its own
+ * hue, as the cool row is (a trace of their hue on the paper read as three
+ * near-identical cards), the sign-in card amber rather than yellow (which
+ * reads as olive on dark paper), Motion a coral apart from it and the
+ * Agents card's pink; their labels carry the hue too. */
 #feature-identity {
 	--hue: 68;
-	--dark-fill: color-mix(in oklab, var(--amber) 9%, var(--sk-paper));
+	--dark-fill: oklch(0.29 0.035 70);
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
 /* Motion takes a peach (coral warmed by sun), so it never reads as the
  * Agents card's pink beside it. */
 #feature-motion {
 	--hue: 25;
-	--dark-fill: color-mix(
-		in oklab,
-		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 9%,
-		var(--sk-paper)
-	);
+	--dark-fill: oklch(0.28 0.04 30);
 	background-color: color-mix(
 		in oklch,
 		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
@@ -2631,6 +2659,7 @@ html {
 }
 #feature-confidence {
 	--hue: 335;
+	--dark-fill: oklch(0.28 0.04 340);
 	background-color: color-mix(in oklch, var(--sk-pink) 12%, var(--paper));
 }
 
@@ -2695,7 +2724,8 @@ a#cloud-note {
 		row-gap: 1.4rem;
 	}
 	#hero-release,
-	#hero-source,
+	#hero-play,
+	#footer-source,
 	#hero-compare,
 	a#cloud-note,
 	#ticker-skip,
@@ -2784,9 +2814,15 @@ a#cloud-note {
 	grid-row: 1;
 }
 #footer-tagline {
+	display: block;
 	grid-column: 1;
 	grid-row: 2;
 	white-space: nowrap;
+}
+#footer-tagline > span,
+#footer-source,
+#footer-source > span {
+	display: inline;
 }
 #footer-links {
 	grid-column: 2;

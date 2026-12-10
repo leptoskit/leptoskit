@@ -2280,12 +2280,14 @@ html:has(dialog.lk-search[open]) {
 		background: var(--lk-bg);
 		box-shadow: var(--lk-shadow);
 		transform: translateX(-102%);
-		transition: transform 0.3s var(--lk-ease);
+		/* It slides out as it slid in: hidden only once it is off screen. */
+		transition: transform 0.3s var(--lk-ease), visibility 0s linear 0.3s;
 		visibility: hidden;
 	}
 
 	[data-nav-open] .lk-sidebar {
 		transform: none;
+		transition-delay: 0s;
 		visibility: visible;
 	}
 
@@ -2293,10 +2295,14 @@ html:has(dialog.lk-search[open]) {
 		overflow: hidden;
 	}
 
+	/* The page behind eases back as the drawer leaves, as it eased off. */
+	.lk-column {
+		transition: opacity 0.3s, filter 0.3s;
+	}
+
 	[data-nav-open] .lk-column {
 		filter: blur(2px);
 		opacity: 0.6;
-		transition: opacity 0.3s, filter 0.3s;
 	}
 
 	.lk-main {

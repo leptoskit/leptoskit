@@ -227,7 +227,8 @@ if (letteringButton) {
 // The menu's switches ---------------------------------------------------------
 // The top row scrolls away with the page, so the Sections menu repeats its
 // switches: a press is passed on to the top row's own button, and the
-// menu's words follow what that button would do.
+// menu's words follow what that button would do, however it was changed
+// (the menu, the header's own button, the system theme).
 const menuLettering = document.getElementById("menu-lettering");
 const menuTheme = document.getElementById("menu-theme");
 
@@ -238,10 +239,11 @@ if (menuLettering && letteringButton) {
 			letteringButton.getAttribute("aria-pressed") || "false",
 		);
 	sync();
-	menuLettering.addEventListener("click", () => {
-		letteringButton.click();
-		sync();
+	new MutationObserver(sync).observe(letteringButton, {
+		attributes: true,
+		attributeFilter: ["aria-pressed"],
 	});
+	menuLettering.addEventListener("click", () => letteringButton.click());
 }
 
 if (menuTheme && themeButton) {
@@ -256,10 +258,11 @@ if (menuTheme && themeButton) {
 	};
 	sync();
 	system.addEventListener("change", sync);
-	menuTheme.addEventListener("click", () => {
-		themeButton.click();
-		sync();
+	new MutationObserver(sync).observe(root, {
+		attributes: true,
+		attributeFilter: ["data-theme"],
 	});
+	menuTheme.addEventListener("click", () => themeButton.click());
 }
 
 // Install command -------------------------------------------------------------
@@ -442,6 +445,35 @@ if (scenes) {
 			markers[0].getBoundingClientRect().top;
 		const rest = offset < 0.56 ? 0.4 : 0.72;
 		scrollBy({ top: (rest - offset) * turn, behavior: "smooth" });
+	});
+	// A page key (Page Down, Space, and back) on the pinned stage steps one
+	// platform, as the names do: a page's worth of scroll is about four
+	// turns, so it skipped most of them. Before the first platform and after
+	// the last the key scrolls the page as usual, and a key meant for a
+	// control (a field, a button, a tab list) is left to it. It only answers
+	// a key the reader pressed: the stage still never moves on its own.
+	addEventListener("keydown", (event) => {
+		if (!staged() || markers.length < 2 || event.defaultPrevented) return;
+		if (event.altKey || event.ctrlKey || event.metaKey) return;
+		const space = event.key === " ";
+		const forward = event.key === "PageDown" || (space && !event.shiftKey);
+		const back = event.key === "PageUp" || (space && event.shiftKey);
+		if (!forward && !back) return;
+		if (
+			event.target instanceof Element &&
+			event.target.closest(
+				'input, textarea, select, button, summary, [contenteditable="true"], [role="tablist"], [role="listbox"]',
+			)
+		) return;
+		const past = offsets();
+		const last = past.length - 1;
+		if (past[0] < -0.05 || past[last] > 0.05) return;
+		const index = forward
+			? past.findIndex((offset) => offset < -0.05)
+			: past.findLastIndex((offset) => offset > 0.05);
+		if (index < 0) return;
+		event.preventDefault();
+		markers[index].scrollIntoView({ block: "start", behavior: "smooth" });
 	});
 	for (const link of links) {
 		link.addEventListener("click", (event) => {
