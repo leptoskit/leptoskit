@@ -8,7 +8,7 @@ View [flex-col h-full w-full] #adba7cea454e
       View [flex-1 flex-col gap-0.5] #63560f14316a
         Text "Library" #0847e1ced694
         Text "1,204 photos · 86 videos" #349747a14df5
-      Button "Select" [h-[30px] px-3.5 py-0 rounded-[15px]] #c11ac760f872
+      Button "Select" [h-[30px] px-3.5 py-0 rounded-[15px]] #31d0bf7009b1
     View [flex-row items-center p-0.5 rounded-[9px]] #29c3dc5f472c
       Button "Years" [flex-1 h-7 rounded-[7px]] #088cea3543f5
       Button "Months" [flex-1 h-7 rounded-[7px]] #ccc955d641e9
@@ -70,8 +70,8 @@ View [flex-col h-full w-full] #adba7cea454e
     View [h-[1px]] #c639cec8a9b6
     View [flex-row items-center pb-safe-offset-2 pt-2 px-2] #cfa25d20d3bb
       View [flex-1 flex-col gap-1 items-center] #fc6d1cdddc12
-        View [h-[22px] w-6] #1beafd3804cb
-        Text "Library" [font-medium text-[10px] text-center] #e7ef91662e15
+        View [h-[22px] w-6] #5392f2c7fd81
+        Text "Library" [font-medium text-[10px] text-center] #c69e064776e4
       View [flex-1 flex-col gap-1 items-center] #fc6d1cdddc12
         View [h-[22px] w-6] #778108643b0d
         Text "For You" [font-medium text-[10px] text-center] #47712590d07d

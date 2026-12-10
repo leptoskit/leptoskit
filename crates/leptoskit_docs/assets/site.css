@@ -1388,7 +1388,7 @@ a > code {
 }
 
 @media (hover: hover) {
-	a.lk-card:hover {
+	.lk-card[data-link]:hover {
 		border-color: var(--lk-ember-warm);
 		color: var(--lk-text);
 		box-shadow: 6px 6px 0 -1px var(--lk-ember-warm);
@@ -1404,7 +1404,32 @@ a > code {
 	letter-spacing: -0.01em;
 }
 
-a.lk-card .lk-card-title::after {
+/* A linked card's title is its link, stretched over the card: the whole
+ * card takes the click, and the link is named by the words it shows. */
+.lk-card[data-link] .lk-card-title {
+	color: inherit;
+	text-decoration: none;
+}
+
+.lk-card[data-link] .lk-card-title::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+}
+
+/* The card shows the link's focus, clear of its drawn frame. */
+.lk-card[data-link] .lk-card-title:focus-visible {
+	outline: none;
+}
+
+.lk-card[data-link]:has(.lk-card-title:focus-visible) {
+	outline: var(--sk-focus-width, 2.5px) dashed
+		var(--sk-coral-text, currentColor);
+	outline-offset: 0.6rem;
+}
+
+.lk-card[data-link] .lk-card-title::after {
 	content: " →";
 	/* Decoration: a screen reader reads the title alone. */
 	content: " →" / "";
@@ -1413,7 +1438,7 @@ a.lk-card .lk-card-title::after {
 }
 
 @media (hover: hover) {
-	a.lk-card:hover .lk-card-title::after {
+	.lk-card[data-link]:hover .lk-card-title::after {
 		margin-left: 0.2rem;
 	}
 }
@@ -1779,7 +1804,9 @@ a.lk-card .lk-card-title::after {
 .lk-pager {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
-	gap: 1rem;
+	/* The docs home's card grid's gap, so drawn frames side by side sit
+	 * apart the same everywhere. */
+	gap: 1.4rem;
 }
 
 .lk-pager a {

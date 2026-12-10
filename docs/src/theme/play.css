@@ -164,6 +164,33 @@
 	overscroll-behavior-x: contain;
 }
 
+/* It fades at an edge with more beyond it, as a code block that scrolls
+ * does, so the frame says it scrolls before anyone tries. */
+.lk-play-stage[data-scrolls]:not([data-at-start]) {
+	mask-image: linear-gradient(to right, transparent, #000 2.5rem);
+}
+
+.lk-play-stage[data-scrolls]:not([data-at-end]) {
+	mask-image: linear-gradient(to left, transparent, #000 2.5rem);
+}
+
+.lk-play-stage[data-scrolls]:not([data-at-start], [data-at-end]) {
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		#000 2.5rem,
+		#000 calc(100% - 2.5rem),
+		transparent
+	);
+}
+
+/* The fade's mask would hide the stage's own focus ring: the device frame
+ * shows it instead, as a code block's frame does. */
+.lk-play-device:has(.lk-play-stage[data-scrolls]:focus-visible) {
+	outline: 2.5px dashed var(--sk-coral-text);
+	outline-offset: 6px;
+}
+
 /* On a phone a wide app keeps its real size on a taller screen (play.js
  * lays it out to fit), rather than shrinking to unreadable text. */
 @container (max-width: 35rem) {

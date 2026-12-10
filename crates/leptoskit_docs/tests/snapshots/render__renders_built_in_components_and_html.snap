@@ -24,9 +24,11 @@ expression: "snapshot(include_str!(\"fixtures/render/components.md\"), &Componen
 <h3 id="create-a-project">Create a project<a href="#create-a-project" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h3>
 <p>Run <code>lk new my_app</code>.</p>
 </div>
-<div class="lk-cards"><a href="guide/install.md#setup" class="lk-card" aria-labelledby="lk-card-read-the-guide-title" aria-describedby="lk-card-read-the-guide-body"><span class="lk-card-title" id="lk-card-read-the-guide-title">Read the guide</span><span class="lk-card-body" id="lk-card-read-the-guide-body">
-<p>Start from nothing.</p></span></a>
-<div class="lk-card"><span class="lk-card-title" id="lk-card-no-link-title">No link</span><span class="lk-card-body" id="lk-card-no-link-body">
+<div class="lk-cards">
+<div class="lk-card" data-link><a href="guide/install.md#setup" class="lk-card-title">Read the guide</a><span class="lk-card-body">
+<p>Start from nothing.</p></span>
+</div>
+<div class="lk-card"><span class="lk-card-title">No link</span><span class="lk-card-body">
 <p>A card without a target.</p></span>
 </div>
 </div>

@@ -52,6 +52,15 @@
 	// (at the same 35rem), so the page never moves when this runs.
 	const PHONE_COLUMN = 560;
 
+	/** Marks which edges of a stage that scrolls have more beyond them, for
+	 * play.css's fades.
+	 * @param {HTMLElement} stage */
+	const edges = (stage) => {
+		const end = stage.scrollWidth - stage.clientWidth;
+		stage.toggleAttribute("data-at-start", stage.scrollLeft <= 1);
+		stage.toggleAttribute("data-at-end", stage.scrollLeft >= end - 1);
+	};
+
 	const fit = new ResizeObserver((entries) => {
 		for (const { target } of entries) {
 			const figure = target.closest("[data-lk-play]");
@@ -84,6 +93,14 @@
 					target.setAttribute("tabindex", "0");
 					target.setAttribute("role", "group");
 					target.setAttribute("aria-label", `${title} (scrolls sideways)`);
+					// It opens on the app's own starting edge: a right-to-left
+					// app at its right.
+					requestAnimationFrame(() => {
+						target.scrollLeft = figure.dataset.dir === "rtl"
+							? target.scrollWidth
+							: 0;
+						edges(target);
+					});
 				} else {
 					for (const name of ["tabindex", "role", "aria-label"]) {
 						target.removeAttribute(name);
@@ -113,6 +130,9 @@
 		const title = figure.querySelector("figcaption > strong")?.textContent ??
 			"The example";
 		const source = new URL(root + frame.dataset.src, location.href).href;
+		stage.addEventListener("scroll", () => {
+			if (stage.hasAttribute("data-scrolls")) edges(stage);
+		}, { passive: true });
 		let hello = false;
 		let timer = 0;
 		// Set once the native render fails to load, such as when the host's
@@ -180,6 +200,7 @@
 						// Content wider than the frame it was laid out in: the
 						// app keeps a width of its own, so the frame is refitted
 						// to show all of it.
+						if (data.dir === "rtl") figure.dataset.dir = "rtl";
 						if (data.width > Number(frame.width) + 1) {
 							figure.dataset.needs = String(data.width);
 							fit.unobserve(stage);

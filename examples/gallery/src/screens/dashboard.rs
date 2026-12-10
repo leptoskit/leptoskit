@@ -36,7 +36,8 @@ fn palette() -> Palette {
 		canvas: hex("#f6f7f9"),
 		card: hex("#ffffff"),
 		ink: hex("#0f172a"),
-		muted: hex("#64748b"),
+		// Secondary text at 4.5:1 or more on the page behind the cards.
+		muted: hex("#566174"),
 		line: hex("#e5e7eb"),
 		accent,
 		accent_soft: alpha(accent, 0.16),

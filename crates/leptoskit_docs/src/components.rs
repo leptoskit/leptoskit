@@ -67,43 +67,28 @@ impl Components {
 			})
 			.with("Card", |props, children| {
 				let title = props.require("title")?;
-				// A linked card is named by its title alone and described by
-				// its text, so a screen reader's list of links reads "Building
-				// UI", not every word on the card.
-				let id = format!(
-					"lk-card-{}",
-					title
-						.chars()
-						.map(|c| if c.is_alphanumeric() {
-							c.to_ascii_lowercase()
-						} else {
-							'-'
-						})
-						.collect::<String>()
-				);
-				let body = HtmlNode::fragment([
-					html::span()
-						.class("lk-card-title")
-						.attr("id", format!("{id}-title"))
-						.text(title)
-						.into(),
-					html::span()
-						.class("lk-card-body")
-						.attr("id", format!("{id}-body"))
-						.child(children())
-						.into(),
-				]);
-
+				let body = html::span().class("lk-card-body").child(children());
+				// A linked card's link is its title, stretched over the whole
+				// card (site.css), so a screen reader's list of links reads
+				// "Building UI", and the link's name is the words it shows.
 				Ok(match props.url("href") {
-					Some(Ok(href)) => html::a()
-						.attr("href", href)
+					Some(Ok(href)) => html::div()
 						.class("lk-card")
-						.attr("aria-labelledby", format!("{id}-title"))
-						.attr("aria-describedby", format!("{id}-body"))
+						.bool_attr("data-link", true)
+						.child(
+							html::a()
+								.attr("href", href)
+								.class("lk-card-title")
+								.text(title),
+						)
 						.child(body)
 						.into(),
 					Some(Err(error)) => return Err(error),
-					None => html::div().class("lk-card").child(body).into(),
+					None => html::div()
+						.class("lk-card")
+						.child(html::span().class("lk-card-title").text(title))
+						.child(body)
+						.into(),
 				})
 			})
 			.with("Tabs", |_props, children| {

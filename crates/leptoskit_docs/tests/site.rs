@@ -339,7 +339,7 @@ fn links_between_pages_relative_to_each_page() {
 	let macos = read(out.path().join("guide/macos.html"));
 
 	assert!(
-		home.contains("href=\"guide/install.html\" class=\"lk-card\""),
+		home.contains("href=\"guide/install.html\" class=\"lk-card-title\""),
 		"{home}"
 	);
 	assert!(home.contains("href=\"reference.html#options\""), "{home}");

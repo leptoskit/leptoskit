@@ -453,6 +453,7 @@ fn header(mode: Mode) -> Element {
 				.child(link("nav-examples", "Examples", "/docs/examples.html"))
 				.child(link("nav-tree", "Platforms", "#tree"))
 				.child(link("nav-toolkit", "Live demo", "#studio-board"))
+				.child(link("nav-proof", "Benchmarks", "#proof"))
 				.child(link("nav-features", "Features", "#capabilities"))
 				.child(link("nav-cloud", "Deploy", "#cloud"))
 				// Phones drop GitHub from the buttons above; it stays in

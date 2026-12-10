@@ -94,7 +94,24 @@
 		const width = document.documentElement.scrollWidth;
 		if (width === reported) return;
 		reported = width;
-		post({ type: "width", width });
+		// Its direction too: a right-to-left app that scrolls starts at its
+		// right edge. An app may set it on its own root, a level or two in.
+		const app = [...(document.body?.children ?? [])].find((element) =>
+			!["SCRIPT", "NOSCRIPT", "STYLE", "LINK", "TEMPLATE"].includes(
+				element.tagName,
+			)
+		);
+		const near = app
+			? [
+				app,
+				...app.children,
+				...[...app.children].flatMap((child) => [...child.children]),
+			]
+			: [];
+		const rtl = [document.documentElement, ...near].some((element) =>
+			getComputedStyle(element).direction === "rtl"
+		);
+		post({ type: "width", width, dir: rtl ? "rtl" : "ltr" });
 	};
 	const watch = new MutationObserver(() => {
 		if (!shown()) return;

@@ -24,7 +24,8 @@ fn palette() -> Palette {
 		ink: hex("#111827"),
 		muted: hex("#6b7280"),
 		line: hex("#e5e7eb"),
-		accent: hex("#2563eb"),
+		// 4.5:1 or more on its own 10% tint, as the small "PRO" badge is.
+		accent: hex("#1d4ed8"),
 	}
 }
 

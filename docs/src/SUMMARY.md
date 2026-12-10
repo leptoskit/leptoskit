@@ -49,6 +49,9 @@
 - [Meta Quest](platforms/quest.md)
   - [Meta Horizon extension](platforms/horizon.md)
   - [Meta Quest / Oculus extension](platforms/oculus.md)
+
+# Project structure
+
 - [Code reuse across platforms](platforms/code-reuse.md)
   - [Platform-specific features](platforms/platform-specific.md)
   - [Desktop windowing and Electron concepts](platforms/electron.md)

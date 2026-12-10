@@ -68,9 +68,16 @@
 .lk-hero-copy > p:not(.lk-hero-actions) {
 	max-width: 34rem;
 	/* The docs' lede: the running text colour, like the landing page's,
-	 * at the chapters' lead size. */
+	 * at the chapters' lead size, which steps down on a phone as theirs
+	 * does. */
 	color: var(--sk-prose);
 	font-size: 1.3rem;
+}
+
+@media (max-width: 54rem) {
+	.lk-hero-copy > p:not(.lk-hero-actions) {
+		font-size: 1.15rem;
+	}
 }
 
 .lk-hero-actions {
@@ -125,6 +132,10 @@
 .lk-hero-mark {
 	--lk-mark: 8rem;
 	position: relative;
+	/* The piece dropping into place starts outside the box: clipped at its
+	 * sides, it never widens the page for a frame, and still falls in from
+	 * above. */
+	overflow-x: clip;
 	width: var(--lk-mark);
 	aspect-ratio: 1;
 	margin: calc(var(--lk-mark) / -8) 0 calc(var(--lk-mark) / -8)

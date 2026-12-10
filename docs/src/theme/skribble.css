@@ -980,7 +980,10 @@ kbd {
 	--sk-ink-tone: var(--sk-rule);
 	top: 0;
 	left: -1.9rem;
-	bottom: 2rem;
+	/* To the page's foot, beside the site footer: the sticky sidebar runs
+	 * to the bottom of the window, and a rule that stopped short beside it
+	 * looked unfinished. */
+	bottom: 0;
 	width: 12px;
 	-webkit-mask: var(--sk-mask) top / 12px 600px repeat-y;
 	mask: var(--sk-mask) top / 12px 600px repeat-y;
@@ -2024,7 +2027,7 @@ kbd {
 }
 
 @media (hover: hover) {
-	a.lk-card:hover {
+	.lk-card[data-link]:hover {
 		background: color-mix(in srgb, var(--sk-sun) 18%, var(--sk-paper));
 		box-shadow: none;
 		transform: rotate(-0.8deg) translateY(-3px);
@@ -2032,7 +2035,7 @@ kbd {
 }
 
 @media (hover: hover) {
-	a.lk-card:nth-child(2n):hover {
+	.lk-card[data-link]:nth-child(2n):hover {
 		transform: rotate(0.8deg) translateY(-3px);
 	}
 }
@@ -2043,7 +2046,7 @@ kbd {
 	line-height: var(--sk-leading-heading);
 }
 
-a.lk-card .lk-card-title::after {
+.lk-card[data-link] .lk-card-title::after {
 	content: "\00a0→";
 	content: "\00a0→" / "";
 	color: var(--sk-coral);

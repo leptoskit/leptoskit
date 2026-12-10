@@ -135,7 +135,7 @@
 		ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
 	/* How much scrolling each platform on the stage gets. */
 	--turn: 20svh;
-	/* The sticky header's height above 75rem, where it stays in view. */
+	/* The sticky header's height from 80rem, where it stays in view. */
 	--header-h: 4.5rem;
 	/* Spacing, from widest to narrowest: around each section, between a
 	 * section's introduction and its content, and inside cards and panels. */
@@ -484,7 +484,8 @@ html {
 	flex-direction: row;
 	/* Closer together just above the two-row breakpoint, so "Docs" never
 	 * runs into the buttons beside it. */
-	--nav-gap: clamp(1.25rem, 7.5vw - 4.5rem, 2rem);
+	/* Close enough from 1366px that all seven links share the row. */
+	--nav-gap: clamp(1.25rem, 5vw - 3.1rem, 2rem);
 	gap: var(--nav-gap);
 	align-items: center;
 	font-size: 1rem;
@@ -506,19 +507,10 @@ html {
 	clip-path: inset(0 100% 0 0);
 	transition: clip-path 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-/* A short stroke parts the site's pages from this page's sections, and
- * the sections from GitHub where it ends a phone's row. */
-#nav-tree::before,
-#nav-repository::before {
-	content: "";
-	position: absolute;
-	top: 30%;
-	bottom: 30%;
-	left: calc(var(--nav-gap) / -2 - 1px);
-	width: 2px;
-	border-radius: 1px;
-	background: var(--quiet);
-	opacity: 0.5;
+/* A wider gap parts the site's pages from this page's sections: a short
+ * stroke there read as a stray "|" between two words. */
+#nav-tree {
+	margin-inline-start: calc(var(--nav-gap) * 0.6);
 }
 #nav a:focus-visible::after, #nav a[aria-current]::after {
 	clip-path: inset(0 0 0 0);
@@ -592,14 +584,12 @@ html {
 		no-repeat;
 }
 
-/* On a phone the hero's own "Get started" is in the first screen, so the
- * header's is drawn on paper: one sun fill marks the call to action, and
- * the sticky row still offers it, framed, on every screen after. */
-@media (max-width: 700px) {
-	#nav-start {
-		background: var(--sk-paper);
-		color: var(--ink);
-	}
+/* The hero's own "Get started" is in the first screen, so the header's is
+ * drawn on paper: one sun fill marks the call to action, and the header
+ * still offers it, framed, on every screen after. */
+#nav-start {
+	background: var(--sk-paper);
+	color: var(--ink);
 }
 
 /* Prose built from runs flows as one paragraph. */
@@ -636,10 +626,11 @@ html {
 	display: flex;
 	gap: 1.5rem;
 }
-/* The one line that says plainly what leptoskit is reads in ink. */
+/* The one line that says plainly what leptoskit is reads in ink, large
+ * enough (17px) that a five-second skim takes it in with the slogan. */
 #hero-eyebrow {
 	color: var(--ink);
-	font-size: 0.875rem;
+	font-size: 1.05rem;
 }
 #hero-title {
 	display: flex;
@@ -2026,7 +2017,7 @@ html {
 /* Under the card, it starts where the note's lines do. */
 #preview-native {
 	align-self: center;
-	width: min(330px, 100%);
+	width: min(var(--preview-column), 100%);
 }
 #preview-native > span {
 	flex-shrink: 1;
@@ -2068,7 +2059,7 @@ html {
 }
 #demo-card {
 	position: relative;
-	width: min(100%, 330px);
+	width: min(100%, var(--preview-column));
 	min-height: 350px;
 	background: var(--paper);
 	border-radius: var(--sk-wobbly-small);
@@ -2128,12 +2119,16 @@ html {
 	opacity: 0.7;
 }
 /* The caption and the note share the card's width and left edge, so the
- * three read as one column. */
+ * three read as one column, wide enough (25rem) for the caption on one
+ * line and a card that fills its pane rather than floating in it. */
+#preview-panel {
+	--preview-column: 25rem;
+}
 #preview-caption,
 #preview-note,
 #site #preview-nojs {
 	align-self: center;
-	width: min(100%, 330px);
+	width: min(100%, var(--preview-column));
 	text-align: start;
 }
 #preview-note,
@@ -2765,13 +2760,13 @@ noscript {
 		}
 	}
 }
-/* Below 75rem one row can't hold the brand, six links, three actions and
+/* Below 80rem one row can't hold the brand, six links, three actions and
  * "Get started" (or, at 200% zoom, a laptop's width), so the links drop to
  * a second row, with "Get started" at its end. Two rows would hold too much
  * of a small screen, so the top row scrolls away with the page: the header
  * is sticky at minus the top row's height (--header-top), and --header-h is
  * what stays in view, the links and "Get started". */
-@media (max-width: 75rem) {
+@media (max-width: 79.99rem) {
 	:root {
 		--header-row: 2.75rem;
 		--header-pad: 0.75rem;
@@ -2897,7 +2892,7 @@ noscript {
 	}
 }
 @supports (animation-timeline: scroll(self inline)) {
-	@media (max-width: 75rem) {
+	@media (max-width: 79.99rem) {
 		/* A row that doesn't scroll has no timeline, so no fade. */
 		#nav {
 			mask-image: linear-gradient(
@@ -2918,7 +2913,7 @@ noscript {
  * so the stroke between pages and sections never sits in a cramped gap. */
 @media (min-width: 700.02px) and (max-width: 56.24rem) {
 	#nav {
-		--nav-gap: clamp(0.8rem, 10.6vw - 3.84rem, 1.25rem);
+		--nav-gap: clamp(0.75rem, 10.6vw - 3.9rem, 1.25rem);
 		gap: var(--nav-gap);
 	}
 }
@@ -2970,7 +2965,7 @@ noscript {
 		order: 2;
 	}
 	#hero-eyebrow {
-		font-size: 0.8125rem;
+		font-size: 0.9375rem;
 	}
 	#hero-title {
 		font-size: clamp(2.5rem, 12.5vw, 3.5rem);
@@ -3151,15 +3146,6 @@ noscript {
 		scroll-snap-type: x mandatory;
 		scroll-padding-inline: 1.25rem;
 	}
-	/* A row that scrolls would leave the stroke stranded at its start, so
-	 * here a wider gap alone parts the site's pages from the sections. */
-	#nav-tree::before,
-	#nav-repository::before {
-		display: none;
-	}
-	#nav-tree {
-		margin-inline-start: 0.5rem;
-	}
 	/* Finger-high links and button (the row is a flex box, so each is a
 	 * block whose words centre in it). */
 	#nav a,
@@ -3169,13 +3155,20 @@ noscript {
 		align-content: center;
 	}
 }
+/* Benchmarks joins the row where it fits whole: a tablet's row, and a
+ * one-row header narrower than 1366px, keep the other sections. */
+@media (max-width: 62.49rem), (min-width: 80rem) and (max-width: 85.37rem) {
+	#nav-proof {
+		display: none;
+	}
+}
 /* A phone's row holds the site's pages (Docs, Examples, and GitHub
  * where the top row has no room for it) and "Get started", all whole: a
- * row of eight that scrolled showed three and part of a fourth, and there
- * the page's sections are a scroll away. From 30rem the row has room for
- * most of the sections too, and scrolls to the rest. */
-@media (max-width: 30rem) {
-	#nav > :is(#nav-tree, #nav-toolkit, #nav-features, #nav-cloud) {
+ * row of eight that scrolled showed three and part of a fourth, and even
+ * at 700px the sections showed half cut under the fade. On a phone the
+ * page's sections are a scroll away. */
+@media (max-width: 700px) {
+	#nav > :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
 		display: none;
 	}
 }
@@ -3203,11 +3196,11 @@ noscript {
 	}
 }
 
-/* On a phone the hero's sentence keeps 13px; the drawn mono labels keep
- * the 14px they have everywhere. */
+/* On a phone the hero's sentence is 15px, over two lines; the drawn mono
+ * labels keep the 14px they have everywhere. */
 @media (max-width: 700px) {
 	#hero-eyebrow {
-		font-size: 0.8125rem;
+		font-size: 0.9375rem;
 	}
 }
 
