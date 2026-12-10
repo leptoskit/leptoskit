@@ -348,10 +348,6 @@ fn eyebrow(words: &str) -> Element {
 	Heading(2, words).class(style::GROUP_LABEL)
 }
 
-/// Whether nothing pays for usage beyond what the plan includes, as the
-/// server decides it: a plan that costs nothing, or a grant no
-/// subscription pays for. Its cap stays at zero, so there's none to set,
-/// and once what it includes is used up, the plan is.
 /// How a stop at the cap ends besides next month, as the server's
 /// refusals and the stopped environment's card say it (one
 /// [`PastTheCap`](leptoskit_cloud::billing::PastTheCap) for all three):
@@ -384,6 +380,10 @@ fn way_on(billing: &Billing, operator: bool) -> String {
 	}
 }
 
+/// Whether nothing pays for usage beyond what the plan includes, as the
+/// server decides it: a plan that costs nothing, or a grant no
+/// subscription pays for. Its cap stays at zero, so there's none to set,
+/// and once what it includes is used up, the plan is.
 fn nothing_pays(billing: &Billing) -> bool {
 	let Load::Ready(plans) = &billing.plans else {
 		return false;

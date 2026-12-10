@@ -70,10 +70,11 @@ pub const TOKENS: &[Token] = &[
 	token("focus", "#b2412a", "#f08e76"),
 	// Sun: the primary button's fill (`button`, lettered in `button-text`).
 	token("sun", "#ffcc4d", "#f2c14e"),
-	// A tap's wash on a touch screen: sun, thin enough that every word it
-	// falls on keeps 4.5:1 (15% in light, 12% in dark, where sun over the
-	// dark grounds would sink `bad` and `ink-3` words).
-	token("tap", "#ffcc4d26", "#f2c14e1f"),
+	// A tap's wash on a touch screen: sun at 10%, painted under the words
+	// (`TAP`), never over them as a browser's tap highlight is, so every
+	// word on paper, surface or sunken keeps 4.5:1 while held (the least,
+	// `good` on sunken in light, is 4.52:1).
+	token("tap", "#ffcc4d1a", "#f2c14e1a"),
 	// Lilac: a margin note's edge rule, never text.
 	token("lilac", "#9c7bd4", "#b89ce6"),
 	// Mint: machinery. The wash is for what just changed: mint at 18% in
@@ -303,7 +304,7 @@ const BEYOND_LATIN: &str = "U+0000-001F,U+007F-009F,U+00A1-00B6,U+00B8-2012,U+20
 #[must_use]
 pub fn document_css() -> String {
 	format!(
-		"{}{}html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}html,body{{-webkit-tap-highlight-color:var(--cloud-tap);margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
+		"{}{}html{{-webkit-text-size-adjust:100%;text-size-adjust:100%}}html,body{{-webkit-tap-highlight-color:transparent;margin:0;background:var(--cloud-paper);color:var(--cloud-ink);font-family:\
 		 var(--cloud-font-sketch);font-synthesis:none;overflow-wrap:break-word}}:focus-visible{{outline:2.5px dashed \
 		 var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
 		 focus-visible{{outline-offset:8px}}h1[tabindex=\"-1\"]:focus-visible,#page:focus-visible{{outline:none}}h1[data-landed]:focus{{outline:\
@@ -333,8 +334,9 @@ pub fn document_css() -> String {
 /// text decoration. A link's words and its arrow are one run of text, the
 /// arrow held to the last word. Hovered, they go coral only where there's
 /// a pointer that hovers, so a tapped link on a touch screen doesn't keep
-/// the colour. Focused, a link's ring has the console's 8px corners, as a
-/// button's has; a tab's stays square, on its bar.
+/// the colour. A link has the console's 8px corners at rest, as a button
+/// has, so its ring and its tap wash are rounded; a tab's are rounded
+/// above and square at its foot, on its bar.
 const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid=link-words]{text-\
                      decoration-line:underline;text-decoration-color:var(--cloud-coral);text-deco\
                      ration-thickness:2px;text-underline-offset:.22em}[data-testid=link-row]{displa\
@@ -395,14 +397,18 @@ const DISABLED: &str = "button[disabled]:not([aria-busy=true]){cursor:not-allowe
                         has(>button[disabled]:not([aria-busy=true]))>[class~=absolute][class~=\
                         \"bg-[var(--cloud-button-line)]\"]{display:none}";
 
-/// A control whose face is smaller than its 44px target, such as Copy or
-/// an environment's pill: a tap washes the face in sun, as a tap elsewhere
-/// washes its target, rather than lighting the target's box round it, and
-/// its words and edge go to ink while pressed, so they hold 4.5:1 on the
-/// wash in dark too (a card's back keeps its own light words).
-const TAP: &str = "@media (any-pointer:coarse){:is(a,button):is(:has(>[data-testid=copy-face]),:has(>[cl\
-                   ass~=rounded-full]:is([class~=border],[class~=border-2]):only-child)){-webkit-tap-high\
-                   light-color:transparent}:is(a,button):active>:is([data-testid=copy-face],[class~=roun\
+/// A tap on a touch screen: whatever is pressed takes the `tap` wash as
+/// a background while held, under its words, in place of the browser's
+/// tap highlight, which is painted over them (`document_css` turns it
+/// off). A control whose face is smaller than its 44px target, such as
+/// Copy or an environment's pill, washes its face instead, at 35%, rather
+/// than its target's box round it, and its words and edge go to ink while
+/// pressed, so they hold 4.5:1 on that wash in dark too (a card's back
+/// keeps its own light words).
+const TAP: &str = "@media (any-pointer:coarse){:is(a,button,[role=button],[role=tab],[role=radio],[rol\
+                   e=checkbox],label):active{background-image:linear-gradient(var(--cloud-tap),var(--cl\
+                   oud-tap))}:is(a,button):is(:has(>[data-testid=copy-face]),:has(>[class~=rounded-full]\
+                   :is([class~=border],[class~=border-2]):only-child)):active{background-image:none}:is(a,button):active>:is([data-testid=copy-face],[class~=roun\
                    ded-full]:is([class~=border],[class~=border-2]):only-child){background-image:linear-gr\
                    adient(color-mix(in oklch,var(--cloud-sun) 35%,transparent),color-mix(in oklch,var(--\
                    cloud-sun) 35%,transparent))}:is(a,button):not([class~=\"bg-[var(--cloud-underside)]\"\
@@ -501,7 +507,7 @@ const DROP_IN: &str = ":where([data-testid=account] h1,[data-testid=organization
                        ext-decoration-thickness:2px;text-underline-offset:.22em}@media (hover:hover){\
                        :is([data-testid=account],[data-testid=organization-settings]) [class~=\"bo\
                        rder-b-2\"][class~=\"border-[var(--cloud-coral)]\"]:hover{text-decoration\
-                       -color:var(--cloud-link-hover);text-decoration-thickness:3px}}:is([data-testid=account],[data-testid=organization-settings]) [class~=flex-row]>[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{align-self:center!important}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{border-radius:8px}:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]::before{content:\"\";flex-shrink:0;width:6px;height:6px;margin:8px 5px 0;border-radius:50%;background-color:var(--cloud-ink-3)}:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]>*{flex:1 1 0%;min-width:0}:is([data-testid=account],[data-testid=organization-settings]) input[aria-invalid=true]{border:2px solid var(--cloud-bad)!important}:is([data-tes\
+                       -color:var(--cloud-link-hover);text-decoration-thickness:3px}}:is([data-testid=account],[data-testid=organization-settings]) [class~=flex-row]>[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{align-self:center!important}:is([data-testid=account],[data-testid=organization-settings]) [class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{border-radius:8px}:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]::before{content:\"\";flex-shrink:0;width:16px;height:16px;margin-top:4px;background-color:var(--cloud-ink-3);forced-color-adjust:none;-webkit-mask:var(--cloud-ring) center/contain no-repeat;mask:var(--cloud-ring) center/contain no-repeat}@media (forced-colors:active){:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]::before{background-color:CanvasText}}:is([data-testid=account],[data-testid=organization-settings]) [role=status][class~=\"border-0\"]>*{flex:1 1 0%;min-width:0}:is([data-testid=account],[data-testid=organization-settings]) input[aria-invalid=true]{border:2px solid var(--cloud-bad)!important}:is([data-testid=account],[data-testid=organization-settings]) input[autocomplete=one-time-code]{text-align:left!important}:is([data-tes\
                        tid=account],[data-testid=organization-settings]) [role=alert][class~=\"bord\
                        er-0\"]::before{content:\"\";flex-shrink:0;width:16px;height:16px;margin-t\
                        op:4px;background-color:currentColor;forced-color-adjust:none;-webkit-mask:\
@@ -509,7 +515,7 @@ const DROP_IN: &str = ":where([data-testid=account] h1,[data-testid=organization
                        /contain no-repeat}:is([data-testid=account],[data-testid=organization-settings]) [role=alert][class~=\"border-0\"]>*{flex:1 1 0%;min-width:0}:root{--cloud-cross:url(\"data:image/svg+xml,%3Csvg xml\
                        ns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2\
                        3000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3\
-                       E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E\")}";
+                       E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E\");--cloud-ring:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75'%3E%3Cpath d='M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'/%3E%3C/svg%3E\")}";
 
 /// Puts `appearance`'s values in leptoskit's [`Theme`], for a native surface
 /// or a test. The browser reads [`tokens_css`] instead, which follows the
@@ -934,8 +940,8 @@ pub const ICON_INK: &str = "text-[var(--cloud-ink-2)]";
 /// language presses (a raised button moves onto its block; nothing dims
 /// or fills), the same everywhere it's pressed (links, crumbs, chips,
 /// buttons, the rail, the section tabs, the tab bar, choices), and only on
-/// a pressable. A touch screen's tap also shows a sun wash
-/// (`-webkit-tap-highlight-color` in [`document_css`]).
+/// a pressable. A touch screen's tap also shows a sun wash under the
+/// words (`TAP`).
 pub const PRESS: &str = "active:translate-y-px";
 /// A round target, such as the avatar's link, so its focus ring is round.
 pub const ROUND: &str = "rounded-full";

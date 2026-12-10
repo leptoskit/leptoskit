@@ -34,7 +34,9 @@ use leptoskit_reactive::untrack;
 use super::Then;
 use super::logo;
 use crate::Element as Part;
+use crate::parts::FieldRefusal;
 use crate::parts::field;
+use crate::parts::form_problem;
 use crate::parts::on_enter;
 use crate::parts::notice;
 use crate::parts::problem;
@@ -46,6 +48,13 @@ use crate::use_messages;
 
 /// The permission that changes an organization's profile.
 const UPDATE: &str = "organization:update";
+/// The refusals of a name typed.
+const NAME_REFUSALS: &[&str] = &["invalid_name"];
+/// The refusals of a short name typed.
+const SLUG_REFUSALS: &[&str] = &["slug_taken"];
+/// The ids of what went wrong with the name and short name typed.
+const NAME_PROBLEM_ID: &str = "organization-name-problem";
+const SLUG_PROBLEM_ID: &str = "organization-slug-problem";
 
 /// The General page's state.
 #[derive(Clone, Copy)]
@@ -182,13 +191,20 @@ impl GeneralState {
 				.on_key(on_enter(save.clone()))
 				.class(appearance.class(Part::Input))
 		};
+		// What went wrong: a name or a short name refused is said under its
+		// field, which is marked invalid; anything else, with the button.
+		let refused = self.problem.get();
+		let wrong_name = FieldRefusal::of(refused.as_ref(), NAME_REFUSALS, NAME_PROBLEM_ID);
+		let wrong_slug = FieldRefusal::of(refused.as_ref(), SLUG_REFUSALS, SLUG_PROBLEM_ID);
+		let no_refusal = FieldRefusal::saying(None, "");
 		// The hint is the field's description, so it's heard on reaching
 		// the field, not only when reading on.
-		let hinted = |input: Element, hint: String, id: &str| {
+		let hinted = |input: Element, hint: String, id: &'static str, wrong: &FieldRefusal| {
 			View()
 				.class(appearance.class(Part::Field))
-				.child(input.aria_described_by([id.to_owned()]))
+				.child(wrong.mark(input, &[id]))
 				.child(Text(hint).id(id).class(appearance.class(Part::Hint)))
+				.children(wrong.said())
 		};
 
 		vec![
@@ -196,14 +212,18 @@ impl GeneralState {
 				.class(appearance.class(Part::Form))
 				.child(field(
 					messages.organization_name_label(),
-					input(
-						messages.organization_name_label(),
-						organization.name.clone(),
-						self.name,
-					)
-					.aria_required(true)
-					.autocomplete("organization"),
+					wrong_name.mark(
+						input(
+							messages.organization_name_label(),
+							organization.name.clone(),
+							self.name,
+						)
+						.aria_required(true)
+						.autocomplete("organization"),
+						&[],
+					),
 				))
+				.children(wrong_name.said())
 				.child(field(
 					messages.organization_slug_label(),
 					hinted(
@@ -218,6 +238,7 @@ impl GeneralState {
 						.autocorrect(false),
 						messages.organization_slug_hint(),
 						"organization-slug-hint",
+						&wrong_slug,
 					),
 				))
 				.child(field(
@@ -232,10 +253,11 @@ impl GeneralState {
 						.autocomplete("url"),
 						messages.organization_logo_hint(),
 						"organization-logo-hint",
+						&no_refusal,
 					),
 				))
 				.child(notice(self.saved.get().then(|| messages.organization_saved())))
-				.children(problem(self.problem.get()))
+				.children(form_problem(refused, &[NAME_REFUSALS, SLUG_REFUSALS]))
 				.child(
 					View().class(appearance.class(Part::RowActions)).child(
 						Button(if saving {

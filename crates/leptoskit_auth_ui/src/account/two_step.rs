@@ -40,6 +40,9 @@ use leptoskit_reactive::With;
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::CODE_REFUSALS;
+use crate::parts::FieldRefusal;
+use crate::parts::form_problem;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -47,6 +50,9 @@ use crate::parts::unloaded;
 use crate::proof::Proof;
 use crate::use_appearance;
 use crate::use_messages;
+
+/// The id of what went wrong with the app's code, under its field.
+const PROBLEM_ID: &str = "lk-two-step-problem";
 
 /// The two-step verification section's state.
 #[derive(Clone, Copy)]
@@ -102,7 +108,13 @@ impl TwoStepState {
 			body.push(unloaded(self.mfa.error(), move || drop(mfa.refetch())));
 		}
 
-		body.extend(problem(self.problem.get()));
+		// While the app is being set up, a refusal of the code typed is
+		// said under its field (`setting_up`); anything else, here.
+		body.extend(if self.setup.get().is_some() && self.codes.get().is_none() {
+			form_problem(self.problem.get(), &[CODE_REFUSALS])
+		} else {
+			problem(self.problem.get())
+		});
 
 		section(
 			messages.two_step_title(),
@@ -233,6 +245,7 @@ impl TwoStepState {
 		let code = self.code;
 		let label = messages.app_code_label();
 		let confirming = self.confirm.is_pending();
+		let wrong = FieldRefusal::of(self.problem.get().as_ref(), CODE_REFUSALS, PROBLEM_ID);
 
 		View()
 			.class(appearance.class(Part::Form))
@@ -244,17 +257,21 @@ impl TwoStepState {
 			))
 			.child(field(
 				label.clone(),
-				TextInput()
-					.aria_label(label)
-					.aria_required(true)
-					.keyboard(Keyboard::Number)
-					.autocomplete("one-time-code")
-					.value(code.get_untracked())
-					.on_change(move |text| code.set(text.to_owned()))
-					.submit_label(SubmitLabel::Go)
-					.on_key(on_enter(move || this.turn_on()))
-					.class(appearance.class(Part::CodeInput)),
+				wrong.mark(
+					TextInput()
+						.aria_label(label)
+						.aria_required(true)
+						.keyboard(Keyboard::Number)
+						.autocomplete("one-time-code")
+						.value(code.get_untracked())
+						.on_change(move |text| code.set(text.to_owned()))
+						.submit_label(SubmitLabel::Go)
+						.on_key(on_enter(move || this.turn_on()))
+						.class(appearance.class(Part::CodeInput)),
+					&[],
+				),
 			))
+			.children(wrong.said())
 			.child(
 				View()
 					.class(appearance.class(Part::RowActions))

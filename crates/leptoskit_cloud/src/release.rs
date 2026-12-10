@@ -466,7 +466,7 @@ pub enum PlanError {
 
 /// Plans an environment's release from its resolved `[cloud]` table.
 ///
-/// `stored` is the environment's scale as the console last set it, when
+/// `stored` is the environment's scale as `lk cloud env update` last set it, when
 /// it differs from `leptoskit.toml`: then it wins, and the fine print says
 /// so. `facts` says which services are public; `cluster` whether it can
 /// wake a sleeping process.
@@ -506,8 +506,9 @@ pub fn plan(
 
 	if stored.is_some() {
 		fine_print.push(
-			"Its sizes and scale are the ones set in the console, which differ from \
-			 `leptoskit.toml`; this deployment keeps them."
+			"Its sizes and scale are the ones set with `lk cloud env update`, which differ \
+			 from `leptoskit.toml`'s; this deployment keeps them, and the one after takes \
+			 `leptoskit.toml`'s, so put them there to keep them."
 				.to_owned(),
 		);
 	}

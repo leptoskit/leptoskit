@@ -423,14 +423,26 @@ pub fn nothing_pays(console: &Console, plan: &str) -> Option<bool> {
 
 /// Why the cloud stopped an environment, as its title says it after
 /// "Stopped:", and its App users and App orgs tabs after "is stopped:".
-/// `free` is [`nothing_pays`] for the organisation's `plan`.
+/// `past` is the way past the cap the cloud names
+/// (`EnvironmentStatus::past_the_cap`): only a cap that can be raised was
+/// "reached"; a plan nothing pays more for, a trial or a grant a
+/// subscription would replace, is used up. Without it, `free` is
+/// [`nothing_pays`] for the organisation's `plan`.
 #[must_use]
-pub fn stop_reason(reason: SuspendReason, free: Option<bool>, plan: &str) -> String {
+pub fn stop_reason(
+	reason: SuspendReason,
+	past: Option<leptoskit_cloud::billing::PastTheCap>,
+	free: Option<bool>,
+	plan: &str,
+) -> String {
+	use leptoskit_cloud::billing::PastTheCap;
+
+	let used_up = || format!("{} is used up", crate::data::plan_name(plan));
 	match reason {
-		SuspendReason::SpendCapReached => match free {
-			Some(true) => format!("{} is used up", crate::data::plan_name(plan)),
-			Some(false) => "spend cap reached".to_owned(),
-			None => "usage ran out".to_owned(),
+		SuspendReason::SpendCapReached => match (past, free) {
+			(Some(PastTheCap::CapRaised), _) | (None, Some(false)) => "spend cap reached".to_owned(),
+			(Some(_), _) | (None, Some(true)) => used_up(),
+			(None, None) => "usage ran out".to_owned(),
 		},
 		SuspendReason::PlanLimitExceeded => "over the plan's limits".to_owned(),
 		SuspendReason::IdleHibernation => "hibernating".to_owned(),
@@ -495,8 +507,8 @@ pub fn view(
 	};
 
 	// What a visit does to a sleeping app is news only while it runs.
-	// Whether a scale set here or from a terminal waits for the next
-	// deployment, as the cloud says; until it says, that it does.
+	// Whether a scale set from a terminal waits for the next deployment,
+	// as the cloud says; until it says, that it does.
 	let pending = match &page.status {
 		Load::Ready(status) => status.scale_pending,
 		Load::Loading | Load::Failed(_) => true,
@@ -617,10 +629,12 @@ fn in_the_terminal(
 		if !failed {
 			rows.push(if let Some(reason) = suspended {
 				TerminalRow::new(
+					// The window is said, so an empty answer reads as one
+					// (the command says how to read further back).
 					if reason == SuspendReason::IdleHibernation {
-						"Read the last lines it logged before it hibernated"
+						"Read the last lines it logged before it hibernated, from the past week"
 					} else {
-						"Read the last lines it logged before it stopped"
+						"Read the last lines it logged before it stopped, from the past week"
 					},
 					vec![here("lk cloud logs --since-minutes 10080")],
 				)
@@ -1018,18 +1032,22 @@ fn scale_facts(
 	}
 
 	if environment.scale_differs {
-		// Changed from a terminal or here: news, not a problem, saying
-		// what the cloud did with it, as the cloud says it.
+		// Changed from a terminal: news, not a problem, saying what the
+		// cloud did with it, as the cloud says it. A saved scale outranks
+		// `leptoskit.toml`'s until a deployment ships it; the one after
+		// that takes `leptoskit.toml`'s again.
+		const AFTER: &str = "the one after takes `leptoskit.toml`'s, so put it there to keep it.";
 		lines.push(crate::components::status_said(
 			Tone::Info,
 			"Scale changed:",
-			if !shipped {
-				"it takes effect at the first deployment."
+			&if !shipped {
+				format!("the first deployment starts at it; {AFTER}")
 			} else if pending {
-				"it takes effect at the next deployment."
+				format!("the next deployment starts at it; {AFTER}")
+			} else if runs {
+				format!("it runs at this scale now. The next deployment keeps it; {AFTER}")
 			} else {
-				"it runs at this scale now, and the next deployment keeps it rather than \
-				 `leptoskit.toml`'s."
+				format!("it starts again at this scale. The next deployment keeps it; {AFTER}")
 			},
 		));
 	}
@@ -1185,7 +1203,7 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 			reason => (
 				format!(
 					"Stopped: {}",
-					stop_reason(reason, page.free, &page.organization.plan)
+					stop_reason(reason, status.past_the_cap, page.free, &page.organization.plan)
 				),
 				Some(Tone::Bad),
 			),
@@ -1370,22 +1388,34 @@ fn stopped(
 			// app first: `--process` names a service. Without the plan's
 			// limits, the app.
 			let scale = &environment.scale;
-			let over: Vec<(&str, &leptoskit_cloud::projects::ProcessScale)> = offered
-				.as_ref()
-				.map(|offered| {
+			let over_plan: Option<Vec<(&str, &leptoskit_cloud::projects::ProcessScale)>> =
+				offered.as_ref().map(|offered| {
 					std::iter::once(("app", &scale.app))
 						.chain(scale.services.iter().map(|(name, scale)| (name.as_str(), scale)))
 						.filter(|(_, scale)| super::over_plan(scale, &offered.limits))
 						.collect()
-				})
-				.filter(|over: &Vec<_>| !over.is_empty())
+				});
+			// Every process fits now, but the change that brought the last
+			// one within the plan couldn't start it (a deployment or a
+			// restore held it then): waking it applies that scale, as the
+			// server's wake does.
+			if over_plan.as_ref().is_some_and(Vec::is_empty) {
+				return std::iter::once(said(&format!(
+					"Every process now fits what {plan} allows {org}, and it's still stopped: \
+					 waking it starts it at that scale. Its data, domains and secrets are kept."
+				)))
+				.chain(wake_steps(console, environment, organization))
+				.collect();
+			}
+			let over = over_plan
+				.filter(|over| !over.is_empty())
 				.unwrap_or_else(|| vec![("app", &scale.app)]);
 			let commands: Vec<String> = over
 				.iter()
 				.map(|(process, scale)| {
 					let fits = offered.as_ref().map_or_else(
 						|| "--size xs --min 0 --max 1 --sleep when-idle".to_owned(),
-						|offered| super::fitting_scale(&offered.limits, Some(scale)),
+						|offered| super::fitting_scale(&offered.limits, scale),
 					);
 					let flag = if *process == "app" {
 						String::new()
@@ -1433,7 +1463,7 @@ fn stopped(
 						 deployment that asks for one in `leptoskit.toml` starts it too.{or_plan}"
 					)
 				} else if rescales {
-					// A scale set here or from a terminal outranks
+					// A scale set from a terminal outranks
 					// `leptoskit.toml`'s until a deployment ships it, so
 					// only a scale change starts it.
 					format!("{why} Change its scale to one {plan} allows and it starts again.{or_plan}")
@@ -1480,39 +1510,43 @@ fn stopped(
 			.chain(onward(format!("Change {org}'s plan in Billing →"), ""))
 			.collect()
 		}
-		SuspendReason::IdleHibernation => {
-			let mut steps = vec![said(
-				"It went unused for a long time, so the cloud hibernated it. A visit won't wake it; \
-				 its data, domains and secrets are kept.",
-			)];
-			if organization.role.allows(Permission::Deploy) {
-				steps.push(
-					View()
-						.class("flex-col gap-2")
-						.child(Text("Wake it").class(style::LABEL))
-						.child(
-							CommandLine {
-								command: super::command_here(
-									console,
-									Some(environment),
-									"lk cloud env wake",
-								),
-							}
-							.build(console.copied),
-						),
-				);
-			} else {
-				// Who wakes it, and where to see who they are.
-				steps.extend([
-					Text("Owners, admins and developers wake it.").class(style::SECONDARY),
-					link(
-						"See the members and their roles in Organisation settings →",
-						format!("/{}/settings/organization", organization.slug),
-					),
-				]);
-			}
-			steps
-		}
+		SuspendReason::IdleHibernation => std::iter::once(said(
+			"It went unused for a long time, so the cloud hibernated it. A visit won't wake it; \
+			 its data, domains and secrets are kept.",
+		))
+		.chain(wake_steps(console, environment, organization))
+		.collect(),
+	}
+}
+
+/// The way to wake a stopped environment: the command, for those who may
+/// run it, and for anyone else who can.
+fn wake_steps(
+	console: &Console,
+	environment: &EnvironmentSummary,
+	organization: &OrganizationSummary,
+) -> Vec<Element> {
+	if organization.role.allows(Permission::Deploy) {
+		vec![
+			View()
+				.class("flex-col gap-2")
+				.child(Text("Wake it").class(style::LABEL))
+				.child(
+					CommandLine {
+						command: super::command_here(console, Some(environment), "lk cloud env wake"),
+					}
+					.build(console.copied),
+				),
+		]
+	} else {
+		// Who wakes it, and where to see who they are.
+		vec![
+			Text("Owners, admins and developers wake it.").class(style::SECONDARY),
+			link(
+				"See the members and their roles in Organisation settings →",
+				format!("/{}/settings/organization", organization.slug),
+			),
+		]
 	}
 }
 

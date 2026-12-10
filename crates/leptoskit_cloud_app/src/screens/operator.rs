@@ -124,11 +124,13 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 						.class(style::SECONDARY),
 				),
 		)
-		// Stacked on a phone, the waitlist and the grants are screens
-		// down under the invite form: these take focus to their headings.
+		// The cards are one stack at every width, so the waitlist and the
+		// grants are screens down under the invite form: these take focus
+		// to their headings, as New project's jump to an empty project
+		// does.
 		.child(
 			View()
-				.class("flex-row flex-wrap gap-x-6 -my-2 md:hidden")
+				.class("flex-row flex-wrap gap-x-6 -my-2")
 				.child(jump(console, "Waitlist ↓", "operator-waitlist"))
 				.child(jump(console, "Plan grants ↓", "operator-grants")),
 		)

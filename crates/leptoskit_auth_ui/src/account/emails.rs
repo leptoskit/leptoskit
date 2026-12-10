@@ -32,7 +32,11 @@ use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
 
 use crate::Element as Part;
+use crate::parts::CODE_REFUSALS;
+use crate::parts::EMAIL_REFUSALS;
+use crate::parts::FieldRefusal;
 use crate::parts::field;
+use crate::parts::form_problem;
 use crate::parts::on_enter;
 use crate::parts::notice;
 use crate::parts::problem;
@@ -79,7 +83,6 @@ pub(crate) struct EmailsState {
 	problem: RwSignal<Option<ErrorResponse>>,
 }
 
-
 /// The id of the section's notice, which the open form's field names as
 /// its description.
 const NOTICE_ID: &str = "lk-emails-notice";
@@ -108,30 +111,37 @@ impl EmailsState {
 	}
 
 	pub(crate) fn view(&self) -> Element {
+		let appearance = use_appearance();
 		let messages = use_messages();
 		let mut body = Vec::new();
 
+		// The addresses together, so the notice after them keeps its place
+		// however many there are, and its words are announced when they
+		// come.
 		if let Some(addresses) = self.list.data() {
 			let busy = self.is_busy();
-			body.extend(addresses.iter().map(|address| self.row(address, busy)));
+			body.push(
+				View()
+					.class(appearance.class(Part::SectionBody))
+					.children(addresses.iter().map(|address| self.row(address, busy))),
+			);
 		} else {
 			let list = self.list;
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
 		}
 
 		// One slot says what happened: a code sent, or an address added.
+		// It sits just above the form, so "We sent a code" is read with
+		// the Code field it's about, which names it as its description.
 		let said = match (self.notice.get(), self.adding.get()) {
 			(Some(Added::Address(email)), _) => Some(messages.email_added(&email)),
 			(Some(Added::Merge), _) => Some(messages.email_on_another_account()),
 			(None, Adding::Code(email)) => Some(messages.code_sent(&email)),
 			(None, _) => None,
 		};
-		// First, so it keeps its place however many addresses there are,
-		// and its words are announced when they come. The field it's about
-		// names it as its description.
-		body.insert(0, notice(said).id(NOTICE_ID));
-		// With a form open, what went wrong is said under its field
-		// (`adding`), which is marked invalid; otherwise here.
+		body.push(notice(said).id(NOTICE_ID));
+		// With a form open, what went wrong is said in it (`adding`);
+		// otherwise here.
 		if matches!(self.adding.get(), Adding::Closed) {
 			body.extend(problem(self.problem.get()));
 		}
@@ -195,21 +205,11 @@ impl EmailsState {
 		let messages = use_messages();
 		let this = *self;
 		let busy = self.is_busy();
-		// What went wrong with the open form: said under its field, which
-		// is marked invalid and described by it, and by the notice above.
+		// What went wrong with the open form: a refusal of what was typed
+		// is said under the field, which is marked invalid and described by
+		// it; any other, such as a rate limit, after the form's buttons.
 		let refused = self.problem.get();
-		let invalid = refused.is_some();
-		let described = |notice: bool| {
-			let mut ids = Vec::new();
-			if invalid {
-				ids.push(PROBLEM_ID.to_owned());
-			}
-			if notice {
-				ids.push(NOTICE_ID.to_owned());
-			}
-			ids
-		};
-		let said = move || problem(refused.clone()).map(|alert| alert.id(PROBLEM_ID));
+		let form_problem = || form_problem(refused.clone(), &[EMAIL_REFUSALS, CODE_REFUSALS]);
 
 		match self.adding.get() {
 			Adding::Closed => Button(messages.add_email())
@@ -220,12 +220,14 @@ impl EmailsState {
 				let address = self.address;
 				let label = messages.email_label();
 				let sending = self.add.is_pending();
+				let wrong = FieldRefusal::of(refused.as_ref(), EMAIL_REFUSALS, PROBLEM_ID);
 
 				View()
 					.class(appearance.class(Part::Form))
 					.child(field(
 						label.clone(),
-						TextInput()
+						wrong.mark(
+							TextInput()
 							.aria_label(label)
 							.aria_required(true)
 							.keyboard(Keyboard::Email)
@@ -235,11 +237,10 @@ impl EmailsState {
 							.on_change(move |text| address.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.send()))
-							.aria_invalid(invalid)
-							.aria_described_by(described(false))
 							.class(appearance.class(Part::Input)),
-					))
-					.children(said())
+						&[],
+					)))
+					.children(wrong.said())
 					.child(self.buttons(
 						if sending {
 							messages.working()
@@ -250,17 +251,20 @@ impl EmailsState {
 						sending,
 						move || this.send(),
 					))
+					.children(form_problem())
 			}
 			Adding::Code(_) => {
 				let code = self.code;
 				let label = messages.code_label();
 				let confirming = self.confirm.is_pending();
+				let wrong = FieldRefusal::of(refused.as_ref(), CODE_REFUSALS, PROBLEM_ID);
 
 				View()
 					.class(appearance.class(Part::Form))
 					.child(field(
 						label.clone(),
-						TextInput()
+						wrong.mark(
+							TextInput()
 							.aria_label(label)
 							.aria_required(true)
 							// Emailed codes have letters: the full keyboard,
@@ -272,11 +276,10 @@ impl EmailsState {
 							.on_change(move |text| code.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.confirm()))
-							.aria_invalid(invalid)
-							.aria_described_by(described(true))
 							.class(appearance.class(Part::CodeInput)),
-					))
-					.children(said())
+						&[NOTICE_ID],
+					)))
+					.children(wrong.said())
 					.child(self.buttons(
 						if confirming {
 							messages.working()
@@ -287,6 +290,7 @@ impl EmailsState {
 						confirming,
 						move || this.confirm(),
 					))
+					.children(form_problem())
 			}
 		}
 	}

@@ -50,9 +50,15 @@ use leptoskit_reactive::use_context;
 use crate::Element as Part;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::CODE_REFUSALS;
+use crate::parts::FieldRefusal;
+use crate::parts::form_problem;
 use crate::parts::problem;
 use crate::use_appearance;
 use crate::use_messages;
+
+/// The id of what went wrong with the code typed, under its field.
+const PROBLEM_ID: &str = "lk-proof-problem";
 
 /// How the app signs someone in again, when it isn't signing out here.
 #[derive(Clone)]
@@ -351,20 +357,26 @@ impl Proof {
 			if codes {
 				let code = self.code;
 				let label = messages.step_up_code_label();
+				let wrong =
+					FieldRefusal::of(self.problem.get().as_ref(), CODE_REFUSALS, PROBLEM_ID);
 				form = form
 					.child(field(
 						label.clone(),
-						TextInput()
-							.aria_label(label)
-							.aria_required(true)
-							.keyboard(Keyboard::Text)
-							.autocomplete("one-time-code")
-							.value(code.get_untracked())
-							.on_change(move |text| code.set(text.to_owned()))
-							.submit_label(SubmitLabel::Go)
-							.on_key(on_enter(move || this.with_code()))
-							.class(appearance.class(Part::CodeInput)),
+						wrong.mark(
+							TextInput()
+								.aria_label(label)
+								.aria_required(true)
+								.keyboard(Keyboard::Text)
+								.autocomplete("one-time-code")
+								.value(code.get_untracked())
+								.on_change(move |text| code.set(text.to_owned()))
+								.submit_label(SubmitLabel::Go)
+								.on_key(on_enter(move || this.with_code()))
+								.class(appearance.class(Part::CodeInput)),
+							&[],
+						),
 					))
+					.children(wrong.said())
 					.child(
 						Button(if checking {
 							messages.working()
@@ -384,7 +396,7 @@ impl Proof {
 		}
 
 		panel.child(
-			form.children(problem(self.problem.get())).child(
+			form.children(form_problem(self.problem.get(), &[CODE_REFUSALS])).child(
 				Button(messages.cancel())
 					.on_press(move || this.cancel())
 					.class(appearance.class(Part::LinkButton)),

@@ -368,13 +368,15 @@ pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 		.collect();
 
 	if environment.scale_differs {
-		// Changed from a terminal or here: news, not a problem. Whether it
-		// runs at it yet is the environment's page to say; what's true
-		// either way is that it outranks `leptoskit.toml`'s.
+		// Changed from a terminal: news, not a problem. Whether it runs at
+		// it yet is the environment's page to say; what's true either way
+		// is that the next deployment keeps it, and the one after takes
+		// `leptoskit.toml`'s again.
 		lines.push(crate::components::status_said(
 			Tone::Info,
 			"Scale changed:",
-			"set here or from a terminal, it's kept over `leptoskit.toml`'s.",
+			"the next deployment keeps it; the one after takes `leptoskit.toml`'s, so put it \
+			 there to keep it.",
 		));
 	}
 

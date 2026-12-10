@@ -1070,7 +1070,12 @@ pub(crate) async fn deploy(
 	check_config(&config, &organization, &project)?;
 	let resolved = resolve(&config, &environment)?;
 	let requested = requested_scale(&resolved, stored_scale(&environment));
-	super::billing::refuse_scale_above_plan(shipping, &organization, &requested)?;
+	super::billing::refuse_scale_above_plan(
+		shipping,
+		&organization,
+		&requested,
+		Some(&environment.name),
+	)?;
 	let (cluster, placement) =
 		place(cx.tx(), shipping, &organization, &project, &environment).await?;
 	let plan = release::plan(
@@ -1606,6 +1611,7 @@ pub(crate) async fn rollback(
 		services.shipping(),
 		&access.organization,
 		&target_scale,
+		None,
 	)?;
 	// A rollback applies the spec as it was recorded, variables included.
 	// Its secrets are read when the release is claimed, as they are now, so
@@ -1993,6 +1999,7 @@ pub(crate) async fn apply_live_scale(
 		services.shipping(),
 		&access.organization,
 		&environment.scale.0,
+		Some(&environment.name),
 	) {
 		// Stopped over the plan's limits, a process the edit left alone is
 		// still over: the edit is kept, and the stop holds until the edit
@@ -3120,9 +3127,11 @@ pub(crate) async fn queue_resume_release(
 /// # Errors
 ///
 /// `NotFound` when the project or environment doesn't exist; `Conflict` when
-/// the environment isn't deployed, is suspended for billing or plan limits,
-/// exceeds current billing/plan limits, or has a deployment or cluster job
-/// already in flight.
+/// the environment isn't deployed, is stopped at the spend cap or with a
+/// process still over its plan's limits, exceeds current billing/plan
+/// limits, or has a deployment or cluster job already in flight. Stopped
+/// over the limits with every process fitting now, it applies the saved
+/// scale (`apply_live_scale`), which ends the stop.
 pub(crate) async fn wake_environment(
 	cx: &rpc::MutationCx,
 	organization: &str,
@@ -3168,11 +3177,54 @@ pub(crate) async fn wake_environment(
 			.await?);
 		}
 		Some("plan_limit_exceeded") => {
-			return Err(super::billing::stopped_over_limits(
+			// A process still over the plan keeps the stop: its refusal names
+			// the change that fits.
+			if super::billing::refuse_scale_above_plan(
 				services.shipping(),
 				&access.organization,
-				&environment,
-			));
+				&environment.scale.0,
+				None,
+			)
+			.is_err()
+			{
+				return Err(super::billing::stopped_over_limits(
+					services.shipping(),
+					&access.organization,
+					&environment,
+				));
+			}
+			// Every process fits now, but the edit that brought the last one
+			// within the plan couldn't start it (a deployment or a restore
+			// held the environment then): waking applies the saved scale, as
+			// that edit would have, and ends the stop. When the live release
+			// already runs this scale, the plan changed under it instead, and
+			// the resume below replays it.
+			refuse_in_flight(cx.tx(), &environment).await?;
+			super::backups::refuse_restoring(cx.tx(), &environment).await?;
+			if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
+				return Err(rpc::Error::conflict(
+					"deployment_in_flight: another operation is already running for this \
+					 environment",
+				));
+			}
+			super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization)
+				.await?;
+			if apply_live_scale(cx, &access, &project, &environment).await? {
+				audit::record(
+					cx.tx(),
+					&Actor::from(&access.caller),
+					"environment.wake",
+					Some(access.organization.id),
+					Some(project.id),
+					Some(environment.name.clone()),
+					&client(cx.context()),
+				)
+				.await?;
+				return Ok(crate::deployments::WakeResult {
+					queued: true,
+					environment: environment.name,
+				});
+			}
 		}
 		Some("idle_hibernation") => {}
 		Some(other) => {

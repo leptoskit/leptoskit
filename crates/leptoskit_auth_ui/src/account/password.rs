@@ -9,7 +9,6 @@ use leptoskit_auth::client::remove_password;
 use leptoskit_auth::client::set_password;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
-use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::PasswordInput;
 use leptoskit_native::components::Status;
@@ -30,6 +29,9 @@ use crate::Element as Part;
 use crate::Messages;
 use crate::parts::field;
 use crate::parts::on_enter;
+use crate::parts::FieldRefusal;
+use crate::parts::PASSWORD_REFUSALS;
+use crate::parts::form_problem;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -58,6 +60,9 @@ enum Done {
 	/// Removed it.
 	Removed,
 }
+
+/// The id of what went wrong with the password typed, under its field.
+const PROBLEM_ID: &str = "lk-password-problem";
 
 /// The password section's state.
 #[derive(Clone, Copy)]
@@ -111,6 +116,7 @@ impl PasswordState {
 			let label = messages.password_label(has);
 			let rules = messages.password_rules(settings.min_length);
 			let saving = self.set.is_pending();
+			let wrong = self.wrong(messages.as_ref());
 
 			body.push(
 				View()
@@ -118,7 +124,8 @@ impl PasswordState {
 					.child(
 						field(
 							label.clone(),
-							PasswordInput()
+							wrong.mark(
+								PasswordInput()
 								.aria_label(label)
 								.aria_required(true)
 								.aria_description(rules.clone())
@@ -128,10 +135,12 @@ impl PasswordState {
 								.submit_label(SubmitLabel::Go)
 								.on_key(on_enter(move || this.save(settings)))
 								.class(appearance.class(Part::Input)),
+								&[],
+							),
 						)
 						.child(Text(rules).class(appearance.class(Part::Hint))),
 					)
-					.children(self.problem(messages.as_ref()))
+					.children(wrong.said())
 					.child(
 						View()
 							.class(appearance.class(Part::RowActions))
@@ -151,7 +160,13 @@ impl PasswordState {
 									.on_press(move || this.close())
 									.class(appearance.class(Part::LinkButton)),
 							),
-					),
+					)
+					.children(match self.problem.get() {
+						Some(Problem::Refused(error)) => {
+							form_problem(Some(error), &[PASSWORD_REFUSALS])
+						}
+						_ => None,
+					}),
 			);
 		} else if has {
 			body.push(row(
@@ -196,16 +211,28 @@ impl PasswordState {
 		))
 	}
 
+	/// What went wrong outside the form: removing the password.
 	fn problem(&self, messages: &dyn Messages) -> Option<Element> {
-		let appearance = use_appearance();
-		let wrong = match self.problem.get()? {
-			Problem::Refused(error) => return problem(Some(error)),
-			Problem::Missing => messages.password_missing(),
-			Problem::TooShort(min) => messages.password_too_short(min),
-			Problem::TooLong(max) => messages.password_too_long(max),
+		match self.problem.get()? {
+			Problem::Refused(error) => problem(Some(error)),
+			_ => self.wrong(messages).said(),
+		}
+	}
+
+	/// What went wrong with the password typed, for under its field: what
+	/// the rules here refuse before sending it, or what the server refused.
+	fn wrong(&self, messages: &dyn Messages) -> FieldRefusal {
+		let words = match self.problem.get() {
+			Some(Problem::Refused(error)) => {
+				return FieldRefusal::of(Some(&error), PASSWORD_REFUSALS, PROBLEM_ID);
+			}
+			Some(Problem::Missing) => Some(messages.password_missing()),
+			Some(Problem::TooShort(min)) => Some(messages.password_too_short(min)),
+			Some(Problem::TooLong(max)) => Some(messages.password_too_long(max)),
+			None => None,
 		};
 
-		Some(Alert(wrong).class(appearance.class(Part::FieldError)))
+		FieldRefusal::saying(words, PROBLEM_ID)
 	}
 
 	fn open(&self) {

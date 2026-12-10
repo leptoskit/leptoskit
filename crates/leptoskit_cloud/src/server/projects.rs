@@ -412,6 +412,7 @@ pub(crate) async fn update_environment(
 		&access.organization,
 		Some(&row.scale.0),
 		&scale,
+		Some(environment_name),
 	)?;
 
 	let mut restarts = false;

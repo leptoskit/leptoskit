@@ -666,7 +666,7 @@ pub(crate) fn scale_row(
 			format!("Bring {its} scale within the plan: {allows}"),
 			vec![command(&format!(
 				"lk cloud env update {environment} {}",
-				fitting_scale(&limits, Some(current))
+				fitting_scale(&limits, current)
 			))],
 		);
 	}
@@ -757,32 +757,15 @@ pub(crate) fn plan_of(
 /// scale, it keeps what the plan allows of it and brings the rest within
 /// the plan, so copying it never makes the process larger or more
 /// numerous than it is: its size, its fewest and most instances (none
-/// fewest, so it sleeps, where the plan asks for that). Without one, an
-/// example: `m` at most, and up to three instances.
+/// fewest, so it sleeps, where the plan asks for that).
 pub(crate) fn fitting_scale(
 	limits: &leptoskit_cloud::billing::PlanLimits,
-	current: Option<&leptoskit_cloud::projects::ProcessScale>,
+	current: &leptoskit_cloud::projects::ProcessScale,
 ) -> String {
-	use leptoskit_cloud::size::Size;
-
-	let largest = limits.max_size.unwrap_or(Size::Xl);
-	let most = limits.max_replicas.unwrap_or(3);
-	match current {
-		// The server's refusal offers the same, from the same function.
-		Some(current) => current
-			.within_plan(limits.max_size, limits.max_replicas, limits.require_sleep)
-			.flags(),
-		None => {
-			let min = u32::from(!limits.require_sleep);
-			leptoskit_cloud::projects::ProcessScale {
-				size: largest.min(Size::M),
-				min,
-				max: most.min(3),
-				sleep: leptoskit_cloud::size::Sleep::for_min(min),
-			}
-			.flags()
-		}
-	}
+	// The server's refusal offers the same, from the same function.
+	current
+		.within_plan(limits.max_size, limits.max_replicas, limits.require_sleep)
+		.flags()
 }
 
 /// Whether `scale` asks for more than `limits` allow, as the server

@@ -164,9 +164,15 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 					"welcome-username",
 					link_button(Kind::Quiet, "Change your username →", "/account"),
 				);
-				// Named by the page's title, as every link to it is.
+				// Named by the page's title, as every link to it is; with
+				// the address the greeting gave, when it's a stand-in that
+				// doesn't read as the name.
 				let projects = crate::components::link(
-					format!("Projects in {} →", state.name),
+					if stand_in(state) {
+						format!("Projects in {} (/{org}) →", state.name)
+					} else {
+						format!("Projects in {} →", state.name)
+					},
 					format!("/{org}"),
 				);
 				let empty = View().class("flex md:hidden").child(crate::components::link(

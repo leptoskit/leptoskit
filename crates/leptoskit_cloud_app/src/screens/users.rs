@@ -128,6 +128,7 @@ impl Section {
 				hibernating: reason == leptoskit_cloud::workers::SuspendReason::IdleHibernation,
 				why: Some(super::environment::stop_reason(
 					reason,
+					status.past_the_cap,
 					super::environment::nothing_pays(console, &place.organization.plan),
 					&place.organization.plan,
 				)),

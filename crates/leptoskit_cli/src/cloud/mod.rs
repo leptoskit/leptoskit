@@ -714,8 +714,8 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 		serde_json::from_value(result["still_over"].clone()).unwrap_or_default();
 	let then = match result["suspended"].as_str() {
 		Some("plan_limit_exceeded") if still_over.is_empty() => format!(
-			"Every process fits {name}'s plan now, and it's still stopped: `lk cloud env wake \
-			 {name}{scope}` starts it."
+			"Every process fits the organization's plan now, and {name} is still stopped: `lk cloud \
+			 env wake {name}{scope}` starts it."
 		),
 		Some("plan_limit_exceeded") => {
 			let names = still_over
@@ -739,7 +739,8 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 				("are", "them")
 			};
 			format!(
-				"{name} stays stopped: {} {is} still over its plan's limits. Change {it} too: {}.",
+				"{name} stays stopped: {} {is} still over the organization's plan limits. Change \
+				 {it} too: {}.",
 				and_list(&names),
 				commands.join("; ")
 			)

@@ -391,6 +391,9 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						.class(style::CARD_TITLE)
 						.class("truncate"),
 					current,
+					// Below the rail, the way up on its own unless the
+					// project follows it.
+					in_project.is_none(),
 				));
 
 			if current {
@@ -415,8 +418,8 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					.map_or_else(|| project.to_owned(), |summary| summary.name.clone()),
 				_ => project.to_owned(),
 			};
-			// From 640px to 1279px its name takes up to two lines, in the
-			// room the organisation leaves it.
+			// From 640px to 1279px its name takes up to three lines, in
+			// the room the organisation leaves it.
 			let mut link = Pressable(format!("{name}: overview"))
 				.href(format!("/{org}/{project}"))
 				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink").class(style::PRESS)
@@ -428,6 +431,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				.child(crumb_words(
 					Text(name).class(style::CARD_TITLE).class("truncate"),
 					!in_environment,
+					false,
 				));
 
 			if !in_environment {
@@ -474,6 +478,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						.child(crumb_words(
 							Text(env.to_owned()).class(style::CARD_TITLE).class("truncate"),
 							overview,
+							false,
 						)),
 				);
 			}
@@ -515,6 +520,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						.child(crumb_words(
 							Text("Account").class(style::CARD_TITLE).class("truncate"),
 							false,
+							true,
 						))
 				});
 				trail
@@ -1041,8 +1047,9 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 }
 
 /// A crumb's words, with a faint line under them at rest when they lead
-/// somewhere else, as a link's do; none under the page you're on.
-fn crumb_words(words: Element, current: bool) -> Element {
+/// somewhere else, as a link's do; none under the page you're on. `alone`
+/// is a crumb that has no other after it until the rail comes at 768px.
+fn crumb_words(words: Element, current: bool, alone: bool) -> Element {
 	let words = if current { words } else { words.class(style::LINK_HOVER) };
 	let words = View()
 		.class("min-w-0 shrink flex-col gap-0.5")
@@ -1062,13 +1069,18 @@ fn crumb_words(words: Element, current: bool) -> Element {
 	}
 
 	// A phone shows one crumb, the page above: its back arrow says it's
-	// the way up, not the page's title.
+	// the way up, not the page's title. Up to the rail, a crumb with no
+	// other after it keeps its arrow, so it never reads as the page's name.
 	// The arrow keeps to the first line when a long name takes more.
 	View()
 		.class("min-w-0 shrink flex-row items-start gap-1")
 		.child(
 			View()
-				.class("flex sm:hidden shrink-0 mt-1.5")
+				.class(if alone {
+					"flex md:hidden shrink-0 mt-1.5"
+				} else {
+					"flex sm:hidden shrink-0 mt-1.5"
+				})
 				.class(style::ICON_INK)
 				.aria_hidden(true)
 				.child(crate::components::glyph(crate::components::ICON_BACK)),

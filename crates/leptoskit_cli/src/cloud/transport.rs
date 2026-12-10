@@ -51,47 +51,84 @@ pub struct Rejected {
 	/// The stable machine-readable error code.
 	pub code: String,
 	message: String,
+	/// The `--org` and `--project` the person typed, added to each
+	/// `lk cloud` command the refusal quotes ([`Rejected::scoped`]).
+	scope: String,
 }
 
 impl std::fmt::Display for Rejected {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(&scope_commands(&self.text(), &self.scope))
+	}
+}
+
+/// `text` with `scope` (` --org acme --project shop`) added to each
+/// `lk cloud` command it quotes that names neither.
+fn scope_commands(text: &str, scope: &str) -> String {
+	if scope.is_empty() {
+		return text.to_owned();
+	}
+	let mut out = String::with_capacity(text.len() + scope.len());
+	for (index, part) in text.split('`').enumerate() {
+		if index > 0 {
+			out.push('`');
+		}
+		out.push_str(part);
+		let quoted = index % 2 == 1;
+		if quoted
+			&& part.starts_with("lk cloud ")
+			&& !part.contains("--org")
+			&& !part.contains("--project")
+		{
+			out.push_str(scope);
+		}
+	}
+	out
+}
+
+impl Rejected {
+	/// What the refusal says, before the scope is added to its commands.
+	fn text(&self) -> String {
+		let mut f = String::new();
+		let _ = self.write_text(&mut f);
+		f
+	}
+
+	fn write_text(&self, f: &mut String) -> std::fmt::Result {
+		use std::fmt::Write as _;
 		if self.code == "plan_not_applied" && !self.message.is_empty() {
 			let server = super::printable(&self.message).replace('\n', " ");
 			let server = server.trim_end_matches('.');
 			return write!(f, "{server}. Check `lk cloud billing status`.");
+		}
+		// The server says whose role it is and what it can't do; who can
+		// is the organisation's owners and admins, listed by `org members`.
+		if self.code == "insufficient_role" && !self.message.is_empty() {
+			let server = super::printable(&self.message).replace('\n', " ");
+			let server = server.trim_end_matches('.');
+			let mut letters = server.chars();
+			let server = letters.next().map_or_else(String::new, |first| {
+				first.to_uppercase().chain(letters).collect()
+			});
+			return write!(
+				f,
+				"{server}. Ask an owner or an admin of the organization: `lk cloud org members` \
+				 lists them."
+			);
 		}
 		match message(&self.code) {
 			Some(message) => f.write_str(message),
 			None => f.write_str(&super::printable(&self.message).replace('\n', " ")),
 		}
 	}
-}
 
-impl Rejected {
 	/// This refusal with `scope` (` --org acme --project shop`) added to
-	/// each `lk cloud` command it quotes that names neither, so the command
-	/// reaches what the person typed.
+	/// each `lk cloud` command it quotes that names neither, the server's
+	/// and the CLI's own alike, so the command reaches what the person
+	/// typed.
 	#[must_use]
 	pub fn scoped(mut self, scope: &str) -> Self {
-		if scope.is_empty() {
-			return self;
-		}
-		let mut out = String::with_capacity(self.message.len());
-		for (index, part) in self.message.split('`').enumerate() {
-			if index > 0 {
-				out.push('`');
-			}
-			out.push_str(part);
-			let quoted = index % 2 == 1;
-			if quoted
-				&& part.starts_with("lk cloud ")
-				&& !part.contains("--org")
-				&& !part.contains("--project")
-			{
-				out.push_str(scope);
-			}
-		}
-		self.message = out;
+		scope.clone_into(&mut self.scope);
 		self
 	}
 }
@@ -107,8 +144,13 @@ fn message(code: &str) -> Option<&'static str> {
 		"organization_not_found" => "Organization not found. Check `lk cloud org list`.",
 		"project_not_found" => "Project not found. Check `lk cloud project list`.",
 		"environment_not_found" => "Environment not found. Check `lk cloud env list`.",
+		"not_deployed" => {
+			"Nothing has shipped to this environment yet, so there's nothing to wake. Run `lk cloud \
+			 deploy` in the app's folder."
+		}
 		"insufficient_role" => {
-			"Your role doesn't allow this. Ask an owner or an admin of the organization for access."
+			"Your role doesn't allow this. Ask an owner or an admin of the organization: `lk cloud \
+			 org members` lists them."
 		}
 		"insufficient_scope" => {
 			"This token doesn't allow this. Use a token with the required scope."
@@ -338,6 +380,7 @@ impl Reply {
 			status: self.status,
 			code: code.to_owned(),
 			message,
+			scope: String::new(),
 		}
 		.into())
 	}
@@ -377,6 +420,7 @@ impl Reply {
 			status: self.status,
 			code,
 			message,
+			scope: String::new(),
 		}
 		.into())
 	}
@@ -474,6 +518,7 @@ mod scope_tests {
 			message: "`production` is over: change it with `lk cloud env update production --max 1`, \
 			          or see `lk cloud usage --org acme`"
 				.to_owned(),
+			scope: String::new(),
 		};
 		assert_eq!(
 			rejected.scoped(" --org acme --project shop").to_string(),

@@ -40,7 +40,7 @@ impl GetStarted {
 				"Both steps use `lk`, short for the `leptoskit` command line.",
 				style::SECONDARY,
 			))
-			.child(link("Installation ↗", crate::INSTALL_URL).class("-my-2.5"));
+			.child(link("Installation ↗", crate::INSTALL_URL).class("-mb-2.5"));
 		let make = View()
 			.class("flex-col gap-2 w-full")
 			.role(Role::ListItem)

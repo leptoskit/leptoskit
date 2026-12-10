@@ -176,10 +176,13 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// (`style::document_css`), so iOS doesn't zoom in on focus.
 		Part::Input => "border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] text-[15px]",
 		// A code to type is an identifier: the mono face at the same size,
-		// as the console sets a code among facts (`style::FIGURE`).
+		// as the console sets a code among facts (`style::FIGURE`), from the
+		// left (`style::DROP_IN`) and untracked as sign-in's code is
+		// (`screens::sign_in`), in a field about as wide as a code, as the
+		// console sizes a field to its value (`style::NUMBER_INPUT`).
 		Part::CodeInput => {
-			"border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] text-[15px] \
-			 font-[var(--cloud-font-mono)]"
+			"w-full max-w-[16rem] border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] \
+			 text-[15px] tracking-normal font-[var(--cloud-font-mono)]"
 		}
 		// Links: ink words on the coral line, as the console's own.
 		// Pressed, a link gives way a pixel as the console's do; the
@@ -195,19 +198,20 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			 text-[var(--cloud-ink)] hover:opacity-100 hover:text-[var(--cloud-coral-text)]"
 		}
 		Part::NavigationItem => {
-			"min-h-11 -mb-px justify-start rounded-t-lg border-b-[3px] border-transparent \
+			"min-h-11 -mb-px justify-start rounded-none rounded-t-lg border-b-[3px] border-transparent \
 			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink-3)] hover:bg-transparent \
 			 hover:text-[var(--cloud-ink)] active:text-[var(--cloud-ink)] \
 			 active:bg-transparent active:translate-y-px"
 		}
 		Part::NavigationItemActive => {
-			"min-h-11 -mb-px justify-start rounded-t-lg border-b-[3px] border-[var(--cloud-coral)] \
+			"min-h-11 -mb-px justify-start rounded-none rounded-t-lg border-b-[3px] border-[var(--cloud-coral)] \
 			 bg-transparent px-2 text-[15px] text-[var(--cloud-ink)] active:bg-transparent \
 			 active:translate-y-px"
 		}
 		// The organisation's logo and name under the page heading, on the
-		// page's edge.
-		Part::MenuHeader => "px-0",
+		// page's edge and as close under it as a page's lede is
+		// (`style::PAGE_HEAD`).
+		Part::MenuHeader => "px-0 py-0",
 		// Choices, danger and secrets as the console draws its own: a
 		// radio's outline in control ink, ink and a check once chosen;
 		// danger in the bad ink on the surface, never a red fill; a secret
@@ -261,12 +265,12 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::Badge => "border-[var(--cloud-line)] text-[var(--cloud-ink-2)]",
 		// Something to know, such as that a code was sent: said in the
 		// secondary ink as the console's own notes are (`style::SECONDARY`),
-		// after the quiet info dot (`style::document_css`) where what went
-		// wrong has its cross, so the two are told apart by their marks
-		// and their inks, neither in a box. The field it's about names it
-		// as its description.
+		// after the console's info ring (`components::ICON_DOT`, drawn by
+		// `style::DROP_IN`) where what went wrong has its cross, so the two
+		// are told apart by their marks and their inks, neither in a box.
+		// The field it's about names it as its description.
 		Part::Notice => {
-			"max-w-[560px] flex-row items-start rounded-none border-0 bg-transparent px-0 py-0 \
+			"max-w-[560px] flex-row items-start gap-2 rounded-none border-0 bg-transparent px-0 py-0 \
 			 text-[15px] leading-normal text-[var(--cloud-ink-2)]"
 		}
 		// The backup codes and what a client asks for sit in the console's
@@ -275,8 +279,9 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::Permissions => {
 			"rounded-lg border-0 bg-[var(--cloud-sunken)] px-3 py-3 md:px-4 md:py-4"
 		}
-		// A dialog, such as the one that asks to confirm it's you: a console card
-		// (`style::CARD`) on the palette's scrim.
+		// A dialog, such as the one that asks to confirm it's you, on the
+		// palette's scrim: a console card's surface and corners (`Card`),
+		// with the control line for its edge.
 		Part::Overlay => "bg-[var(--cloud-scrim)]",
 		// Over the scrim, a dialog's and a menu's edge is the control line,
 		// so it holds 3:1 where a card's hairline wouldn't.

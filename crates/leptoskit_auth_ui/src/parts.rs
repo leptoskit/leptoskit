@@ -124,6 +124,94 @@ pub(crate) fn problem(error: Option<ErrorResponse>) -> Option<Element> {
 	error.map(|error| Alert(messages.error(&error)).class(appearance.class(Part::Alert)))
 }
 
+/// The refusals of a code someone typed.
+pub(crate) const CODE_REFUSALS: &[&str] = &["invalid_code"];
+/// The refusals of an email address someone typed.
+pub(crate) const EMAIL_REFUSALS: &[&str] = &[
+	"invalid_email",
+	"already_added",
+	"email_in_use",
+	"address_not_allowed",
+];
+/// The refusals of a password someone typed.
+pub(crate) const PASSWORD_REFUSALS: &[&str] = &["invalid_password", "weak_password"];
+
+/// Whether `error` refuses what was typed into a field whose refusals are
+/// `codes`.
+pub(crate) fn refuses(error: Option<&ErrorResponse>, codes: &[&str]) -> bool {
+	error.is_some_and(|error| codes.contains(&error.error.as_str()))
+}
+
+/// What a form's refusal means for one of its fields.
+///
+/// A refusal of what was typed (a wrong code, an address that isn't one or
+/// is taken, a password or a name the rules refuse) is the field's: it's
+/// said under the field, which is marked invalid and names it as its
+/// description. Any other, such as a rate limit or a server that couldn't
+/// be reached, is the form's own ([`form_problem`]): nothing in the field
+/// is wrong, so the field is left as it was typed.
+pub(crate) struct FieldRefusal {
+	words: Option<String>,
+	id: &'static str,
+}
+
+impl FieldRefusal {
+	/// `error`, when it refuses what was typed into a field whose refusals
+	/// are `codes`; `id` is what the field names as its description.
+	pub(crate) fn of(error: Option<&ErrorResponse>, codes: &[&str], id: &'static str) -> Self {
+		let words = refuses(error, codes)
+			.then(|| error.map(|error| use_messages().error(error)))
+			.flatten();
+		Self { words, id }
+	}
+
+	/// What went wrong with what was typed, said by the form itself, such
+	/// as a password shorter than the rules allow.
+	pub(crate) fn saying(words: Option<String>, id: &'static str) -> Self {
+		Self { words, id }
+	}
+
+	/// Whether the field is marked invalid.
+	pub(crate) fn invalid(&self) -> bool {
+		self.words.is_some()
+	}
+
+	/// `input`, marked invalid and described by what went wrong when that
+	/// was the field's, and by `also` (a hint or a notice about it).
+	pub(crate) fn mark(&self, input: Element, also: &[&str]) -> Element {
+		let described: Vec<String> = self
+			.words
+			.as_ref()
+			.map(|_| self.id)
+			.into_iter()
+			.chain(also.iter().copied())
+			.map(str::to_owned)
+			.collect();
+
+		input.aria_invalid(self.invalid()).aria_described_by(described)
+	}
+
+	/// What went wrong, for under the field.
+	pub(crate) fn said(&self) -> Option<Element> {
+		let appearance = use_appearance();
+
+		self.words.clone().map(|words| {
+			Alert(words)
+				.id(self.id)
+				.class(appearance.class(Part::FieldError))
+		})
+	}
+}
+
+/// A form's own refusal: `error`, unless it refuses what was typed into
+/// one of the form's fields, whose refusals are `fields`, where
+/// [`FieldRefusal`] says it.
+pub(crate) fn form_problem(error: Option<ErrorResponse>, fields: &[&[&str]]) -> Option<Element> {
+	error
+		.filter(|error| !fields.iter().any(|codes| refuses(Some(error), codes)))
+		.and_then(|error| problem(Some(error)))
+}
+
 /// What a section shows while its list hasn't come: what went wrong, and
 /// a button that tries again, or that it's loading.
 pub(crate) fn unloaded(
