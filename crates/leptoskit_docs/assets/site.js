@@ -941,8 +941,19 @@
 					end = next >= 0 ? next : text.length;
 				}
 			}
-			return (start > 0 ? "…" : "") + text.slice(start, end) +
-				(end < text.length ? "…" : "");
+			// A cut after a full stop ends a sentence and needs no ellipsis;
+			// after a comma or colon, the mark gives way to it ("saved it…",
+			// not "saved it,…").
+			let shown = text.slice(start, end);
+			let tail = "";
+			if (end < text.length) {
+				if (/[.!?]["”’)]?$/.test(shown)) tail = "";
+				else {
+					shown = shown.replace(/[,;:–—-]+$/, "");
+					tail = "…";
+				}
+			}
+			return (start > 0 ? "…" : "") + shown + tail;
 		};
 
 		/** A table row's snippet, for a result found by the name in its
@@ -1319,11 +1330,26 @@
 			// own entry outranks its sections when the page is what matched,
 			// and experimental entries sink below finished ones.
 			const answers = ANSWERS[query] || ANSWERS[terms.join(" ")] || [];
+			// A word found in a quarter of the docs or more ("add", "use",
+			// "get") beside a rarer one is optional: the rarer word finds the
+			// page and the common one only ranks it, so "add a button" finds
+			// Button and not every page that adds something and has a button.
+			const lower = (entry) => (entry.lower ??= entry.text.toLowerCase());
+			const common = new Set(
+				terms.length > 1
+					? terms.filter((term) =>
+						entries.filter((entry) => lower(entry).includes(term)).length >
+							entries.length / 4
+					)
+					: [],
+			);
+			if (common.size === terms.length) common.clear();
+			const needed = terms.filter((term) => !common.has(term));
 			const scored = [];
 			for (const [position, entry] of entries.entries()) {
 				const page = entry.page.toLowerCase();
 				const heading = (entry.heading || "").toLowerCase();
-				const text = entry.text.toLowerCase();
+				const text = lower(entry);
 				const title = heading || page;
 				// Names the section's tables list, such as components, count
 				// like its heading, and an exact name ranks above any heading.
@@ -1357,6 +1383,7 @@
 					const inText = best(text, term);
 					const hit = inTitle * 6 + inPage * 2 + Math.min(inText, 2);
 					if (hit === 0) {
+						if (common.has(term)) continue;
 						score = 0;
 						break;
 					}
@@ -1366,8 +1393,8 @@
 				if (score === 0) continue;
 				// A page whose own title matches every term, even as the start
 				// of a word, outranks the sections that mention it.
-				if (!entry.heading && terms.every((term) => best(page, term) >= 2)) {
-					score += terms.every((term) => best(page, term) === 3) ? 10 : 8;
+				if (!entry.heading && needed.every((term) => best(page, term) >= 2)) {
+					score += needed.every((term) => best(page, term) === 3) ? 10 : 8;
 				}
 				if (/experimental/.test(title)) score *= 0.6;
 				scored.push({

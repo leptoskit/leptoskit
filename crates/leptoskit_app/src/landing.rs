@@ -967,7 +967,7 @@ fn ticker() -> Element {
 		.child(link(
 			"ticker-more",
 			"Platform details →",
-			"/docs/platforms/index.html",
+			"/docs/platforms/index.html#where-each-platform-stands",
 		))
 		.child(link(
 			"ticker-skip",
@@ -1583,7 +1583,7 @@ fn footer(mode: Mode) -> Element {
 							link(
 								"footer-status",
 								"Platform status",
-								"/docs/platforms/index.html",
+								"/docs/platforms/index.html#where-each-platform-stands",
 							),
 							link("footer-benchmarks", "Benchmarks", "/docs/benchmarks.html"),
 							link(

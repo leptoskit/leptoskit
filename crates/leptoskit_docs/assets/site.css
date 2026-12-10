@@ -1897,13 +1897,13 @@ a > code {
 /* While search is open the page behind it holds still, as it does behind
  * the drawer; its scrollbar's room is kept, so nothing shifts sideways,
  * and dimmed as the backdrop dims the page (the backdrop stops short of
- * it, which left a bright strip at the right edge). */
+ * it, which left a bright strip at the right edge). Only the root's
+ * colour paints that room, not an image layer, so the dimmed paper is
+ * mixed as a colour. */
 html:has(dialog.lk-search[open]) {
 	overflow: hidden;
 	scrollbar-gutter: stable;
-	background:
-		linear-gradient(rgb(22 17 31 / 0.45) 0 0),
-		var(--lk-bg);
+	background: color-mix(in srgb, rgb(22 17 31) 45%, var(--lk-bg));
 }
 
 .lk-search::backdrop {
@@ -2009,6 +2009,14 @@ html:has(dialog.lk-search[open]) {
 
 @media (pointer: coarse), (max-width: 30rem), (max-height: 34rem) {
 	.lk-search-keys {
+		display: none;
+	}
+}
+
+/* A touch screen with no pointer that hovers has no keyboard to press
+ * the shortcut on: the search button keeps only its word. */
+@media (hover: none) and (pointer: coarse) {
+	.lk-search-button kbd {
 		display: none;
 	}
 }

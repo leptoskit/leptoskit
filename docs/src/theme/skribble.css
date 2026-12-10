@@ -660,6 +660,15 @@ body {
 	font-size: 1.125rem;
 	line-height: 1.65;
 	font-synthesis: none;
+	/* The sketch face's figures are tabular by default, and its "1" stood a
+	 * space apart from the next figure ("1 08 ms", "1 November"): running
+	 * text takes its proportional figures. A right-aligned table column
+	 * keeps figures of one width, so its digits line up. */
+	font-variant-numeric: proportional-nums;
+}
+
+.lk-table :is(td, th)[style*="text-align: right"] {
+	font-variant-numeric: tabular-nums;
 }
 
 /* Long prose reads on calmer paper: behind the reading column a veil of
@@ -1514,11 +1523,13 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 
 /* Code --------------------------------------------------------------------- */
 
-/* A zero with a dot, so `127.0.0.1` never reads as a capital O. */
+/* A zero with a dot, so `127.0.0.1` never reads as a capital O; figures of
+ * one width, so columns of numbers in code line up. */
 code,
 pre,
 kbd {
 	font-feature-settings: "zero";
+	font-variant-numeric: tabular-nums;
 }
 
 :not(pre) > code {
@@ -2116,6 +2127,26 @@ kbd {
 	.lk-article:has(.lk-hero) .lk-card-body {
 		display: none;
 	}
+
+	/* A title wider than its half of the row ("Services and notifications",
+	 * its arrow held to the last word) may break inside a word rather than
+	 * cross the frame, which a reader's wider text spacing would make it do. */
+	.lk-article:has(.lk-hero) .lk-card-heading > .lk-card-title {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+}
+
+/* At 360px and under, a step smaller and a little closer to the frame, so
+ * the longest group name keeps whole words. */
+@media (max-width: 22.5rem) {
+	.lk-article:has(.lk-hero) .lk-card {
+		padding-inline: 0.6rem;
+	}
+
+	.lk-article:has(.lk-hero) .lk-card-title {
+		font-size: 1rem;
+	}
 }
 
 .lk-card::after {
@@ -2166,6 +2197,14 @@ kbd {
 	.lk-card[data-link]:nth-child(2n):hover {
 		transform: rotate(0.8deg) translateY(-3px);
 	}
+}
+
+/* Pressed, a card sets down flat on the page, as a button moves onto its
+ * block: the hover's lift alone gave no sign of the press. */
+.lk-card[data-link]:active,
+.lk-card[data-link]:nth-child(2n):active {
+	transform: none;
+	transition-duration: 0.05s;
 }
 
 .lk-card-title {
@@ -2536,6 +2575,12 @@ kbd {
 		box-shadow: none;
 		transform: rotate(-0.8deg);
 	}
+}
+
+/* Pressed, it sets down flat, as a card does. */
+.lk-pager a:active {
+	transform: none;
+	transition-duration: 0.05s;
 }
 
 .lk-pager-label {

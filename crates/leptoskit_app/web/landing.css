@@ -196,6 +196,9 @@ body {
 	margin: 0;
 	color: var(--ink);
 	font-family: var(--body);
+	/* Proportional figures, as in the docs: the sketch face's tabular "1"
+	 * stood apart from the next figure ("1 08 ms"). */
+	font-variant-numeric: proportional-nums;
 }
 ::selection {
 	background: var(--warm);
@@ -540,9 +543,14 @@ html {
 #nav a:focus-visible::after, #nav a[aria-current]::after {
 	clip-path: inset(0 0 0 0);
 }
+/* A hovered link draws its stroke in the quiet ink, so it never reads as
+ * a second current section beside the coral one. */
 @media (hover: hover) {
 	#nav a:hover::after {
 		clip-path: inset(0 0 0 0);
+	}
+	#nav a:hover:not([aria-current], :focus-visible)::after {
+		background: var(--quiet);
 	}
 }
 #nav-console, #nav-start {
@@ -790,6 +798,7 @@ html {
 #site [data-code],
 [id^="step-0"][id$="-command"] {
 	font-feature-settings: "zero";
+	font-variant-numeric: tabular-nums;
 }
 #hero-install-prompt {
 	/* Coral deepened toward ink: 4.5:1 and up on the sunken fill. */
@@ -1054,6 +1063,12 @@ html {
 #fan-cards [id$="-device-button"] {
 	background: color-mix(in oklch, var(--accent) 45%, var(--sk-paper));
 	color: var(--screen-ink);
+}
+/* The terminal's button is a block of its light text, as on the stage:
+ * washed like the others it was ink on the terminal's ink. */
+#fan-cards [id$="-terminal-device-button"] {
+	background: #f3ebdf;
+	color: #1d1722;
 }
 /* The web's button is the site's own sun, as on the stage, washed the
  * same way. */
@@ -3032,7 +3047,7 @@ noscript {
 	}
 	/* A keyboard user tabbing into the top row brings it back into view,
 	 * rather than focusing controls above the screen. */
-	#header:has(#brand:focus-visible, #nav-github:focus-visible, #nav-lettering:focus-visible) {
+	#header:has(#brand:focus-visible, #nav-github:focus-visible) {
 		top: 0;
 	}
 	/* The top row's buttons span the whole row, ending at the gutter, so
@@ -3095,32 +3110,38 @@ noscript {
 	inherits: false;
 	initial-value: 0px;
 }
-/* From 701px the sticky row has room for the theme beside "Get started",
- * so a reader can switch it anywhere on the page, as in the docs' bar: the
- * actions give up their own box (`display: contents`), GitHub and the
- * lettering stay together at the end of the top row, and the theme takes
- * a column of its own below, before "Get started". */
+/* From 701px the sticky row has room for the two display switches beside
+ * "Get started", so a reader can switch either anywhere on the page, as in
+ * the docs' bar, and they stay together: the actions give up their own box
+ * (`display: contents`), GitHub ends the top row alone, and plain lettering
+ * and the theme take a column each below, before "Get started". */
 @media (min-width: 701px) and (max-width: 85.37rem) {
 	#header {
-		grid-template-columns: minmax(0, 1fr) auto auto;
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
 	}
-	#header-actions {
+	#header-actions,
+	#header-top {
 		display: contents;
 	}
-	#header-top {
+	#nav-github {
 		grid-column: 1 / -1;
 		grid-row: 1;
 		justify-self: end;
-		gap: 1rem;
 	}
+	#nav-lettering,
 	#nav-theme {
-		grid-column: 2;
 		grid-row: 2;
 		justify-self: end;
 		margin: 0;
 	}
-	#nav-console, #nav-start {
+	#nav-lettering {
+		grid-column: 2;
+	}
+	#nav-theme {
 		grid-column: 3;
+	}
+	#nav-console, #nav-start {
+		grid-column: 4;
 	}
 }
 /* Each fade is at full width as soon as there is anything behind it, so
@@ -3201,9 +3222,10 @@ noscript {
 	#header {
 		padding-inline: 5%;
 	}
-	/* On a phone the theme is in the top row too (from 701px it is in the
-	 * row that stays), so focus on it brings that row back as well. */
-	#header:has(#nav-theme:focus-visible) {
+	/* On a phone the switches are in the top row too (from 701px they are
+	 * in the row that stays), so focus on either brings that row back as
+	 * well. */
+	#header:has(#nav-lettering:focus-visible, #nav-theme:focus-visible) {
 		top: 0;
 	}
 	#header-actions {
@@ -3443,14 +3465,14 @@ noscript {
 		justify-content: center;
 	}
 }
-/* Below 1060px the row can't hold all five sections beside the theme
- * and "Get started", so it holds the site's pages (Docs, Examples) and then
+/* Below 1152px the row can't hold all five sections beside the two
+ * switches and "Get started", so it holds the site's pages (Docs, Examples) and then
  * Sections, a menu of all five: one place for them, rather than a row
  * that drops one section at one width and two at another with no way to
  * reach them. On a phone a row of eight that scrolled showed three links
  * and part of a fourth, and even at 700px the sections showed half cut
  * under the fade. */
-@media (max-width: 66.24rem) {
+@media (max-width: 71.99rem) {
 	#nav > :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
 		display: none;
 	}
@@ -3464,7 +3486,7 @@ noscript {
 #nav-menu {
 	display: none;
 }
-@media (max-width: 66.24rem) {
+@media (max-width: 71.99rem) {
 	#nav-sections {
 		display: flex;
 		flex-direction: row;
@@ -3585,10 +3607,10 @@ noscript {
 		padding-top: 0.35rem;
 	}
 }
-/* From 701px the theme stays in the sticky row (below), so the menu
- * needs no copy of it. */
+/* From 701px both switches stay in the sticky row (above), so the menu
+ * needs no copy of them. */
 @media (min-width: 701px) {
-	#nav-menu > #menu-theme {
+	#nav-menu > :is(#menu-theme, #menu-lettering) {
 		display: none;
 	}
 }
@@ -3750,6 +3772,14 @@ noscript {
 	#map-head-tree,
 	#map-head-becomes {
 		font-size: 0.75rem;
+	}
+	/* The eight names fit two rows, not three with one left alone; each
+	 * name's touch target still ends halfway into the narrower gap. */
+	#ticker {
+		column-gap: 0.85rem;
+	}
+	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip)::before {
+		inset-inline: -0.42rem;
 	}
 }
 /* The map names the platform in view in the row (landing.mjs sets
