@@ -344,9 +344,15 @@ fn prose(content: &str) -> Element {
 }
 
 /// A link whose arrow is drawn for the eye only: `→` stays on the site, `↗`
-/// leaves it, and `↓` moves down the page. Screen readers hear the words.
+/// leaves it, and `↓` moves down the page. Screen readers hear the words,
+/// and for `↗` that the link leaves the site ("GitHub, external").
 fn link(id: &str, label: &str, href: &str) -> Element {
-	let name = label.trim_end_matches(|c: char| c.is_whitespace() || "→↗↓".contains(c));
+	let words = label.trim_end_matches(|c: char| c.is_whitespace() || "→↗↓".contains(c));
+	let name = if label.ends_with('↗') {
+		format!("{words}, external")
+	} else {
+		words.to_owned()
+	};
 	Pressable(name)
 		.id(id)
 		.href(href)
@@ -470,7 +476,11 @@ fn header(mode: Mode) -> Element {
 						.aria_labelled_by(["nav-sections"])
 						.child(link("menu-examples", "Examples", "/docs/examples.html"))
 						.child(link("menu-tree", "Platforms", "#tree"))
-						.child(link("menu-toolkit", "Live demo", "#studio-board"))
+						// The menu serves screens the board doesn't fit, so
+						// its link lands on the section's title; the row's,
+						// on a laptop, on the board itself, whole under the
+						// header.
+						.child(link("menu-toolkit", "Live demo", "#toolkit"))
 						.child(link("menu-proof", "Benchmarks", "#proof"))
 						.child(link("menu-features", "Features", "#capabilities"))
 						.child(link("menu-cloud", "Deploy", "#cloud"))
@@ -804,7 +814,7 @@ fn stage() -> Element {
 			.id("stage")
 			.child(intro(
 				"stage-intro",
-				"01 / Platforms",
+				"Platforms",
 				"Same tree.\nDifferent worlds.",
 				"One component becomes each platform’s own widgets: a `UIButton` on iOS, an \
 				 `NSButton` on the Mac, a `<button>` on the web. The code never changes; the \
@@ -889,8 +899,10 @@ fn scenes() -> Element {
 	View()
 		.id("scenes")
 		// On a phone the scenes are a row that scrolls sideways (landing.mjs
-		// makes it focusable there), named for a screen reader.
-		.role(Role::Region)
+		// makes it focusable there), named for a screen reader: a list, so
+		// a screen reader counts the platforms and steps from one to the
+		// next instead of reading one run of captions.
+		.role(Role::List)
 		.aria_label("Each platform’s screen")
 		.children(PLATFORMS.iter().enumerate().map(|(index, platform)| {
 			let id = format!("scene-{}", platform.id);
@@ -914,6 +926,7 @@ fn scenes() -> Element {
 			);
 			let scene = View()
 				.id(id.clone())
+				.role(Role::ListItem)
 				.child(if first {
 					device
 				} else {
@@ -984,7 +997,7 @@ fn studio() -> Element {
 		.id("toolkit")
 		.child(intro(
 			"studio-intro",
-			"02 / Live demo",
+			"Live demo",
 			"Not a mock-up.\nThe real thing.",
 			"This card is leptoskit’s web renderer running the code that comes with it. \
 			 Press its button and the count springs to its new value.",
@@ -1117,12 +1130,12 @@ fn proof() -> Element {
 		.id("proof")
 		.child(intro(
 			"proof-intro",
-			"03 / Benchmarks",
+			"Benchmarks",
 			"Measured on a phone,\nnot promised.",
 			"The same app in each framework, timed from screen recordings on an \
 			 Android\u{a0}16 phone (medians of five runs, 1\u{a0}November 2026). \
 			 Stutter is how many milliseconds late the frames run per second of motion \
-			 (ms/s); under\u{a0}5 feels smooth.",
+			 (ms/s); over\u{a0}10, people see it stutter.",
 		))
 		.child(figures)
 		.child(
@@ -1296,7 +1309,7 @@ fn workflow() -> Element {
 		.id("workflow")
 		.child(intro(
 			"workflow-intro",
-			"04 / Workflow",
+			"Workflow",
 			"From a blank file\nto a living app.",
 			"Three commands, from an empty folder to an app people use. The install above also \
 			 adds `lk`, a short name for `leptoskit` that some guides use.",
@@ -1392,7 +1405,7 @@ fn capabilities() -> Element {
 		.id("capabilities")
 		.child(intro(
 			"capabilities-intro",
-			"05 / Features",
+			"Features",
 			"Bring the idea.\nThe rest is here.",
 			"Explore the toolkit, choose the features your app needs, and leave the rest out.",
 		))
@@ -1460,7 +1473,7 @@ fn cloud(mode: Mode) -> Element {
 		.id("cloud")
 		.child(intro(
 			"cloud-intro",
-			"06 / Deploy",
+			"Deploy",
 			"Your app.\nYour choice of cloud.",
 			description,
 		))

@@ -1175,11 +1175,12 @@
 				]),
 			);
 
-		/** Whether `a` and `b` are at most `limit` edits apart (an insertion,
-		 * a deletion, a substitution, or two letters swapped).
+		/** How many edits apart `a` and `b` are (an insertion, a deletion, a
+		 * substitution, or two letters swapped), or `limit + 1` once they are
+		 * further apart than `limit`.
 		 * @param {string} a @param {string} b @param {number} limit */
-		const near = (a, b, limit) => {
-			if (Math.abs(a.length - b.length) > limit) return false;
+		const edits = (a, b, limit) => {
+			if (Math.abs(a.length - b.length) > limit) return limit + 1;
 			let before = [];
 			let row = Array.from({ length: b.length + 1 }, (_, at) => at);
 			for (let i = 1; i <= a.length; i++) {
@@ -1196,11 +1197,11 @@
 					next.push(value);
 					lowest = Math.min(lowest, value);
 				}
-				if (lowest > limit) return false;
+				if (lowest > limit) return limit + 1;
 				before = row;
 				row = next;
 			}
-			return row[b.length] <= limit;
+			return Math.min(row[b.length], limit + 1);
 		};
 
 		/** The words of every title, heading and listed name, with how often
@@ -1221,18 +1222,26 @@
 			return vocabulary;
 		};
 
-		/** The commonest title word one typo away from `term` (two for a long
-		 * term), or `term` itself.
+		/** The title word nearest `term`: one typo away, or two from five
+		 * letters ("pasky" finds "passkey"). The fewest edits wins, then a
+		 * word that starts with the same letter (a first letter is seldom
+		 * the mistyped one: "pasky" is not "tasks"), then the commonest.
+		 * `term` itself when nothing is that near.
 		 * @param {string} term @param {Map<string, number>} known */
 		const correct = (term, known) => {
 			if (term.length < 4 || known.has(term)) return term;
-			const limit = term.length >= 8 ? 2 : 1;
+			const limit = term.length >= 5 ? 2 : 1;
 			let found = term;
-			let seen = 0;
+			let best = [limit + 1, 1, 0];
 			for (const [word, count] of known) {
-				if (count > seen && near(term, word, limit)) {
+				const distance = edits(term, word, limit);
+				if (distance > limit) continue;
+				const score = [distance, word[0] === term[0] ? 0 : 1, -count];
+				const better = score[0] - best[0] || score[1] - best[1] ||
+					score[2] - best[2];
+				if (better < 0) {
 					found = word;
-					seen = count;
+					best = score;
 				}
 			}
 			return found;

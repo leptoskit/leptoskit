@@ -40,7 +40,7 @@ All four apps use the same contract. Each one shows a small coloured square whos
 | Busy hands  | Animates the list natively while your code is blocked 40 ms out of every 100                                                | Whether slow app code makes scrolling stutter                                |
 | Size tiers  | Builds the same app at 1, 12, and 120 screens                                                                               | A framework's fixed cost, and what each extra screen of your app adds        |
 
-Frame numbers are presented frames per second and **hitch time**: milliseconds of lateness per second of motion, as Apple defines it. Under 5 ms/s feels smooth and over 10 ms/s is visible stutter. Simulators, emulators, and headless browsers run on a desktop CPU without the phone's GPU timing. Their tables are marked _shape only_: they show which framework is ahead, not the numbers a phone would show.
+Frame numbers are presented frames per second and **hitch time**: milliseconds of lateness per second of motion, as Apple defines it. Apple counts under 5 ms/s as good, 5 to 10 ms/s as a warning, and over 10 ms/s as critical: stutter people see. Simulators, emulators, and headless browsers run on a desktop CPU without the phone's GPU timing. Their tables are marked _shape only_: they show which framework is ahead, not the numbers a phone would show.
 
 ### iOS
 

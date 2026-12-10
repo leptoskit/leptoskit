@@ -572,7 +572,12 @@ html {
 
 /* The fill is square: the drawn frame over it supplies the wobble, and a
  * rounded fill would show dark notches inside the frame on dark paper. */
-#hero-primary, #start-primary, #demo-increment, #nav-console, #nav-start {
+#hero-primary,
+#hero-secondary,
+#start-primary,
+#demo-increment,
+#nav-console,
+#nav-start {
 	position: relative;
 	border: 0;
 	border-radius: 0;
@@ -586,6 +591,7 @@ html {
  * button coral and tilted until the next tap elsewhere. */
 @media (hover: hover) {
 	#hero-primary:hover,
+	#hero-secondary:hover,
 	#start-primary:hover,
 	#demo-increment:hover,
 	#nav-console:hover,
@@ -596,6 +602,7 @@ html {
 	}
 }
 #hero-primary:active,
+#hero-secondary:active,
 #start-primary:active,
 #demo-increment:active,
 #nav-start:active,
@@ -607,6 +614,7 @@ html {
 	transform: translate(1px, 1px);
 }
 #hero-primary::after,
+#hero-secondary::after,
 #start-primary::after,
 #demo-increment::after,
 #nav-console::after,
@@ -625,6 +633,13 @@ html {
  * drawn on paper: one sun fill marks the call to action, and the header
  * still offers it, framed, on every screen after. */
 #nav-start {
+	background: var(--sk-paper);
+	color: var(--ink);
+}
+/* The hero's second action, the playground, is the same paper button
+ * beside the sun one: two buttons, then the quieter links under the
+ * install line. */
+#hero-secondary {
 	background: var(--sk-paper);
 	color: var(--ink);
 }
@@ -759,10 +774,10 @@ html {
 	margin-top: 0.4rem;
 	font-size: 0.95rem;
 }
-#hero-primary, #start-primary {
+#hero-primary, #hero-secondary, #start-primary {
 	padding: 1rem 1.35rem;
 }
-#hero-secondary, #start-source {
+#start-source {
 	padding: 0.9rem 0;
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
@@ -777,7 +792,7 @@ html {
 	}
 }
 @media (hover: hover) {
-	#hero-secondary:hover, #start-source:hover {
+	#start-source:hover {
 		text-decoration-color: var(--link-hover);
 		text-decoration-thickness: 3px;
 	}
@@ -1580,8 +1595,11 @@ html {
 #cloud-intro-eyebrow {
 	color: var(--ember-text);
 }
-/* On the mint band coral text takes a step toward ink. */
-#cloud-intro-eyebrow {
+/* On the mint band, and on the stage's sunken paper, small coral text
+ * takes a step toward ink, so it keeps a margin over 4.5:1 (about 5.8:1)
+ * rather than just clearing it. */
+#cloud-intro-eyebrow,
+#stage-intro-eyebrow {
 	color: color-mix(in oklch, var(--ember-text) 82%, var(--ink));
 }
 #stage-intro-title,
@@ -2206,7 +2224,6 @@ html {
 	position: relative;
 	align-self: flex-start;
 	margin-top: auto;
-	margin-left: max(0px, calc((100% - var(--preview-column)) / 2));
 	padding: 0.75rem 1.1rem;
 	background: var(--sk-paper);
 	color: var(--ink);
@@ -2261,8 +2278,8 @@ html {
 	margin-block: 0;
 }
 #preview-caption {
-	text-align: center;
-	justify-content: center;
+	text-align: start;
+	justify-content: flex-start;
 }
 #preview-try {
 	white-space: nowrap;
@@ -2273,7 +2290,7 @@ html {
 #live-demo {
 	width: 100%;
 	flex: 1 0 auto;
-	align-items: center;
+	align-items: flex-start;
 }
 #live-demo > #demo-card {
 	flex: 1 0 auto;
@@ -2343,20 +2360,22 @@ html {
 }
 /* The caption and the note share the card's width and left edge, so the
  * three read as one column, wide enough (25rem) for the caption on one
- * line and a card that fills its pane rather than floating in it. */
+ * line and a card that fills its pane rather than floating in it. The
+ * column starts at the pane's padding, as the code's does beside it, so
+ * the two captions share their line and their inset. */
 #preview-panel {
 	--preview-column: 25rem;
 }
 #preview-caption,
 #preview-note,
 #site #preview-nojs {
-	align-self: center;
+	align-self: flex-start;
 	width: min(100%, var(--preview-column));
 	text-align: start;
 }
 #preview-note,
 #site #preview-nojs {
-	margin: 0 auto;
+	margin: 0;
 	color: var(--prose);
 	font-size: 1rem;
 	line-height: 1.6;
@@ -2484,7 +2503,7 @@ html {
  * that wraps moves the commands, descriptions, and links in the row down
  * with it, so they stay level. */
 @supports (grid-template-rows: subgrid) {
-	@media (min-width: 701px) {
+	@media (min-width: 60.01rem) {
 		#workflow-steps > li {
 			display: grid;
 			grid-row: span 6;
@@ -2968,6 +2987,16 @@ noscript {
 		gap: 1.8rem;
 	}
 }
+/* Three steps side by side need a laptop's width: on a tablet the columns
+ * held 22 characters a line and broke the commands, so the steps stack,
+ * at a reading measure, until about 960px. */
+@media (min-width: 701px) and (max-width: 60rem) {
+	#workflow-steps {
+		grid-template-columns: minmax(0, 1fr);
+		max-width: 40rem;
+		row-gap: 2.5rem;
+	}
+}
 @supports (animation-timeline: view()) {
 	/* Below this width the map's column could not hold it at a readable
 	 * size, so the stage stacks. */
@@ -3353,8 +3382,11 @@ noscript {
 		border-right: 0;
 		border-bottom: 1px dashed var(--line);
 	}
-	#start-title {
-		font-size: clamp(2.3rem, 10.5vw, 3.4rem);
+	/* The closing words stay a step above the section titles on a phone,
+	 * as on a laptop, and still under the hero's ("#site h2" would set
+	 * them at the section titles' size). */
+	#site #start-title {
+		font-size: clamp(2.3rem, 11.5vw, 3.2rem);
 	}
 	#footer {
 		row-gap: 0.35rem;
@@ -3384,6 +3416,7 @@ noscript {
 	#fan-cards > a,
 	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]),
 	#hero-primary,
+	#hero-secondary,
 	#start-primary,
 	#demo-increment,
 	#nav-console,
@@ -3861,6 +3894,7 @@ noscript {
  * boxed and hide the drawing that only makes sense in colour. */
 @media (forced-colors: active) {
 	#hero-primary,
+	#hero-secondary,
 	#start-primary,
 	#nav-start,
 	#nav-console,

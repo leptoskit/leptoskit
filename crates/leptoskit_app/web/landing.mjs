@@ -81,6 +81,7 @@ if (nav) {
 			return [link, target?.closest("#main > *") ?? target];
 		})
 		.filter(([, section]) => section);
+	const sectionOf = new Map(sections);
 	const still = matchMedia("(prefers-reduced-motion: reduce)");
 	let current = null;
 	const spy = () => {
@@ -92,10 +93,13 @@ if (nav) {
 			if (box.top <= line && box.bottom > line) found = link;
 		}
 		if (found === current) return;
-		// The section's link in the phone's menu is marked with the row's.
+		// The section's link in the phone's menu is marked with the row's,
+		// though the two may land on different parts of it.
 		const marks = (link) =>
 			link
-				? nav.querySelectorAll(`a[href="${link.getAttribute("href")}"]`)
+				? sections
+					.filter(([, section]) => section === sectionOf.get(link))
+					.map(([each]) => each)
 				: [];
 		for (const link of marks(current)) link.removeAttribute("aria-current");
 		current = found;

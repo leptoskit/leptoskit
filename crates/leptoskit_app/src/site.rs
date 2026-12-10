@@ -252,7 +252,8 @@ fn open_graph(property: &'static str, content: impl Into<String>) -> HtmlElement
 pub fn landing_html(origin: &str, mode: Mode) -> String {
 	let owner = Owner::new();
 	let html = owner.with(|| {
-		let title = "leptoskit: one tree, every screen, your cloud";
+		// A tab or a search result says what it is before the slogan does.
+		let title = "leptoskit: one Rust codebase for web, mobile and desktop apps";
 		let description = "Build interfaces, typed backends, databases and deployments in one \
 		                   Rust codebase. Real native widgets. Your choice of cloud.";
 		let body = leptoskit::web::render_element_to_string(crate::landing::screen(mode));

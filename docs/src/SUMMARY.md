@@ -29,11 +29,14 @@
 - [Toasts](guide/33-toasts.md)
 - [Images and other assets](guide/36-assets.md)
 - [Fonts](guide/42-fonts.md)
-- [Localization](guide/19-localization.md)
-- [Accessibility basics](guide/15-accessibility.md)
-- [Accessible components](guide/16-accessible-components.md)
 - [Gestures](guide/38-gestures.md)
 - [Foldable phones](guide/21-foldable-phones.md)
+
+# Accessibility and localization
+
+- [Accessibility basics](guide/15-accessibility.md)
+- [Accessible components](guide/16-accessible-components.md)
+- [Localization](guide/19-localization.md)
 
 # Platforms
 

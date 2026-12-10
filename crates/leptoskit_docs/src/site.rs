@@ -56,6 +56,7 @@ pub struct Site {
 	pub(crate) description: Option<String>,
 	pub(crate) url: Option<String>,
 	pub(crate) home: Option<String>,
+	pub(crate) footer_links: Vec<(String, String)>,
 	pub(crate) repository: Option<String>,
 	pub(crate) version: Option<String>,
 	pub(crate) edit_url: Option<String>,
@@ -90,6 +91,7 @@ impl Site {
 			description: None,
 			url: None,
 			home: None,
+			footer_links: Vec::new(),
 			repository: None,
 			version: None,
 			edit_url: None,
@@ -142,6 +144,15 @@ impl Site {
 	#[must_use]
 	pub fn home(mut self, home: impl Into<String>) -> Self {
 		self.home = Some(home.into());
+		self
+	}
+
+	/// A link in every page's footer, after "Docs home", to a page of the
+	/// larger site the book sits in, such as `("Playground", "/play/")`.
+	/// Links keep the order they are added in.
+	#[must_use]
+	pub fn footer_link(mut self, label: impl Into<String>, href: impl Into<String>) -> Self {
+		self.footer_links.push((label.into(), href.into()));
 		self
 	}
 

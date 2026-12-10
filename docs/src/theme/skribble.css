@@ -1571,8 +1571,10 @@ kbd {
 	white-space: nowrap;
 }
 
+/* Clear of the brackets and commas beside it: at 0.18em a chip touched
+ * them, as in `(app.render = "ssr");`. */
 :not(pre) > code {
-	padding-inline: 0.18em;
+	padding-inline: 0.25em;
 }
 
 .lk-article :not(pre) > code[data-long] {
@@ -1801,6 +1803,16 @@ kbd {
 	vertical-align: top;
 	padding-inline-start: var(--lk-hang);
 	text-indent: calc(-1 * var(--lk-hang));
+	/* A thin quiet stroke in the hang, beside the carried-on lines only
+	 * (none on a line that fits), says "this continues the line above": a
+	 * flag alone on its line read as a second command. */
+	background: linear-gradient(var(--lk-wrap-mark), var(--lk-wrap-mark))
+		no-repeat calc(var(--lk-hang) - 1ch) calc(1lh + 0.2em) / 1.5px
+		max(0px, calc(100% - 1lh - 0.4em));
+}
+
+.lk-code {
+	--lk-wrap-mark: color-mix(in srgb, var(--sk-quiet) 55%, transparent);
 }
 
 /* On a phone a shell command wraps without asking, its next lines hung
@@ -1811,7 +1823,20 @@ kbd {
 	.lk-code:is([data-lang="bash"], [data-lang="sh"]):not([data-tree]) pre {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		text-indent: 2ch hanging each-line;
+	}
+
+	/* Each line hangs, and is marked where it carries on, as with Wrap on. */
+	.lk-code:is([data-lang="bash"], [data-lang="sh"]):not([data-tree]) .lk-line {
+		--lk-hang: calc((var(--t, 0) * var(--lk-tab, 4) + var(--s, 2)) * 1ch);
+		display: inline-block;
+		box-sizing: border-box;
+		width: 100%;
+		vertical-align: top;
+		padding-inline-start: var(--lk-hang);
+		text-indent: calc(-1 * var(--lk-hang));
+		background: linear-gradient(var(--lk-wrap-mark), var(--lk-wrap-mark))
+			no-repeat calc(var(--lk-hang) - 1ch) calc(1lh + 0.2em) / 1.5px
+			max(0px, calc(100% - 1lh - 0.4em));
 	}
 
 	/* A flag stays whole: a line may break before `--auth`, never after its
@@ -1978,7 +2003,10 @@ kbd {
 		margin-bottom: 1.5rem;
 		border: 0;
 		border-radius: 0;
-		background: var(--sk-paper-2);
+		/* On the cards' paper, not the code's fill: in light the two fills
+		 * were one colour, and a page of stacked rows read as a column of
+		 * code blocks. */
+		background: color-mix(in srgb, var(--sk-paper) 70%, transparent);
 	}
 
 	.lk-table:has(th:nth-child(3)) tr::after {
@@ -2131,6 +2159,12 @@ kbd {
 	 * cards in a row start their text together. */
 	grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
 	gap: 1.4rem;
+}
+
+/* The docs home's last card, alone in its row, takes the whole row, as the
+ * index closes, rather than leaving a hole beside it. */
+.lk-article:has(.lk-hero) .lk-card:last-child:nth-child(odd) {
+	grid-column: 1 / -1;
 }
 
 .lk-card {
@@ -2401,11 +2435,12 @@ kbd {
 
 /* The site's footer: under a drawn rule, the name in the brand's hand, as
  * the landing page's footer is. */
+/* As far as the frames above it reach, as the section rules do. */
 .lk-site-footer::before {
 	--sk-mask: url("../_leptoskit/generated/rule-1.svg");
 	--sk-ink-tone: var(--sk-rule);
-	left: 0;
-	right: 0;
+	left: -5px;
+	right: -5px;
 	top: -6px;
 	height: 12px;
 }
@@ -2862,17 +2897,21 @@ dialog.lk-search {
 	font-size: 0.8125rem;
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper-2);
-	color: var(--sk-coral-text);
+	/* Small coral text on a tint, a step toward ink: a margin over 4.5:1. */
+	color: color-mix(in oklch, var(--sk-coral-text) 82%, var(--sk-ink));
 	font-weight: 400;
 }
 
-/* A drawn box like a code block's, opaque because the page scrolls under it
- * once it sticks below the header. */
+/* A strip ruled above and below, on plain paper (opaque, because the page
+ * scrolls under it once it sticks below the header), its words on the
+ * prose's edge: a framed box on the code's fill, first on the page, read
+ * as a code block ahead of the title. Stuck, its top rule tucks under the
+ * header's and it reads as the header's second row. */
 .lk-toc-mobile {
-	padding: 0 0.95rem;
+	padding: 0;
 	border: 0;
 	border-radius: 0;
-	background: var(--sk-paper-2);
+	background: var(--sk-paper);
 	/* A paper margin as wide as the frame's strip, so the text the box slides
 	 * over never shows between the box and its drawn edge. */
 	box-shadow: 0 0 0 6px var(--sk-paper);
@@ -2957,6 +2996,11 @@ dialog.lk-search {
 
 .lk-toc-mobile li + li a {
 	border-top: 1px dashed var(--sk-rule);
+}
+
+.lk-toc-mobile::after {
+	--sk-left: none;
+	--sk-right: none;
 }
 
 .lk-nav-toggle {
@@ -3739,6 +3783,12 @@ summary {
 @media (min-width: 54.01rem) and (max-width: 64rem) {
 	.lk-layout {
 		column-gap: 3rem;
+	}
+
+	/* The tablet's 17px carries on beside the sidebar: at 18px the column,
+	 * narrowest here, held only about 50 characters a line. */
+	body {
+		font-size: 1.0625rem;
 	}
 
 	.lk-column::before {

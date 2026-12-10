@@ -15,6 +15,9 @@ leptoskit is a full-stack Rust toolkit. Build an app once, with its backend in t
 	<Card title="Component gallery" href="components/readme.md" level="3">
 		Interact with forms, overlays, navigation, and rich-content components live in your browser.
 	</Card>
+	<Card title="Accessibility and localization" href="guide/15-accessibility.md" level="3">
+		ARIA on every platform, ready-made accessible widget behavior, and messages in every language, plurals included.
+	</Card>
 	<Card title="Platforms" href="platforms/readme.md" level="3">
 		See what every target renders, how native hosts work, and where each platform stands today.
 	</Card>

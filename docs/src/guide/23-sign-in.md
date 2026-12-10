@@ -22,7 +22,9 @@ This page sets sign-in up: the tables, the service, emailed codes, sessions, and
 
 Wiring sign-in by hand means a config table, a user table, server routes, and two screens, before anyone can sign in at all. leptoskit writes all of it for you, and the sections below explain each piece; the screens have [a page of their own](auth/screens.md).
 
-For a new app, pass `--auth`:
+### In a new app
+
+Pass `--auth`:
 
 ```sh
 leptoskit new my_app --auth
@@ -40,7 +42,9 @@ The app opens on a sign-in screen. Type any address, then open `/_leptoskit/mail
 - **A list that stays current.** The browser follows it over `/live`. Native apps use the HTTP plugin and Refresh; the Windows and terminal hosts say they can't reach the server, because they don't host plugins yet.
 - **A database.** SQLite, unless `--db postgres` picks Postgres, with a `User` table that gets a row for each new account, and the server's routes and layer.
 
-For an app you already have, generate the screens:
+### In an app you already have
+
+Generate the screens:
 
 ```sh
 leptoskit generate auth

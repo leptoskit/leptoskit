@@ -68,7 +68,11 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 			let drawing = match name {
 				"circle" => pen.ellipse(60.0, 60.0, 112.0, 112.0),
 				"rule" => pen.line(4.0, 6.0, 596.0, 6.0),
-				"edge" => pen.line(6.0, 4.0, 6.0, 596.0),
+				// A side edge runs the full height of its strip: stretched over a
+				// tall table, an inset of 4 of 600 grew with it and opened the
+				// corners (10px short at 2400px), while from the strip's ends
+				// the edge always crosses the top and bottom rules by 6px.
+				"edge" => pen.line(6.0, 0.0, 6.0, 600.0),
 				// A vertical edge that repeats down a page of any length: it
 				// runs past both ends, so tiles meet without a gap.
 				"tile" => pen.line(6.0, -6.0, 6.0, 606.0),

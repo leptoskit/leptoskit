@@ -511,6 +511,11 @@ fn site_footer(site: &Site, root: &str) -> HtmlElement {
 							.as_ref()
 							.map(|_| link(at("index.html"), "Docs home")),
 					)
+					.children(
+						site.footer_links
+							.iter()
+							.map(|(label, href)| link(href.clone(), label)),
+					)
 					.child_opt(
 						site.repository
 							.as_ref()
