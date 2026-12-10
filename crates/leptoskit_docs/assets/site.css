@@ -1117,13 +1117,14 @@ a > code {
 
 /* Where a dense table's cards have the room (a laptop's column), their
  * values sit two to a line under the row's title, so a card of short
- * values isn't a stack of mostly empty lines. The first is as wide as it
- * needs (up to half), so a short value ("In development") doesn't leave
- * half the card empty while a list beside it wraps to six lines. */
+ * values isn't a stack of mostly empty lines. The first takes two fifths,
+ * the same in every card, so a short value ("In development") leaves
+ * less of a card empty and the second column starts at one edge down the
+ * stack (sized to its content, it zig-zagged). */
 @container lk-article (min-width: 34rem) and (max-width: 42rem) {
 	.lk-table-dense .lk-table:has(th:nth-child(3)) tr {
 		display: grid;
-		grid-template-columns: fit-content(50%) minmax(0, 1fr);
+		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
 		column-gap: 1.5rem;
 	}
 
@@ -1891,6 +1892,13 @@ a > code {
 	display: flex;
 	flex-direction: column;
 	animation: lk-rise 0.25s var(--lk-ease);
+}
+
+/* While search is open the page behind it holds still, as it does behind
+ * the drawer; its scrollbar's room is kept, so nothing shifts sideways. */
+html:has(dialog.lk-search[open]) {
+	overflow: hidden;
+	scrollbar-gutter: stable;
 }
 
 .lk-search::backdrop {

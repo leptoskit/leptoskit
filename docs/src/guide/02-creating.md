@@ -31,7 +31,7 @@ water/
 ├── Cargo.toml            the web server package and the workspace
 ├── src/main.rs           the web server: renders pages and mounts the backend
 ├── water_app/            your app: screens, components, state
-│   ├── build.rs          turns on per-platform files (see below)
+│   ├── build.rs          turns on per-platform files
 │   └── src/
 │       ├── lib.rs        entry points: browser, server, and native apps
 │       ├── routes.rs     generated from routes/; do not edit by hand
@@ -56,25 +56,6 @@ water/
 ```
 
 Most of your work happens in `water_app`. Screens are files under `routes/`; the router plugin regenerates `routes.rs` when you build. The platform folders hold what only that platform needs: its permissions, its startup code, and its native dependencies. Build output goes into `.leptoskit/`, which is ignored by Git.
-
-## Other starters
-
-For a **web-only** project ready to ship to [LeptosKit Cloud](41-leptoskit-cloud.md) with sign-in and Postgres (skipping the mobile and desktop host directories):
-
-```bash
-leptoskit new notes --web-only --cloud --auth
-```
-
-`--web-only` sets `app.platforms = ["web"]` and omits native runners so builds stay lean. `--cloud` writes a starter `[cloud]` table and defaults `--auth` without `--db` to Postgres instead of SQLite so your local database matches managed cloud Postgres.
-
-For a **marketing site**, **product app**, and **admin console** as separate deployments in one repository:
-
-```bash
-leptoskit new shop --frontends
-leptoskit new shop --frontends landing,app --web-only --cloud --auth
-```
-
-That writes `leptoskit.workspace.toml` and `apps/{landing,app,admin}/` (pass `landing,app,admin` explicitly to name a subset). `--frontends` combines cleanly with `--db`, `--auth`, `--web-only`, and `--cloud` (wiring database and sign-in onto `apps/app`, or the first frontend when `app` is omitted). See [Applications in one workspace](33-workspaces.md#multiple-frontends).
 
 ## Make it yours
 
@@ -197,52 +178,23 @@ The CLI picks the browser when you don't pass `--platform`. To make another plat
 
 HarmonyOS is not part of this project layout yet. It has its own experimental starter: see [HarmonyOS](../platforms/harmonyos.md).
 
-## Use a different file on one platform
+To give one platform its own copy of a file or a dependency of its own, see [Code reuse across platforms](../platforms/code-reuse.md#use-a-different-file-on-one-platform).
 
-Sometimes one piece of UI should differ on one platform. Say a greeting component should use iOS's larger title style, while every other platform keeps the shared version. Rather than filling the shared code with `cfg!` checks, give iOS its own copy of that module.
+## Other starters
 
-Route files under `src/routes/` cannot use per-platform names yet (`index.ios.rs` is rejected). For reusable modules — components, helpers, services — declare them with `platform_module!` instead of a plain `mod`:
+For a **web-only** project ready to ship to [LeptosKit Cloud](41-leptoskit-cloud.md) with sign-in and Postgres (skipping the mobile and desktop host directories):
 
-```rust
-leptoskit::platform_module!(pub mod heading = "components/heading");
+```bash
+leptoskit new notes --web-only --cloud --auth
 ```
 
-Declare this in `water_app/src/components/mod.rs`. `"components/heading"` is the module's path relative to `water_app/src`, without the `.rs`. Next to the shared file, add one named for the platform:
+`--web-only` sets `app.platforms = ["web"]` and omits native runners so builds stay lean. `--cloud` writes a starter `[cloud]` table and defaults `--auth` without `--db` to Postgres instead of SQLite so your local database matches managed cloud Postgres.
 
-```text
-water_app/src/components/
-├── heading.rs       used by web, Android, macOS, Windows, and Linux
-└── heading.ios.rs   used by iOS builds only
+For a **marketing site**, **product app**, and **admin console** as separate deployments in one repository:
+
+```bash
+leptoskit new shop --frontends
+leptoskit new shop --frontends landing,app --web-only --cloud --auth
 ```
 
-`heading.ios.rs` must provide everything callers use from `heading.rs`. Here, that is `pub fn text() -> &'static str`:
-
-```rust
-pub fn text() -> &'static str {
-	"Water"
-}
-```
-
-Now `leptoskit build --platform ios` compiles `heading.ios.rs`, and every other platform compiles `heading.rs`. Code elsewhere keeps calling `crate::components::heading::text`; it never knows which file it got. The suffixes are `.web.rs`, `.ios.rs`, `.android.rs`, `.macos.rs`, `.windows.rs`, and `.linux.rs`. For a one-off difference inside a route file, use `cfg!(feature = "ios")` instead.
-
-Two pieces make this work. `water_app/build.rs` calls `leptoskit_build::platforms()`, which reads the platform feature the CLI turned on and watches `src/`, so adding or removing an override file triggers a rebuild. And `platform_module!` picks the file for that platform, falling back to the shared one. A module declared with a plain `mod` never looks for overrides, so use `platform_module!` for each module that needs them.
-
-## Add a dependency for one platform
-
-The same features control dependencies. To use a crate only on iOS, make it optional and add it to the `ios` feature in `water_app/Cargo.toml`:
-
-```toml
-[dependencies]
-serde_json = { version = "1", optional = true }
-
-[features]
-ios = ["native", "leptoskit/ios", "dep:serde_json"]
-```
-
-Keep the entries the starter put in each feature; add yours after them. Your app compiles to WebAssembly on every native platform, so a dependency added here must build for `wasm32-unknown-unknown`. Crates that call UIKit, Android's Java APIs, or other operating system libraries can't. Put those in the platform's folder, such as `ios/Cargo.toml`, or use a [runtime plugin](../platforms/plugins.md).
-
-## Pinning `wasm-bindgen`
-
-Web and browser-extension builds run `wasm-bindgen` in-process inside the `leptoskit` CLI, which requires the `wasm-bindgen` version locked in `Cargo.lock` to share its schema with the embedded CLI version. Projects created by `leptoskit new` pin `wasm-bindgen = "=…"` in their app `Cargo.toml` automatically.
-
-If you scaffold a hand-written or nested workspace inside a larger monorepo, add the matching pin to your workspace `[workspace.dependencies]` (or run the `--manifest-path` `cargo update --package wasm-bindgen --precise …` command printed by `leptoskit doctor`) so a routine lockfile refresh does not drift past the embedded `wasm-bindgen`. On native-only projects (`app.platforms` without `web` or `extension`), `leptoskit doctor` reports a `wasm-bindgen` drift as advisory rather than a hard failure because native guest builds do not run `wasm-bindgen`.
+That writes `leptoskit.workspace.toml` and `apps/{landing,app,admin}/` (pass `landing,app,admin` explicitly to name a subset). `--frontends` combines cleanly with `--db`, `--auth`, `--web-only`, and `--cloud` (wiring database and sign-in onto `apps/app`, or the first frontend when `app` is omitted). See [Applications in one workspace](33-workspaces.md#multiple-frontends).

@@ -50,7 +50,6 @@ cd my_app && leptoskit dev
 Also in the docs:
 
 - [Project structure](platforms/code-reuse.md)
-- [Accessibility and gestures](guide/15-accessibility.md)
 - [Motion and media](guide/32-animations.md)
 - [Services and notifications](guide/32-services.md)
 - [Quality and debugging](guide/08-testing.md)

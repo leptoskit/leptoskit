@@ -825,6 +825,13 @@ html {
 		color: var(--sk-ink);
 	}
 }
+/* Copied, it flashes mint, as the docs' Copy buttons do (after the
+ * hover rule, so a pointer resting on it still sees it). */
+#hero-install-copy[data-copied] {
+	border-color: var(--sk-ink);
+	background: var(--sk-mint);
+	color: var(--sk-on-accent);
+}
 #hero-install-status {
 	position: absolute;
 	width: 1px;
@@ -850,6 +857,9 @@ html {
 	align-items: baseline;
 	color: var(--quiet);
 	font-size: 0.95rem;
+	/* Room between its lines, so a link's wavy line sits under its own
+	 * words, clear of the next line's. */
+	line-height: 1.85;
 }
 #hero-note > p,
 #hero-compare,
@@ -870,6 +880,11 @@ html {
 #hero-release,
 #hero-source {
 	display: inline;
+}
+/* The line breaks between its phrases, never inside one. */
+#hero-status,
+#hero-source {
+	white-space: nowrap;
 }
 /* The note's links are footnotes to the version line, set in its quiet
  * ink with a quiet underline, like the docs' page tools: below the
@@ -1664,10 +1679,9 @@ html {
 	}
 	:root:not([data-theme="light"])
 		:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-		background-color: oklch(
-			var(--dark-l, 0.275)
-			var(--chroma, 0.034)
-			var(--hue)
+		background-color: var(
+			--dark-fill,
+			oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue))
 		);
 	}
 }
@@ -1690,7 +1704,10 @@ html {
 }
 :root[data-theme="dark"]
 	:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-	background-color: oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue));
+	background-color: var(
+		--dark-fill,
+		oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue))
+	);
 }
 /* Each platform gets a world of its own colour. */
 /* On dark paper a little yellow reads as olive, so the web's world and the
@@ -1728,8 +1745,10 @@ html {
 #scene-terminal {
 	--tint: var(--sk-pink);
 }
+/* Aqua, a hue no other world takes (a pink and sky mix read as macOS's
+ * lilac, so the last turn looked like the fourth again). */
 #scene-harmonyos {
-	--tint: color-mix(in oklab, var(--sk-pink) 50%, var(--sk-sky));
+	--tint: color-mix(in oklab, var(--sk-sky) 50%, var(--sk-mint));
 }
 #scenes > div::after {
 	content: "";
@@ -2203,9 +2222,11 @@ html {
 	color: var(--ember);
 	font: 700 1.2rem var(--code);
 }
+/* Notes of more than a line are read, so they take the prose's ink and
+ * 16px; the quiet ink is for one-line labels. */
 #demo-description {
-	color: var(--quiet);
-	font-size: 0.95rem;
+	color: var(--prose);
+	font-size: 1rem;
 	line-height: 1.6;
 }
 #demo-increment {
@@ -2241,8 +2262,8 @@ html {
 #preview-note,
 #site #preview-nojs {
 	margin: 0 auto;
-	color: var(--quiet);
-	font-size: 0.95rem;
+	color: var(--prose);
+	font-size: 1rem;
 	line-height: 1.6;
 }
 
@@ -2316,9 +2337,9 @@ html {
 }
 #proof-caveat {
 	/* About 64 characters a line, as the docs' prose. */
-	max-width: 31rem;
-	color: var(--quiet);
-	font-size: 0.95rem;
+	max-width: 32.5rem;
+	color: var(--prose);
+	font-size: 1rem;
 	line-height: 1.65;
 }
 /* Under the figures' columns, how to read them takes the first two and
@@ -2538,23 +2559,24 @@ html {
 	--hue: 300;
 	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
 }
-/* Two warm cards side by side: in dark, sign-in is ochre (hue 68; at 80
- * it read as khaki) and motion a brick red (hue 25, clear of the Agents
- * card's plum), so hue tells them apart. They sit a step lighter than the
- * other cards and a little greyer: at the others' lightness and more
- * chroma they read as brown and maroon beside the navy and green. */
+/* Two warm cards side by side. On dark paper any fill of a warm hue is
+ * brown or maroon (four rounds of tuning its lightness and strength read
+ * as muddy beside the navy and green), so in dark these two are the paper
+ * with a trace of their hue (--dark-fill), and their chips carry it. */
 #feature-identity {
 	--hue: 68;
-	--chroma: 0.03;
-	--dark-l: 0.28;
+	--dark-fill: color-mix(in oklab, var(--amber) 9%, var(--sk-paper));
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
 /* Motion takes a peach (coral warmed by sun), so it never reads as the
  * Agents card's pink beside it. */
 #feature-motion {
 	--hue: 25;
-	--chroma: 0.03;
-	--dark-l: 0.28;
+	--dark-fill: color-mix(
+		in oklab,
+		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 9%,
+		var(--sk-paper)
+	);
 	background-color: color-mix(
 		in oklch,
 		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
@@ -2812,6 +2834,12 @@ noscript {
 @media (max-width: 1180px) {
 	#hero-fan {
 		scale: 0.75;
+	}
+	/* Three cards a row left 21 to 26 characters a line here; two keep
+	 * the cards' text at a readable measure. */
+	#capability-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-auto-rows: auto;
 	}
 }
 @media (max-width: 1000px) {
@@ -3090,6 +3118,11 @@ noscript {
 @media (max-width: 700px) {
 	#header {
 		padding-inline: 5%;
+	}
+	/* On a phone the theme is in the top row too (from 701px it is in the
+	 * row that stays), so focus on it brings that row back as well. */
+	#header:has(#nav-theme:focus-visible) {
+		top: 0;
 	}
 	#header-actions {
 		font-size: 0.85rem;
@@ -3384,10 +3417,11 @@ noscript {
 	#nav-menu:popover-open {
 		position: fixed;
 		inset: var(--menu-top, 7rem) auto auto
-			clamp(0.75rem, var(--menu-left, 5vw), calc(100vw - 15.75rem));
+			clamp(0.75rem, var(--menu-left, 5vw), calc(100vw - 16.75rem));
 		display: flex;
 		flex-direction: column;
-		width: 15rem;
+		/* Wide enough for its longest entry, "Switch to the light theme". */
+		width: 16rem;
 		max-height: calc(100svh - var(--menu-top, 7rem) - 1rem);
 		overflow-y: auto;
 		margin: 0;
@@ -3582,7 +3616,6 @@ noscript {
 	}
 	#ticker {
 		gap: 0.2rem 1.1rem;
-		margin-top: -0.5rem;
 	}
 	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip) {
 		display: flex;

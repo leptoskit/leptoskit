@@ -250,7 +250,9 @@ if (menuTheme && themeButton) {
 	const sync = () => {
 		const dark = root.dataset.theme === "dark" ||
 			(!root.dataset.theme && system.matches);
-		menuTheme.textContent = dark ? "Switch to light" : "Switch to dark";
+		menuTheme.textContent = dark
+			? "Switch to the light theme"
+			: "Switch to the dark theme";
 	};
 	sync();
 	system.addEventListener("change", sync);
@@ -280,10 +282,12 @@ if (copyButton && command) {
 		// Its name follows the word it shows.
 		copyButton.textContent = "Copied";
 		copyButton.setAttribute("aria-label", "Copied the install command");
+		copyButton.setAttribute("data-copied", "");
 		status.textContent = "Copied the install command";
 		setTimeout(() => {
 			copyButton.textContent = "Copy";
 			copyButton.setAttribute("aria-label", "Copy the install command");
+			copyButton.removeAttribute("data-copied");
 			status.textContent = "";
 		}, 2000);
 	});

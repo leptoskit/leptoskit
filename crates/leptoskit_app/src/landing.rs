@@ -484,7 +484,7 @@ fn header(mode: Mode) -> Element {
 								.id("menu-lettering")
 								.aria_pressed(false),
 						)
-						.child(Button("Switch to dark").id("menu-theme")),
+						.child(Button("Switch to the dark theme").id("menu-theme")),
 				)
 				.child(link("nav-tree", "Platforms", "#tree"))
 				.child(link("nav-toolkit", "Live demo", "#studio-board"))
@@ -654,17 +654,22 @@ fn hero() -> Element {
 									&format!("Version {} ↗", release()),
 									&format!("{REPOSITORY}/releases"),
 								))
-								// The last dot is held to "Unlicense", so a
-								// wrapped line never starts with one.
-								.child(Text(
-									" · Web in production, native in development · Unlicense\u{a0}· ",
-								))
+								// Each dot is held to the phrase before it and
+								// each phrase is kept whole (landing.css), so
+								// a wrapped line breaks between phrases, never
+								// inside one or before a dot.
+								.child(Text("\u{a0}· "))
+								.child(
+									Text("Web in production, native in development")
+										.id("hero-status"),
+								)
+								.child(Text("\u{a0}· Unlicense\u{a0}· "))
 								// The plainest proof there is, in the first
 								// screen rather than only the footer: this
-								// page, and its source.
+								// site, and its source.
 								.child(link(
 									"hero-source",
-									"Built with leptoskit ↗",
+									"This site is a leptoskit app ↗",
 									&format!("{REPOSITORY}/tree/main/crates/leptoskit_app"),
 								)),
 						)
@@ -803,8 +808,12 @@ fn stage() -> Element {
 				 its caption says how far along that renderer is.",
 			))
 			.child(widget_map())
-			.child(scenes())
+			// The platform names come before the scenes: on a phone, where
+			// the three stack, a name tapped changes the map just above it,
+			// and "Skip to the live example" skips the scenes. A pinned
+			// stage places each by its grid area.
 			.child(ticker())
+			.child(scenes())
 			.child(
 				View().id("stage-progress").aria_hidden(true).motion(
 					Motion::keyframes([
@@ -1018,7 +1027,7 @@ fn studio() -> Element {
 						// the same screens rendered as real AppKit views.
 						.child(link(
 							"preview-native",
-							"See app screens drawn by AppKit →",
+							"See the screens as native macOS views →",
 							"/docs/examples.html#app-screens",
 						)),
 				)

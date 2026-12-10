@@ -1,6 +1,6 @@
 # Summary
 
-[Introduction](readme.md)
+[Docs home](readme.md)
 
 # Start here
 

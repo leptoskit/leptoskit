@@ -2962,6 +2962,14 @@ dialog.lk-search {
 	}
 }
 
+/* On a phone the lead is a smaller step up, so it keeps about 38
+ * characters a line (a long lead ran to ten lines at 18.4px). */
+@media (max-width: 40rem) {
+	.lk-article > h1 + p {
+		font-size: 1.075rem;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	body,
 	.lk-brand,
@@ -3077,6 +3085,13 @@ summary {
  * tables and figures keep the full column. */
 .lk-article > :is(p, ul, ol, dl, blockquote) {
 	max-width: 35.5em;
+}
+
+/* The lead's larger letters take a shorter measure in em, so its right
+ * edge sits about where the prose under it ends (at 35.5em it ran 70px
+ * past it, 71 characters a line). */
+.lk-article > h1 + p {
+	max-width: 32em;
 }
 
 .lk-article {
