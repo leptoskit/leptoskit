@@ -15,6 +15,7 @@ use leptoskit_db::Id;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Capitalize;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Text;
@@ -40,9 +41,11 @@ use crate::parts::form_problem;
 use crate::parts::on_enter;
 use crate::parts::notice;
 use crate::parts::problem;
+use crate::parts::refuses;
 use crate::parts::row;
 use crate::parts::section;
 use crate::proof::Proof;
+use crate::Messages;
 use crate::use_appearance;
 use crate::use_messages;
 
@@ -69,6 +72,11 @@ pub(super) struct GeneralState {
 	image: RwSignal<Option<String>>,
 	saved: RwSignal<bool>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// What's wrong with the short name typed, found before sending it.
+	slug_unshaped: RwSignal<Option<String>>,
+	/// Move focus back to a field whose value was refused.
+	name_focus: FocusRequest,
+	slug_focus: FocusRequest,
 	/// Whether "Leave" asks to be sure.
 	leaving: RwSignal<bool>,
 	/// Whether the form that deletes it is open, and what's typed there.
@@ -90,6 +98,9 @@ impl GeneralState {
 			image: RwSignal::new(None),
 			saved: RwSignal::new(false),
 			problem: RwSignal::new(None),
+			slug_unshaped: RwSignal::new(None),
+			name_focus: FocusRequest::new(),
+			slug_focus: FocusRequest::new(),
 			leaving: RwSignal::new(false),
 			deleting: RwSignal::new(false),
 			typed: RwSignal::new(String::new()),
@@ -104,6 +115,7 @@ impl GeneralState {
 		self.image.set(None);
 		self.saved.set(false);
 		self.problem.set(None);
+		self.slug_unshaped.set(None);
 		self.leaving.set(false);
 		self.deleting.set(false);
 		self.typed.set(String::new());
@@ -181,7 +193,10 @@ impl GeneralState {
 			image: organization.image_url.clone().unwrap_or_default(),
 		};
 		let saving = self.update.is_pending();
-		let save = move || this.save(id, &current);
+		// The app's words and rule for a short name, read while drawing,
+		// where the screen's context is.
+		let words = messages.clone();
+		let save = move || this.save(id, &current, words.as_ref());
 		let input = |label: String, value: String, signal: RwSignal<Option<String>>| {
 			TextInput()
 				.aria_label(label)
@@ -195,7 +210,11 @@ impl GeneralState {
 		// field, which is marked invalid; anything else, with the button.
 		let refused = self.problem.get();
 		let wrong_name = FieldRefusal::of(refused.as_ref(), NAME_REFUSALS, NAME_PROBLEM_ID);
-		let wrong_slug = FieldRefusal::of(refused.as_ref(), SLUG_REFUSALS, SLUG_PROBLEM_ID);
+		let wrong_slug = if let Some(words) = self.slug_unshaped.get() {
+			FieldRefusal::saying(Some(words), SLUG_PROBLEM_ID)
+		} else {
+			FieldRefusal::of(refused.as_ref(), SLUG_REFUSALS, SLUG_PROBLEM_ID)
+		};
 		let no_refusal = FieldRefusal::saying(None, "");
 		// The hint is the field's description, so it's heard on reaching
 		// the field, not only when reading on.
@@ -219,11 +238,11 @@ impl GeneralState {
 							self.name,
 						)
 						.aria_required(true)
-						.autocomplete("organization"),
+						.autocomplete("organization")
+						.focus_on(self.name_focus),
 						&[],
 					),
-				))
-				.children(wrong_name.said())
+				).children(wrong_name.said()))
 				.child(field(
 					messages.organization_slug_label(),
 					hinted(
@@ -233,6 +252,7 @@ impl GeneralState {
 							self.slug,
 						)
 						.aria_required(true)
+						.focus_on(self.slug_focus)
 						.autocomplete("off")
 						.capitalize(Capitalize::None)
 						.autocorrect(false),
@@ -257,7 +277,6 @@ impl GeneralState {
 					),
 				))
 				.child(notice(self.saved.get().then(|| messages.organization_saved())))
-				.children(form_problem(refused, &[NAME_REFUSALS, SLUG_REFUSALS]))
 				.child(
 					View().class(appearance.class(Part::RowActions)).child(
 						Button(if saving {
@@ -272,7 +291,10 @@ impl GeneralState {
 						.on_press(save)
 						.class(appearance.class(Part::PrimaryButton)),
 					),
-				),
+				)
+				// After the button that it answers, so reading on from it
+				// reaches the words.
+				.children(form_problem(refused, &[NAME_REFUSALS, SLUG_REFUSALS])),
 		]
 	}
 
@@ -293,7 +315,7 @@ impl GeneralState {
 	}
 
 	/// Saves what changed.
-	fn save(&self, organization: Id<Organization>, current: &Current) {
+	fn save(&self, organization: Id<Organization>, current: &Current, messages: &dyn Messages) {
 		let Some(changes) = untrack(|| self.changes(current)) else {
 			return;
 		};
@@ -305,6 +327,19 @@ impl GeneralState {
 		let this = *self;
 		self.saved.set(false);
 		self.problem.set(None);
+		// A short name that isn't one is said under its field before it's
+		// sent; an empty one makes one from the name.
+		let unshaped = changes
+			.slug
+			.as_deref()
+			.filter(|slug| !slug.is_empty())
+			.and_then(|slug| messages.organization_slug_problem(slug));
+		let refuse = unshaped.is_some();
+		self.slug_unshaped.set(unshaped);
+		if refuse {
+			self.slug_focus.request();
+			return;
+		}
 		self.update.mutate_with(
 			OrganizationChanges {
 				organization,
@@ -317,7 +352,14 @@ impl GeneralState {
 					this.image.set(None);
 					this.saved.set(true);
 				})
-				.on_error(move |args| this.problem.set(Some(args.error))),
+				.on_error(move |args| {
+					if refuses(Some(&args.error), NAME_REFUSALS) {
+						this.name_focus.request();
+					} else if refuses(Some(&args.error), SLUG_REFUSALS) {
+						this.slug_focus.request();
+					}
+					this.problem.set(Some(args.error));
+				}),
 		);
 	}
 
@@ -518,3 +560,4 @@ fn confirms(typed: &str, name: &str) -> bool {
 	let typed = typed.trim();
 	!typed.is_empty() && typed.to_lowercase() == name.trim().to_lowercase()
 }
+

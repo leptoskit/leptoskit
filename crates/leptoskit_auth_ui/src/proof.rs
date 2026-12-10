@@ -23,6 +23,7 @@ use leptoskit_auth::client::step_up;
 use leptoskit_auth::client::step_up_with_passkey;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
@@ -53,6 +54,7 @@ use crate::parts::on_enter;
 use crate::parts::CODE_REFUSALS;
 use crate::parts::FieldRefusal;
 use crate::parts::form_problem;
+use crate::parts::refuses;
 use crate::parts::problem;
 use crate::use_appearance;
 use crate::use_messages;
@@ -194,6 +196,8 @@ pub(crate) struct Proof {
 	/// organization asks of the session.
 	why: RwSignal<Option<String>>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// Moves focus back to the code field when the code is refused.
+	field_focus: FocusRequest,
 }
 
 impl Proof {
@@ -211,6 +215,7 @@ impl Proof {
 			other_method: RwSignal::new(false),
 			why: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			field_focus: FocusRequest::new(),
 		}
 	}
 
@@ -358,7 +363,8 @@ impl Proof {
 				let code = self.code;
 				let label = messages.step_up_code_label();
 				let wrong =
-					FieldRefusal::of(self.problem.get().as_ref(), CODE_REFUSALS, PROBLEM_ID);
+					FieldRefusal::of(self.problem.get().as_ref(), CODE_REFUSALS, PROBLEM_ID)
+						.saying_instead(messages.step_up_code_wrong());
 				form = form
 					.child(field(
 						label.clone(),
@@ -372,18 +378,20 @@ impl Proof {
 								.on_change(move |text| code.set(text.to_owned()))
 								.submit_label(SubmitLabel::Go)
 								.on_key(on_enter(move || this.with_code()))
+								.focus_on(self.field_focus)
 								.class(appearance.class(Part::CodeInput)),
 							&[],
 						),
-					))
-					.children(wrong.said())
+					).children(wrong.said()))
 					.child(
 						Button(if checking {
 							messages.working()
 						} else {
 							messages.confirm()
 						})
-						.enabled(!checking && !self.code.with(|code| code.trim().is_empty()))
+						// Pressable while it checks: `with_code` ignores a
+						// second press, and focus stays on it.
+						.enabled(!self.code.with(|code| code.trim().is_empty()))
 						.aria_busy(checking)
 						.on_press(move || this.with_code())
 						.class(appearance.class(Part::PrimaryButton)),
@@ -395,12 +403,15 @@ impl Proof {
 			}
 		}
 
+		// What went wrong that isn't the code's is the form's, after its
+		// buttons.
 		panel.child(
-			form.children(form_problem(self.problem.get(), &[CODE_REFUSALS])).child(
+			form.child(
 				Button(messages.cancel())
 					.on_press(move || this.cancel())
 					.class(appearance.class(Part::LinkButton)),
-			),
+			)
+			.children(form_problem(self.problem.get(), &[CODE_REFUSALS])),
 		)
 	}
 
@@ -460,7 +471,13 @@ impl Proof {
 			code,
 			MutateCallbacks::new()
 				.on_success(move |_| this.proven())
-				.on_error(move |args| this.problem.set(Some(args.error))),
+				.on_error(move |args| {
+					let typed = refuses(Some(&args.error), CODE_REFUSALS);
+					this.problem.set(Some(args.error));
+					if typed {
+						this.field_focus.request();
+					}
+				}),
 		);
 	}
 

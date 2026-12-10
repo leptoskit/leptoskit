@@ -30,6 +30,7 @@ use leptoskit_reactive::Set;
 
 use super::emails::EmailsState;
 use crate::Element as Part;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -183,19 +184,18 @@ impl ConnectedState {
 		let appearance = use_appearance();
 		let messages = use_messages();
 
-		match self.outcome.get()? {
-			ProviderOutcome::Linked => {
-				Some(Status(messages.provider_linked()).class(appearance.class(Part::Notice)))
+		// A confirmation goes in the always-there notice, so it's announced;
+		// a merge shows its offer, and the rest end a sign-in, not a
+		// connection.
+		match self.outcome.get() {
+			Some(ProviderOutcome::Linked) => Some(notice(Some(messages.provider_linked()))),
+			Some(ProviderOutcome::AlreadyLinked) => {
+				Some(notice(Some(messages.provider_already_linked())))
 			}
-			ProviderOutcome::AlreadyLinked => Some(
-				Status(messages.provider_already_linked()).class(appearance.class(Part::Notice)),
-			),
-			ProviderOutcome::Failed(code) => {
+			Some(ProviderOutcome::Failed(code)) => {
 				Some(Alert(messages.provider_failed(&code)).class(appearance.class(Part::Alert)))
 			}
-			// A merge shows its offer; the rest end a sign-in, not a
-			// connection.
-			_ => None,
+			_ => Some(notice(None)),
 		}
 	}
 

@@ -16,12 +16,12 @@ use leptoskit_auth::client::set_default_factor;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Color;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
 use leptoskit_native::PathData;
 use leptoskit_native::VectorPath;
 use leptoskit_native::ViewBox;
 use leptoskit_native::components::Button;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::Vector;
@@ -43,6 +43,8 @@ use crate::parts::on_enter;
 use crate::parts::CODE_REFUSALS;
 use crate::parts::FieldRefusal;
 use crate::parts::form_problem;
+use crate::parts::notice;
+use crate::parts::refuses;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -70,6 +72,14 @@ pub(crate) struct TwoStepState {
 	/// Backup codes to show once.
 	pub(super) codes: RwSignal<Option<Vec<String>>>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// Moves focus to the app's code field as it opens and when the code
+	/// is refused.
+	field_focus: FocusRequest,
+	/// Moves focus back to the app's row (Set up, or Turn off once it's
+	/// on) as the set-up or the backup codes close.
+	opener_focus: FocusRequest,
+	/// Moves focus to "I've saved them" as new backup codes show.
+	codes_focus: FocusRequest,
 }
 
 impl TwoStepState {
@@ -90,14 +100,20 @@ impl TwoStepState {
 			code: RwSignal::new(String::new()),
 			codes,
 			problem: RwSignal::new(None),
+			field_focus: FocusRequest::new(),
+			opener_focus: FocusRequest::new(),
+			codes_focus: FocusRequest::new(),
 		}
 	}
 
 	pub(crate) fn view(&self) -> Element {
 		let messages = use_messages();
 		let mut body = Vec::new();
+		let codes = self.codes.get();
 
-		if let Some(codes) = self.codes.get() {
+		// Always there, so "Save these codes" is announced as they show.
+		body.push(notice(codes.as_ref().map(|_| messages.save_codes())));
+		if let Some(codes) = codes {
 			body.push(self.codes(&codes));
 		} else if let Some(setup) = self.setup.get() {
 			body.push(self.setting_up(&setup));
@@ -108,13 +124,11 @@ impl TwoStepState {
 			body.push(unloaded(self.mfa.error(), move || drop(mfa.refetch())));
 		}
 
-		// While the app is being set up, a refusal of the code typed is
-		// said under its field (`setting_up`); anything else, here.
-		body.extend(if self.setup.get().is_some() && self.codes.get().is_none() {
-			form_problem(self.problem.get(), &[CODE_REFUSALS])
-		} else {
-			problem(self.problem.get())
-		});
+		// While the app is being set up, what went wrong is said in its
+		// form (`setting_up`); otherwise here.
+		if self.setup.get().is_none() || self.codes.get().is_some() {
+			body.extend(problem(self.problem.get()));
+		}
 
 		section(
 			messages.two_step_title(),
@@ -150,6 +164,7 @@ impl TwoStepState {
 					.chain([Button(messages.turn_off())
 						.aria_label(messages.turn_off_authenticator_label())
 						.enabled(!busy)
+						.focus_on(self.opener_focus)
 						.aria_busy(self.disable.is_pending())
 						.on_press(move || this.turn_off())
 						.class(appearance.class(Part::LinkButton))]),
@@ -167,6 +182,7 @@ impl TwoStepState {
 				})
 				.enabled(!busy)
 				.aria_busy(starting)
+				.focus_on(self.opener_focus)
 				.on_press(move || this.start())
 				.class(appearance.class(Part::SecondaryButton))],
 			)
@@ -245,7 +261,8 @@ impl TwoStepState {
 		let code = self.code;
 		let label = messages.app_code_label();
 		let confirming = self.confirm.is_pending();
-		let wrong = FieldRefusal::of(self.problem.get().as_ref(), CODE_REFUSALS, PROBLEM_ID);
+		let wrong = FieldRefusal::of(self.problem.get().as_ref(), CODE_REFUSALS, PROBLEM_ID)
+			.saying_instead(messages.app_code_wrong());
 
 		View()
 			.class(appearance.class(Part::Form))
@@ -267,11 +284,11 @@ impl TwoStepState {
 						.on_change(move |text| code.set(text.to_owned()))
 						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter(move || this.turn_on()))
+						.focus_on(self.field_focus)
 						.class(appearance.class(Part::CodeInput)),
 					&[],
 				),
-			))
-			.children(wrong.said())
+			).children(wrong.said()))
 			.child(
 				View()
 					.class(appearance.class(Part::RowActions))
@@ -281,17 +298,20 @@ impl TwoStepState {
 						} else {
 							messages.turn_on()
 						})
-						.enabled(!confirming && code.with(|code| !code.trim().is_empty()))
+						// Pressable while it checks: `turn_on` ignores a
+						// second press, and focus stays on it.
+						.enabled(code.with(|code| !code.trim().is_empty()))
 						.aria_busy(confirming)
 						.on_press(move || this.turn_on())
 						.class(appearance.class(Part::PrimaryButton)),
 					)
 					.child(
 						Button(messages.cancel())
-							.on_press(move || this.stop())
+							.on_press(move || this.cancel())
 							.class(appearance.class(Part::LinkButton)),
 					),
 			)
+			.children(form_problem(self.problem.get(), &[CODE_REFUSALS]))
 	}
 
 	/// New backup codes, shown once.
@@ -299,10 +319,10 @@ impl TwoStepState {
 		let appearance = use_appearance();
 		let messages = use_messages();
 		let shown = self.codes;
+		let opener = self.opener_focus;
 
 		View()
 			.class(appearance.class(Part::Form))
-			.child(Status(messages.save_codes()).class(appearance.class(Part::Notice)))
 			.child(
 				View()
 					.class(appearance.class(Part::Codes))
@@ -316,7 +336,11 @@ impl TwoStepState {
 			.child(
 				View().class(appearance.class(Part::RowActions)).child(
 					Button(messages.saved_codes())
-						.on_press(move || shown.set(None))
+						.focus_on(self.codes_focus)
+						.on_press(move || {
+							shown.set(None);
+							opener.request();
+						})
 						.class(appearance.class(Part::PrimaryButton)),
 				),
 			)
@@ -335,6 +359,7 @@ impl TwoStepState {
 				.on_success(move |args: SuccessArgs<TotpSetup, (), ()>| {
 					this.code.set(String::new());
 					this.setup.set(Some(args.data.clone()));
+					this.field_focus.request();
 				})
 				.on_error(move |args| this.failed(args.error, move || this.start())),
 		);
@@ -344,6 +369,12 @@ impl TwoStepState {
 		self.code.set(String::new());
 		self.problem.set(None);
 		self.setup.set(None);
+	}
+
+	/// Leaves the set-up, focus going back to Set up.
+	fn cancel(&self) {
+		self.stop();
+		self.opener_focus.request();
 	}
 
 	/// Turns the app on with a code from it.
@@ -361,6 +392,9 @@ impl TwoStepState {
 					this.stop();
 					if let Some(codes) = &args.data.recovery_codes {
 						this.codes.set(Some(codes.codes.clone()));
+						this.codes_focus.request();
+					} else {
+						this.opener_focus.request();
 					}
 				})
 				.on_error(move |args| this.failed(args.error, move || this.turn_on())),
@@ -385,6 +419,7 @@ impl TwoStepState {
 			MutateCallbacks::new()
 				.on_success(move |args: SuccessArgs<RecoveryCodes, (), ()>| {
 					this.codes.set(Some(args.data.codes));
+					this.codes_focus.request();
 				})
 				.on_error(move |args| this.failed(args.error, move || this.make_new_codes())),
 		);
@@ -392,7 +427,12 @@ impl TwoStepState {
 
 	fn failed(&self, error: ErrorResponse, retry: impl Fn() + Send + Sync + 'static) {
 		if !self.proof.refused(&error, retry) {
+			let typed =
+				self.setup.get_untracked().is_some() && refuses(Some(&error), CODE_REFUSALS);
 			self.problem.set(Some(error));
+			if typed {
+				self.field_focus.request();
+			}
 		}
 	}
 }

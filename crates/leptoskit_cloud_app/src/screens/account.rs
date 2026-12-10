@@ -137,10 +137,11 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// the current one in ink over a coral bar.
 		Part::Navigation => "flex-wrap md:flex-row gap-x-1 border-b border-[var(--cloud-line)]",
 		// Each section a console card, the page's sections a column of
-		// them, as the console's own pages are; its head half again the
-		// space between its fields from the first, as `style::FORM_HEAD`.
+		// them, as the console's own pages are; its head 20px over its
+		// body, the space between the body's own rows and fields, so the
+		// title reads with what it heads.
 		Part::Section => {
-			"md:flex-col gap-7 rounded-xl border border-[var(--cloud-line)] \
+			"md:flex-col gap-5 rounded-xl border border-[var(--cloud-line)] \
 			 bg-[var(--cloud-surface)] px-4 py-4 md:px-5 md:py-5"
 		}
 		Part::SectionBody => "min-w-0 gap-5",
@@ -268,10 +269,12 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// after the console's info ring (`components::ICON_DOT`, drawn by
 		// `style::DROP_IN`) where what went wrong has its cross, so the two
 		// are told apart by their marks and their inks, neither in a box.
-		// The field it's about names it as its description.
+		// The field it's about names it as its description, and it sits
+		// 8px nearer what follows it than what comes before, so it reads
+		// with that field, as a code sent reads with the Code field.
 		Part::Notice => {
-			"max-w-[560px] flex-row items-start gap-2 rounded-none border-0 bg-transparent px-0 py-0 \
-			 text-[15px] leading-normal text-[var(--cloud-ink-2)]"
+			"max-w-[560px] -mb-2 flex-row items-start gap-2 rounded-none border-0 bg-transparent \
+			 px-0 py-0 text-[15px] leading-normal text-[var(--cloud-ink-2)]"
 		}
 		// The backup codes and what a client asks for sit in the console's
 		// well (`style::WELL`): sunken, with no line of its own.

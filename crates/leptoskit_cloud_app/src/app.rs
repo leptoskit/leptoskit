@@ -339,6 +339,14 @@ pub fn render_ssr() -> leptoskit::web::HtmlNode {
 		meta.add_head_node(leptoskit::web::html::style().raw_html(
 			leptoskit::web::RawHtml::trusted(crate::style::document_css()),
 		));
+		// iOS Safari draws `:active`, the tap wash and the pressed look,
+		// only on a page that listens for touches: this listens from the
+		// first paint, before the client has loaded.
+		meta.add_head_node(leptoskit::web::html::script().raw_html(
+			leptoskit::web::RawHtml::trusted(
+				"document.addEventListener('touchstart',function(){},{passive:true})",
+			),
+		));
 	}
 
 	leptoskit::web::render(navigation.render())

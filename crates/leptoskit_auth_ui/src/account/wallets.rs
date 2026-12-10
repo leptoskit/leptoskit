@@ -19,7 +19,6 @@ use leptoskit_auth::client::wallets;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
 use leptoskit_native::components::Button;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_query::MutateCallbacks;
@@ -35,6 +34,7 @@ use leptoskit_reactive::Set;
 
 use super::merge::short;
 use crate::Element as Part;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
@@ -121,10 +121,11 @@ impl WalletsState {
 			body.push(unloaded(self.list.error(), move || drop(list.refetch())));
 		}
 
-		body.extend(self.linked.get().map(|linked| {
-			Status(messages.wallet_linked(linked == Linked::Again))
-				.class(appearance.class(Part::Notice))
-		}));
+		body.push(notice(
+			self.linked
+				.get()
+				.map(|linked| messages.wallet_linked(linked == Linked::Again)),
+		));
 		body.extend(problem(self.problem.get()));
 
 		match (self.apps.data(), self.apps.error()) {

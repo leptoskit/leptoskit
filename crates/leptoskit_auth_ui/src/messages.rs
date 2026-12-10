@@ -505,6 +505,13 @@ pub trait Messages: Send + Sync + 'static {
 	fn app_code_label(&self) -> String {
 		"Code from the app".to_owned()
 	}
+	/// Said under the app's code field when the code it was given doesn't
+	/// match: the app shows a new one every 30 seconds.
+	fn app_code_wrong(&self) -> String {
+		"That code didn't match. Enter the one the app shows now; if it keeps failing, check \
+		 that your device's clock is right."
+			.to_owned()
+	}
 	fn turn_on(&self) -> String {
 		"Turn on".to_owned()
 	}
@@ -677,6 +684,13 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn step_up_code_label(&self) -> String {
 		"Code from your authenticator app, or a backup code".to_owned()
+	}
+	/// Said under confirm-it's-you's code field when the code doesn't
+	/// match: a backup code works once.
+	fn step_up_code_wrong(&self) -> String {
+		"That code didn't match. Enter the one your authenticator app shows now, or a backup \
+		 code you haven't used."
+			.to_owned()
 	}
 	fn sign_in_again(&self) -> String {
 		"For your security, sign in again before you change this.".to_owned()
@@ -953,6 +967,23 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn organization_slug_label(&self) -> String {
 		"Short name".to_owned()
+	}
+	/// What's wrong with `slug`, typed as an organization's new short name,
+	/// said under its field before it's sent; `None` when it's one. An app
+	/// whose own rule is narrower than auth's says its rule here.
+	fn organization_slug_problem(&self, slug: &str) -> Option<String> {
+		let shaped = (2..=48).contains(&slug.len())
+			&& slug
+				.chars()
+				.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+			&& !slug.starts_with('-')
+			&& !slug.ends_with('-')
+			&& !slug.contains("--");
+		(!shaped).then(|| {
+			"Use 2 to 48 lowercase letters, digits and single dashes, starting and ending with a \
+			 letter or digit, such as acme-labs."
+				.to_owned()
+		})
 	}
 	fn organization_slug_hint(&self) -> String {
 		"Lowercase letters, digits and dashes, used in links. Leave it empty to make one from \

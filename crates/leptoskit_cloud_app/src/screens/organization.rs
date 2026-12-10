@@ -381,6 +381,15 @@ impl Messages for Words {
 		 hyphens. A new slug changes both, so old links and scripts stop working."
 			.to_owned()
 	}
+	// The console's slug rule, in the words New organisation says it
+	// with, so a slug the server would refuse is said under its field.
+	fn organization_slug_problem(&self, slug: &str) -> Option<String> {
+		if on_an_app() {
+			return English.organization_slug_problem(slug);
+		}
+
+		super::organizations::slug_for("", Some(slug)).1
+	}
 	fn organization_profile_description(&self) -> String {
 		if on_an_app() {
 			return English.organization_profile_description();

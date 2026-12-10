@@ -15,6 +15,7 @@ use leptoskit_db::Id;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::Element;
 use leptoskit_native::Capitalize;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::TextInput;
@@ -38,6 +39,7 @@ use crate::parts::FieldRefusal;
 use crate::parts::field;
 use crate::parts::form_problem;
 use crate::parts::on_enter;
+use crate::parts::refuses;
 use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::row;
@@ -81,6 +83,12 @@ pub(crate) struct EmailsState {
 	code: RwSignal<String>,
 	notice: RwSignal<Option<Added>>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// Moves focus to the open form's field: as it opens, as it moves on
+	/// to the code, and when what was typed is refused.
+	field_focus: FocusRequest,
+	/// Moves focus back to "Add an email address" as the form closes, so
+	/// it isn't lost with the form.
+	opener_focus: FocusRequest,
 }
 
 /// The id of the section's notice, which the open form's field names as
@@ -107,6 +115,8 @@ impl EmailsState {
 			code: RwSignal::new(String::new()),
 			notice: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			field_focus: FocusRequest::new(),
+			opener_focus: FocusRequest::new(),
 		}
 	}
 
@@ -209,11 +219,12 @@ impl EmailsState {
 		// is said under the field, which is marked invalid and described by
 		// it; any other, such as a rate limit, after the form's buttons.
 		let refused = self.problem.get();
-		let form_problem = || form_problem(refused.clone(), &[EMAIL_REFUSALS, CODE_REFUSALS]);
+		let form_problem = |field: &[&str]| form_problem(refused.clone(), &[field]);
 
 		match self.adding.get() {
 			Adding::Closed => Button(messages.add_email())
 				.enabled(!busy)
+				.focus_on(self.opener_focus)
 				.on_press(move || this.open())
 				.class(appearance.class(Part::SecondaryButton)),
 			Adding::Address => {
@@ -237,21 +248,21 @@ impl EmailsState {
 							.on_change(move |text| address.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.send()))
+							.focus_on(self.field_focus)
 							.class(appearance.class(Part::Input)),
 						&[],
-					)))
-					.children(wrong.said())
+					)).children(wrong.said()))
 					.child(self.buttons(
 						if sending {
 							messages.working()
 						} else {
 							messages.send_code()
 						},
-						!busy && address.with(|address| !address.trim().is_empty()),
+						address.with(|address| !address.trim().is_empty()),
 						sending,
 						move || this.send(),
 					))
-					.children(form_problem())
+					.children(form_problem(EMAIL_REFUSALS))
 			}
 			Adding::Code(_) => {
 				let code = self.code;
@@ -276,26 +287,29 @@ impl EmailsState {
 							.on_change(move |text| code.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.confirm()))
+							.focus_on(self.field_focus)
 							.class(appearance.class(Part::CodeInput)),
 						&[NOTICE_ID],
-					)))
-					.children(wrong.said())
+					)).children(wrong.said()))
 					.child(self.buttons(
 						if confirming {
 							messages.working()
 						} else {
 							messages.confirm()
 						},
-						!busy && code.with(|code| !code.trim().is_empty()),
+						code.with(|code| !code.trim().is_empty()),
 						confirming,
 						move || this.confirm(),
 					))
-					.children(form_problem())
+					.children(form_problem(CODE_REFUSALS))
 			}
 		}
 	}
 
-	/// A form's main button, and Cancel.
+	/// A form's main button, and Cancel. The main button stays pressable
+	/// while its request runs (`busy` says so, and a second press does
+	/// nothing), so a keyboard press never leaves focus on a control that
+	/// went away.
 	fn buttons(
 		&self,
 		label: String,
@@ -329,6 +343,7 @@ impl EmailsState {
 		self.notice.set(None);
 		self.problem.set(None);
 		self.adding.set(Adding::Address);
+		self.field_focus.request();
 	}
 
 	fn close(&self) {
@@ -336,6 +351,7 @@ impl EmailsState {
 		self.code.set(String::new());
 		self.problem.set(None);
 		self.adding.set(Adding::Closed);
+		self.opener_focus.request();
 	}
 
 	/// Starts adding `email`, such as one a connected account gave: sends
@@ -360,6 +376,7 @@ impl EmailsState {
 				.on_success(move |_| {
 					this.code.set(String::new());
 					this.adding.set(Adding::Code(email.clone()));
+					this.field_focus.request();
 				})
 				.on_error(move |args| this.failed(args.error, move || this.send())),
 		);
@@ -386,7 +403,7 @@ impl EmailsState {
 					}));
 					this.close();
 				})
-				.on_error(move |args| this.problem.set(Some(args.error))),
+				.on_error(move |args| this.refused(args.error)),
 		);
 	}
 
@@ -416,7 +433,26 @@ impl EmailsState {
 	/// `retry`; otherwise says what went wrong.
 	fn failed(&self, error: ErrorResponse, retry: impl Fn() + Send + Sync + 'static) {
 		if !self.proof.refused(&error, retry) {
-			self.problem.set(Some(error));
+			self.refused(error);
+		}
+	}
+
+	/// Says what went wrong; when it's what was typed, focus goes back to
+	/// the field, which it now describes.
+	fn refused(&self, error: ErrorResponse) {
+		let typed = !matches!(self.adding.get_untracked(), Adding::Closed)
+			&& refuses(Some(&error), self.field_refusals());
+		self.problem.set(Some(error));
+		if typed {
+			self.field_focus.request();
+		}
+	}
+
+	/// The refusals of the open form's field: the address, then the code.
+	fn field_refusals(&self) -> &'static [&'static str] {
+		match self.adding.get_untracked() {
+			Adding::Code(_) => CODE_REFUSALS,
+			_ => EMAIL_REFUSALS,
 		}
 	}
 }

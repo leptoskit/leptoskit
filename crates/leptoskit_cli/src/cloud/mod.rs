@@ -765,11 +765,25 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 		}
 		_ => String::new(),
 	};
-	if then.is_empty() {
-		saved
+	// A saved scale lasts one deployment, as the console's Scale card says.
+	let lasts = if changed {
+		let table = if which == "app" {
+			format!("[cloud.environments.{name}]")
+		} else {
+			format!("[cloud.environments.{name}.services.{}]", printable(which))
+		};
+		format!(
+			"The next deployment keeps this scale; the one after takes `leptoskit.toml`'s, so set \
+			 it under `{table}` there to keep it."
+		)
 	} else {
-		format!("{saved}\n{then}")
-	}
+		String::new()
+	};
+	[saved, then, lasts]
+		.into_iter()
+		.filter(|line| !line.is_empty())
+		.collect::<Vec<_>>()
+		.join("\n")
 }
 
 fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {

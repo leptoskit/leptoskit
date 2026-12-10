@@ -605,6 +605,9 @@ pub(crate) fn scale_row(
 	// services, so the change isn't read as the whole environment's.
 	let its = process.map_or_else(|| "its".to_owned(), |name| format!("`{name}`'s"));
 
+	// A saved scale lasts one deployment, as the Scale card says once it's
+	// changed: said here too, before the command is run.
+	const LASTS: &str = " (it lasts through the next deployment; `leptoskit.toml` keeps it for good)";
 	let neighbour = |largest: Size| {
 		let index = Size::ALL.iter().position(|size| *size == current.size).unwrap_or(0);
 		let smaller = index.checked_sub(1).map(|index| Size::ALL[index]);
@@ -614,7 +617,7 @@ pub(crate) fn scale_row(
 	let resize = |to: Size, allows: &str| {
 		TerminalRow::new(
 			format!(
-				"Change {its} scale, such as to size\u{a0}`{to}`, {} than its `{}` now; {allows}",
+				"Change {its} scale, such as to size\u{a0}`{to}`, {} than its `{}` now; {allows}{LASTS}",
 				if to < current.size { "smaller" } else { "larger" },
 				current.size
 			),
@@ -626,7 +629,7 @@ pub(crate) fn scale_row(
 		return match neighbour(Size::Xl) {
 			Some(to) => resize(to, "sizes run from `xs` to `xl`"),
 			None => TerminalRow::new(
-				format!("Change {its} scale: sizes run from `xs` to `xl`"),
+				format!("Change {its} scale: sizes run from `xs` to `xl`{LASTS}"),
 				vec![command(&format!("lk cloud env update {environment} --size s"))],
 			),
 		};
@@ -663,7 +666,7 @@ pub(crate) fn scale_row(
 	);
 	if over_plan(current, &limits) {
 		return TerminalRow::new(
-			format!("Bring {its} scale within the plan: {allows}"),
+			format!("Bring {its} scale within the plan: {allows}{LASTS}"),
 			vec![command(&format!(
 				"lk cloud env update {environment} {}",
 				fitting_scale(&limits, current)
@@ -683,7 +686,7 @@ pub(crate) fn scale_row(
 	};
 	TerminalRow::new(
 		format!(
-			"Change {its} scale, such as to {to} instance{} at most, {} than now; {allows}",
+			"Change {its} scale, such as to {to} instance{} at most, {} than now; {allows}{LASTS}",
 			if to == 1 { "" } else { "s" },
 			if to < current.max { "fewer" } else { "more" },
 		),

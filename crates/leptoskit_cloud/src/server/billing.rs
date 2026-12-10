@@ -87,6 +87,26 @@ fn priced<'s>(
 	Ok((catalogue, plan))
 }
 
+/// `organization`'s plan as people see it named: the catalogue's name for
+/// it ("Hobby"), or its slug as a name when the catalogue has none, as
+/// the console names it.
+fn plan_called(shipping: &Shipping, organization: &Org) -> String {
+	priced(shipping, organization).map_or_else(
+		|_| {
+			let mut letters = organization.plan.chars();
+			letters.next().map_or_else(String::new, |first| {
+				first.to_uppercase().chain(letters).collect()
+			})
+		},
+		|(_, plan)| plan.name.clone(),
+	)
+}
+
+/// `at`'s month as the console dates it: "December 2026".
+fn month_words(at: chrono::DateTime<chrono::Utc>) -> String {
+	at.format("%B %Y").to_string()
+}
+
 /// Whether the gates refuse `organization` because nothing prices it: a
 /// catalogue without the organisation's plan refuses, so a dropped plan
 /// can't quietly uncap the organisations that were on it, while a control
@@ -838,30 +858,37 @@ pub(crate) async fn refuse_over_cap(
 		crate::billing::PastTheCap::of(sells, plan.is_free(), pays_nothing),
 		&organization.slug,
 	);
-	Err(rpc::Error::forbidden(if plan.is_free() {
-		format!(
-			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
-			 ({month}); {WHO_SEES_USAGE}. Nothing new ships, and its environments stay stopped \
-			 {until}. Their data, domains and secrets are kept",
-			organization.slug, plan.id,
-		)
+	let raise = if plan.is_free() || pays_nothing {
+		""
+	} else {
+		", and owners and billing members raise the cap there"
+	};
+	Err(rpc::Error::forbidden(format!(
+		"spend_cap_reached: {}; {WHO_SEES_USAGE}{raise}. Nothing new ships, and its environments \
+		 stay stopped {until}. Their data, domains and secrets are kept",
+		at_the_cap(&organization.slug, plan, pays_nothing),
+	)))
+}
+
+/// What reaching the cap is, for `plan` and whether anything pays beyond
+/// what it includes, as the console's stop card words it: a free or
+/// granted plan has used what it includes; a paid one, its spend cap.
+fn at_the_cap(slug: &str, plan: &Plan, pays_nothing: bool) -> String {
+	let month = month_words(leptoskit_db::now());
+	let name = &plan.name;
+	if plan.is_free() {
+		format!("`{slug}` has used everything the {name} plan includes this month ({month})")
 	} else if pays_nothing {
 		format!(
-			"spend_cap_reached: `{}` has used everything the `{}` plan includes this month \
-			 ({month}), and no subscription pays for more while the plan is granted; \
-			 {WHO_SEES_USAGE}. Nothing new ships, and its environments stay stopped {until}. \
-			 Their data, domains and secrets are kept",
-			organization.slug, plan.id,
+			"`{slug}` has used everything the {name} plan includes this month ({month}), and no \
+			 subscription pays for more while the plan is granted"
 		)
 	} else {
 		format!(
-			"spend_cap_reached: `{}`'s usage this month ({month}) has reached its spend cap \
-			 beyond what the `{}` plan includes; {WHO_SEES_USAGE}, and owners and billing \
-			 members raise the cap there. Nothing new ships, and its environments stay stopped \
-			 {until}. Their data, domains and secrets are kept",
-			organization.slug, plan.id
+			"`{slug}`'s usage this month ({month}) has reached its spend cap beyond what the \
+			 {name} plan includes"
 		)
-	}))
+	}
 }
 
 /// How a stop at the cap ends, in the console's words for the way past
@@ -927,9 +954,28 @@ pub(crate) async fn stopped_at_cap(
 ) -> rpc::Result<rpc::Error> {
 	let slug = &organization.slug;
 	let until = until_cap_ends(past_the_cap(db, shipping, organization).await?, slug);
+	// The same words as the refusal at the cap, for the plan it's on.
+	let (reached, raise) = match priced(shipping, organization) {
+		Ok((_, plan)) => {
+			let pays_nothing = nothing_pays(plan, cap_basis(db, shipping, organization.id).await?);
+			let raise = if plan.is_free() || pays_nothing {
+				""
+			} else {
+				", and owners and billing members raise the cap there"
+			};
+			(at_the_cap(slug, plan, pays_nothing), raise)
+		}
+		Err(_) => (
+			format!(
+				"`{slug}` has used what its plan allows this month ({})",
+				month_words(leptoskit_db::now())
+			),
+			"",
+		),
+	};
 	Ok(rpc::Error::conflict(format!(
-		"spend_cap_reached: `{slug}` has used what its plan allows this month; \
-		 {WHO_SEES_USAGE}. This environment stays stopped {until}"
+		"spend_cap_reached: {reached}; {WHO_SEES_USAGE}{raise}. This environment stays stopped \
+		 {until}"
 	)))
 }
 
@@ -979,7 +1025,7 @@ pub(crate) fn stopped_over_limits(
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
 	let name = &environment.name;
 	let slug = &organization.slug;
-	let plan = &organization.plan;
+	let plan = plan_called(shipping, organization);
 	let command = |over: &crate::projects::ProcessOver| {
 		let which = if over.process == "app" {
 			String::new()
@@ -1004,7 +1050,7 @@ pub(crate) fn stopped_over_limits(
 		),
 	};
 	rpc::Error::conflict(format!(
-		"plan_limit_exceeded: `{name}` asks for more than `{slug}`'s `{plan}` plan allows: \
+		"plan_limit_exceeded: `{name}` asks for more than `{slug}`'s {plan} plan allows: \
 		 {change}. It starts again once every process fits, {}",
 		if sells {
 			format!("or once `{slug}` moves to a plan that allows this one")
@@ -1035,7 +1081,7 @@ fn processes_over(
 			app: process.clone(),
 			services: std::collections::BTreeMap::new(),
 		};
-		refuse_scale_above_plan(shipping, organization, &alone, None).is_err()
+		refuse_scale_above_plan(shipping, organization, &alone, ScaleFrom::Release).is_err()
 	};
 	std::iter::once(("app", &scale.app))
 		.chain(scale.services.iter().map(|(name, process)| (name.as_str(), process)))
@@ -1162,9 +1208,9 @@ pub(crate) async fn refuse_another_project(
 
 	if count >= limit {
 		return Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: the `{}` plan allows {limit} project{}, and the organisation has \
+			"quota_exceeded: the {} plan allows {limit} project{}, and the organisation has \
 			 {count}",
-			organization.plan,
+			plan_called(shipping, organization),
 			if limit == 1 { "" } else { "s" },
 		)));
 	}
@@ -1172,11 +1218,25 @@ pub(crate) async fn refuse_another_project(
 	Ok(())
 }
 
+/// Where a scale over the plan came from, so its refusal names the change
+/// that lasts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ScaleFrom<'a> {
+	/// A release's own, as a rollback returns to it: the refusal names the
+	/// scale that fits, and no command.
+	Release,
+	/// The environment's saved scale, set with `lk cloud env update` (named
+	/// here), which is what changes it.
+	Saved(&'a str),
+	/// `leptoskit.toml`'s `[cloud.environments.<name>]`, as a deployment
+	/// reads it: the keys to change there, and `lk cloud env update`, which
+	/// lasts one deployment, as the one-off.
+	Config(&'a str),
+}
+
 /// `Forbidden` (`quota_exceeded`) when any process scale exceeds the
-/// organisation's plan limits (`max_size`, `max_replicas`, or `require_sleep`).
-/// `environment` names the environment whose saved scale a fitting
-/// `lk cloud env update` would change; without it (a rollback, whose scale
-/// is the release's own), the refusal names no command.
+/// organisation's plan limits (`max_size`, `max_replicas`, or `require_sleep`),
+/// naming the change that fits the scale `from` where it came from.
 ///
 /// # Errors
 ///
@@ -1186,9 +1246,9 @@ pub(crate) fn refuse_scale_above_plan(
 	shipping: &Shipping,
 	organization: &Org,
 	scale: &crate::projects::EnvironmentScale,
-	environment: Option<&str>,
+	from: ScaleFrom<'_>,
 ) -> rpc::Result<()> {
-	refuse_changed_scale_above_plan(shipping, organization, None, scale, environment)
+	refuse_changed_scale_above_plan(shipping, organization, None, scale, from)
 }
 
 /// [`refuse_scale_above_plan`] for an edit of `before`: only a process the
@@ -1216,7 +1276,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 	organization: &Org,
 	before: Option<&crate::projects::EnvironmentScale>,
 	scale: &crate::projects::EnvironmentScale,
-	environment: Option<&str>,
+	from: ScaleFrom<'_>,
 ) -> rpc::Result<()> {
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
@@ -1225,7 +1285,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 		return Ok(());
 	};
 	let slug = &organization.slug;
-	let plan = &organization.plan;
+	let plan = plan_called(shipping, organization);
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
 	let check_process = |name: &str, process: &crate::projects::ProcessScale| -> rpc::Result<()> {
 		let mut asks = Vec::new();
@@ -1255,11 +1315,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 			&& (process.sleep != crate::size::Sleep::WhenIdle || process.min > 0)
 		{
 			asks.push("to stay awake".to_owned());
-			allows.push(
-				"processes that sleep when idle (`min = 0` and `sleep = \"when-idle\"` in \
-				 `leptoskit.toml`)"
-					.to_owned(),
-			);
+			allows.push("processes that sleep when idle".to_owned());
 		}
 
 		if asks.is_empty() {
@@ -1273,25 +1329,55 @@ pub(crate) fn refuse_changed_scale_above_plan(
 				plan_limits.require_sleep,
 			)
 			.flags();
-		let way = environment.map_or_else(
-			|| format!("the scale `{fits}` fits"),
-			|environment| {
-				let which = if name == "app" {
-					String::new()
-				} else {
-					format!(" --process {name}")
-				};
-				format!("`lk cloud env update {environment}{which} {fits}` fits")
-			},
+		let fitting = process.within_plan(
+			plan_limits.max_size,
+			plan_limits.max_replicas,
+			plan_limits.require_sleep,
 		);
+		let update = |environment: &str| {
+			let which = if name == "app" {
+				String::new()
+			} else {
+				format!(" --process {name}")
+			};
+			format!("`lk cloud env update {environment}{which} {fits}`")
+		};
 		let other = if sells {
 			format!("or move `{slug}` to a plan that allows it")
 		} else {
 			format!("or this cloud's operators can grant `{slug}` a plan that allows it")
 		};
+		let way = match from {
+			ScaleFrom::Release => format!("the scale `{fits}` fits, {other}"),
+			ScaleFrom::Saved(environment) => format!("{} fits, {other}", update(environment)),
+			ScaleFrom::Config(environment) => {
+				let keys = config_keys(process, &fitting, name == "app");
+				if keys.is_empty() {
+					// A service over only for staying awake sleeps as the
+					// app does: the command says it whole.
+					return Err(rpc::Error::forbidden(format!(
+						"quota_exceeded: `{name}` asks for {}, and `{slug}`'s {plan} plan allows \
+						 {}; {} fits, {other}",
+						list(&asks),
+						list(&allows),
+						update(environment),
+					)));
+				}
+				let table = if name == "app" {
+					format!("[cloud.environments.{environment}]")
+				} else {
+					format!("[cloud.environments.{environment}.services.{name}]")
+				};
+				format!(
+					"to fit, set {} in `leptoskit.toml`'s `{table}` (for one deployment only, {} \
+					 fits), {other}",
+					list(&keys),
+					update(environment),
+				)
+			}
+		};
 		Err(rpc::Error::forbidden(format!(
-			"quota_exceeded: `{name}` asks for {}, and `{slug}`'s `{plan}` plan allows {}; {way}, \
-			 {other}",
+			"quota_exceeded: `{name}` asks for {}, and `{slug}`'s {plan} plan allows {}; {way}",
 			list(&asks),
 			list(&allows),
 		)))
@@ -1308,6 +1394,30 @@ pub(crate) fn refuse_changed_scale_above_plan(
 	}
 
 	Ok(())
+}
+
+/// The `leptoskit.toml` keys that differ between `asked` and `fits`, as
+/// they're written there: `size = "xs"`, `min = 0`. A service has no
+/// `sleep` key: it sleeps as the app does.
+fn config_keys(
+	asked: &crate::projects::ProcessScale,
+	fits: &crate::projects::ProcessScale,
+	app: bool,
+) -> Vec<String> {
+	let mut keys = Vec::new();
+	if asked.size != fits.size {
+		keys.push(format!("`size = \"{}\"`", fits.size));
+	}
+	if asked.min != fits.min {
+		keys.push(format!("`min = {}`", fits.min));
+	}
+	if asked.max != fits.max {
+		keys.push(format!("`max = {}`", fits.max));
+	}
+	if app && asked.sleep != fits.sleep {
+		keys.push(format!("`sleep = \"{}\"`", fits.sleep));
+	}
+	keys
 }
 
 /// `Forbidden` (`quota_exceeded`) when `organization` has as many custom
@@ -1362,14 +1472,14 @@ pub(crate) async fn refuse_another_domain(
 	if count >= limit {
 		return Err(rpc::Error::forbidden(if limit == 0 {
 			format!(
-				"quota_exceeded: custom domains aren't part of the `{}` plan",
-				organization.plan
+				"quota_exceeded: custom domains aren't part of the {} plan",
+				plan_called(shipping, organization)
 			)
 		} else {
 			format!(
-				"quota_exceeded: the `{}` plan allows {limit} custom domain{}, and the \
+				"quota_exceeded: the {} plan allows {limit} custom domain{}, and the \
 				 organisation has that many over all its projects",
-				organization.plan,
+				plan_called(shipping, organization),
 				if limit == 1 { "" } else { "s" },
 			)
 		}));
@@ -2527,6 +2637,47 @@ mod tests {
 		let mut usage = Usage::default();
 		usage.add(Meter::LinuxBuildMinutes, count);
 		usage
+	}
+
+	#[test]
+	fn months_are_named_as_the_console_names_them() {
+		use chrono::TimeZone as _;
+		let at = chrono::Utc
+			.with_ymd_and_hms(2026, 12, 10, 9, 0, 0)
+			.single()
+			.expect("a time");
+		assert_eq!(month_words(at), "December 2026");
+		assert_eq!(next_month(at), "1 January");
+	}
+
+	#[test]
+	fn the_keys_to_change_are_the_ones_that_differ() {
+		use crate::projects::ProcessScale;
+		use crate::size::Size;
+		use crate::size::Sleep;
+		let asked = ProcessScale {
+			size: Size::M,
+			min: 1,
+			max: 3,
+			sleep: Sleep::Never,
+		};
+		let fits = ProcessScale {
+			size: Size::S,
+			min: 0,
+			max: 1,
+			sleep: Sleep::WhenIdle,
+		};
+		assert_eq!(
+			config_keys(&asked, &fits, true),
+			[
+				"`size = \"s\"`",
+				"`min = 0`",
+				"`max = 1`",
+				"`sleep = \"when-idle\"`"
+			]
+		);
+		// A service has no `sleep` of its own.
+		assert_eq!(config_keys(&asked, &fits, false).len(), 3);
 	}
 
 	fn own(cap: i64) -> CapBasis {

@@ -165,6 +165,15 @@ impl FieldRefusal {
 		Self { words, id }
 	}
 
+	/// The same refusal in `words`, said for this field's kind of code or
+	/// value rather than in the shared words for its code.
+	pub(crate) fn saying_instead(mut self, words: String) -> Self {
+		if self.words.is_some() {
+			self.words = Some(words);
+		}
+		self
+	}
+
 	/// What went wrong with what was typed, said by the form itself, such
 	/// as a password shorter than the rules allow.
 	pub(crate) fn saying(words: Option<String>, id: &'static str) -> Self {

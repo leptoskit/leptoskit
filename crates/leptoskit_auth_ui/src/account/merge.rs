@@ -15,7 +15,6 @@ use leptoskit_native::Keyboard;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Pressable;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -34,6 +33,7 @@ use leptoskit_reactive::Set;
 use crate::Element as Part;
 use crate::Messages;
 use crate::parts::field;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::section;
 use crate::proof::Proof;
@@ -87,10 +87,8 @@ impl MergeState {
 		let messages = use_messages();
 
 		let Some(offer) = self.offer.data().flatten() else {
-			return self
-				.merged
-				.get()
-				.then(|| Status(messages.merged()).class(appearance.class(Part::Notice)));
+			// Always there while there's no offer, so "merged" is announced.
+			return Some(notice(self.merged.get().then(|| messages.merged())));
 		};
 
 		let this = *self;

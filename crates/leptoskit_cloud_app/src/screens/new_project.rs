@@ -182,6 +182,14 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 				.role
 				.allows(leptoskit_cloud::access::Permission::CreateProject) =>
 		{
+			use leptoskit_cloud::access::Role as OrganizationRole;
+			let role = match organization.role {
+				OrganizationRole::Billing => "a billing member",
+				OrganizationRole::Viewer => "a viewer",
+				OrganizationRole::Developer => "a developer",
+				OrganizationRole::Admin => "an admin",
+				OrganizationRole::Owner => "an owner",
+			};
 			vec![
 				View()
 					.class(style::PAGE_HEAD)
@@ -193,18 +201,35 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 						))
 						.class(style::SECONDARY),
 					),
-				// The members, then the way back, as the creator's page
-				// ends with it.
+				// Who to ask, on a card as the creator's two ways are, with
+				// the members' list it points to.
 				View()
-					.class("flex-col gap-1")
+					.class(style::CARD)
+					.role(Role::Region)
+					.accessibility_label("Ask for a project")
+					.child(
+						View()
+							.class(style::CARD_HEAD)
+							.child(Heading(2, "Ask for a project").class(style::CARD_TITLE))
+							.child(
+								Text(format!(
+									"You're {role} in {}. One of its owners, admins or developers \
+									 can make the project, or give you the developer role so you \
+									 can.",
+									organization.name
+								))
+								.class(style::SECONDARY),
+							),
+					)
 					.child(link(
 						"See the members and their roles in Organisation settings →",
 						format!("/{}/settings/organization", organization.slug),
-					))
-					.child(link(
-						format!("Projects in {} →", organization.name),
-						format!("/{}", organization.slug),
 					)),
+				// The way back, as the creator's page ends with it.
+				link(
+					format!("Projects in {} →", organization.name),
+					format!("/{}", organization.slug),
+				),
 			]
 		}
 		NewProjectPage::Ready { organization, form } => vec![

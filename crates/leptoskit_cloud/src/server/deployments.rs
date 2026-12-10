@@ -1074,7 +1074,13 @@ pub(crate) async fn deploy(
 		shipping,
 		&organization,
 		&requested,
-		Some(&environment.name),
+		// A saved scale is what the deployment runs at, so it's what to
+		// change; otherwise it's `leptoskit.toml`'s.
+		if stored_scale(&environment).is_some() {
+			super::billing::ScaleFrom::Saved(&environment.name)
+		} else {
+			super::billing::ScaleFrom::Config(&environment.name)
+		},
 	)?;
 	let (cluster, placement) =
 		place(cx.tx(), shipping, &organization, &project, &environment).await?;
@@ -1611,7 +1617,7 @@ pub(crate) async fn rollback(
 		services.shipping(),
 		&access.organization,
 		&target_scale,
-		None,
+		super::billing::ScaleFrom::Release,
 	)?;
 	// A rollback applies the spec as it was recorded, variables included.
 	// Its secrets are read when the release is claimed, as they are now, so
@@ -1999,7 +2005,7 @@ pub(crate) async fn apply_live_scale(
 		services.shipping(),
 		&access.organization,
 		&environment.scale.0,
-		Some(&environment.name),
+		super::billing::ScaleFrom::Saved(&environment.name),
 	) {
 		// Stopped over the plan's limits, a process the edit left alone is
 		// still over: the edit is kept, and the stop holds until the edit
@@ -3183,7 +3189,7 @@ pub(crate) async fn wake_environment(
 				services.shipping(),
 				&access.organization,
 				&environment.scale.0,
-				None,
+				super::billing::ScaleFrom::Release,
 			)
 			.is_err()
 			{

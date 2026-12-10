@@ -101,24 +101,15 @@ impl Rejected {
 			let server = server.trim_end_matches('.');
 			return write!(f, "{server}. Check `lk cloud billing status`.");
 		}
-		// The server says whose role it is and what it can't do; who can
-		// is the organisation's owners and admins, listed by `org members`.
+		// The server says the person's role and which roles can; `org
+		// members` lists who has them.
 		if self.code == "insufficient_role" && !self.message.is_empty() {
-			let server = super::printable(&self.message).replace('\n', " ");
-			let server = server.trim_end_matches('.');
-			let mut letters = server.chars();
-			let server = letters.next().map_or_else(String::new, |first| {
-				first.to_uppercase().chain(letters).collect()
-			});
-			return write!(
-				f,
-				"{server}. Ask an owner or an admin of the organization: `lk cloud org members` \
-				 lists them."
-			);
+			let server = sentence(&self.message);
+			return write!(f, "{server} Ask one of them: `lk cloud org members` lists them.");
 		}
 		match message(&self.code) {
 			Some(message) => f.write_str(message),
-			None => f.write_str(&super::printable(&self.message).replace('\n', " ")),
+			None => f.write_str(&sentence(&self.message)),
 		}
 	}
 
@@ -135,6 +126,22 @@ impl Rejected {
 
 impl std::error::Error for Rejected {}
 
+/// The server's words for a refusal, printable and on one line, as a
+/// sentence: a capital first and a full stop last.
+fn sentence(server: &str) -> String {
+	let server = super::printable(server).replace('\n', " ");
+	let server = server.trim().trim_end_matches('.');
+	let mut letters = server.chars();
+	let Some(first) = letters.next() else {
+		return String::new();
+	};
+	let mut sentence: String = first.to_uppercase().chain(letters).collect();
+	if !sentence.ends_with(['?', '!']) {
+		sentence.push('.');
+	}
+	sentence
+}
+
 fn message(code: &str) -> Option<&'static str> {
 	Some(match code {
 		"sign_in_required" => "You're not signed in. Run `lk cloud login`.",
@@ -149,8 +156,8 @@ fn message(code: &str) -> Option<&'static str> {
 			 deploy` in the app's folder."
 		}
 		"insufficient_role" => {
-			"Your role doesn't allow this. Ask an owner or an admin of the organization: `lk cloud \
-			 org members` lists them."
+			"Your role doesn't allow this. `lk cloud org members` lists each member's role: ask an \
+			 owner or an admin to change yours."
 		}
 		"insufficient_scope" => {
 			"This token doesn't allow this. Use a token with the required scope."
@@ -296,8 +303,8 @@ fn message(code: &str) -> Option<&'static str> {
 fn users_message(code: &str) -> Option<&'static str> {
 	Some(match code {
 		"not_shipped" => {
-			"Nothing has shipped to this environment yet, so its app has no users. Run `lk \
-			 deploy` first."
+			"Nothing has shipped to this environment yet, so its app has no users. Run `lk cloud \
+			 deploy` in the app's folder first."
 		}
 		"platform_unavailable" => {
 			"The live release doesn't take the cloud's calls: it needs [auth] and leptoskit's \
