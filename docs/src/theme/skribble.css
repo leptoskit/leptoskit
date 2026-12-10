@@ -1458,9 +1458,10 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 }
 
 /* A callout's frame ends on the same right edge as code and tables; its
- * text keeps close to the prose measure inside it. */
+ * text fills the frame, which inside its padding is about the prose
+ * measure (held short of it, the text left a lopsided band of tint). */
 .lk-article > .lk-callout :is(p, ul, ol) {
-	max-width: 37rem;
+	max-width: none;
 }
 
 /* The sketch face has one style, so emphasis leans by synthesis rather than
@@ -1757,6 +1758,25 @@ kbd {
 :root[data-code-wrap="on"] .lk-code:not([data-tree]) pre {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+
+/* On a phone a shell command wraps without asking, its next lines hung
+ * two characters in so it reads as one command carried on, as the landing
+ * page's install line does: a command cut off under the fade can't be
+ * read before it is copied. */
+@media (max-width: 40rem) {
+	.lk-code:is([data-lang="bash"], [data-lang="sh"]):not([data-tree]) pre {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		text-indent: 2ch hanging each-line;
+	}
+
+	/* A flag stays whole: a line may break before `--auth`, never after its
+	 * first dash. */
+	.lk-code:is([data-lang="bash"], [data-lang="sh"]):not([data-tree])
+		.hl-constant {
+		white-space: nowrap;
+	}
 }
 
 /* The copy buttons are in the page from the first paint and hold their
@@ -2337,12 +2357,13 @@ kbd {
 	}
 }
 
-/* A crumb that leads somewhere is underlined at rest, faintly, so it reads
- * apart from a part's plain name beside it; on hover it takes the coral. */
+/* A crumb that leads somewhere is underlined at rest, faintly and straight
+ * (a link among words, as in running text), so it reads apart from a
+ * part's plain name beside it; on hover it takes the coral wave. */
 .lk-breadcrumb a {
 	/* 3:1 against the paper, so a crumb that leads somewhere is told from
 	 * the plain crumbs beside it by more than a hint. */
-	text-decoration: underline wavy
+	text-decoration: underline solid
 		color-mix(in srgb, var(--sk-quiet) 80%, transparent) 1.5px;
 	text-underline-offset: 0.3em;
 }
@@ -2351,6 +2372,7 @@ kbd {
 	.lk-breadcrumb a:hover {
 		color: var(--sk-ink);
 		text-decoration-color: var(--sk-coral);
+		text-decoration-style: wavy;
 	}
 }
 
@@ -2398,7 +2420,7 @@ kbd {
 	position: relative;
 	min-height: 1.5rem;
 	color: var(--sk-quiet);
-	text-decoration: underline wavy
+	text-decoration: underline solid
 		color-mix(in srgb, var(--sk-quiet) 80%, transparent) 1.5px;
 	text-underline-offset: 0.3em;
 }
@@ -3500,7 +3522,8 @@ summary {
  * clips anything drawn outside it: the focus ring goes inside. */
 .lk-sidebar a:focus-visible,
 .lk-sidebar button:focus-visible,
-.lk-toc a:focus-visible {
+.lk-toc a:focus-visible,
+.lk-toc-mobile a:focus-visible {
 	outline-offset: -3px;
 }
 

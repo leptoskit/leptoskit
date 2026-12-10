@@ -742,13 +742,13 @@ fn search_dialog() -> HtmlElement {
 				)
 				// A key hint on a keyboard, a word on a touch screen; either
 				// way a button a pointer, a finger or a screen reader can use.
-				// Its name starts with the word shown on a touch screen, so a
-				// voice user can say what they see, and the key is named as
-				// its shortcut.
+				// Its name starts with the word shown on a touch screen and
+				// holds the key a keyboard shows, so a voice user can say
+				// what they see, and the key is named as its shortcut.
 				.child(
 					html::button()
 						.attr("type", "button")
-						.attr("aria-label", "Close search")
+						.attr("aria-label", "Close search (esc)")
 						.attr("aria-keyshortcuts", "Escape")
 						.attr("data-lk-search-close", "")
 						.class("lk-search-close")

@@ -1895,10 +1895,15 @@ a > code {
 }
 
 /* While search is open the page behind it holds still, as it does behind
- * the drawer; its scrollbar's room is kept, so nothing shifts sideways. */
+ * the drawer; its scrollbar's room is kept, so nothing shifts sideways,
+ * and dimmed as the backdrop dims the page (the backdrop stops short of
+ * it, which left a bright strip at the right edge). */
 html:has(dialog.lk-search[open]) {
 	overflow: hidden;
 	scrollbar-gutter: stable;
+	background:
+		linear-gradient(rgb(22 17 31 / 0.45) 0 0),
+		var(--lk-bg);
 }
 
 .lk-search::backdrop {

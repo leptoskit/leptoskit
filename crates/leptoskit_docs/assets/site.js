@@ -260,9 +260,12 @@
 	// Chapter drawer & collapsible nested branches ----------------------------
 	const menu = document.querySelector("[data-lk-menu]");
 	const sidebar = document.getElementById("lk-sidebar");
+	// The skip link too: it points into the page behind the drawer, so it
+	// would lead nowhere while the drawer is open.
 	const behind = [
 		document.querySelector(".lk-column"),
 		document.querySelector(".lk-toc"),
+		document.querySelector(".lk-skip"),
 	].filter((element) => element !== null);
 	// Scrolls only the sidebar, never the page, to bring its current chapter
 	// to the middle; `scrollIntoView` would scroll the window too.
@@ -380,7 +383,11 @@
 						button.removeAttribute("data-copied");
 					}, 1600);
 				} catch {
-					// Clipboard permission denied; keep button unchanged.
+					// Clipboard permission denied: say so, and how to copy
+					// by hand, rather than leave the press unanswered.
+					button.textContent = "Copy failed";
+					announce("Couldn't copy. Select the code and copy it.");
+					setTimeout(() => (button.textContent = "Copy"), 1600);
 				}
 			});
 		}
@@ -552,7 +559,7 @@
 		copyMd.addEventListener("click", async () => {
 			try {
 				const response = await fetch(mdUrl);
-				if (!response.ok) return;
+				if (!response.ok) throw new Error(String(response.status));
 				await navigator.clipboard.writeText(await response.text());
 				copyMd.textContent = "Copied Markdown";
 				copyMd.setAttribute("data-copied", "");
@@ -562,7 +569,11 @@
 					copyMd.removeAttribute("data-copied");
 				}, 1800);
 			} catch {
-				// Ignore offline or clipboard failures gracefully.
+				// Offline, or no clipboard permission: say so, and where the
+				// page's Markdown is instead.
+				copyMd.textContent = "Copy failed";
+				announce("Couldn't copy. Use View Markdown instead.");
+				setTimeout(() => (copyMd.textContent = "Copy Markdown"), 1800);
 			}
 		});
 	}

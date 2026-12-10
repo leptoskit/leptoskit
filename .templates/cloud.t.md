@@ -21,7 +21,7 @@ leptoskit is a full-stack Rust toolkit for taking an app from one codebase to ev
 <!-- {/deploymentTracks} -->
 
 <!-- {@cloudQuickstart} -->
-> The default control plane URL (`https://cloud.leptoskit.dev`) is not yet open to the public; point `LEPTOSKIT_CLOUD_URL` (or `[cloud].url`) at your operator's deployment.
+> [!NOTE] The default control plane URL (`https://cloud.leptoskit.dev`) is not yet open to the public; point `LEPTOSKIT_CLOUD_URL` (or `[cloud].url`) at your operator's deployment.
 
 ```sh
 # 1. Create a cloud-ready app (add --web-only to skip mobile/desktop runners)

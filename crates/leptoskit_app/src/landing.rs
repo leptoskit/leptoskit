@@ -640,15 +640,34 @@ fn hero() -> Element {
 					View()
 						.id("hero-note")
 						.motion(rise(420))
-						// Where the platforms stand, in a line, for a reader
-						// who only skims the first screen (each scene's caption
-						// and its "Platform details" say more), and one link
-						// on to how leptoskit compares. The version leads to
-						// its release notes.
+						// Two quiet rows under the install line: the links on
+						// (a Rust reader's first question, answered, and this
+						// site as the plainest proof there is), then the facts
+						// (the version, the licence, where the platforms stand).
+						// Each scene's caption and its "Platform details" say
+						// more about the platforms.
+						.child(
+							View()
+								.id("hero-links")
+								.child(link(
+									"hero-compare",
+									"Not Leptos, not a web view: how it compares →",
+									// Beside Leptos, Dioxus, Tauri, Flutter and
+									// React Native; the figures are further down
+									// this page.
+									"/docs/overview.html#how-it-compares",
+								))
+								.child(link(
+									"hero-source",
+									"This site is a leptoskit app ↗",
+									&format!("{REPOSITORY}/tree/main/crates/leptoskit_app"),
+								)),
+						)
 						.child(
 							View()
 								.role(Role::Paragraph)
 								.id("hero-version")
+								// The version leads to its release notes.
 								.child(link(
 									"hero-release",
 									&format!("Version {} ↗", release()),
@@ -658,29 +677,15 @@ fn hero() -> Element {
 								// landing.css draws the dot between two of them
 								// in the gap, hiding the one that would start a
 								// line: no line ends or starts on a dot.
+								// The licence before the status, so a phone
+								// holds the version and the licence on one
+								// line and the status whole on the next.
+								.child(Text("Unlicense").id("hero-license"))
 								.child(
 									Text("Web in production, native in development")
 										.id("hero-status"),
-								)
-								.child(Text("Unlicense").id("hero-license"))
-								// The plainest proof there is, in the first
-								// screen rather than only the footer: this
-								// site, and its source.
-								.child(link(
-									"hero-source",
-									"This site is a leptoskit app ↗",
-									&format!("{REPOSITORY}/tree/main/crates/leptoskit_app"),
-								)),
-						)
-						.child(link(
-							"hero-compare",
-							// A Rust reader's first question, answered in the
-							// first screen.
-							"Not Leptos, not a web view: how it compares →",
-							// Beside Leptos, Dioxus, Tauri, Flutter and React
-							// Native; the figures are further down this page.
-							"/docs/overview.html#how-it-compares",
-						)),
+								),
+						),
 				),
 		)
 		.child(fan())
@@ -1343,7 +1348,7 @@ fn capabilities() -> Element {
 			"motion",
 			"Motion",
 			"Make it move like yours.",
-			"Springs and transitions on each platform's own compositor, scroll choreography on \
+			"Springs and transitions on each platform’s own compositor, scroll choreography on \
 			 the web, plus Rive, vector graphics, themes, and localization.",
 			"The animations guide →",
 			"/docs/guide/32-animations.html",
