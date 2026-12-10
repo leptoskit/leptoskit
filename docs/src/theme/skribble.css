@@ -2186,6 +2186,12 @@ a.lk-card .lk-card-title::after {
 	text-decoration: none;
 }
 
+.lk-site-footer .lk-site-footer-file {
+	font-family: var(--sk-mono);
+	font-size: 0.92em;
+	font-feature-settings: "zero";
+}
+
 @media (hover: hover) {
 	.lk-site-footer ul a:hover {
 		color: var(--sk-coral-text);
@@ -2195,8 +2201,10 @@ a.lk-card .lk-card-title::after {
 /* A crumb that leads somewhere is underlined at rest, faintly, so it reads
  * apart from a part's plain name beside it; on hover it takes the coral. */
 .lk-breadcrumb a {
+	/* 3:1 against the paper, so a crumb that leads somewhere is told from
+	 * the plain crumbs beside it by more than a hint. */
 	text-decoration: underline wavy
-		color-mix(in srgb, var(--sk-quiet) 45%, transparent) 1px;
+		color-mix(in srgb, var(--sk-quiet) 80%, transparent) 1.5px;
 	text-underline-offset: 0.3em;
 }
 
@@ -2242,7 +2250,7 @@ a.lk-card .lk-card-title::after {
 	min-height: 1.5rem;
 	color: var(--sk-quiet);
 	text-decoration: underline wavy
-		color-mix(in srgb, var(--sk-quiet) 55%, transparent) 1.5px;
+		color-mix(in srgb, var(--sk-quiet) 80%, transparent) 1.5px;
 	text-underline-offset: 0.3em;
 }
 
@@ -2266,6 +2274,19 @@ a.lk-card .lk-card-title::after {
 	.lk-header .lk-icon-button {
 		min-width: 2.75rem;
 		height: 2.75rem;
+	}
+
+	/* Search, where it is an icon, is as big as the buttons beside it. */
+	.lk-header .lk-search-button {
+		height: 2.75rem;
+	}
+}
+
+/* As wide as its neighbours where the row has room; on a phone under
+ * 30rem the 4px would cut the name short, so it keeps 40px across. */
+@media (pointer: coarse) and (min-width: 30.01rem) and (max-width: 54rem) {
+	.lk-header .lk-search-button {
+		width: 2.75rem;
 	}
 }
 
@@ -2550,7 +2571,13 @@ dialog.lk-search {
 }
 
 /* The bar tucks under the header's edge, so its focus ring is drawn
- * inside it. */
+ * inside it: the summary reaches half a rem into the bar's padding, so
+ * the ring clears the label and the chevron without moving them. */
+.lk-toc-mobile summary {
+	margin-inline: -0.5rem;
+	padding-inline: 0.5rem;
+}
+
 .lk-toc-mobile summary:focus-visible {
 	outline-offset: -4px;
 }

@@ -306,12 +306,13 @@ if (scenes) {
 		},
 		{ passive: true },
 	);
-	// A scene redraws through the middle third of a turn, from about 0.34
-	// to 0.67 of the way between two markers (the wipe, then the parts
-	// settling behind it); on either side it sits still. A wheel or touch
-	// scroll that stops inside a redraw goes on to the nearer end of it,
-	// before (0.3) or after (0.75), so the reader is never left looking at
-	// a scene half wiped and the page moves at most a fifth of a turn.
+	// A scene redraws through about a quarter of a turn, from 0.43 to 0.69
+	// of the way between two markers (the wipe, then the parts settling
+	// behind it); on either side it sits still, so most stops land on a
+	// scene at rest. A wheel or touch scroll that stops inside a redraw
+	// goes on to the nearer end of it, before (0.4) or after (0.72), so the
+	// reader is never left looking at a scene half wiped and the page moves
+	// at most a sixth of a turn.
 	// A keyboard's scroll, a link's jump or a script's scroll is left
 	// where it was put: a step that went on by itself would lose a
 	// magnifier user's place.
@@ -332,11 +333,11 @@ if (scenes) {
 		if (past[0] < 0 || past[last] > 0) return;
 		const index = past.findLastIndex((offset) => offset >= 0);
 		const offset = past[index];
-		if (offset <= 0.32 || offset >= 0.73) return;
+		if (offset <= 0.42 || offset >= 0.7) return;
 		if (index < last && past[index + 1] >= -0.1) return;
 		const turn = markers[1].getBoundingClientRect().top -
 			markers[0].getBoundingClientRect().top;
-		const rest = offset < 0.52 ? 0.3 : 0.75;
+		const rest = offset < 0.56 ? 0.4 : 0.72;
 		scrollBy({ top: (rest - offset) * turn, behavior: "smooth" });
 	});
 	for (const link of links) {

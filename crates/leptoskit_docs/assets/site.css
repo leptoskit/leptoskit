@@ -426,7 +426,9 @@ img {
 	height: 2.5rem;
 	min-width: 13rem;
 	margin-right: 0.35rem;
-	padding: 0 0.5rem 0 0.8rem;
+	/* The key hint sits as far in from the right as the icon from the
+	 * left. */
+	padding: 0 0.8rem;
 	border: 1px solid var(--lk-line);
 	border-radius: 0.7rem;
 	background: var(--lk-bg);
@@ -1557,17 +1559,19 @@ a.lk-card .lk-card-title::after {
 	}
 }
 
-/* The tools keep their line beside the breadcrumb, which wraps instead,
- * so a deep page's title starts where every other page's does. */
+/* The tools sit beside the breadcrumb while the whole trail fits beside
+ * them; a deeper trail keeps its line and the tools take the next, at the
+ * right, rather than a crumb dropping to a line of its own. */
 .lk-page-head {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 0.25rem 1.25rem;
 	margin: 0 0 0.85rem;
 }
 
 .lk-page-head .lk-breadcrumb {
-	flex: 1;
+	flex: 1 1 auto;
 	min-width: 0;
 	margin: 0;
 }
@@ -1893,6 +1897,30 @@ a.lk-card .lk-card-title::after {
 
 .lk-search-results:empty {
 	display: none;
+}
+
+/* The keys the results answer to, under them, for a keyboard. */
+.lk-search-keys {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	gap: 0.25rem 1.25rem;
+	margin: 0;
+	padding: 0.6rem 1.1rem 0.8rem;
+	border-top: 1px dashed var(--lk-line);
+	color: var(--lk-muted);
+	font-size: 0.875rem;
+}
+
+.lk-search-keys kbd {
+	padding: 0 0.3rem;
+	font-size: 0.8rem;
+}
+
+@media (pointer: coarse), (max-width: 30rem), (max-height: 34rem) {
+	.lk-search-keys {
+		display: none;
+	}
 }
 
 .lk-search-heading {

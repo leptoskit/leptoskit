@@ -105,12 +105,22 @@ Some limits apply to every native platform:
 ## How a native app is put together
 
 ```text
-your app's screens, compiled to WebAssembly   ◀── replaced over the air by code push
-        │ a tree of components
-leptoskit renderer: diffs the tree, lays it out with flexbox and grid
-        │ create, update, move, and remove widgets
-platform backend: AppKit, UIKit, Android views, GTK 4, Win32, or ArkUI
+your app's screens, as WebAssembly
+  replaced over the air by code push
         │
+        │ a tree of components
+        ▼
+the leptoskit renderer
+  diffs the tree, lays it out
+  with flexbox and grid
+        │
+        │ create, update, move, remove
+        ▼
+the platform backend
+  AppKit, UIKit, Android views,
+  GTK 4, Win32, or ArkUI
+        │
+        ▼
 the platform's real widgets
 ```
 

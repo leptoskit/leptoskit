@@ -236,7 +236,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <a href="https://github.com/example/project/issues">Report an issue</a>
 </li>
 <li>
-<a href="../llms.txt">llms.txt</a>
+<a href="../llms.txt" class="lk-site-footer-file">llms.txt</a>
 </li>
 </ul>
 </nav>
@@ -260,6 +260,14 @@ expression: "page.replace(\"><\", \">\\n<\")"
 <ol id="lk-search-results" class="lk-search-results" tabindex="-1" role="listbox" aria-label="Results">
 </ol>
 <p class="lk-visually-hidden" data-lk-search-status="" role="status" aria-live="polite">
+</p>
+<p class="lk-search-keys" aria-hidden="true">
+<span>
+<kbd>Up</kbd> <kbd>Down</kbd> to choose</span>
+<span>
+<kbd>Enter</kbd> to open</span>
+<span>
+<kbd>esc</kbd> to close</span>
 </p>
 </dialog>
 </body>

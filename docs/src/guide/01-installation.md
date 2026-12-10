@@ -28,6 +28,10 @@ leptoskit doctor
 
 Inside a project it checks the tools for each native platform the app ships — Xcode and its simulator runtimes, Swift, Java and the Android SDK, GTK 4 on Linux, CocoaPods while a plugin needs it, and the Rust target each platform compiles for — reporting only the platforms you build. `leptoskit doctor --all` checks every platform this machine could build. It also checks that the project's `wasm-bindgen` version matches the one built into the CLI; a mismatch there is the most common cause of confusing bindgen failures.
 
+That's everything you need to start. **Next: [Creating a project](02-creating.md).**
+
+The rest of this page is for later: completions for your shell, the binaryen release a release build needs, and pinning the CLI inside a repository or a CI image.
+
 ## Shell completions
 
 `leptoskit completions` prints a completion script for `bash`, `elvish`, `fish`, `powershell`, or `zsh`:
@@ -35,10 +39,6 @@ Inside a project it checks the tools for each native platform the app ships — 
 ```bash
 leptoskit completions zsh > ~/.zfunc/_leptoskit
 ```
-
-That's everything you need to start. **Next: [Creating a project](02-creating.md).**
-
-The rest of this page is for later: the binaryen release a release build needs, and pinning the CLI inside a repository or a CI image.
 
 ## Binaryen
 

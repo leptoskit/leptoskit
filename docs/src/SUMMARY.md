@@ -57,7 +57,6 @@
   - [Plugin support matrix](platforms/plugin-inventory.md)
 - [Several targets in one application](guide/34-application-targets.md)
 - [Applications in one workspace](guide/33-workspaces.md)
-- [Benchmarks](benchmarks.md)
 
 # Interaction and accessibility
 
@@ -190,6 +189,7 @@
 - [The crates](reference/crates.md)
 - [Component macros](reference/view.md)
 - [CSS and Tailwind coverage](reference/css-coverage.md)
+- [Benchmarks](benchmarks.md)
 - [Configuration schema](reference/schemas.md)
 - [RPC wire (LKW v1 and JSON)](rpc/wire.md)
 

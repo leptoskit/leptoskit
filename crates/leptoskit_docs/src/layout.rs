@@ -449,8 +449,6 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 		)
 }
 
-/// The chapter's own footer: its edit link. The Markdown copy sits at the
-/// top of the page and `llms.txt` in the site's footer.
 /// The page's own footer: "Edit this page" and, on a phone, where the top
 /// of the page has no room for them, Copy and View Markdown.
 fn page_actions(site: &Site, source: Option<&str>, markdown: Option<&str>) -> Option<HtmlElement> {
@@ -528,7 +526,16 @@ fn site_footer(site: &Site, root: &str) -> HtmlElement {
 							.as_ref()
 							.map(|github| link(format!("{github}/issues"), "Report an issue")),
 					)
-					.child(link(at("llms.txt"), "llms.txt")),
+					// A file name is code, as under the landing page: "llms.txt"
+					// in a sans face can read "Ilms.txt".
+					.child(
+						html::li().child(
+							html::a()
+								.attr("href", at("llms.txt"))
+								.class("lk-site-footer-file")
+								.text("llms.txt"),
+						),
+					),
 			),
 		)
 }
@@ -743,6 +750,30 @@ fn search_dialog() -> HtmlElement {
 				.attr("role", "status")
 				.attr("aria-live", "polite"),
 		)
+		// The keys the list answers to, for a keyboard; a screen reader
+		// hears the list as a combobox's, so the line is hidden from it.
+		.child(
+			html::p()
+				.class("lk-search-keys")
+				.attr("aria-hidden", "true")
+				.child(
+					html::span()
+						.child(html::kbd().text("Up"))
+						.text(" ")
+						.child(html::kbd().text("Down"))
+						.text(" to choose"),
+				)
+				.child(
+					html::span()
+						.child(html::kbd().text("Enter"))
+						.text(" to open"),
+				)
+				.child(
+					html::span()
+						.child(html::kbd().text("esc"))
+						.text(" to close"),
+				),
+		)
 }
 
 /// The page GitHub Pages and most static hosts serve for a missing address.
@@ -949,7 +980,9 @@ fn contents_items(headings: &[Heading]) -> Option<Vec<HtmlElement>> {
 				html::li().class(format!("lk-toc-{}", heading.depth)).child(
 					html::a()
 						.attr("href", format!("#{}", heading.id))
-						.text(apostrophes(&heading.text)),
+						// An attribute keeps its `#` with its bracket: a line
+						// break between them reads as a stray "#".
+						.text(apostrophes(&heading.text).replace("#[", "#\u{2060}[")),
 				)
 			})
 			.collect()

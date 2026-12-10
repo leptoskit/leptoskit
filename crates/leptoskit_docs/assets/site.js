@@ -1096,15 +1096,35 @@
 		const repository = document.querySelector(".lk-sidebar-repository")
 			?.getAttribute("href") || "";
 
-		/** Lists the first chapters under `heading`, after `before` (the
-		 * empty result's message) and before `after` (more options).
+		// What a reader most often comes for, offered before a word is
+		// typed: the first steps, then one page for each kind of work. A
+		// site without these pages offers its first chapters instead.
+		const TASKS = [
+			"guide/01-installation.html",
+			"guide/02-creating.html",
+			"guide/07-shared-components.html",
+			"guide/10-file-routes.html",
+			"guide/22-database.html",
+			"guide/23-sign-in.html",
+			"guide/41-leptoskit-cloud.html",
+		];
+
+		/** Lists the common tasks (or the first chapters) under `heading`,
+		 * after `before` (the empty result's message) and before `after`
+		 * (more options).
 		 * @param {string} heading @param {string} before @param {string} after */
 		const renderQuickLinks = (heading = "Jump to", before = "", after = "") => {
-			const links = [
+			const chapters = [
 				...document.querySelectorAll(
 					".lk-sidebar > nav > ul.lk-nav-list > li > a, .lk-sidebar > nav > ul.lk-nav-list > li > .lk-nav-row > a",
 				),
-			]
+			];
+			const tasks = TASKS.map((path) =>
+				chapters.find((link) =>
+					(link.getAttribute("href") || "").endsWith(path)
+				)
+			).filter((link) => link !== undefined);
+			const links = (tasks.length >= 4 ? tasks : chapters)
 				.filter((link) => link.getAttribute("aria-current") !== "page")
 				.slice(0, 6);
 			// After a search that found nothing, Enter shouldn't leave for the

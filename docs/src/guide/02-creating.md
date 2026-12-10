@@ -49,9 +49,10 @@ water/
 ├── .github/workflows/release.yml
 │                         publishes to the stores on a version tag,
 │                         once you set them up
-└── ios/  android/  macos/  windows/  linux/
-                          one small native app per platform, each
-                          running water_app
+├── ios/  android/        a small native app for each phone
+│                         platform, each running water_app
+└── macos/  windows/  linux/
+                          the same for each desktop
 ```
 
 Most of your work happens in `water_app`. Screens are files under `routes/`; the router plugin regenerates `routes.rs` when you build. The platform folders hold what only that platform needs: its permissions, its startup code, and its native dependencies. Build output goes into `.leptoskit/`, which is ignored by Git.

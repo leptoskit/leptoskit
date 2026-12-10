@@ -566,6 +566,7 @@ impl<'d> Walker<'d, '_> {
 			self.highlighted(&code.value, language, at)
 		};
 
+		let drawn = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
 		// The head is part of the page, not added by the script, so the block
 		// keeps its height as the page loads. Its copy button stays hidden
 		// until the script finds a clipboard to write to.
@@ -583,6 +584,10 @@ impl<'d> Walker<'d, '_> {
 				None => html::div().class("lk-code-head").child(
 					html::span().class("lk-code-lang").text(if files.is_some() {
 						"file tree".to_owned()
+					} else if language.is_none() && code.value.contains(drawn) {
+						// Boxes and arrows drawn with rules: a picture, not code
+						// to copy into a file.
+						"diagram".to_owned()
 					} else {
 						code_label(lang)
 					}),
@@ -593,15 +598,14 @@ impl<'d> Walker<'d, '_> {
 		// screen like prose rather than scrolling a long line out of sight.
 		// A block that draws with its columns (a tree, a table) keeps its
 		// shape.
-		let draws = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
 		let wraps = language.is_none()
 			&& !code
 				.value
 				.lines()
-				.any(|line| line.contains(|c: char| draws(c) || c == '|'));
+				.any(|line| line.contains(|c: char| drawn(c) || c == '|'));
 		// A tree drawn with box rules sets its lines close, so the vertical
 		// rules (taller than the mono's own glyphs) join from line to line.
-		let tree = code.value.contains(draws);
+		let tree = code.value.contains(drawn);
 		// Any other block offers to wrap its long lines instead of scrolling
 		// them (one switch for every block on the site, remembered). Like
 		// Copy, it holds its place unseen until the script finds that the
@@ -1203,6 +1207,9 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 	let mut nodes = Vec::new();
 	let mut name_column = 0;
 	let mut note: Option<HtmlElement> = None;
+	// The last name stood alone on its line, so an indented line under it is
+	// its note (`.github/workflows/release.yml`, then its note below).
+	let mut bare = false;
 	for (index, line) in source.lines().enumerate() {
 		let characters = line.chars().collect::<Vec<_>>();
 		let text = |range: std::ops::Range<usize>| characters[range].iter().collect::<String>();
@@ -1211,23 +1218,39 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 			.take_while(|c| rule(**c) || **c == ' ')
 			.count();
 		let branch = characters[..prefix].iter().any(|c| matches!(c, '├' | '└'));
-		if !branch
-			&& name_column > 0
-			&& prefix > name_column
-			&& prefix < characters.len()
-			&& let Some(open) = note.take()
-		{
-			note = Some(
-				open.child(
+		if !branch && name_column > 0 && prefix > name_column && prefix < characters.len() {
+			if let Some(open) = note.take() {
+				note = Some(
+					open.child(
+						html::span()
+							.class("lk-tree-cont")
+							.text(format!("\n{}", text(0..prefix))),
+					)
+					.child(html::span().class("lk-tree-space").text(" "))
+					.text(text(prefix..characters.len())),
+				);
+				continue;
+			}
+			if bare {
+				bare = false;
+				nodes.push(HtmlNode::text("\n"));
+				nodes.push(HtmlNode::text(text(0..name_column)));
+				nodes.push(
 					html::span()
-						.class("lk-tree-cont")
-						.text(format!("\n{}", text(0..prefix))),
-				)
-				.child(html::span().class("lk-tree-space").text(" "))
-				.text(text(prefix..characters.len())),
-			);
-			continue;
+						.class("lk-tree-gap")
+						.text(text(name_column..prefix))
+						.into(),
+				);
+				note = Some(
+					html::span()
+						.class("lk-tree-note")
+						.attr("data-column", name_column.to_string())
+						.text(text(prefix..characters.len())),
+				);
+				continue;
+			}
 		}
+		bare = false;
 		if let Some(open) = note.take() {
 			nodes.push(open.into());
 		}
@@ -1259,6 +1282,7 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 		}
 		let Some(start) = start else {
 			nodes.push(HtmlNode::text(line));
+			bare = true;
 			continue;
 		};
 		let gap = (prefix..start)
@@ -1582,6 +1606,19 @@ mod tests {
 			 class=\"lk-tree-note\" data-column=\"8\">code<span class=\"lk-tree-cont\">\n│\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\
 			 \u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}</span><span \
 			 class=\"lk-tree-space\"> </span>more</span>\n└── ios/"
+		);
+	}
+
+	#[test]
+	fn takes_a_line_under_a_lone_name_as_its_note() {
+		let tree = "├── .github/release.yml\n│        publishes\n│        on a tag\n└── ios/";
+		let html = HtmlNode::Fragment(tree_lines(tree)).to_html_string();
+		assert_eq!(
+			html,
+			"├── .github/release.yml\n│   <span class=\"lk-tree-gap\">     </span><span \
+			 class=\"lk-tree-note\" data-column=\"4\">publishes<span \
+			 class=\"lk-tree-cont\">\n│\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}</span><span \
+			 class=\"lk-tree-space\"> </span>on a tag</span>\n└── ios/"
 		);
 	}
 

@@ -83,7 +83,7 @@ async function assertPreviewSandbox(page, contexts) {
 	);
 	await evaluate("document.querySelector('button').click()");
 	assert(
-		await evaluate("document.body.textContent.includes('1 ideas shipped')"),
+		await evaluate("document.body.textContent.includes('1 idea shipped')"),
 		"press updates state",
 	);
 }

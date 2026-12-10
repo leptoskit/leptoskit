@@ -746,11 +746,15 @@ html {
 	color: color-mix(in oklch, var(--ember-text) 78%, var(--sk-ink));
 }
 /* The command wraps only at its spaces, so on a narrow phone `--locked`
- * moves to the next line whole; nothing is hidden or scrolls. */
+ * moves to the next line whole; nothing is hidden or scrolls. Its next
+ * lines hang two characters in, so a wrapped command reads as one command
+ * carried on, not as two. */
 #hero-install-command {
 	flex-shrink: 1;
 	min-width: 0;
 	overflow-wrap: normal;
+	padding-inline-start: 2ch;
+	text-indent: -2ch;
 	user-select: all;
 }
 #hero-install-command > [data-word] {
@@ -844,8 +848,10 @@ html {
 #hero-status,
 #hero-compare {
 	color: var(--quiet);
+	/* 3:1 against the paper: the words share the text's ink, so the
+	 * underline alone says they are links. */
 	text-decoration: underline wavy
-		color-mix(in srgb, var(--quiet) 55%, transparent) 1.5px;
+		color-mix(in srgb, var(--quiet) 80%, transparent) 1.5px;
 	text-underline-offset: 0.3em;
 }
 @media (hover: hover) {
@@ -872,6 +878,15 @@ html {
 	#hero-fan {
 		scale: 1.05;
 		translate: min(-0.75rem, (100vw - 1281px) * 0.22 - 3.25rem) 0;
+	}
+}
+/* Between the small laptop's smaller fan and the wide screen's, the fan
+ * draws a little smaller and to the left, so its last card keeps the
+ * gutter the copy keeps on the other side. */
+@media (min-width: 1181px) and (max-width: 1280.98px) {
+	#hero-fan {
+		scale: 0.9;
+		translate: -2.5rem 0;
 	}
 }
 #fan-cards > a {
@@ -951,6 +966,9 @@ html {
 #fan-cards [id$="-name"] {
 	order: -1;
 	display: flex;
+	/* A row, so the name starts at the left rather than centring across
+	 * the card (a column's justify-content is vertical). */
+	flex-direction: row;
 	align-items: center;
 	/* At the card's left, the strip the next card in the fan leaves in
 	 * view. */
@@ -975,6 +993,26 @@ html {
 	/* Opaque, so the devices behind never show through the shadow. */
 	box-shadow: 0.5rem 0.6rem 0 0
 		color-mix(in srgb, var(--warm) 70%, var(--paper));
+}
+/* On dark paper the sun's shadow reads as mustard: it takes the web
+ * world's amber instead. */
+:root[data-theme="dark"] #fan-tree {
+	box-shadow: 0.5rem 0.6rem 0 0
+		color-mix(
+			in oklab,
+			color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 45%,
+			var(--paper)
+		);
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #fan-tree {
+		box-shadow: 0.5rem 0.6rem 0 0
+			color-mix(
+				in oklab,
+				color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 45%,
+				var(--paper)
+			);
+	}
 }
 #fan-tree-label {
 	color: var(--ember-text);
@@ -1572,7 +1610,7 @@ html {
 	}
 	:root:not([data-theme="light"])
 		:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-		background-color: oklch(0.275 var(--chroma, 0.034) var(--hue));
+		background-color: oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue));
 	}
 }
 :root[data-theme="dark"] #scenes > div {
@@ -1594,7 +1632,7 @@ html {
 }
 :root[data-theme="dark"]
 	:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-	background-color: oklch(0.275 var(--chroma, 0.034) var(--hue));
+	background-color: oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue));
 }
 /* Each platform gets a world of its own colour. */
 /* On dark paper a little yellow reads as olive, so the web's world and the
@@ -2156,9 +2194,11 @@ html {
 	line-height: 1;
 	letter-spacing: -0.02em;
 }
+/* The figures it was measured against give the value its meaning, so
+ * they are read in the text's own ink, nearest first. */
 [id^="proof-"][id$="-against"] {
-	color: var(--quiet);
-	font: 0.875rem/1.5 var(--code);
+	color: var(--prose);
+	font: 0.9rem/1.5 var(--code);
 }
 #proof-caveat {
 	/* About 64 characters a line, as the docs' prose. */
@@ -2384,18 +2424,21 @@ html {
 	--hue: 300;
 	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
 }
-/* Warm hues at the cards' dark lightness read as olive and brown, so they
- * carry less of their colour there. */
+/* Two warm cards side by side: in dark, sign-in is ochre and motion a
+ * brick red, each lifted a little, so hue rather than a trace of brown
+ * tells them apart (and the brick stays clear of the Agents card's plum). */
 #feature-identity {
-	--hue: 75;
-	--chroma: 0.02;
+	--hue: 80;
+	--chroma: 0.035;
+	--dark-l: 0.3;
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
 /* Motion takes a peach (coral warmed by sun), so it never reads as the
  * Agents card's pink beside it. */
 #feature-motion {
-	--hue: 35;
-	--chroma: 0.024;
+	--hue: 25;
+	--chroma: 0.05;
+	--dark-l: 0.29;
 	background-color: color-mix(
 		in oklch,
 		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
@@ -2652,6 +2695,9 @@ noscript {
 	}
 	#capability-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
+		/* Three rows of two: each row's body takes its own tallest, not the
+		 * tallest of all six. */
+		grid-auto-rows: auto;
 	}
 	#workflow-steps {
 		gap: 1.8rem;
@@ -2859,7 +2905,7 @@ noscript {
  * slip under the fade. */
 @media (min-width: 700.02px) and (max-width: 56.24rem) {
 	#nav {
-		--nav-gap: clamp(0.75rem, 2vw, 1rem);
+		--nav-gap: clamp(0.75rem, 2vw - 0.1rem, 1rem);
 		gap: var(--nav-gap);
 	}
 }
@@ -2982,6 +3028,9 @@ noscript {
 	}
 	#capability-grid {
 		grid-template-columns: minmax(0, 1fr);
+		/* One card a row: a shared 1fr body row would give every card the
+		 * tallest card's body, padding the short ones. */
+		grid-auto-rows: auto;
 		gap: 1.25rem;
 	}
 	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
@@ -3089,15 +3138,30 @@ noscript {
 		scroll-snap-type: x mandatory;
 		scroll-padding-inline: 1.25rem;
 	}
-	/* A row that scrolls would leave the stroke stranded at its start, so
-	 * here a wider gap alone parts the site's pages from the sections. */
-	#nav-tree::before,
+	/* A phone's row holds the site's pages (Docs, Examples, and GitHub
+	 * where the top row has no room for it) and "Get started", all whole:
+	 * a row of eight that scrolled showed three and part of a fourth, and
+	 * on a phone the page's sections are a scroll away anyway. */
+	#nav > :is(#nav-tree, #nav-toolkit, #nav-features, #nav-cloud) {
+		display: none;
+	}
 	#nav-repository::before {
 		display: none;
 	}
-	#nav-tree,
+	/* Finger-high links and button (the row is a flex box, so each is a
+	 * block whose words centre in it). */
+	#nav a,
+	#nav-start,
+	#nav-console {
+		min-block-size: 2.75rem;
+		align-content: center;
+	}
+}
+/* Under 390px the row holds Docs and Examples whole; GitHub is in the
+ * footer. */
+@media (max-width: 24.36rem) {
 	#nav-repository {
-		margin-inline-start: 0.5rem;
+		display: none;
 	}
 }
 @media (max-width: 22.49rem) {

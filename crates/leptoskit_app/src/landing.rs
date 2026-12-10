@@ -131,6 +131,10 @@ const TREE_LINES: [(&str, usize); 4] = [
 /// The live example's code, as the source panel shows it.
 const SOURCE: &str = "let count = RwSignal::new(0);
 let shipped = count.get();
+let ideas = match shipped {
+  1 => \"idea\",
+  _ => \"ideas\",
+};
 let pop = Motion::enter(
   Pose::new().scale(1.35),
 )
@@ -141,7 +145,7 @@ View()
   .child(Heading(3, \"Little wins\"))
   .child(
     Text(format!(
-      \"{shipped} ideas shipped\"
+      \"{shipped} {ideas} shipped\"
     ))
     .motion(pop),
   )
@@ -160,8 +164,10 @@ fn tree() -> String {
 /// The stage's scroll timeline, which every part of the morph follows.
 const STAGE: &str = "stage";
 
-/// How much of the stage's scroll each change of platform takes.
-const CHANGE: f32 = 0.04;
+/// How much of the stage's scroll each change of platform takes: about a
+/// sixth of a turn for the wipe, so a scroll that stops anywhere (a key's
+/// page, a dragged scrollbar) mostly stops on a scene at rest.
+const CHANGE: f32 = 0.02;
 
 /// How much of it a label takes to swap: a few pixels of scroll, so a
 /// reader who stops anywhere sees one platform's words whole, never two
@@ -637,9 +643,11 @@ fn hero() -> Element {
 /// behind it. Each card jumps to its platform on the stage; the stage's own
 /// platform list is the keyboard's way there.
 fn fan() -> Element {
+	// The cards open without overshoot: a bouncy swing carried the outer
+	// cards past the screen's edge on a laptop for a moment.
 	let swing = || {
 		Motion::enter(Pose::new().rotate(0.0).scale(0.94))
-			.spring(Spring::BOUNCY)
+			.spring(Spring::GENTLE)
 			.delay(ms(520))
 	};
 	View()
@@ -1006,18 +1014,21 @@ fn proof() -> Element {
 	for (index, (value, label, against)) in [
 		(
 			"108 ms",
-			"for leptoskit to put 1,000 cards on the screen.",
-			"React\u{a0}Native\u{a0}745, Lynx\u{a0}443, Flutter\u{a0}253\u{a0}ms",
+			"for leptoskit to put 1,000 cards on the screen: the next fastest takes \
+			 2.3\u{a0}times as long.",
+			"Flutter\u{a0}253, Lynx\u{a0}443, React\u{a0}Native\u{a0}745\u{a0}ms",
 		),
 		(
 			"5 ms/s",
-			"of stutter in leptoskit while 300 numbers change on every frame.",
-			"React\u{a0}Native\u{a0}478, Lynx\u{a0}130, Flutter\u{a0}579\u{a0}ms/s",
+			"of stutter in leptoskit while 300 numbers change on every frame: the next \
+			 smoothest has 26\u{a0}times as much.",
+			"Lynx\u{a0}130, React\u{a0}Native\u{a0}478, Flutter\u{a0}579\u{a0}ms/s",
 		),
 		(
 			"0 ms/s",
-			"of stutter in leptoskit’s native scroll while your code is busy.",
-			"React\u{a0}Native\u{a0}314, Lynx\u{a0}579, Flutter\u{a0}342\u{a0}ms/s",
+			"of stutter in leptoskit’s native scroll while your code is busy: every other \
+			 framework stutters.",
+			"React\u{a0}Native\u{a0}314, Flutter\u{a0}342, Lynx\u{a0}579\u{a0}ms/s",
 		),
 	]
 	.into_iter()
@@ -1042,7 +1053,7 @@ fn proof() -> Element {
 			"03 / Benchmarks",
 			"Measured on a phone,\nnot promised.",
 			"The same app in each framework, timed from screen recordings on an \
-			 Android\u{a0}16 phone (medians of five runs, 1\u{a0}November\u{a0}2026). \
+			 Android\u{a0}16 phone (medians of five runs, 1\u{a0}November 2026). \
 			 Stutter is how many milliseconds late the frames run per second of motion \
 			 (ms/s); under\u{a0}5 feels smooth.",
 		))
@@ -1579,6 +1590,10 @@ mod tests {
 				SOURCE,
 				let count = RwSignal::new(0);
 				let shipped = count.get();
+				let ideas = match shipped {
+					1 => "idea",
+					_ => "ideas",
+				};
 				let pop = Motion::enter(
 					Pose::new().scale(1.35),
 				)
@@ -1589,7 +1604,7 @@ mod tests {
 					.child(Heading(3, "Little wins"))
 					.child(
 						Text(format!(
-							"{shipped} ideas shipped"
+							"{shipped} {ideas} shipped"
 						))
 						.motion(pop),
 					)
