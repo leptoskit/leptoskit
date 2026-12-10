@@ -422,18 +422,18 @@ fn header(mode: Mode) -> Element {
 				.role(Role::Navigation)
 				.accessibility_label("Main")
 				.id("nav")
-				// The pages come first, where a phone's row of links shows
-				// them without a swipe, then the sections of this page,
+				// The docs' pages come first, where a phone's row of links
+				// shows them without a swipe, then the sections of this page,
 				// together; the row brings the current section into sight.
 				.child(link("nav-docs", "Docs", "/docs/"))
 				.child(link("nav-examples", "Examples", "/docs/examples.html"))
-				// Phones drop GitHub from the buttons above; it stays in
-				// reach beside the other pages instead.
-				.child(link("nav-repository", "GitHub ↗", REPOSITORY))
 				.child(link("nav-tree", "Platforms", "#tree"))
 				.child(link("nav-toolkit", "Live demo", "#toolkit"))
 				.child(link("nav-features", "Features", "#capabilities"))
-				.child(link("nav-cloud", "Deploy", "#cloud")),
+				.child(link("nav-cloud", "Deploy", "#cloud"))
+				// Phones drop GitHub from the buttons above; it stays in
+				// reach at the end of the row (and in the footer).
+				.child(link("nav-repository", "GitHub ↗", REPOSITORY)),
 		)
 		.child(
 			View()
@@ -1003,15 +1003,23 @@ fn proof() -> Element {
 		.id("proof")
 		.child(Heading(3, "Measured on a phone, not promised.").id("proof-title"))
 		.child(figures)
+		// How it was measured, then how to read it: two paragraphs, which
+		// wide screens set side by side.
 		.child(
 			prose(
 				"The same app, built the idiomatic way in each framework and timed from screen \
-				 recordings on an Android\u{a0}16 phone: medians of five runs, 1\u{a0}November\u{a0}2026. \
-				 Stutter is milliseconds late per second of motion; under 5 feels smooth. Not \
+				 recordings on an Android\u{a0}16 phone: medians of five runs, \
+				 1\u{a0}November\u{a0}2026.",
+			)
+			.id("proof-note"),
+		)
+		.child(
+			prose(
+				"Stutter is milliseconds late per second of motion; under 5 feels smooth. Not \
 				 every row is a win: when your code drives a scroll itself, Flutter and Lynx run \
 				 smoother.",
 			)
-			.id("proof-note"),
+			.id("proof-caveat"),
 		)
 		.child(link(
 			"proof-link",
@@ -1120,8 +1128,8 @@ fn workflow() -> Element {
 			"leptoskit deploy",
 			"Rolls releases out to LeptosKit Cloud or your own servers, with migration history \
 			 and a route back. Native apps take signed code pushes.",
-			"Deploying a server →",
-			"/docs/guide/24-deploying.html",
+			"Choosing a deployment track →",
+			"/docs/guide/41-leptoskit-cloud.html#choosing-a-deployment-track",
 		),
 	]
 	.into_iter()
@@ -1285,7 +1293,7 @@ fn cloud(mode: Mode) -> Element {
 				"Your own machines.",
 				"`leptoskit infra` provisions Linux VMs with OpenTofu, and Kamal rolls each release onto \
 					 them. The state, the credentials, and the bill stay yours.",
-				"Self-host on your servers →",
+				"Self-hosting a server →",
 				"/docs/guide/24-deploying.html",
 			),
 			(

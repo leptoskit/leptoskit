@@ -175,10 +175,13 @@ if (copyButton && command) {
 		} catch {
 			return;
 		}
+		// Its name follows the word it shows.
 		copyButton.textContent = "Copied";
+		copyButton.setAttribute("aria-label", "Copied the install command");
 		status.textContent = "Copied the install command";
 		setTimeout(() => {
 			copyButton.textContent = "Copy";
+			copyButton.setAttribute("aria-label", "Copy the install command");
 			status.textContent = "";
 		}, 2000);
 	});
@@ -322,7 +325,11 @@ if (scenes) {
 		if (index < last && past[index + 1] >= -0.1) return;
 		const turn = markers[1].getBoundingClientRect().top -
 			markers[0].getBoundingClientRect().top;
-		const rest = direction < 0 ? 0.3 : 0.92;
+		// In the reader's direction unless that is the longer way, so the
+		// page never moves on by more than 0.4 of a turn after they stop.
+		const ahead = direction < 0 ? 0.3 : 0.92;
+		const behind = direction < 0 ? 0.92 : 0.3;
+		const rest = Math.abs(ahead - offset) <= 0.4 ? ahead : behind;
 		scrollBy({ top: (rest - offset) * turn, behavior: "smooth" });
 	});
 	for (const link of links) {

@@ -493,8 +493,10 @@ html {
 	clip-path: inset(0 100% 0 0);
 	transition: clip-path 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-/* A short stroke parts the site's pages from this page's sections. */
-#nav-tree::before {
+/* A short stroke parts the site's pages from this page's sections, and
+ * the sections from GitHub where it ends a phone's row. */
+#nav-tree::before,
+#nav-repository::before {
 	content: "";
 	position: absolute;
 	top: 30%;
@@ -1882,7 +1884,9 @@ html {
 #studio-board {
 	position: relative;
 	display: grid;
-	grid-template-columns: 1fr 1.15fr;
+	/* The card's pane a little wider than the code's, whose lines are
+	 * short: neither pane holds a wide strip of empty paper. */
+	grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 	gap: 1px;
 	border-radius: var(--sk-wobbly-small);
 }
@@ -2114,16 +2118,17 @@ html {
 	color: var(--quiet);
 	font: 0.875rem/1.5 var(--code);
 }
-#proof-note {
+#proof-note,
+#proof-caveat {
 	/* About 64 characters a line, as the docs' prose. */
 	max-width: 31rem;
 	color: var(--quiet);
 	font-size: 0.95rem;
 	line-height: 1.65;
 }
-/* Beside the figures' columns, the fine print takes the first two as two
- * columns of text, and its link the third, level with its first line, so
- * no column of the grid stands empty under them. */
+/* Under the figures' columns, the fine print's two paragraphs take the
+ * first two and its link the third, level with their first lines, so no
+ * column of the grid stands empty under them. */
 @media (min-width: 900px) {
 	#proof {
 		display: grid;
@@ -2135,13 +2140,24 @@ html {
 	#proof-figures {
 		grid-column: 1 / -1;
 	}
-	#proof-note {
-		grid-column: 1 / span 2;
+	#proof-note,
+	#proof-caveat {
+		grid-row: 3;
 		max-width: none;
-		columns: 2;
-		column-gap: var(--columns-gap);
+	}
+	#proof-note {
+		grid-column: 1;
+	}
+	#proof-caveat {
+		grid-column: 2;
+	}
+}
+@media (max-width: 899px) {
+	#proof-caveat {
+		margin-top: -0.75rem;
 	}
 	#proof-link {
+		grid-row: 3;
 		grid-column: 3;
 		margin-top: -0.4rem;
 	}
@@ -2483,12 +2499,13 @@ a#cloud-note {
 	font-size: 1.4rem;
 	color: var(--ink);
 }
+/* Beside the lockup the links are two even rows of five, so no link is
+ * ever left alone on a row of its own. */
 #footer-list {
-	display: flex;
-	flex-direction: row;
-	flex-wrap: wrap;
-	justify-content: flex-end;
-	gap: 0.2rem 1.4rem;
+	display: grid;
+	grid-template-columns: repeat(5, max-content);
+	justify-content: end;
+	gap: 0 1.75rem;
 }
 #footer-links a {
 	padding: 0.4rem 0;
@@ -2505,8 +2522,8 @@ a#cloud-note {
 		padding-block: 0.7rem;
 	}
 }
-/* Below 64rem the links take a row of their own under the lockup. */
-@media (max-width: 64rem) {
+/* Below 72rem the links take a row of their own under the lockup. */
+@media (max-width: 72rem) {
 	#footer {
 		grid-template-columns: minmax(0, 1fr);
 	}
@@ -2517,6 +2534,9 @@ a#cloud-note {
 		margin-top: 0.75rem;
 	}
 	#footer-list {
+		display: flex;
+		flex-direction: row;
+		flex-wrap: wrap;
 		justify-content: flex-start;
 		column-gap: 1.75rem;
 		row-gap: 0;
@@ -2840,7 +2860,9 @@ noscript {
 		padding: 1.1em 1.3em 1.3em;
 		font-size: min(0.85rem, 2.7vw);
 	}
-	#widget-map [id$="-swap"] {
+	/* The calls' results indent under their call; the heading's platform
+	 * name lines up with its label. */
+	#widget-map [id$="-swap"]:not(#map-head-swap) {
 		padding-left: 1.6em;
 	}
 	#widget-map > #map-head {
@@ -2949,6 +2971,20 @@ noscript {
 /* Below 360px the mark stands alone (its name is still read out), so the
  * brand, plain lettering, the theme and "Get started" fit inside the
  * gutters. */
+/* On a phone closer links and a shorter fade show part of the next link
+ * past the edge of the row, and a platform brought into view stops clear
+ * of the sticky row of links. */
+@media (max-width: 700px) {
+	#scenes,
+	#scenes > div {
+		scroll-margin-top: 4.5rem;
+	}
+	#nav {
+		--nav-gap: 1.25rem;
+		gap: var(--nav-gap);
+		animation-name: nav-fade-narrow;
+	}
+}
 @media (max-width: 22.49rem) {
 	/* Closer links and a shorter fade, so part of the next link always
 	 * shows past the edge of the row. */

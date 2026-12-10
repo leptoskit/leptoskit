@@ -22,7 +22,7 @@ leptoskit keeps deployment simple with two primary tracks:
 
 <!-- {/deploymentTracks} -->
 
-If you want to run everything on your own Hetzner or DigitalOcean VMs with OpenTofu and Kamal, follow [Deploying a server](24-deploying.md).
+If you want to run everything on your own Hetzner or DigitalOcean VMs with OpenTofu and Kamal, follow [Self-hosting a server](24-deploying.md).
 
 ## Quickstart
 

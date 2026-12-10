@@ -702,6 +702,9 @@ button.lk-nav-part[aria-expanded="true"] svg {
 	font-size: clamp(2.3rem, 1.6rem + 2.6vw, 3.35rem);
 	font-weight: 800;
 	letter-spacing: -0.035em;
+	/* One long word ("documentation") still fits a 320px screen under a
+	 * reader's wider letter spacing. */
+	overflow-wrap: break-word;
 }
 
 .lk-article h2 {
@@ -862,9 +865,13 @@ a > code {
 	border-bottom: 1px solid var(--lk-code-line);
 }
 
+/* A long file name gives way to the Copy button beside it: it wraps
+ * anywhere rather than pushing the button out of the frame. */
 .lk-code-head .lk-code-title {
+	min-width: 0;
 	padding: 0;
 	border-bottom: 0;
+	overflow-wrap: anywhere;
 }
 
 .lk-code-lang {
@@ -1515,21 +1522,24 @@ a.lk-card .lk-card-title::after {
 	}
 }
 
+/* The tools keep their line beside the breadcrumb, which wraps instead,
+ * so a deep page's title starts where every other page's does. */
 .lk-page-head {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 0.25rem 1.25rem;
 	margin: 0 0 0.85rem;
 }
 
 .lk-page-head .lk-breadcrumb {
+	flex: 1;
+	min-width: 0;
 	margin: 0;
 }
 
 .lk-page-tools {
 	display: flex;
-	flex-wrap: wrap;
+	flex: none;
 	align-items: baseline;
 	gap: 0.25rem 1rem;
 	margin-left: auto;

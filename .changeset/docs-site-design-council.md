@@ -91,3 +91,15 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Prose is measured in em (35.5em, 33em in plain lettering), so lines stay about 66 characters on a tablet. Phone table labels are 13px, and code chips pad less.
 - On a touch screen sidebar rows, toggles, group names and the player's buttons are 44px. A player's label wraps rather than being cut off. An address in a narrow table cell wraps.
 - Switching the theme back to the system's own forgets the saved choice.
+- The current "On this page" entry has an ink tick at its left, like the sidebar's, instead of a wavy underline that read as a link, and its focus ring is drawn inside the entry.
+- Running text in the docs is set at 88% ink, so headings, bold and code stand a step darker; article H3s are 1.6rem.
+- A code block's long title wraps rather than pushing Copy off its strip, a long page title breaks inside a word rather than overflowing, and the page tools never wrap under the breadcrumb.
+- On a touch screen a Copy button is at least 44px wide as well as tall.
+- "Deploying a server" is now "Self-hosting a server", and its sections are H2s, so "On this page" lists them; "managed" names LeptosKit Cloud only.
+- Search highlights match a typed straight apostrophe against the page's curled one, and curl it as they mark it.
+- The landing footer's links stand in two even rows of five beside the lockup on wide screens.
+- The landing benchmark notes are two paragraphs, one per column, instead of one paragraph split across two columns mid-sentence.
+- The landing GitHub link sits last in the phone header's row of links, after a short stroke.
+- The landing install copy button's name says "Copied the install command" while it shows "Copied".
+- After a scroll stops during a scene's redraw, the landing stage carries on at most 0.4 of a turn, settling back when the next scene is further.
+- The phone widget map's platform labels line up with the code they describe.

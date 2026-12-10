@@ -1089,13 +1089,11 @@ button.lk-nav-part + .lk-nav-list {
 	text-wrap: pretty;
 }
 
-/* The current entry is underlined in coral, a link's wavy line drawn
- * thicker, so on an entry that wraps the line follows the words on each
- * line rather than the width of the column. */
+/* The current entry is marked as the sidebar marks the current page: an
+ * ink tick on the list's rule beside it, and its words in ink, never a
+ * line under them that would read as a link. */
 .lk-toc a[aria-current="true"] {
-	text-decoration: underline wavy var(--sk-coral) 2px;
-	text-decoration-skip-ink: none;
-	text-underline-offset: 0.3em;
+	box-shadow: inset 3px 0 0 var(--sk-ink);
 }
 
 /* Article ------------------------------------------------------------------ */
@@ -1156,7 +1154,7 @@ button.lk-nav-part + .lk-nav-list {
 }
 
 .lk-article h3 {
-	font-size: 1.5rem;
+	font-size: 1.6rem;
 	line-height: var(--sk-leading-title);
 }
 
@@ -2014,7 +2012,8 @@ a.lk-card .lk-card-title::after {
 
 	.lk-copy {
 		min-height: 2.75rem;
-		min-width: 2.75rem;
+		/* Still as wide as "Copied", so it keeps its size when it changes. */
+		min-width: max(2.75rem, 5.2em);
 	}
 
 	.lk-header .lk-icon-button {
@@ -2581,6 +2580,14 @@ summary {
 
 /* Reading ------------------------------------------------------------------- */
 
+/* Running text is a step lighter than the ink, as the landing page's
+ * prose is, so headings in full ink stand apart by tone as well as size
+ * (still about 9:1 in light and 12:1 in dark). */
+.lk-article > :is(p, ul, ol, dl, blockquote),
+.lk-article td {
+	color: color-mix(in oklch, var(--sk-ink) 88%, var(--sk-paper));
+}
+
 /* Prose holds to about 66 characters a line at every text size (the
  * measure is in em, so it narrows with a tablet's smaller text); code,
  * tables and figures keep the full column. */
@@ -2801,7 +2808,7 @@ summary {
 	}
 
 	.lk-toc a[aria-current="true"] {
-		text-decoration-color: Highlight;
+		border-left: 3px solid Highlight;
 	}
 
 	.lk-article strong {
@@ -2811,10 +2818,11 @@ summary {
 	}
 }
 
-/* A sidebar link starts on the sidebar's edge, which clips anything drawn
- * outside it: the focus ring goes inside. */
+/* A sidebar or contents link starts on its scrolling list's edge, which
+ * clips anything drawn outside it: the focus ring goes inside. */
 .lk-sidebar a:focus-visible,
-.lk-sidebar button:focus-visible {
+.lk-sidebar button:focus-visible,
+.lk-toc a:focus-visible {
 	outline-offset: -3px;
 }
 

@@ -1,4 +1,4 @@
-# Deploying a server
+# Self-hosting a server
 
 This guide covers the **self-hosted** deployment track (`lk infra` + OpenTofu + Kamal) for running leptoskit apps on your own Hetzner, DigitalOcean, or Linux servers. If you want managed hosting directly from `leptoskit.toml` without provisioning VMs yourself, start with [LeptosKit Cloud](41-leptoskit-cloud.md).
 
@@ -13,11 +13,11 @@ This guide covers the **self-hosted** deployment track (`lk infra` + OpenTofu + 
 
 To run the app on a platform you already use, such as Docker Compose, Fly.io, Kubernetes, or a systemd host, [export its deployment files](deploying/export.md) instead.
 
-## Managed deployment
+## The `lk infra` stack
 
-To deploy the website, API, and live connections together, `lk infra` provisions Linux hosts behind a Cloudflare tunnel, a public R2 bucket for signed code-push artifacts, and a separate private backup bucket. Kamal runs the application and Postgres containers. Start with one Hetzner x86 VM; DigitalOcean and multiple application hosts are also supported. This managed preset requires Postgres. The [deployment file exporters](deploying/export.md) still support SQLite.
+To deploy the website, API, and live connections together, `lk infra` provisions Linux hosts behind a Cloudflare tunnel, a public R2 bucket for signed code-push artifacts, and a separate private backup bucket. Kamal runs the application and Postgres containers. Start with one Hetzner x86 VM; DigitalOcean and multiple application hosts are also supported. This stack requires Postgres. The [deployment file exporters](deploying/export.md) still support SQLite.
 
-Web, iOS, Android, macOS, Windows, Linux, terminal, and HarmonyOS (experimental) clients can reach this backend. Managed code-push publication targets iOS and Android; other generated native hosts do not yet install code-push releases. Store signing and host-binary distribution remain separate.
+Web, iOS, Android, macOS, Windows, Linux, terminal, and HarmonyOS (experimental) clients can reach this backend. Its code-push publication targets iOS and Android; other generated native hosts do not yet install code-push releases. Store signing and host-binary distribution remain separate.
 
 The parts fit together like this:
 
@@ -36,7 +36,7 @@ leptoskit.toml + Rust app + migrations + Dockerfile
   Cloudflare <- clients   encrypted Restic -> private R2/B2
 ```
 
-### Configure and provision
+## Configure and provision
 
 Add this to an existing app with `[db] dialect = "postgres"`. Replace the account IDs, SSH key ID, administrator CIDR, bucket names, image repository, and domains:
 
@@ -93,7 +93,7 @@ region = "eu-west-1"
 
 This enables server-side encryption and native state locking using the operator's AWS credentials. The preset does not bootstrap this bucket or enable OpenTofu client-side state encryption. Changing an existing backend requires an explicit OpenTofu state migration; never apply empty state against existing resources. Keep a recovery copy outside the application VM. Release history is shared on the primary host and included in encrypted backups.
 
-### Choose a provider and check cost
+## Choose a provider and check cost
 
 For DigitalOcean, set `compute = "digitalocean"`, a location such as `ams3`, a size such as `s-1vcpu-2gb`, existing DigitalOcean SSH key IDs, and `DIGITALOCEAN_TOKEN`. Application replicas share the primary's private network. Provider changes do not migrate existing disks or database contents; plan a backed-up replacement environment explicitly.
 
@@ -118,7 +118,7 @@ monthly_compute = 10.0
 
 This ceiling covers compute plus primary IPv4 for all configured hosts. It excludes tax, domains, backup/object storage, excess traffic, and other services, so it is not a total billing cap. A second host doubles the compute component. Capacity and account quotas can still prevent provisioning.
 
-### Release the app
+## Release the app
 
 Build and push the image on a build machine. Before building, configure production auth origins, HTTP/WebSocket origin allowlists, and client API endpoints for the public hostname. Set distinct `POSTGRES_PASSWORD` (cluster administrator) and `DATABASE_PASSWORD` (application database owner), plus `KAMAL_REGISTRY_PASSWORD`, configured auth/mail secrets, and variables named by `infra.secrets` in the deployment environment. The app owns its database without superuser privileges. These password variables initialize a new data directory; changing them does not rotate an existing role's password.
 
@@ -145,7 +145,7 @@ Each successful release records the actual registry digest and database migratio
 
 Commands that change the running environment share a primary-host reservation, including scheduled backups. Losing a runner leaves its reservation in place. `lk infra status` shows its UUID and last release phase. Confirm that the old runner has stopped and inspect the environment before explicitly using `lk infra unlock --owner <uuid> --yes`. There is no automatic lock expiry.
 
-### Change or roll back the schema
+## Change or roll back the schema
 
 A changed migration history requires `lk deploy --maintenance --version <new-tag>`. This stops app writers, takes a verified backup when backups are enabled, and starts the replacement, which applies embedded migrations at startup. Review both SQL directions first. This conservative path has downtime and can leave the app stopped on failure. Stop external database writers too.
 
@@ -161,7 +161,7 @@ With [services](32-services.md#deploying) that have databases of their own, each
 
 On failed deployment, LeptosKit attempts the previous recorded image only if the actual schema still matches it. It does not automatically reverse migrations. After repairing or restoring data, `lk deploy --recover --version <recorded-tag>` starts a compatible recorded image. A mismatch discovered after deployment stops app containers and leaves shared history unchanged.
 
-### Back up, verify, and restore
+## Back up, verify, and restore
 
 The primary runs a systemd timer for encrypted Restic backups. Each backup captures a consistent Postgres archive and release history, uploads them, restores the archive into an isolated temporary Postgres container, and compares migration history. Retention runs only after that restore check succeeds. Defaults retain seven daily, four weekly, and three monthly snapshots. Backups older than 36 hours, verification timestamps in the future, or failed verification/retention make status unhealthy. After upgrading, run `lk infra backups install` to replace existing backup units. Installation validates both units with the host’s systemd before initializing the repository or enabling the timer.
 
@@ -202,7 +202,7 @@ lk infra backup --out ../notes-backup.dump --upload
 
 Existing files are never replaced; upload failure leaves the local archive available. Keep manual archives outside the project build context, and encrypt and protect them separately.
 
-### Multiple hosts, live relay, and cache
+## Multiple hosts, live relay, and cache
 
 Set `infra.instances = 2` or more and enable the existing NATS relay in the app:
 
@@ -221,7 +221,7 @@ Build the server with the `rpc-relay` feature and configure its relay as describ
 
 Postgres, NATS, and Valkey remain on one primary. Replicating app hosts does not provide database or broker failover. Origin HTTP ports are closed publicly; traffic arrives through the tunnel. Postgres/cache/relay bind the private interface. Ubuntu unattended security updates and bounded Docker logs are bootstrapped. Reboots, accessory image upgrades, capacity planning, and external alert delivery remain operational responsibilities. Cloudflare is an additional edge layer; it does not patch the app or host.
 
-### Deploy on a code push
+## Deploy on a code push
 
 After provisioning with shared state and generating the Dockerfile, run `lk infra ci`. It writes `.github/workflows/leptoskit-deploy.yml` for pushes to `main` and manual runs. The workflow builds and pushes an amd64 image tagged with the Git commit, then runs deployment and status checks. Schema-changing releases require the manual maintenance option; initial setup has a separate manual option. Infrastructure apply remains an explicit saved-plan operation.
 
@@ -297,4 +297,4 @@ Review the saved plan in `infra/<name>` before applying. Generated inputs, the p
 
 An optional graph compute budget covers every declared host, including a dedicated service host. Prices are fetched before both plan and apply, without implicit currency conversion. The estimate excludes tax, storage, traffic and other services. `infra output` returns only declared public host and domain information; it does not return tunnel tokens or establish that a host is reachable.
 
-This provisions infrastructure. Graph application installation, edge runtime and certificate installation, release activation and rollback are not yet available through this path. To deploy the currently supported application preset, use [managed deployment](#managed-deployment).
+This provisions infrastructure. Graph application installation, edge runtime and certificate installation, release activation and rollback are not yet available through this path. To deploy the currently supported application preset, use [the `lk infra` stack](#the-lk-infra-stack).

@@ -36,7 +36,7 @@ Twenty crates make up the toolkit, from the `leptoskit` crate your app depends o
 
 <!-- {/deploymentTracks} -->
 
-See [LeptosKit Cloud](guide/41-leptoskit-cloud.md) for managed hosting or [Deploying a server](guide/24-deploying.md) for self-hosted infrastructure.
+See [LeptosKit Cloud](guide/41-leptoskit-cloud.md) for managed hosting or [Self-hosting a server](guide/24-deploying.md) for self-hosted infrastructure.
 
 ## Over-the-air updates
 

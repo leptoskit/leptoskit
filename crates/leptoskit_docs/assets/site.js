@@ -627,10 +627,17 @@
 		/** Single-pass highlighting prevents later terms from corrupting earlier `<mark>` tags.
 		 * @param {string} text @param {string[]} terms */
 		const mark = (text, terms) => {
-			const escaped = escape(text);
+			// The index holds text as typed; shown, an apostrophe between
+			// letters is curled as the page curls it, and a typed one still
+			// highlights it.
+			const escaped = escape(text.replace(/(\p{L})'(\p{L})/gu, "$1\u2019$2"));
 			const patterns = [...new Set(terms.filter(Boolean))]
 				.sort((a, b) => b.length - a.length)
-				.map((term) => escape(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+				.map((term) =>
+					escape(term)
+						.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+						.replace(/'/g, "['\u2019]")
+				);
 			if (patterns.length === 0) return escaped;
 			return escaped.replace(
 				new RegExp(`(${patterns.join("|")})`, "gi"),
@@ -775,12 +782,12 @@
 			deploy: [
 				"LeptosKit Cloud#Choosing a deployment track",
 				"LeptosKit Cloud",
-				"Deploying a server (self-hosted)",
+				"Self-hosting a server",
 			],
 			deployment: [
 				"LeptosKit Cloud#Choosing a deployment track",
 				"LeptosKit Cloud",
-				"Deploying a server (self-hosted)",
+				"Self-hosting a server",
 			],
 			oauth: ["Sign in with other sites"],
 			oidc: ["Sign in with other sites"],

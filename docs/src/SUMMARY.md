@@ -174,7 +174,7 @@
 - [LeptosKit Cloud](guide/41-leptoskit-cloud.md)
   - [Plans, invites, and billing](guide/cloud/billing.md)
   - [Managed Postgres](guide/cloud/postgres.md)
-- [Deploying a server (self-hosted)](guide/24-deploying.md)
+- [Self-hosting a server](guide/24-deploying.md)
   - [Exporting deployment files](guide/deploying/export.md)
 - [Code push (over-the-air updates)](guide/05-code-push.md)
 - [Signing a release](guide/24-signing.md)
