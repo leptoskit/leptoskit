@@ -28,6 +28,16 @@ pub fn book() -> PathBuf {
 	Path::new(env!("CARGO_MANIFEST_DIR")).join("../src")
 }
 
+/// The release the docs describe: the workspace's version without its
+/// patch number, such as `0.4`, as the landing page shows it.
+fn release() -> &'static str {
+	let version = env!("CARGO_PKG_VERSION");
+	version
+		.match_indices('.')
+		.nth(1)
+		.map_or(version, |(at, _)| &version[..at])
+}
+
 /// The leptoskit site for the book in `root`.
 pub fn site(root: impl Into<PathBuf>) -> Site {
 	let mut site = Site::new(root)
@@ -37,6 +47,7 @@ pub fn site(root: impl Into<PathBuf>) -> Site {
 		)
 		.url(URL)
 		.repository(REPOSITORY)
+		.version(release())
 		.edit_url(format!("{REPOSITORY}/edit/main/docs/src/{{path}}"))
 		.favicon("assets/mark.svg")
 		.social_image("https://f002.backblazeb2.com/file/leptoskit/docs/social.png")

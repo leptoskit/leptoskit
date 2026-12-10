@@ -704,6 +704,13 @@ a {
 	text-decoration-color: var(--sk-coral-text);
 }
 
+/* The wave sits below the sketch face's descenders (0.26em under the
+ * baseline), so it never runs through a g, p or y, and still well clear
+ * of the next line's capitals. */
+.lk-article :is(p, li, td, dd, blockquote) > a {
+	text-underline-offset: 0.32em;
+}
+
 :focus-visible {
 	outline: var(--sk-focus-width) dashed var(--sk-coral-text);
 	outline-offset: var(--sk-focus-offset);
@@ -1408,9 +1415,10 @@ kbd {
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper-3);
 	color: var(--sk-ink);
-	/* The mono face's small x-height: at 0.9em its lowercase stands about as
-	 * tall as the sketch face's around it. */
-	font-size: 0.9em;
+	/* At 0.94em the mono's lowercase (x-height 0.532em) stands as tall as
+	 * the sketch face's drawn x beside it, and its 0.6em advance is the
+	 * sketch face's average, so a chip reads the size of its sentence. */
+	font-size: 0.94em;
 }
 
 /* Only a chip that splits (site.js marks it) is cloned across lines: on
@@ -1522,6 +1530,13 @@ kbd {
 	scrollbar-color: var(--sk-rule) transparent;
 }
 
+/* A tree drawn with box rules (the generator marks it) sets its lines
+ * close: the rules come from a fallback mono about 1.2em tall, so only at
+ * that pitch does each vertical rule join the next line's. */
+.lk-code[data-tree] pre {
+	line-height: 1.2;
+}
+
 .lk-copy {
 	/* As wide as "Copied", so the button keeps its size when it changes. */
 	min-width: 5.2em;
@@ -1545,6 +1560,15 @@ kbd {
 	border-color: var(--sk-ink);
 	background: var(--sk-mint);
 	color: var(--sk-on-accent);
+}
+
+/* The copy buttons are in the page from the first paint and hold their
+ * place unseen until the script finds a clipboard, so showing them moves
+ * no line of the page. */
+.lk-copy[hidden],
+.lk-copy-md[hidden] {
+	display: inline-block;
+	visibility: hidden;
 }
 
 .hl-comment {
@@ -1868,6 +1892,23 @@ a.lk-card .lk-card-title::after {
 	font-size: 1rem;
 }
 
+/* On a phone the cards stack one a row: tighter, so a list of routes reads
+ * as a list and the last of eight is not a long scroll away. */
+@media (max-width: 40rem) {
+	.lk-cards {
+		gap: 0.9rem;
+	}
+
+	.lk-card {
+		gap: 0.2rem;
+		padding: 0.85rem 1rem 0.9rem;
+	}
+
+	.lk-card-title {
+		font-size: 1.2rem;
+	}
+}
+
 /* Tabs --------------------------------------------------------------------- */
 
 .lk-tab-list {
@@ -2012,6 +2053,13 @@ a.lk-card .lk-card-title::after {
 	color: var(--sk-ink);
 	font-family: var(--sk-font);
 	font-size: 1.4rem;
+}
+
+/* The version reads as part of the lockup, a step quieter than the name. */
+.lk-site-footer-version {
+	color: var(--sk-quiet);
+	font-size: 0.75em;
+	font-variant-numeric: tabular-nums;
 }
 
 .lk-site-footer-name::before {
@@ -2229,6 +2277,14 @@ dialog.lk-search {
 	--sk-ink-tone: var(--sk-coral);
 }
 
+/* Focus is never a change of colour alone: the field takes the dashed ring
+ * every other control on the site shows, drawn inside the dialog's edge. */
+.lk-search-field:has(input:focus-visible) {
+	outline: var(--sk-focus-width) dashed var(--sk-coral-text);
+	outline-offset: -4px;
+	border-radius: var(--sk-wobbly-small);
+}
+
 .lk-search-results {
 	margin-bottom: 0.4rem;
 	padding-bottom: 1rem;
@@ -2418,6 +2474,13 @@ dialog.lk-search {
 	margin: 0 0 0.5rem;
 }
 
+/* The list scrolls when open, which clips at its padding: room there for
+ * the current entry's tick, left of the words. */
+.lk-toc-mobile > nav {
+	margin-left: -0.6rem;
+	padding-left: 0.6rem;
+}
+
 .lk-toc-mobile li {
 	margin: 0;
 }
@@ -2426,7 +2489,17 @@ dialog.lk-search {
 	display: flex;
 	align-items: center;
 	min-height: 2.75rem;
+	/* Room for the current entry's tick, with the words where they were. */
+	margin-left: -0.6rem;
+	padding-left: 0.6rem;
 	color: var(--sk-ink);
+}
+
+/* The section in view is marked as on the rail beside a wide page: an ink
+ * tick, and the highlighter wash the sidebar gives the current page. */
+.lk-toc-mobile a[aria-current="true"] {
+	box-shadow: inset 3px 0 0 var(--sk-ink);
+	background: color-mix(in srgb, var(--sk-sun) 22%, transparent);
 }
 
 .lk-toc-mobile li + li a {
@@ -2859,6 +2932,23 @@ summary {
 		width: 1%;
 		white-space: nowrap;
 	}
+
+	/* Five columns and more no longer starve each other to a word a line:
+	 * every column keeps room for a short phrase, a column of sentences
+	 * (the generator marks it) for a few words, and a table wider than the
+	 * prose column then scrolls inside its frame. */
+	.lk-article .lk-table:has(th:nth-child(5)) :is(th, td):not([data-fit]) {
+		min-width: 6.5rem;
+	}
+
+	.lk-article .lk-table:has(th:nth-child(5)) :is(th, td)[data-prose] {
+		min-width: 12rem;
+	}
+}
+
+/* A figure keeps its unit beside it ("24.4 ms"), never on a line below. */
+.lk-article .lk-table td[data-figure] {
+	white-space: nowrap;
 }
 
 .lk-table[data-overflow] .lk-table-scroll {

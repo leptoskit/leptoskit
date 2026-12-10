@@ -157,6 +157,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </ol>
 </nav>
 <div class="lk-page-tools">
+<button type="button" class="lk-edit lk-copy-md" data-lk-copy-md="../guide/install.md" hidden>Copy Markdown</button>
 <a href="../guide/install.md" data-lk-md="../guide/install.md" class="lk-edit lk-md-link">View Markdown</a>
 </div>
 </div>

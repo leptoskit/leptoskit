@@ -126,3 +126,9 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - The two `**Note:**` blockquotes are callouts, and the docs home sample fits its column.
 - The landing source panel is a tab stop and region only while it scrolls; its benchmark figures sit a step under the section titles; the hero's comparison link leads to them; captions and comparison lines break before a dot, which leads the next line.
 - The search dialog's height follows the dynamic viewport on phones.
+- LeptosKit Cloud says it is an invite-only pilot on the landing page, and its chapter opens with "Join the pilot": redeeming an invite and joining the waitlist.
+- Copy buttons ("Copy", "Copy Markdown") are in the page from the first paint and only shown by the script, so showing them moves nothing.
+- The phone contents bar marks the section being read with an ink tick and a wash; the search field shows the dashed focus ring.
+- Wide tables keep their columns readable and scroll instead; a figure stays with its unit; box-drawn trees join; prose links clear descenders; code chips are 0.94em.
+- `Site::version` shows the documented version beside the name in the footer; "Writing docs" and "Brand" move to a "Contributing" group.
+- The landing hero shows its drawing after the buttons on a phone, its code sample fits a phone, its captions read as sentences, its map labels never rest half faded, and its install Copy matches the docs'.

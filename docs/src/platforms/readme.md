@@ -24,14 +24,12 @@ macOS and iOS apps build on a Mac, the Windows app on Windows, and the Linux app
 
 leptoskit is explicit about what works today and where each platform still has gaps. Every platform page and the [plugin support matrix](plugin-inventory.md) maintain the full per-feature breakdown.
 
-<Callout kind="note" title="Ready today">
+### Ready today
 
 - **Web & Server:** Direct browser DOM renderer, Async SSR, single-pass hydration, partial-hydration islands, `wasm-opt`, Axum server toolkit (`LeptoskitRoutes`, `ShellOptions`, `SsrOptions`, readiness, graceful shutdown), and service workers.
 - **UI & Components:** Shared flexbox/grid layout engine (`leptoskit_yoga`), built-in Tailwind compiler with `[theme]` CSS tokens and `[theme.fonts]`, full form primitives (`Form`, `TextInput`, `PasswordInput`, `Select`, `NumberInput`, `DatePicker`, `TimePicker`, `DateTimePicker`, `FileInput`, `ColorPicker`, `RichText`, `Link`), composable UI kit (`AlertDialog`, `Sheet`, `Tooltip`, `Callout`, `Accordion`, `Breadcrumb`, `Pagination`, `SegmentedControl`, `Avatar`, `Skeleton`, `EmptyState`, `StatCard`), toasts, tables, virtualized lists, and typed `l10n` translations.
 - **Native Hosts:** Real widget backends and generated hosts for macOS, iOS, Android, Linux, Windows, browser extensions (Chromium, Firefox, Safari), and the terminal, plus Wasm code push on iOS and Android.
 - **Full-Stack & AI:** File routes, typed RPC (`LKW v1` binary wire + TypeScript/OpenAPI generation), cached queries, real-time live queries/channels/presence, SQLite/Postgres `leptoskit_db`, passkey/OAuth/OIDC sign-in, durable notifications + push (APNs/FCM/Web Push) + transactional email, product analytics, embedded admin console, app MCP servers (`leptoskit::mcp`), CLI developer MCP (`lk mcp`), `leptoskit_agent_ui`, trace flight recorder/replay, and LeptosKit Cloud / `lk infra` deploys.
-
-</Callout>
 
 ### Each platform's maturity
 

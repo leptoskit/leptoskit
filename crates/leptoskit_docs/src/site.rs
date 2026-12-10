@@ -57,6 +57,7 @@ pub struct Site {
 	pub(crate) url: Option<String>,
 	pub(crate) home: Option<String>,
 	pub(crate) repository: Option<String>,
+	pub(crate) version: Option<String>,
 	pub(crate) edit_url: Option<String>,
 	pub(crate) logo: Option<(String, String)>,
 	pub(crate) favicon: Option<String>,
@@ -90,6 +91,7 @@ impl Site {
 			url: None,
 			home: None,
 			repository: None,
+			version: None,
 			edit_url: None,
 			logo: None,
 			favicon: None,
@@ -147,6 +149,15 @@ impl Site {
 	#[must_use]
 	pub fn repository(mut self, repository: impl Into<String>) -> Self {
 		self.repository = Some(repository.into());
+		self
+	}
+
+	/// The version these docs describe, such as `0.4`, shown beside the
+	/// name in every page's footer so a reader arriving from a search knows
+	/// which release a page is about.
+	#[must_use]
+	pub fn version(mut self, version: impl Into<String>) -> Self {
+		self.version = Some(version.into());
 		self
 	}
 

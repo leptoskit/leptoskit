@@ -482,7 +482,13 @@ fn site_footer(site: &Site, root: &str) -> HtmlElement {
 					site.home.clone().unwrap_or_else(|| at("index.html")),
 				)
 				.class("lk-site-footer-name")
-				.text(&site.title),
+				.text(&site.title)
+				// The version beside the name, as a lockup: "leptoskit 0.4".
+				.child_opt(site.version.as_ref().map(|version| {
+					html::span()
+						.class("lk-site-footer-version")
+						.text(format!(" {version}"))
+				})),
 		)
 		.child(
 			html::nav().attr("aria-label", "Site").child(
@@ -513,17 +519,29 @@ fn site_footer(site: &Site, root: &str) -> HtmlElement {
 		)
 }
 
-/// The page's Markdown, above the article; the script adds a copy button.
+/// The page's Markdown, above the article. The copy button is part of the
+/// page, holding its place unseen until the script finds a clipboard, so
+/// showing it moves nothing.
 fn page_tools(source: Option<&str>, root: &str) -> Option<HtmlElement> {
 	source.map(|source| {
 		let url = format!("{root}{source}");
-		html::div().class("lk-page-tools").child(
-			html::a()
-				.attr("href", &url)
-				.attr("data-lk-md", url)
-				.class("lk-edit lk-md-link")
-				.text("View Markdown"),
-		)
+		html::div()
+			.class("lk-page-tools")
+			.child(
+				html::button()
+					.attr("type", "button")
+					.class("lk-edit lk-copy-md")
+					.attr("data-lk-copy-md", &url)
+					.bool_attr("hidden", true)
+					.text("Copy Markdown"),
+			)
+			.child(
+				html::a()
+					.attr("href", &url)
+					.attr("data-lk-md", url)
+					.class("lk-edit lk-md-link")
+					.text("View Markdown"),
+			)
 	})
 }
 

@@ -573,14 +573,20 @@ impl<'d> Walker<'d, '_> {
 		// screen like prose rather than scrolling a long line out of sight.
 		// A block that draws with its columns (a tree, a table) keeps its
 		// shape.
+		let draws = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
 		let wraps = language.is_none()
-			&& !code.value.lines().any(|line| {
-				line.contains(|c: char| ('\u{2500}'..='\u{257f}').contains(&c) || c == '|')
-			});
+			&& !code
+				.value
+				.lines()
+				.any(|line| line.contains(|c: char| draws(c) || c == '|'));
+		// A tree drawn with box rules sets its lines close, so the vertical
+		// rules (taller than the mono's own glyphs) join from line to line.
+		let tree = code.value.contains(draws);
 
 		html::figure()
 			.attr("data-lang", lang)
 			.bool_attr("data-wrap", wraps)
+			.bool_attr("data-tree", tree)
 			.class("lk-code")
 			.child(head.child(copy))
 			.child(html::pre().child(body))
@@ -671,6 +677,18 @@ impl<'d> Walker<'d, '_> {
 					})
 			})
 			.collect::<Vec<_>>();
+		// A column holding sentences: in a wide table it keeps room for a few
+		// words a line, and the table scrolls, rather than every column
+		// starving it down to a word.
+		let prose = (0..labels.len())
+			.map(|column| {
+				rows.clone().skip(1).any(|row| {
+					row.children()
+						.and_then(|cells| cells.get(column))
+						.is_some_and(|cell| cell.to_string().trim().chars().count() > PROSE_VALUE)
+				})
+			})
+			.collect::<Vec<_>>();
 		// A two-column table that names things in code and says what each
 		// one is reads as a list on a phone: the name on a line of its own,
 		// and what it is under it at the column's full width, rather than in
@@ -695,9 +713,9 @@ impl<'d> Walker<'d, '_> {
 		self.in_table += 1;
 		let head = rows
 			.next()
-			.map(|row| self.row(row, &table.align, None, &fit, roles));
+			.map(|row| self.row(row, &table.align, None, (&fit, &prose), roles));
 		let body = rows
-			.map(|row| self.row(row, &table.align, Some(&labels), &fit, roles))
+			.map(|row| self.row(row, &table.align, Some(&labels), (&fit, &prose), roles))
 			.collect::<Vec<_>>();
 		self.in_table -= 1;
 		let role = |name: &'static str| roles.then_some(name);
@@ -734,7 +752,7 @@ impl<'d> Walker<'d, '_> {
 		row: &'d Node,
 		align: &[AlignKind],
 		labels: Option<&[String]>,
-		fit: &[bool],
+		(fit, prose): (&[bool], &[bool]),
 		roles: bool,
 	) -> HtmlNode {
 		let cells = row
@@ -750,6 +768,13 @@ impl<'d> Walker<'d, '_> {
 					Some(AlignKind::None) | None => None,
 				};
 
+				// A figure and its unit ("24.4 ms") stay on one line.
+				let figure = labels.is_some() && {
+					let text = cell.to_string();
+					let text = text.trim();
+					text.starts_with(|c: char| c.is_ascii_digit())
+						&& text.chars().count() <= FIGURE_VALUE
+				};
 				let children = self.children(cell, false);
 				self.prose(BOUNDARY);
 
@@ -765,6 +790,8 @@ impl<'d> Walker<'d, '_> {
 				element
 					.attr_opt("style", style)
 					.bool_attr("data-fit", fit.get(column).copied().unwrap_or(false))
+					.bool_attr("data-prose", prose.get(column).copied().unwrap_or(false))
+					.bool_attr("data-figure", figure)
 					.child(children)
 			})
 			.collect::<Vec<_>>();
@@ -991,6 +1018,12 @@ const COMPACT_VALUE: usize = 24;
 
 /// The longest single word that lets a table column shrink to fit it.
 const FIT_VALUE: usize = 14;
+
+/// The length, in characters, past which a table cell holds a sentence.
+const PROSE_VALUE: usize = 60;
+
+/// The longest figure with its unit ("24.4 ms", "1.2 MB/s") kept on a line.
+const FIGURE_VALUE: usize = 16;
 
 /// The longest inline code, without spaces, that never breaks: it fits the
 /// narrowest phone's column even under a reader's wider letter spacing.

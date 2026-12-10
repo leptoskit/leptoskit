@@ -131,19 +131,25 @@ const TREE_LINES: [(&str, usize); 4] = [
 /// The live example's code, as the source panel shows it.
 const SOURCE: &str = "let count = RwSignal::new(0);
 let shipped = count.get();
-let pop = Motion::enter(Pose::new().scale(1.35))
-  .spring(Spring::BOUNCY)
-  .key(shipped);
+let pop = Motion::enter(
+  Pose::new().scale(1.35),
+)
+.spring(Spring::BOUNCY)
+.key(shipped);
 
 View()
   .child(Heading(3, \"Little wins\"))
   .child(
-    Text(format!(\"{shipped} ideas shipped\"))
-      .motion(pop),
+    Text(format!(
+      \"{shipped} ideas shipped\"
+    ))
+    .motion(pop),
   )
   .child(
     Button(\"One more idea\")
-      .on_press(move || count.update(|n| *n += 1)),
+      .on_press(move || {
+        count.update(|n| *n += 1);
+      }),
   )";
 
 /// The example component's tree, a call a line.
@@ -156,6 +162,11 @@ const STAGE: &str = "stage";
 
 /// How much of the stage's scroll each change of platform takes.
 const CHANGE: f32 = 0.04;
+
+/// How much of it a label takes to swap: a few pixels of scroll, so a
+/// reader who stops anywhere sees one platform's words whole, never two
+/// sets half faded.
+const SWAP: f32 = CHANGE / 16.0;
 
 fn ms(millis: u64) -> Duration {
 	Duration::from_millis(millis)
@@ -187,7 +198,7 @@ fn while_on_stage(index: usize) -> Motion {
 		poses.extend([
 			(0.0, offstage(true)),
 			(arrive, offstage(true)),
-			(arrive + CHANGE / 2.0, Pose::REST),
+			(arrive + SWAP, Pose::REST),
 		]);
 	} else {
 		poses.push((0.0, Pose::REST));
@@ -195,7 +206,7 @@ fn while_on_stage(index: usize) -> Motion {
 
 	if index < last {
 		poses.extend([
-			(leave - CHANGE / 2.0, Pose::REST),
+			(leave - SWAP, Pose::REST),
 			(leave, offstage(false)),
 			(1.0, offstage(false)),
 		]);
@@ -594,7 +605,7 @@ fn hero() -> Element {
 								))
 								.child(link(
 									"hero-compare",
-									"Compared with React Native and Flutter →",
+									"How it compares →",
 									// The figures are on this page, with a link to how
 									// they were measured.
 									"#proof",
@@ -807,14 +818,14 @@ fn scenes() -> Element {
 			// still drawing itself.
 			let first = index == 0;
 			let device = device("stage", platform, (!first).then_some(index)).aria_hidden(true);
-			// A narrow caption breaks only before a part's dot, which then
-			// leads the next line, never inside "HTML and the DOM": a dot left
-			// at a line's end read as a dangling separator.
+			// The caption is punctuated as a sentence ("Web: HTML and the DOM,
+			// in production"), so a narrow one breaks after its colon or comma,
+			// never inside a part, and no line starts or ends on a bare dot.
 			let whole = |part: &str| part.replace(' ', "\u{a0}");
 			let caption = text(
 				&format!("{id}-caption"),
 				&format!(
-					"{} ·\u{a0}{} ·\u{a0}{}",
+					"{}: {}, {}",
 					whole(platform.name),
 					whole(platform.toolkit),
 					whole(platform.status)
@@ -1304,9 +1315,10 @@ fn cloud(mode: Mode) -> Element {
 			(
 				"Or let us run it.",
 				"`leptoskit cloud launch` builds the same app on LeptosKit Cloud, with managed Postgres, \
-					 HTTPS, and scale to zero. It’s an early pilot, and leaving takes one command.",
-				"About LeptosKit Cloud →",
-				"/docs/guide/41-leptoskit-cloud.html",
+					 HTTPS, and scale to zero. It’s an invite-only pilot for now, and leaving takes \
+					 one command.",
+				"Join the pilot →",
+				"/docs/guide/41-leptoskit-cloud.html#join-the-pilot",
 			),
 		),
 		Mode::Hosted => (
@@ -1546,19 +1558,25 @@ mod tests {
 				SOURCE,
 				let count = RwSignal::new(0);
 				let shipped = count.get();
-				let pop = Motion::enter(Pose::new().scale(1.35))
-					.spring(Spring::BOUNCY)
-					.key(shipped);
+				let pop = Motion::enter(
+					Pose::new().scale(1.35),
+				)
+				.spring(Spring::BOUNCY)
+				.key(shipped);
 
 				View()
 					.child(Heading(3, "Little wins"))
 					.child(
-						Text(format!("{shipped} ideas shipped"))
-							.motion(pop),
+						Text(format!(
+							"{shipped} ideas shipped"
+						))
+						.motion(pop),
 					)
 					.child(
 						Button("One more idea")
-							.on_press(move || count.update(|n| *n += 1)),
+							.on_press(move || {
+								count.update(|n| *n += 1);
+							}),
 					)
 			);
 			assert_eq!(example.children.len(), 3);

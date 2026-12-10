@@ -746,29 +746,27 @@ html {
 #site #preview-nojs {
 	display: none;
 }
+/* The docs' Copy button, drawn the same: an inked frame on paper in the
+ * body face, so copying looks one way across the site. */
 #hero-install-copy {
 	flex: none;
 	/* As wide as "Copied", so the command beside it doesn't rewrap when the
 	 * label changes. */
-	min-width: 4.8em;
+	min-width: 5.2em;
 	text-align: center;
-	margin: -0.3rem -0.4rem -0.3rem 0.2rem;
-	padding: 0.3rem 0.5rem;
-	border: 0;
+	margin: -0.25rem -0.4rem -0.25rem 0.2rem;
+	padding: 0.2rem 0.6rem;
+	border: 1.5px solid var(--sk-ink);
 	border-radius: var(--sk-wobbly-small);
-	background: none;
-	/* Coral deepened toward ink, like the prompt: 4.5:1 and up on the
-	 * sunken fill. */
-	color: color-mix(in oklch, var(--ember-text) 78%, var(--sk-ink));
-	font: inherit;
-	text-decoration: underline wavy var(--ember) 1.5px;
-	text-underline-offset: 0.3em;
+	background: var(--sk-paper);
+	color: var(--sk-ink);
+	font: 400 0.85rem/1.3 var(--body);
 	cursor: pointer;
 }
 @media (hover: hover) {
-	/* Ink on the wash: coral on a sun wash falls under 4.5:1 in dark. */
 	#hero-install-copy:hover {
-		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		border-color: var(--sk-coral);
+		background: color-mix(in srgb, var(--sk-sun) 28%, var(--sk-paper));
 		color: var(--sk-ink);
 	}
 }
@@ -2677,9 +2675,17 @@ noscript {
 	#header:has(#brand:focus-visible, #header-actions :focus-visible) {
 		top: 0;
 	}
-	#header-actions {
-		grid-column: 2;
+	/* The top row's buttons span the whole row, ending at the gutter, so
+	 * the second column is only as wide as "Get started" and the links
+	 * beside it keep the rest. */
+	#brand {
+		grid-column: 1;
 		grid-row: 1;
+	}
+	#header-actions {
+		grid-column: 1 / -1;
+		grid-row: 1;
+		justify-self: end;
 		gap: 1rem;
 	}
 	/* The links keep one row; where they don't fit it scrolls sideways,
@@ -2815,12 +2821,26 @@ noscript {
 		gap: var(--nav-gap);
 		font-size: 0.95rem;
 	}
+	/* On a phone the drawing comes straight after the two buttons, where
+	 * it peeks above the fold; the install line, the version and the links
+	 * close the hero under it. The copy's blocks join the hero's own
+	 * column for that, keeping their spacing. */
 	#hero {
 		padding: 2.5rem 0 1rem;
-		gap: 0.5rem;
+		gap: 1.25rem;
 	}
 	#hero-copy {
-		gap: 1.25rem;
+		display: contents;
+	}
+	#hero-fan {
+		order: 1;
+	}
+	#hero-install,
+	#hero-note {
+		order: 2;
+	}
+	#hero-install {
+		margin-top: 0;
 	}
 	#hero-eyebrow {
 		font-size: 0.8125rem;
@@ -2917,11 +2937,16 @@ noscript {
 	#footer-tagline {
 		white-space: normal;
 	}
-	/* Two even columns of links instead of ragged rows. */
+	/* Two even columns of links instead of ragged rows. Each column takes
+	 * its share of the width at most, so wider letter and word spacing
+	 * wraps a link rather than pushing it past the gutter. */
 	#footer-list {
 		display: grid;
-		grid-template-columns: repeat(2, max-content);
+		grid-template-columns: repeat(2, minmax(0, max-content));
 		column-gap: 2.5rem;
+	}
+	#footer-links a {
+		overflow-wrap: anywhere;
 	}
 }
 @media (prefers-reduced-motion: reduce) {

@@ -167,7 +167,6 @@
 - [Replaying crashes with traces](guide/43-trace-replay.md)
 - [Linting](guide/23-linting.md)
 - [Formatting](guide/12-formatting.md)
-- [Writing docs](guide/14-writing-docs.md)
 
 # Shipping and production
 
@@ -192,4 +191,8 @@
 - [CSS and Tailwind coverage](reference/css-coverage.md)
 - [Configuration schema](reference/schemas.md)
 - [RPC wire (LKW v1 and JSON)](rpc/wire.md)
+
+# Contributing
+
+- [Writing docs](guide/14-writing-docs.md)
 - [Brand](brand.md)

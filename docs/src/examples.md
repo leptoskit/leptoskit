@@ -1,6 +1,6 @@
 # Examples
 
-Every example on this page is the real web build of an app from the leptoskit repository, running in your browser: tap, type, scroll, and navigate in it. Each screen is one Rust function that returns a tree of leptoskit components, styled with Tailwind classes, and the same functions draw real native widgets on the other platforms.
+Every example on this page is the real web build of an app from the leptoskit repository, running in your browser: tap, type, scroll, and navigate in it. Each screen is one Rust function that returns a tree of leptoskit components, styled with Tailwind classes, and the same functions draw real native widgets on the other platforms. To write one of your own without installing anything, the [playground](https://leptoskit.dev/play/) compiles and runs a component in your browser.
 
 Switch a player to **AppKit** to see that screen drawn natively instead: real AppKit views, rendered offscreen at 2x by the [`leptoskit_appkit`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_appkit) backend crate, with layout from [`leptoskit_yoga`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_yoga). Text is an `NSTextField`, and buttons are AppKit controls. The phone screens use a 390×844 viewport. Both the backend crates and the generated macOS, iOS, Android, Linux, and Windows apps draw all built-in controls; see [platforms](platforms/readme.md#generated-apps-and-backend-crates).
 

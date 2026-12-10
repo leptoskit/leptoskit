@@ -9,6 +9,17 @@ This page takes you from the first deploy to the commands you run every day. Two
 - [Plans, invites, and billing](cloud/billing.md): invite-only clouds, and paid plans through Stripe or Solana Subscriptions with a hard spend cap.
 - [Managed Postgres](cloud/postgres.md): the database tiers, backups, and what happens when an idle environment hibernates.
 
+## Join the pilot
+
+LeptosKit Cloud is an invite-only pilot for now. An invite-only cloud lets you sign in, and lets your account create projects once it has been admitted. With an invite code from an operator, redeem it after you sign in:
+
+```sh
+lk cloud login
+lk cloud invite redeem lki_01234567_89abcdef0123456789abcdef01234567
+```
+
+No code yet? `lk cloud waitlist join` takes a place in the queue with the email address you verified when you signed in, and you get a mail there when you are let in. [Invite-only clouds](cloud/billing.md#invite-only-clouds) has the details. Until then, [Self-hosting a server](24-deploying.md) ships the same app to machines you own.
+
 ## Choosing a deployment track
 
 leptoskit keeps deployment simple with two primary tracks:
