@@ -346,7 +346,7 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 	// The plan after the steps, on its own card, as on Welcome; an operator
 	// of a cloud that takes no payment is linked to the grant it names, as
 	// Billing links it.
-	let grant = (plan.sells == Some(false) && plan.operator.is_some()).then(|| {
+	let grant = (plan.sells == Some(false) && plan.operator).then(|| {
 		super::billing::grant_link(
 			&console,
 			organization,

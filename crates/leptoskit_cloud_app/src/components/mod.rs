@@ -892,9 +892,12 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 pub(crate) fn plan_terms_and(terms: &crate::data::PlanTerms, more: Vec<Element>) -> Element {
 	// The way past a free plan is a paid one only where the cloud sells
 	// one.
-	let no_charge = match (terms.sells, &terms.operator) {
+	let no_charge = match (terms.sells, &terms.organization) {
 		(Some(true), _) => crate::data::NO_CHARGE.to_owned(),
-		(Some(false), Some(organization)) => crate::data::no_charge_granted_by_you(organization),
+		(Some(false), Some(organization)) if terms.operator => {
+			crate::data::no_charge_granted_by_you(organization)
+		}
+		(Some(false), Some(organization)) => crate::data::no_charge_granted(organization),
 		(Some(false), None) => crate::data::NO_CHARGE_GRANTED.to_owned(),
 		(None, _) => crate::data::NO_CHARGE_PLAIN.to_owned(),
 	};

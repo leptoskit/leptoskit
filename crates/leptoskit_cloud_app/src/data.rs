@@ -62,10 +62,12 @@ pub struct PlanTerms {
 	/// knows: the way past [`USED_UP`] is then a paid plan, and otherwise
 	/// one the cloud's operators grant.
 	pub sells: Option<bool>,
-	/// The organisation's name, where the person reading is one of this
-	/// cloud's operators, who grant its other plans themselves where it
-	/// takes no payment.
-	pub operator: Option<String>,
+	/// The organisation's name, once the page knows it, so the way to
+	/// another plan names it as Billing does.
+	pub organization: Option<String>,
+	/// Whether the person reading is one of this cloud's operators, who
+	/// grant its other plans themselves where it takes no payment.
+	pub operator: bool,
 }
 
 impl PlanTerms {
@@ -74,7 +76,8 @@ impl PlanTerms {
 	#[must_use]
 	pub fn for_operator(self, operator: bool, organization: &str) -> Self {
 		Self {
-			operator: operator.then(|| organization.to_owned()),
+			organization: Some(organization.to_owned()),
+			operator,
 			..self
 		}
 	}
@@ -173,7 +176,8 @@ pub fn plan_terms(
 			included: None,
 			unpaid: grant.unbilled,
 			sells,
-			operator: None,
+			organization: None,
+			operator: false,
 		};
 	}
 
@@ -196,7 +200,8 @@ pub fn plan_terms(
 				.map(|currency| crate::screens::billing::money(currency, plan.included_usage)),
 			unpaid: true,
 			sells,
-			operator: None,
+			organization: None,
+			operator: false,
 		},
 		// A paid plan: its price is in the headline, its usage on Billing.
 		Some(_) => PlanTerms {
@@ -206,7 +211,8 @@ pub fn plan_terms(
 			included: None,
 			unpaid: false,
 			sells,
-			operator: None,
+			organization: None,
+			operator: false,
 		},
 		// The console can't tell yet; a new organisation's plan is free.
 		None => PlanTerms {
@@ -216,7 +222,8 @@ pub fn plan_terms(
 			included: None,
 			unpaid: true,
 			sells,
-			operator: None,
+			organization: None,
+			operator: false,
 		},
 	}
 }
