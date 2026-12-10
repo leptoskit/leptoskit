@@ -307,6 +307,12 @@ fn text(id: &str, content: &str) -> Element {
 	Text(content).id(id)
 }
 
+/// A paragraph of plain prose: a `<p>` on the web, so a screen reader's
+/// move-by-paragraph stops at it.
+fn paragraph(id: &str, content: &str) -> Element {
+	prose(content).id(id)
+}
+
 /// Prose with commands and file names in it: each `` `…` `` part is set as
 /// code (`data-code`), so `leptoskit infra` reads as a command, not as a word that
 /// starts with a capital I.
@@ -399,6 +405,7 @@ pub fn screen(mode: Mode) -> Element {
 				.child(hero())
 				.child(stage())
 				.child(studio())
+				.child(proof())
 				.child(workflow())
 				.child(capabilities())
 				.child(cloud(mode))
@@ -439,7 +446,7 @@ fn header(mode: Mode) -> Element {
 				.child(link("nav-docs", "Docs", "/docs/"))
 				.child(link("nav-examples", "Examples", "/docs/examples.html"))
 				.child(link("nav-tree", "Platforms", "#tree"))
-				.child(link("nav-toolkit", "Live demo", "#toolkit"))
+				.child(link("nav-toolkit", "Live demo", "#studio-board"))
 				.child(link("nav-features", "Features", "#capabilities"))
 				.child(link("nav-cloud", "Deploy", "#cloud"))
 				// Phones drop GitHub from the buttons above; it stays in
@@ -519,7 +526,7 @@ fn hero() -> Element {
 					),
 				)
 				.child(
-					text(
+					paragraph(
 						"hero-description",
 						"Write your interface once, as one tree of components, and watch it \
 						 become real native widgets on every screen — with the backend and the \
@@ -591,10 +598,20 @@ fn hero() -> Element {
 						// Where the platforms stand, in a line, for a reader
 						// who only skims the first screen; each scene's caption
 						// and the first link say more.
-						.child(Text(format!(
-							"Version {} · Web in production, native in development · Unlicense",
-							release()
-						)))
+						// The version leads to its release notes.
+						.child(
+							View()
+								.role(Role::Paragraph)
+								.id("hero-version")
+								.child(link(
+									"hero-release",
+									&format!("Version {}", release()),
+									&format!("{REPOSITORY}/releases"),
+								))
+								.child(Text(
+									" · Web in production, native in development · Unlicense",
+								)),
+						)
 						.child(
 							View()
 								.id("hero-links")
@@ -894,7 +911,7 @@ fn ticker() -> Element {
 		.child(link(
 			"ticker-skip",
 			"Skip to the live example ↓",
-			"#toolkit",
+			"#studio-board",
 		))
 }
 
@@ -932,7 +949,7 @@ fn studio() -> Element {
 							"This example needs JavaScript to count. The docs and every link \
 							 work without it.",
 						))
-						.child(text(
+						.child(paragraph(
 							"preview-note",
 							"It runs in your browser with WebAssembly and changes only local \
 							 state. Native builds draw the same tree with their platform’s widgets. \
@@ -976,30 +993,29 @@ fn studio() -> Element {
 						.child(link("edit-code", "Open the playground →", "/play/")),
 				),
 		)
-		.child(proof())
 }
 
 /// Three figures from the benchmarks page, with the frameworks they were
 /// measured against and the row where leptoskit is behind, so the proof is
-/// a measurement rather than a claim. A line breaks only before a dot,
-/// which leads the next line.
+/// a measurement rather than a claim. A line breaks only after a comma,
+/// so no separator is left at the start or end of a line.
 fn proof() -> Element {
 	let mut figures = View().role(Role::List).id("proof-figures");
 	for (index, (value, label, against)) in [
 		(
 			"108 ms",
 			"for leptoskit to put 1,000 cards on the screen.",
-			"React\u{a0}Native\u{a0}745 ·\u{a0}Lynx\u{a0}443 ·\u{a0}Flutter\u{a0}253\u{a0}ms",
+			"React\u{a0}Native\u{a0}745, Lynx\u{a0}443, Flutter\u{a0}253\u{a0}ms",
 		),
 		(
 			"5 ms/s",
 			"of stutter in leptoskit while 300 numbers change on every frame.",
-			"React\u{a0}Native\u{a0}478 ·\u{a0}Lynx\u{a0}130 ·\u{a0}Flutter\u{a0}579\u{a0}ms/s",
+			"React\u{a0}Native\u{a0}478, Lynx\u{a0}130, Flutter\u{a0}579\u{a0}ms/s",
 		),
 		(
 			"0 ms/s",
 			"of stutter in leptoskit’s native scroll while your code is busy.",
-			"React\u{a0}Native\u{a0}314 ·\u{a0}Lynx\u{a0}579 ·\u{a0}Flutter\u{a0}342\u{a0}ms/s",
+			"React\u{a0}Native\u{a0}314, Lynx\u{a0}579, Flutter\u{a0}342\u{a0}ms/s",
 		),
 	]
 	.into_iter()
@@ -1015,23 +1031,19 @@ fn proof() -> Element {
 				.child(text(&format!("proof-{index}-against"), against)),
 		);
 	}
+	// A numbered section of its own, which the hero's "How it compares"
+	// leads to: how it was measured, the figures, then how to read them.
 	View()
 		.id("proof")
-		// A heading of the page's own level, so a list of headings shows the
-		// benchmarks the hero's "How it compares" leads to, not only the
-		// demo above them; CSS keeps its size a step under a section title.
-		.child(Heading(2, "Measured on a phone, not promised.").id("proof-title"))
+		.child(intro(
+			"proof-intro",
+			"03 / Benchmarks",
+			"Measured on a phone,\nnot promised.",
+			"The same app, built the idiomatic way in each framework and timed from screen \
+			 recordings on an Android\u{a0}16 phone: medians of five runs, \
+			 1\u{a0}November\u{a0}2026.",
+		))
 		.child(figures)
-		// How it was measured, then how to read it: two paragraphs, which
-		// wide screens set side by side.
-		.child(
-			prose(
-				"The same app, built the idiomatic way in each framework and timed from screen \
-				 recordings on an Android\u{a0}16 phone: medians of five runs, \
-				 1\u{a0}November\u{a0}2026.",
-			)
-			.id("proof-note"),
-		)
 		.child(
 			prose(
 				"Stutter is milliseconds late per second of motion; under 5 feels smooth. Not \
@@ -1107,7 +1119,10 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 					)
 				})),
 		)
-		.child(Text("Big things start with one small, well-made thing.").id("demo-description"))
+		.child(paragraph(
+			"demo-description",
+			"Big things start with one small, well-made thing.",
+		))
 		.child(
 			Button("One more idea  +")
 				.id("demo-increment")
@@ -1201,7 +1216,7 @@ fn workflow() -> Element {
 		.id("workflow")
 		.child(intro(
 			"workflow-intro",
-			"03 / Workflow",
+			"04 / Workflow",
 			"From a blank file\nto a living app.",
 			"Three commands, from an empty folder to an app people use. The install above also \
 			 adds `lk`, a short name for `leptoskit` that some guides use.",
@@ -1296,7 +1311,7 @@ fn capabilities() -> Element {
 		.id("capabilities")
 		.child(intro(
 			"capabilities-intro",
-			"04 / Features",
+			"05 / Features",
 			"Bring the idea.\nThe rest is here.",
 			"Explore the toolkit, choose the features your app needs, and leave the rest out.",
 		))
@@ -1364,7 +1379,7 @@ fn cloud(mode: Mode) -> Element {
 		.id("cloud")
 		.child(intro(
 			"cloud-intro",
-			"05 / Deploy",
+			"06 / Deploy",
 			"Your app.\nYour choice of cloud.",
 			description,
 		))

@@ -651,6 +651,7 @@ Deno.test({
 	async fn() {
 		for (
 			const path of [
+				"/docs/components/index.html",
 				"/docs/components/forms.html",
 				"/docs/components/overlays.html",
 				"/docs/components/navigation.html",

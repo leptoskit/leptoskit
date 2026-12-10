@@ -1150,8 +1150,10 @@ fn words_of(code: &str, breaks: bool) -> Vec<HtmlNode> {
 /// inside a hyphenated word (never in a flag such as `--allow-destructive`),
 /// and after a `_` between two
 /// long words of a long name (`leptoskit_` / `platform`), never at either
-/// end. A call's `(` stays with its name; a long argument may start the
-/// next line (`.option_item(` / `SelectOption)`).
+/// end. A call's `(` stays with its name; a long argument, or any argument
+/// after a long name, may start the next line (`.option_item(` /
+/// `SelectOption)`). An attribute selector may too (`input` /
+/// `[type="hidden"]`), and a quoted value after its `=`.
 fn breakable(code: &str) -> Vec<HtmlNode> {
 	let characters = code.chars().collect::<Vec<_>>();
 	let word = |character: &char| character.is_alphanumeric();
@@ -1171,6 +1173,16 @@ fn breakable(code: &str) -> Vec<HtmlNode> {
 			.map_or(0, |space| space + 1);
 		characters[start] == '-'
 	};
+	// The length of the name a call's `(` at `at` follows: a long one
+	// (`ActivityIndicator(` / `running)`) may leave its argument for the
+	// next line, a short one (`.size(12)`) keeps it.
+	let call_name = |at: usize| {
+		characters[..at]
+			.iter()
+			.rev()
+			.take_while(|c| word(c) || **c == '_')
+			.count()
+	};
 	// The length of the word starting at `at`.
 	let word_after_here = |at: usize| characters[at..].iter().take_while(|c| word(c)).count();
 	let can_break = |at: usize| {
@@ -1183,7 +1195,11 @@ fn breakable(code: &str) -> Vec<HtmlNode> {
 				.is_none_or(|after| !word(after) && *after != '(' && *after != '_');
 		(here == '.' && !matches!(before, '.' | '/') && !extension)
 			|| matches!(before, ',' | '/' | '|')
-			|| (before == '(' && word_after_here(at) >= 8)
+			|| (before == '('
+				&& (word_after_here(at) >= 8
+					|| (call_name(at - 1) >= 8 && characters.len() - at >= 7)))
+			|| (here == '[' && word(&before) && characters.len() - at >= 8)
+			|| (before == '=' && here == '"')
 			|| (before == '-' && at >= 2 && word(&characters[at - 2]) && word(&here) && !flag(at))
 			|| (before == ':' && at >= 2 && characters[at - 2] == ':' && here != ':')
 			|| (before == '_'

@@ -137,3 +137,7 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - Installation ends with the next step, "Running the examples" is its own page, long paragraphs in Sign-in, Creating a project and the Platform overview are lists, and searching "signal" finds Screen state.
 - Search fills a short window; tab lists are named; the landing's benchmarks have their own heading and say which figures are leptoskit's.
 - Landing: opaque header, the hero's one-sentence eyebrow in sentence case, even hero spacing, a phone row of links that rests on whole links, the wordmark kept at 320px, and no dimming on press.
+- Tables that missed their column by a few pixels are set tight before they scroll (a size smaller, names breaking at more seams), so at 1440 only the real matrices scroll.
+- Dark: bold and the current chapter are a straight sun stroke rather than a brown wash, and the landing's feature cards keep one lightness of their own hue.
+- Landing: the benchmarks are their own numbered section, the version links to its release notes, comparison lines use commas, the demo jumps land on the card, stage captions sit on their tile's fill, workflow steps stay level, and ledes are real paragraphs.
+- Docs: heading "#" links are hidden on touch screens, the examples index comes first with the studios linked from their component pages, the docs-home cards follow the sidebar, searching "pricing" finds billing, and forced colours keep the contents bar and code chips outlined.

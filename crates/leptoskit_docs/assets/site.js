@@ -375,7 +375,9 @@
 	// phone. Where a table has the room, its code stays whole instead: first
 	// every command up to 40 characters on one line (`data-whole="all"`),
 	// else only its names whole (`data-whole="names"`); a table that would
-	// then scroll keeps its seams.
+	// then scroll keeps its seams. One that scrolls even so is set tight
+	// (`data-tight`): a size smaller, its names breaking at their seams too,
+	// so a table that misses the column by a few pixels fits it.
 	const tableScrollers = scrollers.filter(({ box }) =>
 		box.classList.contains("lk-table")
 	);
@@ -391,10 +393,14 @@
 	const wider = ({ scroller }) =>
 		scroller.scrollWidth > scroller.clientWidth + 1;
 	const keepWhole = () => {
-		for (const { box } of tableScrollers) box.removeAttribute("data-whole");
-		let roomy = tableScrollers.filter((table) =>
-			scrolls(table) && !wider(table)
-		);
+		for (const { box } of tableScrollers) {
+			box.removeAttribute("data-whole");
+			box.removeAttribute("data-tight");
+		}
+		const scrolling = tableScrollers.filter(scrolls);
+		const tight = scrolling.filter(wider);
+		let roomy = scrolling.filter((table) => !tight.includes(table));
+		for (const { box } of tight) box.setAttribute("data-tight", "");
 		for (const level of ["all", "names"]) {
 			for (const { box } of roomy) box.setAttribute("data-whole", level);
 			roomy = roomy.filter(wider);
@@ -871,6 +877,12 @@
 			reactive: ["Screen state"],
 			reactivity: ["Screen state"],
 			state: ["Screen state"],
+			pricing: ["Plans, invites, and billing"],
+			price: ["Plans, invites, and billing"],
+			prices: ["Plans, invites, and billing"],
+			plans: ["Plans, invites, and billing"],
+			billing: ["Plans, invites, and billing"],
+			cost: ["Plans, invites, and billing"],
 		};
 		// Each sign-in provider's page answers its name, with or without
 		// "sign in" or "login" around it.
@@ -1126,7 +1138,9 @@
 					});
 					continue;
 				}
-				let score = named ? 10 : 0;
+				// The API reference's entry for a name comes before a guide's
+				// table that also lists it.
+				let score = named ? (entry.url.includes("reference/") ? 11 : 10) : 0;
 				for (const term of terms) {
 					const inTitle = Math.max(
 						best(title, term),

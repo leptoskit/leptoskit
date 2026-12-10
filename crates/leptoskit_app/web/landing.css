@@ -223,7 +223,7 @@ a:focus-visible, button:focus-visible {
 /* From about 40px the drawn face's own spacing reads loose: display
  * titles track a hair tighter, as the lockup does. */
 #site
-	:is(#hero-title, #stage-intro-title, #studio-intro-title, #workflow-intro-title, #capabilities-intro-title, #cloud-intro-title, #start-title) {
+	:is(#hero-title, #stage-intro-title, #studio-intro-title, #proof-intro-title, #workflow-intro-title, #capabilities-intro-title, #cloud-intro-title, #start-title) {
 	letter-spacing: -0.01em;
 }
 /* Every heading takes its leading from the shared scale, and wraps into
@@ -799,11 +799,33 @@ html {
 	color: var(--quiet);
 	font-size: 0.95rem;
 }
-#hero-note > span,
+#hero-note > p,
 #hero-links > a,
 #hero-links > a > span {
 	flex-shrink: 1;
 	min-width: 0;
+}
+/* The version is a link to its release notes, quiet as the line it
+ * starts. */
+#hero-version {
+	display: block;
+}
+#hero-version > span,
+#hero-release > span {
+	display: inline;
+}
+#hero-release {
+	display: inline;
+	color: inherit;
+	text-decoration: underline 1px;
+	text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+	text-underline-offset: 0.25em;
+}
+@media (hover: hover) {
+	#hero-release:hover {
+		color: var(--ink);
+		text-decoration-color: currentColor;
+	}
 }
 #hero-links {
 	flex: 1 1 100%;
@@ -1358,6 +1380,7 @@ html {
 }
 #stage-intro-eyebrow,
 #studio-intro-eyebrow,
+#proof-intro-eyebrow,
 #workflow-intro-eyebrow,
 #capabilities-intro-eyebrow,
 #cloud-intro-eyebrow {
@@ -1369,6 +1392,7 @@ html {
 }
 #stage-intro-title,
 #studio-intro-title,
+#proof-intro-title,
 #workflow-intro-title,
 #capabilities-intro-title,
 #cloud-intro-title {
@@ -1382,6 +1406,7 @@ html {
 }
 #stage-intro-description,
 #studio-intro-description,
+#proof-intro-description,
 #workflow-intro-description,
 #capabilities-intro-description,
 #cloud-intro-description {
@@ -1513,12 +1538,10 @@ html {
 		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
 }
 /* On the dark paper a strong tint turns warm hues to mud (coral turns
- * brown, so the Motion card takes a coral pink there, a hue apart from
- * the Agents card's pink beside it, and sun turns olive, so the
- * Sign-in card takes only a trace of it). A dark scene takes its hue at
- * 14% (warm ones less, --dark-tint), like the feature cards, plus a soft
- * glow behind the device and the hue in the dot grid, so the stage still
- * changes colour as it turns. */
+ * brown, sun turns olive), so a dark scene takes its hue at 14% (warm
+ * ones less, --dark-tint), plus a soft glow behind the device and the hue
+ * in the dot grid, so the stage still changes colour as it turns. The
+ * feature cards take one lightness of their own hue (--hue). */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) #scenes > div {
 		background:
@@ -1537,22 +1560,9 @@ html {
 			var(--sk-paper)
 		);
 	}
-	:root:not([data-theme="light"]) #feature-motion {
-		background-color: color-mix(
-			in oklch,
-			color-mix(in oklch, var(--sk-coral) 50%, var(--sk-pink)) 15%,
-			var(--paper)
-		);
-	}
-	:root:not([data-theme="light"]) #feature-identity {
-		background-color: color-mix(in oklch, var(--amber) 5%, var(--paper));
-	}
-	:root:not([data-theme="light"]) #feature-confidence {
-		background-color: color-mix(
-			in oklch,
-			var(--sk-pink) 15%,
-			var(--paper)
-		);
+	:root:not([data-theme="light"])
+		:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
+		background-color: oklch(0.275 0.034 var(--hue));
 	}
 }
 :root[data-theme="dark"] #scenes > div {
@@ -1572,22 +1582,9 @@ html {
 		var(--sk-paper)
 	);
 }
-:root[data-theme="dark"] #feature-motion {
-	background-color: color-mix(
-		in oklch,
-		color-mix(in oklch, var(--sk-coral) 50%, var(--sk-pink)) 15%,
-		var(--paper)
-	);
-}
-:root[data-theme="dark"] #feature-identity {
-	background-color: color-mix(in oklch, var(--amber) 5%, var(--paper));
-}
-:root[data-theme="dark"] #feature-confidence {
-	background-color: color-mix(
-		in oklch,
-		var(--sk-pink) 15%,
-		var(--paper)
-	);
+:root[data-theme="dark"]
+	:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
+	background-color: oklch(0.275 0.034 var(--hue));
 }
 /* Each platform gets a world of its own colour. */
 /* On dark paper a little yellow reads as olive, so the web's world and the
@@ -1614,7 +1611,9 @@ html {
 }
 #scene-windows {
 	--tint: var(--sk-coral);
-	--dark-tint: 9%;
+	/* Coral on dark paper is brown: a rose keeps it lit. */
+	--tint-dark: color-mix(in oklab, var(--sk-coral) 50%, var(--sk-pink));
+	--dark-tint: 11%;
 }
 #scene-linux {
 	--tint: color-mix(in oklab, var(--sk-sun) 50%, var(--sk-mint));
@@ -1646,6 +1645,31 @@ html {
 	justify-content: center;
 	text-wrap: balance;
 	color: var(--ink);
+	/* The tile's own fill, without its dots, behind the words, so no dot
+	 * lands beside a word and reads as a full stop. */
+	padding: 0.1em 0.5em;
+	border-radius: 0.4em;
+	background: color-mix(
+		in oklch,
+		var(--tint) var(--tint-amount, 24%),
+		var(--sk-paper)
+	);
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) [id^="scene-"][id$="-caption"] {
+		background: color-mix(
+			in oklch,
+			var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
+			var(--sk-paper)
+		);
+	}
+}
+:root[data-theme="dark"] [id^="scene-"][id$="-caption"] {
+	background: color-mix(
+		in oklch,
+		var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
+		var(--sk-paper)
+	);
 }
 /* The sentence naming each platform's widgets reads as prose. */
 [id^="scene-"][id$="-widgets"] {
@@ -2063,26 +2087,20 @@ html {
 
 /* These follow sections on the same paper, which already end with a
  * section's space, so they only add their own below. */
-#workflow, #capabilities {
+#proof, #workflow, #capabilities {
 	width: min(1320px, 90%);
 	margin: 0 auto;
 	padding: 0 0 var(--space-section);
 	gap: var(--space-stack);
 }
-#workflow-intro, #capabilities-intro {
+#proof-intro, #workflow-intro, #capabilities-intro {
 	max-width: 680px;
 	gap: 1.25rem;
 }
 /* The steps sit right above the cards: they share the cards' columns. */
-/* Measured: three figures from the benchmarks page under a drawn rule,
- * the frameworks they were measured against, and the fine print. */
-#proof {
-	gap: 1.5rem;
-	padding-top: var(--space-stack);
-}
-#proof-title {
-	font-size: 1.6rem;
-}
+/* Measured: how, then three figures from the benchmarks page under a
+ * drawn rule, the frameworks they were measured against, and how to read
+ * them. */
 #proof-figures {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2130,7 +2148,6 @@ html {
 	color: var(--quiet);
 	font: 0.875rem/1.5 var(--code);
 }
-#proof-note,
 #proof-caveat {
 	/* About 64 characters a line, as the docs' prose. */
 	max-width: 31rem;
@@ -2138,9 +2155,9 @@ html {
 	font-size: 0.95rem;
 	line-height: 1.65;
 }
-/* Under the figures' columns, the fine print's two paragraphs take the
- * first two and its link the third, level with their first lines, so no
- * column of the grid stands empty under them. */
+/* Under the figures' columns, how to read them takes the first two and
+ * its link the third, level with its first line, so no column of the
+ * grid stands empty under them. */
 @media (min-width: 900px) {
 	#proof {
 		display: grid;
@@ -2148,30 +2165,17 @@ html {
 		column-gap: var(--columns-gap);
 		align-items: start;
 	}
-	#proof-title,
+	#proof-intro,
 	#proof-figures {
 		grid-column: 1 / -1;
 	}
-	#proof-note,
 	#proof-caveat {
 		grid-row: 3;
-		max-width: none;
-	}
-	#proof-note {
-		grid-column: 1;
-	}
-	#proof-caveat {
-		grid-column: 2;
-	}
-}
-@media (max-width: 899px) {
-	#proof-caveat {
-		margin-top: -0.75rem;
+		grid-column: 1 / span 2;
 	}
 	#proof-link {
 		grid-row: 3;
 		grid-column: 3;
-		margin-top: -0.4rem;
 	}
 }
 #proof-link {
@@ -2190,6 +2194,25 @@ html {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 3rem var(--columns-gap);
+}
+/* Side by side, the steps share their lines, as the figures do: a title
+ * that wraps moves the commands, descriptions, and links in the row down
+ * with it, so they stay level. */
+@supports (grid-template-rows: subgrid) {
+	@media (min-width: 701px) {
+		#workflow-steps > li {
+			display: grid;
+			grid-row: span 6;
+			grid-template-rows: subgrid;
+			align-content: start;
+		}
+		#workflow-steps > li > :is([id$="-command"], [id$="-link"]) {
+			justify-self: start;
+		}
+		#workflow-steps > li > [id$="-link"] {
+			align-self: end;
+		}
+	}
 }
 [id^="step-0"][id$="-rule"] {
 	height: 9px;
@@ -2330,22 +2353,30 @@ html {
 	line-height: 1.7;
 }
 /* Every card has a faint tint of its own, from the stage's palette, so
- * none looks picked out at random. */
+ * none looks picked out at random. On dark paper a mix with the paper
+ * turns the warm hues to brown and maroon, so there each card is one
+ * lightness and strength of its own hue (--hue), and Agents' pink leans
+ * cool, away from Motion's coral. */
 #feature-data {
+	--hue: 250;
 	background-color: color-mix(in oklch, var(--sk-sky) 12%, var(--paper));
 }
 #feature-live {
+	--hue: 180;
 	background-color: color-mix(in oklch, var(--sk-mint) 13%, var(--paper));
 }
 #feature-native {
+	--hue: 300;
 	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
 }
 #feature-identity {
+	--hue: 85;
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
 /* Motion takes a peach (coral warmed by sun), so it never reads as the
  * Agents card's pink beside it. */
 #feature-motion {
+	--hue: 40;
 	background-color: color-mix(
 		in oklch,
 		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
@@ -2353,6 +2384,7 @@ html {
 	);
 }
 #feature-confidence {
+	--hue: 335;
 	background-color: color-mix(in oklch, var(--sk-pink) 12%, var(--paper));
 }
 
@@ -3027,6 +3059,16 @@ noscript {
 		scroll-snap-type: x mandatory;
 		scroll-padding-inline: 1.25rem;
 	}
+	/* A row that scrolls would leave the stroke stranded at its start, so
+	 * here a wider gap alone parts the site's pages from the sections. */
+	#nav-tree::before,
+	#nav-repository::before {
+		display: none;
+	}
+	#nav-tree,
+	#nav-repository {
+		margin-inline-start: 0.5rem;
+	}
 }
 @media (max-width: 22.49rem) {
 	/* Closer links and a shorter fade, so part of the next link always
@@ -3248,6 +3290,7 @@ noscript {
  * title's last line, instead of under it with half the row left empty. */
 @media (min-width: 70rem) {
 	#studio-intro,
+	#proof-intro,
 	#workflow-intro,
 	#capabilities-intro,
 	#cloud-intro {
@@ -3262,18 +3305,21 @@ noscript {
 		max-width: none;
 	}
 	#studio-intro-title,
+	#proof-intro-title,
 	#workflow-intro-title,
 	#capabilities-intro-title,
 	#cloud-intro-title {
 		grid-column: 1 / span 2;
 	}
 	#studio-intro-eyebrow,
+	#proof-intro-eyebrow,
 	#workflow-intro-eyebrow,
 	#capabilities-intro-eyebrow,
 	#cloud-intro-eyebrow {
 		grid-column: 1 / -1;
 	}
 	#studio-intro-description,
+	#proof-intro-description,
 	#workflow-intro-description,
 	#capabilities-intro-description,
 	#cloud-intro-description {

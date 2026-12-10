@@ -276,8 +276,10 @@ fn indexes_the_names_a_table_lists() {
 		),
 		"{html}"
 	);
+	// A long method name may leave its argument for the next line, which a
+	// table only takes when it would otherwise miss its column.
 	assert!(
-		html.contains("<code>.on_change(Fn(&amp;str))</code>"),
+		html.contains("<code>.on_change(<wbr>Fn(&amp;str))</code>"),
 		"{html}"
 	);
 	assert!(

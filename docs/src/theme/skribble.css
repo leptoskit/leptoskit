@@ -535,8 +535,8 @@
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
 		--sk-strong-ink: inherit;
-		--sk-strong-band: color-mix(in srgb, var(--sk-amber) 35%, transparent);
-		--sk-strong-from: 50%;
+		--sk-strong-band: color-mix(in srgb, var(--sk-sun) 72%, transparent);
+		--sk-strong-from: 76%;
 
 		color-scheme: dark;
 	}
@@ -575,8 +575,8 @@
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
 	--sk-strong-ink: inherit;
-	--sk-strong-band: color-mix(in srgb, var(--sk-amber) 35%, transparent);
-	--sk-strong-from: 50%;
+	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 72%, transparent);
+	--sk-strong-from: 76%;
 
 	color-scheme: dark;
 }
@@ -1027,16 +1027,18 @@ kbd {
 	z-index: -1;
 }
 
-/* On dark paper thin see-through stripes turn to mud and a bright bar
- * under the words reads as a link's underline, so there the marker is a
- * soft solid amber wash behind the lower half of the words, as bold has. */
+/* On dark paper any see-through wash behind the words turns to mud (sun
+ * or amber, it reads brown), so there the marker is a bright sun stroke
+ * under the words, as bold has: straight and yellow, where a link's
+ * underline is wavy and coral. */
 :root[data-theme="dark"]
 	.lk-sidebar
 	a[aria-current="page"]
 	> .lk-nav-label::before {
-	--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 35%, transparent);
-	inset: 52% -0.15em 1px;
-	border-radius: 0.3em;
+	--sk-ink-tone: color-mix(in srgb, var(--sk-sun) 72%, transparent);
+	inset: auto -0.1em 0.2em;
+	height: 0.28em;
+	border-radius: 0.14em;
 	-webkit-mask: none;
 	mask: none;
 }
@@ -1046,9 +1048,10 @@ kbd {
 		.lk-sidebar
 		a[aria-current="page"]
 		> .lk-nav-label::before {
-		--sk-ink-tone: color-mix(in srgb, var(--sk-amber) 35%, transparent);
-		inset: 52% -0.15em 1px;
-		border-radius: 0.3em;
+		--sk-ink-tone: color-mix(in srgb, var(--sk-sun) 72%, transparent);
+		inset: auto -0.1em 0.2em;
+		height: 0.28em;
+		border-radius: 0.14em;
 		-webkit-mask: none;
 		mask: none;
 	}
@@ -1263,14 +1266,13 @@ button.lk-nav-part + .lk-nav-list {
 	text-wrap: balance;
 }
 
-/* A touch screen has no hover to reveal a section's "#", so it shows
- * faintly there, with room around it for a finger, to copy a section's
- * address from. */
+/* A touch screen has no hover to reveal a section's "#", and a faint one
+ * on every heading is noise beside the lettering that a screen reader
+ * can't reach, so it isn't shown there: "On this page" links every
+ * section. */
 @media (hover: none) {
 	.lk-anchor {
-		opacity: 0.45;
-		margin-left: 0.15rem;
-		padding: 0.2em 0.35em;
+		display: none;
 	}
 }
 
@@ -2957,7 +2959,46 @@ summary {
 	}
 
 	.lk-article .lk-table:has(th:nth-child(5)) :is(th, td)[data-prose] {
-		min-width: 12rem;
+		min-width: 11rem;
+	}
+
+	/* A table that still misses the column at full size (site.js marks it
+	 * tight) sets like a five-column one before it scrolls: a size smaller,
+	 * every name breaking at its seams (`ActivityIndicator(` / `running)`),
+	 * and a little less room between columns. */
+	.lk-table[data-tight] table {
+		font-size: 0.92rem;
+	}
+
+	.lk-article .lk-table[data-tight] td code {
+		font-size: 0.84rem;
+		white-space: normal;
+		overflow-wrap: break-word;
+	}
+
+	.lk-article .lk-table[data-tight] :is(th, td) {
+		padding-inline: 0.35rem;
+	}
+
+	.lk-article .lk-table[data-tight] :is(th, td):first-child {
+		padding-inline-start: 0.9rem;
+	}
+
+	.lk-article .lk-table[data-tight] :is(th, td):last-child {
+		padding-inline-end: 0.9rem;
+	}
+
+	.lk-table[data-tight] th {
+		white-space: normal;
+	}
+
+	/* Five columns that miss the column by a little may narrow their
+	 * columns of sentences to a few words rather than scroll; a wider
+	 * matrix keeps its room and scrolls. */
+	.lk-article
+		.lk-table[data-tight]:has(th:nth-child(5)):not(:has(th:nth-child(6)))
+		:is(th, td)[data-prose] {
+		min-width: 8rem;
 	}
 }
 
@@ -3032,6 +3073,17 @@ summary {
 
 	.lk-toc a[aria-current="true"] {
 		border-left: 3px solid Highlight;
+	}
+
+	/* The phone's contents bar and an inline name lose their drawn frame
+	 * and fill: a system edge keeps the bar a control and the name code. */
+	.lk-toc-mobile summary {
+		border: 1px solid ButtonText;
+	}
+
+	:not(pre) > code {
+		outline: 1px solid CanvasText;
+		outline-offset: 1px;
 	}
 
 	.lk-article strong {

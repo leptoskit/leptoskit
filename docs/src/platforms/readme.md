@@ -2,21 +2,21 @@
 
 A leptoskit app is one tree of components. The web renders it directly to HTML and the DOM through `leptoskit_web`. Every other platform renders it with that platform's own widgets, laid out by leptoskit's layout engine. This page lists the platforms, how to build for each, and what each one doesn't do yet.
 
-| Platform           | Drawn with                          | Build command                               | Components in the app `leptoskit new` generates                                         |
-| ------------------ | ----------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Web                | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform web`            | All                                                                                     |
-| Windows            | Win32 common controls               | `leptoskit build --platform windows`        | All                                                                                     |
-| Linux              | GTK 4 widgets                       | `leptoskit build --platform linux`          | All                                                                                     |
-| macOS              | AppKit (`NSView`, `NSButton`, …)    | `leptoskit build --platform macos`          | All built-in controls (see below)                                                       |
-| iOS                | UIKit (`UIView`, `UIButton`, …)     | `leptoskit build --platform ios`            | All built-in controls (see below)                                                       |
-| Android            | Android views (`View`, `Button`, …) | `leptoskit build --platform android`        | All built-in controls (see below)                                                       |
-| HarmonyOS          | ArkUI components                    | `leptoskit native build harmonyos`          | Eight, experimental (`leptoskit_platform_harmonyos`)                                    |
-| Wear OS            | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare wearos`           | Experimental stubs (no APK yet)                                                         |
-| watchOS            | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare watchos`          | Experimental stubs (no app yet)                                                         |
-| Meta Quest         | Android views, or OpenXR in 3D      | `leptoskit build --platform quest`          | Android's, in panel mode; experimental                                                  |
-| Meta Horizon       | `horizon/ui` TypeScript or MHCP zip | `leptoskit native platform package horizon` | Six `horizon/ui` widgets or full web build; experimental (`leptoskit_platform_horizon`) |
-| Terminal           | Characters in the terminal's cells  | `leptoskit build --platform tui`            | All except `Rive`; `Scene3d` is a placeholder                                           |
-| Browser extensions | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform extension`      | All                                                                                     |
+| Platform           | Drawn with                          | Build command                               | Components in a new app                                      |
+| ------------------ | ----------------------------------- | ------------------------------------------- | ------------------------------------------------------------ |
+| Web                | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform web`            | All                                                          |
+| Windows            | Win32 common controls               | `leptoskit build --platform windows`        | All                                                          |
+| Linux              | GTK 4 widgets                       | `leptoskit build --platform linux`          | All                                                          |
+| macOS              | AppKit (`NSView`, `NSButton`, …)    | `leptoskit build --platform macos`          | All built-in controls (see below)                            |
+| iOS                | UIKit (`UIView`, `UIButton`, …)     | `leptoskit build --platform ios`            | All built-in controls (see below)                            |
+| Android            | Android views (`View`, `Button`, …) | `leptoskit build --platform android`        | All built-in controls (see below)                            |
+| HarmonyOS          | ArkUI components                    | `leptoskit native build harmonyos`          | Eight, experimental                                          |
+| Wear OS            | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare wearos`           | Experimental stubs (no APK yet)                              |
+| watchOS            | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare watchos`          | Experimental stubs (no app yet)                              |
+| Meta Quest         | Android views, or OpenXR in 3D      | `leptoskit build --platform quest`          | Android's, in panel mode; experimental                       |
+| Meta Horizon       | `horizon/ui` TypeScript or MHCP zip | `leptoskit native platform package horizon` | Six `horizon/ui` widgets or the full web build; experimental |
+| Terminal           | Characters in the terminal's cells  | `leptoskit build --platform tui`            | All except `Rive`; `Scene3d` is a placeholder                |
+| Browser extensions | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform extension`      | All                                                          |
 
 macOS and iOS apps build on a Mac, the Windows app on Windows, and the Linux app on Linux. `leptoskit native build` takes the same platforms plus simulator and architecture variants: `ios-simulator`, `android-x86_64` for x86-64 emulators, and `harmonyos-x86_64`. [Host projects](host-projects.md) lists the tools each platform needs.
 

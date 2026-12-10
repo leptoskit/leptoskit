@@ -27,6 +27,9 @@ cd my_app && leptoskit dev
 	<Card title="Component gallery" href="components/readme.md">
 		Interact with forms, overlays, navigation, and rich-content components live in your browser.
 	</Card>
+	<Card title="Platforms" href="platforms/readme.md">
+		See what every target renders, how native hosts work, and where each platform stands today.
+	</Card>
 	<Card title="Backend and data" href="guide/06-server-functions.md">
 		Typed server functions, a database with migrations, and real-time screens, in the same Rust codebase.
 	</Card>
@@ -38,9 +41,6 @@ cd my_app && leptoskit dev
 	</Card>
 	<Card title="Shipping and production" href="guide/41-leptoskit-cloud.md#choosing-a-deployment-track">
 		Deploy to servers you own with `leptoskit infra`, or launch on LeptosKit Cloud; both read the same `leptoskit.toml`.
-	</Card>
-	<Card title="Platforms" href="platforms/readme.md">
-		See what every target renders, how native hosts work, and where each platform stands today.
 	</Card>
 	<Card title="Reference" href="reference/components.md">
 		Every component's API, the crates, the configuration schema, and the RPC wire format.
