@@ -792,6 +792,12 @@ pub(crate) fn amount_line(amount: &str, words: &str) -> Element {
 /// free") and saying what the plan allows as Billing does, so it reads
 /// apart from the page's steps and as the same thing Billing shows.
 pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
+	plan_terms_and(terms, Vec::new())
+}
+
+/// [`plan_terms`], then `more` at its foot: who sees the rest of Billing,
+/// for someone who can't open it.
+pub(crate) fn plan_terms_and(terms: &crate::data::PlanTerms, more: Vec<Element>) -> Element {
 	// The way past a free plan is a paid one only where the cloud sells
 	// one.
 	let no_charge = match terms.sells {
@@ -823,6 +829,7 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 		)
 		.children(terms.allows.as_deref().map(|allows| prose(allows, style::SECONDARY)))
 		.children(after.map(|after| Text(after).class(style::SECONDARY)))
+		.children(more)
 }
 
 /// Words over the coral pen line, as links and quiet buttons draw them.

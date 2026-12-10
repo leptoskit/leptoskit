@@ -1919,6 +1919,8 @@ fn rescale_processes(
 /// That refusal, or when the database fails.
 async fn refuse_suspended_scale(
 	tx: &Tx,
+	shipping: &Shipping,
+	organization: &Org,
 	placement: &Placement,
 	environment: &Environment,
 ) -> rpc::Result<bool> {
@@ -1926,12 +1928,7 @@ async fn refuse_suspended_scale(
 	match placement.suspended_reason.as_deref() {
 		None | Some("idle_hibernation" | "plan_limit_exceeded") => {}
 		Some("spend_cap_reached") => {
-			return Err(rpc::Error::conflict(format!(
-				"spend_cap_reached: the organisation has used what its plan and its cap allow \
-				 this month; {}. This environment starts again next month, or once its plan or \
-				 its cap allows more",
-				super::billing::WHO_SEES_USAGE
-			)));
+			return Err(super::billing::stopped_at_cap(tx, shipping, organization).await?);
 		}
 		Some(other) => {
 			return Err(rpc::Error::conflict(format!(
@@ -1980,8 +1977,15 @@ pub(crate) async fn apply_live_scale(
 	else {
 		return Ok(());
 	};
-	let lifts = refuse_suspended_scale(cx.tx(), &placement, environment).await?;
 	let services = services(cx.context())?;
+	let lifts = refuse_suspended_scale(
+		cx.tx(),
+		services.shipping(),
+		&access.organization,
+		&placement,
+		environment,
+	)
+	.await?;
 	if let Err(over) = super::billing::refuse_scale_above_plan(
 		services.shipping(),
 		&access.organization,
@@ -3153,19 +3157,15 @@ pub(crate) async fn wake_environment(
 			});
 		}
 		Some("spend_cap_reached") => {
-			return Err(rpc::Error::conflict(format!(
-				"spend_cap_reached: the organisation has used what its plan and its cap allow \
-				 this month; {}. This environment starts again next month, or once its plan or \
-				 its cap allows more",
-				super::billing::WHO_SEES_USAGE
-			)));
+			return Err(super::billing::stopped_at_cap(
+				cx.tx(),
+				services.shipping(),
+				&access.organization,
+			)
+			.await?);
 		}
 		Some("plan_limit_exceeded") => {
-			return Err(rpc::Error::conflict(
-				"plan_limit_exceeded: this environment asks for more than the organisation's \
-				 plan allows; change its scale to one the plan allows (`lk cloud env update`), \
-				 or move the organisation to a plan that allows this one, to start it again",
-			));
+			return Err(super::billing::stopped_over_limits(services.shipping()));
 		}
 		Some("idle_hibernation") => {}
 		Some(other) => {

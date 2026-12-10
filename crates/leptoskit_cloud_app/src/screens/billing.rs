@@ -251,51 +251,44 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 		}
 		BillingPage::NotFound { slug } => vec![super::no_organization(slug)],
 		BillingPage::NotAllowed { organization, sells } => {
-			// Where the cloud sells no plan, its operators grant them: who
-			// changes the plan is then nobody in the organisation.
+			// Where the cloud sells no plan, its operators grant them, as
+			// the plan's own terms already say: who changes the plan is
+			// then nobody in the organisation.
 			let who = if *sells == Some(false) {
-				format!(
-					"Owners, admins and billing members see Billing. This cloud doesn't take \
-					 payment: its operators grant {} another plan.",
-					organization.name
-				)
+				"Owners, admins and billing members see the usage.".to_owned()
 			} else {
-				"Owners, admins and billing members see Billing; owners and billing members \
+				"Owners, admins and billing members see the usage; owners and billing members \
 				 change the plan."
 					.to_owned()
 			};
+			// The plan card the first-run pages show, word for word, then
+			// who sees the rest and where they're listed; as wide as one of
+			// Billing's two cards.
+			let terms = crate::data::plan_terms(
+				console.billing.plans.data().as_ref(),
+				&organization.plan,
+				None,
+			);
 			vec![
-				named(&organization.name),
 				View()
-					.class(style::CARD)
-					.child(plan_heading())
-					// Headed as the full card and the first-run card are:
-					// "Hobby, free".
+					.class("flex-col gap-1")
+					.child(title())
 					.child(
-						Text(
-							crate::data::plan_terms(
-								console.billing.plans.data().as_ref(),
-								&organization.plan,
-								None,
-							)
-							.headline,
-						)
-						.class(style::CARD_HEADLINE),
-					)
-					// What the plan allows, which a developer whose scale
-					// was refused comes here to read.
-					.children(
-						super::plan_of(&console, &organization.slug)
-							.and_then(|plan| super::plan_allows(&plan.limits))
-							.map(|allows| crate::components::prose(&allows, style::SECONDARY)),
-					)
-					.child(Text(who).class(style::SECONDARY))
-					// Who sees Billing is on the organisation's Members
-					// tab, as every role-bound page says.
-					.child(crate::components::link(
-						"See the members and their roles in Organisation settings →",
-						format!("/{}/settings/organization", organization.slug),
-					)),
+						Text(format!("The plan {} is on.", organization.name))
+							.class(style::SECONDARY),
+					),
+				View().class(style::PAGE_NARROW).child(crate::components::plan_terms_and(
+					&terms,
+					vec![
+						Text(who).class(style::SECONDARY),
+						// Who sees Billing is on the organisation's
+						// Members tab, as every role-bound page says.
+						crate::components::link(
+							"See the members and their roles in Organisation settings →",
+							format!("/{}/settings/organization", organization.slug),
+						),
+					],
+				)),
 			]
 		}
 		BillingPage::Billing(billing) => {

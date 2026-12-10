@@ -144,6 +144,10 @@ const fn own_look(part: Part) -> Option<&'static str> {
 			 bg-[var(--cloud-surface)] px-4 py-4 md:px-5 md:py-5"
 		}
 		Part::SectionBody => "min-w-0 gap-5",
+		// A button and the link beside it as the console's forms set them
+		// (`screens::username`): 12px apart, the link level with the
+		// button's words (`style::document_css`).
+		Part::RowActions => "gap-3",
 		Part::PageBody => "min-w-0 gap-4",
 		// The page heading is the console's (`style::document_css` sets the
 		// h1's size); a tab's heading is a step above its sections' titles,
@@ -243,6 +247,13 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		Part::SectionTitle => crate::style::CARD_TITLE,
 		Part::Avatar | Part::OrganizationLogo => {
 			"border border-[var(--cloud-line)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]"
+		}
+		// What went wrong, as the console says it (`components::problem`):
+		// words in the bad ink after a drawn cross (`style::document_css`),
+		// no box of its own.
+		Part::Alert => {
+			"flex-row items-start gap-2 border-0 bg-transparent px-0 py-0 text-[15px] \
+			 leading-normal text-[var(--cloud-bad)]"
 		}
 		// A badge is read, not pressed: its edge is the passive line, as a
 		// card's is; the control ink is kept for what can be pressed.

@@ -530,7 +530,24 @@ pub fn view(
 			shipped,
 			suspended,
 			failed,
+			members_above(page, suspended),
 		))
+}
+
+/// Whether the stopped card above already sends this person to the
+/// members, as `stopped`'s way on does for someone who can't take the
+/// step, so the terminal card doesn't link them a second time.
+fn members_above(page: &EnvironmentPage, suspended: Option<SuspendReason>) -> bool {
+	let role = page.organization.role;
+	match suspended {
+		Some(SuspendReason::IdleHibernation) => !role.allows(Permission::Deploy),
+		Some(SuspendReason::SpendCapReached | SuspendReason::PlanLimitExceeded) => {
+			page.sells != Some(false)
+				&& !role.allows(Permission::ManageBilling)
+				&& !role.allows(Permission::ViewBilling)
+		}
+		None => false,
+	}
 }
 
 /// What's done from a terminal rather than here: logs, variables,
@@ -545,6 +562,7 @@ fn in_the_terminal(
 	shipped: bool,
 	suspended: Option<SuspendReason>,
 	failed: bool,
+	members_above: bool,
 ) -> Element {
 	let may = |permission: Permission| role.allows(permission);
 	// At the cap, the cloud refuses a deploy, a rollback and a scale
@@ -644,6 +662,13 @@ fn in_the_terminal(
 			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
 		));
 	}
+	// At the cap there's no rolling back, but its deployments still read.
+	if shipped && capped && may(Permission::Deploy) {
+		rows.push(TerminalRow::new(
+			"See its deployments, the newest first",
+			vec![here("lk cloud deployments")],
+		));
+	}
 	// Over the plan's limits, its card has the scale change.
 	if !capped && !over && may(Permission::ManageEnvironments) {
 		rows.push(super::scale_row(
@@ -687,10 +712,13 @@ fn in_the_terminal(
 			       domains and scale."
 				.to_owned(),
 			commands: Vec::new(),
-			link: Some((
-				"See the members and their roles in Organisation settings →".to_owned(),
-				format!("/{organization}/settings/organization"),
-			)),
+			// Once, where the stopped card above hasn't linked them.
+			link: (!members_above).then(|| {
+				(
+					"See the members and their roles in Organisation settings →".to_owned(),
+					format!("/{organization}/settings/organization"),
+				)
+			}),
 			danger: false,
 			pinned: false,
 		});
@@ -1306,7 +1334,7 @@ fn stopped(
 				.map(|(process, scale)| {
 					let fits = offered.as_ref().map_or_else(
 						|| "--size xs --min 0 --max 1 --sleep when-idle".to_owned(),
-						|offered| super::fitting_scale(&offered.limits, Some(scale.size)),
+						|offered| super::fitting_scale(&offered.limits, Some(scale)),
 					);
 					let flag = if *process == "app" {
 						String::new()
@@ -1359,17 +1387,25 @@ fn stopped(
 				style::SECONDARY,
 			))
 			.chain(rescales.then(|| {
-				let several = commands.len() > 1;
+				// Several over: each is named, and what happens between
+				// the commands is said.
+				let names: Vec<String> = over.iter().map(|(name, _)| format!("`{name}`")).collect();
+				let label = match names.as_slice() {
+					[_] => "Change its scale, from any folder".to_owned(),
+					[first, second] => format!(
+						"Change the scale of {first} and {second}, both over the plan, from any \
+						 folder; it stays stopped until both fit"
+					),
+					[rest @ .., last] => format!(
+						"Change the scale of {} and {last}, each over the plan, from any folder; it \
+						 stays stopped until they all fit",
+						rest.join(", ")
+					),
+					[] => "Change its scale, from any folder".to_owned(),
+				};
 				View()
 					.class("flex-col gap-2")
-					.child(
-						Text(if several {
-							"Change each one's scale, from any folder"
-						} else {
-							"Change its scale, from any folder"
-						})
-						.class(style::LABEL),
-					)
+					.child(View().test_id("row-label").child(crate::components::prose(&label, style::LABEL)))
 					.children(
 						commands
 							.into_iter()

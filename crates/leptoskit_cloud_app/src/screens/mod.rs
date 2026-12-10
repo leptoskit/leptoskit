@@ -363,11 +363,10 @@ pub(crate) fn terminal_card(
 	let (kept, dangerous): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| !row.danger);
 	// One name, open or not, for what it holds: aria-expanded says which
 	// way it's turned, and the chevron shows it.
-	let words = match (pinned.is_empty(), count) {
-		(true, _) => format!("All {count} commands"),
-		(false, 1) => "The other command".to_owned(),
-		(false, 2) => "The other two commands".to_owned(),
-		(false, _) => format!("The other {count} commands"),
+	let words = if pinned.is_empty() {
+		format!("All {count} commands")
+	} else {
+		format!("The other {count} commands")
 	};
 	// A short list is no longer than the button that would fold it.
 	let folds = count > 2;
@@ -606,7 +605,7 @@ pub(crate) fn scale_row(
 	let resize = |to: Size, allows: &str| {
 		TerminalRow::new(
 			format!(
-				"Run it at `{to}`, {} than `{}` now; {allows}",
+				"Change its scale, such as to size\u{a0}`{to}`, {} than its `{}` now; {allows}",
 				if to < current.size { "smaller" } else { "larger" },
 				current.size
 			),
@@ -658,22 +657,30 @@ pub(crate) fn scale_row(
 			format!("Bring it within its plan: {allows}"),
 			vec![command(&format!(
 				"lk cloud env update {environment} {}",
-				fitting_scale(&limits, Some(current.size))
+				fitting_scale(&limits, Some(current))
 			))],
 		);
 	}
 	if let Some(to) = neighbour(largest) {
 		return resize(to, &allows);
 	}
-	// One size: the number of instances is what changes.
+	// One size: the number of instances is what changes, the fewest
+	// brought down with the most where they'd pass it.
 	let to = if current.max > 1 { 1 } else { most };
+	let fewest = if current.min > to {
+		format!(" --min {to}")
+	} else {
+		String::new()
+	};
 	TerminalRow::new(
 		format!(
-			"Let it run up to {to} instance{}, {} than now; {allows}",
+			"Change its scale, such as to {to} instance{} at most, {} than now; {allows}",
 			if to == 1 { "" } else { "s" },
 			if to < current.max { "fewer" } else { "more" },
 		),
-		vec![command(&format!("lk cloud env update {environment} --max {to}"))],
+		vec![command(&format!(
+			"lk cloud env update {environment} --max {to}{fewest}"
+		))],
 	)
 }
 
@@ -735,28 +742,37 @@ pub(crate) fn plan_of(
 		.find(|offered| offered.id == plan)
 }
 
-/// A scale `limits` allows, as `lk cloud env update` takes it: the size
-/// (`m` at most, for an example), the fewest instances (none, so it sleeps,
-/// when the plan asks for that), the most (three at most), and the sleep
-/// that goes with the fewest, written out, as the command keeps an
-/// environment's own sleep otherwise and refuses one that doesn't match.
+/// A scale `limits` allows, as `lk cloud env update` takes it, written
+/// out whole, as the command keeps an environment's own sleep otherwise and
+/// refuses one that doesn't match. From `current`, the process's own
+/// scale, it keeps what the plan allows of it and brings the rest within
+/// the plan, so copying it never makes the process larger or more
+/// numerous than it is: its size, its fewest and most instances (none
+/// fewest, so it sleeps, where the plan asks for that). Without one, an
+/// example: `m` at most, and up to three instances.
 pub(crate) fn fitting_scale(
 	limits: &leptoskit_cloud::billing::PlanLimits,
-	current: Option<leptoskit_cloud::size::Size>,
+	current: Option<&leptoskit_cloud::projects::ProcessScale>,
 ) -> String {
 	use leptoskit_cloud::size::Size;
 
 	let largest = limits.max_size.unwrap_or(Size::Xl);
-	let least = u32::from(!limits.require_sleep);
-	// The size it has where the plan allows it, so copying the example
-	// never makes it larger than it is.
-	let size = current
-		.filter(|size| *size <= largest)
-		.unwrap_or_else(|| largest.min(Size::M));
+	let most = limits.max_replicas.unwrap_or(3);
+	let (size, min, max) = match current {
+		Some(current) => {
+			let max = current.max.clamp(1, most.max(1));
+			let min = if limits.require_sleep {
+				0
+			} else {
+				current.min.min(max)
+			};
+			(current.size.min(largest), min, max)
+		}
+		None => (largest.min(Size::M), u32::from(!limits.require_sleep), most.min(3)),
+	};
 	format!(
-		"--size {size} --min {least} --max {} --sleep {}",
-		limits.max_replicas.unwrap_or(3).min(3),
-		if least == 0 { "when-idle" } else { "never" },
+		"--size {size} --min {min} --max {max} --sleep {}",
+		if min == 0 { "when-idle" } else { "never" },
 	)
 }
 

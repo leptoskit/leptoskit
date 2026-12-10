@@ -623,8 +623,11 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 		CloudCommand::Env {
 			command: EnvCommand::Wake { .. },
 		} => ship::wake_text(result),
+		CloudCommand::Env {
+			command: EnvCommand::Update { name, process, .. },
+		} => scale_text(name, process.as_deref(), result),
 		CloudCommand::Notifications => ship::notifications_text(result),
-		CloudCommand::Logs { .. } => deploy::logs_text(result),
+		CloudCommand::Logs { since_minutes, .. } => deploy::logs_text(result, *since_minutes),
 		CloudCommand::Billing {
 			command: billing::BillingCommand::Status,
 		} => billing::status_text(result),
@@ -637,6 +640,58 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 			command: WaitlistCommand::Join,
 		} => waitlist_text(result),
 		_ => human(result),
+	}
+}
+
+/// What `lk cloud env update` did, in words: the process's new scale, then
+/// whether it runs at it now, waits for its first deployment, or stays
+/// stopped because another of its processes is still over the plan.
+fn scale_text(name: &str, process: Option<&str>, result: &Value) -> String {
+	let name = printable(name);
+	let which = process.unwrap_or("app");
+	let scale = if which == "app" {
+		&result["scale"]["app"]
+	} else {
+		&result["scale"]["services"][which]
+	};
+	let size = scale["size"].as_str().unwrap_or("?");
+	let min = scale["min"].as_u64().unwrap_or(0);
+	let max = scale["max"].as_u64().unwrap_or(1);
+	let instances = match (min, max) {
+		(_, 1) if min <= 1 => "one instance".to_owned(),
+		(min, max) if min == max => format!("{max} instances"),
+		(min, max) => format!("{min} to {max} instances"),
+	};
+	let sleeps = if scale["sleep"].as_str() == Some("when-idle") && min == 0 {
+		", sleeping when idle"
+	} else {
+		""
+	};
+	let saved = format!(
+		"Saved {name}'s scale: `{}` at `{size}`, {instances}{sleeps}.",
+		printable(which)
+	);
+	let then = match result["suspended"].as_str() {
+		Some("plan_limit_exceeded") => format!(
+			"{name} stays stopped: another of its processes is still over its plan's limits. \
+			 Change that one's scale too, and it starts again."
+		),
+		Some("spend_cap_reached") => format!(
+			"{name} stays stopped until its organisation's plan or spend cap allows more."
+		),
+		Some("idle_hibernation") => format!("{name} is asleep; its next request wakes it."),
+		_ if result["shipped"].as_bool() == Some(false) => {
+			format!("It takes effect when {name} first ships.")
+		}
+		_ if result["shipped"].as_bool() == Some(true) => {
+			format!("{name} restarts at it now.")
+		}
+		_ => String::new(),
+	};
+	if then.is_empty() {
+		saved
+	} else {
+		format!("{saved}\n{then}")
 	}
 }
 
@@ -965,13 +1020,31 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				target.sleep = *sleep;
 			}
 			scale.check().map_err(anyhow::Error::msg)?;
-			value(client.update_environment(projects::UpdateEnvironment {
-				organization,
-				project,
+			let mut updated = value(client.update_environment(projects::UpdateEnvironment {
+				organization: organization.clone(),
+				project: project.clone(),
 				environment: name.clone(),
 				revision: current.revision,
 				scale,
-			})?)
+			})?)?;
+			// What the change did: whether it runs at it now, or the cloud
+			// still has it stopped (another process over its plan's limits),
+			// so the text can say so. Best effort: the change is made either
+			// way.
+			if let (Ok(status), Value::Object(fields)) = (
+				client.environment_status(projects::EnvironmentStatus {
+					organization,
+					project,
+					environment: name.clone(),
+				}),
+				&mut updated,
+			) {
+				fields.insert("shipped".to_owned(), Value::Bool(status.cluster.is_some()));
+				if let Some(reason) = status.suspended {
+					fields.insert("suspended".to_owned(), Value::from(reason.as_str()));
+				}
+			}
+			Ok(updated)
 		}
 		EnvCommand::Wake { name } => {
 			let environment = name.clone().unwrap_or_else(|| ship::environment(args));

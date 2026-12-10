@@ -571,7 +571,7 @@ pub(super) fn logs(
 /// `lk cloud logs` without `--follow`, as a person reads it: each line led
 /// by its process, as `--follow` prints them, or a sentence when the window
 /// holds none.
-pub(super) fn logs_text(result: &Value) -> String {
+pub(super) fn logs_text(result: &Value, since_minutes: Option<u32>) -> String {
 	let lines = result
 		.get("lines")
 		.and_then(Value::as_array)
@@ -579,8 +579,19 @@ pub(super) fn logs_text(result: &Value) -> String {
 		.unwrap_or_default();
 	if lines.is_empty() {
 		// The server reads no further back than it keeps logs, whatever
-		// `--since-minutes` asks, so the hint says how far that is.
-		return match result.get("retention_days").and_then(Value::as_u64) {
+		// `--since-minutes` asks, so the hint says how far that is, and
+		// says nothing of reading further once the window holds all of it.
+		let kept = result.get("retention_days").and_then(Value::as_u64);
+		if let (Some(days @ 1..), Some(minutes)) = (kept, since_minutes)
+			&& u64::from(minutes) >= days * 24 * 60
+		{
+			return if days == 1 {
+				"No log lines in the past day, which is all this cloud keeps.".to_owned()
+			} else {
+				format!("No log lines in the past {days} days, which is all this cloud keeps.")
+			};
+		}
+		return match kept {
 			Some(1) => "No log lines in that window. This cloud keeps a day of them; pass \
 			            `--since-minutes` to read further back within it."
 				.to_owned(),

@@ -865,6 +865,62 @@ pub(crate) async fn refuse_over_cap(
 	}))
 }
 
+/// The refusal for an environment the cloud stopped at its organisation's
+/// cap, in [`refuse_over_cap`]'s words for the plan it's on: a free or
+/// granted plan has no cap to raise, so it starts again next month, or once
+/// a paid plan (or, where this cloud sells none, its operators) gives it
+/// more; a paid one, once the cap is raised.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn stopped_at_cap(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	organization: &Org,
+) -> rpc::Result<rpc::Error> {
+	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
+	let granted = "or once this cloud's operators grant it another plan";
+	let starts = match priced(shipping, organization) {
+		Ok((_, plan)) if plan.is_free() => format!(
+			"This environment starts again next month {}",
+			if sells { "or once the organisation moves to a paid plan" } else { granted }
+		),
+		Ok((_, plan)) if nothing_pays(plan, cap_basis(db, shipping, organization.id).await?) => {
+			format!(
+				"This environment starts again next month {}",
+				if sells { "or once a subscription pays for more" } else { granted }
+			)
+		}
+		Ok(_) => "This environment starts again once the cap is raised or next month begins"
+			.to_owned(),
+		Err(_) => "This environment starts again next month, or once its plan allows more"
+			.to_owned(),
+	};
+	Ok(rpc::Error::conflict(format!(
+		"spend_cap_reached: the organisation has used what its plan allows this month; \
+		 {WHO_SEES_USAGE}. {starts}"
+	)))
+}
+
+/// The refusal for an environment the cloud stopped over its plan's
+/// limits: a scale the plan allows starts it again, or, where this cloud
+/// sells plans, a plan that allows this one; where it sells none, its
+/// operators grant one.
+pub(crate) fn stopped_over_limits(shipping: &Shipping) -> rpc::Error {
+	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
+	rpc::Error::conflict(format!(
+		"plan_limit_exceeded: this environment asks for more than the organisation's plan \
+		 allows; change its scale to one the plan allows (`lk cloud env update`), {}, to start it \
+		 again",
+		if sells {
+			"or move the organisation to a plan that allows this one"
+		} else {
+			"or ask this cloud's operators to grant the organisation a plan that allows this one"
+		}
+	))
+}
+
 /// Who sees an organisation's usage, and where: the one phrase every
 /// spend-cap refusal uses, as the console's Billing words it.
 pub(crate) const WHO_SEES_USAGE: &str = "owners, admins and billing members see the usage in \

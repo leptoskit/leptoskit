@@ -438,9 +438,9 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				Text("/")
 					.class(style::SECONDARY)
 					.class(if in_environment {
-						"hidden xl:flex shrink-0"
+						"hidden xl:flex shrink-0 mx-1"
 					} else {
-						"hidden sm:flex md:hidden xl:flex shrink-0"
+						"hidden sm:flex md:hidden xl:flex shrink-0 mx-1"
 					})
 					.aria_hidden(true),
 				link,
@@ -456,7 +456,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				crumbs.push(
 					Text("/")
 						.class(style::SECONDARY)
-						.class("hidden sm:flex shrink-0")
+						.class("hidden sm:flex shrink-0 mx-1")
 						.aria_hidden(true),
 				);
 				crumbs.push(

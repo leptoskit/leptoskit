@@ -217,7 +217,7 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 		.children(body)
 }
 
-/// The project's own commands: more environments, another scale, and
+/// The project's own commands: shipping it, more environments, and
 /// deleting it, which only the terminal does.
 fn from_your_terminal(
 	console: &Console,

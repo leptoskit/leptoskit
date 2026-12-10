@@ -314,7 +314,7 @@ pub fn document_css() -> String {
 		 \"bg-[var(--cloud-coral)]\"]{{background:LinkText!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-color:LinkText!important}}[class~=\
 		 border-transparent]{{border-color:Canvas!important}}button[disabled]:not([aria-busy=\
 		 true]),button[disabled]:not([aria-busy=true]) span{{color:GrayText!important;\
-		 border-color:GrayText!important}}}}{DISABLED}{UNDERSIDE_FOCUS}{SKIP}{LINKS}{DROP_IN}{WRAP}{CHOSEN}",
+		 border-color:GrayText!important}}}}{DISABLED}{UNDERSIDE_FOCUS}{SKIP}{LINKS}{DROP_IN}{WRAP}{CHOSEN}{TAP}",
 		tokens_css(),
 		fonts_css()
 	)
@@ -326,7 +326,8 @@ pub fn document_css() -> String {
 /// text decoration. A link's words and its arrow are one run of text, the
 /// arrow held to the last word. Hovered, they go coral only where there's
 /// a pointer that hovers, so a tapped link on a touch screen doesn't keep
-/// the colour.
+/// the colour. Focused, a link's ring has the console's 8px corners, as a
+/// button's has; a tab's stays square, on its bar.
 const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid=link-words]{text-\
                      decoration-line:underline;text-decoration-color:var(--cloud-coral);text-deco\
                      ration-thickness:2px;text-underline-offset:.22em}[data-testid=link-row]{displa\
@@ -338,7 +339,7 @@ const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid
                      er :is([data-testid=link-row],[data-testid=link-words]){color:var(--cloud-co\
                      ral-text)!important}:is(a,button):hover [data-testid=link-words]{text-decoration-color:var(--cloud-link-hover);text-decoration-thickness:3px}}[data-testid=spoken]{position:absolute!important;width:1px!\
                      important;height:1px!important;overflow:hidden!important;clip-path:inset(5\
-                     0%)!important;white-space:nowrap!important}";
+                     0%)!important;white-space:nowrap!important}:is(a,button):focus-visible:has(>[data-testid=link-row],>[data-testid=link-words],>*>[data-testid=link-words]){border-radius:8px}";
 
 /// A drop-in's chosen toggle: its 1px ink line and a second pixel inside
 /// it, so it reads as the console's 2px chosen outline without moving.
@@ -387,6 +388,16 @@ const DISABLED: &str = "button[disabled]:not([aria-busy=true]){cursor:not-allowe
                         has(>button[disabled]:not([aria-busy=true]))>[class~=absolute][class~=\
                         \"bg-[var(--cloud-button-line)]\"]{display:none}";
 
+/// A control whose face is smaller than its 44px target, such as Copy or
+/// an environment's pill: a tap washes the face in sun, as a tap elsewhere
+/// washes its target, rather than lighting the target's box round it.
+const TAP: &str = ":is(a,button):is(:has(>[data-testid=copy-face]),:has(>[class~=rounded-full]:is([class~=bo\
+                   rder],[class~=border-2]):only-child)){-webkit-tap-highlight-color:transparent}@media (\
+                   pointer:coarse){:is(a,button):active>:is([data-testid=copy-face],[class~=rounded-full]:i\
+                   s([class~=border],[class~=border-2]):only-child){background-image:linear-gradient(colo\
+                   r-mix(in oklch,var(--cloud-sun) 35%,transparent),color-mix(in oklch,var(--cloud-sun) 3\
+                   5%,transparent))}}";
+
 /// The back of a card is ink in both themes: the focus ring there is the
 /// lighter coral, at 3:1 or more against it.
 const UNDERSIDE_FOCUS: &str =
@@ -403,7 +414,8 @@ const UNDERSIDE_FOCUS: &str =
 /// runs of one line of text in the same way, so a selection copies them as
 /// one line and a screen reader reads them as one. A status with nothing
 /// to say yet takes no room: it's there early so that what it says later is
-/// announced.
+/// announced. From 768px a crumb's ring sits on its own edge, clear of the
+/// "/" beside it.
 const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:-10000px!\
                     important;top:8px!important;z-index:50}[data-testid=skip-to-page]:focus{left:\
                     8px!important}[data-testid=skip-to-page]:focus-visible{outline-offset:4px}\
@@ -418,7 +430,7 @@ const SKIP: &str = "[data-testid=skip-to-page]{position:absolute!important;left:
                     id=code-pieces])>*{display:inline-block!important;max-width:100%;overflow-wrap:any\
                     where;vertical-align:baseline}[data-testid=command-words]>:nth-child(even){display:\
                     inline!important}[data-testid=command-words]>:nth-child(odd){padding-left:2ch;text-indent:-2ch}[data-testid=command-words]>:first-child{padding-left:0;text-indent:0}[data-testid=command-words]>:nth-child(even){white-space:normal}@media (max-width:639px){[data-testid=failed-logs]{padding-left:0!important}}[data-testid=rail-words]{display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}[data-testid=tab-label]{text-align:center;overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}[data-testid=receipt-row],[data-testid=receipt-row]>:first-child,[data-testid=facts],[data-testid=facts]>*,[data-testid=pair]{align-items:baseline!important}[data-testid=baseline]{align-self:baseline!important}[role=status]:empty,[role=status]:has(>span:only-child:empty){position:absolute!important;width:1px!\
-                    important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}";
+                    important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)}@media (min-width:768px){[aria-label=\"Where you are\"] a:focus-visible{outline-offset:0}}";
 
 /// The account and organisation drop-ins: their links underlined line by
 /// line, as the console's own are (`LINKS`), their page heading at the
@@ -465,7 +477,18 @@ const DROP_IN: &str = ":where([data-testid=account] h1,[data-testid=organization
                        :is([data-testid=account],[data-testid=organization-settings]) [class~=\"bord\
                        er-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{border-bottom-width:0!impo\
                        rtant;text-decoration-line:underline;text-decoration-color:var(--cloud-coral);t\
-                       ext-decoration-thickness:2px;text-underline-offset:.22em}";
+                       ext-decoration-thickness:2px;text-underline-offset:.22em}@media (hover:hover){\
+                       :is([data-testid=account],[data-testid=organization-settings]) [class~=\"bo\
+                       rder-b-2\"][class~=\"border-[var(--cloud-coral)]\"]:hover{text-decoration\
+                       -color:var(--cloud-link-hover);text-decoration-thickness:3px}}:is([data-testid=account],[data-testid=organization-settings]) [class~=flex-row]>[class~=\"border-b-2\"][class~=\"border-[var(--cloud-coral)]\"]{align-self:center!important}:is([data-tes\
+                       tid=account],[data-testid=organization-settings]) [role=alert][class~=\"bord\
+                       er-0\"]::before{content:\"\";flex-shrink:0;width:16px;height:16px;margin-t\
+                       op:4px;background-color:currentColor;forced-color-adjust:none;-webkit-mask:\
+                       var(--cloud-cross) center/contain no-repeat;mask:var(--cloud-cross) center\
+                       /contain no-repeat}:is([data-testid=account],[data-testid=organization-settings]) [role=alert][class~=\"border-0\"]>*{flex:1 1 0%;min-width:0}:root{--cloud-cross:url(\"data:image/svg+xml,%3Csvg xml\
+                       ns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2\
+                       3000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3\
+                       E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E\")}";
 
 /// Puts `appearance`'s values in leptoskit's [`Theme`], for a native surface
 /// or a test. The browser reads [`tokens_css`] instead, which follows the
@@ -551,7 +574,7 @@ pub const MUTED: &str = "max-w-[560px] text-[15px] leading-normal text-[var(--cl
 pub const FIELD_LABEL: &str = "text-[15px] leading-snug text-[var(--cloud-ink)]";
 /// A small label: timestamps, labels of facts, fine print. 13px is the smallest
 /// the sketch face is set at.
-pub const LABEL: &str = "text-[13px] leading-snug text-[var(--cloud-ink-2)]";
+pub const LABEL: &str = "text-[13px] leading-[1.4] text-[var(--cloud-ink-2)]";
 /// [`GROUP_LABEL`] over what can't be undone, in the bad ink.
 pub const GROUP_LABEL_DANGER: &str = "font-[var(--cloud-font-mono)] text-[13px] md:text-[12px] \
                                       leading-[1.3] tracking-widest text-[var(--cloud-bad)]";
@@ -567,7 +590,7 @@ pub const HERO_NUMBER: &str =
 	"font-[var(--cloud-font-mono)] text-3xl leading-none tabular-nums text-[var(--cloud-ink)]";
 /// Inline code on paper.
 pub const CODE: &str =
-	"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[var(--cloud-ink)]";
+	"font-[var(--cloud-font-mono)] text-[13px] leading-[1.65] text-[var(--cloud-ink)]";
 /// A machine value among facts, such as a size, a path or a region: the
 /// mono face at the reading size, as a figure inside words is
 /// ([`FIGURE_BODY`]), so "xs, 128 MiB", "/ana/notes" and "eu-central" are
@@ -626,16 +649,17 @@ pub const AMOUNT_TOTAL: &str =
 /// language sets inline code, so the change of face reads as meant, at
 /// 14px, 0.94 of the 15px words around it, where the mono's lower case
 /// stands as tall as the sketch face's.
-pub const CODE_CHIP: &str = "font-[var(--cloud-font-mono)] text-[14px] leading-relaxed \
-                             text-[var(--cloud-ink)] rounded bg-[var(--cloud-sunken)] px-1";
+pub const CODE_CHIP: &str = "font-[var(--cloud-font-mono)] text-[14px] leading-none \
+                             text-[var(--cloud-ink)] rounded bg-[var(--cloud-sunken)] px-[3px]";
 /// [`CODE_CHIP`] in a 13px sentence, such as a terminal row's label: 13px,
 /// the shared language's least for code, so here the chip is its words'
 /// size rather than 0.94 of it.
-pub const CODE_CHIP_SMALL: &str = "font-[var(--cloud-font-mono)] text-[13px] leading-relaxed \
-                                   text-[var(--cloud-ink)] rounded bg-[var(--cloud-sunken)] px-1";
+pub const CODE_CHIP_SMALL: &str = "font-[var(--cloud-font-mono)] text-[13px] leading-none \
+                                   text-[var(--cloud-ink)] rounded bg-[var(--cloud-sunken)] px-[3px]";
 
-/// The chip for code in a sentence set in `words`: 0.94 of its size, so
-/// [`CODE_CHIP`] among 15px words and [`CODE_CHIP_SMALL`] among 13px ones.
+/// The chip for code in a sentence set in `words`: [`CODE_CHIP`], 0.94 of
+/// 15px words, or [`CODE_CHIP_SMALL`] at the size of 13px ones, the least
+/// the shared language sets code at.
 #[must_use]
 pub fn chip_for(words: &str) -> &'static str {
 	if words.contains("text-[13px]") {
@@ -825,7 +849,8 @@ pub const RAIL_ITEM: &str = "min-h-11 flex-row items-center gap-3 rounded-lg bor
 /// colour alone.
 pub const RAIL_ITEM_CURRENT: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border-2 \
                                      border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] \
-                                     px-[11px] py-1.5 text-[15px] text-[var(--cloud-ink)]";
+                                     px-[11px] py-1.5 text-[15px] text-[var(--cloud-ink)] \
+                                     active:translate-y-px";
 /// A rail entry's words: up to three lines, so a long name is read whole
 /// beside the page rather than cut (`[data-testid=rail-words]` in
 /// [`document_css`]).
@@ -956,7 +981,7 @@ pub const TAB: &str = "min-h-14 min-w-0 flex-1 flex-col items-center justify-cen
                        active:translate-y-px";
 /// The tab for the page you're on: ink, under the bar.
 pub const TAB_CURRENT: &str = "min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 \
-                               px-1 text-[13px] text-[var(--cloud-ink)]";
+                               px-1 text-[13px] text-[var(--cloud-ink)] active:translate-y-px";
 /// The 3px ink bar above the current tab's icon. It keeps its height when
 /// a long label squeezes the tab.
 pub const TAB_BAR_MARK: &str = "h-[3px] w-6 shrink-0 rounded-full bg-[var(--cloud-ink)]";
