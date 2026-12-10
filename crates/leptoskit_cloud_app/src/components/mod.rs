@@ -143,6 +143,40 @@ pub fn status_word(tone: Tone, word: impl Into<String>) -> Element {
 		.child(Text(word.into()).class("min-w-0 shrink text-[15px] leading-normal"))
 }
 
+/// A state said in a short lead and what it means: the icon and the lead
+/// in the state's colour, the rest in the secondary ink (state colour is
+/// for the state, not its explanation), one sentence that wraps under the
+/// icon's first line. `lead` is runs, so a name in it can be in mono.
+pub fn status_lead(tone: Tone, lead: Vec<Element>, rest: Element) -> Element {
+	View()
+		.class("max-w-full flex-row items-start gap-1.5")
+		.child(
+			View()
+				.class("h-[23px] shrink-0 justify-center")
+				.class(tone.text())
+				.child(glyph(tone.icon())),
+		)
+		.child(
+			View()
+				.class("min-w-0 shrink flex-row flex-wrap gap-x-1")
+				.class(tone.text())
+				.test_id("prose")
+				.children(lead)
+				.child(Text(" ").class(style::SECONDARY))
+				.child(rest),
+		)
+}
+
+/// [`status_lead`] with plain words: `lead` in the state's colour, `rest`
+/// in the secondary ink with its figures and sums in mono.
+pub fn status_said(tone: Tone, lead: &str, rest: &str) -> Element {
+	status_lead(
+		tone,
+		vec![Text(lead.to_owned()).class(style::STATE_WORDS)],
+		figured(rest, style::SECONDARY, style::FIGURE_QUIET),
+	)
+}
+
 /// A sentence that says something went wrong, announced as it appears, with
 /// a drawn cross so it never relies on colour.
 pub fn problem(text: impl Into<String>) -> Element {

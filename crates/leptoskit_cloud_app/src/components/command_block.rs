@@ -181,11 +181,17 @@ pub(crate) fn prompt(ink: &'static str) -> Element {
 /// What a command does, for its Copy button's name: its words up to the
 /// first flag or placeholder, such as "lk cloud logs".
 pub(crate) fn verb(command: &str) -> String {
-	command
+	let verb = command
 		.split(' ')
 		.take_while(|word| !word.starts_with('-') && !word.starts_with('<'))
 		.collect::<Vec<_>>()
-		.join(" ")
+		.join(" ");
+	// One process's logs aren't another's: their Copy buttons say whose.
+	let mut words = command.split(' ');
+	match words.by_ref().find(|word| *word == "--process").and_then(|_| words.next()) {
+		Some(process) => format!("{verb} for {process}"),
+		None => verb,
+	}
 }
 
 /// The words that name a command, such as `lk cloud env update`: the

@@ -939,9 +939,7 @@ fn app_summary(
 			});
 			let shipped = environment
 				.with_data(|status| {
-					status.environment == route.env
-						&& status.hostname.is_some()
-						&& status.suspended.is_none()
+					status.environment == route.env && crate::screens::environment::answers(status)
 				});
 
 			(mounted.get() && sees_users == Some(true) && shipped == Some(true)).then(|| {

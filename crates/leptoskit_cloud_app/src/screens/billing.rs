@@ -393,7 +393,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 			.child(
 				Text(if operator {
 					format!(
-						"This cloud doesn't take payment. As one of its operators, you can give {} \
+						"This cloud doesn't take payment. As one of its operators, you can grant {} \
 						 another plan.",
 						billing.organization.name
 					)
@@ -412,7 +412,11 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 				let plan = console.operator.fields.grant_plan;
 				let slug = billing.organization.slug.clone();
 				let navigation = console.navigation();
-				crate::components::link("Give it a plan in Operator →", "/operator").on_press(
+				crate::components::link(
+					format!("Grant {} a plan in Operator →", billing.organization.name),
+					"/operator",
+				)
+				.on_press(
 					move || {
 						form.update(|form| form.organization.clone_from(&slug));
 						navigation.navigate(crate::routes::Route::Operator);
@@ -1281,12 +1285,14 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			&billing.subscription,
 			Load::Ready(subscription) if subscription.payments || subscription.solana_payments
 		);
-		card = card.child(status_word(
+		card = card.child(crate::components::status_said(
 			Tone::Bad,
+			"The cap is reached:",
 			if pays && billing.manage {
-				"The cap is reached: new deployments wait until next month or a higher cap"
+				"nothing new ships and running environments stop until next month, or until the \
+				 cap is raised."
 			} else {
-				"The cap is reached: new deployments wait until next month"
+				"nothing new ships and running environments stop until next month."
 			},
 		));
 	}
@@ -1503,7 +1509,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 				lines.push((
 					"Included in the plan".to_owned(),
 					String::new(),
-					format!("−{}", money(currency, bill.included)),
+					format!("–{}", money(currency, bill.included)),
 				));
 			}
 
@@ -1540,10 +1546,10 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 						style::AMOUNT,
 					)
 				} else if free {
-					status_word(
+					crate::components::status_said(
 						Tone::Warn,
-						"All that the plan includes is used: running environments sleep until \
-						 next month",
+						"All that the plan includes is used:",
+						"nothing new ships and running environments stop until next month.",
 					)
 				} else {
 					Text("All that the plan includes is used; the rest of this month's usage is billed.")
@@ -1748,7 +1754,7 @@ fn within(used: &str, quantity: u64, free: &str, allowance: u64, unit: &str) -> 
 }
 
 /// "Compute (s)" as "compute (s)", mid-sentence.
-fn lower_first(name: &str) -> String {
+pub(crate) fn lower_first(name: &str) -> String {
 	let mut characters = name.chars();
 	characters.next().map_or_else(String::new, |first| {
 		first.to_lowercase().chain(characters).collect()

@@ -58,9 +58,15 @@ pub enum Section {
 	Loading,
 	/// Nothing has shipped to it, so there are no users to show.
 	NotShipped(EnvironmentSummary),
-	/// The cloud stopped it (its organisation's usage, its plan's limits,
-	/// or hibernation), so its app can't be asked.
-	Stopped(EnvironmentSummary),
+	/// Its app can't be asked: the cloud stopped it (its organisation's
+	/// usage, its plan's limits, or hibernation), or, when `failed`, its
+	/// `app` process failed.
+	Stopped {
+		/// The environment.
+		environment: EnvironmentSummary,
+		/// Whether its app failed, rather than the cloud stopping it.
+		failed: bool,
+	},
 	/// The app's users, through the cloud's routes.
 	Ready(Reach),
 }
@@ -107,7 +113,14 @@ impl Section {
 			// before it.
 			Load::Ready(status) if status.environment != place.environment.name => Self::Loading,
 			Load::Ready(status) if status.hostname.is_none() => Self::NotShipped(place.environment),
-			Load::Ready(status) if status.suspended.is_some() => Self::Stopped(place.environment),
+			Load::Ready(status) if status.suspended.is_some() => Self::Stopped {
+				environment: place.environment,
+				failed: false,
+			},
+			Load::Ready(status) if super::environment::app_failed(&status) => Self::Stopped {
+				environment: place.environment,
+				failed: true,
+			},
 			// When the status didn't load, the app may still answer: ask it.
 			Load::Ready(_) | Load::Failed(_) => Self::Ready(Reach {
 				routes: operator_routes(
@@ -356,10 +369,22 @@ pub fn view(
 					),
 			]
 		}
-		Section::Stopped(environment) => {
-			let title = match kind {
-				Kind::Users => "App users",
-				Kind::Organisations => "App organisations",
+		Section::Stopped {
+			environment,
+			failed,
+		} => {
+			let (title, sentence) = if *failed {
+				(
+					format!("{}'s app isn't answering", environment.name),
+					"Its app process failed, so it can't be asked. They show here once it runs \
+					 again; its overview says why it failed and how to see its logs.",
+				)
+			} else {
+				(
+					format!("{} isn't running", environment.name),
+					"The cloud stopped it, so its app can't be asked. They show here once it runs \
+					 again; its overview says why it stopped.",
+				)
 			};
 			let navigation = console.navigation();
 			let route = leptoskit::reactive::untrack(|| navigation.current());
@@ -370,18 +395,13 @@ pub fn view(
 				View()
 					.class(style::CARD)
 					.role(leptoskit::native::Role::Region)
-					.accessibility_label(title)
+					// Named by its heading, as the not-shipped card is.
+					.accessibility_label(title.clone())
 					.child(
 						View()
 							.class(style::CARD_HEAD)
-							.child(Heading(2, format!("{} isn't running", environment.name)).class(style::CARD_TITLE))
-							.child(
-								Text(
-									"The cloud stopped it, so its app can't be asked. They show here \
-									 once it runs again; its overview says why it stopped.",
-								)
-								.class(style::SECONDARY),
-							),
+							.child(Heading(2, title).class(style::CARD_TITLE))
+							.child(Text(sentence).class(style::SECONDARY)),
 					)
 					.child(crate::components::link(
 						format!("{}'s overview →", environment.name),

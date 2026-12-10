@@ -20,7 +20,6 @@ use leptoskit_cloud::size::Sleep;
 use super::TerminalRow;
 use crate::components::Tone;
 use crate::components::TurnCard;
-use crate::components::status_word;
 use crate::components::facts_row;
 use crate::console::Console;
 use crate::console::Load;
@@ -234,8 +233,8 @@ fn from_your_terminal(
 		)
 		.pinned(),
 		TerminalRow::new(
-			"Add another environment: put its name in place of `<name>`. For a throwaway one, \
-			 such as for a pull request, use `--kind preview` instead of `--kind staging`",
+			"Add another environment, its name in place of `<name>`; for a throwaway one, such as \
+			 for a pull request, use `--kind preview` instead of `--kind staging`",
 			vec![scope.command("lk cloud env create <name> --kind staging")],
 		),
 		super::scale_row(console, &organization.slug, "<name>", "an environment's", |command| {
@@ -301,9 +300,9 @@ fn card(console: &Console, base: &str, environment: &EnvironmentSummary, index: 
 #[must_use]
 pub fn purpose(kind: EnvironmentKind) -> &'static str {
 	match kind {
-		EnvironmentKind::Production => "What people use.",
+		EnvironmentKind::Production => "Where people use your app.",
 		EnvironmentKind::Staging => "Where you try things before production.",
-		EnvironmentKind::Preview => "One to throw away, such as for a pull request.",
+		EnvironmentKind::Preview => "Where you try one change, such as a pull request, then delete it.",
 	}
 }
 
@@ -327,9 +326,10 @@ pub(crate) fn scale_lines(environment: &EnvironmentSummary) -> Vec<Element> {
 	if environment.scale_differs {
 		// Changed from a terminal or here: news, not a problem. Whether
 		// anything has shipped isn't known here, so it's "its next".
-		lines.push(status_word(
+		lines.push(crate::components::status_said(
 			Tone::Info,
-			"Scale changed: it takes effect at its next deployment",
+			"Scale changed:",
+			"it takes effect at its next deployment.",
 		));
 	}
 

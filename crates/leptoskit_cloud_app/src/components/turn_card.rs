@@ -289,7 +289,7 @@ impl TurnCard {
 			Some(href) => Pressable(self.title.clone())
 				.href(href.clone())
 				.class("min-h-11 -my-2 flex-col justify-center gap-px cursor-pointer active:opacity-70")
-				.child(title.test_id("link-words"))
+				.child(title.class(style::LINK_HOVER).test_id("link-words"))
 				.child(
 					View()
 						.class(style::LINK_LINE)
@@ -391,7 +391,7 @@ impl TurnCard {
 							)
 							.child(back),
 					)
-					.child(Text(sentence.to_owned()).class(style::UNDERSIDE_TEXT)),
+					.child(Text(sentence.to_owned()).class(style::UNDERSIDE_LEAD)),
 			)
 			.child(command_row(&self.source, turned, &self.id))
 			.children(self.back.iter().cloned())

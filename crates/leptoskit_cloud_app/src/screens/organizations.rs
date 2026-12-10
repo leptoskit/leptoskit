@@ -235,6 +235,7 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 						.child(
 							Heading(2, organization.name.clone())
 								.class(style::CARD_TITLE)
+								.class(style::LINK_HOVER)
 								.test_id("link-words"),
 						)
 						.child(

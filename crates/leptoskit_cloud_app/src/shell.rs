@@ -367,7 +367,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			// environment's pages shows nowhere else.
 			let mut crumb = Pressable(format!("{}: projects", org.name))
 				.href(home.clone())
+				// It gives way first, down to its longest word (from 640px to
+				// the rail, `style::document_css`), so a long name keeps a
+				// readable piece a line.
 				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink-3 active:opacity-70")
+				.test_id("crumb-org")
 				.class(if in_environment || tab_page {
 					"hidden sm:flex"
 				} else {
@@ -402,9 +406,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					.map_or_else(|| project.to_owned(), |summary| summary.name.clone()),
 				_ => project.to_owned(),
 			};
+			// From 640px to the rail its name takes up to two lines, at most
+			// 14rem wide, so a wrapped name's box ends where its words do.
 			let mut link = Pressable(format!("{name}: overview"))
 				.href(format!("/{org}/{project}"))
-				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
+				.class("min-h-11 min-w-0 sm:max-w-[14rem] md:max-w-none px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
 				.class(if in_environment {
 					"flex"
 				} else {
@@ -1004,6 +1010,7 @@ fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>
 /// A crumb's words, with a faint line under them at rest when they lead
 /// somewhere else, as a link's do; none under the page you're on.
 fn crumb_words(words: Element, current: bool) -> Element {
+	let words = if current { words } else { words.class(style::LINK_HOVER) };
 	let words = View()
 		.class("min-w-0 shrink flex-col gap-0.5")
 		// On a phone a long name takes up to three lines rather than an
