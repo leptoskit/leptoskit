@@ -187,10 +187,21 @@ pub fn status_said(tone: Tone, lead: &str, rest: &str) -> Element {
 /// ink-2 sentence that follows it: the first part of a warning in two
 /// parts, as a limit's ("At the limit: …", then what makes room).
 pub fn status_said_ink(tone: Tone, lead: &str, rest: &str) -> Element {
+	status_said_ink_with(tone, lead, rest, None)
+}
+
+/// [`status_said_ink`] with `rest_id` on the fact alone, so a group named
+/// for the state can be described by the fact without its name said
+/// twice.
+pub fn status_said_ink_with(tone: Tone, lead: &str, rest: &str, rest_id: Option<&str>) -> Element {
 	let rest = if rest.contains('`') {
 		prose(rest, style::BODY)
 	} else {
 		figured(rest, style::BODY, style::FIGURE_BODY)
+	};
+	let rest = match rest_id {
+		Some(id) => rest.id(id),
+		None => rest,
 	};
 	status_lead(tone, vec![Text(lead.to_owned()).class(style::STATE_WORDS)], rest)
 }

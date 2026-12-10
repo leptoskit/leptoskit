@@ -353,8 +353,10 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 						.children(form.full.as_ref().map(|full| {
 							// Named, so arriving here says where; its ring
 							// shows only where a jump landed.
+							// On the page, not in a card: as wide as its words,
+							// so its ring doesn't run past the cards under it.
 							View()
-								.class(style::AT_LIMIT)
+								.class(style::AT_LIMIT_PAGE)
 								.test_id(if console.new_project.landed.get() {
 									"lands-here"
 								} else {
@@ -363,8 +365,11 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 								.id("new-project-full-group")
 								.role(Role::Group)
 								.accessibility_label("At the plan's limit")
+								// Named for the state, so described by the fact
+								// alone and the way on: the name isn't said
+								// twice.
 								.aria_described_by([
-									"new-project-full-said",
+									"new-project-full-fact",
 									"new-project-full-way",
 								])
 								.tab_index(-1)
@@ -380,10 +385,11 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 									}
 								})
 								.child(
-									crate::components::status_said_ink(
+									crate::components::status_said_ink_with(
 										Tone::Warn,
 										"At the plan's limit:",
 										&full.said,
+										Some("new-project-full-fact"),
 									)
 									.id("new-project-full-said"),
 								)
@@ -430,6 +436,8 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 					let heading = console.new_project.form_focus;
 					let landed = console.new_project.form_landed;
 					let at_limit = form.full.is_some();
+					// At the limit, a step clear of the warning's links, so
+					// it reads as the page's own.
 					focus_ring(
 						console.focus,
 						"new-project-jump",
@@ -443,6 +451,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 						}),
 					)
 					.class("xl:hidden")
+					.class(if at_limit { "mt-3" } else { "" })
 				}),
 			View()
 				.class("grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch")
@@ -648,19 +657,15 @@ fn empty_form(
 		form.slug_problem.is_some(),
 	);
 
-	View()
+	// Where the jump at the limit lands, the form named as it's reached,
+	// ringed on its own edge as it lands; once focus leaves, a click on its
+	// words draws none.
+	let landed = new.form_landed.get();
+	let card = View()
 		.class(style::CARD)
 		.role(Role::Form)
 		.accessibility_label("Start with an empty project")
-		// Where the jump at the limit lands, the form named as it's
-		// reached, ringed on its own edge as it lands; once focus leaves, a
-		// click on its words draws none.
-		.test_id(if new.form_landed.get() {
-			"lands-here"
-		} else {
-			"new-project-empty"
-		})
-		.tab_index(-1)
+		.test_id(if landed { "lands-here" } else { "new-project-empty" })
 		.focus_on(new.form_focus)
 		.on(NativeEventSlot::Blur, {
 			let landed = new.form_landed;
@@ -668,8 +673,11 @@ fn empty_form(
 				landed.set(false);
 				EventOutcome::Unhandled
 			}
-		})
-		.child(
+		});
+	// Focusable only while the jump lands, so a click on its blank parts
+	// doesn't move focus.
+	let card = if landed { card.tab_index(-1) } else { card };
+	card.child(
 			View()
 				.class(style::FORM_HEAD)
 				.child(Heading(2, "Start with an empty project").class(style::CARD_TITLE))

@@ -295,11 +295,12 @@ pub(super) fn launch(
 					// Who may delete it is said, as the console's project
 					// page says it.
 					format!(
-						"\nOr ask one of its {} to delete it.",
+						"\nOr ask one of the {} of `{}` to delete it.",
 						leptoskit_cloud::access::who_may(
 							leptoskit_cloud::access::Permission::DeleteProject
 						)
-						.replace(" and ", " or ")
+						.replace(" and ", " or "),
+						printable(&organization)
 					)
 				};
 				bail!(
@@ -484,7 +485,7 @@ fn follow_deployment(
 						&sheet.lines,
 						env_name,
 						&env_flags(args),
-						ran_before(context, organization, project, env_name, number),
+						&standing(context, organization, project, env_name, number),
 					)
 				);
 			}
@@ -554,13 +555,32 @@ fn env_flags(args: &CloudArgs) -> String {
 	super::scope_flags(args) + &super::environment_flag(args)
 }
 
+/// What stood around a failed deployment, as the cloud says it: whether a
+/// deployment was live before it, and still serves; whether there is one a
+/// rollback could return to; and, stopped at the cap, the state in the
+/// console's words.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Standing {
+	/// `None` when nothing was live before it; `Some(false)` when one was
+	/// but doesn't serve (the cloud stopped it, or its app is down).
+	pub serving: Option<bool>,
+	/// Whether a deployment went live and was replaced, so a rollback has
+	/// somewhere to go ([`EnvironmentStatus::can_roll_back`]).
+	///
+	/// [`EnvironmentStatus::can_roll_back`]: leptoskit_cloud::deployments::EnvironmentStatus::can_roll_back
+	pub roll_back: bool,
+	/// Stopped at the cap, its state as the console's title names it:
+	/// "Hobby is used up", "spend cap reached" ([`cap_words`]).
+	pub at_cap: Option<String>,
+}
+
 /// Why deployment `number` failed, in words, and what to run next for that
-/// reason: the deployment before it keeps serving, and a rollback is
-/// offered, unless the organisation can't ship at all this month (its
-/// limit, a payment), where `lk cloud status` gives the cloud's own words
-/// for what lifts it. `environment` is the environment's name; `flags`
-/// name it again in each command printed (`--org`, `--project`,
-/// `--environment`, as given).
+/// reason: whether the deployment before it keeps serving, and a rollback
+/// where there's one to go back to ([`Standing`]), unless the
+/// organisation can't ship at all this month (its usage, a payment), where
+/// `lk cloud status` gives the cloud's own words for what lifts it.
+/// `environment` is the environment's name; `flags` name it again in each
+/// command printed (`--org`, `--project`, `--environment`, as given).
 pub(super) fn failed_text(
 	number: u64,
 	stage: leptoskit_cloud::deployment::Stage,
@@ -568,17 +588,18 @@ pub(super) fn failed_text(
 	lines: &[deployments::Line],
 	environment: &str,
 	flags: &str,
-	earlier: bool,
+	standing: &Standing,
 ) -> String {
 	use leptoskit_cloud::access::Permission;
 	use leptoskit_cloud::access::who_may;
 	use leptoskit_cloud::deployment::Blocker;
 
-	let mut text = format!(
-		"Deployment #{number} failed {}: {}.",
-		stage.words(),
-		blocker.words()
-	);
+	// At the cap, the state as the console and `lk cloud status` name it.
+	let why = match (blocker, &standing.at_cap) {
+		(Blocker::SpendCapReached, Some(cap)) => cap.clone(),
+		_ => blocker.words().to_owned(),
+	};
+	let mut text = format!("Deployment #{number} failed {}: {why}.", stage.words());
 	for line in lines
 		.iter()
 		.filter(|line| line.stamp == deployments::Stamp::Failed)
@@ -644,31 +665,43 @@ pub(super) fn failed_text(
 			 (`lk cloud secret set <NAME>{flags}`), then deploy again: {deploy}"
 		),
 	};
-	// With nothing that ran before it, nothing keeps serving and there's
-	// nothing to go back to: the cloud would refuse the rollback.
-	if !earlier {
-		return format!("{text}\n{next}");
+	// What was live before it is said as it is: serving, or in place but
+	// not answering; with nothing before it, nothing is said. A rollback is
+	// offered only where the cloud would take one.
+	let mut out = text;
+	match standing.serving {
+		Some(true) => out.push_str("\nThe deployment live before it keeps serving."),
+		Some(false) => out.push_str(&format!(
+			"\nThe deployment live before it stays in place, though it isn't serving: `lk cloud \
+			 status{flags}` says why."
+		)),
+		None => {}
 	}
-	format!(
-		"{text}\nThe deployment live before it keeps serving.\n{next}\nOr go back to an \
-		 earlier deployment that ran: `lk cloud deployments{flags}` finds its number, `lk cloud \
-		 rollback <number>{flags}` rolls back."
-	)
+	out.push('\n');
+	out.push_str(&next);
+	if standing.roll_back {
+		out.push_str(&format!(
+			"\nOr go back to an earlier deployment that ran: `lk cloud deployments{flags}` finds \
+			 its number, `lk cloud rollback <number>{flags}` rolls back."
+		));
+	}
+	out
 }
 
-/// Whether a deployment of `environment` other than `number` went live:
-/// one that ran before a failed one, to keep serving and go back to. When
-/// the list can't be read, it's taken that one did.
-fn ran_before(
+/// What stood around failed deployment `number` of `environment`, as the
+/// cloud says it ([`Standing`]): what can't be read is left unsaid, so no
+/// sentence claims what isn't known.
+fn standing(
 	context: &Context,
 	organization: &str,
 	project: &str,
 	environment: &str,
 	number: u64,
-) -> bool {
+) -> Standing {
 	use leptoskit_cloud::deployment::DeploymentState;
+	use leptoskit_cloud::workers::SuspendReason;
 
-	context
+	let live_before = context
 		.client
 		.deployments(deployments::Deployments {
 			organization: organization.to_owned(),
@@ -677,29 +710,85 @@ fn ran_before(
 			before: None,
 			limit: Some(50),
 		})
-		.map_or(true, |list| {
+		.is_ok_and(|list| {
 			list.iter().any(|deployment| {
-				deployment.number != number
-					&& matches!(
-						deployment.state,
-						DeploymentState::Live | DeploymentState::Superseded
-					)
+				deployment.number != number && deployment.state == DeploymentState::Live
 			})
+		});
+	let Ok(status) = context
+		.client
+		.environment_status(projects::EnvironmentStatus {
+			organization: organization.to_owned(),
+			project: project.to_owned(),
+			environment: environment.to_owned(),
 		})
+	else {
+		return Standing::default();
+	};
+	Standing {
+		serving: live_before.then(|| status.suspended.is_none() && !app_failed(&status)),
+		roll_back: status.can_roll_back && status.suspended != Some(SuspendReason::SpendCapReached),
+		at_cap: (status.suspended == Some(SuspendReason::SpendCapReached)).then(|| cap_words(&status)),
+	}
 }
 
-/// Whether `lk cloud status` and `deployments` offer a rollback: the
-/// caller's role in the organisation lets them deploy, as the console
-/// offers it only then, a deployment ran there before and was replaced, so
-/// there is one to go back to, and the environment isn't stopped at the
-/// spend cap, where the cloud refuses one. What can't be read offers it,
-/// and the cloud says if not.
-pub(super) fn may_roll_back(args: &CloudArgs, context: &Context) -> bool {
+/// Whether the process that serves the app's address failed, as the
+/// console's `app_failed` says it.
+fn app_failed(status: &deployments::EnvironmentStatus) -> bool {
+	use leptoskit_cloud::deployments::ProcessCondition;
+
+	status
+		.processes
+		.iter()
+		.any(|process| process.name == "app" && matches!(process.state, ProcessCondition::Failed { .. }))
+}
+
+/// Stopped at the cap, its state as the console's title names it
+/// (`stop_reason`): "spend cap reached" past a raised cap, the plan by
+/// name where it's used up ("Hobby is used up"), and "usage ran out" where
+/// the cloud doesn't say.
+fn cap_words(status: &deployments::EnvironmentStatus) -> String {
+	use leptoskit_cloud::billing::PastTheCap;
+
+	match (status.past_the_cap, &status.plan) {
+		(Some(PastTheCap::CapRaised), _) => "spend cap reached".to_owned(),
+		(Some(_), Some(plan)) => format!("{} is used up", printable(plan)),
+		(Some(_), None) => "the plan is used up".to_owned(),
+		(None, _) => "usage ran out".to_owned(),
+	}
+}
+
+/// What `lk cloud status` and `deployments` offer the caller, as the
+/// console offers it to their role ([`offers`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Offers {
+	/// The commands that ship or wake it: the role may deploy.
+	pub deploy: bool,
+	/// A rollback: the role may deploy, a deployment ran there before and
+	/// was replaced, and it isn't stopped at the spend cap.
+	pub roll_back: bool,
+}
+
+impl Offers {
+	/// Everything, for someone who may do it all.
+	pub(super) const EVERY: Self = Self {
+		deploy: true,
+		roll_back: true,
+	};
+}
+
+/// What `lk cloud status` and `deployments` offer ([`Offers`]): the
+/// caller's role in the organisation must let them deploy, as the console
+/// offers those commands only then; a rollback also needs a deployment that
+/// ran there before and was replaced, so there's one to go back to, and
+/// the environment not stopped at the spend cap, where the cloud refuses
+/// one. What can't be read offers it, and the cloud says if not.
+pub(super) fn offers(args: &CloudArgs, context: &Context) -> Offers {
 	use leptoskit_cloud::access::Permission;
 	use leptoskit_cloud::workers::SuspendReason;
 
 	let Ok(organization) = context.organization(args) else {
-		return true;
+		return Offers::EVERY;
 	};
 	let role = context
 		.client
@@ -712,12 +801,15 @@ pub(super) fn may_roll_back(args: &CloudArgs, context: &Context) -> bool {
 		})
 		.map(|summary| summary.role);
 	if role.is_some_and(|role| !role.allows(Permission::Deploy)) {
-		return false;
+		return Offers {
+			deploy: false,
+			roll_back: false,
+		};
 	}
 	let Ok(project) = context.project(args) else {
-		return true;
+		return Offers::EVERY;
 	};
-	context
+	let roll_back = context
 		.client
 		.environment_status(projects::EnvironmentStatus {
 			organization,
@@ -726,7 +818,11 @@ pub(super) fn may_roll_back(args: &CloudArgs, context: &Context) -> bool {
 		})
 		.map_or(true, |status| {
 			status.can_roll_back && status.suspended != Some(SuspendReason::SpendCapReached)
-		})
+		});
+	Offers {
+		deploy: true,
+		roll_back,
+	}
 }
 
 pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
@@ -749,16 +845,12 @@ pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
 /// limits"), where it answers, each process's state, and when its cluster
 /// last reported. Every command it prints names what was asked about:
 /// `scope` (` --org acme --project shop`) and `environment`
-/// (` --environment staging`) as given; a rollback only where
-/// `may_roll_back` ([`may_roll_back`]). The `--json` result keeps every
-/// field.
-pub(super) fn status_text(
-	result: &Value,
-	scope: &str,
-	environment: &str,
-	may_roll_back: bool,
-) -> String {
-	use leptoskit_cloud::billing::PastTheCap;
+/// (` --environment staging`) as given; what ships, wakes or rolls it back
+/// only as `offers` says ([`offers`]), and who does it otherwise. The
+/// `--json` result keeps every field.
+pub(super) fn status_text(result: &Value, scope: &str, environment: &str, offers: Offers) -> String {
+	use leptoskit_cloud::access::Permission;
+	use leptoskit_cloud::access::who_may;
 	use leptoskit_cloud::deployments::EnvironmentStatus;
 	use leptoskit_cloud::deployments::ProcessCondition;
 	use leptoskit_cloud::workers::SuspendReason;
@@ -772,28 +864,38 @@ pub(super) fn status_text(
 		.iter()
 		.filter(|process| matches!(process.state, ProcessCondition::Failed { .. }))
 		.count();
-	let app_failed = status
-		.processes
-		.iter()
-		.any(|process| process.name == "app" && matches!(process.state, ProcessCondition::Failed { .. }));
+	let app_failed = app_failed(&status);
+	// Who ships and wakes it, for someone who may not: as the console's
+	// terminal card says it.
+	let deployers = {
+		let who = who_may(Permission::Deploy);
+		let mut letters = who.chars();
+		letters
+			.next()
+			.map(|first| first.to_uppercase().chain(letters).collect::<String>())
+			.unwrap_or_default()
+	};
 	let title = if status.hostname.is_none() {
-		"Not running yet: nothing has shipped to it. `lk cloud deploy`, in the app's folder, ships \
-		 it."
-			.to_owned()
+		if offers.deploy {
+			"Not running yet: nothing has shipped to it. `lk cloud deploy`, in the app's folder, \
+			 ships it."
+				.to_owned()
+		} else {
+			format!("Not running yet: nothing has shipped to it. {deployers} ship it.")
+		}
 	} else if let Some(reason) = status.suspended {
 		match reason {
-			SuspendReason::IdleHibernation => format!(
+			SuspendReason::IdleHibernation if offers.deploy => format!(
 				"Hibernating: it went unused for a long time, so the cloud hibernated it. A visit \
 				 won't wake it; `lk cloud env wake {name}` does."
 			),
+			SuspendReason::IdleHibernation => format!(
+				"Hibernating: it went unused for a long time, so the cloud hibernated it. A visit \
+				 won't wake it. {deployers} wake it."
+			),
 			SuspendReason::PlanLimitExceeded => "Stopped: over the plan's limits.".to_owned(),
 			// The console's title (`stop_reason`): the plan by name.
-			SuspendReason::SpendCapReached => match (status.past_the_cap, &status.plan) {
-				(Some(PastTheCap::CapRaised), _) => "Stopped: spend cap reached.".to_owned(),
-				(Some(_), Some(plan)) => format!("Stopped: {} is used up.", printable(plan)),
-				(Some(_), None) => "Stopped: the plan is used up.".to_owned(),
-				(None, _) => "Stopped: usage ran out.".to_owned(),
-			},
+			SuspendReason::SpendCapReached => format!("Stopped: {}.", cap_words(&status)),
 		}
 	} else if app_failed {
 		"Down: the app failed.".to_owned()
@@ -880,14 +982,14 @@ pub(super) fn status_text(
 			));
 		}
 	}
-	if may_roll_back
+	if offers.roll_back
 		&& status.can_roll_back
 		&& processes
 			.iter()
 			.any(|process| matches!(process.state, ProcessCondition::Failed { .. }))
 	{
 		lines.push(
-			"Or go back to an earlier deployment that ran: `lk cloud deployments` finds its \
+			"To go back to an earlier deployment that ran: `lk cloud deployments` finds its \
 			 number, `lk cloud rollback <number>` rolls back."
 				.to_owned(),
 		);

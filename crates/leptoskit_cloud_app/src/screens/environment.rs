@@ -1605,7 +1605,7 @@ fn failed_logs(
 			.child(step("Its last lines from the past day say why", vec![here(&command)]))
 			.children(way_back.then(|| {
 				step(
-					"Or go back to an earlier deployment that ran: find its number, then roll back",
+					"To go back to an earlier deployment that ran, find its number, then roll back",
 					vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
 				)
 			})),

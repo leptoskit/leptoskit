@@ -922,7 +922,7 @@ fn tick(flow: SignInFlow, left: u32) {
 			if left > 0 {
 				tick(flow, left);
 			} else if flow.wait_pressed.get_untracked() {
-				say_wait(flow, "You can send a new one now.".to_owned());
+				say_wait(flow, |_| "You can send a new one now.".to_owned());
 			}
 		},
 		std::time::Duration::from_secs(1),
@@ -930,14 +930,16 @@ fn tick(flow: SignInFlow, left: u32) {
 }
 
 /// Says `words` once through the wait's status, which nobody sees, then
-/// clears it, so reading the page back finds the time beside the button,
+/// clears it, so reading the page back finds the time under the buttons,
 /// not a stale one. Cleared for a moment first, so a second press with
-/// the same words is said again.
-fn say_wait(flow: SignInFlow, words: String) {
+/// the same words is said again; the words are made then, from the seconds
+/// left at that moment, so they say what the line on screen says.
+fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
 	let note = flow.wait_note;
 	note.set(None);
 	leptoskit::web::set_timeout(
 		move || {
+			let words = words(flow.resend_in.get_untracked());
 			note.set(Some(words.clone()));
 			leptoskit::web::set_timeout(
 				move || {
@@ -1148,15 +1150,14 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 					sent_to.set(Some(sent));
 					resent.set(true);
 					countdown(flow, RESEND_AFTER);
-					say_wait(flow, said);
+					say_wait(flow, move |_| said);
 				}),
 			);
 		}
 	};
 	// Waiting, it keeps focus and its name, so a screen reader isn't told
-	// a new name every second; the time left is beside it, to see and to
-	// read back, and a press says it instead of sending.
-	let waiting = state.resend_in > 0;
+	// a new name every second; a press says the time left instead of
+	// sending, and shows it under the buttons.
 	let resend_button = plain_button(
 		Kind::Quiet,
 		"Send a new code",
@@ -1167,7 +1168,10 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				// A press during the wait says how long is left, once, and
 				// the end of the wait is said when it comes.
 				flow.wait_pressed.set(true);
-				say_wait(flow, format!("You can send a new one in {}.", clock(left)));
+				say_wait(flow, |left| match left {
+					0 => "You can send a new one now.".to_owned(),
+					left => format!("You can send a new one in {}.", clock(left)),
+				});
 			} else {
 				flow.wait_note.set(None);
 				resend();
@@ -1175,30 +1179,24 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		},
 	);
 	// Nothing beside the button changes with the wait, so the row never
-	// rewraps and the button keeps its place, and focus, when it ends.
-	let resend_button = if waiting {
-		resend_button.aria_description(format!(
-			"You can send a new one {RESEND_AFTER} seconds after the last one."
-		))
-	} else {
-		resend_button
-	};
+	// rewraps and the button keeps its place, and focus, when it ends. As
+	// in the drop-ins, it carries no description of the wait: a press says
+	// the time left.
 
 	let mut lines = vec![
 		masthead(),
 		View()
 			.class("flex-col gap-2")
 			.child(Heading(1, "Check your email").class(style::DISPLAY))
-			// Once another code went, the lede says so: one sentence names
-			// the address, whichever code is newest. The two are the same
-			// length, so the lines under them don't move as a new code goes.
+			// The same sentence whichever code is newest, so nothing under
+			// it moves as a new one goes: that's said under the buttons. "It
+			// works" is held together, so "It" never ends a line alone.
 			.child(
 				crate::components::figured(
-					&if state.resent {
-						format!("A new code is on its way to {}. Enter the newest one.", state.to)
-					} else {
-						format!("A code is on its way to {}. It works for 10 minutes.", state.to)
-					},
+					&format!(
+						"A code is on its way to {}. It\u{a0}works for 10 minutes.",
+						state.to
+					),
 					style::SECONDARY,
 					style::FIGURE_INLINE,
 				)
@@ -1269,14 +1267,23 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	// the drop-ins show it; nothing sits below it to move. Beside it a
 	// status nobody sees says a press's words, the end of the wait and a
 	// new code going out, once each.
-	let seen = flow.wait_pressed.get().then(|| match state.resend_in {
-		0 => "You can send a new one now.".to_owned(),
-		left => format!("You can send a new one in {}.", clock(left)),
-	});
-	let hidden = "absolute h-px w-px overflow-hidden";
+	// After a new code went, and until a press in its wait, it says so.
+	let seen = if flow.wait_pressed.get() {
+		Some(match state.resend_in {
+			0 => "You can send a new one now.".to_owned(),
+			left => format!("You can send a new one in {}.", clock(left)),
+		})
+	} else {
+		state
+			.resent
+			.then(|| "A new code is on its way. Enter the newest one.".to_owned())
+	};
+	let hidden = style::SR_ONLY;
 	lines.push(
 		View()
-			.class(if seen.is_some() { "flex-col" } else { hidden })
+			// Close under the buttons it answers: their tap height is taken
+			// back.
+			.class(if seen.is_some() { "flex-col -mt-2.5" } else { hidden })
 			.test_id("sign-in-wait")
 			.child(
 				Status(flow.wait_note.get().unwrap_or_default())

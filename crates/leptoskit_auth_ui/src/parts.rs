@@ -447,7 +447,8 @@ impl ResendWait {
 				if left == 0 {
 					// Whoever pressed during the wait hears that it's over.
 					if this.shown.get_untracked() {
-						this.say(use_messages().resend_ready());
+						let messages = use_messages();
+						this.say(move |_| messages.resend_ready());
 					}
 					return;
 				}
@@ -458,8 +459,10 @@ impl ResendWait {
 	/// Says `words` aloud once, through a status nobody sees, then clears
 	/// it, so reading the page back later finds the figure on screen, not
 	/// a stale one. The status is emptied for a moment first, so a second
-	/// press with the same words is said again.
-	fn say(&self, words: String) {
+	/// press with the same words is said again; the words are made then,
+	/// from the seconds left at that moment, so they say what the figure on
+	/// screen says.
+	fn say(&self, words: impl FnOnce(u32) -> String + 'static) {
 		use leptoskit_reactive::GetUntracked;
 		use leptoskit_reactive::Set;
 		use leptoskit_reactive::Update;
@@ -477,7 +480,7 @@ impl ResendWait {
 			if !current() {
 				return;
 			}
-			this.said.set(Some(words));
+			this.said.set(Some(words(this.left.get_untracked())));
 			if slept
 				&& leptoskit_query::try_sleep(std::time::Duration::from_secs(3))
 					.await
@@ -499,7 +502,11 @@ impl ResendWait {
 			let left = this.left.get_untracked();
 			if left > 0 {
 				this.shown.set(true);
-				this.say(use_messages().resend_wait(left));
+				let messages = use_messages();
+				this.say(move |left| match left {
+					0 => messages.resend_ready(),
+					left => messages.resend_wait(left),
+				});
 			} else {
 				send();
 			}

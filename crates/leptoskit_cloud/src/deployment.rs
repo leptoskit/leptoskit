@@ -306,7 +306,9 @@ impl Blocker {
 			Self::MigrationFailed => "a migration failed to apply",
 			Self::NotReady => "the new instances never became ready",
 			Self::QuotaExceeded => "it would go past what the organisation's plan allows",
-			// As the console's environment state says it: "usage ran out".
+			// The console's title where the cloud doesn't say which ("usage
+			// ran out"); the command line names the plan or the cap from
+			// the environment's status where it can ("Hobby is used up").
 			Self::SpendCapReached => "the organisation's usage ran out for this month",
 			Self::PaymentRequired => "the organisation needs a working payment method",
 			Self::ClusterUnavailable => "the environment's cluster couldn't be reached",

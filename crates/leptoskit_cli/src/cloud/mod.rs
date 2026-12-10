@@ -626,26 +626,24 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 		}
 		return Ok(());
 	}
-	// A rollback is offered only to someone who may make one, while the
-	// cloud would take it.
-	let may_roll_back = match &args.command {
-		CloudCommand::Status | CloudCommand::Deployments { .. } => {
-			deploy::may_roll_back(args, &context)
-		}
-		_ => true,
+	// What ships, wakes or rolls back is offered only to someone who may
+	// do it, and a rollback only while the cloud would take it.
+	let offers = match &args.command {
+		CloudCommand::Status | CloudCommand::Deployments { .. } => deploy::offers(args, &context),
+		_ => deploy::Offers::EVERY,
 	};
-	anstream::println!("{}", format_human_with(args, &result, may_roll_back));
+	anstream::println!("{}", format_human_with(args, &result, offers));
 	Ok(())
 }
 
 #[cfg(test)]
 fn format_human(args: &CloudArgs, result: &Value) -> String {
-	format_human_with(args, result, true)
+	format_human_with(args, result, deploy::Offers::EVERY)
 }
 
-/// `result` in words; `may_roll_back` says whether `lk cloud status` and
-/// `deployments` offer a rollback ([`deploy::may_roll_back`]).
-fn format_human_with(args: &CloudArgs, result: &Value, may_roll_back: bool) -> String {
+/// `result` in words; `offers` says what `lk cloud status` and
+/// `deployments` offer the caller ([`deploy::offers`]).
+fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -> String {
 	match &args.command {
 		CloudCommand::Env {
 			command: EnvCommand::Wake { .. },
@@ -654,17 +652,14 @@ fn format_human_with(args: &CloudArgs, result: &Value, may_roll_back: bool) -> S
 			command: EnvCommand::Update { name, process, .. },
 		} => scale_text(name, process.as_deref(), &scope_flags(args), result),
 		CloudCommand::Notifications => ship::notifications_text(result),
-		CloudCommand::Status => deploy::status_text(
-			result,
-			&scope_flags(args),
-			&environment_flag(args),
-			may_roll_back,
-		),
+		CloudCommand::Status => {
+			deploy::status_text(result, &scope_flags(args), &environment_flag(args), offers)
+		}
 		CloudCommand::Deployments { .. } => ship::deployments_text(
 			result,
 			&scope_flags(args),
 			&environment_flag(args),
-			may_roll_back,
+			offers.roll_back,
 		),
 		CloudCommand::Logs { since_minutes, .. } => deploy::logs_text(result, *since_minutes),
 		CloudCommand::Billing {
@@ -1002,8 +997,8 @@ fn waitlist_text(result: &Value) -> String {
 
 	let since = result["joined_at"].as_str().unwrap_or("?");
 	format!(
-		"You joined the waitlist on {}. An email goes to your verified address when you're let \
-		 in.",
+		"You're on the waitlist: you joined on {}. An email goes to your verified address when \
+		 you're let in.",
 		deploy::when(since)
 	)
 }

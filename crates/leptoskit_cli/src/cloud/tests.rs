@@ -2123,8 +2123,8 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 	let joined = execute(&join_args, &ctx).unwrap();
 	assert_eq!(
 		format_human(&join_args, &joined),
-		"You joined the waitlist on 2026-12-01 00:00 UTC. An email goes to your verified \
-		 address when you're let in."
+		"You're on the waitlist: you joined on 2026-12-01 00:00 UTC. An email goes to your \
+		 verified address when you're let in."
 	);
 	assert_eq!(
 		format_human(
@@ -2140,7 +2140,7 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 	let row = [
 		entry_arg.as_str(),
 		"dave@example.com",
-		"2026-12-01T00:00:00Z",
+		"2026-12-01 00:00 UTC",
 		"waiting",
 	];
 	assert_eq!(
@@ -3729,7 +3729,7 @@ fn status_and_deployments_read_as_the_console_says() {
 		} else {
 			""
 		};
-		writeln!(out, "## {name}\n{}\n", deploy::status_text(&result, "", environment, true))
+		writeln!(out, "## {name}\n{}\n", deploy::status_text(&result, "", environment, deploy::Offers::EVERY))
 			.unwrap();
 	}
 
@@ -3871,7 +3871,19 @@ fn status_and_deployments_read_as_the_console_says() {
 		writeln!(
 			out,
 			"## deploy failed: {blocker}\n{}\n",
-			deploy::failed_text(4, stage, blocker, &lines, environment, flags, true)
+			deploy::failed_text(
+				4,
+				stage,
+				blocker,
+				&lines,
+				environment,
+				flags,
+				&deploy::Standing {
+					serving: Some(true),
+					roll_back: true,
+					at_cap: None,
+				},
+			)
 		)
 		.unwrap();
 	}
@@ -3887,10 +3899,74 @@ fn status_and_deployments_read_as_the_console_says() {
 			&failed("`cargo build --release -p notes_server` exited with code 101"),
 			"production",
 			"",
-			false,
+			&deploy::Standing::default(),
 		)
 	)
 	.unwrap();
+	// A second deployment failed while the first is live but its app is
+	// down: it stays in place, and with nothing replaced there's no
+	// rollback.
+	writeln!(
+		out,
+		"## second deploy failed while the app is down: not_ready\n{}\n",
+		deploy::failed_text(
+			2,
+			Stage::RollingOut,
+			Blocker::NotReady,
+			&failed("the new instances never became ready"),
+			"production",
+			"",
+			&deploy::Standing {
+				serving: Some(false),
+				roll_back: false,
+				at_cap: None,
+			},
+		)
+	)
+	.unwrap();
+	// Refused at the cap, in the console's words for the state.
+	writeln!(
+		out,
+		"## deploy refused at the cap, as the console names it\n{}\n",
+		deploy::failed_text(
+			5,
+			Stage::Queued,
+			Blocker::SpendCapReached,
+			&[],
+			"production",
+			"",
+			&deploy::Standing {
+				serving: Some(false),
+				roll_back: false,
+				at_cap: Some("Hobby is used up".to_owned()),
+			},
+		)
+	)
+	.unwrap();
+	// A viewer reads the states without the commands they can't run.
+	let viewer = deploy::Offers {
+		deploy: false,
+		roll_back: false,
+	};
+	for (name, result) in [
+		(
+			"never shipped, to a viewer",
+			json!({
+				"environment": "staging", "cluster": null, "hostname": null,
+				"reported_at": null, "processes": [],
+			}),
+		),
+		(
+			"hibernating, to a viewer",
+			json!({
+				"environment": "production", "cluster": "eu-1",
+				"hostname": "notes-ana.apps.example.test", "reported_at": "2026-12-10T00:18:42Z",
+				"processes": [], "suspended": "idle_hibernation",
+			}),
+		),
+	] {
+		writeln!(out, "## {name}\n{}\n", deploy::status_text(&result, "", "", viewer)).unwrap();
+	}
 	assert!(!out.contains("Done."));
 	insta::assert_snapshot!(out);
 }

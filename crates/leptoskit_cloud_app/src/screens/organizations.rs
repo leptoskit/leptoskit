@@ -545,7 +545,9 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 						.id("organization-full")
 						.role(Role::Group)
 						.accessibility_label("At the limit")
-						.aria_described_by(["organization-full-said", "organization-full-way"])
+						// Named for the state, so described by the fact alone
+						// and the way on: the name isn't said twice.
+						.aria_described_by(["organization-full-fact", "organization-full-way"])
 						.tab_index(-1)
 						.focus_on(new.full_focus)
 						// The ring is the landing's: once focus leaves, a
@@ -558,10 +560,11 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 							}
 						})
 						.child(
-							crate::components::status_said_ink(
+							crate::components::status_said_ink_with(
 								crate::components::Tone::Warn,
 								"At the limit:",
 								&full.said,
+								Some("organization-full-fact"),
 							)
 							.id("organization-full-said"),
 						)
