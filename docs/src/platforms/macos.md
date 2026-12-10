@@ -1,6 +1,8 @@
 # macOS
 
-On macOS, your screens are drawn with AppKit: layer-backed `NSView` objects for containers, `NSTextField` for inputs, `NSButton`, `NSImageView`, and `NSScrollView`. Text is measured with the same metrics AppKit draws with, so the layout reserves exactly the space each label needs. In the generated app, a label is a lightweight view that draws its text with AppKit's text system rather than an `NSTextField`: it sets the same lines in the same place for a fraction of the cost per update. Nothing runs in a web view.
+On macOS, your screens are drawn with AppKit: layer-backed `NSView` objects for containers, `NSTextField` for inputs, `NSButton`, `NSImageView`, and `NSScrollView`. Text is measured with the same metrics AppKit draws with, so the layout reserves exactly the space each label needs.
+
+In the generated app, a label is a lightweight view that draws its text with AppKit's text system rather than an `NSTextField`: it sets the same lines in the same place for a fraction of the cost per update. Nothing runs in a web view.
 
 macOS is leptoskit's reference backend: every screenshot on this site is a leptoskit screen committed as real AppKit views.
 

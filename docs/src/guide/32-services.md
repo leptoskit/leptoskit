@@ -1,6 +1,8 @@
 # Services
 
-Some of your backend shouldn't share a process with the server that renders your pages. Product analytics is the usual example: every page view and click becomes a write, the dashboards run heavy queries, and a burst of events, or a slow report, shouldn't slow down rendering or take the site down with it. The analytics code also has no business holding your app's database credentials.
+Some of your backend shouldn't share a process with the server that renders your pages.
+
+Product analytics is the usual example: every page view and click becomes a write, the dashboards run heavy queries, and a burst of events, or a slow report, shouldn't slow down rendering or take the site down with it. The analytics code also has no business holding your app's database credentials.
 
 A **service** is a separate Rust program your app declares in its `leptoskit.toml`. It runs beside the app's server, on the same machine or another one, with:
 

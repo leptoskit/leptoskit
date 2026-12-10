@@ -1,6 +1,8 @@
 # Sharing the RPC: clients for any language
 
-A leptoskit server function is already an RPC with a route, an encoding, and a typed payload. This chapter is about **publishing** that RPC: marking which functions are part of it, and generating typed clients — TypeScript, Python, Go, Rust, Dart, and a command line — directly from the codebase, docs included. Nothing new is served: the generated clients call the same routes the app itself uses.
+A leptoskit server function is already an RPC with a route, an encoding, and a typed payload.
+
+This chapter is about **publishing** that RPC: marking which functions are part of it, and generating typed clients — TypeScript, Python, Go, Rust, Dart, and a command line — directly from the codebase, docs included. Nothing new is served: the generated clients call the same routes the app itself uses.
 
 ```text
 app crate ── #[api] #[server] fns ──► spec (routes, schemas, docs) ──► OpenAPI

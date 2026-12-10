@@ -1,6 +1,8 @@
 # Receiving on the device
 
-A push that only shows a banner leaves your app guessing. This page shows how your code learns which notification was tapped, what arrived while the app was open, and what a silent data message said, and how to tell the service that a person opened a notification so the send's report can count it. It applies to iOS, macOS, Android, and the web. Windows, Linux, and the terminal receive no push, so there is nothing to receive there.
+A push that only shows a banner leaves your app guessing.
+
+This page shows how your code learns which notification was tapped, what arrived while the app was open, and what a silent data message said, and how to tell the service that a person opened a notification so the send's report can count it. It applies to iOS, macOS, Android, and the web. Windows, Linux, and the terminal receive no push, so there is nothing to receive there.
 
 ## Know what was tapped and what arrived
 

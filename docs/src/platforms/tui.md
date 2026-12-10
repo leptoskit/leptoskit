@@ -1,6 +1,8 @@
 # Terminal
 
-In a terminal, your screens are drawn as characters: the same tree of components, laid out by the same engine, committed into your terminal's cell grid. `View` backgrounds fill cells, `Text` wraps in the monospace font your terminal already uses, buttons draw as `[ Save ]`, and a slider is a track with a knob. Nothing runs in a web view and nothing emulates a GUI: the cell grid is the widget layer.
+In a terminal, your screens are drawn as characters: the same tree of components, laid out by the same engine, committed into your terminal's cell grid.
+
+`View` backgrounds fill cells, `Text` wraps in the monospace font your terminal already uses, buttons draw as `[ Save ]`, and a slider is a track with a knob. Nothing runs in a web view and nothing emulates a GUI: the cell grid is the widget layer.
 
 The terminal platform is for long-lived interactive apps — editors, dashboards, chat clients — the way Ink is for React. A short-lived command-line tool still belongs to an argument parser like `clap`.
 

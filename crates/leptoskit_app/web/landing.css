@@ -136,7 +136,7 @@
 		ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
 	/* How much scrolling each platform on the stage gets. */
 	--turn: 20svh;
-	/* The sticky header's height from 80rem, where it stays in view. */
+	/* The sticky header's height from 1366px, where it stays in view. */
 	--header-h: 4.5rem;
 	/* Spacing, from widest to narrowest: around each section, between a
 	 * section's introduction and its content, and inside cards and panels. */
@@ -506,6 +506,17 @@ html {
 #nav-tree {
 	margin-inline-start: calc(var(--nav-gap) * 0.6);
 }
+/* In that wider gap, the dashed rule the docs header draws between its
+ * brand and "Docs": the pages, then the page's sections. As tall as the
+ * words, so it reads as a rule, not a stray "|". */
+#nav-tree::before {
+	content: "";
+	position: absolute;
+	inset-block: 0.55rem;
+	left: calc(var(--nav-gap) * -0.8 - 0.75px);
+	border-left: 1.5px dashed var(--line);
+	pointer-events: none;
+}
 #nav a:focus-visible::after, #nav a[aria-current]::after {
 	clip-path: inset(0 0 0 0);
 }
@@ -642,20 +653,20 @@ html {
 		font-size: clamp(3.5rem, 5vw, 4.5rem);
 	}
 }
-/* On a shorter screen still (a 1366x657 laptop, a 1024x640 tablet) the
- * hero closes up as well: less paper above it, closer blocks and a
- * smaller title, so "Get started" and the install line are in the first
- * screen. */
-@media (min-width: 701px) and (max-height: 760px) {
+/* On a shorter screen still (a 1366x657 laptop, a 1280x800 one under the
+ * two-row header, a 1024x640 tablet) the hero closes up as well: less
+ * paper above it, closer blocks and a smaller title, so "Get started" and
+ * the install line are in the first screen. */
+@media (min-width: 701px) and (max-height: 820px) {
 	#hero {
 		min-height: 0;
 		padding-block: 1.25rem 2.5rem;
 	}
 	#hero-copy {
-		gap: 0.9rem;
+		gap: 0.8rem;
 	}
 	#hero-title {
-		font-size: clamp(3rem, 4.4vw, 3.9rem);
+		font-size: clamp(2.75rem, 4.4vw, 3.9rem);
 	}
 	#hero-underline {
 		margin-top: -0.9rem;
@@ -974,6 +985,11 @@ html {
 	background: color-mix(in oklch, var(--accent) 45%, var(--sk-paper));
 	color: var(--screen-ink);
 }
+/* The web's button is the site's own sun, as on the stage, washed the
+ * same way. */
+#fan-cards [id$="-web-device-button"] {
+	background: color-mix(in oklch, var(--warm) 45%, var(--sk-paper));
+}
 /* Each card's name heads it, above the screen, where the code card in
  * front never covers it. */
 #fan-cards [id$="-name"] {
@@ -995,9 +1011,11 @@ html {
 #fan-tree {
 	position: absolute;
 	z-index: 3;
-	left: calc(50% - 9.3rem);
+	left: calc(50% - 9.7rem);
 	top: 200px;
-	width: 18.6rem;
+	/* Wide enough for the longest line, with room to spare, so the card
+	 * only wraps under a reader's wider letter spacing. */
+	width: 19.4rem;
 	padding: 1.1rem 1.25rem 1.2rem;
 	gap: 0.5rem;
 	border-radius: var(--sk-wobbly-small);
@@ -1032,11 +1050,14 @@ html {
 	color: var(--ember-text);
 	font-size: 0.75rem;
 }
-/* Under a reader's wider letter spacing a line wraps inside the card,
- * hanging under its call, rather than running past the frame. */
+/* Under a reader's wider letter spacing a line wraps inside the card
+ * rather than running past the frame, and its continuation hangs 4ch in
+ * (each source line starts at the edge, `hanging each-line`), under its
+ * call's arguments. At normal spacing no line wraps. */
 #fan-tree-code {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+	text-indent: 4ch hanging each-line;
 	font: 0.78rem/1.6 var(--code);
 }
 
@@ -2028,7 +2049,7 @@ html {
 	overflow-x: auto;
 	font: 0.86rem/1.6 var(--code);
 }
-#source-guide, #source-motion, #edit-code, #preview-native {
+#source-guide, #source-motion, #edit-code {
 	align-self: flex-start;
 	color: color-mix(in oklch, var(--quiet) 72%, var(--ink));
 	font-size: 0.95rem;
@@ -2038,10 +2059,39 @@ html {
 #source-guide {
 	margin-top: auto;
 }
-/* Under the card, it starts where the note's lines do. */
+/* The landing's one way to the same screens drawn by real native
+ * widgets is a button, not small print: ink on paper in the docs'
+ * secondary frame, at the foot of the pane (level with the source's last
+ * link) and at the note's left edge. */
 #preview-native {
-	align-self: center;
-	width: min(var(--preview-column), 100%);
+	position: relative;
+	align-self: flex-start;
+	margin-top: auto;
+	margin-left: max(0px, calc((100% - var(--preview-column)) / 2));
+	padding: 0.75rem 1.1rem;
+	background: var(--sk-paper);
+	color: var(--ink);
+	font-size: 0.95rem;
+	text-decoration: none;
+	transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+#preview-native::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	inset: var(--sk-box-inset);
+	background: var(--ink);
+	mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
+		no-repeat;
+}
+@media (hover: hover) {
+	#preview-native:hover {
+		background: color-mix(in srgb, var(--sk-sun) 26%, var(--sk-paper));
+		transform: translateY(-2px) rotate(-0.6deg);
+	}
+}
+#preview-native:active {
+	transform: translateY(1px) scale(0.98);
 }
 #preview-native > span {
 	flex-shrink: 1;
@@ -2547,7 +2597,6 @@ a#cloud-note {
 	#source-guide,
 	#source-motion,
 	#edit-code,
-	#preview-native,
 	[id^="step-"][id$="-link"],
 	[id^="feature-"][id$="-link"],
 	#proof-link {
@@ -2785,13 +2834,13 @@ noscript {
 		}
 	}
 }
-/* Below 80rem one row can't hold the brand, six links, three actions and
- * "Get started" (or, at 200% zoom, a laptop's width), so the links drop to
- * a second row, with "Get started" at its end. Two rows would hold too much
+/* Below 1366px one row can't hold the brand, seven links, three actions
+ * and "Get started" (or, at 200% zoom, a laptop's width), so the links drop
+ * to a second row, with "Get started" at its end. Two rows would hold too much
  * of a small screen, so the top row scrolls away with the page: the header
  * is sticky at minus the top row's height (--header-top), and --header-h is
  * what stays in view, the links and "Get started". */
-@media (max-width: 79.99rem) {
+@media (max-width: 85.37rem) {
 	:root {
 		--header-row: 2.75rem;
 		--header-pad: 0.75rem;
@@ -2917,7 +2966,7 @@ noscript {
 	}
 }
 @supports (animation-timeline: scroll(self inline)) {
-	@media (max-width: 79.99rem) {
+	@media (max-width: 85.37rem) {
 		/* A row that doesn't scroll has no timeline, so no fade. */
 		#nav {
 			mask-image: linear-gradient(
@@ -3019,16 +3068,18 @@ noscript {
 		font-size: 0.55rem;
 	}
 	#fan-tree {
-		left: calc(50% - 8.8rem);
+		left: calc(50% - 9.1rem);
 		top: 150px;
-		width: 17.6rem;
+		width: 18.2rem;
 		padding: 0.8rem 0.9rem 0.9rem;
 	}
 	#fan-tree-code {
 		font-size: 0.75rem;
 	}
+	/* At most 2.8rem, a fifth under the phone hero's 3.5rem, so a section
+	 * title stays a step below the page's first words here too. */
 	#site h2 {
-		font-size: clamp(2.1rem, 9.5vw, 3.2rem);
+		font-size: clamp(2.1rem, 9.5vw, 2.8rem);
 	}
 	/* The map keeps the tree beside what it becomes by scaling as one
 	 * drawing: its widest row and padding come to about 31 times its font
@@ -3171,43 +3222,31 @@ noscript {
 		scroll-snap-type: x mandatory;
 		scroll-padding-inline: 1.25rem;
 	}
-	/* Finger-high links and button (the row is a flex box, so each is a
-	 * block whose words centre in it). */
+	/* Finger-high links and button, their words centred in them (each is
+	 * a column flex box, so it is justify-content that centres them, level
+	 * with the Sections button's). */
 	#nav a,
 	#nav-start,
 	#nav-console {
 		min-block-size: 2.75rem;
 		align-content: center;
+		justify-content: center;
 	}
 }
-/* Where the row can't hold all five sections (a tablet's row, and a
- * one-row header narrower than 1366px), Live demo gives way: the hero's
- * and the stage's links lead to the demo, and Benchmarks is the page's
- * proof. */
-@media (max-width: 62.49rem), (min-width: 80rem) and (max-width: 85.37rem) {
-	#nav-toolkit {
-		display: none;
-	}
-}
-/* Just above a phone the row has room for four sections: Benchmarks
- * joins it from 760px. */
-@media (max-width: 47.49rem) {
-	#nav-proof {
-		display: none;
-	}
-}
-/* A phone's row holds the site's pages (Docs, Examples, and GitHub
- * where the top row has no room for it) and "Get started", all whole: a
- * row of eight that scrolled showed three and part of a fourth, and even
- * at 700px the sections showed half cut under the fade. On a phone the
- * page's sections are a scroll away. */
-@media (max-width: 700px) {
+/* Below 1000px the row can't hold all five sections beside "Get
+ * started", so it holds the site's pages (Docs, Examples) and then
+ * Sections, a menu of all five: one place for them, rather than a row
+ * that drops one section at one width and two at another with no way to
+ * reach them. On a phone a row of eight that scrolled showed three links
+ * and part of a fourth, and even at 700px the sections showed half cut
+ * under the fade. */
+@media (max-width: 62.49rem) {
 	#nav > :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
 		display: none;
 	}
 }
-/* A phone's row ends on "Sections", a menu of this page's sections
- * (and GitHub where the top row has no room for it): a button with a
+/* There the row ends on "Sections", a menu of this page's sections (and
+ * GitHub where the top row has no room for it): a button with a
  * pen-drawn chevron, then its list, which landing.mjs makes a popover so
  * it opens over the page, clear of the row's fades. Wider screens show
  * the sections in the row, and without script the button is hidden. */
@@ -3215,7 +3254,7 @@ noscript {
 #nav-menu {
 	display: none;
 }
-@media (max-width: 700px) {
+@media (max-width: 62.49rem) {
 	#nav-sections {
 		display: flex;
 		flex-direction: row;
@@ -3259,11 +3298,30 @@ noscript {
 		margin: 0;
 		padding: 0.5rem 1.25rem;
 		border: 2px solid var(--ink);
-		border-radius: 6px 10px 7px 12px / 11px 6px 10px 7px;
+		border-radius: var(--sk-wobbly-small);
 		background: var(--paper);
 		color: var(--ink);
 		box-shadow: 5px 5px 0 var(--sk-sun);
 		font-size: 1rem;
+	}
+	/* In dark, the hero card's lit amber rather than full sun. */
+	:root[data-theme="dark"] #nav-menu:popover-open {
+		box-shadow: 5px 5px 0
+			color-mix(
+				in oklab,
+				color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
+				var(--paper)
+			);
+	}
+	@media (prefers-color-scheme: dark) {
+		:root:not([data-theme="light"]) #nav-menu:popover-open {
+			box-shadow: 5px 5px 0
+				color-mix(
+					in oklab,
+					color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
+					var(--paper)
+				);
+		}
 	}
 	/* Each link as wide as its words, so the current section's drawn
 	 * underline is under them, as in the row. */
@@ -3293,6 +3351,13 @@ noscript {
 @media (scripting: none) {
 	#nav-sections {
 		display: none;
+	}
+}
+/* Without script a tablet's row keeps the sections, scrolling under its
+ * fade, so each is still a tap away. */
+@media (scripting: none) and (min-width: 701px) {
+	#nav > :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
+		display: flex;
 	}
 }
 /* Under 414px the row's words are 14.4px and closer, so Docs, Examples
@@ -3372,8 +3437,10 @@ noscript {
 		grid-auto-flow: column;
 		grid-auto-columns: 86%;
 		gap: 0.9rem;
-		/* The devices are drawn in em: at 320px they shrink to fit a card. */
-		font-size: min(9px, 2.6vw);
+		/* The devices are drawn in em, the widest 30em across, and a card's
+		 * room is about 77vw - 17px: 31em of it at every width, so the
+		 * sketch fits its card at 320px and grows with a wider phone. */
+		font-size: clamp(7px, calc(2.48vw - 0.6px), 11px);
 		margin-inline: calc(-1 * var(--gutter));
 		padding: 8px var(--gutter);
 		overflow-x: auto;

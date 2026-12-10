@@ -1150,6 +1150,12 @@ button.lk-nav-part + .lk-nav-list {
 	border-left: 1.5px dashed var(--sk-rule);
 }
 
+/* The open part's chapters end with room before the next part's name, so
+ * the closed names below read as the next list, not as its last pages. */
+button.lk-nav-part[data-open] + .lk-nav-list {
+	margin-bottom: 1.3rem;
+}
+
 .lk-nav-separator {
 	border-top: 1.5px dashed var(--sk-rule);
 }
@@ -1188,6 +1194,25 @@ button.lk-nav-part + .lk-nav-list {
 /* An entry that wraps keeps more than one word on its last line. */
 .lk-sidebar a {
 	text-wrap: balance;
+}
+
+/* Beside a reading column that keeps its measure, the sidebar is 15-17rem
+ * wide: a hair smaller type and half the nesting inset keep most names on
+ * one line there, rather than a column of two-line fragments. */
+@media (min-width: 54.01rem) and (max-width: 89.99rem) {
+	.lk-sidebar a {
+		padding-inline: 0.55rem;
+		font-size: 0.9375rem;
+	}
+
+	.lk-sidebar ul ul {
+		margin-left: 0.45rem;
+		padding-left: 0.35rem;
+	}
+
+	button.lk-nav-part + .lk-nav-list {
+		margin-left: 0.4rem;
+	}
 }
 
 .lk-toc a {
@@ -1348,8 +1373,9 @@ button.lk-nav-part + .lk-nav-list {
 		var(--sk-strong-band) 90%,
 		transparent 90%
 	);
-	-webkit-box-decoration-break: clone;
-	box-decoration-break: clone;
+	/* No box-decoration-break: clone here: like a chip's, it cancels the
+	 * paragraph's `text-wrap: pretty`, leaving one word on a last line. A
+	 * band split at a line end reads as one band either way. */
 	/* The drawn face has one weight: a hair of stroke outside each letter
 	 * thickens it, so bold still reads as bold where the band can't show
 	 * (around a code chip, to a reader who can't see the faint band),

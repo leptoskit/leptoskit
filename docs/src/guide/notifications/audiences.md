@@ -1,6 +1,8 @@
 # Audiences
 
-Naming every recipient works until your audience chooses itself or is too large to list. This page covers the other ways to say who a send is for: a topic's subscribers, the people a condition matches, a segment built from attributes your server sets, everyone the service knows, and the devices people enrolled. It also covers sending at each person's own local time, looking at an audience before you send to it, and erasing a person. All of it is the same on every platform, because an audience is made of people, and a person's inbox follows them to whatever device they sign in on.
+Naming every recipient works until your audience chooses itself or is too large to list.
+
+This page covers the other ways to say who a send is for: a topic's subscribers, the people a condition matches, a segment built from attributes your server sets, everyone the service knows, and the devices people enrolled. It also covers sending at each person's own local time, looking at an audience before you send to it, and erasing a person. All of it is the same on every platform, because an audience is made of people, and a person's inbox follows them to whatever device they sign in on.
 
 ## Send to a topic
 

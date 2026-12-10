@@ -1,6 +1,8 @@
 # Solana wallets
 
-Some apps need to know that a person really holds a Solana address: to pay out to it, to show that a treasury belongs to a team, or to let only the holder of a wallet change something on-chain-related. Typing an address in proves nothing. Linking a wallet asks the person's wallet app to sign a short message for your site, which only the holder of the key can do. Nothing is sent on-chain and nothing costs a fee.
+Some apps need to know that a person really holds a Solana address: to pay out to it, to show that a treasury belongs to a team, or to let only the holder of a wallet change something on-chain-related. Typing an address in proves nothing.
+
+Linking a wallet asks the person's wallet app to sign a short message for your site, which only the holder of the key can do. Nothing is sent on-chain and nothing costs a fee.
 
 Once linked, a wallet is a proven part of the person's account. They can also let it sign them in, one wallet at a time.
 

@@ -1,6 +1,8 @@
 # Push setup
 
-The inbox reaches a person only while your app is open on a screen. To show a banner when it is closed, the service has to hand the notification to the platform's own push service: Apple's (APNs) for iOS and macOS, Google's (FCM) for Android, and the browser's own for the web (Web Push). This page sets that up in two halves. First the operator gives the service its credentials for each platform. Then your app asks the person, gets the device's token or subscription, and enrolls it. After that every send that writes an inbox row also pushes to that person's enrolled devices, with nothing to change in your sending code.
+The inbox reaches a person only while your app is open on a screen.
+
+To show a banner when it is closed, the service has to hand the notification to the platform's own push service: Apple's (APNs) for iOS and macOS, Google's (FCM) for Android, and the browser's own for the web (Web Push). This page sets that up in two halves. First the operator gives the service its credentials for each platform. Then your app asks the person, gets the device's token or subscription, and enrolls it. After that every send that writes an inbox row also pushes to that person's enrolled devices, with nothing to change in your sending code.
 
 Push works on the web, iOS, Android, and macOS. Windows, Linux, the terminal, HarmonyOS, and the watch surfaces have no enrollment: their apps read the inbox and receive no push.
 

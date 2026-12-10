@@ -1,6 +1,8 @@
 # Debugging with DevTools
 
-A button that looks right in the browser is two pixels taller on iOS, and the Android emulator shows an old list. On the web you would open the browser's developer tools, but most of a leptoskit app doesn't run in a browser: on iOS, Android, and the desktop, your interface runs inside the app and draws real native widgets, so there is no page to inspect.
+A button that looks right in the browser is two pixels taller on iOS, and the Android emulator shows an old list.
+
+On the web you would open the browser's developer tools, but most of a leptoskit app doesn't run in a browser: on iOS, Android, and the desktop, your interface runs inside the app and draws real native widgets, so there is no page to inspect.
 
 leptoskit DevTools fills that gap. Every app that `leptoskit dev` runs reports to one local hub, and one page shows them all: the element tree on each platform, where each element was built in your code, its frame and its Tailwind classes, and your app's route, data, and timings. Select an element on the web and see the same element's frame on iOS beside it.
 

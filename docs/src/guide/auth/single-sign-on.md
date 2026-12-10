@@ -1,6 +1,8 @@
 # Single sign-on
 
-With [organizations](organizations.md) and the `oauth` feature on, an organization can have its people sign in at their company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, over [OpenID Connect](https://openid.net/specs/openid-connect-core-1_0.html), as [WorkOS](https://workos.com/docs/sso) and [Clerk's enterprise connections](https://clerk.com/docs/authentication/enterprise-connections/overview) do. Someone with `sso:manage`, which only owners have unless `[auth.organizations.roles]` gives it to another role, reads `auth.organization_sso(&me, organization)` for the redirect URI to register at the provider, then saves the issuer, client ID, and secret the provider gives, after a [fresh sign-in](providers/readme.md#a-fresh-sign-in-for-a-dangerous-action):
+With [organizations](organizations.md) and the `oauth` feature on, an organization can have its people sign in at their company's identity provider, such as Okta, Microsoft Entra ID, or Google Workspace, over [OpenID Connect](https://openid.net/specs/openid-connect-core-1_0.html), as [WorkOS](https://workos.com/docs/sso) and [Clerk's enterprise connections](https://clerk.com/docs/authentication/enterprise-connections/overview) do.
+
+Someone with `sso:manage`, which only owners have unless `[auth.organizations.roles]` gives it to another role, reads `auth.organization_sso(&me, organization)` for the redirect URI to register at the provider, then saves the issuer, client ID, and secret the provider gives, after a [fresh sign-in](providers/readme.md#a-fresh-sign-in-for-a-dangerous-action):
 
 ```rust
 let sso = auth

@@ -1,6 +1,8 @@
 # Security and scale
 
-This chapter is about the moment a leptoskit server stops being `leptoskit dev` on your laptop and starts answering strangers. It covers what the toolkit already does for you, what you have to add before you expose a server, and how to serve a lot of traffic without a lot of servers. If you are preparing a deployment, you can work straight through the [pre-launch checklist](#pre-launch-checklist) at the end; the rest of the chapter explains each item. To package the server for Docker, Docker Compose, or Fly.io, see [deploying a server](24-deploying.md).
+This chapter is about the moment a leptoskit server stops being `leptoskit dev` on your laptop and starts answering strangers.
+
+It covers what the toolkit already does for you, what you have to add before you expose a server, and how to serve a lot of traffic without a lot of servers. If you are preparing a deployment, you can work straight through the [pre-launch checklist](#pre-launch-checklist) at the end; the rest of the chapter explains each item. To package the server for Docker, Docker Compose, or Fly.io, see [deploying a server](24-deploying.md).
 
 ## What faces the internet
 

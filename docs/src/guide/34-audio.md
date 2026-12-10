@@ -1,6 +1,8 @@
 # Playing sound
 
-A game needs music that loops without a gap, that fades from one piece to the next when the player changes rooms, and that goes muffled while a menu is open. It needs short effects that start the instant a button is pressed, several at once. And all of it has to stop when the app goes to the background, and come back when it returns. The `audio` plugin does that with one API on iOS, Android, macOS, and in the browser.
+A game needs music that loops without a gap, that fades from one piece to the next when the player changes rooms, and that goes muffled while a menu is open.
+
+It needs short effects that start the instant a button is pressed, several at once. And all of it has to stop when the app goes to the background, and come back when it returns. The `audio` plugin does that with one API on iOS, Android, macOS, and in the browser.
 
 ## Add the plugin
 

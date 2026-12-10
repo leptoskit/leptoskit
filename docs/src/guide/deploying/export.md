@@ -1,6 +1,8 @@
 # Exporting deployment files
 
-A server-rendered app works on your machine with `leptoskit serve`, but a host somewhere else needs more than the binary. It needs a container that builds the same way every time, the `LEPTOS_*` environment `leptoskit serve` sets for you, somewhere to keep the database, and a way to tell the load balancer when an instance can take traffic and when it's about to stop. Get the last part wrong and every deploy drops the requests in flight.
+A server-rendered app works on your machine with `leptoskit serve`, but a host somewhere else needs more than the binary.
+
+It needs a container that builds the same way every time, the `LEPTOS_*` environment `leptoskit serve` sets for you, somewhere to keep the database, and a way to tell the load balancer when an instance can take traffic and when it's about to stop. Get the last part wrong and every deploy drops the requests in flight.
 
 `leptoskit generate deploy` writes those files for you, from `leptoskit.toml` and `Cargo.toml`:
 

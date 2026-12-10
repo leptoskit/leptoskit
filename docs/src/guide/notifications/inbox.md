@@ -1,6 +1,8 @@
 # The inbox
 
-A push is gone once it is swiped away, and a person with three devices sees it three times. The inbox is the part that lasts: each person has one list of what they were sent, and reading an item on one device reads it on all of them. This page shows how a screen reads that list, shows an unread badge, marks items read or dismissed, and lets a person opt out of a category. It works on the web, iOS, Android, macOS, Windows, Linux, the terminal, and (experimentally) HarmonyOS, because it is ordinary service calls.
+A push is gone once it is swiped away, and a person with three devices sees it three times.
+
+The inbox is the part that lasts: each person has one list of what they were sent, and reading an item on one device reads it on all of them. This page shows how a screen reads that list, shows an unread badge, marks items read or dismissed, and lets a person opt out of a category. It works on the web, iOS, Android, macOS, Windows, Linux, the terminal, and (experimentally) HarmonyOS, because it is ordinary service calls.
 
 ## Read the inbox on any platform
 

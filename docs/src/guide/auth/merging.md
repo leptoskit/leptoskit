@@ -1,6 +1,8 @@
 # Merging accounts
 
-Someone signs up with GitHub, writes a dozen posts, and months later taps "Continue with Google" with the same address. Now they have two accounts. leptoskit never joins them on its own, because trusting a matching email is how accounts get taken over. Instead the person connects the second sign-in method to their main account, proves they control the other account, and chooses what happens to its data.
+Someone signs up with GitHub, writes a dozen posts, and months later taps "Continue with Google" with the same address. Now they have two accounts. leptoskit never joins them on its own, because trusting a matching email is how accounts get taken over.
+
+Instead the person connects the second sign-in method to their main account, proves they control the other account, and chooses what happens to its data.
 
 ## Where an offer comes from
 

@@ -1,6 +1,8 @@
 # Form controls
 
-Writing forms in a cross-platform toolkit should not force you to choose between real browser semantics and native controls. leptoskit exposes first-class builders for `<form>` containers and every standard HTML input control. On the web (SSR and CSR), they render real `<form>`, `<select>`, `<optgroup>`, `<textarea>`, `<input>`, and `<button>` elements that work with password managers, browser constraint validation, keyboard navigation, and progressive enhancement. On macOS, iOS, Android, Linux, Windows, and the terminal, the same tree lowers to native controls; HarmonyOS (experimental) currently renders `TextInput`, `PasswordInput`, and `Button`, and Wear OS / watchOS (experimental) use compact watch surfaces instead of full desktop forms.
+Writing forms in a cross-platform toolkit should not force you to choose between real browser semantics and native controls. leptoskit exposes first-class builders for `<form>` containers and every standard HTML input control.
+
+On the web (SSR and CSR), they render real `<form>`, `<select>`, `<optgroup>`, `<textarea>`, `<input>`, and `<button>` elements that work with password managers, browser constraint validation, keyboard navigation, and progressive enhancement. On macOS, iOS, Android, Linux, Windows, and the terminal, the same tree lowers to native controls; HarmonyOS (experimental) currently renders `TextInput`, `PasswordInput`, and `Button`, and Wear OS / watchOS (experimental) use compact watch surfaces instead of full desktop forms.
 
 ## Live interactive studio
 

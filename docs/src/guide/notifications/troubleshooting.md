@@ -1,6 +1,8 @@
 # Delivery and troubleshooting
 
-A person says they never got the notification. This page is how you find out why. It explains what the service does with a send's pushes, how to try a message on one real device, how to read what happened to each push, and what every reason code and error means, with what to do about each. Push delivery applies to iOS, macOS, Android, and the web; the inbox row is written whatever happens to the push, on every platform.
+A person says they never got the notification. This page is how you find out why.
+
+It explains what the service does with a send's pushes, how to try a message on one real device, how to read what happened to each push, and what every reason code and error means, with what to do about each. Push delivery applies to iOS, macOS, Android, and the web; the inbox row is written whatever happens to the push, on every platform.
 
 ## What a send does
 

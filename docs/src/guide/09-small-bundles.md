@@ -1,6 +1,8 @@
 # Small bundles
 
-Every byte of wasm is a byte the browser downloads, compiles, and runs before your page responds, and in a native app it is a byte that travels over the air with each update. leptoskit gives you two big levers for shipping less: render on the server so the client only hydrates, and hydrate only the islands that are interactive. Each one is a line in `leptoskit.toml`; leptoskit compiles the result as small as it goes and tells you what you shipped.
+Every byte of wasm is a byte the browser downloads, compiles, and runs before your page responds, and in a native app it is a byte that travels over the air with each update.
+
+leptoskit gives you two big levers for shipping less: render on the server so the client only hydrates, and hydrate only the islands that are interactive. Each one is a line in `leptoskit.toml`; leptoskit compiles the result as small as it goes and tells you what you shipped.
 
 ## Pick a render mode
 

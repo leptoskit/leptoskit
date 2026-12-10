@@ -1,6 +1,8 @@
 # Plugin support matrix
 
-Each runtime plugin is its own crate, named `leptoskit_plugin_<name>`. The tables below say which part of each capability is implemented today and on which platforms. Every plugin is a **partial** port: it covers the subset named in its row, not every method of the Expo or Tauri module it is modelled on. A cell describes an implemented code path, not a promise that every device, OS version, or permission policy has been verified. Each crate's README and its Cargo runtime metadata define the exact operations.
+Each runtime plugin is its own crate, named `leptoskit_plugin_<name>`. The tables below say which part of each capability is implemented today and on which platforms.
+
+Every plugin is a **partial** port: it covers the subset named in its row, not every method of the Expo or Tauri module it is modelled on. A cell describes an implemented code path, not a promise that every device, OS version, or permission policy has been verified. Each crate's README and its Cargo runtime metadata define the exact operations.
 
 To use a plugin in an app, see [runtime plugins](plugins.md) and [automatic plugin registration](host-projects.md#automatic-plugin-registration).
 

@@ -1,6 +1,8 @@
 # RPC wire
 
-JSON is easy to inspect with `curl` and call from any third-party tool, but sending tables, feeds, telemetry, or binary blobs as JSON repeats every field name on every row and expands bytes into text or number arrays. leptoskit lets every RPC endpoint speak **JSON** (`application/json`) and **LKW v1 binary columnar wire** (`application/vnd.leptoskit.wire.v1`) simultaneously on the same routes, with no changes to your Rust handlers or data types.
+JSON is easy to inspect with `curl` and call from any third-party tool, but sending tables, feeds, telemetry, or binary blobs as JSON repeats every field name on every row and expands bytes into text or number arrays.
+
+leptoskit lets every RPC endpoint speak **JSON** (`application/json`) and **LKW v1 binary columnar wire** (`application/vnd.leptoskit.wire.v1`) simultaneously on the same routes, with no changes to your Rust handlers or data types.
 
 ## Enabling binary wire
 

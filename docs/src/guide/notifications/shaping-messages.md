@@ -1,6 +1,8 @@
 # Shaping messages
 
-One title and one body, shown the same way everywhere, is the right message most of the time. This page is for the other times: a message that should not make a sound, one that carries a picture, one that only corrects the badge, one that nobody should see at all, and one that reads in each person's language. It also shows how to see exactly what each provider would be sent before you send it. Options take effect where a push is delivered: iOS and macOS through APNs, Android through FCM, and browsers through Web Push. The inbox row is the same on every platform whatever the options say.
+One title and one body, shown the same way everywhere, is the right message most of the time.
+
+This page is for the other times: a message that should not make a sound, one that carries a picture, one that only corrects the badge, one that nobody should see at all, and one that reads in each person's language. It also shows how to see exactly what each provider would be sent before you send it. Options take effect where a push is delivered: iOS and macOS through APNs, Android through FCM, and browsers through Web Push. The inbox row is the same on every platform whatever the options say.
 
 ## Shape a message
 

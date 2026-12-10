@@ -1,6 +1,8 @@
 # Animations
 
-A menu that fades in, a card that springs back after a drag, a spinner: animations make an interface feel responsive. On native platforms your interface runs as a Wasm guest in an interpreter, and computing every frame there would stutter whenever the guest is busy. So leptoskit doesn't do that. You describe an animation once, as part of a widget's properties, and the platform runs it on its own compositor: Core Animation on macOS and iOS, the Android animation framework, and CSS transitions and animations in the browser. This is how React Native Reanimated runs animations on the UI thread instead of in JavaScript.
+A menu that fades in, a card that springs back after a drag, a spinner: animations make an interface feel responsive.
+
+On native platforms your interface runs as a Wasm guest in an interpreter, and computing every frame there would stutter whenever the guest is busy. So leptoskit doesn't do that. You describe an animation once, as part of a widget's properties, and the platform runs it on its own compositor: Core Animation on macOS and iOS, the Android animation framework, and CSS transitions and animations in the browser. This is how React Native Reanimated runs animations on the UI thread instead of in JavaScript.
 
 The quickest way in is Tailwind. This drawer slides and fades into place whenever `open` changes, and its spinner turns until the content arrives:
 

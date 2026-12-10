@@ -1,6 +1,8 @@
 # Notifications
 
-You want to tell someone something after they have left the screen: an invoice was paid, a ride is arriving, someone replied. The usual route hands your users and your sending patterns to a third-party push platform. leptoskit has a notifications **service** you add with one table in `leptoskit.toml`. It is a small program with its own database that runs beside your app's server. It stores one durable notification per recipient, serves each person their own inbox, and, once you configure a push transport, sends the same notification to the devices that person enrolled over APNs, FCM, and Web Push, with your app's own credentials.
+You want to tell someone something after they have left the screen: an invoice was paid, a ride is arriving, someone replied. The usual route hands your users and your sending patterns to a third-party push platform.
+
+leptoskit has a notifications **service** you add with one table in `leptoskit.toml`. It is a small program with its own database that runs beside your app's server. It stores one durable notification per recipient, serves each person their own inbox, and, once you configure a push transport, sends the same notification to the devices that person enrolled over APNs, FCM, and Web Push, with your app's own credentials.
 
 ## How it fits together
 

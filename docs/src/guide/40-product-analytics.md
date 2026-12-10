@@ -1,6 +1,8 @@
 # Product analytics
 
-You want to know what people do in your app — who signed up, which screens they use, and where a checkout drops off — without shipping user activity to third-party servers or operating a separate database cluster. leptoskit ships an analytics **service** you add with one table in `leptoskit.toml`: a lightweight process with its own database that runs beside your app's server and records typed events from your server, browsers, and native apps.
+You want to know what people do in your app — who signed up, which screens they use, and where a checkout drops off — without shipping user activity to third-party servers or operating a separate database cluster.
+
+leptoskit ships an analytics **service** you add with one table in `leptoskit.toml`: a lightweight process with its own database that runs beside your app's server and records typed events from your server, browsers, and native apps.
 
 ## Add the service
 

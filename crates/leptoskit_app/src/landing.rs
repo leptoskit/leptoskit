@@ -644,7 +644,9 @@ fn hero() -> Element {
 						)
 						.child(link(
 							"hero-compare",
-							"How it compares →",
+							// A Rust reader's first question, answered in the
+							// first screen.
+							"Not Leptos, not a web view: how it compares →",
 							// Beside Leptos, Dioxus, Tauri, Flutter and React
 							// Native; the figures are further down this page.
 							"/docs/overview.html#how-it-compares",
@@ -1508,7 +1510,10 @@ fn footer(mode: Mode) -> Element {
 				)
 				.child(text("footer-name", "leptoskit")),
 		)
-		.child(text("footer-tagline", "Made of Rust. Open by design."))
+		.child(text(
+			"footer-tagline",
+			"Made of Rust. Open by design. This site is a leptoskit app too.",
+		))
 		.child(
 			View()
 				.role(Role::Navigation)
