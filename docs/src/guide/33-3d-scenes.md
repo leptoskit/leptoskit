@@ -13,6 +13,7 @@ use leptoskit::scene3d::Op;
 use leptoskit::scene3d::Play;
 use leptoskit::scene3d::SceneId;
 use leptoskit::scene3d::Transform;
+use leptoskit::scene3d::client::ClientError;
 use leptoskit::scene3d::client::Scene;
 
 const TURNTABLE: SceneId = SceneId(1);
@@ -29,8 +30,7 @@ fn Turntable() -> Element {
 		)
 }
 
-async fn start_turntable() -> Result<(), leptoskit::scene3d::client::ClientError>
-{
+async fn start_turntable() -> Result<(), ClientError> {
 	let scene = Scene::new(TURNTABLE);
 	let model = scene.load("models/character.glb");
 	let character = scene.spawn(model);

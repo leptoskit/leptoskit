@@ -13,8 +13,9 @@ Wallets need the `auth-solana` feature on your server's `leptoskit` dependency, 
 origin = "https://myapp.com"
 
 [auth.solana]
-sign_in = true # let wallets sign in, once their owner turns that on; off by default
-chain_id = "mainnet" # the cluster messages name; "devnet" or "testnet" for testing
+sign_in = true # wallets sign in, once their owner allows it; off by default
+# The cluster messages name; "devnet" or "testnet" for testing.
+chain_id = "mainnet"
 ```
 
 `Auth::from_config` reads `[auth.solana]`; `AuthBuilder::solana(auth::SolanaOptions { … })` does the same in code. Without the feature, the functions below still exist, and the server answers `unsupported`.

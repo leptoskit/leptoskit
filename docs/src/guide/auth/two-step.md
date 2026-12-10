@@ -16,7 +16,8 @@ let enroll = use_mutation(enroll_totp());
 let confirm = use_mutation(confirm_totp());
 
 enroll.mutate(()); // TotpSetup { secret, uri }
-confirm.mutate(code_from_the_app); // TotpConfirmation { session, recovery_codes }
+// TotpConfirmation { session, recovery_codes }
+confirm.mutate(code_from_the_app);
 ```
 
 1. `enroll_totp()` makes a new secret. Show its `uri` as a QR code for the phone's camera, and its `secret`, grouped for typing. `auth::client::qr_code(&setup.uri)` makes the code on the device, so the secret never goes to another service; draw its `path()` in a `Vector` (every platform but HarmonyOS draws one), or use its `svg()` on the web.

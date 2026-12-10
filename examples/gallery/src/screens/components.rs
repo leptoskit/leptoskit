@@ -11,7 +11,7 @@ fn Title(number: &'static str, heading: &'static str, detail: &'static str) -> E
 		.class("gap-2")
 		.child(Text(number).class("text-xs font-semibold text-indigo-600"))
 		.child(Heading(2, heading).class("font-bold text-[22px] text-slate-900"))
-		.child(Text(detail).class("text-sm text-slate-500"))
+		.child(Text(detail).class("text-sm text-slate-600"))
 }
 
 /// A small rounded label; `class` sets its colors.
@@ -64,7 +64,7 @@ fn Controls(state: &ScreenState) -> Element {
 				)
 				.child(Text("Enable previews").class("flex-1 min-w-0 text-sm")),
 		)
-		.child(Text("Density").class("text-xs font-semibold text-slate-500"))
+		.child(Text("Density").class("text-xs font-semibold text-slate-600"))
 		.child(
 			View()
 				.class("flex-row flex-wrap gap-3 items-center")
@@ -102,7 +102,7 @@ fn Controls(state: &ScreenState) -> Element {
 		.child(
 			View()
 				.class("gap-2")
-				.child(Text("Password").class("text-xs font-semibold text-slate-500"))
+				.child(Text("Password").class("text-xs font-semibold text-slate-600"))
 				.child(
 					View()
 						.class("p-2 w-full h-10 rounded-lg border border-slate-300")
@@ -122,7 +122,7 @@ fn Controls(state: &ScreenState) -> Element {
 			View()
 				.class("flex-row gap-3 items-center")
 				.child(ActivityIndicator(true).accessibility_label("Syncing component preview"))
-				.child(Text("Syncing in the background").class("text-xs text-slate-500")),
+				.child(Text("Syncing in the background").class("text-xs text-slate-600")),
 		)
 		.child(
 			LinearProgressIndicator(Progress::Determinate(completion))
@@ -229,7 +229,7 @@ fn Composition(state: &ScreenState) -> Element {
 						.class(
 							"flex-1 justify-center items-center min-w-0 min-h-0 rounded-lg bg-slate-100",
 						)
-						.child(Text("1 share").class("text-xs text-slate-500")),
+						.child(Text("1 share").class("text-xs text-slate-600")),
 				)
 				.child(
 					View()
@@ -277,10 +277,10 @@ fn Collection() -> Element {
 							Text(format!("Preview {index:02}"))
 								.class("text-sm font-semibold text-slate-900"),
 						)
-						.child(Text("Ready to explore").class("text-xs text-slate-500")),
+						.child(Text("Ready to explore").class("text-xs text-slate-600")),
 				)
 				.child(Pill(
-					"bg-slate-100 text-slate-500".into(),
+					"bg-slate-100 text-slate-600".into(),
 					Fragment::new().with("NEW"),
 				))
 		})
@@ -319,7 +319,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 							Fragment::new().with("COMPONENT STUDIO"),
 						)),
 				)
-				.child(Text("Shared by design").class("text-sm text-slate-500")),
+				.child(Text("Shared by design").class("text-sm text-slate-600")),
 		)
 		.child(
 			View()
@@ -335,7 +335,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 				.class(
 					"flex-row flex-wrap gap-3 justify-between items-center px-6 pt-3 pb-safe-offset-3",
 				)
-				.child(Text("Primitives first. Helpers optional.").class("text-xs text-slate-500"))
+				.child(Text("Primitives first. Helpers optional.").class("text-xs text-slate-600"))
 				.child(Text("Native + Web").class("text-xs font-semibold text-indigo-600")),
 		)
 }

@@ -193,7 +193,7 @@ At **launch**, once the person is signed in, call `native::reconcile(Some(&enrol
 match native::reconcile(Some(&enrollment)).await? {
 	native::Outcome::Kept(kept) => enrollment = kept,
 	native::Outcome::Rotated { current, .. } => enrollment = current,
-	native::Outcome::Gone(_) => {/* clear what you saved; show the switch as off */}
+	native::Outcome::Gone(_) => {/* clear what you saved; switch shows off */}
 	native::Outcome::Off => {/* show the switch; from its handler, enroll */}
 }
 ```

@@ -78,7 +78,7 @@ Repeat `--project` for each repository. The admin listens on `127.0.0.1:4801`; p
 The admin is its own app, so it reads analytics the way your site's server does: it calls your site's analytics service as the app, signed with the service's token. Give it the service's address, one the admin's machine can reach, and the same token your site's server uses:
 
 ```sh
-export LEPTOSKIT_SERVICE_ANALYTICS_TOKEN=…   # the same token as the site's server
+export LEPTOSKIT_SERVICE_ANALYTICS_TOKEN=…   # the token the site's server has
 lk admin serve --project /srv/notes \
   --url https://admin.notes.example \
   --main-site https://notes.example \

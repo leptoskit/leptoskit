@@ -10,7 +10,7 @@ Field is a complete app in the shape `leptoskit new` produces: one shared applic
 cd examples/file_routes
 leptoskit dev                        # the web app, rebuilding on change
 leptoskit build --platform ios       # the six destinations all work
-leptoskit plugin:router routes      # regenerate src/routes.rs after adding a screen
+leptoskit plugin:router routes      # regenerate src/routes.rs for a new screen
 ```
 
 Its screens are files under `src/routes/`; the [file routes guide](../guide/10-file-routes.md) walks through every convention.
@@ -58,7 +58,7 @@ Sketchnote is a notebook page for the things that are quicker to draw than to de
 ```bash
 cd examples/sketchnote
 leptoskit dev                      # in the browser
-cargo test -p sketchnote_example   # the screen, the page it ships, and the buttons
+cargo test -p sketchnote_example   # the screen, its page, and the buttons
 ```
 
 The page is one [canvist](https://github.com/canvist/canvist) editor from the `leptoskit_canvist` crate, with its `ink` feature. The editor draws itself in the browser only for now: the other platforms show the same screen around an empty view.

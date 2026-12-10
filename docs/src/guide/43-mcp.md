@@ -98,7 +98,7 @@ When people already sign in to AI apps through another authorization server, suc
 use std::future::Future;
 use std::pin::Pin;
 
-use leptoskit::mcp::{BearerVerifier, Caller, McpError};
+use leptoskit::mcp::{self, BearerVerifier, Caller, McpError};
 
 #[derive(Clone)]
 struct Upstream {
@@ -112,8 +112,7 @@ impl BearerVerifier for BackendVerifier {
 	fn verify<'a>(
 		&'a self,
 		token: &'a str,
-	) -> Pin<Box<dyn Future<Output = leptoskit::mcp::Result<Caller>> + Send + 'a>>
-	{
+	) -> Pin<Box<dyn Future<Output = mcp::Result<Caller>> + Send + 'a>> {
 		Box::pin(async move {
 			// Ask the backend who owns `token` and which level it carries.
 			let user_id = "user-1".to_owned();

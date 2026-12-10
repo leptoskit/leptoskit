@@ -16,7 +16,10 @@ let count = Arc::new(AtomicUsize::new(0));
 let mut tester = WidgetTester::new(move || {
     let action = Arc::clone(&count);
     Element::view()
-        .child(Element::text(format!("Count: {}", count.load(Ordering::SeqCst))))
+        .child(Element::text(format!(
+            "Count: {}",
+            count.load(Ordering::SeqCst)
+        )))
         .child(Element::button("Add").on_press(move || {
             action.fetch_add(1, Ordering::SeqCst);
         }))

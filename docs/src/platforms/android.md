@@ -10,7 +10,8 @@ The generated app runs your screens' code on a thread of its own, not Android's 
 - The Rust targets for your device or emulator, and for WebAssembly:
 
 ```bash
-rustup target add aarch64-linux-android x86_64-linux-android wasm32-unknown-unknown
+rustup target add aarch64-linux-android x86_64-linux-android \
+  wasm32-unknown-unknown
 ```
 
 ## Develop with live reload

@@ -87,7 +87,8 @@ This protocol is for PostgreSQL servers. It does not run in browser or native cl
 For example, after generating an expansion that adds a nullable column without a default, prepare a window from the last migration in the older build through the current registry:
 
 ```sh
-lk db migration window --baseline 20261107T1200_initial --out expansion-window.json
+lk db migration window --baseline 20261107T1200_initial \
+  --out expansion-window.json
 ```
 
 The command reads the committed snapshots and SQL, writes a new file, and prints its SHA-256. It does not connect to a database, change migration checksums, or overwrite an existing file. Keep the digest in your approved release inputs separately from the file being delivered.

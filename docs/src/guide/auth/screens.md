@@ -11,7 +11,7 @@ use leptoskit::auth::client::configure;
 configure(
 	ClientConfig::new()
 		.origin("https://myapp.com") // where the server is
-		.device_name("Ada's iPhone"), // optional: this device in the device list
+		.device_name("Ada's iPhone"), // optional: names it in the device list
 );
 ```
 

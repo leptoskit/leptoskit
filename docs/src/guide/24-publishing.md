@@ -114,7 +114,7 @@ Your Android app goes to Google Play as an App Bundle, on the track you name:
 
 ```toml
 [publish.play]
-track = "internal" # internal, alpha, beta, production, or a closed testing track
+track = "internal" # internal, alpha, beta, production, or a closed track
 rollout = 0.1 # with --submit on production: a tenth of users first
 ```
 
@@ -182,9 +182,9 @@ app_id = "1234567890123456"
 ```
 
 ```bash
-leptoskit publish quest --dry-run # check everything without building or uploading
-leptoskit publish quest           # build the signed Quest APK and upload as a draft
-leptoskit publish quest --submit  # upload to the configured channel without --draft
+leptoskit publish quest --dry-run # check everything, build and upload nothing
+leptoskit publish quest           # build the signed APK, upload as a draft
+leptoskit publish quest --submit  # upload to the channel, not as a draft
 ```
 
 An upload:
@@ -202,12 +202,12 @@ A Mac opens an app downloaded from the web only if it is signed with a Developer
 ```toml
 [publish.macos]
 distribution = "developer_id"
-github_release = "you/notes" # optional: attach the files to a release with --submit
+github_release = "you/notes" # optional: --submit attaches the files here
 ```
 
 ```bash
 leptoskit publish macos          # build, sign, notarize, and staple
-leptoskit publish macos --submit # also attach them to the release v<app.version>
+leptoskit publish macos --submit # also attach them to release v<app.version>
 ```
 
 This runs on a Mac with Xcode and the Developer ID certificate in its keychain. It builds the app in release mode, and then, on a copy in `.leptoskit/publish/macos/`:
@@ -391,7 +391,7 @@ wait_for = { by = "text", value = "Your library" }
 ```
 
 ```bash
-leptoskit dev                           # in another terminal, for the browser sizes
+leptoskit dev                           # in another terminal: browser sizes
 leptoskit publish screenshots --dry-run # list the files it would make
 leptoskit publish screenshots
 ```

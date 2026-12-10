@@ -8,7 +8,8 @@ Lets people sign in with their account on GitLab.com, or on your own self-manage
 
    ```toml
    [auth.providers.gitlab]
-   issuer = "https://gitlab.example.com" # only for a self-managed GitLab
+   # Only for a self-managed GitLab:
+   issuer = "https://gitlab.example.com"
    client_id_env = "GITLAB_CLIENT_ID"
    client_secret_env = "GITLAB_CLIENT_SECRET"
    ```

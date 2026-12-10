@@ -6,11 +6,11 @@ ScrollView [bg-slate-100 h-full text-slate-900 w-full] #ad96bc4d880c
   View [bg-white border-b border-slate-200 gap-1 pb-3 pt-safe-offset-4 px-6] #2e01d616066e
     Text "02 / OVERLAYS & FEEDBACK" [font-semibold text-indigo-600 text-xs] #2eef9fd7b9f2
     Text "Dialogs, Sheets & Status" [font-bold text-2xl text-slate-900] #3e1bc571f17b
-    Text "Native top-layer dialogs and popovers on web; sheets and live regions everywhere." [text-slate-500 text-sm] #7d2eac4ae20f
+    Text "Native top-layer dialogs and popovers on web; sheets and live regions everywhere." [text-slate-600 text-sm] #c528c11812ad
   View [gap-5 grid grid-cols-1 lg:grid-cols-2 p-6 pb-safe-offset-4] #68f47dd83abb
     View [bg-white border border-slate-200 gap-4 p-5 rounded-xl] #49da38ea6be9
       Text "Interactive Overlays" [font-semibold text-lg] #8ee45ed2b89d
-      Text "Open any overlay to inspect top-layer presentation, focus trapping, and dismiss handling." [text-slate-500 text-sm] #76189c6207ea
+      Text "Open any overlay to inspect top-layer presentation, focus trapping, and dismiss handling." [text-slate-600 text-sm] #6c255247902f
       View [flex-row flex-wrap gap-3] #1bc9dd95bae4
         Button "Open AlertDialog" [bg-rose-600 font-semibold px-4 py-2 rounded-lg text-sm text-white] #19bd449f4ebd
         Button "Open Sheet" [bg-indigo-600 font-semibold px-4 py-2 rounded-lg text-sm text-white] #a1ba470d8a42

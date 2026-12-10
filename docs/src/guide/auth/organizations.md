@@ -10,7 +10,8 @@ invitation_days = 7 # how long an invitation's link works
 invitation_page = "/join" # the page it opens, with ?invitation=<token>
 setup_page = "/setup" # the page a setup link opens, with ?setup=<token>
 default_role = "member" # what an invitation gives unless it names a role
-dns_resolver = "https://cloudflare-dns.com/dns-query" # reads domains' DNS records
+# Reads domains' DNS records.
+dns_resolver = "https://cloudflare-dns.com/dns-query"
 
 [auth.organizations.roles]
 billing = ["billing:manage", "members:read"] # the app's own roles

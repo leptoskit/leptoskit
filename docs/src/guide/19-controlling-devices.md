@@ -183,7 +183,7 @@ Manage registered remotes with `leptoskit device remote list`, `leptoskit device
 ```toml
 [remotes.studio]
 url = "ssh://macbookpro"
-# Optional: where Appium listens on that machine (defaults to http://127.0.0.1:4723)
+# Optional: Appium's address on that machine (default http://127.0.0.1:4723)
 appium = "http://127.0.0.1:4723"
 # Optional: extra directories to search for platform tools on that machine
 path = ["/opt/android/platform-tools"]

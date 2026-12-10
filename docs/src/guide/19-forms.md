@@ -22,7 +22,8 @@ let form = Form::new("signup")
             .with_help("We never share your address.")
             .required()
             .validate(|value| {
-                (!value.contains('@')).then(|| "That address has no @.".to_owned())
+                (!value.contains('@'))
+                    .then(|| "That address has no @.".to_owned())
             }),
     );
 

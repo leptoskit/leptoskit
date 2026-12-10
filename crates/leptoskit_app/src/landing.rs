@@ -451,14 +451,36 @@ fn header(mode: Mode) -> Element {
 				// together; the row brings the current section into sight.
 				.child(link("nav-docs", "Docs", "/docs/"))
 				.child(link("nav-examples", "Examples", "/docs/examples.html"))
+				// A phone's row has room for the pages and "Get started"
+				// only, so this page's sections are in a menu there: the
+				// button, then its list, next in reading and tab order.
+				// landing.mjs makes the list a popover (above the row's
+				// fades), and without script the button is hidden.
+				.child(
+					Button("Sections")
+						.id("nav-sections")
+						.aria_expanded(false)
+						.aria_controls(["nav-menu"]),
+				)
+				.child(
+					View()
+						.id("nav-menu")
+						.aria_labelled_by(["nav-sections"])
+						.child(link("menu-examples", "Examples", "/docs/examples.html"))
+						.child(link("menu-tree", "Platforms", "#tree"))
+						.child(link("menu-toolkit", "Live demo", "#studio-board"))
+						.child(link("menu-proof", "Benchmarks", "#proof"))
+						.child(link("menu-features", "Features", "#capabilities"))
+						.child(link("menu-cloud", "Deploy", "#cloud"))
+						// Phones drop GitHub from the buttons above; it
+						// stays in reach here (and in the footer).
+						.child(link("menu-repository", "GitHub ↗", REPOSITORY)),
+				)
 				.child(link("nav-tree", "Platforms", "#tree"))
 				.child(link("nav-toolkit", "Live demo", "#studio-board"))
 				.child(link("nav-proof", "Benchmarks", "#proof"))
 				.child(link("nav-features", "Features", "#capabilities"))
-				.child(link("nav-cloud", "Deploy", "#cloud"))
-				// Phones drop GitHub from the buttons above; it stays in
-				// reach at the end of the row (and in the footer).
-				.child(link("nav-repository", "GitHub ↗", REPOSITORY)),
+				.child(link("nav-cloud", "Deploy", "#cloud")),
 		)
 		.child(
 			View()
@@ -1344,9 +1366,9 @@ fn cloud(mode: Mode) -> Element {
 			),
 			(
 				"Or let us run it.",
-				"`leptoskit cloud launch` builds the same app on LeptosKit Cloud, with managed Postgres, \
-					 HTTPS, and scale to zero. It’s an invite-only pilot for now, and leaving takes \
-					 one command.",
+				"`leptoskit cloud launch` builds the same app on LeptosKit Cloud, which leptoskit’s \
+					 maintainers run, with managed Postgres, HTTPS, and scale to zero. It’s an \
+					 invite-only pilot for now, and leaving takes one command.",
 				"Join the pilot →",
 				"/docs/guide/41-leptoskit-cloud.html#join-the-pilot",
 			),

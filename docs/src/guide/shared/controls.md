@@ -111,7 +111,8 @@ match Keyboard::DateTime.check(&send_at.get(), Some(earliest), None) {
 	Err(DateTimeError::Empty) => { /* not set yet */ }
 	Err(DateTimeError::Malformed) => { /* "Write it as 2026-12-24T18:30" */
 	}
-	Err(DateTimeError::BeforeMin | DateTimeError::AfterMax) => { /* out of range */
+	Err(DateTimeError::BeforeMin | DateTimeError::AfterMax) => {
+		/* out of range */
 	}
 }
 ```

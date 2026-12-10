@@ -59,7 +59,8 @@ When the app runs on a platform such as LeptosKit Cloud, the platform's team can
 let auth = Auth::builder(&db, keys)
 	.platform(auth::Platform {
 		issuer: "https://cloud.leptoskit.dev".into(),
-		audience: "env_01JH…".into(), // this deployment, as the platform names it
+		// This deployment, as the platform names it.
+		audience: "env_01JH…".into(),
 		name: "LeptosKit Cloud".into(),
 	})
 	.build()?;

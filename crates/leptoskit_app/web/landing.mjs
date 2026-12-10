@@ -86,10 +86,17 @@ if (nav) {
 			if (box.top <= line && box.bottom > line) found = link;
 		}
 		if (found === current) return;
-		current?.removeAttribute("aria-current");
+		// The section's link in the phone's menu is marked with the row's.
+		const marks = (link) =>
+			link
+				? nav.querySelectorAll(`a[href="${link.getAttribute("href")}"]`)
+				: [];
+		for (const link of marks(current)) link.removeAttribute("aria-current");
 		current = found;
 		if (!current) return;
-		current.setAttribute("aria-current", "location");
+		for (const link of marks(current)) {
+			link.setAttribute("aria-current", "location");
+		}
 		if (nav.scrollWidth > nav.clientWidth) {
 			const row = nav.getBoundingClientRect();
 			const box = current.getBoundingClientRect();
@@ -133,6 +140,42 @@ if (nav) {
 		{ passive: true },
 	);
 	spy();
+}
+
+// Sections menu ---------------------------------------------------------------
+// A phone's row ends on "Sections": its list is a popover, so it opens over
+// the page rather than inside the row (whose fades would mask it), closes
+// on Escape or a tap elsewhere, and hangs from the button's left edge.
+const sectionsButton = document.getElementById("nav-sections");
+const sectionsMenu = document.getElementById("nav-menu");
+
+if (sectionsButton && sectionsMenu && "popover" in HTMLElement.prototype) {
+	sectionsMenu.popover = "auto";
+	sectionsButton.popoverTargetElement = sectionsMenu;
+	const place = () => {
+		const box = sectionsButton.getBoundingClientRect();
+		sectionsMenu.style.setProperty("--menu-top", `${box.bottom + 8}px`);
+		sectionsMenu.style.setProperty("--menu-left", `${box.left - 20}px`);
+	};
+	sectionsMenu.addEventListener("beforetoggle", (event) => {
+		const open = event.newState === "open";
+		if (open) place();
+		sectionsButton.setAttribute("aria-expanded", String(open));
+	});
+	// Where the header scrolls away (a short screen), the list follows it.
+	addEventListener(
+		"scroll",
+		() => {
+			if (sectionsMenu.matches(":popover-open")) place();
+		},
+		{ passive: true },
+	);
+	// A section's link closes the list, so the page shows where it went.
+	sectionsMenu.addEventListener("click", (event) => {
+		if (event.target.closest("a")) sectionsMenu.hidePopover();
+	});
+} else if (sectionsButton) {
+	sectionsButton.style.display = "none";
 }
 
 // Lettering -------------------------------------------------------------------

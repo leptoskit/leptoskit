@@ -89,7 +89,9 @@ A `Spring` moves like a weight on a spring instead of following a curve. Choose 
 To play an enter motion again, give it a new `key`. A counter can pass its count, so every press pops the number once:
 
 ```rust,ignore
-let pop = Motion::enter(Pose::new().scale(1.35)).spring(Spring::BOUNCY).key(count);
+let pop = Motion::enter(Pose::new().scale(1.35))
+	.spring(Spring::BOUNCY)
+	.key(count);
 ```
 
 ## Staggering

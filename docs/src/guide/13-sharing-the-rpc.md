@@ -447,8 +447,8 @@ live_path = "/ws" # the live socket; omit it for /api/v2/live
 ## Generating clients
 
 ```bash
-leptoskit rpc generate                     # the configured targets, or all of them
-leptoskit rpc generate --target rust --build   # ...and cargo-check the Rust crates
+leptoskit rpc generate                     # configured targets, or all
+leptoskit rpc generate --target rust --build   # ...and cargo-check the crates
 leptoskit rpc generate --target typescript --out web/api --package @acme/todos
 leptoskit rpc generate --from spec.json --target cli
 ```
@@ -661,15 +661,21 @@ api.live.onStatus((status) => banner(status.state)); // connecting, live, reconn
 Python 3.11 or newer, with the `live` extra (`pip install "todos-api[live]"`):
 
 ```python
-api = Client("https://notes.example", live=LiveOptions(token=lambda: access_token))
+api = Client(
+    "https://notes.example",
+    live=LiveOptions(token=lambda: access_token),
+)
 
 with api.notes.watch(limit=20) as notes:
     for value in notes:  # the first value, then every change
         render(value)
 
 note_id = api.add_note.live(title="Milk")
-room = api.notebook_room.join({"notebook": "groceries"}, presence={"name": "Ada"},
-                              on_signal=lambda typing, sender: show_typing(sender))
+room = api.notebook_room.join(
+    {"notebook": "groceries"},
+    presence={"name": "Ada"},
+    on_signal=lambda typing, sender: show_typing(sender),
+)
 ```
 
 `AsyncClient` has the same members: `async for value in api.notes.watch(limit=20)` and `await api.add_note.live(title="Milk")`.
@@ -722,7 +728,8 @@ The command line prints one line of JSON per value until you press Ctrl-C:
 
 ```bash
 notes-cli notes --limit 20 --watch
-notes-cli notebook-room-join --notebook '"groceries"' --presence '{"name":"Ada"}'
+notes-cli notebook-room-join --notebook '"groceries"' \
+  --presence '{"name":"Ada"}'
 ```
 
 The channel command prints each signal and each change of presence as a line of JSON, and sends each line you type as a signal.

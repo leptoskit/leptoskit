@@ -55,6 +55,14 @@
 	color-scheme: light;
 }
 
+/* Just past the drawer's breakpoint the sidebar takes 15rem, so the
+ * reading column keeps about 55 characters a line rather than 45. */
+@media (min-width: 54.01rem) and (max-width: 64rem) {
+	:root {
+		--lk-sidebar: 15rem;
+	}
+}
+
 /* Where the reading column keeps its full measure beside it, the sidebar
  * widens so its longer names ("Interaction and accessibility") stay on one
  * line. */

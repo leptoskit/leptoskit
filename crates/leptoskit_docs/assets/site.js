@@ -186,6 +186,29 @@
 		document.fonts?.ready.then(markSplit);
 	}
 
+	// A phone header's name gives way to wider letter and word spacing
+	// (WCAG 1.4.12) by standing aside whole, as it does below 354px, rather
+	// than being cut to "leptos…". It is measured shown, so it comes back
+	// when the room does.
+	const brand = document.querySelector(".lk-brand");
+	const brandName = brand?.querySelector(".lk-brand-name");
+	const fitBrand = () => {
+		if (!brandName) return;
+		brand.removeAttribute("data-crowded");
+		if (brandName.scrollWidth > brandName.clientWidth + 1) {
+			brand.setAttribute("data-crowded", "");
+		}
+	};
+	if (brandName) {
+		const actions = document.querySelector(".lk-header-actions");
+		let frame = 0;
+		new ResizeObserver(() => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(fitBrand);
+		}).observe(actions ?? document.body);
+		document.fonts?.ready.then(fitBrand);
+	}
+
 	// The header's "Aa" and the sidebar's "Plain lettering" are one switch.
 	const letteringButtons = document.querySelectorAll("[data-lk-lettering]");
 	const pressed = () => {
@@ -198,6 +221,7 @@
 		measureTitle();
 		fitWholes();
 		markSplit();
+		fitBrand();
 	};
 	pressed();
 	for (const button of letteringButtons) {

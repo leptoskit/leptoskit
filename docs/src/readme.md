@@ -1,4 +1,4 @@
-<Hero start="guide/01-installation.md">
+<Hero start="guide/01-installation.md" next="overview.md" next-label="How leptoskit works">
 
 # leptoskit documentation
 

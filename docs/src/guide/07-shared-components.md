@@ -221,10 +221,12 @@ A button that looks the same while you press it feels broken. Add `active:` util
 use leptoskit::prelude::*;
 
 #[component]
-pub fn AddButton(increment: impl Fn() + Send + Sync + 'static) -> Element {
+pub fn AddButton(
+	increment: impl Fn() + Send + Sync + 'static,
+) -> Element {
 	Button("Add one")
 		.class(
-			"rounded-lg bg-indigo-500 px-6 py-3 text-white active:bg-indigo-700",
+			"rounded-lg bg-indigo-500 p-4 text-white active:bg-indigo-700",
 		)
 		.on_press(increment)
 }

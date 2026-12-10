@@ -266,7 +266,7 @@ fn ChoicesAndFilesCard(state: &ScreenState) -> Element {
 					} else {
 						format!("Selected: {uploaded}")
 					})
-					.class("text-xs text-slate-500"),
+					.class("text-xs text-slate-600"),
 				),
 		)
 		.child(RepoCheckboxes(state))
@@ -343,7 +343,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 					Text(
 						"Real HTML form elements on web; native controls across desktop, mobile, and terminal.",
 					)
-					.class("text-sm text-slate-500"),
+					.class("text-sm text-slate-600"),
 				),
 		)
 		.child(

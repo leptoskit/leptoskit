@@ -342,8 +342,7 @@
 		local("Menlo Regular"),
 		local("Menlo-Regular"),
 		local("DejaVu Sans Mono"),
-		local("Liberation Mono"),
-		local("Courier New");
+		local("Liberation Mono");
 	ascent-override: 95%;
 	descent-override: 25%;
 	line-gap-override: 0%;
@@ -355,6 +354,17 @@
 	size-adjust: 109.1%;
 	ascent-override: 87.1%;
 	descent-override: 22.9%;
+	line-gap-override: 0%;
+}
+
+/* Courier New comes last: every Windows machine has it, and listed with
+ * the others it would win there over Consolas, whose strokes match the
+ * drawn mono's weight; Courier's are hairlines. */
+@font-face {
+	font-family: "SkribbleMonoFallbackCourier";
+	src: local("Courier New");
+	ascent-override: 95%;
+	descent-override: 25%;
 	line-gap-override: 0%;
 }
 
@@ -415,7 +425,8 @@
 		"SkribbleFallbackWide", system-ui, -apple-system, "Segoe UI", sans-serif;
 	--sk-mono:
 		"SkribbleMonoPlayful", "SkribbleMonoFallback", "SkribbleMonoFallbackNarrow",
-		ui-monospace, "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, monospace;
+		"SkribbleMonoFallbackCourier", ui-monospace, "SFMono-Regular", Menlo,
+		"Cascadia Mono", Consolas, monospace;
 	/* Leading for the sketch lettering. Its ascenders reach 0.77em above the
 	 * baseline and its descenders 0.26em below, so a line needs more room
 	 * than most fonts' to keep a "g" off the capital beneath it. */
@@ -534,7 +545,8 @@
 		--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
 		--sk-marker-opacity: 0.5;
 		--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
-		--sk-strong-ink: var(--sk-sun);
+		/* Butter, not full sun: full sun outshouted the headings. */
+		--sk-strong-ink: color-mix(in oklab, var(--sk-sun) 72%, var(--sk-ink));
 		--sk-strong-band: transparent;
 		--sk-strong-from: 76%;
 
@@ -574,7 +586,8 @@
 	--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
 	--sk-marker-opacity: 0.5;
 	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
-	--sk-strong-ink: var(--sk-sun);
+	/* Butter, not full sun: full sun outshouted the headings. */
+	--sk-strong-ink: color-mix(in oklab, var(--sk-sun) 72%, var(--sk-ink));
 	--sk-strong-band: transparent;
 	--sk-strong-from: 76%;
 
@@ -945,7 +958,17 @@ kbd {
 }
 
 /* Below 354px the name would be cut off: the mark stands alone (the link
- * is still named for the site). */
+ * is still named for the site), and so it does wherever a reader's wider
+ * spacing would cut it (site.js marks the brand `data-crowded`). */
+.lk-brand[data-crowded] .lk-brand-name {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
 @media (max-width: 22.125rem) {
 	.lk-brand-name {
 		position: absolute;
@@ -1083,10 +1106,11 @@ kbd {
 	transform-origin: left;
 }
 
-/* A closed part takes less room: the names of the parts read as a list. */
+/* A closed part takes less room: the names of the parts read as a list,
+ * 44px apart, rather than spread over the sidebar's height. */
 button.lk-nav-part {
 	transform: rotate(-0.6deg);
-	margin-top: 0.9rem;
+	margin-top: 0.5rem;
 	border-radius: var(--sk-wobbly-small);
 	/* The body face, so Plain lettering reaches the part names too. */
 	font-family: var(--lk-font-body);
@@ -1328,8 +1352,9 @@ button.lk-nav-part + .lk-nav-list {
 	box-decoration-break: clone;
 	/* The drawn face has one weight: a hair of stroke outside each letter
 	 * thickens it, so bold still reads as bold where the band can't show
-	 * (around a code chip, to a reader who can't see the faint band). */
-	-webkit-text-stroke: 0.045em currentColor;
+	 * (around a code chip, to a reader who can't see the faint band),
+	 * though lighter than a heading's ink. */
+	-webkit-text-stroke: 0.035em currentColor;
 	paint-order: stroke fill;
 }
 
@@ -1599,6 +1624,12 @@ kbd {
 	display: none;
 }
 
+/* A file tree's notes are quieter than its names at every width, so the
+ * names read first. */
+.lk-code[data-tree] .lk-tree-note {
+	color: var(--sk-quiet);
+}
+
 @container lk-article (max-width: 30rem) {
 	.lk-code[data-tree] .lk-tree-gap {
 		display: none;
@@ -1619,7 +1650,6 @@ kbd {
 		display: inline-block;
 		max-width: calc(100% - 5ch);
 		vertical-align: top;
-		color: var(--sk-quiet);
 		white-space: normal;
 	}
 
@@ -2100,6 +2130,13 @@ kbd {
 	font: 400 1.05rem var(--sk-font);
 }
 
+/* A finger's height on a touch screen. */
+@media (pointer: coarse) {
+	.lk-tab-button {
+		min-height: 2.75rem;
+	}
+}
+
 .lk-tab-button[aria-selected="true"] {
 	color: var(--sk-ink);
 }
@@ -2462,9 +2499,11 @@ dialog.lk-search {
 }
 
 /* Focus is never a change of colour alone: the field takes the dashed ring
- * every other control on the site shows, drawn inside the dialog's edge. */
+ * every other control on the site shows, drawn inside the dialog's edge,
+ * in ink: the field has focus as the dialog opens, and a coral ring there
+ * read as an error. */
 .lk-search-field:has(input:focus-visible) {
-	outline: var(--sk-focus-width) dashed var(--sk-coral-text);
+	outline: var(--sk-focus-width) dashed var(--sk-ink);
 	outline-offset: -4px;
 	border-radius: var(--sk-wobbly-small);
 }
@@ -2714,22 +2753,29 @@ dialog.lk-search {
 }
 
 /* Touch screens: each chapter in the drawer, and each branch toggle, is a
- * 40px target rather than a line of text. */
+ * 44px target rather than a line of text, as the sidebar's rows are. */
 @media (pointer: coarse) and (max-width: 54rem) {
 	.lk-sidebar a,
 	.lk-sidebar .lk-nav-draft {
 		display: flex;
 		align-items: center;
-		min-height: 2.5rem;
+		min-height: 2.75rem;
 	}
 
 	.lk-nav-toggle {
-		width: 2.5rem;
-		height: 2.5rem;
+		width: 2.75rem;
+		height: 2.75rem;
 	}
 }
 
 /* Narrow screens ----------------------------------------------------------- */
+
+@media (min-width: 40rem) and (max-width: 54rem) {
+	/* Above the phone rule below, which it outranks. */
+	html body {
+		font-size: 1.0625rem;
+	}
+}
 
 @media (max-width: 54rem) {
 	/* A phone keeps the header and the contents bar that stick under it to
@@ -2740,7 +2786,8 @@ dialog.lk-search {
 
 	/* 16px: the drawn face's x-height (about 9.3px) is still larger than a
 	 * 16px grotesque's, and a phone's line holds about 40 characters
-	 * rather than 37, so a paragraph of code chips breaks less raggedly. */
+	 * rather than 37, so a paragraph of code chips breaks less raggedly. A
+	 * tablet's wider column (from 40rem) takes 17px. */
 	body {
 		font-size: 1rem;
 	}

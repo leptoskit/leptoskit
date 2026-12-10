@@ -41,7 +41,7 @@ fn RichTextCard() -> Element {
 		.child(
 			View()
 				.class("p-3 rounded-lg bg-slate-50 gap-1")
-				.child(Text("Typography scale").class("text-xs font-semibold text-slate-500"))
+				.child(Text("Typography scale").class("text-xs font-semibold text-slate-600"))
 				.child(Heading(2, "Heading 2 — Section").class("text-xl font-bold"))
 				.child(Heading(3, "Heading 3 — Group").class("text-base font-semibold"))
 				.child(
@@ -124,7 +124,7 @@ fn CoverageTableCard(state: &ScreenState) -> Element {
 				.class("flex-row flex-wrap items-center justify-between gap-2 pt-2")
 				.child(
 					Text(format!("Interactive clicks recorded: {}", state.count()))
-						.class("text-xs text-slate-500"),
+						.class("text-xs text-slate-600"),
 				)
 				.child(
 					Button("Test interaction")
@@ -156,7 +156,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 					Text(
 						"Sanitized HTML fragments, crisp vector paths, and accessible tabular views.",
 					)
-					.class("text-sm text-slate-500"),
+					.class("text-sm text-slate-600"),
 				),
 		)
 		.child(

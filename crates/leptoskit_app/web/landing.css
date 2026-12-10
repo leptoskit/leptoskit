@@ -103,7 +103,8 @@
 		"SkribbleFallbackWide", system-ui, -apple-system, "Segoe UI", sans-serif;
 	--sk-mono:
 		"SkribbleMonoLatin", "SkribbleMonoFallback", "SkribbleMonoFallbackNarrow",
-		ui-monospace, "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, monospace;
+		"SkribbleMonoFallbackCourier", ui-monospace, "SFMono-Regular", Menlo,
+		"Cascadia Mono", Consolas, monospace;
 	--paper: var(--sk-paper);
 	--ink: var(--sk-ink);
 	--quiet: var(--sk-quiet);
@@ -430,13 +431,6 @@ html {
 #nav-lettering[aria-pressed="true"] {
 	box-shadow: inset 0 -3px 0 var(--ink);
 }
-/* GitHub's link in the row of links is for the narrowest phones, whose
- * buttons have no room for it. */
-@media (min-width: 30.01rem) {
-	#nav-repository {
-		display: none;
-	}
-}
 /* Plain at rest, like the buttons beside it: a squiggle that never goes
  * away read as the current page. Its arrow says it leaves the site. */
 #nav-github {
@@ -646,6 +640,32 @@ html {
 @media (min-width: 1181px) and (max-height: 940px) {
 	#hero-title {
 		font-size: clamp(3.5rem, 5vw, 4.5rem);
+	}
+}
+/* On a shorter screen still (a 1366x657 laptop, a 1024x640 tablet) the
+ * hero closes up as well: less paper above it, closer blocks and a
+ * smaller title, so "Get started" and the install line are in the first
+ * screen. */
+@media (min-width: 701px) and (max-height: 760px) {
+	#hero {
+		min-height: 0;
+		padding-block: 1.25rem 2.5rem;
+	}
+	#hero-copy {
+		gap: 0.9rem;
+	}
+	#hero-title {
+		font-size: clamp(3rem, 4.4vw, 3.9rem);
+	}
+	#hero-underline {
+		margin-top: -0.9rem;
+	}
+	#hero-description {
+		font-size: 1.1rem;
+		line-height: 1.55;
+	}
+	#hero-actions {
+		margin-top: 0;
 	}
 }
 /* Paragraphs keep more than one word on their last line. */
@@ -988,12 +1008,13 @@ html {
 		color-mix(in srgb, var(--warm) 70%, var(--paper));
 }
 /* On dark paper the sun's shadow reads as mustard: it takes the web
- * world's amber instead, strong enough (70%) to stay amber, not mocha. */
+ * world's amber instead, strong enough (88%) to stay lit amber: at 70% it
+ * still measured as mocha. */
 :root[data-theme="dark"] #fan-tree {
 	box-shadow: 0.5rem 0.6rem 0 0
 		color-mix(
 			in oklab,
-			color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
+			color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
 			var(--paper)
 		);
 }
@@ -1002,7 +1023,7 @@ html {
 		box-shadow: 0.5rem 0.6rem 0 0
 			color-mix(
 				in oklab,
-				color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
+				color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
 				var(--paper)
 			);
 	}
@@ -1011,8 +1032,11 @@ html {
 	color: var(--ember-text);
 	font-size: 0.75rem;
 }
+/* Under a reader's wider letter spacing a line wraps inside the card,
+ * hanging under its call, rather than running past the frame. */
 #fan-tree-code {
-	white-space: pre;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 	font: 0.78rem/1.6 var(--code);
 }
 
@@ -2034,8 +2058,9 @@ html {
 	align-items: flex-start;
 	gap: 0.6rem;
 }
-/* The two halves share their lines: each caption at the top, the card
- * and the code in the middle, the links at the foot. */
+/* The two halves stack from the top alike: each caption, then the card
+ * or the code 24px under it, so a caption never floats apart from what it
+ * names. */
 #preview-panel {
 	padding: var(--space-card);
 	gap: 1.5rem;
@@ -2044,7 +2069,7 @@ html {
 	background: var(--sk-paper);
 }
 #live-demo {
-	margin-block: auto;
+	margin-block: 0;
 }
 #preview-caption {
 	text-align: center;
@@ -3155,9 +3180,18 @@ noscript {
 		align-content: center;
 	}
 }
-/* Benchmarks joins the row where it fits whole: a tablet's row, and a
- * one-row header narrower than 1366px, keep the other sections. */
+/* Where the row can't hold all five sections (a tablet's row, and a
+ * one-row header narrower than 1366px), Live demo gives way: the hero's
+ * and the stage's links lead to the demo, and Benchmarks is the page's
+ * proof. */
 @media (max-width: 62.49rem), (min-width: 80rem) and (max-width: 85.37rem) {
+	#nav-toolkit {
+		display: none;
+	}
+}
+/* Just above a phone the row has room for four sections: Benchmarks
+ * joins it from 760px. */
+@media (max-width: 47.49rem) {
 	#nav-proof {
 		display: none;
 	}
@@ -3172,19 +3206,117 @@ noscript {
 		display: none;
 	}
 }
-/* Under 390px the row holds Docs and Examples whole; GitHub is in the
- * footer. */
-@media (max-width: 24.36rem) {
-	#nav-repository {
+/* A phone's row ends on "Sections", a menu of this page's sections
+ * (and GitHub where the top row has no room for it): a button with a
+ * pen-drawn chevron, then its list, which landing.mjs makes a popover so
+ * it opens over the page, clear of the row's fades. Wider screens show
+ * the sections in the row, and without script the button is hidden. */
+#nav-sections,
+#nav-menu {
+	display: none;
+}
+@media (max-width: 700px) {
+	#nav-sections {
+		display: flex;
+		flex-direction: row;
+		flex: none;
+		gap: 0.45rem;
+		align-items: center;
+		min-block-size: 2.75rem;
+		padding: 0.5rem 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		scroll-snap-align: start;
+	}
+	#nav-sections::after {
+		content: "";
+		width: 0.42rem;
+		height: 0.42rem;
+		margin-top: -0.2rem;
+		border-right: 2px solid currentColor;
+		border-bottom: 2px solid currentColor;
+		transform: rotate(45deg);
+		transition: transform 0.2s ease;
+	}
+	#nav-sections[aria-expanded="true"]::after {
+		margin-top: 0.25rem;
+		transform: rotate(225deg);
+	}
+	/* Its list hangs under the header from the button's left edge
+	 * (landing.mjs sets both), as a card on paper. */
+	#nav-menu:popover-open {
+		position: fixed;
+		inset: var(--menu-top, 7rem) auto auto
+			clamp(0.75rem, var(--menu-left, 5vw), calc(100vw - 15.75rem));
+		display: flex;
+		flex-direction: column;
+		width: 15rem;
+		max-height: calc(100svh - var(--menu-top, 7rem) - 1rem);
+		overflow-y: auto;
+		margin: 0;
+		padding: 0.5rem 1.25rem;
+		border: 2px solid var(--ink);
+		border-radius: 6px 10px 7px 12px / 11px 6px 10px 7px;
+		background: var(--paper);
+		color: var(--ink);
+		box-shadow: 5px 5px 0 var(--sk-sun);
+		font-size: 1rem;
+	}
+	/* Each link as wide as its words, so the current section's drawn
+	 * underline is under them, as in the row. */
+	#nav-menu a {
+		display: block;
+		width: fit-content;
+		min-block-size: 2.75rem;
+		align-content: center;
+		white-space: nowrap;
+	}
+	/* Examples is in the row, and GitHub in the top row, wherever there
+	 * is room. */
+	#nav-menu > #menu-examples {
+		display: none;
+	}
+	#nav-menu > #menu-repository {
+		margin-top: 0.35rem;
+		border-top: 1px dashed var(--line);
+		padding-top: 0.35rem;
+	}
+}
+@media (min-width: 30.01rem) {
+	#nav-menu > #menu-repository {
 		display: none;
 	}
 }
-@media (max-width: 22.49rem) {
-	/* Closer links and a shorter fade, so part of the next link always
-	 * shows past the edge of the row. */
+@media (scripting: none) {
+	#nav-sections {
+		display: none;
+	}
+}
+/* Under 414px the row's words are 14.4px and closer, so Docs, Examples
+ * and Sections stay whole beside "Get started"; under 375px Examples
+ * joins the menu. */
+@media (max-width: 25.85rem) {
 	#nav {
-		--nav-gap: 1rem;
+		--nav-gap: 0.7rem;
 		gap: var(--nav-gap);
+		font-size: 0.9rem;
+	}
+}
+@media (max-width: 23.4rem) {
+	#nav > #nav-examples {
+		display: none;
+	}
+	#nav-menu > #menu-examples {
+		display: block;
+	}
+}
+@media (max-width: 22.49rem) {
+	/* A shorter fade, so part of the next link always shows past the edge
+	 * of the row. */
+	#nav {
 		animation-name: nav-fade-narrow;
 	}
 	#brand-mark {
@@ -3196,6 +3328,17 @@ noscript {
 	}
 }
 
+/* A short phone (664px tall and less) closes the hero up, so its
+ * "Get started" is in the first screen under the two-row header. */
+@media (max-width: 700px) and (max-height: 760px) {
+	#hero {
+		padding-top: 1.5rem;
+		gap: 1rem;
+	}
+	#hero-title {
+		font-size: clamp(2.25rem, min(12.5vw, 7svh), 3.5rem);
+	}
+}
 /* On a phone the hero's sentence is 15px, over two lines; the drawn mono
  * labels keep the 14px they have everywhere. */
 @media (max-width: 700px) {
@@ -3280,6 +3423,10 @@ noscript {
 			content: "";
 			position: absolute;
 			inset: 0 -0.55rem;
+		}
+		#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip) {
+			min-height: 2.75rem;
+			align-items: center;
 		}
 		#ticker-more {
 			margin-block: 0 -0.6rem;

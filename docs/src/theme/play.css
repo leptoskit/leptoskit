@@ -5,8 +5,11 @@
  * at its own size, to the width of the column.
  */
 
+/* Rows of players stand 3rem apart, so a caption ends well clear of the
+ * next frame and the wide players don't read as one strip. */
 .lk-gallery:has(> .lk-play) {
 	grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+	row-gap: 3rem;
 	align-items: start;
 }
 

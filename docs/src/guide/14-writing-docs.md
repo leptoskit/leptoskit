@@ -42,7 +42,9 @@ fn main() -> Result<(), leptoskit_docs::Error> {
 	let build = Site::new("docs/src")
 		.title("My app")
 		.repository("https://github.com/me/my_app")
-		.edit_url("https://github.com/me/my_app/edit/main/docs/src/{path}")
+		.edit_url(
+			"https://github.com/me/my_app/edit/main/docs/src/{path}",
+		)
 		.build("docs/dist")?;
 
 	println!("built {} pages", build.pages);
@@ -55,7 +57,8 @@ fn main() -> Result<(), leptoskit_docs::Error> {
 `Site::serve` builds the site, serves it, rebuilds whenever a file in the book changes, and reloads every open page:
 
 ```rust
-let server = Site::new("docs/src").serve("docs/dist", "127.0.0.1:4400")?;
+let server = Site::new("docs/src")
+	.serve("docs/dist", "127.0.0.1:4400")?;
 println!("http://{}/", server.address());
 server.wait();
 ```

@@ -71,8 +71,10 @@ pub fn site(root: impl Into<PathBuf>) -> Site {
 
 /// The built-in components and the ones only these docs use:
 ///
-/// - `<Hero start="…">` opens the home page: the mark, whose mint piece lands
-///   as the page loads, beside the Markdown it wraps and a call to action.
+/// - `<Hero start="…" next="…" next-label="…">` opens the home page: the
+///   mark, whose mint piece lands as the page loads, beside the Markdown it
+///   wraps, a call to action, and a second link (the source on GitHub
+///   unless `next` names another page).
 /// - `<Gallery>` holding `<Shot src="…" alt="…" title="…" wide>`: rendered
 ///   screens with captions.
 /// - `<Play app="…" title="…" description="…" start="?…" width="…" height="…"
@@ -88,7 +90,11 @@ pub fn components() -> Components {
 			let start = props
 				.url("start")
 				.ok_or_else(|| PropError::new("<Hero> needs a `start` link"))??;
-			Ok(hero(start, children))
+			let next = match props.url("next").transpose()? {
+				Some(href) => Some((href, props.require("next-label")?.to_owned())),
+				None => None,
+			};
+			Ok(hero(start, next, children))
 		})
 		.with("Gallery", |_props, children| {
 			Ok(html::div().class("lk-gallery").child(children()).into())
@@ -117,7 +123,9 @@ pub fn components() -> Components {
 		})
 }
 
-fn hero(start: String, children: Children) -> HtmlNode {
+fn hero(start: String, next: Option<(String, String)>, children: Children) -> HtmlNode {
+	let (next, label) =
+		next.unwrap_or_else(|| (REPOSITORY.to_owned(), "Source on GitHub".to_owned()));
 	html::section()
 		.class("lk-hero")
 		.child(
@@ -139,12 +147,7 @@ fn hero(start: String, children: Children) -> HtmlNode {
 							.class("lk-button lk-button-primary")
 							.text("Get started"),
 					)
-					.child(
-						html::a()
-							.attr("href", REPOSITORY)
-							.class("lk-button")
-							.text("Source on GitHub"),
-					),
+					.child(html::a().attr("href", next).class("lk-button").text(label)),
 			),
 		)
 		.into()

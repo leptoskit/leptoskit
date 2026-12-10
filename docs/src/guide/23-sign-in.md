@@ -260,7 +260,9 @@ Policies read the signed-in person through `cx.signed_in`, which matches nothing
 use leptoskit::auth::AuthContext;
 
 #[db::table(name = "posts")]
-#[db::policy(all, |post, cx| cx.signed_in(|me| post.author_id.eq(me.user_id())))]
+#[db::policy(all, |post, cx| {
+	cx.signed_in(|me| post.author_id.eq(me.user_id()))
+})]
 pub struct Post {
 	pub id: Id<Post>,
 	pub author_id: Id<User>,
