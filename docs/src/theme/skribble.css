@@ -458,7 +458,7 @@
 	--lk-muted: var(--sk-quiet);
 	--lk-heading: var(--sk-ink);
 	--lk-link: var(--sk-ink);
-	--lk-link-hover: var(--sk-coral);
+	--lk-link-hover: var(--sk-coral-text);
 	--lk-mint-text: var(--sk-mint-text);
 	--lk-inline-code: var(--sk-ink);
 	--lk-inline-code-bg: var(--sk-paper-3);
@@ -628,6 +628,19 @@ body {
 	font-size: 1.125rem;
 	line-height: 1.65;
 	font-synthesis: none;
+}
+
+/* Plain lettering and more contrast are what a reader asks for when
+ * texture costs them: the paper is plain there, with no dots under the
+ * words. */
+:root[data-lettering="plain"] body {
+	background-image: none;
+}
+
+@media (prefers-contrast: more) {
+	body {
+		background-image: none;
+	}
 }
 
 a {
@@ -1021,8 +1034,10 @@ button.lk-nav-part[aria-expanded="true"] {
 }
 
 @media (hover: hover) {
+	/* Ink on the wash, so a coral (open) name keeps 4.5:1 in dark. */
 	button.lk-nav-part:hover {
 		background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
+		color: var(--sk-ink);
 	}
 }
 
@@ -1116,7 +1131,8 @@ button.lk-nav-part + .lk-nav-list {
 	padding-bottom: var(--sk-descender-room);
 	font-size: clamp(2.4rem, 1.7rem + 2.6vw, 3.5rem);
 	line-height: var(--sk-leading-display);
-	letter-spacing: 0;
+	/* Display-sized: a hair tighter, as the lockup is. */
+	letter-spacing: -0.01em;
 }
 
 /* A loose underline swept under each page's title. It overhangs the title
@@ -1240,6 +1256,12 @@ button.lk-nav-part + .lk-nav-list {
  * it doesn't turn muddy over the tint. */
 .lk-callout strong {
 	--sk-strong-band: color-mix(in oklch, var(--lk-callout) 45%, transparent);
+}
+
+/* In a callout a code chip takes a deeper wash of the callout's own
+ * colour, so a peach chip never sits on a lilac, sky or mint note. */
+.lk-callout :not(pre) > code {
+	background: color-mix(in oklab, var(--lk-callout) 30%, var(--sk-paper));
 }
 
 /* On a dark callout's tint the sunken chip fill disappears; a wash of ink
@@ -1600,7 +1622,7 @@ kbd {
 
 	.lk-table:has(th:nth-child(3)) td[data-label]::before {
 		color: var(--sk-quiet);
-		font-family: var(--sk-mono);
+		font-family: var(--lk-font-body);
 	}
 
 	.lk-table:has(th:nth-child(3)) tbody tr:hover {
@@ -1618,7 +1640,7 @@ kbd {
 	padding: 1rem 1.2rem 1rem 3.4rem;
 	border: 0;
 	border-radius: 0;
-	background: color-mix(in oklch, var(--lk-callout) 16%, var(--sk-paper));
+	background: color-mix(in oklab, var(--lk-callout) 16%, var(--sk-paper));
 }
 
 .lk-callout[data-kind="note"] {
@@ -1738,7 +1760,7 @@ kbd {
 	:is(.lk-code, .lk-table, .lk-card, .lk-pager
 		a, .lk-toc-mobile, .lk-play-device)::after,
 :root[data-theme="dark"] .lk-callout::before {
-	--sk-ink-tone: color-mix(in oklch, var(--sk-ink) 72%, var(--sk-paper));
+	--sk-ink-tone: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1746,7 +1768,7 @@ kbd {
 		:is(.lk-code, .lk-table, .lk-card, .lk-pager
 			a, .lk-toc-mobile, .lk-play-device)::after,
 	:root:not([data-theme="light"]) .lk-callout::before {
-		--sk-ink-tone: color-mix(in oklch, var(--sk-ink) 72%, var(--sk-paper));
+		--sk-ink-tone: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
 	}
 }
 
@@ -1878,6 +1900,7 @@ a.lk-card .lk-card-title::after {
 @media (hover: hover) {
 	.lk-play .lk-play-switch button:not(:disabled):hover {
 		background: color-mix(in srgb, var(--sk-sun) 22%, transparent);
+		color: var(--sk-ink);
 	}
 }
 
@@ -1983,11 +2006,12 @@ a.lk-card .lk-card-title::after {
 	}
 }
 
+/* 44px tall for a finger, without moving the line. */
 @media (pointer: coarse) {
 	.lk-breadcrumb a {
 		display: inline-block;
-		padding-block: 0.35rem;
-		margin-block: -0.35rem;
+		padding-block: 0.6rem;
+		margin-block: -0.6rem;
 	}
 }
 
@@ -2585,7 +2609,7 @@ summary {
  * (still about 9:1 in light and 12:1 in dark). */
 .lk-article > :is(p, ul, ol, dl, blockquote),
 .lk-article td {
-	color: color-mix(in oklch, var(--sk-ink) 88%, var(--sk-paper));
+	color: color-mix(in oklab, var(--sk-ink) 88%, var(--sk-paper));
 }
 
 /* Prose holds to about 66 characters a line at every text size (the
@@ -2619,6 +2643,18 @@ summary {
 
 .lk-article .lk-table td code:not([data-long], [data-words]) {
 	white-space: nowrap;
+}
+
+/* Where the table has room (site.js measures it), code keeps whole rather
+ * than breaking: every command of up to 40 characters on one line, or
+ * failing that, only its names whole. */
+.lk-article .lk-table[data-whole="all"] td code[data-keep] {
+	white-space: nowrap;
+}
+
+.lk-article .lk-table[data-whole="all"] td code[data-keep] wbr,
+.lk-article .lk-table[data-whole="names"] td code:not([data-long]) wbr {
+	display: none;
 }
 
 /* On a phone a table is a stack of cards as wide as the screen: a name too
@@ -2733,6 +2769,16 @@ summary {
 	 * column doesn't push the last column past the frame. */
 	.lk-table:has(th:nth-child(5)) th {
 		white-space: normal;
+	}
+
+	/* Only between columns: the outer cells keep the inset of a two-column
+	 * table, so a row's words never sit tight against the drawn frame. */
+	.lk-table:has(th:nth-child(4)) :is(th, td):first-child {
+		padding-inline-start: 0.9rem;
+	}
+
+	.lk-table:has(th:nth-child(4)) :is(th, td):last-child {
+		padding-inline-end: 0.9rem;
 	}
 
 	/* A column of single short words (a maturity, yes or no, a version)

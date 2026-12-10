@@ -103,3 +103,15 @@ A design review of the leptoskit website and docs led to these changes in the ge
 - The landing install copy button's name says "Copied the install command" while it shows "Copied".
 - After a scroll stops during a scene's redraw, the landing stage carries on at most 0.4 of a turn, settling back when the next scene is further.
 - The phone widget map's platform labels line up with the code they describe.
+- On a phone the first tap on a link at the edge of the landing's row of links follows it: the row moves a link to its middle only for keyboard focus, since Chrome on Android focuses a link as it is pressed.
+- A docs player no longer stops on the browser's "ResizeObserver loop" notice, which refitting a wide app could raise, and an app that keeps a width of its own is shown whole on a phone too.
+- The landing stage carries a stopped scroll on only forward, only after a wheel or touch scroll, and at most 0.3 of a turn; it never moves back, and leaves keyboard, link and script scrolls alone.
+- Link hovers in light use the coral text colour (5.2:1), and hovers that lay a sun wash behind coral or quiet words turn them ink.
+- Dark frames, prose and callout fills mix in OKLab, so softened frames stay cream rather than pink and the warning callout isn't brown. The dark Agents card is pink, a hue apart from Native's lilac.
+- A code chip in a callout takes the callout's own colour.
+- Table code stays whole where the table has room (`data-whole`, measured by the docs script): whole commands first, then whole names; a table that would scroll keeps its seams. Wide tables keep their outer cells inset from the frame, and a phone card's labels are set in the body face.
+- The search list says when it shows only the top 12 results, and the search's close button reads "Close" in a phone-sized window.
+- Plain lettering and `prefers-contrast: more` drop the dot grid from the paper.
+- Display titles track -0.01em.
+- The landing's comparison lines name their unit once, its footer has ten links in two rows (`llms.txt` added), its GitHub link is plain until hovered, its platform names are 44px targets on a touch screen, the live demo says leptoskit isn't built on Leptos, and an unpinned stage from 64rem puts the widget map beside the introduction.
+- The database chapter names the public type by example (`PublicUser`) instead of `Public…`.

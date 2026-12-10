@@ -921,7 +921,9 @@ fn studio() -> Element {
 						.child(text(
 							"preview-note",
 							"It runs in your browser with WebAssembly and changes only local \
-							 state. Native builds draw the same tree with their platform’s widgets.",
+							 state. Native builds draw the same tree with their platform’s widgets. \
+							 Its signals come from leptoskit’s own reactive core: it isn’t built \
+							 on Leptos.",
 						))
 						// The docs' examples switch between the web build and
 						// the same screens rendered as real AppKit views.
@@ -973,7 +975,7 @@ fn proof() -> Element {
 		(
 			"108 ms",
 			"to put 1,000 cards on the screen.",
-			"React\u{a0}Native\u{a0}745\u{a0}ms\u{a0}· Lynx\u{a0}443\u{a0}ms\u{a0}· Flutter\u{a0}253\u{a0}ms",
+			"React\u{a0}Native\u{a0}745\u{a0}· Lynx\u{a0}443\u{a0}· Flutter\u{a0}253\u{a0}ms",
 		),
 		(
 			"5 ms/s",
@@ -1475,10 +1477,11 @@ fn footer(mode: Mode) -> Element {
 							),
 						]
 						.into_iter()
-						.chain(match mode {
-							Mode::Hosted => Some(link("footer-console", "Console", "/console/")),
-							Mode::Public => None,
-						})
+						// A tenth link, so the links stand in two even rows.
+						.chain([match mode {
+							Mode::Hosted => link("footer-console", "Console", "/console/"),
+							Mode::Public => link("footer-llms", "llms.txt", "/docs/llms.txt"),
+						}])
 						.map(|link| View().role(Role::ListItem).child(link)),
 					),
 				),

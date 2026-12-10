@@ -63,8 +63,10 @@
 			const phone = column < PHONE_COLUMN && wide;
 			// The width the app's content kept when laid out narrower.
 			const needs = Math.min(width, Number(figure.dataset.needs) || 0);
+			// On a phone too, an app that keeps a width of its own is shown
+			// whole, smaller, with "Open" beside it for its real size.
 			const scale = phone
-				? Math.min(1, column / 360)
+				? Math.min(1, column / 360, column / needs || 1)
 				: wide
 				? Math.min(1, Math.max(MIN_SCALE, column / width), column / needs || 1)
 				: Math.min(1, column / width);
@@ -168,7 +170,9 @@
 					case "error":
 						show(
 							"failed",
-							`${title} stopped with an error: ${data.message}. Reload to start it again.`,
+							`${title} stopped with an error: ${
+								String(data.message).replace(/[.\s]+$/, "")
+							}. Reload to start it again.`,
 						);
 						break;
 				}

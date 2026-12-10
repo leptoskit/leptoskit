@@ -368,9 +368,50 @@
 			{ passive: true },
 		);
 	}
-	measure();
-	addEventListener("resize", measure, { passive: true });
-	document.fonts?.ready.then(measure);
+	// Code in a table may break at its seams (`leptoskit_` / `platform`)
+	// and a command at its spaces, so that no column grows wider than a
+	// phone. Where a table has the room, its code stays whole instead: first
+	// every command up to 40 characters on one line (`data-whole="all"`),
+	// else only its names whole (`data-whole="names"`); a table that would
+	// then scroll keeps its seams.
+	const tableScrollers = scrollers.filter(({ box }) =>
+		box.classList.contains("lk-table")
+	);
+	for (const code of document.querySelectorAll(".lk-table td code")) {
+		if ((code.textContent ?? "").length <= 40) {
+			code.setAttribute("data-keep", "");
+		}
+	}
+	// A phone's stacked table (its scroller doesn't clip) can't be measured
+	// this way, so its code keeps its seams.
+	const scrolls = ({ scroller }) =>
+		getComputedStyle(scroller).overflowX !== "visible";
+	const wider = ({ scroller }) =>
+		scroller.scrollWidth > scroller.clientWidth + 1;
+	const keepWhole = () => {
+		for (const { box } of tableScrollers) box.removeAttribute("data-whole");
+		let roomy = tableScrollers.filter((table) =>
+			scrolls(table) && !wider(table)
+		);
+		for (const level of ["all", "names"]) {
+			for (const { box } of roomy) box.setAttribute("data-whole", level);
+			roomy = roomy.filter(wider);
+		}
+		for (const { box } of roomy) box.removeAttribute("data-whole");
+	};
+	const fitAll = () => {
+		keepWhole();
+		measure();
+	};
+	fitAll();
+	let lastWidth = innerWidth;
+	addEventListener("resize", () => {
+		if (innerWidth !== lastWidth) {
+			lastWidth = innerWidth;
+			fitAll();
+		} else measure();
+	}, { passive: true });
+	document.fonts?.ready.then(fitAll);
 
 	// Copy page Markdown for LLMs ---------------------------------------------
 	for (const mdLink of document.querySelectorAll("[data-lk-md]")) {
@@ -1178,7 +1219,12 @@
 						mark(excerpt(entry.text, byName ? [] : terms), terms)
 					}</span></a></li>`;
 				})
-				.join("");
+				.join("") +
+				// A list cut short says so on screen too, not only to a screen
+				// reader (which heard it announced).
+				(shown.length > count
+					? `<li class="lk-search-heading lk-search-more" aria-hidden="true">Top ${count} of ${shown.length} results. Add a word to narrow them.</li>`
+					: "");
 			highlight();
 		};
 

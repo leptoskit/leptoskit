@@ -102,9 +102,12 @@ if (nav) {
 	};
 	// A link reached with Tab scrolls to the middle of the row, clear of
 	// the fades at its edges and of where snapping could leave it, so its
-	// focus ring shows whole.
+	// focus ring shows whole. Only a keyboard's focus: a tap focuses the
+	// link on press (Chrome on Android), and moving the row then would
+	// put the release on another link and lose the tap.
 	nav.addEventListener("focusin", (event) => {
 		if (nav.scrollWidth <= nav.clientWidth) return;
+		if (!event.target.matches(":focus-visible")) return;
 		const row = nav.getBoundingClientRect();
 		const box = event.target.getBoundingClientRect();
 		const room = 48;
@@ -304,18 +307,25 @@ if (scenes) {
 	);
 	// A scene redraws from a little before halfway between two markers
 	// until a little before the next marker; at rest it sits still. A
-	// scroll that stops while it redraws carries on, in the reader's
-	// direction, only as far as the redraw's end, so the page moves as
-	// little as it can after they stop.
-	// A keyboard's scroll is left where the reader put it: a step that went
-	// on by itself would lose a magnifier user's place.
-	let keyed = 0;
+	// wheel or touch scroll that stops near the end of a redraw, going
+	// forward, carries on to its end (at most 0.3 of a turn), so the
+	// reader isn't left looking at a scene half wiped; anywhere else the
+	// page stays where they stopped it, and it never moves back.
+	// A keyboard's scroll, a link's jump or a script's scroll is left
+	// where it was put: a step that went on by itself would lose a
+	// magnifier user's place.
+	let moved = 0;
+	for (const kind of ["wheel", "touchmove"]) {
+		addEventListener(kind, () => {
+			moved = performance.now();
+		}, { passive: true });
+	}
 	addEventListener("keydown", () => {
-		keyed = performance.now();
+		moved = 0;
 	}, { passive: true });
 	addEventListener("scrollend", () => {
 		if (!staged() || markers.length < 2) return;
-		if (performance.now() - keyed < 1500) return;
+		if (direction <= 0 || performance.now() - moved > 1000) return;
 		const past = offsets();
 		const last = past.length - 1;
 		if (past[0] < 0 || past[last] > 0) return;
@@ -325,11 +335,8 @@ if (scenes) {
 		if (index < last && past[index + 1] >= -0.1) return;
 		const turn = markers[1].getBoundingClientRect().top -
 			markers[0].getBoundingClientRect().top;
-		// In the reader's direction unless that is the longer way, so the
-		// page never moves on by more than 0.4 of a turn after they stop.
-		const ahead = direction < 0 ? 0.3 : 0.92;
-		const behind = direction < 0 ? 0.92 : 0.3;
-		const rest = Math.abs(ahead - offset) <= 0.4 ? ahead : behind;
+		const rest = 0.92;
+		if (rest - offset > 0.3) return;
 		scrollBy({ top: (rest - offset) * turn, behavior: "smooth" });
 	});
 	for (const link of links) {

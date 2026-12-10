@@ -220,6 +220,12 @@ a:focus-visible, button:focus-visible {
 	font-weight: 400;
 	letter-spacing: 0;
 }
+/* From about 40px the drawn face's own spacing reads loose: display
+ * titles track a hair tighter, as the lockup does. */
+#site
+	:is(#hero-title, #stage-intro-title, #studio-intro-title, #workflow-intro-title, #capabilities-intro-title, #cloud-intro-title, #start-title) {
+	letter-spacing: -0.01em;
+}
 /* Every heading takes its leading from the shared scale, and wraps into
  * even lines rather than leaving one word behind. Display titles below
  * choose the display leading. */
@@ -425,15 +431,16 @@ html {
 		display: none;
 	}
 }
+/* Plain at rest, like the buttons beside it: a squiggle that never goes
+ * away read as the current page. Its arrow says it leaves the site. */
 #nav-github {
 	padding: 0.5rem 0;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy transparent 2px;
 	text-underline-offset: 0.3em;
 }
 @media (hover: hover) {
 	#nav-github:hover {
-		text-decoration-color: var(--link-hover);
-		text-decoration-thickness: 3px;
+		text-decoration-color: var(--ember);
 	}
 }
 #header::after {
@@ -759,8 +766,10 @@ html {
 	cursor: pointer;
 }
 @media (hover: hover) {
+	/* Ink on the wash: coral on a sun wash falls under 4.5:1 in dark. */
 	#hero-install-copy:hover {
 		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		color: var(--sk-ink);
 	}
 }
 #hero-install-status {
@@ -1323,11 +1332,11 @@ html {
 	max-width: 720px;
 	gap: 1.25rem;
 }
-/* Unpinned on a wide screen (reduced motion, or no scroll timelines), the
- * map sits beside the introduction, as every section pairs its title with
- * its copy, above the grid of scenes. The pinned stage's areas replace
- * this. */
-@media (min-width: 1181px) {
+/* Unpinned on a wide screen (reduced motion, no scroll timelines, or a
+ * laptop too short to pin), the map sits beside the introduction, as every
+ * section pairs its title with its copy, above the grid of scenes, so no
+ * half of the row stands empty. The pinned stage's areas replace this. */
+@media (min-width: 64rem) {
 	#stage {
 		grid-template-columns: minmax(0, 1fr) auto;
 		column-gap: var(--columns-gap);
@@ -1540,7 +1549,7 @@ html {
 	:root:not([data-theme="light"]) #feature-confidence {
 		background-color: color-mix(
 			in oklch,
-			color-mix(in oklab, var(--sk-pink) 50%, var(--sk-lilac)) 14%,
+			var(--sk-pink) 15%,
 			var(--paper)
 		);
 	}
@@ -1575,7 +1584,7 @@ html {
 :root[data-theme="dark"] #feature-confidence {
 	background-color: color-mix(
 		in oklch,
-		color-mix(in oklab, var(--sk-pink) 50%, var(--sk-lilac)) 14%,
+		var(--sk-pink) 15%,
 		var(--paper)
 	);
 }
@@ -2512,7 +2521,7 @@ a#cloud-note {
 }
 @media (hover: hover) {
 	#footer-links a:hover {
-		color: var(--ember);
+		color: var(--ember-text);
 	}
 }
 /* 44px rows for a finger. */
@@ -3092,6 +3101,13 @@ noscript {
 		margin-top: 0.4rem;
 	}
 	@media (pointer: coarse) {
+		/* A short name ("iOS") is a 44px target: each name's target reaches
+		 * halfway into the gap on either side, never over its neighbour's. */
+		#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip)::before {
+			content: "";
+			position: absolute;
+			inset: 0 -0.55rem;
+		}
 		#ticker-more {
 			margin-block: 0 -0.6rem;
 		}

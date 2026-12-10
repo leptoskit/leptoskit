@@ -1120,10 +1120,13 @@ a > code {
 		display: block;
 		margin-bottom: 0.15rem;
 		color: var(--lk-muted);
-		font-family: var(--lk-font-mono);
-		font-size: 0.8125rem;
+		/* The body face, untracked: lowercase mono with tracking reads
+		 * gappy ("Drawn  with"), and capitals would change the case of a
+		 * name the heading holds. */
+		font-family: var(--lk-font-body);
+		font-size: 0.85rem;
 		line-height: 1.35;
-		letter-spacing: 0.04em;
+		letter-spacing: 0;
 	}
 
 	.lk-table:has(th:nth-child(3)) td:first-child {
@@ -1803,8 +1806,9 @@ a.lk-card .lk-card-title::after {
 	display: none;
 }
 
-/* A touch screen has no Escape key: the button says what it does. */
-@media (pointer: coarse) {
+/* A touch screen has no Escape key: the button says what it does. So
+ * does a phone-sized window, which is most likely a phone. */
+@media (pointer: coarse), (max-width: 30rem) {
 	.lk-search-close {
 		min-height: 2.75rem;
 		padding-inline: 0.5rem;
@@ -1848,6 +1852,16 @@ a.lk-card .lk-card-title::after {
 	font-weight: 700;
 	letter-spacing: 0.1em;
 	text-transform: uppercase;
+}
+
+/* The note under a list cut short is a sentence, in the body face. */
+.lk-search-more {
+	padding: 0.6rem 0.8rem 0.1rem;
+	font-family: var(--lk-font-body);
+	font-size: 0.875rem;
+	font-weight: 400;
+	letter-spacing: 0;
+	text-transform: none;
 }
 
 .lk-search-results a {

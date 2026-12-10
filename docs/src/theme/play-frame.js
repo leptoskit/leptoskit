@@ -66,8 +66,13 @@
 		}
 	});
 
+	// "ResizeObserver loop completed with undelivered notifications" is the
+	// browser noting that a resize waits a frame, not an error in the app:
+	// it comes as the frame is refitted, and the app carries on.
 	addEventListener("error", (event) => {
-		post({ type: "error", message: String(event.message || "an error") });
+		const message = String(event.message || "an error");
+		if (!event.error && /ResizeObserver loop/.test(message)) return;
+		post({ type: "error", message });
 	});
 	addEventListener("unhandledrejection", (event) => {
 		const reason = event.reason;
