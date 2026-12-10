@@ -109,18 +109,18 @@ your app's screens, as WebAssembly
   replaced over the air by code push
         │
         │ a tree of components
-        ▼
+        ↓
 the leptoskit renderer
   diffs the tree, lays it out
   with flexbox and grid
         │
         │ create, update, move, remove
-        ▼
+        ↓
 the platform backend
   AppKit, UIKit, Android views,
   GTK 4, Win32, or ArkUI
         │
-        ▼
+        ↓
 the platform's real widgets
 ```
 

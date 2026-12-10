@@ -85,7 +85,7 @@ pub(crate) fn page(page: Page<'_>) -> String {
 			.child_opt(breadcrumb)
 			.child_opt(tools)
 	});
-	let pages = pager(&root, previous, next);
+	let pages = pager(&root, (summary, output), previous, next);
 
 	let document = html::html()
 		.attr("lang", "en")
@@ -661,14 +661,41 @@ fn find_trail<'a>(
 	false
 }
 
-/// Links to the previous and next chapters, when there are any.
+/// The part of the summary a page sits in, such as "Building UI".
+fn part_of<'s>(summary: &'s Summary, output: &str) -> Option<&'s str> {
+	let mut part = None;
+	let mut trail = Vec::new();
+	for item in &summary.items {
+		match item {
+			SummaryItem::Part(title) => part = Some(title.as_str()),
+			SummaryItem::Separator => part = None,
+			SummaryItem::Chapter(chapter) => {
+				if find_trail(chapter, output, &mut trail) {
+					return part;
+				}
+			}
+		}
+	}
+	None
+}
+
+/// Links to the previous and next chapters, when there are any. A link
+/// into another part of the docs names that part beside its direction
+/// ("Next · Building UI"), so moving on doesn't land in a new part
+/// unannounced.
 fn pager(
 	root: &str,
+	(summary, current): (&Summary, &str),
 	previous: Option<&Neighbour<'_>>,
 	next: Option<&Neighbour<'_>>,
 ) -> Option<HtmlElement> {
 	(previous.is_some() || next.is_some()).then(|| {
-		let link = |neighbour: &Neighbour<'_>, class: &'static str, label: &'static str| {
+		let here = part_of(summary, current);
+		let link = |neighbour: &Neighbour<'_>, class: &'static str, direction: &'static str| {
+			let label = match part_of(summary, &neighbour.output) {
+				Some(part) if Some(part) != here => format!("{direction} \u{b7} {part}"),
+				_ => direction.to_owned(),
+			};
 			html::a()
 				.attr("href", format!("{root}{}", neighbour.output))
 				.class(class)
@@ -920,9 +947,9 @@ fn nav_chapter(chapter: &Chapter, current: &str, root: &str) -> HtmlElement {
 			// The current chapter's words sit in a span its marker is drawn
 			// under, so the marker is as wide as the words, not the row.
 			if here {
-				link.child(html::span().class("lk-nav-label").text(title))
+				link.child(html::span().class("lk-nav-label").children(label(&title)))
 			} else {
-				link.text(title)
+				link.children(label(&title))
 			}
 		}
 		None => html::span()
@@ -982,7 +1009,9 @@ fn contents_items(headings: &[Heading]) -> Option<Vec<HtmlElement>> {
 						.attr("href", format!("#{}", heading.id))
 						// An attribute keeps its `#` with its bracket: a line
 						// break between them reads as a stray "#".
-						.text(apostrophes(&heading.text).replace("#[", "#\u{2060}[")),
+						.children(label(
+							&apostrophes(&heading.text).replace("#[", "#\u{2060}["),
+						)),
 				)
 			})
 			.collect()
@@ -1039,6 +1068,34 @@ fn open_graph(property: &'static str, content: impl Into<String>) -> HtmlElement
 /// A title or heading as the page shows it: an apostrophe between letters
 /// ("What's", "runtime's") is the typographer's `’`, as in the prose. Other
 /// quotes are left alone, since a heading's text may come from code.
+/// A label for a narrow column (the sidebar, the contents): a hyphenated
+/// word ("signed-in", "over-the-air") is kept whole, so a line never ends
+/// on its hyphen.
+fn label(text: &str) -> Vec<HtmlNode> {
+	let mut nodes = Vec::new();
+	let mut plain = String::new();
+	for (index, word) in text.split(' ').enumerate() {
+		if index > 0 {
+			plain.push(' ');
+		}
+		let compound = word
+			.char_indices()
+			.any(|(at, c)| c == '-' && at > 0 && at + 1 < word.len());
+		if compound {
+			if !plain.is_empty() {
+				nodes.push(HtmlNode::text(std::mem::take(&mut plain)));
+			}
+			nodes.push(html::span().class("lk-whole").text(word).into());
+		} else {
+			plain.push_str(word);
+		}
+	}
+	if !plain.is_empty() {
+		nodes.push(HtmlNode::text(plain));
+	}
+	nodes
+}
+
 fn apostrophes(text: &str) -> String {
 	let characters = text.chars().collect::<Vec<_>>();
 	characters

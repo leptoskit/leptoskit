@@ -104,7 +104,7 @@ everywhere.mutate(()); // end them all, this one included
 
 Each `Device` has what you need to tell devices apart:
 
-| Field                                        | Example               |                                                                                                                     |
+| Field                                        | Example               | Notes                                                                                                               |
 | -------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `session.device`                             | "Chrome on macOS"     | A label: the browser and system, or the `device_name` a native app sent                                             |
 | `browser`, `browser_version`                 | "Edge", "131.0.2903"  | From the `User-Agent`. Browsers built on Chrome, such as Edge, Opera, and Samsung Internet, are named as themselves |

@@ -280,7 +280,7 @@ pub fn landing_html(origin: &str, mode: Mode) -> String {
 					// The theme button needs the page's script; without it the
 					// page follows the system's setting and offers no button.
 					.child(html::noscript().raw_html(RawHtml::trusted(
-						"<style>#nav-theme,#nav-lettering,#hero-install-copy{display:none!important}#site #preview-nojs{display:block!important}</style>",
+						"<style>#nav-theme,#nav-lettering,#hero-install-copy{display:none!important}#site #preview-nojs{display:block!important}#preview-try{display:none!important}</style>",
 					)))
 					.child(html::title().text(title))
 					.child(

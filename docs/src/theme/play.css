@@ -152,6 +152,14 @@
 	background: var(--lk-bg);
 }
 
+/* An app that keeps a width of its own, wider than the column at the
+ * smallest readable scale, scrolls sideways inside its frame (play.js). */
+.lk-play-stage[data-scrolls] {
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior-x: contain;
+}
+
 /* On a phone a wide app keeps its real size on a taller screen (play.js
  * lays it out to fit), rather than shrinking to unreadable text. */
 @container (max-width: 35rem) {

@@ -429,6 +429,9 @@
 	};
 	for (const button of wrapButtons) {
 		button.addEventListener("click", () => {
+			// The pressed button holds its place on screen while the blocks
+			// above it change height.
+			const before = button.getBoundingClientRect().top;
 			const on = !wrapping();
 			if (on) html.dataset.codeWrap = "on";
 			else delete html.dataset.codeWrap;
@@ -442,9 +445,8 @@
 				other.setAttribute("aria-pressed", String(on));
 			}
 			measure();
-			// The block pressed stays where it was as the ones above it
-			// change height.
-			button.scrollIntoView({ block: "nearest" });
+			const moved = button.getBoundingClientRect().top - before;
+			if (Math.abs(moved) >= 1) scrollBy({ top: moved, behavior: "instant" });
 			announce(
 				on ? "Long lines in code now wrap" : "Long lines in code now scroll",
 			);

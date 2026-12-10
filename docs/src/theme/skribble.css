@@ -1289,12 +1289,20 @@ button.lk-nav-part + .lk-nav-list {
 	font-weight: 650;
 }
 
+/* The lead a clear step above the 18px body (x1.16), the docs home's
+ * too. */
 .lk-article > h1 + p {
-	font-size: 1.22rem;
+	font-size: 1.3rem;
 }
 
 .lk-article li::marker {
 	color: var(--sk-coral);
+}
+
+/* A step's number is text to read, not an ornament: coral deepened to
+ * 4.5:1. */
+.lk-article ol > li::marker {
+	color: var(--sk-coral-text);
 }
 
 .lk-article strong {
@@ -1799,10 +1807,43 @@ kbd {
 		content: none;
 	}
 
+	/* Each card is framed as code blocks are, by four ruled edges drawn
+	 * by hand, not a smooth CSS border: one way of drawing a box on a
+	 * page. */
 	.lk-table:has(th:nth-child(3)) tr {
-		border: 2px solid var(--sk-ink);
-		border-radius: var(--sk-wobbly-small);
+		position: relative;
+		border: 0;
+		border-radius: 0;
 		background: var(--sk-paper-2);
+	}
+
+	.lk-table:has(th:nth-child(3)) tr::after {
+		--sk-top: url("../_leptoskit/generated/rule-1.svg");
+		--sk-bottom: url("../_leptoskit/generated/rule-3.svg");
+		--sk-left: url("../_leptoskit/generated/edge-2.svg");
+		--sk-right: url("../_leptoskit/generated/edge-4.svg");
+		content: "";
+		position: absolute;
+		inset: -6px;
+		pointer-events: none;
+		background: var(--sk-ink-tone, var(--sk-ink));
+		-webkit-mask:
+			var(--sk-top) top / 100% 12px no-repeat,
+			var(--sk-bottom) bottom / 100% 12px no-repeat,
+			var(--sk-left) left / 12px 100% no-repeat,
+			var(--sk-right) right / 12px 100% no-repeat;
+		mask:
+			var(--sk-top) top / 100% 12px no-repeat,
+			var(--sk-bottom) bottom / 100% 12px no-repeat,
+			var(--sk-left) left / 12px 100% no-repeat,
+			var(--sk-right) right / 12px 100% no-repeat;
+	}
+
+	.lk-table:has(th:nth-child(3)) tr:nth-child(2n)::after {
+		--sk-top: url("../_leptoskit/generated/rule-2.svg");
+		--sk-bottom: url("../_leptoskit/generated/rule-4.svg");
+		--sk-left: url("../_leptoskit/generated/edge-3.svg");
+		--sk-right: url("../_leptoskit/generated/edge-1.svg");
 	}
 
 	.lk-table:has(th:nth-child(3)) td {
@@ -1955,7 +1996,7 @@ kbd {
  * every frame in a page (code, tables, cards, callouts, the pager, the
  * contents box and players) is drawn a little softer there, all alike. */
 :root[data-theme="dark"]
-	:is(.lk-code, .lk-table, .lk-card, .lk-pager
+	:is(.lk-code, .lk-table, .lk-table tr, .lk-card, .lk-pager
 		a, .lk-toc-mobile, .lk-play-device)::after,
 :root[data-theme="dark"] .lk-callout::before {
 	--sk-ink-tone: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
@@ -1963,7 +2004,7 @@ kbd {
 
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"])
-		:is(.lk-code, .lk-table, .lk-card, .lk-pager
+		:is(.lk-code, .lk-table, .lk-table tr, .lk-card, .lk-pager
 			a, .lk-toc-mobile, .lk-play-device)::after,
 	:root:not([data-theme="light"]) .lk-callout::before {
 		--sk-ink-tone: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
@@ -3207,6 +3248,13 @@ summary {
 	.lk-card,
 	.lk-play-device {
 		border: 2px solid CanvasText;
+	}
+
+	/* A card's drawn frame is gone here: a system edge stands in. */
+	@container lk-article (max-width: 42rem) {
+		.lk-table:has(th:nth-child(3)) tr {
+			border: 2px solid CanvasText;
+		}
 	}
 
 	.lk-play-switch button[aria-pressed="true"] {

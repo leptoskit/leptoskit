@@ -957,6 +957,11 @@ html {
 }
 /* Behind the code card the screens' own accent blues would pull the eye
  * from the hero's button: there they are washed toward the paper. */
+/* The last card's button would peek out from under the code card as a
+ * stray half disc. */
+#fan-harmonyos [id$="-device-button"] {
+	visibility: hidden;
+}
 #fan-cards [id$="-device-button"] {
 	background: color-mix(in oklch, var(--accent) 45%, var(--sk-paper));
 	color: var(--screen-ink);
@@ -1143,10 +1148,12 @@ html {
 [id$="-web-device-count"] {
 	color: var(--quiet);
 }
+/* Square, as the docs' buttons are: the drawn box over it gives the
+ * wobble, and a rounded fill would show notches inside its corners. */
 [id$="-web-device-button"] {
 	position: relative;
 	align-self: flex-start;
-	border-radius: var(--sk-wobbly-small);
+	border-radius: 0;
 	background: var(--warm);
 	color: var(--sk-on-accent);
 	font-weight: 400;
@@ -1610,7 +1617,11 @@ html {
 	}
 	:root:not([data-theme="light"])
 		:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-		background-color: oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue));
+		background-color: oklch(
+			var(--dark-l, 0.275)
+			var(--chroma, 0.034)
+			var(--hue)
+		);
 	}
 }
 :root[data-theme="dark"] #scenes > div {
@@ -2051,6 +2062,9 @@ html {
 	text-align: center;
 	justify-content: center;
 }
+#preview-try {
+	white-space: nowrap;
+}
 #live-demo {
 	width: 100%;
 	align-items: center;
@@ -2426,10 +2440,11 @@ html {
 }
 /* Two warm cards side by side: in dark, sign-in is ochre and motion a
  * brick red, each lifted a little, so hue rather than a trace of brown
- * tells them apart (and the brick stays clear of the Agents card's plum). */
+ * tells them apart (and the brick stays clear of the Agents card's plum).
+ * The ochre sits at hue 68 with more chroma: at hue 80 it read as khaki. */
 #feature-identity {
-	--hue: 80;
-	--chroma: 0.035;
+	--hue: 68;
+	--chroma: 0.055;
 	--dark-l: 0.3;
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
@@ -3138,15 +3153,14 @@ noscript {
 		scroll-snap-type: x mandatory;
 		scroll-padding-inline: 1.25rem;
 	}
-	/* A phone's row holds the site's pages (Docs, Examples, and GitHub
-	 * where the top row has no room for it) and "Get started", all whole:
-	 * a row of eight that scrolled showed three and part of a fourth, and
-	 * on a phone the page's sections are a scroll away anyway. */
-	#nav > :is(#nav-tree, #nav-toolkit, #nav-features, #nav-cloud) {
-		display: none;
-	}
+	/* A row that scrolls would leave the stroke stranded at its start, so
+	 * here a wider gap alone parts the site's pages from the sections. */
+	#nav-tree::before,
 	#nav-repository::before {
 		display: none;
+	}
+	#nav-tree {
+		margin-inline-start: 0.5rem;
 	}
 	/* Finger-high links and button (the row is a flex box, so each is a
 	 * block whose words centre in it). */
@@ -3155,6 +3169,16 @@ noscript {
 	#nav-console {
 		min-block-size: 2.75rem;
 		align-content: center;
+	}
+}
+/* A phone's row holds the site's pages (Docs, Examples, and GitHub
+ * where the top row has no room for it) and "Get started", all whole: a
+ * row of eight that scrolled showed three and part of a fourth, and there
+ * the page's sections are a scroll away. From 30rem the row has room for
+ * most of the sections too, and scrolls to the rest. */
+@media (max-width: 30rem) {
+	#nav > :is(#nav-tree, #nav-toolkit, #nav-features, #nav-cloud) {
+		display: none;
 	}
 }
 /* Under 390px the row holds Docs and Examples whole; GitHub is in the

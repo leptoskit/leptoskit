@@ -629,9 +629,9 @@ fn hero() -> Element {
 								.child(link(
 									"hero-compare",
 									"How it compares →",
-									// The figures are on this page, with a link to how
-									// they were measured.
-									"#proof",
+									// Beside Leptos, Dioxus, Tauri, Flutter and React
+									// Native; the figures are further down this page.
+									"/docs/overview.html#how-it-compares",
 								)),
 						),
 				),
@@ -944,10 +944,15 @@ fn studio() -> Element {
 				.child(
 					View()
 						.id("preview-panel")
-						.child(text(
-							"preview-caption",
-							"A real leptoskit component · try it",
-						))
+						// "· try it" holds together, and only shows where the
+						// button can count (site.rs hides it without script).
+						.child(
+							View()
+								.id("preview-caption")
+								.data("prose", "")
+								.child(Text("A real leptoskit component ").data("run", ""))
+								.child(Text("· try it").id("preview-try")),
+						)
 						// The static preview waits for the Wasm event handlers:
 						// landing.mjs marks its button unavailable, which keeps
 						// it focusable, and focusing it starts the load.

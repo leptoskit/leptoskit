@@ -107,7 +107,7 @@ Use one receiver for the life of the app: what the first one has taken, a second
 
 ### What each platform does
 
-|                | Shown while the app is open                   | Tap while the app is running | Tap that starts the app                            | Action button                                               | Data message |
+| Platform       | Shown while the app is open                   | Tap while the app is running | Tap that starts the app                            | Action button                                               | Data message |
 | -------------- | --------------------------------------------- | ---------------------------- | -------------------------------------------------- | ----------------------------------------------------------- | ------------ |
 | iOS, macOS     | Banner, list entry, sound, and badge; `Shown` | `Opened`                     | `Opened`, `launched`                               | `Opened` with `action`, once the app registers the category | `Data`       |
 | Android        | Posted by the plugin; `Shown`                 | `Opened`                     | `Opened`, `launched`                               | Not sent                                                    | `Data`       |

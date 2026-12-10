@@ -754,9 +754,13 @@ impl<'d> Walker<'d, '_> {
 		// rows, cells and headings a screen reader announces.
 		let roles = labels.len() >= 2 || glossary;
 		self.in_table += 1;
+		// Column headings stay out of the search text: a result's snippet
+		// shows what a row says, not "Name · Type · Notes" ahead of it.
+		self.quiet += 1;
 		let head = rows
 			.next()
 			.map(|row| self.row(row, &table.align, None, (&fit, &prose), roles));
+		self.quiet -= 1;
 		let body = rows
 			.map(|row| self.row(row, &table.align, Some(&labels), (&fit, &prose), roles))
 			.collect::<Vec<_>>();

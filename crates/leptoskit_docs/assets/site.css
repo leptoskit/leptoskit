@@ -857,9 +857,10 @@ a > code {
 
 .lk-code-head {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	justify-content: space-between;
-	gap: 0.75rem;
+	justify-content: flex-end;
+	gap: 0.4rem 0.75rem;
 	/* Tall enough for the copy button, which shows only once the script
 	 * runs, so showing it doesn't move the page. */
 	min-height: 2.5rem;
@@ -868,7 +869,14 @@ a > code {
 }
 
 /* A long file name gives way to the Copy button beside it: it wraps
- * anywhere rather than pushing the button out of the frame. */
+ * anywhere rather than pushing the button out of the frame. Under very
+ * large text, where even a short name and the buttons can't share a line,
+ * the buttons take the next line, at the right. */
+.lk-code-head > :is(.lk-code-lang, .lk-code-title) {
+	flex: 1 1 8rem;
+	margin-right: auto;
+}
+
 .lk-code-head .lk-code-title {
 	min-width: 0;
 	padding: 0;
@@ -1098,6 +1106,26 @@ a > code {
 
 .lk-table-dense > .lk-table {
 	width: 125%;
+}
+
+/* Where a dense table's cards have the room (a laptop's column), their
+ * values sit two to a line under the row's title, so a card of short
+ * values isn't a stack of mostly empty lines. */
+@container lk-article (min-width: 34rem) and (max-width: 42rem) {
+	.lk-table-dense .lk-table:has(th:nth-child(3)) tr {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		column-gap: 1.5rem;
+	}
+
+	.lk-table-dense .lk-table td:first-child,
+	.lk-table-dense .lk-table td:last-child:nth-child(even) {
+		grid-column: 1 / -1;
+	}
+
+	.lk-table-dense .lk-table:has(th:nth-child(3)) td:not(:first-child) {
+		border-bottom: 0;
+	}
 }
 
 @container lk-article (max-width: 42rem) {
@@ -1578,7 +1606,8 @@ a.lk-card .lk-card-title::after {
 
 .lk-page-tools {
 	display: flex;
-	flex: none;
+	flex: 0 1 auto;
+	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 0.25rem 1rem;
 	margin-left: auto;
@@ -1625,6 +1654,11 @@ a.lk-card .lk-card-title::after {
 /* The separator ends its crumb, so a trail that wraps never starts a line
  * with "/", and a crumb never splits. */
 .lk-breadcrumb li {
+	white-space: nowrap;
+}
+
+/* A hyphenated word in a sidebar or contents label stays whole. */
+.lk-whole {
 	white-space: nowrap;
 }
 
