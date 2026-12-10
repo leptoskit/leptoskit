@@ -1048,7 +1048,7 @@ async fn issue_invite(
 	if !(1..=crate::operator::MAX_INVITE_USES).contains(&max_uses) {
 		return Err(rpc::Error::invalid(format!(
 			"invalid_max_uses: an invite is used from 1 to {} times",
-			crate::operator::MAX_INVITE_USES
+			crate::billing::grouped(u64::from(crate::operator::MAX_INVITE_USES))
 		)));
 	}
 
@@ -1058,7 +1058,7 @@ async fn issue_invite(
 			if !(1..=crate::operator::MAX_INVITE_DAYS).contains(&days) {
 				return Err(rpc::Error::invalid(format!(
 					"invalid_expiry: an invite lasts from 1 to {} days",
-					crate::operator::MAX_INVITE_DAYS
+					crate::billing::grouped(u64::from(crate::operator::MAX_INVITE_DAYS))
 				)));
 			}
 			Some(now + chrono::TimeDelta::days(i64::from(days)))

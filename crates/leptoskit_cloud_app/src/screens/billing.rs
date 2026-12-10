@@ -510,16 +510,9 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		return card
 			.child(
 				Text(if operator {
-					format!(
-						"This cloud doesn't take payment. As one of this cloud's operators, you can \
-						 grant {} another plan.",
-						billing.organization.name
-					)
+					crate::data::no_charge_granted_by_you(&billing.organization.name)
 				} else {
-					format!(
-						"This cloud doesn't take payment. Its operators can grant {} another plan.",
-						billing.organization.name
-					)
+					crate::data::no_charge_granted(&billing.organization.name)
 				})
 				.class(style::MUTED),
 			)

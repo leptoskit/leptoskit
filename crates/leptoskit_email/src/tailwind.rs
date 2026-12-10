@@ -391,6 +391,30 @@ fn resolve_colors(token: &str, out: &mut StyleMap) -> bool {
 		out.set("border-color", color);
 		return true;
 	}
+	// An underline's own colour, so a link's words and its line can
+	// differ (`decoration-[#e2674d] dark:decoration-[#f08e76]`).
+	if let Some(rest) = token.strip_prefix("decoration-")
+		&& let Some(color) = parse_color(rest)
+	{
+		out.set("text-decoration-color", color);
+		return true;
+	}
+	// How far under the baseline an underline sits.
+	if let Some(rest) = token.strip_prefix("underline-offset-")
+		&& let Some(length) = parse_arbitrary(rest).filter(|value| looks_like_length(value))
+	{
+		out.set("text-underline-offset", length.to_owned());
+		return true;
+	}
+	// A hard or soft shadow, its parts joined by underscores
+	// (`shadow-[4px_4px_0_#34283f]`); clients that draw none (Outlook)
+	// leave the element as it is without it.
+	if let Some(rest) = token.strip_prefix("shadow-")
+		&& let Some(shadow) = parse_arbitrary(rest)
+	{
+		out.set("box-shadow", shadow.replace('_', " "));
+		return true;
+	}
 	false
 }
 

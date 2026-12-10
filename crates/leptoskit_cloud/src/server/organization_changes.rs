@@ -36,7 +36,6 @@ use super::organizations::membership_of;
 use super::organizations::writing;
 use crate::access::Role;
 use crate::tables::ApiToken;
-use crate::tables::Deployment;
 
 /// Where the audit log says these changes came from.
 const CLIENT: &str = "auth";
@@ -157,18 +156,16 @@ async fn rename(
 	if slug != org.slug {
 		super::account::check_organization_slug(slug)
 			.map_err(|error| AuthError::organization_refused(error.to_string()))?;
-		let organization_id = org.id;
-
-		if let Some(row) = Deployment::query()
-			.filter(|row| {
-				row.organization_id.eq(organization_id) & row.in_flight_environment.is_not_null()
-			})
-			.first(tx)
-			.await?
-		{
+		if let Some(under_way) = super::deployments::under_way_in(tx, org.id).await? {
+			let super::deployments::UnderWay {
+				number,
+				project,
+				environment,
+				doing,
+			} = under_way;
 			return Err(AuthError::organization_refused(format!(
-				"deployment #{} is under way: wait for it, or cancel it, before changing the slug",
-				row.number
+				"deployment #{number} of {project}/{environment} is {doing}, and its build carries \
+				 the slug: change the slug once it's done"
 			)));
 		}
 	}

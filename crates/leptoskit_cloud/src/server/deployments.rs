@@ -203,8 +203,8 @@ fn summary(row: &Deployment, project: &str, environment: &str) -> DeploymentSumm
 /// a restore) that isn't a deployment [`refuse_in_flight`] can name.
 fn still_busy(environment: &Environment) -> rpc::Error {
 	rpc::Error::conflict(format!(
-		"deployment_in_flight: the cloud is still carrying out an earlier change to `{}`; try \
-		 again once it's done",
+		"deployment_in_flight: the cloud is still applying an earlier change to `{}` (a release, \
+		 a backup or a restore), which takes a minute or two; try again then",
 		environment.name
 	))
 }
@@ -227,16 +227,75 @@ pub(crate) async fn refuse_in_flight(
 		} else {
 			""
 		};
+		// Only a queued or building one can be stopped; `deployments`
+		// shows any of them as it goes.
+		let then = if matches!(
+			row.state.0,
+			DeploymentState::Queued | DeploymentState::Building
+		) {
+			format!(
+				"wait for it (`lk cloud deployments` shows it as it goes), or stop it with `lk \
+				 cloud cancel {}`",
+				row.number
+			)
+		} else {
+			"wait for it to finish: `lk cloud deployments` shows it as it goes".to_owned()
+		};
 		return Err(rpc::Error::conflict(format!(
-			"deployment_in_flight: #{} of `{}` is {}{unknown}; wait for it, or cancel it while it \
-			 is queued or building",
+			"deployment_in_flight: #{} of `{}` is {}{unknown}; {then}",
 			row.number,
 			environment.name,
-			row.state.0.name()
+			row.state.0.name().replace('_', " ")
 		)));
 	}
 
 	Ok(())
+}
+
+/// A deployment under way somewhere in an organisation, named for a
+/// refusal: its number, where it ships, and what it is doing.
+pub(crate) struct UnderWay {
+	/// Its number in its environment.
+	pub number: i64,
+	/// Its project's slug.
+	pub project: String,
+	/// Its environment's name.
+	pub environment: String,
+	/// What it is doing, in words ("building", "rolling out").
+	pub doing: String,
+}
+
+/// The first deployment of `organization` still under way, if any.
+pub(crate) async fn under_way_in(
+	db: &impl leptoskit_db::Read,
+	organization: Id<Organization>,
+) -> leptoskit_db::Result<Option<UnderWay>> {
+	let Some(row) = Deployment::query()
+		.filter(|row| row.organization_id.eq(organization) & row.in_flight_environment.is_not_null())
+		.first(db)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let (project_id, environment_id) = (row.project_id, row.environment_id);
+	let project = Project::query()
+		.filter(|project| project.id.eq(project_id))
+		.first(db)
+		.await?
+		.map(|project| project.slug)
+		.unwrap_or_default();
+	let environment = Environment::query()
+		.filter(|environment| environment.id.eq(environment_id))
+		.first(db)
+		.await?
+		.map(|environment| environment.name)
+		.unwrap_or_default();
+	Ok(Some(UnderWay {
+		number: row.number,
+		project,
+		environment,
+		doing: row.state.0.name().replace('_', " "),
+	}))
 }
 
 /// The next deployment's number in `environment`.
@@ -2466,10 +2525,10 @@ pub(crate) async fn before_removal(
 		} else {
 			return Err(rpc::Error::conflict(format!(
 				"deployment_in_flight: #{} of `{}` is {}; wait for it to finish before deleting \
-				 the environment",
+				 the environment (`lk cloud deployments` shows it as it goes)",
 				row.number,
 				environment.name,
-				row.state.0.name()
+				row.state.0.name().replace('_', " ")
 			)));
 		}
 	}

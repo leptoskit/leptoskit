@@ -603,10 +603,15 @@ pub(super) fn failed_text(
 		_ => blocker.words().to_owned(),
 	};
 	let mut text = format!("Deployment #{number} failed {}: {why}.", stage.words());
-	for line in lines
-		.iter()
-		.filter(|line| line.stamp == deployments::Stamp::Failed)
-	{
+	for line in lines.iter().filter(|line| {
+		// A line that only says the headline's reason again adds nothing.
+		line.stamp == deployments::Stamp::Failed
+			&& !line
+				.detail
+				.trim()
+				.trim_end_matches('.')
+				.eq_ignore_ascii_case(why.trim_end_matches('.'))
+	}) {
 		// As the plan's lines are: "Server: the build failed at …".
 		text.push_str(&format!(
 			"\n  {}: {}.",

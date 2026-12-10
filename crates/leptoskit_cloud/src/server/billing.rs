@@ -981,11 +981,12 @@ pub(crate) async fn stopped_at_cap(
 	)))
 }
 
-/// [`stopped_at_cap`] as `role` reads it on an environment's status:
-/// someone who may change the plan and the cap gets the refusal's words;
-/// anyone else is told who does, and where, with `lk cloud org members` to
-/// find them, as the console tells them, and the usage only where their
-/// role may see it.
+/// [`stopped_at_cap`] as `role` reads it on an environment's status, in
+/// the order of the console's stop card: what happened, what stops and
+/// what's kept, then the way on. Someone who may change the plan and the
+/// cap is told it's theirs; anyone else is told whose it is, and where,
+/// with `lk cloud org members` to find them, and the usage only where
+/// their role may see it.
 ///
 /// # Errors
 ///
@@ -998,18 +999,10 @@ pub(crate) async fn stopped_at_cap_for(
 ) -> rpc::Result<rpc::Error> {
 	use crate::billing::PastTheCap;
 
-	if role.allows(Permission::ManageBilling) {
-		return stopped_at_cap(db, shipping, organization).await;
-	}
 	let slug = &organization.slug;
 	let past = past_the_cap(db, shipping, organization).await?;
 	let until = until_cap_ends(past, slug);
 	let (reached, _) = cap_reached(db, shipping, organization).await?;
-	let sees = if role.allows(Permission::ViewBilling) {
-		format!("; {WHO_SEES_USAGE}")
-	} else {
-		String::new()
-	};
 	let step = match past {
 		// The way on is the operators', and `until` already says so.
 		PastTheCap::OperatorsGrant => None,
@@ -1017,16 +1010,38 @@ pub(crate) async fn stopped_at_cap_for(
 		PastTheCap::PaidPlan => Some("change its plan"),
 		PastTheCap::Subscription => Some("subscribe"),
 	};
-	let step = step.map_or_else(String::new, |step| {
-		format!(
-			" The {} of `{slug}` {step} in the console's Billing (`lk cloud org members {slug}` \
-			 lists them).",
-			crate::access::who_may(Permission::ManageBilling)
-		)
-	});
+	// The way on comes last, after what stops and what's kept, as the
+	// console's stop card has it: to someone who may take it, as theirs;
+	// to anyone else, whose it is and how to find them.
+	let (sees, step) = if role.allows(Permission::ManageBilling) {
+		let step = step.map_or_else(
+			|| " The console's Billing shows the usage, as `lk cloud usage` does.".to_owned(),
+			|step| {
+				format!(
+					" You can {step} in the console's Billing, which shows the usage too, as `lk \
+					 cloud usage` does."
+				)
+			},
+		);
+		(String::new(), step)
+	} else {
+		let sees = if role.allows(Permission::ViewBilling) {
+			format!("; {WHO_SEES_USAGE}")
+		} else {
+			String::new()
+		};
+		let step = step.map_or_else(String::new, |step| {
+			format!(
+				" The {} of `{slug}` {step} in the console's Billing (`lk cloud org members \
+				 {slug}` lists them).",
+				crate::access::who_may(Permission::ManageBilling)
+			)
+		});
+		(sees, step)
+	};
 	Ok(rpc::Error::conflict(format!(
 		"spend_cap_reached: {reached}{sees}. Nothing new ships, and its environments stay \
-		 stopped {until}.{step} Their data, domains and secrets are kept"
+		 stopped {until}. Their data, domains and secrets are kept.{step}"
 	)))
 }
 

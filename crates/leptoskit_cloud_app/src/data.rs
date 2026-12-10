@@ -90,16 +90,23 @@ pub const USED_UP: &str = "When it's used up, nothing new ships and running envi
 pub const NO_CHARGE: &str = "Nothing charges you until you choose a paid plan.";
 
 /// [`NO_CHARGE`] on a cloud that takes no payment: its operators grant
-/// the other plans.
+/// the other plans. Billing says it in the same words.
 pub const NO_CHARGE_GRANTED: &str =
-	"Nothing here charges you: this cloud's operators grant its other plans.";
+	"This cloud doesn't take payment. Its operators can grant another plan.";
+
+/// [`NO_CHARGE_GRANTED`] about `organization` (its name), as Billing says
+/// it.
+#[must_use]
+pub fn no_charge_granted(organization: &str) -> String {
+	format!("This cloud doesn't take payment. Its operators can grant {organization} another plan.")
+}
 
 /// [`NO_CHARGE_GRANTED`], said to one of those operators about
-/// `organization` (its name), as Billing names it.
+/// `organization` (its name), as Billing says it.
 #[must_use]
 pub fn no_charge_granted_by_you(organization: &str) -> String {
 	format!(
-		"Nothing here charges you, and as one of this cloud's operators, you can grant \
+		"This cloud doesn't take payment. As one of this cloud's operators, you can grant \
 		 {organization} another plan."
 	)
 }

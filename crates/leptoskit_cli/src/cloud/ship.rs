@@ -476,6 +476,26 @@ pub(super) fn rollback(args: &CloudArgs, context: &Context, to: u64) -> Result<V
 	})?)
 }
 
+pub(super) fn cancel(args: &CloudArgs, context: &Context, number: u64) -> Result<Value> {
+	let target = Target::of(args, context)?;
+	target.announce(args, &format!("Cancelling deployment {number}"));
+	let Target {
+		organization,
+		project,
+		environment,
+	} = target;
+	value(
+		context
+			.client
+			.cancel_deployment(deployments::CancelDeployment {
+				organization,
+				project,
+				environment,
+				number,
+			})?,
+	)
+}
+
 pub(super) fn db(command: &DbCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
 	let target = Target::of(args, context)?;
 	match command {

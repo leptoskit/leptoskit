@@ -539,6 +539,7 @@ operations! {
 	environment_status: projects::EnvironmentStatus => deployments::EnvironmentStatus,
 	wake_environment: deployments::WakeEnvironment => deployments::WakeResult,
 	rollback: deployments::Rollback => deployments::DeploymentSummary,
+	cancel_deployment: deployments::CancelDeployment => deployments::DeploymentSummary,
 	begin_upload: deployments::BeginUpload => deployments::BeganUpload,
 	complete_upload: deployments::CompleteUpload => deployments::ArchiveSummary,
 	database: databases::Database => Option<databases::DatabaseSummary>,

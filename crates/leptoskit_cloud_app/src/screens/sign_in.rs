@@ -923,7 +923,7 @@ fn tick(flow: SignInFlow, left: u32) {
 				tick(flow, left);
 			} else if flow.wait_pressed.get_untracked() {
 				let resent = flow.resent.get_untracked();
-				say_wait(flow, move |_| wait_words(resent, 0));
+				say_wait(flow, move |_| said_wait_words(resent, 0));
 			}
 		},
 		std::time::Duration::from_secs(1),
@@ -979,6 +979,25 @@ pub fn wait_words(resent: bool, left: u32) -> String {
 	};
 	if resent {
 		format!("{NEWEST_CODE} {wait}")
+	} else {
+		wait
+	}
+}
+
+/// [`wait_words`] as a press says them aloud, the time in words ("24
+/// seconds"), since a reader says "0:24" as a clock time. The line on
+/// screen keeps the figure.
+#[must_use]
+pub fn said_wait_words(resent: bool, left: u32) -> String {
+	let wait = match left {
+		0 => "You can send a new one now.".to_owned(),
+		left => format!(
+			"You can send a new one in {}.",
+			leptoskit::auth_ui::seconds_in_words(left)
+		),
+	};
+	if resent {
+		format!("{} {wait}", NEWEST_CODE.replace('\u{a0}', " "))
 	} else {
 		wait
 	}
@@ -1180,7 +1199,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				MutateCallbacks::new().on_success(move |_| {
 					// Said once, as the lede now reads.
 					let said =
-						format!("A new code is on its way to {sent}. Enter the newest one.");
+						format!("A new code is on its way to {sent}. Enter the newest code.");
 					sent_to.set(Some(sent));
 					resent.set(true);
 					countdown(flow, RESEND_AFTER);
@@ -1203,7 +1222,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				// the end of the wait is said when it comes.
 				flow.wait_pressed.set(true);
 				let resent = flow.resent.get_untracked();
-				say_wait(flow, move |left| wait_words(resent, left));
+				say_wait(flow, move |left| said_wait_words(resent, left));
 			} else {
 				flow.wait_note.set(None);
 				resend();
@@ -1307,12 +1326,12 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	// status nobody sees says a press's words, the end of the wait and a
 	// new code going out, once each.
 	// After a new code went it says so, and through a press's countdown it
-	// still says which code to enter. "Enter the newest one" is held
+	// still says which code to enter. "Enter the newest code" is held
 	// together, so no word of it ends a line alone.
 	let seen = if flow.wait_pressed.get() {
 		Some(wait_words(newest, state.resend_in))
 	} else {
-		newest.then(|| "A new code is on its way. Enter\u{a0}the\u{a0}newest\u{a0}one.".to_owned())
+		newest.then(|| "A new code is on its way. Enter\u{a0}the\u{a0}newest\u{a0}code.".to_owned())
 	};
 	let hidden = style::SR_ONLY;
 	lines.push(

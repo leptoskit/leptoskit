@@ -196,6 +196,12 @@ pub enum CloudCommand {
 		/// The deployment's number, from `lk cloud deployments`.
 		to: u64,
 	},
+	/// Stops a deployment that is queued or building, before it changes
+	/// what the environment runs.
+	Cancel {
+		/// The deployment's number, from `lk cloud deployments`.
+		number: u64,
+	},
 	/// Manages an environment's database and its backups.
 	Db {
 		#[command(subcommand)]
@@ -607,9 +613,14 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 	let context = Context::load(args)?;
 	let result = execute(args, &context).map_err(|error| {
 		// A command the cloud's refusal suggests reaches the environment
-		// the person typed: it carries their `--org` and `--project`.
+		// the person typed: it carries their `--org`, `--project` and
+		// `--environment`.
 		match error.downcast::<transport::Rejected>() {
-			Ok(rejected) => anyhow::Error::new(rejected.scoped(&scope_flags(args))),
+			Ok(rejected) => anyhow::Error::new(
+				rejected
+					.scoped(&scope_flags(args))
+					.in_environment(&environment_flag(args)),
+			),
 			Err(error) => error,
 		}
 	})?;
@@ -924,6 +935,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Domain { command } => ship::domain(command, args, context),
 		CloudCommand::Deployments { limit } => ship::deployments(args, context, *limit),
 		CloudCommand::Rollback { to } => ship::rollback(args, context, *to),
+		CloudCommand::Cancel { number } => ship::cancel(args, context, *number),
 		CloudCommand::Db { command } => ship::db(command, args, context),
 		CloudCommand::Notifications => ship::notifications(args, context),
 		CloudCommand::Publish {

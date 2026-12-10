@@ -505,7 +505,7 @@ impl ResendWait {
 				let messages = use_messages();
 				this.say(move |left| match left {
 					0 => messages.resend_ready(),
-					left => messages.resend_wait(left),
+					left => messages.resend_wait_said(left),
 				});
 			} else {
 				send();

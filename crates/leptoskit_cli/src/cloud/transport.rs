@@ -54,11 +54,18 @@ pub struct Rejected {
 	/// The `--org` and `--project` the person typed, added to each
 	/// `lk cloud` command the refusal quotes ([`Rejected::scoped`]).
 	scope: String,
+	/// The `--environment` the person typed, added to each command the
+	/// refusal quotes about an environment ([`Rejected::in_environment`]).
+	environment: String,
 }
 
 impl std::fmt::Display for Rejected {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str(&scope_commands(&self.text(), &self.scope))
+		f.write_str(&scope_environment_commands(
+			&self.text(),
+			&self.scope,
+			&self.environment,
+		))
 	}
 }
 
@@ -69,9 +76,10 @@ impl std::fmt::Display for Rejected {
 /// the person was looking at. `lk cloud env …` names its environment
 /// itself.
 pub(super) fn scope_environment_commands(text: &str, scope: &str, environment: &str) -> String {
-	const ABOUT_AN_ENVIRONMENT: [&str; 13] = [
+	const ABOUT_AN_ENVIRONMENT: [&str; 14] = [
 		"deploy",
 		"rollback",
+		"cancel",
 		"deployments",
 		"logs",
 		"status",
@@ -207,6 +215,15 @@ impl Rejected {
 		scope.clone_into(&mut self.scope);
 		self
 	}
+
+	/// This refusal with `environment` (` --environment staging`) added to
+	/// each `lk cloud` command it quotes about an environment that doesn't
+	/// name one ([`scope_environment_commands`]).
+	#[must_use]
+	pub fn in_environment(mut self, environment: &str) -> Self {
+		environment.clone_into(&mut self.environment);
+		self
+	}
 }
 
 impl std::error::Error for Rejected {}
@@ -248,8 +265,6 @@ fn next_step(code: &str) -> Option<&'static str> {
 		"invalid_max_uses" => "`--max-uses` sets it.",
 		"invalid_expiry" => "`--expires-in-days` sets it.",
 		"reason_required" => "`--reason` gives it.",
-		// Where the cloud says to wait, where to watch.
-		"deployment_in_flight" => "`lk cloud status` shows when it's done.",
 		"not_shipped" => "`lk cloud deploy`, in the app's folder, ships it.",
 		_ => return None,
 	})
@@ -515,6 +530,7 @@ impl Reply {
 			code: code.to_owned(),
 			message,
 			scope: String::new(),
+			environment: String::new(),
 		}
 		.into())
 	}
@@ -555,6 +571,7 @@ impl Reply {
 			code,
 			message,
 			scope: String::new(),
+			environment: String::new(),
 		}
 		.into())
 	}
@@ -653,6 +670,7 @@ mod scope_tests {
 			          or see `lk cloud usage --org acme`"
 				.to_owned(),
 			scope: String::new(),
+			environment: String::new(),
 		};
 		assert_eq!(
 			rejected.scoped(" --org acme --project shop").to_string(),

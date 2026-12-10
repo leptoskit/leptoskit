@@ -165,6 +165,12 @@ pub trait Messages: Send + Sync + 'static {
 	fn resend_wait(&self, seconds: u32) -> String {
 		format!("You can send a new one in {}:{:02}.", seconds / 60, seconds % 60)
 	}
+	/// [`resend_wait`](Self::resend_wait) as a press says it aloud: the
+	/// time in words ("24 seconds"), since a reader says "0:24" as a ratio
+	/// or a clock time.
+	fn resend_wait_said(&self, seconds: u32) -> String {
+		format!("You can send a new one in {}.", seconds_in_words(seconds))
+	}
 	/// Said once the wait between codes is over, to whoever pressed
 	/// during it.
 	fn resend_ready(&self) -> String {
@@ -2863,5 +2869,24 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 				format!("Changed how members of {name} sign in")
 			})
 		}
+	}
+}
+
+/// `seconds` in words, as a reader says a wait: "24 seconds", "1 minute",
+/// "1 minute 5 seconds".
+#[must_use]
+pub fn seconds_in_words(seconds: u32) -> String {
+	let (minutes, seconds) = (seconds / 60, seconds % 60);
+	let unit = |count: u32, one: &str| {
+		if count == 1 {
+			format!("1 {one}")
+		} else {
+			format!("{count} {one}s")
+		}
+	};
+	match (minutes, seconds) {
+		(0, seconds) => unit(seconds, "second"),
+		(minutes, 0) => unit(minutes, "minute"),
+		(minutes, seconds) => format!("{} {}", unit(minutes, "minute"), unit(seconds, "second")),
 	}
 }

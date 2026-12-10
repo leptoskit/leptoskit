@@ -37,7 +37,6 @@ use crate::account::OrganizationSummary;
 use crate::account::PendingInvitation;
 use crate::account::WhoAmI;
 use crate::tables::ApiToken;
-use crate::tables::Deployment;
 use crate::tables::Project;
 
 /// How long an invitation's link works.
@@ -332,20 +331,18 @@ async fn refuse_while_deploying(
 	db: &impl leptoskit_db::Read,
 	organization: &Org,
 ) -> rpc::Result<()> {
-	let organization_id = organization.id;
-
-	if let Some(row) = Deployment::query()
-		.filter(|row| {
-			row.organization_id.eq(organization_id) & row.in_flight_environment.is_not_null()
-		})
-		.first(db)
-		.await?
-	{
+	if let Some(under_way) = super::deployments::under_way_in(db, organization.id).await? {
+		let super::deployments::UnderWay {
+			number,
+			project,
+			environment,
+			doing,
+		} = under_way;
 		return Err(rpc::Error::conflict(format!(
-			"deployment_in_flight: deployment #{} is {}; wait for it, or cancel it, before \
-			 changing the slug",
-			row.number,
-			row.state.0.name()
+			"deployment_in_flight: #{number} of `{project}/{environment}` is {doing}, and its \
+			 build carries the slug; change the slug once it's done (`lk cloud deployments --org \
+			 {} --project {project} --environment {environment}` shows it as it goes)",
+			organization.slug
 		)));
 	}
 

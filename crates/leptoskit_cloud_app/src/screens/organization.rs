@@ -367,7 +367,7 @@ impl Messages for Words {
 		format!("A code is on its way to {email}. Enter it to add the address.")
 	}
 	fn new_code_sent(&self, email: &str) -> String {
-		format!("A new code is on its way to {email}. Enter the newest one.")
+		format!("A new code is on its way to {email}. Enter the newest code.")
 	}
 	fn email_hint(&self) -> String {
 		"A code goes to this address. If you're new, this creates your account.".to_owned()
