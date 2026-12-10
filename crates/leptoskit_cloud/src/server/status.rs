@@ -6,6 +6,7 @@ use leptoskit_rpc as rpc;
 use super::authorize;
 use super::projects::environment;
 use crate::access::Permission;
+use crate::deployment::DeploymentState;
 use crate::deployments::EnvironmentStatus;
 use crate::deployments::ProcessCondition;
 use crate::deployments::ProcessStatus;
@@ -14,6 +15,10 @@ use crate::tables::Deployment;
 use crate::tables::Placement;
 use crate::tables::StatusReport;
 use crate::workers::SuspendReason;
+
+/// How many of an environment's newest deployments are looked through for
+/// one a rollback could return to.
+const ROLLBACK_LOOKS_AT: u64 = 50;
 
 pub(crate) async fn environment_status(
 	cx: &rpc::QueryCx,
@@ -135,8 +140,22 @@ pub(crate) async fn environment_status(
 			.max()
 			.is_none_or(|newest| newest < environment.updated_at)
 	};
+	// Somewhere to roll back to: a deployment that went live, was replaced,
+	// and kept its build. The newest few are enough to offer the way back.
+	let can_roll_back = placement.is_some()
+		&& Deployment::query()
+			.filter(|row| row.environment_id.eq(environment_id))
+			.order_by(|row| row.number.desc())
+			.limit(ROLLBACK_LOOKS_AT)
+			.all(cx.db())
+			.await?
+			.iter()
+			.any(|row| {
+				matches!(row.state.0, DeploymentState::Superseded) && row.build.0.is_some()
+			});
 	Ok(EnvironmentStatus {
 		environment: environment.name.clone(),
+		can_roll_back,
 		cluster,
 		suspended,
 		past_the_cap,

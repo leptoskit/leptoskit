@@ -521,6 +521,11 @@ pub struct EnvironmentStatus {
 	/// the cloud restarted it at, or is restarting it at, doesn't.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub scale_pending: bool,
+	/// Whether a rollback has somewhere to go: a deployment of it went live
+	/// and was replaced since, so the way back is worth offering. `rollback`
+	/// still checks the one it is given.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub can_roll_back: bool,
 }
 
 /// Starts uploading a source archive: says whether the organisation has

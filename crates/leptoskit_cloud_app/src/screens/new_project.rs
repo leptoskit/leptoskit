@@ -345,7 +345,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 				// first, and Create is described by it.
 				.child(
 					View()
-						.class("flex-col gap-3 pt-2")
+						.class("flex-col")
 						.class(if form.full.is_some() { "" } else { "hidden" })
 						.test_id("new-project-full")
 						// A refused press's "How to make room ↑" brings
@@ -354,7 +354,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 							// Named, so arriving here says where; its ring
 							// shows only where a jump landed.
 							View()
-								.class("flex-col gap-3")
+								.class(style::AT_LIMIT)
 								.test_id(if console.new_project.landed.get() {
 									"lands-here"
 								} else {
@@ -363,8 +363,22 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 								.id("new-project-full-group")
 								.role(Role::Group)
 								.accessibility_label("At the plan's limit")
+								.aria_described_by([
+									"new-project-full-said",
+									"new-project-full-way",
+								])
 								.tab_index(-1)
 								.focus_on(console.new_project.full_focus)
+								// The ring is the landing's: once focus
+								// leaves, a click on the words doesn't bring
+								// it back.
+								.on(NativeEventSlot::Blur, {
+									let landed = console.new_project.landed;
+									move |_| {
+										landed.set(false);
+										EventOutcome::Unhandled
+									}
+								})
 								.child(
 									crate::components::status_said_ink(
 										Tone::Warn,
@@ -375,43 +389,57 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 								)
 								.child(
 									View()
-										.class("pl-[22px] flex-col items-start gap-3")
+										.class(style::AT_LIMIT_WAY)
 										.child(
 											crate::components::prose(&full.way, style::SECONDARY)
 												.id("new-project-full-way"),
 										)
-										.children(
-											full.projects
-												.clone()
-												.map(|(words, href)| link(words, href)),
-										)
-										.children(
-											full.billing
-												.clone()
-												.map(|href| link("Plans in Billing →", href)),
-										)
-										.children(full.grants.then(|| {
-											super::billing::grant_link(
-												console,
-												organization,
-												(
-													"New project".to_owned(),
-													format!("/{}/new", organization.slug),
-												),
-											)
-										})),
+										.child(
+											View()
+												.class(style::AT_LIMIT_LINKS)
+												.children(
+													full.projects
+														.clone()
+														.map(|(words, href)| link(words, href)),
+												)
+												.children(
+													full.billing
+														.clone()
+														.map(|href| link("Plans in Billing →", href)),
+												)
+												.children(full.grants.then(|| {
+													super::billing::grant_link(
+														console,
+														organization,
+														(
+															"New project".to_owned(),
+															format!("/{}/new", organization.slug),
+														),
+													)
+												})),
+										),
 								)
 						})),
 				)
 				// Stacked, the empty project's form is a long way down:
 				// this takes focus straight to its name.
+				// At the limit, to its heading: the warning above already
+				// said Create would be refused.
 				.child({
 					let field = console.field_focus;
+					let heading = console.new_project.form_focus;
+					let landed = console.new_project.form_landed;
+					let at_limit = form.full.is_some();
 					focus_ring(
 						console.focus,
 						"new-project-jump",
 						plain_button(Kind::Quiet, "Start with an empty project ↓", None, move || {
-							field.request();
+							if at_limit {
+								landed.set(true);
+								heading.request();
+							} else {
+								field.request();
+							}
 						}),
 					)
 					.class("xl:hidden")
@@ -420,9 +448,17 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 				.class("grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch")
 				.child(terminal(console, organization))
 				.child(empty_form(console, navigation, organization, form)),
+			// The warning at the limit links them already.
 			link(
 				format!("Projects in {} →", organization.name),
 				format!("/{}", organization.slug),
+			)
+			.class(
+				if form.full.as_ref().is_some_and(|full| full.projects.is_some()) {
+					"hidden"
+				} else {
+					""
+				},
 			),
 		],
 	};
@@ -616,7 +652,23 @@ fn empty_form(
 		.class(style::CARD)
 		.role(Role::Form)
 		.accessibility_label("Start with an empty project")
-		.test_id("new-project-empty")
+		// Where the jump at the limit lands, the form named as it's
+		// reached, ringed on its own edge as it lands; once focus leaves, a
+		// click on its words draws none.
+		.test_id(if new.form_landed.get() {
+			"lands-here"
+		} else {
+			"new-project-empty"
+		})
+		.tab_index(-1)
+		.focus_on(new.form_focus)
+		.on(NativeEventSlot::Blur, {
+			let landed = new.form_landed;
+			move |_| {
+				landed.set(false);
+				EventOutcome::Unhandled
+			}
+		})
 		.child(
 			View()
 				.class(style::FORM_HEAD)

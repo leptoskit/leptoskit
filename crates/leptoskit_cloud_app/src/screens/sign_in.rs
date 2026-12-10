@@ -36,7 +36,6 @@ use crate::components::field_focused;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::margin_note;
-use crate::components::notice;
 use crate::components::plain_button;
 use crate::components::problem;
 use crate::components::sheet;
@@ -1143,9 +1142,13 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			flow.send.mutate_with(
 				to.clone(),
 				MutateCallbacks::new().on_success(move |_| {
+					// Said once, as the lede now reads.
+					let said =
+						format!("A new code is on its way to {sent}. Enter the newest one.");
 					sent_to.set(Some(sent));
 					resent.set(true);
 					countdown(flow, RESEND_AFTER);
+					say_wait(flow, said);
 				}),
 			);
 		}
@@ -1171,35 +1174,35 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 			}
 		},
 	);
-	// The button stays in the same place when the wait ends, so it keeps
-	// focus.
-	let resend_button = View()
-		.class("flex-row items-center gap-2")
-		.child(if waiting {
-			resend_button.aria_description(format!(
-				"You can send a new one {RESEND_AFTER} seconds after the last one."
-			))
-		} else {
-			resend_button
-		})
-		.children(waiting.then(|| {
-			// The wait's figures in mono, as every time is.
-			crate::components::figured(
-				&format!("in {}", clock(state.resend_in)),
-				style::MUTED,
-				style::FIGURE_MUTED,
-			)
-		}));
+	// Nothing beside the button changes with the wait, so the row never
+	// rewraps and the button keeps its place, and focus, when it ends.
+	let resend_button = if waiting {
+		resend_button.aria_description(format!(
+			"You can send a new one {RESEND_AFTER} seconds after the last one."
+		))
+	} else {
+		resend_button
+	};
 
 	let mut lines = vec![
 		masthead(),
 		View()
 			.class("flex-col gap-2")
 			.child(Heading(1, "Check your email").class(style::DISPLAY))
+			// Once another code went, the lede says so: one sentence names
+			// the address, whichever code is newest. The two are the same
+			// length, so the lines under them don't move as a new code goes.
 			.child(
-				Text(format!("A code is on its way to {}.", state.to))
-					.class(style::SECONDARY)
-					.id("sign-in-sent"),
+				crate::components::figured(
+					&if state.resent {
+						format!("A new code is on its way to {}. Enter the newest one.", state.to)
+					} else {
+						format!("A code is on its way to {}. It works for 10 minutes.", state.to)
+					},
+					style::SECONDARY,
+					style::FIGURE_INLINE,
+				)
+				.id("sign-in-sent"),
 			),
 	];
 
@@ -1251,21 +1254,6 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		lines.push(problem(send_problem.clone()));
 	}
 
-	// There before it speaks, so it's announced when it does.
-	lines.push(notice(if state.resent && state.resend_in > 0 {
-		format!("A new code is on its way to {}. Enter the newest one.", state.to)
-	} else {
-		String::new()
-	}));
-	// What a press during the wait says, and the end of the wait, once
-	// each: the time itself is beside the button.
-	lines.push(
-		Status(flow.wait_note.get().unwrap_or_default())
-			.aria_live(Live::Polite)
-			.class("absolute h-px w-px overflow-hidden")
-			.test_id("sign-in-wait"),
-	);
-
 	lines.push(
 		View()
 			.class("flex-row flex-wrap items-center gap-x-6 gap-y-1")
@@ -1275,6 +1263,31 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				plain_button(Kind::Quiet, "Use a different email", None, different),
 			))
 			.child(focus_ring(console.focus, "sign-in-resend", resend_button)),
+	);
+	// The wait, under the buttons, once "Send a new code" was pressed
+	// during it: the time left, counting down, then that it's over, as
+	// the drop-ins show it; nothing sits below it to move. Beside it a
+	// status nobody sees says a press's words, the end of the wait and a
+	// new code going out, once each.
+	let seen = flow.wait_pressed.get().then(|| match state.resend_in {
+		0 => "You can send a new one now.".to_owned(),
+		left => format!("You can send a new one in {}.", clock(left)),
+	});
+	let hidden = "absolute h-px w-px overflow-hidden";
+	lines.push(
+		View()
+			.class(if seen.is_some() { "flex-col" } else { hidden })
+			.test_id("sign-in-wait")
+			.child(
+				Status(flow.wait_note.get().unwrap_or_default())
+					.aria_live(Live::Polite)
+					.class(hidden),
+			)
+			.child(match &seen {
+				// The wait's figures in mono, as every time is.
+				Some(words) => crate::components::figured(words, style::MUTED, style::FIGURE_MUTED),
+				None => Text(String::new()).class(hidden),
+			}),
 	);
 
 	sheet(lines).test_id("sign-in-email")

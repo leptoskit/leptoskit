@@ -119,9 +119,10 @@ pub fn project_room(
 		(true, Said::Console) => {
 			"delete one it no longer needs (each project's page shows the command)".to_owned()
 		}
-		(true, Said::CommandLine) => {
-			"delete one it no longer needs (`lk cloud project list` lists them)".to_owned()
-		}
+		(true, Said::CommandLine) => format!(
+			"delete one it no longer needs (`lk cloud project list --org {slug}` lists them, `lk \
+			 cloud project delete <project> --confirm <project> --org {slug}` deletes one)"
+		),
 		(false, _) => format!(
 			"ask one of its {} to delete one it no longer needs",
 			either(Permission::DeleteProject)

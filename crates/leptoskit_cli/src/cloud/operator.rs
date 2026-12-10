@@ -941,12 +941,14 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 	}
 }
 
-/// `plan`, and for how long: `pro for 30 days`, or `pro until revoked`.
+/// `plan` by name, and for how long: `Pro for 30 days`, or `Pro until
+/// revoked`.
 fn granted_for(plan: &str, days: &Value) -> String {
+	let plan = printable(&super::plan_word(plan));
 	match days.as_u64() {
-		Some(1) => format!("{} for 1 day", printable(plan)),
-		Some(days) => format!("{} for {days} days", printable(plan)),
-		None => format!("{} until revoked", printable(plan)),
+		Some(1) => format!("{plan} for 1 day"),
+		Some(days) => format!("{plan} for {days} days"),
+		None => format!("{plan} until revoked"),
 	}
 }
 
@@ -968,7 +970,7 @@ fn grant_line(grant: &Value) -> String {
 	format!(
 		"{}\t{}\t{kind}\t{}\t{}",
 		printable(organization),
-		printable(plan),
+		printable(&super::plan_word(plan)),
 		printable(&ends),
 		printable(note)
 	)

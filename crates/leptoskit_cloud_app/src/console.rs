@@ -442,6 +442,13 @@ pub struct NewProject {
 	/// ring where it lands (a tap shows no `:focus-visible`), and only
 	/// then.
 	pub landed: RwSignal<bool>,
+	/// The empty project's form, which "Start with an empty project ↓"
+	/// takes focus to at the limit, rather than into a field whose Create
+	/// would be refused.
+	pub form_focus: FocusRequest,
+	/// Whether that jump sent focus to the form, so it shows the ring
+	/// where it lands, as the warning does, and only then.
+	pub form_landed: RwSignal<bool>,
 }
 
 impl NewProject {
@@ -450,6 +457,8 @@ impl NewProject {
 			name: RwSignal::new(String::new()),
 			slug: RwSignal::new(None),
 			tried: RwSignal::new(false),
+			form_focus: FocusRequest::new(),
+			form_landed: RwSignal::new(false),
 			full_focus: FocusRequest::new(),
 			refused: Reveal::new(),
 			create_focus: FocusRequest::new(),

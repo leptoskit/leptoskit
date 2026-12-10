@@ -388,8 +388,8 @@ pub enum EnvCommand {
 		#[arg(long, value_parser = sleep)]
 		sleep: Option<leptoskit_cloud::size::Sleep>,
 	},
-	/// Starts again an environment the cloud stopped: one hibernating, or
-	/// one stopped over the plan's limits once every process fits.
+	/// Restarts an environment the cloud stopped: one hibernating, or one
+	/// stopped over the plan's limits once every process fits.
 	Wake {
 		/// Environment name; defaults to `--environment` or `production`.
 		name: Option<String>,
@@ -1002,8 +1002,8 @@ fn waitlist_text(result: &Value) -> String {
 
 	let since = result["joined_at"].as_str().unwrap_or("?");
 	format!(
-		"You're on the waitlist, since {}. You'll get a mail at your verified address when an \
-		 operator lets you in.",
+		"You joined the waitlist on {}. An email goes to your verified address when you're let \
+		 in.",
 		deploy::when(since)
 	)
 }

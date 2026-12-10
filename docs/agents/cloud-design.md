@@ -35,7 +35,7 @@ The admin's signature, **Workings**, carries over as the family resemblance: eve
 | Now running        | The Deployment, its ReplicaSet and pods: names, images by digest, ages, restarts              |
 | A topology node    | That process's Deployment, Service, HTTPScaledObject (sleep), NetworkPolicy and ResourceQuota |
 | This month's cost  | (Planned overview card; Billing's cards have none.) The arithmetic: size × hours × price      |
-| A domain           | The custom hostname, its certificate, the route object, and the last DNS answer we saw        |
+| A domain           | The custom hostname, its certificate, the route object, and the last DNS answer the cloud saw        |
 | The database       | The CloudNativePG cluster or shared database and role, the backup schedule object, WAL target |
 | A release sheet    | Five stations (§9.6): Declare, Build, Spec, Apply, Cost                                       |
 | A store connection | The credential names in the vault, their versions and who set them, and the last check's call |
@@ -399,7 +399,7 @@ Each lists its props and every state. "Focused" is the wrapper ring from §4 on 
 | `LogView`            | source (events, build, runtime), process filter, time range, query, follow                                                                                 | loading, following, paused { new lines }, empty, ended, older lines expired (retention), disconnected                                       |
 | `CommandBlock`       | commands                                                                                                                                                   | idle, copied (for 2s, announced), refused (the button says "Copy" again, as it can be pressed again, and a visible line under the well says what happened, "Couldn't copy: the browser said no. Select the command to copy it by hand.", until the next Copy); a group named "Terminal" |
 | `ListeningChecklist` | items                                                                                                                                                      | per item pending, active (pulsing dot), done, failed; the admin's listening empty state, generalised                                        |
-| `DnsRecords`         | records (type, name, value), last check                                                                                                                    | per record not found, found but different (shows what we saw), matches                                                                      |
+| `DnsRecords`         | records (type, name, value), last check                                                                                                                    | per record not found, found but different (shows what the cloud saw), matches                                                                      |
 | `ConfirmPanel`       | sentence, what's lost, confirmation text, action                                                                                                           | ready, typed text doesn't match, busy, done, failed. Inline in the page, never an overlay                                                   |
 | `StepList`           | steps from the store report (`publish::steps::Step`: store, by, what, url, fields, why, done when)                                                         | per step to do, done (detected), done (marked), not now; per list "n of m done"                                                             |
 | `StoreTile`          | store, connection, last release and its stamp, doctor summary                                                                                              | not connected, connected, needs attention, checking                                                                                         |
@@ -419,9 +419,10 @@ The admin's voice (admin-design §8) holds: plain, second person, present tense;
 - **Replicas are instances.** "Instances: up to 1", "1–3 instances": never "copies", since a preview is a copy of an app and every command has a Copy.
 - **Stamps are one or two words**, the same everywhere: `QUEUED`, `BUILT`, `MIGRATED`, `ROLLED OUT`, `LIVE`, `UPLOADED`, `IN REVIEW`, `RELEASED`, `WAITING`, `SKIPPED`, `CANCELLED`, `SUPERSEDED`, `FAILED`, `UNKNOWN`, `SEALED`, and as built `APPROVED` (/device) and `TRIAL` (a granted trial plan).
 - **Money is ranges and arithmetic, never adjectives.** "$4.00 – $12.00 a month", not "from just $4". "+$4.00 a month" for a change, in ink, never red; only crossing your cap is a warning. Free things say what they are: "Free on Hobby; sleeps when idle".
-- **Limits are stated where they bite.** "The first request after sleeping waits while it starts: 1.2s last time." "A rollback doesn't touch the database." "Play review takes hours to days; we can't speed it up."
-- **When we don't know, we say so, and say what we're doing about it.** "We lost contact with the worker during rollout. We're checking what's actually running before we say more." Never guess a failure.
+- **Limits are stated where they bite.** "The first request after sleeping waits while it starts: 1.2s last time." "A rollback doesn't touch the database." "Play review takes hours to days; nothing here can speed it up."
+- **When the cloud doesn't know, it says so, and what it's doing about it.** "The cloud lost contact with the worker during rollout. It's checking what's actually running before it says more." Never guess a failure.
 - **Who can act is named.** "Only owners and billing members can raise the cap: Ana Lima, Ben Ode."
+- **Never an unnamed "we".** A sentence names who acts: the cloud, LeptosKit Cloud, this cloud's operators, a role, or the person; or it says what happens, with no actor at all: "A code is on its way to ana@example.com.", "An email goes to ana@example.com when you're let in.", "The cloud keeps only a hash." The drop-ins' own "We sent a code …" sentences are reworded in Cloud's `Messages`, and the command line and the server's refusals follow the same rule.
 
 ## 7. Sign-up and sign-in
 
@@ -477,7 +478,7 @@ Desktop: centred on --cloud-paper, max-w-md          Phone: the same sheet, full
 
 ### 7.2 `/sign-in/email`
 
-The same sheet. "Check your email." (hand). "A code is on its way to ana@example.com." One `TextInput().autocomplete("one-time-code")` labelled "Code from the email", **Continue** (primary), then quiet **Use a different email** and **Send a new code** (pressable during its 30-second wait: the time left is beside it, "in 0:24", counting down and read as it is; a press says "You can send a new one in 0:24." once, through a status nobody sees that empties after 3 seconds, and the end of the wait is said, "You can send a new one now.", to whoever pressed; the drop-ins use the same words and put them beside Cancel). Cloud names who acts, never an unnamed "we": "A code is on its way", "An email goes to … when you're let in", "Couldn't load the project.", "LeptosKit Cloud can't be reached."
+The same sheet. "Check your email." (hand). "A code is on its way to ana@example.com. It works for 10 minutes." One `TextInput().autocomplete("one-time-code")` labelled "Code from the email", **Continue** (primary), then quiet **Use a different email** and **Send a new code** (pressable during its 30-second wait, with nothing beside it, so the row never rewraps and the button keeps its place and focus; a press during the wait shows a muted line under the buttons, "You can send a new one in 0:24.", counting down, then "You can send a new one now.", and says it once through a status nobody sees that empties after 3 seconds; the end of the wait is said too, to whoever pressed. Once a new code goes, the lede reads "A new code is on its way to ana@example.com. Enter the newest one.", the same length as the first, so nothing under it moves, said once the same way. The drop-ins do the same, under their buttons, though their figures are in the sketch face: `own_look` can't set a part's numbers apart). Cloud names who acts, never an unnamed "we": "A code is on its way", "An email goes to … when you're let in", "Couldn't load the project.", "LeptosKit Cloud can't be reached."
 
 - Wrong or expired code: "That code didn't match, or it has expired. Check it and enter it again, or send a new one."
 - Success: to `next`, or `/welcome` for a new account, or the last organisation.
@@ -574,9 +575,9 @@ On a cloud that runs invite-only, a signed-in person who isn't admitted yet (`wh
 
 **At a limit** (New project at the plan's project limit, and New organisation at the limit of organisations one person may make; one pattern for both, and for any form a limit will refuse):
 
-- **Said before anyone types, in the head.** Under the lede (New project's page head, before the "↓" jump; New organisation's form head), a warning in two parts, a group named for its state ("At the plan's limit"): the state in the warning's colour, then the plain fact in ink, "At the plan's limit: full has 3 of the 3 projects the Hobby plan allows, so a new one would be refused." (the same sentence the server's refusal uses, `billing::projects_at_limit`, `OrganizationRoom::at_limit`; "without a paid subscription" only where the cloud sells one); then, 12px under it in ink-2 at the sentence's inset (22px), what makes room, by role and by what the cloud sells or its operators grant (`billing::project_room`, which the server's refusal says too, naming commands where the console names pages), and links to where to act ("Projects in full →", "Plans in Billing →", "Grant full a plan in Operator →", or each organisation's "Organisation settings of Acme Inc →", where Delete is, at the end of General). Opening New organisation at the limit takes focus to the warning, not to Name, so it's heard first and no phone keyboard rises for a form that would be refused; the Name field is described by the first sentence.
+- **Said before anyone types, in the head.** Under the lede (New project's page head, before the "↓" jump; New organisation's form head), a warning in two parts, a group named for its state ("At the plan's limit"): the state in the warning's colour, then the plain fact in ink, "At the plan's limit: full has 3 of the 3 projects the Hobby plan allows, so a new one would be refused." (the same sentence the server's refusal uses, `billing::projects_at_limit`, `OrganizationRoom::at_limit`; "without a paid subscription" only where the cloud sells one); then, 12px under it in ink-2 at the sentence's inset (22px), what makes room, by role and by what the cloud sells or its operators grant (`billing::project_room`, which the server's refusal says too, naming commands where the console names pages), and links to where to act, in one row that wraps ("Projects in full →", "Plans in Billing →" where the cloud sells one, "Grant full a plan in Operator →" for an operator, or each organisation's "Organisation settings of Acme Inc →", where Delete is, at the end of General); while the warning links the projects, the page's own foot link to them is hidden. Both forms draw it with one style (`style::AT_LIMIT`, `AT_LIMIT_WAY`, `AT_LIMIT_LINKS`): 8px of room on every side, set out into the card's margin so the words keep the form's edge, 8px clear of the lede, the links' tap height taken back below them. The group is described by both parts. Opening New organisation at the limit takes focus to the warning, not to Name, so it's heard first and no phone keyboard rises for a form that would be refused; the Name field is described by the first sentence. At the limit, New project's "Start with an empty project ↓" takes focus to that form (its card, named for it), ringed on its edge as the warning is, not into Name.
 - **The form stays, quieter.** Create stays pressable (the console never disables a form's button) but is the framed secondary, not the sun primary, and is described by the first sentence only, so it's heard once and short. This departs from "the one action a screen exists for is the primary" (§4) on purpose: at a limit the screen's action would be refused, and a sun button would invite the press the warning says won't work. On Your organisations, "New organisation" is framed for the same reason, with a quiet line under the heading ("You've made 3 of the 3 organisations one person may make without a paid subscription, so a new one would be refused.", its figures in mono) that describes it; the line goes while the form is open, which says it in full. For the shared Working register to rule on.
-- **A refused press.** The refusal is short, in the place kept for it over the buttons ("The project wasn't created: full has 3 of the 3 projects the Hobby plan allows."), and ends with a quiet "How to make room ↑", the same-page jump back up, the twin of "↓": it takes focus to the warning, which shows the dashed focus ring where focus was sent (`[data-testid=lands-here]:focus`, set only by the jump and the opener, so a click on its words draws none), since a tap doesn't show `:focus-visible`, and stops 24px under the top bar, so the ring isn't cut. Focus goes to Create (from a field too, so a phone's keyboard goes), which then is described by nothing more, so the limit isn't heard twice, and the button row is scrolled back into view (`Reveal`, 16px clear of the tab bar), since the refusal pushed it down.
+- **A refused press.** The refusal is short, in the place kept for it over the buttons ("The project wasn't created: full has 3 of the 3 projects the Hobby plan allows."), and ends with a quiet "How to make room ↑", the same-page jump back up, the twin of "↓": it takes focus to the warning, which shows the dashed focus ring where focus was sent (`[data-testid=lands-here]:focus`, on the group's own edge with 8px corners, set only by the jump and the opener and cleared as focus leaves, so a later click on its words draws none), since a tap doesn't show `:focus-visible`, and stops 24px under the top bar, so the ring isn't cut. Focus goes to Create (from a field too, so a phone's keyboard goes), which then is described by nothing more, so the limit isn't heard twice, and the button row is scrolled back into view (`Reveal`, 16px clear of the tab bar), since the refusal pushed it down.
 
 ```text
 Desktop (lg and up): three equal cards in a row, grid-cols-3 gap-4
@@ -590,9 +591,9 @@ Three ways in. Each ends the same way: a signed release sheet and a live URL.
 │ $ lk cloud login        Copy │ │ ◉ Postgres and sign-in       │ │                              │
 │ $ lk cloud launch       Copy │ │   lk new --db postgres --auth │ │ [ Connect GitHub ]           │
 │                              │ │ ○ SQLite                     │ │                              │
-│ We'll follow along here:     │ │   lk new --db sqlite         │ │ GitHub asks which            │
-│ ● Approve your terminal      │ │ ○ No database                │ │ repositories we may read.    │
-│ ○ Run lk cloud launch        │ │   lk new                     │ │ We read only those.          │
+│ This page follows along:     │ │   lk new --db sqlite         │ │ GitHub asks which            │
+│ ● Approve your terminal      │ │ ○ No database                │ │ repositories the cloud may   │
+│ ○ Run lk cloud launch        │ │   lk new                     │ │ read: only those are read.   │
 │                              │ │ Name  [ first-app      ]     │ │                              │
 │                              │ │ Free on Hobby; sleeps when   │ │                              │
 │                              │ │ idle.                        │ │                              │
@@ -641,7 +642,7 @@ For the first two rows to be richer (the lines written before the build, the `.e
 
 **Connect GitHub** goes to GitHub's app installation, where the person picks repositories, and comes back to `/<org>/new/github`: a filterable list (repository, private or public, last push), then the branch, then a **draft sheet** built from that branch's `leptoskit.toml` with its cost, fine print and a signature line. Signing ships `git { repository, commit }` at the branch head. Shipping on every push is a project setting for later, not part of the first release.
 
-- No repositories granted: "GitHub gave us no repositories. Choose some on GitHub ↗"
+- No repositories granted: "GitHub gave the cloud no repositories. Choose some on GitHub ↗"
 - No `leptoskit.toml` at the root of that branch: "`acme/site` has no `leptoskit.toml` at its root on `main`."
 - The file doesn't validate: the validation error with its line, in a `paper_code` block, and "Fix it on GitHub, then press Check again."
 
@@ -797,10 +798,10 @@ The failing line carries a `FAILED` stamp and one line of reason. The bottom of 
 | `quota_exceeded`      | queued      | This release needs more than Hobby allows.              | It asks for size `s`; Hobby runs size `xs` only.                                                                                                                         | **Move to Pro** · "Or set `size = "xs"` under `[cloud.environments.production]` and ship again."                             |
 | `spend_cap_reached`   | queued      | You've reached this month's $20 spend cap.              | New releases wait until the cap goes up or the month ends on 1 December. v41 keeps serving.                                                                              | **Raise the cap** · for other roles: "Only owners and billing members can raise it: Ana Lima, Ben Ode."                      |
 | `payment_required`    | queued      | The last payment didn't go through.                     | Stripe couldn't charge the card ending 4242 on 1 November.                                                                                                               | **Update the payment method ↗** (the Stripe portal)                                                                          |
-| `cluster_unavailable` | any         | The eu-central cluster isn't reachable.                 | Its worker stopped checking in at 14:01. The cluster keeps running what it had (v41) on its own, but we can't confirm that until it's back.                              | **Ship v42 again** (enabled when the cluster reconnects) · **Status ↗**                                                      |
-| `interrupted`         | any         | The release was interrupted. We checked what's running. | The worker stopped during the rollout. The cluster shows v41 serving and none of v42.                                                                                    | **Ship v42 again**                                                                                                           |
+| `cluster_unavailable` | any         | The eu-central cluster isn't reachable.                 | Its worker stopped checking in at 14:01. The cluster keeps running what it had (v41) on its own, but that can't be confirmed until it's back.                            | **Ship v42 again** (enabled when the cluster reconnects) · **Status ↗**                                                      |
+| `interrupted`         | any         | The release was interrupted. What runs was checked.     | The worker stopped during the rollout. The cluster shows v41 serving and none of v42.                                                                                    | **Ship v42 again**                                                                                                           |
 | `secret_unavailable`  | rolling out | A secret this release needs couldn't be read.           | `STRIPE_KEY` was removed after the build. v41 is still serving.                                                                                                          | "Set `STRIPE_KEY` again, then ship again"                                                                                    |
-| none yet: unknown     | any         | We don't know yet whether v42 shipped.                  | We lost contact with the worker during the rollout at 14:05. Before calling it failed, we're checking what the cluster is actually running. This can take a few minutes. | none; **Open events**. The contract's rule: an expired lease isn't proof the old process stopped, so the page never guesses. |
+| none yet: unknown     | any         | Whether v42 shipped isn't known yet.                    | The worker went quiet during the rollout at 14:05. Before calling it failed, the cloud checks what the cluster runs. This can take a few minutes.                        | none; **Open events**. The contract's rule: an expired lease isn't proof the old process stopped, so the page never guesses. |
 
 **Copy the error for an agent** copies a short Markdown block: the release, the blocker code, the first error with file and line, and the command to reproduce (`cargo build --release -p notes_server`). It's the agent-first idea at the moment it's most useful.
 
@@ -872,7 +873,7 @@ A list of sheet strips, newest first:
 
 ### 9.9 What to do next, after the first release
 
-Under the first live sheet, a `StepList`: **Get the code** (starters), **Add a domain**, **Set the secrets `lk cloud launch` noticed** (names from `.env`, never values; "We didn't upload the file"), **Connect a store** (when `[publish]` names one), **Add a passkey**. Each step has one action and disappears when done; **Hide this** dismisses the list.
+Under the first live sheet, a `StepList`: **Get the code** (starters), **Add a domain**, **Set the secrets `lk cloud launch` noticed** (names from `.env`, never values; "the file itself isn't uploaded"), **Connect a store** (when `[publish]` names one), **Add a passkey**. Each step has one action and disappears when done; **Hide this** dismisses the list.
 
 ### 9.10 Operations, motion, accessibility
 
@@ -993,7 +994,7 @@ Phone
 | rolling out    | ● `v41 → v42 · 2 of 3`                           | "Rolling out v42: 2 of 3 new processes ready."                                                     |
 | crashing       | ✕ `restarting` (bad)                             | "app restarted 6 times in 10 minutes. The last exit was out of memory at 256 MiB." + **Open logs** |
 | stopped at cap | ✕ `Stopped: spend cap reached` (bad)             | "Acme reached its spend cap for this month. Nothing new ships, and its environments stay stopped until 1 December or until the cap is raised. Their data, domains and secrets are kept." + **Raise Acme's cap in Billing →** (§11.5) |
-| unknown        | ? `not heard from` (warn)                        | "We haven't heard from eu-central since 14:01. This is what it reported then."                     |
+| unknown        | ? `not heard from` (warn)                        | "eu-central hasn't reported since 14:01. This is what it said then."                               |
 
 **Page states**:
 
@@ -1090,7 +1091,7 @@ The cap is on a month's **usage**, in money, so it reads the same way as the rec
 
 ### 11.6 States, operations, motion
 
-- **States**: loading (skeleton boxes); the estimate failed ("We couldn't check this price. The numbers shown come from the price list loaded at 14:02."); applying (button busy, controls disabled); applied (stamp); failed ("The cluster refused the change: the namespace quota allows 8 CPUs and this needs 12." + **Open events**); a release is rolling out ("Wait for v43 to finish rolling out; scaling during a rollout is refused."); permission denied (developers and viewers see the page read-only: "Scale is changed by owners, admins and developers." for viewers).
+- **States**: loading (skeleton boxes); the estimate failed ("This price couldn't be checked. The numbers shown come from the price list loaded at 14:02."); applying (button busy, controls disabled); applied (stamp); failed ("The cluster refused the change: the namespace quota allows 8 CPUs and this needs 12." + **Open events**); a release is rolling out ("Wait for v43 to finish rolling out; scaling during a rollout is refused."); permission denied (developers and viewers see the page read-only: "Scale is changed by owners, admins and developers." for viewers).
 - **Operations**: `projects::environments`, `projects::update_environment`, `billing::plans`, `billing::estimate`, `billing::subscription`.
 - **Motion**: the selected box's ✓ appears; receipt lines that changed wash mint (`transition-colors duration-1000`); the slip enters with a short clip reveal (content never fades in). Reduced motion: the wash shows for a second without fading; the slip appears.
 - **Accessibility**: the receipt's total is a `Status` region (`aria_live` polite) that announces "After: $8.24 to $24.24 a month, up $4.00 to $12.00" after the last press, not on every press.
@@ -1154,7 +1155,7 @@ www.example.com           ✓ Active · certificate renews 2 Feb    ›  │ exa
 - **Add a domain**: one `TextInput` ("notes.example.com"), lower-cased as you type, then **Add**. `domains::attach_domain`, then straight to its detail page.
 - **The record table is the page.** `DnsRecords` shows each record the cloud needs (from the API, §20: the contract doesn't return records yet), with Copy on name and value, and per record what we last saw:
   - ✕ "Not found yet";
-  - ! "Found, but different: it points to `old-host.example.net`" (we show what we saw, so the person can find the wrong record);
+  - ! "Found, but different: it points to `old-host.example.net`" (it shows what the cloud saw, so the person can find the wrong record);
   - ✓ "Matches".
 - **Apex domains** (`example.com`) get the A and AAAA records or "If your DNS provider supports ALIAS or ANAME records, point one at `edge.leptoskit.app` instead."
 - **States and their words**: `! Waiting for DNS`, `● Checking`, `● Issuing a certificate` ("Usually under a minute"), `✓ Active` ("certificate renews 2 Feb"), `✕ Certificate failed` ("Let's Encrypt couldn't issue one: a CAA record on example.com allows only `digicert.com`. Add `0 issue \"letsencrypt.org\"` to it.") and `• Removed`.
@@ -1264,10 +1265,10 @@ App Store
 ```
 
 - **Fields come from the store client's `NEEDED` list**, the same one `lk publish` uses, so the cloud and the CLI ask for the same things in the same words. Text values use `TextInput`; key files (`.p8`, a Play service-account `.json`, a keystore) use `leptoskit_plugin_document_picker`, read in the client and sent once. Like secrets, they're write-only: the page shows the file name, version, who set it and when, and offers **Replace**, never the contents.
-- **The Solana dApp Store asks for no private key.** Its credentials are the publisher wallet's address and the app's collection address, with this under them: "We never hold your wallet. Each release is sealed by your wallet when it's ready (§13.6)." The doctor checks the publisher's balance, that the APK's signing key differs from Google Play's, and that `versionCode` is one higher than the last release.
+- **The Solana dApp Store asks for no private key.** Its credentials are the publisher wallet's address and the app's collection address, with this under them: "The cloud never holds your wallet. Each release is sealed by your wallet when it's ready (§13.6)." The doctor checks the publisher's balance, that the APK's signing key differs from Google Play's, and that `versionCode` is one higher than the last release.
 - **Doctor**: `DoctorList`, one row per check with ✓ ready, ! warning (ships, but fix it), ✕ blocks (a release would fail here), or ● checking. Each row's sentence says what was checked and, when it isn't ready, who fixes it: "Only you can add it in App Store Connect" (a person step) or "Run `lk icons` and ship again" (an agent can). The contract has no doctor operation; §20 asks for `check_store`, which runs the store client's dry-run checks on a worker.
 - **States**: not connected (the form, empty), saving, checking, connected and ready, connected with warnings, connected but blocking, credential rejected ("Apple refused this key: it was revoked or the Key ID doesn't match the file."), disconnected.
-- **Disconnect**: `ConfirmPanel`: "Disconnect the App Store? We delete these credentials from the vault. Builds already in App Store Connect stay there."
+- **Disconnect**: `ConfirmPanel`: "Disconnect the App Store? These credentials are deleted from the vault. Builds already in App Store Connect stay there."
 - **Operations**: `stores::connect_store`, `disconnect_store`, `store_connections`; `check_store` (§20).
 
 ### 13.3 One release to several stores: `/<org>/<project>/publish`
@@ -1349,8 +1350,8 @@ Desktop: the sheet centred, max-w-xl; phones: full width
 │ SEAL A RELEASE                                                   │
 │ notes 1.4.0 for the Solana dApp Store                            │
 │ The dApp Store asks your publisher wallet to sign each release.  │
-│ We've prepared what it needs. Your wallet signs; we never see    │
-│ your key.                                                        │
+│ The cloud prepared what it needs. Your wallet signs; the cloud   │
+│ never sees your key.                                             │
 │ ──────────────────────────────────────────────────────────────── │
 │ 1  Mint the release NFT          a transaction · ≈ 0.015 SOL rent │
 │ 2  Add it to notes' collection   a transaction · network fee      │
@@ -1383,9 +1384,9 @@ Desktop: the sheet centred, max-w-xl; phones: full width
 | waiting             | coral outline      | (as above)                                                                                                                                           |
 | preparing           | outline, busy      | "Preparing the transaction…"                                                                                                                         |
 | signing { n of m }  | outline, `n` ticks | "Approve it in Phantom. Signing 1 of 3."                                                                                                             |
-| sent, unconfirmed   | outline, `UNKNOWN` | "Sent. Waiting for the network to confirm it (0:12). If it isn't confirmed in a minute, we check whether it landed before asking you to sign again." |
+| sent, unconfirmed   | outline, `UNKNOWN` | "Sent. Waiting for the network to confirm it (0:12). If it isn't confirmed in a minute, the cloud checks it landed before asking you to sign again." |
 | declined            | outline            | "Phantom declined. Nothing was sent. Sign again when you're ready."                                                                                  |
-| expired (blockhash) | outline            | "That took longer than the network allows, so we've prepared it again. Approve the new one."                                                         |
+| expired (blockhash) | outline            | "That took longer than the network allows, so it's prepared again. Approve the new one."                                                             |
 | wrong wallet        | outline, ✕         | "Phantom is signed in as 4mPq…a81c. This release needs the publisher wallet 7xKX…9fQ2. Switch accounts in Phantom."                                  |
 | low balance         | outline, !         | "Minting needs about 0.016 SOL and 7xKX…9fQ2 has 0.004 SOL. Add SOL to it, then press Check again."                                                  |
 | request expired     | outline, `EXPIRED` | "This request expired after 24 hours. [ Prepare it again ]"                                                                                          |
@@ -1430,7 +1431,7 @@ viewer     see everything except secret values
 
 - **List**: name, scopes as words, the project it's limited to, who created it, last used, expiry. **Revoke** (`ConfirmPanel`: "Revoke ci-deploy? Anything using it stops working now.").
 - **Create**: name; scopes as toggles (`Toggle`: `read`, `deploy`, `manage`, `publish`, `billing`, `admin`, each with its one-line meaning); the project (`ChoiceRow`: all projects or one); expiry (`30 days`, `90 days`, `a year`; there's no "never", because the contract expires tokens by default). **Create token**.
-- **Shown once**: an `OnceValue` card on the underside (ink, mono, so it reads as machinery): the token, **Copy**, and "Copy it now. You won't see it again; we keep only a hash." with how to use it: `LEPTOSKIT_CLOUD_TOKEN` in a `CommandBlock`. **I've saved it** removes it for good; leaving the page does too, after one line of warning that the token stays valid.
+- **Shown once**: an `OnceValue` card on the underside (ink, mono, so it reads as machinery): the token, **Copy**, and "Copy it now. You won't see it again; the cloud keeps only a hash." with how to use it: `LEPTOSKIT_CLOUD_TOKEN` in a `CommandBlock`. **I've saved it** removes it for good; leaving the page does too, after one line of warning that the token stays valid.
 - `tokens::tokens`, `create_token`, `revoke_token`.
 
 ### 14.4 Billing: `/<org>/settings/billing`
@@ -1560,7 +1561,7 @@ Every screen above lists its own states. These are the rules they share, with th
 | Cold start              | the topology node's `waking` state; the URL row adds nothing alarming                                                   | "Starting for a request."                                                                                                         |
 | Cap reached             | one bad line per page that it affects, with what stopped and what didn't                                                | "Spend cap reached: nothing new ships, and Acme's environments stay stopped until 1 January. Their data, domains and secrets are kept." |
 | Person-only step        | a ○ row in "Only you can do these", also in To do                                                                       | "Only you can do this: Apple asks the account holder."                                                                            |
-| Unknown outcome         | the `UNKNOWN` stamp; no failure colour; no actions that assume either outcome                                           | "We don't know yet whether v42 shipped. We're checking what the cluster is running."                                              |
+| Unknown outcome         | the `UNKNOWN` stamp; no failure colour; no actions that assume either outcome                                           | "Whether v42 shipped isn't known yet. The cloud is checking what the cluster runs."                                               |
 | Stale data              | the "updated" time turns warn after 30 minutes                                                                          | "Usage last updated 2 hours ago; samples are delayed."                                                                            |
 | A newer console         | the cloud apps update themselves over the air like any leptoskit app; the web reloads on navigation                     | "A newer version of the console is ready. It loads the next time you open the app."                                               |
 
@@ -1580,7 +1581,7 @@ The landing page's cloud section (`crates/leptoskit_app/src/landing.rs`, `fn clo
 Desktop: intro, then the sheet (7 columns) beside three steps (5)        Phone: intro, steps, then the sheet
 
 LEPTOSKIT CLOUD                                    ← eyebrow
-Sign it. We'll ship it everywhere.                 ← sketch display
+Sign it. The cloud ships it everywhere.            ← sketch display
 Your server, database, web app, over-the-air updates and store releases, from one file and one command.
 
 ┌ a sheet in the site's rough frame ───────────────┐   1  $ lk cloud login

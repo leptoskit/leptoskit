@@ -310,7 +310,7 @@ pub fn document_css() -> String {
 		 var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[class~=\"bg-[var(--cloud-button)]\"]:\
 		 focus-visible{{outline-offset:8px}}h1[tabindex=\"-1\"]:focus-visible,#page:focus-visible{{outline:none}}:is(input,textarea)[aria-invalid=true]:focus-visible{{outline-color:var(--cloud-ink)}}h1[data-landed]:focus{{outline:\
 		 2.5px dashed var(--cloud-focus);outline-offset:4px}}[data-testid=lands-here]:focus{{outline:2.5px dashed \
-		 var(--cloud-focus);outline-offset:4px;border-radius:4px}}[data-testid=create-row]{{scroll-margin-block:16px}}[data-testid=lands-here]{{scroll-margin-block:24px}}#organizations-full-line{{text-wrap:balance}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
+		 var(--cloud-focus);outline-offset:0;clip-path:none}}:is(#organization-full,#new-project-full-group)[data-testid=lands-here]:focus{{border-radius:8px}}[data-testid=create-row]{{scroll-margin-block:16px}}[data-testid=lands-here]{{scroll-margin-block:24px}}#organizations-full-line{{text-wrap:balance}}[data-testid=rail-filter]:focus-within{{outline:2.5px \
 		 dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}[data-testid=rail-filter] \
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}button:focus-visible:has(>[data-testid=copy-face]){{outline:none!important}}button:focus-visible>[data-testid=copy-face]{{outline:2.5px dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:4px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
@@ -598,6 +598,17 @@ pub const CARD_HEAD: &str = "flex-col gap-1";
 /// fields before the first, so the purpose reads as the card's and not as
 /// the first field's caption.
 pub const FORM_HEAD: &str = "flex-col gap-1 mb-4";
+/// A form's warning at a limit, which a refused press's way back sends
+/// focus to: eight pixels of room on every side for the ring that marks
+/// it, set out into the card's margin so its words keep the form's edge,
+/// and clear of the sentence above. The new project and new organisation
+/// forms share it.
+pub const AT_LIMIT: &str = "flex-col gap-3 -mx-2 mt-2 p-2";
+/// Under the warning's first line: why, then where to make room, at the
+/// line's indent, the links' tap height taken back below them.
+pub const AT_LIMIT_WAY: &str = "pl-[22px] flex-col items-start gap-1";
+/// The warning's links, in a row that wraps.
+pub const AT_LIMIT_LINKS: &str = "flex-row flex-wrap gap-x-6 -mb-2.5";
 /// A card's header row, which wraps so a long Workings label drops a line.
 pub const CARD_HEADER: &str = "flex-row flex-wrap items-center gap-2";
 /// A card that turns over: its title and its Workings tab, the tab level

@@ -287,16 +287,24 @@ pub(super) fn launch(
 				let flags = env_flags(args);
 				let delete = if may_delete {
 					format!(
-						"\nOr delete it, then take `project` out of `[cloud]` in leptoskit.toml: `lk \
-						 cloud project delete {project} --confirm {project}{}`",
+						"\nOr delete it, then take `project` out of `[cloud]` in `leptoskit.toml`: \
+						 `lk cloud project delete {project} --confirm {project}{}`",
 						super::scope_flags(args)
 					)
 				} else {
-					String::new()
+					// Who may delete it is said, as the console's project
+					// page says it.
+					format!(
+						"\nOr ask one of its {} to delete it.",
+						leptoskit_cloud::access::who_may(
+							leptoskit_cloud::access::Permission::DeleteProject
+						)
+						.replace(" and ", " or ")
+					)
 				};
 				bail!(
 					"Launch cancelled: nothing shipped. The project `{project}` was made and linked \
-					 in leptoskit.toml, and counts toward the plan's projects.\nShip it later, in \
+					 in `leptoskit.toml`, and counts toward the plan's projects.\nShip it later, in \
 					 this folder: `lk cloud deploy{flags}`{delete}"
 				);
 			}
@@ -588,8 +596,8 @@ pub(super) fn failed_text(
 		// what lifts it are in the status.
 		Blocker::SpendCapReached => {
 			return format!(
-				"{text}\nNothing ships while it is, a rollback included.\nWhy, and what lifts it: \
-				 `lk cloud status{flags}`"
+				"{text}\nNothing ships until that changes, a rollback included.\nWhy, and what \
+				 lifts it: `lk cloud status{flags}`"
 			);
 		}
 		Blocker::PaymentRequired => {
@@ -607,7 +615,7 @@ pub(super) fn failed_text(
 		Blocker::QuotaExceeded => format!(
 			"Ask for what the plan allows in `leptoskit.toml`, under `[cloud.environments.{}]` (a \
 			 service under its `services.<name>`), then deploy again: {deploy}\nWhat the plan \
-			 allows, and the way to one that allows more, is on the console's Billing page.",
+			 allows, and the way to one that allows more, are on the console's Billing page.",
 			printable(environment)
 		),
 		Blocker::BuildFailed => {
@@ -642,7 +650,7 @@ pub(super) fn failed_text(
 		return format!("{text}\n{next}");
 	}
 	format!(
-		"{text}\nThe deployment live before it, if any, keeps serving.\n{next}\nOr go back to an \
+		"{text}\nThe deployment live before it keeps serving.\n{next}\nOr go back to an \
 		 earlier deployment that ran: `lk cloud deployments{flags}` finds its number, `lk cloud \
 		 rollback <number>{flags}` rolls back."
 	)
@@ -682,9 +690,10 @@ fn ran_before(
 
 /// Whether `lk cloud status` and `deployments` offer a rollback: the
 /// caller's role in the organisation lets them deploy, as the console
-/// offers it only then, and the environment isn't stopped at the spend
-/// cap, where the cloud refuses one. What can't be read offers it, and the
-/// cloud says if not.
+/// offers it only then, a deployment ran there before and was replaced, so
+/// there is one to go back to, and the environment isn't stopped at the
+/// spend cap, where the cloud refuses one. What can't be read offers it,
+/// and the cloud says if not.
 pub(super) fn may_roll_back(args: &CloudArgs, context: &Context) -> bool {
 	use leptoskit_cloud::access::Permission;
 	use leptoskit_cloud::workers::SuspendReason;
@@ -708,15 +717,16 @@ pub(super) fn may_roll_back(args: &CloudArgs, context: &Context) -> bool {
 	let Ok(project) = context.project(args) else {
 		return true;
 	};
-	let capped = context
+	context
 		.client
 		.environment_status(projects::EnvironmentStatus {
 			organization,
 			project,
 			environment: environment(args),
 		})
-		.is_ok_and(|status| status.suspended == Some(SuspendReason::SpendCapReached));
-	!capped
+		.map_or(true, |status| {
+			status.can_roll_back && status.suspended != Some(SuspendReason::SpendCapReached)
+		})
 }
 
 pub(super) fn status(args: &CloudArgs, context: &Context) -> Result<Value> {
@@ -871,6 +881,7 @@ pub(super) fn status_text(
 		}
 	}
 	if may_roll_back
+		&& status.can_roll_back
 		&& processes
 			.iter()
 			.any(|process| matches!(process.state, ProcessCondition::Failed { .. }))

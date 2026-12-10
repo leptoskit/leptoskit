@@ -494,7 +494,9 @@ pub fn view(
 	// Stopped by the cloud, or with a failed process: the running card
 	// carries those steps, so the terminal card doesn't repeat them, nor
 	// offer what the cloud refuses while it's stopped.
-	let (suspended, failed, down) = match &page.status {
+	// A rollback is offered only once there is a deployment it could
+	// return to, as the cloud says.
+	let (suspended, failed, down, can_roll_back) = match &page.status {
 		Load::Ready(status) => (
 			status.suspended,
 			status
@@ -502,8 +504,9 @@ pub fn view(
 				.iter()
 				.any(|process| matches!(process.state, ProcessCondition::Failed { .. })),
 			app_failed(status),
+			status.can_roll_back,
 		),
-		Load::Loading | Load::Failed(_) => (None, false, false),
+		Load::Loading | Load::Failed(_) => (None, false, false, false),
 	};
 
 	// What a visit does to a sleeping app is news only while it runs.
@@ -554,6 +557,7 @@ pub fn view(
 			shipped,
 			suspended,
 			failed,
+			can_roll_back,
 			members_above(page, suspended),
 		))
 }
@@ -586,6 +590,7 @@ fn in_the_terminal(
 	shipped: bool,
 	suspended: Option<SuspendReason>,
 	failed: bool,
+	can_roll_back: bool,
 	members_above: bool,
 ) -> Element {
 	let may = |permission: Permission| role.allows(permission);
@@ -683,7 +688,7 @@ fn in_the_terminal(
 	if configures {
 		rows.push(domains);
 	}
-	if shipped && !failed && !capped && may(Permission::Deploy) {
+	if shipped && !failed && !capped && can_roll_back && may(Permission::Deploy) {
 		rows.push(TerminalRow::new(
 			"Go back to an earlier deployment that ran: find its number, then roll back",
 			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
@@ -1165,8 +1170,10 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 									environment,
 									process,
 									several,
-									// Rolling back is a deploy's to make.
+									// Rolling back is a deploy's to make, once an
+									// earlier deployment ran.
 									first_failed == Some(index)
+										&& status.can_roll_back
 										&& page.organization.role.allows(Permission::Deploy),
 								))
 						})),

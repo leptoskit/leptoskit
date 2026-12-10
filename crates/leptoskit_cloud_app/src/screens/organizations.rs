@@ -172,9 +172,9 @@ impl OrganizationsPage {
 						capitalised(&room.at_limit())
 					),
 					way: format!(
-						"Each on the {} plan or a grant counts, your personal one included. To make \
-						 room, delete one you made and no longer need, at the end of its \
-						 Organisation settings once its projects are gone, or {}.",
+						"Each one on the {} plan or a granted plan counts, your personal one \
+						 included. To make room, delete one you made and no longer need, at the \
+						 end of its Organisation settings once its projects are gone, or {}.",
 						room.plan,
 						room.or_else(operator)
 					),
@@ -540,13 +540,23 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 					// Named, so arriving here says where; its ring shows
 					// only where focus was sent.
 					View()
-						.class("pt-2 flex-col gap-3")
+						.class(style::AT_LIMIT)
 						.test_id(if new.landed.get() { "lands-here" } else { "at-limit" })
 						.id("organization-full")
 						.role(Role::Group)
 						.accessibility_label("At the limit")
+						.aria_described_by(["organization-full-said", "organization-full-way"])
 						.tab_index(-1)
 						.focus_on(new.full_focus)
+						// The ring is the landing's: once focus leaves, a
+						// click on the words doesn't bring it back.
+						.on(NativeEventSlot::Blur, {
+							let landed = new.landed;
+							move |_| {
+								landed.set(false);
+								EventOutcome::Unhandled
+							}
+						})
 						.child(
 							crate::components::status_said_ink(
 								crate::components::Tone::Warn,
@@ -557,7 +567,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 						)
 						.child(
 							View()
-								.class("pl-[22px] flex-col items-start gap-1")
+								.class(style::AT_LIMIT_WAY)
 								.child(
 									crate::components::prose(&full.way, style::SECONDARY)
 										.id("organization-full-way"),
@@ -567,7 +577,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 									// words: the next field keeps the form's
 									// own step from them.
 									View()
-										.class("flex-row flex-wrap gap-x-6 -mb-2.5")
+										.class(style::AT_LIMIT_LINKS)
 										.children(full.settings.iter().map(|(name, href)| {
 											crate::components::link(
 												format!("Organisation settings of {name} →"),

@@ -744,7 +744,8 @@ fn day(time: &str) -> String {
 	printable(time.get(..10).unwrap_or(time))
 }
 
-/// An RFC 3339 time to the minute, such as 2026-11-18 09:30.
+/// An RFC 3339 time to the minute, as every command writes one: 2026-11-18
+/// 09:30 UTC.
 fn moment(time: &str) -> String {
-	printable(&time.get(..16).unwrap_or(time).replacen('T', " ", 1))
+	super::deploy::when(time)
 }

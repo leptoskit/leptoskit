@@ -91,8 +91,8 @@ pub fn join_problem(error: &FnError) -> String {
 		other => {
 			let message = rpc_message(other);
 			if message.starts_with("email_required:") {
-				"Your account has no verified email address, and that's where we'd tell you you're \
-				 in. Sign in with an email code first."
+				"Your account has no verified email address, and the email that lets you in goes \
+				 there. Sign in with an email code first."
 					.to_owned()
 			} else if message.starts_with("person_required:") {
 				"Join the waitlist while signed in as a person, not an API token.".to_owned()
@@ -633,8 +633,8 @@ mod tests {
 			join_problem(&FnError::Server(
 				"email_required: verify an email address first".to_owned()
 			)),
-			"Your account has no verified email address, and that's where we'd tell you you're \
-			 in. Sign in with an email code first."
+			"Your account has no verified email address, and the email that lets you in goes \
+			 there. Sign in with an email code first."
 		);
 		assert_eq!(
 			join_problem(&FnError::Network("offline".to_owned())),

@@ -142,11 +142,14 @@ impl OrganizationRoom {
 		)
 	}
 
-	/// What counts: "your personal one included, each on the Hobby plan or
-	/// a grant".
+	/// What counts: "your personal one included, each one on the Hobby
+	/// plan or a granted plan".
 	#[must_use]
 	pub fn counted(&self) -> String {
-		format!("your personal one included, each on the {} plan or a grant", self.plan)
+		format!(
+			"your personal one included, each one on the {} plan or a granted plan",
+			self.plan
+		)
 	}
 
 	/// What makes room, and where; for an `operator`, where the limit is

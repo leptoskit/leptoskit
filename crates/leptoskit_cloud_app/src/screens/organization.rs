@@ -356,6 +356,45 @@ impl Messages for Words {
 	fn account_subtitle(&self) -> String {
 		"Who you are here, and how you sign in.".to_owned()
 	}
+	// The console never speaks as an unnamed "we": a code or a link is on
+	// its way, as the sign-in sheet says it.
+	fn code_sent(&self, email: &str) -> String {
+		format!("A code is on its way to {email}. Enter it to add the address.")
+	}
+	fn new_code_sent(&self, email: &str) -> String {
+		format!("A new code is on its way to {email}. Enter the newest one.")
+	}
+	fn email_hint(&self) -> String {
+		"A code goes to this address. If you're new, this creates your account.".to_owned()
+	}
+	fn check_email(&self, email: &str) -> String {
+		format!("A code is on its way to {email}. It works for 10 minutes.")
+	}
+	fn confirm_new_device(&self, email: &str) -> String {
+		format!(
+			"This device is new to your account, so a code is on its way to {email} to confirm \
+			 it's you."
+		)
+	}
+	fn reset_code_sent(&self, email: &str) -> String {
+		format!("A code is on its way to {email}. Enter it with a new password.")
+	}
+	fn domain_code_sent(&self, email: &str) -> String {
+		format!("A code is on its way to {email}. Enter it to verify the domain.")
+	}
+	fn setup_link_email_hint(&self) -> String {
+		"An email takes them the link, and only someone with this address can open it. Without \
+		 one, whoever opens the link first may use it."
+			.to_owned()
+	}
+	fn setup_link_once(&self, emailed: Option<&str>) -> String {
+		match emailed {
+			Some(address) => format!(
+				"This link is on its way to {address} by email. You'll only see it here this once."
+			),
+			None => English.setup_link_once(None),
+		}
+	}
 	// What a wallet is for comes first.
 	fn wallets_description(&self) -> String {
 		"Link a Solana wallet to show it's yours, and to sign in with it where the sign-in page \

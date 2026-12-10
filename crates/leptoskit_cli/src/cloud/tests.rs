@@ -2123,8 +2123,8 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 	let joined = execute(&join_args, &ctx).unwrap();
 	assert_eq!(
 		format_human(&join_args, &joined),
-		"You're on the waitlist, since 2026-12-01T00:00:00Z. You'll get a mail at your verified \
-		 address when an operator lets you in."
+		"You joined the waitlist on 2026-12-01 00:00 UTC. An email goes to your verified \
+		 address when you're let in."
 	);
 	assert_eq!(
 		format_human(
@@ -3686,9 +3686,15 @@ fn status_and_deployments_read_as_the_console_says() {
 		("running", status(json!({}))),
 		(
 			"a process failed",
-			status(json!({"processes": [
+			status(json!({"can_roll_back": true, "processes": [
 				process("app", json!({"state": "ready"}), 0),
 				process("worker", json!({"state": "failed", "reason": "Exited with code 1."}), 4),
+			]})),
+		),
+		(
+			"a process failed, with nothing that ran before",
+			status(json!({"processes": [
+				process("app", json!({"state": "failed", "reason": "Exited with code 1."}), 2),
 			]})),
 		),
 		(
