@@ -42,6 +42,9 @@ leptoskit completions zsh > ~/.zfunc/_leptoskit
 
 ## Binaryen
 
+> [!WARNING]
+> Use binaryen 110 or newer. With an older `wasm-opt`, a release build's page renders but never becomes interactive.
+
 Binaryen 108 and 109 write every WebAssembly table export with index 0. A leptoskit release client exports two tables — its own function table and the growable externref table wasm-bindgen calls `__wbindgen_externrefs` — so after `wasm-opt` runs, that export points at the function table instead. The page's glue then throws `RangeError: WebAssembly.Table.grow(): failed to grow table by 4` while it starts, and the site never hydrates. Every route still renders and answers `200`, so nothing looks broken until someone tries to use the page.
 
 leptoskit builds and tests release clients with **binaryen 132**. A release build checks the `wasm-opt` it will run and stops, before compiling, when it is older than 110. Check the one you have:

@@ -368,15 +368,26 @@
 	line-gap-override: 0%;
 }
 
-/* A reader who asks for more contrast gets the same pages in plain faces:
+/* A reader who asks for more contrast, or who reads in a forced colour
+ * theme (Windows' contrast themes), gets the same pages in plain faces:
  * the drawn lettering is the brand's voice, not something to read through
  * when it costs effort. Frames, colours and layout stay. */
-@media (prefers-contrast: more) {
+@media (prefers-contrast: more), (forced-colors: active) {
 	:root:root {
 		--sk-font: system-ui, -apple-system, "Segoe UI", sans-serif;
 		--sk-mono:
 			ui-monospace, "SFMono-Regular", Menlo, "Cascadia Mono", Consolas,
 			monospace;
+	}
+}
+
+/* There the text is already plain, so the switch that makes it plain
+ * would do nothing while it read "off": it leaves the headers and the
+ * menus (on both sites, whose own rules set its display). */
+@media (prefers-contrast: more), (forced-colors: active) {
+	:is(.lk-lettering, .lk-sidebar-lettering, #nav-lettering, #nav-menu
+		> #menu-lettering) {
+		display: none !important;
 	}
 }
 
@@ -711,7 +722,7 @@ body {
 	background-image: none;
 }
 
-@media (prefers-contrast: more) {
+@media (prefers-contrast: more), (forced-colors: active) {
 	body {
 		background-image: none;
 	}
@@ -1367,9 +1378,11 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 }
 
 /* The lead a clear step above the 18px body (x1.16), the docs home's
- * too. */
+ * too, at a tighter leading than the body's, so a long lead reads as one
+ * block rather than a wall of large lines. */
 .lk-article > h1 + p {
 	font-size: 1.3rem;
+	line-height: 1.5;
 }
 
 /* A chip in the lead stays near the code blocks' size rather than growing
@@ -1420,7 +1433,7 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 	-webkit-text-stroke: 0;
 }
 
-@media (prefers-contrast: more) {
+@media (prefers-contrast: more), (forced-colors: active) {
 	.lk-article strong {
 		font-weight: 650;
 		-webkit-text-stroke: 0;
@@ -1771,6 +1784,23 @@ kbd {
 :root[data-code-wrap="on"] .lk-code:not([data-tree]) pre {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+
+/* Each source line is a span of its own (`lk-line`; the generator puts its
+ * indentation in `--t`, tab stops, and `--s`, columns). With Wrap on, each
+ * is a box whose wrapped lines hang a tab stop past a tab-indented line's
+ * tabs, or two columns past a space-indented line's spaces, so a wrapped
+ * line reads as carried on, never as a new line at the margin. Inline
+ * boxes, not blocks: a block's line breaks would double the newlines a
+ * copy reads. */
+:root[data-code-wrap="on"] .lk-code:not([data-tree]) .lk-line {
+	--lk-hang: calc((var(--t, 0) * var(--lk-tab, 4) + var(--s, 2)) * 1ch);
+	display: inline-block;
+	box-sizing: border-box;
+	width: 100%;
+	vertical-align: top;
+	padding-inline-start: var(--lk-hang);
+	text-indent: calc(-1 * var(--lk-hang));
 }
 
 /* On a phone a shell command wraps without asking, its next lines hung
@@ -2593,6 +2623,9 @@ kbd {
 .lk-pager-title {
 	font-size: 1.25rem;
 	font-weight: 400;
+	/* Balanced, as headings are: "Run your own code when rows / change"
+	 * left a word alone on its line. */
+	text-wrap: balance;
 }
 
 /* Search ------------------------------------------------------------------- */
@@ -3659,7 +3692,8 @@ summary {
 		padding-inline: 0.85rem;
 		font-size: 0.86rem;
 		/* Tab-indented Rust runs wide at four columns a tab. */
-		tab-size: 2;
+		--lk-tab: 2;
+		tab-size: var(--lk-tab);
 	}
 }
 

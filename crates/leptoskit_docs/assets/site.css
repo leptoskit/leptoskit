@@ -925,7 +925,8 @@ a > code {
 	color: var(--lk-code-text);
 	font-size: 0.92rem;
 	line-height: 1.65;
-	tab-size: 4;
+	--lk-tab: 4;
+	tab-size: var(--lk-tab);
 	scrollbar-color: var(--lk-code-line) transparent;
 }
 

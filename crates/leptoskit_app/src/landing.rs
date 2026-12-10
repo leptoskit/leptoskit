@@ -465,6 +465,8 @@ fn header(mode: Mode) -> Element {
 				.child(
 					View()
 						.id("nav-menu")
+						// A group, so its name (the button's) is read.
+						.role(Role::Group)
 						.aria_labelled_by(["nav-sections"])
 						.child(link("menu-examples", "Examples", "/docs/examples.html"))
 						.child(link("menu-tree", "Platforms", "#tree"))
@@ -588,10 +590,12 @@ fn hero() -> Element {
 							"Get started  →",
 							"/docs/guide/01-installation.html",
 						))
+						// The second action needs nothing installed: the
+						// playground runs the toolkit in the browser.
 						.child(link(
 							"hero-secondary",
-							"See it on every platform  ↓",
-							"#tree",
+							"Try it in your browser  →",
+							"/play/",
 						)),
 				)
 				.child(
@@ -642,9 +646,8 @@ fn hero() -> Element {
 						.motion(rise(420))
 						// Two quiet rows under the install line: the links on
 						// (a Rust reader's first question, answered, and the
-						// way to try it with nothing installed), then the
-						// facts (the version, the licence, where the platforms
-						// stand).
+						// tour of the platforms below), then the facts (the
+						// version, the licence, where the platforms stand).
 						// Each scene's caption and its "Platform details" say
 						// more about the platforms.
 						.child(
@@ -658,7 +661,7 @@ fn hero() -> Element {
 									// this page.
 									"/docs/overview.html#how-it-compares",
 								))
-								.child(link("hero-play", "Try it in your browser →", "/play/")),
+								.child(link("hero-tour", "See it on every platform ↓", "#tree")),
 						)
 						.child(
 							View()

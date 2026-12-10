@@ -176,7 +176,8 @@ Every generated platform app renders the full set of built-in widgets. See [Plat
 
 The CLI picks the browser when you don't pass `--platform`. To make another platform the default, create the project with it, for example `leptoskit new water --platform ios`, or change `app.default_platform` in `leptoskit.toml`. Every platform folder is generated either way. `leptoskit new .` creates the project in the current, empty directory, and `--name <NAME>` sets the app name when it differs from the directory. `leptoskit new` never overwrites existing files.
 
-HarmonyOS is not part of this project layout yet. It has its own experimental starter: see [HarmonyOS](../platforms/harmonyos.md).
+> [!NOTE]
+> HarmonyOS is not part of this project layout yet. It has its own experimental starter: see [HarmonyOS](../platforms/harmonyos.md).
 
 To give one platform its own copy of a file or a dependency of its own, see [Code reuse across platforms](../platforms/code-reuse.md#use-a-different-file-on-one-platform).
 

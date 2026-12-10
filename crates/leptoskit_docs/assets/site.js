@@ -994,7 +994,11 @@
 			let best = 1;
 			for (const match of field.matchAll(word)) {
 				const end = match.index + match[0].length;
-				const whole = end === field.length || !/[a-z0-9]/.test(field[end]);
+				// A plural counts as the whole word ("passkey" in "Passkeys"),
+				// so a page named for the thing outranks a section that
+				// names it once.
+				const whole = !/^[a-z0-9]/.test(field.slice(end)) ||
+					/^e?s(?![a-z0-9])/.test(field.slice(end));
 				best = Math.max(best, whole ? 3 : 2);
 				if (best === 3) break;
 			}
@@ -1042,6 +1046,10 @@
 				"LeptosKit Cloud",
 				"Self-hosting a server",
 			],
+			router: ["File routes"],
+			notification: ["Notifications"],
+			notifications: ["Notifications"],
+			routing: ["File routes"],
 			oauth: ["Sign in with other sites"],
 			oidc: ["Sign in with other sites"],
 			"social login": ["Sign in with other sites"],

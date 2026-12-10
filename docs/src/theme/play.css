@@ -168,24 +168,32 @@
 	overscroll-behavior-x: contain;
 }
 
-/* It fades at an edge with more beyond it, as a code block that scrolls
- * does, so the frame says it scrolls before anyone tries. */
+/* It dims at an edge with more beyond it, as a code block that scrolls
+ * fades, so the frame says it scrolls before anyone tries; dimmed, not
+ * faded out, since paper showing through a dark app read as a smear. The
+ * bar says so in words too. */
 .lk-play-stage[data-scrolls]:not([data-at-start]) {
-	mask-image: linear-gradient(to right, transparent, #000 2.5rem);
+	mask-image: linear-gradient(to right, rgb(0 0 0 / 0.4), #000 2.5rem);
 }
 
 .lk-play-stage[data-scrolls]:not([data-at-end]) {
-	mask-image: linear-gradient(to left, transparent, #000 2.5rem);
+	mask-image: linear-gradient(to left, rgb(0 0 0 / 0.4), #000 2.5rem);
 }
 
 .lk-play-stage[data-scrolls]:not([data-at-start], [data-at-end]) {
 	mask-image: linear-gradient(
 		to right,
-		transparent,
+		rgb(0 0 0 / 0.4),
 		#000 2.5rem,
 		#000 calc(100% - 2.5rem),
-		transparent
+		rgb(0 0 0 / 0.4)
 	);
+}
+
+/* Decoration: the stage's own name already says it scrolls sideways. */
+.lk-play-device:has(.lk-play-stage[data-scrolls]) .lk-play-label::after {
+	content: " · scrolls sideways";
+	content: " · scrolls sideways" / "";
 }
 
 /* The fade's mask would hide the stage's own focus ring: the device frame

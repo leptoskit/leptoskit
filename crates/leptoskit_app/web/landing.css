@@ -144,7 +144,9 @@
 	--header-h: 4.5rem;
 	/* Spacing, from widest to narrowest: around each section, between a
 	 * section's introduction and its content, and inside cards and panels. */
-	--space-section: clamp(3.5rem, 2.25rem + 4vw, 6rem);
+	/* At least 80px between sections, so on a phone a section's start is
+	 * clearly more air than the 32-36px between the steps inside one. */
+	--space-section: clamp(5rem, 2.25rem + 4vw, 6rem);
 	--space-stack: clamp(2rem, 1.5rem + 1.6vw, 3rem);
 	--space-card: clamp(1.5rem, 1.1rem + 1.2vw, 2.25rem);
 }
@@ -466,12 +468,14 @@ html {
 		text-decoration-color: var(--ember);
 	}
 }
+/* The docs' header rule, at the docs' insets, so the line doesn't jump
+ * 8px between the two halves of the site. */
 #header::after {
 	content: "";
 	position: absolute;
 	pointer-events: none;
-	left: 0;
-	right: 0;
+	left: 0.5rem;
+	right: 0.5rem;
 	bottom: -6px;
 	height: 12px;
 	background: var(--ink);
@@ -928,15 +932,14 @@ html {
 		font-size: 0.9rem;
 	}
 }
-/* Links among words, as in the docs' running text: a straight line at
- * rest, the wave only under a hovering pointer (a block of wavy lines
- * read as clutter, and the wave is the calls to action's). The links on
- * are in the prose ink with the coral line; the version, a footnote, in
- * the quiet ink with a quiet line, 3:1 against the paper, since the line
- * alone says it is a link. */
+/* The links on are arrow links like every other on this page, in the
+ * prose ink with the coral wave (a straight coral line beside the wavy
+ * button above made a third kind of link); the version, a footnote, is
+ * in the quiet ink with a straight quiet line, 3:1 against the paper,
+ * since the line alone says it is a link, and takes the wave on hover. */
 #hero-links > a {
 	color: var(--prose);
-	text-decoration: underline solid var(--ember-text) 1.5px;
+	text-decoration: underline wavy var(--ember) 1.5px;
 	text-underline-offset: 0.3em;
 }
 #hero-release,
@@ -2739,7 +2742,7 @@ a#cloud-note {
 		row-gap: 1.4rem;
 	}
 	#hero-release,
-	#hero-play,
+	#hero-tour,
 	#footer-source,
 	#hero-compare,
 	a#cloud-note,

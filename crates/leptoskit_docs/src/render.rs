@@ -669,10 +669,15 @@ impl<'d> Walker<'d, '_> {
 			None => None,
 		};
 
-		match highlighted {
-			Some(html) => html::code().raw_html(RawHtml::trusted(html)).into(),
-			None => html::code().text(source).into(),
-		}
+		// Each source line is a span of its own, so Wrap can hang a wrapped
+		// line under the line it continues (skribble.css).
+		let html = match highlighted {
+			Some(html) => html,
+			None => escape_text(source),
+		};
+		html::code()
+			.raw_html(RawHtml::trusted(code_lines(&html, source)))
+			.into()
 	}
 
 	fn table(&mut self, table: &'d mdast::Table) -> HtmlNode {
@@ -1347,6 +1352,89 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 	nodes
 }
 
+/// `text` with `&`, `<` and `>` escaped, for raw HTML.
+fn escape_text(text: &str) -> String {
+	text.replace('&', "&amp;")
+		.replace('<', "&lt;")
+		.replace('>', "&gt;")
+}
+
+/// The leading indentation of a code line as the style of its `lk-line`
+/// span: `--t` in tab stops and `--s` in columns, the line's wrapped lines
+/// hanging one tab stop past its tabs (a tab-indented line), or two columns
+/// past its spaces. A line's tabs reach their stops only when the hang is
+/// whole tab stops, since stops are measured from the hung edge.
+fn line_indent(line: &str) -> Option<String> {
+	let tabs = line.chars().take_while(|c| *c == '\t').count();
+	let spaces = line[tabs..].chars().take_while(|c| *c == ' ').count();
+	match (tabs, spaces) {
+		(0, 0) => None,
+		(0, spaces) => Some(format!("--s:{}", spaces + 2)),
+		(tabs, spaces) => Some(format!("--t:{};--s:{spaces}", tabs + 1)),
+	}
+}
+
+/// Highlighted code split into a span per source line (`lk-line`, each
+/// holding its own newline, so copied text is the source), a token span
+/// that runs over a line end closed at it and opened again on the next
+/// line. `source` gives each line's indentation.
+fn code_lines(html: &str, source: &str) -> String {
+	let mut lines = source.split('\n');
+	let open_line = |out: &mut String, line: Option<&str>| match line.and_then(line_indent) {
+		Some(style) => {
+			out.push_str("<span class=\"lk-line\" style=\"");
+			out.push_str(&style);
+			out.push_str("\">");
+		}
+		None => out.push_str("<span class=\"lk-line\">"),
+	};
+	let mut out = String::with_capacity(html.len() + html.len() / 4);
+	let mut open: Vec<&str> = Vec::new();
+	// A line opens at its first token or character, so a block's last
+	// newline leaves no empty line after it.
+	let mut pending = true;
+	let mut rest = html;
+	while let Some(c) = rest.chars().next() {
+		if c == '<' {
+			let end = rest.find('>').map_or(rest.len(), |at| at + 1);
+			let tag = &rest[..end];
+			if tag.starts_with("</") {
+				open.pop();
+				if !pending {
+					out.push_str(tag);
+				}
+			} else {
+				if pending {
+					open_line(&mut out, lines.next());
+					out.push_str(&open.concat());
+					pending = false;
+				}
+				out.push_str(tag);
+				open.push(tag);
+			}
+			rest = &rest[end..];
+			continue;
+		}
+		if pending {
+			open_line(&mut out, lines.next());
+			out.push_str(&open.concat());
+			pending = false;
+		}
+		out.push(c);
+		if c == '\n' {
+			out.push_str(&"</span>".repeat(open.len()));
+			out.push_str("</span>");
+			pending = true;
+		}
+		rest = &rest[c.len_utf8()..];
+	}
+	if !pending {
+		out.push_str(&"</span>".repeat(open.len()));
+		out.push_str("</span>");
+	}
+	out
+}
+
 /// The words of a diagram drawn with box rules and arrows, in reading order:
 /// each line without its rules and arrows, split where boxes stand side by
 /// side (three spaces or more), so a screen reader hears the steps rather
@@ -1636,6 +1724,22 @@ mod tests {
 		);
 		assert!(file_tree("┌──┐\n│ a │\n└──┘").is_none());
 		assert!(file_tree("a | b\n").is_none());
+	}
+
+	#[test]
+	fn sets_each_code_line_in_a_span() {
+		let html = "<span class=\"hl-keyword\">fn</span> a() {\n\t<span \
+		            class=\"hl-comment\">// one\n\t// two</span>\n  x\n}\n";
+		let source = "fn a() {\n\t// one\n\t// two\n  x\n}\n";
+		assert_eq!(
+			code_lines(html, source),
+			"<span class=\"lk-line\"><span class=\"hl-keyword\">fn</span> a() \
+			 {\n</span><span class=\"lk-line\" style=\"--t:2;--s:0\">\t<span \
+			 class=\"hl-comment\">// one\n</span></span><span class=\"lk-line\" \
+			 style=\"--t:2;--s:0\"><span class=\"hl-comment\">\t// \
+			 two</span>\n</span><span class=\"lk-line\" style=\"--s:4\">  \
+			 x\n</span><span class=\"lk-line\">}\n</span>"
+		);
 	}
 
 	#[test]
