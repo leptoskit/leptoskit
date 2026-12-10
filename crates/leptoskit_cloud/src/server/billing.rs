@@ -164,14 +164,18 @@ fn plan_summary(plan: &Plan) -> PlanSummary {
 pub(crate) async fn plans(cx: &rpc::QueryCx) -> rpc::Result<PlanList> {
 	caller(cx.context())?;
 	let services = services(cx.context())?;
-	let Some(catalogue) = &services.shipping().catalogue else {
+	let shipping = services.shipping();
+	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
+	let Some(catalogue) = &shipping.catalogue else {
 		return Ok(PlanList {
 			currency: None,
 			plans: Vec::new(),
 			prices: Vec::new(),
+			sells,
 		});
 	};
 	Ok(PlanList {
+		sells,
 		currency: Some(catalogue.currency().as_str().to_owned()),
 		plans: catalogue.plans().iter().map(plan_summary).collect(),
 		prices: catalogue

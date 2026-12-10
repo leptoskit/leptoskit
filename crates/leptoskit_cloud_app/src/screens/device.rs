@@ -602,7 +602,7 @@ fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -
 	// them.
 	let (next, label) = organization.map_or_else(
 		|| ("/organizations".to_owned(), "Your organisations"),
-		|org| (format!("/{org}"), "Your projects"),
+		|org| (format!("/{org}"), "Projects"),
 	);
 	lines.push(focus_ring(
 		console.focus,
@@ -636,7 +636,7 @@ fn denied(console: &Console) -> Vec<Element> {
 			 link; you don't need to do anything else.",
 		)
 		.class(style::BODY),
-		link("Your projects →", "/"),
+		link("Projects →", "/"),
 	]
 }
 

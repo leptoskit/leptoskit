@@ -29,7 +29,9 @@ use crate::routes::Navigation;
 /// page and the browser's agree.
 #[must_use]
 pub fn date(at: &leptoskit::db::Timestamp) -> String {
-	at.format("%-d %b %Y").to_string()
+	// The month in words, as a sentence's "until 1 January" has it, the day
+	// held to it so the two never part (`data::next_month`).
+	at.format("%-d\u{a0}%B %Y").to_string()
 }
 
 /// How the drop-in screens look in the console. Their colours are the
@@ -378,8 +380,7 @@ fn elsewhere(console: &Console) -> Element {
 				.class("flex-row flex-wrap items-center gap-x-5")
 				.child(link("Your organisations →", "/organizations"))
 				.children(operator.then(|| link("Operator →", "/operator")))
-				// From 640px the top bar has Docs.
-				.child(View().class("flex sm:hidden").child(link("Docs ↗", crate::DOCS_URL))),
+				.child(link("Docs ↗", crate::DOCS_URL)),
 		)
 }
 

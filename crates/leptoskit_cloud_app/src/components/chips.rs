@@ -83,10 +83,11 @@ impl EnvRow {
 					Text(environment.name().to_owned()).class(style::SWITCH)
 				});
 
-			// The environment you're in: the section tab under it is the
-			// page, so a screen reader says "current page" once.
+			// The environment you're in: its pill links to this very page
+			// (the switch keeps the section), so it's said as the rail and
+			// the section tabs say theirs.
 			if selected {
-				pill = pill.aria_current(Current::Location);
+				pill = pill.aria_current(Current::Page);
 			}
 
 			View().role(Role::ListItem).child(pill)
@@ -161,6 +162,9 @@ pub struct CostMeter {
 	/// Where the chip goes: the organisation's billing page, once there is
 	/// one.
 	pub href: Option<String>,
+	/// Whether that's the page you're on: the chip then has the one
+	/// "current" look, a 2px ink edge on sunken, and says so.
+	pub current: bool,
 }
 
 impl CostMeter {
@@ -225,7 +229,11 @@ impl CostMeter {
 	#[must_use]
 	pub fn build(&self) -> Element {
 		let (words, tone) = self.words();
-		let mut face = View().class(style::CHIP_FACE);
+		let mut face = View().class(if self.current {
+			style::CHIP_FACE_CURRENT
+		} else {
+			style::CHIP_FACE
+		});
 
 		// Over the cap, or on course to pass it: the state's drawn icon
 		// and colour, never colour alone.
@@ -238,6 +246,13 @@ impl CostMeter {
 		let face = face.child(Text(words).aria_hidden(true));
 
 		let chip = match &self.href {
+			Some(href) if self.current => Pressable(self.label())
+				.href(href.clone())
+				.class(style::CHIP)
+				.class("active:opacity-70")
+				.aria_current(Current::Page)
+				.test_id("cost-chip")
+				.child(face),
 			Some(href) => Pressable(self.label())
 				.href(href.clone())
 				.class(style::CHIP)

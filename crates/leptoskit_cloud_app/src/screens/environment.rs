@@ -332,6 +332,11 @@ pub struct EnvironmentPage {
 	pub organization: OrganizationSummary,
 	/// Whether the organisation's plan is free, once the plans are known.
 	pub free: Option<bool>,
+	/// Whether this cloud takes payment for a plan, once the plans are
+	/// known: without it, another plan is one its operators grant.
+	pub sells: Option<bool>,
+	/// Whether the person runs this cloud, so can grant a plan.
+	pub operator: bool,
 }
 
 /// The overview's card of the app's users.
@@ -380,6 +385,8 @@ impl EnvironmentPage {
 		Some(Self {
 			organization: place.organization,
 			free,
+			sells: console.billing.plans.data().map(|plans| plans.sells),
+			operator: matches!(console.me(), Load::Ready(me) if me.operator),
 			environment: place.environment,
 			status,
 			users: summary.map(|summary| AppUsers {
@@ -439,12 +446,25 @@ pub fn view(
 		Load::Ready(status) => status.hostname.is_some(),
 		Load::Loading | Load::Failed(_) => true,
 	};
+	// Stopped by the cloud, or with a failed process: the running card
+	// carries those steps, so the terminal card doesn't repeat them.
+	let (stopped, failed) = match &page.status {
+		Load::Ready(status) => (
+			status.suspended.is_some(),
+			status
+				.processes
+				.iter()
+				.any(|process| matches!(process.state, ProcessCondition::Failed { .. })),
+		),
+		Load::Loading | Load::Failed(_) => (false, false),
+	};
 
-	let scale = scale_facts(environment, shipped);
+	let scale = scale_facts(environment, shipped, shipped && !stopped);
 	let scale = TurnCard {
 		id: "environment-scale".to_owned(),
 		title: "Scale".to_owned(),
 		about: None,
+		state: None,
 		level: 2,
 		href: None,
 		source: super::command_here(&console, None, "lk cloud env list"),
@@ -468,13 +488,19 @@ pub fn view(
 		.child(running)
 		.child(scale)
 		.children(users)
-		.child(in_the_terminal(&console, environment, shipped))
+		.child(in_the_terminal(&console, environment, shipped, stopped, failed))
 }
 
 /// What's done from a terminal rather than here: logs, variables,
 /// secrets, domains and going back, each as the commands that do it,
 /// pointed at this environment so they run as printed.
-fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped: bool) -> Element {
+fn in_the_terminal(
+	console: &Console,
+	environment: &EnvironmentSummary,
+	shipped: bool,
+	stopped: bool,
+	failed: bool,
+) -> Element {
 	let console = *console;
 	let here = |command: &str| super::command_here(&console, Some(environment), command);
 	let route = console.navigation().current();
@@ -488,14 +514,17 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 	if shipped {
 		let environment = super::named(environment)
 			.map_or_else(String::new, |name| format!(" --environment {name}"));
-		rows.push(
-			TerminalRow::new(
-				"Ship a new version from the app's folder, once it's linked",
-				vec![format!("lk cloud deploy{environment}")],
-			)
-			.pinned(),
+		// While the cloud has it stopped, nothing new ships: the deploy
+		// isn't the one line a phone shows.
+		let deploy = TerminalRow::new(
+			"Ship a new version from the app's folder, once it's linked",
+			vec![format!("lk cloud deploy{environment}")],
 		);
-		rows.push(TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")]));
+		rows.push(if stopped { deploy } else { deploy.pinned() });
+		// A failed process has its logs and the way back on its card.
+		if !failed {
+			rows.push(TerminalRow::new("Follow its logs", vec![here("lk cloud logs --follow")]));
+		}
 	}
 	rows.extend([
 		TerminalRow::new("Set a variable", vec![here("lk cloud var set <NAME> <value>")]),
@@ -511,7 +540,7 @@ fn in_the_terminal(console: &Console, environment: &EnvironmentSummary, shipped:
 			],
 		),
 	]);
-	if shipped {
+	if shipped && !failed {
 		rows.push(TerminalRow::new(
 			"Go back to an earlier deployment: find its number, then roll back",
 			vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
@@ -621,6 +650,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 		id: "environment-users".to_owned(),
 		title: "App users".to_owned(),
 		about: None,
+		state: None,
 		level: 2,
 		href: Some(users.href.clone()),
 		source: super::command_here(&console, Some(environment), "lk cloud users summary"),
@@ -719,7 +749,7 @@ fn list_or_none(items: impl Iterator<Item = String>) -> String {
 /// The environment's scale as facts, a label over each value: per process,
 /// its size, how many instances, and what it does when idle; a note when it
 /// was changed here since the last deployment.
-fn scale_facts(environment: &EnvironmentSummary, shipped: bool) -> Vec<Element> {
+fn scale_facts(environment: &EnvironmentSummary, shipped: bool, runs: bool) -> Vec<Element> {
 	use leptoskit_cloud::size::Sleep;
 
 	let scale = &environment.scale;
@@ -789,6 +819,22 @@ fn scale_facts(environment: &EnvironmentSummary, shipped: bool) -> Vec<Element> 
 		})
 		.collect();
 
+	// What sleeping costs, where it bites: nothing while asleep, and a
+	// wait for the visit that wakes it. Only while it runs: stopped, or
+	// before a first ship, there's nothing a visit wakes.
+	if runs && std::iter::once(&scale.app)
+		.chain(scale.services.values())
+		.any(|process| matches!(process.sleep, Sleep::WhenIdle))
+	{
+		lines.push(
+			Text(
+				"Asleep, it uses no compute, and the first visit after waits a moment while it \
+				 wakes.",
+			)
+			.class(style::MUTED),
+		);
+	}
+
 	if environment.scale_differs {
 		// Changed from a terminal or here: news, not a problem, saying when
 		// it takes effect.
@@ -827,11 +873,15 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 		),
 		Some(hostname) => {
 			// While the cloud has it stopped, the address answers nothing:
-			// it's named, not linked.
+			// it's named, not linked, in the same mono and the same place
+			// as the link.
 			let mut front = vec![if status.suspended.is_some() {
-				Text(hostname.clone()).class(style::FIGURE_QUIET)
+				View()
+					.class("min-h-11 justify-center")
+					.child(Text("Its address, not answering while it's stopped: ").test_id("spoken"))
+					.child(Text(hostname.clone()).class(style::FIGURE_QUIET))
 			} else {
-				link(format!("{hostname} ↗"), format!("https://{hostname}"))
+				crate::components::link_code(format!("{hostname} ↗"), format!("https://{hostname}"))
 			}];
 			let mut back = vec![
 				status.cluster.as_deref().map_or_else(
@@ -857,18 +907,29 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 					Text("Its cluster hasn't said what's running yet.").class(style::SECONDARY),
 				);
 			} else {
-				// Each process is its own group, its next step with it.
+				// Each process is its own group, its next step with it; the
+				// first that failed also offers the way back.
+				let first_failed = status
+					.processes
+					.iter()
+					.position(|process| matches!(process.state, ProcessCondition::Failed { .. }));
 				front.push(
 					View()
 						.class("flex-col gap-3")
 						.role(Role::List)
 						.accessibility_label("Processes")
-						.children(status.processes.iter().map(|process| {
+						.children(status.processes.iter().enumerate().map(|(index, process)| {
 							View()
 								.role(Role::ListItem)
 								.class("flex-col gap-2")
 								.child(process_line(process))
-								.children(failed_logs(&console, environment, process, several))
+								.children(failed_logs(
+									&console,
+									environment,
+									process,
+									several,
+									first_failed == Some(index),
+								))
 						})),
 				);
 				back.extend(
@@ -879,13 +940,15 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 				);
 			}
 
-			front.push(
-				Text(status.reported_at.as_ref().map_or_else(
+			// The date in words, the time a figure.
+			front.push(crate::components::figured(
+				&status.reported_at.as_ref().map_or_else(
 					|| "Not heard from yet.".to_owned(),
 					|at| format!("Reported {}, {} UTC.", date(at), at.format("%H:%M")),
-				))
-				.class(style::MUTED),
-			);
+				),
+				style::MUTED,
+				style::FIGURE_MUTED,
+			));
 
 			(front, back)
 		}
@@ -898,28 +961,42 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 		.iter()
 		.filter(|process| matches!(process.state, ProcessCondition::Failed { .. }))
 		.count();
-	let title = if status.hostname.is_none() {
-		"Not running yet"
+	// The state is drawn before it too, as a status line's is.
+	let (title, state) = if status.hostname.is_none() {
+		("Not running yet".to_owned(), Some(Tone::Info))
 	} else if let Some(reason) = status.suspended {
 		match reason {
-			SuspendReason::SpendCapReached => "Stopped: usage ran out",
-			SuspendReason::PlanLimitExceeded => "Stopped: over the plan's limits",
-			SuspendReason::IdleHibernation => "Hibernating",
+			SuspendReason::SpendCapReached => (
+				match page.free {
+					Some(true) => format!(
+						"Stopped: {} is used up",
+						crate::data::plan_name(&page.organization.plan)
+					),
+					Some(false) => "Stopped: spend cap reached".to_owned(),
+					None => "Stopped: usage ran out".to_owned(),
+				},
+				Some(Tone::Bad),
+			),
+			SuspendReason::PlanLimitExceeded => {
+				("Stopped: over the plan's limits".to_owned(), Some(Tone::Bad))
+			}
+			SuspendReason::IdleHibernation => ("Hibernating".to_owned(), Some(Tone::Info)),
 		}
 	} else if failed > 0 && failed == status.processes.len() {
-		"Not running: it failed"
+		("Not running: it failed".to_owned(), Some(Tone::Bad))
 	} else if app_failed(status) {
 		// The process that serves its address is down, whatever else runs.
-		"Down: its app failed"
+		("Down: the app failed".to_owned(), Some(Tone::Bad))
 	} else if failed > 0 {
-		"Partly running"
+		("Partly running".to_owned(), Some(Tone::Warn))
 	} else {
-		"Now running"
+		("Now running".to_owned(), Some(Tone::Good))
 	};
 
 	TurnCard {
 		id: "environment-running".to_owned(),
-		title: title.to_owned(),
+		title,
+		state,
 		// Its title is a state; the back is about the environment.
 		about: Some((
 			name.clone(),
@@ -958,83 +1035,108 @@ fn stopped(
 	let until = status
 		.reported_at
 		.as_ref()
-		.map_or_else(|| "next month".to_owned(), |at| next_month(&at.format("%Y-%m").to_string()));
-	// Billing for those who manage it; for anyone else, who does.
-	let onward = if organization.role.allows(Permission::ViewBilling) {
-		vec![link(
-			"Plan and usage in Billing →",
-			format!("/{}/settings/billing", organization.slug),
-		)]
+		.map_or_else(|| "next month".to_owned(), |at| crate::data::next_month(&at.format("%Y-%m").to_string()));
+	// Its title says the state; the card says why, until when, and the
+	// way on: the step itself for those who can take it (Billing's, or on
+	// a cloud that takes no payment, Operator's grant for an operator),
+	// Billing for those who only see it, and for anyone else, who can.
+	let manage = organization.role.allows(Permission::ManageBilling);
+	let billing = format!("/{}/settings/billing", organization.slug);
+	let granted = page.sells == Some(false);
+	let onward = |step: String, who: &str| {
+		if granted && page.operator {
+			vec![super::billing::grant_link(console, org, &organization.slug)]
+		} else if manage && !granted {
+			vec![link(step, billing.clone())]
+		} else if organization.role.allows(Permission::ViewBilling) {
+			vec![
+				Text(who.to_owned()).class(style::SECONDARY),
+				link("Plan and usage in Billing →", billing.clone()),
+			]
+		} else {
+			vec![
+				Text(who.to_owned()).class(style::SECONDARY),
+				link(
+					"See who they are in Organisation settings →",
+					format!("/{}/settings/organization", organization.slug),
+				),
+			]
+		}
+	};
+	// Who changes the plan: on a cloud that takes no payment, its operators.
+	let changes_plan = if granted {
+		format!("This cloud's operators can grant {org} another plan.")
 	} else {
-		vec![
-			Text("An owner or billing member can change the plan.").class(style::SECONDARY),
-			link(
-				"See who they are in Organisation settings →",
-				format!("/{}/settings/organization", organization.slug),
-			),
-		]
+		"An owner or billing member can change the plan.".to_owned()
+	};
+	let another_plan = if granted {
+		format!("or until this cloud's operators grant {org} another plan")
+	} else {
+		format!("or until {org} moves to another plan")
+	};
+	let said = |sentence: &str| {
+		crate::components::figured(sentence, style::SECONDARY, style::FIGURE_INLINE)
 	};
 
 	match reason {
 		SuspendReason::SpendCapReached => {
-			let (lead, rest) = match page.free {
+			let (why, way_on, step, who) = match page.free {
 				Some(true) => (
-					format!("{org} used all that {plan} includes this month:"),
-					format!(
-						"nothing new ships and running environments stop until {until}, or until it \
-						 moves to another plan."
-					),
+					format!("{org} used all that {plan} includes this month."),
+					another_plan,
+					format!("Change {org}'s plan in Billing →"),
+					changes_plan,
 				),
 				Some(false) => (
-					format!("{org} reached its spend cap:"),
-					format!(
-						"nothing new ships and running environments stop until {until}, or until the \
-						 cap is raised."
-					),
+					format!("{org} reached its spend cap for this month."),
+					"or until the cap is raised".to_owned(),
+					format!("Raise {org}'s cap in Billing →"),
+					"An owner or billing member can raise the cap.".to_owned(),
 				),
 				None => (
-					format!("{org}'s usage ran out:"),
-					format!(
-						"nothing new ships and running environments stop until {until}, or until its \
-						 plan or cap changes."
-					),
+					format!("{org}'s usage ran out for this month."),
+					"or until its plan or cap changes".to_owned(),
+					"Plan and usage in Billing →".to_owned(),
+					"An owner or billing member can change the plan or the cap.".to_owned(),
 				),
 			};
-			std::iter::once(crate::components::status_said(Tone::Warn, &lead, &rest))
-				.chain(onward)
-				.collect()
+			std::iter::once(said(&format!(
+				"{why} Nothing new ships, and its environments stay stopped until {until} {way_on}."
+			)))
+			.chain(onward(step, &who))
+			.collect()
 		}
 		SuspendReason::PlanLimitExceeded => {
-			let row = super::scale_row(
-				console,
-				&organization.slug,
-				&environment.name,
-				"its",
-				|command| super::command_here(console, Some(environment), command),
+			// The cloud refuses a scale change while it's stopped: a
+			// deployment with a smaller one in `[cloud.environments]`
+			// starts it again.
+			let deploy = format!(
+				"lk cloud deploy{}",
+				super::named(environment)
+					.map_or_else(String::new, |name| format!(" --environment {name}"))
 			);
-			std::iter::once(crate::components::status_said(
-				Tone::Warn,
-				&format!("Over {plan}'s limits:"),
+			std::iter::once(crate::components::prose(
 				&format!(
-					"its scale is more than {org}'s plan allows, so it's stopped. Scale it down to \
-					 start it again, or change the plan."
+					"Its scale is more than {plan} allows {org}, so the cloud stopped it. Deploy it \
+					 again with a smaller size or scale under `[cloud.environments.{name}]` in \
+					 `leptoskit.toml` to start it, or change the plan.",
+					name = environment.name
 				),
+				style::SECONDARY,
 			))
-			.chain(row.commands.into_iter().map(|command| {
+			.chain(std::iter::once(
 				View()
 					.class("flex-col gap-2")
-					.child(crate::components::prose(&row.what, style::LABEL))
-					.child(CommandLine { command }.build(console.copied))
-			}))
-			.chain(onward)
+					.child(Text("From the app's folder, once its scale fits").class(style::LABEL))
+					.child(CommandLine { command: deploy }.build(console.copied)),
+			))
+			.chain(onward(format!("Change {org}'s plan in Billing →"), &changes_plan))
 			.collect()
 		}
 		SuspendReason::IdleHibernation => vec![
-			crate::components::status_said(
-				Tone::Info,
-				"Hibernating:",
-				"it went unused for a long time. A visit won't wake it; its data, domains and \
-				 secrets are kept.",
+			said(
+				"It went unused for a long time, so the cloud hibernated it. A visit won't wake it; \
+				 its data, domains and secrets are kept.",
 			),
 			View()
 				.class("flex-col gap-2")
@@ -1049,36 +1151,16 @@ fn stopped(
 	}
 }
 
-/// The first of the month after `period` (`2026-12`): "1 January".
-fn next_month(period: &str) -> String {
-	const MONTHS: [&str; 12] = [
-		"January",
-		"February",
-		"March",
-		"April",
-		"May",
-		"June",
-		"July",
-		"August",
-		"September",
-		"October",
-		"November",
-		"December",
-	];
-	period
-		.split_once('-')
-		.and_then(|(_, month)| month.parse::<usize>().ok())
-		.and_then(|month| MONTHS.get(month % 12))
-		.map_or_else(|| "next month".to_owned(), |name| format!("1 {name}"))
-}
-
-/// Under a process that failed, the next step: its logs say why, and the
-/// command that follows them, for that process when there are several.
+/// Under a process that failed, the next steps: its logs say why, with
+/// the command that follows them (for that process, when there are
+/// several), and, under the first that failed, the way back to a
+/// deployment that ran.
 fn failed_logs(
 	console: &Console,
 	environment: &EnvironmentSummary,
 	process: &ProcessStatus,
 	several: bool,
+	way_back: bool,
 ) -> Option<Element> {
 	if !matches!(process.state, ProcessCondition::Failed { .. }) {
 		return None;
@@ -1089,18 +1171,29 @@ fn failed_logs(
 	} else {
 		"lk cloud logs --follow".to_owned()
 	};
+	let here = |command: &str| super::command_here(console, Some(environment), command);
+	let step = |label: &str, commands: Vec<String>| {
+		View()
+			.class("flex-col gap-2")
+			.child(Text(label.to_owned()).class(style::LABEL))
+			.children(
+				commands
+					.into_iter()
+					.map(|command| CommandLine { command }.build(console.copied)),
+			)
+	};
 
 	Some(
 		View()
-			.class("flex-col gap-2 pl-[22px]")
+			.class("flex-col gap-3 pl-[22px]")
 			.test_id("failed-logs")
-			.child(Text(format!("{}'s logs say why", process.name)).class(style::LABEL))
-			.child(
-				CommandLine {
-					command: super::command_here(console, Some(environment), &command),
-				}
-				.build(console.copied),
-			),
+			.child(step("Its logs say why", vec![here(&command)]))
+			.children(way_back.then(|| {
+				step(
+					"Or go back to a deployment that ran: find its number, then roll back",
+					vec![here("lk cloud deployments"), here("lk cloud rollback <number>")],
+				)
+			})),
 	)
 }
 
@@ -1148,7 +1241,7 @@ fn process_line(process: &ProcessStatus) -> Element {
 		crate::components::figured(
 			&format!("{rest}{restarts}."),
 			style::SECONDARY,
-			style::FIGURE_QUIET,
+			style::FIGURE_INLINE,
 		),
 	)
 }

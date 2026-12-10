@@ -52,6 +52,10 @@ pub struct PlanTerms {
 	pub included: Option<String>,
 	/// Whether nothing charges for it, so the page says so.
 	pub unpaid: bool,
+	/// Whether this cloud takes payment for a plan, when the console
+	/// knows: the way past [`USED_UP`] is then a paid plan, and otherwise
+	/// one the cloud's operators grant.
+	pub sells: Option<bool>,
 }
 
 /// What a free plan does once its usage is used up, as the server refuses
@@ -59,8 +63,42 @@ pub struct PlanTerms {
 pub const USED_UP: &str = "When it's used up, nothing new ships and running environments stop \
                            until next month. Your data and domains stay.";
 
-/// What an unpaid plan costs, and the way past [`USED_UP`].
+/// What an unpaid plan costs, and the way past [`USED_UP`], on a cloud
+/// that takes payment.
 pub const NO_CHARGE: &str = "Nothing charges you until you choose a paid plan.";
+
+/// [`NO_CHARGE`] on a cloud that takes no payment: its operators grant
+/// the other plans.
+pub const NO_CHARGE_GRANTED: &str =
+	"Nothing here charges you: this cloud's operators grant its other plans.";
+
+/// [`NO_CHARGE`] before the console knows whether this cloud takes payment.
+pub const NO_CHARGE_PLAIN: &str = "Nothing charges you for it.";
+
+/// The first of the month after `period` (`2026-12`), the day and the
+/// month held together: "1 January". When a month's usage starts again.
+#[must_use]
+pub fn next_month(period: &str) -> String {
+	const MONTHS: [&str; 12] = [
+		"January",
+		"February",
+		"March",
+		"April",
+		"May",
+		"June",
+		"July",
+		"August",
+		"September",
+		"October",
+		"November",
+		"December",
+	];
+	period
+		.split_once('-')
+		.and_then(|(_, month)| month.parse::<usize>().ok())
+		.and_then(|month| MONTHS.get(month % 12))
+		.map_or_else(|| "next month".to_owned(), |name| format!("1\u{a0}{name}"))
+}
 
 /// The terms of the plan `slug`, from the catalogue's `plans` when the
 /// console has them, and the organisation's `grant` when it knows it: a
@@ -74,6 +112,7 @@ pub fn plan_terms(
 	holder: Option<&str>,
 ) -> PlanTerms {
 	let on = holder.map_or_else(|| "You're on".to_owned(), |name| format!("{name} is on"));
+	let sells = plans.map(|plans| plans.sells);
 	let plan = plans.and_then(|plans| plans.plans.iter().find(|plan| plan.id == slug));
 	let name = plan.map_or_else(|| plan_name(slug), |plan| plan.name.clone());
 	let until = |grant: &leptoskit_cloud::billing::GrantedPlan| {
@@ -94,6 +133,7 @@ pub fn plan_terms(
 			lead,
 			included: None,
 			unpaid: grant.unbilled,
+			sells,
 		};
 	}
 
@@ -106,18 +146,21 @@ pub fn plan_terms(
 				.filter(|_| plan.included_usage > 0)
 				.map(|currency| crate::screens::billing::money(currency, plan.included_usage)),
 			unpaid: true,
+			sells,
 		},
 		// A paid plan: its price is on Billing.
 		Some(_) => PlanTerms {
 			lead,
 			included: None,
 			unpaid: false,
+			sells,
 		},
 		// The console can't tell yet; a new organisation's plan is free.
 		None => PlanTerms {
 			lead,
 			included: None,
 			unpaid: true,
+			sells,
 		},
 	}
 }

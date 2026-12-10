@@ -373,17 +373,29 @@ pub fn view(
 			environment,
 			failed,
 		} => {
+			// The console reads an app's users from the app itself: say so,
+			// and what they're called on this page.
+			let what = match kind {
+				Kind::Users => "users",
+				Kind::Organisations => "organisations",
+			};
+			let name = &environment.name;
 			let (title, sentence) = if *failed {
 				(
-					format!("{}'s app isn't answering", environment.name),
-					"Its app process failed, so it can't be asked. They show here once it runs \
-					 again; its overview says why it failed and how to see its logs.",
+					format!("{name}'s app isn't answering"),
+					format!(
+						"The console reads {name}'s {what} from the app, and the app's process \
+						 failed. Its {what} show here once it runs again; the overview says why it \
+						 failed."
+					),
 				)
 			} else {
 				(
-					format!("{} isn't running", environment.name),
-					"The cloud stopped it, so its app can't be asked. They show here once it runs \
-					 again; its overview says why it stopped.",
+					format!("{name} isn't running"),
+					format!(
+						"The console reads {name}'s {what} from the app, and the cloud stopped it. \
+						 Its {what} show here once it runs again; the overview says why it stopped."
+					),
 				)
 			};
 			let navigation = console.navigation();

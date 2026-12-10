@@ -164,3 +164,103 @@ fn literals(text: &str) -> Vec<String> {
 
 	found
 }
+
+/// No string the console draws holds a tab. A line continuation that loses
+/// its `\` keeps the next line's indent inside the sentence, and every
+/// element in the browser is `white-space: pre-wrap`, so the tabs show as
+/// holes in the words.
+#[test]
+fn no_sentence_holds_a_tab() {
+	let mut found = Vec::new();
+	tabs_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+	assert!(found.is_empty(), "strings with a tab in them:\n{}", found.join("\n"));
+}
+
+fn tabs_in(dir: &Path, found: &mut Vec<String>) {
+	for entry in fs::read_dir(dir).expect("the sources") {
+		let path = entry.expect("an entry").path();
+		// The server's own strings aren't drawn (its tests keep JSON in
+		// raw strings).
+		if path.is_dir() && !path.ends_with("server") {
+			tabs_in(&path, found);
+		} else if path.extension().is_some_and(|extension| extension == "rs") {
+			let source = fs::read_to_string(&path).expect("a source file");
+			for line in lines_with_tabbed_strings(&source) {
+				found.push(format!("{}:{line}", path.display()));
+			}
+		}
+	}
+}
+
+/// The lines (from 1) where a string literal holds a tab, skipping
+/// comments and character literals.
+fn lines_with_tabbed_strings(source: &str) -> Vec<usize> {
+	let mut lines = Vec::new();
+	let mut line = 1;
+	let mut chars = source.chars().peekable();
+	let mut in_string = false;
+
+	while let Some(character) = chars.next() {
+		if character == '\n' {
+			line += 1;
+		}
+		if in_string {
+			match character {
+				'\\' => {
+					// An escape, or a line continuation, which skips the
+					// next line's indent.
+					if chars.next() == Some('\n') {
+						line += 1;
+						while let Some(&next) = chars.peek() {
+							if !next.is_whitespace() {
+								break;
+							}
+							if next == '\n' {
+								line += 1;
+							}
+							chars.next();
+						}
+					}
+				}
+				'"' => in_string = false,
+				'\t' => {
+					if lines.last() != Some(&line) {
+						lines.push(line);
+					}
+				}
+				_ => {}
+			}
+			continue;
+		}
+		match character {
+			'"' => in_string = true,
+			'/' if chars.peek() == Some(&'/') => {
+				for skipped in chars.by_ref() {
+					if skipped == '\n' {
+						line += 1;
+						break;
+					}
+				}
+			}
+			// A character literal such as '"' or '\'', not a lifetime.
+			'\'' => {
+				let mut ahead = chars.clone();
+				match (ahead.next(), ahead.next()) {
+					(Some('\\'), _) => {
+						chars.next();
+						chars.next();
+						while chars.next().is_some_and(|c| c != '\'') {}
+					}
+					(Some(_), Some('\'')) => {
+						chars.next();
+						chars.next();
+					}
+					_ => {}
+				}
+			}
+			_ => {}
+		}
+	}
+
+	lines
+}

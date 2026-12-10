@@ -196,6 +196,10 @@ pub struct TurnCard {
 	/// production") and says what it shows. `None` keeps the title and the
 	/// usual sentence.
 	pub about: Option<(String, String)>,
+	/// The state the front's title says, such as "Down: its app failed":
+	/// its icon is drawn before the title in the state's colour, as a
+	/// status line's is, the words staying in ink.
+	pub state: Option<super::Tone>,
 	/// The title's heading level: 2, or 3 under a heading of the page's
 	/// own, such as the project page's "Environments".
 	pub level: u8,
@@ -304,11 +308,24 @@ impl TurnCard {
 		// its words, and the tab, if it must wrap, keeps to the right.
 		let title = if self.href.is_some() {
 			title
+		} else if let Some(tone) = self.state {
+			// The icon keeps to the title's first line, the size and the
+			// edge a status line's has, so their words line up.
+			View()
+				.class("flex-1 min-w-0 flex-row items-start gap-1.5")
+				.child(
+					View()
+						.class("h-[23px] shrink-0 justify-center")
+						.class(tone.text())
+						.aria_hidden(true)
+						.child(super::glyph(tone.icon())),
+				)
+				.child(title.class("flex-1 min-w-0"))
 		} else {
 			title.class("flex-1 min-w-0")
 		};
 		let header = View()
-			.class(style::CARD_HEADER)
+			.class(style::TURN_HEADER)
 			.child(title)
 			.child(tab.class("ml-auto"));
 		let mut front = self.front.iter().cloned();

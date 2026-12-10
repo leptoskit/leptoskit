@@ -164,7 +164,11 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 					"welcome-username",
 					link_button(Kind::Quiet, "Change your username →", "/account"),
 				);
-				let projects = crate::components::link("Your projects →", format!("/{org}"));
+				// Named by the page's title, as every link to it is.
+				let projects = crate::components::link(
+					format!("Projects in {} →", state.name),
+					format!("/{org}"),
+				);
 				let empty = View().class("flex md:hidden").child(crate::components::link(
 					"Start with an empty project →",
 					format!("/{org}/new"),

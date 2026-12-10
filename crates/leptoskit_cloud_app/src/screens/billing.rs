@@ -254,7 +254,11 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 					.child(plan_heading())
 					.child(Text(plan_name(&organization.plan)).class(style::CARD_HEADLINE))
 					.child(
-						Text("Billing is for owners and billing members.").class(style::SECONDARY),
+						Text(
+							"Owners, admins and billing members see Billing; owners and billing \
+							 members change the plan.",
+						)
+						.class(style::SECONDARY),
 					)
 					// Who they are is on the organisation's Members tab.
 					.child(crate::components::link(
@@ -399,30 +403,14 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 					)
 				} else {
 					format!(
-						"This cloud doesn't take payment. Its operators can give {} another plan.",
+						"This cloud doesn't take payment. Its operators can grant {} another plan.",
 						billing.organization.name
 					)
 				})
 				.class(style::MUTED),
 			)
 			.children(operator.then(|| {
-				// The grant form opens with this organisation in it, and
-				// focus lands on its plan, the one thing left to choose.
-				let form = console.operator.grant_form;
-				let plan = console.operator.fields.grant_plan;
-				let slug = billing.organization.slug.clone();
-				let navigation = console.navigation();
-				crate::components::link(
-					format!("Grant {} a plan in Operator →", billing.organization.name),
-					"/operator",
-				)
-				.on_press(
-					move || {
-						form.update(|form| form.organization.clone_from(&slug));
-						navigation.navigate(crate::routes::Route::Operator);
-						plan.request();
-					},
-				)
+				grant_link(&console, &billing.organization.name, &billing.organization.slug)
 			}));
 	}
 
@@ -536,6 +524,23 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	}
 
 	card.children(billing.provider_problem.clone().map(problem))
+}
+
+/// For an operator, the way to give `name` (`slug`) another plan on a
+/// cloud that takes no payment: Operator's grant form, opened with this
+/// organisation in it and focus on its plan, the one thing left to choose.
+pub(crate) fn grant_link(console: &Console, name: &str, slug: &str) -> Element {
+	let form = console.operator.grant_form;
+	let plan = console.operator.fields.grant_plan;
+	let slug = slug.to_owned();
+	let navigation = console.navigation();
+	crate::components::link(format!("Grant {name} a plan in Operator →"), "/operator").on_press(
+		move || {
+			form.update(|form| form.organization.clone_from(&slug));
+			navigation.navigate(crate::routes::Route::Operator);
+			plan.request();
+		},
+	)
 }
 
 /// Secondary button that opens the payment provider's customer portal.
@@ -1251,7 +1256,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 		.role(Role::Region)
 		.accessibility_label("Spend cap")
 		.child(Heading(2, "Spend cap").class(style::CARD_TITLE));
-	let bill = match &billing.usage {
+	let (bill, period) = match &billing.usage {
 		Load::Loading => return card.child(super::loading("Loading the cap", &["h-11 w-full"])),
 		Load::Failed(error) => {
 			let query = console.billing.usage;
@@ -1270,8 +1275,9 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 		}
 		Load::Ready(UsageReport {
 			cost: UsageCost::Bill(bill),
+			period,
 			..
-		}) => bill,
+		}) => (bill, period),
 	};
 	let mut card = card.child(crate::components::figured(
 		&cap_line(bill),
@@ -1285,14 +1291,18 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			&billing.subscription,
 			Load::Ready(subscription) if subscription.payments || subscription.solana_payments
 		);
+		// The name, tone and date the stopped environment's card uses.
+		let until = crate::data::next_month(period);
 		card = card.child(crate::components::status_said(
 			Tone::Bad,
-			"The cap is reached:",
-			if pays && billing.manage {
-				"nothing new ships and running environments stop until next month, or until the \
-				 cap is raised."
+			"Spend cap reached:",
+			&if pays && billing.manage {
+				format!(
+					"nothing new ships, and its environments stay stopped until {until} or until \
+					 the cap is raised."
+				)
 			} else {
-				"nothing new ships and running environments stop until next month."
+				format!("nothing new ships, and its environments stay stopped until {until}.")
 			},
 		));
 	}
@@ -1514,7 +1524,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 			}
 
 			// What's left of what the plan includes: on a free plan, how far
-			// it is to everything sleeping.
+			// it is to everything stopping.
 			let included = match &billing.plans {
 				Load::Ready(plans) => plans
 					.plans
@@ -1523,8 +1533,8 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					.map_or(0, |plan| plan.included_usage),
 				_ => 0,
 			};
-			// Once it's all used, a free plan's environments sleep: a warning,
-			// as the plan card says it would.
+			// Once it's all used, a free plan's environments stop: the state
+			// the stopped environment's card shows, as the plan card says.
 			let free = matches!(
 				&billing.plans,
 				Load::Ready(plans) if plans
@@ -1547,9 +1557,12 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					)
 				} else if free {
 					crate::components::status_said(
-						Tone::Warn,
-						"All that the plan includes is used:",
-						"nothing new ships and running environments stop until next month.",
+						Tone::Bad,
+						&format!("{} is used up:", plan_name(&billing.organization.plan)),
+						&format!(
+							"nothing new ships, and its environments stay stopped until {}.",
+							crate::data::next_month(&report.period)
+						),
 					)
 				} else {
 					Text("All that the plan includes is used; the rest of this month's usage is billed.")
@@ -1638,15 +1651,22 @@ fn rows(lines: Vec<(String, String, String)>, name: &str) -> Element {
 									crate::components::figured(
 										&quantity,
 										style::SECONDARY,
-										style::FIGURE_QUIET,
+										style::FIGURE_INLINE,
 									)
 								})),
 						)
-						.child(
-							Text(amount)
+						.child(match amount.strip_prefix('–') {
+							// A sum taken off: the dash is seen, "minus" is
+							// heard, as screen readers don't voice a dash.
+							Some(sum) => View()
+								.class("shrink-0 min-w-16 sm:min-w-24 flex-row justify-end")
+								.child(Text("minus ").test_id("spoken"))
+								.child(Text("–").class(style::AMOUNT).aria_hidden(true))
+								.child(Text(sum.to_owned()).class(style::AMOUNT)),
+							None => Text(amount)
 								.class(style::AMOUNT)
 								.class("shrink-0 min-w-16 sm:min-w-24 text-end"),
-						),
+						}),
 				)
 				.children(
 					(index != last).then(|| View().class(style::RULE_ACROSS).aria_hidden(true)),

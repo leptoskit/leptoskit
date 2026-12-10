@@ -277,7 +277,7 @@ pub fn document_css() -> String {
 		 :focus-visible{{outline:none}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=\
 		 underside-command]):has(:focus-visible){{clip-path:none!important}}[aria-label^=Console] \
 		 :focus-visible{{outline-offset:1px}}:is(a,button):focus-visible:has(>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child){{outline:none!important}}:is(a,button):focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline:2.5px dashed var(--cloud-focus);outline-offset:3px;clip-path:none!important}}:is([data-testid=command-line],[data-testid=command-block],[data-testid=underside-command]) button:focus-visible{{outline-offset:-4px}}[data-testid=scale-facts]>*{{align-items:baseline!important}}@media (max-width:639px){{[role=radiogroup][class~=grid] [role=radio]{{justify-content:center}}}}@media (max-width:339px){{[role=radiogroup][class~=grid]{{grid-template-columns:minmax(0,1fr)!important}}[role=radiogroup][class~=grid] [role=radio]{{justify-content:flex-start}}}}@media (min-width:640px){{[data-testid=scale-facts]{{display:grid!important;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:minmax(120px,max-content);column-gap:2rem;row-gap:2px}}[data-testid=scale-facts]>*{{display:grid!important;grid-row:span 2;grid-template-rows:subgrid;align-items:baseline!important}}}}@media (max-width:767px){{\
-		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:767px){{[data-testid=crumb-org]{{min-width:min-content!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}}}[data-testid=cost-chip][aria-current=page]>*{{border-color:var(--cloud-ink);box-shadow:inset 0 0 0 1px var(--cloud-ink);background:var(--cloud-sunken);color:var(--cloud-ink)}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
+		 :is([data-testid=top-bar],[data-testid=tab-bar]) :focus-visible{{outline-offset:-4px}}[data-testid=top-bar]{{height:auto!important;min-height:3rem}}}}@media (max-width:639px){{[data-testid=crumb-text]{{font-size:16px!important;white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:4px;padding-bottom:4px}}}}@media (min-width:640px) and (max-width:1279px){{[data-testid=crumb-org]{{min-width:min-content!important;flex-shrink:0!important;max-width:calc(100% - 11rem)!important}}a [data-testid=crumb-text]{{white-space:normal!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:break-word;padding-bottom:4px}}[aria-label=\"Where you are\"]{{align-items:flex-start!important}}[aria-label=\"Where you are\"]>*{{align-items:flex-start!important;padding-top:10px!important;padding-bottom:6px!important}}}}@media (min-width:768px) and (max-width:1279px){{[data-testid=top-bar]{{height:auto!important;min-height:3.5rem}}}}[data-testid=crumb-line]{{display:none!important}}[data-testid=crumb-text]:has(+[data-testid=crumb-line]){{text-decoration-line:underline;text-decoration-thickness:1px;text-decoration-color:var(--cloud-control-line);text-underline-offset:.22em}}@supports \
 		 (height:100dvh){{.h-screen{{height:100dvh!important}}.min-h-screen{{min-height:100dvh!\
 		 important}}}}@media (max-height:34rem){{[data-testid=console].h-screen{{height:auto!important;min-height:100dvh}}[data-testid=page-scroll]{{overflow:visible!important;flex:none!important}}}}::placeholder{{color:var(--cloud-ink-3);opacity:1}}@media \
 		 (forced-colors:active){{:focus-visible,:focus-visible>[class~=rounded-full]:is([class~=border],[class~=border-2]):only-child{{outline-color:Highlight}}:is([aria-current]:not(\
@@ -305,7 +305,11 @@ const LINKS: &str = "[data-testid=link-line]{display:none!important}[data-testid
                      has(>svg)){display:inline!important}[data-testid=link-row] span:has(>svg){dis\
                      play:inline-block!important;vertical-align:-.2em}[data-testid=link-tail]{whit\
                      e-space:nowrap}[data-testid=link-words]{white-space:normal!important}[data-testid=link-row]>span:has(>svg):first-child{margin-right:\
-                     4px}[data-testid=link-tail] span:has(>svg){margin-left:4px}";
+                     4px}[data-testid=link-tail] span:has(>svg){margin-left:4px}:is(a,button):hov\
+                     er :is([data-testid=link-row],[data-testid=link-words]){color:var(--cloud-co\
+                     ral-text)!important}[data-testid=spoken]{position:absolute!important;width:1px!\
+                     important;height:1px!important;overflow:hidden!important;clip-path:inset(5\
+                     0%)!important;white-space:nowrap!important}";
 
 /// A drop-in's chosen toggle: its 1px ink line and a second pixel inside
 /// it, so it reads as the console's 2px chosen outline without moving.
@@ -467,6 +471,9 @@ pub const CARD_HEAD: &str = "flex-col gap-1";
 pub const FORM_HEAD: &str = "flex-col gap-1 mb-4";
 /// A card's header row, which wraps so a long Workings label drops a line.
 pub const CARD_HEADER: &str = "flex-row flex-wrap items-center gap-2";
+/// A card that turns over: its title and its Workings tab, the tab level
+/// with the title's first line however many lines the title takes.
+pub const TURN_HEADER: &str = "flex-row flex-wrap items-start gap-2";
 /// The face everything that isn't code is set in, on each frame's root.
 pub const SKETCH: &str = "font-[var(--cloud-font-sketch)]";
 /// The face for code and identifiers, such as a field that takes a code.
@@ -523,6 +530,15 @@ pub const FIGURE: &str =
 /// [`FIGURE`] among secondary words, in their quieter ink.
 pub const FIGURE_QUIET: &str =
 	"font-[var(--cloud-font-mono)] text-[13px] leading-normal text-[var(--cloud-ink-2)]";
+/// A figure inside a sentence, such as the "4" of "restarted 4 times": mono
+/// at the sentence's size, in its secondary ink, as money in a sentence is
+/// ([`AMOUNT`]). [`FIGURE`]'s 13px is for facts rows.
+pub const FIGURE_INLINE: &str =
+	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink-2)]";
+/// [`FIGURE_INLINE`] in a [`MUTED`] sentence, such as the time in
+/// "Reported 10 December 2026, 00:18 UTC.".
+pub const FIGURE_MUTED: &str =
+	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink-3)]";
 /// A state's lead words, such as "app failed:": the reading size, in the
 /// colour of the state around them.
 pub const STATE_WORDS: &str = "text-[15px] leading-normal";
@@ -654,10 +670,6 @@ pub const UNDERSIDE_COPY: &str = "min-h-11 min-w-[5.5rem] -my-3 ml-auto shrink-0
 /// once.
 pub const UNDERSIDE_CODE: &str =
 	"font-[var(--cloud-font-mono)] text-[15px] leading-relaxed text-[var(--cloud-on-underside)]";
-/// A code block on the back of a card.
-pub const CODE_BLOCK: &str = "relative flex-col rounded-lg border \
-                              border-[var(--cloud-underside-line)] \
-                              bg-[var(--cloud-underside-well)] py-2.5";
 /// A sunken well on paper or a card, for a group that reads apart from
 /// what's around it: a plan's terms, a granted plan.
 pub const WELL: &str = "rounded-lg bg-[var(--cloud-sunken)] p-3 md:p-4";
@@ -671,6 +683,12 @@ pub const CHIP: &str = "min-h-11 flex-row items-center gap-1.5 rounded-full px-1
 pub const CHIP_FACE: &str = "flex-row items-center gap-1.5 rounded-full border \
                              border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-2.5 \
                              py-0.5";
+/// [`CHIP_FACE`] for the page you're on (the plan chip on Billing): the one
+/// "current" look, a 2px ink edge on sunken, in ink; its padding is a pixel
+/// less, so it doesn't grow.
+pub const CHIP_FACE_CURRENT: &str = "flex-row items-center gap-1.5 rounded-full border-2 \
+                                     border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] px-[9px] \
+                                     py-px text-[var(--cloud-ink)]";
 
 // New in the cloud.
 
@@ -698,14 +716,14 @@ pub const RAIL: &str =
 	 pt-3 pb-safe-offset-3 bg-[var(--cloud-surface)]";
 /// A rail entry. Its border is there but clear, so the current one's
 /// outline shifts nothing.
-pub const RAIL_ITEM: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border \
-                             border-transparent px-3 text-[15px] text-[var(--cloud-ink-2)] \
+pub const RAIL_ITEM: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border-2 \
+                             border-transparent px-[11px] text-[15px] text-[var(--cloud-ink-2)] \
                              hover:bg-[var(--cloud-sunken)] active:bg-[var(--cloud-sunken)]";
 /// The rail entry for the page you're on: outlined and filled, in ink, not
 /// colour alone.
-pub const RAIL_ITEM_CURRENT: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border \
+pub const RAIL_ITEM_CURRENT: &str = "min-h-11 flex-row items-center gap-3 rounded-lg border-2 \
                                      border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] \
-                                     px-3 text-[15px] text-[var(--cloud-ink)]";
+                                     px-[11px] text-[15px] text-[var(--cloud-ink)]";
 /// A rail entry's words.
 pub const RAIL_WORDS: &str = "flex-1 truncate";
 /// A section of a page, as a tab on a hairline: an environment's Overview,
@@ -790,9 +808,14 @@ pub const FOCUS_RING_OFF: &str = "";
 pub const TARGET: &str = "min-h-11 min-w-11 items-center justify-center";
 /// First-run display: the sketch face, large.
 pub const DISPLAY: &str = "text-[32px] sm:text-[36px] leading-[1.15] text-[var(--cloud-ink)]";
-/// A plain text link, drawn with [`LINK_LINE`] under it: ink words that
-/// turn coral under the pointer, as on the website and in the docs.
-pub const LINK: &str = "text-[15px] text-[var(--cloud-ink)] hover:text-[var(--cloud-coral-text)]";
+/// A plain text link, drawn with [`LINK_LINE`] under it: ink words that,
+/// with their arrow, turn coral together under the pointer (`LINKS`), as
+/// on the website and in the docs.
+pub const LINK: &str = "text-[15px] text-[var(--cloud-ink)]";
+/// A link's words when they're a machine's, such as a hostname: in mono,
+/// at [`FIGURE`]'s size, as the same words read unlinked.
+pub const LINK_CODE: &str =
+	"font-[var(--cloud-font-mono)] text-[13px] leading-normal text-[var(--cloud-ink)]";
 /// A link's hover: coral, as every link's words turn, card titles and
 /// crumbs included.
 pub const LINK_HOVER: &str = "hover:text-[var(--cloud-coral-text)]";

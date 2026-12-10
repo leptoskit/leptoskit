@@ -157,8 +157,10 @@ pub fn status_lead(tone: Tone, lead: Vec<Element>, rest: Element) -> Element {
 				.child(glyph(tone.icon())),
 		)
 		.child(
+			// The reading measure: its runs are inline in a browser, so the
+			// sentence, not each run, holds to 560px.
 			View()
-				.class("min-w-0 shrink flex-row flex-wrap gap-x-1")
+				.class("min-w-0 max-w-[560px] shrink flex-row flex-wrap gap-x-1")
 				.class(tone.text())
 				.test_id("prose")
 				.children(lead)
@@ -173,7 +175,7 @@ pub fn status_said(tone: Tone, lead: &str, rest: &str) -> Element {
 	status_lead(
 		tone,
 		vec![Text(lead.to_owned()).class(style::STATE_WORDS)],
-		figured(rest, style::SECONDARY, style::FIGURE_QUIET),
+		figured(rest, style::SECONDARY, style::FIGURE_INLINE),
 	)
 }
 
@@ -297,7 +299,16 @@ pub fn link_button(kind: Kind, label: &str, href: impl Into<String>) -> Element 
 /// (up to the page this one belongs to), gets the drawn arrow beside it
 /// instead of the character, and screen readers hear only the words.
 pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
-	let label = label.into();
+	link_in(label.into(), href.into(), style::LINK)
+}
+
+/// A [`link`] whose words are a machine's, such as a hostname: in mono,
+/// as the same words read when they aren't a link.
+pub fn link_code(label: impl Into<String>, href: impl Into<String>) -> Element {
+	link_in(label.into(), href.into(), style::LINK_CODE)
+}
+
+fn link_in(label: String, href: String, words_class: &'static str) -> Element {
 	let (words, back) = match label.strip_prefix("← ") {
 		Some(words) => (words, Some(ICON_BACK)),
 		None => (label.as_str(), None),
@@ -315,12 +326,13 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 		[last, head] if !head.is_empty() => (Some(format!("{head} ")), last.to_owned()),
 		_ => (None, words.to_owned()),
 	};
-	let href = href.into();
 	// The drawn ↗ is hidden, so where an outside link goes is said.
 	let outside = arrow == Some(ICON_EXTERNAL);
+	// Unless its words are that site already, as a hostname link's are.
 	let site = outside
-		.then(|| href.split('/').nth(2).map(|host| format!("On {host}")))
-		.flatten();
+		.then(|| href.split('/').nth(2).filter(|host| !words.contains(host)))
+		.flatten()
+		.map(|host| format!("On {host}"));
 	// As wide as its words, so its ring and the place a press lands are
 	// the link's, not its column's. In a browser its words are one run of
 	// text, underlined line by line (`style::document_css`).
@@ -336,12 +348,12 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 				.class("min-w-0 max-w-full flex-row flex-wrap self-start items-center gap-1 text-[var(--cloud-ink)]")
 				.test_id("link-row")
 				.children(back.map(glyph))
-				.children(head.map(|head| underlined(Text(head))))
+				.children(head.map(|head| underlined_in(Text(head), words_class)))
 				.child(
 					View()
 						.class("flex-row items-center gap-1")
 						.test_id("link-tail")
-						.child(underlined(Text(last)))
+						.child(underlined_in(Text(last), words_class))
 						.children(arrow.map(glyph)),
 				),
 		)
@@ -588,15 +600,24 @@ pub(crate) fn choice_mark(chosen: bool) -> Element {
 /// `words`, each figure in `figure` (the mono face), as one run of text.
 pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> Element {
 	let count = text.split(' ').count();
+	// The reading measure, as a paragraph's: its runs are inline in a
+	// browser, so the sentence holds to 560px, not each run.
 	View()
-		.class("flex-row flex-wrap gap-x-1")
+		.class("max-w-[560px] flex-row flex-wrap gap-x-1")
 		.test_id("prose")
 		.children(text.split(' ').enumerate().flat_map(move |(index, word)| {
 			// A figure is a number or a sum of money; the stop or comma after
-			// it is the sentence's.
+			// it is the sentence's. A date is words, its day and year
+			// included: "1 January", "10 December 2026". A time is a figure.
 			let is_figure = word
-				.trim_start_matches(['$', '€', '£', '−'])
-				.starts_with(|character: char| character.is_ascii_digit());
+				.trim_start_matches(['$', '€', '£', '–'])
+				.starts_with(|character: char| character.is_ascii_digit())
+				&& !in_a_date(word)
+				&& !text.split(' ').nth(index + 1).is_some_and(is_month)
+				&& !index
+					.checked_sub(1)
+					.and_then(|before| text.split(' ').nth(before))
+					.is_some_and(|before| is_month(before) || in_a_date(before));
 			let (word, after) = if is_figure {
 				let figure = word.trim_end_matches(['.', ',', ';', ':']);
 				(figure, &word[figure.len()..])
@@ -608,6 +629,36 @@ pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> 
 			let space = (index + 1 < count).then(|| Text(" ").class(words));
 			std::iter::once(word).chain(after).chain(space)
 		}))
+}
+
+/// Whether `word`, its stop or comma aside, is a month's name or its
+/// short form: "January", "Dec".
+fn is_month(word: &str) -> bool {
+	const MONTHS: [&str; 12] = [
+		"January",
+		"February",
+		"March",
+		"April",
+		"May",
+		"June",
+		"July",
+		"August",
+		"September",
+		"October",
+		"November",
+		"December",
+	];
+	let word = word.trim_end_matches(['.', ',', ';', ':']);
+	word.len() >= 3
+		&& MONTHS
+			.iter()
+			.any(|month| month.starts_with(word) && (word.len() == 3 || word.len() == month.len()))
+}
+
+/// Whether `word` is a day and its month held together by a no-break
+/// space: "1\u{a0}January".
+fn in_a_date(word: &str) -> bool {
+	word.split('\u{a0}').skip(1).any(is_month)
 }
 
 /// A figure and what it is, such as "`$5.00` of usage included each
@@ -629,18 +680,23 @@ pub(crate) fn amount_line(amount: &str, words: &str) -> Element {
 /// what happens once that's used, and that nothing charges for it. It sits
 /// in its own sunken well, so it reads apart from the page's steps.
 pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
+	// The way past a free plan is a paid one only where the cloud sells
+	// one.
+	let no_charge = match terms.sells {
+		Some(true) => crate::data::NO_CHARGE,
+		Some(false) => crate::data::NO_CHARGE_GRANTED,
+		None => crate::data::NO_CHARGE_PLAIN,
+	};
 	let after = match (terms.included.is_some(), terms.unpaid) {
-		(true, true) => Some(format!("{} {}", crate::data::USED_UP, crate::data::NO_CHARGE)),
+		(true, true) => Some(format!("{} {no_charge}", crate::data::USED_UP)),
 		(true, false) => Some(crate::data::USED_UP.to_owned()),
-		(false, true) => Some(crate::data::NO_CHARGE.to_owned()),
+		(false, true) => Some(no_charge.to_owned()),
 		(false, false) => None,
 	};
 
 	View()
 		.class(style::WELL)
 		.class("flex-col gap-2 w-full")
-		.role(leptoskit::native::Role::Group)
-		.accessibility_label("Plan")
 		.test_id("plan-terms")
 		.child(Text(terms.lead.clone()).class(style::BODY))
 		.children(
@@ -654,9 +710,14 @@ pub(crate) fn plan_terms(terms: &crate::data::PlanTerms) -> Element {
 
 /// Words over the coral pen line, as links and quiet buttons draw them.
 pub(crate) fn underlined(words: Element) -> Element {
+	underlined_in(words, style::LINK)
+}
+
+/// [`underlined`] words in `class`.
+fn underlined_in(words: Element, class: &'static str) -> Element {
 	View()
 		.class("min-w-0 shrink flex-col gap-px")
-		.child(words.class(style::LINK).test_id("link-words"))
+		.child(words.class(class).test_id("link-words"))
 		.child(View().class(style::LINK_LINE).test_id("link-line").aria_hidden(true))
 }
 

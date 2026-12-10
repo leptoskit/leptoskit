@@ -477,7 +477,8 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 				[
 					"Ship an app from its folder",
 					"Go back to any earlier deployment",
-					"Nothing charges you until you choose a paid plan",
+					// True on every cloud, whether or not it sells a plan.
+					"Start free, with no card asked for",
 				]
 				.into_iter()
 				.map(|line| {

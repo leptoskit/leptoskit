@@ -323,18 +323,14 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.build()
 	});
 	let cost = organization.map(|org| {
-		let chip = CostMeter {
+		// On Billing it leads to the page you're on, and says so.
+		CostMeter {
 			plan: org.plan.clone(),
 			spend: crate::data::Spend::NotAvailable,
 			href: Some(format!("/{}/settings/billing", org.slug)),
+			current: matches!(chrome.route, Route::OrgBilling(_)),
 		}
-		.build();
-		// On Billing it leads to the page you're on, and says so.
-		if matches!(chrome.route, Route::OrgBilling(_)) {
-			chip.aria_current(Current::Page)
-		} else {
-			chip
-		}
+		.build()
 	});
 	let offline = OfflineChip {
 		connection: console.connection.get(),
@@ -364,16 +360,27 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			// linked, and leads up from 640px.
 			let tab_page = matches!(chrome.route, Route::OrgBilling(_) | Route::OrgSettings(_));
 			// It gives way before the project's name, which on an
-			// environment's pages shows nowhere else.
+			// environment's pages shows nowhere else. There, below 1280px,
+			// it leaves the bar to the project and the environment, as a
+			// phone's bar leaves it to the project, so neither name is cut;
+			// from 768px the rail names the organisation.
 			let mut crumb = Pressable(format!("{}: projects", org.name))
 				.href(home.clone())
-				// It gives way first, down to its longest word (from 640px to
-				// the rail, `style::document_css`), so a long name keeps a
-				// readable piece a line.
+				// From 640px to 1279px (`style::document_css`) it keeps
+				// whole, leaving the project 11rem, so the "/" after it follows
+				// its words and the project's name, the page's own, wraps
+				// instead; past that it wraps, never under its longest word.
+				// From 1280px, it gives way first.
 				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink-3 active:opacity-70")
 				.test_id("crumb-org")
-				.class(if in_environment || tab_page {
+				.class(if in_environment {
+					"hidden xl:flex"
+				} else if tab_page {
 					"hidden sm:flex"
+				} else if in_project.is_some() {
+					// Beside the rail, which names it, the project's name
+					// has the trail to itself until 1280px.
+					"flex md:hidden xl:flex"
 				} else {
 					"flex"
 				})
@@ -406,11 +413,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					.map_or_else(|| project.to_owned(), |summary| summary.name.clone()),
 				_ => project.to_owned(),
 			};
-			// From 640px to the rail its name takes up to two lines, at most
-			// 14rem wide, so a wrapped name's box ends where its words do.
+			// From 640px to 1279px its name takes up to two lines, in the
+			// room the organisation leaves it.
 			let mut link = Pressable(format!("{name}: overview"))
 				.href(format!("/{org}/{project}"))
-				.class("min-h-11 min-w-0 sm:max-w-[14rem] md:max-w-none px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
+				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink active:opacity-70")
 				.class(if in_environment {
 					"flex"
 				} else {
@@ -428,7 +435,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			let mut crumbs = vec![
 				Text("/")
 					.class(style::SECONDARY)
-					.class("hidden sm:flex shrink-0")
+					.class(if in_environment {
+						"hidden xl:flex shrink-0"
+					} else {
+						"hidden sm:flex md:hidden xl:flex shrink-0"
+					})
 					.aria_hidden(true),
 				link,
 			];
@@ -452,7 +463,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						// The environment's name is short and the place you
 						// are: it keeps whole, and the names before it give
 						// way first.
-						.class("min-h-11 min-w-0 max-w-[9rem] px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink-0 active:opacity-70")
+						.class("min-h-11 min-w-0 max-w-[9rem] xl:max-w-[16rem] px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink-0 active:opacity-70")
 						.aria_current(if overview {
 							Current::Page
 						} else {
@@ -496,7 +507,9 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				let up = matches!(chrome.route, Route::Operator | Route::Organizations).then(|| {
 					Pressable("Account")
 						.href("/account")
-						.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex sm:hidden flex-row items-center cursor-pointer shrink active:opacity-70")
+						// Below the rail there's no avatar, so the way up
+						// stays.
+						.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex md:hidden flex-row items-center cursor-pointer shrink active:opacity-70")
 						.child(crumb_words(
 							Text("Account").class(style::CARD_TITLE).class("truncate"),
 							false,
@@ -514,7 +527,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 						Text("LeptosKit Cloud")
 							.class(style::WORDMARK)
 							.class(if up.is_some() {
-								"truncate hidden sm:flex"
+								"truncate hidden md:flex"
 							} else {
 								"truncate flex"
 							})
@@ -549,14 +562,16 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.child(offline)
 		.children(shipping)
 		// The plan is an organisation's: pages about the person, or the
-		// whole cloud, don't show one.
+		// whole cloud, don't show one. Below the rail the tab bar has
+		// Billing and Account's More has Docs, so the bar leaves its room
+		// to the trail, whose names then keep whole.
 		.children(
 			cost.filter(|_| !own_page)
-				.map(|cost| View().class("hidden sm:flex").child(cost)),
+				.map(|cost| View().class("hidden md:flex").child(cost)),
 		)
 		.child(
 			View()
-				.class("hidden sm:flex")
+				.class("hidden md:flex")
 				.child(crate::components::link("Docs ↗", crate::DOCS_URL)),
 		)
 		// The appearance at every width: a phone's bar has room for it

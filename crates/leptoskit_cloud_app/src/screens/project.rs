@@ -168,11 +168,19 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 						View()
 							.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
 							.child(facts_row(
+								// Its siblings say what they are ("Region",
+								// "Created"); the path says it to a screen
+								// reader too.
 								std::iter::once(
-									Text(format!("/{}/{}", organization.slug, project.slug))
-										.class(style::FIGURE_QUIET)
-										.class("min-w-0 shrink")
-										.test_id("address"),
+									View()
+										.class("flex-row min-w-0 shrink")
+										.child(Text("Address: ").test_id("spoken"))
+										.child(
+											Text(format!("/{}/{}", organization.slug, project.slug))
+												.class(style::FIGURE_QUIET)
+												.class("min-w-0 shrink")
+												.test_id("address"),
+										),
 								)
 								.chain(region_facts(&project.region, &project.created_at))
 								.collect(),
@@ -284,6 +292,7 @@ fn card(console: &Console, base: &str, environment: &EnvironmentSummary, index: 
 		id: format!("environment-{}", environment.name),
 		title: environment.name.clone(),
 		about: None,
+		state: None,
 		level: 3,
 		href: Some(format!("{base}/{}", environment.name)),
 		source: super::command_here(console, None, "lk cloud env list"),

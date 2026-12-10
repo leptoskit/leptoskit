@@ -90,6 +90,11 @@ pub struct PlanList {
 	pub currency: Option<String>,
 	pub plans: Vec<PlanSummary>,
 	pub prices: Vec<MeterPrice>,
+	/// Whether this cloud takes payment for a plan, by card or on chain,
+	/// so a paid plan is one an organisation can choose; without it, only
+	/// the cloud's operators grant one.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub sells: bool,
 }
 
 /// What one project used in a month.
