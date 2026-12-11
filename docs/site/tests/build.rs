@@ -229,10 +229,6 @@ fn skribble_art_is_repeatable_and_every_theme_resource_is_packaged() {
 
 	for url in css.split("url(\"").skip(1) {
 		let relative = url.split('"').next().unwrap();
-		// The mark is written into the sheet; it has no file to package.
-		if relative.starts_with("data:") {
-			continue;
-		}
 		assert!(
 			out.path().join("theme").join(relative).is_file(),
 			"missing theme resource {relative}"
