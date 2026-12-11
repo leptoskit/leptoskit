@@ -36,7 +36,8 @@ pub(crate) struct Pool {
 impl Pool {
 	/// Builds the pool; connections open lazily, on first use.
 	pub(crate) fn connect(url: &str, options: PoolOptions) -> Result<Self> {
-		let parsed = parse_url(url)?;
+		let mut parsed = parse_url(url)?;
+		configure_keepalives(&mut parsed.config);
 		let manager = if parsed.config.get_ssl_mode() == SslMode::Disable {
 			Manager::new(parsed.config, tokio_postgres::NoTls)
 		} else {
@@ -372,11 +373,7 @@ async fn execute(client: &Object, statement: Statement) -> Result<u64> {
 /// rather than the operating system's two hours.
 pub(crate) async fn session_client(url: &str) -> Result<tokio_postgres::Client> {
 	let mut parsed = parse_url(url)?;
-	parsed
-		.config
-		.keepalives_idle(std::time::Duration::from_secs(30))
-		.keepalives_interval(std::time::Duration::from_secs(10))
-		.keepalives_retries(3);
+	configure_keepalives(&mut parsed.config);
 
 	if parsed.config.get_ssl_mode() == SslMode::Disable {
 		let (client, connection) = parsed
@@ -1487,5 +1484,21 @@ mod tests {
 			parsed.root_cert,
 			Some(std::path::PathBuf::from("/etc/leptoskit/db-ca/ca.crt"))
 		);
+	}
+
+	#[test]
+	fn configure_keepalives_sets_expected_tcp_timeouts() {
+		let mut parsed =
+			parse_url("postgres://app:secret@localhost:5432/app").expect("parse_url succeeds");
+		configure_keepalives(&mut parsed.config);
+		assert_eq!(
+			parsed.config.get_keepalives_idle(),
+			std::time::Duration::from_secs(30)
+		);
+		assert_eq!(
+			parsed.config.get_keepalives_interval(),
+			Some(std::time::Duration::from_secs(10))
+		);
+		assert_eq!(parsed.config.get_keepalives_retries(), Some(3));
 	}
 }

@@ -263,6 +263,188 @@ async fn checked_insert<T: Table>(connection: &impl Connection, row: T, check: &
 	Ok(stored)
 }
 
+/// Safe bind-parameter budget per multi-row `INSERT` statement on SQLite.
+const SQLITE_MAX_BIND_PARAMS: usize = 900;
+
+/// Safe bind-parameter budget per multi-row `INSERT` statement on Postgres.
+const POSTGRES_MAX_BIND_PARAMS: usize = 60_000;
+
+/// Maximum rows per multi-row `INSERT` statement for `dialect` given how many
+/// non-generated columns each row binds.
+const fn batch_chunk_size(dialect: crate::Dialect, non_generated_columns: usize) -> usize {
+	let limit = match dialect {
+		crate::Dialect::Sqlite => SQLITE_MAX_BIND_PARAMS,
+		crate::Dialect::Postgres => POSTGRES_MAX_BIND_PARAMS,
+	};
+	let cols = if non_generated_columns == 0 {
+		1
+	} else {
+		non_generated_columns
+	};
+	let rows = limit / cols;
+	if rows == 0 { 1 } else { rows }
+}
+
+/// Inserts a batch of rows and returns them as stored, in insertion order.
+///
+/// An empty batch returns an empty vector without touching the database.
+/// Tables with hooks, slugs, audit logging, supertypes, or access policies run
+/// through the single-row insert path inside a single transaction so every
+/// invariant is preserved. Plain tables execute chunked multi-row
+/// `INSERT … VALUES … RETURNING …` statements sized within each dialect's
+/// bind-parameter limit, wrapped in a transaction when multiple chunks are
+/// needed.
+pub async fn insert_many<T: Table>(
+	connection: &impl Connection,
+	mut rows: Vec<T>,
+) -> Result<Vec<T>> {
+	if T::READ_ONLY {
+		return Err(DbError::ReadOnly {
+			table: T::flat_name(),
+			message: format!("`{}` is a view, so it can't be written", T::flat_name()),
+		});
+	}
+
+	if rows.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let actor = connection.access().actor();
+	let check = policy::condition::<T>(connection.access(), Action::Insert);
+
+	if insert_effects::<T>() {
+		for row in &mut rows {
+			row.stamp(actor, true)?;
+		}
+
+		return atomically!(connection, |tx| {
+			insert_effected_many(tx, rows, check.as_ref()).await
+		});
+	}
+
+	for row in &mut rows {
+		row.stamp(actor, true)?;
+		row.validate()?;
+	}
+
+	if let Some(check) = check {
+		return atomically!(connection, |tx| insert_checked_many(tx, rows, &check).await);
+	}
+
+	let columns: Vec<&str> = T::COLUMNS
+		.iter()
+		.copied()
+		.filter(|column| !T::GENERATED.contains(column))
+		.collect();
+	let encoded: Vec<Vec<Value>> = rows
+		.into_iter()
+		.map(|row| row.to_values().map_err(DbError::from))
+		.collect::<Result<_>>()?;
+	let chunk_size = batch_chunk_size(connection.dialect(), columns.len());
+
+	if encoded.len() <= chunk_size {
+		return write_insert_chunk::<T>(connection, &columns, encoded).await;
+	}
+
+	atomically!(connection, |tx| {
+		write_insert_chunks::<T>(tx, &columns, encoded, chunk_size).await
+	})
+}
+
+async fn insert_effected_many<T: Table>(
+	connection: &impl Connection,
+	rows: Vec<T>,
+	check: Option<&Expr>,
+) -> Result<Vec<T>> {
+	let mut stored = Vec::with_capacity(rows.len());
+
+	for row in rows {
+		stored.push(effected_insert(connection, row, check).await?);
+	}
+
+	Ok(stored)
+}
+
+async fn insert_checked_many<T: Table>(
+	connection: &impl Connection,
+	rows: Vec<T>,
+	check: &Expr,
+) -> Result<Vec<T>> {
+	let mut stored = Vec::with_capacity(rows.len());
+
+	for row in rows {
+		stored.push(checked_insert(connection, row, check).await?);
+	}
+
+	Ok(stored)
+}
+
+async fn write_insert_chunks<T: Table>(
+	connection: &impl Connection,
+	columns: &[&str],
+	rows: Vec<Vec<Value>>,
+	chunk_size: usize,
+) -> Result<Vec<T>> {
+	let mut stored = Vec::with_capacity(rows.len());
+	let mut iter = rows.into_iter();
+
+	loop {
+		let chunk: Vec<Vec<Value>> = iter.by_ref().take(chunk_size).collect();
+		if chunk.is_empty() {
+			break;
+		}
+		stored.extend(write_insert_chunk::<T>(connection, columns, chunk).await?);
+	}
+
+	Ok(stored)
+}
+
+async fn write_insert_chunk<T: Table>(
+	connection: &impl Connection,
+	columns: &[&str],
+	rows: Vec<Vec<Value>>,
+) -> Result<Vec<T>> {
+	let mut sql = Sql::new(connection.dialect());
+	sql.push("INSERT INTO ")
+		.table::<T>()
+		.push(" (")
+		.columns(columns)
+		.push(") VALUES ");
+
+	for (row_index, values) in rows.into_iter().enumerate() {
+		if row_index > 0 {
+			sql.push(", ");
+		}
+
+		sql.push("(");
+		let mut first = true;
+
+		for (column, value) in T::COLUMNS.iter().zip(values) {
+			if T::GENERATED.contains(column) {
+				continue;
+			}
+
+			if !first {
+				sql.push(", ");
+			}
+
+			first = false;
+			sql.value(value);
+		}
+
+		sql.push(")");
+	}
+
+	sql.push(" RETURNING ").columns(T::COLUMNS);
+
+	connection
+		.fetch(sql.finish())
+		.await?
+		.into_iter()
+		.map(|values| T::from_values(values).map_err(DbError::from))
+		.collect()
+}
+
 /// Under row-level security, refuses an insert its policy won't allow
 /// before writing it, with the database layer's own refusal: Postgres would
 /// refuse it first, with an error that says less.
@@ -1098,4 +1280,23 @@ fn write_filter(sql: &mut Sql, filter: Option<&Expr>) -> Result<()> {
 	}
 
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::Dialect;
+
+	#[test]
+	fn batch_chunk_size_respects_dialect_bind_limits() {
+		assert_eq!(batch_chunk_size(Dialect::Sqlite, 5), 180);
+		assert_eq!(batch_chunk_size(Dialect::Sqlite, 900), 1);
+		assert_eq!(batch_chunk_size(Dialect::Sqlite, 1_500), 1);
+		assert_eq!(batch_chunk_size(Dialect::Sqlite, 0), 900);
+
+		assert_eq!(batch_chunk_size(Dialect::Postgres, 10), 6_000);
+		assert_eq!(batch_chunk_size(Dialect::Postgres, 60_000), 1);
+		assert_eq!(batch_chunk_size(Dialect::Postgres, 100_000), 1);
+		assert_eq!(batch_chunk_size(Dialect::Postgres, 0), 60_000);
+	}
 }
