@@ -147,14 +147,14 @@ Open the repository's **Settings → Environments → cloud-production**. Under 
 
 ## 4. Resolve the values
 
-The wrapper fixes its own manifest and profile; it ignores `MONOSECRET_FILE`, `MONOSECRET_PROFILE`, `MONOSECRET_PROVIDER` and the legacy `SECRETSPEC_*` overrides, so a shared checkout cannot point it at another store. It checks for MonoSecret 0.5.0 or newer and the reader token before any provider call.
+The wrapper fixes its own manifest and profile; it ignores `MONOSECRET_FILE`, `MONOSECRET_PROFILE`, `MONOSECRET_PROVIDER` and the legacy `SECRETSPEC_*` overrides, so a shared checkout cannot point it at another store. It checks for MonoSecret 0.5.4 or newer and the reader token before any provider call.
 
 ```text
 OP_SERVICE_ACCOUNT_TOKEN=… \
   setup/scripts/with_cloud_release_secrets.sh <command> [args…]
 ```
 
-The wrapper passes the command and its arguments through unchanged, keeps the caller's other environment variables (`RELEASE_SHA`, the image digests and so on), and adds exactly the seven `LK_*` names above. It prints no value and propagates the command's exit status. A missing item or field names the variable; a provider refusal stops with an authentication error. Neither prints a value it did read. A missing token or MonoSecret older than 0.5.0 stops the wrapper before the command starts.
+The wrapper passes the command and its arguments through unchanged, keeps the caller's other environment variables (`RELEASE_SHA`, the image digests and so on), and adds exactly the seven `LK_*` names above. It prints no value and propagates the command's exit status. A missing item or field names the variable; a provider refusal stops with an authentication error. Neither prints a value it did read. A missing token or MonoSecret older than 0.5.4 stops the wrapper before the command starts.
 
 `OP_SERVICE_ACCOUNT_TOKEN` is declared with the built-in `env` provider and no `ref` only so `run --include` unsets it in the child. It is a scrub marker, never an injected value. The wrapper selects the seven names explicitly, so an inherited `LK_*` value cannot survive resolution.
 
@@ -176,7 +176,7 @@ The fixture runs the committed wrapper against the real MonoSecret CLI and a stu
 setup/scripts/with_cloud_release_secrets_test.sh
 ```
 
-It requires MonoSecret 0.5.0 exactly and `jq` on `PATH`; the job that runs it must provide both. A different MonoSecret version fails the pin instead of silently changing the provider request sequence.
+It requires MonoSecret 0.5.4 exactly and `jq` on `PATH`; the job that runs it must provide both. A different MonoSecret version fails the pin instead of silently changing the provider request sequence.
 
 ## 6. Accept the first release
 

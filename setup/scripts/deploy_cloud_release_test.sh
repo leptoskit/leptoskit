@@ -6,7 +6,7 @@
 # Runs offline with a compact checked-in cluster fixture (including a
 # server-defaulted Job/control-migrate template) and a narrow fake `kubectl`.
 # No real cluster, registry, 1Password account, or production credential is used.
-# When `setup/scripts/with_cloud_release_secrets.sh` and `monosecret` 0.5.0 are
+# When `setup/scripts/with_cloud_release_secrets.sh` and `monosecret` 0.5.4 are
 # present, also exercises the public wrapper -> rollout handoff with a stub `op`.
 set -euo pipefail
 
