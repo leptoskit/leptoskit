@@ -174,8 +174,28 @@ enum Entry {
 /// A [`PackError`] for the first rule the project breaks, or a file that
 /// can't be read.
 pub fn pack(root: &Path, options: &PackOptions) -> Result<Packed, PackError> {
+	pack_with_app_ignore(root, None, options)
+}
+
+/// Packs the build context at `root`, honouring both `root/.leptoskitignore`
+/// and (when `app_dir` names a subdirectory inside `root`)
+/// `root/<app_dir>/.leptoskitignore` scoped to paths under `app_dir`.
+///
+/// # Errors
+///
+/// A [`PackError`] for the first rule the project breaks, or a file that
+/// can't be read.
+pub fn pack_with_app_ignore(
+	root: &Path,
+	app_dir: Option<&str>,
+	options: &PackOptions,
+) -> Result<Packed, PackError> {
 	let limits = options.limits;
 	let ignore = leptoskit_ignore(root)?;
+	let app_ignore = match app_dir.filter(|dir| !dir.is_empty()) {
+		Some(dir) => Some((dir, leptoskit_ignore(&root.join(dir))?)),
+		None => None,
+	};
 	let from_git = if options.use_git {
 		git_files(root)?
 	} else {
@@ -185,7 +205,13 @@ pub fn pack(root: &Path, options: &PackOptions) -> Result<Packed, PackError> {
 		Some(listed) => listed,
 		None => walked_files(root)?,
 	};
-	listed.retain(|path| !paths::always_excluded(path) && !ignored(&ignore, path));
+	listed.retain(|path| {
+		!paths::always_excluded(path)
+			&& !ignored(&ignore, path)
+			&& !app_ignore
+				.as_ref()
+				.is_some_and(|(prefix, matcher)| ignored_under(matcher, prefix, path))
+	});
 	listed.sort_unstable();
 	listed.dedup();
 
@@ -256,6 +282,13 @@ fn leptoskit_ignore(root: &Path) -> Result<Gitignore, PackError> {
 
 fn ignored(ignore: &Gitignore, path: &str) -> bool {
 	ignore.matched_path_or_any_parents(path, false).is_ignore()
+}
+
+fn ignored_under(ignore: &Gitignore, prefix: &str, path: &str) -> bool {
+	let Some(rest) = path.strip_prefix(prefix).and_then(|s| s.strip_prefix('/')) else {
+		return false;
+	};
+	ignored(ignore, rest)
 }
 
 /// The variables that point git at a repository whatever directory it runs

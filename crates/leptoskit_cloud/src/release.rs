@@ -188,6 +188,7 @@ pub fn app_config(facts: &AppFacts) -> LeptoskitConfig {
 				url: elsewhere.then(|| REMOTE_SERVICE.to_owned()),
 				public: Some(service.public),
 				database: Some(service.database && !elsewhere),
+				share_database: Some(service.share_database && !elsewhere),
 				trust: service.isolated.then_some(ServiceTrust::Isolated),
 				..ServiceConfig::default()
 			},
@@ -218,11 +219,42 @@ pub const MAX_SERVICES: usize = 50;
 /// The most custom hostnames one environment may answer on.
 pub const MAX_DOMAINS: usize = 50;
 
+/// The most custom public route prefixes one service may declare.
+pub const MAX_SERVICE_ROUTES: usize = 32;
+
+/// The most plain environment variables one service may declare.
+pub const MAX_SERVICE_ENV: usize = 64;
+
+/// The longest relative archive path (`app_dir`, `dockerfile`, or route).
+pub const MAX_PATH_LEN: usize = 256;
+
+/// The longest toolchain string an app may report.
+pub const MAX_TOOLCHAIN_LEN: usize = 64;
+
 /// The longest name of an environment or a service.
 pub const MAX_NAME_LEN: usize = 100;
 
 /// The longest custom hostname: DNS's own limit.
 pub const MAX_DOMAIN_LEN: usize = 253;
+
+fn check_archive_rel_path(what: &str, path: &str) -> Result<(), ResolveError> {
+	if path.is_empty()
+		|| path.len() > MAX_PATH_LEN
+		|| path.starts_with('/')
+		|| path.as_bytes().get(1).is_some_and(|second| *second == b':')
+		|| path.contains(['\\', ',', '\0'])
+		|| path.chars().any(char::is_control)
+		|| path
+			.split('/')
+			.any(|segment| segment.is_empty() || segment == "." || segment == "..")
+	{
+		return Err(ResolveError(format!(
+			"{what} `{path}` must be a relative path inside the source archive"
+		)));
+	}
+
+	Ok(())
+}
 
 /// Checks `config` is no bigger than any real one before anything is made
 /// of it: resolving copies every service into every environment, so a
@@ -252,8 +284,111 @@ fn bounded(config: &DeployConfig) -> Result<(), ResolveError> {
 		Ok(())
 	}
 
+	if config.app.port == Some(0) {
+		return Err(ResolveError(
+			"`[serve] port` must be greater than zero".to_owned(),
+		));
+	}
+
+	if let Some(app_dir) = &config.app.app_dir {
+		check_archive_rel_path("`app_dir`", app_dir)?;
+	}
+
+	if let Some(dockerfile) = &config.app.dockerfile {
+		check_archive_rel_path("`[cloud] dockerfile`", dockerfile)?;
+	}
+
+	if let Some(toolchain) = &config.app.toolchain {
+		let valid = !toolchain.is_empty()
+			&& toolchain.len() <= MAX_TOOLCHAIN_LEN
+			&& toolchain
+				.bytes()
+				.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'));
+		if !valid {
+			return Err(ResolveError(format!(
+				"toolchain `{toolchain}` must be 1 to {MAX_TOOLCHAIN_LEN} ASCII letters, digits, \
+				 `.`, `-`, or `_`"
+			)));
+		}
+	}
+
 	count("`[services]`", config.app.services.len(), MAX_SERVICES)?;
 	name("`[services]`", config.app.services.keys(), MAX_NAME_LEN)?;
+	let mut seen_routes: Vec<(&str, &str)> = Vec::new();
+
+	for (svc_name, service) in &config.app.services {
+		if service.port == Some(0) {
+			return Err(ResolveError(format!(
+				"`services.{svc_name}.port` must be greater than zero"
+			)));
+		}
+
+		if service.pool == Some(0) {
+			return Err(ResolveError(format!(
+				"`services.{svc_name}.pool` must be at least 1"
+			)));
+		}
+
+		if service.database && service.share_database {
+			return Err(ResolveError(format!(
+				"`services.{svc_name}` sets both `database` and `share_database`; keep one"
+			)));
+		}
+
+		if !service.routes.is_empty() && !service.public {
+			return Err(ResolveError(format!(
+				"`services.{svc_name}` has `routes` but isn't public; set `public = true`"
+			)));
+		}
+
+		count(
+			&format!("`services.{svc_name}.routes`"),
+			service.routes.len(),
+			MAX_SERVICE_ROUTES,
+		)?;
+
+		for route in &service.routes {
+			if route.len() > MAX_PATH_LEN {
+				return Err(ResolveError(format!(
+					"`services.{svc_name}.routes` has a path longer than {MAX_PATH_LEN} characters"
+				)));
+			}
+
+			if let Some(problem) = leptoskit_config::services::route_problem(route) {
+				return Err(ResolveError(format!(
+					"`services.{svc_name}.routes`: `{route}` {problem}"
+				)));
+			}
+
+			if let Some((_, other)) = seen_routes
+				.iter()
+				.find(|(taken, _)| leptoskit_config::services::overlaps(taken, route))
+			{
+				return Err(ResolveError(format!(
+					"`services.{svc_name}.routes`: `{route}` overlaps a route of `services.{other}`"
+				)));
+			}
+
+			seen_routes.push((route.as_str(), svc_name.as_str()));
+		}
+
+		count(
+			&format!("`services.{svc_name}.env`"),
+			service.env.len(),
+			MAX_SERVICE_ENV,
+		)?;
+
+		for (key, value) in &service.env {
+			crate::config::check_name(key)
+				.map_err(|reason| ResolveError(format!("`services.{svc_name}.env`: {reason}")))?;
+			if value.len() > crate::config::MAX_VARIABLE_VALUE_LEN || value.contains('\0') {
+				return Err(ResolveError(format!(
+					"`services.{svc_name}.env.{key}` value is invalid or exceeds the size limit"
+				)));
+			}
+		}
+	}
+
 	count(
 		"`[cloud.environments]`",
 		config.cloud.environments.len(),
@@ -359,6 +494,17 @@ pub struct PlannedProcess {
 	/// it starts with `DATABASE_URL` as a secret.
 	#[serde(default)]
 	pub postgres: bool,
+	/// Extra public path prefixes routed to this service, beyond
+	/// `/_leptoskit/services/<name>/`.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub routes: Vec<String>,
+	/// Plain environment variables declared under `[services.<name>] env`.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub env: BTreeMap<String, String>,
+	/// Optional database pool connection cap declared under
+	/// `[services.<name>] pool`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub pool: Option<u32>,
 }
 
 /// The managed Postgres database a plan's environment has.
@@ -425,6 +571,18 @@ pub enum PlanError {
 		 service a Postgres database of its own yet"
 	)]
 	ServiceDatabase { name: String },
+	/// An isolated service asks to share the app's database.
+	#[error(
+		"isolated_shared_database: `{name}` has `share_database = true` and `trust = \
+		 \"isolated\"`; only `first-party` services may share the app's database"
+	)]
+	IsolatedSharedDatabase { name: String },
+	/// A service asks to share the app's database when the app has no database.
+	#[error(
+		"shared_database_without_db: `{name}` has `share_database = true`, but the app has no \
+		 `[db]`"
+	)]
+	SharedDatabaseWithoutDb { name: String },
 	/// An isolated service is public, and stripping cookies on its route
 	/// comes later.
 	#[error(
@@ -524,38 +682,13 @@ pub fn plan(
 	)];
 	processes[0].postgres = postgres.is_some();
 
-	for (name, service) in &resolved.services {
-		if name == APP || !is_dns_label(name) {
-			return Err(PlanError::ServiceName { name: name.clone() });
-		}
-
-		let declared = facts.services.get(name).cloned().unwrap_or_default();
-
-		if declared.public && declared.isolated {
-			return Err(PlanError::IsolatedPublicService { name: name.clone() });
-		}
-
-		if sqlite && service.database {
-			return Err(PlanError::SqliteShared { name: name.clone() });
-		}
-
-		if postgres.is_some() && service.database {
-			return Err(PlanError::ServiceDatabase { name: name.clone() });
-		}
-
-		let scale = stored
-			.and_then(|stored| stored.services.get(name).copied())
-			.unwrap_or_else(|| from_resolved(service.process));
-		processes.push(planned(
-			name,
-			ProcessKind::Service,
-			scale,
-			declared.public,
-			false,
-			cluster,
-			&mut fine_print,
-		));
-	}
+	processes.extend(plan_services(
+		resolved,
+		stored,
+		facts,
+		cluster,
+		&mut fine_print,
+	)?);
 
 	let notifications = hosted_notifications(facts, cluster)?;
 
@@ -628,6 +761,77 @@ pub fn plan(
 		notifications,
 		fine_print,
 	})
+}
+
+fn plan_services(
+	resolved: &ResolvedEnvironment,
+	stored: Option<&EnvironmentScale>,
+	facts: &AppFacts,
+	cluster: &ClusterFacts,
+	fine_print: &mut Vec<String>,
+) -> Result<Vec<PlannedProcess>, PlanError> {
+	let sqlite = matches!(resolved.database, ResolvedDatabase::Sqlite { .. });
+	let has_postgres = matches!(resolved.database, ResolvedDatabase::Postgres { .. });
+	let mut services = Vec::with_capacity(resolved.services.len());
+
+	for (name, service) in &resolved.services {
+		if name == APP || !is_dns_label(name) {
+			return Err(PlanError::ServiceName { name: name.clone() });
+		}
+
+		let declared = facts.services.get(name).cloned().unwrap_or_default();
+		let share_database = service.share_database || declared.share_database;
+
+		if declared.public && declared.isolated {
+			return Err(PlanError::IsolatedPublicService { name: name.clone() });
+		}
+
+		if share_database {
+			if declared.isolated {
+				return Err(PlanError::IsolatedSharedDatabase { name: name.clone() });
+			}
+
+			if sqlite {
+				return Err(PlanError::SqliteShared { name: name.clone() });
+			}
+
+			if !has_postgres {
+				return Err(PlanError::SharedDatabaseWithoutDb { name: name.clone() });
+			}
+		}
+
+		if sqlite && service.database {
+			return Err(PlanError::SqliteShared { name: name.clone() });
+		}
+
+		if has_postgres && service.database {
+			return Err(PlanError::ServiceDatabase { name: name.clone() });
+		}
+
+		let scale = stored
+			.and_then(|stored| stored.services.get(name).copied())
+			.unwrap_or_else(|| from_resolved(service.process));
+		let mut process = planned(
+			name,
+			ProcessKind::Service,
+			scale,
+			declared.public,
+			false,
+			cluster,
+			fine_print,
+		);
+		process.postgres = share_database && has_postgres;
+		process.pool = share_database.then_some(declared.pool).flatten();
+		process.routes = if declared.public {
+			declared.routes
+		} else {
+			Vec::new()
+		};
+		process.env = declared.env;
+		services.push(process);
+	}
+
+	Ok(services)
 }
 
 /// The hosted notifications `facts` declare, when the cluster can serve
@@ -731,6 +935,9 @@ fn planned(
 		routed,
 		sqlite,
 		postgres: false,
+		routes: Vec::new(),
+		env: BTreeMap::new(),
+		pool: None,
 	}
 }
 
@@ -851,6 +1058,13 @@ pub fn spec(
 		(Some(planned), Some(hub), Some(tenant)) => Some((planned, hub, tenant)),
 		(Some(_), ..) => return Err(SpecBuildError::NoNotifications),
 	};
+	let public_origin = format!(
+		"https://{}",
+		target
+			.domains
+			.first()
+			.map_or(target.hostname, String::as_str)
+	);
 
 	for planned in &plan.processes {
 		let facts = output
@@ -861,26 +1075,7 @@ pub fn spec(
 				name: planned.name.clone(),
 			})?;
 		let image = facts.image.as_ref().unwrap_or(&output.image);
-		// What the cloud sets comes last, so nothing the environment holds
-		// stands in for it; `config::check_name` refuses those names too.
-		let mut env = target.variables.clone();
-		env.insert(
-			"LEPTOSKIT_ENVIRONMENT".to_owned(),
-			target.environment.environment.slug.clone(),
-		);
-		env.insert(
-			"LEPTOSKIT_DEPLOYMENT".to_owned(),
-			target.deployment.to_string(),
-		);
-
-		if let Some(issuer) = target.platform {
-			env.insert(PLATFORM_ISSUER.to_owned(), issuer.to_owned());
-			env.insert(
-				PLATFORM_AUDIENCE.to_owned(),
-				target.environment.environment.id.to_string(),
-			);
-			env.insert(PLATFORM_NAME.to_owned(), PLATFORM_NAME_VALUE.to_owned());
-		}
+		let mut env = build_process_env(plan, planned, facts.port, target, &public_origin);
 		let mut volumes = Vec::new();
 
 		if planned.sqlite {
@@ -900,28 +1095,7 @@ pub fn spec(
 			.collect();
 
 		if planned.postgres {
-			// The address holds the role's password, so it is a secret:
-			// named here, and given to the cluster's worker with the
-			// release it claims.
-			env.remove(DATABASE_URL);
-			secret_env.insert(DATABASE_URL.to_owned(), DATABASE_URL.to_owned());
-
-			if !env.contains_key(DB_MAX_CONNECTIONS)
-				&& !secret_env.contains_key(DB_MAX_CONNECTIONS)
-				&& let Some(planned_db) = &plan.postgres
-			{
-				let shard_name = target.database_shard.or(planned_db.shard.as_deref());
-				let pooled_shared = target
-					.cluster
-					.postgres
-					.as_ref()
-					.and_then(|server| server.resolve_shard(shard_name))
-					.is_some_and(|resolved| resolved.pooler_host.is_some());
-				env.insert(
-					DB_MAX_CONNECTIONS.to_owned(),
-					default_db_max_connections(planned_db.size, pooled_shared).to_string(),
-				);
-			}
+			apply_postgres_env(plan, planned, target, &mut env, &mut secret_env);
 		}
 
 		if let (ProcessKind::App, Some(hub)) = (planned.kind, &hub) {
@@ -958,29 +1132,7 @@ pub fn spec(
 		});
 
 		if planned.routed {
-			routes.push(Route {
-				hostname: target.hostname.to_owned(),
-				path_prefix: match planned.kind {
-					ProcessKind::App => "/".to_owned(),
-					ProcessKind::Service => service_prefix(&planned.name),
-				},
-				process: planned.name.clone(),
-				strip_cookies: false,
-				tls: Tls::Wildcard,
-			});
-
-			for domain in target.domains {
-				routes.push(Route {
-					hostname: domain.clone(),
-					path_prefix: match planned.kind {
-						ProcessKind::App => "/".to_owned(),
-						ProcessKind::Service => service_prefix(&planned.name),
-					},
-					process: planned.name.clone(),
-					strip_cookies: false,
-					tls: Tls::Issued,
-				});
-			}
+			push_process_routes(planned, target, &mut routes);
 		}
 	}
 
@@ -1007,6 +1159,130 @@ pub fn spec(
 	};
 	spec.validate()?;
 	Ok(spec)
+}
+
+fn build_process_env(
+	plan: &Plan,
+	planned: &PlannedProcess,
+	port: u16,
+	target: &SpecTarget<'_>,
+	public_origin: &str,
+) -> BTreeMap<String, String> {
+	// Environment-wide variables come first, then per-service static
+	// variables from `[services.<name>.env]`, and finally what the cloud
+	// sets itself, so nothing stands in for cloud-managed values;
+	// `config::check_name` refuses those names too.
+	let mut env = target.variables.clone();
+	env.extend(planned.env.clone());
+	env.insert("PORT".to_owned(), port.to_string());
+	env.insert(
+		"LEPTOSKIT_ENVIRONMENT".to_owned(),
+		target.environment.environment.slug.clone(),
+	);
+	env.insert(
+		"LEPTOSKIT_DEPLOYMENT".to_owned(),
+		target.deployment.to_string(),
+	);
+	env.insert(
+		"LEPTOSKIT_PUBLIC_ORIGIN".to_owned(),
+		public_origin.to_owned(),
+	);
+
+	match planned.kind {
+		ProcessKind::App => {
+			for service in plan
+				.processes
+				.iter()
+				.filter(|process| process.kind == ProcessKind::Service)
+			{
+				let segment = leptoskit_config::services::env_segment(&service.name);
+				env.insert(
+					format!("LEPTOSKIT_SERVICE_{segment}_URL"),
+					format!("http://{}", service.name),
+				);
+			}
+		}
+		ProcessKind::Service => {
+			env.insert("LEPTOSKIT_SERVICE_NAME".to_owned(), planned.name.clone());
+			env.insert(
+				"LEPTOSKIT_SERVICE_ADDR".to_owned(),
+				format!("0.0.0.0:{port}"),
+			);
+			env.insert("LEPTOSKIT_APP_URL".to_owned(), format!("http://{APP}"));
+		}
+	}
+
+	if let Some(issuer) = target.platform {
+		env.insert(PLATFORM_ISSUER.to_owned(), issuer.to_owned());
+		env.insert(
+			PLATFORM_AUDIENCE.to_owned(),
+			target.environment.environment.id.to_string(),
+		);
+		env.insert(PLATFORM_NAME.to_owned(), PLATFORM_NAME_VALUE.to_owned());
+	}
+
+	env
+}
+
+fn apply_postgres_env(
+	plan: &Plan,
+	planned: &PlannedProcess,
+	target: &SpecTarget<'_>,
+	env: &mut BTreeMap<String, String>,
+	secret_env: &mut BTreeMap<String, String>,
+) {
+	// The address holds the role's password, so it is a secret:
+	// named here, and given to the cluster's worker with the
+	// release it claims.
+	env.remove(DATABASE_URL);
+	secret_env.insert(DATABASE_URL.to_owned(), DATABASE_URL.to_owned());
+
+	if !env.contains_key(DB_MAX_CONNECTIONS)
+		&& !secret_env.contains_key(DB_MAX_CONNECTIONS)
+		&& let Some(planned_db) = &plan.postgres
+	{
+		let shard_name = target.database_shard.or(planned_db.shard.as_deref());
+		let pooled_shared = target
+			.cluster
+			.postgres
+			.as_ref()
+			.and_then(|server| server.resolve_shard(shard_name))
+			.is_some_and(|resolved| resolved.pooler_host.is_some());
+		let default_pool = default_db_max_connections(planned_db.size, pooled_shared);
+		let max_connections = planned
+			.pool
+			.map_or(default_pool, |requested| requested.min(default_pool));
+		env.insert(DB_MAX_CONNECTIONS.to_owned(), max_connections.to_string());
+	}
+}
+
+fn push_process_routes(planned: &PlannedProcess, target: &SpecTarget<'_>, routes: &mut Vec<Route>) {
+	let prefixes: Vec<String> = match planned.kind {
+		ProcessKind::App => vec!["/".to_owned()],
+		ProcessKind::Service => std::iter::once(service_prefix(&planned.name))
+			.chain(planned.routes.iter().cloned())
+			.collect(),
+	};
+
+	for path_prefix in prefixes {
+		routes.push(Route {
+			hostname: target.hostname.to_owned(),
+			path_prefix: path_prefix.clone(),
+			process: planned.name.clone(),
+			strip_cookies: false,
+			tls: Tls::Wildcard,
+		});
+
+		for domain in target.domains {
+			routes.push(Route {
+				hostname: domain.clone(),
+				path_prefix: path_prefix.clone(),
+				process: planned.name.clone(),
+				strip_cookies: false,
+				tls: Tls::Issued,
+			});
+		}
+	}
 }
 
 fn spec_database(
@@ -2265,5 +2541,194 @@ mod tests {
 			error.starts_with("invalid_config: cloud.database.backups"),
 			"{error}"
 		);
+	}
+
+	fn companion_process_fact(name: &str, port: u16) -> ProcessFacts {
+		ProcessFacts {
+			name: name.to_owned(),
+			image: None,
+			command: Vec::new(),
+			args: Vec::new(),
+			port,
+			ready_path: "/readyz".to_owned(),
+			live_path: "/healthz".to_owned(),
+		}
+	}
+
+	#[test]
+	fn companion_service_shares_postgres_routes_and_env() {
+		let mut facts = AppFacts {
+			database: Some(DatabaseDialect::Postgres),
+			port: Some(8080),
+			app_dir: Some("services/cloud".to_owned()),
+			dockerfile: Some("services/cloud/Dockerfile".to_owned()),
+			toolchain: Some("1.96.0".to_owned()),
+			..AppFacts::default()
+		};
+		facts.services.insert(
+			"convert".to_owned(),
+			ServiceFacts {
+				public: true,
+				share_database: true,
+				port: Some(8081),
+				routes: vec!["/v1/convert".to_owned()],
+				env: BTreeMap::from([("CANVIST_ROLE".to_owned(), "convert".to_owned())]),
+				pool: Some(2),
+				..ServiceFacts::default()
+			},
+		);
+		let (_, config) = reported(
+			"[app]\nname = \"canvist_cloud\"\n[serve]\nport = 8080\n[db]\ndialect = \
+			 \"postgres\"\n[services.convert]\npackage = \"canvist_cloud\"\nport = 8081\npublic = \
+			 true\nroutes = [\"/v1/convert\"]\nshare_database = true\n[cloud]\nproject = \
+			 \"canvist-cloud\"\n[cloud.environments.production]\nmin = 1\n[cloud.environments.production.services.convert]\nmin = 1\nmax = 3\n",
+			facts,
+		);
+		let resolved = super::resolve(&config, "production").expect("resolves");
+		let cluster = ClusterFacts {
+			postgres: Some(server()),
+			..WAKES
+		};
+		let plan = plan(&resolved, None, &config.app, &cluster).expect("plans");
+		let convert_plan = plan.processes.iter().find(|p| p.name == "convert").unwrap();
+		assert!(convert_plan.postgres);
+		assert_eq!(convert_plan.routes, vec!["/v1/convert"]);
+		assert_eq!(
+			convert_plan.env.get("CANVIST_ROLE").map(String::as_str),
+			Some("convert")
+		);
+
+		let build_output = BuildServerOutput {
+			image: BuiltImage {
+				repository: "registry.internal/org/proj".to_owned(),
+				digest: digest('a'),
+			},
+			processes: vec![
+				companion_process_fact("app", 8080),
+				companion_process_fact("convert", 8081),
+			],
+			web_assets: None,
+			migrations: Vec::new(),
+			steps: Vec::new(),
+		};
+		let domains = ["cloud.canvist.dev".to_owned()];
+		let spec = spec(
+			&plan,
+			&build_output,
+			&SpecTarget {
+				environment: environment(),
+				deployment: 1,
+				hostname: "canvist-cloud-canvist.leptoskit.app",
+				cluster: &cluster,
+				variables: &BTreeMap::from([("CANVIST_LOG_FORMAT".to_owned(), "json".to_owned())]),
+				secrets: &["CANVIST_TOKEN_SECRET".to_owned()],
+				domains: &domains,
+				notifications: None,
+				database_shard: None,
+				platform: None,
+			},
+		)
+		.expect("spec");
+
+		let app = spec.processes.iter().find(|p| p.name == "app").unwrap();
+		assert_eq!(app.port, 8080);
+		assert_eq!(app.env.get("PORT").map(String::as_str), Some("8080"));
+		assert_eq!(
+			app.env.get("LEPTOSKIT_PUBLIC_ORIGIN").map(String::as_str),
+			Some("https://cloud.canvist.dev")
+		);
+		assert_eq!(
+			app.env
+				.get("LEPTOSKIT_SERVICE_CONVERT_URL")
+				.map(String::as_str),
+			Some("http://convert")
+		);
+
+		let convert = spec.processes.iter().find(|p| p.name == "convert").unwrap();
+		assert_eq!(convert.port, 8081);
+		for (key, expected) in [
+			("PORT", "8081"),
+			("CANVIST_ROLE", "convert"),
+			("CANVIST_LOG_FORMAT", "json"),
+			("LEPTOSKIT_SERVICE_NAME", "convert"),
+			("LEPTOSKIT_SERVICE_ADDR", "0.0.0.0:8081"),
+			("LEPTOSKIT_APP_URL", "http://app"),
+			(DB_MAX_CONNECTIONS, "2"),
+		] {
+			assert_eq!(
+				convert.env.get(key).map(String::as_str),
+				Some(expected),
+				"{key}"
+			);
+		}
+		assert_eq!(
+			convert.secret_env.get(DATABASE_URL).map(String::as_str),
+			Some(DATABASE_URL)
+		);
+
+		let convert_routes: Vec<(&str, &str)> = spec
+			.routes
+			.iter()
+			.filter(|route| route.process == "convert")
+			.map(|route| (route.hostname.as_str(), route.path_prefix.as_str()))
+			.collect();
+		assert_eq!(
+			convert_routes,
+			[
+				(
+					"canvist-cloud-canvist.leptoskit.app",
+					"/_leptoskit/services/convert/"
+				),
+				("cloud.canvist.dev", "/_leptoskit/services/convert/"),
+				("canvist-cloud-canvist.leptoskit.app", "/v1/convert"),
+				("cloud.canvist.dev", "/v1/convert"),
+			]
+		);
+	}
+
+	#[test]
+	fn bounded_rejects_reserved_service_env_and_overlapping_routes() {
+		let mut facts = AppFacts::default();
+		facts.services.insert(
+			"worker".to_owned(),
+			ServiceFacts {
+				env: BTreeMap::from([("PORT".to_owned(), "9000".to_owned())]),
+				..ServiceFacts::default()
+			},
+		);
+		let (_, config) = reported(
+			"[app]\nname = \"notes\"\n[cloud]\nproject = \"notes\"\n",
+			facts,
+		);
+		let error = super::resolve(&config, "production")
+			.unwrap_err()
+			.to_string();
+		assert!(error.contains("PORT"), "{error}");
+
+		let mut overlap = AppFacts::default();
+		overlap.services.insert(
+			"a".to_owned(),
+			ServiceFacts {
+				public: true,
+				routes: vec!["/v1/convert".to_owned()],
+				..ServiceFacts::default()
+			},
+		);
+		overlap.services.insert(
+			"b".to_owned(),
+			ServiceFacts {
+				public: true,
+				routes: vec!["/v1/convert/html".to_owned()],
+				..ServiceFacts::default()
+			},
+		);
+		let (_, config) = reported(
+			"[app]\nname = \"notes\"\n[cloud]\nproject = \"notes\"\n",
+			overlap,
+		);
+		let error = super::resolve(&config, "production")
+			.unwrap_err()
+			.to_string();
+		assert!(error.contains("overlaps"), "{error}");
 	}
 }

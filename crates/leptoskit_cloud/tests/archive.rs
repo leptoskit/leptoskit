@@ -229,6 +229,47 @@ fn leptoskitignore_leaves_out_more() {
 }
 
 #[test]
+fn app_scoped_leptoskitignore_applies_inside_monorepo_context() {
+	let root = tempfile::tempdir().unwrap();
+	write(
+		root.path(),
+		"Cargo.toml",
+		"[workspace]\nmembers = [\"services/cloud\"]\n",
+	);
+	write(root.path(), ".leptoskitignore", "unused/\n");
+	write(root.path(), "unused/secret.keystore", "ignored\n");
+	write(
+		root.path(),
+		"services/cloud/leptoskit.toml",
+		"[app]\nname = \"cloud\"\n",
+	);
+	write(root.path(), "services/cloud/.leptoskitignore", "scratch/\n");
+	write(root.path(), "services/cloud/scratch/tmp.txt", "ignored\n");
+	write(root.path(), "scratch/keep.txt", "kept outside app_dir\n");
+
+	let archive = leptoskit_cloud::archive::pack_with_app_ignore(
+		root.path(),
+		Some("services/cloud"),
+		&walk(),
+	)
+	.expect("packs monorepo context");
+	assert!(archive.files.contains(&"Cargo.toml".to_owned()));
+	assert!(
+		archive
+			.files
+			.contains(&"services/cloud/leptoskit.toml".to_owned())
+	);
+	assert!(archive.files.contains(&"scratch/keep.txt".to_owned()));
+	assert!(!archive.files.iter().any(|p| p.starts_with("unused/")));
+	assert!(
+		!archive
+			.files
+			.iter()
+			.any(|p| p.starts_with("services/cloud/scratch/"))
+	);
+}
+
+#[test]
 fn secret_files_are_refused_unless_ignored() {
 	let root = project();
 	write(root.path(), ".env", "TOKEN=secret\n");

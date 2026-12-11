@@ -1158,7 +1158,11 @@ pub(crate) async fn deploy(
 				archive_key: key,
 				digest,
 				size,
-				toolchain: TOOLCHAIN.to_owned(),
+				toolchain: config
+					.app
+					.toolchain
+					.clone()
+					.unwrap_or_else(|| TOOLCHAIN.to_owned()),
 				targets: project.detected_targets.0.clone(),
 				image_repository: format!(
 					"{}/{}/{}",
@@ -2672,7 +2676,7 @@ pub(crate) async fn build_finished(
 				return Ok(());
 			}
 
-			built(tx, changing, output, issuer).await
+			Box::pin(built(tx, changing, output, issuer)).await
 		}
 		BuildOutcome::Failed { reason, steps } => {
 			changing.steps(&LineKind::Server, steps.clone());

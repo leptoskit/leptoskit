@@ -55,6 +55,8 @@ pub use pack::Packed;
 #[cfg(feature = "archive")]
 pub use pack::pack;
 #[cfg(feature = "archive")]
+pub use pack::pack_with_app_ignore;
+#[cfg(feature = "archive")]
 pub use unpack::UnpackError;
 #[cfg(feature = "archive")]
 pub use unpack::Unpacked;

@@ -1429,6 +1429,13 @@
 			"description": "`LeptosKit` Cloud: where the app runs and how big. `lk deploy` deploys to\nthe cloud while `project` is set.",
 			"type": "object",
 			"properties": {
+				"context": {
+					"description": "Directory packed as the container build context, relative to the\ndirectory holding `leptoskit.toml` (such as `\"../..\"` in a monorepo).\nWhen omitted for a nested Cargo workspace crate, `lk cloud deploy`\npacks from the workspace root automatically.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"database": {
 					"description": "The database every environment gets when the app has `[db]`.",
 					"anyOf": [
@@ -1438,6 +1445,13 @@
 						{
 							"type": "null"
 						}
+					]
+				},
+				"dockerfile": {
+					"description": "Path to the `Dockerfile` to build, relative to the build context root\n(such as `\"services/cloud/Dockerfile\"`). Defaults to `Dockerfile` in\nthe app directory or build context root.",
+					"type": [
+						"string",
+						"null"
 					]
 				},
 				"environments": {
@@ -5471,6 +5485,13 @@
 						{
 							"type": "null"
 						}
+					]
+				},
+				"share_database": {
+					"description": "Whether a `first-party` service shares the app's own managed database\n(receiving the same `DATABASE_URL` as the app) instead of provisioning\na separate database of its own.",
+					"type": [
+						"boolean",
+						"null"
 					]
 				},
 				"tag": {

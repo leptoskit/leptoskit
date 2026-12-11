@@ -95,6 +95,11 @@ pub struct ServiceConfig {
 	/// `[db] dialect` names, or SQLite when the app has no `[db]`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub database: Option<bool>,
+	/// Whether a `first-party` service shares the app's own managed database
+	/// (receiving the same `DATABASE_URL` as the app) instead of provisioning
+	/// a separate database of its own.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub share_database: Option<bool>,
 	/// The most connections the service's database pool opens. Every
 	/// process's pools, across replicas, share the database server's limit.
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -149,6 +154,8 @@ pub struct ServiceManifest {
 	pub routes: Option<Vec<String>>,
 	/// Whether the service gets a database of its own.
 	pub database: Option<bool>,
+	/// Whether a `first-party` service shares the app's own database.
+	pub share_database: Option<bool>,
 	/// The most connections the service's database pool opens.
 	pub pool: Option<u32>,
 	/// Plain values set on the service.
@@ -256,6 +263,10 @@ impl ServiceSource {
 
 /// A service's settings once its manifest and `leptoskit.toml` are merged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each flag mirrors one `[services.<name>]` boolean in leptoskit.toml"
+)]
 pub struct ResolvedService {
 	/// The service's name, the key of its `[services.<name>]` table.
 	pub name: String,
@@ -273,6 +284,9 @@ pub struct ResolvedService {
 	pub routes: Vec<String>,
 	/// Whether it has a database of its own.
 	pub database: bool,
+	/// Whether a `first-party` service shares the app's own managed database.
+	#[serde(default)]
+	pub share_database: bool,
 	/// The most connections its database pool opens, when set.
 	pub pool: Option<u32>,
 	/// How far the app trusts it with its origin.
@@ -357,6 +371,10 @@ impl ResolvedService {
 			public: config.public.or(manifest.public).unwrap_or(false),
 			routes: pick(&config.routes, &manifest.routes),
 			database: config.database.or(manifest.database).unwrap_or(false),
+			share_database: config
+				.share_database
+				.or(manifest.share_database)
+				.unwrap_or(false),
 			pool: config.pool.or(manifest.pool),
 			trust,
 			// Only the app decides who a service may know, so a manifest
@@ -537,6 +555,7 @@ impl ServiceConfig {
 				("features", self.features.is_some()),
 				("port", self.port.is_some()),
 				("database", self.database.is_some()),
+				("share_database", self.share_database.is_some()),
 				("pool", self.pool.is_some()),
 				("env", !self.env.is_empty()),
 				("secrets", self.secrets.is_some()),
@@ -568,6 +587,27 @@ impl ServiceConfig {
 			if !parsed.is_some_and(|url| matches!(url.scheme(), "http" | "https")) {
 				return Some(format!(
 					"services.{name}.url must be an http or https URL, not `{url}`"
+				));
+			}
+		}
+
+		if self.database == Some(true) && self.share_database == Some(true) {
+			return Some(format!(
+				"services.{name}: set either `database = true` or `share_database = true`, not \
+				 both"
+			));
+		}
+
+		if self.share_database == Some(true) {
+			let trust = self.trust.unwrap_or(match source {
+				ServiceSource::Package { .. } => ServiceTrust::FirstParty,
+				_ => ServiceTrust::Isolated,
+			});
+
+			if trust == ServiceTrust::Isolated {
+				return Some(format!(
+					"services.{name}.share_database: only `first-party` services may share the \
+					 app's database; remove `share_database` or set `trust = \"first-party\"`"
 				));
 			}
 		}
@@ -709,7 +749,8 @@ fn unknown_placeholder(value: &str) -> Option<String> {
 }
 
 /// What's wrong with one route prefix on its own.
-fn route_problem(route: &str) -> Option<&'static str> {
+#[must_use]
+pub fn route_problem(route: &str) -> Option<&'static str> {
 	if !route.starts_with('/') {
 		return Some("must start with `/`");
 	}
@@ -803,6 +844,21 @@ pub fn check_resolved(services: &[ResolvedService], serve_port: u16) -> Result<(
 			));
 		}
 
+		if service.database && service.share_database {
+			return Err(format!(
+				"services.{}: set either `database = true` or `share_database = true`, not both",
+				service.name
+			));
+		}
+
+		if service.share_database && service.trust == ServiceTrust::Isolated {
+			return Err(format!(
+				"services.{}.share_database: only `first-party` services may share the app's \
+				 database; remove `share_database` or set `trust = \"first-party\"`",
+				service.name
+			));
+		}
+
 		if service.source.is_process() && service.port.is_none() {
 			return Err(format!(
 				"services.{} has no port: set `port` in its table, or in the service's \
@@ -811,7 +867,9 @@ pub fn check_resolved(services: &[ResolvedService], serve_port: u16) -> Result<(
 			));
 		}
 
-		if !service.source.is_process() && (service.database || !service.volumes.is_empty()) {
+		if !service.source.is_process()
+			&& (service.database || service.share_database || !service.volumes.is_empty())
+		{
 			return Err(format!(
 				"services.{} is remote, so it can't have a database or volumes here",
 				service.name

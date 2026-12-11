@@ -325,7 +325,9 @@ async fn build_and_push(
 	);
 	let cache_scope = cache_scope(request);
 	let remote_cache = validate_inputs(args, source, &push_tag, &cache_scope)?;
-	let dockerfile = ensure_dockerfile(args, request, source, steps).await?;
+	let resolved_dockerfile = ensure_dockerfile(args, request, source, steps).await?;
+	let has_service_binaries = resolved_dockerfile.has_service_binaries;
+	let dockerfile = resolved_dockerfile.path;
 	let resolved = resolve_backend(args.backend)?;
 
 	if matches!(resolved, ResolvedBackend::Docker) && args.insecure_registry {
@@ -442,12 +444,13 @@ async fn build_and_push(
 		})
 	};
 
-	Ok(build_server_output_with_assets(
+	Ok(build_server_output_for_processes(
 		request,
 		digest,
 		args.port,
 		steps.clone(),
 		web_assets,
+		has_service_binaries,
 	))
 }
 
@@ -1453,22 +1456,121 @@ fn elapsed_millis(started: Instant) -> u64 {
 	u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+#[derive(Debug)]
+struct ResolvedDockerfile {
+	path: PathBuf,
+	has_service_binaries: bool,
+}
+
+fn resolve_source_rel_path(source: &Path, label: &str, raw: &str) -> Result<PathBuf, String> {
+	if raw.is_empty()
+		|| raw.starts_with('/')
+		|| raw.as_bytes().get(1).is_some_and(|second| *second == b':')
+		|| raw.contains(['\\', ',', '\0'])
+		|| raw.chars().any(char::is_control)
+		|| raw
+			.split('/')
+			.any(|segment| segment.is_empty() || segment == "." || segment == "..")
+	{
+		return Err(format!(
+			"{label} `{raw}` must be a relative path inside the source archive"
+		));
+	}
+
+	let mut current = source.to_path_buf();
+	for segment in raw.split('/') {
+		current.push(segment);
+		if let Ok(meta) = std::fs::symlink_metadata(&current)
+			&& meta.file_type().is_symlink()
+		{
+			return Err(format!("{label} `{raw}` must not traverse symlinks"));
+		}
+	}
+
+	Ok(current)
+}
+
+async fn dockerfile_has_service_binaries(path: &Path) -> bool {
+	let Ok(file) = tokio::fs::File::open(path).await else {
+		return false;
+	};
+	let mut bytes = Vec::new();
+	if file.take(64 * 1024).read_to_end(&mut bytes).await.is_err() {
+		return false;
+	}
+	String::from_utf8_lossy(&bytes).contains("/app/services")
+}
+
 async fn ensure_dockerfile(
 	args: &BuildAppArgs,
 	request: &BuildRequest,
 	source: &Path,
 	steps: &mut Vec<BuildStep>,
-) -> Result<PathBuf, String> {
-	let existing = source.join("Dockerfile");
+) -> Result<ResolvedDockerfile, String> {
+	let app_root = match request.app.app_dir.as_deref() {
+		Some(rel) => {
+			let dir = resolve_source_rel_path(source, "app_dir", rel)?;
+			let meta = tokio::fs::symlink_metadata(&dir)
+				.await
+				.map_err(|error| format!("configured app directory `{rel}` is missing: {error}"))?;
+			if !meta.file_type().is_dir() {
+				return Err(format!(
+					"configured app directory `{rel}` must be a directory, not a file or symlink"
+				));
+			}
+			dir
+		}
+		None => source.to_path_buf(),
+	};
 
-	if let Ok(meta) = tokio::fs::symlink_metadata(&existing).await {
+	if let Some(rel) = request.app.dockerfile.as_deref() {
+		let candidate = resolve_source_rel_path(source, "Dockerfile", rel)?;
+		let meta = tokio::fs::symlink_metadata(&candidate).await.map_err(|_| {
+			format!("configured Dockerfile `{rel}` was not found in source archive")
+		})?;
+		if !meta.file_type().is_file() {
+			return Err(format!(
+				"configured Dockerfile `{rel}` must be a regular file, not a symlink or directory"
+			));
+		}
+		let has_service_binaries = dockerfile_has_service_binaries(&candidate).await;
+		return Ok(ResolvedDockerfile {
+			path: candidate,
+			has_service_binaries,
+		});
+	}
+
+	let app_dockerfile = app_root.join("Dockerfile");
+	if let Ok(meta) = tokio::fs::symlink_metadata(&app_dockerfile).await {
 		if meta.file_type().is_file() {
-			return Ok(existing);
+			let has_service_binaries = dockerfile_has_service_binaries(&app_dockerfile).await;
+			return Ok(ResolvedDockerfile {
+				path: app_dockerfile,
+				has_service_binaries,
+			});
 		}
 
 		return Err(
 			"repository Dockerfile must be a regular file, not a symlink or directory".to_owned(),
 		);
+	}
+
+	if app_root != source {
+		let root_dockerfile = source.join("Dockerfile");
+		if let Ok(meta) = tokio::fs::symlink_metadata(&root_dockerfile).await {
+			if meta.file_type().is_file() {
+				let has_service_binaries = dockerfile_has_service_binaries(&root_dockerfile).await;
+				return Ok(ResolvedDockerfile {
+					path: root_dockerfile,
+					has_service_binaries,
+				});
+			}
+
+			return Err(
+				"repository Dockerfile must be a regular file, not a symlink or directory"
+					.to_owned(),
+			);
+		}
 	}
 
 	let started = Instant::now();
@@ -1489,14 +1591,14 @@ async fn ensure_dockerfile(
 	let generated = tokio::process::Command::new(&command.program)
 		.kill_on_drop(true)
 		.args(&command.args)
-		.current_dir(source)
+		.current_dir(&app_root)
 		.status()
 		.await;
 	let millis = elapsed_millis(started);
 
 	if let Ok(status) = generated
 		&& status.success()
-		&& tokio::fs::symlink_metadata(&existing)
+		&& tokio::fs::symlink_metadata(&app_dockerfile)
 			.await
 			.is_ok_and(|meta| meta.file_type().is_file())
 	{
@@ -1506,13 +1608,17 @@ async fn ensure_dockerfile(
 			cached_percent: None,
 		});
 
-		return Ok(existing);
+		return Ok(ResolvedDockerfile {
+			path: app_dockerfile,
+			has_service_binaries: true,
+		});
 	}
 
-	let locked = source.join("Cargo.lock").is_file();
+	let app_port = request.app.port.unwrap_or(args.port);
+	let locked = source.join("Cargo.lock").is_file() || app_root.join("Cargo.lock").is_file();
 	let fallback =
-		render_fallback_dockerfile(&request.toolchain, args.port, locked, &cache_scope(request));
-	tokio::fs::write(&existing, fallback)
+		render_fallback_dockerfile(&request.toolchain, app_port, locked, &cache_scope(request));
+	tokio::fs::write(&app_dockerfile, fallback)
 		.await
 		.map_err(|error| format!("couldn't write fallback Dockerfile: {error}"))?;
 	steps.push(BuildStep {
@@ -1521,7 +1627,10 @@ async fn ensure_dockerfile(
 		cached_percent: None,
 	});
 
-	Ok(existing)
+	Ok(ResolvedDockerfile {
+		path: app_dockerfile,
+		has_service_binaries: false,
+	})
 }
 
 /// What one project's `BuildKit` caches are named by: the S3 cache's name and
@@ -1642,12 +1751,28 @@ pub fn build_server_output_with_assets(
 	steps: Vec<BuildStep>,
 	web_assets: Option<WebAssets>,
 ) -> BuildServerOutput {
+	build_server_output_for_processes(request, digest, port, steps, web_assets, false)
+}
+
+/// Constructs the [`BuildServerOutput`] for a built image, setting
+/// `/app/services/<name>` commands for local services when the Dockerfile
+/// packages per-service binaries under `/app/services`.
+#[must_use]
+pub fn build_server_output_for_processes(
+	request: &BuildRequest,
+	digest: Digest,
+	port: u16,
+	steps: Vec<BuildStep>,
+	web_assets: Option<WebAssets>,
+	has_service_binaries: bool,
+) -> BuildServerOutput {
+	let app_port = request.app.port.unwrap_or(port);
 	let mut processes = vec![ProcessFacts {
 		name: "app".to_owned(),
 		image: None,
 		command: Vec::new(),
 		args: Vec::new(),
-		port,
+		port: app_port,
 		ready_path: "/readyz".to_owned(),
 		live_path: "/healthz".to_owned(),
 	}];
@@ -1662,9 +1787,13 @@ pub fn build_server_output_with_assets(
 		processes.push(ProcessFacts {
 			name: name.clone(),
 			image: None,
-			command: Vec::new(),
+			command: if has_service_binaries {
+				vec![format!("/app/services/{name}")]
+			} else {
+				Vec::new()
+			},
 			args: Vec::new(),
-			port,
+			port: service.port.unwrap_or(app_port),
 			ready_path: "/readyz".to_owned(),
 			live_path: "/healthz".to_owned(),
 		});
@@ -1843,6 +1972,7 @@ mod tests {
 				database: None,
 				live: false,
 				services,
+				..AppFacts::default()
 			},
 		}
 	}
@@ -2319,7 +2449,8 @@ mod tests {
 			.await
 			.expect("generate");
 
-		assert_eq!(dockerfile, source.join("Dockerfile"));
+		assert_eq!(dockerfile.path, source.join("Dockerfile"));
+		assert!(dockerfile.has_service_binaries);
 		let wrapped = std::fs::read_to_string(&record).expect("the runner ran the generation");
 		let mut lines = wrapped.lines();
 		assert_eq!(
@@ -2331,6 +2462,76 @@ mod tests {
 			lines.collect::<Vec<_>>(),
 			vec!["generate", "deploy", "--target", "docker"]
 		);
+	}
+
+	#[tokio::test]
+	async fn ensure_dockerfile_resolves_configured_monorepo_path_and_ports() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let nested = dir.path().join("services/cloud");
+		tokio::fs::create_dir_all(&nested).await.expect("mkdir");
+		let df = nested.join("Dockerfile");
+		tokio::fs::write(
+			&df,
+			b"FROM debian:trixie-slim\nENTRYPOINT [\"/usr/local/bin/canvist-cloud\"]\n",
+		)
+		.await
+		.expect("write Dockerfile");
+
+		let mut request = sample_request();
+		request.app.port = Some(8080);
+		request.app.app_dir = Some("services/cloud".to_owned());
+		request.app.dockerfile = Some("services/cloud/Dockerfile".to_owned());
+		request.app.services.get_mut("api").unwrap().port = Some(8081);
+
+		let args = sample_args(dir.path());
+		let mut steps = Vec::new();
+		let resolved = ensure_dockerfile(&args, &request, dir.path(), &mut steps)
+			.await
+			.expect("resolves custom Dockerfile");
+		assert_eq!(resolved.path, df);
+		assert!(!resolved.has_service_binaries);
+
+		let digest = Digest::of(b"image");
+		let custom_output = build_server_output_for_processes(
+			&request,
+			digest.clone(),
+			DEFAULT_APP_PORT,
+			Vec::new(),
+			None,
+			resolved.has_service_binaries,
+		);
+		assert_eq!(custom_output.processes[0].port, 8080);
+		assert_eq!(custom_output.processes[1].name, "api");
+		assert_eq!(custom_output.processes[1].port, 8081);
+		assert!(custom_output.processes[1].command.is_empty());
+
+		// A Dockerfile that bundles `/app/services` assigns `/app/services/<name>`.
+		let generated_output = build_server_output_for_processes(
+			&request,
+			digest,
+			DEFAULT_APP_PORT,
+			Vec::new(),
+			None,
+			true,
+		);
+		assert_eq!(
+			generated_output.processes[1].command,
+			vec!["/app/services/api"]
+		);
+
+		// Missing configured Dockerfile fails instead of falling back.
+		request.app.dockerfile = Some("services/cloud/Missing.Dockerfile".to_owned());
+		let err = ensure_dockerfile(&args, &request, dir.path(), &mut steps)
+			.await
+			.expect_err("missing configured Dockerfile");
+		assert!(err.contains("was not found"), "{err}");
+
+		// Path traversal in configured Dockerfile is rejected.
+		request.app.dockerfile = Some("../escape/Dockerfile".to_owned());
+		let err = ensure_dockerfile(&args, &request, dir.path(), &mut steps)
+			.await
+			.expect_err("traversal rejected");
+		assert!(err.contains("relative path inside"), "{err}");
 	}
 
 	#[test]
