@@ -24,6 +24,6 @@ pub fn navigator() -> Stack<Route> {
 #[component]
 pub fn Layout(children: Children) -> Element {
 	View()
-		.class("flex-1 bg-white dark:bg-slate-950")
+		.class("flex-1 bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100")
 		.children(children)
 }

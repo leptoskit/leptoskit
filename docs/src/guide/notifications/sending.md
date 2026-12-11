@@ -17,16 +17,19 @@ use leptoskit_notifications::SendTarget;
 use leptoskit_rpc::client::call_as_app;
 
 let sent = call_as_app(leptoskit_notifications::Send {
-    idempotency_key: format!("invoice-paid-{invoice_id}"),
-    spec: SendSpec {
-        category: "billing".into(),
-        title: "Invoice paid".into(),
-        body: format!("Invoice #{invoice_id} is settled. Thank you!"),
-        data: Some(serde_json::json!({ "screen": "invoice", "id": invoice_id }).to_string()),
-        ..SendSpec::default()
-    },
-    target: SendTarget::Recipients(vec![alice_id, bob_id]),
-    validate_only: false,
+	idempotency_key: format!("invoice-paid-{invoice_id}"),
+	spec: SendSpec {
+		category: "billing".into(),
+		title: "Invoice paid".into(),
+		body: format!("Invoice #{invoice_id} is settled. Thank you!"),
+		data: Some(
+			serde_json::json!({ "screen": "invoice", "id": invoice_id })
+				.to_string(),
+		),
+		..SendSpec::default()
+	},
+	target: SendTarget::Recipients(vec![alice_id, bob_id]),
+	validate_only: false,
 })
 .await?;
 ```
@@ -125,14 +128,18 @@ A recurrence goes out at most once a day. Four rules decide the edge cases:
 **Pause, resume, and end:**
 
 ```rust
-use leptoskit_notifications::recurrence::{EndRecurrence, PauseRecurrence, ResumeRecurrence};
+use leptoskit_notifications::recurrence::{
+	EndRecurrence, PauseRecurrence, ResumeRecurrence,
+};
 
 // Nothing more goes out until it is resumed.
-call_as_app(PauseRecurrence { id: saved.id, by: admin_name.clone() }).await?;
+call_as_app(PauseRecurrence { id: saved.id, by: admin_name.clone() })
+	.await?;
 
 // It picks up at the next occurrence still ahead. What passed while it was
 // paused is not sent.
-call_as_app(ResumeRecurrence { id: saved.id, by: admin_name.clone() }).await?;
+call_as_app(ResumeRecurrence { id: saved.id, by: admin_name.clone() })
+	.await?;
 
 // For good. An ended recurrence cannot be resumed.
 call_as_app(EndRecurrence { id: saved.id, by: admin_name }).await?;
@@ -231,13 +238,16 @@ use leptoskit_notifications::{ListSends, SendFilter, SendState};
 use leptoskit_rpc::PageArgs;
 
 let page = call_as_app(ListSends {
-    page: PageArgs { after: None, until: None, limit: 20 },
-    filter: SendFilter::all().in_state(SendState::Complete),
+	page: PageArgs { after: None, until: None, limit: 20 },
+	filter: SendFilter::all().in_state(SendState::Complete),
 })
 .await?;
 
 for sent in &page.items {
-    println!("{} · {} · {} delivered", sent.created_at, sent.title, sent.delivered);
+	println!(
+		"{} · {} · {} delivered",
+		sent.created_at, sent.title, sent.delivered
+	);
 }
 ```
 

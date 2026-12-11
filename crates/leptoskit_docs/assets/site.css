@@ -25,8 +25,8 @@
 		"JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
 	--lk-header: 3.75rem;
-	--lk-sidebar: 17rem;
-	--lk-toc: 14rem;
+	--lk-sidebar: min(17rem, 24vw);
+	--lk-toc: min(14rem, 19vw);
 	--lk-measure: 46rem;
 	--lk-radius: 0.75rem;
 	--lk-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -53,6 +53,16 @@
 	--lk-header-bg: rgb(250 246 240 / 0.82);
 
 	color-scheme: light;
+}
+
+/* Where the reading column keeps its full measure beside them, the
+ * sidebar widens so its longer names ("Services and notifications") stay
+ * on one line, and the page's contents so more headings do. */
+@media (min-width: 90rem) {
+	:root {
+		--lk-sidebar: min(18.5rem, 24vw);
+		--lk-toc: min(15.5rem, 19vw);
+	}
 }
 
 @media (prefers-color-scheme: dark) {
@@ -115,7 +125,24 @@ html {
 	-webkit-text-size-adjust: 100%;
 	text-size-adjust: 100%;
 	scroll-padding-top: calc(var(--lk-header) + 1.5rem);
+}
+
+/* Smooth only for clicks inside the page: a link that arrives with a #hash
+ * jumps straight to it instead of sliding down from the top. */
+html:focus-within {
 	scroll-behavior: smooth;
+}
+
+.lk-visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
 }
 
 body {
@@ -131,8 +158,22 @@ body {
 	font-family: var(--lk-font-body);
 	font-size: 1.0625rem;
 	line-height: 1.7;
-	-webkit-font-smoothing: antialiased;
 	text-rendering: optimizeLegibility;
+}
+
+/* Grayscale smoothing only for light text on dark paper, where subpixel
+ * smoothing looks heavy; on paper the thin drawn face keeps its weight, as
+ * on the landing page. */
+:root[data-theme="dark"] body {
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) body {
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+	}
 }
 
 ::selection {
@@ -146,8 +187,10 @@ a {
 	transition: color 0.15s;
 }
 
-a:hover {
-	color: var(--lk-link-hover);
+@media (hover: hover) {
+	a:hover {
+		color: var(--lk-link-hover);
+	}
 }
 
 :focus-visible {
@@ -181,6 +224,12 @@ img {
 	transform: none;
 }
 
+/* The skip link's target takes focus without a ring around the whole page;
+ * the next Tab goes on from its first link. */
+.lk-main:focus {
+	outline: none;
+}
+
 /* Header ----------------------------------------------------------------- */
 
 .lk-header {
@@ -204,6 +253,28 @@ img {
 	min-width: 0;
 	color: var(--lk-heading);
 	text-decoration: none;
+}
+
+/* Beside a brand that leads out of the docs: the way back to their first
+ * page, and a word that says these are the docs. A phone's drawer has the
+ * first page instead. */
+.lk-docs-home {
+	flex: none;
+	color: var(--lk-muted);
+	font-size: 0.95rem;
+	text-decoration: none;
+}
+
+@media (hover: hover) {
+	.lk-docs-home:hover {
+		color: var(--lk-heading);
+	}
+}
+
+@media (max-width: 47.99rem) {
+	.lk-docs-home {
+		display: none;
+	}
 }
 
 .lk-brand-name {
@@ -241,6 +312,16 @@ img {
 	}
 }
 
+/* The menu button shows a cross while the chapter drawer is open. */
+.lk-menu .lk-menu-close,
+.lk-menu[aria-expanded="true"] .lk-menu-open {
+	display: none;
+}
+
+.lk-menu[aria-expanded="true"] .lk-menu-close {
+	display: block;
+}
+
 .lk-header-actions {
 	display: flex;
 	align-items: center;
@@ -262,9 +343,58 @@ img {
 	transition: background 0.15s, color 0.15s;
 }
 
-.lk-icon-button:hover {
-	background: var(--lk-surface);
+/* Icons grow with the reader's text size, as the buttons around them do. */
+.lk-icon-button svg {
+	width: 1.25rem;
+	height: 1.25rem;
+}
+
+.lk-search-icon svg {
+	width: 1rem;
+	height: 1rem;
+}
+
+@media (hover: hover) {
+	.lk-icon-button:hover {
+		background: var(--lk-surface);
+		color: var(--lk-heading);
+	}
+}
+
+.lk-lettering {
+	font: 600 0.95rem/1 var(--lk-font-body);
+}
+
+.lk-lettering-word {
+	display: none;
+}
+
+@media (min-width: 64rem) {
+	.lk-lettering {
+		display: inline-flex;
+		gap: 0.35rem;
+		width: auto;
+		padding-inline: 0.6rem;
+	}
+
+	.lk-lettering-word {
+		display: inline;
+		font-size: 0.85em;
+	}
+}
+
+.lk-lettering[aria-pressed="true"] {
+	background: var(--lk-surface-strong);
 	color: var(--lk-heading);
+}
+
+/* Plain lettering: the text in the system's face; headings keep the site's
+ * display face. */
+:root[data-lettering="plain"] {
+	--lk-font-body:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
+		"Helvetica Neue", Arial, system-ui, sans-serif;
+	--lk-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 
 .lk-menu {
@@ -301,7 +431,9 @@ img {
 	height: 2.5rem;
 	min-width: 13rem;
 	margin-right: 0.35rem;
-	padding: 0 0.5rem 0 0.8rem;
+	/* The key hint sits as far in from the right as the icon from the
+	 * left. */
+	padding: 0 0.8rem;
 	border: 1px solid var(--lk-line);
 	border-radius: 0.7rem;
 	background: var(--lk-bg);
@@ -312,9 +444,11 @@ img {
 	transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.lk-search-button:hover {
-	border-color: var(--lk-ember-warm);
-	box-shadow: 0 0 0 3px rgb(255 122 69 / 0.15);
+@media (hover: hover) {
+	.lk-search-button:hover {
+		border-color: var(--lk-ember-warm);
+		box-shadow: 0 0 0 3px rgb(255 122 69 / 0.15);
+	}
 }
 
 .lk-search-icon {
@@ -334,10 +468,18 @@ kbd {
 	background: var(--lk-surface);
 	color: var(--lk-muted);
 	font-family: var(--lk-font-mono);
-	font-size: 0.75em;
+	/* 13px at least: the drawn mono's strokes break up below 12px, and
+	 * at 12px a keycap was the smallest text on the page. */
+	font-size: max(0.8125em, 0.8125rem);
 }
 
 /* Layout ----------------------------------------------------------------- */
+
+/* The page's scroll padding keeps a heading clear of the sticky header;
+ * it would also scroll the page whenever a header control takes focus. */
+.lk-header * {
+	scroll-margin-top: calc(-1 * (var(--lk-header) + 1.5rem));
+}
 
 .lk-layout {
 	display: grid;
@@ -360,13 +502,31 @@ kbd {
 }
 
 .lk-sidebar {
-	padding: 2rem 0.5rem 3rem 0;
+	padding: 2.5rem 0.5rem 3rem 0;
+}
+
+/* Placed by the grid: the contents list comes before the page's column in
+ * the markup but is drawn after it. */
+.lk-sidebar {
+	grid-column: 1;
+	grid-row: 1;
+}
+
+.lk-column {
+	grid-column: 2;
+	grid-row: 1;
+	min-width: 0;
+	max-width: var(--lk-measure);
+}
+
+.lk-toc {
+	grid-column: 3;
+	grid-row: 1;
 }
 
 .lk-main {
 	min-width: 0;
-	max-width: var(--lk-measure);
-	padding: 2.75rem 0 5rem;
+	padding: 2.75rem 0 2.5rem;
 }
 
 /* Chapter navigation ----------------------------------------------------- */
@@ -396,9 +556,11 @@ kbd {
 	transition: background 0.15s, color 0.15s;
 }
 
-.lk-sidebar a:hover {
-	background: var(--lk-surface);
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-sidebar a:hover {
+		background: var(--lk-surface);
+		color: var(--lk-heading);
+	}
 }
 
 .lk-sidebar a[aria-current="page"] {
@@ -425,6 +587,29 @@ kbd {
 .lk-nav-draft {
 	color: var(--lk-muted);
 	font-style: italic;
+}
+
+button.lk-nav-part {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	width: 100%;
+	min-height: 2.25rem;
+	border: 0;
+	border-radius: 0.5rem;
+	background: none;
+	text-align: start;
+	cursor: pointer;
+}
+
+button.lk-nav-part svg {
+	flex: none;
+	transition: transform 0.2s var(--lk-ease);
+}
+
+button.lk-nav-part[data-open] svg {
+	transform: rotate(90deg);
 }
 
 .lk-nav-part {
@@ -482,8 +667,10 @@ kbd {
 	padding-left: 1.6rem;
 }
 
-.lk-toc a:hover {
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-toc a:hover {
+		color: var(--lk-heading);
+	}
 }
 
 .lk-toc a[aria-current="true"] {
@@ -493,20 +680,14 @@ kbd {
 
 /* Article ------------------------------------------------------------------ */
 
-.lk-article > * {
+/* The title and its lead rise into place; the rest of the page is already
+ * there, so reading page after page doesn't set every page moving. */
+.lk-article > :is(h1, h1 + p) {
 	animation: lk-rise 0.55s var(--lk-ease) both;
 }
 
-.lk-article > :nth-child(2) {
+.lk-article > h1 + p {
 	animation-delay: 40ms;
-}
-
-.lk-article > :nth-child(3) {
-	animation-delay: 80ms;
-}
-
-.lk-article > :nth-child(n+4) {
-	animation-delay: 120ms;
 }
 
 .lk-article h1,
@@ -529,6 +710,9 @@ kbd {
 	font-size: clamp(2.3rem, 1.6rem + 2.6vw, 3.35rem);
 	font-weight: 800;
 	letter-spacing: -0.035em;
+	/* One long word ("documentation") still fits a 320px screen under a
+	 * reader's wider letter spacing. */
+	overflow-wrap: break-word;
 }
 
 .lk-article h2 {
@@ -562,9 +746,13 @@ kbd {
 	transition: opacity 0.15s;
 }
 
-:is(h1, h2, h3, h4, h5, h6):hover > .lk-anchor,
 .lk-anchor:focus-visible {
 	opacity: 1;
+}
+@media (hover: hover) {
+	:is(h1, h2, h3, h4, h5, h6):hover > .lk-anchor {
+		opacity: 1;
+	}
 }
 
 .lk-article p,
@@ -576,7 +764,7 @@ kbd {
 	margin: 0 0 1.15rem;
 }
 
-.lk-article > p:first-of-type {
+.lk-article > h1 + p {
 	font-size: 1.16rem;
 	color: var(--lk-text);
 }
@@ -653,6 +841,12 @@ code {
 	overflow-wrap: anywhere;
 }
 
+/* A word of a command (`--platform`) stays whole; the command wraps at its
+ * spaces. */
+.lk-tok {
+	white-space: nowrap;
+}
+
 a > code {
 	color: inherit;
 }
@@ -669,16 +863,37 @@ a > code {
 
 .lk-code-head {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	justify-content: space-between;
-	gap: 0.75rem;
+	justify-content: flex-end;
+	gap: 0.4rem 0.75rem;
+	/* Tall enough for the copy button, which shows only once the script
+	 * runs, so showing it doesn't move the page. */
+	min-height: 2.5rem;
 	padding: 0.45rem 0.75rem 0.45rem 1rem;
 	border-bottom: 1px solid var(--lk-code-line);
 }
 
+/* A long file name gives way to the Copy button beside it: it wraps
+ * anywhere rather than pushing the button out of the frame. Under very
+ * large text, where even a short name and the buttons can't share a line,
+ * the buttons take the next line, at the right. */
+.lk-code-head > :is(.lk-code-lang, .lk-code-title) {
+	flex: 1 1 auto;
+	margin-right: auto;
+}
+
+/* A title gives way down to 6rem beside the buttons (Wrap holds its
+ * place while hidden), so a 320px phone keeps one row. */
+.lk-code-head > .lk-code-title {
+	flex-basis: 6rem;
+}
+
 .lk-code-head .lk-code-title {
+	min-width: 0;
 	padding: 0;
 	border-bottom: 0;
+	overflow-wrap: anywhere;
 }
 
 .lk-code-lang {
@@ -712,10 +927,12 @@ a > code {
 	margin: 0;
 	padding: 1rem 1.15rem;
 	overflow-x: auto;
+	overflow-y: hidden;
 	color: var(--lk-code-text);
 	font-size: 0.92rem;
 	line-height: 1.65;
-	tab-size: 4;
+	--lk-tab: 4;
+	tab-size: var(--lk-tab);
 	scrollbar-color: var(--lk-code-line) transparent;
 }
 
@@ -723,7 +940,8 @@ a > code {
 	font-size: inherit;
 }
 
-.lk-copy {
+.lk-copy,
+.lk-wrap {
 	padding: 0.25rem 0.6rem;
 	border: 1px solid var(--lk-code-line);
 	border-radius: 0.45rem;
@@ -734,9 +952,17 @@ a > code {
 	transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
-.lk-copy:hover {
-	border-color: var(--lk-ember-warm);
-	color: #fff8f0;
+/* Wrap sits beside Copy at the head's right. */
+.lk-wrap {
+	margin-left: auto;
+}
+
+@media (hover: hover) {
+	.lk-copy:hover,
+	.lk-wrap:hover {
+		border-color: var(--lk-ember-warm);
+		color: #fff8f0;
+	}
 }
 
 .lk-copy[data-copied] {
@@ -822,10 +1048,17 @@ a > code {
 /* Tables ------------------------------------------------------------------- */
 
 .lk-table {
-	overflow-x: auto;
+	position: relative;
 	border: 1px solid var(--lk-line);
 	border-radius: var(--lk-radius);
 	background: var(--lk-bg);
+}
+
+/* The table scrolls inside its box, so the box's border or frame stays
+ * whole while the rows move. */
+.lk-table-scroll {
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
 }
 
 .lk-table table {
@@ -860,8 +1093,186 @@ a > code {
 	border-bottom: 0;
 }
 
-.lk-table tbody tr:hover {
-	background: var(--lk-surface);
+@media (hover: hover) {
+	.lk-table tbody tr:hover {
+		background: var(--lk-surface);
+	}
+}
+
+/* In a narrow column a table of three or more columns would scroll
+ * sideways, so each row becomes a card: the first cell is its title and the
+ * others are listed under their column headings, which the generator copies
+ * onto each cell. The column is the measure, not the screen: on a phone, and
+ * on a tablet or a small laptop, where the sidebar and the page's contents
+ * leave the article about 500px. */
+.lk-article {
+	container: lk-article / inline-size;
+}
+
+/* A dense table (the generator marks it) asks its own wrapper instead, at
+ * four fifths of the column, so it becomes cards below a column of about
+ * 52rem: on a laptop too, where its sentences would otherwise hold a word
+ * or two a line. The table itself takes the column's full width again. */
+.lk-table-dense {
+	container: lk-article / inline-size;
+	width: 80%;
+}
+
+.lk-table-dense > .lk-table {
+	width: 125%;
+}
+
+/* Where a dense table's cards have the room (a laptop's column), their
+ * values sit two to a line under the row's title, so a card of short
+ * values isn't a stack of mostly empty lines. The first takes two fifths,
+ * the same in every card, so a short value ("In development") leaves
+ * less of a card empty and the second column starts at one edge down the
+ * stack (sized to its content, it zig-zagged). */
+@container lk-article (min-width: 34rem) and (max-width: 42rem) {
+	.lk-table-dense .lk-table:has(th:nth-child(3)) tr {
+		display: grid;
+		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+		column-gap: 1.5rem;
+	}
+
+	.lk-table-dense .lk-table td:first-child,
+	.lk-table-dense .lk-table td:last-child:nth-child(even) {
+		grid-column: 1 / -1;
+	}
+
+	.lk-table-dense .lk-table:has(th:nth-child(3)) td:not(:first-child) {
+		border-bottom: 0;
+	}
+}
+
+@container lk-article (max-width: 42rem) {
+	.lk-table:has(th:nth-child(3)) {
+		border: 0;
+		background: none;
+	}
+
+	.lk-table:has(th:nth-child(3)) .lk-table-scroll {
+		overflow: visible;
+	}
+
+	.lk-table:has(th:nth-child(3)) :is(table, tbody, tr, td) {
+		display: block;
+	}
+
+	/* As a block, so its overflow is clipped: table parts ignore
+	 * `overflow`, and a wide heading row would widen the page. */
+	.lk-table:has(th:nth-child(3)) thead {
+		display: block;
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.lk-table:has(th:nth-child(3)) tr {
+		margin: 0 0 0.75rem;
+		padding: 0.35rem 0.9rem;
+		border: 1px solid var(--lk-line);
+		border-radius: var(--lk-radius);
+		background: var(--lk-bg);
+	}
+
+	/* Each value sits under its column's heading, which may wrap to as
+	 * many lines as it needs. */
+	.lk-table:has(th:nth-child(3)) td {
+		padding: 0.5rem 0;
+		text-align: left !important;
+	}
+
+	/* The label is for the eye: a screen reader already hears the cell's
+	 * column heading. */
+	.lk-table:has(th:nth-child(3)) td[data-label]::before {
+		content: attr(data-label);
+		content: attr(data-label) / "";
+		display: block;
+		margin-bottom: 0.15rem;
+		color: var(--lk-muted);
+		/* The body face, untracked: lowercase mono with tracking reads
+		 * gappy ("Drawn  with"), and capitals would change the case of a
+		 * name the heading holds. */
+		font-family: var(--lk-font-body);
+		font-size: 0.85rem;
+		line-height: 1.35;
+		letter-spacing: 0;
+	}
+
+	.lk-table:has(th:nth-child(3)) td:first-child {
+		color: var(--lk-heading);
+		font-size: 1.02rem;
+	}
+
+	.lk-table:has(th:nth-child(3)) td:first-child::before {
+		content: none;
+	}
+
+	.lk-table:has(th:nth-child(3)) tr:last-child td {
+		border-bottom: 1px solid var(--lk-line);
+	}
+
+	.lk-table:has(th:nth-child(3)) td:last-child,
+	.lk-table:has(th:nth-child(3)) tr:last-child td:last-child {
+		border-bottom: 0;
+	}
+
+	.lk-table:has(th:nth-child(3)) code {
+		white-space: normal;
+		overflow-wrap: break-word;
+	}
+
+	/* Short values (figures, yes or no) sit two to a line under the row's
+	 * title, which halves the height of a long comparison. */
+	.lk-table[data-compact]:has(th:nth-child(3)) tr {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		column-gap: 1rem;
+	}
+
+	.lk-table[data-compact] td:first-child {
+		grid-column: 1 / -1;
+	}
+
+	.lk-table[data-compact] td:not(:first-child),
+	.lk-table[data-compact] tr:last-child td:not(:first-child) {
+		border-bottom: 0;
+	}
+
+	/* A two-column table of names (the generator marks it) reads as a list
+	 * in its frame: each name on a line of its own, and what it is under it
+	 * at the full width, not in the half the names leave. So does any other
+	 * two-column table still too wide for the phone (site.js marks it
+	 * tight), whose names (`LEPTOSKIT_IOS_CERTIFICATE_P12`) leave no room
+	 * beside them. */
+	.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3))))
+		:is(table, tbody, tr, td) {
+		display: block;
+	}
+
+	.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3)))) thead {
+		display: block;
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3))))
+		td:first-child {
+		padding-bottom: 0;
+		border-bottom: 0;
+	}
+
+	.lk-table:is([data-terms], [data-tight]:not(:has(th:nth-child(3)))) td + td {
+		padding-top: 0.3rem;
+	}
 }
 
 /* Callouts ----------------------------------------------------------------- */
@@ -987,11 +1398,13 @@ a > code {
 		border-color 0.25s;
 }
 
-a.lk-card:hover {
-	border-color: var(--lk-ember-warm);
-	color: var(--lk-text);
-	box-shadow: 6px 6px 0 -1px var(--lk-ember-warm);
-	transform: translate(-3px, -3px);
+@media (hover: hover) {
+	.lk-card[data-link]:hover {
+		border-color: var(--lk-ember-warm);
+		color: var(--lk-text);
+		box-shadow: 6px 6px 0 -1px var(--lk-ember-warm);
+		transform: translate(-3px, -3px);
+	}
 }
 
 .lk-card-title {
@@ -1002,14 +1415,50 @@ a.lk-card:hover {
 	letter-spacing: -0.01em;
 }
 
-a.lk-card .lk-card-title::after {
+/* A title made a heading (`level`) sits in a wrapper that adds nothing
+ * around it: as a flex box, its line is the title's own. */
+.lk-card-heading {
+	display: flex;
+	margin: 0;
+}
+
+/* A linked card's title is its link, stretched over the card: the whole
+ * card takes the click, and the link is named by the words it shows. */
+.lk-card[data-link] .lk-card-title {
+	color: inherit;
+	text-decoration: none;
+}
+
+.lk-card[data-link] .lk-card-title::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+}
+
+/* The card shows the link's focus, clear of its drawn frame. */
+.lk-card[data-link] .lk-card-title:focus-visible {
+	outline: none;
+}
+
+.lk-card[data-link]:has(.lk-card-title:focus-visible) {
+	outline: var(--sk-focus-width, 2.5px) dashed
+		var(--sk-coral-text, currentColor);
+	outline-offset: 0.6rem;
+}
+
+.lk-card[data-link] .lk-card-title::after {
 	content: " →";
+	/* Decoration: a screen reader reads the title alone. */
+	content: " →" / "";
 	color: var(--lk-ember-warm);
 	transition: margin 0.25s var(--lk-ease);
 }
 
-a.lk-card:hover .lk-card-title::after {
-	margin-left: 0.2rem;
+@media (hover: hover) {
+	.lk-card[data-link]:hover .lk-card-title::after {
+		margin-left: 0.2rem;
+	}
 }
 
 .lk-card-body {
@@ -1048,8 +1497,10 @@ a.lk-card:hover .lk-card-title::after {
 	cursor: pointer;
 }
 
-.lk-tab-button:hover {
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-tab-button:hover {
+		color: var(--lk-heading);
+	}
 }
 
 .lk-tab-button[aria-selected="true"] {
@@ -1099,7 +1550,55 @@ a.lk-card:hover .lk-card-title::after {
 /* Page footer -------------------------------------------------------------- */
 
 .lk-page-footer {
-	margin-top: 4rem;
+	margin-top: 3rem;
+}
+
+/* The site's footer, at the end of the page's column. */
+.lk-site-footer {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem 2rem;
+	margin-top: 1rem;
+	padding: 1.75rem 0 2.5rem;
+	color: var(--lk-muted);
+	font-size: 0.92rem;
+}
+
+.lk-site-footer-name {
+	color: var(--lk-heading);
+	font-size: 1.2rem;
+	text-decoration: none;
+}
+
+.lk-site-footer ul {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 1.4rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.lk-site-footer ul a {
+	display: inline-block;
+	padding-block: 0.3rem;
+	color: var(--lk-muted);
+}
+
+@media (hover: hover) {
+	.lk-site-footer ul a:hover {
+		color: var(--lk-link-hover);
+	}
+}
+
+/* 44px rows for a finger. */
+@media (pointer: coarse) {
+	.lk-site-footer ul a {
+		padding-block: 0.7rem;
+	}
 }
 
 .lk-page-actions {
@@ -1128,14 +1627,68 @@ a.lk-card:hover .lk-card-title::after {
 	cursor: pointer;
 }
 
-.lk-copy-md:hover,
 .lk-copy-md[data-copied] {
 	color: var(--lk-link-hover);
+}
+@media (hover: hover) {
+	.lk-copy-md:hover {
+		color: var(--lk-link-hover);
+	}
+}
+
+/* The tools sit beside the breadcrumb while the whole trail fits beside
+ * them; a deeper trail keeps its line and the tools take the next, at the
+ * right, rather than a crumb dropping to a line of its own. */
+.lk-page-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 1.25rem;
+	margin: 0 0 0.85rem;
+}
+
+.lk-page-head .lk-breadcrumb {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+}
+
+.lk-page-tools {
+	display: flex;
+	flex: 0 1 auto;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 1rem;
+	margin-left: auto;
+}
+
+.lk-page-tools .lk-edit {
+	font-size: 0.86rem;
+}
+
+/* On a phone the title comes right after the breadcrumb: the page's
+ * tools wait in its footer, beside "Edit this page". Elsewhere the footer
+ * has no second copy of them. */
+.lk-page-tools.lk-page-tools-foot {
+	display: none;
+}
+
+@media (max-width: 40rem) {
+	.lk-page-tools {
+		display: none;
+	}
+
+	.lk-page-tools.lk-page-tools-foot {
+		display: flex;
+		margin-left: 0;
+	}
 }
 
 .lk-breadcrumb {
 	margin: 0 0 0.85rem;
-	font-size: 0.86rem;
+	/* 15px: the floor for words in the drawn face (13.8px strokes were too
+	 * uneven to read easily). */
+	font-size: 0.9375rem;
 	color: var(--lk-muted);
 }
 
@@ -1149,9 +1702,29 @@ a.lk-card:hover .lk-card-title::after {
 	list-style: none;
 }
 
-.lk-breadcrumb li + li::before {
+/* The separator ends its crumb, so a trail that wraps never starts a line
+ * with "/". A crumb moves whole to the next line first; only a title wider
+ * than the line itself (a long chapter name at 320px) wraps, between its
+ * words, rather than running off the page. */
+.lk-breadcrumb li {
+	max-width: 100%;
+	white-space: nowrap;
+}
+
+.lk-breadcrumb li > :is(a, .lk-crumb-current) {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+/* A hyphenated word in a sidebar or contents label stays whole. */
+.lk-whole {
+	white-space: nowrap;
+}
+
+.lk-breadcrumb li:not(:last-child)::after {
 	content: "/";
-	margin-right: 0.3rem;
+	content: "/" / "";
+	margin-left: 0.3rem;
 	opacity: 0.5;
 }
 
@@ -1160,9 +1733,11 @@ a.lk-card:hover .lk-card-title::after {
 	text-decoration: none;
 }
 
-.lk-breadcrumb a:hover {
-	color: var(--lk-heading);
-	text-decoration: underline;
+@media (hover: hover) {
+	.lk-breadcrumb a:hover {
+		color: var(--lk-heading);
+		text-decoration: underline;
+	}
 }
 
 .lk-crumb-current {
@@ -1197,9 +1772,11 @@ a.lk-card:hover .lk-card-title::after {
 	transition: background 0.15s, color 0.15s;
 }
 
-.lk-nav-toggle:hover {
-	background: var(--lk-surface);
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-nav-toggle:hover {
+		background: var(--lk-surface);
+		color: var(--lk-heading);
+	}
 }
 
 .lk-nav-toggle svg {
@@ -1246,14 +1823,18 @@ a.lk-card:hover .lk-card-title::after {
 	text-decoration: none;
 }
 
-.lk-toc-mobile a:hover {
-	color: var(--lk-heading);
+@media (hover: hover) {
+	.lk-toc-mobile a:hover {
+		color: var(--lk-heading);
+	}
 }
 
 .lk-pager {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
-	gap: 1rem;
+	/* The docs home's card grid's gap, so drawn frames side by side sit
+	 * apart the same everywhere. */
+	gap: 1.4rem;
 }
 
 .lk-pager a {
@@ -1268,8 +1849,10 @@ a.lk-card:hover .lk-card-title::after {
 	transition: border-color 0.2s, transform 0.25s var(--lk-ease);
 }
 
-.lk-pager a:hover {
-	border-color: var(--lk-ember-warm);
+@media (hover: hover) {
+	.lk-pager a:hover {
+		border-color: var(--lk-ember-warm);
+	}
 }
 
 .lk-pager-next {
@@ -1285,12 +1868,16 @@ a.lk-card:hover .lk-card-title::after {
 	text-transform: uppercase;
 }
 
+/* The arrows are drawn, not read: a screen reader says "Previous", not
+ * "left-pointing arrow, Previous". */
 .lk-pager-previous .lk-pager-label::before {
 	content: "← ";
+	content: "← " / "";
 }
 
 .lk-pager-next .lk-pager-label::after {
 	content: " →";
+	content: " →" / "";
 }
 
 .lk-pager-title {
@@ -1304,7 +1891,10 @@ a.lk-card:hover .lk-card-title::after {
 
 .lk-search {
 	width: min(40rem, calc(100vw - 2rem));
-	max-height: min(36rem, calc(100vh - 6rem));
+	max-height: min(44rem, calc(100vh - 6rem));
+	/* The dynamic viewport, so a phone's browser bars don't push its foot
+	 * out of sight. */
+	max-height: min(44rem, calc(100dvh - 6rem));
 	margin: 5rem auto auto;
 	padding: 0;
 	overflow: hidden;
@@ -1319,6 +1909,18 @@ a.lk-card:hover .lk-card-title::after {
 	display: flex;
 	flex-direction: column;
 	animation: lk-rise 0.25s var(--lk-ease);
+}
+
+/* While search is open the page behind it holds still, as it does behind
+ * the drawer; its scrollbar's room is kept, so nothing shifts sideways,
+ * and dimmed as the backdrop dims the page (the backdrop stops short of
+ * it, which left a bright strip at the right edge). Only the root's
+ * colour paints that room, not an image layer, so the dimmed paper is
+ * mixed as a colour. */
+html:has(dialog.lk-search[open]) {
+	overflow: hidden;
+	scrollbar-gutter: stable;
+	background: color-mix(in srgb, rgb(22 17 31) 45%, var(--lk-bg));
 }
 
 .lk-search::backdrop {
@@ -1349,15 +1951,91 @@ a.lk-card:hover .lk-card-title::after {
 	display: none;
 }
 
+.lk-search-close {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2rem;
+	padding: 0 0.25rem;
+	border: 0;
+	background: none;
+	color: var(--lk-muted);
+	font: inherit;
+	font-size: 0.9rem;
+	cursor: pointer;
+}
+
+.lk-search-close-word {
+	display: none;
+}
+
+/* A touch screen has no Escape key: the button says what it does. So
+ * does a phone-sized window, which is most likely a phone. */
+@media (pointer: coarse), (max-width: 30rem) {
+	.lk-search-close {
+		min-height: 2.75rem;
+		padding-inline: 0.5rem;
+		color: var(--lk-link);
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+
+	.lk-search-close kbd {
+		display: none;
+	}
+
+	.lk-search-close-word {
+		display: inline;
+	}
+}
+
+.lk-sidebar a.lk-sidebar-repository {
+	display: none;
+}
+
 .lk-search-results {
+	min-height: 0;
 	margin: 0;
-	padding: 0.5rem;
+	padding: 0.5rem 0.5rem 0.75rem;
 	overflow-y: auto;
+	overscroll-behavior: contain;
+	scroll-padding-block: 0.5rem;
 	list-style: none;
 }
 
 .lk-search-results:empty {
 	display: none;
+}
+
+/* The keys the results answer to, under them, for a keyboard. */
+.lk-search-keys {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	gap: 0.25rem 1.25rem;
+	margin: 0;
+	padding: 0.6rem 1.1rem 0.8rem;
+	border-top: 1px dashed var(--lk-line);
+	color: var(--lk-muted);
+	font-size: 0.875rem;
+}
+
+.lk-search-keys kbd {
+	padding: 0 0.3rem;
+	font-size: 0.8125rem;
+}
+
+@media (pointer: coarse), (max-width: 30rem), (max-height: 34rem) {
+	.lk-search-keys {
+		display: none;
+	}
+}
+
+/* A touch screen with no pointer that hovers has no keyboard to press
+ * the shortcut on: the search button keeps only its word. */
+@media (hover: none) and (pointer: coarse) {
+	.lk-search-button kbd {
+		display: none;
+	}
 }
 
 .lk-search-heading {
@@ -1378,8 +2056,18 @@ a.lk-card:hover .lk-card-title::after {
 	text-decoration: none;
 }
 
-.lk-search-results [aria-selected="true"] a {
+.lk-search-results a[aria-selected="true"] {
 	background: var(--lk-surface-strong);
+}
+
+/* The cue follows the input itself, not the Close button beside it. */
+.lk-search-field:has(input:focus-visible) {
+	box-shadow: inset 0 -2px 0 var(--lk-focus, var(--lk-link-hover));
+}
+
+.lk-search-field input::placeholder {
+	color: var(--lk-muted);
+	opacity: 1;
 }
 
 .lk-result-badge {
@@ -1406,15 +2094,18 @@ a.lk-card:hover .lk-card-title::after {
 	font-weight: 500;
 }
 
+/* Two lines at most; the snippet is cut to about that length on a whole
+ * word, so a highlight never meets the clamp's ellipsis. */
 .lk-result-text {
-	display: block;
+	display: -webkit-box;
 	margin-top: 0.15rem;
 	overflow: hidden;
 	color: var(--lk-muted);
 	font-size: 0.88rem;
 	line-height: 1.5;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
 }
 
 .lk-search-results mark {
@@ -1424,9 +2115,8 @@ a.lk-card:hover .lk-card-title::after {
 }
 
 .lk-search-empty {
-	padding: 1.25rem 0.8rem;
+	padding: 0.9rem 0.8rem 0.4rem;
 	color: var(--lk-muted);
-	text-align: center;
 }
 
 /* Motion ------------------------------------------------------------------- */
@@ -1457,7 +2147,7 @@ a.lk-card:hover .lk-card-title::after {
 
 /* Narrow screens ------------------------------------------------------------ */
 
-@media (max-width: 75rem) {
+@media (max-width: 80rem) {
 	.lk-layout {
 		grid-template-columns: var(--lk-sidebar) minmax(0, 1fr);
 	}
@@ -1466,9 +2156,155 @@ a.lk-card:hover .lk-card-title::after {
 		display: none;
 	}
 
+	/* The contents box stays under the header while the page scrolls, and
+	 * an open list scrolls inside it rather than past the screen. */
 	.lk-toc-mobile {
+		position: sticky;
+		top: calc(var(--lk-header) + 6px);
+		z-index: 20;
 		display: block;
 	}
+
+	.lk-toc-mobile[open] > nav {
+		max-height: calc(100svh - var(--lk-header) - 6rem);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
+	/* A heading reached by a link lands below the contents bar too. Only
+	 * the targets take the extra room: as the page's scroll padding it would
+	 * scroll the page each time a control in the sticky header, the bar or
+	 * the sidebar took focus. */
+	.lk-article [id],
+	.lk-article :is(a, button, pre, [tabindex]) {
+		scroll-margin-top: 3.5rem;
+	}
+
+	/* The bar's own toggle is always in view once it sticks. */
+	.lk-toc-mobile summary {
+		scroll-margin-top: calc(-1 * (var(--lk-header) + 1.5rem));
+	}
+}
+
+/* Mirror the 80rem TOC collapse for 200% text-only zoom where CSS @media rem
+ * still resolves against 16px while root font-size is 32px. */
+:root[data-zoom-layout="no-toc"] .lk-layout,
+:root[data-zoom-layout="drawer"] .lk-layout {
+	grid-template-columns: var(--lk-sidebar) minmax(0, 1fr);
+}
+
+:root[data-zoom-layout="no-toc"] .lk-toc,
+:root[data-zoom-layout="drawer"] .lk-toc {
+	display: none;
+}
+
+:root[data-zoom-layout="no-toc"] .lk-toc-mobile,
+:root[data-zoom-layout="drawer"] .lk-toc-mobile {
+	position: sticky;
+	top: calc(var(--lk-header) + 6px);
+	z-index: 20;
+	display: block;
+}
+
+:root[data-zoom-layout="no-toc"] .lk-toc-mobile[open] > nav,
+:root[data-zoom-layout="drawer"] .lk-toc-mobile[open] > nav {
+	max-height: calc(100svh - var(--lk-header) - 6rem);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+:root[data-zoom-layout="no-toc"] .lk-article [id],
+:root[data-zoom-layout="no-toc"] .lk-article :is(a, button, pre, [tabindex]),
+:root[data-zoom-layout="drawer"] .lk-article [id],
+:root[data-zoom-layout="drawer"] .lk-article :is(a, button, pre, [tabindex]) {
+	scroll-margin-top: 3.5rem;
+}
+
+:root[data-zoom-layout="no-toc"] .lk-toc-mobile summary,
+:root[data-zoom-layout="drawer"] .lk-toc-mobile summary {
+	scroll-margin-top: calc(-1 * (var(--lk-header) + 1.5rem));
+}
+
+/* On a short screen (a phone on its side, or a laptop at 200% zoom) the
+ * header and the contents bar would hold a third of it, so both scroll away
+ * with the page. */
+@media (max-height: 34rem) {
+	.lk-header {
+		position: relative;
+	}
+
+	/* Relative, not static, so its drawn frame stays around it rather than
+	 * the whole article. */
+	.lk-toc-mobile {
+		position: relative;
+		top: auto;
+	}
+
+	/* The header and the bar scroll with the page here, so a control that
+	 * takes focus is scrolled into view like anything else. */
+	.lk-header *,
+	.lk-toc-mobile summary,
+	.lk-article [id],
+	.lk-article :is(a, button, pre, [tabindex]) {
+		scroll-margin-top: 0;
+	}
+
+	html {
+		scroll-padding-top: 1rem;
+	}
+}
+
+:root[data-zoom-short] {
+	scroll-padding-top: 1rem;
+}
+
+:root[data-zoom-short] .lk-header {
+	position: relative;
+}
+
+:root[data-zoom-short] .lk-toc-mobile {
+	position: relative;
+	top: auto;
+}
+
+:root[data-zoom-short] .lk-header *,
+:root[data-zoom-short] .lk-toc-mobile summary,
+:root[data-zoom-short] .lk-article [id],
+:root[data-zoom-short] .lk-article :is(a, button, pre, [tabindex]) {
+	scroll-margin-top: 0;
+}
+
+.lk-toc-mobile summary {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	min-width: 0;
+}
+
+.lk-toc-mobile-title {
+	flex: none;
+}
+
+/* The section being read, after the title, cut short with an ellipsis. */
+/* A long section name takes a second line rather than an ellipsis: on a
+ * 320px screen "Check the configuration" lost its last word. */
+.lk-toc-mobile-current {
+	display: -webkit-box;
+	overflow: hidden;
+	min-width: 0;
+	color: var(--lk-muted);
+	font-weight: 400;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+}
+
+.lk-toc-mobile-current:not(:empty)::before {
+	content: "· " / "";
+}
+
+.lk-toc-mobile a[aria-current="true"] {
+	color: var(--lk-heading);
 }
 
 @media (max-width: 54rem) {
@@ -1495,9 +2331,18 @@ a.lk-card:hover .lk-card-title::after {
 		background: transparent;
 	}
 
-	.lk-search-button .lk-search-hint,
 	.lk-search-button kbd {
 		display: none;
+	}
+
+	/* Still the button's name, read but not shown. */
+	.lk-search-button .lk-search-hint {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 
 	.lk-layout {
@@ -1508,6 +2353,13 @@ a.lk-card:hover .lk-card-title::after {
 	.lk-sidebar {
 		position: fixed;
 		inset: var(--lk-header) auto 0 0;
+		/* The desktop column's `align-self: start` would size the drawer to
+		 * its content and pin it under the header; stretch it to the viewport
+		 * so it scrolls. */
+		align-self: stretch;
+		height: auto;
+		max-height: none;
+		overflow-y: auto;
 		z-index: 25;
 		width: min(20rem, 86vw);
 		max-height: none;
@@ -1516,31 +2368,46 @@ a.lk-card:hover .lk-card-title::after {
 		background: var(--lk-bg);
 		box-shadow: var(--lk-shadow);
 		transform: translateX(-102%);
-		transition: transform 0.3s var(--lk-ease);
 		visibility: hidden;
+	}
+
+	/* It slides out as it slid in: animated only during explicit drawer toggles. */
+	[data-nav-animating] .lk-sidebar {
+		transition: transform 0.3s var(--lk-ease), visibility 0s linear 0.3s;
 	}
 
 	[data-nav-open] .lk-sidebar {
 		transform: none;
+		transition-delay: 0s;
 		visibility: visible;
 	}
 
-	[data-nav-open] .lk-main {
-		filter: blur(2px);
-		opacity: 0.6;
+	body[data-nav-open] {
+		overflow: hidden;
+	}
+
+	/* The page behind eases back as the drawer leaves, as it eased off. */
+	.lk-column {
 		transition: opacity 0.3s, filter 0.3s;
 	}
 
-	.lk-main {
-		padding: 1.75rem 0 4rem;
+	[data-nav-open] .lk-column {
+		filter: blur(2px);
+		opacity: 0.6;
 	}
 
+	.lk-main {
+		padding: 1.75rem 0 2rem;
+	}
+
+	/* Clearly more room above an H2 than an H3 (2.25rem), so a section
+	 * still reads as a section on a phone. */
 	.lk-article h2 {
-		margin-top: 2.5rem;
+		margin-top: 3rem;
 		font-size: 1.5rem;
 	}
 
-	.lk-article > p:first-of-type {
+	.lk-article > h1 + p {
 		font-size: 1.08rem;
 	}
 
@@ -1573,5 +2440,111 @@ a.lk-card:hover .lk-card-title::after {
 
 	.lk-search {
 		margin-top: 1rem;
+	}
+}
+
+/* Mirror the 54rem drawer layout for 200% text-only zoom so the article keeps
+ * the full viewport width instead of being crushed beside a 500px sidebar. */
+:root[data-zoom-layout="drawer"] body {
+	font-size: 1rem;
+}
+
+:root[data-zoom-layout="drawer"] .lk-header {
+	padding: 0 1rem;
+}
+
+:root[data-zoom-layout="drawer"] .lk-menu {
+	display: inline-grid;
+}
+
+:root[data-zoom-layout="drawer"] .lk-search-button {
+	min-width: 0;
+	margin-right: 0;
+	padding: 0;
+	width: 2.5rem;
+	justify-content: center;
+	border: 0;
+	background: transparent;
+}
+
+@media (pointer: coarse) {
+	:root[data-zoom-layout="drawer"] .lk-search-button {
+		width: 2.75rem;
+		min-width: 2.75rem;
+	}
+}
+
+:root[data-zoom-layout="drawer"] .lk-search-button kbd {
+	display: none;
+}
+
+:root[data-zoom-layout="drawer"] .lk-search-button .lk-search-hint {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+:root[data-zoom-layout="drawer"] .lk-layout {
+	display: block;
+	padding: 0 1rem;
+}
+
+:root[data-zoom-layout="drawer"] .lk-sidebar {
+	position: fixed;
+	inset: var(--lk-header) auto 0 0;
+	align-self: stretch;
+	height: auto;
+	max-height: none;
+	overflow-y: auto;
+	z-index: 25;
+	width: min(20rem, 86vw);
+	padding: 1.25rem 1rem 3rem;
+	border-right: 1px solid var(--lk-line);
+	background: var(--lk-bg);
+	box-shadow: var(--lk-shadow);
+	transform: translateX(-102%);
+	visibility: hidden;
+}
+
+:root[data-zoom-layout="drawer"] [data-nav-animating] .lk-sidebar {
+	transition: transform 0.3s var(--lk-ease), visibility 0s linear 0.3s;
+}
+
+:root[data-zoom-layout="drawer"] [data-nav-open] .lk-sidebar {
+	transform: none;
+	transition-delay: 0s;
+	visibility: visible;
+}
+
+:root[data-zoom-layout="drawer"] body[data-nav-open] {
+	overflow: hidden;
+}
+
+:root[data-zoom-layout="drawer"] .lk-main {
+	padding: 1.75rem 0 2rem;
+}
+
+:root[data-zoom-layout="drawer"] .lk-pager {
+	grid-template-columns: 1fr;
+}
+
+:root[data-zoom-layout="drawer"] .lk-pager-next {
+	grid-column: auto;
+}
+
+/* On a short window (a phone on its side, or 400% zoom) the dialog takes
+ * nearly all the height, so more than a line of results shows. */
+@media (max-height: 32rem) {
+	.lk-search {
+		max-height: calc(100vh - 1rem);
+		max-height: calc(100dvh - 1rem);
+		margin-block: 0.5rem auto;
+	}
+
+	.lk-search-field {
+		padding-block: 0.5rem;
 	}
 }

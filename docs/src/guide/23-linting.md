@@ -79,7 +79,9 @@ Every leptoskit UI tree is written with **typed Rust builder calls** (`View().cl
 View()
 	.class("gap-2 p-4")
 	.child(Text("Hello").class("text-xl font-bold"))
-	.child(Button("Add one").on_press(move || count.update(|count| *count += 1)))
+	.child(
+		Button("Add one").on_press(move || count.update(|count| *count += 1)),
+	)
 ```
 
 `markup_style` checks that component trees stay in builder style and flags macro markup at the call site.

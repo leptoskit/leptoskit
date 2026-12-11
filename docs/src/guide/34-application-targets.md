@@ -1,6 +1,6 @@
 # Several targets in one application
 
-A product can have a public website, a private UI, a relay server and native apps without becoming several Leptoskit applications. Keep one root `leptoskit.toml`, one Cargo workspace and one lockfile. Each frontend names its UI package, routes and public inputs; each target selects a frontend and a platform. A server-only target selects a server package directly.
+A product can have a public website, a private UI, a relay server and native apps without becoming several leptoskit applications. Keep one root `leptoskit.toml`, one Cargo workspace and one lockfile. Each frontend names its UI package, routes and public inputs; each target selects a frontend and a platform. A server-only target selects a server package directly.
 
 ```toml
 [app]

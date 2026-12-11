@@ -1,6 +1,8 @@
 # Privacy and data retention
 
-A notifications service holds personal data by its nature: who was told what, on which devices, and whether they read it. You need to be able to say what is stored, for how long, and how one person's data is removed when they ask. This page answers those three questions. Everything here happens in the service and its database, so it is the same whatever platforms your app runs on.
+A notifications service holds personal data by its nature: who was told what, on which devices, and whether they read it. You need to be able to say what is stored, for how long, and how one person's data is removed when they ask.
+
+This page answers those three questions. Everything here happens in the service and its database, so it is the same whatever platforms your app runs on.
 
 ## What the service stores
 

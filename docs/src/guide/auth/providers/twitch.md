@@ -21,8 +21,8 @@ Lets people sign in with their Twitch account, through Twitch's OpenID Connect s
 
 Twitch's ID token: the person's Twitch user ID, their username, picture, and email address with Twitch's `email_verified` flag. Twitch only puts the address and username in the token when the sign-in asks for each by name, so leptoskit sends Twitch's `claims` parameter for them, along with the `openid` and `user:read:email` scopes.
 
-By default leptoskit doesn't believe that flag: Twitch checked the address once, when the account was made, but doesn't host it. So the address waits on the connected account until the person confirms it with an emailed code. To believe Twitch's `email_verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
+By default leptoskit doesn't believe that flag: Twitch checked the address once, when the account was made, but doesn't host it. So the address waits on the connected account until the person confirms it with an emailed code. To believe Twitch's `email_verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](readme.md#which-addresses-a-provider-vouches-for).
 
 ## Platforms
 
-It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](../../23-sign-in.md#sign-in-with-other-sites) for each platform.
+It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](readme.md) for each platform.

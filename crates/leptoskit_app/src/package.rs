@@ -182,6 +182,8 @@ fn assemble(out: &Path, url: &str, mode: Mode) -> Result<&'static str> {
 	leptoskit_docs_site::site(leptoskit_docs_site::book())
 		.url(format!("{}/docs/", url.trim_end_matches('/')))
 		.home("/")
+		// The landing page's way in with nothing installed, from every page.
+		.footer_link("Playground", "/play/")
 		.build(out.join("docs"))?;
 
 	if mode == Mode::Public {
@@ -288,7 +290,7 @@ mod tests {
 		);
 		let book = std::fs::read_to_string(out.join("docs/guide/01-installation.html"))?;
 		assert!(
-			book.contains(r#"<a href="/" class="lk-brand">"#),
+			book.contains(r#"<a href="/" aria-label="leptoskit home" class="lk-brand">"#),
 			"the book's logo must lead back to the landing page"
 		);
 		for book_page in [

@@ -1,6 +1,8 @@
 # Sign in with your app
 
-Once people have accounts in your app, other apps start asking for them: a partner's site wants a "Sign in with Notes" button, your own command-line tool wants to act for its user, or someone builds an integration on your API. Handing them passwords or long-lived API keys is how accounts get stolen. The safe way is OAuth and OpenID Connect: the other app sends the person to you, you ask them what to allow, and the app gets short-lived tokens that can do only that.
+Once people have accounts in your app, other apps start asking for them: a partner's site wants a "Sign in with Notes" button, your own command-line tool wants to act for its user, or someone builds an integration on your API.
+
+Handing them passwords or long-lived API keys is how accounts get stolen. The safe way is OAuth and OpenID Connect: the other app sends the person to you, you ask them what to allow, and the app gets short-lived tokens that can do only that.
 
 `leptoskit::idp` makes your app that provider. It builds on [sign-in](23-sign-in.md): the same accounts, the same sessions, the same database. You declare what other apps may do as typed scopes, mark the server functions each scope opens, and use the drop-in consent screen or design your own. `leptoskit auth idp enable` sets it up ([the screens](#build-the-consent-page)); the sections below explain each part. A partner's token then calls those functions as the person who said yes, so your [access policies](22-database.md) apply to it unchanged.
 
@@ -124,7 +126,12 @@ The issuer, the address tokens name and apps discover you at, is `[auth] origin`
 
 ```rust
 impl idp::Claims for User {
-	async fn claims(db: &Db, account: Id<auth::Account>, scopes: &idp::GrantedScopes, out: &mut idp::ClaimSet) -> idp::Result<()> {
+	async fn claims(
+		db: &Db,
+		account: Id<auth::Account>,
+		scopes: &idp::GrantedScopes,
+		out: &mut idp::ClaimSet,
+	) -> idp::Result<()> {
 		if scopes.has("profile") {
 			if let Some(user) = User::find(db, account).await? {
 				out.name(&user.name).preferred_username(&user.handle);
@@ -269,9 +276,9 @@ Apps authenticate to the token endpoints with their secret (HTTP Basic, or in th
 
 **Pushing the request first.** A sign-in link carries everything the app asks for in the address bar, where browser extensions and logs see it, and where it can be changed on the way. An app with a server can instead post the same parameters to `/oauth/par`, authenticated, and get a `request_uri` that works once. It then sends the browser to `/oauth/authorize?client_id=…&request_uri=…`. Anything `/oauth/authorize` would refuse is refused at the push, while the app's server can still read why.
 
-**Asking for a recent sign-in.** An app about to do something dangerous can pass `max_age`, in seconds: if the person signed in at your site longer ago than that, they're sent to your sign-in page to do it again before the app gets a code. `prompt=login` always asks again. Your sign-in page sends them back to the same request without the `prompt`, with a `max_age` of five minutes, or the app's own when it asked for less, and with `login_after`: the moment they were asked, less a few seconds, sealed with your server's keys and bound to that very request. Any sign-in at or after it satisfies the request, however long its second step took, even with `max_age=0`, so nobody is sent round again; a sign-in from before it never does, whatever the `max_age`. A pushed request keeps that moment in its own row instead, and `/oauth/authorize` reads it from there, so changing the address loosens nothing. Every ID token carries `auth_time`, when the person last signed in at your site, for the app to check; `leptoskit::auth` does with `ProviderOptions::fresh` ([a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)). Your sign-in page must sign the person in again when it's sent there with such a request, even if they're signed in already; one that sends signed-in people straight back sends them round in a loop.
+**Asking for a recent sign-in.** An app about to do something dangerous can pass `max_age`, in seconds: if the person signed in at your site longer ago than that, they're sent to your sign-in page to do it again before the app gets a code. `prompt=login` always asks again. Your sign-in page sends them back to the same request without the `prompt`, with a `max_age` of five minutes, or the app's own when it asked for less, and with `login_after`: the moment they were asked, less a few seconds, sealed with your server's keys and bound to that very request. Any sign-in at or after it satisfies the request, however long its second step took, even with `max_age=0`, so nobody is sent round again; a sign-in from before it never does, whatever the `max_age`. A pushed request keeps that moment in its own row instead, and `/oauth/authorize` reads it from there, so changing the address loosens nothing. Every ID token carries `auth_time`, when the person last signed in at your site, for the app to check; `leptoskit::auth` does with `ProviderOptions::fresh` ([a fresh sign-in](auth/providers/readme.md#a-fresh-sign-in-for-a-dangerous-action)). Your sign-in page must sign the person in again when it's sent there with such a request, even if they're signed in already; one that sends signed-in people straight back sends them round in a loop.
 
-`auth_time` is when the person's session at your site says they signed in, so it's only as strong as the way they did. A provider sign-in on its way back to the request passes the `max_age`, and `prompt=login` with `login_after`, on to the provider, and needs its `auth_time` ([signing in for an app that asked for a fresh sign-in](23-sign-in.md#a-fresh-sign-in-for-a-dangerous-action)), when your sign-in page passes `return_to` on as the provider's `redirect_to`, or comes back to itself with the same `?return_to=`, as the drop-in `SignIn` does. But a session started by an email code, or by a provider that doesn't say when the person signed in there, is dated by when it started at your site, and someone at a laptop left open can start one without knowing any secret. So a fresh `auth_time` means a session started recently, not always that its owner proved who they are again.
+`auth_time` is when the person's session at your site says they signed in, so it's only as strong as the way they did. A provider sign-in on its way back to the request passes the `max_age`, and `prompt=login` with `login_after`, on to the provider, and needs its `auth_time` ([signing in for an app that asked for a fresh sign-in](auth/providers/readme.md#a-fresh-sign-in-for-a-dangerous-action)), when your sign-in page passes `return_to` on as the provider's `redirect_to`, or comes back to itself with the same `?return_to=`, as the drop-in `SignIn` does. But a session started by an email code, or by a provider that doesn't say when the person signed in there, is dated by when it started at your site, and someone at a laptop left open can start one without knowing any secret. So a fresh `auth_time` means a session started recently, not always that its owner proved who they are again.
 
 **Asking for a token for one server.** Your provider issues tokens for your API, its `audience`. An app that calls another server of yours, such as an MCP server at `https://notes.example/mcp`, names it as the `resource` (RFC 8707) when it asks, and gets tokens whose `aud` is that server, which your API and every other server refuse. A stolen or leaked token then works only where it was meant to. List the servers in `resources`, as a path on your origin or an `https` URL:
 
@@ -322,7 +329,7 @@ let decide = use_mutation(decide_device());
 decide.mutate(DeviceDecision { user_code: code, approve: true });
 ```
 
-The code reads in any case, with or without its dash. Guessing someone else's is limited to 20 tries per person every 15 minutes, out of 20⁸ codes. Approving records the connection like consent does, so the CLI appears among the person's connected apps.
+The code reads in any case, with or without its dash. Guessing someone else's is limited to 20 tries per person every 15 minutes, out of about 25.6 billion codes. Approving records the connection like consent does, so the CLI appears among the person's connected apps.
 
 **A recent sign-in from a CLI.** A CLI about to do something dangerous can send `max_age` to `/oauth/device_authorization`, in seconds, as an app does to `/oauth/authorize`. If the person last proved who they are longer ago than that, approving answers `step_up_required` when they have a passkey or an authenticator app, and `reauthenticate` when they don't; the drop-in `DeviceCode` asks them to confirm it's them, or to sign in again, and then approves. A step-up counts as much as a sign-in, and any proof given after the CLI asked counts, however long it took, so `max_age=0` asks for a new one every time. The tokens' `auth_time` is that proof, for the server to check. Your own page can do the same with `ConfirmItsYou`, the dialog the drop-ins use: give it the refusal and the answer to send again.
 
@@ -363,7 +370,10 @@ That's how an MCP client such as Claude finds where to sign in, as the [MCP auth
 The handler runs as the person who consented, so `SignedIn`, `auth::current_session()` and your policies work as in any other route. The token itself is in the request's extensions, for checking scopes:
 
 ```rust
-async fn mcp(Extension(token): Extension<idp::AccessToken>, me: auth::SignedIn) -> Response {
+async fn mcp(
+	Extension(token): Extension<idp::AccessToken>,
+	me: auth::SignedIn,
+) -> Response {
 	if !token.scopes.iter().any(|scope| scope == "notes:read") {
 		return StatusCode::FORBIDDEN.into_response();
 	}
@@ -521,7 +531,10 @@ That's your provider and a generic OpenID Connect client, which `leptoskit::auth
 
 ```rust
 impl auth::Roles for User {
-	async fn roles(db: &Db, account: Id<auth::Account>) -> auth::Result<Vec<String>> {
+	async fn roles(
+		db: &Db,
+		account: Id<auth::Account>,
+	) -> auth::Result<Vec<String>> {
 		match User::find(db, account).await? {
 			Some(user) if user.admin => Ok(vec!["admin".into()]),
 			_ => Ok(Vec::new()),
@@ -537,9 +550,15 @@ Register it with `.roles::<User>()` next to your other hooks, and register the a
 ```rust
 let auth = auth::Auth::from_config(&db, &config)?
 	.provider(
-		auth::Provider::oidc("main", "Notes", "https://notes.example", &client_id, Some(client_secret))?
-			.userinfo(true)
-			.scopes(["openid", "email", "profile", "roles"]),
+		auth::Provider::oidc(
+			"main",
+			"Notes",
+			"https://notes.example",
+			&client_id,
+			Some(client_secret),
+		)?
+		.userinfo(true)
+		.scopes(["openid", "email", "profile", "roles"]),
 	)
 	.gate(AdminGate)
 	.build()?;
@@ -569,7 +588,10 @@ The gate runs once per sign-in, whatever the method — through a provider, an e
 
 ```rust
 impl auth::Roles for AdminRoles {
-	async fn roles(db: &Db, account: Id<auth::Account>) -> auth::Result<Vec<String>> {
+	async fn roles(
+		db: &Db,
+		account: Id<auth::Account>,
+	) -> auth::Result<Vec<String>> {
 		// the account's `main` identity names the subject; the roles row
 		// recorded at sign-in says what they may do here
 	}
@@ -589,7 +611,7 @@ Every other way to sign in is off: its routes answer 404, and the sign-in pages 
 
 **Ask again before dangerous actions.** Add `.trust_auth_time(true)` to the main site's provider, and each of the admin app's sessions is dated by when the person last signed in at the main site, which its ID tokens say in `auth_time`, rather than by when they came back to the admin. Before something hard to undo, check `me.authenticated_within(Duration::from_mins(5))`, and when it's false, send the browser to a route that calls `auth.provider_sign_in_redirect("main", Some(here), ProviderOptions::fresh(Duration::from_mins(5)), &request)`: the main site asks them to sign in again, and the admin app refuses the answer unless it says they did. The [admin](32-admin.md#a-fresh-sign-in-for-dangerous-actions) works this way. That route starts a sign-in and sets a cookie, so let it answer only your own pages: refuse a request whose `Sec-Fetch-Site` is anything but `same-origin` or `none`, or, without one, whose `Origin` or `Referer` isn't your site, and one from someone not signed in. What the answer proves is what the main site's session proves: see the limits above.
 
-**Act on accounts from the admin.** Your main site's [operators](23-sign-in.md#operators) can look people up, disable, unlock or delete their accounts, and sign in as them, at `/auth/operator/*`. The admin app reaches those routes with the operator's own access token, so register it with `operate` too (`--scopes openid,profile,roles,operate`) and ask for it at sign-in. Another app's token is refused there, and so is the admin's without that scope: the answer is `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="operate"`. The token's holder must still be an operator, and a change needs their sign-in at the main site to be under five minutes old, as its `auth_time` says. The scope is offered only while someone can be an operator: a `Roles` hook exists and `[auth] operator_roles` isn't empty.
+**Act on accounts from the admin.** Your main site's [operators](auth/operators.md) can look people up, disable, unlock or delete their accounts, and sign in as them, at `/auth/operator/*`. The admin app reaches those routes with the operator's own access token, so register it with `operate` too (`--scopes openid,profile,roles,operate`) and ask for it at sign-in. Another app's token is refused there, and so is the admin's without that scope: the answer is `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="operate"`. The token's holder must still be an operator, and a change needs their sign-in at the main site to be under five minutes old, as its `auth_time` says. The scope is offered only while someone can be an operator: a `Roles` hook exists and `[auth] operator_roles` isn't empty.
 
 ## What isn't there yet
 

@@ -1,6 +1,5 @@
 ---
 source: examples/gallery/tests/trees.rs
-assertion_line: 53
 expression: "lines.join(\"\\n\")"
 ---
 View [flex-col h-full w-full] #adba7cea454e
@@ -14,8 +13,8 @@ View [flex-col h-full w-full] #adba7cea454e
         View [flex-col gap-1] #41b80d5205e0
           View [flex-row gap-2 items-center] #f4c65abeb250
             Text "Amara Okafor" #d54400f21eda
-            View [px-2 py-0.5 rounded-[6px]] #f14d53c5f481
-              Text "PRO" #c8c8836a8fef
+            View [px-2 py-0.5 rounded-[6px]] #1a0f60eaadd5
+              Text "PRO" #d9f75299d1ed
           Text "@amara · Product designer" #a1c8585144fc
         Text "Designing calm software for loud cities. Currently building a field guide to West African type foundries, one specimen at a time." #4b8caa7e004e
         Text "Lagos, Nigeria  ·  Joined March 2021  ·  amara.design" #e1e6df19959f
@@ -33,7 +32,7 @@ View [flex-col h-full w-full] #adba7cea454e
             Text "Projects" #294bbff9fce0
         View [flex-row items-center justify-between mt-1] #969feddba29a
           Text "Recent work" #2e88cf5d36a0
-          Text "See all" #cf389e1ea427
+          Text "See all" #c60fe6aea159
         View [flex-row gap-2 items-center] #f4c65abeb250
           Image [aspect-square flex-1 rounded-[14px]] #1c429dae16a2
           Image [aspect-square flex-1 rounded-[14px]] #d9ce1a39396e

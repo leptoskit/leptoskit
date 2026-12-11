@@ -67,7 +67,7 @@ options = { dir = "my_app_app/src/routes" }
 
 `platforms` lists the platforms you can build: `leptoskit build --platform <platform>` refuses one that isn't listed, before compiling anything. `default_platform` is the one `leptoskit build` uses without `--platform`, and it must be in `platforms`. The list can't be empty or repeat an entry.
 
-Listing a platform doesn't compile anything for it. Each build turns on one platform feature in your app crate, such as `ios`, and with it that platform's [per-platform files](02-creating.md#use-a-different-file-on-one-platform).
+Listing a platform doesn't compile anything for it. Each build turns on one platform feature in your app crate, such as `ios`, and with it that platform's [per-platform files](../platforms/code-reuse.md#use-a-different-file-on-one-platform).
 
 `"harmonyos"` is also accepted for the experimental [HarmonyOS](../platforms/harmonyos.md) starter, and `"server"` compiles only the web server.
 
@@ -352,6 +352,7 @@ sleep = "never"
 ```rust,no_run
 use leptoskit_config::LeptoskitConfig;
 
-let (config, root) = LeptoskitConfig::load().expect("a leptoskit.toml in this directory or a parent");
+let (config, root) = LeptoskitConfig::load()
+	.expect("a leptoskit.toml in this directory or a parent");
 println!("{} at {}", config.app.name, root.display());
 ```

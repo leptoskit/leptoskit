@@ -6,7 +6,10 @@
 // - `ready` once the app has put its first element on the page;
 // - `history` whenever the frame's own history moves, with whether it can go
 //   back;
-// - `error` when the app throws.
+// - `error` when the app throws;
+// - `width` with how wide the app's content is, once it is shown and
+//   whenever that changes, so a player can show an app that doesn't reflow
+//   to a narrower frame whole.
 //
 // The player's back button sends `back`, which goes back in this frame's
 // history. Opened in a tab of its own, outside a player, it does nothing.
@@ -56,15 +59,23 @@
 	});
 
 	addEventListener("message", (event) => {
-		if (event.source !== player || event.origin !== location.origin) return;
+		if (
+			event.source !== player ||
+			(location.origin !== "null" && event.origin !== location.origin)
+		) return;
 		const data = event.data;
 		if (data?.lk === "play" && data.type === "back" && earlier.length > 0) {
 			history.back();
 		}
 	});
 
+	// "ResizeObserver loop completed with undelivered notifications" is the
+	// browser noting that a resize waits a frame, not an error in the app:
+	// it comes as the frame is refitted, and the app carries on.
 	addEventListener("error", (event) => {
-		post({ type: "error", message: String(event.message || "an error") });
+		const message = String(event.message || "an error");
+		if (!event.error && /ResizeObserver loop/.test(message)) return;
+		post({ type: "error", message });
 	});
 	addEventListener("unhandledrejection", (event) => {
 		const reason = event.reason;
@@ -81,10 +92,37 @@
 				element.tagName,
 			)
 		);
+	let reported = 0;
+	const measure = () => {
+		const width = document.documentElement.scrollWidth;
+		if (width === reported) return;
+		reported = width;
+		// Its direction too: a right-to-left app that scrolls starts at its
+		// right edge. An app may set it on its own root, a level or two in.
+		const app = [...(document.body?.children ?? [])].find((element) =>
+			!["SCRIPT", "NOSCRIPT", "STYLE", "LINK", "TEMPLATE"].includes(
+				element.tagName,
+			)
+		);
+		const near = app
+			? [
+				app,
+				...app.children,
+				...[...app.children].flatMap((child) => [...child.children]),
+			]
+			: [];
+		const rtl = [document.documentElement, ...near].some((element) =>
+			getComputedStyle(element).direction === "rtl"
+		);
+		post({ type: "width", width, dir: rtl ? "rtl" : "ltr" });
+	};
 	const watch = new MutationObserver(() => {
 		if (!shown()) return;
 		watch.disconnect();
 		post({ type: "ready" });
+		measure();
+		new ResizeObserver(measure).observe(document.body);
+		addEventListener("resize", measure);
 	});
 	watch.observe(document.documentElement, { childList: true, subtree: true });
 })();

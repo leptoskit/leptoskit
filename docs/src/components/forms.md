@@ -1,6 +1,8 @@
-# Forms and inputs
+# Form controls
 
-Writing forms in a cross-platform toolkit should not force you to choose between real browser semantics and native controls. leptoskit exposes first-class builders for `<form>` containers and every standard HTML input control. On the web (SSR and CSR), they render real `<form>`, `<select>`, `<optgroup>`, `<textarea>`, `<input>`, and `<button>` elements that work with password managers, browser constraint validation, keyboard navigation, and progressive enhancement. On macOS, iOS, Android, Linux, Windows, and the terminal, the same tree lowers to native controls; HarmonyOS (experimental) currently renders `TextInput`, `PasswordInput`, and `Button`, and Wear OS / watchOS (experimental) use compact watch surfaces instead of full desktop forms.
+Writing forms in a cross-platform toolkit should not force you to choose between real browser semantics and native controls. leptoskit exposes first-class builders for `<form>` containers and every standard HTML input control.
+
+On the web (SSR and CSR), they render real `<form>`, `<select>`, `<optgroup>`, `<textarea>`, `<input>`, and `<button>` elements that work with password managers, browser constraint validation, keyboard navigation, and progressive enhancement. On macOS, iOS, Android, Linux, Windows, and the terminal, the same tree lowers to native controls; HarmonyOS (experimental) currently renders `TextInput`, `PasswordInput`, and `Button`, and Wear OS / watchOS (experimental) use compact watch surfaces instead of full desktop forms.
 
 ## Live interactive studio
 
@@ -45,8 +47,12 @@ pub fn DeployForm(
 				.name("region")
 				.required(true)
 				.value(region)
-				.option_item(SelectOption::new("us-east", "US East").group("Americas"))
-				.option_item(SelectOption::new("eu-west", "EU West").group("Europe"))
+				.option_item(
+					SelectOption::new("us-east", "US East").group("Americas"),
+				)
+				.option_item(
+					SelectOption::new("eu-west", "EU West").group("Europe"),
+				)
 				.option_item(
 					SelectOption::new("ap-south", "AP South (soon)")
 						.group("Asia Pacific")
@@ -55,11 +61,9 @@ pub fn DeployForm(
 				.on_change(on_region)
 				.class("w-full h-10 px-3 rounded-lg border border-slate-300"),
 		)
-		.child(
-			Button("Deploy")
-				.submit()
-				.class("px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold"),
-		)
+		.child(Button("Deploy").submit().class(
+			"px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold",
+		))
 }
 ```
 
@@ -131,7 +135,7 @@ pub fn ReleaseSettings(
 
 | Builder                                            | Key props & events                                                                                                     | Web DOM                                                                    | Native backends                          | Terminal                             |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------ |
-| `Form()`                                           | `.action()`, `.method()`, `.enctype()`, `.novalidate()`, `.on_submit(Fn())`                                            | `<form>`                                                                   | Submit-coordinating container            | Submit-coordinating container        |
+| `Form()`                                           | `.action()`, `.method()`, `.enctype()`, `.novalidate()`, `.on_submit(Fn())`                                            | `<form>`                                                                   | Container that submits its fields        | Container that submits its fields    |
 | `HiddenInput(name, value)`                         | `.name()`, `.value()`                                                                                                  | `<input type="hidden">`                                                    | Non-visual hidden node                   | Non-visual hidden node               |
 | `Select()`                                         | `.name()`, `.value()`, `.option()`, `.option_item(SelectOption)`, `.multiple()`, `.required()`, `.on_change(Fn(&str))` | `<select>` + `<optgroup>` + `<option>`                                     | Native popup / picker / dropdown         | Interactive option cycler            |
 | `NumberInput()`                                    | `.min()`, `.max()`, `.step()`, `.name()`, `.required()`, `.on_change(Fn(&str))`                                        | `<input type="number">`                                                    | Numeric text / stepper control           | Numeric editor with Up/Down stepping |

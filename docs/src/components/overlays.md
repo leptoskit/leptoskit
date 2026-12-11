@@ -29,28 +29,25 @@ pub fn OverlayDemo(
 ) -> Element {
 	View()
 		.class("gap-4")
-		.child(
-			AlertDialog(
-				"delete-env",
-				"Delete staging environment?",
-				"This removes the environment and its ephemeral database.",
-				"Delete",
-				"Cancel",
-				confirm_open,
-				on_confirm,
-				on_close_confirm,
-			),
-		)
-		.child(
-			Sheet(
-				"inspector",
-				"Inspector",
-				SheetSide::Right,
-				sheet_open,
-				on_close_sheet,
-				Text("Panel content rendered inside a modal sheet.").class("text-sm"),
-			),
-		)
+		.child(AlertDialog(
+			"delete-env",
+			"Delete staging environment?",
+			"This removes the environment and its ephemeral database.",
+			"Delete",
+			"Cancel",
+			confirm_open,
+			on_confirm,
+			on_close_confirm,
+		))
+		.child(Sheet(
+			"inspector",
+			"Inspector",
+			SheetSide::Right,
+			sheet_open,
+			on_close_sheet,
+			Text("Panel content rendered inside a modal sheet.")
+				.class("text-sm"),
+		))
 		.child(
 			Tooltip(
 				"tip-trigger",

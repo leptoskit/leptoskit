@@ -26,7 +26,8 @@ fn palette() -> Palette {
 	Palette {
 		surface: hex("#ffffff"),
 		ink: hex("#111827"),
-		muted: hex("#8a8f98"),
+		// Secondary text at 4.8:1 or more, on the page and in a bubble.
+		muted: hex("#636a75"),
 		line: hex("#e7e7ea"),
 		accent: hex("#4f46e5"),
 		incoming: hex("#f0f0f3"),

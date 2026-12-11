@@ -1,8 +1,8 @@
-# Component catalog
+# Component API reference
 
-Leptoskit's primary components are native primitive builders exported by `leptoskit::components` and `leptoskit::prelude`. Each returns an `Element` and understands Tailwind. `View`, `Text`, `Image`, `ScrollView`, editable inputs, buttons, and native controls provide the building blocks for shared screens.
+leptoskit's primary components are native primitive builders exported by `leptoskit::components` and `leptoskit::prelude`. Each returns an `Element` and understands Tailwind. `View`, `Text`, `Image`, `ScrollView`, editable inputs, buttons, and native controls provide the building blocks for shared screens.
 
-The primary API exports native primitive builders (including forms, pickers, overlays, media, and optional `Rive`, `Video`, and `Camera`), ready-to-use composable UI kit builders (`Callout`, `Avatar`, `Skeleton`, `Breadcrumb`, `Pagination`, `SegmentedControl`, `Accordion`, `Tooltip`, `AlertDialog`, `Sheet`, `EmptyState`, `StatCard`, `Link`, `Toast`), and 31 optional layout helpers under `leptoskit::components::helpers`. Try every family live in the [Component Library](../components/readme.md).
+The primary API exports native primitive builders (including forms, pickers, overlays, media, and optional `Rive`, `Video`, and `Camera`), ready-to-use composable UI kit builders (`Callout`, `Avatar`, `Skeleton`, `Breadcrumb`, `Pagination`, `SegmentedControl`, `Accordion`, `Tooltip`, `AlertDialog`, `Sheet`, `EmptyState`, `StatCard`, `Link`, `Toast`), and 31 optional layout helpers under `leptoskit::components::helpers`. Try every family in the [component gallery](../components/readme.md).
 
 `View()` is a column container, `Text(content)` displays inherited system-font text, `RichText(html)` (`SanitizedHtml`) renders sanitized HTML on the web and clean plain text natively, `Image(source)` displays a host-resolvable image, `Vector(view_box)` draws filled and stroked paths, and `ScrollView()` contains scrolling children. The sections below list the form, control, UI kit, and overlay builders.
 
@@ -12,49 +12,49 @@ Write screens with these uppercase builder functions, and mark reusable UI funct
 
 Use `View` plus Tailwind for rows, grids, and layered content. Helpers remain available through an explicit import such as `use leptoskit::components::helpers::Stack;`. The table includes the basic primitives for comparison; all other builders in this section belong to `helpers`.
 
-| Builder                                | Contract                                                                                                                                                                           |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `View()`                               | A column container.                                                                                                                                                                |
-| `Text(content)`                        | A text label with inherited system-font styling; accepts a string or a reactive closure (`impl IntoText`).                                                                         |
-| `Heading(level, content)`              | Semantic heading (`1..=6`; `<h1>`–`<h6>` on web, native heading trait on mobile/desktop).                                                                                          |
-| `Status(content)` / `Alert(content)`   | Polite (`role="status"`) and assertive (`role="alert"`) accessible live-region banners.                                                                                            |
-| `RichText(html)` / `SanitizedHtml`     | Sanitized HTML fragment on the web (`<div data-lk-rich-text>`) and entity-decoded plain-text fallback on native platforms and terminals.                                           |
-| `Image(source)`                        | An image from a host-resolvable source. `asset://<path>` loads a bundled file from `assets/` everywhere; native hosts also take local paths and file URLs, the web browser URLs.   |
-| `Vector(view_box)`                     | Inline SVG / native CoreGraphics / Skia / Cairo vector paths and imported SVG documents (`svg` feature).                                                                           |
-| `Rive(playback)`                       | An owned [Rive vector animation](../guide/20-rive.md), behind the `rive` feature. Requires an explicit size and accessible label or decorative hiding.                             |
-| `Scene3d(scene)`                       | GPU-rendered glTF 2.0 [3D scene](../guide/33-3d-scenes.md) by `SceneId` (`3d` feature).                                                                                            |
-| `Canvas(canvas)`                       | Immediate-mode retained 2D GPU canvas by `CanvasId` (`canvas` feature).                                                                                                            |
-| `Video(player)`                        | A host-owned video surface by player id from the `video` plugin. Requires an explicit size and accessible label or decorative hiding.                                              |
-| `Camera(session)`                      | A host-owned camera preview by session id from the `camera` plugin. Requires an explicit size and accessible label or decorative hiding.                                           |
-| `Map(session)`                         | A host-owned interactive map view by session id from the `map` plugin.                                                                                                             |
-| `LivePhoto(session)`                   | A host-owned Live Photo / motion photo view by session id from the `live_photo` plugin.                                                                                            |
-| `CanvistEditor(editor)`                | A host-owned rich document editor surface by editor id (`leptoskit_canvist`).                                                                                                      |
-| `Splash()`                             | Launch overlay controlled via `leptoskit::splash` (`hold` / `dismiss`).                                                                                                            |
-| `Row()`, `Column()`, `Flex(direction)` | Flex containers (`helpers`). Children do not shrink by default. `FlexDirection` includes reversed directions.                                                                      |
-| `Wrap()`                               | A horizontal flex container with wrapping and start-aligned runs (`helpers`). Tailwind controls direction, gaps, and alignment.                                                    |
-| `Grid(columns)`                        | Equal-width `minmax(0, 1fr)` columns and automatic rows (`helpers`). The count is `NonZeroU8`.                                                                                     |
-| `Padding(insets)`                      | A wrapper with `Rect<Dimension>` padding (`helpers`). Percentages resolve against the containing width. `Auto` means zero.                                                         |
-| `SizedBox(width, height)`              | Explicit wrapper dimensions (`helpers`). `Dimension::Auto` leaves an axis automatic.                                                                                               |
-| `ConstrainedBox(constraints)`          | Validated CSS minimum and maximum dimensions on the wrapper (`helpers`).                                                                                                           |
-| `AspectRatio(ratio)`                   | A preferred width-to-height ratio (`helpers`). At least one definite axis is needed to derive the other. Explicit dimensions and minimum or maximum constraints take precedence.   |
-| `Align(alignment)`, `Center()`         | Nine-position alignment within the wrapper's allocated box (`helpers`). Multiple children form a column. Start and end follow the wrapper's direction.                             |
-| `Expanded(child)`                      | Modifies the supplied child to use `flex: 1 1 0` with zero minimum dimensions (`helpers`). It adds no wrapper.                                                                     |
-| `Spacer()`                             | Empty expanded flex space (`helpers`).                                                                                                                                             |
-| `Stack(children)`                      | Overlaps the supplied collection in one grid cell (`helpers`). Non-positioned children determine intrinsic size. Later children paint above earlier children.                      |
-| `Positioned(insets, child)`            | Modifies the supplied child to use absolute positioning (`helpers`). In a stack, the grid cell defines its containing block. In a flex container, the parent's padding box does.   |
-| `ColoredBox(color)`                    | A solid background (`helpers`).                                                                                                                                                    |
-| `ClipRect()`, `ClipRRect(radius)`      | Rectangular clipping or clipping with a uniform corner radius (`helpers`).                                                                                                         |
-| `Opacity(value)`                       | Composites the subtree at a uniform opacity (`helpers`). Zero opacity preserves layout and input.                                                                                  |
-| `DefaultTextStyle(style)`              | Inherited font size, weight, and text alignment (`helpers`). `.color(...)` supplies an inherited foreground.                                                                       |
-| `Visibility(visible)`                  | Collapses the subtree when false (`helpers`). Nodes remain reconciled, but hidden descendants take no space and receive no input.                                                  |
-| `Divider()`, `VerticalDivider()`       | One-pixel separators that stretch across the appropriate cross axis (`helpers`).                                                                                                   |
-| `Card()`                               | A padded white container with rounded corners (`helpers`). It has no elevation or implicit action.                                                                                 |
-| `Badge(label)`, `Chip(label)`          | Decorative labels (`helpers`). Chips have no selection, deletion, or press behavior.                                                                                               |
-| `ListTile(leading, content, trailing)` | A noninteractive row with optional leading and trailing slots and an expanded content slot (`helpers`). Slots can contain real controls.                                           |
-| `AppBar(title)`                        | A header with an expanded title (`helpers`). Additional children are action slots. It does not control window chrome.                                                              |
-| `Scaffold(header, body, footer)`       | A column with optional header and footer and an expanded body (`helpers`). It needs a definite height or a parent allocation.                                                      |
-| `ScrollView()`                         | A scroll container. `scroll_offset` scrolls it to a number and `reveal_on` [scrolls an element inside it into view](../guide/07-shared-components.md#scroll-an-element-into-view). |
-| `ListView()`, `GridView(columns)`      | Eager scrolling collections (`helpers`) that fill the available height in a bounded column. Every item is constructed and laid out.                                                |
+| Builder                                | Contract                                                                                                                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `View()`                               | A column container.                                                                                                                                                              |
+| `Text(content)`                        | A text label with inherited system-font styling; accepts a string or a reactive closure (`impl IntoText`).                                                                       |
+| `Heading(level, content)`              | Semantic heading (`1..=6`; `<h1>`–`<h6>` on web, native heading trait on mobile/desktop).                                                                                        |
+| `Status(content)` / `Alert(content)`   | Polite (`role="status"`) and assertive (`role="alert"`) accessible live-region banners.                                                                                          |
+| `RichText(html)` / `SanitizedHtml`     | Sanitized HTML fragment on the web (`<div data-lk-rich-text>`) and entity-decoded plain-text fallback on native platforms and terminals.                                         |
+| `Image(source)`                        | An image from a host-resolvable source. `asset://<path>` loads a bundled file from `assets/` everywhere; native hosts also take local paths and file URLs, the web browser URLs. |
+| `Vector(view_box)`                     | Inline SVG / native CoreGraphics / Skia / Cairo vector paths and imported SVG documents (`svg` feature).                                                                         |
+| `Rive(playback)`                       | An owned [Rive vector animation](../guide/20-rive.md), behind the `rive` feature. Requires an explicit size and accessible label or decorative hiding.                           |
+| `Scene3d(scene)`                       | GPU-rendered glTF 2.0 [3D scene](../guide/33-3d-scenes.md) by `SceneId` (`3d` feature).                                                                                          |
+| `Canvas(canvas)`                       | Immediate-mode retained 2D GPU canvas by `CanvasId` (`canvas` feature).                                                                                                          |
+| `Video(player)`                        | A host-owned video surface by player id from the `video` plugin. Requires an explicit size and accessible label or decorative hiding.                                            |
+| `Camera(session)`                      | A host-owned camera preview by session id from the `camera` plugin. Requires an explicit size and accessible label or decorative hiding.                                         |
+| `Map(session)`                         | A host-owned interactive map view by session id from the `map` plugin.                                                                                                           |
+| `LivePhoto(session)`                   | A host-owned Live Photo / motion photo view by session id from the `live_photo` plugin.                                                                                          |
+| `CanvistEditor(editor)`                | A host-owned rich document editor surface by editor id (`leptoskit_canvist`).                                                                                                    |
+| `Splash()`                             | Launch overlay controlled via `leptoskit::splash` (`hold` / `dismiss`).                                                                                                          |
+| `Row()`, `Column()`, `Flex(direction)` | Flex containers (`helpers`). Children do not shrink by default. `FlexDirection` includes reversed directions.                                                                    |
+| `Wrap()`                               | A horizontal flex container with wrapping and start-aligned runs (`helpers`). Tailwind controls direction, gaps, and alignment.                                                  |
+| `Grid(columns)`                        | Equal-width `minmax(0, 1fr)` columns and automatic rows (`helpers`). The count is `NonZeroU8`.                                                                                   |
+| `Padding(insets)`                      | A wrapper with `Rect<Dimension>` padding (`helpers`). Percentages resolve against the containing width. `Auto` means zero.                                                       |
+| `SizedBox(width, height)`              | Explicit wrapper dimensions (`helpers`). `Dimension::Auto` leaves an axis automatic.                                                                                             |
+| `ConstrainedBox(constraints)`          | Validated CSS minimum and maximum dimensions on the wrapper (`helpers`).                                                                                                         |
+| `AspectRatio(ratio)`                   | A preferred width-to-height ratio (`helpers`). At least one definite axis is needed to derive the other. Explicit dimensions and minimum or maximum constraints take precedence. |
+| `Align(alignment)`, `Center()`         | Nine-position alignment within the wrapper's allocated box (`helpers`). Multiple children form a column. Start and end follow the wrapper's direction.                           |
+| `Expanded(child)`                      | Modifies the supplied child to use `flex: 1 1 0` with zero minimum dimensions (`helpers`). It adds no wrapper.                                                                   |
+| `Spacer()`                             | Empty expanded flex space (`helpers`).                                                                                                                                           |
+| `Stack(children)`                      | Overlaps the supplied collection in one grid cell (`helpers`). Non-positioned children determine intrinsic size. Later children paint above earlier children.                    |
+| `Positioned(insets, child)`            | Modifies the supplied child to use absolute positioning (`helpers`). In a stack, the grid cell defines its containing block. In a flex container, the parent's padding box does. |
+| `ColoredBox(color)`                    | A solid background (`helpers`).                                                                                                                                                  |
+| `ClipRect()`, `ClipRRect(radius)`      | Rectangular clipping or clipping with a uniform corner radius (`helpers`).                                                                                                       |
+| `Opacity(value)`                       | Composites the subtree at a uniform opacity (`helpers`). Zero opacity preserves layout and input.                                                                                |
+| `DefaultTextStyle(style)`              | Inherited font size, weight, and text alignment (`helpers`). `.color(...)` supplies an inherited foreground.                                                                     |
+| `Visibility(visible)`                  | Collapses the subtree when false (`helpers`). Nodes remain reconciled, but hidden descendants take no space and receive no input.                                                |
+| `Divider()`, `VerticalDivider()`       | One-pixel separators that stretch across the appropriate cross axis (`helpers`).                                                                                                 |
+| `Card()`                               | A padded white container with rounded corners (`helpers`). It has no elevation or implicit action.                                                                               |
+| `Badge(label)`, `Chip(label)`          | Decorative labels (`helpers`). Chips have no selection, deletion, or press behavior.                                                                                             |
+| `ListTile(leading, content, trailing)` | A noninteractive row with optional leading and trailing slots and an expanded content slot (`helpers`). Slots can contain real controls.                                         |
+| `AppBar(title)`                        | A header with an expanded title (`helpers`). Additional children are action slots. It does not control window chrome.                                                            |
+| `Scaffold(header, body, footer)`       | A column with optional header and footer and an expanded body (`helpers`). It needs a definite height or a parent allocation.                                                    |
+| `ScrollView()`                         | A scroll container. `scroll_offset` scrolls it to a number and `reveal_on` [scrolls an element inside it into view](../guide/shared/controls.md#scroll-an-element-into-view).    |
+| `ListView()`, `GridView(columns)`      | Eager scrolling collections (`helpers`) that fill the available height in a bounded column. Every item is constructed and laid out.                                              |
 
 ## Reactive control flow and boundaries
 
@@ -147,7 +147,7 @@ AppKit inherits the system appearance until the host calls `NativeSurface::set_d
 | `Modal(open)`           | Content above the screen that blocks it while open. `.on_dismiss(Fn())`, `.initial_focus(id)`. Covers the viewport and centres what it holds           | `dialog`, opened with `showModal()` |
 | `Popover(anchor, open)` | Content hanging from the element with the `id` `anchor`. `.placement(Placement)`, `.on_dismiss(Fn())`, `.initial_focus(id)`. As large as what it holds | An element with `popover="auto"`    |
 
-Applications own whether an overlay is open. `on_dismiss` is a request to close, from Escape or a press outside, and the overlay closes when the next tree says so. The web and the terminal present overlays fully, macOS and iOS show a sheet and a system popover, Android shows a dialog and a popup window, Linux shows a modal window and a GTK popover, and Windows shows owned popup windows. [Show a dialog or a menu above the screen](../guide/07-shared-components.md#show-a-dialog-or-a-menu-above-the-screen) says what each platform does.
+Applications own whether an overlay is open. `on_dismiss` is a request to close, from Escape or a press outside, and the overlay closes when the next tree says so. The web and the terminal present overlays fully, macOS and iOS show a sheet and a system popover, Android shows a dialog and a popup window, Linux shows a modal window and a GTK popover, and Windows shows owned popup windows. [Show a dialog or a menu above the screen](../guide/shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen) says what each platform does.
 
 ## Vector drawings
 
@@ -160,7 +160,8 @@ use leptoskit::prelude::*;
 fn Underline() -> Element {
 	let ink = Color::rgba(0x1e, 0x40, 0xaf, 0xff);
 	let stroke = Stroke::new(ink, 3.0).expect("a positive width").round();
-	let wave = PathData::parse("M2 6 C20 2 38 9 56 5 S86 2 98 6").expect("valid path data");
+	let wave = PathData::parse("M2 6 C20 2 38 9 56 5 S86 2 98 6")
+		.expect("valid path data");
 
 	View().class("w-[180px] h-[12px]").child(
 		Vector(ViewBox::new(0.0, 0.0, 100.0, 10.0).expect("a positive size"))
@@ -183,7 +184,7 @@ Paths are written in the view box's coordinates and mapped onto the element's fr
 
 `PathData::parse` accepts all of SVG's path data: `M`, `L`, `H`, `V`, `C`, `S`, `Q`, `T`, `A`, and `Z`, absolute and relative, with SVG's number syntax and packed arc flags. Elliptical arcs become cubic curves of at most a quarter turn, following the SVG specification's arc rules, including growing radii that are too small to reach the end point. Malformed data is reported with its byte offset.
 
-Basic shapes need no path data: `PathData::rect`, `rounded_rect`, `circle`, `ellipse`, `line`, `polyline`, and `polygon`. `PathData::from_commands` builds a path from absolute `PathCommand`s, for generated geometry such as hand-drawn ink, without formatting a string. `.transform(Affine)` moves, scales, rotates, or skews a path exactly, and `Affine::parse` reads an SVG transform list such as `rotate(45 12 12) translate(2)`.
+Basic shapes need no path data: `PathData::rect`, `rounded_rect`, `circle`, `ellipse`, `line`, `polyline`, and `polygon`. `PathData::from_commands` builds a path from absolute `PathCommand` values, for generated geometry such as hand-drawn ink, without formatting a string. `.transform(Affine)` moves, scales, rotates, or skews a path exactly, and `Affine::parse` reads an SVG transform list such as `rotate(45 12 12) translate(2)`.
 
 ### Painting
 
@@ -202,8 +203,9 @@ use std::sync::LazyLock;
 
 use leptoskit::prelude::*;
 
-static CHECK: LazyLock<Drawing> =
-	LazyLock::new(|| Drawing::parse_svg(include_str!("check.svg")).expect("the icon imports"));
+static CHECK: LazyLock<Drawing> = LazyLock::new(|| {
+	Drawing::parse_svg(include_str!("check.svg")).expect("the icon imports")
+});
 
 #[component]
 fn Check() -> Element {
@@ -213,7 +215,7 @@ fn Check() -> Element {
 }
 ```
 
-The importer reads `<svg>`, `<g>`, `<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, and `<polygon>`, with `viewBox`, `preserveAspectRatio`, nested `transform`s, presentation attributes and `style` declarations, CSS colors (hex, `rgb()`, `hsl()`, and named), `currentColor`, `opacity`, `fill-opacity` and `stroke-opacity`, fill rules, every stroke property, `vector-effect="non-scaling-stroke"`, absolute units, and percentages. `<defs>`, `<title>`, `<desc>`, `<metadata>`, and other tools' namespaces are skipped. Group opacity is folded into each shape's colors, which differs from SVG only where shapes in one translucent group overlap.
+The importer reads `<svg>`, `<g>`, `<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, and `<polygon>`, with `viewBox`, `preserveAspectRatio`, nested `transform` attributes, presentation attributes and `style` declarations, CSS colors (hex, `rgb()`, `hsl()`, and named), `currentColor`, `opacity`, `fill-opacity` and `stroke-opacity`, fill rules, every stroke property, `vector-effect="non-scaling-stroke"`, absolute units, and percentages. `<defs>`, `<title>`, `<desc>`, `<metadata>`, and other tools' namespaces are skipped. Group opacity is folded into each shape's colors, which differs from SVG only where shapes in one translucent group overlap.
 
 Anything else that would change how the document looks is an error that names it, never a silently different drawing: gradients and patterns used as paints, text, `<use>`, images, clipping paths, masks, filters, markers, `<style>` sheets, and font-relative units.
 
@@ -231,7 +233,7 @@ A drawing with an `aria_label` is an image to screen readers. One without a labe
 
 This table covers all 24 entries in the [React Native core component catalog](https://reactnative.dev/docs/components-and-apis), checked on 20 October 2026. An equivalent names a useful shared contract, rather than full React Native property compatibility.
 
-| React Native entry                                                                              | Leptoskit mapping or missing foundation                                                                                                                                                                                              |
+| React Native entry                                                                              | leptoskit mapping or missing foundation                                                                                                                                                                                              |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `View`, `Text`, `Image`, `Button`, `ScrollView`, `TextInput`                                    | Shared builders with those names. `TextInput` is single-line; `TextArea` takes several lines.                                                                                                                                        |
 | `Switch`, `ActivityIndicator`                                                                   | Real shared controls with those names.                                                                                                                                                                                               |
@@ -249,9 +251,9 @@ This table covers all 24 entries in the [React Native core component catalog](ht
 
 ## Lynx mapping
 
-Lynx separates its small [built-in element vocabulary](https://lynxjs.org/guide/ui/elements-components.html) from composed UI and extended native elements. Leptoskit uses the same distinction between primitive rendering behavior and optional composition helpers.
+Lynx separates its small [built-in element vocabulary](https://lynxjs.org/guide/ui/elements-components.html) from composed UI and extended native elements. leptoskit uses the same distinction between primitive rendering behavior and optional composition helpers.
 
-| Lynx element                           | Leptoskit contract                                                                                                                                                                                                                                       |
+| Lynx element                           | leptoskit contract                                                                                                                                                                                                                                       |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `view`, `text`, `image`, `scroll-view` | `View`, `Text`, `RichText`, `Image`, and `ScrollView`, with shared Tailwind styling.                                                                                                                                                                     |
 | `page`                                 | The host owns the root view and viewport; no extra page builder is required.                                                                                                                                                                             |
@@ -265,9 +267,9 @@ Lynx separates its small [built-in element vocabulary](https://lynxjs.org/guide/
 
 The table groups the [Flutter widget index](https://docs.flutter.dev/reference/widgets) and [widget catalog](https://docs.flutter.dev/ui/widgets) by family and says what leptoskit offers for each.
 
-| Flutter family                                          | Leptoskit coverage and limits                                                                                                                                                                                                                                                                                                      |
+| Flutter family                                          | leptoskit coverage and limits                                                                                                                                                                                                                                                                                                      |
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Basic containers, flex, wrapping, alignment, and sizing | `Row`, `Column`, `Flex`, `Wrap`, `Padding`, `SizedBox`, `ConstrainedBox`, `AspectRatio`, `Align`, `Center`, `Expanded`, and `Spacer`. Leptoskit uses CSS box sizing and flex allocation.                                                                                                                                           |
+| Basic containers, flex, wrapping, alignment, and sizing | `Row`, `Column`, `Flex`, `Wrap`, `Padding`, `SizedBox`, `ConstrainedBox`, `AspectRatio`, `Align`, `Center`, `Expanded`, and `Spacer`. leptoskit uses CSS box sizing and flex allocation.                                                                                                                                           |
 | Overlap and positioning                                 | `Stack` and `Positioned`. No `IndexedStack`, positioned transitions, or directional-inset wrapper.                                                                                                                                                                                                                                 |
 | Painting and decoration                                 | `ColoredBox`, rectangular or rounded clips, `Opacity`, backgrounds, borders, shadows, transforms, `Backdrop::glass()`, filled or stroked paths through `Vector`, and immediate-mode 2D GPU painting through `Canvas` (`leptoskit_canvas`).                                                                                         |
 | Text and images                                         | `Text`, `Heading`, `RichText` (`SanitizedHtml`), `DefaultTextStyle`, `Image`, `LivePhoto`, and `CanvistEditor`.                                                                                                                                                                                                                    |

@@ -1,6 +1,8 @@
 # The inbox
 
-A push is gone once it is swiped away, and a person with three devices sees it three times. The inbox is the part that lasts: each person has one list of what they were sent, and reading an item on one device reads it on all of them. This page shows how a screen reads that list, shows an unread badge, marks items read or dismissed, and lets a person opt out of a category. It works on the web, iOS, Android, macOS, Windows, Linux, the terminal, and (experimentally) HarmonyOS, because it is ordinary service calls.
+A push is gone once it is swiped away, and a person with three devices sees it three times.
+
+The inbox is the part that lasts: each person has one list of what they were sent, and reading an item on one device reads it on all of them. This page shows how a screen reads that list, shows an unread badge, marks items read or dismissed, and lets a person opt out of a category. It works on the web, iOS, Android, macOS, Windows, Linux, the terminal, and (experimentally) HarmonyOS, because it is ordinary service calls.
 
 ## Read the inbox on any platform
 
@@ -11,7 +13,10 @@ use leptoskit_notifications::InboxShow;
 use leptoskit_rpc::use_live_paginated;
 
 let inbox = use_live_paginated(
-	move |page| leptoskit_notifications::Inbox { page, show: InboxShow::Active },
+	move |page| leptoskit_notifications::Inbox {
+		page,
+		show: InboxShow::Active,
+	},
 	20,
 );
 
@@ -47,8 +52,14 @@ let badge = move || unread.data().unwrap_or(0);
 Marking read or dismissed is a mutation on one item, and it lands on every device at once, because the state is the row's, not the device's:
 
 ```rust
-leptoskit_rpc::client::call(leptoskit_notifications::MarkRead { notification: id }).await?;
-leptoskit_rpc::client::call(leptoskit_notifications::MarkDismissed { notification: id }).await?;
+leptoskit_rpc::client::call(leptoskit_notifications::MarkRead {
+	notification: id,
+})
+.await?;
+leptoskit_rpc::client::call(leptoskit_notifications::MarkDismissed {
+	notification: id,
+})
+.await?;
 ```
 
 Dismissing an item takes it out of the `Active` list and marks it read. Neither call can be undone through the service: there is no "mark unread". When the person arrived by tapping a push, call [`mark_opened`](receiving.md#record-the-open) instead of `MarkRead`: it marks the row read and counts the open in the send's report.
@@ -72,14 +83,13 @@ An opt-out works twice. At **send** time the service skips recipients who opted 
 A settings screen needs to show the switches as they stand. `category_preferences` answers the person's own list, one entry per category they have set, each with `category` and `opted_out`. A category the person never touched is not in the list and counts as opted in:
 
 ```rust
-let preferences = use_live(|| leptoskit_notifications::CategoryPreferences {});
+let preferences =
+	use_live(|| leptoskit_notifications::CategoryPreferences {});
 
 let opted_out = move |category: &str| {
-    preferences
-        .data()
-        .unwrap_or_default()
-        .iter()
-        .any(|preference| preference.category == category && preference.opted_out)
+	preferences.data().unwrap_or_default().iter().any(|preference| {
+		preference.category == category && preference.opted_out
+	})
 };
 ```
 
@@ -101,7 +111,9 @@ let notifications = Notifications::new()?;
 // Once, before the first post: the OS question, and the Android channel.
 // `request_permission` answers `Denied` without a dialog once the person
 // has refused, so a settings screen is the honest place to retry from.
-if notifications.request_permission().await? != leptoskit_plugin_notifications::Permission::Granted {
+if notifications.request_permission().await?
+	!= leptoskit_plugin_notifications::Permission::Granted
+{
 	// Show your own "notifications are off" state and stop here: the OS
 	// shows nothing, and a post would be refused.
 	return Ok(());

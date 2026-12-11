@@ -17,7 +17,7 @@ fn OverlaysCard(state: &ScreenState) -> Element {
 			Text(
 				"Open any overlay to inspect top-layer presentation, focus trapping, and dismiss handling.",
 			)
-			.class("text-sm text-slate-500"),
+			.class("text-sm text-slate-600"),
 		)
 		.child(
 			View()
@@ -129,7 +129,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 					Text(
 						"Native top-layer dialogs and popovers on web; sheets and live regions everywhere.",
 					)
-					.class("text-sm text-slate-500"),
+					.class("text-sm text-slate-600"),
 				),
 		)
 		.child(

@@ -6,7 +6,7 @@ ScrollView [bg-slate-100 h-full text-slate-900 w-full] #ad96bc4d880c
   View [bg-white border-b border-slate-200 gap-1 pb-3 pt-safe-offset-4 px-6] #2e01d616066e
     Text "01 / FORMS & INPUTS" [font-semibold text-indigo-600 text-xs] #be656a2e58cb
     Text "Native Form Controls" [font-bold text-2xl text-slate-900] #12937e3887aa
-    Text "Real HTML form elements on web; native controls across desktop, mobile, and terminal." [text-slate-500 text-sm] #13d820f8c715
+    Text "Real HTML form elements on web; native controls across desktop, mobile, and terminal." [text-slate-600 text-sm] #9e182f736715
   Form [gap-5 p-6 pb-safe-offset-4] #d0611c58c56c
     HiddenInput #cea98e23ee6b
     View [gap-5 grid grid-cols-1 lg:grid-cols-2] #ac45865e9fb3
@@ -45,7 +45,7 @@ ScrollView [bg-slate-100 h-full text-slate-900 w-full] #ad96bc4d880c
         View [gap-1.5] #c7cf687e8cda
           Text "Bundle archive (FileInput)" [font-semibold text-slate-600 text-xs] #b1cfe567e3b8
           FileInput [w-full] #7ba8651fa43a
-          Text "Accepts .wasm, .zip, .png" [text-slate-500 text-xs] #50b967b78223
+          Text "Accepts .wasm, .zip, .png" [text-slate-600 text-xs] #f86887466ab7
         View [gap-2] #a9b7408f4877
           Text "Repositories (indeterminate Checkbox)" [font-semibold text-slate-600 text-xs] #2cdfb06b429a
           View [flex-row gap-2 items-center] #f4c65abeb250

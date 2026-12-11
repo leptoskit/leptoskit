@@ -1,6 +1,8 @@
 # Merging accounts
 
-Someone signs up with GitHub, writes a dozen posts, and months later taps "Continue with Google" with the same address. Now they have two accounts. leptoskit never joins them on its own, because trusting a matching email is how accounts get taken over. Instead the person connects the second sign-in method to their main account, proves they control the other account, and chooses what happens to its data.
+Someone signs up with GitHub, writes a dozen posts, and months later taps "Continue with Google" with the same address. Now they have two accounts. leptoskit never joins them on its own, because trusting a matching email is how accounts get taken over.
+
+Instead the person connects the second sign-in method to their main account, proves they control the other account, and chooses what happens to its data.
 
 ## Where an offer comes from
 
@@ -49,7 +51,7 @@ let merge = use_mutation(merge_accounts());
 merge.mutate(MergeInput {
 	mode: Some(MergeMode::BringData),
 	confirm: true,
-	code: Some(code_from_its_authenticator),   // when the other account has two-step verification
+	code: Some(code_from_its_authenticator), // when the other account has two-step verification
 	..MergeInput::default()
 });
 ```
@@ -57,7 +59,7 @@ merge.mutate(MergeInput {
 Both modes, in one transaction:
 
 1. Move the other account's verified email addresses, connected providers, passkeys, and wallets here. Its authenticator and recovery codes are discarded; this account's stay.
-2. With `BringData`, move its rows in your tables here, each table as its `on_account_merge` strategy says (see [when two accounts merge](../22-database.md#when-two-accounts-merge)), and run your `OnMerge` for the tables you move yourself. With `MoveLogin`, its rows are deleted with it through `on_delete = cascade`.
+2. With `BringData`, move its rows in your tables here, each table as its `on_account_merge` strategy says (see [when two accounts merge](../database/account-merges.md)), and run your `OnMerge` for the tables you move yourself. With `MoveLogin`, its rows are deleted with it through `on_delete = cascade`.
 3. Sign it out everywhere, delete it, and leave a tombstone, so `auth.resolve_merged(old_id)` returns this account for links you stored.
 4. Record it in this account's history, which keeps the other account's history too, and email this account's primary address.
 
@@ -70,17 +72,36 @@ Tables marked `custom` are yours to move, and `merge_profile` copies what's wort
 ```rust
 impl auth::OnMerge for User {
 	/// Optional: the preview's own words, instead of counts by table.
-	async fn summary(db: &Db, absorbed: Id<auth::Account>) -> auth::Result<Option<Vec<auth::MergeData>>> {
-		let posts = Post::query().filter(|post| post.author_id.eq(absorbed)).count(db).await?;
-		Ok(Some(vec![auth::MergeData { label: "posts".into(), count: posts, fate: auth::MergeFate::Moves }]))
+	async fn summary(
+		db: &Db,
+		absorbed: Id<auth::Account>,
+	) -> auth::Result<Option<Vec<auth::MergeData>>> {
+		let posts = Post::query()
+			.filter(|post| post.author_id.eq(absorbed))
+			.count(db)
+			.await?;
+		Ok(Some(vec![auth::MergeData {
+			label: "posts".into(),
+			count: posts,
+			fate: auth::MergeFate::Moves,
+		}]))
 	}
 
-	async fn merge_profile(tx: &Tx, survivor: Id<auth::Account>, absorbed: Id<auth::Account>) -> auth::Result<()> {
+	async fn merge_profile(
+		tx: &Tx,
+		survivor: Id<auth::Account>,
+		absorbed: Id<auth::Account>,
+	) -> auth::Result<()> {
 		// Keep the old bio if the main account has none.
 		Ok(())
 	}
 
-	async fn merge_custom(tx: &Tx, table: &TableName, survivor: Id<auth::Account>, absorbed: Id<auth::Account>) -> auth::Result<()> {
+	async fn merge_custom(
+		tx: &Tx,
+		table: &TableName,
+		survivor: Id<auth::Account>,
+		absorbed: Id<auth::Account>,
+	) -> auth::Result<()> {
 		// `balances`: add the two together.
 		Ok(())
 	}

@@ -13,7 +13,7 @@ Add `apm` to your server crate's `leptoskit` features:
 leptoskit = { version = "0.4", features = ["server", "apm"] }
 ```
 
-For self-hosted deployments configured with [Deploying a server](24-deploying.md), add `[infra.plugins.apm]` in `leptoskit.toml`:
+For self-hosted deployments configured with [Self-hosting a server](24-deploying.md), add `[infra.plugins.apm]` in `leptoskit.toml`:
 
 ```toml
 [infra.plugins.apm]

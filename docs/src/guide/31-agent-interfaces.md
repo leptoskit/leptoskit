@@ -124,7 +124,9 @@ A document never names a colour. The agent styles with Tailwind classes and colo
 ```mdx
 <View class="flex-row items-center gap-3 rounded-xl p-4 bg-surface">
   <Text class="flex-1 font-semibold">Groceries</Text>
-  <Text class={left < 0 ? "text-negative" : "text-positive"}>{money(left)}</Text>
+  <Text class={left < 0 ? "text-negative" : "text-positive"}>
+    {money(left)}
+  </Text>
 </View>
 ```
 

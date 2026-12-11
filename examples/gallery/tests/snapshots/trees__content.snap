@@ -6,7 +6,7 @@ ScrollView [bg-slate-100 h-full text-slate-900 w-full] #ad96bc4d880c
   View [bg-white border-b border-slate-200 gap-1 pb-3 pt-safe-offset-4 px-6] #2e01d616066e
     Text "04 / RICH CONTENT & DATA" [font-semibold text-indigo-600 text-xs] #acf9e9a799c5
     Text "RichText, Vectors & Tables" [font-bold text-2xl text-slate-900] #b5a2a63613e8
-    Text "Sanitized HTML fragments, crisp vector paths, and accessible tabular views." [text-slate-500 text-sm] #e036a32d828c
+    Text "Sanitized HTML fragments, crisp vector paths, and accessible tabular views." [text-slate-600 text-sm] #31aed4271eb1
   View [gap-5 grid grid-cols-1 lg:grid-cols-2 p-6 pb-safe-offset-4] #68f47dd83abb
     View [bg-white border border-slate-200 gap-4 p-5 rounded-xl] #49da38ea6be9
       View [flex-row gap-3 items-center] #baf1b3655fc0
@@ -14,7 +14,7 @@ ScrollView [bg-slate-100 h-full text-slate-900 w-full] #ad96bc4d880c
         Text "Sanitized RichText" [font-semibold text-lg] #75f6d8d0773e
       RichText "Release v0.4 Highlights\nRichText renders sanitized HTML on the web and automatically extracts clean plain text on native platforms and terminals.\nNative <form>, <select>, <input type=\"number|file|color|date\">.\nAutomatic rel=\"noopener noreferrer\" on external links.\nBuilt-in allow-list sanitizer strips scripts and inline handlers." [leading-relaxed text-slate-700 text-sm] #2c5c2f08b664
       View [bg-slate-50 gap-1 p-3 rounded-lg] #d485553f1f83
-        Text "Typography scale" [font-semibold text-slate-500 text-xs] #4696266a0059
+        Text "Typography scale" [font-semibold text-slate-600 text-xs] #19accbd66a9a
         Text "Heading 2 — Section" [font-bold text-xl] #6c8b447c104c
         Text "Heading 3 — Group" [font-semibold text-base] #faa3f9888fad
         Text "Heading 4 — Detail" [font-medium text-slate-600 text-sm] #96ca23ca9df3
@@ -46,5 +46,5 @@ ScrollView [bg-slate-100 h-full text-slate-900 w-full] #ad96bc4d880c
           Text "Accordion, Sheet, Dialog" [flex-1 font-mono text-slate-600 text-xs] #7ac1e5f6ba5b
           Text "Shipped" [font-semibold text-emerald-700 text-xs w-20] #c917200292ef
       View [flex-row flex-wrap gap-2 items-center justify-between pt-2] #e98ca564d1d4
-        Text "Interactive clicks recorded: 12" [text-slate-500 text-xs] #c09d7780ddd0
+        Text "Interactive clicks recorded: 12" [text-slate-600 text-xs] #da9432fb3f02
         Button "Test interaction" [bg-indigo-600 font-semibold px-3 py-1.5 rounded-lg text-white text-xs] #19294c183178

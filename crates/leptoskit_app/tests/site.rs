@@ -298,6 +298,8 @@ fn check_documentation_links(element: &leptoskit::prelude::Element, docs: &Path)
 		.href()
 		.and_then(|href| href.strip_prefix("/docs/"))
 	{
+		// A link to a section checks the chapter it is in.
+		let href = href.split_once('#').map_or(href, |(path, _)| path);
 		let path = if href.is_empty() { "index.html" } else { href };
 		assert!(
 			docs.join(path).is_file(),
@@ -326,7 +328,7 @@ fn the_public_landing_html_offers_documentation_without_account_actions() {
 		"Connect your infrastructure",
 		"billing",
 		"checkout",
-		"LET US HELP YOU LAUNCH",
+		"Let us help you launch",
 		"Contact your service operator",
 	] {
 		assert!(
@@ -343,9 +345,12 @@ fn the_public_landing_html_offers_documentation_without_account_actions() {
 		.split('>')
 		.next()
 		.unwrap();
+	// landing.mjs marks it unavailable until its interactive Wasm replacement
+	// mounts; a `disabled` button would drop out of the tab order, and
+	// focusing it is what starts the load.
 	assert!(
-		demo_button.contains("disabled"),
-		"the static button waits for its interactive Wasm replacement"
+		!demo_button.contains("disabled"),
+		"the static button stays focusable"
 	);
 
 	// The polished page keeps its drawing style, responsive assets, and the
@@ -362,7 +367,7 @@ fn the_public_landing_html_offers_documentation_without_account_actions() {
 	// evenly on its own instead of across the forced break.
 	for line in [
 		"id=\"capabilities-intro-title-0\">Bring the idea. <",
-		"id=\"capabilities-intro-title-1\">The foundations are here. <",
+		"id=\"capabilities-intro-title-1\">The rest is here. <",
 	] {
 		assert!(
 			html.contains(line),
@@ -490,4 +495,124 @@ fn an_unreadable_split_manifest_cannot_be_served() {
 				.contains("could not read pkg/__wasm_split_manifest.json")
 		);
 	}
+}
+
+/// Every `#id > tag` rule in the landing's stylesheet reaches an element
+/// of the page. The platform scenes once became a list (`<ul>`, `<li>`)
+/// while every rule placing them still named `#scenes > div`: nothing
+/// failed, and the pinned stage spilled its scenes down the page.
+#[test]
+fn every_child_rule_in_the_landing_styles_reaches_the_page() {
+	let css = include_str!("../web/landing.css");
+	let rules = child_rules(&without_comments(css));
+	assert!(
+		rules.contains(&("scenes".to_owned(), "li".to_owned())),
+		"the scan reads the stage's rules"
+	);
+	let mut found = std::collections::BTreeSet::new();
+	for mode in [Mode::Public, Mode::Hosted] {
+		found.extend(children_of_ids(&leptoskit_app::site::landing_html(
+			"https://leptoskit.dev",
+			mode,
+		)));
+	}
+	let missing = rules.difference(&found).collect::<Vec<_>>();
+	assert!(
+		missing.is_empty(),
+		"landing.css has `#id > tag` rules that match nothing on the page: {missing:?}"
+	);
+}
+
+fn without_comments(css: &str) -> String {
+	let mut out = String::with_capacity(css.len());
+	let mut rest = css;
+	while let Some(start) = rest.find("/*") {
+		out.push_str(&rest[..start]);
+		rest = rest[start + 2..]
+			.find("*/")
+			.map_or("", |end| &rest[start + 2 + end + 2..]);
+	}
+	out.push_str(rest);
+	out
+}
+
+/// The `(id, tag)` of every `#id > tag` in `css`.
+fn child_rules(css: &str) -> std::collections::BTreeSet<(String, String)> {
+	let ident = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+	let mut rules = std::collections::BTreeSet::new();
+	for (at, _) in css.match_indices('#') {
+		let rest = &css[at + 1..];
+		let id_end = rest.find(|c: char| !ident(c)).unwrap_or(rest.len());
+		let (id, rest) = rest.split_at(id_end);
+		let Some(rest) = rest.trim_start().strip_prefix('>') else {
+			continue;
+		};
+		let rest = rest.trim_start();
+		let tag_end = rest.find(|c: char| !ident(c)).unwrap_or(rest.len());
+		let tag = &rest[..tag_end];
+		if !id.is_empty() && tag.starts_with(|c: char| c.is_ascii_lowercase()) {
+			rules.insert((id.to_owned(), tag.to_owned()));
+		}
+	}
+	rules
+}
+
+/// The `(id, tag)` of every element whose parent has an id, read from the
+/// server-rendered markup.
+fn children_of_ids(html: &str) -> std::collections::BTreeSet<(String, String)> {
+	const VOID: [&str; 13] = [
+		"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source",
+		"track", "wbr",
+	];
+	let mut pairs = std::collections::BTreeSet::new();
+	let mut open: Vec<Option<String>> = Vec::new();
+	let mut rest = html;
+	while let Some(start) = rest.find('<') {
+		rest = &rest[start + 1..];
+		if rest.starts_with('!') {
+			rest = rest.find('>').map_or("", |end| &rest[end + 1..]);
+			continue;
+		}
+		if let Some(closing) = rest.strip_prefix('/') {
+			open.pop();
+			rest = closing.find('>').map_or("", |end| &closing[end + 1..]);
+			continue;
+		}
+		let name_end = rest
+			.find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+			.unwrap_or(rest.len());
+		let tag = rest[..name_end].to_ascii_lowercase();
+		// The tag's attributes, up to its `>` outside any quotes.
+		let mut quote = None;
+		let mut end = rest.len();
+		for (index, c) in rest.char_indices() {
+			match (quote, c) {
+				(None, '"' | '\'') => quote = Some(c),
+				(Some(q), c) if c == q => quote = None,
+				(None, '>') => {
+					end = index;
+					break;
+				}
+				_ => {}
+			}
+		}
+		let attributes = &rest[name_end..end];
+		rest = rest.get(end + 1..).unwrap_or("");
+		let id = attributes
+			.split_once(" id=\"")
+			.and_then(|(_, value)| value.split_once('"'))
+			.map(|(id, _)| id.to_owned());
+		if let Some(Some(parent)) = open.last() {
+			pairs.insert((parent.clone(), tag.clone()));
+		}
+		if VOID.contains(&tag.as_str()) || attributes.ends_with('/') {
+			continue;
+		}
+		if tag == "script" || tag == "style" {
+			let close = format!("</{tag}");
+			rest = rest.find(&close).map_or("", |at| &rest[at..]);
+		}
+		open.push(id);
+	}
+	pairs
 }

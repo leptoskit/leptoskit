@@ -56,7 +56,7 @@ impl Components {
 		Self::empty()
 			.with("Callout", |props, children| {
 				let kind = props.parse("kind")?.unwrap_or(CalloutKind::Note);
-				let title = props.get("title").map(str::to_owned);
+				let title = props.get("title").map(crate::render::smart_quotes);
 				Ok(callout(kind, title, children()))
 			})
 			.with("Steps", |_props, children| {
@@ -66,21 +66,51 @@ impl Components {
 				Ok(html::div().class("lk-cards").child(children()).into())
 			})
 			.with("Card", |props, children| {
-				let title = props.require("title")?;
-				let body = HtmlNode::fragment([
-					html::span().class("lk-card-title").text(title).into(),
-					html::span().class("lk-card-body").child(children()).into(),
-				]);
-
-				Ok(match props.url("href") {
-					Some(Ok(href)) => html::a()
-						.attr("href", href)
-						.class("lk-card")
-						.child(body)
-						.into(),
+				let title = crate::render::smart_quotes(props.require("title")?);
+				// `level="3"` makes the title a heading of that level, so a
+				// page's entry points (the docs home's cards, under an `##`)
+				// are in its outline and a screen reader's list of headings.
+				let level = match props.parse::<u8>("level")? {
+					Some(level @ 2..=6) => Some(level),
+					Some(level) => {
+						return Err(PropError::new(format!(
+							"`level=\"{level}\"` on <Card> is invalid: a card's heading is level 2 to 6"
+						)));
+					}
+					None => None,
+				};
+				let body = html::span().class("lk-card-body").child(children());
+				// A linked card's link is its title, stretched over the whole
+				// card (site.css), so a screen reader's list of links reads
+				// "Building UI", and the link's name is the words it shows.
+				let (title, linked) = match props.url("href") {
+					Some(Ok(href)) => (
+						html::a()
+							.attr("href", href)
+							.class("lk-card-title")
+							.text(title),
+						true,
+					),
 					Some(Err(error)) => return Err(error),
-					None => html::div().class("lk-card").child(body).into(),
-				})
+					None => (html::span().class("lk-card-title").text(title), false),
+				};
+				// The heading is a role on a wrapper rather than an `<h3>`, so
+				// the article's heading styles and the page's contents leave
+				// it alone.
+				let title = match level {
+					Some(level) => html::div()
+						.class("lk-card-heading")
+						.attr("role", "heading")
+						.attr("aria-level", level.to_string())
+						.child(title),
+					None => title,
+				};
+				Ok(html::div()
+					.class("lk-card")
+					.bool_attr("data-link", linked)
+					.child(title)
+					.child(body)
+					.into())
 			})
 			.with("Tabs", |_props, children| {
 				Ok(html::div()
@@ -90,9 +120,9 @@ impl Components {
 					.into())
 			})
 			.with("Tab", |props, children| {
-				let label = props.require("label")?;
+				let label = crate::render::smart_quotes(props.require("label")?);
 				Ok(html::section()
-					.attr("data-label", label)
+					.attr("data-label", &label)
 					.class("lk-tab")
 					.child(html::p().class("lk-tab-label").text(label))
 					.child(children())
@@ -200,7 +230,8 @@ impl FromStr for CalloutKind {
 
 pub(crate) fn callout(kind: CalloutKind, title: Option<String>, body: HtmlNode) -> HtmlNode {
 	let title = title.unwrap_or_else(|| kind.title().to_owned());
-	html::aside()
+	html::div()
+		.attr("role", "note")
 		.attr("data-kind", kind.as_str())
 		.class("lk-callout")
 		.child(html::p().class("lk-callout-title").text(title))

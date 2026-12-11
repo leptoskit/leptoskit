@@ -1,6 +1,8 @@
 # Push setup
 
-The inbox reaches a person only while your app is open on a screen. To show a banner when it is closed, the service has to hand the notification to the platform's own push service: Apple's (APNs) for iOS and macOS, Google's (FCM) for Android, and the browser's own for the web (Web Push). This page sets that up in two halves. First the operator gives the service its credentials for each platform. Then your app asks the person, gets the device's token or subscription, and enrolls it. After that every send that writes an inbox row also pushes to that person's enrolled devices, with nothing to change in your sending code.
+The inbox reaches a person only while your app is open on a screen.
+
+To show a banner when it is closed, the service has to hand the notification to the platform's own push service: Apple's (APNs) for iOS and macOS, Google's (FCM) for Android, and the browser's own for the web (Web Push). This page sets that up in two halves. First the operator gives the service its credentials for each platform. Then your app asks the person, gets the device's token or subscription, and enrolls it. After that every send that writes an inbox row also pushes to that person's enrolled devices, with nothing to change in your sending code.
 
 Push works on the web, iOS, Android, and macOS. Windows, Linux, the terminal, HarmonyOS, and the watch surfaces have no enrollment: their apps read the inbox and receive no push.
 
@@ -37,7 +39,7 @@ secrets = [
 ]
 ```
 
-`leptoskit dev` warns about a listed variable that isn't set, and a generated [`compose` deploy](../24-deploying.md#the-targets) refuses to start without each one. What each holds:
+`leptoskit dev` warns about a listed variable that isn't set, and a generated [`compose` deploy](../deploying/export.md#the-targets) refuses to start without each one. What each holds:
 
 | Variable                                             | What it holds                                                                                                                                      |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -124,10 +126,16 @@ That removes every endpoint the person holds and answers how many. Their inbox, 
 List and revoke are the person's own. The list is one bounded page at a time, oldest first, and it includes invalidated endpoints with their state — a device list that hides them can't explain them:
 
 ```rust
-let page = leptoskit_rpc::client::call(leptoskit_notifications::push::PushEndpoints {
-    page: Default::default(),
-}).await?;
-leptoskit_rpc::client::call(leptoskit_notifications::push::RevokePushEndpoint { endpoint: id }).await?;
+let page = leptoskit_rpc::client::call(
+	leptoskit_notifications::push::PushEndpoints {
+		page: Default::default(),
+	},
+)
+.await?;
+leptoskit_rpc::client::call(
+	leptoskit_notifications::push::RevokePushEndpoint { endpoint: id },
+)
+.await?;
 ```
 
 Revoking deletes the endpoint and skips everything still queued for it as `endpoint_revoked`. Each attempt checks endpoint liveness immediately before sending: an attempt that passed that check before revocation committed may still reach the provider. Revocation does not recall provider delivery already in flight or visible banners. Another person's endpoint — or an id nobody holds — is `404`, exactly as if it didn't exist.
@@ -187,7 +195,7 @@ At **launch**, once the person is signed in, call `native::reconcile(Some(&enrol
 match native::reconcile(Some(&enrollment)).await? {
 	native::Outcome::Kept(kept) => enrollment = kept,
 	native::Outcome::Rotated { current, .. } => enrollment = current,
-	native::Outcome::Gone(_) => {/* clear what you saved; show the switch as off */}
+	native::Outcome::Gone(_) => {/* clear what you saved; switch shows off */}
 	native::Outcome::Off => {/* show the switch; from its handler, enroll */}
 }
 ```
@@ -338,7 +346,8 @@ use axum::response::{IntoResponse, Response};
 
 async fn sw_js() -> Response {
 	match leptoskit_notifications::browser::receiver_script("/inbox") {
-		Ok(script) => ([(header::CONTENT_TYPE, "text/javascript")], script).into_response(),
+		Ok(script) => ([(header::CONTENT_TYPE, "text/javascript")], script)
+			.into_response(),
 		Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
 	}
 }
@@ -351,7 +360,9 @@ The route is the only URL a notification click may open, checked against the wor
 ```rust
 use leptoskit_notifications::browser;
 
-let registration = browser::register("/sw.js", browser::RegisterOptions::default()).await?;
+let registration =
+	browser::register("/sw.js", browser::RegisterOptions::default())
+		.await?;
 let _ = browser::ready().await?;
 ```
 

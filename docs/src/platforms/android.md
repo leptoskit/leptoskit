@@ -1,6 +1,8 @@
 # Android
 
-On Android, your screens are drawn with Android views: a `Button` is an `android.widget.Button`, a `TextInput` an `EditText`, a `ScrollView` a `ScrollView`. The app that `leptoskit new` generates is a small Kotlin activity that runs your screens as WebAssembly, so it can also replace them over the air with [code push](../guide/05-code-push.md). Text is measured with the same fonts Android draws it with, so each label and button gets exactly the space it needs.
+On Android, your screens are drawn with Android views: a `Button` is an `android.widget.Button`, a `TextInput` an `EditText`, a `ScrollView` a `ScrollView`.
+
+The app that `leptoskit new` generates is a small Kotlin activity that runs your screens as WebAssembly, so it can also replace them over the air with [code push](../guide/05-code-push.md). Text is measured with the same fonts Android draws it with, so each label and button gets exactly the space it needs.
 
 The generated app runs your screens' code on a thread of its own, not Android's main thread. Updating state, laying the screen out, and measuring text happen there, and the main thread only applies the result to the views. A slow update delays what you draw next, but scrolling, animations, and touches keep running meanwhile.
 
@@ -10,7 +12,8 @@ The generated app runs your screens' code on a thread of its own, not Android's 
 - The Rust targets for your device or emulator, and for WebAssembly:
 
 ```bash
-rustup target add aarch64-linux-android x86_64-linux-android wasm32-unknown-unknown
+rustup target add aarch64-linux-android x86_64-linux-android \
+  wasm32-unknown-unknown
 ```
 
 ## Develop with live reload
@@ -81,11 +84,11 @@ cd android
 - Generated apps also draw `Switch`, `Checkbox`, `Radio`, `Slider`, `LinearProgressIndicator`, and `ActivityIndicator` with Android controls. Switches and checkboxes report their checked state; radio options select within the group your screen controls, and sliders report values on their configured step grid. Tapping outside an editor clears focus and dismisses the keyboard. The keyboard moves to the next enabled field, or submits and dismisses from the last field. [The Back gesture](#the-back-gesture) goes back one route.
 - [3D scenes](../guide/33-3d-scenes.md) draw into a transparent `TextureView` with OpenGL ES, scheduled through Choreographer only while the scene changes or animates. The model is composited with the other views: backgrounds stay behind it and controls stay above it, including over a camera picture. Choose Vulkan with the `dev.leptoskit.scene3d.backend` manifest metadata set to `vulkan`. The APK carries the app's `assets/` folder when the app uses `leptoskit`'s `3d` feature. Native scene views send primary-pointer input through `Scene::next_pointer`: positions are fractions of the view and movement uses layout units, so drag sensitivity stays the same across display densities.
 - [Rive](../guide/20-rive.md) uploads native vector frames to a reusable Android bitmap. The generated host schedules through Choreographer, stops when idle or offscreen, and treats disabled system animations as reduced motion. Native playback rejects text, image, layout, script, and audio assets.
-- A [`Modal`](../guide/07-shared-components.md#show-a-dialog-or-a-menu-above-the-screen) is a dialog and a `Popover` is a popup window, each in a window of its own above the activity. The Back gesture, Escape and a touch outside ask a modal to close, and it stays until your `open` signal closes it. A touch outside a popover asks in the same way. The Back gesture closes a popover first and asks second, so a popover your app keeps open is shown again with the next change to the screen. A dialog needs an activity: a tree mounted in a view with no activity behind it leaves modals down.
+- A [`Modal`](../guide/shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen) is a dialog and a `Popover` is a popup window, each in a window of its own above the activity. The Back gesture, Escape and a touch outside ask a modal to close, and it stays until your `open` signal closes it. A touch outside a popover asks in the same way. The Back gesture closes a popover first and asks second, so a popover your app keeps open is shown again with the next change to the screen. A dialog needs an activity: a tree mounted in a view with no activity behind it leaves modals down.
 - A `Custom` widget kind with no registered native implementation is an empty container, the same as on the other platforms.
 - TalkBack gets a smaller set of roles than macOS's accessibility API.
 - Italic text and per-edge borders (`border-t`, `border-l-2`, …) paint through Android views the same way they do on the web.
-- [Sign-in](../guide/23-sign-in.md#native-apps) uses Credential Manager for passkeys once your site vouches for the app's signing certificate. Other providers open in Chrome's Auth Tab, which needs Chrome 137 or later as the default browser; with another default browser, provider sign-in ends with the outcome `unsupported`. Sign in with Apple uses Apple's web sign-in, in the same Auth Tab.
+- [Sign-in](../guide/auth/native.md) uses Credential Manager for passkeys once your site vouches for the app's signing certificate. Other providers open in Chrome's Auth Tab, which needs Chrome 137 or later as the default browser; with another default browser, provider sign-in ends with the outcome `unsupported`. Sign in with Apple uses Apple's web sign-in, in the same Auth Tab.
 - `Image` loads [`asset://` pictures](../guide/36-assets.md) from the APK's assets, local files, and `android.resource://` URIs, not URLs.
 - The app's own [fonts](../guide/42-fonts.md) ship in the APK as `fonts.json` and files under its assets. The generated app loads each face with `Typeface.Builder` before the first layout, sets a variable face's `wght` axis, and measures text with the same typeface it draws. The system font still draws `italic` upright in the generated app; a declared italic face draws slanted. The Android backend written in Rust, `leptoskit_android`, draws the system font.
 - The generated app keeps your screen clear of the status and navigation bars. The bars take your root view's background, as a browser paints the page's background across the whole window, with light icons on a dark one. A root without an opaque background leaves the theme's white bars.
@@ -121,7 +124,7 @@ Kind-to-provider matching is best-effort by class name; name providers after the
 
 ### Android 16+ Live Updates
 
-The [`live-activities`](plugin-inventory.md) plugin wires `post_android_live_update` and `end_android_live_update` on Android: on Android 16 (API 36) and newer it builds a promoted ongoing `Notification.ProgressStyle` with colored `ProgressSegment`s and a short status-bar critical chip, and on older Android versions it falls back automatically to a standard ongoing progress notification on channel `dev.leptoskit.live_updates`.
+The [`live-activities`](plugin-inventory.md) plugin wires `post_android_live_update` and `end_android_live_update` on Android: on Android 16 (API 36) and newer it builds a promoted ongoing `Notification.ProgressStyle` with colored `ProgressSegment` entries and a short status-bar critical chip, and on older Android versions it falls back automatically to a standard ongoing progress notification on channel `dev.leptoskit.live_updates`.
 
 ```rust
 use leptoskit::platform::live_activities::AndroidLiveUpdateRequest;

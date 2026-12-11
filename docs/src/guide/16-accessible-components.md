@@ -1,6 +1,8 @@
 # Accessible components
 
-The [accessibility guide](15-accessibility.md) covers the declarative model: every element carries WAI-ARIA roles, states, relationships, and live regions, and every backend maps them onto its platform. What that model leaves to each app is the widget behavior — the expanded state of a disclosure, the selection of a tab list, the label, help, and error wiring of a field. `leptoskit_aria` is that layer, in the spirit of react-aria and [leptos_aria](https://github.com/ifiokjr/leptos_aria): the component owns the semantics, the app owns the styling through the same Tailwind classes every leptoskit component takes.
+The [accessibility guide](15-accessibility.md) covers the declarative model: every element carries WAI-ARIA roles, states, relationships, and live regions, and every backend maps them onto its platform.
+
+What that model leaves to each app is the widget behavior — the expanded state of a disclosure, the selection of a tab list, the label, help, and error wiring of a field. `leptoskit_aria` is that layer, in the spirit of react-aria and [leptos_aria](https://github.com/ifiokjr/leptos_aria): the component owns the semantics, the app owns the styling through the same Tailwind classes every leptoskit component takes.
 
 ```toml
 [dependencies]
@@ -139,34 +141,33 @@ A confirmation should stop the person until they answer it: nothing behind it ca
 #[component]
 fn Draft() -> Element {
 	let asking = remember(|| false);
-	let dialog = Dialog::new("discard", "Discard draft?").description("This cannot be undone.");
+	let dialog = Dialog::new("discard", "Discard draft?")
+		.description("This cannot be undone.");
 
-	View()
-		.child(Button("Discard").on_press(move || asking.set(true)))
-		.child(
-			dialog
-				.modal(asking.get())
-				.on_dismiss(move || asking.set(false))
-				.initial_focus("keep")
-				.child(
-					View()
-						.class("gap-3 rounded-xl bg-white p-6")
-						.child(dialog.title_element(2))
-						.child(dialog.description_element())
-						.child(
-							Button("Keep writing")
-								.id("keep")
-								.on_press(move || asking.set(false)),
-						)
-						.child(Button("Discard").on_press(discard)),
-				),
-		)
+	View().child(Button("Discard").on_press(move || asking.set(true))).child(
+		dialog
+			.modal(asking.get())
+			.on_dismiss(move || asking.set(false))
+			.initial_focus("keep")
+			.child(
+				View()
+					.class("gap-3 rounded-xl bg-white p-6")
+					.child(dialog.title_element(2))
+					.child(dialog.description_element())
+					.child(
+						Button("Keep writing")
+							.id("keep")
+							.on_press(move || asking.set(false)),
+					)
+					.child(Button("Discard").on_press(discard)),
+			),
+	)
 }
 ```
 
 One `Dialog` carries the id, the title, and an optional description. `dialog.title_element(level)` is the heading and `dialog.description_element()` is the description, and the dialog is labelled by the first and described by the second, so the references cannot drift. Validation rejects a dialog whose title element is missing. The dialog stays in the tree while closed, so its references always resolve.
 
-`dialog.modal(open)` is a [`Modal`](07-shared-components.md#show-a-dialog-or-a-menu-above-the-screen), so everything on that page applies: `.on_dismiss(...)` hears Escape and a press outside, `.initial_focus(id)` names what takes focus, and focus goes back to where it was when the dialog closes. Put the safe answer first or name it with `initial_focus`, so Enter on a freshly opened dialog does not destroy anything.
+`dialog.modal(open)` is a [`Modal`](shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen), so everything on that page applies: `.on_dismiss(...)` hears Escape and a press outside, `.initial_focus(id)` names what takes focus, and focus goes back to where it was when the dialog closes. Put the safe answer first or name it with `initial_focus`, so Enter on a freshly opened dialog does not destroy anything.
 
 - **Web:** a `<dialog>` opened with `showModal()`. The browser makes the page behind it inert, keeps Tab inside, gives focus back, and tells assistive technology that the dialog is modal.
 - **Terminal:** drawn over the screen, with Tab kept inside and focus given back.
@@ -205,7 +206,7 @@ Your screen owns whether the menu is open. `on_toggle` is called with `true` whe
 
 Opening moves focus to the first action. Up and Down move between actions and wrap at the ends, and Home and End go to the first and last. Enter or Space runs the focused action. Choosing an action, Escape, Tab, or a press outside closes the menu, and focus goes back to the button. Moving through a menu never runs an action. The actions are out of the Tab order: Tab reaches the button, and the arrows reach the rest.
 
-The list is a [`Popover`](07-shared-components.md#show-a-dialog-or-a-menu-above-the-screen) with the `menu` role, and each action is a pressable with the `menuitem` role.
+The list is a [`Popover`](shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen) with the `menu` role, and each action is a pressable with the `menuitem` role.
 
 - **Web and terminal:** as described.
 - **macOS:** the list opens in an `NSPopover` at the button. A press on an action runs it, and Escape or a press outside closes the menu. The arrow keys do nothing yet, because macOS does not deliver key presses to the app.
@@ -267,7 +268,7 @@ Options that come from a server are fetched as the person types. `on_input` hear
 
 By default the person must pick one of the options, and Enter on text that names none does nothing. `.allow_custom(true)` lets Enter pick the text itself, as `ComboBoxPick::Custom(text)`, for a value the list doesn't know yet. Text that names a disabled option is never picked.
 
-The field has the `combobox` role and says whether the list is open (`aria-expanded`), which list it controls (`aria-controls`) and which option is active (`aria-activedescendant`). The list is a [`Popover`](07-shared-components.md#show-a-dialog-or-a-menu-above-the-screen) with the `listbox` role, and each option has the `option` role.
+The field has the `combobox` role and says whether the list is open (`aria-expanded`), which list it controls (`aria-controls`) and which option is active (`aria-activedescendant`). The list is a [`Popover`](shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen) with the `listbox` role, and each option has the `option` role.
 
 - **Web:** as described. The list is a `popover` element in the browser's top layer, and the field keeps focus while it shows. A press anywhere outside the list, including in the field, closes it.
 - **Terminal:** the keys work as described.

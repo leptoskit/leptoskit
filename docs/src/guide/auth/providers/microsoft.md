@@ -23,8 +23,8 @@ Lets people sign in with a Microsoft work or school account (Microsoft Entra ID)
 
 A stable ID for the person and their name. The ID token's issuer must be the person's own tenant, and the tenant must be one `tenant` allows.
 
-By default Microsoft's email claim is never trusted: an organization's administrator can set it to any address, which has been used to take over accounts in apps that matched on it. leptoskit keeps it on the connected account until the person confirms it with an emailed code, and never uses it to find another account. With `email_trust = "verified"`, an address counts when the token's `xms_edov` claim says the person's organization verified its domain; Microsoft sends `xms_edov` only when your app registration asks for it as an optional claim. See [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
+By default Microsoft's email claim is never trusted: an organization's administrator can set it to any address, which has been used to take over accounts in apps that matched on it. leptoskit keeps it on the connected account until the person confirms it with an emailed code, and never uses it to find another account. With `email_trust = "verified"`, an address counts when the token's `xms_edov` claim says the person's organization verified its domain; Microsoft sends `xms_edov` only when your app registration asks for it as an optional claim. See [which addresses a provider vouches for](readme.md#which-addresses-a-provider-vouches-for).
 
 ## Platforms
 
-It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](../../23-sign-in.md#sign-in-with-other-sites) for each platform.
+It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](readme.md) for each platform.

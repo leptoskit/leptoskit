@@ -65,12 +65,17 @@ use leptoskit_xr::ReferenceSpace;
 use leptoskit_xr::SessionConfig;
 use leptoskit_xr::Xr;
 
-async fn enter_the_hunt(scene: u32) -> Result<leptoskit_xr::Session, leptoskit_xr::Error> {
+async fn enter_the_hunt(
+	scene: u32,
+) -> Result<leptoskit_xr::Session, leptoskit_xr::Error> {
 	let session = Xr::new()?
 		.start(
 			SessionConfig::new(Mode::ImmersiveAr)
 				.reference_space(ReferenceSpace::LocalFloor)
-				.prefer(Features::CONTROLLERS | Features::HANDS | Features::PASSTHROUGH),
+				.prefer(
+					Features::CONTROLLERS
+						| Features::HANDS | Features::PASSTHROUGH,
+				),
 		)
 		.await?;
 	session.present(Some(scene)).await?;
@@ -94,8 +99,8 @@ age_group = "teens_and_adults" # teens_and_adults, mixed_ages, or children
 Then run:
 
 ```sh
-leptoskit publish quest --dry-run # check everything without building or uploading
-leptoskit publish quest           # build, sign, and upload as a draft via ovr-platform-util
+leptoskit publish quest --dry-run # check everything, build and upload nothing
+leptoskit publish quest           # upload a signed draft via ovr-platform-util
 leptoskit publish quest --submit  # upload to the channel (without --draft)
 ```
 

@@ -18,10 +18,13 @@ const CONTENT_SECURITY_POLICY =
 // The broker's policy for the examples the book plays, under `/docs/play/`:
 // the book's pages may frame them, they name where they are served with
 // `<base href>`, and the gallery draws its images from `data:` URLs.
-const PLAYED_EXAMPLE_POLICY =
-	"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; " +
-	"style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
-	"frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
+function playedExamplePolicy(origin) {
+	return `default-src 'self' ${origin}; connect-src 'self' ${origin}; ` +
+		`script-src 'self' ${origin} 'wasm-unsafe-eval'; ` +
+		`style-src 'self' ${origin} 'unsafe-inline'; ` +
+		`img-src 'self' data: blob: ${origin}; ` +
+		`frame-ancestors 'self'; base-uri 'self'; object-src 'none'`;
+}
 
 const CONTENT_TYPES = {
 	css: "text/css; charset=utf-8",
@@ -67,7 +70,8 @@ export function serve(root, { encoding, playgroundService, port = 0 } = {}) {
 	return Deno.serve(
 		{ hostname: "127.0.0.1", port, onListen() {} },
 		async (request) => {
-			const path = decodeURIComponent(new URL(request.url).pathname);
+			const url = new URL(request.url);
+			const path = decodeURIComponent(url.pathname);
 			if (path.split("/").includes("..")) {
 				return new Response("Bad request", { status: 400 });
 			}
@@ -89,7 +93,7 @@ export function serve(root, { encoding, playgroundService, port = 0 } = {}) {
 			const headers = {
 				"content-type": CONTENT_TYPES[extension] ?? "application/octet-stream",
 				"content-security-policy": played
-					? PLAYED_EXAMPLE_POLICY
+					? playedExamplePolicy(url.origin)
 					: CONTENT_SECURITY_POLICY,
 				// The public host lets any origin read its files, which a
 				// sandboxed frame's opaque origin needs to load an example.

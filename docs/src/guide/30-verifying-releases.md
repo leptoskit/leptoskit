@@ -1,6 +1,8 @@
 # Verifying a release
 
-Anyone using your app has to trust that the code running it is the code you published. When your repository is public, leptoskit lets them check that for themselves. You build your backend from a commit on GitHub with `leptoskit verify build`; anyone else runs `leptoskit verify reproduce` to fetch that commit, rebuild it, and compare the result with your executable byte for byte. A reviewer, or a coding agent they point at your repository, then knows the code they read is the code you shipped.
+Anyone using your app has to trust that the code running it is the code you published. When your repository is public, leptoskit lets them check that for themselves.
+
+You build your backend from a commit on GitHub with `leptoskit verify build`; anyone else runs `leptoskit verify reproduce` to fetch that commit, rebuild it, and compare the result with your executable byte for byte. A reviewer, or a coding agent they point at your repository, then knows the code they read is the code you shipped.
 
 This page covers backend executables built for Linux, and the websites and APIs that serve them. The commands run on macOS and Linux; building and reproducing need Docker or Podman. They prove what a release contains and which origins you approve to serve it; they do not prove which executable a live server is running, and they say nothing about whether the code is safe.
 

@@ -151,12 +151,13 @@ where
 	// it ever reaches here so both arms stay reachable from tests.
 	let (layer_class, layer_id) = match presentation {
 		Presentation::Sheet => (
-			"absolute left-0 right-0 bottom-0 top-16 rounded-xl bg-white dark:bg-slate-950",
+			"absolute left-0 right-0 bottom-0 top-16 rounded-xl bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100",
 			"stack-sheet",
 		),
-		Presentation::Modal | Presentation::Push => {
-			("absolute inset-0 bg-white dark:bg-slate-950", "stack-modal")
-		}
+		Presentation::Modal | Presentation::Push => (
+			"absolute inset-0 bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100",
+			"stack-modal",
+		),
 	};
 	let layer = match surface {
 		Some(render) => render(presentation, children),

@@ -236,7 +236,12 @@ export function renderPlatform(results: ArenaResults): string {
 	};
 
 	const lines: string[] = [];
-	const header = ["", ...frameworks.map((framework) => NAMES[framework])];
+	// The first column names what is measured; an empty heading is read out
+	// as an unnamed column.
+	const header = [
+		"Measure",
+		...frameworks.map((framework) => NAMES[framework]),
+	];
 	lines.push(`| ${header.join(" | ")} |`);
 	lines.push(`| ${["---", ...frameworks.map(() => "---:")].join(" | ")} |`);
 

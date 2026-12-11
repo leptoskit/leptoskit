@@ -17,6 +17,7 @@ use axum::response::Redirect;
 use axum::response::Response;
 use axum::routing::get;
 use leptoskit::reactive::Owner;
+use leptoskit::web::HtmlElement;
 use leptoskit::web::RawHtml;
 use leptoskit::web::html;
 use tower_http::services::ServeDir;
@@ -147,18 +148,25 @@ pub fn router(api: Router, assets: &Path, docs: &Path, origin: &str) -> Result<R
 		.route("/docs", get(|| async { Redirect::permanent("/docs/") }))
 		.nest_service(
 			"/docs/",
-			ServeDir::new(docs).precompressed_br().precompressed_gzip(),
+			ServeDir::new(docs)
+				.precompressed_br()
+				.precompressed_gzip()
+				.not_found_service(not_found_handler(docs)),
 		)
 		.fallback_service(
 			ServeDir::new(assets)
 				.precompressed_br()
-				.precompressed_gzip(),
+				.precompressed_gzip()
+				.not_found_service(not_found_handler(docs)),
 		)
 		.layer(SetResponseHeaderLayer::if_not_present(
 			axum::http::header::VARY,
 			HeaderValue::from_static("accept-encoding"),
 		))
-		.layer(axum::middleware::from_fn(played_example_headers))
+		.layer(axum::middleware::from_fn_with_state(
+			Arc::<str>::from(origin.trim_end_matches('/')),
+			played_example_headers,
+		))
 		.layer(SetResponseHeaderLayer::if_not_present(
 			CONTENT_SECURITY_POLICY,
 			HeaderValue::from_str(&format!(
@@ -171,6 +179,16 @@ pub fn router(api: Router, assets: &Path, docs: &Path, origin: &str) -> Result<R
 		)))
 }
 
+fn not_found_handler(docs: &Path) -> axum::routing::MethodRouter {
+	let body: Arc<str> = std::fs::read_to_string(docs.join("404.html"))
+		.unwrap_or_else(|_| "Not found".to_owned())
+		.into();
+	get(move || {
+		let html = Arc::clone(&body);
+		async move { (axum::http::StatusCode::NOT_FOUND, Html(html.to_string())) }
+	})
+}
+
 /// Where the docs' images are hosted, outside the repository: the book's
 /// screenshots and the AppKit renders its players switch to.
 const HOSTED_IMAGES: &str = "https://f002.backblazeb2.com";
@@ -178,27 +196,56 @@ const HOSTED_IMAGES: &str = "https://f002.backblazeb2.com";
 /// Where the book's players load the examples' web builds from.
 const PLAYED_EXAMPLES: &str = "/docs/play/";
 
-/// The policy for a played example, which runs in a sandboxed frame on the
-/// book's pages: this origin may frame it, it names where it is served with
-/// `<base href>`, and the gallery draws its generated images from `data:`
-/// URLs. Everything else matches the rest of the site.
-const PLAYED_EXAMPLE_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
-	 img-src 'self' data: blob:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
+/// Builds the CSP for a played example running in a sandboxed frame.
+/// WebKit evaluates `'self'` against the frame's opaque (`null`) origin when
+/// `allow-same-origin` is absent, so the serving origin is also named
+/// explicitly for same-origin fetches (such as the `.wasm` module).
+fn played_example_policy(origin: &str) -> String {
+	format!(
+		"default-src 'self' {origin}; connect-src 'self' {origin}; \
+		 script-src 'self' {origin} 'wasm-unsafe-eval'; style-src 'self' {origin} 'unsafe-inline'; \
+		 img-src 'self' data: blob: {origin}; frame-ancestors 'self'; base-uri 'self'; \
+		 object-src 'none'"
+	)
+}
 
 /// Gives played examples their own policy. A frame without
 /// `allow-same-origin` has an opaque origin, so its scripts and module load
 /// from this one as cross-origin requests, which need CORS; the files are the
 /// public build, so any origin may read them.
-async fn played_example_headers(request: Request, next: Next) -> Response {
+async fn played_example_headers(
+	axum::extract::State(origin): axum::extract::State<Arc<str>>,
+	request: Request,
+	next: Next,
+) -> Response {
 	let played = request.uri().path().starts_with(PLAYED_EXAMPLES);
+	let host_origin = played
+		.then(|| {
+			request
+				.headers()
+				.get(axum::http::header::HOST)
+				.and_then(|value| value.to_str().ok())
+				.map(|host| {
+					let scheme = if origin.starts_with("http://") {
+						"http"
+					} else {
+						"https"
+					};
+					format!("{scheme}://{host}")
+				})
+		})
+		.flatten();
 	let mut response = next.run(request).await;
 
 	if played {
+		let allowed = match host_origin {
+			Some(host) if host != origin.as_ref() => format!("{origin} {host}"),
+			_ => origin.to_string(),
+		};
 		let headers = response.headers_mut();
-		headers.insert(
-			CONTENT_SECURITY_POLICY,
-			HeaderValue::from_static(PLAYED_EXAMPLE_POLICY),
-		);
+		if let Ok(policy) = HeaderValue::from_str(&played_example_policy(&allowed)) {
+			headers.insert(CONTENT_SECURITY_POLICY, policy);
+		}
 		headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
 	}
 
@@ -238,10 +285,21 @@ pub const LANDING_FONTS: [&str; 2] = [
 /// The hosted broker renders the pilot page; the public-only packager renders
 /// [`Mode::Public`] so the static artifact offers no console or account
 /// action its absent backend could not honor.
+/// The preview image a shared link to the landing page shows, the docs'
+/// own (`docs/site/src/lib.rs` sets it there).
+pub(crate) const SOCIAL_IMAGE: &str = "https://f002.backblazeb2.com/file/leptoskit/docs/social.png";
+
+fn open_graph(property: &'static str, content: impl Into<String>) -> HtmlElement {
+	html::meta()
+		.attr("property", property)
+		.attr("content", content)
+}
+
 pub fn landing_html(origin: &str, mode: Mode) -> String {
 	let owner = Owner::new();
 	let html = owner.with(|| {
-		let title = "LeptosKit — One tree. Every screen. Your cloud.";
+		// A tab or a search result says what it is before the slogan does.
+		let title = "leptoskit: one Rust codebase for web, mobile and desktop apps";
 		let description = "Build interfaces, typed backends, databases and deployments in one \
 		                   Rust codebase. Real native widgets. Your choice of cloud.";
 		let body = leptoskit::web::render_element_to_string(crate::landing::screen(mode));
@@ -266,11 +324,32 @@ pub fn landing_html(origin: &str, mode: Mode) -> String {
 							.attr("content", "light dark"),
 					)
 					.child(html::script().attr("src", "/docs/_leptoskit/theme.js"))
+					// The theme button needs the page's script; without it the
+					// page follows the system's setting and offers no button.
+					.child(html::noscript().raw_html(RawHtml::trusted(
+						"<style>#nav-theme,#nav-lettering,#hero-install-copy,#demo-increment{display:none!important}#site #preview-nojs{display:block!important}#preview-try{display:none!important}</style>",
+					)))
 					.child(html::title().text(title))
 					.child(
 						html::link()
 							.attr("rel", "canonical")
 							.attr("href", format!("{}/", origin.trim_end_matches('/'))),
+					)
+					// The most shared address gets the same preview card as
+					// every docs page.
+					.child(open_graph("og:type", "website"))
+					.child(open_graph("og:site_name", "leptoskit"))
+					.child(open_graph("og:title", title))
+					.child(open_graph("og:description", description))
+					.child(open_graph(
+						"og:url",
+						format!("{}/", origin.trim_end_matches('/')),
+					))
+					.child(open_graph("og:image", SOCIAL_IMAGE))
+					.child(
+						html::meta()
+							.attr("name", "twitter:card")
+							.attr("content", "summary_large_image"),
 					)
 					.child(
 						html::link()
@@ -305,12 +384,7 @@ pub fn landing_html(origin: &str, mode: Mode) -> String {
 					),
 			)
 			.child(
-				html::body()
-					.raw_html(RawHtml::trusted(body))
-					.child(html::noscript().text(
-						"The documentation and links work without JavaScript. Enable JavaScript \
-						 to try the interactive component example.",
-					)),
+				html::body().raw_html(RawHtml::trusted(body)),
 			);
 		format!("<!doctype html>{}", page.to_html_string())
 	});

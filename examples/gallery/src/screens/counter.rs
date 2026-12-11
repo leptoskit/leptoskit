@@ -19,6 +19,9 @@ struct Palette {
 	muted: Color,
 	ember: Color,
 	mint: Color,
+	/// Mint dark enough for text: 5.3:1 on the card, where the bar's mint
+	/// is 2.3:1.
+	mint_text: Color,
 	card: Color,
 }
 
@@ -27,9 +30,12 @@ fn palette() -> Palette {
 	Palette {
 		paper: hex("#faf6f0"),
 		ink,
-		muted: alpha(ink, 0.55),
-		ember: hex("#e5304f"),
+		// Every word on the screen holds 4.5:1 or more: muted text at 5.6:1,
+		// white on the ember button at 5.6:1.
+		muted: alpha(ink, 0.65),
+		ember: hex("#c8243f"),
 		mint: hex("#14bf9b"),
+		mint_text: hex("#0b7a63"),
 		card: hex("#ffffff"),
 	}
 }
@@ -132,7 +138,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 										.child(
 											Label::builder()
 												.style(type_scale::FOOTNOTE)
-												.color(colors.mint)
+												.color(colors.mint_text)
 												.children(
 													Fragment::new()
 														.with((progress * 100.0).round())
@@ -150,6 +156,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 						.class("flex-row gap-3 items-center")
 						.child(
 							Button("−")
+								.accessibility_label("Remove one")
 								.class("font-medium text-[28px]")
 								.color(colors.ink)
 								.background(colors.card)
@@ -177,7 +184,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 				.child(
 					Label::builder()
 						.style(type_scale::CAPTION)
-						.color(alpha(colors.ink, 0.4))
+						.color(colors.muted)
 						.class("text-center")
 						.children(Fragment::new().with("One leptoskit screen, on every platform"))
 						.build()

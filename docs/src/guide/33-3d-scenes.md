@@ -13,6 +13,7 @@ use leptoskit::scene3d::Op;
 use leptoskit::scene3d::Play;
 use leptoskit::scene3d::SceneId;
 use leptoskit::scene3d::Transform;
+use leptoskit::scene3d::client::ClientError;
 use leptoskit::scene3d::client::Scene;
 
 const TURNTABLE: SceneId = SceneId(1);
@@ -29,7 +30,7 @@ fn Turntable() -> Element {
 		)
 }
 
-async fn start_turntable() -> Result<(), leptoskit::scene3d::client::ClientError> {
+async fn start_turntable() -> Result<(), ClientError> {
 	let scene = Scene::new(TURNTABLE);
 	let model = scene.load("models/character.glb");
 	let character = scene.spawn(model);
@@ -82,8 +83,17 @@ Ops that name a part, a clip, or a morph target apply even when they arrive befo
 
 ```rust
 scene.set_style(Style {
-	shading: Shading::Toon(Toon { bands: 3, shade: [0.42, 0.40, 0.58], ..Toon::default() }),
-	ink: Some(Ink { width: 2.0, facing: 0.6, shade_weight: 0.8, ..Ink::default() }),
+	shading: Shading::Toon(Toon {
+		bands: 3,
+		shade: [0.42, 0.40, 0.58],
+		..Toon::default()
+	}),
+	ink: Some(Ink {
+		width: 2.0,
+		facing: 0.6,
+		shade_weight: 0.8,
+		..Ink::default()
+	}),
 });
 ```
 

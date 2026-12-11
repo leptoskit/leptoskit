@@ -27,8 +27,10 @@ fn palette() -> Palette {
 	Palette {
 		surface: hex("#ffffff"),
 		ink: hex("#000000"),
-		muted: hex("#8a8a8e"),
-		accent: hex("#007aff"),
+		// Secondary text at 4.7:1 or more on its grouped background.
+		muted: hex("#6c6c70"),
+		// Blue text at 4.5:1 or more on the fill behind "Select".
+		accent: hex("#0058bf"),
 		fill: hex("#eeeef0"),
 		line: hex("#e3e3e6"),
 	}

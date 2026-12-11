@@ -23,9 +23,11 @@ fn palette() -> Palette {
 		canvas: hex("#f2f2f7"),
 		group: hex("#ffffff"),
 		ink: hex("#000000"),
-		muted: hex("#8a8a8e"),
+		// Secondary text at 4.7:1 or more on its grouped background.
+		muted: hex("#6c6c70"),
 		separator: hex("#e3e3e6"),
-		chevron: hex("#c4c4c7"),
+		// A row's chevron holds the 3:1 an icon needs.
+		chevron: hex("#8e8e93"),
 	}
 }
 

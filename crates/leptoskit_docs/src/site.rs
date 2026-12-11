@@ -56,13 +56,16 @@ pub struct Site {
 	pub(crate) description: Option<String>,
 	pub(crate) url: Option<String>,
 	pub(crate) home: Option<String>,
+	pub(crate) footer_links: Vec<(String, String)>,
 	pub(crate) repository: Option<String>,
+	pub(crate) version: Option<String>,
 	pub(crate) edit_url: Option<String>,
 	pub(crate) logo: Option<(String, String)>,
 	pub(crate) favicon: Option<String>,
 	pub(crate) social_image: Option<String>,
 	pub(crate) stylesheets: Vec<String>,
 	pub(crate) scripts: Vec<String>,
+	pub(crate) fonts: Vec<String>,
 	pub(crate) external_fonts: bool,
 	generated_assets: BTreeMap<String, Vec<u8>>,
 	pub(crate) components: Components,
@@ -88,13 +91,16 @@ impl Site {
 			description: None,
 			url: None,
 			home: None,
+			footer_links: Vec::new(),
 			repository: None,
+			version: None,
 			edit_url: None,
 			logo: None,
 			favicon: None,
 			social_image: None,
 			stylesheets: Vec::new(),
 			scripts: Vec::new(),
+			fonts: Vec::new(),
 			external_fonts: true,
 			generated_assets: BTreeMap::new(),
 			components: Components::new(),
@@ -141,10 +147,28 @@ impl Site {
 		self
 	}
 
+	/// A link in every page's footer, after "Docs home", to a page of the
+	/// larger site the book sits in, such as `("Playground", "/play/")`.
+	/// Links keep the order they are added in.
+	#[must_use]
+	pub fn footer_link(mut self, label: impl Into<String>, href: impl Into<String>) -> Self {
+		self.footer_links.push((label.into(), href.into()));
+		self
+	}
+
 	/// The project's repository, linked from the header.
 	#[must_use]
 	pub fn repository(mut self, repository: impl Into<String>) -> Self {
 		self.repository = Some(repository.into());
+		self
+	}
+
+	/// The version these docs describe, such as `0.4`, shown beside the
+	/// name in every page's footer so a reader arriving from a search knows
+	/// which release a page is about.
+	#[must_use]
+	pub fn version(mut self, version: impl Into<String>) -> Self {
+		self.version = Some(version.into());
 		self
 	}
 
@@ -194,6 +218,15 @@ impl Site {
 	#[must_use]
 	pub fn script(mut self, path: impl Into<String>) -> Self {
 		self.scripts.push(path.into());
+		self
+	}
+
+	/// A WOFF2 font in the book that every page preloads, so text draws in its
+	/// own face on the first paint instead of swapping once the stylesheet
+	/// finds it. Preload only the small subsets the first screen uses.
+	#[must_use]
+	pub fn preload_font(mut self, path: impl Into<String>) -> Self {
+		self.fonts.push(path.into());
 		self
 	}
 
@@ -384,6 +417,10 @@ impl Site {
 		write(
 			&out.join(ASSETS).join("theme.js"),
 			include_bytes!("../assets/theme.js"),
+		)?;
+		write(
+			&out.join(ASSETS).join("sidebar.js"),
+			include_bytes!("../assets/sidebar.js"),
 		)?;
 		write(
 			&out.join(ASSETS).join("search.json"),
@@ -596,13 +633,19 @@ struct SearchEntry {
 	/// The section's address, relative to the site root.
 	url: String,
 	text: String,
+	/// Names the section's tables list, such as component names, matched
+	/// like a heading.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	terms: Vec<String>,
 }
 
 fn search_entries(chapter: &Chapter, rendered: &Rendered, output: &str) -> Vec<SearchEntry> {
 	rendered
 		.sections
 		.iter()
-		.filter(|section| !section.text.is_empty() || section.heading.is_some())
+		.filter(|section| {
+			!section.text.is_empty() || section.heading.is_some() || !section.terms.is_empty()
+		})
 		.map(|section| {
 			let heading = section
 				.heading
@@ -618,6 +661,7 @@ fn search_entries(chapter: &Chapter, rendered: &Rendered, output: &str) -> Vec<S
 				heading,
 				url,
 				text: section.text.clone(),
+				terms: section.terms.clone(),
 			}
 		})
 		.collect()

@@ -133,4 +133,4 @@ The window only moves when the platform reports scrolling. The web, the apps `le
 
 `scroll_offset` moves the list on the web, in the generated macOS, iOS, Android, Windows, and Linux apps, and in the AppKit, UIKit, GTK, and Windows backend crates. GTK, Windows, and the AppKit crate jump even when the offset asks for an animation. HarmonyOS and the terminal don't apply it yet: there the list stays where the person scrolled it.
 
-To scroll to an element rather than a number, such as a notice in an ordinary `ScrollView`, see [scroll an element into view](07-shared-components.md#scroll-an-element-into-view).
+To scroll to an element rather than a number, such as a notice in an ordinary `ScrollView`, see [scroll an element into view](shared/controls.md#scroll-an-element-into-view).

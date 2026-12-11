@@ -1,6 +1,8 @@
 # Product analytics
 
-You want to know what people do in your app — who signed up, which screens they use, and where a checkout drops off — without shipping user activity to third-party servers or operating a separate database cluster. leptoskit ships an analytics **service** you add with one table in `leptoskit.toml`: a lightweight process with its own database that runs beside your app's server and records typed events from your server, browsers, and native apps.
+You want to know what people do in your app — who signed up, which screens they use, and where a checkout drops off — without shipping user activity to third-party servers or operating a separate database cluster.
+
+leptoskit ships an analytics **service** you add with one table in `leptoskit.toml`: a lightweight process with its own database that runs beside your app's server and records typed events from your server, browsers, and native apps.
 
 ## Add the service
 
@@ -71,14 +73,23 @@ use leptoskit_analytics::client::server::Analytics;
 use leptoskit_analytics::props;
 
 // Once at startup. `lk dev` and `lk serve` inject the service URL and token.
-let analytics = Analytics::from_env().expect("the app runs the analytics service");
+let analytics =
+	Analytics::from_env().expect("the app runs the analytics service");
 
-analytics.capture(&user_id, "invoice_paid", props! {
-	"amount_cents" => 1999,
-	"currency" => "EUR",
-});
+analytics.capture(
+	&user_id,
+	"invoice_paid",
+	props! {
+		"amount_cents" => 1999,
+		"currency" => "EUR",
+	},
+);
 analytics.identify(&user_id, &anonymous_id, props! { "email" => email });
-analytics.group_identify("company", &company_id, props! { "name" => company_name });
+analytics.group_identify(
+	"company",
+	&company_id,
+	props! { "name" => company_name },
+);
 ```
 
 Each call queues the event and returns immediately; the background worker sends batches every second (or when full) in a compact binary format. Call `analytics.flush().await` during graceful shutdown. Server batches are authenticated with the service token and are not subject to client rate limits.
@@ -120,7 +131,8 @@ let answer = leptoskit_rpc::client::call_as_app(
 	leptoskit_analytics::service::query::Run { query: question },
 )
 .await?;
-let leptoskit_analytics::query::QueryResult::Trends(trends) = answer.result else {
+let leptoskit_analytics::query::QueryResult::Trends(trends) = answer.result
+else {
 	unreachable!("the question was a trend");
 };
 for series in &trends.series {

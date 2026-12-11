@@ -82,7 +82,7 @@ const SCROLL_AND_PRESS = `new Promise((resolve, reject) => {
 			rive = demo.querySelector("#demo-mark canvas, canvas#demo-mark") !== null;
 			demo.querySelector("#demo-increment").click();
 		}
-		if (mounted !== undefined && count() === "1 ideas shipped") {
+		if (mounted !== undefined && count() === "1 idea shipped") {
 			observer.disconnect();
 			resolve({ start, mounted, rive, interactive: performance.now() });
 		}

@@ -1,24 +1,85 @@
-# Platforms
+# Platform overview
 
-A leptoskit app is one tree of components. The web renders it directly to HTML and the DOM through `leptoskit_web`. Every other platform renders it with that platform's own widgets, laid out by leptoskit's layout engine. This page lists the platforms, how to build for each, and what each one doesn't do yet.
+A leptoskit app is one tree of components. The web renders it directly to the DOM through `leptoskit_web`; every other platform renders real native widgets laid out by leptoskit's layout engine.
 
-| Platform           | Drawn with                          | Build command                               | Components in the app `leptoskit new` generates                                         |
-| ------------------ | ----------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Web                | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform web`            | All                                                                                     |
-| Windows            | Win32 common controls               | `leptoskit build --platform windows`        | All                                                                                     |
-| Linux              | GTK 4 widgets                       | `leptoskit build --platform linux`          | All                                                                                     |
-| macOS              | AppKit (`NSView`, `NSButton`, …)    | `leptoskit build --platform macos`          | All built-in controls (see below)                                                       |
-| iOS                | UIKit (`UIView`, `UIButton`, …)     | `leptoskit build --platform ios`            | All built-in controls (see below)                                                       |
-| Android            | Android views (`View`, `Button`, …) | `leptoskit build --platform android`        | All built-in controls (see below)                                                       |
-| HarmonyOS          | ArkUI components                    | `leptoskit native build harmonyos`          | Eight, experimental (`leptoskit_platform_harmonyos`)                                    |
-| Wear OS            | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare wearos`           | Experimental stubs (no APK yet)                                                         |
-| watchOS            | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare watchos`          | Experimental stubs (no app yet)                                                         |
-| Meta Quest         | Android views, or OpenXR in 3D      | `leptoskit build --platform quest`          | Android's, in panel mode; experimental                                                  |
-| Meta Horizon       | `horizon/ui` TypeScript or MHCP zip | `leptoskit native platform package horizon` | Six `horizon/ui` widgets or full web build; experimental (`leptoskit_platform_horizon`) |
-| Terminal           | Characters in the terminal's cells  | `leptoskit build --platform tui`            | All except `Rive`; `Scene3d` is a placeholder                                           |
-| Browser extensions | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform extension`      | All                                                                                     |
+| Platform                           | Drawn with                          | Build command                               | Components in a new app                                      |
+| ---------------------------------- | ----------------------------------- | ------------------------------------------- | ------------------------------------------------------------ |
+| [Web](web.md)                      | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform web`            | All                                                          |
+| [Windows](windows-linux.md)        | Win32 common controls               | `leptoskit build --platform windows`        | All                                                          |
+| [Linux](windows-linux.md)          | GTK 4 widgets                       | `leptoskit build --platform linux`          | All                                                          |
+| [macOS](macos.md)                  | AppKit (`NSView`, `NSButton`, …)    | `leptoskit build --platform macos`          | All built-in controls (see below)                            |
+| [iOS](ios.md)                      | UIKit (`UIView`, `UIButton`, …)     | `leptoskit build --platform ios`            | All built-in controls (see below)                            |
+| [Android](android.md)              | Android views (`View`, `Button`, …) | `leptoskit build --platform android`        | All built-in controls (see below)                            |
+| [HarmonyOS](harmonyos.md)          | ArkUI components                    | `leptoskit native build harmonyos`          | Eight, experimental                                          |
+| [Wear OS](wearos.md)               | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare wearos`           | Experimental stubs (no APK yet)                              |
+| [watchOS](watchos.md)              | Watch surfaces (`leptoskit::watch`) | `leptoskit native prepare watchos`          | Experimental stubs (no app yet)                              |
+| [Meta Quest](quest.md)             | Android views, or OpenXR in 3D      | `leptoskit build --platform quest`          | Android's, in panel mode; experimental                       |
+| [Meta Horizon](horizon.md)         | `horizon/ui` TypeScript or MHCP zip | `leptoskit native platform package horizon` | Six `horizon/ui` widgets or the full web build; experimental |
+| [Terminal](tui.md)                 | Characters in the terminal's cells  | `leptoskit build --platform tui`            | All except `Rive`; `Scene3d` is a placeholder                |
+| [Browser extensions](extension.md) | HTML and CSS, via `leptoskit_web`   | `leptoskit build --platform extension`      | All                                                          |
 
 macOS and iOS apps build on a Mac, the Windows app on Windows, and the Linux app on Linux. `leptoskit native build` takes the same platforms plus simulator and architecture variants: `ios-simulator`, `android-x86_64` for x86-64 emulators, and `harmonyos-x86_64`. [Host projects](host-projects.md) lists the tools each platform needs.
+
+## Pages in this section
+
+- [Code reuse](code-reuse.md): what you write once, what you write per platform, and where the seams are.
+- [Platform-specific features](platform-specific.md): detect the active platform, branch with `PlatformSwitch`, query capabilities, and opt into OS-specific features.
+- [Web](web.md): server rendering, hydration, and serving.
+- [Browser extensions](extension.md): popup, side panel, options, new tab, content scripts, and devtools panels for Chromium, Firefox, and Safari.
+- [iOS](ios.md), [Android](android.md), [macOS](macos.md), and [Windows and Linux](windows-linux.md): each platform's build, run, and release steps.
+- [Electron concepts](electron.md): mapping Electron desktop APIs (windows, trays, menus, shortcuts, deep links, auto-updater) to leptoskit.
+- [HarmonyOS](harmonyos.md): the experimental target and its limits.
+- [Meta Quest](quest.md) and [Meta Horizon extension](horizon.md): Quest headset builds, Meta Horizon Store publishing, Horizon Worlds `horizon/ui` templates, and MHCP offline web-zip packaging.
+- [Watch UIs](watch.md), [Wear OS](wearos.md), and [watchOS](watchos.md): experimental watch surfaces.
+- [Terminal](tui.md): the same screens in an interactive terminal, for long-lived apps.
+- [Host projects](host-projects.md): the platform folders in your project, their requirements, and plugin registration.
+- [Runtime plugins](plugins.md) and the [plugin support matrix](plugin-inventory.md): operating-system services such as the clipboard, location, and notifications.
+
+## Where each platform stands
+
+Web apps and browser extensions are in production. iOS, Android, macOS, Linux, Windows and the terminal are in development: nearly every control renders, with the gaps listed. The rest are experimental. Each platform's page and the [plugin support matrix](plugin-inventory.md) have the full per-feature breakdown.
+
+### Production
+
+Web apps and extensions you can ship today.
+
+| Target                             | Key working capabilities                                                                                                          | Notable current gaps                                                                                                    |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| [Web](web.md)                      | Full DOM, SSR, hydration, islands, transforms, animations, motion, `Scene3d` (WebGPU/WebGL2), Rive, `CanvistEditor`, Web Push     | No `exiting` / `layout_transition` animations; CSS shadows, gradients, and filters not in shared utility compiler       |
+| [Browser extensions](extension.md) | Popup, side panel/sidebar, options, new tab, isolated Shadow DOM content scripts, devtools panel, `lk publish` for Chrome/FF/Edge | Safari omits side panel, new tab, and devtools panel (browser limits); Mac App Store Safari host still needs sandboxing |
+
+### In development
+
+Nearly every built-in control renders as the platform's own widget; the gaps are what's left before production.
+
+| Target                      | Key working capabilities                                                                                                                                                                                                    | Notable current gaps                                                                                                                                                                       |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [iOS & iPadOS](ios.md)      | All built-in controls, code push, custom fonts, transforms/animations, Metal `Scene3d`, Rive, passkeys/Sign in with Apple, Live Activities, WidgetKit snapshots                                                             | `Checkbox`/`Radio` drawn via `UIButton`; narrower VoiceOver roles; per-edge borders & system italic upright; custom widgets empty until registered; gestures press-only                    |
+| [Android](android.md)       | All built-in controls, code push, custom fonts, transforms/animations, italic & per-edge borders, OpenGL ES/Vulkan `Scene3d`, Rive, Credential Manager passkeys, foldables, Android 16+ Live Updates, intents, exact alarms | Narrower TalkBack roles; custom widgets empty until registered; generated host gestures press-only (backend arena supports full gestures); OAuth needs Chrome 137+ Auth Tab                |
+| [macOS](macos.md)           | All built-in controls, custom fonts, transforms/animations, Metal `Scene3d`, Rive, passkeys, file drop, AppKit menu/tray/window APIs                                                                                        | No automatic code push checks; per-edge borders & system italic upright; generated Swift host ships minimal Edit menu; gestures press-only                                                 |
+| [Linux](windows-linux.md)   | All built-in controls (GTK 4), italic & per-edge borders, Rust `Sync`/`Worker`/`Async` plugins, browser OAuth + Secret Service                                                                                              | System font only; no code push checks, animations/transforms, `Scene3d`, passkeys, or `TextArea` placeholder; live regions need GTK 4.14+                                                  |
+| [Windows](windows-linux.md) | All built-in controls (Win32), shared Rust `Sync`/`Worker`/`Async` plugins (`http`, `sqlite`, `store`, `shell`, `clipboard`, …)                                                                                             | `Switch` drawn as checkbox; non-antialiased rounded corners; system font & font line-height only; no code push checks, animations/transforms, `Scene3d`, or auto `web-auth`/`secure-store` |
+| [Terminal](tui.md)          | All built-in controls except `Rive`, `on_key` / controlled focus, styled text runs, shared Rust plugins                                                                                                                     | User's terminal font only; `Image`/`Vector`/`Scene3d` draw placeholders; no RTL reordering or programmatic scroll                                                                          |
+
+### Experimental
+
+Builds and runs, with fewer components or surfaces, and not yet tested on every device.
+
+| Target                           | Key working capabilities                                                                                                      | Notable current gaps                                                                                                       |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| [HarmonyOS](harmonyos.md)        | 8 core components via ArkUI + Node-API, italic & per-edge borders, sync Rust + ArkTS plugins (`posture`, `health`, wearables) | Other components error; no code push, dark mode, RTL, custom fonts, or worker/async Rust plugins; not yet run on device CI |
+| [Meta Quest & Horizon](quest.md) | Quest APK + OpenXR immersive `Scene3d` + `lk publish quest`; Horizon Worlds `horizon/ui` templates + MHCP web-zip packaging   | Not yet verified on physical Quest hardware or in Horizon Worlds Desktop Editor; immersive mode renders 3D only            |
+| [Wear OS & watchOS](watch.md)    | `WatchApp` / `WearableApp` surfaces (pages, tiles, glances, complications) with layout budgets, Gradle/Xcode build wiring     | No automated watch emulator/simulator CI, code push, or store watch-track upload automation                                |
+
+### Shared by every platform
+
+Every target builds on the same crates. The web and the server ship all of them today; a native target uses them as far as its row above allows.
+
+- **Web and server:** A direct browser DOM renderer, async SSR, single-pass hydration, partial-hydration islands, `wasm-opt`, Axum server toolkit (`LeptoskitRoutes`, `ShellOptions`, `SsrOptions`, readiness, graceful shutdown), and service workers.
+- **UI and components:** A shared flexbox and grid layout engine (`leptoskit_yoga`), built-in Tailwind compiler with `[theme]` CSS tokens and `[theme.fonts]`, full form primitives (`Form`, `TextInput`, `PasswordInput`, `Select`, `NumberInput`, `DatePicker`, `TimePicker`, `DateTimePicker`, `FileInput`, `ColorPicker`, `RichText`, `Link`), composable UI kit (`AlertDialog`, `Sheet`, `Tooltip`, `Callout`, `Accordion`, `Breadcrumb`, `Pagination`, `SegmentedControl`, `Avatar`, `Skeleton`, `EmptyState`, `StatCard`), toasts, tables, virtualized lists, and typed `l10n` translations.
+- **Full stack and AI:** File routes, typed RPC (`LKW v1` binary wire + TypeScript/OpenAPI generation), cached queries, real-time live queries/channels/presence, SQLite/Postgres `leptoskit_db`, passkey/OAuth/OIDC sign-in, durable notifications + push (APNs/FCM/Web Push) + transactional email, product analytics, embedded admin console, app MCP servers (`leptoskit::mcp`), CLI developer MCP (`lk mcp`), `leptoskit_agent_ui`, trace flight recorder/replay, and LeptosKit Cloud / `lk infra` deploys.
+
+[Cross-cutting notes](#cross-cutting-notes) below covers what applies across platforms: styling, native media, plugin storage, DevTools, Cloud and the server framework.
 
 ## Generated apps and backend crates
 
@@ -32,7 +93,16 @@ Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `lep
 
 Generated macOS, iOS, Android, Windows, Linux, terminal, and experimental HarmonyOS apps give the guest a cancellable timer through the reserved `leptoskit.timer` plugin. HarmonyOS schedules the next deadline on its UI thread. A host that has not enabled timers answers `Unavailable` instead of claiming a sleep completed.
 
-Every native bundle and generated host build writes `capabilities.json`, a versioned host capability descriptor. It lists the destination flavour (`ios`, `ios-simulator`, `android-x86_64`, `harmonyos`, …), the guest ABI and plugin bridge protocol, what the generated host can run (`host.plugin.rust.sync`, `host.plugin.rust.async`, `host.plugin.service`, the native plugin dispatchers, and code push), and each granted plugin's state and options digest. That descriptor is how a host answers for the timer above: `leptoskit.timer` appears only where the generated host actually registers it, and a host without it reports `Unavailable` rather than inheriting a neighbouring platform's guarantee. The same descriptor is embedded in the mobile host's `codepush.json`. It is declared build support, not runtime proof: the device probes and widget suites below are separate evidence, and a descriptor never promises that a particular device passed them. `required-plugins`/`required-capabilities` fail the build when the descriptor cannot satisfy them; `optional-*` only warn. Watch and HarmonyOS destinations remain experimental, so their descriptors mark the platform and the specific plugin flavours they cannot run.
+Every native bundle and generated host build writes `capabilities.json`, a versioned host capability descriptor. It lists:
+
+- the destination flavour (`ios`, `ios-simulator`, `android-x86_64`, `harmonyos`, …);
+- the guest ABI and plugin bridge protocol;
+- what the generated host can run (`host.plugin.rust.sync`, `host.plugin.rust.async`, `host.plugin.service`, the native plugin dispatchers, and code push);
+- each granted plugin's state and options digest.
+
+That descriptor is how a host answers for the timer above: `leptoskit.timer` appears only where the generated host actually registers it, and a host without it reports `Unavailable` rather than inheriting a neighbouring platform's guarantee. The same descriptor is embedded in the mobile host's `codepush.json`.
+
+It is declared build support, not runtime proof: the device probes and widget suites below are separate evidence, and a descriptor never promises that a particular device passed them. `required-plugins`/`required-capabilities` fail the build when the descriptor cannot satisfy them; `optional-*` only warn. Watch and HarmonyOS destinations remain experimental, so their descriptors mark the platform and the specific plugin flavours they cannot run.
 
 **The backend crates**, `leptoskit_appkit`, `leptoskit_uikit`, `leptoskit_android`, `leptoskit_gtk`, and `leptoskit_windows`, draw every built-in component. They are what the screenshots on this site, the [examples](../examples.md), and leptoskit's own widget tests use. You use them directly when you put a `NativeSurface` in your own native Rust app, for example with `UIKitHost` on iOS. Your screens are then compiled into the app rather than run as WebAssembly, so code push doesn't apply.
 
@@ -51,7 +121,7 @@ The macOS backend crate is the reference. Compared with it:
 | Meta Horizon | Experimental extension (`leptoskit_platform_horizon`). Scaffolds TypeScript `horizon/ui` Custom UI host scripts (`View`, `Text`, `Button`, `Pressable`, `ScrollView`, `Image`) and packages offline MHCP web zips (`leptoskit native platform package horizon`). Horizon Worlds scripts are not compiled or uploaded by the CLI yet and have not been run in the Horizon Worlds Desktop Editor. See [Meta Horizon extension](horizon.md) and [Meta Quest](quest.md).                      |
 | Wear OS      | Experimental. Watch apps use `leptoskit::watch` surfaces (pages, tiles, complications), not phone file routes. `leptoskit native build wearos` transforms the manifest and packages an APK from an app-owned Gradle host; live emulator CI, code push, and Play Wear track publishing remain open. See [Wear OS](wearos.md) and [Watch UIs](watch.md).                                                                                                                                    |
 | watchOS      | Experimental. Watch apps use `leptoskit::watch` surfaces (pages, glances, complications), not phone file routes. `leptoskit native build watchos` generates `.leptoskit/watchos` inputs and invokes `xcodebuild -sdk watchos` on macOS; automated simulator CI, code push, and App Store Connect upload remain open. See [watchOS](watchos.md) and [Watch UIs](watch.md).                                                                                                                 |
-| Terminal     | The font is the user's terminal font: sizes and weights draw as attributes and colors, not different metrics. `Image` and `Vector` draw a placeholder texture, `Rive` playback is unsupported, and right-to-left text is not reordered. See [Terminal](tui.md).                                                                                                                                                                                                                           |
+| Terminal     | The font is the user's terminal font: sizes and weights draw as attributes and colours, not different metrics. `Image` and `Vector` draw a placeholder texture, `Rive` playback is unsupported, and right-to-left text is not reordered. See [Terminal](tui.md).                                                                                                                                                                                                                          |
 
 Some limits apply to every native platform:
 
@@ -59,36 +129,42 @@ Some limits apply to every native platform:
 - [Rive](../guide/20-rive.md) supports vector scenes. Native text, images, layout, scripts, audio, view models, and some draw features are rejected. HarmonyOS uses an application-supplied reduced-motion preference and still needs device playback validation.
 - An app's own [fonts](../guide/42-fonts.md) draw on iOS, Android, and macOS; Windows, Linux, HarmonyOS, watchOS, and the terminal draw the system font.
 - CSS shadows, gradients, filters, and native letter spacing aren't supported yet; transforms (`translate-*`, `scale-*`, `rotate-*`) run on the web, iOS, macOS, and Android, while Windows, Linux, the terminal, and HarmonyOS ignore them; and Windows draws text at the font's own line height. The [CSS coverage reference](../reference/css-coverage.md) lists what is supported.
-- A link (`href`) is followed by the browser on the web. A native app opens a link to another site, an email address or a phone number outside itself once you turn on the `links` feature; see [links to other places](../guide/07-shared-components.md#link-to-another-site-or-a-file). Without it, a link is a plain pressable there.
-- A scroll view's [`scroll_offset`](../guide/17-virtualized-lists.md#programmatic-scrolling) and a [`Reveal`](../guide/07-shared-components.md#scroll-an-element-into-view) move it on the web and in the generated macOS, iOS, Android, Windows, and Linux apps. Windows and Linux jump where the others animate. HarmonyOS and the terminal don't scroll from code yet.
-- A [date or time field](../guide/07-shared-components.md#ask-for-a-date-or-a-time) (`Keyboard::Date`, `Time`, or `DateTime`) is a picker only on the web. Every native platform and the terminal show a text field that takes the same ISO 8601 text, with the format as its placeholder, and none of them enforce `min` or `max`.
+- A link (`href`) is followed by the browser on the web. A native app opens a link to another site, an email address or a phone number outside itself once you turn on the `links` feature; see [links to other places](../guide/shared/overlays.md#link-to-another-site-or-a-file). Without it, a link is a plain pressable there.
+- A scroll view's [`scroll_offset`](../guide/17-virtualized-lists.md#programmatic-scrolling) and a [`Reveal`](../guide/shared/controls.md#scroll-an-element-into-view) move it on the web and in the generated macOS, iOS, Android, Windows, and Linux apps. Windows and Linux jump where the others animate. HarmonyOS and the terminal don't scroll from code yet.
+- A [date or time field](../guide/shared/controls.md#ask-for-a-date-or-a-time) (`Keyboard::Date`, `Time`, or `DateTime`) is a picker only on the web. Every native platform and the terminal show a text field that takes the same ISO 8601 text, with the format as its placeholder, and none of them enforce `min` or `max`.
 - The generated macOS, Windows, and Linux apps don't check for code push updates yet; only the iOS and Android apps do. Ship a new build to update a desktop app.
 
 ## How a native app is put together
 
 ```text
-your app's screens, compiled to WebAssembly   ◀── replaced over the air by code push
-        │ a tree of components
-leptoskit renderer: diffs the tree, lays it out with flexbox and grid
-        │ create, update, move, and remove widgets
-platform backend: AppKit, UIKit, Android views, GTK 4, Win32, or ArkUI
+your app's screens, as
+  WebAssembly, replaced over
+  the air by code push
         │
+        │ a tree of components
+        ↓
+the leptoskit renderer
+  diffs the tree, lays it out
+  with flexbox and grid
+        │
+        │ create, update, move,
+        │ remove
+        ↓
+the platform backend
+  AppKit, UIKit, Android views,
+  GTK 4, Win32, or ArkUI
+        │
+        ↓
 the platform's real widgets
 ```
 
 Your screens run as WebAssembly inside a small interpreter that ships in the app. That is what lets [code push](../guide/05-code-push.md) replace them without an app store release: the interpreter, the renderer, and the widgets stay in the installed app, and only the WebAssembly changes. The interpreter is `wasmi`, which does not generate machine code at runtime. Distributing an interpreter or an interface update still requires compliance with the target store’s policies.
 
-## Pages in this section
+## Cross-cutting notes
 
-- [Code reuse](code-reuse.md): what you write once, what you write per platform, and where the seams are.
-- [Platform-specific features](platform-specific.md): detect the active platform, branch with `PlatformSwitch`, query capabilities, and opt into OS-specific features.
-- [Web](web.md): server rendering, hydration, and serving.
-- [Browser extensions](extension.md): popup, side panel, options, new tab, content scripts, and devtools panels for Chromium, Firefox, and Safari.
-- [iOS](ios.md), [Android](android.md), [macOS](macos.md), and [Windows and Linux](windows-linux.md): each platform's build, run, and release steps.
-- [Electron concepts](electron.md): mapping Electron desktop APIs (windows, trays, menus, shortcuts, deep links, auto-updater) to leptoskit.
-- [HarmonyOS](harmonyos.md): the experimental target and its limits.
-- [Meta Quest](quest.md) and [Meta Horizon extension](horizon.md): Quest headset builds, Meta Horizon Store publishing, Horizon Worlds `horizon/ui` templates, and MHCP offline web-zip packaging.
-- [Watch UIs](watch.md), [Wear OS](wearos.md), and [watchOS](watchos.md): experimental watch surfaces.
-- [Terminal](tui.md): the same screens in an interactive terminal, for long-lived apps.
-- [Host projects](host-projects.md): the platform folders in your project, their requirements, and plugin registration.
-- [Runtime plugins](plugins.md) and the [plugin support matrix](plugin-inventory.md): operating-system services such as the clipboard, location, and notifications.
+- **Styling & CSS:** Shared utilities cover flexbox, CSS Grid, spacing, borders, colours, `var(--token)` theme variables, `[theme.fonts]` (on web, iOS, Android, and macOS), and transforms/animations (on web, iOS, Android, and macOS). CSS shadows, gradients, and filters are not in the shared compiler yet—see [CSS coverage](../reference/css-coverage.md).
+- **Native images & media:** Native `Image` loads bundled [`asset://`](../guide/36-assets.md) files and local files (not remote URLs). `Video`, `Camera`, `Map`, and `LivePhoto` surfaces work on Apple/Android (and web for `Video`/`Camera`); Windows, Linux, and HarmonyOS return `Unavailable`.
+- **Native plugins & storage budgets:** Filesystem, SQLite, and secure-store plugins enforce aggregate storage quotas alongside per-operation limits; see [storage and networking](plugin-inventory.md#storage-and-networking). Unwired mobile frameworks (StoreKit 2 / Play Billing, Apple/Google Pay, CallKit, VisionKit/ML Kit scanners, live App Attest / Play Integrity) require host-supplied native plugins today.
+- **DevTools & overlays:** Web and generated macOS, iOS, and Android apps report live trees, element picking, and screenshots to [DevTools](../guide/26-devtools.md) and `lk mcp`; Windows, Linux, terminal, and HarmonyOS do not report yet. `Modal` and `Popover` work on every platform; `leptoskit_aria`'s `ComboBox` keyboard navigation is full on web and terminal and click/type-only on native.
+- **LeptosKit Cloud:** `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs`, `lk cloud estimate`, secrets, domains, usage, and the `lk mcp` cloud tools are wired end to end; live cluster acceptance runs, dedicated Postgres tiers (`s`/`m`/`l`), cluster-worker dump/restore, and automatic bucket provisioning remain open. See [LeptosKit Cloud](../guide/41-leptoskit-cloud.md).
+- **Server framework:** Axum is the supported web server.

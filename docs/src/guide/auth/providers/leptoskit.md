@@ -33,4 +33,4 @@ To sign in as an app registered there instead, with a client ID and secret, for 
 
 ## Platforms
 
-It works on the web, and in iOS, macOS, and Android apps through the system browser, as every provider does: the browser comes back to your site, which sends it on to the app. See [Sign-in](../../23-sign-in.md#sign-in-with-other-sites) for each platform.
+It works on the web, and in iOS, macOS, and Android apps through the system browser, as every provider does: the browser comes back to your site, which sends it on to the app. See [Sign-in](readme.md) for each platform.

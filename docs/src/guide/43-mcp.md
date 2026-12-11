@@ -98,7 +98,7 @@ When people already sign in to AI apps through another authorization server, suc
 use std::future::Future;
 use std::pin::Pin;
 
-use leptoskit::mcp::{BearerVerifier, Caller, McpError};
+use leptoskit::mcp::{self, BearerVerifier, Caller, McpError};
 
 #[derive(Clone)]
 struct Upstream {
@@ -112,7 +112,7 @@ impl BearerVerifier for BackendVerifier {
 	fn verify<'a>(
 		&'a self,
 		token: &'a str,
-	) -> Pin<Box<dyn Future<Output = leptoskit::mcp::Result<Caller>> + Send + 'a>> {
+	) -> Pin<Box<dyn Future<Output = mcp::Result<Caller>> + Send + 'a>> {
 		Box::pin(async move {
 			// Ask the backend who owns `token` and which level it carries.
 			let user_id = "user-1".to_owned();
@@ -172,11 +172,20 @@ pub fn budget_guide() -> Guide {
 			"- Always call `list_envelopes` before proposing transfers.\n\
 			 - Pass currency amounts as integer cents (`amount_cents`).",
 		)
-		.section("Rounding", "Never split single-cent remainders across envelopes.")
+		.section(
+			"Rounding",
+			"Never split single-cent remainders across envelopes.",
+		)
 		.level_instructions(|level: BudgetLevel| match level {
-			BudgetLevel::Read => "Inspect envelopes and balances without modifying data.",
-			BudgetLevel::Propose => "Use `propose_allocation` so changes wait for user approval.",
-			BudgetLevel::Write => "Destructive operations require explicit confirmation.",
+			BudgetLevel::Read => {
+				"Inspect envelopes and balances without modifying data."
+			}
+			BudgetLevel::Propose => {
+				"Use `propose_allocation` so changes wait for user approval."
+			}
+			BudgetLevel::Write => {
+				"Destructive operations require explicit confirmation."
+			}
 		})
 }
 ```
@@ -230,7 +239,10 @@ Standard `#[deprecated]` attributes on tool functions are automatically forwarde
 Write MCP-only tools, URI-template resources, and typed prompts directly with `#[mcp::tool]`, `#[mcp::resource]`, and `#[mcp::prompt]`:
 
 ```rust
-use leptoskit::mcp::{CallToolResult, PromptCx, PromptMessages, ResourceContent, ResourceCx, ToolCx};
+use leptoskit::mcp::{
+	CallToolResult, PromptCx, PromptMessages, ResourceContent, ResourceCx,
+	ToolCx,
+};
 use serde_json::json;
 
 /// Clears all funds from an envelope after explicit user confirmation.
@@ -243,7 +255,10 @@ use serde_json::json;
 	scope = BudgetLevel::Write,
 	confirm = "Clear all budgeted funds from {envelope}?"
 )]
-pub async fn clear_envelope(_cx: &ToolCx, envelope: String) -> leptoskit::mcp::Result<CallToolResult> {
+pub async fn clear_envelope(
+	_cx: &ToolCx,
+	envelope: String,
+) -> leptoskit::mcp::Result<CallToolResult> {
 	Ok(CallToolResult::structured(json!({ "cleared": envelope })))
 }
 
@@ -253,7 +268,10 @@ pub async fn clear_envelope(_cx: &ToolCx, envelope: String) -> leptoskit::mcp::R
 ///
 /// * `rows` - Number of statement rows to import.
 #[leptoskit::mcp::tool(task = true, scope = BudgetLevel::Write)]
-pub async fn import_statement(_cx: &ToolCx, rows: u32) -> leptoskit::mcp::Result<CallToolResult> {
+pub async fn import_statement(
+	_cx: &ToolCx,
+	rows: u32,
+) -> leptoskit::mcp::Result<CallToolResult> {
 	Ok(CallToolResult::structured(json!({ "importedRows": rows })))
 }
 
@@ -262,14 +280,22 @@ pub async fn import_statement(_cx: &ToolCx, rows: u32) -> leptoskit::mcp::Result
 	mime_type = "text/markdown",
 	scope = BudgetLevel::Read
 )]
-pub async fn read_envelope(_cx: &ResourceCx, name: String) -> leptoskit::mcp::Result<ResourceContent> {
+pub async fn read_envelope(
+	_cx: &ResourceCx,
+	name: String,
+) -> leptoskit::mcp::Result<ResourceContent> {
 	Ok(ResourceContent::markdown(format!("# Envelope: {name}\n")))
 }
 
 #[leptoskit::mcp::prompt(name = "monthly_review", scope = BudgetLevel::Read)]
-pub async fn monthly_review(_cx: &PromptCx, month: Option<String>) -> leptoskit::mcp::Result<PromptMessages> {
+pub async fn monthly_review(
+	_cx: &PromptCx,
+	month: Option<String>,
+) -> leptoskit::mcp::Result<PromptMessages> {
 	let target = month.unwrap_or_else(|| "this month".to_owned());
-	Ok(PromptMessages::user(format!("Summarize spending for {target} and suggest adjustments.")))
+	Ok(PromptMessages::user(format!(
+		"Summarize spending for {target} and suggest adjustments."
+	)))
 }
 ```
 
@@ -278,9 +304,9 @@ pub async fn monthly_review(_cx: &PromptCx, month: Option<String>) -> leptoskit:
 - **Multi-replica deployments:** The default `ElicitationSealer::ephemeral()` uses a random per-process key and `InMemoryTaskBackend` stores task state in process memory. In multi-replica production, call `.elicitation_secret(secret)` (from your secrets store) and provide a persistent `.task_backend(...)` or delegate long work to `#[rpc::job]`.
 - **Dynamic runtime registration:** Register programmatic items on `ServerBuilder` with `.tool(DynamicTool::new(…))`, `.resource(DynamicResource::new(…))`, `.prompt(DynamicPrompt::new(…))`, `.app(McpApp::…)` (or `.collect_inventory(false)` for isolated test servers).
 
-### Interactive MCP Apps (`io.modelcontextprotocol/ui`)
+### Interactive MCP Apps
 
-Attach an interactive widget to any tool with `#[mcp::app(uri = "ui://…")]` (URIs must begin with `ui://`) and link it via `ui = "ui://…"`. Hosts supporting MCP Apps render the sandboxed iframe with matching theme tokens and strict Content Security Policy declarations, while text-only clients receive normal `content` and `structuredContent`:
+MCP Apps are the `io.modelcontextprotocol/ui` extension. Attach an interactive widget to any tool with `#[mcp::app(uri = "ui://…")]` (URIs must begin with `ui://`) and link it via `ui = "ui://…"`. Hosts supporting MCP Apps render the sandboxed iframe with matching theme tokens and strict Content Security Policy declarations, while text-only clients receive normal `content` and `structuredContent`:
 
 ```rust
 use leptoskit::mcp::{McpApp, McpAppCsp};
@@ -420,7 +446,7 @@ Every Streamable HTTP endpoint enforces:
 
 1. **Default to least privilege:** Keep `expose = "annotated"` and `scope_visibility = "filtered"` in `[mcp]`, define cumulative scopes with `mcp::levels!`, and set `#[default_cap = ...]` to a safe non-destructive tier. Never ship `expose = "public"` (`lk mcp doctor --release` blocks it).
 2. **Attribute order & crate path:** Always place `#[mcp::tool]` and `#[mcp::hidden]` **above** `#[api]` or `#[rpc::*]`. If your crate depends only on `leptoskit = { features = ["mcp", ...] }` without a direct `leptoskit_mcp` dependency, pass `crate = "leptoskit::mcp"` on each proc-macro attribute (or add `leptoskit_mcp` directly).
-3. **Never rely solely on `confirm = "..."` for legacy clients:** Declarative `confirm = "..."` and `cx.confirm(...)` trigger stateless MRTR confirmations on MCP `2026-07-28`, but pass through on older protocol versions (`< 2026-07-28`) that lack MRTR elicitation. Put destructive operations in a higher `mcp::levels!` scope so older clients still require explicit higher-tier OAuth consent.
+3. **Never rely on confirmation alone for older clients:** A declarative `confirm = "..."` and `cx.confirm(...)` trigger stateless MRTR confirmations on MCP `2026-07-28`, but pass through on older protocol versions (`< 2026-07-28`) that lack MRTR elicitation. Put destructive operations in a higher `mcp::levels!` scope so older clients still require explicit higher-tier OAuth consent.
 4. **Configure shared secrets & durable tasks for multi-replica production:** The default `ElicitationSealer::ephemeral()` uses a random per-process key and `InMemoryTaskBackend` stores task state in process memory. In multi-replica deployments, pass a shared `.elicitation_secret(...)` from your secrets vault and back long-running work with a persistent `TaskBackend` or `#[rpc::job]`.
 5. **Single source of truth for agent instructions:** Define workflows, safety rules, and per-level instructions once in `mcp::Guide` (keeping `.prompt_injection_guard(true)` enabled). That single guide feeds `initialize`/`server/discover` `instructions`, `prompts/get`, `resources/read`, `skills/list` + `skills/get` (SEP-2640), and generated provider plugin files (`SKILL.md`, `GEMINI.md`).
 6. **Prevent provider plugin drift in CI:** Call `server.export_manifest_if_requested()` before binding your HTTP listener, then gate CI on `lk mcp plugin generate --check` and `lk mcp doctor --release --from <spec.json>`.

@@ -5,18 +5,59 @@
  * at its own size, to the width of the column.
  */
 
+/* Rows of players stand 3rem apart, so a caption ends well clear of the
+ * next frame and the wide players don't read as one strip. */
 .lk-gallery:has(> .lk-play) {
 	grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+	row-gap: 3rem;
 	align-items: start;
 }
 
 .lk-play {
+	position: relative;
 	min-width: 0;
 	margin: 2rem 0;
 }
 
+/* The link that passes the app by is hidden until it takes focus, then
+ * shown where it is, over the device's top edge. */
+.lk-play-skip {
+	position: absolute;
+	z-index: 3;
+	top: 0;
+	left: 0;
+	padding: 0.5rem 0.9rem;
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-ink);
+	color: var(--sk-paper);
+	font-size: 0.95rem;
+	text-decoration: none;
+}
+
+.lk-play-skip:not(:focus) {
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* The caption takes focus from that link without a ring of its own; the
+ * next Tab goes on from there. */
+.lk-play figcaption:focus {
+	outline: none;
+}
+
 .lk-gallery > .lk-play {
 	margin: 0;
+}
+
+/* An odd player out takes the whole last row, centred, instead of leaving
+ * an empty cell beside it. */
+.lk-gallery > .lk-play:last-child:nth-child(odd),
+.lk-gallery > .lk-play:not(.lk-play-wide):nth-child(odd):has(+ .lk-play-wide) {
+	grid-column: 1 / -1;
 }
 
 .lk-play-wide {
@@ -59,6 +100,17 @@
 	color: var(--lk-heading);
 }
 
+@media (pointer: coarse) {
+	.lk-play-bar .lk-icon-button {
+		width: 2.75rem;
+		height: 2.75rem;
+	}
+
+	.lk-play .lk-play-switch button {
+		min-height: 2.75rem;
+	}
+}
+
 .lk-play-bar svg {
 	fill: none;
 	stroke: currentColor;
@@ -75,14 +127,14 @@
 	background: transparent;
 }
 
+/* The label wraps rather than losing its end, at any zoom or spacing. */
 .lk-play-label {
 	flex: 1;
 	min-width: 0;
-	overflow: hidden;
 	padding-inline: 0.25rem;
+	font-size: 0.875rem;
+	line-height: 1.35;
 	color: var(--lk-muted);
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .lk-play-switch {
@@ -95,7 +147,8 @@
 }
 
 .lk-play-switch button {
-	padding: 0.2rem 0.6rem;
+	min-height: 2rem;
+	padding: 0.2rem 0.75rem;
 	border: 0;
 	border-radius: 999px;
 	background: transparent;
@@ -136,6 +189,111 @@
 	position: relative;
 	overflow: hidden;
 	background: var(--lk-bg);
+}
+
+/* An app that keeps a width of its own, wider than the column at the
+ * smallest readable scale, scrolls sideways inside its frame (play.js). */
+.lk-play-stage[data-scrolls] {
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior-x: contain;
+}
+
+/* It dims at an edge with more beyond it, as a code block that scrolls
+ * fades, so the frame says it scrolls before anyone tries; dimmed, not
+ * faded out, since paper showing through a dark app read as a smear. The
+ * bar says so in words too. */
+.lk-play-stage[data-scrolls]:not([data-at-start]) {
+	-webkit-mask-image: linear-gradient(to right, rgb(0 0 0 / 0.4), #000 2.5rem);
+	mask-image: linear-gradient(to right, rgb(0 0 0 / 0.4), #000 2.5rem);
+}
+
+.lk-play-stage[data-scrolls]:not([data-at-end]) {
+	-webkit-mask-image: linear-gradient(to left, rgb(0 0 0 / 0.4), #000 2.5rem);
+	mask-image: linear-gradient(to left, rgb(0 0 0 / 0.4), #000 2.5rem);
+}
+
+.lk-play-stage[data-scrolls]:not([data-at-start], [data-at-end]) {
+	-webkit-mask-image: linear-gradient(
+		to right,
+		rgb(0 0 0 / 0.4),
+		#000 2.5rem,
+		#000 calc(100% - 2.5rem),
+		rgb(0 0 0 / 0.4)
+	);
+	mask-image: linear-gradient(
+		to right,
+		rgb(0 0 0 / 0.4),
+		#000 2.5rem,
+		#000 calc(100% - 2.5rem),
+		rgb(0 0 0 / 0.4)
+	);
+}
+
+/* Decoration: the stage's own name already says it scrolls sideways. */
+.lk-play-device:has(.lk-play-stage[data-scrolls]) .lk-play-label::after {
+	content: " · scrolls sideways";
+	content: " · scrolls sideways" / "";
+}
+
+/* The fade's mask would hide the stage's own focus ring: the device frame
+ * shows it instead, as a code block's frame does. */
+.lk-play-device:has(.lk-play-stage[data-scrolls]:focus-visible) {
+	outline: 2.5px dashed var(--sk-coral-text);
+	outline-offset: 6px;
+}
+
+/* On a phone a wide app keeps its real size on a taller screen (play.js
+ * lays it out to fit), rather than shrinking to unreadable text. */
+@container (max-width: 35rem) {
+	/* A phone-shaped app fits under the header and the contents bar, so
+	 * its toolbar and its main button are on screen together. */
+	.lk-play:not(.lk-play-wide) .lk-play-stage {
+		max-height: calc(100svh - 10rem);
+	}
+}
+
+/* ...and the device narrows with it, so its frame and toolbar hug the
+ * screen rather than leaving a band beside it; the caption lines up. */
+/* Never narrower than its toolbar needs (16rem), though: on a short window,
+ * or at 200% zoom, the screen scrolls inside the frame instead. */
+.lk-play:not(.lk-play-wide) :is(.lk-play-device, figcaption) {
+	max-width: min(
+		var(--lk-play-width),
+		max(
+			16rem,
+			calc((100svh - 10rem) * var(--lk-play-ratio, 390 / 844) + 2px)
+		)
+	);
+}
+
+/* A touch toolbar's 44px buttons need a little more (17rem). */
+@media (pointer: coarse) {
+	.lk-play:not(.lk-play-wide) :is(.lk-play-device, figcaption) {
+		max-width: min(
+			var(--lk-play-width),
+			max(
+				17rem,
+				calc((100svh - 10rem) * var(--lk-play-ratio, 390 / 844) + 2px)
+			)
+		);
+	}
+}
+
+@container (max-width: 35rem) {
+	.lk-play-wide .lk-play-stage {
+		aspect-ratio: 2 / 3 !important;
+		max-height: 70svh;
+	}
+
+	.lk-play-wide .lk-play-skeleton {
+		grid-template-columns: none;
+		grid-template-rows: 2.75rem 38% 1fr 1fr;
+	}
+
+	.lk-play-wide .lk-play-skeleton span:first-child {
+		grid-row: auto;
+	}
 }
 
 .lk-play-frame {
@@ -252,23 +410,28 @@
 
 /* Caption ------------------------------------------------------------------ */
 
+/* Two to four lines that say what the example shows are read, not
+ * glanced at: body size, a step under the prose's 18px, not small print. */
 .lk-play figcaption {
 	max-width: var(--lk-play-width);
 	margin: 0.75rem auto 0;
 	color: var(--lk-muted);
-	font-size: 0.9rem;
-	line-height: 1.5;
+	font-size: 1rem;
+	line-height: 1.55;
 }
 
+/* A wide example's caption keeps a readable line (small muted text across
+ * the whole column ran to 95 characters), set from the frame's left edge. */
 .lk-play-wide figcaption {
-	max-width: none;
+	max-width: 60ch;
+	margin-inline: 0;
 }
 
 .lk-play figcaption > strong:first-child {
 	display: block;
 	color: var(--lk-heading);
 	font-family: var(--lk-font-display);
-	font-size: 1rem;
+	font-size: 1.125rem;
 }
 
 .lk-play figcaption p {

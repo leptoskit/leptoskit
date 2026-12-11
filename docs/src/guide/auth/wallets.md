@@ -1,6 +1,8 @@
 # Solana wallets
 
-Some apps need to know that a person really holds a Solana address: to pay out to it, to show that a treasury belongs to a team, or to let only the holder of a wallet change something on-chain-related. Typing an address in proves nothing. Linking a wallet asks the person's wallet app to sign a short message for your site, which only the holder of the key can do. Nothing is sent on-chain and nothing costs a fee.
+Some apps need to know that a person really holds a Solana address: to pay out to it, to show that a treasury belongs to a team, or to let only the holder of a wallet change something on-chain-related. Typing an address in proves nothing.
+
+Linking a wallet asks the person's wallet app to sign a short message for your site, which only the holder of the key can do. Nothing is sent on-chain and nothing costs a fee.
 
 Once linked, a wallet is a proven part of the person's account. They can also let it sign them in, one wallet at a time.
 
@@ -13,8 +15,9 @@ Wallets need the `auth-solana` feature on your server's `leptoskit` dependency, 
 origin = "https://myapp.com"
 
 [auth.solana]
-sign_in = true # let wallets sign in, once their owner turns that on; off by default
-chain_id = "mainnet" # the cluster messages name; "devnet" or "testnet" for testing
+sign_in = true # wallets sign in, once their owner allows it; off by default
+# The cluster messages name; "devnet" or "testnet" for testing.
+chain_id = "mainnet"
 ```
 
 `Auth::from_config` reads `[auth.solana]`; `AuthBuilder::solana(auth::SolanaOptions { … })` does the same in code. Without the feature, the functions below still exist, and the server answers `unsupported`.
@@ -30,10 +33,13 @@ use leptoskit::auth::client::link_wallet;
 use leptoskit::auth::client::use_wallet_apps;
 use leptoskit::auth::client::use_wallets;
 
-let apps = use_wallet_apps();       // [WalletApp { name: "Phantom", icon: "data:…", sign_in: true }, …]
-let wallets = use_wallets();        // the linked ones: address, label, can_sign_in, is_public, …
+let apps = use_wallet_apps(); // [WalletApp { name: "Phantom", icon: "data:…", sign_in: true }, …]
+let wallets = use_wallets(); // the linked ones: address, label, can_sign_in, is_public, …
 let link = use_mutation(link_wallet());
-link.mutate(LinkWalletInput { wallet: "Phantom".into(), label: Some("Treasury".into()) });
+link.mutate(LinkWalletInput {
+	wallet: "Phantom".into(),
+	label: Some("Treasury".into()),
+});
 ```
 
 The wallet shows a message like this, and signs it:
@@ -72,7 +78,12 @@ use leptoskit::auth::UpdateWallet;
 use leptoskit::auth::client::unlink_wallet;
 use leptoskit::auth::client::update_wallet;
 
-update_wallet().mutate(UpdateWallet { id: wallet.id, label: Some("Cold storage".into()), can_sign_in: None, is_public: Some(true) });
+update_wallet().mutate(UpdateWallet {
+	id: wallet.id,
+	label: Some("Cold storage".into()),
+	can_sign_in: None,
+	is_public: Some(true),
+});
 unlink_wallet().mutate(wallet.id);
 ```
 
@@ -100,7 +111,9 @@ A wallet linked a year ago may have changed hands. Before a payout or another ac
 
 ```rust
 // On the server, in a handler or server function.
-let wallet = auth.require_wallet_proof(&me, &payout.address, Duration::from_secs(120)).await?;
+let wallet = auth
+	.require_wallet_proof(&me, &payout.address, Duration::from_secs(120))
+	.await?;
 ```
 
 It fails with `proof_required` when the wallet's last proof is older. The client answers with `prove_wallet()`, which asks that wallet to sign a message naming its address, then retries:
@@ -109,7 +122,10 @@ It fails with `proof_required` when the wallet's last proof is older. The client
 use leptoskit::auth::client::ProveWalletInput;
 use leptoskit::auth::client::prove_wallet;
 
-prove_wallet().mutate(ProveWalletInput { wallet: "Phantom".into(), address: wallet.address.clone() });
+prove_wallet().mutate(ProveWalletInput {
+	wallet: "Phantom".into(),
+	address: wallet.address.clone(),
+});
 ```
 
 ## Rules that name a wallet's owner

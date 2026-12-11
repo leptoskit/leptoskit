@@ -21,10 +21,10 @@ Lets people sign in with their Slack account, through Sign in with Slack (OpenID
 
 Slack's ID token: the person's user ID, their workspace, their name and picture, and their email address with Slack's `email_verified` flag.
 
-By default leptoskit doesn't believe that flag: Slack lets a workspace's administrator set its members' addresses. So the address waits on the connected account until the person confirms it with an emailed code. To believe Slack's `email_verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
+By default leptoskit doesn't believe that flag: Slack lets a workspace's administrator set its members' addresses. So the address waits on the connected account until the person confirms it with an emailed code. To believe Slack's `email_verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](readme.md#which-addresses-a-provider-vouches-for).
 
 A Slack account belongs to one workspace, so leptoskit identifies the person by the workspace and the user together. Someone who signs in from two workspaces has two connected accounts, which they can connect or merge into one account themselves.
 
 ## Platforms
 
-It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](../../23-sign-in.md#sign-in-with-other-sites) for each platform.
+It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](readme.md) for each platform.

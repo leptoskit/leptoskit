@@ -2,11 +2,11 @@
 
 The JSON Schema for `leptoskit.toml` is generated directly from the Rust configuration types in `leptoskit_config`, including field documentation, defaults, enum choices, and unknown-field checks. It uses JSON Schema draft 2020-12 and is published alongside this book.
 
-| Contract           | Public URL                                                                         |
-| ------------------ | ---------------------------------------------------------------------------------- |
-| Latest alias       | [schema.json](https://leptoskit.dev/schema.json)                                   |
-| Latest named alias | [leptoskit.schema.json](https://leptoskit.dev/schemas/leptoskit.schema.json)       |
-| Version 0          | [leptoskit.v0.schema.json](https://leptoskit.dev/schemas/leptoskit.v0.schema.json) |
+| Contract           | Public URL                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| Latest alias       | [`schema.json`](https://leptoskit.dev/schema.json)                                   |
+| Latest named alias | [`leptoskit.schema.json`](https://leptoskit.dev/schemas/leptoskit.schema.json)       |
+| Version 0          | [`leptoskit.v0.schema.json`](https://leptoskit.dev/schemas/leptoskit.v0.schema.json) |
 
 For autocomplete and diagnostics in schema-aware TOML editors such as Taplo, keep this directive at the top of `leptoskit.toml` (generated projects include it automatically):
 

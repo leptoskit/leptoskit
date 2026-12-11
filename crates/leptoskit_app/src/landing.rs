@@ -3,6 +3,7 @@
 //! when the page loads, and choreography that follows scrolling.
 use std::time::Duration;
 
+use leptoskit::native::Live;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 
@@ -37,6 +38,8 @@ struct Platform {
 	id: &'static str,
 	name: &'static str,
 	toolkit: &'static str,
+	/// Where the platform stands, as the docs' maturity table says.
+	status: &'static str,
 	form: Form,
 	widgets: [&'static str; 4],
 }
@@ -48,6 +51,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "web",
 		name: "Web",
 		toolkit: "HTML and the DOM",
+		status: "in production",
 		form: Form::Browser,
 		widgets: ["<div>", "<h3>", "<span>", "<button>"],
 	},
@@ -55,6 +59,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "ios",
 		name: "iOS",
 		toolkit: "UIKit",
+		status: "in development",
 		form: Form::Phone,
 		widgets: ["UIView", "UILabel", "UILabel", "UIButton"],
 	},
@@ -62,6 +67,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "android",
 		name: "Android",
 		toolkit: "Android views",
+		status: "in development",
 		form: Form::Phone,
 		widgets: ["FrameLayout", "TextView", "TextView", "Button"],
 	},
@@ -69,6 +75,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "macos",
 		name: "macOS",
 		toolkit: "AppKit",
+		status: "in development",
 		form: Form::Window,
 		widgets: ["NSView", "NSTextField", "NSTextField", "NSButton"],
 	},
@@ -76,6 +83,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "windows",
 		name: "Windows",
 		toolkit: "Win32",
+		status: "in development",
 		form: Form::Window,
 		widgets: ["child window", "STATIC", "STATIC", "BUTTON"],
 	},
@@ -83,6 +91,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "linux",
 		name: "Linux",
 		toolkit: "GTK 4",
+		status: "in development",
 		form: Form::Window,
 		widgets: ["GtkWidget", "GtkLabel", "GtkLabel", "GtkButton"],
 	},
@@ -90,6 +99,7 @@ const PLATFORMS: [Platform; 8] = [
 		id: "terminal",
 		name: "Terminal",
 		toolkit: "terminal cells",
+		status: "in development",
 		form: Form::Terminal,
 		widgets: [
 			"a box of cells",
@@ -101,7 +111,8 @@ const PLATFORMS: [Platform; 8] = [
 	Platform {
 		id: "harmonyos",
 		name: "HarmonyOS",
-		toolkit: "ArkUI, experimental",
+		toolkit: "ArkUI",
+		status: "experimental",
 		form: Form::Phone,
 		widgets: ["Stack", "Text", "Text", "Button"],
 	},
@@ -120,20 +131,110 @@ const TREE_LINES: [(&str, usize); 4] = [
 /// The live example's code, as the source panel shows it.
 const SOURCE: &str = "let count = RwSignal::new(0);
 let shipped = count.get();
-let pop = Motion::enter(Pose::new().scale(1.35))
-  .spring(Spring::BOUNCY)
-  .key(shipped);
+let ideas = match shipped {
+  1 => \"idea\",
+  _ => \"ideas\",
+};
+let pop = Motion::enter(
+  Pose::new().scale(1.35),
+)
+.spring(Spring::BOUNCY)
+.key(shipped);
 
 View()
   .child(Heading(3, \"Little wins\"))
   .child(
-    Text(format!(\"{shipped} ideas shipped\"))
-      .motion(pop),
+    Text(format!(
+      \"{shipped} {ideas} shipped\"
+    ))
+    .motion(pop),
   )
   .child(
     Button(\"One more idea\")
-      .on_press(move || count.update(|n| *n += 1)),
+      .on_press(move || {
+        count.update(|n| *n += 1);
+      }),
   )";
+
+/// The kind of each piece of Rust in `code`, for the docs' token colours:
+/// `k` keywords, `s` strings, `n` numbers and constants, `t` types, `f`
+/// calls, `a` macros, `p` punctuation and operators, and `None` for names
+/// and spaces. Enough Rust for the page's own example, not a highlighter.
+fn tokens(code: &str) -> Vec<(Option<&'static str>, &str)> {
+	const KEYWORDS: [&str; 5] = ["let", "match", "move", "fn", "mut"];
+	let bytes = code.as_bytes();
+	let mut pieces: Vec<(Option<&'static str>, &str)> = Vec::new();
+	let mut at = 0;
+	while at < bytes.len() {
+		let start = at;
+		let byte = bytes[at];
+		let kind = if byte == b'"' {
+			at += 1;
+			while at < bytes.len() && bytes[at] != b'"' {
+				at += if bytes[at] == b'\\' { 2 } else { 1 };
+			}
+			at = (at + 1).min(bytes.len());
+			Some("s")
+		} else if byte.is_ascii_digit() {
+			while at < bytes.len() && (bytes[at].is_ascii_digit() || bytes[at] == b'.') {
+				at += 1;
+			}
+			Some("n")
+		} else if byte.is_ascii_alphabetic() || byte == b'_' {
+			while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
+				at += 1;
+			}
+			let word = &code[start..at];
+			if KEYWORDS.contains(&word) {
+				Some("k")
+			} else if bytes.get(at) == Some(&b'!') {
+				at += 1;
+				Some("a")
+			} else if word.len() > 1 && word.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') {
+				Some("n")
+			} else if byte.is_ascii_uppercase() {
+				Some("t")
+			} else if bytes.get(at) == Some(&b'(') {
+				Some("f")
+			} else {
+				None
+			}
+		} else if byte.is_ascii_whitespace() {
+			while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+				at += 1;
+			}
+			None
+		} else {
+			// Punctuation, one character at a time (all of it ASCII here).
+			at += code[at..].chars().next().map_or(1, char::len_utf8);
+			Some("p")
+		};
+		let piece = &code[start..at];
+		match pieces.last_mut() {
+			// Runs of one kind join, so the page holds a span a token.
+			Some((last, text)) if *last == kind && (kind.is_none() || kind == Some("p")) => {
+				let from = text.as_ptr() as usize - code.as_ptr() as usize;
+				*text = &code[from..at];
+			}
+			_ => pieces.push((kind, piece)),
+		}
+	}
+	pieces
+}
+
+/// The live example's source in the docs' token colours, each token a run
+/// of text with its kind in `data-tok`.
+fn source_code() -> Element {
+	tokens(SOURCE)
+		.into_iter()
+		.fold(View().id("source-code"), |code, (kind, piece)| {
+			let run = Text(piece);
+			code.child(match kind {
+				Some(kind) => run.data("tok", kind),
+				None => run,
+			})
+		})
+}
 
 /// The example component's tree, a call a line.
 fn tree() -> String {
@@ -143,8 +244,15 @@ fn tree() -> String {
 /// The stage's scroll timeline, which every part of the morph follows.
 const STAGE: &str = "stage";
 
-/// How much of the stage's scroll each change of platform takes.
-const CHANGE: f32 = 0.04;
+/// How much of the stage's scroll each change of platform takes: about a
+/// sixth of a turn for the wipe, so a scroll that stops anywhere (a key's
+/// page, a dragged scrollbar) mostly stops on a scene at rest.
+const CHANGE: f32 = 0.02;
+
+/// How much of it a label takes to swap: a few pixels of scroll, so a
+/// reader who stops anywhere sees one platform's words whole, never two
+/// sets half faded.
+const SWAP: f32 = CHANGE / 16.0;
 
 fn ms(millis: u64) -> Duration {
 	Duration::from_millis(millis)
@@ -159,11 +267,13 @@ fn change_at(index: usize) -> f32 {
 /// A pose `index`'s part of the stage takes while another platform shows,
 /// before (`ahead`) or after it.
 fn offstage(ahead: bool) -> Pose {
-	Pose::new().opacity(0.0).y(if ahead { 10.0 } else { -10.0 })
+	Pose::new().opacity(0.0).y(if ahead { 4.0 } else { -4.0 })
 }
 
 /// Shows something only while platform `index` is on stage: it arrives
-/// with that platform's change and leaves with the next.
+/// with that platform's change and leaves with the next. The outgoing label
+/// is gone before the incoming one starts, so a reader who stops scrolling
+/// mid-change never sees two labels on top of each other.
 fn while_on_stage(index: usize) -> Motion {
 	let last = PLATFORMS.len() - 1;
 	let arrive = change_at(index);
@@ -173,8 +283,8 @@ fn while_on_stage(index: usize) -> Motion {
 	if index > 0 {
 		poses.extend([
 			(0.0, offstage(true)),
-			(arrive - CHANGE / 2.0, offstage(true)),
-			(arrive + CHANGE / 2.0, Pose::REST),
+			(arrive, offstage(true)),
+			(arrive + SWAP, Pose::REST),
 		]);
 	} else {
 		poses.push((0.0, Pose::REST));
@@ -182,8 +292,8 @@ fn while_on_stage(index: usize) -> Motion {
 
 	if index < last {
 		poses.extend([
-			(leave - CHANGE / 2.0, Pose::REST),
-			(leave + CHANGE / 2.0, offstage(false)),
+			(leave - SWAP, Pose::REST),
+			(leave, offstage(false)),
 			(1.0, offstage(false)),
 		]);
 	} else {
@@ -209,7 +319,7 @@ fn underline_on_stage(index: usize) -> Motion {
 	if index > 0 {
 		poses.extend([
 			(0.0, hidden),
-			(arrive - CHANGE / 2.0, hidden),
+			(arrive, hidden),
 			(arrive + CHANGE / 2.0, shown),
 		]);
 	} else {
@@ -217,11 +327,7 @@ fn underline_on_stage(index: usize) -> Motion {
 	}
 
 	if index < last {
-		poses.extend([
-			(leave - CHANGE / 2.0, shown),
-			(leave + CHANGE / 2.0, gone),
-			(1.0, gone),
-		]);
+		poses.extend([(leave - CHANGE / 2.0, shown), (leave, gone), (1.0, gone)]);
 	} else {
 		poses.push((1.0, shown));
 	}
@@ -274,12 +380,77 @@ fn arrive(from: Pose, column: usize) -> Motion {
 	))
 }
 
+/// The release the site describes, as major.minor: "0.4".
+fn release() -> &'static str {
+	let version = env!("CARGO_PKG_VERSION");
+	version
+		.match_indices('.')
+		.nth(1)
+		.map_or(version, |(at, _)| &version[..at])
+}
+
 fn text(id: &str, content: &str) -> Element {
 	Text(content).id(id)
 }
 
+/// A paragraph of plain prose: a `<p>` on the web, so a screen reader's
+/// move-by-paragraph stops at it.
+fn paragraph(id: &str, content: &str) -> Element {
+	prose(content).id(id)
+}
+
+/// Prose with commands and file names in it: each `` `…` `` part is set as
+/// code (`data-code`), so `leptoskit infra` reads as a command, not as a word that
+/// starts with a capital I.
+///
+/// Every run is a span of its own (`data-run`; plain text would join the
+/// parent's own text, ahead of the code), and landing.css flows them inline
+/// as one paragraph (`data-prose`). It is a paragraph (`<p>`) for assistive
+/// technology too, so a screen reader can move by paragraphs.
+fn prose(content: &str) -> Element {
+	let mut element = View().role(Role::Paragraph).data("prose", "");
+	for (index, part) in content.split('`').enumerate() {
+		if part.is_empty() {
+			continue;
+		}
+		let piece = Text(part);
+		element = element.child(if index % 2 == 1 {
+			piece.data("code", "")
+		} else {
+			piece.data("run", "")
+		});
+	}
+	element
+}
+
+/// A link whose arrow is drawn for the eye only: `→` stays on the site, `↗`
+/// leaves it, and `↓` moves down the page. Screen readers hear the words,
+/// and for `↗` that the link leaves the site ("GitHub, external").
 fn link(id: &str, label: &str, href: &str) -> Element {
-	Pressable(label).id(id).href(href).child(Text(label))
+	let words = label.trim_end_matches(|c: char| c.is_whitespace() || "→↗↓".contains(c));
+	let name = if label.ends_with('↗') {
+		format!("{words}, external")
+	} else {
+		words.to_owned()
+	};
+	Pressable(name)
+		.id(id)
+		.href(href)
+		.child(Text(keep_arrow(label)))
+}
+
+/// `label` with its trailing arrow bound to the last word by a no-break
+/// space, so a wrapped link never leaves its arrow alone on a line.
+fn keep_arrow(label: &str) -> String {
+	match label.char_indices().last() {
+		Some((at, arrow)) if "→↗↓".contains(arrow) => {
+			let words = label[..at].trim_end();
+			// The same gap as before, in no-break spaces.
+			let gap = label[words.len()..at].chars().count().max(1);
+			format!("{words}{}{arrow}", "\u{a0}".repeat(gap))
+		}
+		_ => label.to_owned(),
+	}
 }
 
 /// A section's eyebrow, title, and description. Each `\n`-separated line of
@@ -306,7 +477,9 @@ fn intro(id: &str, eyebrow: &str, title: &str, description: &str) -> Element {
 				.motion(arrive(Pose::new().y(48.0).clip(Inset::from_bottom(0.0)), 1)),
 		)
 		.child(
-			text(&format!("{id}-description"), description).motion(arrive(Pose::new().y(28.0), 2)),
+			prose(description)
+				.id(format!("{id}-description"))
+				.motion(arrive(Pose::new().y(28.0), 2)),
 		)
 }
 
@@ -319,9 +492,12 @@ pub fn screen(mode: Mode) -> Element {
 			View()
 				.role(Role::Main)
 				.id("main")
+				// The skip link moves focus here, not only the scroll.
+				.tab_index(-1)
 				.child(hero())
 				.child(stage())
 				.child(studio())
+				.child(proof())
 				.child(workflow())
 				.child(capabilities())
 				.child(cloud(mode))
@@ -335,7 +511,7 @@ fn header(mode: Mode) -> Element {
 		.role(Role::Banner)
 		.id("header")
 		.child(
-			Pressable("LeptosKit home")
+			Pressable("leptoskit home")
 				.href("/")
 				.id("brand")
 				.child(
@@ -349,21 +525,106 @@ fn header(mode: Mode) -> Element {
 								.delay(ms(120)),
 						),
 				)
-				.child(Text("leptoskit").class("font-semibold")),
+				// One weight: the drawn face has no bold, so a heavier one
+				// asked for would never show.
+				.child(Text("leptoskit")),
 		)
 		.child(
 			View()
 				.role(Role::Navigation)
-				.accessibility_label("Main navigation")
+				.accessibility_label("Main")
 				.id("nav")
-				.child(link("nav-tree", "One tree", "#tree"))
-				.child(link("nav-toolkit", "Try it", "/play/"))
-				.child(link("nav-cloud", "Your cloud", "#cloud"))
-				.child(link("nav-docs", "Docs ↗", "/docs/")),
+				// The docs' pages come first, where a phone's row of links
+				// shows them without a swipe, then the sections of this page,
+				// together; the row brings the current section into sight.
+				.child(link("nav-docs", "Docs", "/docs/"))
+				.child(link("nav-examples", "Examples", "/docs/examples.html"))
+				// A phone's row has room for the pages and "Get started"
+				// only, so this page's sections are in a menu there: the
+				// button, then its list, next in reading and tab order.
+				// landing.mjs makes the list a popover (above the row's
+				// fades), and without script the button is hidden.
+				.child(
+					Button("Sections")
+						.id("nav-sections")
+						.aria_expanded(false)
+						.aria_controls(["nav-menu"]),
+				)
+				.child(
+					View()
+						.id("nav-menu")
+						// A group, so its name (the button's) is read.
+						.role(Role::Group)
+						.aria_labelled_by(["nav-sections"])
+						.child(link("menu-examples", "Examples", "/docs/examples.html"))
+						.child(link("menu-tree", "Platforms", "#tree"))
+						// The menu serves screens the board doesn't fit, so
+						// its link lands on the section's title; the row's,
+						// on a laptop, on the board itself, whole under the
+						// header.
+						.child(link("menu-toolkit", "Live demo", "#toolkit"))
+						.child(link("menu-proof", "Benchmarks", "#proof"))
+						.child(link("menu-features", "Features", "#capabilities"))
+						.child(link("menu-cloud", "Deploy", "#cloud"))
+						// Phones drop GitHub from the buttons above; it
+						// stays in reach here (and in the footer).
+						.child(link("menu-repository", "GitHub ↗", REPOSITORY))
+						// The top row scrolls away with the page, so its
+						// switches are here too (landing.mjs passes a press
+						// on to them and keeps the words in step): the
+						// lettering, and on a phone the theme.
+						.child(
+							Button("Plain lettering")
+								.id("menu-lettering")
+								.aria_pressed(false),
+						)
+						.child(Button("Switch to the dark theme").id("menu-theme")),
+				)
+				.child(link("nav-tree", "Platforms", "#tree"))
+				.child(link("nav-toolkit", "Live demo", "#studio-board"))
+				.child(link("nav-proof", "Benchmarks", "#proof"))
+				.child(link("nav-features", "Features", "#capabilities"))
+				.child(link("nav-cloud", "Deploy", "#cloud")),
 		)
-		.children(match mode {
-			Mode::Hosted => Some(link("nav-console", "Open console ↗", "/console/")),
-			Mode::Public => None,
+		.child(
+			View()
+				.id("header-actions")
+				// In the docs' order: the repository, then the lettering and
+				// the theme. The first two are a group of their own, which
+				// stays in the top row where the theme moves down to the row
+				// that stays in view (landing.css).
+				.child(
+					View()
+						.id("header-top")
+						.child(link("nav-github", "GitHub ↗", REPOSITORY))
+						// The docs' plain-lettering switch: the text in the
+						// system's face, saved where the docs read it.
+						.child(
+							Button("Aa")
+								.id("nav-lettering")
+								.data("lettering-toggle", "")
+								.accessibility_label("Aa Plain lettering"),
+						),
+				)
+				// landing.mjs names the theme it switches to and saves the
+				// choice where the docs read it.
+				.child(
+					Button("Theme")
+						.id("nav-theme")
+						.data("theme-toggle", "")
+						.accessibility_label("Switch between light and dark"),
+				),
+		)
+		// The call to action is the header's last item, outside the actions,
+		// so on narrow screens it can sit at the end of the row of links,
+		// the row that stays in view.
+		.child(match mode {
+			Mode::Hosted => link("nav-console", "Open console →", "/console/"),
+			Mode::Public => link(
+				"nav-start",
+				"Get started →",
+				"/docs/guide/01-installation.html",
+			),
 		})
 }
 
@@ -383,7 +644,7 @@ fn hero() -> Element {
 				.child(
 					text(
 						"hero-eyebrow",
-						"A LITTLE LESS GLUE. A LOT MORE POSSIBILITY.",
+						"A Rust toolkit for web, mobile, desktop, and terminal apps",
 					)
 					.motion(rise(0)),
 				)
@@ -398,13 +659,13 @@ fn hero() -> Element {
 				.child(
 					View().id("hero-underline").aria_hidden(true).motion(
 						Motion::enter(Pose::new().clip(Inset::from_left(0.0)))
-							.duration(ms(900))
-							.delay(ms(380))
+							.duration(ms(500))
+							.delay(ms(150))
 							.easing(Easing::InOut),
 					),
 				)
 				.child(
-					text(
+					paragraph(
 						"hero-description",
 						"Write your interface once, as one tree of components, and watch it \
 						 become real native widgets on every screen — with the backend and the \
@@ -418,17 +679,107 @@ fn hero() -> Element {
 						.motion(rise(320))
 						.child(link(
 							"hero-primary",
-							"Start building  ↗",
+							"Get started →",
 							"/docs/guide/01-installation.html",
 						))
-						.child(link("hero-secondary", "Watch it render  ↓", "#tree")),
+						// The second action needs nothing installed: the
+						// playground runs the toolkit in the browser.
+						.child(link("hero-secondary", "Try it in your browser →", "/play/")),
 				)
 				.child(
-					text(
-						"hero-note",
-						"Open source. Real native widgets. No mandatory cloud.",
-					)
-					.motion(rise(420)),
+					View()
+						.id("hero-install")
+						.motion(rise(380))
+						.child(text("hero-install-prompt", "$").aria_hidden(true))
+						// Each word of the command is a run of its own, so a
+						// narrow phone wraps it between words, never inside
+						// `--locked`.
+						.child(
+							Text("")
+								.id("hero-install-command")
+								.data("prose", "")
+								.children(
+									// Each word never breaks; the spaces between
+									// them, outside the words, are where it wraps.
+									[
+										"cargo",
+										" ",
+										"install",
+										" ",
+										"leptoskit_cli",
+										" ",
+										"--locked",
+									]
+									.map(|run| {
+										let text = Text(run).data("run", "");
+										if run == " " {
+											text
+										} else {
+											text.data("word", "")
+										}
+									}),
+								),
+						)
+						// landing.mjs copies the command and says so; without
+						// a script the button hides.
+						.child(
+							Button("Copy")
+								.id("hero-install-copy")
+								.accessibility_label("Copy the install command"),
+						),
+				)
+				.child(
+					View()
+						.id("hero-note")
+						.motion(rise(420))
+						// Two quiet rows under the install line: the links on
+						// (a Rust reader's first question, answered, and the
+						// tour of the platforms below), then the facts (the
+						// version, the licence, where the platforms stand).
+						// Each scene's caption and its "Platform details" say
+						// more about the platforms.
+						.child(
+							View()
+								.id("hero-links")
+								.child(link(
+									"hero-compare",
+									"Not Leptos, not a web view: how it compares →",
+									// Beside Leptos, Dioxus, Tauri, Flutter and
+									// React Native; the figures are further down
+									// this page.
+									"/docs/overview.html#how-it-compares",
+								))
+								.child(link("hero-tour", "See it on every platform ↓", "#tree")),
+						)
+						.child(
+							View()
+								.role(Role::Paragraph)
+								.id("hero-version")
+								// The phrases are items of a wrapping row, and
+								// landing.css draws the dot between two of them
+								// in the gap, hiding the one that would start a
+								// line: no line ends or starts on a dot. Where
+								// things stand comes first, on a line of its
+								// own ("Native in development" alone on a last
+								// line read as an afterthought), and the
+								// version and the licence take the next
+								// (landing.css breaks the row between them).
+								// The status names browser extensions, the
+								// other target in production, and is two
+								// phrases, so a phone breaks it between them.
+								.child(
+									Text("Web and browser extensions in production")
+										.id("hero-status"),
+								)
+								.child(Text("Native in development").id("hero-native"))
+								// The version leads to its release notes.
+								.child(link(
+									"hero-release",
+									&format!("Version {} ↗", release()),
+									&format!("{REPOSITORY}/releases"),
+								))
+								.child(Text("Unlicense").id("hero-license")),
+						),
 				),
 		)
 		.child(fan())
@@ -438,10 +789,12 @@ fn hero() -> Element {
 /// behind it. Each card jumps to its platform on the stage; the stage's own
 /// platform list is the keyboard's way there.
 fn fan() -> Element {
+	// The cards open without overshoot: a bouncy swing carried the outer
+	// cards past the screen's edge on a laptop for a moment.
 	let swing = || {
 		Motion::enter(Pose::new().rotate(0.0).scale(0.94))
-			.spring(Spring::BOUNCY)
-			.delay(ms(520))
+			.spring(Spring::GENTLE)
+			.delay(ms(120))
 	};
 	View()
 		.id("hero-fan")
@@ -449,7 +802,7 @@ fn fan() -> Element {
 		.child(
 			View()
 				.id("fan-cards")
-				.stagger(ms(60))
+				.stagger(ms(25))
 				.children(PLATFORMS.iter().map(|platform| {
 					Pressable(format!("See {} on the stage", platform.name))
 						.id(format!("fan-{}", platform.id))
@@ -468,7 +821,7 @@ fn fan() -> Element {
 						.spring(Spring::BOUNCY)
 						.delay(ms(160)),
 				)
-				.child(text("fan-tree-label", "ONE COMPONENT TREE"))
+				.child(text("fan-tree-label", "One component tree"))
 				.child(text("fan-tree-code", &tree())),
 		)
 }
@@ -545,14 +898,20 @@ fn stage() -> Element {
 			.id("stage")
 			.child(intro(
 				"stage-intro",
-				"01 / ONE TREE, EVERY SCREEN",
+				"Platforms",
 				"Same tree.\nDifferent worlds.",
-				"Scroll, and watch one component become each platform's own widgets. The code \
-				 never changes; the renderer does.",
+				"One component becomes each platform’s own widgets: a `UIButton` on iOS, an \
+				 `NSButton` on the Mac, a `<button>` on the web. The code never changes; the \
+				 renderer does. Each screen here is a sketch of what its renderer draws, and \
+				 its caption says how far along that renderer is.",
 			))
 			.child(widget_map())
-			.child(scenes())
+			// The platform names come before the scenes: on a phone, where
+			// the three stack, a name tapped changes the map just above it,
+			// and "Skip to the live example" skips the scenes. A pinned
+			// stage places each by its grid area.
 			.child(ticker())
+			.child(scenes())
 			.child(
 				View().id("stage-progress").aria_hidden(true).motion(
 					Motion::keyframes([
@@ -576,13 +935,13 @@ fn widget_map() -> Element {
 			.child(
 				View()
 					.id("map-head-code")
-					.child(text("map-head-tree", "ONE RUST TREE").aria_hidden(true)),
+					.child(text("map-head-tree", "One Rust tree").aria_hidden(true)),
 			)
 			.child(
 				View()
 					.id("map-head-platforms")
 					.aria_hidden(true)
-					.child(text("map-head-becomes", "BECOMES, ON"))
+					.child(text("map-head-becomes", "Becomes, on"))
 					.child(swapping("map-head", |platform| platform.name.to_owned())),
 			),
 	);
@@ -623,30 +982,53 @@ fn swapping(id: &str, label: impl Fn(&Platform) -> String) -> Element {
 fn scenes() -> Element {
 	View()
 		.id("scenes")
+		// On a phone the scenes are a row that scrolls sideways (landing.mjs
+		// makes it focusable there), named for a screen reader: a list, so
+		// a screen reader counts the platforms and steps from one to the
+		// next instead of reading one run of captions.
+		.role(Role::List)
+		.aria_label("Each platform’s screen")
 		.children(PLATFORMS.iter().enumerate().map(|(index, platform)| {
 			let id = format!("scene-{}", platform.id);
+			// The first platform is on stage from the start, finished: a reader
+			// who follows "See it on every platform" lands on a whole scene, not one
+			// still drawing itself.
+			let first = index == 0;
+			let device = device("stage", platform, (!first).then_some(index)).aria_hidden(true);
+			// The caption is punctuated as a sentence ("Web: HTML and the DOM,
+			// in production"), so a narrow one breaks after its colon or comma,
+			// never inside a part, and no line starts or ends on a bare dot.
+			let whole = |part: &str| part.replace(' ', "\u{a0}");
+			let caption = text(
+				&format!("{id}-caption"),
+				&format!(
+					"{}: {}, {}",
+					whole(platform.name),
+					whole(platform.toolkit),
+					whole(platform.status)
+				),
+			);
 			let scene = View()
 				.id(id.clone())
-				.child(
-					device("stage", platform, Some(index))
-						.aria_hidden(true)
-						.motion(settle_on_stage(
-							index,
-							Pose::new().scale(0.92).rotate(-2.0),
-							0.2,
-						)),
-				)
-				.child(
-					text(
-						&format!("{id}-caption"),
-						&format!("{} · {}", platform.name, platform.toolkit),
-					)
-					.motion(settle_on_stage(
+				.role(Role::ListItem)
+				.child(if first {
+					device
+				} else {
+					device.motion(settle_on_stage(
+						index,
+						Pose::new().scale(0.92).rotate(-2.0),
+						0.2,
+					))
+				})
+				.child(if first {
+					caption
+				} else {
+					caption.motion(settle_on_stage(
 						index,
 						Pose::new().y(12.0).opacity(0.0),
 						0.5,
-					)),
-				)
+					))
+				})
 				.child(text(
 					&format!("{id}-widgets"),
 					&format!(
@@ -684,8 +1066,13 @@ fn ticker() -> Element {
 		}))
 		.child(link(
 			"ticker-more",
-			"Platform details ↗",
-			"/docs/platforms/index.html",
+			"Platform details →",
+			"/docs/platforms/index.html#where-each-platform-stands",
+		))
+		.child(link(
+			"ticker-skip",
+			"Skip to the live example ↓",
+			"#studio-board",
 		))
 }
 
@@ -694,56 +1081,159 @@ fn studio() -> Element {
 		.id("toolkit")
 		.child(intro(
 			"studio-intro",
-			"02 / NOW TRY THE REAL ONE",
-			"One component.\nNo illustration.",
-			"The card on the right is the real thing: leptoskit's web renderer running the code \
-			 on the left. Press its button and three elements answer together.",
+			"Live demo",
+			"Not a mock-up.\nThe real thing.",
+			"This card is leptoskit’s web renderer running the code that comes with it. \
+			 Press its button and the count springs to its new value.",
 		))
 		.child(
 			View()
 				.id("studio-board")
-				.motion(arrive(Pose::new().y(80.0).scale(0.96), 0))
+				// It fades in where it stands: the page's links jump to it, and
+				// a board still rising into place would end under the header.
+				.motion(arrive(Pose::new().opacity(0.0), 0))
+				// The card comes first, in reading order and on screen, with the
+				// code that makes it beside or under it.
+				.child(
+					View()
+						.id("preview-panel")
+						// "· try it" holds together, and only shows where the
+						// button can count (site.rs hides it without script).
+						.child(
+							View()
+								.id("preview-caption")
+								.data("prose", "")
+								.child(Text("A real leptoskit component ").data("run", ""))
+								.child(Text("· try it").id("preview-try")),
+						)
+						// The static preview waits for the Wasm event handlers:
+						// landing.mjs marks its button unavailable, which keeps
+						// it focusable, and focusing it starts the load.
+						.child(View().id("live-demo").child(demo(RwSignal::new(0))))
+						// Shown only without script (site.rs), where the button
+						// can't count: said beside it, not at the page's end.
+						.child(text(
+							"preview-nojs",
+							"This example needs JavaScript to count. The docs and every link \
+							 work without it.",
+						))
+						.child(paragraph(
+							"preview-note",
+							"It runs in your browser with WebAssembly and changes only local \
+							 state. Native builds draw the same tree with their platform’s widgets. \
+							 Its signals come from leptoskit’s own reactive core: it isn’t built \
+							 on Leptos.",
+						))
+						// The docs' examples switch between the web build and
+						// the same screens rendered as real AppKit views.
+						.child(link(
+							"preview-native",
+							"See the screens as native macOS views →",
+							"/docs/examples.html#app-screens",
+						)),
+				)
 				.child(
 					View()
 						.id("source-panel")
 						.child(
 							View()
 								.id("source-head")
-								.child(text("source-caption", "ONE RUST COMPONENT")),
+								.child(text("source-caption", "The card’s heart, in Rust")),
 						)
-						.child(text("source-code", SOURCE))
-						.child(link(
-							"source-guide",
-							"Learn the component model ↗",
-							"/docs/guide/07-shared-components.html",
-						))
-						.child(link(
-							"source-motion",
-							"Learn about motion ↗",
-							"/docs/guide/32-motion.html",
-						))
-						.child(link("edit-code", "Edit this code ↗", "/play/")),
-				)
-				.child(
-					View()
-						.id("preview-panel")
-						.child(text(
-							"preview-caption",
-							"A REAL LEPTOSKIT COMPONENT · TRY IT",
-						))
-						// The static preview waits for the Wasm event handlers.
+						// Narrow screens scroll the source sideways, so a
+						// keyboard can reach and scroll it as a named region.
+						.child(
+							source_code()
+								.role(Role::Region)
+								.aria_label("The component’s source")
+								.tab_index(0),
+						)
+						// Where to go from the code, in one row under it, so
+						// the two panes end together.
 						.child(
 							View()
-								.id("live-demo")
-								.child(demo(RwSignal::new(0)).enabled(false)),
-						)
-						.child(text(
-							"preview-note",
-							"This interactive browser example changes local state. Native builds \
-							 use the same builders with their platform's widgets.",
-						)),
+								.id("source-links")
+								.child(link(
+									"source-guide",
+									"Components and Tailwind →",
+									"/docs/guide/07-shared-components.html",
+								))
+								.child(link(
+									"source-motion",
+									"Motion on the web →",
+									"/docs/guide/32-motion.html",
+								))
+								.child(link("edit-code", "Playground →", "/play/")),
+						),
 				),
 		)
+}
+
+/// Three figures from the benchmarks page, with the frameworks they were
+/// measured against and the row where leptoskit is behind, so the proof is
+/// a measurement rather than a claim. A line breaks only after a comma,
+/// so no separator is left at the start or end of a line.
+fn proof() -> Element {
+	let mut figures = View().role(Role::List).id("proof-figures");
+	for (index, (value, label, against)) in [
+		(
+			"108 ms",
+			"for leptoskit to put 1,000 cards on the screen: the next fastest takes \
+			 2.3\u{a0}times as long.",
+			"Flutter\u{a0}253, Lynx\u{a0}443, React\u{a0}Native\u{a0}745\u{a0}ms",
+		),
+		(
+			"5 ms/s",
+			"of stutter in leptoskit while 300 numbers change on every frame: the next \
+			 smoothest has 26\u{a0}times as much.",
+			"Lynx\u{a0}130, React\u{a0}Native\u{a0}478, Flutter\u{a0}579\u{a0}ms/s",
+		),
+		(
+			"0 ms/s",
+			"of stutter in leptoskit’s native scroll while your code is busy: every other \
+			 framework stutters.",
+			"React\u{a0}Native\u{a0}314, Flutter\u{a0}342, Lynx\u{a0}579\u{a0}ms/s",
+		),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		figures = figures.child(
+			View()
+				.role(Role::ListItem)
+				.id(format!("proof-{index}"))
+				.motion(arrive(Pose::new().y(32.0), index))
+				.child(text(&format!("proof-{index}-value"), value))
+				.child(prose(label).id(format!("proof-{index}-label")))
+				.child(text(&format!("proof-{index}-against"), against)),
+		);
+	}
+	// A numbered section of its own, which the hero's "How it compares"
+	// leads to: how it was measured, the figures, then how to read them.
+	View()
+		.id("proof")
+		.child(intro(
+			"proof-intro",
+			"Benchmarks",
+			"Measured on a phone,\nnot promised.",
+			"The same app in each framework, timed from screen recordings on an \
+			 Android\u{a0}16 phone (medians of five runs, 1\u{a0}November 2026). \
+			 Stutter is how many milliseconds late the frames run per second of motion \
+			 (ms/s); over\u{a0}10, people see it stutter.",
+		))
+		.child(figures)
+		.child(
+			prose(
+				"Not every row is a win: when your code drives a scroll itself, Flutter and Lynx \
+				 run smoother.",
+			)
+			.id("proof-caveat"),
+		)
+		.child(link(
+			"proof-link",
+			"Every figure, and how it was measured →",
+			"/docs/benchmarks.html#android",
+		))
 }
 
 /// A small, working example mounted by the public page's browser client.
@@ -757,7 +1247,13 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 	let pressed = shipped > 0;
 
 	let mut mark = crate::motion::mark().id("demo-mark");
-	let mut tally = Text(format!("{shipped} ideas shipped")).id("demo-count");
+	// Screen readers hear the new count after each press.
+	let label = if shipped == 1 {
+		String::from("1 idea shipped")
+	} else {
+		format!("{shipped} ideas shipped")
+	};
+	let mut tally = Text(label).id("demo-count").aria_live(Live::Polite);
 
 	if pressed {
 		mark = mark.motion(
@@ -800,37 +1296,51 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 					)
 				})),
 		)
-		.child(Text("Big things start with one small, well-made thing.").id("demo-description"))
+		.child(paragraph(
+			"demo-description",
+			"Big things start with one small, well-made thing.",
+		))
 		.child(
-			Button("One more idea  +")
+			Button("One more idea +")
 				.id("demo-increment")
+				// The "+" is drawing; the button says what it does.
+				.accessibility_label("One more idea")
 				.test_id("demo-increment")
 				.on_press(move || count.update(|value| *value = value.saturating_add(1))),
 		)
 }
 
 fn workflow() -> Element {
-	let mut steps = View().id("workflow-steps");
-	for (column, (number, title, description, href)) in [
+	// A list of steps, and the cards below a list of features, so a screen
+	// reader says how many there are.
+	let mut steps = View().role(Role::List).id("workflow-steps");
+	for (column, (number, title, command, description, label, href)) in [
 		(
 			"01",
-			"Build something real.",
-			"Components, typed RPC, database schemas, and sign-in. Rust checks how the pieces fit.",
-			"/docs/guide/07-shared-components.html",
+			"Start an app.",
+			"leptoskit new my_app --auth",
+			"One crate for the web, phones, and desktops, with sign-in and its tables already \
+			 wired.",
+			"Creating a project →",
+			"/docs/guide/02-creating.html",
 		),
 		(
 			"02",
-			"Give it a place to live.",
-			"Describe compute, storage, live services, and backups in TOML. Review the OpenTofu \
-			 plan before applying it.",
-			"/docs/guide/24-deploying.html",
+			"Run it everywhere.",
+			"leptoskit dev",
+			"Serves the app and keeps the browser, the simulators, and the desktop window \
+			 current every time you save.",
+			"Building and serving →",
+			"/docs/guide/04-building.html",
 		),
 		(
 			"03",
-			"Keep making it better.",
-			"Roll out container releases and signed native code pushes. Keep migration history \
-			 and a route back.",
-			"/docs/guide/05-code-push.html",
+			"Ship it, and keep shipping.",
+			"leptoskit deploy",
+			"Rolls releases out to LeptosKit Cloud or your own servers, with migration history \
+			 and a route back. Native apps take signed code pushes.",
+			"Choosing how to deploy →",
+			"/docs/guide/39-choosing-how-to-deploy.html",
 		),
 	]
 	.into_iter()
@@ -838,6 +1348,7 @@ fn workflow() -> Element {
 	{
 		steps = steps.child(
 			View()
+				.role(Role::ListItem)
 				.id(format!("step-{number}"))
 				.class("gap-4")
 				.child(
@@ -849,6 +1360,7 @@ fn workflow() -> Element {
 				.child(
 					Text(number)
 						.id(format!("step-{number}-number"))
+						.aria_hidden(true)
 						.motion(arrive(
 							Pose::new().y(20.0).clip(Inset::from_left(0.0)),
 							column,
@@ -857,82 +1369,96 @@ fn workflow() -> Element {
 				.child(
 					Heading(3, title)
 						.id(format!("step-{number}-title"))
+						.accessibility_label(format!("Step {}: {title}", column + 1))
 						.motion(arrive(Pose::new().y(32.0), column + 1)),
 				)
+				// The command the step runs, as the hero's install line shows
+				// one: a prompt, then words that wrap only between them.
 				.child(
-					Text(description)
+					View()
+						.id(format!("step-{number}-command"))
+						.motion(arrive(Pose::new().y(32.0), column + 1))
+						.child(text(&format!("step-{number}-prompt"), "$").aria_hidden(true))
+						.child(Text(command).id(format!("step-{number}-run"))),
+				)
+				.child(
+					prose(description)
 						.id(format!("step-{number}-description"))
 						.motion(arrive(Pose::new().y(32.0), column + 2)),
 				)
-				.child(link(
-					&format!("step-{number}-link"),
-					"See how it works ↗",
-					href,
-				)),
+				.child(link(&format!("step-{number}-link"), label, href)),
 		);
 	}
 	View()
 		.id("workflow")
 		.child(intro(
 			"workflow-intro",
-			"03 / THE WHOLE JOURNEY",
+			"Workflow",
 			"From a blank file\nto a living app.",
-			"A toolkit for the parts you want to build — and the parts you shouldn't have to \
-			 assemble again.",
+			"Three commands, from an empty folder to an app people use. Installing \
+			 `leptoskit_cli` also adds `lk`, a short name for `leptoskit` that some guides use.",
 		))
 		.child(steps)
 }
 
 fn capabilities() -> Element {
-	let mut grid = View().id("capability-grid");
-	for (index, (id, number, title, description, href)) in [
+	let mut grid = View().role(Role::List).id("capability-grid");
+	for (index, (id, number, title, description, label, href)) in [
 		(
 			"data",
-			"{ }",
+			"Database",
 			"Data with a point of view.",
 			"Typed schemas, migrations, row policies, and client-safe projections. Give every \
 			 caller exactly the view they need.",
+			"The database guide →",
 			"/docs/guide/22-database.html",
 		),
 		(
 			"live",
-			"↔",
+			"Real time",
 			"A little more alive.",
-			"Typed requests, live queries, and relay-backed services that can stay connected. \
-			 Build collaboration around real application state.",
+			// A word joiner keeps "relay-backed" whole at a line's end.
+			"Typed requests, live queries, and relay-\u{2060}backed services that can stay \
+			 connected. Build collaboration around real application state.",
+			"The real-time guide →",
 			"/docs/guide/24-real-time.html",
 		),
 		(
 			"native",
-			"⌘",
+			"Native apps",
 			"Native means native.",
-			"System widgets, runtime plugins, secure storage, and signed updates. A Wasm \
-			 interface inside an installed native host.",
-			"/docs/platforms/index.html",
+			"Your interface runs as signed WebAssembly inside a small native app that draws the \
+			 platform’s own widgets, with no web view. That is also how an update arrives \
+			 without a store review.",
+			"How leptoskit works →",
+			"/docs/overview.html",
 		),
 		(
 			"identity",
-			"✳",
+			"Sign-in",
 			"Identity, built in.",
 			"Sign-in, passkeys, sessions, and an identity provider. Keep authorization close to \
 			 the data and operations it protects.",
+			"The sign-in guide →",
 			"/docs/guide/23-sign-in.html",
 		),
 		(
 			"motion",
-			"◌",
+			"Motion",
 			"Make it move like yours.",
-			"Springs, entrances, and scroll-driven choreography as typed builders, plus Rive, \
-			 vector graphics, themes, and localization.",
-			"/docs/guide/32-motion.html",
+			"Springs and transitions on each platform’s own compositor, scroll choreography on \
+			 the web, plus Rive, vector graphics, themes, and localization.",
+			"The animations guide →",
+			"/docs/guide/32-animations.html",
 		),
 		(
 			"confidence",
-			"✓",
-			"Room to move with confidence.",
-			"Accessible controls, component tests, device journeys, and agent-readable analytics. \
-			 See what the app is actually doing.",
-			"/docs/guide/27-analytics.html",
+			"Agents and tests",
+			"Agents can build it.",
+			"Builder code the compiler checks, an MCP server inside your app, and `leptoskit mcp` to \
+			 drive DevTools, devices, and component tests from an agent.",
+			"Connect agents with MCP →",
+			"/docs/guide/43-mcp.html",
 		),
 	]
 	.into_iter()
@@ -943,29 +1469,29 @@ fn capabilities() -> Element {
 		let tilt = [-3.0, 2.5, -2.0, 3.0, -2.5, 2.0][index];
 		grid = grid.child(
 			View()
+				.role(Role::ListItem)
 				.id(format!("feature-{id}"))
 				.class("gap-4")
 				.motion(arrive(Pose::new().y(64.0).rotate(tilt), index % 3))
+				// The topic above the heading is part of its name, so a
+				// reader moving by headings hears "Sign-in: Identity, built
+				// in.", and hears the topic once.
 				.child(
 					Text(number)
 						.id(format!("feature-{id}-icon"))
 						.aria_hidden(true),
 				)
-				.child(Heading(3, title))
-				.child(Text(description))
-				.child(link(
-					&format!("feature-{id}-link"),
-					"Read the guide ↗",
-					href,
-				)),
+				.child(Heading(3, title).accessibility_label(format!("{number}: {title}")))
+				.child(prose(description))
+				.child(link(&format!("feature-{id}-link"), label, href)),
 		);
 	}
 	View()
 		.id("capabilities")
 		.child(intro(
 			"capabilities-intro",
-			"04 / GOOD PIECES, ALREADY CONNECTED",
-			"Bring the idea.\nThe foundations are here.",
+			"Features",
+			"Bring the idea.\nThe rest is here.",
 			"Explore the toolkit, choose the features your app needs, and leave the rest out.",
 		))
 		.child(grid)
@@ -974,24 +1500,22 @@ fn capabilities() -> Element {
 fn cloud(mode: Mode) -> Element {
 	let (description, customer, managed) = match mode {
 		Mode::Public => (
-			"Deploy from your own machine or pipeline with the CLI. The engine plans, \
-				 applies, and rolls back infrastructure described in leptoskit.toml. Manage \
-				 provider credentials in your own environment.",
+			"Run it on servers you own, or hand it to LeptosKit Cloud. Both read the same \
+				 `leptoskit.toml`, so changing your mind later is a command, not a rewrite.",
 			(
-				"The CLI plans and applies real infrastructure.",
-				"Describe compute, storage, live services, and backups in TOML. Review the \
-					 OpenTofu plan before anything runs, and keep the deployment history in your \
-					 own hands.",
-				"Read about deploying ↗",
+				"Your own machines.",
+				"`leptoskit infra` provisions Linux VMs with OpenTofu, and Kamal rolls each release onto \
+					 them. The state, the credentials, and the bill stay yours.",
+				"Self-hosting a server →",
 				"/docs/guide/24-deploying.html",
 			),
 			(
-				"Ship, then keep building.",
-				"Publish container releases and signed native code pushes from your own \
-					 workflow. Keep migration history and a route back when a release needs to be \
-					 reversed.",
-				"Explore code push ↗",
-				"/docs/guide/05-code-push.html",
+				"Or let us run it.",
+				"`leptoskit cloud launch` builds the same app on LeptosKit Cloud, which leptoskit’s \
+					 maintainers run, with managed Postgres, HTTPS, and scale to zero. It’s an \
+					 invite-only pilot for now, and leaving takes one command.",
+				"Join the pilot →",
+				"/docs/guide/41-leptoskit-cloud.html#join-the-pilot",
 			),
 		),
 		Mode::Hosted => (
@@ -1001,7 +1525,7 @@ fn cloud(mode: Mode) -> Element {
 				"Your account.\nYour infrastructure.",
 				"Connect your cloud credentials to a dedicated worker. Use the console for \
 					 reviewed plans, releases, encrypted state, and deployment history.",
-				"Connect your infrastructure ↗",
+				"Connect your infrastructure →",
 				"/docs/guide/41-leptoskit-cloud.html",
 			),
 			(
@@ -1009,7 +1533,7 @@ fn cloud(mode: Mode) -> Element {
 				"LeptosKit-managed capacity starts with an operator-approved quote and an \
 					 isolated environment. Cloud usage is separate from the management \
 					 subscription.",
-				"Read about LeptosKit Cloud ↗",
+				"Read about LeptosKit Cloud →",
 				"/docs/guide/41-leptoskit-cloud.html",
 			),
 		),
@@ -1020,12 +1544,11 @@ fn cloud(mode: Mode) -> Element {
 
 	let (managed_label, note) = match mode {
 		Mode::Public => (
-			"RELEASE ON YOUR TERMS",
-			"Use the deployment guides to choose the services and release workflow your app \
-				 needs.",
+			"LeptosKit Cloud",
+			"Not sure which? Compare the two tracks →",
 		),
 		Mode::Hosted => (
-			"LET US HELP YOU LAUNCH",
+			"Let us help you launch",
 			"Hosted access is an operator-enrolled pilot. Contact your service operator for \
 				 availability, pricing, and a reviewed infrastructure quote.",
 		),
@@ -1035,7 +1558,7 @@ fn cloud(mode: Mode) -> Element {
 		.id("cloud")
 		.child(intro(
 			"cloud-intro",
-			"05 / YOUR NEXT PLACE TO LAUNCH",
+			"Deploy",
 			"Your app.\nYour choice of cloud.",
 			description,
 		))
@@ -1046,10 +1569,13 @@ fn cloud(mode: Mode) -> Element {
 					View()
 						.id("ownership-customer")
 						.class("gap-5")
-						.motion(arrive(Pose::new().x(-64.0).rotate(-1.5), 0))
-						.child(text("ownership-customer-label", "BRING YOUR OWN"))
-						.child(Heading(3, customer_title))
-						.child(Text(customer_body))
+						.motion(arrive(Pose::new().x(-16.0).y(24.0).rotate(-1.5), 0))
+						.child(text("ownership-customer-label", "Bring your own").aria_hidden(true))
+						.child(Heading(3, customer_title).accessibility_label(format!(
+							"Bring your own: {}",
+							customer_title.replace('\n', " ")
+						)))
+						.child(prose(customer_body))
 						.child(link(
 							"ownership-customer-link",
 							customer_link,
@@ -1060,14 +1586,24 @@ fn cloud(mode: Mode) -> Element {
 					View()
 						.id("ownership-managed")
 						.class("gap-5")
-						.motion(arrive(Pose::new().x(64.0).rotate(1.5), 1))
-						.child(text("ownership-managed-label", managed_label))
-						.child(Heading(3, managed_title))
-						.child(Text(managed_body))
+						.motion(arrive(Pose::new().x(16.0).y(24.0).rotate(1.5), 1))
+						.child(text("ownership-managed-label", managed_label).aria_hidden(true))
+						.child(Heading(3, managed_title).accessibility_label(format!(
+							"{managed_label}: {}",
+							managed_title.replace('\n', " ")
+						)))
+						.child(prose(managed_body))
 						.child(link("ownership-managed-link", managed_link, managed_href)),
 				),
 		)
-		.child(text("cloud-note", note))
+		.child(match mode {
+			Mode::Public => link(
+				"cloud-note",
+				note,
+				"/docs/guide/39-choosing-how-to-deploy.html",
+			),
+			Mode::Hosted => text("cloud-note", note),
+		})
 }
 
 fn start() -> Element {
@@ -1080,7 +1616,7 @@ fn start() -> Element {
 	View()
 		.id("start")
 		.child(
-			text("start-eyebrow", "WHAT WILL YOU MAKE?")
+			text("start-eyebrow", "What will you make?")
 				.motion(arrive(Pose::new().x(-16.0).clip(Inset::from_left(0.0)), 0)),
 		)
 		.child(
@@ -1095,7 +1631,7 @@ fn start() -> Element {
 				.motion(arrive(Pose::new().y(28.0), 3))
 				.child(link(
 					"start-primary",
-					"Build your first app  ↗",
+					"Get started →",
 					"/docs/guide/01-installation.html",
 				))
 				.child(link("start-source", "Explore the source ↗", REPOSITORY)),
@@ -1106,20 +1642,75 @@ fn footer(mode: Mode) -> Element {
 	View()
 		.role(Role::ContentInfo)
 		.id("footer")
-		.child(text("footer-brand", "leptoskit"))
-		.child(Text("Made of Rust. Open by design."))
+		.child(
+			View()
+				.id("footer-brand")
+				.child(
+					Image("/docs/assets/mark.svg")
+						.id("footer-mark")
+						.class("w-7 h-7")
+						.aria_hidden(true),
+				)
+				.child(text("footer-name", "leptoskit")),
+		)
+		// The site's own source, the plainest proof there is.
+		.child(
+			View()
+				.role(Role::Paragraph)
+				.id("footer-tagline")
+				.child(Text("Made of Rust. Open by design. "))
+				.child(link(
+					"footer-source",
+					"This site is a leptoskit app too ↗",
+					&format!("{REPOSITORY}/tree/main/crates/leptoskit_app"),
+				)),
+		)
 		.child(
 			View()
 				.role(Role::Navigation)
 				.accessibility_label("Resources")
 				.id("footer-links")
-				.child(link("footer-docs", "Documentation", "/docs/"))
-				.child(link("footer-examples", "Examples", "/docs/examples.html"))
-				.child(link("footer-github", "GitHub", REPOSITORY))
-				.children(match mode {
-					Mode::Hosted => Some(link("footer-console", "Console", "/console/")),
-					Mode::Public => None,
-				}),
+				.child(
+					View().role(Role::List).id("footer-list").children(
+						[
+							link("footer-docs", "Documentation", "/docs/"),
+							link("footer-examples", "Examples", "/docs/examples.html"),
+							link(
+								"footer-components",
+								"Components",
+								"/docs/components/index.html",
+							),
+							link("footer-playground", "Playground", "/play/"),
+							link(
+								"footer-status",
+								"Platform status",
+								"/docs/platforms/index.html#where-each-platform-stands",
+							),
+							link("footer-benchmarks", "Benchmarks", "/docs/benchmarks.html"),
+							link(
+								"footer-releases",
+								"Releases ↗",
+								&format!("{REPOSITORY}/releases"),
+							),
+							link("footer-github", "GitHub ↗", REPOSITORY),
+							link("footer-llms", "llms.txt", "/docs/llms.txt"),
+						]
+						.into_iter()
+						.chain(
+							(mode == Mode::Hosted)
+								.then(|| link("footer-console", "Console", "/console/")),
+						)
+						// The longest name last, under "Platform status", the
+						// other long one: under "Playground" it widened that
+						// column and left a gap three times the others.
+						.chain([link(
+							"footer-issues",
+							"Report an issue ↗",
+							&format!("{REPOSITORY}/issues"),
+						)])
+						.map(|link| View().role(Role::ListItem).child(link)),
+					),
+				),
 		)
 }
 
@@ -1172,25 +1763,63 @@ mod tests {
 	}
 
 	#[test]
+	fn the_source_is_coloured_without_changing_a_character() {
+		let pieces = tokens(SOURCE);
+		assert_eq!(
+			pieces.iter().map(|(_, text)| *text).collect::<String>(),
+			SOURCE
+		);
+		let kind = |text: &str| {
+			pieces
+				.iter()
+				.find(|(_, piece)| *piece == text)
+				.map(|(kind, _)| *kind)
+		};
+		assert_eq!(kind("let"), Some(Some("k")));
+		assert_eq!(kind("RwSignal"), Some(Some("t")));
+		assert_eq!(kind("\"idea\""), Some(Some("s")));
+		assert_eq!(kind("1.35"), Some(Some("n")));
+		assert_eq!(kind("BOUNCY"), Some(Some("n")));
+		assert_eq!(kind("format!"), Some(Some("a")));
+		assert_eq!(kind("on_press"), Some(Some("f")));
+		// Names stay in the ink, joined with the spaces around them.
+		assert!(
+			pieces
+				.iter()
+				.all(|(kind, piece)| kind.is_none() || !piece.contains("count"))
+		);
+	}
+
+	#[test]
 	fn the_live_example_the_page_shows_builds() {
 		Owner::new().with(|| {
 			let example = shown!(
 				SOURCE,
 				let count = RwSignal::new(0);
 				let shipped = count.get();
-				let pop = Motion::enter(Pose::new().scale(1.35))
-					.spring(Spring::BOUNCY)
-					.key(shipped);
+				let ideas = match shipped {
+					1 => "idea",
+					_ => "ideas",
+				};
+				let pop = Motion::enter(
+					Pose::new().scale(1.35),
+				)
+				.spring(Spring::BOUNCY)
+				.key(shipped);
 
 				View()
 					.child(Heading(3, "Little wins"))
 					.child(
-						Text(format!("{shipped} ideas shipped"))
-							.motion(pop),
+						Text(format!(
+							"{shipped} {ideas} shipped"
+						))
+						.motion(pop),
 					)
 					.child(
 						Button("One more idea")
-							.on_press(move || count.update(|n| *n += 1)),
+							.on_press(move || {
+								count.update(|n| *n += 1);
+							}),
 					)
 			);
 			assert_eq!(example.children.len(), 3);

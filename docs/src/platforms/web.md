@@ -94,7 +94,8 @@ let _ = ready().await?;
 
 send(&WorkerMessage::SetCacheRules {
 	rules: vec![
-		CacheRule::new("static-v1", Strategy::cache_first()).prefixes(["/assets/"]),
+		CacheRule::new("static-v1", Strategy::cache_first())
+			.prefixes(["/assets/"]),
 		CacheRule::new("pages", Strategy::network_first_within(2_000)),
 	],
 })?;

@@ -8,7 +8,8 @@ Lets people sign in with their account on GitLab.com, or on your own self-manage
 
    ```toml
    [auth.providers.gitlab]
-   issuer = "https://gitlab.example.com" # only for a self-managed GitLab
+   # Only for a self-managed GitLab:
+   issuer = "https://gitlab.example.com"
    client_id_env = "GITLAB_CLIENT_ID"
    client_secret_env = "GITLAB_CLIENT_SECRET"
    ```
@@ -22,10 +23,10 @@ The address must be `https`, or `http` on `localhost` for a GitLab you run local
 
 ## What sign-in gets
 
-GitLab's OpenID Connect ID token: the person's GitLab user ID, their name, username, and picture, and their email address with GitLab's `email_verified` flag. By default leptoskit doesn't believe that flag: GitLab checked the address once, when the account was made, but doesn't host it, and a self-managed GitLab's administrator can set any address. So the address waits on the connected account until the person confirms it with an emailed code. To believe GitLab's `email_verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](../../23-sign-in.md#which-addresses-a-provider-vouches-for).
+GitLab's OpenID Connect ID token: the person's GitLab user ID, their name, username, and picture, and their email address with GitLab's `email_verified` flag. By default leptoskit doesn't believe that flag: GitLab checked the address once, when the account was made, but doesn't host it, and a self-managed GitLab's administrator can set any address. So the address waits on the connected account until the person confirms it with an emailed code. To believe GitLab's `email_verified`, set `email_trust = "verified"` in the table; see [which addresses a provider vouches for](readme.md#which-addresses-a-provider-vouches-for).
 
 Two GitLab instances are two different providers: give each its own ID, such as `[auth.providers.work-gitlab]` with `kind = "gitlab"`.
 
 ## Platforms
 
-It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](../../23-sign-in.md#sign-in-with-other-sites) for each platform.
+It works on the web, and in iOS, macOS, and Android apps through the system browser, with the same redirect URIs: the browser comes back to your site, which sends it on to the app. See [Sign-in](readme.md) for each platform.

@@ -1,6 +1,8 @@
 # Benchmarks
 
-leptoskit is benchmarked against itself on every pull request, so a change that slows it down is caught before it merges. The tables on this page are the other half: a comparison, run on demand, of what leptoskit costs next to the alternatives. They compare leptoskit with plain React in the DOM, React Native rendered by react-native-web, Flutter web, and vanilla JS as the floor, plus the build-speed face-off against cargo-leptos.
+leptoskit is benchmarked against itself on every pull request, so a change that slows it down is caught before it merges. The tables on this page are the other half: a comparison, run on demand, of what leptoskit costs next to the alternatives.
+
+They compare leptoskit with plain React in the DOM, React Native rendered by react-native-web, Flutter web, and vanilla JS as the floor, plus the build-speed face-off against cargo-leptos.
 
 The methodology lives in [`benchmarks/README.md`][readme]: the scenario set follows the js-framework-benchmark keyed table, every scenario verifies the expected DOM state before its duration counts, and the user-facing metrics — time to first render, click throughput, transfer size, heap — are first-class alongside it.
 
@@ -15,7 +17,7 @@ All four apps use the same contract. Each one shows a small coloured square whos
 
 ### How they are built
 
-|                                                 | leptoskit                                                                                                                                                                  | React Native 0.88                                                                                                                             | Lynx (ReactLynx 0.129)                                                                                    | Flutter 3.47                                                                                                         |
+| Aspect                                          | leptoskit                                                                                                                                                                  | React Native 0.88                                                                                                                             | Lynx (ReactLynx 0.129)                                                                                    | Flutter 3.47                                                                                                         |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Your interface code                             | Rust, compiled to WebAssembly and run by an interpreter (wasmi) on device                                                                                                  | JavaScript, compiled to Hermes bytecode                                                                                                       | JavaScript in PrimJS. React runs on a background thread; small "main-thread scripts" run on the UI thread | Dart, compiled ahead of time to machine code                                                                         |
 | What draws the pixels                           | The platform's own widgets: UIKit, AppKit, Android views, GTK 4, Win32. HTML on the web                                                                                    | The platform's own widgets, through the Fabric renderer. HTML on the web through react-native-web                                             | Lynx's own native elements on iOS and Android, its own renderer on desktop, and HTML on the web           | Its own renderer (Impeller) on a GPU surface. A canvas on the web                                                    |
@@ -38,7 +40,7 @@ All four apps use the same contract. Each one shows a small coloured square whos
 | Busy hands  | Animates the list natively while your code is blocked 40 ms out of every 100                                                | Whether slow app code makes scrolling stutter                                |
 | Size tiers  | Builds the same app at 1, 12, and 120 screens                                                                               | A framework's fixed cost, and what each extra screen of your app adds        |
 
-Frame numbers are presented frames per second and **hitch time**: milliseconds of lateness per second of motion, as Apple defines it. Under 5 ms/s feels smooth and over 10 ms/s is visible stutter. Simulators, emulators, and headless browsers run on a desktop CPU without the phone's GPU timing. Their tables are marked _shape only_: they show which framework is ahead, not the numbers a phone would show.
+Frame numbers are presented frames per second and **hitch time**: milliseconds of lateness per second of motion, as Apple defines it. Apple counts under 5 ms/s as good, 5 to 10 ms/s as a warning, and over 10 ms/s as critical: stutter people see. Simulators, emulators, and headless browsers run on a desktop CPU without the phone's GPU timing. Their tables are marked _shape only_: they show which framework is ahead, not the numbers a phone would show.
 
 ### iOS
 
@@ -52,7 +54,7 @@ Not measured yet.
 
 <!-- BEGIN GENERATED: arena-android -->
 
-|                                                 |  leptoskit | React Native |       Lynx |    Flutter |
+| Measure                                         |  leptoskit | React Native |       Lynx |    Flutter |
 | ----------------------------------------------- | ---------: | -----------: | ---------: | ---------: |
 | Cold open: launch to ready                      |     397 ms |       397 ms |     439 ms |     488 ms |
 | Big bang: 1,000 cards to the screen             |     108 ms |       745 ms |     443 ms |     253 ms |

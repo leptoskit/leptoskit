@@ -1,5 +1,7 @@
 # Installation
 
+You need Rust, installed with [rustup](https://rustup.rs). A new project pins the Rust release it builds with (in `rust-toolchain.toml`), and rustup fetches that release the first time you build.
+
 The `leptoskit` command line tool is published on crates.io as `leptoskit_cli`. Install it with cargo:
 
 ```bash
@@ -8,55 +10,7 @@ cargo install leptoskit_cli --locked
 
 The install places two binaries: `leptoskit`, and `lk` — a shorter alias for the same CLI. Everything in this guide works identically through the alias: `lk new my_app`, `lk dev`, `lk build`. Help and error messages answer to whichever name you type.
 
-## Pinning the CLI in a repository (`cargo-run-bin` and `devenv`)
-
-Monorepos and CI images often pin CLI tools inside the repository instead of relying on a global `cargo install`.
-
-### `cargo-run-bin`
-
-Because the crate `leptoskit_cli` ships binaries named `leptoskit` and `lk` (not `leptoskit_cli`), list `bins` explicitly under `[workspace.metadata.bin]` in your root `Cargo.toml`:
-
-```toml
-[workspace.metadata.bin]
-leptoskit_cli = { version = "0.4.0", bins = ["leptoskit", "lk"], locked = true }
-```
-
-Install once and run through `cargo bin`:
-
-```bash
-cargo bin --install
-cargo bin leptoskit -- --version
-cargo bin leptoskit -- lint --workspaces --deny-warnings --no-clippy
-```
-
-If your repository nests a second Cargo workspace (for example `app/Cargo.toml` with its own `Cargo.lock`), `cargo bin` invoked inside `app/` cannot read the root `[workspace.metadata.bin]`. Either run `cargo bin leptoskit -- lint --workspaces` from the repository root, or resolve the installed binary path at the root once and call it from the nested workspace:
-
-```bash
-LEPTOSKIT_BIN="$(cargo bin --get-binary-path leptoskit)"
-(cd app && "$LEPTOSKIT_BIN" doctor)
-```
-
-### `devenv` / Nix
-
-To provision Rust, `wasm32-unknown-unknown`, `binaryen` (`wasm-opt`), and `leptoskit` together in a reproducible shell:
-
-```nix
-{ pkgs, ... }:
-{
-  languages.rust = {
-    enable = true;
-    targets = [ "wasm32-unknown-unknown" ];
-  };
-  packages = [ pkgs.binaryen ];
-  scripts."lint:leptoskit".exec = ''
-    cargo bin leptoskit -- lint --workspaces --deny-warnings --no-clippy
-  '';
-}
-```
-
-Keep the pinned `leptoskit_cli` release aligned with the `leptoskit` / `leptoskit_rpc` crate version in `Cargo.toml` (and pin `wasm-bindgen = "=…"` to the version embedded in that CLI) so `leptoskit doctor` stays green offline without unexpected lockfile drift.
-
-Web builds compile your client crate to wasm, so add the target to your toolchain:
+Web builds compile your client crate to WebAssembly. A project made with `leptoskit new` lists that target in its `rust-toolchain.toml`, so rustup adds it for you; only for an existing crate outside such a project, add it yourself:
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -64,7 +18,32 @@ rustup target add wasm32-unknown-unknown
 
 Release builds run [`wasm-opt`](https://github.com/WebAssembly/binaryen) when it is on your `PATH`. It ships with [binaryen](https://github.com/WebAssembly/binaryen), and leptoskit needs **binaryen 110 or newer**.
 
+## Check your setup
+
+`leptoskit doctor` checks the tools a build needs and exits with an error if something required is missing:
+
+```bash
+leptoskit doctor
+```
+
+Inside a project it checks the tools for each native platform the app ships — Xcode and its simulator runtimes, Swift, Java and the Android SDK, GTK 4 on Linux, CocoaPods while a plugin needs it, and the Rust target each platform compiles for — reporting only the platforms you build. `leptoskit doctor --all` checks every platform this machine could build. It also checks that the project's `wasm-bindgen` version matches the one built into the CLI; a mismatch there is the most common cause of confusing bindgen failures.
+
+That's everything you need to start. **Next: [Creating a project](02-creating.md).**
+
+The rest of this page is for later: completions for your shell, the binaryen release a release build needs, and pinning the CLI inside a repository or a CI image.
+
+## Shell completions
+
+`leptoskit completions` prints a completion script for `bash`, `elvish`, `fish`, `powershell`, or `zsh`:
+
+```bash
+leptoskit completions zsh > ~/.zfunc/_leptoskit
+```
+
 ## Binaryen
+
+> [!WARNING]
+> Use binaryen 110 or newer. With an older `wasm-opt`, a release build's page renders but never becomes interactive.
 
 Binaryen 108 and 109 write every WebAssembly table export with index 0. A leptoskit release client exports two tables — its own function table and the growable externref table wasm-bindgen calls `__wbindgen_externrefs` — so after `wasm-opt` runs, that export points at the function table instead. The page's glue then throws `RangeError: WebAssembly.Table.grow(): failed to grow table by 4` while it starts, and the site never hydrates. Every route still renders and answers `200`, so nothing looks broken until someone tries to use the page.
 
@@ -123,20 +102,50 @@ RUN apk add --no-cache ca-certificates curl tar \
 
 Those checksums are for `binaryen-version_132-x86_64-linux.tar.gz` and `binaryen-version_132-aarch64-linux.tar.gz`. Change the version and both checksums together.
 
-## Check your setup
+## Pinning the CLI in a repository (`cargo-run-bin` and `devenv`)
 
-`leptoskit doctor` checks the tools a build needs and exits with an error if something required is missing:
+Monorepos and CI images often pin CLI tools inside the repository instead of relying on a global `cargo install`.
 
-```bash
-leptoskit doctor
+### `cargo-run-bin`
+
+Because the crate `leptoskit_cli` ships binaries named `leptoskit` and `lk` (not `leptoskit_cli`), list `bins` explicitly under `[workspace.metadata.bin]` in your root `Cargo.toml`:
+
+```toml
+[workspace.metadata.bin]
+leptoskit_cli = { version = "0.4.0", bins = ["leptoskit", "lk"], locked = true }
 ```
 
-Inside a project it checks the tools for each native platform the app ships — Xcode and its simulator runtimes, Swift, Java and the Android SDK, GTK 4 on Linux, CocoaPods while a plugin needs it, and the Rust target each platform compiles for — reporting only the platforms you build. `leptoskit doctor --all` checks every platform this machine could build. It also checks that the project's `wasm-bindgen` version matches the one built into the CLI; a mismatch there is the most common cause of confusing bindgen failures.
-
-## Shell completions
-
-`leptoskit completions` prints a completion script for `bash`, `elvish`, `fish`, `powershell`, or `zsh`:
+Install once and run through `cargo bin`:
 
 ```bash
-leptoskit completions zsh > ~/.zfunc/_leptoskit
+cargo bin --install
+cargo bin leptoskit -- --version
+cargo bin leptoskit -- lint --workspaces --deny-warnings --no-clippy
 ```
+
+If your repository nests a second Cargo workspace (for example `app/Cargo.toml` with its own `Cargo.lock`), `cargo bin` invoked inside `app/` cannot read the root `[workspace.metadata.bin]`. Either run `cargo bin leptoskit -- lint --workspaces` from the repository root, or resolve the installed binary path at the root once and call it from the nested workspace:
+
+```bash
+LEPTOSKIT_BIN="$(cargo bin --get-binary-path leptoskit)"
+(cd app && "$LEPTOSKIT_BIN" doctor)
+```
+
+### `devenv` and Nix
+
+To provision Rust, `wasm32-unknown-unknown`, `binaryen` (`wasm-opt`), and `leptoskit` together in a reproducible shell:
+
+```nix
+{ pkgs, ... }:
+{
+  languages.rust = {
+    enable = true;
+    targets = [ "wasm32-unknown-unknown" ];
+  };
+  packages = [ pkgs.binaryen ];
+  scripts."lint:leptoskit".exec = ''
+    cargo bin leptoskit -- lint --workspaces --deny-warnings --no-clippy
+  '';
+}
+```
+
+Keep the pinned `leptoskit_cli` release aligned with the `leptoskit` / `leptoskit_rpc` crate version in `Cargo.toml` (and pin `wasm-bindgen = "=…"` to the version embedded in that CLI) so `leptoskit doctor` stays green offline without unexpected lockfile drift.

@@ -1,6 +1,8 @@
 # Controlling devices, apps, and browsers
 
-Testing tells you a build works on your machine. Building a product asks a different question: _what is on the screen of every device on my desk right now?_ An agent fixing a layout bug needs to boot a simulator, launch the app, tap through the flow, read what actually rendered, and see the logs — on an iPhone, an Android phone, a desktop app, and the website, in one loop.
+Testing tells you a build works on your machine.
+
+Building a product asks a different question: _what is on the screen of every device on my desk right now?_ An agent fixing a layout bug needs to boot a simulator, launch the app, tap through the flow, read what actually rendered, and see the logs — on an iPhone, an Android phone, a desktop app, and the website, in one loop.
 
 `leptoskit device` answers that. One control document names a target and lists ordered steps; the same document runs from shell flags, from JSON piped into the CLI, or through an MCP server that agents connect to. Every step reports what it did and where its screenshots and logs landed.
 
@@ -183,7 +185,7 @@ Manage registered remotes with `leptoskit device remote list`, `leptoskit device
 ```toml
 [remotes.studio]
 url = "ssh://macbookpro"
-# Optional: where Appium listens on that machine (defaults to http://127.0.0.1:4723)
+# Optional: Appium's address on that machine (default http://127.0.0.1:4723)
 appium = "http://127.0.0.1:4723"
 # Optional: extra directories to search for platform tools on that machine
 path = ["/opt/android/platform-tools"]

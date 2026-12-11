@@ -6,7 +6,7 @@ ScrollView [bg-slate-100 h-full text-slate-900 w-full] #ad96bc4d880c
   View [bg-white border-b border-slate-200 gap-1 pb-3 pt-safe-offset-4 px-6] #2e01d616066e
     Text "03 / NAVIGATION & LAYOUT" [font-semibold text-indigo-600 text-xs] #c22699191a19
     Text "Composable UI Kit" [font-bold text-2xl text-slate-900] #7ddb24ebf1f3
-    Text "Accessible navigation, disclosure, and display components that run unchanged everywhere." [text-slate-500 text-sm] #6673da4b82f9
+    Text "Accessible navigation, disclosure, and display components that run unchanged everywhere." [text-slate-600 text-sm] #6e43bd065315
   View [gap-5 p-6 pb-safe-offset-4] #6ead9f216e7d
     View [gap-4 grid grid-cols-1 lg:grid-cols-3] #ca2f2badc436
       View [gap-1 p-4] #77bd16e5a6e1

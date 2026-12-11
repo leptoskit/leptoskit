@@ -1,6 +1,8 @@
 # Accessibility
 
-Accessibility in leptoskit is ARIA. The props are the WAI-ARIA names, the web renderer emits them as real attributes and semantic elements, and every native backend maps the same properties onto its platform: VoiceOver on iOS and macOS, TalkBack on Android, UI Automation on Windows, and AT-SPI through GTK. React Native converged on the same `aria-*` vocabulary, and GTK's accessible API mirrors it almost one to one, so one shared model covers every platform without a web-only escape hatch.
+Accessibility in leptoskit is ARIA.
+
+The props are the WAI-ARIA names, the web renderer emits them as real attributes and semantic elements, and every native backend maps the same properties onto its platform: VoiceOver on iOS and macOS, TalkBack on Android, UI Automation on Windows, and AT-SPI through GTK. React Native converged on the same `aria-*` vocabulary, and GTK's accessible API mirrors it almost one to one, so one shared model covers every platform without a web-only escape hatch.
 
 <Callout kind="note" title="Generated apps">
 
@@ -130,7 +132,10 @@ fn SignIn() -> Element {
 
 	View()
 		.class("gap-2")
-		.child(Button("Send code").on_press(move || { send_code(); to_code.request(); }))
+		.child(Button("Send code").on_press(move || {
+			send_code();
+			to_code.request();
+		}))
 		.child(TextInput().aria_label("Code").focus_on(to_code))
 }
 ```
@@ -160,8 +165,12 @@ fn Notes() -> Element {
 	let drawer = RwSignal::new(false);
 
 	use_shortcut(Shortcut::primary("k"), move || search.request());
-	use_shortcut(Shortcut::key("w").unless_typing(), move || drawer.update(|open| *open = !*open));
-	use_shortcut(Shortcut::key("w").shift().unless_typing(), move || drawer.set(false));
+	use_shortcut(Shortcut::key("w").unless_typing(), move || {
+		drawer.update(|open| *open = !*open)
+	});
+	use_shortcut(Shortcut::key("w").shift().unless_typing(), move || {
+		drawer.set(false)
+	});
 
 	TextInput().aria_label("Search").focus_on(search)
 }

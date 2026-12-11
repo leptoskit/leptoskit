@@ -228,8 +228,11 @@ fn describes_the_document() {
 	);
 	assert_eq!(
 		rendered.sections[1].text,
-		"a tight list with two items and a nested ordered list an ordered list that starts at \
-		 three a loose list whose items are paragraphs A plain quote, with markup."
+		// List items end with a mark, so a search snippet doesn't run them
+		// together.
+		"a tight list · with two items and a nested · ordered list · an ordered list · that \
+		 starts at three · a loose list · whose items are paragraphs · A plain quote, with \
+		 markup."
 	);
 	assert_eq!(
 		rendered.sections[2].text, "",
@@ -239,6 +242,98 @@ fn describes_the_document() {
 	let html = rendered.view.to_html_string();
 	assert!(html.contains("href=\"/rewritten/guide/next.md\""), "{html}");
 	assert!(html.contains("src=\"/rewritten/assets/dot.svg\""), "{html}");
+}
+
+#[test]
+fn indexes_the_names_a_table_lists() {
+	let components = Components::new();
+	let document = Document::parse(
+		"# Forms\n\n## Controls\n\n| Component | Web |\n| --- | --- |\n| `Button(label)` | \
+		 `<button>` |\n| `TextInput<T>` | `<input>` |\n| `.on_press()` | none |\n| plain | text |\n| \
+		 `leptoskit_platform_harmonyos new` | command |\n| `.on_change(Fn(&str))` | method |\n| \
+		 `water_app/src/routes/index.rs` | file |\n| `leptoskit build --platform web` | command |\n| \
+		 `lk run` | command |\n| `.option_item(SelectOption),` | method |\n| \
+		 `ASWebAuthenticationSession` | type |\n| `LEPTOSKIT_RPC_TRANSPORT=wire` | setting |\n| \
+		 `NSButton` | type |\n| `NOTIFICATIONS_WEB_PUSH_VAPID_PRIVATE_KEY` | setting |\n",
+	)
+	.unwrap();
+	let rendered = Renderer::new(&components).render(&document).unwrap();
+
+	let controls = rendered
+		.sections
+		.iter()
+		.find(|section| section.id.as_deref() == Some("controls"))
+		.unwrap();
+	assert_eq!(
+		controls.terms,
+		[
+			"Button",
+			"TextInput",
+			"ASWebAuthenticationSession",
+			"NSButton",
+			"NOTIFICATIONS_WEB_PUSH_VAPID_PRIVATE_KEY"
+		]
+	);
+
+	let html = rendered.view.to_html_string();
+	assert!(
+		html.contains(
+			"<td role=\"cell\" data-label=\"Component\"><code data-short>Button(label)</code></td>"
+		),
+		"a call keeps its parentheses with its name: {html}"
+	);
+	assert!(
+		html.contains(
+			"<code data-long data-words>leptoskit_<wbr>platform_<wbr>harmonyos <span \
+			 class=\"lk-tok\">new</span></code>"
+		),
+		"{html}"
+	);
+	// A long method name may leave its argument for the next line, which a
+	// table only takes when it would otherwise miss its column.
+	assert!(
+		html.contains("<code>.on_change(<wbr>Fn(&amp;str))</code>"),
+		"{html}"
+	);
+	assert!(
+		html.contains("<code data-long>water_app/<wbr>src/<wbr>routes/<wbr>index.rs</code>"),
+		"a path breaks after its slashes, never before its extension: {html}"
+	);
+	assert!(
+		html.contains(
+			"<code data-long data-words><span class=\"lk-tok\">leptoskit</span> <span \
+			 class=\"lk-tok\">build</span> <span class=\"lk-tok\">--platform</span> <span \
+			 class=\"lk-tok\">web</span></code>"
+		),
+		"each word of a command stays whole: {html}"
+	);
+	assert!(
+		html.contains(
+			"<code data-words><span class=\"lk-tok\">lk</span> <span \
+			 class=\"lk-tok\">run</span></code>"
+		),
+		"in a table, a short command may wrap at its space, never inside a word: {html}"
+	);
+	assert!(
+		html.contains("<code>.option_item(<wbr>SelectOption),</code>"),
+		"a long argument may start a new line after its call's paren: {html}"
+	);
+	assert!(
+		html.contains("ASWeb<wbr>Authentication<wbr>Session</code>"),
+		"a long CamelCase name breaks between its words: {html}"
+	);
+	assert!(
+		html.contains("LEPTOSKIT_RPC_TRANSPORT=<wbr>wire</code>"),
+		"a long setting may leave its value for the next line: {html}"
+	);
+	assert!(
+		html.contains("NOTIFICATIONS_<wbr>WEB_<wbr>PUSH_<wbr>VAPID_<wbr>PRIVATE_<wbr>KEY</code>"),
+		"a name of short words, 24 characters or more, breaks after each `_`: {html}"
+	);
+	assert!(
+		html.contains(">NSButton</code>"),
+		"a short CamelCase name stays whole: {html}"
+	);
 }
 
 #[test]
@@ -343,6 +438,35 @@ fn link_props_with_a_script_scheme_are_refused() {
 		messages
 			.iter()
 			.any(|message| message.contains("javascript:alert(1)")),
+		"got {messages:?}"
+	);
+}
+
+#[test]
+fn a_card_title_can_be_a_heading() {
+	let html = render_to_html(
+		"<Cards>\n\t<Card title=\"Launch\" href=\"launch.md\" level=\"3\">\n\t\tGo.\n\t</Card>\n</Cards>",
+		&Components::new(),
+	)
+	.unwrap();
+	assert!(
+		html.contains(
+			"<div class=\"lk-card-heading\" role=\"heading\" aria-level=\"3\"><a href=\"launch.md\" \
+			 class=\"lk-card-title\">Launch</a></div>"
+		),
+		"{html}"
+	);
+
+	let diagnostics = render_to_html(
+		"<Cards>\n\t<Card title=\"Launch\" level=\"7\">\n\t\tGo.\n\t</Card>\n</Cards>",
+		&Components::new(),
+	)
+	.unwrap_err();
+	let messages: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
+	assert!(
+		messages
+			.iter()
+			.any(|message| message.contains("level 2 to 6")),
 		"got {messages:?}"
 	);
 }

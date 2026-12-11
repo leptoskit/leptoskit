@@ -2,8 +2,8 @@
 source: crates/leptoskit_docs/tests/render.rs
 expression: "snapshot(include_str!(\"fixtures/render/components.md\"), &Components::new())"
 ---
-<h1 id="built-in-components">Built-in components<a href="#built-in-components" aria-label="Link to this section" class="lk-anchor">#</a></h1>
-<aside data-kind="warning" class="lk-callout">
+<h1 id="built-in-components">Built-in components<a href="#built-in-components" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h1>
+<div role="note" data-kind="warning" class="lk-callout">
 <p class="lk-callout-title">Mind the gap</p>
 <div class="lk-callout-body">
 <p>Callouts hold <strong>Markdown</strong>, including lists:</p>
@@ -12,20 +12,22 @@ expression: "snapshot(include_str!(\"fixtures/render/components.md\"), &Componen
 <li>two</li>
 </ul>
 </div>
-</aside>
-<aside data-kind="note" class="lk-callout">
+</div>
+<div role="note" data-kind="note" class="lk-callout">
 <p class="lk-callout-title">Note</p>
 <div class="lk-callout-body">A note by default, written inline.
 </div>
-</aside>
+</div>
 <div class="lk-steps">
-<h3 id="install-the-cli">Install the CLI<a href="#install-the-cli" aria-label="Link to this section" class="lk-anchor">#</a></h3>
-<p>Run <code>cargo install leptoskit_cli</code>.</p>
-<h3 id="create-a-project">Create a project<a href="#create-a-project" aria-label="Link to this section" class="lk-anchor">#</a></h3>
+<h3 id="install-the-cli">Install the CLI<a href="#install-the-cli" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h3>
+<p>Run <code data-words><span class="lk-tok">cargo</span> <span class="lk-tok">install</span> <span class="lk-tok">leptoskit_cli</span></code>.</p>
+<h3 id="create-a-project">Create a project<a href="#create-a-project" aria-hidden="true" tabindex="-1" class="lk-anchor">#</a></h3>
 <p>Run <code>lk new my_app</code>.</p>
 </div>
-<div class="lk-cards"><a href="guide/install.md#setup" class="lk-card"><span class="lk-card-title">Read the guide</span><span class="lk-card-body">
-<p>Start from nothing.</p></span></a>
+<div class="lk-cards">
+<div class="lk-card" data-link><a href="guide/install.md#setup" class="lk-card-title">Read the guide</a><span class="lk-card-body">
+<p>Start from nothing.</p></span>
+</div>
 <div class="lk-card"><span class="lk-card-title">No link</span><span class="lk-card-body">
 <p>A card without a target.</p></span>
 </div>
@@ -34,13 +36,17 @@ expression: "snapshot(include_str!(\"fixtures/render/components.md\"), &Componen
 <section data-label="macOS" class="lk-tab">
 <p class="lk-tab-label">macOS</p>
 <figure data-lang="bash" class="lk-code">
-<pre><code><span class="hl-function">brew</span> install thing</code></pre>
+<div class="lk-code-head"><span class="lk-code-lang">bash</span><button type="button" class="lk-wrap" aria-pressed="false" hidden>Wrap</button><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
+</div>
+<pre><code><span class="lk-line"><span class="hl-function">brew</span> install thing</span></code></pre>
 </figure>
 </section>
 <section data-label="Linux" class="lk-tab">
 <p class="lk-tab-label">Linux</p>
 <figure data-lang="bash" class="lk-code">
-<pre><code><span class="hl-function">apt</span> install thing</code></pre>
+<div class="lk-code-head"><span class="lk-code-lang">bash</span><button type="button" class="lk-wrap" aria-pressed="false" hidden>Wrap</button><button type="button" class="lk-copy" aria-label="Copy code" hidden>Copy</button>
+</div>
+<pre><code><span class="lk-line"><span class="hl-function">apt</span> install thing</span></code></pre>
 </figure>
 </section>
 </div>

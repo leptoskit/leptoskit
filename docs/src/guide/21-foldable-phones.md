@@ -1,6 +1,8 @@
 # Foldable phones
 
-A foldable phone changes shape while your app is running. Someone opens a Pixel Fold or an iPhone Duo and your app jumps from a narrow cover screen to a tablet-sized one. They half-close a Galaxy Z Flip and stand it on a table, and the bottom half of the screen becomes a stand. They open a Galaxy Z TriFold or a Huawei Mate XT one panel at a time. Your app keeps running through all of it: on iOS, Android, and in the browser, folding resizes the app instead of restarting it, so Tailwind's responsive classes and your app's state carry through.
+A foldable phone changes shape while your app is running. Someone opens a Pixel Fold or an iPhone Duo and your app jumps from a narrow cover screen to a tablet-sized one.
+
+They half-close a Galaxy Z Flip and stand it on a table, and the bottom half of the screen becomes a stand. They open a Galaxy Z TriFold or a Huawei Mate XT one panel at a time. Your app keeps running through all of it: on iOS, Android, and in the browser, folding resizes the app instead of restarting it, so Tailwind's responsive classes and your app's state carry through.
 
 Size alone does not tell you how the phone is folded. A half-open book fold is as wide as an open one, but content that runs across the crease is hard to read. The `posture` plugin tells you how the device is folded and where each fold crosses your window.
 
@@ -27,10 +29,11 @@ let fold = use_posture(posture);
 Then keep the signal up to date. The plugin's `watch` future reports the current posture and every change after it, until you drop it. That is how you react to fold-driven configuration changes: folding updates WindowManager (Android), hinge geometry (iOS), or viewport segments (browsers), and `watch` delivers the new `Posture`. In a native build, set the signal and render after each change, and poll the future from your app's executor, the one its `leptoskit_poll` export drives:
 
 ```rust
-let watching = leptoskit_plugin_posture::guest::DevicePosture::new()?.watch(move |current| {
-	posture.set(current.clone());
-	leptoskit::guest::render();
-});
+let watching = leptoskit_plugin_posture::guest::DevicePosture::new()?
+	.watch(move |current| {
+		posture.set(current.clone());
+		leptoskit::guest::render();
+	});
 ```
 
 In a browser build, `leptoskit_plugin_posture::web::watch` takes the same callback, and the web renderer updates automatically.
@@ -67,7 +70,9 @@ fn Screen(posture: &Posture) -> Element {
 			.class("h-screen")
 			.child(player().class(format!("h-[{}%]", panes[0].height * 100.0)))
 			.child(View().class(format!("h-[{}%]", fold * 100.0)))
-			.child(controls().class(format!("h-[{}%]", panes[1].height * 100.0)))
+			.child(
+				controls().class(format!("h-[{}%]", panes[1].height * 100.0)),
+			)
 	} else {
 		View().class("h-screen").child(player()).child(controls())
 	}

@@ -34,7 +34,7 @@
 //! )
 //! .unwrap();
 //!
-//! assert!(html.starts_with("<aside data-kind=\"tip\" class=\"lk-callout\">"));
+//! assert!(html.starts_with("<div role=\"note\" data-kind=\"tip\" class=\"lk-callout\">"));
 //! ```
 
 mod components;
@@ -67,6 +67,7 @@ pub use render::Renderer;
 pub use render::Section;
 pub use render::render;
 pub use render::render_to_html;
+pub use render::smart_quotes;
 pub use serve::Server;
 pub use site::Build;
 pub use site::Site;

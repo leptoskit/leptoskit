@@ -484,7 +484,9 @@ impl ::leptoskit_router::Render for Route {
 	fn render(&self, navigation: &Navigation) -> ::leptoskit_router::__private::Element {
 		match self {
 			Self::Today => {
-				let view = ::leptoskit_router::__private::IntoView::into_view(tabs::index::Page());
+				let view = ::leptoskit_router::__private::IntoView::into_view(tabs::index::Page(
+					navigation,
+				));
 				let view = ::leptoskit_router::__private::IntoView::into_view({
 					let view =
 						::leptoskit_router::__private::IntoView::into_view(tabs::layout::Layout(

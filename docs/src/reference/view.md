@@ -33,12 +33,14 @@ pub fn Card(props: CardProps) -> Element {
 		.child(
 			View()
 				.class("flex-col gap-0.5")
-				.child(Text(props.header.title).class("text-base font-semibold"))
+				.child(
+					Text(props.header.title)
+						.class("text-base font-semibold"),
+				)
 				.children(
-					props
-						.header
-						.subtitle
-						.map(|sub| Text(sub).class("text-sm text-slate-500")),
+					props.header.subtitle.map(|sub| {
+						Text(sub).class("text-sm text-slate-500")
+					}),
 				),
 		)
 		.children(props.children)
@@ -46,10 +48,7 @@ pub fn Card(props: CardProps) -> Element {
 
 let card = Card::builder()
 	.header(
-		CardHeader::builder()
-			.title("Wi-Fi")
-			.subtitle("Home 5G")
-			.build(),
+		CardHeader::builder().title("Wi-Fi").subtitle("Home 5G").build(),
 	)
 	.child(Text("Connected"))
 	.build();
@@ -97,4 +96,4 @@ Mark a component as a partial-hydration island with `#[component(island)]` (or s
 
 ## Reactivity
 
-Screens rebuild whenever their state changes on native, or update reactively in place on the web. In the browser, mount reactive screens with `leptoskit::web::mount_element_to_body(move || ...)` (or `leptoskit::web::hydrate_element_body(move || ...)` when hydrating SSR `Element` trees), and use `remember(|| initial)` for state that persists across rebuilds inside a screen function, as [shared components](../guide/07-shared-components.md#keep-a-screens-own-state-across-rebuilds) explains.
+Screens rebuild whenever their state changes on native, or update reactively in place on the web. In the browser, mount reactive screens with `leptoskit::web::mount_element_to_body(move || ...)` (or `leptoskit::web::hydrate_element_body(move || ...)` when hydrating SSR `Element` trees), and use `remember(|| initial)` for state that persists across rebuilds inside a screen function, as [shared components](../guide/shared/state.md#keep-a-screens-own-state-across-rebuilds) explains.

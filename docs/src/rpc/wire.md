@@ -1,6 +1,8 @@
 # RPC wire
 
-JSON is easy to inspect with `curl` and call from any third-party tool, but sending tables, feeds, telemetry, or binary blobs as JSON repeats every field name on every row and expands bytes into text or number arrays. leptoskit lets every RPC endpoint speak **JSON** (`application/json`) and **LKW v1 binary columnar wire** (`application/vnd.leptoskit.wire.v1`) simultaneously on the same routes, with no changes to your Rust handlers or data types.
+JSON is easy to inspect with `curl` and call from any third-party tool, but sending tables, feeds, telemetry, or binary blobs as JSON repeats every field name on every row and expands bytes into text or number arrays.
+
+leptoskit lets every RPC endpoint speak **JSON** (`application/json`) and **LKW v1 binary columnar wire** (`application/vnd.leptoskit.wire.v1`) simultaneously on the same routes, with no changes to your Rust handlers or data types.
 
 ## Enabling binary wire
 
@@ -79,7 +81,7 @@ Generated multi-language SDKs (`lk rpc generate`) decode `LKW v1` with zero exte
 
 <!-- {/rpcWireClientOptions} -->
 
-See [Sharing the RPC](../guide/13-sharing-the-rpc.md#binary-wire-in-generated-clients) for full SDK examples. Override `[rpc].transports` and `[rpc].default_transport` for a single generation run with `lk rpc generate --transport json,wire --default-transport wire`.
+See [Sharing the RPC](../guide/sharing-the-rpc/wire.md#binary-wire-in-generated-clients) for full SDK examples. Override `[rpc].transports` and `[rpc].default_transport` for a single generation run with `lk rpc generate --transport json,wire --default-transport wire`.
 
 ## What each platform does
 

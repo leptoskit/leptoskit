@@ -1,6 +1,8 @@
 # iOS
 
-On iOS, your screens are drawn with UIKit: a `Button` is a `UIButton`, a `TextInput` a `UITextField`, a `ScrollView` a `UIScrollView`. The app that `leptoskit new` generates is a small UIKit app that runs your screens as WebAssembly, so it can also replace them over the air with [code push](../guide/05-code-push.md). Text is measured with the same fonts UIKit draws it with, so each label and button gets exactly the space it needs.
+On iOS, your screens are drawn with UIKit: a `Button` is a `UIButton`, a `TextInput` a `UITextField`, a `ScrollView` a `UIScrollView`.
+
+The app that `leptoskit new` generates is a small UIKit app that runs your screens as WebAssembly, so it can also replace them over the air with [code push](../guide/05-code-push.md). Text is measured with the same fonts UIKit draws it with, so each label and button gets exactly the space it needs.
 
 The generated app runs your screens' code on a thread of its own, not UIKit's main thread. Updating state, laying the screen out, and measuring text happen there, and the main thread only applies the result to the views. A slow update delays what you draw next, but scrolling, animations, and touches keep running meanwhile.
 
@@ -62,10 +64,10 @@ xcodebuild -project .leptoskit/ios/Host.xcodeproj -scheme App \
 - [3D scenes](../guide/33-3d-scenes.md) draw with Metal into a `CAMetalLayer`, on a display link that runs only while the scene changes or animates. `leptoskit build` bundles the app's `assets/` folder when the app uses `leptoskit`'s `3d` feature. Native scene views send primary-pointer input through `Scene::next_pointer`: positions are fractions of the view and movement uses layout units, so drag sensitivity stays the same across display densities.
 - [Rive](../guide/20-rive.md) displays native vector frames in a `UIImageView`. The generated host uses a display link, pauses when backgrounded or clipped offscreen, and follows Reduce Motion. Text, image, layout, script, and audio assets are rejected by the native renderer.
 - Transforms and [animations](../guide/32-animations.md) run on Core Animation, springs included. A widget animating out is drawn above its former siblings until it is gone, and text color changes don't animate.
-- A [`Modal`](../guide/07-shared-components.md#show-a-dialog-or-a-menu-above-the-screen) is a form sheet and a `Popover` is a system popover, on an iPhone as well as an iPad. A swipe down on the sheet, a press outside the popover, Escape on a hardware keyboard and the VoiceOver escape gesture ask to close. A popover is centred on its anchor with an arrow, so `placement` picks above or below and nothing more. With the backend crate, a controller you mount the tree in yourself calls `UIKitBackend::present_overlays` from `viewDidAppear:` to show an overlay that was open before the view joined a window; `UIKitHost` does this for you.
+- A [`Modal`](../guide/shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen) is a form sheet and a `Popover` is a system popover, on an iPhone as well as an iPad. A swipe down on the sheet, a press outside the popover, Escape on a hardware keyboard and the VoiceOver escape gesture ask to close. A popover is centred on its anchor with an arrow, so `placement` picks above or below and nothing more. With the backend crate, a controller you mount the tree in yourself calls `UIKitBackend::present_overlays` from `viewDidAppear:` to show an overlay that was open before the view joined a window; `UIKitHost` does this for you.
 - iOS has no native checkbox or radio button, so `Checkbox` and `Radio` are drawn with `UIButton`.
 - VoiceOver gets fewer roles than macOS's accessibility API, and no expanded or collapsed state.
-- [Sign-in](../guide/23-sign-in.md#native-apps) uses the system's passkey sheet, and Sign in with Apple's own sheet for Apple, once your site vouches for the app and the app has the associated domain `webcredentials:` your site, which you add in Xcode; the generated project doesn't yet. Other providers open in an `ASWebAuthenticationSession`, never a web view in the app. Passkeys aren't offered in a text field's suggestions.
+- [Sign-in](../guide/auth/native.md) uses the system's passkey sheet, and Sign in with Apple's own sheet for Apple, once your site vouches for the app and the app has the associated domain `webcredentials:` your site, which you add in Xcode; the generated project doesn't yet. Other providers open in an `ASWebAuthenticationSession`, never a web view in the app. Passkeys aren't offered in a text field's suggestions.
 - A hardware keyboard or VoiceOver activates a button without showing its [pressed style](../guide/07-shared-components.md#style-the-pressed-state). A touch shows it.
 - `Image` loads [`asset://` pictures](../guide/36-assets.md) from the app bundle and `file://` URLs; the backend crate also accepts `resource://` names from the app bundle. Neither loads web URLs.
 - The app's own [fonts](../guide/42-fonts.md) ship in the bundle as `fonts.json` and files under `assets/`. The generated app registers them with Core Text for its process before the first layout, then draws and measures each label with the same Core Text font, a variable face at the weight asked for. The system font still draws `italic` upright; a declared italic face draws slanted.
@@ -178,7 +180,7 @@ Enable `leptoskit`'s `home-widgets` (or `mobile-surfaces`) feature, add `leptosk
 
 The [`home-widgets`](plugin-inventory.md) plugin stores bounded widget payloads in an App Group `UserDefaults` suite and triggers WidgetKit reloads:
 
-- **Home, Lock Screen, and StandBy widgets:** `set` / `get` / `clear` single snapshots, `set_timeline` / `get_timeline` for multi-entry `TimelineSchedule`s (`SurfaceKind::HomeSmall` through `HomeExtraLarge`, `LockScreenCircular`, `LockScreenRectangular`, `LockScreenInline`, and `StandBy`), and `reload` (`WidgetCenter.shared.reloadTimelines` / `reloadAllTimelines`).
+- **Home, Lock Screen, and StandBy widgets:** `set` / `get` / `clear` single snapshots, `set_timeline` / `get_timeline` for multi-entry `TimelineSchedule` values (`SurfaceKind::HomeSmall` through `HomeExtraLarge`, `LockScreenCircular`, `LockScreenRectangular`, `LockScreenInline`, and `StandBy`), and `reload` (`WidgetCenter.shared.reloadTimelines` / `reloadAllTimelines`).
 - **iOS 18+ Control Center controls:** `set_control` / `get_control` (`ControlCenterControl` with `ControlKind::Toggle` or `ControlKind::Button`, SF Symbol names, and `WidgetAction` deep links) and `reload_controls` (`ControlCenter.shared.reloadControls` / `reloadAllControls`).
 
 Share an App Group between your app and Widget Extension and add its identifier under the `LeptosKitAppGroup` key in both targets' `Info.plist` files; `HomeWidgetsPlugin` reads `LeptosKitAppGroup` automatically so the extension and app read the same suite. In your SwiftUI Widget Extension or ControlWidget target, decode the published data with `LeptosKitWidgetStore`:
@@ -224,19 +226,19 @@ let file_section = IosMenuSection::new(
 	"file.notes",
 	"Notes",
 	IosMenuPlacement::File,
-	vec![
-		Command("new_note")
-			.label("New Note")
-			.accelerator("Cmd+N")
-			.into(),
-	],
+	vec![Command("new_note").label("New Note").accelerator("Cmd+N").into()],
 )
 .unwrap();
 
-let quick_open = KeyCommand::new("quick_open", "Quick Open", "k", [KeyModifier::Command])
-	.unwrap()
-	.discoverability_title("Jump to any note")
-	.unwrap();
+let quick_open = KeyCommand::new(
+	"quick_open",
+	"Quick Open",
+	"k",
+	[KeyModifier::Command],
+)
+.unwrap()
+.discoverability_title("Jump to any note")
+.unwrap();
 
 let menu_bar = IosMenuBar::new()
 	.section(file_section)

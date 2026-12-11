@@ -4,20 +4,20 @@ Your routes are files. Put one file per screen in `src/routes/`, and leptoskit w
 
 ```text
 src/
-├── lib.rs                    mod routes;
-├── routes.rs                 generated, committed
+├── lib.rs                     mod routes;
+├── routes.rs                  generated, committed
 └── routes/
-    ├── _layout.rs            chrome around every screen
-    ├── +not-found.rs         anything unmatched
+    ├── _layout.rs             chrome around every screen
+    ├── +not-found.rs          anything unmatched
     ├── (tabs)/
-    │   ├── index.rs          /
-    │   ├── map.rs            /map?near=
+    │   ├── index.rs           /
+    │   ├── map.rs             /map?near=
     │   └── notes/
-    │       ├── index.rs      /notes
-    │       ├── _note_card.rs a private module, never a route
-    │       └── [note].rs     /notes/:note
-    ├── help/[...topic].rs    /help/*topic
-    └── (auth)/sign-in.rs     /sign-in
+    │       ├── index.rs       /notes
+    │       ├── _note_card.rs  a private module, never a route
+    │       └── [note].rs      /notes/:note
+    ├── help/[...topic].rs     /help/*topic
+    └── (auth)/sign-in.rs      /sign-in
 ```
 
 `leptoskit new` turns the router on for you. Fresh apps declare the plugin and point it at the app crate's routes directory:
@@ -126,7 +126,7 @@ pub fn navigator() -> Tabs<Route> {
 }
 ```
 
-The layout still wraps the page for theme and spacing; the navigator adds the chrome around that layout's output. Switching tabs `replace`s to the tab's root so nested history under another tab is not left on the stack. A tab root matches itself and routes under it by href; `/` matches only `/`, so a Today tab does not steal `/notes`.
+The layout still wraps the page for theme and spacing; the navigator adds the chrome around that layout's output. Switching tabs calls `replace` to go to the tab's root so nested history under another tab is not left on the stack. A tab root matches itself and routes under it by href; `/` matches only `/`, so a Today tab does not steal `/notes`.
 
 A stack at the root of the app presents some routes as a sheet or modal above the previous screen, and can offer an edge hit target for Back where a true UIKit interactive-pop gesture is not available yet:
 
@@ -138,7 +138,9 @@ use leptoskit_router::navigators::StackGesture;
 pub fn navigator() -> Stack<Route> {
 	Stack::new()
 		.gesture(StackGesture::EdgeSwipe)
-		.present(Presentation::Sheet, |route| matches!(route, Route::Compose(_)))
+		.present(Presentation::Sheet, |route| {
+			matches!(route, Route::Compose(_))
+		})
 		.present(Presentation::Modal, |route| matches!(route, Route::Photo(_)))
 }
 ```
@@ -171,10 +173,14 @@ pub fn navigator() -> Tabs<Route> {
 
 ```rust
 Stack::new()
-	.present(Presentation::Sheet, |route| matches!(route, Route::Compose(_)))
+	.present(Presentation::Sheet, |route| {
+		matches!(route, Route::Compose(_))
+	})
 	.surface(|_, screen| {
 		View()
-			.class("absolute inset-x-0 bottom-0 top-16 rounded-t-3xl bg-amber-50")
+			.class(
+				"absolute inset-x-0 bottom-0 top-16 rounded-t-3xl bg-amber-50",
+			)
 			.child(screen)
 	})
 ```
@@ -325,7 +331,7 @@ let navigation = Navigation::from_browser()?;
 leptoskit::web::mount_element_to_body(move || navigation.render()).forget();
 ```
 
-`leptoskit::web::mount_element_to_body` tracks reactive signals read inside the closure, updates the DOM in place when the route or app state changes, and keeps what each screen [remembers](07-shared-components.md#keep-a-screens-own-state-across-rebuilds) until you leave it.
+`leptoskit::web::mount_element_to_body` tracks reactive signals read inside the closure, updates the DOM in place when the route or app state changes, and keeps what each screen [remembers](shared/state.md#keep-a-screens-own-state-across-rebuilds) until you leave it.
 
 `from_browser` fails only when the page's URL matches no route, which can't happen with a root `+not-found.rs`.
 

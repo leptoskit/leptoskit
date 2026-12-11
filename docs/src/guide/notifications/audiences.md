@@ -1,6 +1,8 @@
 # Audiences
 
-Naming every recipient works until your audience chooses itself or is too large to list. This page covers the other ways to say who a send is for: a topic's subscribers, the people a condition matches, a segment built from attributes your server sets, everyone the service knows, and the devices people enrolled. It also covers sending at each person's own local time, looking at an audience before you send to it, and erasing a person. All of it is the same on every platform, because an audience is made of people, and a person's inbox follows them to whatever device they sign in on.
+Naming every recipient works until your audience chooses itself or is too large to list.
+
+This page covers the other ways to say who a send is for: a topic's subscribers, the people a condition matches, a segment built from attributes your server sets, everyone the service knows, and the devices people enrolled. It also covers sending at each person's own local time, looking at an audience before you send to it, and erasing a person. All of it is the same on every platform, because an audience is made of people, and a person's inbox follows them to whatever device they sign in on.
 
 ## Send to a topic
 
@@ -11,23 +13,26 @@ use leptoskit_rpc::client::call_as_app;
 
 // Whenever someone follows, in batches of at most 1,000:
 let changes = call_as_app(leptoskit_notifications::SubscribeToTopic {
-    topic: "posts.alice".into(),
-    persons: vec![follower_id],
+	topic: "posts.alice".into(),
+	persons: vec![follower_id],
 })
 .await?;
 
 // And the send itself:
 let sent = call_as_app(leptoskit_notifications::Send {
-    idempotency_key: format!("post-{post_id}"),
-    spec: SendSpec {
-        category: "social".into(),
-        title: "Alice posted".into(),
-        body: preview.clone(),
-        data: Some(serde_json::json!({ "screen": "post", "id": post_id }).to_string()),
-        ..SendSpec::default()
-    },
-    target: SendTarget::Topic("posts.alice".into()),
-    validate_only: false,
+	idempotency_key: format!("post-{post_id}"),
+	spec: SendSpec {
+		category: "social".into(),
+		title: "Alice posted".into(),
+		body: preview.clone(),
+		data: Some(
+			serde_json::json!({ "screen": "post", "id": post_id })
+				.to_string(),
+		),
+		..SendSpec::default()
+	},
+	target: SendTarget::Topic("posts.alice".into()),
+	validate_only: false,
 })
 .await?;
 ```
@@ -51,8 +56,14 @@ Nothing is open by default, and a pattern that can't match a topic name refuses 
 The person's own calls need no list and name no one but themselves — the person is read from the app's forwarded identity, never from an argument, so nobody can subscribe anyone else:
 
 ```rust
-leptoskit_rpc::client::call(leptoskit_notifications::Subscribe { topic: "news.breaking".into() }).await?;
-leptoskit_rpc::client::call(leptoskit_notifications::Unsubscribe { topic: "news.breaking".into() }).await?;
+leptoskit_rpc::client::call(leptoskit_notifications::Subscribe {
+	topic: "news.breaking".into(),
+})
+.await?;
+leptoskit_rpc::client::call(leptoskit_notifications::Unsubscribe {
+	topic: "news.breaking".into(),
+})
+.await?;
 ```
 
 A closed topic is refused with a clear forbidden error; a bad topic name is invalid. Unsubscribing is always allowed — leaving an audience is the person's to do, whatever subscribed them — and `my_topics` is their own list, live and paginated, so a screen follows the app's batch subscriptions and the person's own joins and leaves alike. A follow switch is the whole client half:
@@ -64,34 +75,34 @@ use leptoskit_rpc::use_live_paginated;
 
 #[component]
 pub fn BreakingNews() -> Element {
-    let topics = use_live_paginated(
-        move |page| leptoskit_notifications::MyTopics { page },
-        20,
-    );
-    let following = move || {
-        topics
-            .items()
-            .iter()
-            .any(|topic| topic == "news.breaking")
-    };
-    let toggle = move || {
-        leptoskit::reactive::spawn_local(async move {
-            let _ = if following() {
-                call(leptoskit_notifications::Unsubscribe {
-                    topic: "news.breaking".into(),
-                })
-                .await
-            } else {
-                call(leptoskit_notifications::Subscribe {
-                    topic: "news.breaking".into(),
-                })
-                .await
-            };
-        });
-    };
+	let topics = use_live_paginated(
+		move |page| leptoskit_notifications::MyTopics { page },
+		20,
+	);
+	let following =
+		move || topics.items().iter().any(|topic| topic == "news.breaking");
+	let toggle = move || {
+		leptoskit::reactive::spawn_local(async move {
+			let _ = if following() {
+				call(leptoskit_notifications::Unsubscribe {
+					topic: "news.breaking".into(),
+				})
+				.await
+			} else {
+				call(leptoskit_notifications::Subscribe {
+					topic: "news.breaking".into(),
+				})
+				.await
+			};
+		});
+	};
 
-    Button(move || if following() { "Stop following" } else { "Follow breaking news" })
-        .on_press(toggle)
+	Button(
+		move || {
+			if following() { "Stop following" } else { "Follow breaking news" }
+		},
+	)
+	.on_press(toggle)
 }
 ```
 
@@ -158,10 +169,12 @@ let target = SendTarget::Condition(format!(
 ```rust
 use leptoskit_notifications::condition::Condition;
 
-let parsed = Condition::parse("user.city=='New York'&&('a' in topics||'b' in topics)")?;
+let parsed = Condition::parse(
+	"user.city=='New York'&&('a' in topics||'b' in topics)",
+)?;
 assert_eq!(
-    parsed.to_string(),
-    "user.city == 'New York' && ('a' in topics || 'b' in topics)",
+	parsed.to_string(),
+	"user.city == 'New York' && ('a' in topics || 'b' in topics)",
 );
 assert_eq!(Condition::parse(&parsed.to_string())?, parsed);
 ```
@@ -334,17 +347,19 @@ Some messages are about a device, not a person: "please update" belongs on the p
 
 ```rust
 let sent = call_as_app(leptoskit_notifications::Send {
-    idempotency_key: "update-to-2.1".into(),
-    spec: SendSpec {
-        category: "app".into(),
-        title: "Update available".into(),
-        body: "Version 2.1 fixes the sign-in bug. Update from the App Store.".into(),
-        ..SendSpec::default()
-    },
-    target: SendTarget::Condition(
-        "device.platform == 'apns' && device.app_version < '2.1'".into(),
-    ),
-    validate_only: false,
+	idempotency_key: "update-to-2.1".into(),
+	spec: SendSpec {
+		category: "app".into(),
+		title: "Update available".into(),
+		body:
+			"Version 2.1 fixes the sign-in bug. Update from the App Store."
+				.into(),
+		..SendSpec::default()
+	},
+	target: SendTarget::Condition(
+		"device.platform == 'apns' && device.app_version < '2.1'".into(),
+	),
+	validate_only: false,
 })
 .await?;
 ```
@@ -440,7 +455,7 @@ Picking an audience blind is how a message meant for a hundred people goes to a 
 
 ```rust
 use leptoskit_notifications::catalogue::{
-    AttributeValues, EstimateAudience, NotificationsOverview, Topics,
+	AttributeValues, EstimateAudience, NotificationsOverview, Topics,
 };
 use leptoskit_rpc::PageArgs;
 
@@ -450,15 +465,26 @@ let first = PageArgs { after: None, until: None, limit: 20 };
 let overview = call_as_app(NotificationsOverview {}).await?;
 
 // Topics that start with "news.", with their subscriber counts.
-let topics = call_as_app(Topics { page: first.clone(), prefix: Some("news.".into()) }).await?;
+let topics = call_as_app(Topics {
+	page: first.clone(),
+	prefix: Some("news.".into()),
+})
+.await?;
 
 // The values people hold for one attribute.
-let plans = call_as_app(AttributeValues { key: "plan".into(), page: first, prefix: None }).await?;
+let plans = call_as_app(AttributeValues {
+	key: "plan".into(),
+	page: first,
+	prefix: None,
+})
+.await?;
 
 // About how many people a target would reach.
 let estimate = call_as_app(EstimateAudience {
-    target: SendTarget::Condition("user.plan == 'pro' && 'news.sports' in topics".into()),
-    category: Some("news".into()),
+	target: SendTarget::Condition(
+		"user.plan == 'pro' && 'news.sports' in topics".into(),
+	),
+	category: Some("news".into()),
 })
 .await?;
 ```

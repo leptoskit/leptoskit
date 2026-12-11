@@ -13,11 +13,17 @@
 	unicode-range:
 		U+0020-007E,
 		U+00A0,
+		U+00B0,
+		U+00B2-00B3,
+		U+00B5,
 		U+00B7,
+		U+00D7,
 		U+2013-2014,
 		U+2018-201D,
 		U+2022,
-		U+2026;
+		U+2026,
+		U+202F,
+		U+2212;
 }
 @font-face {
 	font-family: "SkribbleMonoLatin";
@@ -29,21 +35,91 @@
 	unicode-range:
 		U+0020-007E,
 		U+00A0,
+		U+00B0,
+		U+00B2-00B3,
+		U+00B5,
 		U+00B7,
+		U+00D7,
 		U+2013-2014,
-		U+2018-201D,
+		U+2018-201A,
+		U+201C-201D,
 		U+2022,
 		U+2026,
-		U+2190-2199;
+		U+2190-2199,
+		U+2212,
+		U+2260,
+		U+2264-2265,
+		U+25B2,
+		U+25B6,
+		U+25BC,
+		U+25C0;
+}
+@font-face {
+	font-family: "SkribbleArrowsLatin";
+	src: url("/docs/assets/fonts/skribble/SkribbleMonoPlayful-Latin.woff2")
+		format("woff2");
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+	unicode-range:
+		U+2190-2199,
+		U+2260,
+		U+2264-2265,
+		U+25B2,
+		U+25B6,
+		U+25BC,
+		U+25C0;
+}
+/* Until the drawn face arrives, text sets in a plain sans scaled to its
+ * width and line metrics, as in the docs (skribble.css explains the
+ * numbers), so the hero doesn't reflow when it swaps in. A step narrower
+ * than the docs' 116%: at 390px the hero's lede then breaks where the drawn
+ * face breaks it. */
+@font-face {
+	font-family: "SkribbleFallback";
+	src:
+		local("Arial"),
+		local("Helvetica Neue"),
+		local("Helvetica"),
+		local("Liberation Sans"),
+		local("Noto Sans"),
+		local("Roboto");
+	size-adjust: 115%;
+	ascent-override: 92.2%;
+	descent-override: 25.3%;
+	line-gap-override: 0%;
+}
+@font-face {
+	font-family: "SkribbleFallbackWide";
+	src: local("DejaVu Sans");
+	size-adjust: 101.6%;
+	ascent-override: 105.2%;
+	descent-override: 28.8%;
+	line-gap-override: 0%;
 }
 
 :root {
-	/* The mono subset draws the arrows the sketch font lacks. */
+	/* The gap between the columns of the steps, the cards and the section
+	 * introductions above them, so their edges line up down the page. */
+	--columns-gap: 2.25rem;
+	/* Prose a visitor reads (ledes, card and step text): the docs' running
+	 * text colour, lighter than the headings. */
+	--prose: var(--sk-prose);
+	/* The drawn frames of the page's panels and cards (not its controls or
+	 * the header's rule): full ink in light, and in dark softened as the
+	 * docs soften theirs, so a frame never outshines a card's own words. */
+	--frame: var(--ink);
+	/* The mono subset draws the arrows the sketch font lacks, through a face
+	 * of its own that covers only them: with the whole mono family in the
+	 * stack, text would paint in mono until the sketch face arrived, then
+	 * reflow. */
 	--sk-font:
-		"SkribbleSketchLatin", "SkribbleMonoLatin", "Segoe Print", "Bradley Hand",
-		"Comic Sans MS", cursive;
+		"SkribbleSketchLatin", "SkribbleArrowsLatin", "SkribbleFallback",
+		"SkribbleFallbackWide", system-ui, -apple-system, "Segoe UI", sans-serif;
 	--sk-mono:
-		"SkribbleMonoLatin", ui-monospace, "SFMono-Regular", Menlo, monospace;
+		"SkribbleMonoLatin", "SkribbleMonoFallback", "SkribbleMonoFallbackNarrow",
+		"SkribbleMonoFallbackCourier", ui-monospace, "SFMono-Regular", Menlo,
+		"Cascadia Mono", Consolas, monospace;
 	--paper: var(--sk-paper);
 	--ink: var(--sk-ink);
 	--quiet: var(--sk-quiet);
@@ -51,8 +127,15 @@
 	/* Ember for small text, which needs more contrast than display type. */
 	--ember-text: var(--sk-coral-text);
 	--warm: var(--sk-sun);
+	/* A wavy link's underline under a pointer: a step darker and thicker on
+	 * light paper, where sun would fade into it; sun on dark paper, where
+	 * it shines. */
+	--link-hover: var(--sk-coral-text);
 	--mint: var(--sk-mint);
 	--line: var(--sk-rule);
+	/* One leading for the page's 16px prose (notes, figures' sentences,
+	 * steps, cards), the docs' body leading. */
+	--leading-prose: 1.65;
 	--display: var(--sk-font);
 	--body: var(--sk-font);
 	--code: var(--sk-mono);
@@ -70,42 +153,82 @@
 	--terminal:
 		ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
 	/* How much scrolling each platform on the stage gets. */
-	--turn: 62svh;
+	--turn: 20svh;
+	/* The sticky header's height from 1366px, where it stays in view. */
+	--header-h: 4.5rem;
 	/* Spacing, from widest to narrowest: around each section, between a
 	 * section's introduction and its content, and inside cards and panels. */
-	--space-section: clamp(3.5rem, 2.25rem + 4vw, 6rem);
+	/* At least 80px between sections, so on a phone a section's start is
+	 * clearly more air than the 32-36px between the steps inside one. */
+	--space-section: clamp(5rem, 2.25rem + 4vw, 6rem);
 	--space-stack: clamp(2rem, 1.5rem + 1.6vw, 3rem);
 	--space-card: clamp(1.5rem, 1.1rem + 1.2vw, 2.25rem);
 }
+/* Plain lettering, chosen in either header (theme.js applies it on both
+ * sites): text in the system's face, and the card titles a reader scans
+ * (steps, features, deploy tracks) in its bold, as the docs set their
+ * section headings; the hero and the section titles stay drawn, as the
+ * signature, like the docs' page titles. */
+:root[data-lettering="plain"] {
+	--body:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
+		"Helvetica Neue", Arial, system-ui, sans-serif;
+	--code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+:root[data-lettering="plain"] #site h3 {
+	font-family: var(--body);
+	font-weight: 650;
+}
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
+		--link-hover: var(--sk-sun);
 		--screen: #221d28;
 		--screen-2: #2c2633;
 		--screen-ink: #f3ebdf;
 		--screen-quiet: #bfb3c2;
 		--screen-line: #463c4d;
 		--bezel: #0f0c12;
+		--frame: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
 	}
 }
 :root[data-theme="dark"] {
+	--link-hover: var(--sk-sun);
 	--screen: #221d28;
 	--screen-2: #2c2633;
 	--screen-ink: #f3ebdf;
 	--screen-quiet: #bfb3c2;
 	--screen-line: #463c4d;
 	--bezel: #0f0c12;
+	--frame: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
 }
 
 * {
 	box-sizing: border-box;
 }
-html {
+/* Smooth only for clicks inside the page; a link that arrives with a #hash
+ * jumps straight there. */
+html:focus-within {
 	scroll-behavior: smooth;
 }
 body {
 	margin: 0;
 	color: var(--ink);
 	font-family: var(--body);
+	/* Proportional figures, as in the docs: the sketch face's tabular "1"
+	 * stood apart from the next figure ("1 08 ms"). */
+	font-variant-numeric: proportional-nums;
+}
+/* Grayscale smoothing for light words on dark paper, as in the docs, so the
+ * drawn face has one weight on both sites in dark. */
+:root[data-theme="dark"] body {
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) body {
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+	}
 }
 ::selection {
 	background: var(--warm);
@@ -115,16 +238,27 @@ a {
 	color: inherit;
 	text-decoration: none;
 }
+/* A tap shows as a sun wash, the same colour hover uses. */
 button, a {
-	-webkit-tap-highlight-color: transparent;
+	-webkit-tap-highlight-color: color-mix(
+		in srgb,
+		var(--sk-sun) 35%,
+		transparent
+	);
 }
 button {
 	font: inherit;
 	cursor: pointer;
 }
-a:focus-visible, button:focus-visible {
-	outline: 3px dashed var(--ember);
-	outline-offset: 5px;
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible {
+	/* The deeper coral keeps 3:1 on the paper and on every tinted card. */
+	outline: var(--sk-focus-width, 2.5px) dashed var(--ember-text);
+	outline-offset: var(--sk-focus-offset, 4px);
 }
 #site {
 	width: 100%;
@@ -138,6 +272,12 @@ a:focus-visible, button:focus-visible {
 	font-weight: 400;
 	letter-spacing: 0;
 }
+/* From about 40px the drawn face's own spacing reads loose: display
+ * titles track a hair tighter, as the lockup does. */
+#site
+	:is(#hero-title, #stage-intro-title, #studio-intro-title, #proof-intro-title, #workflow-intro-title, #capabilities-intro-title, #cloud-intro-title, #start-title) {
+	letter-spacing: -0.01em;
+}
 /* Every heading takes its leading from the shared scale, and wraps into
  * even lines rather than leaving one word behind. Display titles below
  * choose the display leading. */
@@ -145,14 +285,20 @@ a:focus-visible, button:focus-visible {
 	line-height: var(--sk-leading-title);
 	text-wrap: balance;
 }
+/* Focus lands on the page's main region from the skip link; the region
+ * itself needs no ring, the next Tab goes into it. */
+#main:focus {
+	outline: none;
+}
 #main > [id] {
 	scroll-margin-top: 1rem;
 }
 #skip {
-	position: absolute;
+	/* Above the sticky header, so the first Tab stop is always visible. */
+	position: fixed;
+	z-index: 100;
 	left: 1rem;
 	top: -8rem;
-	z-index: 10;
 	padding: 1rem;
 	background: var(--warm);
 	color: var(--sk-on-accent);
@@ -171,30 +317,214 @@ a:focus-visible, button:focus-visible {
 #map-head-tree,
 #map-head-becomes {
 	font-family: var(--code);
-	font-size: 0.68rem;
+	/* 14px: the smallest text on the page carries a platform's status, and
+	 * the drawn mono's strokes break up below 12px. */
+	font-size: 0.875rem;
 	line-height: 1.7;
 	letter-spacing: 0.08em;
+}
+/* Labels are written in sentence case, so a screen reader says words
+ * rather than spelling capitals, and set in capitals here. */
+#hero-eyebrow,
+[id$="-eyebrow"],
+#source-caption,
+#preview-caption,
+#fan-tree-label,
+#ownership-customer-label,
+#ownership-managed-label,
+#map-head-tree,
+#map-head-becomes,
+[id^="feature-"][id$="-icon"] {
+	text-transform: uppercase;
+}
+/* Except the hero's: it is the page's one plain sentence of what leptoskit
+ * is, and a sentence in capitals reads slowly, more so over two lines on
+ * a phone. */
+#site #hero-eyebrow {
+	text-transform: none;
+	letter-spacing: 0.02em;
+	text-wrap: balance;
 }
 
 /* Header ------------------------------------------------------------------ */
 
+/* The header stays in reach on a long page, as the docs' does. */
+html {
+	scroll-padding-top: calc(var(--header-h) + 1rem);
+}
+/* ...which would also scroll the page whenever a control in the header
+ * takes focus. */
+#header * {
+	scroll-margin-top: calc(-1 * (var(--header-h) + 1rem));
+}
 #header {
-	position: relative;
+	position: sticky;
+	top: 0;
+	z-index: 20;
 	display: grid;
-	grid-template-columns: 1fr auto 1fr;
+	/* The brand and the actions take what they need and the links share
+	 * the rest, centred in it, so the actions never run past the gutter
+	 * when the row is tight; under a reader's own wider letter and word
+	 * spacing the links wrap rather than running into the buttons. */
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
 	gap: 2rem;
 	align-items: center;
-	padding: 1.4rem var(--gutter);
+	min-height: var(--header-h);
+	padding: 0.75rem var(--gutter);
+	/* Opaque: a tinted panel or display lettering passing under it would
+	 * smudge through any see-through paper. */
+	background: var(--paper);
 }
+#header-actions {
+	grid-column: 3;
+	grid-row: 1;
+	display: flex;
+	flex-direction: row;
+	gap: 1.5rem;
+	align-items: center;
+	justify-self: end;
+	font-size: 0.95rem;
+}
+/* GitHub and the lettering, spaced as the actions are. */
+#header-top {
+	display: flex;
+	flex-direction: row;
+	gap: inherit;
+	align-items: center;
+}
+/* The docs' theme button: the sun in light, the moon in dark, drawn in ink.
+ * Its word stays for the button's text but isn't shown. */
+#nav-theme {
+	--icon: url("/docs/_leptoskit/generated/sun.svg");
+	/* Flex, not grid: the button's word is a bare text node, which a grid
+	 * would give a row of its own, lifting the icon off the row's centre. */
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	line-height: 0;
+	width: 2.5rem;
+	height: 2.5rem;
+	margin-inline: -0.5rem -0.75rem;
+	padding: 0;
+	border: 0;
+	border-radius: var(--sk-wobbly-small);
+	background: transparent;
+	color: var(--ink);
+	font-size: 0;
+	cursor: pointer;
+	transition: background-color 0.15s, transform 0.25s ease;
+}
+#nav-theme > * {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+#nav-theme::before {
+	content: "";
+	width: 1.25rem;
+	height: 1.25rem;
+	background: currentColor;
+	-webkit-mask: var(--icon) center / contain no-repeat;
+	mask: var(--icon) center / contain no-repeat;
+}
+/* Only where a pointer hovers: a touch screen keeps :hover after a tap,
+ * and the toggle would stay tilted and washed. */
+@media (hover: hover) {
+	#nav-theme:hover {
+		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		transform: rotate(-4deg);
+	}
+}
+:root[data-theme="dark"] #nav-theme {
+	--icon: url("/docs/_leptoskit/generated/moon.svg");
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #nav-theme {
+		--icon: url("/docs/_leptoskit/generated/moon.svg");
+	}
+}
+@media (forced-colors: active) {
+	#nav-theme::before {
+		background: ButtonText;
+	}
+}
+/* "Aa": plain lettering, as in the docs; the wash marks it switched on. */
+#nav-lettering {
+	display: inline-grid;
+	place-items: center;
+	width: 2.5rem;
+	height: 2.5rem;
+	margin-inline: -0.5rem;
+	padding: 0;
+	border: 0;
+	border-radius: var(--sk-wobbly-small);
+	background: transparent;
+	color: var(--ink);
+	font: 1.1rem/1 var(--body);
+	cursor: pointer;
+}
+@media (hover: hover) {
+	#nav-lettering:hover {
+		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+	}
+}
+/* The switch says what it does, as in the docs, at every width: a reader
+ * who needs plainer letters has to find it. */
+#nav-lettering {
+	width: auto;
+	padding-inline: 0.5rem;
+	gap: 0.35rem;
+	grid-auto-flow: column;
+}
+#nav-lettering::after {
+	content: "Plain";
+	font-size: 0.85em;
+}
+#nav-lettering[aria-pressed="true"] {
+	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+}
+/* Switched on, it is underlined in ink as well: a wash alone is too faint
+ * to read as a state. */
+#nav-lettering[aria-pressed="true"] {
+	box-shadow: inset 0 -3px 0 var(--ink);
+}
+/* Plain at rest, like the buttons beside it (no transparent wavy underline,
+ * which WebKit painted faintly): wavy coral arrives only on hover/focus. */
+#nav-github {
+	padding: 0.5rem 0;
+	text-decoration: none;
+}
+@media (hover: hover) {
+	#nav-github:hover {
+		text-decoration-line: underline;
+		text-decoration-style: wavy;
+		text-decoration-color: var(--ember);
+		text-decoration-thickness: 2px;
+		text-underline-offset: 0.3em;
+	}
+}
+#nav-github:focus-visible {
+	text-decoration-line: underline;
+	text-decoration-style: wavy;
+	text-decoration-color: var(--ember);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 0.3em;
+}
+/* The docs' header rule, at the docs' insets, so the line doesn't jump
+ * 8px between the two halves of the site. */
 #header::after {
 	content: "";
 	position: absolute;
 	pointer-events: none;
-	left: 0;
-	right: 0;
+	left: 0.5rem;
+	right: 0.5rem;
 	bottom: -6px;
 	height: 12px;
 	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
 		no-repeat;
 }
@@ -210,10 +540,52 @@ a:focus-visible, button:focus-visible {
 	font-size: 1.65rem;
 	letter-spacing: -0.02em;
 }
+/* A finger-sized home link on a touch screen, as the header's buttons
+ * are, and the footer's. */
+@media (pointer: coarse) {
+	#brand,
+	#footer-brand {
+		min-height: 44px;
+	}
+	#brand {
+		min-width: 44px;
+		justify-content: center;
+	}
+}
+/* Where a reader's larger text would run the header's words together
+ * (landing.mjs marks it `data-crowded`), the name stands aside first,
+ * still read as the link's name, then the switch's "Plain". */
+#header[data-crowded] #brand > span {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+#header[data-crowded="words"] #nav-lettering::after {
+	content: none;
+}
+/* The theme switch holds no words, so it stops growing at a finger's
+ * size under larger text, leaving the room to the words. */
+#nav-theme {
+	max-width: 44px;
+	max-height: 44px;
+}
 #nav {
+	grid-column: 2;
+	grid-row: 1;
+	justify-self: center;
+	min-width: 0;
+	flex-wrap: wrap;
+	justify-content: center;
 	display: flex;
 	flex-direction: row;
-	gap: 2rem;
+	/* Closer together just above the two-row breakpoint, so "Docs" never
+	 * runs into the buttons beside it. */
+	/* Close enough from 1366px that all seven links share the row. */
+	--nav-gap: clamp(1.25rem, 5vw - 3.1rem, 2rem);
+	gap: var(--nav-gap);
 	align-items: center;
 	font-size: 1rem;
 }
@@ -229,55 +601,162 @@ a:focus-visible, button:focus-visible {
 	bottom: 0.15rem;
 	height: 6px;
 	background: var(--ember);
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
 		no-repeat;
 	clip-path: inset(0 100% 0 0);
-	transition: clip-path 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+	transition: clip-path 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-#nav a:hover::after, #nav a:focus-visible::after {
+/* A wider gap parts the site's pages from this page's sections: a short
+ * stroke there read as a stray "|" between two words. */
+#nav-tree {
+	margin-inline-start: calc(var(--nav-gap) * 0.6);
+}
+/* In that wider gap, the dashed rule the docs header draws between its
+ * brand and "Docs": the pages, then the page's sections. As tall as the
+ * words, so it reads as a rule, not a stray "|". */
+#nav-tree::before {
+	content: "";
+	position: absolute;
+	inset-block: 0.55rem;
+	left: calc(var(--nav-gap) * -0.8 - 0.75px);
+	border-left: 1.5px dashed var(--line);
+	pointer-events: none;
+}
+#nav a:focus-visible::after, #nav a[aria-current]::after {
 	clip-path: inset(0 0 0 0);
 }
-#nav-console {
+/* A hovered link draws its stroke in the quiet ink, so it never reads as
+ * a second current section beside the coral one. */
+@media (hover: hover) {
+	#nav a:hover::after {
+		clip-path: inset(0 0 0 0);
+	}
+	#nav a:hover:not([aria-current], :focus-visible)::after {
+		background: var(--quiet);
+	}
+}
+#nav-console, #nav-start {
+	grid-column: 4;
+	grid-row: 1;
 	justify-self: end;
-	padding: 0.75rem 1.1rem;
+	/* As close to the actions as they are to each other. */
+	margin-left: -0.5rem;
+	padding: 0.65rem 1rem;
 	font-size: 0.95rem;
+	white-space: nowrap;
 }
 
 /* Buttons drawn in ink ---------------------------------------------------- */
 
-#hero-primary, #start-primary, #demo-increment, #nav-console {
+/* The fill is square: the drawn frame over it supplies the wobble, and a
+ * rounded fill would show dark notches inside the frame on dark paper. */
+#hero-primary,
+#hero-secondary,
+#start-primary,
+#demo-increment,
+#nav-console,
+#nav-start {
 	position: relative;
 	border: 0;
-	border-radius: var(--sk-wobbly-small);
+	border-radius: 0;
 	background: var(--warm);
 	color: var(--sk-on-accent);
 	transition:
 		background-color 0.2s ease,
 		transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-#hero-primary:hover,
-#start-primary:hover,
-#demo-increment:hover,
-#nav-console:hover {
-	background: var(--ember);
-	color: var(--sk-on-accent);
-	transform: translateY(-2px) rotate(-0.6deg);
+#hero-primary,
+#start-primary {
+	box-shadow: 4px 5px 0 0 color-mix(in srgb, var(--ink) 22%, var(--paper));
 }
-#hero-primary:active, #start-primary:active, #demo-increment:active {
+:root[data-theme="dark"] #hero-primary,
+:root[data-theme="dark"] #start-primary {
+	box-shadow: 4px 5px 0 0 color-mix(in srgb, var(--sk-coral) 45%, var(--paper));
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #hero-primary,
+	:root:not([data-theme="light"]) #start-primary {
+		box-shadow: 4px 5px 0 0
+			color-mix(in srgb, var(--sk-coral) 45%, var(--paper));
+	}
+}
+/* Only where a pointer hovers: a tap on a touch screen would leave the
+ * button coral and tilted until the next tap elsewhere. */
+@media (hover: hover) {
+	#hero-primary:hover,
+	#hero-secondary:hover,
+	#start-primary:hover,
+	#demo-increment:hover,
+	#nav-console:hover,
+	#nav-start:hover {
+		background: var(--ember);
+		color: var(--sk-on-accent);
+		transform: translateY(-2px) rotate(-0.6deg);
+	}
+}
+#hero-primary:active,
+#hero-secondary:active,
+#start-primary:active,
+#demo-increment:active,
+#nav-start:active,
+#nav-console:active {
 	transform: translateY(1px) scale(0.98);
 }
+/* The install line's Copy presses like the docs' Copy buttons. */
+#hero-install-copy:active {
+	transform: translate(1px, 1px);
+}
 #hero-primary::after,
+#hero-secondary::after,
 #start-primary::after,
 #demo-increment::after,
 #nav-console::after,
+#nav-start::after,
 #fan-tree::after {
 	content: "";
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-box-inset);
 	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/box-4.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/box-4.svg") center / 100% 100%
 		no-repeat;
+}
+
+/* The hero's own "Get started" is in the first screen, so the header's is
+ * drawn on paper: one sun fill marks the call to action, and the header
+ * still offers it, framed, on every screen after. */
+#nav-start {
+	background: var(--sk-paper);
+	color: var(--ink);
+}
+/* The hero's second action, the playground, is the same paper button
+ * beside the sun one: two buttons, then the quieter links under the
+ * install line. */
+#hero-secondary {
+	background: var(--sk-paper);
+	color: var(--ink);
+}
+
+/* Prose built from runs flows as one paragraph. */
+#site [data-prose] {
+	display: block;
+}
+#site [data-prose] > span {
+	display: inline;
+}
+/* A command or a file name inside prose: the docs' inline code chip. */
+#site [data-code] {
+	padding-inline: 0.25em;
+	border-radius: 4px;
+	background: var(--sk-paper-3);
+	color: var(--ink);
+	font-family: var(--code);
+	font-size: 0.88em;
+	white-space: nowrap;
 }
 
 /* Hero -------------------------------------------------------------------- */
@@ -289,44 +768,108 @@ a:focus-visible, button:focus-visible {
 	gap: 2rem;
 	width: min(1320px, 90%);
 	margin: 0 auto;
-	padding: 5.5rem 0 4.5rem;
+	padding: 3.5rem 0 4.5rem;
 	min-height: 680px;
 }
 #hero-copy {
 	display: flex;
 	gap: 1.5rem;
 }
+/* The one line that says plainly what leptoskit is reads in ink, large
+ * enough (17px) that a five-second skim takes it in with the slogan. */
 #hero-eyebrow {
-	color: var(--quiet);
+	color: var(--ink);
+	font-size: 1.05rem;
+}
+/* The title's size is the hero's, so the underline under its last line
+ * can be as long as "Your cloud." at every size. 56px where the phone
+ * size stops, growing to 86px: never smaller on a wider screen. */
+#hero-copy {
+	--hero-size: clamp(3.5rem, 5.6vw, 5.4rem);
 }
 #hero-title {
 	display: flex;
 	flex-direction: column;
-	font-size: clamp(2.6rem, 5.6vw, 5.4rem);
+	font-size: var(--hero-size);
 	line-height: var(--sk-leading-display);
 	max-width: 700px;
+}
+/* On a short laptop screen the title gives up a step, so the command and
+ * both links are in view without scrolling. */
+@media (min-width: 1181px) and (max-height: 940px) {
+	#hero-copy {
+		--hero-size: clamp(3.5rem, 5vw, 4.5rem);
+	}
+}
+/* On a shorter screen still (a 1366x657 laptop, a 1280x800 one under the
+ * two-row header, a 1024x640 tablet) the hero closes up as well: less
+ * paper above it, closer blocks and a smaller title, so "Get started" and
+ * the install line are in the first screen. */
+@media (min-width: 701px) and (max-height: 820px) {
+	#hero {
+		min-height: 0;
+		padding-block: 1.25rem 2.5rem;
+	}
+	#hero-copy {
+		gap: 0.8rem;
+	}
+	#hero-copy {
+		--hero-size: clamp(2.75rem, 4.4vw, 3.9rem);
+	}
+	#hero-underline {
+		margin-top: -0.9rem;
+	}
+	#hero-description {
+		font-size: 1.1rem;
+		line-height: 1.55;
+	}
+	#hero-actions {
+		margin-top: 0;
+	}
+}
+/* Paragraphs keep more than one word on their last line. */
+#site {
+	text-wrap: pretty;
+}
+/* Short labels and notes break into even lines, not one word left over. */
+#preview-caption,
+#hero-compare,
+#cloud-note,
+#preview-native,
+#hero-note {
+	text-wrap: balance;
 }
 #hero-title > span {
 	width: max-content;
 	max-width: 100%;
 	transform-origin: 0 100%;
 }
-#hero-line-2 {
-	color: var(--ember);
+/* Display lines in coral take a step toward its text shade: the drawing
+ * coral is only 3.2:1 on the light paper. In dark they are the same. */
+#hero-line-2,
+#start-line-2,
+#map-head-swap {
+	color: color-mix(in oklch, var(--sk-coral) 50%, var(--sk-coral-text));
 }
 #hero-underline {
-	width: min(68%, 420px);
+	/* As long as "Your cloud." (5.62em of the drawn face): at 68% of the
+	 * column it stopped 36px short of it on a phone and overran it on a
+	 * laptop. */
+	width: min(100%, calc(var(--hero-size) * 5.62));
 	height: 22px;
 	margin-top: -1.15rem;
 	background: var(--warm);
+	-webkit-mask: url("/docs/_leptoskit/generated/underline-2.svg") center / 100%
+		100% no-repeat;
 	mask: url("/docs/_leptoskit/generated/underline-2.svg") center / 100% 100%
 		no-repeat;
 }
 #hero-description {
-	max-width: 470px;
-	font-size: 1.15rem;
-	line-height: 1.65;
-	color: var(--quiet);
+	/* A step up from the section ledes (18px), to 20px on a laptop. */
+	max-width: 500px;
+	font-size: clamp(1.15rem, 0.95rem + 0.4vw, 1.25rem);
+	line-height: 1.5;
+	color: var(--prose);
 }
 #hero-actions, #start-actions {
 	display: flex;
@@ -337,45 +880,275 @@ a:focus-visible, button:focus-visible {
 	margin-top: 0.4rem;
 	font-size: 0.95rem;
 }
-#hero-primary, #start-primary {
+#hero-primary, #hero-secondary, #start-primary {
 	padding: 1rem 1.35rem;
 }
-#hero-secondary, #start-source {
+#start-source {
 	padding: 0.9rem 0;
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
 }
-#hero-secondary:hover, #start-source:hover {
-	text-decoration-color: var(--warm);
+/* Every wavy link answers a pointer the same way, its underline growing
+ * stronger: written once here, above the links' own rules in
+ * specificity. */
+@media (hover: hover) {
+	#site a:hover {
+		text-decoration-color: var(--link-hover);
+		text-decoration-thickness: 3px;
+	}
 }
+@media (hover: hover) {
+	#start-source:hover {
+		text-decoration-color: var(--link-hover);
+		text-decoration-thickness: 3px;
+	}
+}
+#hero-install {
+	display: flex;
+	flex-direction: row;
+	gap: 0.6rem;
+	/* When the command wraps on a phone, the prompt and Copy stay on its
+	 * first line. */
+	align-items: baseline;
+	width: max-content;
+	max-width: 100%;
+	padding: 0.55rem 0.9rem;
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-paper-3);
+	font: 0.875rem/1.5 var(--code);
+}
+/* Commands and code use the mono's dotted zero, as in the docs. */
+#hero-install,
+#source-code,
+#site [data-code],
+[id^="step-0"][id$="-command"] {
+	font-feature-settings: "zero";
+	font-variant-numeric: tabular-nums;
+}
+#hero-install-prompt {
+	/* Coral deepened toward ink: 4.5:1 and up on the sunken fill. */
+	color: color-mix(in oklch, var(--ember-text) 78%, var(--sk-ink));
+}
+/* The command wraps only at its spaces, so on a narrow phone `--locked`
+ * moves to the next line whole; nothing is hidden or scrolls. Its next
+ * lines hang two characters in, so a wrapped command reads as one command
+ * carried on, not as two. */
+#hero-install-command {
+	flex-shrink: 1;
+	min-width: 0;
+	overflow-wrap: normal;
+	padding-inline-start: 2ch;
+	text-indent: -2ch;
+	user-select: all;
+}
+#hero-install-command > [data-word] {
+	white-space: nowrap;
+}
+/* The live example's note for a browser without script (site.rs shows it). */
+#site #preview-nojs {
+	display: none;
+}
+/* The docs' Copy button, drawn the same: an inked frame on paper in the
+ * body face, so copying looks one way across the site. */
+#hero-install-copy {
+	flex: none;
+	/* As wide as "Copied", so the command beside it doesn't rewrap when the
+	 * label changes. */
+	min-width: 5.2em;
+	text-align: center;
+	margin: -0.25rem -0.4rem -0.25rem 0.2rem;
+	padding: 0.2rem 0.6rem;
+	border: 1.5px solid var(--sk-ink);
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-paper);
+	color: var(--sk-ink);
+	font: 400 0.85rem/1.3 var(--body);
+	cursor: pointer;
+}
+@media (hover: hover) {
+	#hero-install-copy:hover {
+		border-color: var(--sk-coral);
+		background: color-mix(in srgb, var(--sk-sun) 28%, var(--sk-paper));
+		color: var(--sk-ink);
+	}
+}
+/* Copied, it flashes mint, as the docs' Copy buttons do (after the
+ * hover rule, so a pointer resting on it still sees it). */
+#hero-install-copy[data-copied] {
+	border-color: var(--sk-ink);
+	background: var(--sk-mint);
+	color: var(--sk-on-accent);
+}
+#hero-install-status {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+@media (pointer: coarse) {
+	#hero-install-copy {
+		min-height: 2.75rem;
+	}
+}
+/* Two rows under the install line: the links on, then the facts (the
+ * version, where the platforms stand, the licence) in the quiet ink. */
 #hero-note {
+	max-width: 40rem;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.4rem;
 	color: var(--quiet);
 	font-size: 0.95rem;
+	/* Room between a row's wrapped lines, so a link's line sits under its
+	 * own words, clear of the next line's. */
+	line-height: 1.85;
+}
+/* Each row's items wrap, a dot in the gap between two on a line: each
+ * item draws the dot before it in its own margin, and the row reaches a
+ * margin's width past the column on the left and clips that strip, so
+ * the dot of an item that starts a line is never seen. No line ends on a
+ * dot or starts with one, and a phrase too long for a narrow line still
+ * wraps inside itself. */
+#hero-links,
+#hero-version {
+	--hero-dot: 1.2em;
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: baseline;
+	row-gap: 0.55rem;
+	max-width: calc(100% + var(--hero-dot));
+	margin-left: calc(-1 * var(--hero-dot));
+	/* Leaves room for a first link's focus ring (offset and width, 6.5px)
+	 * and hides the dot further left. */
+	clip-path: inset(-1rem -1rem -1rem calc(var(--hero-dot) - 0.5em));
+}
+:is(#hero-links, #hero-version) > * {
+	display: block;
+	position: relative;
+	flex-shrink: 1;
+	min-width: 0;
+	margin-left: var(--hero-dot);
+}
+:is(#hero-links, #hero-version) > *::before {
+	content: "\b7" / "";
+	position: absolute;
+	right: 100%;
+	width: var(--hero-dot);
+	color: var(--quiet);
+	text-align: center;
+	text-decoration: none;
+	pointer-events: none;
+}
+#hero-links > a > span,
+#hero-release > span {
+	display: inline;
+}
+/* Where the platforms stand is a line of its own, and the release facts
+ * (the version, the licence) the next: an empty item a full line wide
+ * sits between them, so a phone never sets "Native in development ·
+ * Version 0.4" on one line and "Unlicense" alone under it. */
+#hero-version::before {
+	content: "";
+	order: 1;
+	flex-basis: 100%;
+	height: 0;
+}
+#hero-release,
+#hero-license {
+	order: 2;
+}
+/* A phone's line holds the whole link on: a step smaller there, still
+ * above the 13px floor for small labels. */
+@media (max-width: 700px) {
+	#hero-note {
+		font-size: 0.9rem;
+	}
+}
+/* The links on are arrow links like every other on this page, in the
+ * prose ink with the coral wave; explicit properties keep WebKit wavy
+ * underlines crisp, and 0.15rem block padding guarantees >=24px targets. */
+#hero-links > a {
+	padding-block: 0.15rem;
+	color: var(--prose);
+	text-decoration-line: underline;
+	text-decoration-style: wavy;
+	text-decoration-color: var(--ember);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 0.3em;
+}
+#hero-release,
+#footer-source {
+	padding-block: 0.15rem;
+	color: var(--quiet);
+	text-decoration: underline solid
+		color-mix(in srgb, var(--quiet) 80%, transparent) 1.5px;
+	text-underline-offset: 0.3em;
+}
+:root[data-lettering="plain"]
+	:is(#hero-links > a, #hero-release, #footer-source) {
+	text-underline-offset: 0.38em;
+}
+@media (hover: hover) {
+	#hero-links > a:hover,
+	#hero-release:hover,
+	#footer-source:hover {
+		color: var(--ink);
+		text-decoration-style: wavy;
+	}
 }
 
-/* One tree in front, every screen fanned behind it. */
+/* One tree in front, every screen fanned behind it. Only its cards take a
+ * tap: the drawing's box overlaps the copy's last links on a phone. */
 #hero-fan {
 	position: relative;
+	pointer-events: none;
 	height: 500px;
 	min-width: 0;
 	font-size: 7px;
 }
+/* On a wide screen the fan fills its half of the hero as the copy does,
+ * drawn a little to the left so its last card ends inside the gutter (it
+ * reaches furthest past the column on the narrowest of these screens). */
+@media (min-width: 1281px) {
+	#hero-fan {
+		scale: 1.05;
+		translate: min(-0.75rem, (100vw - 1281px) * 0.22 - 3.25rem) 0;
+	}
+}
+/* Between the small laptop's smaller fan and the wide screen's, the fan
+ * draws a little smaller and to the left, so its last card keeps the
+ * gutter the copy keeps on the other side. */
+@media (min-width: 1181px) and (max-width: 1280.98px) {
+	#hero-fan {
+		scale: 0.9;
+		translate: -2.5rem 0;
+	}
+}
 #fan-cards > a {
 	position: absolute;
+	pointer-events: auto;
 	left: calc(50% - 5.4rem);
 	top: 70px;
 	display: flex;
 	flex-direction: column;
 	width: 10.8rem;
 	height: 14.2rem;
-	padding: 0.45rem 0.45rem 0;
+	padding: 0 0.45rem 0.45rem;
 	border-radius: 0.9rem;
 	background: var(--sk-paper);
+	/* Raised as everything here is, on a hard offset block, opaque so two
+	 * cards' blocks never darken where they overlap (translucent, they read
+	 * as a soft blurred shadow). */
 	box-shadow:
 		0 0 0 1.5px var(--ink),
-		0.35rem 0.45rem 0 -0.05rem color-mix(in srgb, var(--ink) 18%, transparent);
-	transform-origin: 50% 165%;
-	rotate: var(--angle);
+		0.35rem 0.45rem 0 -0.05rem
+		color-mix(in oklab, var(--ink) 16%, var(--sk-paper));
+	transform-origin: 50% 180%;
+	rotate: calc(var(--angle) * var(--spread, 1));
 	transition:
 		transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
 		box-shadow 0.3s ease;
@@ -405,15 +1178,18 @@ a:focus-visible, button:focus-visible {
 #fan-harmonyos {
 	--angle: 42deg;
 }
-#fan-cards:has(> a:hover) > a:not(:hover) {
-	transform: translateY(0.5rem);
-}
-#fan-cards > a:hover {
-	transform: translateY(-1.6rem) scale(1.04);
-	box-shadow:
-		0 0 0 2px var(--ember),
-		0.5rem 0.7rem 0 -0.05rem color-mix(in srgb, var(--ink) 22%, transparent);
-	z-index: 2;
+@media (hover: hover) {
+	#fan-cards:has(> a:hover) > a:not(:hover) {
+		transform: translateY(0.5rem);
+	}
+	#fan-cards > a:hover {
+		transform: translateY(-1.6rem) scale(1.04);
+		box-shadow:
+			0 0 0 2px var(--ember),
+			0.5rem 0.7rem 0 -0.05rem
+			color-mix(in oklab, var(--ink) 20%, var(--sk-paper));
+		z-index: 2;
+	}
 }
 #fan-cards [id$="-device"] {
 	width: 100%;
@@ -423,36 +1199,106 @@ a:focus-visible, button:focus-visible {
 	box-shadow: none;
 	border-width: 0;
 }
+/* Behind the code card the screens' own accent blues would pull the eye
+ * from the hero's button: there they are washed toward the paper. */
+/* The last card's button would peek out from under the code card as a
+ * stray half disc. */
+#fan-harmonyos [id$="-device-button"] {
+	visibility: hidden;
+}
+#fan-cards [id$="-device-button"] {
+	background: color-mix(in oklch, var(--accent) 45%, var(--sk-paper));
+	color: var(--screen-ink);
+}
+/* The terminal's button is a block of its light text, as on the stage:
+ * washed like the others it was ink on the terminal's ink. */
+#fan-cards [id$="-terminal-device-button"] {
+	background: #f3ebdf;
+	color: #1d1722;
+}
+/* The web's button is the site's own sun, as on the stage, washed the
+ * same way. */
+#fan-cards [id$="-web-device-button"] {
+	background: color-mix(in oklch, var(--warm) 45%, var(--sk-paper));
+}
+/* On the dark paper a washed sun turns olive: there it is the stage's
+ * amber, washed less. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #fan-cards [id$="-web-device-button"] {
+		background: color-mix(
+			in oklab,
+			color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
+			var(--sk-paper)
+		);
+	}
+}
+:root[data-theme="dark"] #fan-cards [id$="-web-device-button"] {
+	background: color-mix(
+		in oklab,
+		color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
+		var(--sk-paper)
+	);
+}
+/* Each card's name heads it, above the screen, where the code card in
+ * front never covers it. */
 #fan-cards [id$="-name"] {
+	order: -1;
 	display: flex;
+	/* A row, so the name starts at the left rather than centring across
+	 * the card (a column's justify-content is vertical). */
+	flex-direction: row;
 	align-items: center;
-	justify-content: center;
+	/* At the card's left, the strip the next card in the fan leaves in
+	 * view. */
+	justify-content: flex-start;
+	padding-inline-start: 0.4rem;
 	height: 1.9rem;
 	font-family: var(--code);
-	font-size: 0.68rem;
-	letter-spacing: 0.06em;
+	font-size: 0.64rem;
+	letter-spacing: 0.02em;
 }
 #fan-tree {
 	position: absolute;
 	z-index: 3;
-	left: calc(50% - 9.3rem);
+	left: calc(50% - 9.7rem);
 	top: 200px;
-	width: 18.6rem;
+	/* Wide enough for the longest line, with room to spare, so the card
+	 * only wraps under a reader's wider letter spacing. */
+	width: 19.4rem;
 	padding: 1.1rem 1.25rem 1.2rem;
 	gap: 0.5rem;
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper);
 	rotate: -3deg;
+	/* Opaque, so the devices behind never show through the shadow. */
 	box-shadow: 0.5rem 0.6rem 0 0
-		color-mix(in srgb, var(--warm) 70%, transparent);
+		color-mix(in srgb, var(--warm) 70%, var(--paper));
+}
+/* On dark paper the block is the sun itself, the fill of the "Get
+ * started" button beside it: a sun mixed into the dark paper read as
+ * mustard (70%), and an amber of sun and coral as a second, tan sun next
+ * to the real one. */
+:root[data-theme="dark"] #fan-tree {
+	box-shadow: 0.5rem 0.6rem 0 0 var(--sk-sun);
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #fan-tree {
+		box-shadow: 0.5rem 0.6rem 0 0 var(--sk-sun);
+	}
 }
 #fan-tree-label {
 	color: var(--ember-text);
-	font-size: 0.62rem;
+	font-size: 0.75rem;
 }
+/* Under a reader's wider letter spacing a line wraps inside the card
+ * rather than running past the frame, and its continuation hangs 4ch in
+ * (each source line starts at the edge, `hanging each-line`), under its
+ * call's arguments. At normal spacing no line wraps. */
 #fan-tree-code {
-	white-space: pre;
-	font: 0.78rem/1.85 var(--code);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	text-indent: 4ch hanging each-line;
+	font: 0.78rem/1.6 var(--code);
 }
 
 /* The screens ------------------------------------------------------------- */
@@ -575,10 +1421,12 @@ a:focus-visible, button:focus-visible {
 [id$="-web-device-count"] {
 	color: var(--quiet);
 }
+/* Square, as the docs' buttons are: the drawn box over it gives the
+ * wobble, and a rounded fill would show notches inside its corners. */
 [id$="-web-device-button"] {
 	position: relative;
 	align-self: flex-start;
-	border-radius: var(--sk-wobbly-small);
+	border-radius: 0;
 	background: var(--warm);
 	color: var(--sk-on-accent);
 	font-weight: 400;
@@ -588,6 +1436,8 @@ a:focus-visible, button:focus-visible {
 	position: absolute;
 	inset: -0.2em -0.15em;
 	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
 		no-repeat;
 }
@@ -622,7 +1472,7 @@ a:focus-visible, button:focus-visible {
 	border-radius: 999px;
 }
 [id$="-ios-device-title"] {
-	font-size: 2.3em;
+	font-size: 1.95em;
 	font-weight: 750;
 }
 [id$="-ios-device-button"] {
@@ -835,19 +1685,53 @@ a:focus-visible, button:focus-visible {
 	max-width: 720px;
 	gap: 1.25rem;
 }
+/* Unpinned on a wide screen (reduced motion, no scroll timelines, or a
+ * laptop too short to pin), the map sits beside the introduction, as every
+ * section pairs its title with its copy, above the grid of scenes, so no
+ * half of the row stands empty. The pinned stage's areas replace this. */
+@media (min-width: 64rem) {
+	#stage {
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: var(--columns-gap);
+	}
+	#stage-intro {
+		grid-column: 1;
+		grid-row: 1;
+	}
+	#widget-map {
+		grid-column: 2;
+		grid-row: 1;
+		align-self: end;
+	}
+	#scenes,
+	#ticker {
+		grid-column: 1 / -1;
+	}
+}
 #stage-intro-eyebrow,
 #studio-intro-eyebrow,
+#proof-intro-eyebrow,
 #workflow-intro-eyebrow,
 #capabilities-intro-eyebrow,
 #cloud-intro-eyebrow {
 	color: var(--ember-text);
 }
+/* On the mint band, and on the stage's sunken paper, small coral text
+ * takes a step toward ink, so it keeps a margin over 4.5:1 (about 5.8:1)
+ * rather than just clearing it. */
+#cloud-intro-eyebrow,
+#stage-intro-eyebrow {
+	color: color-mix(in oklch, var(--ember-text) 82%, var(--ink));
+}
 #stage-intro-title,
 #studio-intro-title,
+#proof-intro-title,
 #workflow-intro-title,
 #capabilities-intro-title,
 #cloud-intro-title {
-	font-size: clamp(2.4rem, 4.4vw, 4.1rem);
+	/* At least a quarter under the hero at every size, so the page's first
+	 * words stay its loudest and the sections read as its chapters. */
+	font-size: clamp(2.8rem, 3.8vw, 3.6rem);
 	line-height: var(--sk-leading-display);
 	/* The title is revealed through a clip of its own box: the padding keeps
 	 * the last line's descenders inside it. */
@@ -855,12 +1739,15 @@ a:focus-visible, button:focus-visible {
 }
 #stage-intro-description,
 #studio-intro-description,
+#proof-intro-description,
 #workflow-intro-description,
 #capabilities-intro-description,
 #cloud-intro-description {
-	max-width: 520px;
-	color: var(--quiet);
-	line-height: 1.7;
+	max-width: 560px;
+	color: var(--prose);
+	/* Larger than the card text under it, smaller than the title above. */
+	font-size: 1.125rem;
+	line-height: 1.65;
 }
 
 /* The tree beside what it becomes. */
@@ -882,7 +1769,9 @@ a:focus-visible, button:focus-visible {
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-card-inset);
-	background: var(--ink);
+	background: var(--frame);
+	-webkit-mask: url("/docs/_leptoskit/generated/card-2.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/card-2.svg") center / 100% 100%
 		no-repeat;
 }
@@ -894,7 +1783,9 @@ a:focus-visible, button:focus-visible {
 	flex-direction: row;
 	grid-column: 1 / -1;
 	justify-content: space-between;
-	align-items: flex-end;
+	/* The two column labels share one line at the top, as a pair; the
+	 * platform's name has its own row under "Becomes, on". */
+	align-items: flex-start;
 	gap: 1.5rem;
 	padding-bottom: 0.8rem;
 	margin-bottom: 0.3rem;
@@ -904,12 +1795,13 @@ a:focus-visible, button:focus-visible {
 	grid-column: 1;
 	white-space: pre;
 }
+/* The colour marks what each call becomes; no bold, which the drawn mono
+ * doesn't have (it showed only under Plain lettering). */
 [id$="-swap"] {
 	display: grid;
 	position: relative;
 	padding-left: 1.6rem;
 	color: var(--ember-text);
-	font-weight: 700;
 }
 [id$="-swap"]::before {
 	content: "→";
@@ -933,7 +1825,6 @@ a:focus-visible, button:focus-visible {
 }
 #map-head-swap {
 	padding-left: 0;
-	color: var(--ember);
 	font-family: var(--display);
 	font-size: 2.4em;
 	line-height: var(--sk-leading-display);
@@ -950,23 +1841,127 @@ a:focus-visible, button:focus-visible {
 	gap: 1.5rem;
 	font-size: 9px;
 }
-#scenes > div {
+/* Unpinned on a tablet or a short laptop, the eight scenes make two even
+ * rows of four, drawn to fit (a scene is about 32em across). */
+@media (min-width: 701px) {
+	#scenes {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		font-size: clamp(6px, calc((90vw - 4.5rem) / 130), 9px);
+	}
+}
+/* Up to 900px four columns would draw the devices wider than their cards
+ * (6px is as small as a scene's lettering goes): four rows of two. */
+@media (min-width: 701px) and (max-width: 900px) {
+	#scenes {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		font-size: clamp(6px, calc((90vw - 3rem) / 66), 9px);
+	}
+}
+/* The device is centred in the room above its caption, and the caption
+ * sits on the tile's foot, so captions keep one line as the stage turns
+ * whatever the device's height. */
+#scenes > li {
 	position: relative;
-	display: flex;
-	flex-direction: column;
+	display: grid;
+	grid-template-rows: 1fr auto;
+	grid-template-columns: minmax(0, 1fr);
+	justify-items: center;
 	align-items: center;
-	justify-content: center;
 	gap: 1.2rem;
 	min-height: 33em;
 	padding: 2em 1em;
 	border-radius: var(--sk-wobbly-small);
 	background:
 		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
-		color-mix(in srgb, var(--tint) 24%, var(--sk-paper));
+		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
+}
+/* On the dark paper a strong tint turns warm hues to mud (coral turns
+ * brown, sun turns olive), so a dark scene takes its hue at 14% (warm
+ * ones less, --dark-tint), plus a soft glow behind the device and the hue
+ * in the dot grid. Feature cards sit on clean elevated aubergine (--sk-paper-2)
+ * with a subtle top-left jewel radial glow so warm cards stay crisp and never
+ * turn brown or olive. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #scenes > li {
+		background:
+			radial-gradient(
+				color-mix(in oklch, var(--tint-dark, var(--tint)) 60%, transparent) 1px,
+				transparent 1.5px
+			) 0 0 / 24px 24px,
+			radial-gradient(
+			ellipse 85% 75% at 50% 45%,
+			color-mix(in oklch, var(--tint-dark, var(--tint)) 22%, transparent),
+			transparent 75%
+		),
+			color-mix(
+			in oklch,
+			var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
+			var(--sk-paper)
+		);
+	}
+	:root:not([data-theme="light"])
+		:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
+		background-color: var(--sk-paper-2);
+		background-image: radial-gradient(
+			ellipse 85% 70% at 12% 0%,
+			color-mix(in oklch, oklch(0.8 0.13 var(--hue)) 9%, transparent),
+			transparent 72%
+		);
+	}
+	:root:not([data-theme="light"]) [id^="feature-"][id$="-icon"] {
+		background: color-mix(
+			in oklab,
+			oklch(0.84 0.1 var(--hue)) 14%,
+			var(--paper)
+		);
+		color: oklch(0.84 0.1 var(--hue));
+	}
+}
+:root[data-theme="dark"] #scenes > li {
+	background:
+		radial-gradient(
+			color-mix(in oklch, var(--tint-dark, var(--tint)) 60%, transparent) 1px,
+			transparent 1.5px
+		) 0 0 / 24px 24px,
+		radial-gradient(
+		ellipse 85% 75% at 50% 45%,
+		color-mix(in oklch, var(--tint-dark, var(--tint)) 22%, transparent),
+		transparent 75%
+	),
+		color-mix(
+		in oklch,
+		var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
+		var(--sk-paper)
+	);
+}
+:root[data-theme="dark"]
+	:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
+	background-color: var(--sk-paper-2);
+	background-image: radial-gradient(
+		ellipse 85% 70% at 12% 0%,
+		color-mix(in oklch, oklch(0.8 0.13 var(--hue)) 9%, transparent),
+		transparent 72%
+	);
+}
+/* On the dark paper each card's label is set in its card's hue, light
+ * enough for 8:1, on a wash of it, so each card's voice stays distinct. */
+:root[data-theme="dark"] [id^="feature-"][id$="-icon"] {
+	background: color-mix(in oklab, oklch(0.84 0.1 var(--hue)) 14%, var(--paper));
+	color: oklch(0.84 0.1 var(--hue));
 }
 /* Each platform gets a world of its own colour. */
+/* On dark paper a little yellow reads as olive, so the web's world and the
+ * sign-in card turn amber there. */
+#scene-web,
+#feature-identity {
+	--amber: color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral));
+}
 #scene-web {
 	--tint: var(--sk-sun);
+	--tint-dark: var(--amber);
+	/* A trace only: more amber on dark paper is brown. Its dots and glow
+	 * carry the hue. */
+	--dark-tint: 5%;
 }
 #scene-ios {
 	--tint: var(--sk-sky);
@@ -979,35 +1974,93 @@ a:focus-visible, button:focus-visible {
 }
 #scene-windows {
 	--tint: var(--sk-coral);
+	/* Coral on dark paper is brown: a rose keeps it lit. */
+	--tint-dark: color-mix(in oklab, var(--sk-coral) 50%, var(--sk-pink));
+	--dark-tint: 11%;
 }
 #scene-linux {
-	--tint: var(--sk-sun);
+	--tint: color-mix(in oklab, var(--sk-sun) 50%, var(--sk-mint));
+	--dark-tint: 10%;
 }
 #scene-terminal {
 	--tint: var(--sk-pink);
 }
+/* Aqua, a hue no other world takes (a pink and sky mix read as macOS's
+ * lilac, so the last turn looked like the fourth again). */
 #scene-harmonyos {
-	--tint: var(--sk-sky);
+	--tint: color-mix(in oklab, var(--sk-sky) 50%, var(--sk-mint));
 }
-#scenes > div::after {
+#scenes > li::after {
 	content: "";
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-card-inset);
-	background: var(--ink);
+	background: var(--frame);
+	-webkit-mask: url("/docs/_leptoskit/generated/card-3.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/card-3.svg") center / 100% 100%
 		no-repeat;
 }
 [id^="scene-"][id$="-caption"] {
-	font-size: 0.72rem;
-	color: var(--ink);
-}
-[id^="scene-"][id$="-widgets"] {
-	max-width: 30ch;
+	align-self: end;
+	/* 14px: the caption carries the platform's status, and the drawn
+	 * mono's strokes break up below 13px on a tinted tile. A caption is a
+	 * sentence-case phrase, not a label, so it isn't spaced out like one. */
+	font-size: 0.875rem;
+	letter-spacing: 0.02em;
 	text-align: center;
 	justify-content: center;
-	font: 0.8rem/1.6 var(--code);
-	color: var(--quiet);
+	text-wrap: balance;
+	color: var(--ink);
+	/* The tile's own fill, without its dots, behind the words, so no dot
+	 * lands beside a word and reads as a full stop. */
+	padding: 0.1em 0.5em;
+	border-radius: 0.4em;
+	background: color-mix(
+		in oklch,
+		var(--tint) var(--tint-amount, 24%),
+		var(--sk-paper)
+	);
+}
+/* In dark the tile glows behind its device, so a flat plate of the tile's
+ * base fill read as a darker band across a phone's tile: the plate is a
+ * shade nearer the glow and fades out at its ends, still clearing the dots
+ * beside the words. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) [id^="scene-"][id$="-caption"] {
+		padding-inline: 1.5em;
+		background: radial-gradient(
+			closest-side,
+			color-mix(
+				in oklch,
+				var(--tint-dark, var(--tint)) calc(var(--dark-tint, 14%) + 4%),
+				var(--sk-paper)
+			) 62%,
+			transparent
+		);
+	}
+}
+:root[data-theme="dark"] [id^="scene-"][id$="-caption"] {
+	padding-inline: 1.5em;
+	background: radial-gradient(
+		closest-side,
+		color-mix(
+			in oklch,
+			var(--tint-dark, var(--tint)) calc(var(--dark-tint, 14%) + 4%),
+			var(--sk-paper)
+		) 62%,
+		transparent
+	);
+}
+/* The sentence naming each platform's widgets reads as prose. */
+[id^="scene-"][id$="-widgets"] {
+	max-width: 34ch;
+	text-align: center;
+	justify-content: center;
+	font: 0.9rem/1.6 var(--body);
+	text-wrap: balance;
+	/* These sit on tinted tiles, where the quiet ink falls under 4.5:1. */
+	color: var(--ink);
 }
 #stage [id$="-swap"] > span:not(:first-child),
 #ticker > a[id^="ticker-"]:not(#ticker-more),
@@ -1022,9 +2075,20 @@ a:focus-visible, button:focus-visible {
 	align-items: center;
 }
 #ticker-more {
-	font-size: 0.85rem;
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
+	font-size: 0.875rem;
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
+}
+/* A platform's name answers a pointer with a wavy underline, as every
+ * other link on the page does. */
+@media (hover: hover) {
+	#ticker > a[id^="ticker-"]:not(#ticker-more):hover {
+		text-decoration: underline wavy var(--link-hover) 2px;
+		text-underline-offset: 0.35em;
+	}
 }
 [id^="ticker-"][id$="-ink"] {
 	position: absolute;
@@ -1033,18 +2097,43 @@ a:focus-visible, button:focus-visible {
 	bottom: -0.1rem;
 	height: 9px;
 	background: var(--ember);
+	-webkit-mask: url("/docs/_leptoskit/generated/underline-3.svg") center / 100%
+		100% no-repeat;
 	mask: url("/docs/_leptoskit/generated/underline-3.svg") center / 100% 100%
 		no-repeat;
 }
 
 /* Staged: a tall track scrolls past a stage that stays put, and every part
  * of the stage follows the track's timeline. */
+/* The stage pins only where it fits: a wide screen at least 600px tall, or
+ * a stacked tablet at least 820px tall (the map and the ticker take a row
+ * each, and the scene needs what is left: on a shorter one it would draw
+ * the devices too small to read). A phone's screen would leave the
+ * scene a strip too small to read, so phones, like anywhere else it can't
+ * fit, keep the static grid, and the scroll-driven animations it would
+ * follow are switched off. */
 @supports (animation-timeline: view()) {
-	@media (prefers-reduced-motion: no-preference) {
+	@media (prefers-reduced-motion: no-preference) and (min-height: 600px) and
+			(min-width: 1181px),
+		(prefers-reduced-motion: no-preference) and (min-height: 820px) and
+			(min-width: 701px) {
+		/* The track's view timeline is inset by the page's scroll padding
+		 * (the header and a little room), so the track is that much shorter
+		 * than a screen plus its turns: each turn then ends where its
+		 * platform's link lands, and the last scene finishes drawing. */
 		#tree {
-			height: calc(100svh + 8 * var(--turn));
+			height: calc(100svh - (var(--header-h) + 1rem) + 8 * var(--turn));
 		}
-		/* Each platform's link lands in the middle of its turn. */
+		/* A link to the stage lands where it pins, right under the header,
+		 * not a section's usual step lower with its foot off the screen. */
+		#main > #tree {
+			scroll-margin-top: -1rem;
+		}
+		/* Each platform's link lands in the middle of its turn, where its
+		 * scene is at rest. Scrolling that stops while a scene is redrawn
+		 * carries on to the next one in the same direction (landing.mjs);
+		 * no scroll snapping, which held a mouse wheel's small steps at the
+		 * first and last scenes. */
 		#tree > [id^="on-"] {
 			top: calc(var(--turns) * var(--turn));
 		}
@@ -1074,8 +2163,8 @@ a:focus-visible, button:focus-visible {
 		}
 		#stage {
 			position: sticky;
-			top: 0;
-			height: 100svh;
+			top: var(--header-h);
+			height: calc(100svh - var(--header-h));
 			container-type: inline-size;
 			grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
 			grid-template-rows: auto minmax(0, 1fr) auto;
@@ -1085,7 +2174,9 @@ a:focus-visible, button:focus-visible {
 				"ticker ticker";
 			gap: 1.5rem 3rem;
 			padding-top: clamp(2rem, 5svh, 3.5rem);
-			padding-bottom: clamp(1.5rem, 4svh, 2.5rem);
+			/* Room under the ticker for the progress rule, which sits clear
+			 * of the band's edge rather than doubling it. */
+			padding-bottom: clamp(2.5rem, 4svh + 1rem, 3.5rem);
 			overflow: clip;
 		}
 		#stage-intro {
@@ -1093,25 +2184,39 @@ a:focus-visible, button:focus-visible {
 		}
 		/* The map scales with its column as one drawing. Its widest rows
 		 * need about 35 times their font size beside its padding, and the
-		 * column is 0.45 of the stage. */
+		 * column is 0.45 of the stage. It fills the column's width, like
+		 * the intro above it. */
 		#widget-map {
 			grid-area: map;
-			align-self: center;
-			font-size: clamp(0.7rem, 1.25cqi - 2.5px, 0.95rem);
+			justify-self: stretch;
+			width: auto;
+			/* Its foot lines up with the scene panel's, so the two halves
+			 * close on one line. */
+			align-self: end;
+			/* It grows with the screen's height too, so its 17 or so lines
+			 * fit that row on a short laptop and fill it on a tall one.
+			 * Drawn mono breaks up below 12px, so that is its floor. */
+			font-size: clamp(0.75rem, min(1.25cqi - 2.5px, 2.1svh - 1px), 1.3rem);
+			gap: 0.65em 1.7em;
+			padding: 1.6em 1.8em 1.8em;
 		}
 		#scenes {
 			grid-area: scenes;
 			display: block;
 			position: relative;
+			container-type: size;
 			font-size: clamp(9px, 2svh, 17px);
 		}
-		#scenes > div {
+		#scenes > li {
 			position: absolute;
 			inset: 0;
 			min-height: 0;
+			/* A phone is about 38 of these tall with its scene's padding, so
+			 * it is sized from the panel it sits in, never cropped by it. */
+			font-size: min(1em, 2.5cqh);
 		}
 		[id^="scene-"][id$="-caption"] {
-			font-size: 0.78rem;
+			font-size: 0.875rem;
 		}
 		/* The map says it; the captions' widget lists stay for screen
 		 * readers, which read every scene in order. */
@@ -1132,7 +2237,7 @@ a:focus-visible, button:focus-visible {
 			grid-area: ticker;
 			gap: 0.4rem 1.8rem;
 		}
-		#ticker > a:not(#ticker-more) {
+		#ticker > a:not(#ticker-more, #ticker-skip) {
 			position: relative;
 			padding: 0.35rem 0;
 			font-size: 1.05rem;
@@ -1140,16 +2245,67 @@ a:focus-visible, button:focus-visible {
 		#ticker-more {
 			margin-left: auto;
 		}
-		#stage-progress {
+		#ticker > #ticker-skip {
+			display: inline-flex;
+			align-items: center;
+			min-height: 24px;
+			font-size: 0.875rem;
+			text-decoration: underline wavy var(--ember) 2px;
+			text-underline-offset: 0.3em;
+		}
+		/* The drawn rule starts half a rem inside its box: the box starts
+		 * that much outside the gutter, so the ink lines up with the list. */
+		#stage-progress,
+		#stage::after {
 			position: absolute;
-			left: var(--gutter);
-			right: var(--gutter);
-			bottom: 0.6rem;
+			left: calc(var(--gutter) - 0.5rem);
+			right: calc(var(--gutter) - 0.5rem);
+			bottom: 1.4rem;
 			height: 8px;
 			background: var(--ink);
 			opacity: 0.55;
+			-webkit-mask: url("/docs/_leptoskit/generated/rule-4.svg") center / 100%
+				100% no-repeat;
 			mask: url("/docs/_leptoskit/generated/rule-4.svg") center / 100% 100%
 				no-repeat;
+		}
+		/* The progress is drawn over a faint track of the whole rule, so its
+		 * first steps read as the start of a line, not a stray dash. */
+		#stage::after {
+			content: "";
+			pointer-events: none;
+			opacity: 0.15;
+		}
+	}
+}
+@supports (animation-timeline: view()) {
+	/* A short laptop (1366 by 657 inside the browser) has no room for the
+	 * intro's paragraph above the map; the title says enough, and steps
+	 * down with the screen's height so it never runs into the map's top
+	 * rule at 600px. */
+	@media (prefers-reduced-motion: no-preference) and (min-height: 600px) and
+			(max-height: 820px) and (min-width: 1181px) {
+		#site #stage-intro-description {
+			display: none;
+		}
+		/* Unless it fits above the map, a step smaller (landing.mjs
+		 * measures it): most laptops have the room. */
+		#site #tree[data-intro-fits] #stage-intro-description {
+			display: block;
+			font-size: 0.95rem;
+			line-height: 1.45;
+		}
+		#site #stage-intro-title {
+			font-size: clamp(2.25rem, 7.5svh, 3.5rem);
+		}
+	}
+	/* Where the stage doesn't pin, its scenes and the map's rows are at rest:
+	 * nothing follows a scroll that no longer drives them. */
+	@media (max-height: 599.98px),
+		(max-width: 1180px) and (max-height: 819.98px),
+		(max-width: 700px) {
+		#tree [data-lk-motion] {
+			animation: none;
 		}
 	}
 }
@@ -1167,46 +2323,163 @@ a:focus-visible, button:focus-visible {
 #studio-board {
 	position: relative;
 	display: grid;
-	grid-template-columns: 1.15fr 1fr;
+	/* Two even halves, the card's column grown to 32rem to fill its own:
+	 * at 0.75fr the code's pane was more than half empty paper beside
+	 * 36-column lines, and at 1.1fr the card's pane was. */
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	gap: 1px;
 	border-radius: var(--sk-wobbly-small);
 }
-#studio-board::after,
 #demo-card::after,
-[id^="feature-"]:not([id$="-icon"]):not([id$="-link"])::after,
-#ownership::after {
+[id^="feature-"]:not([id$="-icon"]):not([id$="-link"])::after {
 	content: "";
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-card-inset);
-	background: var(--ink);
-	opacity: 0.8;
+	/* One strength of line for every frame on the page, the stage's and
+	 * the map's too (--frame: softer in dark, as the docs'). */
+	background: var(--frame);
+	-webkit-mask: url("/docs/_leptoskit/generated/card-1.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/card-1.svg") center / 100% 100%
 		no-repeat;
+}
+/* Wide multi-panel boards use four independent 12px rough edges with trimmed
+ * corners at every viewport so the stroke weight stays uniform and crisp. */
+#studio-board::after,
+#ownership::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	inset: -6px;
+	background: var(--frame);
+	-webkit-mask:
+		var(--frame-top) center top / calc(100% - 10px) 12px no-repeat,
+		var(--frame-bottom) center bottom / calc(100% - 10px) 12px no-repeat,
+		var(--frame-left) left center / 12px calc(100% - 10px) no-repeat,
+		var(--frame-right) right center / 12px calc(100% - 10px) no-repeat;
+	mask:
+		var(--frame-top) center top / calc(100% - 10px) 12px no-repeat,
+		var(--frame-bottom) center bottom / calc(100% - 10px) 12px no-repeat,
+		var(--frame-left) left center / 12px calc(100% - 10px) no-repeat,
+		var(--frame-right) right center / 12px calc(100% - 10px) no-repeat;
+}
+#studio-board::after {
+	--frame-top: url("/docs/_leptoskit/generated/rule-1.svg");
+	--frame-bottom: url("/docs/_leptoskit/generated/rule-3.svg");
+	--frame-left: url("/docs/_leptoskit/generated/edge-2.svg");
+	--frame-right: url("/docs/_leptoskit/generated/edge-4.svg");
+}
+#ownership::after {
+	--frame-top: url("/docs/_leptoskit/generated/rule-2.svg");
+	--frame-bottom: url("/docs/_leptoskit/generated/rule-4.svg");
+	--frame-left: url("/docs/_leptoskit/generated/edge-1.svg");
+	--frame-right: url("/docs/_leptoskit/generated/edge-3.svg");
 }
 #source-panel {
 	padding: var(--space-card);
 	gap: 1.5rem;
-	border-radius: var(--sk-wobbly-small);
+	border-radius: 0;
 	background: var(--sk-paper-3);
 }
+/* On the sunken fill the quiet ink takes a step toward ink, as the
+ * install line's prompt does, so small mono text keeps a wide margin over
+ * 4.5:1. */
 #source-caption, #preview-caption {
-	color: var(--quiet);
+	color: color-mix(in oklch, var(--quiet) 72%, var(--ink));
 }
 #source-code {
+	display: block;
 	white-space: pre;
 	overflow-x: auto;
-	font: 0.82rem/1.85 var(--code);
+	overflow-y: hidden;
+	font: 0.86rem/1.6 var(--code);
 }
-#source-guide, #source-motion {
+/* The docs' token colours, so the source reads as code the way every
+ * block in the docs does, not as a grey wall of ink. */
+#source-code > span {
+	display: inline;
+	/* The renderer's reset gives every run `pre-wrap`, which wrapped a
+	 * phone's long lines back to the first column instead of scrolling. */
+	white-space: inherit;
+}
+#source-code > [data-tok="k"] {
+	color: var(--sk-tok-k);
+}
+#source-code > [data-tok="s"] {
+	color: var(--sk-tok-s);
+}
+#source-code > [data-tok="n"] {
+	color: var(--sk-tok-n);
+}
+#source-code > [data-tok="t"] {
+	color: var(--sk-tok-t);
+}
+#source-code > [data-tok="f"] {
+	color: var(--sk-tok-f);
+}
+#source-code > [data-tok="a"] {
+	color: var(--sk-tok-a);
+}
+#source-code > [data-tok="p"] {
+	color: var(--sk-quiet);
+}
+#source-guide, #source-motion, #edit-code {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
 	align-self: flex-start;
-	color: var(--quiet);
+	color: color-mix(in oklch, var(--quiet) 72%, var(--ink));
 	font-size: 0.95rem;
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
 }
-#source-guide {
+/* The links from the code share a row at the pane's foot (wrapping on a
+ * narrow pane), so the code's pane is no taller than the card's. */
+/* Short names, so the three hold one line beside a laptop's code. */
+#source-links {
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 0.75rem 1.5rem;
 	margin-top: auto;
+}
+/* The landing's one way to the same screens drawn by real native
+ * widgets is a button, not small print: ink on paper in the docs'
+ * secondary frame, at the foot of the pane (level with the source's last
+ * link) and at the note's left edge. */
+#preview-native {
+	position: relative;
+	align-self: flex-start;
+	margin-top: auto;
+	padding: 0.75rem 1.1rem;
+	background: var(--sk-paper);
+	color: var(--ink);
+	font-size: 0.95rem;
+	text-decoration: none;
+	transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+#preview-native::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	inset: var(--sk-box-inset);
+	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
+		no-repeat;
+	mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
+		no-repeat;
+}
+@media (hover: hover) {
+	#preview-native:hover {
+		background: color-mix(in srgb, var(--sk-sun) 26%, var(--sk-paper));
+		transform: translateY(-2px) rotate(-0.6deg);
+	}
+}
+#preview-native:active {
+	transform: translateY(1px) scale(0.98);
+}
+#preview-native > span {
+	flex-shrink: 1;
 }
 
 #source-head {
@@ -1220,27 +2493,55 @@ a:focus-visible, button:focus-visible {
 	align-items: flex-start;
 	gap: 0.6rem;
 }
+/* The two halves stack from the top alike: each caption, then the card
+ * or the code 24px under it, so a caption never floats apart from what it
+ * names. */
 #preview-panel {
 	padding: var(--space-card);
 	gap: 1.5rem;
-	justify-content: center;
-	border-radius: var(--sk-wobbly-small);
+	justify-content: flex-start;
+	border-radius: 0;
 	background: var(--sk-paper);
 }
-#preview-caption {
-	text-align: center;
-	justify-content: center;
+#live-demo {
+	margin-block: 0;
 }
+#preview-caption {
+	text-align: start;
+	justify-content: flex-start;
+}
+#preview-try {
+	white-space: nowrap;
+}
+/* Beside the code the card takes the pane's spare height (its button
+ * stays at its foot), so the pane's last line, the AppKit button, ends
+ * level with the code's links rather than under an empty band. */
 #live-demo {
 	width: 100%;
-	align-items: center;
+	flex: 1 0 auto;
+	align-items: flex-start;
 }
+#live-demo > #demo-card {
+	flex: 1 0 auto;
+}
+/* Taller than its words where it takes the pane's spare height, it
+ * centres them: the button pushed to its foot left a band of empty card
+ * between the words and the button. */
 #demo-card {
 	position: relative;
-	width: min(100%, 330px);
+	justify-content: center;
+	width: min(100%, var(--preview-column));
 	min-height: 350px;
 	background: var(--paper);
 	border-radius: var(--sk-wobbly-small);
+	/* Its rounded-2xl clip would cut the drawn frame's corners. */
+	clip-path: none;
+}
+/* The client's renderer gives each element it mounts the system font; the
+ * live card keeps the page's hand, as its server-drawn copy has. */
+#demo-card,
+#demo-card [data-lk-style] {
+	font-family: inherit;
 }
 #demo-mark {
 	width: 50px;
@@ -1266,66 +2567,240 @@ a:focus-visible, button:focus-visible {
 	color: var(--ember);
 	font: 700 1.2rem var(--code);
 }
+/* Notes of more than a line are read, so they take the prose's ink and
+ * 16px; the quiet ink is for one-line labels. */
 #demo-description {
-	color: var(--quiet);
-	font-size: 0.95rem;
-	line-height: 1.6;
+	color: var(--prose);
+	font-size: 1rem;
+	line-height: var(--leading-prose);
 }
 #demo-increment {
 	padding: 0.8rem 1rem;
-	margin-top: auto;
+	margin-top: 0.5rem;
 	width: 100%;
 	font-size: 0.95rem;
 }
-#demo-increment:disabled {
-	cursor: progress;
+/* Until the client arrives the button is drawn faded with a pencilled
+ * stripe, so a touch reader sees it isn't ready yet. */
+#demo-increment:is(:disabled, [aria-disabled="true"]) {
+	opacity: 0.7;
 }
-#preview-note {
-	max-width: 340px;
-	margin: 0 auto;
-	text-align: center;
-	color: var(--quiet);
-	font-size: 0.95rem;
-	line-height: 1.6;
+#demo-increment[aria-disabled="true"] {
+	cursor: progress;
+	background-image: repeating-linear-gradient(
+		-45deg,
+		transparent 0 8px,
+		color-mix(in srgb, var(--sk-ink) 10%, transparent) 8px 10px
+	);
+}
+#demo-increment:disabled {
+	cursor: not-allowed;
+}
+/* The caption and the note share the card's width and left edge, so the
+ * three read as one column, wide enough (25rem) for the caption on one
+ * line and a card that fills its pane rather than floating in it. The
+ * column starts at the pane's padding, as the code's does beside it, so
+ * the two captions share their line and their inset. */
+#preview-panel {
+	--preview-column: 32rem;
+}
+#preview-caption,
+#preview-note,
+#site #preview-nojs {
+	align-self: flex-start;
+	width: min(100%, var(--preview-column));
+	text-align: start;
+}
+#preview-note,
+#site #preview-nojs {
+	margin: 0;
+	color: var(--prose);
+	font-size: 1rem;
+	line-height: var(--leading-prose);
 }
 
 /* The journey and the foundations ----------------------------------------- */
 
 /* These follow sections on the same paper, which already end with a
  * section's space, so they only add their own below. */
-#workflow, #capabilities {
+#proof, #workflow, #capabilities {
 	width: min(1320px, 90%);
 	margin: 0 auto;
 	padding: 0 0 var(--space-section);
 	gap: var(--space-stack);
 }
-#workflow-intro, #capabilities-intro {
+#proof-intro, #workflow-intro, #capabilities-intro {
 	max-width: 680px;
 	gap: 1.25rem;
+}
+/* The steps sit right above the cards: they share the cards' columns. */
+/* Measured: how, then three figures from the benchmarks page under a
+ * drawn rule, the frameworks they were measured against, and how to read
+ * them. */
+#proof-figures {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 2rem var(--columns-gap);
+}
+[id^="proof-"][id$="-label"] {
+	color: var(--prose);
+	font-size: 1rem;
+	line-height: var(--leading-prose);
+}
+#proof-figures > li {
+	position: relative;
+	gap: 0.5rem;
+	padding-top: 1.4rem;
+}
+/* The figures share their lines too: a caption that wraps moves every
+ * comparison in the row down with it. */
+@supports (grid-template-rows: subgrid) {
+	#proof-figures > li {
+		display: grid;
+		grid-row: span 3;
+		grid-template-rows: subgrid;
+	}
+}
+#proof-figures > li::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: 9px;
+	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
+		no-repeat;
+	mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
+		no-repeat;
+}
+[id^="proof-"][id$="-value"] {
+	font-family: var(--display);
+	/* A step under the section titles at every width (on a phone too,
+	 * where the titles are 34-45px), so the figures never outrank the
+	 * section they sit in. */
+	font-size: clamp(1.9rem, 1rem + 2.6vw, 3rem);
+	line-height: 1;
+	letter-spacing: -0.02em;
+}
+/* The figures it was measured against give the value its meaning, so
+ * they are read in the text's own ink, nearest first. */
+[id^="proof-"][id$="-against"] {
+	color: var(--prose);
+	font: 0.9rem/1.5 var(--code);
+}
+#proof-caveat {
+	/* About 64 characters a line, as the docs' prose. */
+	max-width: 32.5rem;
+	color: var(--prose);
+	font-size: 1rem;
+	line-height: var(--leading-prose);
+}
+/* Under the figures' columns, how to read them takes the first two and
+ * its link the third, level with its first line, so no column of the
+ * grid stands empty under them. */
+@media (min-width: 900px) {
+	#proof {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		column-gap: var(--columns-gap);
+		align-items: start;
+	}
+	#proof-intro,
+	#proof-figures {
+		grid-column: 1 / -1;
+	}
+	#proof-caveat {
+		grid-row: 3;
+		grid-column: 1 / span 2;
+	}
+	/* Its words start on the caveat's first line: its tap padding sits
+	 * above them. */
+	#proof-link {
+		grid-row: 3;
+		grid-column: 3;
+		margin-top: -0.4rem;
+	}
+}
+#proof-link {
+	align-self: flex-start;
+	padding-block: 0.4rem;
+	font-size: 0.95rem;
+	text-decoration: underline wavy var(--ember) 2px;
+	text-underline-offset: 0.3em;
+}
+@media (max-width: 700px) {
+	#proof-figures {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }
 #workflow-steps {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 3rem;
+	gap: 3rem var(--columns-gap);
+}
+/* Side by side, the steps share their lines, as the figures do: a title
+ * that wraps moves the commands, descriptions, and links in the row down
+ * with it, so they stay level. */
+@supports (grid-template-rows: subgrid) {
+	@media (min-width: 60.01rem) {
+		#workflow-steps > li {
+			display: grid;
+			grid-row: span 6;
+			grid-template-rows: subgrid;
+			align-content: start;
+		}
+		#workflow-steps > li > :is([id$="-command"], [id$="-link"]) {
+			justify-self: start;
+		}
+		#workflow-steps > li > [id$="-link"] {
+			align-self: end;
+		}
+	}
 }
 [id^="step-0"][id$="-rule"] {
 	height: 9px;
 	background: var(--ember);
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-3.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-3.svg") center / 100% 100%
 		no-repeat;
 }
 [id^="step-0"][id$="-number"] {
 	font-family: var(--code);
 	color: var(--ember-text);
-	font-size: 0.8rem;
+	font-size: 0.8125rem;
 }
+/* The steps' and the feature cards' titles are one size of h3. */
 [id^="step-0"][id$="-title"] {
-	font-size: 1.7rem;
+	font-size: 1.6rem;
+}
+/* A step's command sits on the sunken fill, as the hero's install line. */
+[id^="step-0"][id$="-command"] {
+	display: flex;
+	flex-direction: row;
+	gap: 0.6rem;
+	align-items: baseline;
+	align-self: flex-start;
+	max-width: 100%;
+	padding: 0.4rem 0.8rem;
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-paper-3);
+	font: 0.875rem/1.5 var(--code);
+}
+[id^="step-0"][id$="-prompt"] {
+	color: color-mix(in oklch, var(--ember-text) 78%, var(--sk-ink));
+}
+[id^="step-0"][id$="-run"] {
+	flex-shrink: 1;
+	min-width: 0;
+	color: var(--sk-ink);
+	user-select: all;
 }
 [id^="step-0"][id$="-description"] {
-	color: var(--quiet);
-	font-size: 0.98rem;
-	line-height: 1.7;
+	color: var(--prose);
+	font-size: 1rem;
+	line-height: var(--leading-prose);
 }
 [id^="step-"][id$="-link"],
 [id^="feature-"][id$="-link"],
@@ -1340,7 +2815,30 @@ a:focus-visible, button:focus-visible {
 #capability-grid {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 1.75rem;
+	gap: var(--columns-gap);
+}
+/* The cards in a row share their lines: a title that wraps moves every
+ * body in its row down with it, and the links line up at the foot. */
+@supports (grid-template-rows: subgrid) {
+	#capability-grid {
+		grid-auto-rows: auto auto 1fr auto;
+	}
+	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
+		display: grid;
+		grid-row: span 4;
+		grid-template-rows: subgrid;
+		align-content: start;
+		gap: 1rem;
+		min-height: 0;
+	}
+	/* A one-line title sits on the same last line as a wrapped one beside
+	 * it, so the room it leaves is above it, under the label. */
+	[id^="feature-"] h3 {
+		align-self: end;
+	}
+	[id^="feature-"][id$="-link"] {
+		align-self: end;
+	}
 }
 [id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
 	position: relative;
@@ -1350,27 +2848,85 @@ a:focus-visible, button:focus-visible {
 	background-color: var(--sk-paper-2);
 	transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]):hover {
-	transform: translateY(-4px) rotate(-0.4deg);
+/* The whole card is its link's target, and it lifts only under a pointer
+ * that hovers (a tap leaves no card stuck in the air). */
+[id^="feature-"][id$="-link"] {
+	/* Static, so its stretched target spans the card, not the link. */
+	position: static;
 }
+[id^="feature-"][id$="-link"]::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+}
+/* The renderer dims a pressed link with a filter, which would make the link
+ * the box its stretched target fills: the target would shrink to the words
+ * between mousedown and mouseup, and a click off them would go nowhere. The
+ * card shows the press instead. */
+[id^="feature-"][id$="-link"]:active {
+	filter: none;
+}
+/* Every control shows its press the brand's way (a button moves onto its
+ * block): the renderer's dimming would turn a hovered coral button a
+ * washed-out pink that reads as disabled. */
+#site :is(a, button):active {
+	filter: none;
+}
+[id^="feature-"]:has(> [id$="-link"]:active) {
+	opacity: 0.85;
+}
+@media (hover: hover) {
+	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]):hover {
+		transform: translateY(-4px) rotate(-0.4deg);
+	}
+}
+/* A plain label names each feature, in the mono that labels machinery. */
 [id^="feature-"][id$="-icon"] {
-	font: 1.65rem var(--code);
-	color: var(--ember);
-	margin-bottom: 0.4rem;
+	width: max-content;
+	padding: 0.2rem 0.55rem;
+	border-radius: var(--sk-wobbly-small);
+	background: var(--paper);
+	color: var(--ember-text);
+	font: 0.875rem/1.5 var(--code);
+	letter-spacing: 0.08em;
 }
 [id^="feature-"] h3 {
 	font-size: 1.6rem;
 }
-[id^="feature-"] > span:not([id$="-icon"]) {
-	color: var(--quiet);
-	font-size: 0.98rem;
-	line-height: 1.7;
+[id^="feature-"] > p {
+	color: var(--prose);
+	font-size: 1rem;
+	line-height: var(--leading-prose);
 }
-#feature-motion {
-	background-color: color-mix(in srgb, var(--sk-coral) 11%, var(--paper));
+/* Every card has a faint tint of its own in light, and in dark takes a clean
+ * elevated aubergine surface with a subtle radial glow in `--hue`. */
+#feature-data {
+	--hue: 250;
+	background-color: color-mix(in oklch, var(--sk-sky) 12%, var(--paper));
 }
 #feature-live {
-	background-color: color-mix(in srgb, var(--sk-mint) 13%, var(--paper));
+	--hue: 180;
+	background-color: color-mix(in oklch, var(--sk-mint) 13%, var(--paper));
+}
+#feature-native {
+	--hue: 300;
+	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
+}
+#feature-identity {
+	--hue: 68;
+	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
+}
+#feature-motion {
+	--hue: 25;
+	background-color: color-mix(
+		in oklch,
+		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
+		var(--paper)
+	);
+}
+#feature-confidence {
+	--hue: 335;
+	background-color: color-mix(in oklch, var(--sk-pink) 12%, var(--paper));
 }
 
 /* Your cloud -------------------------------------------------------------- */
@@ -1378,7 +2934,7 @@ a:focus-visible, button:focus-visible {
 #cloud {
 	padding: var(--space-section) var(--gutter);
 	gap: var(--space-stack);
-	background: color-mix(in srgb, var(--sk-mint) 13%, var(--paper));
+	background: color-mix(in oklch, var(--sk-mint) 13%, var(--paper));
 }
 #cloud-intro {
 	max-width: 760px;
@@ -1397,16 +2953,18 @@ a:focus-visible, button:focus-visible {
 #ownership-customer {
 	border-right: 1px dashed var(--line);
 }
+/* A card's title, a little over the page's other card titles for the
+ * two tracks it offers, never a second section title under the first. */
 #ownership h3 {
-	font-size: clamp(1.9rem, 3vw, 2.6rem);
+	font-size: clamp(1.6rem, 1.2rem + 1.2vw, 2.2rem);
 	white-space: pre-line;
 	line-height: var(--sk-leading-display);
 }
-#ownership > div > span:not([id$="-label"]) {
-	color: var(--quiet);
+#ownership > div > p {
+	color: var(--prose);
 	max-width: 440px;
-	font-size: 0.98rem;
-	line-height: 1.75;
+	font-size: 1rem;
+	line-height: var(--leading-prose);
 }
 #ownership-customer-label, #ownership-managed-label {
 	color: var(--ember-text);
@@ -1414,8 +2972,88 @@ a:focus-visible, button:focus-visible {
 #cloud-note {
 	color: var(--quiet);
 	font-size: 0.95rem;
-	line-height: 1.75;
+	line-height: var(--leading-prose);
 	max-width: 740px;
+}
+/* Where the note is a link it looks like every other link here. */
+a#cloud-note {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
+	align-self: flex-start;
+	color: var(--ink);
+	text-decoration: underline wavy var(--ember) 2px;
+	text-underline-offset: 0.3em;
+}
+/* On a touch screen every control and standalone link gets at least a 44x44px
+ * target across all widths, without shifting surrounding lines. */
+@media (pointer: coarse) {
+	/* Far enough apart that their targets don't overlap. */
+	#hero-note {
+		row-gap: 1.4rem;
+	}
+	#nav a,
+	#nav-github,
+	#nav-theme,
+	#nav-start,
+	#nav-console {
+		display: inline-flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+	#nav-lettering {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+		margin-inline: 0;
+	}
+	#nav-theme {
+		width: 2.75rem;
+		height: 2.75rem;
+		margin-inline: 0;
+	}
+	#hero-release,
+	#hero-tour,
+	#hero-compare,
+	a#cloud-note,
+	#source-guide,
+	#source-motion,
+	#edit-code,
+	#ownership-customer-link,
+	#ownership-managed-link,
+	[id^="step-"][id$="-link"],
+	[id^="feature-"][id$="-link"],
+	#proof-link {
+		padding-block: 0.6rem;
+		margin-block: -0.6rem;
+		min-height: 2.75rem;
+	}
+	#footer-source,
+	#ticker-more,
+	#ticker > #ticker-skip {
+		display: inline-flex;
+		flex-direction: row;
+		align-items: center;
+		min-height: 2.75rem;
+		padding-block: 0.45rem;
+		margin-block: -0.35rem;
+	}
+	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+		padding-inline: 0.35rem;
+	}
+}
+/* On a touch tablet's pinned stage keep generous row-gap for 44px platform targets. */
+@media (pointer: coarse) and (min-width: 701px) {
+	#ticker {
+		row-gap: 0.6rem;
+	}
 }
 
 /* The end ----------------------------------------------------------------- */
@@ -1435,8 +3073,16 @@ a:focus-visible, button:focus-visible {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
-	font-size: clamp(2.6rem, 6vw, 5.7rem);
+	/* One step under the hero: the page's largest words stay its first. */
+	font-size: clamp(3rem, 4.6vw, 4.4rem);
 	line-height: var(--sk-leading-display);
+}
+/* Where the hero gives up a step on a short laptop, so does the closing
+ * title, to stay under it. */
+@media (min-width: 1181px) and (max-height: 940px) {
+	#start-title {
+		font-size: clamp(3rem, 4.2vw, 3.9rem);
+	}
 }
 /* Each line rises out of a slot that clips it, padded so the descenders
  * stay inside. */
@@ -1444,51 +3090,125 @@ a:focus-visible, button:focus-visible {
 	overflow: clip;
 	padding: 0 0.15em var(--sk-descender-room);
 }
-#start-line-2 {
-	color: var(--ember);
-}
 #start-actions {
 	justify-content: center;
 }
+/* The tagline sits under the lockup, on one line, and the links take the
+ * rest of the row, wrapping from the right edge, so neither squeezes the
+ * other at any width. */
 #footer {
 	position: relative;
 	display: grid;
-	grid-template-columns: auto 1fr auto;
-	gap: 2rem;
+	/* The links take their width; the lockup and tagline the rest, the
+	 * tagline wrapping there if a reader's wider spacing needs it (kept on
+	 * one line, it ran under the links). */
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 0.35rem 3rem;
 	align-items: center;
 	padding: 2rem var(--gutter);
 	font-size: 0.95rem;
 	color: var(--quiet);
 }
+#footer-brand {
+	grid-column: 1;
+	grid-row: 1;
+}
+#footer-tagline {
+	display: block;
+	grid-column: 1;
+	grid-row: 2;
+}
+#footer-tagline > span,
+#footer-source > span {
+	display: inline;
+}
+/* Where the tagline wraps, the link moves to the next line whole. */
+#footer-source {
+	display: inline-block;
+	max-width: 100%;
+}
+#footer-links {
+	grid-column: 2;
+	grid-row: 1 / span 2;
+	justify-self: end;
+}
 #footer::before {
 	content: "";
 	position: absolute;
 	pointer-events: none;
-	left: 0;
-	right: 0;
+	/* The header rule's insets. */
+	left: 0.5rem;
+	right: 0.5rem;
 	top: -6px;
 	height: 12px;
 	background: var(--ink);
 	opacity: 0.4;
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
 		no-repeat;
 }
 #footer-brand {
+	display: flex;
+	flex-direction: row;
+	gap: 0.5rem;
+	align-items: center;
 	font-family: var(--display);
 	font-size: 1.4rem;
 	color: var(--ink);
 }
-#footer-links {
-	display: flex;
-	flex-direction: row;
-	flex-wrap: wrap;
-	gap: 1.4rem;
+/* Beside the lockup the links are two even rows of five, so no link is
+ * ever left alone on a row of its own. */
+#footer-list {
+	display: grid;
+	grid-template-columns: repeat(5, max-content);
+	justify-content: end;
+	/* On one baseline, though "llms.txt" is set smaller in the code face. */
+	align-items: baseline;
+	gap: 0 1.75rem;
+}
+/* A file name is code: "llms.txt" in the sketch face reads "Ilms.txt". */
+#footer-llms {
+	font-family: var(--code);
+	font-size: 0.92em;
 }
 #footer-links a {
 	padding: 0.4rem 0;
 }
-#footer-links a:hover {
-	color: var(--ember);
+@media (hover: hover) {
+	#footer-links a:hover {
+		color: var(--ember-text);
+	}
+}
+/* 44px rows for a finger. */
+@media (pointer: coarse) {
+	#footer-links a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
+		min-width: 2.75rem;
+		padding-block: 0.4rem;
+	}
+}
+/* Below 72rem the links take a row of their own under the lockup. */
+@media (max-width: 72rem) {
+	#footer {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	#footer-links {
+		grid-column: 1;
+		grid-row: 3;
+		justify-self: start;
+		margin-top: 0.75rem;
+	}
+	#footer-list {
+		display: flex;
+		flex-direction: row;
+		flex-wrap: wrap;
+		justify-content: flex-start;
+		column-gap: 1.75rem;
+		row-gap: 0;
+	}
 }
 noscript {
 	display: block;
@@ -1506,6 +3226,12 @@ noscript {
 	#hero-fan {
 		scale: 0.75;
 	}
+	/* Three cards a row left 21 to 26 characters a line here; two keep
+	 * the cards' text at a readable measure. */
+	#capability-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-auto-rows: auto;
+	}
 }
 @media (max-width: 1000px) {
 	/* Here no column beside the copy can hold the fan, so it sits below the
@@ -1521,19 +3247,33 @@ noscript {
 		scale: none;
 	}
 	#source-code {
-		font-size: 0.72rem;
+		font-size: 0.86rem;
 	}
 	#capability-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
+		/* Three rows of two: each row's body takes its own tallest, not the
+		 * tallest of all six. */
+		grid-auto-rows: auto;
 	}
 	#workflow-steps {
 		gap: 1.8rem;
 	}
 }
+/* Three steps side by side need a laptop's width: on a tablet the columns
+ * held 22 characters a line and broke the commands, so the steps stack,
+ * at a reading measure, until about 960px. */
+@media (min-width: 701px) and (max-width: 60rem) {
+	#workflow-steps {
+		grid-template-columns: minmax(0, 1fr);
+		max-width: 40rem;
+		row-gap: 2.5rem;
+	}
+}
 @supports (animation-timeline: view()) {
 	/* Below this width the map's column could not hold it at a readable
 	 * size, so the stage stacks. */
-	@media (prefers-reduced-motion: no-preference) and (max-width: 1180px) {
+	@media (prefers-reduced-motion: no-preference) and (min-height: 820px) and
+			(min-width: 701px) and (max-width: 1180px) {
 		#stage {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: auto auto minmax(0, 1fr) auto;
@@ -1549,75 +3289,321 @@ noscript {
 		}
 		/* The title's lines run on as one paragraph, to leave the scenes
 		 * more of the screen. */
-		#stage-intro-title {
+		#site #stage-intro-title {
 			display: block;
-			font-size: clamp(1.7rem, 6.5vw, 2.6rem);
+			/* Capped where every other section title is on a tablet. */
+			font-size: clamp(1.7rem, 6.5vw, 2.8rem);
 		}
 		#stage-intro-title > span {
 			display: inline;
 		}
-		#stage-intro-description {
+		#site #stage-intro-description {
 			display: none;
 		}
+		/* As wide as its rows, with each column label over its column (at
+		 * the full width "Becomes, on" sat 320px to the right of the
+		 * widgets it names), and its code larger where there is room. */
 		#widget-map {
-			width: 100%;
+			width: max-content;
+			max-width: 100%;
 			padding: 0.8rem 1rem;
 			gap: 0.15rem 1rem;
-			font-size: 0.72rem;
+			font-size: clamp(0.75rem, 1.4vw, 0.95rem);
+		}
+		#widget-map > #map-head {
+			display: grid;
+			grid-template-columns: subgrid;
 		}
 		#scenes {
-			font-size: clamp(7px, 1.35svh, 12px);
+			font-size: clamp(7px, 1.35svh, 14px);
 		}
 		#ticker {
 			gap: 0.2rem 1rem;
 		}
-		#ticker > a:not(#ticker-more) {
+		#ticker > a:not(#ticker-more, #ticker-skip) {
 			font-size: 0.9rem;
 		}
 		#ticker-more {
 			display: none;
 		}
 	}
+	/* A tall tablet (1024 by 1366, 820 by 1180) has room for the paragraph
+	 * as well; at 1024px tall it took a third of the scenes' height. */
+	@media (prefers-reduced-motion: no-preference) and (min-height: 1150px) and
+			(min-width: 701px) and (max-width: 1180px) {
+		#site #stage-intro-description {
+			display: block;
+		}
+	}
+}
+/* Below 1366px one row can't hold the brand, seven links, three actions
+ * and "Get started" (or, at 200% zoom, a laptop's width), so the links drop
+ * to a second row, with "Get started" at its end. Two rows would hold too much
+ * of a small screen, so the top row scrolls away with the page: the header
+ * is sticky at minus the top row's height (--header-top), and --header-h is
+ * what stays in view, the links and "Get started". */
+@media (max-width: 85.37rem) {
+	:root {
+		--header-row: 2.75rem;
+		--header-pad: 0.75rem;
+		--header-gap: 0.5rem;
+		/* The gap stays in view above the links, so "Get started" never
+		 * touches the top edge. */
+		--header-top: calc(var(--header-pad) + var(--header-row));
+		--header-h: 3.65rem;
+	}
+	#header {
+		top: calc(-1 * var(--header-top));
+		grid-template-columns: minmax(0, 1fr) auto;
+		/* Tab keeps the wide layout's order, the markup's: the brand, the
+		 * links, the buttons and "Get started", down one column and then
+		 * the other. (reading-flow: grid-rows skipped controls in
+		 * Chromium.) */
+		grid-template-rows: var(--header-row) auto;
+		/* The links' fade ends clear of "Get started". */
+		gap: var(--header-gap) 1.25rem;
+		min-height: 0;
+		padding-top: var(--header-pad);
+		padding-bottom: 0.6rem;
+	}
+	/* A keyboard user tabbing into the top row brings it back into view,
+	 * rather than focusing controls above the screen. */
+	#header:has(#brand:focus-visible, #nav-github:focus-visible) {
+		top: 0;
+	}
+	/* The top row's buttons span the whole row, ending at the gutter, so
+	 * the second column is only as wide as "Get started" and the links
+	 * beside it keep the rest. */
+	#brand {
+		grid-column: 1;
+		grid-row: 1;
+	}
+	#header-actions {
+		grid-column: 1 / -1;
+		grid-row: 1;
+		justify-self: end;
+		gap: 1rem;
+	}
+	/* The links keep one row; where they don't fit it scrolls sideways,
+	 * fading at the edge that has more, and the current section's link
+	 * scrolls into sight (landing.mjs). The padding keeps focus rings
+	 * inside the scroller. */
+	#nav {
+		grid-column: 1;
+		grid-row: 2;
+		justify-self: stretch;
+		justify-content: flex-start;
+		flex-wrap: nowrap;
+		--nav-gap: 1.75rem;
+		gap: var(--nav-gap);
+		margin: -0.35rem;
+		padding: 0.35rem;
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+		/* A link brought into view stops clear of the fades, and a swipe
+		 * comes to rest on a whole link, never on half a word. */
+		scroll-padding-inline: 2.5rem;
+		scroll-snap-type: x proximity;
+		scrollbar-width: none;
+		white-space: nowrap;
+	}
+	#nav > a {
+		scroll-snap-align: start;
+	}
+	#nav::-webkit-scrollbar {
+		display: none;
+	}
+	#nav-console, #nav-start {
+		grid-column: 2;
+		grid-row: 2;
+		margin-left: 0;
+		/* As tall as the links beside it. */
+		padding-block: 0.5rem;
+	}
+}
+@property --nav-fade-start {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@property --nav-fade-end {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+/* From 701px the sticky row has room for the two display switches beside
+ * "Get started", so a reader can switch either anywhere on the page, as in
+ * the docs' bar, and they stay together: the actions give up their own box
+ * (`display: contents`), GitHub ends the top row alone, and plain lettering
+ * and the theme take a column each below, before "Get started". */
+@media (min-width: 701px) and (max-width: 85.37rem) {
+	#header {
+		grid-template-columns: minmax(0, 1fr) auto auto auto;
+	}
+	#header-actions,
+	#header-top {
+		display: contents;
+	}
+	#nav-github {
+		grid-column: 1 / -1;
+		grid-row: 1;
+		justify-self: end;
+	}
+	#nav-lettering,
+	#nav-theme {
+		grid-row: 2;
+		justify-self: end;
+		margin: 0;
+	}
+	#nav-lettering {
+		grid-column: 2;
+	}
+	#nav-theme {
+		grid-column: 3;
+	}
+	#nav-console, #nav-start {
+		grid-column: 4;
+	}
+}
+/* Each fade is at full width as soon as there is anything behind it, so
+ * a word at either edge always fades out rather than being cut. */
+@keyframes nav-fade {
+	0% {
+		--nav-fade-start: 0px;
+		--nav-fade-end: 2rem;
+	}
+	6% {
+		--nav-fade-start: 2rem;
+	}
+	94% {
+		--nav-fade-end: 2rem;
+	}
+	100% {
+		--nav-fade-start: 2rem;
+		--nav-fade-end: 0px;
+	}
+}
+/* On a phone the far edge fades over 2rem, so the next link visibly
+ * trails off into the row rather than looking cut at "Get started". */
+@keyframes nav-fade-narrow {
+	0% {
+		--nav-fade-start: 0px;
+		--nav-fade-end: 2rem;
+	}
+	6% {
+		--nav-fade-start: 1.25rem;
+	}
+	94% {
+		--nav-fade-end: 2rem;
+	}
+	100% {
+		--nav-fade-start: 1.25rem;
+		--nav-fade-end: 0px;
+	}
+}
+@supports (animation-timeline: scroll(self inline)) {
+	@media (max-width: 85.37rem) {
+		/* A row that doesn't scroll has no timeline, so no fade. */
+		#nav {
+			-webkit-mask-image: linear-gradient(
+				to right,
+				transparent,
+				#000 var(--nav-fade-start),
+				#000 calc(100% - var(--nav-fade-end)),
+				transparent
+			);
+			mask-image: linear-gradient(
+				to right,
+				transparent,
+				#000 var(--nav-fade-start),
+				#000 calc(100% - var(--nav-fade-end)),
+				transparent
+			);
+			animation: nav-fade linear both;
+			animation-timeline: scroll(self inline);
+		}
+	}
+}
+/* A tablet held upright: closer links let all six fit the row, closer
+ * still just above the phone breakpoint, where "Deploy" would otherwise
+ * slip under the fade; the gap opens again as soon as the row has room,
+ * so the stroke between pages and sections never sits in a cramped gap. */
+@media (min-width: 700.02px) and (max-width: 56.24rem) {
+	#nav {
+		--nav-gap: clamp(0.75rem, 10.6vw - 3.9rem, 1.25rem);
+		gap: var(--nav-gap);
+	}
+}
+/* On a short screen (a phone on its side, a laptop at 200% zoom) the
+ * header scrolls away with the page, as the docs' does: pinned, it would
+ * hold a sixth of the screen. */
+@media (max-height: 34rem) {
+	:root {
+		--header-h: 0rem;
+	}
+	#header {
+		position: relative;
+		top: auto;
+	}
 }
 @media (max-width: 700px) {
 	#header {
-		grid-template-columns: 1fr auto;
-		padding: 1rem 5%;
-		gap: 1rem;
+		padding-inline: 5%;
 	}
-	#nav-console {
-		grid-column: 2;
-		grid-row: 1;
-		padding: 0.65rem 0.8rem;
-		font-size: 0.8rem;
+	/* On a phone the switches are in the top row too (from 701px they are
+	 * in the row that stays), so focus on either brings that row back as
+	 * well. */
+	#header:has(#nav-lettering:focus-visible, #nav-theme:focus-visible) {
+		top: 0;
+	}
+	#header-actions {
+		font-size: 0.85rem;
+	}
+	#nav-console, #nav-start {
+		padding: 0.5rem 0.85rem;
+		/* 14px: the header's one call to action stays readable. */
+		font-size: 0.875rem;
 	}
 	#nav {
-		grid-column: 1 / -1;
-		grid-row: 2;
-		justify-content: space-between;
-		gap: 0.75rem;
+		--nav-gap: 1.25rem;
+		gap: var(--nav-gap);
 		font-size: 0.95rem;
 	}
+	/* On a phone the drawing comes straight after the two buttons, where
+	 * it peeks above the fold; the install line, the version and the links
+	 * close the hero under it. The copy's blocks join the hero's own
+	 * column for that, keeping their spacing. */
+	/* Its foot leaves room under the last link's wavy line before the
+	 * platform band's colour starts, as the wide hero does. */
 	#hero {
-		padding: 2.5rem 0 1rem;
-		gap: 0.5rem;
-	}
-	#hero-copy {
+		padding: 2.5rem 0 3rem;
 		gap: 1.25rem;
 	}
-	#hero-eyebrow {
-		font-size: 0.6rem;
+	#hero-copy {
+		display: contents;
 	}
-	#hero-title {
-		font-size: clamp(2.5rem, 12.5vw, 3.5rem);
+	#hero-fan {
+		order: 1;
+	}
+	#hero-install,
+	#hero-note {
+		order: 2;
+	}
+	#hero-eyebrow {
+		font-size: 0.9375rem;
+	}
+	#hero-copy {
+		--hero-size: clamp(2.5rem, 12.5vw, 3.5rem);
 	}
 	#hero-underline {
 		margin-top: -0.9rem;
 	}
 	#hero-description {
-		font-size: 1.05rem;
+		font-size: 1.125rem;
 	}
+	/* A narrower fan, so the outer cards stay inside the gutters. */
 	#hero-fan {
+		--spread: 0.62;
 		height: 340px;
 		font-size: 4.6px;
 	}
@@ -1626,23 +3612,36 @@ noscript {
 		top: 40px;
 		width: 7.8rem;
 		height: 10.4rem;
-		padding: 0.3rem 0.3rem 0;
+		padding: 0.3rem 0.3rem 0.3rem 1.25rem;
 	}
+	/* Each name runs down the strip of its card the next card leaves in
+	 * view, like a playing card's index, starting near the top edge with
+	 * tighter tracking so every platform name fits cleanly. */
 	#fan-cards [id$="-name"] {
-		height: 1.5rem;
-		font-size: 0.55rem;
+		position: absolute;
+		left: 0.14rem;
+		top: 0.5rem;
+		height: auto;
+		padding: 0;
+		font-size: 0.52rem;
+		letter-spacing: 0.02em;
+		line-height: 1;
+		writing-mode: vertical-rl;
 	}
 	#fan-tree {
-		left: calc(50% - 8.8rem);
+		left: 50%;
+		translate: -50% 0;
 		top: 150px;
-		width: 17.6rem;
+		width: min(18.2rem, 86vw);
 		padding: 0.8rem 0.9rem 0.9rem;
 	}
 	#fan-tree-code {
 		font-size: 0.75rem;
 	}
+	/* At most 2.8rem, a fifth under the phone hero's 3.5rem, so a section
+	 * title stays a step below the page's first words here too. */
 	#site h2 {
-		font-size: clamp(2.1rem, 9.5vw, 3.2rem);
+		font-size: clamp(2.1rem, 9.5vw, 2.8rem);
 	}
 	/* The map keeps the tree beside what it becomes by scaling as one
 	 * drawing: its widest row and padding come to about 31 times its font
@@ -1652,7 +3651,9 @@ noscript {
 		padding: 1.1em 1.3em 1.3em;
 		font-size: min(0.85rem, 2.7vw);
 	}
-	#widget-map [id$="-swap"] {
+	/* The calls' results indent under their call; the heading's platform
+	 * name lines up with its label. */
+	#widget-map [id$="-swap"]:not(#map-head-swap) {
 		padding-left: 1.6em;
 	}
 	#widget-map > #map-head {
@@ -1663,9 +3664,9 @@ noscript {
 		grid-template-columns: minmax(0, 1fr);
 	}
 	#source-code {
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		font-size: 0.75rem;
+		/* 13.76px, the docs' own phone code size: the page's main
+		 * message is never its smallest text. */
+		font-size: 0.86rem;
 	}
 	#workflow-steps {
 		grid-template-columns: minmax(0, 1fr);
@@ -1673,6 +3674,9 @@ noscript {
 	}
 	#capability-grid {
 		grid-template-columns: minmax(0, 1fr);
+		/* One card a row: a shared 1fr body row would give every card the
+		 * tallest card's body, padding the short ones. */
+		grid-auto-rows: auto;
 		gap: 1.25rem;
 	}
 	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
@@ -1685,55 +3689,893 @@ noscript {
 		border-right: 0;
 		border-bottom: 1px dashed var(--line);
 	}
-	#start-title {
-		font-size: clamp(2.3rem, 10.5vw, 3.4rem);
+	/* The closing words stay a step above the section titles on a phone,
+	 * as on a laptop, and still under the hero's ("#site h2" would set
+	 * them at the section titles' size). */
+	#site #start-title {
+		font-size: clamp(2.3rem, 11vw, 3.2rem);
+	}
+	/* Narrower slots, so "One good idea." holds one line from 360px to
+	 * 700px: with 0.15em each side it broke before "idea.". */
+	#start-title > span {
+		padding-inline: 0.05em;
 	}
 	#footer {
-		grid-template-columns: minmax(0, 1fr);
-		gap: 0.75rem;
+		row-gap: 0.35rem;
 		padding-top: 1.5rem;
 		padding-bottom: 1.5rem;
 	}
-}
-@supports (animation-timeline: view()) {
-	@media (prefers-reduced-motion: no-preference) and (max-width: 700px) {
-		#stage {
-			padding: 1.25rem 5% 1.75rem;
-		}
-		#stage-intro-eyebrow {
-			font-size: 0.6rem;
-		}
-		#widget-map {
-			gap: 0.1rem 0.6rem;
-			padding: 0.7rem 0.8rem;
-			font-size: 0.58rem;
-		}
-		/* Only the code style switch stays above the tree. */
-		#widget-map > #map-head {
-			padding-bottom: 0.4rem;
-			margin-bottom: 0.2rem;
-		}
-		#map-head-tree, #map-head-platforms {
-			display: none;
-		}
-		#widget-map [id$="-swap"] {
-			padding-left: 1.1rem;
-		}
-		#stage-progress {
-			bottom: 0.4rem;
-		}
+	#footer-tagline {
+		white-space: normal;
+	}
+	/* Two even columns of links instead of ragged rows. Each column takes
+	 * its share of the width at most, so wider letter and word spacing
+	 * wraps a link rather than pushing it past the gutter. */
+	#footer-list {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, max-content));
+		column-gap: 2.5rem;
+	}
+	#footer-links a {
+		overflow-wrap: anywhere;
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	html {
-		scroll-behavior: auto;
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
+		transition: none !important;
+		scroll-behavior: auto !important;
 	}
-	#fan-cards > a,
-	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]),
+}
+
+/* A phone's top row holds the brand, plain lettering and the theme;
+ * GitHub is in the footer. */
+@media (max-width: 30rem) {
+	#nav-github {
+		display: none;
+	}
+	#header-actions {
+		gap: 0.25rem;
+	}
+	/* 44px targets for a finger, side by side, never overlapping. */
+	#nav-lettering,
+	#nav-theme {
+		height: 2.75rem;
+		min-width: 2.75rem;
+		margin-inline: 0;
+	}
+	#nav-theme {
+		width: min(2.75rem, 44px);
+		min-width: min(2.75rem, 44px);
+		margin-right: -0.5rem;
+	}
+}
+@media (max-width: 25rem) {
+	#brand > span {
+		font-size: 1.2rem;
+	}
+	#nav-start {
+		padding-inline: 0.7rem;
+	}
+}
+@media (max-width: 380px) {
+	#hero-fan {
+		--spread: 0.52;
+	}
+}
+@media (max-width: 340px) {
+	#hero-fan {
+		--spread: 0.4;
+	}
+}
+/* On a phone closer links and a shorter fade show part of the next link
+ * past the edge of the row, and a platform brought into view stops clear
+ * of the sticky row of links. */
+@media (max-width: 700px) {
+	#scenes,
+	#scenes > li {
+		scroll-margin-top: 4.5rem;
+	}
+	/* The row runs to the screen's edges: its focus ring is drawn inside
+	 * it, or its sides would be off the screen. */
+	#scenes:focus-visible {
+		outline-offset: -4px;
+	}
+	/* The two actions stack here, at one width, so the pair doesn't read
+	 * ragged. */
 	#hero-primary,
-	#start-primary,
-	#demo-increment,
+	#hero-secondary {
+		min-width: 15rem;
+		justify-content: center;
+		text-align: center;
+	}
+	/* On a phone they run the column's width, as the install line and the
+	 * drawing under them do, so the block's right edge is one line. */
+	@media (max-width: 480px) {
+		#hero-primary,
+		#hero-secondary {
+			width: 100%;
+		}
+	}
+	/* A swipe always comes to rest with a whole link just past the left
+	 * fade, never on half a word. */
+	#nav {
+		--nav-gap: 1.25rem;
+		gap: var(--nav-gap);
+		animation-name: nav-fade-narrow;
+		scroll-snap-type: x mandatory;
+		scroll-padding-inline: 1.25rem;
+	}
+	/* The phone's row holds only the pages and Sections, which fit it, so
+	 * it wraps rather than scrolls: with a reader's wider letter and word
+	 * spacing a link takes a second line instead of hiding past the
+	 * edge (a row that doesn't scroll has no fade). */
+	#nav {
+		flex-wrap: wrap;
+		row-gap: 0;
+		overflow-x: visible;
+	}
+	/* Finger-high links and button, their words centred in them (each is
+	 * a column flex box, so it is justify-content that centres them, level
+	 * with the Sections button's). */
+	#nav a,
+	#nav-start,
 	#nav-console {
-		transition: none;
+		min-block-size: 2.75rem;
+		align-content: center;
+		justify-content: center;
+	}
+}
+/* Below 1152px the row can't hold all five sections beside the two
+ * switches and "Get started", so it holds the site's pages (Docs, Examples) and then
+ * Sections, a menu of all five: one place for them, rather than a row
+ * that drops one section at one width and two at another with no way to
+ * reach them. On a phone a row of eight that scrolled showed three links
+ * and part of a fourth, and even at 700px the sections showed half cut
+ * under the fade. */
+@media (max-width: 71.99rem) {
+	#nav > :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
+		display: none;
+	}
+}
+/* There the row ends on "Sections", a menu of this page's sections (and
+ * GitHub where the top row has no room for it): a button with a
+ * pen-drawn chevron, then its list, which landing.mjs makes a popover so
+ * it opens over the page, clear of the row's fades. Wider screens show
+ * the sections in the row, and without script the button is hidden. */
+#nav-sections,
+#nav-menu {
+	display: none;
+}
+@media (max-width: 71.99rem) {
+	#nav-sections {
+		display: flex;
+		flex-direction: row;
+		flex: none;
+		gap: 0.45rem;
+		align-items: center;
+		min-block-size: 2.75rem;
+		padding: 0.5rem 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		scroll-snap-align: start;
+	}
+	#nav-sections::after {
+		content: "";
+		width: 0.42rem;
+		height: 0.42rem;
+		margin-top: -0.2rem;
+		border-right: 2px solid currentColor;
+		border-bottom: 2px solid currentColor;
+		transform: rotate(45deg);
+		transition: transform 0.2s ease;
+	}
+	#nav-sections[aria-expanded="true"]::after {
+		margin-top: 0.25rem;
+		transform: rotate(225deg);
+	}
+	/* Its list hangs under the header from the button's left edge
+	 * (landing.mjs sets both), as a card on paper; where that would run
+	 * it past the page's gutter, it ends on the gutter, level with "Get
+	 * started" (at 0.75rem from the edge it ran 7px past the button). */
+	#nav-menu:popover-open {
+		position: fixed;
+		inset: var(--menu-top, 7rem) auto auto
+			clamp(5vw, var(--menu-left, 5vw), calc(100% - 16rem - 5vw));
+		display: flex;
+		flex-direction: column;
+		/* Wide enough for its longest entry, "Switch to the light theme". */
+		width: 16rem;
+		max-height: calc(100svh - var(--menu-top, 7rem) - 1rem);
+		overflow-y: auto;
+		margin: 0;
+		padding: 0.5rem 1.25rem;
+		border: 2px solid var(--ink);
+		border-radius: var(--sk-wobbly-small);
+		background: var(--paper);
+		color: var(--ink);
+		box-shadow: 5px 5px 0 var(--sk-sun);
+		font-size: 1rem;
+	}
+	/* In dark, the hero card's lit amber rather than full sun. */
+	:root[data-theme="dark"] #nav-menu:popover-open {
+		box-shadow: 5px 5px 0
+			color-mix(
+				in oklab,
+				color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
+				var(--paper)
+			);
+	}
+	@media (prefers-color-scheme: dark) {
+		:root:not([data-theme="light"]) #nav-menu:popover-open {
+			box-shadow: 5px 5px 0
+				color-mix(
+					in oklab,
+					color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
+					var(--paper)
+				);
+		}
+	}
+	/* Each link as wide as its words, so the current section's drawn
+	 * underline is under them, as in the row. */
+	#nav-menu a {
+		display: block;
+		width: fit-content;
+		min-block-size: 2.75rem;
+		align-content: center;
+		white-space: nowrap;
+	}
+	/* Examples is in the row, and GitHub in the top row, wherever there
+	 * is room. */
+	#nav-menu > #menu-examples {
+		display: none;
+	}
+	#nav-menu > #menu-repository {
+		margin-top: 0.35rem;
+		border-top: 1px dashed var(--line);
+		padding-top: 0.35rem;
+	}
+	/* The top row's switches, set as the links are, after a dashed rule
+	 * (GitHub's, where it is in the menu). Plain lettering shows a tick
+	 * when it is on. */
+	#nav-menu > button {
+		display: block;
+		width: fit-content;
+		min-block-size: 2.75rem;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: start;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	#nav-menu > #menu-lettering[aria-pressed="true"]::after {
+		content: "✓" / "";
+		margin-inline-start: 0.5rem;
+		color: var(--ember-text);
+	}
+}
+@media (min-width: 30.01rem) {
+	#nav-menu > #menu-repository {
+		display: none;
+	}
+	#nav-menu > #menu-lettering {
+		margin-top: 0.35rem;
+		border-top: 1px dashed var(--line);
+		padding-top: 0.35rem;
+	}
+}
+/* From 701px both switches stay in the sticky row (above), so the menu
+ * needs no copy of them. */
+@media (min-width: 701px) {
+	#nav-menu > :is(#menu-theme, #menu-lettering) {
+		display: none;
+	}
+}
+@media (scripting: none) {
+	#nav-sections {
+		display: none;
+	}
+	#nav > #nav-examples {
+		display: flex;
+	}
+}
+@media (scripting: none) and (min-width: 701px) {
+	#nav > :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
+		display: flex;
+	}
+}
+/* Under 414px the row's words are 14.4px and closer, so Docs, Examples
+ * and Sections stay whole beside "Get started"; under 375px Examples
+ * joins the menu. */
+@media (max-width: 25.85rem) {
+	#header {
+		column-gap: 0.7rem;
+	}
+	#nav {
+		--nav-gap: 0.5rem;
+		gap: var(--nav-gap);
+		font-size: 0.9rem;
+	}
+}
+@media (max-width: 23.4rem) {
+	#nav > #nav-examples {
+		display: none;
+	}
+	#nav-menu > #menu-examples {
+		display: block;
+	}
+}
+@media (max-width: 22.49rem) {
+	/* A shorter fade, so part of the next link always shows past the edge
+	 * of the row. */
+	#nav {
+		animation-name: nav-fade-narrow;
+	}
+	#brand-mark {
+		width: 1.9rem;
+		height: 1.9rem;
+	}
+	#nav-start {
+		padding-inline: 0.7rem;
+	}
+}
+
+/* A short phone (664px tall and less) closes the hero up, so its
+ * "Get started" is in the first screen under the two-row header. */
+@media (max-width: 700px) and (max-height: 760px) {
+	#hero {
+		padding-top: 1.5rem;
+		gap: 1rem;
+	}
+	#hero-copy {
+		--hero-size: clamp(2.25rem, min(12.5vw, 7svh), 3.5rem);
+	}
+}
+/* Compact 320x568 SE phones tighten hero spacing further so the primary CTA
+ * lands cleanly above the fold. */
+@media (max-width: 700px) and (max-height: 640px) {
+	#hero {
+		padding-top: 0.55rem;
+		gap: 0.65rem;
+	}
+	#hero-copy {
+		--hero-size: clamp(2.05rem, min(11vw, 6.2svh), 2.75rem);
+	}
+	#hero-description {
+		font-size: 1rem;
+		line-height: 1.45;
+	}
+	#hero-primary,
+	#hero-secondary {
+		padding: 0.75rem 1rem;
+	}
+}
+/* Phone landscape (e.g. 667x375): collapse the header into one compact
+ * non-sticky row so the hero gets the vertical room. */
+@media (max-height: 440px) and (min-width: 560px) {
+	:root {
+		--header-h: 0rem;
+	}
+	#header {
+		position: relative;
+		top: auto;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+		grid-template-rows: auto;
+		gap: 0.55rem;
+		padding-inline: 3.5%;
+		padding-block: 0.45rem;
+	}
+	#brand {
+		grid-column: 1;
+		grid-row: 1;
+	}
+	#brand > span {
+		font-size: 1.3rem;
+	}
+	#nav {
+		grid-column: 2;
+		grid-row: 1;
+		--nav-gap: 0.75rem;
+		gap: var(--nav-gap);
+	}
+	#header-actions {
+		grid-column: 3;
+		grid-row: 1;
+		display: flex;
+		gap: 0.35rem;
+	}
+	#header-top {
+		display: flex;
+		gap: 0.35rem;
+	}
+	#nav-github {
+		display: none;
+	}
+	#nav-lettering::after {
+		content: none;
+	}
+	#nav-start,
+	#nav-console {
+		grid-column: 4;
+		grid-row: 1;
+		padding-inline: 0.75rem;
+	}
+}
+/* On a phone the hero's sentence is 15px, over two lines; the drawn mono
+ * labels keep the 14px they have everywhere. */
+@media (max-width: 700px) {
+	#hero-eyebrow {
+		font-size: 0.9375rem;
+	}
+}
+
+/* Phones: the stage doesn't pin. Its six scenes sit in a row that swipes
+ * sideways, each a little narrower than the screen so the next one shows at
+ * the edge, with the platform names under the row to jump along it
+ * (landing.mjs marks the one in view). The map stacks each widget under
+ * its call, so its lettering keeps the docs' phone code size. */
+@media (max-width: 700px) {
+	#widget-map {
+		grid-template-columns: minmax(0, 1fr);
+		width: 100%;
+		gap: 0 0.6rem;
+		padding-top: 1.6em;
+		font-size: 0.86rem;
+	}
+	#widget-map > div > [id$="-call"] {
+		grid-column: 1;
+	}
+	#widget-map > div > [id^="map-row-"][id$="-swap"] {
+		grid-column: 1;
+		margin: 0 0 0.35rem 1.2em;
+	}
+	#scenes {
+		grid-template-columns: none;
+		grid-auto-flow: column;
+		grid-auto-columns: 86%;
+		gap: 0.9rem;
+		/* The devices are drawn in em, the widest 30em across, and a card's
+		 * room is about 77vw - 17px: 31em of it at every width, so the
+		 * sketch fits its card at 320px and grows with a wider phone. */
+		font-size: clamp(7px, calc(2.48vw - 0.6px), 11px);
+		margin-inline: calc(-1 * var(--gutter));
+		padding: 8px var(--gutter);
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+		scroll-snap-type: x mandatory;
+		scroll-padding-inline: var(--gutter);
+		scrollbar-width: none;
+	}
+	#scenes > li {
+		scroll-snap-align: start;
+	}
+	#ticker {
+		gap: 0.2rem 1.1rem;
+	}
+	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip) {
+		display: flex;
+		position: relative;
+		padding: 0.5rem 0;
+		font-size: 0.95rem;
+	}
+	#ticker [id^="ticker-"][id$="-ink"] {
+		display: none;
+	}
+	#ticker > a[aria-current="true"] [id$="-ink"] {
+		display: block;
+	}
+	/* The map above names each widget for the platform in view, so the
+	 * scene's sentence is for screen readers only here. */
+	[id^="scene-"][id$="-widgets"] {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	/* Clear of the names above, its finger-sized target included. */
+	#ticker-more {
+		flex-basis: 100%;
+		margin-top: 0.4rem;
+	}
+	@media (pointer: coarse) {
+		/* A short name ("iOS") is a 44px target: each name's target reaches
+		 * halfway into the gap on either side, never over its neighbour's. */
+		#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip)::before {
+			content: "";
+			position: absolute;
+			inset: 0 -0.55rem;
+		}
+		#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip) {
+			min-height: 2.75rem;
+			align-items: center;
+		}
+		#ticker-more {
+			margin-block: 0 -0.6rem;
+		}
+	}
+}
+/* Below 360px the longest call fits the map only at 12px, and its column
+ * labels take the mono's 12px floor too. */
+@media (max-width: 22.49rem) {
+	#widget-map,
+	#map-head-tree,
+	#map-head-becomes {
+		font-size: 0.75rem;
+	}
+	/* The eight names fit two rows, not three with one left alone; each
+	 * name's touch target still ends halfway into the narrower gap. */
+	#ticker {
+		column-gap: 0.85rem;
+	}
+	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip)::before {
+		inset-inline: -0.42rem;
+	}
+}
+/* The map names the platform in view in the row (landing.mjs sets
+ * data-on as the row moves). */
+@media (max-width: 700px) {
+	/* The names stack in one cell and only the one in view shows, so the
+	 * map keeps the size of its widest name and the row under it never
+	 * moves as the scenes swipe. */
+	#widget-map[data-on] [id$="-swap"] > span {
+		display: inline;
+		visibility: hidden;
+	}
+	#widget-map[data-on="web"] [id$="-swap"] > [id$="-web"],
+	#widget-map[data-on="ios"] [id$="-swap"] > [id$="-ios"],
+	#widget-map[data-on="android"] [id$="-swap"] > [id$="-android"],
+	#widget-map[data-on="macos"] [id$="-swap"] > [id$="-macos"],
+	#widget-map[data-on="windows"] [id$="-swap"] > [id$="-windows"],
+	#widget-map[data-on="linux"] [id$="-swap"] > [id$="-linux"],
+	#widget-map[data-on="terminal"] [id$="-swap"] > [id$="-terminal"],
+	#widget-map[data-on="harmonyos"] [id$="-swap"] > [id$="-harmonyos"] {
+		visibility: visible;
+	}
+}
+
+/* The live example's code keeps its shape at every width: it scrolls
+ * sideways rather than wrapping a Rust line back to the margin. */
+@media (max-width: 1180px) {
+	#source-code {
+		white-space: pre;
+		overflow-wrap: normal;
+		overflow-x: auto;
+		-webkit-mask-image: linear-gradient(
+			to right,
+			#000 calc(100% - 2rem),
+			transparent
+		);
+		mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+	}
+	/* Where the browser can, the fades follow the scroll like the row of
+	 * links': the right one goes at the end, a left one comes in once
+	 * anything is behind it. */
+	@supports (animation-timeline: scroll(self inline)) {
+		#source-code {
+			-webkit-mask-image: linear-gradient(
+				to right,
+				transparent,
+				#000 var(--nav-fade-start),
+				#000 calc(100% - var(--nav-fade-end)),
+				transparent
+			);
+			mask-image: linear-gradient(
+				to right,
+				transparent,
+				#000 var(--nav-fade-start),
+				#000 calc(100% - var(--nav-fade-end)),
+				transparent
+			);
+			animation: nav-fade linear both;
+			animation-timeline: scroll(self inline);
+		}
+	}
+	/* The fade would mask the focus ring too: while the code has the
+	 * keyboard's focus, the ring shows whole and the fade waits. */
+	#source-code:focus-visible {
+		-webkit-mask-image: none;
+		mask-image: none;
+	}
+}
+@media (max-width: 1000px) {
+	#studio-board {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* Text-only 200% zoom and WCAG 1.4.12 spacing compaction (landing.mjs sets
+ * these from actual computed root font-size and wrapping checks). */
+#header[data-unstick] {
+	position: relative;
+	top: auto;
+}
+#header[data-compact] {
+	grid-template-columns: minmax(0, 1fr) auto;
+	grid-template-rows: auto auto;
+	gap: 0.25rem 0.9rem;
+	min-height: 0;
+	padding-block: 0.35rem;
+}
+#header[data-compact] #brand {
+	grid-column: 1;
+	grid-row: 1;
+}
+#header[data-compact] #brand > span {
+	font-size: 1.3rem;
+}
+#header[data-compact] #header-actions {
+	grid-column: 2;
+	grid-row: 1;
+	display: flex;
+	gap: 0.65rem;
+}
+#header[data-compact] #header-top {
+	display: flex;
+	gap: 0.5rem;
+}
+#header[data-compact] :is(#nav-lettering, #nav-theme) {
+	margin-inline: 0;
+}
+#header[data-compact] #nav {
+	grid-column: 1;
+	grid-row: 2;
+	justify-self: stretch;
+	justify-content: flex-start;
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	gap: 0.9rem;
+	font-size: 0.9rem;
+	white-space: nowrap;
+}
+#header[data-compact] #nav a {
+	padding-block: 0.2rem;
+}
+#header[data-compact] #nav-start,
+#header[data-compact] #nav-console {
+	grid-column: 2;
+	grid-row: 2;
+	margin-left: 0;
+	padding: 0.35rem 0.65rem;
+	font-size: 0.85rem;
+}
+#header[data-compact="menu"]
+	#nav
+	> :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
+	display: none;
+}
+#header[data-compact="menu"] #nav-sections {
+	display: flex;
+	flex-direction: row;
+	flex: none;
+	gap: 0.4rem;
+	align-items: center;
+	padding: 0.2rem 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+#header[data-compact="menu"] #nav-sections::after {
+	content: "";
+	width: 0.38rem;
+	height: 0.38rem;
+	margin-top: -0.15rem;
+	border-right: 2px solid currentColor;
+	border-bottom: 2px solid currentColor;
+	transform: rotate(45deg);
+}
+#header[data-compact="menu"] #nav-sections[aria-expanded="true"]::after {
+	margin-top: 0.2rem;
+	transform: rotate(225deg);
+}
+#header[data-compact="menu"] #nav-menu:popover-open {
+	position: fixed;
+	inset: var(--menu-top, 5rem) auto auto
+		clamp(5vw, var(--menu-left, 5vw), calc(100% - 14rem - 5vw));
+	display: flex;
+	flex-direction: column;
+	width: min(16rem, 90vw);
+	max-height: calc(100svh - var(--menu-top, 5rem) - 1rem);
+	overflow-y: auto;
+	margin: 0;
+	padding: 0.5rem 1rem;
+	border: 2px solid var(--ink);
+	border-radius: var(--sk-wobbly-small);
+	background: var(--paper);
+	color: var(--ink);
+	box-shadow: 5px 5px 0 var(--sk-sun);
+	font-size: 0.9rem;
+}
+#header[data-compact="menu"] #nav-menu a,
+#header[data-compact="menu"] #nav-menu > button {
+	display: block;
+	width: fit-content;
+	padding: 0.35rem 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+#header[data-nav-crowded] #nav {
+	--nav-gap: 0.7rem;
+	gap: var(--nav-gap);
+}
+#header[data-nav-crowded] #nav > #nav-examples {
+	display: none;
+}
+#header[data-nav-crowded] #nav-menu > #menu-examples {
+	display: block;
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+	#site h1,
+	#site h2 {
+		font-weight: 700;
+	}
+	#site h3 {
+		font-weight: 650;
+	}
+}
+
+/* Windows contrast themes drop masks and backgrounds: hide every masked
+ * decorative frame so none turn into solid CanvasText slabs, keep actions
+ * and cards cleanly bordered, and hide the colour-only fan drawing. */
+@media (forced-colors: active) {
+	#header::after,
+	#footer::before,
+	#hero-underline,
+	#studio-board::after,
+	#demo-card::after,
+	#widget-map::after,
+	#scenes > li::after,
+	#ownership::after,
+	#fan-tree::after,
+	#preview-native::after,
+	#proof-figures > li::before,
+	[id^="step-0"][id$="-rule"],
+	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"])::after,
+	#hero-primary::after,
+	#hero-secondary::after,
+	#start-primary::after,
+	#demo-increment::after,
+	#nav-console::after,
+	#nav-start::after,
+	#nav a::after,
+	[id^="ticker-"][id$="-ink"],
+	#stage-progress,
+	#stage::after {
+		display: none !important;
+	}
+	#header {
+		border-bottom: 1px solid CanvasText;
+	}
+	#footer {
+		border-top: 1px solid CanvasText;
+	}
+	#hero {
+		grid-template-columns: minmax(0, 44rem);
+	}
+	#hero-line-3 {
+		padding-bottom: 0.12em;
+		border-bottom: 3px solid CanvasText;
+	}
+	#studio-board,
+	#demo-card,
+	#widget-map,
+	#scenes > li,
+	#ownership,
+	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
+		border: 2px solid CanvasText;
+		border-radius: 0;
+	}
+	#site [data-code],
+	[id^="step-0"][id$="-command"],
+	[id^="feature-"][id$="-icon"] {
+		border: 1px solid CanvasText;
+	}
+	#proof-figures > li {
+		border-top: 2px solid CanvasText;
+	}
+	#hero-primary,
+	#hero-secondary,
+	#start-primary,
+	#nav-start,
+	#nav-console,
+	#demo-increment,
+	#preview-native,
+	#hero-install {
+		border: 2px solid ButtonText;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	#hero-install-copy[data-copied] {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+	}
+	#hero-fan {
+		display: none;
+	}
+	/* The drawn underline of the section in view is a mask, which forced
+	 * colours drop: a real underline stands in. */
+	#nav a[aria-current],
+	#ticker > a[aria-current="true"] {
+		text-decoration: underline 2px;
+		text-underline-offset: 0.35em;
+	}
+	/* Plain lettering's wash is dropped here: a Highlight edge says it is
+	 * on. */
+	#nav-lettering[aria-pressed="true"] {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
+}
+
+/* Wide screens: a section's description sits beside its title, on the
+ * title's last line, instead of under it with half the row left empty. */
+@media (min-width: 70rem) {
+	#studio-intro,
+	#proof-intro,
+	#workflow-intro,
+	#capabilities-intro,
+	#cloud-intro {
+		display: grid;
+		/* The cards' three columns: the title takes two, the description
+		 * the third, so it starts on the edge of the cards below. */
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		column-gap: var(--columns-gap);
+		/* The description's last line sits on the title's last baseline,
+		 * not on the bottom of its box. */
+		align-items: last baseline;
+		max-width: none;
+	}
+	/* The benchmarks' description says how they were measured, longer
+	 * than the others: in the third column it ran six lines of under 40
+	 * characters, so it goes under the title instead, across the title's
+	 * two columns at a reading measure. */
+	#site #proof-intro {
+		align-items: start;
+	}
+	#site #proof-intro-description {
+		grid-column: 1 / span 2;
+		grid-row: 3;
+		max-width: 35em;
+		padding-bottom: 0;
+	}
+	#studio-intro-title,
+	#proof-intro-title,
+	#workflow-intro-title,
+	#capabilities-intro-title,
+	#cloud-intro-title {
+		grid-column: 1 / span 2;
+	}
+	#studio-intro-eyebrow,
+	#proof-intro-eyebrow,
+	#workflow-intro-eyebrow,
+	#capabilities-intro-eyebrow,
+	#cloud-intro-eyebrow {
+		grid-column: 1 / -1;
+	}
+	#studio-intro-description,
+	#proof-intro-description,
+	#workflow-intro-description,
+	#capabilities-intro-description,
+	#cloud-intro-description {
+		grid-column: 3;
+		grid-row: 2;
+		padding-bottom: 0.9rem;
 	}
 }

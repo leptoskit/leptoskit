@@ -1,6 +1,8 @@
-# Motion
+# Scroll and entrance motion
 
 Movement tells people what changed and where to look: a card that rises as it scrolls into view, a list whose items fall in one after another, a count that pops when it goes up. On the web that usually means hand-written keyframes, a scroll listener, and a check for people who ask for less motion, kept in step with the markup by hand.
+
+> [!TIP] **Motion or Animations?** Motion runs on the web only today: native apps show its elements at rest. For springs, transitions, and entering and exiting animations that also run on iOS, macOS, and Android, see [Animations](32-animations.md).
 
 In leptoskit, motion is part of the element. You describe the poses an element moves between and what drives the movement, and the renderer writes the rest:
 
@@ -89,7 +91,9 @@ A `Spring` moves like a weight on a spring instead of following a curve. Choose 
 To play an enter motion again, give it a new `key`. A counter can pass its count, so every press pops the number once:
 
 ```rust,ignore
-let pop = Motion::enter(Pose::new().scale(1.35)).spring(Spring::BOUNCY).key(count);
+let pop = Motion::enter(Pose::new().scale(1.35))
+	.spring(Spring::BOUNCY)
+	.key(count);
 ```
 
 ## Staggering

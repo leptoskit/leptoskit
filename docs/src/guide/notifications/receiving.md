@@ -1,6 +1,8 @@
 # Receiving on the device
 
-A push that only shows a banner leaves your app guessing. This page shows how your code learns which notification was tapped, what arrived while the app was open, and what a silent data message said, and how to tell the service that a person opened a notification so the send's report can count it. It applies to iOS, macOS, Android, and the web. Windows, Linux, and the terminal receive no push, so there is nothing to receive there.
+A push that only shows a banner leaves your app guessing.
+
+This page shows how your code learns which notification was tapped, what arrived while the app was open, and what a silent data message said, and how to tell the service that a person opened a notification so the send's report can count it. It applies to iOS, macOS, Android, and the web. Windows, Linux, and the terminal receive no push, so there is nothing to receive there.
 
 ## Know what was tapped and what arrived
 
@@ -107,7 +109,7 @@ Use one receiver for the life of the app: what the first one has taken, a second
 
 ### What each platform does
 
-|                | Shown while the app is open                   | Tap while the app is running | Tap that starts the app                            | Action button                                               | Data message |
+| Platform       | Shown while the app is open                   | Tap while the app is running | Tap that starts the app                            | Action button                                               | Data message |
 | -------------- | --------------------------------------------- | ---------------------------- | -------------------------------------------------- | ----------------------------------------------------------- | ------------ |
 | iOS, macOS     | Banner, list entry, sound, and badge; `Shown` | `Opened`                     | `Opened`, `launched`                               | `Opened` with `action`, once the app registers the category | `Data`       |
 | Android        | Posted by the plugin; `Shown`                 | `Opened`                     | `Opened`, `launched`                               | Not sent                                                    | `Data`       |

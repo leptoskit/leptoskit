@@ -28,6 +28,16 @@ pub fn book() -> PathBuf {
 	Path::new(env!("CARGO_MANIFEST_DIR")).join("../src")
 }
 
+/// The release the docs describe: the workspace's version without its
+/// patch number, such as `0.4`, as the landing page shows it.
+fn release() -> &'static str {
+	let version = env!("CARGO_PKG_VERSION");
+	version
+		.match_indices('.')
+		.nth(1)
+		.map_or(version, |(at, _)| &version[..at])
+}
+
 /// The leptoskit site for the book in `root`.
 pub fn site(root: impl Into<PathBuf>) -> Site {
 	let mut site = Site::new(root)
@@ -37,8 +47,8 @@ pub fn site(root: impl Into<PathBuf>) -> Site {
 		)
 		.url(URL)
 		.repository(REPOSITORY)
+		.version(release())
 		.edit_url(format!("{REPOSITORY}/edit/main/docs/src/{{path}}"))
-		.logo("assets/logo-light.svg", "assets/logo-dark.svg")
 		.favicon("assets/mark.svg")
 		.social_image("https://f002.backblazeb2.com/file/leptoskit/docs/social.png")
 		.stylesheet("theme/leptoskit.css")
@@ -46,6 +56,10 @@ pub fn site(root: impl Into<PathBuf>) -> Site {
 		.stylesheet("theme/play.css")
 		.script("theme/play.js")
 		.external_fonts(false)
+		// The Latin subsets the first screen draws in, fetched beside the
+		// stylesheets instead of after them, so text never waits on them.
+		.preload_font("assets/fonts/skribble/SkribbleNotoSketch-Latin.woff2")
+		.preload_font("assets/fonts/skribble/SkribbleMonoPlayful-Latin.woff2")
 		.components(components());
 
 	for (name, bytes) in ink::files() {
@@ -57,8 +71,10 @@ pub fn site(root: impl Into<PathBuf>) -> Site {
 
 /// The built-in components and the ones only these docs use:
 ///
-/// - `<Hero start="…">` opens the home page: the mark, whose mint piece lands
-///   as the page loads, beside the Markdown it wraps and a call to action.
+/// - `<Hero start="…" next="…" next-label="…">` opens the home page: the
+///   mark, whose mint piece lands as the page loads, beside the Markdown it
+///   wraps, a call to action, and a second link (the source on GitHub
+///   unless `next` names another page).
 /// - `<Gallery>` holding `<Shot src="…" alt="…" title="…" wide>`: rendered
 ///   screens with captions.
 /// - `<Play app="…" title="…" description="…" start="?…" width="…" height="…"
@@ -74,7 +90,14 @@ pub fn components() -> Components {
 			let start = props
 				.url("start")
 				.ok_or_else(|| PropError::new("<Hero> needs a `start` link"))??;
-			Ok(hero(start, children))
+			let next = match props.url("next").transpose()? {
+				Some(href) => Some((
+					href,
+					leptoskit_docs::smart_quotes(props.require("next-label")?),
+				)),
+				None => None,
+			};
+			Ok(hero(start, next, children))
 		})
 		.with("Gallery", |_props, children| {
 			Ok(html::div().class("lk-gallery").child(children()).into())
@@ -97,12 +120,25 @@ pub fn components() -> Components {
 				.url("src")
 				.ok_or_else(|| PropError::new("<Logo> needs a `src` image"))??;
 			let label = props.require("label")?;
+			let alt = props.require("alt")?;
 			let ink = props.parse("ink")?.unwrap_or(false);
-			Ok(logo(src, label, ink))
+			Ok(logo(src, label, alt, ink))
 		})
 }
 
-fn hero(start: String, children: Children) -> HtmlNode {
+/// The arrow every call to action on the site ends with: `→` stays on the
+/// site, `↗` leaves it. Hidden from screen readers, which hear the words
+/// alone.
+fn arrow(external: bool) -> HtmlElement {
+	html::span()
+		.attr("aria-hidden", "true")
+		.text(if external { "\u{a0}↗" } else { "\u{a0}→" })
+}
+
+fn hero(start: String, next: Option<(String, String)>, children: Children) -> HtmlNode {
+	let (next, label) =
+		next.unwrap_or_else(|| (REPOSITORY.to_owned(), "Source on GitHub".to_owned()));
+	let external = next.starts_with("http");
 	html::section()
 		.class("lk-hero")
 		.child(
@@ -122,13 +158,15 @@ fn hero(start: String, children: Children) -> HtmlNode {
 						html::a()
 							.attr("href", start)
 							.class("lk-button lk-button-primary")
-							.text("Get started"),
+							.text("Get started")
+							.child(arrow(false)),
 					)
 					.child(
 						html::a()
-							.attr("href", REPOSITORY)
+							.attr("href", next)
 							.class("lk-button")
-							.text("Source on GitHub"),
+							.text(label)
+							.child(arrow(external)),
 					),
 			),
 		)
@@ -140,7 +178,7 @@ fn shot(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> {
 		.url("src")
 		.ok_or_else(|| PropError::new("<Shot> needs a `src` image"))??;
 	let alt = props.require("alt")?;
-	let title = props.require("title")?;
+	let title = leptoskit_docs::smart_quotes(props.require("title")?);
 	let wide = props.parse("wide")?.unwrap_or(false);
 	let (width, height) = if wide {
 		("1200", "800")
@@ -207,7 +245,8 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 			"`start=\"{start}\"` on <Play> must be a query string such as `?screen=chat`"
 		)));
 	}
-	let title = props.require("title")?;
+	let raw_title = props.require("title")?;
+	let title = leptoskit_docs::smart_quotes(raw_title);
 	let description = props.require("description")?;
 
 	let width = props.parse::<u32>("width")?.unwrap_or(PHONE.0);
@@ -220,11 +259,11 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 	}
 
 	let native = props.url("native").transpose()?;
-	let bar = player_bar(title, native.is_some());
+	let bar = player_bar(&title, native.is_some());
 
 	let id = format!(
 		"lk-play-{}",
-		title
+		raw_title
 			.chars()
 			.map(|character| {
 				if character.is_ascii_alphanumeric() {
@@ -243,7 +282,7 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 	};
 
 	let stage = player_stage(PlayerStage {
-		title,
+		title: &title,
 		description,
 		description_id: &description_id,
 		source: format!("{}/{}/{start}", play::DIRECTORY, example.name),
@@ -253,19 +292,47 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 		native,
 	});
 
+	// The figure is named by its title alone: the whole caption would read
+	// the description twice, once here and once from the frame.
+	let title_id = format!("{id}-title");
+	// A keyboard can pass the app by: a gallery's apps were 75 tab stops,
+	// one alone 38. The link leads to the caption, after the app.
+	let end_id = format!("{id}-end");
 	Ok(html::figure()
 		.id(id)
+		.attr("aria-labelledby", &title_id)
 		.attr("data-lk-play", "")
 		.attr("data-width", width.to_string())
 		.attr("data-height", height.to_string())
-		.attr("style", format!("--lk-play-width: {width}px;"))
+		// The ratio lets play.css narrow a phone-shaped device when its
+		// height is capped, so the frame hugs the screen.
+		.attr(
+			"style",
+			format!("--lk-play-width: {width}px; --lk-play-ratio: {width} / {height};"),
+		)
 		.class(class)
+		.child(
+			html::a()
+				.attr("href", format!("#{end_id}"))
+				.class("lk-play-skip")
+				.text(format!("Skip past the {title} example")),
+		)
 		.child(html::div().class("lk-play-device").child(bar).child(stage))
 		.child(
 			html::figcaption()
-				.child(html::strong().text(title))
+				.id(end_id)
+				.attr("tabindex", "-1")
+				.child(html::strong().id(title_id).text(title))
 				.text(" ")
-				.child(html::span().id(description_id).text(description))
+				// The description is for `aria-describedby` and the
+				// screenshot's alt text; the caption's own words say the
+				// rest, so it isn't shown twice.
+				.child(
+					html::span()
+						.id(description_id)
+						.class("lk-visually-hidden")
+						.text(description),
+				)
 				.text(" ")
 				.child(children()),
 		)
@@ -427,14 +494,16 @@ fn swatch(name: &str, color: &str) -> HtmlNode {
 		.into()
 }
 
-fn logo(src: String, label: &str, ink: bool) -> HtmlNode {
+/// A logo file on the brand page: on that page the logos are the content,
+/// so each says what it shows (`alt`), and its caption names its file.
+fn logo(src: String, label: &str, alt: &str, ink: bool) -> HtmlNode {
 	html::figure()
 		.class(if ink {
 			"lk-logo-tile lk-on-ink"
 		} else {
 			"lk-logo-tile"
 		})
-		.child(html::img().attr("src", src).attr("alt", ""))
+		.child(html::img().attr("src", src).attr("alt", alt))
 		.child(html::figcaption().text(label))
 		.into()
 }

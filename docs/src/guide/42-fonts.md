@@ -1,6 +1,8 @@
 # Fonts
 
-An app's typeface carries much of its look, and a browser loads one from a stylesheet. A phone app has no stylesheet: the font has to ship inside the app, and iOS, Android, and macOS each register and draw a bundled font in their own way. Put the font files in your project's `assets/` folder, name them once in `leptoskit.toml`, and choose a family with the same `font-[var(--name)]` class on every platform.
+An app's typeface carries much of its look, and a browser loads one from a stylesheet.
+
+A phone app has no stylesheet: the font has to ship inside the app, and iOS, Android, and macOS each register and draw a bundled font in their own way. Put the font files in your project's `assets/` folder, name them once in `leptoskit.toml`, and choose a family with the same `font-[var(--name)]` class on every platform.
 
 ## Bundle a font
 

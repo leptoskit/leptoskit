@@ -16,7 +16,7 @@ my_app/
 ├── leptoskit.toml          [l10n]
 ├── locales/
 │   ├── en.arb              the template: every message, with its placeholders
-│   ├── pt-BR.arb           a translation; messages it leaves out fall back to en
+│   ├── pt-BR.arb           a translation; missing messages fall back to en
 │   └── ar.arb
 └── src/
     ├── lib.rs              mod l10n;
@@ -190,7 +190,9 @@ pub fn Cart(count: RwSignal<i64>) -> Element {
 	let l10n = use_l10n();
 	View()
 		.class("gap-2 p-4")
-		.child(Text(move || l10n.app_title()).class("text-2xl font-bold"))
+		.child(
+			Text(move || l10n.app_title()).class("text-2xl font-bold"),
+		)
 		.child(Text(move || l10n.greeting("Ana")))
 		.child(Text(move || l10n.cart_items(count.get())))
 }

@@ -1,6 +1,10 @@
 # Animations
 
-A menu that fades in, a card that springs back after a drag, a spinner: animations make an interface feel responsive. On native platforms your interface runs as a Wasm guest in an interpreter, and computing every frame there would stutter whenever the guest is busy. So leptoskit doesn't do that. You describe an animation once, as part of a widget's properties, and the platform runs it on its own compositor: Core Animation on macOS and iOS, the Android animation framework, and CSS transitions and animations in the browser. This is how React Native Reanimated runs animations on the UI thread instead of in JavaScript.
+A menu that fades in, a card that springs back after a drag, a spinner: animations make an interface feel responsive.
+
+On native platforms your interface runs as a Wasm guest in an interpreter, and computing every frame there would stutter whenever the guest is busy. So leptoskit doesn't do that. You describe an animation once, as part of a widget's properties, and the platform runs it on its own compositor: Core Animation on macOS and iOS, the Android animation framework, and CSS transitions and animations in the browser. This is how React Native Reanimated runs animations on the UI thread instead of in JavaScript.
+
+> [!TIP] **Animations or Motion?** This chapter's API (`leptoskit::native::animation` and Tailwind transitions) runs on iOS, macOS, Android, and the web. For scroll-driven timelines, entrances as elements come into view, and staggered children, which run on the web only, see [Scroll and entrance motion](32-motion.md).
 
 The quickest way in is Tailwind. This drawer slides and fades into place whenever `open` changes, and its spinner turns until the content arrives:
 
@@ -80,14 +84,12 @@ If you know Reanimated, the pieces map like this:
 | `exiting={SlideOutLeft}`          | `.exiting(Presence::slide(Edge::Left))`               |
 | `layout={LinearTransition}`       | `.layout_transition(Curve::DEFAULT)`                  |
 
-> [!TIP] **Animations vs. Motion:** Use this API (`leptoskit::native::animation` + Tailwind transitions) for **cross-platform** compositor animations on iOS, macOS, Android, and Web. For **web-specific** scroll-driven timelines, viewport-entry choreography, and container staggering, see [Motion](32-motion.md).
-
 Every value is checked before it reaches the platform. Durations and delays are capped at a minute, numbers that aren't finite are dropped, and a sequence keeps at most sixteen keyframes.
 
 ## What each platform does
 
 - On **iOS, macOS, and Android**, a widget animating out is drawn above its former siblings until it is gone.
-- **iOS and macOS** run everything on Core Animation, with springs as real `CASpringAnimation`s. A transition or an entering or exiting animation that turns a widget more than half a turn takes the shorter way around. Keyframes turn as far as they say. Text color changes don't animate; background and border colors do.
+- **iOS and macOS** run everything on Core Animation, with springs as real `CASpringAnimation` objects. A transition or an entering or exiting animation that turns a widget more than half a turn takes the shorter way around. Keyframes turn as far as they say. Text color changes don't animate; background and border colors do.
 - **Android** runs everything with the Android animation framework, with springs evaluated by the same curve the other platforms use. Only background colors animate; text and border colors jump.
 - **Web** turns transforms, transitions, and keyframes into CSS, and entering animations into a CSS animation that runs once the element is shown. Springs become a CSS `linear()` easing sampled from the spring. `exiting` and `layout_transition` don't run in the browser yet: a removed element disappears at once, and a moved one jumps.
 - **Windows, Linux, the terminal, and HarmonyOS (experimental)** ignore transforms and animations for now. Values jump to their new state, and a removed widget disappears at once.

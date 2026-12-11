@@ -1,6 +1,8 @@
 # Shaping messages
 
-One title and one body, shown the same way everywhere, is the right message most of the time. This page is for the other times: a message that should not make a sound, one that carries a picture, one that only corrects the badge, one that nobody should see at all, and one that reads in each person's language. It also shows how to see exactly what each provider would be sent before you send it. Options take effect where a push is delivered: iOS and macOS through APNs, Android through FCM, and browsers through Web Push. The inbox row is the same on every platform whatever the options say.
+One title and one body, shown the same way everywhere, is the right message most of the time.
+
+This page is for the other times: a message that should not make a sound, one that carries a picture, one that only corrects the badge, one that nobody should see at all, and one that reads in each person's language. It also shows how to see exactly what each provider would be sent before you send it. Options take effect where a push is delivered: iOS and macOS through APNs, Android through FCM, and browsers through Web Push. The inbox row is the same on every platform whatever the options say.
 
 ## Shape a message
 
@@ -13,23 +15,25 @@ use leptoskit_notifications::NotificationSound;
 use leptoskit_notifications::SendPriority;
 
 let sent = call_as_app(leptoskit_notifications::Send {
-    idempotency_key: format!("invoice-paid-{invoice_id}"),
-    spec: SendSpec {
-        category: "billing".into(),
-        title: "Invoice paid".into(),
-        body: format!("Invoice #{invoice_id} is settled."),
-        options: MessageOptions {
-            priority: Some(SendPriority::High),
-            image: Some(format!("https://cdn.example.test/invoices/{invoice_id}.png")),
-            sound: Some(NotificationSound::Default),
-            badge: Some(BadgeSetting::Unread),
-            link: Some(format!("/invoice/{invoice_id}")),
-            ..MessageOptions::default()
-        },
-        ..SendSpec::default()
-    },
-    target: SendTarget::Recipients(vec![alice_id]),
-    validate_only: false,
+	idempotency_key: format!("invoice-paid-{invoice_id}"),
+	spec: SendSpec {
+		category: "billing".into(),
+		title: "Invoice paid".into(),
+		body: format!("Invoice #{invoice_id} is settled."),
+		options: MessageOptions {
+			priority: Some(SendPriority::High),
+			image: Some(format!(
+				"https://cdn.example.test/invoices/{invoice_id}.png"
+			)),
+			sound: Some(NotificationSound::Default),
+			badge: Some(BadgeSetting::Unread),
+			link: Some(format!("/invoice/{invoice_id}")),
+			..MessageOptions::default()
+		},
+		..SendSpec::default()
+	},
+	target: SendTarget::Recipients(vec![alice_id]),
+	validate_only: false,
 })
 .await?;
 ```
@@ -228,16 +232,20 @@ A notification that is too big is not refused. Each provider has a size limit ne
 use leptoskit_notifications::preview::{PreviewPush, PreviewSample};
 
 let previews = call_as_app(PreviewPush {
-    spec: spec.clone(),
-    sample: PreviewSample::default(),
+	spec: spec.clone(),
+	sample: PreviewSample::default(),
 })
 .await?;
 
 for preview in &previews {
-    println!(
-        "{:?}: {} of {} bytes, trimmed {:?}, fits: {}",
-        preview.platform, preview.bytes, preview.limit, preview.trimmed, preview.fits,
-    );
+	println!(
+		"{:?}: {} of {} bytes, trimmed {:?}, fits: {}",
+		preview.platform,
+		preview.bytes,
+		preview.limit,
+		preview.trimmed,
+		preview.fits,
+	);
 }
 ```
 

@@ -218,6 +218,7 @@ fn builds_every_chapter_beside_its_source() {
 		"_leptoskit/site.css",
 		"_leptoskit/site.js",
 		"_leptoskit/theme.js",
+		"_leptoskit/sidebar.js",
 		"_leptoskit/search.json",
 	] {
 		assert!(out.path().join(page).is_file(), "{page} was not written");
@@ -339,13 +340,13 @@ fn links_between_pages_relative_to_each_page() {
 	let macos = read(out.path().join("guide/macos.html"));
 
 	assert!(
-		home.contains("href=\"guide/install.html\" class=\"lk-card\""),
+		home.contains("href=\"guide/install.html\" class=\"lk-card-title\""),
 		"{home}"
 	);
 	assert!(home.contains("href=\"reference.html#options\""), "{home}");
 	assert!(
-		home.contains("<title>Example</title>"),
-		"the home page is titled by the site"
+		home.contains("<title>Example docs</title>"),
+		"the home page is titled by its heading, which names the site"
 	);
 	assert!(home.contains("<link rel=\"canonical\" href=\"https://example.github.io/project/\">"));
 	assert!(
@@ -358,9 +359,10 @@ fn links_between_pages_relative_to_each_page() {
 	assert!(install.contains("href=\"macos.html#homebrew\""));
 	assert!(install.contains("href=\"../index.html\">back home"));
 	assert!(install.contains("href=\"../_leptoskit/site.css\""));
-	assert!(
-		install.contains("<a href=\"../guide/install.html\" aria-current=\"page\">Install</a>")
-	);
+	assert!(install.contains(
+		"<a href=\"../guide/install.html\" aria-current=\"page\"><span \
+			 class=\"lk-nav-label\">Install</span></a>"
+	));
 	assert!(
 		install.contains(
 			"href=\"https://github.com/example/project/edit/main/docs/guide/install.md\""
@@ -417,10 +419,22 @@ fn the_logo_leads_to_the_books_first_page_or_the_sites_home() {
 	let nested = tempfile::tempdir().unwrap();
 	site(fixture()).home("/").build(nested.path()).unwrap();
 
-	for page in ["index.html", "guide/install.html", "404.html"] {
+	// It says where it goes, and a "Docs" link beside it leads back to the
+	// book's first page.
+	for (page, first) in [
+		("index.html", "index.html"),
+		("guide/install.html", "../index.html"),
+		("404.html", "/project/index.html"),
+	] {
 		let html = read(nested.path().join(page));
 		assert!(
-			html.contains("<a href=\"/\" class=\"lk-brand\">"),
+			html.contains("<a href=\"/\" aria-label=\"Example home\" class=\"lk-brand\">"),
+			"{page}: {html}"
+		);
+		assert!(
+			html.contains(&format!(
+				"<a href=\"{first}\" class=\"lk-docs-home\">Docs</a>"
+			)),
 			"{page}: {html}"
 		);
 	}

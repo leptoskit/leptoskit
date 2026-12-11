@@ -4,26 +4,27 @@ Most full-stack Rust apps slow down at the same place: you already have a workin
 
 **LeptosKit Cloud** ships your app straight from the `leptoskit.toml` you already have. One command creates and links the project, previews the monthly cost, uploads a deterministic source archive, builds an OCI image, provisions managed Postgres when `[db]` is configured, and serves the app over HTTPS with optional scale-to-zero.
 
-## Choosing a deployment track
+This page takes you from the first deploy to the commands you run every day. To weigh Cloud against running the app on servers you own, see [Choosing how to deploy](39-choosing-how-to-deploy.md). Two subjects have pages of their own:
 
-leptoskit keeps deployment simple with two primary tracks:
+- [Plans, invites, and billing](cloud/billing.md): invite-only clouds, and paid plans through Stripe or Solana Subscriptions with a hard spend cap.
+- [Managed Postgres](cloud/postgres.md): the database tiers, backups, and what happens when an idle environment hibernates.
 
-<!-- {=deploymentTracks} -->
+## Join the pilot
 
-| Track                         | Best for                                                                               | Primary commands                                                                     | What it manages                                                                                                                                                                          |
-| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **LeptosKit Cloud** (managed) | Shipping fast with zero infrastructure boilerplate, including from AI agents           | `lk cloud login`, `lk cloud launch`, `lk deploy`, `lk cloud status`, `lk cloud logs` | Source archiving, OCI builds, rolling releases, scale-to-zero, managed Postgres, secrets vault, custom domains, notifications hub, and usage metering from `[cloud]` in `leptoskit.toml` |
-| **Self-hosted** (`lk infra`)  | Running on your own Hetzner, DigitalOcean, or Linux servers with full provider control | `lk infra generate`, `lk infra plan`, `lk infra apply`, `lk deploy`                  | OpenTofu VMs/networks/Cloudflare tunnels, Kamal app + Postgres containers, and encrypted Restic backups (`infra.mode = "graph"` is experimental)                                         |
+LeptosKit Cloud is an invite-only pilot for now. An invite-only cloud lets you sign in, and lets your account create projects once it has been admitted. With an invite code from an operator, redeem it after you sign in:
 
-<!-- {/deploymentTracks} -->
+```sh
+lk cloud login
+lk cloud invite redeem lki_01234567_89abcdef0123456789abcdef01234567
+```
 
-If you want to run everything on your own Hetzner or DigitalOcean VMs with OpenTofu and Kamal, follow [Deploying a server](24-deploying.md).
+No code yet? `lk cloud waitlist join` takes a place in the queue with the email address you verified when you signed in, and you get a mail there when you are let in. [Invite-only clouds](cloud/billing.md#invite-only-clouds) has the details. Until then, [Self-hosting a server](24-deploying.md) ships the same app to machines you own.
 
 ## Quickstart
 
 <!-- {=cloudQuickstart} -->
 
-> The default control plane URL (`https://cloud.leptoskit.dev`) is not yet open to the public; point `LEPTOSKIT_CLOUD_URL` (or `[cloud].url`) at your operator's deployment.
+> [!NOTE] The default control plane URL (`https://cloud.leptoskit.dev`) is not yet open to the public; point `LEPTOSKIT_CLOUD_URL` (or `[cloud].url`) at your operator's deployment.
 
 ```sh
 # 1. Create a cloud-ready app (add --web-only to skip mobile/desktop runners)
@@ -213,95 +214,6 @@ sleep = "when-idle"
 ```
 
 Every key in `[cloud]` is optional. Without `[cloud.environments.production]`, new apps start with a single `xs` process. See [Configuration](03-configuration.md#cloud) for the full schema reference.
-
-## Invite-only clouds
-
-When an operator launches a private beta or organization-only cloud, new accounts can sign in but cannot create organizations or deploy until they are admitted.
-
-Redeem an operator-issued invite code after signing in:
-
-```sh
-lk cloud login
-lk cloud invite redeem lki_01234567_89abcdef0123456789abcdef01234567
-```
-
-Redeeming admits your account and creates your personal organization immediately. You can also enter the code in the web console at `/invitations`. If an organization owner invites you with `lk cloud org invite`, accepting that invitation admits your account automatically without a separate cloud invite code.
-
-No code yet? Join the waitlist with the email address you verified when you signed in:
-
-```sh
-lk cloud waitlist join
-```
-
-The operator lets people in oldest first. When they let you in, your personal organization is made, sometimes on a paid plan for a while, and you get a mail at that address; `lk cloud whoami` says whether you're still waiting. Joining again keeps your place.
-
-Some invites come with a plan for a while, such as a month of `pro`, and some clouds start every new personal organization on a trial. `lk cloud billing status` shows the plan you are on, whether it was granted or is a trial, and when it ends; when it ends, your organization moves to the plan your subscription pays for, or back to `hobby`, and keeps its projects and data. While nothing pays for the plan, usage beyond what it includes stops instead of being charged: deploys are refused, running environments sleep, and hosted pushes pause until next month or until you subscribe. On a plan that includes no pushes, they stay paused from the start of each month.
-
-Four rules decide what a granted plan does to your bill:
-
-- **A plan is granted only to an organization that isn't paying.** If your organization has a subscription, an operator can't grant it a plan, and an invite's plan isn't applied to it. For example, if you pay for `pro`, a granted `staff` plan has to wait until your subscription has ended. The other way round works: on a granted plan, you can subscribe.
-- **A subscription is charged for the plan you chose.** If you are granted `team` until the 30th and subscribe to `pro` on the 10th, you are on `team` until the 30th, you pay `pro`'s price from the 10th, and you are on `pro` after the 30th.
-- **No usage beyond a plan's allowance is charged for a month in which you held a granted plan or a trial.** Months are calendar months in UTC, and a month counts if the grant lasted any moment of it. For example, with a grant from 20 November to 5 January, nothing beyond your allowance is charged for November, December or January, even if you subscribe in that time; February's usage is charged as usual.
-- **A grant that has ended decides nothing,** from the moment it ends. If your grant of `pro` ends at 09:00, a deploy at 09:02 is checked against the plan you move to, even if the cloud hasn't yet recorded that the grant ended.
-
-Invite admission governs the cloud account itself and applies across every client platform (web, iOS, Android, macOS, Windows, Linux, the terminal, HarmonyOS, and Wear OS / watchOS) that signs in against your cloud.
-
-## Billing: Stripe and Solana Subscriptions
-
-Apps outgrow free hobby tiers quickly—and autonomous AI agents often need to provision or scale environments without borrowing a human's credit card or browser session. LeptosKit Cloud supports flat monthly plans with hard **spend caps** over two payment rails: **Stripe** (cards and invoices) and **Solana Subscriptions** (non-custodial on-chain recurring SPL Token / USDC delegation).
-
-Inspect your organization's current plan, active billing provider, renewal status, and available Solana plans at any time:
-
-```sh
-lk cloud billing status
-```
-
-To subscribe or manage billing through **Stripe**, open your organization's **Billing** settings page in the web console to start checkout, open the billing portal, or raise or lower your monthly spend cap.
-
-To subscribe through **Solana Subscriptions** in a browser, connect any Wallet Standard wallet (such as Phantom, Solflare, or Backpack) on the web console **Billing** page for 1-click transaction approval. From the CLI—or from an autonomous agent holding an organization-wide `billing`-scoped API token (`lk cloud token create agent --scope billing --scope deploy`)—prepare, sign, and verify directly:
-
-```sh
-# Autonomous CLI / agent wallet: prepare, sign locally, broadcast, and verify in one step
-lk cloud billing solana prepare --plan pro --keypair ~/.config/solana/agent.json --submit
-
-# External signer or hardware wallet: prepare unsigned instructions, sign elsewhere, then verify
-lk cloud billing solana prepare --plan pro --wallet <PUBKEY> --json
-lk cloud billing solana verify --plan pro --wallet <PUBKEY> --tx <SIGNATURE>
-
-# Stop renewing at period end, or resume renewal before period end
-lk cloud billing solana cancel --keypair ~/.config/solana/agent.json --submit
-lk cloud billing solana resume --keypair ~/.config/solana/agent.json --submit
-```
-
-Spend caps protect your budget on both rails: once metered usage beyond your plan's included allowance reaches the cap, new deploys are refused and running environments scale to zero without deleting databases or custom domains until you raise the cap or the next calendar month begins. Billing applies at the organization level for apps targeting web, iOS, Android, macOS, Windows, Linux, the terminal, HarmonyOS (experimental), and Wear OS / watchOS (experimental).
-
-## Managed Postgres tiers, backups, and hibernation
-
-Early projects want near-zero idle cost, while production apps need isolated Postgres resources, reliable snapshots, and predictable recovery when an idle environment is paused.
-
-Choose the Postgres tier in `leptoskit.toml`. This example uses the shared server for on-demand backups.
-
-```toml
-[cloud.database]
-size = "shared" # Dedicated tiers are "s", "m", and "l".
-```
-
-Take on-demand snapshots, restore an earlier backup, or wake an idle-hibernated environment from the CLI:
-
-```sh
-lk cloud db backup
-lk cloud db backups
-lk cloud db restore <backup-id> --confirm notes/production
-
-lk cloud env wake
-lk cloud env wake staging
-```
-
-- **Shared (`shared`) vs. dedicated (`s`, `m`, `l`) Postgres:** `size = "shared"` creates an isolated database and credentials on the cluster's shared Postgres server with connection pooling and disk quota guardrails. Larger sizes (`s`, `m`, `l`) provision a dedicated CloudNativePG cluster and PgBouncer pooler inside the environment's namespace on clusters that advertise dedicated database support.
-- For shared Postgres, `lk cloud db backup` streams a custom-format dump to the worker’s configured local directory or S3-compatible bucket. Restore checks its ownership and checksum, saves the current database, then swaps in the restored copy. Request backups explicitly. The `daily` setting does not schedule a job.
-- With `sleep = "when-idle"` and `min = 0`, application replicas can scale to zero. If the operator enables idle hibernation, the cluster removes an idle environment’s namespace. An external shared Postgres database survives. Keep idle hibernation disabled for applications with in-namespace CloudNativePG databases or SQLite volumes. Run `lk cloud env wake [name]` to queue a resume release.
-
-Database hosting and hibernation live on the server side and apply equally to web, iOS, Android, macOS, Windows, Linux, the terminal, HarmonyOS (experimental), and Wear OS / watchOS (experimental) clients talking to that environment.
 
 ## Deploying from AI agents with `lk mcp`
 

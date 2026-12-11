@@ -22,7 +22,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 				.child(Heading(1, "Composable UI Kit").class("text-2xl font-bold text-slate-900"))
 				.child(
 					Text("Accessible navigation, disclosure, and display components that run unchanged everywhere.")
-						.class("text-sm text-slate-500"),
+						.class("text-sm text-slate-600"),
 				),
 		)
 		.child(

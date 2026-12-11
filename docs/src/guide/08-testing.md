@@ -1,6 +1,6 @@
 # Testing
 
-Leptoskit separates widget behavior from operating-system integration. Most component behavior belongs in fast widget tests; device tests verify that the same code executes in the target environment. Native input routing and system dialogs need platform automation in addition to either of those.
+leptoskit separates widget behavior from operating-system integration. Most component behavior belongs in fast widget tests; device tests verify that the same code executes in the target environment. Native input routing and system dialogs need platform automation in addition to either of those.
 
 ## Native widget tests
 
@@ -16,7 +16,10 @@ let count = Arc::new(AtomicUsize::new(0));
 let mut tester = WidgetTester::new(move || {
     let action = Arc::clone(&count);
     Element::view()
-        .child(Element::text(format!("Count: {}", count.load(Ordering::SeqCst))))
+        .child(Element::text(format!(
+            "Count: {}",
+            count.load(Ordering::SeqCst)
+        )))
         .child(Element::button("Add").on_press(move || {
             action.fetch_add(1, Ordering::SeqCst);
         }))
@@ -82,20 +85,20 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 #[component]
 fn Counter(count: RwSignal<u32>) -> Element {
-    View()
-        .child(Text(format!("Count: {}", count.get())))
-        .child(Button("Increment").on_press(move || count.update(|count| *count += 1)))
+	View().child(Text(format!("Count: {}", count.get()))).child(
+		Button("Increment").on_press(move || count.update(|count| *count += 1)),
+	)
 }
 
 #[wasm_bindgen_test]
 async fn increments() -> Result<(), TestError> {
-    let count = RwSignal::new(0);
-    let screen = render(move || Counter(count));
+	let count = RwSignal::new(0);
+	let screen = render(move || Counter(count));
 
-    screen.get_by_text("Count: 0")?;
-    screen.tap(&Finder::aria_role(Role::Button, "Increment")).await?;
-    screen.get_by_text("Count: 1")?;
-    Ok(())
+	screen.get_by_text("Count: 0")?;
+	screen.tap(&Finder::aria_role(Role::Button, "Increment")).await?;
+	screen.get_by_text("Count: 1")?;
+	Ok(())
 }
 ```
 

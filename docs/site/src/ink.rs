@@ -53,18 +53,32 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 	for variant in 1..=4 {
 		for (name, width, height) in [
 			("box", 240.0, 120.0),
+			// A wide, short box for a field (the docs' search), whose wobble
+			// would flatten out if a box were squeezed to its height.
+			("field", 240.0, 48.0),
 			("card", 320.0, 200.0),
 			("circle", 120.0, 120.0),
 			("rule", 600.0, 12.0),
 			("edge", 12.0, 600.0),
+			("tile", 12.0, 600.0),
 			("underline", 200.0, 40.0),
 		] {
 			let mut pen = generator(variant * 101, FillStyle::None);
 
 			let drawing = match name {
 				"circle" => pen.ellipse(60.0, 60.0, 112.0, 112.0),
-				"rule" => pen.line(4.0, 6.0, 596.0, 6.0),
-				"edge" => pen.line(6.0, 4.0, 6.0, 596.0),
+				// Horizontal rules run the full width of their strip just like
+				// vertical edges: stretched across wide desktop boards, a 4/600
+				// inset opened ~9px corner gaps.
+				"rule" => pen.line(0.0, 6.0, 600.0, 6.0),
+				// A side edge runs the full height of its strip: stretched over a
+				// tall table, an inset of 4 of 600 grew with it and opened the
+				// corners (10px short at 2400px), while from the strip's ends
+				// the edge always crosses the top and bottom rules by 6px.
+				"edge" => pen.line(6.0, 0.0, 6.0, 600.0),
+				// A vertical edge that repeats down a page of any length: it
+				// runs past both ends, so tiles meet without a gap.
+				"tile" => pen.line(6.0, -6.0, 6.0, 606.0),
 				"underline" => pen.curve(&[
 					Point::new(3.0, 28.0),
 					Point::new(70.0, 25.0),
@@ -130,6 +144,26 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 		files.push((
 			format!("{name}.svg"),
 			mark.to_svg_string(width, height, None).into_bytes(),
+		));
+	}
+	// The theme button's sun and moon, the docs header's own glyphs, as
+	// masks for the landing page's header, which draws no inline SVG.
+	for (name, shape) in [
+		(
+			"sun",
+			r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>"#,
+		),
+		(
+			"moon",
+			r#"<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/>"#,
+		),
+	] {
+		files.push((
+			format!("{name}.svg"),
+			format!(
+				r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{shape}</svg>"##
+			)
+			.into_bytes(),
 		));
 	}
 	files

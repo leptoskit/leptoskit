@@ -1,6 +1,8 @@
 # Images and other assets
 
-An app ships pictures: portraits, illustrations, a logo on the sign-in screen. The browser loads a picture from a URL, but an iOS or Android app has no server to ask: the picture has to be inside the app, and each platform keeps its files somewhere different. Put the files in your project's `assets/` folder and name them with `asset://`, and the same `Image` shows them on every platform.
+An app ships pictures: portraits, illustrations, a logo on the sign-in screen.
+
+The browser loads a picture from a URL, but an iOS or Android app has no server to ask: the picture has to be inside the app, and each platform keeps its files somewhere different. Put the files in your project's `assets/` folder and name them with `asset://`, and the same `Image` shows them on every platform.
 
 ## Show a bundled picture
 

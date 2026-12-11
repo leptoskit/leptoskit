@@ -19,15 +19,23 @@ use leptoskit::db::Id;
 use leptoskit::rpc;
 
 #[rpc::mutation]
-pub async fn invite_member(cx: &rpc::MutationCx, email: String) -> rpc::Result<Id<Invite>> {
-	let invite = NewInvite { email, status: InviteStatus::Sending }.insert(cx.tx()).await?;
+pub async fn invite_member(
+	cx: &rpc::MutationCx,
+	email: String,
+) -> rpc::Result<Id<Invite>> {
+	let invite = NewInvite { email, status: InviteStatus::Sending }
+		.insert(cx.tx())
+		.await?;
 	cx.enqueue(SendInvite { invite: invite.id }).await?;
 	Ok(invite.id)
 }
 
 /// Sends the invitation. Runs on a worker; nobody waits for it.
 #[rpc::job(queue = "mail", retries = 8)]
-pub async fn send_invite(cx: &rpc::JobCx, invite: Id<Invite>) -> rpc::Result<()> {
+pub async fn send_invite(
+	cx: &rpc::JobCx,
+	invite: Id<Invite>,
+) -> rpc::Result<()> {
 	let invite = Invite::get(cx.db(), invite).await?;
 	cx.step("send", async || mailer::send(&invite.email, &cx.key()).await)
 		.await?;
@@ -59,7 +67,7 @@ concurrency = 2 # across every server, so the mail provider never sees more
 
 Workers start a job within milliseconds of the transaction that enqueued it committing, on any server sharing the database, and look every `poll_seconds` for jobs scheduled to run later. Jobs live in the `rpc` schema pack's `jobs` table, so there's no queue service to run.
 
-The workers also look after the change log that live screens follow: they prune it to `[db] live_retention_minutes` and, on Postgres, take part in [replication capture](22-database.md#capture-changes-from-the-write-ahead-log) when the app uses it. `Jobs::from_configs(db.clone(), &config.rpc.jobs, &config.db)` reads both sections; `.live_retention(None)` keeps the whole log, and `.capture(false)` keeps a server out of capture.
+The workers also look after the change log that live screens follow: they prune it to `[db] live_retention_minutes` and, on Postgres, take part in [replication capture](database/live.md#capture-changes-from-the-write-ahead-log) when the app uses it. `Jobs::from_configs(db.clone(), &config.rpc.jobs, &config.db)` reads both sections; `.live_retention(None)` keeps the whole log, and `.capture(false)` keeps a server out of capture.
 
 ## A payment, shown at once and settled later
 
@@ -67,12 +75,22 @@ A blockchain payment takes seconds to minutes to confirm, and can fail. The job 
 
 ```rust
 #[rpc::mutation]
-pub async fn send_payment(cx: &rpc::MutationCx, to: Id<User>, signed: SignedTransaction) -> rpc::Result<Id<Payment>> {
-	let payment = NewPayment { to, signature: signed.signature(), status: PaymentStatus::Pending }
-		.insert(cx.tx())
-		.await?;
+pub async fn send_payment(
+	cx: &rpc::MutationCx,
+	to: Id<User>,
+	signed: SignedTransaction,
+) -> rpc::Result<Id<Payment>> {
+	let payment = NewPayment {
+		to,
+		signature: signed.signature(),
+		status: PaymentStatus::Pending,
+	}
+	.insert(cx.tx())
+	.await?;
 	// One settlement job per payment, however often this runs.
-	cx.enqueue(SettlePayment { payment: payment.id, signed }).key(payment.id).await?;
+	cx.enqueue(SettlePayment { payment: payment.id, signed })
+		.key(payment.id)
+		.await?;
 	Ok(payment.id)
 }
 
@@ -84,26 +102,44 @@ pub async fn send_payment(cx: &rpc::MutationCx, to: Id<User>, signed: SignedTran
 	deadline = 15m,
 	on_failure = payment_gave_up,
 )]
-pub async fn settle_payment(cx: &rpc::JobCx, payment: Id<Payment>, signed: SignedTransaction) -> rpc::Result<()> {
+pub async fn settle_payment(
+	cx: &rpc::JobCx,
+	payment: Id<Payment>,
+	signed: SignedTransaction,
+) -> rpc::Result<()> {
 	// Resending the same signed bytes is safe: the signature is the network's idempotency key.
 	cx.step("submit", async || chain::submit(&signed).await).await?;
-	cx.mutate(SetPaymentStatus { payment, status: PaymentStatus::Submitted }).await?;
+	cx.mutate(SetPaymentStatus { payment, status: PaymentStatus::Submitted })
+		.await?;
 	cx.progress("Waiting for confirmation");
 
-	match cx.step("confirm", async || chain::wait_finalized(signed.signature()).await).await? {
+	match cx
+		.step("confirm", async || {
+			chain::wait_finalized(signed.signature()).await
+		})
+		.await?
+	{
 		Finality::Finalized => {
 			cx.mutate(MarkPaid { payment }).await?;
-			cx.notify(cx.owner(), rpc::Notice::new("Payment confirmed").kind(rpc::NoticeKind::Success))
-				.await?;
+			cx.notify(
+				cx.owner(),
+				rpc::Notice::new("Payment confirmed")
+					.kind(rpc::NoticeKind::Success),
+			)
+			.await?;
 		}
 		Finality::Dropped(reason) => {
-			cx.mutate(MarkPaymentFailed { payment, reason: reason.clone() }).await?;
+			cx.mutate(MarkPaymentFailed { payment, reason: reason.clone() })
+				.await?;
 			cx.notify(
 				cx.owner(),
 				rpc::Notice::new("Payment failed")
 					.body(reason)
 					.link(format!("/payments/{payment}"))
-					.action(rpc::NoticeAction::new("Retry", RetryPayment { payment }))
+					.action(rpc::NoticeAction::new(
+						"Retry",
+						RetryPayment { payment },
+					))
 					.kind(rpc::NoticeKind::Error),
 			)
 			.await?;
@@ -114,8 +150,13 @@ pub async fn settle_payment(cx: &rpc::JobCx, payment: Id<Payment>, signed: Signe
 
 /// Runs once, after the last retry or the deadline: the payment never stays "pending" forever.
 #[rpc::mutation]
-async fn payment_gave_up(cx: &rpc::MutationCx, job: rpc::Failed<SettlePayment>) -> rpc::Result<()> {
-	MarkPaymentFailed { payment: job.job.payment, reason: job.error }.run(cx).await
+async fn payment_gave_up(
+	cx: &rpc::MutationCx,
+	job: rpc::Failed<SettlePayment>,
+) -> rpc::Result<()> {
+	MarkPaymentFailed { payment: job.job.payment, reason: job.error }
+		.run(cx)
+		.await
 }
 ```
 
@@ -188,7 +229,10 @@ A mutation must not call the outside world: it runs in a transaction, and runs a
 
 ```rust
 #[rpc::action]
-pub async fn summarize_channel(cx: &rpc::ActionCx, channel: Id<Channel>) -> rpc::Result<String> {
+pub async fn summarize_channel(
+	cx: &rpc::ActionCx,
+	channel: Id<Channel>,
+) -> rpc::Result<String> {
 	let messages = cx.query(Messages { channel, limit: 200 }).await?; // as the caller
 	let summary = my_llm::summarize(&messages).await?; // anything goes here
 	cx.mutate(PinSummary { channel, summary: summary.clone() }).await?;

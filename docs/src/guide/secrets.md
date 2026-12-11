@@ -24,7 +24,7 @@ providers = ["env", "keyring"]
 
 [profiles.default]
 DATABASE_URL = { description = "Postgres connection URL", required = true }
-AUTH_ENCRYPTION_KEYS = { description = "Sign-in encryption keys", required = true }
+AUTH_ENCRYPTION_KEYS = { description = "Sign-in keys", required = true }
 ```
 
 Commit this declaration. Store the values in Monosecret's keyring or configure your team's provider in the manifest. Do not put credentials in `default` fields. Generated SQLite projects use a local database URL as a non-secret default; Postgres development can still use leptoskit's local database setup when no URL is stored.
@@ -64,7 +64,8 @@ Browser Wasm and native Wasm guests receive values explicitly from their trusted
 use leptoskit::secrets::{Client, ExposeSecret};
 
 // Use the signed-in person's token supplied by your host here.
-let secrets = Client::from_values([("SESSION_TOKEN".into(), "example-token".into())]);
+let secrets =
+	Client::from_values([("SESSION_TOKEN".into(), "example-token".into())]);
 let token = secrets.get("SESSION_TOKEN")?.expose_secret();
 ```
 

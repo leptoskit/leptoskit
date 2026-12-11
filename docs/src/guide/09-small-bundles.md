@@ -1,6 +1,8 @@
 # Small bundles
 
-Every byte of wasm is a byte the browser downloads, compiles, and runs before your page responds, and in a native app it is a byte that travels over the air with each update. leptoskit gives you two big levers for shipping less: render on the server so the client only hydrates, and hydrate only the islands that are interactive. Each one is a line in `leptoskit.toml`; leptoskit compiles the result as small as it goes and tells you what you shipped.
+Every byte of wasm is a byte the browser downloads, compiles, and runs before your page responds, and in a native app it is a byte that travels over the air with each update.
+
+leptoskit gives you two big levers for shipping less: render on the server so the client only hydrates, and hydrate only the islands that are interactive. Each one is a line in `leptoskit.toml`; leptoskit compiles the result as small as it goes and tells you what you shipped.
 
 ## Pick a render mode
 
@@ -183,7 +185,7 @@ In the `islands` example, the colour mixer on `/lab` is a lazy island. With the 
 
 Lazy code needs splitting to run: without wasm-split, the client imports a chunk loader that doesn't exist, and the page fails to load. So a build with `#[lazy]` code and `split = false` stops and tells you to turn it on, rather than shipping a broken page.
 
-> **Note:** `split` links the client with `-Clink-args=--emit-relocs` through cargo's configuration, which cargo ignores while the `RUSTFLAGS` environment variable is set. With `RUSTFLAGS` set, a split build fails unless the variable already includes `--emit-relocs`.
+> [!NOTE] `split` links the client with `-Clink-args=--emit-relocs` through cargo's configuration, which cargo ignores while the `RUSTFLAGS` environment variable is set. With `RUSTFLAGS` set, a split build fails unless the variable already includes `--emit-relocs`.
 
 `CARGO_ENCODED_RUSTFLAGS` takes precedence over `RUSTFLAGS` and has the same requirement. Clients without lazy code still build with either variable set. Set `[bundle] split = false` to disable splitting explicitly; lazy code then produces an actionable build error.
 
