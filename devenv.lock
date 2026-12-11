@@ -54,28 +54,6 @@
         "type": "github"
       }
     },
-    "monochange": {
-      "inputs": {
-        "nixpkgs": [
-          "xpkgs",
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796369829,
-        "narHash": "sha256-4sqOy7dixH+U7oqoDFVoWaztLyU9Q1NY8huFJ1xP5gs=",
-        "owner": "ifiokjr",
-        "repo": "nixpkgs",
-        "rev": "6194c82fc84ccc4db7b15c280d2f901e7e09ebcb",
-        "type": "github"
-      },
-      "original": {
-        "owner": "ifiokjr",
-        "repo": "nixpkgs",
-        "rev": "6194c82fc84ccc4db7b15c280d2f901e7e09ebcb",
-        "type": "github"
-      }
-    },
     "monostyle": {
       "inputs": {
         "nixpkgs": [
@@ -132,11 +110,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1793977579,
-        "narHash": "sha256-WrSODdZFVIs/Hh2NzC0bY+ROByi0bATg8WfePX8dPj8=",
+        "lastModified": 1796739320,
+        "narHash": "sha256-rBwpUr767wnbGsb/7X+EfDzkbY//HPduw1gSK2M5jGI=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "4fe25e12eb9f4c744966dd3de5a05246cf098601",
+        "rev": "9215894a320ddc5c43b6bae70a5aee66b7fe061a",
         "type": "github"
       },
       "original": {
@@ -150,7 +128,6 @@
       "inputs": {
         "devenv": "devenv",
         "git-hooks": "git-hooks",
-        "monochange": "monochange",
         "monostyle": "monostyle",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay",
@@ -180,11 +157,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1794152210,
-        "narHash": "sha256-NqANZuIrbHXxYB+jQHf/6fmzaKW/M3Jpi8zeOa4vRD4=",
+        "lastModified": 1796992651,
+        "narHash": "sha256-LGvBZpRYyKZFS4LBW7AeyUEN/7tf7Jx7RkphNO3pEoI=",
         "owner": "ifiokjr",
         "repo": "nixpkgs",
-        "rev": "9e95821c035cd977a2a9781bca5fe313a394f9cd",
+        "rev": "0413696b096448305a893d90209bb34a416851c9",
         "type": "github"
       },
       "original": {

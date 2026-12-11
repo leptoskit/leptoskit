@@ -12,14 +12,6 @@ inputs:
     inputs:
       nixpkgs:
         follows: xpkgs/nixpkgs
-  # Only monochange 0.24.0 is needed from this revision: it ships the `[ci]`
-  # schema and `monochange ci check`, while the shared xpkgs stays on main's
-  # revision and keeps mdt 0.9.8.
-  monochange:
-    url: github:ifiokjr/nixpkgs/6194c82fc84ccc4db7b15c280d2f901e7e09ebcb
-    inputs:
-      nixpkgs:
-        follows: xpkgs/nixpkgs
 
   nixpkgs:
     url: github:NixOS/nixpkgs/nixpkgs-unstable
