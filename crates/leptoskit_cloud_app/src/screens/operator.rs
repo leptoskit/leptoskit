@@ -336,7 +336,7 @@ pub fn refusal(error: &FnError, catalogue: &Catalogue) -> FormProblem {
 		),
 		(Some("organization_not_found"), [slug, ..]) => (
 			Some("organization"),
-			format!("No organisation has the slug {slug}."),
+			format!("No organisation has the slug `{slug}`."),
 		),
 		(Some("plan_not_found"), [plan, ..]) => {
 			(Some("plan"), format!("This cloud has no {plan} plan."))
@@ -1917,8 +1917,8 @@ mod tests {
 			"They pay for a subscription; a grant is not given to an organisation that pays."
 		);
 		assert_eq!(
-			said("organization_not_found: there is no organisation `acme`"),
-			"No organisation has the slug acme."
+			said("organization_not_found: no organisation has the slug `acme`"),
+			"No organisation has the slug `acme`."
 		);
 		assert_eq!(
 			said("plan_not_found: this cloud has no `gold` plan"),

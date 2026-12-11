@@ -73,7 +73,8 @@ pub enum DeviceSheet {
 	Approved {
 		/// The organisation to go on to.
 		organization: Option<String>,
-		/// Whether the person has shipped before.
+		/// Whether the person has projects, in an organisation where their
+		/// role may deploy.
 		has_projects: bool,
 	},
 	/// Denied.
@@ -143,7 +144,9 @@ impl DeviceSheet {
 
 			// The organisation goes in the commands only when there's one
 			// to name: with several, the page can't know which the app's
-			// project is in, so the commands say `<organisation>`.
+			// project is in, so the commands say `<organisation>`. Deploying
+			// is offered only where the person's role may deploy, as a
+			// project's page offers it.
 			let (organization, has_projects) = match console.me() {
 				Load::Ready(me) => (
 					(me.organizations.len() == 1)
@@ -152,7 +155,11 @@ impl DeviceSheet {
 					console
 						.projects
 						.data()
-						.is_some_and(|projects| !projects.is_empty()),
+						.is_some_and(|projects| !projects.is_empty())
+						&& me.organizations.iter().any(|org| {
+							org.role
+								.allows(leptoskit_cloud::access::Permission::Deploy)
+						}),
 				),
 				_ => (None, false),
 			};

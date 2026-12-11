@@ -1193,11 +1193,19 @@ pub(super) fn open(args: &CloudArgs, context: &Context, print_only: bool) -> Res
 		.environment_status(projects::EnvironmentStatus {
 			organization,
 			project,
-			environment: env_name,
+			environment: env_name.clone(),
 		})?;
-	let host = status
-		.hostname
-		.context("This environment does not have a live hostname yet. Run `lk cloud deploy`.")?;
+	// Shipping is offered only to a role that may deploy.
+	let Some(host) = status.hostname else {
+		let nothing = format!(
+			"Nothing has shipped to {} yet, so it has no address to open.",
+			printable(&env_name)
+		);
+		if offers(args, context).deploy {
+			bail!("{nothing} `lk cloud deploy`, in the app's folder, ships it.");
+		}
+		bail!("{nothing}");
+	};
 	let url = format!("https://{host}");
 	if !print_only
 		&& !args.json

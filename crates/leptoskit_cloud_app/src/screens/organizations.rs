@@ -711,7 +711,7 @@ mod tests {
 			problem.as_deref(),
 			Some(
 				"A slug is lower-case letters, digits and hyphens, and this has a space: try \
-				 “my-app”."
+				 `my-app`."
 			)
 		);
 		// Every kind at once, so one fix isn't followed by another refusal.
@@ -720,13 +720,13 @@ mod tests {
 			problem.as_deref(),
 			Some(
 				"A slug is lower-case letters, digits and hyphens, and this has capitals, a \
-				 space and “_”: try “my-app-x”."
+				 space and `_`: try `my-app-x`."
 			)
 		);
 		let (_, problem) = slug_for("", Some("1acme"));
 		assert_eq!(
 			problem.as_deref(),
-			Some("A slug starts with a lower-case letter: try “acme”.")
+			Some("A slug starts with a lower-case letter: try `acme`.")
 		);
 		let (slug, problem) = slug_for("Go", None);
 		assert_eq!(slug, "");

@@ -296,11 +296,14 @@ fn member_id(place: &Place, context: &Context, id: &str, member: &str) -> Result
 
 	match found {
 		Some(account) => Ok(account.to_owned()),
-		None => bail!(
-			"No member of {} has the address {}. Check `lk cloud users orgs show`.",
-			printable(overview["slug"].as_str().unwrap_or(id)),
-			printable(member)
-		),
+		None => {
+			let organisation = printable(overview["slug"].as_str().unwrap_or(id));
+			bail!(
+				"No member of {organisation} has the address {}. `lk cloud users orgs show \
+				 {organisation}` lists them.",
+				printable(member)
+			)
+		}
 	}
 }
 

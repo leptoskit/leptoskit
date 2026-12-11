@@ -165,7 +165,7 @@ pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
 		SlugError::Character { slug, .. } => (
 			format!(
 				"A slug is lower-case letters, digits and hyphens, and this has {}",
-				curly(&error.characters().unwrap_or_default())
+				error.characters().unwrap_or_default()
 			),
 			slug,
 		),
@@ -186,32 +186,17 @@ pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
 		.ok()
 		.filter(|suggestion| suggestion.as_str() != typed)
 	{
-		Some(suggestion) => format!("{wrong}: try “{}”.", suggestion.as_str()),
+		Some(suggestion) => format!("{wrong}: try `{}`.", suggestion.as_str()),
 		None => format!("{wrong}; choose another."),
 	}
 }
 
-/// `text` with its code quotes (`_`) as the console's curly ones (“_”):
-/// a field's problem is plain words.
-fn curly(text: &str) -> String {
-	let mut open = true;
-	text.chars()
-		.map(|character| {
-			if character == '`' {
-				let quote = if open { '“' } else { '”' };
-				open = !open;
-				quote
-			} else {
-				character
-			}
-		})
-		.collect()
-}
-
-/// Says a slug someone chose is taken, as every form with a slug says it.
+/// Says a slug someone chose is taken, as every form with a slug says it,
+/// the slug on a chip as a field's problem sets code
+/// (`components::problem_words`).
 #[must_use]
 pub fn slug_taken(slug: &str) -> String {
-	format!("“{slug}” is taken; choose another.")
+	format!("`{slug}` is taken; choose another.")
 }
 
 /// What can't be reached, in the words every screen uses.

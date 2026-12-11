@@ -377,18 +377,29 @@ pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
 }
 
 /// Renders the email someone gets when an operator lets them in from the
-/// waitlist: their personal organisation and its plan (HTML + plain text
-/// fallback).
+/// waitlist: their personal organisation and its plan, with the day a
+/// grant or a trial of it ends, `until` (HTML + plain text fallback).
 #[must_use]
-pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origin: &str) -> Mail {
+pub fn waitlist_admission_mail(
+	to: String,
+	organization: &str,
+	plan: &str,
+	until: Option<leptoskit_db::Timestamp>,
+	origin: &str,
+) -> Mail {
 	let subject = "You're in: LeptosKit Cloud".to_owned();
-	let plan = capitalised(plan);
+	// For how long, as the console's Billing says a grant's end: a date
+	// in words.
+	let plan = match until {
+		Some(ends) => format!("{}, until {}", capitalised(plan), ends.format("%-d %B %Y")),
+		None => capitalised(plan),
+	};
 	let login = login_command(origin);
 	// The plain text says what the HTML says, in its order.
 	let text = format!(
 		"You're in\n\n{WAITLIST_LEAD}\n\nOrganisation: {organization}\nPlan: {plan}\nSign in \
-		 as: {to}\n\nSign in: {origin}\n\nOr run `{login}` in a terminal (`lk` is short for the \
-		 `leptoskit` command line).\n\n{WAITLIST_SAFETY}\n"
+		 as: {to}\n\nSign in: {origin}\n\nOr run `{login}` in a terminal, where `lk` is short for \
+		 the `leptoskit` command line.\n\n{WAITLIST_SAFETY}\n"
 	);
 	let preheader = format!("Your organisation {organization} is ready on the {plan} plan.");
 
@@ -417,11 +428,11 @@ pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origi
 			fine("Or run ")
 				.class("mb-3")
 				.child(chip(login))
-				.child(" in a terminal (")
+				.child(" in a terminal, where ")
 				.child(chip("lk"))
 				.child(" is short for the ")
 				.child(chip("leptoskit"))
-				.child(" command line).")
+				.child(" command line.")
 				.into_node(),
 			fine(WAITLIST_SAFETY).into_node(),
 		]),
@@ -1303,6 +1314,26 @@ const WHOLE_UP_TO: usize = 24;
 /// a line never ends on what reads as a stop or a hyphen and the next
 /// line reads as going on.
 fn whole(text: &str) -> Element {
+	// A long address is its name and its `@domain`, each kept whole the
+	// same way, so it breaks at its `@` first and inside a part only
+	// where the part can't fit a line of its own.
+	if text.chars().count() > WHOLE_UP_TO && !text.contains(' ') {
+		if let Some(at) = text.find('@').filter(|at| *at > 0) {
+			let part = |part: &str| {
+				if part.chars().count() <= WHOLE_UP_TO {
+					whole(part)
+				} else {
+					seams(part, &[], &['.', '-'])
+						.style("display", "inline-block")
+						.style("max-width", "100%")
+				}
+			};
+			return Span("")
+				.child(part(&text[..at]))
+				.child(Element::void("wbr"))
+				.child(part(&text[at..]));
+		}
+	}
 	if text.chars().count() > WHOLE_UP_TO && text.contains(' ') {
 		let mut words = Span("");
 		for (index, word) in text.split(' ').filter(|word| !word.is_empty()).enumerate() {
@@ -1356,9 +1387,16 @@ fn chip(text: impl Into<String>) -> Element {
 	chip
 }
 
+/// The seams code breaks at in a chip, as the shared Inline code rule
+/// breaks it: after a `/`, the `-` of a hyphenated word, an `=` or an `&`,
+/// before a `?` or `#`, never at a `.`, so no line of a command starts
+/// with what reads as a flag or an extension.
+const CODE_AFTER: &[char] = &['/', '-', '=', '&'];
+const CODE_BEFORE: &[char] = &['?', '#'];
+
 /// A word of code: one box that moves to the next line whole and breaks
 /// inside only where a line can't hold it. A web address in it breaks
-/// where [`url`] breaks one, after its `//`.
+/// after its `//`, then where code breaks ([`CODE_AFTER`]).
 fn code_word(word: &str) -> Element {
 	match word.split_once("//") {
 		Some((scheme, rest)) if !rest.is_empty() => Span("")
@@ -1368,7 +1406,7 @@ fn code_word(word: &str) -> Element {
 					.style("max-width", "100%"),
 			)
 			.child(Element::void("wbr"))
-			.child(url(rest)),
+			.child(seams(rest, CODE_AFTER, CODE_BEFORE)),
 		_ => Span(word.to_owned())
 			.style("display", "inline-block")
 			.style("max-width", "100%"),
@@ -1715,6 +1753,7 @@ mod tests {
 			"dave@example.com".to_owned(),
 			"dave",
 			"pro",
+			None,
 			"https://cloud.leptoskit.dev",
 		);
 		assert_eq!(mail.subject, "You're in: LeptosKit Cloud");
@@ -1867,6 +1906,11 @@ mod tests {
 			"dave@acme.dev".to_owned(),
 			"dave",
 			"pro",
+			Some(
+				chrono::DateTime::parse_from_rfc3339("2027-01-09T12:00:00Z")
+					.unwrap()
+					.to_utc(),
+			),
 			"https://cloud.example.com",
 		);
 

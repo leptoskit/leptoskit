@@ -639,7 +639,7 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 		})
 		.unwrap_or_default();
 	let providers = if providers.is_empty() {
-		"none (set LEPTOSKIT_NOTIFICATIONS_* with `lk cloud secret set`)".to_owned()
+		"none (set LEPTOSKIT_NOTIFICATIONS_* with `lk cloud secret set <NAME>`)".to_owned()
 	} else {
 		providers.join(", ")
 	};
@@ -680,7 +680,7 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 pub(super) fn wake_text(result: &Value) -> String {
 	let environment = super::printable(result["environment"].as_str().unwrap_or("environment"));
 	if result["queued"].as_bool() == Some(true) {
-		format!("Waking {environment} (release job queued).")
+		format!("Waking {environment}: it starts again in a moment.")
 	} else {
 		format!(
 			"{environment} isn't hibernating, so there's nothing to wake: a process asleep when \

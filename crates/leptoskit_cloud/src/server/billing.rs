@@ -92,14 +92,19 @@ fn priced<'s>(
 /// the console names it.
 pub(crate) fn plan_called(shipping: &Shipping, organization: &Org) -> String {
 	priced(shipping, organization).map_or_else(
-		|_| {
-			let mut letters = organization.plan.chars();
-			letters.next().map_or_else(String::new, |first| {
-				first.to_uppercase().chain(letters).collect()
-			})
-		},
+		|_| plan_named(&organization.plan),
 		|(_, plan)| plan.name.clone(),
 	)
+}
+
+/// A plan's slug as a name ("pro" is "Pro"), where a sentence names a plan
+/// with no catalogue at hand: a sentence says "the Pro plan", never its
+/// slug on a chip.
+pub(crate) fn plan_named(plan: &str) -> String {
+	let mut letters = plan.chars();
+	letters.next().map_or_else(String::new, |first| {
+		first.to_uppercase().chain(letters).collect()
+	})
 }
 
 /// `at`'s month as the console dates it: "December 2026".

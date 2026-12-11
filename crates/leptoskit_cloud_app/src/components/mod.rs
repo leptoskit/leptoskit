@@ -213,7 +213,24 @@ pub fn problem(text: impl Into<String>) -> Element {
 		.class("flex-row items-start gap-2")
 		.class(Tone::Bad.text())
 		.child(View().class("h-6 shrink-0 justify-center").child(glyph(ICON_CROSS_PATH)))
-		.child(Alert(text.into()).class(style::FIELD_ERROR).class("flex-1"))
+		.child(
+			View()
+				.role(leptoskit::native::Role::Alert)
+				.class(style::FIELD_ERROR)
+				.class("flex-1")
+				.child(problem_words(&text.into())),
+		)
+}
+
+/// A problem's words, any code in them on chips as a sentence sets it
+/// (`` `ana` is taken``, "deployment #7 of `blog/production`"): one
+/// treatment for code in every field's problem and form's refusal.
+pub fn problem_words(text: &str) -> Element {
+	if text.contains('`') {
+		prose(text, style::FIELD_ERROR)
+	} else {
+		Text(text.to_owned()).class(style::FIELD_ERROR)
+	}
 }
 
 /// [`problem`] in a place kept for it by a form's buttons (over them, or
@@ -255,10 +272,7 @@ pub fn problem_kept_with(id: &str, text: Option<&str>, after: Option<Element>) -
 					View()
 						.id(id)
 						.class(style::FIELD_ERROR)
-						.child(match text {
-							Some(text) if text.contains('`') => prose(text, style::FIELD_ERROR),
-							_ => Text(text.unwrap_or_default().to_owned()),
-						}),
+						.child(problem_words(text.unwrap_or_default())),
 				)
 				.child(
 					View()
@@ -276,7 +290,12 @@ pub fn problem_described(text: &str) -> Element {
 		.class("flex-row items-start gap-2")
 		.class(Tone::Bad.text())
 		.child(View().class("h-6 shrink-0 justify-center").child(glyph(ICON_CROSS_PATH)))
-		.child(Text(text.to_owned()).class(style::FIELD_ERROR).class("flex-1"))
+		.child(
+			View()
+				.class(style::FIELD_ERROR)
+				.class("flex-1")
+				.child(problem_words(text)),
+		)
 }
 
 /// How a field's problem is said.
@@ -307,10 +326,12 @@ fn problem_slot(text: Option<&str>) -> Element {
 				.children(text.map(|_| glyph(ICON_CROSS_PATH))),
 		)
 		.child(
-			Status(text.unwrap_or_default().to_owned())
+			View()
+				.role(leptoskit::native::Role::Status)
 				.aria_live(Live::Polite)
 				.class(style::FIELD_ERROR)
-				.class("flex-1"),
+				.class("flex-1")
+				.child(problem_words(text.unwrap_or_default())),
 		)
 }
 
@@ -714,7 +735,8 @@ fn word_run(word: &str, class: &'static str) -> Element {
 /// A time is a figure.
 fn is_figure(words: &[&str], index: usize) -> bool {
 	let word = words[index];
-	word.trim_start_matches(['$', '€', '£', '–', '−'])
+	// A count after its `#` ("deployment #7") is a figure too.
+	word.trim_start_matches(['$', '€', '£', '–', '−', '#'])
 		.starts_with(|character: char| character.is_ascii_digit())
 		&& !in_a_date(word)
 		&& !words.get(index + 1).is_some_and(|after| is_month(after))
@@ -1218,9 +1240,12 @@ fn field_with(
 /// at every width. The label and field take the row's full width, and the
 /// error [`field`] puts under the field sits between it and the buttons.
 pub fn field_with_buttons(field: Element, buttons: impl IntoIterator<Item = Element>) -> Element {
+	// 12px between buttons, as the drop-ins' rows set them: a raised
+	// button's 4px of room (`raised`) makes 16px beside its block, clear
+	// of its ring.
 	View().class("flex-col gap-3 w-full").child(field).child(
 		View()
-			.class("flex-row items-center gap-2")
+			.class("flex-row items-center gap-3")
 			.children(buttons),
 	)
 }

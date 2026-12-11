@@ -309,10 +309,17 @@ pub(crate) async fn admit_from_waitlist(
 	.await?;
 
 	if let Some(email) = entry.email.clone() {
+		// The plan's end, a grant's or a trial's, so the mail says for how
+		// long.
+		let until = super::plans::granted(cx.tx(), services, organization.id, None)
+			.await?
+			.filter(|granted| granted.plan == organization.plan)
+			.and_then(|granted| granted.expires_at);
 		let mail = super::emails::waitlist_admission_mail(
 			email,
 			&organization.slug,
 			&organization.plan,
+			until,
 			services.origin(),
 		);
 		let mailer = services.mailer().clone();

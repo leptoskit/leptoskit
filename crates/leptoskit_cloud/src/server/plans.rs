@@ -940,7 +940,7 @@ async fn organization_named(
 ) -> rpc::Result<Org> {
 	Org::by_slug(db, slug).await?.ok_or_else(|| {
 		rpc::Error::not_found(format!(
-			"organization_not_found: there is no organisation `{}`",
+			"organization_not_found: no organisation has the slug `{}`",
 			super::shown(slug)
 		))
 	})
@@ -999,7 +999,7 @@ async fn refuse_paying(tx: &Tx, organization: &Org) -> rpc::Result<()> {
 	};
 	let paid = account.subscribed_plan.as_deref().map_or_else(
 		|| "a subscription".to_owned(),
-		|plan| format!("the `{plan}` plan"),
+		|plan| format!("the {} plan", super::billing::plan_named(plan)),
 	);
 	Err(rpc::Error::conflict(format!(
 		"subscribed: `{}` already pays for {paid}, and a plan is granted only to an organisation \

@@ -1131,8 +1131,8 @@ pub(crate) async fn deploy(
 		}
 		Source::Rollback { .. } => {
 			return Err(rpc::Error::invalid(
-				"source_unavailable: roll back with `lk cloud rollback`, which checks the database's \
-				 migrations first",
+				"source_unavailable: roll back with `lk cloud rollback <number>`, which checks the \
+				 database's migrations first",
 			));
 		}
 	};
@@ -1729,16 +1729,20 @@ pub(crate) async fn rollback(
 	.await?;
 
 	if !missing.is_empty() {
+		// In the shape of every rollback refusal: the deployment, what it
+		// needs, and the command that gives it.
+		let names: Vec<String> = missing.iter().map(|name| format!("`{name}`")).collect();
+		let (names, set) = match names.as_slice() {
+			[one] => (one.clone(), format!("set it with `lk cloud secret set {}`", missing[0])),
+			[rest @ .., last] => (
+				format!("{} and {last}", rest.join(", ")),
+				"set them with `lk cloud secret set <NAME>`".to_owned(),
+			),
+			[] => (String::new(), String::new()),
+		};
 		return Err(rpc::Error::conflict(format!(
-			"secret_missing: #{to} starts with {} that `{environment_name}` no longer has: {}. \
-			 Set {} again, or deploy instead",
-			if missing.len() == 1 {
-				"a secret"
-			} else {
-				"secrets"
-			},
-			missing.join(", "),
-			if missing.len() == 1 { "it" } else { "them" },
+			"secret_missing: deployment #{to} of `{environment_name}` starts with {names}, which \
+			 `{environment_name}` no longer has; {set}, or deploy instead"
 		)));
 	}
 

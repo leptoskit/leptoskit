@@ -54,7 +54,7 @@ impl OnOrganization for Changes {
 		if let OrganizationChange::Create { .. } = change {
 			return Err(AuthError::organization_refused(
 				"make an organisation from the console's Organisations page, or with `lk cloud \
-				 org create`",
+				 org create <name>`",
 			));
 		}
 

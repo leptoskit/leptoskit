@@ -60,6 +60,10 @@ pub struct Rejected {
 	/// The `--url` the person typed, added to every `lk cloud` command the
 	/// refusal quotes ([`Rejected::at_url`]).
 	url: String,
+	/// Whether an operator's command was refused: it works on the whole
+	/// cloud, so the lists of what the person may see aren't where to look
+	/// ([`Rejected::by_operator`]).
+	operator: bool,
 }
 
 impl std::fmt::Display for Rejected {
@@ -153,10 +157,21 @@ fn scope_commands(text: &str, scope: &str) -> String {
 		}
 		out.push_str(part);
 		let quoted = index % 2 == 1;
-		// `lk cloud org members acme` names its organisation itself, and an
+		// `lk cloud org members acme` names its organisation itself, an
 		// operator's command (`lk cloud operator plan grant acme`) works on
-		// the whole cloud, never in a project.
-		let names_its_organization = part.starts_with("lk cloud operator ")
+		// the whole cloud, never in a project, and signing in, joining the
+		// cloud and listing your organisations are about no organisation.
+		let words: Vec<&str> = part.split(' ').collect();
+		let of_no_organization = matches!(
+			(words.get(2), words.get(3)),
+			(
+				Some(&("login" | "logout" | "waitlist")),
+				_
+			) | (Some(&"invite"), Some(&"redeem"))
+				| (Some(&"org"), Some(&"list"))
+		);
+		let names_its_organization = of_no_organization
+			|| part.starts_with("lk cloud operator ")
 			|| part.strip_prefix("lk cloud org ").is_some_and(|rest| {
 				rest.split(' ')
 					.nth(1)
@@ -235,7 +250,9 @@ impl Rejected {
 		// where the cloud sent none.
 		if !self.message.is_empty() {
 			let server = sentence(&self.message);
-			return match next_step(&self.code).filter(|_| !server.contains("`lk cloud")) {
+			return match next_step(&self.code)
+				.filter(|_| !server.contains("`lk cloud") && !self.operator)
+			{
 				Some(step) => write!(f, "{server} {step}"),
 				None => f.write_str(&server),
 			};
@@ -270,6 +287,14 @@ impl Rejected {
 	#[must_use]
 	pub fn at_url(mut self, url: &str) -> Self {
 		url.clone_into(&mut self.url);
+		self
+	}
+
+	/// This refusal of an operator's command, which works on the whole
+	/// cloud: no list of what the person may see is offered after it.
+	#[must_use]
+	pub fn by_operator(mut self, operator: bool) -> Self {
+		self.operator = operator;
 		self
 	}
 }
@@ -581,6 +606,7 @@ impl Reply {
 			scope: String::new(),
 			environment: String::new(),
 			url: String::new(),
+			operator: false,
 		}
 		.into())
 	}
@@ -623,6 +649,7 @@ impl Reply {
 			scope: String::new(),
 			environment: String::new(),
 			url: String::new(),
+			operator: false,
 		}
 		.into())
 	}
@@ -724,6 +751,7 @@ mod scope_tests {
 			scope: String::new(),
 			environment: String::new(),
 			url: String::new(),
+			operator: false,
 		};
 		assert_eq!(
 			rejected.scoped(" --org acme --project shop").to_string(),
@@ -744,6 +772,7 @@ mod scope_tests {
 			scope: String::new(),
 			environment: String::new(),
 			url: String::new(),
+			operator: false,
 		};
 		assert_eq!(
 			rejected
@@ -769,6 +798,7 @@ mod scope_tests {
 			scope: String::new(),
 			environment: String::new(),
 			url: String::new(),
+			operator: false,
 		};
 		assert_eq!(
 			rejected

@@ -808,9 +808,11 @@ pub(crate) async fn redeem_cloud_invite(
 				offered_plan: invite_plan,
 			} if already_admitted => {
 				return Err(rpc::Error::conflict(format!(
-					"plan_not_applied: `{}` is already on the `{current_plan}` plan, so this \
-					 invite's `{invite_plan}` plan wasn't applied",
-					org.slug
+					"plan_not_applied: `{}` is already on the {} plan, so this invite's {} plan \
+					 wasn't applied",
+					org.slug,
+					super::billing::plan_named(&current_plan),
+					super::billing::plan_named(&invite_plan)
 				)));
 			}
 			super::plans::OfferOutcome::NoPlan

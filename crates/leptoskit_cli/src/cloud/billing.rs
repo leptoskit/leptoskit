@@ -524,7 +524,7 @@ pub(super) fn status_text(value: &Value) -> String {
 			"Granted"
 		};
 		let until = grant["expires_at"].as_str().map_or_else(
-			|| "until revoked".to_owned(),
+			|| "until it's revoked".to_owned(),
 			|end| format!("until {}", super::deploy::when(end)),
 		);
 		let _ = write!(out, "\n{kind}: {plan} {until}");

@@ -4158,3 +4158,146 @@ fn status_and_deployments_read_as_the_console_says() {
 	assert!(!out.contains("Done."));
 	insta::assert_snapshot!(out);
 }
+
+/// Every `lk cloud …` command quoted in a sentence, the command line's,
+/// the cloud's and the console's alike, parses as it's printed: a
+/// placeholder (`<NAME>`) and a format argument after a space stand for a
+/// word (`1`, which a number takes too), one glued to a word
+/// (`status{flags}`) or after another placeholder for flags, and a
+/// command cut short with `…` is skipped.
+#[test]
+fn every_quoted_command_parses() {
+	use clap::Parser as _;
+
+	fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+		for entry in std::fs::read_dir(dir).unwrap().flatten() {
+			let path = entry.path();
+			if path.is_dir() {
+				if path.file_name().is_some_and(|name| name != "snapshots") {
+					sources(&path, out);
+				}
+			} else if path.extension().is_some_and(|extension| extension == "rs")
+				&& path.file_name().is_some_and(|name| name != "tests.rs")
+			{
+				out.push(path);
+			}
+		}
+	}
+
+	let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+	let mut files = Vec::new();
+	for dir in [
+		"leptoskit_cli/src/cloud",
+		"leptoskit_cloud/src/server",
+		"leptoskit_cloud_app/src",
+	] {
+		sources(&crates.join(dir), &mut files);
+	}
+
+	let mut wrong = Vec::new();
+	for file in files {
+		let source = std::fs::read_to_string(&file).unwrap();
+		// Sentences only: comments describe commands rather than print them.
+		let code: String = source
+			.lines()
+			.filter(|line| !line.trim_start().starts_with("//"))
+			.collect::<Vec<_>>()
+			.join("\n");
+		// A string literal's `\` line continuation, as the compiler reads it.
+		let mut joined = String::with_capacity(code.len());
+		let mut rest = code.as_str();
+		while let Some(at) = rest.find("\\\n") {
+			joined.push_str(&rest[..at]);
+			rest = rest[at + 2..].trim_start();
+		}
+		joined.push_str(rest);
+
+		for quoted in joined.split('`').skip(1).step_by(2) {
+			let Some(command) = quoted.strip_prefix("lk cloud ") else {
+				continue;
+			};
+			if command.contains('…') || command.contains('\n') || command.contains('"') {
+				continue;
+			}
+			// A word stands for a number, or for an ID where one is asked.
+			let parses = |filler: &str| {
+				let mut words = String::new();
+				let mut after_placeholder = false;
+				let mut chars = command.chars();
+				while let Some(c) = chars.next() {
+					match c {
+						'{' | '<' => {
+							let close = if c == '{' { '}' } else { '>' };
+							for inner in chars.by_ref() {
+								if inner == close {
+									break;
+								}
+							}
+							let alone = words.is_empty() || words.ends_with(' ');
+							if alone && !(c == '{' && after_placeholder) {
+								words.push_str(filler);
+							}
+							after_placeholder = true;
+						}
+						' ' => words.push(' '),
+						other => {
+							after_placeholder = false;
+							words.push(other);
+						}
+					}
+				}
+				let argv = ["lk", "cloud"]
+					.into_iter()
+					.map(str::to_owned)
+					.chain(words.split_whitespace().map(str::to_owned));
+				crate::cli::Cli::try_parse_from(argv)
+					.map(|_| ())
+					.or_else(|error| match error.kind() {
+						clap::error::ErrorKind::DisplayHelp => Ok(()),
+						_ => Err(error.kind()),
+					})
+			};
+			if let (Err(kind), Err(_)) = (parses("1"), parses("00000000-0000-0000-0000-000000000001")) {
+				wrong.push(format!("{}: `lk cloud {command}`: {kind}", file.display()));
+			}
+		}
+	}
+	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The command line's own failures name what was typed as the cloud's
+/// refusals do: a cloud named with `--url`, the environment, and an
+/// organisation, but sign-in only the cloud.
+#[test]
+fn the_command_line_s_own_failures_name_the_cloud_typed() {
+	use clap::Parser as _;
+	let crate::cli::Command::Cloud(args) = crate::cli::Cli::try_parse_from([
+		"lk",
+		"cloud",
+		"--url",
+		"https://cloud.example.com",
+		"--org",
+		"acme",
+		"users",
+		"list",
+		"--environment",
+		"staging",
+	])
+	.unwrap()
+	.command
+	else {
+		panic!("cloud command")
+	};
+	let failure = anyhow::anyhow!("No user here has the address sam@example.com. Check `lk cloud users list`.")
+		.context("You're not signed in. Run `lk cloud login`.");
+	let named = named_again(failure, &args);
+	let lines: Vec<String> = named.chain().map(ToString::to_string).collect();
+	assert_eq!(
+		lines,
+		[
+			"You're not signed in. Run `lk cloud login --url https://cloud.example.com`.",
+			"No user here has the address sam@example.com. Check `lk cloud users list --org acme \
+			 --url https://cloud.example.com --environment staging`.",
+		]
+	);
+}

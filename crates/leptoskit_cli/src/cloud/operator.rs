@@ -942,13 +942,13 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 }
 
 /// `plan` by name, and for how long: `Pro for 30 days`, or `Pro until
-/// revoked`.
+/// it's revoked`.
 fn granted_for(plan: &str, days: &Value) -> String {
 	let plan = printable(&super::plan_word(plan));
 	match days.as_u64() {
 		Some(1) => format!("{plan} for 1 day"),
 		Some(days) => format!("{plan} for {days} days"),
-		None => format!("{plan} until revoked"),
+		None => format!("{plan} until it's revoked"),
 	}
 }
 
@@ -985,19 +985,21 @@ fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
 
 	match command {
 		OperatorPlanCommand::Grant { .. } => {
+			// In the console's words: how long it lasts, and what the new
+			// plan does to what the old one stopped.
 			let until = value["expires_at"].as_str().map_or_else(
-				|| "until revoked".to_owned(),
+				|| "until it's revoked".to_owned(),
 				|end| format!("until {}", super::deploy::when(end)),
 			);
 			format!(
-				"Granted `{}` the {} plan {until}.",
+				"Granted `{}` the {} plan {until}. Environments the plan allows start again.",
 				printable(organization),
 				printable(plan)
 			)
 		}
 		OperatorPlanCommand::Revoke { .. } => {
 			format!(
-				"Revoked the grant of the {} plan to `{}`.",
+				"Revoked the {} plan granted to `{}`.",
 				printable(plan),
 				printable(organization)
 			)

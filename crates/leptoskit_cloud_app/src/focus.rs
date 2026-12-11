@@ -136,22 +136,29 @@ pub fn again(request: leptoskit::native::FocusRequest) {
 }
 
 /// After the page has drawn the problem and the request has landed: if
-/// focus is still on `before`, a field or a button, its problem goes to
-/// the alert.
+/// focus is still on `before`, a field or a button, or `before` was the
+/// page and focus has landed on a button, its problem goes to the alert.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 fn say_if_still(before: Option<web_sys::Element>) {
 	use wasm_bindgen::JsCast as _;
 
-	let Some(before) = before else {
-		return;
-	};
 	let Some(window) = web_sys::window() else {
 		return;
 	};
 	let check = wasm_bindgen::closure::Closure::once_into_js(move || {
-		if active().as_ref() != Some(&before) {
-			return;
-		}
+		// Safari never focuses a button that's clicked or tapped: focus was
+		// on the page, and a screen reader's cursor already on the button
+		// may not read it again as focus lands there, so a button's problem
+		// is said then too.
+		let now = active();
+		let before = match before {
+			Some(before) if now.as_ref() == Some(&before) => before,
+			None => match now {
+				Some(button) if button.tag_name().eq_ignore_ascii_case("button") => button,
+				_ => return,
+			},
+			Some(_) => return,
+		};
 
 		let Some(document) = web_sys::window().and_then(|window| window.document()) else {
 			return;

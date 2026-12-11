@@ -659,7 +659,8 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 	let organization = match &args.organization {
 		Some(slug) => Some(Org::by_slug(cx.tx(), slug.as_str()).await?.ok_or_else(|| {
 			rpc::Error::not_found(format!(
-				"organization_not_found: there is no organisation `{slug}`"
+				"organization_not_found: no organisation has the slug `{}`",
+				super::shown(slug)
 			))
 		})?),
 		None => None,
@@ -1219,7 +1220,7 @@ async fn load_collectible_candidates(
 		Collectible::Slug(slug) => {
 			let org = Org::by_slug(cx.db(), slug.as_str()).await?.ok_or_else(|| {
 				rpc::Error::not_found(format!(
-					"organization_not_found: there is no organisation `{}`",
+					"organization_not_found: no organisation has the slug `{}`",
 					super::shown(slug)
 				))
 			})?;

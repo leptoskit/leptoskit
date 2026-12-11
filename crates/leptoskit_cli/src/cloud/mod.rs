@@ -606,6 +606,54 @@ pub(crate) fn execute_json(args: &CloudArgs) -> Result<Value> {
 	execute(args, &context)
 }
 
+/// `error` with every `lk cloud` command it quotes reaching what the
+/// person typed: their `--org`, `--project`, `--environment` and `--url`
+/// carried by a command that doesn't name its own, in a refusal of the
+/// cloud's and in the command line's own failures alike, each line of
+/// the failure's chain.
+fn named_again(error: anyhow::Error, args: &CloudArgs) -> anyhow::Error {
+	let scope = scope_flags(args);
+	let environment = environment_flag(args);
+	let url = url_flag(args);
+	let error = match error.downcast::<transport::Rejected>() {
+		Ok(rejected) => {
+			return anyhow::Error::new(
+				rejected
+					.scoped(&scope)
+					.in_environment(&environment)
+					.at_url(&url)
+					.by_operator(matches!(args.command, CloudCommand::Operator { .. })),
+			);
+		}
+		Err(error) => error,
+	};
+	if error.downcast_ref::<crate::ui::Declined>().is_some() {
+		return error;
+	}
+	let said: Vec<String> = error
+		.chain()
+		.map(|cause| {
+			transport::url_commands(
+				&transport::scope_environment_commands(&cause.to_string(), &scope, &environment),
+				&url,
+			)
+		})
+		.collect();
+	if said
+		.iter()
+		.zip(error.chain())
+		.all(|(said, cause)| *said == cause.to_string())
+	{
+		return error;
+	}
+	let mut said = said.into_iter().rev();
+	let mut named = anyhow::anyhow!(said.next().unwrap_or_default());
+	for line in said {
+		named = named.context(line);
+	}
+	named
+}
+
 /// Executes one cloud command.
 ///
 /// # Errors
@@ -615,21 +663,8 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 	if let CloudCommand::External(argv) = &args.command {
 		return external::run_external(args, argv);
 	}
-	let context = Context::load(args)?;
-	let result = execute(args, &context).map_err(|error| {
-		// A command the cloud's refusal suggests reaches the environment
-		// the person typed: it carries their `--org`, `--project` and
-		// `--environment`.
-		match error.downcast::<transport::Rejected>() {
-			Ok(rejected) => anyhow::Error::new(
-				rejected
-					.scoped(&scope_flags(args))
-					.in_environment(&environment_flag(args))
-					.at_url(&url_flag(args)),
-			),
-			Err(error) => error,
-		}
-	})?;
+	let context = Context::load(args).map_err(|error| named_again(error, args))?;
+	let result = execute(args, &context).map_err(|error| named_again(error, args))?;
 	if args.json {
 		anstream::println!("{}", serde_json::to_string_pretty(&result)?);
 		return Ok(());

@@ -169,8 +169,11 @@ const fn own_look(part: Part) -> Option<&'static str> {
 		// its quieter ink; a row's details are fine print.
 		Part::Hint => crate::style::MUTED,
 		Part::RowDetail => "max-w-[560px] text-[13px] leading-snug text-[var(--cloud-ink-2)]",
+		// Its drawn block's 4px kept as room of its own, as the console's
+		// raised button keeps it (`components::raised`), so a link beside it
+		// is clear of its ring.
 		Part::PrimaryButton => {
-			"self-start border-2 border-[var(--cloud-button-line)] bg-[var(--cloud-button)] \
+			"self-start mr-1 border-2 border-[var(--cloud-button-line)] bg-[var(--cloud-button)] \
 			 text-[var(--cloud-button-text)] hover:bg-[var(--cloud-button)] \
 			 active:bg-[var(--cloud-button)]"
 		}
