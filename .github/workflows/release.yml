@@ -113,8 +113,8 @@ jobs:
           #
           # The published crate uses `#![feature(coverage_attribute)]`, so the source fallback
           # needs RUSTC_BOOTSTRAP under the repository's stable toolchain.
-          cargo binstall --no-confirm --disable-strategies compile monochange@0.24.0 \
-            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.24.0 monochange
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.26.0 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.26.0 monochange
 
       - name: validate the release configuration
         run: monochange step validate
@@ -211,8 +211,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cargo binstall --no-confirm --disable-strategies compile monochange@0.24.0 \
-            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.24.0 monochange
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.26.0 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.26.0 monochange
 
       - name: validate the release configuration
         run: monochange step validate
@@ -342,8 +342,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cargo binstall --no-confirm --disable-strategies compile monochange@0.24.0 \
-            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.24.0 monochange
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.26.0 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.26.0 monochange
 
       - name: confirm the commit is a release commit
         id: record
