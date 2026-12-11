@@ -127,8 +127,8 @@ pub fn render_sign_in_code(info: &SignInCodeEmail<'_>) -> RenderedMail {
 			heading: "Your sign-in code",
 			lead: format!("Enter this code in {app} to finish signing in as "),
 			tail: ".",
-			safety: "If you didn't ask for this code, you can ignore this email: nobody can sign in \
-			         without it.",
+			safety: "If you didn't ask for this code, you can ignore this email: without it, nobody \
+			         can finish this sign-in.",
 		},
 	)
 }
@@ -388,7 +388,7 @@ pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origi
 	let text = format!(
 		"You're in\n\n{WAITLIST_LEAD}\n\nOrganisation: {organization}\nPlan: {plan}\nSign in \
 		 as: {to}\n\nSign in: {origin}\n\nOr run `{login}` in a terminal (`lk` is short for the \
-		 `leptoskit` command line). {WAITLIST_SAFETY}\n"
+		 `leptoskit` command line).\n\n{WAITLIST_SAFETY}\n"
 	);
 	let preheader = format!("Your organisation {organization} is ready on the {plan} plan.");
 
@@ -415,13 +415,15 @@ pub fn waitlist_admission_mail(to: String, organization: &str, plan: &str, origi
 			// `lk` is code, so it's a chip as the console sets it: in the
 			// reader's sans, "lk" reads as "Ik".
 			fine("Or run ")
+				.class("mb-3")
 				.child(chip(login))
 				.child(" in a terminal (")
 				.child(chip("lk"))
 				.child(" is short for the ")
 				.child(chip("leptoskit"))
-				.child(format!(" command line). {}", held(WAITLIST_SAFETY)))
+				.child(" command line).")
 				.into_node(),
+			fine(WAITLIST_SAFETY).into_node(),
 		]),
 	);
 
@@ -601,8 +603,9 @@ fn in_console_words(message: &str) -> Cow<'_, str> {
 }
 
 /// `text` as words, each date and time auth writes (`2026-12-10 14:05
-/// UTC`) held on one line with its time in the mono, as every time in
-/// Cloud's emails is set, and its last two words held together.
+/// UTC`) one figure in the mono, its zone a word after it, the two in one
+/// box that moves to the next line whole and breaks inside only where a
+/// line can't hold it; its last two words held together.
 fn timed(text: &str) -> Element {
 	let mut words = Span("");
 	let mut plain = String::new();
@@ -613,14 +616,16 @@ fn timed(text: &str) -> Element {
 			if !plain.is_empty() {
 				words = words.child(std::mem::take(&mut plain));
 			}
-			let (date, time) = rest[..length].split_at(10);
-			let (clock, zone) = time.trim_start().split_once(' ').unwrap_or((time.trim_start(), ""));
+			let written = &rest[..length];
+			let (figures, zone) = written
+				.strip_suffix(" UTC")
+				.map_or((written, ""), |figures| (figures, "UTC"));
 			let mut stamp = Span("")
-				.style("white-space", "nowrap")
-				.child(format!("{date} "))
-				.child(figure(clock));
+				.style("display", "inline-block")
+				.style("max-width", "100%")
+				.child(figure(figures));
 			if !zone.is_empty() {
-				stamp = stamp.child(format!(" {zone}"));
+				stamp = stamp.child(format!("\u{a0}{zone}"));
 			}
 			words = words.child(stamp);
 			rest = &rest[length..];
@@ -1292,10 +1297,22 @@ fn named(text: impl Into<String>) -> Element {
 const WHOLE_UP_TO: usize = 24;
 
 /// `text` as a name: one that fits a phone's line ("ana@example.com",
-/// "Acme Corp") moves to the next line whole; a longer one breaks only at
-/// its seams, before an `@`, a `.` or a `-`, so a line never ends on what
-/// reads as a stop or a hyphen and the next line reads as going on.
+/// "Acme Corp") moves to the next line whole; a longer one breaks at its
+/// spaces, each word kept whole as a short name is, and a word too long
+/// for a line breaks only at its seams, before an `@`, a `.` or a `-`, so
+/// a line never ends on what reads as a stop or a hyphen and the next
+/// line reads as going on.
 fn whole(text: &str) -> Element {
+	if text.chars().count() > WHOLE_UP_TO && text.contains(' ') {
+		let mut words = Span("");
+		for (index, word) in text.split(' ').filter(|word| !word.is_empty()).enumerate() {
+			if index > 0 {
+				words = words.child(" ");
+			}
+			words = words.child(whole(word));
+		}
+		return words;
+	}
 	if text.chars().count() <= WHOLE_UP_TO {
 		// One box in the line: it moves to the next line whole, and breaks
 		// inside only where even a line of its own can't hold it (a narrow
@@ -1320,20 +1337,42 @@ fn chip(text: impl Into<String>) -> Element {
 	let chip = Span("")
 		.class(format!("font-mono {SUNKEN} {INK} rounded"))
 		.style("padding", "1px 3px");
-	// Code of up to 20 characters never breaks; longer code with spaces
-	// wraps at them, each word kept whole, as the shared language sets
-	// inline code (`lk cloud login --url https://…` on a phone).
+	// Code of up to 20 characters is one word; longer code with spaces
+	// wraps at them, each piece of the fill drawn whole, as the shared
+	// language sets inline code (`lk cloud login --url https://…` on a
+	// phone).
 	if text.chars().count() <= WHOLE_CODE_UP_TO || !text.contains(' ') {
-		return chip.style("white-space", "nowrap").child(text);
+		return chip.child(code_word(&text));
 	}
-	let mut chip = chip;
+	let mut chip = chip
+		.style("box-decoration-break", "clone")
+		.style("-webkit-box-decoration-break", "clone");
 	for (index, word) in text.split(' ').enumerate() {
 		if index > 0 {
 			chip = chip.child(" ");
 		}
-		chip = chip.child(Span(word.to_owned()).style("white-space", "nowrap"));
+		chip = chip.child(code_word(word));
 	}
 	chip
+}
+
+/// A word of code: one box that moves to the next line whole and breaks
+/// inside only where a line can't hold it. A web address in it breaks
+/// where [`url`] breaks one, after its `//`.
+fn code_word(word: &str) -> Element {
+	match word.split_once("//") {
+		Some((scheme, rest)) if !rest.is_empty() => Span("")
+			.child(
+				Span(format!("{scheme}//"))
+					.style("display", "inline-block")
+					.style("max-width", "100%"),
+			)
+			.child(Element::void("wbr"))
+			.child(url(rest)),
+		_ => Span(word.to_owned())
+			.style("display", "inline-block")
+			.style("max-width", "100%"),
+	}
 }
 
 /// The one sun button, on a 2px ink edge with its offset block, as the
@@ -1425,8 +1464,9 @@ fn stamp(label: &str, tone: StampTone) -> Element {
 		.style("border-radius", "4px")
 		.style("padding", "2px 8px")
 		.class(format!(
-			"{ink} border-2 border-solid {edge} font-mono uppercase whitespace-nowrap sm:text-xs"
+			"{ink} border-2 border-solid {edge} font-mono uppercase sm:text-xs"
 		))
+		.style("max-width", "100%")
 }
 
 /// A detail in a well: its name over its value, at every width, so no
@@ -1993,9 +2033,9 @@ mod tests {
 		assert!(!rendered.text.contains("everywhere"));
 		let html = rendered.html.expect("HTML version");
 		assert!(html.contains("Open your account"));
-		// The date and time is held on one line, its time in the mono.
-		assert!(html.contains("white-space:nowrap\">2026-12-10 <span"));
-		assert!(html.contains(">14:05</span> UTC"));
+		// The date and time is one figure in the mono, its zone a word held
+		// to it.
+		assert!(html.contains("2026-12-10 14:05</span>\u{a0}UTC"));
 		assert!(html.contains("still signed in on"));
 		assert!(
 			html.contains("Didn&#x27;t recognise this?") || html.contains("Didn't recognise this?")

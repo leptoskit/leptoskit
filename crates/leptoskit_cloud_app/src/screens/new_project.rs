@@ -35,6 +35,9 @@ use crate::routes::Route;
 use crate::shell::current_organization;
 use crate::style;
 
+/// The id of the form's own refusal, which describes Create.
+const CREATE_PROBLEM: &str = "new-project-create-problem";
+
 /// The empty project's form, as it stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Form {
@@ -612,8 +615,8 @@ fn empty_form(
 							// The refusal over Create pushed it down: it comes
 							// back into view, with focus, which it takes from a
 							// field (the keyboard's Go) so a phone's keyboard
-							// no longer hides it.
-							new.create_focus.request();
+							// no longer hides it, and reads the refusal.
+							crate::focus::again(new.create_focus);
 							new.refused.request();
 						}
 					})
@@ -661,10 +664,11 @@ fn empty_form(
 		create,
 	)
 	.focus_on(new.create_focus);
-	// Refused, it's described by nothing more: the refusal is said as it
-	// comes, and Go moves focus here as it does, so a description would
-	// say the limit twice.
-	let create_button = if at_limit && !form.refused_full {
+	// Refused, it's described by the refusal, which focus comes back to
+	// it with; at the limit otherwise, by the warning's first sentence.
+	let create_button = if form.problem.is_some() {
+		create_button.aria_described_by([CREATE_PROBLEM])
+	} else if at_limit {
 		create_button.aria_described_by(["new-project-full-said"])
 	} else {
 		create_button
@@ -739,6 +743,7 @@ fn empty_form(
 		// Refused at the limit, a way back to what makes room ends it: on
 		// a phone that's screens up.
 		.child(crate::components::problem_kept_with(
+			CREATE_PROBLEM,
 			form.problem.as_deref(),
 			form.refused_full.then(|| {
 				let full_focus = new.full_focus;

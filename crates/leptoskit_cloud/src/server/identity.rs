@@ -654,7 +654,8 @@ pub(crate) fn caller(context: &Context) -> rpc::Result<&Caller> {
 
 	context.get::<Caller>().ok_or_else(|| {
 		rpc::Error::unauthorized(
-			"sign_in_required: sign in, or call with an API token (`lk cloud login`)",
+			"sign_in_required: sign in with `lk cloud login`, or use an API token \
+			 (`LEPTOSKIT_CLOUD_TOKEN`)",
 		)
 	})
 }

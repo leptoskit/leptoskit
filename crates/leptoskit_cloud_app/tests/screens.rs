@@ -2563,7 +2563,7 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 			.tester
 			.get_by_text("Until it's taken away")
 			.expect("a grant without an end");
-		assert!(semantics.contains("Take away fjord's Pro plan"));
+		assert!(semantics.contains("Revoke the Pro plan granted to fjord"));
 
 		reachable(
 			&screen,
@@ -2572,7 +2572,7 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 				"Issue invite",
 				"Revoke the invite for Beta group",
 				"Let early@example.com in",
-				"Take away fjord's Pro plan",
+				"Revoke the Pro plan granted to fjord",
 				"Grant plan",
 				"Usual plan",
 				"Pro",
@@ -3016,7 +3016,7 @@ fn taking_a_grant_away_asks_in_its_row() {
 	let mut screen = operator_screen(&operator_world(), PHONE);
 	screen
 		.tester
-		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.tap(&Finder::label("Revoke the Pro plan granted to fjord"))
 		.expect("the bin");
 	assert_snapshot!("operator_revoking_grant_semantics", screen.semantics());
 	screen
@@ -3025,11 +3025,11 @@ fn taking_a_grant_away_asks_in_its_row() {
 			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
 		)
 		.expect("what happens");
-	reachable(&screen, PHONE, &["Take it away", "Cancel"]);
+	reachable(&screen, PHONE, &["Revoke", "Cancel"]);
 
 	screen
 		.tester
-		.press_key(&Finder::label("Take it away"), KeyPress::new("Escape"))
+		.press_key(&Finder::label("Revoke"), KeyPress::new("Escape"))
 		.expect("Escape");
 	let state = screen.console.operator;
 	assert_eq!(state.edit.get_untracked(), OperatorEdit::Idle);
@@ -3040,11 +3040,11 @@ fn taking_a_grant_away_asks_in_its_row() {
 
 	screen
 		.tester
-		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.tap(&Finder::label("Revoke the Pro plan granted to fjord"))
 		.expect("the bin");
 	screen
 		.tester
-		.tap(&Finder::label("Take it away"))
+		.tap(&Finder::label("Revoke"))
 		.expect("taking it away");
 	assert_eq!(
 		state
@@ -3101,7 +3101,7 @@ fn granting_a_plan_says_why_the_server_refused() {
 	let refusals = [
 		(
 			"organization_not_found: there is no organisation `acme`",
-			"✕ There's no organisation called acme.",
+			"✕ No organisation has the slug acme.",
 		),
 		(
 			"plan_not_found: this cloud has no `gold` plan",
@@ -3186,14 +3186,14 @@ fn the_operator_s_questions_span_their_rows_with_their_buttons_under_them_at_eve
 
 		screen
 			.tester
-			.tap(&Finder::label("Take away fjord's Pro plan"))
+			.tap(&Finder::label("Revoke the Pro plan granted to fjord"))
 			.expect("the grant's bin");
 		screen.tester.pump();
 		question_over_its_buttons(
 			&screen,
-			"Take away fjord's Pro plan?",
+			"Revoke the Pro plan granted to fjord?",
 			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
-			"Take it away",
+			"Revoke",
 		);
 	}
 }

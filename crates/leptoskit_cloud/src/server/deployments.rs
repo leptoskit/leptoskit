@@ -1306,7 +1306,7 @@ pub(crate) async fn preview_release(
 
 	if let Some(to) = rollback_to {
 		let target = by_number(cx.db(), &environment, to).await?;
-		rollback_target(&target, placement.as_ref())?;
+		rollback_target(&target, &environment.name, placement.as_ref())?;
 		let hostname = placement.as_ref().map_or_else(
 			|| wanted_hostname(shipping, organization, &project, &environment, None),
 			|placement| placement.hostname.clone(),
@@ -1398,11 +1398,16 @@ pub(crate) async fn preview_release(
 }
 
 /// `Conflict` (`rollback_unavailable`) unless `target` went live, has its
-/// build, and the database has exactly the migrations it knows.
-fn rollback_target(target: &Deployment, placement: Option<&Placement>) -> rpc::Result<()> {
+/// build, and the database has exactly the migrations it knows: said of
+/// "deployment #3 of `production`", in the words the list uses for it.
+fn rollback_target(
+	target: &Deployment,
+	environment: &str,
+	placement: Option<&Placement>,
+) -> rpc::Result<()> {
 	let unavailable = |why: String| {
 		Err(rpc::Error::conflict(format!(
-			"rollback_unavailable: #{} {why}",
+			"rollback_unavailable: deployment #{} of `{environment}` {why}",
 			target.number
 		)))
 	};
@@ -1410,10 +1415,21 @@ fn rollback_target(target: &Deployment, placement: Option<&Placement>) -> rpc::R
 	match target.state.0 {
 		DeploymentState::Superseded => {}
 		DeploymentState::Live => return unavailable("is what's live already".to_owned()),
+		DeploymentState::Failed { .. } | DeploymentState::Cancelled => {
+			let what = if matches!(target.state.0, DeploymentState::Cancelled) {
+				"was cancelled"
+			} else {
+				"failed"
+			};
+			return unavailable(format!(
+				"{what}, so it never ran and there's nothing to go back to; `lk cloud deployments` \
+				 lists the ones that ran"
+			));
+		}
 		state => {
 			return unavailable(format!(
-				"never went live (it is {}), so there is nothing to return to",
-				state.name()
+				"is {} and hasn't gone live; wait for it to finish: `lk cloud deployments` lists it",
+				state.name().replace('_', " ")
 			));
 		}
 	}
@@ -1464,17 +1480,18 @@ fn rollback_target(target: &Deployment, placement: Option<&Placement>) -> rpc::R
 /// can only be undone by a fix forward.
 async fn refuse_rollback(
 	tx: &Tx,
-	environment: Id<Environment>,
+	environment: &Environment,
 	target: &Deployment,
 	placement: Option<&Placement>,
 ) -> rpc::Result<()> {
-	rollback_target(target, placement)?;
+	rollback_target(target, &environment.name, placement)?;
 	let unavailable = |why: &str| {
 		Err(rpc::Error::conflict(format!(
-			"rollback_unavailable: #{} {why}",
-			target.number
+			"rollback_unavailable: deployment #{} of `{}` {why}",
+			target.number, environment.name
 		)))
 	};
+	let environment = environment.id;
 	let Some(live) = Deployment::query()
 		.filter(|row| row.live_environment.eq(Some(environment)))
 		.first(tx)
@@ -1524,8 +1541,8 @@ async fn rollback_database(
 
 	let unavailable = |why: &str| {
 		rpc::Error::conflict(format!(
-			"rollback_unavailable: #{} uses a Postgres database, and {why}",
-			target.number
+			"rollback_unavailable: deployment #{} of `{}` uses a Postgres database, and {why}",
+			target.number, environment.name
 		))
 	};
 	let server = Cluster::query()
@@ -1674,15 +1691,18 @@ pub(crate) async fn rollback(
 		.filter(|placement| placement.environment_id.eq(environment_id))
 		.first(cx.tx())
 		.await?;
-	refuse_rollback(cx.tx(), environment_id, &target, placement.as_ref()).await?;
+	// One under way is said as under way, whichever it is, before what
+	// the target is.
 	refuse_in_flight(cx.tx(), &environment).await?;
+	refuse_rollback(cx.tx(), &environment, &target, placement.as_ref()).await?;
 	super::backups::refuse_restoring(cx.tx(), &environment).await?;
 	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
 	let (Some(placement), Some(build), Some(spec)) =
 		(placement, target.build.0.clone(), target.spec.0.clone())
 	else {
 		return Err(rpc::Error::conflict(format!(
-			"rollback_unavailable: #{to} has no build to return to"
+			"rollback_unavailable: deployment #{to} of `{}` has no build to return to",
+			environment.name
 		)));
 	};
 	let target_scale = scale_of_plan(&target.plan.0);

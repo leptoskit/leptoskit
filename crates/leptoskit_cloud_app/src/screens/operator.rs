@@ -336,7 +336,7 @@ pub fn refusal(error: &FnError, catalogue: &Catalogue) -> FormProblem {
 		),
 		(Some("organization_not_found"), [slug, ..]) => (
 			Some("organization"),
-			format!("There's no organisation called {slug}."),
+			format!("No organisation has the slug {slug}."),
 		),
 		(Some("plan_not_found"), [plan, ..]) => {
 			(Some("plan"), format!("This cloud has no {plan} plan."))
@@ -361,7 +361,7 @@ pub fn refusal(error: &FnError, catalogue: &Catalogue) -> FormProblem {
 		(Some("invite_not_found"), _) => (None, "That invite is gone.".to_owned()),
 		(Some("grant_not_found"), _) => (
 			None,
-			"That grant has ended already, so there's nothing to take away.".to_owned(),
+			"That grant has ended already, so there's nothing to revoke.".to_owned(),
 		),
 		_ => (None, plainly(&sentence)),
 	};
@@ -1782,7 +1782,7 @@ fn grant_row(
 			let organization = organization.clone();
 			let plan = plan.clone();
 			move || {
-				let notice_text = format!("Took away {organization}'s {plan} plan.");
+				let notice_text = format!("Revoked the {plan} plan granted to {organization}.");
 				state.revoke_grant.mutate_with(
 					RevokePlanGrant {
 						organization: organization.clone(),
@@ -1801,10 +1801,10 @@ fn grant_row(
 		);
 		let question = RowQuestion {
 			id: &format!("operator-grant-revoke-{organization}"),
-			asked: format!("Take away {organization}'s {plan} plan?"),
+			asked: format!("Revoke the {plan} plan granted to {organization}?"),
 			consequence: &consequence,
-			answer: "Take it away",
-			busy_answer: "Taking it away…",
+			answer: "Revoke",
+			busy_answer: "Revoking…",
 			busy,
 			cancel_focus: state.row_focus,
 		};
@@ -1859,7 +1859,7 @@ fn grant_row(
 		icon_button(
 			console.focus,
 			&format!("operator-grant-bin-{organization}"),
-			&format!("Take away {organization}'s {plan} plan"),
+			&format!("Revoke the {plan} plan granted to {organization}"),
 			ICON_BIN,
 			IconTone::Danger,
 			returns_to(&state, edit, control),
@@ -1918,7 +1918,7 @@ mod tests {
 		);
 		assert_eq!(
 			said("organization_not_found: there is no organisation `acme`"),
-			"There's no organisation called acme."
+			"No organisation has the slug acme."
 		);
 		assert_eq!(
 			said("plan_not_found: this cloud has no `gold` plan"),

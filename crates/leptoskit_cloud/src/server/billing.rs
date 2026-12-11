@@ -632,15 +632,15 @@ pub(crate) async fn set_spend_cap(
 	if nothing_pays(plan, basis) && cap.is_some_and(|cap| cap > 0) {
 		return Err(rpc::Error::forbidden(if plan.is_free() {
 			format!(
-				"payment_required: the `{}` plan costs nothing, so nothing pays for usage beyond \
-				 what it includes; its spend cap stays at zero",
-				plan.id
+				"payment_required: the {} plan costs nothing, so nothing pays for usage beyond what \
+				 it includes; its spend cap stays at zero",
+				plan.name
 			)
 		} else {
 			format!(
-				"payment_required: `{}` is on the `{}` plan by grant, with no subscription paying \
-				 for usage beyond what it includes; its spend cap stays at zero until one does",
-				organization.slug, plan.id
+				"payment_required: `{}` is on the {} plan by grant, with no subscription paying for \
+				 usage beyond what it includes; its spend cap stays at zero until one does",
+				organization.slug, plan.name
 			)
 		}));
 	}
@@ -660,8 +660,8 @@ pub(crate) async fn set_spend_cap(
 		&& cap > most
 	{
 		return Err(rpc::Error::forbidden(format!(
-			"cap_above_plan: the `{}` plan's own spend cap is the most its cap can be set to",
-			plan.id
+			"cap_above_plan: the {} plan's own spend cap is the most its cap can be set to",
+			plan.name
 		)));
 	}
 

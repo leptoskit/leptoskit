@@ -22,6 +22,9 @@ use crate::console::Console;
 use crate::console::Load;
 use crate::style;
 
+/// The id of the form's own refusal, which describes Save.
+const SAVE_PROBLEM: &str = "account-username-save-problem";
+
 /// The username, and its field while it's open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Username {
@@ -116,14 +119,12 @@ pub fn refusal(typed: &str, message: &str) -> String {
 		// it; here, its own words up to that, about the username.
 		let message = crate::console::rpc_message(&error);
 		let problem = message.split_once(": ").map_or(message.as_str(), |(_, rest)| rest);
-		let what = quoted(
-			&problem
-				.split(';')
-				.next()
-				.unwrap_or_default()
-				.trim_end_matches('.')
-				.replace("the slug", "your username"),
-		);
+		let what = problem
+			.split(';')
+			.next()
+			.unwrap_or_default()
+			.trim_end_matches('.')
+			.replace("the slug", "your username");
 		format!("Your username wasn't changed: {what}. Change it once that's done.")
 	} else {
 		format!(
@@ -133,21 +134,6 @@ pub fn refusal(typed: &str, message: &str) -> String {
 	}
 }
 
-/// `text` with each pair of backticks as quotation marks, since the form
-/// says a refusal as one sentence with no code in it.
-fn quoted(text: &str) -> String {
-	let mut out = String::with_capacity(text.len());
-	let mut open = true;
-	for character in text.chars() {
-		if character == '`' {
-			out.push(if open { '\u{201c}' } else { '\u{201d}' });
-			open = !open;
-		} else {
-			out.push(character);
-		}
-	}
-	out
-}
 
 /// The username's row, or its field while it's open.
 #[must_use]
@@ -277,7 +263,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 							state
 								.refused
 								.set(Some(crate::console::UNREACHABLE.to_owned()));
-							state.save_focus.request();
+							crate::focus::again(state.save_focus);
 							state.reveal.request();
 						}
 						error => {
@@ -287,7 +273,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 								state.problem.set(Some(refusal(&typed, &message)));
 							} else {
 								state.refused.set(Some(refusal(&typed, &message)));
-								state.save_focus.request();
+								crate::focus::again(state.save_focus);
 								state.reveal.request();
 							}
 						}
@@ -327,6 +313,12 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		save,
 	)
 	.focus_on(state.save_focus);
+	// Refused, Save reads why as focus comes back to it.
+	let save_button = if form.refused.is_some() {
+		save_button.aria_described_by([SAVE_PROBLEM])
+	} else {
+		save_button
+	};
 
 	let host = console.host();
 	let consequences = if form.typed.is_empty() || form.typed == current {
@@ -361,8 +353,8 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 	);
 
 	// A refusal that isn't about the name is the form's, after its
-	// buttons, in a place that's always there so its words are said as
-	// they come.
+	// buttons, in a place that's always there, so the buttons keep their
+	// place as it comes; Save, which focus goes back to, reads it.
 	field_with_buttons(
 		described,
 		[
@@ -384,7 +376,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		View()
 			.class(if form.refused.is_some() { "pb-3" } else { "" })
 			.reveal_on(state.reveal, ScrollAlign::Nearest)
-			.child(crate::components::problem_kept(form.refused.as_deref())),
+			.child(crate::components::problem_kept(SAVE_PROBLEM, form.refused.as_deref())),
 	)
 	.role(Role::Form)
 	.accessibility_label("Change your username")
@@ -400,8 +392,8 @@ mod tests {
 
 		assert_eq!(
 			super::refusal("ana-lima", message),
-			"Your username wasn't changed: deployment #7 of \u{201c}blog/production\u{201d} is \
-			 building, and its build carries your username. Change it once that's done."
+			"Your username wasn't changed: deployment #7 of `blog/production` is building, and its \
+			 build carries your username. Change it once that's done."
 		);
 	}
 }

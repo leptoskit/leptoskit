@@ -24,6 +24,9 @@ use crate::data::plan_name;
 use crate::routes::Navigation;
 use crate::style;
 
+/// The id of the form's own refusal, which describes Create.
+const CREATE_PROBLEM: &str = "organization-create-problem";
+
 /// A role as the console names it.
 #[must_use]
 pub const fn role_name(role: OrganizationRole) -> &'static str {
@@ -463,8 +466,9 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 							// The refusal over the buttons pushed them down:
 							// they come back into view, with focus on Create,
 							// which takes it from a field (the keyboard's Go)
-							// so a phone's keyboard no longer hides them.
-							new.create_focus.request();
+							// so a phone's keyboard no longer hides them, and
+							// reads the refusal.
+							crate::focus::again(new.create_focus);
 							new.refused.request();
 						}
 					})
@@ -510,12 +514,16 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		form.creating.then_some("Creating…"),
 		create,
 	).focus_on(new.create_focus);
-	// Refused, it's described by nothing more: the refusal is said as it
-	// comes, and Go moves focus here as it does, so a description would
-	// say the limit twice.
-	let create_button = if at_limit && !form.refused_full {
-		create_button.aria_described_by(["organization-full-said"])
+	// Refused, it's described by the refusal, which focus comes back to
+	// it with; at the limit otherwise, by the warning's first sentence.
+	let create_button = if form.problem.is_some() {
+		create_button.aria_described_by([CREATE_PROBLEM])
 	} else if at_limit {
+		create_button.aria_described_by(["organization-full-said"])
+	} else {
+		create_button
+	};
+	let create_button = if at_limit {
 		create_button
 	} else {
 		crate::components::raised(create_button)
@@ -635,6 +643,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 		// Refused at the limit, a way back to what makes room ends it:
 		// on a phone that's a screen up.
 		.child(crate::components::problem_kept_with(
+			CREATE_PROBLEM,
 			form.problem.as_deref(),
 			form.refused_full.then(|| {
 				focus_ring(

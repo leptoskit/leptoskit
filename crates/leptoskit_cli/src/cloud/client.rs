@@ -97,6 +97,16 @@ fn now() -> u64 {
 }
 
 impl Client {
+	/// The command that signs in to this cloud, as it's typed from any
+	/// folder: with `--url` unless it's the hosted cloud.
+	fn login_command(&self) -> String {
+		if self.origin == super::DEFAULT_URL {
+			"lk cloud login".to_owned()
+		} else {
+			format!("lk cloud login --url {}", super::printable(&self.origin))
+		}
+	}
+
 	/// Connects with an explicit credential directory and optional CI token.
 	///
 	/// # Errors
@@ -221,7 +231,7 @@ impl Client {
 
 		loop {
 			if deadline.saturating_duration_since(Instant::now()) <= Duration::from_secs(interval) {
-				bail!("Login expired. Run `lk cloud login` again.");
+				bail!("Login expired. Run `{}` again.", self.login_command());
 			}
 			std::thread::sleep(Duration::from_secs(interval));
 			let reply = self.form(
@@ -251,9 +261,11 @@ impl Client {
 			match error.error.as_str() {
 				"authorization_pending" => {}
 				"slow_down" => interval = interval.saturating_add(5),
-				"access_denied" => bail!("Login was denied. Run `lk cloud login` to try again."),
-				"expired_token" => bail!("Login expired. Run `lk cloud login` again."),
-				_ => bail!("Cloud login failed. Run `lk cloud login` again."),
+				"access_denied" => {
+					bail!("Login was denied. Run `{}` to try again.", self.login_command())
+				}
+				"expired_token" => bail!("Login expired. Run `{}` again.", self.login_command()),
+				_ => bail!("Cloud login failed. Run `{}` again.", self.login_command()),
 			}
 		}
 	}
@@ -291,7 +303,7 @@ impl Client {
 		let session = self
 			.store
 			.load()?
-			.context("You're not signed in. Run `lk cloud login`.")?;
+			.with_context(|| format!("You're not signed in. Run `{}`.", self.login_command()))?;
 		if refused.is_none() && session.expires_at > now().saturating_add(30) {
 			return Ok(session.access);
 		}
@@ -301,7 +313,7 @@ impl Client {
 		let session = self
 			.store
 			.load()?
-			.context("You're not signed in. Run `lk cloud login`.")?;
+			.with_context(|| format!("You're not signed in. Run `{}`.", self.login_command()))?;
 		if session.expires_at > now().saturating_add(30)
 			&& refused.is_none_or(|token| token.expose() != session.access.expose())
 		{
@@ -320,7 +332,10 @@ impl Client {
 			if (400..500).contains(&reply.status) {
 				self.store.delete()?;
 			}
-			bail!("Could not refresh cloud login. Run `lk cloud login` again.");
+			bail!(
+				"Could not refresh cloud login. Run `{}` again.",
+				self.login_command()
+			);
 		}
 		let tokens: Tokens = reply.json()?;
 		let session = Session {

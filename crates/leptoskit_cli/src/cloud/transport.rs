@@ -57,14 +57,16 @@ pub struct Rejected {
 	/// The `--environment` the person typed, added to each command the
 	/// refusal quotes about an environment ([`Rejected::in_environment`]).
 	environment: String,
+	/// The `--url` the person typed, added to every `lk cloud` command the
+	/// refusal quotes ([`Rejected::at_url`]).
+	url: String,
 }
 
 impl std::fmt::Display for Rejected {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str(&scope_environment_commands(
-			&self.text(),
-			&self.scope,
-			&self.environment,
+		f.write_str(&url_commands(
+			&scope_environment_commands(&self.text(), &self.scope, &self.environment),
+			&self.url,
 		))
 	}
 }
@@ -117,6 +119,27 @@ pub(super) fn scope_environment_commands(text: &str, scope: &str, environment: &
 	out
 }
 
+/// `text` with `url` (` --url https://cloud.example.com`) added to every
+/// `lk cloud` command it quotes that doesn't name one, an operator's and
+/// one that names its organisation too: a cloud named by `--url` is named
+/// again, or the command goes to the hosted cloud.
+pub(super) fn url_commands(text: &str, url: &str) -> String {
+	if url.is_empty() {
+		return text.to_owned();
+	}
+	let mut out = String::with_capacity(text.len() + url.len());
+	for (index, part) in text.split('`').enumerate() {
+		if index > 0 {
+			out.push('`');
+		}
+		out.push_str(part);
+		if index % 2 == 1 && part.starts_with("lk cloud ") && !part.contains("--url") {
+			out.push_str(url);
+		}
+	}
+	out
+}
+
 /// `text` with `scope` (` --org acme --project shop`) added to each
 /// `lk cloud` command it quotes that names neither.
 fn scope_commands(text: &str, scope: &str) -> String {
@@ -146,6 +169,10 @@ fn scope_commands(text: &str, scope: &str) -> String {
 			&& !part.contains("--project")
 		{
 			out.push_str(scope);
+		} else if quoted && part.starts_with("lk cloud ") && !part.contains("--url") {
+			// A command that names its own organisation or project still
+			// needs the cloud the person named.
+			out.push_str(scope.find(" --url ").map_or("", |at| &scope[at..]));
 		}
 	}
 	out
@@ -235,6 +262,14 @@ impl Rejected {
 	#[must_use]
 	pub fn in_environment(mut self, environment: &str) -> Self {
 		environment.clone_into(&mut self.environment);
+		self
+	}
+
+	/// This refusal with `url` (` --url https://cloud.example.com`) added
+	/// to every `lk cloud` command it quotes ([`url_commands`]).
+	#[must_use]
+	pub fn at_url(mut self, url: &str) -> Self {
+		url.clone_into(&mut self.url);
 		self
 	}
 }
@@ -545,6 +580,7 @@ impl Reply {
 			message,
 			scope: String::new(),
 			environment: String::new(),
+			url: String::new(),
 		}
 		.into())
 	}
@@ -586,6 +622,7 @@ impl Reply {
 			message,
 			scope: String::new(),
 			environment: String::new(),
+			url: String::new(),
 		}
 		.into())
 	}
@@ -686,11 +723,37 @@ mod scope_tests {
 					.to_owned(),
 			scope: String::new(),
 			environment: String::new(),
+			url: String::new(),
 		};
 		assert_eq!(
 			rejected.scoped(" --org acme --project shop").to_string(),
 			"`production` is over: change it with `lk cloud env update production --max 1 --org \
 			 acme --project shop`, or see `lk cloud usage --org acme`."
+		);
+	}
+
+	#[test]
+	fn a_refusal_s_commands_name_the_cloud_typed_every_time() {
+		let rejected = Rejected {
+			status: 409,
+			code: "spend_cap_reached".to_owned(),
+			message: "see the usage with `lk cloud usage`, and grant `acme` another plan with `lk \
+			          cloud operator plan grant acme --plan <plan>`; `lk cloud org members acme` \
+			          lists who"
+				.to_owned(),
+			scope: String::new(),
+			environment: String::new(),
+			url: String::new(),
+		};
+		assert_eq!(
+			rejected
+				.scoped(" --org acme --url https://cloud.example.com")
+				.at_url(" --url https://cloud.example.com")
+				.to_string(),
+			"See the usage with `lk cloud usage --org acme --url https://cloud.example.com`, and \
+			 grant `acme` another plan with `lk cloud operator plan grant acme --plan <plan> --url \
+			 https://cloud.example.com`; `lk cloud org members acme --url \
+			 https://cloud.example.com` lists who."
 		);
 	}
 
@@ -705,6 +768,7 @@ mod scope_tests {
 					.to_owned(),
 			scope: String::new(),
 			environment: String::new(),
+			url: String::new(),
 		};
 		assert_eq!(
 			rejected

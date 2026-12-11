@@ -624,7 +624,8 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 			Ok(rejected) => anyhow::Error::new(
 				rejected
 					.scoped(&scope_flags(args))
-					.in_environment(&environment_flag(args)),
+					.in_environment(&environment_flag(args))
+					.at_url(&url_flag(args)),
 			),
 			Err(error) => error,
 		}
@@ -721,8 +722,9 @@ fn environment_flag(args: &CloudArgs) -> String {
 		.unwrap_or_default()
 }
 
-/// The `--org` and `--project` flags the person typed, each with a space
-/// before it, so a command the text suggests reaches the same environment.
+/// The `--org`, `--project` and `--url` flags the person typed, each with
+/// a space before it, so a command the text suggests reaches the same
+/// environment.
 fn scope_flags(args: &CloudArgs) -> String {
 	let mut flags = String::new();
 	if let Some(organization) = &args.org {
@@ -731,7 +733,18 @@ fn scope_flags(args: &CloudArgs) -> String {
 	if let Some(project) = &args.project {
 		flags.push_str(&format!(" --project {}", printable(project)));
 	}
+	flags.push_str(&url_flag(args));
 	flags
+}
+
+/// The `--url` the person typed, with a space before it, so a command the
+/// text suggests reaches the same cloud from any folder, as the console's
+/// commands do on a cloud that isn't the hosted one.
+fn url_flag(args: &CloudArgs) -> String {
+	args.url
+		.as_deref()
+		.map(|url| format!(" --url {}", printable(url)))
+		.unwrap_or_default()
 }
 
 /// What `lk cloud env update` did, in words: the process's new scale, then

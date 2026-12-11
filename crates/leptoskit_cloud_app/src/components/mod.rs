@@ -219,17 +219,21 @@ pub fn problem(text: impl Into<String>) -> Element {
 /// [`problem`] in a place kept for it by a form's buttons (over them, or
 /// after them where the field's own problem is over them): always there,
 /// out of the flow while it has nothing to say, so the buttons keep their
-/// place in the page as it comes and goes, and the one pressed keeps
-/// focus; its words are an alert, said as they arrive.
-pub fn problem_kept(text: Option<&str>) -> Element {
-	problem_kept_with(text, None)
+/// place in the page as it comes and goes. Its words carry `id` (ending
+/// `-problem`): the button that was pressed is described by them, and
+/// focus goes back to it with [`crate::focus::again`], so they're said
+/// once, as focus arrives, or through the page's alert when focus was
+/// there already; never an alert of their own, which a move of focus at
+/// the same moment would talk over.
+pub fn problem_kept(id: &str, text: Option<&str>) -> Element {
+	problem_kept_with(id, text, None)
 }
 
 /// [`problem_kept`] with something under its words, such as a way to what
 /// makes room ("How to make room ↑"): it comes and goes with them, in a
 /// place of its own that's always there, so nothing around it is drawn
 /// again.
-pub fn problem_kept_with(text: Option<&str>, after: Option<Element>) -> Element {
+pub fn problem_kept_with(id: &str, text: Option<&str>, after: Option<Element>) -> Element {
 	View()
 		.class(if text.is_some() {
 			"flex-row items-start gap-2"
@@ -245,7 +249,17 @@ pub fn problem_kept_with(text: Option<&str>, after: Option<Element>) -> Element 
 		.child(
 			View()
 				.class("flex-1 min-w-0 flex-col items-start gap-1")
-				.child(Alert(text.unwrap_or_default().to_owned()).class(style::FIELD_ERROR))
+				// Its words, with any code in them on chips as a sentence
+				// sets it.
+				.child(
+					View()
+						.id(id)
+						.class(style::FIELD_ERROR)
+						.child(match text {
+							Some(text) if text.contains('`') => prose(text, style::FIELD_ERROR),
+							_ => Text(text.unwrap_or_default().to_owned()),
+						}),
+				)
 				.child(
 					View()
 						.class(if after.is_some() { "" } else { "hidden" })
@@ -969,10 +983,14 @@ pub fn block_button(
 }
 
 /// Puts a control on the brand's hard offset block, the elevation that
-/// replaces shadows.
+/// replaces shadows. The block lies 4px right of the control, and the
+/// row keeps those 4px as its own, so a control beside it is as far from
+/// the block as it would be from a button (8px), and 12px from the
+/// control: clear of its focus ring, drawn 8px out to clear the block
+/// (`style::document_css`), as the drop-ins' rows (`gap-3`) are.
 pub fn raised(control: Element) -> Element {
 	View()
-		.class("relative self-start")
+		.class("relative self-start mr-1")
 		.child(
 			View()
 				.class(style::BUTTON_PRIMARY_BLOCK)

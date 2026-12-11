@@ -118,8 +118,10 @@ fn look(landed: bool, attempt: u32, before: Option<web_sys::Element>) {
 }
 
 /// Focus for a press that was refused: to the field whose problem it is,
-/// where the field reads the problem as focus arrives. When focus is in
-/// that field already, as after Enter in it, nothing moves and so nothing
+/// or to the button pressed when the refusal is the form's
+/// (`components::problem_kept`), where the field or the button reads the
+/// problem as focus arrives. When focus is there already, as after Enter
+/// in the field or a press of the button, nothing moves and so nothing
 /// would be said: the problem is said once, as an alert, instead. Focus is
 /// never taken away and given back, so a phone's keyboard stays up.
 pub fn again(request: leptoskit::native::FocusRequest) {
@@ -134,7 +136,8 @@ pub fn again(request: leptoskit::native::FocusRequest) {
 }
 
 /// After the page has drawn the problem and the request has landed: if
-/// focus is still on `before`, a field, its problem goes to the alert.
+/// focus is still on `before`, a field or a button, its problem goes to
+/// the alert.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 fn say_if_still(before: Option<web_sys::Element>) {
 	use wasm_bindgen::JsCast as _;
