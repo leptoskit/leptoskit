@@ -763,10 +763,11 @@ fn hero() -> Element {
 								// landing.css draws the dot between two of them
 								// in the gap, hiding the one that would start a
 								// line: no line ends or starts on a dot. Where
-								// things stand comes first, so on a laptop it
-								// holds one line ("Native in development" alone
-								// on a last line read as an afterthought) and
-								// the version and the licence take the next.
+								// things stand comes first, on a line of its
+								// own ("Native in development" alone on a last
+								// line read as an afterthought), and the
+								// version and the licence take the next
+								// (landing.css breaks the row between them).
 								// The status names browser extensions, the
 								// other target in production, and is two
 								// phrases, so a phone breaks it between them.

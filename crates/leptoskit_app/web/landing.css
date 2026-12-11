@@ -520,6 +520,14 @@ html {
 	font-size: 1.65rem;
 	letter-spacing: -0.02em;
 }
+/* A finger-sized home link on a touch screen, as the header's buttons
+ * are, and the footer's. */
+@media (pointer: coarse) {
+	#brand,
+	#footer-brand {
+		min-height: 44px;
+	}
+}
 /* Where a reader's larger text would run the header's words together
  * (landing.mjs marks it `data-crowded`), the name stands aside first,
  * still read as the link's name, then the switch's "Plain". */
@@ -993,6 +1001,20 @@ html {
 #hero-release > span {
 	display: inline;
 }
+/* Where the platforms stand is a line of its own, and the release facts
+ * (the version, the licence) the next: an empty item a full line wide
+ * sits between them, so a phone never sets "Native in development ·
+ * Version 0.4" on one line and "Unlicense" alone under it. */
+#hero-version::before {
+	content: "";
+	order: 1;
+	flex-basis: 100%;
+	height: 0;
+}
+#hero-release,
+#hero-license {
+	order: 2;
+}
 /* A phone's line holds the whole link on: a step smaller there, still
  * above the 13px floor for small labels. */
 @media (max-width: 700px) {
@@ -1199,25 +1221,16 @@ html {
 	box-shadow: 0.5rem 0.6rem 0 0
 		color-mix(in srgb, var(--warm) 70%, var(--paper));
 }
-/* On dark paper the sun's shadow reads as mustard: it takes the web
- * world's amber instead, strong enough (88%) to stay lit amber: at 70% it
- * still measured as mocha. */
+/* On dark paper the block is the sun itself, the fill of the "Get
+ * started" button beside it: a sun mixed into the dark paper read as
+ * mustard (70%), and an amber of sun and coral as a second, tan sun next
+ * to the real one. */
 :root[data-theme="dark"] #fan-tree {
-	box-shadow: 0.5rem 0.6rem 0 0
-		color-mix(
-			in oklab,
-			color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
-			var(--paper)
-		);
+	box-shadow: 0.5rem 0.6rem 0 0 var(--sk-sun);
 }
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) #fan-tree {
-		box-shadow: 0.5rem 0.6rem 0 0
-			color-mix(
-				in oklab,
-				color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
-				var(--paper)
-			);
+		box-shadow: 0.5rem 0.6rem 0 0 var(--sk-sun);
 	}
 }
 #fan-tree-label {
@@ -3451,9 +3464,20 @@ noscript {
 		height: 10.4rem;
 		padding: 0 0.3rem 0.3rem;
 	}
+	/* Each name runs down the strip of its card the next card leaves in
+	 * view, like a playing card's index: across the top, seven of the
+	 * eight names were cut to "And", "mac" or "Ter" in a 35px strip. */
+	#fan-cards > a {
+		padding: 0.3rem 0.3rem 0.3rem 1.15rem;
+	}
 	#fan-cards [id$="-name"] {
-		height: 1.5rem;
+		position: absolute;
+		left: 0.15rem;
+		top: 0.85rem;
+		height: auto;
 		font-size: 0.55rem;
+		line-height: 1;
+		writing-mode: vertical-rl;
 	}
 	#fan-tree {
 		left: calc(50% - 9.1rem);
@@ -4052,6 +4076,39 @@ noscript {
 	}
 }
 
+/* A frame that gets tall is drawn edge by edge, as the docs' code blocks
+ * are: one card drawing stretched over the stacked demo (seven times its
+ * shape on a phone) or the stacked deploy board looped its top and bottom
+ * strokes into a braid, and its percentage inset stood 32px off the box. */
+@media (max-width: 1000px) {
+	#studio-board::after {
+		--frame-top: url("/docs/_leptoskit/generated/rule-1.svg");
+		--frame-bottom: url("/docs/_leptoskit/generated/rule-3.svg");
+		--frame-left: url("/docs/_leptoskit/generated/edge-2.svg");
+		--frame-right: url("/docs/_leptoskit/generated/edge-4.svg");
+		inset: -6px;
+		mask:
+			var(--frame-top) top / 100% 12px no-repeat,
+			var(--frame-bottom) bottom / 100% 12px no-repeat,
+			var(--frame-left) left center / 12px calc(100% - 12px) no-repeat,
+			var(--frame-right) right center / 12px calc(100% - 12px) no-repeat;
+	}
+}
+@media (max-width: 700px) {
+	#ownership::after {
+		--frame-top: url("/docs/_leptoskit/generated/rule-2.svg");
+		--frame-bottom: url("/docs/_leptoskit/generated/rule-4.svg");
+		--frame-left: url("/docs/_leptoskit/generated/edge-1.svg");
+		--frame-right: url("/docs/_leptoskit/generated/edge-3.svg");
+		inset: -6px;
+		mask:
+			var(--frame-top) top / 100% 12px no-repeat,
+			var(--frame-bottom) bottom / 100% 12px no-repeat,
+			var(--frame-left) left center / 12px calc(100% - 12px) no-repeat,
+			var(--frame-right) right center / 12px calc(100% - 12px) no-repeat;
+	}
+}
+
 /* Windows contrast themes drop masks and backgrounds: keep the actions
  * boxed and hide the drawing that only makes sense in colour. */
 @media (forced-colors: active) {
@@ -4101,10 +4158,17 @@ noscript {
 		max-width: none;
 	}
 	/* The benchmarks' description says how they were measured, longer
-	 * than the others: it starts level with the title instead, so the
-	 * title keeps its place under the eyebrow. */
+	 * than the others: in the third column it ran six lines of under 40
+	 * characters, so it goes under the title instead, across the title's
+	 * two columns at a reading measure. */
 	#site #proof-intro {
 		align-items: start;
+	}
+	#site #proof-intro-description {
+		grid-column: 1 / span 2;
+		grid-row: 3;
+		max-width: 35em;
+		padding-bottom: 0;
 	}
 	#studio-intro-title,
 	#proof-intro-title,

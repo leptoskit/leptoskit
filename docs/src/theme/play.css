@@ -14,8 +14,39 @@
 }
 
 .lk-play {
+	position: relative;
 	min-width: 0;
 	margin: 2rem 0;
+}
+
+/* The link that passes the app by is hidden until it takes focus, then
+ * shown where it is, over the device's top edge. */
+.lk-play-skip {
+	position: absolute;
+	z-index: 3;
+	top: 0;
+	left: 0;
+	padding: 0.5rem 0.9rem;
+	border-radius: var(--sk-wobbly-small);
+	background: var(--sk-ink);
+	color: var(--sk-paper);
+	font-size: 0.95rem;
+	text-decoration: none;
+}
+
+.lk-play-skip:not(:focus) {
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* The caption takes focus from that link without a ring of its own; the
+ * next Tab goes on from there. */
+.lk-play figcaption:focus {
+	outline: none;
 }
 
 .lk-gallery > .lk-play {

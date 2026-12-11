@@ -475,6 +475,18 @@
 		getComputedStyle(scroller).overflowX !== "visible";
 	const wider = ({ scroller }) =>
 		scroller.scrollWidth > scroller.clientWidth + 1;
+	// A table can fit its column and still not have the room: a name kept
+	// whole that is wider than its cell breaks anywhere inside a word
+	// (`APNS_TEAM_I` / `D`), worse than at its seams. The chips each level
+	// keeps whole must each stay on one line.
+	const kept = {
+		all: "td code[data-keep]",
+		names: "td code:not([data-long], [data-words])",
+	};
+	const splits = (level) => ({ box }) =>
+		[...box.querySelectorAll(kept[level])].some((code) =>
+			code.getClientRects().length > 1
+		);
 	const keepWhole = () => {
 		for (const { box } of tableScrollers) {
 			box.removeAttribute("data-whole");
@@ -486,7 +498,7 @@
 		for (const { box } of tight) box.setAttribute("data-tight", "");
 		for (const level of ["all", "names"]) {
 			for (const { box } of roomy) box.setAttribute("data-whole", level);
-			roomy = roomy.filter(wider);
+			roomy = roomy.filter((table) => wider(table) || splits(level)(table));
 		}
 		for (const { box } of roomy) box.removeAttribute("data-whole");
 	};
@@ -1521,9 +1533,13 @@
 			results.innerHTML = note + shown
 				.slice(0, count)
 				.map(({ entry, named, answer }) => {
-					const badge = `<span class="lk-result-badge">${
-						escape(sectionFor(entry.url))
-					}</span>`;
+					// A badge that only repeats its page's name ("Sign-in" on
+					// the Sign-in page) is left out.
+					const section = sectionFor(entry.url);
+					const badge = section &&
+							section.toLowerCase() !== entry.page.toLowerCase()
+						? `<span class="lk-result-badge">${escape(section)}</span>`
+						: "";
 					// A component or term found in a section is named with its
 					// page, which says where it is better than the section does.
 					const title = named

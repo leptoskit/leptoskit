@@ -254,7 +254,7 @@ fn indexes_the_names_a_table_lists() {
 		 `water_app/src/routes/index.rs` | file |\n| `leptoskit build --platform web` | command |\n| \
 		 `lk run` | command |\n| `.option_item(SelectOption),` | method |\n| \
 		 `ASWebAuthenticationSession` | type |\n| `LEPTOSKIT_RPC_TRANSPORT=wire` | setting |\n| \
-		 `NSButton` | type |\n",
+		 `NSButton` | type |\n| `NOTIFICATIONS_WEB_PUSH_VAPID_PRIVATE_KEY` | setting |\n",
 	)
 	.unwrap();
 	let rendered = Renderer::new(&components).render(&document).unwrap();
@@ -270,7 +270,8 @@ fn indexes_the_names_a_table_lists() {
 			"Button",
 			"TextInput",
 			"ASWebAuthenticationSession",
-			"NSButton"
+			"NSButton",
+			"NOTIFICATIONS_WEB_PUSH_VAPID_PRIVATE_KEY"
 		]
 	);
 
@@ -324,6 +325,10 @@ fn indexes_the_names_a_table_lists() {
 	assert!(
 		html.contains("LEPTOSKIT_RPC_TRANSPORT=<wbr>wire</code>"),
 		"a long setting may leave its value for the next line: {html}"
+	);
+	assert!(
+		html.contains("NOTIFICATIONS_<wbr>WEB_<wbr>PUSH_<wbr>VAPID_<wbr>PRIVATE_<wbr>KEY</code>"),
+		"a name of short words, 24 characters or more, breaks after each `_`: {html}"
 	);
 	assert!(
 		html.contains(">NSButton</code>"),

@@ -2224,13 +2224,17 @@ html:has(dialog.lk-search[open]) {
 }
 
 /* The section being read, after the title, cut short with an ellipsis. */
+/* A long section name takes a second line rather than an ellipsis: on a
+ * 320px screen "Check the configuration" lost its last word. */
 .lk-toc-mobile-current {
+	display: -webkit-box;
 	overflow: hidden;
 	min-width: 0;
 	color: var(--lk-muted);
 	font-weight: 400;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
 }
 
 .lk-toc-mobile-current:not(:empty)::before {

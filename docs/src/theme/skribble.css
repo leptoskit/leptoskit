@@ -899,6 +899,13 @@ kbd {
 	inset: var(--sk-box-inset);
 }
 
+/* Its key hint is drawn in the same quiet ink: a full-ink keycap inside
+ * the quiet field outweighed the field it hints at. */
+.lk-search-button kbd {
+	border-color: var(--sk-quiet);
+	color: var(--sk-quiet);
+}
+
 /* On a phone the header's buttons keep their 40px, and the name gives way
  * first: it steps down at 360px wide (the commonest Android width) and the
  * mark stands alone below 336px. */
@@ -1223,9 +1230,11 @@ button.lk-nav-part svg {
 	translate: 0 2.5px;
 }
 
-/* Only the open part is coral; the names of the closed ones are ink, so
- * the eye goes to the reader's part and its current chapter. */
-button.lk-nav-part:not([data-open]) {
+/* Only the reader's part is coral; the names of the others are ink, so
+ * the eye goes to that part and its current chapter. A second part opened
+ * to look in stays ink: coral on both read as two current parts. */
+button.lk-nav-part:not([data-open]),
+button.lk-nav-part[data-open]:not(:has(+ .lk-nav-list [aria-current="page"])) {
 	color: var(--sk-ink);
 }
 
@@ -2644,6 +2653,13 @@ kbd {
 		display: inline-flex;
 		align-items: center;
 		min-height: 2.75rem;
+	}
+
+	/* The home links too, at the header's 44px (not grown by larger text,
+	 * which would grow the header). */
+	.lk-brand,
+	.lk-site-footer-name {
+		min-height: 44px;
 	}
 
 	.lk-copy,

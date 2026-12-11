@@ -291,6 +291,9 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 	// The figure is named by its title alone: the whole caption would read
 	// the description twice, once here and once from the frame.
 	let title_id = format!("{id}-title");
+	// A keyboard can pass the app by: a gallery's apps were 75 tab stops,
+	// one alone 38. The link leads to the caption, after the app.
+	let end_id = format!("{id}-end");
 	Ok(html::figure()
 		.id(id)
 		.attr("aria-labelledby", &title_id)
@@ -304,9 +307,17 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 			format!("--lk-play-width: {width}px; --lk-play-ratio: {width} / {height};"),
 		)
 		.class(class)
+		.child(
+			html::a()
+				.attr("href", format!("#{end_id}"))
+				.class("lk-play-skip")
+				.text(format!("Skip past the {title} example")),
+		)
 		.child(html::div().class("lk-play-device").child(bar).child(stage))
 		.child(
 			html::figcaption()
+				.id(end_id)
+				.attr("tabindex", "-1")
 				.child(html::strong().id(title_id).text(title))
 				.text(" ")
 				// The description is for `aria-describedby` and the

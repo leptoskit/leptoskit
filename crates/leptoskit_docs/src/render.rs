@@ -1623,8 +1623,8 @@ fn file_tree(source: &str) -> Option<Vec<HtmlNode>> {
 /// file extension such as `.rs`), after `,`, `/`, `|` and `::`, after a `-`
 /// inside a hyphenated word (never in a flag such as `--allow-destructive`),
 /// and after a `_` between two
-/// long words of a long name (`leptoskit_` / `platform`), never at either
-/// end. A call's `(` stays with its name; a long argument, or any argument
+/// long words of a long name (`leptoskit_` / `platform`), or between any two
+/// words of a name of 24 characters or more, never at either end. A call's `(` stays with its name; a long argument, or any argument
 /// after a long name, may start the next line (`.option_item(` /
 /// `SelectOption)`). An attribute selector may too (`input` /
 /// `[type="hidden"]`), and a quoted value after its `=`.
@@ -1699,6 +1699,15 @@ fn breakable(code: &str) -> Vec<HtmlNode> {
 					.rev()
 					.take_while(|c| word(c))
 					.count() >= 6)
+			// A name of 24 characters or more (an environment variable such as
+			// `NOTIFICATIONS_WEB_PUSH_VAPID_PRIVATE_KEY`) may break after any
+			// `_` between two words: of short words alone it had no seam, and a
+			// phone's card split it inside one (`VAPID_PRIV` / `ATE_KEY`).
+			|| (before == '_'
+				&& identifier(at) >= 24
+				&& word(&here)
+				&& at >= 2
+				&& word(&characters[at - 2]))
 	};
 
 	let mut nodes = Vec::new();
