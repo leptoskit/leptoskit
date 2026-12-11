@@ -127,6 +127,8 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </a>
 <button type="button" aria-pressed="false" data-lk-lettering="" class="lk-sidebar-lettering">Plain lettering</button>
 </nav>
+<script src="../_leptoskit/sidebar.js">
+</script>
 </div>
 <div class="lk-toc">
 <nav aria-label="On this page">
@@ -227,7 +229,8 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </article>
 <footer class="lk-page-footer">
 <div class="lk-page-actions">
-<a href="https://github.com/example/project/edit/main/docs/guide/install.md" class="lk-edit">Edit this page</a>
+<a href="https://github.com/example/project/edit/main/docs/guide/install.md" aria-label="Edit this page, external" class="lk-edit">Edit this page<span aria-hidden="true"> ↗</span>
+</a>
 <div class="lk-page-tools lk-page-tools-foot">
 <button type="button" class="lk-edit lk-copy-md" data-lk-copy-md="../guide/install.md" hidden>Copy Markdown</button>
 <a href="../guide/install.md" data-lk-md="../guide/install.md" class="lk-edit lk-md-link">View Markdown</a>

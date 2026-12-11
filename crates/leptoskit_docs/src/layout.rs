@@ -105,42 +105,52 @@ pub(crate) fn page(page: Page<'_>) -> String {
 					html::div()
 						.class("lk-layout")
 						.child(
-							html::div().id("lk-sidebar").class("lk-sidebar").child(
-								html::nav()
-									.attr("aria-label", "Chapters")
-									.child(navigation(summary, output, &root))
-									// On a narrow phone the header has no room for
-									// the repository icon, so the drawer carries the
-									// link.
-									// It leaves the site, and says so, as the footer's do.
-									.child_opt(site.repository.as_ref().map(|repository| {
-										let name = if repository.contains("github.com") {
-											"Source on GitHub"
-										} else {
-											"Source code"
-										};
-										html::a()
-											.attr("href", repository)
-											.attr("aria-label", format!("{name}, external"))
-											.class("lk-sidebar-repository")
-											.text(name)
-											.child(
-												html::span()
-													.attr("aria-hidden", "true")
-													.text("\u{a0}↗"),
-											)
-									}))
-									// Where the header's switch is a bare "Aa", the
-									// sidebar names it in full.
-									.child(
-										html::button()
-											.attr("type", "button")
-											.attr("aria-pressed", "false")
-											.attr("data-lk-lettering", "")
-											.class("lk-sidebar-lettering")
-											.text("Plain lettering"),
-									),
-							),
+							html::div()
+								.id("lk-sidebar")
+								.class("lk-sidebar")
+								.child(
+									html::nav()
+										.attr("aria-label", "Chapters")
+										.child(navigation(summary, output, &root))
+										// On a narrow phone the header has no room for
+										// the repository icon, so the drawer carries the
+										// link.
+										// It leaves the site, and says so, as the footer's do.
+										.child_opt(site.repository.as_ref().map(|repository| {
+											let name = if repository.contains("github.com") {
+												"Source on GitHub"
+											} else {
+												"Source code"
+											};
+											html::a()
+												.attr("href", repository)
+												.attr("aria-label", format!("{name}, external"))
+												.class("lk-sidebar-repository")
+												.text(name)
+												.child(
+													html::span()
+														.attr("aria-hidden", "true")
+														.text("\u{a0}↗"),
+												)
+										}))
+										// Where the header's switch is a bare "Aa", the
+										// sidebar names it in full.
+										.child(
+											html::button()
+												.attr("type", "button")
+												.attr("aria-pressed", "false")
+												.attr("data-lk-lettering", "")
+												.class("lk-sidebar-lettering")
+												.text("Plain lettering"),
+										),
+								)
+								// Scrolls the list to where the reader left it, or to
+								// the current chapter, before the first paint; the
+								// deferred site.js would move it a frame late.
+								.child(
+									html::script()
+										.attr("src", format!("{root}{ASSETS}/sidebar.js")),
+								),
 						)
 						// The contents come before the page in reading and tab
 						// order, as they are drawn at its top right (the grid
@@ -466,10 +476,14 @@ fn page_actions(site: &Site, source: Option<&str>, markdown: Option<&str>) -> Op
 		.as_ref()
 		.zip(source)
 		.map(|(template, source)| {
+			// It leaves the site for the source host, and says so, as the
+			// footer's links do.
 			html::a()
 				.attr("href", template.replace("{path}", source))
+				.attr("aria-label", "Edit this page, external")
 				.class("lk-edit")
 				.text("Edit this page")
+				.child(html::span().attr("aria-hidden", "true").text("\u{a0}↗"))
 		});
 
 	let tools = markdown

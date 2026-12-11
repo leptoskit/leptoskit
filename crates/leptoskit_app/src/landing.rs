@@ -759,28 +759,29 @@ fn hero() -> Element {
 							View()
 								.role(Role::Paragraph)
 								.id("hero-version")
+								// The phrases are items of a wrapping row, and
+								// landing.css draws the dot between two of them
+								// in the gap, hiding the one that would start a
+								// line: no line ends or starts on a dot. Where
+								// things stand comes first, so on a laptop it
+								// holds one line ("Native in development" alone
+								// on a last line read as an afterthought) and
+								// the version and the licence take the next.
+								// The status names browser extensions, the
+								// other target in production, and is two
+								// phrases, so a phone breaks it between them.
+								.child(
+									Text("Web and browser extensions in production")
+										.id("hero-status"),
+								)
+								.child(Text("Native in development").id("hero-native"))
 								// The version leads to its release notes.
 								.child(link(
 									"hero-release",
 									&format!("Version {} ↗", release()),
 									&format!("{REPOSITORY}/releases"),
 								))
-								// The phrases are items of a wrapping row, and
-								// landing.css draws the dot between two of them
-								// in the gap, hiding the one that would start a
-								// line: no line ends or starts on a dot.
-								// The licence before the status, so a phone
-								// holds the version and the licence on one
-								// line and the status on the next. The
-								// status names browser extensions, the other
-								// target in production, and is two phrases,
-								// so a phone breaks it between them.
-								.child(Text("Unlicense").id("hero-license"))
-								.child(
-									Text("Web and browser extensions in production")
-										.id("hero-status"),
-								)
-								.child(Text("Native in development").id("hero-native")),
+								.child(Text("Unlicense").id("hero-license")),
 						),
 				),
 		)

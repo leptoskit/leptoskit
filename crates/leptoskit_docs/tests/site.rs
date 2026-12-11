@@ -218,6 +218,7 @@ fn builds_every_chapter_beside_its_source() {
 		"_leptoskit/site.css",
 		"_leptoskit/site.js",
 		"_leptoskit/theme.js",
+		"_leptoskit/sidebar.js",
 		"_leptoskit/search.json",
 	] {
 		assert!(out.path().join(page).is_file(), "{page} was not written");

@@ -1946,20 +1946,34 @@ html {
 		var(--sk-paper)
 	);
 }
+/* In dark the tile glows behind its device, so a flat plate of the tile's
+ * base fill read as a darker band across a phone's tile: the plate is a
+ * shade nearer the glow and fades out at its ends, still clearing the dots
+ * beside the words. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) [id^="scene-"][id$="-caption"] {
-		background: color-mix(
-			in oklch,
-			var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
-			var(--sk-paper)
+		padding-inline: 1.5em;
+		background: radial-gradient(
+			closest-side,
+			color-mix(
+				in oklch,
+				var(--tint-dark, var(--tint)) calc(var(--dark-tint, 14%) + 4%),
+				var(--sk-paper)
+			) 62%,
+			transparent
 		);
 	}
 }
 :root[data-theme="dark"] [id^="scene-"][id$="-caption"] {
-	background: color-mix(
-		in oklch,
-		var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
-		var(--sk-paper)
+	padding-inline: 1.5em;
+	background: radial-gradient(
+		closest-side,
+		color-mix(
+			in oklch,
+			var(--tint-dark, var(--tint)) calc(var(--dark-tint, 14%) + 4%),
+			var(--sk-paper)
+		) 62%,
+		transparent
 	);
 }
 /* The sentence naming each platform's widgets reads as prose. */

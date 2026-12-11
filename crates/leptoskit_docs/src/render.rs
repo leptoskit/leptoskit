@@ -646,7 +646,7 @@ impl<'d> Walker<'d, '_> {
 				html::ol()
 					.class("lk-visually-hidden")
 					.attr("aria-label", "Diagram")
-					.children(steps.into_iter().map(|step| html::li().text(step)))
+					.children(nested_items(&steps))
 					.into()
 			}))
 			.into()
@@ -1438,30 +1438,115 @@ fn code_lines(html: &str, source: &str) -> String {
 	out
 }
 
-/// The words of a diagram drawn with box rules and arrows, in reading order:
-/// each line without its rules and arrows, split where boxes stand side by
-/// side (three spaces or more), so a screen reader hears the steps rather
-/// than "box drawings light vertical".
-fn diagram_steps(source: &str) -> Vec<String> {
+/// The words of a diagram drawn with box rules and arrows, in reading order,
+/// each with its depth: each line without its rules and arrows, split where
+/// boxes stand side by side (three spaces or more), so a screen reader hears
+/// the steps rather than "box drawings light vertical". A step's label
+/// wrapped onto indented lines is one step; a label on an arrow's shaft
+/// (`│ a tree of components`) says what passes along it; and a branch
+/// (`├─→ OpenAPI`) hangs under the step it leaves, a level deeper for each
+/// four columns it is indented.
+fn diagram_steps(source: &str) -> Vec<(usize, String)> {
 	let mark = |c: char| {
 		('\u{2500}'..='\u{257f}').contains(&c)
 			|| ('\u{2190}'..='\u{21ff}').contains(&c)
 			|| ('\u{25a0}'..='\u{25ff}').contains(&c)
 	};
-	source
-		.lines()
-		.map(|line| {
-			line.chars()
-				.map(|c| if mark(c) { ' ' } else { c })
-				.collect::<String>()
-		})
-		.flat_map(|line| {
-			line.split("   ")
-				.map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
-				.filter(|part| part.chars().any(char::is_alphanumeric))
-				.collect::<Vec<_>>()
-		})
-		.collect()
+	let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+	let mut steps: Vec<(usize, String)> = Vec::new();
+	// What the last line with words was, so the next can carry it on.
+	#[derive(PartialEq, Clone, Copy)]
+	enum Last {
+		None,
+		Step,
+		Shaft,
+	}
+	let mut last = Last::None;
+	for line in source.lines() {
+		let characters = line.chars().collect::<Vec<_>>();
+		let lead = characters
+			.iter()
+			.take_while(|c| **c == ' ' || mark(**c))
+			.count();
+		let rest = characters[lead..].iter().collect::<String>();
+		if !rest.chars().any(char::is_alphanumeric) {
+			if characters.iter().any(|c| mark(*c)) {
+				last = Last::None;
+			}
+			continue;
+		}
+		let drawn_lead = characters[..lead].iter().any(|c| mark(*c));
+		let branch = characters[..lead]
+			.iter()
+			.position(|c| matches!(c, '├' | '└'));
+		let shaft = !rest.contains(mark)
+			&& branch.is_none()
+			&& characters[..lead].iter().all(|c| *c == ' ' || *c == '│')
+			&& characters[..lead].contains(&'│');
+		if let Some(column) = branch.filter(|_| !rest.contains(mark)) {
+			steps.push((column / 4 + 1, words(&rest)));
+			last = Last::Step;
+		} else if shaft {
+			let label = words(&rest);
+			match (last, steps.last_mut()) {
+				(Last::Shaft, Some((_, text))) => {
+					text.push(' ');
+					text.push_str(&label);
+				}
+				_ => steps.push((0, format!("Passes on: {label}"))),
+			}
+			last = Last::Shaft;
+		} else if !drawn_lead && lead > 0 && last == Last::Step {
+			let (_, text) = steps.last_mut().expect("a step came before");
+			let label = words(&rest);
+			// A wrapped sentence runs on; a list under a name follows a
+			// colon ("the platform backend: AppKit, UIKit, …").
+			let open = text.ends_with(',')
+				|| text.rsplit(' ').next().is_some_and(|word| {
+					matches!(
+						word,
+						"as" | "of"
+							| "to" | "and" | "or" | "the"
+							| "a" | "by" | "with" | "in"
+							| "on"
+					)
+				});
+			let colon = !open && label.starts_with(char::is_uppercase);
+			text.push_str(if colon { ": " } else { " " });
+			text.push_str(&label);
+		} else {
+			let flat = characters
+				.iter()
+				.map(|c| if mark(*c) { ' ' } else { *c })
+				.collect::<String>();
+			steps.extend(
+				flat.split("   ")
+					.map(words)
+					.filter(|part| part.chars().any(char::is_alphanumeric))
+					.map(|part| (0, part)),
+			);
+			last = Last::Step;
+		}
+	}
+	steps
+}
+
+/// Items with their depths as nested list items: an item deeper than the
+/// one before it opens a list inside it.
+fn nested_items(items: &[(usize, String)]) -> Vec<HtmlNode> {
+	fn list(items: &[(usize, String)], at: &mut usize, depth: usize) -> Vec<HtmlNode> {
+		let mut nodes = Vec::new();
+		while let Some((level, text)) = items.get(*at).filter(|(level, _)| *level >= depth) {
+			*at += 1;
+			let mut item = html::li().text(text);
+			if items.get(*at).is_some_and(|(next, _)| next > level) {
+				item = item.child(html::ul().children(list(items, at, level + 1)));
+			}
+			nodes.push(item.into());
+		}
+		nodes
+	}
+	list(items, &mut 0, 0)
 }
 
 /// A file tree drawn with box rules (`├── src/`, `│   └── lib.rs`) as the
@@ -1530,19 +1615,7 @@ fn file_tree(source: &str) -> Option<Vec<HtmlNode>> {
 		}
 	}
 
-	fn list(items: &[(usize, String)], at: &mut usize, depth: usize) -> Vec<HtmlNode> {
-		let mut nodes = Vec::new();
-		while let Some((level, text)) = items.get(*at).filter(|(level, _)| *level >= depth) {
-			*at += 1;
-			let mut item = html::li().text(text);
-			if items.get(*at).is_some_and(|(next, _)| next > level) {
-				item = item.child(html::ul().children(list(items, at, level + 1)));
-			}
-			nodes.push(item.into());
-		}
-		nodes
-	}
-	Some(list(&items, &mut 0, 0))
+	Some(nested_items(&items))
 }
 
 /// `code` as text with `<wbr>` break opportunities where code reads well
@@ -1752,7 +1825,31 @@ mod tests {
 	fn reads_a_diagram_as_steps() {
 		let diagram = "┌──────────┐   ┌────────┐\n│  Web app │ → │ Server │\n└──────────┘   \
 		               └────────┘\n      ▼\n  one tree";
-		assert_eq!(diagram_steps(diagram), ["Web app", "Server", "one tree"]);
+		assert_eq!(
+			diagram_steps(diagram),
+			[(0, "Web app"), (0, "Server"), (0, "one tree")]
+				.map(|(depth, text)| (depth, text.to_owned()))
+		);
+	}
+
+	#[test]
+	fn reads_a_flow_as_whole_steps_and_branches() {
+		let flow = "your app's screens, as\n  WebAssembly, replaced\n        │\n        │ a tree,\n        \
+		            │ diffed\n        ↓\nthe backend\n  AppKit, UIKit\n├─→ OpenAPI\n└─→ generate\n    \
+		            ├─→ TypeScript (fetch)\n    └─→ Go";
+		assert_eq!(
+			diagram_steps(flow),
+			[
+				(0, "your app's screens, as WebAssembly, replaced"),
+				(0, "Passes on: a tree, diffed"),
+				(0, "the backend: AppKit, UIKit"),
+				(1, "OpenAPI"),
+				(1, "generate"),
+				(2, "TypeScript (fetch)"),
+				(2, "Go"),
+			]
+			.map(|(depth, text)| (depth, text.to_owned()))
+		);
 	}
 
 	#[test]

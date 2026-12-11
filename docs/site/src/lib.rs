@@ -129,7 +129,7 @@ pub fn components() -> Components {
 fn arrow(external: bool) -> HtmlElement {
 	html::span()
 		.attr("aria-hidden", "true")
-		.text(if external { " ↗" } else { " →" })
+		.text(if external { "\u{a0}↗" } else { "\u{a0}→" })
 }
 
 fn hero(start: String, next: Option<(String, String)>, children: Children) -> HtmlNode {

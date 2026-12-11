@@ -419,6 +419,10 @@ impl Site {
 			include_bytes!("../assets/theme.js"),
 		)?;
 		write(
+			&out.join(ASSETS).join("sidebar.js"),
+			include_bytes!("../assets/sidebar.js"),
+		)?;
+		write(
 			&out.join(ASSETS).join("search.json"),
 			serde_json::to_string(&search)
 				.expect("search entries serialize")

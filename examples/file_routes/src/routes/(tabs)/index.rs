@@ -32,7 +32,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 	View()
 		.class("gap-2 p-6")
 		.child(Text("Today").class("text-3xl font-bold"))
-		.child(Text("One note started this morning.").class("text-slate-600"))
+		.child(Text("One note started this morning.").class("text-slate-600 dark:text-slate-400"))
 		.child(latest)
 		.child(compose)
 }
