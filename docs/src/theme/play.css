@@ -204,14 +204,23 @@
  * faded out, since paper showing through a dark app read as a smear. The
  * bar says so in words too. */
 .lk-play-stage[data-scrolls]:not([data-at-start]) {
+	-webkit-mask-image: linear-gradient(to right, rgb(0 0 0 / 0.4), #000 2.5rem);
 	mask-image: linear-gradient(to right, rgb(0 0 0 / 0.4), #000 2.5rem);
 }
 
 .lk-play-stage[data-scrolls]:not([data-at-end]) {
+	-webkit-mask-image: linear-gradient(to left, rgb(0 0 0 / 0.4), #000 2.5rem);
 	mask-image: linear-gradient(to left, rgb(0 0 0 / 0.4), #000 2.5rem);
 }
 
 .lk-play-stage[data-scrolls]:not([data-at-start], [data-at-end]) {
+	-webkit-mask-image: linear-gradient(
+		to right,
+		rgb(0 0 0 / 0.4),
+		#000 2.5rem,
+		#000 calc(100% - 2.5rem),
+		rgb(0 0 0 / 0.4)
+	);
 	mask-image: linear-gradient(
 		to right,
 		rgb(0 0 0 / 0.4),

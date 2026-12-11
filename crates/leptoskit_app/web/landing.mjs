@@ -194,6 +194,16 @@ if (sectionsButton && sectionsMenu && "popover" in HTMLElement.prototype) {
 		},
 		{ passive: true },
 	);
+	// Reposition on viewport resize and close if the button hides at wide widths.
+	addEventListener(
+		"resize",
+		() => {
+			if (!sectionsMenu.matches(":popover-open")) return;
+			if (sectionsButton.offsetParent === null) sectionsMenu.hidePopover();
+			else place();
+		},
+		{ passive: true },
+	);
 	// A section's link closes the list, so the page shows where it went.
 	sectionsMenu.addEventListener("click", (event) => {
 		if (event.target.closest("a")) sectionsMenu.hidePopover();
@@ -242,12 +252,13 @@ if (letteringButton) {
 	});
 }
 
-// Crowded header -------------------------------------------------------------
-// Under a reader's larger text (150% and up) or wider spacing the header's
-// words would run into each other. As in the docs, they give way in turn:
-// first the name stands aside (the mark still links home, named for the
-// site), then "Plain" (the switch keeps its name). It is measured with
-// everything shown, so the words come back when the room does.
+// Crowded & zoomed header ----------------------------------------------------
+// Under text-only 200% zoom (`html { font-size: 200% }`), CSS @media rem
+// rules still resolve against 16px while internal rem tracks double. Measure
+// viewport dimensions in actual root rem to switch cleanly into two-row/menu
+// and non-sticky header layouts, and under wider WCAG 1.4.12 spacing shed
+// words in turn (brand name -> "Plain" -> Examples into Sections menu) so the
+// header never stacks into three rows.
 const header = document.getElementById("header");
 
 if (header) {
@@ -261,6 +272,18 @@ if (header) {
 		"nav-theme",
 		"nav-start",
 	].map((id) => document.getElementById(id)).filter(Boolean);
+	const navRow = document.getElementById("nav");
+	const navWrapped = () => {
+		if (!navRow) return false;
+		const visibleLinks = [...navRow.children].filter(
+			(child) => child instanceof HTMLElement && child.offsetParent !== null,
+		);
+		if (visibleLinks.length < 2) return false;
+		const firstTop = visibleLinks[0].getBoundingClientRect().top;
+		return visibleLinks.some(
+			(child) => Math.abs(child.getBoundingClientRect().top - firstTop) > 10,
+		);
+	};
 	const collides = () => {
 		const boxes = parts
 			.filter((part) => part.offsetParent !== null)
@@ -274,10 +297,28 @@ if (header) {
 		);
 	};
 	const fit = () => {
+		const rootFs =
+			parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+		const zoomed = rootFs > 17;
+		const vwRem = innerWidth / rootFs;
+		const vhRem = innerHeight / rootFs;
+		if (zoomed && vwRem <= 72) header.dataset.compact = "menu";
+		else if (zoomed && vwRem <= 85.37) header.dataset.compact = "two-row";
+		else delete header.dataset.compact;
+		header.toggleAttribute("data-unstick", zoomed && vhRem <= 34);
+
 		delete header.dataset.crowded;
-		if (!collides()) return;
-		header.dataset.crowded = "name";
-		if (collides()) header.dataset.crowded = "words";
+		header.removeAttribute("data-nav-crowded");
+		if (navWrapped()) {
+			header.setAttribute("data-nav-crowded", "");
+		}
+		if (collides()) {
+			header.dataset.crowded = "name";
+			if (collides()) header.dataset.crowded = "words";
+			if (collides() || navWrapped()) {
+				header.setAttribute("data-nav-crowded", "");
+			}
+		}
 	};
 	let frame = 0;
 	const refit = () => {
@@ -287,10 +328,13 @@ if (header) {
 	const sizes = new ResizeObserver(refit);
 	for (const part of parts) sizes.observe(part);
 	sizes.observe(header);
+	addEventListener("resize", refit, { passive: true });
 	document.fonts?.ready.then(refit);
-	new MutationObserver(refit).observe(document.documentElement, {
+	new MutationObserver(fit).observe(document.documentElement, {
 		attributeFilter: ["data-lettering"],
 	});
+	new MutationObserver(fit).observe(document.head, { childList: true });
+	fit();
 }
 
 // The menu's switches ---------------------------------------------------------
@@ -345,18 +389,27 @@ if (copyButton && command) {
 	});
 	status.setAttribute("role", "status");
 	copyButton.after(status);
+	let resetTimer = 0;
 	copyButton.addEventListener("click", async () => {
+		clearTimeout(resetTimer);
 		try {
 			await navigator.clipboard.writeText(command.textContent.trim());
+			// Its name follows the word it shows.
+			copyButton.textContent = "Copied";
+			copyButton.setAttribute("aria-label", "Copied the install command");
+			copyButton.setAttribute("data-copied", "");
+			status.textContent = "Copied the install command";
 		} catch {
-			return;
+			copyButton.textContent = "Copy failed";
+			copyButton.setAttribute(
+				"aria-label",
+				"Couldn't copy the install command",
+			);
+			copyButton.removeAttribute("data-copied");
+			status.textContent =
+				"Couldn't copy. Select the install command and copy it.";
 		}
-		// Its name follows the word it shows.
-		copyButton.textContent = "Copied";
-		copyButton.setAttribute("aria-label", "Copied the install command");
-		copyButton.setAttribute("data-copied", "");
-		status.textContent = "Copied the install command";
-		setTimeout(() => {
+		resetTimer = setTimeout(() => {
 			copyButton.textContent = "Copy";
 			copyButton.setAttribute("aria-label", "Copy the install command");
 			copyButton.removeAttribute("data-copied");
@@ -646,7 +699,7 @@ const source = document.getElementById("source-code");
 if (source) {
 	const label = source.getAttribute("aria-label");
 	const fit = () => {
-		const scrolls = source.scrollWidth > source.clientWidth + 1;
+		const scrolls = source.scrollWidth > source.clientWidth;
 		if (scrolls) {
 			source.setAttribute("role", "region");
 			source.setAttribute("aria-label", label ?? "The component’s source");
@@ -668,6 +721,21 @@ if (source) {
 // first paint never waits for it and the button is ready on arrival.
 const demo = document.getElementById("live-demo");
 let client;
+
+function showDemoFailure() {
+	const tryHint = document.getElementById("preview-try");
+	if (tryHint) tryHint.hidden = true;
+	const button = document.getElementById("demo-increment");
+	if (button) {
+		button.removeAttribute("aria-disabled");
+		button.setAttribute("disabled", "");
+	}
+	const note = document.getElementById("preview-note");
+	if (note) {
+		note.textContent =
+			"The interactive example could not load. The guides and the rest of the site are still available.";
+	}
+}
 
 function loadDemo() {
 	client ??= import("/bootstrap.js");
@@ -707,17 +775,17 @@ if (demo) {
 			const loader = new IntersectionObserver((entries) => {
 				if (entries.some((entry) => entry.isIntersecting)) {
 					loader.disconnect();
-					loadDemo().catch(() => {});
+					loadDemo().catch(showDemoFailure);
 				}
 			}, { rootMargin: "1600px 0px" });
 			loader.observe(demo);
 		} else {
-			loadDemo().catch(() => {});
+			loadDemo().catch(showDemoFailure);
 		}
 	});
 	demo.addEventListener(
 		"focusin",
-		() => loadDemo().then(keepFocus).catch(() => {}),
+		() => loadDemo().then(keepFocus).catch(showDemoFailure),
 		{ once: true },
 	);
 }

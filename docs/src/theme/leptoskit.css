@@ -61,6 +61,15 @@
 	color: transparent;
 }
 
+@media (forced-colors: active) {
+	.lk-hero-copy h1 em {
+		background: none;
+		-webkit-background-clip: border-box;
+		background-clip: border-box;
+		color: CanvasText;
+	}
+}
+
 .lk-hero-copy h1 .lk-anchor {
 	display: none;
 }
@@ -111,10 +120,12 @@
 		border-color 0.2s;
 }
 
-.lk-button:hover {
-	border-color: var(--lk-ember-warm);
-	transform: translate(-2px, -2px);
-	box-shadow: 4px 4px 0 -1px var(--lk-ember-warm);
+@media (hover: hover) {
+	.lk-button:hover {
+		border-color: var(--lk-ember-warm);
+		transform: translate(-2px, -2px);
+		box-shadow: 4px 4px 0 -1px var(--lk-ember-warm);
+	}
 }
 
 .lk-button-primary {
@@ -125,9 +136,11 @@
 	box-shadow: 0 10px 24px -12px rgb(229 48 79 / 0.9);
 }
 
-.lk-button-primary:hover {
-	border-color: transparent;
-	box-shadow: 4px 4px 0 -1px var(--lk-heading);
+@media (hover: hover) {
+	.lk-button-primary:hover {
+		border-color: transparent;
+		box-shadow: 4px 4px 0 -1px var(--lk-heading);
+	}
 }
 
 /*
@@ -138,7 +151,7 @@
 /* The drawing is inset by an eighth of its box on every side; the negative
  * margins line its edge up with the title and measure the gap from it. */
 .lk-hero-mark {
-	--lk-mark: 8rem;
+	--lk-mark: min(8rem, 22vw);
 	position: relative;
 	/* The piece dropping into place starts outside the box: clipped at its
 	 * sides, it never widens the page for a frame, and still falls in from
@@ -206,7 +219,9 @@
 		animation: lk-arrive 0.95s 0.2s backwards;
 		transition: translate 0.45s var(--lk-ease), rotate 0.45s var(--lk-ease);
 	}
+}
 
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
 	.lk-hero-mark:hover .lk-box-ota {
 		translate: 30% -60%;
 		rotate: -24deg;
@@ -261,8 +276,10 @@
 	transition: transform 0.3s var(--lk-ease);
 }
 
-.lk-shot:hover img {
-	transform: translateY(-4px) rotate(-0.6deg);
+@media (hover: hover) {
+	.lk-shot:hover img {
+		transform: translateY(-4px) rotate(-0.6deg);
+	}
 }
 
 .lk-shot-wide {
@@ -292,23 +309,78 @@
 
 /* Brand -------------------------------------------------------------------- */
 
-.lk-logos,
+.lk-logos {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1.25rem;
+	margin: 1.5rem 0 2rem;
+}
+
+@media (min-width: 34rem) {
+	.lk-logos {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
 .lk-swatches {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-	gap: 1rem;
+	gap: 1.15rem;
 	margin: 1.5rem 0 2rem;
 }
 
 .lk-logo-tile {
+	position: relative;
 	display: grid;
 	place-items: center;
 	gap: 0.75rem;
 	margin: 0;
-	padding: 1.5rem 1rem 1rem;
-	border: 1px solid var(--lk-line);
-	border-radius: var(--lk-radius);
-	background: var(--lk-paper);
+	padding: 1.5rem 1rem 1.1rem;
+	border: 0;
+	border-radius: 0;
+	background: var(--sk-paper-2, var(--lk-surface));
+}
+
+.lk-logo-tile::after,
+.lk-swatch::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	inset: -6px;
+	background: var(--sk-rule, var(--lk-line));
+	-webkit-mask:
+		url("../_leptoskit/generated/rule-1.svg") center top / calc(100% - 10px)
+		12px no-repeat,
+		url("../_leptoskit/generated/rule-3.svg") center bottom / calc(100% - 10px)
+		12px no-repeat,
+		url("../_leptoskit/generated/edge-2.svg") left center / 12px
+		calc(100% - 10px) no-repeat,
+		url("../_leptoskit/generated/edge-4.svg") right center / 12px
+		calc(100% - 10px) no-repeat;
+	mask:
+		url("../_leptoskit/generated/rule-1.svg") center top / calc(100% - 10px)
+		12px no-repeat,
+		url("../_leptoskit/generated/rule-3.svg") center bottom / calc(100% - 10px)
+		12px no-repeat,
+		url("../_leptoskit/generated/edge-2.svg") left center / 12px
+		calc(100% - 10px) no-repeat,
+		url("../_leptoskit/generated/edge-4.svg") right center / 12px
+		calc(100% - 10px) no-repeat;
+}
+
+/* The dark-ink wordmark always sits on warm paper so its letters remain
+ * readable in dark mode without blinding pure-white tiles on the standalone
+ * mark and icon cards. */
+.lk-logo-tile:has(img[src*="logo-light"]) {
+	background: #fffaf0;
+}
+
+.lk-logo-tile:has(img[src*="logo-light"])::after {
+	background: #c7b8ab;
+}
+
+.lk-logo-tile:has(img[src*="logo-light"]) figcaption {
+	color: #5b4f61;
 }
 
 .lk-logo-tile img {
@@ -317,35 +389,39 @@
 }
 
 .lk-logo-tile figcaption {
-	color: #6c6377;
+	color: var(--sk-quiet, #6c6377);
 	font-family: var(--lk-font-mono);
-	font-size: 0.78rem;
+	font-size: 0.875rem;
 }
 
 .lk-on-ink {
-	border-color: #342b41;
-	background: var(--lk-ink);
+	background: #1b1720;
+}
+
+.lk-on-ink::after {
+	background: #53475c;
 }
 
 .lk-on-ink figcaption {
-	color: #a69daf;
+	color: #c8bfd6;
 }
 
 .lk-swatch {
+	position: relative;
 	display: grid;
-	gap: 0.15rem;
-	padding: 0.6rem;
-	border: 1px solid var(--lk-line);
-	border-radius: var(--lk-radius);
-	background: var(--lk-bg);
+	gap: 0.2rem;
+	padding: 0.7rem;
+	border: 0;
+	border-radius: 0;
+	background: var(--sk-paper-2, var(--lk-bg));
 	font-size: 0.9rem;
 }
 
 .lk-swatch-chip {
 	height: 4.5rem;
 	margin-bottom: 0.45rem;
-	border-radius: 0.5rem;
-	box-shadow: inset 0 0 0 1px rgb(22 17 31 / 0.08);
+	border-radius: 0.35rem;
+	border: 1px solid color-mix(in srgb, var(--sk-ink, #34283f) 18%, transparent);
 }
 
 .lk-swatch strong {
@@ -356,7 +432,29 @@
 	justify-self: start;
 }
 
+@media (forced-colors: active) {
+	.lk-logo-tile::after,
+	.lk-swatch::after {
+		display: none !important;
+	}
+
+	.lk-logo-tile,
+	.lk-swatch {
+		border: 2px solid CanvasText;
+	}
+}
+
 /* Narrow screens ------------------------------------------------------------ */
+
+:root[data-zoom-layout="drawer"] .lk-hero {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1.25rem;
+	margin-top: 0;
+}
+
+:root[data-zoom-layout="drawer"] .lk-hero-mark {
+	display: none;
+}
 
 @media (max-width: 54rem) {
 	.lk-hero {
@@ -365,7 +463,7 @@
 	}
 
 	.lk-hero-mark {
-		--lk-mark: 6.5rem;
+		--lk-mark: min(6.5rem, 22vw);
 	}
 
 	.lk-gallery {

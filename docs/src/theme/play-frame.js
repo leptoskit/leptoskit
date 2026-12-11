@@ -59,7 +59,10 @@
 	});
 
 	addEventListener("message", (event) => {
-		if (event.source !== player || event.origin !== location.origin) return;
+		if (
+			event.source !== player ||
+			(location.origin !== "null" && event.origin !== location.origin)
+		) return;
 		const data = event.data;
 		if (data?.lk === "play" && data.type === "back" && earlier.length > 0) {
 			history.back();

@@ -67,6 +67,7 @@ pub use render::Renderer;
 pub use render::Section;
 pub use render::render;
 pub use render::render_to_html;
+pub use render::smart_quotes;
 pub use serve::Server;
 pub use site::Build;
 pub use site::Site;

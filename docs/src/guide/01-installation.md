@@ -130,7 +130,7 @@ LEPTOSKIT_BIN="$(cargo bin --get-binary-path leptoskit)"
 (cd app && "$LEPTOSKIT_BIN" doctor)
 ```
 
-### `devenv` / Nix
+### `devenv` and Nix
 
 To provision Rust, `wasm32-unknown-unknown`, `binaryen` (`wasm-opt`), and `leptoskit` together in a reproducible shell:
 

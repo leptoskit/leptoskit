@@ -56,7 +56,7 @@ impl Components {
 		Self::empty()
 			.with("Callout", |props, children| {
 				let kind = props.parse("kind")?.unwrap_or(CalloutKind::Note);
-				let title = props.get("title").map(str::to_owned);
+				let title = props.get("title").map(crate::render::smart_quotes);
 				Ok(callout(kind, title, children()))
 			})
 			.with("Steps", |_props, children| {
@@ -66,7 +66,7 @@ impl Components {
 				Ok(html::div().class("lk-cards").child(children()).into())
 			})
 			.with("Card", |props, children| {
-				let title = props.require("title")?;
+				let title = crate::render::smart_quotes(props.require("title")?);
 				// `level="3"` makes the title a heading of that level, so a
 				// page's entry points (the docs home's cards, under an `##`)
 				// are in its outline and a screen reader's list of headings.
@@ -120,9 +120,9 @@ impl Components {
 					.into())
 			})
 			.with("Tab", |props, children| {
-				let label = props.require("label")?;
+				let label = crate::render::smart_quotes(props.require("label")?);
 				Ok(html::section()
-					.attr("data-label", label)
+					.attr("data-label", &label)
 					.class("lk-tab")
 					.child(html::p().class("lk-tab-label").text(label))
 					.child(children())

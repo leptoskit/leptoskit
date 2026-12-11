@@ -1,8 +1,8 @@
 # The database
 
-Most apps keep their data in a database, and three things go wrong with it again and again. The tables in the code drift from the tables in the database. Migrations get written by hand and break on the one machine that had different data. And a row with a password hash or an email address ends up serialized straight into a response.
+Keeping application code, database migrations, and public response shapes in sync is where most backends drift and leak data.
 
-leptoskit's database layer answers each one. You declare the tables as Rust structs. `leptoskit db` generates the migrations by comparing those structs with the last migration. Every table also gets a public type (`PublicUser` for `User`), which leaves out the private columns and is the only form of a row a client ever receives. Postgres is the default; SQLite works the same way.
+leptoskit's database layer answers all three in one place. You declare tables as Rust structs, `leptoskit db` generates migrations from struct diffs, and every table gets a public type (`PublicUser` for `User`) that leaves out private columns like password hashes and emails before a row reaches a client. Postgres is the default; SQLite works the same way.
 
 This page sets a database up, declares tables, and reads and writes them. The rest has a page each:
 

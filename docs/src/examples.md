@@ -1,8 +1,8 @@
 # Examples
 
-The players below are real web builds of apps in the leptoskit repository, running in your browser: tap, type, scroll, and navigate in them. Each screen is one Rust function that returns a tree of leptoskit components, and the same function draws real native widgets on the other platforms.
+The players below are real web builds of apps in the leptoskit repository, running in your browser: tap, type, scroll, and navigate in them.
 
-[Every example in the repository](#every-example-in-the-repository) is listed at the end of the page, with where it runs. To write one of your own without installing anything, the [playground](https://leptoskit.dev/play/) compiles and runs a component in your browser.
+Each screen is one Rust function that renders both the web build and real native widgets elsewhere. [Every example in the repository](#every-example-in-the-repository) is listed below, or try the [playground](https://leptoskit.dev/play/) with nothing installed.
 
 ## App screens
 

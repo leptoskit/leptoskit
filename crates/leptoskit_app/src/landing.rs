@@ -644,7 +644,7 @@ fn hero() -> Element {
 				.child(
 					text(
 						"hero-eyebrow",
-						"A Rust toolkit for web, mobile, desktop and terminal apps",
+						"A Rust toolkit for web, mobile, desktop, and terminal apps",
 					)
 					.motion(rise(0)),
 				)
@@ -659,8 +659,8 @@ fn hero() -> Element {
 				.child(
 					View().id("hero-underline").aria_hidden(true).motion(
 						Motion::enter(Pose::new().clip(Inset::from_left(0.0)))
-							.duration(ms(900))
-							.delay(ms(380))
+							.duration(ms(500))
+							.delay(ms(150))
 							.easing(Easing::InOut),
 					),
 				)
@@ -679,16 +679,12 @@ fn hero() -> Element {
 						.motion(rise(320))
 						.child(link(
 							"hero-primary",
-							"Get started  →",
+							"Get started →",
 							"/docs/guide/01-installation.html",
 						))
 						// The second action needs nothing installed: the
 						// playground runs the toolkit in the browser.
-						.child(link(
-							"hero-secondary",
-							"Try it in your browser  →",
-							"/play/",
-						)),
+						.child(link("hero-secondary", "Try it in your browser →", "/play/")),
 				)
 				.child(
 					View()
@@ -798,7 +794,7 @@ fn fan() -> Element {
 	let swing = || {
 		Motion::enter(Pose::new().rotate(0.0).scale(0.94))
 			.spring(Spring::GENTLE)
-			.delay(ms(520))
+			.delay(ms(120))
 	};
 	View()
 		.id("hero-fan")
@@ -806,7 +802,7 @@ fn fan() -> Element {
 		.child(
 			View()
 				.id("fan-cards")
-				.stagger(ms(60))
+				.stagger(ms(25))
 				.children(PLATFORMS.iter().map(|platform| {
 					Pressable(format!("See {} on the stage", platform.name))
 						.id(format!("fan-{}", platform.id))
@@ -1305,7 +1301,7 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 			"Big things start with one small, well-made thing.",
 		))
 		.child(
-			Button("One more idea  +")
+			Button("One more idea +")
 				.id("demo-increment")
 				// The "+" is drawing; the button says what it does.
 				.accessibility_label("One more idea")
@@ -1635,7 +1631,7 @@ fn start() -> Element {
 				.motion(arrive(Pose::new().y(28.0), 3))
 				.child(link(
 					"start-primary",
-					"Get started  →",
+					"Get started →",
 					"/docs/guide/01-installation.html",
 				))
 				.child(link("start-source", "Explore the source ↗", REPOSITORY)),
@@ -1697,13 +1693,13 @@ fn footer(mode: Mode) -> Element {
 								&format!("{REPOSITORY}/releases"),
 							),
 							link("footer-github", "GitHub ↗", REPOSITORY),
+							link("footer-llms", "llms.txt", "/docs/llms.txt"),
 						]
 						.into_iter()
-						// A tenth link, so the links stand in two even rows.
-						.chain([match mode {
-							Mode::Hosted => link("footer-console", "Console", "/console/"),
-							Mode::Public => link("footer-llms", "llms.txt", "/docs/llms.txt"),
-						}])
+						.chain(
+							(mode == Mode::Hosted)
+								.then(|| link("footer-console", "Console", "/console/")),
+						)
 						// The longest name last, under "Platform status", the
 						// other long one: under "Playground" it widened that
 						// column and left a gap three times the others.

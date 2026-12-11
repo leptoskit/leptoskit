@@ -393,15 +393,68 @@
 			ui-monospace, "SFMono-Regular", Menlo, "Cascadia Mono", Consolas,
 			monospace;
 	}
+
+	:is(.lk-lettering, .lk-sidebar-lettering, #nav-lettering, #nav-menu
+		> #menu-lettering, #play-lettering) {
+		display: none !important;
+	}
 }
 
-/* There the text is already plain, so the switch that makes it plain
- * would do nothing while it read "off": it leaves the headers and the
- * menus (on both sites, whose own rules set its display). */
-@media (prefers-contrast: more), (forced-colors: active) {
-	:is(.lk-lettering, .lk-sidebar-lettering, #nav-lettering, #nav-menu
-		> #menu-lettering) {
-		display: none !important;
+@media (prefers-contrast: more) {
+	:root:root {
+		--sk-paper: #ffffff;
+		--sk-paper-2: #f6f2eb;
+		--sk-paper-3: #eae3d8;
+		--sk-ink: #16101c;
+		--sk-prose: #16101c;
+		--sk-quiet: #3d3346;
+		--sk-coral-text: #8c2614;
+		--sk-mint-text: #0f564c;
+		--sk-rule: #786c82;
+		--sk-dots: transparent;
+		--sk-tok-k: #5c1f5a;
+		--sk-tok-s: #1a4b33;
+		--sk-tok-t: #184266;
+		--sk-tok-f: #7a2d12;
+		--sk-tok-n: #633b00;
+		--sk-tok-c: #43394a;
+		--sk-tok-a: #781d4c;
+	}
+
+	:root:root[data-theme="dark"] {
+		--sk-paper: #0f0c14;
+		--sk-paper-2: #191421;
+		--sk-paper-3: #282033;
+		--sk-ink: #ffffff;
+		--sk-prose: #ffffff;
+		--sk-quiet: #dcd3e3;
+		--sk-coral: #ffad96;
+		--sk-coral-text: #ffad96;
+		--sk-mint: #7ee3d4;
+		--sk-mint-text: #7ee3d4;
+		--sk-rule: #8e8299;
+		--sk-dots: transparent;
+		--lk-code-bg: #08060b;
+		--sk-tok-c: #c6bcd0;
+	}
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+	:root:root:not([data-theme="light"]) {
+		--sk-paper: #0f0c14;
+		--sk-paper-2: #191421;
+		--sk-paper-3: #282033;
+		--sk-ink: #ffffff;
+		--sk-prose: #ffffff;
+		--sk-quiet: #dcd3e3;
+		--sk-coral: #ffad96;
+		--sk-coral-text: #ffad96;
+		--sk-mint: #7ee3d4;
+		--sk-mint-text: #7ee3d4;
+		--sk-rule: #8e8299;
+		--sk-dots: transparent;
+		--lk-code-bg: #08060b;
+		--sk-tok-c: #c6bcd0;
 	}
 }
 
@@ -658,7 +711,6 @@
 .lk-search-field::after,
 .lk-search::after,
 .lk-tab-button[aria-selected="true"]::after,
-.lk-sidebar a[aria-current="page"] > .lk-nav-label::before,
 .lk-article blockquote::before,
 .lk-edit::after,
 .lk-article h1::after,
@@ -848,13 +900,13 @@ kbd {
 	letter-spacing: -0.02em;
 }
 
-/* "Docs", after a dashed rule, in the hand the brand is set in. */
+/* "Docs", after a dashed rule, in the body hand so Plain lettering reaches it. */
 .lk-docs-home {
 	position: relative;
 	padding: 0.1rem 0 0.1rem 0.85rem;
 	border-left: 1.5px dashed var(--sk-rule);
 	color: var(--sk-quiet);
-	font-family: var(--sk-font);
+	font-family: var(--lk-font-body);
 	font-size: 1.25rem;
 	line-height: 1.4;
 }
@@ -937,7 +989,7 @@ kbd {
 		display: none;
 	}
 
-	.lk-sidebar-repository {
+	.lk-sidebar a.lk-sidebar-repository {
 		display: flex;
 		align-items: center;
 		min-height: 2.75rem;
@@ -971,13 +1023,13 @@ kbd {
 	}
 }
 
-/* On a phone, whose header has a search icon rather than a box, "Plain"
- * stands beside "Aa" wherever the row has room for the word and the whole
- * name: from 390px (a little tighter) until GitHub joins the row at 448px,
- * and again from 496px. A reader who needs plain lettering shouldn't have
- * to guess what "Aa" does. */
+/* On phones and tablets up to 63.99rem, "Plain" stands beside "Aa" wherever
+ * the row has room for the word and the whole name: from 390px until GitHub
+ * joins at 448px, and again from 496px through 1023px (at 1024px site.css
+ * takes over). A reader who needs plain lettering shouldn't have to guess what
+ * "Aa" does. */
 @media (min-width: 24.375rem) and (max-width: 27.99rem),
-	(min-width: 31rem) and (max-width: 47.99rem) {
+	(min-width: 31rem) and (max-width: 63.99rem) {
 	.lk-lettering {
 		display: inline-flex;
 		gap: 0.35rem;
@@ -994,7 +1046,7 @@ kbd {
 @media (min-width: 24.375rem) and (max-width: 27.99rem) {
 	.lk-lettering {
 		gap: 0.2rem;
-		padding-inline: 0.35rem;
+		padding-inline: 0.25rem;
 	}
 }
 
@@ -1039,6 +1091,27 @@ kbd {
 	/* Likewise the row's own margins: 20px, as at the default size. */
 	.lk-header {
 		padding-inline: min(1.25rem, 20px);
+	}
+}
+
+/* On narrow phones (including 390px with 44px touch targets and "Aa Plain"),
+ * tighten header side margins and gaps so "leptoskit" always renders whole. */
+@media (max-width: 28rem) {
+	.lk-header {
+		gap: 0.25rem;
+		padding-inline: 0.75rem;
+	}
+
+	.lk-header-actions {
+		gap: 0;
+	}
+
+	.lk-brand {
+		gap: 0.35rem;
+	}
+
+	.lk-brand-name {
+		font-size: 1.32rem;
 	}
 }
 
@@ -1122,42 +1195,47 @@ kbd {
 }
 
 .lk-sidebar a[aria-current="page"] {
+	position: relative;
 	padding-right: 0.75rem;
 	background: none;
+	box-shadow: none;
 	font-weight: 400;
 }
 
-/* The current chapter is coloured in with a marker, under the lower half
- * of its words like a highlighter, so no stripe runs through a letter. It
- * is drawn on the words' own box, so it is as wide as they are. */
+/* A crisp straight ink bar inside the link, clear of both the wobbly corner
+ * radius and any nested dashed tree rail. */
+.lk-sidebar a[aria-current="page"]::before {
+	content: "";
+	position: absolute;
+	left: 0.15rem;
+	top: 0.35rem;
+	bottom: 0.35rem;
+	width: 3px;
+	border-radius: 2px;
+	background: var(--sk-ink);
+	pointer-events: none;
+}
+
+/* The current chapter is highlighted under the lower half of each wrapped
+ * line via cloned inline decoration so two-line titles stay evenly marked. */
 .lk-sidebar a[aria-current="page"] > .lk-nav-label {
-	position: relative;
-	z-index: 0;
-	display: inline-block;
-	max-width: 100%;
+	display: inline;
+	padding-inline: 0.14em;
+	margin-inline: -0.14em;
+	background: linear-gradient(
+		transparent 56%,
+		color-mix(in srgb, var(--sk-hatch-tone) 62%, transparent) 56% 94%,
+		transparent 94%
+	);
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
 }
 
-.lk-sidebar a[aria-current="page"] > .lk-nav-label::before {
-	--sk-mask: url("../_leptoskit/generated/hatch-1.svg");
-	--sk-ink-tone: color-mix(in srgb, var(--sk-hatch-tone) 70%, transparent);
-	inset: 52% -0.2em 1px;
-	z-index: -1;
-}
-
-/* On dark paper any see-through wash behind the words turns to mud (sun
- * or amber, it reads brown) and a stroke under them reads as a link's
- * underline, so there the highlighter is the ink itself: the words are
- * set in sun, as bold is, beside the ink tick. Links are never coloured,
- * only underlined, so sun words don't read as links. */
+/* On dark paper any see-through wash behind the words turns to mud, so there
+ * the highlighter is the ink itself: sun words beside the crisp ink bar. */
 :root[data-theme="dark"] .lk-sidebar a[aria-current="page"] > .lk-nav-label {
+	background: none;
 	color: var(--sk-sun);
-}
-
-:root[data-theme="dark"]
-	.lk-sidebar
-	a[aria-current="page"]
-	> .lk-nav-label::before {
-	content: none;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1165,21 +1243,9 @@ kbd {
 		.lk-sidebar
 		a[aria-current="page"]
 		> .lk-nav-label {
+		background: none;
 		color: var(--sk-sun);
 	}
-
-	:root:not([data-theme="light"])
-		.lk-sidebar
-		a[aria-current="page"]
-		> .lk-nav-label::before {
-		content: none;
-	}
-}
-
-/* The current chapter is marked by more than the hatching: an ink tick in
- * the margin, which forced colours and low-vision readers still see. */
-.lk-sidebar a[aria-current="page"] {
-	box-shadow: inset 3px 0 0 var(--sk-ink);
 }
 
 .lk-sidebar a[aria-current="page"]::after {
@@ -1497,9 +1563,16 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 	background: none;
 }
 
-/* The system face's own bold needs no stroke. */
-:root[data-lettering="plain"] .lk-article strong {
+/* The system face's own bold needs no stroke; neither does dark mode's lit sun bold. */
+:root[data-lettering="plain"] .lk-article strong,
+:root[data-theme="dark"] .lk-article strong {
 	-webkit-text-stroke: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .lk-article strong {
+		-webkit-text-stroke: 0;
+	}
 }
 
 @media (prefers-contrast: more), (forced-colors: active) {
@@ -1562,9 +1635,12 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 }
 
 .lk-play figcaption strong,
+.lk-shot figcaption strong,
 .lk-swatch strong,
 .lk-table th strong {
 	background: none;
+	color: var(--sk-ink);
+	-webkit-text-stroke: 0;
 }
 
 .lk-article hr {
@@ -1658,12 +1734,11 @@ kbd {
 	overflow-wrap: break-word;
 }
 
-/* On a wide screen a long name of up to 44 characters (the generator marks
- * it) keeps whole and moves to the next line, rather than reading as two
- * names split at an underscore. Its seams are for phones, and for a line
- * that keeping it whole would leave more than a quarter empty (site.js
- * marks the name `data-gap`). */
-@media (min-width: 64rem) {
+/* In a wide article column a long name of up to 44 characters (the generator
+ * marks it) keeps whole and moves to the next line, rather than reading as two
+ * names split at an underscore. Container-queried so 200% text zoom wraps
+ * cleanly even without script; site.js also marks `data-gap`. */
+@container lk-article (min-width: 38rem) {
 	.lk-article :not(pre) > code[data-fits]:not([data-gap]) {
 		white-space: nowrap;
 	}
@@ -1683,13 +1758,9 @@ kbd {
 }
 
 /* Code blocks, callouts and tables grow to any height, and one box drawing
- * stretched over a tall block turns its top edge into loops. They are framed instead by
- * four ruled edges at a fixed 12px thickness, each stretched only along its
- * own length, so a 40-line block wobbles exactly like a 3-line one. Each edge
- * is drawn 6px into its strip, so the strips sit 6px outside the box. The
- * side edges run between the two rules' lines (6px in from each end), so
- * the corners meet as a drawn box's do at any height: full length, they
- * crossed by 6px, unlike every other frame. */
+ * stretched over a tall block turns its top edge into loops. They are framed
+ * by four ruled edges at a fixed 12px thickness, each trimmed to meet at the
+ * corners without protruding whiskers. */
 .lk-code::after,
 .lk-callout::before,
 .lk-table::after,
@@ -1702,15 +1773,15 @@ kbd {
 	inset: -6px;
 	width: auto;
 	-webkit-mask:
-		var(--sk-top) top / 100% 12px no-repeat,
-		var(--sk-bottom) bottom / 100% 12px no-repeat,
-		var(--sk-left) left center / 12px calc(100% - 12px) no-repeat,
-		var(--sk-right) right center / 12px calc(100% - 12px) no-repeat;
+		var(--sk-top) center top / calc(100% - 10px) 12px no-repeat,
+		var(--sk-bottom) center bottom / calc(100% - 10px) 12px no-repeat,
+		var(--sk-left) left center / 12px calc(100% - 10px) no-repeat,
+		var(--sk-right) right center / 12px calc(100% - 10px) no-repeat;
 	mask:
-		var(--sk-top) top / 100% 12px no-repeat,
-		var(--sk-bottom) bottom / 100% 12px no-repeat,
-		var(--sk-left) left center / 12px calc(100% - 12px) no-repeat,
-		var(--sk-right) right center / 12px calc(100% - 12px) no-repeat;
+		var(--sk-top) center top / calc(100% - 10px) 12px no-repeat,
+		var(--sk-bottom) center bottom / calc(100% - 10px) 12px no-repeat,
+		var(--sk-left) left center / 12px calc(100% - 10px) no-repeat,
+		var(--sk-right) right center / 12px calc(100% - 10px) no-repeat;
 }
 
 .lk-article .lk-code:nth-of-type(3n+2)::after,
@@ -1832,7 +1903,7 @@ kbd {
 	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper);
 	color: var(--sk-ink);
-	font: 400 0.85rem var(--sk-font);
+	font: 400 0.85rem var(--lk-font-body);
 }
 
 @media (hover: hover) {
@@ -2004,7 +2075,7 @@ kbd {
 
 .hl-diff-delete,
 .hl-error {
-	color: var(--sk-coral);
+	color: var(--sk-coral-text);
 }
 
 /* Tables ------------------------------------------------------------------- */
@@ -2075,9 +2146,11 @@ kbd {
 
 	/* Each card is framed as code blocks are, by four ruled edges drawn
 	 * by hand, not a smooth CSS border: one way of drawing a box on a
-	 * page. */
+	 * page. Inset 6px horizontally so the -6px frame lands flush with the
+	 * column edges and never adds +6px overflow inside .lk-table-scroll. */
 	.lk-table:has(th:nth-child(3)) tr {
 		position: relative;
+		margin-inline: 6px;
 		/* A clear gap between two drawn frames: at 0.75rem their edges
 		 * ran 12px apart and read as one doubled rule. */
 		margin-bottom: 1.5rem;
@@ -2100,15 +2173,15 @@ kbd {
 		pointer-events: none;
 		background: var(--sk-ink-tone, var(--sk-ink));
 		-webkit-mask:
-			var(--sk-top) top / 100% 12px no-repeat,
-			var(--sk-bottom) bottom / 100% 12px no-repeat,
-			var(--sk-left) left center / 12px calc(100% - 12px) no-repeat,
-			var(--sk-right) right center / 12px calc(100% - 12px) no-repeat;
+			var(--sk-top) center top / calc(100% - 10px) 12px no-repeat,
+			var(--sk-bottom) center bottom / calc(100% - 10px) 12px no-repeat,
+			var(--sk-left) left center / 12px calc(100% - 10px) no-repeat,
+			var(--sk-right) right center / 12px calc(100% - 10px) no-repeat;
 		mask:
-			var(--sk-top) top / 100% 12px no-repeat,
-			var(--sk-bottom) bottom / 100% 12px no-repeat,
-			var(--sk-left) left center / 12px calc(100% - 12px) no-repeat,
-			var(--sk-right) right center / 12px calc(100% - 12px) no-repeat;
+			var(--sk-top) center top / calc(100% - 10px) 12px no-repeat,
+			var(--sk-bottom) center bottom / calc(100% - 10px) 12px no-repeat,
+			var(--sk-left) left center / 12px calc(100% - 10px) no-repeat,
+			var(--sk-right) right center / 12px calc(100% - 10px) no-repeat;
 	}
 
 	.lk-table:has(th:nth-child(3)) tr:nth-child(2n)::after {
@@ -2190,6 +2263,7 @@ kbd {
 
 .lk-callout-title::before {
 	content: var(--sk-glyph);
+	content: var(--sk-glyph) / "";
 	position: absolute;
 	top: -0.15rem;
 	left: -2.45rem;
@@ -2408,7 +2482,7 @@ kbd {
 	border: 0 !important;
 	background: none;
 	color: var(--sk-quiet);
-	font: 400 1.05rem var(--sk-font);
+	font: 400 1.05rem var(--lk-font-body);
 }
 
 /* A finger's height on a touch screen. */
@@ -2483,7 +2557,7 @@ kbd {
 	padding: 0.2rem 0.55rem;
 	border-radius: var(--sk-wobbly-small);
 	color: var(--sk-quiet);
-	font: 400 1rem var(--sk-font);
+	font: 400 1rem var(--lk-font-body);
 }
 
 @media (hover: hover) {
@@ -2562,7 +2636,7 @@ kbd {
 }
 
 .lk-site-footer .lk-site-footer-file {
-	font-family: var(--sk-mono);
+	font-family: var(--lk-font-mono);
 	font-size: 0.92em;
 	font-feature-settings: "zero";
 }
@@ -2577,11 +2651,28 @@ kbd {
  * (a link among words, as in running text), so it reads apart from a
  * part's plain name beside it; on hover it takes the coral wave. */
 .lk-breadcrumb a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
 	/* 3:1 against the paper, so a crumb that leads somewhere is told from
 	 * the plain crumbs beside it by more than a hint. */
 	text-decoration: underline solid
 		color-mix(in srgb, var(--sk-quiet) 80%, transparent) 1.5px;
 	text-underline-offset: 0.3em;
+}
+
+/* Standalone card titles and single-link list entries keep >=24px desktop targets
+ * without detaching inline ::after arrows on wrapped mobile cards. */
+.lk-card a.lk-card-title {
+	display: inline-block;
+	min-height: 24px;
+	padding-block: 1px;
+}
+
+.lk-article li > a:only-child {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
 }
 
 @media (hover: hover) {
@@ -2613,12 +2704,15 @@ kbd {
 	}
 }
 
-/* 44px tall for a finger, without moving the line. */
+/* 44x44px minimum target for breadcrumb links on touch screens. */
 @media (pointer: coarse) {
 	.lk-breadcrumb a {
-		display: inline-block;
-		padding-block: 0.6rem;
-		margin-block: -0.6rem;
+		display: inline-flex;
+		align-items: center;
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+		padding-block: 0;
+		margin-block: -0.5rem;
 	}
 }
 
@@ -2626,7 +2720,11 @@ kbd {
  * are finger-high on a touch screen too: padding on an inline link widens
  * what a tap hits without moving a line, and a long link still wraps. */
 @media (pointer: coarse) {
-	.lk-article li > a:only-child,
+	.lk-article li > a:only-child {
+		min-height: 2.75rem;
+		padding-block: 0.25rem;
+	}
+
 	.lk-table td a {
 		padding-block: 0.6rem;
 	}
@@ -2645,10 +2743,12 @@ kbd {
  * screen. */
 @media (pointer: coarse) {
 	.lk-edit,
-	.lk-copy-md {
+	.lk-copy-md,
+	.lk-site-footer ul a {
 		display: inline-flex;
 		align-items: center;
 		min-height: 2.75rem;
+		min-width: 2.75rem;
 	}
 
 	/* The home links too, at the header's 44px (not grown by larger text,
@@ -2656,6 +2756,7 @@ kbd {
 	.lk-brand,
 	.lk-site-footer-name {
 		min-height: 44px;
+		min-width: 2.75rem;
 	}
 
 	.lk-copy,
@@ -2677,11 +2778,30 @@ kbd {
 	}
 }
 
-/* As wide as its neighbours where the row has room; on a phone under
- * 30rem the 4px would cut the name short, so it keeps 40px across. */
-@media (pointer: coarse) and (min-width: 30.01rem) and (max-width: 54rem) {
-	.lk-header .lk-search-button {
+/* Keep .lk-docs-home hidden below 48rem (site.css); only apply coarse-pointer
+ * sizing where it is actually shown (tablets & desktops). */
+@media (pointer: coarse) and (min-width: 48rem) {
+	.lk-docs-home {
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
+		min-width: 2.75rem;
+	}
+}
+
+/* Full 44px width for the icon search button across all coarse-pointer narrow
+ * and zoomed drawer widths. */
+@media (pointer: coarse) and (max-width: 54rem) {
+	:root .lk-header .lk-search-button {
 		width: 2.75rem;
+		min-width: 2.75rem;
+	}
+}
+
+@media (pointer: coarse) {
+	:root[data-zoom-layout="drawer"] .lk-header .lk-search-button {
+		width: 2.75rem;
+		min-width: 2.75rem;
 	}
 }
 
@@ -2894,6 +3014,12 @@ dialog.lk-search {
 
 @supports (animation-timeline: scroll(self block)) {
 	.lk-search-results {
+		-webkit-mask-image: linear-gradient(
+			transparent,
+			#000 var(--sk-results-fade-start),
+			#000 calc(100% - var(--sk-results-fade-end)),
+			transparent
+		);
 		mask-image: linear-gradient(
 			transparent,
 			#000 var(--sk-results-fade-start),
@@ -2927,7 +3053,7 @@ dialog.lk-search {
 }
 
 .lk-search-field input {
-	font: 400 1.2rem var(--sk-font);
+	font: 400 1.2rem var(--lk-font-body);
 }
 
 .lk-search-results a {
@@ -3090,9 +3216,9 @@ dialog.lk-search {
  * and with the breadcrumb between them a phone page opened on three full
  * rules. Stuck, the header's rule is its top. */
 .lk-toc-mobile::after {
-	--sk-top: none;
-	--sk-left: none;
-	--sk-right: none;
+	-webkit-mask: var(--sk-bottom) center bottom / calc(100% - 10px) 12px
+		no-repeat;
+	mask: var(--sk-bottom) center bottom / calc(100% - 10px) 12px no-repeat;
 }
 
 .lk-nav-toggle {
@@ -3443,7 +3569,7 @@ summary {
  * column keeps room for about two words a line (`leptoskit build` /
  * `--platform web`), not one stacked like stairs. */
 .lk-article .lk-table[data-whole="names"] td:has(> code[data-words]) {
-	min-width: 18ch;
+	min-width: 20ch;
 }
 
 /* In a narrow column a table is a stack of cards as wide as the column: a
@@ -3489,6 +3615,14 @@ summary {
 		:is(code:not([data-long], [data-words], [data-short]), code:not([data-short]), a) {
 		white-space: normal;
 		overflow-wrap: break-word;
+	}
+}
+
+/* Where a stacked table card has comfortable room (such as dense desktop
+ * tables), keep short commands like `lk infra apply` whole on one line. */
+@container lk-article (min-width: 24rem) and (max-width: 42rem) {
+	.lk-article .lk-table:has(th:nth-child(3)) td code[data-keep] {
+		white-space: nowrap;
 	}
 }
 
@@ -3728,23 +3862,90 @@ summary {
 	border-radius: var(--sk-wobbly-small);
 }
 
-/* Windows contrast themes drop masks and backgrounds; keep every boundary
- * and the current chapter visible with system colours. */
+/* Windows contrast themes drop masks and backgrounds; hide every masked
+ * decorative frame so nothing turns into solid CanvasText slabs, and keep
+ * every boundary and active state legible with system colours. */
 @media (forced-colors: active) {
+	.lk-header::after,
+	.lk-site-footer::before,
+	.lk-column::before,
+	.lk-article h1::after,
+	.lk-article h2::before,
+	.lk-article blockquote::before,
+	.lk-code::after,
+	.lk-callout::before,
+	.lk-table::after,
+	.lk-table tr::after,
+	.lk-toc-mobile::after,
+	.lk-card::after,
+	.lk-button::after,
+	.lk-pager a::after,
+	.lk-search-button::after,
+	.lk-search-field::after,
+	.lk-search::after,
+	.lk-tab-button[aria-selected="true"]::after,
+	.lk-edit::after,
+	.lk-play-device::after,
+	.lk-play-bar::after,
+	.lk-play-switch button[aria-pressed="true"]::after,
+	.lk-sidebar a[aria-current="page"] > .lk-nav-label::before {
+		display: none !important;
+	}
+
+	.lk-header {
+		border-bottom: 1px solid CanvasText;
+	}
+
+	.lk-site-footer {
+		border-top: 1px solid CanvasText;
+	}
+
+	.lk-column {
+		border-left: 1px solid CanvasText;
+	}
+
+	.lk-article h1 {
+		padding-bottom: 0.35rem;
+		border-bottom: 2px solid CanvasText;
+	}
+
+	.lk-article blockquote {
+		border-left: 3px solid CanvasText;
+		border-radius: 0;
+	}
+
+	.lk-article hr {
+		height: 0;
+		border-top: 1px solid CanvasText;
+		background: none;
+	}
+
 	.lk-code,
 	.lk-callout,
 	.lk-table,
 	.lk-button,
 	.lk-search-button,
 	.lk-card,
-	.lk-play-device {
+	.lk-pager a,
+	.lk-play-device,
+	.lk-search {
 		border: 2px solid CanvasText;
+		border-radius: 0;
+	}
+
+	.lk-search-field {
+		border-bottom: 1px solid CanvasText;
+	}
+
+	.lk-play .lk-play-bar {
+		border-bottom: 1px solid CanvasText;
 	}
 
 	/* A card's drawn frame is gone here: a system edge stands in. */
 	@container lk-article (max-width: 42rem) {
 		.lk-table:has(th:nth-child(3)) tr {
 			border: 2px solid CanvasText;
+			border-radius: 0;
 		}
 	}
 
@@ -3764,13 +3965,7 @@ summary {
 
 	.lk-sidebar a[aria-current="page"] {
 		outline: 2px solid Highlight;
-		outline-offset: 1px;
-	}
-
-	/* The dialog's drawn edge and the active result's wash and tick are
-	 * gone here: a system edge and a Highlight outline stand in. */
-	.lk-search {
-		border: 2px solid CanvasText;
+		outline-offset: -2px;
 	}
 
 	.lk-search-results a[aria-selected="true"] {
@@ -3778,8 +3973,15 @@ summary {
 		outline-offset: -2px;
 	}
 
-	.lk-toc a[aria-current="true"] {
+	.lk-toc a[aria-current="true"],
+	.lk-toc-mobile a[aria-current="true"] {
 		border-left: 3px solid Highlight;
+	}
+
+	.lk-sidebar-lettering[aria-pressed="true"]::before {
+		forced-color-adjust: none;
+		background: Highlight;
+		border-color: Highlight;
 	}
 
 	/* The phone's contents bar and an inline name lose their drawn frame
@@ -3788,19 +3990,12 @@ summary {
 		border: 1px solid ButtonText;
 	}
 
-	/* Its drawn frame, forced to a Canvas fill, would paint over that
-	 * edge. */
-	.lk-toc-mobile::after {
-		display: none;
-	}
-
 	:not(pre) > code {
-		outline: 1px solid CanvasText;
-		outline-offset: 1px;
+		border: 1px solid CanvasText;
+		border-radius: 3px;
+		outline: none;
 	}
 
-	/* A search match is drawn only with a gradient in dark, which forced
-	 * colours drop: MarkText on the dark Canvas would hide the word. */
 	/* Wrap, switched on, keeps a mark that system colours don't drop. */
 	.lk-wrap[aria-pressed="true"] {
 		forced-color-adjust: none;
@@ -3875,6 +4070,10 @@ summary {
 	}
 }
 
+:root[data-zoom-layout]:not([data-zoom-short]) .lk-toc-mobile {
+	top: calc(var(--lk-header) - 8px);
+}
+
 /* Phones: code a size smaller with tighter sides, so a block shows about
  * 40 columns before it scrolls. */
 @media (max-width: 40rem) {
@@ -3942,6 +4141,50 @@ summary {
 	}
 }
 
+/* At 200% text-only zoom, collapse desktop column-gap and ruled divider so
+ * the article takes the full width cleanly inside the drawer layout. */
+:root[data-zoom-layout="drawer"] {
+	--lk-header: 3.6rem;
+}
+
+:root[data-zoom-layout="drawer"] .lk-layout {
+	column-gap: 0;
+}
+
+:root[data-zoom-layout="drawer"] .lk-column {
+	padding-left: 0;
+}
+
+:root[data-zoom-layout="drawer"] .lk-column::before {
+	display: none;
+}
+
+:root[data-zoom-layout="drawer"] .lk-main::before {
+	inset: 0;
+}
+
+:root[data-zoom-layout="drawer"] .lk-search-button {
+	background: transparent;
+	color: var(--sk-ink);
+}
+
+:root[data-zoom-layout="drawer"] .lk-search-button::after {
+	content: none;
+}
+
+:root[data-zoom-layout="drawer"] .lk-sidebar {
+	border-right: 0;
+	background: var(--sk-paper);
+}
+
+:root[data-zoom-layout="no-toc"] .lk-layout {
+	column-gap: 2.5rem;
+}
+
+:root[data-zoom-layout="no-toc"] .lk-column::before {
+	left: -1.25rem;
+}
+
 /* A title that wraps is underlined as far as its last line's words reach
  * (site.js measures them), not across the whole column. */
 .lk-article h1[style*="--lk-title-last"]::after {
@@ -3960,7 +4203,7 @@ summary {
 		display: flex;
 		align-items: center;
 		gap: 0.6rem;
-		min-height: 2.5rem;
+		min-height: 2.75rem;
 		margin: 1.25rem 0.75rem 0;
 		padding: 0;
 		border: 0;
@@ -3982,6 +4225,24 @@ summary {
 	.lk-sidebar-lettering[aria-pressed="true"]::before {
 		background: var(--sk-coral);
 		box-shadow: inset 0 0 0 2px var(--sk-paper);
+	}
+}
+
+/* Placed after default heading/title weights so system-font headings under
+ * high contrast and forced colours stay distinctly bolder than body text. */
+@media (prefers-contrast: more), (forced-colors: active) {
+	.lk-article h1,
+	.lk-hero-copy h1 {
+		font-weight: 700;
+	}
+
+	.lk-article :is(h2, h3, h4, h5, h6),
+	.lk-callout-title,
+	.lk-card-title,
+	.lk-pager-title,
+	.lk-toc-title,
+	.lk-toc-mobile summary {
+		font-weight: 650;
 	}
 }
 

@@ -91,7 +91,10 @@ pub fn components() -> Components {
 				.url("start")
 				.ok_or_else(|| PropError::new("<Hero> needs a `start` link"))??;
 			let next = match props.url("next").transpose()? {
-				Some(href) => Some((href, props.require("next-label")?.to_owned())),
+				Some(href) => Some((
+					href,
+					leptoskit_docs::smart_quotes(props.require("next-label")?),
+				)),
 				None => None,
 			};
 			Ok(hero(start, next, children))
@@ -175,7 +178,7 @@ fn shot(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> {
 		.url("src")
 		.ok_or_else(|| PropError::new("<Shot> needs a `src` image"))??;
 	let alt = props.require("alt")?;
-	let title = props.require("title")?;
+	let title = leptoskit_docs::smart_quotes(props.require("title")?);
 	let wide = props.parse("wide")?.unwrap_or(false);
 	let (width, height) = if wide {
 		("1200", "800")
@@ -242,7 +245,8 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 			"`start=\"{start}\"` on <Play> must be a query string such as `?screen=chat`"
 		)));
 	}
-	let title = props.require("title")?;
+	let raw_title = props.require("title")?;
+	let title = leptoskit_docs::smart_quotes(raw_title);
 	let description = props.require("description")?;
 
 	let width = props.parse::<u32>("width")?.unwrap_or(PHONE.0);
@@ -255,11 +259,11 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 	}
 
 	let native = props.url("native").transpose()?;
-	let bar = player_bar(title, native.is_some());
+	let bar = player_bar(&title, native.is_some());
 
 	let id = format!(
 		"lk-play-{}",
-		title
+		raw_title
 			.chars()
 			.map(|character| {
 				if character.is_ascii_alphanumeric() {
@@ -278,7 +282,7 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 	};
 
 	let stage = player_stage(PlayerStage {
-		title,
+		title: &title,
 		description,
 		description_id: &description_id,
 		source: format!("{}/{}/{start}", play::DIRECTORY, example.name),

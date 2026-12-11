@@ -37,6 +37,13 @@ try {
 	const { default: init } = await glue;
 	await init({ module_or_path: client });
 } catch {
+	const tryHint = document.getElementById("preview-try");
+	if (tryHint) tryHint.hidden = true;
+	const button = document.getElementById("demo-increment");
+	if (button) {
+		button.removeAttribute("aria-disabled");
+		button.setAttribute("disabled", "");
+	}
 	const note = document.getElementById("preview-note");
 
 	if (note) {

@@ -67,7 +67,10 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 
 			let drawing = match name {
 				"circle" => pen.ellipse(60.0, 60.0, 112.0, 112.0),
-				"rule" => pen.line(4.0, 6.0, 596.0, 6.0),
+				// Horizontal rules run the full width of their strip just like
+				// vertical edges: stretched across wide desktop boards, a 4/600
+				// inset opened ~9px corner gaps.
+				"rule" => pen.line(0.0, 6.0, 600.0, 6.0),
 				// A side edge runs the full height of its strip: stretched over a
 				// tall table, an inset of 4 of 600 grew with it and opened the
 				// corners (10px short at 2400px), while from the strip's ends

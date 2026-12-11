@@ -222,10 +222,12 @@ body {
  * drawn face has one weight on both sites in dark. */
 :root[data-theme="dark"] body {
 	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
 }
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) body {
 		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
 	}
 }
 ::selection {
@@ -248,7 +250,12 @@ button {
 	font: inherit;
 	cursor: pointer;
 }
-a:focus-visible, button:focus-visible {
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible {
 	/* The deeper coral keeps 3:1 on the paper and on every tinted card. */
 	outline: var(--sk-focus-width, 2.5px) dashed var(--ember-text);
 	outline-offset: var(--sk-focus-offset, 4px);
@@ -419,6 +426,7 @@ html {
 	width: 1.25rem;
 	height: 1.25rem;
 	background: currentColor;
+	-webkit-mask: var(--icon) center / contain no-repeat;
 	mask: var(--icon) center / contain no-repeat;
 }
 /* Only where a pointer hovers: a touch screen keeps :hover after a tap,
@@ -482,17 +490,27 @@ html {
 #nav-lettering[aria-pressed="true"] {
 	box-shadow: inset 0 -3px 0 var(--ink);
 }
-/* Plain at rest, like the buttons beside it: a squiggle that never goes
- * away read as the current page. Its arrow says it leaves the site. */
+/* Plain at rest, like the buttons beside it (no transparent wavy underline,
+ * which WebKit painted faintly): wavy coral arrives only on hover/focus. */
 #nav-github {
 	padding: 0.5rem 0;
-	text-decoration: underline wavy transparent 2px;
-	text-underline-offset: 0.3em;
+	text-decoration: none;
 }
 @media (hover: hover) {
 	#nav-github:hover {
+		text-decoration-line: underline;
+		text-decoration-style: wavy;
 		text-decoration-color: var(--ember);
+		text-decoration-thickness: 2px;
+		text-underline-offset: 0.3em;
 	}
+}
+#nav-github:focus-visible {
+	text-decoration-line: underline;
+	text-decoration-style: wavy;
+	text-decoration-color: var(--ember);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 0.3em;
 }
 /* The docs' header rule, at the docs' insets, so the line doesn't jump
  * 8px between the two halves of the site. */
@@ -505,6 +523,8 @@ html {
 	bottom: -6px;
 	height: 12px;
 	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
 		no-repeat;
 }
@@ -526,6 +546,10 @@ html {
 	#brand,
 	#footer-brand {
 		min-height: 44px;
+	}
+	#brand {
+		min-width: 44px;
+		justify-content: center;
 	}
 }
 /* Where a reader's larger text would run the header's words together
@@ -577,10 +601,12 @@ html {
 	bottom: 0.15rem;
 	height: 6px;
 	background: var(--ember);
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
 		no-repeat;
 	clip-path: inset(0 100% 0 0);
-	transition: clip-path 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+	transition: clip-path 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 /* A wider gap parts the site's pages from this page's sections: a short
  * stroke there read as a stray "|" between two words. */
@@ -641,6 +667,21 @@ html {
 		background-color 0.2s ease,
 		transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
+#hero-primary,
+#start-primary {
+	box-shadow: 4px 5px 0 0 color-mix(in srgb, var(--ink) 22%, var(--paper));
+}
+:root[data-theme="dark"] #hero-primary,
+:root[data-theme="dark"] #start-primary {
+	box-shadow: 4px 5px 0 0 color-mix(in srgb, var(--sk-coral) 45%, var(--paper));
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) #hero-primary,
+	:root:not([data-theme="light"]) #start-primary {
+		box-shadow: 4px 5px 0 0
+			color-mix(in srgb, var(--sk-coral) 45%, var(--paper));
+	}
+}
 /* Only where a pointer hovers: a tap on a touch screen would leave the
  * button coral and tilted until the next tap elsewhere. */
 @media (hover: hover) {
@@ -679,6 +720,8 @@ html {
 	pointer-events: none;
 	inset: var(--sk-box-inset);
 	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/box-4.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/box-4.svg") center / 100% 100%
 		no-repeat;
 }
@@ -816,6 +859,8 @@ html {
 	height: 22px;
 	margin-top: -1.15rem;
 	background: var(--warm);
+	-webkit-mask: url("/docs/_leptoskit/generated/underline-2.svg") center / 100%
+		100% no-repeat;
 	mask: url("/docs/_leptoskit/generated/underline-2.svg") center / 100% 100%
 		no-repeat;
 }
@@ -974,6 +1019,7 @@ html {
 	flex-direction: row;
 	flex-wrap: wrap;
 	align-items: baseline;
+	row-gap: 0.55rem;
 	max-width: calc(100% + var(--hero-dot));
 	margin-left: calc(-1 * var(--hero-dot));
 	/* Leaves room for a first link's focus ring (offset and width, 6.5px)
@@ -1023,21 +1069,28 @@ html {
 	}
 }
 /* The links on are arrow links like every other on this page, in the
- * prose ink with the coral wave (a straight coral line beside the wavy
- * button above made a third kind of link); the version, a footnote, is
- * in the quiet ink with a straight quiet line, 3:1 against the paper,
- * since the line alone says it is a link, and takes the wave on hover. */
+ * prose ink with the coral wave; explicit properties keep WebKit wavy
+ * underlines crisp, and 0.15rem block padding guarantees >=24px targets. */
 #hero-links > a {
+	padding-block: 0.15rem;
 	color: var(--prose);
-	text-decoration: underline wavy var(--ember) 1.5px;
+	text-decoration-line: underline;
+	text-decoration-style: wavy;
+	text-decoration-color: var(--ember);
+	text-decoration-thickness: 2px;
 	text-underline-offset: 0.3em;
 }
 #hero-release,
 #footer-source {
+	padding-block: 0.15rem;
 	color: var(--quiet);
 	text-decoration: underline solid
 		color-mix(in srgb, var(--quiet) 80%, transparent) 1.5px;
 	text-underline-offset: 0.3em;
+}
+:root[data-lettering="plain"]
+	:is(#hero-links > a, #hero-release, #footer-source) {
+	text-underline-offset: 0.38em;
 }
 @media (hover: hover) {
 	#hero-links > a:hover,
@@ -1094,7 +1147,7 @@ html {
 		0 0 0 1.5px var(--ink),
 		0.35rem 0.45rem 0 -0.05rem
 		color-mix(in oklab, var(--ink) 16%, var(--sk-paper));
-	transform-origin: 50% 165%;
+	transform-origin: 50% 180%;
 	rotate: calc(var(--angle) * var(--spread, 1));
 	transition:
 		transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
@@ -1198,11 +1251,11 @@ html {
 	/* At the card's left, the strip the next card in the fan leaves in
 	 * view. */
 	justify-content: flex-start;
-	padding-inline-start: 0.6rem;
+	padding-inline-start: 0.4rem;
 	height: 1.9rem;
 	font-family: var(--code);
-	font-size: 0.68rem;
-	letter-spacing: 0.06em;
+	font-size: 0.64rem;
+	letter-spacing: 0.02em;
 }
 #fan-tree {
 	position: absolute;
@@ -1383,6 +1436,8 @@ html {
 	position: absolute;
 	inset: -0.2em -0.15em;
 	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
 		no-repeat;
 }
@@ -1417,7 +1472,7 @@ html {
 	border-radius: 999px;
 }
 [id$="-ios-device-title"] {
-	font-size: 2.3em;
+	font-size: 1.95em;
 	font-weight: 750;
 }
 [id$="-ios-device-button"] {
@@ -1715,6 +1770,8 @@ html {
 	pointer-events: none;
 	inset: var(--sk-card-inset);
 	background: var(--frame);
+	-webkit-mask: url("/docs/_leptoskit/generated/card-2.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/card-2.svg") center / 100% 100%
 		no-repeat;
 }
@@ -1821,8 +1878,9 @@ html {
 /* On the dark paper a strong tint turns warm hues to mud (coral turns
  * brown, sun turns olive), so a dark scene takes its hue at 14% (warm
  * ones less, --dark-tint), plus a soft glow behind the device and the hue
- * in the dot grid, so the stage still changes colour as it turns. The
- * feature cards take one lightness of their own hue (--hue). */
+ * in the dot grid. Feature cards sit on clean elevated aubergine (--sk-paper-2)
+ * with a subtle top-left jewel radial glow so warm cards stay crisp and never
+ * turn brown or olive. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) #scenes > li {
 		background:
@@ -1843,9 +1901,11 @@ html {
 	}
 	:root:not([data-theme="light"])
 		:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-		background-color: var(
-			--dark-fill,
-			oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue))
+		background-color: var(--sk-paper-2);
+		background-image: radial-gradient(
+			ellipse 85% 70% at 12% 0%,
+			color-mix(in oklch, oklch(0.8 0.13 var(--hue)) 9%, transparent),
+			transparent 72%
 		);
 	}
 	:root:not([data-theme="light"]) [id^="feature-"][id$="-icon"] {
@@ -1876,14 +1936,15 @@ html {
 }
 :root[data-theme="dark"]
 	:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-	background-color: var(
-		--dark-fill,
-		oklch(var(--dark-l, 0.275) var(--chroma, 0.034) var(--hue))
+	background-color: var(--sk-paper-2);
+	background-image: radial-gradient(
+		ellipse 85% 70% at 12% 0%,
+		color-mix(in oklch, oklch(0.8 0.13 var(--hue)) 9%, transparent),
+		transparent 72%
 	);
 }
 /* On the dark paper each card's label is set in its card's hue, light
- * enough for 8:1, on a wash of it, so the warm cards' faint fills still
- * read as theirs. */
+ * enough for 8:1, on a wash of it, so each card's voice stays distinct. */
 :root[data-theme="dark"] [id^="feature-"][id$="-icon"] {
 	background: color-mix(in oklab, oklch(0.84 0.1 var(--hue)) 14%, var(--paper));
 	color: oklch(0.84 0.1 var(--hue));
@@ -1935,6 +1996,8 @@ html {
 	pointer-events: none;
 	inset: var(--sk-card-inset);
 	background: var(--frame);
+	-webkit-mask: url("/docs/_leptoskit/generated/card-3.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/card-3.svg") center / 100% 100%
 		no-repeat;
 }
@@ -2012,6 +2075,9 @@ html {
 	align-items: center;
 }
 #ticker-more {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
 	font-size: 0.875rem;
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
@@ -2031,6 +2097,8 @@ html {
 	bottom: -0.1rem;
 	height: 9px;
 	background: var(--ember);
+	-webkit-mask: url("/docs/_leptoskit/generated/underline-3.svg") center / 100%
+		100% no-repeat;
 	mask: url("/docs/_leptoskit/generated/underline-3.svg") center / 100% 100%
 		no-repeat;
 }
@@ -2178,6 +2246,9 @@ html {
 			margin-left: auto;
 		}
 		#ticker > #ticker-skip {
+			display: inline-flex;
+			align-items: center;
+			min-height: 24px;
 			font-size: 0.875rem;
 			text-decoration: underline wavy var(--ember) 2px;
 			text-underline-offset: 0.3em;
@@ -2193,6 +2264,8 @@ html {
 			height: 8px;
 			background: var(--ink);
 			opacity: 0.55;
+			-webkit-mask: url("/docs/_leptoskit/generated/rule-4.svg") center / 100%
+				100% no-repeat;
 			mask: url("/docs/_leptoskit/generated/rule-4.svg") center / 100% 100%
 				no-repeat;
 		}
@@ -2257,10 +2330,8 @@ html {
 	gap: 1px;
 	border-radius: var(--sk-wobbly-small);
 }
-#studio-board::after,
 #demo-card::after,
-[id^="feature-"]:not([id$="-icon"]):not([id$="-link"])::after,
-#ownership::after {
+[id^="feature-"]:not([id$="-icon"]):not([id$="-link"])::after {
 	content: "";
 	position: absolute;
 	pointer-events: none;
@@ -2268,8 +2339,42 @@ html {
 	/* One strength of line for every frame on the page, the stage's and
 	 * the map's too (--frame: softer in dark, as the docs'). */
 	background: var(--frame);
+	-webkit-mask: url("/docs/_leptoskit/generated/card-1.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/card-1.svg") center / 100% 100%
 		no-repeat;
+}
+/* Wide multi-panel boards use four independent 12px rough edges with trimmed
+ * corners at every viewport so the stroke weight stays uniform and crisp. */
+#studio-board::after,
+#ownership::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	inset: -6px;
+	background: var(--frame);
+	-webkit-mask:
+		var(--frame-top) center top / calc(100% - 10px) 12px no-repeat,
+		var(--frame-bottom) center bottom / calc(100% - 10px) 12px no-repeat,
+		var(--frame-left) left center / 12px calc(100% - 10px) no-repeat,
+		var(--frame-right) right center / 12px calc(100% - 10px) no-repeat;
+	mask:
+		var(--frame-top) center top / calc(100% - 10px) 12px no-repeat,
+		var(--frame-bottom) center bottom / calc(100% - 10px) 12px no-repeat,
+		var(--frame-left) left center / 12px calc(100% - 10px) no-repeat,
+		var(--frame-right) right center / 12px calc(100% - 10px) no-repeat;
+}
+#studio-board::after {
+	--frame-top: url("/docs/_leptoskit/generated/rule-1.svg");
+	--frame-bottom: url("/docs/_leptoskit/generated/rule-3.svg");
+	--frame-left: url("/docs/_leptoskit/generated/edge-2.svg");
+	--frame-right: url("/docs/_leptoskit/generated/edge-4.svg");
+}
+#ownership::after {
+	--frame-top: url("/docs/_leptoskit/generated/rule-2.svg");
+	--frame-bottom: url("/docs/_leptoskit/generated/rule-4.svg");
+	--frame-left: url("/docs/_leptoskit/generated/edge-1.svg");
+	--frame-right: url("/docs/_leptoskit/generated/edge-3.svg");
 }
 #source-panel {
 	padding: var(--space-card);
@@ -2287,6 +2392,7 @@ html {
 	display: block;
 	white-space: pre;
 	overflow-x: auto;
+	overflow-y: hidden;
 	font: 0.86rem/1.6 var(--code);
 }
 /* The docs' token colours, so the source reads as code the way every
@@ -2319,6 +2425,9 @@ html {
 	color: var(--sk-quiet);
 }
 #source-guide, #source-motion, #edit-code {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
 	align-self: flex-start;
 	color: color-mix(in oklch, var(--quiet) 72%, var(--ink));
 	font-size: 0.95rem;
@@ -2355,6 +2464,8 @@ html {
 	pointer-events: none;
 	inset: var(--sk-box-inset);
 	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
 		no-repeat;
 }
@@ -2472,13 +2583,18 @@ html {
 /* Until the client arrives the button is drawn faded with a pencilled
  * stripe, so a touch reader sees it isn't ready yet. */
 #demo-increment:is(:disabled, [aria-disabled="true"]) {
+	opacity: 0.7;
+}
+#demo-increment[aria-disabled="true"] {
 	cursor: progress;
 	background-image: repeating-linear-gradient(
 		-45deg,
 		transparent 0 8px,
 		color-mix(in srgb, var(--sk-ink) 10%, transparent) 8px 10px
 	);
-	opacity: 0.7;
+}
+#demo-increment:disabled {
+	cursor: not-allowed;
 }
 /* The caption and the note share the card's width and left edge, so the
  * three read as one column, wide enough (25rem) for the caption on one
@@ -2553,6 +2669,8 @@ html {
 	right: 0;
 	height: 9px;
 	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
 		no-repeat;
 }
@@ -2643,6 +2761,8 @@ html {
 [id^="step-0"][id$="-rule"] {
 	height: 9px;
 	background: var(--ember);
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-3.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-3.svg") center / 100% 100%
 		no-repeat;
 }
@@ -2778,11 +2898,8 @@ html {
 	font-size: 1rem;
 	line-height: var(--leading-prose);
 }
-/* Every card has a faint tint of its own, from the stage's palette, so
- * none looks picked out at random. On dark paper a mix with the paper
- * turns the warm hues to brown and maroon, so there each card is one
- * lightness and strength of its own hue (--hue), and Agents' pink leans
- * cool, away from Motion's coral. */
+/* Every card has a faint tint of its own in light, and in dark takes a clean
+ * elevated aubergine surface with a subtle radial glow in `--hue`. */
 #feature-data {
 	--hue: 250;
 	background-color: color-mix(in oklch, var(--sk-sky) 12%, var(--paper));
@@ -2795,21 +2912,12 @@ html {
 	--hue: 300;
 	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
 }
-/* The warm row in dark: each card one lightness and strength of its own
- * hue, as the cool row is (a trace of their hue on the paper read as three
- * near-identical cards), the sign-in card amber rather than yellow (which
- * reads as olive on dark paper), Motion a coral apart from it and the
- * Agents card's pink; their labels carry the hue too. */
 #feature-identity {
 	--hue: 68;
-	--dark-fill: oklch(0.29 0.035 70);
 	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
 }
-/* Motion takes a peach (coral warmed by sun), so it never reads as the
- * Agents card's pink beside it. */
 #feature-motion {
 	--hue: 25;
-	--dark-fill: oklch(0.28 0.04 30);
 	background-color: color-mix(
 		in oklch,
 		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
@@ -2818,7 +2926,6 @@ html {
 }
 #feature-confidence {
 	--hue: 335;
-	--dark-fill: oklch(0.28 0.04 340);
 	background-color: color-mix(in oklch, var(--sk-pink) 12%, var(--paper));
 }
 
@@ -2870,25 +2977,47 @@ html {
 }
 /* Where the note is a link it looks like every other link here. */
 a#cloud-note {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
 	align-self: flex-start;
 	color: var(--ink);
 	text-decoration: underline wavy var(--ember) 2px;
 	text-underline-offset: 0.3em;
 }
-/* On a touch screen a link of one line of small text gets a finger-sized
- * target, without moving anything around it. */
+/* On a touch screen every control and standalone link gets at least a 44x44px
+ * target across all widths, without shifting surrounding lines. */
 @media (pointer: coarse) {
 	/* Far enough apart that their targets don't overlap. */
 	#hero-note {
 		row-gap: 1.4rem;
 	}
+	#nav a,
+	#nav-github,
+	#nav-theme,
+	#nav-start,
+	#nav-console {
+		display: inline-flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+	#nav-lettering {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+		margin-inline: 0;
+	}
+	#nav-theme {
+		width: 2.75rem;
+		height: 2.75rem;
+		margin-inline: 0;
+	}
 	#hero-release,
 	#hero-tour,
-	#footer-source,
 	#hero-compare,
 	a#cloud-note,
-	#ticker-skip,
-	#ticker-more,
 	#source-guide,
 	#source-motion,
 	#edit-code,
@@ -2899,22 +3028,31 @@ a#cloud-note {
 	#proof-link {
 		padding-block: 0.6rem;
 		margin-block: -0.6rem;
+		min-height: 2.75rem;
+	}
+	#footer-source,
+	#ticker-more,
+	#ticker > #ticker-skip {
+		display: inline-flex;
+		flex-direction: row;
+		align-items: center;
+		min-height: 2.75rem;
+		padding-block: 0.45rem;
+		margin-block: -0.35rem;
+	}
+	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+		padding-inline: 0.35rem;
 	}
 }
-/* On a touch tablet's pinned stage each platform name is a 44px target:
- * it reaches into the gap on either side (never over its neighbour's) and
- * above and below, without moving the name. */
+/* On a touch tablet's pinned stage keep generous row-gap for 44px platform targets. */
 @media (pointer: coarse) and (min-width: 701px) {
 	#ticker {
 		row-gap: 0.6rem;
-	}
-	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip) {
-		position: relative;
-	}
-	#ticker > a[id^="ticker-"]:not(#ticker-more, #ticker-skip)::before {
-		content: "";
-		position: absolute;
-		inset: -0.3rem -0.5rem;
 	}
 }
 
@@ -3005,6 +3143,8 @@ a#cloud-note {
 	height: 12px;
 	background: var(--ink);
 	opacity: 0.4;
+	-webkit-mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
+		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
 		no-repeat;
 }
@@ -3043,8 +3183,11 @@ a#cloud-note {
 /* 44px rows for a finger. */
 @media (pointer: coarse) {
 	#footer-links a {
-		display: block;
-		padding-block: 0.7rem;
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
+		min-width: 2.75rem;
+		padding-block: 0.4rem;
 	}
 }
 /* Below 72rem the links take a row of their own under the lockup. */
@@ -3362,6 +3505,13 @@ noscript {
 	@media (max-width: 85.37rem) {
 		/* A row that doesn't scroll has no timeline, so no fade. */
 		#nav {
+			-webkit-mask-image: linear-gradient(
+				to right,
+				transparent,
+				#000 var(--nav-fade-start),
+				#000 calc(100% - var(--nav-fade-end)),
+				transparent
+			);
 			mask-image: linear-gradient(
 				to right,
 				transparent,
@@ -3410,7 +3560,7 @@ noscript {
 		font-size: 0.85rem;
 	}
 	#nav-console, #nav-start {
-		padding: 0.5rem 0.75rem;
+		padding: 0.5rem 0.85rem;
 		/* 14px: the header's one call to action stays readable. */
 		font-size: 0.875rem;
 	}
@@ -3462,27 +3612,27 @@ noscript {
 		top: 40px;
 		width: 7.8rem;
 		height: 10.4rem;
-		padding: 0 0.3rem 0.3rem;
+		padding: 0.3rem 0.3rem 0.3rem 1.25rem;
 	}
 	/* Each name runs down the strip of its card the next card leaves in
-	 * view, like a playing card's index: across the top, seven of the
-	 * eight names were cut to "And", "mac" or "Ter" in a 35px strip. */
-	#fan-cards > a {
-		padding: 0.3rem 0.3rem 0.3rem 1.15rem;
-	}
+	 * view, like a playing card's index, starting near the top edge with
+	 * tighter tracking so every platform name fits cleanly. */
 	#fan-cards [id$="-name"] {
 		position: absolute;
-		left: 0.15rem;
-		top: 0.85rem;
+		left: 0.14rem;
+		top: 0.5rem;
 		height: auto;
-		font-size: 0.55rem;
+		padding: 0;
+		font-size: 0.52rem;
+		letter-spacing: 0.02em;
 		line-height: 1;
 		writing-mode: vertical-rl;
 	}
 	#fan-tree {
-		left: calc(50% - 9.1rem);
+		left: 50%;
+		translate: -50% 0;
 		top: 150px;
-		width: 18.2rem;
+		width: min(18.2rem, 86vw);
 		padding: 0.8rem 0.9rem 0.9rem;
 	}
 	#fan-tree-code {
@@ -3571,19 +3721,12 @@ noscript {
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	html,
-	html:focus-within {
-		scroll-behavior: auto;
-	}
-	#fan-cards > a,
-	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]),
-	#hero-primary,
-	#hero-secondary,
-	#start-primary,
-	#demo-increment,
-	#nav-console,
-	#nav-start {
-		transition: none;
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
+		transition: none !important;
+		scroll-behavior: auto !important;
 	}
 }
 
@@ -3614,7 +3757,7 @@ noscript {
 		font-size: 1.2rem;
 	}
 	#nav-start {
-		padding-inline: 0.5rem;
+		padding-inline: 0.7rem;
 	}
 }
 @media (max-width: 380px) {
@@ -3840,9 +3983,10 @@ noscript {
 	#nav-sections {
 		display: none;
 	}
+	#nav > #nav-examples {
+		display: flex;
+	}
 }
-/* Without script a tablet's row keeps the sections, scrolling under its
- * fade, so each is still a tap away. */
 @media (scripting: none) and (min-width: 701px) {
 	#nav > :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
 		display: flex;
@@ -3852,8 +3996,11 @@ noscript {
  * and Sections stay whole beside "Get started"; under 375px Examples
  * joins the menu. */
 @media (max-width: 25.85rem) {
+	#header {
+		column-gap: 0.7rem;
+	}
 	#nav {
-		--nav-gap: 0.7rem;
+		--nav-gap: 0.5rem;
 		gap: var(--nav-gap);
 		font-size: 0.9rem;
 	}
@@ -3877,7 +4024,7 @@ noscript {
 		height: 1.9rem;
 	}
 	#nav-start {
-		padding-inline: 0.6rem;
+		padding-inline: 0.7rem;
 	}
 }
 
@@ -3890,6 +4037,76 @@ noscript {
 	}
 	#hero-copy {
 		--hero-size: clamp(2.25rem, min(12.5vw, 7svh), 3.5rem);
+	}
+}
+/* Compact 320x568 SE phones tighten hero spacing further so the primary CTA
+ * lands cleanly above the fold. */
+@media (max-width: 700px) and (max-height: 640px) {
+	#hero {
+		padding-top: 0.55rem;
+		gap: 0.65rem;
+	}
+	#hero-copy {
+		--hero-size: clamp(2.05rem, min(11vw, 6.2svh), 2.75rem);
+	}
+	#hero-description {
+		font-size: 1rem;
+		line-height: 1.45;
+	}
+	#hero-primary,
+	#hero-secondary {
+		padding: 0.75rem 1rem;
+	}
+}
+/* Phone landscape (e.g. 667x375): collapse the header into one compact
+ * non-sticky row so the hero gets the vertical room. */
+@media (max-height: 440px) and (min-width: 560px) {
+	:root {
+		--header-h: 0rem;
+	}
+	#header {
+		position: relative;
+		top: auto;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+		grid-template-rows: auto;
+		gap: 0.55rem;
+		padding-inline: 3.5%;
+		padding-block: 0.45rem;
+	}
+	#brand {
+		grid-column: 1;
+		grid-row: 1;
+	}
+	#brand > span {
+		font-size: 1.3rem;
+	}
+	#nav {
+		grid-column: 2;
+		grid-row: 1;
+		--nav-gap: 0.75rem;
+		gap: var(--nav-gap);
+	}
+	#header-actions {
+		grid-column: 3;
+		grid-row: 1;
+		display: flex;
+		gap: 0.35rem;
+	}
+	#header-top {
+		display: flex;
+		gap: 0.35rem;
+	}
+	#nav-github {
+		display: none;
+	}
+	#nav-lettering::after {
+		content: none;
+	}
+	#nav-start,
+	#nav-console {
+		grid-column: 4;
+		grid-row: 1;
+		padding-inline: 0.75rem;
 	}
 }
 /* On a phone the hero's sentence is 15px, over two lines; the drawn mono
@@ -4076,50 +4293,218 @@ noscript {
 	}
 }
 
-/* A frame that gets tall is drawn edge by edge, as the docs' code blocks
- * are: one card drawing stretched over the stacked demo (seven times its
- * shape on a phone) or the stacked deploy board looped its top and bottom
- * strokes into a braid, and its percentage inset stood 32px off the box. */
-@media (max-width: 1000px) {
-	#studio-board::after {
-		--frame-top: url("/docs/_leptoskit/generated/rule-1.svg");
-		--frame-bottom: url("/docs/_leptoskit/generated/rule-3.svg");
-		--frame-left: url("/docs/_leptoskit/generated/edge-2.svg");
-		--frame-right: url("/docs/_leptoskit/generated/edge-4.svg");
-		inset: -6px;
-		mask:
-			var(--frame-top) top / 100% 12px no-repeat,
-			var(--frame-bottom) bottom / 100% 12px no-repeat,
-			var(--frame-left) left center / 12px calc(100% - 12px) no-repeat,
-			var(--frame-right) right center / 12px calc(100% - 12px) no-repeat;
-	}
+/* Text-only 200% zoom and WCAG 1.4.12 spacing compaction (landing.mjs sets
+ * these from actual computed root font-size and wrapping checks). */
+#header[data-unstick] {
+	position: relative;
+	top: auto;
 }
-@media (max-width: 700px) {
-	#ownership::after {
-		--frame-top: url("/docs/_leptoskit/generated/rule-2.svg");
-		--frame-bottom: url("/docs/_leptoskit/generated/rule-4.svg");
-		--frame-left: url("/docs/_leptoskit/generated/edge-1.svg");
-		--frame-right: url("/docs/_leptoskit/generated/edge-3.svg");
-		inset: -6px;
-		mask:
-			var(--frame-top) top / 100% 12px no-repeat,
-			var(--frame-bottom) bottom / 100% 12px no-repeat,
-			var(--frame-left) left center / 12px calc(100% - 12px) no-repeat,
-			var(--frame-right) right center / 12px calc(100% - 12px) no-repeat;
+#header[data-compact] {
+	grid-template-columns: minmax(0, 1fr) auto;
+	grid-template-rows: auto auto;
+	gap: 0.25rem 0.9rem;
+	min-height: 0;
+	padding-block: 0.35rem;
+}
+#header[data-compact] #brand {
+	grid-column: 1;
+	grid-row: 1;
+}
+#header[data-compact] #brand > span {
+	font-size: 1.3rem;
+}
+#header[data-compact] #header-actions {
+	grid-column: 2;
+	grid-row: 1;
+	display: flex;
+	gap: 0.65rem;
+}
+#header[data-compact] #header-top {
+	display: flex;
+	gap: 0.5rem;
+}
+#header[data-compact] :is(#nav-lettering, #nav-theme) {
+	margin-inline: 0;
+}
+#header[data-compact] #nav {
+	grid-column: 1;
+	grid-row: 2;
+	justify-self: stretch;
+	justify-content: flex-start;
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	gap: 0.9rem;
+	font-size: 0.9rem;
+	white-space: nowrap;
+}
+#header[data-compact] #nav a {
+	padding-block: 0.2rem;
+}
+#header[data-compact] #nav-start,
+#header[data-compact] #nav-console {
+	grid-column: 2;
+	grid-row: 2;
+	margin-left: 0;
+	padding: 0.35rem 0.65rem;
+	font-size: 0.85rem;
+}
+#header[data-compact="menu"]
+	#nav
+	> :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
+	display: none;
+}
+#header[data-compact="menu"] #nav-sections {
+	display: flex;
+	flex-direction: row;
+	flex: none;
+	gap: 0.4rem;
+	align-items: center;
+	padding: 0.2rem 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+#header[data-compact="menu"] #nav-sections::after {
+	content: "";
+	width: 0.38rem;
+	height: 0.38rem;
+	margin-top: -0.15rem;
+	border-right: 2px solid currentColor;
+	border-bottom: 2px solid currentColor;
+	transform: rotate(45deg);
+}
+#header[data-compact="menu"] #nav-sections[aria-expanded="true"]::after {
+	margin-top: 0.2rem;
+	transform: rotate(225deg);
+}
+#header[data-compact="menu"] #nav-menu:popover-open {
+	position: fixed;
+	inset: var(--menu-top, 5rem) auto auto
+		clamp(5vw, var(--menu-left, 5vw), calc(100% - 14rem - 5vw));
+	display: flex;
+	flex-direction: column;
+	width: min(16rem, 90vw);
+	max-height: calc(100svh - var(--menu-top, 5rem) - 1rem);
+	overflow-y: auto;
+	margin: 0;
+	padding: 0.5rem 1rem;
+	border: 2px solid var(--ink);
+	border-radius: var(--sk-wobbly-small);
+	background: var(--paper);
+	color: var(--ink);
+	box-shadow: 5px 5px 0 var(--sk-sun);
+	font-size: 0.9rem;
+}
+#header[data-compact="menu"] #nav-menu a,
+#header[data-compact="menu"] #nav-menu > button {
+	display: block;
+	width: fit-content;
+	padding: 0.35rem 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+#header[data-nav-crowded] #nav {
+	--nav-gap: 0.7rem;
+	gap: var(--nav-gap);
+}
+#header[data-nav-crowded] #nav > #nav-examples {
+	display: none;
+}
+#header[data-nav-crowded] #nav-menu > #menu-examples {
+	display: block;
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+	#site h1,
+	#site h2 {
+		font-weight: 700;
+	}
+	#site h3 {
+		font-weight: 650;
 	}
 }
 
-/* Windows contrast themes drop masks and backgrounds: keep the actions
- * boxed and hide the drawing that only makes sense in colour. */
+/* Windows contrast themes drop masks and backgrounds: hide every masked
+ * decorative frame so none turn into solid CanvasText slabs, keep actions
+ * and cards cleanly bordered, and hide the colour-only fan drawing. */
 @media (forced-colors: active) {
+	#header::after,
+	#footer::before,
+	#hero-underline,
+	#studio-board::after,
+	#demo-card::after,
+	#widget-map::after,
+	#scenes > li::after,
+	#ownership::after,
+	#fan-tree::after,
+	#preview-native::after,
+	#proof-figures > li::before,
+	[id^="step-0"][id$="-rule"],
+	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"])::after,
+	#hero-primary::after,
+	#hero-secondary::after,
+	#start-primary::after,
+	#demo-increment::after,
+	#nav-console::after,
+	#nav-start::after,
+	#nav a::after,
+	[id^="ticker-"][id$="-ink"],
+	#stage-progress,
+	#stage::after {
+		display: none !important;
+	}
+	#header {
+		border-bottom: 1px solid CanvasText;
+	}
+	#footer {
+		border-top: 1px solid CanvasText;
+	}
+	#hero {
+		grid-template-columns: minmax(0, 44rem);
+	}
+	#hero-line-3 {
+		padding-bottom: 0.12em;
+		border-bottom: 3px solid CanvasText;
+	}
+	#studio-board,
+	#demo-card,
+	#widget-map,
+	#scenes > li,
+	#ownership,
+	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
+		border: 2px solid CanvasText;
+		border-radius: 0;
+	}
+	#site [data-code],
+	[id^="step-0"][id$="-command"],
+	[id^="feature-"][id$="-icon"] {
+		border: 1px solid CanvasText;
+	}
+	#proof-figures > li {
+		border-top: 2px solid CanvasText;
+	}
 	#hero-primary,
 	#hero-secondary,
 	#start-primary,
 	#nav-start,
 	#nav-console,
 	#demo-increment,
+	#preview-native,
 	#hero-install {
 		border: 2px solid ButtonText;
+		border-radius: 0;
+		box-shadow: none;
+	}
+	#hero-install-copy[data-copied] {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
 	}
 	#hero-fan {
 		display: none;

@@ -25,8 +25,8 @@
 		"JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
 	--lk-header: 3.75rem;
-	--lk-sidebar: 17rem;
-	--lk-toc: 14rem;
+	--lk-sidebar: min(17rem, 24vw);
+	--lk-toc: min(14rem, 19vw);
 	--lk-measure: 46rem;
 	--lk-radius: 0.75rem;
 	--lk-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -60,8 +60,8 @@
  * on one line, and the page's contents so more headings do. */
 @media (min-width: 90rem) {
 	:root {
-		--lk-sidebar: 18.5rem;
-		--lk-toc: 15.5rem;
+		--lk-sidebar: min(18.5rem, 24vw);
+		--lk-toc: min(15.5rem, 19vw);
 	}
 }
 
@@ -166,11 +166,13 @@ body {
  * on the landing page. */
 :root[data-theme="dark"] body {
 	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
 }
 
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) body {
 		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
 	}
 }
 
@@ -925,6 +927,7 @@ a > code {
 	margin: 0;
 	padding: 1rem 1.15rem;
 	overflow-x: auto;
+	overflow-y: hidden;
 	color: var(--lk-code-text);
 	font-size: 0.92rem;
 	line-height: 1.65;
@@ -1985,7 +1988,7 @@ html:has(dialog.lk-search[open]) {
 	}
 }
 
-.lk-sidebar-repository {
+.lk-sidebar a.lk-sidebar-repository {
 	display: none;
 }
 
@@ -2183,6 +2186,45 @@ html:has(dialog.lk-search[open]) {
 	}
 }
 
+/* Mirror the 80rem TOC collapse for 200% text-only zoom where CSS @media rem
+ * still resolves against 16px while root font-size is 32px. */
+:root[data-zoom-layout="no-toc"] .lk-layout,
+:root[data-zoom-layout="drawer"] .lk-layout {
+	grid-template-columns: var(--lk-sidebar) minmax(0, 1fr);
+}
+
+:root[data-zoom-layout="no-toc"] .lk-toc,
+:root[data-zoom-layout="drawer"] .lk-toc {
+	display: none;
+}
+
+:root[data-zoom-layout="no-toc"] .lk-toc-mobile,
+:root[data-zoom-layout="drawer"] .lk-toc-mobile {
+	position: sticky;
+	top: calc(var(--lk-header) + 6px);
+	z-index: 20;
+	display: block;
+}
+
+:root[data-zoom-layout="no-toc"] .lk-toc-mobile[open] > nav,
+:root[data-zoom-layout="drawer"] .lk-toc-mobile[open] > nav {
+	max-height: calc(100svh - var(--lk-header) - 6rem);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+:root[data-zoom-layout="no-toc"] .lk-article [id],
+:root[data-zoom-layout="no-toc"] .lk-article :is(a, button, pre, [tabindex]),
+:root[data-zoom-layout="drawer"] .lk-article [id],
+:root[data-zoom-layout="drawer"] .lk-article :is(a, button, pre, [tabindex]) {
+	scroll-margin-top: 3.5rem;
+}
+
+:root[data-zoom-layout="no-toc"] .lk-toc-mobile summary,
+:root[data-zoom-layout="drawer"] .lk-toc-mobile summary {
+	scroll-margin-top: calc(-1 * (var(--lk-header) + 1.5rem));
+}
+
 /* On a short screen (a phone on its side, or a laptop at 200% zoom) the
  * header and the contents bar would hold a third of it, so both scroll away
  * with the page. */
@@ -2212,6 +2254,26 @@ html:has(dialog.lk-search[open]) {
 	}
 }
 
+:root[data-zoom-short] {
+	scroll-padding-top: 1rem;
+}
+
+:root[data-zoom-short] .lk-header {
+	position: relative;
+}
+
+:root[data-zoom-short] .lk-toc-mobile {
+	position: relative;
+	top: auto;
+}
+
+:root[data-zoom-short] .lk-header *,
+:root[data-zoom-short] .lk-toc-mobile summary,
+:root[data-zoom-short] .lk-article [id],
+:root[data-zoom-short] .lk-article :is(a, button, pre, [tabindex]) {
+	scroll-margin-top: 0;
+}
+
 .lk-toc-mobile summary {
 	display: flex;
 	align-items: center;
@@ -2238,7 +2300,7 @@ html:has(dialog.lk-search[open]) {
 }
 
 .lk-toc-mobile-current:not(:empty)::before {
-	content: "· ";
+	content: "· " / "";
 }
 
 .lk-toc-mobile a[aria-current="true"] {
@@ -2306,9 +2368,12 @@ html:has(dialog.lk-search[open]) {
 		background: var(--lk-bg);
 		box-shadow: var(--lk-shadow);
 		transform: translateX(-102%);
-		/* It slides out as it slid in: hidden only once it is off screen. */
-		transition: transform 0.3s var(--lk-ease), visibility 0s linear 0.3s;
 		visibility: hidden;
+	}
+
+	/* It slides out as it slid in: animated only during explicit drawer toggles. */
+	[data-nav-animating] .lk-sidebar {
+		transition: transform 0.3s var(--lk-ease), visibility 0s linear 0.3s;
 	}
 
 	[data-nav-open] .lk-sidebar {
@@ -2376,6 +2441,98 @@ html:has(dialog.lk-search[open]) {
 	.lk-search {
 		margin-top: 1rem;
 	}
+}
+
+/* Mirror the 54rem drawer layout for 200% text-only zoom so the article keeps
+ * the full viewport width instead of being crushed beside a 500px sidebar. */
+:root[data-zoom-layout="drawer"] body {
+	font-size: 1rem;
+}
+
+:root[data-zoom-layout="drawer"] .lk-header {
+	padding: 0 1rem;
+}
+
+:root[data-zoom-layout="drawer"] .lk-menu {
+	display: inline-grid;
+}
+
+:root[data-zoom-layout="drawer"] .lk-search-button {
+	min-width: 0;
+	margin-right: 0;
+	padding: 0;
+	width: 2.5rem;
+	justify-content: center;
+	border: 0;
+	background: transparent;
+}
+
+@media (pointer: coarse) {
+	:root[data-zoom-layout="drawer"] .lk-search-button {
+		width: 2.75rem;
+		min-width: 2.75rem;
+	}
+}
+
+:root[data-zoom-layout="drawer"] .lk-search-button kbd {
+	display: none;
+}
+
+:root[data-zoom-layout="drawer"] .lk-search-button .lk-search-hint {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+:root[data-zoom-layout="drawer"] .lk-layout {
+	display: block;
+	padding: 0 1rem;
+}
+
+:root[data-zoom-layout="drawer"] .lk-sidebar {
+	position: fixed;
+	inset: var(--lk-header) auto 0 0;
+	align-self: stretch;
+	height: auto;
+	max-height: none;
+	overflow-y: auto;
+	z-index: 25;
+	width: min(20rem, 86vw);
+	padding: 1.25rem 1rem 3rem;
+	border-right: 1px solid var(--lk-line);
+	background: var(--lk-bg);
+	box-shadow: var(--lk-shadow);
+	transform: translateX(-102%);
+	visibility: hidden;
+}
+
+:root[data-zoom-layout="drawer"] [data-nav-animating] .lk-sidebar {
+	transition: transform 0.3s var(--lk-ease), visibility 0s linear 0.3s;
+}
+
+:root[data-zoom-layout="drawer"] [data-nav-open] .lk-sidebar {
+	transform: none;
+	transition-delay: 0s;
+	visibility: visible;
+}
+
+:root[data-zoom-layout="drawer"] body[data-nav-open] {
+	overflow: hidden;
+}
+
+:root[data-zoom-layout="drawer"] .lk-main {
+	padding: 1.75rem 0 2rem;
+}
+
+:root[data-zoom-layout="drawer"] .lk-pager {
+	grid-template-columns: 1fr;
+}
+
+:root[data-zoom-layout="drawer"] .lk-pager-next {
+	grid-column: auto;
 }
 
 /* On a short window (a phone on its side, or 400% zoom) the dialog takes

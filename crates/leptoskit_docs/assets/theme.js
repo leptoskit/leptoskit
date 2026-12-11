@@ -19,4 +19,14 @@
 	} catch {
 		// Storage can be unavailable; the system colour scheme remains usable.
 	}
+
+	const rootFs = parseFloat(getComputedStyle(root).fontSize) || 16;
+	if (rootFs > 17) {
+		const vwRem = innerWidth / rootFs;
+		const vhRem = innerHeight / rootFs;
+		if (vwRem <= 54) root.dataset.zoomLayout = "drawer";
+		else if (vwRem <= 80) root.dataset.zoomLayout = "no-toc";
+		if (vhRem <= 34) root.setAttribute("data-zoom-short", "");
+		if (vwRem < 56) root.setAttribute("data-play-stacked", "");
+	}
 }

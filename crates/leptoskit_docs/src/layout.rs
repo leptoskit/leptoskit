@@ -864,7 +864,7 @@ pub(crate) fn not_found(site: &Site, summary: &Summary, root: String) -> String 
 			html::p()
 				.text(
 					"Nothing lives at this address. It may have moved when the docs were \
-					 reorganised.",
+					 reorganized.",
 				)
 				.into(),
 			// The script shows a search for the words of the address, which
@@ -877,13 +877,15 @@ pub(crate) fn not_found(site: &Site, summary: &Summary, root: String) -> String 
 						.class("lk-button lk-button-primary")
 						.attr("data-lk-search-missing", "")
 						.bool_attr("hidden", true)
-						.text("Search the docs for it"),
+						.text("Search the docs for it")
+						.child(html::span().attr("aria-hidden", "true").text("\u{a0}→")),
 				)
 				.child(
 					html::a()
 						.class("lk-button")
 						.attr("href", home)
-						.text("Back to the start"),
+						.text("Back to the start")
+						.child(html::span().attr("aria-hidden", "true").text("\u{a0}→")),
 				)
 				.into(),
 		]),
@@ -919,17 +921,16 @@ fn navigation(summary: &Summary, current: &str, root: &str) -> HtmlNode {
 			(Some((id, title)), Some(list)) => {
 				let list_id = format!("{id}-list");
 				groups.push(
-					html::button()
-						.attr("type", "button")
+					html::p()
 						.id(id.clone())
 						.class("lk-nav-part")
-						// The script names the state (`aria-expanded`): without
-						// it every part's list shows, and a button saying
-						// "collapsed" over visible links would mislead.
+						// Upgraded to a disclosure `<button>` by `sidebar.js`
+						// before first paint; without JavaScript every part's
+						// list is open and this stays a plain heading with zero
+						// dead button Tab stops.
 						.bool_attr("data-open", open)
-						.attr("aria-controls", list_id.clone())
+						.attr("data-lk-part", list_id.clone())
 						.text(title)
-						.raw_html(RawHtml::trusted(CHEVRON))
 						.into(),
 				);
 				groups.push(

@@ -1,8 +1,8 @@
 # Sign-in
 
-Sign-in is the part of an app where small mistakes are the most expensive. Session tokens get stored as they are, so a leaked database backup signs everyone in. A form says "no account with that email", which tells an attacker whose accounts exist. A code can be guessed because nothing counts the guesses. And one server function forgets to check who is asking.
+Sign-in is where small mistakes cost the most: stored raw session tokens, account-enumeration leaks, unthrottled verification codes, and endpoints that forget to check who is asking.
 
-`leptoskit::auth` handles all of these in one place, in your app's own database. It keeps only hashes of tokens and codes, gives the same answer for every address, and limits every attempt. It also tells your access policies who is signed in, so each table's rules apply on every query.
+`leptoskit::auth` handles all of these in your app's own database. It keeps only hashes of tokens and codes, gives the same answer for every address, limits every attempt, and tells your access policies who is signed in on every query.
 
 This page sets sign-in up: the tables, the service, and emailed codes. What comes after, every other way in, and each larger feature, has a page of its own:
 

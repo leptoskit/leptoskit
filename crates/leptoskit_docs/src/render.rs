@@ -531,7 +531,7 @@ impl<'d> Walker<'d, '_> {
 		let mut lead = Vec::new();
 
 		if !rest.is_empty() {
-			lead.push(HtmlNode::text(rest));
+			lead.push(HtmlNode::text(smart_quotes(&rest)));
 		}
 
 		lead.extend(
@@ -1159,16 +1159,12 @@ fn alert(text: &str) -> Option<(CalloutKind, &str)> {
 	(rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some((kind, rest))
 }
 
-/// Code that wraps like a sentence, at its spaces only: each word is kept
-/// whole in an `lk-tok` span, so a browser never splits `--platform` after
-/// its dashes. A word too long for a phone's column (a path, a long crate
-/// name) may still break at its seams when `breaks` is set.
 /// Prose with typographer's quotes: `'` and `"` become curly by the
 /// characters beside them. A quote after a letter, a digit or closing
 /// punctuation closes (or is an apostrophe); one after a space, a dash or an
 /// opening bracket opens. At the start of a text node (after inline code or a
 /// link) an elided ending such as `'s` closes. Code never comes through here.
-fn smart_quotes(text: &str) -> String {
+pub fn smart_quotes(text: &str) -> String {
 	if !text.contains(['\'', '"']) {
 		return text.to_owned();
 	}
@@ -1202,6 +1198,10 @@ fn smart_quotes(text: &str) -> String {
 	out
 }
 
+/// Code that wraps like a sentence, at its spaces only: each word is kept
+/// whole in an `lk-tok` span, so a browser never splits `--platform` after
+/// its dashes. A word too long for a phone's column (a path, a long crate
+/// name) may still break at its seams when `breaks` is set.
 fn words_of(code: &str, breaks: bool) -> Vec<HtmlNode> {
 	let mut nodes = Vec::new();
 	for (index, word) in code.split(' ').enumerate() {

@@ -87,10 +87,7 @@ expression: "page.replace(\"><\", \">\\n<\")"
 </a>
 </li>
 </ul>
-<button type="button" id="lk-part-1" class="lk-nav-part" data-open aria-controls="lk-part-1-list">Guide<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-<path d="M5.5 3.5 10.5 8l-5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>
-</button>
+<p id="lk-part-1" class="lk-nav-part" data-open data-lk-part="lk-part-1-list">Guide</p>
 <ul class="lk-nav-list" id="lk-part-1-list" aria-labelledby="lk-part-1">
 <li>
 <div class="lk-nav-row">

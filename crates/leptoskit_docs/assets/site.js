@@ -121,7 +121,12 @@
 		title.style.setProperty("--lk-title-last", `${Math.ceil(right - left)}px`);
 	};
 	if (title) {
-		new ResizeObserver(measureTitle).observe(title);
+		let titleFrame = 0;
+		const queueTitle = () => {
+			cancelAnimationFrame(titleFrame);
+			titleFrame = requestAnimationFrame(measureTitle);
+		};
+		new ResizeObserver(queueTitle).observe(title);
 		document.fonts?.ready.then(measureTitle);
 	}
 
@@ -138,12 +143,21 @@
 	const wholes = document.querySelectorAll(
 		".lk-article :is(p, li) > code[data-fits]",
 	);
-	const wide = matchMedia("(min-width: 64rem)");
 	const fitWholes = () => {
 		for (const chip of wholes) chip.removeAttribute("data-gap");
-		if (!wide.matches) return;
 		for (const chip of wholes) {
+			if (getComputedStyle(chip).whiteSpace !== "nowrap") continue;
 			const block = chip.parentElement;
+			if (!block) continue;
+			const edge = block.getBoundingClientRect();
+			const style = getComputedStyle(block);
+			const right = edge.right - parseFloat(style.paddingRight);
+			const width = right - edge.left - parseFloat(style.paddingLeft);
+			const chipBox = chip.getBoundingClientRect();
+			if (chipBox.width > width - 1 || chipBox.right > right + 1) {
+				chip.setAttribute("data-gap", "");
+				continue;
+			}
 			const range = document.createRange();
 			range.setStart(block, 0);
 			range.setEndBefore(chip);
@@ -151,10 +165,6 @@
 			const before = lines.at(-1);
 			const first = chip.getClientRects()[0];
 			if (!before || !first || first.top < before.bottom - 1) continue;
-			const edge = block.getBoundingClientRect();
-			const style = getComputedStyle(block);
-			const right = edge.right - parseFloat(style.paddingRight);
-			const width = right - edge.left - parseFloat(style.paddingLeft);
 			if (right - before.right > width / 4) {
 				chip.setAttribute("data-gap", "");
 			}
@@ -165,13 +175,66 @@
 			chip.toggleAttribute("data-split", chip.getClientRects().length > 1);
 		}
 	};
+
+	// Text-only zoom (`html { font-size: 200% }`) scales rem tracks without
+	// changing CSS @media rem thresholds (which use the browser's initial 16px).
+	// Activate zoom-layout attributes only when computed root font-size exceeds
+	// 17px so normal 100%-zoom viewports keep their CSS media queries untouched.
+	let onWideLayout = () => {};
+	let lastRootFs = 0;
+	let lastVw = 0;
+	let lastVh = 0;
+	const syncZoomLayout = () => {
+		const rootFs = parseFloat(getComputedStyle(html).fontSize) || 16;
+		const zoomed = rootFs > 17;
+		if (zoomed) {
+			const vwRem = innerWidth / rootFs;
+			const vhRem = innerHeight / rootFs;
+			if (vwRem <= 54) html.dataset.zoomLayout = "drawer";
+			else if (vwRem <= 80) html.dataset.zoomLayout = "no-toc";
+			else delete html.dataset.zoomLayout;
+			html.toggleAttribute("data-zoom-short", vhRem <= 34);
+		} else {
+			delete html.dataset.zoomLayout;
+			html.removeAttribute("data-zoom-short");
+		}
+		if (
+			html.dataset.zoomLayout !== "drawer" &&
+			!matchMedia("(max-width: 54rem)").matches
+		) {
+			onWideLayout();
+		}
+		const changed = rootFs !== lastRootFs || innerWidth !== lastVw ||
+			innerHeight !== lastVh;
+		lastRootFs = rootFs;
+		lastVw = innerWidth;
+		lastVh = innerHeight;
+		return changed;
+	};
+	syncZoomLayout();
+	let zoomFrame = 0;
+	const resyncZoom = () => {
+		if (!syncZoomLayout()) return;
+		cancelAnimationFrame(zoomFrame);
+		zoomFrame = requestAnimationFrame(() => {
+			fitWholes();
+			markSplit();
+		});
+	};
+	addEventListener("resize", resyncZoom, { passive: true });
+	new MutationObserver(resyncZoom).observe(document.head, { childList: true });
+
 	if (wholes.length) {
 		let width = 0;
+		let wholeFrame = 0;
 		new ResizeObserver(([entry]) => {
 			if (entry.contentRect.width === width) return;
 			width = entry.contentRect.width;
-			fitWholes();
-			markSplit();
+			cancelAnimationFrame(wholeFrame);
+			wholeFrame = requestAnimationFrame(() => {
+				fitWholes();
+				markSplit();
+			});
 		}).observe(wholes[0].closest(".lk-article") ?? document.body);
 		document.fonts?.ready.then(() => {
 			fitWholes();
@@ -201,18 +264,40 @@
 	const fitBrand = () => {
 		if (!brandName) return;
 		brand.removeAttribute("data-crowded");
-		if (brandName.scrollWidth > brandName.clientWidth + 1) {
+		if (brandName.scrollWidth > brandName.clientWidth) {
 			brand.setAttribute("data-crowded", "");
 		}
 	};
 	if (brandName) {
+		const header = document.querySelector(".lk-header");
 		const actions = document.querySelector(".lk-header-actions");
 		let frame = 0;
-		new ResizeObserver(() => {
+		const refitBrand = () => {
 			cancelAnimationFrame(frame);
 			frame = requestAnimationFrame(fitBrand);
-		}).observe(actions ?? document.body);
+		};
+		const brandObserver = new ResizeObserver(refitBrand);
+		if (header) brandObserver.observe(header);
+		if (actions) brandObserver.observe(actions);
+		brandObserver.observe(brand);
+		new MutationObserver(fitBrand).observe(document.head, { childList: true });
+		new MutationObserver(fitBrand).observe(html, {
+			attributeFilter: ["data-lettering"],
+		});
 		document.fonts?.ready.then(fitBrand);
+		fitBrand();
+	}
+
+	// Keep Playground prose links same-origin whenever the hosted site serves
+	// `/play/` alongside the docs (standalone book builds keep the full URL).
+	if (document.querySelector('a[href="/play/"]')) {
+		for (
+			const link of document.querySelectorAll(
+				'.lk-article a[href="https://leptoskit.dev/play/"]',
+			)
+		) {
+			link.setAttribute("href", "/play/");
+		}
 	}
 
 	// The header's "Aa" and the sidebar's "Plain lettering" are one switch.
@@ -283,9 +368,16 @@
 	 * @param {boolean} open
 	 * @param {boolean} [returnFocus] puts focus back on the menu button
 	 */
+	let navTimer = 0;
 	const setDrawer = (open, returnFocus = true) => {
 		const wasOpen = document.body.hasAttribute("data-nav-open");
 		if (open === wasOpen) return;
+		document.body.setAttribute("data-nav-animating", "");
+		clearTimeout(navTimer);
+		navTimer = setTimeout(
+			() => document.body.removeAttribute("data-nav-animating"),
+			340,
+		);
 		document.body.toggleAttribute("data-nav-open", open);
 		menu?.setAttribute("aria-expanded", String(open));
 		// The page behind the open drawer can't be reached by Tab or a
@@ -315,8 +407,11 @@
 	document.addEventListener("keydown", (event) => {
 		if (event.key === "Escape") setDrawer(false);
 	});
+	onWideLayout = () => setDrawer(false, false);
 	matchMedia("(max-width: 54rem)").addEventListener("change", (event) => {
-		if (!event.matches) setDrawer(false, false);
+		if (!event.matches && html.dataset.zoomLayout !== "drawer") {
+			setDrawer(false, false);
+		}
 	});
 
 	// Sidebar branches come closed (or open, on the current chapter's path)
@@ -368,7 +463,9 @@
 			}`;
 			button.setAttribute("aria-label", `Copy ${which}`);
 			button.hidden = false;
+			let resetTimer = 0;
 			button.addEventListener("click", async () => {
+				clearTimeout(resetTimer);
 				try {
 					await navigator.clipboard.writeText(
 						pre.innerText.replace(/\n$/, ""),
@@ -377,7 +474,7 @@
 					button.setAttribute("aria-label", `Copied ${which}`);
 					button.setAttribute("data-copied", "");
 					announce("Copied the code to the clipboard");
-					setTimeout(() => {
+					resetTimer = setTimeout(() => {
 						button.textContent = "Copy";
 						button.setAttribute("aria-label", `Copy ${which}`);
 						button.removeAttribute("data-copied");
@@ -386,8 +483,12 @@
 					// Clipboard permission denied: say so, and how to copy
 					// by hand, rather than leave the press unanswered.
 					button.textContent = "Copy failed";
+					button.removeAttribute("data-copied");
 					announce("Couldn't copy. Select the code and copy it.");
-					setTimeout(() => (button.textContent = "Copy"), 1600);
+					resetTimer = setTimeout(() => {
+						button.textContent = "Copy";
+						button.setAttribute("aria-label", `Copy ${which}`);
+					}, 1600);
 				}
 			});
 		}
@@ -398,8 +499,8 @@
 	// scroll, and fades at the edge that has more to show. A group, not a
 	// region: a page of code blocks would otherwise fill the landmarks list.
 	// Each group's name says which block it is, so they don't repeat one
-	// name. A table a few pixels too wide doesn't count: its fade would dim
-	// the last letters of every row to reveal almost nothing.
+	// name. A table a few pixels too wide doesn't count for the fade: its fade
+	// would dim the last letters of every row to reveal almost nothing.
 	const codeBlocks = [...document.querySelectorAll(".lk-code")];
 	const tables = [...document.querySelectorAll(".lk-table")];
 	const scrollers = [
@@ -423,14 +524,24 @@
 	const measure = () => {
 		for (const { box, scroller, label } of scrollers) {
 			// A phone's stacked table doesn't scroll, whatever it measures.
-			const overflows = getComputedStyle(scroller).overflowX !== "visible" &&
+			const style = getComputedStyle(scroller);
+			const clips = style.overflowX !== "visible";
+			const overflows = clips &&
 				scroller.scrollWidth > scroller.clientWidth + 1;
+			// Keyboard focusability uses no +1 deadzone so Firefox / WCAG
+			// scrollable-region-focusable never flags a 1px scrollable block.
+			const focusable = clips && (
+				scroller.scrollWidth > scroller.clientWidth ||
+				(style.overflowY !== "visible" &&
+					style.overflowY !== "hidden" &&
+					scroller.scrollHeight > scroller.clientHeight)
+			);
 			box.toggleAttribute("data-overflow", overflows);
 			box.toggleAttribute(
 				"data-at-end",
 				scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 1,
 			);
-			if (overflows) {
+			if (focusable) {
 				scroller.tabIndex = 0;
 				scroller.setAttribute("role", "group");
 				scroller.setAttribute("aria-label", `${label} (scrolls sideways)`);
@@ -559,16 +670,21 @@
 	}, { passive: true });
 	document.fonts?.ready.then(fitAll);
 	// So does anything that changes the text's width without resizing the
-	// window: the lettering switch, or a reader's own spacing styles (a
-	// stylesheet added to the page, as WCAG's text-spacing check does),
-	// which left four blocks scrolling that a keyboard couldn't reach.
+	// window: the lettering switch, late font faces, or a reader's own spacing
+	// styles (a stylesheet added to the page, as WCAG's text-spacing check does),
+	// which left blocks scrolling that a keyboard couldn't reach.
 	let refitting = 0;
 	const refit = () => {
 		cancelAnimationFrame(refitting);
 		refitting = requestAnimationFrame(fitAll);
 	};
+	document.fonts?.addEventListener?.("loadingdone", refit);
+	if (scrollers.length) {
+		const scrollerObserver = new ResizeObserver(refit);
+		for (const { scroller } of scrollers) scrollerObserver.observe(scroller);
+	}
 	new MutationObserver(refit).observe(html, {
-		attributeFilter: ["data-lettering"],
+		attributeFilter: ["data-lettering", "data-zoom-layout"],
 	});
 	new MutationObserver(refit).observe(document.head, { childList: true });
 
@@ -581,7 +697,9 @@
 		}
 		const mdUrl = copyMd.getAttribute("data-lk-copy-md") ?? "";
 		copyMd.hidden = false;
+		let resetTimer = 0;
 		copyMd.addEventListener("click", async () => {
+			clearTimeout(resetTimer);
 			try {
 				const response = await fetch(mdUrl);
 				if (!response.ok) throw new Error(String(response.status));
@@ -589,7 +707,7 @@
 				copyMd.textContent = "Copied Markdown";
 				copyMd.setAttribute("data-copied", "");
 				announce("Copied this page as Markdown");
-				setTimeout(() => {
+				resetTimer = setTimeout(() => {
 					copyMd.textContent = "Copy Markdown";
 					copyMd.removeAttribute("data-copied");
 				}, 1800);
@@ -597,8 +715,11 @@
 				// Offline, or no clipboard permission: say so, and where the
 				// page's Markdown is instead.
 				copyMd.textContent = "Copy failed";
+				copyMd.removeAttribute("data-copied");
 				announce("Couldn't copy. Use View Markdown instead.");
-				setTimeout(() => (copyMd.textContent = "Copy Markdown"), 1800);
+				resetTimer = setTimeout(() => {
+					copyMd.textContent = "Copy Markdown";
+				}, 1800);
 			}
 		});
 	}
@@ -870,9 +991,15 @@
 		};
 
 		const loadIndex = () => {
-			index ??= fetch(`${root}_leptoskit/search.json`).then((response) =>
-				response.json()
-			);
+			index ??= fetch(`${root}_leptoskit/search.json`)
+				.then((response) => {
+					if (!response.ok) throw new Error(String(response.status));
+					return response.json();
+				})
+				.catch((error) => {
+					index = null;
+					throw error;
+				});
 			return index;
 		};
 
@@ -1131,6 +1258,10 @@
 			"how it compares": ["How leptoskit works#How it compares", "Benchmarks"],
 			alternative: ["How leptoskit works#How it compares", "Benchmarks"],
 			alternatives: ["How leptoskit works#How it compares", "Benchmarks"],
+			playground: ["Examples"],
+			sandbox: ["Examples"],
+			"try online": ["Examples"],
+			"try in browser": ["Examples"],
 		};
 		// Each sign-in provider's page answers its name, with or without
 		// "sign in" or "login" around it.
@@ -1335,7 +1466,7 @@
 				return;
 			}
 			results.innerHTML = before +
-				`<li class="lk-search-heading" aria-hidden="true">${heading}</li>` +
+				`<li class="lk-search-heading" role="presentation" aria-hidden="true">${heading}</li>` +
 				links
 					.map((link) => {
 						const href = link.getAttribute("href") || "#";
@@ -1362,7 +1493,21 @@
 				return;
 			}
 
-			const entries = await loadIndex();
+			// Clear any previous selection while loading so pressing Enter before
+			// the index resolves never navigates to a stale result.
+			selected = -1;
+			let entries;
+			try {
+				entries = await loadIndex();
+			} catch {
+				if (input.value.trim().toLowerCase() !== query) return;
+				renderQuickLinks(
+					"Jump to",
+					`<li class="lk-search-empty" role="presentation" aria-hidden="true">Couldn’t load the search index. Type again to retry.</li>`,
+				);
+				announce("Couldn't load the search index. Type again to retry.");
+				return;
+			}
 			if (input.value.trim().toLowerCase() !== query) return;
 
 			let shown = rank(entries, terms, query);
@@ -1465,6 +1610,27 @@
 				});
 			}
 
+			const hasPlay = Boolean(document.querySelector('a[href="/play/"]'));
+			if (
+				hasPlay &&
+				/^(playground|sandbox|try online|try in browser|play)$/.test(query)
+			) {
+				scored.unshift({
+					entry: {
+						page: "Playground",
+						heading: "",
+						url: "/play/",
+						text:
+							"Write real Rust, compile leptoskit components, and run them in your browser with nothing installed.",
+					},
+					named: undefined,
+					answer: true,
+					score: 1100,
+					position: -1,
+					length: 10,
+				});
+			}
+
 			scored.sort((a, b) =>
 				b.score - a.score || a.length - b.length || a.position - b.position
 			);
@@ -1500,12 +1666,12 @@
 				const issues = /github\.com/.test(repository)
 					? `<li role="none"><a role="option" tabindex="-1" href="${
 						escape(repository.replace(/\/$/, ""))
-					}/issues"><span class="lk-result-title">Ask on GitHub</span><span class="lk-result-text">Open an issue about what you were looking for</span></a></li>`
+					}/issues"><span class="lk-result-title">Ask on GitHub<span aria-hidden="true">\u00a0↗</span><span class="lk-visually-hidden"> (external)</span></span><span class="lk-result-text">Open an issue about what you were looking for</span></a></li>`
 					: "";
 				// The message is announced, so the list doesn't read it again.
 				renderQuickLinks(
 					"Or start from",
-					`<li class="lk-search-empty" aria-hidden="true">Nothing matches “${
+					`<li class="lk-search-empty" role="presentation" aria-hidden="true">Nothing matches “${
 						escape(asked)
 					}”.</li>`,
 					issues,
@@ -1526,7 +1692,7 @@
 				}${corrected ? ` for ${corrected}` : ""}`,
 			);
 			const note = corrected
-				? `<li class="lk-search-heading" aria-hidden="true">Showing results for “${
+				? `<li class="lk-search-heading" role="presentation" aria-hidden="true">Showing results for “${
 					escape(corrected)
 				}”</li>`
 				: "";
@@ -1535,7 +1701,9 @@
 				.map(({ entry, named, answer }) => {
 					// A badge that only repeats its page's name ("Sign-in" on
 					// the Sign-in page) is left out.
-					const section = sectionFor(entry.url);
+					const section = entry.url.startsWith("/")
+						? ""
+						: sectionFor(entry.url);
 					const badge = section &&
 							section.toLowerCase() !== entry.page.toLowerCase()
 						? `<span class="lk-result-badge">${escape(section)}</span>`
@@ -1557,9 +1725,10 @@
 					const name = (named || entry.heading || entry.page).toLowerCase();
 					const byName = answer ||
 						terms.every((term) => name.includes(term));
-					return `<li role="none"><a role="option" tabindex="-1" href="${root}${
-						escape(entry.url)
-					}"><span class="lk-result-title">${title}</span><span class="lk-result-text">${
+					const href = entry.url.startsWith("/")
+						? escape(entry.url)
+						: `${root}${escape(entry.url)}`;
+					return `<li role="none"><a role="option" tabindex="-1" href="${href}"><span class="lk-result-title">${title}</span><span class="lk-result-text">${
 						mark(
 							named
 								? rowOf(entry.text, named)
@@ -1577,13 +1746,23 @@
 			highlight();
 		};
 
+		let returnFocusTo = null;
 		const open = () => {
 			if (dialog.open) return;
+			returnFocusTo = document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: openButton;
 			dialog.showModal();
 			input.select();
 			if (!input.value.trim()) renderQuickLinks();
-			loadIndex();
+			loadIndex().catch(() => {});
 		};
+		dialog.addEventListener("close", () => {
+			if (returnFocusTo instanceof HTMLElement && returnFocusTo.isConnected) {
+				returnFocusTo.focus({ preventScroll: true });
+			}
+			returnFocusTo = null;
+		});
 
 		openButton.addEventListener("click", open);
 		// A missing page offers a search for the words of its address:
@@ -1593,10 +1772,11 @@
 		) {
 			button.hidden = false;
 			button.addEventListener("click", () => {
-				const words = decodeURIComponent(
-					location.pathname.split("/").filter(Boolean).pop() || "",
-				)
-					.replace(/\.html?$/, "")
+				const segments = location.pathname
+					.split("/")
+					.filter((part) => part && !/^index(?:\.html?)?$/i.test(part));
+				const words = decodeURIComponent(segments.pop() || "")
+					.replace(/\.html?$/i, "")
 					.replace(/^\d+-/, "")
 					.replace(/[-_]+/g, " ")
 					.trim();

@@ -210,9 +210,13 @@
 					case "error":
 						show(
 							"failed",
-							`${title} stopped with an error: ${
-								String(data.message).replace(/[.\s]+$/, "")
-							}. Reload to start it again.`,
+							native
+								? `${title} stopped with an error: ${
+									String(data.message).replace(/[.\s]+$/, "")
+								}. Reload to try again, or switch to AppKit.`
+								: `${title} stopped with an error: ${
+									String(data.message).replace(/[.\s]+$/, "")
+								}. Reload to start it again.`,
 						);
 						break;
 				}
@@ -244,11 +248,21 @@
 			frame.contentWindow.postMessage({ lk: "play", type: "back" }, "*");
 		});
 
-		// Start again from the example's first screen. Replacing the frame's
-		// location adds no entry to the page's history.
+		// Start again from the example's first screen. Opaque-origin sandboxed
+		// frames deny parent access to contentWindow.location, so fall back to
+		// resetting frame.src cleanly.
 		reload.addEventListener("click", () => {
 			select("web");
-			start(() => frame.contentWindow.location.replace(source));
+			start(() => {
+				try {
+					frame.contentWindow.location.replace(source);
+				} catch {
+					frame.src = "about:blank";
+					requestAnimationFrame(() => {
+						frame.src = source;
+					});
+				}
+			});
 		});
 
 		for (const button of views) {

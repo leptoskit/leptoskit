@@ -32,8 +32,8 @@ The vector files live in [`docs/src/assets`](https://github.com/leptoskit/leptos
 	<Swatch name="Ember" color="#e5304f" />
 	<Swatch name="Mint bright" color="#5ef2c2" />
 	<Swatch name="Mint" color="#14bf9b" />
-	<Swatch name="Ink" color="#16111f" />
-	<Swatch name="Paper" color="#faf6f0" />
+	<Swatch name="Ink" color="#34283f" />
+	<Swatch name="Paper" color="#fffaf0" />
 </Swatches>
 
 Ember boxes use a gradient from ember warm at the top to ember at the bottom. The mint piece runs from mint bright at the top left to mint at the bottom right.

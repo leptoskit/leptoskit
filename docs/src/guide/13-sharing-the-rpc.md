@@ -8,15 +8,15 @@ This chapter is about **publishing** that RPC: marking which functions are part 
 the app's #[api] functions
 ↓
 spec (routes, schemas, docs)
-├─→ OpenAPI
-└─→ leptoskit rpc generate
-    ├─→ TypeScript (fetch)
-    ├─→ Python (stdlib, httpx)
-    ├─→ Go (net/http)
-    ├─→ Rust crate (reqwest)
-    ├─→ Dart (package:http)
-    ├─→ CLI (one per function)
-    └─→ openapi.json, .yaml
+├─ → OpenAPI
+└─ → leptoskit rpc generate
+    ├─ → TypeScript (fetch)
+    ├─ → Python (stdlib, httpx)
+    ├─ → Go (net/http)
+    ├─ → Rust crate (reqwest)
+    ├─ → Dart (package:http)
+    ├─ → CLI (one per function)
+    └─ → openapi.json, .yaml
 ```
 
 `leptoskit rpc generate` writes a typed client in each language, and every client also watches queries, sends mutations and joins channels over the live socket.
