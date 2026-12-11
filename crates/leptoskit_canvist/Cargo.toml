@@ -7,9 +7,7 @@ edition.workspace = true
 homepage.workspace = true
 keywords = ["editor", "canvas", "rich-text", "leptos", "wasm"]
 license.workspace = true
-# canvist's engine crates are git-pinned until canvist releases its
-# per-extension crates, and Cargo will not publish a crate with git
-# dependencies.
+# Experimental and unpublished while its host integration settles.
 publish = false
 readme = "readme.md"
 repository.workspace = true
