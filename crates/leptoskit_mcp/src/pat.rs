@@ -27,6 +27,11 @@ use crate::tables::PersonalAccessTokenSummary;
 /// Token prefix distinguishing MCP Personal Access Tokens from OAuth JWTs.
 pub const PAT_PREFIX: &str = "pat_";
 
+/// How stale `last_used_at` may get before [`PatService::verify`] refreshes it,
+/// matching `leptoskit_auth::sessions::SEEN_PRECISION` so read-only MCP calls
+/// don't issue a database write on every request.
+pub const LAST_USED_PRECISION: Duration = Duration::minutes(1);
+
 /// Maximum lifetime allowed for a PAT when an explicit expiry is set (10 years).
 const MAX_EXPIRY_DAYS: u32 = 3650;
 
@@ -77,22 +82,42 @@ impl VerifiedPat {
 pub struct PatService {
 	db: Db,
 	levels: Option<LevelSet>,
+	prefix: String,
 }
 
 impl PatService {
 	/// Creates a PAT service bound to `db` and an optional [`LevelSet`] for
-	/// cumulative scope expansion.
+	/// cumulative scope expansion, using the default [`PAT_PREFIX`] (`"pat_"`).
 	#[must_use]
 	pub fn new(db: &Db, levels: Option<LevelSet>) -> Self {
 		Self {
 			db: db.system("mcp: personal access tokens"),
 			levels,
+			prefix: PAT_PREFIX.to_owned(),
 		}
+	}
+
+	/// Overrides the token prefix used when minting and verifying tokens
+	/// (for example `"obk_"`). An empty prefix is ignored and keeps the current
+	/// prefix so opaque tokens are always distinguishable from OAuth JWTs.
+	#[must_use]
+	pub fn with_prefix(mut self, prefix: impl Into<String>) -> Self {
+		let prefix = prefix.into();
+		if !prefix.is_empty() {
+			self.prefix = prefix;
+		}
+		self
+	}
+
+	/// Returns the active token prefix (defaults to [`PAT_PREFIX`]).
+	#[must_use]
+	pub fn prefix(&self) -> &str {
+		&self.prefix
 	}
 
 	/// Mints a new scoped Personal Access Token for `account`.
 	///
-	/// The plaintext `pat_...` token is returned once in
+	/// The plaintext token (starting with [`Self::prefix`]) is returned once in
 	/// [`CreatedPersonalAccessToken::token`] and never stored; only its
 	/// SHA-256 hash is persisted.
 	///
@@ -144,8 +169,9 @@ impl PatService {
 			Some(days) => Some(leptoskit_db::now() + Duration::days(i64::from(days))),
 		};
 
-		let raw_token = generate_pat_token()?;
-		let prefix_len = (PAT_PREFIX.len() + 8).min(raw_token.len());
+		let raw_token = generate_pat_token(&self.prefix)?;
+		let max_prefix = (self.prefix.len() + 8).min(raw_token.len()).min(32);
+		let prefix_len = raw_token.floor_char_boundary(max_prefix);
 		let token_prefix = raw_token[..prefix_len].to_owned();
 		let token_hash = hash_token(&raw_token);
 
@@ -168,15 +194,16 @@ impl PatService {
 		})
 	}
 
-	/// Verifies a raw `pat_...` token, checking revocation and expiry and
-	/// stamping `last_used_at`.
+	/// Verifies a raw token starting with [`Self::prefix`], checking revocation
+	/// and expiry and stamping `last_used_at` at most once per
+	/// [`LAST_USED_PRECISION`].
 	///
 	/// # Errors
 	///
 	/// Returns [`McpError::Db`] on database failure. Returns `Ok(None)` when
 	/// the token is unknown, malformed, expired, or revoked.
 	pub async fn verify(&self, raw_token: &str) -> Result<Option<VerifiedPat>> {
-		if !raw_token.starts_with(PAT_PREFIX) || raw_token.len() < PAT_PREFIX.len() + 16 {
+		if !raw_token.starts_with(&self.prefix) || raw_token.len() < self.prefix.len() + 16 {
 			return Ok(None);
 		}
 		let digest = hash_token(raw_token);
@@ -196,12 +223,17 @@ impl PatService {
 			return Ok(None);
 		}
 
-		// Best-effort touch of last_used_at; never fails an otherwise valid call.
-		let _ = PersonalAccessToken::update()
-			.filter(|token| token.id.eq(row.id))
-			.set(|token| token.last_used_at, Some(now))
-			.run(&self.db)
-			.await;
+		if row
+			.last_used_at
+			.is_none_or(|seen| now - seen >= LAST_USED_PRECISION)
+		{
+			// Best-effort touch of last_used_at; never fails an otherwise valid call.
+			let _ = PersonalAccessToken::update()
+				.filter(|token| token.id.eq(row.id))
+				.set(|token| token.last_used_at, Some(now))
+				.run(&self.db)
+				.await;
+		}
 
 		Ok(Some(VerifiedPat {
 			id: row.id,
@@ -248,12 +280,12 @@ impl PatService {
 	}
 }
 
-fn generate_pat_token() -> Result<String> {
+fn generate_pat_token(prefix: &str) -> Result<String> {
 	let mut bytes = [0u8; 32];
 	getrandom::fill(&mut bytes).map_err(|error| {
 		McpError::internal(format!("failed to generate token entropy: {error}"))
 	})?;
-	Ok(format!("{PAT_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes)))
+	Ok(format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes)))
 }
 
 fn hash_token(raw_token: &str) -> Vec<u8> {

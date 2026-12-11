@@ -53,6 +53,16 @@ impl Server {
 	/// - `GET /.well-known/mcp-connect.json` (when `serve_connect_metadata` is enabled)
 	/// - `GET`/`POST /mcp-tokens` and `DELETE /mcp-tokens/{id}` (when DB-backed PATs are enabled)
 	pub fn router(&self) -> Router {
+		self.router_for()
+	}
+
+	/// Builds the Axum [`Router<S>`] for merging directly into an application
+	/// router with custom state `S`, serving the same endpoints as
+	/// [`Self::router`].
+	pub fn router_for<S>(&self) -> Router<S>
+	where
+		S: Clone + Send + Sync + 'static,
+	{
 		let path = self.inner.path.clone();
 		let mut router = Router::new()
 			.route(
@@ -89,7 +99,7 @@ impl Server {
 		router.with_state(self.clone())
 	}
 
-	/// Tower layer that verifies `pat_...` Personal Access Tokens on [`Self::path`]
+	/// Tower layer that verifies Personal Access Tokens on [`Self::path`]
 	/// ahead of `IdpLayer` and attaches a [`leptoskit_auth::Delegation`], allowing
 	/// both OAuth 2.1 tokens and PATs to share the same `/mcp` endpoint.
 	#[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -158,7 +168,7 @@ where
 				&& server.inner.auth_mode.uses_pat()
 				&& let Some(pat) = server.pat_service()
 				&& let Some(token) = extract_bearer(request.headers())
-				&& token.starts_with(crate::pat::PAT_PREFIX)
+				&& token.starts_with(pat.prefix())
 			{
 				let token = token.to_owned();
 				let headers = request.headers().clone();
@@ -519,11 +529,11 @@ async fn resolve_caller(
 		)));
 	};
 
-	// 1. Personal Access Token (`pat_...`) when PAT auth is enabled.
+	// 1. Personal Access Token when PAT auth is enabled.
 	#[cfg(any(feature = "postgres", feature = "sqlite"))]
 	if mode.uses_pat()
-		&& token.starts_with(crate::pat::PAT_PREFIX)
 		&& let Some(pat) = server.pat_service()
+		&& token.starts_with(pat.prefix())
 	{
 		return match pat.verify(token).await {
 			Ok(Some(verified)) => Ok(verified.to_caller()),
