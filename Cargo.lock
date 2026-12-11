@@ -11855,9 +11855,9 @@ dependencies = [
 
 [[package]]
 name = "solana_kit_browser"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a4cfc6a1a86c27e04ab01f6b0840fcb700bdf0dc0a700baf19fb79c07bcaa1a"
+checksum = "cb90024102feeebba89697eb9cae3e94af3714336f360f449ea75fa96c821177"
 dependencies = [
  "js-sys",
  "solana_kit_client",
@@ -11871,9 +11871,9 @@ dependencies = [
 
 [[package]]
 name = "solana_kit_client"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c701b103593bad372f52940c5880e02f834f142e1546d38015fca4ec2533fa43"
+checksum = "8b090bf618ac250ce8a241d71e5dc0a557b89a95585071550b972a7e05b0163a"
 dependencies = [
  "base64 0.22.1",
  "bs58",
@@ -11885,14 +11885,14 @@ dependencies = [
 
 [[package]]
 name = "solana_kit_core"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e13d00730cf075104e5733df0bd2cd7a3f454f2b29e0bc41c869a011e1fb2bd"
+checksum = "21976e226af110ea3d09e22dd9791884edf08979f38afe7e98f004b25aea7c0f"
 dependencies = [
  "bs58",
  "curve25519-dalek",
  "ed25519-dalek",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "subtle",
  "zeroize",
 ]
@@ -11922,9 +11922,9 @@ dependencies = [
 
 [[package]]
 name = "solana_kit_native"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76f7f217688213992a12425f9ce29d863a9e64139ec7eb25f950b1fc28970519"
+checksum = "1e9169668e861fddfdf46e887ad06c96df334a67b030320275371b72d0227d64"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -11946,18 +11946,18 @@ dependencies = [
 
 [[package]]
 name = "solana_kit_signers"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb7924bac0d46230e2db01b43b55b2a2caa04d602677aa6b2c74db652138218e"
+checksum = "a3b0766e3c1dd095eb32b1522f15451eee992dbe57509b17395849e8b244717e"
 dependencies = [
  "solana_kit_core",
 ]
 
 [[package]]
 name = "solana_kit_wallet"
-version = "0.3.2"
+version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de76a5d55dc5e4955a006a5645eb2e648dad5ee11e2ec908fbe7d2ccfdc8e4e8"
+checksum = "e9d2f3aac7cd98fcc96ee9b6bf07d8da94099bcdfd0804c91f23a9d699bb9375"
 dependencies = [
  "aes",
  "aes-gcm",
