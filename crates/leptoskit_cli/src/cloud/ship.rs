@@ -457,15 +457,33 @@ pub(super) fn deployments_text(
 		})
 		.collect();
 	let mut ways = Vec::new();
-	// One still queued or building can be stopped, by whoever may ship.
-	if offers.deploy
-		&& deployments.iter().any(|deployment| {
+	// One still queued or building can be stopped, by whoever may ship;
+	// where there's one, the command names it.
+	let stoppable: Vec<_> = deployments
+		.iter()
+		.filter(|deployment| {
 			matches!(
 				deployment.state,
 				DeploymentState::Queued | DeploymentState::Building
 			)
-		}) {
-		ways.push("`lk cloud cancel <number>` stops one that's queued or building.".to_owned());
+		})
+		.collect();
+	match stoppable.as_slice() {
+		_ if !offers.deploy => {}
+		[] => {}
+		[one] => ways.push(format!(
+			"`lk cloud cancel {}` stops #{}, which is {}.",
+			one.number,
+			one.number,
+			if one.state == DeploymentState::Queued {
+				"queued"
+			} else {
+				"building"
+			}
+		)),
+		_ => ways.push(
+			"`lk cloud cancel <number>` stops one that's queued or building.".to_owned(),
+		),
 	}
 	if offers.roll_back
 		&& deployments

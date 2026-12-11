@@ -208,6 +208,18 @@ pub const UNREACHABLE: &str =
 /// and an ended session get the console's own words.
 #[must_use]
 pub fn rpc_problem(error: &FnError) -> String {
+	rpc_problem_as(error, plain_sentence)
+}
+
+/// [`rpc_problem`] for a form's refusal, drawn by
+/// `components::problem_words`: the server's code stays on chips
+/// (`` `acme` is taken``), as every field's problem sets it.
+#[must_use]
+pub fn rpc_refusal(error: &FnError) -> String {
+	rpc_problem_as(error, chipped_sentence)
+}
+
+fn rpc_problem_as(error: &FnError, said: fn(&str) -> String) -> String {
 	if let FnError::Network(_) = error {
 		return UNREACHABLE.to_owned();
 	}
@@ -229,13 +241,13 @@ pub fn rpc_problem(error: &FnError) -> String {
 		Some("sign_in_required" | "session_expired") => {
 			"Your session has ended. Sign in again to carry on.".to_owned()
 		}
-		_ => plain_sentence(sentence),
+		_ => said(sentence),
 	}
 }
 
-/// `sentence` made plain: no backticks, a capital, one full stop.
-#[must_use]
-pub fn plain_sentence(sentence: &str) -> String {
+/// `sentence` with each plan the server names by its id ("the `hobby`
+/// plan") named as Billing names it ("the Hobby plan").
+fn plans_named(sentence: &str) -> String {
 	// The server names a plan by its id ("the `hobby` plan"); the console
 	// says its name, as Billing and the plan chip do.
 	let mut named = String::with_capacity(sentence.len());
@@ -258,7 +270,27 @@ pub fn plain_sentence(sentence: &str) -> String {
 		}
 	}
 	named.push_str(rest);
-	let sentence = named.replace('`', "");
+	named
+}
+
+/// The server's sentence as the console says it: plans by name, no
+/// backticks, a capital and a full stop.
+#[must_use]
+pub fn plain_sentence(sentence: &str) -> String {
+	finished(&plans_named(sentence).replace('`', ""))
+}
+
+/// [`plain_sentence`] with its code kept in backticks, for words a
+/// problem sets on chips: a capital only where the sentence starts with a
+/// word, not a chip.
+#[must_use]
+pub fn chipped_sentence(sentence: &str) -> String {
+	finished(&plans_named(sentence))
+}
+
+/// `sentence` with a capital first (a chip first stays as it is) and one
+/// full stop last.
+fn finished(sentence: &str) -> String {
 	let sentence = sentence.trim().trim_end_matches('.');
 	let mut letters = sentence.chars();
 	let first = letters
@@ -744,6 +776,9 @@ pub struct OperatorState {
 	/// Moves keyboard focus, once, back to "Issue invite" when the code
 	/// shown once is put away.
 	pub issue_focus: FocusRequest,
+	/// Moves keyboard focus back to "Grant plan" when the grant is refused
+	/// as a whole.
+	pub grant_focus: FocusRequest,
 	/// Where Next on each of the forms' fields goes: the field after it,
 	/// in order, so Enter fills the form in rather than sending it early.
 	pub fields: OperatorFields,
@@ -973,6 +1008,7 @@ impl OperatorState {
 			landing: RwSignal::new(None),
 			card_focus: FocusRequest::new(),
 			issue_focus: FocusRequest::new(),
+			grant_focus: FocusRequest::new(),
 			fields: OperatorFields {
 				invite_note: FocusRequest::new(),
 				invite_email: FocusRequest::new(),

@@ -1230,7 +1230,7 @@ async fn load_collectible_candidates(
 			let id = Id::<Organization>::from_uuid(*id);
 			let org = Org::find(cx.db(), id)
 				.await?
-				.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+				.ok_or_else(|| rpc::Error::not_found("organization_not_found: no organisation has that id"))?;
 			Some(org)
 		}
 	};
@@ -1545,7 +1545,12 @@ pub(crate) async fn reconcile_collections(
 			.filter(|r| r.slug.eq(slug.as_str()))
 			.first(db)
 			.await?
-			.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+			.ok_or_else(|| {
+				rpc::Error::not_found(format!(
+					"organization_not_found: no organisation has the slug `{}`",
+					super::shown(&slug)
+				))
+			})?;
 		query = query.filter(|r| r.organization_id.eq(org.id));
 	}
 	let attempts = query.order_by(|r| r.created_at.asc()).all(db).await?;
@@ -1746,7 +1751,7 @@ async fn record_solana_collection_tx(
 	let org_id = Id::<Organization>::from_uuid(args.organization);
 	let org = Org::find(cx.tx(), org_id)
 		.await?
-		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+		.ok_or_else(|| rpc::Error::not_found("organization_not_found: no organisation has that id"))?;
 	// Serialize allocations against this billing account before comparing
 	// outstanding usage. On SQLite the mutation already owns the write
 	// transaction.
@@ -1855,7 +1860,7 @@ pub(crate) async fn record_solana_collection(
 	let org_id = Id::<Organization>::from_uuid(organization);
 	let org = Org::find(services.db(), org_id)
 		.await?
-		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+		.ok_or_else(|| rpc::Error::not_found("organization_not_found: no organisation has that id"))?;
 	let pending = crate::tables::CollectionAttempt::query()
 		.filter(|r| r.organization_id.eq(org.id))
 		.first(services.db())

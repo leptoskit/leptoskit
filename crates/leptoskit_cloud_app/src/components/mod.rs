@@ -222,15 +222,12 @@ pub fn problem(text: impl Into<String>) -> Element {
 		)
 }
 
-/// A problem's words, any code in them on chips as a sentence sets it
-/// (`` `ana` is taken``, "deployment #7 of `blog/production`"): one
-/// treatment for code in every field's problem and form's refusal.
+/// A problem's words, any code in them on chips and any figure in mono in
+/// the problem's red as a sentence sets them (`` `ana` is taken``,
+/// "deployment #7 of `blog/production`"): one treatment for code and
+/// figures in every field's problem and form's refusal.
 pub fn problem_words(text: &str) -> Element {
-	if text.contains('`') {
-		prose(text, style::FIELD_ERROR)
-	} else {
-		Text(text.to_owned()).class(style::FIELD_ERROR)
-	}
+	prose(text, style::FIELD_ERROR)
 }
 
 /// [`problem`] in a place kept for it by a form's buttons (over them, or
@@ -599,30 +596,42 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 
 	// The sentence as words and chips, in order.
 	let mut pieces: Vec<Piece> = Vec::new();
-	let mut code: Option<String> = None;
-	for (index, part) in text.split('`').enumerate() {
+	let mut code: Option<(Option<String>, String)> = None;
+	// An opening bracket or quote right before a chip, held to it.
+	let mut opening: Option<String> = None;
+	let parts: Vec<&str> = text.split('`').collect();
+	for (index, part) in parts.iter().enumerate() {
 		if index % 2 == 1 {
-			if let Some(code) = code.take() {
-				pieces.push(Piece::Chip(code, None));
+			if let Some((opened, code)) = code.take() {
+				pieces.push(Piece::Chip(opened, code, None));
 			}
-			code = Some(part.to_owned());
+			code = Some((opening.take(), (*part).to_owned()));
 			continue;
 		}
 		let mut words = part.trim_end();
-		if let Some(before) = code.take() {
+		if let Some((opened, before)) = code.take() {
 			let glued = words
-				.find(|character: char| !".,;:!?)'’".contains(character))
+				.find(|character: char| !".,;:!?)'’”".contains(character))
 				.unwrap_or(words.len());
 			pieces.push(Piece::Chip(
+				opened,
 				before,
 				Some(words[..glued].to_owned()).filter(|glued| !glued.is_empty()),
 			));
 			words = &words[glued..];
 		}
+		// "an underscore (" before `_`: the bracket goes with the chip.
+		if index + 1 < parts.len() && !part.ends_with(char::is_whitespace) {
+			let (head, last) = words.rsplit_once(char::is_whitespace).unwrap_or(("", words));
+			if !last.is_empty() && last.chars().all(|character| "(“‘[".contains(character)) {
+				opening = Some(last.to_owned());
+				words = head;
+			}
+		}
 		pieces.extend(words.split_whitespace().map(|word| Piece::Word(word.to_owned())));
 	}
-	if let Some(code) = code {
-		pieces.push(Piece::Chip(code, None));
+	if let Some((opened, code)) = code {
+		pieces.push(Piece::Chip(opened, code, None));
 	}
 
 	// The sentence's last two pieces go together, so its last line is
@@ -635,8 +644,10 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		}
 		// A short chip only: a long one, such as an address, breaks inside
 		// itself, so a word held to it would push it whole to a new line.
-		(Some(Piece::Word(before)), Some(Piece::Chip(code, glued))) if code.chars().count() <= 16 => {
-			pieces.push(Piece::Led(before, code, glued));
+		(Some(Piece::Word(before)), Some(Piece::Chip(opened, code, glued)))
+			if code.chars().count() <= 16 =>
+		{
+			pieces.push(Piece::Led(before, opened, code, glued));
 		}
 		(before, last) => pieces.extend(before.into_iter().chain(last)),
 	}
@@ -649,12 +660,14 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		.children(pieces.into_iter().enumerate().flat_map(move |(index, piece)| {
 			let piece = match piece {
 				Piece::Word(word) => word_run(&word, class),
-				Piece::Chip(code, glued) => chip(&code, glued.as_deref(), class),
-				Piece::Led(word, code, glued) => View()
+				Piece::Chip(opened, code, glued) => {
+					chip(opened.as_deref(), &code, glued.as_deref(), class)
+				}
+				Piece::Led(word, opened, code, glued) => View()
 					.class("flex-row gap-x-1 max-w-full min-w-0")
 					.test_id("led")
 					.child(Text(format!("{word}\u{a0}")).class(class))
-					.child(chip(&code, glued.as_deref(), class)),
+					.child(chip(opened.as_deref(), &code, glued.as_deref(), class)),
 			};
 			let space = (index + 1 < count).then(|| Text(" ").class(class));
 			std::iter::once(piece).chain(space)
@@ -759,11 +772,12 @@ fn has_year(word: &str) -> bool {
 enum Piece {
 	/// A word, or the last two joined.
 	Word(String),
-	/// Code, and the stop or comma after it.
-	Chip(String, Option<String>),
+	/// Code, with the bracket or quote that opens on it, and the stop,
+	/// comma or bracket after it.
+	Chip(Option<String>, String, Option<String>),
 	/// A short last chip with the word before it, so it never ends a
 	/// sentence alone on its line.
-	Led(String, String, Option<String>),
+	Led(String, Option<String>, String, Option<String>),
 }
 
 /// `text` with its last two words joined by a no-break space, so a line
@@ -775,9 +789,9 @@ pub(crate) fn glue_last(text: &str) -> String {
 	}
 }
 
-/// One [`prose`] chip, and the stop or comma after it, with no break
-/// between them.
-fn chip(code: &str, glued: Option<&str>, class: &'static str) -> Element {
+/// One [`prose`] chip, with the bracket before it and the stop or comma
+/// after it, with no break between them.
+fn chip(opening: Option<&str>, code: &str, glued: Option<&str>, class: &'static str) -> Element {
 	// A short chip, such as `--kind preview`, never breaks across lines:
 	// only a long one, such as an address, may.
 	let whole = code.chars().count() <= 20;
@@ -785,13 +799,14 @@ fn chip(code: &str, glued: Option<&str>, class: &'static str) -> Element {
 		.class(style::chip_for(class))
 		.class("max-w-full min-w-0 shrink")
 		.test_id(if whole { "chip-whole" } else { "chip" });
-	match glued {
-		None => chip,
-		Some(glued) => View()
-			.class("flex-row max-w-full min-w-0")
-			.child(chip)
-			.child(Text(glued.to_owned()).class(class)),
+	if opening.is_none() && glued.is_none() {
+		return chip;
 	}
+	View()
+		.class("flex-row max-w-full min-w-0")
+		.children(opening.map(|opening| Text(opening.to_owned()).class(class)))
+		.child(chip)
+		.children(glued.map(|glued| Text(glued.to_owned()).class(class)))
 }
 
 /// Facts in a row, a dot between each, wrapping between facts. Each fact

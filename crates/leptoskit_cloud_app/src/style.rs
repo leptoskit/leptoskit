@@ -709,6 +709,11 @@ pub const FIGURE_BODY: &str = FIGURE;
 /// "Reported 10 December 2026, 00:18 UTC.".
 pub const FIGURE_MUTED: &str =
 	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-ink-3)]";
+/// A figure in a field's problem or a form's refusal ([`FIELD_ERROR`]),
+/// such as the "7" of "deployment #7": mono at its size, in its red, so
+/// the whole problem reads in one colour.
+pub const FIGURE_BAD: &str =
+	"font-[var(--cloud-font-mono)] text-[15px] leading-normal text-[var(--cloud-bad)]";
 /// A state's lead words, such as "app failed:": the reading size, in the
 /// colour of the state around them.
 pub const STATE_WORDS: &str = "text-[15px] leading-normal";
@@ -720,10 +725,12 @@ pub const STATE_CODE: &str = "font-[var(--cloud-font-mono)] text-[15px] leading-
 /// The figure class for figures in words set in `words`: the mono face at
 /// the words' size and in their ink, so a number in a sentence is never a
 /// size smaller than the sentence ([`FIGURE_BODY`], [`FIGURE_INLINE`],
-/// [`FIGURE_MUTED`]).
+/// [`FIGURE_MUTED`], [`FIGURE_BAD`]).
 #[must_use]
 pub fn figure_for(words: &str) -> &'static str {
-	if words.contains("--cloud-ink-3") {
+	if words.contains("--cloud-bad") {
+		FIGURE_BAD
+	} else if words.contains("--cloud-ink-3") {
 		FIGURE_MUTED
 	} else if words.contains("--cloud-ink-2") {
 		FIGURE_INLINE

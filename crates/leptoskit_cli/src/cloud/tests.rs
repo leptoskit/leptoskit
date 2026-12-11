@@ -2943,9 +2943,9 @@ fn a_rename_says_where_the_old_slug_is_still_written() {
 	let moved = rename_text("team", &json!({ "slug": "crew", "name": "Crew" }));
 	assert_eq!(
 		moved,
-		"Renamed `team` to `crew` (Crew).\n\nUpdate `[cloud].organization` to \"crew\" in any \
-		 leptoskit.toml that names \"team\", and use `--org crew` from now on: nothing answers to \
-		 `team` any more, and anyone may take it. Deployed environments keep their addresses."
+		"Renamed `team` to `crew` (Crew).\n\nUpdate `[cloud].organization` to `crew` in any \
+		 project that names `team`, and use `--org crew` from now on: nothing answers to `team` \
+		 any more, and anyone may take it. Environments you've shipped keep their addresses."
 	);
 	assert_eq!(
 		rename_text("team", &json!({ "slug": "team", "name": "Crew" })),
@@ -4159,16 +4159,14 @@ fn status_and_deployments_read_as_the_console_says() {
 	insta::assert_snapshot!(out);
 }
 
-/// Every `lk cloud …` command quoted in a sentence, the command line's,
-/// the cloud's and the console's alike, parses as it's printed: a
+/// Every `lk …` command quoted in a string, the command line's, the
+/// cloud's and the console's alike, parses as it's printed: a
 /// placeholder (`<NAME>`) and a format argument after a space stand for a
 /// word (`1`, which a number takes too), one glued to a word
 /// (`status{flags}`) or after another placeholder for flags, and a
 /// command cut short with `…` is skipped.
 #[test]
 fn every_quoted_command_parses() {
-	use clap::Parser as _;
-
 	fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 		for entry in std::fs::read_dir(dir).unwrap().flatten() {
 			let path = entry.path();
@@ -4195,74 +4193,186 @@ fn every_quoted_command_parses() {
 	}
 
 	let mut wrong = Vec::new();
+	let mut seen = 0;
 	for file in files {
 		let source = std::fs::read_to_string(&file).unwrap();
-		// Sentences only: comments describe commands rather than print them.
-		let code: String = source
-			.lines()
-			.filter(|line| !line.trim_start().starts_with("//"))
-			.collect::<Vec<_>>()
-			.join("\n");
-		// A string literal's `\` line continuation, as the compiler reads it.
-		let mut joined = String::with_capacity(code.len());
-		let mut rest = code.as_str();
-		while let Some(at) = rest.find("\\\n") {
-			joined.push_str(&rest[..at]);
-			rest = rest[at + 2..].trim_start();
-		}
-		joined.push_str(rest);
-
-		for quoted in joined.split('`').skip(1).step_by(2) {
-			let Some(command) = quoted.strip_prefix("lk cloud ") else {
-				continue;
-			};
-			if command.contains('…') || command.contains('\n') || command.contains('"') {
-				continue;
-			}
-			// A word stands for a number, or for an ID where one is asked.
-			let parses = |filler: &str| {
-				let mut words = String::new();
-				let mut after_placeholder = false;
-				let mut chars = command.chars();
-				while let Some(c) = chars.next() {
-					match c {
-						'{' | '<' => {
-							let close = if c == '{' { '}' } else { '>' };
-							for inner in chars.by_ref() {
-								if inner == close {
-									break;
-								}
-							}
-							let alone = words.is_empty() || words.ends_with(' ');
-							if alone && !(c == '{' && after_placeholder) {
-								words.push_str(filler);
-							}
-							after_placeholder = true;
-						}
-						' ' => words.push(' '),
-						other => {
-							after_placeholder = false;
-							words.push(other);
-						}
-					}
+		for literal in string_literals(&source) {
+			// Each quoted run, between a backtick and the next.
+			let runs: Vec<&str> = literal.split('`').collect();
+			for quoted in runs.iter().take(runs.len() - 1).skip(1).step_by(2) {
+				let Some(command) = quoted.strip_prefix("lk ") else {
+					continue;
+				};
+				// `lk cloud` alone names the family of commands.
+				if command.contains('…')
+					|| command.contains('\n')
+					|| command.contains('"')
+					|| command.split_whitespace().count() < 2
+				{
+					continue;
 				}
-				let argv = ["lk", "cloud"]
-					.into_iter()
-					.map(str::to_owned)
-					.chain(words.split_whitespace().map(str::to_owned));
-				crate::cli::Cli::try_parse_from(argv)
-					.map(|_| ())
-					.or_else(|error| match error.kind() {
-						clap::error::ErrorKind::DisplayHelp => Ok(()),
-						_ => Err(error.kind()),
-					})
-			};
-			if let (Err(kind), Err(_)) = (parses("1"), parses("00000000-0000-0000-0000-000000000001")) {
-				wrong.push(format!("{}: `lk cloud {command}`: {kind}", file.display()));
+				seen += 1;
+				if let Err(kind) = quoted_command_parses(command) {
+					wrong.push(format!("{}: `lk {command}`: {kind}", file.display()));
+				}
 			}
 		}
 	}
+	assert!(seen > 100, "only {seen} commands were read");
 	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+	// A command the line can't take is caught.
+	assert!(quoted_command_parses("cloud org set-role acme").is_err());
+	assert!(quoted_command_parses("cloud org set-role <org> <account> --role <role>").is_ok());
+}
+
+/// The text of each string literal in Rust `source`, as the compiler reads
+/// it (a `\` line continuation joins its lines); comments, characters and
+/// lifetimes are passed over.
+fn string_literals(source: &str) -> Vec<String> {
+	let chars: Vec<char> = source.chars().collect();
+	let mut literals = Vec::new();
+	let mut at = 0;
+	while at < chars.len() {
+		match chars[at] {
+			'/' if chars.get(at + 1) == Some(&'/') => {
+				while at < chars.len() && chars[at] != '\n' {
+					at += 1;
+				}
+			}
+			'/' if chars.get(at + 1) == Some(&'*') => {
+				at += 2;
+				while at + 1 < chars.len() && !(chars[at] == '*' && chars[at + 1] == '/') {
+					at += 1;
+				}
+				at += 2;
+			}
+			'\'' => {
+				// A character (`'x'`, `'\''`), or a lifetime (`'a`).
+				if chars.get(at + 1) == Some(&'\\') {
+					at += 3;
+					while at < chars.len() && chars[at] != '\'' {
+						at += 1;
+					}
+					at += 1;
+				} else if chars.get(at + 2) == Some(&'\'') {
+					at += 3;
+				} else {
+					at += 1;
+				}
+			}
+			'r' if matches!(chars.get(at + 1), Some('"' | '#'))
+				&& (at == 0 || !(chars[at - 1].is_alphanumeric() || chars[at - 1] == '_')) =>
+			{
+				let mut hashes = 0;
+				at += 1;
+				while chars.get(at) == Some(&'#') {
+					hashes += 1;
+					at += 1;
+				}
+				if chars.get(at) != Some(&'"') {
+					continue;
+				}
+				at += 1;
+				let mut literal = String::new();
+				while at < chars.len() {
+					if chars[at] == '"'
+						&& (1..=hashes).all(|offset| chars.get(at + offset) == Some(&'#'))
+					{
+						at += 1 + hashes;
+						break;
+					}
+					literal.push(chars[at]);
+					at += 1;
+				}
+				literals.push(literal);
+			}
+			'"' => {
+				at += 1;
+				let mut literal = String::new();
+				while at < chars.len() && chars[at] != '"' {
+					if chars[at] == '\\' {
+						at += 1;
+						match chars.get(at) {
+							Some('\n') => {
+								while chars.get(at + 1).is_some_and(|c| c.is_whitespace()) {
+									at += 1;
+								}
+							}
+							Some('n') => literal.push('\n'),
+							Some(&other) => literal.push(other),
+							None => {}
+						}
+					} else {
+						literal.push(chars[at]);
+					}
+					at += 1;
+				}
+				at += 1;
+				literals.push(literal);
+			}
+			_ => at += 1,
+		}
+	}
+	literals
+}
+
+/// Whether `lk {command}` parses, each `<placeholder>` or lone `{}` filled
+/// with a word of its kind (an ID for an account, an invitation or an
+/// `id`, a role for a role, a number otherwise); a `{}` glued to a word or
+/// after a placeholder stands for flags and is left out.
+fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
+	use clap::Parser as _;
+	const ID: &str = "00000000-0000-0000-0000-000000000001";
+	let parses = |unnamed: &str| {
+		let mut words = String::new();
+		let mut after_placeholder = false;
+		let mut chars = command.chars();
+		while let Some(c) = chars.next() {
+			match c {
+				'{' | '<' => {
+					let close = if c == '{' { '}' } else { '>' };
+					let mut name = String::new();
+					for inner in chars.by_ref() {
+						if inner == close {
+							break;
+						}
+						name.push(inner);
+					}
+					let alone = words.is_empty() || words.ends_with(' ');
+					if alone && !(c == '{' && after_placeholder) {
+						let name = name.to_ascii_lowercase();
+						words.push_str(if name.contains("role") {
+							"developer"
+						} else if name.contains("account")
+							|| name.contains("invitation")
+							|| name == "id"
+						{
+							ID
+						} else if name.is_empty() {
+							unnamed
+						} else {
+							"1"
+						});
+					}
+					after_placeholder = true;
+				}
+				' ' => words.push(' '),
+				other => {
+					after_placeholder = false;
+					words.push(other);
+				}
+			}
+		}
+		let argv = std::iter::once("lk".to_owned())
+			.chain(words.split_whitespace().map(str::to_owned));
+		crate::cli::Cli::try_parse_from(argv)
+			.map(|_| ())
+			.or_else(|error| match error.kind() {
+				clap::error::ErrorKind::DisplayHelp => Ok(()),
+				_ => Err(error.kind()),
+			})
+	};
+	parses("1").or_else(|_| parses(ID))
 }
 
 /// The command line's own failures name what was typed as the cloud's

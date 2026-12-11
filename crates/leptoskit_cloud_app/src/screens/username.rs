@@ -129,7 +129,7 @@ pub fn refusal(typed: &str, message: &str) -> String {
 	} else {
 		format!(
 			"Your username wasn't changed. {}",
-			crate::console::rpc_problem(&error)
+			crate::console::rpc_refusal(&error)
 		)
 	}
 }
@@ -321,7 +321,11 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 	};
 
 	let host = console.host();
-	let consequences = if form.typed.is_empty() || form.typed == current {
+	// While what's typed breaks a rule, the field is described by that and
+	// a short line, not by an address that can't be.
+	let consequences = if form.problem.is_some() {
+		format!("Your console address stays `{host}/{current}` until another username is saved.")
+	} else if form.typed.is_empty() || form.typed == current {
 		format!(
 			"Your username is your console address, `{host}/{current}`, and what `--org` and \
 			 `[cloud].organization` take. Environments you've shipped keep their addresses."

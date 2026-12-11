@@ -72,6 +72,10 @@ use crate::style;
 pub type Catalogue = Vec<(String, String)>;
 
 /// What "Usual plan" means, under each choice that offers it.
+/// The words of a refusal of Issue invite as a whole, which describe it.
+const ISSUE_PROBLEM: &str = "operator-issue-problem";
+/// The words of a refusal of Grant plan as a whole, which describe it.
+const GRANT_PROBLEM: &str = "operator-grant-problem";
 const USUAL_PLAN: &str = "The usual plan is the one anyone signing up gets: this cloud's trial, if \
                           it has one, then its free plan.";
 
@@ -292,20 +296,10 @@ fn coded(error: &FnError) -> (Option<String>, String) {
 	}
 }
 
-/// The server's own sentence, made plain: no backticks, a capital, a stop.
+/// The server's own sentence as a problem says it: its code on chips, a
+/// capital, a stop (`console::chipped_sentence`).
 fn plainly(sentence: &str) -> String {
-	let sentence = sentence.replace('`', "");
-	let mut letters = sentence.chars();
-	let first = letters
-		.next()
-		.map(|first| first.to_uppercase().chain(letters).collect::<String>())
-		.unwrap_or_default();
-
-	if first.ends_with('.') {
-		first
-	} else {
-		format!("{first}.")
-	}
+	crate::console::chipped_sentence(sentence)
 }
 
 /// What to say when the server refuses something on this page, in plain
@@ -1019,17 +1013,28 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		.child(View().class("flex-row").child(focus_ring(
 			console.focus,
 			"operator-issue",
-			crate::components::raised(
-				plain_button(
+			crate::components::raised({
+				let button = plain_button(
 					Kind::Primary,
 					"Issue invite",
 					issuing.then_some("Issuing…"),
 					move || submit(),
 				)
-				.focus_on(state.issue_focus),
-			),
+				.focus_on(state.issue_focus);
+				// Refused as a whole, it's described by the refusal, which
+				// focus comes back to it with, as every form's button is.
+				if unplaced.is_some() {
+					button.aria_described_by([ISSUE_PROBLEM])
+				} else {
+					button
+				}
+			}),
 		)))
-		.children(unplaced.map(|problem| crate::components::problem(problem.text)))
+		// Kept in place after the button, so the button keeps its place.
+		.child(crate::components::problem_kept(
+			ISSUE_PROBLEM,
+			unplaced.as_ref().map(|problem| problem.text.as_str()),
+		))
 }
 
 /// Issues the invite the form describes, or says what's wrong with it.
@@ -1058,10 +1063,12 @@ fn issue(state: &OperatorState) {
 					// A refusal about a field, such as an address the server
 					// won't take, takes focus to it, where it's read.
 					.on_error(move |error| {
-						if let Some(field) =
-							invite_field(&state.fields, refusal(&error.error, &Vec::new()).field)
-						{
-							crate::focus::again(field);
+						match invite_field(
+							&state.fields,
+							refusal(&error.error, &Vec::new()).field,
+						) {
+							Some(field) => crate::focus::again(field),
+							None => crate::focus::again(state.issue_focus),
 						}
 					})
 					.on_success(
@@ -1678,14 +1685,28 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		.child(View().class("flex-row").child(focus_ring(
 			console.focus,
 			"operator-grant",
-			button(
-				Kind::Secondary,
-				"Grant plan",
-				granting.then_some("Granting…"),
-				move || submit(),
-			),
+			{
+				let button = button(
+					Kind::Secondary,
+					"Grant plan",
+					granting.then_some("Granting…"),
+					move || submit(),
+				)
+				.focus_on(state.grant_focus);
+				// Refused as a whole, it's described by the refusal, which
+				// focus comes back to it with, as every form's button is.
+				if unplaced.is_some() {
+					button.aria_described_by([GRANT_PROBLEM])
+				} else {
+					button
+				}
+			},
 		)))
-		.children(unplaced.map(|problem| crate::components::problem(problem.text)))
+		// Kept in place after the button, so the button keeps its place.
+		.child(crate::components::problem_kept(
+			GRANT_PROBLEM,
+			unplaced.as_ref().map(|problem| problem.text.as_str()),
+		))
 }
 
 /// Grants the plan the form describes, or says what's wrong with it.
@@ -1722,10 +1743,9 @@ fn grant(state: &OperatorState, catalogue: &Catalogue) {
 					// A refusal about a field, such as an organisation
 					// that isn't there, takes focus to it too.
 					.on_error(move |error| {
-						if let Some(field) =
-							grant_field(&state.fields, refusal(&error.error, &refused).field)
-						{
-							crate::focus::again(field);
+						match grant_field(&state.fields, refusal(&error.error, &refused).field) {
+							Some(field) => crate::focus::again(field),
+							None => crate::focus::again(state.grant_focus),
 						}
 					})
 					.on_success(
@@ -1924,7 +1944,7 @@ mod tests {
 			said("plan_not_found: this cloud has no `gold` plan"),
 			"This cloud has no gold plan."
 		);
-		assert_eq!(said("something odd: `x` broke"), "Something odd: x broke.");
+		assert_eq!(said("something odd: `x` broke"), "Something odd: `x` broke.");
 	}
 
 	#[test]

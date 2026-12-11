@@ -19,6 +19,7 @@ use crate::console::Console;
 use crate::console::Load;
 use crate::console::rpc_code;
 use crate::console::rpc_problem;
+use crate::console::rpc_refusal;
 use crate::console::slug_taken;
 use crate::data::plan_name;
 use crate::routes::Navigation;
@@ -194,7 +195,7 @@ impl OrganizationsPage {
 						(Some("quota_exceeded"), Some(at_limit)) => {
 							format!("The organisation wasn't created: {at_limit}.")
 						}
-						_ => format!("The organisation wasn't created. {}", rpc_problem(&error)),
+						_ => format!("The organisation wasn't created. {}", rpc_refusal(&error)),
 					}
 				}),
 			}
@@ -720,7 +721,7 @@ mod tests {
 			problem.as_deref(),
 			Some(
 				"A slug is lower-case letters, digits and hyphens, and this has capitals, a \
-				 space and `_`: try `my-app-x`."
+				 space and an underscore (`_`): try `my-app-x`."
 			)
 		);
 		let (_, problem) = slug_for("", Some("1acme"));

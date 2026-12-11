@@ -390,9 +390,11 @@ pub fn waitlist_admission_mail(
 	let subject = "You're in: LeptosKit Cloud".to_owned();
 	// For how long, as the console's Billing says a grant's end: a date
 	// in words.
-	let plan = match until {
-		Some(ends) => format!("{}, until {}", capitalised(plan), ends.format("%-d %B %Y")),
-		None => capitalised(plan),
+	let name = capitalised(plan);
+	let ends = until.map(|ends| ends.format("%-d %B %Y").to_string());
+	let plan = match &ends {
+		Some(ends) => format!("{name}, until {ends}"),
+		None => name.clone(),
 	};
 	let login = login_command(origin);
 	// The plain text says what the HTML says, in its order.
@@ -401,7 +403,12 @@ pub fn waitlist_admission_mail(
 		 as: {to}\n\nSign in: {origin}\n\nOr run `{login}` in a terminal, where `lk` is short for \
 		 the `leptoskit` command line.\n\n{WAITLIST_SAFETY}\n"
 	);
-	let preheader = format!("Your organisation {organization} is ready on the {plan} plan.");
+	let preheader = match &ends {
+		Some(ends) => {
+			format!("Your organisation {organization} is ready on the {name} plan, until {ends}.")
+		}
+		None => format!("Your organisation {organization} is ready on the {name} plan."),
+	};
 
 	let details = well()
 		.class("my-6")
@@ -463,7 +470,7 @@ const INVITATION_SAFETY: &str = "The link works once. If you weren't expecting t
 
 /// What the waitlist email says first, in its HTML and plain text alike.
 const WAITLIST_LEAD: &str = "You're off the LeptosKit Cloud waitlist: your account is in, and \
-                             your own organisation is ready.";
+                             your personal organisation is ready.";
 /// Why the waitlist email came, and what to do if it shouldn't have.
 const WAITLIST_SAFETY: &str = "You joined the waitlist with this address; if you didn't, you can \
                                ignore this email.";
@@ -909,7 +916,7 @@ fn changes_rows(changes: &[EnvironmentVariableChange]) -> Vec<Element> {
 				detail_divider(),
 				detail_row(
 					change.kind.badge_label(),
-					seams(&change.name, &[], &['_']).class(format!("font-mono {INK}")),
+					seams(&change.name, &['_'], &[]).class(format!("font-mono {INK}")),
 				),
 			]
 		})
@@ -1440,12 +1447,23 @@ fn link_well(link: &str) -> Element {
 			.child(Span(format!("{scheme}//")).style("white-space", "nowrap"))
 			.child(Element::void("wbr"));
 	}
-	let words = words.child(seams_as(
-		rest,
-		URL_AFTER,
-		URL_BEFORE,
-		&format!("{INK} {LINK_LINE}"),
-	));
+	// The host whole, as an address's parts are: it fits a phone's line
+	// in the mono, so the address breaks at its path first.
+	let look = format!("{INK} {LINK_LINE}");
+	let (host, path) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
+	let words = words.child(
+		Span(host.to_owned())
+			.class(look.clone())
+			.style("display", "inline-block")
+			.style("max-width", "100%"),
+	);
+	let words = if path.is_empty() {
+		words
+	} else {
+		words
+			.child(Element::void("wbr"))
+			.child(seams_as(path, URL_AFTER, URL_BEFORE, &look))
+	};
 	well()
 		.class("mb-5 py-3")
 		.child(fine("Or open this link in your browser:").class("mb-1"))
@@ -1766,6 +1784,22 @@ mod tests {
 		assert!(html.contains("Welcome"));
 		assert!(html.contains("Pro"));
 		assert!(html.contains("dave@example.com"));
+
+		// A plan with an end says it after the plan's name, in the preview
+		// line too.
+		let ends = chrono::DateTime::parse_from_rfc3339("2027-01-09T12:00:00Z")
+			.unwrap()
+			.to_utc();
+		let mail = waitlist_admission_mail(
+			"dave@example.com".to_owned(),
+			"dave",
+			"pro",
+			Some(ends),
+			"https://cloud.leptoskit.dev",
+		);
+		assert!(mail.text.contains("Plan: Pro, until 9 January 2027\n"));
+		let html = mail.html.expect("HTML version");
+		assert!(html.contains("Your organisation dave is ready on the Pro plan, until 9 January 2027."));
 	}
 
 	#[test]

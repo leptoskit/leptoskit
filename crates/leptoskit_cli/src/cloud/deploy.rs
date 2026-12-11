@@ -106,7 +106,7 @@ fn load_full_config(context: &Context) -> Result<(LeptoskitConfig, &Path)> {
 	let file = context
 		.file
 		.as_deref()
-		.context("Run this command inside a LeptosKit project containing leptoskit.toml.")?;
+		.context("Run this in the app's folder, the one with leptoskit.toml.")?;
 	let root = file
 		.parent()
 		.context("Could not resolve project root from leptoskit.toml.")?;
@@ -231,7 +231,7 @@ pub(super) fn launch(
 		let file = context
 			.file
 			.as_ref()
-			.context("leptoskit.toml is required to record [cloud].project")?;
+			.context("Launch from the app's folder, the one with leptoskit.toml.")?;
 		write_link(
 			file,
 			&organization,
@@ -600,6 +600,32 @@ pub(super) struct Standing {
 /// `lk cloud status` gives the cloud's own words for what lifts it.
 /// `environment` is the environment's name; `flags` name it again in each
 /// command printed (`--org`, `--project`, `--environment`, as given).
+/// The secrets a release couldn't start without, as the cloud names them
+/// in its failed line ("`staging` no longer has `STRIPE_KEY`, `MAIL_KEY`").
+fn secrets_missing(lines: &[deployments::Line]) -> Vec<String> {
+	lines
+		.iter()
+		.filter(|line| line.stamp == deployments::Stamp::Failed)
+		.find_map(|line| line.detail.split_once(" no longer has ").map(|(_, names)| names))
+		.map(|names| {
+			names
+				.split(". ")
+				.next()
+				.unwrap_or_default()
+				.trim_end_matches('.')
+				.split(", ")
+				.map(|name| name.trim().trim_matches('`').to_owned())
+				.filter(|name| {
+					!name.is_empty()
+						&& name
+							.chars()
+							.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+				})
+				.collect()
+		})
+		.unwrap_or_default()
+}
+
 pub(super) fn failed_text(
 	number: u64,
 	stage: leptoskit_cloud::deployment::Stage,
@@ -654,7 +680,8 @@ pub(super) fn failed_text(
 				.unwrap_or_default();
 			return format!(
 				"{text}\nNothing ships until it has one, a rollback included. {who} add one in the \
-				 console's Billing, then deploy again: {deploy}"
+				 console's Billing (`lk cloud org members{flags}` lists them), then deploy again: \
+				 {deploy}"
 			);
 		}
 		// The page that says what the plan allows comes first, so the line
@@ -674,7 +701,7 @@ pub(super) fn failed_text(
 			 cloud's operators need to add a build worker."
 		),
 		Blocker::SchemaIncompatible => format!(
-			"Add the migration the new code needs (`lk db migration create`), then deploy again: \
+			"Add the migration the new code needs (`lk db migration create <name>`), then deploy again: \
 			 {deploy}"
 		),
 		Blocker::MigrationFailed => {
@@ -687,10 +714,23 @@ pub(super) fn failed_text(
 		Blocker::ClusterUnavailable | Blocker::Interrupted => {
 			format!("Deploy again: {deploy}")
 		}
-		Blocker::SecretUnavailable => format!(
-			"See the secrets it has: `lk cloud secret list{flags}`\nSet the one it needs again \
-			 (`lk cloud secret set <NAME>{flags}`), then deploy again: {deploy}"
-		),
+		// The cloud names the secrets it no longer has, where that's why:
+		// the command to set one names it.
+		Blocker::SecretUnavailable => match secrets_missing(lines).as_slice() {
+			[name] => format!(
+				"See the secrets it has: `lk cloud secret list{flags}`\nSet {name} again \
+				 (`lk cloud secret set {name}{flags}`), then deploy again: {deploy}"
+			),
+			[] => format!(
+				"See the secrets it has: `lk cloud secret list{flags}`\nSet the one it needs again \
+				 (`lk cloud secret set <NAME>{flags}`), then deploy again: {deploy}"
+			),
+			names => format!(
+				"See the secrets it has: `lk cloud secret list{flags}`\nSet {} again, each with \
+				 `lk cloud secret set <NAME>{flags}`, then deploy again: {deploy}",
+				super::and_list(names)
+			),
+		},
 	};
 	// What was live before it is said as it is: serving, or in place but
 	// not answering; with nothing before it, nothing is said. A rollback is

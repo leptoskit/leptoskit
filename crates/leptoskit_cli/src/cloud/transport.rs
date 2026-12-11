@@ -251,7 +251,10 @@ impl Rejected {
 		if !self.message.is_empty() {
 			let server = sentence(&self.message);
 			return match next_step(&self.code)
-				.filter(|_| !server.contains("`lk cloud") && !self.operator)
+				.filter(|_| {
+					!server.contains("`lk cloud")
+						&& !(self.operator && self.code.ends_with("_not_found"))
+				})
 			{
 				Some(step) => write!(f, "{server} {step}"),
 				None => f.write_str(&server),
@@ -291,7 +294,8 @@ impl Rejected {
 	}
 
 	/// This refusal of an operator's command, which works on the whole
-	/// cloud: no list of what the person may see is offered after it.
+	/// cloud: no list of what the person may see is offered after its
+	/// `*_not_found` refusals (a flag's hint still is).
 	#[must_use]
 	pub fn by_operator(mut self, operator: bool) -> Self {
 		self.operator = operator;
@@ -373,7 +377,8 @@ fn message(code: &str) -> Option<&'static str> {
 		"slug_taken" => "That slug is in use. Choose another slug.",
 		"name_taken" => "That name is in use. Choose another name.",
 		"already_member" => {
-			"That person is already a member. Use `lk cloud org set-role` to change their role."
+			"That person is already a member. `lk cloud org set-role <organisation> <account> \
+			 --role <role>` changes their role."
 		}
 		"last_owner" => "This is the last owner. Make another member an owner first.",
 		"token_too_strong" => {
@@ -433,12 +438,12 @@ fn message(code: &str) -> Option<&'static str> {
 		"variable_not_found" => "Variable not found. Check `lk cloud var list`.",
 		"secret_not_found" => "Secret not found. Check `lk cloud secret list`.",
 		"name_is_secret" => {
-			"A secret has that name. Unset it with `lk cloud secret unset` first, or choose \
-			 another name."
+			"A secret has that name. Unset it with `lk cloud secret unset <NAME>` first, or \
+			 choose another name."
 		}
 		"name_is_variable" => {
-			"A variable has that name. Unset it with `lk cloud var unset` first, or choose another \
-			 name."
+			"A variable has that name. Unset it with `lk cloud var unset <NAME>` first, or \
+			 choose another name."
 		}
 		"too_many_variables" => "This environment has too many variables. Unset one and retry.",
 		"too_many_secrets" => "This environment has too many secrets. Unset one and retry.",

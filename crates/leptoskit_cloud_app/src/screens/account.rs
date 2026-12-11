@@ -402,13 +402,13 @@ fn username(console: &Console) -> Element {
 				.child(crate::components::prose(
 					&Username::read(console).map_or_else(
 						|| {
-							"Your projects' address, and the organisation the command line uses \
+							"Your console address, and the organisation the command line uses \
 							 when you don't name one."
 								.to_owned()
 						},
 						|username| {
 							format!(
-								"Your projects' address, `{}/{}`, and the organisation the command \
+								"Your console address, `{}/{}`, and the organisation the command \
 								 line uses when you don't name one.",
 								console.host(),
 								username.slug

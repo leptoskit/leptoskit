@@ -27,7 +27,7 @@ use crate::components::plain_button;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::rpc_code;
-use crate::console::rpc_problem;
+use crate::console::rpc_refusal;
 use crate::console::slug_taken;
 use crate::routes::Navigation;
 use crate::routes::OrgNew;
@@ -240,7 +240,7 @@ impl NewProjectPage {
 											|full| full.refused,
 										)
 									} else {
-										format!("The project wasn't created. {}", rpc_problem(&error))
+										format!("The project wasn't created. {}", rpc_refusal(&error))
 									}
 								}),
 								full: full_now,
@@ -792,11 +792,11 @@ pub(crate) fn slug_hint(prefix: &str, example: &str, slug: &str, refused: bool) 
 		let example = suggested.as_deref().unwrap_or(example);
 		format!(
 			"3 to 40 lower-case letters, digits and hyphens, such as `{example}`; its address is \
-			 then `{prefix}{example}`"
+			 then `{prefix}{example}`."
 		)
 	} else {
 		format!(
-			"3 to 40 lower-case letters, digits and hyphens; its address is then `{prefix}{slug}`"
+			"3 to 40 lower-case letters, digits and hyphens; its address is then `{prefix}{slug}`."
 		)
 	}
 }

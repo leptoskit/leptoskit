@@ -887,7 +887,11 @@ pub(crate) async fn release_secrets(
 		Err(super::config::LeaseError::Missing(missing)) => Ok(Err(format!(
 			"`{}` no longer has {}",
 			environment.name,
-			missing.join(", ")
+			missing
+				.iter()
+				.map(|name| format!("`{name}`"))
+				.collect::<Vec<_>>()
+				.join(", ")
 		))),
 		Err(super::config::LeaseError::Unreadable) => {
 			Ok(Err("the vault couldn't open a secret this release starts \
@@ -1594,6 +1598,24 @@ async fn rollback_database(
 /// The secrets a recorded `spec` starts with that `environment` no longer
 /// has, leaving out the values that aren't kept as its secrets: a managed
 /// database's address, and hosted notifications' token.
+/// The secrets a release needs and an environment no longer has, as a
+/// refusal names them (`` `STRIPE_KEY` ``, "`A` and `B`"), and the command
+/// that sets them again.
+fn secrets_wanted(missing: &[String]) -> (String, String) {
+	let names: Vec<String> = missing.iter().map(|name| format!("`{name}`")).collect();
+	match names.as_slice() {
+		[one] => (
+			one.clone(),
+			format!("set it with `lk cloud secret set {}`", missing[0]),
+		),
+		[rest @ .., last] => (
+			format!("{} and {last}", rest.join(", ")),
+			"set them with `lk cloud secret set <NAME>`".to_owned(),
+		),
+		[] => (String::new(), String::new()),
+	}
+}
+
 async fn missing_secrets(
 	tx: &Tx,
 	environment: Id<Environment>,
@@ -1731,15 +1753,7 @@ pub(crate) async fn rollback(
 	if !missing.is_empty() {
 		// In the shape of every rollback refusal: the deployment, what it
 		// needs, and the command that gives it.
-		let names: Vec<String> = missing.iter().map(|name| format!("`{name}`")).collect();
-		let (names, set) = match names.as_slice() {
-			[one] => (one.clone(), format!("set it with `lk cloud secret set {}`", missing[0])),
-			[rest @ .., last] => (
-				format!("{} and {last}", rest.join(", ")),
-				"set them with `lk cloud secret set <NAME>`".to_owned(),
-			),
-			[] => (String::new(), String::new()),
-		};
+		let (names, set) = secrets_wanted(&missing);
 		return Err(rpc::Error::conflict(format!(
 			"secret_missing: deployment #{to} of `{environment_name}` starts with {names}, which \
 			 `{environment_name}` no longer has; {set}, or deploy instead"
@@ -3380,17 +3394,13 @@ pub(crate) async fn wake_environment(
 		)
 		.await?;
 		if !missing.is_empty() {
+			// As a rollback says it: what it needs, and the command that
+			// gives it.
+			let (names, set) = secrets_wanted(&missing);
 			return Err(rpc::Error::conflict(format!(
-				"secret_missing: waking `{}` requires {} that it no longer has: {}. Set {} again, \
-				 or deploy instead",
+				"secret_missing: waking `{}` needs {names}, which it no longer has; {set}, or \
+				 deploy instead",
 				environment.name,
-				if missing.len() == 1 {
-					"a secret"
-				} else {
-					"secrets"
-				},
-				missing.join(", "),
-				if missing.len() == 1 { "it" } else { "them" },
 			)));
 		}
 	}

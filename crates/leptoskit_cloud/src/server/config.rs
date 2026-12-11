@@ -136,8 +136,8 @@ pub(crate) async fn set_variable(
 		.is_some()
 	{
 		return Err(rpc::Error::conflict(format!(
-			"name_is_secret: `{environment_name}` has a secret `{name}`; remove it first, or \
-			 choose another name"
+			"name_is_secret: `{environment_name}` has a secret `{name}`; remove it first with \
+			 `lk cloud secret unset {name}`, or choose another name"
 		)));
 	}
 
@@ -371,8 +371,8 @@ async fn store(cx: &rpc::MutationCx, args: StoreSecret) -> rpc::Result<SecretSum
 		.is_some()
 	{
 		return Err(rpc::Error::conflict(format!(
-			"name_is_variable: `{environment_name}` has a variable `{name}`; remove it first, or \
-			 choose another name"
+			"name_is_variable: `{environment_name}` has a variable `{name}`; remove it first with \
+			 `lk cloud var unset {name}`, or choose another name"
 		)));
 	}
 

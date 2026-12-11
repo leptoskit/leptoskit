@@ -52,6 +52,7 @@ use crate::console::Console;
 use crate::console::Load;
 use crate::console::auth_problem;
 use crate::console::rpc_problem;
+use crate::console::rpc_refusal;
 use crate::data::plan_name;
 use crate::routes::Navigation;
 use crate::routes::OrgBilling;
@@ -186,7 +187,7 @@ impl BillingPage {
 						.set_cap
 						.error()
 						.filter(|_| ours)
-						.map(|error| rpc_problem(&error)),
+						.map(|error| rpc_refusal(&error)),
 					provider_link: link,
 					opening: ours && (billing.checkout.is_pending() || billing.portal.is_pending()),
 					provider_problem: billing
@@ -194,7 +195,7 @@ impl BillingPage {
 						.error()
 						.or_else(|| billing.portal.error())
 						.filter(|_| ours)
-						.map(|error| rpc_problem(&error)),
+						.map(|error| rpc_refusal(&error)),
 					solana_wallet: SolanaWalletUi {
 						wallets,
 						selected,

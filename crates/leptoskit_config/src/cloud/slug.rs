@@ -85,18 +85,42 @@ pub enum SlugError {
 }
 
 /// A character a slug can't have, as a sentence names it: "a space",
-/// "capitals", or the character as code.
+/// "capitals", a symbol by its name with the character as code after it
+/// ("an underscore (`_`)"), as a screen reader may not say a lone symbol,
+/// or else the character as code.
 fn named(character: char) -> String {
-	match character {
-		' ' => "a space".to_owned(),
-		letter if letter.is_uppercase() => "capitals".to_owned(),
-		other => format!("`{other}`"),
-	}
+	let symbol = match character {
+		' ' => return "a space".to_owned(),
+		'\t' => return "a tab".to_owned(),
+		letter if letter.is_uppercase() => return "capitals".to_owned(),
+		'_' => "an underscore",
+		'.' => "a full stop",
+		',' => "a comma",
+		'/' => "a slash",
+		'\\' => "a backslash",
+		'@' => "an at sign",
+		'&' => "an ampersand",
+		'+' => "a plus sign",
+		'#' => "a hash",
+		':' => "a colon",
+		';' => "a semicolon",
+		'\'' | '’' => "an apostrophe",
+		'!' => "an exclamation mark",
+		'?' => "a question mark",
+		'*' => "an asterisk",
+		'=' => "an equals sign",
+		'~' => "a tilde",
+		'%' => "a percent sign",
+		'$' => "a dollar sign",
+		'(' | ')' => "a bracket",
+		other => return format!("`{other}`"),
+	};
+	format!("{symbol} (`{character}`)")
 }
 
 /// Every kind of character in `slug` that a slug can't have, in the order
 /// they first come, so one refusal names all there is to fix: "capitals
-/// and a space", "spaces and `_`".
+/// and a space", "spaces and an underscore (`_`)".
 fn named_all(slug: &str) -> String {
 	let mut kinds: Vec<String> = Vec::new();
 	let spaces = slug.chars().filter(|character| *character == ' ').count();
@@ -123,7 +147,8 @@ fn named_all(slug: &str) -> String {
 impl SlugError {
 	/// For [`SlugError::Character`], every kind of character the slug has
 	/// that a slug can't, as its message names them: "capitals and a
-	/// space", "spaces and `_`". `None` for every other rule.
+	/// space", "spaces and an underscore (`_`)". `None` for every other
+	/// rule.
 	#[must_use]
 	pub fn characters(&self) -> Option<String> {
 		match self {

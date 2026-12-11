@@ -728,7 +728,7 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 }
 
 /// `a`, `a and b`, `a, b and c`.
-fn and_list(items: &[String]) -> String {
+pub(super) fn and_list(items: &[String]) -> String {
 	match items {
 		[] => String::new(),
 		[one] => one.clone(),
@@ -1381,7 +1381,7 @@ fn link(args: &CloudArgs, context: &Context, force: bool) -> Result<Value> {
 	let file = context
 		.file
 		.as_ref()
-		.context("Run `lk cloud link` in a project with leptoskit.toml.")?;
+		.context("Run `lk cloud link` in the app's folder, the one with leptoskit.toml.")?;
 	write_link(file, &organization, &project, &context.url, personal, force)?;
 	Ok(json!({ "organization": organization, "project": project, "url": context.url }))
 }
@@ -1485,9 +1485,9 @@ fn rename_text(old: &str, result: &Value) -> String {
 	}
 
 	format!(
-		"Renamed `{old}` to `{slug}` ({name}).\n\nUpdate `[cloud].organization` to \"{slug}\" in \
-		 any leptoskit.toml that names \"{old}\", and use `--org {slug}` from now on: nothing \
-		 answers to `{old}` any more, and anyone may take it. Deployed environments keep their \
+		"Renamed `{old}` to `{slug}` ({name}).\n\nUpdate `[cloud].organization` to `{slug}` in \
+		 any project that names `{old}`, and use `--org {slug}` from now on: nothing answers to \
+		 `{old}` any more, and anyone may take it. Environments you've shipped keep their \
 		 addresses."
 	)
 }

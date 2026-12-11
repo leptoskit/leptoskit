@@ -127,7 +127,9 @@ fn look(landed: bool, attempt: u32, before: Option<web_sys::Element>) {
 pub fn again(request: leptoskit::native::FocusRequest) {
 	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 	{
-		let before = active();
+		// Safari leaves focus on the page's `main` (it can take focus, for
+		// the skip link) after a tap there: that's the page, as the body is.
+		let before = active().filter(|element| element.id() != "page");
 		request.request();
 		say_if_still(before);
 	}
