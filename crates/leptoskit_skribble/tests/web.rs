@@ -34,7 +34,7 @@ fn a_button_is_a_real_button_with_decorative_ink() {
 	}
 	assert!(svgs[0].contains("fill=\"currentColor\""), "{}", svgs[0]);
 	assert!(
-		svgs[0].contains("fill=\"currentColor\"") && html.contains("text-[#ff6b4a]"),
+		svgs[0].contains("fill=\"currentColor\"") && html.contains("text-[#fb6a50]"),
 		"the primary button is filled with the tomato accent: {html}"
 	);
 	assert!(svgs[1].contains("stroke=\"currentColor\""), "{}", svgs[1]);
@@ -48,53 +48,58 @@ fn ink_follows_dark_mode_through_its_text_colour() {
 			.build(),
 	);
 	assert!(ink_svgs(&html)[0].contains("currentColor"), "{html}");
-	assert!(html.contains("text-[#34283f]"), "plum ink: {html}");
+	assert!(html.contains("text-[#2a1a40]"), "indigo ink: {html}");
 	assert!(
-		html.contains("dark:text-[#fffaf0]"),
+		html.contains("dark:text-[#fffafe]"),
 		"paper ink on night: {html}"
 	);
 }
 
 #[test]
-fn the_page_is_warm_paper_and_a_plum_night() {
+fn the_page_is_clean_paper_and_an_indigo_night() {
 	let html = html(
 		SkribblePage::builder()
 			.children(Fragment::new().with(Text("Hi")))
 			.build(),
 	);
-	assert!(html.contains("bg-[#fffaf0]"), "{html}");
-	assert!(html.contains("dark:bg-[#292331]"), "{html}");
+	assert!(html.contains("bg-[#fffafe]"), "{html}");
+	assert!(html.contains("dark:bg-[#181232]"), "{html}");
 }
 
 #[test]
 fn a_primary_label_flips_to_dark_on_the_accent_at_night() {
 	let html = html(WiredButton::builder().label("Go").on_press(|| {}).build());
 	assert!(
-		html.contains("text-[#34283f]") && html.contains("dark:text-[#292331]"),
-		"plum on tomato by day, night on tomato after dark: {html}"
+		html.contains("text-[#2a1a40]") && html.contains("dark:text-[#181232]"),
+		"indigo on tomato by day, night on tomato after dark: {html}"
 	);
 }
 
 #[test]
-fn marks_and_switches_use_the_sunshine_marker() {
+fn marks_use_the_sunshine_marker_and_controls_use_the_sky_active_colour() {
 	for element in [
 		WiredHighlight::builder()
 			.kind(HighlightKind::Marker)
 			.children(Fragment::new().with(Text("Hi")))
 			.build(),
-		WiredSwitch::builder()
-			.label("On")
-			.on(true)
-			.on_toggle(|_: bool| {})
-			.build(),
-		WiredProgress::builder().label("Half").value(0.5).build(),
 		WiredBox::builder()
 			.fill_style(FillStyle::Hachure)
 			.children(Fragment::new().with(Text("Box")))
 			.build(),
 	] {
 		let html = html(element);
-		assert!(html.contains("text-[#ffd43b]"), "{html}");
+		assert!(html.contains("text-[#fadb2c]"), "{html}");
+	}
+	for element in [
+		WiredSwitch::builder()
+			.label("On")
+			.on(true)
+			.on_toggle(|_: bool| {})
+			.build(),
+		WiredProgress::builder().label("Half").value(0.5).build(),
+	] {
+		let html = html(element);
+		assert!(html.contains("text-[#60ccfc]"), "{html}");
 	}
 }
 
@@ -124,7 +129,7 @@ fn colour_coded_cards_take_their_wash_and_readable_ink() {
 			"card {index} is washed with {hex}: {html}"
 		);
 		assert!(
-			html.contains("dark:text-[#292331]"),
+			html.contains("dark:text-[#181232]"),
 			"dark labels on a vivid wash at night: {html}"
 		);
 	}
@@ -140,7 +145,7 @@ fn another_colourway_recolours_every_component() {
 			.theme(theme)
 			.build(),
 	);
-	assert!(html.contains("text-[#6aa6ff]"), "a cobalt primary: {html}");
+	assert!(html.contains("text-[#5497fa]"), "a cobalt primary: {html}");
 	let html = self::html(
 		WiredHighlight::builder()
 			.kind(HighlightKind::Marker)
@@ -148,7 +153,7 @@ fn another_colourway_recolours_every_component() {
 			.children(Fragment::new().with(Text("Sea")))
 			.build(),
 	);
-	assert!(html.contains("text-[#6be3f2]"), "an aqua marker: {html}");
+	assert!(html.contains("text-[#31eff8]"), "an aqua marker: {html}");
 }
 
 #[test]

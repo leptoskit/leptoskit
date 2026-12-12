@@ -35,14 +35,14 @@ pub(crate) const COVER: &str = "absolute top-0 left-0 w-full h-full";
 /// use leptoskit_skribble::colorway::swatch;
 /// use leptoskit_skribble::ink::color;
 ///
-/// assert_eq!(color(swatch::TOMATO), Color::rgba(0xff, 0x6b, 0x4a, 0xff));
+/// assert_eq!(color(swatch::TOMATO), Color::rgba(0xfb, 0x6a, 0x50, 0xff));
 /// ```
 pub const fn color(rgba: Rgba) -> Color {
 	Color::rgba(rgba.red, rgba.green, rgba.blue, rgba.alpha)
 }
 
-/// A Tailwind utility for `tone`, such as `text-[#34283f]
-/// dark:text-[#fffaf0]`, with the dark half only when the tone changes in
+/// A Tailwind utility for `tone`, such as `text-[#2a1a40]
+/// dark:text-[#fffafe]`, with the dark half only when the tone changes in
 /// dark mode.
 ///
 /// ```
@@ -51,7 +51,7 @@ pub const fn color(rgba: Rgba) -> Color {
 ///
 /// assert_eq!(
 /// 	tone_class("bg", Theme::SKRIBBLE.paper()),
-/// 	"bg-[#fffaf0] dark:bg-[#292331]"
+/// 	"bg-[#fffafe] dark:bg-[#181232]"
 /// );
 /// ```
 pub fn tone_class(utility: &str, tone: Tone) -> String {
@@ -199,7 +199,7 @@ mod tests {
 		assert!(!layer.classes().classes().contains("dark:"));
 		assert_eq!(
 			tone_class("text", Tone::fixed(swatch::INK)),
-			"text-[#34283f]"
+			"text-[#2a1a40]"
 		);
 	}
 

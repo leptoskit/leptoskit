@@ -11806,18 +11806,18 @@ dependencies = [
 
 [[package]]
 name = "skribble_core"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d262f06b4b9030dbff6913ff5e0e56de3307f9ae4d58d2a1ae4781cf5e0b87d1"
+checksum = "cf1a43222898b585e747871f97b7381154fc46b47e35fa52a7c94c3411484286"
 dependencies = [
  "skribble_rough",
 ]
 
 [[package]]
 name = "skribble_rough"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f450e46eecf05d9f7c1dc4c672b8e6ed27f3f9d4877e225c2aff31883020e8b"
+checksum = "6bd9f40e61977a43ea7c052f0dc6fbf55816da9bdf57a1e6a5a77806abb206d1"
 
 [[package]]
 name = "slab"
