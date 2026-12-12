@@ -164,6 +164,8 @@ pub use manifest::McpManifest;
 pub use manifest::SPEC_OUT_ENV;
 pub use manifest::ToolSource;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use pat::LAST_USED_PRECISION;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use pat::PAT_PREFIX;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use pat::PatService;

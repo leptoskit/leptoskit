@@ -552,6 +552,7 @@ pub struct ServerBuilder {
 	collect_inventory: bool,
 	audit_sink: SharedAuditSink,
 	bearer_verifier: Option<SharedBearerVerifier>,
+	pat_prefix: Option<String>,
 	#[cfg(any(feature = "postgres", feature = "sqlite"))]
 	db: Option<leptoskit_db::Db>,
 	#[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -607,6 +608,7 @@ impl ServerBuilder {
 			collect_inventory: true,
 			audit_sink: Arc::new(LogAuditSink),
 			bearer_verifier: None,
+			pat_prefix: None,
 			#[cfg(any(feature = "postgres", feature = "sqlite"))]
 			db: None,
 			#[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -943,6 +945,14 @@ impl ServerBuilder {
 		self
 	}
 
+	/// Overrides the token prefix for database-backed Personal Access Tokens
+	/// (defaults to `"pat_"`).
+	#[must_use]
+	pub fn pat_prefix(mut self, prefix: impl Into<String>) -> Self {
+		self.pat_prefix = Some(prefix.into());
+		self
+	}
+
 	/// Attaches `leptoskit_idp::Idp` for OAuth 2.1 access token verification
 	/// and RFC 9728 protected resource discovery.
 	#[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -975,11 +985,17 @@ impl ServerBuilder {
 				"MCP auth mode `bearer` requires `.bearer_verifier(...)`".to_owned(),
 			));
 		}
+		#[cfg(not(any(feature = "postgres", feature = "sqlite")))]
+		let _ = &self.pat_prefix;
 		#[cfg(any(feature = "postgres", feature = "sqlite"))]
 		let pat = if self.auth_mode.uses_pat() || self.db.is_some() {
-			self.db
-				.as_ref()
-				.map(|db| crate::pat::PatService::new(db, self.levels.clone()))
+			self.db.as_ref().map(|db| {
+				let service = crate::pat::PatService::new(db, self.levels.clone());
+				match self.pat_prefix.as_deref() {
+					Some(prefix) => service.with_prefix(prefix),
+					None => service,
+				}
+			})
 		} else {
 			None
 		};
