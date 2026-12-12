@@ -10,7 +10,7 @@
 # the version, checksum, and expected members in the same change.
 set -euo pipefail
 
-monosecret_version="0.5.0"
+monosecret_version="0.5.4"
 monosecret_url="https://github.com/ifiokjr/monosecret/releases/download/v${monosecret_version}/monosecret-x86_64-unknown-linux-gnu-v${monosecret_version}.tar.gz"
 
 kubectl_version="v1.35.10"
@@ -24,7 +24,7 @@ op_url="https://cache.agilebits.com/dist/1P/op2/pkg/v${op_version}/op_linux_amd6
 # credential, so the digests sit in one array whose keys are bare tool names. A
 # bump replaces the version, digest, and expected members in this block together.
 declare -rA archive_sha256=(
-	[monosecret]="55fa4dfed95e31f4885d3024b1c4ddefba53bd9ba1c1debae468fa7c802f2312"
+	[monosecret]="f7e74c520b04e198f7dd93334beefe8f3e061e346831b0e344469bd58bb7f1e7"
 	[kubectl]="c49a28f1f4efc4d475ed05f47f2ce8e563bf7bef69ed77fe1b924ea6d83b6327"
 	[op]="261fe3844a43e7e83a3d85e8a9f36411729436a1d3add1dc7dd46cbbceebe9e5"
 )

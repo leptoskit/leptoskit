@@ -15,7 +15,7 @@
 set -euo pipefail
 
 readonly profile="cloud-release"
-readonly minimum_monosecret="0.5.0"
+readonly minimum_monosecret="0.5.4"
 readonly reason="Resolve the LeptosKit Cloud release credentials for one command."
 readonly release_variables=(
 	LK_DEPLOY_KUBECONFIG
@@ -54,12 +54,12 @@ command -v monosecret >/dev/null 2>&1 ||
 
 version="$(monosecret --version 2>/dev/null | awk '{print $NF}')" ||
 	fail "could not run \`monosecret --version\`; $minimum_monosecret is required"
-major="${version%%.*}"
-rest="${version#*.}"
-minor="${rest%%.*}"
-[[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] ||
+[[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] ||
 	fail "could not read a version from \`monosecret --version\`; $minimum_monosecret is required"
-if ((major == 0 && minor < 5)); then
+major="${BASH_REMATCH[1]}"
+minor="${BASH_REMATCH[2]}"
+patch="${BASH_REMATCH[3]}"
+if ((major == 0 && (minor < 5 || (minor == 5 && patch < 4)))); then
 	fail "monosecret $version is older than $minimum_monosecret; upgrade before releasing"
 fi
 

@@ -411,7 +411,7 @@ expect_failure "dispatch rejects an empty dispatch response" "empty dispatch res
 mkdir -p "$fixtures/ms" "$fixtures/ms-wrong" "$fixtures/ms-extra" "$fixtures/op"
 cat >"$fixtures/ms/monosecret" <<'EOF'
 #!/usr/bin/env bash
-[ "${1:-}" = "--version" ] && echo "monosecret 0.5.0"
+[ "${1:-}" = "--version" ] && echo "monosecret 0.5.4"
 exit 0
 EOF
 cat >"$fixtures/ms-wrong/monosecret" <<'EOF'
@@ -455,19 +455,19 @@ install_call() {
 }
 
 expect_success "installer verifies and installs the MonoSecret archive" \
-	install_call install_monosecret "$work/tools-ms" "$fixtures/monosecret.tar.gz" "$monosecret_sha" "0.5.0"
-"$work/tools-ms/bin/monosecret" --version | grep -qx "monosecret 0.5.0" ||
+	install_call install_monosecret "$work/tools-ms" "$fixtures/monosecret.tar.gz" "$monosecret_sha" "0.5.4"
+"$work/tools-ms/bin/monosecret" --version | grep -qx "monosecret 0.5.4" ||
 	fail "the installed MonoSecret fixture does not run"
 
 expect_failure "installer refuses a wrong MonoSecret checksum" "checksum mismatch" \
-	install_call install_monosecret "$work/tools-bad-sha" "$fixtures/monosecret.tar.gz" "deadbeef" "0.5.0"
+	install_call install_monosecret "$work/tools-bad-sha" "$fixtures/monosecret.tar.gz" "deadbeef" "0.5.4"
 
 expect_failure "installer refuses a binary with the wrong version" "reports 'monosecret 9.9.9'" \
-	install_call install_monosecret "$work/tools-bad-version" "$fixtures/monosecret-wrong.tar.gz" "$wrong_sha" "0.5.0"
+	install_call install_monosecret "$work/tools-bad-version" "$fixtures/monosecret-wrong.tar.gz" "$wrong_sha" "0.5.4"
 
 expect_failure "installer refuses an archive with an unexpected member" "expected 'monosecret '" \
 	install_call install_monosecret "$work/tools-extra" "$fixtures/monosecret-extra.tar.gz" \
-	"$(sha256_file "$fixtures/monosecret-extra.tar.gz")" "0.5.0"
+	"$(sha256_file "$fixtures/monosecret-extra.tar.gz")" "0.5.4"
 
 expect_success "installer verifies and installs kubectl" \
 	install_call install_kubectl "$work/tools-kubectl" "$fixtures/kubectl" "$kubectl_sha" "v1.35.10"
@@ -643,7 +643,7 @@ fi
 pass "the deploy workflow references only the production token"
 
 for pin in \
-	'55fa4dfed95e31f4885d3024b1c4ddefba53bd9ba1c1debae468fa7c802f2312' \
+	'f7e74c520b04e198f7dd93334beefe8f3e061e346831b0e344469bd58bb7f1e7' \
 	'c49a28f1f4efc4d475ed05f47f2ce8e563bf7bef69ed77fe1b924ea6d83b6327' \
 	'261fe3844a43e7e83a3d85e8a9f36411729436a1d3add1dc7dd46cbbceebe9e5'; do
 	assert_contains "$install" "$pin" "the installer pins every official archive"

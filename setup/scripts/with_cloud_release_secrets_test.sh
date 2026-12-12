@@ -5,7 +5,7 @@
 #   setup/scripts/with_cloud_release_secrets_test.sh
 #
 # No 1Password account, service-account token, network call or cluster is
-# involved. MonoSecret 0.5.0 and jq must be on PATH.
+# involved. MonoSecret 0.5.4 and jq must be on PATH.
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -19,8 +19,8 @@ for tool in monosecret jq; do
 	}
 done
 version="$(monosecret --version 2>/dev/null | awk '{print $NF}')"
-if [ "$version" != "0.5.0" ]; then
-	printf 'error: this fixture is pinned to MonoSecret 0.5.0; found %s\n' "${version:-nothing}" >&2
+if [ "$version" != "0.5.4" ]; then
+	printf 'error: this fixture is pinned to MonoSecret 0.5.4; found %s\n' "${version:-nothing}" >&2
 	exit 1
 fi
 
@@ -61,7 +61,7 @@ smtp_url="smtps://cloud:CANARY-SMTP-PASSWORD@smtp.example.com:465"
 mail_from="LeptosKit Cloud <canary-mail-from@example.com>"
 
 # The stub logs every call and answers the batched item read the way
-# MonoSecret 0.5.0 asks for it: item names on stdin, one JSON document back per
+# MonoSecret 0.5.4 asks for it: item names on stdin, one JSON document back per
 # name. The per-item retry lets a missing item be attributed without `op read`.
 cat >"$work/bin/op" <<'STUB'
 #!/bin/sh
@@ -301,15 +301,15 @@ assert_contains "$work/stderr" "OP_SERVICE_ACCOUNT_TOKEN" "missing token"
 
 # The version gate refuses an older CLI before reading anything.
 mkdir -p "$work/old-bin"
-printf '#!/bin/sh\nprintf "monosecret 0.4.9\\n"\n' >"$work/old-bin/monosecret"
+printf '#!/bin/sh\nprintf "monosecret 0.5.3\\n"\n' >"$work/old-bin/monosecret"
 chmod 755 "$work/old-bin/monosecret"
 run_wrapper serve present 0 "$work/old-bin:"
 assert_clean_failure "old MonoSecret"
-assert_contains "$work/stderr" "older than 0.5.0" "old MonoSecret"
+assert_contains "$work/stderr" "older than 0.5.4" "old MonoSecret"
 [ ! -s "$work/op.log" ] || fail "an old MonoSecret must stop before the provider"
 
 [ "$failures" -eq 0 ] || {
 	printf '%d check(s) failed\n' "$failures" >&2
 	exit 1
 }
-printf 'with_cloud_release_secrets_test: all checks passed (MonoSecret 0.5.0, stub provider)\n'
+printf 'with_cloud_release_secrets_test: all checks passed (MonoSecret 0.5.4, stub provider)\n'
