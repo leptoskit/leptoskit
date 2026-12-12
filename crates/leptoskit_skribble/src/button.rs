@@ -76,7 +76,11 @@ pub fn WiredButton(
 	#[prop(optional, into)]
 	class: Option<String>,
 ) -> Element {
-	let ink = components::button(variant, seed, theme);
+	let ink = components::button(variant, seed, theme).outlined(crate::border::control(
+		theme,
+		Some(variant),
+		disabled,
+	));
 	let outline = FocusOutline::new(&ink, focus, FocusIndicator::WhileFocusVisible, &label);
 
 	let button = Pressable(label.clone())

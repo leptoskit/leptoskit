@@ -355,17 +355,17 @@ fn notebook() -> Element {
 }
 
 /// skribble's lettering, Skribble Noto Sketch, from this repository.
-const FONT: &str = concat!(
+const FONT_DIR: &str = concat!(
 	env!("CARGO_MANIFEST_DIR"),
-	"/../../packages/skribble_font_noto_sketch/assets/fonts/SkribbleNotoSketch-Regular.ttf"
+	"/../../docs/src/assets/fonts/skribble"
 );
-const FONT_FILE: &str = "SkribbleNotoSketch-Regular.ttf";
+const FONT_FILE: &str = "SkribbleNotoSketch-Regular.woff2";
 
 /// leptoskit has no font-family utility yet, so the page sets skribble's
 /// lettering itself, on every element so it reaches the root view's own
 /// system-font declaration.
 const PAGE_CSS: &str = "html,body{margin:0;height:100%}@font-face{font-family:'SkribbleNotoSketch'\
-                        ;src:url('SkribbleNotoSketch-Regular.ttf') format('truetype')}body \
+                        ;src:url('SkribbleNotoSketch-Regular.woff2') format('woff2')}body \
                         *{font-family:'SkribbleNotoSketch','Segoe Print','Bradley Hand',cursive}";
 
 fn main() -> std::io::Result<()> {
@@ -379,7 +379,10 @@ fn main() -> std::io::Result<()> {
 		 leptoskit</title><style>{PAGE_CSS}</style></head><body>{body}</body></html>"
 	);
 	std::fs::write(&path, page)?;
-	std::fs::copy(FONT, path.with_file_name(FONT_FILE))?;
+	std::fs::copy(
+		PathBuf::from(FONT_DIR).join(FONT_FILE),
+		path.with_file_name(FONT_FILE),
+	)?;
 	println!("wrote {}", path.display());
 	Ok(())
 }

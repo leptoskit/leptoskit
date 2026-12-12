@@ -38,6 +38,8 @@ The ink is leptoskit `Vector` elements, which the web renderer shows as inline S
 
 The default `Theme` is skribble's sunny colourway. Colour-code cards with `theme.accent_at(i)`, keep `ButtonVariant::Primary` for the one loud action, and pick another colourway with `Theme::colorway(Colorway::Berry)`.
 
+Cards, boxes and glass panels mix 40% of the readable ink into their wash in OKLab. Bare and patterned boxes, dividers and disabled outlines use paper as the base. Idle primary buttons and inputs use 70% ink on paper. Outline-only secondary buttons use 85%. Focus, selected marks and custom ink colours keep their full strength.
+
 ## How it fits
 
 <!-- {=skribbleSummary} -->

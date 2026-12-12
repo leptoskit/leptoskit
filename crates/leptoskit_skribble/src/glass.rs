@@ -46,9 +46,6 @@ const REGULAR_FROST_DARK: u8 = 0x6b; // 42 %
 const CLEAR_FROST: u8 = 0x0a; // 4 %
 const TINTED_WASH: u8 = 0x5c; // 36 %
 const PROMINENT_FILL: u8 = 0xe6; // 90 %
-/// The rim is the theme's ink, partly see-through so it reads as an edge
-/// catching the light rather than a box.
-const RIM: u8 = 0x9e; // 62 %
 /// The glints are paper, nearly opaque.
 const GLINT: u8 = 0xeb; // 92 %
 
@@ -227,8 +224,8 @@ pub fn WiredGlass(
 	} else {
 		(InkShape::Capsule, Canvas::new(160.0, 44.0))
 	};
-	let rim =
-		Ink::outline(shape, canvas.gap(6.0), seed, theme).outlined(tone_alpha(content, RIM, RIM));
+	let rim = Ink::outline(shape, canvas.gap(6.0), seed, theme)
+		.outlined(crate::border::surface_tone(theme, surface));
 	let rim = match (variant, wash) {
 		(GlassVariant::Tinted, Some(wash)) => rim.filled(FillStyle::Hachure, wash),
 		_ => rim,
