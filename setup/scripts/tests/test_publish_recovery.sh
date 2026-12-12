@@ -557,6 +557,29 @@ jq -e '.release_id == 9500 and (.assets | length) == 96 and .trusted_run_ids == 
 	"$partial_rt/release-baseline/baseline.json" >/dev/null || fail "partial baseline.json mismatch"
 pass "partial baseline.json captures all 96 pre-existing assets and trusted run"
 
+partial_96_state="$work/state-partial-96"
+cp -R "$partial_state" "$partial_96_state"
+
+# Positive job-window check: when all owning jobs are present and match asset timestamps, validate passes
+job_window_ok_state="$work/state-job-window-ok"
+cp -R "$partial_96_state" "$job_window_ok_state"
+cat >"$job_window_ok_state/jobs-48987889355-1.json" <<'EOF'
+{
+  "jobs": [
+    {"name": "validate", "conclusion": "success", "started_at": "2026-12-10T10:00:05Z", "completed_at": "2026-12-10T10:02:00Z"},
+    {"name": "build the DevTools interface", "conclusion": "success", "started_at": "2026-12-10T10:04:00Z", "completed_at": "2026-12-10T10:08:00Z"},
+    {"name": "build x86_64-unknown-linux-gnu", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build x86_64-unknown-linux-musl", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build x86_64-pc-windows-msvc", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build aarch64-pc-windows-msvc", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build x86_64-apple-darwin", "conclusion": "success", "started_at": "2026-12-10T10:18:00Z", "completed_at": "2026-12-10T10:25:00Z"},
+    {"name": "build aarch64-apple-darwin", "conclusion": "success", "started_at": "2026-12-10T10:18:00Z", "completed_at": "2026-12-10T10:25:00Z"}
+  ]
+}
+EOF
+expect_success "validate baseline accepts partial release when all owning job windows match" \
+	run_step "$steps_dir/validate_baseline.sh" "$job_window_ok_state" "$work/rt-jobwin-ok"
+
 # Check Condition B trusted run (workflow_dispatch on main with validate success + release-baseline-$RELEASE_TAG artifact)
 cond_b_state="$work/state-cond-b"
 cond_b_rt="$work/rt-cond-b"
@@ -923,7 +946,9 @@ expect_failure "validate rejects asset created in run 1 and updated in run 2" "o
 
 # Asset timestamp outside its completed owning job interval even while run is in_progress
 job_window_state="$work/state-job-window"
-cp -R "$partial_state" "$job_window_state"
+cp -R "$partial_96_state" "$job_window_state"
+jq '.workflow_runs[0].status = "in_progress"' "$job_window_state/runs.json" >"$job_window_state/runs.json.tmp"
+mv "$job_window_state/runs.json.tmp" "$job_window_state/runs.json"
 cat >"$job_window_state/jobs-48987889355-1.json" <<'EOF'
 {
   "jobs": [
@@ -941,8 +966,38 @@ jq '
   )
 ' "$job_window_state/release.json" >"$job_window_state/release.json.tmp"
 mv "$job_window_state/release.json.tmp" "$job_window_state/release.json"
-expect_failure "validate rejects asset outside completed owning job interval" "outside every trusted run/job window" \
+expect_failure "validate rejects asset outside completed owning job interval" \
+	"asset leptoskit-devtools-0.5.0.tar.gz timestamps (created=2026-12-10T10:25:00Z, updated=2026-12-10T10:25:00Z) fall outside every trusted run/job window" \
 	run_step "$steps_dir/validate_baseline.sh" "$job_window_state" "$work/rt-jobwin"
+
+# Non-DevTools binary asset outside its completed owning job interval (while inside run and another target's job window)
+job_window_nondt_state="$work/state-job-window-nondt"
+cp -R "$partial_96_state" "$job_window_nondt_state"
+jq '.workflow_runs[0].status = "in_progress"' "$job_window_nondt_state/runs.json" >"$job_window_nondt_state/runs.json.tmp"
+mv "$job_window_nondt_state/runs.json.tmp" "$job_window_nondt_state/runs.json"
+cat >"$job_window_nondt_state/jobs-48987889355-1.json" <<'EOF'
+{
+  "jobs": [
+    {"name": "validate", "conclusion": "success", "started_at": "2026-12-10T10:00:05Z", "completed_at": "2026-12-10T10:02:00Z"},
+    {"name": "build the DevTools interface", "conclusion": "success", "started_at": "2026-12-10T10:04:00Z", "completed_at": "2026-12-10T10:08:00Z"},
+    {"name": "build x86_64-unknown-linux-gnu", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build aarch64-pc-windows-msvc", "conclusion": "success", "started_at": "2026-12-10T10:20:00Z", "completed_at": "2026-12-10T10:30:00Z"}
+  ]
+}
+EOF
+jq --arg tag "$RELEASE_TAG" '
+  .assets |= map(
+    if (.name | contains("-aarch64-pc-windows-msvc-")) then
+      .createdAt = "2026-12-10T10:22:00Z" | .updatedAt = "2026-12-10T10:22:00Z"
+    elif .name == ("leptoskit-x86_64-unknown-linux-gnu-" + $tag + ".tar.gz") then
+      .createdAt = "2026-12-10T10:25:00Z" | .updatedAt = "2026-12-10T10:25:00Z"
+    else . end
+  )
+' "$job_window_nondt_state/release.json" >"$job_window_nondt_state/release.json.tmp"
+mv "$job_window_nondt_state/release.json.tmp" "$job_window_nondt_state/release.json"
+expect_failure "validate rejects non-DevTools asset outside completed owning job interval" \
+	"asset leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.tar.gz timestamps (created=2026-12-10T10:25:00Z, updated=2026-12-10T10:25:00Z) fall outside every trusted run/job window" \
+	run_step "$steps_dir/validate_baseline.sh" "$job_window_nondt_state" "$work/rt-jobwin-nondt"
 
 # 3h. Overwrite/race detection (baseline asset ID/digest mutation & pre-upload race)
 mutated_id_state="$work/state-mutated-id"
@@ -1065,6 +1120,465 @@ expect_failure "upload plan rejects empty archive (0 entries)" "contains zero en
 expect_failure "attest-assets rejects empty archive (0 entries)" "contains zero entries" \
 	run_step "$steps_dir/attest_download.sh" "$empty_archive_state" "$work/rt-emptyarc-att" \
 	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$empty_base_9500"
+
+# =========================================================================
+# 3j. Windows path, backslash, and drive-colon regression tests
+# =========================================================================
+
+REAL_TAR="$(command -v tar)"
+REAL_UNZIP="$(command -v unzip)"
+REAL_ENV="$(command -v env)"
+REAL_BASH="$(command -v bash)"
+if command -v sha256sum >/dev/null 2>&1; then
+	REAL_SHA256_BIN="$(command -v sha256sum)"
+	REAL_SHA256_MODE="gnu"
+else
+	REAL_SHA256_BIN="$(command -v shasum)"
+	REAL_SHA256_MODE="shasum"
+fi
+if command -v sha512sum >/dev/null 2>&1; then
+	REAL_SHA512_BIN="$(command -v sha512sum)"
+	REAL_SHA512_MODE="gnu"
+else
+	REAL_SHA512_BIN="$(command -v shasum)"
+	REAL_SHA512_MODE="shasum"
+fi
+export REAL_TAR REAL_UNZIP REAL_SHA256_BIN REAL_SHA256_MODE REAL_SHA512_BIN REAL_SHA512_MODE
+
+win_bin="$work/win-bin"
+mkdir -p "$win_bin"
+
+cat >"$win_bin/cygpath" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "-u" ]; then
+	shift
+fi
+p="${1:-}"
+case "$p" in
+D:\\a\\_temp | D:/a/_temp)
+	printf '%s\n' "$WIN_CYGPATH_ROOT"
+	;;
+D:\\a\\_temp\\* | D:\\a\\_temp/* | D:/a/_temp/* | D:/a/_temp\\*)
+	rest="${p#D:[\\/]a[\\/]_temp}"
+	rest="${rest//\\//}"
+	printf '%s%s\n' "$WIN_CYGPATH_ROOT" "$rest"
+	;;
+*)
+	printf '%s\n' "$p"
+	;;
+esac
+EOF
+
+cat >"$win_bin/sha256sum" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$#" -gt 0 ] && [[ "$1" == *\\* ]]; then
+	printf '\\'
+fi
+if [ "$REAL_SHA256_MODE" = "gnu" ]; then
+	exec "$REAL_SHA256_BIN" "$@"
+else
+	exec "$REAL_SHA256_BIN" -a 256 "$@"
+fi
+EOF
+
+cat >"$win_bin/sha512sum" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$#" -gt 0 ] && [[ "$1" == *\\* ]]; then
+	printf '\\'
+fi
+if [ "$REAL_SHA512_MODE" = "gnu" ]; then
+	exec "$REAL_SHA512_BIN" "$@"
+else
+	exec "$REAL_SHA512_BIN" -a 512 "$@"
+fi
+EOF
+
+cat >"$win_bin/tar" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+	case "$arg" in
+	*:* | *\\*)
+		echo "tar: Cannot connect to ${arg%%:*}: resolve failed (simulated MSYS2 colon/backslash error for '$arg')" >&2
+		exit 2
+		;;
+	esac
+done
+exec "$REAL_TAR" "$@"
+EOF
+
+cat >"$win_bin/unzip" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+	case "$arg" in
+	*:* | *\\*)
+		echo "unzip: cannot find or open $arg (simulated colon/backslash error)" >&2
+		exit 9
+		;;
+	esac
+done
+exec "$REAL_UNZIP" "$@"
+EOF
+
+chmod +x "$win_bin/cygpath" "$win_bin/sha256sum" "$win_bin/sha512sum" "$win_bin/tar" "$win_bin/unzip"
+
+# 3j.1 Unit tests for sha256_file, sha512_file, normalize_tool_path, list_archive_entries
+win_lib="$partial_rt/release-baseline/lib.sh"
+win_unit_root="$work/win-unit-root"
+win_bs_dir="$work/winbackslash/D:\\a\\_temp"
+mkdir -p "$win_unit_root/sub" "$win_bs_dir"
+
+printf 'windows-hash-fixture-payload\n' >"$win_unit_root/sub/sample.bin"
+cp "$win_unit_root/sub/sample.bin" "$win_bs_dir/sample.bin"
+expected_sample_256="$(sha256_file "$win_unit_root/sub/sample.bin")"
+expected_sample_512="$(sha512_file "$win_unit_root/sub/sample.bin")"
+
+make_archive_with_members tar.gz "$win_unit_root/sub/cli.tar.gz" "leptoskit.exe" "lk.exe"
+make_archive_with_members zip "$win_unit_root/sub/cli.zip" "leptoskit.exe" "lk.exe"
+cp "$win_unit_root/sub/cli.tar.gz" "$win_bs_dir/cli.tar.gz"
+cp "$win_unit_root/sub/cli.zip" "$win_bs_dir/cli.zip"
+
+# Verify our stub reproduces GNU Windows backslash escaping when passed a filename argument.
+stub_bs_256="$(PATH="$win_bin:$PATH" sha256sum "$win_bs_dir/sample.bin")"
+[[ "$stub_bs_256" == \\* ]] || fail "expected sha256sum stub to emit leading backslash for arg '$win_bs_dir/sample.bin', got '$stub_bs_256'"
+stub_bs_512="$(PATH="$win_bin:$PATH" sha512sum "$win_bs_dir/sample.bin")"
+[[ "$stub_bs_512" == \\* ]] || fail "expected sha512sum stub to emit leading backslash for arg '$win_bs_dir/sample.bin', got '$stub_bs_512'"
+pass "Windows GNU sha256sum/sha512sum stubs reproduce leading backslash on filename args"
+
+run_lib_check() {
+	local custom_path="$1"
+	local cyg_root="$2"
+	local check_script="$3"
+	shift 3
+	"$REAL_ENV" PATH="$custom_path" WIN_CYGPATH_ROOT="$cyg_root" \
+		"$REAL_BASH" -euo pipefail "$check_script" "$win_lib" "$@"
+}
+
+win_checks="$work/win-checks"
+mkdir -p "$win_checks"
+
+cat >"$win_checks/check_hashes.sh" <<'EOF'
+source "$1"
+exp256="$2"
+exp512="$3"
+unix_p="$4"
+bs_p="$5"
+win_p='D:\a\_temp\sub\sample.bin'
+for p in "$unix_p" "$bs_p" "$win_p"; do
+	got256="$(sha256_file "$p")"
+	got512="$(sha512_file "$p")"
+	[ "$got256" = "$exp256" ] || {
+		echo "sha256 mismatch for $p: $got256 != $exp256" >&2
+		exit 1
+	}
+	[ "$got512" = "$exp512" ] || {
+		echo "sha512 mismatch for $p: $got512 != $exp512" >&2
+		exit 1
+	}
+done
+EOF
+
+expect_success "sha256_file/sha512_file handle forward-slash, backslash, and D:\\ paths" \
+	run_lib_check "$win_bin:$PATH" "$win_unit_root" "$win_checks/check_hashes.sh" \
+	"$expected_sample_256" "$expected_sample_512" "$win_unit_root/sub/sample.bin" "$win_bs_dir/sample.bin"
+
+# Also test literal backslash path without cygpath on PATH (fallback path).
+win_bin_nocyg="$work/win-bin-nocyg"
+mkdir -p "$win_bin_nocyg"
+ln -sf "$win_bin/sha256sum" "$win_bin_nocyg/sha256sum"
+ln -sf "$win_bin/sha512sum" "$win_bin_nocyg/sha512sum"
+ln -sf "$win_bin/tar" "$win_bin_nocyg/tar"
+ln -sf "$win_bin/unzip" "$win_bin_nocyg/unzip"
+for tool in bash env tr awk dirname basename sed gzip; do
+	ln -sf "$(command -v "$tool")" "$win_bin_nocyg/$tool"
+done
+
+cat >"$win_checks/check_nocyg.sh" <<'EOF'
+source "$1"
+exp256="$2"
+exp512="$3"
+bs_file="$4"
+bs_tar="$5"
+bs_zip="$6"
+[ "$(normalize_tool_path "$bs_file")" = "$bs_file" ]
+[ "$(sha256_file "$bs_file")" = "$exp256" ]
+[ "$(sha512_file "$bs_file")" = "$exp512" ]
+tar_entries="$(list_archive_entries "$bs_tar" | tr "\n" " ")"
+[ "$tar_entries" = "leptoskit.exe lk.exe " ] || {
+	echo "unexpected tar entries: $tar_entries" >&2
+	exit 1
+}
+zip_entries="$(list_archive_entries "$bs_zip" | tr "\n" " ")"
+[ "$zip_entries" = "leptoskit.exe lk.exe " ] || {
+	echo "unexpected zip entries: $zip_entries" >&2
+	exit 1
+}
+EOF
+
+expect_success "normalize_tool_path, sha*_file, and list_archive_entries work without cygpath" \
+	run_lib_check "$win_bin_nocyg" "" "$win_checks/check_nocyg.sh" \
+	"$expected_sample_256" "$expected_sample_512" "$win_bs_dir/sample.bin" "$win_bs_dir/cli.tar.gz" "$win_bs_dir/cli.zip"
+
+cat >"$win_checks/check_cyg_archives.sh" <<'EOF'
+source "$1"
+exp_unix="$2"
+[ "$(normalize_tool_path 'D:\a\_temp\sub\cli.tar.gz')" = "$exp_unix/sub/cli.tar.gz" ]
+verify_archive_binaries 'D:\a\_temp\sub\cli.tar.gz' "leptoskit" "x86_64-pc-windows-msvc"
+verify_archive_binaries 'D:\a\_temp\sub\cli.zip' "leptoskit" "x86_64-pc-windows-msvc"
+EOF
+
+expect_success "normalize_tool_path and list_archive_entries resolve D:\\ drive paths via cygpath" \
+	run_lib_check "$win_bin:$PATH" "$win_unit_root" "$win_checks/check_cyg_archives.sh" "$win_unit_root"
+
+# shasum fallback: enforces stdin (no file arg), lowercases uppercase hex, validates regex.
+bin_shasum_upper="$work/bin-shasum-upper"
+mkdir -p "$bin_shasum_upper"
+for tool in bash env cat tr awk; do
+	ln -sf "$(command -v "$tool")" "$bin_shasum_upper/$tool"
+done
+cat >"$bin_shasum_upper/shasum" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$#" -ne 2 ] || [ "${1:-}" != "-a" ]; then
+	echo "shasum expected stdin invocation (-a <alg>)" >&2
+	exit 2
+fi
+cat >/dev/null
+if [ "$2" = "256" ]; then
+	printf '%s  -\n' "$(printf 'A%.0s' {1..64})"
+elif [ "$2" = "512" ]; then
+	printf '%s  -\n' "$(printf 'B%.0s' {1..128})"
+else
+	exit 2
+fi
+EOF
+chmod +x "$bin_shasum_upper/shasum"
+
+cat >"$win_checks/check_shasum_upper.sh" <<'EOF'
+source "$1"
+got256="$(sha256_file "$2")"
+got512="$(sha512_file "$2")"
+[ "$got256" = "$(printf 'a%.0s' {1..64})" ] || {
+	echo "unexpected shasum 256: $got256" >&2
+	exit 1
+}
+[ "$got512" = "$(printf 'b%.0s' {1..128})" ] || {
+	echo "unexpected shasum 512: $got512" >&2
+	exit 1
+}
+EOF
+
+expect_success "sha256_file/sha512_file shasum fallback uses stdin and lowercases hex" \
+	run_lib_check "$bin_shasum_upper" "" "$win_checks/check_shasum_upper.sh" "$win_unit_root/sub/sample.bin"
+
+# Fail-closed digest validation on malformed / backslash-prefixed / wrong-length output.
+bin_bad_hash="$work/bin-bad-hash"
+mkdir -p "$bin_bad_hash"
+for tool in bash env tr awk; do
+	ln -sf "$(command -v "$tool")" "$bin_bad_hash/$tool"
+done
+cat >"$bin_bad_hash/sha256sum" <<'EOF'
+#!/usr/bin/env bash
+printf '%s  -\n' "${MOCK_BAD_HASH:?}"
+EOF
+cat >"$bin_bad_hash/sha512sum" <<'EOF'
+#!/usr/bin/env bash
+printf '%s  -\n' "${MOCK_BAD_HASH:?}"
+EOF
+chmod +x "$bin_bad_hash/sha256sum" "$bin_bad_hash/sha512sum"
+
+cat >"$win_checks/run_sha256.sh" <<'EOF'
+source "$1"
+sha256_file "$2"
+EOF
+cat >"$win_checks/run_sha512.sh" <<'EOF'
+source "$1"
+sha512_file "$2"
+EOF
+
+run_bad_hash_check() {
+	local check_script="$1"
+	local bad_hash="$2"
+	local sample="$3"
+	"$REAL_ENV" PATH="$bin_bad_hash" MOCK_BAD_HASH="$bad_hash" \
+		"$REAL_BASH" -euo pipefail "$check_script" "$win_lib" "$sample"
+}
+
+expect_failure "sha256_file rejects backslash-prefixed digest output" "Unexpected sha256 output" \
+	run_bad_hash_check "$win_checks/run_sha256.sh" "\\$(printf 'a%.0s' {1..64})" "$win_unit_root/sub/sample.bin"
+expect_failure "sha256_file rejects short digest output" "Unexpected sha256 output" \
+	run_bad_hash_check "$win_checks/run_sha256.sh" "deadbeef" "$win_unit_root/sub/sample.bin"
+expect_failure "sha512_file rejects non-hex digest output" "Unexpected sha512 output" \
+	run_bad_hash_check "$win_checks/run_sha512.sh" "$(printf 'z%.0s' {1..128})" "$win_unit_root/sub/sample.bin"
+
+# 7z fallback normalizing Windows backslashes before stripping leading ./
+bin_7z="$work/bin-7z"
+mkdir -p "$bin_7z"
+ln -sf "$win_bin/cygpath" "$bin_7z/cygpath"
+for tool in bash env dirname basename tr awk sed; do
+	ln -sf "$(command -v "$tool")" "$bin_7z/$tool"
+done
+cat >"$bin_7z/7z" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+	case "$arg" in
+	*:* | *\\*)
+		echo "7z unexpected non-relative path: $arg" >&2
+		exit 2
+		;;
+	esac
+done
+printf '7-Zip [64] 17.05\r\n\r\n----------\r\nPath = .\\leptoskit-0.5.0\\leptoskit.exe\r\nSize = 123\r\nPath = .\\leptoskit-0.5.0\\lk.exe\r\nSize = 456\r\n'
+EOF
+chmod +x "$bin_7z/7z"
+
+cat >"$win_checks/check_7z.sh" <<'EOF'
+source "$1"
+entries="$(list_archive_entries 'D:\a\_temp\sub\cli.zip' | tr "\n" " ")"
+[ "$entries" = "leptoskit-0.5.0/leptoskit.exe leptoskit-0.5.0/lk.exe " ] || {
+	echo "unexpected 7z entries: $entries" >&2
+	exit 1
+}
+verify_archive_binaries 'D:\a\_temp\sub\cli.zip' "leptoskit" "x86_64-pc-windows-msvc"
+EOF
+
+expect_success "list_archive_entries 7z fallback normalizes Windows backslashes and verifies binaries" \
+	run_lib_check "$bin_7z" "$win_unit_root" "$win_checks/check_7z.sh"
+
+# 3j.2 End-to-end Windows recovery reuse and tamper rejection under simulated D:\a\_temp
+win_cwd="$work/win-e2e-cwd"
+mkdir -p "$win_cwd/unix_temp"
+ln -s "unix_temp" "$win_cwd/D:\\a\\_temp"
+win_path="$win_bin:$bin:$PATH"
+
+run_win_step() {
+	local script="$1"
+	local state="$2"
+	local cwd="$3"
+	shift 3
+	(
+		cd "$cwd"
+		env PATH="$win_path" GH_STATE="$state" RUNNER_TEMP='D:\a\_temp' \
+			WIN_CYGPATH_ROOT="$cwd/unix_temp" \
+			GH_TOKEN="fixture-token" GITHUB_RUN_ID="999999" \
+			RELEASE_WAIT_ATTEMPTS="2" RELEASE_WAIT_SECONDS="0" \
+			"$@" bash "$script"
+	)
+}
+
+expect_success "validate baseline succeeds under simulated D:\\a\\_temp Windows harness" \
+	run_win_step "$steps_dir/validate_baseline.sh" "$partial_96_state" "$win_cwd"
+
+for win_target in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+	win_plan_out="$win_cwd/unix_temp/plan-${win_target}.out"
+	: >"$win_plan_out"
+	expect_success "Windows recovery plan skips all 5 sets for $win_target under D:\\a\\_temp" \
+		run_win_step "$steps_dir/upload_plan.sh" "$partial_96_state" "$win_cwd" \
+		env TARGET="$win_target" DRY_RUN="false" \
+		BASELINE_FILE='D:\a\_temp/release-baseline/baseline.json' GITHUB_OUTPUT="$win_plan_out"
+	for key in need_any need_cli need_cloud_platform need_cloud_worker need_cloud_notifications need_cloud_control; do
+		assert_contains "$win_plan_out" "${key}=false" "Windows $win_target sets $key=false"
+	done
+
+	expect_success "Windows verify target assets succeeds for $win_target under D:\\a\\_temp" \
+		run_win_step "$steps_dir/upload_verify.sh" "$partial_96_state" "$win_cwd" \
+		env TARGET="$win_target" BASELINE_FILE='D:\a\_temp/release-baseline/baseline.json'
+done
+
+# Tamper rejection under simulated D:\a\_temp Windows harness
+win_base_file='D:\a\_temp/release-baseline/baseline.json'
+mkdir -p "$win_cwd/unix_temp/empty-baseline"
+cp "$win_cwd/unix_temp/release-baseline/lib.sh" "$win_cwd/unix_temp/empty-baseline/lib.sh"
+jq '.release_id = 9500' "$fresh_rt/release-baseline/baseline.json" >"$win_cwd/unix_temp/empty-baseline/baseline.json"
+win_empty_base='D:\a\_temp/empty-baseline/baseline.json'
+
+win_tamper_tar_state="$work/state-win-tamper-tar"
+cp -R "$partial_96_state" "$win_tamper_tar_state"
+printf 'tampered-tar-bytes\n' >"$win_tamper_tar_state/assets/${win_base}.tar.gz"
+expect_failure "Windows harness rejects tampered .tar.gz vs API digest" "does not match release API digest" \
+	run_win_step "$steps_dir/upload_plan.sh" "$win_tamper_tar_state" "$win_cwd" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$win_base_file" GITHUB_OUTPUT="$work/win-ttar.out"
+
+win_tamper_zip_state="$work/state-win-tamper-zip"
+cp -R "$partial_96_state" "$win_tamper_zip_state"
+printf 'tampered-zip-bytes\n' >"$win_tamper_zip_state/assets/${win_base}.zip"
+expect_failure "Windows harness rejects tampered .zip vs API digest" "does not match release API digest" \
+	run_win_step "$steps_dir/upload_plan.sh" "$win_tamper_zip_state" "$win_cwd" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$win_base_file" GITHUB_OUTPUT="$work/win-tzip.out"
+
+win_tamper_sha256_state="$work/state-win-tamper-sha256"
+cp -R "$partial_96_state" "$win_tamper_sha256_state"
+printf '%s *%s.tar.gz\r\n%s *%s.zip\r\n' \
+	"$(printf 'f%.0s' {1..64})" "$win_base" \
+	"$(sha256_file "$win_tamper_sha256_state/assets/${win_base}.zip")" "$win_base" \
+	>"$win_tamper_sha256_state/assets/${win_base}.sha256"
+update_asset_digest_in_json "$win_tamper_sha256_state" "${win_base}.sha256"
+expect_failure "Windows harness rejects tampered .sha256 checksum" "Checksum mismatch (sha256)" \
+	run_win_step "$steps_dir/upload_plan.sh" "$win_tamper_sha256_state" "$win_cwd" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$win_empty_base" GITHUB_OUTPUT="$work/win-ts256.out"
+
+win_tamper_sha512_state="$work/state-win-tamper-sha512"
+cp -R "$partial_96_state" "$win_tamper_sha512_state"
+printf '%s *%s.tar.gz\r\n%s *%s.zip\r\n' \
+	"$(sha512_file "$win_tamper_sha512_state/assets/${win_base}.tar.gz")" "$win_base" \
+	"$(printf 'e%.0s' {1..128})" "$win_base" \
+	>"$win_tamper_sha512_state/assets/${win_base}.sha512"
+update_asset_digest_in_json "$win_tamper_sha512_state" "${win_base}.sha512"
+expect_failure "Windows harness rejects tampered .sha512 checksum" "Checksum mismatch (sha512)" \
+	run_win_step "$steps_dir/upload_plan.sh" "$win_tamper_sha512_state" "$win_cwd" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$win_empty_base" GITHUB_OUTPUT="$work/win-ts512.out"
+
+win_missing_exe_state="$work/state-win-missing-exe"
+cp -R "$partial_96_state" "$win_missing_exe_state"
+make_archive_with_members zip "$win_missing_exe_state/assets/${win_base}.zip" "leptoskit.exe"
+printf '%s *%s.tar.gz\r\n%s *%s.zip\r\n' \
+	"$(sha256_file "$win_missing_exe_state/assets/${win_base}.tar.gz")" "$win_base" \
+	"$(sha256_file "$win_missing_exe_state/assets/${win_base}.zip")" "$win_base" \
+	>"$win_missing_exe_state/assets/${win_base}.sha256"
+printf '%s *%s.tar.gz\r\n%s *%s.zip\r\n' \
+	"$(sha512_file "$win_missing_exe_state/assets/${win_base}.tar.gz")" "$win_base" \
+	"$(sha512_file "$win_missing_exe_state/assets/${win_base}.zip")" "$win_base" \
+	>"$win_missing_exe_state/assets/${win_base}.sha512"
+update_asset_digest_in_json "$win_missing_exe_state" "${win_base}.zip"
+update_asset_digest_in_json "$win_missing_exe_state" "${win_base}.sha256"
+update_asset_digest_in_json "$win_missing_exe_state" "${win_base}.sha512"
+expect_failure "Windows harness rejects .zip missing lk.exe" "missing expected binary payload 'lk.exe'" \
+	run_win_step "$steps_dir/upload_plan.sh" "$win_missing_exe_state" "$win_cwd" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$win_empty_base" GITHUB_OUTPUT="$work/win-noexe.out"
+
+win_bad_len_256_state="$work/state-win-bad-len-256"
+cp -R "$partial_96_state" "$win_bad_len_256_state"
+printf '%s *%s.tar.gz\r\n%s *%s.zip\r\n' \
+	"$(printf 'a%.0s' {1..63})" "$win_base" \
+	"$(sha256_file "$win_bad_len_256_state/assets/${win_base}.zip")" "$win_base" \
+	>"$win_bad_len_256_state/assets/${win_base}.sha256"
+update_asset_digest_in_json "$win_bad_len_256_state" "${win_base}.sha256"
+expect_failure "Windows harness rejects wrong-length digest in .sha256" "Malformed sha256 line" \
+	run_win_step "$steps_dir/upload_plan.sh" "$win_bad_len_256_state" "$win_cwd" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$win_empty_base" GITHUB_OUTPUT="$work/win-badlen256.out"
+
+win_bad_len_512_state="$work/state-win-bad-len-512"
+cp -R "$partial_96_state" "$win_bad_len_512_state"
+printf '%s *%s.tar.gz\r\n%s *%s.zip\r\n' \
+	"$(sha512_file "$win_bad_len_512_state/assets/${win_base}.tar.gz")" "$win_base" \
+	"$(printf 'b%.0s' {1..127})" "$win_base" \
+	>"$win_bad_len_512_state/assets/${win_base}.sha512"
+update_asset_digest_in_json "$win_bad_len_512_state" "${win_base}.sha512"
+expect_failure "Windows harness rejects wrong-length digest in .sha512" "Malformed sha512 line" \
+	run_win_step "$steps_dir/upload_plan.sh" "$win_bad_len_512_state" "$win_cwd" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$win_empty_base" GITHUB_OUTPUT="$work/win-badlen512.out"
 
 # =========================================================================
 # 4. Workflow invariants and lint verification
