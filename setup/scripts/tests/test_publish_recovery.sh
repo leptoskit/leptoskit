@@ -1,0 +1,1107 @@
+#!/usr/bin/env bash
+# Offline fixture tests for idempotent partial-release recovery and strict
+# asset/checksum verification in `.github/workflows/publish.yml`.
+#
+# Run with:
+#
+#   bash setup/scripts/tests/test_publish_recovery.sh
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/publish-recovery-tests.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+publish_workflow="$root/.github/workflows/publish.yml"
+bin="$work/bin"
+fixtures="$work/fixtures"
+mkdir -p "$bin" "$fixtures"
+passed=0
+
+fail() {
+	printf 'FAIL: %s\n' "$*" >&2
+	exit 1
+}
+
+pass() {
+	printf 'PASS: %s\n' "$*"
+	passed=$((passed + 1))
+}
+
+expect_success() {
+	local name="$1"
+	shift
+	local output
+	if ! output="$("$@" 2>&1)"; then
+		fail "$name exited non-zero: $output"
+	fi
+	pass "$name"
+}
+
+expect_failure() {
+	local name="$1" pattern="$2"
+	shift 2
+	local output status
+	set +e
+	output="$("$@" 2>&1)"
+	status=$?
+	set -e
+	[ "$status" -ne 0 ] || fail "$name should have failed: $output"
+	case "$output" in
+	*"$pattern"*) ;;
+	*) fail "$name failed with '$output', expected '$pattern'" ;;
+	esac
+	pass "$name"
+}
+
+assert_contains() {
+	local file="$1" pattern="$2" name="$3"
+	grep -Fq -- "$pattern" "$file" || fail "$name: $file does not contain '$pattern'"
+}
+
+sha256_file() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | tr -d '\r' | awk '{print $1}'
+	else
+		shasum -a 256 "$1" | tr -d '\r' | awk '{print $1}'
+	fi
+}
+
+sha512_file() {
+	if command -v sha512sum >/dev/null 2>&1; then
+		sha512sum "$1" | tr -d '\r' | awk '{print $1}'
+	else
+		shasum -a 512 "$1" | tr -d '\r' | awk '{print $1}'
+	fi
+}
+
+extract_step() {
+	awk -v name="$1" '
+		$0 == ("      - name: " name) { step = 1; next }
+		step && /^        run: \|$/ { run = 1; next }
+		run && (/^      - / || /^  [A-Za-z0-9_-]+:/) { exit }
+		run { sub(/^          /, ""); print }
+	' "$2" >"$3"
+	[ -s "$3" ] || fail "could not extract workflow step '$1'"
+}
+
+# Extract the real workflow steps under test.
+steps_dir="$work/steps"
+mkdir -p "$steps_dir"
+extract_step "inspect draft release baseline" "$publish_workflow" "$steps_dir/validate_baseline.sh"
+extract_step "check existing devtools archive" "$publish_workflow" "$steps_dir/devtools_check.sh"
+extract_step "upload the interface to the draft release" "$publish_workflow" "$steps_dir/devtools_upload.sh"
+extract_step "plan target release recovery" "$publish_workflow" "$steps_dir/upload_plan.sh"
+extract_step "bound linker memory and build jobs for linux arm64" "$publish_workflow" "$steps_dir/arm64_bounds.sh"
+extract_step "pre-build leptoskit binary to avoid parallel fat LTO" "$publish_workflow" "$steps_dir/prebuild_cli.sh"
+extract_step "guard cli release upload" "$publish_workflow" "$steps_dir/guard_cli.sh"
+extract_step "verify target release assets" "$publish_workflow" "$steps_dir/upload_verify.sh"
+extract_step "download the release archives" "$publish_workflow" "$steps_dir/attest_download.sh"
+
+# Stub cargo (returns metadata matching the workspace's 5 CLI/cloud binary crates,
+# and logs build invocations for pre-build assertions) and cross.
+cat >"$fixtures/cargo-metadata.json" <<'EOF'
+{
+  "packages": [
+    {"name": "leptoskit_cli", "targets": [{"kind": ["bin"], "name": "leptoskit"}, {"kind": ["bin"], "name": "lk"}]},
+    {"name": "leptoskit_cloud_platform", "targets": [{"kind": ["bin"], "name": "leptoskit-cloud-platform"}]},
+    {"name": "leptoskit_cloud_worker", "targets": [{"kind": ["bin"], "name": "leptoskit-cloud-worker"}]},
+    {"name": "leptoskit_cloud_notifications", "targets": [{"kind": ["bin"], "name": "leptoskit-cloud-notifications"}]},
+    {"name": "leptoskit_cloud_app", "targets": [{"kind": ["bin"], "name": "leptoskit-cloud-control"}]}
+  ]
+}
+EOF
+
+cat >"$bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "metadata" ]; then
+	cat "$CARGO_METADATA_FILE"
+	exit 0
+fi
+printf 'cargo %s\n' "$*" >>"${BUILD_LOG:-/dev/null}"
+EOF
+
+cat >"$bin/cross" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'cross %s\n' "$*" >>"${BUILD_LOG:-/dev/null}"
+EOF
+
+# Stub gh reading from per-case state directory ($GH_STATE):
+#   $GH_STATE/release.json      (release metadata + assets)
+#   $GH_STATE/assets/<name>     (asset bytes served by gh release download)
+#   $GH_STATE/runs.json         (workflow runs payload)
+#   $GH_STATE/jobs-<id>-<att>.json
+#   $GH_STATE/artifacts-<id>.json
+#   $GH_STATE/gh.log            (optional call log)
+cat >"$bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"${GH_STATE}/gh.log"
+cmd="${1:-}"
+sub="${2:-}"
+case "$cmd $sub" in
+"release view")
+	if [ -f "$GH_STATE/release_missing" ]; then
+		echo "release not found" >&2
+		exit 1
+	fi
+	if [ "${GH_CRLF:-0}" = "1" ]; then
+		sed 's/$/\r/' "$GH_STATE/release.json"
+	else
+		cat "$GH_STATE/release.json"
+	fi
+	;;
+"release download")
+	shift 2
+	dir="."
+	patterns=()
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+		--repo)
+			shift 2
+			;;
+		--pattern)
+			patterns+=("$2")
+			shift 2
+			;;
+		--dir)
+			dir="$2"
+			shift 2
+			;;
+		*)
+			shift
+			;;
+		esac
+	done
+	mkdir -p "$dir"
+	for p in "${patterns[@]}"; do
+		matched=0
+		for f in "$GH_STATE/assets"/*; do
+			[ -e "$f" ] || continue
+			base="$(basename "$f")"
+			# shellcheck disable=SC2053 # Intentional glob pattern matching from gh --pattern.
+			if [[ "$base" == $p ]]; then
+				cp "$f" "$dir/$base"
+				matched=1
+			fi
+		done
+		if [ "$matched" -eq 0 ]; then
+			echo "no asset matched pattern $p" >&2
+			exit 1
+		fi
+	done
+	;;
+"release upload")
+	printf '%s\n' "$*" >>"${GH_STATE}/uploads.log"
+	;;
+"api "*)
+	shift
+	endpoint=""
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+		--paginate)
+			shift
+			;;
+		repos/*)
+			endpoint="$1"
+			shift
+			;;
+		*)
+			shift
+			;;
+		esac
+	done
+	case "$endpoint" in
+	*"/actions/workflows/publish.yml/runs"*)
+		cat "$GH_STATE/runs.json"
+		;;
+	*"/actions/runs/"*"/attempts/"*"/jobs"*)
+		rest="${endpoint#*/actions/runs/}"
+		run_id="${rest%%/attempts/*}"
+		rest="${rest#*/attempts/}"
+		attempt="${rest%%/jobs*}"
+		if [ -f "$GH_STATE/jobs-${run_id}-${attempt}.json" ]; then
+			cat "$GH_STATE/jobs-${run_id}-${attempt}.json"
+		else
+			echo '{"jobs":[]}'
+		fi
+		;;
+	*"/actions/runs/"*"/artifacts"*)
+		rest="${endpoint#*/actions/runs/}"
+		run_id="${rest%%/artifacts*}"
+		if [ -f "$GH_STATE/artifacts-${run_id}.json" ]; then
+			cat "$GH_STATE/artifacts-${run_id}.json"
+		else
+			echo '{"artifacts":[]}'
+		fi
+		;;
+	*)
+		echo "unexpected gh api endpoint: $endpoint" >&2
+		exit 1
+		;;
+	esac
+	;;
+*)
+	echo "unexpected gh invocation: $*" >&2
+	exit 1
+	;;
+esac
+EOF
+chmod +x "$bin/cargo" "$bin/cross" "$bin/gh"
+
+export GITHUB_REPOSITORY="leptoskit/leptoskit"
+export RELEASE_TAG="v0.5.0"
+export VERSION="0.5.0"
+export REVISION="1111111111111111111111111111111111111111"
+export CARGO_METADATA_FILE="$fixtures/cargo-metadata.json"
+
+ALL_PREFIXES=(
+	leptoskit
+	leptoskit-cloud-platform
+	leptoskit-cloud-worker
+	leptoskit-cloud-notifications
+	leptoskit-cloud-control
+)
+
+# Fixture builder helpers
+init_gh_state() {
+	local state="$1"
+	local release_id="${2:-9001}"
+	local is_draft="${3:-true}"
+	rm -rf "$state"
+	mkdir -p "$state/assets"
+	: >"$state/gh.log"
+	: >"$state/uploads.log"
+	jq -n --argjson id "$release_id" --argjson draft "$is_draft" --arg tag "$RELEASE_TAG" \
+		'{databaseId: $id, isDraft: $draft, isPrerelease: false, tagName: $tag, targetCommitish: "main", assets: []}' \
+		>"$state/release.json"
+	echo '{"workflow_runs":[]}' >"$state/runs.json"
+}
+
+add_asset_to_state() {
+	local state="$1"
+	local name="$2"
+	local asset_id="$3"
+	local created_at="${4:-2026-12-10T10:05:00Z}"
+	local updated_at="${5:-2026-12-10T10:05:01Z}"
+	local digest_override="${6:-}"
+	local path="$state/assets/$name"
+	local size digest
+	size="$(wc -c <"$path" | tr -d ' ')"
+	if [ -n "$digest_override" ]; then
+		digest="$digest_override"
+	else
+		digest="sha256:$(sha256_file "$path")"
+	fi
+	jq --arg name "$name" --argjson aid "$asset_id" --argjson size "$size" \
+		--arg digest "$digest" --arg created "$created_at" --arg updated "$updated_at" \
+		--arg url "https://api.github.com/repos/leptoskit/leptoskit/releases/assets/${asset_id}" \
+		'.assets += [{
+			name: $name,
+			state: "uploaded",
+			size: $size,
+			digest: $digest,
+			apiUrl: $url,
+			createdAt: $created,
+			updatedAt: $updated
+		}]' "$state/release.json" >"$state/release.json.tmp"
+	mv "$state/release.json.tmp" "$state/release.json"
+}
+
+add_devtools_assets() {
+	local state="$1"
+	local next_id_var="$2"
+	local created_at="${3:-2026-12-10T10:05:00Z}"
+	local tar_name="leptoskit-devtools-${VERSION}.tar.gz"
+	local sha_name="${tar_name}.sha256"
+	printf 'devtools-archive-bytes-%s\n' "$VERSION" >"$state/assets/$tar_name"
+	local tar_sha
+	tar_sha="$(sha256_file "$state/assets/$tar_name")"
+	printf '%s\n' "$tar_sha" >"$state/assets/$sha_name"
+	local aid="${!next_id_var}"
+	add_asset_to_state "$state" "$tar_name" "$aid" "$created_at" "$created_at"
+	aid=$((aid + 1))
+	add_asset_to_state "$state" "$sha_name" "$aid" "$created_at" "$created_at"
+	printf -v "$next_id_var" '%d' "$((aid + 1))"
+	printf '%s' "$tar_sha"
+}
+
+make_archive_with_members() {
+	local format="$1"
+	local out_file="$2"
+	shift 2
+	local stage
+	stage="$(mktemp -d "$work/stage.XXXXXX")"
+	local m
+	for m in "$@"; do
+		printf 'bin-%s\n' "$m" >"$stage/$m"
+	done
+	rm -f "$out_file"
+	if [ "$format" = "tar.gz" ]; then
+		tar -czf "$out_file" -C "$stage" "$@"
+	elif [ "$format" = "zip" ]; then
+		(cd "$stage" && zip -q "$out_file" "$@")
+	fi
+	rm -rf "$stage"
+}
+
+add_binary_set_assets() {
+	local state="$1"
+	local target="$2"
+	local prefix="$3"
+	local next_id_var="$4"
+	local created_at="${5:-2026-12-10T10:15:00Z}"
+	local crlf="${6:-0}"
+	local base="${prefix}-${target}-${RELEASE_TAG}"
+	local aid="${!next_id_var}"
+	local ext=""
+	if [[ "$target" == *-windows-msvc ]]; then
+		ext=".exe"
+	fi
+	local members=()
+	if [ "$prefix" = "leptoskit" ]; then
+		members=("leptoskit${ext}" "lk${ext}")
+	else
+		members=("${prefix}${ext}")
+	fi
+
+	make_archive_with_members tar.gz "$state/assets/${base}.tar.gz" "${members[@]}"
+	local tar_sha256 tar_sha512
+	tar_sha256="$(sha256_file "$state/assets/${base}.tar.gz")"
+	tar_sha512="$(sha512_file "$state/assets/${base}.tar.gz")"
+	add_asset_to_state "$state" "${base}.tar.gz" "$aid" "$created_at" "$created_at"
+	aid=$((aid + 1))
+
+	if [[ "$target" == *-windows-msvc ]]; then
+		make_archive_with_members zip "$state/assets/${base}.zip" "${members[@]}"
+		local zip_sha256 zip_sha512
+		zip_sha256="$(sha256_file "$state/assets/${base}.zip")"
+		zip_sha512="$(sha512_file "$state/assets/${base}.zip")"
+		if [ "$crlf" = "1" ]; then
+			printf '%s *%s.tar.gz\r\n%s *%s.zip\r\n' "$tar_sha256" "$base" "$zip_sha256" "$base" >"$state/assets/${base}.sha256"
+			printf '%s *%s.tar.gz\r\n%s *%s.zip\r\n' "$tar_sha512" "$base" "$zip_sha512" "$base" >"$state/assets/${base}.sha512"
+		else
+			printf '%s *%s.tar.gz\n%s *%s.zip\n' "$tar_sha256" "$base" "$zip_sha256" "$base" >"$state/assets/${base}.sha256"
+			printf '%s *%s.tar.gz\n%s *%s.zip\n' "$tar_sha512" "$base" "$zip_sha512" "$base" >"$state/assets/${base}.sha512"
+		fi
+		add_asset_to_state "$state" "${base}.zip" "$aid" "$created_at" "$created_at"
+		aid=$((aid + 1))
+		add_asset_to_state "$state" "${base}.sha256" "$aid" "$created_at" "$created_at"
+		aid=$((aid + 1))
+		add_asset_to_state "$state" "${base}.sha512" "$aid" "$created_at" "$created_at"
+		aid=$((aid + 1))
+	else
+		printf '%s  %s.tar.gz\n' "$tar_sha256" "$base" >"$state/assets/${base}.sha256"
+		printf '%s  %s.tar.gz\n' "$tar_sha512" "$base" >"$state/assets/${base}.sha512"
+		add_asset_to_state "$state" "${base}.sha256" "$aid" "$created_at" "$created_at"
+		aid=$((aid + 1))
+		add_asset_to_state "$state" "${base}.sha512" "$aid" "$created_at" "$created_at"
+		aid=$((aid + 1))
+	fi
+	printf -v "$next_id_var" '%d' "$aid"
+}
+
+add_trusted_push_run() {
+	local state="$1"
+	local run_id="${2:-48987889355}"
+	local created_at="${3:-2026-12-10T10:00:00Z}"
+	local updated_at="${4:-2026-12-10T10:30:00Z}"
+	local status="${5:-completed}"
+	jq --argjson id "$run_id" --arg sha "$REVISION" \
+		--arg created "$created_at" --arg updated "$updated_at" --arg status "$status" \
+		'.workflow_runs += [{
+			id: $id,
+			event: "push",
+			head_sha: $sha,
+			head_branch: "v0.5.0",
+			status: $status,
+			created_at: $created,
+			updated_at: $updated,
+			run_attempt: 1
+		}]' "$state/runs.json" >"$state/runs.json.tmp"
+	mv "$state/runs.json.tmp" "$state/runs.json"
+	jq -n --arg created "$created_at" --arg updated "$updated_at" \
+		'{jobs: [{name: "validate", conclusion: "success", started_at: $created, completed_at: $updated}]}' \
+		>"$state/jobs-${run_id}-1.json"
+}
+
+run_step() {
+	local script="$1"
+	local state="$2"
+	local runner_temp="$3"
+	shift 3
+	mkdir -p "$runner_temp"
+	env PATH="$bin:$PATH" GH_STATE="$state" RUNNER_TEMP="$runner_temp" \
+		GH_TOKEN="fixture-token" GITHUB_RUN_ID="999999" \
+		RELEASE_WAIT_ATTEMPTS="2" RELEASE_WAIT_SECONDS="0" \
+		"$@" bash "$script"
+}
+
+# =========================================================================
+# 1. Fresh release (0 assets) + dry_run + arm64 memory bounds + pre-build
+# =========================================================================
+
+fresh_state="$work/state-fresh"
+fresh_rt="$work/rt-fresh"
+init_gh_state "$fresh_state"
+
+expect_success "validate baseline accepts fresh empty draft release" \
+	run_step "$steps_dir/validate_baseline.sh" "$fresh_state" "$fresh_rt"
+[ -f "$fresh_rt/release-baseline/baseline.json" ] || fail "baseline.json was not written"
+jq -e '.release_id == 9001 and (.assets | length) == 0 and (.trusted_run_ids | length) == 0' \
+	"$fresh_rt/release-baseline/baseline.json" >/dev/null || fail "unexpected fresh baseline.json"
+pass "fresh baseline.json records empty inventory and release_id"
+
+out_devtools_fresh="$fresh_rt/devtools.out"
+: >"$out_devtools_fresh"
+expect_success "devtools check sees 0/2 assets and sets reuse=false" \
+	run_step "$steps_dir/devtools_check.sh" "$fresh_state" "$fresh_rt" \
+	env BASELINE_FILE="$fresh_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$out_devtools_fresh"
+assert_contains "$out_devtools_fresh" "reuse=false" "devtools reuse=false on fresh release"
+
+mkdir -p "$fresh_rt/devtools"
+printf 'new-devtools-tar\n' >"$fresh_rt/devtools/leptoskit-devtools-${VERSION}.tar.gz"
+sha256_file "$fresh_rt/devtools/leptoskit-devtools-${VERSION}.tar.gz" >"$fresh_rt/devtools/leptoskit-devtools-${VERSION}.tar.gz.sha256"
+expect_success "devtools upload succeeds without --clobber on fresh release" \
+	run_step "$steps_dir/devtools_upload.sh" "$fresh_state" "$fresh_rt" \
+	env BASELINE_FILE="$fresh_rt/release-baseline/baseline.json"
+if grep -Fq -- "--clobber" "$fresh_state/uploads.log"; then
+	fail "devtools upload must not pass --clobber"
+fi
+assert_contains "$fresh_state/uploads.log" "leptoskit-devtools-${VERSION}.tar.gz" "devtools upload recorded"
+pass "devtools upload omits --clobber"
+
+out_dry="$fresh_rt/dry.out"
+: >"$out_dry"
+: >"$fresh_state/gh.log"
+expect_success "dry_run recovery plan emits all needs without gh API queries" \
+	run_step "$steps_dir/upload_plan.sh" "$fresh_state" "$fresh_rt" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="true" \
+	BASELINE_FILE="$fresh_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$out_dry"
+[ ! -s "$fresh_state/gh.log" ] || fail "dry_run should not invoke gh"
+for key in need_any need_cli need_cloud_platform need_cloud_worker need_cloud_notifications need_cloud_control; do
+	assert_contains "$out_dry" "${key}=true" "dry_run sets $key=true"
+done
+pass "dry_run preserves full build matrix with zero API calls"
+
+for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+	plan_out="$fresh_rt/plan-${target}.out"
+	: >"$plan_out"
+	expect_success "fresh release plan needs all 5 sets for $target" \
+		run_step "$steps_dir/upload_plan.sh" "$fresh_state" "$fresh_rt" \
+		env TARGET="$target" DRY_RUN="false" \
+		BASELINE_FILE="$fresh_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$plan_out"
+	for key in need_any need_cli need_cloud_platform need_cloud_worker need_cloud_notifications need_cloud_control; do
+		assert_contains "$plan_out" "${key}=true" "fresh $target sets $key=true"
+	done
+done
+
+# ARM64 Linux linker memory bounds & passthrough preservation
+arm64_env="$fresh_rt/arm64.env"
+: >"$arm64_env"
+expect_success "arm64 linker bounds preserve musl CROSS_BUILD_ENV_PASSTHROUGH" \
+	run_step "$steps_dir/arm64_bounds.sh" "$fresh_state" "$fresh_rt" \
+	env RUSTFLAGS="-C target-feature=+crt-static" CROSS_BUILD_ENV_PASSTHROUGH="TARGET_CFLAGS" GITHUB_ENV="$arm64_env"
+assert_contains "$arm64_env" "--no-keep-memory" "arm64 RUSTFLAGS includes --no-keep-memory"
+assert_contains "$arm64_env" "--reduce-memory-overheads" "arm64 RUSTFLAGS includes --reduce-memory-overheads"
+assert_contains "$arm64_env" "CARGO_BUILD_JOBS=1" "arm64 sets CARGO_BUILD_JOBS=1"
+assert_contains "$arm64_env" "MALLOC_ARENA_MAX=2" "arm64 sets MALLOC_ARENA_MAX=2"
+assert_contains "$arm64_env" "CROSS_BUILD_ENV_PASSTHROUGH=TARGET_CFLAGS RUSTFLAGS CARGO_BUILD_JOBS MALLOC_ARENA_MAX" "arm64 preserves TARGET_CFLAGS passthrough"
+pass "arm64 bounds configure RUSTFLAGS, CARGO_BUILD_JOBS=1, MALLOC_ARENA_MAX=2, and passthrough"
+
+# Sequential pre-build of leptoskit and lk (--jobs 1 on arm64 linux, cross for musl)
+prebuild_log="$fresh_rt/prebuild.log"
+: >"$prebuild_log"
+expect_success "pre-build builds leptoskit then lk with --jobs 1 on arm64 musl" \
+	run_step "$steps_dir/prebuild_cli.sh" "$fresh_state" "$fresh_rt" \
+	env TARGET="aarch64-unknown-linux-musl" LEPTOSKIT_DEVTOOLS_UI_SHA256="$(printf '0%.0s' {1..64})" BUILD_LOG="$prebuild_log"
+assert_contains "$prebuild_log" "cross build --profile dist --bin leptoskit --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target aarch64-unknown-linux-musl --jobs 1" "prebuild leptoskit arm64 musl"
+assert_contains "$prebuild_log" "cross build --profile dist --bin lk --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target aarch64-unknown-linux-musl --jobs 1" "prebuild lk arm64 musl"
+pass "pre-build runs sequentially with --jobs 1 on arm64 musl"
+
+# =========================================================================
+# 2. Partial recovery matching exact v0.5.0 attempt-1 96-asset state
+# =========================================================================
+
+partial_state="$work/state-partial"
+partial_rt="$work/rt-partial"
+init_gh_state "$partial_state" 9500 true
+add_trusted_push_run "$partial_state" 48987889355 "2026-12-10T10:00:00Z" "2026-12-10T10:30:00Z"
+
+# shellcheck disable=SC2034 # Incremented via printf -v by add_* helpers.
+next_id=5000
+devtools_sha="$(add_devtools_assets "$partial_state" next_id "2026-12-10T10:06:00Z")"
+
+# Complete targets in v0.5.0 attempt-1 state: Windows (40) + x86_64 Linux (30)
+for target in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+	crlf=0
+	if [[ "$target" == *-windows-msvc ]]; then
+		crlf=1
+	fi
+	for prefix in "${ALL_PREFIXES[@]}"; do
+		add_binary_set_assets "$partial_state" "$target" "$prefix" next_id "2026-12-10T10:15:00Z" "$crlf"
+	done
+done
+
+# Both macOS targets (x86_64-apple-darwin + aarch64-apple-darwin): 4 complete sets (24), missing leptoskit-cloud-control
+for target in x86_64-apple-darwin aarch64-apple-darwin; do
+	for prefix in leptoskit leptoskit-cloud-platform leptoskit-cloud-worker leptoskit-cloud-notifications; do
+		add_binary_set_assets "$partial_state" "$target" "$prefix" next_id "2026-12-10T10:20:00Z"
+	done
+done
+
+expect_success "validate baseline accepts exact v0.5.0 partial release (96 assets)" \
+	run_step "$steps_dir/validate_baseline.sh" "$partial_state" "$partial_rt"
+jq -e '.release_id == 9500 and (.assets | length) == 96 and .trusted_run_ids == [48987889355]' \
+	"$partial_rt/release-baseline/baseline.json" >/dev/null || fail "partial baseline.json mismatch"
+pass "partial baseline.json captures all 96 pre-existing assets and trusted run"
+
+# Check Condition B trusted run (workflow_dispatch on main with validate success + release-baseline-$RELEASE_TAG artifact)
+cond_b_state="$work/state-cond-b"
+cond_b_rt="$work/rt-cond-b"
+cp -R "$partial_state" "$cond_b_state"
+cat >"$cond_b_state/runs.json" <<'EOF'
+{
+  "workflow_runs": [
+    {
+      "id": 77701,
+      "event": "workflow_dispatch",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "head_branch": "main",
+      "status": "completed",
+      "created_at": "2026-12-10T10:00:00Z",
+      "updated_at": "2026-12-10T10:30:00Z",
+      "run_attempt": 2
+    }
+  ]
+}
+EOF
+echo '{"jobs":[{"name":"validate","conclusion":"success","started_at":"2026-12-10T10:00:10Z","completed_at":"2026-12-10T10:02:00Z"}]}' >"$cond_b_state/jobs-77701-1.json"
+echo '{"jobs":[{"name":"upload-assets","conclusion":"failure","started_at":"2026-12-10T10:10:00Z","completed_at":"2026-12-10T10:30:00Z"}]}' >"$cond_b_state/jobs-77701-2.json"
+echo '{"artifacts":[{"name":"release-baseline-v0.5.0","expired":false}]}' >"$cond_b_state/artifacts-77701.json"
+expect_success "validate baseline accepts workflow_dispatch on main with validate success across attempts + tag artifact" \
+	run_step "$steps_dir/validate_baseline.sh" "$cond_b_state" "$cond_b_rt"
+
+# DevTools reuse on partial state
+devtools_out="$partial_rt/devtools-reuse.out"
+: >"$devtools_out"
+expect_success "devtools check reuses valid existing archive" \
+	run_step "$steps_dir/devtools_check.sh" "$partial_state" "$partial_rt" \
+	env BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$devtools_out"
+assert_contains "$devtools_out" "reuse=true" "devtools reuse=true"
+assert_contains "$devtools_out" "sha256=$devtools_sha" "devtools emits verified sha256"
+
+# Complete x86_64 Linux and Windows targets skip all 5
+for target in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+	plan_complete="$partial_rt/plan-${target}.out"
+	: >"$plan_complete"
+	expect_success "plan skips all 5 sets for complete $target" \
+		run_step "$steps_dir/upload_plan.sh" "$partial_state" "$partial_rt" \
+		env TARGET="$target" DRY_RUN="false" \
+		BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$plan_complete"
+	for key in need_any need_cli need_cloud_platform need_cloud_worker need_cloud_notifications need_cloud_control; do
+		assert_contains "$plan_complete" "${key}=false" "$target sets $key=false"
+	done
+done
+
+# Partial macOS targets (aarch64-apple-darwin and x86_64-apple-darwin) need ONLY cloud_control
+for mac_target in aarch64-apple-darwin x86_64-apple-darwin; do
+	plan_mac="$partial_rt/plan-${mac_target}.out"
+	: >"$plan_mac"
+	expect_success "plan for $mac_target requests only cloud_control" \
+		run_step "$steps_dir/upload_plan.sh" "$partial_state" "$partial_rt" \
+		env TARGET="$mac_target" DRY_RUN="false" \
+		BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$plan_mac"
+	assert_contains "$plan_mac" "need_any=true" "$mac_target need_any=true"
+	assert_contains "$plan_mac" "need_cli=false" "$mac_target skips cli"
+	assert_contains "$plan_mac" "need_cloud_platform=false" "$mac_target skips cloud_platform"
+	assert_contains "$plan_mac" "need_cloud_worker=false" "$mac_target skips cloud_worker"
+	assert_contains "$plan_mac" "need_cloud_notifications=false" "$mac_target skips cloud_notifications"
+	assert_contains "$plan_mac" "need_cloud_control=true" "$mac_target needs cloud_control"
+done
+
+# Empty ARM64 Linux targets need all 5
+for arm_target in aarch64-unknown-linux-gnu aarch64-unknown-linux-musl; do
+	plan_arm64="$partial_rt/plan-${arm_target}.out"
+	: >"$plan_arm64"
+	expect_success "plan for missing $arm_target requests all 5" \
+		run_step "$steps_dir/upload_plan.sh" "$partial_state" "$partial_rt" \
+		env TARGET="$arm_target" DRY_RUN="false" \
+		BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$plan_arm64"
+	for key in need_any need_cli need_cloud_platform need_cloud_worker need_cloud_notifications need_cloud_control; do
+		assert_contains "$plan_arm64" "${key}=true" "$arm_target sets $key=true"
+	done
+done
+
+# Guard passes for missing cloud_control, fails for existing cli
+expect_success "guard-upload passes for missing leptoskit-cloud-control on aarch64-apple-darwin" \
+	env PATH="$bin:$PATH" GH_STATE="$partial_state" GH_TOKEN="fixture" \
+	BASELINE_FILE="$partial_rt/release-baseline/baseline.json" \
+	bash "$partial_rt/guard-upload.sh" "leptoskit-cloud-control-aarch64-apple-darwin-${RELEASE_TAG}"
+
+# Complete the remaining sets and verify target + full 132-asset attest-assets
+for mac_target in x86_64-apple-darwin aarch64-apple-darwin; do
+	add_binary_set_assets "$partial_state" "$mac_target" "leptoskit-cloud-control" next_id "2026-12-10T10:25:00Z"
+done
+expect_success "verify target release assets succeeds for recovered aarch64-apple-darwin" \
+	run_step "$steps_dir/upload_verify.sh" "$partial_state" "$partial_rt" \
+	env TARGET="aarch64-apple-darwin" BASELINE_FILE="$partial_rt/release-baseline/baseline.json"
+
+for target in aarch64-unknown-linux-gnu aarch64-unknown-linux-musl; do
+	for prefix in "${ALL_PREFIXES[@]}"; do
+		add_binary_set_assets "$partial_state" "$target" "$prefix" next_id "2026-12-10T10:40:00Z"
+	done
+done
+
+expect_success "attest-assets verifies all 132 downloaded assets and checksums" \
+	run_step "$steps_dir/attest_download.sh" "$partial_state" "$partial_rt" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$partial_rt/release-baseline/baseline.json"
+[ "$(find "$partial_rt/release-asset-attestations" -maxdepth 1 -type f | wc -l | tr -d ' ')" = "132" ] ||
+	fail "attest-assets did not retain 132 files"
+pass "attest-assets retained all 132 verified assets"
+
+# =========================================================================
+# 3. Fail-closed negative cases
+# =========================================================================
+
+# 3a. Already public release (isDraft: false)
+pub_state="$work/state-public"
+cp -R "$partial_state" "$pub_state"
+jq '.isDraft = false' "$pub_state/release.json" >"$pub_state/release.json.tmp"
+mv "$pub_state/release.json.tmp" "$pub_state/release.json"
+
+expect_failure "validate baseline rejects already-public release" "must still be a draft" \
+	run_step "$steps_dir/validate_baseline.sh" "$pub_state" "$work/rt-pub"
+expect_failure "devtools check rejects already-public release" "no longer a draft" \
+	run_step "$steps_dir/devtools_check.sh" "$pub_state" "$partial_rt" \
+	env BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$work/rt-pub-dt.out"
+expect_failure "upload plan rejects already-public release" "no longer a draft" \
+	run_step "$steps_dir/upload_plan.sh" "$pub_state" "$partial_rt" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$work/rt-pub-plan.out"
+expect_failure "guard-upload rejects already-public release" "no longer a draft" \
+	env PATH="$bin:$PATH" GH_STATE="$pub_state" GH_TOKEN="fixture" \
+	BASELINE_FILE="$partial_rt/release-baseline/baseline.json" \
+	bash "$partial_rt/guard-upload.sh" "leptoskit-aarch64-unknown-linux-gnu-${RELEASE_TAG}"
+expect_failure "attest-assets rejects already-public release" "no longer a draft" \
+	run_step "$steps_dir/attest_download.sh" "$pub_state" "$partial_rt" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$partial_rt/release-baseline/baseline.json"
+
+# 3b. Partial asset sets (1/3 Unix, 2/3 Unix, 2/4 Windows, 3/4 Windows, 1/2 DevTools)
+make_partial_drop_case() {
+	local dst="$1"
+	shift
+	cp -R "$partial_state" "$dst"
+	for drop_name in "$@"; do
+		jq --arg n "$drop_name" '.assets |= map(select(.name != $n))' "$dst/release.json" >"$dst/release.json.tmp"
+		mv "$dst/release.json.tmp" "$dst/release.json"
+		rm -f "$dst/assets/$drop_name"
+	done
+}
+
+# 1/3 Unix (drop .sha256 and .sha512)
+p_unix_1="$work/state-p-unix-1"
+make_partial_drop_case "$p_unix_1" \
+	"leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.sha256" \
+	"leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.sha512"
+expect_failure "validate rejects 1/3 Unix binary set" "partial asset group" \
+	run_step "$steps_dir/validate_baseline.sh" "$p_unix_1" "$work/rt-pu1"
+# Use clean empty baseline directory (with lib.sh) so fetch_and_verify_draft_release passes before group check
+mkdir -p "$work/empty-baseline-dir"
+cp "$fresh_rt/release-baseline/lib.sh" "$work/empty-baseline-dir/lib.sh"
+jq '.release_id = 9500' "$fresh_rt/release-baseline/baseline.json" >"$work/empty-baseline-dir/baseline.json"
+empty_base_9500="$work/empty-baseline-dir/baseline.json"
+expect_failure "upload plan rejects 1/3 Unix binary set" "Partial binary asset set" \
+	run_step "$steps_dir/upload_plan.sh" "$p_unix_1" "$work/rt-pu1-plan" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/pu1.out"
+
+# 2/3 Unix (drop .sha512)
+p_unix_2="$work/state-p-unix-2"
+make_partial_drop_case "$p_unix_2" "leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.sha512"
+expect_failure "validate rejects 2/3 Unix binary set" "partial asset group" \
+	run_step "$steps_dir/validate_baseline.sh" "$p_unix_2" "$work/rt-pu2"
+expect_failure "upload plan rejects 2/3 Unix binary set" "Partial binary asset set" \
+	run_step "$steps_dir/upload_plan.sh" "$p_unix_2" "$work/rt-pu2-plan" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/pu2.out"
+
+# 2/4 Windows (drop .sha256 and .sha512)
+p_win_2="$work/state-p-win-2"
+make_partial_drop_case "$p_win_2" \
+	"leptoskit-x86_64-pc-windows-msvc-${RELEASE_TAG}.sha256" \
+	"leptoskit-x86_64-pc-windows-msvc-${RELEASE_TAG}.sha512"
+expect_failure "validate rejects 2/4 Windows binary set" "partial asset group" \
+	run_step "$steps_dir/validate_baseline.sh" "$p_win_2" "$work/rt-pw2"
+expect_failure "upload plan rejects 2/4 Windows binary set" "Partial binary asset set" \
+	run_step "$steps_dir/upload_plan.sh" "$p_win_2" "$work/rt-pw2-plan" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/pw2.out"
+
+# 3/4 Windows (drop .zip)
+p_win_3="$work/state-p-win-3"
+make_partial_drop_case "$p_win_3" "leptoskit-x86_64-pc-windows-msvc-${RELEASE_TAG}.zip"
+expect_failure "validate rejects 3/4 Windows binary set" "partial asset group" \
+	run_step "$steps_dir/validate_baseline.sh" "$p_win_3" "$work/rt-pw3"
+expect_failure "upload plan rejects 3/4 Windows binary set" "Partial binary asset set" \
+	run_step "$steps_dir/upload_plan.sh" "$p_win_3" "$work/rt-pw3-plan" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/pw3.out"
+
+# 1/2 DevTools
+p_dt_1="$work/state-p-dt-1"
+make_partial_drop_case "$p_dt_1" "leptoskit-devtools-${VERSION}.tar.gz.sha256"
+expect_failure "validate rejects 1/2 DevTools set" "partial asset group" \
+	run_step "$steps_dir/validate_baseline.sh" "$p_dt_1" "$work/rt-pdt1"
+expect_failure "devtools check rejects 1/2 DevTools set" "Partial DevTools asset set" \
+	run_step "$steps_dir/devtools_check.sh" "$p_dt_1" "$work/rt-pdt1-dt" \
+	env BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/pdt1.out"
+
+# 3c. Corrupted .sha256 / .sha512 mismatch or missing Windows .zip checksum entry
+update_asset_digest_in_json() {
+	local state="$1"
+	local name="$2"
+	local new_digest new_size
+	new_digest="sha256:$(sha256_file "$state/assets/$name")"
+	new_size="$(wc -c <"$state/assets/$name" | tr -d ' ')"
+	jq --arg n "$name" --arg d "$new_digest" --argjson s "$new_size" \
+		'.assets |= map(if .name == $n then .digest = $d | .size = $s else . end)' \
+		"$state/release.json" >"$state/release.json.tmp"
+	mv "$state/release.json.tmp" "$state/release.json"
+}
+
+bad_sha256_state="$work/state-bad-sha256"
+cp -R "$partial_state" "$bad_sha256_state"
+printf '%s  leptoskit-x86_64-unknown-linux-gnu-%s.tar.gz\n' "$(printf 'f%.0s' {1..64})" "$RELEASE_TAG" \
+	>"$bad_sha256_state/assets/leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.sha256"
+update_asset_digest_in_json "$bad_sha256_state" "leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.sha256"
+expect_failure "upload plan rejects Unix .sha256 mismatch" "Checksum mismatch (sha256)" \
+	run_step "$steps_dir/upload_plan.sh" "$bad_sha256_state" "$work/rt-bs256" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/bs256.out"
+expect_failure "attest-assets rejects Unix .sha256 mismatch" "Checksum mismatch (sha256)" \
+	run_step "$steps_dir/attest_download.sh" "$bad_sha256_state" "$work/rt-bs256-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$empty_base_9500"
+
+bad_sha512_state="$work/state-bad-sha512"
+cp -R "$partial_state" "$bad_sha512_state"
+printf '%s  leptoskit-x86_64-unknown-linux-gnu-%s.tar.gz\n' "$(printf 'f%.0s' {1..128})" "$RELEASE_TAG" \
+	>"$bad_sha512_state/assets/leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.sha512"
+update_asset_digest_in_json "$bad_sha512_state" "leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.sha512"
+expect_failure "upload plan rejects Unix .sha512 mismatch" "Checksum mismatch (sha512)" \
+	run_step "$steps_dir/upload_plan.sh" "$bad_sha512_state" "$work/rt-bs512" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/bs512.out"
+expect_failure "attest-assets rejects Unix .sha512 mismatch" "Checksum mismatch (sha512)" \
+	run_step "$steps_dir/attest_download.sh" "$bad_sha512_state" "$work/rt-bs512-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$empty_base_9500"
+
+missing_zip_entry_state="$work/state-missing-zip-entry"
+cp -R "$partial_state" "$missing_zip_entry_state"
+win_base="leptoskit-x86_64-pc-windows-msvc-${RELEASE_TAG}"
+printf '%s *%s.tar.gz\n' "$(sha256_file "$missing_zip_entry_state/assets/${win_base}.tar.gz")" "$win_base" \
+	>"$missing_zip_entry_state/assets/${win_base}.sha256"
+update_asset_digest_in_json "$missing_zip_entry_state" "${win_base}.sha256"
+expect_failure "upload plan rejects Windows .sha256 missing .zip entry" "expected 2" \
+	run_step "$steps_dir/upload_plan.sh" "$missing_zip_entry_state" "$work/rt-mze" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/mze.out"
+expect_failure "attest-assets rejects Windows .sha256 missing .zip entry" "expected 2" \
+	run_step "$steps_dir/attest_download.sh" "$missing_zip_entry_state" "$work/rt-mze-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$empty_base_9500"
+
+bad_win_zip_sha512_state="$work/state-bad-win-zip-sha512"
+cp -R "$partial_state" "$bad_win_zip_sha512_state"
+printf '%s *%s.tar.gz\n%s *%s.zip\n' \
+	"$(sha512_file "$bad_win_zip_sha512_state/assets/${win_base}.tar.gz")" "$win_base" \
+	"$(printf 'e%.0s' {1..128})" "$win_base" \
+	>"$bad_win_zip_sha512_state/assets/${win_base}.sha512"
+update_asset_digest_in_json "$bad_win_zip_sha512_state" "${win_base}.sha512"
+expect_failure "upload plan rejects Windows .zip .sha512 mismatch" "Checksum mismatch (sha512)" \
+	run_step "$steps_dir/upload_plan.sh" "$bad_win_zip_sha512_state" "$work/rt-bwz512" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/bwz512.out"
+expect_failure "attest-assets rejects Windows .zip .sha512 mismatch" "Checksum mismatch (sha512)" \
+	run_step "$steps_dir/attest_download.sh" "$bad_win_zip_sha512_state" "$work/rt-bwz512-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$empty_base_9500"
+
+# 3d. API .digest mismatch vs downloaded bytes
+digest_mismatch_state="$work/state-digest-mismatch"
+cp -R "$partial_state" "$digest_mismatch_state"
+printf 'corrupted-downloaded-bytes\n' >"$digest_mismatch_state/assets/leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.tar.gz"
+expect_failure "upload plan rejects downloaded archive vs API digest mismatch" "does not match release API digest" \
+	run_step "$steps_dir/upload_plan.sh" "$digest_mismatch_state" "$work/rt-dm" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$work/dm.out"
+expect_failure "attest-assets rejects downloaded archive vs API digest mismatch" "does not match API digest" \
+	run_step "$steps_dir/attest_download.sh" "$digest_mismatch_state" "$work/rt-dm-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$partial_rt/release-baseline/baseline.json"
+
+dt_digest_mismatch_state="$work/state-dt-digest-mismatch"
+cp -R "$partial_state" "$dt_digest_mismatch_state"
+printf 'corrupted-devtools-bytes\n' >"$dt_digest_mismatch_state/assets/leptoskit-devtools-${VERSION}.tar.gz"
+expect_failure "devtools check rejects downloaded archive vs API digest mismatch" "does not match release API digest" \
+	run_step "$steps_dir/devtools_check.sh" "$dt_digest_mismatch_state" "$work/rt-dtdm" \
+	env BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$work/dtdm.out"
+
+# 3e. DevTools hash mismatch vs devtools-ui expected hash (and .sha256 text mismatch)
+dt_text_mismatch_state="$work/state-dt-text-mismatch"
+cp -R "$partial_state" "$dt_text_mismatch_state"
+printf '%s\n' "$(printf 'e%.0s' {1..64})" >"$dt_text_mismatch_state/assets/leptoskit-devtools-${VERSION}.tar.gz.sha256"
+update_asset_digest_in_json "$dt_text_mismatch_state" "leptoskit-devtools-${VERSION}.tar.gz.sha256"
+expect_failure "devtools check rejects .sha256 file mismatch vs archive" "do not match archive sha256" \
+	run_step "$steps_dir/devtools_check.sh" "$dt_text_mismatch_state" "$work/rt-dttm" \
+	env BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/dttm.out"
+expect_failure "attest-assets rejects wrong DEVTOOLS_SHA256 vs downloaded DevTools archive" "!= devtools-ui output" \
+	run_step "$steps_dir/attest_download.sh" "$partial_state" "$work/rt-dtatt" \
+	env DEVTOOLS_SHA256="$(printf 'd%.0s' {1..64})" BASELINE_FILE="$partial_rt/release-baseline/baseline.json"
+
+# 3f. Unexpected/stray asset filename on release
+stray_state="$work/state-stray"
+cp -R "$partial_state" "$stray_state"
+printf 'stray-bytes\n' >"$stray_state/assets/leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.sig"
+add_asset_to_state "$stray_state" "leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.sig" 99999 "2026-12-10T10:20:00Z" "2026-12-10T10:20:00Z"
+expect_failure "validate rejects unexpected stray asset on draft release" "unexpected stray asset" \
+	run_step "$steps_dir/validate_baseline.sh" "$stray_state" "$work/rt-stray-val"
+expect_failure "upload plan rejects stray asset for target" "unexpected stray asset for x86_64-unknown-linux-gnu" \
+	run_step "$steps_dir/upload_plan.sh" "$stray_state" "$work/rt-stray-plan" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/stray.out"
+expect_failure "attest-assets rejects release with 133 assets including stray" "expected 132 release assets" \
+	run_step "$steps_dir/attest_download.sh" "$stray_state" "$work/rt-stray-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$partial_rt/release-baseline/baseline.json"
+
+# 3g. Missing trusted prior publish.yml run or timestamp outside trusted runs
+no_run_state="$work/state-no-run"
+cp -R "$partial_state" "$no_run_state"
+echo '{"workflow_runs":[]}' >"$no_run_state/runs.json"
+expect_failure "validate rejects pre-existing assets with no trusted prior run" "no trusted prior publish.yml run" \
+	run_step "$steps_dir/validate_baseline.sh" "$no_run_state" "$work/rt-norun"
+
+# Wrong tag artifact on main dispatch must NOT count as trusted
+wrong_tag_art_state="$work/state-wrong-tag-art"
+cp -R "$cond_b_state" "$wrong_tag_art_state"
+echo '{"artifacts":[{"name":"release-baseline-v0.4.0","expired":false}]}' >"$wrong_tag_art_state/artifacts-77701.json"
+expect_failure "validate rejects main dispatch carrying wrong-tag baseline artifact" "no trusted prior publish.yml run" \
+	run_step "$steps_dir/validate_baseline.sh" "$wrong_tag_art_state" "$work/rt-wrongtag"
+
+# Asset created before trusted run window
+early_asset_state="$work/state-early-asset"
+cp -R "$partial_state" "$early_asset_state"
+jq '.assets[0].createdAt = "2026-12-10T09:59:00Z"' "$early_asset_state/release.json" >"$early_asset_state/release.json.tmp"
+mv "$early_asset_state/release.json.tmp" "$early_asset_state/release.json"
+expect_failure "validate rejects asset created before trusted run window" "outside every trusted run/job window" \
+	run_step "$steps_dir/validate_baseline.sh" "$early_asset_state" "$work/rt-early"
+
+# Asset updated after trusted run window
+late_asset_state="$work/state-late-asset"
+cp -R "$partial_state" "$late_asset_state"
+jq '.assets[0].updatedAt = "2026-12-10T10:35:00Z"' "$late_asset_state/release.json" >"$late_asset_state/release.json.tmp"
+mv "$late_asset_state/release.json.tmp" "$late_asset_state/release.json"
+expect_failure "validate rejects asset updated after trusted run window" "outside every trusted run/job window" \
+	run_step "$steps_dir/validate_baseline.sh" "$late_asset_state" "$work/rt-late"
+
+# Asset in out-of-band gap between two trusted runs
+gap_asset_state="$work/state-gap-asset"
+cp -R "$partial_state" "$gap_asset_state"
+add_trusted_push_run "$gap_asset_state" 48987889399 "2026-12-10T12:00:00Z" "2026-12-10T12:30:00Z"
+jq '.assets[0].createdAt = "2026-12-10T11:00:00Z" | .assets[0].updatedAt = "2026-12-10T11:00:00Z"' \
+	"$gap_asset_state/release.json" >"$gap_asset_state/release.json.tmp"
+mv "$gap_asset_state/release.json.tmp" "$gap_asset_state/release.json"
+expect_failure "validate rejects asset in gap between two trusted runs" "outside every trusted run/job window" \
+	run_step "$steps_dir/validate_baseline.sh" "$gap_asset_state" "$work/rt-gap"
+
+# Asset created in run 1 and updated in run 2 (split across runs)
+split_asset_state="$work/state-split-asset"
+cp -R "$gap_asset_state" "$split_asset_state"
+jq '.assets[0].createdAt = "2026-12-10T10:06:00Z" | .assets[0].updatedAt = "2026-12-10T12:10:00Z"' \
+	"$split_asset_state/release.json" >"$split_asset_state/release.json.tmp"
+mv "$split_asset_state/release.json.tmp" "$split_asset_state/release.json"
+expect_failure "validate rejects asset created in run 1 and updated in run 2" "outside every trusted run/job window" \
+	run_step "$steps_dir/validate_baseline.sh" "$split_asset_state" "$work/rt-split"
+
+# Asset timestamp outside its completed owning job interval even while run is in_progress
+job_window_state="$work/state-job-window"
+cp -R "$partial_state" "$job_window_state"
+cat >"$job_window_state/jobs-48987889355-1.json" <<'EOF'
+{
+  "jobs": [
+    {"name": "validate", "conclusion": "success", "started_at": "2026-12-10T10:00:05Z", "completed_at": "2026-12-10T10:02:00Z"},
+    {"name": "build the DevTools interface", "conclusion": "success", "started_at": "2026-12-10T10:04:00Z", "completed_at": "2026-12-10T10:08:00Z"},
+    {"name": "build x86_64-unknown-linux-gnu", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"}
+  ]
+}
+EOF
+jq '
+  .assets |= map(
+    if .name == "leptoskit-devtools-0.5.0.tar.gz" then
+      .createdAt = "2026-12-10T10:25:00Z" | .updatedAt = "2026-12-10T10:25:00Z"
+    else . end
+  )
+' "$job_window_state/release.json" >"$job_window_state/release.json.tmp"
+mv "$job_window_state/release.json.tmp" "$job_window_state/release.json"
+expect_failure "validate rejects asset outside completed owning job interval" "outside every trusted run/job window" \
+	run_step "$steps_dir/validate_baseline.sh" "$job_window_state" "$work/rt-jobwin"
+
+# 3h. Overwrite/race detection (baseline asset ID/digest mutation & pre-upload race)
+mutated_id_state="$work/state-mutated-id"
+cp -R "$partial_state" "$mutated_id_state"
+jq '.assets |= map(if .name == "leptoskit-devtools-0.5.0.tar.gz" then .apiUrl = "https://api.github.com/repos/leptoskit/leptoskit/releases/assets/888888" else . end)' \
+	"$mutated_id_state/release.json" >"$mutated_id_state/release.json.tmp"
+mv "$mutated_id_state/release.json.tmp" "$mutated_id_state/release.json"
+
+expect_failure "upload plan detects mutated baseline asset_id" "id changed" \
+	run_step "$steps_dir/upload_plan.sh" "$mutated_id_state" "$work/rt-mutid-plan" \
+	env TARGET="aarch64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$work/mutid.out"
+expect_failure "guard-upload detects mutated baseline asset_id" "id changed" \
+	env PATH="$bin:$PATH" GH_STATE="$mutated_id_state" GH_TOKEN="fixture" \
+	BASELINE_FILE="$partial_rt/release-baseline/baseline.json" \
+	bash "$partial_rt/guard-upload.sh" "leptoskit-aarch64-unknown-linux-gnu-${RELEASE_TAG}"
+expect_failure "attest-assets detects mutated baseline asset_id" "id changed" \
+	run_step "$steps_dir/attest_download.sh" "$mutated_id_state" "$work/rt-mutid-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$partial_rt/release-baseline/baseline.json"
+
+mutated_digest_state="$work/state-mutated-digest"
+cp -R "$partial_state" "$mutated_digest_state"
+jq --arg bad "sha256:$(printf '9%.0s' {1..64})" \
+	'.assets |= map(if .name == "leptoskit-devtools-0.5.0.tar.gz" then .digest = $bad else . end)' \
+	"$mutated_digest_state/release.json" >"$mutated_digest_state/release.json.tmp"
+mv "$mutated_digest_state/release.json.tmp" "$mutated_digest_state/release.json"
+expect_failure "upload verify detects mutated baseline asset digest" "digest mutated" \
+	run_step "$steps_dir/upload_verify.sh" "$mutated_digest_state" "$partial_rt" \
+	env TARGET="x86_64-unknown-linux-gnu" BASELINE_FILE="$partial_rt/release-baseline/baseline.json"
+
+# Race: asset appears before upload_the_interface / guard-upload
+race_dt_state="$work/state-race-dt"
+init_gh_state "$race_dt_state" 9001 true
+# shellcheck disable=SC2034 # Incremented via printf -v by add_devtools_assets.
+race_id=100
+add_devtools_assets "$race_dt_state" race_id >/dev/null
+expect_failure "devtools upload fails closed if archive appeared before upload (race)" "already exists on draft release" \
+	run_step "$steps_dir/devtools_upload.sh" "$race_dt_state" "$fresh_rt" \
+	env BASELINE_FILE="$fresh_rt/release-baseline/baseline.json"
+
+expect_failure "guard-upload fails closed if asset exists before upload (race)" "matching assets already exist" \
+	env PATH="$bin:$PATH" GH_STATE="$partial_state" GH_TOKEN="fixture" \
+	BASELINE_FILE="$partial_rt/release-baseline/baseline.json" \
+	bash "$partial_rt/guard-upload.sh" "leptoskit-aarch64-apple-darwin-${RELEASE_TAG}"
+
+# 3i. Archive binary payload checks (missing lk, missing leptoskit, missing lk.exe in zip, empty archive)
+recompute_unix_set_checksums() {
+	local state="$1"
+	local base="$2"
+	local t_sha256 t_sha512
+	t_sha256="$(sha256_file "$state/assets/${base}.tar.gz")"
+	t_sha512="$(sha512_file "$state/assets/${base}.tar.gz")"
+	printf '%s  %s.tar.gz\n' "$t_sha256" "$base" >"$state/assets/${base}.sha256"
+	printf '%s  %s.tar.gz\n' "$t_sha512" "$base" >"$state/assets/${base}.sha512"
+	update_asset_digest_in_json "$state" "${base}.tar.gz"
+	update_asset_digest_in_json "$state" "${base}.sha256"
+	update_asset_digest_in_json "$state" "${base}.sha512"
+}
+
+missing_lk_state="$work/state-missing-lk"
+cp -R "$partial_state" "$missing_lk_state"
+x64_cli_base="leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}"
+make_archive_with_members tar.gz "$missing_lk_state/assets/${x64_cli_base}.tar.gz" "leptoskit"
+recompute_unix_set_checksums "$missing_lk_state" "$x64_cli_base"
+expect_failure "upload plan rejects CLI archive missing lk binary" "missing expected binary payload 'lk'" \
+	run_step "$steps_dir/upload_plan.sh" "$missing_lk_state" "$work/rt-nolk-plan" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/nolk.out"
+expect_failure "upload verify rejects CLI archive missing lk binary" "missing expected binary payload 'lk'" \
+	run_step "$steps_dir/upload_verify.sh" "$missing_lk_state" "$work/rt-nolk-verify" \
+	env TARGET="x86_64-unknown-linux-gnu" BASELINE_FILE="$empty_base_9500"
+expect_failure "attest-assets rejects CLI archive missing lk binary" "missing expected binary payload 'lk'" \
+	run_step "$steps_dir/attest_download.sh" "$missing_lk_state" "$work/rt-nolk-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$empty_base_9500"
+
+missing_leptoskit_state="$work/state-missing-leptoskit"
+cp -R "$partial_state" "$missing_leptoskit_state"
+make_archive_with_members tar.gz "$missing_leptoskit_state/assets/${x64_cli_base}.tar.gz" "lk"
+recompute_unix_set_checksums "$missing_leptoskit_state" "$x64_cli_base"
+expect_failure "upload plan rejects CLI archive missing leptoskit binary" "missing expected binary payload 'leptoskit'" \
+	run_step "$steps_dir/upload_plan.sh" "$missing_leptoskit_state" "$work/rt-noleptoskit-plan" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/noleptoskit.out"
+expect_failure "attest-assets rejects CLI archive missing leptoskit binary" "missing expected binary payload 'leptoskit'" \
+	run_step "$steps_dir/attest_download.sh" "$missing_leptoskit_state" "$work/rt-noleptoskit-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$empty_base_9500"
+
+missing_win_lk_state="$work/state-missing-win-lk"
+cp -R "$partial_state" "$missing_win_lk_state"
+make_archive_with_members zip "$missing_win_lk_state/assets/${win_base}.zip" "leptoskit.exe"
+printf '%s *%s.tar.gz\n%s *%s.zip\n' \
+	"$(sha256_file "$missing_win_lk_state/assets/${win_base}.tar.gz")" "$win_base" \
+	"$(sha256_file "$missing_win_lk_state/assets/${win_base}.zip")" "$win_base" \
+	>"$missing_win_lk_state/assets/${win_base}.sha256"
+printf '%s *%s.tar.gz\n%s *%s.zip\n' \
+	"$(sha512_file "$missing_win_lk_state/assets/${win_base}.tar.gz")" "$win_base" \
+	"$(sha512_file "$missing_win_lk_state/assets/${win_base}.zip")" "$win_base" \
+	>"$missing_win_lk_state/assets/${win_base}.sha512"
+update_asset_digest_in_json "$missing_win_lk_state" "${win_base}.zip"
+update_asset_digest_in_json "$missing_win_lk_state" "${win_base}.sha256"
+update_asset_digest_in_json "$missing_win_lk_state" "${win_base}.sha512"
+expect_failure "upload plan rejects Windows .zip missing lk.exe" "missing expected binary payload 'lk.exe'" \
+	run_step "$steps_dir/upload_plan.sh" "$missing_win_lk_state" "$work/rt-nowinlk-plan" \
+	env TARGET="x86_64-pc-windows-msvc" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/nowinlk.out"
+expect_failure "attest-assets rejects Windows .zip missing lk.exe" "missing expected binary payload 'lk.exe'" \
+	run_step "$steps_dir/attest_download.sh" "$missing_win_lk_state" "$work/rt-nowinlk-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$empty_base_9500"
+
+empty_archive_state="$work/state-empty-archive"
+cp -R "$partial_state" "$empty_archive_state"
+empty_stage="$(mktemp -d "$work/empty-stage.XXXXXX")"
+tar -czf "$empty_archive_state/assets/${x64_cli_base}.tar.gz" -C "$empty_stage" -T /dev/null
+rm -rf "$empty_stage"
+recompute_unix_set_checksums "$empty_archive_state" "$x64_cli_base"
+expect_failure "upload plan rejects empty archive (0 entries)" "contains zero entries" \
+	run_step "$steps_dir/upload_plan.sh" "$empty_archive_state" "$work/rt-emptyarc-plan" \
+	env TARGET="x86_64-unknown-linux-gnu" DRY_RUN="false" \
+	BASELINE_FILE="$empty_base_9500" GITHUB_OUTPUT="$work/emptyarc.out"
+expect_failure "attest-assets rejects empty archive (0 entries)" "contains zero entries" \
+	run_step "$steps_dir/attest_download.sh" "$empty_archive_state" "$work/rt-emptyarc-att" \
+	env DEVTOOLS_SHA256="$devtools_sha" BASELINE_FILE="$empty_base_9500"
+
+# =========================================================================
+# 4. Workflow invariants and lint verification
+# =========================================================================
+
+shipped_bins="$(grep -E '^[[:space:]]*bin:' "$publish_workflow" | sed -E 's/^[[:space:]]*bin:[[:space:]]*//' | tr ', ' '[\n*]' | sed '/^$/d' | sort | tr '\n' ' ')"
+[ "$shipped_bins" = "leptoskit leptoskit-cloud-control leptoskit-cloud-notifications leptoskit-cloud-platform leptoskit-cloud-worker lk " ] ||
+	fail "unexpected shipped bin: lines in publish.yml: '$shipped_bins'"
+pass "bin: lines in upload-assets remain intact"
+
+if grep -Fq -- "--clobber" "$publish_workflow"; then
+	fail "publish.yml must not use --clobber"
+fi
+pass "publish.yml contains zero --clobber flags"
+
+if command -v shellcheck >/dev/null 2>&1; then
+	shellcheck "$partial_rt/release-baseline/lib.sh" "$partial_rt/guard-upload.sh" ||
+		fail "shellcheck rejected generated recovery helpers"
+	pass "shellcheck accepts generated release-baseline/lib.sh and guard-upload.sh"
+else
+	printf 'SKIP: shellcheck is not installed\n'
+fi
+
+if command -v actionlint >/dev/null 2>&1; then
+	(cd "$root" && actionlint .github/workflows/publish.yml) ||
+		fail "actionlint rejected publish.yml"
+	pass "actionlint accepts publish.yml"
+else
+	printf 'SKIP: actionlint is not installed\n'
+fi
+
+if command -v zizmor >/dev/null 2>&1; then
+	(cd "$root" && zizmor --no-online-audits --no-progress .github) ||
+		fail "zizmor rejected .github"
+	pass "zizmor accepts .github"
+else
+	printf 'SKIP: zizmor is not installed\n'
+fi
+
+printf '\n%d publish recovery tests passed\n' "$passed"

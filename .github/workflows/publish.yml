@@ -69,9 +69,10 @@ jobs:
     name: validate
     if: (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
-      contents: read
+      # Reading draft releases via GITHUB_TOKEN requires contents: write.
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       revision: ${{ steps.version.outputs.revision }}
@@ -183,6 +184,758 @@ jobs:
             || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.26.0 monochange
           monochange step validate
 
+      - name: inspect draft release baseline
+        # Record the pre-existing draft release inventory before any job uploads assets.
+        # Partial-release recovery only reuses assets that match the expected 132-file
+        # manifest, belong to complete logical groups, and originated within trusted runs.
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          REVISION: ${{ steps.version.outputs.revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$RUNNER_TEMP/release-baseline"
+          cat > "$RUNNER_TEMP/release-baseline/lib.sh" <<'EOF'
+          # shellcheck shell=bash
+          sha256_file() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$1" | tr -d '\r' | awk '{print $1}'
+            else
+              shasum -a 256 "$1" | tr -d '\r' | awk '{print $1}'
+            fi
+          }
+
+          sha512_file() {
+            if command -v sha512sum >/dev/null 2>&1; then
+              sha512sum "$1" | tr -d '\r' | awk '{print $1}'
+            else
+              shasum -a 512 "$1" | tr -d '\r' | awk '{print $1}'
+            fi
+          }
+
+          expected_targets_json() {
+            printf '%s\n' '[
+              "aarch64-unknown-linux-gnu",
+              "aarch64-unknown-linux-musl",
+              "aarch64-apple-darwin",
+              "x86_64-unknown-linux-gnu",
+              "x86_64-unknown-linux-musl",
+              "x86_64-apple-darwin",
+              "x86_64-pc-windows-msvc",
+              "aarch64-pc-windows-msvc"
+            ]'
+          }
+
+          resolve_metadata_prefixes_json() {
+            local metadata_json
+            metadata_json="$(cargo metadata --no-deps --format-version 1 | tr -d '\r')" || return 1
+            jq -ce '
+              {
+                "leptoskit_cli": {bins: ["leptoskit", "lk"], prefix: "leptoskit"},
+                "leptoskit_cloud_platform": {bins: ["leptoskit-cloud-platform"], prefix: "leptoskit-cloud-platform"},
+                "leptoskit_cloud_worker": {bins: ["leptoskit-cloud-worker"], prefix: "leptoskit-cloud-worker"},
+                "leptoskit_cloud_notifications": {bins: ["leptoskit-cloud-notifications"], prefix: "leptoskit-cloud-notifications"},
+                "leptoskit_cloud_app": {bins: ["leptoskit-cloud-control"], prefix: "leptoskit-cloud-control"}
+              } as $spec
+              | ([.packages[] | select(.name as $n | $spec | has($n)) | {key: .name, value: ([.targets[] | select(.kind | index("bin")) | .name] | sort)}] | from_entries) as $actual
+              | if ($actual | keys | sort) != ($spec | keys | sort) then
+                  error("workspace cargo metadata is missing one or more required binary crates")
+                else
+                  [
+                    "leptoskit_cli",
+                    "leptoskit_cloud_platform",
+                    "leptoskit_cloud_worker",
+                    "leptoskit_cloud_notifications",
+                    "leptoskit_cloud_app"
+                  ]
+                  | map(
+                      . as $crate
+                      | if $actual[$crate] != $spec[$crate].bins then
+                          error("crate \($crate) binaries \($actual[$crate] | tojson) != expected \($spec[$crate].bins | tojson)")
+                        else
+                          $spec[$crate].prefix
+                        end
+                    )
+                end
+            ' <<<"$metadata_json"
+          }
+
+          verify_metadata_prefixes() {
+            resolve_metadata_prefixes_json >/dev/null
+          }
+
+          build_release_groups_json() {
+            local version="$1"
+            local tag="$2"
+            local prefixes_json="$3"
+            local targets_json
+            targets_json="$(expected_targets_json)" || return 1
+            jq -cn \
+              --arg version "$version" \
+              --arg tag "$tag" \
+              --argjson prefixes "$prefixes_json" \
+              --argjson targets "$targets_json" '
+              [
+                {
+                  group: "devtools",
+                  files: [
+                    "leptoskit-devtools-\($version).tar.gz",
+                    "leptoskit-devtools-\($version).tar.gz.sha256"
+                  ]
+                }
+              ] + [
+                $targets[] as $target
+                | $prefixes[] as $prefix
+                | "\($prefix)-\($target)-\($tag)" as $base
+                | {
+                    group: $base,
+                    files: (
+                      if ($target | endswith("-windows-msvc")) then
+                        ["\($base).tar.gz", "\($base).zip", "\($base).sha256", "\($base).sha512"]
+                      else
+                        ["\($base).tar.gz", "\($base).sha256", "\($base).sha512"]
+                      end
+                    )
+                  }
+              ]
+            '
+          }
+
+          fetch_and_verify_draft_release() {
+            local baseline_file="$1"
+            local out_file="$2"
+            if [ ! -f "$baseline_file" ]; then
+              echo "::error::Missing baseline file at $baseline_file." >&2
+              return 1
+            fi
+            local expected_id
+            expected_id="$(jq -r '.release_id' "$baseline_file" | tr -d '\r')" || return 1
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --json databaseId,isDraft,assets | tr -d '\r' > "$out_file" || return 1
+            jq -e --argjson expected_id "$expected_id" --slurpfile base "$baseline_file" '
+              def asset_id: (.apiUrl // "") | capture("/assets/(?<id>[0-9]+)$").id | tonumber;
+              if .isDraft != true then
+                error("release is no longer a draft")
+              elif .databaseId != $expected_id then
+                error("release databaseId \(.databaseId) != baseline \($expected_id)")
+              else . end
+              | (.assets // []) as $live
+              | ($live | map(.name)) as $names
+              | if ($names | length) != ($names | unique | length) then
+                  error("release contains duplicate asset names")
+                else . end
+              | ($live | map({key: .name, value: .}) | from_entries) as $live_map
+              | reduce ($base[0].assets // [])[] as $b (
+                  true;
+                  ($live_map[$b.name] // null) as $cur
+                  | if $cur == null then
+                      error("baseline asset \($b.name) was removed from draft release")
+                    elif (($cur.apiUrl // "") | test("/assets/[1-9][0-9]*$") | not) then
+                      error("live asset \($b.name) has unparseable apiUrl")
+                    elif ($cur | asset_id) != $b.asset_id then
+                      error("baseline asset \($b.name) id changed from \($b.asset_id) to \($cur | asset_id)")
+                    elif ($cur.digest // "") != $b.digest then
+                      error("baseline asset \($b.name) digest mutated from \($b.digest) to \($cur.digest // "<empty>")")
+                    else . end
+                )
+            ' "$out_file" >/dev/null
+          }
+
+          verify_checksum_file() {
+            local algo="$1"
+            local checksum_file="$2"
+            local dir="$3"
+            shift 3
+            local expected_count="$#"
+            local hex_len=64
+            if [ "$algo" = "sha512" ]; then
+              hex_len=128
+            fi
+            if [ ! -s "$checksum_file" ]; then
+              echo "::error::Missing or empty checksum file $checksum_file" >&2
+              return 1
+            fi
+
+            local pattern="^([0-9a-fA-F]{${hex_len}}) ( |\*)([^/\\\\]+)$"
+            local line_count=0
+            local seen="|"
+            local line expected_hash file_part actual_hash exp matched
+
+            while IFS= read -r line || [ -n "$line" ]; do
+              if [ -z "$line" ]; then
+                echo "::error::Blank line in checksum file $checksum_file" >&2
+                return 1
+              fi
+              line_count=$((line_count + 1))
+              if ! [[ "$line" =~ $pattern ]]; then
+                echo "::error::Malformed $algo line in $checksum_file: $line" >&2
+                return 1
+              fi
+              expected_hash="$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')"
+              file_part="${BASH_REMATCH[3]}"
+
+              matched=false
+              for exp in "$@"; do
+                if [ "$file_part" = "$exp" ]; then
+                  matched=true
+                  break
+                fi
+              done
+              if [ "$matched" != "true" ]; then
+                echo "::error::Unexpected filename '$file_part' in checksum file $checksum_file" >&2
+                return 1
+              fi
+
+              case "$seen" in
+                *"|${file_part}|"*)
+                  echo "::error::Duplicate checksum entry for '$file_part' in $checksum_file" >&2
+                  return 1
+                  ;;
+              esac
+              seen="${seen}${file_part}|"
+
+              if [ ! -s "$dir/$file_part" ]; then
+                echo "::error::Missing or empty archive '$dir/$file_part' referenced by $checksum_file" >&2
+                return 1
+              fi
+
+              if [ "$algo" = "sha512" ]; then
+                actual_hash="$(sha512_file "$dir/$file_part")"
+              else
+                actual_hash="$(sha256_file "$dir/$file_part")"
+              fi
+              if [ "$actual_hash" != "$expected_hash" ]; then
+                echo "::error::Checksum mismatch ($algo) for $file_part: expected $expected_hash, got $actual_hash" >&2
+                return 1
+              fi
+            done < <(tr -d '\r' < "$checksum_file")
+
+            if [ "$line_count" != "$expected_count" ]; then
+              echo "::error::Checksum file $checksum_file has $line_count entries, expected $expected_count" >&2
+              return 1
+            fi
+
+            for exp in "$@"; do
+              case "$seen" in
+                *"|${exp}|"*) ;;
+                *)
+                  echo "::error::Checksum file $checksum_file is missing entry for '$exp'" >&2
+                  return 1
+                  ;;
+              esac
+            done
+          }
+
+          verify_target_no_strays() {
+            local release_file="$1"
+            local target="$2"
+            local tag="$3"
+            jq -e --arg target "$target" --arg tag "$tag" '
+              [
+                "leptoskit",
+                "leptoskit-cloud-platform",
+                "leptoskit-cloud-worker",
+                "leptoskit-cloud-notifications",
+                "leptoskit-cloud-control"
+              ] as $prefixes
+              | [
+                  $prefixes[] as $p
+                  | "\($p)-\($target)-\($tag)" as $base
+                  | if ($target | endswith("-windows-msvc")) then
+                      "\($base).tar.gz", "\($base).zip", "\($base).sha256", "\($base).sha512"
+                    else
+                      "\($base).tar.gz", "\($base).sha256", "\($base).sha512"
+                    end
+                ] as $expected
+              | reduce (.assets[]?.name) as $n (
+                  true;
+                  if (($n | contains("-" + $target + "-" + $tag)) or ($n | contains("-" + $target + ".")))
+                    and (($expected | index($n)) == null) then
+                    error("unexpected stray asset for \($target): \($n)")
+                  else . end
+                )
+            ' "$release_file" >/dev/null
+          }
+
+          list_archive_entries() {
+            local archive="$1"
+            case "$archive" in
+              *.tar.gz)
+                tar -tzf "$archive" | tr -d '\r' | sed -e 's|^\./||' -e '/^$/d'
+                ;;
+              *.zip)
+                if command -v unzip >/dev/null 2>&1; then
+                  unzip -Z1 "$archive" | tr -d '\r' | sed -e 's|^\./||' -e '/^$/d'
+                elif command -v 7z >/dev/null 2>&1; then
+                  7z l -slt "$archive" | tr -d '\r' | awk '/^----------$/{in_entries=1; next} in_entries && /^Path = /{print substr($0, 8)}' | sed -e 's|^\./||' -e '/^$/d'
+                else
+                  tar -tf "$archive" | tr -d '\r' | sed -e 's|^\./||' -e '/^$/d'
+                fi
+                ;;
+              *)
+                echo "::error::Unsupported archive format: $archive" >&2
+                return 1
+                ;;
+            esac
+          }
+
+          verify_archive_binaries() {
+            local archive="$1"
+            local prefix="$2"
+            local target="$3"
+
+            local ext=""
+            case "$target" in
+              *-windows-msvc) ext=".exe" ;;
+            esac
+
+            local entries
+            entries="$(list_archive_entries "$archive")" || return 1
+            if [ -z "$entries" ]; then
+              echo "::error::Archive $archive contains zero entries." >&2
+              return 1
+            fi
+
+            case "$prefix" in
+              leptoskit)
+                set -- "leptoskit${ext}" "lk${ext}"
+                ;;
+              leptoskit-cloud-platform | leptoskit-cloud-worker | leptoskit-cloud-notifications | leptoskit-cloud-control)
+                set -- "${prefix}${ext}"
+                ;;
+              *)
+                echo "::error::Unknown archive prefix '$prefix'." >&2
+                return 1
+                ;;
+            esac
+
+            local bin pat found line
+            for bin in "$@"; do
+              pat="^([^/]+/)?${bin//./\\.}$"
+              found=false
+              while IFS= read -r line; do
+                if [[ "$line" =~ $pat ]]; then
+                  found=true
+                  break
+                fi
+              done <<<"$entries"
+              if [ "$found" != "true" ]; then
+                echo "::error::Archive $archive is missing expected binary payload '${bin}'." >&2
+                return 1
+              fi
+            done
+          }
+
+          verify_binary_set() {
+            local release_file="$1"
+            local target="$2"
+            local prefix="$3"
+            local tag="$4"
+            local dl_root="$5"
+            local allow_missing="$6"
+            local state_file="$7"
+
+            local base="${prefix}-${target}-${tag}"
+            local is_win=false
+            local expected_count=3
+            local f1 f2 f3 f4 sha256_name sha512_name
+            case "$target" in
+              *-windows-msvc)
+                is_win=true
+                expected_count=4
+                f1="${base}.tar.gz"
+                f2="${base}.zip"
+                f3="${base}.sha256"
+                f4="${base}.sha512"
+                sha256_name="$f3"
+                sha512_name="$f4"
+                ;;
+              *)
+                f1="${base}.tar.gz"
+                f2="${base}.sha256"
+                f3="${base}.sha512"
+                sha256_name="$f2"
+                sha512_name="$f3"
+                ;;
+            esac
+
+            local found_count
+            if [ "$is_win" = "true" ]; then
+              found_count="$(jq -r --arg a "$f1" --arg b "$f2" --arg c "$f3" --arg d "$f4" \
+                '[.assets[]? | select(.name == $a or .name == $b or .name == $c or .name == $d)] | length' \
+                "$release_file" | tr -d '\r')" || return 1
+            else
+              found_count="$(jq -r --arg a "$f1" --arg b "$f2" --arg c "$f3" \
+                '[.assets[]? | select(.name == $a or .name == $b or .name == $c)] | length' \
+                "$release_file" | tr -d '\r')" || return 1
+            fi
+
+            if [ "$found_count" = "0" ]; then
+              if [ "$allow_missing" = "true" ]; then
+                printf 'missing\n' > "$state_file"
+                return 0
+              fi
+              echo "::error::Missing expected binary asset set ${base} (0/${expected_count} found)." >&2
+              return 1
+            fi
+
+            if [ "$found_count" != "$expected_count" ]; then
+              echo "::error::Partial binary asset set for ${base}: found ${found_count}/${expected_count} expected files." >&2
+              return 1
+            fi
+
+            local dl_dir="${dl_root}/${base}"
+            rm -rf "$dl_dir"
+            mkdir -p "$dl_dir"
+
+            if [ "$is_win" = "true" ]; then
+              jq -e --arg a "$f1" --arg b "$f2" --arg c "$f3" --arg d "$f4" '
+                [
+                  .assets[]?
+                  | select(.name == $a or .name == $b or .name == $c or .name == $d)
+                  | if (.state // "") != "uploaded" then error("asset \(.name) state is \(.state // "<empty>")")
+                    elif ((.size // 0) | type) != "number" or (.size // 0) <= 0 then error("asset \(.name) has invalid size")
+                    elif ((.digest // "") | test("^sha256:[0-9a-f]{64}$") | not) then error("asset \(.name) has invalid digest")
+                    else . end
+                ] | length == 4
+              ' "$release_file" >/dev/null || return 1
+              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+                --pattern "$f1" --pattern "$f2" --pattern "$f3" --pattern "$f4" \
+                --dir "$dl_dir" || return 1
+            else
+              jq -e --arg a "$f1" --arg b "$f2" --arg c "$f3" '
+                [
+                  .assets[]?
+                  | select(.name == $a or .name == $b or .name == $c)
+                  | if (.state // "") != "uploaded" then error("asset \(.name) state is \(.state // "<empty>")")
+                    elif ((.size // 0) | type) != "number" or (.size // 0) <= 0 then error("asset \(.name) has invalid size")
+                    elif ((.digest // "") | test("^sha256:[0-9a-f]{64}$") | not) then error("asset \(.name) has invalid digest")
+                    else . end
+                ] | length == 3
+              ' "$release_file" >/dev/null || return 1
+              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+                --pattern "$f1" --pattern "$f2" --pattern "$f3" \
+                --dir "$dl_dir" || return 1
+            fi
+
+            local fname api_sha actual_sha
+            for fname in "$f1" "$f2" "$f3" ${f4:+"$f4"}; do
+              if [ ! -s "$dl_dir/$fname" ]; then
+                echo "::error::Downloaded asset $dl_dir/$fname is missing or empty." >&2
+                return 1
+              fi
+              api_sha="$(jq -r --arg n "$fname" '.assets[] | select(.name == $n) | .digest | sub("^sha256:"; "")' "$release_file" | tr -d '\r')" || return 1
+              actual_sha="$(sha256_file "$dl_dir/$fname")" || return 1
+              if [ "$actual_sha" != "$api_sha" ]; then
+                echo "::error::Downloaded asset $fname sha256 ($actual_sha) does not match release API digest ($api_sha)." >&2
+                return 1
+              fi
+            done
+
+            if [ "$is_win" = "true" ]; then
+              verify_checksum_file sha256 "$dl_dir/$sha256_name" "$dl_dir" "$f1" "$f2" || return 1
+              verify_checksum_file sha512 "$dl_dir/$sha512_name" "$dl_dir" "$f1" "$f2" || return 1
+              verify_archive_binaries "$dl_dir/$f1" "$prefix" "$target" || return 1
+              verify_archive_binaries "$dl_dir/$f2" "$prefix" "$target" || return 1
+            else
+              verify_checksum_file sha256 "$dl_dir/$sha256_name" "$dl_dir" "$f1" || return 1
+              verify_checksum_file sha512 "$dl_dir/$sha512_name" "$dl_dir" "$f1" || return 1
+              verify_archive_binaries "$dl_dir/$f1" "$prefix" "$target" || return 1
+            fi
+
+            printf 'complete\n' > "$state_file"
+          }
+
+          guard_upload_no_collision() {
+            local archive_base="$1"
+            local baseline_file="$2"
+            local release_file="$3"
+
+            fetch_and_verify_draft_release "$baseline_file" "$release_file" || return 1
+
+            if jq -e --arg base "$archive_base" '
+              any(.assets[]?; .name | startswith($base + "."))
+            ' "$release_file" >/dev/null; then
+              echo "::error::Refusing to upload ${archive_base}: matching assets already exist on draft release ${RELEASE_TAG}." >&2
+              return 1
+            fi
+          }
+          EOF
+
+          # shellcheck source=/dev/null
+          source "$RUNNER_TEMP/release-baseline/lib.sh"
+
+          wait_attempts="${RELEASE_WAIT_ATTEMPTS:-30}"
+          wait_seconds="${RELEASE_WAIT_SECONDS:-10}"
+
+          release_json=""
+          for attempt in $(seq 1 "$wait_attempts"); do
+            if [ "$attempt" -lt "$wait_attempts" ]; then
+              if release_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+                --json databaseId,isDraft,isPrerelease,tagName,targetCommitish,assets 2>/dev/null | tr -d '\r')"; then
+                break
+              fi
+              release_json=""
+              echo "Attempt $attempt/$wait_attempts: draft release $RELEASE_TAG not visible yet; sleeping ${wait_seconds}s"
+              sleep "$wait_seconds"
+            else
+              if ! release_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+                --json databaseId,isDraft,isPrerelease,tagName,targetCommitish,assets | tr -d '\r')"; then
+                echo "::error::Draft release $RELEASE_TAG was not found after $wait_attempts attempts."
+                exit 1
+              fi
+            fi
+          done
+
+          is_draft="$(jq -r '.isDraft' <<<"$release_json")"
+          tag_name="$(jq -r '.tagName // empty' <<<"$release_json")"
+          release_id="$(jq -r '.databaseId // empty' <<<"$release_json")"
+
+          if [ "$is_draft" != "true" ]; then
+            echo "::error::Release $RELEASE_TAG must still be a draft (isDraft=$is_draft); refusing to operate on a non-draft release."
+            exit 1
+          fi
+          if [ "$tag_name" != "$RELEASE_TAG" ]; then
+            echo "::error::Release tagName '$tag_name' does not match expected '$RELEASE_TAG'."
+            exit 1
+          fi
+          if ! [[ "$release_id" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Release $RELEASE_TAG returned invalid databaseId '$release_id'."
+            exit 1
+          fi
+
+          prefixes_json="$(resolve_metadata_prefixes_json)"
+          targets_json="$(expected_targets_json)"
+          groups_json="$(build_release_groups_json "$VERSION" "$RELEASE_TAG" "$prefixes_json")"
+
+          expected_names_json="$(jq -cn --argjson groups "$groups_json" '[ $groups[].files[] ]')"
+          expected_count="$(jq -r 'length' <<<"$expected_names_json")"
+          if [ "$expected_count" != "132" ]; then
+            echo "::error::Expected 132 release asset filenames, derived $expected_count."
+            exit 1
+          fi
+
+          asset_count="$(jq -r '.assets | length' <<<"$release_json")"
+          trusted_run_ids_json='[]'
+          baseline_assets_json='[]'
+
+          if [ "$asset_count" -gt 0 ]; then
+            baseline_assets_json="$(jq -ce \
+              --argjson expected_names "$expected_names_json" \
+              --argjson groups "$groups_json" '
+              (.assets // []) as $assets
+              | ($assets | map(.name)) as $names
+              | if ($names | length) != ($names | unique | length) then
+                  error("draft release contains duplicate asset names")
+                else . end
+              | ($assets | map(
+                  . as $a
+                  | if ($expected_names | index($a.name)) == null then
+                      error("unexpected stray asset on draft release: \($a.name)")
+                    elif ($a.state // "") != "uploaded" then
+                      error("asset \($a.name) has state \($a.state // "<empty>"), expected uploaded")
+                    elif (($a.size // 0) | type) != "number" or ($a.size // 0) <= 0 then
+                      error("asset \($a.name) has invalid size \($a.size | tojson)")
+                    elif (($a.digest // "") | test("^sha256:[0-9a-f]{64}$") | not) then
+                      error("asset \($a.name) has invalid digest \($a.digest // "<empty>")")
+                    elif (($a.apiUrl // "") | test("/assets/[1-9][0-9]*$") | not) then
+                      error("asset \($a.name) has unparseable apiUrl \($a.apiUrl // "<empty>")")
+                    elif (($a.createdAt // "") == "") or (($a.updatedAt // "") == "") then
+                      error("asset \($a.name) is missing createdAt or updatedAt")
+                    else
+                      {
+                        name: $a.name,
+                        asset_id: (($a.apiUrl | capture("/assets/(?<id>[0-9]+)$").id) | tonumber),
+                        size: $a.size,
+                        digest: $a.digest,
+                        created_at: $a.createdAt,
+                        updated_at: $a.updatedAt
+                      }
+                    end
+                )) as $normalized
+              | ($normalized | map(.name)) as $present_names
+              | reduce $groups[] as $g (
+                  true;
+                  ([$g.files[] | select(. as $f | ($present_names | index($f)) != null)] | length) as $hits
+                  | if $hits != 0 and $hits != ($g.files | length) then
+                      error("partial asset group \($g.group): found \($hits)/\($g.files | length) expected files")
+                    else . end
+                )
+              | $normalized | sort_by(.name)
+            ' <<<"$release_json")"
+
+            current_run_id="${GITHUB_RUN_ID:-0}"
+            runs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/publish.yml/runs?per_page=30" | tr -d '\r')"
+
+            candidate_runs="$(jq -c \
+              --arg current_run_id "$current_run_id" \
+              --arg revision "$REVISION" \
+              --arg repo "$GITHUB_REPOSITORY" '
+              (.workflow_runs // [])[]
+              | select((.id | tostring) != $current_run_id)
+              | select((.repository.full_name // $repo) == $repo)
+              | select(
+                  (.head_sha == $revision and (.event == "push" or .event == "workflow_dispatch"))
+                  or (.event == "workflow_dispatch" and .head_branch == "main")
+                )
+              | {
+                  id,
+                  event,
+                  head_sha,
+                  head_branch: (.head_branch // ""),
+                  status: (.status // ""),
+                  created_at: .created_at,
+                  updated_at: (.updated_at // .created_at),
+                  run_attempt: (.run_attempt // 1)
+                }
+            ' <<<"$runs_json")"
+
+            trusted_records_file="$RUNNER_TEMP/trusted-runs.jsonl"
+            : > "$trusted_records_file"
+
+            while IFS= read -r run_obj; do
+              [ -n "$run_obj" ] || continue
+              run_id="$(jq -r '.id' <<<"$run_obj")"
+              run_event="$(jq -r '.event' <<<"$run_obj")"
+              run_head_sha="$(jq -r '.head_sha' <<<"$run_obj")"
+              run_head_branch="$(jq -r '.head_branch' <<<"$run_obj")"
+              run_attempts="$(jq -r '.run_attempt' <<<"$run_obj")"
+
+              all_jobs_file="$RUNNER_TEMP/run-${run_id}-jobs.json"
+              echo '[]' > "$all_jobs_file"
+              for attempt in $(seq 1 "$run_attempts"); do
+                attempt_jobs_raw="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/attempts/${attempt}/jobs?per_page=100" | tr -d '\r')"
+                attempt_jobs="$(jq -s '[.[].jobs[]?]' <<<"$attempt_jobs_raw")"
+                jq -s '.[0] + .[1]' "$all_jobs_file" <(printf '%s\n' "$attempt_jobs") > "${all_jobs_file}.tmp"
+                mv "${all_jobs_file}.tmp" "$all_jobs_file"
+              done
+
+              is_trusted=false
+              if [ "$run_head_sha" = "$REVISION" ] && { [ "$run_event" = "push" ] || [ "$run_event" = "workflow_dispatch" ]; }; then
+                is_trusted=true
+              elif [ "$run_event" = "workflow_dispatch" ] && [ "$run_head_branch" = "main" ]; then
+                validate_ok="$(jq -r 'any(.[]; .name == "validate" and .conclusion == "success")' "$all_jobs_file")"
+                if [ "$validate_ok" = "true" ]; then
+                  artifacts_raw="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100" | tr -d '\r')"
+                  artifact_ok="$(jq -s --arg name "release-baseline-${RELEASE_TAG}" '
+                    [.[].artifacts[]?] | any(.[]; .name == $name and (.expired // false) != true)
+                  ' <<<"$artifacts_raw")"
+                  if [ "$artifact_ok" = "true" ]; then
+                    is_trusted=true
+                  fi
+                fi
+              fi
+
+              if [ "$is_trusted" = "true" ]; then
+                jq -cn --argjson run "$run_obj" --slurpfile jobs "$all_jobs_file" \
+                  '$run + {jobs: $jobs[0]}' >> "$trusted_records_file"
+              fi
+            done <<< "$candidate_runs"
+
+            if [ ! -s "$trusted_records_file" ]; then
+              echo "::error::Draft release $RELEASE_TAG has $asset_count pre-existing asset(s), but no trusted prior publish.yml run was found for $REVISION."
+              exit 1
+            fi
+
+            trusted_run_ids_json="$(jq -s 'map(.id) | unique | sort' "$trusted_records_file")"
+
+            jq -s -e \
+              --arg tag "$RELEASE_TAG" \
+              --argjson targets "$targets_json" \
+              --argjson assets "$baseline_assets_json" '
+              def parse_ts: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601;
+              def owner_job($name):
+                if ($name | startswith("leptoskit-devtools-")) then
+                  "build the DevTools interface"
+                else
+                  ([
+                    $targets[]
+                    | select(($name | contains("-" + . + "-" + $tag + ".")) or ($name | contains("-" + . + ".")))
+                    | "build " + .
+                  ] | .[0] // "")
+                end;
+              def run_end($r; $now_epoch):
+                [
+                  ($r.updated_at | parse_ts),
+                  (if ($r.status // "") != "completed" then $now_epoch else empty end),
+                  ($r.jobs[]? | (.completed_at // .started_at // empty) | parse_ts)
+                ] | max;
+              def job_end($j; $r; $now_epoch):
+                if (($j.completed_at // "") != "") then
+                  ($j.completed_at | parse_ts)
+                elif (($r.status // "") != "completed") then
+                  $now_epoch
+                else
+                  ($r.updated_at | parse_ts)
+                end;
+              def job_interval_ok($r; $job_name; $ts; $now_epoch):
+                ([$r.jobs[]? | select(.name == $job_name and (.started_at // "") != "")]) as $owner_jobs
+                | if ($owner_jobs | length) > 0 then
+                    any($owner_jobs[];
+                      ($ts >= ((.started_at | parse_ts) - 10))
+                      and ($ts <= (job_end(.; $r; $now_epoch) + 60))
+                    )
+                  else
+                    true
+                  end;
+              def run_covers($r; $job_name; $c; $u; $now_epoch):
+                (($r.created_at | parse_ts) - 10) as $r_start
+                | (run_end($r; $now_epoch) + 60) as $r_end
+                | ($c >= $r_start and $c <= $r_end)
+                and ($u >= $r_start and $u <= $r_end)
+                and ($job_name == "" or (job_interval_ok($r; $job_name; $c; $now_epoch) and job_interval_ok($r; $job_name; $u; $now_epoch)));
+              . as $runs
+              | (now | floor) as $now_epoch
+              | reduce $assets[] as $a (
+                  true;
+                  ($a.created_at | parse_ts) as $c
+                  | ($a.updated_at | parse_ts) as $u
+                  | owner_job($a.name) as $job_name
+                  | if any($runs[]; run_covers(.; $job_name; $c; $u; $now_epoch)) then
+                      .
+                    else
+                      error("asset \($a.name) timestamps (created=\($a.created_at), updated=\($a.updated_at)) fall outside every trusted run/job window")
+                    end
+                )
+            ' "$trusted_records_file" >/dev/null
+          fi
+
+          jq -n \
+            --arg release_tag "$RELEASE_TAG" \
+            --arg version "$VERSION" \
+            --arg revision "$REVISION" \
+            --argjson release_id "$release_id" \
+            --argjson trusted_run_ids "$trusted_run_ids_json" \
+            --argjson assets "$baseline_assets_json" \
+            '{
+              release_tag: $release_tag,
+              version: $version,
+              revision: $revision,
+              release_id: $release_id,
+              trusted_run_ids: $trusted_run_ids,
+              assets: $assets
+            }' > "$RUNNER_TEMP/release-baseline/baseline.json"
+          echo "Recorded baseline for $RELEASE_TAG (release_id=$release_id, pre-existing assets=$asset_count)."
+
+      - name: upload release baseline
+        if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-baseline
+          path: ${{ runner.temp }}/release-baseline
+          if-no-files-found: error
+
+      - name: upload tag-scoped release baseline marker
+        if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-baseline-${{ steps.version.outputs.tag }}
+          path: ${{ runner.temp }}/release-baseline
+          if-no-files-found: error
+
   # Resolve the tag once in validate, then test and build that exact commit.
   # Every publication side effect depends on both acceptance gates through devtools-ui.
   sdk-acceptance:
@@ -222,8 +975,104 @@ jobs:
       # The archive is attached to the draft release, like the binaries.
       contents: write
     outputs:
-      sha256: ${{ steps.build.outputs.sha256 }}
+      sha256: ${{ steps.existing.outputs.sha256 || steps.build.outputs.sha256 }}
     steps:
+      - name: download release baseline
+        if: inputs.dry_run != true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-baseline
+          path: ${{ runner.temp }}/release-baseline
+
+      - name: check existing devtools archive
+        id: existing
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # shellcheck source=/dev/null
+          source "$(dirname "$BASELINE_FILE")/lib.sh"
+
+          release_file="$RUNNER_TEMP/devtools-existing-release.json"
+          fetch_and_verify_draft_release "$BASELINE_FILE" "$release_file"
+
+          tarball="leptoskit-devtools-${VERSION}.tar.gz"
+          sha_file="leptoskit-devtools-${VERSION}.tar.gz.sha256"
+
+          found_count="$(jq -r --arg t "$tarball" --arg s "$sha_file" '
+            [.assets[]? | select(.name == $t or .name == $s)] | length
+          ' "$release_file")"
+
+          if [ "$found_count" = "0" ]; then
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+            echo "No pre-existing DevTools archive found on draft release $RELEASE_TAG."
+            exit 0
+          fi
+
+          if [ "$found_count" != "2" ]; then
+            echo "::error::Partial DevTools asset set on draft release $RELEASE_TAG: found $found_count/2 files."
+            exit 1
+          fi
+
+          jq -e --arg t "$tarball" --arg s "$sha_file" '
+            [
+              .assets[]?
+              | select(.name == $t or .name == $s)
+              | if (.state // "") != "uploaded" then
+                  error("asset \(.name) state is \(.state // "<empty>")")
+                elif ((.size // 0) | type) != "number" or (.size // 0) <= 0 then
+                  error("asset \(.name) has invalid size")
+                elif ((.digest // "") | test("^sha256:[0-9a-f]{64}$") | not) then
+                  error("asset \(.name) has invalid digest \(.digest // "<empty>")")
+                else . end
+            ] | length == 2
+          ' "$release_file" >/dev/null
+
+          dl_dir="$RUNNER_TEMP/devtools-existing"
+          rm -rf "$dl_dir"
+          mkdir -p "$dl_dir"
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "$tarball" \
+            --pattern "$sha_file" \
+            --dir "$dl_dir"
+
+          if [ ! -s "$dl_dir/$tarball" ] || [ ! -s "$dl_dir/$sha_file" ]; then
+            echo "::error::Downloaded DevTools assets are missing or empty."
+            exit 1
+          fi
+
+          api_tar_sha="$(jq -r --arg t "$tarball" '.assets[] | select(.name == $t) | .digest | sub("^sha256:"; "")' "$release_file")"
+          api_sha_sha="$(jq -r --arg s "$sha_file" '.assets[] | select(.name == $s) | .digest | sub("^sha256:"; "")' "$release_file")"
+          actual_tar_sha="$(sha256_file "$dl_dir/$tarball")"
+          actual_sha_sha="$(sha256_file "$dl_dir/$sha_file")"
+
+          if [ "$actual_tar_sha" != "$api_tar_sha" ]; then
+            echo "::error::DevTools archive sha256 ($actual_tar_sha) does not match release API digest ($api_tar_sha)."
+            exit 1
+          fi
+          if [ "$actual_sha_sha" != "$api_sha_sha" ]; then
+            echo "::error::DevTools checksum file sha256 ($actual_sha_sha) does not match release API digest ($api_sha_sha)."
+            exit 1
+          fi
+
+          file_sha="$(tr -d ' \t\r\n' < "$dl_dir/$sha_file")"
+          if ! [[ "$file_sha" =~ ^[0-9a-f]{64}$ ]] || [ "$file_sha" != "$actual_tar_sha" ]; then
+            echo "::error::DevTools .sha256 contents ('$file_sha') do not match archive sha256 ('$actual_tar_sha')."
+            exit 1
+          fi
+
+          {
+            echo "reuse=true"
+            echo "sha256=$actual_tar_sha"
+          } >> "$GITHUB_OUTPUT"
+          echo "Reusing verified pre-existing DevTools archive ($actual_tar_sha)."
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.validate.outputs.revision }}
@@ -270,6 +1119,7 @@ jobs:
 
       - name: build the interface and its archive
         id: build
+        if: inputs.dry_run == true || steps.existing.outputs.reuse != 'true'
         shell: bash
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -298,6 +1148,9 @@ jobs:
           set -euo pipefail
           root="$GITHUB_WORKSPACE"
           target="$(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml" | jq -r .target_directory)"
+          if [ ! -x "$target/debug/leptoskit" ]; then
+            cargo build --locked --manifest-path "$root/Cargo.toml" --package leptoskit_cli --bin leptoskit
+          fi
           rm -rf "$root/crates/leptoskit_admin_pages/dist" "$RUNNER_TEMP/admin-client"
           (cd "$root/crates/leptoskit_admin_pages" && "$target/debug/leptoskit" build --platform web --release)
           mkdir -p "$RUNNER_TEMP/admin-client"
@@ -313,17 +1166,30 @@ jobs:
           if-no-files-found: error
 
       - name: upload the interface to the draft release
-        if: inputs.dry_run != true
+        if: inputs.dry_run != true && steps.existing.outputs.reuse != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
         shell: bash
         run: |
           set -euo pipefail
+          # shellcheck source=/dev/null
+          source "$(dirname "$BASELINE_FILE")/lib.sh"
+          release_file="$RUNNER_TEMP/devtools-upload-release.json"
+          fetch_and_verify_draft_release "$BASELINE_FILE" "$release_file"
+          tarball="leptoskit-devtools-${VERSION}.tar.gz"
+          sha_file="leptoskit-devtools-${VERSION}.tar.gz.sha256"
+          if jq -e --arg t "$tarball" --arg s "$sha_file" '
+            any(.assets[]?; .name == $t or .name == $s)
+          ' "$release_file" >/dev/null; then
+            echo "::error::DevTools archive or checksum already exists on draft release; refusing to overwrite."
+            exit 1
+          fi
           gh release upload "$RELEASE_TAG" \
             "$RUNNER_TEMP/devtools/leptoskit-devtools-$VERSION.tar.gz" \
             "$RUNNER_TEMP/devtools/leptoskit-devtools-$VERSION.tar.gz.sha256" \
-            --repo "$GITHUB_REPOSITORY" --clobber
+            --repo "$GITHUB_REPOSITORY"
 
   # The binaries users install are built here, one runner per target, and uploaded straight onto
   # the draft release that the release workflow created for the tag. A release that reached the
@@ -335,7 +1201,7 @@ jobs:
     if: (inputs.adapter_backfill_revision || '') == ''
     runs-on: ${{ matrix.os }}
     # Five dist-profile (full LTO) binaries built sequentially take ~75-100 minutes on Windows and macOS runners.
-    timeout-minutes: 150
+    timeout-minutes: 300
     permissions:
       # Uploading the archives and their checksums to the draft release is this job's only write.
       contents: write
@@ -419,14 +1285,102 @@ jobs:
 
           echo "Verified: the checkout is tag $RELEASE_TAG and it is on main."
 
-      - uses: ./.github/actions/rust
+      - name: download release baseline
+        if: inputs.dry_run != true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-baseline
+          path: ${{ runner.temp }}/release-baseline
+
+      - name: plan target release recovery
+        id: recovery
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            {
+              echo "need_any=true"
+              echo "need_cli=true"
+              echo "need_cloud_platform=true"
+              echo "need_cloud_worker=true"
+              echo "need_cloud_notifications=true"
+              echo "need_cloud_control=true"
+            } >> "$GITHUB_OUTPUT"
+            echo "Dry run: planning full target build without release API queries."
+            exit 0
+          fi
+
+          if [ ! -f "$BASELINE_FILE" ]; then
+            echo "::error::Missing baseline file at $BASELINE_FILE."
+            exit 1
+          fi
+
+          # shellcheck source=/dev/null
+          source "$(dirname "$BASELINE_FILE")/lib.sh"
+
+          cat > "$RUNNER_TEMP/guard-upload.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          archive_base="${1:?usage: guard-upload.sh <archive_base>}"
+          baseline_file="${BASELINE_FILE:?BASELINE_FILE must be set}"
+          # shellcheck source=/dev/null
+          source "$(dirname "$baseline_file")/lib.sh"
+
+          runner_temp="${RUNNER_TEMP:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+          guard_upload_no_collision "$archive_base" "$baseline_file" "${runner_temp}/guard-${archive_base}.json"
+          echo "Guard verified for ${archive_base}: draft release intact, baseline preserved, no pre-existing collision."
+          EOF
+          chmod +x "$RUNNER_TEMP/guard-upload.sh"
+
+          verify_metadata_prefixes
+
+          release_file="$RUNNER_TEMP/plan-release-${TARGET}.json"
+          fetch_and_verify_draft_release "$BASELINE_FILE" "$release_file"
+          verify_target_no_strays "$release_file" "$TARGET" "$RELEASE_TAG"
+
+          dl_root="$RUNNER_TEMP/verify-existing-${TARGET}"
+          need_any=false
+          for pair in \
+            "cli:leptoskit" \
+            "cloud_platform:leptoskit-cloud-platform" \
+            "cloud_worker:leptoskit-cloud-worker" \
+            "cloud_notifications:leptoskit-cloud-notifications" \
+            "cloud_control:leptoskit-cloud-control"; do
+            key="${pair%%:*}"
+            prefix="${pair#*:}"
+            state_file="$RUNNER_TEMP/plan-state-${TARGET}-${key}.txt"
+            verify_binary_set "$release_file" "$TARGET" "$prefix" "$RELEASE_TAG" "$dl_root" "true" "$state_file"
+            state="$(cat "$state_file")"
+            if [ "$state" = "missing" ]; then
+              echo "need_${key}=true" >> "$GITHUB_OUTPUT"
+              need_any=true
+              echo "Plan [$TARGET] ${prefix}: upload needed"
+            elif [ "$state" = "complete" ]; then
+              echo "need_${key}=false" >> "$GITHUB_OUTPUT"
+              echo "Plan [$TARGET] ${prefix}: verified complete on draft release; skipping build/upload"
+            else
+              echo "::error::Unexpected verification state '$state' for $prefix on $TARGET"
+              exit 1
+            fi
+          done
+          echo "need_any=${need_any}" >> "$GITHUB_OUTPUT"
+
+      - if: inputs.dry_run == true || steps.recovery.outputs.need_any == 'true'
+        uses: ./.github/actions/rust
         with:
           targets: ${{ matrix.target }}
 
       - name: set up the cross toolchain
         # The non-musl linux targets have no runner of their own architecture here, so their C
         # linker and libraries come from the packages this action installs.
-        if: startsWith(matrix.os, 'ubuntu') && !contains(matrix.target, '-musl')
+        if: (inputs.dry_run == true || steps.recovery.outputs.need_any == 'true') && startsWith(matrix.os, 'ubuntu') && !contains(matrix.target, '-musl')
         uses: taiki-e/setup-cross-toolchain-action@12b7ad4acfa95a1476779d6c06699b96ec1691f8 # v1.42.0
         with:
           target: ${{ matrix.target }}
@@ -434,7 +1388,7 @@ jobs:
       - name: install cross
         # The musl targets build inside a container against musl rather than against the ubuntu
         # runner's glibc.
-        if: contains(matrix.target, '-musl')
+        if: (inputs.dry_run == true || steps.recovery.outputs.need_any == 'true') && contains(matrix.target, '-musl')
         uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
         with:
           tool: cross
@@ -444,7 +1398,7 @@ jobs:
         # (asg017/sqlite-vec#314). Alias them to the standard fixed-width types
         # while building this tagged source. cross needs explicit passthrough
         # for the cc crate's TARGET_CFLAGS inside its container.
-        if: contains(matrix.target, '-musl')
+        if: (inputs.dry_run == true || steps.recovery.outputs.need_any == 'true') && contains(matrix.target, '-musl')
         shell: bash
         run: |
           set -euo pipefail
@@ -454,7 +1408,7 @@ jobs:
       - name: set static crt linkage
         # A windows binary that depends on runtime DLLs present on the build runner is not
         # runnable on a machine that lacks them, so the C runtime is linked in statically.
-        if: endsWith(matrix.target, 'windows-msvc')
+        if: (inputs.dry_run == true || steps.recovery.outputs.need_any == 'true') && endsWith(matrix.target, 'windows-msvc')
         shell: bash
         run: echo "RUSTFLAGS=${RUSTFLAGS:-} -C target-feature=+crt-static" >> "$GITHUB_ENV"
 
@@ -462,7 +1416,7 @@ jobs:
         # Git Bash's minimal MSYS perl lacks Locale::Maketext::Simple required by
         # OpenSSL's Configure script. Point openssl-src at the runner's preinstalled
         # Strawberry Perl without adding Strawberry's MinGW toolchain to PATH.
-        if: endsWith(matrix.target, 'windows-msvc')
+        if: (inputs.dry_run == true || steps.recovery.outputs.need_any == 'true') && endsWith(matrix.target, 'windows-msvc')
         shell: bash
         run: |
           set -euo pipefail
@@ -474,12 +1428,34 @@ jobs:
           fi
           echo "OPENSSL_SRC_PERL=$perl_win" >> "$GITHUB_ENV"
 
+      - name: bound linker memory and build jobs for linux arm64
+        if: (inputs.dry_run == true || steps.recovery.outputs.need_any == 'true') && startsWith(matrix.target, 'aarch64-unknown-linux-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustflags="${RUSTFLAGS:-} -C link-arg=-Wl,--no-keep-memory -C link-arg=-Wl,--reduce-memory-overheads"
+          rustflags="${rustflags# }"
+          {
+            echo "RUSTFLAGS=${rustflags}"
+            echo "CARGO_BUILD_JOBS=1"
+            echo "MALLOC_ARENA_MAX=2"
+          } >> "$GITHUB_ENV"
+          passthrough="${CROSS_BUILD_ENV_PASSTHROUGH:-}"
+          for var in RUSTFLAGS CARGO_BUILD_JOBS MALLOC_ARENA_MAX; do
+            case " $passthrough " in
+              *" $var "*) ;;
+              *) passthrough="${passthrough:+$passthrough }$var" ;;
+            esac
+          done
+          echo "CROSS_BUILD_ENV_PASSTHROUGH=${passthrough}" >> "$GITHUB_ENV"
+
       - name: pre-build leptoskit binary to avoid parallel fat LTO
         # `upload binaries` passes `--bin leptoskit --bin lk`, which otherwise runs two full-LTO
         # `rustc` and linker invocations simultaneously. On 16 GB Linux runners (both gnu and musl)
         # and 7 GB macOS runners, parallel fat LTO can trigger OOM runner shutdowns or heavy swap
-        # thrashing. Building `leptoskit` first with the exact same build tool and environment lets
-        # the upload step reuse it and run LTO for `lk` alone.
+        # thrashing. Building `leptoskit` and `lk` sequentially beforehand with the exact same build
+        # tool and environment lets the upload step reuse them without parallel LTO.
+        if: inputs.dry_run == true || steps.recovery.outputs.need_cli == 'true'
         env:
           LEPTOSKIT_DEVTOOLS_UI_SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
           TARGET: ${{ matrix.target }}
@@ -490,11 +1466,28 @@ jobs:
           if [[ "$TARGET" == *-musl ]]; then
             build_tool=cross
           fi
-          "$build_tool" build --profile dist --bin leptoskit --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target "$TARGET"
+          extra_args=()
+          if [[ "$TARGET" == aarch64-unknown-linux-* ]]; then
+            extra_args+=(--jobs 1)
+          fi
+          "$build_tool" build --profile dist --bin leptoskit --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target "$TARGET" "${extra_args[@]}"
+          "$build_tool" build --profile dist --bin lk --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target "$TARGET" "${extra_args[@]}"
+
+      - name: guard cli release upload
+        if: inputs.dry_run != true && steps.recovery.outputs.need_cli == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/guard-upload.sh" "leptoskit-${TARGET}-${RELEASE_TAG}"
 
       - name: upload binaries
         # The binary embeds the hash of the interface built for this release, so
         # `leptoskit devtools fetch` can verify what it downloads.
+        if: inputs.dry_run == true || steps.recovery.outputs.need_cli == 'true'
         env:
           LEPTOSKIT_DEVTOOLS_UI_SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
         uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
@@ -521,7 +1514,19 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           checksum: sha256,sha512
 
+      - name: guard cloud_platform release upload
+        if: inputs.dry_run != true && steps.recovery.outputs.need_cloud_platform == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/guard-upload.sh" "leptoskit-cloud-platform-${TARGET}-${RELEASE_TAG}"
+
       - name: upload leptoskit-cloud-platform binary
+        if: inputs.dry_run == true || steps.recovery.outputs.need_cloud_platform == 'true'
         uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
         with:
           bin: leptoskit-cloud-platform
@@ -537,7 +1542,19 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           checksum: sha256,sha512
 
+      - name: guard cloud_worker release upload
+        if: inputs.dry_run != true && steps.recovery.outputs.need_cloud_worker == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/guard-upload.sh" "leptoskit-cloud-worker-${TARGET}-${RELEASE_TAG}"
+
       - name: upload leptoskit-cloud-worker binary
+        if: inputs.dry_run == true || steps.recovery.outputs.need_cloud_worker == 'true'
         uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
         with:
           bin: leptoskit-cloud-worker
@@ -553,7 +1570,19 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           checksum: sha256,sha512
 
+      - name: guard cloud_notifications release upload
+        if: inputs.dry_run != true && steps.recovery.outputs.need_cloud_notifications == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/guard-upload.sh" "leptoskit-cloud-notifications-${TARGET}-${RELEASE_TAG}"
+
       - name: upload leptoskit-cloud-notifications binary
+        if: inputs.dry_run == true || steps.recovery.outputs.need_cloud_notifications == 'true'
         uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
         with:
           bin: leptoskit-cloud-notifications
@@ -569,7 +1598,19 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           checksum: sha256,sha512
 
+      - name: guard cloud_control release upload
+        if: inputs.dry_run != true && steps.recovery.outputs.need_cloud_control == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/guard-upload.sh" "leptoskit-cloud-control-${TARGET}-${RELEASE_TAG}"
+
       - name: upload leptoskit-cloud-control binary
+        if: inputs.dry_run == true || steps.recovery.outputs.need_cloud_control == 'true'
         uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
         with:
           bin: leptoskit-cloud-control
@@ -586,13 +1627,43 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           checksum: sha256,sha512
 
+      - name: verify target release assets
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # shellcheck source=/dev/null
+          source "$(dirname "$BASELINE_FILE")/lib.sh"
+
+          release_file="$RUNNER_TEMP/verify-final-${TARGET}.json"
+          fetch_and_verify_draft_release "$BASELINE_FILE" "$release_file"
+          verify_target_no_strays "$release_file" "$TARGET" "$RELEASE_TAG"
+
+          dl_root="$RUNNER_TEMP/verify-final-${TARGET}"
+          for prefix in \
+            leptoskit \
+            leptoskit-cloud-platform \
+            leptoskit-cloud-worker \
+            leptoskit-cloud-notifications \
+            leptoskit-cloud-control; do
+            state_file="$RUNNER_TEMP/verify-state-${TARGET}-${prefix}.txt"
+            verify_binary_set "$release_file" "$TARGET" "$prefix" "$RELEASE_TAG" "$dl_root" "false" "$state_file"
+          done
+
+          echo "Verified all release assets and baseline integrity for ${TARGET}."
+
   # Attests the provenance of every archive the matrix just uploaded. The archives are downloaded
   # back off the draft release — rather than passed between jobs — so the attestation covers
   # exactly the artifacts users will receive. Nothing was uploaded in a dry run, so there is
   # nothing to attest.
   attest-assets:
     name: attest release assets
-    needs: [validate, upload-assets]
+    needs: [validate, devtools-ui, upload-assets]
     if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -603,13 +1674,71 @@ jobs:
       # Exchanging GitHub's OIDC identity for an attestation.
       id-token: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          persist-credentials: false
+
+      - name: download release baseline
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-baseline
+          path: ${{ runner.temp }}/release-baseline
+
       - name: download the release archives
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          DEVTOOLS_SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
         run: |
           set -euo pipefail
 
+          if ! [[ "$DEVTOOLS_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid DEVTOOLS_SHA256 '$DEVTOOLS_SHA256'."
+            exit 1
+          fi
+
+          # shellcheck source=/dev/null
+          source "$(dirname "$BASELINE_FILE")/lib.sh"
+
+          release_file="$RUNNER_TEMP/attest-release.json"
+          fetch_and_verify_draft_release "$BASELINE_FILE" "$release_file"
+
+          prefixes_json="$(resolve_metadata_prefixes_json)"
+          targets_json="$(expected_targets_json)"
+          groups_json="$(build_release_groups_json "$VERSION" "$RELEASE_TAG" "$prefixes_json")"
+          expected_names_json="$(jq -cn --argjson groups "$groups_json" '[ $groups[].files[] ] | sort')"
+
+          expected_count="$(jq -r 'length' <<<"$expected_names_json")"
+          if [ "$expected_count" != "132" ]; then
+            echo "::error::Expected 132 release asset filenames, derived $expected_count."
+            exit 1
+          fi
+
+          jq -e --argjson expected_names "$expected_names_json" '
+            (.assets // []) as $live
+            | ($live | map(.name) | sort) as $live_names
+            | if ($live | length) != 132 then
+                error("expected 132 release assets, found \($live | length)")
+              elif $live_names != $expected_names then
+                error("live release asset inventory does not match expected 132 filenames")
+              else . end
+            | reduce $live[] as $a (
+                true;
+                if ($a.state // "") != "uploaded" then
+                  error("asset \($a.name) has state \($a.state // "<empty>")")
+                elif (($a.size // 0) | type) != "number" or ($a.size // 0) <= 0 then
+                  error("asset \($a.name) has invalid size")
+                elif (($a.digest // "") | test("^sha256:[0-9a-f]{64}$") | not) then
+                  error("asset \($a.name) has invalid digest \($a.digest // "<empty>")")
+                else . end
+              )
+          ' "$release_file" >/dev/null
+
           asset_dir="$RUNNER_TEMP/release-asset-attestations"
+          rm -rf "$asset_dir"
           mkdir -p "$asset_dir"
 
           gh release download "$RELEASE_TAG" \
@@ -617,16 +1746,59 @@ jobs:
             --pattern 'leptoskit-*' \
             --dir "$asset_dir"
 
-          # The pattern matching everything means the upload jobs attached no archives, and
-          # attesting an empty directory would otherwise quietly pass.
           shopt -s nullglob
           archives=("$asset_dir"/*)
-          if [ ${#archives[@]} -eq 0 ]; then
-            echo "::error::No release archives downloaded for $RELEASE_TAG."
+          if [ ${#archives[@]} -ne 132 ]; then
+            echo "::error::Expected 132 downloaded release archives for $RELEASE_TAG, found ${#archives[@]}."
             exit 1
           fi
 
-          echo "Downloaded release archives for attestation:"
+          while IFS= read -r fname; do
+            fpath="$asset_dir/$fname"
+            if [ ! -s "$fpath" ]; then
+              echo "::error::Downloaded release asset $fname is missing or empty."
+              exit 1
+            fi
+            api_sha="$(jq -r --arg n "$fname" '.assets[] | select(.name == $n) | .digest | sub("^sha256:"; "")' "$release_file" | tr -d '\r')"
+            actual_sha="$(sha256_file "$fpath")"
+            if [ "$actual_sha" != "$api_sha" ]; then
+              echo "::error::Downloaded asset $fname sha256 ($actual_sha) does not match API digest ($api_sha)."
+              exit 1
+            fi
+          done < <(jq -r '.[]' <<<"$expected_names_json")
+
+          devtools_tar="leptoskit-devtools-${VERSION}.tar.gz"
+          devtools_sha_file="leptoskit-devtools-${VERSION}.tar.gz.sha256"
+          actual_devtools_sha="$(sha256_file "$asset_dir/$devtools_tar")"
+          file_devtools_sha="$(tr -d ' \t\r\n' < "$asset_dir/$devtools_sha_file")"
+          if [ "$actual_devtools_sha" != "$DEVTOOLS_SHA256" ]; then
+            echo "::error::Downloaded DevTools archive sha256 ($actual_devtools_sha) != devtools-ui output ($DEVTOOLS_SHA256)."
+            exit 1
+          fi
+          if [ "$file_devtools_sha" != "$actual_devtools_sha" ]; then
+            echo "::error::Downloaded DevTools .sha256 ($file_devtools_sha) != archive sha256 ($actual_devtools_sha)."
+            exit 1
+          fi
+
+          mapfile -t targets < <(jq -r '.[]' <<<"$targets_json")
+          mapfile -t prefixes < <(jq -r '.[]' <<<"$prefixes_json")
+          for target in "${targets[@]}"; do
+            for prefix in "${prefixes[@]}"; do
+              base="${prefix}-${target}-${RELEASE_TAG}"
+              if [[ "$target" == *-windows-msvc ]]; then
+                verify_checksum_file sha256 "$asset_dir/${base}.sha256" "$asset_dir" "${base}.tar.gz" "${base}.zip"
+                verify_checksum_file sha512 "$asset_dir/${base}.sha512" "$asset_dir" "${base}.tar.gz" "${base}.zip"
+                verify_archive_binaries "$asset_dir/${base}.tar.gz" "$prefix" "$target"
+                verify_archive_binaries "$asset_dir/${base}.zip" "$prefix" "$target"
+              else
+                verify_checksum_file sha256 "$asset_dir/${base}.sha256" "$asset_dir" "${base}.tar.gz"
+                verify_checksum_file sha512 "$asset_dir/${base}.sha512" "$asset_dir" "${base}.tar.gz"
+                verify_archive_binaries "$asset_dir/${base}.tar.gz" "$prefix" "$target"
+              fi
+            done
+          done
+
+          echo "Verified all 132 release assets and checksums for attestation:"
           sha256sum "$asset_dir"/*
 
       - name: attest the release archives
