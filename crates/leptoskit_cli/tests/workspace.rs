@@ -230,3 +230,73 @@ fn app_and_config_symlinks_cannot_escape_the_manifest_root() {
 		);
 	}
 }
+
+#[test]
+fn cloud_project_and_domain_collisions_fail_workspace_inspection() {
+	let directory = project();
+	let manifest = directory.path().join("leptoskit.workspace.toml");
+
+	std::fs::write(
+		directory.path().join("apps/accounts/leptoskit.toml"),
+		r#"
+[app]
+name = "accounts"
+[cloud]
+project = "canvist-cloud"
+[cloud.environments.production]
+domains = ["cloud.canvist.dev"]
+"#,
+	)
+	.unwrap();
+	std::fs::write(
+		directory.path().join("apps/web/leptoskit.toml"),
+		r#"
+[app]
+name = "web"
+[cloud]
+project = "canvist-website"
+[cloud.environments.production]
+domains = ["canvist.dev"]
+"#,
+	)
+	.unwrap();
+	let report = leptoskit_cli::workspace::inspect(&manifest).unwrap();
+	assert_eq!(
+		report.applications["accounts"].cloud_project.as_deref(),
+		Some("canvist-cloud")
+	);
+	assert_eq!(
+		report.applications["web"].cloud_project.as_deref(),
+		Some("canvist-website")
+	);
+
+	// Duplicate cloud project slug fails.
+	std::fs::write(
+		directory.path().join("apps/web/leptoskit.toml"),
+		r#"
+[app]
+name = "web"
+[cloud]
+project = "canvist-cloud"
+"#,
+	)
+	.unwrap();
+	let error = leptoskit_cli::workspace::inspect(&manifest).unwrap_err();
+	assert!(error.to_string().contains("cloud.project"), "{error:#}");
+
+	// Duplicate cloud custom domain fails.
+	std::fs::write(
+		directory.path().join("apps/web/leptoskit.toml"),
+		r#"
+[app]
+name = "web"
+[cloud]
+project = "canvist-website"
+[cloud.environments.production]
+domains = ["cloud.canvist.dev"]
+"#,
+	)
+	.unwrap();
+	let error = leptoskit_cli::workspace::inspect(&manifest).unwrap_err();
+	assert!(error.to_string().contains("cloud.canvist.dev"), "{error:#}");
+}

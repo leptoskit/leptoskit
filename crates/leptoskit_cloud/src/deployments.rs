@@ -133,7 +133,8 @@ pub enum DatabaseDialect {
 pub struct ServiceFacts {
 	/// It runs elsewhere (`url` is set), so the cloud doesn't run it.
 	pub remote: bool,
-	/// It answers browsers, under `/_leptoskit/services/<name>/`.
+	/// It answers browsers, under `/_leptoskit/services/<name>/` and any
+	/// custom `routes`.
 	pub public: bool,
 	/// It is `trust = "isolated"`: third-party code that never sees the
 	/// app's cookies.
@@ -141,6 +142,10 @@ pub struct ServiceFacts {
 	/// It has `database = true`: a database of its own, on the app's
 	/// engine.
 	pub database: bool,
+	/// It has `share_database = true`: a `first-party` service sharing the
+	/// app's managed database.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub share_database: bool,
 	/// The app's server tells it who is signed in (`forward_identity`, as
 	/// `[services]` settles it). Read only for a service the cloud serves
 	/// itself: for any other, the cloud gives the app no address of it yet.
@@ -149,6 +154,19 @@ pub struct ServiceFacts {
 	/// rather than running a process for: see [`HostedService`].
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub hosted: Option<HostedService>,
+	/// Port the service listens on (`[services.<name>] port`), when set.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub port: Option<u16>,
+	/// Extra public path prefixes routed to the service (such as
+	/// `"/v1/convert"`).
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub routes: Vec<String>,
+	/// Plain environment variables declared under `[services.<name>] env`.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub env: BTreeMap<String, String>,
+	/// Connection pool cap declared under `[services.<name>] pool`.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub pool: Option<u32>,
 }
 
 /// A service the cloud serves from a component of its own, shared by every
@@ -172,9 +190,10 @@ impl HostedService {
 }
 
 /// What the CLI reports about the app beside `[cloud]`: what
-/// `leptoskit.toml` says about its database, live queries, and services.
-/// The control plane resolves `[cloud]` against these facts, and trusts
-/// them for nothing else: who may deploy, and how big, it decides itself.
+/// `leptoskit.toml` says about its database, live queries, services, port,
+/// monorepo layout, and Rust toolchain. The control plane resolves `[cloud]`
+/// against these facts, and trusts them for nothing else: who may deploy,
+/// and how big, it decides itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct AppFacts {
@@ -184,6 +203,21 @@ pub struct AppFacts {
 	pub live: bool,
 	/// `[services]`, by name.
 	pub services: BTreeMap<String, ServiceFacts>,
+	/// Port the app server listens on (`[serve] port`), when configured.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub port: Option<u16>,
+	/// App directory relative to the uploaded source archive root when packed
+	/// from a parent workspace or `[cloud] context`.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub app_dir: Option<String>,
+	/// Dockerfile path relative to the uploaded source archive root, from
+	/// `[cloud] dockerfile` or `<app_dir>/Dockerfile`.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub dockerfile: Option<String>,
+	/// Rust toolchain channel from `rust-toolchain.toml` (such as
+	/// `"1.96.0"`), when present.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub toolchain: Option<String>,
 }
 
 /// What a deployment is configured from: the `[cloud]` table of
@@ -822,7 +856,13 @@ pub async fn wake_environment(
 	project: String,
 	environment: String,
 ) -> rpc::Result<WakeResult> {
-	crate::server::deployments::wake_environment(cx, &organization, &project, &environment).await
+	Box::pin(crate::server::deployments::wake_environment(
+		cx,
+		&organization,
+		&project,
+		&environment,
+	))
+	.await
 }
 
 /// Checks a host name a client reported: at most [`MAX_HOST_LEN`] letters,

@@ -103,6 +103,9 @@ pub struct ApplicationReport {
 	pub backend: Option<bool>,
 	/// Managed image repository, when one is declared.
 	pub image: Option<String>,
+	/// `LeptosKit` Cloud project slug, when `[cloud]` declares one.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub cloud_project: Option<String>,
 	/// Declared readiness dependencies.
 	pub depends_on: Vec<String>,
 	/// Private call bindings, including variable names only.
@@ -164,6 +167,11 @@ pub fn inspect(manifest: &Path) -> Result<Report> {
 			.managed_infra()
 			.map(|infra| infra.image.clone())
 			.filter(|image| !image.is_empty());
+		let cloud_project = config
+			.cloud
+			.as_ref()
+			.and_then(|cloud| cloud.project.as_ref())
+			.map(ToString::to_string);
 		applications.insert(
 			name,
 			ApplicationReport {
@@ -174,6 +182,7 @@ pub fn inspect(manifest: &Path) -> Result<Report> {
 				render: config.app.render,
 				backend: config.build.backend,
 				image,
+				cloud_project,
 				depends_on: application.depends_on,
 				bindings: application.bindings,
 				database: config.db.map(|db| DatabaseReport {
@@ -218,6 +227,46 @@ fn check_identities(
 	name: &str,
 	config: &LeptoskitConfig,
 ) -> Result<()> {
+	if let Some(cloud) = &config.cloud {
+		let resolved = cloud
+			.resolved(config)
+			.map_err(|error| anyhow::anyhow!("applications.{name}: invalid [cloud]: {error}"))?;
+
+		if let Some(project) = &resolved.project {
+			let org = resolved
+				.organization
+				.as_ref()
+				.map_or("", leptoskit_config::cloud::Slug::as_str);
+			let key = format!("{org}/{project}");
+
+			if let Some(previous) = seen.insert(
+				("cloud.project", key),
+				format!("applications.{name}.cloud.project"),
+			) {
+				anyhow::bail!(
+					"applications.{name}.cloud.project is also owned by {previous}; independent \
+					 releases need distinct cloud projects"
+				);
+			}
+		}
+
+		for (env_name, env) in &resolved.environments {
+			for domain in &env.domains {
+				let field = format!("cloud.environments.{env_name}.domains");
+
+				if let Some(previous) = seen.insert(
+					("hostname", domain.as_str().to_ascii_lowercase()),
+					format!("applications.{name}.{field}"),
+				) {
+					anyhow::bail!(
+						"applications.{name}.{field} (`{domain}`) is also owned by {previous}; \
+						 independent releases need distinct hostnames"
+					);
+				}
+			}
+		}
+	}
+
 	let Some(declaration) = &config.infra else {
 		return Ok(());
 	};
@@ -291,7 +340,15 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
 
 		if explain {
 			for (name, app) in &report.applications {
-				println!("  {name}: {} ({})", app.path.display(), app.package);
+				if let Some(project) = &app.cloud_project {
+					println!(
+						"  {name}: {} ({}, cloud: {project})",
+						app.path.display(),
+						app.package
+					);
+				} else {
+					println!("  {name}: {} ({})", app.path.display(), app.package);
+				}
 
 				for (binding, target) in &app.bindings {
 					println!(

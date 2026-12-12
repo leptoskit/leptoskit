@@ -1083,7 +1083,7 @@ pub(crate) async fn finish(
 			.await?;
 		}
 		JobOutcome::Release(outcome) => {
-			super::deployments::release_finished(tx, &row, outcome).await?;
+			Box::pin(super::deployments::release_finished(tx, &row, outcome)).await?;
 		}
 		JobOutcome::DestroyEnvironment(DestroyOutcome::Destroyed) => {
 			// Off the cluster: the hostnames it held are free.

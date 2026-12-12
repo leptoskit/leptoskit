@@ -826,7 +826,12 @@ pub(crate) async fn reconcile(
 		(JobKind::Release, Reconciliation::Applied) => {
 			row.state = JobState::Done;
 			row.save(cx.tx()).await?;
-			super::deployments::release_finished(cx.tx(), &row, &ReleaseOutcome::Applied).await?;
+			Box::pin(super::deployments::release_finished(
+				cx.tx(),
+				&row,
+				&ReleaseOutcome::Applied,
+			))
+			.await?;
 		}
 		(JobKind::Release, Reconciliation::NotApplied { detail }) => {
 			row.state = JobState::Done;

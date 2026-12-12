@@ -98,6 +98,17 @@ pub struct CloudConfig {
 	/// or `http://` on localhost. Defaults to `https://cloud.leptoskit.dev`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub url: Option<String>,
+	/// Directory packed as the container build context, relative to the
+	/// directory holding `leptoskit.toml` (such as `"../.."` in a monorepo).
+	/// When omitted for a nested Cargo workspace crate, `lk cloud deploy`
+	/// packs from the workspace root automatically.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub context: Option<String>,
+	/// Path to the `Dockerfile` to build, relative to the build context root
+	/// (such as `"services/cloud/Dockerfile"`). Defaults to `Dockerfile` in
+	/// the app directory or build context root.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub dockerfile: Option<String>,
 	/// The database every environment gets when the app has `[db]`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub database: Option<CloudDatabase>,
@@ -264,7 +275,8 @@ pub struct ResolvedProcess {
 	pub sleep: Sleep,
 }
 
-/// A service's process, and whether it has a database of its own.
+/// A service's process, and whether it has a database of its own or shares the
+/// app's database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ResolvedService {
 	/// Size, scale, and sleep. A service sleeps exactly when `min = 0`.
@@ -272,6 +284,10 @@ pub struct ResolvedService {
 	/// Whether `[services.<name>] database = true`: the service gets a
 	/// database of its own on the app's engine.
 	pub database: bool,
+	/// Whether `[services.<name>] share_database = true`: the service shares
+	/// the app's managed Postgres database.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub share_database: bool,
 }
 
 /// The database decision for an environment.
@@ -415,6 +431,22 @@ pub enum CloudError {
 		/// What is wrong with it.
 		reason: &'static str,
 	},
+	/// `context` isn't a usable relative directory path.
+	#[error("cloud.context `{path}` {reason}")]
+	Context {
+		/// The path as written.
+		path: String,
+		/// What is wrong with it.
+		reason: &'static str,
+	},
+	/// `dockerfile` isn't a usable relative path inside the build context.
+	#[error("cloud.dockerfile `{path}` {reason}")]
+	Dockerfile {
+		/// The path as written.
+		path: String,
+		/// What is wrong with it.
+		reason: &'static str,
+	},
 	/// A domain isn't a usable hostname.
 	#[error("cloud.environments.{environment}.domains: {error}")]
 	Domain {
@@ -447,6 +479,24 @@ pub enum CloudError {
 	/// `[cloud.database]` without `[db]`.
 	#[error("[cloud.database] places the app's database, but the app has no [db] table")]
 	DatabaseWithoutDb,
+	/// A service asks to share the app's database when the app has no `[db]`.
+	#[error(
+		"services.{service}.share_database = true asks to share the app's database, but the app \
+		 has no [db] table"
+	)]
+	SharedDatabaseWithoutDb {
+		/// The service named.
+		service: String,
+	},
+	/// A service asks to share a SQLite database.
+	#[error(
+		"services.{service}.share_database = true can't share a SQLite database across processes; \
+		 switch [db] to Postgres, or remove share_database"
+	)]
+	SqliteSharedDatabase {
+		/// The service named.
+		service: String,
+	},
 	/// A dedicated instance for a SQLite database.
 	#[error(
 		r#"cloud.database.size = "{size}" is a dedicated Postgres instance, but [db] dialect = "sqlite" keeps the database in a file on the app's volume; leave size out, or switch to Postgres"#
@@ -495,6 +545,14 @@ impl CloudConfig {
 
 		if let Some(url) = &self.url {
 			check_url(url)?;
+		}
+
+		if let Some(context) = &self.context {
+			check_context(context)?;
+		}
+
+		if let Some(dockerfile) = &self.dockerfile {
+			check_dockerfile(dockerfile)?;
 		}
 
 		let mut storage = BTreeMap::new();
@@ -732,6 +790,23 @@ impl Facts<'_> {
 			let min = placed.min.unwrap_or(app.min().min(1));
 			let scale = scale(&at, min, placed.max)?;
 			let database = declared.database == Some(true);
+			let share_database = declared.share_database == Some(true);
+
+			if share_database {
+				match self.database {
+					ResolvedDatabase::None => {
+						return Err(CloudError::SharedDatabaseWithoutDb {
+							service: name.clone(),
+						});
+					}
+					ResolvedDatabase::Sqlite { .. } => {
+						return Err(CloudError::SqliteSharedDatabase {
+							service: name.clone(),
+						});
+					}
+					ResolvedDatabase::Postgres { .. } => {}
+				}
+			}
 
 			if database && engine == DbDialect::Sqlite && scale.max() > 1 {
 				return Err(CloudError::SqliteReplicas {
@@ -749,6 +824,7 @@ impl Facts<'_> {
 						sleep: Sleep::for_min(min),
 					},
 					database,
+					share_database,
 				},
 			);
 		}
@@ -790,6 +866,76 @@ fn live_signal(app: &LeptoskitConfig) -> Option<&'static str> {
 	}
 
 	None
+}
+
+/// A relative build context directory path, such as `"."` or `"../.."`.
+fn check_context(written: &str) -> Result<(), CloudError> {
+	let problem = |reason| {
+		Err(CloudError::Context {
+			path: written.to_owned(),
+			reason,
+		})
+	};
+
+	if written.is_empty() {
+		return problem("must not be empty");
+	}
+
+	if written.starts_with('/')
+		|| written
+			.as_bytes()
+			.get(1)
+			.is_some_and(|second| *second == b':')
+	{
+		return problem("must be a relative path, such as `../..`");
+	}
+
+	if written.contains(['\\', '\0']) || written.chars().any(char::is_control) {
+		return problem("must use forward slashes and contain no control characters");
+	}
+
+	if written.ends_with('/') || written.split('/').any(str::is_empty) {
+		return problem("must not have leading, trailing, or repeated slashes");
+	}
+
+	Ok(())
+}
+
+/// A relative Dockerfile path inside the build context, such as
+/// `"services/cloud/Dockerfile"`.
+fn check_dockerfile(written: &str) -> Result<(), CloudError> {
+	let problem = |reason| {
+		Err(CloudError::Dockerfile {
+			path: written.to_owned(),
+			reason,
+		})
+	};
+
+	if written.is_empty() {
+		return problem("must not be empty");
+	}
+
+	if written.starts_with('/')
+		|| written
+			.as_bytes()
+			.get(1)
+			.is_some_and(|second| *second == b':')
+	{
+		return problem("must be a relative path inside the build context");
+	}
+
+	if written.contains(['\\', ',', '\0']) || written.chars().any(char::is_control) {
+		return problem("must use forward slashes and contain no commas or control characters");
+	}
+
+	if written
+		.split('/')
+		.any(|segment| segment.is_empty() || segment == "." || segment == "..")
+	{
+		return problem("must stay inside the build context without `.`, `..`, or empty segments");
+	}
+
+	Ok(())
 }
 
 /// A cloud's address: `https://`, or `http://` on localhost, with a host and

@@ -661,3 +661,66 @@ public = true
 	let (error, _) = problem("[cloud.storage.buckets.uploads]\nmax_size_gb = 0\n");
 	assert!(matches!(error, CloudError::BucketSize { .. }));
 }
+
+#[test]
+fn context_dockerfile_and_shared_database_validate() {
+	let cloud = resolved(
+		r#"
+[db]
+dialect = "postgres"
+
+[services.convert]
+package = "canvist_cloud"
+port = 8081
+public = true
+routes = ["/v1/convert"]
+share_database = true
+
+[cloud]
+project = "canvist-cloud"
+context = "../.."
+dockerfile = "services/cloud/Dockerfile"
+"#,
+	);
+	let convert = environment(&cloud, "production").services["convert"];
+	assert!(!convert.database);
+	assert!(convert.share_database);
+
+	for bad_context in ["", "/abs", r"a\b", "../foo/"] {
+		let (error, _) = problem(&format!("[cloud]\ncontext = '{bad_context}'\n"));
+		assert!(
+			matches!(error, CloudError::Context { .. }),
+			"{bad_context}: {error}"
+		);
+	}
+
+	for bad_dockerfile in [
+		"",
+		"/abs/Dockerfile",
+		"../Dockerfile",
+		"./Dockerfile",
+		"a,b/Dockerfile",
+	] {
+		let (error, _) = problem(&format!("[cloud]\ndockerfile = '{bad_dockerfile}'\n"));
+		assert!(
+			matches!(error, CloudError::Dockerfile { .. }),
+			"{bad_dockerfile}: {error}"
+		);
+	}
+
+	let (error, _) = problem(
+		"[services.convert]\npackage = \"svc\"\nshare_database = true\n[cloud]\nproject = \"notes\"\n",
+	);
+	assert!(
+		matches!(error, CloudError::SharedDatabaseWithoutDb { .. }),
+		"{error}"
+	);
+
+	let (error, _) = problem(
+		"[db]\ndialect = \"sqlite\"\n[services.convert]\npackage = \"svc\"\nshare_database = true\n[cloud]\nproject = \"notes\"\n",
+	);
+	assert!(
+		matches!(error, CloudError::SqliteSharedDatabase { .. }),
+		"{error}"
+	);
+}

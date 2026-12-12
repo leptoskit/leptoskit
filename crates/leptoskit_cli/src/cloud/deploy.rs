@@ -4,6 +4,7 @@
 use std::io::IsTerminal as _;
 use std::io::Write as _;
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -42,9 +43,186 @@ use super::write_link;
 /// How often a followed deployment or log stream polls the control plane.
 const POLL: Duration = Duration::from_secs(2);
 
+/// Resolved monorepo build layout for an app being deployed to `LeptosKit`
+/// Cloud.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BuildLayout {
+	/// Directory packed into the source archive (either the app root, the
+	/// explicit `[cloud] context`, or the enclosing Cargo workspace root).
+	pub context_root: PathBuf,
+	/// App directory relative to `context_root` (POSIX `/`-separated), when
+	/// nested inside a parent build context.
+	pub app_dir: Option<String>,
+	/// Dockerfile path relative to `context_root`, from `[cloud] dockerfile`
+	/// or `<app_dir>/Dockerfile`.
+	pub dockerfile: Option<String>,
+	/// Rust toolchain channel from `rust-toolchain.toml` / `rust-toolchain`.
+	pub toolchain: Option<String>,
+}
+
+/// Resolves the build context, relative app directory, Dockerfile path, and
+/// Rust toolchain for `root` (the directory holding `leptoskit.toml`).
+pub(crate) fn resolve_build_layout(root: &Path, config: &LeptoskitConfig) -> Result<BuildLayout> {
+	let app_root = root
+		.canonicalize()
+		.with_context(|| format!("Could not resolve project root {}", root.display()))?;
+	let cloud = config.cloud.as_ref();
+
+	let context_root = if let Some(raw_context) = cloud.and_then(|c| c.context.as_deref()) {
+		let candidate = app_root.join(raw_context).canonicalize().with_context(|| {
+			format!(
+				"Could not resolve [cloud].context `{raw_context}` relative to {}",
+				app_root.display()
+			)
+		})?;
+		if !candidate.is_dir() {
+			bail!("[cloud].context `{raw_context}` is not a directory.");
+		}
+		if !app_root.starts_with(&candidate) {
+			bail!(
+				"[cloud].context `{raw_context}` must contain the directory holding \
+				 leptoskit.toml."
+			);
+		}
+		candidate
+	} else {
+		find_cargo_workspace_root(&app_root).unwrap_or_else(|| app_root.clone())
+	};
+
+	let rel_app = app_root
+		.strip_prefix(&context_root)
+		.context("App directory must stay inside build context.")?;
+	let app_dir = posix_relative_path(rel_app)?;
+
+	let dockerfile = if let Some(raw_dockerfile) = cloud.and_then(|c| c.dockerfile.as_deref()) {
+		let candidate = context_root.join(raw_dockerfile);
+		let meta = std::fs::symlink_metadata(&candidate).with_context(|| {
+			format!(
+				"[cloud].dockerfile `{raw_dockerfile}` does not exist under build context {}",
+				context_root.display()
+			)
+		})?;
+		if !meta.file_type().is_file() {
+			bail!("[cloud].dockerfile `{raw_dockerfile}` must be a regular file, not a symlink.");
+		}
+		let canonical = candidate.canonicalize().with_context(|| {
+			format!("Could not canonicalize [cloud].dockerfile `{raw_dockerfile}`")
+		})?;
+		if !canonical.starts_with(&context_root) {
+			bail!("[cloud].dockerfile `{raw_dockerfile}` escapes the build context.");
+		}
+		Some(raw_dockerfile.to_owned())
+	} else if let Some(dir) = &app_dir {
+		let candidate = app_root.join("Dockerfile");
+		std::fs::symlink_metadata(&candidate)
+			.is_ok_and(|meta| meta.file_type().is_file())
+			.then(|| format!("{dir}/Dockerfile"))
+	} else {
+		None
+	};
+
+	let toolchain = detect_rust_toolchain(&app_root).or_else(|| {
+		(context_root != app_root)
+			.then(|| detect_rust_toolchain(&context_root))
+			.flatten()
+	});
+
+	Ok(BuildLayout {
+		context_root,
+		app_dir,
+		dockerfile,
+		toolchain,
+	})
+}
+
+fn posix_relative_path(relative: &Path) -> Result<Option<String>> {
+	let mut parts = Vec::new();
+	for component in relative.components() {
+		match component {
+			std::path::Component::CurDir => {}
+			std::path::Component::Normal(part) => {
+				let segment = part
+					.to_str()
+					.context("App directory path relative to build context must be UTF-8.")?;
+				parts.push(segment);
+			}
+			_ => bail!("App directory path relative to build context must be a plain sub-path."),
+		}
+	}
+	if parts.is_empty() {
+		Ok(None)
+	} else {
+		Ok(Some(parts.join("/")))
+	}
+}
+
+fn cargo_manifest_has_workspace(path: &Path) -> bool {
+	let Ok(raw) = std::fs::read_to_string(path) else {
+		return false;
+	};
+	toml::from_str::<toml::Value>(&raw).is_ok_and(|value| value.get("workspace").is_some())
+}
+
+fn find_cargo_workspace_root(app_root: &Path) -> Option<PathBuf> {
+	let own_manifest = app_root.join("Cargo.toml");
+	if !own_manifest.is_file() || cargo_manifest_has_workspace(&own_manifest) {
+		return None;
+	}
+
+	for ancestor in app_root.ancestors().skip(1) {
+		let manifest = ancestor.join("Cargo.toml");
+		if manifest.is_file() && cargo_manifest_has_workspace(&manifest) {
+			return ancestor.canonicalize().ok();
+		}
+		if ancestor.join(".git").exists() {
+			break;
+		}
+	}
+
+	None
+}
+
+fn detect_rust_toolchain(dir: &Path) -> Option<String> {
+	let raw = if let Ok(contents) = std::fs::read_to_string(dir.join("rust-toolchain.toml")) {
+		toml::from_str::<toml::Value>(&contents)
+			.ok()?
+			.get("toolchain")?
+			.get("channel")?
+			.as_str()?
+			.trim()
+			.to_owned()
+	} else if let Ok(contents) = std::fs::read_to_string(dir.join("rust-toolchain")) {
+		contents
+			.lines()
+			.map(str::trim)
+			.find(|line| !line.is_empty() && !line.starts_with('#'))?
+			.to_owned()
+	} else {
+		return None;
+	};
+
+	let valid = !raw.is_empty()
+		&& raw.len() <= leptoskit_cloud::release::MAX_TOOLCHAIN_LEN
+		&& raw
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'));
+	valid.then_some(raw)
+}
+
 /// Derives control-plane [`AppFacts`] from a loaded `leptoskit.toml`.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn app_facts(config: &LeptoskitConfig) -> AppFacts {
+	app_facts_with_layout(config, None)
+}
+
+/// Derives control-plane [`AppFacts`] from a loaded `leptoskit.toml` and an
+/// optional resolved monorepo [`BuildLayout`].
+#[must_use]
+pub(crate) fn app_facts_with_layout(
+	config: &LeptoskitConfig,
+	layout: Option<&BuildLayout>,
+) -> AppFacts {
 	let database = config.db.as_ref().map(|db| match db.dialect {
 		DbDialect::Sqlite => DatabaseDialect::Sqlite,
 		DbDialect::Postgres => DatabaseDialect::Postgres,
@@ -66,11 +244,16 @@ pub(crate) fn app_facts(config: &LeptoskitConfig) -> AppFacts {
 					public: service.public.unwrap_or(false),
 					isolated: service.trust == Some(leptoskit_config::ServiceTrust::Isolated),
 					database: service.database.unwrap_or(false),
+					share_database: service.share_database.unwrap_or(false),
 					// As `[services]` settles it; a table that doesn't
 					// resolve is refused when the app is built.
 					forward_identity: ResolvedService::merge(name, service, None)
 						.is_ok_and(|resolved| resolved.forward_identity),
 					hosted: hosted(service),
+					port: service.port,
+					routes: service.routes.clone().unwrap_or_default(),
+					env: service.env.clone(),
+					pool: service.pool,
 				},
 			)
 		})
@@ -79,6 +262,10 @@ pub(crate) fn app_facts(config: &LeptoskitConfig) -> AppFacts {
 		database,
 		live,
 		services,
+		port: Some(config.serve.port),
+		app_dir: layout.and_then(|resolved| resolved.app_dir.clone()),
+		dockerfile: layout.and_then(|resolved| resolved.dockerfile.clone()),
+		toolchain: layout.and_then(|resolved| resolved.toolchain.clone()),
 	}
 }
 
@@ -121,11 +308,12 @@ fn local_hostname() -> Option<String> {
 
 /// Estimates cost and shows the resolved release plan without deploying.
 pub(super) fn estimate(args: &CloudArgs, context: &Context) -> Result<Value> {
-	let (full_config, _root) = load_full_config(context)?;
+	let (full_config, root) = load_full_config(context)?;
 	let cloud = full_config.cloud.clone().unwrap_or_default();
 	let resolved = cloud
 		.resolved(&full_config)
 		.map_err(|error| anyhow::anyhow!("Invalid [cloud] configuration: {error}"))?;
+	let layout = resolve_build_layout(root, &full_config).ok();
 
 	let project = args
 		.project
@@ -144,7 +332,7 @@ pub(super) fn estimate(args: &CloudArgs, context: &Context) -> Result<Value> {
 			environment,
 			config: Some(DeployConfig {
 				cloud: cloud.clone(),
-				app: app_facts(&full_config),
+				app: app_facts_with_layout(&full_config, layout.as_ref()),
 			}),
 			rollback_to: None,
 		}) {
@@ -175,6 +363,8 @@ pub(super) fn launch(
 	cloud
 		.resolved(&full_config)
 		.map_err(|error| anyhow::anyhow!("Invalid [cloud] configuration: {error}"))?;
+	let layout = resolve_build_layout(root, &full_config)?;
+	refuse_root(&layout.context_root)?;
 
 	let organization = context.organization(args)?;
 	let personal = context
@@ -241,7 +431,7 @@ pub(super) fn launch(
 	let env_name = environment(args);
 	let deploy_config = DeployConfig {
 		cloud,
-		app: app_facts(&full_config),
+		app: app_facts_with_layout(&full_config, Some(&layout)),
 	};
 
 	let preview = context
@@ -290,7 +480,7 @@ pub(super) fn launch(
 	ship(
 		args,
 		context,
-		root,
+		&layout,
 		&organization,
 		&project_slug,
 		&env_name,
@@ -307,18 +497,20 @@ pub(super) fn deploy(args: &CloudArgs, context: &Context, detach: bool) -> Resul
 	cloud
 		.resolved(&full_config)
 		.map_err(|error| anyhow::anyhow!("Invalid [cloud] configuration: {error}"))?;
+	let layout = resolve_build_layout(root, &full_config)?;
+	refuse_root(&layout.context_root)?;
 	let organization = context.organization(args)?;
 	let project = context.project(args)?;
 	let env_name = environment(args);
 	let deploy_config = DeployConfig {
 		cloud,
-		app: app_facts(&full_config),
+		app: app_facts_with_layout(&full_config, Some(&layout)),
 	};
 
 	ship(
 		args,
 		context,
-		root,
+		&layout,
 		&organization,
 		&project,
 		&env_name,
@@ -334,7 +526,7 @@ pub(super) fn deploy(args: &CloudArgs, context: &Context, detach: bool) -> Resul
 fn ship(
 	args: &CloudArgs,
 	context: &Context,
-	root: &Path,
+	layout: &BuildLayout,
 	organization: &str,
 	project: &str,
 	env_name: &str,
@@ -342,8 +534,12 @@ fn ship(
 	detach: bool,
 ) -> Result<Value> {
 	announce(args, organization, project, env_name, "Deploying");
-	let packed = archive::pack(root, &archive::PackOptions::default())
-		.map_err(|error| anyhow::anyhow!("Could not pack the project: {error}."))?;
+	let packed = archive::pack_with_app_ignore(
+		&layout.context_root,
+		layout.app_dir.as_deref(),
+		&archive::PackOptions::default(),
+	)
+	.map_err(|error| anyhow::anyhow!("Could not pack the project: {error}."))?;
 	if !args.json {
 		anstream::eprintln!(
 			"Packed {} files ({} bytes) as {}.",
@@ -600,5 +796,86 @@ url = "https://api.example.com"
 		let external = facts.services.get("external").expect("external service");
 		assert!(external.remote);
 		assert!(!external.public);
+	}
+
+	#[test]
+	fn resolve_build_layout_handles_explicit_context_and_workspace_auto_detection() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		std::fs::write(
+			root.join("Cargo.toml"),
+			"[workspace]\nmembers = [\"services/cloud\"]\n",
+		)
+		.unwrap();
+		std::fs::write(
+			root.join("rust-toolchain.toml"),
+			"[toolchain]\nchannel = \"1.96.0\"\n",
+		)
+		.unwrap();
+
+		let cloud_dir = root.join("services/cloud");
+		std::fs::create_dir_all(&cloud_dir).unwrap();
+		std::fs::write(
+			cloud_dir.join("Cargo.toml"),
+			"[package]\nname = \"canvist_cloud\"\nversion = \"0.1.0\"\n",
+		)
+		.unwrap();
+		std::fs::write(cloud_dir.join("Dockerfile"), "FROM scratch\n").unwrap();
+
+		// Implicit Cargo workspace detection + nested Dockerfile + root toolchain.
+		let auto_cfg = LeptoskitConfig::from_toml(
+			r#"
+schema_version = 0
+[app]
+name = "canvist_cloud"
+[serve]
+port = 8080
+[cloud]
+project = "canvist-cloud"
+"#,
+			&cloud_dir,
+		)
+		.unwrap();
+		let auto_layout = resolve_build_layout(&cloud_dir, &auto_cfg).unwrap();
+		assert_eq!(auto_layout.context_root, root.canonicalize().unwrap());
+		assert_eq!(auto_layout.app_dir.as_deref(), Some("services/cloud"));
+		assert_eq!(
+			auto_layout.dockerfile.as_deref(),
+			Some("services/cloud/Dockerfile")
+		);
+		assert_eq!(auto_layout.toolchain.as_deref(), Some("1.96.0"));
+
+		let facts = app_facts_with_layout(&auto_cfg, Some(&auto_layout));
+		assert_eq!(facts.port, Some(8080));
+		assert_eq!(facts.app_dir.as_deref(), Some("services/cloud"));
+		assert_eq!(
+			facts.dockerfile.as_deref(),
+			Some("services/cloud/Dockerfile")
+		);
+		assert_eq!(facts.toolchain.as_deref(), Some("1.96.0"));
+
+		// Explicit `[cloud]` context + dockerfile for a non-Cargo app (e.g. website).
+		let web_dir = root.join("website");
+		std::fs::create_dir_all(&web_dir).unwrap();
+		std::fs::write(web_dir.join("Dockerfile"), "FROM caddy:alpine\n").unwrap();
+		let web_cfg = LeptoskitConfig::from_toml(
+			r#"
+schema_version = 0
+[app]
+name = "canvist-website"
+[serve]
+port = 8080
+[cloud]
+project = "canvist-website"
+context = ".."
+dockerfile = "website/Dockerfile"
+"#,
+			&web_dir,
+		)
+		.unwrap();
+		let web_layout = resolve_build_layout(&web_dir, &web_cfg).unwrap();
+		assert_eq!(web_layout.context_root, root.canonicalize().unwrap());
+		assert_eq!(web_layout.app_dir.as_deref(), Some("website"));
+		assert_eq!(web_layout.dockerfile.as_deref(), Some("website/Dockerfile"));
 	}
 }
