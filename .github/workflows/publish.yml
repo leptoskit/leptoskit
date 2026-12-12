@@ -200,20 +200,43 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release-baseline"
           cat > "$RUNNER_TEMP/release-baseline/lib.sh" <<'EOF'
           # shellcheck shell=bash
-          sha256_file() {
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "$1" | tr -d '\r' | awk '{print $1}'
+          normalize_tool_path() {
+            local path="$1"
+            if command -v cygpath >/dev/null 2>&1; then
+              cygpath -u "$path"
             else
-              shasum -a 256 "$1" | tr -d '\r' | awk '{print $1}'
+              printf '%s\n' "$path"
             fi
           }
 
-          sha512_file() {
-            if command -v sha512sum >/dev/null 2>&1; then
-              sha512sum "$1" | tr -d '\r' | awk '{print $1}'
+          sha256_file() {
+            local file digest
+            file="$(normalize_tool_path "$1")" || return 1
+            if command -v sha256sum >/dev/null 2>&1; then
+              digest="$(sha256sum < "$file" | tr -d '\r' | awk '{print tolower($1)}')" || return 1
             else
-              shasum -a 512 "$1" | tr -d '\r' | awk '{print $1}'
+              digest="$(shasum -a 256 < "$file" | tr -d '\r' | awk '{print tolower($1)}')" || return 1
             fi
+            if ! [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Unexpected sha256 output for $1: '$digest'" >&2
+              return 1
+            fi
+            printf '%s\n' "$digest"
+          }
+
+          sha512_file() {
+            local file digest
+            file="$(normalize_tool_path "$1")" || return 1
+            if command -v sha512sum >/dev/null 2>&1; then
+              digest="$(sha512sum < "$file" | tr -d '\r' | awk '{print tolower($1)}')" || return 1
+            else
+              digest="$(shasum -a 512 < "$file" | tr -d '\r' | awk '{print tolower($1)}')" || return 1
+            fi
+            if ! [[ "$digest" =~ ^[0-9a-f]{128}$ ]]; then
+              echo "::error::Unexpected sha512 output for $1: '$digest'" >&2
+              return 1
+            fi
+            printf '%s\n' "$digest"
           }
 
           expected_targets_json() {
@@ -462,17 +485,27 @@ jobs:
 
           list_archive_entries() {
             local archive="$1"
-            case "$archive" in
+            local archive_path archive_dir archive_name raw_entries
+            archive_path="$(normalize_tool_path "$archive")" || return 1
+            archive_dir="$(dirname "$archive_path")"
+            archive_dir="${archive_dir:-.}"
+            archive_name="$(basename "$archive_path")"
+
+            case "$archive_name" in
               *.tar.gz)
-                tar -tzf "$archive" | tr -d '\r' | sed -e 's|^\./||' -e '/^$/d'
+                raw_entries="$(cd "$archive_dir" && tar -tzf "$archive_name")" || return 1
+                printf '%s\n' "$raw_entries" | tr -d '\r' | sed -e 's|\\|/|g' -e 's|^\./||' -e '/^$/d'
                 ;;
               *.zip)
                 if command -v unzip >/dev/null 2>&1; then
-                  unzip -Z1 "$archive" | tr -d '\r' | sed -e 's|^\./||' -e '/^$/d'
+                  raw_entries="$(cd "$archive_dir" && unzip -Z1 "$archive_name")" || return 1
+                  printf '%s\n' "$raw_entries" | tr -d '\r' | sed -e 's|\\|/|g' -e 's|^\./||' -e '/^$/d'
                 elif command -v 7z >/dev/null 2>&1; then
-                  7z l -slt "$archive" | tr -d '\r' | awk '/^----------$/{in_entries=1; next} in_entries && /^Path = /{print substr($0, 8)}' | sed -e 's|^\./||' -e '/^$/d'
+                  raw_entries="$(cd "$archive_dir" && 7z l -slt "$archive_name")" || return 1
+                  printf '%s\n' "$raw_entries" | tr -d '\r' | awk '/^----------$/{in_entries=1; next} in_entries && /^Path = /{print substr($0, 8)}' | sed -e 's|\\|/|g' -e 's|^\./||' -e '/^$/d'
                 else
-                  tar -tf "$archive" | tr -d '\r' | sed -e 's|^\./||' -e '/^$/d'
+                  raw_entries="$(cd "$archive_dir" && tar -tf "$archive_name")" || return 1
+                  printf '%s\n' "$raw_entries" | tr -d '\r' | sed -e 's|\\|/|g' -e 's|^\./||' -e '/^$/d'
                 fi
                 ;;
               *)
