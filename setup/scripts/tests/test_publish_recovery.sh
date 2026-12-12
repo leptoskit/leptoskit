@@ -557,6 +557,29 @@ jq -e '.release_id == 9500 and (.assets | length) == 96 and .trusted_run_ids == 
 	"$partial_rt/release-baseline/baseline.json" >/dev/null || fail "partial baseline.json mismatch"
 pass "partial baseline.json captures all 96 pre-existing assets and trusted run"
 
+partial_96_state="$work/state-partial-96"
+cp -R "$partial_state" "$partial_96_state"
+
+# Positive job-window check: when all owning jobs are present and match asset timestamps, validate passes
+job_window_ok_state="$work/state-job-window-ok"
+cp -R "$partial_96_state" "$job_window_ok_state"
+cat >"$job_window_ok_state/jobs-48987889355-1.json" <<'EOF'
+{
+  "jobs": [
+    {"name": "validate", "conclusion": "success", "started_at": "2026-12-10T10:00:05Z", "completed_at": "2026-12-10T10:02:00Z"},
+    {"name": "build the DevTools interface", "conclusion": "success", "started_at": "2026-12-10T10:04:00Z", "completed_at": "2026-12-10T10:08:00Z"},
+    {"name": "build x86_64-unknown-linux-gnu", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build x86_64-unknown-linux-musl", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build x86_64-pc-windows-msvc", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build aarch64-pc-windows-msvc", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build x86_64-apple-darwin", "conclusion": "success", "started_at": "2026-12-10T10:18:00Z", "completed_at": "2026-12-10T10:25:00Z"},
+    {"name": "build aarch64-apple-darwin", "conclusion": "success", "started_at": "2026-12-10T10:18:00Z", "completed_at": "2026-12-10T10:25:00Z"}
+  ]
+}
+EOF
+expect_success "validate baseline accepts partial release when all owning job windows match" \
+	run_step "$steps_dir/validate_baseline.sh" "$job_window_ok_state" "$work/rt-jobwin-ok"
+
 # Check Condition B trusted run (workflow_dispatch on main with validate success + release-baseline-$RELEASE_TAG artifact)
 cond_b_state="$work/state-cond-b"
 cond_b_rt="$work/rt-cond-b"
@@ -923,7 +946,9 @@ expect_failure "validate rejects asset created in run 1 and updated in run 2" "o
 
 # Asset timestamp outside its completed owning job interval even while run is in_progress
 job_window_state="$work/state-job-window"
-cp -R "$partial_state" "$job_window_state"
+cp -R "$partial_96_state" "$job_window_state"
+jq '.workflow_runs[0].status = "in_progress"' "$job_window_state/runs.json" >"$job_window_state/runs.json.tmp"
+mv "$job_window_state/runs.json.tmp" "$job_window_state/runs.json"
 cat >"$job_window_state/jobs-48987889355-1.json" <<'EOF'
 {
   "jobs": [
@@ -941,8 +966,38 @@ jq '
   )
 ' "$job_window_state/release.json" >"$job_window_state/release.json.tmp"
 mv "$job_window_state/release.json.tmp" "$job_window_state/release.json"
-expect_failure "validate rejects asset outside completed owning job interval" "outside every trusted run/job window" \
+expect_failure "validate rejects asset outside completed owning job interval" \
+	"asset leptoskit-devtools-0.5.0.tar.gz timestamps (created=2026-12-10T10:25:00Z, updated=2026-12-10T10:25:00Z) fall outside every trusted run/job window" \
 	run_step "$steps_dir/validate_baseline.sh" "$job_window_state" "$work/rt-jobwin"
+
+# Non-DevTools binary asset outside its completed owning job interval (while inside run and another target's job window)
+job_window_nondt_state="$work/state-job-window-nondt"
+cp -R "$partial_96_state" "$job_window_nondt_state"
+jq '.workflow_runs[0].status = "in_progress"' "$job_window_nondt_state/runs.json" >"$job_window_nondt_state/runs.json.tmp"
+mv "$job_window_nondt_state/runs.json.tmp" "$job_window_nondt_state/runs.json"
+cat >"$job_window_nondt_state/jobs-48987889355-1.json" <<'EOF'
+{
+  "jobs": [
+    {"name": "validate", "conclusion": "success", "started_at": "2026-12-10T10:00:05Z", "completed_at": "2026-12-10T10:02:00Z"},
+    {"name": "build the DevTools interface", "conclusion": "success", "started_at": "2026-12-10T10:04:00Z", "completed_at": "2026-12-10T10:08:00Z"},
+    {"name": "build x86_64-unknown-linux-gnu", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build aarch64-pc-windows-msvc", "conclusion": "success", "started_at": "2026-12-10T10:20:00Z", "completed_at": "2026-12-10T10:30:00Z"}
+  ]
+}
+EOF
+jq --arg tag "$RELEASE_TAG" '
+  .assets |= map(
+    if (.name | contains("-aarch64-pc-windows-msvc-")) then
+      .createdAt = "2026-12-10T10:22:00Z" | .updatedAt = "2026-12-10T10:22:00Z"
+    elif .name == ("leptoskit-x86_64-unknown-linux-gnu-" + $tag + ".tar.gz") then
+      .createdAt = "2026-12-10T10:25:00Z" | .updatedAt = "2026-12-10T10:25:00Z"
+    else . end
+  )
+' "$job_window_nondt_state/release.json" >"$job_window_nondt_state/release.json.tmp"
+mv "$job_window_nondt_state/release.json.tmp" "$job_window_nondt_state/release.json"
+expect_failure "validate rejects non-DevTools asset outside completed owning job interval" \
+	"asset leptoskit-x86_64-unknown-linux-gnu-${RELEASE_TAG}.tar.gz timestamps (created=2026-12-10T10:25:00Z, updated=2026-12-10T10:25:00Z) fall outside every trusted run/job window" \
+	run_step "$steps_dir/validate_baseline.sh" "$job_window_nondt_state" "$work/rt-jobwin-nondt"
 
 # 3h. Overwrite/race detection (baseline asset ID/digest mutation & pre-upload race)
 mutated_id_state="$work/state-mutated-id"

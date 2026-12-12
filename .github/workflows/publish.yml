@@ -852,10 +852,10 @@ jobs:
                   "build the DevTools interface"
                 else
                   ([
-                    $targets[]
-                    | select(($name | contains("-" + . + "-" + $tag + ".")) or ($name | contains("-" + . + ".")))
-                    | "build " + .
-                  ] | .[0] // "")
+                    $targets[] as $t
+                    | select(($name | contains("-" + $t + "-" + $tag + ".")) or ($name | contains("-" + $t + ".")))
+                    | "build " + $t
+                  ] | .[0] // error("could not map asset \($name) to an owning job"))
                 end;
               def run_end($r; $now_epoch):
                 [
@@ -886,7 +886,7 @@ jobs:
                 | (run_end($r; $now_epoch) + 60) as $r_end
                 | ($c >= $r_start and $c <= $r_end)
                 and ($u >= $r_start and $u <= $r_end)
-                and ($job_name == "" or (job_interval_ok($r; $job_name; $c; $now_epoch) and job_interval_ok($r; $job_name; $u; $now_epoch)));
+                and (job_interval_ok($r; $job_name; $c; $now_epoch) and job_interval_ok($r; $job_name; $u; $now_epoch));
               . as $runs
               | (now | floor) as $now_epoch
               | reduce $assets[] as $a (
