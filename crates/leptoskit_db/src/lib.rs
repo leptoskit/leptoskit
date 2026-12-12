@@ -536,6 +536,8 @@ pub use value::ScalarRules;
 pub use value::Value;
 #[cfg(feature = "server")]
 pub use view::View;
+#[cfg(feature = "server")]
+pub use write::insert_many;
 
 /// A database enum's text didn't name a variant.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -737,6 +739,7 @@ pub mod __private {
 		pub use crate::write::delete;
 		pub use crate::write::destroy;
 		pub use crate::write::insert;
+		pub use crate::write::insert_many;
 		pub use crate::write::save;
 		pub use crate::write::upsert;
 	}
