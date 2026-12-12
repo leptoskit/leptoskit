@@ -216,7 +216,7 @@ check_wired() {
 	ci="$(read_file ".github/workflows/ci.yml")"
 	clippy="$(read_file "setup/scripts/clippy.sh")"
 
-	if ! contains_literal "$ci" 'build.warnings="deny"' || ! contains_literal "$ci" "cargo clippy"; then
+	if ! contains_literal "$ci" "run: bash setup/scripts/clippy.sh" || ! contains_literal "$clippy" 'build.warnings="deny"'; then
 		add_problem "lint: CI no longer denies warnings with clippy"
 	fi
 	if ! contains_literal "$ci" "cargo test"; then

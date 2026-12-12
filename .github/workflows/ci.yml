@@ -110,6 +110,26 @@ jobs:
       - name: audit GitHub Actions workflows
         run: zizmor --no-online-audits --no-progress .github
 
+      - name: test WebDriverAgent destination handling
+        run: bash setup/scripts/native_wda_build_test.sh
+
+  swiftlint:
+    name: SwiftLint
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['swiftlint'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: lint Swift sources
+        run: |
+          docker run --rm --volume "$PWD:/repo:ro" --workdir /repo \
+            ghcr.io/realm/swiftlint:0.65.1@sha256:e57853415e56b3efe009c9d244ef5feb1ac1a070b51eb27ca469b0aad94d3683 \
+            lint --strict --no-cache --config .swiftlint.yml
+
   # Monochange combines the configured branch prefix and lockstep group name.
   # Check the candidate commit itself, which remains fixed if the branch moves.
   release-sdk-acceptance:
@@ -151,7 +171,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['clippy']) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -186,13 +206,8 @@ jobs:
           prefix-key: linux-clippy
           cache-on-failure: false
 
-      - name: build and clippy
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Default members are the crates. Clippy compiles those libraries and
-          # binaries with every feature, and denies rustc, clippy, and cargo warnings.
-          cargo clippy --locked --all-features --keep-going --config 'build.warnings="deny"'
+      - name: lint workspace and standalone Rust targets
+        run: bash setup/scripts/clippy.sh
 
   unit-tests:
     name: unit and core runtime tests

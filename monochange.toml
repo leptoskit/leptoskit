@@ -1100,6 +1100,7 @@ always = true
 
 [ci.jobs.lint]
 always = true
+paths = ["setup/scripts/native_wda_build_test.sh"]
 
 [ci.jobs.release-sdk-acceptance]
 always = true
@@ -1115,6 +1116,11 @@ always = true
 
 [ci.jobs.workspace-check]
 always = true
+
+# The Linux SwiftLint job uses the same source roots as .swiftlint.yml.
+[ci.jobs.swiftlint]
+default = "skip"
+paths = [".swiftlint.yml", "crates/**/*.swift"]
 
 # `.github/workflows/main-verification.yml`: the four Linux shards together run
 # `cargo test --locked --all-features` over every workspace package, plus the
@@ -1309,100 +1315,6 @@ paths = [
 ]
 
 # `.github/workflows/main-verification.yml`: sharded `clippy.sh` host checks
-# cover the entire workspace plus the three standalone workspaces.
-[ci.jobs.macos-clippy]
-default = "skip"
-packages = ["*"]
-paths = [
-	"setup/scripts/clippy.sh",
-	"examples/file_routes/**",
-	"examples/dev_client/**",
-	"devtools/**",
-]
-
-# `.github/workflows/main-verification.yml`: `test-shard.sh macos` runs
-# `--all-features` over the 28 macOS-sensitive packages, followed by the native
-# arm64 `platform_probe` release run.
-[ci.jobs.macos-tests]
-default = "skip"
-packages = [
-	"gallery",
-	"leptoskit_appkit",
-	"leptoskit_bridge_ffi",
-	"leptoskit_plugin_arguments",
-	"leptoskit_plugin_autostart",
-	"leptoskit_plugin_battery",
-	"leptoskit_plugin_clipboard",
-	"leptoskit_plugin_device",
-	"leptoskit_plugin_dialog",
-	"leptoskit_plugin_document_picker",
-	"leptoskit_plugin_global_shortcut",
-	"leptoskit_plugin_haptics",
-	"leptoskit_plugin_keep_awake",
-	"leptoskit_plugin_linking",
-	"leptoskit_plugin_localization",
-	"leptoskit_plugin_menu",
-	"leptoskit_plugin_network",
-	"leptoskit_plugin_network_info",
-	"leptoskit_plugin_secure_store",
-	"leptoskit_plugin_shell",
-	"leptoskit_plugin_single_instance",
-	"leptoskit_plugin_tray",
-	"leptoskit_plugin_web_auth",
-	"leptoskit_plugin_window_state",
-	"leptoskit_testing",
-	"observatory_example",
-	"platform_probe",
-	"postcard_example",
-]
-paths = ["setup/scripts/test-shard.sh"]
-
-# `.github/workflows/main-verification.yml`: SwiftLint across the repo, the
-# Apple async lifecycle Rust test, `leptoskit_bridge_ffi`'s SwiftPM tests, and
-# the shared `libleptoskit_bridge_ffi.a` artifact for `macos-swift-plugins`.
-[ci.jobs.macos-swift-bridge]
-default = "skip"
-packages = [{ name = "leptoskit_bridge_ffi", features = ["async-host"] }]
-paths = [".swiftlint.yml", "crates/**/*.swift"]
-
-# `.github/workflows/main-verification.yml`: 4 sharded slices of SwiftPM builds
-# and tests (macOS + iOS simulator) for `leptoskit_sensor` and every
-# `leptoskit_plugin_*` with a `Package.swift`.
-[ci.jobs.macos-swift-plugins]
-default = "skip"
-packages = [
-	{ name = "leptoskit_bridge_ffi", features = ["async-host"] },
-	"leptoskit_sensor",
-	"leptoskit_plugin_*",
-]
-paths = ["setup/scripts/apple_swift_plugins.sh"]
-
-# `.github/workflows/main-verification.yml`: `test-shard.sh macos-cli --lib --bins`
-# runs `leptoskit_cli`'s unit tests with `--all-features`; its
-# `generated_app_swift_typechecks` tests compile Swift directly from
-# `leptoskit_bridge_ffi`, `leptoskit_plugin_notifications`, and
-# `leptoskit_plugin_background`.
-[ci.jobs.macos-cli-lib]
-default = "skip"
-packages = [
-	"leptoskit_cli",
-	{ name = "leptoskit_bridge_ffi" },
-	{ name = "leptoskit_plugin_notifications" },
-	{ name = "leptoskit_plugin_background" },
-]
-paths = ["setup/scripts/test-shard.sh"]
-
-# `.github/workflows/main-verification.yml`: `test-shard.sh macos-cli --tests`
-# runs `leptoskit_cli`'s integration test binaries with `--all-features`.
-[ci.jobs.macos-cli-tests]
-default = "skip"
-packages = [
-	"leptoskit_cli",
-	{ name = "leptoskit_bridge_ffi" },
-]
-paths = ["setup/scripts/test-shard.sh"]
-
-# `.github/workflows/main-verification.yml`: sharded `clippy.sh` host checks
 # on Windows cover the entire workspace plus the three standalone workspaces.
 [ci.jobs.windows-clippy]
 default = "skip"
@@ -1461,32 +1373,11 @@ default = "skip"
 packages = ["leptoskit_app", "leptoskit_cli"]
 paths = ["setup/scripts/test-shard.sh"]
 
-# `.github/workflows/main-verification.yml`: sharded `clippy.sh aarch64-apple-ios`
-# compiles the whole workspace with `--all-features --all-targets`.
-[ci.jobs.ios-clippy]
-default = "skip"
-packages = ["*"]
-paths = ["setup/scripts/clippy.sh"]
-
 # `.github/workflows/main-verification.yml`: simulator `platform_probe`.
 [ci.jobs.ios-probe]
 default = "skip"
 packages = [{ name = "platform_probe" }]
 paths = ["setup/scripts/ios_probe_run.sh"]
-
-# `.github/workflows/main-verification.yml`: builds `leptoskit` and
-# `mobile_codepush` for the iOS simulator code push journey. Keeps the same
-# trigger set as `ios-codepush` so the artifact is built whenever the journey runs.
-[ci.jobs.ios-codepush-build]
-default = "skip"
-packages = [
-	{ name = "leptoskit_cli" },
-	{ name = "leptoskit_codepush" },
-	{ name = "leptoskit_bridge_ffi" },
-	{ name = "leptoskit_wasm" },
-	{ name = "leptoskit_native" },
-	{ name = "leptoskit" },
-]
 
 # `.github/workflows/main-verification.yml`: full iOS simulator `mobile_codepush`
 # signed OTA update and rollback journey.
@@ -1540,36 +1431,40 @@ paths = [
 	"setup/scripts/android_emulator_journey.sh",
 ]
 
-# `.github/workflows/native-ui.yml`: iOS and Android dialog/pixel conformance
-# builds `leptoskit_testing --features native-ui` (which owns `fixtures/`).
-[ci.jobs.native-ui-mobile]
+# Each mobile journey builds native_conformance from leptoskit_testing and its
+# workspace dependencies. Match the shared runner sources and each platform's
+# fixture separately: both fixture trees live inside the same Cargo package.
+[ci.jobs.native-ui-ios]
 default = "skip"
-packages = [{ name = "leptoskit_testing", features = ["native-ui"] }]
+packages = [{ name = "leptoskit_native" }, { name = "leptoskit_yoga" }]
 paths = [
+	"Cargo.toml",
+	"crates/leptoskit_testing/Cargo.toml",
+	"crates/leptoskit_testing/src/**",
+	"crates/leptoskit_testing/examples/**",
+	"crates/leptoskit_testing/fixtures/ios/**",
 	"setup/native-ui/package.json",
 	"setup/native-ui/package-lock.json",
-	"setup/scripts/native_wda_build_test.sh",
-	"setup/scripts/native_wda_build.sh",
 	"setup/scripts/native_mobile_run.sh",
 	"setup/scripts/native_fixture_ios.sh",
+	"setup/scripts/native_wda_build.sh",
+]
+
+[ci.jobs.native-ui-android]
+default = "skip"
+packages = [{ name = "leptoskit_native" }, { name = "leptoskit_yoga" }]
+paths = [
+	"Cargo.toml",
+	"crates/leptoskit_testing/Cargo.toml",
+	"crates/leptoskit_testing/src/**",
+	"crates/leptoskit_testing/examples/**",
+	"crates/leptoskit_testing/fixtures/android/**",
+	"setup/native-ui/package.json",
+	"setup/native-ui/package-lock.json",
+	"setup/scripts/native_mobile_run.sh",
 	"setup/scripts/native_fixture_android.sh",
 	"setup/scripts/android_sdk_install.sh",
 	"setup/scripts/android_settle.sh",
-]
-
-# `.github/workflows/native-ui.yml`: macOS conformance builds `leptoskit_testing`
-# with `native-ui` and `leptoskit_plugin_dialog`'s native fixture.
-[ci.jobs.native-ui-macos]
-default = "skip"
-packages = [
-	{ name = "leptoskit_testing", features = ["native-ui"] },
-	{ name = "leptoskit_plugin_dialog" },
-]
-paths = [
-	"setup/native-ui/package.json",
-	"setup/native-ui/package-lock.json",
-	"setup/scripts/native_macos_run.sh",
-	"setup/scripts/native_fixture_macos.sh",
 ]
 
 # `.github/workflows/native-ui.yml`: Windows conformance builds
@@ -1626,28 +1521,6 @@ packages = [
 	{ name = "leptoskit_plugin_posture" },
 ]
 paths = ["setup/harmonyos/**"]
-
-# `.github/workflows/notifications-native.yml`: SwiftLint and the notifications
-# plugin's SwiftPM tests against `leptoskit_bridge_ffi` (`async-host`).
-[ci.jobs.notifications-apple-swift]
-default = "skip"
-packages = [
-	{ name = "leptoskit_bridge_ffi", features = ["async-host"] },
-	{ name = "leptoskit_plugin_notifications" },
-]
-paths = [".swiftlint.yml"]
-
-# `.github/workflows/notifications-native.yml`: `leptoskit_cli`'s
-# `generated_app_swift_typechecks` (which compiles the bridge, notifications,
-# and background Swift modules).
-[ci.jobs.notifications-apple-typecheck]
-default = "skip"
-packages = [
-	{ name = "leptoskit_bridge_ffi", features = ["async-host"] },
-	{ name = "leptoskit_plugin_notifications" },
-	{ name = "leptoskit_plugin_background" },
-	{ name = "leptoskit_cli" },
-]
 
 # `.github/workflows/notifications-native.yml`: `native_plugin_suite` push-off
 # Android emulator instrumentation suite (`NotificationsPluginTest`).

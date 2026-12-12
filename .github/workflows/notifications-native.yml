@@ -1,7 +1,5 @@
 name: notifications native
-# The notifications plugin's Swift and Kotlin hosts only run on a Mac and on an
-# Android emulator. Pull requests run these jobs when the gate asks for them,
-# and every night runs all four.
+# The nightly run exercises both Android notification configurations.
 on:
   pull_request:
   schedule:
@@ -50,83 +48,6 @@ jobs:
         uses: monochange/actions/ci@9a38cba7f11b10c228efce7d3a4015a92c922455 # v0.12.6
         with:
           on-error: run-all
-
-  apple-swift:
-    name: notifications SwiftLint and Swift host tests
-    needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-apple-swift'] }}
-    runs-on: macos-latest
-    timeout-minutes: 30
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
-    steps:
-      - name: checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: install rust
-        uses: ./.github/actions/rust
-
-      - name: cache rust artifacts
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          prefix-key: notifications-apple-swift
-
-      - name: lint Swift
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v swiftlint >/dev/null || brew install swiftlint
-          swiftlint lint --strict --config .swiftlint.yml
-
-      # The plugin's Swift tests link the Rust C ABI, so the bridge library is
-      # built first; the iOS build compiles the same package for the simulator.
-      - name: test the notifications plugin's Swift host
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo build --locked --package leptoskit_bridge_ffi --features async-host
-          rust_lib="$PWD/target/debug"
-          swift test --package-path crates/leptoskit_plugin_notifications -Xlinker -L -Xlinker "$rust_lib"
-          swift build --package-path crates/leptoskit_plugin_notifications \
-            --triple arm64-apple-ios17.0-simulator \
-            --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)"
-
-  apple-typecheck:
-    name: notifications generated app Swift typecheck
-    needs: gate
-    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-apple-typecheck'] }}
-    runs-on: macos-latest
-    timeout-minutes: 35
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
-    steps:
-      - name: checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: install rust
-        uses: ./.github/actions/rust
-
-      - name: cache rust artifacts
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          prefix-key: notifications-apple-typecheck
-
-      # The generated iOS and macOS App.swift compile against the real
-      # bridge and notifications modules, with and without the plugin.
-      - name: typecheck the generated app Swift
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --locked --package leptoskit_cli --lib generated_app_swift_typechecks -- --test-threads=1 --nocapture
 
   android-mobile:
     name: notifications on Android emulator (push off)

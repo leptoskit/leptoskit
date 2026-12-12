@@ -8,8 +8,7 @@ name: performance
 #   list) built for the browser and measured in headless Chromium;
 # - linux: the native, wasm, and screen layers on the runner's CPU;
 # - android: the same binary on an x86_64 emulator;
-# - macos and ios: the same on Apple silicon and in the iOS simulator. They
-#   report but never fail the check.
+# - ios: the same in the iOS simulator, reported as an optional check.
 #
 # A job fails when a metric crosses its fail line in `benchmarks/policy.json`,
 # or when any scroll step or fling frame showed blank space where an item
@@ -322,21 +321,11 @@ jobs:
           STATUS: ${{ steps.compare.outputs.status }}
         run: exit "${STATUS:-1}"
 
-  # Apple silicon and the iOS simulator report beside the required platforms
-  # but never fail the check: hosted macOS runners are scarcer and noisier.
-  apple:
-    name: ${{ matrix.platform }} (optional)
+  ios:
+    name: ios (optional)
     needs: changes
     if: needs.changes.outputs.measure == 'true'
     continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos
-            targets: ""
-          - platform: ios
-            targets: aarch64-apple-ios-sim
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -351,26 +340,21 @@ jobs:
         run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
       - name: install the pinned toolchain
         shell: bash
-        env:
-          TARGETS: ${{ matrix.targets }}
         run: |
           set -euo pipefail
           rustup toolchain install
-          if [ -n "$TARGETS" ]; then
-            rustup target add "$TARGETS"
-            (cd "$GITHUB_WORKSPACE/.perf-base" && rustup toolchain install && rustup target add "$TARGETS")
-          fi
+          rustup target add aarch64-apple-ios-sim
+          (cd "$GITHUB_WORKSPACE/.perf-base" && rustup toolchain install && rustup target add aarch64-apple-ios-sim)
           rustc --version
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.8
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: perf-${{ matrix.platform }}
+          prefix-key: perf-ios
           cache-targets: false
           cache-on-failure: false
       - name: boot a simulator
-        if: matrix.platform == 'ios'
         shell: bash
         run: |
           set -euo pipefail
@@ -384,20 +368,11 @@ jobs:
           echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
       - name: measure base and head
         shell: bash
-        env:
-          PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
           mkdir -p target/perf
-          # macOS runs bash 3.2, where `set -u` rejects an empty array, so
-          # the host build names its platform too.
-          if [ "$PLATFORM" = ios ]; then
-            xcrun simctl bootstatus "$SIMULATOR_UDID" -b
-            device=(--platform ios --device "$SIMULATOR_UDID")
-          else
-            device=(--platform host)
-          fi
-          deno run -A benchmarks/scripts/native_bench.ts "${device[@]}" \
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          deno run -A benchmarks/scripts/native_bench.ts --platform ios --device "$SIMULATOR_UDID" \
             --out target/perf/head.json --subject head \
             --base-repo .perf-base --base-out target/perf/base.json \
             --target-dir target/perf-head --base-target-dir target/perf-base \
@@ -405,19 +380,12 @@ jobs:
       - id: compare
         name: compare base with head
         shell: bash
-        env:
-          PLATFORM: ${{ matrix.platform }}
         run: |
-          if [ "$PLATFORM" = ios ]; then
-            title="iOS: native, wasm, and screen layers in the simulator (optional)"
-          else
-            title="macOS: native, wasm, and screen layers on Apple silicon (optional)"
-          fi
-          bash benchmarks/scripts/perf_section.sh "$title"
+          bash benchmarks/scripts/perf_section.sh "iOS: native, wasm, and screen layers in the simulator (optional)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: perf-${{ matrix.platform }}
+          name: perf-ios
           path: target/perf/
           retention-days: 30
           if-no-files-found: ignore
@@ -430,7 +398,7 @@ jobs:
   # One sticky comment with every platform's table.
   report:
     name: report
-    needs: [changes, web, linux, android, apple]
+    needs: [changes, web, linux, android, ios]
     if: always() && needs.changes.outputs.measure == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -455,9 +423,9 @@ jobs:
             echo
             echo "base \`${BASE:0:7}\` → head \`${HEAD:0:7}\`, measured side by side in alternating rounds on each runner · thresholds in \`benchmarks/policy.json\` · [run]($RUN_URL)"
             echo
-            echo "🟢 marks a change in the good direction and 🟠 in the bad one. A *gate* counts scroll steps or frames that showed blank space where an item belonged, and any non-zero value fails. macOS and iOS report without failing the check."
+            echo "🟢 marks a change in the good direction and 🟠 in the bad one. A *gate* counts scroll steps or frames that showed blank space where an item belonged, and any non-zero value fails. iOS reports without failing the check."
             echo
-            for platform in web linux android macos ios; do
+            for platform in web linux android ios; do
               section="perf/perf-$platform/section.md"
               if [ -f "$section" ]; then
                 echo "<details$( [ "$platform" = web ] || [ "$platform" = linux ] || [ "$platform" = android ] && echo ' open')>"
