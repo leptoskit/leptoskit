@@ -2,15 +2,16 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"LeptosKit Cloud"                            #f4efe8 on #221b2c 14.56
-"Enter your invite code."                    #f4efe8 on #221b2c 14.56
-"This cloud is invite-only. Signed in as "   #c9c0d0 on #221b2c  9.46
-"Invite code"                                #c9c0d0 on #221b2c  9.46
-"Redeem invite"                              #16111f on #f4efe8 16.19
-"Or redeem from your terminal:"              #c9c0d0 on #221b2c  9.46
-"$"                                          #9d93a8 on #251e30  5.49
-"lk cloud invite redeem <code>"              #f4efe8 on #251e30 14.05
-"Copy"                                       #f4efe8 on #251e30 14.05
-"No code? Join the waitlist, and we'll wr"   #c9c0d0 on #221b2c  9.46
-"Join the waitlist"                          #f4efe8 on #1d1726 15.26
-"Sign out"                                   #f4efe8 on #221b2c 14.56
+"LeptosKit Cloud"                            #f3ebdf on #241e2b 13.71
+"Enter your invite code."                    #f3ebdf on #241e2b 13.71
+"This cloud is invite-only. Signed in as "   #c3bbb5 on #241e2b  8.56
+"Invite code"                                #c3bbb5 on #241e2b  8.56
+"Redeem invite"                              #1d1722 on #f2c14e 10.45
+"Or redeem from your terminal:"              #c3bbb5 on #241e2b  8.56
+"TERMINAL"                                   #b9adbd on #32283a  6.52
+"Copy"                                       #f3ebdf on #241e2b 13.71
+"$"                                          #b9adbd on #32283a  6.52
+"lk cloud invite redeem <code>"              #f3ebdf on #32283a 11.84
+"No code? Join the waitlist, and we'll wr"   #c3bbb5 on #241e2b  8.56
+"Join the waitlist"                          #f3ebdf on #241e2b 13.71
+"Sign out"                                   #a9b4ff on #241e2b  8.23

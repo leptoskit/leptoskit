@@ -3,35 +3,37 @@ source: examples/gallery/tests/tui.rs
 expression: text
 ---
                                                                                                                                                       
-   02 / OVERLAYS & FEEDBACK                                                                                                                           
-   Dialogs, Sheets & Status                                                                                                                           
+       02 / OVERLAYS & FEEDBACK                                                                                                                       
                                                                                                                                                       
-   Native top-layer dialogs and popovers on web; sheets and live regions everywhere.                                                                  
-──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Dialogs, sheets & status                                                                                                                           
+   Try a dialog, open the inspector or show a hint beside its trigger.                                                                                
+                                                                                                                                                      
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
                                                                                                                                                       
    ╭─────────────────────────────────────────────────────────────────────╮  ╭─────────────────────────────────────────────────────────────────────╮   
-   │  Interactive Overlays                                               │  │  Callouts & Live Regions                                            │   
+   │  Interactive overlays                                               │  │  Callouts & live regions                                            │   
    │                                                                     │  │                                                                     │   
-   │  Open any overlay to inspect top-layer presentation, focus          │  │  ╭───────────────────────────────────────────────────────────────╮  │   
-   │  trapping, and dismiss handling.                                    │  │  │ Progressive enhancement                                       │  │   
+   │  The dialog asks for confirmation. The sheet opens an inspector on  │  │  ╭───────────────────────────────────────────────────────────────╮  │   
+   │  the right.                                                         │  │  │ Progressive enhancement                                       │  │   
    │                                                                     │  │  │ Forms submit natively even before Wasm hydrates.              │  │   
-   │    Open AlertDialog     Open Sheet    ╭─Show Tooltip─╮              │  │  │                                                               │  │   
-   │                                       ╰──────────────╯              │  │  ╰───────────────────────────────────────────────────────────────╯  │   
-   │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
-   │  Progress & Skeletons                                               │  │  │ Deployment healthy                                            │  │   
+   │  ╭─Open AlertDialog─╮   Open Sheet    ╭─Show Tooltip─╮              │  │  │                                                               │  │   
+   │  │                  │                 │              │              │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │  ╰──────────────────╯                 ╰──────────────╯              │  │  ╭───────────────────────────────────────────────────────────────╮  │   
+   │                                                                     │  │  │ Deployment healthy                                            │  │   
+   │  Loading states───────────────────────────────────────────────────  │  │  │                                                               │  │   
    │                                                                     │  │  │ All 5 platform targets passed verification.                   │  │   
-   │                                                                     │  │  │                                                               │  │   
-   │  ⠋   Syncing live components...                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │                                                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │  ⠋   Syncing components…                                            │  │                                                                     │   
    │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
-   │                                                                     │  │  │ Approaching quota                                             │  │   
+   │  Upload progress                                               64%  │  │  │ Approaching quota                                             │  │   
    │                                                                     │  │  │ 85% of monthly build minutes used.                            │  │   
    │                                                                     │  │  │                                                               │  │   
-   │                                                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │  Background indexing                                                │  │  ╰───────────────────────────────────────────────────────────────╯  │   
    │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
-   │   ▀▀▀▀▀                                                             │  │  │ Action required                                               │  │   
+   │                                                                     │  │  │ Action required                                               │  │   
    │                                                                     │  │  │ Rotate your signing key before the next OTA release.          │  │   
    │                                                                     │  │  │                                                               │  │   
    │                                                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   
-   │                                                                     │  │  Live status region: ready                                          │   
-   │                                                                     │  │                                                                     │   
+   │    ▀▀▀▀                                                             │  │  Live status region: ready                                          │   
+   │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  │                                                                     │   
    ╰─────────────────────────────────────────────────────────────────────╯  ╰─────────────────────────────────────────────────────────────────────╯

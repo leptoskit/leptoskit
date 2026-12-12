@@ -4,27 +4,36 @@
 use leptoskit::prelude::*;
 
 /// The page's background and text.
-pub const PAGE: &str = "flex-1 bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100";
+pub const PAGE: &str = "flex-1 h-screen text-base leading-normal bg-stone-50 text-stone-900 \
+	 dark:bg-stone-950 dark:text-stone-100";
 /// Quieter text: dates, counts, hints.
-pub const QUIET: &str = "text-sm text-stone-500 dark:text-stone-400";
+pub const QUIET: &str = "text-sm leading-normal text-stone-600 dark:text-stone-300";
+
+/// A text link with room to tap.
+pub(crate) const LINK: &str = "min-h-11 justify-center self-start font-medium text-amber-800 \
+	 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200";
+
+/// Distinguishes destructive actions from ordinary secondary controls.
+pub(crate) const DANGER: &str = "text-red-700 dark:text-red-300";
 
 /// A screen's heading.
 #[component]
 pub fn Title(text: impl Into<String>) -> Element {
-	Heading(1, text.into()).class("text-2xl font-semibold")
+	Heading(1, text.into())
+		.class("font-serif text-2xl sm:text-3xl leading-tight font-semibold tracking-tight")
 }
 
 /// A section's heading.
 #[component]
 pub fn Section(text: impl Into<String>) -> Element {
-	Heading(2, text.into()).class("text-lg font-semibold mt-2")
+	Heading(2, text.into()).class("font-serif text-xl font-semibold leading-tight")
 }
 
 /// A raised box that groups related things.
 #[component]
 pub fn PanelCard() -> Element {
 	View().class(
-		"gap-2 rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 \
+		"gap-3 rounded-xl border border-stone-200 bg-white p-4 sm:p-5 dark:border-stone-800 \
 		 dark:bg-stone-900",
 	)
 }
@@ -46,8 +55,9 @@ pub fn Field(
 				.value(value)
 				.placeholder(placeholder)
 				.class(
-					"rounded-lg border border-stone-300 bg-white px-3 py-2 dark:border-stone-700 \
-						 dark:bg-stone-900",
+					"min-w-0 min-h-11 rounded-lg border border-stone-400 bg-white px-3 py-2 \
+					 text-base focus-visible:border-amber-700 dark:border-stone-500 \
+					 dark:bg-stone-900",
 				)
 				.on_change(on_change),
 		)
@@ -58,7 +68,10 @@ pub fn Field(
 pub fn Primary(label: &str, enabled: bool, on_press: impl Fn() + Send + Sync + 'static) -> Element {
 	Button(label)
 		.enabled(enabled)
-		.class("rounded-lg bg-amber-700 px-4 py-2 font-semibold text-white")
+		.class(
+			"min-h-11 rounded-lg bg-amber-700 px-4 py-2 font-semibold text-white \
+			 hover:bg-amber-800 active:bg-amber-900",
+		)
 		.class(if enabled { "" } else { "opacity-50" })
 		.on_press(on_press)
 }
@@ -67,7 +80,10 @@ pub fn Primary(label: &str, enabled: bool, on_press: impl Fn() + Send + Sync + '
 #[component]
 pub fn Secondary(label: &str, on_press: impl Fn() + Send + Sync + 'static) -> Element {
 	Button(label)
-		.class("rounded-lg border border-stone-300 px-3 py-1 text-sm dark:border-stone-700")
+		.class(
+			"min-h-11 rounded-lg border border-stone-300 px-3 py-2 text-sm font-medium \
+			 hover:bg-stone-100 dark:border-stone-600 dark:hover:bg-stone-800",
+		)
 		.on_press(on_press)
 }
 
@@ -121,11 +137,12 @@ pub fn ProjectPicker(
 				};
 
 				Button(label)
+					.aria_pressed(selected)
+					.class("min-h-11 max-w-full rounded-full px-3 py-2 text-sm")
 					.class(if selected {
-						"rounded-full bg-amber-700 px-3 py-1 text-sm text-white"
+						"bg-amber-700 font-semibold text-white"
 					} else {
-						"rounded-full border border-stone-300 px-3 py-1 text-sm \
-						 dark:border-stone-700"
+						"border border-stone-300 dark:border-stone-600"
 					})
 					.on_press(move || on_pick(id))
 			})

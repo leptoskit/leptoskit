@@ -107,7 +107,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 		)
 		.child(
 			View()
-				.class("flex-row gap-2")
+				.class("flex-row flex-wrap gap-2")
 				.child(
 					ui::Primary::builder()
 						.label("Save clip")

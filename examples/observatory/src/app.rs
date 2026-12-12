@@ -107,13 +107,13 @@ impl Observatory {
 		};
 
 		View()
-			.class("flex-col gap-4 p-6 w-full h-full bg-slate-950")
+			.class("flex-col gap-5 p-4 sm:p-6 w-full max-w-[668px] xl:max-w-[1280px] xl:h-full mx-auto bg-slate-950")
 			.child(Header())
 			// Top-aligned, so the catalogue keeps its own height beside
 			// the taller log.
 			.child(
 				View()
-					.class("flex-row items-start gap-6")
+					.class("flex-col xl:flex-row items-start gap-6")
 					.child(
 						catalogue::Catalogue::builder()
 							.state(&state.catalogue)
@@ -131,10 +131,7 @@ fn Header() -> Element {
 	View()
 		.class("gap-1")
 		.child(Heading(1, "Observatory").class("text-[34px] font-bold text-slate-100"))
-		.child(
-			Text("Forty-four bright stars, and every look at them in a year of nights.")
-				.class("text-slate-400"),
-		)
+		.child(Text("A year of observations across 44 bright stars.").class("text-slate-300"))
 }
 
 /// The log section: where the log is, the ribbon of nights, the log, and
@@ -166,21 +163,31 @@ fn SkyLogView(
 	};
 
 	View()
-		.class("gap-3 w-[560px]")
-		.child(Heading(2, "Sky log").class("text-2xl font-bold text-slate-100"))
+		.class("gap-3 w-full max-w-[560px]")
+		.child(Heading(2, "Sky log").class("text-2xl font-bold text-sky-200"))
 		.child(
 			View()
-				.class("flex-row gap-3 items-center")
-				.child(Text(showing).class("flex-1 text-slate-300"))
+				.class("flex-row flex-wrap gap-2 items-center")
+				.child(Text(showing).class("w-full sm:w-auto sm:flex-1 text-sm font-semibold text-slate-200"))
 				.child(
 					Button("All nights")
+						.class("h-10 px-3 rounded-lg bg-slate-800 text-sm text-slate-200 hover:bg-slate-700 active:bg-slate-600")
 						.enabled(log.night().is_some())
 						.on_press(select_all),
 				)
-				.child(Button("Record an observation").on_press(record)),
+				.child(
+					Button("Record an observation")
+						.class("h-10 px-3 rounded-lg bg-sky-300 text-sm font-semibold text-slate-950 hover:bg-sky-200 active:bg-sky-400")
+						.on_press(record),
+				),
 		)
 		.child(log::ribbon(log, on_event.clone()).expect("night cards have a fixed size"))
-		.child(Text(position).class("text-sm text-slate-400"))
+		.child(
+			View()
+				.class("flex-row items-center justify-between gap-2")
+				.child(Text(position).class("text-sm tabular-nums text-slate-300"))
+				.child(Text("Seeing").class("text-sm font-semibold text-amber-300")),
+		)
 		.child(log::log_list(log, on_event).expect("row sizes are fixed and positive"))
 }
 

@@ -82,7 +82,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 				.children(sites.iter().map(|pattern| {
 					let remove = pattern.clone();
 					View()
-						.class("flex-row items-center justify-between gap-2")
+						.class("gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between")
 						.child(Text(pattern.clone()))
 						.child(
 							ui::Secondary::builder()

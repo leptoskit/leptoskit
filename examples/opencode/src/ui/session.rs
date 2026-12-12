@@ -70,11 +70,14 @@ pub fn Conversation(state: &Opencode) -> Element {
 		}
 	}
 
-	View().class("flex-1 overflow-hidden justify-end").child(
-		View()
-			.class("min-h-full shrink-0 pt-4 pb-4 gap-4")
-			.children(Fragment::new().with(items)),
-	)
+	View()
+		.id("conversation")
+		.class("flex-1 overflow-hidden justify-end")
+		.child(
+			View()
+				.class("min-h-full shrink-0 pt-4 pb-4 gap-4")
+				.children(Fragment::new().with(items)),
+		)
 }
 
 /// One step of an agent's turn, as one or more blocks.
@@ -232,6 +235,7 @@ fn split_rows(lines: &[DiffLine]) -> Vec<(Option<&DiffLine>, Option<&DiffLine>)>
 #[component]
 pub fn Footer(state: &Opencode) -> Element {
 	View()
+		.id("session-footer")
 		.class("mt-2 flex-row justify-between")
 		.child(Text(state.directory.clone()).class("text-[#808080]"))
 		.child(
@@ -259,6 +263,7 @@ pub fn Sidebar(state: &Opencode) -> Element {
 	let used = f64::from(tokens) / f64::from(state.model.context) * 100.0;
 
 	View()
+		.id("context")
 		.class(format!(
 			"hidden {WITH_SIDEBAR}:flex w-[336px] shrink-0 bg-[#141414] pt-4 px-4 pb-4",
 		))

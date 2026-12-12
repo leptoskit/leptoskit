@@ -30,12 +30,13 @@ pub fn Panel(huddle: &Huddle) -> Element {
 			};
 
 			Button(label)
+				.class("min-h-11 max-w-full rounded-lg px-3 py-2 text-sm text-start")
 				.class(if selected {
-					"rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold text-start"
+					"bg-indigo-600 font-semibold"
 				} else if card.unread > 0 {
-					"rounded-lg bg-slate-800 px-3 py-2 text-sm font-bold text-start"
+					"bg-slate-800 font-bold hover:bg-slate-700"
 				} else {
-					"rounded-lg bg-slate-900 px-3 py-2 text-sm text-start text-slate-300"
+					"text-slate-300 hover:bg-slate-800"
 				})
 				.accessibility_label(spoken)
 				.aria_pressed(selected)
@@ -46,19 +47,20 @@ pub fn Panel(huddle: &Huddle) -> Element {
 	let name = huddle.new_channel.get();
 
 	View()
-		.class("gap-2 p-4 bg-slate-900 lg:w-64")
-		.child(Text("CHANNELS").class("text-xs font-semibold text-slate-400"))
+		.class("gap-2 p-3 sm:p-4 bg-slate-900 lg:w-72 lg:gap-4")
+		.child(Heading(2, "CHANNELS").class("text-xs tracking-widest font-semibold text-slate-300"))
 		.child(
 			View()
-				.class("gap-1 flex-row flex-wrap lg:flex-col")
+				.class("gap-1 flex-row flex-wrap lg:flex-col lg:flex-nowrap")
 				.children(Fragment::new().with(rows)),
 		)
 		.child(
 			View()
-				.class("gap-2 pt-4")
+				.class("gap-2 sm:flex-row lg:flex-col lg:pt-4 lg:border-t lg:border-slate-700")
 				.child(
 					TextInput()
-						.class("rounded-lg bg-slate-800 px-3 py-2 text-sm")
+						.class(super::INPUT)
+						.class("sm:flex-1 lg:flex-none")
 						.value(name.clone())
 						.placeholder("new-channel")
 						.accessibility_label("New channel name")
@@ -69,17 +71,15 @@ pub fn Panel(huddle: &Huddle) -> Element {
 						.class("flex-row gap-2")
 						.child(
 							Button("Create")
-								.class(
-									"flex-1 rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold",
-								)
+								.class(super::BUTTON)
+								.class("flex-auto")
 								.enabled(!name.trim().is_empty())
 								.on_press(move || create(&huddle, false)),
 						)
 						.child(
 							Button("Create private")
-								.class(
-									"flex-1 rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold",
-								)
+								.class(super::BUTTON)
+								.class("flex-auto")
 								.enabled(!name.trim().is_empty())
 								.accessibility_label("Create a private channel")
 								.on_press(move || create(&huddle, true)),

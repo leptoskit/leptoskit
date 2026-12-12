@@ -21,11 +21,11 @@ struct Palette {
 fn palette() -> Palette {
 	Palette {
 		surface: hex("#ffffff"),
-		ink: hex("#111827"),
-		muted: hex("#6b7280"),
-		line: hex("#e5e7eb"),
+		ink: hex("#25172e"),
+		muted: hex("#675a6d"),
+		line: hex("#dcd3df"),
 		// 4.5:1 or more on its own 10% tint, as the small "PRO" badge is.
-		accent: hex("#1d4ed8"),
+		accent: hex("#922452"),
 	}
 }
 
@@ -33,10 +33,10 @@ fn palette() -> Palette {
 #[component]
 fn Stat(value: &'static str, caption: &'static str, colors: &Palette) -> Element {
 	View()
-		.class("flex-col flex-1 gap-0.5 items-center")
+		.class("flex-col flex-1 gap-1 items-center")
 		.child(
 			Label::builder()
-				.style(type_scale::HEADLINE)
+				.style(type_scale::TITLE)
 				.color(colors.ink)
 				.children(Fragment::new().with(value))
 				.build()
@@ -44,7 +44,7 @@ fn Stat(value: &'static str, caption: &'static str, colors: &Palette) -> Element
 		)
 		.child(
 			Label::builder()
-				.style(type_scale::CAPTION)
+				.style(type_scale::FOOTNOTE)
 				.color(colors.muted)
 				.children(Fragment::new().with(caption))
 				.build()
@@ -58,15 +58,33 @@ fn StatDivider(colors: &Palette) -> Element {
 	View().background(colors.line).class("h-7 w-[1px]")
 }
 
+/// The profile's follower, following, and project counts.
+#[component]
+fn Stats(following: bool, colors: &Palette) -> Element {
+	View()
+		.class("flex-row items-center py-4")
+		.background(alpha(colors.accent, 0.055))
+		.class("rounded-[18px]")
+		.child(Stat(
+			if following { "1,285" } else { "1,284" },
+			"Followers",
+			colors,
+		))
+		.child(StatDivider(colors))
+		.child(Stat("312", "Following", colors))
+		.child(StatDivider(colors))
+		.child(Stat("86", "Projects", colors))
+}
+
 /// The pill buttons beside the avatar.
 #[component]
 fn Action(colors: &Palette, #[prop(optional)] filled: bool, children: Children) -> Element {
 	let button = Button("")
 		.font(type_scale::BODY_STRONG.size, type_scale::BODY_STRONG.weight)
-		.class("py-0 h-9 rounded-[18px] px-[18px]");
+		.class("flex-1 py-0 h-11 rounded-[22px]");
 
 	let button = if filled {
-		button.background(colors.ink).color(colors.surface)
+		button.background(colors.accent).color(colors.surface)
 	} else {
 		button
 			.background(colors.surface)
@@ -111,15 +129,15 @@ pub fn Screen(state: &ScreenState) -> Element {
 					.child(
 						Image(assets.cover())
 							.aria_hidden(true)
-							.class("w-full h-[140px]"),
+							.class("w-full h-[156px]"),
 					)
 					.child(
 						View()
-							.class("flex-col gap-4 px-5")
-							// The actions share a band with the lower half of the avatar.
+							.class("flex-col gap-5 px-4")
+							// Reserve the avatar and a gutter even when Follow becomes Following.
 							.child(
 								View()
-									.class("flex-row gap-2 justify-end items-center pt-3 h-12")
+									.class("flex-row gap-2 items-center pt-3 pl-[104px]")
 									.child(Action(colors, false, Fragment::new().with("Message")))
 									.child(Follow(following, colors, state.toggle(FOLLOWING))),
 							)
@@ -133,6 +151,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 												Label::builder()
 													.style(type_scale::TITLE)
 													.color(colors.ink)
+													.class("text-[26px]")
 													.children(Fragment::new().with("Amara Okafor"))
 													.build()
 													.into_view(),
@@ -167,6 +186,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 								Label::builder()
 									.style(type_scale::BODY)
 									.color(colors.ink)
+									.class("text-[16px]")
 									.children(Fragment::new().with(
 										"Designing calm software for loud cities. Currently building a field guide to West \
 																	 African type foundries, one specimen at a time.",
@@ -184,27 +204,13 @@ pub fn Screen(state: &ScreenState) -> Element {
 									.build()
 									.into_view(),
 							)
-							.child(
-								View()
-									.class("flex-row items-center py-3 px-0")
-									.border(1.0, colors.line)
-									.class("rounded-[14px]")
-									.child(Stat(
-										if following { "1,285" } else { "1,284" },
-										"Followers",
-										colors,
-									))
-									.child(StatDivider(colors))
-									.child(Stat("312", "Following", colors))
-									.child(StatDivider(colors))
-									.child(Stat("86", "Projects", colors)),
-							)
+							.child(Stats(following, colors))
 							.child(
 								View()
 									.class("flex-row justify-between items-center mt-1")
 									.child(
 										Label::builder()
-											.style(type_scale::HEADLINE)
+											.style(type_scale::TITLE)
 											.color(colors.ink)
 											.children(Fragment::new().with("Recent work"))
 											.build()
@@ -220,7 +226,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 									),
 							)
 							.child(
-								View().class("flex-row gap-2 items-center").children(
+								View().class("flex-row gap-2.5 items-center").children(
 									(1..=3)
 										.map(|index| {
 											Image(assets.photo(index * 4))
@@ -238,7 +244,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 					// flow, over both.
 					.child(
 						View()
-							.class("absolute left-5 p-1 w-24 h-24 top-[92px] rounded-[48px]")
+							.class("absolute left-4 p-1 w-24 h-24 top-[108px] rounded-[48px]")
 							.background(colors.surface)
 							.child(
 								Image(assets.avatar(0))
@@ -296,48 +302,66 @@ fn Mutuals(state: &ScreenState, colors: &Palette) -> Element {
 #[component]
 fn Tab(
 	title: &'static str,
-	icon: Element,
+	path: &'static str,
 	#[prop(optional)] selected: bool,
 	colors: &Palette,
 ) -> Element {
-	let tint = if selected { colors.ink } else { colors.muted };
+	let tint = if selected {
+		colors.accent
+	} else {
+		colors.muted
+	};
+	let icon = Vector(ViewBox::new(0.0, 0.0, 24.0, 24.0).expect("valid icon bounds"))
+		.path(
+			VectorPath::new(PathData::parse(path).expect("valid icon path")).stroke(
+				Stroke::new(tint, 1.8)
+					.expect("positive stroke width")
+					.round(),
+			),
+		)
+		.class("size-6");
+
 	View()
-		.class("flex-col flex-1 gap-1 items-center")
-		.child(icon.opacity(if selected { 1.0 } else { 0.7 }))
+		.class("flex-col flex-1 gap-1 items-center justify-center min-h-11")
+		.child(icon)
 		.child(
-			Label::builder()
-				.style(type_scale::CAPTION)
-				.color(tint)
-				.class("text-center")
-				.children(Fragment::new().with(title))
-				.build()
-				.into_view(),
+			Text(title)
+				.class("text-xs text-center")
+				.class(if selected { "font-bold" } else { "font-medium" })
+				.color(tint),
 		)
 }
 
 /// The bottom navigation, with the profile tab selected.
 #[component]
 fn TabBar(colors: &Palette) -> Element {
-	let outline = |radius: f32| {
-		View()
-			.class("w-[22px] h-[22px]")
-			.corner_radius(radius)
-			.border(2.0, colors.muted)
-	};
 	View()
 		.class("flex-col")
 		.child(View().background(colors.line).class("h-[1px]"))
 		.child(
 			View()
 				.class("flex-row items-center px-2 pt-2 pb-safe-offset-2")
-				.child(Tab("Home", outline(6.0), false, colors))
-				.child(Tab("Search", outline(11.0), false, colors))
-				.child(Tab("Inbox", outline(4.0), false, colors))
+				.child(Tab(
+					"Home",
+					"M3 10 L12 3 L21 10 V21 H15 V14 H9 V21 H3 Z",
+					false,
+					colors,
+				))
+				.child(Tab(
+					"Search",
+					"M18 10.5 A7.5 7.5 0 1 1 3 10.5 A7.5 7.5 0 1 1 18 10.5 Z M16 16 L21 21",
+					false,
+					colors,
+				))
+				.child(Tab(
+					"Inbox",
+					"M3 13 L6 4 H18 L21 13 V20 H3 Z M3 13 H8 L10 16 H14 L16 13 H21",
+					false,
+					colors,
+				))
 				.child(Tab(
 					"Profile",
-					View()
-						.class("w-[22px] h-[22px] rounded-[11px]")
-						.background(colors.ink),
+					"M16 7 A4 4 0 1 1 8 7 A4 4 0 1 1 16 7 Z M4 21 C4 12 20 12 20 21 Z",
 					true,
 					colors,
 				)),

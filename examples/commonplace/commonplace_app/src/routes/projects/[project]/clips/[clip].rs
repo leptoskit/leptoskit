@@ -36,7 +36,8 @@ pub fn Page(route: &ClipPage, navigation: &Navigation) -> Element {
 
 	let back = navigation
 		.link(Project { project }, "Back to the project")
-		.child(Text("Back to the project").class("text-amber-700"));
+		.class(ui::LINK)
+		.child(Text("Back to the project"));
 	let Some(clip) = detail.clips.iter().find(|clip| clip.id == clip_id) else {
 		return View()
 			.class("gap-3")
@@ -106,16 +107,17 @@ pub fn Page(route: &ClipPage, navigation: &Navigation) -> Element {
 		.class("gap-4")
 		.children(Fragment::new().with(back))
 		.child(
-			ui::PanelCard::builder()
-				.build()
-				.child(Text(format!("\u{201c}{}\u{201d}", clip.quote)).class("text-xl")),
+			ui::PanelCard::builder().build().child(
+				Text(format!("\u{201c}{}\u{201d}", clip.quote))
+					.class("font-serif text-xl sm:text-2xl leading-normal"),
+			),
 		)
 		.children(source.map(|source| {
 			ui::PanelCard::builder()
 				.build()
 				.child(Text(source.title.clone()).class("font-semibold"))
 				.child(Text(source.url.clone()).class(ui::QUIET))
-				.child(Text(context).class("italic"))
+				.child(Text(context).class("italic leading-relaxed"))
 		}))
 		.child(ui::Section::builder().text("Your note").build())
 		.child(note)
@@ -128,6 +130,7 @@ pub fn Page(route: &ClipPage, navigation: &Navigation) -> Element {
 						navigation.navigate(Project { project })
 					});
 				})
-				.build(),
+				.build()
+				.class(ui::DANGER),
 		)
 }

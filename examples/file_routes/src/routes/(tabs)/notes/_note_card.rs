@@ -12,5 +12,7 @@ pub fn NoteCard(note: NoteId, highlight: Option<u32>) -> Element {
 		None => format!("Note {note}"),
 	};
 
-	View().class("gap-2 p-4 rounded-xl").child(Text(title))
+	View()
+		.class("border-l-4 border-slate-400 pl-4 py-3")
+		.child(Heading(1, title).class(crate::routes::layout::TITLE))
 }

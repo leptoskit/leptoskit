@@ -4,6 +4,7 @@ use leptoskit::prelude::*;
 
 use crate::frame::Card;
 use crate::frame::Choice;
+use crate::frame::Choices;
 use crate::frame::Frame;
 use crate::frame::Note;
 
@@ -19,12 +20,21 @@ pub fn Hello() -> Element {
 			Fragment::new()
 				.with(
 					Note::builder()
-						.text("One tree of components, the same screen Exact's starter opens.")
+						.text("Tap the button to update the counter.")
 						.build(),
 				)
 				.with(
 					Card()
-						.child(Text(format!("Taps: {count}")).class("text-base text-slate-900"))
+						.child(
+							View()
+								.class(
+									"items-center justify-center gap-4 py-8 rounded-lg bg-indigo-50",
+								)
+								.child(
+									Text(format!("Taps: {count}"))
+										.class("text-3xl font-bold text-indigo-900"),
+								),
+						)
 						.child(
 							Choice::builder()
 								.label("Say hello")
@@ -98,31 +108,7 @@ pub fn Shelf() -> Element {
 						.text("Recipes, with no colour and no font size of their own.")
 						.build(),
 				)
-				.with(
-					View()
-						.class("flex-row flex-wrap gap-2")
-						.child(
-							Choice::builder()
-								.label("Tomato noodles")
-								.on_press(move || picked.set(0))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("Citrus salad")
-								.on_press(move || picked.set(1))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("Night broth")
-								.on_press(move || picked.set(2))
-								.build()
-								.into_view(),
-						),
-				)
+				.with(Choices(&recipes.map(|(name, _)| name), picked))
 				.with(
 					Card()
 						.child(
@@ -159,7 +145,11 @@ fn TaskRow(
 ) -> Element {
 	let mark = if task.done { "Done" } else { "Open" };
 	Card()
-		.child(Text(task.title).class("text-sm text-slate-900"))
+		.child(Text(task.title).class(if task.done {
+			"text-base line-through text-slate-500"
+		} else {
+			"text-base font-semibold text-slate-900"
+		}))
 		.child(
 			View()
 				.class("flex-row gap-2")
@@ -171,11 +161,11 @@ fn TaskRow(
 						.into_view(),
 				)
 				.child(
-					Choice::builder()
-						.label("Delete")
-						.on_press(on_remove)
-						.build()
-						.into_view(),
+					Button("Delete")
+						.class(
+							"min-h-11 px-4 rounded-lg bg-rose-50 text-sm font-semibold text-rose-800",
+						)
+						.on_press(on_remove),
 				),
 		)
 }

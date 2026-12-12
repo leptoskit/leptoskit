@@ -2,17 +2,17 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"LeptosKit Cloud"                            #f4efe8 on #221b2c 14.56
-"Sign here."                                 #f4efe8 on #221b2c 14.56
-"One account for your apps' servers, data"   #c9c0d0 on #221b2c  9.46
-"✓"                                          #5fd08a on #221b2c  8.62
-"A server and database for one app, free"    #f4efe8 on #221b2c 14.56
-"✓"                                          #5fd08a on #221b2c  8.62
-"Every release can be rolled back"           #f4efe8 on #221b2c 14.56
-"✓"                                          #5fd08a on #221b2c  8.62
-"A spend cap from the first minute"          #f4efe8 on #221b2c 14.56
-"Continue with GitHub"                       #16111f on #f4efe8 16.19
-"Email"                                      #c9c0d0 on #221b2c  9.46
-"Email me a code"                            #f4efe8 on #1d1726 15.26
-"Google"                                     #f4efe8 on #221b2c 14.56
-"By continuing you accept the Terms and t"   #c9c0d0 on #221b2c  9.46
+"LeptosKit Cloud"                            #f3ebdf on #241e2b 13.71
+"Sign here."                                 #f3ebdf on #241e2b 13.71
+"One account for your apps' servers, data"   #c3bbb5 on #241e2b  8.56
+"✓"                                          #5fd08a on #241e2b  8.39
+"A server and database for one app, free"    #f3ebdf on #241e2b 13.71
+"✓"                                          #5fd08a on #241e2b  8.39
+"Every release can be rolled back"           #f3ebdf on #241e2b 13.71
+"✓"                                          #5fd08a on #241e2b  8.39
+"A spend cap from the first minute"          #f3ebdf on #241e2b 13.71
+"Continue with GitHub"                       #1d1722 on #f2c14e 10.45
+"Email"                                      #c3bbb5 on #241e2b  8.56
+"Email me a code"                            #f3ebdf on #241e2b 13.71
+"Google"                                     #a9b4ff on #241e2b  8.23
+"By continuing you accept the Terms and t"   #c3bbb5 on #241e2b  8.56

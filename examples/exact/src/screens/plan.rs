@@ -8,14 +8,16 @@ use leptoskit::virtual_list::Virtualizer;
 
 use crate::frame::Card;
 use crate::frame::Choice;
+use crate::frame::Choices;
 use crate::frame::Frame;
 use crate::frame::Note;
 
 /// A month. Pick a day and read its agenda.
 #[component]
 pub fn Calendar() -> Element {
-	let day = remember(|| 16_u32);
-	let selected = day.get();
+	const DAYS: [&str; 3] = ["16", "17", "18"];
+	let day = remember(|| 0_usize);
+	let selected = DAYS[day.get()];
 	Frame::builder()
 		.title("Calendar")
 		.children(
@@ -25,38 +27,20 @@ pub fn Calendar() -> Element {
 						.text("September 2026. Pick a day. Dragging lives in the full app.")
 						.build(),
 				)
-				.with(
-					View()
-						.class("flex-row flex-wrap gap-2")
-						.child(
-							Choice::builder()
-								.label("16")
-								.on_press(move || day.set(16))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("17")
-								.on_press(move || day.set(17))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("18")
-								.on_press(move || day.set(18))
-								.build()
-								.into_view(),
-						),
-				)
+				.with(Choices(&DAYS, day))
 				.with(
 					Card()
+						.child(
+							Text(["Wednesday", "Thursday", "Friday"][day.get()])
+								.class("text-xl font-bold text-indigo-900"),
+						)
 						.child(
 							Text(format!("{selected} September"))
 								.class("text-sm font-semibold text-slate-900"),
 						)
-						.child(Text("Design review · 10:00").class("text-sm text-slate-600")),
+						.child(Text("Design review · 10:00").class(
+							"bg-indigo-50 rounded-lg p-3 border-l-4 border-orange-400 text-sm text-indigo-900",
+						)),
 				),
 		)
 		.build()
@@ -107,6 +91,26 @@ fn card(index: usize) -> Element {
 	let label = format!("Card {}", index + 1);
 	View()
 		.class("w-[160px] h-[96px] m-1 justify-center rounded-xl bg-white px-3")
+		.child(
+			View()
+				.class("flex-row items-end gap-1 h-12 mb-2")
+				.aria_hidden(true)
+				.children(
+					(0..7)
+						.map(|i| {
+							View().class(format!(
+								"flex-1 rounded-sm h-{} {}",
+								[4, 8, 6, 10, 5, 7, 3][(index + i) % 7],
+								if i == index % 7 {
+									"bg-orange-400"
+								} else {
+									"bg-indigo-600"
+								}
+							))
+						})
+						.collect::<Fragment>(),
+				),
+		)
 		.child(Text(label).class("text-sm font-semibold text-slate-900"))
 }
 

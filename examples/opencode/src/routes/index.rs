@@ -36,6 +36,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 	};
 
 	View()
+		.id("home")
 		.class("flex-1 items-center justify-center")
 		.child(crate::logo::Logo())
 		.child(
@@ -49,6 +50,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 		)
 		.child(
 			View()
+				.id("home-hints")
 				.class(format!("mt-2 {PROMPT_WIDTH} flex-row justify-between"))
 				.child(Text(directory).class("text-[#808080]"))
 				.child(
@@ -57,5 +59,9 @@ pub fn Page(navigation: &Navigation) -> Element {
 						.build(),
 				),
 		)
-		.child(Text(VERSION).class("absolute bottom-4 right-4 text-[#808080]"))
+		.child(
+			Text(VERSION)
+				.id("home-version")
+				.class("absolute bottom-4 right-4 text-[#808080]"),
+		)
 }

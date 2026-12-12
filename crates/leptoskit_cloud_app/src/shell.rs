@@ -47,10 +47,12 @@ use crate::style;
 pub fn desk(children: Children) -> Element {
 	ScrollView()
 		.class("h-screen w-full bg-[var(--cloud-paper)]")
+		.id("cloud-viewport")
 		.class(style::SKETCH)
 		.child(
 			View()
 				.class(style::DESK)
+				.id("cloud-desk")
 				.role(Role::Main)
 				.children(children),
 		)
@@ -213,6 +215,7 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 
 	View()
 		.class(style::SHELL)
+		.id("cloud-paper")
 		.test_id("console")
 		.on_key(move |key| {
 			// While someone types in a field, every key is the field's.
@@ -245,6 +248,18 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 			EventOutcome::Unhandled
 		})
 		.child(top_bar(&console, chrome))
+		// Keep the full connection message clear of the breadcrumb on a phone.
+		.children(
+			OfflineChip {
+				connection: console.connection.get(),
+			}
+			.build()
+			.map(|chip| {
+				View()
+					.class("items-center px-4 py-1 bg-[var(--cloud-surface)]")
+					.child(chip)
+			}),
+		)
 		.child(View().class(style::RULE_ACROSS).aria_hidden(true))
 		.child(
 			View()
@@ -257,7 +272,7 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 						.aria_hidden(true),
 				)
 				.child(
-					ScrollView().class("flex-1").child(
+					ScrollView().class("flex-1 min-w-0").child(
 						View()
 							.class(style::CONTENT)
 							.role(Role::Main)
@@ -294,34 +309,41 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		}
 		.build()
 	});
-	let offline = OfflineChip {
-		connection: console.connection.get(),
-	}
-	.build();
+	let project = organization
+		.and_then(|org| project_in(&chrome.route).filter(|(slug, _)| *slug == org.slug));
+	// On a phone the mark already leads to the organisation. Leave the
+	// available width to the project and its environment.
 	let crumb = organization.map(|org| {
 		Pressable(format!("{}: projects", org.name))
 			.href(home.clone())
-			.class("min-h-11 flex-row items-center cursor-pointer shrink")
+			.class(if project.is_some() {
+				"hidden sm:flex"
+			} else {
+				"flex"
+			})
+			.class(style::BREADCRUMB)
 			.child(
 				Text(org.name.clone())
 					.class(style::CARD_TITLE)
-					.class("truncate"),
+					.class("shrink truncate"),
 			)
 	});
 	// On a project's pages, the project after the organisation, and on an
 	// environment's, its pill: each a link up.
-	let project = organization
-		.and_then(|org| project_in(&chrome.route).filter(|(slug, _)| *slug == org.slug))
+	let project_crumbs = project
 		.map(|(org, project)| {
 			let mut crumbs = vec![
-				Text("/").class(style::SECONDARY).aria_hidden(true),
+				Text("/")
+					.class(style::MUTED)
+					.class("hidden sm:flex")
+					.aria_hidden(true),
 				Pressable(format!("{project}: overview"))
 					.href(format!("/{org}/{project}"))
-					.class("min-h-11 flex-row items-center cursor-pointer shrink")
+					.class(style::BREADCRUMB)
 					.child(
 						Text(project.to_owned())
 							.class(style::CARD_TITLE)
-							.class("truncate"),
+							.class("shrink truncate"),
 					),
 			];
 
@@ -329,8 +351,11 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 				crumbs.push(
 					Pressable(format!("{env}: overview"))
 						.href(format!("/{org}/{project}/{env}"))
-						.class("min-h-11 flex-row items-center cursor-pointer shrink-0")
-						.child(env_pill(&Environment::named(env))),
+						.class(
+							"min-h-11 min-w-11 flex-row items-center cursor-pointer \
+						 max-w-[112px] sm:max-w-[180px]",
+						)
+						.child(env_pill(&Environment::named(env)).class("shrink truncate")),
 				);
 			}
 
@@ -349,12 +374,12 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			Pressable("LeptosKit Cloud: your projects")
 				.href(home)
 				.class(style::TARGET)
-				.child(mark(24.0)),
+				.class("rounded-lg cursor-pointer hover:bg-[var(--cloud-sunken)]")
+				.child(mark(28.0)),
 		)
 		.children(crumb)
-		.children(project)
+		.children(project_crumbs)
 		.child(View().class("flex-1"))
-		.children(offline)
 		.children(shipping)
 		.children(cost.map(|cost| View().class("hidden sm:flex").child(cost)))
 		.child(theme_toggle(console))
@@ -369,11 +394,12 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 	let mut link = Pressable("Your account")
 		.href("/account")
 		.class(style::TARGET)
+		.class("rounded-full cursor-pointer hover:bg-[var(--cloud-sunken)]")
 		.child(
 			View()
 				.class(
 					"h-8 w-8 items-center justify-center rounded-full border \
-					 border-[var(--cloud-line-strong)] bg-[var(--cloud-sunken)]",
+					 border-[var(--cloud-ink)] bg-[var(--cloud-ink)] text-[var(--cloud-paper)]",
 				)
 				.child(
 					Text(initial)
@@ -422,7 +448,7 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		)
 	});
 
-	View()
+	ScrollView()
 		.class(style::RAIL)
 		.role(Role::Navigation)
 		.accessibility_label("Console")
@@ -467,6 +493,12 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			&format!("/{}/new", organization.slug),
 			false,
 		))
+		.child(
+			View()
+				.class(style::RULE_ACROSS)
+				.class("my-2")
+				.aria_hidden(true),
+		)
 		.child(rail_item(
 			console.focus,
 			"rail-billing",
@@ -538,12 +570,16 @@ fn filter(console: &Console) -> Element {
 		});
 
 	View()
-		.class("hidden lg:flex flex-row items-center gap-2 px-1")
-		.child(icon(ICON_SEARCH))
+		.class("hidden lg:flex flex-row items-end gap-2 px-1 mb-2")
+		.child(View().class("h-11 justify-center").child(icon(ICON_SEARCH)))
 		.child(
 			crate::components::field("rail-filter", "Filter projects", input, None).class("flex-1"),
 		)
-		.child(Text("/").class(style::KEY).aria_hidden(true))
+		.child(
+			View()
+				.class("h-11 justify-center")
+				.child(Text("/").class(style::KEY).aria_hidden(true)),
+		)
 }
 
 fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Element {
@@ -610,10 +646,10 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 						View()
 							.class(
 								"h-[18px] w-[18px] shrink-0 items-center justify-center \
-								 rounded-[4px] bg-[var(--cloud-sunken)]",
+								 rounded-[4px] bg-[var(--cloud-paper)] border border-[var(--cloud-line)]",
 							)
 							.aria_hidden(true)
-							.child(Text(initial).class("text-[12px] leading-none")),
+							.child(Text(initial).class("text-[13px] leading-none")),
 					)
 					.child(Text(project.name.clone()).class(style::RAIL_WORDS));
 

@@ -22,6 +22,7 @@ use crate::components::plain_button;
 use crate::console::Console;
 use crate::console::Load;
 use crate::routes::Navigation;
+use crate::style;
 
 /// A date as the console writes it: `18 Nov 2026`, in UTC, so the server's
 /// page and the browser's agree.
@@ -33,14 +34,20 @@ pub fn date(at: &leptoskit::db::Timestamp) -> String {
 /// How the drop-in screens look in the console. Their colours are the
 /// console's tokens already (`style::AUTH_ROLES`); on top of that, the
 /// panel sits at the left edge like every page, the sketch face is set at
-/// 15px (13px for fine print, never smaller), identifiers and codes take
+/// 15px (14px for fine print, never smaller), identifiers and codes take
 /// the mono face, and every control is a 44px target.
 #[must_use]
 pub fn appearance() -> Appearance {
 	Part::ALL.iter().fold(
 		Appearance::default()
 			.layout(Layout::default().app_name("LeptosKit Cloud"))
-			.element(Part::Root, "items-start"),
+			.element(Part::Root, "items-start")
+			.element(Part::Page, "p-4 md:p-8")
+			// A redirect URI or directory URL can outgrow the whole panel.
+			// Keep the value intact for copying and scroll just that line.
+			.element(Part::Secret, "max-w-full overflow-x-scroll")
+			.element(Part::LinkButton, "shrink-0")
+			.element(Part::LinkButton, style::BUTTON_QUIET),
 		|appearance, &part| {
 			let look = part.look();
 			let has = |class: &str| look.split_whitespace().any(|own| own == class);
@@ -51,7 +58,7 @@ pub fn appearance() -> Appearance {
 			}
 
 			if has("text-xs") {
-				classes.push("text-[13px]");
+				classes.push("text-[14px]");
 			}
 
 			if has("font-mono") {

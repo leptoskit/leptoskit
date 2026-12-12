@@ -9,7 +9,94 @@
 		<style>
 			body {
 				margin: 0;
-				background: #f8fafc;
+				background: #e9edf5;
+				display: flex;
+				justify-content: center;
+				padding: 24px 12px;
+			}
+
+			#exact-frame {
+				max-height: calc(100dvh - 48px);
+				border-radius: 20px;
+				box-shadow: 0 1px 3px #17255414, 0 16px 40px #17255412;
+			}
+
+			#exact-picker #exact-frame {
+				max-height: max(320px, calc(100dvh - 144px));
+			}
+
+			body button,
+			body select {
+				cursor: pointer;
+			}
+
+			body button:hover {
+				filter: brightness(0.94);
+			}
+
+			#exact-index {
+				display: none;
+			}
+
+			@media (min-width: 740px) {
+				#exact-picker {
+					max-width: 692px;
+					flex-direction: row;
+					gap: 32px;
+				}
+
+				#exact-navigation {
+					width: 270px;
+					height: min(844px, 100dvh - 48px);
+				}
+
+				#exact-index {
+					display: flex;
+					scrollbar-width: thin;
+				}
+
+				#exact-index button[aria-pressed="false"]:hover {
+					background: #eef2ff;
+				}
+
+				#exact-stepper {
+					display: none;
+				}
+
+				#exact-picker #exact-frame {
+					max-height: calc(100dvh - 48px);
+				}
+			}
+
+			body :is(button, select):focus-visible {
+				outline: 3px solid #4338ca;
+				outline-offset: 2px;
+			}
+
+			@media (max-width: 414px) {
+				body {
+					padding: 12px 0;
+				}
+
+				#exact-navigation {
+					padding-inline: 12px;
+				}
+
+				#exact-frame {
+					max-height: calc(100dvh - 24px);
+					border-radius: 0;
+				}
+			}
+
+			@media (prefers-reduced-motion: no-preference) {
+				#exact-keyframe {
+					animation: slide 1.6s ease-in-out infinite alternate;
+				}
+			}
+
+			@keyframes slide {
+				from { left: 0; }
+				to { left: calc(100% - 24px); }
 			}
 		</style>
 		<script type="module" src="main.js"></script>

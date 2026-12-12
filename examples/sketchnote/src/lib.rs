@@ -223,6 +223,8 @@ impl Notebook {
 	}
 }
 
+const TOOL_BUTTON: &str = "px-3 h-10 rounded-lg text-sm font-semibold bg-white text-stone-900 border border-stone-300 hover:bg-stone-100 active:bg-stone-200";
+
 /// The notebook's screen: what it is for, the pens, the page, and a count of
 /// what the page holds.
 ///
@@ -243,7 +245,10 @@ pub fn Sketchnote(notebook: Notebook) -> Element {
 				.child(
 					Button("")
 						.aria_label(format!("{} pen", choice.name))
-						.class(format!("w-9 h-9 rounded-full {}", choice.swatch))
+						.class(format!(
+							"w-10 h-10 rounded-full cursor-pointer active:opacity-75 {}",
+							choice.swatch
+						))
 						.on_press(move || {
 							colour.set(index);
 							note.set_pen(pen(index, nib.get_untracked()));
@@ -262,14 +267,10 @@ pub fn Sketchnote(notebook: Notebook) -> Element {
 		.map(|(index, (name, _))| {
 			View()
 				.class("items-center gap-1")
-				.child(
-					Button(*name)
-						.class("px-3 h-9 rounded-lg text-sm font-semibold bg-white text-stone-900")
-						.on_press(move || {
-							nib.set(index);
-							note.set_pen(pen(colour.get_untracked(), index));
-						}),
-				)
+				.child(Button(*name).class(TOOL_BUTTON).on_press(move || {
+					nib.set(index);
+					note.set_pen(pen(colour.get_untracked(), index));
+				}))
 				.child(
 					View()
 						.class("w-5 h-1 rounded-full")
@@ -279,46 +280,46 @@ pub fn Sketchnote(notebook: Notebook) -> Element {
 		.collect::<Fragment>();
 
 	View()
-		.class("flex-col gap-4 p-6 w-full max-w-3xl mx-auto")
+		.class("flex-col gap-3 p-4 sm:p-6 w-full max-w-3xl mx-auto")
 		.child(Heading(1, "Sketchnote").class("text-3xl font-bold text-stone-900"))
 		.child(
-			Text("Write what happened, and draw the part that words are slow at. Sketches sit between the paragraphs and are saved with them.")
-				.class("text-base text-stone-600"),
+			Text("Choose where to draw, then press Add a sketch. Drawings stay with your words.")
+				.class("text-base leading-6 text-stone-700"),
 		)
 		.child(
 			View()
-				.class("flex-row flex-wrap items-start gap-3")
+				.class("flex-row flex-wrap items-start gap-3 pt-2")
 				.child(
 					Button("Add a sketch")
-						.class("px-4 h-9 rounded-lg text-sm font-semibold bg-stone-900 text-white")
+						.class("px-4 h-10 rounded-lg text-sm font-semibold bg-teal-800 text-white hover:bg-teal-900 active:bg-teal-950")
 						.on_press(move || {
 							// The sketch goes in at the caret. `Ok(false)` means it
 							// could not go there, and there is nothing to report.
 							let _ = note.insert_drawing();
 						}),
 				)
-				.children(Fragment::new().with(colours).with(nibs))
+				.child(View().class("flex-row gap-2").children(colours))
+				.child(View().class("flex-row gap-2").children(nibs))
 				.child(
-					Button("Undo")
-						.class("px-3 h-9 rounded-lg text-sm font-semibold bg-white text-stone-900")
-						.on_press(move || {
+					View()
+						.class("flex-row gap-2")
+						.child(Button("Undo").class(TOOL_BUTTON).on_press(move || {
 							note.undo();
-						}),
-				)
-				.child(
-					Button("Redo")
-						.class("px-3 h-9 rounded-lg text-sm font-semibold bg-white text-stone-900")
-						.on_press(move || {
+						}))
+						.child(Button("Redo").class(TOOL_BUTTON).on_press(move || {
 							note.redo();
-						}),
+						})),
 				),
 		)
 		.child(
 			CanvistEditor(note.id())
 				.aria_label("Notebook page")
-				.class("w-full min-h-96 p-5 rounded-xl bg-white text-lg text-stone-900"),
+				.class("w-full min-h-96 p-3 sm:p-5 rounded-xl border border-stone-300 bg-white text-lg text-stone-900"),
 		)
-		.child(Text(move || notebook.summary.get().to_string()).class("text-sm text-stone-500"))
+		.child(
+			Text(move || notebook.summary.get().to_string())
+				.class("text-sm tabular-nums text-stone-700"),
+		)
 }
 
 /// The bar under a pen or nib: dark under the chosen one, and the colour of

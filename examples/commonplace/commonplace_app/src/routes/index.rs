@@ -29,11 +29,10 @@ pub fn Page(navigation: &Navigation) -> Element {
 		Load::Idle | Load::Loading => ui::Loading::builder().what("your projects").build(),
 		Load::Failed(message) => ui::Problem::builder().message(&message).build(),
 
-		Load::Ready(projects) if projects.is_empty() => Text(
-			"No projects yet. Start one below, then clip quotes into it from anything you \
-								 read.",
-		)
-		.class(ui::QUIET),
+		Load::Ready(projects) if projects.is_empty() => {
+			Text("No projects yet. Start one, then clip quotes into it from anything you read.")
+				.class(ui::QUIET)
+		}
 
 		Load::Ready(projects) => View().class("gap-3").children(
 			projects
@@ -50,11 +49,15 @@ pub fn Page(navigation: &Navigation) -> Element {
 						.child(
 							ui::PanelCard::builder()
 								.build()
-								.child(Text(summary.project.title).class("text-lg font-semibold"))
-								.child(match summary.project.question {
-									Some(question) => Text(question),
-									None => View(),
-								})
+								.child(Text(summary.project.title).class(
+									"text-lg font-semibold text-amber-800 dark:text-amber-300",
+								))
+								.children(
+									summary
+										.project
+										.question
+										.map(|question| Text(question).class("leading-relaxed")),
+								)
 								.child(Text(counts).class(ui::QUIET)),
 						)
 				})
@@ -63,27 +66,23 @@ pub fn Page(navigation: &Navigation) -> Element {
 	};
 
 	let navigation = navigation.clone();
-	View()
-		.class("gap-4")
-		.child(
-			ui::Title::builder()
-				.text("Your projects")
+	let list = View()
+		.class("gap-4 min-w-0 lg:flex-1")
+		.child(ui::Title::builder().text("Your projects").build())
+		.children(crate::browser::SAFARI.map(|steps| {
+			ui::PanelCard::builder()
 				.build()
-				.into_view(),
-		)
-		.children(
-			Fragment::new()
-				.with(match crate::browser::SAFARI {
-					Some(steps) => ui::PanelCard::builder()
-						.build()
-						.child(Text(steps).class(ui::QUIET)),
-					None => View(),
-				})
-				.with(projects),
-		)
+				.child(Text(steps).class(ui::QUIET))
+		}))
+		.child(projects);
+
+	View()
+		.class("gap-5 lg:flex-row lg:items-start lg:gap-8")
+		.child(list)
 		.child(
 			ui::PanelCard::builder()
 				.build()
+				.class("lg:w-96")
 				.child(ui::Section::builder().text("Start a project").build())
 				.child(
 					ui::Field::builder()

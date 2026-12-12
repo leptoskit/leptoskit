@@ -12,5 +12,8 @@ pub struct Help {
 /// The help page.
 #[component]
 pub fn Page(route: &Help) -> Element {
-	Text(route.topic.join(" › ")).class("p-6")
+	View()
+		.class(crate::routes::layout::PAGE)
+		.child(Heading(1, "Help").class(crate::routes::layout::TITLE))
+		.child(Text(route.topic.join(" › ")).class("text-lg leading-normal"))
 }

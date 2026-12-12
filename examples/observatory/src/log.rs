@@ -266,9 +266,9 @@ pub fn ribbon(
 			let chosen = selected == Some(night);
 			let on_event = on_event.clone();
 			let class = if chosen {
-				"flex-1 m-1 items-center justify-center rounded-lg bg-indigo-500 text-white"
+				"flex-1 m-1 items-center justify-center rounded-lg bg-sky-300 text-slate-950 cursor-pointer"
 			} else {
-				"flex-1 m-1 items-center justify-center rounded-lg bg-slate-800 text-slate-300"
+				"flex-1 m-1 items-center justify-center rounded-lg bg-slate-800 text-slate-100 cursor-pointer hover:bg-slate-700 active:bg-slate-600"
 			};
 
 			Pressable(format!("Night {night}"))
@@ -281,13 +281,13 @@ pub fn ribbon(
 					}));
 				})
 				.class(class)
-				.child(Text(moon_phase(night).to_string()).aria_hidden(true))
-				.child(Text(night.to_string()).class("text-xs"))
+				.child(Text(moon_phase(night).to_string()).aria_hidden(true).class("text-xl"))
+				.child(Text(night.to_string()).class("text-sm font-semibold tabular-nums"))
 		},
 	)
 	.map(|list| {
 		list.aria_label("Nights").class(format!(
-			"w-[{RIBBON_WIDTH}px] h-[72px] grow-0 rounded-xl bg-slate-900"
+			"w-full max-w-[{RIBBON_WIDTH}px] h-[72px] grow-0 rounded-xl bg-slate-900"
 		))
 	})
 }
@@ -313,7 +313,7 @@ pub fn log_list(
 	)
 	.map(|list| {
 		list.aria_label("Observations").class(format!(
-			"w-[560px] h-[{LOG_HEIGHT}px] grow-0 rounded-xl bg-slate-900"
+			"w-full h-[{LOG_HEIGHT}px] grow-0 rounded-xl bg-slate-900"
 		))
 	})
 }
@@ -338,18 +338,28 @@ fn Row(
 	Pressable(label)
 		.aria_expanded(open)
 		.on_press(on_press)
-		.class("flex-1 gap-1 px-4 py-2 text-slate-100")
+		.class(
+			"flex-1 justify-center gap-1 px-2 sm:px-4 text-slate-100 cursor-pointer hover:bg-slate-800",
+		)
+		.class(if open { "bg-slate-800" } else { "bg-slate-900" })
 		.child(
 			View()
-				.class("flex-row gap-3 items-center")
-				.child(Text(observation.time()).class("w-[48px] text-slate-400"))
-				.child(Text(star.name).class("flex-1 font-semibold"))
-				.child(Text(observation.seeing_stars()).class("text-amber-300")),
+				.class("flex-row gap-2 sm:gap-3 items-center")
+				.child(Text(observation.time()).class("w-[52px] tabular-nums text-sky-200"))
+				.child(Text(star.name).class("flex-1 text-sm sm:text-base font-semibold"))
+				.child(
+					Text(observation.seeing_stars()).class("text-sm sm:text-base text-amber-300"),
+				)
+				.child(
+					Text(if open { "−" } else { "+" })
+						.aria_hidden(true)
+						.class("text-lg font-semibold text-sky-200"),
+				),
 		)
 		.children(
 			observation
 				.note
-				.map(|note| Text(note).class("text-sm text-slate-400")),
+				.map(|note| Text(note).class("text-sm leading-4 text-slate-300")),
 		)
 		.children(open.then(|| {
 			Text(format!(
@@ -359,6 +369,6 @@ fn Row(
 				distance_text(star.distance),
 				magnitude_text(star.magnitude)
 			))
-			.class("text-sm text-indigo-300")
+			.class("text-sm leading-4 text-sky-200")
 		}))
 }

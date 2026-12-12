@@ -149,11 +149,15 @@ pub fn mint_tab(drawer: &str, source: &str) -> Element {
 		.aria_expanded(false)
 		.child(
 			View()
-				.class(style::MINT_PIECE)
-				.aria_hidden(true)
-				.test_id("mint-piece"),
+				.class(style::MINT_FACE)
+				.child(
+					View()
+						.class(style::MINT_PIECE)
+						.aria_hidden(true)
+						.test_id("mint-piece"),
+				)
+				.child(Text("Workings")),
 		)
-		.child(Text("Workings"))
 }
 
 /// A card with a front and a back.
@@ -231,13 +235,9 @@ impl TurnCard {
 		let title = match &self.href {
 			Some(href) => Pressable(self.title.clone())
 				.href(href.clone())
-				.class("min-h-11 flex-col justify-center gap-px cursor-pointer")
+				.class("min-h-11 min-w-11 max-w-full flex-col justify-center gap-1 cursor-pointer")
 				.child(title)
-				.child(
-					View()
-						.class("h-px w-full rounded-full bg-[var(--cloud-line-strong)]")
-						.aria_hidden(true),
-				),
+				.child(View().class(style::LINK_LINE).aria_hidden(true)),
 			None => title,
 		};
 
@@ -258,7 +258,7 @@ impl TurnCard {
 		let focus_id = self.id.clone();
 		let back = Pressable(format!("Turn back: {}", self.title))
 			.class(Kind::Quiet.class_name())
-			.class("text-[#f4efe8] hover:bg-[var(--cloud-underside-line)]")
+			.class("text-[#f3ebdf] hover:bg-[var(--cloud-underside-line)]")
 			.aria_expanded(true)
 			.focused(take_focus)
 			.test_id(format!("turn-back:{}", self.id))
@@ -283,8 +283,9 @@ impl TurnCard {
 					.child(back),
 			)
 			.child(
-				Text(format!("From {}", self.source))
-					.class("font-[var(--cloud-font-mono)] text-[13px] text-[var(--cloud-mint)]"),
+				Text(format!("From {}", self.source)).class(
+					"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[#5cc8b8]",
+				),
 			)
 			.children(self.back.iter().cloned())
 	}

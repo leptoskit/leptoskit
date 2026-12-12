@@ -192,12 +192,88 @@ pub async fn start(store: Store, data: &Path) -> Result<MainSite> {
 	})
 }
 
-const STYLE: &str = "<meta name=viewport content='width=device-width'><style>body{font:16px \
-                     system-ui;max-width:28rem;margin:4rem auto;padding:0 \
-                     1rem;color:#222}button{display:block;width:100%;margin:.5rem \
-                     0;padding:.7rem;font:inherit;border:1px solid \
-                     #999;border-radius:8px;background:#fff;cursor:pointer}small{color:#\
-                     666}nav{margin-bottom:2rem}</style>";
+const STYLE: &str = r"<meta name=viewport content='width=device-width, initial-scale=1'>
+<style>
+:root {
+	color-scheme: light dark;
+	--paper: #faf6f0;
+	--ink: #16111f;
+	--accent: #a91c3b;
+	--rule: #cdbfad;
+	background: var(--paper);
+	color: var(--ink);
+	font: 100%/1.6 system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--paper: #16111f;
+		--ink: #f4efe8;
+		--accent: #ff8a9e;
+		--rule: #594d64;
+	}
+}
+body {
+	max-width: 32rem;
+	margin: clamp(1.25rem, 8vw, 5rem) auto;
+	padding: 0 1.25rem;
+	overflow-wrap: anywhere;
+}
+nav {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0 0.625rem;
+	padding-bottom: 0.5rem;
+	border-bottom: 1px solid var(--rule);
+}
+a { color: var(--accent); text-underline-offset: 0.2em }
+nav a { padding: 0.625rem 0; font-weight: 600 }
+nav a:first-child { color: var(--ink); font-weight: 800 }
+h1 {
+	margin: 2rem 0 1rem;
+	font-size: clamp(2rem, 7vw, 3rem);
+	line-height: 1.1;
+	letter-spacing: -0.035em;
+}
+p { margin-bottom: 1.5rem }
+code { font: 0.9375em ui-monospace, monospace; color: var(--accent) }
+button {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	width: 100%;
+	margin: 0.875rem 0;
+	padding: 0.8rem 1rem;
+	border: 1px solid var(--ink);
+	border-radius: 0.625rem;
+	background: var(--paper);
+	color: var(--ink);
+	font: inherit;
+	font-weight: 650;
+	cursor: pointer;
+}
+button[data-post] { color: var(--paper); background: var(--ink) }
+button[data-post]::after {
+	content: '';
+	width: 0.45rem;
+	height: 0.45rem;
+	border-top: 2px solid;
+	border-right: 2px solid;
+	transform: rotate(45deg);
+}
+button:hover { box-shadow: 3px 3px var(--accent) }
+button:active { box-shadow: none; transform: translate(2px, 2px) }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+small { font-size: 0.9375rem; font-weight: 500 }
+button + small:not(:empty) {
+	display: block;
+	margin-bottom: 1.5rem;
+	padding-left: 0.75rem;
+	border-left: 3px solid var(--accent);
+}
+</style>";
 
 /// What every page of the site runs: an anonymous id kept in the browser,
 /// a session, and a `$pageview` sent to the analytics service's `capture`

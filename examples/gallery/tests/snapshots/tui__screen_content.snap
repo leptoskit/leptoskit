@@ -3,32 +3,38 @@ source: examples/gallery/tests/tui.rs
 expression: text
 ---
                                                                                                                                                       
-   04 / RICH CONTENT & DATA                                                                                                                           
-   RichText, Vectors & Tables                                                                                                                         
+       04 / RICH CONTENT & DATA                                                                                                                       
                                                                                                                                                       
-   Sanitized HTML fragments, crisp vector paths, and accessible tabular views.                                                                        
-──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   RichText, vectors & tables                                                                                                                         
+   Compare a formatted release note with its component coverage.                                                                                      
+                                                                                                                                                      
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
                                                                                                                                                       
    ╭─────────────────────────────────────────────────────────────────────╮  ╭─────────────────────────────────────────────────────────────────────╮   
-   │  ▒▒▒                                                                │  │  Component Coverage Matrix                                          │   
-   │  ▒▒▒  Sanitized RichText                                            │  │                                                                     │   
+   │  ▒▒▒ Sanitized RichText                                             │  │  Component coverage                                                 │   
+   │  ▒▒▒                                                                │  │                                                                     │   
    │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
-   │  Release v0.4 Highlights                                            │  │  │───────────────────────────────────────────────────────────────│  │   
-   │  RichText renders sanitized HTML on the web and automatically       │  │  │                                                               │  │   
-   │  extracts clean plain text on native platforms and terminals.       │  │  │ Form & HiddenInput        <form>, <input            Shipped   │  │   
-   │  Native <form>, <select>, <input type="number|file|color|date">.    │  │  │───────────────────────────────────────────────────────────────│  │   
+   │  Release v0.4 Highlights                                            │  │  │ Component                 Web HTML                  Status    │  │   
+   │  RichText renders sanitized HTML on the web and automatically       │  │  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│  │   
+   │  extracts clean plain text on native platforms and terminals.       │  │  │                           <form>, <input                      │  │   
+   │  Native <form>, <select>, <input type="number|file|color|date">.    │  │  │ Form & HiddenInput        type="hidden">            Shipped   │  │   
    │  Automatic rel="noopener noreferrer" on external links.             │  │  │                                                               │  │   
    │  Built-in allow-list sanitizer strips scripts and inline handlers.  │  │  │───────────────────────────────────────────────────────────────│  │   
-   │                                                                     │  │  │                                                               │  │   
+   │                                                                     │  │  │ Select & Optgroup         <select>, <optgroup>      Shipped   │  │   
+   │                                                                     │  │  │───────────────────────────────────────────────────────────────│  │   
+   │    Typography scale                                                 │  │  │                                                               │  │   
    │                                                                     │  │  │ Number / File / Color     <input                    Shipped   │  │   
-   │   Typography scale                                                  │  │  │───────────────────────────────────────────────────────────────│  │   
-   │   Heading 2 — Section                                               │  │  │                                                               │  │   
-   │   Heading 3 — Group                                                 │  │  │───────────────────────────────────────────────────────────────│  │   
-   │   Heading 4 — Detail                                                │  │  │                                                               │  │   
-   │                                                                     │  │  │ Composable UI Kit         Accordion, Sheet, Dialog  Shipped   │  │   
-   │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │    Heading 2 — Section                                              │  │  │                           type="number|file|color">           │  │   
+   │    Heading 3 — Group                                                │  │  │───────────────────────────────────────────────────────────────│  │   
+   │                                                                     │  │  │ RichText & Link rel       Sanitized HTML + <a rel>  Shipped   │  │   
+   │    Heading 4 — Detail                                               │  │  │───────────────────────────────────────────────────────────────│  │   
+   │                                                                     │  │  │                                                               │  │   
+   │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  │  │ Composable UI Kit         Accordion, Sheet, Dialog  Shipped   │  │   
+   │                                                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   
    │                                                                     │  │                                                                     │   
-   │                                                                     │  │                                                 Test interaction    │   
-   │                                                                     │  │  Interactive clicks recorded: 12                                    │   
+   │                                                                     │  │                                                Test interaction     │   
+   │                                                                     │  │   Interactive clicks recorded: 12                                   │   
    │                                                                     │  │                                                                     │   
+   │                                                                     │  │                                                                     │   
+   │                                                                     │  │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │   
    ╰─────────────────────────────────────────────────────────────────────╯  ╰─────────────────────────────────────────────────────────────────────╯

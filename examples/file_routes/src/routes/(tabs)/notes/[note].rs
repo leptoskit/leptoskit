@@ -25,7 +25,7 @@ pub fn Page(route: &Note, navigation: &Navigation) -> Element {
 		reply_to: Some(route.note),
 	};
 	View()
-		.class("gap-4 p-4")
+		.class(crate::routes::layout::PAGE)
 		.child(
 			NoteCard::builder()
 				.note(route.note)
@@ -35,10 +35,15 @@ pub fn Page(route: &Note, navigation: &Navigation) -> Element {
 		.child(
 			navigation
 				.link(reply, "Reply")
-				.class("p-3")
+				.class(crate::routes::layout::ACTION)
+				.class("sm:self-start sm:px-8")
 				.child(Text("Reply")),
 		)
-		.child(Button("Back").on_press(move || {
-			back.back();
-		}))
+		.child(
+			Button("Back")
+				.class(crate::routes::layout::BACK)
+				.on_press(move || {
+					back.back();
+				}),
+		)
 }

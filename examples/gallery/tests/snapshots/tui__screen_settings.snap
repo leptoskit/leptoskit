@@ -5,41 +5,44 @@ expression: text
                                                  
   Settings                                       
                                                  
-    ┃ Search                                     
+       Search                                    
+    ▒▒                                           
                                                  
-  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  
                                                  
-    ▒▒▒▒▒▒▒▒                                     
+                                                 
     ▒▒▒▒▒▒▒▒ Tolu Bankole                        
     ▒▒▒▒▒▒▒▒ Account, backups, and          ›    
     ▒▒▒▒▒▒▒▒ purchases                           
-                                                 
-  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  
-                                                 
-         Airplane Mode                  [○]      
+    ▒▒▒▒▒▒▒▒                                     
                                                  
                                                  
-     ┃┃  Wi-Fi                      Home 5G ›    
+                                                 
+     ▒▒   Airplane Mode                 [○]      
                                                  
                                                  
-         Bluetooth                       On ›    
+     ▒▒   Wi-Fi                     Home 5G ›    
+     ▒▒                                          
                                                  
                                                  
-     ▀▀  Mobile Data                        ›    
-  ▀▀    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  
+     ▒▒   Bluetooth                      On ›    
                                                  
                                                  
-         Notifications                      ›    
+     ▒▒   Mobile Data                       ›    
                                                  
                                                  
-     ┃┃  Focus                          Off ›    
+                                                 
+     ▒▒                                          
+     ▒▒   Notifications                     ›    
                                                  
                                                  
-         Haptics                        [●]      
+     ▒▒   Focus                         Off ›    
                                                  
                                                  
-         Low Power Mode                 [○]      
-  ▀▀    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  
+     ▒▒   Haptics                       [●]      
+                                                 
+                                                 
+     ▒▒                                 [○]      
+     ▒▒   Low Power Mode                         
                                                  
     Low Power Mode reduces background            
     activity like downloads and mail fetch       

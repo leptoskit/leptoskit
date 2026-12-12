@@ -15,6 +15,7 @@ pub fn Page(navigation: &Navigation) -> Element {
 		.child(
 			navigation
 				.link(Library, "Back to your library")
-				.child(Text("Back to your library").class("text-amber-700")),
+				.class(ui::LINK)
+				.child(Text("Back to your library")),
 		)
 }

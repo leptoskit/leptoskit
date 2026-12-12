@@ -75,19 +75,21 @@ pub fn Catalogue(
 	let plates = page_count(STARS.len(), NonZeroUsize::new(PLATE_SIZE));
 
 	View()
-		.class("gap-3 w-[620px]")
-		.child(Heading(2, "Catalogue").class("text-2xl font-bold text-slate-100"))
+		.class("gap-3 w-full max-w-[620px]")
+		.child(Heading(2, "Catalogue").class("text-2xl font-bold text-sky-200"))
 		.child(
 			Text(format!(
 				"{} stars on {plates} plates. Sort by {}.",
 				STARS.len(),
 				sortable.join(", ")
 			))
-			.class("text-sm text-slate-400"),
+			.class("text-sm text-slate-300"),
 		)
 		.child(
-			DataTable(&columns, &STARS, state, &labels(), on_change)
-				.class("rounded-xl bg-slate-900 p-3 text-slate-100"),
+			View().class("w-full max-sm:overflow-scroll").child(
+				DataTable(&columns, &STARS, state, &labels(), on_change)
+					.class("min-w-[580px] rounded-xl bg-slate-900 p-3 text-sm text-slate-100"),
+			),
 		)
 		.child(Brightest())
 }
@@ -113,7 +115,7 @@ pub fn Brightest() -> Element {
 
 	View()
 		.class("gap-2 rounded-xl bg-slate-900 p-3 text-slate-100")
-		.child(Heading(3, "Brightest tonight").class("font-semibold"))
+		.child(Heading(3, "Brightest tonight").class("text-lg font-semibold text-amber-200"))
 		.child(
 			View()
 				.role(Role::Table)
@@ -122,7 +124,7 @@ pub fn Brightest() -> Element {
 				.child(
 					View()
 						.role(Role::Row)
-						.class("flex-row")
+						.class("flex-row text-sm text-slate-300")
 						.child(Text("Rank").role(Role::ColumnHeader).class("w-[60px]"))
 						.children(
 							shown
@@ -146,7 +148,7 @@ pub fn Brightest() -> Element {
 								.child(
 									Text(format!("#{}", rank + 1))
 										.role(Role::Cell)
-										.class("w-[60px] text-amber-300"),
+										.class("w-[60px] font-bold text-amber-300"),
 								)
 								.children(
 									shown

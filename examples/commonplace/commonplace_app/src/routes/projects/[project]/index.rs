@@ -56,7 +56,7 @@ fn ProjectView(detail: &ProjectDetail, navigation: &Navigation) -> Element {
 		}))
 		.child(
 			View()
-				.class("flex-row gap-2 mt-2")
+				.class("flex-row flex-wrap items-center justify-between gap-2 mt-2")
 				.child(
 					navigation
 						.link(
@@ -66,7 +66,8 @@ fn ProjectView(detail: &ProjectDetail, navigation: &Navigation) -> Element {
 							},
 							"Export bibliography",
 						)
-						.child(Text("Export bibliography").class("text-amber-700")),
+						.class(ui::LINK)
+						.child(Text("Export bibliography")),
 				)
 				.child(
 					ui::Secondary::builder()
@@ -77,12 +78,13 @@ fn ProjectView(detail: &ProjectDetail, navigation: &Navigation) -> Element {
 								.delete_project(id, move || navigation.navigate(Library));
 						})
 						.build()
-						.into_view(),
+						.into_view()
+						.class(ui::DANGER),
 				),
 		);
 
 	let sources = if detail.sources.is_empty() {
-		Text("Nothing clipped yet. Clip a quote below, or with the browser extension.")
+		Text("Nothing clipped yet. Clip a quote by hand or with the browser extension.")
 			.class(ui::QUIET)
 	} else {
 		View().class("gap-3").children(
@@ -101,8 +103,11 @@ fn ProjectView(detail: &ProjectDetail, navigation: &Navigation) -> Element {
 							)
 							.child(
 								View()
-									.class("gap-1 border-l-4 border-amber-600 pl-3")
-									.child(Text(format!("\u{201c}{}\u{201d}", clip.quote)))
+									.class("gap-1 min-h-11 border-l-4 border-amber-600 pl-3 py-2")
+									.child(
+										Text(format!("\u{201c}{}\u{201d}", clip.quote))
+											.class("font-serif text-lg leading-normal"),
+									)
 									.children(
 										Fragment::new()
 											.with(match &clip.note {
@@ -119,14 +124,14 @@ fn ProjectView(detail: &ProjectDetail, navigation: &Navigation) -> Element {
 														.collect::<Vec<_>>()
 														.join(" "),
 												)
-												.class("text-xs text-amber-800 dark:text-amber-300")
+												.class("text-sm text-amber-800 dark:text-amber-300")
 											}),
 									),
 							)
 					});
 					ui::PanelCard::builder()
 						.build()
-						.child(Text(source.title.clone()).class("font-semibold"))
+						.child(Heading(3, source.title.clone()).class("text-lg font-semibold"))
 						.child(
 							Text(
 								[
@@ -147,9 +152,9 @@ fn ProjectView(detail: &ProjectDetail, navigation: &Navigation) -> Element {
 		)
 	};
 
-	View()
-		.class("gap-4")
-		.children(Fragment::new().with(header))
+	let research = View()
+		.class("min-w-0 gap-4 lg:flex-1")
+		.child(header)
 		.child(
 			ui::Section::builder()
 				.text("Sources and clips")
@@ -157,8 +162,12 @@ fn ProjectView(detail: &ProjectDetail, navigation: &Navigation) -> Element {
 				.into_view(),
 		)
 		.children(Fragment::new().with(sources))
-		.child(Notes(detail))
-		.child(ClipForm(id))
+		.child(Notes(detail));
+
+	View()
+		.class("gap-5 lg:flex-row lg:items-start lg:gap-8")
+		.child(research)
+		.child(ClipForm(id).class("lg:w-96"))
 }
 
 #[component]
@@ -171,8 +180,8 @@ fn Notes(detail: &ProjectDetail) -> Element {
 		.children(detail.notes.iter().map(|note| {
 			let note_id = note.id;
 			View()
-				.class("flex-row items-start justify-between gap-2")
-				.child(Text(note.body.clone()).class("flex-1"))
+				.class("gap-2 items-start sm:flex-row sm:justify-between")
+				.child(Text(note.body.clone()).class("sm:flex-1 leading-relaxed"))
 				.child(
 					ui::Secondary::builder()
 						.label("Delete note")
@@ -180,7 +189,8 @@ fn Notes(detail: &ProjectDetail) -> Element {
 							Store::current().delete_note(id, note_id);
 						})
 						.build()
-						.into_view(),
+						.into_view()
+						.class(ui::DANGER),
 				)
 		}))
 		.child(

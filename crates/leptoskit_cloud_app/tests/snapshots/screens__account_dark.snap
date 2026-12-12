@@ -1,30 +1,29 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 568
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"ana"                                        #f4efe8 on #1d1726 15.26
-"Hobby"                                      #c9c0d0 on #1d1726  9.92
-"A"                                          #f4efe8 on #251e30 14.05
-"ana"                                        #f4efe8 on #1d1726 15.26
-"Filter projects"                            #c9c0d0 on #1d1726  9.92
-"/"                                          #9d93a8 on #1d1726  5.96
-"Projects"                                   #c9c0d0 on #1d1726  9.92
-"New project"                                #c9c0d0 on #1d1726  9.92
-"Billing"                                    #c9c0d0 on #1d1726  9.92
-"Organisation"                               #c9c0d0 on #1d1726  9.92
-"Account"                                    #f4efe8 on #1d1726 15.26
-"Manage your account info."                  #c9c0d0 on #1d1726  9.92
-"Profile"                                    #f4efe8 on #1d1726 15.26
-"Username"                                   #f4efe8 on #1d1726 15.26
-"Your console's address, and the organisa"   #c9c0d0 on #1d1726  9.92
-"ana"                                        #f4efe8 on #1d1726 15.26
-"Edit"                                       #f4efe8 on #1d1726 15.26
-"Email addresses"                            #f4efe8 on #1d1726 15.26
-"Codes and notices about your account go "   #c9c0d0 on #1d1726  9.92
-"ana@example.com"                            #f4efe8 on #1d1726 15.26
-"Primary"                                    #c9c0d0 on #1d1726  9.92
-"Connected accounts"                         #f4efe8 on #1d1726 15.26
-"Sign in with these as well as your email"   #c9c0d0 on #1d1726  9.92
-"No accounts connected yet."                 #c9c0d0 on #1d1726  9.92
-"Sign out"                                   #ff8a9e on #1d1726  7.80
+"ana"                                        #f3ebdf on #241e2b 13.71
+"Hobby"                                      #c3bbb5 on #241e2b  8.56
+"A"                                          #1b1720 on #f3ebdf 14.92
+"ana"                                        #f3ebdf on #241e2b 13.71
+"Filter projects"                            #c3bbb5 on #241e2b  8.56
+"/"                                          #b9adbd on #1b1720  8.21
+"Projects"                                   #c3bbb5 on #241e2b  8.56
+"New project"                                #c3bbb5 on #241e2b  8.56
+"Billing"                                    #c3bbb5 on #241e2b  8.56
+"Organisation"                               #c3bbb5 on #241e2b  8.56
+"Account"                                    #f3ebdf on #241e2b 13.71
+"Manage your account info."                  #c3bbb5 on #241e2b  8.56
+"Profile"                                    #f3ebdf on #241e2b 13.71
+"Username"                                   #f3ebdf on #241e2b 13.71
+"Your console's address, and the organisa"   #c3bbb5 on #241e2b  8.56
+"ana"                                        #f3ebdf on #241e2b 13.71
+"Edit"                                       #a9b4ff on #241e2b  8.23
+"Email addresses"                            #f3ebdf on #241e2b 13.71
+"Codes and notices about your account go "   #c3bbb5 on #241e2b  8.56
+"ana@example.com"                            #f3ebdf on #241e2b 13.71
+"Primary"                                    #c3bbb5 on #241e2b  8.56
+"Connected accounts"                         #f3ebdf on #241e2b 13.71
+"Sign in with these as well as your email"   #c3bbb5 on #241e2b  8.56
+"No accounts connected yet."                 #c3bbb5 on #241e2b  8.56
+"Sign out"                                   #ff8a9e on #241e2b  7.24

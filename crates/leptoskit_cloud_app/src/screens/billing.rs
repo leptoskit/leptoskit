@@ -428,11 +428,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	}
 
 	if !actions.is_empty() {
-		card = card.child(
-			View()
-				.class("flex-row flex-wrap items-center gap-3")
-				.children(actions),
-		);
+		card = card.child(View().class("flex-col gap-2").children(actions));
 	}
 
 	if let Some(url) = &billing.provider_link {
@@ -514,8 +510,10 @@ fn stripe_checkout_buttons(
 						organization: organization.clone(),
 						plan: plan_slug.clone(),
 					});
-				}),
+				})
+				.class("w-full"),
 			)
+			.class("w-full")
 		})
 		.collect()
 }
@@ -1365,7 +1363,8 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 	}
 }
 
-/// A table of label, quantity and amount.
+/// A receipt. On phones the quantity sits under its meter so the amounts
+/// keep a common right edge even when an allowance takes a whole line.
 fn rows(lines: Vec<(String, String, String)>) -> Element {
 	View()
 		.class("flex-col w-full")
@@ -1378,9 +1377,22 @@ fn rows(lines: Vec<(String, String, String)>) -> Element {
 					"flex-row flex-wrap items-center gap-3 py-2 border-b \
 					 border-[var(--cloud-line)]",
 				)
-				.child(Text(label).class(style::BODY).class("flex-1"))
-				.children((!quantity.is_empty()).then(|| Text(quantity).class(style::SECONDARY)))
-				.child(Text(amount).class(style::CODE).class("min-w-20"))
+				.child(
+					View()
+						.class(
+							"flex-1 flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3",
+						)
+						.child(
+							Text(label)
+								.class(style::BODY)
+								.class("sm:flex-1 sm:min-w-32"),
+						)
+						.children(
+							(!quantity.is_empty())
+								.then(|| Text(quantity).class(style::SECONDARY).class(style::MONO)),
+						),
+				)
+				.child(Text(amount).class(style::CODE).class("min-w-20 text-end"))
 		}))
 }
 

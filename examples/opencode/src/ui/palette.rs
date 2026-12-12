@@ -105,6 +105,7 @@ pub fn PaletteView(palette: &Palette, rows: u16, store: &Store) -> Element {
 		.class("absolute inset-0 bg-[#00000096] items-center")
 		.child(
 			View()
+				.id("commands")
 				.class(format!(
 					"mt-[{}px] w-[480px] max-w-full bg-[#141414] pt-4 pb-8 px-2",
 					rows / 4 * 16,
@@ -129,6 +130,7 @@ pub fn PaletteView(palette: &Palette, rows: u16, store: &Store) -> Element {
 				)
 				.child(
 					View()
+						.id("command-list")
 						.class(format!("mt-4 h-[{}px]", visible * 16))
 						.children(shown.collect::<Fragment>()),
 				),

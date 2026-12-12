@@ -141,27 +141,34 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 		sheet_rule(),
 		Text("Do you have a leptoskit app already?").class(style::CARD_TITLE),
 		View()
-			.class("flex-col items-start gap-3")
+			.class("flex-col gap-3")
 			.role(Role::Group)
 			.accessibility_label("Do you have a leptoskit app already?")
-			.child(focus_ring(
-				console.focus,
-				"welcome-terminal",
-				link_button(
-					Kind::Primary,
-					"Yes, ship it from my terminal",
-					format!("/{org}/new?path=terminal"),
-				),
-			))
-			.child(focus_ring(
-				console.focus,
-				"welcome-starter",
-				link_button(
-					Kind::Secondary,
-					"Not yet, ship a starter",
-					format!("/{org}/new?path=starter"),
-				),
-			)),
+			.child(
+				focus_ring(
+					console.focus,
+					"welcome-terminal",
+					link_button(
+						Kind::Primary,
+						"Yes, ship it from my terminal",
+						format!("/{org}/new?path=terminal"),
+					)
+					.class("w-full"),
+				)
+				.class("w-full"),
+			)
+			.child(
+				focus_ring(
+					console.focus,
+					"welcome-starter",
+					link_button(
+						Kind::Secondary,
+						"Not yet, ship a starter",
+						format!("/{org}/new?path=starter"),
+					),
+				)
+				.class("w-full"),
+			),
 		focus_ring(
 			console.focus,
 			"welcome-look",

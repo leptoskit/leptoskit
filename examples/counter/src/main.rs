@@ -19,6 +19,7 @@ use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEventSlot;
 use leptoskit_native::NativeSurface;
+use leptoskit_native::Role;
 
 /// Props for [`Counter`].
 #[derive(Props)]
@@ -32,12 +33,23 @@ struct CounterProps {
 fn Counter(props: CounterProps) -> Element {
 	let presses = props.presses;
 	View()
-		.class("flex-col w-[390px] p-4 gap-y-2")
-		.child(Text(format!("Count: {}", props.count)).class("grow"))
-		.child(Button("Increment").on(NativeEventSlot::Press, move |_| {
-			presses.fetch_add(1, Ordering::SeqCst);
-			EventOutcome::Handled
-		}))
+		.class("min-h-screen items-center justify-center gap-6 bg-teal-50 p-safe-offset-5")
+		.child(
+			Text(format!("Count: {}", props.count))
+				.role(Role::Status)
+				.class("text-4xl sm:text-5xl font-bold tabular-nums text-center text-teal-950"),
+		)
+		.child(
+			Button("Increment")
+				.class(
+					"w-full max-w-xs min-h-14 rounded-full bg-teal-800 px-5 py-3 text-lg \
+					 font-semibold text-white active:bg-teal-950",
+				)
+				.on(NativeEventSlot::Press, move |_| {
+					presses.fetch_add(1, Ordering::SeqCst);
+					EventOutcome::Handled
+				}),
+		)
 }
 
 fn main() {

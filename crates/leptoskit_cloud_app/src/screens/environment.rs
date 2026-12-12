@@ -252,18 +252,25 @@ pub fn build(
 
 			vec![
 				View()
-					.class("flex-col gap-3")
+					.class("flex-col gap-2")
 					.child(
 						View()
-							.class("flex-col gap-1")
-							.child(Heading(1, place.project.name.clone()).class(style::PAGE_TITLE))
-							.child(link(
-								format!(
-									"{}/{} overview",
-									place.organization.slug, place.project.slug
-								),
-								format!("/{}/{}", place.organization.slug, place.project.slug),
-							)),
+							.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
+							.child(
+								Heading(1, place.project.name.clone())
+									.class(style::PAGE_TITLE)
+									.class("max-w-full"),
+							)
+							.child(
+								link(
+									format!(
+										"{}/{} overview",
+										place.organization.slug, place.project.slug
+									),
+									format!("/{}/{}", place.organization.slug, place.project.slug),
+								)
+								.class("max-w-full"),
+							),
 					)
 					.child(
 						EnvRow {
@@ -276,8 +283,8 @@ pub fn build(
 							href: switch_href(route),
 						}
 						.build(),
-					),
-				nav.unwrap_or_else(View),
+					)
+					.children(nav),
 				View().class("flex-col gap-6 w-full").children(children),
 			]
 		}

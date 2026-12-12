@@ -2,54 +2,54 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [flex-col h-full w-full] #adba7cea454e
+View [flex-col h-full w-full] #6b182127cf43
   View [flex-col gap-3 pb-2 pt-safe-offset-4 px-4] #514d667ed0f4
-    View [flex-row items-end] #1fa41365f5c3
+    View [flex-row items-center] #fd78d70878eb
       View [flex-1 flex-col gap-0.5] #63560f14316a
-        Text "Library" #0847e1ced694
-        Text "1,204 photos · 86 videos" #349747a14df5
-      Button "Select" [h-[30px] px-3.5 py-0 rounded-[15px]] #31d0bf7009b1
-    View [flex-row items-center p-0.5 rounded-[9px]] #29c3dc5f472c
-      Button "Years" [flex-1 h-7 rounded-[7px]] #088cea3543f5
-      Button "Months" [flex-1 h-7 rounded-[7px]] #ccc955d641e9
-      Button "Days" [flex-1 h-7 rounded-[7px]] #58db35c0ba49
-      Button "All Photos" [flex-1 h-7 rounded-[7px]] #761097532ff4
+        Text "Library" #714ccf98d3a0
+        Text "1,204 photos · 86 videos" #0ce48ef1da04
+      Button "Select" [h-11 px-4 py-0 rounded-[22px]] #c4069130a326
+    View [flex-row items-center p-0.5 rounded-[12px]] #f578b5c75947
+      Button "Years" [flex-1 h-11 rounded-[10px]] #c04188b988c7
+      Button "Months" [flex-1 h-11 rounded-[10px]] #1e330601a4c5
+      Button "Days" [flex-1 h-11 rounded-[10px]] #fca05a72ee5a
+      Button "All Photos" [flex-1 h-11 min-w-[84px] rounded-[10px]] #091182ddafd3
   ScrollView [flex-1] #a18628f651e6
     View [flex-col pb-6] #65d9c751b86e
       View [flex-col] #ade1d4b5ebc5
-        View [flex-row gap-2 items-center pb-3 pt-4 px-4] #d13a4265b49f
-          Text "October 2026" #6ad7e998ebb9
-          Text "Lagos & Accra" #c8e81e2a0f63
-        View [gap-0.5 grid grid-cols-3] #ef026fd66538
+        View [flex-row gap-2 items-center justify-between pb-3 pt-4 px-4] #d0c5cadd7eba
+          Text "October 2026" #09ba5d8885bc
+          Text "Lagos & Accra" #35e7624996bf
+        View [gap-0.5 grid grid-cols-3 w-full] #1bd9b7624eb7
           View [col-span-2 row-span-2] #267b314641d9
             Image [h-full w-full] #c4d654e7ed49
           View #c8d6f4ab6b42
             Image [h-full w-full] #c85daa25d4aa
           View #c8d6f4ab6b42
             Image [h-full w-full] #cee9d994408d
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #430afdbc1732
-              Text "0:42" [font-semibold text-[#ffffff] text-[11px]] #5f5c40521e13
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #8e215429ef9d
+              Text "0:42" [font-semibold text-[#ffffff] text-[12px]] #ea479dac16ce
           View #c8d6f4ab6b42
             Image [h-full w-full] #24fd6db52e28
           View #c8d6f4ab6b42
             Image [h-full w-full] #05c85906f9fc
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #430afdbc1732
-              Text "1:08" [font-semibold text-[#ffffff] text-[11px]] #18ea4aa31911
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #8e215429ef9d
+              Text "1:08" [font-semibold text-[#ffffff] text-[12px]] #54838a11c791
           View #c8d6f4ab6b42
             Image [h-full w-full] #4d74f7c0bcbb
           View #c8d6f4ab6b42
             Image [h-full w-full] #e474beaa3768
           View #c8d6f4ab6b42
             Image [h-full w-full] #7fbd047b618d
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #430afdbc1732
-              Text "0:42" [font-semibold text-[#ffffff] text-[11px]] #5f5c40521e13
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #8e215429ef9d
+              Text "0:42" [font-semibold text-[#ffffff] text-[12px]] #ea479dac16ce
           View #c8d6f4ab6b42
             Image [h-full w-full] #53f533a067bc
       View [flex-col] #ade1d4b5ebc5
-        View [flex-row gap-2 items-center pb-3 pt-4 px-4] #d13a4265b49f
-          Text "September 2026" #235c96ee5cd3
-          Text "Cape Coast" #c9d780a2a523
-        View [gap-0.5 grid grid-cols-3] #ef026fd66538
+        View [flex-row gap-2 items-center justify-between pb-3 pt-4 px-4] #d0c5cadd7eba
+          Text "September 2026" #9a9222f4a2fa
+          Text "Cape Coast" #717bd7acf1ae
+        View [gap-0.5 grid grid-cols-3 w-full] #fb8dc9749469
           View [col-span-2 row-span-2] #267b314641d9
             Image [h-full w-full] #3e2b12fe117a
           View #c8d6f4ab6b42
@@ -58,26 +58,26 @@ View [flex-col h-full w-full] #adba7cea454e
             Image [h-full w-full] #154c5a7b149f
           View #c8d6f4ab6b42
             Image [h-full w-full] #57b1e8af4af2
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #430afdbc1732
-              Text "0:42" [font-semibold text-[#ffffff] text-[11px]] #5f5c40521e13
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #8e215429ef9d
+              Text "0:42" [font-semibold text-[#ffffff] text-[12px]] #ea479dac16ce
           View #c8d6f4ab6b42
             Image [h-full w-full] #10ffe5b20ca1
           View #c8d6f4ab6b42
             Image [h-full w-full] #4c055c499e35
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #430afdbc1732
-              Text "1:08" [font-semibold text-[#ffffff] text-[11px]] #18ea4aa31911
-  View [flex-col] #defb4960f891
-    View [h-[1px]] #c639cec8a9b6
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #8e215429ef9d
+              Text "1:08" [font-semibold text-[#ffffff] text-[12px]] #54838a11c791
+  View [flex-col] #58c961af6468
+    View [h-[1px]] #3062c7b13cca
     View [flex-row items-center pb-safe-offset-2 pt-2 px-2] #cfa25d20d3bb
-      View [flex-1 flex-col gap-1 items-center] #fc6d1cdddc12
-        View [h-[22px] w-6] #5392f2c7fd81
-        Text "Library" [font-medium text-[10px] text-center] #c69e064776e4
-      View [flex-1 flex-col gap-1 items-center] #fc6d1cdddc12
-        View [h-[22px] w-6] #778108643b0d
-        Text "For You" [font-medium text-[10px] text-center] #47712590d07d
-      View [flex-1 flex-col gap-1 items-center] #fc6d1cdddc12
-        View [h-[22px] w-6] #45d539fd04b9
-        Text "Albums" [font-medium text-[10px] text-center] #c9901191e8ee
-      View [flex-1 flex-col gap-1 items-center] #fc6d1cdddc12
-        View [h-[22px] w-6] #778108643b0d
-        Text "Search" [font-medium text-[10px] text-center] #8ae40278b872
+      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #422cfd2e2e76
+        Vector [size-6] #a6ae1184095a
+        Text "Library" [font-medium text-center text-xs] #48e9d991a187
+      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #422cfd2e2e76
+        Vector [size-6] #29ac271a50f0
+        Text "For You" [font-medium text-center text-xs] #76cc807f5b32
+      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #422cfd2e2e76
+        Vector [size-6] #27f134ad48b0
+        Text "Albums" [font-medium text-center text-xs] #04815011b316
+      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #422cfd2e2e76
+        Vector [size-6] #2bdcf05bcdcf
+        Text "Search" [font-medium text-center text-xs] #8318e418b305

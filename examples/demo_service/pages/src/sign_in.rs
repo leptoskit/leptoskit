@@ -1032,7 +1032,7 @@ fn code_pane(page: &Page) -> Element {
 								.test_id("peek")
 								.aria_label("Open your demo inbox")
 								.class(
-									"min-h-[28px] text-[12.5px] font-semibold text-[var(--admin-ink-2)] \
+									"min-h-[44px] text-sm font-semibold text-[var(--admin-ink-2)] \
 									       cursor-pointer lg:hidden",
 								)
 								.on_press(peek),
@@ -1281,8 +1281,8 @@ fn stations(state: &State) -> Vec<Element> {
 				.test_id(format!("station:{name}"))
 				.aria_label(format!("{}, step {} of 5", capitalize(name), index + 1))
 				.class(format!(
-					"min-h-[36px] flex-1 min-w-0 items-center justify-center text-xs \
-					 font-semibold cursor-pointer {colour}"
+					"min-h-[44px] flex-1 min-w-0 items-center justify-center rounded-md text-xs \
+					 font-semibold cursor-pointer hover:bg-[#251e30] {colour}"
 				))
 		}));
 	let panels = STATIONS.iter().enumerate().map(|(index, (_, sig, text))| {
@@ -1342,7 +1342,7 @@ fn listening(text: &str) -> Element {
 
 /// The paper button the inbox's own actions use.
 const BUTTON_PAPER: &str = "min-h-[44px] rounded-lg border border-[#f4efe8] bg-[#f4efe8] px-4 \
-                            py-2 text-sm font-semibold text-[#16111f] cursor-pointer";
+                            py-2 text-sm font-semibold text-[#16111f] cursor-pointer hover:bg-[#5ef2c2]";
 
 /// One line of a message's header.
 fn meta(term: &str, value: &str, mono: bool) -> Element {
@@ -1569,14 +1569,14 @@ fn inbox(page: &Page) -> Element {
 		.child(
 			View()
 				.class(
-					"flex-row flex-wrap items-center justify-between gap-2 border-t border-[#30283c] pt-3",
+					"flex-col items-start gap-3 border-t border-[#30283c] pt-3 sm:flex-row sm:items-center",
 				)
 				.child(
 					Text(format!(
 						"Keeps your last 3 messages for 10 minutes, in this server's memory. Tied \
 						 to this browser by a cookie only {host} can read."
 					))
-					.class("min-w-0 flex-1 text-[12.5px] leading-normal text-[#9d93a8]"),
+					.class("min-w-0 sm:flex-1 text-[13px] leading-normal text-[#c9c0d0]"),
 				)
 				.child(
 					Button("Check for mail")
@@ -1610,7 +1610,7 @@ pub(crate) fn page(shell: &Shell, view: &Arc<SignIn>, state: &State) -> Element 
 				.id("main")
 				.role(Role::Main)
 				.tab_index(-1)
-				.class(format!("{} py-8 md:py-10", chrome::COLUMN))
+				.class(format!("{} py-6 md:py-10", chrome::COLUMN))
 				.child(
 					View()
 						.class(

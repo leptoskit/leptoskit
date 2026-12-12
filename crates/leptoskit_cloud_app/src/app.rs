@@ -116,6 +116,16 @@ pub fn render_ssr() -> leptoskit::web::HtmlNode {
 	if let Some(meta) = leptoskit::web::MetaContext::current() {
 		meta.set_title("LeptosKit Cloud");
 		meta.set_meta("color-scheme", "light dark");
+		for face in [crate::style::SKETCH_FONT, crate::style::MONO_FONT] {
+			meta.add_link(
+				leptoskit::web::html::link()
+					.attr("rel", "preload")
+					.attr("as", "font")
+					.attr("type", "font/woff2")
+					.attr("crossorigin", "anonymous")
+					.attr("href", format!("{}/{face}", crate::style::FONT_PATH)),
+			);
+		}
 		meta.add_link(
 			leptoskit::web::html::link()
 				.attr("rel", "icon")

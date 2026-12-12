@@ -2,6 +2,11 @@
 
 use leptoskit::prelude::*;
 
+use super::components::ACTION;
+use super::components::CARD;
+use super::components::GRID;
+use super::components::StudioFrame;
+use super::components::StudioHeader;
 use crate::ScreenState;
 
 #[component]
@@ -11,11 +16,11 @@ fn OverlaysCard(state: &ScreenState) -> Element {
 		ProgressValue::new(state.volume() / 100.0).expect("volume stays within [0, 1]");
 
 	View()
-		.class("p-5 bg-white rounded-xl gap-4 border border-slate-200")
-		.child(Heading(2, "Interactive Overlays").class("text-lg font-semibold"))
+		.class(CARD)
+		.child(Heading(2, "Interactive overlays").class("text-xl font-bold text-slate-900"))
 		.child(
 			Text(
-				"Open any overlay to inspect top-layer presentation, focus trapping, and dismiss handling.",
+				"The dialog asks for confirmation. The sheet opens an inspector on the right.",
 			)
 			.class("text-sm text-slate-600"),
 		)
@@ -24,14 +29,12 @@ fn OverlaysCard(state: &ScreenState) -> Element {
 				.class("flex-row flex-wrap gap-3")
 				.child(
 					Button("Open AlertDialog")
-						.class("px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold")
+						.class("min-h-11 px-4 py-3 rounded-lg border border-rose-700 bg-rose-50 text-rose-800 text-sm font-semibold")
 						.on_press(state.toggle("overlay_dialog")),
 				)
 				.child(
 					Button("Open Sheet")
-						.class(
-							"px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold",
-						)
+						.class(ACTION)
 						.on_press(state.toggle("overlay_sheet")),
 				)
 				.child(
@@ -42,28 +45,35 @@ fn OverlaysCard(state: &ScreenState) -> Element {
 					})
 					.id("gallery-tip-trigger")
 					.class(
-						"px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-medium",
+						"min-h-11 px-4 py-3 rounded-lg border border-slate-500 bg-white text-slate-900 text-sm font-semibold",
 					)
 					.on_press(state.toggle("overlay_tip")),
 				),
 		)
 		.child(
-			Heading(3, "Progress & Skeletons").class("text-sm font-semibold text-slate-700 pt-2"),
+			Heading(3, "Loading states").class("text-lg font-bold text-slate-900 pt-4 border-t border-slate-200"),
 		)
 		.child(
 			View()
-				.class("gap-2")
+				.class("gap-3")
 				.child(
 					View()
 						.class("flex-row items-center gap-3")
 						.child(ActivityIndicator(true).accessibility_label("Loading preview"))
-						.child(Text("Syncing live components...").class("text-xs text-slate-600")),
+						.child(Text("Syncing components…").class("flex-1 min-w-0 text-sm text-slate-700")),
+				)
+				.child(
+					View()
+						.class("flex-row justify-between items-center gap-2")
+						.child(Text("Upload progress").class("text-sm font-semibold text-slate-700"))
+						.child(Text(format!("{:.0}%", state.volume())).class("text-sm font-bold text-indigo-700")),
 				)
 				.child(
 					LinearProgressIndicator(Progress::Determinate(completion))
 						.class("w-full")
 						.accessibility_label("Upload progress"),
 				)
+				.child(Text("Background indexing").class("text-sm font-semibold text-slate-700"))
 				.child(
 					LinearProgressIndicator(Progress::Indeterminate)
 						.class("w-full")
@@ -72,7 +82,7 @@ fn OverlaysCard(state: &ScreenState) -> Element {
 		)
 		.child(
 			View()
-				.class("flex-row items-center gap-3 p-3 rounded-lg bg-slate-50")
+				.class("flex-row items-center gap-3 p-4 rounded-lg bg-slate-50")
 				.child(SkeletonCircle(36.0))
 				.child(View().class("flex-1 min-w-0").child(SkeletonText(2))),
 		)
@@ -81,8 +91,8 @@ fn OverlaysCard(state: &ScreenState) -> Element {
 #[component]
 fn CalloutsCard() -> Element {
 	View()
-		.class("p-5 bg-white rounded-xl gap-3 border border-slate-200")
-		.child(Heading(2, "Callouts & Live Regions").class("text-lg font-semibold"))
+		.class(CARD)
+		.child(Heading(2, "Callouts & live regions").class("text-xl font-bold text-slate-900"))
 		.child(Callout(
 			CalloutTone::Info,
 			"Progressive enhancement",
@@ -103,7 +113,9 @@ fn CalloutsCard() -> Element {
 			"Action required",
 			"Rotate your signing key before the next OTA release.",
 		))
-		.child(Status("Live status region: ready").class("text-xs text-slate-600 pt-1"))
+		.child(
+			Status("Live status region: ready").class("text-sm font-semibold text-teal-800 pt-1"),
+		)
 }
 
 /// Interactive showcase of overlays and feedback components.
@@ -114,27 +126,15 @@ pub fn Screen(state: &ScreenState) -> Element {
 	let show_tip = state.is_on("overlay_tip");
 
 	let mut root = ScrollView()
-		.class("w-full h-full bg-slate-100 text-slate-900")
+		.class("w-full h-full")
+		.child(StudioHeader(
+			"02 / OVERLAYS & FEEDBACK",
+			"Dialogs, sheets & status",
+			"Try a dialog, open the inspector or show a hint beside its trigger.",
+		))
 		.child(
 			View()
-				.class("px-6 pb-3 bg-white pt-safe-offset-4 gap-1 border-b border-slate-200")
-				.child(
-					Text("02 / OVERLAYS & FEEDBACK").class("text-xs font-semibold text-indigo-600"),
-				)
-				.child(
-					Heading(1, "Dialogs, Sheets & Status")
-						.class("text-2xl font-bold text-slate-900"),
-				)
-				.child(
-					Text(
-						"Native top-layer dialogs and popovers on web; sheets and live regions everywhere.",
-					)
-					.class("text-sm text-slate-600"),
-				),
-		)
-		.child(
-			View()
-				.class("p-6 gap-5 pb-safe-offset-4 grid grid-cols-1 lg:grid-cols-2")
+				.class(GRID)
 				.child(OverlaysCard(state))
 				.child(CalloutsCard()),
 		);
@@ -177,5 +177,5 @@ pub fn Screen(state: &ScreenState) -> Element {
 		));
 	}
 
-	root
+	StudioFrame(root)
 }

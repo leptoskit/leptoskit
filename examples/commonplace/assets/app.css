@@ -1,3 +1,9 @@
 body {
 	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+:focus-visible {
+	outline: 3px solid #b45309;
+	outline-offset: 2px;
 }

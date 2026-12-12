@@ -96,17 +96,21 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 		.test_id("operator")
 		.child(
 			View()
-				.class("flex-row flex-wrap items-center gap-3 w-full")
+				.class("flex-col gap-2")
 				.child(
-					Heading(1, "Operator")
-						.class(style::PAGE_TITLE)
-						.class("flex-1"),
+					View()
+						.class("flex-row flex-wrap items-center gap-3 w-full")
+						.child(
+							Heading(1, "Operator")
+								.class(style::PAGE_TITLE)
+								.class("flex-1"),
+						)
+						.child(refresh(console)),
 				)
-				.child(refresh(console)),
-		)
-		.child(
-			Text("Who gets into this cloud while it's invite-only, and on which plan.")
-				.class(style::SECONDARY),
+				.child(
+					Text("Who gets into this cloud while it's invite-only, and on which plan.")
+						.class(style::SECONDARY),
+				),
 		)
 		.child(card(
 			"Invites",
@@ -730,7 +734,7 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		),
 		about(problem.as_ref(), "uses"),
 	)
-	.class("max-w-[240px]");
+	.class("sm:max-w-[240px]");
 	let expires = field(
 		"operator-invite-expires",
 		"Days until it expires (optional)",
@@ -745,7 +749,7 @@ fn invite_form(console: &Console, catalogue: &Catalogue) -> Element {
 		.placeholder("Never"),
 		about(problem.as_ref(), "expires"),
 	)
-	.class("max-w-[240px]");
+	.class("sm:max-w-[240px]");
 	let plan = PlanChoice {
 		id: "operator-invite".to_owned(),
 		label: "Plan it grants (optional)".to_owned(),

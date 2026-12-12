@@ -39,7 +39,7 @@ pub fn Page(route: &Export, navigation: &Navigation) -> Element {
 		}
 	};
 
-	let styles = View().class("flex-row gap-2").children(
+	let styles = View().class("flex-row flex-wrap gap-2").children(
 		Style::ALL
 			.into_iter()
 			.map(|style| {
@@ -51,11 +51,13 @@ pub fn Page(route: &Export, navigation: &Navigation) -> Element {
 
 				navigation
 					.link(Export { project: id, style }, label.clone())
-					.child(Text(label).class(if style == route.style {
-						"rounded-lg bg-amber-700 px-3 py-1 text-white"
+					.class("min-h-11 justify-center rounded-lg px-3 py-2")
+					.class(if style == route.style {
+						"bg-amber-700 text-white font-semibold"
 					} else {
-						"rounded-lg border border-stone-300 px-3 py-1 dark:border-stone-700"
-					}))
+						"border border-stone-300 dark:border-stone-600"
+					})
+					.child(Text(label))
 			})
 			.collect::<Fragment>(),
 	);
@@ -71,14 +73,15 @@ pub fn Page(route: &Export, navigation: &Navigation) -> Element {
 		.child(
 			navigation
 				.link(Project { project: id }, "Back to the project")
-				.child(Text("Back to the project").class("text-amber-700")),
+				.class(ui::LINK)
+				.child(Text("Back to the project")),
 		)
 		.children(Fragment::new().with(styles).with(if text.is_empty() {
 			Text("No sources yet.").class(ui::QUIET)
 		} else {
 			ui::PanelCard::builder().build().child(
 				Text(text)
-					.class("text-sm")
+					.class("text-base leading-relaxed")
 					.accessibility_label("Bibliography"),
 			)
 		}))

@@ -3,43 +3,44 @@ source: examples/gallery/tests/tui.rs
 expression: text
 ---
                                                                                                                                                       
-   03 / NAVIGATION & LAYOUT                                                                                                                           
-   Composable UI Kit                                                                                                                                  
+       03 / NAVIGATION & LAYOUT                                                                                                                       
                                                                                                                                                       
-   Accessible navigation, disclosure, and display components that run unchanged everywhere.                                                           
-──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Composable UI kit                                                                                                                                  
+   Switch billing intervals, browse pages and open a question.                                                                                        
                                                                                                                                                       
-   ╭─────────────────────────────────────────────╮  ╭────────────────────────────────────────────╮  ╭─────────────────────────────────────────────╮   
-   │ Components                                  │  │ Targets                                    │  │ JS runtime                                  │   
-   │ 45+                                         │  │ 7                                          │  │ 0 KB                                        │   
-   │ Primitives + Kit                            │  │ Web, macOS, iOS, Android, Linux, Win32,    │  │ Direct Rust/Wasm DOM                        │   
-   │                                             │  │ TUI                                        │  │                                             │   
-   │                                             │  │                                            │  │                                             │   
-   ╰─────────────────────────────────────────────╯  ╰────────────────────────────────────────────╯  ╰─────────────────────────────────────────────╯   
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                                                                                                                      
+   ╭────────────────────────────────────────────╮   ╭────────────────────────────────────────────╮   ╭────────────────────────────────────────────╮   
+   │ Components                                 │   │ Targets                                    │   │ JS runtime                                 │   
+   │ 45+                                        │   │ 7                                          │   │ 0 KB                                       │   
+   │ Primitives + Kit                           │   │ Web, macOS, iOS, Android, Linux, Win32,    │   │ Direct Rust/Wasm DOM                       │   
+   │                                            │   │ TUI                                        │   │                                            │   
+   │                                            │   │                                            │   │                                            │   
+   ╰────────────────────────────────────────────╯   ╰────────────────────────────────────────────╯   ╰────────────────────────────────────────────╯   
                                                                                                                                                       
    ╭─────────────────────────────────────────────────────────────────────╮  ╭─────────────────────────────────────────────────────────────────────╮   
-   │  Breadcrumb, Segments & Pagination                                  │  │  Accordion & Empty State                                            │   
+   │  Navigation controls                                                │  │  Questions & empty state                                            │   
    │                                                                     │  │                                                                     │   
-   │  Workspace / Design System / Navigation                             │  │  ╭───────────────────────────────────────────────────────────────╮  │   
-   │                                                                     │  │  │ Does this render real HTML on the web?                      − │  │   
-   │  Billing interval: yearly                                           │  │  │ Yes — forms, inputs, selects, buttons, dialogs, and landmarks │  │   
-   │                                                                     │  │  │ emit native HTML elements with SSR and hydration.             │  │   
-   │    Monthly   Yearly (save 20%)    Enterprise                        │  │  │                                                               │  │   
-   │  ▀▀▀▀▀▀▀▀▀▀▀                    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀                      │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │  Breadcrumb                                                         │  │  ╭───────────────────────────────────────────────────────────────╮  │   
+   │                                                                     │  │  │ Does it render HTML?                                        − │  │   
+   │  Workspace / Design System / Navigation                             │  │  │ Yes. Forms, inputs, buttons and dialogs render as HTML        │  │   
+   │                                                                     │  │  │ elements with server rendering and hydration.                 │  │   
+   │  ─────────────────────────────────────────────────────────────────  │  │  │                                                               │  │   
+   │  Billing interval: yearly                                           │  │  ╰───────────────────────────────────────────────────────────────╯  │   
    │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
-   │  Viewing page 1 of 5                                                │  │  │ What about iOS, Android, macOS, Linux, and Windows?         + │  │   
-   │  ╭Previous─╮╭─1─╮╭2─╮ ╭3─╮ ╭4─╮╭─5─╮╭Next─╮                         │  │  ╰───────────────────────────────────────────────────────────────╯  │   
-   │  ╰─────────╯╰───╯╰──╯ ╰──╯ ╰──╯╰───╯╰─────╯                         │  │  ╭───────────────────────────────────────────────────────────────╮  │   
-   │                                                                     │  │  │ Can the exact same screen run in a terminal?                + │  │   
-   │  ─────────────────────────────────────────────────────────────────  │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │    Monthly   Yearly (save 20%)    Enterprise                        │  │  │ Which native platforms?                                     + │  │   
+   │                                                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   
+   │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                      │  │  ╭───────────────────────────────────────────────────────────────╮  │   
+   │  ─────────────────────────────────────────────────────────────────  │  │  │ Can it run in a terminal?                                   + │  │   
+   │  Viewing page 1 of 5                                                │  │  ╰───────────────────────────────────────────────────────────────╯  │   
    │                                                                     │  │  ╭───────────────────────────────────────────────────────────────╮  │   
-   │  AL    GH      AT    Read docs ↗                                    │  │  │                                                               │  │   
-   │       ▀▀▀▀▀ ▀▀▀▀▀▀▀                                                 │  │  │                     No custom plugins yet                     │  │   
+   │  ╭Previous─╮╭─1─╮╭2─╮ ╭3─╮ ╭4─╮╭─5─╮╭Next─╮                         │  │  │                                                               │  │   
+   │  ╰─────────╯╰───╯╰──╯ ╰──╯ ╰──╯╰───╯╰─────╯                         │  │  │                     No custom plugins yet                     │  │   
+   │  ─────────────────────────────────────────────────────────────────  │  │  │                                                               │  │   
+   │                                                                     │  │  │    Install a bridge plugin to extend this view. Counter: 12   │  │   
    │                                                                     │  │  │                                                               │  │   
-   │                                                                     │  │  │     Install a bridge plugin or register a custom widget to    │  │   
-   │                                                                     │  │  │                       extend this view.                       │  │   
-   │                                                                     │  │  │                                                               │  │   
-   │                                                                     │  │  │                       Increment counter                       │  │   
+   │  AL    GH      AT     Read docs ↗                                   │  │  │                       Increment counter                       │  │   
+   │       ▀▀▀▀▀ ▀▀▀▀▀▀▀                                                 │  │  │                                                               │  │   
    │                                                                     │  │  │                                                               │  │   
    │                                                                     │  │  │                                                               │  │   
    │                                                                     │  │  ╰───────────────────────────────────────────────────────────────╯  │   

@@ -25,13 +25,13 @@ struct Palette {
 fn palette() -> Palette {
 	Palette {
 		surface: hex("#ffffff"),
-		ink: hex("#111827"),
+		ink: hex("#102a2b"),
 		// Secondary text at 4.8:1 or more, on the page and in a bubble.
-		muted: hex("#636a75"),
-		line: hex("#e7e7ea"),
-		accent: hex("#4f46e5"),
-		incoming: hex("#f0f0f3"),
-		online: hex("#16a34a"),
+		muted: hex("#516566"),
+		line: hex("#d6e3e0"),
+		accent: hex("#086861"),
+		incoming: hex("#edf4f2"),
+		online: hex("#138559"),
 	}
 }
 
@@ -99,7 +99,7 @@ fn Bubble(message: &Message, state: &ScreenState, colors: &Palette) -> Element {
 
 			View()
 				.with_style(|style| style.align_self = align_for(sender))
-				.class("py-2 px-3 max-w-[75%]")
+				.class("py-2.5 px-3.5 max-w-[75%]")
 				.background(background)
 				.class("rounded-[18px]")
 				.child(
@@ -114,7 +114,7 @@ fn Bubble(message: &Message, state: &ScreenState, colors: &Palette) -> Element {
 		Message::Photo(_, photo) => Image(state.assets.photo(*photo))
 			.accessibility_label("Photo")
 			.with_style(|style| style.align_self = align_for(sender))
-			.class("w-[180px] h-[180px] rounded-[18px]"),
+			.class("w-[196px] h-[196px] rounded-[18px]"),
 	}
 }
 
@@ -172,7 +172,7 @@ fn Thread(state: &ScreenState, colors: &Palette) -> Element {
 		.collect::<Fragment>();
 
 	View()
-		.class("flex-col gap-0.5 py-3 px-4")
+		.class("flex-col gap-1 py-4 px-4")
 		.child(
 			View().class("pb-2").child(
 				Label::builder()
@@ -197,14 +197,24 @@ fn Thread(state: &ScreenState, colors: &Palette) -> Element {
 		.child(Typing(colors).class("mt-2"))
 }
 
-/// A round button in the header.
+/// Decorative call controls in the contact strip.
 #[component]
-fn HeaderAction(colors: &Palette, children: Children) -> Element {
+fn HeaderAction(colors: &Palette, path: &'static str) -> Element {
+	let tint = colors.accent;
 	View()
-		.class("w-9 h-9 rounded-[18px]")
+		.class("size-11 rounded-[22px] justify-center items-center")
 		.background(colors.incoming)
-		.class("justify-center items-center")
-		.children(children)
+		.child(
+			Vector(ViewBox::new(0.0, 0.0, 24.0, 24.0).expect("valid icon bounds"))
+				.path(
+					VectorPath::new(PathData::parse(path).expect("valid icon path")).stroke(
+						Stroke::new(tint, 1.8)
+							.expect("positive stroke width")
+							.round(),
+					),
+				)
+				.class("size-[22px]"),
+		)
 }
 
 #[component]
@@ -213,7 +223,7 @@ fn Header(state: &ScreenState, colors: &Palette) -> Element {
 		.class("flex-col")
 		.child(
 			View()
-				.class("flex-row gap-3 items-center pr-4 pb-3 pl-3 pt-safe-offset-3")
+				.class("flex-row gap-2 items-center px-3 pb-3 pt-safe-offset-3")
 				.child(
 					Text("‹")
 						.class("font-normal text-[34px]")
@@ -226,7 +236,7 @@ fn Header(state: &ScreenState, colors: &Palette) -> Element {
 				)
 				.child(
 					View()
-						.class("flex-col gap-0.5")
+						.class("flex-col flex-1 gap-0.5")
 						.child(
 							Label::builder()
 								.style(type_scale::HEADLINE)
@@ -255,22 +265,13 @@ fn Header(state: &ScreenState, colors: &Palette) -> Element {
 								),
 						),
 				)
-				.child(View().class("flex-1"))
 				.child(HeaderAction(
 					colors,
-					Fragment::new().with(
-						View()
-							.class("h-3 w-[17px] rounded-[3px]")
-							.background(colors.accent),
-					),
+					"M3 6 H15 V18 H3 Z M15 10 L21 6 V18 L15 14",
 				))
 				.child(HeaderAction(
 					colors,
-					Fragment::new().with(
-						View()
-							.class("w-3.5 h-3.5 rounded-[7px]")
-							.border(2.5, colors.accent),
-					),
+					"M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 Z M11 11 H12 V16 M11 16 H13 M12 7.5 V8",
 				)),
 		)
 		.child(View().background(colors.line).class("h-[1px]"))
@@ -283,20 +284,20 @@ fn Composer(state: &ScreenState, colors: &Palette) -> Element {
 		.child(View().background(colors.line).class("h-[1px]"))
 		.child(
 			View()
-				.class("flex-row gap-2 items-center px-3 pt-2 pb-safe-offset-2")
+				.class("flex-row gap-2 items-center px-3 pt-3 pb-safe-offset-3")
 				.child(
 					Button("+")
 						.accessibility_label("Add an attachment")
-						.class("font-normal text-[22px]")
-						.color(colors.muted)
+						.class("font-normal text-[24px]")
+						.color(colors.accent)
 						.background(colors.incoming)
-						.class("w-9 h-9 rounded-[18px]"),
+						.class("size-11 rounded-[22px]"),
 				)
 				.child(
 					View()
-						.class("flex-row flex-1 items-center py-0 px-3.5 h-9")
-						.border(1.0, colors.line)
-						.class("rounded-[18px]")
+						.class("flex-row flex-1 items-center px-3.5 h-11")
+						.background(colors.incoming)
+						.class("rounded-[22px]")
 						.child(
 							TextInput()
 								.value(state.draft("Message"))
@@ -306,16 +307,16 @@ fn Composer(state: &ScreenState, colors: &Palette) -> Element {
 								.font(type_scale::BODY.size, type_scale::BODY.weight)
 								.color(colors.ink)
 								.class("bg-[#00000000]")
-								.class("flex-1 h-5"),
+								.class("flex-1 h-11"),
 						),
 				)
 				.child(
 					Button("↑")
 						.accessibility_label("Send message")
-						.class("font-bold text-[18px]")
+						.class("font-bold text-[22px]")
 						.color(colors.surface)
 						.background(colors.accent)
-						.class("w-9 h-9 rounded-[18px]"),
+						.class("size-11 rounded-[22px]"),
 				),
 		)
 }

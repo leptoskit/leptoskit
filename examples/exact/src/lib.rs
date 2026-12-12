@@ -41,23 +41,73 @@ fn picker() -> leptoskit::prelude::Element {
 	let selected = remember(|| 0_usize);
 	let index = selected.get();
 	let example = &EXAMPLES[index];
-	let buttons = EXAMPLES
+	let count = EXAMPLES.len();
+	let options = EXAMPLES
 		.iter()
-		.enumerate()
-		.map(|(item, example)| {
-			Button(example.title)
-				.class("px-3 py-2 rounded-lg text-sm font-semibold bg-white text-slate-900")
-				.on_press(move || selected.set(item))
-		})
-		.collect::<Fragment>();
-	let screen = (example.render)();
-	View()
-		.class("gap-4 p-4 bg-slate-50")
-		.child(Heading(1, "Exact examples").class("text-2xl font-bold text-slate-900"))
+		.map(|item| SelectOption::new(item.name, item.title));
+	let entries = EXAMPLES.iter().enumerate().map(|(item, entry)| {
+		let active = index == item;
+		let colors = if active {
+			"bg-indigo-700 text-white font-bold"
+		} else {
+			"text-slate-700"
+		};
+		Button(entry.title)
+			.class(format!(
+				"min-h-11 rounded-lg px-3 text-start text-sm {colors}"
+			))
+			.aria_pressed(active)
+			.on_press(move || selected.set(item))
+	});
+	let step = "size-11 rounded-lg bg-indigo-700 text-xl font-bold text-white";
+	let navigation = View()
+		.id("exact-navigation")
+		.class("gap-3")
 		.child(
 			View()
-				.class("flex-row flex-wrap gap-2")
-				.children(Fragment::new().with(buttons)),
+				.class("flex-row items-center justify-between")
+				.child(Text("Exact examples").class("text-xl font-bold text-slate-900"))
+				.child(Text(format!("{:02} / {count}", index + 1)).class("font-mono text-sm text-slate-600")),
 		)
-		.children(Fragment::new().with(screen))
+		.child(
+			View()
+				.id("exact-stepper")
+				.class("flex-row gap-2 items-center")
+				.child(
+					Button("←")
+						.aria_label("Previous example")
+						.class(step)
+						.on_press(move || selected.set((index + count - 1) % count)),
+				)
+				.child(
+					Select()
+						.aria_label("Choose example")
+						.class("flex-1 min-w-0 h-11 px-3 rounded-lg border border-slate-300 bg-white text-base font-semibold text-slate-900")
+						.options(options)
+						.value(example.name)
+						.on_change(move |name| {
+							if let Some(item) = EXAMPLES.iter().position(|item| item.name == name) {
+								selected.set(item);
+							}
+						}),
+				)
+				.child(
+					Button("→")
+						.aria_label("Next example")
+						.class(step)
+						.on_press(move || selected.set((index + 1) % count)),
+				),
+		)
+		.child(
+			ScrollView()
+				.id("exact-index")
+				.class("flex-1 gap-1 p-2 bg-white rounded-xl")
+				.children(entries.collect::<Fragment>()),
+		);
+
+	View()
+		.id("exact-picker")
+		.class("w-full max-w-[390px] gap-3")
+		.child(navigation)
+		.child((example.render)().key(example.name))
 }

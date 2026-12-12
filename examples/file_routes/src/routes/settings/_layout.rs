@@ -31,7 +31,8 @@ pub fn Layout(children: Children, route: &Route) -> Element {
 	};
 
 	View()
-		.class("flex-1")
-		.child(Text(heading).class("p-6 text-2xl font-semibold"))
+		.class("flex-1 min-w-0")
+		.class(crate::routes::layout::PAGE)
+		.child(Heading(1, heading).class("text-2xl sm:text-3xl leading-tight font-bold"))
 		.child(View().class("flex-1").children(children))
 }

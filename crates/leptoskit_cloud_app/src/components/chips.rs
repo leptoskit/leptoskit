@@ -60,8 +60,8 @@ pub fn env_pill(environment: &Environment) -> Element {
 	Text(environment.name().to_owned()).class(environment.pill())
 }
 
-/// `EnvRow`: a wrapping row of environment pills, each a link, with an ink
-/// underline under the selected one.
+/// Environment links use an ink fill for the current page. Standalone
+/// status pills keep their environment colours.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvRow {
 	/// The environments, production first, then staging, then previews by
@@ -81,13 +81,15 @@ impl EnvRow {
 			let selected = self.selected.as_deref() == Some(environment.name());
 			let mut pill = Pressable(format!("Environment {}", environment.name()))
 				.href(self.href.replace("{env}", environment.name()))
-				.class("min-h-11 flex-col items-center justify-center gap-1 px-1")
-				.child(env_pill(environment))
-				.child(View().class(if selected {
-					"h-0.5 w-full rounded-full bg-[var(--cloud-ink)]"
+				.class(
+					"min-h-11 min-w-11 items-center justify-center rounded-lg px-2 cursor-pointer",
+				)
+				.class(if selected {
+					"bg-[var(--cloud-ink)] text-[var(--cloud-paper)]"
 				} else {
-					"h-0.5 w-full"
-				}));
+					"text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)]"
+				})
+				.child(Text(environment.name().to_owned()).class("text-[14px]"));
 
 			if selected {
 				pill = pill.aria_current(Current::Page);
@@ -218,6 +220,9 @@ impl CostMeter {
 	pub fn build(&self) -> Element {
 		let (words, tone) = self.words();
 		let mut text = Text(words);
+		if matches!(self.spend, Spend::Known { .. }) {
+			text = text.class(style::MONO);
+		}
 
 		if let Some(tone) = tone {
 			text = text.class(tone.text());

@@ -146,11 +146,11 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 	let console = *console;
 	let new = console.new_organization;
 	let header = View()
-		.class("flex-row flex-wrap items-center gap-3")
+		.class("flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-3")
 		.child(
 			Heading(1, "Organisations")
 				.class(style::PAGE_TITLE)
-				.class("flex-1"),
+				.class("sm:flex-1"),
 		)
 		.children(page.form.is_none().then(|| {
 			focus_ring(
@@ -218,8 +218,9 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 					&format!("organization-{}", organization.slug),
 					Pressable(format!("{}: projects", organization.name))
 						.href(href)
-						.class("min-h-11 flex-row items-center cursor-pointer")
-						.child(Text(organization.name.clone()).class(style::CARD_TITLE)),
+						.class("min-h-11 min-w-11 flex-col justify-center gap-px cursor-pointer")
+						.child(Text(organization.name.clone()).class(style::CARD_TITLE))
+						.child(View().class(style::LINK_LINE).aria_hidden(true)),
 				))
 				.child(
 					Text(format!("/{}", organization.slug))

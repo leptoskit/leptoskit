@@ -4,6 +4,7 @@ use leptoskit::prelude::*;
 
 use crate::frame::Card;
 use crate::frame::Choice;
+use crate::frame::Choices;
 use crate::frame::Frame;
 use crate::frame::Note;
 
@@ -77,44 +78,27 @@ const FACES: [&str; 3] = ["News", "Text", "Display"];
 pub fn TypeTour() -> Element {
 	let face = remember(|| 0_usize);
 	let index = face.get();
+	let specimen = match index {
+		0 => "font-serif text-3xl font-bold",
+		1 => "text-lg leading-relaxed",
+		_ => "text-4xl font-bold tracking-tight",
+	};
 	Frame::builder()
 		.title("Type tour")
 		.children(
 			Fragment::new()
 				.with(
 					Note::builder()
-						.text("Three faces, set as a specimen. No script runs this screen.")
+						.text("Compare the same line in three type styles.")
 						.build(),
 				)
-				.with(
-					View()
-						.class("flex-row flex-wrap gap-2")
-						.child(
-							Choice::builder()
-								.label("News")
-								.on_press(move || face.set(0))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("Text")
-								.on_press(move || face.set(1))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("Display")
-								.on_press(move || face.set(2))
-								.build()
-								.into_view(),
-						),
-				)
+				.with(Choices(&FACES, face))
 				.with(
 					Card()
-						.child(Text(FACES[index]).class("text-2xl font-bold text-slate-900"))
-						.child(Text("The quick brown fox").class("text-sm text-slate-600")),
+						.child(Text(FACES[index]).class("text-sm font-semibold text-indigo-700"))
+						.child(
+							Text("The quick brown fox").class(format!("{specimen} text-slate-900")),
+						),
 				),
 		)
 		.build()
@@ -175,41 +159,45 @@ pub fn Reflow() -> Element {
 						.text("Seven studies of type. Four of them fit this phone.")
 						.build(),
 				)
-				.with(
-					View()
-						.class("flex-row flex-wrap gap-2")
-						.child(
-							Choice::builder()
-								.label("Balls")
-								.on_press(move || study.set(0))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("Dragon")
-								.on_press(move || study.set(1))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("Masonry")
-								.on_press(move || study.set(2))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("Spread")
-								.on_press(move || study.set(3))
-								.build()
-								.into_view(),
-						),
-				)
+				.with(Choices(&["Balls", "Dragon", "Masonry", "Spread"], study))
 				.with(
 					Card()
-						.child(Text(STUDIES[index]).class("text-sm font-semibold text-slate-900")),
+						.child(Text(STUDIES[index]).class("text-sm font-semibold text-slate-900"))
+						.child(match index {
+							0 => View()
+								.class("flex-row gap-3 items-center")
+								.child(View().class("size-12 rounded-full bg-indigo-600"))
+								.child(
+									Text("A line finds its way between two suns.")
+										.class("flex-1 font-serif text-base text-indigo-900"),
+								)
+								.child(View().class("size-8 rounded-full bg-orange-400")),
+							1 => View()
+								.class("flex-row gap-3")
+								.child(Text("🐉").class("text-4xl"))
+								.child(
+									Text("A dragon guards the edge of the page.")
+										.class("flex-1 font-serif text-lg"),
+								),
+							2 => View()
+								.class("flex-row gap-2")
+								.child(
+									Text("Morning light over the bay")
+										.class("flex-1 bg-indigo-100 p-3"),
+								)
+								.child(Text("Dusk").class("flex-1 self-start bg-orange-100 p-3")),
+							_ => {
+								View()
+									.class("flex-row gap-3")
+									.child(Text("The Bay").class(
+										"flex-1 font-serif text-3xl font-bold text-indigo-900",
+									))
+									.child(
+										Text("At dusk the ferries turn for home.")
+											.class("flex-1 text-sm"),
+									)
+							}
+						}),
 				),
 		)
 		.build()

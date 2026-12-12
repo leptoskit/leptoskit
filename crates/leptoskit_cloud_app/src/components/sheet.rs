@@ -14,7 +14,18 @@ pub fn sheet(children: impl IntoIterator<Item = Element>) -> Element {
 	View()
 		.class(style::SHEET_FRAME)
 		.child(View().class(style::SHEET_BLOCK).aria_hidden(true))
-		.child(View().class(style::SHEET).children(children))
+		.child(
+			View()
+				.class(style::SHEET)
+				.child(
+					View()
+						.class(
+							"absolute top-0 bottom-0 left-2 md:left-3 w-px bg-[var(--cloud-ember)]/50",
+						)
+						.aria_hidden(true),
+				)
+				.children(children),
+		)
 }
 
 /// A ruled line across a sheet: a 1px view, never a per-edge border.

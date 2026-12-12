@@ -14,12 +14,10 @@ use crate::ui;
 pub fn Layout(children: Children, navigation: &Navigation) -> Element {
 	let store = Store::current();
 	let session = store.with(|state| state.session);
+	let route = navigation.current();
 	// A frame on someone else's page has no room for the app's chrome.
-	if matches!(
-		navigation.current(),
-		Route::OverlayClipper | Route::OverlayHighlights
-	) {
-		return View().class(ui::PAGE).children(children);
+	if matches!(route, Route::OverlayClipper | Route::OverlayHighlights) {
+		return ScrollView().class(ui::PAGE).children(children);
 	}
 
 	let body = match session {
@@ -28,15 +26,25 @@ pub fn Layout(children: Children, navigation: &Navigation) -> Element {
 		Session::SignedIn => View().class("gap-4").children(children),
 	};
 
+	let width = match session {
+		Session::Checking | Session::SignedOut => "max-w-lg",
+		Session::SignedIn => match route {
+			Route::Library | Route::Reading | Route::Project(_) => "max-w-5xl",
+			_ => "max-w-3xl",
+		},
+	};
 	let header = View()
+		.class(width)
 		.class(
-			"flex-row items-center justify-between border-b border-stone-200 px-6 py-3 \
-				 dark:border-stone-800",
+			"w-full self-center flex-row flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3",
 		)
 		.child(
 			navigation
 				.link(Library, "Commonplace, your library")
-				.child(Text("Commonplace").class("text-xl font-semibold text-amber-700")),
+				.class("min-h-11 justify-center")
+				.child(Text("Commonplace").class(
+					"font-serif text-2xl font-bold tracking-tight text-amber-800 dark:text-amber-300",
+				)),
 		);
 	let header = if session == Session::SignedIn {
 		header.child(
@@ -51,17 +59,20 @@ pub fn Layout(children: Children, navigation: &Navigation) -> Element {
 
 	ScrollView()
 		.class(ui::PAGE)
-		.children(Fragment::new().with(header))
 		.child(
 			View()
-				.class("w-full max-w-3xl self-center gap-4 p-6")
+				.class("border-b border-stone-200 dark:border-stone-800")
+				.child(header),
+		)
+		.child(
+			View()
+				.class(width)
+				.class("w-full self-center gap-4 p-4 sm:p-6 sm:py-8")
 				.children(
-					Fragment::new()
-						.with(match store.with(|state| state.notice.clone()) {
-							Some(notice) => ui::Problem::builder().message(&notice).build(),
-							None => View(),
-						})
-						.with(body),
-				),
+					store
+						.with(|state| state.notice.clone())
+						.map(|notice| ui::Problem::builder().message(&notice).build().into_view()),
+				)
+				.child(body),
 		)
 }

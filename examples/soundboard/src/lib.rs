@@ -7,6 +7,7 @@ use leptoskit::components::Button;
 use leptoskit::components::Text;
 use leptoskit::components::View;
 use leptoskit::guest::Error;
+use leptoskit::native::Role;
 use leptoskit::reactive::prelude::*;
 use leptoskit_plugin_audio::Event;
 use leptoskit_plugin_audio::LoadMode;
@@ -70,10 +71,35 @@ pub extern "C" fn leptoskit_main() {
 	leptoskit::guest::mount(move || {
 		let _scope = &owner;
 		View()
-			.child(Text(status.get()))
-			.child(Button("Strike").on_press(on_strike))
-			.child(Button("Count endings").on_press(on_count))
-			.child(Text(format!("Endings: {}", endings.get())))
+			.class("min-h-screen items-center justify-center gap-4 bg-zinc-950 p-safe-offset-5")
+			.child(
+				Text(status.get())
+					.role(Role::Status)
+					.class("text-2xl font-semibold text-zinc-100"),
+			)
+			.child(
+				Button("Strike")
+					.class(
+						"w-full max-w-sm h-[26vh] min-h-20 max-h-48 rounded-3xl bg-amber-300 \
+						 px-5 py-4 text-3xl font-bold text-zinc-950 active:bg-amber-500",
+					)
+					.aria_description("Play a half-second 440 Hz tone")
+					.on_press(on_strike),
+			)
+			.child(
+				Button("Count endings")
+					.class(
+						"w-full max-w-sm min-h-13 rounded-xl border border-zinc-500 bg-zinc-900 \
+						 px-4 py-3 text-base font-semibold text-zinc-100 active:bg-zinc-700",
+					)
+					.aria_description("Update the total number of tones that finished playing")
+					.on_press(on_count),
+			)
+			.child(
+				Text(format!("Endings: {}", endings.get()))
+					.role(Role::Status)
+					.class("text-lg font-mono tabular-nums text-amber-200"),
+			)
 	});
 }
 

@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 2519
 expression: screen.semantics()
 ---
 banner
@@ -35,8 +34,8 @@ main
         radio "Staff" [checked=false]
       button "Issue invite"
     text "No invites yet. Issue one above, or from the CLI:"
-    text "lk cloud operator invite issue --note \"Beta group\""
     button "Copy lk cloud operator invite issue --note \"Beta group\""
+    text "lk cloud operator invite issue --note \"Beta group\""
   region "Waitlist"
     heading(2) "Waitlist"
     text "Nobody has joined the waitlist yet."

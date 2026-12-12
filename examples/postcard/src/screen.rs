@@ -39,20 +39,20 @@ pub fn right_to_left(mut element: Element) -> Element {
 pub fn Screen(trip: Trip) -> Element {
 	let l10n = use_l10n();
 	let screen = View()
-		.class("flex-row gap-8 p-8 w-full h-full bg-amber-50")
+		.class("flex-col md:flex-row gap-6 md:gap-8 p-4 md:p-8 w-full h-full bg-amber-50")
 		.child(
 			View()
-				.class("gap-5 w-[460px]")
+				.class("gap-5 md:flex-1 min-w-0")
 				.child(
 					Heading(1, move || l10n.app_title().to_owned())
-						.class("text-[34px] font-bold text-slate-900"),
+						.class("text-3xl md:text-[34px] font-bold text-indigo-950"),
 				)
 				.child(Card(trip))
 				.child(Controls(trip)),
 		)
 		.child(
 			View()
-				.class("gap-5 flex-1")
+				.class("gap-5 md:flex-1 min-w-0")
 				.child(Stamps())
 				.child(PluralGauge(trip)),
 		);
@@ -65,6 +65,8 @@ pub fn Screen(trip: Trip) -> Element {
 	}
 }
 
+const CYCLE_CLASS: &str = "flex-row items-center gap-2 px-3 py-2 rounded-md bg-indigo-50 cursor-pointer hover:bg-indigo-100 active:bg-indigo-200";
+
 /// The postcard itself. Tapping the weather or the signature changes them,
 /// so every case of their selects shows.
 #[component]
@@ -74,22 +76,41 @@ pub fn Card(trip: Trip) -> Element {
 	let signature = l10n.sign_off(trip.traveler.get().key());
 
 	View()
-		.class("gap-3 rounded-[18px] bg-white p-6")
-		.child(Text(move || l10n.greeting(PLACE)).class("text-[22px] font-semibold text-slate-900"))
+		.class("gap-3 rounded-lg bg-white p-4 sm:p-6 border border-amber-200")
+		.child(
+			View()
+				.aria_hidden(true)
+				.class("flex-row gap-1")
+				.children((0..16).map(|index| {
+					View().class(if index % 2 == 0 {
+						"h-1 flex-1 bg-indigo-700"
+					} else {
+						"h-1 flex-1 bg-rose-600"
+					})
+				})),
+		)
+		.child(
+			Text(move || l10n.greeting(PLACE))
+				.class("font-serif text-2xl font-bold text-indigo-950"),
+		)
 		.child(Text(move || l10n.days_away(trip.days.get())).class("text-slate-700"))
 		.child(Text(move || l10n.photos_taken(trip.photos.get())).class("text-slate-700"))
 		.child(
 			Pressable(weather.clone())
 				.on_press(move || trip.change_sky())
-				.child(Text(weather).class("text-slate-700")),
+				.class(CYCLE_CLASS)
+				.child(Text(weather).class("flex-1 font-semibold text-indigo-900"))
+				.child(Text("↻").aria_hidden(true).class("text-xl text-indigo-700")),
 		)
 		.child(
-			Text(move || l10n.letters_waiting("you", trip.letters.get())).class("text-slate-500"),
+			Text(move || l10n.letters_waiting("you", trip.letters.get())).class("text-slate-700"),
 		)
 		.child(
 			Pressable(signature.clone())
 				.on_press(move || trip.change_traveler())
-				.child(Text(signature).class("text-indigo-700 font-semibold")),
+				.class(CYCLE_CLASS)
+				.child(Text(signature).class("flex-1 font-semibold text-indigo-900"))
+				.child(Text("↻").aria_hidden(true).class("text-xl text-indigo-700")),
 		)
 }
 
@@ -129,7 +150,7 @@ fn Counter(
 		.expect("the counts stay on their whole-number grid");
 	View()
 		.class("gap-1")
-		.child(Text(format!("{label}: {value}")).class("text-sm text-slate-600"))
+		.child(Text(format!("{label}: {value}")).class("text-base font-semibold text-slate-800"))
 		.child(
 			Slider(state)
 				.aria_label(label)
@@ -151,15 +172,18 @@ pub fn Stamps() -> Element {
 			.aria_pressed(chosen)
 			.on_press(move || l10n.set_locale(&choice))
 			.class(if chosen {
-				"rounded-lg px-3 py-2 bg-indigo-600 text-white"
+				"rounded-md px-3 h-11 min-w-11 font-bold bg-indigo-800 text-white active:bg-indigo-950"
 			} else {
-				"rounded-lg px-3 py-2 bg-white text-slate-800"
+				"rounded-md px-3 h-11 min-w-11 font-semibold bg-white text-indigo-900 border border-indigo-300 hover:bg-indigo-50 active:bg-indigo-100"
 			})
 	});
 
 	View()
 		.class("gap-2")
-		.child(Text(move || l10n.language_label().to_owned()).class("text-sm text-slate-600"))
+		.child(
+			Text(move || l10n.language_label().to_owned())
+				.class("text-base font-semibold text-slate-800"),
+		)
 		.child(
 			View()
 				.class("flex-row flex-wrap gap-2")
@@ -186,21 +210,22 @@ pub fn PluralGauge(trip: Trip) -> Element {
 			.child(
 				Text(locale.to_string())
 					.role(Role::Cell)
-					.class("w-[64px] font-semibold"),
+					.class("flex-1 font-semibold text-slate-800"),
 			)
 			.child(
 				View()
 					.role(Role::Cell)
+					.class("w-24 items-center rounded-md py-2")
 					.class(category_class(category))
-					.child(Text(category.as_str())),
+					.child(Text(category.as_str()).class("font-semibold")),
 			)
 	});
 
 	View()
-		.class("gap-2 rounded-[18px] bg-white p-5")
+		.class("gap-4 rounded-lg bg-white p-4 sm:p-6 border border-amber-200")
 		.child(
 			Text(move || l10n.plural_title(&trip.days.get().to_string()))
-				.class("font-semibold text-slate-900"),
+				.class("text-xl font-bold text-indigo-950"),
 		)
 		.child(
 			View()
@@ -214,11 +239,11 @@ pub fn PluralGauge(trip: Trip) -> Element {
 /// A chip colour per plural category, so the gauge reads at a glance.
 fn category_class(category: PluralCategory) -> &'static str {
 	match category {
-		PluralCategory::Zero => "rounded-md px-3 py-1 bg-slate-200 text-slate-800",
-		PluralCategory::One => "rounded-md px-3 py-1 bg-emerald-200 text-emerald-900",
-		PluralCategory::Two => "rounded-md px-3 py-1 bg-sky-200 text-sky-900",
-		PluralCategory::Few => "rounded-md px-3 py-1 bg-amber-200 text-amber-900",
-		PluralCategory::Many => "rounded-md px-3 py-1 bg-rose-200 text-rose-900",
-		PluralCategory::Other => "rounded-md px-3 py-1 bg-indigo-100 text-indigo-900",
+		PluralCategory::Zero => "bg-slate-200 text-slate-800",
+		PluralCategory::One => "bg-emerald-200 text-emerald-900",
+		PluralCategory::Two => "bg-sky-200 text-sky-900",
+		PluralCategory::Few => "bg-amber-200 text-amber-900",
+		PluralCategory::Many => "bg-rose-200 text-rose-900",
+		PluralCategory::Other => "bg-indigo-100 text-indigo-900",
 	}
 }

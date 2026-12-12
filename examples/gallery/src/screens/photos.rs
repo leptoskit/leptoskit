@@ -7,7 +7,6 @@ use leptoskit_native::FontWeight;
 use leptoskit_yoga::GridStyle;
 use leptoskit_yoga::TrackSizing;
 
-use crate::PHONE;
 use crate::ScreenState;
 use crate::ui::Label;
 use crate::ui::alpha;
@@ -25,24 +24,16 @@ struct Palette {
 
 fn palette() -> Palette {
 	Palette {
-		surface: hex("#ffffff"),
-		ink: hex("#000000"),
-		// Secondary text at 4.7:1 or more on its grouped background.
-		muted: hex("#6c6c70"),
-		// Blue text at 4.5:1 or more on the fill behind "Select".
-		accent: hex("#0058bf"),
-		fill: hex("#eeeef0"),
-		line: hex("#e3e3e6"),
+		surface: hex("#15141c"),
+		ink: hex("#fffaf3"),
+		muted: hex("#c1becb"),
+		accent: hex("#ffcc86"),
+		fill: hex("#302e3a"),
+		line: hex("#423f4e"),
 	}
 }
 
 const COLUMNS: usize = 3;
-const GUTTER: f32 = 2.0;
-
-/// The side of one grid cell, so every row is square.
-fn cell_size() -> f32 {
-	(PHONE.0 - GUTTER * (COLUMNS - 1) as f32) / COLUMNS as f32
-}
 
 /// One photo, optionally marked as a video with its duration.
 #[component]
@@ -62,11 +53,11 @@ fn Tile(
 		.children(duration.map(|duration| {
 			View()
 				.class("absolute right-1.5 bottom-1.5 py-0.5 px-1.5")
-				.background(alpha(hex("#000000"), 0.45))
+				.background(alpha(hex("#000000"), 0.68))
 				.class("rounded-[6px]")
 				.child(
 					Text(duration)
-						.class("font-semibold text-[11px]")
+						.class("font-semibold text-[12px]")
 						.class("text-[#ffffff]"),
 				)
 		}))
@@ -81,6 +72,8 @@ fn Month(
 	photos: std::ops::Range<usize>,
 	colors: &Palette,
 ) -> Element {
+	// The feature spans four cells, adding three to the photo count.
+	let rows = (photos.len() + 3).div_ceil(COLUMNS);
 	let first = photos.start;
 	let rest = photos
 		.skip(1)
@@ -99,7 +92,7 @@ fn Month(
 		.class("flex-col")
 		.child(
 			View()
-				.class("flex-row gap-2 items-center px-4 pt-4 pb-3")
+				.class("flex-row justify-between gap-2 items-center px-4 pt-4 pb-3")
 				.child(
 					Label::builder()
 						.style(type_scale::HEADLINE)
@@ -119,10 +112,11 @@ fn Month(
 		)
 		.child(
 			View()
-				.class("grid grid-cols-3 gap-0.5")
+				.class("grid w-full grid-cols-3 gap-0.5")
 				.with_style(|style| {
+					style.aspect_ratio = Some(COLUMNS as f32 / rows as f32);
 					style.grid = Some(Box::new(GridStyle {
-						auto_rows: TrackSizing::Points(cell_size()),
+						auto_rows: TrackSizing::Fraction(1.0),
 						..GridStyle::default()
 					}));
 				})
@@ -138,11 +132,12 @@ fn Segmented(selected: &'static str, colors: &Palette) -> Element {
 		let button = Button(segment)
 			.font(13.0, FontWeight::Medium)
 			.color(colors.ink)
-			.class("flex-1 h-7 rounded-[7px]");
+			.class("flex-1 h-11 rounded-[10px]");
 		if segment == selected {
 			button
-				.background(colors.surface)
-				.border(0.5, alpha(colors.ink, 0.08))
+				.background(colors.ink)
+				.class("min-w-[84px]")
+				.color(colors.surface)
 				.font(13.0, FontWeight::Semibold)
 		} else {
 			button.background(alpha(colors.fill, 0.0))
@@ -152,15 +147,15 @@ fn Segmented(selected: &'static str, colors: &Palette) -> Element {
 	View()
 		.class("flex-row items-center p-0.5")
 		.background(colors.fill)
-		.class("rounded-[9px]")
+		.class("rounded-[12px]")
 		.children(Fragment::new().with(segments))
 }
 
-/// One destination in the tab bar, with a shape for its icon.
+/// One destination in the tab bar.
 #[component]
 fn Tab(
 	title: &'static str,
-	radius: f32,
+	path: &'static str,
 	#[prop(optional)] selected: bool,
 	colors: &Palette,
 ) -> Element {
@@ -169,22 +164,23 @@ fn Tab(
 	} else {
 		colors.muted
 	};
-
-	let icon = View().class("w-6 h-[22px]").corner_radius(radius);
-	let icon = if selected {
-		icon.background(tint)
-	} else {
-		icon.border(2.0, tint)
-	};
+	let icon = Vector(ViewBox::new(0.0, 0.0, 24.0, 24.0).expect("valid icon bounds"))
+		.path(
+			VectorPath::new(PathData::parse(path).expect("valid icon path")).stroke(
+				Stroke::new(tint, 1.8)
+					.expect("positive stroke width")
+					.round(),
+			),
+		)
+		.class("size-6");
 
 	View()
-		.class("flex-col flex-1 gap-1 items-center")
-		.children(Fragment::new().with(icon))
+		.class("flex-col flex-1 gap-1 items-center justify-center min-h-11")
+		.child(icon)
 		.child(
 			Text(title)
-				.class("font-medium text-[10px]")
-				.color(tint)
-				.class("text-center"),
+				.class("font-medium text-xs text-center")
+				.color(tint),
 		)
 }
 
@@ -193,15 +189,35 @@ fn Tab(
 fn TabBar(colors: &Palette) -> Element {
 	View()
 		.class("flex-col")
-		.background(alpha(colors.surface, 0.96))
+		.background(colors.surface)
 		.child(View().background(colors.line).class("h-[1px]"))
 		.child(
 			View()
 				.class("flex-row items-center px-2 pt-2 pb-safe-offset-2")
-				.child(Tab("Library", 5.0, true, colors))
-				.child(Tab("For You", 11.0, false, colors))
-				.child(Tab("Albums", 3.0, false, colors))
-				.child(Tab("Search", 11.0, false, colors)),
+				.child(Tab(
+					"Library",
+					"M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z",
+					true,
+					colors,
+				))
+				.child(Tab(
+					"For You",
+					"M12 3 Q13 11 21 12 Q13 13 12 21 Q11 13 3 12 Q11 11 12 3 Z M19 3 V7 M17 5 H21",
+					false,
+					colors,
+				))
+				.child(Tab(
+					"Albums",
+					"M3 9 H21 V21 H3 Z M5 6 H19 M8 3 H16",
+					false,
+					colors,
+				))
+				.child(Tab(
+					"Search",
+					"M18 10.5 A7.5 7.5 0 1 1 3 10.5 A7.5 7.5 0 1 1 18 10.5 Z M16 16 L21 21",
+					false,
+					colors,
+				)),
 		)
 }
 
@@ -218,7 +234,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 				.class("flex-col gap-3 px-4 pb-2 pt-safe-offset-4")
 				.child(
 					View()
-						.class("flex-row items-end")
+						.class("flex-row items-center")
 						.child(
 							View()
 								.class("flex-col flex-1 gap-0.5")
@@ -242,9 +258,9 @@ pub fn Screen(state: &ScreenState) -> Element {
 						.child(
 							Button("Select")
 								.font(type_scale::BODY_STRONG.size, type_scale::BODY_STRONG.weight)
-								.color(colors.accent)
-								.background(colors.fill)
-								.class("py-0 px-3.5 rounded-[15px] h-[30px]"),
+								.color(colors.surface)
+								.background(colors.accent)
+								.class("py-0 px-4 rounded-[22px] h-11"),
 						),
 				)
 				.child(Segmented("All Photos", colors)),
