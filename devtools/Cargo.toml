@@ -46,29 +46,29 @@ linux = ["native", "leptoskit/linux"]
 macos = ["native", "leptoskit/macos"]
 
 [dependencies]
-leptoskit = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit" }
-leptoskit_devtools_protocol = { version = "=0.4.0", path = "../crates/leptoskit_devtools_protocol" }
+leptoskit = { version = "=0.5.0", default-features = false, path = "../crates/leptoskit" }
+leptoskit_devtools_protocol = { version = "=0.5.0", path = "../crates/leptoskit_devtools_protocol" }
 # The panel's browser APIs, which do nothing on the host, so its screens are
 # tested there like the interface's.
-leptoskit_extension = { version = "=0.4.0", path = "../crates/leptoskit_extension" }
+leptoskit_extension = { version = "=0.5.0", path = "../crates/leptoskit_extension" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Browser dependencies, enabled by the `web` / `extension` features.
 js-sys = { version = "0.3", optional = true }
-leptoskit_web = { version = "=0.4.0", path = "../crates/leptoskit_web", features = ["csr"], optional = true }
+leptoskit_web = { version = "=0.5.0", path = "../crates/leptoskit_web", features = ["csr"], optional = true }
 # The embedded wasm-bindgen CLI accepts exactly its matching library version.
 wasm-bindgen = { version = "=0.2.129", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 web-sys = { version = "0.3", optional = true, features = ["AbortSignal", "Clipboard", "Document", "Element", "EventSource", "EventTarget", "Headers", "Location", "MessageEvent", "Navigator", "Request", "RequestCache", "RequestInit", "Response", "Storage", "UrlSearchParams", "Window"] }
 
 # Native guest dependencies, enabled by the `native` / `linux` / `macos` features.
-leptoskit_bridge = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit_bridge", features = ["guest"], optional = true }
-leptoskit_plugin_http = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit_plugin_http", features = ["guest"], optional = true }
-leptoskit_plugin_store = { version = "=0.4.0", default-features = false, path = "../crates/leptoskit_plugin_store", features = ["guest"], optional = true }
+leptoskit_bridge = { version = "=0.5.0", default-features = false, path = "../crates/leptoskit_bridge", features = ["guest"], optional = true }
+leptoskit_plugin_http = { version = "=0.5.0", default-features = false, path = "../crates/leptoskit_plugin_http", features = ["guest"], optional = true }
+leptoskit_plugin_store = { version = "=0.5.0", default-features = false, path = "../crates/leptoskit_plugin_store", features = ["guest"], optional = true }
 
 [dev-dependencies]
-leptoskit_testing = { version = "=0.4.0", path = "../crates/leptoskit_testing" }
+leptoskit_testing = { version = "=0.5.0", path = "../crates/leptoskit_testing" }
 
 [profile.release]
 lto = "thin"

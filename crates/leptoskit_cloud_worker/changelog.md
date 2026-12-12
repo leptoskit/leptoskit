@@ -4,6 +4,65 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
+
+### Features
+
+#### Support monorepo contexts, Dockerfiles, and services
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1458](https://github.com/leptoskit/leptoskit/pull/1458)
+
+- Add optional `[cloud] context` and `[cloud] dockerfile` settings to `leptoskit.toml`, automatic Cargo workspace root detection for nested workspace crates, and app-scoped `.leptoskitignore` merging (`archive::pack_with_app_ignore`) when packing from a parent build context.
+- Detect `rust-toolchain.toml` / `rust-toolchain` channels and propagate `[serve] port`, `app_dir`, `dockerfile`, and `toolchain` in `AppFacts` to control-plane build jobs and `leptoskit-cloud-worker build-app`.
+- Add `[services.<name>] share_database = true` so `first-party` companion services can share the app's managed Postgres database (`DATABASE_URL` and pool cap `LEPTOSKIT_DB_MAX_CONNECTIONS`).
+- Propagate per-service `env`, custom public `routes`, `port`, and `/app/services/<name>` commands into `ReleaseSpec`, along with cloud-managed `PORT`, `LEPTOSKIT_PUBLIC_ORIGIN`, `LEPTOSKIT_SERVICE_NAME`, `LEPTOSKIT_SERVICE_ADDR`, `LEPTOSKIT_APP_URL`, and `LEPTOSKIT_SERVICE_<NAME>_URL` variables.
+- Validate `[cloud]` configuration, project slug collisions, and custom domain collisions across workspace apps in `lk workspace check` and report `cloud_project` in `lk workspace explain`.
+
+#### Harden worker sandboxes, desktop plugins, and releases
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1411](https://github.com/leptoskit/leptoskit/pull/1411)
+
+Completed Track D runtime and release hardening across cloud workers, desktop/terminal hosts, Android builds, and infrastructure graph releases:
+
+- **Fail-closed build worker sandboxing (`leptoskit_cloud_worker`, `leptoskit_cloud_platform`)**: `leptoskit-cloud-worker run` for `build` workers now requires an explicit sandbox (`--build-sandbox`, `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER`, or a hardened built-in profile) unless `--allow-unsandboxed-builds` is explicitly passed. `external-microvm` fails closed without a sandbox runner in both the worker and `build-app`, hyphen-prefixed sandbox arguments (`--build-sandbox --unshare-pid`) are accepted by clap, and `leptoskit_cloud_platform` emits `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE=rootless-buildkit` on rootless build-worker pods.
+- **Windows & terminal `PluginHost` wiring (`leptoskit_cli`, `leptoskit_bridge_ffi`)**: Enabled Sync, Worker, and Async Rust plugins on Windows and terminal runners (`HostCapabilities`, `rust_desktop.rs`, `WindowsMain.rs`, `TuiMain.rs`, and `new_project.rs`), removed the obsolete `without_plugins` workaround, and added `PluginHost::has_running` and `PluginHost::pump_changed` for poll-driven runners.
+- **Android Studio JBR auto-detection (`leptoskit_cli`)**: `gradle_build` and `gradle_release` automatically detect Android Studio's bundled JetBrains Runtime (macOS, Linux, Windows) when `JAVA_HOME` is unset or invalid without overriding a valid user `JAVA_HOME`.
+- **Strict graph approvals & ordered dependency activation (`leptoskit_cli`)**: Implemented `--policy strict` Ed25519 quorum verification (`--approval`, `--approval-trust`, independent pins, TOCTOU recheck before activation) and deterministic topological host/unit dependency activation (`ordering.rs` + `unit_order` enforcement in `instances.py`).
+
+### Fixes
+
+#### Name build caches and collections by organisation ID
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1138](https://github.com/leptoskit/leptoskit/pull/1138)
+
+A build worker's caches are now named by the organisation's and project's IDs instead of their slugs: the folder that holds Cargo, sccache and BuildKit state (`tenants/org_<id>/project_<id>`), the remote S3 cache, and the fallback Dockerfile's cache mounts. A slug can be given up and taken by another organisation, and a cache named by it would have handed the new holder the last one's compiled output and private checkouts. `claim` sends the IDs with every build and publish as `tenant`, read from the job's row, so a build queued before a slug changed is named the same as one queued after. A job from a control plane that sends no IDs is still named by its slugs, apart from any ID's.
+
+The upgrade costs each project one cold build on each worker; the caches named by slugs expire as any unused cache does, after 7 idle days by default.
+
+Solana collection is now settled against the organisation ID a quote names. `reserve_solana_collection` and `record_solana_collection` take `organization_id` in place of the `organization` slug, and `lk cloud operator solana collect` sends it, so a slug that changes hands between quoting and recording never moves a payment to another organisation.
+
+#### Remove dead Cloud/RPC code and pre-launch rollout shims
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1408](https://github.com/leptoskit/leptoskit/pull/1408)
+
+- Delete the orphaned `leptoskit_rpc/src/server/effects.rs` legacy stub.
+- Remove obsolete pre-launch Cloud rollout shims (`plans::repair_redemptions`, `account::admitted_with`, and `subscriptions::misplaced`), eliminating per-sweep full-table scans over `cloud_grants` and Stripe `billing_accounts` while retaining startup reconciliation (`reconcile_at_start`).
+- Delete unused write-only `Org.created_by`, dead `FakeSolanaRpc` helpers (`remove_account`, `account_calls`), unused `Stop::is_stopped`, and redundant `build_server_output` wrapper.
+- Unify `leptoskit_cloud_worker` job reporting (`finish_and_clear_job`) and crash-recovery state on per-job `jobs/<job>.{marker,result}.json` files, deleting the legacy single-file state path.
+- Remove dead `Deployments`/`Billing` trait-object indirection and `NotAvailableYet`/`Services` allocations in `leptoskit_cloud_app`.
+
+#### Keep tenant Cargo configuration off the build worker's host
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1279](https://github.com/leptoskit/leptoskit/pull/1279)
+
+A cloud build's first step for a project without a Dockerfile, `lk generate deploy --target docker`, now runs under the same sandbox runner as the build steps it precedes, instead of directly on the worker host.
+
+The installed-service fetch inside generation no longer reads the project's `.cargo/config.toml`: resolving a `[services]` entry runs cargo from a directory outside the project, because cargo discovers configuration from the working directory, and a tenant's checked-in configuration names programs cargo executes while resolving (a registry credential provider above all). On your own machine this means fetch resolves from the default registry source: a project-level mirror or credential provider in `.cargo/config.toml` no longer applies to installed-service fetching, while the `--no-deps` metadata reads keep honouring it.
+
+- **Undelivered build sandbox profile is refused.** Setting `scaling.build_sandbox_profile = "external-microvm"` in the platform configuration used to generate build workers that ran tenant builds with no sandbox at all: the generator only emitted a `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE` label that no code read, and the runner mechanism the worker understands was never configured. Nothing ships a microVM runner in the build-worker image, so the platform generator now refuses the profile at generation time with an error that says so, and `examples/scale-1m.toml` uses `hardened-container`, whose pod hardening (RuntimeDefault seccomp, no privilege escalation, all capabilities dropped) is delivered as documented. A build worker that starts with `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE` naming a profile it cannot honour — anything other than the default or `hardened-container` — now refuses to start unless `--build-sandbox` or, for the built-in builder, `LEPTOSKIT_CLOUD_BUILDER_SANDBOX_RUNNER` configures a real sandbox, so a hand-edited or stale manifest can no longer silently run tenant builds unsandboxed. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1269](https://github.com/leptoskit/leptoskit/pull/1269)
+- **A stopped build waits for the unpack it started.** When a deployment was cancelled or its lease lapsed while the worker was still unpacking the source archive, the unpack kept writing after the build had reported stopped, and the cancelled build's directory was left on the worker until it restarted. The worker now waits for the unpack to finish before it tidies up, so a stopped build leaves nothing behind. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1292](https://github.com/leptoskit/leptoskit/pull/1292)
+- **Wait for a role's old sessions on password change.** When the worker gives a tenant's database role a new password, it ends the sessions opened with the old one. It now waits up to five seconds for each to exit, as it already did for a database's sessions before a restore. Before, it only signalled them, so a session could still be open after the step reported them ended. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1448](https://github.com/leptoskit/leptoskit/pull/1448)
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

@@ -4,6 +4,67 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
+
+### Features
+
+#### Add meshlet Hi-Z culling, TAA/GI, particles & world
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1403](https://github.com/leptoskit/leptoskit/pull/1403)
+
+- Add global vertex/index mega-buffer sub-allocation (`MegaBufferAllocator`, `MegaBufferPool`) and capability-probed bindless material tables (`BindlessMaterialTable`).
+- Add Nanite-style 64-vertex/124-triangle meshlet clustering with multi-level DAG LOD hierarchies (`MeshletMesh`) and GPU compute frustum, backface-cone, DAG-LOD, and Hi-Z depth pyramid occlusion culling emitting `DrawIndexedIndirectArgs` (`GpuMeshletCuller`, `cull_hiz.wgsl`).
+- Add a 64-bit Visibility Buffer + motion-vector shader (`visbuffer.wgsl`), Halton subpixel jitter (`halton_jitter_ndc`), and GPU compute Temporal Anti-Aliasing (YCoCg variance clipping), Ground-Truth Ambient Occlusion (GTAO), and Hi-Z Screen-Space Reflections (`ScreenSpacePipelines`, `taa_ss.wgsl`).
+- Add hybrid DDGI/SDFGI irradiance probe volumes (`IrradianceVolume`, `SdfScene`), physical Rayleigh/Mie atmosphere sky (`PhysicalSky`), froxel volumetric fog (`FroxelFogConfig`), and a GPU compute particle physics simulator (`GpuParticleSystem`, `particles.wgsl`).
+- Add CDLOD heightfield terrain (`HeightfieldTerrain`), frustum-culled instanced foliage (`FoliageScatter`), polygon NavMesh A* pathfinding (`NavMesh`), RVO2 crowd steering (`CrowdSimulator`), and structured DevTools/MCP inspection (`Renderer::inspect_snapshot`).
+
+#### glTF PBR extensions, KTX2, MikkTSpace, and compute skinning
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1400](https://github.com/leptoskit/leptoskit/pull/1400)
+
+- Add glTF 2.0 extended PBR material loading and BRDF shading for `KHR_materials_clearcoat`, `KHR_materials_ior`, `KHR_materials_specular`, `KHR_materials_sheen`, `KHR_materials_anisotropy`, `KHR_materials_iridescence`, `KHR_materials_transmission`, `KHR_materials_volume`, and subsurface scattering (zero cost for standard metallic-roughness materials).
+- Add a pure-Rust, security-bounded KTX2 v2.0 container parser and hardware-compressed GPU texture uploader (`Ktx2Image`, `Ktx2Format`, `KHR_texture_basisu` for BCn, ETC2, ASTC, and uncompressed mip chains).
+- Add MikkTSpace-compatible orthogonalized vertex tangents (`Snorm8x4`), dual texture coordinates (`TEXCOORD_1`), 8-bone skinning (`JOINTS_1`/`WEIGHTS_1`), and a `RenderTier::Modern` GPU compute skinning & morph pre-pass (`ComputeSkinner`).
+- Add procedural primitive mesh builders (`Asset::{sphere, box_mesh, plane, cylinder, capsule, torus, from_mesh_data}`), Sutherland-Hodgman surface decals (`ProjectedDecal`, `Asset::project_decal_onto`), and a composable WGSL `#import`/`#ifdef` hot-reload shader registry (`ShaderRegistry`).
+
+#### 3D render graph, HDR bloom/AgX, CSM, and Clustered Forward+
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1399](https://github.com/leptoskit/leptoskit/pull/1399)
+
+- Add a declarative `RenderGraph` with topological ordering, dead-pass culling, lifetime interval coloring for transient GPU texture aliasing (`TransientTexturePool`), and hardware `GpuTimestampProfiler` (`TIMESTAMP_QUERY`) support.
+- Add an `Rgba16Float` HDR post-processing pipeline (`HdrPostProcessor`) with Dual-Kawase bloom (Karis firefly suppression + soft-knee threshold), 64-bin GPU log-luminance histogram auto-exposure, and filmic tonemapping (`ToneMapper::{PbrNeutral, AgX, AcesFitted, Reinhard}`).
+- Add 4-cascade texel-snapped directional Cascaded Shadow Maps (`ShadowConfig`, Practical Split Scheme, 9-tap Vogel-disk PCF/PCSS with cascade blending) and a 16-tile local spotlight shadow atlas.
+- Add 3D Clustered Forward+ GPU compute light culling (`16×9×24` frustum clusters, up to 1,024 dynamic `Point`, `Spot`, and `AreaRect` lights) wired cleanly into `RenderTier::Modern` while keeping `RenderTier::Compat` / WebGL2 on the zero-alloc single-pass path.
+- Add pure-Rust Radiance `.hdr` (RLE + raw RGBE) and uncompressed OpenEXR v2 loaders (`HdrImage`), GPU compute GGX cubemap prefiltering (`IblBaker`, `BakedEnvironment`), and live spherical-harmonic `EnvironmentProbe` updates over additive `LK3D` protocol ops (`30..=33`).
+
+#### Zero-alloc 3D frames, SAH-BVH raycast, and XR multiview
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1397](https://github.com/leptoskit/leptoskit/pull/1397)
+
+- Eliminate per-frame heap allocations, `ModelState` cloning, and per-frame `globals`/`background` GPU bind-group and uniform buffer creation in `leptoskit_3d::Renderer`, and deduplicate material, morph, vertex, and index buffer bindings across draw calls.
+- Add a compact 32-byte flat 8-bin SAH-BVH (`MeshBvh`) built once per primitive at glTF load time for fast local-space rigid raycasting, plus `World::raycast`.
+- Add hardware single-pass stereo `TargetColor::Multiview` (using `wgpu::Features::MULTIVIEW` with automatic fallback to two-pass `Layers`), negotiate `max_multiview_view_count` in `leptoskit_gpu`, fix `openxr_vulkan` `MULTIVIEW` device enablement, and submit `XR_KHR_composition_layer_depth` stereo depth swapchains.
+- Eliminate per-row depth conversion allocations in `leptoskit_xr::FrameTextures` and expose zero-copy external camera/depth `wgpu::TextureView` adoption hooks.
+
+#### Unify 3D game renderer, parallel ECS, physics, audio & IK
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1402](https://github.com/leptoskit/leptoskit/pull/1402)
+
+- Execute conflict-free ECS schedule waves concurrently across CPU cores via `rayon::scope` using zero-`unsafe` disjoint column extraction (`SystemConfig::{parallel_read, parallel_write_1, parallel_write_2}`, `EcsReadView`, `Schedule::waves_info`).
+- Add full 3D TRS transforms and cycle-safe parent–child hierarchy propagation (`Transform3d`, `GlobalTransform`, `Parent`, `Children`, `set_parent`, `detach_parent`, `TransformHierarchyPlugin`).
+- Add a pure-Rust 3D rigid-body physics engine (`RigidBody`, `Collider`, `PhysicsPlugin`, spatial-hash broadphase, SAT/sphere/capsule/plane narrowphase, sequential impulse solver with Coulomb friction, `physics_raycast`, `physics_sphere_cast`, and kinematic `CharacterController` with step-up & slope limits).
+- Add a pure-Rust 3D spatial audio mixer (`AudioMixer`, `AudioClip`, `AudioListener`, `SpatialAudioSource`, `AudioPlugin` with inverse-distance rolloff, ITD/ILD pseudo-HRTF stereo panning, and Doppler pitch shift).
+- Add 1D/2D animation blend spaces (`BlendSpace1D`, `BlendSpace2D`), additive pose layers (`SkeletonPose::apply_additive`), analytical 2-bone limb IK (`solve_two_bone_ik`), and iterative FABRIK multi-joint IK (`FabrikSolver`).
+- Unify `leptoskit_game` with `leptoskit_3d` and `leptoskit_canvas` on one shared `GpuHub` device (`GameRenderer3d`, interactive `GameSession`), plus `Asset::textured_quad` and raycastable world-space VR/AR leptoskit UI panels (`WorldUiQuad`, `WorldUiStore`, `raycast_world_ui`).
+
+#### Shared leptoskit_gpu substrate & 120 Hz ProMotion surfaces
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1381](https://github.com/leptoskit/leptoskit/pull/1381)
+
+- Added `crates/leptoskit_gpu`: process-wide `GpuHub`/`GpuDevice` singleton, automatic `RenderTier::{Modern, Compat}` capability probing, opportunistic modern feature negotiation (compute, timestamps, HDR `Rgba16Float`, multiview, BC/ASTC/ETC2, indirect draw), runtime MSAA probing, unified surface configuration and frame acquisition, and device-lost generation tracking + automatic recovery.
+- Rewired `leptoskit_3d` and `leptoskit_canvas` onto `leptoskit_gpu`, deleting duplicated platform `wgpu` feature tables, device initialization, and surface alpha-mode logic so 2D canvases and 3D scenes share one GPU device and queue per process.
+- Upgraded `NativeScene3d.swift` to prefer 120 Hz ProMotion (`CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)`) with adaptive `presentsWithTransaction` during live resize for tear-free resizing without steady-state stalls.
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

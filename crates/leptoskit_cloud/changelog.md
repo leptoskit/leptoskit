@@ -4,6 +4,445 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
+
+### Features
+
+- **An archive can no longer inflate past the byte limits.** Unpacking a source archive counted the limits only against the file entries it yielded, so a hand-built archive could hide its size where no entry was counted: in a directory's declared payload, in a PAX record that overrides a header's size, in a GNU long-link header `tar` buffers whole, and in the decompressed stream itself, which a few kilobytes of compressed bytes could inflate to gigabytes of. The unpacker now bounds the whole decompressed stream to the limits plus what headers can add, counts directory and symlink payloads toward the per-file and total byte limits, reads entry sizes from PAX records when one overrides the header, and refuses a symlink target of 4,096 or more bytes instead of failing with the operating system's name-too-long error. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1265](https://github.com/leptoskit/leptoskit/pull/1265)
+
+#### People can delete their Cloud account
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1229](https://github.com/leptoskit/leptoskit/pull/1229)
+
+The console's Security page now offers **Delete account**. The control plane deletes the person's own organisations along with the account, once those have no projects and no subscription that will charge again. It takes them out of organisations other people stay in, stopping their tokens and the invitations they sent there, and takes away their operator role.
+
+Some things have to be dealt with first: being the only owner of a team others are in, an organisation that still has projects or a renewing subscription, or being this cloud's only operator. When any of these remain, nothing is deleted, and one sentence names all of them. Once the account is gone, the browser loads a fresh sign-in page.
+
+`leptoskit_auth_ui`'s `Account` gains `on_deleted`, which says where to go once the account is gone. Its alerts and notices now wrap a long message inside their box instead of cutting it off.
+
+#### Make Stripe usage export exactly-once and report charges
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1329](https://github.com/leptoskit/leptoskit/pull/1329) · _Closed issues:_ [#1158](https://github.com/leptoskit/leptoskit/issues/1158)
+
+Stripe Billing Meter Events are now persisted to `pending_meter_exports` before calling Stripe and retried with the exact same idempotency identifier, delta, and timestamp until confirmed, preventing lost acknowledgements from double-billing.
+
+Failed exports and start-up reconciliation holds (`subscription_reconcile_holds`) are stored in the database and carry their original month in `pending_export_periods`, so UTC midnight rollovers clamp timestamps inside the closed month and standby leaders honor holds across handoffs.
+
+`UsageBill` adds `recorded_overage` and `estimated` so the `usage` report shows recorded Stripe exports (including pre-grant R2 overage) and Solana collection receipts, keeps cap usage in `over` without billing unbillable plans (`hobby`, grant months, or fixed-allowance subscriptions) into `total`, and labels recomputed amounts as estimates. SQLite and Postgres migrations include a forward repair backfilling `grant_months` from `plan_grants.created_at`.
+
+#### Name build caches and collections by organisation ID
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1138](https://github.com/leptoskit/leptoskit/pull/1138)
+
+A build worker's caches are now named by the organisation's and project's IDs instead of their slugs: the folder that holds Cargo, sccache and BuildKit state (`tenants/org_<id>/project_<id>`), the remote S3 cache, and the fallback Dockerfile's cache mounts. A slug can be given up and taken by another organisation, and a cache named by it would have handed the new holder the last one's compiled output and private checkouts. `claim` sends the IDs with every build and publish as `tenant`, read from the job's row, so a build queued before a slug changed is named the same as one queued after. A job from a control plane that sends no IDs is still named by its slugs, apart from any ID's.
+
+The upgrade costs each project one cold build on each worker; the caches named by slugs expire as any unused cache does, after 7 idle days by default.
+
+Solana collection is now settled against the organisation ID a quote names. `reserve_solana_collection` and `record_solana_collection` take `organization_id` in place of the `organization` slug, and `lk cloud operator solana collect` sends it, so a slug that changes hands between quoting and recording never moves a payment to another organisation.
+
+- **Cloud's devices show where they are.** `LEPTOSKIT_CLOUD_LOCATION_HEADERS` tells the control plane which headers the edge in front of it says a request's city and country in: `cloudflare`, `vercel`, `cloudfront`, or two headers' names such as `x-geo-city,x-geo-country`. The account page's devices then show a place beside their address. `ControlConfig` gains `location_headers`, which `leptoskit_auth`'s `AuthBuilder::locate` reads. Set it only behind an edge that always sets those headers. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1228](https://github.com/leptoskit/leptoskit/pull/1228)
+
+#### Support monorepo contexts, Dockerfiles, and services
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1458](https://github.com/leptoskit/leptoskit/pull/1458)
+
+- Add optional `[cloud] context` and `[cloud] dockerfile` settings to `leptoskit.toml`, automatic Cargo workspace root detection for nested workspace crates, and app-scoped `.leptoskitignore` merging (`archive::pack_with_app_ignore`) when packing from a parent build context.
+- Detect `rust-toolchain.toml` / `rust-toolchain` channels and propagate `[serve] port`, `app_dir`, `dockerfile`, and `toolchain` in `AppFacts` to control-plane build jobs and `leptoskit-cloud-worker build-app`.
+- Add `[services.<name>] share_database = true` so `first-party` companion services can share the app's managed Postgres database (`DATABASE_URL` and pool cap `LEPTOSKIT_DB_MAX_CONNECTIONS`).
+- Propagate per-service `env`, custom public `routes`, `port`, and `/app/services/<name>` commands into `ReleaseSpec`, along with cloud-managed `PORT`, `LEPTOSKIT_PUBLIC_ORIGIN`, `LEPTOSKIT_SERVICE_NAME`, `LEPTOSKIT_SERVICE_ADDR`, `LEPTOSKIT_APP_URL`, and `LEPTOSKIT_SERVICE_<NAME>_URL` variables.
+- Validate `[cloud]` configuration, project slug collisions, and custom domain collisions across workspace apps in `lk workspace check` and report `cloud_project` in `lk workspace explain`.
+
+#### Cloud organisations get single sign-on and directory sync
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1335](https://github.com/leptoskit/leptoskit/pull/1335)
+
+Each organisation has a settings page in the console, `/<org>/settings/organization`, with an **Organisation** item in the rail. It is leptoskit's drop-in organization page in the console's look: the name and slug, verified domains, single sign-on over OpenID Connect or SAML, directory sync over SCIM, a setup link for the organisation's IT admin, leaving, and deleting, then the members, their roles, requests to join, and invitations. Each person sees and changes what their role lets them.
+
+An invitation's link opens `/organizations/join?invitation=…`, and a setup link opens `/organizations/setup?setup=…`, each after signing in. Invitations sent with `lk cloud` link there too, and those sent from the settings page are the cloud's own branded mail.
+
+The control plane turns on auth's organization routes for these, with the cloud's rules on top:
+
+- only the console's Organisations page and `lk cloud org create` make an organisation;
+- only an owner renames one, to a slug the console can route, and not while a deployment is under way;
+- one is deleted only after its projects and any subscription that would charge again, and someone's own organisation only with their account;
+- joining, by invitation, a verified domain, single sign-on, or a directory, lets someone into an invite-only cloud;
+- someone who leaves or is removed takes their API tokens and their invitations with them, and someone whose role drops takes the invitations they could no longer send.
+
+Each change is in the audit log, by the system when an identity provider or a directory made it.
+
+#### Cloud's organisations live in auth's tables
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1334](https://github.com/leptoskit/leptoskit/pull/1334)
+
+An organisation's slug, name, and who is in it with what role are now auth's rows (`auth.organizations`, `auth.memberships`, and `auth.invitations`), so single sign-on, directory sync, verified domains, and setup links can work on them. What only the cloud knows about each, its plan and whose personal organisation it is, is in the new `tenants` table, with the same ID, and every table that names an organisation points at `auth.organizations`. A viewer is auth's built-in `member`.
+
+The cloud makes its own checks and reads and writes auth's tables as the system, in the request's transaction. The operations answer as before.
+
+One migration for each dialect copies the rows. A membership whose account has gone, and an invitation to an address auth wouldn't keep, are left behind. An invitation whose inviter has gone keeps no inviter.
+
+#### Grant cloud plans, invite with a plan, and a trial
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1148](https://github.com/leptoskit/leptoskit/pull/1148) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142)
+
+An operator can now put an organisation on a plan without payment: `lk cloud operator plan grant <org> --plan pro --days 30` for a month, or with no `--days` until `lk cloud operator plan revoke <org>`. `lk cloud operator plan list` shows every live grant and when it ends. A plan is granted only to an organisation nothing pays for: granting one to an organisation with a running subscription is refused with `subscribed`, naming the plan it pays for. An organisation on a grant may subscribe, and the grant outlasts the subscription's events: while it lasts the organisation stays on the granted plan, and when it ends, on its date or revoked, the organisation is on the plan its subscription pays for, or on `hobby`. Nothing is deleted when a plan ends; environments the new plan doesn't allow are put to sleep.
+
+On a granted plan with a monthly price and no subscription paying, usage stops at what the plan includes, as it does on a free plan: deploys are refused, environments sleep, hosted pushes pause (from the start of the month on a plan that includes none), and the spend cap can't be raised. A grant decides nothing once its date has passed, whether or not the sweeper has ended it yet, and an environment is woken or put to sleep only by the plan in force when that is queued.
+
+A subscription is always charged for the plan it was started on, on Stripe and on Solana, never for a granted one. From the moment an organisation holds a grant or a trial, no usage beyond a plan's allowance is charged for the rest of that calendar month (UTC), nor for any later month in which it still holds the grant at any moment, even after the grant ends or once a subscription starts; what was already charged stays charged. A plan with no monthly price is priced by agreement and keeps the catalogue's own limits; the default catalogue now has such a plan, `staff`, for operators to grant themselves.
+
+Invites can carry a plan: `lk cloud operator invite issue --plan pro --plan-days 30` gives that plan to whoever redeems it, replacing a trial or an expired grant; an already-admitted organisation with a live non-trial grant or a running subscription keeps its plan and is refused with `plan_not_applied` without consuming a use. Someone admitted with an invite by an earlier release who redeems it again spends no second use. Issue invites with a plan once every control-plane pod runs this release.
+
+A control plane can give every new personal organisation a trial with `LEPTOSKIT_CLOUD_TRIAL_PLAN` and `LEPTOSKIT_CLOUD_TRIAL_DAYS` (`[scaling] trial_plan` and `trial_days` in the platform config), once per person. It refuses to start with a trial plan its catalogue doesn't have. `lk cloud billing status` shows the grant or trial and when it ends.
+
+When it starts, a control plane asks the payment provider about every running Stripe subscription once, before it exports any metered usage, so a plan change it missed is charged on the right plan.
+
+#### A control plane starts priced, or says so
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1267](https://github.com/leptoskit/leptoskit/pull/1267)
+
+A control plane with no price catalogue used to start anyway, and then nothing capped or limited an organisation: no plan limits, no spend cap, no sweeper suspension. The platform generator's generated deployments had this hole out of the box, because they mounted no catalogue.
+
+Three things changed:
+
+- `leptoskit-cloud-control serve` refuses to start without a price catalogue (`LEPTOSKIT_CLOUD_PRICE_CATALOGUE`). Only `serve --dev` can run without one, and only with `LEPTOSKIT_CLOUD_ALLOW_UNPRICED=true` written beside it: the control plane then prints a line saying it runs unpriced.
+- An organisation whose plan the catalogue doesn't have — one whose plan was dropped since it moved onto it — is refused instead of unlimited: it makes no new project or domain, deploys nothing, its hosted pushes stop, and the sweeper puts what it runs to sleep, until its plan returns or it moves to a priced one. Its usage is still counted and shown. (A `--dev` control plane running unpriced by its operator's opt-in keeps letting everything through, as before.)
+- The platform generator's `[control_plane]` gained `price_catalogue`: the operator's catalogue as JSON. Without it, the shipped catalogue is mounted read-only into the control plane and given to it as `LEPTOSKIT_CLOUD_PRICE_CATALOGUE`, so a generated deployment can no longer boot uncapped.
+
+#### Rename an organisation or change your username
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1139](https://github.com/leptoskit/leptoskit/pull/1139)
+
+An organisation's owner can now give it a new slug, a new name, or both: `rename_organization` in the control plane, `lk cloud org rename <org> --slug <slug> --name <name>` on the command line, and, for your own organisation, the username on the console's account page, which opens in place with **Save** and **Cancel**.
+
+```sh
+lk cloud org rename ana --slug ana-lima
+```
+
+Everything the organisation has is found by its ID, so projects, environments, tokens, members, billing, logs and image repositories follow the new slug without moving. Deployed environments keep their addresses. The old slug is free for anyone at once and nothing redirects from it, so update `[cloud].organization` in any `leptoskit.toml` that names it, and use `--org` with the new one. A slug can't change while one of the organisation's deployments is in flight (`deployment_in_flight`), and a slug in use is refused (`slug_taken`). Only an owner may rename, and only when signed in as themselves: API tokens can't.
+
+#### Cloud reaches an app's users through its own auth
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1366](https://github.com/leptoskit/leptoskit/pull/1366)
+
+Each release LeptosKit Cloud makes now sets `LEPTOSKIT_PLATFORM_ISSUER` (the cloud's issuer), `LEPTOSKIT_PLATFORM_AUDIENCE` (the environment's ID) and `LEPTOSKIT_PLATFORM_NAME` ("LeptosKit Cloud"), so an app built with `leptoskit`'s `auth-platform` feature trusts the cloud on its `/auth/operator` routes.
+
+The control plane serves `/api/<organization>/<project>/<environment>/operator/…` (`leptoskit_cloud::users::operator_routes`), which `leptoskit_auth_ui`'s operator screens take as their `.routes(…)`. It passes each call on to the environment's own `/auth/operator` routes with a token it signs for that environment, that one operation and the person, which lasts two minutes and works once. Before that it checks the person's role with four new permissions: `view_users` and `manage_users` for owners, admins and developers, and `manage_production_users` and `delete_users` for owners and admins. A change needs a sign-in or step-up within the last five minutes, and signing in as someone in production needs a reason (`ImpersonationReason`). The audit log keeps each change, by account or organization ID, and nothing the app answers is stored. Its own refusals are `leptoskit_auth` error responses: `not_shipped`, `platform_unavailable`, `app_unavailable`, `reason_required` and `invalid_reason`.
+
+`Idp::sign_jwt` signs claims of the app's own with the provider's current ES256 key, the one its JWKS publishes.
+
+#### API tokens can read an app's users
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1390](https://github.com/leptoskit/leptoskit/pull/1390)
+
+LeptosKit Cloud's API tokens have a `users` scope, which reads an environment's app's users and organisations: `lk cloud users summary`, `list`, `show` and `activity`, and `lk cloud users orgs list` and `show`, so a script or an agent can look someone up. Make one with `lk cloud token create support --scope users`.
+
+A token with it changes nothing. Every change to an app's users needs a sign-in from the last five minutes, which a token never has, so the cloud refuses one with `person_required` and the CLI asks for `lk cloud login`. The app's own auth refuses one too, since the cloud's token for a token's call says nobody signed in.
+
+- `TokenScope::Users` grants `Permission::ViewUsers` alone, which is no longer a person's only. Owners, admins and developers may give it.
+
+#### A waitlist for invite-only clouds
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1149](https://github.com/leptoskit/leptoskit/pull/1149) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142)
+
+On an invite-only cloud, someone who has signed in without an invite can now join a waitlist with `lk cloud waitlist join`, using the email address they verified. Joining again keeps their place, and `lk cloud whoami` says whether they are still waiting.
+
+Operators see everyone who joined, oldest first, with `lk cloud operator waitlist list`, and let someone in with `lk cloud operator waitlist admit <id>`. That admits the account, makes the person's organisation on the trial, or on a plan the operator names with `--plan pro --days 30`, and mails them that they're in. Someone who joined and then redeemed an invite or accepted an organisation's invitation is shown as in already. A plan named on admission is a grant like any other: it is never given to an organisation a subscription pays for, never replaces a plan an operator or an invite already granted, and while it lasts no usage beyond its allowance is charged. Someone who is in already another way is only marked in, with no plan and no second mail; the command says when either happens.
+
+Accepting an organisation's invitation from two places at once now answers both the same, instead of refusing one with a conflict.
+
+#### A CLI can ask for a recent sign-in
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1384](https://github.com/leptoskit/leptoskit/pull/1384)
+
+A device that signs in with the device flow can now ask for a recent sign-in, as an app can at `/oauth/authorize`, so a CLI can do what needs one.
+
+- `POST /oauth/device_authorization` takes `max_age`, in seconds. Approving with an older proof answers `step_up_required`, or `reauthenticate` for someone with no second factor, until the person confirms it's them; any proof given after the device asked counts, so `max_age=0` asks for a new one every time. The tokens' `auth_time` is when the person last proved who they are, a step-up included. `Idp::authorize_device` takes the `max_age`, and the device codes table gains a column for it.
+- `leptoskit_auth_ui`'s `DeviceCode` asks the person to confirm it's them, or to sign in again, then approves. `ConfirmItsYou` is the same dialog for an app's own screens.
+- `lk cloud login --fresh` asks for one, and LeptosKit Cloud's device page asks the person to confirm it's them before approving it. Changes that need a recent sign-in, such as changing an app's users, then work from the CLI for five minutes.
+
+### Fixes
+
+#### Add, confirm, and manage email addresses
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1196](https://github.com/leptoskit/leptoskit/pull/1196)
+
+Signed-in people can now add more email addresses, each confirmed with a code sent to it, choose which one gets the account's mail, and remove one. `Auth::emails`, `add_email`, `confirm_email`, `make_email_primary`, and `remove_email` do it on the server, under `GET`/`POST /auth/emails`, `/auth/emails/confirm`, `/auth/emails/primary`, and `/auth/emails/remove`; the client has the `use_emails()` query and the `add_email()`, `confirm_email()`, `make_email_primary()`, and `remove_email()` mutations, the same on every platform. Changes need a recent sign-in or step-up, and the primary address hears about each one.
+
+Confirming an address another account already has offers to merge that account (`EmailConfirmed::Merge`), since whoever receives its mail can sign in to it anyway; where emailed codes don't sign in, it answers `email_in_use`. `EmailRenderer` gains `confirm_email_code`, which renders the built-in email unless you override it.
+
+The `auth` pack's `challenges.purpose` and `events.kind` columns take new values (`add_email`; `email_added`, `email_removed`, `primary_email_changed`), so apps generate a migration with `lk db migration create`. LeptosKit Cloud's migrations are included.
+
+#### Password managers save passkeys after password sign-ins
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1251](https://github.com/leptoskit/leptoskit/pull/1251)
+
+After someone signs in with a password, and its second step when the account has one, the browser client asks the password manager to save a passkey quietly with WebAuthn conditional create. Google Password Manager in Chrome and Apple Passwords in Safari 18 and later do, so the next sign-in can use the passkey instead.
+
+- `POST /auth/passkey/upgrade/options` and `POST /auth/passkey/upgrade` (`Auth::begin_passkey_upgrade`, `Auth::finish_passkey_upgrade`) take the saved passkey for a session signed in within ten minutes. The passkey is named like any other and the account is emailed.
+- Nobody confirms a passkey saved this way, so `Passkey::automatic` and `PasskeyInfo::automatic` mark it, and it turns on no two-step verification and brings no recovery codes until the person adds an authenticator or a passkey themselves. Signing in with it still checks the person, at `aal2`.
+- `[auth] automatic_passkeys = false` (or `AuthBuilder::automatic_passkeys(false)`) turns it off; the routes then answer `unsupported`.
+- The drop-in Security screen and the generated one say "Saved by your password manager" beside such a passkey.
+
+The auth tables gain `auth_passkeys.automatic`: run `lk db migration create` in apps with their own migrations.
+
+#### The person chooses which second factor comes first
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1245](https://github.com/leptoskit/leptoskit/pull/1245)
+
+An account with both a passkey and an authenticator app can choose which the second step of signing in, and step-up, ask for first. A passkey comes first until they choose, since it can't be phished. `Auth::set_default_factor`, `POST /auth/mfa/default` and the client's `set_default_factor()` take `Factor::Totp` or `Factor::Passkey`; a factor the account doesn't have, or recovery codes, answer `unavailable_factor`. `MfaStatus::default_factor` says which comes first, and the second step's factors list it first. Accounts gain a nullable `default_factor` column, so apps need a migration.
+
+In `leptoskit_auth_ui`, two-step verification on `Account`'s Security page lists the passkeys beside the authenticator app, marks the first one "Default", and offers "Make default" on the other. `SignIn`, `SecondStep` and "Confirm it's you" start with a passkey on its own when it comes first, with the codes behind "Use another method", and with the code field when the app does.
+
+LeptosKit Cloud's control plane gets the migration.
+
+#### Organizations sync their people over SCIM 2.0
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1303](https://github.com/leptoskit/leptoskit/pull/1303)
+
+With `leptoskit_auth`'s new `scim` feature (`auth-scim` in `leptoskit`), an organization's identity provider, such as Okta or Entra ID, adds its people, changes them, and turns them off over SCIM 2.0. Someone with `sso:manage` reads `Auth::organization_directory` for the base URL, `/auth/scim/{organization}/v2`, and makes a bearer token with `Auth::create_directory_token` after a fresh sign-in. The token starts with `lkscim_`, is shown once, and replaces the older one at once; `Auth::remove_directory` turns sync off. The routes are `GET` and `DELETE /auth/organizations/{id}/directory` and `POST /auth/organizations/{id}/directory/token`.
+
+The endpoint serves discovery and `Users`: pages with `eq` filters, create, read, `PUT`, `PATCH` (with Entra ID's capitalised ops and string booleans), and `DELETE`. `Groups` lists none and refuses changes with `501`. `Auth::scim` answers a `ScimRequest` for servers on other frameworks. Active users at the organization's DNS-proven domains are joined to the account with the address, or a new one, and join with the default role. Turning a user off disables an account the organization manages and ends its sessions, keeping its role for when it's turned back on; any other account leaves the organization, never its last owner. Two tables, `auth.scim_directories` and `auth.scim_users`, and four event kinds come with it: run the new migration.
+
+#### Operators act on accounts, and can sign in as one
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1259](https://github.com/leptoskit/leptoskit/pull/1259)
+
+`Auth::operator` gives anyone with one of the new `[auth] operator_roles` (`["admin"]` by default, read through the app's `Roles` hook) an `Operator`, for support staff and the admin's Users area. It searches accounts by part of an address or by ID, shows an account's overview (addresses, factors, passkeys, connected accounts, wallets, devices with places, and recent activity), and disables with a reason and an optional end, enables, unlocks, resets two-step verification, deletes, or signs in as the account. Changes need the operator's step-up, or sign-in, within the last five minutes (`OPERATOR_WINDOW`), never touch an operator's account (`AuthError::OperatorRefused`, `operator_refused`), and record the operator on the audit trail as `events.actor_id`; the owner's activity marks them `by_operator`, and the drop-in Security screen says "By support" beside them.
+
+The same actions are `/auth/operator/*` routes; an access token from `leptoskit_idp` reaches them only with the `operate` scope (`OPERATE_SCOPE`).
+
+Signing in as someone takes a one-time link, good for a minute in the operator's own signed-in browser, and starts an hour-long session (`IMPERSONATION_LIFETIME`) that `GET /auth/session` reports as `impersonated`, that names the operator on every event, and that can't change how the account signs in or delete it.
+
+A disabled account's `disabled_until` lets it in again by itself. Auth tables gain `accounts.disabled_reason`, `accounts.disabled_until`, `sessions.impersonator_id`, and `events.actor_id`, with new event kinds `disabled`, `enabled`, and `impersonated`: run `lk db migration create` in apps with their own migrations. LeptosKit Cloud has its migration.
+
+#### Verified domains: people at a company join its organization
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1271](https://github.com/leptoskit/leptoskit/pull/1271)
+
+An organization can claim the email domain its people use, such as `acme.com`. Someone with the new `domains:manage` permission (owners and admins) adds it with `Auth::add_organization_domain` or `POST /auth/organizations/{id}/domains`, and proves it by an address there: one already confirmed on their account, or a code `send_domain_code` emails to one (`EmailRenderer::domain_code`) and `confirm_domain` takes. Or they prove the organization controls the domain with a DNS `TXT` record (`DomainInfo::record`, `check_domain_record`), read over DNS-over-HTTPS from Cloudflare's resolver unless `[auth.organizations] dns_resolver` names another; `AuthBuilder::domain_records` (`DomainRecords`, `DnsOverHttps`) reads records another way. Public email domains, such as `gmail.com`, and throwaway ones can't be claimed.
+
+Each proven domain's `DomainEnrollment` says what people with a confirmed address there may do: nothing more (`manual`, the default), join at once with the default role (`automatic_invitation`), or ask to join (`automatic_suggestion`), which someone with `members:manage` accepts or declines. `GET /auth/organizations/suggestions` lists what a person may join, `POST /auth/organizations/{id}/join` joins or asks (`JoinOutcome`), and `GET /auth/organizations/{id}/requests` lists the requests. Someone declined or removed isn't offered the organization again by its domains until an invitation. Several organizations may have one domain, but once one proves it by DNS only its enrollment applies, and the latest DNS proof wins. The client has a query or a change for each: `organization_domains()`, `membership_requests()`, `organization_suggestions()`, `add_domain()`, `remove_domain()`, `set_domain_enrollment()`, `send_domain_code()`, `confirm_domain()`, `check_domain_record()`, `join_organization()`, `accept_membership_request()`, and `decline_membership_request()`.
+
+Auth tables gain `organization_domains` and `membership_requests`, with event kinds for verifying and removing a domain and asking to join: run `lk db migration create` in apps with their own migrations. LeptosKit Cloud has its migration.
+
+#### Ask an organization's members to sign in its way
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1352](https://github.com/leptoskit/leptoskit/pull/1352)
+
+An organization's owners can now say how its members must have signed in for a session to work in it: through its single sign-on (`require_sso`, while that's on), with a second step (`require_second_step`), or within some hours (`session_hours`, 1 to 720). `Auth::organization_policy` and `set_organization_policy` read and set it for those with `sso:manage`, after a fresh sign-in, at `GET` and `POST /auth/organizations/{id}/policy`. A policy that would shut out the person setting it is refused, saying what to do first.
+
+The policy holds for each session, as WorkOS's organization policies do. Someone who signed in another way stays a member: `OrganizationInfo::needs` says what their session lacks (`OrganizationNeed::SingleSignOn`, `SecondStep`, or `SignInAgain`), choosing the organization answers `organization_policy`, `Auth::active_organization` says the session works in none, and the organization's routes refuse it until it does what's asked. Leaving is always allowed. An owner may still come in another way with a second step, so an identity provider that breaks can't lock everyone out. `Auth::my_organizations` lists a person's organizations with what each asks of their session, and `Auth::organization_needs` checks one for the app's own routes. `SsoRoute::required` tells the sign-in screen an organization asks for its single sign-on.
+
+Sessions keep the organization whose single sign-on signed them in (`sso_organization_id`), and organizations keep their policy, so apps generate a migration.
+
+#### Organizations sign their people in with their own SSO
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1280](https://github.com/leptoskit/leptoskit/pull/1280)
+
+With `oauth` and `organizations`, an organization can have its people sign in at their company's identity provider, such as Okta, Entra ID, or Google Workspace, over OpenID Connect. Someone with the new `sso:manage` permission (owners only, unless the app gives it to another role) registers the app at the provider with the redirect URI that `Auth::organization_sso` (`OrganizationSso`) gives, then saves its issuer, client ID, and secret after a fresh sign-in, with `Auth::save_organization_sso` or `POST /auth/organizations/{id}/sso` (`SaveSsoConnection`). A new issuer or client ID forgets the identities the old one gave. Saving reads the issuer's discovery document and fails with `sso_issuer` when it doesn't check out. Organizations' providers are reached only over `https` at public addresses: never `localhost`, a private or link-local address, or a name that resolves to one. The secret is sealed with the server's keys.
+
+It signs people in only for the domains the organization proved by DNS. `POST /auth/sso/lookup` (`Auth::sso_for_email`, `SsoRoute`) says where someone typing such an address signs in, and the provider flow starts with its provider, `sso-` and the organization's ID, as with any other. The address the provider vouches for must be at one of those domains. The identity joins the account with that address, confirmed, or makes a new one. The person joins the organization with the default role, and the session works in it. The account's own second step is still asked for unless the connection sets `trust_idp_mfa` and the ID token's `amr` says the provider asked for more than one factor. Single sign-on signs people in only; it can't be connected to an account. The client has `organization_sso()`, `save_organization_sso()`, `remove_organization_sso()`, and `sso_lookup()`.
+
+Auth tables gain `sso_connections`, with event kinds for saving and removing one: run `lk db migration create` in apps with their own migrations. LeptosKit Cloud has its migration.
+
+#### Organizations: teams, roles, and invitations by email
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1264](https://github.com/leptoskit/leptoskit/pull/1264)
+
+`leptoskit_auth`'s new `organizations` feature (`auth-organizations` in `leptoskit`) and `[auth.organizations]` (or `AuthBuilder::organizations` with `OrganizationOptions`) let people make organizations, invite others by email, and give each member a role. `owner` may do everything, `admin` may change the organization and its members, `member` may see who else is there, and `[auth.organizations.roles]` adds the app's own roles and permissions, such as `billing = ["billing:manage"]`; `Auth::organization_allows` checks one. Every organization keeps an owner: its last one can't leave, step down, or delete their account while others are in it.
+
+An invitation's emailed link (`EmailRenderer::organization_invitation`) opens the app's `invitation_page` (`/join` by default), works once for `invitation_days` (7), and only for someone signed in with the invited address. Each session works in one organization, which `GET /auth/session` reports as `organization` with its role and permissions; `POST /auth/session/organization` switches it, and a new sign-in starts where the last one was. Deleting an account deletes the organizations it was alone in, and merging accounts moves memberships. The routes live under `/auth/organizations`, `/auth/invitations`, and `/auth/session/organization`, and exist only when the app has organizations. `lk generate auth` turns `auth-organizations` on for the server when the table is there.
+
+Auth tables gain `organizations`, `memberships`, `invitations`, and `sessions.organization_id`, with new event kinds for making, deleting, joining, leaving, removal, role changes, and invitations: run `lk db migration create` in apps with their own migrations. LeptosKit Cloud has its migration.
+
+#### The platform hosting an app can act on its accounts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1356](https://github.com/leptoskit/leptoskit/pull/1356)
+
+With `leptoskit_auth`'s new `platform` feature (`auth-platform` in `leptoskit`), an app trusts the platform hosting it, such as LeptosKit Cloud, to act on its accounts as its operators do: `AuthBuilder::platform(Platform { issuer, audience, name })`, or `LEPTOSKIT_PLATFORM_ISSUER` and `LEPTOSKIT_PLATFORM_AUDIENCE` for `Auth::from_config`. The platform calls the `/auth/operator` routes with a token in the `leptoskit-platform` header (`PLATFORM_HEADER`): a JWS of type `lk-platform+jwt`, signed with a key its OpenID discovery document publishes, whose `PlatformClaims` name this deployment, one `PlatformOperation`, and the person acting, and which works once and lives five minutes at most. A refused token answers `401` with `platform_token` (`AuthError::PlatformToken`).
+
+Changes keep an operator's rules: a sign-in at the platform in the last five minutes, never an operator's account, and the app's own hooks. Events gain `actor_name`, such as "LeptosKit Cloud: Ana Lima", which operators see on `Activity`; owners see only `by_operator`. Sessions gain a private `impersonator_name`. The platform's impersonation link needs no session and keeps its reason as the event's detail, so `Auth::impersonate_with` takes `Option<&SignedIn>`, and `Operator::account` is an `Option`. Cloud and Huddle gain a migration for each database, and the admin shows who acted for the platform in an account's activity.
+
+#### Send SAML sign-in requests by HTTP POST
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1344](https://github.com/leptoskit/leptoskit/pull/1344)
+
+An identity provider whose metadata offers only HTTP POST for sign-in requests, as Google Workspace's and Secureworks' do, can now be set up from its metadata, which was refused before. The browser goes to `GET /auth/sso/request`, a page on the app's own site that posts the request to the identity provider. What it posts rides in its address sealed with the server's keys, so it posts only a request the server made, to the identity provider it was made for, while the sign-in lasts. Metadata that offers HTTP redirect too is still read that way, since SAML's conformance rules require every identity provider to take it, and it needs no page.
+
+`SamlBinding` (`redirect` or `post`) says which. `SsoConnectionInfo::sso_binding` shows it, and `SaveSsoConnection::sso_binding` sets it; left out, it follows where the SSO URL came from. Changing it forgets the last test sign-in. `sso_connections` gains `sso_binding`: generate a migration.
+
+The single sign-on form in `OrganizationProfile`, and on the setup link's page, has a "Sign-in requests" choice under the SSO URL, and a connection that posts its requests says so. `Messages` has the words, from `sso_binding_label` to `sso_requests_posted`.
+
+#### Organizations sign their people in over SAML too
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1294](https://github.com/leptoskit/leptoskit/pull/1294)
+
+With `leptoskit_auth`'s new `saml` feature (`auth-saml` in `leptoskit`), an organization's single sign-on can speak SAML 2.0 as well as OpenID Connect. `SaveSsoConnection` has a `protocol` (`SsoProtocol::Oidc` or `SsoProtocol::Saml`). A SAML connection takes the identity provider's `metadata`, as its XML or the `https` URL it's published at, or its entity ID (`issuer`), `sso_url`, and signing `certificates` as PEM. Saving reads each certificate, and `SsoConnectionInfo` lists them (`SsoCertificate`: subject, SHA-256 fingerprint, and expiry). `OrganizationSso::saml` (`SamlServiceProvider`) gives what to type in at the provider: the app's entity ID, `/auth/sso/{organization}/metadata`, which serves the app's SAML metadata, and its ACS URL, the `/auth/callback/sso-{organization}` an OpenID Connect provider returns to. Switching protocols forgets the old identities, as a new issuer does.
+
+The sign-in request goes by HTTP redirect. The signed response is posted back and checked strictly, in Rust, with no C library. It must answer this browser's request, once, and be sent to the ACS URL. It must be meant for the app's entity ID, come from the provider's, and be in force now. It must hold exactly one assertion, signed, or inside a signed response, by a key in the saved certificates. The person is read from that assertion only. With `trust_idp_mfa`, an authentication context of REFEDS MFA or Microsoft's `multipleauthn` counts as the second step, and sign-in gates see it as `amr: ["mfa"]`. Encrypted assertions, transient name IDs, and native apps aren't supported yet.
+
+`SsoConnectionInfo::client_id` is now an `Option`: SAML connections have none. `auth.sso_connections` gains `protocol`, `sso_url`, and `certificates`, and its `client_id` may be empty: apps that export the auth tables need a migration (`lk db migration create`).
+
+#### Owners send their IT admin a setup link
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1312](https://github.com/leptoskit/leptoskit/pull/1312)
+
+Someone with `sso:manage` makes a setup link for their organization's IT admin with `Auth::create_setup_link`, after a fresh sign-in, naming what it sets up: the domains, single sign-on, directory sync, or several. It's emailed when it names an address and shown once either way, works for seven days, and replaces the organization's older link. `Auth::setup_link` reads it and `Auth::revoke_setup_link` ends it, at `GET`, `POST`, and `DELETE /auth/organizations/{id}/setup-link`.
+
+The IT admin signs in and opens it: `POST /auth/setup/lookup` says what it asks, even signed out, and `POST /auth/setup/claim` opens it, each with the token in the body. The first person to open it holds it, and a link sent to an address needs that address confirmed. They then set up what it covers through the usual routes, without joining the organization, so the app's own membership checks keep its data from them. Removing domains and choosing how people there join stay the owners'. `POST /auth/organizations/{id}/setup/finish` ends the link when they're done.
+
+`[auth.organizations] setup_page` (`/setup` by default) is the page the link opens, and `setup` can't name an app's role. `EmailRenderer::setup_link` renders the email. A new table, `auth.setup_links`, and four event kinds come with it: run the new migration.
+
+#### A build worker's report is held to its bounds
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1296](https://github.com/leptoskit/leptoskit/pull/1296)
+
+A build worker's report at `finish` is now held to its bounds whole, whatever it sends: at most 1,000 migrations and 32 processes, every name, checksum, command word, argument, and path in it cut to 500 bytes, and a failed build's reason cut to 500 bytes the way a publish's is. Before, the build's steps were bounded but its migrations and processes were kept as reported, so a compromised or mistaken worker could leave hundreds of kilobytes of names in the job, the deployment, its events, and the migrations line it writes. The migrations line now keeps a line's worth of names, cut with an ellipsis like every other detail a deployment keeps, and the check that compares a build's migrations against the database's history no longer compares every name against every name. A report within the bounds is kept exactly as before.
+
+#### Deployments refuse to move a database across Postgres tiers
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1282](https://github.com/leptoskit/leptoskit/pull/1282)
+
+An environment's `[cloud.database]` size can still change inside a tier — `s`, `m`, and `l` resize the dedicated instance in place, and `shared` keeps its database and shard — but a deploy that moves the database between `shared` and a dedicated size, or drops `[cloud.database]` from an environment running one, is refused with `database_tier_change` until a migration between tiers exists: nothing tore down the dedicated CloudNativePG cluster a downgrade left behind, which kept running unbilled until the environment was deleted, and nothing dropped the shared database an upgrade left behind. Backups stay a shared-Postgres feature: `lk cloud db backup` and `restore` answer `backups_shared_only` for a dedicated instance instead of silently dumping the shared server.
+
+#### Remove dead Cloud/RPC code and pre-launch rollout shims
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1408](https://github.com/leptoskit/leptoskit/pull/1408)
+
+- Delete the orphaned `leptoskit_rpc/src/server/effects.rs` legacy stub.
+- Remove obsolete pre-launch Cloud rollout shims (`plans::repair_redemptions`, `account::admitted_with`, and `subscriptions::misplaced`), eliminating per-sweep full-table scans over `cloud_grants` and Stripe `billing_accounts` while retaining startup reconciliation (`reconcile_at_start`).
+- Delete unused write-only `Org.created_by`, dead `FakeSolanaRpc` helpers (`remove_account`, `account_calls`), unused `Stop::is_stopped`, and redundant `build_server_output` wrapper.
+- Unify `leptoskit_cloud_worker` job reporting (`finish_and_clear_job`) and crash-recovery state on per-job `jobs/<job>.{marker,result}.json` files, deleting the legacy single-file state path.
+- Remove dead `Deployments`/`Billing` trait-object indirection and `NotAvailableYet`/`Services` allocations in `leptoskit_cloud_app`.
+
+- **Deleting an environment abandons its queued resume release.** Deleting an environment, or its project, while its wake-from-hibernation release was still waiting for a cluster worker left that release queued forever. Every claim the cluster's worker made then failed on the environment's already-deleted deployment, so no job on that cluster — of any organisation on it — could start again until an operator repaired the database by hand. The removal now abandons the queued release (and a queued suspend) the way it already abandoned queued backups and publishes, and a release claim whose deployment has since been removed fails that release cleanly instead of failing the claim. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1263](https://github.com/leptoskit/leptoskit/pull/1263)
+- **A failed release keeps no secret value in its reason.** When a release ends without applying, the reason its worker reported is kept for the tenant to read on the deployment's page. If that reason quoted a secret's value the release had leased — a worker echoing what a process printed does exactly that — the value is now replaced, the same way a publish's report and failure reason already are, before anything is stored. The rest of the reason is kept, and no table the platform serves carries the value. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1302](https://github.com/leptoskit/leptoskit/pull/1302)
+- **Redeeming a cloud invite needs a live owner's membership.** `redeem_cloud_invite` found a personal organisation through its `personal_owner` marker alone, which outlives the membership: someone a co-owner had removed, or demoted below owner, still got the organisation's summary with a fabricated owner role, and a plan-carrying invite was applied to it. Redemption now checks the caller's membership and its role as they stand, and is refused — naming nothing of the organisation — when they are no longer its live owner. An organisation left without any owner stays out of reach this way. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1326](https://github.com/leptoskit/leptoskit/pull/1326)
+- **Sharded notifications hubs pair every shard with one code.** `issue_pairing` takes `uses` for the `notifications` role, so one code pairs one worker per hub shard (up to 64, the most shards a cluster runs) instead of only the first shard that asks. The platform's sharded render names that count in the `hub-pairing` requirement it asks the operator to issue, and every hub pod now receives its `StatefulSet` pod name as `POD_NAME`, which is the variable `leptoskit-cloud-notifications` reads its shard index from. Unsharded codes pair once, as before. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1327](https://github.com/leptoskit/leptoskit/pull/1327)
+- **Zero-byte sweeps keep the object-storage meter moving.** An organisation whose stored bytes reached zero — its source archives expired and its logs were pruned — had its object-storage meter cursor frozen for the whole gap. When it uploaded again, the next sweep billed the returned bytes for up to a month, no matter how briefly it had stored them. Sweeps now advance every organisation's cursor, including those storing nothing, as often as the storage tick, so a zero-byte period is skipped and reappeared bytes are billed only from the moment they reappeared. Organisations returning after a storage gap see smaller object-storage lines on their next bill. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1300](https://github.com/leptoskit/leptoskit/pull/1300)
+
+#### Hold Cloud's own checks to an organisation's policy
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1355](https://github.com/leptoskit/leptoskit/pull/1355)
+
+When an organisation asks its members to sign in through its single sign-on, with a second step, or again every few hours, Cloud's own operations on that organisation now ask for it too. A browser session that doesn't meet the policy gets `organization_policy` with what it asks, as the drop-in pages do. API tokens and the command line are held to the organisation's roles, not to its sign-in policy.
+
+Setup links for an organisation's IT admin now come in Cloud's own email, with the organisation, what the link sets up, who asked and how long it works. The sign-in sheet drops "Email me a code instead" when the organisation asks for its single sign-on. The console's drop-in organisation pages say "organisation" throughout.
+
+#### Show no plan charge on a granted plan nobody pays
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1170](https://github.com/leptoskit/leptoskit/pull/1170) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142), [#1158](https://github.com/leptoskit/leptoskit/issues/1158)
+
+The usage report's plan charge is now the one in force. On a granted plan with no subscription, `plan_price` is `0` and isn't added to `total`, so the billing page no longer shows the plan's monthly price on a trial or other grant nobody pays for. With a subscription beside a grant on another plan, `plan_price` is the price of the plan the subscription pays for. Usage beyond the plan (`over`, and its part of `total`) is reported exactly as before.
+
+A Solana collection reserved from a quote with overage in it is now refused as `stale_collection_quote` when a plan was granted for that month while the reservation waited on the chain, so overage a grant waives is never collected.
+
+A grant put as a month turns is recorded for the month its row was made in: a grant whose mutation read the time just before midnight and wrote its row just after no longer waives the month before, and a sweep that read the time before midnight no longer records that month for a grant made after it.
+
+- **Waking routes only held domains and reports lost secrets.** Waking a hibernated environment used to replay its live release's recorded spec untouched: a custom domain detached while the environment was asleep went back on the cluster, and the detach never completed — the hostname kept answering from the edge and stayed claimed until the next normal deploy. A resume release now routes only the hostnames the environment still holds, and once applied it finishes the detach, freeing the hostname. A wake whose live release names a secret the environment no longer has now answers `secret_missing` and keeps the environment suspended, instead of reporting a successful wake while nothing runs to serve it. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1328](https://github.com/leptoskit/leptoskit/pull/1328)
+- **Rollbacks refuse a database the live release changed.** `lk cloud rollback` now compares the deployment it returns to with the one that is live, and answers `rollback_unavailable` when their databases differ — the app moved between SQLite and managed Postgres, or managed Postgres moved between `shared` and a dedicated size — telling the caller to deploy a fix forward instead. Rolling back used to accept those and queue the old release's recorded spec, so the environment would run again against the target's stale database while its current one kept everything written since the switch. A rollback within the same database shape works exactly as before. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1315](https://github.com/leptoskit/leptoskit/pull/1315) · _Related issues:_ [#2](https://github.com/leptoskit/leptoskit/issues/2)
+
+#### Simplify LeptosKit Cloud schema and prune stale rows
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1410](https://github.com/leptoskit/leptoskit/pull/1410)
+
+Consolidated seven fragmented control-plane tables into two unified tables (`org_metering_state` and `cloud_admissions`) and inlined single-row billing state onto `billing_accounts` and `meter_exports`, yielding a net reduction of 5 tables and 18 dead or duplicate columns across both SQLite and Postgres with lossless data-preserving forward migrations:
+
+- **Schema & Query Simplification**: Merged `log_usage` + `meter_states` into `org_metering_state` (with `ON DELETE CASCADE` to eliminate orphan log-usage rows), merged `cloud_grants` + `waitlist_entries` into `cloud_admissions`, collapsed 6 `billing_accounts.solana_*` columns into `solana` JSON (reusing indexed `subscription`), inlined `subscription_reconcile_holds` and `pending_export_periods` onto `billing_accounts`, and inlined `pending_meter_exports` onto `meter_exports.pending`.
+- **Performance & Indexing**: Added missing indexes on `billing_accounts(subscription)`, `payment_events(organization_id)`, and `worker_pairings(expires_at)`; eliminated 2 extra queries per `billing::usage` call and collapsed Solana collection event persistence from 3 round-trips to 1 atomic insert.
+- **Bounded Growth**: Added sweeper pruning for expired `worker_pairings` (> 24h) and terminal `jobs` (> 30d).
+
+- **A cap past the plan's holds only while metering is on.** When metered billing is off for an organisation's billing provider (no Stripe meter events configured, or Solana overages disabled), the spend cap in force never exceeds its plan's own, even if a higher cap was stored while metered billing was on. Until now such a stored cap stayed in force after metered billing was turned off, letting usage run uninvoiced past the plan's ceiling. The stored cap is untouched: it applies again if metered billing comes back on. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1314](https://github.com/leptoskit/leptoskit/pull/1314)
+
+#### Let people delete their account and see recent activity
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1211](https://github.com/leptoskit/leptoskit/pull/1211)
+
+People can now delete their own account, as Apple's and Google's app stores require of apps that make accounts. `Auth::delete_own_account`, `POST /auth/account/delete`, and the client's `delete_account()` mutation ask for a step-up when the account has a second factor, or otherwise a sign-in within the last 10 minutes, then delete the account and email its primary address that it's gone. A native app forgets its tokens, and a browser its session cookie.
+
+- `OnDeleteAccount`, added with `AuthBuilder::on_delete_account::<T>()`, runs in the transaction that deletes an account, before it goes, so an app can deal with rows that don't cascade from it, or refuse with `AuthError::delete_refused("…")`, which people see as `delete_refused`. It runs for `Auth::delete_account` too.
+- `[auth] account_deletion = false` or `AuthBuilder::account_deletion(false)` turns self-service deletion off; an administrator can still delete accounts. LeptosKit Cloud turns it off until its console can deal with organisations and billing.
+
+People can also see what happened to their account lately: `Auth::activity`, `GET /auth/activity`, and the client's `use_activity()` list sign-ins, failed attempts, new passkeys, changed passwords, connected apps and the rest, newest first, 50 at a time, each with the browser, operating system, IP address, and place (`Activity`). `ActivityQuery { before }` pages back.
+
+The `auth` pack's audit trail now keeps each event's city and country, private like its IP address, and sessions, events, and email addresses gain an index on their account, which deleting an account, the device list, and recent activity all read by. Apps generate a migration with `lk db migration create`; LeptosKit Cloud's migrations are included.
+
+#### Disabling an account stops its cloud API tokens
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1270](https://github.com/leptoskit/leptoskit/pull/1270)
+
+An app can now register `OnDisableAccount` with `AuthBuilder::on_disable_account`, which runs in the transaction that disables an account, so rows the schema can't see can end with it. LeptosKit Cloud registers that hook: disabling an account revokes the API tokens it minted, with an entry in the audit log.
+
+API-token authentication and live-connection leases also refuse a token whose creator's account is disabled, so a token minted before the disable stops working even if its revocation was missed, just as the account's sessions and CLI delegation already do.
+
+#### Apps sign in by the URL of their own document
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1235](https://github.com/leptoskit/leptoskit/pull/1235)
+
+With `[auth.idp] client_documents = true`, or `IdpBuilder::client_documents`, an app can send the URL of a metadata document describing it as its `client_id`, as MCP clients such as Claude and VS Code do (Client ID Metadata Documents). Nobody registers it first. The provider fetches the document, checks it, and keeps it as an app of its own, so grants and pairwise subjects carry on. It fetches the document again after its `Cache-Control` says, between five minutes and a day. Discovery says `client_id_metadata_document_supported`. `client_document_hosts` limits which hosts documents may come from.
+
+Such an app is public with PKCE or uses `private_key_jwt`, with keys in `jwks` or at `jwks_uri`. It can't act as itself or introspect tokens, and people always consent to it. A document that can't be fetched or used stops the sign-in on the provider's error page, which says why. The provider fetches only from public addresses, which it resolves itself and then connects to. It follows no redirects, uses no proxy, reads at most 5 KB, and gives up after five seconds. `ClientDocuments::fetch_with` swaps in a fetcher of your own.
+
+`AppInfo.site` carries the document's host to consent, device and connected-app screens. `ConsentRequest.returns_to_device` flags such an app sending people back to their own device, where any app could be listening. The generated consent page shows both, and `leptoskit auth idp client list` marks these apps. The clients table's `client_id` now holds up to 2048 characters, and the new `document_refresh_at` column records when to fetch again. Both need a migration.
+
+#### Tokens for one server, and OAuth metadata for MCP
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1232](https://github.com/leptoskit/leptoskit/pull/1232)
+
+Sign in with your app now speaks the two standards MCP clients look for first.
+
+- `/.well-known/oauth-authorization-server` (RFC 8414) serves the discovery document beside `/.well-known/openid-configuration`, and the document lists the servers its tokens are for as `protected_resources` (RFC 9728 §4).
+- An app may name the server it wants a token for, such as an MCP server, as the `resource` (RFC 8707) at `/oauth/authorize`, `/oauth/par`, `/oauth/device_authorization`, or, acting as itself, `/oauth/token`. The access token's `aud` is then that server, and the code, device code or refresh token keeps it, so it can't be traded for another server's tokens. A server the provider doesn't know is refused with `invalid_target`.
+
+Register the servers with `IdpBuilder::resource` or `[auth.idp] resources`, as a path on the issuer's origin such as `/mcp` or as an `https` URL. `Idp::verify_access_token_for` checks a token for one of them; `verify_access_token` and `#[api]` functions still take only tokens for the provider's audience, while `userinfo` and introspection read any, and introspection reports the token's own `aud`. `AccessToken` gains `audience`, `TokenRequest` and `AuthorizeRequest` gain `resource`, and `Idp::authorize_device` takes the resource as a third argument.
+
+The `idp` tables `authorizations`, `device_codes` and `families` gain a `resource` column, so apps with the `idp` pack need a migration. LeptosKit Cloud's are included.
+
+#### Merging an account away retires its cloud credentials
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1266](https://github.com/leptoskit/leptoskit/pull/1266)
+
+An app's `OnMerge` now runs when a merge moves only the login, not just when it brings the account's data, so an app whose rows the schema can't see can resolve them in the merge's transaction. LeptosKit Cloud registers that hook: merging an account revokes the API tokens it minted and the invitations it had pending, moves its memberships and their roles to the surviving account (whose own role stands when it's the stronger one), carries its personal organisation on as a team's, and moves its operator, cloud grant, and waitlist rows to the survivor.
+
+API-token authentication also stops answering for a token whose creator's account is gone, so no credential outlives the account that minted it even if older rows were left behind by an earlier merge.
+
+#### Email the account about a sign-in from a new device
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1203](https://github.com/leptoskit/leptoskit/pull/1203)
+
+A sign-in from a device the account hasn't used, on a network it hasn't used either, now emails the account's primary address: "New sign-in from Chrome 131 on macOS", with roughly where (the city, when an edge says, and the IP address) and when, and what to do if it wasn't them. Needing both to be new keeps it quiet for a new laptop at home or a phone that travels, and not for someone else's computer somewhere else.
+
+- A browser is known by a new device cookie, `__Host-device` (`device` over plain HTTP): a random key it gets at its first sign-in and keeps for 400 days. `RequestInfo::device_key` carries it, `SignIn::device_key` is the one to set, and sessions keep its hash. A native app is known by its device name and `User-Agent`.
+- A network is known when any of the account's earlier sessions or sign-ins came from the same /24 (IPv4) or /48 (IPv6), or its session was in the same city.
+- An account's first sign-in never sends one, nor does a request with no known address.
+
+The email is a security notice, so a custom `EmailRenderer` styles it. `[auth] new_sign_in_email = false` or `AuthBuilder::new_sign_in_notices(false)` turns it off.
+
+The `auth` pack's `sessions` table gains a secret `device_hash` column, so apps generate a migration with `lk db migration create`. LeptosKit Cloud's migrations are included.
+
+#### Say which browser each device is, and roughly where
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1202](https://github.com/leptoskit/leptoskit/pull/1202)
+
+The list of signed-in devices now tells devices apart the way people do. Each `Device` gains:
+
+- `browser` and `browser_version`, such as "Edge" and "131.0.2903.86". Browsers built on Chrome, such as Edge, Opera, Samsung Internet, Vivaldi, and Electron apps, are named as themselves rather than as Chrome.
+- `os`: iOS, iPadOS, Android, ChromeOS, Windows, macOS, or Linux.
+- `kind`: a `DeviceKind` of `Desktop`, `Phone`, `Tablet`, `App` for a native app or extension that signed in with tokens, or `Unknown`.
+- `ip_address`: where it was last used from.
+- `place`: that address's city and country, when something says.
+
+A session notes a new address, with its place, and a browser's new version at most once a minute, alongside its last use, and a token refresh notes them too. A place the new address has no answer for clears the old one, so a city never names an address it wasn't seen at.
+
+The "where you're signed in" screen from `leptoskit generate auth` names each one like "Chrome 131 on macOS" and shows where it was last used, such as "Lagos, NG · 203.0.113.9".
+
+Where a request came from comes from the edge network in front of the server: `[auth] location_headers = "cloudflare"`, `"vercel"`, or `"cloudfront"` reads the city and country headers each one sets, and `AuthBuilder::locate(EdgeHeaders::…)` does the same in code. Any other source, such as a GeoIP database, plugs in through the `Locate` trait or a closure. Only the city and the country are kept.
+
+The `auth` pack's `sessions` table gains the private `user_agent`, `ip_address`, `city`, and `country` columns, so apps generate a migration with `lk db migration create`. Sessions from before it fill these in the next time they're used. LeptosKit Cloud's migrations are included.
+
+- **A scale edit can no longer wake a suspended environment.** An environment the spend cap or the plan's limits put to sleep stays asleep: editing its scale while it is suspended is refused with the same answer `wake_environment` gives, instead of queueing a release that restarted the environment's workload and cleared the suspension. A build that finishes after its environment was suspended fails the deployment instead of releasing past the suspension, and an applied release clears a suspension only when the release was allowed to end it (an idle hibernation). Raising the spend cap, upgrading the plan, or `wake_environment` remain the ways to bring a suspended environment back. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1273](https://github.com/leptoskit/leptoskit/pull/1273)
+- **Unpacking a deep path no longer grows memory with its square.** Unpacking a source archive used to record every ancestor of an entry's path as its own copy, so one entry with a very deep path allocated memory proportional to the square of the path's length before any limit was consulted. A tiny hostile archive could push the shared build worker past its memory limit, crash-looping it and stalling every queued build behind it. Ancestors are now recognised from the entries themselves, so the unpacker's memory for one entry stays proportional to the path's length. An entry whose path is 4096 bytes or longer is refused as well, when packing and when unpacking: Linux cannot write a path that long, so no archive that could have built is lost. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1260](https://github.com/leptoskit/leptoskit/pull/1260)
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

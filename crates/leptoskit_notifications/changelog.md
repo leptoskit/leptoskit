@@ -4,6 +4,49 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
+
+### Breaking changes
+
+#### Prefix the notifications service's tables
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1204](https://github.com/leptoskit/leptoskit/pull/1204)
+
+Four of the notifications service's tables had names an app could easily have used for one of its own. They are renamed:
+
+| Before                 | After                               |
+| ---------------------- | ----------------------------------- |
+| `notifications`        | `notification_messages`             |
+| `sends`                | `notification_sends`                |
+| `wakes`                | `notification_wakes`                |
+| `category_preferences` | `notification_category_preferences` |
+
+Apps pick the rename up on their next migrate: the service's migration `prefix_notification_tables` renames the tables in place when it starts, on SQLite and on Postgres, and every row stays where it was. Nothing is copied. On Postgres the indexes and constraints are renamed too, which takes a moment however large the tables are. SQLite can't rename an index, so there the migration builds the renamed tables' indexes again; on a large database, writes wait while it does. A hosted service on LeptosKit Cloud renames them the next time it opens your database.
+
+Nothing changes for code that calls the service. If you wrote SQL of your own against the service's database, such as a report or a dashboard query, change it to the new names. It fails against the old ones once the service has started on this version.
+
+The admin's Workings now names the `notification_sends` row.
+
+### Features
+
+#### Send to everyone except the people a condition matches
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1200](https://github.com/leptoskit/leptoskit/pull/1200)
+
+`SendTarget::EveryoneExcept(condition)` reaches every person in the service's registry except the ones the condition matches, as `!(condition)` would judge them: a device predicate leaves out devices, not people. The condition is one `SendTarget::Condition` would take. It walks the whole registry like `SendTarget::Everyone`, and it is as loud: `launch_campaign` and `create_recurrence` refuse it without `broadcast: true`, and `SendTarget::is_broadcast()` says which targets need that. Send lists name it with `TargetKind::EveryoneExcept` and the condition. No migration.
+
+### Fixes
+
+- **Cancelling a finished scheduled send stops its pushes.** Cancelling a scheduled send whose audience took more than one batch to write handed its rows to a background job and left the send reading `complete` until that job ran: a push round that started in between delivered the send the app had just cancelled. The cancel now marks the send `cancelled` in its own transaction, so `send_status` answers `cancelled` from that moment and no push round delivers any of it, whatever the background job still owes. A send part of whose audience has already seen it still cancels only what hasn't been seen, as before. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1295](https://github.com/leptoskit/leptoskit/pull/1295)
+
+#### An erasure holds the service's own jobs back
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1291](https://github.com/leptoskit/leptoskit/pull/1291)
+
+`forget_person` now leaves each erased person a marker that the `wake_send`, `wake_batch`, `wake_local`, and `fanout_send` jobs check inside their write, so a wake or a fanout batch still in flight when the erasure commits writes no notification or wake row for the person again; the deferred `forget_rows` erasure also ends by taking the person's wake row back. The marker holds the person's identifier and nothing else, and it goes when a genuine act names the person again: a topic subscription, person attributes, a push enrollment, a category preference, or a send that names them. The service's migrations gain the `forgotten_people` table, so apps apply a migration — the service does it on start from its embedded migrations; an app running its own database generates one with `lk db migration create`.
+
+- **An erasure takes the person out of stored campaigns too.** `forget_person` now also takes an erased person out of the recipients stored in `campaigns.target`, the same way it already scrubbed stored recurrences: a campaign draft that named them stops naming them, so their identifier no longer sits in storage indefinitely and no later launch of that draft — or of a copy of it — writes them a fresh notification. The draft keeps its other recipients, and a campaign left with nobody to send to stays what it is: launching it writes nothing. Targets that resolve through the registry at launch, such as topics and conditions, are unchanged; the erasure already emptied the registry. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1293](https://github.com/leptoskit/leptoskit/pull/1293)
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

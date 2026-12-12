@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
+
+### Fixes
+
+- **Build the camera plugin in generated Apple hosts.** The plugin's metadata declared `apple-context = true`, so generated iOS and macOS hosts constructed `CameraPlugin(context: context)` even though its Swift type only offers `init()`. Selecting the camera plugin made the generated host fail to compile. Dropping the declaration makes the registrants construct `CameraPlugin()`, and a new test checks every plugin's `apple-context` against its Swift initialiser. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1189](https://github.com/leptoskit/leptoskit/pull/1189)
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features
