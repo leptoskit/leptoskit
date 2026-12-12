@@ -104,7 +104,7 @@ The conformance fixtures in `crates/leptoskit_testing/fixtures` and the `native 
    - macOS: `setup/scripts/native_macos_run.sh` builds the AppKit fixture bundle, wraps the dialog plugin's fixture in a bundle, and starts the pinned Mac2 driver. Put files a journey's open panel should select beside the bundle; panels do not browse inside one.
    - Windows: `setup/scripts/native_windows_run.ps1` starts NovaWindows on an interactive desktop and runs the journey against the desktop root.
    - Linux: `setup/native-ui/Dockerfile` builds an isolated KWin session with the AT-SPI WebDriver. `setup/scripts/native_linux_session.sh` runs inside it.
-4. **Add the CI job.** Extend the matching job in `native-ui.yml`, or copy one for a new fixture. Keep the `retain native evidence` upload with `if: always()`, so failures keep their `index.html`, screenshots, accessibility trees, and driver logs. A failed session start also writes a report that records the driver error.
+4. **Add the CI job.** Extend the matching job in `native-ui.yml` for iOS, Android, Windows, or Linux. Run desktop macOS fixtures locally. Keep the `retain native evidence` upload with `if: always()`, so failures keep their `index.html`, screenshots, accessibility trees, and driver logs. A failed session start also writes a report that records the driver error.
 5. **Isolate state.** Uninstall or reset only your fixture between variants, as the mobile script does with `dev.leptoskit.capturelab`. Give concurrent sessions their own device and driver port.
 
-Driver versions are pinned in `setup/native-ui/package-lock.json`. Update them with `npm install --prefix setup/native-ui`, then run all five native jobs before merging.
+Driver versions are pinned in `setup/native-ui/package-lock.json`. Update them with `npm install --prefix setup/native-ui`, then run the four native CI jobs and the macOS fixture locally before merging.

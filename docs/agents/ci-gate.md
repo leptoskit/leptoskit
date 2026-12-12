@@ -19,7 +19,7 @@ Even when a branch override forces every job to run on `main`, the `gate` job in
 
 ## Adding or changing a gated job
 
-1. Pick a unique decision key in `[ci.jobs.<key>]` in [`monochange.toml`](../../monochange.toml). Use the GitHub job id in `ci.yml` and `main-verification.yml` (so `ci-verify` can match `needs` to decisions); use a workflow-prefixed key when job ids collide across workflows (for example `native-ui-macos` or `notifications-android`).
+1. Pick a unique decision key in `[ci.jobs.<key>]` in [`monochange.toml`](../../monochange.toml). Use the GitHub job id in `ci.yml` and `main-verification.yml` (so `ci-verify` can match `needs` to decisions); use a workflow-prefixed key when job ids collide across workflows (for example `native-ui-ios` or `notifications-android-push`).
 2. List only the job's root Cargo packages with the exact features the job builds (`"crate"` for `--all-features`, `{ name = "crate" }` for default features, and `default_features = false` for `--no-default-features`). Use `"*"` only when the job builds the entire workspace (such as `clippy.sh` or `linux-shards`).
 3. List non-Cargo inputs the workspace graph does not own in `paths` (scripts the job executes, standalone workspaces like `examples/file_routes/**`, `examples/dev_client/**`, `devtools/**`, Dockerfiles, `.swiftlint.yml`, `setup/native-ui/**`, `setup/harmonyos/**`). Files inside a crate directory already belong to that crate.
 4. Wire `needs: gate` and the matching `if:` expression onto the job in its workflow file, and add the job id to `ci-verify.needs` if it belongs to `main-verification.yml`.
