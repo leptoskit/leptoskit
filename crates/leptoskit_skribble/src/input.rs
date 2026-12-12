@@ -64,7 +64,7 @@ pub fn WiredInput(
 	#[prop(optional, into)]
 	class: Option<String>,
 ) -> Element {
-	let ink = components::input(seed, theme);
+	let ink = components::input(seed, theme).outlined(crate::border::control(theme, None, false));
 	let outline = FocusOutline::new(&ink, focus, FocusIndicator::WhileFocused, &label);
 	let field = if secret { PasswordInput() } else { TextInput() };
 	// A transparent background replaces the platform's own frame, so only the

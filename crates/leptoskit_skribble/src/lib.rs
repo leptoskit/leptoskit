@@ -118,6 +118,7 @@
 
 #![allow(non_snake_case)]
 
+mod border;
 mod button;
 pub mod charts;
 mod container;
