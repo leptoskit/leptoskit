@@ -20,7 +20,12 @@ export const WIRE_CONTENT_TYPE = "application/vnd.leptoskit.wire.v1";
  * - `"wire+lz4"`: explicit alias for `"wire"` (Auto-LZ4).
  * - `"wire+deflate"`: Raw Deflate compression for bandwidth-constrained links.
  */
-export type WireTransport = "json" | "wire" | "wire+raw" | "wire+lz4" | "wire+deflate";
+export type WireTransport =
+	| "json"
+	| "wire"
+	| "wire+raw"
+	| "wire+lz4"
+	| "wire+deflate";
 
 /** Returns the HTTP `Accept` header for `transport`. */
 export function wireAcceptHeader(transport: WireTransport): string {
@@ -114,7 +119,11 @@ class Reader {
 	}
 
 	private view(): DataView {
-		return (this._view ??= new DataView(this.buf.buffer, this.buf.byteOffset, this.buf.byteLength));
+		return (this._view ??= new DataView(
+			this.buf.buffer,
+			this.buf.byteOffset,
+			this.buf.byteLength,
+		));
 	}
 
 	remaining(): number {
@@ -140,7 +149,9 @@ class Reader {
 	}
 
 	readSlice(len: number): Uint8Array {
-		if (len < 0 || this.pos + len > this.buf.length) throw new Error("LKW truncated");
+		if (len < 0 || this.pos + len > this.buf.length) {
+			throw new Error("LKW truncated");
+		}
 		const out = this.buf.subarray(this.pos, this.pos + len);
 		this.pos += len;
 		return out;
@@ -350,7 +361,10 @@ class Writer {
 }
 
 /** Pure-TS LZ4 raw block decompressor. */
-export function lz4Decompress(input: Uint8Array, expectedLen: number): Uint8Array {
+export function lz4Decompress(
+	input: Uint8Array,
+	expectedLen: number,
+): Uint8Array {
 	const out = new Uint8Array(expectedLen);
 	let ip = 0;
 	let op = 0;
@@ -375,7 +389,9 @@ export function lz4Decompress(input: Uint8Array, expectedLen: number): Uint8Arra
 		if (ip + 2 > input.length) throw new Error("LZ4 truncated match offset");
 		const offset = input[ip] | (input[ip + 1] << 8);
 		ip += 2;
-		if (offset === 0 || offset > op) throw new Error("LZ4 invalid match offset");
+		if (offset === 0 || offset > op) {
+			throw new Error("LZ4 invalid match offset");
+		}
 		let matchLen = (token & 0x0f) + 4;
 		if ((token & 0x0f) === 15) {
 			let b: number;
@@ -427,8 +443,8 @@ export function lz4Compress(input: Uint8Array): Uint8Array {
 	const matchLimit = len - 5;
 	const mfLimit = len - 12;
 	while (pos <= mfLimit) {
-		const seq =
-			(input[pos] | (input[pos + 1] << 8) | (input[pos + 2] << 16) | (input[pos + 3] << 24)) >>> 0;
+		const seq = (input[pos] | (input[pos + 1] << 8) | (input[pos + 2] << 16) |
+			(input[pos + 3] << 24)) >>> 0;
 		const hash = (Math.imul(seq, 2654435761) >>> 20) & 0xfff;
 		const cand = table[hash];
 		table[hash] = pos;
@@ -536,7 +552,11 @@ function decodeSchemaTable(r: Reader): TypeDef[] {
 				types[i] = { tag: "seq", elem: r.readUvarint() };
 				break;
 			case 0x14:
-				types[i] = { tag: "fixed_array", elem: r.readUvarint(), len: r.readUvarint() };
+				types[i] = {
+					tag: "fixed_array",
+					elem: r.readUvarint(),
+					len: r.readUvarint(),
+				};
 				break;
 			case 0x15: {
 				const n = r.readUvarint();
@@ -561,14 +581,24 @@ function decodeSchemaTable(r: Reader): TypeDef[] {
 					if (vk === 0) {
 						variants[j] = { index, name, kind: "unit" };
 					} else if (vk === 1) {
-						variants[j] = { index, name, kind: "newtype", inner: r.readUvarint() };
+						variants[j] = {
+							index,
+							name,
+							kind: "newtype",
+							inner: r.readUvarint(),
+						};
 					} else if (vk === 2) {
 						const en = r.readUvarint();
 						const elems: number[] = new Array(en);
 						for (let k = 0; k < en; k++) elems[k] = r.readUvarint();
 						variants[j] = { index, name, kind: "tuple", elems };
 					} else if (vk === 3) {
-						variants[j] = { index, name, kind: "struct", fields: readFields(r) };
+						variants[j] = {
+							index,
+							name,
+							kind: "struct",
+							fields: readFields(r),
+						};
 					} else {
 						throw new Error(`LKW invalid variant kind: ${vk}`);
 					}
@@ -589,18 +619,28 @@ function readFramed(r: Reader): [number, Reader] {
 	return [codec, new Reader(r.readSlice(byteLen))];
 }
 
-function unpackBitsU64(bytes: Uint8Array, count: number, width: number): bigint[] {
+function unpackBitsU64(
+	bytes: Uint8Array,
+	count: number,
+	width: number,
+): bigint[] {
 	if (width > 64) throw new Error(`LKW invalid bit width: ${width}`);
 	if (width === 0) {
-		if (bytes.length !== 0) throw new Error("LKW trailing bytes in 0-bit bitpack");
+		if (bytes.length !== 0) {
+			throw new Error("LKW trailing bytes in 0-bit bitpack");
+		}
 		return new Array<bigint>(count).fill(0n);
 	}
 	const expected = Math.ceil((count * width) / 8);
 	if (bytes.length !== expected) {
-		throw new Error(`LKW bitpack length mismatch: got ${bytes.length}, expected ${expected}`);
+		throw new Error(
+			`LKW bitpack length mismatch: got ${bytes.length}, expected ${expected}`,
+		);
 	}
 	const out = new Array<bigint>(count);
-	const mask = width === 64 ? 0xffff_ffff_ffff_ffffn : (1n << BigInt(width)) - 1n;
+	const mask = width === 64
+		? 0xffff_ffff_ffff_ffffn
+		: (1n << BigInt(width)) - 1n;
 	const w = BigInt(width);
 	let acc = 0n;
 	let bits = 0;
@@ -617,15 +657,23 @@ function unpackBitsU64(bytes: Uint8Array, count: number, width: number): bigint[
 	return out;
 }
 
-function unpackBitsNum(bytes: Uint8Array, count: number, width: number): number[] {
+function unpackBitsNum(
+	bytes: Uint8Array,
+	count: number,
+	width: number,
+): number[] {
 	if (width > 24) return unpackBitsU64(bytes, count, width).map(Number);
 	if (width === 0) {
-		if (bytes.length !== 0) throw new Error("LKW trailing bytes in 0-bit bitpack");
+		if (bytes.length !== 0) {
+			throw new Error("LKW trailing bytes in 0-bit bitpack");
+		}
 		return new Array<number>(count).fill(0);
 	}
 	const expected = Math.ceil((count * width) / 8);
 	if (bytes.length !== expected) {
-		throw new Error(`LKW bitpack length mismatch: got ${bytes.length}, expected ${expected}`);
+		throw new Error(
+			`LKW bitpack length mismatch: got ${bytes.length}, expected ${expected}`,
+		);
 	}
 	const out = new Array<number>(count);
 	const mask = (1 << width) - 1;
@@ -754,7 +802,10 @@ function decodeIntColNum(r: Reader, count: number, signed: boolean): number[] {
 			const baseBig = signed ? p.readSvarintBig() : p.readUvarintBig();
 			const width = p.readU8();
 			const rem = p.buf.subarray(p.pos);
-			if (width <= 24 && baseBig <= MAX_BITPACK24_BASE && (!signed || baseBig >= MIN_BITPACK24_BASE)) {
+			if (
+				width <= 24 && baseBig <= MAX_BITPACK24_BASE &&
+				(!signed || baseBig >= MIN_BITPACK24_BASE)
+			) {
 				const base = Number(baseBig);
 				const out = unpackBitsNum(rem, count, width);
 				if (base !== 0) {
@@ -801,7 +852,9 @@ function decodeIntColNum(r: Reader, count: number, signed: boolean): number[] {
 			out[0] = Number(acc);
 			for (let i = 1; i < count; i++) {
 				const d = p.readSvarintBig();
-				acc = signed ? BigInt.asIntN(64, acc + d) : BigInt.asUintN(64, acc + BigInt.asUintN(64, d));
+				acc = signed
+					? BigInt.asIntN(64, acc + d)
+					: BigInt.asUintN(64, acc + BigInt.asUintN(64, d));
 				out[i] = Number(acc);
 			}
 			p.finish();
@@ -831,7 +884,9 @@ function decodeIntColNum(r: Reader, count: number, signed: boolean): number[] {
 					let acc = first;
 					out[0] = acc;
 					if (width === 0) {
-						if (rem.length !== 0) throw new Error("LKW trailing bytes in 0-bit bitpack");
+						if (rem.length !== 0) {
+							throw new Error("LKW trailing bytes in 0-bit bitpack");
+						}
 						for (let i = 1; i < count; i++) {
 							acc += minDelta;
 							out[i] = acc;
@@ -840,7 +895,9 @@ function decodeIntColNum(r: Reader, count: number, signed: boolean): number[] {
 					}
 					const expected = Math.ceil((steps * width) / 8);
 					if (rem.length !== expected) {
-						throw new Error(`LKW bitpack length mismatch: got ${rem.length}, expected ${expected}`);
+						throw new Error(
+							`LKW bitpack length mismatch: got ${rem.length}, expected ${expected}`,
+						);
 					}
 					const mask = (1 << width) - 1;
 					let bitAcc = 0;
@@ -864,7 +921,10 @@ function decodeIntColNum(r: Reader, count: number, signed: boolean): number[] {
 			const out = new Array<number>(count);
 			out[0] = Number(acc);
 			for (let i = 0; i < deltas.length; i++) {
-				const delta = BigInt.asIntN(64, minDeltaBig + BigInt.asIntN(64, deltas[i]));
+				const delta = BigInt.asIntN(
+					64,
+					minDeltaBig + BigInt.asIntN(64, deltas[i]),
+				);
 				acc = signed
 					? BigInt.asIntN(64, acc + delta)
 					: BigInt.asUintN(64, acc + BigInt.asUintN(64, delta));
@@ -991,11 +1051,15 @@ function decodeFloatCol(r: Reader, count: number, f32: boolean): number[] {
 		case 5: {
 			const scale = p.readU8();
 			const factor = (f32 ? POW10_F32 : POW10)[scale];
-			if (factor === undefined) throw new Error(`LKW invalid float scale: ${scale}`);
+			if (factor === undefined) {
+				throw new Error(`LKW invalid float scale: ${scale}`);
+			}
 			const ints = decodeIntColNum(p, count, true);
 			p.finish();
 			if (f32) {
-				for (let i = 0; i < count; i++) ints[i] = Math.fround(Math.fround(ints[i]) / factor);
+				for (let i = 0; i < count; i++) {
+					ints[i] = Math.fround(Math.fround(ints[i]) / factor);
+				}
 			} else {
 				for (let i = 0; i < count; i++) ints[i] /= factor;
 			}
@@ -1025,7 +1089,9 @@ function decodeStrCol(r: Reader, count: number): string[] {
 					out[i] = full.slice(off, off + l);
 					off += l;
 				}
-				if (off !== raw.length) throw new Error("LKW trailing bytes in str RAW");
+				if (off !== raw.length) {
+					throw new Error("LKW trailing bytes in str RAW");
+				}
 				return out;
 			}
 			let off = 0;
@@ -1069,17 +1135,18 @@ function decodeStrCol(r: Reader, count: number): string[] {
 				for (let i = 0; i < count; i++) {
 					const pre = shared[i];
 					const slen = sufLens[i];
-					const cur =
-						pre === 0
-							? fullSuf.slice(sufPos, sufPos + slen)
-							: slen === 0
-								? prev.slice(0, pre)
-								: prev.slice(0, pre) + fullSuf.slice(sufPos, sufPos + slen);
+					const cur = pre === 0
+						? fullSuf.slice(sufPos, sufPos + slen)
+						: slen === 0
+						? prev.slice(0, pre)
+						: prev.slice(0, pre) + fullSuf.slice(sufPos, sufPos + slen);
 					sufPos += slen;
 					out[i] = cur;
 					prev = cur;
 				}
-				if (sufPos !== sufBytes.length) throw new Error("LKW trailing bytes in str PREFIX");
+				if (sufPos !== sufBytes.length) {
+					throw new Error("LKW trailing bytes in str PREFIX");
+				}
 				return out;
 			}
 			let prevBytes = new Uint8Array(0);
@@ -1094,7 +1161,9 @@ function decodeStrCol(r: Reader, count: number): string[] {
 				out[i] = TEXT_DECODER.decode(cur);
 				prevBytes = cur;
 			}
-			if (sufPos !== sufBytes.length) throw new Error("LKW trailing bytes in str PREFIX");
+			if (sufPos !== sufBytes.length) {
+				throw new Error("LKW trailing bytes in str PREFIX");
+			}
 			return out;
 		}
 		default:
@@ -1141,7 +1210,11 @@ function decodeBytesCol(r: Reader, count: number): number[][] {
 	}
 }
 
-function decodeFixedBytesCol(r: Reader, width: number, count: number): number[][] {
+function decodeFixedBytesCol(
+	r: Reader,
+	width: number,
+	count: number,
+): number[][] {
 	const [codec, p] = readFramed(r);
 	if (count === 0 || width === 0) {
 		p.finish();
@@ -1237,14 +1310,20 @@ function isOptionType(table: TypeDef[], ty: number): number | undefined {
 	return def?.tag === "option" ? def.inner : undefined;
 }
 
-function decodeStructRow(r: Reader, table: TypeDef[], fields: FieldDef[]): Record<string, unknown> {
+function decodeStructRow(
+	r: Reader,
+	table: TypeDef[],
+	fields: FieldDef[],
+): Record<string, unknown> {
 	let bitCount = 0;
 	for (let i = 0; i < fields.length; i++) {
 		const f = fields[i];
 		if (f.hasSkips) bitCount++;
 		if (f.ty === T_BOOL || isOptionType(table, f.ty) !== undefined) bitCount++;
 	}
-	const maskBytes = bitCount > 0 ? r.readSlice(Math.ceil(bitCount / 8)) : undefined;
+	const maskBytes = bitCount > 0
+		? r.readSlice(Math.ceil(bitCount / 8))
+		: undefined;
 	let bitIdx = 0;
 	const obj: Record<string, unknown> = {};
 	for (let i = 0; i < fields.length; i++) {
@@ -1363,7 +1442,9 @@ function decodeRow(r: Reader, table: TypeDef[], ty: number): unknown {
 			const v = def.variants[slot];
 			if (!v) throw new Error(`LKW invalid enum slot: ${slot}`);
 			if (v.kind === "unit") return v.name;
-			if (v.kind === "newtype") return { [v.name]: decodeRow(r, table, v.inner) };
+			if (v.kind === "newtype") {
+				return { [v.name]: decodeRow(r, table, v.inner) };
+			}
 			if (v.kind === "tuple") {
 				return { [v.name]: v.elems.map((e) => decodeRow(r, table, e)) };
 			}
@@ -1544,7 +1625,12 @@ function decodeStructColumn(
 	return rows;
 }
 
-function decodeColumn(r: Reader, table: TypeDef[], ty: number, count: number): unknown[] {
+function decodeColumn(
+	r: Reader,
+	table: TypeDef[],
+	ty: number,
+	count: number,
+): unknown[] {
 	if (count === 0) return [];
 	switch (ty) {
 		case T_UNIT:
@@ -1610,7 +1696,9 @@ function decodeColumn(r: Reader, table: TypeDef[], ty: number, count: number): u
 			const pres = decodeBoolCol(r, count);
 			let someCount = 0;
 			for (let i = 0; i < count; i++) if (pres[i]) someCount++;
-			const vals = someCount > 0 ? decodeColumn(r, table, def.inner, someCount) : [];
+			const vals = someCount > 0
+				? decodeColumn(r, table, def.inner, someCount)
+				: [];
 			const out = new Array<unknown>(count);
 			let vi = 0;
 			for (let i = 0; i < count; i++) out[i] = pres[i] ? vals[vi++] : null;
@@ -1631,7 +1719,9 @@ function decodeColumn(r: Reader, table: TypeDef[], ty: number, count: number): u
 			return out;
 		}
 		case "fixed_array": {
-			const flat = def.len > 0 ? decodeColumn(r, table, def.elem, count * def.len) : [];
+			const flat = def.len > 0
+				? decodeColumn(r, table, def.elem, count * def.len)
+				: [];
 			const out = new Array<unknown[]>(count);
 			for (let i = 0; i < count; i++) {
 				out[i] = flat.slice(i * def.len, (i + 1) * def.len);
@@ -1743,7 +1833,9 @@ function decodeColumn(r: Reader, table: TypeDef[], ty: number, count: number): u
 
 function decodeBody(body: Uint8Array, selfDescribing: boolean): unknown {
 	if (!selfDescribing) {
-		throw new Error("LKW frame is not self-describing and no external schema was supplied");
+		throw new Error(
+			"LKW frame is not self-describing and no external schema was supplied",
+		);
 	}
 	const r = new Reader(body);
 	const table = decodeSchemaTable(r);
@@ -1761,8 +1853,12 @@ function parseFrameHeader(bytes: Uint8Array): {
 	if (bytes.length < 2) throw new Error("LKW frame truncated");
 	if (bytes[0] !== MAGIC) throw new Error(`LKW invalid magic: ${bytes[0]}`);
 	const flags = bytes[1];
-	if ((flags & FLAG_VERSION_MASK) !== VERSION) throw new Error("LKW unsupported version");
-	if ((flags & FLAG_RESERVED_MASK) !== 0) throw new Error("LKW reserved flags set");
+	if ((flags & FLAG_VERSION_MASK) !== VERSION) {
+		throw new Error("LKW unsupported version");
+	}
+	if ((flags & FLAG_RESERVED_MASK) !== 0) {
+		throw new Error("LKW reserved flags set");
+	}
 	const r = new Reader(bytes.subarray(2));
 	if ((flags & FLAG_HAS_SCHEMA_HASH) !== 0) r.readSlice(8);
 	return {
@@ -1796,7 +1892,9 @@ export async function decodeWire(bytes: Uint8Array): Promise<unknown> {
 		const expected = r.readUvarint();
 		const body = await inflateRaw(r.buf.subarray(r.pos));
 		if (body.length !== expected) {
-			throw new Error(`LKW deflate decoded ${body.length} bytes, expected ${expected}`);
+			throw new Error(
+				`LKW deflate decoded ${body.length} bytes, expected ${expected}`,
+			);
 		}
 		return decodeBody(body, selfDescribing);
 	}
@@ -1813,7 +1911,10 @@ function encodeDyn(w: Writer, value: unknown): void {
 	} else if (typeof value === "boolean") {
 		w.pushU8(value ? 0x02 : 0x01);
 	} else if (typeof value === "number") {
-		if (Number.isInteger(value) && value >= -9007199254740991 && value <= 9007199254740991) {
+		if (
+			Number.isInteger(value) && value >= -9007199254740991 &&
+			value <= 9007199254740991
+		) {
 			w.pushU8(0x03);
 			w.pushSvarint(value);
 		} else {
@@ -1851,10 +1952,15 @@ function encodeDyn(w: Writer, value: unknown): void {
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
-	return typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Uint8Array);
+	return typeof v === "object" && v !== null && !Array.isArray(v) &&
+		!(v instanceof Uint8Array);
 }
 
-function writeFramedPayload(w: Writer, codec: number, payload: Uint8Array): void {
+function writeFramedPayload(
+	w: Writer,
+	codec: number,
+	payload: Uint8Array,
+): void {
 	w.pushU8(codec);
 	w.pushUvarint(payload.length);
 	w.pushBytes(payload);
@@ -1932,14 +2038,17 @@ function inferColKind(values: unknown[]): ColKind {
 		if (typeof v === "boolean") k = "bool";
 		else if (typeof v === "string") k = "str";
 		else if (typeof v === "number") {
-			k = Number.isInteger(v) && v >= -9007199254740991 && v <= 9007199254740991 ? "i64" : "f64";
+			k = Number.isInteger(v) && v >= -9007199254740991 && v <= 9007199254740991
+				? "i64"
+				: "f64";
 		} else {
 			return "dyn";
 		}
 		if (kind === null) kind = k;
 		else if (kind !== k) {
-			if ((kind === "i64" && k === "f64") || (kind === "f64" && k === "i64")) kind = "f64";
-			else return "dyn";
+			if ((kind === "i64" && k === "f64") || (kind === "f64" && k === "i64")) {
+				kind = "f64";
+			} else return "dyn";
 		}
 	}
 	return kind ?? "dyn";
@@ -1990,7 +2099,9 @@ function encodeValueBody(value: unknown): Uint8Array {
 		schemaDefs.push(defBytes);
 		return id;
 	};
-	const encodeStructDef = (fields: Array<{ name: string; ty: number }>): number => {
+	const encodeStructDef = (
+		fields: Array<{ name: string; ty: number }>,
+	): number => {
 		const d = new Writer(32);
 		d.pushU8(0x17);
 		d.pushUvarint(fields.length);
@@ -2093,7 +2204,9 @@ export async function encodeWire(
 	let payload = body;
 	let compressed = false;
 
-	if ((transport === "wire" || transport === "wire+lz4") && body.length >= 384) {
+	if (
+		(transport === "wire" || transport === "wire+lz4") && body.length >= 384
+	) {
 		const c = lz4Compress(body);
 		if (c.length + 16 < body.length) {
 			flags |= FLAG_COMP_LZ4;

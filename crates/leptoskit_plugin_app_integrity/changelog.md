@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### leptoskit_plugin_app_integrity: `leptoskit_plugin_app_integrity` queries attestation capability and requests a bounded opaque token for an app-owned challenge. Guests enable `guest` and reuse `guest::AppIntegrity`. App Attest / Play Integrity wiring remain later scope; hosts return Unavailable without inventing a pass.
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
+
+### Changed
+
+#### No package-specific changes were recorded; `leptoskit_plugin_app_integrity` was updated to 0.5.0 as part of group `release`.
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

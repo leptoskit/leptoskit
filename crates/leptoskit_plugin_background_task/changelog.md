@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Apple Auto hosts no longer claim Available/`BGTaskScheduler` without declared identifiers; STATUS is Unavailable until plist wiring lands. Dropped mistaken `apple-context` so generated iOS/macOS hosts construct the plugin.
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
+
+### Changed
+
+#### No package-specific changes were recorded; `leptoskit_plugin_background_task` was updated to 0.5.0 as part of group `release`.
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

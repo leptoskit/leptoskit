@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
+
+### Features
+
+#### Emit html_shell and render_html for top-level +html.rs
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1319](https://github.com/leptoskit/leptoskit/pull/1319) · _Closed issues:_ [#764](https://github.com/leptoskit/leptoskit/issues/764)
+
+- Validate `+html.rs` props (`children`, `route`, `navigation`) during route-table construction instead of ignoring the export after validation.
+- Emit `html_shell(&Navigation, Element) -> Element` and `render_html(&Navigation) -> Element` in generated `routes.rs` whenever a top-level `+html.rs` is present so SSR entrypoints wrap routed views in the document shell.
+
+#### Support #[lazy] and async pages in file routes
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1322](https://github.com/leptoskit/leptoskit/pull/1322) · _Closed issues:_ [#771](https://github.com/leptoskit/leptoskit/issues/771)
+
+- Add `leptoskit_router::__private::render_lazy` with instant noop-poll for already-loaded chunks, reactive completion updates, and stale-navigation cancellation.
+- Recognise `#[lazy]`, `#[leptos::lazy]`, `#[wasm_split]`, and `async fn` on route `page`/`Page` exports in `leptoskit_router_codegen`, wiring optional `loading`/`Loading` fallbacks in `Render::render` and emitting `Route::is_lazy` and `Route::render_async` for SSR `wasm-split` chunk preloading.
+- Report a clear diagnostic when a lazy/async page takes `route` or `navigation` by reference instead of by value.
+
+### Fixes
+
+- **Long route tables pass clippy's line limit.** The generated `Route::render` has one match arm for each route, so an app with a few dozen routes went past `clippy::too_many_lines` and needed the lint allowed for the whole crate. The generated function now allows it on its own, with the reason. Run `lk routes` again to pick it up. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1330](https://github.com/leptoskit/leptoskit/pull/1330)
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

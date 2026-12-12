@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_native"
-version = "0.4.0"
+version = "0.5.0"
 authors.workspace = true
 categories = ["gui", "rendering"]
 edition.workspace = true
@@ -47,7 +47,14 @@ links = ["dep:leptoskit_plugin_linking"]
 rive-web = ["leptoskit_rive/web"]
 rive = ["rive-web", "leptoskit_rive/native"]
 guest = ["serde", "dep:serde_json", "dep:futures", "leptoskit_plugin_linking?/guest"]
-serde = ["dep:serde", "dep:serde_json", "leptoskit_yoga/serde", "leptoskit_rive/serde", "leptoskit_animation/serde", "leptoskit_canvas/serde"]
+serde = [
+	"dep:serde",
+	"dep:serde_json",
+	"leptoskit_yoga/serde",
+	"leptoskit_rive/serde",
+	"leptoskit_animation/serde",
+	"leptoskit_canvas/serde",
+]
 svg = ["dep:roxmltree"]
 
 [lints]

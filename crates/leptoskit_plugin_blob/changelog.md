@@ -6,6 +6,12 @@
 
 - Process-memory owned blobs: status → Available; create (≤64KiB) → id; read bounded slices (empty = EOF); release. Apple, Android, Linux, Windows, and browser Direct share the same in-memory contract; durable shared-memory / object-URL backends remain later scope.
 
+## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
+
+### Changed
+
+#### No package-specific changes were recorded; `leptoskit_plugin_blob` was updated to 0.5.0 as part of group `release`.
+
 ## [0.4.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.4.0) (2026-12-02)
 
 ### Features

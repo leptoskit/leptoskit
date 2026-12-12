@@ -3,7 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import zlib from "node:zlib";
-import { decodeWire, decodeWireSync, encodeWire } from "../../crates/leptoskit_rpc_codegen/src/templates/wire.ts";
+import {
+	decodeWire,
+	decodeWireSync,
+	encodeWire,
+} from "../../crates/leptoskit_rpc_codegen/src/templates/wire.ts";
 
 const optWasmPath = path.resolve(
 	import.meta.dirname,
@@ -70,7 +74,9 @@ function wasmWireToJsonObj(wireBytes: Uint8Array): unknown {
 	const outLen = exports.lkw_last_len();
 	exports.lkw_dealloc(inPtr, wireBytes.length);
 	assert.notEqual(outPtr, 0, "wasm decode failed");
-	const jsonStr = decoder.decode(new Uint8Array(exports.memory.buffer, outPtr, outLen));
+	const jsonStr = decoder.decode(
+		new Uint8Array(exports.memory.buffer, outPtr, outLen),
+	);
 	exports.lkw_dealloc(outPtr, outLen);
 	return JSON.parse(jsonStr);
 }
@@ -78,7 +84,8 @@ function wasmWireToJsonObj(wireBytes: Uint8Array): unknown {
 // Build realistic workloads.
 const sensors = Array.from({ length: 2000 }, (_, i) => ({
 	ts_us: 1_733_500_000_000_000 + i * 10_000,
-	device_id: ["wrist-band-01", "ring-v2-04", "chest-hr-02", "desk-co2-09"][i % 4],
+	device_id:
+		["wrist-band-01", "ring-v2-04", "chest-hr-02", "desk-co2-09"][i % 4],
 	heart_rate: 62 + (i % 18),
 	temp_c: Math.round((36.4 + (i % 15) * 0.05) * 100) / 100,
 	spo2: 98 + (i % 2),
@@ -123,12 +130,36 @@ async function bench(name: string, payload: unknown, iters: number) {
 	const tsEncoded = await encodeWire(payload, "wire");
 
 	// Verify exact equality across ALL paths.
-	assert.deepEqual(decodeWireSync(wireFast), payload, "TS decodeWireSync(fast) mismatch");
-	assert.deepEqual(decodeWireSync(wireLz4), payload, "TS decodeWireSync(lz4) mismatch");
-	assert.deepEqual(await decodeWire(wireDeflate), payload, "TS decodeWire(deflate) mismatch");
-	assert.deepEqual(wasmWireToJsonObj(wireFast), payload, "WASM decode(fast) mismatch");
-	assert.deepEqual(wasmWireToJsonObj(wireLz4), payload, "WASM decode(lz4) mismatch");
-	assert.deepEqual(wasmWireToJsonObj(tsEncoded), payload, "WASM decode(TS-encoded) mismatch");
+	assert.deepEqual(
+		decodeWireSync(wireFast),
+		payload,
+		"TS decodeWireSync(fast) mismatch",
+	);
+	assert.deepEqual(
+		decodeWireSync(wireLz4),
+		payload,
+		"TS decodeWireSync(lz4) mismatch",
+	);
+	assert.deepEqual(
+		await decodeWire(wireDeflate),
+		payload,
+		"TS decodeWire(deflate) mismatch",
+	);
+	assert.deepEqual(
+		wasmWireToJsonObj(wireFast),
+		payload,
+		"WASM decode(fast) mismatch",
+	);
+	assert.deepEqual(
+		wasmWireToJsonObj(wireLz4),
+		payload,
+		"WASM decode(lz4) mismatch",
+	);
+	assert.deepEqual(
+		wasmWireToJsonObj(tsEncoded),
+		payload,
+		"WASM decode(TS-encoded) mismatch",
+	);
 
 	// Warmup (allow V8 TurboFan to tier up all paths evenly)
 	for (let i = 0; i < 40; i++) {
@@ -164,9 +195,15 @@ async function bench(name: string, payload: unknown, iters: number) {
 	console.log(`=== ${name} ===`);
 	console.log(
 		`Wire bytes: JSON=${jsonBytes.length.toLocaleString()} B (gz=${jsonGz.toLocaleString()} B) | ` +
-			`LKW-fast=${wireFast.length.toLocaleString()} B (${(jsonBytes.length / wireFast.length).toFixed(1)}x) | ` +
-			`LKW-LZ4=${wireLz4.length.toLocaleString()} B (${(jsonBytes.length / wireLz4.length).toFixed(1)}x) | ` +
-			`LKW-Deflate=${wireDeflate.length.toLocaleString()} B (${(jsonBytes.length / wireDeflate.length).toFixed(1)}x)`,
+			`LKW-fast=${wireFast.length.toLocaleString()} B (${
+				(jsonBytes.length / wireFast.length).toFixed(1)
+			}x) | ` +
+			`LKW-LZ4=${wireLz4.length.toLocaleString()} B (${
+				(jsonBytes.length / wireLz4.length).toFixed(1)
+			}x) | ` +
+			`LKW-Deflate=${wireDeflate.length.toLocaleString()} B (${
+				(jsonBytes.length / wireDeflate.length).toFixed(1)
+			}x)`,
 	);
 	console.log(
 		`Decode latency (${iters} iters): ` +
@@ -193,7 +230,7 @@ const edgeCases: unknown[] = [
 	9007199254740991,
 	3.14159,
 	"",
-	"héllo 🌍 \"quoted\" \n\t\\",
+	'héllo 🌍 "quoted" \n\t\\',
 	[],
 	[1, 2, 3],
 	[{ a: 1 }, { a: 2, b: "extra" }],
@@ -209,7 +246,10 @@ const edgeCases: unknown[] = [
 			tags: i % 4 === 0 ? [] : ["x", `y${i % 3}`],
 			...(i % 5 === 0 ? { sparse: i * 10 } : {}),
 		})),
-		mixed: Array.from({ length: 12 }, (_, i) => (i % 3 === 0 ? i : i % 3 === 1 ? `s${i}` : i % 2 === 0)),
+		mixed: Array.from(
+			{ length: 12 },
+			(_, i) => (i % 3 === 0 ? i : i % 3 === 1 ? `s${i}` : i % 2 === 0),
+		),
 	},
 ];
 for (const tc of edgeCases) {
@@ -217,10 +257,26 @@ for (const tc of edgeCases) {
 	const wf = wasmJsonToWire(jsonBytes, 0);
 	const wl = wasmJsonToWire(jsonBytes, 1);
 	const tsW = await encodeWire(tc, "wire");
-	assert.deepEqual(decodeWireSync(wf), tc, "edge case TS decode(wasm fast) mismatch");
-	assert.deepEqual(decodeWireSync(wl), tc, "edge case TS decode(wasm lz4) mismatch");
-	assert.deepEqual(wasmWireToJsonObj(wf), tc, "edge case WASM decode(wasm fast) mismatch");
-	assert.deepEqual(wasmWireToJsonObj(wl), tc, "edge case WASM decode(wasm lz4) mismatch");
+	assert.deepEqual(
+		decodeWireSync(wf),
+		tc,
+		"edge case TS decode(wasm fast) mismatch",
+	);
+	assert.deepEqual(
+		decodeWireSync(wl),
+		tc,
+		"edge case TS decode(wasm lz4) mismatch",
+	);
+	assert.deepEqual(
+		wasmWireToJsonObj(wf),
+		tc,
+		"edge case WASM decode(wasm fast) mismatch",
+	);
+	assert.deepEqual(
+		wasmWireToJsonObj(wl),
+		tc,
+		"edge case WASM decode(wasm lz4) mismatch",
+	);
 	assert.deepEqual(
 		wasmWireToJsonObj(tsW),
 		decodeWireSync(tsW),
