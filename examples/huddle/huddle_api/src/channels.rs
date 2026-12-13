@@ -185,13 +185,19 @@ pub async fn remove_member(
 	Ok(())
 }
 
-/// Marks a channel read up to now, for the signed-in person.
+/// Marks the channel read through its latest message for the signed-in person.
 #[rpc::mutation]
 pub async fn read_channel(cx: &rpc::MutationCx, channel: Id<Channel>) -> rpc::Result<()> {
 	let me = crate::me(cx.get())?;
+	let Some(latest) = crate::messages::latest_message_at(cx.tx(), channel).await? else {
+		return Ok(());
+	};
+
 	huddle_db::Membership::update()
-		.filter(|member| member.channel_id.eq(channel) & member.user_id.eq(me))
-		.set(|member| member.last_read_at, leptoskit_db::now())
+		.filter(|member| {
+			member.channel_id.eq(channel) & member.user_id.eq(me) & member.last_read_at.lt(latest)
+		})
+		.set(|member| member.last_read_at, latest)
 		.run(cx.tx())
 		.await?;
 	Ok(())
