@@ -92,11 +92,11 @@ pub(crate) fn stylesheet(config: &LeptoskitConfig) -> Option<String> {
 		properties.insert(ThemeConfig::property_name(key), value.trim());
 	}
 
-	let mut css = String::from(":root {\n");
+	let mut css = String::from(":root{");
 	for (name, value) in properties {
-		let _ = writeln!(css, "\t--{name}: {value};");
+		let _ = write!(css, "--{name}:{value};");
 	}
-	css.push_str("}\n");
+	css.push('}');
 	Some(css)
 }
 
@@ -230,12 +230,9 @@ mc-gap = "1rem"
 "##,
 		);
 		let css = stylesheet(&cfg).expect("stylesheet");
-		assert!(css.contains("--mc-page: #E8EEF4;"), "{css}");
-		assert!(
-			css.contains("--mc-glow: rgba(13, 148, 136, 0.35);"),
-			"{css}"
-		);
-		assert!(css.contains("--mc-gap: 1rem;"), "{css}");
+		assert!(css.contains("--mc-page:#E8EEF4;"), "{css}");
+		assert!(css.contains("--mc-glow:rgba(13, 148, 136, 0.35);"), "{css}");
+		assert!(css.contains("--mc-gap:1rem;"), "{css}");
 
 		let out = tempfile::tempdir().unwrap();
 		std::fs::write(

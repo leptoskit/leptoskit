@@ -168,32 +168,12 @@ fn a_face_that_is_not_a_font_fails_the_build() {
 fn the_web_stylesheet_declares_every_face_and_names_every_family() {
 	assert_eq!(
 		stylesheet(&config(DECLARED)).expect("a stylesheet"),
-		r#"@font-face {
-	font-family: "gentle";
-	src: url("assets/fonts/Gentle%20100%25.otf") format("opentype");
-	font-weight: 300 900;
-	font-style: normal;
-	font-display: swap;
-}
-@font-face {
-	font-family: "Skribble Noto Sketch";
-	src: url("assets/fonts/Sketch.ttf") format("truetype");
-	font-weight: 400;
-	font-style: normal;
-	font-display: swap;
-}
-@font-face {
-	font-family: "Skribble Noto Sketch";
-	src: url("assets/fonts/Sketch-Italic.ttf") format("truetype");
-	font-weight: 400;
-	font-style: italic;
-	font-display: swap;
-}
-:root {
-	--gentle: "gentle", ui-sans-serif, system-ui, sans-serif;
-	--hand: "Skribble Noto Sketch", ui-sans-serif, system-ui, sans-serif;
-}
-"#
+		concat!(
+			r#"@font-face{font-family:"gentle";src:url("assets/fonts/Gentle%20100%25.otf") format("opentype");font-weight:300 900;font-style:normal;font-display:swap;}"#,
+			r#"@font-face{font-family:"Skribble Noto Sketch";src:url("assets/fonts/Sketch.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}"#,
+			r#"@font-face{font-family:"Skribble Noto Sketch";src:url("assets/fonts/Sketch-Italic.ttf") format("truetype");font-weight:400;font-style:italic;font-display:swap;}"#,
+			r#":root{--gentle:"gentle",ui-sans-serif,system-ui,sans-serif;--hand:"Skribble Noto Sketch",ui-sans-serif,system-ui,sans-serif;}"#,
+		)
 	);
 }
 

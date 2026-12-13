@@ -241,6 +241,119 @@ fn recent_set(classes: &str) -> usize {
 	((mixed >> (u32::BITS - RECENT_BITS)) as usize) << 1
 }
 
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+))]
+crate::local::local! {
+	/// Raw class strings cached by release Wasm guests so repeated renders
+	/// share one `Arc` and hit `Arc::ptr_eq` without linking the Tailwind parser.
+	static RAW_GUEST: std::cell::RefCell<RawGuestCache> =
+		std::cell::RefCell::new(RawGuestCache::new());
+}
+
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+))]
+struct RawGuestCache {
+	by_text: std::collections::HashMap<Rc<str>, Tailwind, crate::hash::FastHash>,
+	recent: [Option<(Rc<str>, Tailwind)>; 2 << RECENT_BITS],
+}
+
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+))]
+impl RawGuestCache {
+	const fn new() -> Self {
+		Self {
+			by_text: std::collections::HashMap::with_hasher(crate::hash::FastHash::new()),
+			recent: [const { None }; 2 << RECENT_BITS],
+		}
+	}
+
+	fn get(&mut self, classes: &str) -> Option<Tailwind> {
+		let set = recent_set(classes);
+
+		for slot in &self.recent[set..set + 2] {
+			if let Some((text, cached)) = slot
+				&& **text == *classes
+			{
+				return Some(cached.clone());
+			}
+		}
+
+		let (text, cached) = self.by_text.get_key_value(classes)?;
+		let cached = cached.clone();
+		let text = Rc::clone(text);
+		self.remember(set, (text, cached.clone()));
+		Some(cached)
+	}
+
+	fn insert(&mut self, classes: &str, value: &Tailwind) {
+		if self.by_text.len() >= PARSED_LIMIT {
+			self.by_text.clear();
+		}
+
+		let text: Rc<str> = classes.into();
+		self.remember(recent_set(classes), (Rc::clone(&text), value.clone()));
+		self.by_text.insert(text, value.clone());
+	}
+
+	fn remember(&mut self, set: usize, entry: (Rc<str>, Tailwind)) {
+		let newer = self.recent[set].replace(entry);
+		self.recent[set + 1] = newer;
+	}
+}
+
+/// Whether any whitespace-separated token is an `overflow*-scroll` utility
+/// (with any variant prefix or `!` marker), without running the full parser.
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+))]
+fn tokens_may_scroll(classes: &str) -> bool {
+	classes.split_whitespace().any(|token| {
+		let utility = token.rsplit_once(':').map_or(token, |(_, tail)| tail);
+		let utility = utility.strip_prefix('!').unwrap_or(utility);
+		let utility = utility.strip_suffix('!').unwrap_or(utility);
+		matches!(
+			utility,
+			"overflow-scroll" | "overflow-x-scroll" | "overflow-y-scroll"
+		)
+	})
+}
+
+/// First class token carrying an `active:` variant outside `[...]`, without
+/// running the full parser.
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+))]
+fn find_active_token(classes: &str) -> Option<&str> {
+	classes.split_whitespace().find(|token| {
+		let mut bracket = false;
+		let mut start = 0;
+
+		for (index, ch) in token.char_indices() {
+			match ch {
+				'[' => bracket = true,
+				']' => bracket = false,
+				':' if !bracket => {
+					if &token[start..index] == "active" {
+						return true;
+					}
+					start = index + 1;
+				}
+				_ => {}
+			}
+		}
+
+		false
+	})
+}
+
 const FLAG_ACTIVE: u8 = 1 << 0;
 const FLAG_STARTING: u8 = 1 << 1;
 const FLAG_MAY_SCROLL: u8 = 1 << 2;
@@ -248,6 +361,13 @@ const FLAG_VIEWPORT: u8 = 1 << 3;
 const FLAG_SAFE_AREA: u8 = 1 << 4;
 const FLAG_DARK: u8 = 1 << 5;
 const FLAG_ARRANGES: u8 = 1 << 6;
+/// Raw class string stored by a release Wasm guest without running the
+/// Tailwind parser (the native host parses and validates the wire string).
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+))]
+const FLAG_RAW: u8 = 1 << 7;
 
 #[derive(Debug, PartialEq)]
 struct TailwindInner {
@@ -265,6 +385,12 @@ struct TailwindInner {
 pub struct Tailwind(Option<Arc<TailwindInner>>);
 
 impl Tailwind {
+	/// Whether this holds no classes.
+	#[inline]
+	pub(crate) const fn is_empty(&self) -> bool {
+		self.0.is_none()
+	}
+
 	/// Whether this holds no parsed classes, so dropping it frees nothing.
 	#[cfg(any(target_arch = "wasm32", test))]
 	pub(crate) const fn owns_nothing(&self) -> bool {
@@ -445,6 +571,43 @@ impl Tailwind {
 		}))))
 	}
 
+	/// Stores a raw class string for release Wasm guests without running the
+	/// full Tailwind parser (the native host parses and validates the wire
+	/// string on commit).
+	#[cfg(any(
+		test,
+		all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+	))]
+	pub(crate) fn from_guest_raw(classes: &str) -> Self {
+		if classes.trim().is_empty() {
+			return Self::default();
+		}
+
+		if let Some(cached) = RAW_GUEST.with_borrow_mut(|cache| cache.get(classes)) {
+			return cached;
+		}
+
+		let mut flags = FLAG_RAW;
+		if tokens_may_scroll(classes) {
+			flags |= FLAG_MAY_SCROLL;
+		}
+		if find_active_token(classes).is_some() {
+			flags |= FLAG_ACTIVE;
+		}
+
+		let raw = Self(Some(Arc::new(TailwindInner {
+			classes: classes.into(),
+			rules: Box::default(),
+			flags,
+		})));
+
+		if classes.len() <= PARSED_MAX_BYTES {
+			RAW_GUEST.with_borrow_mut(|cache| cache.insert(classes, &raw));
+		}
+
+		raw
+	}
+
 	/// The normalized class attribute, with duplicate tokens removed.
 	#[inline]
 	pub fn classes(&self) -> &str {
@@ -457,6 +620,14 @@ impl Tailwind {
 	#[must_use]
 	pub fn arranges_children(&self) -> bool {
 		self.0.as_deref().is_some_and(|inner| {
+			#[cfg(any(
+				test,
+				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+			))]
+			if inner.flags & FLAG_RAW != 0 {
+				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.arranges_children());
+			}
+
 			inner
 				.rules
 				.iter()
@@ -501,6 +672,14 @@ impl Tailwind {
 			return None;
 		}
 
+		#[cfg(any(
+			test,
+			all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+		))]
+		if inner.flags & FLAG_RAW != 0 {
+			return find_active_token(&inner.classes);
+		}
+
 		inner
 			.rules
 			.iter()
@@ -522,17 +701,31 @@ impl Tailwind {
 	/// Whether any rule or length depends on `StyleContext::viewport`.
 	#[inline]
 	pub(crate) fn uses_viewport(&self) -> bool {
-		self.0
-			.as_deref()
-			.is_some_and(|inner| inner.flags & FLAG_VIEWPORT != 0)
+		self.0.as_deref().is_some_and(|inner| {
+			#[cfg(any(
+				test,
+				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+			))]
+			if inner.flags & FLAG_RAW != 0 {
+				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_viewport());
+			}
+			inner.flags & FLAG_VIEWPORT != 0
+		})
 	}
 
 	/// Whether any declaration depends on `StyleContext::safe_area`.
 	#[inline]
 	pub(crate) fn uses_safe_area(&self) -> bool {
-		self.0
-			.as_deref()
-			.is_some_and(|inner| inner.flags & FLAG_SAFE_AREA != 0)
+		self.0.as_deref().is_some_and(|inner| {
+			#[cfg(any(
+				test,
+				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+			))]
+			if inner.flags & FLAG_RAW != 0 {
+				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_safe_area());
+			}
+			inner.flags & FLAG_SAFE_AREA != 0
+		})
 	}
 
 	/// Whether any rule, at any breakpoint or state, sets how the element
@@ -540,17 +733,31 @@ impl Tailwind {
 	/// property.
 	#[inline]
 	pub fn arranges(&self) -> bool {
-		self.0
-			.as_deref()
-			.is_some_and(|inner| inner.flags & FLAG_ARRANGES != 0)
+		self.0.as_deref().is_some_and(|inner| {
+			#[cfg(any(
+				test,
+				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+			))]
+			if inner.flags & FLAG_RAW != 0 {
+				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.arranges());
+			}
+			inner.flags & FLAG_ARRANGES != 0
+		})
 	}
 
 	/// Whether any rule depends on `StyleContext::dark`.
 	#[inline]
 	pub(crate) fn uses_dark(&self) -> bool {
-		self.0
-			.as_deref()
-			.is_some_and(|inner| inner.flags & FLAG_DARK != 0)
+		self.0.as_deref().is_some_and(|inner| {
+			#[cfg(any(
+				test,
+				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+			))]
+			if inner.flags & FLAG_RAW != 0 {
+				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_dark());
+			}
+			inner.flags & FLAG_DARK != 0
+		})
 	}
 
 	/// Applies active declarations over the supplied base style and props.
@@ -562,6 +769,19 @@ impl Tailwind {
 			props.sanitize_motion();
 			return;
 		};
+
+		#[cfg(any(
+			test,
+			all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+		))]
+		if inner.flags & FLAG_RAW != 0 {
+			if let Ok(parsed) = Self::parse(&inner.classes) {
+				parsed.apply(style, props, context);
+			} else {
+				props.sanitize_motion();
+			}
+			return;
+		}
 
 		for rule in &inner.rules {
 			if rule.conditions.active(context) {
@@ -666,6 +886,16 @@ impl Tailwind {
 		let Some(inner) = self.0.as_deref() else {
 			return String::new();
 		};
+
+		#[cfg(any(
+			test,
+			all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+		))]
+		if inner.flags & FLAG_RAW != 0 {
+			return Self::parse(&inner.classes)
+				.map_or_else(|_| String::new(), |parsed| parsed.stylesheet(scope));
+		}
+
 		let mut css = String::new();
 
 		for rule in &inner.rules {
@@ -1040,6 +1270,14 @@ impl Tailwind {
 		let Some(inner) = self.0.as_deref() else {
 			return Vec::new();
 		};
+		#[cfg(any(
+			test,
+			all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+		))]
+		if inner.flags & FLAG_RAW != 0 {
+			return Self::parse(&inner.classes)
+				.map_or_else(|_| Vec::new(), |parsed| parsed.explain(context));
+		}
 		inner
 			.rules
 			.iter()
@@ -1090,10 +1328,14 @@ fn variant(conditions: &Conditions) -> Option<String> {
 mod cache_tests {
 	use std::sync::Arc;
 
+	use leptoskit_yoga::Style;
+
 	use super::PARSED;
 	use super::PARSED_MAX_BYTES;
+	use super::StyleContext;
 	use super::Tailwind;
 	use super::recent_set;
+	use crate::NativeProps;
 
 	#[test]
 	fn long_class_strings_parse_without_being_retained() {
@@ -1132,6 +1374,42 @@ mod cache_tests {
 		assert!(matches!((&first.0, &again.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b)));
 		// Short strings hash by every byte.
 		assert_ne!(recent_set("p-1"), recent_set("p-2"));
+	}
+
+	#[test]
+	fn guest_raw_caches_arc_and_preserves_flags_and_fallbacks() {
+		assert!(Tailwind::from_guest_raw("").is_empty());
+		assert!(Tailwind::from_guest_raw("   \t\n ").is_empty());
+
+		let raw =
+			Tailwind::from_guest_raw("flex-row gap-2 md:overflow-scroll dark:active:opacity-50");
+		let again = Tailwind::from_guest_raw(&String::from(
+			"flex-row gap-2 md:overflow-scroll dark:active:opacity-50",
+		));
+		assert!(raw.same_classes(&again));
+		assert!(matches!((&raw.0, &again.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b)));
+
+		assert!(raw.may_scroll());
+		assert_eq!(raw.active_class(), Some("dark:active:opacity-50"));
+		assert!(raw.arranges());
+		assert!(raw.arranges_children());
+		assert!(raw.uses_viewport());
+		assert!(raw.uses_dark());
+		assert!(!raw.uses_safe_area());
+
+		let plain = Tailwind::from_guest_raw("p-4 bg-[rgb(1,2,3)] !overflow-y-scroll");
+		assert!(plain.may_scroll());
+		assert_eq!(plain.active_class(), None);
+
+		let non_scroll = Tailwind::from_guest_raw("pt-safe overflow-hidden p-4");
+		assert!(!non_scroll.may_scroll());
+		assert!(non_scroll.uses_safe_area());
+		assert!(!non_scroll.css().is_empty());
+
+		let mut style = Style::default();
+		let mut props = NativeProps::default();
+		non_scroll.apply(&mut style, &mut props, &StyleContext::default());
+		assert_eq!(style.overflow, leptoskit_yoga::Overflow::Hidden);
 	}
 }
 

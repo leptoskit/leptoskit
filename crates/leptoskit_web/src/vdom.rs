@@ -415,6 +415,7 @@ pub(crate) fn compile_scoped(
 	kept: Option<&KeptNodes<'_>>,
 ) -> ScopedTree {
 	element.expand_regions();
+	#[cfg(debug_assertions)]
 	element
 		.validate()
 		.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
@@ -1788,8 +1789,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			}
 
 			let attrs = diff_attrs(&a.attrs, &b.attrs);
-			let props = b.props.clone();
-			let props_changed = a.props != b.props || !b.props.is_empty();
+			let props_changed = a.props != b.props;
 			let update_listeners = !same_handlers(a.handlers.as_ref(), b.handlers.as_ref())
 				|| !same_handler_chain(&a.control_chain, &b.control_chain)
 				|| !same_scroll_chain(a.scroll_chain.as_deref(), b.scroll_chain.as_deref())
@@ -1811,7 +1811,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 
 			Some(NodePatch::PatchElement {
 				attrs,
-				props,
+				props: b.props.clone(),
 				update_listeners,
 				new_handlers: b.handlers.clone(),
 				new_control_chain: b.control_chain.clone(),
@@ -1829,14 +1829,26 @@ fn diff_attrs(
 	old: &[(Cow<'static, str>, Option<String>)],
 	new: &[(Cow<'static, str>, Option<String>)],
 ) -> Vec<AttrPatch> {
+	if old == new {
+		return Vec::new();
+	}
+	if old.len() == new.len() && old.iter().zip(new).all(|((k1, _), (k2, _))| k1 == k2) {
+		let mut patches = Vec::new();
+		for ((name, old_val), (_, new_val)) in old.iter().zip(new) {
+			if old_val != new_val {
+				patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
+			}
+		}
+		return patches;
+	}
 	let mut patches = Vec::new();
 	for (name, old_val) in old {
-		if !new.iter().any(|(k, _)| k == name) {
-			patches.push(AttrPatch::Remove(name.clone()));
-		} else if let Some((_, new_val)) = new.iter().find(|(k, _)| k == name)
-			&& new_val != old_val
-		{
-			patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
+		match new.iter().find(|(k, _)| k == name) {
+			None => patches.push(AttrPatch::Remove(name.clone())),
+			Some((_, new_val)) if new_val != old_val => {
+				patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
+			}
+			Some(_) => {}
 		}
 	}
 	for (name, new_val) in new {

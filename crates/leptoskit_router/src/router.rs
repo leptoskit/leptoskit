@@ -135,7 +135,7 @@ where
 
 	/// Goes to `to`, keeping the current route to come back to. Navigating to
 	/// the current route does nothing.
-	#[track_caller]
+	#[cfg_attr(debug_assertions, track_caller)]
 	pub fn navigate(&self, to: impl Into<R>) {
 		let to = to.into();
 		let current = self.inner.current.get_untracked();
@@ -155,11 +155,15 @@ where
 			History::Browser(browser) => browser.push(&to.href()),
 		}
 
+		#[cfg(debug_assertions)]
+		let caller = Some(std::panic::Location::caller());
+		#[cfg(not(debug_assertions))]
+		let caller = None;
 		leptoskit_reactive::flight_recorder::record(
 			leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
 			leptoskit_reactive::graph::current_tx(),
 			Some(self.inner.current.id()),
-			Some(std::panic::Location::caller()),
+			caller,
 			None,
 		);
 		self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);
@@ -168,7 +172,7 @@ where
 
 	/// Goes to `to` in place of the current route, which back will not
 	/// return to.
-	#[track_caller]
+	#[cfg_attr(debug_assertions, track_caller)]
 	pub fn replace(&self, to: impl Into<R>) {
 		let to = to.into();
 
@@ -177,11 +181,15 @@ where
 			browser.replace(&to.href());
 		}
 
+		#[cfg(debug_assertions)]
+		let caller = Some(std::panic::Location::caller());
+		#[cfg(not(debug_assertions))]
+		let caller = None;
 		leptoskit_reactive::flight_recorder::record(
 			leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
 			leptoskit_reactive::graph::current_tx(),
 			Some(self.inner.current.id()),
-			Some(std::panic::Location::caller()),
+			caller,
 			None,
 		);
 		self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);
@@ -203,8 +211,13 @@ where
 	/// Returns to the previous route, and says whether there was one. In a
 	/// browser this is the back button: the route changes when the browser
 	/// reports it, a moment later.
-	#[track_caller]
+	#[cfg_attr(debug_assertions, track_caller)]
 	pub fn back(&self) -> bool {
+		#[cfg(debug_assertions)]
+		let caller = Some(std::panic::Location::caller());
+		#[cfg(not(debug_assertions))]
+		let caller = None;
+
 		match &self.inner.history {
 			History::Memory(earlier) => {
 				let previous = earlier.lock().unwrap_or_else(PoisonError::into_inner).pop();
@@ -213,7 +226,7 @@ where
 						leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
 						leptoskit_reactive::graph::current_tx(),
 						Some(self.inner.current.id()),
-						Some(std::panic::Location::caller()),
+						caller,
 						None,
 					);
 					self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);
@@ -228,7 +241,7 @@ where
 						leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
 						leptoskit_reactive::graph::current_tx(),
 						Some(self.inner.current.id()),
-						Some(std::panic::Location::caller()),
+						caller,
 						None,
 					);
 					self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);

@@ -5,6 +5,7 @@ use core::fmt;
 use core::panic::Location;
 use core::sync::atomic::AtomicU64;
 use core::sync::atomic::Ordering;
+use std::borrow::Cow;
 
 static NEXT_NODE_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_OWNER_ID: AtomicU64 = AtomicU64::new(1);
@@ -165,7 +166,7 @@ impl fmt::Display for NodeKind {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SourceSite {
 	/// Source file path reported by `Location::file`.
-	pub file: String,
+	pub file: Cow<'static, str>,
 	/// One-based line number.
 	pub line: u32,
 	/// One-based column number.
@@ -173,13 +174,23 @@ pub struct SourceSite {
 }
 
 impl SourceSite {
-	/// Converts a static `Location` into an owned `SourceSite`.
+	/// Converts a static `Location` into a `SourceSite` without allocating.
 	#[must_use]
-	pub fn from_location(location: &Location<'_>) -> Self {
+	pub const fn from_location(location: &Location<'static>) -> Self {
 		Self {
-			file: location.file().to_owned(),
+			file: Cow::Borrowed(location.file()),
 			line: location.line(),
 			column: location.column(),
+		}
+	}
+
+	/// Placeholder site used when `diagnostics` source capture is disabled.
+	#[must_use]
+	pub const fn unknown() -> Self {
+		Self {
+			file: Cow::Borrowed(""),
+			line: 0,
+			column: 0,
 		}
 	}
 }
@@ -188,4 +199,24 @@ impl fmt::Display for SourceSite {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(f, "{}:{}:{}", self.file, self.line, self.column)
 	}
+}
+
+/// Captures the caller's static [`Location`] when `diagnostics` (or unit tests)
+/// are enabled; returns `None` in lean production builds so no `Location`
+/// metadata or `#[track_caller]` argument is emitted.
+#[cfg(any(test, feature = "diagnostics"))]
+#[allow(clippy::unnecessary_wraps)]
+#[track_caller]
+#[inline]
+#[must_use]
+pub(crate) fn caller_location() -> Option<&'static Location<'static>> {
+	Some(Location::caller())
+}
+
+/// Returns `None` when `diagnostics` source capture is disabled.
+#[cfg(not(any(test, feature = "diagnostics")))]
+#[inline]
+#[must_use]
+pub(crate) const fn caller_location() -> Option<&'static Location<'static>> {
+	None
 }

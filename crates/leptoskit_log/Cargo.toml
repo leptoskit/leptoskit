@@ -16,7 +16,7 @@ description = "Where leptoskit's own records go on each platform: logcat, os_log
 # also `wasm32`, but has no console: only the web renderer turns this on.
 web = ["dep:wasm-bindgen", "dep:web-sys"]
 # `capture`, a sink that keeps records in memory for tests to read.
-testing = []
+testing = ["leptoskit_reactive/diagnostics"]
 
 [dependencies]
 leptoskit_reactive = { workspace = true }

@@ -53,7 +53,7 @@ leptoskit_form = { workspace = true, optional = true }
 leptoskit_native = { workspace = true, optional = true, features = ["devtools"] }
 leptoskit_plugin_devtools = { workspace = true, optional = true }
 leptoskit_query = { workspace = true, optional = true }
-leptoskit_reactive = { workspace = true }
+leptoskit_reactive = { workspace = true, features = ["diagnostics"] }
 leptoskit_router = { workspace = true }
 leptoskit_rpc = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }

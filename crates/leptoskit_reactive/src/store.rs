@@ -21,6 +21,7 @@ use std::sync::Arc;
 use crate::graph;
 use crate::id::NodeId;
 use crate::id::NodeKind;
+use crate::id::caller_location;
 use crate::observer;
 use crate::owner::ArenaKey;
 use crate::owner::arena_defined_at;
@@ -52,16 +53,22 @@ struct FieldTriggers {
 }
 
 impl FieldTriggers {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self, path: &[usize]) {
 		let trigger = {
 			let mut map = self.triggers.lock();
-			map.entry(path.to_vec()).or_default().clone()
+			if let Some(trigger) = map.get(path) {
+				trigger.clone()
+			} else {
+				let trigger = ArcTrigger::new();
+				map.insert(path.to_vec(), trigger.clone());
+				trigger
+			}
 		};
 		trigger.track();
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify_path(&self, path: &[usize]) {
 		let to_notify: Vec<ArcTrigger> = {
 			let map = self.triggers.lock();
@@ -82,7 +89,7 @@ impl FieldTriggers {
 		});
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify_paths(&self, paths: &[StorePath]) {
 		if paths.is_empty() {
 			return;
@@ -264,16 +271,16 @@ impl<T> Clone for ArcStore<T> {
 
 impl<T: Send + Sync + 'static> ArcStore<T> {
 	/// Creates a new reference-counted store holding `value`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new(value: T) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
-		observer::emit_created(id, NodeKind::Store, Some(loc), None);
+		let loc = caller_location();
+		observer::emit_created(id, NodeKind::Store, loc, None);
 		Self {
 			inner: Arc::new(StoreInner {
 				id,
-				defined_at: Some(loc),
+				defined_at: loc,
 				value: RwLock::new(value),
 				triggers: FieldTriggers::default(),
 			}),
@@ -309,7 +316,7 @@ impl<T: Send + Sync + 'static> ArcStore<T> {
 
 	/// Diffs `next` against the current store value, notifying only changed
 	/// field paths.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn patch(&self, next: T)
 	where
 		T: PatchField,
@@ -325,7 +332,7 @@ impl<T: Send + Sync + 'static> ArcStore<T> {
 }
 
 impl<T: Default + Send + Sync + 'static> Default for ArcStore<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn default() -> Self {
 		Self::new(T::default())
 	}
@@ -353,11 +360,11 @@ pub trait StoreAccess: Clone + Send + Sync + 'static {
 	type Value: Send + Sync + 'static;
 
 	/// Tracks reads on `path`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track_path(&self, path: &[usize]);
 
 	/// Notifies writes on `path`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify_path(&self, path: &[usize]);
 
 	/// Borrows the current level immutably, returning `None` if disposed.
@@ -367,7 +374,7 @@ pub trait StoreAccess: Clone + Send + Sync + 'static {
 	fn try_write_level<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U>;
 
 	/// Panics with causal provenance when disposed.
-	fn panic_disposed(&self, op: &str, loc: &'static Location<'static>) -> !;
+	fn panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> !;
 
 	/// Appends this level's path prefix onto `out`.
 	fn extend_path(&self, out: &mut StorePath);
@@ -376,12 +383,12 @@ pub trait StoreAccess: Clone + Send + Sync + 'static {
 impl<T: Send + Sync + 'static> StoreAccess for ArcStore<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track_path(&self, path: &[usize]) {
 		self.inner.triggers.track(path);
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify_path(&self, path: &[usize]) {
 		self.inner.triggers.notify_path(path);
 	}
@@ -394,22 +401,25 @@ impl<T: Send + Sync + 'static> StoreAccess for ArcStore<T> {
 		Some(fun(&mut self.inner.value.write()))
 	}
 
-	fn panic_disposed(&self, op: &str, loc: &'static Location<'static>) -> ! {
-		unreachable!("ArcStore is never arena-disposed ({op} at {loc})")
+	fn panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> ! {
+		match loc {
+			Some(loc) => unreachable!("ArcStore is never arena-disposed ({op} at {loc})"),
+			None => unreachable!("ArcStore is never arena-disposed ({op})"),
+		}
 	}
 
 	fn extend_path(&self, _out: &mut StorePath) {}
 }
 
 impl<T: Send + Sync + 'static> Track for ArcStore<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		self.track_path(&[]);
 	}
 }
 
 impl<T: Send + Sync + 'static> Notify for ArcStore<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
 		self.notify_path(&[]);
 	}
@@ -422,7 +432,7 @@ impl<T: Send + Sync + 'static> WithUntracked for ArcStore<T> {
 		self.try_read_level(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		fun(&self.inner.value.read_recursive())
 	}
@@ -431,13 +441,13 @@ impl<T: Send + Sync + 'static> WithUntracked for ArcStore<T> {
 impl<T: Send + Sync + 'static> With for ArcStore<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		self.track();
 		self.try_read_level(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		self.track();
 		fun(&self.inner.value.read_recursive())
@@ -451,7 +461,7 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcStore<T> {
 		self.try_with_untracked(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		self.with_untracked(Clone::clone)
 	}
@@ -460,12 +470,12 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcStore<T> {
 impl<T: Clone + Send + Sync + 'static> Get for ArcStore<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		self.try_with(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		self.with(Clone::clone)
 	}
@@ -474,7 +484,7 @@ impl<T: Clone + Send + Sync + 'static> Get for ArcStore<T> {
 impl<T: Send + Sync + 'static> Set for ArcStore<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value) {
 		let prev = {
 			let mut guard = self.inner.value.write();
@@ -484,7 +494,7 @@ impl<T: Send + Sync + 'static> Set for ArcStore<T> {
 		self.notify_path(&[]);
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		self.set(value);
 		None
@@ -494,7 +504,7 @@ impl<T: Send + Sync + 'static> Set for ArcStore<T> {
 impl<T: Send + Sync + 'static> Update for ArcStore<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
 		{
 			let mut guard = self.inner.value.write();
@@ -503,7 +513,7 @@ impl<T: Send + Sync + 'static> Update for ArcStore<T> {
 		self.notify_path(&[]);
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let out = {
 			let mut guard = self.inner.value.write();
@@ -513,7 +523,7 @@ impl<T: Send + Sync + 'static> Update for ArcStore<T> {
 		Some(out)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let changed = {
 			let mut guard = self.inner.value.write();
@@ -543,18 +553,18 @@ impl<T: 'static> Copy for Store<T> {}
 
 impl<T: Send + Sync + 'static> Store<T> {
 	/// Creates a new arena-owned store under the current [`crate::Owner`].
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new(value: T) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
+		let loc = caller_location();
 		let inner = Arc::new(StoreInner {
 			id,
-			defined_at: Some(loc),
+			defined_at: loc,
 			value: RwLock::new(value),
 			triggers: FieldTriggers::default(),
 		});
-		let key = arena_insert(id, NodeKind::Store, Some(loc), inner);
+		let key = arena_insert(id, NodeKind::Store, loc, inner);
 		Self {
 			key,
 			_marker: PhantomData,
@@ -590,7 +600,7 @@ impl<T: Send + Sync + 'static> Store<T> {
 
 	/// Diffs `next` against the current store value, notifying only changed
 	/// field paths.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn patch(&self, next: T)
 	where
 		T: PatchField,
@@ -609,7 +619,7 @@ impl<T: Send + Sync + 'static> Store<T> {
 }
 
 impl<T: Default + Send + Sync + 'static> Default for Store<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn default() -> Self {
 		Self::new(T::default())
 	}
@@ -632,14 +642,14 @@ impl<T: 'static> DefinedAt for Store<T> {
 impl<T: Send + Sync + 'static> StoreAccess for Store<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track_path(&self, path: &[usize]) {
 		if let Some(inner) = arena_get::<StoreInner<T>>(self.key) {
 			inner.triggers.track(path);
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify_path(&self, path: &[usize]) {
 		if let Some(inner) = arena_get::<StoreInner<T>>(self.key) {
 			inner.triggers.notify_path(path);
@@ -658,7 +668,7 @@ impl<T: Send + Sync + 'static> StoreAccess for Store<T> {
 		Some(fun(&mut guard))
 	}
 
-	fn panic_disposed(&self, op: &str, loc: &'static Location<'static>) -> ! {
+	fn panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> ! {
 		panic_use_after_dispose(self.key, NodeKind::Store, op, loc)
 	}
 
@@ -666,14 +676,14 @@ impl<T: Send + Sync + 'static> StoreAccess for Store<T> {
 }
 
 impl<T: Send + Sync + 'static> Track for Store<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		self.track_path(&[]);
 	}
 }
 
 impl<T: Send + Sync + 'static> Notify for Store<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
 		self.notify_path(&[]);
 	}
@@ -686,10 +696,10 @@ impl<T: Send + Sync + 'static> WithUntracked for Store<T> {
 		self.try_read_level(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(out) = self.try_read_level(fun) else {
-			self.panic_disposed("with_untracked", Location::caller());
+			self.panic_disposed("with_untracked", caller_location());
 		};
 		out
 	}
@@ -698,16 +708,16 @@ impl<T: Send + Sync + 'static> WithUntracked for Store<T> {
 impl<T: Send + Sync + 'static> With for Store<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		self.track();
 		self.try_read_level(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(out) = self.try_with(fun) else {
-			self.panic_disposed("with", Location::caller());
+			self.panic_disposed("with", caller_location());
 		};
 		out
 	}
@@ -720,7 +730,7 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for Store<T> {
 		self.try_with_untracked(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		self.with_untracked(Clone::clone)
 	}
@@ -729,12 +739,12 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for Store<T> {
 impl<T: Clone + Send + Sync + 'static> Get for Store<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		self.try_with(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		self.with(Clone::clone)
 	}
@@ -743,7 +753,7 @@ impl<T: Clone + Send + Sync + 'static> Get for Store<T> {
 impl<T: Send + Sync + 'static> Set for Store<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value) {
 		if let Some(prev) = self.try_write_level(|slot| mem::replace(slot, value)) {
 			drop(prev);
@@ -751,7 +761,7 @@ impl<T: Send + Sync + 'static> Set for Store<T> {
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		let mut value = Some(value);
 		if let Some(prev) = self.try_write_level(|slot| mem::replace(slot, value.take().unwrap())) {
@@ -767,21 +777,21 @@ impl<T: Send + Sync + 'static> Set for Store<T> {
 impl<T: Send + Sync + 'static> Update for Store<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
 		if self.try_write_level(fun).is_some() {
 			self.notify_path(&[]);
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let out = self.try_write_level(fun)?;
 		self.notify_path(&[]);
 		Some(out)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let changed = self.try_write_level(fun).unwrap_or(false);
 		if changed {
@@ -792,7 +802,7 @@ impl<T: Send + Sync + 'static> Update for Store<T> {
 }
 
 impl<T: 'static> Dispose for Store<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self) {
 		arena_dispose(self.key);
 	}
@@ -875,7 +885,7 @@ where
 
 	/// Diffs `next` against this subfield's value and notifies only changed
 	/// nested paths.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn patch(&self, next: T)
 	where
 		T: PatchField,
@@ -905,12 +915,12 @@ where
 {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track_path(&self, path: &[usize]) {
 		self.inner.track_path(path);
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify_path(&self, path: &[usize]) {
 		self.inner.notify_path(path);
 	}
@@ -923,7 +933,7 @@ where
 		self.inner.try_write_level(|prev| fun((self.write)(prev)))
 	}
 
-	fn panic_disposed(&self, op: &str, loc: &'static Location<'static>) -> ! {
+	fn panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> ! {
 		self.inner.panic_disposed(op, loc)
 	}
 
@@ -941,7 +951,7 @@ where
 	Read: Fn(&Prev) -> &T + Clone + Send + Sync + 'static,
 	Write: Fn(&mut Prev) -> &mut T + Clone + Send + Sync + 'static,
 {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		let path = self.full_path();
 		self.inner.track_path(&path);
@@ -956,7 +966,7 @@ where
 	Read: Fn(&Prev) -> &T + Clone + Send + Sync + 'static,
 	Write: Fn(&mut Prev) -> &mut T + Clone + Send + Sync + 'static,
 {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
 		let path = self.full_path();
 		self.inner.notify_path(&path);
@@ -977,10 +987,10 @@ where
 		self.try_read_level(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(out) = self.try_read_level(fun) else {
-			self.panic_disposed("with_untracked", Location::caller());
+			self.panic_disposed("with_untracked", caller_location());
 		};
 		out
 	}
@@ -996,16 +1006,16 @@ where
 {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		self.track();
 		self.try_read_level(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(out) = self.try_with(fun) else {
-			self.panic_disposed("with", Location::caller());
+			self.panic_disposed("with", caller_location());
 		};
 		out
 	}
@@ -1025,7 +1035,7 @@ where
 		self.try_with_untracked(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		self.with_untracked(Clone::clone)
 	}
@@ -1041,12 +1051,12 @@ where
 {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		self.try_with(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		self.with(Clone::clone)
 	}
@@ -1062,7 +1072,7 @@ where
 {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value) {
 		if let Some(prev) = self.try_write_level(|slot| mem::replace(slot, value)) {
 			drop(prev);
@@ -1070,7 +1080,7 @@ where
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		let mut value = Some(value);
 		if let Some(prev) = self.try_write_level(|slot| mem::replace(slot, value.take().unwrap())) {
@@ -1093,21 +1103,21 @@ where
 {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
 		if self.try_write_level(fun).is_some() {
 			self.notify();
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let out = self.try_write_level(fun)?;
 		self.notify();
 		Some(out)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let changed = self.try_write_level(fun).unwrap_or(false);
 		if changed {
@@ -1122,7 +1132,7 @@ trait DynField<T>: Send + Sync {
 	fn dyn_notify(&self);
 	fn dyn_try_read(&self, fun: &mut dyn FnMut(&T)) -> bool;
 	fn dyn_try_write(&self, fun: &mut dyn FnMut(&mut T)) -> bool;
-	fn dyn_panic_disposed(&self, op: &str, loc: &'static Location<'static>) -> !;
+	fn dyn_panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> !;
 }
 
 impl<S> DynField<S::Value> for S
@@ -1130,12 +1140,12 @@ where
 	S: StoreAccess + Track + Notify + Send + Sync + 'static,
 	S::Value: Send + Sync + 'static,
 {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dyn_track(&self) {
 		Track::track(self);
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dyn_notify(&self) {
 		Notify::notify(self);
 	}
@@ -1148,7 +1158,7 @@ where
 		self.try_write_level(|value| fun(value)).is_some()
 	}
 
-	fn dyn_panic_disposed(&self, op: &str, loc: &'static Location<'static>) -> ! {
+	fn dyn_panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> ! {
 		StoreAccess::panic_disposed(self, op, loc)
 	}
 }
@@ -1212,14 +1222,14 @@ impl<T: Send + Sync + 'static> From<Store<T>> for ArcField<T> {
 }
 
 impl<T: Send + Sync + 'static> Track for ArcField<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		self.inner.dyn_track();
 	}
 }
 
 impl<T: Send + Sync + 'static> Notify for ArcField<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
 		self.inner.dyn_notify();
 	}
@@ -1239,11 +1249,11 @@ impl<T: Send + Sync + 'static> WithUntracked for ArcField<T> {
 		out
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(out) = self.try_with_untracked(fun) else {
 			self.inner
-				.dyn_panic_disposed("with_untracked", Location::caller());
+				.dyn_panic_disposed("with_untracked", caller_location());
 		};
 		out
 	}
@@ -1252,16 +1262,16 @@ impl<T: Send + Sync + 'static> WithUntracked for ArcField<T> {
 impl<T: Send + Sync + 'static> With for ArcField<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		self.inner.dyn_track();
 		self.try_with_untracked(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(out) = self.try_with(fun) else {
-			self.inner.dyn_panic_disposed("with", Location::caller());
+			self.inner.dyn_panic_disposed("with", caller_location());
 		};
 		out
 	}
@@ -1274,7 +1284,7 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcField<T> {
 		self.try_with_untracked(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		self.with_untracked(Clone::clone)
 	}
@@ -1283,12 +1293,12 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcField<T> {
 impl<T: Clone + Send + Sync + 'static> Get for ArcField<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		self.try_with(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		self.with(Clone::clone)
 	}
@@ -1297,7 +1307,7 @@ impl<T: Clone + Send + Sync + 'static> Get for ArcField<T> {
 impl<T: Send + Sync + 'static> Set for ArcField<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value) {
 		let mut value = Some(value);
 		let mut prev = None;
@@ -1312,7 +1322,7 @@ impl<T: Send + Sync + 'static> Set for ArcField<T> {
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		let mut value = Some(value);
 		let mut prev = None;
@@ -1334,7 +1344,7 @@ impl<T: Send + Sync + 'static> Set for ArcField<T> {
 impl<T: Send + Sync + 'static> Update for ArcField<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
 		let mut fun = Some(fun);
 		if self.inner.dyn_try_write(&mut |slot| {
@@ -1346,7 +1356,7 @@ impl<T: Send + Sync + 'static> Update for ArcField<T> {
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let mut fun = Some(fun);
 		let mut out = None;
@@ -1361,7 +1371,7 @@ impl<T: Send + Sync + 'static> Update for ArcField<T> {
 		out
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let mut fun = Some(fun);
 		let mut changed = false;

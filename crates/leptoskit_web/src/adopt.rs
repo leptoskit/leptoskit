@@ -57,6 +57,9 @@ pub(crate) struct RootStyles {
 	base: String,
 	/// Scopes already in the document.
 	scopes: ScopeSet,
+	/// Server-rendered `<style data-lk-styles>` tag whose rules are already
+	/// active in the document during hydration under [`Target::Adopted`].
+	ssr_style: Option<web_sys::Element>,
 	/// Whether the last render holds a subtree the next one may keep.
 	holds: bool,
 	target: Target,
@@ -77,8 +80,52 @@ impl RootStyles {
 			scope: None,
 			base: String::new(),
 			scopes: ScopeSet::default(),
+			ssr_style: None,
 			holds: false,
 			target,
+		}
+	}
+
+	/// Seeds a root's style tracking from a server-rendered
+	/// `<style data-lk-styles>` element in `<head>`, so hydration does not
+	/// recompile or duplicate stylesheets that SSR already emitted.
+	pub(crate) fn for_hydration(doc: &web_sys::Document) -> Self {
+		let Some(ssr_el) = doc
+			.query_selector("head > style[data-lk-styles]")
+			.ok()
+			.flatten()
+		else {
+			return Self::new();
+		};
+		let css = ssr_el.text_content().unwrap_or_default();
+		let (root_scope, scopes) = styles::extract_ssr_scopes(&css);
+
+		if adoptable() {
+			let base = root_scope
+				.as_deref()
+				.map(|scope| styles::base_stylesheet(scope, 0))
+				.filter(|expected| css.starts_with(expected.as_str()))
+				.unwrap_or_default();
+			Self {
+				scope: root_scope,
+				base,
+				scopes,
+				ssr_style: Some(ssr_el),
+				holds: false,
+				target: Target::Adopted {
+					base: None,
+					chunks: Vec::new(),
+				},
+			}
+		} else {
+			Self {
+				scope: root_scope,
+				base: css,
+				scopes: ScopeSet::default(),
+				ssr_style: None,
+				holds: false,
+				target: Target::Element(Some(ssr_el)),
+			}
 		}
 	}
 
@@ -88,9 +135,17 @@ impl RootStyles {
 			return;
 		}
 
-		if let Target::Adopted { chunks, .. } = &mut self.target {
+		if let Target::Adopted { base, chunks } = &mut self.target {
 			let gone: Vec<CssStyleSheet> = chunks.drain(..).map(|chunk| chunk.css).collect();
-			replace(doc, &gone, None);
+			if !gone.is_empty() {
+				replace(doc, &gone, None);
+			}
+			if let Some(ssr) = self.ssr_style.take() {
+				ssr.remove();
+				if base.is_none() {
+					self.base.clear();
+				}
+			}
 		}
 		self.scopes.clear();
 	}
@@ -146,9 +201,11 @@ impl RootStyles {
 				let mut added = 0;
 				for (scope, css) in sheets {
 					if !self.scopes.contains(scope) {
-						text.push_str(css);
 						self.scopes.insert(scope.clone());
-						added += 1;
+						if !css.is_empty() {
+							text.push_str(css);
+							added += 1;
+						}
 					}
 				}
 
@@ -195,13 +252,18 @@ impl RootStyles {
 					.into_iter()
 					.chain(chunks.drain(..).map(|chunk| chunk.css))
 					.collect();
-				replace(doc, &gone, None);
+				if !gone.is_empty() {
+					replace(doc, &gone, None);
+				}
 			}
 			Target::Element(style) => {
 				if let Some(style) = style.take() {
 					style.remove();
 				}
 			}
+		}
+		if let Some(ssr) = self.ssr_style.take() {
+			ssr.remove();
 		}
 		self.scopes.clear();
 		self.base.clear();

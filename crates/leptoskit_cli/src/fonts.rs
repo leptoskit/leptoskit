@@ -26,7 +26,7 @@ pub(crate) const MANIFEST: &str = "fonts.json";
 pub(crate) const STYLESHEET: &str = "leptoskit-fonts.css";
 
 /// What a family falls back to while its file loads, or when it can't.
-const FALLBACK: &str = "ui-sans-serif, system-ui, sans-serif";
+const FALLBACK: &str = "ui-sans-serif,system-ui,sans-serif";
 
 #[derive(Serialize)]
 struct Manifest<'a> {
@@ -169,23 +169,22 @@ pub(crate) fn stylesheet(config: &LeptoskitConfig) -> Option<String> {
 				.format()
 				.map(|format| format!(" format(\"{format}\")"))
 				.unwrap_or_default();
-			let _ = writeln!(
+			let _ = write!(
 				css,
-				"@font-face {{\n\tfont-family: \"{family}\";\n\tsrc: \
-				 url(\"assets/{}\"){format};\n\tfont-weight: {weight};\n\tfont-style: \
-				 {style};\n\tfont-display: swap;\n}}",
+				"@font-face{{font-family:\"{family}\";src:url(\"assets/{}\"){format};\
+				 font-weight:{weight};font-style:{style};font-display:swap;}}",
 				url_path(&face.file)
 			);
 		}
 
-		let _ = writeln!(root, "\t--{name}: \"{family}\", {FALLBACK};");
+		let _ = write!(root, "--{name}:\"{family}\",{FALLBACK};");
 	}
 
 	if root.is_empty() {
 		return None;
 	}
 
-	let _ = write!(css, ":root {{\n{root}}}\n");
+	let _ = write!(css, ":root{{{root}}}");
 
 	Some(css)
 }

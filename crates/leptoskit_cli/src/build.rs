@@ -1165,6 +1165,7 @@ pub fn bind_client(
 	// wasm-opt never runs in dev: it is the slowest phase and the size win
 	// is irrelevant while iterating.
 	let optimizes = release && bundle.wasm_opt;
+	let converge = optimizes && bundle.optimize == Optimize::Smallest;
 	let wasm_opt_version = optimizes.then(wasm::wasm_opt_version).transpose()?;
 	let esbuild_version = optimizes.then(wasm::esbuild_version).transpose()?;
 	let fingerprint = wasm::bindgen_fingerprint(
@@ -1175,6 +1176,11 @@ pub fn bind_client(
 		splits,
 		esbuild_version.as_deref(),
 	);
+	let fingerprint = if converge {
+		fingerprint.with_input("wasm_opt_converge", "1".to_owned())
+	} else {
+		fingerprint
+	};
 	let [glue, module] = wasm::bindgen_outputs(pkg_dir, &client.lib_name);
 	let chunks_present = || {
 		pkg_dir.join(split::MANIFEST).is_file()
@@ -1214,7 +1220,7 @@ pub fn bind_client(
 			.chain(&chunks)
 			.collect::<Vec<_>>()
 			.into_par_iter()
-			.try_for_each(|path| wasm::optimize(path))?;
+			.try_for_each(|path| wasm::optimize_with(path, converge))?;
 		wasm::minify_javascript(pkg_dir)?;
 	}
 

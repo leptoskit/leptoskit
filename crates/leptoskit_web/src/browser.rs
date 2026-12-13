@@ -250,8 +250,14 @@ pub mod splash {
 
 	#[cfg(all(target_arch = "wasm32", feature = "csr"))]
 	mod imp {
+		use std::cell::Cell;
+
 		use wasm_bindgen::JsCast as _;
 		use wasm_bindgen::closure::Closure;
+
+		thread_local! {
+			static SPLASH_LIFTED: Cell<bool> = const { Cell::new(false) };
+		}
 
 		#[wasm_bindgen::prelude::wasm_bindgen]
 		extern "C" {
@@ -266,6 +272,10 @@ pub mod splash {
 		}
 
 		pub(super) fn lift_splash() {
+			if SPLASH_LIFTED.get() {
+				return;
+			}
+			SPLASH_LIFTED.set(true);
 			if dismiss_html_splash().is_err()
 				&& let Some(splash) = splash_element()
 			{
@@ -274,7 +284,11 @@ pub mod splash {
 		}
 
 		pub(super) fn lift_splash_after_render() {
-			if leptoskit_native::splash::is_held() || splash_element().is_none() {
+			if SPLASH_LIFTED.get() || leptoskit_native::splash::is_held() {
+				return;
+			}
+			if splash_element().is_none() {
+				SPLASH_LIFTED.set(true);
 				return;
 			}
 			let Some(window) = web_sys::window() else {

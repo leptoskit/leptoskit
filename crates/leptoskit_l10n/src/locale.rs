@@ -61,6 +61,7 @@ impl Locale {
 			.map(unic_langid::subtags::Region::as_str)
 	}
 
+	#[cfg(feature = "intl-plurals")]
 	pub(crate) fn identifier(&self) -> &LanguageIdentifier {
 		&self.0
 	}
@@ -184,7 +185,12 @@ fn thousandths(value: &str) -> Option<u16> {
 		return None;
 	}
 
-	let decimals = format!("{fraction:0<3}").parse::<u16>().ok()?;
+	let mut decimals = 0_u16;
+	let mut scale = 100_u16;
+	for byte in fraction.bytes() {
+		decimals += u16::from(byte - b'0') * scale;
+		scale /= 10;
+	}
 
 	match whole {
 		"0" => Some(decimals),

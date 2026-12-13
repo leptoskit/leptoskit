@@ -20,6 +20,7 @@ use crate::graph::ToAnySource;
 use crate::graph::arc_as_any_source;
 use crate::id::NodeId;
 use crate::id::NodeKind;
+use crate::id::caller_location;
 use crate::observer;
 use crate::owner::ArenaKey;
 use crate::owner::arena_defined_at;
@@ -66,7 +67,7 @@ pub(crate) struct MemoInner<T> {
 impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 	fn new(
 		id: NodeId,
-		defined_at: &'static Location<'static>,
+		defined_at: Option<&'static Location<'static>>,
 		compute: impl Fn(Option<&T>) -> T + Send + Sync + 'static,
 	) -> Arc<Self> {
 		Arc::new_cyclic(|weak: &Weak<Self>| {
@@ -76,7 +77,7 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 			);
 			Self {
 				id,
-				defined_at: Some(defined_at),
+				defined_at,
 				value: RwLock::new(None),
 				compute: Box::new(compute),
 				meta: Mutex::new(MemoMeta {
@@ -269,12 +270,12 @@ impl<T> Clone for ArcMemo<T> {
 
 impl<T: PartialEq + Send + Sync + 'static> ArcMemo<T> {
 	/// Creates a new reference-counted memo computing its value from `fun`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new(fun: impl Fn(Option<&T>) -> T + Send + Sync + 'static) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
-		observer::emit_created(id, NodeKind::Memo, Some(loc), None);
+		let loc = caller_location();
+		observer::emit_created(id, NodeKind::Memo, loc, None);
 		let inner = MemoInner::new(id, loc, fun);
 		// Eagerly compute once so initial subscriptions are live.
 		inner.update_if_necessary();
@@ -309,7 +310,7 @@ impl<T: PartialEq + Send + Sync + 'static> ToAnySource for ArcMemo<T> {
 }
 
 impl<T: PartialEq + Send + Sync + 'static> Track for ArcMemo<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		graph::track_source(self.inner.as_ref(), &|| arc_as_any_source(&self.inner));
 	}
@@ -324,7 +325,7 @@ impl<T: PartialEq + Send + Sync + 'static> WithUntracked for ArcMemo<T> {
 		guard.as_ref().map(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		self.inner.update_if_necessary();
 		let guard = self.inner.value.read_recursive();
@@ -335,13 +336,13 @@ impl<T: PartialEq + Send + Sync + 'static> WithUntracked for ArcMemo<T> {
 impl<T: PartialEq + Send + Sync + 'static> With for ArcMemo<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		self.track();
 		self.try_with_untracked(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		self.track();
 		self.with_untracked(fun)
@@ -355,7 +356,7 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> GetUntracked for ArcMemo<T> {
 		self.try_with_untracked(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		self.with_untracked(Clone::clone)
 	}
@@ -364,12 +365,12 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> GetUntracked for ArcMemo<T> {
 impl<T: Clone + PartialEq + Send + Sync + 'static> Get for ArcMemo<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		self.try_with(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		self.with(Clone::clone)
 	}
@@ -405,13 +406,13 @@ impl<T> std::hash::Hash for Memo<T> {
 
 impl<T: PartialEq + Send + Sync + 'static> Memo<T> {
 	/// Creates a new arena-owned memo attached to the current [`crate::Owner`].
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new(fun: impl Fn(Option<&T>) -> T + Send + Sync + 'static) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
+		let loc = caller_location();
 		let inner = MemoInner::new(id, loc, fun);
-		let key = arena_insert(id, NodeKind::Memo, Some(loc), Arc::clone(&inner));
+		let key = arena_insert(id, NodeKind::Memo, loc, Arc::clone(&inner));
 		inner.update_if_necessary();
 		Self {
 			key,
@@ -441,7 +442,7 @@ impl<T> DefinedAt for Memo<T> {
 }
 
 impl<T: PartialEq + Send + Sync + 'static> Track for Memo<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		if let Some(inner) = arena_get::<MemoInner<T>>(self.key) {
 			graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
@@ -459,14 +460,14 @@ impl<T: PartialEq + Send + Sync + 'static> WithUntracked for Memo<T> {
 		guard.as_ref().map(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(inner) = arena_get::<MemoInner<T>>(self.key) else {
 			panic_use_after_dispose(
 				self.key,
 				NodeKind::Memo,
 				"with_untracked",
-				Location::caller(),
+				caller_location(),
 			);
 		};
 		inner.update_if_necessary();
@@ -478,7 +479,7 @@ impl<T: PartialEq + Send + Sync + 'static> WithUntracked for Memo<T> {
 impl<T: PartialEq + Send + Sync + 'static> With for Memo<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		let inner = arena_get::<MemoInner<T>>(self.key)?;
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
@@ -487,10 +488,10 @@ impl<T: PartialEq + Send + Sync + 'static> With for Memo<T> {
 		guard.as_ref().map(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(inner) = arena_get::<MemoInner<T>>(self.key) else {
-			panic_use_after_dispose(self.key, NodeKind::Memo, "with", Location::caller());
+			panic_use_after_dispose(self.key, NodeKind::Memo, "with", caller_location());
 		};
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		inner.update_if_necessary();
@@ -506,7 +507,7 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> GetUntracked for Memo<T> {
 		self.try_with_untracked(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		self.with_untracked(Clone::clone)
 	}
@@ -515,19 +516,19 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> GetUntracked for Memo<T> {
 impl<T: Clone + PartialEq + Send + Sync + 'static> Get for Memo<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		self.try_with(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		self.with(Clone::clone)
 	}
 }
 
 impl<T> Dispose for Memo<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self) {
 		arena_dispose(self.key);
 	}

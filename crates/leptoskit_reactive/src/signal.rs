@@ -21,6 +21,7 @@ use crate::graph::ToAnySource;
 use crate::graph::arc_as_any_source;
 use crate::id::NodeId;
 use crate::id::NodeKind;
+use crate::id::caller_location;
 use crate::observer;
 use crate::owner::ArenaKey;
 use crate::owner::arena_defined_at;
@@ -103,16 +104,16 @@ pub struct ArcTrigger {
 
 impl ArcTrigger {
 	/// Creates a new reference-counted trigger.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new() -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
-		observer::emit_created(id, NodeKind::Trigger, Some(loc), None);
+		let loc = caller_location();
+		observer::emit_created(id, NodeKind::Trigger, loc, None);
 		Self {
 			inner: Arc::new(TriggerInner {
 				id,
-				defined_at: Some(loc),
+				defined_at: loc,
 				subscribers: Mutex::new(SubscriberSet::default()),
 			}),
 		}
@@ -126,7 +127,7 @@ impl ArcTrigger {
 }
 
 impl Default for ArcTrigger {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn default() -> Self {
 		Self::new()
 	}
@@ -151,23 +152,23 @@ impl ToAnySource for ArcTrigger {
 }
 
 impl Track for ArcTrigger {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		graph::track_source(self.inner.as_ref(), &|| arc_as_any_source(&self.inner));
 	}
 }
 
 impl Notify for ArcTrigger {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
-		let caller = Location::caller();
+		let caller = caller_location();
 		let (tx, should_flush) = graph::begin_write_tx();
-		observer::emit_set(self.inner.id, tx, Some(caller));
+		observer::emit_set(self.inner.id, tx, caller);
 		flight_recorder::record(
 			FlightEventKind::SignalSet,
 			tx,
 			Some(self.inner.id),
-			Some(caller),
+			caller,
 			None,
 		);
 		let subs = self.inner.subscribers.lock().snapshot_live();
@@ -187,17 +188,17 @@ pub struct Trigger {
 impl Trigger {
 	/// Creates a new arena-owned trigger attached to the current
 	/// [`crate::Owner`].
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new() -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
+		let loc = caller_location();
 		let inner = Arc::new(TriggerInner {
 			id,
-			defined_at: Some(loc),
+			defined_at: loc,
 			subscribers: Mutex::new(SubscriberSet::default()),
 		});
-		let key = arena_insert(id, NodeKind::Trigger, Some(loc), inner);
+		let key = arena_insert(id, NodeKind::Trigger, loc, inner);
 		Self { key }
 	}
 
@@ -209,7 +210,7 @@ impl Trigger {
 }
 
 impl Default for Trigger {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn default() -> Self {
 		Self::new()
 	}
@@ -228,7 +229,7 @@ impl DefinedAt for Trigger {
 }
 
 impl Track for Trigger {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		if let Some(inner) = arena_get::<TriggerInner>(self.key) {
 			graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
@@ -237,21 +238,15 @@ impl Track for Trigger {
 }
 
 impl Notify for Trigger {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
 		let Some(inner) = arena_get::<TriggerInner>(self.key) else {
 			return;
 		};
-		let caller = Location::caller();
+		let caller = caller_location();
 		let (tx, should_flush) = graph::begin_write_tx();
-		observer::emit_set(inner.id, tx, Some(caller));
-		flight_recorder::record(
-			FlightEventKind::SignalSet,
-			tx,
-			Some(inner.id),
-			Some(caller),
-			None,
-		);
+		observer::emit_set(inner.id, tx, caller);
+		flight_recorder::record(FlightEventKind::SignalSet, tx, Some(inner.id), caller, None);
 		let subs = inner.subscribers.lock().snapshot_live();
 		for sub in subs {
 			sub.mark_dirty();
@@ -261,7 +256,7 @@ impl Notify for Trigger {
 }
 
 impl Dispose for Trigger {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self) {
 		arena_dispose(self.key);
 	}
@@ -283,25 +278,19 @@ pub(crate) struct SignalInner<T> {
 }
 
 impl<T: Send + Sync + 'static> SignalInner<T> {
-	fn new(value: T, id: NodeId, defined_at: &'static Location<'static>) -> Arc<Self> {
+	fn new(value: T, id: NodeId, defined_at: Option<&'static Location<'static>>) -> Arc<Self> {
 		Arc::new(Self {
 			id,
-			defined_at: Some(defined_at),
+			defined_at,
 			value: RwLock::new(value),
 			subscribers: Mutex::new(SubscriberSet::default()),
 		})
 	}
 
-	fn notify_write(&self, caller: &'static Location<'static>) {
+	fn notify_write(&self, caller: Option<&'static Location<'static>>) {
 		let (tx, should_flush) = graph::begin_write_tx();
-		observer::emit_set(self.id, tx, Some(caller));
-		flight_recorder::record(
-			FlightEventKind::SignalSet,
-			tx,
-			Some(self.id),
-			Some(caller),
-			None,
-		);
+		observer::emit_set(self.id, tx, caller);
+		flight_recorder::record(FlightEventKind::SignalSet, tx, Some(self.id), caller, None);
 		let subs = self.subscribers.lock().snapshot_live();
 		for sub in subs {
 			sub.mark_dirty();
@@ -371,12 +360,12 @@ impl<T> Clone for ArcRwSignal<T> {
 
 impl<T: Send + Sync + 'static> ArcRwSignal<T> {
 	/// Creates a new reference-counted signal holding `value`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new(value: T) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
-		observer::emit_created(id, NodeKind::Signal, Some(loc), None);
+		let loc = caller_location();
+		observer::emit_created(id, NodeKind::Signal, loc, None);
 		Self {
 			inner: SignalInner::new(value, id, loc),
 		}
@@ -412,7 +401,7 @@ impl<T: Send + Sync + 'static> ArcRwSignal<T> {
 }
 
 impl<T: Default + Send + Sync + 'static> Default for ArcRwSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn default() -> Self {
 		Self::new(T::default())
 	}
@@ -440,16 +429,16 @@ impl<T: Send + Sync + 'static> ToAnySource for ArcRwSignal<T> {
 }
 
 impl<T: Send + Sync + 'static> Track for ArcRwSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		graph::track_source(self.inner.as_ref(), &|| arc_as_any_source(&self.inner));
 	}
 }
 
 impl<T: Send + Sync + 'static> Notify for ArcRwSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
-		self.inner.notify_write(Location::caller());
+		self.inner.notify_write(caller_location());
 	}
 }
 
@@ -460,7 +449,7 @@ impl<T: Send + Sync + 'static> WithUntracked for ArcRwSignal<T> {
 		Some(fun(&self.inner.value.read_recursive()))
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		fun(&self.inner.value.read_recursive())
 	}
@@ -469,13 +458,13 @@ impl<T: Send + Sync + 'static> WithUntracked for ArcRwSignal<T> {
 impl<T: Send + Sync + 'static> With for ArcRwSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		self.track();
 		Some(fun(&self.inner.value.read_recursive()))
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		self.track();
 		fun(&self.inner.value.read_recursive())
@@ -489,7 +478,7 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcRwSignal<T> {
 		Some(self.inner.value.read_recursive().clone())
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		self.inner.value.read_recursive().clone()
 	}
@@ -498,13 +487,13 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcRwSignal<T> {
 impl<T: Clone + Send + Sync + 'static> Get for ArcRwSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		self.track();
 		Some(self.inner.value.read_recursive().clone())
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		self.track();
 		self.inner.value.read_recursive().clone()
@@ -514,17 +503,17 @@ impl<T: Clone + Send + Sync + 'static> Get for ArcRwSignal<T> {
 impl<T: Send + Sync + 'static> Set for ArcRwSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value) {
 		let previous = {
 			let mut guard = self.inner.value.write();
 			mem::replace(&mut *guard, value)
 		};
 		drop(previous);
-		self.inner.notify_write(Location::caller());
+		self.inner.notify_write(caller_location());
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		self.set(value);
 		None
@@ -534,33 +523,33 @@ impl<T: Send + Sync + 'static> Set for ArcRwSignal<T> {
 impl<T: Send + Sync + 'static> Update for ArcRwSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
 		{
 			let mut guard = self.inner.value.write();
 			fun(&mut *guard);
 		}
-		self.inner.notify_write(Location::caller());
+		self.inner.notify_write(caller_location());
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let out = {
 			let mut guard = self.inner.value.write();
 			fun(&mut *guard)
 		};
-		self.inner.notify_write(Location::caller());
+		self.inner.notify_write(caller_location());
 		Some(out)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let changed = {
 			let mut guard = self.inner.value.write();
 			fun(&mut *guard)
 		};
 		if changed {
-			self.inner.notify_write(Location::caller());
+			self.inner.notify_write(caller_location());
 		}
 		changed
 	}
@@ -603,7 +592,7 @@ impl<T: Send + Sync + 'static> DefinedAt for ArcReadSignal<T> {
 }
 
 impl<T: Send + Sync + 'static> Track for ArcReadSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		graph::track_source(self.inner.as_ref(), &|| arc_as_any_source(&self.inner));
 	}
@@ -616,7 +605,7 @@ impl<T: Send + Sync + 'static> WithUntracked for ArcReadSignal<T> {
 		Some(fun(&self.inner.value.read_recursive()))
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		fun(&self.inner.value.read_recursive())
 	}
@@ -625,13 +614,13 @@ impl<T: Send + Sync + 'static> WithUntracked for ArcReadSignal<T> {
 impl<T: Send + Sync + 'static> With for ArcReadSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		self.track();
 		Some(fun(&self.inner.value.read_recursive()))
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		self.track();
 		fun(&self.inner.value.read_recursive())
@@ -645,7 +634,7 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcReadSignal<T> {
 		Some(self.inner.value.read_recursive().clone())
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		self.inner.value.read_recursive().clone()
 	}
@@ -654,13 +643,13 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcReadSignal<T> {
 impl<T: Clone + Send + Sync + 'static> Get for ArcReadSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		self.track();
 		Some(self.inner.value.read_recursive().clone())
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		self.track();
 		self.inner.value.read_recursive().clone()
@@ -709,26 +698,26 @@ impl<T: Send + Sync + 'static> DefinedAt for ArcWriteSignal<T> {
 }
 
 impl<T: Send + Sync + 'static> Notify for ArcWriteSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
-		self.inner.notify_write(Location::caller());
+		self.inner.notify_write(caller_location());
 	}
 }
 
 impl<T: Send + Sync + 'static> Set for ArcWriteSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value) {
 		let previous = {
 			let mut guard = self.inner.value.write();
 			mem::replace(&mut *guard, value)
 		};
 		drop(previous);
-		self.inner.notify_write(Location::caller());
+		self.inner.notify_write(caller_location());
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		self.set(value);
 		None
@@ -738,33 +727,33 @@ impl<T: Send + Sync + 'static> Set for ArcWriteSignal<T> {
 impl<T: Send + Sync + 'static> Update for ArcWriteSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
 		{
 			let mut guard = self.inner.value.write();
 			fun(&mut *guard);
 		}
-		self.inner.notify_write(Location::caller());
+		self.inner.notify_write(caller_location());
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let out = {
 			let mut guard = self.inner.value.write();
 			fun(&mut *guard)
 		};
-		self.inner.notify_write(Location::caller());
+		self.inner.notify_write(caller_location());
 		Some(out)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let changed = {
 			let mut guard = self.inner.value.write();
 			fun(&mut *guard)
 		};
 		if changed {
-			self.inner.notify_write(Location::caller());
+			self.inner.notify_write(caller_location());
 		}
 		changed
 	}
@@ -805,13 +794,13 @@ impl<T> std::hash::Hash for RwSignal<T> {
 impl<T: Send + Sync + 'static> RwSignal<T> {
 	/// Creates a new arena-owned signal attached to the current
 	/// [`crate::Owner`].
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new(value: T) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
+		let loc = caller_location();
 		let inner = SignalInner::new(value, id, loc);
-		let key = arena_insert(id, NodeKind::Signal, Some(loc), inner);
+		let key = arena_insert(id, NodeKind::Signal, loc, inner);
 		Self {
 			key,
 			_marker: PhantomData,
@@ -850,7 +839,7 @@ impl<T: Send + Sync + 'static> RwSignal<T> {
 }
 
 impl<T: Default + Send + Sync + 'static> Default for RwSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn default() -> Self {
 		Self::new(T::default())
 	}
@@ -871,7 +860,7 @@ impl<T> DefinedAt for RwSignal<T> {
 }
 
 impl<T: Send + Sync + 'static> Track for RwSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		if let Some(inner) = arena_get::<SignalInner<T>>(self.key) {
 			graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
@@ -880,10 +869,10 @@ impl<T: Send + Sync + 'static> Track for RwSignal<T> {
 }
 
 impl<T: Send + Sync + 'static> Notify for RwSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
 		if let Some(inner) = arena_get::<SignalInner<T>>(self.key) {
-			inner.notify_write(Location::caller());
+			inner.notify_write(caller_location());
 		}
 	}
 }
@@ -897,14 +886,14 @@ impl<T: Send + Sync + 'static> WithUntracked for RwSignal<T> {
 		Some(fun(&guard))
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			panic_use_after_dispose(
 				self.key,
 				NodeKind::Signal,
 				"with_untracked",
-				Location::caller(),
+				caller_location(),
 			);
 		};
 		let guard = inner.value.read_recursive();
@@ -915,7 +904,7 @@ impl<T: Send + Sync + 'static> WithUntracked for RwSignal<T> {
 impl<T: Send + Sync + 'static> With for RwSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
@@ -923,10 +912,10 @@ impl<T: Send + Sync + 'static> With for RwSignal<T> {
 		Some(fun(&guard))
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
-			panic_use_after_dispose(self.key, NodeKind::Signal, "with", Location::caller());
+			panic_use_after_dispose(self.key, NodeKind::Signal, "with", caller_location());
 		};
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		let guard = inner.value.read_recursive();
@@ -942,14 +931,14 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for RwSignal<T> {
 		Some(inner.value.read_recursive().clone())
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			panic_use_after_dispose(
 				self.key,
 				NodeKind::Signal,
 				"get_untracked",
-				Location::caller(),
+				caller_location(),
 			);
 		};
 		inner.value.read_recursive().clone()
@@ -959,17 +948,17 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for RwSignal<T> {
 impl<T: Clone + Send + Sync + 'static> Get for RwSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		Some(inner.value.read_recursive().clone())
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
-			panic_use_after_dispose(self.key, NodeKind::Signal, "get", Location::caller());
+			panic_use_after_dispose(self.key, NodeKind::Signal, "get", caller_location());
 		};
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		inner.value.read_recursive().clone()
@@ -979,7 +968,7 @@ impl<T: Clone + Send + Sync + 'static> Get for RwSignal<T> {
 impl<T: Send + Sync + 'static> Set for RwSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value) {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			return;
@@ -989,10 +978,10 @@ impl<T: Send + Sync + 'static> Set for RwSignal<T> {
 			mem::replace(&mut *guard, value)
 		};
 		drop(previous);
-		inner.notify_write(Location::caller());
+		inner.notify_write(caller_location());
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			return Some(value);
@@ -1002,7 +991,7 @@ impl<T: Send + Sync + 'static> Set for RwSignal<T> {
 			mem::replace(&mut *guard, value)
 		};
 		drop(previous);
-		inner.notify_write(Location::caller());
+		inner.notify_write(caller_location());
 		None
 	}
 }
@@ -1010,7 +999,7 @@ impl<T: Send + Sync + 'static> Set for RwSignal<T> {
 impl<T: Send + Sync + 'static> Update for RwSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			return;
@@ -1019,21 +1008,21 @@ impl<T: Send + Sync + 'static> Update for RwSignal<T> {
 			let mut guard = inner.value.write();
 			fun(&mut *guard);
 		}
-		inner.notify_write(Location::caller());
+		inner.notify_write(caller_location());
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
 		let out = {
 			let mut guard = inner.value.write();
 			fun(&mut *guard)
 		};
-		inner.notify_write(Location::caller());
+		inner.notify_write(caller_location());
 		Some(out)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			return false;
@@ -1043,14 +1032,14 @@ impl<T: Send + Sync + 'static> Update for RwSignal<T> {
 			fun(&mut *guard)
 		};
 		if changed {
-			inner.notify_write(Location::caller());
+			inner.notify_write(caller_location());
 		}
 		changed
 	}
 }
 
 impl<T: 'static> Dispose for RwSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self) {
 		arena_dispose(self.key);
 	}
@@ -1061,14 +1050,14 @@ impl<T: 'static> Dispose for RwSignal<T> {
 }
 
 impl<T: Send + Sync + 'static> From<RwSignal<T>> for ArcRwSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn from(signal: RwSignal<T>) -> Self {
 		let Some(inner) = arena_get::<SignalInner<T>>(signal.key) else {
 			panic_use_after_dispose(
 				signal.key,
 				NodeKind::Signal,
 				"From<RwSignal> for ArcRwSignal",
-				Location::caller(),
+				caller_location(),
 			);
 		};
 		Self { inner }
@@ -1124,7 +1113,7 @@ impl<T> DefinedAt for ReadSignal<T> {
 }
 
 impl<T: Send + Sync + 'static> Track for ReadSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		if let Some(inner) = arena_get::<SignalInner<T>>(self.key) {
 			graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
@@ -1141,14 +1130,14 @@ impl<T: Send + Sync + 'static> WithUntracked for ReadSignal<T> {
 		Some(fun(&guard))
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			panic_use_after_dispose(
 				self.key,
 				NodeKind::Signal,
 				"with_untracked",
-				Location::caller(),
+				caller_location(),
 			);
 		};
 		let guard = inner.value.read_recursive();
@@ -1159,7 +1148,7 @@ impl<T: Send + Sync + 'static> WithUntracked for ReadSignal<T> {
 impl<T: Send + Sync + 'static> With for ReadSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
@@ -1167,10 +1156,10 @@ impl<T: Send + Sync + 'static> With for ReadSignal<T> {
 		Some(fun(&guard))
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
-			panic_use_after_dispose(self.key, NodeKind::Signal, "with", Location::caller());
+			panic_use_after_dispose(self.key, NodeKind::Signal, "with", caller_location());
 		};
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		let guard = inner.value.read_recursive();
@@ -1186,14 +1175,14 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ReadSignal<T> {
 		Some(inner.value.read_recursive().clone())
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			panic_use_after_dispose(
 				self.key,
 				NodeKind::Signal,
 				"get_untracked",
-				Location::caller(),
+				caller_location(),
 			);
 		};
 		inner.value.read_recursive().clone()
@@ -1203,17 +1192,17 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ReadSignal<T> {
 impl<T: Clone + Send + Sync + 'static> Get for ReadSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		Some(inner.value.read_recursive().clone())
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
-			panic_use_after_dispose(self.key, NodeKind::Signal, "get", Location::caller());
+			panic_use_after_dispose(self.key, NodeKind::Signal, "get", caller_location());
 		};
 		graph::track_source(inner.as_ref(), &|| arc_as_any_source(&inner));
 		inner.value.read_recursive().clone()
@@ -1275,10 +1264,10 @@ impl<T> DefinedAt for WriteSignal<T> {
 }
 
 impl<T: Send + Sync + 'static> Notify for WriteSignal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
 		if let Some(inner) = arena_get::<SignalInner<T>>(self.key) {
-			inner.notify_write(Location::caller());
+			inner.notify_write(caller_location());
 		}
 	}
 }
@@ -1286,7 +1275,7 @@ impl<T: Send + Sync + 'static> Notify for WriteSignal<T> {
 impl<T: Send + Sync + 'static> Set for WriteSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value) {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			return;
@@ -1296,10 +1285,10 @@ impl<T: Send + Sync + 'static> Set for WriteSignal<T> {
 			mem::replace(&mut *guard, value)
 		};
 		drop(previous);
-		inner.notify_write(Location::caller());
+		inner.notify_write(caller_location());
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			return Some(value);
@@ -1309,7 +1298,7 @@ impl<T: Send + Sync + 'static> Set for WriteSignal<T> {
 			mem::replace(&mut *guard, value)
 		};
 		drop(previous);
-		inner.notify_write(Location::caller());
+		inner.notify_write(caller_location());
 		None
 	}
 }
@@ -1317,7 +1306,7 @@ impl<T: Send + Sync + 'static> Set for WriteSignal<T> {
 impl<T: Send + Sync + 'static> Update for WriteSignal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			return;
@@ -1326,21 +1315,21 @@ impl<T: Send + Sync + 'static> Update for WriteSignal<T> {
 			let mut guard = inner.value.write();
 			fun(&mut *guard);
 		}
-		inner.notify_write(Location::caller());
+		inner.notify_write(caller_location());
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let inner = arena_get::<SignalInner<T>>(self.key)?;
 		let out = {
 			let mut guard = inner.value.write();
 			fun(&mut *guard)
 		};
-		inner.notify_write(Location::caller());
+		inner.notify_write(caller_location());
 		Some(out)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let Some(inner) = arena_get::<SignalInner<T>>(self.key) else {
 			return false;
@@ -1350,7 +1339,7 @@ impl<T: Send + Sync + 'static> Update for WriteSignal<T> {
 			fun(&mut *guard)
 		};
 		if changed {
-			inner.notify_write(Location::caller());
+			inner.notify_write(caller_location());
 		}
 		changed
 	}
@@ -1364,7 +1353,7 @@ impl<T: Send + Sync + 'static> From<RwSignal<T>> for WriteSignal<T> {
 
 /// Creates a split `(ReadSignal<T>, WriteSignal<T>)` pair owned by the current
 /// [`crate::Owner`].
-#[track_caller]
+#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 #[must_use]
 pub fn signal<T: Send + Sync + 'static>(value: T) -> (ReadSignal<T>, WriteSignal<T>) {
 	RwSignal::new(value).split()
@@ -1430,7 +1419,7 @@ impl<T> DefinedAt for Signal<T> {
 }
 
 impl<T> Dispose for Signal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self) {
 		match self.inner {
 			SignalKind::Stored(key) | SignalKind::Derived(key) => arena_dispose(key),
@@ -1448,25 +1437,25 @@ impl<T> Dispose for Signal<T> {
 
 impl<T: Send + Sync + 'static> Signal<T> {
 	/// Creates a constant (non-reactive) [`Signal`] holding `value`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn stored(value: T) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
-		let key = arena_insert(id, NodeKind::StoredValue, Some(loc), Arc::new(value));
+		let loc = caller_location();
+		let key = arena_insert(id, NodeKind::StoredValue, loc, Arc::new(value));
 		Self {
 			inner: SignalKind::Stored(key),
 		}
 	}
 
 	/// Creates a derived [`Signal`] that evaluates `fun` on each read.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn derive(fun: impl Fn() -> T + Send + Sync + 'static) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
+		let loc = caller_location();
 		let boxed: Arc<Box<DerivedFn<T>>> = Arc::new(Box::new(fun));
-		let key = arena_insert(id, NodeKind::Memo, Some(loc), boxed);
+		let key = arena_insert(id, NodeKind::Memo, loc, boxed);
 		Self {
 			inner: SignalKind::Derived(key),
 		}
@@ -1474,7 +1463,7 @@ impl<T: Send + Sync + 'static> Signal<T> {
 }
 
 impl<T: Send + Sync + 'static> Track for Signal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
 		match self.inner {
 			SignalKind::Stored(_) => {}
@@ -1503,7 +1492,7 @@ impl<T: Send + Sync + 'static> WithUntracked for Signal<T> {
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		match self.inner {
 			SignalKind::Stored(key) => {
@@ -1512,7 +1501,7 @@ impl<T: Send + Sync + 'static> WithUntracked for Signal<T> {
 						key,
 						NodeKind::StoredValue,
 						"with_untracked",
-						Location::caller(),
+						caller_location(),
 					);
 				};
 				fun(&v)
@@ -1524,7 +1513,7 @@ impl<T: Send + Sync + 'static> WithUntracked for Signal<T> {
 						key,
 						NodeKind::Memo,
 						"with_untracked",
-						Location::caller(),
+						caller_location(),
 					);
 				};
 				let value = graph::untrack(|| eval());
@@ -1537,7 +1526,7 @@ impl<T: Send + Sync + 'static> WithUntracked for Signal<T> {
 impl<T: Send + Sync + 'static> With for Signal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		match self.inner {
 			SignalKind::Stored(key) => arena_get::<T>(key).map(|v| fun(&v)),
@@ -1550,19 +1539,19 @@ impl<T: Send + Sync + 'static> With for Signal<T> {
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		match self.inner {
 			SignalKind::Stored(key) => {
 				let Some(v) = arena_get::<T>(key) else {
-					panic_use_after_dispose(key, NodeKind::StoredValue, "with", Location::caller());
+					panic_use_after_dispose(key, NodeKind::StoredValue, "with", caller_location());
 				};
 				fun(&v)
 			}
 			SignalKind::Read(read) => read.with(fun),
 			SignalKind::Derived(key) => {
 				let Some(eval) = arena_get::<Box<DerivedFn<T>>>(key) else {
-					panic_use_after_dispose(key, NodeKind::Memo, "with", Location::caller());
+					panic_use_after_dispose(key, NodeKind::Memo, "with", caller_location());
 				};
 				let value = eval();
 				fun(&value)
@@ -1585,7 +1574,7 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for Signal<T> {
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		match self.inner {
 			SignalKind::Stored(key) => {
@@ -1594,7 +1583,7 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for Signal<T> {
 						key,
 						NodeKind::StoredValue,
 						"get_untracked",
-						Location::caller(),
+						caller_location(),
 					);
 				};
 				(*v).clone()
@@ -1606,7 +1595,7 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for Signal<T> {
 						key,
 						NodeKind::Memo,
 						"get_untracked",
-						Location::caller(),
+						caller_location(),
 					);
 				};
 				graph::untrack(|| fun())
@@ -1618,7 +1607,7 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for Signal<T> {
 impl<T: Clone + Send + Sync + 'static> Get for Signal<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		match self.inner {
 			SignalKind::Stored(key) => arena_get::<T>(key).map(|v| (*v).clone()),
@@ -1630,19 +1619,19 @@ impl<T: Clone + Send + Sync + 'static> Get for Signal<T> {
 		}
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		match self.inner {
 			SignalKind::Stored(key) => {
 				let Some(v) = arena_get::<T>(key) else {
-					panic_use_after_dispose(key, NodeKind::StoredValue, "get", Location::caller());
+					panic_use_after_dispose(key, NodeKind::StoredValue, "get", caller_location());
 				};
 				(*v).clone()
 			}
 			SignalKind::Read(read) => read.get(),
 			SignalKind::Derived(key) => {
 				let Some(fun) = arena_get::<Box<DerivedFn<T>>>(key) else {
-					panic_use_after_dispose(key, NodeKind::Memo, "get", Location::caller());
+					panic_use_after_dispose(key, NodeKind::Memo, "get", caller_location());
 				};
 				fun()
 			}
@@ -1679,28 +1668,28 @@ impl<T: Clone + Send + Sync + 'static> From<ArcRwSignal<T>> for Signal<T> {
 }
 
 impl<T: Send + Sync + 'static> From<T> for Signal<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn from(value: T) -> Self {
 		Self::stored(value)
 	}
 }
 
 impl<T: Send + Sync + 'static> From<T> for Signal<Option<T>> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn from(value: T) -> Self {
 		Self::stored(Some(value))
 	}
 }
 
 impl From<&str> for Signal<String> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn from(value: &str) -> Self {
 		Self::stored(value.to_owned())
 	}
 }
 
 impl From<&str> for Signal<Option<String>> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn from(value: &str) -> Self {
 		Self::stored(Some(value.to_owned()))
 	}

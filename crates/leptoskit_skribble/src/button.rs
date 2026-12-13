@@ -10,7 +10,7 @@ use skribble_core::components::ButtonVariant;
 use crate::Theme;
 use crate::focus::FOCUS;
 use crate::focus::FocusOutline;
-use crate::ink::layer;
+use crate::ink::cached_ink;
 use crate::ink::tone_class;
 use crate::ink::with_class;
 
@@ -81,13 +81,20 @@ pub fn WiredButton(
 		Some(variant),
 		disabled,
 	));
-	let outline = FocusOutline::new(&ink, focus, FocusIndicator::WhileFocusVisible, &label);
+	let (drawing, border) = cached_ink(&ink);
+	let outline = FocusOutline::from_ink_drawing(
+		&ink,
+		&drawing,
+		focus,
+		FocusIndicator::WhileFocusVisible,
+		&label,
+	);
 
 	let button = Pressable(label.clone())
 		.class("self-start items-center justify-center min-h-11 px-5 py-3")
 		.class(tone_class("text", ink.content_tone()))
 		.enabled(!disabled)
-		.child(layer(&ink.drawing()))
+		.child(border)
 		.child(outline.indicator())
 		.child(Text(label).class("text-[17px] font-semibold text-center"))
 		.on_press(on_press);

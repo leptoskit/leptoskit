@@ -9,7 +9,7 @@ use skribble_core::components;
 use crate::Theme;
 use crate::focus::FOCUS;
 use crate::focus::FocusOutline;
-use crate::ink::layer;
+use crate::ink::cached_ink;
 use crate::ink::tone_class;
 use crate::ink::with_class;
 
@@ -65,7 +65,9 @@ pub fn WiredInput(
 	class: Option<String>,
 ) -> Element {
 	let ink = components::input(seed, theme).outlined(crate::border::control(theme, None, false));
-	let outline = FocusOutline::new(&ink, focus, FocusIndicator::WhileFocused, &label);
+	let (drawing, border) = cached_ink(&ink);
+	let outline =
+		FocusOutline::from_ink_drawing(&ink, &drawing, focus, FocusIndicator::WhileFocused, &label);
 	let field = if secret { PasswordInput() } else { TextInput() };
 	// A transparent background replaces the platform's own frame, so only the
 	// drawn one shows.
@@ -83,7 +85,7 @@ pub fn WiredInput(
 
 	let frame = View()
 		.class("justify-center min-h-11 px-4 py-3")
-		.child(layer(&ink.drawing()))
+		.child(border)
 		.child(outline.indicator())
 		.child(field);
 	with_class(frame, class)

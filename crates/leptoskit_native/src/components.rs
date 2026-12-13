@@ -118,6 +118,7 @@ pub trait IntoText {
 }
 
 impl IntoText for &str {
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	fn into_text(self) -> Element {
 		Element::text(self)
@@ -125,6 +126,7 @@ impl IntoText for &str {
 }
 
 impl IntoText for String {
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	fn into_text(self) -> Element {
 		Element::text(self)
@@ -132,6 +134,7 @@ impl IntoText for String {
 }
 
 impl IntoText for &String {
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	fn into_text(self) -> Element {
 		Element::text(self.clone())
@@ -142,6 +145,7 @@ impl<F> IntoText for F
 where
 	F: Fn() -> String + Send + Sync + 'static,
 {
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	fn into_text(self) -> Element {
 		Element::text_from(self)
@@ -154,6 +158,7 @@ where
 /// signal — `Text(move || format!("Count: {}", count.get()))` — and the label
 /// follows it, so writing the signal rewrites this node instead of rebuilding
 /// the screen.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Text(content: impl IntoText) -> Element {
 	content.into_text()
@@ -164,28 +169,42 @@ pub fn Text(content: impl IntoText) -> Element {
 ///
 /// The web renderer emits a real heading element (`<h1>` to `<h6>` within
 /// its range); native backends expose the heading trait, flag, or level.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Heading(level: u8, content: impl IntoText) -> Element {
-	content
-		.into_text()
+	finish_heading(content.into_text(), level)
+}
+
+#[inline(never)]
+fn finish_heading(element: Element, level: u8) -> Element {
+	element
 		.role(Role::Heading)
 		.aria_level(u32::from(level.clamp(1, 9)))
 }
 
 /// A polite live region: screen readers announce changes to its text once
 /// they are idle. The usual home of status messages.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Status(content: impl IntoText) -> Element {
-	View().role(Role::Status).child(Text(content))
+	live_region(Role::Status, content.into_text())
 }
 
 /// An assertive live region for urgent messages, announced immediately.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Alert(content: impl IntoText) -> Element {
-	View().role(Role::Alert).child(Text(content))
+	live_region(Role::Alert, content.into_text())
+}
+
+#[inline(never)]
+#[cfg_attr(feature = "devtools", track_caller)]
+fn live_region(role: Role, child: Element) -> Element {
+	View().role(role).child(child)
 }
 
 /// An accessible pressable control; register activation with `on_press`.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Button(label: impl Into<String>) -> Element {
 	Element::button(label)
@@ -198,6 +217,7 @@ pub fn Button(label: impl Into<String>) -> Element {
 /// `/assets/<path>`, and the native apps read the copy `leptoskit build`
 /// bundles with them (see [`crate::asset`]). A local `file://` URL also
 /// works on the native hosts.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Image(source: impl Into<String>) -> Element {
 	Element::image(source)
@@ -434,6 +454,7 @@ pub fn Modal(open: bool) -> Element {
 ///
 /// It is as large as its content. Keep it in the tree while closed: it
 /// shows nothing and takes no space.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Popover(anchor: impl Into<String>, open: bool) -> Element {
 	Element::popover(anchor, open)
@@ -454,6 +475,7 @@ pub fn Form() -> Element {
 /// A non-visual named form field (`<input type="hidden">` on web, hidden
 /// zero-size element on native) for posting tokens, identifiers, or state with
 /// a [`Form`].
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn HiddenInput(name: impl Into<String>, value: impl Into<String>) -> Element {
 	Element::hidden_input(name, value)
@@ -466,6 +488,7 @@ pub fn HiddenInput(name: impl Into<String>, value: impl Into<String>) -> Element
 /// [`crate::rich_text::sanitize_html`] to strip `<script>`, `<iframe>`, event
 /// handlers, and unsafe URLs while keeping headings, paragraphs, links, lists,
 /// code blocks, emphasis, and tables.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn RichText(html: impl Into<String>) -> Element {
 	Element::rich_text(html)
@@ -473,6 +496,7 @@ pub fn RichText(html: impl Into<String>) -> Element {
 
 /// Alias for [`RichText`] for callers migrating from raw or pre-sanitized HTML
 /// fragments.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn SanitizedHtml(html: impl Into<String>) -> Element {
 	Element::rich_text(html)
@@ -483,9 +507,15 @@ pub fn SanitizedHtml(html: impl Into<String>) -> Element {
 ///
 /// Chain `.target(LinkTarget::NewTab)` or `.rel("nofollow")` to configure link
 /// target and relation attributes.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Link(label: impl Into<String>, href: impl Into<String>) -> Element {
-	let text = label.into();
+	new_link(label.into(), href.into())
+}
+
+#[inline(never)]
+#[cfg_attr(feature = "devtools", track_caller)]
+fn new_link(text: String, href: String) -> Element {
 	Pressable(text.clone()).href(href).child(Text(text))
 }
 

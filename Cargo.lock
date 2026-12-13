@@ -7893,7 +7893,6 @@ dependencies = [
  "leptoskit_yoga",
  "send_wrapper",
  "thiserror 2.0.21",
- "url",
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",

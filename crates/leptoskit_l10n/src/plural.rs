@@ -3,8 +3,11 @@
 
 use std::fmt;
 
+#[cfg(feature = "intl-plurals")]
 use intl_pluralrules::PluralRuleType;
+#[cfg(feature = "intl-plurals")]
 use intl_pluralrules::operands::PluralOperands;
+#[cfg(feature = "intl-plurals")]
 use unic_langid::LanguageIdentifier;
 
 use crate::Locale;
@@ -46,6 +49,7 @@ impl PluralCategory {
 		}
 	}
 
+	#[cfg(feature = "intl-plurals")]
 	fn from_cldr(category: &intl_pluralrules::PluralCategory) -> Self {
 		match category {
 			intl_pluralrules::PluralCategory::ZERO => Self::Zero,
@@ -62,6 +66,15 @@ impl fmt::Display for PluralCategory {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		formatter.write_str(self.as_str())
 	}
+}
+
+#[cfg(not(feature = "intl-plurals"))]
+#[derive(Clone, Copy)]
+enum SimpleRule {
+	OneIsAbsOne,
+	OneIsZeroOrOne,
+	Danish,
+	AlwaysOther,
 }
 
 /// The cardinal plural rules of one locale.
@@ -81,31 +94,52 @@ impl fmt::Display for PluralCategory {
 /// assert_eq!(english.category(2), PluralCategory::Other);
 /// assert_eq!(english.category(1.5), PluralCategory::Other);
 ///
+/// # #[cfg(feature = "intl-plurals")] {
 /// let russian = PluralRules::for_locale(&Locale::new("ru")?);
 /// assert_eq!(russian.category(21), PluralCategory::One);
 /// assert_eq!(russian.category(3), PluralCategory::Few);
 /// assert_eq!(russian.category(11), PluralCategory::Many);
+/// # }
 /// # Ok::<(), leptoskit_l10n::LocaleError>(())
 /// ```
 #[derive(Clone)]
 pub struct PluralRules {
 	locale: Locale,
+	#[cfg(feature = "intl-plurals")]
 	rules: Option<intl_pluralrules::PluralRules>,
+	#[cfg(not(feature = "intl-plurals"))]
+	rules: Option<SimpleRule>,
 }
 
 impl PluralRules {
 	/// The cardinal rules for `locale`.
 	#[must_use]
 	pub fn for_locale(locale: &Locale) -> Self {
-		let id = locale.identifier();
-		let candidates = [
-			LanguageIdentifier::from_parts(id.language, id.script, id.region, &[]),
-			LanguageIdentifier::from_parts(id.language, None, id.region, &[]),
-			LanguageIdentifier::from_parts(id.language, None, None, &[]),
-		];
-		let rules = candidates.into_iter().find_map(|candidate| {
-			intl_pluralrules::PluralRules::create(candidate, PluralRuleType::CARDINAL).ok()
-		});
+		#[cfg(feature = "intl-plurals")]
+		let rules = {
+			let id = locale.identifier();
+			let candidates = [
+				LanguageIdentifier::from_parts(id.language, id.script, id.region, &[]),
+				LanguageIdentifier::from_parts(id.language, None, id.region, &[]),
+				LanguageIdentifier::from_parts(id.language, None, None, &[]),
+			];
+			candidates.into_iter().find_map(|candidate| {
+				intl_pluralrules::PluralRules::create(candidate, PluralRuleType::CARDINAL).ok()
+			})
+		};
+		#[cfg(not(feature = "intl-plurals"))]
+		let rules = match (locale.language(), locale.region()) {
+			("pt", Some("PT")) => Some(SimpleRule::OneIsAbsOne),
+			("pt" | "fr", _) => Some(SimpleRule::OneIsZeroOrOne),
+			("da", _) => Some(SimpleRule::Danish),
+			(
+				"en" | "de" | "nl" | "es" | "it" | "sv" | "nb" | "no" | "fi" | "el" | "hu" | "tr"
+				| "ca",
+				_,
+			) => Some(SimpleRule::OneIsAbsOne),
+			("ja" | "ko" | "zh" | "vi" | "th" | "id", _) => Some(SimpleRule::AlwaysOther),
+			_ => None,
+		};
 		Self {
 			locale: locale.clone(),
 			rules,
@@ -124,6 +158,7 @@ impl PluralRules {
 		number.category(self)
 	}
 
+	#[cfg(feature = "intl-plurals")]
 	fn select(&self, number: impl TryInto<PluralOperands>) -> PluralCategory {
 		self.rules
 			.as_ref()
@@ -131,6 +166,27 @@ impl PluralRules {
 			.map_or(PluralCategory::Other, |category| {
 				PluralCategory::from_cldr(&category)
 			})
+	}
+
+	#[cfg(not(feature = "intl-plurals"))]
+	fn select_u64(&self, abs: u64) -> PluralCategory {
+		match self.rules {
+			Some(SimpleRule::OneIsAbsOne | SimpleRule::Danish) if abs == 1 => PluralCategory::One,
+			Some(SimpleRule::OneIsZeroOrOne) if abs <= 1 => PluralCategory::One,
+			_ => PluralCategory::Other,
+		}
+	}
+
+	#[cfg(not(feature = "intl-plurals"))]
+	#[allow(clippy::float_cmp)]
+	fn select_f64(&self, value: f64) -> PluralCategory {
+		let abs = value.abs();
+		match self.rules {
+			Some(SimpleRule::OneIsAbsOne) if abs == 1.0 => PluralCategory::One,
+			Some(SimpleRule::OneIsZeroOrOne) if abs < 2.0 => PluralCategory::One,
+			Some(SimpleRule::Danish) if abs > 0.0 && abs < 2.0 => PluralCategory::One,
+			_ => PluralCategory::Other,
+		}
 	}
 }
 
@@ -164,7 +220,14 @@ macro_rules! unsigned_plural_numbers {
 
 		impl PluralNumber for $ty {
 			fn category(self, rules: &PluralRules) -> PluralCategory {
-				rules.select(u64::from(self))
+				#[cfg(feature = "intl-plurals")]
+				{
+					rules.select(u64::from(self))
+				}
+				#[cfg(not(feature = "intl-plurals"))]
+				{
+					rules.select_u64(u64::from(self))
+				}
 			}
 		}
 	)*};
@@ -176,7 +239,14 @@ macro_rules! signed_plural_numbers {
 
 		impl PluralNumber for $ty {
 			fn category(self, rules: &PluralRules) -> PluralCategory {
-				rules.select(u64::from(self.unsigned_abs()))
+				#[cfg(feature = "intl-plurals")]
+				{
+					rules.select(u64::from(self.unsigned_abs()))
+				}
+				#[cfg(not(feature = "intl-plurals"))]
+				{
+					rules.select_u64(u64::from(self.unsigned_abs()))
+				}
 			}
 		}
 	)*};
@@ -188,7 +258,14 @@ macro_rules! float_plural_numbers {
 
 		impl PluralNumber for $ty {
 			fn category(self, rules: &PluralRules) -> PluralCategory {
-				rules.select(self)
+				#[cfg(feature = "intl-plurals")]
+				{
+					rules.select(self)
+				}
+				#[cfg(not(feature = "intl-plurals"))]
+				{
+					rules.select_f64(f64::from(self))
+				}
 			}
 		}
 	)*};
@@ -202,7 +279,14 @@ impl sealed::Sealed for usize {}
 
 impl PluralNumber for usize {
 	fn category(self, rules: &PluralRules) -> PluralCategory {
-		rules.select(self as u64)
+		#[cfg(feature = "intl-plurals")]
+		{
+			rules.select(self as u64)
+		}
+		#[cfg(not(feature = "intl-plurals"))]
+		{
+			rules.select_u64(self as u64)
+		}
 	}
 }
 
@@ -210,7 +294,14 @@ impl sealed::Sealed for isize {}
 
 impl PluralNumber for isize {
 	fn category(self, rules: &PluralRules) -> PluralCategory {
-		rules.select(self.unsigned_abs() as u64)
+		#[cfg(feature = "intl-plurals")]
+		{
+			rules.select(self.unsigned_abs() as u64)
+		}
+		#[cfg(not(feature = "intl-plurals"))]
+		{
+			rules.select_u64(self.unsigned_abs() as u64)
+		}
 	}
 }
 
@@ -236,6 +327,7 @@ mod tests {
 		assert_eq!(keywords, ["zero", "one", "two", "few", "many", "other"]);
 	}
 
+	#[cfg(feature = "intl-plurals")]
 	#[test]
 	fn arabic_uses_all_six_categories() {
 		let arabic = rules("ar");
@@ -253,6 +345,7 @@ mod tests {
 		assert_eq!(rules("pt-BR").category(0), PluralCategory::One);
 		assert_eq!(rules("pt-PT").category(0), PluralCategory::Other);
 		assert_eq!(rules("zh-Hant-TW").category(1), PluralCategory::Other);
+		#[cfg(feature = "intl-plurals")]
 		assert_eq!(rules("ru-Cyrl-RU").category(1), PluralCategory::One);
 		let unknown = rules("xx");
 		assert_eq!(unknown.category(1), PluralCategory::Other);

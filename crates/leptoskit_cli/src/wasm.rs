@@ -61,7 +61,8 @@ pub const SMALLEST_PROFILE: &str = "leptoskit-smallest";
 /// for the smallest wasm. Fat LTO and one codegen unit let the optimizer see
 /// (and drop) the whole program, which is where nearly all of the saving
 /// comes from and why rebuilds are slower; `opt-level = "z"` optimizes for
-/// size, and `panic = "abort"` leaves out unwinding.
+/// size, `panic = "abort"` leaves out unwinding, and `strip = "symbols"` drops
+/// symbol tables and debug sections.
 #[must_use]
 pub fn smallest_profile_config() -> Vec<String> {
 	[
@@ -70,6 +71,11 @@ pub fn smallest_profile_config() -> Vec<String> {
 		"lto = true",
 		"codegen-units = 1",
 		"panic = \"abort\"",
+		"strip = \"symbols\"",
+		// The scaffold keeps proc-macros unstripped on macOS 27
+		// (rust-lang/rust#157750); a custom profile does not inherit the
+		// manifest's build overrides, so the rule is restated here.
+		"build-override.strip = \"none\"",
 	]
 	.into_iter()
 	.map(|setting| format!("profile.{SMALLEST_PROFILE}.{setting}"))
@@ -87,6 +93,10 @@ pub fn smallest_profile_config() -> Vec<String> {
 pub const GUEST_PROFILE: &str = "leptoskit-guest";
 
 /// The `--config` entries that define [`GUEST_PROFILE`].
+///
+/// Guests never unwind across the Wasm boundary (`guest::panic` only installs
+/// a panic hook and traps), so `panic = "abort"` and `strip = "symbols"` drop
+/// unwinding tables and symbol metadata without changing runtime behaviour.
 #[must_use]
 pub fn guest_profile_config() -> Vec<String> {
 	[
@@ -94,6 +104,10 @@ pub fn guest_profile_config() -> Vec<String> {
 		"opt-level = 3",
 		"lto = true",
 		"codegen-units = 1",
+		"panic = \"abort\"",
+		"strip = \"symbols\"",
+		// Keep host proc-macros unstripped on macOS 27 (rust-lang/rust#157750).
+		"build-override.strip = \"none\"",
 	]
 	.into_iter()
 	.map(|setting| format!("profile.{GUEST_PROFILE}.{setting}"))
@@ -459,7 +473,7 @@ pub fn bindgen_fingerprint(
 		.with_input("pkg_dir", pkg_dir.display().to_string())
 		.with_input("wasm_opt", wasm_opt_version.unwrap_or("off").to_owned())
 		.with_input("esbuild", esbuild_version.unwrap_or("off").to_owned())
-		.with_input("glue_flags", "4".to_owned())
+		.with_input("glue_flags", "5".to_owned())
 		.with_input("split", if split { "1" } else { "0" }.to_owned())
 }
 
@@ -628,6 +642,7 @@ pub fn bindgen(
 		// caller to pass the `.wasm` URL, and a plain `await init()` — as the
 		// scaffold's `index.html` writes it — fails in the browser.
 		.omit_default_module_path(false)
+		.typescript(false)
 		.keep_lld_exports(split)
 		.demangle(!split)
 		.debug(!release)
@@ -839,8 +854,8 @@ pub fn esbuild_version() -> Result<String> {
 	Ok(version.trim().to_owned())
 }
 
-/// Optimizes the processed wasm in place with `wasm-opt -Oz`, stripping
-/// producer metadata and enabling `--low-memory-unused` (LLVM reserves low
+/// Optimizes the processed wasm in place with `wasm-opt -Oz`, stripping debug
+/// and producer metadata and enabling `--low-memory-unused` (LLVM reserves low
 /// linear memory as a null guard). Pure.
 ///
 /// # Errors
@@ -848,12 +863,30 @@ pub fn esbuild_version() -> Result<String> {
 /// Fails before running `wasm-opt` when the installed binaryen is missing or
 /// older than [`BINARYEN_MIN_VERSION`]; see [`ensure_supported_binaryen`].
 pub fn optimize(wasm_path: &Path) -> Result<()> {
+	optimize_with(wasm_path, false)
+}
+
+/// Optimizes the processed wasm in place with `wasm-opt -Oz`, optionally
+/// passing `--converge` to iterate optimization passes until output size stops
+/// shrinking (used when `bundle.optimize = "smallest"`).
+///
+/// # Errors
+///
+/// Fails before running `wasm-opt` when the installed binaryen is missing or
+/// older than [`BINARYEN_MIN_VERSION`]; see [`ensure_supported_binaryen`].
+pub fn optimize_with(wasm_path: &Path, converge: bool) -> Result<()> {
 	ensure_supported_binaryen()?;
-	let status = Command::new("wasm-opt")
+	let mut command = Command::new("wasm-opt");
+	command
 		.arg("-Oz")
 		.args(WASM_OPT_FEATURES)
+		.arg("--strip-debug")
 		.arg("--strip-producers")
-		.arg("--low-memory-unused")
+		.arg("--low-memory-unused");
+	if converge {
+		command.arg("--converge");
+	}
+	let status = command
 		.arg(wasm_path)
 		.arg("-o")
 		.arg(wasm_path)
@@ -985,7 +1018,8 @@ pub fn strip_guest_metadata_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// Optimizes a wasm guest in place: strips dead browser `wasm-bindgen`
-/// metadata/exports, then runs `wasm-opt -O3` with `--strip-producers`.
+/// metadata/exports, then runs `wasm-opt -O3` with `--strip-debug` and
+/// `--strip-producers`.
 ///
 /// The guest runs under an interpreter that translates each function the
 /// first time it is called, so the flags favor speed and keep functions
@@ -1006,6 +1040,7 @@ pub fn optimize_guest(wasm_path: &Path) -> Result<()> {
 		.arg("-O3")
 		.args(["--one-caller-inline-max-function-size", "0"])
 		.args(WASM_OPT_FEATURES)
+		.arg("--strip-debug")
 		.arg("--strip-producers")
 		.arg("--low-memory-unused")
 		.arg(wasm_path)
@@ -1493,11 +1528,30 @@ mod tests {
 
 	#[test]
 	fn the_guest_size_profile_may_abort() {
-		assert!(
-			smallest_profile_config()
-				.iter()
-				.any(|entry| entry.ends_with("panic = \"abort\""))
-		);
+		let smallest = smallest_profile_config();
+		for setting in [
+			"panic = \"abort\"",
+			"strip = \"symbols\"",
+			"build-override.strip = \"none\"",
+		] {
+			assert!(
+				smallest.iter().any(|entry| entry.ends_with(setting)),
+				"{setting} missing from {smallest:?}"
+			);
+		}
+
+		let guest = guest_profile_config();
+		for setting in [
+			"opt-level = 3",
+			"panic = \"abort\"",
+			"strip = \"symbols\"",
+			"build-override.strip = \"none\"",
+		] {
+			assert!(
+				guest.iter().any(|entry| entry.ends_with(setting)),
+				"{setting} missing from {guest:?}"
+			);
+		}
 	}
 
 	#[test]

@@ -127,12 +127,18 @@ pub fn focus_width(stroke_width: f32) -> f32 {
 /// assert!(matches!(focus.paths[0].paint, InkPaint::Stroke { width, .. } if width == 3.2));
 /// ```
 pub fn focus_drawing(ink: &Ink, tone: Tone) -> InkDrawing {
-	let drawing = ink.drawing();
+	let drawing = crate::ink::cached_drawing(ink);
+	focus_drawing_from(ink, &drawing, tone)
+}
+
+/// Like [`focus_drawing`], reusing an already-computed `drawing` of `ink` so
+/// controls do not run rough geometry generation twice.
+pub(crate) fn focus_drawing_from(ink: &Ink, drawing: &InkDrawing, tone: Tone) -> InkDrawing {
 	if ink.outline.is_none() {
 		return InkDrawing::new(drawing.width, drawing.height, drawing.scaling);
 	}
 	let width = focus_width(ink.theme.stroke_width);
-	let focus = outline_focus(&drawing, tone, width);
+	let focus = outline_focus(drawing, tone, width);
 	if ink.fill.is_none() {
 		return focus;
 	}
@@ -182,6 +188,17 @@ impl FocusOutline {
 	/// good key. Controls with the same key share their focus state.
 	pub fn new(ink: &Ink, tone: Tone, shows: FocusIndicator, key: impl Hash) -> Self {
 		Self::drawn(focus_drawing(ink, tone), shows, key)
+	}
+
+	/// Like [`new`](Self::new), reusing an already-computed `drawing` of `ink`.
+	pub(crate) fn from_ink_drawing(
+		ink: &Ink,
+		drawing: &InkDrawing,
+		tone: Tone,
+		shows: FocusIndicator,
+		key: impl Hash,
+	) -> Self {
+		Self::drawn(focus_drawing_from(ink, drawing, tone), shows, key)
 	}
 
 	/// A focus outline that draws `drawing`, made with [`focus_drawing`] or

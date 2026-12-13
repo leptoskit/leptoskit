@@ -17,7 +17,6 @@ leptoskit_native = { workspace = true }
 leptoskit_reactive = { workspace = true }
 leptoskit_router_macros = { workspace = true }
 thiserror = { workspace = true }
-url = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 http = { workspace = true, optional = true }

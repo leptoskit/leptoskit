@@ -57,6 +57,7 @@ fn brazilian_portuguese_serves_portugal_and_falls_back_where_untranslated() {
 	});
 }
 
+#[cfg(feature = "intl-plurals")]
 #[test]
 fn arabic_counts_with_its_own_forms() {
 	reading("ar", |l10n| {
@@ -144,6 +145,7 @@ fn template_shapes_compile_and_read_right() {
 	});
 }
 
+#[cfg(feature = "intl-plurals")]
 #[test]
 fn polish_names_one_and_few_and_merges_forms_that_read_alike() {
 	reading("pl", |l10n| {
@@ -166,6 +168,7 @@ fn polish_names_one_and_few_and_merges_forms_that_read_alike() {
 #[test]
 fn repeated_forms_share_an_arm_and_only_other_is_plain_text() {
 	// Arabic writes `many` and `other` alike: one arm, `Many | Other`.
+	#[cfg(feature = "intl-plurals")]
 	reading("ar", |l10n| {
 		assert_eq!(l10n.photos_taken(2), "صورتان للبحر");
 		assert_eq!(l10n.photos_taken(11), "11 صورة للبحر");

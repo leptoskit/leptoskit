@@ -70,9 +70,15 @@ impl Pattern {
 	/// segment or catch-all value holding one ends the path there: the href
 	/// goes to the deepest URL it can write rather than moving later values
 	/// into its place.
+	#[inline]
 	pub fn href<P: RouteParams>(&self, params: &P) -> Href {
 		let mut sink = ParamSink::default();
 		params.encode(&mut sink);
+		self.href_from_sink(sink)
+	}
+
+	#[inline(never)]
+	fn href_from_sink(&self, mut sink: ParamSink) -> Href {
 		// Every path parameter leaves the sink before the path is written, so
 		// none of them lands in the query string when the path ends early.
 		let values: Vec<Vec<String>> = self

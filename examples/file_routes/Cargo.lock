@@ -2643,7 +2643,6 @@ dependencies = [
  "leptoskit_router_macros",
  "send_wrapper",
  "thiserror 2.0.21",
- "url",
  "wasm-bindgen",
  "web-sys",
 ]

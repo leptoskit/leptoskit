@@ -706,148 +706,118 @@ fn get(container: &Value, index: &Value) -> Result<Value, FormulaError> {
 /// A built-in function, with what the language reference says about it.
 pub(crate) struct Function {
 	pub(crate) name: &'static str,
+	#[cfg(feature = "reference")]
 	pub(crate) signature: &'static str,
+	#[cfg(feature = "reference")]
 	pub(crate) summary: &'static str,
+}
+
+macro_rules! function {
+	($name:expr, $signature:expr, $summary:expr $(,)?) => {
+		Function {
+			name: $name,
+			#[cfg(feature = "reference")]
+			signature: $signature,
+			#[cfg(feature = "reference")]
+			summary: $summary,
+		}
+	};
 }
 
 /// Every function a formula can call.
 pub(crate) const FUNCTIONS: &[Function] = &[
-	Function {
-		name: "sum",
-		signature: "sum(list)",
-		summary: "The total of a list of numbers.",
-	},
-	Function {
-		name: "avg",
-		signature: "avg(list)",
-		summary: "The mean of a list of numbers.",
-	},
-	Function {
-		name: "min",
-		signature: "min(list) or min(a, b, …)",
-		summary: "The smallest number.",
-	},
-	Function {
-		name: "max",
-		signature: "max(list) or max(a, b, …)",
-		summary: "The largest number.",
-	},
-	Function {
-		name: "len",
-		signature: "len(list or text)",
-		summary: "How many items, or characters.",
-	},
-	Function {
-		name: "round",
-		signature: "round(x, digits = 0)",
-		summary: "Rounds to a number of decimal places.",
-	},
-	Function {
-		name: "floor",
-		signature: "floor(x)",
-		summary: "Rounds down.",
-	},
-	Function {
-		name: "ceil",
-		signature: "ceil(x)",
-		summary: "Rounds up.",
-	},
-	Function {
-		name: "abs",
-		signature: "abs(x)",
-		summary: "The value without its sign.",
-	},
-	Function {
-		name: "clamp",
-		signature: "clamp(x, low, high)",
-		summary: "Keeps `x` between `low` and `high`.",
-	},
-	Function {
-		name: "pow",
-		signature: "pow(x, power)",
-		summary: "`x` raised to a power.",
-	},
-	Function {
-		name: "if",
-		signature: "if(condition, then, otherwise)",
-		summary: "`then` when the condition holds, else `otherwise`; the same as `condition ? \
-		          then : otherwise`.",
-	},
-	Function {
-		name: "money",
-		signature: "money(x, symbol = \"$\")",
-		summary: "Formats an amount: `money(1800)` is `$1,800`, `money(42.5, \"€\")` is `€42.50`.",
-	},
-	Function {
-		name: "percent",
-		signature: "percent(fraction, digits = 0)",
-		summary: "Formats a fraction as a percentage: `percent(0.25)` is `25%`.",
-	},
-	Function {
-		name: "format",
-		signature: "format(x, digits = 0)",
-		summary: "Formats a number with thousands separators: `format(1234.5, 1)` is `1,234.5`.",
-	},
-	Function {
-		name: "text",
-		signature: "text(value)",
-		summary: "The value as text.",
-	},
-	Function {
-		name: "number",
-		signature: "number(value)",
-		summary: "Reads a number from text such as `\"1,800\"`.",
-	},
-	Function {
-		name: "range",
-		signature: "range(count) or range(start, end)",
-		summary: "Whole numbers: `range(3)` is `[0, 1, 2]`.",
-	},
-	Function {
-		name: "repeat",
-		signature: "repeat(value, count)",
-		summary: "A list of `count` copies of `value`.",
-	},
-	Function {
-		name: "cumsum",
-		signature: "cumsum(list)",
-		summary: "Running totals: `cumsum([1, 2, 3])` is `[1, 3, 6]`.",
-	},
-	Function {
-		name: "growth",
-		signature: "growth(start, rate, count)",
-		summary: "Compounding values: `growth(1000, 0.05, 3)` is `[1000, 1050, 1102.5]`.",
-	},
-	Function {
-		name: "get",
-		signature: "get(list or record, index or key)",
-		summary: "One item, the same as `list[index]` or `record.key`.",
-	},
-	Function {
-		name: "pluck",
-		signature: "pluck(list of records, \"field\")",
-		summary: "One field from every record.",
-	},
-	Function {
-		name: "contains",
-		signature: "contains(list or text, value)",
-		summary: "Whether the list holds the value, or the text includes it.",
-	},
-	Function {
-		name: "join",
-		signature: "join(list, separator = \", \")",
-		summary: "The items as one text.",
-	},
-	Function {
-		name: "reverse",
-		signature: "reverse(list)",
-		summary: "The list back to front.",
-	},
-	Function {
-		name: "slice",
-		signature: "slice(list, start, end)",
-		summary: "The items from `start` up to, not including, `end`.",
-	},
+	function!("sum", "sum(list)", "The total of a list of numbers."),
+	function!("avg", "avg(list)", "The mean of a list of numbers."),
+	function!("min", "min(list) or min(a, b, …)", "The smallest number."),
+	function!("max", "max(list) or max(a, b, …)", "The largest number."),
+	function!("len", "len(list or text)", "How many items, or characters."),
+	function!(
+		"round",
+		"round(x, digits = 0)",
+		"Rounds to a number of decimal places.",
+	),
+	function!("floor", "floor(x)", "Rounds down."),
+	function!("ceil", "ceil(x)", "Rounds up."),
+	function!("abs", "abs(x)", "The value without its sign."),
+	function!(
+		"clamp",
+		"clamp(x, low, high)",
+		"Keeps `x` between `low` and `high`.",
+	),
+	function!("pow", "pow(x, power)", "`x` raised to a power."),
+	function!(
+		"if",
+		"if(condition, then, otherwise)",
+		"`then` when the condition holds, else `otherwise`; the same as `condition ? then : \
+		 otherwise`.",
+	),
+	function!(
+		"money",
+		"money(x, symbol = \"$\")",
+		"Formats an amount: `money(1800)` is `$1,800`, `money(42.5, \"€\")` is `€42.50`.",
+	),
+	function!(
+		"percent",
+		"percent(fraction, digits = 0)",
+		"Formats a fraction as a percentage: `percent(0.25)` is `25%`.",
+	),
+	function!(
+		"format",
+		"format(x, digits = 0)",
+		"Formats a number with thousands separators: `format(1234.5, 1)` is `1,234.5`.",
+	),
+	function!("text", "text(value)", "The value as text."),
+	function!(
+		"number",
+		"number(value)",
+		"Reads a number from text such as `\"1,800\"`.",
+	),
+	function!(
+		"range",
+		"range(count) or range(start, end)",
+		"Whole numbers: `range(3)` is `[0, 1, 2]`.",
+	),
+	function!(
+		"repeat",
+		"repeat(value, count)",
+		"A list of `count` copies of `value`.",
+	),
+	function!(
+		"cumsum",
+		"cumsum(list)",
+		"Running totals: `cumsum([1, 2, 3])` is `[1, 3, 6]`.",
+	),
+	function!(
+		"growth",
+		"growth(start, rate, count)",
+		"Compounding values: `growth(1000, 0.05, 3)` is `[1000, 1050, 1102.5]`.",
+	),
+	function!(
+		"get",
+		"get(list or record, index or key)",
+		"One item, the same as `list[index]` or `record.key`.",
+	),
+	function!(
+		"pluck",
+		"pluck(list of records, \"field\")",
+		"One field from every record.",
+	),
+	function!(
+		"contains",
+		"contains(list or text, value)",
+		"Whether the list holds the value, or the text includes it.",
+	),
+	function!(
+		"join",
+		"join(list, separator = \", \")",
+		"The items as one text.",
+	),
+	function!("reverse", "reverse(list)", "The list back to front."),
+	function!(
+		"slice",
+		"slice(list, start, end)",
+		"The items from `start` up to, not including, `end`.",
+	),
 ];
 
 struct Arguments {

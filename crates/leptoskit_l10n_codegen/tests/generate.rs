@@ -487,3 +487,107 @@ fn diagnostics_render_with_their_file_and_line() {
 		diagnostic.to_string()
 	);
 }
+
+#[test]
+fn inlines_simple_plural_rules_and_keeps_plural_rules_for_complex_locales() {
+	let locales = Locales::new(&[
+		(
+			"en.arb",
+			r#"{
+				"items": "{count, plural, one {# item} other {# items}}",
+				"@items": { "placeholders": { "count": { "type": "int" } } },
+				"weight": "{kg, plural, one {# kg} other {# kgs}}",
+				"@weight": { "placeholders": { "kg": { "type": "num" } } }
+			}"#,
+		),
+		(
+			"fr.arb",
+			r#"{
+				"items": "{count, plural, one {# article} other {# articles}}",
+				"weight": "{kg, plural, one {# kg} other {# kgs}}"
+			}"#,
+		),
+		(
+			"pt-PT.arb",
+			r#"{ "items": "{count, plural, one {# artigo} other {# artigos}}" }"#,
+		),
+		(
+			"da.arb",
+			r#"{
+				"items": "{count, plural, one {# vare} other {# varer}}",
+				"weight": "{kg, plural, one {# kilo} other {# kilos}}"
+			}"#,
+		),
+		(
+			"ja.arb",
+			r#"{ "items": "{count, plural, one {# 個one} other {# 個}}" }"#,
+		),
+		(
+			"ru.arb",
+			r#"{ "items": "{count, plural, one {# штука} few {# штуки} other {# штук}}" }"#,
+		),
+	]);
+	let generated = leptoskit_l10n_codegen::generate(&locales.dir(), "en").expect("valid files");
+	assert!(
+		!generated.source.contains("EN_PLURALS"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		!generated.source.contains("FR_PLURALS"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		!generated.source.contains("PT_PT_PLURALS"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		!generated.source.contains("DA_PLURALS"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		!generated.source.contains("JA_PLURALS"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		generated.source.contains("RU_PLURALS"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		generated.source.contains("count.unsigned_abs() == 1"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		generated.source.contains("count.unsigned_abs() <= 1"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		generated.source.contains("kg.abs() == 1.0"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		generated.source.contains("kg.abs() < 2.0"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		generated
+			.source
+			.contains("kg.abs() > 0.0 && kg.abs() < 2.0"),
+		"{}",
+		generated.source
+	);
+	assert!(
+		!generated.source.contains("個one"),
+		"ja AlwaysOther must drop unreachable `one` branch: {}",
+		generated.source
+	);
+}

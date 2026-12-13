@@ -33,7 +33,9 @@ serde_json = { workspace = true, optional = true }
 # wrapping for the whole workspace's test build.
 divan = { version = "0.1", default-features = false }
 insta = { workspace = true, features = ["json"] }
-serde_json = { workspace = true }
+# `tests/controls.rs` tests exact JSON round-trips of subnormal and extreme
+# `SliderState` floats; keep `float_roundtrip` out of production/Wasm builds.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [features]
 default = []

@@ -78,8 +78,15 @@ pub fn PasswordInput() -> Element {
 /// cannot contain interactive widgets, event handlers, or scrolling content.
 /// Register activation with `on_press`; press phases and long presses are not
 /// part of this control's contract.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Pressable(label: impl Into<String>) -> Element {
+	new_pressable(label.into())
+}
+
+#[inline(never)]
+#[cfg_attr(feature = "devtools", track_caller)]
+fn new_pressable(label: String) -> Element {
 	Element::new(NativeKind::Pressable).accessibility_label(label)
 }
 

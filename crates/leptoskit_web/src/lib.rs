@@ -57,8 +57,11 @@ pub use crate::browser::set_interval;
 pub use crate::browser::set_interval_with_handle;
 pub use crate::browser::set_timeout;
 pub use crate::browser::window_event_listener;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 pub use crate::dom::DomNodeId;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 pub use crate::dom::DomStats;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 pub use crate::dom::MemoryDom;
 pub use crate::dom::MountedHandle;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
@@ -153,6 +156,7 @@ pub mod prelude {
 	pub use crate::browser::set_interval_with_handle;
 	pub use crate::browser::set_timeout;
 	pub use crate::browser::window_event_listener;
+	#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 	pub use crate::dom::MemoryDom;
 	pub use crate::dom::MountedHandle;
 	#[cfg(all(target_arch = "wasm32", feature = "csr"))]

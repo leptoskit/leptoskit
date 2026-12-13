@@ -8,25 +8,144 @@
 //! `text-[…] dark:text-[…]` class picks the colour, so dark mode recolours the
 //! ink on every platform without redrawing it.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::mem::Discriminant;
+use std::sync::Arc;
+
 use leptoskit::native::Color;
+use leptoskit::native::Drawing;
 use leptoskit::native::Element;
+use leptoskit::native::NativeKind;
 use leptoskit::native::Paint;
 use leptoskit::native::PathData;
 use leptoskit::native::Stroke;
 use leptoskit::native::VectorPath;
 use leptoskit::native::VectorScaling;
 use leptoskit::native::ViewBox;
-use leptoskit::prelude::Vector;
 use leptoskit::prelude::View;
+use skribble_core::FillStyle;
+use skribble_core::Ink;
 use skribble_core::InkDrawing;
 use skribble_core::InkPaint;
 use skribble_core::InkPath;
 use skribble_core::InkScaling;
+use skribble_core::InkShape;
 use skribble_core::Tone;
 use skribble_core::colorway::Rgba;
 
 /// Covers the parent, so the drawing stretches with it.
 pub(crate) const COVER: &str = "absolute top-0 left-0 w-full h-full";
+
+/// Maximum entries retained per thread-local drawing cache before clearing.
+const MAX_CACHE_ENTRIES: usize = 512;
+/// Maximum path count for caching arbitrary `InkDrawing` values in `vectors`/`layer`.
+const MAX_CACHED_DRAWING_PATHS: usize = 8;
+/// Maximum combined SVG path byte length for caching arbitrary `InkDrawing` values.
+const MAX_CACHED_DRAWING_BYTES: usize = 8192;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct InkKey {
+	shape: Discriminant<InkShape>,
+	width_bits: u64,
+	height_bits: u64,
+	inset_bits: u64,
+	gap_bits: u64,
+	seed: i64,
+	outline: Option<Tone>,
+	fill: Option<(Discriminant<FillStyle>, Tone)>,
+	stroke_width_bits: u32,
+	roughness_bits: u64,
+}
+
+impl InkKey {
+	fn from_ink(ink: &Ink) -> Self {
+		Self {
+			shape: std::mem::discriminant(&ink.shape),
+			width_bits: ink.canvas.width.to_bits(),
+			height_bits: ink.canvas.height.to_bits(),
+			inset_bits: ink.canvas.inset.to_bits(),
+			gap_bits: ink.canvas.gap.to_bits(),
+			seed: ink.seed,
+			outline: ink.outline,
+			fill: ink
+				.fill
+				.map(|fill| (std::mem::discriminant(&fill.style), fill.tone)),
+			stroke_width_bits: ink.theme.stroke_width.to_bits(),
+			roughness_bits: ink.theme.roughness.to_bits(),
+		}
+	}
+}
+
+#[derive(Clone)]
+struct CachedInk {
+	drawing: Arc<InkDrawing>,
+	runs: Arc<[(String, Drawing)]>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct DrawingCacheKey {
+	width_bits: u64,
+	height_bits: u64,
+	scaling: u8,
+	paths: Vec<PathCacheKey>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct PathCacheKey {
+	data: String,
+	paint: PaintCacheKey,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PaintCacheKey {
+	Fill(Tone),
+	Stroke { tone: Tone, width_bits: u32 },
+}
+
+impl DrawingCacheKey {
+	fn from_drawing(drawing: &InkDrawing) -> Option<Self> {
+		if drawing.paths.len() > MAX_CACHED_DRAWING_PATHS {
+			return None;
+		}
+		let total_bytes: usize = drawing.paths.iter().map(|path| path.data.len()).sum();
+		if total_bytes > MAX_CACHED_DRAWING_BYTES {
+			return None;
+		}
+		let scaling = match drawing.scaling {
+			InkScaling::Fit => 0,
+			InkScaling::Stretch => 1,
+		};
+		let paths = drawing
+			.paths
+			.iter()
+			.map(|path| PathCacheKey {
+				data: path.data.clone(),
+				paint: match path.paint {
+					InkPaint::Fill(tone) => PaintCacheKey::Fill(tone),
+					InkPaint::Stroke { tone, width } => PaintCacheKey::Stroke {
+						tone,
+						width_bits: width.to_bits(),
+					},
+				},
+			})
+			.collect();
+		Some(Self {
+			width_bits: drawing.width.to_bits(),
+			height_bits: drawing.height.to_bits(),
+			scaling,
+			paths,
+		})
+	}
+}
+
+type CachedDrawings = Arc<[(String, Drawing)]>;
+
+thread_local! {
+	static INK_CACHE: RefCell<HashMap<InkKey, CachedInk>> = RefCell::new(HashMap::new());
+	static DRAWING_CACHE: RefCell<HashMap<DrawingCacheKey, CachedDrawings>> =
+		RefCell::new(HashMap::new());
+}
 
 /// `rgba`, a skribble colour, as a leptoskit colour.
 ///
@@ -63,6 +182,105 @@ pub fn tone_class(utility: &str, tone: Tone) -> String {
 	}
 }
 
+fn build_runs(drawing: &InkDrawing) -> Arc<[(String, Drawing)]> {
+	let view_box = ViewBox::new(0.0, 0.0, drawing.width as f32, drawing.height as f32)
+		.expect("ink is drawn on a positive, finite canvas");
+	let scaling = match drawing.scaling {
+		InkScaling::Fit => VectorScaling::Fit,
+		InkScaling::Stretch => VectorScaling::Stretch,
+	};
+	let runs: Vec<(String, Drawing)> = drawing
+		.runs()
+		.map(|run| {
+			let vector = run
+				.paths
+				.iter()
+				.fold(Drawing::new(view_box).scaling(scaling), |vector, path| {
+					vector.path(vector_path(path))
+				});
+			(tone_class("text", run.tone), vector)
+		})
+		.collect();
+	runs.into()
+}
+
+fn cached_runs(drawing: &InkDrawing) -> Arc<[(String, Drawing)]> {
+	let Some(key) = DrawingCacheKey::from_drawing(drawing) else {
+		return build_runs(drawing);
+	};
+
+	if let Some(runs) = DRAWING_CACHE.with_borrow(|cache| cache.get(&key).cloned()) {
+		return runs;
+	}
+
+	let runs = build_runs(drawing);
+	DRAWING_CACHE.with_borrow_mut(|cache| {
+		if cache.len() >= MAX_CACHE_ENTRIES {
+			cache.clear();
+		}
+		cache.insert(key, Arc::clone(&runs));
+	});
+	runs
+}
+
+fn cached_ink_entry(ink: &Ink) -> CachedInk {
+	let key = InkKey::from_ink(ink);
+	if let Some(entry) = INK_CACHE.with_borrow(|cache| cache.get(&key).cloned()) {
+		return entry;
+	}
+
+	let drawing = Arc::new(ink.drawing());
+	let runs = build_runs(&drawing);
+	let entry = CachedInk { drawing, runs };
+	INK_CACHE.with_borrow_mut(|cache| {
+		if cache.len() >= MAX_CACHE_ENTRIES {
+			cache.clear();
+		}
+		cache.insert(key, entry.clone());
+	});
+	entry
+}
+
+/// Returns the cached [`InkDrawing`] for `ink`, computing rough geometry once
+/// per distinct `(shape, canvas, seed, outline, fill, stroke_width, roughness)`.
+pub(crate) fn cached_drawing(ink: &Ink) -> Arc<InkDrawing> {
+	cached_ink_entry(ink).drawing
+}
+
+/// Returns both the cached [`InkDrawing`] and the decorative layer element for
+/// `ink` in a single cache lookup, so focusable controls never compute rough
+/// geometry twice.
+pub(crate) fn cached_ink(ink: &Ink) -> (Arc<InkDrawing>, Element) {
+	let entry = cached_ink_entry(ink);
+	let element = layer_from_runs(&entry.runs);
+	(entry.drawing, element)
+}
+
+/// One decorative element for `ink`, reusing cached rough geometry and parsed
+/// vector [`Drawing`]s across renders.
+pub(crate) fn ink_layer(ink: &Ink) -> Element {
+	let entry = cached_ink_entry(ink);
+	layer_from_runs(&entry.runs)
+}
+
+fn run_element((class, drawing): &(String, Drawing)) -> Element {
+	Element::new(NativeKind::Vector)
+		.drawing(drawing.clone())
+		.class(COVER)
+		.class(class.as_str())
+		.aria_hidden(true)
+}
+
+fn layer_from_runs(runs: &[(String, Drawing)]) -> Element {
+	if let [only] = runs {
+		return run_element(only);
+	}
+	View()
+		.class(COVER)
+		.aria_hidden(true)
+		.children(runs.iter().map(run_element))
+}
+
 /// The vector elements that draw `drawing`, covering their parent.
 ///
 /// Each run of paths in one tone becomes one `Vector` painting with
@@ -74,35 +292,15 @@ pub fn tone_class(utility: &str, tone: Tone) -> String {
 /// Panics when the drawing's canvas is not positive and finite, which
 /// skribble's recipes never produce.
 pub fn vectors(drawing: &InkDrawing) -> Vec<Element> {
-	let view_box = ViewBox::new(0.0, 0.0, drawing.width as f32, drawing.height as f32)
-		.expect("ink is drawn on a positive, finite canvas");
-	let scaling = match drawing.scaling {
-		InkScaling::Fit => VectorScaling::Fit,
-		InkScaling::Stretch => VectorScaling::Stretch,
-	};
-	drawing
-		.runs()
-		.map(|run| {
-			run.paths.iter().fold(
-				Vector(view_box)
-					.scaling(scaling)
-					.class(COVER)
-					.class(tone_class("text", run.tone))
-					.aria_hidden(true),
-				|vector, path| vector.path(vector_path(path)),
-			)
-		})
-		.collect()
+	let runs = cached_runs(drawing);
+	runs.iter().map(run_element).collect()
 }
 
 /// One decorative element that draws `drawing` over its whole parent. Put it
 /// first among the parent's children so content paints on top.
 pub fn layer(drawing: &InkDrawing) -> Element {
-	let mut vectors = vectors(drawing);
-	if vectors.len() == 1 {
-		return vectors.remove(0);
-	}
-	View().class(COVER).aria_hidden(true).children(vectors)
+	let runs = cached_runs(drawing);
+	layer_from_runs(&runs)
 }
 
 /// `path` as a vector path painted with the element's text colour.
@@ -210,5 +408,24 @@ mod tests {
 			"bg-[#01020380]"
 		);
 		assert_eq!(color(Rgba::new(1, 2, 3, 4)), Color::rgba(1, 2, 3, 4));
+	}
+
+	#[test]
+	fn cached_ink_reuses_arc_drawings_and_bounds_cache_size() {
+		let rect = ink(InkShape::Rectangle);
+		let (first_drawing, first_layer) = cached_ink(&rect);
+		let (second_drawing, second_layer) = cached_ink(&rect);
+		assert!(Arc::ptr_eq(&first_drawing, &second_drawing));
+		assert_eq!(first_layer.props.drawing, second_layer.props.drawing);
+
+		let different = Ink { seed: 99, ..rect };
+		let (other_drawing, _) = cached_ink(&different);
+		assert_ne!(first_drawing.paths, other_drawing.paths);
+
+		// Filling past MAX_CACHE_ENTRIES clears cleanly without growing unbounded.
+		for seed in 1000..1000 + (MAX_CACHE_ENTRIES as i64) + 16 {
+			let _ = cached_drawing(&Ink { seed, ..rect });
+		}
+		INK_CACHE.with_borrow(|cache| assert!(cache.len() <= MAX_CACHE_ENTRIES));
 	}
 }
