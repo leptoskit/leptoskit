@@ -823,20 +823,62 @@ internal class NativeWidgetRenderer(
 
         fun keyName(keyEvent: KeyEvent): String? =
             when (keyEvent.keyCode) {
-                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> "Enter"
-                KeyEvent.KEYCODE_ESCAPE -> "Escape"
-                KeyEvent.KEYCODE_TAB -> "Tab"
-                KeyEvent.KEYCODE_DEL -> "Backspace"
-                KeyEvent.KEYCODE_FORWARD_DEL -> "Delete"
-                KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
-                KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
-                KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
-                KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
-                KeyEvent.KEYCODE_MOVE_HOME -> "Home"
-                KeyEvent.KEYCODE_MOVE_END -> "End"
-                KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
-                KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
-                KeyEvent.KEYCODE_SPACE -> " "
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> {
+                    "Enter"
+                }
+
+                KeyEvent.KEYCODE_ESCAPE -> {
+                    "Escape"
+                }
+
+                KeyEvent.KEYCODE_TAB -> {
+                    "Tab"
+                }
+
+                KeyEvent.KEYCODE_DEL -> {
+                    "Backspace"
+                }
+
+                KeyEvent.KEYCODE_FORWARD_DEL -> {
+                    "Delete"
+                }
+
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    "ArrowUp"
+                }
+
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    "ArrowDown"
+                }
+
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    "ArrowLeft"
+                }
+
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    "ArrowRight"
+                }
+
+                KeyEvent.KEYCODE_MOVE_HOME -> {
+                    "Home"
+                }
+
+                KeyEvent.KEYCODE_MOVE_END -> {
+                    "End"
+                }
+
+                KeyEvent.KEYCODE_PAGE_UP -> {
+                    "PageUp"
+                }
+
+                KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    "PageDown"
+                }
+
+                KeyEvent.KEYCODE_SPACE -> {
+                    " "
+                }
+
                 else -> {
                     val code = keyEvent.getUnicodeChar(keyEvent.metaState and KeyEvent.META_SHIFT_MASK)
                     if (code > 0) code.toChar().toString() else null
@@ -1542,8 +1584,7 @@ internal class NativeMotion(
     }
 
     /** Whether OS-level animation reduction disables motion. */
-    private fun reducedMotion(): Boolean =
-        android.os.Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()
+    private fun reducedMotion(): Boolean = android.os.Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()
 
     private fun update(
         id: Long,

@@ -317,8 +317,16 @@ internal class NativeWidgetProps(
         strokeColor: Int,
         private val edges: EdgeStroke,
     ) : Drawable() {
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor; style = Paint.Style.FILL }
-        private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = strokeColor; style = Paint.Style.FILL }
+        private val fillPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = fillColor
+                style = Paint.Style.FILL
+            }
+        private val edgePaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = strokeColor
+                style = Paint.Style.FILL
+            }
         private val rect = RectF()
 
         override fun draw(canvas: Canvas) {
