@@ -20,11 +20,11 @@ use axum::routing::get;
 use leptoskit_reactive::Executor;
 use leptoskit_reactive::provide_context;
 use leptoskit_reactive::use_context;
-use parking_lot::Mutex;
 
 use crate::html::HtmlNode;
 use crate::ssr::SsrOptions;
 use crate::ssr::render_document_with_context_async;
+use crate::sync::Mutex;
 
 /// Request metadata provided in reactive context during Axum SSR.
 #[derive(Clone, Debug)]

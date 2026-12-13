@@ -3,27 +3,48 @@
 //! Call every operation on one serialized worker. Blocking network and disk
 //! access never require borrowing an [`App`](crate::app::App).
 
+#[cfg(feature = "updates")]
 use std::path::Path;
 use std::ptr;
+#[cfg(feature = "updates")]
 use std::slice;
+#[cfg(feature = "updates")]
 use std::str;
 
+#[cfg(feature = "updates")]
 use leptoskit_codepush::installed::InstalledBundles;
+#[cfg(feature = "updates")]
 use leptoskit_codepush::installed::UpdateConfiguration;
 
 use crate::Buffer;
 
+#[cfg(feature = "updates")]
 const MAX_CONFIGURATION_BYTES: usize = 1024 * 1024;
+#[cfg(feature = "updates")]
 const MAX_EMBEDDED_BYTES: usize = 32 * 1024 * 1024;
+#[cfg(feature = "updates")]
 const MAX_DIRECTORY_BYTES: usize = 32 * 1024;
+#[cfg(feature = "updates")]
 const MAX_RECEIPT_BYTES: usize = 4096;
+#[cfg(not(feature = "updates"))]
+const DISABLED_ERROR: &str = "codepush updates are not enabled in this host build";
+#[cfg(all(
+	feature = "updates",
+	not(all(feature = "codepush-http", not(target_arch = "wasm32")))
+))]
+const HTTP_DISABLED_ERROR: &str = "codepush HTTP updates are not enabled in this host build";
 
 /// One installed-bundle owner, confined to the host's serialized update worker.
 pub struct Updates {
+	#[cfg(feature = "updates")]
 	bundles: InstalledBundles,
+	#[cfg(feature = "updates")]
 	error: String,
+	#[cfg(not(feature = "updates"))]
+	_private: (),
 }
 
+#[cfg(feature = "updates")]
 #[derive(serde::Serialize)]
 struct LaunchEnvelope<'a> {
 	#[serde(flatten)]
@@ -32,6 +53,7 @@ struct LaunchEnvelope<'a> {
 	recovery: Option<&'a str>,
 }
 
+#[cfg(feature = "updates")]
 impl Updates {
 	fn record(&mut self, result: Result<(), String>) -> i32 {
 		match result {
@@ -48,6 +70,7 @@ impl Updates {
 }
 
 /// Borrows bounded foreign input without accepting null nonempty slices.
+#[cfg(feature = "updates")]
 unsafe fn input<'a>(data: *const u8, len: usize, maximum: usize) -> Result<&'a [u8], String> {
 	if len > maximum {
 		return Err(format!("input exceeds {maximum} bytes"));
@@ -71,6 +94,9 @@ unsafe fn input<'a>(data: *const u8, len: usize, maximum: usize) -> Result<&'a [
 /// An overlapping open for the same directory fails with an owned diagnostic;
 /// destroy the previous owner before retrying.
 ///
+/// Without the `updates` feature this returns null and writes a diagnostic to
+/// `error` so platform hosts link the same symbols in every build.
+///
 /// # Safety
 /// Input pointers address their declared lengths during this call. `error`
 /// points to writable aligned storage; it receives an owned buffer on failure.
@@ -89,39 +115,58 @@ pub unsafe extern "C" fn lk_updates_open(
 		return ptr::null_mut();
 	}
 
-	// SAFETY: All foreign borrows are bounded to this call by the ABI contract.
-	let result = unsafe {
-		(|| -> Result<Updates, String> {
-			let configuration: UpdateConfiguration = serde_json::from_slice(input(
-				configuration,
-				configuration_len,
-				MAX_CONFIGURATION_BYTES,
-			)?)
-			.map_err(|error| format!("update configuration: {error}"))?;
-			let embedded = input(embedded, embedded_len, MAX_EMBEDDED_BYTES)?;
-			let directory = str::from_utf8(input(directory, directory_len, MAX_DIRECTORY_BYTES)?)
-				.map_err(|error| format!("update directory must be UTF-8: {error}"))?;
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (
+			configuration,
+			configuration_len,
+			embedded,
+			embedded_len,
+			directory,
+			directory_len,
+		);
+		// SAFETY: `error` is writable output storage supplied by the caller.
+		unsafe { error.write(Buffer::new(DISABLED_ERROR.to_owned().into())) };
+		ptr::null_mut()
+	}
 
-			if directory.is_empty() {
-				return Err("update directory is empty".into());
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: All foreign borrows are bounded to this call by the ABI contract.
+		let result = unsafe {
+			(|| -> Result<Updates, String> {
+				let configuration: UpdateConfiguration = serde_json::from_slice(input(
+					configuration,
+					configuration_len,
+					MAX_CONFIGURATION_BYTES,
+				)?)
+				.map_err(|error| format!("update configuration: {error}"))?;
+				let embedded = input(embedded, embedded_len, MAX_EMBEDDED_BYTES)?;
+				let directory =
+					str::from_utf8(input(directory, directory_len, MAX_DIRECTORY_BYTES)?)
+						.map_err(|error| format!("update directory must be UTF-8: {error}"))?;
+
+				if directory.is_empty() {
+					return Err("update directory is empty".into());
+				}
+
+				let bundles = InstalledBundles::open(Path::new(directory), embedded, configuration)
+					.map_err(|error| error.to_string())?;
+				Ok(Updates {
+					bundles,
+					error: String::new(),
+				})
+			})()
+		};
+
+		match result {
+			Ok(updates) => Box::into_raw(Box::new(updates)),
+			Err(message) => {
+				// SAFETY: `error` is writable output storage supplied by the
+				// caller.
+				unsafe { error.write(Buffer::new(message.into())) };
+				ptr::null_mut()
 			}
-
-			let bundles = InstalledBundles::open(Path::new(directory), embedded, configuration)
-				.map_err(|error| error.to_string())?;
-			Ok(Updates {
-				bundles,
-				error: String::new(),
-			})
-		})()
-	};
-
-	match result {
-		Ok(updates) => Box::into_raw(Box::new(updates)),
-		Err(message) => {
-			// SAFETY: `error` is writable output storage supplied by the
-			// caller.
-			unsafe { error.write(Buffer::new(message.into())) };
-			ptr::null_mut()
 		}
 	}
 }
@@ -154,35 +199,44 @@ pub unsafe extern "C" fn lk_updates_launch(
 	wasm: *mut Buffer,
 	metadata: *mut Buffer,
 ) -> i32 {
-	// SAFETY: The caller exclusively lends the live owner for this call.
-	let Some(updates) = (unsafe { updates.as_mut() }) else {
-		return -1;
-	};
-
-	if wasm.is_null() || metadata.is_null() || wasm == metadata {
-		return updates.record(Err("launch outputs must be nonnull and distinct".into()));
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (updates, wasm, metadata);
+		-1
 	}
 
-	let result = updates
-		.bundles
-		.launch()
-		.map_err(|error| error.to_string())
-		.and_then(|launch| {
-			let envelope = LaunchEnvelope {
-				metadata: &launch.metadata,
-				recovery: updates.bundles.recovery_diagnostic(),
-			};
-			let json = serde_json::to_vec(&envelope).map_err(|error| error.to_string())?;
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: The caller exclusively lends the live owner for this call.
+		let Some(updates) = (unsafe { updates.as_mut() }) else {
+			return -1;
+		};
 
-			// SAFETY: Both outputs are valid distinct caller-owned storage.
-			unsafe {
-				wasm.write(Buffer::new(launch.wasm.into()));
-				metadata.write(Buffer::new(json.into()));
-			}
+		if wasm.is_null() || metadata.is_null() || wasm == metadata {
+			return updates.record(Err("launch outputs must be nonnull and distinct".into()));
+		}
 
-			Ok(())
-		});
-	updates.record(result)
+		let result = updates
+			.bundles
+			.launch()
+			.map_err(|error| error.to_string())
+			.and_then(|launch| {
+				let envelope = LaunchEnvelope {
+					metadata: &launch.metadata,
+					recovery: updates.bundles.recovery_diagnostic(),
+				};
+				let json = serde_json::to_vec(&envelope).map_err(|error| error.to_string())?;
+
+				// SAFETY: Both outputs are valid distinct caller-owned storage.
+				unsafe {
+					wasm.write(Buffer::new(launch.wasm.into()));
+					metadata.write(Buffer::new(json.into()));
+				}
+
+				Ok(())
+			});
+		updates.record(result)
+	}
 }
 
 /// Downloads, verifies, and stages an update without activating it.
@@ -194,26 +248,43 @@ pub unsafe extern "C" fn lk_updates_launch(
 /// output storage; release its resulting buffer once after success.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lk_updates_sync(updates: *mut Updates, metadata: *mut Buffer) -> i32 {
-	// SAFETY: The owner is exclusively lent for this operation.
-	let Some(updates) = (unsafe { updates.as_mut() }) else {
-		return -1;
-	};
-
-	if metadata.is_null() {
-		return updates.record(Err("update report output is null".into()));
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (updates, metadata);
+		-1
 	}
 
-	let result = updates
-		.bundles
-		.sync()
-		.map_err(|error| error.to_string())
-		.and_then(|report| {
-			let json = serde_json::to_vec(&report).map_err(|error| error.to_string())?;
-			// SAFETY: The caller provides writable output storage.
-			unsafe { metadata.write(Buffer::new(json.into())) };
-			Ok(())
-		});
-	updates.record(result)
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: The owner is exclusively lent for this operation.
+		let Some(updates) = (unsafe { updates.as_mut() }) else {
+			return -1;
+		};
+
+		if metadata.is_null() {
+			return updates.record(Err("update report output is null".into()));
+		}
+
+		#[cfg(not(all(feature = "codepush-http", not(target_arch = "wasm32"))))]
+		{
+			updates.record(Err(HTTP_DISABLED_ERROR.into()))
+		}
+
+		#[cfg(all(feature = "codepush-http", not(target_arch = "wasm32")))]
+		{
+			let result = updates
+				.bundles
+				.sync()
+				.map_err(|error| error.to_string())
+				.and_then(|report| {
+					let json = serde_json::to_vec(&report).map_err(|error| error.to_string())?;
+					// SAFETY: The caller provides writable output storage.
+					unsafe { metadata.write(Buffer::new(json.into())) };
+					Ok(())
+				});
+			updates.record(result)
+		}
+	}
 }
 
 /// Confirms the launch whose native controls completed their first frame.
@@ -228,8 +299,17 @@ pub unsafe extern "C" fn lk_updates_confirm(
 	receipt: *const u8,
 	len: usize,
 ) -> i32 {
-	// SAFETY: Forwarded borrows obey this entry point's identical contract.
-	unsafe { finish(updates, receipt, len, true) }
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (updates, receipt, len);
+		-1
+	}
+
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: Forwarded borrows obey this entry point's identical contract.
+		unsafe { finish(updates, receipt, len, true) }
+	}
 }
 
 /// Rejects a failed launch; call launch again to obtain the working fallback.
@@ -244,10 +324,20 @@ pub unsafe extern "C" fn lk_updates_reject(
 	receipt: *const u8,
 	len: usize,
 ) -> i32 {
-	// SAFETY: Forwarded borrows obey this entry point's identical contract.
-	unsafe { finish(updates, receipt, len, false) }
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (updates, receipt, len);
+		-1
+	}
+
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: Forwarded borrows obey this entry point's identical contract.
+		unsafe { finish(updates, receipt, len, false) }
+	}
 }
 
+#[cfg(feature = "updates")]
 unsafe fn finish(updates: *mut Updates, receipt: *const u8, len: usize, confirm: bool) -> i32 {
 	// SAFETY: The entry point caller lends exclusive owner access.
 	let Some(updates) = (unsafe { updates.as_mut() }) else {
@@ -275,10 +365,19 @@ unsafe fn finish(updates: *mut Updates, receipt: *const u8, len: usize, confirm:
 /// the returned buffer once with `lk_buffer_release`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lk_updates_error(updates: *mut Updates) -> Buffer {
-	// SAFETY: The caller lends this owner only for this call.
-	let message =
-		unsafe { updates.as_ref() }.map_or("invalid update owner", |updates| &updates.error);
-	Buffer::new(message.to_owned().into())
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = updates;
+		Buffer::new(DISABLED_ERROR.to_owned().into())
+	}
+
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: The caller lends this owner only for this call.
+		let message =
+			unsafe { updates.as_ref() }.map_or("invalid update owner", |updates| &updates.error);
+		Buffer::new(message.to_owned().into())
+	}
 }
 
 /// Copies the verified entry module out of a trusted store-shipped container.
@@ -301,22 +400,34 @@ pub unsafe extern "C" fn lk_bundle_entry(
 		return -1;
 	}
 
-	// SAFETY: The caller lends readable container bytes for this call.
-	let result = unsafe { input(embedded, len, MAX_EMBEDDED_BYTES) }.and_then(|container| {
-		leptoskit_codepush::installed::entry_module(container).map_err(|error| error.to_string())
-	});
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (embedded, len);
+		// SAFETY: `error` is writable output storage supplied by the caller.
+		unsafe { error.write(Buffer::new(DISABLED_ERROR.to_owned().into())) };
+		-1
+	}
 
-	match result {
-		Ok(module) => {
-			// SAFETY: `wasm` is writable output storage supplied by the caller.
-			unsafe { wasm.write(Buffer::new(module.into())) };
-			0
-		}
-		Err(message) => {
-			// SAFETY: `error` is writable output storage supplied by the
-			// caller.
-			unsafe { error.write(Buffer::new(message.into())) };
-			-1
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: The caller lends readable container bytes for this call.
+		let result = unsafe { input(embedded, len, MAX_EMBEDDED_BYTES) }.and_then(|container| {
+			leptoskit_codepush::installed::entry_module(container)
+				.map_err(|error| error.to_string())
+		});
+
+		match result {
+			Ok(module) => {
+				// SAFETY: `wasm` is writable output storage supplied by the caller.
+				unsafe { wasm.write(Buffer::new(module.into())) };
+				0
+			}
+			Err(message) => {
+				// SAFETY: `error` is writable output storage supplied by the
+				// caller.
+				unsafe { error.write(Buffer::new(message.into())) };
+				-1
+			}
 		}
 	}
 }

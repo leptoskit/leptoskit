@@ -52,7 +52,7 @@ fn diamond_memo_is_glitch_free_and_suppresses_equal_outputs() {
 		let doubled = Memo::new(move |_| source() * 2);
 
 		let effect_runs = Arc::new(AtomicUsize::new(0));
-		let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+		let seen = Arc::new(crate::sync::Mutex::new(Vec::new()));
 
 		let runs_clone = Arc::clone(&effect_runs);
 		let seen_clone = Arc::clone(&seen);
@@ -128,7 +128,7 @@ fn batch_coalesces_multiple_writes_into_one_effect_run() {
 
 #[test]
 fn owner_hierarchy_context_and_lifo_cleanups() {
-	let log = Arc::new(parking_lot::Mutex::new(Vec::<&'static str>::new()));
+	let log = Arc::new(crate::sync::Mutex::new(Vec::<&'static str>::new()));
 	let root = fresh_owner();
 
 	let child_signal = root.with(|| {
@@ -213,7 +213,7 @@ fn concurrent_ssr_reads_and_writes_never_panic_on_contention() {
 	});
 }
 
-static OBSERVER_TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+static OBSERVER_TEST_LOCK: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 
 #[test]
 fn infinite_effect_loop_is_detected_with_source_locations() {

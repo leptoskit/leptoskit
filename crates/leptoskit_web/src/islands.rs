@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 
 use leptoskit_native::Element;
-use parking_lot::Mutex;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::sync::Mutex;
 use crate::vdom::VIsland;
 use crate::vdom::VNode;
 use crate::vdom::compile_element;

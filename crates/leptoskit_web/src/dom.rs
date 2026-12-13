@@ -23,12 +23,12 @@ use leptoskit_reactive::SharedContext as _;
 use leptoskit_reactive::flight_recorder;
 use leptoskit_reactive::flight_recorder::FlightEventKind;
 use leptoskit_reactive::on_cleanup;
-use parking_lot::Mutex;
 
 use crate::html::is_void_element;
 use crate::html::write_escaped_attr;
 use crate::html::write_escaped_text;
 use crate::styles::color_css;
+use crate::sync::Mutex;
 use crate::vdom::AttrPatch;
 use crate::vdom::ChildOp;
 use crate::vdom::Handlers;

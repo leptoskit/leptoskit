@@ -29,10 +29,15 @@ use leptoskit_bridge::frame::Frame;
 use leptoskit_bridge::lifecycle::AppLifecycle;
 use leptoskit_bridge::lifecycle::AppState;
 use leptoskit_native::NativeEvent;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_native::RiveEnvironment;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_native::RiveError;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_native::RiveFrame;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_native::RivePresenter;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_yoga::NodeId;
 
 use super::App;
@@ -155,6 +160,7 @@ enum Command {
 	Lifecycle(AppState),
 	/// The platform's Back: offer it to the guest and post its answer.
 	SystemBack,
+	#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 	RiveTick {
 		elapsed: Duration,
 		environment: RiveEnvironment,
@@ -819,22 +825,25 @@ pub unsafe extern "C" fn lk_guest_rive_tick(
 		return -1;
 	}
 
-	let visible = if count == 0 {
-		Vec::new()
-	} else {
-		// SAFETY: The caller lends `count` readable IDs.
-		unsafe { std::slice::from_raw_parts(visible, count) }.to_vec()
-	};
+	#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
+	{
+		let visible = if count == 0 {
+			Vec::new()
+		} else {
+			// SAFETY: The caller lends `count` readable IDs.
+			unsafe { std::slice::from_raw_parts(visible, count) }.to_vec()
+		};
 
-	guest.shared.post(Command::RiveTick {
-		elapsed: Duration::from_secs_f64(elapsed.min(0.1)),
-		environment: RiveEnvironment {
-			scale,
-			active: flags & 1 != 0,
-			reduced_motion: flags & 2 != 0,
-		},
-		visible,
-	});
+		guest.shared.post(Command::RiveTick {
+			elapsed: Duration::from_secs_f64(elapsed.min(0.1)),
+			environment: RiveEnvironment {
+				scale,
+				active: flags & 1 != 0,
+				reduced_motion: flags & 2 != 0,
+			},
+			visible,
+		});
+	}
 	i32::from(guest.shared.rive_pending.load(Ordering::Acquire))
 }
 
@@ -964,6 +973,7 @@ fn run(app: &mut App, shared: &Shared) {
 	}
 
 	// Rive players must be dropped on the thread that created them.
+	#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 	if let Some(host) = app.host.as_mut() {
 		let _ = std::panic::catch_unwind(AssertUnwindSafe(|| host.release_rive_players()));
 	}
@@ -987,8 +997,14 @@ fn step(
 	commands: VecDeque<Command>,
 	frame: Option<Frame>,
 ) -> Result<bool, String> {
+	#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 	let mut rive_images = Vec::new();
+	#[cfg(not(all(feature = "rive", not(target_arch = "wasm32"))))]
+	let rive_images: Vec<RiveImage> = Vec::new();
+	#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 	let mut rive_pending = None;
+	#[cfg(not(all(feature = "rive", not(target_arch = "wasm32"))))]
+	let rive_pending: Option<bool> = None;
 	let mut system_back = Vec::new();
 
 	if app.poll_timers() < 0 {
@@ -1021,6 +1037,7 @@ fn step(
 
 				status
 			}
+			#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 			Command::RiveTick {
 				elapsed,
 				environment,
@@ -1104,10 +1121,13 @@ fn step(
 	};
 
 	let frame_wanted = app.wants_frame();
+	#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 	let has_rive = app
 		.host
 		.as_ref()
 		.is_some_and(leptoskit_wasm::WasmHost::has_rive_players);
+	#[cfg(not(all(feature = "rive", not(target_arch = "wasm32"))))]
+	let has_rive = false;
 	let flags_changed = shared.frame_wanted.swap(frame_wanted, Ordering::AcqRel)
 		!= frame_wanted
 			| (shared.has_rive.swap(has_rive, Ordering::AcqRel) != has_rive)
@@ -1194,11 +1214,13 @@ fn platform_request(app: &mut App, request: leptoskit_bridge::Request) -> Platfo
 
 /// Presents Rive frames into owned copies, for the UI thread to show, and
 /// answers visibility from the UI thread's last look.
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 struct Snapshot<'a> {
 	visible: &'a [usize],
 	images: &'a mut Vec<RiveImage>,
 }
 
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 impl RivePresenter for Snapshot<'_> {
 	fn visible(&mut self, id: NodeId) -> bool {
 		self.visible.contains(&id.index())

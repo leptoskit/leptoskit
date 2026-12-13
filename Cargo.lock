@@ -5837,6 +5837,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "wasmi",
 ]
 
 [[package]]
