@@ -509,6 +509,7 @@ fn components_added_by_the_application_render() {
 	);
 	let tester = mount(&ui, "<Echo label=\"It says\">hello there</Echo>\n");
 	tester.get_by_text("It says: hello there").unwrap();
+	#[cfg(feature = "reference")]
 	assert!(ui.reference().contains("### `<Echo>`"));
 }
 

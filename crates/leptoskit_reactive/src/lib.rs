@@ -30,7 +30,7 @@ pub mod signal;
 pub mod store;
 pub mod stored_value;
 pub mod suspense;
-mod sync;
+pub mod sync;
 pub mod traits;
 
 #[cfg(test)]

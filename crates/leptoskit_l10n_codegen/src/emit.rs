@@ -209,6 +209,54 @@ fn signature(message: &Message, unread: &BTreeSet<&str>) -> TokenStream {
 	quote!(fn #method(&self #(#parameters)*) -> #returns)
 }
 
+/// A CLDR cardinal plural rule simple enough to inline directly into generated
+/// methods instead of looking up `PluralRules` at runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InlinePluralRule {
+	/// CLDR `one` when `|n| == 1` (`en`, `de`, `nl`, `es`, `it`, `pt-PT`,
+	/// `sv`, `nb`, `no`, `fi`, `el`, `hu`, `tr`, `ca`).
+	OneIsAbsOne,
+	/// CLDR `one` when the integer part of `|n|` is `0` or `1` (`fr`, and `pt`
+	/// outside `pt-PT`, including `pt-BR`).
+	OneIsZeroOrOne,
+	/// CLDR Danish (`da`): `one` when `|n| == 1` (integers) or `0 < |n| < 2`
+	/// (floats with non-zero fractional digits or `1.0`).
+	Danish,
+	/// CLDR cardinal rule that always selects `other` (`ja`, `ko`, `zh`, `vi`,
+	/// `th`, `id`).
+	AlwaysOther,
+}
+
+impl InlinePluralRule {
+	fn for_tag(tag: &str) -> Option<Self> {
+		let id: unic_langid::LanguageIdentifier = tag.parse().ok()?;
+		let language = id.language.as_str();
+		let region = id.region.as_ref().map(unic_langid::subtags::Region::as_str);
+
+		match (language, region) {
+			("pt", Some("PT"))
+			| (
+				"en" | "de" | "nl" | "es" | "it" | "sv" | "nb" | "no" | "fi" | "el" | "hu" | "tr"
+				| "ca",
+				_,
+			) => Some(Self::OneIsAbsOne),
+			("pt" | "fr", _) => Some(Self::OneIsZeroOrOne),
+			("da", _) => Some(Self::Danish),
+			("ja" | "ko" | "zh" | "vi" | "th" | "id", _) => Some(Self::AlwaysOther),
+			_ => None,
+		}
+	}
+
+	const fn reaches(self, category: crate::message::Category) -> bool {
+		match self {
+			Self::OneIsAbsOne | Self::OneIsZeroOrOne | Self::Danish => {
+				matches!(category, crate::message::Category::One)
+			}
+			Self::AlwaysOther => false,
+		}
+	}
+}
+
 /// A locale's unit struct, its plural rules when it needs them, and its
 /// `Messages`.
 fn locale_items(
@@ -220,6 +268,7 @@ fn locale_items(
 	let template = catalog.template();
 	let ident = &locale.ident;
 	let tag = &locale.tag;
+	let inline_rule = InlinePluralRule::for_tag(tag);
 	// In capitals, which no parameter is, so a placeholder never shadows it.
 	let plural_rules = format_ident!("{}_PLURALS", tag.to_shouty_snake_case());
 	let documentation = locale_docs(catalog, locale, locales_dir);
@@ -233,6 +282,7 @@ fn locale_items(
 				locale,
 				template,
 				runtime,
+				inline_rule,
 				&plural_rules,
 				&mut asks_rules,
 			)
@@ -295,6 +345,7 @@ fn message_method(
 	locale: &Locale,
 	template: &Locale,
 	runtime: &TokenStream,
+	inline_rule: Option<InlinePluralRule>,
 	plural_rules: &syn::Ident,
 	asks_rules: &mut bool,
 ) -> TokenStream {
@@ -316,6 +367,7 @@ fn message_method(
 	let emitter = Emitter {
 		runtime,
 		placeholders: &message.placeholders,
+		inline_rule,
 		plural_rules,
 		read: RefCell::default(),
 		asks_rules: Cell::new(false),
@@ -377,6 +429,8 @@ fn message_method(
 struct Emitter<'a> {
 	runtime: &'a TokenStream,
 	placeholders: &'a [Placeholder],
+	/// Simple CLDR cardinal rule to emit inline instead of using `plural_rules`.
+	inline_rule: Option<InlinePluralRule>,
 	/// The static that holds the locale's plural rules.
 	plural_rules: &'a syn::Ident,
 	/// The placeholders the expression reads, by name.
@@ -536,12 +590,16 @@ impl Emitter<'_> {
 		let placeholder = self.placeholder(&plural.arg);
 		let runtime = self.runtime;
 		let other = self.string(&plural.other, Some(placeholder));
-		let categories = plural.categories.iter().map(|(category, body)| {
-			(
-				format_ident!("{}", category.variant()),
-				self.string(body, Some(placeholder)),
-			)
-		});
+		let categories = plural
+			.categories
+			.iter()
+			.filter(|(category, _)| self.inline_rule.is_none_or(|rule| rule.reaches(*category)))
+			.map(|(category, body)| {
+				(
+					format_ident!("{}", category.variant()),
+					self.string(body, Some(placeholder)),
+				)
+			});
 		let (like_other, named): (Vec<_>, Vec<_>) = merge(categories)
 			.into_iter()
 			.partition(|(_, body)| same(body, &other));
@@ -650,12 +708,55 @@ impl Emitter<'_> {
 					.expect("a merged form has a number")
 			}
 			Condition::Categories(variants) => {
-				let category = self.category(placeholder);
-				if let [variant] = variants.as_slice() {
-					quote!(#category == #runtime::PluralCategory::#variant)
+				if let Some(rule) = self.inline_rule {
+					debug_assert!(
+						variants.len() == 1 && variants[0] == "One",
+						"inline plural rules only reach `PluralCategory::One`"
+					);
+					self.inline_one_condition(placeholder, rule)
 				} else {
-					quote!(matches!(#category, #(#runtime::PluralCategory::#variants)|*))
+					let category = self.category(placeholder);
+					if let [variant] = variants.as_slice() {
+						quote!(#category == #runtime::PluralCategory::#variant)
+					} else {
+						quote!(matches!(#category, #(#runtime::PluralCategory::#variants)|*))
+					}
 				}
+			}
+		}
+	}
+
+	/// Direct boolean test for `PluralCategory::One` under a simple inline
+	/// CLDR cardinal rule, avoiding any `PluralRules` static or runtime lookup.
+	fn inline_one_condition(
+		&self,
+		placeholder: &Placeholder,
+		rule: InlinePluralRule,
+	) -> TokenStream {
+		let arg = self.read(placeholder);
+
+		match (rule, placeholder.ty) {
+			(
+				InlinePluralRule::OneIsAbsOne | InlinePluralRule::Danish,
+				PlaceholderType::Int | PlaceholderType::Str,
+			) => {
+				quote!(#arg.unsigned_abs() == 1)
+			}
+			(InlinePluralRule::OneIsZeroOrOne, PlaceholderType::Int | PlaceholderType::Str) => {
+				quote!(#arg.unsigned_abs() <= 1)
+			}
+			(InlinePluralRule::OneIsAbsOne, PlaceholderType::Num) => {
+				self.compares_floats.set(true);
+				quote!(#arg.abs() == 1.0)
+			}
+			(InlinePluralRule::OneIsZeroOrOne, PlaceholderType::Num) => {
+				quote!(#arg.abs() < 2.0)
+			}
+			(InlinePluralRule::Danish, PlaceholderType::Num) => {
+				quote!(#arg.abs() > 0.0 && #arg.abs() < 2.0)
+			}
+			(InlinePluralRule::AlwaysOther, _) => {
+				unreachable!("`AlwaysOther` filters out every named category")
 			}
 		}
 	}

@@ -50,7 +50,7 @@ pub fn snapshot_from(recorder: &GraphRecorder) -> ReactiveGraphSnapshot {
 
 fn to_location(site: &SourceSite) -> SourceLocation {
 	SourceLocation {
-		file: site.file.clone(),
+		file: site.file.clone().into_owned(),
 		line: site.line,
 		column: site.column,
 	}

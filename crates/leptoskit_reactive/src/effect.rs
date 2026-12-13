@@ -18,6 +18,7 @@ use crate::graph::Timer;
 use crate::id::NodeId;
 use crate::id::NodeKind;
 use crate::id::TxId;
+use crate::id::caller_location;
 use crate::observer;
 use crate::owner::ArenaKey;
 use crate::owner::Owner;
@@ -61,7 +62,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 		id: NodeId,
 		kind: NodeKind,
 		immediate: bool,
-		defined_at: &'static Location<'static>,
+		defined_at: Option<&'static Location<'static>>,
 		fun: impl Fn(Option<T>) -> T + Send + Sync + 'static,
 	) -> Arc<Self> {
 		let parent_owner = Owner::current();
@@ -74,7 +75,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 				id,
 				kind,
 				immediate,
-				defined_at: Some(defined_at),
+				defined_at,
 				parent_owner,
 				fun: Box::new(fun),
 				runtime: Mutex::new(EffectRuntime {
@@ -302,9 +303,9 @@ impl<T: Send + Sync + 'static> Effect<T> {
 	/// (`!shared_context.is_browser()`) and defer their initial run past the
 	/// first hydration pass (`shared_context.is_hydrating()`) so server HTML
 	/// and the browser's first render agree.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn new(fun: impl Fn(Option<T>) -> T + Send + Sync + 'static) -> Self {
-		let loc = Location::caller();
+		let loc = caller_location();
 		if let Some(shared) = Owner::current_shared_context() {
 			if !shared.is_browser() {
 				return Self::create_inert(NodeKind::Effect, loc, fun);
@@ -317,20 +318,20 @@ impl<T: Send + Sync + 'static> Effect<T> {
 	}
 
 	/// Creates an isomorphic effect that also runs during SSR.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn new_isomorphic(fun: impl Fn(Option<T>) -> T + Send + Sync + 'static) -> Self {
-		Self::create(NodeKind::Effect, false, Location::caller(), fun)
+		Self::create(NodeKind::Effect, false, caller_location(), fun)
 	}
 
 	fn create(
 		kind: NodeKind,
 		immediate: bool,
-		loc: &'static Location<'static>,
+		loc: Option<&'static Location<'static>>,
 		fun: impl Fn(Option<T>) -> T + Send + Sync + 'static,
 	) -> Self {
 		let id = NodeId::next();
 		let inner = EffectInner::new(id, kind, immediate, loc, fun);
-		let key = arena_insert(id, kind, Some(loc), Arc::clone(&inner));
+		let key = arena_insert(id, kind, loc, Arc::clone(&inner));
 		inner.execute(graph::current_tx());
 		Self {
 			key,
@@ -340,12 +341,12 @@ impl<T: Send + Sync + 'static> Effect<T> {
 
 	fn create_inert(
 		kind: NodeKind,
-		loc: &'static Location<'static>,
+		loc: Option<&'static Location<'static>>,
 		fun: impl Fn(Option<T>) -> T + Send + Sync + 'static,
 	) -> Self {
 		let id = NodeId::next();
 		let inner = EffectInner::new(id, kind, false, loc, fun);
-		let key = arena_insert(id, kind, Some(loc), inner);
+		let key = arena_insert(id, kind, loc, inner);
 		Self {
 			key,
 			_marker: PhantomData,
@@ -355,12 +356,12 @@ impl<T: Send + Sync + 'static> Effect<T> {
 	fn create_deferred(
 		kind: NodeKind,
 		immediate: bool,
-		loc: &'static Location<'static>,
+		loc: Option<&'static Location<'static>>,
 		fun: impl Fn(Option<T>) -> T + Send + Sync + 'static,
 	) -> Self {
 		let id = NodeId::next();
 		let inner = EffectInner::new(id, kind, immediate, loc, fun);
-		let key = arena_insert(id, kind, Some(loc), Arc::clone(&inner));
+		let key = arena_insert(id, kind, loc, Arc::clone(&inner));
 		let weak = Arc::downgrade(&inner);
 		crate::executor::Executor::spawn_local(async move {
 			if let Some(inner) = weak.upgrade() {
@@ -381,7 +382,7 @@ impl<T: Send + Sync + 'static> Effect<T> {
 }
 
 impl<T: 'static> Dispose for Effect<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self) {
 		arena_dispose(self.key);
 	}
@@ -400,10 +401,10 @@ pub struct ImmediateEffect {
 
 impl ImmediateEffect {
 	/// Creates a synchronous immediate effect owned by the current [`Owner`].
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn new(fun: impl Fn() + Send + Sync + 'static) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
+		let loc = caller_location();
 		let inner = EffectInner::new(
 			id,
 			NodeKind::ImmediateEffect,
@@ -413,7 +414,7 @@ impl ImmediateEffect {
 				fun();
 			},
 		);
-		let key = arena_insert(id, NodeKind::ImmediateEffect, Some(loc), Arc::clone(&inner));
+		let key = arena_insert(id, NodeKind::ImmediateEffect, loc, Arc::clone(&inner));
 		inner.execute(graph::current_tx());
 		Self { key }
 	}
@@ -422,7 +423,7 @@ impl ImmediateEffect {
 	///
 	/// Alias for [`Self::new`]; `leptoskit_reactive` runs immediate effects
 	/// consistently on both server and client targets.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn new_isomorphic(fun: impl Fn() + Send + Sync + 'static) -> Self {
 		Self::new(fun)
 	}
@@ -435,7 +436,7 @@ impl ImmediateEffect {
 }
 
 impl Dispose for ImmediateEffect {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self) {
 		arena_dispose(self.key);
 	}
@@ -463,12 +464,12 @@ impl<T: 'static> Copy for RenderEffect<T> {}
 impl<T: Send + Sync + 'static> RenderEffect<T> {
 	/// Creates a render effect that runs immediately with `None` and re-runs
 	/// with its previous return value whenever tracked signals change.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn new(fun: impl Fn(Option<T>) -> T + Send + Sync + 'static) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
+		let loc = caller_location();
 		let inner = EffectInner::new(id, NodeKind::RenderEffect, true, loc, fun);
-		let key = arena_insert(id, NodeKind::RenderEffect, Some(loc), Arc::clone(&inner));
+		let key = arena_insert(id, NodeKind::RenderEffect, loc, Arc::clone(&inner));
 		inner.execute(graph::current_tx());
 		Self {
 			key,
@@ -484,7 +485,7 @@ impl<T: Send + Sync + 'static> RenderEffect<T> {
 }
 
 impl<T: 'static> Dispose for RenderEffect<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self) {
 		arena_dispose(self.key);
 	}

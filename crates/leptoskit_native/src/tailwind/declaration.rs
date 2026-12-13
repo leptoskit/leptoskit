@@ -1,5 +1,3 @@
-use std::fmt::Write;
-
 use leptoskit_yoga::Align;
 use leptoskit_yoga::BoxSizing;
 use leptoskit_yoga::Dimension;
@@ -261,11 +259,13 @@ impl Leading {
 
 /// Writes one declaration, marked important when the utility is.
 pub(super) fn write(output: &mut String, important: bool, name: &str, value: &str) {
-	let _ = write!(
-		output,
-		"{name}:{value}{};",
-		if important { "!important" } else { "" }
-	);
+	output.push_str(name);
+	output.push(':');
+	output.push_str(value);
+	if important {
+		output.push_str("!important");
+	}
+	output.push(';');
 }
 
 impl Track {

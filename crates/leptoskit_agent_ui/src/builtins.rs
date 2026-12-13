@@ -101,18 +101,18 @@ fn shown_value(value: &Value, format: &str) -> String {
 fn format_prop() -> Prop {
 	Prop::text(
 		"format",
-		"How numbers show: `number`, `money`, or `percent` (of a fraction).",
+		crate::doc_str!("How numbers show: `number`, `money`, or `percent` (of a fraction)."),
 	)
-	.default("number")
+	.default(crate::doc_str!("number"))
 }
 
 /// The `symbol` prop: the currency `format="money"` shows.
 pub(crate) fn symbol_prop() -> Prop {
 	Prop::text(
 		"symbol",
-		"The currency symbol `money` shows, such as `£` or `€`.",
+		crate::doc_str!("The currency symbol `money` shows, such as `£` or `€`."),
 	)
-	.default("$")
+	.default(crate::doc_str!("$"))
 }
 
 /// The `format` a component shows its numbers in, with the currency symbol
@@ -185,48 +185,63 @@ fn optional_number(props: &Props, name: &str) -> Result<Option<f64>, String> {
 fn view() -> Component {
 	Component::new(
 		"View",
-		"A box for layouts the other components do not cover. Style it with `class`: flex \
-		 direction, gaps, padding, sizes, rounded corners, borders, and colour roles. It lays its \
-		 content out in a column unless `class` says `flex-row`.",
+		crate::doc_str!(
+			"A box for layouts the other components do not cover. Style it with `class`: flex \
+			 direction, gaps, padding, sizes, rounded corners, borders, and colour roles. It lays \
+			 its content out in a column unless `class` says `flex-row`."
+		),
 		|_props, cx| Ok(View().class("min-w-0").children(cx.take_children())),
 	)
-	.children("Anything: text, figures, inputs, and other views.")
-	.example(
+	.children(crate::doc_str!(
+		"Anything: text, figures, inputs, and other views."
+	))
+	.example(crate::doc_str!(
 		"<View class=\"flex-row items-center gap-3 rounded-xl p-4 bg-surface\">\n  <Text \
 		 class=\"flex-1 font-semibold\">Rent</Text>\n  <Text \
-		 class=\"text-muted\">{money(rent)}</Text>\n</View>",
-	)
+		 class=\"text-muted\">{money(rent)}</Text>\n</View>"
+	))
 	.inert()
 }
 
 fn text() -> Component {
 	Component::new(
 		"Text",
-		"Text styled with `class`, such as `text-xs text-muted` or `text-3xl font-bold \
-		 text-positive`. Formulas inside it follow their variables.",
+		crate::doc_str!(
+			"Text styled with `class`, such as `text-xs text-muted` or `text-3xl font-bold \
+			 text-positive`. Formulas inside it follow their variables."
+		),
 		|_props, cx| Ok(View().class("min-w-0").children(cx.take_children())),
 	)
-	.children("The text, with Markdown and `{formulas}`.")
-	.example("<Text class=\"text-3xl font-bold\">{money(left)}</Text>")
+	.children(crate::doc_str!("The text, with Markdown and `{formulas}`."))
+	.example(crate::doc_str!(
+		"<Text class=\"text-3xl font-bold\">{money(left)}</Text>"
+	))
 	.inert()
 }
 
 fn stack() -> Component {
-	Component::new("Stack", "Content in a column.", |props, cx| {
-		Ok(View()
-			.class("flex-col min-w-0")
-			.class(gap(props, 3.0)?)
-			.children(cx.take_children()))
-	})
-	.prop(Prop::number("gap", "Space between items, from 0 to 8.").default("3"))
-	.children("The items, top to bottom.")
+	Component::new(
+		"Stack",
+		crate::doc_str!("Content in a column."),
+		|props, cx| {
+			Ok(View()
+				.class("flex-col min-w-0")
+				.class(gap(props, 3.0)?)
+				.children(cx.take_children()))
+		},
+	)
+	.prop(
+		Prop::number("gap", crate::doc_str!("Space between items, from 0 to 8."))
+			.default(crate::doc_str!("3")),
+	)
+	.children(crate::doc_str!("The items, top to bottom."))
 	.inert()
 }
 
 fn row() -> Component {
 	Component::new(
 		"Row",
-		"Content side by side, wrapping onto more lines on narrow screens.",
+		crate::doc_str!("Content side by side, wrapping onto more lines on narrow screens."),
 		|props, cx| {
 			let wrap = props.bool_or("wrap", true);
 			let equal = props.bool_or("equal", false);
@@ -265,37 +280,46 @@ fn row() -> Component {
 				.children(children))
 		},
 	)
-	.prop(Prop::number("gap", "Space between items, from 0 to 8.").default("3"))
+	.prop(
+		Prop::number("gap", crate::doc_str!("Space between items, from 0 to 8."))
+			.default(crate::doc_str!("3")),
+	)
 	.prop(
 		Prop::bool(
 			"equal",
-			"Gives every item the same width, as for a row of stats.",
+			crate::doc_str!("Gives every item the same width, as for a row of stats."),
 		)
-		.default("false"),
+		.default(crate::doc_str!("false")),
 	)
-	.prop(Prop::bool("wrap", "Wraps items onto more lines when they do not fit.").default("true"))
+	.prop(
+		Prop::bool(
+			"wrap",
+			crate::doc_str!("Wraps items onto more lines when they do not fit."),
+		)
+		.default(crate::doc_str!("true")),
+	)
 	.prop(
 		Prop::text(
 			"align",
-			"Cross-axis alignment: `start`, `center`, `end`, or `stretch`.",
+			crate::doc_str!("Cross-axis alignment: `start`, `center`, `end`, or `stretch`."),
 		)
-		.default("center"),
+		.default(crate::doc_str!("center")),
 	)
 	.prop(
 		Prop::text(
 			"justify",
-			"Spacing along the row: `start`, `center`, `end`, or `between`.",
+			crate::doc_str!("Spacing along the row: `start`, `center`, `end`, or `between`."),
 		)
-		.default("start"),
+		.default(crate::doc_str!("start")),
 	)
-	.children("The items, left to right.")
+	.children(crate::doc_str!("The items, left to right."))
 	.inert()
 }
 
 fn card() -> Component {
 	Component::new(
 		"Card",
-		"A panel that groups related content.",
+		crate::doc_str!("A panel that groups related content."),
 		|props, cx| {
 			let theme = cx.theme().clone();
 			let mut card = View().class("flex-col gap-2 rounded-xl p-4 min-w-0");
@@ -311,17 +335,25 @@ fn card() -> Component {
 			Ok(card.children(cx.take_children()))
 		},
 	)
-	.prop(Prop::text("title", "A heading for the card."))
-	.prop(Prop::text("subtitle", "A quieter line under the title."))
-	.children("The card's content.")
-	.example("<Card title=\"This month\">\n\nYou are on track.\n\n</Card>")
+	.prop(Prop::text(
+		"title",
+		crate::doc_str!("A heading for the card."),
+	))
+	.prop(Prop::text(
+		"subtitle",
+		crate::doc_str!("A quieter line under the title."),
+	))
+	.children(crate::doc_str!("The card's content."))
+	.example(crate::doc_str!(
+		"<Card title=\"This month\">\n\nYou are on track.\n\n</Card>"
+	))
 	.inert()
 }
 
 fn callout() -> Component {
 	Component::new(
 		"Callout",
-		"An aside that stands out from the text around it.",
+		crate::doc_str!("An aside that stands out from the text around it."),
 		|props, cx| {
 			let kind = props.text_or("kind", "note");
 			let title = props.text_or(
@@ -352,16 +384,25 @@ fn callout() -> Component {
 			))
 		},
 	)
-	.prop(Prop::text("kind", "`note`, `tip`, `warning`, or `danger`.").default("note"))
-	.prop(Prop::text("title", "Replaces the title the kind gives it."))
-	.children("What the callout says.")
+	.prop(
+		Prop::text(
+			"kind",
+			crate::doc_str!("`note`, `tip`, `warning`, or `danger`."),
+		)
+		.default(crate::doc_str!("note")),
+	)
+	.prop(Prop::text(
+		"title",
+		crate::doc_str!("Replaces the title the kind gives it."),
+	))
+	.children(crate::doc_str!("What the callout says."))
 	.inert()
 }
 
 fn divider() -> Component {
 	Component::new(
 		"Divider",
-		"A horizontal rule between sections.",
+		crate::doc_str!("A horizontal rule between sections."),
 		|_props, cx| {
 			Ok(View()
 				.class("h-px w-full")
@@ -374,7 +415,10 @@ fn divider() -> Component {
 fn show() -> Component {
 	Component::new(
 		"Show",
-		"Content shown only while a condition holds; it follows the variables the condition reads.",
+		crate::doc_str!(
+			"Content shown only while a condition holds; it follows the variables the condition \
+			 reads."
+		),
 		|props, cx| {
 			if props.get("when").truthy() {
 				Ok(View()
@@ -385,41 +429,53 @@ fn show() -> Component {
 			}
 		},
 	)
-	.prop(Prop::any("when", "The condition, such as `{left < 0}`.").required())
-	.children("What to show.")
-	.example("<Show when={left < 0}>\n\nYou are over budget.\n\n</Show>")
+	.prop(
+		Prop::any(
+			"when",
+			crate::doc_str!("The condition, such as `{left < 0}`."),
+		)
+		.required(),
+	)
+	.children(crate::doc_str!("What to show."))
+	.example(crate::doc_str!(
+		"<Show when={left < 0}>\n\nYou are over budget.\n\n</Show>"
+	))
 	.inert()
 }
 
 fn var() -> Component {
 	Component::new(
 		"Var",
-		"Declares an input variable the user can change, with its starting value. Inputs and \
-		 buttons write it; formulas, text, and charts that read it follow it. It shows nothing.",
+		crate::doc_str!(
+			"Declares an input variable the user can change, with its starting value. Inputs and \
+			 buttons write it; formulas, text, and charts that read it follow it. It shows nothing."
+		),
 		|_props, _cx| Ok(View().class("hidden")),
 	)
 	.prop(
 		Prop::text(
 			"name",
-			"The variable's name: letters, digits, and underscores.",
+			crate::doc_str!("The variable's name: letters, digits, and underscores."),
 		)
 		.required(),
 	)
-	.prop(Prop::any("value", "The starting value.").required())
-	.example("<Var name=\"rent\" value={1800} />")
+	.prop(Prop::any("value", crate::doc_str!("The starting value.")).required())
+	.example(crate::doc_str!("<Var name=\"rent\" value={1800} />"))
 	.inert()
 }
 
 fn let_() -> Component {
 	Component::new(
 		"Let",
-		"Declares a formula variable, recomputed whenever the variables it reads change. It shows \
-		 nothing.",
+		crate::doc_str!(
+			"Declares a formula variable, recomputed whenever the variables it reads change. It \
+			 shows nothing."
+		),
 		|_props, _cx| Ok(View().class("hidden")),
 	)
-	.prop(Prop::text("name", "The variable's name.").required())
-	.prop(Prop::any("value", "The formula.").required())
-	.example("<Let name=\"yearly\" value={rent * 12} />")
+	.prop(Prop::text("name", crate::doc_str!("The variable's name.")).required())
+	.prop(Prop::any("value", crate::doc_str!("The formula.")).required())
+	.example(crate::doc_str!("<Let name=\"yearly\" value={rent * 12} />"))
 	.inert()
 }
 
@@ -428,7 +484,7 @@ fn let_() -> Component {
 fn stat() -> Component {
 	Component::new(
 		"Stat",
-		"A headline number with a label, and optionally its change.",
+		crate::doc_str!("A headline number with a label, and optionally its change."),
 		|props, cx| {
 			let theme = cx.theme().clone();
 			let mut tile = quiet(
@@ -486,25 +542,44 @@ fn stat() -> Component {
 			Ok(tile)
 		},
 	)
-	.prop(Prop::text("label", "What the number is.").required())
-	.prop(Prop::any("value", "The number, or text such as `{money(left)}`.").required())
+	.prop(Prop::text("label", crate::doc_str!("What the number is.")).required())
+	.prop(
+		Prop::any(
+			"value",
+			crate::doc_str!("The number, or text such as `{money(left)}`."),
+		)
+		.required(),
+	)
 	.prop(format_prop())
 	.prop(symbol_prop())
 	.prop(Prop::any(
 		"delta",
-		"The change, such as `{-120}` or `\"+4% vs May\"`; it shows an arrow.",
+		crate::doc_str!("The change, such as `{-120}` or `\"+4% vs May\"`; it shows an arrow."),
 	))
-	.prop(Prop::text("good", "Which direction is good news: `up` or `down`.").default("up"))
-	.prop(Prop::text("caption", "A quieter line under the number."))
-	.example("<Stat label=\"Left to spend\" value={left} format=\"money\" delta={-120} />")
+	.prop(
+		Prop::text(
+			"good",
+			crate::doc_str!("Which direction is good news: `up` or `down`."),
+		)
+		.default(crate::doc_str!("up")),
+	)
+	.prop(Prop::text(
+		"caption",
+		crate::doc_str!("A quieter line under the number."),
+	))
+	.example(crate::doc_str!(
+		"<Stat label=\"Left to spend\" value={left} format=\"money\" delta={-120} />"
+	))
 	.inert()
 }
 
 fn progress() -> Component {
 	Component::new(
 		"Progress",
-		"A meter: how much of a total is used, such as a category's budget. It turns red past the \
-		 total.",
+		crate::doc_str!(
+			"A meter: how much of a total is used, such as a category's budget. It turns red past \
+			 the total."
+		),
 		|props, cx| {
 			let value = props.number("value")?;
 			let max = props.number_or("max", 100.0)?;
@@ -547,19 +622,21 @@ fn progress() -> Component {
 				.child(meter(&theme, fraction, fill, "h-2")))
 		},
 	)
-	.prop(Prop::number("value", "How much is used.").required())
-	.prop(Prop::number("max", "The total.").default("100"))
-	.prop(Prop::text("label", "What is measured."))
+	.prop(Prop::number("value", crate::doc_str!("How much is used.")).required())
+	.prop(Prop::number("max", crate::doc_str!("The total.")).default(crate::doc_str!("100")))
+	.prop(Prop::text("label", crate::doc_str!("What is measured.")))
 	.prop(format_prop())
 	.prop(symbol_prop())
 	.prop(
 		Prop::text(
 			"tone",
-			"The fill: `accent`, `positive`, `warning`, or `negative`.",
+			crate::doc_str!("The fill: `accent`, `positive`, `warning`, or `negative`."),
 		)
-		.default("accent"),
+		.default(crate::doc_str!("accent")),
 	)
-	.example("<Progress label=\"Groceries\" value={412} max={600} format=\"money\" />")
+	.example(crate::doc_str!(
+		"<Progress label=\"Groceries\" value={412} max={600} format=\"money\" />"
+	))
 	.inert()
 }
 
@@ -580,8 +657,10 @@ pub(crate) fn meter(theme: &Theme, fraction: f32, role: &str, height: &str) -> E
 fn spinner() -> Component {
 	Component::new(
 		"Spinner",
-		"Shows that something is still being worked out, such as while you wait for the \
-		 application.",
+		crate::doc_str!(
+			"Shows that something is still being worked out, such as while you wait for the \
+			 application."
+		),
 		|props, cx| {
 			let text = props.text_or("label", "Loading");
 			let theme = cx.theme().clone();
@@ -595,15 +674,20 @@ fn spinner() -> Component {
 			}
 		},
 	)
-	.prop(Prop::text("label", "What is happening.").default("Loading"))
+	.prop(
+		Prop::text("label", crate::doc_str!("What is happening."))
+			.default(crate::doc_str!("Loading")),
+	)
 	.inert()
 }
 
 fn data_table() -> Component {
 	Component::new(
 		"DataTable",
-		"A table of records, such as transactions from the application's data. For a table you \
-		 write out yourself, use a Markdown table.",
+		crate::doc_str!(
+			"A table of records, such as transactions from the application's data. For a table you \
+			 write out yourself, use a Markdown table."
+		),
 		|props, cx| {
 			let rows = props.list("rows")?;
 			let columns = match props.texts("columns")? {
@@ -664,21 +748,26 @@ fn data_table() -> Component {
 			Ok(table)
 		},
 	)
-	.prop(Prop::list("rows", "A list of records.").required())
+	.prop(Prop::list("rows", crate::doc_str!("A list of records.")).required())
 	.prop(Prop::list(
 		"columns",
-		"The fields to show, in order; every field of the first row when left out.",
+		crate::doc_str!(
+			"The fields to show, in order; every field of the first row when left out."
+		),
 	))
 	.prop(Prop::list(
 		"headers",
-		"Column titles, in the same order; the field names when left out.",
+		crate::doc_str!("Column titles, in the same order; the field names when left out."),
 	))
-	.prop(Prop::list("money", "Fields to show as amounts."))
+	.prop(Prop::list(
+		"money",
+		crate::doc_str!("Fields to show as amounts."),
+	))
 	.prop(symbol_prop())
-	.example(
+	.example(crate::doc_str!(
 		"<DataTable rows={transactions} columns={[\"date\", \"payee\", \"amount\"]} \
-		 money={[\"amount\"]} />",
-	)
+		 money={[\"amount\"]} />"
+	))
 	.inert()
 }
 
@@ -767,23 +856,34 @@ fn press_props(component: Component) -> Component {
 	component
 		.prop(Prop::text(
 			"action",
-			"The action to send the application, such as `apply` or `ask`.",
+			crate::doc_str!("The action to send the application, such as `apply` or `ask`."),
 		))
 		.prop(Prop::any(
 			"value",
-			"Sent with the action, evaluated when pressed.",
+			crate::doc_str!("Sent with the action, evaluated when pressed."),
 		))
-		.prop(Prop::variable("set", "An input variable to set when pressed.").unfollowed())
-		.prop(Prop::any("to", "The value `set` receives."))
+		.prop(
+			Prop::variable(
+				"set",
+				crate::doc_str!("An input variable to set when pressed."),
+			)
+			.unfollowed(),
+		)
+		.prop(Prop::any(
+			"to",
+			crate::doc_str!("The value `set` receives."),
+		))
 }
 
 fn button() -> Component {
 	press_props(
 		Component::new(
 			"Button",
-			"A button. It can set a variable (`set` and `to`), send an action to the application \
-			 (`action` and `value`), or both. Actions reach the application, which decides what \
-			 happens, such as sending you the user's choice.",
+			crate::doc_str!(
+				"A button. It can set a variable (`set` and `to`), send an action to the \
+				 application (`action` and `value`), or both. Actions reach the application, \
+				 which decides what happens, such as sending you the user's choice."
+			),
 			|props, cx| {
 				let label = match props.text_or("label", "") {
 					label if !label.is_empty() => label,
@@ -815,21 +915,28 @@ fn button() -> Component {
 		)
 		.prop(Prop::text(
 			"label",
-			"The label, when it is not written between the tags.",
+			crate::doc_str!("The label, when it is not written between the tags."),
 		)),
 	)
-	.prop(Prop::text("variant", "`primary` or `secondary`.").default("primary"))
-	.children("The label.")
-	.example("<Button action=\"apply\" value={rent}>Use this rent</Button>")
+	.prop(
+		Prop::text("variant", crate::doc_str!("`primary` or `secondary`."))
+			.default(crate::doc_str!("primary")),
+	)
+	.children(crate::doc_str!("The label."))
+	.example(crate::doc_str!(
+		"<Button action=\"apply\" value={rent}>Use this rent</Button>"
+	))
 }
 
 fn pressable() -> Component {
 	press_props(
 		Component::new(
 			"Pressable",
-			"Content the user presses as a whole, such as a card for each option: text, figures, \
-			 and layout inside, styled with `class`. It takes the same `action`, `value`, `set`, \
-			 and `to` as a `<Button>`. It cannot hold buttons or inputs.",
+			crate::doc_str!(
+				"Content the user presses as a whole, such as a card for each option: text, \
+				 figures, and layout inside, styled with `class`. It takes the same `action`, \
+				 `value`, `set`, and `to` as a `<Button>`. It cannot hold buttons or inputs."
+			),
 			|props, cx| {
 				let label = props.text("label")?;
 				if label.trim().is_empty() {
@@ -870,19 +977,23 @@ fn pressable() -> Component {
 		.prop(
 			Prop::text(
 				"label",
-				"What pressing it does, for screen readers and for hosts that show a plain button \
-				 instead.",
+				crate::doc_str!(
+					"What pressing it does, for screen readers and for hosts that show a plain \
+					 button instead."
+				),
 			)
 			.required(),
 		),
 	)
-	.children("What it shows: text, figures, and layout, without buttons or inputs.")
-	.example(
+	.children(crate::doc_str!(
+		"What it shows: text, figures, and layout, without buttons or inputs."
+	))
+	.example(crate::doc_str!(
 		"<Pressable label=\"Choose the steady plan\" action=\"choose\" value=\"steady\" \
 		 class=\"rounded-xl p-4 gap-1 bg-surface\">\n  <Text \
 		 class=\"font-semibold\">Steady</Text>\n  <Text class=\"text-sm \
-		 text-muted\">{money(saving)} a month</Text>\n</Pressable>",
-	)
+		 text-muted\">{money(saving)} a month</Text>\n</Pressable>"
+	))
 	.inert_content()
 }
 
@@ -903,8 +1014,10 @@ fn snap(value: f64, min: f64, max: f64, step: Option<f64>) -> f64 {
 fn slider() -> Component {
 	Component::new(
 		"Slider",
-		"Drags a number variable between `min` and `max`, and shows its value. Use it for a \
-		 what-if the user explores, such as a monthly saving.",
+		crate::doc_str!(
+			"Drags a number variable between `min` and `max`, and shows its value. Use it for a \
+			 what-if the user explores, such as a monthly saving."
+		),
 		|props, cx| {
 			let input = cx.input(props, "bind")?;
 			let min = props.number("min")?;
@@ -951,20 +1064,20 @@ fn slider() -> Component {
 				.child(control))
 		},
 	)
-	.prop(Prop::variable("bind", "The number variable it changes.").required())
-	.prop(Prop::number("min", "The lowest value.").required())
-	.prop(Prop::number("max", "The highest value.").required())
+	.prop(Prop::variable("bind", crate::doc_str!("The number variable it changes.")).required())
+	.prop(Prop::number("min", crate::doc_str!("The lowest value.")).required())
+	.prop(Prop::number("max", crate::doc_str!("The highest value.")).required())
 	.prop(Prop::number(
 		"step",
-		"The smallest change; any value between `min` and `max` when left out.",
+		crate::doc_str!("The smallest change; any value between `min` and `max` when left out."),
 	))
-	.prop(Prop::text("label", "What it changes."))
+	.prop(Prop::text("label", crate::doc_str!("What it changes.")))
 	.prop(format_prop())
 	.prop(symbol_prop())
-	.example(
+	.example(crate::doc_str!(
 		"<Slider bind=\"saving\" min={0} max={2000} step={50} label=\"Monthly saving\" \
-		 format=\"money\" />",
-	)
+		 format=\"money\" />"
+	))
 }
 
 /// A slider for hosts without one: a row of stops the user taps to jump to,
@@ -1035,8 +1148,10 @@ fn track(
 fn stepper() -> Component {
 	Component::new(
 		"Stepper",
-		"Changes a number variable in steps with − and + buttons, for small counts or exact \
-		 amounts; use a `<Slider>` to explore a range.",
+		crate::doc_str!(
+			"Changes a number variable in steps with − and + buttons, for small counts or exact \
+			 amounts; use a `<Slider>` to explore a range."
+		),
 		|props, cx| {
 			let input = cx.input(props, "bind")?;
 			let step = props.number_or("step", 1.0)?.abs();
@@ -1098,14 +1213,19 @@ fn stepper() -> Component {
 				))
 		},
 	)
-	.prop(Prop::variable("bind", "The number variable it changes.").required())
-	.prop(Prop::number("step", "How much one press changes it.").default("1"))
-	.prop(Prop::number("min", "The lowest value."))
-	.prop(Prop::number("max", "The highest value."))
-	.prop(Prop::text("label", "What it changes."))
+	.prop(Prop::variable("bind", crate::doc_str!("The number variable it changes.")).required())
+	.prop(
+		Prop::number("step", crate::doc_str!("How much one press changes it."))
+			.default(crate::doc_str!("1")),
+	)
+	.prop(Prop::number("min", crate::doc_str!("The lowest value.")))
+	.prop(Prop::number("max", crate::doc_str!("The highest value.")))
+	.prop(Prop::text("label", crate::doc_str!("What it changes.")))
 	.prop(format_prop())
 	.prop(symbol_prop())
-	.example("<Stepper bind=\"rent\" step={50} min={0} label=\"Rent\" format=\"money\" />")
+	.example(crate::doc_str!(
+		"<Stepper bind=\"rent\" step={50} min={0} label=\"Rent\" format=\"money\" />"
+	))
 }
 
 fn field(props: &Props, cx: &Context, number: bool) -> Result<Element, String> {
@@ -1149,31 +1269,39 @@ fn field(props: &Props, cx: &Context, number: bool) -> Result<Element, String> {
 fn number_field() -> Component {
 	Component::new(
 		"NumberField",
-		"A field where the user types a number into a variable, such as an amount.",
+		crate::doc_str!(
+			"A field where the user types a number into a variable, such as an amount."
+		),
 		|props, cx| field(props, cx, true),
 	)
 	.prop(
-		Prop::variable("bind", "The number variable it writes.")
+		Prop::variable("bind", crate::doc_str!("The number variable it writes."))
 			.required()
 			.unfollowed(),
 	)
-	.prop(Prop::text("label", "What to type."))
-	.prop(Prop::text("placeholder", "Shown while the field is empty."))
+	.prop(Prop::text("label", crate::doc_str!("What to type.")))
+	.prop(Prop::text(
+		"placeholder",
+		crate::doc_str!("Shown while the field is empty."),
+	))
 }
 
 fn text_field() -> Component {
 	Component::new(
 		"TextField",
-		"A field where the user types text into a variable, such as a note.",
+		crate::doc_str!("A field where the user types text into a variable, such as a note."),
 		|props, cx| field(props, cx, false),
 	)
 	.prop(
-		Prop::variable("bind", "The text variable it writes.")
+		Prop::variable("bind", crate::doc_str!("The text variable it writes."))
 			.required()
 			.unfollowed(),
 	)
-	.prop(Prop::text("label", "What to type."))
-	.prop(Prop::text("placeholder", "Shown while the field is empty."))
+	.prop(Prop::text("label", crate::doc_str!("What to type.")))
+	.prop(Prop::text(
+		"placeholder",
+		crate::doc_str!("Shown while the field is empty."),
+	))
 }
 
 /// A radio group name no other choice on screen shares, so each group's
@@ -1187,8 +1315,10 @@ fn radio_group() -> RadioGroup {
 fn choice() -> Component {
 	Component::new(
 		"Choice",
-		"Picks one of a few options into a variable, as a row of buttons or, with \
-		 `kind=\"radio\"`, a list of radio options.",
+		crate::doc_str!(
+			"Picks one of a few options into a variable, as a row of buttons or, with \
+			 `kind=\"radio\"`, a list of radio options."
+		),
 		|props, cx| {
 			let input = cx.input(props, "bind")?;
 			let options = props.list("options")?.to_vec();
@@ -1263,31 +1393,39 @@ fn choice() -> Component {
 			))
 		},
 	)
-	.prop(Prop::variable("bind", "The variable it sets.").required())
-	.prop(Prop::list("options", "The values to choose between.").required())
+	.prop(Prop::variable("bind", crate::doc_str!("The variable it sets.")).required())
+	.prop(Prop::list("options", crate::doc_str!("The values to choose between.")).required())
 	.prop(Prop::list(
 		"labels",
-		"What each option says, in the same order; the values when left out.",
+		crate::doc_str!("What each option says, in the same order; the values when left out."),
 	))
-	.prop(Prop::text("label", "What is being chosen."))
+	.prop(Prop::text(
+		"label",
+		crate::doc_str!("What is being chosen."),
+	))
 	.prop(
 		Prop::text(
 			"kind",
-			"`buttons`, a row for two to four short options, or `radio`, a list for longer ones.",
+			crate::doc_str!(
+				"`buttons`, a row for two to four short options, or `radio`, a list for longer \
+				 ones."
+			),
 		)
-		.default("buttons"),
+		.default(crate::doc_str!("buttons")),
 	)
-	.example(
+	.example(crate::doc_str!(
 		"<Choice bind=\"plan\" options={[\"steady\", \"aggressive\"]} labels={[\"Steady\", \
-		 \"Aggressive\"]} />",
-	)
+		 \"Aggressive\"]} />"
+	))
 }
 
 fn toggle() -> Component {
 	Component::new(
 		"Toggle",
-		"Turns a true-or-false variable on and off, as a switch or, with `kind=\"checkbox\"`, a \
-		 checkbox.",
+		crate::doc_str!(
+			"Turns a true-or-false variable on and off, as a switch or, with `kind=\"checkbox\"`, \
+			 a checkbox."
+		),
 		|props, cx| {
 			let input = cx.input(props, "bind")?;
 			let on = props.get("bind.value").truthy();
@@ -1327,8 +1465,13 @@ fn toggle() -> Component {
 			})
 		},
 	)
-	.prop(Prop::variable("bind", "The variable it turns on and off.").required())
-	.prop(Prop::text("label", "What it turns on.").required())
-	.prop(Prop::text("kind", "`switch` or `checkbox`.").default("switch"))
-	.example("<Toggle bind=\"round_up\" label=\"Round purchases up to save\" />")
+	.prop(Prop::variable("bind", crate::doc_str!("The variable it turns on and off.")).required())
+	.prop(Prop::text("label", crate::doc_str!("What it turns on.")).required())
+	.prop(
+		Prop::text("kind", crate::doc_str!("`switch` or `checkbox`."))
+			.default(crate::doc_str!("switch")),
+	)
+	.example(crate::doc_str!(
+		"<Toggle bind=\"round_up\" label=\"Round purchases up to save\" />"
+	))
 }

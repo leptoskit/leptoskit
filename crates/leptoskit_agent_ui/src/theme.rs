@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 use leptoskit_native::Color;
 
 /// The roles every theme has, in the order the reference lists them.
+#[cfg(feature = "reference")]
 const ROLES: &[(&str, &str)] = &[
 	(
 		"accent",
@@ -149,10 +150,13 @@ impl Default for Theme {
 		};
 
 		for (role, light, dark) in colors {
+			#[cfg(feature = "reference")]
 			let summary = ROLES
 				.iter()
 				.find(|(name, _)| *name == role)
 				.map_or("", |(_, summary)| summary);
+			#[cfg(not(feature = "reference"))]
+			let summary = "";
 			theme = theme.color(role, light, dark, summary);
 		}
 

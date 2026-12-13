@@ -71,8 +71,17 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, Diagnostic> {
 
 	for _ in 0..MAX_REPAIRS {
 		let repaired = close_open_tags(&source[..end]);
+		let candidate = match &repaired {
+			Some(repaired) => Some(repaired.as_str()),
+			// `end` came from a `"\n\n"` boundary in `source`, so `&source[..end + 1]`
+			// already carries the trailing newline without allocating.
+			None if end < source.len() => Some(&source[..=end]),
+			None => None,
+		};
 
-		if let Ok(root) = markdown::to_mdast(&repaired, &options) {
+		if let Some(candidate) = candidate
+			&& let Ok(root) = markdown::to_mdast(candidate, &options)
+		{
 			return Ok(Parsed {
 				root,
 				partial: true,
@@ -90,8 +99,9 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, Diagnostic> {
 }
 
 /// `prefix` with a closing tag added for each block-level component it opens
-/// and does not close yet, innermost first.
-fn close_open_tags(prefix: &str) -> String {
+/// and does not close yet, innermost first. Returns `None` when no tags are
+/// left open, so callers can reuse `prefix` without allocating.
+fn close_open_tags(prefix: &str) -> Option<String> {
 	let mut open: Vec<&str> = Vec::new();
 
 	for line in prefix.lines() {
@@ -109,7 +119,7 @@ fn close_open_tags(prefix: &str) -> String {
 			let opens_block = !name.is_empty()
 				&& line.ends_with('>')
 				&& !line.ends_with("/>")
-				&& !line.contains(&format!("</{name}>"));
+				&& !line_closes_tag(line, name);
 
 			if opens_block {
 				open.push(name);
@@ -117,7 +127,14 @@ fn close_open_tags(prefix: &str) -> String {
 		}
 	}
 
-	let mut repaired = prefix.to_owned();
+	if open.is_empty() {
+		return None;
+	}
+
+	// Each closing tag adds `"\n\n</{name}>"` (5 + name.len() bytes) plus the final `'\n'`.
+	let extra: usize = open.iter().map(|name| name.len() + 5).sum::<usize>() + 1;
+	let mut repaired = String::with_capacity(prefix.len() + extra);
+	repaired.push_str(prefix);
 
 	for name in open.iter().rev() {
 		repaired.push_str("\n\n</");
@@ -126,7 +143,21 @@ fn close_open_tags(prefix: &str) -> String {
 	}
 
 	repaired.push('\n');
-	repaired
+	Some(repaired)
+}
+
+fn line_closes_tag(line: &str, name: &str) -> bool {
+	let mut rest = line;
+	while let Some(index) = rest.find("</") {
+		let after_open = &rest[index + 2..];
+		if let Some(after_name) = after_open.strip_prefix(name)
+			&& after_name.starts_with('>')
+		{
+			return true;
+		}
+		rest = after_open;
+	}
+	false
 }
 
 fn tag_name(text: &str) -> &str {
@@ -192,5 +223,14 @@ mod tests {
 			panic!("expected the card");
 		};
 		assert_eq!(card.name.as_deref(), Some("Card"));
+	}
+
+	#[test]
+	fn recognizes_inline_closed_tags_without_allocating() {
+		assert!(line_closes_tag("<Card>inline</Card>", "Card"));
+		assert!(line_closes_tag("<Card></Inner></Card>", "Card"));
+		assert!(!line_closes_tag("<Card></CardExtra>", "Card"));
+		assert!(!line_closes_tag("<Card>", "Card"));
+		assert!(close_open_tags("<Card>inline</Card>\n\nHello").is_none());
 	}
 }

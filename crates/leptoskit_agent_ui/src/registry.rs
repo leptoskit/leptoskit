@@ -50,13 +50,18 @@ pub(crate) type Render = dyn Fn(&Props, &mut Context) -> Result<Element, String>
 #[derive(Clone)]
 pub struct Component {
 	pub(crate) name: String,
+	#[cfg(feature = "reference")]
 	pub(crate) summary: String,
 	pub(crate) props: Vec<Prop>,
 	/// What the content between its tags is for, when it takes any.
+	#[cfg(feature = "reference")]
 	pub(crate) children: Option<String>,
+	#[cfg(not(feature = "reference"))]
+	accepts_children: bool,
 	/// Child tags read as data rather than rendered, such as a chart's
 	/// `<Series>`.
 	pub(crate) data_children: Vec<String>,
+	#[cfg(feature = "reference")]
 	pub(crate) example: Option<String>,
 	/// Whether it draws no control and takes no input, so it may sit inside
 	/// a `<Pressable>`.
@@ -72,17 +77,26 @@ impl Component {
 	/// `render` receives the evaluated props and a [`Context`] holding the
 	/// rendered children, and returns the component's element, or a message
 	/// the document's author sees in its place.
+	#[cfg_attr(not(feature = "reference"), allow(clippy::needless_pass_by_value))]
 	pub fn new(
 		name: impl Into<String>,
 		summary: impl Into<String>,
 		render: impl Fn(&Props, &mut Context) -> Result<Element, String> + Send + Sync + 'static,
 	) -> Self {
+		#[cfg(not(feature = "reference"))]
+		let _ = summary;
+
 		Self {
 			name: name.into(),
+			#[cfg(feature = "reference")]
 			summary: summary.into(),
 			props: Vec::new(),
+			#[cfg(feature = "reference")]
 			children: None,
+			#[cfg(not(feature = "reference"))]
+			accepts_children: false,
 			data_children: Vec::new(),
+			#[cfg(feature = "reference")]
 			example: None,
 			inert: false,
 			inert_content: false,
@@ -100,8 +114,17 @@ impl Component {
 	/// Accepts content between the opening and closing tags; `summary` says
 	/// what it is for.
 	#[must_use]
+	#[cfg_attr(not(feature = "reference"), allow(clippy::needless_pass_by_value))]
 	pub fn children(mut self, summary: impl Into<String>) -> Self {
-		self.children = Some(summary.into());
+		#[cfg(feature = "reference")]
+		{
+			self.children = Some(summary.into());
+		}
+		#[cfg(not(feature = "reference"))]
+		{
+			let _ = summary;
+			self.accepts_children = true;
+		}
 		self
 	}
 
@@ -115,8 +138,17 @@ impl Component {
 
 	/// An example of the component in use, for the language reference.
 	#[must_use]
+	#[cfg_attr(
+		not(feature = "reference"),
+		allow(unused_mut, clippy::needless_pass_by_value)
+	)]
 	pub fn example(mut self, example: impl Into<String>) -> Self {
-		self.example = Some(example.into());
+		#[cfg(feature = "reference")]
+		{
+			self.example = Some(example.into());
+		}
+		#[cfg(not(feature = "reference"))]
+		let _ = example;
 		self
 	}
 
@@ -141,6 +173,17 @@ impl Component {
 	/// The component's tag name.
 	pub fn name(&self) -> &str {
 		&self.name
+	}
+
+	pub(crate) const fn accepts_children(&self) -> bool {
+		#[cfg(feature = "reference")]
+		{
+			self.children.is_some()
+		}
+		#[cfg(not(feature = "reference"))]
+		{
+			self.accepts_children
+		}
 	}
 
 	pub(crate) fn prop_spec(&self, name: &str) -> Option<&Prop> {
@@ -176,6 +219,7 @@ pub enum PropKind {
 	Variable,
 }
 
+#[cfg(feature = "reference")]
 impl PropKind {
 	const fn label(self) -> &'static str {
 		match self {
@@ -194,9 +238,10 @@ impl PropKind {
 pub struct Prop {
 	pub(crate) name: String,
 	pub(crate) kind: PropKind,
+	#[cfg(feature = "reference")]
 	pub(crate) summary: String,
 	pub(crate) required: bool,
-
+	#[cfg(feature = "reference")]
 	pub(crate) default: Option<String>,
 	/// For a variable prop: whether the component renders again when the
 	/// variable changes.
@@ -205,12 +250,18 @@ pub struct Prop {
 
 impl Prop {
 	/// A prop of `kind`.
+	#[cfg_attr(not(feature = "reference"), allow(clippy::needless_pass_by_value))]
 	pub fn new(name: impl Into<String>, kind: PropKind, summary: impl Into<String>) -> Self {
+		#[cfg(not(feature = "reference"))]
+		let _ = summary;
+
 		Self {
 			name: name.into(),
 			kind,
+			#[cfg(feature = "reference")]
 			summary: summary.into(),
 			required: false,
+			#[cfg(feature = "reference")]
 			default: None,
 			follows: true,
 		}
@@ -264,11 +315,21 @@ impl Prop {
 
 	/// Documents the value used when the prop is left out.
 	#[must_use]
+	#[cfg_attr(
+		not(feature = "reference"),
+		allow(unused_mut, clippy::needless_pass_by_value)
+	)]
 	pub fn default(mut self, default: impl Into<String>) -> Self {
-		self.default = Some(default.into());
+		#[cfg(feature = "reference")]
+		{
+			self.default = Some(default.into());
+		}
+		#[cfg(not(feature = "reference"))]
+		let _ = default;
 		self
 	}
 
+	#[cfg(feature = "reference")]
 	pub(crate) fn describe(&self) -> String {
 		let mut line = format!("`{}` ({})", self.name, self.kind.label());
 

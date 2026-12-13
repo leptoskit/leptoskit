@@ -38,8 +38,9 @@ const BROTLI_WINDOW: u32 = 22;
 /// The encodings leptoskit precompresses into, by file suffix.
 const SUFFIXES: [&str; 2] = ["br", "gz"];
 
-/// Whether a file is worth compressing: text formats and wasm. Images,
-/// fonts, and archives are already compressed.
+/// Whether a file is worth compressing: text formats, wasm, and uncompressed
+/// TrueType/OpenType fonts. Images, WOFF/WOFF2 fonts, and archives are already
+/// compressed.
 #[must_use]
 pub fn is_compressible(path: &Path) -> bool {
 	matches!(
@@ -51,6 +52,7 @@ pub fn is_compressible(path: &Path) -> bool {
 				| "svg" | "json"
 				| "map" | "txt"
 				| "xml" | "webmanifest"
+				| "ttf" | "otf"
 		)
 	)
 }

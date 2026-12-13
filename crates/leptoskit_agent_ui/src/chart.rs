@@ -44,48 +44,74 @@ struct Series {
 pub(crate) fn chart() -> Component {
 	Component::new(
 		"Chart",
-		"A chart. `bar` compares amounts across categories, `line` and `area` show change over \
-		 time, `pie` and `donut` show parts of a whole. Give one series with `values`, or several \
-		 with <Series> tags inside it.",
+		crate::doc_str!(
+			"A chart. `bar` compares amounts across categories, `line` and `area` show change over \
+			 time, `pie` and `donut` show parts of a whole. Give one series with `values`, or \
+			 several with <Series> tags inside it."
+		),
 		render,
 	)
-	.prop(Prop::text("type", "`bar`, `line`, `area`, `pie`, or `donut`.").default("bar"))
+	.prop(
+		Prop::text(
+			"type",
+			crate::doc_str!("`bar`, `line`, `area`, `pie`, or `donut`."),
+		)
+		.default(crate::doc_str!("bar")),
+	)
 	.prop(Prop::list(
 		"labels",
-		"The category or period of each value, such as months.",
+		crate::doc_str!("The category or period of each value, such as months."),
 	))
 	.prop(Prop::list(
 		"values",
-		"The numbers, for a chart with one series.",
+		crate::doc_str!("The numbers, for a chart with one series."),
 	))
-	.prop(Prop::text("name", "The name of that one series."))
-	.prop(Prop::text("title", "A title above the chart."))
+	.prop(Prop::text(
+		"name",
+		crate::doc_str!("The name of that one series."),
+	))
+	.prop(Prop::text(
+		"title",
+		crate::doc_str!("A title above the chart."),
+	))
 	.prop(
 		Prop::text(
 			"format",
-			"How values show: `number`, `money`, or `percent` (of a fraction).",
+			crate::doc_str!("How values show: `number`, `money`, or `percent` (of a fraction)."),
 		)
-		.default("number"),
+		.default(crate::doc_str!("number")),
 	)
 	.prop(crate::builtins::symbol_prop())
-	.prop(Prop::number("height", "The plot's height, from 80 to 480.").default("180"))
+	.prop(
+		Prop::number(
+			"height",
+			crate::doc_str!("The plot's height, from 80 to 480."),
+		)
+		.default(crate::doc_str!("180")),
+	)
 	.data_child("Series")
-	.children("Any number of <Series> tags, up to 8.")
-	.example(
+	.children(crate::doc_str!("Any number of <Series> tags, up to 8."))
+	.example(crate::doc_str!(
 		"<Chart type=\"line\" labels={[\"Jan\", \"Feb\", \"Mar\"]} format=\"money\">\n  <Series \
 		 name=\"Savings\" values={cumsum([400, 450, 500])} />\n  <Series name=\"Goal\" \
-		 values={[500, 1000, 1500]} />\n</Chart>",
-	)
+		 values={[500, 1000, 1500]} />\n</Chart>"
+	))
 }
 
 pub(crate) fn series() -> Component {
 	Component::new(
 		"Series",
-		"One named run of values inside a <Chart>.",
+		crate::doc_str!("One named run of values inside a <Chart>."),
 		|_props, _cx| Err("belongs inside a <Chart>".to_owned()),
 	)
-	.prop(Prop::text("name", "What the values are, for the legend.").required())
-	.prop(Prop::list("values", "The numbers, one per label.").required())
+	.prop(
+		Prop::text(
+			"name",
+			crate::doc_str!("What the values are, for the legend."),
+		)
+		.required(),
+	)
+	.prop(Prop::list("values", crate::doc_str!("The numbers, one per label.")).required())
 }
 
 fn render(props: &Props, cx: &mut Context) -> Result<Element, String> {

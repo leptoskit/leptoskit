@@ -105,9 +105,9 @@ pub(crate) fn document(ui: &Arc<Inner>, source: &str) -> Rendered {
 	} else {
 		match parse::parse(source) {
 			Ok(parsed) => {
-				let nodes = parsed.root.children().cloned().unwrap_or_default();
-				pass.declare(&nodes);
-				(pass.blocks(&nodes), parsed.partial)
+				let nodes: &[Node] = parsed.root.children().map_or(&[], Vec::as_slice);
+				pass.declare(nodes);
+				(pass.blocks(nodes), parsed.partial)
 			}
 			Err(diagnostic) => {
 				let message = diagnostic.message.clone();
@@ -812,7 +812,7 @@ impl Pass {
 			));
 		}
 
-		if component.children.is_none()
+		if !component.accepts_children()
 			&& content
 				.iter()
 				.any(|child| !matches!(child, Node::Text(text) if text.value.trim().is_empty()))
@@ -1085,7 +1085,7 @@ impl Pass {
 		class: Option<&str>,
 	) -> Element {
 		self.depth += 1;
-		let children = if component.children.is_some() {
+		let children = if component.accepts_children() {
 			self.blocks(content)
 		} else {
 			Vec::new()

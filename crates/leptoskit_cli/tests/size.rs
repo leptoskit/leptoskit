@@ -72,11 +72,14 @@ fn only_text_and_wasm_are_compressible() {
 		"index.html",
 		"logo.svg",
 		"data.json",
+		"font.ttf",
+		"font.otf",
 	] {
 		assert!(compress::is_compressible(Path::new(name)), "{name}");
 	}
 	for name in [
 		"photo.png",
+		"font.woff",
 		"font.woff2",
 		"archive.tar.gz",
 		"app.js.br",
@@ -306,6 +309,7 @@ fn smallest_compiles_release_clients_with_leptoskits_profile() {
 		"profile.leptoskit-smallest.opt-level = \"z\"",
 		"profile.leptoskit-smallest.lto = true",
 		"profile.leptoskit-smallest.codegen-units = 1",
+		"profile.leptoskit-smallest.strip = \"symbols\"",
 	] {
 		assert!(args.contains(&setting.to_owned()), "{setting} in {args:?}");
 	}

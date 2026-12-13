@@ -262,6 +262,112 @@ pub(crate) fn base_stylesheet(scope: &str, extra: usize) -> String {
 	css
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "csr")))]
+fn is_lower_hex(bytes: &[u8]) -> bool {
+	bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[cfg(any(test, all(target_arch = "wasm32", feature = "csr")))]
+fn is_css_ident_char(byte: u8) -> bool {
+	byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+}
+
+#[cfg(any(test, all(target_arch = "wasm32", feature = "csr")))]
+fn extract_root_scope(css: &str) -> Option<String> {
+	const PREFIX: &str = "data-lk-root=\"";
+	const ROOT_LEN: usize = 4 + 16;
+
+	let idx = css.find(PREFIX)?;
+	let tail = css.get(idx + PREFIX.len()..)?;
+	let bytes = tail.as_bytes();
+	if bytes.len() > ROOT_LEN
+		&& bytes.starts_with(b"lk-r")
+		&& is_lower_hex(&bytes[4..ROOT_LEN])
+		&& bytes[ROOT_LEN] == b'"'
+	{
+		Some(tail[..ROOT_LEN].to_owned())
+	} else {
+		None
+	}
+}
+
+#[cfg(any(test, all(target_arch = "wasm32", feature = "csr")))]
+fn insert_scope(scopes: &mut ScopeSet, candidate: &str) {
+	if !scopes.contains(candidate) {
+		scopes.insert(candidate.to_owned());
+	}
+}
+
+/// Extracts the root scope and every scoped sheet key already emitted inside
+/// an SSR `<style data-lk-styles>` tag so hydration can skip recompiling and
+/// duplicating them.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "csr")))]
+pub(crate) fn extract_ssr_scopes(css: &str) -> (Option<String>, ScopeSet) {
+	const MOTION_PREFIX: &str = "[data-lk-motion=\"";
+	const MOTION_LEN: usize = 4 + 16;
+	const KEYFRAMES_PREFIX: &str = "@keyframes ";
+
+	let root_scope = extract_root_scope(css);
+	let mut scopes = ScopeSet::default();
+
+	// 1. Element scopes: `.lk-<16 hex>`
+	let mut rest = css;
+	while let Some(idx) = rest.find(".lk-") {
+		let tail = &rest[idx + 1..];
+		let bytes = tail.as_bytes();
+		if bytes.len() >= SCOPE_LEN
+			&& is_lower_hex(&bytes[3..SCOPE_LEN])
+			&& !bytes.get(SCOPE_LEN).copied().is_some_and(is_css_ident_char)
+		{
+			insert_scope(&mut scopes, &tail[..SCOPE_LEN]);
+		}
+		rest = &tail[3..];
+	}
+
+	// 2. Motion rule scopes: `[data-lk-motion="lk-m<16 hex>"]`
+	let mut rest = css;
+	while let Some(idx) = rest.find(MOTION_PREFIX) {
+		let tail = &rest[idx + MOTION_PREFIX.len()..];
+		let bytes = tail.as_bytes();
+		if bytes.len() >= MOTION_LEN + 2
+			&& bytes.starts_with(b"lk-m")
+			&& is_lower_hex(&bytes[4..MOTION_LEN])
+			&& &bytes[MOTION_LEN..MOTION_LEN + 2] == b"\"]"
+		{
+			insert_scope(&mut scopes, &tail[..MOTION_LEN]);
+		}
+		rest = tail;
+	}
+
+	// 3. Motion keyframes: `@keyframes lk-m-<12 hex>[-<replay_key>]{`
+	let mut rest = css;
+	while let Some(idx) = rest.find(KEYFRAMES_PREFIX) {
+		let tail = &rest[idx + KEYFRAMES_PREFIX.len()..];
+		if let Some(brace) = tail.find('{') {
+			let name = &tail[..brace];
+			let bytes = name.as_bytes();
+			if bytes.len() >= 17
+				&& bytes.starts_with(b"lk-m-")
+				&& is_lower_hex(&bytes[5..17])
+				&& (bytes.len() == 17 || bytes[17] == b'-')
+				&& !bytes.iter().any(|b| b.is_ascii_whitespace() || *b == b'}')
+			{
+				insert_scope(&mut scopes, name);
+			}
+			rest = &tail[brace + 1..];
+		} else {
+			break;
+		}
+	}
+
+	// 4. Drawn focus stylesheet.
+	if css.contains("[data-lk-focus-ring=drawn]") {
+		insert_scope(&mut scopes, DRAWN_FOCUS_SCOPE);
+	}
+
+	(root_scope, scopes)
+}
+
 /// Formats an RGBA [`Color`] as an 8-digit CSS hex string (`#rrggbbaa`).
 #[must_use]
 pub fn color_css(color: Color) -> String {
@@ -1378,5 +1484,51 @@ const fn overflow(kind: NativeKind, value: Overflow) -> &'static str {
 		(_, Overflow::Hidden) => "hidden",
 		(NativeKind::ScrollView, _) | (_, Overflow::Scroll) => "auto",
 		_ => "visible",
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::collections::BTreeMap;
+
+	use super::*;
+
+	#[test]
+	fn extract_ssr_scopes_recovers_root_element_motion_and_drawn_focus() {
+		let mut sheets = BTreeMap::new();
+		let el_scope = "lk-0123456789abcdef".to_owned();
+		sheets.insert(
+			el_scope.clone(),
+			format!(":where(.{el_scope}){{display:block;}}.{el_scope}:hover{{opacity:.8;}}"),
+		);
+		let m_scope = "lk-mfedcba9876543210".to_owned();
+		sheets.insert(
+			m_scope.clone(),
+			format!(
+				"@media (prefers-reduced-motion:no-preference){{[data-lk-motion=\"{m_scope}\"]{{animation:lk-m-0123456789ab 200ms linear 0ms 1 normal both}}}}"
+			),
+		);
+		let kf_plain = "lk-m-0123456789ab".to_owned();
+		sheets.insert(
+			kf_plain.clone(),
+			format!("@keyframes {kf_plain}{{0%{{opacity:0;}}100%{{opacity:1;}}}}"),
+		);
+		let kf_replay = "lk-m-abcdef012345-7".to_owned();
+		sheets.insert(
+			kf_replay.clone(),
+			format!("@keyframes {kf_replay}{{0%{{opacity:0;}}100%{{opacity:1;}}}}"),
+		);
+		sheets.insert(DRAWN_FOCUS_SCOPE.to_owned(), DRAWN_FOCUS.to_owned());
+
+		let (expected_root, css) = assemble_stylesheet(&sheets);
+		let (root_scope, extracted) = extract_ssr_scopes(&css);
+
+		assert_eq!(root_scope.as_deref(), Some(expected_root.as_str()));
+		assert!(extracted.contains(&el_scope));
+		assert!(extracted.contains(&m_scope));
+		assert!(extracted.contains(&kf_plain));
+		assert!(extracted.contains(&kf_replay));
+		assert!(extracted.contains(DRAWN_FOCUS_SCOPE));
+		assert_eq!(extracted.len(), 5);
 	}
 }

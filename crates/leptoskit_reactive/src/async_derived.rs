@@ -58,7 +58,7 @@ where
 	T: Send + Sync + 'static,
 {
 	/// Creates a new [`ArcAsyncDerived`] driven by `fetcher`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn new<Fu>(fetcher: impl Fn() -> Fu + Send + Sync + 'static) -> Self
 	where
 		Fu: Future<Output = T> + Send + 'static,
@@ -93,12 +93,12 @@ where
 impl<T: Clone + Send + Sync + 'static> Get for ArcAsyncDerived<T> {
 	type Value = Option<T>;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value {
 		self.inner.value.get()
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value> {
 		self.inner.value.try_get()
 	}
@@ -107,12 +107,12 @@ impl<T: Clone + Send + Sync + 'static> Get for ArcAsyncDerived<T> {
 impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcAsyncDerived<T> {
 	type Value = Option<T>;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value {
 		self.inner.value.get_untracked()
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get_untracked(&self) -> Option<Self::Value> {
 		self.inner.value.try_get_untracked()
 	}
@@ -121,12 +121,12 @@ impl<T: Clone + Send + Sync + 'static> GetUntracked for ArcAsyncDerived<T> {
 impl<T: Send + Sync + 'static> With for ArcAsyncDerived<T> {
 	type Value = Option<T>;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		self.inner.value.with(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		self.inner.value.try_with(fun)
 	}
@@ -135,12 +135,12 @@ impl<T: Send + Sync + 'static> With for ArcAsyncDerived<T> {
 impl<T: Send + Sync + 'static> WithUntracked for ArcAsyncDerived<T> {
 	type Value = Option<T>;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		self.inner.value.with_untracked(fun)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
 		self.inner.value.try_with_untracked(fun)
 	}
@@ -209,7 +209,7 @@ where
 	O: Send + Sync + 'static,
 {
 	/// Creates a new [`Action`] owned by the current [`Owner`].
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new<Fu>(action_fn: impl Fn(&I) -> Fu + Send + Sync + 'static) -> Self
 	where
@@ -230,7 +230,7 @@ where
 	}
 
 	/// Dispatches a new invocation with `input`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn dispatch(self, input: I) {
 		let inner = self.inner.with_value(Arc::clone);
 		let fut = (inner.action_fn)(&input);
@@ -257,7 +257,7 @@ where
 	}
 
 	/// Reactive signal holding the most recent completed output, if any.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn value(self) -> RwSignal<Option<O>> {
 		self.inner.with_value(|inner| inner.value)
@@ -265,14 +265,14 @@ where
 
 	/// Reactive signal indicating whether at least one invocation is currently
 	/// in flight.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn pending(self) -> RwSignal<bool> {
 		self.inner.with_value(|inner| inner.pending)
 	}
 
 	/// Reactive signal holding the input of the currently pending invocation.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn input(self) -> RwSignal<Option<I>> {
 		self.inner.with_value(|inner| inner.input)
@@ -280,7 +280,7 @@ where
 
 	/// Monotonically increasing counter incremented each time an invocation
 	/// completes.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn version(self) -> RwSignal<usize> {
 		self.inner.with_value(|inner| inner.version)

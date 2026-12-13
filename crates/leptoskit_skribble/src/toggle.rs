@@ -10,19 +10,27 @@ use leptoskit::native::FocusIndicator;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use skribble_core::Ink;
+use skribble_core::InkDrawing;
 use skribble_core::Tone;
 use skribble_core::components;
 
 use crate::Theme;
 use crate::focus::FOCUS;
 use crate::focus::FocusOutline;
-use crate::ink::layer;
+use crate::ink::cached_ink;
+use crate::ink::ink_layer;
 use crate::ink::tone_class;
 use crate::ink::with_class;
 
 /// The focus outline of a toggle whose mark is outlined by `ink`.
-fn mark_focus(ink: &Ink, focus: Tone, label: &str) -> FocusOutline {
-	FocusOutline::new(ink, focus, FocusIndicator::WhileFocusVisible, label)
+fn mark_focus(ink: &Ink, drawing: &InkDrawing, focus: Tone, label: &str) -> FocusOutline {
+	FocusOutline::from_ink_drawing(
+		ink,
+		drawing,
+		focus,
+		FocusIndicator::WhileFocusVisible,
+		label,
+	)
 }
 
 /// The shared row: an accessible control with `role` and `checked`, its
@@ -101,12 +109,13 @@ pub fn WiredCheckbox(
 	class: Option<String>,
 ) -> Element {
 	let ink = components::checkbox(checked, seed, theme);
-	let outline = mark_focus(&ink.square, focus, &label);
+	let (square_drawing, square_layer) = cached_ink(&ink.square);
+	let outline = mark_focus(&ink.square, &square_drawing, focus, &label);
 	let drawing = View()
 		.class("w-6 h-6")
-		.child(layer(&ink.square.drawing()))
+		.child(square_layer)
 		.child(outline.indicator())
-		.children(ink.tick.map(|tick| layer(&tick.drawing())));
+		.children(ink.tick.map(|tick| ink_layer(&tick)));
 	let row = toggle_row(
 		label,
 		Role::Checkbox,
@@ -181,12 +190,13 @@ pub fn WiredRadio(
 	class: Option<String>,
 ) -> Element {
 	let ink = components::radio(selected, seed, theme);
-	let outline = mark_focus(&ink.ring, focus, &label);
+	let (ring_drawing, ring_layer) = cached_ink(&ink.ring);
+	let outline = mark_focus(&ink.ring, &ring_drawing, focus, &label);
 	let drawing = View()
 		.class("w-6 h-6")
-		.child(layer(&ink.ring.drawing()))
+		.child(ring_layer)
 		.child(outline.indicator())
-		.children(ink.dot.map(|dot| layer(&dot.drawing())));
+		.children(ink.dot.map(|dot| ink_layer(&dot)));
 	let row = toggle_row(
 		label,
 		Role::Radio,
@@ -241,16 +251,17 @@ pub fn WiredSwitch(
 	class: Option<String>,
 ) -> Element {
 	let ink = components::switch(on, seed, theme);
-	let outline = mark_focus(&ink.track, focus, &label);
+	let (track_drawing, track_layer) = cached_ink(&ink.track);
+	let outline = mark_focus(&ink.track, &track_drawing, focus, &label);
 	let drawing = View()
 		.class("w-[52px] h-7")
-		.child(layer(&ink.track.drawing()))
+		.child(track_layer)
 		.child(outline.indicator())
 		.child(
 			View()
 				.class("absolute top-[4px] w-5 h-5")
 				.class(format!("left-[{}px]", ink.knob_left))
-				.child(layer(&ink.knob.drawing())),
+				.child(ink_layer(&ink.knob)),
 		);
 	let row = toggle_row(
 		label,

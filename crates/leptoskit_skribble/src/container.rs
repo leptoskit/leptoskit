@@ -8,7 +8,7 @@ use skribble_core::components;
 
 use crate::Theme;
 use crate::Tone;
-use crate::ink::layer;
+use crate::ink::ink_layer;
 use crate::ink::tone_class;
 use crate::ink::with_class;
 
@@ -18,7 +18,7 @@ pub(crate) fn inked(ink: Ink, layout: &str, class: Option<String>, children: Chi
 	let element = View()
 		.class(layout)
 		.class(tone_class("text", ink.content_tone()))
-		.child(layer(&ink.drawing()))
+		.child(ink_layer(&ink))
 		.children(children);
 	with_class(element, class)
 }

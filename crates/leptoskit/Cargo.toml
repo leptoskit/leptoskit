@@ -347,6 +347,7 @@ compiled = ["wasm", "leptoskit_wasm/compiled"]
 devtools = [
 	"dep:leptoskit_devtools",
 	"leptoskit_native/devtools",
+	"leptoskit_reactive/diagnostics",
 	"leptoskit_web?/devtools",
 	"leptoskit_query?/devtools",
 	"leptoskit_form?/devtools",

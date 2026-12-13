@@ -76,10 +76,6 @@ pub trait Messages: Send + Sync {
 /// The `en` messages, from `locales/en.arb`. The template every other locale translates.
 pub struct En;
 
-/// The plural rules of `en`.
-static EN_PLURALS: ::std::sync::LazyLock<::leptoskit_l10n::PluralRules> = ::std::sync::LazyLock::new(||
-::leptoskit_l10n::PluralRules::for_locale(&::leptoskit_l10n::__private::locale("en")));
-
 impl Messages for En {
     fn app_title(&self) -> &'static str {
         "Field Notes"
@@ -87,7 +83,7 @@ impl Messages for En {
     fn cart_items(&self, count: i64) -> String {
         if count == 0 {
             "Your cart is empty".to_owned()
-        } else if EN_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
+        } else if count.unsigned_abs() == 1 {
             format!("{count} item in your cart")
         } else {
             format!("{count} items in your cart")
@@ -111,9 +107,7 @@ impl Messages for En {
     fn inbox(&self, who: &str, count: i64) -> String {
         if who == "you" {
             {
-                let count_form = if EN_PLURALS.category(count)
-                    == ::leptoskit_l10n::PluralCategory::One
-                {
+                let count_form = if count.unsigned_abs() == 1 {
                     format!("{count} message")
                 } else {
                     format!("{count} messages")
@@ -122,9 +116,7 @@ impl Messages for En {
             }
         } else {
             {
-                let count_form = if EN_PLURALS.category(count)
-                    == ::leptoskit_l10n::PluralCategory::One
-                {
+                let count_form = if count.unsigned_abs() == 1 {
                     format!("{count} message")
                 } else {
                     format!("{count} messages")
@@ -209,12 +201,6 @@ impl Messages for Ar {
 /// The `pt-BR` messages, from `locales/pt-BR.arb`. Messages it leaves out fall back to `En`: `distance`.
 pub struct PtBr;
 
-/// The plural rules of `pt-BR`.
-static PT_BR_PLURALS: ::std::sync::LazyLock<::leptoskit_l10n::PluralRules> = ::std::sync::LazyLock::new(||
-::leptoskit_l10n::PluralRules::for_locale(
-    &::leptoskit_l10n::__private::locale("pt-BR"),
-));
-
 impl Messages for PtBr {
     fn app_title(&self) -> &'static str {
         "Notas de Campo"
@@ -222,8 +208,7 @@ impl Messages for PtBr {
     fn cart_items(&self, count: i64) -> String {
         if count == 0 {
             "Seu carrinho está vazio".to_owned()
-        } else if PT_BR_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One
-        {
+        } else if count.unsigned_abs() <= 1 {
             format!("{count} item no carrinho")
         } else {
             format!("{count} itens no carrinho")
@@ -241,9 +226,7 @@ impl Messages for PtBr {
     fn inbox(&self, who: &str, count: i64) -> String {
         if who == "you" {
             {
-                let count_form = if PT_BR_PLURALS.category(count)
-                    == ::leptoskit_l10n::PluralCategory::One
-                {
+                let count_form = if count.unsigned_abs() <= 1 {
                     format!("{count} mensagem")
                 } else {
                     format!("{count} mensagens")
@@ -252,9 +235,7 @@ impl Messages for PtBr {
             }
         } else {
             {
-                let count_form = if PT_BR_PLURALS.category(count)
-                    == ::leptoskit_l10n::PluralCategory::One
-                {
+                let count_form = if count.unsigned_abs() <= 1 {
                     format!("{count} mensagem")
                 } else {
                     format!("{count} mensagens")

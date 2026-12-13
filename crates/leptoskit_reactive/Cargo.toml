@@ -27,6 +27,8 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [features]
 default = []
+# Causal source locations (`#[track_caller]`), disposal tombstones, and production flight-recorder capture.
+diagnostics = []
 # Serde serialization for graph snapshots, causal reports, and flight recorder records.
 serde = ["dep:serde"]
 # Tokio task spawning for `executor::init_tokio`.

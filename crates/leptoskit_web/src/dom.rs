@@ -1,41 +1,70 @@
 //! Direct fine-grained DOM mount, single-pass hydration, and minimal keyed
 //! patching — both for real browsers (`web_sys` on `wasm32`) and for native
-//! host tests ([`MemoryDom`]) using the exact same [`crate::vdom::diff_node`]
+//! host tests (`MemoryDom`) using the exact same [`crate::vdom::diff_node`]
 //! reconciler.
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use std::fmt::Write as _;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use std::sync::Arc;
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_native::Element;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_native::EventOutcome;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_native::NativeEvent;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_native::NativeKind;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_native::SliderState;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_native::reactive::Bindings;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_native::remember::ScreenState;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_reactive::MemorySharedContext;
 use leptoskit_reactive::Owner;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_reactive::RenderEffect;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_reactive::SharedContext as _;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_reactive::flight_recorder;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_reactive::flight_recorder::FlightEventKind;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_reactive::on_cleanup;
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::html::is_void_element;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::html::write_escaped_attr;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::html::write_escaped_text;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::styles::color_css;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::sync::Mutex;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::AttrPatch;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::ChildOp;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::Handlers;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::NodePatch;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::TreeScan;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::VNode;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::compile_element;
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::diff_node;
 
 /// Handle to a mounted or hydrated reactive root.
@@ -77,7 +106,8 @@ impl Drop for MountedHandle {
 }
 
 /// Parses the JSON payload emitted by SSR inside `<script id="__leptoskit_hydration__">`
-/// into a `HashMap<u64, String>` ready for [`MemorySharedContext::new_hydrate`].
+/// into a `HashMap<u64, String>` ready for
+/// [`leptoskit_reactive::MemorySharedContext::new_hydrate`].
 #[must_use]
 pub fn parse_hydration_payload(json: &str) -> HashMap<u64, String> {
 	serde_json::from_str::<BTreeMap<u64, String>>(json)
@@ -90,11 +120,13 @@ pub fn parse_hydration_payload(json: &str) -> HashMap<u64, String> {
 // ===========================================================================
 
 /// Opaque identifier of a node stored inside [`MemoryDom`].
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DomNodeId(pub usize);
 
 /// Counters recorded by [`MemoryDom`] for asserting minimal DOM mutations,
 /// node reuse across keyed moves, and clean hydration.
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DomStats {
 	/// Number of reactive render commits applied.
@@ -115,6 +147,7 @@ pub struct DomStats {
 	pub hydration_mismatches: usize,
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 #[derive(Clone)]
 struct MemElement {
 	tag: Cow<'static, str>,
@@ -129,6 +162,7 @@ struct MemElement {
 	children: Vec<DomNodeId>,
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 #[derive(Clone)]
 enum MemNode {
 	Element(MemElement),
@@ -143,14 +177,17 @@ enum MemNode {
 	},
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 struct MemEntry {
 	node: Option<MemNode>,
 	parent: Option<DomNodeId>,
 	binding_owner: Option<Owner>,
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 type BindingWork = (Vec<(DomNodeId, Box<Bindings>)>, Vec<Owner>);
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 #[derive(Default)]
 struct MemoryDomState {
 	entries: Vec<MemEntry>,
@@ -162,6 +199,7 @@ struct MemoryDomState {
 	retired_owners: Vec<Owner>,
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 impl MemoryDomState {
 	fn take_binding_work(&mut self) -> BindingWork {
 		(
@@ -653,6 +691,7 @@ impl MemoryDomState {
 	}
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 fn apply_mem_attr_patches(
 	attrs: &mut Vec<(Cow<'static, str>, Option<String>)>,
 	patches: Vec<AttrPatch>,
@@ -676,11 +715,13 @@ fn apply_mem_attr_patches(
 /// In-memory DOM driver used on native hosts and in tests to verify reactive
 /// patching, keyed moves, memo skips, controlled inputs, event bubbling, and
 /// SSR hydration without a browser process.
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 #[derive(Clone, Default)]
 pub struct MemoryDom {
 	inner: Arc<Mutex<MemoryDomState>>,
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 impl MemoryDom {
 	/// Creates an empty [`MemoryDom`].
 	#[must_use]
@@ -1228,6 +1269,7 @@ impl MemoryDom {
 	}
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 fn set_mem_attr(
 	attrs: &mut Vec<(Cow<'static, str>, Option<String>)>,
 	name: &'static str,
@@ -1244,6 +1286,7 @@ fn set_mem_attr(
 	true
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 fn remove_mem_attr(
 	attrs: &mut Vec<(Cow<'static, str>, Option<String>)>,
 	name: &'static str,
@@ -1253,6 +1296,7 @@ fn remove_mem_attr(
 	attrs.len() != before
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 fn set_mem_prop(
 	props: &mut Vec<(Cow<'static, str>, String)>,
 	name: &'static str,
@@ -1269,6 +1313,7 @@ fn set_mem_prop(
 	true
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 fn set_mem_style_prop(
 	attrs: &mut Vec<(Cow<'static, str>, Option<String>)>,
 	prop: &str,
@@ -1307,20 +1352,31 @@ fn set_mem_style_prop(
 	set_mem_attr(attrs, "style", Some(next))
 }
 
+#[cfg(any(
+	test,
+	not(target_arch = "wasm32"),
+	feature = "memory-dom",
+	all(target_arch = "wasm32", feature = "csr")
+))]
 fn is_disabled_capable_tag(tag: &str) -> bool {
 	matches!(tag, "button" | "input" | "select" | "textarea" | "fieldset")
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 fn install_memory_binding_effects(dom: &MemoryDom, id: DomNodeId, bindings: &Bindings) {
 	install_memory_content_bindings(dom, id, bindings);
 	install_memory_control_bindings(dom, id, bindings);
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 fn install_memory_content_bindings(dom: &MemoryDom, id: DomNodeId, bindings: &Bindings) {
 	if let Some(binding) = bindings.text.clone() {
 		let dom = dom.clone();
-		RenderEffect::new(move |_| {
+		RenderEffect::new(move |first: Option<()>| {
 			let next = binding.read();
+			if first.is_none() {
+				return;
+			}
 			let mut state = dom.inner.lock();
 			let text_child = match state.entries.get(id.0).and_then(|e| e.node.as_ref()) {
 				Some(MemNode::Element(el)) => el
@@ -1402,6 +1458,7 @@ fn install_memory_content_bindings(dom: &MemoryDom, id: DomNodeId, bindings: &Bi
 	}
 }
 
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 fn install_memory_control_bindings(dom: &MemoryDom, id: DomNodeId, bindings: &Bindings) {
 	if let Some(binding) = bindings.value.clone() {
 		let dom = dom.clone();
@@ -1699,9 +1756,11 @@ mod browser {
 		if let Some(binding) = bindings.text.clone() {
 			let doc = SendWrapper::new(doc.clone());
 			let el = SendWrapper::new(el.clone());
-			RenderEffect::new(move |_| {
+			RenderEffect::new(move |first: Option<()>| {
 				let next = binding.read();
-				set_browser_text(&doc, &el, &next);
+				if first.is_some() {
+					set_browser_text(&doc, &el, &next);
+				}
 			});
 		}
 		if let Some(binding) = bindings.background.clone() {
@@ -2667,20 +2726,50 @@ mod browser {
 		}
 	}
 
+	fn dispatch_control_chain(
+		control_chain: &[Handlers],
+		native: &NativeEvent,
+		ev: &web_sys::Event,
+	) -> bool {
+		for group in control_chain.iter().rev() {
+			if dispatch_native(group, native, ev) == EventOutcome::Handled {
+				return true;
+			}
+		}
+		false
+	}
+
 	fn handle_browser_text_input(control_chain: &[Handlers], ev: &web_sys::Event) {
 		let Some(target) = ev.target() else { return };
-		let value = if let Ok(area) = target.clone().dyn_into::<web_sys::HtmlTextAreaElement>() {
-			area.value()
+		let is_composing = ev
+			.dyn_ref::<web_sys::InputEvent>()
+			.is_some_and(web_sys::InputEvent::is_composing);
+		if let Ok(area) = target.clone().dyn_into::<web_sys::HtmlTextAreaElement>() {
+			let native = NativeEvent::Change {
+				value: area.value(),
+			};
+			let handled = dispatch_control_chain(control_chain, &native, ev);
+			if handled
+				&& !is_composing
+				&& let Some(committed) = area.get_attribute("data-lk-value")
+				&& area.value() != committed
+			{
+				area.set_value(&committed);
+			}
 		} else if let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() {
-			input.value()
+			let native = NativeEvent::Change {
+				value: input.value(),
+			};
+			let handled = dispatch_control_chain(control_chain, &native, ev);
+			if handled
+				&& !is_composing
+				&& let Some(committed) = input.get_attribute("data-lk-value")
+				&& input.value() != committed
+			{
+				input.set_value(&committed);
+			}
 		} else {
 			return;
-		};
-		let native = NativeEvent::Change { value };
-		for group in control_chain.iter().rev() {
-			if dispatch_native(group, &native, ev) == EventOutcome::Handled {
-				break;
-			}
 		}
 		ev.stop_propagation();
 	}
@@ -3006,17 +3095,15 @@ mod browser {
 		container: &web_sys::Element,
 		expected: &[VNode],
 	) -> Vec<BrowserNode> {
-		let existing_children = collect_child_nodes(container);
 		let mut hydrated_children = Vec::with_capacity(expected.len());
-		for (idx, child) in expected.iter().enumerate() {
-			hydrated_children.push(hydrate_browser_node(
-				doc,
-				container,
-				existing_children.get(idx).cloned(),
-				child,
-			));
+		let mut cursor = container.first_child();
+		for child in expected {
+			let existing = cursor.take();
+			cursor = existing.as_ref().and_then(web_sys::Node::next_sibling);
+			hydrated_children.push(hydrate_browser_node(doc, container, existing, child));
 		}
-		for extra in existing_children.into_iter().skip(expected.len()) {
+		while let Some(extra) = cursor {
+			cursor = extra.next_sibling();
 			let _ = container.remove_child(&extra);
 		}
 		hydrated_children
@@ -3138,17 +3225,6 @@ mod browser {
 		let fresh = create_dom_node(doc, vnode);
 		let _ = parent_dom.append_child(&fresh.dom);
 		fresh
-	}
-
-	fn collect_child_nodes(node: &web_sys::Node) -> Vec<web_sys::Node> {
-		let list = node.child_nodes();
-		let mut out = Vec::with_capacity(list.length() as usize);
-		for i in 0..list.length() {
-			if let Some(child) = list.item(i) {
-				out.push(child);
-			}
-		}
-		out
 	}
 
 	type MountedSlot = SendWrapper<Rc<RefCell<Option<(VNode, BrowserNode)>>>>;
@@ -3396,7 +3472,7 @@ mod browser {
 			let doc = SendWrapper::new(doc);
 			let parent = SendWrapper::new(body);
 			let state: MountedSlot = SendWrapper::new(Rc::new(RefCell::new(None)));
-			let styles = SendWrapper::new(Rc::new(RefCell::new(RootStyles::new())));
+			let styles = SendWrapper::new(Rc::new(RefCell::new(RootStyles::for_hydration(&doc))));
 			RenderEffect::new(move |_| {
 				let screen = || {
 					leptoskit_native::reactive::defer_regions_scope(|| screen_state.build(&view))

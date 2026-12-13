@@ -16,7 +16,7 @@ use skribble_core::colorway::Rgba;
 use crate::Theme;
 use crate::Tone;
 use crate::ink::color;
-use crate::ink::layer;
+use crate::ink::ink_layer;
 use crate::ink::tone_class;
 use crate::ink::vectors;
 use crate::ink::with_class;
@@ -242,7 +242,7 @@ pub fn WiredGlass(
 		.class(tone_class("bg", surface))
 		.class(tone_class("text", content))
 		.backdrop(backdrop)
-		.child(layer(&rim.drawing()));
+		.child(ink_layer(&rim));
 	if glint {
 		pane = pane.children(glints(seed, theme));
 	}

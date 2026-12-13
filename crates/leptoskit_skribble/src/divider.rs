@@ -7,7 +7,7 @@ use leptoskit::prelude::*;
 use skribble_core::components;
 
 use crate::Theme;
-use crate::ink::layer;
+use crate::ink::ink_layer;
 use crate::ink::with_class;
 
 /// A rough horizontal rule that separates sections.
@@ -43,6 +43,6 @@ pub fn WiredDivider(
 		.role(Role::Separator)
 		.aria_orientation(Orientation::Horizontal)
 		.class("w-full h-3")
-		.child(layer(&ink.drawing()));
+		.child(ink_layer(&ink));
 	with_class(divider, class)
 }

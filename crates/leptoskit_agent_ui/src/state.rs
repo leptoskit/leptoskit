@@ -190,6 +190,7 @@ impl Store {
 	}
 
 	/// The application's data, by name, for the language reference.
+	#[cfg(any(test, feature = "reference"))]
 	pub(crate) fn data_summary(&self) -> BTreeMap<String, Value> {
 		self.lock()
 			.iter()

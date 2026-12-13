@@ -657,20 +657,20 @@ fn extension_package_writes_and_links_declared_fonts() {
 	.unwrap();
 
 	let theme_css = std::fs::read_to_string(out.join("leptoskit-theme.css")).unwrap();
-	assert!(theme_css.contains("--brand: #2563eb;"), "{theme_css}");
+	assert!(theme_css.contains("--brand:#2563eb;"), "{theme_css}");
 
 	let fonts_css = std::fs::read_to_string(out.join("leptoskit-fonts.css")).unwrap();
 	assert!(
-		fonts_css.contains("font-family: \"Bricolage Grotesque\""),
+		fonts_css.contains("font-family:\"Bricolage Grotesque\""),
 		"{fonts_css}"
 	);
 	assert!(
 		fonts_css.contains("url(\"assets/fonts/Bricolage-ExtraBold.ttf\")"),
 		"{fonts_css}"
 	);
-	assert!(fonts_css.contains("font-weight: 800;"), "{fonts_css}");
+	assert!(fonts_css.contains("font-weight:800;"), "{fonts_css}");
 	assert!(
-		fonts_css.contains("--display: \"Bricolage Grotesque\""),
+		fonts_css.contains("--display:\"Bricolage Grotesque\""),
 		"{fonts_css}"
 	);
 

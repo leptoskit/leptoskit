@@ -63,10 +63,9 @@ impl<F> IntoBackground for F
 where
 	F: Fn() -> Color + Send + Sync + 'static,
 {
+	#[inline]
 	fn into_background(self, mut element: Element) -> Element {
-		let binding = Binding::new(self);
-		element.props.background = Some(crate::reactive::read_binding(&binding));
-		element.bindings.get_or_insert_default().background = Some(binding);
+		element.set_background_binding(Binding::new(self));
 		element
 	}
 }
@@ -286,6 +285,7 @@ fn memo_site(location: &'static std::panic::Location<'static>) -> usize {
 
 /// Fails [`Element::class`], out of line so the panic's formatting stays
 /// out of every call.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest", not(debug_assertions))))]
 #[cold]
 #[inline(never)]
 fn invalid_class(error: &ClassError) -> ! {
@@ -870,13 +870,18 @@ impl Element {
 	/// rewrites this node. Neither the guest nor the web renderer rebuilds
 	/// the screen to do it.
 	/// See [`guest::flush`](crate::guest::flush).
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	#[must_use]
 	pub fn text_from(read: impl Fn() -> String + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
+		Self::new_text_from(Binding::new(read))
+	}
+
+	#[inline(never)]
+	#[cfg_attr(feature = "devtools", track_caller)]
+	fn new_text_from(reactive: Binding<String>) -> Self {
 		let mut element = Self::new(NativeKind::Text);
-		element.props.text = Some(crate::reactive::read_binding(&reactive));
-		element.bindings.get_or_insert_default().text = Some(reactive);
+		element.set_text_binding(reactive);
 		element
 	}
 
@@ -885,87 +890,132 @@ impl Element {
 	/// The same rule as [`text_from`](Self::text_from): the renderer keeps the
 	/// node and rewrites its colour when the bound signal changes, instead of
 	/// rebuilding the tree around it.
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	#[must_use]
 	pub fn background_from(read: impl Fn() -> Color + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
+		Self::new_background_from(Binding::new(read))
+	}
+
+	#[inline(never)]
+	#[cfg_attr(feature = "devtools", track_caller)]
+	fn new_background_from(reactive: Binding<Color>) -> Self {
 		let mut element = Self::new(NativeKind::View);
-		element.props.background = Some(crate::reactive::read_binding(&reactive));
-		element.bindings.get_or_insert_default().background = Some(reactive);
+		element.set_background_binding(reactive);
 		element
 	}
 
 	/// Binds this element's text content to a reactive closure so only this
 	/// node updates when its signals change.
+	#[inline]
 	#[must_use]
 	pub fn bind_text(mut self, read: impl Fn() -> String + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
+		self.set_text_binding(Binding::new(read));
+		self
+	}
+
+	#[inline(never)]
+	fn set_text_binding(&mut self, reactive: Binding<String>) {
 		self.props.text = Some(crate::reactive::read_binding(&reactive));
 		self.bindings.get_or_insert_default().text = Some(reactive);
-		self
 	}
 
 	/// Binds this element's background colour to a reactive closure.
+	#[inline]
 	#[must_use]
 	pub fn bind_background(mut self, read: impl Fn() -> Color + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
+		self.set_background_binding(Binding::new(read));
+		self
+	}
+
+	#[inline(never)]
+	fn set_background_binding(&mut self, reactive: Binding<Color>) {
 		self.props.background = Some(crate::reactive::read_binding(&reactive));
 		self.bindings.get_or_insert_default().background = Some(reactive);
-		self
 	}
 
 	/// Binds this element's foreground/text colour to a reactive closure.
+	#[inline]
 	#[must_use]
 	pub fn bind_color(mut self, read: impl Fn() -> Color + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
+		self.set_color_binding(Binding::new(read));
+		self
+	}
+
+	#[inline(never)]
+	fn set_color_binding(&mut self, reactive: Binding<Color>) {
 		self.props.color = Some(crate::reactive::read_binding(&reactive));
 		self.bindings.get_or_insert_default().color = Some(reactive);
-		self
 	}
 
 	/// Binds this element's opacity (`0.0..=1.0`) to a reactive closure.
+	#[inline]
 	#[must_use]
 	pub fn bind_opacity(mut self, read: impl Fn() -> f32 + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
+		self.set_opacity_binding(Binding::new(read));
+		self
+	}
+
+	#[inline(never)]
+	fn set_opacity_binding(&mut self, reactive: Binding<f32>) {
 		self.props.opacity = Some(crate::reactive::read_binding(&reactive));
 		self.bindings.get_or_insert_default().opacity = Some(reactive);
-		self
 	}
 
 	/// Binds this control's string value to a reactive closure.
+	#[inline]
 	#[must_use]
 	pub fn bind_value(mut self, read: impl Fn() -> String + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
+		self.set_value_binding(Binding::new(read));
+		self
+	}
+
+	#[inline(never)]
+	fn set_value_binding(&mut self, reactive: Binding<String>) {
 		self.props.rare.get_mut().value = Some(crate::reactive::read_binding(&reactive));
 		self.bindings.get_or_insert_default().value = Some(reactive);
-		self
 	}
 
 	/// Binds this control's checked state to a reactive closure.
+	#[inline]
 	#[must_use]
 	pub fn bind_checked(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
+		self.set_checked_binding(Binding::new(read));
+		self
+	}
+
+	#[inline(never)]
+	fn set_checked_binding(&mut self, reactive: Binding<bool>) {
 		self.props.rare.get_mut().checked = Some(crate::reactive::read_binding(&reactive));
 		self.bindings.get_or_insert_default().checked = Some(reactive);
-		self
 	}
 
 	/// Binds this element's enabled state to a reactive closure.
+	#[inline]
 	#[must_use]
 	pub fn bind_enabled(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
-		self.props.enabled = Some(crate::reactive::read_binding(&reactive));
-		self.bindings.get_or_insert_default().enabled = Some(reactive);
+		self.set_enabled_binding(Binding::new(read));
 		self
 	}
 
+	#[inline(never)]
+	fn set_enabled_binding(&mut self, reactive: Binding<bool>) {
+		self.props.enabled = Some(crate::reactive::read_binding(&reactive));
+		self.bindings.get_or_insert_default().enabled = Some(reactive);
+	}
+
 	/// Binds this element's hidden state to a reactive closure.
+	#[inline]
 	#[must_use]
 	pub fn bind_hidden(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-		let reactive = Binding::new(read);
+		self.set_hidden_binding(Binding::new(read));
+		self
+	}
+
+	#[inline(never)]
+	fn set_hidden_binding(&mut self, reactive: Binding<bool>) {
 		self.props.aria_mut().hidden = Some(crate::reactive::read_binding(&reactive));
 		self.bindings.get_or_insert_default().hidden = Some(reactive);
-		self
 	}
 
 	/// The values this node reads from application state.
@@ -977,16 +1027,29 @@ impl Element {
 	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	pub fn text(content: impl Into<String>) -> Self {
+		Self::new_text(content.into())
+	}
+
+	#[inline(never)]
+	#[cfg_attr(feature = "devtools", track_caller)]
+	fn new_text(content: String) -> Self {
 		let mut element = Self::new(NativeKind::Text);
-		element.props.text = Some(content.into());
+		element.props.text = Some(content);
 		element
 	}
 
 	/// An `Image` element with the given source.
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	pub fn image(source: impl Into<String>) -> Self {
+		Self::new_image(source.into())
+	}
+
+	#[inline(never)]
+	#[cfg_attr(feature = "devtools", track_caller)]
+	fn new_image(source: String) -> Self {
 		let mut element = Self::new(NativeKind::Image);
-		element.props.source = Some(source.into());
+		element.props.source = Some(source);
 		element
 	}
 
@@ -1178,23 +1241,37 @@ impl Element {
 
 	/// A `Popover` element: content above the screen while `open`, hanging
 	/// from the element whose `id` is `anchor`.
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	pub fn popover(anchor: impl Into<String>, open: bool) -> Self {
+		Self::new_popover(anchor.into(), open)
+	}
+
+	#[inline(never)]
+	#[cfg_attr(feature = "devtools", track_caller)]
+	fn new_popover(anchor: String, open: bool) -> Self {
 		let mut element = Self::new(NativeKind::Popover);
 		element.props.overlay = Some(crate::Overlay {
 			open,
-			anchor: Some(anchor.into()),
+			anchor: Some(anchor),
 			..crate::Overlay::default()
 		});
 		element
 	}
 
 	/// A `Button` element with the given label.
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	pub fn button(label: impl Into<String>) -> Self {
+		Self::new_button(label.into())
+	}
+
+	#[inline(never)]
+	#[cfg_attr(feature = "devtools", track_caller)]
+	fn new_button(label: String) -> Self {
 		let mut element = Self::new(NativeKind::Button);
 		element.style.justify_content = leptoskit_yoga::JustifyContent::Center;
-		element.props.text = Some(label.into());
+		element.props.text = Some(label);
 		element
 	}
 
@@ -1206,21 +1283,36 @@ impl Element {
 	}
 
 	/// A `HiddenInput` element: a non-visual named form field (`<input type="hidden">`).
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	pub fn hidden_input(name: impl Into<String>, value: impl Into<String>) -> Self {
+		Self::new_hidden_input(name.into(), value.into())
+	}
+
+	#[inline(never)]
+	#[cfg_attr(feature = "devtools", track_caller)]
+	fn new_hidden_input(name: String, value: String) -> Self {
 		let mut element = Self::new(NativeKind::HiddenInput);
 		element.style.display = leptoskit_yoga::Display::None;
 		element.props.hidden = Some(true);
-		element.props.value = Some(value.into());
-		element = element.name(name);
+		element.props.value = Some(value);
+		element.set_extra_nonempty_str(NativeProps::NAME, name);
 		element
 	}
 
 	/// A `RichText` element: renders a sanitized HTML fragment on web and an
 	/// entity-decoded plain-text fallback on native platforms and terminals.
+	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	pub fn rich_text(html: impl Into<String>) -> Self {
-		let sanitized = crate::rich_text::sanitize_html(&html.into());
+		let html = html.into();
+		Self::new_rich_text(&html)
+	}
+
+	#[inline(never)]
+	#[cfg_attr(feature = "devtools", track_caller)]
+	fn new_rich_text(html: &str) -> Self {
+		let sanitized = crate::rich_text::sanitize_html(html);
 		let fallback = crate::rich_text::plain_text_fallback(&sanitized);
 		let mut element = Self::new(NativeKind::RichText);
 		element.props.text = Some(fallback);
@@ -1243,26 +1335,45 @@ impl Element {
 	///
 	/// Panics with a diagnostic for an invalid or unsupported class. Use
 	/// [`Self::try_class`] when classes come from dynamic input.
+	#[inline]
 	#[must_use]
 	pub fn class(mut self, classes: impl AsRef<str>) -> Self {
-		// Parsing borrows the element, so it moves once, to the caller,
-		// rather than through a `Result` as well.
-		match self.parse_classes(classes.as_ref()) {
-			Ok(parsed) => {
-				self.classes = parsed;
-				self
-			}
+		self.add_class(classes.as_ref());
+		self
+	}
+
+	#[cfg(not(all(target_arch = "wasm32", feature = "guest", not(debug_assertions))))]
+	#[inline(never)]
+	fn add_class(&mut self, classes: &str) {
+		match self.parse_classes(classes) {
+			Ok(parsed) => self.classes = parsed,
 			Err(error) => invalid_class(&error),
 		}
 	}
 
+	#[cfg(all(target_arch = "wasm32", feature = "guest", not(debug_assertions)))]
+	#[inline(never)]
+	fn add_class(&mut self, classes: &str) {
+		let existing = self.classes.classes();
+		let next = if existing.is_empty() {
+			Tailwind::from_guest_raw(classes)
+		} else if classes.is_empty() {
+			return;
+		} else {
+			let mut combined = String::with_capacity(existing.len() + 1 + classes.len());
+			combined.push_str(existing);
+			combined.push(' ');
+			combined.push_str(classes);
+			Tailwind::from_guest_raw(&combined)
+		};
+		self.classes = next;
+	}
+
 	/// Appends utilities, returning a diagnostic before any rendering occurs.
+	#[inline]
 	pub fn try_class(mut self, classes: impl AsRef<str>) -> Result<Self, ClassError> {
-		match self.parse_classes(classes.as_ref()) {
-			Ok(parsed) => {
-				self.classes = parsed;
-				Ok(self)
-			}
+		match self.try_add_class_str(classes.as_ref()) {
+			Ok(()) => Ok(self),
 			Err(error) => Err(discard(self, error)),
 		}
 	}
@@ -1276,8 +1387,14 @@ impl Element {
 	///
 	/// Returns why a class is invalid, leaving the element's classes as they
 	/// were.
+	#[inline]
 	pub fn try_add_class(&mut self, classes: impl AsRef<str>) -> Result<(), ClassError> {
-		self.classes = self.parse_classes(classes.as_ref())?;
+		self.try_add_class_str(classes.as_ref())
+	}
+
+	#[inline(never)]
+	fn try_add_class_str(&mut self, classes: &str) -> Result<(), ClassError> {
+		self.classes = self.parse_classes(classes)?;
 		Ok(())
 	}
 
@@ -1765,12 +1882,40 @@ impl Element {
 	/// Accepts relative URLs, fragments, and HTTP(S), mailto, tel, or sms URLs.
 	/// Empty targets, whitespace, controls, backslashes, and other schemes
 	/// are ignored: the web renders an ordinary button with its press handler.
+	#[inline]
 	#[must_use]
 	pub fn href(mut self, href: impl Into<String>) -> Self {
+		self.set_extra_str(NativeProps::HREF, href.into());
+		self
+	}
+
+	#[inline(never)]
+	fn set_extra_str(&mut self, key: &'static str, value: String) {
 		self.props
 			.extra
-			.insert(NativeProps::HREF.to_owned(), PropValue::Str(href.into()));
-		self
+			.insert(key.to_owned(), PropValue::Str(value));
+	}
+
+	#[inline(never)]
+	fn set_extra_nonempty_str(&mut self, key: &'static str, value: String) {
+		if value.is_empty() {
+			self.props.extra.remove(key);
+		} else {
+			self.props
+				.extra
+				.insert(key.to_owned(), PropValue::Str(value));
+		}
+	}
+
+	#[inline(never)]
+	fn set_extra_bool(&mut self, key: &'static str, value: bool) {
+		if value {
+			self.props
+				.extra
+				.insert(key.to_owned(), PropValue::Bool(true));
+		} else {
+			self.props.extra.remove(key);
+		}
 	}
 
 	/// Says where a link made with [`Self::href`] opens.
@@ -1804,9 +1949,15 @@ impl Element {
 	/// When `"_blank"` is used, the web renderer automatically enforces
 	/// `noopener noreferrer` on `rel` alongside any caller-supplied tokens.
 	/// Ignored on native hosts without browsing contexts.
+	#[inline]
 	#[must_use]
 	pub fn target_name(mut self, target: impl Into<String>) -> Self {
-		let value = target.into();
+		self.set_target_name(target.into());
+		self
+	}
+
+	#[inline(never)]
+	fn set_target_name(&mut self, value: String) {
 		if value.is_empty() || value == "_self" || value == "same_tab" {
 			self.props.extra.remove(NativeProps::LINK_TARGET);
 		} else {
@@ -1814,7 +1965,6 @@ impl Element {
 				.extra
 				.insert(NativeProps::LINK_TARGET.to_owned(), PropValue::Str(value));
 		}
-		self
 	}
 
 	/// Sets the HTML `rel` attribute on a link made with [`Self::href`] (for
@@ -1823,11 +1973,10 @@ impl Element {
 	/// On `target="_blank"` links, `noopener` and `noreferrer` are always
 	/// preserved in addition to any tokens passed here. Ignored on native
 	/// hosts without an HTML anchor equivalent.
+	#[inline]
 	#[must_use]
 	pub fn rel(mut self, rel: impl Into<String>) -> Self {
-		self.props
-			.extra
-			.insert(NativeProps::LINK_REL.to_owned(), PropValue::Str(rel.into()));
+		self.set_extra_str(NativeProps::LINK_REL, rel.into());
 		self
 	}
 
@@ -1852,25 +2001,30 @@ impl Element {
 	/// 	.child(Text("Export"));
 	/// assert_eq!(export.props.download(), Some("person-7.json"));
 	/// ```
+	#[inline]
 	#[must_use]
 	pub fn download(mut self, file_name: impl Into<String>) -> Self {
-		self.props.extra.insert(
-			NativeProps::DOWNLOAD.to_owned(),
-			PropValue::Str(file_name.into()),
-		);
+		self.set_extra_str(NativeProps::DOWNLOAD, file_name.into());
 		self
 	}
 
 	/// Sets the accessible name (`aria-label`): what a screen reader announces
 	/// first, overriding visible text. Doubles as the image description on
 	/// the web.
+	#[inline]
 	#[must_use]
 	pub fn aria_label(mut self, label: impl Into<String>) -> Self {
-		self.props.accessibility_label = Some(label.into());
+		self.set_aria_label(label.into());
 		self
 	}
 
+	#[inline(never)]
+	fn set_aria_label(&mut self, label: String) {
+		self.props.accessibility_label = Some(label);
+	}
+
 	/// Sets the accessible name; the same as [`Self::aria_label`].
+	#[inline]
 	#[must_use]
 	pub fn accessibility_label(self, label: impl Into<String>) -> Self {
 		self.aria_label(label)
@@ -1878,21 +2032,26 @@ impl Element {
 
 	/// Sets a stable identifier, unique within the tree, that ARIA
 	/// relationships reference and the web renders as the DOM `id`.
+	#[inline]
 	#[must_use]
 	pub fn id(mut self, id: impl Into<String>) -> Self {
-		self.props.id = Some(id.into());
+		self.set_id(id.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_id(&mut self, id: String) {
+		self.props.id = Some(id);
 	}
 
 	/// Sets an identifier for tests to find this element by when its text
 	/// and accessible name are not stable enough, such as `Finder::test_id`
 	/// in `leptoskit_testing`. The web renders it as `data-testid`; native
 	/// backends ignore it.
+	#[inline]
 	#[must_use]
 	pub fn test_id(mut self, id: impl Into<String>) -> Self {
-		self.props
-			.extra
-			.insert(NativeProps::TEST_ID.to_owned(), PropValue::Str(id.into()));
+		self.set_extra_str(NativeProps::TEST_ID, id.into());
 		self
 	}
 
@@ -1901,8 +2060,15 @@ impl Element {
 	/// `data-`: lowercase ASCII letters, digits, and `-`, not starting with
 	/// `lk-`, which leptoskit keeps for its own attributes. Other names are
 	/// ignored. Native backends and the wasm client ignore the attribute.
+	#[inline]
 	#[must_use]
 	pub fn data(mut self, name: &str, value: impl Into<String>) -> Self {
+		self.set_data(name, value.into());
+		self
+	}
+
+	#[inline(never)]
+	fn set_data(&mut self, name: &str, value: String) {
 		let valid = !name.is_empty()
 			&& !name.starts_with("lk-")
 			&& name
@@ -1911,10 +2077,9 @@ impl Element {
 		if valid {
 			self.props.extra.insert(
 				format!("{}{name}", NativeProps::DATA_PREFIX),
-				PropValue::Str(value.into()),
+				PropValue::Str(value),
 			);
 		}
-		self
 	}
 
 	/// Says the app draws this control's focus indicator itself, so the
@@ -1987,6 +2152,7 @@ impl Element {
 	/// let list = View().children(rows);
 	/// assert_eq!(list.children.len(), 20);
 	/// ```
+	#[inline]
 	#[must_use]
 	pub fn key(mut self, key: impl std::hash::Hash) -> Self {
 		self.set_key(key);
@@ -1994,6 +2160,7 @@ impl Element {
 	}
 
 	/// Gives the element the key [`Self::key`] gives it, in place.
+	#[inline]
 	pub fn set_key(&mut self, key: impl std::hash::Hash) {
 		self.keying = self.keying.with_key(crate::reactive::hash_key(&key));
 	}
@@ -2444,40 +2611,66 @@ impl Element {
 
 	/// Names this element after other elements (`aria-labelledby`), by id.
 	/// References win over `aria_label`.
+	#[inline]
 	#[must_use]
 	pub fn aria_labelled_by<I>(mut self, ids: I) -> Self
 	where
 		I: IntoIterator,
 		I::Item: Into<String>,
 	{
-		self.props.aria_mut().labelled_by = ids.into_iter().map(Into::into).collect();
+		let mut iter = ids.into_iter().map(Into::into);
+		self.set_aria_labelled_by(&mut iter);
 		self
 	}
 
+	#[inline(never)]
+	fn set_aria_labelled_by(&mut self, ids: &mut dyn Iterator<Item = String>) {
+		self.props.aria_mut().labelled_by = ids.collect();
+	}
+
 	/// Sets a description beyond the name (`aria-description`).
+	#[inline]
 	#[must_use]
 	pub fn aria_description(mut self, description: impl Into<String>) -> Self {
-		self.props.aria_mut().description = Some(description.into());
+		self.set_aria_description(description.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_aria_description(&mut self, description: String) {
+		self.props.aria_mut().description = Some(description);
 	}
 
 	/// Describes this element with other elements (`aria-describedby`), by
 	/// id; the usual home of help text and error messages.
+	#[inline]
 	#[must_use]
 	pub fn aria_described_by<I>(mut self, ids: I) -> Self
 	where
 		I: IntoIterator,
 		I::Item: Into<String>,
 	{
-		self.props.aria_mut().described_by = ids.into_iter().map(Into::into).collect();
+		let mut iter = ids.into_iter().map(Into::into);
+		self.set_aria_described_by(&mut iter);
 		self
 	}
 
+	#[inline(never)]
+	fn set_aria_described_by(&mut self, ids: &mut dyn Iterator<Item = String>) {
+		self.props.aria_mut().described_by = ids.collect();
+	}
+
 	/// Sets a human-readable role label (`aria-roledescription`).
+	#[inline]
 	#[must_use]
 	pub fn aria_role_description(mut self, description: impl Into<String>) -> Self {
-		self.props.aria_mut().role_description = Some(description.into());
+		self.set_aria_role_description(description.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_aria_role_description(&mut self, description: String) {
+		self.props.aria_mut().role_description = Some(description);
 	}
 
 	/// Sets the heading, list, or tree depth (`aria-level`), starting at one.
@@ -2525,17 +2718,29 @@ impl Element {
 
 	/// Sets the check state (`aria-checked`) of a custom checkbox, option,
 	/// menu item, or switch; `true`, `false`, or [`Tristate::Mixed`].
+	#[inline]
 	#[must_use]
 	pub fn aria_checked(mut self, checked: impl Into<Tristate>) -> Self {
-		self.props.aria_mut().checked = Some(checked.into());
+		self.set_aria_checked(checked.into());
 		self
 	}
 
+	#[inline(never)]
+	fn set_aria_checked(&mut self, checked: Tristate) {
+		self.props.aria_mut().checked = Some(checked);
+	}
+
 	/// Sets the pressed state (`aria-pressed`) of a toggle button.
+	#[inline]
 	#[must_use]
 	pub fn aria_pressed(mut self, pressed: impl Into<Tristate>) -> Self {
-		self.props.aria_mut().pressed = Some(pressed.into());
+		self.set_aria_pressed(pressed.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_aria_pressed(&mut self, pressed: Tristate) {
+		self.props.aria_mut().pressed = Some(pressed);
 	}
 
 	/// Sets whether the element is selected (`aria-selected`).
@@ -2575,10 +2780,16 @@ impl Element {
 
 	/// Sets why a field's value is invalid (`aria-invalid`); `true`, `false`,
 	/// or a specific [`Invalid`] kind.
+	#[inline]
 	#[must_use]
 	pub fn aria_invalid(mut self, invalid: impl Into<Invalid>) -> Self {
-		self.props.aria_mut().invalid = Some(invalid.into());
+		self.set_aria_invalid(invalid.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_aria_invalid(&mut self, invalid: Invalid) {
+		self.props.aria_mut().invalid = Some(invalid);
 	}
 
 	/// Sets whether a field cannot be edited (`aria-readonly`).
@@ -2597,10 +2808,16 @@ impl Element {
 
 	/// Sets what a control opens (`aria-haspopup`); `true`, `false`, or a
 	/// specific [`HasPopup`] kind.
+	#[inline]
 	#[must_use]
 	pub fn aria_has_popup(mut self, popup: impl Into<HasPopup>) -> Self {
-		self.props.aria_mut().has_popup = Some(popup.into());
+		self.set_aria_has_popup(popup.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_aria_has_popup(&mut self, popup: HasPopup) {
+		self.props.aria_mut().has_popup = Some(popup);
 	}
 
 	/// Sets a custom range widget's current value (`aria-valuenow`).
@@ -2626,10 +2843,16 @@ impl Element {
 
 	/// Sets a human-readable range value (`aria-valuetext`), such as
 	/// "50 percent" for a slider at half.
+	#[inline]
 	#[must_use]
 	pub fn aria_value_text(mut self, text: impl Into<String>) -> Self {
-		self.props.aria_mut().value_text = Some(text.into());
+		self.set_aria_value_text(text.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_aria_value_text(&mut self, text: String) {
+		self.props.aria_mut().value_text = Some(text);
 	}
 
 	/// Makes the element a live region (`aria-live`) whose text changes are
@@ -2649,14 +2872,21 @@ impl Element {
 
 	/// Links this element to the elements it controls (`aria-controls`), by
 	/// id.
+	#[inline]
 	#[must_use]
 	pub fn aria_controls<I>(mut self, ids: I) -> Self
 	where
 		I: IntoIterator,
 		I::Item: Into<String>,
 	{
-		self.props.aria_mut().controls = ids.into_iter().map(Into::into).collect();
+		let mut iter = ids.into_iter().map(Into::into);
+		self.set_aria_controls(&mut iter);
 		self
+	}
+
+	#[inline(never)]
+	fn set_aria_controls(&mut self, ids: &mut dyn Iterator<Item = String>) {
+		self.props.aria_mut().controls = ids.collect();
 	}
 
 	/// Sets the position in sequential keyboard focus (`tabindex`); zero
@@ -2670,13 +2900,16 @@ impl Element {
 	/// Sets any other `aria-*` attribute, emitted verbatim on the web and
 	/// ignored by native backends. Attributes with typed builders are
 	/// rejected by [`Self::validate`].
+	#[inline]
 	#[must_use]
 	pub fn aria_attr(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-		self.props
-			.aria_mut()
-			.extra
-			.insert(name.into(), value.into());
+		self.set_aria_attr(name.into(), value.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_aria_attr(&mut self, name: String, value: String) {
+		self.props.aria_mut().extra.insert(name, value);
 	}
 
 	/// Edits every accessibility property in place.
@@ -2696,66 +2929,50 @@ impl Element {
 	/// Sets a text field's controlled value or a form control's submitted
 	/// `value` attribute (for `HiddenInput`, `Checkbox`, `Radio`, `Switch`, and
 	/// `Button`).
+	#[inline]
 	#[must_use]
 	pub fn value(mut self, value: impl Into<String>) -> Self {
-		self.props.value = Some(value.into());
+		self.set_value(value.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_value(&mut self, value: String) {
+		self.props.value = Some(value);
 	}
 
 	/// Sets the form field `name` attribute (such as `"email"` or
 	/// `"repositories[]"`) so controls round-trip cleanly through native HTML
 	/// form submissions and SSR.
+	#[inline]
 	#[must_use]
 	pub fn name(mut self, name: impl Into<String>) -> Self {
-		let name = name.into();
-		if name.is_empty() {
-			self.props.extra.remove(NativeProps::NAME);
-		} else {
-			self.props
-				.extra
-				.insert(NativeProps::NAME.to_owned(), PropValue::Str(name));
-		}
+		self.set_extra_nonempty_str(NativeProps::NAME, name.into());
 		self
 	}
 
 	/// Marks a form control as required for submission.
+	#[inline]
 	#[must_use]
 	pub fn required(mut self, required: bool) -> Self {
-		if required {
-			self.props
-				.extra
-				.insert(NativeProps::REQUIRED.to_owned(), PropValue::Bool(true));
-		} else {
-			self.props.extra.remove(NativeProps::REQUIRED);
-		}
+		self.set_extra_bool(NativeProps::REQUIRED, required);
 		self
 	}
 
 	/// Sets a regex validation `pattern` attribute on a text input.
+	#[inline]
 	#[must_use]
 	pub fn pattern(mut self, pattern: impl Into<String>) -> Self {
-		let pattern = pattern.into();
-		if pattern.is_empty() {
-			self.props.extra.remove(NativeProps::PATTERN);
-		} else {
-			self.props
-				.extra
-				.insert(NativeProps::PATTERN.to_owned(), PropValue::Str(pattern));
-		}
+		self.set_extra_nonempty_str(NativeProps::PATTERN, pattern.into());
 		self
 	}
 
 	/// Sets a `Checkbox`'s mixed / indeterminate state (`aria-checked="mixed"`
 	/// and DOM `.indeterminate = true` on web).
+	#[inline]
 	#[must_use]
 	pub fn indeterminate(mut self, indeterminate: bool) -> Self {
-		if indeterminate {
-			self.props
-				.extra
-				.insert(NativeProps::INDETERMINATE.to_owned(), PropValue::Bool(true));
-		} else {
-			self.props.extra.remove(NativeProps::INDETERMINATE);
-		}
+		self.set_extra_bool(NativeProps::INDETERMINATE, indeterminate);
 		self
 	}
 
@@ -2780,16 +2997,10 @@ impl Element {
 	}
 
 	/// Sets a `Form`'s submission URL (`action`).
+	#[inline]
 	#[must_use]
 	pub fn action(mut self, action: impl Into<String>) -> Self {
-		let action = action.into();
-		if action.is_empty() {
-			self.props.extra.remove(NativeProps::FORM_ACTION);
-		} else {
-			self.props
-				.extra
-				.insert(NativeProps::FORM_ACTION.to_owned(), PropValue::Str(action));
-		}
+		self.set_extra_nonempty_str(NativeProps::FORM_ACTION, action.into());
 		self
 	}
 
@@ -2814,61 +3025,65 @@ impl Element {
 	}
 
 	/// Disables native browser constraint validation (`novalidate`) on a `Form`.
+	#[inline]
 	#[must_use]
 	pub fn novalidate(mut self, novalidate: bool) -> Self {
-		if novalidate {
-			self.props.extra.insert(
-				NativeProps::FORM_NOVALIDATE.to_owned(),
-				PropValue::Bool(true),
-			);
-		} else {
-			self.props.extra.remove(NativeProps::FORM_NOVALIDATE);
-		}
+		self.set_extra_bool(NativeProps::FORM_NOVALIDATE, novalidate);
 		self
 	}
 
 	/// Appends a single `(value, label)` choice to a [`Select`](crate::components::Select).
+	#[inline]
 	#[must_use]
-	pub fn option(self, value: impl Into<String>, label: impl Into<String>) -> Self {
-		self.option_item(crate::SelectOption::new(value, label))
+	pub fn option(mut self, value: impl Into<String>, label: impl Into<String>) -> Self {
+		self.push_option(crate::SelectOption::new(value.into(), label.into()));
+		self
 	}
 
 	/// Appends a configured [`SelectOption`](crate::SelectOption) (supporting
 	/// `group` and `disabled`) to a [`Select`](crate::components::Select).
+	#[inline]
 	#[must_use]
 	pub fn option_item(mut self, option: crate::SelectOption) -> Self {
+		self.push_option(option);
+		self
+	}
+
+	#[inline(never)]
+	fn push_option(&mut self, option: crate::SelectOption) {
 		self.props
 			.select_options
 			.get_or_insert_with(Vec::new)
 			.push(option);
-		self
 	}
 
 	/// Replaces or appends choices on a [`Select`](crate::components::Select)
 	/// from an iterator of [`SelectOption`](crate::SelectOption).
+	#[inline]
 	#[must_use]
 	pub fn options<I>(mut self, options: I) -> Self
 	where
 		I: IntoIterator<Item = crate::SelectOption>,
 	{
+		let mut iter = options.into_iter();
+		self.extend_options(&mut iter);
+		self
+	}
+
+	#[inline(never)]
+	fn extend_options(&mut self, options: &mut dyn Iterator<Item = crate::SelectOption>) {
 		self.props
 			.select_options
 			.get_or_insert_with(Vec::new)
 			.extend(options);
-		self
 	}
 
 	/// Allows multiple selections on a [`Select`](crate::components::Select)
 	/// (`multiple` HTML attribute).
+	#[inline]
 	#[must_use]
 	pub fn multiple(mut self, multiple: bool) -> Self {
-		if multiple {
-			self.props
-				.extra
-				.insert(NativeProps::MULTIPLE.to_owned(), PropValue::Bool(true));
-		} else {
-			self.props.extra.remove(NativeProps::MULTIPLE);
-		}
+		self.set_extra_bool(NativeProps::MULTIPLE, multiple);
 		self
 	}
 
@@ -2878,16 +3093,23 @@ impl Element {
 	///
 	/// The joined runs become the text too, so layout, accessibility, and
 	/// backends that draw one style per label see the same characters.
+	#[inline]
 	#[must_use]
 	pub fn spans<I>(mut self, spans: I) -> Self
 	where
 		I: IntoIterator,
 		I::Item: Into<crate::TextSpan>,
 	{
-		let spans: Vec<crate::TextSpan> = spans.into_iter().map(Into::into).collect();
+		let mut iter = spans.into_iter().map(Into::into);
+		self.set_spans(&mut iter);
+		self
+	}
+
+	#[inline(never)]
+	fn set_spans(&mut self, spans: &mut dyn Iterator<Item = crate::TextSpan>) {
+		let spans: Vec<crate::TextSpan> = spans.collect();
 		self.props.text = Some(spans.iter().map(|span| span.text.as_str()).collect());
 		self.props.spans = Some(spans);
-		self
 	}
 
 	/// Asks for keyboard focus while `focused` is true: after each commit,
@@ -2922,10 +3144,16 @@ impl Element {
 	/// assert!(field.props.focus_request.is_some());
 	/// # });
 	/// ```
+	#[inline]
 	#[must_use]
 	pub fn focus_on(mut self, request: impl std::borrow::Borrow<crate::FocusRequest>) -> Self {
-		self.props.focus_request = request.borrow().serial();
+		self.set_focus_on(request.borrow());
 		self
+	}
+
+	#[inline(never)]
+	fn set_focus_on(&mut self, request: &crate::FocusRequest) {
+		self.props.focus_request = request.serial();
 	}
 
 	/// Scrolls this element into view once each time `reveal` is
@@ -2950,17 +3178,22 @@ impl Element {
 	/// assert_eq!(notice.props.reveal.unwrap().align, ScrollAlign::Nearest);
 	/// # });
 	/// ```
+	#[inline]
 	#[must_use]
 	pub fn reveal_on(
 		mut self,
 		reveal: impl std::borrow::Borrow<crate::Reveal>,
 		align: crate::ScrollAlign,
 	) -> Self {
+		self.set_reveal_on(reveal.borrow(), align);
+		self
+	}
+
+	#[inline(never)]
+	fn set_reveal_on(&mut self, reveal: &crate::Reveal, align: crate::ScrollAlign) {
 		self.props.reveal = reveal
-			.borrow()
 			.serial()
 			.map(|serial| crate::RevealRequest { serial, align });
-		self
 	}
 
 	/// Scrolls a scroll view's content to `offset` whenever the offset
@@ -2988,10 +3221,16 @@ impl Element {
 	}
 
 	/// Sets the hint shown when a text input is empty.
+	#[inline]
 	#[must_use]
 	pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
-		self.props.placeholder = Some(placeholder.into());
+		self.set_placeholder(placeholder.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_placeholder(&mut self, placeholder: String) {
+		self.props.placeholder = Some(placeholder);
 	}
 
 	/// What a browser may suggest for a `TextInput` or `PasswordInput`, as
@@ -2999,10 +3238,16 @@ impl Element {
 	/// or `username webauthn` to offer saved passkeys in the field's
 	/// suggestions. Native platforms give password managers the same hint
 	/// for `username`, `email`, `current-password`, and `new-password`.
+	#[inline]
 	#[must_use]
 	pub fn autocomplete(mut self, hint: impl Into<String>) -> Self {
-		self.props.autocomplete = Some(hint.into());
+		self.set_autocomplete(hint.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_autocomplete(&mut self, hint: String) {
+		self.props.autocomplete = Some(hint);
 	}
 
 	/// Which keyboard a `TextInput` asks its platform for: `Text` (the
@@ -3061,44 +3306,39 @@ impl Element {
 	/// 	.max("2026-12-31T23:59");
 	/// assert_eq!(when.props.min(), Some("2026-12-02T09:00"));
 	/// ```
+	#[inline]
 	#[must_use]
 	pub fn min(mut self, min: impl Into<String>) -> Self {
-		self.props
-			.extra
-			.insert(NativeProps::MIN.to_owned(), PropValue::Str(min.into()));
+		self.set_extra_str(NativeProps::MIN, min.into());
 		self
 	}
 
 	/// The latest value a date, time, or numeric field offers. It works as
 	/// [`min`](Self::min) does, and the web passes it as `max`.
+	#[inline]
 	#[must_use]
 	pub fn max(mut self, max: impl Into<String>) -> Self {
-		self.props
-			.extra
-			.insert(NativeProps::MAX.to_owned(), PropValue::Str(max.into()));
+		self.set_extra_str(NativeProps::MAX, max.into());
 		self
 	}
 
 	/// The step increment of a numeric or date/time field (for example `"1"`,
 	/// `"0.01"`, or `"any"`). On web this emits the HTML `step` attribute; in
 	/// terminal and stepper controls it controls arrow-key stepping.
+	#[inline]
 	#[must_use]
 	pub fn step(mut self, step: impl Into<String>) -> Self {
-		self.props
-			.extra
-			.insert(NativeProps::STEP.to_owned(), PropValue::Str(step.into()));
+		self.set_extra_str(NativeProps::STEP, step.into());
 		self
 	}
 
 	/// The accepted file MIME types or filename extensions for a `FileInput`
 	/// (for example `"image/*"` or `".pdf,.csv"`). On web this emits the HTML
 	/// `accept` attribute.
+	#[inline]
 	#[must_use]
 	pub fn accept(mut self, accept: impl Into<String>) -> Self {
-		self.props.extra.insert(
-			NativeProps::ACCEPT.to_owned(),
-			PropValue::Str(accept.into()),
-		);
+		self.set_extra_str(NativeProps::ACCEPT, accept.into());
 		self
 	}
 
@@ -3206,10 +3446,16 @@ impl Element {
 	}
 
 	/// Sets an image's source, understood by the platform backend.
+	#[inline]
 	#[must_use]
 	pub fn source(mut self, source: impl Into<String>) -> Self {
-		self.props.source = Some(source.into());
+		self.set_source(source.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_source(&mut self, source: String) {
+		self.props.source = Some(source);
 	}
 
 	/// Sets whether a switch, checkbox, or radio option is on.
@@ -3255,15 +3501,21 @@ impl Element {
 	}
 
 	/// Appends several paths to a `Vector`'s drawing, in painting order.
+	#[inline]
 	#[must_use]
 	pub fn paths(mut self, paths: impl IntoIterator<Item = VectorPath>) -> Self {
+		let mut iter = paths.into_iter();
+		self.extend_paths(&mut iter);
+		self
+	}
+
+	#[inline(never)]
+	fn extend_paths(&mut self, paths: &mut dyn Iterator<Item = VectorPath>) {
 		let drawing = self.drawing_mut();
 
 		for path in paths {
 			drawing.push(path);
 		}
-
-		self
 	}
 
 	/// Replaces a `Vector`'s coordinate space.
@@ -3307,6 +3559,7 @@ impl Element {
 	}
 
 	/// Sets the background color.
+	#[inline]
 	#[must_use]
 	pub fn background(self, color: impl IntoBackground) -> Self {
 		color.into_background(self)
@@ -3469,10 +3722,16 @@ impl Element {
 	/// in view while the container scrolls past, and everything following
 	/// the container's timeline moves with the scroll. Names are made of
 	/// ASCII letters, digits, `-`, and `_`; other characters become `-`.
+	#[inline]
 	#[must_use]
 	pub fn timeline(mut self, name: impl Into<String>) -> Self {
-		self.motion_props().timeline = Some(name.into());
+		self.set_timeline(name.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_timeline(&mut self, name: String) {
+		self.motion_props().timeline = Some(name);
 	}
 
 	/// Starts each child's timed motion `step` later than the one before,
@@ -3530,8 +3789,13 @@ impl Element {
 	#[inline]
 	#[must_use]
 	pub fn children(mut self, children: impl IntoIterator<Item = Element>) -> Self {
-		let children = children.into_iter();
+		let mut iter = children.into_iter();
+		self.extend_children(&mut iter);
+		self
+	}
 
+	#[inline(never)]
+	fn extend_children(&mut self, children: &mut dyn Iterator<Item = Element>) {
 		if matches!(self.kind, NativeKind::Text | NativeKind::Button) {
 			for child in children {
 				self.push_child_text_or_button(child);
@@ -3542,8 +3806,6 @@ impl Element {
 			// it through a push.
 			self.children.extend(children);
 		}
-
-		self
 	}
 
 	#[inline]
@@ -3573,32 +3835,40 @@ impl Element {
 			&& self.children.is_empty()
 			&& self.handlers.is_empty()
 			&& self.gesture.is_none()
-			&& self.classes == Tailwind::default()
+			&& self.classes.is_empty()
 			&& self.style == Style::default()
 			&& has_no_props_other_than_text(&self.props)
 	}
 
 	/// Registers a handler for one event slot.
+	#[inline]
 	#[must_use]
 	pub fn on(
 		mut self,
 		slot: NativeEventSlot,
 		handler: impl Fn(&NativeEvent) -> crate::props::EventOutcome + Send + Sync + 'static,
 	) -> Self {
-		self.handlers.push(HandlerEntry {
-			event: slot,
-			handler: Arc::new(handler),
-		});
+		self.push_handler(slot, Arc::new(handler));
 		self
 	}
 
+	#[inline(never)]
+	fn push_handler(&mut self, event: NativeEventSlot, handler: EventHandler) {
+		self.handlers.push(HandlerEntry { event, handler });
+	}
+
 	/// Registers a press handler, the most common case.
+	#[inline]
 	#[must_use]
-	pub fn on_press(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::Press, move |_| {
-			handler();
-			crate::props::EventOutcome::Handled
-		})
+	pub fn on_press(mut self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.push_handler(
+			NativeEventSlot::Press,
+			Arc::new(move |_| {
+				handler();
+				crate::props::EventOutcome::Handled
+			}),
+		);
+		self
 	}
 
 	/// Handles a request to close a `Modal` or `Popover`: Escape, a press
@@ -3608,15 +3878,20 @@ impl Element {
 	/// and the next build closes it; leave the state alone to refuse, as
 	/// while a form inside is saving. An overlay with no handler cannot be
 	/// dismissed this way, only by something inside it.
+	#[inline]
 	#[must_use]
-	pub fn on_dismiss(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::Dismiss, move |event| match event {
-			NativeEvent::Dismiss => {
-				handler();
-				crate::EventOutcome::Handled
-			}
-			_ => crate::EventOutcome::Unhandled,
-		})
+	pub fn on_dismiss(mut self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.push_handler(
+			NativeEventSlot::Dismiss,
+			Arc::new(move |event| match event {
+				NativeEvent::Dismiss => {
+					handler();
+					crate::EventOutcome::Handled
+				}
+				_ => crate::EventOutcome::Unhandled,
+			}),
+		);
+		self
 	}
 
 	/// Sets whether a `Modal` or `Popover` is showing, as the `open`
@@ -3629,20 +3904,32 @@ impl Element {
 
 	/// Names the element a `Popover` hangs from, by `id`, as the `anchor`
 	/// attribute of its `view!` tag does: `<Popover anchor="me" open=shown>`.
+	#[inline]
 	#[must_use]
 	pub fn anchor(mut self, id: impl Into<String>) -> Self {
-		self.props.overlay.get_or_insert_default().anchor = Some(id.into());
+		self.set_anchor(id.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_anchor(&mut self, id: String) {
+		self.props.overlay.get_or_insert_default().anchor = Some(id);
 	}
 
 	/// Names the element inside a `Modal` or `Popover` that takes focus
 	/// when it opens, by `id`. Without one, the first focusable element
 	/// inside does. Pick the safe choice in a confirmation: "Keep it", not
 	/// "Delete".
+	#[inline]
 	#[must_use]
 	pub fn initial_focus(mut self, id: impl Into<String>) -> Self {
-		self.props.overlay.get_or_insert_default().initial_focus = Some(id.into());
+		self.set_initial_focus(id.into());
 		self
+	}
+
+	#[inline(never)]
+	fn set_initial_focus(&mut self, id: String) {
+		self.props.overlay.get_or_insert_default().initial_focus = Some(id);
 	}
 
 	/// Sets which side of its anchor a `Popover` opens on.
@@ -3658,27 +3945,37 @@ impl Element {
 	/// palette while a text field is focused.
 	///
 	/// [`EventOutcome::Handled`]: crate::EventOutcome::Handled
+	#[inline]
 	#[must_use]
 	pub fn on_key(
-		self,
+		mut self,
 		handler: impl Fn(&crate::KeyPress) -> crate::EventOutcome + Send + Sync + 'static,
 	) -> Self {
-		self.on(NativeEventSlot::Key, move |event| match event {
-			NativeEvent::Key(key) => handler(key),
-			_ => crate::EventOutcome::Unhandled,
-		})
+		self.push_handler(
+			NativeEventSlot::Key,
+			Arc::new(move |event| match event {
+				NativeEvent::Key(key) => handler(key),
+				_ => crate::EventOutcome::Unhandled,
+			}),
+		);
+		self
 	}
 
 	/// Handles an editable field's new value.
+	#[inline]
 	#[must_use]
-	pub fn on_change(self, handler: impl Fn(&str) + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::Change, move |event| {
-			if let NativeEvent::Change { value } = event {
-				handler(value);
-			}
+	pub fn on_change(mut self, handler: impl Fn(&str) + Send + Sync + 'static) -> Self {
+		self.push_handler(
+			NativeEventSlot::Change,
+			Arc::new(move |event| {
+				if let NativeEvent::Change { value } = event {
+					handler(value);
+				}
 
-			crate::props::EventOutcome::Handled
-		})
+				crate::props::EventOutcome::Handled
+			}),
+		);
+		self
 	}
 
 	/// Handles form submission (or pressing Enter in a text field).
@@ -3686,101 +3983,144 @@ impl Element {
 	/// On the web, attaching `on_submit` to a [`Form`](crate::components::Form)
 	/// calls `preventDefault()` so the submission stays in-app; leaving it unset
 	/// lets the browser perform a native HTTP form post.
+	#[inline]
 	#[must_use]
-	pub fn on_submit(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::Submit, move |event| {
-			if matches!(event, NativeEvent::Submit { .. }) {
-				handler();
-			}
+	pub fn on_submit(mut self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.push_handler(
+			NativeEventSlot::Submit,
+			Arc::new(move |event| {
+				if matches!(event, NativeEvent::Submit { .. }) {
+					handler();
+				}
 
-			crate::props::EventOutcome::Handled
-		})
+				crate::props::EventOutcome::Handled
+			}),
+		);
+		self
 	}
 
 	/// Handles a boolean control's proposed checked state.
+	#[inline]
 	#[must_use]
-	pub fn on_toggle(self, handler: impl Fn(bool) + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::Toggle, move |event| {
-			if let NativeEvent::Toggle { checked } = event {
-				handler(*checked);
-			}
+	pub fn on_toggle(mut self, handler: impl Fn(bool) + Send + Sync + 'static) -> Self {
+		self.push_handler(
+			NativeEventSlot::Toggle,
+			Arc::new(move |event| {
+				if let NativeEvent::Toggle { checked } = event {
+					handler(*checked);
+				}
 
-			crate::props::EventOutcome::Handled
-		})
+				crate::props::EventOutcome::Handled
+			}),
+		);
+		self
 	}
 
 	/// Handles a slider's proposed value on its configured step grid.
+	#[inline]
 	#[must_use]
-	pub fn on_value_change(self, handler: impl Fn(f64) + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::ValueChange, move |event| {
-			if let NativeEvent::ValueChange { value } = event {
-				handler(*value);
-			}
+	pub fn on_value_change(mut self, handler: impl Fn(f64) + Send + Sync + 'static) -> Self {
+		self.push_handler(
+			NativeEventSlot::ValueChange,
+			Arc::new(move |event| {
+				if let NativeEvent::ValueChange { value } = event {
+					handler(*value);
+				}
 
-			crate::props::EventOutcome::Handled
-		})
+				crate::props::EventOutcome::Handled
+			}),
+		);
+		self
 	}
 
 	/// Handles raw pointer down, move, up, and cancel events.
+	#[inline]
 	#[must_use]
 	pub fn on_pointer(
-		self,
+		mut self,
 		handler: impl Fn(&crate::PointerEvent) -> crate::EventOutcome + Send + Sync + 'static,
 	) -> Self {
-		self.on(NativeEventSlot::Pointer, move |event| match event {
-			NativeEvent::Pointer(pointer) => handler(pointer),
-			_ => crate::EventOutcome::Unhandled,
-		})
+		self.push_handler(
+			NativeEventSlot::Pointer,
+			Arc::new(move |event| match event {
+				NativeEvent::Pointer(pointer) => handler(pointer),
+				_ => crate::EventOutcome::Unhandled,
+			}),
+		);
+		self
 	}
 
 	/// Handles pointer enter (`true`) and leave (`false`) transitions.
+	#[inline]
 	#[must_use]
-	pub fn on_hover(self, handler: impl Fn(bool) + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::Hover, move |event| {
-			if let NativeEvent::Hover { entered } = event {
-				handler(*entered);
-			}
+	pub fn on_hover(mut self, handler: impl Fn(bool) + Send + Sync + 'static) -> Self {
+		self.push_handler(
+			NativeEventSlot::Hover,
+			Arc::new(move |event| {
+				if let NativeEvent::Hover { entered } = event {
+					handler(*entered);
+				}
 
-			crate::props::EventOutcome::Handled
-		})
+				crate::props::EventOutcome::Handled
+			}),
+		);
+		self
 	}
 
 	/// Handles mouse wheel or trackpad scroll delta events.
+	#[inline]
 	#[must_use]
 	pub fn on_wheel(
-		self,
+		mut self,
 		handler: impl Fn(&crate::WheelEvent) -> crate::EventOutcome + Send + Sync + 'static,
 	) -> Self {
-		self.on(NativeEventSlot::Wheel, move |event| match event {
-			NativeEvent::Wheel(wheel) => handler(wheel),
-			_ => crate::EventOutcome::Unhandled,
-		})
+		self.push_handler(
+			NativeEventSlot::Wheel,
+			Arc::new(move |event| match event {
+				NativeEvent::Wheel(wheel) => handler(wheel),
+				_ => crate::EventOutcome::Unhandled,
+			}),
+		);
+		self
 	}
 
 	/// Handles secondary click / context-menu requests at `(x, y)` in viewport
 	/// layout units. Return [`EventOutcome::Handled`](crate::EventOutcome::Handled)
 	/// to suppress the default platform context menu.
+	#[inline]
 	#[must_use]
 	pub fn on_context_menu(
-		self,
+		mut self,
 		handler: impl Fn(f32, f32) -> crate::EventOutcome + Send + Sync + 'static,
 	) -> Self {
-		self.on(NativeEventSlot::ContextMenu, move |event| match event {
-			NativeEvent::ContextMenu { x, y } => handler(*x, *y),
-			_ => crate::EventOutcome::Unhandled,
-		})
+		self.push_handler(
+			NativeEventSlot::ContextMenu,
+			Arc::new(move |event| match event {
+				NativeEvent::ContextMenu { x, y } => handler(*x, *y),
+				_ => crate::EventOutcome::Unhandled,
+			}),
+		);
+		self
 	}
 
 	/// Runs whenever this element's laid-out rectangle changes.
+	#[inline]
 	#[must_use]
-	pub fn on_layout(self, handler: impl Fn(crate::LayoutRect) + Send + Sync + 'static) -> Self {
-		self.on(NativeEventSlot::Layout, move |event| {
-			if let NativeEvent::Layout(rect) = event {
-				handler(*rect);
-			}
+	pub fn on_layout(
+		mut self,
+		handler: impl Fn(crate::LayoutRect) + Send + Sync + 'static,
+	) -> Self {
+		self.push_handler(
+			NativeEventSlot::Layout,
+			Arc::new(move |event| {
+				if let NativeEvent::Layout(rect) = event {
+					handler(*rect);
+				}
 
-			crate::props::EventOutcome::Handled
-		})
+				crate::props::EventOutcome::Handled
+			}),
+		);
+		self
 	}
 
 	/// Whether this element has registered a layout-observation callback.

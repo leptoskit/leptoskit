@@ -9,11 +9,15 @@
 //! [`snapshot`] and [`format_for_panic`] hand agents and `leptoskit_apm` the
 //! exact causal trail leading up to the failure.
 
+#[cfg(any(test, feature = "diagnostics"))]
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+#[cfg(any(test, feature = "diagnostics"))]
 use std::fmt::Write as _;
 use std::panic::Location;
+#[cfg(any(test, feature = "diagnostics"))]
 use std::sync::atomic::AtomicBool;
+#[cfg(any(test, feature = "diagnostics"))]
 use std::sync::atomic::Ordering;
 
 use crate::id::NodeId;
@@ -25,6 +29,7 @@ use crate::sync::RwLock;
 /// Fixed ring-buffer capacity: bounded memory even under sustained load.
 pub const CAPACITY: usize = 64;
 
+#[cfg(any(test, feature = "diagnostics"))]
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Category of causal breadcrumb stored in the flight recorder.
@@ -131,12 +136,14 @@ impl From<RawFlightEvent> for FlightEvent {
 	}
 }
 
+#[cfg(any(test, feature = "diagnostics"))]
 struct RingBuffer {
 	slots: [Option<RawFlightEvent>; CAPACITY],
 	cursor: usize,
 	total_recorded: u64,
 }
 
+#[cfg(any(test, feature = "diagnostics"))]
 impl RingBuffer {
 	const fn new() -> Self {
 		Self {
@@ -183,27 +190,46 @@ impl RingBuffer {
 	}
 }
 
+#[cfg(any(test, feature = "diagnostics"))]
 thread_local! {
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static RECORDER: RefCell<RingBuffer> = const { RefCell::new(RingBuffer::new()) };
 }
 
 /// Enables or disables flight recorder capture globally.
+#[cfg(any(test, feature = "diagnostics"))]
 pub fn set_enabled(enabled: bool) {
 	ENABLED.store(enabled, Ordering::Relaxed);
 }
 
+/// Enables or disables flight recorder capture globally (no-op without the
+/// `diagnostics` feature).
+#[cfg(not(any(test, feature = "diagnostics")))]
+#[inline]
+pub fn set_enabled(_enabled: bool) {}
+
 /// Whether flight recorder capture is enabled.
+#[cfg(any(test, feature = "diagnostics"))]
 #[inline]
 #[must_use]
 pub fn is_enabled() -> bool {
 	ENABLED.load(Ordering::Relaxed)
 }
 
+/// Whether flight recorder capture is enabled (always `false` without the
+/// `diagnostics` feature).
+#[cfg(not(any(test, feature = "diagnostics")))]
+#[inline]
+#[must_use]
+pub fn is_enabled() -> bool {
+	false
+}
+
 /// Records one static causal breadcrumb into the current thread's ring buffer.
 ///
 /// Lock-free and allocation-free on the hot path: `SiteId` deduplication is
 /// deferred until [`snapshot`] is called.
+#[cfg(any(test, feature = "diagnostics"))]
 #[inline]
 pub fn record(
 	kind: FlightEventKind,
@@ -222,8 +248,22 @@ pub fn record(
 	});
 }
 
+/// Records one static causal breadcrumb (zero-cost no-op without the
+/// `diagnostics` feature).
+#[cfg(not(any(test, feature = "diagnostics")))]
+#[inline]
+pub fn record(
+	_kind: FlightEventKind,
+	_tx: TxId,
+	_node: Option<NodeId>,
+	_location: Option<&'static Location<'static>>,
+	_tag: Option<&'static str>,
+) {
+}
+
 /// Records an application-level static breadcrumb (route template, RPC op,
 /// action).
+#[cfg(any(test, feature = "diagnostics"))]
 #[track_caller]
 pub fn breadcrumb(kind: FlightEventKind, tag: &'static str) {
 	record(
@@ -235,8 +275,15 @@ pub fn breadcrumb(kind: FlightEventKind, tag: &'static str) {
 	);
 }
 
+/// Records an application-level static breadcrumb (zero-cost no-op without the
+/// `diagnostics` feature).
+#[cfg(not(any(test, feature = "diagnostics")))]
+#[inline]
+pub fn breadcrumb(_kind: FlightEventKind, _tag: &'static str) {}
+
 /// Returns the current thread's retained causal trail in chronological order
 /// (oldest to newest), registering deduplicated [`SiteId`] entries on demand.
+#[cfg(any(test, feature = "diagnostics"))]
 #[must_use]
 pub fn snapshot() -> Vec<FlightEvent> {
 	RECORDER
@@ -244,7 +291,17 @@ pub fn snapshot() -> Vec<FlightEvent> {
 		.unwrap_or_default()
 }
 
+/// Returns the current thread's retained causal trail (always empty without the
+/// `diagnostics` feature).
+#[cfg(not(any(test, feature = "diagnostics")))]
+#[inline]
+#[must_use]
+pub fn snapshot() -> Vec<FlightEvent> {
+	Vec::new()
+}
+
 /// Clears all retained breadcrumbs on the current thread.
+#[cfg(any(test, feature = "diagnostics"))]
 pub fn clear() {
 	let _ = RECORDER.try_with(|cell| {
 		if let Ok(mut ring) = cell.try_borrow_mut() {
@@ -253,10 +310,17 @@ pub fn clear() {
 	});
 }
 
+/// Clears all retained breadcrumbs on the current thread (no-op without the
+/// `diagnostics` feature).
+#[cfg(not(any(test, feature = "diagnostics")))]
+#[inline]
+pub fn clear() {}
+
 /// Formats the recent causal trail for panic hooks and agent error diagnostics.
 ///
 /// Reads the ring buffer directly: a panic message needs no [`SiteId`], so
 /// formatting one registers no sites.
+#[cfg(any(test, feature = "diagnostics"))]
 #[must_use]
 pub fn format_for_panic(limit: usize) -> String {
 	RECORDER
@@ -268,6 +332,16 @@ pub fn format_for_panic(limit: usize) -> String {
 		.unwrap_or_default()
 }
 
+/// Formats the recent causal trail for panic hooks (always empty without the
+/// `diagnostics` feature).
+#[cfg(not(any(test, feature = "diagnostics")))]
+#[inline]
+#[must_use]
+pub fn format_for_panic(_limit: usize) -> String {
+	String::new()
+}
+
+#[cfg(any(test, feature = "diagnostics"))]
 fn format_events(ring: &RingBuffer, limit: usize) -> String {
 	let count = ring.events().count();
 	if count == 0 {

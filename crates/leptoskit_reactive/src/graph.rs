@@ -450,9 +450,11 @@ fn report_cycle(steps: &[CycleStep], label: &'static str) -> ! {
 /// every signal and memo type.
 pub(crate) fn track_source(source: &dyn Source, any_source: &dyn Fn() -> AnySource) {
 	if let Some(subscriber) = current_observer() {
-		let src_id = source.node_id();
-		if let Some(sub_id) = subscriber.node_id() {
-			observer::emit_subscribed(src_id, sub_id);
+		if observer::has_observer() {
+			let src_id = source.node_id();
+			if let Some(sub_id) = subscriber.node_id() {
+				observer::emit_subscribed(src_id, sub_id);
+			}
 		}
 		source.add_subscriber(subscriber.clone());
 		subscriber.add_source(any_source());
@@ -519,6 +521,7 @@ impl SubscriberSet {
 		let before = self.subscribers.len();
 		self.subscribers.retain(|existing| existing != subscriber);
 		if self.subscribers.len() < before
+			&& observer::has_observer()
 			&& let Some(sub_id) = subscriber.node_id()
 		{
 			observer::emit_unsubscribed(source_id, sub_id);

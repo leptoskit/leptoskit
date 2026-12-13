@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::id::NodeId;
 use crate::id::NodeKind;
+use crate::id::caller_location;
 use crate::owner::ArenaKey;
 use crate::owner::arena_defined_at;
 use crate::owner::arena_dispose;
@@ -64,15 +65,15 @@ impl<T> std::hash::Hash for StoredValue<T> {
 
 impl<T: Send + Sync + 'static> StoredValue<T> {
 	/// Stores `value` in the arena under the current [`crate::Owner`].
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new(value: T) -> Self {
 		let id = NodeId::next();
-		let loc = Location::caller();
+		let loc = caller_location();
 		let inner = Arc::new(StoredInner {
 			value: RwLock::new(value),
 		});
-		let key = arena_insert(id, NodeKind::StoredValue, Some(loc), inner);
+		let key = arena_insert(id, NodeKind::StoredValue, loc, inner);
 		Self {
 			key,
 			_marker: PhantomData,
@@ -87,7 +88,7 @@ impl<T: Send + Sync + 'static> StoredValue<T> {
 }
 
 impl<T: Default + Send + Sync + 'static> Default for StoredValue<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn default() -> Self {
 		Self::new(T::default())
 	}
@@ -116,14 +117,14 @@ impl<T: Send + Sync + 'static> WithValue for StoredValue<T> {
 		Some(fun(&guard))
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_value<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U {
 		let Some(inner) = arena_get::<StoredInner<T>>(self.key) else {
 			panic_use_after_dispose(
 				self.key,
 				NodeKind::StoredValue,
 				"with_value",
-				Location::caller(),
+				caller_location(),
 			);
 		};
 		let guard = inner.value.read_recursive();
@@ -138,7 +139,7 @@ impl<T: Clone + Send + Sync + 'static> GetValue for StoredValue<T> {
 		self.try_with_value(Clone::clone)
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_value(&self) -> Self::Value {
 		self.with_value(Clone::clone)
 	}
@@ -147,7 +148,7 @@ impl<T: Clone + Send + Sync + 'static> GetValue for StoredValue<T> {
 impl<T: Send + Sync + 'static> SetValue for StoredValue<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set_value(&self, value: Self::Value) {
 		let Some(inner) = arena_get::<StoredInner<T>>(self.key) else {
 			return;
@@ -159,7 +160,7 @@ impl<T: Send + Sync + 'static> SetValue for StoredValue<T> {
 		drop(previous);
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set_value(&self, value: Self::Value) -> Option<Self::Value> {
 		let Some(inner) = arena_get::<StoredInner<T>>(self.key) else {
 			return Some(value);
@@ -176,7 +177,7 @@ impl<T: Send + Sync + 'static> SetValue for StoredValue<T> {
 impl<T: Send + Sync + 'static> UpdateValue for StoredValue<T> {
 	type Value = T;
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update_value(&self, fun: impl FnOnce(&mut Self::Value)) {
 		let Some(inner) = arena_get::<StoredInner<T>>(self.key) else {
 			return;
@@ -185,7 +186,7 @@ impl<T: Send + Sync + 'static> UpdateValue for StoredValue<T> {
 		fun(&mut *guard);
 	}
 
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update_value<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let inner = arena_get::<StoredInner<T>>(self.key)?;
 		let mut guard = inner.value.write();
@@ -194,7 +195,7 @@ impl<T: Send + Sync + 'static> UpdateValue for StoredValue<T> {
 }
 
 impl<T: 'static> Dispose for StoredValue<T> {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self) {
 		arena_dispose(self.key);
 	}

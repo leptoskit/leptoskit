@@ -2544,7 +2544,6 @@ dependencies = [
  "leptoskit_reactive",
  "leptoskit_router_macros",
  "thiserror",
- "url",
 ]
 
 [[package]]

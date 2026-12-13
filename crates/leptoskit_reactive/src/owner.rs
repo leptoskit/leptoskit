@@ -5,6 +5,7 @@ use std::any::Any;
 use std::any::TypeId;
 use std::cell::RefCell;
 use std::collections::HashMap;
+#[cfg(any(test, feature = "diagnostics"))]
 use std::collections::VecDeque;
 use std::panic::Location;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use crate::id::NodeId;
 use crate::id::NodeKind;
 use crate::id::OwnerId;
 use crate::id::SourceSite;
+use crate::id::caller_location;
 use crate::observer;
 use crate::observer::DisposalRecord;
 use crate::observer::UseAfterDisposeReport;
@@ -25,6 +27,7 @@ use crate::sync::RwLock;
 
 /// Number of recent disposal tombstones retained for use-after-dispose
 /// forensics.
+#[cfg(any(test, feature = "diagnostics"))]
 const MAX_TOMBSTONES: usize = 512;
 
 /// Generational arena key for `Copy` reactive handles (`RwSignal`, `Memo`,
@@ -49,6 +52,7 @@ struct ArenaEntry {
 struct Arena {
 	entries: Vec<ArenaEntry>,
 	free: Vec<u32>,
+	#[cfg(any(test, feature = "diagnostics"))]
 	tombstones: VecDeque<(ArenaKey, DisposalRecord)>,
 }
 
@@ -57,6 +61,7 @@ impl Arena {
 		Self {
 			entries: Vec::new(),
 			free: Vec::new(),
+			#[cfg(any(test, feature = "diagnostics"))]
 			tombstones: VecDeque::new(),
 		}
 	}
@@ -139,30 +144,39 @@ impl Arena {
 		&mut self,
 		key: ArenaKey,
 		disposed_at: Option<&'static Location<'static>>,
-	) -> Option<(Arc<dyn Any + Send + Sync>, DisposalRecord)> {
+	) -> Option<(Arc<dyn Any + Send + Sync>, Option<DisposalRecord>)> {
 		let entry = self.entries.get_mut(key.slot as usize)?;
 		if entry.generation != key.generation {
 			return None;
 		}
 		let value = entry.value.take()?;
-		let record = DisposalRecord {
-			node: entry.node,
-			kind: entry.kind,
-			created_at: entry.defined_at.map(SourceSite::from_location),
-			owner: entry.owner,
-			owner_defined_at: entry.owner_defined_at.map(SourceSite::from_location),
-			disposed_tx: graph::current_tx(),
-			disposed_at: disposed_at.map(SourceSite::from_location),
+		let record = if cfg!(any(test, feature = "diagnostics")) || observer::has_observer() {
+			let rec = DisposalRecord {
+				node: entry.node,
+				kind: entry.kind,
+				created_at: entry.defined_at.map(SourceSite::from_location),
+				owner: entry.owner,
+				owner_defined_at: entry.owner_defined_at.map(SourceSite::from_location),
+				disposed_tx: graph::current_tx(),
+				disposed_at: disposed_at.map(SourceSite::from_location),
+			};
+			#[cfg(any(test, feature = "diagnostics"))]
+			{
+				if self.tombstones.len() >= MAX_TOMBSTONES {
+					self.tombstones.pop_front();
+				}
+				self.tombstones.push_back((key, rec.clone()));
+			}
+			Some(rec)
+		} else {
+			None
 		};
 		entry.generation = entry.generation.wrapping_add(1).max(1);
 		self.free.push(key.slot);
-		if self.tombstones.len() >= MAX_TOMBSTONES {
-			self.tombstones.pop_front();
-		}
-		self.tombstones.push_back((key, record.clone()));
 		Some((value, record))
 	}
 
+	#[cfg(any(test, feature = "diagnostics"))]
 	fn find_tombstone(&self, node: NodeId) -> Option<DisposalRecord> {
 		self.tombstones
 			.iter()
@@ -171,12 +185,25 @@ impl Arena {
 			.map(|(_, rec)| rec.clone())
 	}
 
+	#[cfg(not(any(test, feature = "diagnostics")))]
+	#[allow(clippy::unused_self)]
+	const fn find_tombstone(&self, _node: NodeId) -> Option<DisposalRecord> {
+		None
+	}
+
+	#[cfg(any(test, feature = "diagnostics"))]
 	fn find_tombstone_by_key(&self, key: ArenaKey) -> Option<DisposalRecord> {
 		self.tombstones
 			.iter()
 			.rev()
 			.find(|(k, _)| *k == key)
 			.map(|(_, rec)| rec.clone())
+	}
+
+	#[cfg(not(any(test, feature = "diagnostics")))]
+	#[allow(clippy::unused_self)]
+	const fn find_tombstone_by_key(&self, _key: ArenaKey) -> Option<DisposalRecord> {
+		None
 	}
 }
 
@@ -239,9 +266,9 @@ pub(crate) fn arena_node_id(key: ArenaKey) -> NodeId {
 /// Disposes `key` from the arena, drops its stored value outside the arena
 /// lock, records a disposal tombstone, and notifies observers + flight
 /// recorder.
-#[track_caller]
+#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 pub(crate) fn arena_dispose(key: ArenaKey) {
-	arena_dispose_at(key, Some(Location::caller()));
+	arena_dispose_at(key, caller_location());
 }
 
 pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Location<'static>>) {
@@ -249,14 +276,16 @@ pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Locat
 	if let Some((value, record)) = removed {
 		// Drop value outside the arena lock to prevent reentrancy deadlocks.
 		drop(value);
-		observer::emit_disposed(&record);
-		flight_recorder::record(
-			FlightEventKind::Disposed,
-			record.disposed_tx,
-			Some(record.node),
-			disposed_at,
-			None,
-		);
+		if let Some(record) = record {
+			observer::emit_disposed(&record);
+			flight_recorder::record(
+				FlightEventKind::Disposed,
+				record.disposed_tx,
+				Some(record.node),
+				disposed_at,
+				None,
+			);
+		}
 	}
 }
 
@@ -273,7 +302,7 @@ pub(crate) fn panic_use_after_dispose(
 	key: ArenaKey,
 	kind: NodeKind,
 	operation: &str,
-	access_at: &'static Location<'static>,
+	access_at: Option<&'static Location<'static>>,
 ) -> ! {
 	let disposal = ARENA.read().find_tombstone_by_key(key);
 	let node = disposal.as_ref().map_or(NodeId(0), |rec| rec.node);
@@ -281,7 +310,7 @@ pub(crate) fn panic_use_after_dispose(
 		node,
 		kind,
 		operation: operation.to_owned(),
-		access_at: SourceSite::from_location(access_at),
+		access_at: access_at.map_or_else(SourceSite::unknown, SourceSite::from_location),
 		active_subscriber: graph::current_observer_id(),
 		disposal,
 	};
@@ -290,7 +319,7 @@ pub(crate) fn panic_use_after_dispose(
 		FlightEventKind::UseAfterDispose,
 		graph::current_tx(),
 		Some(node),
-		Some(access_at),
+		access_at,
 		None,
 	);
 	panic!("{report}");
@@ -557,11 +586,11 @@ impl Drop for OwnerGuard {
 impl Owner {
 	/// Creates a new [`Owner`], attaching it as a child of the current owner
 	/// (if any).
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new() -> Self {
 		let parent = Self::current();
-		let owner = Self::create(parent.as_ref(), None, Location::caller());
+		let owner = Self::create(parent.as_ref(), None, caller_location());
 		if let Some(parent) = parent {
 			parent.add_child(owner.clone());
 		}
@@ -570,16 +599,16 @@ impl Owner {
 
 	/// Creates a detached root [`Owner`] with no parent and an optional
 	/// [`SharedContext`].
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn new_root(shared_context: Option<Arc<dyn SharedContext>>) -> Self {
-		Self::create(None, shared_context, Location::caller())
+		Self::create(None, shared_context, caller_location())
 	}
 
 	fn create(
 		parent: Option<&Self>,
 		shared_context: Option<Arc<dyn SharedContext>>,
-		location: &'static Location<'static>,
+		location: Option<&'static Location<'static>>,
 	) -> Self {
 		let id = OwnerId::next();
 		let node_id = NodeId::next();
@@ -587,19 +616,14 @@ impl Owner {
 		let inner = Arc::new(OwnerInner {
 			id,
 			node_id,
-			defined_at: Some(location),
+			defined_at: location,
 			parent: parent.map(|p| Arc::downgrade(&p.inner)),
 			state: Mutex::new(OwnerState {
 				shared_context: shared,
 				..OwnerState::default()
 			}),
 		});
-		observer::emit_created(
-			node_id,
-			NodeKind::Owner,
-			Some(location),
-			parent.map(Self::id),
-		);
+		observer::emit_created(node_id, NodeKind::Owner, location, parent.map(Self::id));
 		Self { inner }
 	}
 
@@ -666,7 +690,7 @@ impl Owner {
 
 	/// Runs `fun` under this owner and cleans up any previous children/nodes
 	/// afterward.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn with_cleanup<T>(&self, fun: impl FnOnce() -> T) -> T {
 		let result = self.with(fun);
 		self.cleanup();
@@ -674,10 +698,10 @@ impl Owner {
 	}
 
 	/// Creates a child owner attached to `self`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	#[must_use]
 	pub fn child(&self) -> Self {
-		let child = Self::create(Some(self), None, Location::caller());
+		let child = Self::create(Some(self), None, caller_location());
 		self.add_child(child.clone());
 		child
 	}
@@ -698,9 +722,9 @@ impl Owner {
 
 	/// Disposes all child owners, runs cleanup callbacks in LIFO order, and
 	/// disposes all arena-owned reactive handles created under this owner.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn cleanup(&self) {
-		self.cleanup_at(Some(Location::caller()));
+		self.cleanup_at(caller_location());
 	}
 
 	fn cleanup_at(&self, trigger: Option<&'static Location<'static>>) {
@@ -728,39 +752,41 @@ impl Owner {
 
 	/// Permanently disposes this owner (running [`Self::cleanup`] and clearing
 	/// contexts).
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn dispose(self) {
-		let trigger = Some(Location::caller());
+		let trigger = caller_location();
 		self.cleanup_at(trigger);
 		let mut state = self.inner.state.lock();
 		state.disposed = true;
 		state.contexts.clear();
 		drop(state);
-		observer::emit_disposed(&DisposalRecord {
-			node: self.inner.node_id,
-			kind: NodeKind::Owner,
-			created_at: self.inner.defined_at.map(SourceSite::from_location),
-			owner: self
-				.inner
-				.parent
-				.as_ref()
-				.and_then(Weak::upgrade)
-				.map(|p| p.id),
-			owner_defined_at: self
-				.inner
-				.parent
-				.as_ref()
-				.and_then(Weak::upgrade)
-				.and_then(|p| p.defined_at)
-				.map(SourceSite::from_location),
-			disposed_tx: graph::current_tx(),
-			disposed_at: trigger.map(SourceSite::from_location),
-		});
+		if observer::has_observer() {
+			observer::emit_disposed(&DisposalRecord {
+				node: self.inner.node_id,
+				kind: NodeKind::Owner,
+				created_at: self.inner.defined_at.map(SourceSite::from_location),
+				owner: self
+					.inner
+					.parent
+					.as_ref()
+					.and_then(Weak::upgrade)
+					.map(|p| p.id),
+				owner_defined_at: self
+					.inner
+					.parent
+					.as_ref()
+					.and_then(Weak::upgrade)
+					.and_then(|p| p.defined_at)
+					.map(SourceSite::from_location),
+				disposed_tx: graph::current_tx(),
+				disposed_at: trigger.map(SourceSite::from_location),
+			});
+		}
 	}
 }
 
 impl Default for Owner {
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn default() -> Self {
 		Self::new()
 	}
@@ -809,21 +835,23 @@ pub fn use_context<T: Clone + Send + Sync + 'static>() -> Option<T> {
 
 /// Like [`use_context`], but panics with the caller's exact location and active
 /// owner ancestry if the context type is missing.
-#[track_caller]
+#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 #[must_use]
 pub fn expect_context<T: Clone + Send + Sync + 'static>() -> T {
 	if let Some(value) = use_context::<T>() {
 		return value;
 	}
-	let loc = Location::caller();
 	let type_name = std::any::type_name::<T>();
 	let ancestry = Owner::current().map(|o| o.ancestry());
-	panic!(
-		"missing reactive context `{type_name}` at {}:{}:{} (owner ancestry: {ancestry:?})",
-		loc.file(),
-		loc.line(),
-		loc.column(),
-	);
+	if let Some(loc) = caller_location() {
+		panic!(
+			"missing reactive context `{type_name}` at {}:{}:{} (owner ancestry: {ancestry:?})",
+			loc.file(),
+			loc.line(),
+			loc.column(),
+		);
+	}
+	panic!("missing reactive context `{type_name}` (owner ancestry: {ancestry:?})");
 }
 
 /// Registers a cleanup callback to run when the current [`Owner`] cleans up.

@@ -340,7 +340,7 @@ fn single_pass_hydration_reuses_nodes_and_replays_shared_context() {
 	dom.seed_from_vnode(&initial);
 	let original_root = dom.root_id().unwrap();
 
-	let hydrated_value = Arc::new(parking_lot::Mutex::new(String::new()));
+	let hydrated_value = Arc::new(leptoskit_reactive::sync::Mutex::new(String::new()));
 	let hydrated_value_c = Arc::clone(&hydrated_value);
 	let _handle = dom.hydrate(Some(payload_json), move || {
 		let shared = Owner::current_shared_context().expect("hydrate shared context");
@@ -452,7 +452,7 @@ fn error_boundary_and_fallible_split_loader() {
 #[cfg(feature = "ssr")]
 #[tokio::test]
 async fn async_ssr_waits_for_suspense_flushes_meta_and_csp_nonces() {
-	let loaded = Arc::new(parking_lot::Mutex::new(None::<String>));
+	let loaded = Arc::new(leptoskit_reactive::sync::Mutex::new(None::<String>));
 	let loaded_for_app = Arc::clone(&loaded);
 	let started = Arc::new(AtomicUsize::new(0));
 	let started_for_app = Arc::clone(&started);

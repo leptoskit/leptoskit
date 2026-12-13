@@ -98,6 +98,7 @@ fn a_view_shows_the_text_it_is_given() {
 	});
 }
 
+#[cfg(feature = "reference")]
 #[test]
 fn the_reference_describes_shared_data() {
 	let records = vec![Value::Record(BTreeMap::from([(
@@ -152,6 +153,7 @@ fn the_reference_describes_shared_data() {
 	);
 }
 
+#[cfg(feature = "reference")]
 #[test]
 fn the_reference_reports_whether_images_show() {
 	let blocked = AgentUi::new().reference();
@@ -164,6 +166,7 @@ fn the_reference_reports_whether_images_show() {
 	);
 }
 
+#[cfg(feature = "reference")]
 #[test]
 fn the_reference_lists_components_without_props() {
 	let reference = AgentUi::new().reference();
@@ -172,6 +175,7 @@ fn the_reference_lists_components_without_props() {
 	assert!(reference.contains("Content: The text"), "{reference}");
 }
 
+#[cfg(feature = "reference")]
 #[test]
 fn props_are_described_with_their_kinds_and_defaults() {
 	let ui = AgentUi::new().component(
@@ -212,6 +216,7 @@ fn props_are_described_with_their_kinds_and_defaults() {
 	);
 }
 
+#[cfg(feature = "reference")]
 #[test]
 fn the_reference_never_describes_a_component_without_children_props_or_example() {
 	let reference = AgentUi::new().reference();

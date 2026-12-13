@@ -14,10 +14,13 @@
 //! Native registrants enable `async-host` and install a scoped HTTP handler.
 //! Wasm apps enable `guest` and use the cached `guest::HttpClient`.
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "browser"))]
+#[cfg(any(
+	not(target_arch = "wasm32"),
+	all(feature = "browser", target_arch = "wasm32", target_os = "unknown")
+))]
 use std::time::Duration;
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "browser"))]
+#[cfg(not(target_arch = "wasm32"))]
 use url::Url;
 
 #[cfg(all(feature = "guest", target_arch = "wasm32"))]
@@ -142,11 +145,24 @@ pub struct Response {
 /// fails with [`Error::TooLarge`], the same through the bridge as directly.
 pub const MAX_HEADERS: usize = 128;
 
+#[cfg(not(target_arch = "wasm32"))]
+type Origin = url::Origin;
+#[cfg(all(feature = "browser", target_arch = "wasm32", target_os = "unknown"))]
+type Origin = String;
+
+#[cfg(not(target_arch = "wasm32"))]
+type RequestUrl = Url;
+#[cfg(all(feature = "browser", target_arch = "wasm32", target_os = "unknown"))]
+type RequestUrl = String;
+
 /// An origin grants every path on that origin; this is not a DNS/IP firewall.
 #[derive(Debug, Clone)]
-#[cfg(any(not(target_arch = "wasm32"), feature = "browser"))]
+#[cfg(any(
+	not(target_arch = "wasm32"),
+	all(feature = "browser", target_arch = "wasm32", target_os = "unknown")
+))]
 pub struct Config {
-	origins: Vec<url::Origin>,
+	origins: Vec<Origin>,
 	/// Maximum request or response body, enforced while receiving chunks.
 	pub max_body_bytes: usize,
 	/// Maximum combined name/value bytes for exposed request/response headers.
@@ -155,7 +171,10 @@ pub struct Config {
 	/// Total deadline, including connection, headers and body.
 	pub timeout: Duration,
 }
-#[cfg(any(not(target_arch = "wasm32"), feature = "browser"))]
+#[cfg(any(
+	not(target_arch = "wasm32"),
+	all(feature = "browser", target_arch = "wasm32", target_os = "unknown")
+))]
 impl Config {
 	/// Accepts exact `http://host[:port]` / `https://host[:port]` origins only.
 	/// Paths, credentials, queries, fragments, wildcard hosts, and opaque URL
@@ -165,14 +184,10 @@ impl Config {
 		let mut allowed = Vec::new();
 
 		for origin in origins {
-			let url = parse_url(origin.as_ref())?;
+			let parsed = parse_origin(origin.as_ref())?;
 
-			if url.path() != "/" || url.query().is_some() {
-				return Err(Error::Invalid("allowlist entries must be origins".into()));
-			}
-
-			if !allowed.contains(&url.origin()) {
-				allowed.push(url.origin());
+			if !allowed.contains(&parsed) {
+				allowed.push(parsed);
 			}
 		}
 
@@ -201,10 +216,10 @@ impl Config {
 		Ok(())
 	}
 
-	fn request_url(&self, request: &Request) -> Result<Url, Error> {
-		let url = parse_url(&request.url)?;
+	fn request_url(&self, request: &Request) -> Result<RequestUrl, Error> {
+		let (origin, url) = parse_request_url(&request.url)?;
 
-		if !self.origins.contains(&url.origin()) {
+		if !self.origins.contains(&origin) {
 			return Err(Error::DestinationDenied);
 		}
 
@@ -237,7 +252,7 @@ impl Config {
 	}
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "browser"))]
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_url(value: &str) -> Result<Url, Error> {
 	let url =
 		Url::parse(value).map_err(|_| Error::Invalid("absolute HTTP(S) URL required".into()))?;
@@ -254,7 +269,86 @@ fn parse_url(value: &str) -> Result<Url, Error> {
 	}
 	Ok(url)
 }
-#[cfg(any(not(target_arch = "wasm32"), feature = "browser"))]
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_origin(value: &str) -> Result<Origin, Error> {
+	let url = parse_url(value)?;
+
+	if url.path() != "/" || url.query().is_some() {
+		return Err(Error::Invalid("allowlist entries must be origins".into()));
+	}
+
+	Ok(url.origin())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_request_url(value: &str) -> Result<(Origin, RequestUrl), Error> {
+	let url = parse_url(value)?;
+	let origin = url.origin();
+	Ok((origin, url))
+}
+
+#[cfg(all(feature = "browser", target_arch = "wasm32", target_os = "unknown"))]
+fn parse_browser_url(value: &str) -> Result<web_sys::Url, Error> {
+	let url = web_sys::Url::new(value)
+		.map_err(|_| Error::Invalid("absolute HTTP(S) URL required".into()))?;
+
+	let protocol = url.protocol();
+	let hostname = url.hostname();
+	let has_authority_at = value
+		.split_once("://")
+		.and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
+		.is_some_and(|authority| authority.contains('@'));
+
+	if !matches!(protocol.as_str(), "http:" | "https:")
+		|| hostname.is_empty()
+		|| hostname.contains('*')
+		|| !url.username().is_empty()
+		|| !url.password().is_empty()
+		|| has_authority_at
+		|| !url.hash().is_empty()
+		|| value.contains('#')
+	{
+		return Err(Error::Invalid(
+			"HTTP(S) URL without credentials or fragment required".into(),
+		));
+	}
+
+	Ok(url)
+}
+
+#[cfg(all(feature = "browser", target_arch = "wasm32", target_os = "unknown"))]
+fn parse_origin(value: &str) -> Result<Origin, Error> {
+	let url = parse_browser_url(value)?;
+
+	if url.pathname() != "/" || !url.search().is_empty() || value.contains('?') {
+		return Err(Error::Invalid("allowlist entries must be origins".into()));
+	}
+
+	let origin = url.origin();
+	if origin.is_empty() || origin == "null" {
+		return Err(Error::Invalid("allowlist entries must be origins".into()));
+	}
+
+	Ok(origin)
+}
+
+#[cfg(all(feature = "browser", target_arch = "wasm32", target_os = "unknown"))]
+fn parse_request_url(value: &str) -> Result<(Origin, RequestUrl), Error> {
+	let url = parse_browser_url(value)?;
+	let origin = url.origin();
+	if origin.is_empty() || origin == "null" {
+		return Err(Error::Invalid(
+			"HTTP(S) URL without credentials or fragment required".into(),
+		));
+	}
+	Ok((origin, url.href()))
+}
+
+#[cfg(any(
+	not(target_arch = "wasm32"),
+	all(feature = "browser", target_arch = "wasm32", target_os = "unknown")
+))]
 fn check_headers(headers: &[Header], max_bytes: usize) -> Result<(), Error> {
 	if headers.len() > MAX_HEADERS {
 		return Err(Error::TooLarge);
@@ -305,7 +399,13 @@ mod web;
 #[cfg(all(feature = "browser", target_arch = "wasm32", target_os = "unknown"))]
 pub use web::Client;
 
-#[cfg(all(test, any(not(target_arch = "wasm32"), feature = "browser")))]
+#[cfg(all(
+	test,
+	any(
+		not(target_arch = "wasm32"),
+		all(feature = "browser", target_arch = "wasm32", target_os = "unknown")
+	)
+))]
 mod tests {
 	use super::*;
 	#[test]

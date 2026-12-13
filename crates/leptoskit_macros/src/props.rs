@@ -435,6 +435,7 @@ impl PropsSpec {
 
 			impl #impl_generics #ident #ty_generics #where_clause {
 				/// Starts building this props struct with compile-time checks for required fields.
+				#[inline]
 				#[allow(dead_code, clippy::type_complexity)]
 				#vis fn builder() -> #builder<#builder_empty_identity> {
 					Self::builder_with(#krate::__private::IdentityFinisher)
@@ -442,6 +443,7 @@ impl PropsSpec {
 
 				/// Starts building this props struct with a custom finisher (used by `#[component]`).
 				#[doc(hidden)]
+				#[inline]
 				#[allow(dead_code, clippy::type_complexity)]
 				#vis fn builder_with<__F>(finisher: __F) -> #builder<#builder_empty_finisher> {
 					#builder {
@@ -455,6 +457,7 @@ impl PropsSpec {
 			impl #impl_generics #krate::__private::Props for #ident #ty_generics #where_clause {
 				type Builder<__F> = #builder<#builder_empty_finisher>;
 
+				#[inline]
 				fn builder_with<__F>(finisher: __F) -> Self::Builder<__F> {
 					Self::builder_with(finisher)
 				}
@@ -494,6 +497,7 @@ impl PropsSpec {
 				}
 
 				impl<__T> #trait_name<__T> for (__T,) {
+					#[inline]
 					fn value(self) -> __T {
 						self.0
 					}
@@ -548,6 +552,7 @@ impl PropsSpec {
 			};
 			return quote_spanned! {name.span()=>
 				#(#docs)*
+				#[inline]
 				#[allow(clippy::type_complexity)]
 				pub fn #name(mut self, value: #arg) -> Self {
 					self.#name.push(#value_expr);
@@ -555,6 +560,7 @@ impl PropsSpec {
 				}
 
 				/// Appends multiple slots to this repeated slot field.
+				#[inline]
 				#[allow(clippy::type_complexity)]
 				pub fn #extend_name(
 					mut self,
@@ -606,6 +612,7 @@ impl PropsSpec {
 			let child_helper = (!has_child_field).then(|| {
 				quote_spanned! {name.span()=>
 					/// Appends a child (or children) into this component's `children` fragment.
+					#[inline]
 					#[allow(clippy::type_complexity)]
 					pub fn child(self, value: impl #krate::IntoChildren) -> #next_ty
 					where
@@ -629,6 +636,7 @@ impl PropsSpec {
 
 			return quote_spanned! {name.span()=>
 				#(#docs)*
+				#[inline]
 				#[allow(clippy::type_complexity)]
 				pub fn #name(self, value: impl #krate::IntoChildren) -> #next_ty
 				where
@@ -654,6 +662,7 @@ impl PropsSpec {
 		let (argument, stored) = setter_argument(field);
 		quote_spanned! {name.span()=>
 			#(#docs)*
+			#[inline]
 			#[allow(clippy::type_complexity)]
 			pub fn #name(self, value: #argument) -> #next_ty
 			where
@@ -721,6 +730,7 @@ impl PropsSpec {
 
 		quote! {
 			/// Finishes building the props (or renders the component when called via `Component::builder()`).
+			#[inline]
 			#[allow(clippy::type_complexity)]
 			pub fn build(self) -> <__F as #krate::__private::PropFinisher<#ident #ty_generics>>::Output
 			where

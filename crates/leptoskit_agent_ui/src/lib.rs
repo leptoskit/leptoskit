@@ -67,11 +67,28 @@ use std::sync::Arc;
 use leptoskit_native::Element;
 use leptoskit_native::reactive::For;
 
+#[cfg(feature = "reference")]
+macro_rules! doc_str {
+	($text:expr) => {
+		$text
+	};
+}
+
+#[cfg(not(feature = "reference"))]
+macro_rules! doc_str {
+	($text:expr) => {
+		""
+	};
+}
+
+pub(crate) use doc_str;
+
 mod builtins;
 mod chart;
 mod class;
 mod expr;
 mod parse;
+#[cfg(feature = "reference")]
 mod reference;
 mod registry;
 mod render;
@@ -504,6 +521,7 @@ impl AgentUi {
 	/// describes the components registered right now, so an application
 	/// that adds one in a code push teaches the agent about it with the same
 	/// update.
+	#[cfg(feature = "reference")]
 	pub fn reference(&self) -> String {
 		reference::write(&self.inner)
 	}

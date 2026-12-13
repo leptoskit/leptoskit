@@ -99,7 +99,7 @@ pub fn split(input: &[u8], compiled: &Path, pkg_dir: &Path, lib_name: &str) -> R
 	let manifest_path = pkg_dir.join(MANIFEST);
 	std::fs::write(
 		&manifest_path,
-		serde_json::to_vec_pretty(&manifest).context("could not encode the split manifest")?,
+		serde_json::to_vec(&manifest).context("could not encode the split manifest")?,
 	)
 	.with_context(|| format!("could not write {}", manifest_path.display()))?;
 	Ok(SplitOutput {

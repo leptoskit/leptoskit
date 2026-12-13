@@ -114,19 +114,13 @@ pub trait Messages: Send + Sync {
 /// translates.
 pub struct En;
 
-/// The plural rules of `en`.
-static EN_PLURALS: ::std::sync::LazyLock<::leptoskit_l10n::PluralRules> =
-	::std::sync::LazyLock::new(|| {
-		::leptoskit_l10n::PluralRules::for_locale(&::leptoskit_l10n::__private::locale("en"))
-	});
-
 impl Messages for En {
 	fn app_title(&self) -> &'static str {
 		"Field Notes"
 	}
 
 	fn cart_heading(&self, count: i64) -> String {
-		if EN_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
+		if count.unsigned_abs() == 1 {
 			"Item".to_owned()
 		} else {
 			"Items".to_owned()
@@ -136,7 +130,7 @@ impl Messages for En {
 	fn cart_items(&self, count: i64) -> String {
 		if count == 0 {
 			"Your cart is empty".to_owned()
-		} else if EN_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
+		} else if count.unsigned_abs() == 1 {
 			format!("{count} item in your cart")
 		} else {
 			format!("{count} items in your cart")
@@ -154,7 +148,7 @@ impl Messages for En {
 	}
 
 	fn due_in(&self, count_form: &str, count: i64) -> String {
-		let count_form_2 = if EN_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
+		let count_form_2 = if count.unsigned_abs() == 1 {
 			format!("{count} day")
 		} else {
 			format!("{count} days")
@@ -173,22 +167,20 @@ impl Messages for En {
 	fn inbox(&self, who: &str, count: i64) -> String {
 		if who == "you" {
 			{
-				let count_form =
-					if EN_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
-						format!("{count} message")
-					} else {
-						format!("{count} messages")
-					};
+				let count_form = if count.unsigned_abs() == 1 {
+					format!("{count} message")
+				} else {
+					format!("{count} messages")
+				};
 				format!("You have {count_form}")
 			}
 		} else {
 			{
-				let count_form =
-					if EN_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
-						format!("{count} message")
-					} else {
-						format!("{count} messages")
-					};
+				let count_form = if count.unsigned_abs() == 1 {
+					format!("{count} message")
+				} else {
+					format!("{count} messages")
+				};
 				format!("{who} has {count_form}")
 			}
 		}
@@ -201,7 +193,7 @@ impl Messages for En {
 	fn merged(&self, n: i64) -> String {
 		if n == 0 || n == 2 {
 			"none".to_owned()
-		} else if n == 1 || EN_PLURALS.category(n) == ::leptoskit_l10n::PluralCategory::One {
+		} else if n == 1 || n.unsigned_abs() == 1 {
 			"just one".to_owned()
 		} else {
 			format!("{n} of them")
@@ -209,9 +201,9 @@ impl Messages for En {
 	}
 
 	fn nested(&self, a: i64, b: i64) -> String {
-		if EN_PLURALS.category(a) == ::leptoskit_l10n::PluralCategory::One {
+		if a.unsigned_abs() == 1 {
 			{
-				let b_form = if EN_PLURALS.category(b) == ::leptoskit_l10n::PluralCategory::One {
+				let b_form = if b.unsigned_abs() == 1 {
 					format!("{b} b")
 				} else {
 					format!("{b} bs")
@@ -220,7 +212,7 @@ impl Messages for En {
 			}
 		} else {
 			{
-				let b_form = if EN_PLURALS.category(b) == ::leptoskit_l10n::PluralCategory::One {
+				let b_form = if b.unsigned_abs() == 1 {
 					format!("{b} b")
 				} else {
 					format!("{b} bs")
@@ -233,7 +225,7 @@ impl Messages for En {
 	fn photos_taken(&self, count: i64) -> String {
 		if count == 0 {
 			"No photos of the sea yet".to_owned()
-		} else if EN_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
+		} else if count.unsigned_abs() == 1 {
 			"One photo of the sea".to_owned()
 		} else {
 			format!("{count} photos of the sea")
@@ -288,12 +280,12 @@ impl Messages for En {
 	}
 
 	fn two_plurals(&self, n: i64) -> String {
-		let n_form = if EN_PLURALS.category(n) == ::leptoskit_l10n::PluralCategory::One {
+		let n_form = if n.unsigned_abs() == 1 {
 			format!("{n} apple")
 		} else {
 			format!("{n} apples")
 		};
-		let n_form_2 = if EN_PLURALS.category(n) == ::leptoskit_l10n::PluralCategory::One {
+		let n_form_2 = if n.unsigned_abs() == 1 {
 			format!("{n} pear")
 		} else {
 			format!("{n} pears")
@@ -430,12 +422,6 @@ impl Messages for Ar {
 /// `signOff`, `twoPlurals`, `URLLabel`.
 pub struct CaEs;
 
-/// The plural rules of `ca-ES`.
-static CA_ES_PLURALS: ::std::sync::LazyLock<::leptoskit_l10n::PluralRules> =
-	::std::sync::LazyLock::new(|| {
-		::leptoskit_l10n::PluralRules::for_locale(&::leptoskit_l10n::__private::locale("ca-ES"))
-	});
-
 impl Messages for CaEs {
 	fn app_title(&self) -> &'static str {
 		En.app_title()
@@ -448,7 +434,7 @@ impl Messages for CaEs {
 	fn cart_items(&self, count: i64) -> String {
 		if count == 0 {
 			"La teva cistella està buida".to_owned()
-		} else if CA_ES_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
+		} else if count.unsigned_abs() == 1 {
 			format!("{count} article a la cistella")
 		} else {
 			format!("{count} articles a la cistella")
@@ -836,12 +822,6 @@ impl Messages for Pl {
 /// `photosTaken`, `remaining`, `run`, `sameAsOther`, `signOff`, `twoPlurals`.
 pub struct PtBr;
 
-/// The plural rules of `pt-BR`.
-static PT_BR_PLURALS: ::std::sync::LazyLock<::leptoskit_l10n::PluralRules> =
-	::std::sync::LazyLock::new(|| {
-		::leptoskit_l10n::PluralRules::for_locale(&::leptoskit_l10n::__private::locale("pt-BR"))
-	});
-
 impl Messages for PtBr {
 	fn app_title(&self) -> &'static str {
 		"Notas de Campo"
@@ -854,7 +834,7 @@ impl Messages for PtBr {
 	fn cart_items(&self, count: i64) -> String {
 		if count == 0 {
 			"Seu carrinho está vazio".to_owned()
-		} else if PT_BR_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
+		} else if count.unsigned_abs() <= 1 {
 			format!("{count} item no carrinho")
 		} else {
 			format!("{count} itens no carrinho")
@@ -880,22 +860,20 @@ impl Messages for PtBr {
 	fn inbox(&self, who: &str, count: i64) -> String {
 		if who == "you" {
 			{
-				let count_form =
-					if PT_BR_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
-						format!("{count} mensagem")
-					} else {
-						format!("{count} mensagens")
-					};
+				let count_form = if count.unsigned_abs() <= 1 {
+					format!("{count} mensagem")
+				} else {
+					format!("{count} mensagens")
+				};
 				format!("Você tem {count_form}")
 			}
 		} else {
 			{
-				let count_form =
-					if PT_BR_PLURALS.category(count) == ::leptoskit_l10n::PluralCategory::One {
-						format!("{count} mensagem")
-					} else {
-						format!("{count} mensagens")
-					};
+				let count_form = if count.unsigned_abs() <= 1 {
+					format!("{count} mensagem")
+				} else {
+					format!("{count} mensagens")
+				};
 				format!("{who} tem {count_form}")
 			}
 		}

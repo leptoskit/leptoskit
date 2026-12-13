@@ -380,9 +380,11 @@ fn applications_add_their_own_components() {
 		 limit={600} />\n",
 	);
 	tester.get_by_text("Groceries: 412 of 600").unwrap();
+	#[cfg(feature = "reference")]
 	assert!(ui.reference().contains("### `<Envelope>`"));
 }
 
+#[cfg(feature = "reference")]
 #[test]
 fn the_reference_teaches_the_language() {
 	let ui = AgentUi::new().data("income", 4200).data(
@@ -399,6 +401,7 @@ fn the_reference_teaches_the_language() {
 	insta::assert_snapshot!(ui.reference());
 }
 
+#[cfg(feature = "reference")]
 #[test]
 fn the_reference_example_renders_cleanly() {
 	let ui = AgentUi::new().on_action(|_| {});
@@ -511,11 +514,13 @@ const fn rgb(value: u32) -> Color {
 }
 
 /// Variables and data the components' examples read.
+#[cfg(feature = "reference")]
 const EXAMPLE_SETUP: &str = "<Var name=\"rent\" value={1800} />\n<Var name=\"saving\" value={500} \
                              />\n<Var name=\"plan\" value=\"steady\" />\n<Var name=\"round_up\" \
                              value={false} />\n<Let name=\"left\" value={4200 - rent} />\n<Let \
                              name=\"yearly\" value={rent * 12} />\n\n";
 
+#[cfg(feature = "reference")]
 #[test]
 fn every_component_example_renders_cleanly_on_every_host() {
 	for widgets in [Widgets::All, Widgets::WithoutControls, Widgets::Basic] {
@@ -750,6 +755,7 @@ fn documents_style_with_roles_and_formulas() {
 		 to={-5}>Spend</Button>\n",
 	);
 	assert!(backgrounds(&tester).contains(&rgb(0x000f_766e)));
+	#[cfg(feature = "reference")]
 	assert!(ui.reference().contains("`savings`"));
 
 	tester.tap(&button("Spend")).unwrap();

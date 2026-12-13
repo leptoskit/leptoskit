@@ -7,7 +7,7 @@ use skribble_core::components::HighlightKind;
 
 use crate::Theme;
 use crate::Tone;
-use crate::ink::layer;
+use crate::ink::ink_layer;
 use crate::ink::tone_class;
 use crate::ink::with_class;
 
@@ -66,7 +66,7 @@ pub fn WiredHighlight(
 		HighlightKind::Box => "px-1.5 py-0.5",
 		HighlightKind::Marker => "px-1 py-0.5",
 	};
-	let ink = layer(&mark.ink.drawing());
+	let ink = ink_layer(&mark.ink);
 
 	let highlight = View()
 		.class("self-start")

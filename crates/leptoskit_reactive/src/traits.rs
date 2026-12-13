@@ -6,14 +6,14 @@ use core::panic::Location;
 /// Subscribes the currently active reactive observer to this node.
 pub trait Track {
 	/// Registers the active observer (if any) as a subscriber of `self`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self);
 }
 
 /// Notifies all subscribers of this node that its value may have changed.
 pub trait Notify {
 	/// Marks subscribers dirty/check and schedules any subscribed effects.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self);
 }
 
@@ -27,7 +27,7 @@ pub trait WithUntracked {
 
 	/// Borrows the value without tracking, panicking with causal provenance if
 	/// disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_untracked<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U;
 }
 
@@ -37,12 +37,12 @@ pub trait With {
 	type Value;
 
 	/// Borrows the value and tracks the read, returning `None` if disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U>;
 
 	/// Borrows the value and tracks the read, panicking with causal provenance
 	/// if disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U;
 }
 
@@ -56,7 +56,7 @@ pub trait GetUntracked {
 
 	/// Clones the value without tracking, panicking with causal provenance if
 	/// disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_untracked(&self) -> Self::Value;
 }
 
@@ -66,12 +66,12 @@ pub trait Get {
 	type Value: Clone;
 
 	/// Clones the value and tracks the read, returning `None` if disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_get(&self) -> Option<Self::Value>;
 
 	/// Clones the value and tracks the read, panicking with causal provenance
 	/// if disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get(&self) -> Self::Value;
 }
 
@@ -82,12 +82,12 @@ pub trait Set {
 
 	/// Replaces the value and notifies subscribers. Silently drops `value` if
 	/// disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value);
 
 	/// Replaces the value if alive, returning `Some(value)` back if already
 	/// disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value>;
 }
 
@@ -97,23 +97,23 @@ pub trait Update {
 	type Value;
 
 	/// Mutates the value in place and notifies subscribers.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value));
 
 	/// Mutates the value in place, returning `None` if disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U>;
 
 	/// Mutates the value in place and notifies subscribers only when `fun`
 	/// returns `true`.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool;
 }
 
 /// Mutates a reactive value in place without notifying subscribers.
 pub trait UpdateUntracked: Update {
 	/// Mutates the value in place without notifying subscribers.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update_untracked(&self, fun: impl FnOnce(&mut Self::Value)) {
 		let _ = self.maybe_update(|value| {
 			fun(value);
@@ -123,7 +123,7 @@ pub trait UpdateUntracked: Update {
 
 	/// Mutates the value in place without notifying subscribers, returning
 	/// `None` if disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update_untracked<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		let mut out = None;
 		let _ = self.maybe_update(|value| {
@@ -139,7 +139,7 @@ impl<T: Update + ?Sized> UpdateUntracked for T {}
 /// Explicitly disposes an arena-owned reactive handle.
 pub trait Dispose {
 	/// Disposes this node and drops its stored value.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispose(self);
 
 	/// Whether this node has already been disposed.
@@ -155,7 +155,7 @@ pub trait WithValue {
 	fn try_with_value<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U>;
 
 	/// Borrows the stored value, panicking with causal provenance if disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn with_value<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> U;
 }
 
@@ -168,7 +168,7 @@ pub trait GetValue {
 	fn try_get_value(&self) -> Option<Self::Value>;
 
 	/// Clones the stored value, panicking with causal provenance if disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn get_value(&self) -> Self::Value;
 }
 
@@ -178,11 +178,11 @@ pub trait SetValue {
 	type Value;
 
 	/// Replaces the stored value.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set_value(&self, value: Self::Value);
 
 	/// Replaces the stored value, returning `Some(value)` if already disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set_value(&self, value: Self::Value) -> Option<Self::Value>;
 }
 
@@ -192,16 +192,16 @@ pub trait UpdateValue {
 	type Value;
 
 	/// Mutates the stored value in place.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update_value(&self, fun: impl FnOnce(&mut Self::Value));
 
 	/// Mutates the stored value in place, returning `None` if disposed.
-	#[track_caller]
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update_value<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U>;
 }
 
 /// Exposes the source location where a reactive node or owner was created.
 pub trait DefinedAt {
-	/// Source location captured via `#[track_caller]`, when available.
+	/// Source location captured when the `diagnostics` feature is enabled.
 	fn defined_at(&self) -> Option<&'static Location<'static>>;
 }
