@@ -227,6 +227,17 @@ async fn domains_are_proven_by_an_address_there_or_an_emailed_code() {
 			.add_organization_domain(&ada, acme, "acme-labs.io", &request())
 			.await
 			.unwrap();
+
+		// Avoid a tie when both domains are added in the same millisecond.
+		let earlier = labs.created_at - chrono::TimeDelta::seconds(1);
+		let changed = leptoskit_db::Update::<leptoskit_auth::OrganizationDomain>::new()
+			.filter(|row| row.id.eq(added.id))
+			.set(|row| row.created_at, earlier)
+			.run(&db.system("test: backdate acme.com"))
+			.await
+			.unwrap();
+		assert_eq!(changed, 1);
+
 		assert!(!labs.verified());
 		assert!(
 			refused(
