@@ -235,7 +235,7 @@ wasm-bindgen-shared = "=0.2.129"
 wasm-bindgen-test = "0.3"
 wasm_split_cli_support = "0.2.4"
 wasm_split_helpers = "0.2.3"
-wasmi = "2"
+wasmi = { version = "2", default-features = false, features = ["stable", "std", "validate", "memory64", "auto-dispatch"] }
 wasmi_core = "2"
 wasmparser = "0.261"
 wasmtime = { version = "51", default-features = false }
@@ -432,7 +432,7 @@ leptoskit_tui = { path = "crates/leptoskit_tui", version = "0.5.0" }
 leptoskit_uikit = { path = "crates/leptoskit_uikit", version = "0.5.0" }
 leptoskit_use = { path = "crates/leptoskit_use", version = "0.5.0" }
 leptoskit_virtual = { path = "crates/leptoskit_virtual", version = "0.5.0" }
-leptoskit_wasm = { path = "crates/leptoskit_wasm", version = "0.5.0" }
+leptoskit_wasm = { path = "crates/leptoskit_wasm", version = "0.5.0", default-features = false }
 leptoskit_watch = { path = "crates/leptoskit_watch", version = "0.5.0" }
 leptoskit_watchos = { path = "crates/leptoskit_watchos", version = "0.5.0" }
 leptoskit_wearos = { path = "crates/leptoskit_wearos", version = "0.5.0" }

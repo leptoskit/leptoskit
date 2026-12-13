@@ -330,6 +330,7 @@ fn props_error(
 /// The path of the field `bytes` fail to decode at, such as `style.flex_grow`,
 /// found by repeating the two passes of [`WireNode::from_json`]: the widget
 /// props, then the keys beside them.
+#[cfg(feature = "detailed-errors")]
 fn failing_field(bytes: &[u8]) -> Option<String> {
 	fn path<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<String> {
 		let mut decoder = serde_json::Deserializer::from_slice(bytes);
@@ -342,6 +343,11 @@ fn failing_field(bytes: &[u8]) -> Option<String> {
 
 	path::<leptoskit_native::NativeProps>(bytes)
 		.or_else(|| path::<leptoskit_native::wire::Envelope>(bytes))
+}
+
+#[cfg(not(feature = "detailed-errors"))]
+const fn failing_field(_bytes: &[u8]) -> Option<String> {
+	None
 }
 
 /// Where the key of the last segment of `field` appears in `bytes`.

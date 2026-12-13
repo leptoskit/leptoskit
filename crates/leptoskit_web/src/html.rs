@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use leptoskit_reactive::provide_context;
 use leptoskit_reactive::use_context;
-use parking_lot::Mutex;
+
+use crate::sync::Mutex;
 
 /// Escapes text content for safe interpolation into HTML element bodies.
 #[must_use]

@@ -1,12 +1,18 @@
 //! Synchronous native image callbacks; frames never cross guest memory or JSON.
 
 use std::ffi::c_void;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use std::time::Duration;
 
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_native::RiveEnvironment;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_native::RiveError;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_native::RiveFrame;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_native::RivePresenter;
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 use leptoskit_yoga::NodeId;
 
 use super::App;
@@ -14,6 +20,7 @@ use super::App;
 type Visible = unsafe extern "C" fn(*mut c_void, usize) -> i32;
 type Present = unsafe extern "C" fn(*mut c_void, usize, u32, u32, *const u8, usize) -> i32;
 
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 struct Presenter {
 	context: *mut c_void,
 	visible: Visible,
@@ -21,6 +28,7 @@ struct Presenter {
 	failed: bool,
 }
 
+#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 impl RivePresenter for Presenter {
 	fn visible(&mut self, id: NodeId) -> bool {
 		if self.failed {
@@ -72,14 +80,23 @@ impl RivePresenter for Presenter {
 /// `app` is a live application, borrowed on its owning UI thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lk_app_has_rive(app: *const App) -> i32 {
-	// SAFETY: The embedding host supplies a live UI-thread application.
-	unsafe { app.as_ref() }.map_or(0, |app| {
-		i32::from(
-			app.host
-				.as_ref()
-				.is_some_and(leptoskit_wasm::WasmHost::has_rive_players),
-		)
-	})
+	#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
+	{
+		// SAFETY: The embedding host supplies a live UI-thread application.
+		unsafe { app.as_ref() }.map_or(0, |app| {
+			i32::from(
+				app.host
+					.as_ref()
+					.is_some_and(leptoskit_wasm::WasmHost::has_rive_players),
+			)
+		})
+	}
+
+	#[cfg(not(all(feature = "rive", not(target_arch = "wasm32"))))]
+	{
+		let _ = app;
+		0
+	}
 }
 
 /// Draws native scenes without invoking the guest. Returns 1 while another
@@ -122,35 +139,46 @@ pub unsafe extern "C" fn lk_app_rive_tick(
 
 		return -1;
 	}
-	let mut presenter = Presenter {
-		context,
-		visible,
-		present,
-		failed: false,
-	};
-	let result = app.host_mut().tick_rive_with(
-		Duration::from_secs_f64(elapsed.min(0.1)),
-		RiveEnvironment {
-			scale,
-			active: flags & 1 != 0,
-			reduced_motion: flags & 2 != 0,
-		},
-		&mut presenter,
-	);
 
-	match result {
-		Ok(pending) if !presenter.failed => {
-			app.error.clear();
-			i32::from(pending)
-		}
+	#[cfg(not(all(feature = "rive", not(target_arch = "wasm32"))))]
+	{
+		let _ = (context, visible, present);
+		app.error.clear();
+		0
+	}
 
-		Ok(_) => {
-			app.fail("native Rive visibility adapter failed");
-			-1
-		}
-		Err(error) => {
-			app.fail(format!("Rive: {error}"));
-			-1
+	#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
+	{
+		let mut presenter = Presenter {
+			context,
+			visible,
+			present,
+			failed: false,
+		};
+		let result = app.host_mut().tick_rive_with(
+			Duration::from_secs_f64(elapsed.min(0.1)),
+			RiveEnvironment {
+				scale,
+				active: flags & 1 != 0,
+				reduced_motion: flags & 2 != 0,
+			},
+			&mut presenter,
+		);
+
+		match result {
+			Ok(pending) if !presenter.failed => {
+				app.error.clear();
+				i32::from(pending)
+			}
+
+			Ok(_) => {
+				app.fail("native Rive visibility adapter failed");
+				-1
+			}
+			Err(error) => {
+				app.fail(format!("Rive: {error}"));
+				-1
+			}
 		}
 	}
 }

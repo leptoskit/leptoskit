@@ -44,7 +44,7 @@ host = [
 leptoskit_bridge = { workspace = true, optional = true }
 leptoskit_bridge_ffi = { workspace = true, features = ["app"], optional = true }
 leptoskit_native = { workspace = true, optional = true }
-leptoskit_wasm = { workspace = true, optional = true }
+leptoskit_wasm = { workspace = true, default-features = true, optional = true }
 libc = { version = "0.2.191", optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

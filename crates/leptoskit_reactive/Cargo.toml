@@ -13,9 +13,11 @@ rust-version.workspace = true
 description = "Fine-grained push-pull reactive graph, stores, scoped async executor, causal observability, and production flight recorder for leptoskit."
 
 [dependencies]
-parking_lot = { workspace = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 tokio = { workspace = true, features = ["rt"], optional = true }
+
+[target.'cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))'.dependencies]
+parking_lot = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = { workspace = true, optional = true }

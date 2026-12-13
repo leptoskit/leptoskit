@@ -7,19 +7,29 @@
 
 use std::ptr;
 use std::slice;
+#[cfg(feature = "dev-reload")]
 use std::str;
 
+#[cfg(feature = "dev-reload")]
 use leptoskit_codepush::dev::DevGuests;
 
 use crate::Buffer;
 
+#[cfg(feature = "dev-reload")]
 const MAX_URL_BYTES: usize = 4096;
+#[cfg(feature = "dev-reload")]
 const MAX_RUNNING_BYTES: usize = 32 * 1024 * 1024;
+#[cfg(not(feature = "dev-reload"))]
+const DISABLED_ERROR: &str = "development guest reload is not enabled in this host build";
 
 /// One app's subscription to its platform's development guests.
 pub struct Development {
+	#[cfg(feature = "dev-reload")]
 	guests: DevGuests,
+	#[cfg(feature = "dev-reload")]
 	error: String,
+	#[cfg(not(feature = "dev-reload"))]
+	_private: (),
 }
 
 /// Borrows bounded foreign input without accepting null nonempty slices.
@@ -47,6 +57,9 @@ pub(crate) unsafe fn input<'a>(
 /// Follows the development guest at `url`, starting from the `running`
 /// guest, so the first [`lk_dev_next`] waits for a change.
 ///
+/// Without the `dev-reload` feature this returns null and writes a diagnostic
+/// to `error` so platform hosts link the same symbols in every build.
+///
 /// # Safety
 /// Input pointers address their declared lengths during this call. `error`
 /// points to writable aligned storage; it receives an owned buffer on
@@ -64,28 +77,39 @@ pub unsafe extern "C" fn lk_dev_open(
 		return ptr::null_mut();
 	}
 
-	// SAFETY: Both foreign borrows are bounded to this call by the ABI
-	// contract.
-	let result = unsafe {
-		(|| -> Result<Development, String> {
-			let url = str::from_utf8(input(url, url_len, MAX_URL_BYTES)?)
-				.map_err(|error| format!("development guest URL must be UTF-8: {error}"))?;
-			let running = input(running, running_len, MAX_RUNNING_BYTES)?;
-			let guests = DevGuests::new(url, running).map_err(|error| error.to_string())?;
-			Ok(Development {
-				guests,
-				error: String::new(),
-			})
-		})()
-	};
+	#[cfg(not(feature = "dev-reload"))]
+	{
+		let _ = (url, url_len, running, running_len);
+		// SAFETY: `error` is writable output storage supplied by the caller.
+		unsafe { error.write(Buffer::new(DISABLED_ERROR.to_owned().into())) };
+		ptr::null_mut()
+	}
 
-	match result {
-		Ok(development) => Box::into_raw(Box::new(development)),
-		Err(message) => {
-			// SAFETY: `error` is writable output storage supplied by the
-			// caller.
-			unsafe { error.write(Buffer::new(message.into())) };
-			ptr::null_mut()
+	#[cfg(feature = "dev-reload")]
+	{
+		// SAFETY: Both foreign borrows are bounded to this call by the ABI
+		// contract.
+		let result = unsafe {
+			(|| -> Result<Development, String> {
+				let url = str::from_utf8(input(url, url_len, MAX_URL_BYTES)?)
+					.map_err(|error| format!("development guest URL must be UTF-8: {error}"))?;
+				let running = input(running, running_len, MAX_RUNNING_BYTES)?;
+				let guests = DevGuests::new(url, running).map_err(|error| error.to_string())?;
+				Ok(Development {
+					guests,
+					error: String::new(),
+				})
+			})()
+		};
+
+		match result {
+			Ok(development) => Box::into_raw(Box::new(development)),
+			Err(message) => {
+				// SAFETY: `error` is writable output storage supplied by the
+				// caller.
+				unsafe { error.write(Buffer::new(message.into())) };
+				ptr::null_mut()
+			}
 		}
 	}
 }
@@ -100,31 +124,40 @@ pub unsafe extern "C" fn lk_dev_open(
 /// writable aligned storage; release its buffer once after a return of 1.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lk_dev_next(development: *mut Development, wasm: *mut Buffer) -> i32 {
-	// SAFETY: The caller exclusively lends the live owner for this call.
-	let Some(development) = (unsafe { development.as_mut() }) else {
-		return -1;
-	};
-
-	if wasm.is_null() {
-		development.error = "development guest output is null".into();
-
-		return -1;
+	#[cfg(not(feature = "dev-reload"))]
+	{
+		let _ = (development, wasm);
+		-1
 	}
 
-	match development.guests.next_guest() {
-		Ok(Some(module)) => {
-			development.error.clear();
-			// SAFETY: The caller provides writable output storage.
-			unsafe { wasm.write(Buffer::new(module.into())) };
-			1
+	#[cfg(feature = "dev-reload")]
+	{
+		// SAFETY: The caller exclusively lends the live owner for this call.
+		let Some(development) = (unsafe { development.as_mut() }) else {
+			return -1;
+		};
+
+		if wasm.is_null() {
+			development.error = "development guest output is null".into();
+
+			return -1;
 		}
-		Ok(None) => {
-			development.error.clear();
-			0
-		}
-		Err(error) => {
-			development.error = error.to_string();
-			-1
+
+		match development.guests.next_guest() {
+			Ok(Some(module)) => {
+				development.error.clear();
+				// SAFETY: The caller provides writable output storage.
+				unsafe { wasm.write(Buffer::new(module.into())) };
+				1
+			}
+			Ok(None) => {
+				development.error.clear();
+				0
+			}
+			Err(error) => {
+				development.error = error.to_string();
+				-1
+			}
 		}
 	}
 }
@@ -136,12 +169,21 @@ pub unsafe extern "C" fn lk_dev_next(development: *mut Development, wasm: *mut B
 /// returned buffer once with `lk_buffer_release`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lk_dev_error(development: *mut Development) -> Buffer {
-	// SAFETY: The caller lends this owner only for this call.
-	let message = unsafe { development.as_ref() }
-		.map_or("invalid development guest owner", |development| {
-			&development.error
-		});
-	Buffer::new(message.to_owned().into())
+	#[cfg(not(feature = "dev-reload"))]
+	{
+		let _ = development;
+		Buffer::new(DISABLED_ERROR.to_owned().into())
+	}
+
+	#[cfg(feature = "dev-reload")]
+	{
+		// SAFETY: The caller lends this owner only for this call.
+		let message = unsafe { development.as_ref() }
+			.map_or("invalid development guest owner", |development| {
+				&development.error
+			});
+		Buffer::new(message.to_owned().into())
+	}
 }
 
 /// Destroys a development guest owner after its thread's last call.

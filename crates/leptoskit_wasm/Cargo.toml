@@ -23,7 +23,7 @@ leptoskit_yoga = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_path_to_error = { workspace = true }
+serde_path_to_error = { workspace = true, optional = true }
 thiserror = { workspace = true }
 wasmi = { workspace = true }
 wasmi_core = { workspace = true }
@@ -45,6 +45,15 @@ uuid = { workspace = true }
 wasmi = { workspace = true, features = ["wat"] }
 
 [features]
+default = ["detailed-errors", "wat"]
+# Reports the JSON field path (such as `style.flex_grow`) via
+# `serde_path_to_error` when a guest sends malformed props. Release hosts can
+# disable default features to omit the extra deserializer pass.
+detailed-errors = ["dep:serde_path_to_error"]
+# Accepts WebAssembly text format (`.wat`) modules in `WasmHost::new` and
+# `WasmHost::headless`. Release hosts that only load binary `.wasm` modules can
+# disable default features to omit `wasmi/wat` and `wast`.
+wat = ["wasmi/wat"]
 devtools = ["leptoskit_native/devtools", "dep:leptoskit_devtools_protocol"]
 rive = ["leptoskit_native/rive"]
 # Runs a guest compiled to machine code when the app was built

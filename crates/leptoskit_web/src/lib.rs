@@ -33,6 +33,7 @@ pub mod split;
 pub mod ssr;
 pub mod styles;
 pub mod suspense;
+mod sync;
 pub mod vdom;
 
 #[cfg(feature = "axum")]
