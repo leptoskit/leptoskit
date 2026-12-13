@@ -213,6 +213,7 @@ fn compare(result: &Result<Assertion, Refused>, wanted: &Outcome) -> Result<(), 
 
 			Ok(())
 		}
+
 		(Err(refused), Outcome::Refused(reason)) if refused.0.contains(reason.as_str()) => Ok(()),
 		(Err(refused), _) => Err(format!("refused: {refused}")),
 		(Ok(assertion), Outcome::Refused(_)) => {
@@ -243,6 +244,7 @@ fn real_metadata_reads_as_the_corpus_says() {
 
 	for metadata in corpus().metadata {
 		let read = read_metadata(&read(&format!("metadata/{}", metadata.file)));
+
 		let right = match (&read, &metadata.outcome) {
 			(
 				Ok(read),
@@ -278,6 +280,7 @@ fn attacks_made_from_real_responses_are_refused() {
 			.find(|case| case.name == attack.on)
 			.unwrap_or_else(|| panic!("{}: no case {}", attack.name, attack.on));
 		let original = read(&format!("responses/{}.xml", case.name));
+
 		let xml = match &attack.make {
 			Make::Replace { find, with } => {
 				assert!(
@@ -289,6 +292,7 @@ fn attacks_made_from_real_responses_are_refused() {
 			}
 			Make::Wrap { permutation } => wrap(&original, *permutation),
 		};
+
 		let refused = Outcome::Refused(attack.refused.clone());
 
 		if let Err(why) = compare(&check(case, &xml), &refused) {
@@ -451,6 +455,7 @@ fn wrap(xml: &str, permutation: u8) -> String {
 				// The original response before the signature.
 				format!("{original_response}{signature}")
 			};
+
 			pieces.evil_response(&format!("{wrapped_signature}{evil_body}"))
 		}
 		// The assertion's signature from here on.
@@ -543,6 +548,7 @@ fn record() {
 
 	for case in &corpus.cases {
 		let xml = read(&format!("responses/{}.xml", case.name));
+
 		match check(case, &xml) {
 			Ok(assertion) => println!(
 				"{}: accepted {:?} email {:?} attributes {:?}",
@@ -562,10 +568,12 @@ fn record() {
 			.find(|case| case.name == attack.on)
 			.expect("its case");
 		let original = read(&format!("responses/{}.xml", case.name));
+
 		let xml = match &attack.make {
 			Make::Replace { find, with } => original.replacen(find.as_str(), with, 1),
 			Make::Wrap { permutation } => wrap(&original, *permutation),
 		};
+
 		match check(case, &xml) {
 			Ok(assertion) => println!("ATTACK {}: ACCEPTED {:?}", attack.name, assertion.name_id),
 			Err(refused) => println!("attack {}: refused {refused}", attack.name),

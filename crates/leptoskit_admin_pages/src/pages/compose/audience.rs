@@ -287,6 +287,7 @@ impl Writing {
 
 		if busy {
 			self.audience().estimating.set_value((true, true));
+
 			return;
 		}
 
@@ -661,6 +662,7 @@ impl Picker {
 				}
 			}
 		};
+
 		let picked = move |picked: ComboBoxPick| match picked {
 			ComboBoxPick::Option(index) => {
 				if let Some((label, _)) = labels.get(index) {
@@ -706,6 +708,7 @@ fn topic(writing: Writing, fields: &AudienceFields) -> Element {
 	let combobox = picker.build(writing, move |topic| {
 		writing.edit_audience(|fields| fields.topic = topic);
 	});
+
 	let mut column = View()
 		.class("flex-col gap-1.5")
 		.test_id("field:topic")
@@ -871,6 +874,7 @@ impl Writing {
 		if text.trim().is_empty() {
 			self.audience().switched.set(None);
 			self.edit_audience(|fields| fields.by_hand = false);
+
 			return;
 		}
 
@@ -886,12 +890,14 @@ impl Writing {
 					fields.by_hand = false;
 				});
 			}
+
 			None if read.is_err() => {
 				self.audience().switched.set(Some(
 					"This doesn't parse yet, so it can't become a sentence. Fix it here first."
 						.to_owned(),
 				));
 			}
+
 			None => {
 				self.audience().switched.set(Some(
 					"This condition doesn't fit the sentence: it nests a group inside a group, or \
@@ -913,6 +919,7 @@ fn sentence(writing: Writing, sentence: &Sentence) -> Element {
 	} else {
 		"People"
 	};
+
 	let mut lines = View()
 		.class("flex-col gap-2")
 		.test_id("sentence")
@@ -1107,6 +1114,7 @@ fn predicate(writing: Writing, slot: Slot, clause: &Clause) -> Vec<Element> {
 			.offered
 			.with_value(|offered| offered.keys.clone())
 	};
+
 	let key = Picker::new(
 		slot.id("key"),
 		if device { "Device detail" } else { "Attribute" },
@@ -1213,12 +1221,14 @@ fn value_picker(writing: Writing, slot: Slot, clause: &Clause) -> Element {
 		} else {
 			Vec::new()
 		};
+
 		let mut picker = Picker::new(id, "Value", "", options);
 		picker.typed = if platform {
 			Typed::Options
 		} else {
 			Typed::Custom
 		};
+
 		picker.empty = "Type a value";
 		picker
 	} else {
@@ -1240,6 +1250,7 @@ fn value_picker(writing: Writing, slot: Slot, clause: &Clause) -> Element {
 
 	if !many {
 		value.value = clause.values.first().cloned().unwrap_or_default();
+
 		if value.typed == Typed::Custom {
 			value.typed = Typed::Live;
 		}
@@ -1283,6 +1294,7 @@ fn well(text: &str, problem: Option<&Problem>, wash: Option<std::ops::Range<usiz
 				.background(STOPPED),
 			]
 		}
+
 		(_, Some(range)) => {
 			vec![
 				TextSpan::new(&text[..range.start]),
@@ -1292,6 +1304,7 @@ fn well(text: &str, problem: Option<&Problem>, wash: Option<std::ops::Range<usiz
 		}
 		_ => vec![TextSpan::new(text)],
 	};
+
 	let mut well = View()
 		.class(
 			"flex-row items-start gap-3 rounded-[10px] border border-[var(--admin-line)] \
@@ -1320,6 +1333,7 @@ fn well(text: &str, problem: Option<&Problem>, wash: Option<std::ops::Range<usiz
 fn copy(text: &str) -> Element {
 	let workings = crate::workings::Workings::current();
 	let copied = workings.is_some_and(|workings| workings.copied(text));
+
 	let button = Button(if copied { "Copied" } else { "Copy" })
 		.aria_label("Copy the condition")
 		.class(
@@ -1392,6 +1406,7 @@ fn people(writing: Writing, draft: &Draft, fields: &AudienceFields) -> Element {
 		(Err(_), Some(error)) => {
 			column.child(error.class("text-xs font-semibold").class(Tone::Bad.text()))
 		}
+
 		(Err(_), None) => column,
 	}
 }
@@ -1471,6 +1486,7 @@ fn meter(estimate: &Estimate) -> Element {
 /// What the card says to who may only read: who it goes to, in words.
 fn read_only(fields: &AudienceFields) -> Vec<Element> {
 	let mut out = Vec::new();
+
 	let words = match fields.kind {
 		None => "No audience yet.".to_owned(),
 		Some(AudienceKind::Everyone) => "Everyone.".to_owned(),
@@ -1497,6 +1513,7 @@ fn read_only(fields: &AudienceFields) -> Vec<Element> {
 			)
 		}
 	};
+
 	out.push(Text(words).class(style::BODY).test_id("audience-words"));
 
 	if fields.kind == Some(AudienceKind::Everyone) {

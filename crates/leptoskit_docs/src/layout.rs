@@ -65,6 +65,7 @@ pub(crate) fn page(page: Page<'_>) -> String {
 	} else {
 		site.title.as_str()
 	};
+
 	let breadcrumb = breadcrumb(summary, output, &root, home);
 	// The docs home opens with its own hero, so it has no contents box.
 	let contents_box = (output != "index.html")
@@ -79,6 +80,7 @@ pub(crate) fn page(page: Page<'_>) -> String {
 	let tools = (output != "index.html")
 		.then(|| page_tools(source, &root))
 		.flatten();
+
 	let page_head = (breadcrumb.is_some() || tools.is_some()).then(|| {
 		html::div()
 			.class("lk-page-head")
@@ -122,6 +124,7 @@ pub(crate) fn page(page: Page<'_>) -> String {
 											} else {
 												"Source code"
 											};
+
 											html::a()
 												.attr("href", repository)
 												.attr("aria-label", format!("{name}, external"))
@@ -614,6 +617,7 @@ fn breadcrumb(summary: &Summary, current: &str, root: &str, home: &str) -> Optio
 	// The part the page sits in.
 	let mut part: Option<&str> = None;
 	let mut trail: Vec<(&str, Option<String>)> = Vec::new();
+
 	for item in &summary.items {
 		match item {
 			SummaryItem::Part(title) => part = Some(title.as_str()),
@@ -646,9 +650,11 @@ fn breadcrumb(summary: &Summary, current: &str, root: &str, home: &str) -> Optio
 	if let Some(part_title) = part {
 		items.push(html::li().child(html::span().class("lk-crumb-part").text(part_title)));
 	}
+
 	// Omit the leaf itself when it matches the page `<h1>` right below it, or
 	// include ancestors as clickable links and the current chapter as current.
 	let last = trail.len().saturating_sub(1);
+
 	for (index, (title, href)) in trail.into_iter().enumerate() {
 		if index == last {
 			items.push(
@@ -688,14 +694,17 @@ fn find_trail<'a>(
 	let output = chapter.path.as_deref().map(output_path);
 	let matched = output.as_deref() == Some(current);
 	trail.push((chapter.title.as_str(), output));
+
 	if matched {
 		return true;
 	}
+
 	for child in &chapter.children {
 		if find_trail(child, current, trail) {
 			return true;
 		}
 	}
+
 	trail.pop();
 	false
 }
@@ -704,6 +713,7 @@ fn find_trail<'a>(
 fn part_of<'s>(summary: &'s Summary, output: &str) -> Option<&'s str> {
 	let mut part = None;
 	let mut trail = Vec::new();
+
 	for item in &summary.items {
 		match item {
 			SummaryItem::Part(title) => part = Some(title.as_str()),
@@ -715,6 +725,7 @@ fn part_of<'s>(summary: &'s Summary, output: &str) -> Option<&'s str> {
 			}
 		}
 	}
+
 	None
 }
 
@@ -735,6 +746,7 @@ fn pager(
 				Some(part) if Some(part) != here => format!("{direction} \u{b7} {part}"),
 				_ => direction.to_owned(),
 			};
+
 			html::a()
 				.attr("href", format!("{root}{}", neighbour.output))
 				.class(class)
@@ -917,6 +929,7 @@ fn navigation(summary: &Summary, current: &str, root: &str) -> HtmlNode {
 				.class("lk-nav-list")
 				.children(std::mem::take(chapters))
 		});
+
 		match (part.take(), list) {
 			(Some((id, title)), Some(list)) => {
 				let list_id = format!("{id}-list");
@@ -1133,25 +1146,31 @@ fn open_graph(property: &'static str, content: impl Into<String>) -> HtmlElement
 fn label(text: &str, class: &'static str) -> HtmlElement {
 	let mut nodes = Vec::new();
 	let mut plain = String::new();
+
 	for (index, word) in text.split(' ').enumerate() {
 		if index > 0 {
 			plain.push(' ');
 		}
+
 		let compound = word
 			.char_indices()
 			.any(|(at, c)| c == '-' && at > 0 && at + 1 < word.len());
+
 		if compound {
 			if !plain.is_empty() {
 				nodes.push(HtmlNode::text(std::mem::take(&mut plain)));
 			}
+
 			nodes.push(html::span().class("lk-whole").text(word).into());
 		} else {
 			plain.push_str(word);
 		}
 	}
+
 	if !plain.is_empty() {
 		nodes.push(HtmlNode::text(plain));
 	}
+
 	// One span around the whole label: a touch screen sets these links as
 	// flex boxes, where loose text beside a span would become items of
 	// their own and lose the spaces between them.

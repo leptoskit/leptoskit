@@ -1216,6 +1216,7 @@ fn nested_workspace_generation_uses_custom_targets_and_the_app_config() {
 		format!("{manifest}\n[[bin]]\nname = \"app\"\npath = \"backend/main.rs\"\n"),
 	)
 	.unwrap();
+
 	fs::write(
 		workspace.join("Cargo.toml"),
 		"[workspace]\nmembers = [\"crates/*\"]\nresolver = \"3\"\n",
@@ -1269,10 +1270,13 @@ fn invalid_server_selection_leaves_client_and_configuration_untouched() {
 	let original = read(root, "leptoskit.toml");
 	fs::remove_file(root.join("src/main.rs")).unwrap();
 	fs::create_dir_all(root.join("src/bin")).unwrap();
+
 	for name in ["worker", "maintenance"] {
 		fs::write(root.join(format!("src/bin/{name}.rs")), "fn main() {}\n").unwrap();
 	}
+
 	let config = LeptoskitConfig::load_from(root).unwrap();
+
 	let error = generate(
 		root,
 		&config,
@@ -1310,6 +1314,7 @@ fn explicit_backend_adds_server_feature_only_to_its_separate_package() {
 	fs::write(root.join("leptoskit.toml"), config).unwrap();
 	run(root, false);
 	assert!(root.join("src/sign_in.rs").is_file());
+
 	assert!(read(root, "Cargo.toml").contains("features = [\"server\", \"auth\"]"));
 	assert!(!read(root, "app_app/Cargo.toml").contains("\"server\""));
 }
@@ -1334,6 +1339,7 @@ fn a_shared_client_and_backend_reports_server_feature_wiring_without_enabling_it
 	)
 	.unwrap();
 	let report = run(root, false);
+
 	assert!(root.join("src/sign_in.rs").is_file());
 	assert!(read(root, "src/main.rs").contains("mod sign_in;"));
 	assert!(
@@ -1356,6 +1362,7 @@ fn explicit_static_mode_leaves_the_backend_sources_and_features_alone() {
 	let source = read(root, "src/main.rs");
 	run(root, false);
 	assert!(!root.join("src/sign_in.rs").exists());
+
 	assert_eq!(read(root, "Cargo.toml"), manifest);
 	assert_eq!(read(root, "src/main.rs"), source);
 }
@@ -1387,6 +1394,7 @@ fn unsupported_dependency_tables_fail_before_generated_files_are_written() {
 		"{error:#}"
 	);
 	assert!(!root.join("app_app/src/auth").exists());
+
 	assert_eq!(read(root, "app_app/src/lib.rs"), LIB);
 	assert!(!root.join("src/sign_in.rs").exists());
 }
@@ -1441,6 +1449,7 @@ fn the_drop_in_screens_are_mounted_by_default() {
 		routes(MOUNTED_MODE)[1].1
 	);
 	let routes_module = read(path, "app_app/src/routes.rs");
+
 	assert!(routes_module.contains("Account"), "{routes_module}");
 	assert!(
 		read(path, "app_app/Cargo.toml").contains("features = [\"auth\", \"auth-ui\", \"query\"]")
@@ -1503,6 +1512,7 @@ fn idp_mounts_the_drop_in_consent_and_device_screens() {
 	);
 	assert!(read(path, "app_app/src/routes/consent.rs").contains("Screen::new(route.request"));
 	assert!(read(path, "app_app/src/routes/device.rs").contains("DeviceCode::new(route.user_code"));
+
 	assert!(
 		read(path, "app_app/Cargo.toml")
 			.contains("features = [\"auth\", \"auth-ui\", \"query\", \"idp\"]")
@@ -1612,6 +1622,7 @@ fn every_mode_says_what_it_adds() {
 		"the organization screens"
 	);
 	assert!(organizations.covers(MOUNTED_MODE) && !MOUNTED_MODE.covers(organizations));
+
 	assert_eq!(Mode::ALL.len(), 16);
 	assert!(Mode::ALL.contains(&MOUNTED_MODE) && Mode::ALL.contains(&IDP));
 	assert!(Mode::ALL.contains(&organizations));
@@ -1698,6 +1709,7 @@ fn organizations_mount_the_switcher_the_organization_page_and_join() {
 	let routes_module = read(path, "app_app/src/routes.rs");
 	assert!(routes_module.contains("Join"), "{routes_module}");
 	assert!(routes_module.contains("Setup"), "{routes_module}");
+
 	assert!(routes_module.contains("Organization"), "{routes_module}");
 
 	let again = mount(path, false);

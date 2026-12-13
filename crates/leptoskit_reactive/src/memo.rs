@@ -95,6 +95,7 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 			let mut meta = self.meta.lock();
 			std::mem::take(&mut meta.sources)
 		};
+
 		for source in old_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
@@ -119,6 +120,7 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 			if changed {
 				*slot = Some(next);
 			}
+
 			changed
 		};
 
@@ -168,9 +170,11 @@ impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
 			if meta.state == MemoState::Dirty {
 				return;
 			}
+
 			meta.state = MemoState::Dirty;
 			meta.subscribers.snapshot_live()
 		};
+
 		for sub in subs {
 			sub.mark_check();
 		}
@@ -182,9 +186,11 @@ impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
 			if meta.state != MemoState::Clean {
 				return;
 			}
+
 			meta.state = MemoState::Check;
 			meta.subscribers.snapshot_live()
 		};
+
 		for sub in subs {
 			sub.mark_check();
 		}
@@ -192,6 +198,7 @@ impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
 
 	fn mark_subscribers_check(&self) {
 		let subs = self.meta.lock().subscribers.snapshot_live();
+
 		for sub in subs {
 			sub.mark_check();
 		}
@@ -242,6 +249,7 @@ impl<T: PartialEq + Send + Sync + 'static> Source for MemoInner<T> {
 impl<T: PartialEq + Send + Sync + 'static> Subscriber for MemoInner<T> {
 	fn add_source(&self, source: AnySource) {
 		let mut meta = self.meta.lock();
+
 		if !meta.sources.iter().any(|existing| existing == &source) {
 			meta.sources.push(source);
 		}

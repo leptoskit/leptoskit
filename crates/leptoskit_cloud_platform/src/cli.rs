@@ -155,6 +155,7 @@ impl Cli {
 			unreachable!("config-free subcommands return above");
 		};
 		let config = PlatformConfig::parse(&std::fs::read_to_string(config)?)?;
+
 		match &self.command {
 			Operation::Check { .. } => Ok("configuration valid\n".into()),
 			Operation::PlanSummary { .. } => summary(&config),
@@ -193,6 +194,7 @@ impl Cli {
 				if *dry_run {
 					let mut runner = crate::up::DryRunRunner::default();
 					let mut transcript = crate::up::execute(&config, &options, &mut runner)?;
+
 					for (program, args, cwd) in runner.commands {
 						match cwd {
 							Some(dir) => {
@@ -208,6 +210,7 @@ impl Cli {
 							}
 						}
 					}
+
 					Ok(transcript)
 				} else {
 					let mut runner = crate::up::SystemRunner;
@@ -245,6 +248,7 @@ impl Cli {
 						"cluster verification failed:\n{rendered}"
 					)));
 				}
+
 				Ok(rendered)
 			}
 			Operation::Catalogue | Operation::CostModel { .. } => {
@@ -265,16 +269,20 @@ fn summary(config: &PlatformConfig) -> Result<String, PlatformError> {
 	] {
 		writeln!(output, "Add-on {name}: {version}")?;
 	}
+
 	if matches!(config.registry, crate::config::Registry::Zot { .. }) {
 		writeln!(output, "Add-on zot (edge cluster): {}", config.addons.zot)?;
 	}
+
 	writeln!(
 		output,
 		"Connector cloudflared: 2026.11.0 (tunnel mode only)"
 	)?;
+
 	for (region, entry) in &config.regions {
 		for (name, cluster) in &entry.clusters {
 			let machines = crate::topology::machines(cluster, None)?;
+
 			for machine in &machines {
 				writeln!(
 					output,
@@ -289,6 +297,7 @@ fn summary(config: &PlatformConfig) -> Result<String, PlatformError> {
 					}
 				)?;
 			}
+
 			if machines
 				.iter()
 				.filter(|m| m.node.role() == Role::Server)
@@ -318,6 +327,7 @@ fn summary(config: &PlatformConfig) -> Result<String, PlatformError> {
 			)?;
 		}
 	}
+
 	writeln!(
 		output,
 		"Edge DNS and Cloudflare resources are created only for the default-region edge cluster. \
@@ -361,6 +371,7 @@ fn write_files(root: &Path, phase: &str, files: &Generated) -> Result<String, Pl
 
 fn checked_path(root: &Path, relative: &str) -> Result<PathBuf, PlatformError> {
 	let mut path = root.to_owned();
+
 	for component in Path::new(relative).components() {
 		let Component::Normal(component) = component else {
 			return Err(PlatformError::Invalid(
@@ -368,6 +379,7 @@ fn checked_path(root: &Path, relative: &str) -> Result<PathBuf, PlatformError> {
 			));
 		};
 		path.push(component);
+
 		if let Ok(metadata) = std::fs::symlink_metadata(&path) {
 			require(
 				!metadata.file_type().is_symlink(),
@@ -375,6 +387,7 @@ fn checked_path(root: &Path, relative: &str) -> Result<PathBuf, PlatformError> {
 			)?;
 		}
 	}
+
 	Ok(path)
 }
 
@@ -385,6 +398,7 @@ fn write_owned(root: &Path, phase: &str, files: &Generated) -> Result<String, Pl
 	} else {
 		Ownership::new()
 	};
+
 	let mut journal = previous.clone();
 	let mut changes = Vec::new();
 	// Preflight every file before mutating anything. A matching foreign file
@@ -396,6 +410,7 @@ fn write_owned(root: &Path, phase: &str, files: &Generated) -> Result<String, Pl
 		} else {
 			None
 		};
+
 		if let Some(current) = &current {
 			require(
 				previous
@@ -404,25 +419,33 @@ fn write_owned(root: &Path, phase: &str, files: &Generated) -> Result<String, Pl
 				"refusing to overwrite a foreign or locally modified file",
 			)?;
 		}
+
 		if current.as_ref() != Some(content) {
 			changes.push(name.clone());
 		}
+
 		let versions = journal.entry(name.clone()).or_default();
+
 		if !versions.contains(content) {
 			versions.push(content.clone());
 		}
 	}
+
 	// Journal both old and intended contents before writing. After interruption
 	// a retry recognizes either state instead of treating its own files as
 	// foreign.
 	atomic_write(&manifest, &serde_json::to_vec_pretty(&journal)?)?;
+
 	for name in &changes {
 		let path = checked_path(root, name)?;
+
 		if let Some(parent) = path.parent() {
 			std::fs::create_dir_all(parent)?;
 		}
+
 		atomic_write(&path, files[name].as_bytes())?;
 	}
+
 	let final_manifest: Ownership = journal
 		.into_iter()
 		.map(|(name, versions)| {

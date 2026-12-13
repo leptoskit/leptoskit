@@ -72,10 +72,12 @@ pub(crate) fn projects(states: &[ProjectState], now: u64) -> Vec<model::ProjectC
 fn health(state: &ProjectState) -> (Tone, String) {
 	let (tone, word) = match state.health() {
 		Some(operation) if operation.phase == Phase::Succeeded => (Tone::Good, "Healthy"),
+
 		Some(operation) if operation.phase == Phase::Failed => (Tone::Bad, "Unhealthy"),
 		Some(_) => (Tone::Warn, "Check interrupted"),
 		None => (Tone::Info, "Not checked"),
 	};
+
 	(tone, word.to_owned())
 }
 
@@ -83,6 +85,7 @@ fn health(state: &ProjectState) -> (Tone, String) {
 /// [`health_screen`] draws it.
 pub(crate) fn project(state: &ProjectState, tab: Tab, context: &Context<'_>) -> project::Project {
 	let id = &state.project.id;
+
 	let (body, drawers) = match tab {
 		Tab::Overview => overview(state, context),
 		Tab::Changes => changes(state, context),
@@ -309,6 +312,7 @@ fn changes(state: &ProjectState, context: &Context<'_>) -> TabBody {
 			"The plan from {} was applied. Plan again to see what's changed since.",
 			ago(plan.operation.updated, now)
 		)),
+
 		Some(plan) if plan.changes.is_empty() => project::Plan::Clean,
 		Some(plan) => {
 			let count = |verb: &str| {
@@ -376,8 +380,10 @@ fn changes(state: &ProjectState, context: &Context<'_>) -> TabBody {
 	let pending = plan
 		.as_ref()
 		.filter(|plan| !plan.consumed && !plan.changes.is_empty());
+
 	let apply = match pending {
 		None => project::Apply::None,
+
 		Some(plan) if plan.changes.iter().any(super::Change::blocked) => project::Apply::Blocked,
 		Some(plan) => {
 			let count = plan.changes.len();
@@ -583,9 +589,11 @@ fn backups(state: &ProjectState, now: u64, simulated: bool) -> TabBody {
 				max_age_hours: backups.max_age_hours.into(),
 			}
 		}
+
 		Ok(_) => project::Schedule::Off,
 		Err(_) => project::Schedule::Unknown,
 	};
+
 	let last = match state.backup() {
 		Some(operation) => {
 			let (tone, word) = phase_word(operation.phase);
@@ -682,6 +690,7 @@ pub(crate) fn operation(state: &ProjectState, operation: &Operation, now: u64) -
 			duration(operation.updated.saturating_sub(operation.created))
 		)
 	};
+
 	let (tone, word) = phase_word(operation.phase);
 
 	model::Operation {

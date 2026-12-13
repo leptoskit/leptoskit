@@ -66,9 +66,11 @@ impl SeenBits {
 					*mask |= 1u64 << idx;
 				} else {
 					let mut v = vec![false; idx + 1];
+
 					for (bit, slot) in v.iter_mut().enumerate().take(64) {
 						*slot = ((*mask >> bit) & 1) != 0;
 					}
+
 					v[idx] = true;
 					*self = Self::Heap(v);
 				}
@@ -77,6 +79,7 @@ impl SeenBits {
 				if idx >= v.len() {
 					v.resize(idx + 1, false);
 				}
+
 				v[idx] = true;
 			}
 		}
@@ -101,6 +104,7 @@ impl SeenBits {
 				};
 				*mask == expected
 			}
+
 			Self::Heap(v) => v.len() >= field_count && v[..field_count].iter().all(|&b| b),
 		}
 	}
@@ -132,6 +136,7 @@ struct ColSerializer<'a> {
 impl ColSerializer<'_> {
 	fn push_dyn(self, dyn_val: DynValue) {
 		self.col.promote_to_dyn();
+
 		if let Column::Dyn(v) = self.col {
 			v.push(dyn_val);
 		}
@@ -145,9 +150,11 @@ impl ColSerializer<'_> {
 				vals.push(v);
 				*self.col = Column::Uint { kind, vals };
 			}
+
 			Column::Uint { kind: k, vals } if *k == kind => {
 				vals.push(v);
 			}
+
 			Column::Uint { kind: k, vals } if *k != UintKind::Char && kind != UintKind::Char => {
 				*k = UintKind::U64;
 				vals.push(v);
@@ -168,9 +175,11 @@ impl ColSerializer<'_> {
 				vals.push(v);
 				*self.col = Column::Int { kind, vals };
 			}
+
 			Column::Int { kind: k, vals } if *k == kind => {
 				vals.push(v);
 			}
+
 			Column::Int { kind: k, vals } => {
 				*k = IntKind::I64;
 				vals.push(v);
@@ -207,6 +216,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::Bool(vec) => vec.push(v),
 			_ => self.push_dyn(DynValue::Bool(v)),
 		}
+
 		Ok(())
 	}
 
@@ -221,6 +231,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::I8(vec) => vec.push(v as u8),
 			_ => self.push_dyn(DynValue::I64(i64::from(v))),
 		}
+
 		Ok(())
 	}
 
@@ -252,6 +263,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::I128(vec) => vec.push(v),
 			_ => self.push_dyn(DynValue::I128(v)),
 		}
+
 		Ok(())
 	}
 
@@ -266,6 +278,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::U8(vec) => vec.push(v),
 			_ => self.push_dyn(DynValue::U64(u64::from(v))),
 		}
+
 		Ok(())
 	}
 
@@ -297,6 +310,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::U128(vec) => vec.push(v),
 			_ => self.push_dyn(DynValue::U128(v)),
 		}
+
 		Ok(())
 	}
 
@@ -311,6 +325,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::F32(vec) => vec.push(v),
 			_ => self.push_dyn(DynValue::F32(v)),
 		}
+
 		Ok(())
 	}
 
@@ -325,6 +340,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::F64(vec) => vec.push(v),
 			_ => self.push_dyn(DynValue::F64(v)),
 		}
+
 		Ok(())
 	}
 
@@ -348,6 +364,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::Str(arena) => arena.push(v),
 			_ => self.push_dyn(DynValue::Str(v.to_owned())),
 		}
+
 		Ok(())
 	}
 
@@ -361,6 +378,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::Bytes(arena) => arena.push(v),
 			_ => self.push_dyn(DynValue::Bytes(v.to_vec())),
 		}
+
 		Ok(())
 	}
 
@@ -378,6 +396,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::Option { present, .. } => present.push(false),
 			_ => self.push_dyn(DynValue::Null),
 		}
+
 		Ok(())
 	}
 
@@ -424,6 +443,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 			Column::Unit(n) => *n += 1,
 			_ => self.push_dyn(DynValue::Null),
 		}
+
 		Ok(())
 	}
 
@@ -458,6 +478,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 						e.slots.push(slot as u64);
 						return Ok(());
 					}
+
 					self.push_dyn(DynValue::Enum {
 						index: variant_index,
 						name: variant.to_owned(),
@@ -465,6 +486,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 					});
 					return Ok(());
 				}
+
 				let slot = e.variants.len();
 				e.variants.push(VariantCol {
 					index: variant_index,
@@ -479,6 +501,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 				payload: Box::new(DynValue::Null),
 			}),
 		}
+
 		Ok(())
 	}
 
@@ -528,6 +551,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 							cap_hint: 1,
 						});
 					}
+
 					let tmp = serialize_to_column(value, self.human_readable)?;
 					let mut cur = ColCursor::for_col(&tmp);
 					self.push_dyn(DynValue::Enum {
@@ -537,6 +561,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 					});
 					return Ok(());
 				}
+
 				let mut inner = Column::Empty;
 				value.serialize(ColSerializer {
 					col: &mut inner,
@@ -567,12 +592,14 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 
 	fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq> {
 		let elem_hint = len.unwrap_or(1).max(1);
+
 		if matches!(self.col, Column::Empty) {
 			*self.col = Column::Seq {
 				lens: Vec::with_capacity(self.cap_hint),
 				elem: Box::new(Column::Empty),
 			};
 		}
+
 		match self.col {
 			Column::Seq { lens, elem } => Ok(SeqSer {
 				target: SeqTarget::Col { lens, elem },
@@ -617,6 +644,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 				index: 0,
 				dyn_items: None,
 			}),
+
 			_ => {
 				self.col.promote_to_dyn();
 				Ok(TupleSer {
@@ -690,6 +718,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 						dyn_fallback: Some((variant_index, variant.to_owned(), Vec::new())),
 					});
 				}
+
 				let slot = e.variants.len();
 				e.variants.push(VariantCol {
 					index: variant_index,
@@ -720,6 +749,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 
 	fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap> {
 		let entry_hint = len.unwrap_or(1).max(1);
+
 		match self.col {
 			Column::Empty => {
 				*self.col = Column::Map {
@@ -761,12 +791,14 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 	#[inline]
 	fn serialize_struct(self, _name: &'static str, len: usize) -> Result<Self::SerializeStruct> {
 		let is_first = matches!(self.col, Column::Empty);
+
 		if is_first {
 			*self.col = Column::Struct(StructCol {
 				rows: 0,
 				fields: Vec::with_capacity(len),
 			});
 		}
+
 		match self.col {
 			Column::Struct(s) => {
 				let field_count = s.fields.len();
@@ -780,6 +812,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 					} else {
 						SeenBits::new(field_count)
 					},
+
 					is_first,
 				})
 			}
@@ -849,6 +882,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 							dyn_fallback: None,
 						});
 					}
+
 					self.col.promote_to_dyn();
 					return Ok(StructVariantSer {
 						col: self.col,
@@ -861,6 +895,7 @@ impl<'a> ser::Serializer for ColSerializer<'a> {
 						dyn_fallback: Some((variant_index, variant.to_owned(), Vec::new())),
 					});
 				}
+
 				let slot = e.variants.len();
 				e.variants.push(VariantCol {
 					index: variant_index,
@@ -955,6 +990,7 @@ impl ser::SerializeSeq for SeqSer<'_> {
 				}
 			}
 		}
+
 		Ok(())
 	}
 }
@@ -977,8 +1013,10 @@ impl ser::SerializeTuple for TupleSer<'_> {
 			let tmp = serialize_to_column(value, self.human_readable)?;
 			let mut cur = ColCursor::for_col(&tmp);
 			items.push(extract_dyn_row(&tmp, &mut cur));
+
 			return Ok(());
 		}
+
 		if let Column::Tuple { elems, .. } = self.col {
 			value.serialize(ColSerializer {
 				col: &mut elems[self.index],
@@ -987,6 +1025,7 @@ impl ser::SerializeTuple for TupleSer<'_> {
 			})?;
 			self.index += 1;
 		}
+
 		Ok(())
 	}
 
@@ -995,11 +1034,14 @@ impl ser::SerializeTuple for TupleSer<'_> {
 			if let Column::Dyn(v) = self.col {
 				v.push(DynValue::Seq(items));
 			}
+
 			return Ok(());
 		}
+
 		if let Column::Tuple { rows, .. } = self.col {
 			*rows += 1;
 		}
+
 		Ok(())
 	}
 }
@@ -1034,8 +1076,10 @@ impl ser::SerializeTupleVariant for TupleVariantSer<'_> {
 			let tmp = serialize_to_column(value, self.human_readable)?;
 			let mut cur = ColCursor::for_col(&tmp);
 			items.push(extract_dyn_row(&tmp, &mut cur));
+
 			return Ok(());
 		}
+
 		if let Column::Enum(e) = self.col
 			&& let VariantPayloadCol::Tuple(cols) = &mut e.variants[self.slot].payload
 		{
@@ -1044,6 +1088,7 @@ impl ser::SerializeTupleVariant for TupleVariantSer<'_> {
 				human_readable: self.human_readable,
 				cap_hint: 1,
 			})?;
+
 			self.field_idx += 1;
 		}
 		Ok(())
@@ -1081,8 +1126,10 @@ impl ser::SerializeMap for MapSer<'_> {
 			let tmp = serialize_to_column(key, self.human_readable)?;
 			let mut cur = ColCursor::for_col(&tmp);
 			self.pending_key = Some(extract_dyn_row(&tmp, &mut cur));
+
 			return Ok(());
 		}
+
 		if let Column::Map { keys, .. } = self.col {
 			let hint = if self.count == 0 { self.entry_hint } else { 1 };
 			key.serialize(ColSerializer {
@@ -1091,6 +1138,7 @@ impl ser::SerializeMap for MapSer<'_> {
 				cap_hint: hint,
 			})?;
 		}
+
 		Ok(())
 	}
 
@@ -1100,10 +1148,13 @@ impl ser::SerializeMap for MapSer<'_> {
 			let mut cur = ColCursor::for_col(&tmp);
 			let k = self.pending_key.take().unwrap_or(DynValue::Null);
 			entries.push((k, extract_dyn_row(&tmp, &mut cur)));
+
 			return Ok(());
 		}
+
 		if let Column::Map { values, .. } = self.col {
 			let hint = if self.count == 0 { self.entry_hint } else { 1 };
+
 			value.serialize(ColSerializer {
 				col: values,
 				human_readable: self.human_readable,
@@ -1111,6 +1162,7 @@ impl ser::SerializeMap for MapSer<'_> {
 			})?;
 			self.count += 1;
 		}
+
 		Ok(())
 	}
 
@@ -1119,11 +1171,14 @@ impl ser::SerializeMap for MapSer<'_> {
 			if let Column::Dyn(v) = self.col {
 				v.push(DynValue::Map(entries));
 			}
+
 			return Ok(());
 		}
+
 		if let Column::Map { lens, .. } = self.col {
 			lens.push(self.count);
 		}
+
 		Ok(())
 	}
 }
@@ -1132,10 +1187,12 @@ impl ser::SerializeMap for MapSer<'_> {
 fn find_field_idx(fields: &[FieldCol], cursor: &mut usize, key: &'static str) -> Option<usize> {
 	// Fast path (99.99% of Rust structs): fields arrive in exact declaration order.
 	let c = *cursor;
+
 	if let Some(f) = fields.get(c)
 		&& (f.name.as_ptr() == key.as_ptr() || f.name.as_ref() == key)
 	{
 		*cursor = c + 1;
+
 		return Some(c);
 	}
 	let found = fields
@@ -1175,12 +1232,14 @@ fn struct_push_field<T: Serialize + ?Sized>(
 		});
 		state.seen.mark(idx);
 		*state.cursor = idx + 1;
+
 		return Ok(());
 	}
 
 	if let Some(idx) = find_field_idx(&s.fields, state.cursor, key) {
 		state.seen.mark(idx);
 		let field = &mut s.fields[idx];
+
 		if let Some(pres) = &mut field.present {
 			pres.push(true);
 		}
@@ -1230,8 +1289,10 @@ fn struct_skip_field(
 		});
 		seen.mark(idx);
 		*cursor = idx + 1;
+
 		return;
 	}
+
 	if let Some(idx) = find_field_idx(&s.fields, cursor, key) {
 		seen.mark(idx);
 		let field = &mut s.fields[idx];
@@ -1260,6 +1321,7 @@ fn struct_finish_row(s: &mut StructCol, seen: &SeenBits, is_first: bool) {
 			}
 		}
 	}
+
 	s.rows += 1;
 }
 
@@ -1326,6 +1388,7 @@ impl ser::SerializeStruct for StructSer<'_> {
 				key,
 			);
 		}
+
 		Ok(())
 	}
 
@@ -1339,6 +1402,7 @@ impl ser::SerializeStruct for StructSer<'_> {
 				}
 			}
 		}
+
 		Ok(())
 	}
 }
@@ -1371,8 +1435,10 @@ impl ser::SerializeStructVariant for StructVariantSer<'_> {
 				DynValue::Str(key.to_owned()),
 				extract_dyn_row(&tmp, &mut cur),
 			));
+
 			return Ok(());
 		}
+
 		if let Column::Enum(e) = self.col
 			&& let VariantPayloadCol::Struct(s) = &mut e.variants[self.slot].payload
 		{
@@ -1396,6 +1462,7 @@ impl ser::SerializeStructVariant for StructVariantSer<'_> {
 		if self.dyn_fallback.is_some() {
 			return Ok(());
 		}
+
 		if let Column::Enum(e) = self.col
 			&& let VariantPayloadCol::Struct(s) = &mut e.variants[self.slot].payload
 		{
@@ -1421,8 +1488,10 @@ impl ser::SerializeStructVariant for StructVariantSer<'_> {
 					payload: Box::new(DynValue::Map(entries)),
 				});
 			}
+
 			return Ok(());
 		}
+
 		if let Column::Enum(e) = self.col
 			&& let VariantPayloadCol::Struct(s) = &mut e.variants[self.slot].payload
 		{
@@ -1455,6 +1524,7 @@ fn push_json_value(col: &mut Column, value: &serde_json::Value, cap_hint: usize)
 
 	if let Column::Dyn(v) = col {
 		v.push(DynValue::from_json(value));
+
 		return;
 	}
 
@@ -1481,17 +1551,20 @@ fn push_json_value(col: &mut Column, value: &serde_json::Value, cap_hint: usize)
 				};
 			}
 		}
+
 		return;
 	}
 
 	if let Column::Option { present, inner } = col {
 		present.push(true);
 		push_json_value(inner, value, 1);
+
 		return;
 	}
 
 	match value {
 		Value::Null => unreachable!(),
+
 		Value::Bool(b) => match col {
 			Column::Empty => {
 				let mut v = Vec::with_capacity(cap_hint);
@@ -1501,7 +1574,9 @@ fn push_json_value(col: &mut Column, value: &serde_json::Value, cap_hint: usize)
 			Column::Bool(v) => v.push(*b),
 			_ => push_json_dyn(col, value),
 		},
+
 		Value::Number(num) => push_json_number(col, num, cap_hint),
+
 		Value::String(s) => match col {
 			Column::Empty => {
 				let mut arena = StrArena::with_capacity(cap_hint, cap_hint.saturating_mul(16));
@@ -1511,6 +1586,7 @@ fn push_json_value(col: &mut Column, value: &serde_json::Value, cap_hint: usize)
 			Column::Str(arena) => arena.push(s),
 			_ => push_json_dyn(col, value),
 		},
+
 		Value::Array(items) => push_json_array(col, items, cap_hint),
 		Value::Object(map) => push_json_object(col, map, cap_hint),
 	}
@@ -1519,6 +1595,7 @@ fn push_json_value(col: &mut Column, value: &serde_json::Value, cap_hint: usize)
 #[cfg(feature = "json")]
 fn push_json_dyn(col: &mut Column, value: &serde_json::Value) {
 	col.promote_to_dyn();
+
 	if let Column::Dyn(v) = col {
 		v.push(DynValue::from_json(value));
 	}
@@ -1537,7 +1614,9 @@ fn push_json_number(col: &mut Column, num: &serde_json::Number, cap_hint: usize)
 				};
 			}
 			Column::Int { vals, .. } => vals.push(i),
+
 			Column::Uint { vals, .. } if i >= 0 => vals.push(i as u64),
+
 			Column::Uint { vals, .. } if vals.iter().all(|&u| i64::try_from(u).is_ok()) => {
 				let mut signed: Vec<i64> = vals.iter().map(|&u| u as i64).collect();
 				signed.push(i);
@@ -1546,11 +1625,14 @@ fn push_json_number(col: &mut Column, num: &serde_json::Number, cap_hint: usize)
 					vals: signed,
 				};
 			}
+
 			Column::F64(vals) if (-MAX_SAFE_F64_INT..=MAX_SAFE_F64_INT).contains(&i) => {
 				vals.push(i as f64);
 			}
+
 			_ => push_json_dyn(col, &serde_json::Value::Number(num.clone())),
 		}
+
 		return;
 	}
 
@@ -1565,6 +1647,7 @@ fn push_json_number(col: &mut Column, num: &serde_json::Number, cap_hint: usize)
 				};
 			}
 			Column::Uint { vals, .. } => vals.push(u),
+
 			Column::Int { vals, .. } if vals.iter().all(|&x| x >= 0) => {
 				let mut unsigned: Vec<u64> = vals.iter().map(|&x| x as u64).collect();
 				unsigned.push(u);
@@ -1573,12 +1656,15 @@ fn push_json_number(col: &mut Column, num: &serde_json::Number, cap_hint: usize)
 					vals: unsigned,
 				};
 			}
+
 			_ => push_json_dyn(col, &serde_json::Value::Number(num.clone())),
 		}
+
 		return;
 	}
 
 	let f = num.as_f64().unwrap_or(0.0);
+
 	match col {
 		Column::Empty => {
 			let mut vals = Vec::with_capacity(cap_hint);
@@ -1595,11 +1681,13 @@ fn push_json_number(col: &mut Column, num: &serde_json::Number, cap_hint: usize)
 			floats.push(f);
 			*col = Column::F64(floats);
 		}
+
 		Column::Uint { vals, .. } if vals.iter().all(|&x| x <= MAX_SAFE_F64_INT as u64) => {
 			let mut floats: Vec<f64> = vals.iter().map(|&x| x as f64).collect();
 			floats.push(f);
 			*col = Column::F64(floats);
 		}
+
 		_ => push_json_dyn(col, &serde_json::Value::Number(num.clone())),
 	}
 }
@@ -1610,6 +1698,7 @@ fn push_json_array(col: &mut Column, items: &[serde_json::Value], cap_hint: usiz
 		let mut lens = Vec::with_capacity(cap_hint);
 		lens.push(items.len() as u64);
 		let mut elem = Column::Empty;
+
 		for item in items {
 			push_json_value(&mut elem, item, items.len().max(1));
 		}
@@ -1617,15 +1706,20 @@ fn push_json_array(col: &mut Column, items: &[serde_json::Value], cap_hint: usiz
 			lens,
 			elem: Box::new(elem),
 		};
+
 		return;
 	}
+
 	if let Column::Seq { lens, elem } = col {
 		lens.push(items.len() as u64);
+
 		for item in items {
 			push_json_value(elem, item, 1);
 		}
+
 		return;
 	}
+
 	push_json_dyn(col, &serde_json::Value::Array(items.to_vec()));
 }
 
@@ -1638,12 +1732,16 @@ fn push_json_object(
 	if matches!(col, Column::Empty) {
 		if map.len() > MAX_JSON_STRUCT_FIELDS {
 			push_json_dyn(col, &serde_json::Value::Object(map.clone()));
+
 			return;
 		}
+
 		let mut fields = Vec::with_capacity(map.len());
+
 		for (k, v) in map {
 			let mut fcol = Column::Empty;
 			push_json_value(&mut fcol, v, cap_hint);
+
 			fields.push(FieldCol {
 				name: Cow::Owned(k.clone()),
 				present: None,
@@ -1651,24 +1749,29 @@ fn push_json_object(
 			});
 		}
 		*col = Column::Struct(StructCol { rows: 1, fields });
+
 		return;
 	}
 
 	if let Column::Struct(s) = col {
 		// Guard against pathological arrays of dynamic maps with disjoint random keys.
 		let mut new_keys = 0usize;
+
 		for k in map.keys() {
 			if !s.fields.iter().any(|f| f.name.as_ref() == k.as_str()) {
 				new_keys += 1;
 			}
 		}
+
 		if s.fields.len() + new_keys > MAX_JSON_STRUCT_FIELDS {
 			push_json_dyn(col, &serde_json::Value::Object(map.clone()));
+
 			return;
 		}
 
 		let mut seen = SeenBits::new(s.fields.len() + new_keys);
 		let mut cursor = 0usize;
+
 		for (k, v) in map {
 			let found = if let Some(f) = s.fields.get(cursor)
 				&& f.name.as_ref() == k.as_str()
@@ -1686,12 +1789,15 @@ fn push_json_object(
 			if let Some(idx) = found {
 				seen.mark(idx);
 				let field = &mut s.fields[idx];
+
 				if let Some(pres) = &mut field.present {
 					pres.push(true);
 				}
+
 				push_json_value(&mut field.col, v, 1);
 			} else {
 				let mut pres = vec![false; s.rows];
+
 				pres.push(true);
 				let mut fcol = Column::Empty;
 				push_json_value(&mut fcol, v, 1);
@@ -1705,7 +1811,9 @@ fn push_json_object(
 				cursor = idx + 1;
 			}
 		}
+
 		struct_finish_row(s, &seen, false);
+
 		return;
 	}
 

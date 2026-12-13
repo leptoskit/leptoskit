@@ -496,22 +496,27 @@ impl ResolvedTool {
 	pub(crate) fn to_wire_tool(&self) -> Tool {
 		let mut meta = Map::new();
 		let mut ui_meta = Map::new();
+
 		if let Some(ui) = &self.ui {
 			ui_meta.insert("resourceUri".to_owned(), Value::String(ui.clone()));
 			meta.insert("ui/resourceUri".to_owned(), Value::String(ui.clone()));
 		}
+
 		if let Some(visibility) = self.visibility.wire() {
 			ui_meta.insert("visibility".to_owned(), serde_json::json!(visibility));
 		}
+
 		if !ui_meta.is_empty() {
 			meta.insert("ui".to_owned(), Value::Object(ui_meta));
 		}
+
 		if self.task {
 			meta.insert(
 				crate::protocol::TASKS_EXTENSION_ID.to_owned(),
 				serde_json::json!({ "supported": true }),
 			);
 		}
+
 		Tool {
 			name: self.name.clone(),
 			title: self.title.clone(),
@@ -655,16 +660,21 @@ pub(crate) fn collect_rpc_tools(policy: &RpcExposurePolicy<'_>) -> Vec<ResolvedT
 		.collect();
 
 	let mut tools = Vec::new();
+
 	for descriptor in inventory::iter::<ApiFnDescriptor>() {
 		if !descriptor.rpc_operation || descriptor.service != policy.service {
 			continue;
 		}
+
 		let overlay = overlays.get(descriptor.name).copied();
+
 		if !should_expose_rpc(descriptor, overlay, policy) {
 			continue;
 		}
+
 		tools.push(build_rpc_tool(descriptor, overlay, policy));
 	}
+
 	tools
 }
 
@@ -676,16 +686,20 @@ fn should_expose_rpc(
 	if overlay.is_some_and(|item| item.hidden) {
 		return false;
 	}
+
 	if policy.exclude.iter().any(|name| name == descriptor.name) {
 		return false;
 	}
+
 	// Explicit `#[mcp::tool]` always opts the operation in.
 	if overlay.is_some() {
 		return true;
 	}
+
 	if descriptor.internal {
 		return false;
 	}
+
 	if !policy.tags.is_empty()
 		&& !descriptor
 			.tags
@@ -694,6 +708,7 @@ fn should_expose_rpc(
 	{
 		return false;
 	}
+
 	match policy.expose {
 		McpExpose::Annotated => false,
 		McpExpose::Scoped => !descriptor.scopes.is_empty(),
@@ -716,6 +731,7 @@ fn build_rpc_tool(
 		.map_or_else(|| descriptor.docs.trim().to_owned(), str::to_owned);
 
 	let mut scopes: Vec<String> = descriptor.scopes.iter().map(|s| (*s).to_owned()).collect();
+
 	if let Some(ov) = overlay {
 		for extra in ov.scopes {
 			if !scopes.iter().any(|existing| existing == extra) {
@@ -761,6 +777,7 @@ fn derive_rpc_annotations(
 		ApiKind::Action | ApiKind::Call => (false, false, false, true),
 		_ => (false, false, false, false),
 	};
+
 	ToolAnnotations {
 		title,
 		read_only_hint: Some(overlay.and_then(|o| o.read_only).unwrap_or(def_ro)),
@@ -781,6 +798,7 @@ pub(crate) fn derive_review_class(
 			_ => ReviewClass::Write,
 		};
 	}
+
 	if annotations.read_only_hint == Some(true) {
 		ReviewClass::Read
 	} else if annotations.destructive_hint == Some(true) {
@@ -800,6 +818,7 @@ pub(crate) fn build_security_schemes(
 		McpAuthMode::Auto => has_idp,
 		McpAuthMode::Idp | McpAuthMode::Pat | McpAuthMode::IdpAndPat | McpAuthMode::Bearer => true,
 	};
+
 	if !requires_auth && scopes.is_empty() {
 		vec![SecurityScheme::NoAuth]
 	} else {
@@ -817,6 +836,7 @@ fn build_rpc_input_schema(descriptor: &ApiFnDescriptor) -> Value {
 	for param in descriptor.params {
 		let mut schema_val = serde_json::to_value((param.schema)(&mut generator))
 			.unwrap_or_else(|_| Value::Object(Map::new()));
+
 		if !param.docs.trim().is_empty()
 			&& let Value::Object(ref mut obj) = schema_val
 		{
@@ -824,6 +844,7 @@ fn build_rpc_input_schema(descriptor: &ApiFnDescriptor) -> Value {
 				.or_insert_with(|| Value::String(param.docs.trim().to_owned()));
 		}
 		properties.insert(param.name.to_owned(), schema_val);
+
 		if param.required {
 			required.push(Value::String(param.name.to_owned()));
 		}
@@ -832,15 +853,18 @@ fn build_rpc_input_schema(descriptor: &ApiFnDescriptor) -> Value {
 	let mut root = Map::new();
 	root.insert("type".to_owned(), Value::String("object".to_owned()));
 	root.insert("properties".to_owned(), Value::Object(properties));
+
 	if !required.is_empty() {
 		root.insert("required".to_owned(), Value::Array(required));
 	}
+
 	if !generator.definitions().is_empty() {
 		root.insert(
 			"$defs".to_owned(),
 			Value::Object(generator.definitions().clone()),
 		);
 	}
+
 	Value::Object(root)
 }
 
@@ -853,12 +877,15 @@ fn build_rpc_output_schema(descriptor: &ApiFnDescriptor) -> Value {
 		.get("type")
 		.and_then(Value::as_str)
 		.is_some_and(|ty| ty == "object");
+
 	if is_object {
 		return schema_val;
 	}
+
 	let mut props = Map::new();
 	props.insert("result".to_owned(), schema_val);
 	let mut root = Map::new();
+
 	root.insert("type".to_owned(), Value::String("object".to_owned()));
 	root.insert("properties".to_owned(), Value::Object(props));
 	root.insert(
@@ -956,6 +983,7 @@ pub fn match_uri_template(template: &str, uri: &str) -> Option<BTreeMap<String, 
 		} else {
 			let pos = rem.find(next_literal)?;
 			let val = &rem[..pos];
+
 			rem = &rem[pos..];
 			val
 		};
@@ -963,6 +991,7 @@ pub fn match_uri_template(template: &str, uri: &str) -> Option<BTreeMap<String, 
 		if value.is_empty() || value.contains('/') {
 			return None;
 		}
+
 		params.insert(var_name.to_owned(), value.to_owned());
 	}
 
@@ -977,6 +1006,7 @@ pub fn schema_for<T: JsonSchema>() -> Value {
 	let mut generator = SchemaGenerator::new(SchemaSettings::draft2020_12());
 	let mut val = serde_json::to_value(generator.root_schema_for::<T>())
 		.unwrap_or_else(|_| Value::Object(Map::new()));
+
 	if let Value::Object(ref mut obj) = val {
 		obj.remove("$schema");
 		obj.remove("title");
@@ -985,6 +1015,7 @@ pub fn schema_for<T: JsonSchema>() -> Value {
 		obj.entry("properties".to_owned())
 			.or_insert_with(|| Value::Object(Map::new()));
 	}
+
 	val
 }
 
@@ -1000,6 +1031,7 @@ pub fn decode_args<T: DeserializeOwned>(raw: Value) -> Result<T> {
 	} else {
 		raw
 	};
+
 	serde_json::from_value(normalized).map_err(|error| McpError::invalid_params(error.to_string()))
 }
 

@@ -158,12 +158,14 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 	fn deserialize_any<V: Visitor<'de>>(mut self, visitor: V) -> Result<V::Value> {
 		if matches!(self.col, Column::Dyn(_)) {
 			let dv = self.next_dyn()?;
+
 			return DynDeserializer {
 				val: dv,
 				human_readable: self.human_readable,
 			}
 			.deserialize_any(visitor);
 		}
+
 		match (self.col, &mut *self.cur) {
 			(Column::Empty | Column::Unit(_), ColCursor::Leaf(pos)) => {
 				*pos += 1;
@@ -226,6 +228,7 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 				if *pos >= a.len() {
 					return Err(Error::Truncated);
 				}
+
 				let s = a.get(*pos);
 				*pos += 1;
 				visitor.visit_str(s)
@@ -237,6 +240,7 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 				*pos += 1;
 				visitor.visit_str(val)
 			}
+
 			(Column::StrDict { dict, indices }, ColCursor::Leaf(pos)) => {
 				let idx = *indices.get(*pos).ok_or(Error::Truncated)? as usize;
 				*pos += 1;
@@ -246,6 +250,7 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 				if *pos >= a.len() {
 					return Err(Error::Truncated);
 				}
+
 				let b = a.get(*pos);
 				*pos += 1;
 				visitor.visit_bytes(b)
@@ -265,17 +270,20 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 	fn deserialize_option<V: Visitor<'de>>(mut self, visitor: V) -> Result<V::Value> {
 		if matches!(self.col, Column::Dyn(_)) {
 			let dv = self.next_dyn()?;
+
 			return DynDeserializer {
 				val: dv,
 				human_readable: self.human_readable,
 			}
 			.deserialize_option(visitor);
 		}
+
 		if let (Column::Option { present, inner }, ColCursor::Option { pos, inner: icur }) =
 			(self.col, &mut *self.cur)
 		{
 			let is_some = *present.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			if is_some {
 				return visitor.visit_some(ColDeserializer {
 					col: inner,
@@ -283,11 +291,14 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 					human_readable: self.human_readable,
 				});
 			}
+
 			return visitor.visit_none();
 		}
+
 		if let (Column::Unit(_) | Column::Empty, ColCursor::Leaf(pos)) = (self.col, &mut *self.cur)
 		{
 			*pos += 1;
+
 			return visitor.visit_none();
 		}
 		// Allow non-Option column (e.g., from a non-nullable sender or evolved schema)
@@ -333,6 +344,7 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 			} else {
 				false
 			};
+
 			if is_fast {
 				*pos += 1;
 				return visitor.visit_seq(StructSeqAccess {
@@ -355,6 +367,7 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 			*pos += 1;
 			let slice = bytes.get(*bpos..*bpos + len).ok_or(Error::Truncated)?;
 			*bpos += len;
+
 			return visitor.visit_seq(U8SliceSeqAccess { slice });
 		}
 		self.deserialize_any(visitor)
@@ -368,12 +381,14 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 	) -> Result<V::Value> {
 		if matches!(self.col, Column::Dyn(_)) {
 			let dv = self.next_dyn()?;
+
 			return DynDeserializer {
 				val: dv,
 				human_readable: self.human_readable,
 			}
 			.deserialize_enum(name, variants, visitor);
 		}
+
 		match (self.col, &mut *self.cur) {
 			(Column::Enum(e), ColCursor::Enum { pos, variants }) => {
 				let slot = *e.slots.get(*pos).ok_or(Error::Truncated)? as usize;
@@ -403,6 +418,7 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 				*pos += 1;
 				visitor.visit_enum(de::value::StrDeserializer::<Error>::new(val))
 			}
+
 			(Column::StrDict { dict, indices }, ColCursor::Leaf(pos)) => {
 				let idx = *indices.get(*pos).ok_or(Error::Truncated)? as usize;
 				*pos += 1;
@@ -458,6 +474,7 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 			*pos += 1;
 			let slice = bytes.get(*bpos..*bpos + len).ok_or(Error::Truncated)?;
 			*bpos += len;
+
 			return visitor.visit_bytes(slice);
 		}
 		self.deserialize_any(visitor)
@@ -472,8 +489,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::Bool(v), ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let b = *v.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_bool(b);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -482,8 +501,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::U8(v), ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let x = *v.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_u8(x);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -492,8 +513,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::I8(v), ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let x = *v.get(*pos).ok_or(Error::Truncated)? as i8;
 			*pos += 1;
+
 			return visitor.visit_i8(x);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -502,8 +525,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::Uint { vals, .. }, ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let raw = *vals.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_u16(raw as u16);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -512,8 +537,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::Uint { vals, .. }, ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let raw = *vals.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_u32(raw as u32);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -522,8 +549,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::Uint { vals, .. }, ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let raw = *vals.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_u64(raw);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -532,8 +561,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::Int { vals, .. }, ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let x = *vals.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_i64(x);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -542,8 +573,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::Int { vals, .. }, ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let x = *vals.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_i64(x);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -552,8 +585,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::Int { vals, .. }, ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let x = *vals.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_i64(x);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -562,8 +597,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::F32(v), ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let x = *v.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_f32(x);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -572,8 +609,10 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 		if let (Column::F64(v), ColCursor::Leaf(pos)) = (self.col, &mut *self.cur) {
 			let x = *v.get(*pos).ok_or(Error::Truncated)?;
 			*pos += 1;
+
 			return visitor.visit_f64(x);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -584,6 +623,7 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 				if *pos >= a.len() {
 					return Err(Error::Truncated);
 				}
+
 				let s = a.get(*pos);
 				*pos += 1;
 				visitor.visit_str(s)
@@ -595,6 +635,7 @@ impl<'de> de::Deserializer<'de> for ColDeserializer<'_, '_> {
 				*pos += 1;
 				visitor.visit_str(val)
 			}
+
 			(Column::StrDict { dict, indices }, ColCursor::Leaf(pos)) => {
 				let idx = *indices.get(*pos).ok_or(Error::Truncated)? as usize;
 				*pos += 1;
@@ -684,6 +725,7 @@ impl<'de> de::SeqAccess<'de> for StructSeqAccess<'_, '_> {
 		if self.next_field >= self.s.fields.len() {
 			return Ok(None);
 		}
+
 		let idx = self.next_field;
 		self.next_field += 1;
 		seed.deserialize(ColDeserializer {
@@ -718,6 +760,7 @@ impl<'de> de::SeqAccess<'de> for ColSeqAccess<'_, '_> {
 		if self.remaining == 0 {
 			return Ok(None);
 		}
+
 		self.remaining -= 1;
 		seed.deserialize(ColDeserializer {
 			col: self.elem,
@@ -750,6 +793,7 @@ impl<'de> de::SeqAccess<'de> for ColTupleAccess<'_, '_> {
 		if self.idx >= self.elems.len() {
 			return Ok(None);
 		}
+
 		let i = self.idx;
 		self.idx += 1;
 		seed.deserialize(ColDeserializer {
@@ -781,6 +825,7 @@ impl<'de> de::MapAccess<'de> for ColMapAccess<'_, '_> {
 		if self.remaining == 0 {
 			return Ok(None);
 		}
+
 		self.remaining -= 1;
 		seed.deserialize(ColDeserializer {
 			col: self.keys,
@@ -820,16 +865,19 @@ impl<'de> de::MapAccess<'de> for StructMapAccess<'_, '_> {
 			let idx = self.next_field;
 			self.next_field += 1;
 			let field = &self.s.fields[idx];
+
 			if let Some(pres) = &field.present
 				&& !pres.get(self.row_idx).copied().unwrap_or(false)
 			{
 				continue;
 			}
 			self.current_field = idx;
+
 			return seed
 				.deserialize(de::value::StrDeserializer::<Error>::new(&field.name))
 				.map(Some);
 		}
+
 		Ok(None)
 	}
 
@@ -1009,6 +1057,7 @@ fn decode_col_struct_fields<'de, V: Visitor<'de>>(
 	} else {
 		false
 	};
+
 	if is_fast {
 		return visitor.visit_seq(StructSeqAccess {
 			s,
@@ -1017,6 +1066,7 @@ fn decode_col_struct_fields<'de, V: Visitor<'de>>(
 			human_readable,
 		});
 	}
+
 	visitor.visit_map(StructMapAccess {
 		s,
 		row_idx,

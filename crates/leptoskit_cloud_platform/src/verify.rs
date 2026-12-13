@@ -97,6 +97,7 @@ impl VerifyReport {
 		let mut out = String::new();
 		let mode = if self.dry_run { " (dry-run)" } else { "" };
 		let _ = writeln!(out, "LeptosKit Cloud verification: {}{mode}", self.platform);
+
 		for cluster in &self.clusters {
 			let summary = if self.dry_run {
 				"DRY-RUN"
@@ -105,20 +106,24 @@ impl VerifyReport {
 			} else {
 				"FAIL"
 			};
+
 			let _ = writeln!(
 				out,
 				"\nCluster {}/{} [{summary}]",
 				cluster.region, cluster.cluster
 			);
+
 			for check in &cluster.checks {
 				let badge = match check.status {
 					CheckStatus::Pass => "PASS",
 					CheckStatus::Fail => "FAIL",
 					CheckStatus::DryRun => "PLAN",
 				};
+
 				let _ = writeln!(out, "  [{badge}] {}: {}", check.name, check.detail);
 			}
 		}
+
 		out
 	}
 }
@@ -139,9 +144,11 @@ pub fn execute(
 	config.validate()?;
 
 	let mut targets: Vec<(&str, &str, &Cluster)> = Vec::new();
+
 	for (region, entry) in &config.regions {
 		for (name, cluster) in &entry.clusters {
 			let key = format!("{region}/{name}");
+
 			if options
 				.cluster
 				.as_deref()
@@ -161,10 +168,12 @@ pub fn execute(
 	}
 
 	let mut clusters = Vec::with_capacity(targets.len());
+
 	for (region, name, cluster) in targets {
 		let report = verify_cluster(config, region, name, cluster, options, runner);
 		clusters.push(report);
 	}
+
 	let ok = clusters.iter().all(|report| report.ok);
 	Ok(VerifyReport {
 		platform: config.name.clone(),
@@ -180,10 +189,12 @@ fn kubectl(
 	args: &[String],
 ) -> Result<String, PlatformError> {
 	let mut full = Vec::with_capacity(args.len() + 2);
+
 	if let Some(kc) = kubeconfig {
 		full.push("--kubeconfig".into());
 		full.push(kc.to_string_lossy().into_owned());
 	}
+
 	full.extend(args.iter().cloned());
 	runner.run("kubectl", &full, None)
 }
@@ -242,12 +253,15 @@ fn verify_cluster(
 		"keda",
 		"cert-manager",
 	];
+
 	if primary_edge && matches!(config.registry, Registry::Zot { .. }) {
 		namespaces.push("registry");
 	}
+
 	if primary_edge && config.control_plane.is_some() {
 		namespaces.push(CONTROL_NAMESPACE);
 	}
+
 	for ns in namespaces {
 		checks.push(check_object_exists(
 			&format!("network_policy:{ns}/platform-ingress"),
@@ -259,6 +273,7 @@ fn verify_cluster(
 			runner,
 		));
 	}
+
 	checks.push(check_object_exists(
 		"network_policy:kube-system/tenant-dns",
 		"networkpolicy",
@@ -298,6 +313,7 @@ fn verify_cluster(
 		} else {
 			format!("shared-{shard}")
 		};
+
 		checks.push(check_cnpg_cluster_ready(
 			&shard_name,
 			config.postgres.instances,
@@ -305,6 +321,7 @@ fn verify_cluster(
 			kc,
 			runner,
 		));
+
 		if config.postgres.pooler.enabled {
 			let pooler_name = format!("{shard_name}-pooler-rw");
 			checks.push(check_cnpg_pooler_ready(
@@ -340,6 +357,7 @@ fn verify_cluster(
 		} else {
 			"deployment"
 		};
+
 		checks.push(check_workload_ready(
 			"cluster_worker",
 			"kube-system",
@@ -352,6 +370,7 @@ fn verify_cluster(
 		));
 
 		let has_build_pool = cluster.nodes.values().any(|n| n.pool() == Pool::Build);
+
 		if workers.build_image.is_some() && (has_build_pool || workers.allow_build_on_shared_node) {
 			let build_replicas = config.scaling.build_worker_replicas.unwrap_or(1);
 			let build_kind = if build_replicas > 1 {
@@ -359,6 +378,7 @@ fn verify_cluster(
 			} else {
 				"deployment"
 			};
+
 			checks.push(check_workload_ready(
 				"build_worker",
 				"kube-system",
@@ -378,6 +398,7 @@ fn verify_cluster(
 			} else {
 				"deployment"
 			};
+
 			checks.push(check_workload_ready(
 				"notifications_hub",
 				NOTIFICATIONS_NAMESPACE,
@@ -417,6 +438,7 @@ fn check_nodes(
 	runner: &mut dyn CommandRunner,
 ) -> CheckResult {
 	let args = vec!["get".into(), "nodes".into(), "-o".into(), "json".into()];
+
 	let output = match kubectl(runner, kc, &args) {
 		Ok(out) => out,
 		Err(error) => {
@@ -427,6 +449,7 @@ fn check_nodes(
 			};
 		}
 	};
+
 	if dry_run {
 		return CheckResult {
 			name: "nodes".into(),
@@ -440,6 +463,7 @@ fn check_nodes(
 		.values()
 		.map(|node| usize::from(node.count()))
 		.sum();
+
 	let parsed: Value = match serde_json::from_str(&output) {
 		Ok(val) => val,
 		Err(error) => {
@@ -450,6 +474,7 @@ fn check_nodes(
 			};
 		}
 	};
+
 	let items = parsed["items"].as_array().map_or(&[][..], Vec::as_slice);
 	let ready = items
 		.iter()
@@ -471,6 +496,7 @@ fn check_nodes(
 			detail: format!("expected at least {expected_total} Ready node(s), found {ready}"),
 		};
 	}
+
 	CheckResult {
 		name: "nodes".into(),
 		status: CheckStatus::Pass,
@@ -491,6 +517,7 @@ fn check_runtime_class(
 		"-o".into(),
 		"json".into(),
 	];
+
 	let output = match kubectl(runner, kc, &args) {
 		Ok(out) => out,
 		Err(error) => {
@@ -501,6 +528,7 @@ fn check_runtime_class(
 			};
 		}
 	};
+
 	if dry_run {
 		return CheckResult {
 			name: format!("runtime_class:{runtime_class}"),
@@ -519,7 +547,9 @@ fn check_runtime_class(
 			};
 		}
 	};
+
 	let handler = parsed["handler"].as_str().unwrap_or("");
+
 	if handler.is_empty() {
 		return CheckResult {
 			name: format!("runtime_class:{runtime_class}"),
@@ -527,6 +557,7 @@ fn check_runtime_class(
 			detail: format!("RuntimeClass/{runtime_class} has no handler"),
 		};
 	}
+
 	CheckResult {
 		name: format!("runtime_class:{runtime_class}"),
 		status: CheckStatus::Pass,
@@ -544,10 +575,12 @@ fn check_object_exists(
 	runner: &mut dyn CommandRunner,
 ) -> CheckResult {
 	let mut args = Vec::new();
+
 	if let Some(ns) = namespace {
 		args.push("-n".into());
 		args.push(ns.into());
 	}
+
 	args.extend([
 		"get".into(),
 		kind.into(),
@@ -555,6 +588,7 @@ fn check_object_exists(
 		"-o".into(),
 		"name".into(),
 	]);
+
 	if let Err(error) = kubectl(runner, kc, &args) {
 		return CheckResult {
 			name: check_name.into(),
@@ -562,6 +596,7 @@ fn check_object_exists(
 			detail: error.to_string(),
 		};
 	}
+
 	if dry_run {
 		return CheckResult {
 			name: check_name.into(),
@@ -569,6 +604,7 @@ fn check_object_exists(
 			detail: format!("would verify {kind}/{name} exists"),
 		};
 	}
+
 	CheckResult {
 		name: check_name.into(),
 		status: CheckStatus::Pass,
@@ -590,6 +626,7 @@ fn check_crd_established(
 		"-o".into(),
 		"json".into(),
 	];
+
 	let output = match kubectl(runner, kc, &args) {
 		Ok(out) => out,
 		Err(error) => {
@@ -600,6 +637,7 @@ fn check_crd_established(
 			};
 		}
 	};
+
 	if dry_run {
 		return CheckResult {
 			name,
@@ -607,6 +645,7 @@ fn check_crd_established(
 			detail: format!("would verify CRD `{crd}` is Established"),
 		};
 	}
+
 	let parsed: Value = match serde_json::from_str(&output) {
 		Ok(val) => val,
 		Err(error) => {
@@ -617,6 +656,7 @@ fn check_crd_established(
 			};
 		}
 	};
+
 	let established = parsed["status"]["conditions"]
 		.as_array()
 		.is_some_and(|conds| {
@@ -624,6 +664,7 @@ fn check_crd_established(
 				.iter()
 				.any(|c| c["type"] == "Established" && c["status"] == "True")
 		});
+
 	if !established {
 		return CheckResult {
 			name,
@@ -631,6 +672,7 @@ fn check_crd_established(
 			detail: format!("CRD `{crd}` is not Established"),
 		};
 	}
+
 	CheckResult {
 		name,
 		status: CheckStatus::Pass,
@@ -655,6 +697,7 @@ fn check_cnpg_cluster_ready(
 		"-o".into(),
 		"json".into(),
 	];
+
 	let output = match kubectl(runner, kc, &args) {
 		Ok(out) => out,
 		Err(error) => {
@@ -665,6 +708,7 @@ fn check_cnpg_cluster_ready(
 			};
 		}
 	};
+
 	if dry_run {
 		return CheckResult {
 			name,
@@ -675,6 +719,7 @@ fn check_cnpg_cluster_ready(
 			),
 		};
 	}
+
 	let parsed: Value = match serde_json::from_str(&output) {
 		Ok(val) => val,
 		Err(error) => {
@@ -685,8 +730,10 @@ fn check_cnpg_cluster_ready(
 			};
 		}
 	};
+
 	let ready = parsed["status"]["readyInstances"].as_u64().unwrap_or(0);
 	let expected = u64::from(expected_instances);
+
 	if ready < expected {
 		return CheckResult {
 			name,
@@ -696,6 +743,7 @@ fn check_cnpg_cluster_ready(
 			),
 		};
 	}
+
 	CheckResult {
 		name,
 		status: CheckStatus::Pass,
@@ -720,6 +768,7 @@ fn check_cnpg_pooler_ready(
 		"-o".into(),
 		"json".into(),
 	];
+
 	let output = match kubectl(runner, kc, &args) {
 		Ok(out) => out,
 		Err(error) => {
@@ -730,6 +779,7 @@ fn check_cnpg_pooler_ready(
 			};
 		}
 	};
+
 	if dry_run {
 		return CheckResult {
 			name,
@@ -740,6 +790,7 @@ fn check_cnpg_pooler_ready(
 			),
 		};
 	}
+
 	let parsed: Value = match serde_json::from_str(&output) {
 		Ok(val) => val,
 		Err(error) => {
@@ -750,8 +801,10 @@ fn check_cnpg_pooler_ready(
 			};
 		}
 	};
+
 	let ready = parsed["status"]["instances"].as_u64().unwrap_or(0);
 	let expected = u64::from(expected_instances);
+
 	if ready < expected {
 		return CheckResult {
 			name,
@@ -761,6 +814,7 @@ fn check_cnpg_pooler_ready(
 			),
 		};
 	}
+
 	CheckResult {
 		name,
 		status: CheckStatus::Pass,
@@ -791,6 +845,7 @@ fn check_workload_ready(
 		"-o".into(),
 		"json".into(),
 	];
+
 	let output = match kubectl(runner, kc, &args) {
 		Ok(out) => out,
 		Err(error) => {
@@ -801,6 +856,7 @@ fn check_workload_ready(
 			};
 		}
 	};
+
 	if dry_run {
 		return CheckResult {
 			name: check_name.into(),
@@ -811,6 +867,7 @@ fn check_workload_ready(
 			),
 		};
 	}
+
 	let parsed: Value = match serde_json::from_str(&output) {
 		Ok(val) => val,
 		Err(error) => {
@@ -821,8 +878,10 @@ fn check_workload_ready(
 			};
 		}
 	};
+
 	let ready = parsed["status"]["readyReplicas"].as_u64().unwrap_or(0);
 	let expected = u64::from(expected_replicas);
+
 	if ready < expected {
 		return CheckResult {
 			name: check_name.into(),
@@ -830,6 +889,7 @@ fn check_workload_ready(
 			detail: format!("{namespace}/{kind}/{name} has {ready}/{expected} ready replica(s)"),
 		};
 	}
+
 	CheckResult {
 		name: check_name.into(),
 		status: CheckStatus::Pass,
@@ -925,6 +985,7 @@ fn probe_isolation(
 			detail: format!("couldn't create probe namespace: {error}"),
 		};
 	}
+
 	if let Err(error) = label_ns {
 		return CheckResult {
 			name: "isolation_probe".into(),
@@ -932,6 +993,7 @@ fn probe_isolation(
 			detail: format!("couldn't label probe namespace: {error}"),
 		};
 	}
+
 	match (run_probe, cleanup) {
 		(Ok(out), Ok(_)) => CheckResult {
 			name: "isolation_probe".into(),
@@ -974,6 +1036,7 @@ mod tests {
 			_cwd: Option<&Path>,
 		) -> Result<String, PlatformError> {
 			self.commands.push(args.to_vec());
+
 			match self.responses.pop_front() {
 				Some(Ok(out)) => Ok(out),
 				Some(Err(err)) => Err(PlatformError::Invalid(err)),
@@ -1010,6 +1073,7 @@ mod tests {
 		assert!(checks.contains(&"runtime_class:gvisor"));
 		assert!(checks.contains(&"worker_admission_policy"));
 		assert!(checks.contains(&"postgres_shard:shared"));
+
 		assert!(checks.contains(&"postgres_shard:shared-2"));
 		assert!(checks.contains(&"postgres_shard:shared-3"));
 		assert!(checks.contains(&"postgres_shard:shared-4"));
@@ -1057,12 +1121,14 @@ mod tests {
 		for _ in 0..7 {
 			responses.push_back(Ok("networkpolicy/ok".into()));
 		}
+
 		// 5. 4 CRDs established
 		for _ in 0..4 {
 			responses.push_back(Ok(
 				r#"{"status":{"conditions":[{"type":"Established","status":"True"}]}}"#.into(),
 			));
 		}
+
 		// 6. KEDA HTTP interceptor
 		responses.push_back(Ok(r#"{"status":{"readyReplicas":1}}"#.into()));
 		// 7. Postgres shard `shared` ready, `shared-2` degraded (0/1 ready)

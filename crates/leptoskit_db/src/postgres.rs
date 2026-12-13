@@ -387,6 +387,7 @@ pub(crate) async fn session_client(url: &str) -> Result<tokio_postgres::Client> 
 		let connector = tls(parsed.root_cert.as_deref())?;
 		let (client, connection) = parsed.config.connect(connector).await.map_err(error)?;
 		tokio::spawn(connection);
+
 		Ok(client)
 	}
 }
@@ -405,6 +406,7 @@ pub(crate) async fn try_advisory_lock(
 		.await
 		.map_err(error)?;
 	let acquired: bool = row.get(0);
+
 	if acquired { Ok(Some(client)) } else { Ok(None) }
 }
 
@@ -438,18 +440,23 @@ fn extract_sslrootcert(url: &str) -> (String, Option<std::path::PathBuf>) {
 	let Some((prefix, rest)) = url.split_once('?') else {
 		return (url.to_owned(), None);
 	};
+
 	let (query, fragment) = match rest.split_once('#') {
 		Some((q, f)) => (q, Some(f)),
 		None => (rest, None),
 	};
+
 	let mut kept = Vec::new();
 	let mut root_cert = None;
+
 	for pair in query.split('&') {
 		if pair.is_empty() {
 			continue;
 		}
+
 		if let Some(raw_value) = pair.strip_prefix("sslrootcert=") {
 			let decoded = percent_decode(raw_value);
+
 			if !decoded.is_empty() {
 				root_cert = Some(std::path::PathBuf::from(decoded));
 			}
@@ -457,15 +464,19 @@ fn extract_sslrootcert(url: &str) -> (String, Option<std::path::PathBuf>) {
 			kept.push(pair);
 		}
 	}
+
 	let mut rebuilt = prefix.to_owned();
+
 	if !kept.is_empty() {
 		rebuilt.push('?');
 		rebuilt.push_str(&kept.join("&"));
 	}
+
 	if let Some(fragment) = fragment {
 		rebuilt.push('#');
 		rebuilt.push_str(fragment);
 	}
+
 	(rebuilt, root_cert)
 }
 
@@ -473,6 +484,7 @@ fn percent_decode(input: &str) -> String {
 	let bytes = input.as_bytes();
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut idx = 0;
+
 	while idx < bytes.len() {
 		if bytes[idx] == b'%'
 			&& idx + 2 < bytes.len()
@@ -480,11 +492,13 @@ fn percent_decode(input: &str) -> String {
 		{
 			out.push((hi << 4) | lo);
 			idx += 3;
+
 			continue;
 		}
 		out.push(bytes[idx]);
 		idx += 1;
 	}
+
 	String::from_utf8_lossy(&out).into_owned()
 }
 
@@ -502,9 +516,11 @@ const fn hex_nibble(byte: u8) -> Option<u8> {
 fn tls(root_cert: Option<&std::path::Path>) -> Result<tokio_postgres_rustls::MakeRustlsConnect> {
 	let mut roots = rustls::RootCertStore::empty();
 	roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
 	if let Some(path) = root_cert {
 		add_pem_roots(&mut roots, path)?;
 	}
+
 	let config = rustls::ClientConfig::builder_with_provider(Arc::new(
 		rustls::crypto::ring::default_provider(),
 	))
@@ -530,6 +546,7 @@ fn add_pem_roots(roots: &mut rustls::RootCertStore, path: &std::path::Path) -> R
 		))
 	})?;
 	let mut added = 0usize;
+
 	for item in CertificateDer::pem_slice_iter(&bytes) {
 		let cert = item.map_err(|failure| {
 			DbError::connection(std::io::Error::new(
@@ -543,6 +560,7 @@ fn add_pem_roots(roots: &mut rustls::RootCertStore, path: &std::path::Path) -> R
 		roots.add(cert).map_err(DbError::connection)?;
 		added += 1;
 	}
+
 	if added == 0 {
 		return Err(DbError::connection(std::io::Error::new(
 			std::io::ErrorKind::InvalidData,
@@ -552,6 +570,7 @@ fn add_pem_roots(roots: &mut rustls::RootCertStore, path: &std::path::Path) -> R
 			),
 		)));
 	}
+
 	Ok(())
 }
 
@@ -572,6 +591,7 @@ impl ToSql for Param {
 		match &self.0 {
 			Value::Null => Ok(IsNull::Yes),
 			Value::Bool(value) => value.to_sql_checked(ty, out),
+
 			Value::Int(value) => match *ty {
 				Type::INT2 => i16::try_from(*value)?.to_sql_checked(ty, out),
 				Type::INT4 => i32::try_from(*value)?.to_sql_checked(ty, out),

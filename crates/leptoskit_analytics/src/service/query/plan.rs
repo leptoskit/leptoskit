@@ -107,10 +107,12 @@ impl Range {
 		let mut wall = self.wall(self.from);
 		align(&mut wall, interval);
 		let to = self.wall(self.to);
+
 		while wall < to && starts.len() < cap {
 			starts.push(wall.clone());
 			step(&mut wall, interval);
 		}
+
 		starts
 	}
 }
@@ -139,9 +141,12 @@ pub fn utc_of(label: &str, offset_seconds: i32) -> Result<Timestamp, PlanError> 
 fn align(wall: &mut String, interval: Interval) {
 	if interval == Interval::Hour {
 		wall.replace_range(13.., "00:00");
+
 		return;
 	}
+
 	wall.replace_range(10.., "T00:00:00");
+
 	if interval == Interval::Week {
 		let date = NaiveDate::parse_from_str(&wall[..10], "%Y-%m-%d").expect("aligned date");
 		let monday = date - Duration::days(i64::from(date.weekday().num_days_from_monday()));
@@ -152,6 +157,7 @@ fn align(wall: &mut String, interval: Interval) {
 /// Steps wall-clock text on to the next interval's start.
 fn step(wall: &mut String, interval: Interval) {
 	let date = NaiveDate::parse_from_str(&wall[..10], "%Y-%m-%d").expect("aligned date");
+
 	let next = match interval {
 		Interval::Hour => {
 			let hour = wall[11..13].parse::<u32>().expect("aligned hour") + 1;
@@ -159,6 +165,7 @@ fn step(wall: &mut String, interval: Interval) {
 				wall.replace_range(11..13, &format!("{hour:02}"));
 				return;
 			}
+
 			format!(
 				"{}T00:00:00",
 				date.succ_opt().expect("a next day").format("%Y-%m-%d")
@@ -182,6 +189,7 @@ fn step(wall: &mut String, interval: Interval) {
 			} else {
 				(date.year(), date.month() + 1)
 			};
+
 			format!("{year:04}-{month:02}-01T00:00:00")
 		}
 	};
@@ -200,9 +208,11 @@ pub fn parse_timezone(timezone: Option<&str>) -> Result<i32, PlanError> {
 	let Some(label) = timezone.map(str::trim).filter(|label| !label.is_empty()) else {
 		return Ok(0);
 	};
+
 	if matches!(label.to_ascii_lowercase().as_str(), "utc" | "z" | "gmt") {
 		return Ok(0);
 	}
+
 	let (sign, rest) = match label.split_at(1) {
 		("+", rest) => (1, rest),
 		("-", rest) => (-1, rest),
@@ -213,21 +223,26 @@ pub fn parse_timezone(timezone: Option<&str>) -> Result<i32, PlanError> {
 			)));
 		}
 	};
+
 	let (hours, minutes) = match rest.split_once(':') {
 		Some((hours, minutes)) => (hours, minutes),
+
 		None if rest.len() == 4 => rest.split_at(2),
 		None => ("", rest),
 	};
+
 	let (Ok(hours), Ok(minutes)) = (hours.parse::<i32>(), minutes.parse::<i32>()) else {
 		return Err(PlanError::Unsupported(format!(
 			"timezone {label:?} isn't a fixed offset"
 		)));
 	};
+
 	if !(0..=14).contains(&hours) || !(0..60).contains(&minutes) {
 		return Err(PlanError::Unsupported(format!(
 			"timezone {label:?} isn't an offset UTC can hold"
 		)));
 	}
+
 	Ok(sign * (hours * 3_600 + minutes * 60))
 }
 
@@ -252,6 +267,7 @@ pub fn parse_bound(text: &str, which: &str) -> Result<Timestamp, PlanError> {
 /// [`PlanError::Range`] when bounds don't parse or don't hold.
 pub fn resolve_range(range: &DateRange, now: Timestamp) -> Result<Range, PlanError> {
 	let offset_seconds = parse_timezone(range.timezone.as_deref())?;
+
 	let resolved = match (&range.from, &range.to) {
 		(Some(from), to) => Range {
 			from: parse_bound(from, "from")?,
@@ -276,11 +292,13 @@ pub fn resolve_range(range: &DateRange, now: Timestamp) -> Result<Range, PlanErr
 			}
 		}
 	};
+
 	if resolved.from >= resolved.to {
 		return Err(PlanError::Range(
 			"the range's start isn't before its end".into(),
 		));
 	}
+
 	Ok(resolved)
 }
 
@@ -359,6 +377,7 @@ pub enum Plan {
 /// safely or sensibly do.
 pub fn plan(query: &Query, now: Timestamp, dialect: Dialect) -> Result<Plan, PlanError> {
 	let sql = DialectSql::new(dialect);
+
 	match query {
 		Query::Trends(trends) => trends_plan(&sql, trends, now),
 		Query::Funnels(funnels) => funnels_plan(&sql, funnels, now),
@@ -435,24 +454,29 @@ fn event_where(
 				event.len()
 			)));
 		}
+
 		args.push(Value::Text(event.to_owned()));
 		parts.push(format!(
 			r#""events"."name" = {}"#,
 			sql.placeholder(args.len())
 		));
 	}
+
 	for filter in filters {
 		parts.push(filter_condition(sql, args, filter)?);
 	}
+
 	if let Some(test_accounts) = test_accounts {
 		let ids = match test_accounts {
 			TestAccounts::Exclude(ids) | TestAccounts::Only(ids) => ids,
 		};
+
 		if ids.is_empty() {
 			return Err(PlanError::Range(
 				"the test-account filter names no distinct ids".into(),
 			));
 		}
+
 		let placeholders = ids
 			.iter()
 			.map(|id| {
@@ -461,14 +485,17 @@ fn event_where(
 			})
 			.collect::<Vec<_>>()
 			.join(", ");
+
 		let keyword = match test_accounts {
 			TestAccounts::Exclude(_) => "NOT IN",
 			TestAccounts::Only(_) => "IN",
 		};
+
 		parts.push(format!(
 			r#""events"."distinct_id" {keyword} ({placeholders})"#
 		));
 	}
+
 	Ok(parts.join(" AND "))
 }
 
@@ -480,6 +507,7 @@ fn filter_condition(
 	filter: &PropertyFilter,
 ) -> Result<String, PlanError> {
 	let key = checked_property(&filter.key)?;
+
 	match filter.source {
 		FilterSource::Event => {
 			property_condition(sql, args, r#""events"."properties""#, &key, filter)
@@ -527,6 +555,7 @@ fn property_condition(
 		Dialect::Postgres => Value::Text(key.key.clone()),
 		Dialect::Sqlite => Value::Text(key.path.clone()),
 	});
+
 	let name_at = args.len();
 	let mut condition_args = sql.condition_value(filter.operator, filter.value.as_ref())?;
 	args.append(&mut condition_args);
@@ -571,6 +600,7 @@ fn breakdown_expression(
 					}
 				)));
 			}
+
 			format!(
 				"(SELECT \"sb\".\"{column}\" FROM \"sessions\" \"sb\" WHERE \"sb\".\"id\" = \
 				 \"events\".\"session_id\")"
@@ -590,6 +620,7 @@ fn property_text_expr(
 		Dialect::Postgres => Value::Text(key.key.clone()),
 		Dialect::Sqlite => Value::Text(key.path.clone()),
 	});
+
 	sql.property_text(column, args.len())
 }
 
@@ -614,14 +645,18 @@ fn trends_plan(sql: &DialectSql, query: &TrendsQuery, now: Timestamp) -> Result<
 			"a trends query names at least one series".into(),
 		));
 	}
+
 	let range = resolve_range(&query.range, now)?;
 	let mut current = Vec::new();
 	let mut previous = Vec::new();
+
 	for series in &query.series {
 		if !query.compare {
 			current.push(trends_statement(sql, query, series, &range, "trends")?);
+
 			continue;
 		}
+
 		current.push(trends_statement(sql, query, series, &range, "trends")?);
 		previous.push(trends_statement(
 			sql,
@@ -631,6 +666,7 @@ fn trends_plan(sql: &DialectSql, query: &TrendsQuery, now: Timestamp) -> Result<
 			"trends previous",
 		)?);
 	}
+
 	Ok(Plan::Trends {
 		current,
 		previous,
@@ -640,6 +676,7 @@ fn trends_plan(sql: &DialectSql, query: &TrendsQuery, now: Timestamp) -> Result<
 		} else {
 			Vec::new()
 		},
+
 		math: query.math,
 	})
 }
@@ -659,6 +696,7 @@ fn trends_statement(
 	} else {
 		Some(series.event.as_str())
 	};
+
 	let where_clause = event_where(
 		sql,
 		&mut args,
@@ -671,11 +709,13 @@ fn trends_statement(
 	let bucket = sql.bucket(query.interval, args.len())?;
 	let mut select = format!("SELECT {bucket} AS \"bucket\"");
 	let mut group = "GROUP BY \"bucket\"".to_owned();
+
 	if let Some(breakdown) = query.breakdown.as_ref() {
 		let expression = breakdown_expression(sql, &mut args, breakdown)?;
 		let _ = write!(select, ", {expression} AS \"group\"");
 		group.push_str(", \"group\"");
 	}
+
 	let _ = write!(
 		select,
 		", {} AS \"value\" FROM \"events\" WHERE {where_clause} {group} ORDER BY \"bucket\" LIMIT \
@@ -687,6 +727,7 @@ fn trends_statement(
 	} else {
 		&series.event
 	};
+
 	Ok(Statement::new(format!("{label}: {who}"), select, args))
 }
 
@@ -697,9 +738,11 @@ fn funnels_plan(sql: &DialectSql, query: &FunnelsQuery, now: Timestamp) -> Resul
 	if query.steps.len() < 2 {
 		return Err(PlanError::Range("a funnel has at least two steps".into()));
 	}
+
 	if query.steps.len() > 8 {
 		return Err(PlanError::Range("a funnel has at most eight steps".into()));
 	}
+
 	if query
 		.steps
 		.iter()
@@ -710,13 +753,16 @@ fn funnels_plan(sql: &DialectSql, query: &FunnelsQuery, now: Timestamp) -> Resul
 		));
 	}
 	let mut distinct = query.steps.clone();
+
 	distinct.sort();
 	distinct.dedup();
+
 	if distinct.len() != query.steps.len() {
 		return Err(PlanError::Range(
 			"a funnel's steps are distinct event names".into(),
 		));
 	}
+
 	let range = resolve_range(&query.range, now)?;
 	let window_seconds = query.window_seconds.unwrap_or(14 * 86_400);
 
@@ -730,9 +776,11 @@ fn funnels_plan(sql: &DialectSql, query: &FunnelsQuery, now: Timestamp) -> Resul
 		query.test_accounts.as_ref(),
 	)?;
 	let steps_at = pull_args.len() + 1;
+
 	for step in &query.steps {
 		pull_args.push(Value::Text(step.clone()));
 	}
+
 	let placeholders = (steps_at..steps_at + query.steps.len())
 		.map(|n| sql.placeholder(n))
 		.collect::<Vec<_>>()
@@ -753,7 +801,9 @@ fn funnels_plan(sql: &DialectSql, query: &FunnelsQuery, now: Timestamp) -> Resul
 		 \"at\" LIMIT {MAX_ROWS}",
 		person_of_events()
 	);
+
 	let mut strict_pull = None;
+
 	if query.order == crate::query::FunnelOrder::Strict {
 		let mut strict_args = Vec::new();
 		let strict_where = event_where(
@@ -782,6 +832,7 @@ fn funnels_plan(sql: &DialectSql, query: &FunnelsQuery, now: Timestamp) -> Resul
 			strict_args,
 		));
 	}
+
 	Ok(Plan::Funnels {
 		pull: Statement::new("funnel pull", pull_sql, pull_args),
 		strict_pull,
@@ -802,20 +853,24 @@ fn retention_plan(
 			"retention cohorts are day- or week-wide; hour and month aren't cohorts".into(),
 		));
 	}
+
 	if query.start_event.is_empty() || query.return_event.is_empty() {
 		return Err(PlanError::Range(
 			"retention names a start and a return event".into(),
 		));
 	}
+
 	let range = resolve_range(&query.range, now)?;
 	// Every period the range holds starts a cohort; each cohort's returns
 	// are counted in the periods after it, as far as the range reaches.
 	let period_starts = range.buckets(query.period, 366);
+
 	if period_starts.is_empty() {
 		return Err(PlanError::Range(
 			"the range holds less than one cohort period".into(),
 		));
 	}
+
 	let periods = query
 		.periods
 		.unwrap_or_else(|| (period_starts.len() - 1).min(12) as u32)
@@ -931,6 +986,7 @@ fn web_plan(sql: &DialectSql, query: &WebQuery, now: Timestamp) -> Result<Plan, 
 		Dialect::Postgres => Value::Text(pathname.key.clone()),
 		Dialect::Sqlite => Value::Text(pathname.path.clone()),
 	});
+
 	let pages_sql = format!(
 		"SELECT {} AS \"page\", count(*) AS \"count\" FROM \"events\" WHERE {pages_where} GROUP \
 		 BY \"page\" ORDER BY \"count\" DESC, \"page\" LIMIT {table_limit}",
@@ -998,8 +1054,10 @@ fn session_where(
 		sql.placeholder(args.len() + 1)
 	));
 	args.push(Value::Timestamp(range.to));
+
 	for filter in filters {
 		let key = checked_property(&filter.key)?;
+
 		match filter.source {
 			FilterSource::Session => {
 				let Some((column, kind)) =
@@ -1031,6 +1089,7 @@ fn session_where(
 			}
 		}
 	}
+
 	Ok(parts.join(" AND "))
 }
 
@@ -1048,28 +1107,34 @@ fn events_plan(sql: &DialectSql, query: &EventsQuery, now: Timestamp) -> Result<
 		sql.placeholder(args.len() + 1)
 	));
 	args.push(Value::Timestamp(range.to));
+
 	if let Some(event) = query.event.as_deref() {
 		if event.is_empty() || event.len() > 200 {
 			return Err(PlanError::Range(
 				"the event's name is 1 to 200 bytes".into(),
 			));
 		}
+
 		args.push(Value::Text(event.to_owned()));
 		parts.push(format!(
 			r#""events"."name" = {}"#,
 			sql.placeholder(args.len())
 		));
 	}
+
 	for filter in &query.filters {
 		parts.push(filter_condition(sql, &mut args, filter)?);
 	}
+
 	if let Some(cursor) = query.cursor.as_ref() {
 		let at = parse_bound(&cursor.timestamp, "cursor timestamp")?;
 		args.push(Value::Timestamp(at));
 		let stamp_at = args.len();
+
 		if cursor.uuid.len() != 36 {
 			return Err(PlanError::Range("the cursor's uuid isn't a UUID".into()));
 		}
+
 		args.push(Value::Text(cursor.uuid.clone()));
 		parts.push(format!(
 			"(\"events\".\"timestamp\", \"events\".\"uuid\") < ({}, {})",
@@ -1082,16 +1147,20 @@ fn events_plan(sql: &DialectSql, query: &EventsQuery, now: Timestamp) -> Result<
 	} else {
 		query.columns.as_slice()
 	};
+
 	// The timestamp and the uuid always come first, for the order and the
 	// cursor, whatever columns the page asks to show; the page's own
 	// column list skips them, since they ride along anyway.
 	let mut selected = String::from("\"events\".\"timestamp\", \"events\".\"uuid\"");
+
 	for column in columns {
 		if matches!(column, EventColumn::Uuid | EventColumn::Timestamp) {
 			continue;
 		}
+
 		let _ = write!(selected, ", {}", column_expression(sql, *column));
 	}
+
 	let limit = query.limit.clamp(1, EventsQuery::MAX_LIMIT) + 1;
 	let page_sql = format!(
 		"SELECT {selected} FROM \"events\" WHERE {} ORDER BY \"events\".\"timestamp\" DESC, \
@@ -1161,6 +1230,7 @@ fn actors_plan(sql: &DialectSql, query: &ActorsQuery, now: Timestamp) -> Result<
 			"the actors' series isn't one of the trend's".into(),
 		));
 	};
+
 	// The bucket label must be one the range itself would write, so a
 	// caller can't reach another time through it.
 	let range = resolve_range(&trends.range, now)?;
@@ -1172,6 +1242,7 @@ fn actors_plan(sql: &DialectSql, query: &ActorsQuery, now: Timestamp) -> Result<
 	} else {
 		Some(series.event.as_str())
 	};
+
 	let where_clause = event_where(
 		sql,
 		&mut args,
@@ -1190,6 +1261,7 @@ fn actors_plan(sql: &DialectSql, query: &ActorsQuery, now: Timestamp) -> Result<
 		"{where_clause} AND {bucket_condition} AND {0} IS NOT NULL",
 		person_of_events()
 	);
+
 	if let Some(value) = breakdown_value {
 		let Some(breakdown) = trends.breakdown.as_ref() else {
 			return Err(PlanError::Range(
@@ -1204,12 +1276,14 @@ fn actors_plan(sql: &DialectSql, query: &ActorsQuery, now: Timestamp) -> Result<
 				other => Value::Text(other.to_string()),
 			},
 		});
+
 		let _ = write!(
 			conditions,
 			" AND {expression} = {}",
 			sql.placeholder(args.len())
 		);
 	}
+
 	let bucket_sql = format!(
 		"SELECT DISTINCT {0} AS \"person\" FROM \"events\" WHERE {conditions} LIMIT {MAX_ROWS}",
 		person_of_events()

@@ -366,9 +366,11 @@ pub(crate) fn server_module(config: &str, idp: bool) -> String {
 /// Embed configuration relative to the actual binary target and app directory.
 fn server_module_at(config: &str, root: &str, idp: bool) -> String {
 	let source = server_module(config, idp);
+
 	if root == "." {
 		return source;
 	}
+
 	source.replace(
 		"env!(\"CARGO_MANIFEST_DIR\")",
 		&format!(
@@ -496,6 +498,7 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, options: Options) -> Resu
 		config.server_package(),
 	)?;
 	check_feature_destination(root, &layout.client.manifest)?;
+
 	if config.db.is_some()
 		&& let Some(server) = &layout.server
 	{
@@ -545,6 +548,7 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, options: Options) -> Resu
 	)?;
 
 	let routes = routes_dir(root, config);
+
 	if let Some(routes) = &routes {
 		add_routes(root, config, routes, mode, force, &mut report)?;
 	}
@@ -608,6 +612,7 @@ fn organization_steps(config: &LeptoskitConfig, mode: Mode, routed: bool, report
 			 `auth-ui` feature."
 				.to_owned(),
 		);
+
 		return;
 	}
 
@@ -653,6 +658,7 @@ fn server(
 	let main = &server.entry;
 	let source = main.parent().context("server target directory")?;
 	let shown = relative(root, main);
+
 	if config.db.is_none() {
 		report.next.push(
 			"Sign-in keeps its accounts in your database, so the server's side wasn't added. Add \
@@ -725,6 +731,7 @@ fn server(
 				 features so browser and guest builds do not acquire server dependencies."
 			));
 		}
+
 		if passwords && !has_feature(manifest, "leptoskit", "auth-passwords")? {
 			report.next.push(
 				"Passwords are on in [auth.passwords]: turn on leptoskit's `auth-passwords` \
@@ -733,6 +740,7 @@ fn server(
 					.to_owned(),
 			);
 		}
+
 		if turnstile && !has_feature(manifest, "leptoskit", "auth-turnstile")? {
 			report.next.push(
 				"A bot check is set up in [auth.human_check]: turn on leptoskit's \
@@ -741,6 +749,7 @@ fn server(
 					.to_owned(),
 			);
 		}
+
 		if organizations && !has_feature(manifest, "leptoskit", "auth-organizations")? {
 			report.next.push(
 				"Organizations are on in [auth.organizations]: turn on leptoskit's \
@@ -1193,6 +1202,7 @@ fn write_owned(
 /// Appends `pub mod <name>;` to a crate root that doesn't declare the module.
 fn declare_module(root: &Path, entry: &Path, name: &str, report: &mut Report) -> Result<()> {
 	let mut contents = std::fs::read_to_string(entry)?;
+
 	if source::Source::read(entry)?.module(name)? {
 		return Ok(());
 	}

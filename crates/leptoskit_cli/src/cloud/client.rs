@@ -223,6 +223,7 @@ impl Client {
 			if deadline.saturating_duration_since(Instant::now()) <= Duration::from_secs(interval) {
 				bail!("Login expired. Run `lk cloud login` again.");
 			}
+
 			std::thread::sleep(Duration::from_secs(interval));
 			let reply = self.form(
 				&oauth.token,
@@ -232,6 +233,7 @@ impl Client {
 					("device_code", device.device_code.expose()),
 				],
 			)?;
+
 			if reply.status == 200 {
 				let tokens: Tokens = reply.json()?;
 				let _lock = self.store.lock()?;
@@ -241,13 +243,16 @@ impl Client {
 					refresh: tokens.refresh_token,
 					expires_at: now().saturating_add(tokens.expires_in),
 				})?;
+
 				return Ok(());
 			}
+
 			#[derive(Deserialize)]
 			struct OAuthError {
 				error: String,
 			}
 			let error: OAuthError = reply.json()?;
+
 			match error.error.as_str() {
 				"authorization_pending" => {}
 				"slow_down" => interval = interval.saturating_add(5),
@@ -288,13 +293,16 @@ impl Client {
 		if let Some(token) = &self.api_token {
 			return Ok(token.clone());
 		}
+
 		let session = self
 			.store
 			.load()?
 			.context("You're not signed in. Run `lk cloud login`.")?;
+
 		if refused.is_none() && session.expires_at > now().saturating_add(30) {
 			return Ok(session.access);
 		}
+
 		let _lock = self.store.lock()?;
 		// A different process may have rotated while we waited. Never reuse its
 		// refresh token.
@@ -302,6 +310,7 @@ impl Client {
 			.store
 			.load()?
 			.context("You're not signed in. Run `lk cloud login`.")?;
+
 		if session.expires_at > now().saturating_add(30)
 			&& refused.is_none_or(|token| token.expose() != session.access.expose())
 		{
@@ -316,12 +325,15 @@ impl Client {
 				("refresh_token", session.refresh.expose()),
 			],
 		)?;
+
 		if reply.status != 200 {
 			if (400..500).contains(&reply.status) {
 				self.store.delete()?;
 			}
+
 			bail!("Could not refresh cloud login. Run `lk cloud login` again.");
 		}
+
 		let tokens: Tokens = reply.json()?;
 		let session = Session {
 			client_id: session.client_id,
@@ -361,12 +373,15 @@ impl Client {
 			)
 		};
 		let reply = send(&token)?;
+
 		if reply.status == 401 && self.api_token.is_none() {
 			let fresh = self.access(Some(&token))?;
 			let mut secrets = vec![&token, &fresh];
 			secrets.extend_from_slice(hidden);
+
 			return send(&fresh)?.result(&secrets);
 		}
+
 		let mut secrets = vec![&token];
 		secrets.extend_from_slice(hidden);
 		reply.result(&secrets)
@@ -421,6 +436,7 @@ impl Client {
 
 		if reply.status == 401 && self.api_token.is_none() {
 			let fresh = self.access(Some(&token))?;
+
 			return send(&fresh)?.answer(&[&token, &fresh]);
 		}
 

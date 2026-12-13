@@ -292,6 +292,7 @@ fn pixel_size(view: &ViewParams) -> f32 {
 /// by the view's inverse.
 fn light_toward(light: &crate::protocol::Light, view_inverse: &Mat4) -> Vec3 {
 	let toward = -Vec3::from(light.direction).normalize_or(Vec3::NEG_Y);
+
 	if light.camera_space {
 		(Mat3::from_mat4(*view_inverse) * toward).normalize_or(Vec3::Y)
 	} else {
@@ -316,7 +317,9 @@ fn style_uniform(style: &Style, time: f64, view: &ViewParams) -> StyleUniform {
 				noise_offset(ink.seed, boil_step(time, ink.boil)),
 			),
 		};
+
 		let knockout_px = print.knockout_width / 1000.0 * view.viewport[3];
+
 		return StyleUniform {
 			style: [2.0, print.side_heavy, print.side_drop, print.side_from],
 			shade: [
@@ -388,6 +391,7 @@ fn part_ink_print(
 		let default = if material.unlit || blended { 0.0 } else { 1.0 };
 		part.ink.weight.unwrap_or(default)
 	};
+
 	[red, green, blue, weight]
 }
 
@@ -579,6 +583,7 @@ impl Sight {
 		if bounds.is_empty() {
 			return false;
 		}
+
 		let radius = (bounds.max - bounds.min).length() * 0.5;
 		let center = bounds.center().extend(1.0);
 
@@ -603,6 +608,7 @@ impl Sight {
 		if bounds.is_empty() {
 			return false;
 		}
+
 		let radius = (bounds.max - bounds.min).length() * 0.5;
 		let center = bounds.center().extend(1.0);
 
@@ -742,6 +748,7 @@ fn print_instance_record(
 	} else {
 		PrintMode::Banded
 	});
+
 	let flags = u32::from(mode == PrintMode::Flat)
 		| (u32::from(resolved.cross_hatch.unwrap_or(false)) << 1)
 		| (u32::from(resolved.rim.unwrap_or(false)) << 2)
@@ -771,6 +778,7 @@ fn print_instance_record(
 fn additive_and_units(additive: bool, units: f32) -> u32 {
 	let log_units = if units > 0.0 && units.is_finite() {
 		let value = units.clamp(1.0e-12, 1.0e12).log2();
+
 		if value.abs() < half::f16::MIN_POSITIVE.to_f32() {
 			0.0
 		} else {
@@ -779,6 +787,7 @@ fn additive_and_units(additive: bool, units: f32) -> u32 {
 	} else {
 		0.0
 	};
+
 	u32::from(additive) | (u32::from(half::f16::from_f32(log_units).to_bits()) << 16)
 }
 
@@ -868,6 +877,7 @@ impl FrameScratch {
 	/// zero heap allocations, returning the header's texel or [`NONE`].
 	fn push_morphs(&mut self, base: u32, vertex_count: u32, weights: &[f32]) -> u32 {
 		let active_count = weights.iter().filter(|&&weight| weight != 0.0).count();
+
 		if active_count == 0 {
 			return NONE;
 		}
@@ -877,10 +887,12 @@ impl FrameScratch {
 			.push([base as f32, vertex_count as f32, active_count as f32, 0.0]);
 
 		let mut pending: Option<(usize, f32)> = None;
+
 		for (index, &weight) in weights.iter().enumerate() {
 			if weight == 0.0 {
 				continue;
 			}
+
 			if let Some((first_idx, first_w)) = pending.take() {
 				self.texels
 					.push([first_idx as f32, first_w, index as f32, weight]);
@@ -888,6 +900,7 @@ impl FrameScratch {
 				pending = Some((index, weight));
 			}
 		}
+
 		if let Some((first_idx, first_w)) = pending {
 			self.texels.push([first_idx as f32, first_w, 0.0, 0.0]);
 		}
@@ -931,13 +944,16 @@ impl FrameScratch {
 		self.shadow_records.clear();
 		self.assets.clear();
 		self.asset_index.clear();
+
 		// Texel 0 is never a valid offset, so a zeroed record reads nothing.
 		self.texels.push([0.0; 4]);
 		let ink = world.settings.style.ink;
+
 		let print = match world.settings.style.shading {
 			Shading::Print(print) => Some(print),
 			_ => None,
 		};
+
 		let print_knockout = print.is_some_and(|print| print.knockout_width > 0.0);
 		let mut scales = [ViewScale::default(); MAX_VIEWS];
 		let mut frustums = [Frustum::default(); MAX_VIEWS];
@@ -990,6 +1006,7 @@ impl FrameScratch {
 			} else {
 				NONE
 			};
+
 			let bounds = self.build_model(
 				shared, gpu, asset, instance, pose, world.time, &sight, figure,
 			);
@@ -1056,13 +1073,16 @@ impl FrameScratch {
 			let (joints, skinned_bounds, skin_mirrored) =
 				if raycast::write_joint_matrices(asset, instance, index, &mut self.joints) {
 					let first = self.texels.len() as u32;
+
 					for matrix in &self.joints {
 						for row_idx in 0..3 {
 							self.texels.push(matrix.row(row_idx).to_array());
 						}
 					}
+
 					let mirrored = self.joints.first().map(|m| m.determinant() < 0.0);
 					let sbounds = raycast::skinned_bounds(asset, instance, index);
+
 					(first, sbounds, mirrored)
 				} else {
 					(NONE, None, None)
@@ -1147,6 +1167,7 @@ impl FrameScratch {
 				!blend && print.knockout_width > 0.0 && resolved.knockout.unwrap_or(true);
 			let spot = resolved.spot.unwrap_or(print.paper);
 			let hatch_per_m = resolved.hatch_per_m.unwrap_or(print.hatch_per_m);
+
 			let noise = match sight.ink {
 				Some(ink) => {
 					let part_seed = part.asset.seeds.get(index).copied().unwrap_or(0) ^ ink.seed;
@@ -1158,6 +1179,7 @@ impl FrameScratch {
 				}
 				None => [0.0; 3],
 			};
+
 			let extra = self.push_print_extra(
 				[spot[0], spot[1], spot[2], hatch_per_m],
 				[noise[0], noise[1], noise[2], print.wobble_frequency],
@@ -1216,6 +1238,7 @@ impl FrameScratch {
 		} else {
 			part.instance.world[index].determinant() < 0.0
 		};
+
 		let vertex_size = size_of::<crate::asset::Vertex>() as u64;
 		let ink_size = size_of::<crate::asset::InkVertex>() as u64;
 		let skin_size = size_of::<crate::asset::SkinVertex>() as u64;
@@ -1262,6 +1285,7 @@ impl FrameScratch {
 	fn batch(&mut self, instances: &mut Growable, gpu: &Gpu) {
 		self.opaque.clear();
 		self.transparent.clear();
+
 		for item in self.items.drain(..) {
 			if item.variant.blend {
 				self.transparent.push(item);
@@ -1269,6 +1293,7 @@ impl FrameScratch {
 				self.opaque.push(item);
 			}
 		}
+
 		// Opaque front to back within each pipeline and material, so the depth
 		// test rejects hidden fragments early.
 		self.opaque.sort_by(|a, b| {
@@ -1276,6 +1301,7 @@ impl FrameScratch {
 				.cmp(&(b.variant, b.stencil_ref, b.asset, b.material, b.first_index))
 				.then(a.depth.total_cmp(&b.depth))
 		});
+
 		self.transparent.sort_by(|a, b| b.depth.total_cmp(&a.depth));
 
 		self.records.clear();
@@ -1467,6 +1493,7 @@ impl Renderer {
 	/// passes (effective when `Capabilities::supports_timestamps` is `true`).
 	pub fn set_gpu_profiling(&mut self, enabled: bool) {
 		self.gpu_profiling = enabled;
+
 		if enabled && self.timestamp_profiler.is_none() {
 			self.timestamp_profiler =
 				GpuTimestampProfiler::new(self.gpu.device(), self.gpu.queue());
@@ -1488,6 +1515,7 @@ impl Renderer {
 		} else {
 			0.0
 		};
+
 		self.world.advance(elapsed);
 	}
 
@@ -1517,10 +1545,12 @@ impl Renderer {
 			TargetColor::Layers(layers) if layers.len() != views.len() => {
 				return Err(Error::Target("a layered target needs one layer per view"));
 			}
+
 			TargetColor::Multiview { .. } => {
 				if views.len() != 2 {
 					return Err(Error::Target("a multiview target requires exactly 2 views"));
 				}
+
 				let device = self.gpu.device();
 				if !device.features().contains(wgpu::Features::MULTIVIEW)
 					|| device.limits().max_multiview_view_count < 2
@@ -1562,6 +1592,7 @@ impl Renderer {
 			self.world.settings.style.shading,
 			Shading::Print(print) if print.knockout_width > 0.0
 		);
+
 		let external_mv_depth = match target.color {
 			TargetColor::Multiview {
 				depth: Some(depth), ..
@@ -1595,6 +1626,7 @@ impl Renderer {
 				multiview_mask,
 			)
 		};
+
 		let outline_count = self
 			.scratch
 			.draws
@@ -1626,6 +1658,7 @@ impl Renderer {
 				.knockout_pipelines(self.gpu.device(), &pipelines, true)
 		});
 		let array_layers = if multiview_mask.is_some() { 2 } else { 1 };
+
 		if external_mv_depth.is_none() {
 			self.prepare_attachments(
 				width,
@@ -1636,6 +1669,7 @@ impl Renderer {
 				array_layers,
 			);
 		}
+
 		self.ensure_globals_bind_group(target.occlusion.as_ref(), multiview_mask.is_some());
 		self.ensure_background_bind_group(target, scene_format, use_hdr_post);
 
@@ -1666,12 +1700,14 @@ impl Renderer {
 			let instances = &self.instances;
 			let no_morphs = &self.shared.no_morphs;
 			let assets = &self.scratch.assets;
+
 			let draws = &self.scratch.draws;
 			let profiler = if self.gpu_profiling {
 				self.timestamp_profiler.as_mut()
 			} else {
 				None
 			};
+
 			let ml = self
 				.modern_lighting
 				.as_mut()
@@ -1762,6 +1798,7 @@ impl Renderer {
 					} else {
 						None
 					};
+
 					let post = self.hdr_post.as_mut().expect("hdr post initialized");
 					post.execute(
 						&self.gpu,
@@ -1876,6 +1913,7 @@ impl Renderer {
 
 		if !target.views.is_empty() {
 			out[..target.views.len()].copy_from_slice(target.views);
+
 			return Ok((out, target.views.len()));
 		}
 
@@ -1968,6 +2006,7 @@ impl Renderer {
 		} else {
 			self.shared.irradiance
 		};
+
 		let env_last_mip = self
 			.environment
 			.as_ref()
@@ -2053,6 +2092,7 @@ impl Renderer {
 		} else {
 			Some(wgpu::TextureViewDimension::D2)
 		};
+
 		let texture = |label, format| {
 			device
 				.create_texture(&wgpu::TextureDescriptor {
@@ -2079,6 +2119,7 @@ impl Renderer {
 		} else {
 			DEPTH_FORMAT
 		};
+
 		self.attachments = Some(Attachments {
 			key,
 			color: (samples > 1).then(|| texture("leptoskit_3d samples", format)),
@@ -2107,6 +2148,7 @@ impl Renderer {
 				size_of::<GlobalsUniform>() as u64,
 			)
 		};
+
 		self.gpu
 			.device()
 			.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2149,12 +2191,15 @@ impl Renderer {
 				.is_some_and(|(cached_gen, mv, view, _)| {
 					*cached_gen == self.data_gen && *mv == multiview && view == occ.depth
 				});
+
 			if !hit {
 				let bg = self.create_globals_bind_group(occ.depth, multiview);
 				self.cached_occ_bg = Some((self.data_gen, multiview, occ.depth.clone(), bg));
 			}
+
 			return;
 		}
+
 		self.cached_occ_bg = None;
 		let stale = if multiview {
 			self.cached_mv_globals_bg
@@ -2165,9 +2210,11 @@ impl Renderer {
 				.as_ref()
 				.is_none_or(|(cached_gen, _)| *cached_gen != self.data_gen)
 		};
+
 		if stale {
 			let bg = self.create_globals_bind_group(&self.shared.no_occlusion, multiview);
 			let entry = Some((self.data_gen, bg));
+
 			if multiview {
 				self.cached_mv_globals_bg = entry;
 			} else {
@@ -2184,6 +2231,7 @@ impl Renderer {
 	) {
 		let Background::Camera(image) = target.background else {
 			self.cached_bg = None;
+
 			return;
 		};
 
@@ -2214,6 +2262,7 @@ impl Renderer {
 			.cached_bg
 			.as_ref()
 			.is_some_and(|(a, b, _)| a == first && b == second);
+
 		if !hit {
 			let bg = self
 				.gpu
@@ -2255,6 +2304,7 @@ impl Renderer {
 		let color = match target.background {
 			Background::Color(color) => color,
 			Background::Camera(_) => [0.0, 0.0, 0.0, 1.0],
+
 			Background::Scene => match self.world.settings.backdrop {
 				Backdrop::Color(color) => color,
 				Backdrop::Transparent | Backdrop::Camera => [0.0; 4],
@@ -2426,10 +2476,12 @@ impl Renderer {
 				i_layout,
 			);
 		}
+
 		if want_hdr_post && !self.hdr_post_checked {
 			self.hdr_post_checked = true;
 			self.hdr_post = HdrPostProcessor::new(&self.gpu);
 		}
+
 		(
 			want_forward_plus && self.modern_lighting.is_some(),
 			want_hdr_post && self.hdr_post.is_some(),
@@ -2450,13 +2502,17 @@ impl Renderer {
 		if !(use_forward_plus || use_hdr_post) {
 			return None;
 		}
+
 		let mut graph = RenderGraph::new();
+
 		if use_forward_plus && !self.world.settings.punctual_lights.is_empty() {
 			graph.add_pass("clustered_light_cull", PassKind::Compute, &[], &[], true);
 		}
+
 		if use_forward_plus && self.world.settings.shadows.enabled {
 			graph.add_pass("csm_shadows", PassKind::Render, &[], &[], true);
 		}
+
 		if use_hdr_post {
 			let hdr_res = graph.declare_texture(
 				"hdr_scene",
@@ -2475,6 +2531,7 @@ impl Renderer {
 			);
 			let compiled = graph.compile().expect("internal render graph is acyclic");
 			let slot_to_pool = self.rdg_pool.realize(self.gpu.device(), &compiled);
+
 			self.last_profile = FrameProfile {
 				pass_names: compiled.pass_names.clone(),
 				culled_passes: compiled.culled_passes,
@@ -2506,10 +2563,12 @@ impl Renderer {
 	#[must_use]
 	pub fn inspect_snapshot(&self) -> crate::world_systems::SceneInspectorSnapshot {
 		let caps = self.gpu.capabilities();
+
 		let tier = match caps.tier {
 			leptoskit_gpu::RenderTier::Modern => "modern",
 			leptoskit_gpu::RenderTier::Compat => "compat",
 		};
+
 		let (view_mat, _) = self.world.camera.matrices(1.0);
 		let camera_position = view_mat.inverse().w_axis.truncate().to_array();
 		crate::world_systems::SceneInspectorSnapshot {
@@ -2634,10 +2693,12 @@ fn record_multiview_pass_inner(
 		(color, None, ext_depth, true)
 	} else {
 		let attachments = attachments.expect("multiview attachments were prepared");
+
 		let (cv, res) = match &attachments.color {
 			Some(msaa) => (msaa, Some(color)),
 			None => (color, None),
 		};
+
 		(cv, res, &attachments.depth, false)
 	};
 
@@ -2744,6 +2805,7 @@ fn record_view_draws_inner<'a>(
 			frame.draws,
 		);
 	}
+
 	draw_meshes_inner(
 		instances,
 		no_morphs,
@@ -2778,6 +2840,7 @@ fn draw_meshes_inner<'a>(
 	let mut current_asset: Option<usize> = None;
 	let mut current_vb0: Option<(usize, u64)> = None;
 	let mut current_skin: Option<(usize, u64)> = None;
+
 	let mut instances_bound = false;
 	let mut group3_bound = false;
 
@@ -2786,14 +2849,17 @@ fn draw_meshes_inner<'a>(
 			pass.set_pipeline(&pipelines.meshes[&draw.variant]);
 			current = Some(draw.variant);
 		}
+
 		if !group3_bound && let Some(fp_bg) = forward_plus {
 			pass.set_bind_group(3, fp_bg, &[]);
 			group3_bound = true;
 		}
+
 		if !instances_bound {
 			pass.set_vertex_buffer(1, instances.slice(..));
 			instances_bound = true;
 		}
+
 		if write_stencil && current_ref != Some(draw.stencil_ref) {
 			pass.set_stencil_reference(u32::from(draw.stencil_ref));
 			current_ref = Some(draw.stencil_ref);
@@ -2805,15 +2871,18 @@ fn draw_meshes_inner<'a>(
 			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
 			current_mat = Some((draw.asset, draw.material));
 		}
+
 		if current_asset != Some(draw.asset) {
 			pass.set_bind_group(2, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
 			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			current_asset = Some(draw.asset);
 		}
+
 		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
 			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
 			current_vb0 = Some((draw.asset, draw.vertex_offset));
 		}
+
 		if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
 			&& current_skin != Some((draw.asset, offset))
 		{
@@ -2850,28 +2919,35 @@ fn draw_shadow_casters(
 
 	for draw in draws.iter().filter(|draw| !draw.variant.blend) {
 		let skinned = draw.variant.skinned;
+
 		if current_skinned != Some(skinned) {
 			pass.set_pipeline(if skinned {
 				skinned_pipeline
 			} else {
 				static_pipeline
 			});
+
 			current_skinned = Some(skinned);
 		}
+
 		if !instances_bound {
 			pass.set_vertex_buffer(1, instances.slice(..));
 			instances_bound = true;
 		}
+
 		let asset = &assets[draw.asset];
+
 		if current_asset != Some(draw.asset) {
 			pass.set_bind_group(1, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
 			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			current_asset = Some(draw.asset);
 		}
+
 		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
 			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
 			current_vb0 = Some((draw.asset, draw.vertex_offset));
 		}
+
 		if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
 			&& current_skin != Some((draw.asset, offset))
 		{
@@ -2904,6 +2980,7 @@ fn draw_outlines_inner<'a>(
 	let mut current_asset: Option<usize> = None;
 	let mut current_vb0: Option<(usize, u64)> = None;
 	let mut current_ink: Option<(usize, u64)> = None;
+
 	let mut current_skin: Option<(usize, u64)> = None;
 	let mut instances_bound = false;
 
@@ -2918,10 +2995,12 @@ fn draw_outlines_inner<'a>(
 			pass.set_pipeline(&pipelines[slot]);
 			current = Some(key);
 		}
+
 		if !instances_bound {
 			pass.set_vertex_buffer(1, instances.slice(..));
 			instances_bound = true;
 		}
+
 		if write_stencil && current_ref != Some(draw.stencil_ref) {
 			pass.set_stencil_reference(u32::from(draw.stencil_ref));
 			current_ref = Some(draw.stencil_ref);
@@ -2933,19 +3012,23 @@ fn draw_outlines_inner<'a>(
 			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
 			current_mat = Some((draw.asset, draw.material));
 		}
+
 		if current_asset != Some(draw.asset) {
 			pass.set_bind_group(2, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
 			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			current_asset = Some(draw.asset);
 		}
+
 		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
 			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
 			current_vb0 = Some((draw.asset, draw.vertex_offset));
 		}
+
 		if current_ink != Some((draw.asset, draw.ink_offset)) {
 			pass.set_vertex_buffer(2, asset.ink.slice(draw.ink_offset..));
 			current_ink = Some((draw.asset, draw.ink_offset));
 		}
+
 		if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
 			&& current_skin != Some((draw.asset, offset))
 		{
@@ -2981,6 +3064,7 @@ fn draw_knockout_inner<'a>(
 	let mut current_asset: Option<usize> = None;
 	let mut current_vb0: Option<(usize, u64)> = None;
 	let mut current_normals: Option<(usize, bool, u64)> = None;
+
 	let mut current_skin: Option<(usize, u64)> = None;
 	let mut instances_bound = false;
 
@@ -2994,6 +3078,7 @@ fn draw_knockout_inner<'a>(
 		} else {
 			usize::from(draw.variant.mirrored)
 		};
+
 		let slot = cull_slot * 2 + usize::from(draw.variant.skinned);
 
 		if current_pipeline != Some((use_discard, slot)) {
@@ -3004,10 +3089,13 @@ fn draw_knockout_inner<'a>(
 			pass.set_pipeline(&pipelines[slot]);
 			current_pipeline = Some((use_discard, slot));
 		}
+
 		if !instances_bound {
 			pass.set_vertex_buffer(1, instances.slice(..));
+
 			instances_bound = true;
 		}
+
 		if current_ref != Some(draw.stencil_ref) {
 			pass.set_stencil_reference(u32::from(draw.stencil_ref));
 			current_ref = Some(draw.stencil_ref);
@@ -3024,19 +3112,23 @@ fn draw_knockout_inner<'a>(
 			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
 			current_mat = Some((draw.asset, draw.material));
 		}
+
 		if current_asset != Some(draw.asset) {
 			pass.set_bind_group(2, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
 			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			current_asset = Some(draw.asset);
 		}
+
 		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
 			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
 			current_vb0 = Some((draw.asset, draw.vertex_offset));
 		}
+
 		if current_normals != Some((draw.asset, ko.open_edges, draw.ink_offset)) {
 			pass.set_vertex_buffer(2, normals.slice(draw.ink_offset..));
 			current_normals = Some((draw.asset, ko.open_edges, draw.ink_offset));
 		}
+
 		if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
 			&& current_skin != Some((draw.asset, offset))
 		{
@@ -3102,6 +3194,7 @@ mod tests {
 			packed.ink_noise[3] > 0.0,
 			"pixel_size stays set without ink"
 		);
+
 		assert_eq!(
 			packed.print_bands,
 			[
@@ -3142,6 +3235,7 @@ mod tests {
 		let short = style_uniform(&style, 0.0, &view(500.0));
 		assert_eq!(short.ink[0], 1.25);
 		assert!((short.ink_noise[3] - 2.0 * tall.ink_noise[3]).abs() < 1.0e-9);
+
 		// A pixel of a 1000-pixel view with a 0.8 rad field of view, at a
 		// depth of 1, is 2 tan(0.4) / 1000 wide.
 		let expected = 2.0 * 0.4_f32.tan() / 1000.0;
@@ -3374,9 +3468,11 @@ mod tests {
 
 		let gpu = match Gpu::headless() {
 			Ok(gpu) => gpu,
+
 			Err(error) if error.is_unavailable() => return,
 			Err(error) => panic!("{error}"),
 		};
+
 		let asset = crate::Asset::from_slice(&fixture::lit_sphere(16, None)).unwrap();
 		let mut renderer = Renderer::new(&gpu);
 		let world = renderer.world_mut();

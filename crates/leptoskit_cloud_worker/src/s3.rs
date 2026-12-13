@@ -54,9 +54,11 @@ impl S3Credentials {
 	) -> Result<Self, String> {
 		let access_key_id = access_key_id.into();
 		let secret_access_key = secret_access_key.into();
+
 		if access_key_id.trim().is_empty() || secret_access_key.trim().is_empty() {
 			return Err("S3 access key ID and secret access key must be non-empty".to_owned());
 		}
+
 		Ok(Self {
 			access_key_id,
 			secret_access_key,
@@ -111,12 +113,14 @@ pub fn validate_bucket(label: &str, bucket: &str) -> Result<String, String> {
 		&& bucket.bytes().all(|byte| {
 			byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
 		});
+
 	if !valid {
 		return Err(format!(
 			"invalid {label} `{bucket}` (expected 3..=63 lowercase alphanumeric/hyphen/dot \
 			 characters)"
 		));
 	}
+
 	Ok(bucket.to_owned())
 }
 
@@ -132,6 +136,7 @@ pub fn validate_endpoint(label: &str, endpoint: &str) -> Result<String, String> 
 		.host_str()
 		.is_some_and(|host| matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]"));
 	let scheme_ok = parsed.scheme() == "https" || (parsed.scheme() == "http" && is_loopback);
+
 	if !scheme_ok
 		|| parsed.host_str().is_none()
 		|| !parsed.username().is_empty()
@@ -158,11 +163,13 @@ pub fn validate_region(label: &str, region: &str) -> Result<String, String> {
 		&& region
 			.bytes()
 			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+
 	if !valid {
 		return Err(format!(
 			"invalid {label} `{region}` (expected alphanumeric/hyphen identifier)"
 		));
 	}
+
 	Ok(region.to_owned())
 }
 
@@ -175,9 +182,11 @@ pub fn validate_region(label: &str, region: &str) -> Result<String, String> {
 /// path traversal segments.
 pub fn validate_prefix(label: &str, prefix: &str) -> Result<Option<String>, String> {
 	let trimmed = prefix.trim_matches('/');
+
 	if trimmed.is_empty() {
 		return Ok(None);
 	}
+
 	if trimmed.len() > 200
 		|| !trimmed
 			.bytes()
@@ -227,20 +236,25 @@ impl S3Client {
 		let bucket = validate_bucket("S3 bucket", &target.bucket)?;
 		let endpoint_str = validate_endpoint("S3 endpoint", &target.endpoint)?;
 		let region = validate_region("S3 region", &target.region)?;
+
 		let prefix = match target.prefix {
 			Some(raw) => validate_prefix("S3 prefix", &raw)?,
 			None => None,
 		};
+
 		let endpoint = Url::parse(&endpoint_str)
 			.map_err(|_| format!("invalid S3 endpoint `{endpoint_str}`"))?;
 		let host = endpoint
 			.host_str()
 			.ok_or_else(|| "S3 endpoint has no host".to_owned())?;
+
 		let host_header = match endpoint.port() {
 			Some(port) => format!("{host}:{port}"),
 			None => host.to_owned(),
 		};
+
 		let base_path = endpoint.path().trim_end_matches('/').to_owned();
+
 		let http = reqwest::Client::builder()
 			.timeout(REQUEST_TIMEOUT)
 			.redirect(reqwest::redirect::Policy::none())
@@ -275,6 +289,7 @@ impl S3Client {
 	#[must_use]
 	pub fn prefixed_key(&self, relative_key: &str) -> String {
 		let trimmed = relative_key.trim_start_matches('/');
+
 		match &self.prefix {
 			Some(prefix) => format!("{prefix}/{trimmed}"),
 			None => trimmed.to_owned(),
@@ -320,13 +335,16 @@ impl S3Client {
 			&self.credentials,
 		);
 		let mut request = self.http.request(Method::HEAD, url);
+
 		for (name, value) in signed {
 			request = request.header(&name, &value);
 		}
+
 		let response = request
 			.send()
 			.await
 			.map_err(|error| format!("S3 HEAD `{key}` failed: {error}"))?;
+
 		match response.status() {
 			StatusCode::OK => {
 				let length = response
@@ -358,15 +376,19 @@ impl S3Client {
 		let payload_hash = hex::encode(sha2::Sha256::digest(&body));
 		let length = body.len() as u64;
 		let mut extra = BTreeMap::new();
+
 		if let Some(ct) = content_type {
 			extra.insert("content-type".to_owned(), ct.to_owned());
 		}
+
 		if let Some(cc) = cache_control {
 			extra.insert("cache-control".to_owned(), cc.to_owned());
 		}
+
 		if let Some(ce) = content_encoding {
 			extra.insert("content-encoding".to_owned(), ce.to_owned());
 		}
+
 		self.put_body(key, body.into(), length, &payload_hash, &extra)
 			.await
 	}
@@ -413,13 +435,16 @@ impl S3Client {
 			.request(Method::PUT, url)
 			.header("content-length", length)
 			.body(body);
+
 		for (name, value) in signed {
 			request = request.header(&name, &value);
 		}
+
 		let response = request
 			.send()
 			.await
 			.map_err(|error| format!("S3 PUT `{key}` failed: {error}"))?;
+
 		if response.status().is_success() {
 			Ok(())
 		} else {
@@ -440,6 +465,7 @@ impl S3Client {
 	pub async fn get_object(&self, key: &str, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
 		let mut response = self.get_response(key, max_bytes).await?;
 		let mut out = Vec::new();
+
 		while let Some(chunk) = response
 			.chunk()
 			.await
@@ -452,6 +478,7 @@ impl S3Client {
 			}
 			out.extend_from_slice(&chunk);
 		}
+
 		Ok(out)
 	}
 
@@ -474,19 +501,23 @@ impl S3Client {
 			&self.credentials,
 		);
 		let mut request = self.http.request(Method::GET, url);
+
 		for (name, value) in signed {
 			request = request.header(&name, &value);
 		}
+
 		let response = request
 			.send()
 			.await
 			.map_err(|error| format!("S3 GET `{key}` failed: {error}"))?;
+
 		if !response.status().is_success() {
 			return Err(format!(
 				"S3 GET `{key}` returned HTTP {}",
 				response.status().as_u16()
 			));
 		}
+
 		if let (Some(limit), Some(declared)) = (max_bytes, response.content_length())
 			&& declared > limit
 		{
@@ -519,13 +550,16 @@ impl S3Client {
 			&self.credentials,
 		);
 		let mut request = self.http.request(Method::DELETE, url);
+
 		for (name, value) in signed {
 			request = request.header(&name, &value);
 		}
+
 		let response = request
 			.send()
 			.await
 			.map_err(|error| format!("S3 DELETE `{key}` failed: {error}"))?;
+
 		if response.status().is_success() || response.status() == StatusCode::NOT_FOUND {
 			Ok(())
 		} else {
@@ -546,14 +580,17 @@ impl S3Client {
 		let mut keys = Vec::new();
 		let mut seen = std::collections::BTreeSet::new();
 		let mut token = None;
+
 		loop {
 			let mut canonical_query = format!("list-type=2&prefix={}", uri_encode(prefix, true));
+
 			if let Some(token) = token.as_deref() {
 				canonical_query = format!(
 					"continuation-token={}&{canonical_query}",
 					uri_encode(token, true)
 				);
 			}
+
 			let mut url = self.endpoint.clone();
 			url.set_path(&canonical_uri);
 			url.set_query(Some(&canonical_query));
@@ -572,40 +609,50 @@ impl S3Client {
 				&self.credentials,
 			);
 			let mut request = self.http.request(Method::GET, url);
+
 			for (name, value) in signed {
 				request = request.header(&name, &value);
 			}
+
 			let response = request
 				.send()
 				.await
 				.map_err(|error| format!("S3 LIST `{prefix}` failed: {error}"))?;
+
 			if !response.status().is_success() {
 				return Err(format!(
 					"S3 LIST `{prefix}` returned HTTP {}",
 					response.status().as_u16()
 				));
 			}
+
 			let body = response
 				.text()
 				.await
 				.map_err(|error| format!("S3 LIST `{prefix}` body failed: {error}"))?;
 			let page = parse_list_keys_xml(&body);
+
 			if page.iter().any(|key| !key.starts_with(prefix)) {
 				return Err("S3 LIST returned a key outside its prefix".into());
 			}
+
 			keys.extend(page);
+
 			if !body.contains("<IsTruncated>true</IsTruncated>") {
 				return Ok(keys);
 			}
+
 			let next = body
 				.split_once("<NextContinuationToken>")
 				.and_then(|(_, rest)| rest.split_once("</NextContinuationToken>"))
 				.map(|(value, _)| unescape_xml(value))
 				.filter(|value| !value.is_empty())
 				.ok_or_else(|| "S3 LIST missing continuation token".to_owned())?;
+
 			if !seen.insert(next.clone()) {
 				return Err("S3 LIST repeated a continuation token".into());
 			}
+
 			token = Some(next);
 		}
 	}
@@ -639,20 +686,24 @@ pub fn sign_request(
 		payload_sha256_hex.to_owned(),
 	);
 	canonical_headers_map.insert("x-amz-date".to_owned(), amz_date.clone());
+
 	for (key, value) in extra_headers {
 		canonical_headers_map.insert(key.to_ascii_lowercase(), value.trim().to_owned());
 	}
 
 	let mut canonical_headers = String::new();
 	let mut signed_headers = String::new();
+
 	for (idx, (key, value)) in canonical_headers_map.iter().enumerate() {
 		canonical_headers.push_str(key);
 		canonical_headers.push(':');
 		canonical_headers.push_str(value);
 		canonical_headers.push('\n');
+
 		if idx > 0 {
 			signed_headers.push(';');
 		}
+
 		signed_headers.push_str(key);
 	}
 
@@ -703,18 +754,23 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
 
 fn encode_s3_path(base_path: &str, bucket: &str, key: Option<&str>) -> String {
 	let mut path = String::new();
+
 	if !base_path.is_empty() {
 		path.push_str(base_path);
 	}
+
 	path.push('/');
 	path.push_str(&uri_encode(bucket, true));
+
 	if let Some(key) = key {
 		let trimmed = key.trim_start_matches('/');
+
 		if !trimmed.is_empty() {
 			path.push('/');
 			path.push_str(&uri_encode(trimmed, false));
 		}
 	}
+
 	path
 }
 
@@ -722,22 +778,26 @@ fn uri_encode(input: &str, encode_slash: bool) -> String {
 	use std::fmt::Write as _;
 
 	let mut out = String::with_capacity(input.len());
+
 	for byte in input.bytes() {
 		let keep = byte.is_ascii_alphanumeric()
 			|| matches!(byte, b'-' | b'_' | b'.' | b'~')
 			|| (!encode_slash && byte == b'/');
+
 		if keep {
 			out.push(char::from(byte));
 		} else {
 			let _ = write!(out, "%{byte:02X}");
 		}
 	}
+
 	out
 }
 
 fn parse_list_keys_xml(xml: &str) -> Vec<String> {
 	let mut keys = Vec::new();
 	let mut rest = xml;
+
 	while let Some(start) = rest.find("<Key>") {
 		let after_start = &rest[start + "<Key>".len()..];
 		let Some(end) = after_start.find("</Key>") else {
@@ -745,8 +805,10 @@ fn parse_list_keys_xml(xml: &str) -> Vec<String> {
 		};
 		let raw = &after_start[..end];
 		keys.push(unescape_xml(raw));
+
 		rest = &after_start[end + "</Key>".len()..];
 	}
+
 	keys
 }
 
@@ -788,6 +850,7 @@ mod tests {
 		);
 		assert_eq!(headers["x-amz-date"], "20261130T050000Z");
 		assert_eq!(headers["x-amz-content-sha256"], EMPTY_SHA256);
+
 		let auth = &headers["authorization"];
 		assert!(auth.starts_with(
 			"AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20261130/auto/s3/aws4_request, \

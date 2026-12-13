@@ -89,8 +89,10 @@ impl HeightfieldTerrain {
 	pub fn procedural(resolution: u32, world_size: f32, height_scale: f32) -> Self {
 		let res = resolution.clamp(4, 513);
 		let mut heights = Vec::with_capacity((res * res) as usize);
+
 		for iz in 0..res {
 			let v = iz as f32 / (res - 1) as f32;
+
 			for ix in 0..res {
 				let u = ix as f32 / (res - 1) as f32;
 				let h = 0.5 * (u * std::f32::consts::TAU).sin() * (v * std::f32::consts::TAU).cos()
@@ -99,6 +101,7 @@ impl HeightfieldTerrain {
 				heights.push(h * 0.5 + 0.5);
 			}
 		}
+
 		Self::new(res, res, world_size, height_scale, heights)
 	}
 
@@ -114,6 +117,7 @@ impl HeightfieldTerrain {
 		let x0 = (gx.floor() as u32).min(self.width - 1);
 		let z0 = (gz.floor() as u32).min(self.depth - 1);
 		let x1 = (x0 + 1).min(self.width - 1);
+
 		let z1 = (z0 + 1).min(self.depth - 1);
 		let fx = gx - x0 as f32;
 		let fz = gz - z0 as f32;
@@ -189,8 +193,10 @@ impl HeightfieldTerrain {
 
 		let dist = (center - cam).length();
 		let split_dist = size * 2.2;
+
 		if lod > 0 && dist < split_dist {
 			let child_size = size * 0.5;
+
 			for dz in 0..2 {
 				for dx in 0..2 {
 					self.select_quad(
@@ -204,8 +210,10 @@ impl HeightfieldTerrain {
 					);
 				}
 			}
+
 			return;
 		}
+
 		let morph_start = split_dist * 0.7;
 		let morph = ((dist - morph_start) / (split_dist - morph_start).max(1.0e-3)).clamp(0.0, 1.0);
 		out.push(TerrainPatch {
@@ -230,16 +238,20 @@ impl HeightfieldTerrain {
 		for iz in 0..=subs {
 			let tex_v = iz as f32 / subs as f32;
 			let pos_z = -half + tex_v * self.world_size;
+
 			for ix in 0..=subs {
 				let tex_u = ix as f32 / subs as f32;
 				let pos_x = -half + tex_u * self.world_size;
 				let pos_y = self.sample_height(pos_x, pos_z);
 				positions.push(Vec3::new(pos_x, pos_y, pos_z));
+
 				normals.push(self.sample_normal(pos_x, pos_z));
 				uvs.push(Vec2::new(tex_u, tex_v));
 			}
 		}
+
 		let stride = subs + 1;
+
 		for iz in 0..subs {
 			for ix in 0..subs {
 				let i0 = iz * stride + ix;
@@ -249,6 +261,7 @@ impl HeightfieldTerrain {
 				indices.extend_from_slice(&[i0, i1, i2, i0, i2, i3]);
 			}
 		}
+
 		crate::Asset::from_mesh_data("terrain", &positions, &normals, &uvs, &indices, material)
 	}
 }
@@ -299,17 +312,22 @@ impl FoliageScatter {
 		};
 		let half = terrain.world_size * 0.5;
 		let mut instances = Vec::with_capacity(target_count as usize);
+
 		for _ in 0..target_count {
 			let x = (next_f32() * 2.0 - 1.0) * half;
 			let z = (next_f32() * 2.0 - 1.0) * half;
 			let y = terrain.sample_height(x, z);
+
 			if y < min_height || y > max_height {
 				continue;
 			}
+
 			let n = terrain.sample_normal(x, z);
+
 			if n.y < min_normal_y {
 				continue;
 			}
+
 			let scale = 0.7 + next_f32() * 0.6;
 			instances.push(FoliageInstance {
 				position: Vec3::new(x, y, z),
@@ -318,6 +336,7 @@ impl FoliageScatter {
 				bound_radius: scale * 1.2,
 			});
 		}
+
 		Self { instances }
 	}
 
@@ -332,23 +351,29 @@ impl FoliageScatter {
 		let planes = extract_frustum_planes(view_projection);
 		let max_d2 = max_distance * max_distance;
 		let mut visible = Vec::new();
+
 		for (idx, inst) in self.instances.iter().enumerate() {
 			if (inst.position - camera_pos).length_squared() > max_d2 {
 				continue;
 			}
+
 			let mut inside = true;
+
 			for p in &planes {
 				if p[0] * inst.position.x + p[1] * inst.position.y + p[2] * inst.position.z + p[3]
 					< -inst.bound_radius
 				{
 					inside = false;
+
 					break;
 				}
 			}
+
 			if inside {
 				visible.push(idx);
 			}
 		}
+
 		visible
 	}
 }
@@ -398,6 +423,7 @@ impl NavMesh {
 				if blocked(cx, rz) {
 					continue;
 				}
+
 				let x0 = cx as f32 * cell_size - half_x;
 				let z0 = rz as f32 * cell_size - half_z;
 				let x1 = x0 + cell_size;
@@ -408,6 +434,7 @@ impl NavMesh {
 					Vec3::new(x1, 0.0, z1),
 					Vec3::new(x1, 0.0, z0),
 				];
+
 				let center = Vec3::new(f32::midpoint(x0, x1), 0.0, f32::midpoint(z0, z1));
 				let id = polys.len();
 				cell_to_poly.insert((cx, rz), id);
@@ -428,6 +455,7 @@ impl NavMesh {
 				(rz.checked_sub(1).map(|nz| (cx, nz)), verts[3], verts[0]),
 				((rz + 1 < rows).then_some((cx, rz + 1)), verts[1], verts[2]),
 			];
+
 			for (opt_nb, e0, e1) in neighbors {
 				if let Some(nb_coord) = opt_nb
 					&& let Some(&nb_id) = cell_to_poly.get(&nb_coord)
@@ -460,6 +488,7 @@ impl NavMesh {
 	pub fn find_path(&self, start: Vec3, goal: Vec3) -> Option<Vec<Vec3>> {
 		let start_poly = self.nearest_poly(start)?;
 		let goal_poly = self.nearest_poly(goal)?;
+
 		if start_poly == goal_poly {
 			return Some(vec![start, goal]);
 		}
@@ -491,16 +520,21 @@ impl NavMesh {
 		});
 
 		let mut found = false;
+
 		while let Some(current) = open.pop() {
 			if current.poly == goal_poly {
 				found = true;
 				break;
 			}
+
 			let cur_g = g_score.get(&current.poly).copied().unwrap_or(f32::INFINITY);
+
 			for &(nb, p0, p1) in &self.polys[current.poly].portals {
 				let portal_mid = (p0 + p1) * 0.5;
+
 				let step_cost = (self.polys[nb].center - self.polys[current.poly].center).length();
 				let tentative = cur_g + step_cost;
+
 				if tentative < g_score.get(&nb).copied().unwrap_or(f32::INFINITY) {
 					came_from.insert(nb, (current.poly, portal_mid));
 					g_score.insert(nb, tentative);
@@ -512,16 +546,19 @@ impl NavMesh {
 				}
 			}
 		}
+
 		if !found {
 			return None;
 		}
 
 		let mut waypoints = vec![goal];
 		let mut cur = goal_poly;
+
 		while let Some(&(prev, portal_mid)) = came_from.get(&cur) {
 			waypoints.push(portal_mid);
 			cur = prev;
 		}
+
 		waypoints.push(start);
 		waypoints.reverse();
 		Some(waypoints)
@@ -568,6 +605,7 @@ impl CrowdSimulator {
 		if dt <= 0.0 || !dt.is_finite() {
 			return;
 		}
+
 		let horizon = self.time_horizon.max(0.25);
 		let count = self.agents.len();
 		let mut next_vels = Vec::with_capacity(count);
@@ -583,6 +621,7 @@ impl CrowdSimulator {
 			};
 
 			let mut avoidance = Vec2::ZERO;
+
 			for j in 0..count {
 				if i != j {
 					avoidance += compute_rvo_avoidance(me, self.agents[j], horizon);
@@ -591,9 +630,11 @@ impl CrowdSimulator {
 
 			let mut new_vel = pref_vel + avoidance * 0.5;
 			let speed = new_vel.length();
+
 			if speed > me.max_speed {
 				new_vel *= me.max_speed / speed;
 			}
+
 			next_vels.push(new_vel);
 		}
 
@@ -612,25 +653,33 @@ fn compute_rvo_avoidance(me: CrowdAgent, other: CrowdAgent, horizon: f32) -> Vec
 
 	// Check if moving along rel_vel approaches within combined_r over `horizon`.
 	let max_check_d = combined_r + (me.max_speed + other.max_speed) * horizon;
+
 	if dist_sq > max_check_d * max_check_d {
 		return Vec2::ZERO;
 	}
+
 	let dist = dist_sq.sqrt().max(1.0e-4);
 	let dir_to_other = rel_pos / dist;
 
 	if dist < combined_r {
 		// Immediate overlap push-out + right-hand passing bias (breaks head-on symmetry).
 		let tangent = Vec2::new(-dir_to_other.y, dir_to_other.x);
+
 		return (-dir_to_other * (combined_r - dist) * 6.0) + tangent * 1.5;
 	}
+
 	let closing = rel_vel.dot(dir_to_other);
+
 	if closing <= 0.0 {
 		return Vec2::ZERO;
 	}
+
 	let ttc = (dist - combined_r) / closing;
+
 	if ttc >= horizon {
 		return Vec2::ZERO;
 	}
+
 	let urgency = (1.0 - ttc / horizon).clamp(0.0, 1.0);
 	// Reciprocal right-handed sidestep (each agent yields half!).
 	let perp = Vec2::new(-dir_to_other.y, dir_to_other.x);
@@ -738,11 +787,13 @@ mod tests {
 			max_speed: 2.0,
 		});
 		let mut min_sep = f32::INFINITY;
+
 		for _ in 0..240 {
 			crowd.step(1.0 / 30.0);
 			let sep = (crowd.agents[0].position - crowd.agents[1].position).length();
 			min_sep = min_sep.min(sep);
 		}
+
 		assert!(
 			min_sep > 0.65,
 			"RVO2 agents must avoid head-on collision (min_sep={min_sep})"

@@ -87,12 +87,15 @@ impl Job {
 	/// Validates HTML: no NUL bytes, bounded length.
 	pub fn html(value: impl Into<String>) -> Result<Self, Error> {
 		let html = value.into();
+
 		if html.len() > MAX_HTML_BYTES {
 			return Err(Error::TooLarge);
 		}
+
 		if html.contains('\0') {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self::Html(html))
 	}
 
@@ -101,9 +104,11 @@ impl Job {
 	/// calling.
 	pub fn pdf_uri(value: impl Into<String>) -> Result<Self, Error> {
 		let uri = value.into();
+
 		if uri.len() > MAX_URI_BYTES {
 			return Err(Error::TooLarge);
 		}
+
 		require_pdf_uri(&uri)?;
 		Ok(Self::PdfUri(uri))
 	}
@@ -183,11 +188,14 @@ fn require_escapes(value: &str) -> Result<(), Error> {
 		if byte != b'%' {
 			continue;
 		}
+
 		let pair = value.as_bytes().get(index + 1..index + 3);
+
 		if !pair.is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit)) {
 			return Err(Error::InvalidArgument);
 		}
 	}
+
 	Ok(())
 }
 
@@ -225,6 +233,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		if method == AVAILABILITY {
 			Ok(Bytes::copy_from_slice(&Availability::Unsupported.encode()))
 		} else {
@@ -258,6 +267,7 @@ pub mod guest {
 		/// Completion never proves paper left a printer.
 		pub async fn print(self, job: &Job) -> Result<(), Error> {
 			let reply = self.0.call(PRINT, &job.encode()?)?.await?;
+
 			if reply.is_empty() {
 				Ok(())
 			} else {
@@ -353,9 +363,11 @@ mod tests {
 	#[test]
 	fn decode_rejects_unknown_kind_truncation_and_trailing_bytes() {
 		let good = Job::html("<p>x</p>").unwrap().encode().unwrap();
+
 		for end in 0..good.len() {
 			assert!(Job::decode(&good[..end]).is_err());
 		}
+
 		let mut trailing = good.to_vec();
 		trailing.push(0);
 		assert!(Job::decode(&trailing).is_err());

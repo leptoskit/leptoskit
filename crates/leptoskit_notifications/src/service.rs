@@ -19,6 +19,7 @@ pub(crate) mod local;
 pub(crate) mod preview;
 pub mod push;
 pub mod recurrence;
+
 pub mod retention;
 pub mod transport;
 
@@ -773,6 +774,7 @@ pub(crate) async fn inbox_counts(
 		.fetch(db)
 		.await?;
 	let row = rows.first().map(Vec::as_slice).unwrap_or_default();
+
 	let count = |index: usize| match row.get(index) {
 		Some(leptoskit_db::Value::Int(count)) => u32::try_from(*count).unwrap_or(u32::MAX),
 		_ => 0,
@@ -903,6 +905,7 @@ pub(crate) async fn wake(db: &Db, send_key: &str) -> rpc::Result<()> {
 				if let Some(cursor) = cursor {
 					condition = condition & notification.person.gt(cursor);
 				}
+
 				condition
 			})
 			.order_by(|notification| notification.person.asc())
@@ -949,6 +952,7 @@ pub(crate) async fn wake_range(
 				if let Some(cursor) = cursor {
 					condition = condition & notification.person.gt(cursor);
 				}
+
 				condition
 			})
 			.order_by(|notification| notification.person.asc())
@@ -1642,10 +1646,12 @@ async fn claim_batch(
 		send.idempotency_key.eq(send_key.to_owned())
 			& send.state.eq(crate::SendState::FanningOut.as_str())
 	});
+
 	let claim = match from {
 		Some(from) => claim.filter(|send| send.cursor.eq(from)),
 		None => claim.filter(|send| send.cursor.is_null()),
 	};
+
 	let claimed = claim.set(|send| send.cursor, Some(last)).run(tx).await?;
 
 	Ok(claimed == 1)
@@ -1992,6 +1998,7 @@ pub(crate) async fn cancel_rows(
 								.kind
 								.ne(crate::options::MessageKind::Notification.as_str()));
 				}
+
 				condition
 			})
 			.order_by(|notification| notification.id.asc())
@@ -2198,6 +2205,7 @@ async fn topics_held_by(
 				leptoskit_db::Value::Int(count) => u64::try_from(*count).ok()?,
 				_ => return None,
 			};
+
 			Some((person, count))
 		})
 		.collect())
@@ -2687,6 +2695,7 @@ async fn attributes_held_by(
 				leptoskit_db::Value::Int(count) => u64::try_from(*count).ok()?,
 				_ => return None,
 			};
+
 			Some((person, count))
 		})
 		.collect())
@@ -2781,6 +2790,7 @@ pub(crate) async fn send_test(
 		Some(crate::options::BadgeSetting::Set(set)) => Some(set),
 		None => None,
 	};
+
 	// The text this person would read: their variant's, by the rule a
 	// real send resolves it with.
 	let text = spec.localized(
@@ -2809,6 +2819,7 @@ pub(crate) async fn send_test(
 	for (id, platform, credential, apns_environment) in targets.endpoints {
 		let platform = crate::push::PushPlatform::from_str_value(&platform)
 			.unwrap_or(crate::push::PushPlatform::Apns);
+
 		let attempt = match runtime.transport(platform) {
 			Some(transport) => {
 				transport

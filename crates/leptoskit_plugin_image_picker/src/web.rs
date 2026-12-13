@@ -83,6 +83,7 @@ pub async fn pick(options: Options) -> Result<Asset, Error> {
 	guard
 		.input
 		.set_onchange(Some(guard.change.as_ref().unchecked_ref()));
+
 	guard
 		.input
 		.add_event_listener_with_callback("cancel", guard.cancel.as_ref().unchecked_ref())
@@ -100,21 +101,29 @@ pub async fn pick(options: Options) -> Result<Asset, Error> {
 /// Builds an [`Asset`] from an already selected browser File.
 pub async fn from_file(file: &web_sys::File, options: Options) -> Result<Asset, Error> {
 	let size = file.size();
+
 	if !size.is_finite() || size < 0.0 {
 		return Err(Error::Native);
 	}
+
 	if size > f64::from(options.max_bytes()) {
 		return Err(Error::TooLarge);
 	}
+
 	let mime = file.type_();
+
 	if mime.len() > MAX_MIME_BYTES {
 		return Err(Error::TooLarge);
 	}
+
 	let uri = web_sys::Url::create_object_url_with_blob(file).map_err(|_| Error::Native)?;
+
 	if uri.is_empty() || uri.len() > MAX_URI_BYTES {
 		let _ = web_sys::Url::revoke_object_url(&uri);
+
 		return Err(Error::TooLarge);
 	}
+
 	let (width, height) = image_size(&uri, &mime).await;
 	Ok(Asset {
 		uri,
@@ -137,6 +146,7 @@ async fn image_size(uri: &str, mime: &str) -> (Option<u32>, Option<u32>) {
 	if !mime.starts_with("image/") {
 		return (None, None);
 	}
+
 	let Some(document) = web_sys::window().and_then(|window| window.document()) else {
 		return (None, None);
 	};
@@ -146,6 +156,7 @@ async fn image_size(uri: &str, mime: &str) -> (Option<u32>, Option<u32>) {
 	let Ok(image) = element.dyn_into::<web_sys::HtmlImageElement>() else {
 		return (None, None);
 	};
+
 	let (sender, receiver) = oneshot::channel::<Result<(u32, u32), ()>>();
 	let sender = Rc::new(RefCell::new(Some(sender)));
 	let loaded = sender.clone();
@@ -164,6 +175,7 @@ async fn image_size(uri: &str, mime: &str) -> (Option<u32>, Option<u32>) {
 	image.set_onerror(Some(error.as_ref().unchecked_ref()));
 	image.set_src(uri);
 	let _keep = (load, error);
+
 	match receiver.await {
 		Ok(Ok((width, height))) if width > 0 && height > 0 => (Some(width), Some(height)),
 		_ => (None, None),
@@ -207,6 +219,7 @@ mod tests {
 			.await
 			.unwrap();
 		assert!(asset.uri.starts_with("blob:"));
+
 		assert_eq!(asset.mime_type.as_deref(), Some("image/jpeg"));
 		assert_eq!(asset.size_bytes, Some(3));
 		web_sys::Url::revoke_object_url(&asset.uri).unwrap();
@@ -248,6 +261,7 @@ mod tests {
 			.unwrap();
 		assert_eq!(asset.mime_type.as_deref(), Some("video/mp4"));
 		assert_eq!(asset.width, None);
+
 		assert_eq!(asset.height, None);
 		assert_eq!(asset.size_bytes, Some(4));
 		web_sys::Url::revoke_object_url(&asset.uri).unwrap();

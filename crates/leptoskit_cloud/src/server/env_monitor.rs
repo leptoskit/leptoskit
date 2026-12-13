@@ -73,13 +73,16 @@ impl EnvironmentSnapshot {
 	#[must_use]
 	pub fn new(entries: BTreeMap<String, String>) -> Self {
 		let mut cleaned = BTreeMap::new();
+
 		for (name, value) in entries {
 			let name = name.trim();
 			let value = value.trim();
+
 			if !name.is_empty() && !value.is_empty() {
 				cleaned.insert(name.to_owned(), value.to_owned());
 			}
 		}
+
 		Self(cleaned)
 	}
 
@@ -89,6 +92,7 @@ impl EnvironmentSnapshot {
 		let value = value.into();
 		let name = name.trim();
 		let value = value.trim();
+
 		if !name.is_empty() && !value.is_empty() {
 			self.0.insert(name.to_owned(), value.to_owned());
 		}
@@ -125,9 +129,11 @@ where
 {
 	fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
 		let mut snapshot = Self::default();
+
 		for (k, v) in iter {
 			snapshot.insert(k, v);
 		}
+
 		snapshot
 	}
 }
@@ -196,6 +202,7 @@ pub(crate) async fn check_and_notify(
 	};
 
 	let recipients = active_operator_emails(db).await?;
+
 	if recipients.is_empty() {
 		let summary =
 			format_audit_target(&recorded.changes, recorded.key_rotated_without_previous_key);
@@ -211,6 +218,7 @@ pub(crate) async fn check_and_notify(
 	}
 
 	let mut emailed = 0usize;
+
 	for recipient in recipients {
 		let mail = environment_variables_changed_mail(&EnvironmentVariablesChangedEmail {
 			to: &recipient,
@@ -219,6 +227,7 @@ pub(crate) async fn check_and_notify(
 			changes: &recorded.changes,
 			key_rotated_without_previous_key: recorded.key_rotated_without_previous_key,
 		});
+
 		match mailer.send(mail).await {
 			Ok(()) => emailed += 1,
 			Err(error) => {
@@ -257,6 +266,7 @@ async fn reconcile_snapshot(
 	let newest_fingerprints = compute_fingerprints(&newest_key, snapshot);
 
 	let mut attempt = 0usize;
+
 	loop {
 		let tx = db.begin().await?;
 		let existing = ControlEnvSnapshot::query()
@@ -293,6 +303,7 @@ async fn reconcile_snapshot(
 		};
 
 		let diff = diff_against_stored(&row, vault, snapshot, is_dev);
+
 		match diff {
 			DiffOutcome::Unchanged => {
 				tx.commit().await?;
@@ -397,12 +408,14 @@ fn diff_against_stored(
 						kind: EnvironmentVariableChangeKind::Removed,
 					});
 				}
+
 				(Some(old_mac), Some(new_mac)) if !constant_time_hex_eq(old_mac, new_mac) => {
 					changes.push(EnvironmentVariableChange {
 						name: name.to_owned(),
 						kind: EnvironmentVariableChangeKind::Changed,
 					});
 				}
+
 				_ => {}
 			}
 		}
@@ -447,12 +460,14 @@ fn diff_against_stored(
 					kind: EnvironmentVariableChangeKind::Removed,
 				});
 			}
+
 			(true, true) if name == VAULT_KEYS_ENV => {
 				changes.push(EnvironmentVariableChange {
 					name: name.to_owned(),
 					kind: EnvironmentVariableChangeKind::Changed,
 				});
 			}
+
 			_ => {}
 		}
 	}
@@ -488,9 +503,11 @@ async fn active_operator_emails(db: &Db) -> Result<Vec<String>, DbError> {
 		else {
 			continue;
 		};
+
 		if account.disabled_at.is_some() {
 			continue;
 		}
+
 		if let Some(address) = primary_email(&db, row.account_id).await? {
 			emails.insert(address);
 		}
@@ -514,6 +531,7 @@ fn compute_fingerprints(
 	snapshot: &EnvironmentSnapshot,
 ) -> BTreeMap<String, String> {
 	let mut out = BTreeMap::new();
+
 	for (name, value) in snapshot.iter() {
 		let mut mac =
 			<HmacSha256 as hmac::Mac>::new_from_slice(key).expect("HMAC takes any key size");
@@ -525,6 +543,7 @@ fn compute_fingerprints(
 		mac.update(value.as_bytes());
 		out.insert(name.to_owned(), hex::encode(mac.finalize().into_bytes()));
 	}
+
 	out
 }
 
@@ -544,22 +563,29 @@ fn format_audit_target(
 				EnvironmentVariableChangeKind::Changed => '~',
 				EnvironmentVariableChangeKind::Removed => '-',
 			};
+
 			format!("{prefix}{}", change.name)
 		})
 		.collect();
+
 	if key_rotated_without_previous_key {
 		parts.push("(vault key replaced)".to_owned());
 	}
+
 	let joined = parts.join(", ");
+
 	if joined.len() <= MAX_AUDIT_TARGET_LEN {
 		return joined;
 	}
+
 	let suffix = format!(" (+{} total)", changes.len());
 	let budget = MAX_AUDIT_TARGET_LEN.saturating_sub(suffix.len());
 	let mut end = budget.min(joined.len());
+
 	while end > 0 && !joined.is_char_boundary(end) {
 		end -= 1;
 	}
+
 	format!("{}{suffix}", &joined[..end])
 }
 

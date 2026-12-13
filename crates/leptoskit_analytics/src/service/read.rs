@@ -131,6 +131,7 @@ pub async fn persons(
 
 	let mut where_clause = String::new();
 	let mut args: Vec<Value> = Vec::new();
+
 	if let (Some(property), Some(value)) = (property.as_deref(), value.as_deref()) {
 		// The name is always a bound argument, never part of the SQL: on
 		// SQLite as the JSON path `$."name"`, on Postgres as the key.
@@ -138,9 +139,11 @@ pub async fn persons(
 			Dialect::Postgres => property.to_owned(),
 			Dialect::Sqlite => format!(r#"$."{}""#, property.replace('"', "\"\"")),
 		};
+
 		args.push(Value::Text(key));
 		args.push(Value::Text(value.to_owned()));
 		let last = args.len();
+
 		where_clause = match dialect {
 			Dialect::Postgres => {
 				format!("WHERE \"properties\"::jsonb ->> ${} = ${last}", last - 1)
@@ -153,8 +156,10 @@ pub async fn persons(
 			}
 		};
 	}
+
 	if let Some(search) = search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
 		args.push(Value::Text(format!("%{search}%")));
+
 		let like = match dialect {
 			Dialect::Postgres => "ILIKE",
 			Dialect::Sqlite => "LIKE",
@@ -164,6 +169,7 @@ pub async fn persons(
 		} else {
 			"AND"
 		};
+
 		let at = placeholder(dialect, args.len());
 		where_clause = format!(
 			"{where_clause} {found} (\"properties\" {like} {at} OR EXISTS (SELECT 1 FROM \
@@ -171,6 +177,7 @@ pub async fn persons(
 			 \"d\".\"distinct_id\" {like} {at}))"
 		);
 	}
+
 	let at = args.len();
 	let sql = format!(
 		"SELECT \"id\", \"properties\", \"created_at\", \"is_identified\", \"version\" FROM \
@@ -213,6 +220,7 @@ pub async fn person(cx: &rpc::QueryCx, id: Uuid) -> rpc::Result<Option<PersonVie
 			_ => None,
 		})
 		.collect();
+
 	Ok(Some(PersonView {
 		person: summary,
 		distinct_ids,
@@ -328,6 +336,7 @@ pub async fn delete_person(cx: &rpc::MutationCx, id: Uuid) -> rpc::Result<Delete
 			})
 			.await
 			.map_err(|error| rpc::Error::server(error.to_string()))?;
+
 		match table {
 			"events" => deleted.events = removed,
 			"sessions" => deleted.sessions = removed,
@@ -381,6 +390,7 @@ pub async fn export_person(cx: &rpc::MutationCx, id: Uuid) -> rpc::Result<serde_
 		})
 		.await
 		.map_err(|error| rpc::Error::server(error.to_string()))?;
+
 	let sessions = tx
 		.fetch(Statement {
 			sql: format!(
@@ -414,6 +424,7 @@ pub async fn export_person(cx: &rpc::MutationCx, id: Uuid) -> rpc::Result<serde_
 			"person-{id}-{}.json",
 			leptoskit_db::now().format("%Y%m%dT%H%M%S")
 		));
+
 		if std::fs::write(&file, document.to_string()).is_ok() {
 			document["file"] = serde_json::Value::String(file.display().to_string());
 		}
@@ -430,6 +441,7 @@ fn app_only(identity: &Identity) -> Result<(), rpc::Error> {
 			 service's token",
 		));
 	}
+
 	Ok(())
 }
 
@@ -496,16 +508,20 @@ async fn person_row_of<C: leptoskit_db::Read>(
 /// A person row as the summary, or nothing when a column is unreadable.
 fn person_summary(row: &[Value]) -> Option<PersonSummary> {
 	let id = uuid_of(row.first()?)?;
+
 	let properties = match row.get(1)? {
 		Value::Text(properties) => serde_json::from_str(properties).ok()?,
 		_ => return None,
 	};
+
 	let created_at = timestamp_of(row.get(2)?)?;
 	let is_identified = matches!(row.get(3), Some(Value::Bool(true) | Value::Int(1)));
+
 	let version = match row.get(4) {
 		Some(Value::Int(version)) => *version,
 		_ => 1,
 	};
+
 	Some(PersonSummary {
 		id,
 		properties,
@@ -526,10 +542,12 @@ fn event_view(row: &[Value]) -> Option<EventView> {
 	};
 	let timestamp = timestamp_of(row.get(3)?)?;
 	let session_id = row.get(4).and_then(uuid_of);
+
 	let properties = match row.get(5)? {
 		Value::Text(properties) => serde_json::from_str(properties).ok()?,
 		_ => return None,
 	};
+
 	Some(EventView {
 		uuid,
 		name: name.clone(),
@@ -546,10 +564,12 @@ fn session_view(row: &[Value]) -> Option<SessionView> {
 		Some(Value::Text(text)) => text.clone(),
 		_ => String::new(),
 	};
+
 	let int = |index: usize| match row.get(index) {
 		Some(Value::Int(int)) => *int,
 		_ => 0,
 	};
+
 	Some(SessionView {
 		id: uuid_of(row.first()?)?,
 		distinct_id: text(1),

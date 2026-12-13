@@ -194,6 +194,7 @@ impl Live {
 		// A session that holds values for a view reports it, whatever its
 		// hello said, so a link to them never lands on "doesn't report".
 		let view = &self.view;
+
 		match panel {
 			Panel::Node | Panel::Styles | Panel::Route => true,
 			Panel::Queries => self.has(Capability::Queries) || !view.queries.is_empty(),
@@ -453,6 +454,7 @@ impl Model {
 		} else {
 			self.panel.label().to_owned()
 		};
+
 		Some(Place {
 			session: live.info.id.clone(),
 			panel: self.panel,
@@ -471,10 +473,13 @@ impl Model {
 				&& here.picked == place.picked
 				&& here.selected == place.selected
 		});
+
 		if still {
 			return;
 		}
+
 		self.back.push(place);
+
 		if self.back.len() > BACK_PLACES {
 			self.back.remove(0);
 		}
@@ -628,6 +633,7 @@ impl Model {
 	/// Show a session, or remember it until the hub reports it.
 	pub fn show(&mut self, id: &SessionId) {
 		self.reveal += 1;
+
 		if !self.sessions.contains_key(id) {
 			self.wanted = Some(id.clone());
 
@@ -788,12 +794,15 @@ impl Model {
 			&& self.picking
 		{
 			let targets = self.pick_targets();
+
 			if !shown && !targets.contains(id) {
 				return false;
 			}
+
 			self.picking = false;
 			self.show(id);
 			self.unpick = targets.into_iter().filter(|target| target != id).collect();
+
 			self.select(node.clone(), key.clone());
 
 			if !self.panel.is_element() {
@@ -937,6 +946,7 @@ impl Model {
 
 		for row in rows.iter().filter(|row| row.matched) {
 			count += 1;
+
 			if selected == Some(&row.node.id) {
 				at = Some(count);
 			}
@@ -1022,6 +1032,7 @@ impl Model {
 
 		while let Some(ancestor) = current {
 			let parent = parent_of(ancestor);
+
 			if let Some(component) = ancestor.component.as_deref()
 				&& parent.and_then(|parent| parent.component.as_deref()) != Some(component)
 			{
@@ -1570,9 +1581,11 @@ pub(crate) mod tests {
 	#[test]
 	fn a_component_name_matches_where_its_output_starts() {
 		let mut nodes = tree().nodes;
+
 		for node in &mut nodes[2..] {
 			node.component = Some("Toolbar".into());
 		}
+
 		let nodes: BTreeMap<&NodeRef, &Node> = nodes.iter().map(|node| (&node.id, node)).collect();
 		let found = matched(&nodes, "toolbar");
 		let found: Vec<_> = found.into_iter().map(node_ref_text).collect();

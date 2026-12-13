@@ -301,6 +301,7 @@ exit 101"#,
 		shop.state("production", number).await,
 		json!({ "state": "failed", "stage": "building", "blocker": "build_failed" })
 	);
+
 	assert!(
 		log_of(&shop, number)
 			.await
@@ -350,6 +351,7 @@ async fn cancelling_a_deployment_stops_its_build() {
 /// archive may hold.
 fn big_source() -> archive::Packed {
 	let directory = tempfile::tempdir().expect("a directory");
+
 	for module in 0..15_000 {
 		let module = directory
 			.path()
@@ -357,6 +359,7 @@ fn big_source() -> archive::Packed {
 		std::fs::create_dir_all(&module).expect("a directory");
 		std::fs::write(module.join("module.rs"), "pub fn main() {}\n").expect("a file");
 	}
+
 	archive::pack(
 		directory.path(),
 		&archive::PackOptions {
@@ -394,6 +397,7 @@ async fn cancelling_while_the_source_unpacks_leaves_nothing_behind() {
 					.join("src")
 					.join("modules");
 				let unpacked = entries(&modules).len();
+
 				if unpacked > 0 && unpacked < 15_000 {
 					break;
 				}
@@ -475,6 +479,7 @@ async fn a_worker_that_died_picks_up_where_it_can() {
 	let worker = bench.worker(BUILDS);
 	// Back again, it reports what it saved before asking for anything.
 	assert_eq!(worker.step().await.expect("a step"), Step::Idle);
+
 	assert_eq!(
 		shop.state("production", first).await,
 		json!({ "state": "rolling_out" })
@@ -510,6 +515,7 @@ async fn a_worker_that_died_picks_up_where_it_can() {
 	assert_eq!(worker.step().await.expect("a step"), Step::Held);
 	assert_eq!(bench.job_files(), Vec::<String>::new());
 	shop.lapse_leases().await;
+
 	shop.sweep().await;
 	let step = worker.step().await.expect("a step");
 	assert!(
@@ -549,6 +555,7 @@ async fn a_started_job_of_unknown_effect_stops_the_worker() {
 		matches!(refused, RunError::Unreconciled { job: found, kind: JobKind::Release } if found == job),
 		"{refused}"
 	);
+
 	assert_eq!(bench.job_files(), ["jobs"]);
 }
 
@@ -571,6 +578,7 @@ async fn a_revoked_worker_stops() {
 	let stopped = tokio::time::timeout(Duration::from_secs(30), worker.run(shutdown))
 		.await
 		.expect("the loop ends");
+
 	assert!(matches!(stopped, Err(RunError::Revoked)), "{stopped:?}");
 }
 
@@ -748,6 +756,7 @@ async fn concurrent_cluster_worker_runs_releases_in_parallel_and_batches_status(
 
 	let app = support::app().await;
 	let shop = Shop::open(&app).await;
+
 	for name in ["staging", "preview"] {
 		app.call(
 			"create_environment",
@@ -765,6 +774,7 @@ async fn concurrent_cluster_worker_runs_releases_in_parallel_and_batches_status(
 
 	// Build all three environments first so 3 cluster Release jobs sit queued.
 	let digest = shop.upload(b"parallel cluster worker").await;
+
 	for env_name in ["production", "staging", "preview"] {
 		shop.deploy(env_name, &digest, json!({})).await.expect(200);
 		let build = shop.build.take().await;
@@ -808,6 +818,7 @@ async fn concurrent_cluster_worker_runs_releases_in_parallel_and_batches_status(
 		})
 		.expect("stores identity");
 	let authed = Control::new(&app.origin, "/rpc", Some(Key::new(paired.key))).expect("authed");
+
 	let active = Arc::new(AtomicUsize::new(0));
 	let peak = Arc::new(AtomicUsize::new(0));
 	let place = Arc::new(ParallelPlace {
@@ -841,11 +852,14 @@ async fn concurrent_cluster_worker_runs_releases_in_parallel_and_batches_status(
 			.into_iter()
 			.filter(|state| *state == json!({ "state": "live" }))
 			.count();
+
 			if live_count == 3 {
 				break;
 			}
+
 			tokio::time::sleep(Duration::from_millis(25)).await;
 		}
+
 		halt.send(true)
 	};
 	let (ran, halted) = tokio::join!(
@@ -854,6 +868,7 @@ async fn concurrent_cluster_worker_runs_releases_in_parallel_and_batches_status(
 	);
 	ran.expect("worker completed within timeout")
 		.expect("worker exited cleanly");
+
 	halted.expect("shutdown");
 	assert_eq!(
 		peak.load(Ordering::SeqCst),
@@ -893,6 +908,7 @@ async fn concurrent_cluster_worker_runs_releases_in_parallel_and_batches_status(
 			.any(|env| env.environment.id == ghost_id),
 		"unknown environment should be untracked after report_status_batch"
 	);
+
 	for env_name in ["production", "staging", "preview"] {
 		let status = app
 			.call(

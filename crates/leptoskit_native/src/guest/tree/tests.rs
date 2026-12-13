@@ -267,6 +267,7 @@ fn a_refresh_reads_only_the_bindings_whose_signals_changed() {
 	};
 	let mut tree = Tree::default();
 	let mut host = RecordedHost::default();
+
 	tree.update(
 		Element::view()
 			.children([label(0, first), label(1, second)])
@@ -309,6 +310,7 @@ fn a_label_built_again_follows_the_signal_it_reads_now() {
 	let mut tree = Tree::default();
 	let mut host = RecordedHost::default();
 	tree.update(screen(first), &mut host);
+
 	tree.refresh_reactive(&mut host);
 
 	// The same node, built again with a binding that reads another signal.
@@ -371,6 +373,7 @@ fn a_screen_of_few_labels_reads_them_all_and_a_crowded_one_follows_signals() {
 	count.set(2);
 	assert!(tree.refresh_reactive(&mut host));
 	assert_eq!(reads_now(), before + 1);
+
 	assert_eq!(shown(&host), ["Count: 2"]);
 
 	// Back to a few: reads them all again, and still shows each change.
@@ -710,6 +713,7 @@ fn plain_offsets_read_as_the_full_parser_reads_them() {
 
 	for text in &texts {
 		let full = text.parse::<f32>().unwrap();
+
 		if let Some(plain) = plain_f32(text.as_bytes()) {
 			assert_eq!(plain.to_bits(), full.to_bits(), "{text}");
 		}
@@ -1451,6 +1455,7 @@ fn a_row_around_a_kept_item_is_kept_with_it() {
 		),
 		(4, 4)
 	);
+
 	host.created.clear();
 	host.updated.clear();
 
@@ -1475,6 +1480,7 @@ fn a_row_around_a_kept_item_is_kept_with_it() {
 	let mut updated = host.updated.clone();
 	updated.sort_unstable();
 	let mut expected = vec![parent, arrived];
+
 	expected.sort_unstable();
 	assert_eq!(updated, expected);
 	host.updated.clear();
@@ -1527,12 +1533,15 @@ fn a_kept_row_stands_in_as_the_row_around_its_item() {
 	crate::memo::begin(tree.take_memos());
 	let element = window();
 	tree.restore_memos(crate::memo::close());
+
 	for (row, child) in (0..2_u32).zip(&element.children) {
 		assert!(child.is_kept());
 		assert_eq!(child.kind, NativeKind::View);
 		assert_eq!(child.keying.key(), Element::view().key(row).keying.key());
 	}
+
 	tree.update(element, &mut host);
+
 	crate::memo::end();
 	let mut shown = texts(&host);
 	shown.sort();
@@ -1629,6 +1638,7 @@ fn a_list_whose_rows_were_all_kept_is_kept_whole() {
 		(host.created.len(), host.updated.len(), host.deleted.len()),
 		(0, 0, 0)
 	);
+
 	assert_eq!(shown_rows(&tree, &host), ["Row 0", "Row 1", "Row 2"]);
 
 	// A row scrolled in: the list is built again around its kept rows.
@@ -1663,6 +1673,7 @@ fn a_list_with_a_row_that_is_not_memoized_is_always_built() {
 	assert!(!again.children[0].is_kept());
 	assert_eq!(again.children[0].children.len(), 2);
 	render(&mut tree, &mut host, screen);
+
 	let mut shown = texts(&host);
 	shown.sort();
 	assert_eq!(shown, ["kept", "plain"]);
@@ -1688,6 +1699,7 @@ fn a_list_kept_whole_still_follows_its_rows_bound_values() {
 	let mut host = RecordedHost::default();
 	render(&mut tree, &mut host, screen);
 	render(&mut tree, &mut host, screen);
+
 	assert!(built(&mut tree, screen).children[0].is_kept());
 	render(&mut tree, &mut host, screen);
 	count.set(5);
@@ -1781,6 +1793,7 @@ fn a_kept_row_still_follows_its_bound_values() {
 	let mut host = RecordedHost::default();
 	render(&mut tree, &mut host, screen);
 	render(&mut tree, &mut host, screen);
+
 	count.set(5);
 	tree.settle(&mut host);
 	assert_eq!(texts(&host), ["Count: 5"]);
@@ -1809,6 +1822,7 @@ fn a_memo_around_a_list_is_always_built() {
 	let mut host = RecordedHost::default();
 	render(&mut tree, &mut host, screen.clone());
 	render(&mut tree, &mut host, screen);
+
 	assert_eq!(
 		builds.load(Ordering::Relaxed),
 		2,

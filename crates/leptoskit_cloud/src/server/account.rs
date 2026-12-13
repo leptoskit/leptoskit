@@ -90,6 +90,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 				),
 				None => None,
 			};
+
 			(
 				None,
 				false,
@@ -110,8 +111,10 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		Caller::Person { .. } if services.invite_only() => {
 			super::personal::is_admitted(cx.db(), account).await?
 		}
+
 		_ => true,
 	};
+
 	let waitlisted = !admitted && super::waitlist::is_waiting(cx.db(), account).await?;
 
 	Ok(WhoAmI {
@@ -224,6 +227,7 @@ pub(crate) async fn create_organization(
 	};
 
 	let services = services(cx.context())?;
+
 	if services.invite_only() && !super::personal::is_admitted(cx.tx(), *account).await? {
 		return Err(super::personal::invite_required());
 	}
@@ -663,6 +667,7 @@ pub(crate) async fn accept_invitation(
 			.await?
 			.filter(|_| verified)
 			.ok_or_else(invalid)?;
+
 		return Ok(summary(&organization, role));
 	}
 
@@ -702,6 +707,7 @@ pub(crate) async fn accept_invitation(
 				leptoskit_auth::AuthError::Db(error) => super::retry_conflict(error),
 				other => auth_error(other),
 			})?;
+
 		offered
 	};
 
@@ -771,10 +777,12 @@ pub(crate) async fn redeem_cloud_invite(
 	// grant it gave has since ended.
 	if super::plans::redeemed_by(tx, account, invite.id).await? {
 		let (org, role) = owned_personal_org(tx, services, account, &client_desc, trial).await?;
+
 		return Ok(summary(&org, role));
 	}
 
 	let now = leptoskit_db::now();
+
 	if invite.revoked_at.is_some()
 		|| invite.expires_at.is_some_and(|expires| expires <= now)
 		|| invite.uses >= invite.max_uses
@@ -786,6 +794,7 @@ pub(crate) async fn redeem_cloud_invite(
 		let caller_email = super::primary_email(tx, account)
 			.await?
 			.map(|email| email.to_ascii_lowercase());
+
 		if caller_email.as_deref() != Some(expected_email.as_str()) {
 			return Err(rpc::Error::forbidden(
 				"wrong_email: sign in with the verified email address this invite code was issued \
@@ -813,6 +822,7 @@ pub(crate) async fn redeem_cloud_invite(
 		};
 
 	let admitted_now = !already_admitted;
+
 	if admitted_now {
 		super::waitlist::admit_member(tx, account)
 			.await
@@ -878,12 +888,14 @@ async fn owned_personal_org(
 			 organisation",
 		));
 	};
+
 	if role != Role::Owner {
 		return Err(rpc::Error::forbidden(
 			"insufficient_role: only the owner of your personal organisation can redeem an \
 			 invite for it",
 		));
 	}
+
 	Ok((org, role))
 }
 

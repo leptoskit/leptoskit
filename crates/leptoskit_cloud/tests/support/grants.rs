@@ -321,8 +321,10 @@ pub async fn a_grant_outlasts_the_subscriptions_events(app: &App, till: &Till) {
 	for plan in ["staff", "team"] {
 		let refused = grant(json!({ "organization": org, "plan": plan })).await;
 		refused.refused(409, "subscribed");
+
 		assert!(refused.message().contains("`pro` plan"), "{}", refused.text);
 	}
+
 	// A change of the subscription's plan doesn't move it either.
 	provider_says(
 		app,
@@ -505,6 +507,7 @@ pub async fn granted_usage_stops_at_what_the_plan_includes(app: &App, till: &Til
 	let refused = shop
 		.deploy("production", &digest, json!({ "database": "sqlite" }))
 		.await;
+
 	refused.refused(403, "spend_cap_reached");
 	assert!(refused.message().contains("by grant"), "{}", refused.text);
 	app.call(
@@ -586,13 +589,16 @@ pub async fn granted_usage_stops_at_what_the_plan_includes(app: &App, till: &Til
 pub async fn the_trial_is_given_once(app: &App, till: &Till) {
 	let dan = app.sign_in("dan@example.com").await;
 	let calls = (0..4).map(|_| app.call("whoami", json!({}), As::Session(&dan)));
+
 	for answer in futures::future::join_all(calls).await {
 		answer.expect(200);
 	}
+
 	let org = app.personal(As::Session(&dan)).await;
 	let summary = subscription(app, &org, As::Session(&dan)).await;
 	assert_eq!(summary["plan"], "pro", "{summary}");
 	assert_eq!(summary["grant"]["trial"], true, "{summary}");
+
 	assert_eq!(summary["grant"]["unbilled"], true, "{summary}");
 	assert_eq!(
 		(grants(app).await, audited(app, "plan_grant.trial").await),
@@ -761,6 +767,7 @@ pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App, til
 	assert_eq!(summary["grant"]["trial"], false, "{summary}");
 	assert!(summary["grant"]["expires_at"].is_string(), "{summary}");
 	assert_eq!(uses(app, &id).await, 1);
+
 	// Again changes nothing.
 	app.call(
 		"redeem_cloud_invite",
@@ -811,6 +818,7 @@ pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App, til
 	.expect(200);
 	let upgraded = subscription(app, &carols, As::Session(&carol)).await;
 	assert_eq!(upgraded["plan"], "team", "{upgraded}");
+
 	assert_eq!(upgraded["grant"]["trial"], false, "{upgraded}");
 	assert_eq!(uses(app, &id).await, 2);
 
@@ -883,6 +891,7 @@ pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App, til
 		)
 		.await;
 	refused_sub.refused(409, "plan_not_applied");
+
 	assert!(
 		refused_sub.message().contains("pro"),
 		"{}",
@@ -920,6 +929,7 @@ pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App, til
 	.expect(200);
 	let replaced = subscription(app, &erins, As::Session(&erin)).await;
 	assert_eq!(replaced["plan"], "team", "{replaced}");
+
 	assert_eq!(replaced["grant"]["trial"], false, "{replaced}");
 	assert_eq!(uses(app, &id).await, 3);
 
@@ -997,6 +1007,7 @@ pub async fn a_removed_or_demoted_personal_owner_cannot_redeem_an_invite(app: &A
 			.join(As::Session(&alice), &org, &format!("co-{email}"), "owner")
 			.await;
 		let alice_account = app.account(As::Session(&alice)).await;
+
 		match take_away {
 			None => {
 				app.call(
@@ -1100,6 +1111,7 @@ pub async fn the_migration_keeps_every_plan(
 		.await
 		.expect("the migrations before it apply");
 	let system = db.system("migration test");
+
 	let now = match db.dialect() {
 		leptoskit_db::Dialect::Sqlite => "'2026-12-01T00:00:00.000Z'",
 		leptoskit_db::Dialect::Postgres => "now()",
@@ -1151,10 +1163,12 @@ pub async fn the_migration_keeps_every_plan(
 
 	let prior_invite_id = uuid::Uuid::now_v7();
 	let prior_account_id = uuid::Uuid::now_v7();
+
 	let hash_literal = match db.dialect() {
 		leptoskit_db::Dialect::Sqlite => "x'0102030405060708090a0b0c0d0e0f10'",
 		leptoskit_db::Dialect::Postgres => r"'\x0102030405060708090a0b0c0d0e0f10'::bytea",
 	};
+
 	system
 		.run_script(&format!(
 			"INSERT INTO \"cloud_invites\" (\"id\", \"prefix\", \"code_hash\", \"note\", \
@@ -1408,6 +1422,7 @@ pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_gra
 	)
 	.await
 	.expect(200);
+
 	let bob_digest =
 		shipping::upload(app, As::Session(&bob), &bob_org, "solapp", b"solana-staff").await;
 	app.call(
@@ -1901,6 +1916,7 @@ pub async fn a_grant_wakes_and_sleeps_an_oversized_environment(app: &App) {
 	assert_eq!(suspend_again["input"]["kind"], "suspend_environment");
 	assert_eq!(suspend_again["input"]["reason"], "plan_limit_exceeded");
 	assert_eq!(suspend_again["input"]["mode"], "sleep");
+
 	shop.cluster
 		.finish(
 			&suspend_again,
@@ -1996,9 +2012,11 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 				As::Session(&ops),
 			)
 		});
+
 		for answer in futures::future::join_all(grant_races).await {
 			answer.expect(200);
 		}
+
 		if round < 3 {
 			app.call(
 				"revoke_plan_grant",
@@ -2009,6 +2027,7 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 			.expect(200);
 		}
 	}
+
 	assert_eq!(
 		subscription(app, &ana_org, As::Session(&ana)).await["plan"],
 		"team"
@@ -2033,10 +2052,12 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 		)
 	});
 	let mut bob_slugs = Vec::new();
+
 	for answer in futures::future::join_all(bob_races).await {
 		let json = answer.expect(200).json();
 		bob_slugs.push(json["slug"].as_str().expect("slug").to_owned());
 	}
+
 	assert!(bob_slugs.iter().all(|slug| slug == &bob_slugs[0]));
 	assert_eq!(uses(app, &invite_id).await, 1);
 	let bob_account = leptoskit_db::Id::from_uuid(
@@ -2102,6 +2123,7 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 			blocker.commit().await.expect("commit slug blocker");
 		};
 		let (zoe_answer, ()) = tokio::join!(redeem_zoe, commit_slug);
+
 		let zoe_slug = zoe_answer.expect(200).json()["slug"]
 			.as_str()
 			.expect("slug")
@@ -2176,6 +2198,7 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 			.begin()
 			.await
 			.expect("begin redemption blocker");
+
 		leptoskit_cloud::tables::NewCloudInviteRedemption {
 			invite_id: code_id,
 			account_id: leo_id,
@@ -2224,9 +2247,11 @@ pub async fn concurrent_grant_and_invite_mutations_retry_unique_races(app: &App)
 			As::Session(&carol),
 		)
 	});
+
 	for answer in futures::future::join_all(carol_races).await {
 		answer.expect(200);
 	}
+
 	assert_eq!(uses(app, &invite_id).await, 4);
 
 	// 5. Real conflicts such as `slug_taken` are not swallowed.
@@ -2405,6 +2430,7 @@ pub async fn an_ended_grant_decides_nothing_before_it_is_swept(app: &App) {
 		.await
 		.expect(200);
 	let release = shop.cluster.take().await;
+
 	shop.cluster
 		.finish(&release, shipping::applied())
 		.await
@@ -2561,6 +2587,7 @@ pub async fn a_cap_raised_under_metered_stripe_comes_down_on_fixed_solana(
 	.await
 	.expect(200);
 	assert_eq!(billing_account(app, &org).await.spend_cap, Some(500));
+
 	provider_says(
 		app,
 		till,
@@ -2682,6 +2709,7 @@ pub async fn the_sweeper_puts_right_a_plan_an_earlier_release_wrote(
 		.await
 		.expect("an unrecorded plan");
 	let cy_id = organization(app, &cy_org).await.id;
+
 	super::set_plan(&app.system(), cy_id, "hobby").await;
 
 	app.control.sweep().await.expect("a sweep");
@@ -2962,6 +2990,7 @@ pub async fn a_control_plane_asks_about_every_subscription_before_it_exports(
 	// three past `pro`'s two.
 	let events = till.meter_events();
 	assert!(!events.is_empty(), "an export");
+
 	for event in &events {
 		assert!(event.identifier.ends_with(":5"), "{events:?}");
 		assert_eq!(event.value, 5, "{events:?}");
@@ -3206,6 +3235,7 @@ pub fn metered_granting_and_held_solana(
 	let held = Arc::clone(held);
 	move |config| {
 		metered(config);
+
 		if let Some(solana) = config.solana_payments.as_mut() {
 			solana.rpc = held;
 		}
@@ -3236,6 +3266,7 @@ pub async fn a_grant_put_while_a_reservation_waits_makes_its_quote_stale(
 		.expect("a quote")
 		.fingerprint()
 		.expect("its fingerprint");
+
 	let reservation = json!({
 		"organization_id": quoted["organization_id"],
 		"quote_fingerprint": fingerprint,

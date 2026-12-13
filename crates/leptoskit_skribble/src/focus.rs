@@ -137,20 +137,25 @@ pub(crate) fn focus_drawing_from(ink: &Ink, drawing: &InkDrawing, tone: Tone) ->
 	if ink.outline.is_none() {
 		return InkDrawing::new(drawing.width, drawing.height, drawing.scaling);
 	}
+
 	let width = focus_width(ink.theme.stroke_width);
 	let focus = outline_focus(drawing, tone, width);
 	if ink.fill.is_none() {
 		return focus;
 	}
+
 	let paper = Tone {
 		light: ink.theme.light.paper,
 		dark: ink.theme.dark.paper,
 	};
+
 	let mut banded = InkDrawing::new(focus.width, focus.height, focus.scaling);
+
 	for path in focus.paths {
 		banded.push_stroke(path.data.clone(), paper, width + 2.0 * FOCUS_GAP);
 		banded.push_stroke(path.data, tone, width);
 	}
+
 	banded
 }
 
@@ -164,9 +169,11 @@ pub fn outline_focus(drawing: &InkDrawing, tone: Tone, width: f32) -> InkDrawing
 		.iter()
 		.rev()
 		.find(|path| matches!(path.paint, InkPaint::Stroke { .. }));
+
 	if let Some(outline) = outline {
 		focus.push_stroke(outline.data.clone(), tone, width);
 	}
+
 	focus
 }
 
@@ -213,6 +220,7 @@ impl FocusOutline {
 		} else {
 			ArcRwSignal::new(false)
 		};
+
 		Self {
 			focused,
 			drawing,
@@ -297,6 +305,7 @@ mod tests {
 			focus.paths[1].paint,
 			InkPaint::Stroke { tone, width } if tone == FOCUS && width == 3.2
 		));
+
 		assert_eq!(focus.width, drawing.width);
 		assert_eq!(focus.scaling, drawing.scaling);
 	}

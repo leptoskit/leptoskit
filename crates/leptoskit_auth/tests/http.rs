@@ -422,6 +422,7 @@ async fn a_browser_and_a_native_app_see_each_other_as_devices() {
 	// An app's session says it's an app, not which browser it is.
 	assert_eq!(listed.kind, DeviceKind::App);
 	assert_eq!(listed.os.as_deref(), Some("iOS"));
+
 	assert_eq!(listed.browser, None);
 	let phone_id = listed.session.id;
 
@@ -1170,6 +1171,7 @@ async fn a_sign_in_from_a_new_device_on_a_new_network_is_emailed() {
 			.new_sign_in_notices(false)
 	})
 	.await;
+
 	for ip in ["203.0.113.9", "100.64.9.9"] {
 		let response = quiet
 			.send(located(
@@ -1183,6 +1185,7 @@ async fn a_sign_in_from_a_new_device_on_a_new_network_is_emailed() {
 			.await;
 		assert_eq!(response.status(), StatusCode::OK);
 	}
+
 	assert!(quiet.mailbox.messages().is_empty());
 }
 
@@ -1691,6 +1694,7 @@ async fn a_browser_signs_in_with_a_passkey_through_its_cookie() {
 		)
 		.await;
 	assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
 	assert_eq!(
 		body::<ErrorResponse>(unknown).await.error,
 		"unknown_passkey"
@@ -2267,6 +2271,7 @@ async fn people_delete_their_own_account_once_they_prove_its_them() {
 		"only Bob's sign-in is left"
 	);
 	let goodbye = app.mailbox.latest_to("ada@example.com").unwrap();
+
 	assert!(
 		goodbye.subject.ends_with("Your account was deleted"),
 		"{}",
@@ -2403,6 +2408,7 @@ async fn recent_activity_says_what_happened_and_from_where() {
 	let first = &listed[1];
 	assert_eq!(first.browser.as_deref(), Some("Chrome"));
 	assert_eq!(first.browser_version.as_deref(), Some("131.0.0.0"));
+
 	assert_eq!(first.os.as_deref(), Some("macOS"));
 	assert_eq!(first.ip_address.as_deref(), Some("203.0.113.9"));
 	assert_eq!(first.place, Place::new(Some("Lagos"), Some("NG")));
@@ -2431,6 +2437,7 @@ async fn recent_activity_says_what_happened_and_from_where() {
 		.parse()
 		.unwrap();
 	let system = app.db.system("test");
+
 	for _ in 0..55 {
 		use leptoskit_db::Connection;
 
@@ -2449,6 +2456,7 @@ async fn recent_activity_says_what_happened_and_from_where() {
 			.await
 			.unwrap();
 	}
+
 	let page = activity(&laptop, "").await;
 	assert_eq!(page.len(), 50);
 	assert!(page.iter().all(|entry| entry.kind == EventKind::CodeSent));
@@ -2463,6 +2471,7 @@ async fn recent_activity_says_what_happened_and_from_where() {
 			EventKind::SignedUp
 		]
 	);
+
 	assert!(page.iter().chain(&rest).all(|entry| {
 		page.iter()
 			.chain(&rest)

@@ -64,6 +64,7 @@ fn write_element(el: &Element, out: &mut String) {
 		"img" => {
 			if let Some(alt) = el.get_attr("alt") {
 				let trimmed = alt.trim();
+
 				if !trimmed.is_empty() {
 					out.push_str(trimmed);
 				}
@@ -76,14 +77,17 @@ fn write_element(el: &Element, out: &mut String) {
 			let cleaned = normalize_whitespace(&item);
 			if !cleaned.is_empty() {
 				ensure_newline(out);
+
 				for (index, line) in cleaned.lines().enumerate() {
 					if index == 0 {
 						out.push_str("- ");
 					} else {
 						out.push_str("\n  ");
 					}
+
 					out.push_str(line);
 				}
+
 				out.push('\n');
 			}
 		}
@@ -118,9 +122,11 @@ fn write_anchor(el: &Element, out: &mut String) {
 	let href = el.get_attr("href").unwrap_or("").trim();
 
 	let is_button = el.kind == ElementKind::Button;
+
 	if is_button {
 		ensure_blank_line(out);
 	}
+
 	if label.is_empty() {
 		if !href.is_empty() && href != "#" {
 			out.push_str(href);
@@ -137,6 +143,7 @@ fn write_anchor(el: &Element, out: &mut String) {
 		out.push_str(href);
 		out.push(')');
 	}
+
 	if is_button {
 		ensure_blank_line(out);
 	}
@@ -144,14 +151,17 @@ fn write_anchor(el: &Element, out: &mut String) {
 
 fn write_row_cells(children: &[Node], out: &mut String) {
 	let mut cell_texts = Vec::new();
+
 	for child in children {
 		let mut cell = String::new();
 		write_node(child, &mut cell);
 		let cleaned = normalize_whitespace(&cell);
+
 		if !cleaned.is_empty() {
 			cell_texts.push(cleaned);
 		}
 	}
+
 	if cell_texts.len() == 1 {
 		out.push_str(&cell_texts[0]);
 	} else if cell_texts.iter().all(|c| !c.contains('\n')) {
@@ -177,6 +187,7 @@ fn ensure_blank_line(out: &mut String) {
 	if out.is_empty() {
 		return;
 	}
+
 	if !out.ends_with('\n') {
 		out.push_str("\n\n");
 	} else if !out.ends_with("\n\n") {
@@ -187,8 +198,10 @@ fn ensure_blank_line(out: &mut String) {
 fn normalize_whitespace(input: &str) -> String {
 	let mut out = String::with_capacity(input.len());
 	let mut blank_run = 0usize;
+
 	for raw_line in input.replace('\u{00A0}', " ").lines() {
 		let line = raw_line.trim();
+
 		if line.is_empty() {
 			if !out.is_empty() && blank_run == 0 {
 				out.push('\n');
@@ -198,12 +211,15 @@ fn normalize_whitespace(input: &str) -> String {
 			if !out.is_empty() {
 				out.push('\n');
 			}
+
 			out.push_str(line);
 			blank_run = 0;
 		}
 	}
+
 	while out.ends_with('\n') {
 		out.pop();
 	}
+
 	out
 }

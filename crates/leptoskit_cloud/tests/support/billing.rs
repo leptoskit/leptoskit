@@ -114,6 +114,7 @@ pub async fn an_estimate_prices_a_table(app: &App) {
 	// usage beyond what it includes.
 	let paid = estimate(json!({}), json!("pro"), As::Session(&ana)).await;
 	let paid = paid.expect(200).json();
+
 	assert_eq!(
 		(&paid["plan"], &paid["plan_price"]),
 		(&json!("pro"), &json!(2000))
@@ -144,6 +145,7 @@ pub async fn an_estimate_prices_a_table(app: &App) {
 	estimate(json!({}), Value::Null, As::Session(&mallory))
 		.await
 		.refused(404, "organization_not_found");
+
 	estimate(json!({}), Value::Null, As::Nobody)
 		.await
 		.expect(401);
@@ -328,6 +330,7 @@ pub async fn usage_is_counted_priced_and_capped(app: &App) {
 	assert_eq!(plans["plans"][0]["spend_cap"], 0);
 	assert_eq!(plans["plans"][0]["limits"]["projects"], 1);
 	assert_eq!(plans["plans"][1]["spend_cap"], 50);
+
 	assert_eq!(
 		plans["prices"][0],
 		json!({ "meter": "compute_seconds_xs", "minor": 1, "per": 100 })
@@ -352,6 +355,7 @@ pub async fn usage_is_counted_priced_and_capped(app: &App) {
 	ship_after(&shop, b"second", 61).await;
 	let after_two = usage(&shop).await;
 	assert_eq!(quantity(&after_two, "build_minutes_linux"), 3);
+
 	// Hobby includes two minutes; the third costs ten, past a cap of zero.
 	let cost = &after_two["cost"];
 	assert_eq!(cost["lines"][0]["allowance"], 2);
@@ -430,6 +434,7 @@ pub async fn usage_is_counted_priced_and_capped(app: &App) {
 	// never for more replicas than the release may run.
 	report(&shop, &environment, 40, 24 * 60 * 60).await;
 	let capped = quantity(&usage(&shop).await, "compute_seconds_xs");
+
 	assert_eq!(capped, counted + 300);
 
 	// Four builds and a few minutes of compute: 40 + 4, 24 past what Pro
@@ -457,6 +462,7 @@ pub async fn usage_is_counted_priced_and_capped(app: &App) {
 		.await
 		.refused(403, "cap_above_plan");
 	let set = cap(json!(20), As::Session(&billing)).await;
+
 	assert_eq!(set.expect(200).json(), json!({ "cap": 20, "own": true }));
 	let capped = usage(&shop).await;
 	assert_eq!(capped["cost"]["own_spend_cap"], true);
@@ -648,6 +654,7 @@ pub async fn a_plans_limits_are_counted(app: &App) {
 	// Hobby: the one project `Shop` made, and no custom domain.
 	create("second").await.refused(403, "quota_exceeded");
 	let refused = attach("notes", "www.notes.example").await;
+
 	refused.refused(403, "quota_exceeded");
 	assert!(refused.text.contains("aren't part of"), "{}", refused.text);
 
@@ -684,6 +691,7 @@ pub async fn a_build_whose_lease_ran_out_is_counted(app: &App) {
 	assert_eq!(quantity(&usage(&shop).await, "build_minutes_linux"), 0);
 	shop.lapse_leases().await;
 	shop.sweep().await;
+
 	// Nine and a half minutes, less the second the lease ended before now.
 	assert_eq!(quantity(&usage(&shop).await, "build_minutes_linux"), 10);
 	// Its late answer isn't counted again, and neither is another sweep.
@@ -920,6 +928,7 @@ pub async fn all_resources_are_metered_across_reports_and_sweeps(app: &App) {
 		.await
 		.expect(200);
 	}
+
 	Domain::update()
 		.filter(|row| row.hostname.eq("www.notes.example"))
 		.set(|row| row.verified_at, Some(leptoskit_db::now()))
@@ -1052,6 +1061,7 @@ pub async fn all_resources_are_metered_across_reports_and_sweeps(app: &App) {
 		.expect("status row present");
 	assert_eq!(status_row.egress_carry, None);
 	assert_eq!(status_row.db_hours_carry, Some(100));
+
 	assert!(status_row.db_storage_carry.unwrap_or(0) > 0);
 }
 

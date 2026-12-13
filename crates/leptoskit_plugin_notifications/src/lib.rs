@@ -264,6 +264,7 @@ impl ReceivedItem {
 				2 => ReceivedKind::Message,
 				_ => return Err(Error::InvalidArgument),
 			};
+
 			let action = input.string()?;
 			let local = input.string()?;
 			let payload = input.string()?;
@@ -687,6 +688,7 @@ impl RemoteRegistration {
 
 		let mut input = Decoder::new(payload);
 		let revision = u64::from(input.u32()?) << 32 | u64::from(input.u32()?);
+
 		let state = match input.u32()? {
 			0 => {
 				let text = input.string()?;
@@ -722,6 +724,7 @@ impl RemoteRegistration {
 			4 => RemoteState::FcmToken(FcmToken::new(input.string()?)?),
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		input.finish()?;
 
 		Self::new(revision, state)
@@ -1242,9 +1245,11 @@ mod tests {
 
 		// The wire is the three length-prefixed strings, in order.
 		let mut expected = Encoder::default();
+
 		for value in ["zh-Hant-TW", "Asia/Taipei", "2.1.0 (41)"] {
 			expected.bytes(value.as_bytes()).unwrap();
 		}
+
 		assert_eq!(bytes, expected.finish());
 
 		let unknown = DeviceInfo::default();
@@ -1266,9 +1271,11 @@ mod tests {
 			"2.1\n".to_owned(),
 		] {
 			let mut reply = Encoder::default();
+
 			for value in [bad.as_str(), "", ""] {
 				reply.bytes(value.as_bytes()).unwrap();
 			}
+
 			assert_eq!(
 				DeviceInfo::decode(&reply.finish()),
 				Err(Error::InvalidArgument),
@@ -1469,6 +1476,7 @@ mod tests {
 				"{reason:?}"
 			);
 		}
+
 		assert!(
 			RemoteRegistration::new(1, RemoteState::Failed("x".repeat(MAX_REMOTE_FAILURE_BYTES)))
 				.is_ok()
@@ -1524,9 +1532,11 @@ mod tests {
 		let mut unknown = Encoder::default();
 		unknown.u32(1);
 		unknown.u32(3);
+
 		for _ in 0..3 {
 			unknown.bytes(b"").unwrap();
 		}
+
 		assert!(ReceivedItem::decode_batch(&unknown.finish()).is_err());
 
 		// A host can't claim more items than the queue holds.

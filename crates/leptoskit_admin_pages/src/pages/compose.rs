@@ -297,6 +297,7 @@ impl Writing {
 					.and_then(|before| crate::analytics::swap::mark(before, &mut next, &tab)),
 				_ => None,
 			});
+
 			page.update(|page| {
 				if let crate::model::Page::Composer(composer) = page {
 					composer.drawers = vec![next];
@@ -358,6 +359,7 @@ impl Writing {
 
 		if busy {
 			self.saving.set_value((true, true));
+
 			return;
 		}
 
@@ -412,10 +414,12 @@ impl Writing {
 					did.as_deref(),
 				)));
 			}
+
 			Ok(Saved::Refused(why)) if again => {
 				self.refused(why);
 				self.save();
 			}
+
 			Ok(Saved::Refused(why)) => self.refused(why),
 			Err(why) => self.status.set(Standing::Offline(why)),
 		}
@@ -441,6 +445,7 @@ impl Writing {
 
 		if busy {
 			self.measuring.set_value((true, true));
+
 			return;
 		}
 
@@ -648,6 +653,7 @@ fn silent_warning(message: &MessageFields) -> String {
 		} else {
 			format!("{} and {last}", shown.join(", "))
 		};
+
 		warning += " Clear ";
 		warning += &listed;
 		warning += " before it's launched: a silent message can't carry them.";
@@ -771,9 +777,11 @@ fn margin_rail(cards: Vec<Element>) -> Element {
 	for (index, card) in cards.into_iter().enumerate() {
 		let line = match index {
 			0 => "absolute left-[6px] top-6 bottom-0 w-0.5 bg-[#14bf9b]",
+
 			last if last + 1 == count => "absolute left-[6px] top-0 h-6 w-0.5 bg-[#5ef2c2]",
 			_ => "absolute left-[6px] top-0 bottom-0 w-0.5 bg-[#14bf9b]",
 		};
+
 		column = column.child(
 			View()
 				.class("flex-row gap-3")
@@ -896,6 +904,7 @@ fn input(writing: Option<Writing>, editable: bool, value: &str, set: Put, lines:
 	} else {
 		TextInput()
 	};
+
 	let field = field.class(INPUT).value(value.to_owned()).enabled(editable);
 
 	match writing {
@@ -903,6 +912,7 @@ fn input(writing: Option<Writing>, editable: bool, value: &str, set: Put, lines:
 			let text = text.to_owned();
 			writing.edit(move |message| set(message, text));
 		}),
+
 		_ => field,
 	}
 }
@@ -1535,6 +1545,7 @@ fn meter(proofs: &Proofs, provider: Provider) -> Element {
 	} else {
 		f64::from(meter.bytes) / f64::from(meter.limit)
 	};
+
 	let mut column = View()
 		.class("flex-col gap-1")
 		.test_id(id)

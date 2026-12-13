@@ -97,9 +97,11 @@ fn screens() -> Screens {
 /// The account page's state, made the first time it's shown.
 pub(crate) fn account() -> AccountState {
 	let screens = screens();
+
 	if let Some(state) = screens.account.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(AccountState::new);
 	screens.account.update_untracked(|slot| *slot = Some(state));
 	state
@@ -108,9 +110,11 @@ pub(crate) fn account() -> AccountState {
 /// The sign-in screen's state, made the first time it's shown.
 pub(crate) fn sign_in() -> SignInState {
 	let screens = screens();
+
 	if let Some(state) = screens.sign_in.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(SignInState::new);
 	screens.sign_in.update_untracked(|slot| *slot = Some(state));
 	state
@@ -119,9 +123,11 @@ pub(crate) fn sign_in() -> SignInState {
 /// The user button's state, made the first time it's shown.
 pub(crate) fn user_button() -> UserButtonState {
 	let screens = screens();
+
 	if let Some(state) = screens.user_button.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(UserButtonState::new);
 	screens
 		.user_button
@@ -132,9 +138,11 @@ pub(crate) fn user_button() -> UserButtonState {
 /// The organization switcher's state, made the first time it's shown.
 pub(crate) fn organization_switcher() -> SwitcherState {
 	let screens = screens();
+
 	if let Some(state) = screens.organization_switcher.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(SwitcherState::new);
 	screens
 		.organization_switcher
@@ -145,9 +153,11 @@ pub(crate) fn organization_switcher() -> SwitcherState {
 /// The organization page's state, made the first time it's shown.
 pub(crate) fn organization_profile() -> ProfileState {
 	let screens = screens();
+
 	if let Some(state) = screens.organization_profile.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(ProfileState::new);
 	screens
 		.organization_profile
@@ -158,9 +168,11 @@ pub(crate) fn organization_profile() -> ProfileState {
 /// The join page's state, made the first time it's shown.
 pub(crate) fn join_organization() -> JoinState {
 	let screens = screens();
+
 	if let Some(state) = screens.join_organization.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(JoinState::new);
 	screens
 		.join_organization
@@ -171,9 +183,11 @@ pub(crate) fn join_organization() -> JoinState {
 /// The setup page's state, made the first time it's shown.
 pub(crate) fn organization_setup() -> SetupState {
 	let screens = screens();
+
 	if let Some(state) = screens.organization_setup.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(SetupState::new);
 	screens
 		.organization_setup
@@ -184,9 +198,11 @@ pub(crate) fn organization_setup() -> SetupState {
 /// The operators' list of accounts' state, made the first time it's shown.
 pub(crate) fn operator_users() -> UsersState {
 	let screens = screens();
+
 	if let Some(state) = screens.operator_users.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(UsersState::new);
 	screens
 		.operator_users
@@ -197,9 +213,11 @@ pub(crate) fn operator_users() -> UsersState {
 /// The operators' account page's state, made the first time it's shown.
 pub(crate) fn operator_user() -> UserState {
 	let screens = screens();
+
 	if let Some(state) = screens.operator_user.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(UserState::new);
 	screens
 		.operator_user
@@ -211,9 +229,11 @@ pub(crate) fn operator_user() -> UserState {
 /// shown.
 pub(crate) fn operator_organizations() -> OrganizationsState {
 	let screens = screens();
+
 	if let Some(state) = screens.operator_organizations.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(OrganizationsState::new);
 	screens
 		.operator_organizations
@@ -225,9 +245,11 @@ pub(crate) fn operator_organizations() -> OrganizationsState {
 /// shown.
 pub(crate) fn operator_organization() -> OrganizationState {
 	let screens = screens();
+
 	if let Some(state) = screens.operator_organization.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(OrganizationState::new);
 	screens
 		.operator_organization
@@ -239,9 +261,11 @@ pub(crate) fn operator_organization() -> OrganizationState {
 #[cfg(feature = "idp")]
 pub(crate) fn consent() -> ConsentState {
 	let screens = screens();
+
 	if let Some(state) = screens.consent.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(ConsentState::new);
 	screens.consent.update_untracked(|slot| *slot = Some(state));
 	state
@@ -251,9 +275,11 @@ pub(crate) fn consent() -> ConsentState {
 #[cfg(feature = "idp")]
 pub(crate) fn device() -> DeviceState {
 	let screens = screens();
+
 	if let Some(state) = screens.device.get_untracked() {
 		return state;
 	}
+
 	let state = screens.owner.with(DeviceState::new);
 	screens.device.update_untracked(|slot| *slot = Some(state));
 	state

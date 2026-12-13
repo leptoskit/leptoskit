@@ -48,6 +48,7 @@ impl DroppedFile {
 		if self.size > u64::from(options.max_bytes()) {
 			return Err(Error::TooLarge);
 		}
+
 		let mut request = [0; 12];
 		request[..4].copy_from_slice(&self.batch.to_le_bytes());
 		request[4..8].copy_from_slice(&self.index.to_le_bytes());
@@ -92,6 +93,7 @@ async fn call(method: u32, request: &[u8]) -> Result<leptoskit_bridge::Bytes, Er
 #[cfg(any(test, all(feature = "guest", target_arch = "wasm32")))]
 fn decode(bytes: &[u8]) -> Result<Event, Error> {
 	let mut input = Decoder::new(bytes);
+
 	let event = match input.u32()? {
 		0 => Event::Entered(read_files(&mut input, |input, _| read_info(input))?),
 		1 => Event::Left,
@@ -112,6 +114,7 @@ fn decode(bytes: &[u8]) -> Result<Event, Error> {
 		}
 		_ => return Err(Error::InvalidArgument),
 	};
+
 	input.finish()?;
 
 	Ok(event)
@@ -123,6 +126,7 @@ fn read_files<T>(
 	read: impl Fn(&mut Decoder<'_>, u32) -> Result<T, Error>,
 ) -> Result<Vec<T>, Error> {
 	let count = input.u32()?;
+
 	if count == 0 || count > MAX_FILES {
 		return Err(Error::InvalidArgument);
 	}
@@ -134,6 +138,7 @@ fn read_files<T>(
 fn read_info(input: &mut Decoder<'_>) -> Result<FileInfo, Error> {
 	let name = input.string()?;
 	let mime_type = input.string()?;
+
 	if name.is_empty() || name.len() > MAX_METADATA_BYTES || mime_type.len() > MAX_METADATA_BYTES {
 		return Err(Error::InvalidArgument);
 	}
@@ -155,12 +160,15 @@ mod tests {
 		event.u32(2);
 		event.u32(17);
 		event.u32(2);
+
 		for (name, mime, low, high) in [("trade.csv", "text/csv", 14, 0), ("unknown", "", 0, 1)] {
 			event.bytes(name.as_bytes()).unwrap();
 			event.bytes(mime.as_bytes()).unwrap();
 			event.u32(low);
+
 			event.u32(high);
 		}
+
 		let wire = event.finish();
 		let Event::Dropped(files) = decode(&wire).unwrap() else {
 			panic!("expected a drop");

@@ -65,11 +65,13 @@ pub fn measure(name: &'static str, count: usize, row: f64, at: At, live: Live) -
 		layout_ms,
 		jump_p50_ms,
 		step_p50_ms,
+
 		commits_per_s: if step_p50_ms > 0.0 {
 			1000.0 / step_p50_ms
 		} else {
 			0.0
 		},
+
 		live_ms,
 		rss_kb: rss_kb(),
 	}
@@ -97,12 +99,14 @@ fn percentile(at: impl Fn(f64) -> Element, offsets: &[f64]) -> f64 {
 	surface.set_viewport(390.0, 844.0);
 	surface.set_root(&at(0.0));
 	let mut samples = Vec::with_capacity(offsets.len());
+
 	for offset in offsets {
 		let started = Instant::now();
 		let element = at(*offset);
 		surface.set_root(&element);
 		samples.push(millis(started));
 	}
+
 	median(&mut samples)
 }
 
@@ -112,8 +116,10 @@ fn fling(at: At, span: f64) -> f64 {
 	surface.set_root(&at(0.0));
 	let mut offset: f64 = 0.0;
 	let mut samples = Vec::with_capacity(60);
+
 	for speed in [1_000.0, 3_000.0, 6_000.0, 12_000.0, 24_000.0] {
 		let delta = speed / 120.0;
+
 		for _ in 0..12 {
 			offset = (offset + delta).min(span);
 			let started = Instant::now();
@@ -122,12 +128,14 @@ fn fling(at: At, span: f64) -> f64 {
 			samples.push(millis(started));
 		}
 	}
+
 	median(&mut samples)
 }
 
 fn median(samples: &mut [f64]) -> f64 {
 	samples.sort_by(f64::total_cmp);
 	let mid = samples.len() / 2;
+
 	if samples.len().is_multiple_of(2) {
 		f64::midpoint(samples[mid - 1], samples[mid])
 	} else {

@@ -165,6 +165,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 	app.call("set_secret", reserved.clone(), shop.as_ana())
 		.await
 		.refused(400, "invalid_name");
+
 	// A private key is a secret, never a variable anyone viewing can read.
 	reserved["name"] = json!("LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8");
 	app.call("set_variable", reserved, shop.as_ana())
@@ -221,6 +222,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 	);
 	let process = &spec["processes"][0];
 	let url = format!("http://{HUB_HOST}:8080/t/{}", tenant.replace('-', ""));
+
 	assert_eq!(
 		process["env"]["LEPTOSKIT_SERVICE_NOTIFICATIONS_URL"],
 		url.as_str()
@@ -287,6 +289,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 	let given = &answer["changed"][0];
 	assert_eq!(given["tenant"], tenant.as_str());
 	assert_eq!(given["environment"]["environment"]["slug"], "production");
+
 	let hostnames = given["hostnames"].as_array().expect("hostnames");
 	assert_eq!(hostnames.len(), 1, "{given}");
 	assert_eq!(
@@ -344,6 +347,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 	let served = summary(&shop, "production").await;
 	assert_eq!(served["state"], json!({ "state": "serving" }));
 	assert_eq!(served["project_pushes_this_month"], 5);
+
 	let pushes = UsageTotal::query()
 		.filter(|row| row.meter.eq("notification_pushes"))
 		.all(&system)
@@ -410,6 +414,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 	assert!(reason.starts_with("apns: bad key"), "{reason}");
 	assert!(!reason.contains("BEGIN PRIVATE KEY"), "{reason}");
 	assert!(!reason.contains(&token), "{reason}");
+
 	let password = address
 		.split_once(':')
 		.and_then(|(_, rest)| rest.split_once(':'))
@@ -519,6 +524,7 @@ pub async fn a_tenant_lives_with_its_releases_and_its_environment(app: &App) {
 		)
 		.await
 		.expect(200);
+
 	let rows = NotificationTenant::query()
 		.all(&app.system())
 		.await
@@ -564,6 +570,7 @@ pub async fn a_hub_serves_only_its_own_cluster(app: &App) {
 		summary(&shop, "production").await["project_pushes_this_month"],
 		0
 	);
+
 	let leases = NotificationLease::query()
 		.all(&app.system())
 		.await
@@ -618,6 +625,7 @@ pub async fn revoking_a_worker_gives_its_tenants_new_values(app: &App) {
 	let given = ask(&revoked, json!([])).await;
 	let tenant = given["changed"][0]["tenant"].clone();
 	assert_eq!(given["changed"][0]["secrets"].get("next"), None);
+
 	assert_eq!(summary(&shop, "production").await["rotating"], false);
 
 	// Revoking a build worker gives nobody new values.
@@ -656,6 +664,7 @@ pub async fn revoking_a_worker_gives_its_tenants_new_values(app: &App) {
 	let given = ask(&hub, json!([])).await;
 	let secrets = &given["changed"][0]["secrets"];
 	assert_eq!(secrets["token"], token.as_str());
+
 	assert_eq!(secrets["database_url"], address.as_str());
 	let next_token = secrets["next"]["token"]
 		.as_str()
@@ -720,6 +729,7 @@ pub async fn revoking_a_worker_gives_its_tenants_new_values(app: &App) {
 		.await
 		.expect(200);
 	assert_eq!(summary(&shop, "production").await["rotating"], true);
+
 	let reopened = ask(&hub, known).await;
 	assert_eq!(
 		reopened["changed"][0]["secrets"]["next"]["token"],
@@ -739,6 +749,7 @@ pub async fn revoking_a_worker_gives_its_tenants_new_values(app: &App) {
 	assert_eq!(secrets["token"], next_token.as_str());
 	assert_eq!(secrets["database_url"], next_address.as_str());
 	assert_eq!(secrets.get("next"), None);
+
 	let third = ship(&shop, "production", b"third", with_notifications()).await;
 	assert_eq!(values_of(&third), (next_token.clone(), next_address));
 
@@ -999,6 +1010,7 @@ pub async fn a_plan_that_includes_no_pushes_stops_them_from_the_start_of_the_mon
 	let answer = ask(&hub, json!([])).await;
 	assert_eq!(answer["paused"], json!([]));
 	let version = answer["changed"][0]["version"].clone();
+
 	let known = json!([{ "tenant": tenant, "version": version }]);
 	hub.call(
 		"report_notifications",
@@ -1119,6 +1131,7 @@ pub async fn sharded_notification_tenants_partitions_cluster_without_overlap(app
 	let hub = hub(&shop, "eu-one").await;
 
 	let env_names = ["production", "env-1", "env-2", "env-3", "env-4", "env-5"];
+
 	for &name in &env_names[1..] {
 		app.call(
 			"create_environment",
@@ -1133,6 +1146,7 @@ pub async fn sharded_notification_tenants_partitions_cluster_without_overlap(app
 		.await
 		.expect(200);
 	}
+
 	for &name in &env_names {
 		ship(
 			&shop,
@@ -1168,6 +1182,7 @@ pub async fn sharded_notification_tenants_partitions_cluster_without_overlap(app
 	// 3 shards partition all 6 tenants with zero overlap and 100% coverage.
 	let mut seen = BTreeSet::new();
 	let mut by_shard: Vec<Vec<(String, i64)>> = Vec::new();
+
 	for shard_index in 0_u32..3 {
 		let answer = hub
 			.call(
@@ -1178,6 +1193,7 @@ pub async fn sharded_notification_tenants_partitions_cluster_without_overlap(app
 			.expect(200)
 			.json();
 		let mut own = Vec::new();
+
 		for tenant in answer["changed"].as_array().expect("changed") {
 			let env_id = uuid::Uuid::parse_str(
 				tenant["environment"]["environment"]["id"]
@@ -1189,6 +1205,7 @@ pub async fn sharded_notification_tenants_partitions_cluster_without_overlap(app
 				leptoskit_cloud::notifications::shard_for_environment(env_id, 3),
 				shard_index
 			);
+
 			let tenant_id = tenant["tenant"].as_str().expect("tenant").to_owned();
 			assert!(
 				seen.insert(tenant_id.clone()),
@@ -1196,8 +1213,10 @@ pub async fn sharded_notification_tenants_partitions_cluster_without_overlap(app
 			);
 			own.push((tenant_id, tenant["version"].as_i64().expect("version")));
 		}
+
 		by_shard.push(own);
 	}
+
 	assert_eq!(seen, all_tenants);
 
 	// Resharding: if a shard reports a tenant owned by another shard as

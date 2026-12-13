@@ -119,8 +119,10 @@ fn list_extensions(extensions: &[&dyn PlatformExtension]) -> Result<()> {
 			"no in-tree platform extensions registered yet; add a `leptoskit_platform_*` crate \
 			 and list it in native/platforms.rs"
 		);
+
 		return Ok(());
 	}
+
 	for extension in extensions {
 		let manifest = extension.manifest();
 		manifest.validate().map_err(anyhow::Error::msg)?;
@@ -129,11 +131,13 @@ fn list_extensions(extensions: &[&dyn PlatformExtension]) -> Result<()> {
 		} else {
 			"stable"
 		};
+
 		println!(
 			"{}\t{}\t{}\t{experimental}",
 			manifest.id, manifest.display_name, manifest.version
 		);
 	}
+
 	Ok(())
 }
 
@@ -154,29 +158,36 @@ fn scaffold_extension(extensions: &[&dyn PlatformExtension], id: &str) -> Result
 	} else {
 		config.native.package_id.clone()
 	};
+
 	let version = config.app.version.to_string();
 	let context = ScaffoldContext {
 		app_name: &config.app.name,
 		package_id: &package,
 		version: &version,
 	};
+
 	let host = root.join("hosts").join(extension.id());
 	std::fs::create_dir_all(&host)
 		.with_context(|| format!("could not create {}", host.display()))?;
 	let mut written = 0usize;
+
 	for file in extension.scaffold_files(context) {
 		let path = host.join(&file.relative_path);
+
 		if path.exists() {
 			continue;
 		}
+
 		if let Some(parent) = path.parent() {
 			std::fs::create_dir_all(parent)
 				.with_context(|| format!("could not create {}", parent.display()))?;
 		}
+
 		std::fs::write(&path, file.contents)
 			.with_context(|| format!("could not write {}", path.display()))?;
 		written += 1;
 	}
+
 	println!(
 		"scaffolded {} new file(s) for {} under {}",
 		written,
@@ -223,6 +234,7 @@ fn package_horizon(
 		root.join("dist")
 	} else {
 		let staging = ".leptoskit/horizon/dist";
+
 		crate::build::run(true, Some(Platform::Web), None, staging)?;
 		root.join(staging)
 	};
@@ -235,6 +247,7 @@ fn package_horizon(
 			config.app.name, config.app.version
 		)),
 	};
+
 	let max_bytes = max_mb
 		.checked_mul(1024 * 1024)
 		.context("--max-mb is too large")?;
@@ -271,10 +284,12 @@ pub fn package_horizon_dir(
 	);
 	let raw_files = crate::extension::zip::files_under(source_dir)?;
 	let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(raw_files.len());
+
 	for (path, bytes) in raw_files {
 		if is_precompressed_sidecar(&path) {
 			continue;
 		}
+
 		if Path::new(&path)
 			.extension()
 			.and_then(std::ffi::OsStr::to_str)
@@ -289,6 +304,7 @@ pub fn package_horizon_dir(
 	}
 
 	let report = bundle::validate_files(&files, max_bytes);
+
 	for warning in report
 		.issues
 		.iter()
@@ -296,6 +312,7 @@ pub fn package_horizon_dir(
 	{
 		eprintln!("warning [{}]: {}", warning.code, warning.message);
 	}
+
 	if !report.is_valid() {
 		let messages: Vec<String> = report
 			.errors()
@@ -316,10 +333,12 @@ pub fn package_horizon_dir(
 		"packaged MHCP zip is {} bytes, exceeding the {max_bytes}-byte limit",
 		archive.len()
 	);
+
 	if let Some(parent) = destination.parent() {
 		std::fs::create_dir_all(parent)
 			.with_context(|| format!("could not create {}", parent.display()))?;
 	}
+
 	std::fs::write(destination, &archive)
 		.with_context(|| format!("could not write {}", destination.display()))?;
 
@@ -367,6 +386,7 @@ mod tests {
 		assert_eq!(find("oculus").unwrap().display_name(), "Meta Quest");
 		assert!(find("quest").is_none());
 		assert!(find("web").is_none());
+
 		for extension in extensions {
 			extension.manifest().validate().unwrap();
 		}
@@ -378,6 +398,7 @@ mod tests {
 			Ok(_) => panic!("expected missing extension"),
 			Err(error) => error.to_string(),
 		};
+
 		assert!(error.contains("missing"));
 		assert!(error.contains("harmonyos"));
 		assert!(error.contains("horizon"));
@@ -443,6 +464,7 @@ mod tests {
 			);
 		}));
 		let _ = std::env::set_current_dir(previous);
+
 		if let Err(payload) = result {
 			std::panic::resume_unwind(payload);
 		}

@@ -118,6 +118,7 @@ impl EmailsState {
 			})
 			.class(appearance.class(Part::Notice))
 		}));
+
 		body.extend(problem(self.problem.get()));
 		body.push(self.adding());
 
@@ -304,9 +305,11 @@ impl EmailsState {
 	/// Sends a code to the address typed.
 	fn send(&self) {
 		let email = self.address.get_untracked().trim().to_owned();
+
 		if email.is_empty() || self.add.is_pending() {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.add.mutate_with(
@@ -326,9 +329,11 @@ impl EmailsState {
 			return;
 		};
 		let code = self.code.get_untracked().trim().to_owned();
+
 		if code.is_empty() || self.confirm.is_pending() {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.confirm.mutate_with(
@@ -339,6 +344,7 @@ impl EmailsState {
 						EmailConfirmed::Added(added) => Added::Address(added.email.clone()),
 						EmailConfirmed::Merge => Added::Merge,
 					}));
+
 					this.close();
 				})
 				.on_error(move |args| this.problem.set(Some(args.error))),

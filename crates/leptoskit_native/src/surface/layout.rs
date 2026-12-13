@@ -31,6 +31,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let root_fills_width = matches!(self.kind(root), NativeKind::View | NativeKind::ScrollView);
 		let shadows = &mut self.shadows;
 		let measurer = &self.measurer;
+
 		let text_sizes = &mut self.text_sizes;
 		let mut measure = |id: NodeId, mut available: Size<AvailableSpace>| {
 			let shadow = &mut shadows[id.index()];
@@ -70,12 +71,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 				measurer.measure_button(content, cache.style, available, cache.native_chrome)
 			} else {
 				let mut size = measurer.measure(content, cache.style, available);
+
 				if cache.native_chrome {
 					size.height += TEXT_FIELD_CHROME_HEIGHT;
 				}
 
 				size
 			};
+
 			cache.remember(available.width, size);
 			text_sizes.insert(slot, content, request, size);
 			size
@@ -97,9 +100,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 		} else {
 			MutationList::new()
 		};
+
 		self.overlays.clear();
 		self.layout_changes.clear();
 		self.collect_frames(root, 0.0, 0.0, pass, &mut frames);
+
 		self.place_popovers(pass, &mut frames);
 		self.scroll_to_reveals(&mut frames);
 		#[cfg(feature = "devtools")]
@@ -116,6 +121,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 		for idx in 0..self.layout_changes.len() {
 			let (id, rect) = self.layout_changes[idx];
+
 			if self.is_alive(id) {
 				let _ = self.dispatch_event(id, &crate::NativeEvent::Layout(rect));
 			}
@@ -180,11 +186,13 @@ impl<B: NativeBackend> NativeSurface<B> {
 			}
 
 			let mut props = self.shadows[view.index()].props.clone();
+
 			if let Some(rare) = props.rare.get_mut_if_set() {
 				rare.focus_request = None;
 				rare.reveal = None;
 				rare.scroll_offset = None;
 			}
+
 			out.push(Mutation::UpdateProps {
 				id: view,
 				props: Box::new(props.clone()),
@@ -194,6 +202,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 				id: view,
 				props: Box::new(props),
 			});
+
 			self.scrolled.borrow_mut().insert(view, (x, y));
 		}
 	}
@@ -295,6 +304,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let mut has_overlay = false;
 		let mut mono_y = child_count >= 8;
 		let mut mono_x = child_count >= 8;
+
 		let mut prev_bottom = f32::NEG_INFINITY;
 		let mut prev_right = f32::NEG_INFINITY;
 
@@ -387,6 +397,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			} else {
 				placement
 			};
+
 			// Without an anchor on screen the popover opens at the
 			// viewport's top start corner.
 			let position = anchor.map_or((0.0, 0.0), |anchor| {
@@ -447,6 +458,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			}
 
 			self.frames[id.index()] = Some(frame);
+
 			if self.shadows[id.index()].observes_layout {
 				self.layout_changes.push((
 					id,
@@ -458,6 +470,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 					},
 				));
 			}
+
 			out.push(Mutation::UpdateLayout {
 				id,
 				x: frame.x,

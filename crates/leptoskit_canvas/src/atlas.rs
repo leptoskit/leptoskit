@@ -101,6 +101,7 @@ impl GlyphAtlas {
 	) -> Option<AtlasEntry> {
 		if let Some(&entry) = self.entries.get(&key) {
 			self.hits += 1;
+
 			return if entry.rect[2] == 0 || entry.rect[3] == 0 {
 				None
 			} else {
@@ -122,6 +123,7 @@ impl GlyphAtlas {
 				bearing: [0.0; 2],
 			};
 			self.entries.insert(key, empty);
+
 			return None;
 		};
 
@@ -176,9 +178,11 @@ impl GlyphAtlas {
 	fn allocate(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
 		let pw = w + GLYPH_PAD;
 		let ph = h + GLYPH_PAD;
+
 		if pw >= ATLAS_SIZE || ph >= ATLAS_SIZE {
 			return None;
 		}
+
 		// Find best-fit existing shelf whose height matches within 50%.
 		for shelf in &mut self.shelves {
 			if h <= shelf.height
@@ -186,14 +190,18 @@ impl GlyphAtlas {
 				&& shelf.cursor_x + pw <= ATLAS_SIZE
 			{
 				let pos = (shelf.cursor_x, shelf.y);
+
 				shelf.cursor_x += pw;
+
 				return Some(pos);
 			}
 		}
+
 		// Open a new shelf.
 		if self.next_y + ph > ATLAS_SIZE {
 			return None;
 		}
+
 		let y = self.next_y;
 		self.next_y += ph;
 		self.shelves.push(Shelf {
@@ -226,6 +234,7 @@ fn flatten_segments(path: &Path, sub_x: f32) -> Vec<(f32, f32, f32, f32)> {
 				if open {
 					segs.push((cursor.x, cursor.y, p.x, p.y));
 				}
+
 				cursor = p;
 			}
 			PathCommand::QuadTo(c, p) => {
@@ -244,6 +253,7 @@ fn flatten_segments(path: &Path, sub_x: f32) -> Vec<(f32, f32, f32, f32)> {
 					segs.push((prev.x, prev.y, nx, ny));
 					prev = Point::new(nx, ny);
 				}
+
 				cursor = p;
 			}
 			PathCommand::CubicTo(c1, c2, p) => {
@@ -268,17 +278,20 @@ fn flatten_segments(path: &Path, sub_x: f32) -> Vec<(f32, f32, f32, f32)> {
 					segs.push((prev.x, prev.y, nx, ny));
 					prev = Point::new(nx, ny);
 				}
+
 				cursor = p;
 			}
 			PathCommand::Close => {
 				if open && (cursor.x - start.x).hypot(cursor.y - start.y) > 1e-4 {
 					segs.push((cursor.x, cursor.y, start.x, start.y));
 				}
+
 				cursor = start;
 				open = false;
 			}
 		}
 	}
+
 	segs
 }
 
@@ -287,7 +300,9 @@ fn rasterize_outline(outline: &GlyphOutline, sub_x: f32) -> Option<(i32, i32, u3
 	if outline.path.commands.is_empty() {
 		return None;
 	}
+
 	let segs = flatten_segments(&outline.path, sub_x);
+
 	if segs.is_empty() {
 		return None;
 	}
@@ -297,20 +312,25 @@ fn rasterize_outline(outline: &GlyphOutline, sub_x: f32) -> Option<(i32, i32, u3
 	} else {
 		1.0
 	};
+
 	let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
 	let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+
 	for &(x0, y0, x1, y1) in &segs {
 		min_x = min_x.min(x0).min(x1);
+
 		min_y = min_y.min(y0).min(y1);
 		max_x = max_x.max(x0).max(x1);
 		max_y = max_y.max(y0).max(y1);
 	}
+
 	let bx = (min_x - pad).floor() as i32;
 	let by = (min_y - pad).floor() as i32;
 	let ex = (max_x + pad).ceil() as i32;
 	let ey = (max_y + pad).ceil() as i32;
 	let w = (ex - bx).clamp(0, MAX_GLYPH_DIM as i32) as u32;
 	let h = (ey - by).clamp(0, MAX_GLYPH_DIM as i32) as u32;
+
 	if w == 0 || h == 0 {
 		return None;
 	}
@@ -335,32 +355,40 @@ fn rasterize_stroked(
 	half_w: f32,
 ) -> Vec<u8> {
 	let mut out = vec![0u8; (width * height) as usize];
+
 	for py in 0..height {
 		let y = (by + py as i32) as f32 + 0.5;
 		let row = (py * width) as usize;
+
 		for px in 0..width {
 			let x = (bx + px as i32) as f32 + 0.5;
 			let mut min_d2 = f32::INFINITY;
+
 			for &(x0, y0, x1, y1) in segs {
 				let dx = x1 - x0;
 				let dy = y1 - y0;
+
 				let len2 = dx * dx + dy * dy;
 				let proj = if len2 > 1e-6 {
 					(((x - x0) * dx + (y - y0) * dy) / len2).clamp(0.0, 1.0)
 				} else {
 					0.0
 				};
+
 				let cx = x0 + dx * proj - x;
 				let cy = y0 + dy * proj - y;
 				let d2 = cx * cx + cy * cy;
+
 				if d2 < min_d2 {
 					min_d2 = d2;
 				}
 			}
+
 			let cov = (0.5 + (half_w - min_d2.sqrt())).clamp(0.0, 1.0);
 			out[row + px as usize] = (cov * 255.0 + 0.5) as u8;
 		}
 	}
+
 	out
 }
 
@@ -380,9 +408,11 @@ fn rasterize_filled_nonzero(
 
 	for py in 0..h {
 		row_cov.fill(0.0);
+
 		for sub in 0..SUB_ROWS {
 			let sy = (by + py as i32) as f32 + (sub as f32 + 0.5) * inv_sub;
 			crossings.clear();
+
 			for &(x0, y0, x1, y1) in segs {
 				let (ymin, ymax, dir) = if y0 < y1 {
 					(y0, y1, 1)
@@ -391,20 +421,25 @@ fn rasterize_filled_nonzero(
 				} else {
 					continue;
 				};
+
 				if sy < ymin || sy >= ymax {
 					continue;
 				}
+
 				let t = (sy - y0) / (y1 - y0);
 				let x_hit = x0 + (x1 - x0) * t - bx as f32;
 				crossings.push((x_hit, dir));
 			}
+
 			crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
 
 			let mut winding = 0_i32;
 			let mut span_start = 0.0_f32;
+
 			for &(x_hit, dir) in &crossings {
 				let prev = winding;
 				winding += dir;
+
 				if prev == 0 && winding != 0 {
 					span_start = x_hit;
 				} else if prev != 0 && winding == 0 {
@@ -412,34 +447,46 @@ fn rasterize_filled_nonzero(
 				}
 			}
 		}
+
 		let dst = (py * w) as usize;
+
 		for (px, &cov) in row_cov.iter().enumerate() {
 			out[dst + px] = (cov.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
 		}
 	}
+
 	out
 }
 
 fn accumulate_span(row: &mut [f32], x0: f32, x1: f32, weight: f32) {
 	let lo = x0.max(0.0);
 	let hi = x1.min(row.len() as f32);
+
 	if hi <= lo {
 		return;
 	}
+
 	let first = lo.floor() as usize;
 	let last = (hi - 1e-5).floor() as usize;
+
 	if first >= row.len() {
 		return;
 	}
+
 	let last = last.min(row.len() - 1);
+
 	if first == last {
 		row[first] += (hi - lo) * weight;
+
 		return;
 	}
+
 	row[first] += ((first + 1) as f32 - lo) * weight;
+
 	for cell in &mut row[first + 1..last] {
 		*cell += weight;
 	}
+
 	row[last] += (hi - last as f32) * weight;
 }
 
@@ -492,6 +539,7 @@ mod tests {
 			.get_or_rasterize(key, 'O', 32.0, Some(&face))
 			.expect("TTF O");
 		let (_, dirty) = atlas.take_dirty();
+
 		let mask = &dirty[0].alpha;
 		// Outer ring has full coverage (>240); counter hole in center of 'O' must be 0!
 		assert!(mask.iter().any(|&a| a > 240));

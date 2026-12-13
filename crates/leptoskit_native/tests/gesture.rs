@@ -183,6 +183,7 @@ fn pan_reports_translation_and_velocity_and_claims_the_pointer() {
 	surface.pointer(sample(PointerPhase::Move, 50.0, 16.0, 32));
 	surface.pointer(sample(PointerPhase::Up, 50.0, 16.0, 48));
 	let states = log.states();
+
 	assert_eq!(
 		states,
 		vec![
@@ -292,6 +293,7 @@ fn pinch_and_rotation_run_together() {
 	assert_eq!(surface.pointer(second).route, PointerRoute::Claim);
 	surface.pointer(PointerSample::new(2, PointerPhase::Move, 60.0, 20.0, 20));
 	assert!(pinches.scale() > 1.5);
+
 	surface.pointer(PointerSample::new(2, PointerPhase::Move, 20.0, 60.0, 30));
 	assert!(turns.rotation().abs() > 1.0);
 	assert!(pinches.states().contains(&GestureState::Began));
@@ -519,6 +521,7 @@ fn samples_outside_the_tree_or_with_bad_numbers_are_ignored() {
 		PointerRoute::Track
 	);
 	assert_eq!(log.states().len(), 0);
+
 	let hidden = Log::new();
 	let surface = mount(
 		&View()
@@ -553,19 +556,23 @@ fn disabled_ancestors_and_a_full_pointer_table_do_not_stick() {
 			.class("w-full h-full")
 			.gesture(Gesture::tap().on_end(log.record())),
 	);
+
 	for id in 0..16 {
 		let decision = surface.pointer(PointerSample::new(id, PointerPhase::Down, 4.0, 4.0, id));
 		assert_eq!(decision.route, PointerRoute::Track);
 	}
+
 	assert_eq!(
 		surface
 			.pointer(PointerSample::new(16, PointerPhase::Down, 4.0, 4.0, 16))
 			.route,
 		PointerRoute::Track
 	);
+
 	for id in 0..16 {
 		surface.pointer(PointerSample::new(id, PointerPhase::Up, 4.0, 4.0, 100 + id));
 	}
+
 	assert_eq!(log.states().len(), 16);
 }
 
@@ -618,6 +625,7 @@ fn mismatched_builder_settings_leave_the_recognizer_usable() {
 		.on_cancel(|_| {})
 		.blocks_native()
 		.max_distance(f32::NAN);
+
 	let _ = format!(
 		"{:?}",
 		Gesture::rotation().simultaneous(Gesture::fling().race(Gesture::native()))
@@ -724,6 +732,7 @@ fn gesture_spec_round_trips_and_invokes_callbacks_by_deterministic_id() {
 	for (id, ev) in fired {
 		let _ = composed.invoke_by_id(id, ev);
 	}
+
 	assert_eq!(*pan_hits.lock().expect("pan"), vec![GestureState::Began]);
 	assert!(tap_hits.lock().expect("tap").is_empty());
 
@@ -734,12 +743,14 @@ fn gesture_spec_round_trips_and_invokes_callbacks_by_deterministic_id() {
 		slop: 5.0,
 		max_ms: None,
 	};
+
 	for _ in 0..=MAX_GESTURE_DEPTH {
 		deep = GestureSpec::Group {
 			mode: GestureGroupMode::Race,
 			children: vec![deep],
 		};
 	}
+
 	assert!(Gesture::from_spec(&deep, &noop).is_none());
 
 	let wide = GestureSpec::Group {

@@ -100,6 +100,7 @@ impl PrintOverride {
 		self.hatch_min = other.hatch_min.or(self.hatch_min);
 		self.hatch_per_m = other.hatch_per_m.or(self.hatch_per_m);
 		self.cross_hatch = other.cross_hatch.or(self.cross_hatch);
+
 		self.specular = other.specular.or(self.specular);
 		self.rim = other.rim.or(self.rim);
 		self.ink_weight = other.ink_weight.or(self.ink_weight);
@@ -278,6 +279,7 @@ impl Instance {
 		self.resolve_visibility();
 		self.resolve_materials();
 		self.resolve_morphs();
+
 		self.resolve_offsets();
 
 		if let Some(play) = self.pending_play.take() {
@@ -518,6 +520,7 @@ impl Instance {
 			let (rotation, scale) = (pose.rotation[node], pose.scale[node]);
 			pose.translation[node] += rotation * (scale * motion.translation);
 			pose.rotation[node] = (rotation * motion.rotation).normalize();
+
 			pose.scale[node] = scale * motion.scale;
 		}
 
@@ -1243,9 +1246,11 @@ impl World {
 		let Some(direction) = Vec3::from(direction).try_normalize() else {
 			return Vec::new();
 		};
+
 		if !origin.is_finite() || !max_distance.is_finite() || max_distance <= 0.0 {
 			return Vec::new();
 		}
+
 		crate::raycast::raycast(self, origin, direction, max_distance)
 	}
 
@@ -1590,6 +1595,7 @@ mod tests {
 		assert_eq!(x(&world), 2.0);
 		world.advance(0.25);
 		world.advance(0.25);
+
 		assert_eq!(world.nodes[&node].transform, there);
 		assert_eq!(world.nodes[&node].world.w_axis.x, 4.0);
 		assert!(!world.needs_frame(), "and stops asking once there");
@@ -1645,11 +1651,13 @@ mod tests {
 		world.advance(0.25);
 		let mid = world.nodes[&node].transform;
 		let expected_rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_4);
+
 		let actual_rot = Quat::from_array(mid.rotation);
 		assert!(
 			actual_rot.dot(expected_rot).abs() > 0.9999,
 			"expected midpoint yaw 45 deg ({expected_rot:?}), got {actual_rot:?}"
 		);
+
 		for axis in 0..3 {
 			assert!(
 				(mid.scale[axis] - 2.0).abs() < 1.0e-5,
@@ -1657,6 +1665,7 @@ mod tests {
 				mid.scale
 			);
 		}
+
 		world.advance(0.25);
 		world.advance(0.25);
 		let end = world.nodes[&node].transform;

@@ -144,6 +144,7 @@ async fn explain(db: &Db, statement: &Statement) -> String {
 		Dialect::Sqlite => "EXPLAIN QUERY PLAN ",
 		Dialect::Postgres => "EXPLAIN (COSTS OFF) ",
 	};
+
 	let rows = db
 		.fetch(Statement {
 			sql: format!("{prefix}{}", statement.sql),
@@ -226,6 +227,7 @@ impl Corpus {
 			} else {
 				("accepted", stamp.as_str())
 			};
+
 			deliveries.push(format!(
 				"({}, {}, '{}', {}, 1, {}, 'fcm', '{state}', 1, {finished}, {stamp})",
 				sql.uuid(corpus.delivery(n)),
@@ -266,6 +268,7 @@ impl Corpus {
 			} else {
 				(person(1 + n % 400), "NULL")
 			};
+
 			notifications.push(format!(
 				"({}, 'seen-{n}', {}, 'news', 't', '', '{{}}', {stamp}, {read}, {stamp})",
 				sql.uuid(id_at(base, 30_000 + n)),
@@ -550,6 +553,7 @@ async fn a_send_report_counts_only_the_sends_own_rows(db: &Db) {
 		} else {
 			(format!("small-{}", n % 1_170), person(1_000 + n))
 		};
+
 		// Of the campaign's rows: half read, a third opened, a tenth
 		// dismissed, none cancelled. Every other row is read and opened,
 		// so a count that strayed outside the send would show.
@@ -625,10 +629,12 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 			.base
 			.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
 	);
+
 	let yes = match dialect {
 		Dialect::Sqlite => "1",
 		Dialect::Postgres => "true",
 	};
+
 	let no = match dialect {
 		Dialect::Sqlite => "0",
 		Dialect::Postgres => "false",
@@ -650,6 +656,7 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 				format!("'cat-{:02}'", n % 40),
 			)
 		};
+
 		sends.push(format!(
 			"('sent-{n}', '{}', 1, 0, 1, 'complete', {history}, {category}, {stamp})",
 			"0".repeat(64)
@@ -725,6 +732,7 @@ async fn the_composers_reads_use_their_indexes(db: &Db) {
 		} else {
 			("fcm", n)
 		};
+
 		endpoints.push(format!(
 			"({}, {}, '{platform}', 'sealed', 1, '{n:064}', {}, {stamp})",
 			sql.uuid(id_at(corpus.base, 70_000 + n)),
@@ -1007,6 +1015,7 @@ async fn the_campaign_lists_use_their_indexes(db: &Db) {
 			1 => "archived",
 			_ => "launched",
 		};
+
 		campaigns.push(format!(
 			"({}, 1, '{state}', 'campaign {n}', '{{}}', 'seed', 'seed', {stamp}, {stamp})",
 			sql.uuid(campaign(n)),
@@ -1042,10 +1051,12 @@ async fn the_campaign_lists_use_their_indexes(db: &Db) {
 
 	let text = |text: &str| Value::Text(text.to_owned());
 	let one = Value::Uuid(campaign(1_234));
+
 	let primary = match dialect {
 		Dialect::Sqlite => "sqlite_autoindex_campaigns_1",
 		Dialect::Postgres => "campaigns_pkey",
 	};
+
 	let cases = [
 		(
 			"a page of campaigns",
@@ -1159,6 +1170,7 @@ async fn the_recurrence_reads_use_their_indexes(db: &Db) {
 		} else {
 			("ended", "NULL".to_owned(), "NULL".to_owned())
 		};
+
 		recurrences.push(format!(
 			"({}, '{state}', 'recurrence {n}', '{{}}', '{{}}', '{{}}', {next_on}, {due_at}, 0, 0, \
 			 'seed', 'seed', {created}, {created})",
@@ -1178,10 +1190,12 @@ async fn the_recurrence_reads_use_their_indexes(db: &Db) {
 	run(db, "ANALYZE").await;
 
 	let text = |text: &str| Value::Text(text.to_owned());
+
 	let primary = match dialect {
 		Dialect::Sqlite => "sqlite_autoindex_recurrences_1",
 		Dialect::Postgres => "recurrences_pkey",
 	};
+
 	// Half of the active ones are due.
 	let now = Value::Timestamp(at(1_495));
 	let cases = [
@@ -1577,6 +1591,7 @@ async fn pruning_takes_what_is_over_and_nothing_else(db: &Db) {
 		)
 		.await;
 	let last_quarter = seeds.notification("last-quarter", Row::seen(100)).await;
+
 	// Written more than a year ago, for a time still to come.
 	seeds
 		.notification(

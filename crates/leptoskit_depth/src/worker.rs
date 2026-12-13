@@ -260,6 +260,7 @@ fn next<T>(shared: &Shared<T>) -> Option<(Frame<T>, u64)> {
 
 		if let Some(frame) = state.pending.take() {
 			state.busy = true;
+
 			return Some((frame, state.generation));
 		}
 
@@ -291,9 +292,11 @@ mod tests {
 				.recv()
 				.map_err(|_| Error::Inference("closed".into()))?;
 			let (width, _) = picture.size();
+
 			if width == 0 {
 				return Err(Error::Picture("empty"));
 			}
+
 			Ok(DepthMap {
 				width: 1,
 				height: 1,
@@ -328,6 +331,7 @@ mod tests {
 			}
 			std::thread::sleep(Duration::from_millis(2));
 		}
+
 		panic!("no estimate {sequence}");
 	}
 
@@ -342,6 +346,7 @@ mod tests {
 		assert!(!worker.ready());
 		assert!(!worker.submit(frame(5, 1.1)));
 		open.send(()).unwrap();
+
 		let estimate = wait_for(&worker, 1);
 		assert_eq!((estimate.time, estimate.context), (1.0, "pose"));
 		assert_eq!(estimate.depth.get(0, 0), Some(3.0));
@@ -374,12 +379,16 @@ mod tests {
 		while !worker.ready() {
 			std::thread::sleep(Duration::from_millis(2));
 		}
+
 		assert!(worker.latest().is_none());
+
 		assert!(worker.submit(frame(0, 2.0)));
 		open.send(()).unwrap();
+
 		while worker.last_error().is_none() {
 			std::thread::sleep(Duration::from_millis(2));
 		}
+
 		assert_eq!(worker.last_error(), Some(Error::Picture("empty")));
 		assert!(worker.submit(frame(9, 3.0)));
 		open.send(()).unwrap();

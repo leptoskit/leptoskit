@@ -77,6 +77,7 @@ impl BleAvailability {
 		let mut r = Reader::new(payload);
 		let code = r.u32()?;
 		r.finish()?;
+
 		match code {
 			0 => Ok(Self::PoweredOn),
 			1 => Ok(Self::PoweredOff),
@@ -102,11 +103,14 @@ impl ScanOptions {
 		if !(500..=30_000).contains(&self.timeout_ms) || self.service_uuids.len() > 32 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut w = Writer::default();
 		w.u32(self.timeout_ms).u32(self.service_uuids.len() as u32);
+
 		for uuid in &self.service_uuids {
 			w.str(uuid)?;
 		}
+
 		Ok(w.finish())
 	}
 }
@@ -129,15 +133,18 @@ pub struct BleDevice {
 pub fn encode_devices(devices: &[BleDevice]) -> Result<Vec<u8>, Error> {
 	let mut w = Writer::default();
 	w.u32(devices.len() as u32);
+
 	for dev in devices {
 		w.str(&dev.id)?
 			.opt_str(dev.name.as_deref())?
 			.i32(dev.rssi)
 			.u32(dev.service_uuids.len() as u32);
+
 		for uuid in &dev.service_uuids {
 			w.str(uuid)?;
 		}
 	}
+
 	Ok(w.finish())
 }
 
@@ -145,22 +152,30 @@ pub fn encode_devices(devices: &[BleDevice]) -> Result<Vec<u8>, Error> {
 pub fn decode_devices(payload: &[u8]) -> Result<Vec<BleDevice>, Error> {
 	let mut r = Reader::new(payload);
 	let count = r.u32()? as usize;
+
 	if count > 256 || count.saturating_mul(16) > r.remaining() {
 		return Err(Error::InvalidArgument);
 	}
+
 	let mut out = Vec::with_capacity(count);
+
 	for _ in 0..count {
 		let id = r.str()?.to_owned();
 		let name = r.opt_str()?.map(str::to_owned);
+
 		let rssi = r.i32()?;
 		let uuid_count = r.u32()? as usize;
+
 		if uuid_count > 64 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut service_uuids = Vec::with_capacity(uuid_count);
+
 		for _ in 0..uuid_count {
 			service_uuids.push(r.str()?.to_owned());
 		}
+
 		out.push(BleDevice {
 			id,
 			name,
@@ -168,6 +183,7 @@ pub fn decode_devices(payload: &[u8]) -> Result<Vec<BleDevice>, Error> {
 			service_uuids,
 		});
 	}
+
 	r.finish()?;
 	Ok(out)
 }
@@ -230,8 +246,10 @@ impl NotificationBatch {
 		if self.notifications.len() > MAX_NOTIFICATIONS {
 			return Err(Error::TooLarge);
 		}
+
 		let mut w = Writer::default();
 		w.u32(self.dropped).u32(self.notifications.len() as u32);
+
 		for n in &self.notifications {
 			w.str(&n.device_id)?
 				.str(&n.service_uuid)?
@@ -239,6 +257,7 @@ impl NotificationBatch {
 				.i64(n.time_ms)
 				.bytes(&n.value)?;
 		}
+
 		Ok(w.finish())
 	}
 
@@ -247,12 +266,16 @@ impl NotificationBatch {
 		let mut r = Reader::new(payload);
 		let dropped = r.u32()?;
 		let count = r.u32()? as usize;
+
 		if count > MAX_NOTIFICATIONS || count.saturating_mul(24) > r.remaining() {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut notifications = Vec::with_capacity(count);
+
 		for _ in 0..count {
 			let device_id = r.str()?.to_owned();
+
 			let service_uuid = r.str()?.to_owned();
 			let characteristic_uuid = r.str()?.to_owned();
 			let time_ms = r.i64()?;
@@ -265,6 +288,7 @@ impl NotificationBatch {
 				value,
 			});
 		}
+
 		r.finish()?;
 		Ok(Self {
 			notifications,
@@ -278,6 +302,7 @@ pub fn device_request(device_id: &str) -> Result<Vec<u8>, Error> {
 	if device_id.is_empty() {
 		return Err(Error::InvalidArgument);
 	}
+
 	let mut w = Writer::default();
 	w.str(device_id)?;
 	Ok(w.finish())
@@ -359,9 +384,11 @@ impl<'a> Reader<'a> {
 
 	fn bytes(&mut self) -> Result<&'a [u8], Error> {
 		let len = self.u32()?;
+
 		if len == ABSENT {
 			return Err(Error::InvalidArgument);
 		}
+
 		let (head, tail) = self
 			.0
 			.split_at_checked(len as usize)
@@ -376,9 +403,11 @@ impl<'a> Reader<'a> {
 
 	fn opt_str(&mut self) -> Result<Option<&'a str>, Error> {
 		let len = self.u32()?;
+
 		if len == ABSENT {
 			return Ok(None);
 		}
+
 		let (head, tail) = self
 			.0
 			.split_at_checked(len as usize)

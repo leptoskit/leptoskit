@@ -93,19 +93,23 @@ impl fmt::Display for UseAfterDisposeReport {
 			self.operation, self.kind, self.node
 		)?;
 		writeln!(f, "  accessed at: {}", self.access_at)?;
+
 		if let Some(sub) = self.active_subscriber {
 			writeln!(f, "  inside node: {sub}")?;
 		}
+
 		if let Some(disposal) = &self.disposal {
 			if let Some(created) = &disposal.created_at {
 				writeln!(f, "  created at:  {created}")?;
 			}
+
 			if let Some(owner) = disposal.owner {
 				match &disposal.owner_defined_at {
 					Some(loc) => writeln!(f, "  owned by:    {owner} (created at {loc})")?,
 					None => writeln!(f, "  owned by:    {owner}")?,
 				}
 			}
+
 			match &disposal.disposed_at {
 				Some(loc) => writeln!(f, "  disposed at: {loc} ({})", disposal.disposed_tx)?,
 				None => writeln!(f, "  disposed at: {}", disposal.disposed_tx)?,
@@ -113,6 +117,7 @@ impl fmt::Display for UseAfterDisposeReport {
 		} else {
 			writeln!(f, "  disposal:    tombstone evicted or never registered")?;
 		}
+
 		Ok(())
 	}
 }
@@ -183,7 +188,9 @@ fn with_observer(f: impl FnOnce(&dyn Observer)) {
 	if !OBSERVER_ACTIVE.load(Ordering::Acquire) {
 		return;
 	}
+
 	let observer = OBSERVER.read().clone();
+
 	if let Some(observer) = observer {
 		f(observer.as_ref());
 	}
@@ -312,6 +319,7 @@ impl GraphSnapshot {
 			return Vec::new();
 		};
 		let tx = node.last_tx;
+
 		if tx == TxId::ZERO {
 			return Vec::new();
 		}
@@ -319,6 +327,7 @@ impl GraphSnapshot {
 		// Collect all upstream ancestors of `target` in the dependency graph.
 		let mut ancestors = BTreeSet::new();
 		let mut stack = vec![target];
+
 		while let Some(current) = stack.pop() {
 			if ancestors.insert(current)
 				&& let Some(info) = self.nodes.get(&current)
@@ -395,6 +404,7 @@ impl GraphRecorder {
 		if state.history.len() >= MAX_EXECUTION_HISTORY {
 			state.history.pop_front();
 		}
+
 		state.history.push_back(entry);
 	}
 }
@@ -427,29 +437,35 @@ impl Observer for GraphRecorder {
 
 	fn disposed(&self, record: &DisposalRecord) {
 		let mut state = self.state.write();
+
 		if let Some(removed) = state.nodes.remove(&record.node) {
 			for source in removed.sources {
 				if let Some(source_node) = state.nodes.get_mut(&source) {
 					source_node.subscribers.remove(&record.node);
 				}
 			}
+
 			for sub in removed.subscribers {
 				if let Some(sub_node) = state.nodes.get_mut(&sub) {
 					sub_node.sources.remove(&record.node);
 				}
 			}
 		}
+
 		if state.recent_disposals.len() >= MAX_EXECUTION_HISTORY {
 			state.recent_disposals.pop_front();
 		}
+
 		state.recent_disposals.push_back(record.clone());
 	}
 
 	fn subscribed(&self, source: NodeId, subscriber: NodeId) {
 		let mut state = self.state.write();
+
 		if let Some(src) = state.nodes.get_mut(&source) {
 			src.subscribers.insert(subscriber);
 		}
+
 		if let Some(sub) = state.nodes.get_mut(&subscriber) {
 			sub.sources.insert(source);
 		}
@@ -457,9 +473,11 @@ impl Observer for GraphRecorder {
 
 	fn unsubscribed(&self, source: NodeId, subscriber: NodeId) {
 		let mut state = self.state.write();
+
 		if let Some(src) = state.nodes.get_mut(&source) {
 			src.subscribers.remove(&subscriber);
 		}
+
 		if let Some(sub) = state.nodes.get_mut(&subscriber) {
 			sub.sources.remove(&source);
 		}
@@ -474,6 +492,7 @@ impl Observer for GraphRecorder {
 		} else {
 			None
 		};
+
 		Self::push_history(
 			&mut state,
 			ExecutionEntry {
@@ -498,6 +517,7 @@ impl Observer for GraphRecorder {
 		} else {
 			(None, None)
 		};
+
 		Self::push_history(
 			&mut state,
 			ExecutionEntry {

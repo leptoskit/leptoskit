@@ -67,21 +67,27 @@ impl Routable for Screen {
 		if let Some(captures) = NOTE.capture(url.segments()) {
 			return decode(&captures, url).map(Self::Note).map_err(|_| NoMatch);
 		}
+
 		if COMPOSE.capture(url.segments()).is_some() {
 			return Ok(Self::Compose);
 		}
+
 		if PHOTO.capture(url.segments()).is_some() {
 			return Ok(Self::Photo);
 		}
+
 		if NOTES.capture(url.segments()).is_some() {
 			return Ok(Self::Notes);
 		}
+
 		if YOU.capture(url.segments()).is_some() {
 			return Ok(Self::You);
 		}
+
 		if SETTINGS.capture(url.segments()).is_some() {
 			return Ok(Self::Settings);
 		}
+
 		HOME.capture(url.segments())
 			.map(|_| Self::Home)
 			.ok_or(NoMatch)
@@ -194,6 +200,7 @@ fn tabs_draw_a_custom_bar_that_still_replaces() {
 	let root = surface.root().unwrap();
 	assert!(find_test_id(&surface, root, "custom-bar").is_some());
 	assert!(find_test_id(&surface, root, "tabs-bar").is_none());
+
 	let notes = find_test_id(&surface, root, "tab-notes").expect("notes link");
 	surface.dispatch_event(notes, &NativeEvent::Press);
 	assert_eq!(router.current(), Screen::Notes);
@@ -488,10 +495,12 @@ fn find_test_id(
 	if surface.props(node).test_id() == Some(id) {
 		return Some(node);
 	}
+
 	for child in surface.children(node) {
 		if let Some(found) = find_test_id(surface, *child, id) {
 			return Some(found);
 		}
 	}
+
 	None
 }

@@ -102,18 +102,23 @@ impl SyncStatus {
 	/// Encodes status to wire bytes.
 	pub fn encode(&self) -> Result<Vec<u8>, Error> {
 		let mut flags = 0_u32;
+
 		if self.supported {
 			flags |= FLAG_SUPPORTED;
 		}
+
 		if self.paired {
 			flags |= FLAG_PAIRED;
 		}
+
 		if self.reachable {
 			flags |= FLAG_REACHABLE;
 		}
+
 		if self.companion_installed {
 			flags |= FLAG_INSTALLED;
 		}
+
 		let mut w = Writer::default();
 		w.u32(self.transport as u32)
 			.u32(flags)
@@ -126,9 +131,11 @@ impl SyncStatus {
 		let mut r = Reader::new(payload);
 		let transport = SyncTransport::from_code(r.u32()?)?;
 		let flags = r.u32()?;
+
 		if flags & !ALL_FLAGS != 0 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let peer_name = r.opt_str()?.map(str::to_owned);
 		r.finish()?;
 		Ok(Self {
@@ -157,6 +164,7 @@ impl Message<'_> {
 		if self.topic.is_empty() || self.payload.len() > MAX_MESSAGE_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut w = Writer::default();
 		w.str(self.topic)?.bytes(self.payload)?;
 		Ok(w.finish())
@@ -180,6 +188,7 @@ impl Transfer<'_> {
 		if self.id.is_empty() || self.topic.is_empty() || self.payload.len() > MAX_TRANSFER_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut w = Writer::default();
 		w.str(self.id)?.str(self.topic)?.bytes(self.payload)?;
 		Ok(w.finish())
@@ -205,6 +214,7 @@ impl IncomingEnvelope {
 		if self.topic.is_empty() || self.payload.len() > MAX_TRANSFER_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut w = Writer::default();
 		w.str(&self.id)?
 			.str(&self.topic)?
@@ -218,14 +228,18 @@ impl IncomingEnvelope {
 		let mut r = Reader::new(payload);
 		let id = r.str()?.to_owned();
 		let topic = r.str()?.to_owned();
+
 		if topic.is_empty() {
 			return Err(Error::InvalidArgument);
 		}
+
 		let received_ms = r.i64()?;
 		let data = r.bytes()?;
+
 		if data.len() > MAX_TRANSFER_BYTES {
 			return Err(Error::TooLarge);
 		}
+
 		r.finish()?;
 		Ok(Self {
 			id,
@@ -241,6 +255,7 @@ pub fn ack_request(id: &str) -> Result<Vec<u8>, Error> {
 	if id.is_empty() {
 		return Err(Error::InvalidArgument);
 	}
+
 	let mut w = Writer::default();
 	w.str(id)?;
 	Ok(w.finish())
@@ -309,9 +324,11 @@ impl<'a> Reader<'a> {
 
 	fn bytes(&mut self) -> Result<&'a [u8], Error> {
 		let len = self.u32()?;
+
 		if len == ABSENT {
 			return Err(Error::InvalidArgument);
 		}
+
 		let (head, tail) = self
 			.0
 			.split_at_checked(len as usize)
@@ -326,9 +343,11 @@ impl<'a> Reader<'a> {
 
 	fn opt_str(&mut self) -> Result<Option<&'a str>, Error> {
 		let len = self.u32()?;
+
 		if len == ABSENT {
 			return Ok(None);
 		}
+
 		let (head, tail) = self
 			.0
 			.split_at_checked(len as usize)

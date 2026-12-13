@@ -108,6 +108,7 @@ impl Server {
 				));
 			}
 		};
+
 		self.dispatch_request(request, caller, meta).await
 	}
 
@@ -150,8 +151,10 @@ impl Server {
 				started,
 				AuditOutcome::Ok,
 			);
+
 			return DispatchOutcome::Accepted;
 		}
+
 		let id = request.id.clone().expect("checked above");
 
 		let version = match resolve_protocol_version(&request, meta) {
@@ -195,6 +198,7 @@ impl Server {
 				if is_stateless_v2026(&version) {
 					finish_v2026_result(self, caller, &request.method, &mut result);
 				}
+
 				self.record_audit(
 					&request.method,
 					target.as_deref(),
@@ -248,6 +252,7 @@ impl Server {
 				version,
 			);
 		}
+
 		if request.method.starts_with("subscriptions/") {
 			return self.dispatch_subscription_method(
 				&request.method,
@@ -255,6 +260,7 @@ impl Server {
 				caller,
 			);
 		}
+
 		match request.method.as_str() {
 			"ping" => Ok((json!({}), AuditOutcome::Ok)),
 			"initialize" => Ok((self.handle_initialize(caller, version), AuditOutcome::Ok)),
@@ -310,9 +316,11 @@ impl Server {
 			"serverInfo".to_owned(),
 			serde_json::to_value(self.server_info()).unwrap_or_else(|_| json!({})),
 		);
+
 		if let Some(instructions) = self.instructions_for(caller) {
 			out.insert("instructions".to_owned(), Value::String(instructions));
 		}
+
 		Value::Object(out)
 	}
 
@@ -330,9 +338,11 @@ impl Server {
 			"capabilities".to_owned(),
 			serde_json::to_value(self.capabilities()).unwrap_or_else(|_| json!({})),
 		);
+
 		if let Some(instructions) = self.instructions_for(caller) {
 			out.insert("instructions".to_owned(), Value::String(instructions));
 		}
+
 		out.insert(
 			"cacheScope".to_owned(),
 			serde_json::to_value(cache_scope_for(caller)).unwrap_or_else(|_| json!("private")),
@@ -390,10 +400,13 @@ impl Server {
 				self.level_set(),
 				meta.resource_metadata_url.as_deref(),
 			);
+
 			if is_stateless_v2026(version) {
 				step_up.result_type = Some(ResultType::Complete);
 			}
+
 			let val = serde_json::to_value(step_up).unwrap_or_else(|_| json!({}));
+
 			return Ok((val, AuditOutcome::Denied));
 		}
 
@@ -414,6 +427,7 @@ impl Server {
 		}
 
 		let explicit_task = requested_task_ttl(params);
+
 		if self.tasks_enabled() && (tool.task || explicit_task.is_some()) {
 			let record = self.spawn_tool_task(
 				tool,
@@ -456,6 +470,7 @@ impl Server {
 				} else {
 					AuditOutcome::Ok
 				};
+
 				Ok((
 					serde_json::to_value(result).unwrap_or_else(|_| json!({})),
 					outcome,
@@ -492,9 +507,11 @@ impl Server {
 		let Some(template) = &tool.confirm else {
 			return Ok(None);
 		};
+
 		if !is_stateless_v2026(version) {
 			return Ok(None);
 		}
+
 		if let Some(elicit) = verified
 			&& elicit.prompt_id == "confirm"
 		{
@@ -505,6 +522,7 @@ impl Server {
 					.and_then(|val| val.get("confirmed"))
 					.and_then(Value::as_bool)
 					== Some(true);
+
 			if approved {
 				return Ok(None);
 			}
@@ -601,6 +619,7 @@ impl Server {
 			))
 		})?;
 		let identity = caller.rpc_identity();
+
 		match rpc
 			.dispatch_json_with_identity(
 				identity,
@@ -756,9 +775,11 @@ impl Server {
 				"cacheScope".to_owned(),
 				serde_json::to_value(cache_scope_for(caller)).unwrap_or_else(|_| json!("private")),
 			);
+
 			if let Some(ttl_ms) = resource.cache_ttl_ms {
 				out.insert("ttlMs".to_owned(), Value::from(ttl_ms));
 			}
+
 			return Ok(Value::Object(out));
 		}
 
@@ -809,6 +830,7 @@ impl Server {
 		{
 			let text = guide.render_instructions(&caller.scopes, self.level_set());
 			let messages = PromptMessages::user(text).with_description(spec.description.clone());
+
 			return Ok(serde_json::to_value(messages).unwrap_or_else(|_| json!({})));
 		}
 
@@ -824,12 +846,14 @@ impl Server {
 		}
 
 		let mut args = BTreeMap::new();
+
 		if let Some(raw_args) = params_obj.get("arguments").and_then(Value::as_object) {
 			for (key, value) in raw_args {
 				let text = match value {
 					Value::String(s) => s.clone(),
 					other => other.to_string(),
 				};
+
 				args.insert(key.clone(), text);
 			}
 		}
@@ -891,6 +915,7 @@ impl Server {
 				"unknown method `{method}`"
 			)));
 		}
+
 		match method {
 			"tasks/get" => {
 				let task_id = extract_task_id(params)?;
@@ -936,17 +961,20 @@ impl Server {
 			.task_backend()
 			.result(&caller.identity_key, task_id)
 			.ok_or_else(|| McpError::invalid_params(format!("unknown task `{task_id}`")))?;
+
 		match outcome {
 			TaskOutcome::Completed(mut result) => {
 				if is_stateless_v2026(version) && result.result_type.is_none() {
 					result.result_type = Some(ResultType::Complete);
 				}
+
 				attach_related_task_meta(&mut result, &record.task_id);
 				let audit = if result.is_error {
 					AuditOutcome::Error
 				} else {
 					AuditOutcome::Ok
 				};
+
 				Ok((
 					serde_json::to_value(result).unwrap_or_else(|_| json!({})),
 					audit,
@@ -957,6 +985,7 @@ impl Server {
 				if is_stateless_v2026(version) {
 					result.result_type = Some(ResultType::Complete);
 				}
+
 				attach_related_task_meta(&mut result, &record.task_id);
 				Ok((
 					serde_json::to_value(result).unwrap_or_else(|_| json!({})),
@@ -983,6 +1012,7 @@ impl Server {
 				"unknown method `{method}`"
 			)));
 		}
+
 		match method {
 			"subscriptions/list" => {
 				let subs = self.event_hub().list_subscriptions(&caller.identity_key);
@@ -1090,9 +1120,11 @@ fn attach_related_task_meta(result: &mut CallToolResult, task_id: &str) {
 
 fn cancelled_wire_value(message: impl Into<String>, is_v2026: bool) -> Value {
 	let mut result = cancelled_tool_result(message);
+
 	if is_v2026 {
 		result.result_type = Some(ResultType::Complete);
 	}
+
 	serde_json::to_value(result).unwrap_or_else(|_| json!({}))
 }
 
@@ -1110,11 +1142,13 @@ fn finish_v2026_result(server: &Server, caller: &Caller, method: &str, result: &
 	let meta = out
 		.entry("_meta")
 		.or_insert_with(|| Value::Object(Map::new()));
+
 	if let Value::Object(meta) = meta {
 		meta.entry(META_SERVER_INFO).or_insert_with(|| {
 			serde_json::to_value(server.server_info()).unwrap_or_else(|_| json!({}))
 		});
 	}
+
 	if CACHEABLE_METHODS.contains(&method) {
 		out.entry("cacheScope")
 			.or_insert_with(|| json!(cache_scope_for(caller)));
@@ -1201,18 +1235,21 @@ fn validate_mcp_headers(request: &JsonRpcRequest, meta: &RequestMeta) -> Result<
 			request.method
 		)));
 	}
+
 	if let Some(header_name) = &meta.mcp_name {
 		let body_name = request
 			.params
 			.as_ref()
 			.and_then(|p| p.get("name").or_else(|| p.get("uri")))
 			.and_then(Value::as_str);
+
 		if body_name != Some(header_name.as_str()) {
 			return Err(McpError::HeaderMismatch(format!(
 				"Mcp-Name header `{header_name}` does not match body name"
 			)));
 		}
 	}
+
 	Ok(())
 }
 

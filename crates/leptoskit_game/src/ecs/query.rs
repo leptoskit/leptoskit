@@ -239,11 +239,13 @@ impl<T: Component> QueryFilter for Changed<T> {
 	#[inline]
 	fn init(registry: &ComponentRegistry, masks: &mut FilterMasks) -> Self::State {
 		let id = registry.id_of::<T>();
+
 		if let Some(id) = id {
 			masks.required.set(id);
 		} else {
 			masks.missing_required_type = true;
 		}
+
 		id
 	}
 
@@ -279,11 +281,13 @@ impl<T: Component> QueryFilter for Added<T> {
 	#[inline]
 	fn init(registry: &ComponentRegistry, masks: &mut FilterMasks) -> Self::State {
 		let id = registry.id_of::<T>();
+
 		if let Some(id) = id {
 			masks.required.set(id);
 		} else {
 			masks.missing_required_type = true;
 		}
+
 		id
 	}
 
@@ -376,15 +380,19 @@ impl QueryPlan {
 			self.seen_archetypes = 0;
 			self.initialized = true;
 		}
+
 		if self.masks.missing_required_type {
 			return;
 		}
+
 		let slice = archetypes.as_slice();
+
 		for archetype in &slice[self.seen_archetypes..] {
 			if self.masks.matches(archetype) {
 				self.matched.push(archetype.id);
 			}
 		}
+
 		self.seen_archetypes = slice.len();
 	}
 
@@ -478,11 +486,13 @@ impl<T: Component> QueryTerm for &T {
 	#[inline]
 	fn init(registry: &ComponentRegistry, masks: &mut FilterMasks) -> Self::State {
 		let id = registry.id_of::<T>();
+
 		if let Some(id) = id {
 			masks.required.set(id);
 		} else {
 			masks.missing_required_type = true;
 		}
+
 		id
 	}
 
@@ -501,11 +511,13 @@ impl<T: Component> QueryTerm for &mut T {
 	#[inline]
 	fn init(registry: &ComponentRegistry, masks: &mut FilterMasks) -> Self::State {
 		let id = registry.id_of::<T>();
+
 		if let Some(id) = id {
 			masks.required.set(id);
 		} else {
 			masks.missing_required_type = true;
 		}
+
 		id
 	}
 
@@ -524,11 +536,13 @@ impl<T: Component> QueryTerm for Mut<'_, T> {
 	#[inline]
 	fn init(registry: &ComponentRegistry, masks: &mut FilterMasks) -> Self::State {
 		let id = registry.id_of::<T>();
+
 		if let Some(id) = id {
 			masks.required.set(id);
 		} else {
 			masks.missing_required_type = true;
 		}
+
 		id
 	}
 
@@ -575,11 +589,13 @@ impl<T: Component> ReadQuery for &T {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let col = archetype
 			.column_index(state.expect("matched missing component"))
 			.expect("missing column");
 		let slice = archetype.column_slice::<T>(col);
 		let filter = F::prepare(filter_state, archetype);
+
 		for (row, item) in slice.iter().enumerate() {
 			if F::matches_row(&filter, row, since_tick) {
 				f(item);
@@ -606,7 +622,9 @@ impl ReadQuery for Entity {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let filter = F::prepare(filter_state, archetype);
+
 		for (row, &entity) in archetype.entities.iter().enumerate() {
 			if F::matches_row(&filter, row, since_tick) {
 				f(entity);
@@ -635,11 +653,13 @@ impl<A: Component> ReadQuery for (Entity, &A) {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let col = archetype
 			.column_index(state.expect("missing component"))
 			.expect("missing column");
 		let a = archetype.column_slice::<A>(col);
 		let filter = F::prepare(filter_state, archetype);
+
 		for (row, (&e, va)) in archetype.entities.iter().zip(a).enumerate() {
 			if F::matches_row(&filter, row, since_tick) {
 				f((e, va));
@@ -671,11 +691,13 @@ impl<A: Component, B: Component> ReadQuery for (&A, &B) {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let ca = archetype.column_index(state.0.unwrap()).unwrap();
 		let cb = archetype.column_index(state.1.unwrap()).unwrap();
 		let sa = archetype.column_slice::<A>(ca);
 		let sb = archetype.column_slice::<B>(cb);
 		let filter = F::prepare(filter_state, archetype);
+
 		for (row, (va, vb)) in sa.iter().zip(sb).enumerate() {
 			if F::matches_row(&filter, row, since_tick) {
 				f((va, vb));
@@ -707,11 +729,13 @@ impl<A: Component, B: Component> ReadQuery for (Entity, &A, &B) {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let ca = archetype.column_index(state.0.unwrap()).unwrap();
 		let cb = archetype.column_index(state.1.unwrap()).unwrap();
 		let sa = archetype.column_slice::<A>(ca);
 		let sb = archetype.column_slice::<B>(cb);
 		let filter = F::prepare(filter_state, archetype);
+
 		for (row, ((&e, va), vb)) in archetype.entities.iter().zip(sa).zip(sb).enumerate() {
 			if F::matches_row(&filter, row, since_tick) {
 				f((e, va, vb));
@@ -748,10 +772,12 @@ impl<A: Component, B: Component, C: Component> ReadQuery for (&A, &B, &C) {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let sa = archetype.column_slice::<A>(archetype.column_index(state.0.unwrap()).unwrap());
 		let sb = archetype.column_slice::<B>(archetype.column_index(state.1.unwrap()).unwrap());
 		let sc = archetype.column_slice::<C>(archetype.column_index(state.2.unwrap()).unwrap());
 		let filter = F::prepare(filter_state, archetype);
+
 		for (row, ((va, vb), vc)) in sa.iter().zip(sb).zip(sc).enumerate() {
 			if F::matches_row(&filter, row, since_tick) {
 				f((va, vb, vc));
@@ -788,10 +814,12 @@ impl<A: Component, B: Component, C: Component> ReadQuery for (Entity, &A, &B, &C
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let sa = archetype.column_slice::<A>(archetype.column_index(state.0.unwrap()).unwrap());
 		let sb = archetype.column_slice::<B>(archetype.column_index(state.1.unwrap()).unwrap());
 		let sc = archetype.column_slice::<C>(archetype.column_index(state.2.unwrap()).unwrap());
 		let filter = F::prepare(filter_state, archetype);
+
 		for (row, (((&e, va), vb), vc)) in archetype
 			.entities
 			.iter()
@@ -828,25 +856,33 @@ impl<A: Component> WriteQuery for &mut A {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let col = archetype.column_index(state.unwrap()).unwrap();
+
 		if F::ARCHETYPE_ONLY {
 			let slice = archetype.column_slice_mut::<A>(col, change_tick);
+
 			for item in slice {
 				f(item);
 			}
+
 			return;
 		}
+
 		let matched: Vec<usize> = {
 			let filter = F::prepare(filter_state, archetype);
 			(0..archetype.len())
 				.filter(|&row| F::matches_row(&filter, row, since_tick))
 				.collect()
 		};
+
 		if matched.is_empty() {
 			return;
 		}
+
 		let (slice, ticks) = downcast_col_mut::<A>(archetype.columns[col].as_mut())
 			.as_mut_slice_with_ticks(change_tick);
+
 		for row in matched {
 			ticks[row].changed = change_tick;
 			f(&mut slice[row]);
@@ -875,26 +911,34 @@ impl<A: Component> WriteQuery for Mut<'_, A> {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let col = archetype.column_index(state.unwrap()).unwrap();
+
 		if F::ARCHETYPE_ONLY {
 			let (slice, ticks) = downcast_col_mut::<A>(archetype.columns[col].as_mut())
 				.as_mut_slice_with_ticks(change_tick);
+
 			for (val, t) in slice.iter_mut().zip(ticks.iter_mut()) {
 				f(Mut::new(val, t, change_tick));
 			}
+
 			return;
 		}
+
 		let matched: Vec<usize> = {
 			let filter = F::prepare(filter_state, archetype);
 			(0..archetype.len())
 				.filter(|&row| F::matches_row(&filter, row, since_tick))
 				.collect()
 		};
+
 		if matched.is_empty() {
 			return;
 		}
+
 		let (slice, ticks) = downcast_col_mut::<A>(archetype.columns[col].as_mut())
 			.as_mut_slice_with_ticks(change_tick);
+
 		for row in matched {
 			f(Mut::new(&mut slice[row], &mut ticks[row], change_tick));
 		}
@@ -922,16 +966,21 @@ impl<A: Component> WriteQuery for (Entity, &mut A) {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let col = archetype.column_index(state.unwrap()).unwrap();
+
 		if F::ARCHETYPE_ONLY {
 			let entities = &archetype.entities;
 			let sa = downcast_col_mut::<A>(archetype.columns[col].as_mut())
 				.as_mut_slice_unchecked_ticks(change_tick);
+
 			for (&e, va) in entities.iter().zip(sa) {
 				f((e, va));
 			}
+
 			return;
 		}
+
 		let matched: Vec<usize> = {
 			let filter = F::prepare(filter_state, archetype);
 			(0..archetype.len())
@@ -941,6 +990,7 @@ impl<A: Component> WriteQuery for (Entity, &mut A) {
 		let entities = &archetype.entities;
 		let (sa, ta) = downcast_col_mut::<A>(archetype.columns[col].as_mut())
 			.as_mut_slice_with_ticks(change_tick);
+
 		for row in matched {
 			ta[row].changed = change_tick;
 			f((entities[row], &mut sa[row]));
@@ -972,8 +1022,10 @@ impl<A: Component, B: Component> WriteQuery for (&mut A, &B) {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let ca = archetype.column_index(state.0.unwrap()).unwrap();
 		let cb = archetype.column_index(state.1.unwrap()).unwrap();
+
 		if F::ARCHETYPE_ONLY {
 			let [col_a, col_b] = archetype
 				.columns
@@ -981,27 +1033,34 @@ impl<A: Component, B: Component> WriteQuery for (&mut A, &B) {
 				.expect("query cannot borrow the same component mutably and immutably");
 			let sa =
 				downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_unchecked_ticks(change_tick);
+
 			let sb = downcast_col::<B>(col_b.as_ref()).as_slice();
+
 			for (va, vb) in sa.iter_mut().zip(sb) {
 				f((va, vb));
 			}
+
 			return;
 		}
+
 		let matched: Vec<usize> = {
 			let filter = F::prepare(filter_state, archetype);
 			(0..archetype.len())
 				.filter(|&row| F::matches_row(&filter, row, since_tick))
 				.collect()
 		};
+
 		if matched.is_empty() {
 			return;
 		}
+
 		let [col_a, col_b] = archetype
 			.columns
 			.get_disjoint_mut([ca, cb])
 			.expect("query cannot borrow the same component mutably and immutably");
 		let (sa, ta) = downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_with_ticks(change_tick);
 		let sb = downcast_col::<B>(col_b.as_ref()).as_slice();
+
 		for row in matched {
 			ta[row].changed = change_tick;
 			f((&mut sa[row], &sb[row]));
@@ -1033,8 +1092,10 @@ impl<A: Component, B: Component> WriteQuery for (Entity, &mut A, &B) {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let ca = archetype.column_index(state.0.unwrap()).unwrap();
 		let cb = archetype.column_index(state.1.unwrap()).unwrap();
+
 		if F::ARCHETYPE_ONLY {
 			let entities = &archetype.entities;
 			let [col_a, col_b] = archetype
@@ -1044,20 +1105,25 @@ impl<A: Component, B: Component> WriteQuery for (Entity, &mut A, &B) {
 			let sa =
 				downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_unchecked_ticks(change_tick);
 			let sb = downcast_col::<B>(col_b.as_ref()).as_slice();
+
 			for ((&e, va), vb) in entities.iter().zip(sa).zip(sb) {
 				f((e, va, vb));
 			}
+
 			return;
 		}
+
 		let matched: Vec<usize> = {
 			let filter = F::prepare(filter_state, archetype);
 			(0..archetype.len())
 				.filter(|&row| F::matches_row(&filter, row, since_tick))
 				.collect()
 		};
+
 		if matched.is_empty() {
 			return;
 		}
+
 		let entities = &archetype.entities;
 		let [col_a, col_b] = archetype
 			.columns
@@ -1065,6 +1131,7 @@ impl<A: Component, B: Component> WriteQuery for (Entity, &mut A, &B) {
 			.expect("query cannot borrow the same component mutably and immutably");
 		let (sa, ta) = downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_with_ticks(change_tick);
 		let sb = downcast_col::<B>(col_b.as_ref()).as_slice();
+
 		for row in matched {
 			ta[row].changed = change_tick;
 			f((entities[row], &mut sa[row], &sb[row]));
@@ -1096,8 +1163,10 @@ impl<A: Component, B: Component> WriteQuery for (&mut A, &mut B) {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let ca = archetype.column_index(state.0.unwrap()).unwrap();
 		let cb = archetype.column_index(state.1.unwrap()).unwrap();
+
 		if F::ARCHETYPE_ONLY {
 			let [col_a, col_b] = archetype
 				.columns
@@ -1105,28 +1174,35 @@ impl<A: Component, B: Component> WriteQuery for (&mut A, &mut B) {
 				.expect("query cannot borrow the same component mutably twice");
 			let sa =
 				downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_unchecked_ticks(change_tick);
+
 			let sb =
 				downcast_col_mut::<B>(col_b.as_mut()).as_mut_slice_unchecked_ticks(change_tick);
+
 			for (va, vb) in sa.iter_mut().zip(sb) {
 				f((va, vb));
 			}
+
 			return;
 		}
+
 		let matched: Vec<usize> = {
 			let filter = F::prepare(filter_state, archetype);
 			(0..archetype.len())
 				.filter(|&row| F::matches_row(&filter, row, since_tick))
 				.collect()
 		};
+
 		if matched.is_empty() {
 			return;
 		}
+
 		let [col_a, col_b] = archetype
 			.columns
 			.get_disjoint_mut([ca, cb])
 			.expect("query cannot borrow the same component mutably twice");
 		let (sa, ta) = downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_with_ticks(change_tick);
 		let (sb, tb) = downcast_col_mut::<B>(col_b.as_mut()).as_mut_slice_with_ticks(change_tick);
+
 		for row in matched {
 			ta[row].changed = change_tick;
 			tb[row].changed = change_tick;
@@ -1164,9 +1240,11 @@ impl<A: Component, B: Component, C: Component> WriteQuery for (&mut A, &B, &C) {
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let ca = archetype.column_index(state.0.unwrap()).unwrap();
 		let cb = archetype.column_index(state.1.unwrap()).unwrap();
 		let cc = archetype.column_index(state.2.unwrap()).unwrap();
+
 		if F::ARCHETYPE_ONLY {
 			let [col_a, col_b, col_c] = archetype
 				.columns
@@ -1176,20 +1254,25 @@ impl<A: Component, B: Component, C: Component> WriteQuery for (&mut A, &B, &C) {
 				downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_unchecked_ticks(change_tick);
 			let sb = downcast_col::<B>(col_b.as_ref()).as_slice();
 			let sc = downcast_col::<C>(col_c.as_ref()).as_slice();
+
 			for ((va, vb), vc) in sa.iter_mut().zip(sb).zip(sc) {
 				f((va, vb, vc));
 			}
+
 			return;
 		}
+
 		let matched: Vec<usize> = {
 			let filter = F::prepare(filter_state, archetype);
 			(0..archetype.len())
 				.filter(|&row| F::matches_row(&filter, row, since_tick))
 				.collect()
 		};
+
 		if matched.is_empty() {
 			return;
 		}
+
 		let [col_a, col_b, col_c] = archetype
 			.columns
 			.get_disjoint_mut([ca, cb, cc])
@@ -1197,6 +1280,7 @@ impl<A: Component, B: Component, C: Component> WriteQuery for (&mut A, &B, &C) {
 		let (sa, ta) = downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_with_ticks(change_tick);
 		let sb = downcast_col::<B>(col_b.as_ref()).as_slice();
 		let sc = downcast_col::<C>(col_c.as_ref()).as_slice();
+
 		for row in matched {
 			ta[row].changed = change_tick;
 			f((&mut sa[row], &sb[row], &sc[row]));
@@ -1233,9 +1317,11 @@ impl<A: Component, B: Component, C: Component> WriteQuery for (&mut A, &mut B, &
 		if archetype.is_empty() || !F::matches_archetype(filter_state, archetype, since_tick) {
 			return;
 		}
+
 		let ca = archetype.column_index(state.0.unwrap()).unwrap();
 		let cb = archetype.column_index(state.1.unwrap()).unwrap();
 		let cc = archetype.column_index(state.2.unwrap()).unwrap();
+
 		if F::ARCHETYPE_ONLY {
 			let [col_a, col_b, col_c] = archetype
 				.columns
@@ -1246,20 +1332,25 @@ impl<A: Component, B: Component, C: Component> WriteQuery for (&mut A, &mut B, &
 			let sb =
 				downcast_col_mut::<B>(col_b.as_mut()).as_mut_slice_unchecked_ticks(change_tick);
 			let sc = downcast_col::<C>(col_c.as_ref()).as_slice();
+
 			for ((va, vb), vc) in sa.iter_mut().zip(sb).zip(sc) {
 				f((va, vb, vc));
 			}
+
 			return;
 		}
+
 		let matched: Vec<usize> = {
 			let filter = F::prepare(filter_state, archetype);
 			(0..archetype.len())
 				.filter(|&row| F::matches_row(&filter, row, since_tick))
 				.collect()
 		};
+
 		if matched.is_empty() {
 			return;
 		}
+
 		let [col_a, col_b, col_c] = archetype
 			.columns
 			.get_disjoint_mut([ca, cb, cc])
@@ -1267,6 +1358,7 @@ impl<A: Component, B: Component, C: Component> WriteQuery for (&mut A, &mut B, &
 		let (sa, ta) = downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_with_ticks(change_tick);
 		let (sb, tb) = downcast_col_mut::<B>(col_b.as_mut()).as_mut_slice_with_ticks(change_tick);
 		let sc = downcast_col::<C>(col_c.as_ref()).as_slice();
+
 		for row in matched {
 			ta[row].changed = change_tick;
 			tb[row].changed = change_tick;

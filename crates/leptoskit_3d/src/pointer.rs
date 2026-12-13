@@ -75,6 +75,7 @@ impl PointerInput {
 		if bytes.len() != Self::WIRE_SIZE {
 			return Err(DecodeError("invalid pointer input length"));
 		}
+
 		let words: [u32; 5] = std::array::from_fn(|index| {
 			u32::from_le_bytes(
 				bytes[index * 4..index * 4 + 4]
@@ -89,9 +90,11 @@ impl PointerInput {
 			dx: f32::from_bits(words[3]),
 			dy: f32::from_bits(words[4]),
 		};
+
 		if !input.is_valid() {
 			return Err(DecodeError("invalid pointer coordinates"));
 		}
+
 		Ok(input)
 	}
 }
@@ -136,6 +139,7 @@ pub(crate) mod host {
 				.lock()
 				.unwrap_or_else(std::sync::PoisonError::into_inner)
 				.remove(&scene);
+
 			if let Some(queue) = queue {
 				for waiter in queue.waiters {
 					if let Some(waiter) = waiter.upgrade() {
@@ -149,6 +153,7 @@ pub(crate) mod host {
 			if !input.is_valid() {
 				return false;
 			}
+
 			let waiters = {
 				let mut queues = self
 					.0
@@ -175,15 +180,18 @@ pub(crate) mod host {
 							..input
 						});
 					}
+
 					queue.inputs.push_back(input);
 				}
 				std::mem::take(&mut queue.waiters)
 			};
+
 			for waiter in waiters {
 				if let Some(waiter) = waiter.upgrade() {
 					waiter.wake_by_ref();
 				}
 			}
+
 			true
 		}
 
@@ -195,16 +203,20 @@ pub(crate) mod host {
 			let Some(queue) = queues.get_mut(&scene) else {
 				return Poll::Ready(None);
 			};
+
 			if let Some(input) = queue.inputs.pop_front() {
 				return Poll::Ready(Some(input));
 			}
+
 			// A cancelled future drops its strong waker. Prune it on the
 			// next subscription, even if no pointer input ever arrives.
 			queue.waiters.retain(|waiter| waiter.strong_count() > 0);
 			let weak = Arc::downgrade(waker);
+
 			if !queue.waiters.iter().any(|waiter| waiter.ptr_eq(&weak)) {
 				queue.waiters.push(weak);
 			}
+
 			Poll::Pending
 		}
 	}
@@ -214,10 +226,12 @@ pub(crate) mod host {
 		let inputs = Inputs::default();
 		let scene = SceneId(9);
 		inputs.create(scene);
+
 		for _ in 0..1000 {
 			let waker = Arc::new(Waker::noop().clone());
 			assert!(inputs.poll(scene, &waker).is_pending());
 		}
+
 		let queues = inputs.0.lock().unwrap();
 		assert_eq!(queues[&scene].waiters.len(), 1);
 	}
@@ -271,6 +285,7 @@ mod tests {
 		}
 		let mut bytes = input(PointerPhase::Down).encode();
 		bytes.push(0);
+
 		assert!(PointerInput::decode(&bytes).is_err());
 	}
 
@@ -285,10 +300,13 @@ mod tests {
 		inputs.create(scene);
 		let waker = Arc::new(Waker::noop().clone());
 		inputs.push(scene, input(PointerPhase::Down));
+
 		for _ in 0..100 {
 			inputs.push(scene, input(PointerPhase::Move));
 		}
+
 		inputs.push(scene, input(PointerPhase::Up));
+
 		assert_eq!(
 			inputs.poll(scene, &waker),
 			Poll::Ready(Some(input(PointerPhase::Down)))
@@ -306,10 +324,12 @@ mod tests {
 			Poll::Ready(Some(input(PointerPhase::Up)))
 		);
 		assert!(inputs.poll(scene, &waker).is_pending());
+
 		for _ in 0..33 {
 			inputs.push(scene, input(PointerPhase::Down));
 			inputs.push(scene, input(PointerPhase::Up));
 		}
+
 		assert!(matches!(
 			inputs.poll(scene, &waker),
 			Poll::Ready(Some(PointerInput {

@@ -73,11 +73,13 @@ impl Parsed {
 /// Reads an OTLP/HTTP JSON `ExportMetricsServiceRequest`.
 pub fn parse(body: &Json) -> Parsed {
 	let mut parsed = Parsed::default();
+
 	for resource in array(&body["resourceMetrics"]) {
 		let resource_attributes = attributes(&resource["resource"]["attributes"]);
 		let text = |key: &str| resource_attributes.get(key).cloned().unwrap_or_default();
 		let (service, instance) = (text("service.name"), text("service.instance.id"));
 		let (release, environment) = (text("service.version"), text("deployment.environment.name"));
+
 		for scope in array(&resource["scopeMetrics"]) {
 			for metric in array(&scope["metrics"]) {
 				let name = metric["name"].as_str().unwrap_or_default();
@@ -91,10 +93,12 @@ pub fn parse(body: &Json) -> Parsed {
 					continue;
 				};
 				let points = array(&histogram["dataPoints"]);
+
 				if integer(&histogram["aggregationTemporality"]) != Some(DELTA) {
 					parsed.reject(points.len() as u64, "only delta histograms are stored");
 					continue;
 				}
+
 				if name.is_empty() || name.len() > 200 || unit.len() > 200 {
 					parsed.reject(
 						points.len() as u64,
@@ -102,12 +106,15 @@ pub fn parse(body: &Json) -> Parsed {
 					);
 					continue;
 				}
+
 				for point in points {
 					if parsed.windows.len() >= MAX_POINTS {
 						parsed.reject(1, "too many data points in one request");
 						continue;
 					}
+
 					let resource = [&service, &instance, &release, &environment];
+
 					match window(name, unit, resource, point) {
 						Ok(window) => parsed.windows.push(window),
 						Err(reason) => parsed.reject(1, reason),
@@ -116,6 +123,7 @@ pub fn parse(body: &Json) -> Parsed {
 			}
 		}
 	}
+
 	parsed
 }
 
@@ -141,11 +149,13 @@ fn window(
 		.map(Json::as_f64)
 		.collect();
 	let bounds = bounds.ok_or("bounds that aren't numbers")?;
+
 	if bucket_counts.len() > MAX_BUCKETS
 		|| (!bucket_counts.is_empty() && bucket_counts.len() != bounds.len() + 1)
 	{
 		return Err("bucket counts that don't match the bounds");
 	}
+
 	if [service, instance, release, environment]
 		.iter()
 		.any(|text| text.len() > 200)
@@ -156,9 +166,11 @@ fn window(
 	let (Some(start), Some(end)) = (timestamp(start), timestamp(end)) else {
 		return Err("a time out of range");
 	};
+
 	if end < start {
 		return Err("a window that ends before it starts");
 	}
+
 	let attributes = serde_json::to_string(&attributes).unwrap_or_default();
 	let id = {
 		let key = serde_json::to_string(&(
@@ -198,6 +210,7 @@ fn window(
 pub async fn write(db: &Db, windows: &[Window]) -> leptoskit_db::Result<u64> {
 	let tx = db.begin().await?;
 	let mut stored = 0;
+
 	for chunk in windows.chunks(ROWS_PER_STATEMENT) {
 		let mut insert = Insert::new(
 			db.dialect(),
@@ -221,6 +234,7 @@ pub async fn write(db: &Db, windows: &[Window]) -> leptoskit_db::Result<u64> {
 				"bounds",
 			],
 		);
+
 		for window in chunk {
 			insert.row(vec![
 				Value::Int(window.id),
@@ -241,10 +255,13 @@ pub async fn write(db: &Db, windows: &[Window]) -> leptoskit_db::Result<u64> {
 				Value::Text(window.bounds.clone()),
 			]);
 		}
+
 		let mut statement = insert.on_conflict_do_nothing("id");
 		statement.sql.push_str(" RETURNING \"id\"");
+
 		stored += tx.fetch(statement).await?.len() as u64;
 	}
+
 	tx.commit().await?;
 	Ok(stored)
 }
@@ -340,6 +357,7 @@ mod tests {
 			(window.count, window.sum, window.max),
 			(7, Some(91.5), Some(30.0))
 		);
+
 		assert_eq!(
 			(window.bucket_counts.as_str(), window.bounds.as_str()),
 			("[1,5,1]", "[5.0,25.0]")
@@ -366,6 +384,7 @@ mod tests {
 			parsed.reason.as_deref(),
 			Some("bucket counts that don't match the bounds")
 		);
+
 		let parsed = parse(&cumulative);
 		assert_eq!((parsed.windows.len(), parsed.rejected), (0, 1));
 		let gauge = json!({"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":"g","gauge":{"dataPoints":[{}, {}]}}]}]}]});

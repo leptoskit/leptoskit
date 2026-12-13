@@ -1226,6 +1226,7 @@ impl NativeProps {
 				"_top" => LinkTarget::Top,
 				_ => LinkTarget::SameTab,
 			},
+
 			_ => LinkTarget::SameTab,
 		}
 	}
@@ -1251,6 +1252,7 @@ impl NativeProps {
 				}
 				_ => None,
 			},
+
 			_ => None,
 		}
 	}
@@ -1916,6 +1918,7 @@ impl TextSpan {
 		if size.is_finite() && size > 0.0 {
 			self.font_size = Some(size);
 		}
+
 		self
 	}
 
@@ -1931,9 +1934,11 @@ impl TextSpan {
 	#[must_use]
 	pub fn href(mut self, href: impl Into<String>) -> Self {
 		let href = href.into();
+
 		if is_safe_href(&href) {
 			self.href = Some(href);
 		}
+
 		self
 	}
 }
@@ -2250,6 +2255,7 @@ impl Backdrop {
 		} else {
 			1.0
 		};
+
 		(blur, saturation)
 	}
 }
@@ -2396,6 +2402,7 @@ impl TextStyle {
 				let lines = (size.height / natural_line).round().max(1.0);
 				Size::new(size.width, lines * line_height)
 			}
+
 			_ => size,
 		}
 	}
@@ -2695,6 +2702,7 @@ fn primary_is_command() -> bool {
 	if let Some(hook) = PRIMARY_IS_COMMAND_HOOK.get() {
 		return hook();
 	}
+
 	cfg!(target_vendor = "apple")
 }
 

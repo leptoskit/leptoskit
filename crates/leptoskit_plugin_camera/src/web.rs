@@ -71,6 +71,7 @@ impl Camera {
 				},
 			);
 		});
+
 		attach_surfaces();
 		Ok(SessionId(id))
 	}
@@ -89,6 +90,7 @@ impl Camera {
 			if width == 0 || height == 0 {
 				return Err(Error::Unavailable);
 			}
+
 			let canvas = document_canvas()?;
 			canvas.set_width(width);
 			canvas.set_height(height);
@@ -107,13 +109,16 @@ impl Camera {
 			Ok((width, height, data_url))
 		})?;
 		let bytes = data_url_to_bytes(&data_url)?;
+
 		if bytes.len() > request.max_bytes as usize {
 			return Err(Error::TooLarge);
 		}
+
 		let blob_parts = Array::new();
 		blob_parts.push(&Uint8Array::from(bytes.as_slice()));
 		let properties = web_sys::BlobPropertyBag::new();
 		properties.set_type("image/jpeg");
+
 		let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&blob_parts, &properties)
 			.map_err(|_| Error::Native)?;
 		let uri = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| Error::Native)?;
@@ -144,13 +149,16 @@ impl Camera {
 		let Some(session) = removed else {
 			return Err(Error::InvalidArgument);
 		};
+
 		for track in session.stream.get_tracks() {
 			if let Ok(track) = track.dyn_into::<web_sys::MediaStreamTrack>() {
 				track.stop();
 			}
 		}
+
 		session.element.set_src_object(None);
 		attach_surfaces();
+
 		Ok(())
 	}
 
@@ -165,23 +173,28 @@ impl Camera {
 				let create = Create::decode(payload)?;
 				Ok(self.create(create.facing).await?.encode())
 			}
+
 			x if x == SET_TORCH.0 => {
 				let torch = Torch::decode(payload)?;
 				self.set_torch(torch.session, torch.enabled)?;
 				Ok(empty_bytes())
 			}
+
 			x if x == TAKE_PICTURE.0 => {
 				let request = TakePicture::decode(payload)?;
 				Ok(self.take_picture(request).await?.encode()?)
 			}
+
 			x if x == STATUS.0 => {
 				let session = SessionCommand::decode(payload)?.session;
 				Ok(self.status(session)?.encode())
 			}
+
 			x if x == RELEASE.0 => {
 				self.release(SessionCommand::decode(payload)?.session)?;
 				Ok(empty_bytes())
 			}
+
 			_ => Err(Error::Unavailable),
 		}
 	}
@@ -208,10 +221,12 @@ async fn request_stream(facing: Facing) -> Result<MediaStream, Error> {
 	let devices = navigator.media_devices().map_err(|_| Error::Unavailable)?;
 	let constraints = MediaStreamConstraints::new();
 	let video = js_sys::Object::new();
+
 	let facing_mode = match facing {
 		Facing::Back => "environment",
 		Facing::Front => "user",
 	};
+
 	Reflect::set(
 		&video,
 		&JsValue::from_str("facingMode"),
@@ -219,6 +234,7 @@ async fn request_stream(facing: Facing) -> Result<MediaStream, Error> {
 	)
 	.map_err(|_| Error::Native)?;
 	constraints.set_video(&video);
+
 	constraints.set_audio(&JsValue::from_bool(false));
 	let promise = devices
 		.get_user_media_with_constraints(&constraints)
@@ -232,6 +248,7 @@ fn map_dom_error(error: JsValue) -> Error {
 		.ok()
 		.and_then(|value| value.as_string())
 		.unwrap_or_default();
+
 	match name.as_str() {
 		"NotAllowedError" | "SecurityError" => Error::PermissionDenied,
 		"NotFoundError" | "OverconstrainedError" | "NotReadableError" => Error::Unavailable,
@@ -283,25 +300,32 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, ()> {
 		.bytes()
 		.filter(|byte| !byte.is_ascii_whitespace())
 		.collect();
+
 	if !cleaned.len().is_multiple_of(4) {
 		return Err(());
 	}
+
 	let mut output = Vec::with_capacity(cleaned.len() / 4 * 3);
+
 	for chunk in cleaned.chunks(4) {
 		let a = value(chunk[0])?;
 		let b = value(chunk[1])?;
+
 		let pad2 = chunk[2] == b'=';
 		let pad3 = chunk[3] == b'=';
 		let c = if pad2 { 0 } else { value(chunk[2])? };
 		let d = if pad3 { 0 } else { value(chunk[3])? };
 		output.push((a << 2) | (b >> 4));
+
 		if !pad2 {
 			output.push((b << 4) | (c >> 2));
 		}
+
 		if !pad3 {
 			output.push((c << 6) | d);
 		}
 	}
+
 	Ok(output)
 }
 
@@ -376,6 +400,7 @@ mod tests {
 		assert_eq!(err("NotFoundError"), Error::Unavailable);
 		assert_eq!(err("OverconstrainedError"), Error::Unavailable);
 		assert_eq!(err("NotReadableError"), Error::Unavailable);
+
 		assert_eq!(err("TypeError"), Error::Native);
 	}
 }

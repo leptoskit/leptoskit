@@ -105,6 +105,7 @@ impl MeshletMesh {
 
 		// Compute overall bounding diagonal for LOD voxel quantization scale.
 		let (mut bmin, mut bmax) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+
 		for &p in positions {
 			bmin = bmin.min(p);
 			bmax = bmax.max(p);
@@ -116,6 +117,7 @@ impl MeshletMesh {
 		};
 
 		let mut levels_built = 0_u32;
+
 		for lod in 0..max_lods {
 			let start_m = meshlets.len();
 			cluster_triangles(
@@ -127,10 +129,13 @@ impl MeshletMesh {
 				&mut meshlets,
 			);
 			let end_m = meshlets.len();
+
 			if end_m == start_m {
 				break;
 			}
+
 			lod_ranges.push((start_m, end_m));
+
 			levels_built += 1;
 
 			// Stop subdividing if already down to a single cluster or last requested LOD.
@@ -142,9 +147,11 @@ impl MeshletMesh {
 			let grid_res = (64_u32 >> lod).max(6) as f32;
 			let cell_size = diag / grid_res;
 			let simplified = decimate_by_voxel_grid(positions, &current_indices, bmin, cell_size);
+
 			if simplified.len() < 3 || simplified.len() >= current_indices.len() * 9 / 10 {
 				break;
 			}
+
 			current_indices = simplified;
 			current_error = cell_size * 0.5;
 		}
@@ -157,6 +164,7 @@ impl MeshletMesh {
 			} else {
 				1.0e12
 			};
+
 			for m in &mut meshlets[start..end] {
 				m.lod_meta[0] = parent_error;
 			}
@@ -192,6 +200,7 @@ fn cluster_triangles(
 				&& c != a
 		})
 		.collect();
+
 	if tris.is_empty() {
 		return;
 	}
@@ -226,10 +235,13 @@ fn cluster_triangles(
 		if cluster_tris.is_empty() {
 			return;
 		}
+
 		let first_index = out_indices.len() as u32;
+
 		for &[a, b, c] in cluster_tris.iter() {
 			out_indices.extend_from_slice(&[a, b, c]);
 		}
+
 		let index_count = (cluster_tris.len() * 3) as u32;
 		let desc = compute_meshlet_bounds(
 			positions,
@@ -248,6 +260,7 @@ fn cluster_triangles(
 	for (tri_idx, _) in centroids {
 		let tri = tris[tri_idx];
 		let new_verts = tri.iter().filter(|v| !used_verts.contains(v)).count();
+
 		if cluster_tris.len() >= MESHLET_MAX_TRIANGLES
 			|| used_verts.len() + new_verts > MESHLET_MAX_VERTICES
 		{
@@ -258,13 +271,16 @@ fn cluster_triangles(
 				out_meshlets,
 			);
 		}
+
 		for &v in &tri {
 			if !used_verts.contains(&v) {
 				used_verts.push(v);
 			}
 		}
+
 		cluster_tris.push(tri);
 	}
+
 	flush(
 		&mut cluster_tris,
 		&mut used_verts,
@@ -285,13 +301,16 @@ fn compute_meshlet_bounds(
 	// Bounding sphere from AABB center + exact max vertex radius.
 	let mut bmin = Vec3::splat(f32::INFINITY);
 	let mut bmax = Vec3::splat(f32::NEG_INFINITY);
+
 	for &v in used_verts {
 		let p = positions[v as usize];
 		bmin = bmin.min(p);
 		bmax = bmax.max(p);
 	}
+
 	let center = (bmin + bmax) * 0.5;
 	let mut radius = 0.0_f32;
+
 	for &v in used_verts {
 		radius = radius.max((positions[v as usize] - center).length());
 	}
@@ -299,11 +318,13 @@ fn compute_meshlet_bounds(
 	// Normal cone for backface cluster culling.
 	let mut avg_n = Vec3::ZERO;
 	let mut face_normals = Vec::with_capacity(tris.len());
+
 	for &[a, b, c] in tris {
 		let p0 = positions[a as usize];
 		let p1 = positions[b as usize];
 		let p2 = positions[c as usize];
 		let n = (p1 - p0).cross(p2 - p0);
+
 		if let Some(unit) = n.try_normalize() {
 			avg_n += unit;
 			face_normals.push(unit);
@@ -311,9 +332,11 @@ fn compute_meshlet_bounds(
 	}
 	let (cone_axis, cone_cutoff) = if let Some(axis) = avg_n.try_normalize() {
 		let mut min_dot = 1.0_f32;
+
 		for &fnorm in &face_normals {
 			min_dot = min_dot.min(fnorm.dot(axis));
 		}
+
 		if min_dot <= 0.1 {
 			// Wide normal spread (> ~84°) -> disable backface cone cull safely.
 			(axis, 1.0)
@@ -345,6 +368,7 @@ fn decimate_by_voxel_grid(
 	let inv = 1.0 / cell_size.max(1.0e-4);
 	let mut cell_rep: HashMap<(i32, i32, i32), u32> = HashMap::new();
 	let mut remap = vec![0_u32; positions.len()];
+
 	for (idx, &p) in positions.iter().enumerate() {
 		let rel = (p - bmin) * inv;
 		let key = (
@@ -355,15 +379,19 @@ fn decimate_by_voxel_grid(
 		let rep = *cell_rep.entry(key).or_insert(idx as u32);
 		remap[idx] = rep;
 	}
+
 	let mut out = Vec::with_capacity(indices.len() / 2);
+
 	for &[a, b, c] in indices.as_chunks::<3>().0 {
 		let ra = remap[a as usize];
 		let rb = remap[b as usize];
 		let rc = remap[c as usize];
+
 		if ra != rb && rb != rc && rc != ra {
 			out.extend_from_slice(&[ra, rb, rc]);
 		}
 	}
+
 	out
 }
 
@@ -384,11 +412,14 @@ pub fn extract_frustum_planes(vp: Mat4) -> [[f32; 4]; 6] {
 		r3 - r2, // Far  (WebGPU z <= w)
 	];
 	let mut out = [[0.0_f32; 4]; 6];
+
 	for (i, p) in raw.iter().enumerate() {
 		let len = Vec3::new(p.x, p.y, p.z).length().max(1.0e-8);
+
 		let norm = *p / len;
 		out[i] = norm.to_array();
 	}
+
 	out
 }
 
@@ -590,9 +621,11 @@ impl GpuMeshletCuller {
 		stats_buffer: &wgpu::Buffer,
 	) {
 		use wgpu::util::DeviceExt;
+
 		if meshlet_count == 0 {
 			return;
 		}
+
 		// Reset atomic counters to 0 before dispatch.
 		queue.write_buffer(
 			stats_buffer,
@@ -671,10 +704,12 @@ mod tests {
 		let mm = MeshletMesh::from_asset(&sphere, 4);
 		assert!(mm.lod_levels >= 2, "sphere should build >= 2 LOD levels");
 		assert!(!mm.meshlets.is_empty());
+
 		for m in &mm.meshlets {
 			let tri_count = m.draw_info[1] as usize / 3;
 			assert!((1..=MESHLET_MAX_TRIANGLES).contains(&tri_count));
 			assert!(m.bounds[3] > 0.0);
+
 			assert!(
 				m.lod_meta[0] >= m.cone_axis_error[3],
 				"DAG parent error must be >= self error"

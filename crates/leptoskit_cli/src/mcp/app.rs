@@ -144,6 +144,7 @@ pub(crate) fn spec(out: Option<String>, from: Option<&str>) -> Result<()> {
 				std::fs::create_dir_all(parent)
 					.with_context(|| format!("could not create {parent}"))?;
 			}
+
 			std::fs::write(&path, text).with_context(|| format!("could not write {path}"))?;
 			ui::success(format!(
 				"wrote MCP manifest ({} tool(s)) to {path}",
@@ -152,6 +153,7 @@ pub(crate) fn spec(out: Option<String>, from: Option<&str>) -> Result<()> {
 		}
 		None => print!("{text}"),
 	}
+
 	Ok(())
 }
 
@@ -163,17 +165,20 @@ pub(crate) fn list(from: Option<&str>) -> Result<()> {
 
 	if !manifest.levels.is_empty() {
 		println!("Access levels:");
+
 		for level in &manifest.levels {
 			let cap = if level.default_cap {
 				" [default cap]"
 			} else {
 				""
 			};
+
 			println!(
 				"  {:<18} {:<16} {}{cap}",
 				level.title, level.scope, level.description
 			);
 		}
+
 		println!();
 	}
 
@@ -190,12 +195,14 @@ pub(crate) fn list(from: Option<&str>) -> Result<()> {
 			"{:<name_w$}  {:<15}  {:<20}  DESCRIPTION",
 			"TOOL", "REVIEW CLASS", "SCOPES"
 		);
+
 		for tool in &manifest.tools {
 			let scopes = if tool.scopes.is_empty() {
 				"public".to_owned()
 			} else {
 				tool.scopes.join(",")
 			};
+
 			let desc = tool.description.lines().next().unwrap_or_default().trim();
 			println!(
 				"{:<name_w$}  {:<15}  {:<20}  {desc}",
@@ -213,10 +220,12 @@ pub(crate) fn list(from: Option<&str>) -> Result<()> {
 /// Runs `leptoskit mcp doctor`.
 pub(crate) fn doctor(release: bool, from: Option<&str>) -> Result<()> {
 	let (config, root) = load_project()?;
+
 	let manifest = match from {
 		Some(source) => Some(acquire_manifest(&config, &root, Some(source))?),
 		None => None,
 	};
+
 	run_doctor(&config, root.as_std_path(), release, manifest.as_ref())
 }
 
@@ -248,6 +257,7 @@ pub(crate) fn plugin(command: McpPluginCommand) -> Result<()> {
 fn plugin_list() {
 	let config = LeptoskitConfig::load().ok().map(|(cfg, _)| cfg);
 	let mut registry = ProviderRegistry::with_builtins();
+
 	if let Some(mcp) = config.as_ref().and_then(|cfg| cfg.mcp.as_ref()) {
 		registry.register_from_config(&mcp.plugins);
 	}
@@ -257,6 +267,7 @@ fn plugin_list() {
 		.map(|provider| provider.id().len())
 		.max()
 		.unwrap_or(8);
+
 	for provider in registry.providers() {
 		println!(
 			"{:<id_w$}  {:<26}  {}",
@@ -274,6 +285,7 @@ fn plugin_generate(args: PluginGenerateArgs) -> Result<()> {
 	let endpoint = resolved_endpoint_url(&config, &mcp, args.url.as_deref());
 
 	let mut plugins_cfg = mcp.plugins.clone();
+
 	if let Some(out) = args.out {
 		plugins_cfg.out = PathBuf::from(out);
 	}
@@ -292,19 +304,24 @@ fn plugin_generate(args: PluginGenerateArgs) -> Result<()> {
 
 	if args.check {
 		let drift = check_generated(root.as_std_path(), &bundle_dir, &files)?;
+
 		if drift.is_clean() {
 			ui::success(format!(
 				"{} generated MCP plugin file(s) are up to date",
 				drift.in_sync.len()
 			));
+
 			return Ok(());
 		}
+
 		for path in &drift.missing {
 			eprintln!("missing: {}", path.display());
 		}
+
 		for path in &drift.drifted {
 			eprintln!("drifted: {}", path.display());
 		}
+
 		anyhow::bail!(
 			"MCP plugin drift detected ({} missing, {} drifted); run `leptoskit mcp plugin \
 			 generate`",
@@ -333,10 +350,12 @@ pub(crate) fn install(
 ) -> Result<()> {
 	let (config, root) = load_project()?;
 	let mcp = config.mcp.clone().unwrap_or_default();
+
 	let manifest = match from {
 		Some(source) => acquire_manifest(&config, &root, Some(source))?,
 		None => minimal_manifest(&config, &mcp),
 	};
+
 	let endpoint = resolved_endpoint_url(&config, &mcp, url);
 	let ctx = GenerateContext::new(&manifest, &mcp.plugins, endpoint)
 		.with_project_root(root.as_std_path());
@@ -396,6 +415,7 @@ fn execute_install_target(display_name: &str, target: &InstallTarget, dry_run: b
 			if let Some(note) = note {
 				println!("{note}");
 			}
+
 			Ok(())
 		}
 		InstallTarget::Deeplink { url, instructions } => {
@@ -448,6 +468,7 @@ pub(crate) fn call_tool(
 		.header("Content-Type", "application/json")
 		.header("Accept", "application/json")
 		.header("MCP-Protocol-Version", protocol_version);
+
 	if let Some(tok) = bearer.as_deref().filter(|t| !t.trim().is_empty()) {
 		request = request.header("Authorization", &format!("Bearer {}", tok.trim()));
 	}
@@ -461,6 +482,7 @@ pub(crate) fn call_tool(
 		.context("parsing JSON-RPC response from MCP server")?;
 
 	println!("{}", serde_json::to_string_pretty(&reply)?);
+
 	if let Some(error) = reply.get("error") {
 		let message = error
 			.get("message")
@@ -468,6 +490,7 @@ pub(crate) fn call_tool(
 			.unwrap_or("MCP tool call failed");
 		anyhow::bail!("MCP error: {message}");
 	}
+
 	if reply
 		.get("result")
 		.and_then(|res| res.get("isError"))
@@ -518,15 +541,19 @@ fn user_home_dir() -> Option<PathBuf> {
 fn print_extras(manifest: &leptoskit_mcp::McpManifest) {
 	if !manifest.resources.is_empty() || !manifest.resource_templates.is_empty() {
 		println!("\nResources:");
+
 		for res in &manifest.resources {
 			println!("  {}  ({})", res.uri, res.name);
 		}
+
 		for tpl in &manifest.resource_templates {
 			println!("  {}  ({})", tpl.uri_template, tpl.name);
 		}
 	}
+
 	if !manifest.prompts.is_empty() {
 		println!("\nPrompts:");
+
 		for prompt in &manifest.prompts {
 			println!("  {}  {}", prompt.name, prompt.description);
 		}

@@ -61,6 +61,7 @@ pub(crate) async fn campaign(
 		Found::Here(campaign) => campaign,
 		Found::Missing(message) => return Ok(Found::Missing(message)),
 	};
+
 	let events = connection.campaign_events(id, PageArgs::first(MAX_CAMPAIGN_EVENTS_PAGE));
 	let report = async {
 		match &campaign.send_key {
@@ -69,11 +70,13 @@ pub(crate) async fn campaign(
 		}
 	};
 	let (events, report) = futures::try_join!(events, report)?;
+
 	let report = match report {
 		Some(Found::Here(report)) => Some(report),
 		// A launched campaign whose send retention has since pruned.
 		Some(Found::Missing(_)) | None => None,
 	};
+
 	let refresh = format!("{BASE}/notifications/campaigns/{id}");
 	let target = campaign.draft.target.as_ref().map(target_summary);
 	let shows = super::first_shows(
@@ -81,6 +84,7 @@ pub(crate) async fn campaign(
 		campaign.draft.spec.local_time.as_ref(),
 	);
 	let scheduled = shows.is_some_and(|at| at > now);
+
 	let (status, byline) = match campaign.state {
 		CampaignState::Draft => (
 			(Tone::Info, "Draft".to_owned()),
@@ -129,11 +133,14 @@ pub(crate) async fn campaign(
 		CampaignState::Launched if scheduled => Tab::Scheduled,
 		_ => Tab::Sent,
 	});
+
 	let message = message(&campaign.draft.spec, target.as_ref(), now);
+
 	let sent = match &report {
 		Some(report) => Some(sent(connection, report).await?),
 		None => None,
 	};
+
 	let pending = sent.is_none().then(|| pending(&campaign));
 	// A launched send nobody can see yet can still be stopped.
 	let cancel = (campaign.state == CampaignState::Launched && scheduled).then(|| id.to_string());
@@ -159,6 +166,7 @@ pub(crate) async fn campaign(
 				&message.schedule,
 			)]
 		}
+
 		_ => Vec::new(),
 	};
 
@@ -199,6 +207,7 @@ fn workings(
 			(Some(sent), _) => Counts::Sent(sent),
 			(None, why) => Counts::Uncounted(why.unwrap_or("nothing was counted")),
 		},
+
 		deliver: Deliver::Sent { when },
 	})
 }
@@ -228,6 +237,7 @@ pub(crate) async fn send(
 		Found::Here(report) => report,
 		Found::Missing(message) => return Ok(Found::Missing(message)),
 	};
+
 	let spec = report.spec.clone().unwrap_or_default();
 	let shows = super::first_shows(spec.visible_at, spec.local_time.as_ref());
 	let status = super::list::send_status(report.progress.state, shows, now);
@@ -316,6 +326,7 @@ fn message(spec: &SendSpec, target: Option<&TargetSummary>, now: DateTime<Utc>) 
 		title: spec.title.clone(),
 		body: spec.body.clone(),
 		category: spec.category.clone(),
+
 		kind: match spec.options.kind {
 			MessageKind::Notification => "Notification",
 			MessageKind::Data => "Silent data message",
@@ -332,12 +343,14 @@ async fn sent(connection: &Connection, report: &SendSummary) -> Result<Sent, Fai
 	let progress = &report.progress;
 	let done = u64::from(progress.delivered) + u64::from(progress.skipped_opted_out);
 	let targeted = u64::from(progress.targeted).max(done);
+
 	let fanout = match progress.state {
 		SendState::FanningOut => {
 			let estimate = match estimate_target(&report.target) {
 				Some(target) => Some(connection.estimate(target).await?),
 				None => None,
 			};
+
 			let (total, about) = estimate.map_or((targeted, true), |estimate| {
 				(
 					u64::from(estimate.targeted).max(done),
@@ -373,6 +386,7 @@ async fn sent(connection: &Connection, report: &SendSummary) -> Result<Sent, Fai
 				.to_owned(),
 		},
 	};
+
 	let people = vec![
 		Step {
 			name: "Matched".to_owned(),
@@ -395,6 +409,7 @@ async fn sent(connection: &Connection, report: &SendSummary) -> Result<Sent, Fai
 		.spec
 		.as_ref()
 		.map_or("its category", |spec| spec.category.as_str());
+
 	let opted_out = match progress.skipped_opted_out {
 		0 => format!("Nobody it matched had opted out of `{category}`."),
 		1 => {
@@ -411,11 +426,13 @@ async fn sent(connection: &Connection, report: &SendSummary) -> Result<Sent, Fai
 			)
 		}
 	};
+
 	let people_note = format!(
 		"{opted_out} Read and opened count the {} rows still stored; opened is a tap on the push \
 		 or one of its buttons.",
 		super::thousands(u64::from(report.inbox.rows))
 	);
+
 	let devices = report
 		.push
 		.iter()
@@ -595,6 +612,7 @@ fn event_of(event: &leptoskit_notifications::campaign::CampaignEvent, now: DateT
 		CampaignEventKind::Cancelled => "Cancelled",
 		CampaignEventKind::Archived => "Archived",
 	};
+
 	let mut detail = format!("revision {}", event.revision);
 
 	if let Some(more) = &event.detail {

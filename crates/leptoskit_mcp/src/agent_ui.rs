@@ -159,6 +159,7 @@ impl AgentUiViews {
 			for (name, value) in data {
 				ui.set_data(name, from_json(value));
 			}
+
 			// The first render declares the inputs, so they can be set.
 			let first = ui.render(source);
 			if inputs.is_empty() {
@@ -168,6 +169,7 @@ impl AgentUiViews {
 				// An input the document no longer declares is dropped.
 				let _ = ui.set_input(name, from_json(value));
 			}
+
 			finish(&ui, ui.render(source))
 		})
 	}
@@ -184,14 +186,17 @@ impl AgentUiViews {
 	) -> CallToolResult {
 		let rendered = self.render(source, data, &Map::new());
 		let mut text = fallback.to_owned();
+
 		if !rendered.diagnostics.is_empty() {
 			text.push_str("\n\nThe view has problems to fix:\n");
+
 			for diagnostic in &rendered.diagnostics {
 				text.push_str("- ");
 				text.push_str(diagnostic);
 				text.push('\n');
 			}
 		}
+
 		let mut result = CallToolResult {
 			content: vec![Content::text(text)],
 			structured_content: (!rendered.diagnostics.is_empty())
@@ -214,9 +219,11 @@ impl AgentUiViews {
 		.description(
 			"Shows interfaces the agent writes: figures, charts, and what-ifs to explore.",
 		);
+
 		for scope in &self.scopes {
 			app = app.scope(scope.clone());
 		}
+
 		app
 	}
 
@@ -257,9 +264,11 @@ impl AgentUiViews {
 		.title("Draw a view again")
 		.read_only()
 		.visibility(ToolVisibility::App);
+
 		for scope in &self.scopes {
 			tool = tool.scope(scope.clone());
 		}
+
 		tool
 	}
 }

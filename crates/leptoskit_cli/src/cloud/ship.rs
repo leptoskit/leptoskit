@@ -141,17 +141,20 @@ pub(super) fn announce(
 
 pub(super) fn var(command: &VarCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
 	let target = Target::of(args, context)?;
+
 	match command {
 		VarCommand::List => {}
 		VarCommand::Set { name, .. } => target.announce(args, &format!("Setting {name}")),
 		VarCommand::Unset { name } => target.announce(args, &format!("Removing {name}")),
 	}
+
 	let Target {
 		organization,
 		project,
 		environment,
 	} = target;
 	let client = &context.client;
+
 	match command {
 		VarCommand::List => value(client.variables(config::Variables {
 			organization,
@@ -186,17 +189,20 @@ pub(super) fn secret(
 	stdin: &mut dyn FnMut() -> Result<SecretInput>,
 ) -> Result<Value> {
 	let target = Target::of(args, context)?;
+
 	match command {
 		SecretCommand::List => {}
 		SecretCommand::Set { name, .. } => target.announce(args, &format!("Storing {name}")),
 		SecretCommand::Unset { name } => target.announce(args, &format!("Removing {name}")),
 	}
+
 	let Target {
 		organization,
 		project,
 		environment,
 	} = target;
 	let client = &context.client;
+
 	match command {
 		SecretCommand::List => value(client.secrets(config::Secrets {
 			organization,
@@ -215,6 +221,7 @@ pub(super) fn secret(
 							"${variable} isn't UTF-8 text. Encode the value as base64 first."
 						)
 					})?,
+
 				None => match stdin()? {
 					SecretInput::Text(text) => text,
 					SecretInput::Terminal => {
@@ -226,6 +233,7 @@ pub(super) fn secret(
 					}
 				},
 			};
+
 			ensure!(
 				!text.is_empty(),
 				"The value is empty. Pipe in the value to store."
@@ -262,9 +270,11 @@ pub(super) enum SecretInput {
 /// so `echo` works as well as `printf`.
 pub(super) fn read_stdin() -> Result<SecretInput> {
 	let stdin = std::io::stdin();
+
 	if stdin.is_terminal() {
 		return Ok(SecretInput::Terminal);
 	}
+
 	let mut bytes = Vec::new();
 	stdin
 		.lock()
@@ -277,12 +287,15 @@ pub(super) fn read_stdin() -> Result<SecretInput> {
 	);
 	let mut text = String::from_utf8(bytes)
 		.map_err(|_| anyhow::anyhow!("The value isn't UTF-8 text. Encode it as base64 first."))?;
+
 	if text.ends_with('\n') {
 		text.pop();
+
 		if text.ends_with('\r') {
 			text.pop();
 		}
 	}
+
 	Ok(SecretInput::Text(text))
 }
 
@@ -292,6 +305,7 @@ pub(super) fn domain(
 	context: &Context,
 ) -> Result<Value> {
 	let target = Target::of(args, context)?;
+
 	match command {
 		DomainCommand::List | DomainCommand::Verify { .. } => {}
 		DomainCommand::Add { hostname } => target.announce(args, &format!("Attaching {hostname}")),
@@ -299,12 +313,14 @@ pub(super) fn domain(
 			target.announce(args, &format!("Detaching {hostname}"));
 		}
 	}
+
 	let Target {
 		organization,
 		project,
 		environment,
 	} = target;
 	let client = &context.client;
+
 	match command {
 		DomainCommand::List => value(client.domains(domains::Domains {
 			organization,
@@ -373,6 +389,7 @@ pub(super) fn rollback(args: &CloudArgs, context: &Context, to: u64) -> Result<V
 
 pub(super) fn db(command: &DbCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
 	let target = Target::of(args, context)?;
+
 	match command {
 		DbCommand::Show | DbCommand::Backups => {}
 		DbCommand::Backup => target.announce(args, "Backing up the database"),
@@ -380,12 +397,14 @@ pub(super) fn db(command: &DbCommand, args: &CloudArgs, context: &Context) -> Re
 			target.announce(args, &format!("Restoring backup {backup}"));
 		}
 	}
+
 	let Target {
 		organization,
 		project,
 		environment,
 	} = target;
 	let client = &context.client;
+
 	match command {
 		DbCommand::Show => value(client.database(databases::Database {
 			organization,
@@ -446,6 +465,7 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 	}
 
 	let text = |field: &str| super::printable(summary[field].as_str().unwrap_or_default());
+
 	let state = match summary["state"]["state"].as_str().unwrap_or_default() {
 		"pending" => "pending: no deployment that uses them has been applied yet".to_owned(),
 		"unused" => {
@@ -462,6 +482,7 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 		"removing" => "removing: the environment is being deleted".to_owned(),
 		other => super::printable(other),
 	};
+
 	let providers = summary["providers"]
 		.as_array()
 		.map(|providers| {
@@ -489,9 +510,11 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 		),
 		format!("Database: {}", text("database")),
 	];
+
 	if let Some(reported) = summary["reported_at"].as_str() {
 		lines.push(format!("Last report: {}", super::printable(reported)));
 	}
+
 	if summary["pushes_paused"] == true {
 		lines.push(
 			"Pushes are paused: the organisation's free plan has used this month's push \
@@ -499,6 +522,7 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 				.to_owned(),
 		);
 	}
+
 	if summary["rotating"] == true {
 		lines.push(
 			"Its credentials are being replaced because a worker that held them was revoked. \
@@ -507,12 +531,14 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 				.to_owned(),
 		);
 	}
+
 	lines.join("\n")
 }
 
 /// Human-readable formatting for `lk cloud env wake`.
 pub(super) fn wake_text(result: &Value) -> String {
 	let environment = super::printable(result["environment"].as_str().unwrap_or("environment"));
+
 	if result["queued"].as_bool() == Some(true) {
 		format!("Waking {environment} (release job queued).")
 	} else {

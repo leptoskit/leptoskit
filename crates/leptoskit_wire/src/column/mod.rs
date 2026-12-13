@@ -278,6 +278,7 @@ impl Column {
 								VariantKind::Struct(infer_struct_fields(s, table))
 							}
 						};
+
 						VariantDef {
 							index: v.index,
 							name: v.name.clone(),
@@ -297,9 +298,11 @@ impl Column {
 		if matches!(self, Self::Dyn(_)) {
 			return;
 		}
+
 		let n = self.len();
 		let mut cursor = ColCursor::for_col(self);
 		let mut out = Vec::with_capacity(n);
+
 		for _ in 0..n {
 			out.push(extract_dyn_row(self, &mut cursor));
 		}
@@ -414,6 +417,7 @@ impl ColCursor {
 					})
 					.collect(),
 			},
+
 			_ => Self::Leaf(0),
 		}
 	}
@@ -426,6 +430,7 @@ pub fn extract_dyn_row(col: &Column, cur: &mut ColCursor) -> DynValue {
 		*pos += 1;
 		i
 	};
+
 	match (col, cur) {
 		(Column::Empty | Column::Unit(_), ColCursor::Leaf(pos)) => {
 			bump(pos);
@@ -495,6 +500,7 @@ pub fn extract_dyn_row(col: &Column, cur: &mut ColCursor) -> DynValue {
 			for _ in 0..len {
 				items.push(extract_dyn_row(elem, ecur));
 			}
+
 			DynValue::Seq(items)
 		}
 		(Column::FixedArray { len, elem }, ColCursor::FixedArray { elem: ecur }) => {
@@ -502,6 +508,7 @@ pub fn extract_dyn_row(col: &Column, cur: &mut ColCursor) -> DynValue {
 			for _ in 0..*len {
 				items.push(extract_dyn_row(elem, ecur));
 			}
+
 			DynValue::Seq(items)
 		}
 		(Column::Tuple { elems, .. }, ColCursor::Tuple(ecurs)) => {
@@ -528,6 +535,7 @@ pub fn extract_dyn_row(col: &Column, cur: &mut ColCursor) -> DynValue {
 				let v = extract_dyn_row(values, vcur);
 				entries.push((k, v));
 			}
+
 			DynValue::Map(entries)
 		}
 		(
@@ -556,6 +564,7 @@ pub fn extract_dyn_row(col: &Column, cur: &mut ColCursor) -> DynValue {
 
 fn extract_dyn_enum(e: &EnumCol, slot: usize, variants: &mut [VariantCursor]) -> DynValue {
 	let var = &e.variants[slot];
+
 	let payload = match (&var.payload, &mut variants[slot]) {
 		(VariantPayloadCol::Newtype(c), VariantCursor::Newtype(icur)) => extract_dyn_row(c, icur),
 		(VariantPayloadCol::Tuple(cs), VariantCursor::Tuple(icurs)) => DynValue::Seq(
@@ -578,6 +587,7 @@ fn extract_dyn_enum(e: &EnumCol, slot: usize, variants: &mut [VariantCursor]) ->
 		}
 		_ => DynValue::Null,
 	};
+
 	DynValue::Enum {
 		index: var.index,
 		name: var.name.clone().into_owned(),
@@ -587,6 +597,7 @@ fn extract_dyn_enum(e: &EnumCol, slot: usize, variants: &mut [VariantCursor]) ->
 
 fn extract_dyn_struct(s: &StructCol, row_idx: usize, fcurs: &mut [ColCursor]) -> DynValue {
 	let mut entries = Vec::with_capacity(s.fields.len());
+
 	for (field, fcur) in s.fields.iter().zip(fcurs.iter_mut()) {
 		if let Some(present) = &field.present
 			&& !present[row_idx]
@@ -598,5 +609,6 @@ fn extract_dyn_struct(s: &StructCol, row_idx: usize, fcurs: &mut [ColCursor]) ->
 			extract_dyn_row(&field.col, fcur),
 		));
 	}
+
 	DynValue::Map(entries)
 }

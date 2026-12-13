@@ -246,6 +246,7 @@ const TAG_FLOAT: u8 = 4;
 const TAG_TEXT: u8 = 5;
 const TAG_TIME: u8 = 6;
 const TAG_LIST: u8 = 7;
+
 const TAG_MAP: u8 = 8;
 
 /// Encodes `batch`.
@@ -254,34 +255,43 @@ pub fn encode(batch: &Batch) -> Vec<u8> {
 	let mut body = Vec::with_capacity(64 * batch.entries.len() + 64);
 
 	put_uvarint(&mut body, batch.contexts.len() as u64);
+
 	for context in &batch.contexts {
 		put_map(&mut body, &mut strings, context);
 	}
 
 	put_uvarint(&mut body, batch.entries.len() as u64);
 	let mut previous: Option<&Entry> = None;
+
 	for entry in &batch.entries {
 		let same_distinct = previous.is_some_and(|before| before.distinct_id == entry.distinct_id);
 		let same_session = entry.session_id.is_some()
 			&& previous.is_some_and(|before| before.session_id == entry.session_id);
 		let mut head = entry.body.kind();
+
 		if entry.session_id.is_some() {
 			head |= HAS_SESSION;
 		}
+
 		if same_session {
 			head |= SAME_SESSION;
 		}
+
 		if same_distinct {
 			head |= SAME_DISTINCT;
 		}
+
 		body.push(head);
 		body.extend_from_slice(&entry.uuid);
+
 		if !same_distinct {
 			put_uvarint(&mut body, strings.index(&entry.distinct_id));
 		}
+
 		if let (Some(session), false) = (entry.session_id, same_session) {
 			body.extend_from_slice(&session);
 		}
+
 		put_uvarint(&mut body, u64::from(entry.context));
 
 		match &entry.body {
@@ -333,6 +343,7 @@ pub fn encode(batch: &Batch) -> Vec<u8> {
 				for value in values {
 					put_value(&mut body, &mut strings, value);
 				}
+
 				put_map(&mut body, &mut strings, properties);
 			}
 		}
@@ -345,10 +356,12 @@ pub fn encode(batch: &Batch) -> Vec<u8> {
 	out.push(VERSION);
 	put_uvarint(&mut out, batch.sent_at.max(0) as u64);
 	put_uvarint(&mut out, strings.list.len() as u64);
+
 	for string in &strings.list {
 		put_uvarint(&mut out, string.len() as u64);
 		out.extend_from_slice(string.as_bytes());
 	}
+
 	out.extend_from_slice(&body);
 	out
 }
@@ -367,6 +380,7 @@ impl<'a> Strings<'a> {
 		if let Some(index) = self.list.iter().position(|known| *known == string) {
 			return index as u64;
 		}
+
 		self.list.push(string);
 		self.bytes += string.len() + 2;
 		(self.list.len() - 1) as u64
@@ -378,6 +392,7 @@ fn put_uvarint(out: &mut Vec<u8>, mut value: u64) {
 		out.push((value as u8) | 0x80);
 		value >>= 7;
 	}
+
 	out.push(value as u8);
 }
 
@@ -394,6 +409,7 @@ fn put_name<'a>(out: &mut Vec<u8>, strings: &mut Strings<'a>, name: &'a str) {
 
 fn put_map<'a>(out: &mut Vec<u8>, strings: &mut Strings<'a>, map: &'a [(String, Value)]) {
 	put_uvarint(out, map.len() as u64);
+
 	for (name, value) in map {
 		put_name(out, strings, name);
 		put_value(out, strings, value);
@@ -500,14 +516,17 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Batch, DecodeError> {
 	if reader.take(3)? != MAGIC {
 		return Err(error_at(0, "not a leptoskit event batch"));
 	}
+
 	if reader.byte()? != VERSION {
 		return Err(error_at(3, "a batch version this service doesn't know"));
 	}
+
 	let sent_at =
 		i64::try_from(reader.uvarint()?).map_err(|_| reader.error("sent_at is out of range"))?;
 
 	let count = reader.count(limits.strings, "too many strings")?;
 	reader.strings.reserve(count);
+
 	for _ in 0..count {
 		let string = reader.text()?;
 		reader.strings.push(string);
@@ -515,19 +534,24 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Batch, DecodeError> {
 
 	let count = reader.count(limits.contexts, "too many contexts")?;
 	let mut contexts = Vec::with_capacity(count);
+
 	for _ in 0..count {
 		contexts.push(reader.map(0)?);
 	}
 
 	let count = reader.count(limits.entries, "too many entries")?;
 	let mut entries: Vec<Entry> = Vec::with_capacity(count);
+
 	for _ in 0..count {
 		let start = reader.at;
 		let head = reader.byte()?;
+
 		if head & 0xC0 != 0 {
 			return Err(error_at(start, "unknown entry flags"));
 		}
+
 		let uuid: [u8; 16] = reader.take(16)?.try_into().expect("16 bytes");
+
 		let previous = entries.last();
 		let distinct_id = if head & SAME_DISTINCT == 0 {
 			reader.string_ref()?
@@ -539,6 +563,7 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Batch, DecodeError> {
 				})
 				.ok_or_else(|| error_at(start, "the first entry can't repeat a distinct id"))??
 		};
+
 		let session_id = match (head & HAS_SESSION != 0, head & SAME_SESSION != 0) {
 			(false, false) => None,
 			(true, false) => Some(reader.take(16)?.try_into().expect("16 bytes")),
@@ -550,8 +575,10 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Batch, DecodeError> {
 				return Err(error_at(start, "a repeated session that isn't there"));
 			}
 		};
+
 		let context =
 			u32::try_from(reader.uvarint()?).map_err(|_| reader.error("no such context"))?;
+
 		if context as usize >= contexts.len() && !(contexts.is_empty() && context == 0) {
 			return Err(reader.error("no such context"));
 		}
@@ -577,6 +604,7 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Batch, DecodeError> {
 				for _ in 0..count {
 					unset.push(reader.name()?);
 				}
+
 				Body::Set {
 					set,
 					set_once,
@@ -597,6 +625,7 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Batch, DecodeError> {
 				for _ in 0..count {
 					values.push(reader.value(0)?);
 				}
+
 				Body::TypedEvent {
 					name,
 					schema_id,
@@ -684,16 +713,21 @@ impl<'a> Reader<'a> {
 	fn uvarint(&mut self) -> Result<u64, DecodeError> {
 		let start = self.at;
 		let mut value = 0_u64;
+
 		for shift in (0..64).step_by(7) {
 			let byte = self.byte()?;
+
 			if shift == 63 && byte > 1 {
 				return Err(error_at(start, "an integer longer than 64 bits"));
 			}
+
 			value |= u64::from(byte & 0x7F) << shift;
+
 			if byte & 0x80 == 0 {
 				return Ok(value);
 			}
 		}
+
 		Err(error_at(start, "an integer longer than 64 bits"))
 	}
 
@@ -708,9 +742,11 @@ impl<'a> Reader<'a> {
 		// Every counted item takes at least a byte, which bounds what a
 		// short batch can make the reader reserve.
 		let remaining = (self.bytes.len() - self.at) as u64;
+
 		if count > limit as u64 || count > remaining.max(1) {
 			return Err(error_at(start, reason));
 		}
+
 		self.charge((count as usize).saturating_mul(size_of::<Entry>().max(128)))?;
 		Ok(count as usize)
 	}
@@ -718,9 +754,11 @@ impl<'a> Reader<'a> {
 	fn text(&mut self) -> Result<String, DecodeError> {
 		let start = self.at;
 		let len = self.uvarint()?;
+
 		if len > self.limits.string_bytes as u64 {
 			return Err(error_at(start, "a string longer than the limit"));
 		}
+
 		self.charge(len as usize)?;
 		let bytes = self.take(len as usize)?;
 		String::from_utf8(bytes.to_vec()).map_err(|_| error_at(start, "a string that isn't UTF-8"))
@@ -733,6 +771,7 @@ impl<'a> Reader<'a> {
 
 	fn name(&mut self) -> Result<String, DecodeError> {
 		let code = self.uvarint()?;
+
 		if code.is_multiple_of(2) {
 			let name = RESERVED
 				.get(usize::try_from(code / 2).unwrap_or(usize::MAX))
@@ -747,11 +786,13 @@ impl<'a> Reader<'a> {
 	fn map(&mut self, depth: usize) -> Result<Properties, DecodeError> {
 		let count = self.count(self.limits.items, "a map with too many items")?;
 		let mut map = Vec::with_capacity(count);
+
 		for _ in 0..count {
 			let name = self.name()?;
 			let value = self.value(depth)?;
 			map.push((name, value));
 		}
+
 		Ok(map)
 	}
 
@@ -770,12 +811,14 @@ impl<'a> Reader<'a> {
 			TAG_LIST | TAG_MAP if depth >= self.limits.depth => {
 				return Err(error_at(start, "lists and maps nested too deeply"));
 			}
+
 			TAG_LIST => {
 				let count = self.count(self.limits.items, "a list with too many items")?;
 				let mut items = Vec::with_capacity(count);
 				for _ in 0..count {
 					items.push(self.value(depth + 1)?);
 				}
+
 				Value::List(items)
 			}
 			TAG_MAP => Value::Map(self.map(depth + 1)?),
@@ -791,9 +834,11 @@ impl<'a> Reader<'a> {
 pub fn uuid_v7_millis(uuid: &[u8; 16]) -> Option<i64> {
 	let version = uuid[6] >> 4;
 	let variant = uuid[8] & 0xC0;
+
 	if version != 7 || variant != 0x80 {
 		return None;
 	}
+
 	let mut millis = [0_u8; 8];
 	millis[2..].copy_from_slice(&uuid[..6]);
 	Some(i64::from_be_bytes(millis))
@@ -838,6 +883,7 @@ mod tests {
 			assert_eq!(reader.uvarint().unwrap(), value);
 			assert_eq!(reader.at, out.len());
 		}
+
 		for value in [0, -1, 1, i64::MIN, i64::MAX] {
 			let mut out = Vec::new();
 			put_ivarint(&mut out, value);

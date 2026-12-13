@@ -70,6 +70,7 @@ impl TokensState {
 			provide_context(created);
 			created
 		});
+
 		if state.selected_scope.get_untracked().is_none()
 			&& let Some(default) = default_selected_scope(levels)
 		{
@@ -152,6 +153,7 @@ impl PersonalAccessTokens {
 		let selected_scope = state.selected_scope;
 		let expiry_days = state.expiry_days;
 		let revealed_token = state.revealed_token;
+
 		let copied = state.copied;
 		let problem = state.problem;
 
@@ -164,10 +166,13 @@ impl PersonalAccessTokens {
 		let fallback_scopes = self.default_scopes.clone();
 		let on_submit = move || {
 			let name = label_input.get_untracked().trim().to_owned();
+
 			if name.is_empty() {
 				problem.set(Some("Enter a label for the token first.".to_owned()));
+
 				return;
 			}
+
 			let scopes = selected_scopes(&levels_for_submit, selected_scope, &fallback_scopes);
 			problem.set(None);
 			copied.set(false);
@@ -320,6 +325,7 @@ fn render_level_picker(
 	if levels.is_empty() {
 		return None;
 	}
+
 	let group = RadioGroup::new("pat-access-level").ok()?;
 	let active = selected_scope.get();
 	let rows =
@@ -331,6 +337,7 @@ fn render_level_picker(
 			} else {
 				level.title.clone()
 			};
+
 			View()
 				.class(
 					"flex-row items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700",
@@ -372,6 +379,7 @@ fn render_expiry_picker(expiry_days: RwSignal<Option<u32>>) -> Element {
 		} else {
 			"rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium dark:border-slate-700"
 		};
+
 		Button(*label)
 			.aria_pressed(selected)
 			.class(style)
@@ -417,6 +425,7 @@ fn render_reveal_banner(
 							if let Some(cb) = &on_copy {
 								cb(secret_for_copy.clone());
 							}
+
 							copied.set(true);
 						}),
 				)

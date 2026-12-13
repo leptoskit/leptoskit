@@ -44,7 +44,7 @@ pub async fn messages(
 	let older_than = match before {
 		Some(id) => huddle_db::Message::find(cx.db(), id)
 			.await?
-			.map(|message| message.created_at),
+			.map(|message| (message.created_at, message.id)),
 		None => None,
 	};
 
@@ -52,11 +52,15 @@ pub async fn messages(
 		.filter(|message| {
 			let here = message.channel_id.eq(channel);
 			match older_than {
-				Some(at) => here & message.created_at.lt(at),
+				Some((at, id)) => {
+					here & (message.created_at.lt(at)
+						| (message.created_at.eq(at) & message.id.lt(id)))
+				}
 				None => here,
 			}
 		})
 		.order_by(|message| message.created_at.desc())
+		.order_by(|message| message.id.desc())
 		.limit(limit)
 		.all(cx.db())
 		.await?;
@@ -89,6 +93,17 @@ pub async fn messages(
 		.collect())
 }
 
+#[cfg(feature = "server")]
+pub(crate) async fn latest_message_at(
+	tx: &leptoskit_db::Tx,
+	channel: Id<Channel>,
+) -> leptoskit_db::Result<Option<leptoskit_db::Timestamp>> {
+	huddle_db::Message::query()
+		.filter(|message| message.channel_id.eq(channel))
+		.aggregate(|message| leptoskit_db::Max(message.created_at), tx)
+		.await
+}
+
 /// Posts `body` in a channel as the signed-in person.
 ///
 /// `client_key` is the sender's own name for the message: the same key twice
@@ -116,19 +131,36 @@ pub async fn send_message(
 		return Ok(message.id);
 	}
 
-	let message = huddle_db::NewMessage {
+	// The clock only ticks once a millisecond. A send must come after both
+	// the previous message and any read marker, even in a new channel.
+	let latest = latest_message_at(cx.tx(), channel).await?;
+	let read = huddle_db::Membership::query()
+		.filter(|member| member.channel_id.eq(channel))
+		.aggregate(|member| leptoskit_db::Max(member.last_read_at), cx.tx())
+		.await?;
+	let mut message = huddle_db::NewMessage {
 		channel_id: channel,
 		author_id: me,
 		body,
 		client_key,
 	}
-	.insert(cx.tx())
-	.await?;
+	.into_row();
+
+	if let Some(previous) = latest.max(read) {
+		message.created_at = message
+			.created_at
+			.max(previous + std::time::Duration::from_millis(1));
+	}
+
+	let id = message.id;
+	let created_at = message.created_at;
+	leptoskit_db::insert_many(cx.tx(), vec![message]).await?;
+
 	// Your own message isn't unread for you.
 	huddle_db::Membership::update()
 		.filter(|member| member.channel_id.eq(channel) & member.user_id.eq(me))
-		.set(|member| member.last_read_at, message.created_at)
+		.set(|member| member.last_read_at, created_at)
 		.run(cx.tx())
 		.await?;
-	Ok(message.id)
+	Ok(id)
 }

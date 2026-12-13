@@ -427,6 +427,7 @@ mod probe {
 		parent.setHidden(true);
 		assert!(!backend.rive_visible(id));
 		parent.setHidden(false);
+
 		parent.setAlpha(0.0);
 		assert!(!backend.rive_visible(id));
 		parent.setAlpha(1.0);
@@ -502,6 +503,7 @@ mod probe {
 		passed.push(checks.disabled_and_hidden().into());
 		passed.push(checks.button_press_phases().into());
 		passed.push(checks.scrolling_and_hit_testing().into());
+
 		passed.push(checks.animations().into());
 		passed.push(checks.appearance().into());
 		passed.push(checks.reentrant_removal().into());
@@ -976,6 +978,7 @@ mod probe {
 					.any(|(_, event)| matches!(event, NativeEvent::Change { .. })),
 				"native key input emits editing changes"
 			);
+
 			assert_eq!(
 				input.text().expect("rejected native key input").to_string(),
 				"Shared editable text"
@@ -1041,6 +1044,7 @@ mod probe {
 				!input.becomeFirstResponder(),
 				"disabled ancestor blocks editor focus"
 			);
+
 			button.sendActionsForControlEvents(UIControlEvents::PrimaryActionTriggered);
 			assert_eq!(events.borrow().len(), before + 1);
 			surface
@@ -1190,6 +1194,7 @@ mod probe {
 				.borrow_mut()
 				.backend_mut()
 				.update_props(root, &root_props);
+
 			assert!(activity.isAnimating());
 			assert!(fill.layer().animationKeys().is_some());
 			modify(surface, "loading", |props| props.hidden = Some(true));
@@ -1566,6 +1571,7 @@ mod probe {
 		controller.viewDidLayoutSubviews();
 		assert!((container.subviews().objectAtIndex(0).frame().size.width - 300.0).abs() < 0.01);
 		test_window.setHidden(true);
+
 		test_window.setRootViewController(None);
 
 		let loading_host = UIKitHost::new(mtm, || {
@@ -1674,6 +1680,7 @@ mod probe {
 			objc2_ui_kit::UIPopoverArrowDirection::Down,
 			"a popover above its anchor points down at it"
 		);
+
 		assert!(surface.borrow().backend().perform_dismiss(popover));
 		assert_eq!(
 			events.borrow_mut().drain(..).collect::<Vec<_>>(),
@@ -1697,6 +1704,7 @@ mod probe {
 			})));
 		let root = surface.borrow().root().expect("overlay fixture root");
 		let nodes = surface.borrow().children(root).to_vec();
+
 		let (button, modal, popover) = (nodes[0], nodes[1], nodes[2]);
 		let host = window.rootViewController().expect("probe controller");
 		let shown = |node| surface.borrow().backend().overlay_shown(node);
@@ -1749,6 +1757,7 @@ mod probe {
 			.expect("modal view")
 			.frame()
 			.origin;
+
 		assert!((origin.x + (viewport.width - 256.0) / 2.0).abs() < 1.0);
 		assert!((origin.y + (viewport.height - 128.0) / 2.0).abs() < 1.0);
 		assert_eq!(root_view.subviews().count(), 2);

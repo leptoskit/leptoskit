@@ -87,6 +87,7 @@ pub async fn capture(
 	} else {
 		Source::Http
 	};
+
 	let accepted = accept::json_batch(JsonBatch { sent_at, batch }, received_at, source);
 	let refused = accepted.refused.clone();
 	let committed = ingest
@@ -116,6 +117,7 @@ pub async fn register_events(
 			"only the app registers events: call this from its server, with the service's token",
 		));
 	}
+
 	let Some(catalogue) = cx.get::<Catalogue>() else {
 		return Err(rpc::Error::server(
 			"the analytics service has no event catalogue",
@@ -208,6 +210,7 @@ pub fn routes_with(
 		.service(SERVICE)
 		.identify(Arc::clone(&with_ingest));
 	let identify: Arc<dyn Identify> = with_ingest;
+
 	let live = match origin {
 		Some(origin) => server.live().origin(origin),
 		None => server.live(),
@@ -238,17 +241,21 @@ async fn receive_batch(
 ) -> Response {
 	let received_at = leptoskit_db::now();
 	let (parts, body) = request.into_parts();
+
 	let identity = match state.identify.identify(&parts).await {
 		Ok(identity) => identity,
 		Err(error) => return error_response(StatusCode::UNAUTHORIZED, &error.to_string()),
 	};
+
 	let Ok(body) = axum::body::to_bytes(body, MAX_BODY_BYTES).await else {
 		return error_response(StatusCode::PAYLOAD_TOO_LARGE, "the batch is too large");
 	};
+
 	let bytes = match decompress(&parts.headers, &body) {
 		Ok(bytes) => bytes,
 		Err((status, message)) => return error_response(status, message),
 	};
+
 	let batch = match wire::decode(&bytes, &wire::Limits::default()) {
 		Ok(batch) => batch,
 		Err(error) => return error_response(StatusCode::BAD_REQUEST, &error.to_string()),
@@ -259,6 +266,7 @@ async fn receive_batch(
 	} else {
 		Source::Client
 	};
+
 	// Typed events' schemas, from the database when this replica hasn't
 	// seen them yet.
 	let schema_ids: Vec<u64> = batch
@@ -269,15 +277,19 @@ async fn receive_batch(
 			_ => None,
 		})
 		.collect();
+
 	if let Err(error) = state.catalogue.load(&schema_ids).await {
 		let mut response = error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string());
 		response
 			.headers_mut()
 			.insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+
 		return response;
 	}
+
 	let accepted = accept::batch(batch, received_at, source, &state.catalogue);
 	let refused = accepted.refused.clone();
+
 	match state.ingest.submit(accepted, received_at).await {
 		Ok(committed) => axum::Json(CaptureResult {
 			stored: committed.stored,
@@ -304,32 +316,39 @@ async fn receive_metrics(
 	request: axum::extract::Request,
 ) -> Response {
 	let (parts, body) = request.into_parts();
+
 	let identity = match state.identify.identify(&parts).await {
 		Ok(identity) => identity,
 		Err(error) => return error_response(StatusCode::UNAUTHORIZED, &error.to_string()),
 	};
+
 	if identity.caller.as_deref() != Some(rpc::server::APP_CALLER) {
 		return error_response(
 			StatusCode::FORBIDDEN,
 			"only the app sends metrics: sign the export with the service's token",
 		);
 	}
+
 	let Ok(body) = axum::body::to_bytes(body, MAX_BODY_BYTES).await else {
 		return error_response(StatusCode::PAYLOAD_TOO_LARGE, "the export is too large");
 	};
+
 	let bytes = match decompress(&parts.headers, &body) {
 		Ok(bytes) => bytes,
 		Err((status, message)) => return error_response(status, message),
 	};
+
 	let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
 		return error_response(StatusCode::BAD_REQUEST, "the export isn't OTLP JSON");
 	};
 	let parsed = otlp::parse(&json);
+
 	if let Err(error) = otlp::write(&state.db, &parsed.windows).await {
 		let mut response = error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string());
 		response
 			.headers_mut()
 			.insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+
 		return response;
 	}
 	let answer = if parsed.rejected == 0 {
@@ -340,6 +359,7 @@ async fn receive_metrics(
 			"errorMessage": parsed.reason.unwrap_or_default(),
 		}})
 	};
+
 	axum::Json(answer).into_response()
 }
 
@@ -352,6 +372,7 @@ fn decompress(headers: &HeaderMap, body: &Bytes) -> Result<Vec<u8>, (StatusCode,
 		.unwrap_or("identity")
 		.trim()
 		.to_ascii_lowercase();
+
 	match encoding.as_str() {
 		"identity" | "" => Ok(body.to_vec()),
 		"gzip" => {

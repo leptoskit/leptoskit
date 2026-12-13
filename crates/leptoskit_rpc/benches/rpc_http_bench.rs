@@ -68,6 +68,7 @@ async fn run_fetch(
 ) -> (usize, f64) {
 	let url = format!("{origin}/rpc/bench_fetch_rows");
 	let args = BenchFetchRows { count };
+
 	let req_body = match transport {
 		Transport::Json => serde_json::to_vec(&args).unwrap(),
 		Transport::Wire(comp) => {
@@ -79,6 +80,7 @@ async fn run_fetch(
 
 	// Warmup + measure response size
 	let mut resp_bytes_len = 0usize;
+
 	for _ in 0..5 {
 		let resp = client
 			.post(&url)
@@ -91,16 +93,19 @@ async fn run_fetch(
 		assert_eq!(resp.status(), 200);
 		let bytes = resp.bytes().await.unwrap();
 		resp_bytes_len = bytes.len();
+
 		let rows: Vec<BenchRow> = match transport {
 			Transport::Json => serde_json::from_slice(&bytes).unwrap(),
 			Transport::Wire(_) => {
 				leptoskit_wire::from_bytes_with(&bytes, None, &Limits::rpc(), true).unwrap()
 			}
 		};
+
 		assert_eq!(rows.len(), count as usize);
 	}
 
 	let start = Instant::now();
+
 	for _ in 0..iters {
 		let resp = client
 			.post(&url)
@@ -111,14 +116,17 @@ async fn run_fetch(
 			.await
 			.unwrap();
 		let bytes = resp.bytes().await.unwrap();
+
 		let rows: Vec<BenchRow> = match transport {
 			Transport::Json => serde_json::from_slice(&bytes).unwrap(),
 			Transport::Wire(_) => {
 				leptoskit_wire::from_bytes_with(&bytes, None, &Limits::rpc(), true).unwrap()
 			}
 		};
+
 		std::hint::black_box(rows);
 	}
+
 	let secs = start.elapsed().as_secs_f64();
 	(resp_bytes_len, (iters as f64) / secs)
 }
@@ -133,6 +141,7 @@ async fn run_upload(
 	let url = format!("{origin}/rpc/bench_upload_rows");
 	let rows = build_rows(count);
 	let args = BenchUploadRows { rows };
+
 	let sample_body = match transport {
 		Transport::Json => serde_json::to_vec(&args).unwrap(),
 		Transport::Wire(comp) => {
@@ -141,6 +150,7 @@ async fn run_upload(
 			leptoskit_wire::to_bytes_with(&args, opts).unwrap()
 		}
 	};
+
 	let req_len = sample_body.len();
 
 	for _ in 0..3 {
@@ -152,6 +162,7 @@ async fn run_upload(
 				leptoskit_wire::to_bytes_with(&args, opts).unwrap()
 			}
 		};
+
 		let resp = client
 			.post(&url)
 			.header("content-type", transport.content_type())
@@ -165,6 +176,7 @@ async fn run_upload(
 	}
 
 	let start = Instant::now();
+
 	for _ in 0..iters {
 		let body = match transport {
 			Transport::Json => serde_json::to_vec(&args).unwrap(),
@@ -174,6 +186,7 @@ async fn run_upload(
 				leptoskit_wire::to_bytes_with(&args, opts).unwrap()
 			}
 		};
+
 		let resp = client
 			.post(&url)
 			.header("content-type", transport.content_type())
@@ -183,15 +196,19 @@ async fn run_upload(
 			.await
 			.unwrap();
 		let bytes = resp.bytes().await.unwrap();
+
 		let accepted: u32 = match transport {
 			Transport::Json => serde_json::from_slice(&bytes).unwrap(),
 			Transport::Wire(_) => {
 				leptoskit_wire::from_bytes_with(&bytes, None, &Limits::rpc(), true).unwrap()
 			}
 		};
+
 		std::hint::black_box(accepted);
 	}
+
 	let secs = start.elapsed().as_secs_f64();
+
 	(req_len, (iters as f64) / secs)
 }
 

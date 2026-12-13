@@ -78,14 +78,17 @@ impl AppIntentDefinition {
 		phrases: impl IntoIterator<Item = impl Into<String>>,
 	) -> Result<Self, Error> {
 		let mut out = Vec::new();
+
 		for phrase in phrases {
 			let phrase = phrase.into();
 			validate_text(&phrase, MAX_TITLE_BYTES, false)?;
 			out.push(phrase);
+
 			if out.len() > MAX_PHRASES {
 				return Err(Error::TooLarge);
 			}
 		}
+
 		self.phrases = out;
 		Ok(self)
 	}
@@ -223,14 +226,17 @@ impl SpotlightItem {
 		keywords: impl IntoIterator<Item = impl Into<String>>,
 	) -> Result<Self, Error> {
 		let mut out = Vec::new();
+
 		for keyword in keywords {
 			let keyword = keyword.into();
 			validate_text(&keyword, MAX_ID_BYTES, false)?;
 			out.push(keyword);
+
 			if out.len() > MAX_KEYWORDS {
 				return Err(Error::TooLarge);
 			}
 		}
+
 		self.keywords = out;
 		Ok(self)
 	}
@@ -294,9 +300,11 @@ impl SpotlightItem {
 		out.bytes(self.description.as_bytes())?;
 		out.bytes(self.deep_link.as_bytes())?;
 		out.u32(u32::try_from(self.keywords.len()).map_err(|_| Error::TooLarge)?);
+
 		for keyword in &self.keywords {
 			out.bytes(keyword.as_bytes())?;
 		}
+
 		match self.expiration_epoch_secs {
 			None => {
 				out.u32(0);
@@ -309,46 +317,59 @@ impl SpotlightItem {
 				out.u32((epoch >> 32) as u32);
 			}
 		}
+
 		Ok(out.finish())
 	}
 
 	/// Decodes a Spotlight item from binary bridge bytes.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != 1 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let id = input.string()?;
 		let domain = input.string()?;
 		let title = input.string()?;
 		let description = input.string()?;
 		let deep_link = input.string()?;
+
 		let count = input.u32()? as usize;
+
 		if count > MAX_KEYWORDS {
 			return Err(Error::TooLarge);
 		}
+
 		let mut keywords = Vec::with_capacity(count);
+
 		for _ in 0..count {
 			keywords.push(input.string()?.to_owned());
 		}
+
 		let has_exp = input.u32()?;
 		let exp_lo = input.u32()?;
 		let exp_hi = input.u32()?;
+
 		let expiration = match has_exp {
 			0 => {
 				if exp_lo != 0 || exp_hi != 0 {
 					return Err(Error::InvalidArgument);
 				}
+
 				None
 			}
 			1 => Some(u64::from(exp_lo) | (u64::from(exp_hi) << 32)),
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		input.finish()?;
 		let mut item = Self::new(id, domain, title, description, deep_link)?.keywords(keywords)?;
+
 		if let Some(epoch) = expiration {
 			item = item.expires_at(epoch);
 		}
+
 		Ok(item)
 	}
 }
@@ -393,6 +414,7 @@ impl UserActivity {
 	/// Returns [`Error::InvalidArgument`] unless `url` starts with `https://`.
 	pub fn webpage_url(mut self, url: impl Into<String>) -> Result<Self, Error> {
 		let url = url.into();
+
 		if !url.starts_with("https://")
 			|| url.len() > MAX_URL_BYTES
 			|| url.chars().any(char::is_control)
@@ -466,6 +488,7 @@ impl UserActivity {
 		out.u32(1);
 		out.bytes(self.activity_type.as_bytes())?;
 		out.bytes(self.title.as_bytes())?;
+
 		match self.webpage_url.as_deref() {
 			None => out.u32(0),
 			Some(url) => {
@@ -473,16 +496,21 @@ impl UserActivity {
 				out.bytes(url.as_bytes())?;
 			}
 		}
+
 		let mut flags = 0u32;
+
 		if self.eligible_for_handoff {
 			flags |= 1;
 		}
+
 		if self.eligible_for_search {
 			flags |= 1 << 1;
 		}
+
 		if self.eligible_for_prediction {
 			flags |= 1 << 2;
 		}
+
 		out.u32(flags);
 		Ok(out.finish())
 	}
@@ -490,28 +518,36 @@ impl UserActivity {
 	/// Decodes a user activity from binary bridge bytes.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != 1 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let activity_type = input.string()?;
 		let title = input.string()?;
+
 		let webpage = match input.u32()? {
 			0 => None,
 			1 => Some(input.string()?.to_owned()),
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		let flags = input.u32()?;
+
 		if flags & !0b111 != 0 {
 			return Err(Error::InvalidArgument);
 		}
+
 		input.finish()?;
 		let mut activity = Self::new(activity_type, title)?
 			.handoff(flags & 1 != 0)
 			.search(flags & (1 << 1) != 0)
 			.prediction(flags & (1 << 2) != 0);
+
 		if let Some(url) = webpage {
 			activity = activity.webpage_url(url)?;
 		}
+
 		Ok(activity)
 	}
 }
@@ -552,6 +588,7 @@ impl IncomingShare {
 		if self.attachments.len() > MAX_ATTACHMENTS {
 			return Err(Error::TooLarge);
 		}
+
 		if let Some(text) = self.text.as_deref()
 			&& (text.len() > MAX_SHARE_TEXT_BYTES
 				|| text
@@ -560,18 +597,23 @@ impl IncomingShare {
 		{
 			return Err(Error::InvalidArgument);
 		}
+
 		if let Some(url) = self.url.as_deref() {
 			validate_safe_url(url)?;
 		}
+
 		if let Some(subject) = self.subject.as_deref() {
 			validate_text(subject, 256, true)?;
 		}
+
 		for attachment in &self.attachments {
 			validate_text(&attachment.mime_type, 128, false)?;
+
 			if let Some(name) = attachment.file_name.as_deref() {
 				validate_text(name, 256, false)?;
 			}
 		}
+
 		Ok(())
 	}
 
@@ -589,12 +631,15 @@ impl IncomingShare {
 		encode_opt_string(out, self.url.as_deref())?;
 		encode_opt_string(out, self.subject.as_deref())?;
 		out.u32(u32::try_from(self.attachments.len()).map_err(|_| Error::TooLarge)?);
+
 		for attachment in &self.attachments {
 			out.bytes(attachment.mime_type.as_bytes())?;
+
 			encode_opt_string(out, attachment.file_name.as_deref())?;
 			out.u32((attachment.byte_len & 0xFFFF_FFFF) as u32);
 			out.u32((attachment.byte_len >> 32) as u32);
 		}
+
 		Ok(())
 	}
 
@@ -610,14 +655,18 @@ impl IncomingShare {
 		if input.u32()? != 1 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let text = decode_opt_string(input)?;
 		let url = decode_opt_string(input)?;
 		let subject = decode_opt_string(input)?;
 		let count = input.u32()? as usize;
+
 		if count > MAX_ATTACHMENTS {
 			return Err(Error::TooLarge);
 		}
+
 		let mut attachments = Vec::with_capacity(count);
+
 		for _ in 0..count {
 			let mime_type = input.string()?.to_owned();
 			let file_name = decode_opt_string(input)?;
@@ -629,6 +678,7 @@ impl IncomingShare {
 				byte_len: lo | (hi << 32),
 			});
 		}
+
 		let share = Self {
 			text,
 			url,
@@ -643,6 +693,7 @@ impl IncomingShare {
 /// Encodes an optional [`IncomingShare`] reply (`0` = none, `1` = share).
 pub fn encode_optional_incoming_share(share: Option<&IncomingShare>) -> Result<Bytes, Error> {
 	let mut out = Encoder::with_capacity(64);
+
 	match share {
 		None => out.u32(0),
 		Some(share) => {
@@ -650,17 +701,20 @@ pub fn encode_optional_incoming_share(share: Option<&IncomingShare>) -> Result<B
 			share.encode_into(&mut out)?;
 		}
 	}
+
 	Ok(out.finish())
 }
 
 /// Decodes an optional [`IncomingShare`] reply.
 pub fn decode_optional_incoming_share(bytes: &[u8]) -> Result<Option<IncomingShare>, Error> {
 	let mut input = Decoder::new(bytes);
+
 	let result = match input.u32()? {
 		0 => None,
 		1 => Some(IncomingShare::decode_from(&mut input)?),
 		_ => return Err(Error::InvalidArgument),
 	};
+
 	input.finish()?;
 	Ok(result)
 }
@@ -781,9 +835,11 @@ impl BubbleConfig {
 	/// Returns [`Error::InvalidArgument`] on invalid fields.
 	pub fn validate(&self) -> Result<(), Error> {
 		validate_id(&self.shortcut_id)?;
+
 		if !(200..=1200).contains(&self.desired_height_dp) {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(())
 	}
 }
@@ -925,15 +981,19 @@ fn validate_safe_url(url: &str) -> Result<(), Error> {
 	if url.is_empty() || url.len() > MAX_URL_BYTES || url.chars().any(char::is_control) {
 		return Err(Error::InvalidArgument);
 	}
+
 	let lower = url.to_ascii_lowercase();
+
 	for blocked in ["javascript:", "data:", "file:", "blob:", "vbscript:"] {
 		if lower.starts_with(blocked) {
 			return Err(Error::InvalidArgument);
 		}
 	}
+
 	if !url.contains("://") {
 		return Err(Error::InvalidArgument);
 	}
+
 	Ok(())
 }
 

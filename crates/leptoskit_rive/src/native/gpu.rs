@@ -62,6 +62,7 @@ fn affine(values: [f32; 6]) -> Result<Affine, Error> {
 	if values.iter().any(|v| !v.is_finite()) {
 		return Err(invalid());
 	}
+
 	Ok(Affine(values))
 }
 
@@ -123,6 +124,7 @@ fn cached_path<'a>(
 
 		let mut path = Path::new();
 		let mut pts = points;
+
 		for &verb in verbs {
 			let count = match verb {
 				0 | 1 => 2,
@@ -131,10 +133,12 @@ fn cached_path<'a>(
 				5 => 0,
 				_ => return Err(invalid()),
 			};
+
 			let Some((p, rem)) = pts.split_at_checked(count) else {
 				return Err(invalid());
 			};
 			pts = rem;
+
 			path = match verb {
 				0 => path.move_to(p[0], p[1]),
 				1 => path.line_to(p[0], p[1]),
@@ -148,9 +152,11 @@ fn cached_path<'a>(
 				_ => return Err(invalid()),
 			};
 		}
+
 		if !pts.is_empty() {
 			return Err(invalid());
 		}
+
 		let finished = (!path.commands.is_empty()).then_some(path);
 		cache.insert(
 			view.id,
@@ -190,9 +196,11 @@ impl GpuSink {
 		if let Some(err) = self.error.take() {
 			return Err(err);
 		}
+
 		if !self.stack.is_empty() {
 			return Err(invalid());
 		}
+
 		// Close any root-level transforms/clips that weren't inside a save/restore.
 		while let Some(mark) = self.marks.pop() {
 			match mark {
@@ -200,6 +208,7 @@ impl GpuSink {
 				StackMark::Clip => self.scene.commands.push(CanvasCommand::PopClip),
 			}
 		}
+
 		Ok(std::mem::take(&mut self.scene))
 	}
 
@@ -221,6 +230,7 @@ impl GpuSink {
 		if self.stack.len() >= 64 {
 			return Err(Error::UnsupportedFeature);
 		}
+
 		self.stack.push(FrameScope {
 			marks_start: self.marks.len(),
 			opacity: self.opacity,
@@ -231,6 +241,7 @@ impl GpuSink {
 
 	pub fn restore(&mut self) -> Result<(), Error> {
 		let scope = self.stack.pop().ok_or_else(invalid)?;
+
 		while self.marks.len() > scope.marks_start {
 			if let Some(mark) = self.marks.pop() {
 				match mark {
@@ -239,6 +250,7 @@ impl GpuSink {
 				}
 			}
 		}
+
 		self.opacity = scope.opacity;
 		self.clip_depth = scope.clip_depth;
 		Ok(())
@@ -257,6 +269,7 @@ impl GpuSink {
 		if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
 			return Err(invalid());
 		}
+
 		self.opacity *= opacity;
 		Ok(())
 	}
@@ -265,6 +278,7 @@ impl GpuSink {
 		if self.clip_depth >= 8 {
 			return Err(Error::UnsupportedFeature);
 		}
+
 		let rule = fill_rule(view.fill_rule)?;
 		let path = cached_path(&mut self.paths, view, verbs, points)?
 			.cloned()
@@ -311,6 +325,7 @@ impl GpuSink {
 				if values.coordinates.iter().any(|v| !v.is_finite()) {
 					return Err(invalid());
 				}
+
 				let shader_xform = affine(values.shader_matrix)?;
 				let grad_stops: Vec<GradientStop> = colors
 					.iter()
@@ -352,18 +367,21 @@ impl GpuSink {
 			if !values.thickness.is_finite() || values.thickness < 0.0 {
 				return Err(invalid());
 			}
+
 			let cap = match values.cap {
 				0 => LineCap::Butt,
 				1 => LineCap::Round,
 				2 => LineCap::Square,
 				_ => return Err(invalid()),
 			};
+
 			let join = match values.join {
 				0 => LineJoin::Miter,
 				1 => LineJoin::Round,
 				2 => LineJoin::Bevel,
 				_ => return Err(invalid()),
 			};
+
 			CanvasCommand::StrokePath {
 				path,
 				stroke: Stroke::new(values.thickness).cap(cap).join(join),
@@ -384,6 +402,7 @@ impl GpuSink {
 			self.scene.commands.push(cmd);
 			self.scene.commands.push(CanvasCommand::PopLayer);
 		}
+
 		Ok(())
 	}
 }
@@ -435,6 +454,7 @@ mod tests {
 		sink.clip(&path, VERBS, POINTS).unwrap();
 		sink.draw(&path, VERBS, POINTS, &paint_view(0xffff_0000, 3), &[], &[])
 			.unwrap();
+
 		sink.draw(&path, VERBS, POINTS, &paint_view(0xff00_00ff, 24), &[], &[])
 			.unwrap();
 		sink.restore().unwrap();
@@ -484,9 +504,11 @@ mod tests {
 
 		let gpu_pixels = match leptoskit_canvas::render_to_rgba(&scene, 32, 32, 1.0) {
 			Ok(px) => px,
+
 			Err(err) if err.is_unavailable() => return,
 			Err(err) => panic!("GPU Rive render failed: {err}"),
 		};
+
 		let cpu_pixels = cpu.pixels().data();
 		// Interior pixel (16, 16) must be exact magenta [255, 0, 255, 255] on both CPU and GPU!
 		let center = (16 * 32 + 16) * 4;

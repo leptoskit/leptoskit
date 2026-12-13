@@ -74,8 +74,10 @@ impl Simulated {
 			cfg!(unix),
 			"persisted demo state requires Unix directory syncing"
 		);
+
 		let applied = match std::fs::read_to_string(path) {
 			Ok(text) => text,
+
 			Err(error) if error.kind() == io::ErrorKind::NotFound => committed.to_owned(),
 			Err(error) => {
 				return Err(anyhow::Error::new(error).context(format!(
@@ -84,6 +86,7 @@ impl Simulated {
 				)));
 			}
 		};
+
 		LeptoskitConfig::from_toml(&applied, parent_of(path)).with_context(|| {
 			format!(
 				"the simulated cloud's applied configuration at {} is invalid",
@@ -171,6 +174,7 @@ async fn rehearse(
 				1 => "1 resource would change".to_owned(),
 				count => format!("{count} resources would change"),
 			});
+
 			ok(
 				"Completed. The plan was compared with the simulated cloud.",
 				json!({ "code": "completed", "changes": changes }),
@@ -384,6 +388,7 @@ fn sync_directory(directory: &Path) -> io::Result<()> {
 			"Unix directory syncing is required",
 		));
 	}
+
 	std::fs::File::open(directory)?.sync_all()
 }
 
@@ -469,9 +474,11 @@ fn compare(existing: &Value, wanted: &Value) -> Vec<Value> {
 	for (address, body) in &after {
 		match before.get(address) {
 			None => changes.push(json!({ "address": address, "actions": ["create"] })),
+
 			Some(old) if old != body => {
 				changes.push(json!({ "address": address, "actions": ["update"] }));
 			}
+
 			Some(_) => {}
 		}
 	}
@@ -707,6 +714,7 @@ mod tests {
 			// This account ignores directory modes, so the failure can't be
 			// reproduced here; leave the boundary untested.
 			writable(0o700)?;
+
 			return Ok(());
 		}
 

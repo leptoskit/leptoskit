@@ -58,9 +58,11 @@ impl EnvironmentRef {
 		// namespace a short DNS label.
 		let mut name = String::with_capacity(23);
 		name.push_str("lk-");
+
 		for byte in &digest[..10] {
 			let _ = write!(name, "{byte:02x}");
 		}
+
 		name
 	}
 }
@@ -258,16 +260,19 @@ impl Quota {
 
 fn quota_totals(processes: &[Process], database: Option<&DedicatedDatabase>) -> [u64; 4] {
 	let mut totals = [0u64; 4];
+
 	for process in processes {
 		let replicas = u64::from(process.scale.max) + u64::from(process.volumes.is_empty());
 		totals[0] =
 			totals[0].saturating_add(replicas * u64::from(process.resources.cpu_limit_millis));
 		totals[1] = totals[1].saturating_add(replicas * u64::from(process.resources.memory_mib));
 		totals[2] = totals[2].saturating_add(replicas);
+
 		for volume in &process.volumes {
 			totals[3] = totals[3].saturating_add(u64::from(volume.size_gib));
 		}
 	}
+
 	if let Some(db) = database {
 		let db_instances = u64::from(db.instances);
 		let pooler_instances = u64::from(db.pooler_instances());
@@ -289,6 +294,7 @@ fn quota_totals(processes: &[Process], database: Option<&DedicatedDatabase>) -> 
 		totals[3] =
 			totals[3].saturating_add(db_instances.saturating_mul(u64::from(db.storage_gib)));
 	}
+
 	totals
 }
 
@@ -447,6 +453,7 @@ impl ReleaseSpec {
 		self.validate_quota()?;
 		self.validate_platform()?;
 		self.validate_routes()?;
+
 		Ok(())
 	}
 
@@ -522,9 +529,11 @@ impl ReleaseSpec {
 		}
 
 		let mut apps = self.processes.iter().filter(|p| p.kind == ProcessKind::App);
+
 		if apps.next().is_none() {
 			return Err(SpecError::NoApp);
 		}
+
 		if apps.next().is_some() {
 			let names = self
 				.processes
@@ -533,17 +542,20 @@ impl ReleaseSpec {
 				.map(|p| p.name.as_str())
 				.collect::<Vec<_>>()
 				.join(", ");
+
 			return Err(SpecError::TooManyApps { names });
 		}
 
 		for process in &self.processes {
 			Self::validate_one_process(process)?;
 		}
+
 		Ok(())
 	}
 
 	fn validate_one_process(process: &Process) -> Result<(), SpecError> {
 		let name = &process.name;
+
 		if process.port == 0 {
 			return Err(SpecError::InvalidPort {
 				process: name.clone(),
@@ -555,6 +567,7 @@ impl ReleaseSpec {
 				process: name.clone(),
 			});
 		}
+
 		if !is_digest(&process.image.digest) {
 			return Err(SpecError::InvalidDigest {
 				process: name.clone(),
@@ -570,6 +583,7 @@ impl ReleaseSpec {
 				});
 			}
 		}
+
 		for variable in process.env.keys() {
 			if process.secret_env.contains_key(variable) {
 				return Err(SpecError::EnvNameConflict {
@@ -589,6 +603,7 @@ impl ReleaseSpec {
 		}
 
 		let scale = &process.scale;
+
 		if scale.min > scale.max {
 			return Err(SpecError::ScaleInverted {
 				process: name.clone(),
@@ -596,18 +611,21 @@ impl ReleaseSpec {
 				max: scale.max,
 			});
 		}
+
 		if scale.sleep && scale.min != 0 {
 			return Err(SpecError::SleepNeedsMinZero {
 				process: name.clone(),
 				min: scale.min,
 			});
 		}
+
 		if !process.volumes.is_empty() && scale.max != 1 {
 			return Err(SpecError::VolumesNeedOneReplica {
 				process: name.clone(),
 				max: scale.max,
 			});
 		}
+
 		Ok(())
 	}
 
@@ -615,28 +633,35 @@ impl ReleaseSpec {
 		let Some(db) = &self.database else {
 			return Ok(());
 		};
+
 		if !is_database_name(&db.name) {
 			return Err(SpecError::DatabaseName {
 				name: db.name.clone(),
 			});
 		}
+
 		if db.storage_gib == 0 {
 			return Err(SpecError::DatabaseStorageZero);
 		}
+
 		if db.instances == 0 {
 			return Err(SpecError::DatabaseInstancesZero);
 		}
+
 		if db.cpu_millis == 0 {
 			return Err(SpecError::DatabaseCpuZero);
 		}
+
 		if db.memory_mib == 0 {
 			return Err(SpecError::DatabaseMemoryZero);
 		}
+
 		if db.max_connections < 20 {
 			return Err(SpecError::DatabaseMaxConnectionsTooLow {
 				max_connections: db.max_connections,
 			});
 		}
+
 		if let Some(storage_class) = &db.storage_class
 			&& !is_dns_label(storage_class)
 		{
@@ -644,6 +669,7 @@ impl ReleaseSpec {
 				storage_class: storage_class.clone(),
 			});
 		}
+
 		if let Some(backup_bucket) = &db.backup_bucket
 			&& (!backup_bucket.starts_with("s3://")
 				|| backup_bucket.len() <= "s3://".len()
@@ -655,9 +681,11 @@ impl ReleaseSpec {
 				backup_bucket: backup_bucket.clone(),
 			});
 		}
+
 		if db.secret_key.is_empty() {
 			return Err(SpecError::DatabaseSecretKeyEmpty);
 		}
+
 		Ok(())
 	}
 
@@ -671,30 +699,35 @@ impl ReleaseSpec {
 			quota_totals(&self.processes, self.database.as_ref());
 
 		let quota = &self.policy.quota;
+
 		if cpu_millis > u64::from(quota.cpu_millis) {
 			return Err(SpecError::QuotaCpu {
 				used: cpu_millis,
 				allowed: u64::from(quota.cpu_millis),
 			});
 		}
+
 		if memory_mib > u64::from(quota.memory_mib) {
 			return Err(SpecError::QuotaMemory {
 				used: memory_mib,
 				allowed: u64::from(quota.memory_mib),
 			});
 		}
+
 		if pods > u64::from(quota.pods) {
 			return Err(SpecError::QuotaPods {
 				used: pods,
 				allowed: u64::from(quota.pods),
 			});
 		}
+
 		if storage_gib > u64::from(quota.storage_gib) {
 			return Err(SpecError::QuotaStorage {
 				used: storage_gib,
 				allowed: u64::from(quota.storage_gib),
 			});
 		}
+
 		Ok(())
 	}
 
@@ -705,18 +738,21 @@ impl ReleaseSpec {
 					hostname: route.hostname.clone(),
 				});
 			}
+
 			if !route.path_prefix.starts_with('/') {
 				return Err(SpecError::PathPrefix {
 					process: route.process.clone(),
 					prefix: route.path_prefix.clone(),
 				});
 			}
+
 			if !self.is_route_target(&route.process) {
 				return Err(SpecError::UnknownRouteProcess {
 					process: route.process.clone(),
 				});
 			}
 		}
+
 		Ok(())
 	}
 }
@@ -852,12 +888,15 @@ fn is_database_name(name: &str) -> bool {
 /// letter or digit, at most 63 characters.
 fn is_dns_label(name: &str) -> bool {
 	let bytes = name.as_bytes();
+
 	if bytes.is_empty() || bytes.len() > 63 || !bytes[0].is_ascii_lowercase() {
 		return false;
 	}
+
 	if !bytes[bytes.len() - 1].is_ascii_alphanumeric() {
 		return false;
 	}
+
 	bytes
 		.iter()
 		.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
@@ -867,12 +906,15 @@ fn is_dns_label(name: &str) -> bool {
 /// digit: `9notes.example.com` is a legal host.
 fn is_hostname_label(label: &str) -> bool {
 	let bytes = label.as_bytes();
+
 	if bytes.is_empty() || bytes.len() > 63 {
 		return false;
 	}
+
 	if !bytes[0].is_ascii_alphanumeric() || !bytes[bytes.len() - 1].is_ascii_alphanumeric() {
 		return false;
 	}
+
 	bytes
 		.iter()
 		.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
@@ -884,6 +926,7 @@ fn is_hostname(name: &str) -> bool {
 	if name.is_empty() || name.len() > 253 {
 		return false;
 	}
+
 	let labels: Vec<&str> = name.split('.').collect();
 	labels.len() >= 2 && labels.iter().all(|label| is_hostname_label(label))
 }
@@ -1014,6 +1057,7 @@ mod tests {
 		let mut different = first;
 		different.environment.id = named("staging", 4).id;
 		assert_ne!(different.namespace(), "lk-6211248c257b072bf4f6");
+
 		assert!(different.namespace().starts_with("lk-"));
 		assert_eq!(different.namespace().len(), 23);
 	}
@@ -1041,6 +1085,7 @@ mod tests {
 		assert_passes(&spec, "one xs plus its surge pod");
 		spec.policy.quota.pods -= 1;
 		assert!(matches!(spec.validate(), Err(SpecError::QuotaPods { .. })));
+
 		spec.processes[0].volumes.push(Volume {
 			name: "data".to_owned(),
 			mount_path: "/data".to_owned(),
@@ -1604,6 +1649,7 @@ mod tests {
 				SpecError::DatabaseSecretKeyEmpty,
 			),
 		];
+
 		for (mutate, expected) in bad_cases {
 			let mut invalid = spec.clone();
 			mutate(invalid.database.as_mut().unwrap());

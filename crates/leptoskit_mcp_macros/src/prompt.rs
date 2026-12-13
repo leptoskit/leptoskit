@@ -31,6 +31,7 @@ struct PromptOptions {
 
 fn parse_prompt_options(args: TokenStream) -> syn::Result<PromptOptions> {
 	let mut opts = PromptOptions::default();
+
 	for option in parse_options(args)? {
 		match option.key.to_string().as_str() {
 			"name" => {
@@ -50,18 +51,21 @@ fn parse_prompt_options(args: TokenStream) -> syn::Result<PromptOptions> {
 			}
 		}
 	}
+
 	Ok(opts)
 }
 
 pub(crate) fn expand_prompt(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
 	let opts = parse_prompt_options(args)?;
 	let func: ItemFn = syn::parse2(item)?;
+
 	if func.sig.asyncness.is_none() {
 		return Err(syn::Error::new(
 			func.sig.fn_token.span(),
 			"`#[mcp::prompt]` functions must be `async fn`",
 		));
 	}
+
 	if !cfg!(feature = "server") {
 		return Ok(quote!(#func));
 	}
@@ -80,6 +84,7 @@ pub(crate) fn expand_prompt(args: TokenStream, item: TokenStream) -> syn::Result
 		.clone()
 		.next()
 		.is_some_and(|arg| is_context_arg(arg, "PromptCx"));
+
 	if first_is_cx {
 		let _ = inputs.next();
 	}
@@ -87,6 +92,7 @@ pub(crate) fn expand_prompt(args: TokenStream, item: TokenStream) -> syn::Result
 	let mut arg_descriptors = Vec::new();
 	let mut bindings = Vec::new();
 	let mut call_args = Vec::new();
+
 	for arg in inputs {
 		let (ident, wire, ty, doc) = parse_typed_arg(arg, &arg_docs)?;
 		let required = option_inner(&ty).is_none();
@@ -97,6 +103,7 @@ pub(crate) fn expand_prompt(args: TokenStream, item: TokenStream) -> syn::Result
 				required: #required,
 			}
 		});
+
 		if let Some(inner_ty) = option_inner(&ty) {
 			bindings.push(quote! {
 				let #ident: ::core::option::Option<#inner_ty> =
@@ -107,6 +114,7 @@ pub(crate) fn expand_prompt(args: TokenStream, item: TokenStream) -> syn::Result
 				let #ident: #ty = #crate_path::__private::parse_required_prompt_arg(&args, #wire)?;
 			});
 		}
+
 		call_args.push(quote!(#ident));
 	}
 

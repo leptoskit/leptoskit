@@ -215,6 +215,7 @@ impl Place for Kubernetes {
 			if let Some(url) = &self.egress_metrics_url {
 				cluster = cluster.with_egress_metrics_url(url.clone());
 			}
+
 			Ok(Box::new(cluster) as Box<dyn Runtime>)
 		})
 	}
@@ -385,12 +386,16 @@ impl EnvLogCursor {
 
 	fn is_unseen(&self, line: &leptoskit_cloud_runtime::LogLine) -> bool {
 		let pod_key = pod_cursor_key(line);
+
 		match self.by_pod.get(pod_key) {
 			None => true,
+
 			Some(cursor) if line.at_millis > cursor.at_millis => true,
+
 			Some(cursor) if line.at_millis == cursor.at_millis => {
 				!cursor.seen_messages.contains(&line.message)
 			}
+
 			Some(_) => false,
 		}
 	}
@@ -400,17 +405,21 @@ impl EnvLogCursor {
 		accepted: impl IntoIterator<Item = &'a leptoskit_cloud_runtime::LogLine>,
 	) {
 		self.last_scrape = Some(std::time::Instant::now());
+
 		for line in accepted {
 			let pod_key = pod_cursor_key(line).to_owned();
+
 			match self.by_pod.get_mut(&pod_key) {
 				Some(cursor) if line.at_millis > cursor.at_millis => {
 					cursor.at_millis = line.at_millis;
 					cursor.seen_messages.clear();
 					cursor.seen_messages.insert(line.message.clone());
 				}
+
 				Some(cursor) if line.at_millis == cursor.at_millis => {
 					cursor.seen_messages.insert(line.message.clone());
 				}
+
 				Some(_) => {}
 				None => {
 					let mut seen_messages = BTreeSet::new();
@@ -525,16 +534,20 @@ impl ClusterRole {
 
 	async fn maybe_prune_expired_backups(&self) {
 		const PRUNE_EVERY: Duration = Duration::from_secs(600);
+
 		if self.backups.is_none() {
 			return;
 		}
+
 		let due = self.last_backup_prune.lock().is_ok_and(|mut guard| {
 			let should = guard.is_none_or(|last| last.elapsed() >= PRUNE_EVERY);
 			if should {
 				*guard = Some(std::time::Instant::now());
 			}
+
 			should
 		});
+
 		if due && let Err(error) = self.prune_expired_backups().await {
 			eprintln!("leptoskit-cloud-worker: expired backup cleanup failed: {error}");
 		}
@@ -553,13 +566,17 @@ impl ClusterRole {
 		if let Ok(mut guard) = self.tracked.lock() {
 			guard.remove(&environment_id);
 		}
+
 		if let Ok(mut guard) = self.log_cursors.lock() {
 			guard.remove(&environment_id);
 		}
+
 		let db_name = format!("env_{}", environment_id.simple());
+
 		if let Ok(mut guard) = self.per_db_storage_limits.lock() {
 			guard.remove(&db_name);
 		}
+
 		if let Ok(mut guard) = self.read_only_databases.lock() {
 			guard.remove(&db_name);
 		}
@@ -590,9 +607,11 @@ impl ClusterRole {
 	) -> Result<usize, crate::client::CallError> {
 		let placed = control.cluster_environments().await?;
 		let count = placed.len();
+
 		for entry in placed {
 			self.track(entry.environment.0);
 		}
+
 		Ok(count)
 	}
 
@@ -624,12 +643,15 @@ impl ClusterRole {
 	/// under limit).
 	async fn meter_and_enforce_shared_databases(&self) -> BTreeMap<String, u64> {
 		let mut servers: Vec<(&str, &Arc<dyn Databases>)> = Vec::new();
+
 		if let Some(primary) = &self.databases {
 			servers.push(("shared", primary));
 		}
+
 		for (name, databases) in &self.database_shards {
 			servers.push((name.as_str(), databases));
 		}
+
 		if servers.is_empty() {
 			return BTreeMap::new();
 		}
@@ -708,6 +730,7 @@ impl ClusterRole {
 						 storage quota ({bytes} bytes); flipped to read-only"
 					);
 				}
+
 				Ok(()) => {
 					current_read_only.remove(db_name);
 					eprintln!(
@@ -753,6 +776,7 @@ impl ClusterRole {
 		self.maybe_prune_expired_backups().await;
 
 		let environments = self.tracked_environments();
+
 		if environments.is_empty() {
 			return Vec::new();
 		}
@@ -769,6 +793,7 @@ impl ClusterRole {
 		let scraped = self
 			.scrape_environments_concurrently(environments, runtime, db_sizes, SCRAPE_CONCURRENCY)
 			.await;
+
 		if scraped.is_empty() {
 			return Vec::new();
 		}
@@ -812,6 +837,7 @@ impl ClusterRole {
 						return None;
 					}
 				};
+
 				let db_name = database_name(&environment);
 				if let Some(&bytes) = db_sizes.get(&db_name) {
 					observed.database_bytes = Some(bytes);
@@ -859,11 +885,13 @@ impl ClusterRole {
 		}
 
 		let mut ordered = Vec::new();
+
 		while let Some(joined) = tasks.join_next().await {
 			if let Ok(Some(item)) = joined {
 				ordered.push(item);
 			}
 		}
+
 		ordered.sort_by_key(|(order, ..)| *order);
 		ordered
 			.into_iter()
@@ -892,13 +920,16 @@ impl ClusterRole {
 				.by_ref()
 				.take(leptoskit_cloud::workers::MAX_STATUS_BATCH)
 				.collect();
+
 			if use_single_fallback {
 				let revoked = self
 					.submit_chunk_individually(control, chunk, &mut results)
 					.await;
+
 				if revoked {
 					break;
 				}
+
 				continue;
 			}
 
@@ -961,19 +992,24 @@ impl ClusterRole {
 			.into_iter()
 			.map(|(env_id, _, log_lines)| (env_id, log_lines))
 			.collect();
+
 		for env_id in report.unknown {
 			self.untrack(env_id);
 		}
+
 		for received in report.items {
 			let env_id = received.environment;
+
 			if let Some(sent) = sent_by_env.get(&env_id) {
 				let accepted = usize::try_from(received.log_lines)
 					.unwrap_or(sent.len())
 					.min(sent.len());
+
 				if let Ok(mut guard) = self.log_cursors.lock() {
 					guard.entry(env_id).or_default().advance(&sent[..accepted]);
 				}
 			}
+
 			results.push((env_id, Ok(received)));
 		}
 	}
@@ -997,6 +1033,7 @@ impl ClusterRole {
 			let unauthorized = outcome
 				.as_ref()
 				.is_err_and(crate::client::CallError::is_unauthorized);
+
 			match &outcome {
 				Ok(received) => {
 					let accepted = usize::try_from(received.log_lines)
@@ -1006,9 +1043,11 @@ impl ClusterRole {
 						guard.entry(env_id).or_default().advance(&sent[..accepted]);
 					}
 				}
+
 				Err(error) if error.is("environment_not_found") => {
 					self.untrack(env_id);
 				}
+
 				Err(error) => {
 					eprintln!(
 						"leptoskit-cloud-worker: report_status for environment {env_id} failed: \
@@ -1016,11 +1055,14 @@ impl ClusterRole {
 					);
 				}
 			}
+
 			results.push((env_id, outcome));
+
 			if unauthorized {
 				return true;
 			}
 		}
+
 		false
 	}
 
@@ -1084,17 +1126,20 @@ impl ClusterRole {
 			.and_then(|()| self.bounds.reaches(&spec.platform))
 		{
 			log.line(format!("worker: the release is refused: {reason}"));
+
 			return not_ready(format!("the release is refused: {reason}"));
 		}
 
 		// A dedicated database declared in the spec must belong to this
 		// environment alone.
 		let expected_db_name = database_name(&spec.environment);
+
 		if let Some(dedicated_spec) = &spec.database
 			&& dedicated_spec.name != expected_db_name
 		{
 			let reason = "its database: it isn't this environment's".to_owned();
 			log.line(format!("worker: {reason}"));
+
 			return not_ready(reason);
 		}
 
@@ -1107,6 +1152,7 @@ impl ClusterRole {
 				&secrets,
 			) {
 			log.line(format!("worker: the notifications database: {reason}"));
+
 			return not_ready(format!("its notifications database: {reason}"));
 		}
 
@@ -1115,6 +1161,7 @@ impl ClusterRole {
 				if step.name != expected_db_name || step.role != expected_db_name {
 					let reason = "it isn't this environment's".to_owned();
 					log.line(format!("worker: the database: {reason}"));
+
 					return not_ready(format!("its database: {reason}"));
 				}
 
@@ -1123,12 +1170,14 @@ impl ClusterRole {
 					              release spec"
 						.to_owned();
 					log.line(format!("worker: the database: {reason}"));
+
 					return not_ready(format!("its database: {reason}"));
 				};
 
 				if !secrets.contains_key(&dedicated_spec.secret_key) {
 					let reason = "its password wasn't leased with the release".to_owned();
 					log.line(format!("worker: the database: {reason}"));
+
 					return not_ready(format!("its database: {reason}"));
 				}
 
@@ -1142,6 +1191,7 @@ impl ClusterRole {
 					              release spec"
 						.to_owned();
 					log.line(format!("worker: the database: {reason}"));
+
 					return not_ready(format!("its database: {reason}"));
 				}
 
@@ -1149,6 +1199,7 @@ impl ClusterRole {
 				let password = secrets.get(DATABASE_URL).map(String::as_str);
 
 				let mut effective_step = step.clone();
+
 				if let Ok(mut guard) = self.per_db_storage_limits.lock() {
 					match step.storage_limit_bytes {
 						Some(0) => {
@@ -1170,6 +1221,7 @@ impl ClusterRole {
 					.await
 				{
 					log.line(format!("worker: the database: {reason}"));
+
 					return not_ready(format!("its database: {reason}"));
 				}
 			}
@@ -1184,11 +1236,13 @@ impl ClusterRole {
 				.await
 			{
 				log.line(format!("worker: the notifications database: {reason}"));
+
 				return not_ready(format!("its notifications database: {reason}"));
 			}
 		}
 
 		log.line(format!("worker: applying deployment #{}", spec.deployment));
+
 		let runtime = match self.place.runtime(SecretValues::new(secrets)).await {
 			Ok(runtime) => runtime,
 			Err(error) => {
@@ -1275,6 +1329,7 @@ impl ClusterRole {
 
 			if name != expected {
 				log.line(format!("worker: the {what} named isn't this environment's"));
+
 				return DestroyOutcome::Failed {
 					reason: format!("its {what} isn't this environment's"),
 				};
@@ -1287,10 +1342,12 @@ impl ClusterRole {
 					return DestroyOutcome::Failed { reason };
 				}
 			};
+
 			dropping.push((databases, *name, *what));
 		}
 
 		log.line("worker: removing the environment's processes");
+
 		let removed = match self.place.runtime(SecretValues::default()).await {
 			Ok(runtime) => runtime.destroy(environment).await,
 			Err(error) => Err(error),
@@ -1298,6 +1355,7 @@ impl ClusterRole {
 
 		if let Err(error) = removed {
 			log.line(format!("worker: the cluster: {error}"));
+
 			return DestroyOutcome::Failed {
 				reason: format!("the cluster: {error}"),
 			};
@@ -1353,6 +1411,7 @@ impl ClusterRole {
 				if hibernate {
 					self.untrack(environment.environment.id);
 				}
+
 				log.line("worker: the environment is suspended");
 				SuspendOutcome::Suspended
 			}
@@ -1374,13 +1433,16 @@ impl ClusterRole {
 		log: &LogSink,
 	) -> BackupOutcome {
 		let environment = &input.environment.0;
+
 		if !is_environment_database(environment, &input.database) {
 			let reason = "the database named isn't this environment's".to_owned();
 			log.line(format!("worker: backup refused: {reason}"));
+
 			return BackupOutcome::Failed { reason };
 		}
 
 		log.line(format!("worker: backing up database `{}`", input.database));
+
 		match self
 			.take_backup_inner(
 				environment,
@@ -1420,9 +1482,11 @@ impl ClusterRole {
 		log: &LogSink,
 	) -> RestoreOutcome {
 		let environment = &input.environment.0;
+
 		if !is_environment_database(environment, &input.database) {
 			let reason = "the database named isn't this environment's".to_owned();
 			log.line(format!("worker: restore refused: {reason}"));
+
 			return RestoreOutcome::Failed { reason };
 		}
 
@@ -1433,9 +1497,11 @@ impl ClusterRole {
 				return RestoreOutcome::Failed { reason };
 			}
 		};
+
 		let Some(backups) = &self.backups else {
 			let reason = "this cluster's worker has no backup storage configured".to_owned();
 			log.line(format!("worker: {reason}"));
+
 			return RestoreOutcome::Failed { reason };
 		};
 
@@ -1456,6 +1522,7 @@ impl ClusterRole {
 			"worker: verifying backup ownership and integrity for `{}`",
 			input.database
 		));
+
 		if let Err(reason) = backups
 			.load_verified(
 				&input.location,
@@ -1466,6 +1533,7 @@ impl ClusterRole {
 			.await
 		{
 			log.line(format!("worker: restore refused: {reason}"));
+
 			return RestoreOutcome::Failed { reason };
 		}
 
@@ -1473,6 +1541,7 @@ impl ClusterRole {
 			"worker: taking safety backup of `{}` before restore",
 			input.database
 		));
+
 		let safety_backup = match self
 			.take_backup_inner(
 				environment,
@@ -1496,11 +1565,13 @@ impl ClusterRole {
 			"worker: restoring `{}` into staging database and swapping",
 			input.database
 		));
+
 		if let Err(reason) = databases
 			.restore_database(&input.database, staged.path())
 			.await
 		{
 			log.line(format!("worker: restore failed: {reason}"));
+
 			return RestoreOutcome::Failed { reason };
 		}
 
@@ -1535,6 +1606,7 @@ impl ClusterRole {
 		let (bytes, sha256) = databases
 			.dump_database(database, max_bytes, temp.path())
 			.await?;
+
 		if let Some(limit) = max_bytes
 			&& bytes > limit
 		{
@@ -1608,6 +1680,7 @@ mod tests {
 		assert_eq!(bounds.check(&pooled), Ok(()));
 		let mut wrong_pooler = policy(Some("gvisor"), Some(("postgres", 5432)));
 		wrong_pooler.database.as_mut().unwrap().pooler_port = Some(7432);
+
 		assert!(bounds.check(&wrong_pooler).is_err());
 		assert!(bounds.check(&policy(None, None)).is_err());
 		assert!(bounds.check(&policy(Some("runc"), None)).is_err());
@@ -1772,11 +1845,13 @@ mod tests {
 				read_only,
 			});
 			let mut guard = self.read_only.lock().expect("not poisoned");
+
 			if read_only {
 				guard.insert(name.to_owned());
 			} else {
 				guard.remove(name);
 			}
+
 			Box::pin(async { Ok(()) })
 		}
 	}
@@ -1977,6 +2052,7 @@ mod tests {
 			backup_bucket: None,
 			secret_key: leptoskit_cloud::release::DEDICATED_DATABASE_PASSWORD_SECRET.to_owned(),
 		};
+
 		input.spec.0.policy.quota = Quota::for_release(&input.spec.0.processes, Some(&dedicated));
 		input.spec.0.database = Some(dedicated);
 		input.database = Some(DatabaseStep {

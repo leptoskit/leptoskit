@@ -49,6 +49,7 @@ fn the_server_codec_preserves_empty_collections_null_and_absence() {
 	assert!(!absent.enabled);
 	assert_eq!(absent.count, 0);
 	assert_eq!(absent.text, "");
+
 	assert_eq!(absent.fallback, default_note());
 	assert_eq!(decode(&format!("{base}&fallback")).fallback, None);
 	assert_eq!(
@@ -124,11 +125,13 @@ fn check_generated(language: TargetLanguage) {
 		let generated =
 			specification(input.clone()).generate(&GenerateOptions::new(language, "wire"));
 		let temporary = tempfile::tempdir().unwrap();
+
 		for file in generated.files {
 			let path = temporary.path().join(file.path);
 			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
 			std::fs::write(path, file.contents).unwrap();
 		}
+
 		if language == TargetLanguage::TypeScript {
 			use std::io::Write;
 			writeln!(
@@ -140,9 +143,11 @@ fn check_generated(language: TargetLanguage) {
 			)
 			.unwrap();
 		}
+
 		if input == HttpInput::Json {
 			check_live_generated(language, temporary.path());
 		}
+
 		let result = run_generated(language, temporary.path());
 		assert!(
 			result.status.success(),
@@ -164,6 +169,7 @@ fn check_generated(language: TargetLanguage) {
 				.unwrap(),
 			)
 		};
+
 		assert_eq!(
 			nested.items,
 			vec![None, Some("a +&é".to_owned()), Some(String::new())]
@@ -185,6 +191,7 @@ fn check_generated(language: TargetLanguage) {
 			vec![default_note(), None, Some(String::new())]
 		};
 		assert_eq!(requests.len(), fallbacks.len());
+
 		for (request, fallback) in requests.into_iter().zip(fallbacks) {
 			let values: Values = if input == HttpInput::Json {
 				let payload: serde_json::Value =
@@ -205,6 +212,7 @@ fn check_generated(language: TargetLanguage) {
 					.unwrap(),
 				)
 			};
+
 			assert_eq!(
 				values,
 				Values {
@@ -354,6 +362,7 @@ fn check_live_generated(language: TargetLanguage, directory: &std::path::Path) {
 		}
 		_ => return,
 	};
+
 	assert!(
 		output.status.success(),
 		"{}{}",

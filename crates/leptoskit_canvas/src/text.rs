@@ -63,10 +63,12 @@ pub fn layout_text(text: &str, style: TextStyle, face: Option<&FontFace>) -> Tex
 
 	for raw_para in text.split('\n') {
 		let para = raw_para.strip_suffix('\r').unwrap_or(raw_para);
+
 		if para.is_empty() {
 			lines.push((Vec::new(), 0.0));
 			continue;
 		}
+
 		wrap_paragraph(para, style, size, scale, face, max_w, &mut lines);
 	}
 
@@ -84,11 +86,14 @@ pub fn layout_text(text: &str, style: TextStyle, face: Option<&FontFace>) -> Tex
 			TextAlign::Center => ((ref_width - line_w) * 0.5).max(0.0),
 			TextAlign::End => (ref_width - line_w).max(0.0),
 		};
+
 		let baseline_y = ascent + line_idx as f32 * line_step;
+
 		for item in items {
 			if item.ch.is_whitespace() {
 				continue;
 			}
+
 			glyphs.push(PositionedGlyph {
 				glyph_id: item.glyph_id,
 				ch: item.ch,
@@ -164,6 +169,7 @@ fn wrap_paragraph(
 				while cur_items.last().is_some_and(|it| it.ch.is_whitespace()) {
 					cur_items.pop();
 				}
+
 				let line_w = cur_items.last().map_or(0.0, |it| it.x + it.advance);
 				out_lines.push((std::mem::take(&mut cur_items), line_w));
 
@@ -171,6 +177,7 @@ fn wrap_paragraph(
 				cur_x = 0.0;
 				prev_gid = None;
 				last_break = None;
+
 				for c_item in carried {
 					let (cgid, cnext, ckern, cadv) =
 						char_metrics(c_item.ch, prev_gid, size, scale, style.letter_spacing, face);
@@ -181,9 +188,11 @@ fn wrap_paragraph(
 						x: cur_x,
 						advance: cadv,
 					});
+
 					cur_x += cadv;
 					prev_gid = cnext;
 				}
+
 				// Recompute current char on the new line.
 				let (ngid, nnext, nkern, nadv) =
 					char_metrics(ch, prev_gid, size, scale, style.letter_spacing, face);
@@ -198,6 +207,7 @@ fn wrap_paragraph(
 				prev_gid = nnext;
 				continue;
 			}
+
 			// Single word wider than max_w: break cleanly at character boundary.
 			let line_w = cur_items.last().map_or(0.0, |it| it.x + it.advance);
 			out_lines.push((std::mem::take(&mut cur_items), line_w));
@@ -215,9 +225,11 @@ fn wrap_paragraph(
 		}
 
 		cur_x = (cur_x + kern).max(0.0);
+
 		if ch.is_whitespace() {
 			last_break = Some(cur_items.len());
 		}
+
 		cur_items.push(LineItem {
 			glyph_id: gid,
 			ch,
@@ -231,6 +243,7 @@ fn wrap_paragraph(
 	while cur_items.last().is_some_and(|it| it.ch.is_whitespace()) {
 		cur_items.pop();
 	}
+
 	let line_w = cur_items.last().map_or(0.0, |it| it.x + it.advance);
 	out_lines.push((cur_items, line_w));
 }

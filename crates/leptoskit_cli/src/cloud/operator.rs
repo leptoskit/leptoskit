@@ -295,6 +295,7 @@ fn collect_solana(
 				organization: organization.map(str::to_owned),
 			})?;
 	}
+
 	let collectibles = context.client.solana_collectible_subscriptions(
 		operator::SolanaCollectibleSubscriptions {
 			organization: organization.map(str::to_owned),
@@ -312,12 +313,15 @@ fn collect_solana(
 			Some(url) => url.clone(),
 			None => billing::validate_rpc_url(&item.rpc_url)?,
 		};
+
 		let outcome = process_collectible(&keypair, &rpc_url, item, now_ts, dry_run, context)?;
+
 		match outcome["status"].as_str() {
 			Some("collected") => collected_count += 1,
 			Some("dry_run") => dry_run_count += 1,
 			_ => skipped_count += 1,
 		}
+
 		results.push(outcome);
 	}
 
@@ -399,19 +403,24 @@ fn verify_plan_and_delegation(
 	now_ts: i64,
 ) -> std::result::Result<(PlanAccount, SubscriptionDelegationAccount), &'static str> {
 	let raw_plan = fetched[0].as_ref().ok_or("plan_not_found_on_chain")?;
+
 	if raw_plan.owner != accounts.program_id {
 		return Err("plan_invalid_owner");
 	}
+
 	let plan = PlanAccount::decode(&raw_plan.data).map_err(|_| "plan_invalid_data")?;
+
 	if plan.data.mint != accounts.mint || is_expired(plan.data.end_ts, now_ts) {
 		return Err("plan_expired_or_mint_mismatch");
 	}
+
 	use leptoskit_cloud::solana::find_associated_token_address;
 	use leptoskit_cloud::solana::find_plan;
 	use leptoskit_cloud::solana::find_subscription_authority;
 	use leptoskit_cloud::solana::find_subscription_delegation;
 	use leptoskit_cloud::solana::spl_token_program_id;
 	use leptoskit_cloud::solana::token_2022_program_id;
+
 	if ![spl_token_program_id(), token_2022_program_id()].contains(&accounts.token_program)
 		|| find_plan(&accounts.program_id, &plan.owner, plan.data.plan_id).map(|p| p.address)
 			!= Some(accounts.plan_pda)
@@ -442,26 +451,33 @@ fn verify_plan_and_delegation(
 	{
 		return Err("noncanonical_collection_accounts");
 	}
+
 	if !plan.data.pullers.contains(puller) {
 		return Err("signer_not_authorized_puller");
 	}
 
 	let raw_auth = fetched[4].as_ref().ok_or("authority_not_found_on_chain")?;
+
 	if raw_auth.owner != accounts.program_id {
 		return Err("authority_invalid_owner");
 	}
+
 	let authority = SubscriptionAuthorityAccount::decode(&raw_auth.data)
 		.map_err(|_| "authority_invalid_data")?;
+
 	if authority.user != accounts.subscriber || authority.token_mint != accounts.mint {
 		return Err("authority_mismatch");
 	}
 
 	let raw_sub = fetched[1].as_ref().ok_or("delegation_not_found_on_chain")?;
+
 	if raw_sub.owner != accounts.program_id {
 		return Err("delegation_invalid_owner");
 	}
+
 	let delegation = SubscriptionDelegationAccount::decode(&raw_sub.data)
 		.map_err(|_| "delegation_invalid_data")?;
+
 	if delegation.header.delegator != accounts.subscriber
 		|| delegation.header.delegatee != accounts.plan_pda
 		|| delegation.header.init_id != authority.init_id
@@ -479,11 +495,14 @@ fn verify_token_accounts(
 	fetched: &[Option<RpcAccount>],
 ) -> std::result::Result<SplTokenAccountSummary, &'static str> {
 	let raw_sub_ata = fetched[2].as_ref().ok_or("subscriber_ata_not_found")?;
+
 	if raw_sub_ata.owner != accounts.token_program {
 		return Err("subscriber_ata_invalid_owner");
 	}
+
 	let sub_token = SplTokenAccountSummary::decode(&raw_sub_ata.data)
 		.map_err(|_| "subscriber_ata_invalid_data")?;
+
 	if sub_token.state != SplTokenAccountState::Initialized
 		|| sub_token.owner != accounts.subscriber
 		|| sub_token.mint != accounts.mint
@@ -493,15 +512,20 @@ fn verify_token_accounts(
 	}
 
 	let destination = plan.collection_destination();
+
 	if accounts.treasury != destination {
 		return Err("treasury_not_in_plan_destinations");
 	}
+
 	let raw_treasury_ata = fetched[3].as_ref().ok_or("treasury_ata_not_found")?;
+
 	if raw_treasury_ata.owner != accounts.token_program {
 		return Err("treasury_ata_invalid_owner");
 	}
+
 	let treasury_token = SplTokenAccountSummary::decode(&raw_treasury_ata.data)
 		.map_err(|_| "treasury_ata_invalid_data")?;
+
 	if treasury_token.state != SplTokenAccountState::Initialized
 		|| treasury_token.mint != accounts.mint
 		|| treasury_token.owner != accounts.treasury
@@ -526,19 +550,24 @@ fn compute_verified_pull(
 		period_seconds: period_len as u64,
 		expiry: delegation.expires_at_ts,
 	};
+
 	if now_ts < allowance.period_start {
 		return Ok(Err("delegation_not_started"));
 	}
+
 	let advanced = allowance
 		.advance(now_ts)
 		.map_err(|error| anyhow::anyhow!("Schedule advance failed: {error}."))?;
 	let remaining_period_allowance = advanced.amount_per_period.saturating_sub(advanced.pulled);
+
 	if remaining_period_allowance == 0 {
 		return Ok(Err("period_allowance_exhausted"));
 	}
+
 	if sub_token.delegated_amount == 0 {
 		return Ok(Err("insufficient_delegated_allowance"));
 	}
+
 	if sub_token.amount == 0 {
 		return Ok(Err("insufficient_token_balance"));
 	}
@@ -556,6 +585,7 @@ fn compute_verified_pull(
 			.min(sub_token.delegated_amount)
 			.min(sub_token.amount),
 	);
+
 	if pull_amount == 0 {
 		return Ok(Err("nothing_pullable"));
 	}
@@ -589,6 +619,7 @@ fn process_collectible(
 			accounts.authority_pda,
 		],
 	)?;
+
 	if fetched.len() != 5 {
 		bail!("Solana RPC returned unexpected account batch length.");
 	}
@@ -598,10 +629,12 @@ fn process_collectible(
 			Ok(pair) => pair,
 			Err(reason) => return Ok(skip_result(item, reason)),
 		};
+
 	let sub_token = match verify_token_accounts(&accounts, &plan, &fetched) {
 		Ok(token) => token,
 		Err(reason) => return Ok(skip_result(item, reason)),
 	};
+
 	let pull = match compute_verified_pull(item, &delegation, &sub_token, now_ts)? {
 		Ok(pull) => pull,
 		Err(reason) => return Ok(skip_result(item, reason)),
@@ -745,6 +778,7 @@ fn call_solana_rpc(rpc_url: &url::Url, method: &str, params: &Value) -> Result<V
 	);
 	let parsed: Value = serde_json::from_str(&body)
 		.map_err(|_| anyhow::anyhow!("Solana RPC at {origin} returned invalid JSON."))?;
+
 	if let Some(error) = parsed.get("error")
 		&& !error.is_null()
 	{
@@ -783,11 +817,13 @@ fn get_multiple_accounts(
 		addresses.len()
 	);
 	let mut out = Vec::with_capacity(items.len());
+
 	for item in items {
 		if item.is_null() {
 			out.push(None);
 			continue;
 		}
+
 		let owner_str = item
 			.get("owner")
 			.and_then(Value::as_str)
@@ -805,16 +841,19 @@ fn get_multiple_accounts(
 		let encoded = data_tuple[0]
 			.as_str()
 			.context("Solana RPC account missing base64 payload.")?;
+
 		let data = BASE64
 			.decode(encoded)
 			.map_err(|_| anyhow::anyhow!("Solana RPC account contained invalid base64."))?;
 		out.push(Some(RpcAccount { owner, data }));
 	}
+
 	Ok(out)
 }
 
 fn wait_for_finality(rpc_url: &url::Url, signature: &str) -> Result<()> {
 	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+
 	loop {
 		let response = call_solana_rpc(
 			rpc_url,
@@ -824,15 +863,18 @@ fn wait_for_finality(rpc_url: &url::Url, signature: &str) -> Result<()> {
 		let status = response
 			.pointer("/value/0")
 			.context("RPC omitted signature status")?;
+
 		if !status.is_null() {
 			ensure!(
 				status.get("err").is_some_and(Value::is_null),
 				"Transaction {signature} failed on chain."
 			);
+
 			if status["confirmationStatus"] == "finalized" {
 				return Ok(());
 			}
 		}
+
 		ensure!(
 			std::time::Instant::now() < deadline,
 			"Transaction {signature} has not finalized."
@@ -894,6 +936,7 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 			if let Some(plan) = invite["plan"].as_str() {
 				let _ = write!(out, "\nGrants: {}", granted_for(plan, &invite["plan_days"]));
 			}
+
 			out
 		}
 		OperatorInviteCommand::List => {
@@ -903,6 +946,7 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 			if items.is_empty() {
 				return "No cloud invites.".to_owned();
 			}
+
 			let mut out = String::from("ID\tPREFIX\tUSES\tSTATUS\tEMAIL\tNOTE");
 			for item in items {
 				let id = item["id"].as_str().unwrap_or("?");
@@ -916,6 +960,7 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 				} else {
 					"active"
 				};
+
 				let email = item["email"].as_str().unwrap_or("-");
 				let note = item["note"].as_str().unwrap_or("");
 				let _ = write!(
@@ -927,6 +972,7 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 					printable(note)
 				);
 			}
+
 			out
 		}
 		OperatorInviteCommand::Revoke { .. } => {
@@ -961,6 +1007,7 @@ fn grant_line(grant: &Value) -> String {
 	} else {
 		"grant"
 	};
+
 	let ends = grant["expires_at"].as_str().unwrap_or("never");
 	let note = grant["note"].as_str().unwrap_or("");
 	format!(
@@ -1084,12 +1131,14 @@ fn format_collect(value: &Value) -> String {
 		 planned={planned} skipped={skipped}",
 		printable(puller)
 	);
+
 	if let Some(results) = value["results"].as_array() {
 		for entry in results {
 			let org = entry["organization_slug"].as_str().unwrap_or("?");
 			let status = entry["status"].as_str().unwrap_or("?");
 			let period = entry["billing_period"].as_str().unwrap_or("?");
 			let currency = printable(entry["currency"].as_str().unwrap_or("?"));
+
 			match status {
 				"collected" => {
 					let amount = entry["pull_amount_atomic"].as_u64().unwrap_or(0);
@@ -1127,5 +1176,6 @@ fn format_collect(value: &Value) -> String {
 			}
 		}
 	}
+
 	out
 }

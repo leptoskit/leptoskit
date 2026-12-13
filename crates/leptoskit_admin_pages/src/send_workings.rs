@@ -99,10 +99,12 @@ impl Walk {
 			Some(SendTarget::Recipients(people)) => Self::Named(people.len()),
 			Some(SendTarget::Topic(_)) => Self::Topics,
 			Some(SendTarget::Everyone) => Self::Registry,
+
 			Some(SendTarget::EveryoneExcept(text)) => match Condition::parse(text) {
 				Ok(_) => Self::AllBut,
 				Err(error) => Self::Refused(error.to_string()),
 			},
+
 			Some(SendTarget::Condition(text)) => match Condition::parse(text) {
 				Ok(condition) if condition.topic_anchored() => Self::Topics,
 				Ok(_) => Self::Registry,
@@ -141,11 +143,13 @@ fn drafting(bench: &Bench<'_>) -> bool {
 pub fn drawer(bench: &Bench<'_>) -> Drawer {
 	Drawer {
 		id: DRAWER.to_owned(),
+
 		title: if drafting(bench) {
 			"This draft, as the send it makes".to_owned()
 		} else {
 			"This send, as it was made".to_owned()
 		},
+
 		stations: vec![
 			write(bench),
 			address(bench),
@@ -180,6 +184,7 @@ fn write(bench: &Bench<'_>) -> Station {
 
 fn address(bench: &Bench<'_>) -> Station {
 	let walk = Walk::of(bench.target);
+
 	let why = match &walk {
 		Walk::Named(count) => {
 			format!(
@@ -243,6 +248,7 @@ fn checks(bench: &Bench<'_>) -> Vec<(Tone, String)> {
 
 	match bench.target {
 		None => checks.push((Tone::Warn, "`check_target`: no audience yet".to_owned())),
+
 		Some(target) => match leptoskit_notifications::check_target(target) {
 			Ok(()) => {
 				checks.push((Tone::Good, "`check_target`: the audience is one".to_owned()));
@@ -553,6 +559,7 @@ pub fn summary(bench: &Bench<'_>) -> Vec<(&'static str, String)> {
 	} else {
 		format!("“{}”", spec.title)
 	};
+
 	let options = match options_set(spec) {
 		0 => "no options".to_owned(),
 		1 => "1 option".to_owned(),
@@ -563,7 +570,9 @@ pub fn summary(bench: &Bench<'_>) -> Vec<(&'static str, String)> {
 	} else {
 		format!("`{}`", spec.category)
 	};
+
 	let walk = Walk::of(bench.target);
+
 	let address = match bench.target {
 		None => "no audience yet".to_owned(),
 		Some(SendTarget::Recipients(people)) => {
@@ -580,8 +589,10 @@ pub fn summary(bench: &Bench<'_>) -> Vec<(&'static str, String)> {
 			format!("everyone except a condition · {}", walk.short())
 		}
 	};
+
 	let checks = checks(bench);
 	let problems = checks.iter().filter(|(tone, _)| *tone == Tone::Bad).count();
+
 	let mut check = match problems {
 		0 if bench.target.is_some() => "passes `check_send`".to_owned(),
 		0 => "the message passes `check_spec`".to_owned(),
@@ -598,6 +609,7 @@ pub fn summary(bench: &Bench<'_>) -> Vec<(&'static str, String)> {
 		(_, Some(people)) => format!("1 `notification_sends` row · {}", batches(people)),
 		(_, None) => "1 `notification_sends` row · batches once counted".to_owned(),
 	};
+
 	let deliver = match bench.deliver {
 		Deliver::Launch { when, revision, .. } => {
 			format!("{} · revision {revision}, sent once", when.to_lowercase())
@@ -620,6 +632,7 @@ pub fn summary(bench: &Bench<'_>) -> Vec<(&'static str, String)> {
 pub fn when_of(spec: &SendSpec) -> String {
 	let wall =
 		|at: &chrono::DateTime<chrono::Utc>| at.format("%a %-d %b %Y at %H:%M UTC").to_string();
+
 	let shows = match (&spec.visible_at, &spec.local_time) {
 		(Some(at), _) => format!("Shows {}", wall(at)),
 		(None, Some(local)) => {

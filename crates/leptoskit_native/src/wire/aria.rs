@@ -28,6 +28,7 @@ const ROLE: u32 = 1 << 4;
 const LEVEL: u32 = 1 << 5;
 const POS_IN_SET: u32 = 1 << 6;
 const SET_SIZE: u32 = 1 << 7;
+
 const ORIENTATION: u32 = 1 << 8;
 const HIDDEN: u32 = 1 << 9;
 const BUSY: u32 = 1 << 10;
@@ -148,6 +149,7 @@ pub(super) fn write_packed_aria(out: &mut Vec<u8>, aria: &Aria) {
 			Current::Time => 6,
 		}),
 	);
+
 	put_code(out, &mut mask, MODAL, modal.map(u8::from));
 	put_code(out, &mut mask, REQUIRED, required.map(u8::from));
 	put_code(
@@ -208,6 +210,7 @@ pub(super) fn write_packed_aria(out: &mut Vec<u8>, aria: &Aria) {
 		mask |= TAB_INDEX;
 		out.extend_from_slice(&value.to_le_bytes());
 	}
+
 	if !extra.is_empty() {
 		mask |= EXTRA;
 		put_len(out, extra.len());
@@ -275,27 +278,35 @@ pub(super) fn read_packed_aria(cursor: &mut Cursor<'_>) -> Result<Aria, String> 
 	if has(LABELLED_BY) {
 		aria.labelled_by = cursor.strings()?;
 	}
+
 	if has(DESCRIPTION) {
 		aria.description = Some(cursor.string()?);
 	}
+
 	if has(DESCRIBED_BY) {
 		aria.described_by = cursor.strings()?;
 	}
+
 	if has(ROLE_DESCRIPTION) {
 		aria.role_description = Some(cursor.string()?);
 	}
+
 	if has(ROLE) {
 		aria.role = Role::from_wire(cursor.str()?);
 	}
+
 	if has(LEVEL) {
 		aria.level = Some(cursor.u32()?);
 	}
+
 	if has(POS_IN_SET) {
 		aria.pos_in_set = Some(cursor.u32()?);
 	}
+
 	if has(SET_SIZE) {
 		aria.set_size = Some(cursor.u32()?);
 	}
+
 	if has(ORIENTATION) {
 		aria.orientation = Some(match cursor.u8()? {
 			0 => Orientation::Horizontal,
@@ -303,24 +314,31 @@ pub(super) fn read_packed_aria(cursor: &mut Cursor<'_>) -> Result<Aria, String> 
 			other => return Err(format!("invalid aria orientation code {other}")),
 		});
 	}
+
 	if has(HIDDEN) {
 		aria.hidden = Some(cursor.bool()?);
 	}
+
 	if has(BUSY) {
 		aria.busy = Some(cursor.bool()?);
 	}
+
 	if has(CHECKED) {
 		aria.checked = Some(tristate(cursor)?);
 	}
+
 	if has(PRESSED) {
 		aria.pressed = Some(tristate(cursor)?);
 	}
+
 	if has(SELECTED) {
 		aria.selected = Some(cursor.bool()?);
 	}
+
 	if has(EXPANDED) {
 		aria.expanded = Some(cursor.bool()?);
 	}
+
 	if has(CURRENT) {
 		aria.current = Some(match cursor.u8()? {
 			0 => Current::False,
@@ -333,12 +351,15 @@ pub(super) fn read_packed_aria(cursor: &mut Cursor<'_>) -> Result<Aria, String> 
 			other => return Err(format!("invalid aria current code {other}")),
 		});
 	}
+
 	if has(MODAL) {
 		aria.modal = Some(cursor.bool()?);
 	}
+
 	if has(REQUIRED) {
 		aria.required = Some(cursor.bool()?);
 	}
+
 	if has(INVALID) {
 		aria.invalid = Some(match cursor.u8()? {
 			0 => Invalid::False,
@@ -348,12 +369,15 @@ pub(super) fn read_packed_aria(cursor: &mut Cursor<'_>) -> Result<Aria, String> 
 			other => return Err(format!("invalid aria invalid code {other}")),
 		});
 	}
+
 	if has(READ_ONLY) {
 		aria.read_only = Some(cursor.bool()?);
 	}
+
 	if has(MULTILINE) {
 		aria.multiline = Some(cursor.bool()?);
 	}
+
 	if has(HAS_POPUP) {
 		aria.has_popup = Some(match cursor.u8()? {
 			0 => HasPopup::False,
@@ -366,18 +390,23 @@ pub(super) fn read_packed_aria(cursor: &mut Cursor<'_>) -> Result<Aria, String> 
 			other => return Err(format!("invalid aria has_popup code {other}")),
 		});
 	}
+
 	if has(VALUE_NOW) {
 		aria.value_now = Some(cursor.f64()?);
 	}
+
 	if has(VALUE_MIN) {
 		aria.value_min = Some(cursor.f64()?);
 	}
+
 	if has(VALUE_MAX) {
 		aria.value_max = Some(cursor.f64()?);
 	}
+
 	if has(VALUE_TEXT) {
 		aria.value_text = Some(cursor.string()?);
 	}
+
 	if has(LIVE) {
 		aria.live = Some(match cursor.u8()? {
 			0 => Live::Off,
@@ -386,24 +415,30 @@ pub(super) fn read_packed_aria(cursor: &mut Cursor<'_>) -> Result<Aria, String> 
 			other => return Err(format!("invalid aria live code {other}")),
 		});
 	}
+
 	if has(ATOMIC) {
 		aria.atomic = Some(cursor.bool()?);
 	}
+
 	if has(LIVE_TEXT) {
 		aria.live_text = Some(cursor.string()?);
 	}
+
 	if has(CONTROLS) {
 		aria.controls = cursor.strings()?;
 	}
+
 	if has(TAB_INDEX) {
 		aria.tab_index = Some(cursor.u32()?.cast_signed());
 	}
+
 	if has(EXTRA) {
 		let len = cursor.u32()? as usize;
 		// Each entry takes at least its two lengths' eight bytes.
 		if len > cursor.rest().len() / 8 {
 			return Err("binary wire payload truncated".to_owned());
 		}
+
 		let mut extra = BTreeMap::new();
 
 		for _ in 0..len {

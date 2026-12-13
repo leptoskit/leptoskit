@@ -332,9 +332,11 @@ impl Asset {
 			let theta = tex_v * PI;
 			let sin_t = theta.sin();
 			let cos_t = theta.cos();
+
 			for seg in 0..=segs {
 				let tex_u = seg as f32 / segs as f32;
 				let phi = tex_u * TAU;
+
 				let norm = Vec3::new(sin_t * phi.cos(), cos_t, sin_t * phi.sin());
 				positions.push(norm * rad);
 				normals.push(norm);
@@ -343,6 +345,7 @@ impl Asset {
 		}
 
 		let stride = segs + 1;
+
 		for ring in 0..rings {
 			for seg in 0..segs {
 				let i0 = ring * stride + seg;
@@ -456,16 +459,19 @@ impl Asset {
 		for iz in 0..=subs {
 			let tex_v = iz as f32 / subs as f32;
 			let pos_z = (tex_v - 0.5) * depth_m;
+
 			for ix in 0..=subs {
 				let tex_u = ix as f32 / subs as f32;
 				let pos_x = (tex_u - 0.5) * width_m;
 				positions.push(Vec3::new(pos_x, 0.0, pos_z));
 				normals.push(Vec3::Y);
+
 				uvs.push(Vec2::new(tex_u, tex_v));
 			}
 		}
 
 		let stride = subs + 1;
+
 		for iz in 0..subs {
 			for ix in 0..subs {
 				let i0 = iz * stride + ix;
@@ -512,9 +518,11 @@ impl Asset {
 			normals.push(n);
 			uvs.push(Vec2::new(u, 1.0));
 			positions.push(Vec3::new(cos_p * rt, half_h, sin_p * rt));
+
 			normals.push(n);
 			uvs.push(Vec2::new(u, 0.0));
 		}
+
 		for seg in 0..segs {
 			let b0 = seg * 2;
 			let t0 = b0 + 1;
@@ -529,13 +537,16 @@ impl Asset {
 			positions.push(Vec3::new(0.0, half_h, 0.0));
 			normals.push(Vec3::Y);
 			uvs.push(Vec2::splat(0.5));
+
 			for seg in 0..=segs {
 				let phi = seg as f32 / segs as f32 * TAU;
 				let (sin_p, cos_p) = phi.sin_cos();
 				positions.push(Vec3::new(cos_p * rt, half_h, sin_p * rt));
+
 				normals.push(Vec3::Y);
 				uvs.push(Vec2::new(0.5 + 0.5 * cos_p, 0.5 + 0.5 * sin_p));
 			}
+
 			for seg in 0..segs {
 				indices.extend_from_slice(&[center, center + 1 + seg + 1, center + 1 + seg]);
 			}
@@ -547,13 +558,16 @@ impl Asset {
 			positions.push(Vec3::new(0.0, -half_h, 0.0));
 			normals.push(Vec3::NEG_Y);
 			uvs.push(Vec2::splat(0.5));
+
 			for seg in 0..=segs {
 				let phi = seg as f32 / segs as f32 * TAU;
 				let (sin_p, cos_p) = phi.sin_cos();
 				positions.push(Vec3::new(cos_p * rb, -half_h, sin_p * rb));
+
 				normals.push(Vec3::NEG_Y);
 				uvs.push(Vec2::new(0.5 + 0.5 * cos_p, 0.5 - 0.5 * sin_p));
 			}
+
 			for seg in 0..segs {
 				indices.extend_from_slice(&[center, center + 1 + seg, center + 1 + seg + 1]);
 			}
@@ -590,9 +604,12 @@ impl Asset {
 				let frac = (ring - hemi - 1) as f32 / hemi as f32;
 				(PI * 0.5 + frac * (PI * 0.5), -hh)
 			};
+
 			let sin_t = theta.sin();
 			let cos_t = theta.cos();
+
 			let tex_v = ring as f32 / total_rings as f32;
+
 			for seg in 0..=segs {
 				let tex_u = seg as f32 / segs as f32;
 				let phi = tex_u * TAU;
@@ -604,6 +621,7 @@ impl Asset {
 		}
 
 		let stride = segs + 1;
+
 		for ring in 0..total_rings {
 			for seg in 0..segs {
 				let i0 = ring * stride + seg;
@@ -641,10 +659,12 @@ impl Asset {
 			let phi = u * TAU;
 			let (sin_p, cos_p) = phi.sin_cos();
 			let center = Vec3::new(cos_p * maj_r, 0.0, sin_p * maj_r);
+
 			for j in 0..=min_s {
 				let v = j as f32 / min_s as f32;
 				let theta = v * TAU;
 				let (sin_t, cos_t) = theta.sin_cos();
+
 				let n = Vec3::new(cos_p * cos_t, sin_t, sin_p * cos_t);
 				positions.push(center + n * min_r);
 				normals.push(n);
@@ -653,6 +673,7 @@ impl Asset {
 		}
 
 		let stride = min_s + 1;
+
 		for i in 0..maj_s {
 			for j in 0..min_s {
 				let a = i * stride + j;
@@ -710,6 +731,7 @@ impl Asset {
 		} else {
 			(1, 1, vec![255, 255, 255, 255])
 		};
+
 		asset.images.push(crate::asset::Image {
 			width: img_w,
 			height: img_h,
@@ -755,6 +777,7 @@ impl Asset {
 				let start = prim.first_index as usize;
 				let end = start + prim.index_count as usize;
 				let base = prim.base_vertex as usize;
+
 				for &[i0, i1, i2] in target.indices[start..end].as_chunks::<3>().0 {
 					let tri = [
 						&target.vertices[base + i0 as usize],
@@ -762,17 +785,20 @@ impl Asset {
 						&target.vertices[base + i2 as usize],
 					];
 					let poly = clip_triangle_to_unit_box(tri, world_to_decal);
+
 					if poly.len() < 3 {
 						continue;
 					}
 
 					let base_out = positions.len() as u32;
+
 					for (local_p, world_n) in &poly {
 						let world_p = decal_to_world.transform_point3(*local_p) + *world_n * bias;
 						positions.push(world_p);
 						normals.push(*world_n);
 						uvs.push(Vec2::new(local_p.x * 0.5 + 0.5, 0.5 - local_p.y * 0.5));
 					}
+
 					for k in 1..poly.len() - 1 {
 						indices.extend_from_slice(&[
 							base_out,
@@ -807,14 +833,18 @@ fn clip_triangle_to_unit_box(tri: [&Vertex; 3], world_to_decal: Mat4) -> Vec<(Ve
 
 	for axis in 0..3 {
 		poly = clip_poly_plane(&poly, axis, -1.0, true);
+
 		if poly.len() < 3 {
 			return Vec::new();
 		}
+
 		poly = clip_poly_plane(&poly, axis, 1.0, false);
+
 		if poly.len() < 3 {
 			return Vec::new();
 		}
 	}
+
 	poly
 }
 
@@ -833,14 +863,17 @@ fn clip_poly_plane(
 	};
 	let mut out = Vec::with_capacity(poly.len() + 2);
 	let count = poly.len();
+
 	for idx in 0..count {
 		let start = poly[idx];
 		let end = poly[(idx + 1) % count];
 		let start_in = inside(start.0);
 		let end_in = inside(end.0);
+
 		if start_in {
 			out.push(start);
 		}
+
 		if start_in != end_in {
 			let denom = end.0[axis] - start.0[axis];
 			let frac = if denom.abs() > 1.0e-8 {
@@ -848,11 +881,13 @@ fn clip_poly_plane(
 			} else {
 				0.5
 			};
+
 			let pos = start.0.lerp(end.0, frac);
 			let norm = start.1.lerp(end.1, frac).normalize_or(Vec3::Y);
 			out.push((pos, norm));
 		}
 	}
+
 	out
 }
 
@@ -873,9 +908,11 @@ mod tests {
 			Asset::capsule(0.5, 1.0, 16, 6, mat.clone()),
 			Asset::torus(1.0, 0.3, 16, 12, mat),
 		];
+
 		for asset in &assets {
 			assert!(asset.vertex_count() > 0);
 			assert!(asset.triangle_count() > 0);
+
 			if asset.triangle_count() >= 32 {
 				assert!(!asset.meshes[0].primitives[0].bvh.is_empty());
 			}
@@ -898,11 +935,13 @@ mod tests {
 				.alpha_blend(),
 		);
 		assert!(decal.triangle_count() >= 2);
+
 		for v in &decal.vertices {
 			assert!(v.position[0].abs() <= 0.51);
 			assert!(v.position[2].abs() <= 0.51);
 			assert!((v.position[1] - 0.005).abs() < 1.0e-4);
 			assert!((0.0..=1.0).contains(&v.uv[0]));
+
 			assert!((0.0..=1.0).contains(&v.uv[1]));
 		}
 	}

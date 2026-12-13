@@ -104,8 +104,10 @@ pub(crate) async fn process(
 	// aliases its identity entries name: a batch with only `$identify`
 	// still needs the anonymous id's person to merge it.
 	let mut needed: Vec<String> = Vec::new();
+
 	for row in rows {
 		needed.push(row.distinct_id.clone());
+
 		if let Some(properties) = identity_properties(row) {
 			for key in ["$anon_distinct_id", "alias"] {
 				if let Some(id) = properties.get(key).and_then(Json::as_str) {
@@ -114,13 +116,16 @@ pub(crate) async fn process(
 			}
 		}
 	}
+
 	needed.sort();
 	needed.dedup();
 	persons.load(tx, dialect, &needed).await?;
 
 	let mut person_ids = Vec::with_capacity(rows.len());
+
 	for row in rows {
 		let properties = identity_properties(row);
+
 		let person = match row.name.as_str() {
 			"$identify" => persons.identify(row, properties.as_ref()),
 			"$create_alias" => persons.alias(row, properties.as_ref()),
@@ -129,9 +134,11 @@ pub(crate) async fn process(
 				creates_person(profiles, properties.as_ref()),
 			),
 		};
+
 		if let Some(person) = person {
 			persons.apply_changes(person, properties.as_ref(), row.timestamp);
 		}
+
 		person_ids.push(person);
 	}
 
@@ -221,6 +228,7 @@ impl Persons {
 		if self.profiles == PersonProfiles::Never || ids.is_empty() {
 			return Ok(());
 		}
+
 		let mut wanted: Vec<&str> = ids
 			.iter()
 			.map(String::as_str)
@@ -228,6 +236,7 @@ impl Persons {
 			.collect();
 		wanted.sort_unstable();
 		wanted.dedup();
+
 		for chunk in wanted.chunks(super::ingest::ROWS_PER_STATEMENT) {
 			let sql = format!(
 				"SELECT \"distinct_id\", \"person_id\" FROM \"person_distinct_ids\" WHERE \
@@ -244,6 +253,7 @@ impl Persons {
 				})
 				.await
 				.map_err(|error| error.to_string())?;
+
 			for pair in rows {
 				let (Some(Value::Text(distinct_id)), Some(id)) = (pair.first(), pair.get(1)) else {
 					continue;
@@ -255,9 +265,11 @@ impl Persons {
 				self.mappings.insert(distinct_id.clone(), person);
 			}
 		}
+
 		let mut wanted: Vec<Uuid> = self.mappings.values().copied().collect();
 		wanted.sort();
 		wanted.dedup();
+
 		for chunk in wanted.chunks(super::ingest::ROWS_PER_STATEMENT) {
 			let sql = format!(
 				"SELECT \"id\", \"properties\", \"properties_updated_at\", \"created_at\", \
@@ -271,6 +283,7 @@ impl Persons {
 				})
 				.await
 				.map_err(|error| error.to_string())?;
+
 			for row in rows {
 				let (Some(id), Some(properties), Some(updated_at), Some(created_at)) =
 					(row.first(), row.get(1), row.get(2), row.get(3))
@@ -288,10 +301,12 @@ impl Persons {
 					continue;
 				};
 				let is_identified = matches!(row.get(4), Some(Value::Bool(true) | Value::Int(1)));
+
 				let version = match row.get(5) {
 					Some(Value::Int(version)) => *version,
 					_ => 1,
 				};
+
 				self.states.insert(
 					id,
 					PersonState {
@@ -307,6 +322,7 @@ impl Persons {
 				);
 			}
 		}
+
 		Ok(())
 	}
 
@@ -316,15 +332,19 @@ impl Persons {
 		if self.profiles == PersonProfiles::Never || is_placeholder(distinct_id) {
 			return None;
 		}
+
 		if let Some(person) = self.mappings.get(distinct_id) {
 			return Some(*person);
 		}
+
 		if !create {
 			return None;
 		}
+
 		let person = Uuid::new_v4();
 		self.states
 			.insert(person, PersonState::new(person, self.now));
+
 		self.mappings.insert(distinct_id.to_owned(), person);
 		Some(person)
 	}
@@ -337,6 +357,7 @@ impl Persons {
 		let anon = properties
 			.as_ref()
 			.and_then(|properties| properties.get("$anon_distinct_id").and_then(Json::as_str));
+
 		if let Some(anon) = anon
 			&& anon != row.distinct_id
 		{
@@ -353,6 +374,7 @@ impl Persons {
 			.as_ref()
 			.and_then(|properties| properties.get("alias"))
 			.and_then(Json::as_str);
+
 		if let Some(alias) = alias
 			&& alias != row.distinct_id
 		{
@@ -368,17 +390,21 @@ impl Persons {
 		if is_placeholder(from_id) {
 			return;
 		}
+
 		let Some(from) = self.mappings.get(from_id).copied() else {
 			// The anonymous id has no person (perhaps nothing was stored
 			// under it): record it as another id of the person, so later
 			// events under it attach. There's nothing to move: its events,
 			// if any, have no person.
 			self.mappings.insert(from_id.to_owned(), to);
+
 			return;
 		};
+
 		if from == to {
 			return;
 		}
+
 		let both_identified = self
 			.states
 			.get(&from)
@@ -387,32 +413,40 @@ impl Persons {
 				.states
 				.get(&to)
 				.is_some_and(|state| state.is_identified);
+
 		if both_identified {
 			self.warnings.push(Warning {
 				reason: "merge_refused".into(),
 				count: 1,
 				detail: format!("{entry} would merge two identified persons: {from_id}"),
 			});
+
 			return;
 		}
+
 		let from_state = self.states.remove(&from);
 		let to_state = self.states.get_mut(&to);
+
 		if let (Some(from_state), Some(to_state)) = (from_state, to_state) {
 			for (key, value) in object(&from_state.properties) {
 				let from_seen = from_state.updated_at.get(&key);
 				let to_seen = to_state.updated_at.get(&key);
+
 				if to_seen.is_none()
 					|| from_seen
 						.is_some_and(|from| from.as_str() > to_seen.expect("checked").as_str())
 				{
 					to_state.properties[&key] = value;
+
 					if let Some(seen) = from_seen {
 						to_state.updated_at.insert(key.clone(), seen.clone());
 					}
 				}
 			}
+
 			to_state.changed = true;
 		}
+
 		// Anything pointing at the absorbed person points at the survivor
 		// now, including ids this batch resolved earlier.
 		for person in self.mappings.values_mut() {
@@ -420,6 +454,7 @@ impl Persons {
 				*person = to;
 			}
 		}
+
 		self.states.remove(&from);
 		self.moved.push((from, to));
 	}
@@ -443,13 +478,16 @@ impl Persons {
 			return;
 		};
 		let when = stamp(timestamp);
+
 		for (key, value) in object_of(properties, "$set") {
 			if newer(&state.updated_at, &key, &when) {
 				state.properties[&key] = value;
+
 				state.updated_at.insert(key, when.clone());
 				state.changed = true;
 			}
 		}
+
 		for (key, value) in object_of(properties, "$set_once") {
 			if !state
 				.properties
@@ -461,6 +499,7 @@ impl Persons {
 				state.changed = true;
 			}
 		}
+
 		for key in properties
 			.get("$unset")
 			.and_then(Json::as_array)
@@ -472,6 +511,7 @@ impl Persons {
 				if let Some(object) = state.properties.as_object_mut() {
 					object.remove(key);
 				}
+
 				state.updated_at.remove(key);
 				state.changed = true;
 			}
@@ -497,6 +537,7 @@ impl Persons {
 		if dialect != Dialect::Postgres {
 			return Ok(());
 		}
+
 		let mut locks: Vec<Uuid> = self
 			.moved
 			.iter()
@@ -504,6 +545,7 @@ impl Persons {
 			.collect();
 		locks.sort();
 		locks.dedup();
+
 		for id in locks {
 			tx.execute(Statement {
 				sql: "SELECT pg_advisory_xact_lock($1)".into(),
@@ -514,6 +556,7 @@ impl Persons {
 			.await
 			.map_err(|error| error.to_string())?;
 		}
+
 		Ok(())
 	}
 
@@ -525,6 +568,7 @@ impl Persons {
 		dialect: Dialect,
 	) -> Result<Vec<(String, Uuid)>, String> {
 		let mut overrides: Vec<(String, Uuid)> = Vec::new();
+
 		for (from, to) in &self.moved {
 			let rows = tx
 				.fetch(Statement {
@@ -537,12 +581,14 @@ impl Persons {
 				})
 				.await
 				.map_err(|error| error.to_string())?;
+
 			for row in rows {
 				if let Some(Value::Text(distinct_id)) = row.first() {
 					overrides.push((distinct_id.clone(), *to));
 				}
 			}
 		}
+
 		Ok(overrides)
 	}
 
@@ -551,6 +597,7 @@ impl Persons {
 		let mut living: Vec<&PersonState> =
 			self.states.values().filter(|state| state.changed).collect();
 		living.sort_by_key(|state| state.id);
+
 		for chunk in living.chunks(super::ingest::ROWS_PER_STATEMENT) {
 			let mut insert = Insert::new(
 				dialect,
@@ -564,6 +611,7 @@ impl Persons {
 					"version",
 				],
 			);
+
 			for state in chunk {
 				insert.row(vec![
 					Value::Uuid(state.id),
@@ -574,7 +622,9 @@ impl Persons {
 					Value::Int(state.version.max(1)),
 				]);
 			}
+
 			let mut statement = insert.finish();
+
 			statement.sql.push_str(
 				" ON CONFLICT (\"id\") DO UPDATE SET \"properties\" = excluded.\"properties\", \
 				 \"properties_updated_at\" = excluded.\"properties_updated_at\", \
@@ -585,6 +635,7 @@ impl Persons {
 				.await
 				.map_err(|error| error.to_string())?;
 		}
+
 		Ok(())
 	}
 
@@ -595,6 +646,7 @@ impl Persons {
 			.iter()
 			.map(|(from, _)| Value::Uuid(*from))
 			.collect();
+
 		for chunk in absorbed.chunks(super::ingest::ROWS_PER_STATEMENT) {
 			tx.execute(Statement {
 				sql: format!(
@@ -606,6 +658,7 @@ impl Persons {
 			.await
 			.map_err(|error| error.to_string())?;
 		}
+
 		Ok(())
 	}
 
@@ -623,6 +676,7 @@ impl Persons {
 				"person_overrides",
 				&["distinct_id", "person_id", "created_at"],
 			);
+
 			for (distinct_id, person) in chunk {
 				insert.row(vec![
 					Value::Text(distinct_id.clone()),
@@ -630,6 +684,7 @@ impl Persons {
 					Value::Timestamp(self.now),
 				]);
 			}
+
 			let mut statement = insert.finish();
 			statement.sql.push_str(
 				" ON CONFLICT (\"distinct_id\") DO UPDATE SET \"person_id\" = \
@@ -639,6 +694,7 @@ impl Persons {
 				.await
 				.map_err(|error| error.to_string())?;
 		}
+
 		Ok(())
 	}
 
@@ -658,6 +714,7 @@ impl Persons {
 			.await
 			.map_err(|error| error.to_string())?;
 		}
+
 		Ok(())
 	}
 
@@ -669,12 +726,14 @@ impl Persons {
 			.filter(|(distinct_id, _)| !self.loaded.contains(*distinct_id))
 			.collect();
 		new_ids.sort_by(|a, b| a.0.cmp(b.0));
+
 		for chunk in new_ids.chunks(super::ingest::ROWS_PER_STATEMENT) {
 			let mut insert = Insert::new(
 				dialect,
 				"person_distinct_ids",
 				&["distinct_id", "person_id", "created_at"],
 			);
+
 			for (distinct_id, person) in chunk {
 				insert.row(vec![
 					Value::Text((*distinct_id).clone()),
@@ -682,10 +741,12 @@ impl Persons {
 					Value::Timestamp(self.now),
 				]);
 			}
+
 			tx.execute(insert.on_conflict_do_nothing("distinct_id"))
 				.await
 				.map_err(|error| error.to_string())?;
 		}
+
 		Ok(())
 	}
 }

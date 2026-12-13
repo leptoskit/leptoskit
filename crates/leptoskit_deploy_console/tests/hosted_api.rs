@@ -222,6 +222,7 @@ async fn accounts_install_plans_only_after_entitlement_and_within_plan_limits() 
 	assert_eq!(account["status"], "inactive");
 	assert_eq!(account["plan"], "control");
 	assert_eq!(account["installations"].as_array().unwrap().len(), 0);
+
 	let install = |project: &str, environment: &str, ownership: &str| {
 		json!({
 			"project":project,
@@ -429,6 +430,7 @@ async fn pairing_is_single_use_and_workers_only_finish_their_own_project() {
 		.0,
 		StatusCode::UNAUTHORIZED
 	);
+
 	let code = host.accounts().pairing("alice", "notes").unwrap();
 	let (status, paired) = call(
 		&app,
@@ -670,6 +672,7 @@ async fn expired_pairing_grants_and_missing_installations_are_rejected() {
 	assert!(host.accounts().view("missing").is_err());
 	assert!(host.accounts().rotate("missing").is_err());
 	assert!(host.accounts().enable_managed("missing", true).is_err());
+
 	assert!(host.accounts().create("invalid/id", "cus_bad").is_err());
 	assert!(host.accounts().create("third", "invalid").is_err());
 	assert!(host.accounts().create("alice", "cus_other").is_err());
@@ -786,6 +789,7 @@ async fn billing_endpoints_degrade_without_configuration_and_reject_bad_webhooks
 		.0,
 		StatusCode::BAD_REQUEST
 	);
+
 	assert_eq!(
 		deliver(
 			&app,
@@ -873,6 +877,7 @@ async fn state_endpoint_accepts_basic_and_bearer_credentials() {
 		basic(&format!("ignored:{worker}")).parse().unwrap(),
 	);
 	assert_eq!(send(&app, attempt).await.0, StatusCode::NOT_FOUND);
+
 	assert_eq!(
 		call(
 			&app,
@@ -1172,6 +1177,7 @@ async fn proxy_enforces_tenant_tokens_and_operation_policy() {
 	assert_eq!(status, StatusCode::OK);
 	let agent = issued["key"].as_str().unwrap();
 	assert!(agent.starts_with("alice."));
+
 	assert_eq!(
 		call(&app, "GET", "/api/v1/overview", Some(agent), None)
 			.await
@@ -1416,6 +1422,7 @@ async fn claims_finish_operations_when_the_subscription_or_capacity_changed() {
 	)
 	.await;
 	assert!(!job.is_null());
+
 	activate(&billing, &host, "alice", "active", "price_team");
 	host.accounts().enable_managed("alice", true).unwrap();
 	let revision = revision(&app, &alice, "managed").await;
@@ -1512,6 +1519,7 @@ async fn operator_reconciliation_requires_a_stopped_worker() {
 		host.interrupt("alice", operation["id"].as_str().unwrap())
 			.is_err()
 	);
+
 	assert!(host.backup(&dir.path().join("cloud")).is_err());
 	assert!(
 		Hosted::open(

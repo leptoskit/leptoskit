@@ -26,6 +26,7 @@ impl StyleMap {
 	pub fn set(&mut self, property: impl Into<String>, value: impl Into<String>) {
 		let property = property.into();
 		let value = value.into();
+
 		if let Some(existing) = self.entries.iter_mut().find(|(key, _)| key == &property) {
 			existing.1 = value;
 		} else {
@@ -36,6 +37,7 @@ impl StyleMap {
 	/// Sets `property` only if it is not already present.
 	pub fn set_default(&mut self, property: impl Into<String>, value: impl Into<String>) {
 		let property = property.into();
+
 		if !self.contains(&property) {
 			self.entries.push((property, value.into()));
 		}
@@ -92,6 +94,7 @@ impl StyleMap {
 	pub fn split_padding(&self) -> (Self, Self) {
 		let mut non_padding = Self::new();
 		let mut padding = Self::new();
+
 		for (key, value) in &self.entries {
 			if key.starts_with("padding") {
 				padding.set(key.clone(), value.clone());
@@ -99,6 +102,7 @@ impl StyleMap {
 				non_padding.set(key.clone(), value.clone());
 			}
 		}
+
 		(non_padding, padding)
 	}
 
@@ -106,12 +110,15 @@ impl StyleMap {
 	#[must_use]
 	pub fn to_css(&self) -> String {
 		let mut out = String::new();
+
 		for (index, (key, value)) in self.entries.iter().enumerate() {
 			if index > 0 {
 				out.push(';');
 			}
+
 			let _ = write!(out, "{key}:{value}");
 		}
+
 		out
 	}
 
@@ -120,14 +127,17 @@ impl StyleMap {
 	#[must_use]
 	pub fn to_important_css(&self) -> String {
 		let mut out = String::new();
+
 		for (key, value) in &self.entries {
 			let trimmed = value.trim();
+
 			if trimmed.ends_with("!important") {
 				let _ = write!(out, "{key}:{trimmed};");
 			} else {
 				let _ = write!(out, "{key}:{trimmed} !important;");
 			}
 		}
+
 		out
 	}
 }
@@ -146,6 +156,7 @@ pub struct ParsedPadding {
 #[must_use]
 pub fn parse_padding(styles: &StyleMap) -> ParsedPadding {
 	let mut result = ParsedPadding::default();
+
 	for (key, value) in styles.iter() {
 		match key {
 			"padding" => {
@@ -202,6 +213,7 @@ pub fn parse_padding(styles: &StyleMap) -> ParsedPadding {
 			_ => {}
 		}
 	}
+
 	result
 }
 
@@ -209,21 +221,27 @@ pub fn parse_padding(styles: &StyleMap) -> ParsedPadding {
 #[must_use]
 pub fn parse_length_px(raw: &str) -> Option<f64> {
 	let value = raw.trim();
+
 	if value == "0" {
 		return Some(0.0);
 	}
+
 	if let Some(num) = value.strip_suffix("px") {
 		return num.trim().parse::<f64>().ok();
 	}
+
 	if let Some(num) = value.strip_suffix("rem") {
 		return num.trim().parse::<f64>().ok().map(|n| n * 16.0);
 	}
+
 	if let Some(num) = value.strip_suffix("em") {
 		return num.trim().parse::<f64>().ok().map(|n| n * 16.0);
 	}
+
 	if let Some(num) = value.strip_suffix("pt") {
 		return num.trim().parse::<f64>().ok().map(|n| n * (4.0 / 3.0));
 	}
+
 	None
 }
 
@@ -238,6 +256,7 @@ pub fn px_to_pt(px: f64) -> f64 {
 #[must_use]
 pub fn format_number(value: f64) -> String {
 	let rounded = (value * 100.0).round() / 100.0;
+
 	if (rounded - rounded.trunc()).abs() < f64::EPSILON {
 		format!("{}", rounded as i64)
 	} else {

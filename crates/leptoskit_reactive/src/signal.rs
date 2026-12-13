@@ -72,6 +72,7 @@ impl ReactiveNode for TriggerInner {
 
 	fn mark_subscribers_check(&self) {
 		let subs = self.subscribers.lock().snapshot_live();
+
 		for sub in subs {
 			sub.mark_check();
 		}
@@ -172,9 +173,11 @@ impl Notify for ArcTrigger {
 			None,
 		);
 		let subs = self.inner.subscribers.lock().snapshot_live();
+
 		for sub in subs {
 			sub.mark_dirty();
 		}
+
 		graph::finish_write_tx(should_flush);
 	}
 }
@@ -248,9 +251,11 @@ impl Notify for Trigger {
 		observer::emit_set(inner.id, tx, caller);
 		flight_recorder::record(FlightEventKind::SignalSet, tx, Some(inner.id), caller, None);
 		let subs = inner.subscribers.lock().snapshot_live();
+
 		for sub in subs {
 			sub.mark_dirty();
 		}
+
 		graph::finish_write_tx(should_flush);
 	}
 }
@@ -292,9 +297,11 @@ impl<T: Send + Sync + 'static> SignalInner<T> {
 		observer::emit_set(self.id, tx, caller);
 		flight_recorder::record(FlightEventKind::SignalSet, tx, Some(self.id), caller, None);
 		let subs = self.subscribers.lock().snapshot_live();
+
 		for sub in subs {
 			sub.mark_dirty();
 		}
+
 		graph::finish_write_tx(should_flush);
 	}
 }
@@ -318,6 +325,7 @@ impl<T: Send + Sync + 'static> ReactiveNode for SignalInner<T> {
 
 	fn mark_subscribers_check(&self) {
 		let subs = self.subscribers.lock().snapshot_live();
+
 		for sub in subs {
 			sub.mark_check();
 		}
@@ -548,9 +556,11 @@ impl<T: Send + Sync + 'static> Update for ArcRwSignal<T> {
 			let mut guard = self.inner.value.write();
 			fun(&mut *guard)
 		};
+
 		if changed {
 			self.inner.notify_write(caller_location());
 		}
+
 		changed
 	}
 }
@@ -752,9 +762,11 @@ impl<T: Send + Sync + 'static> Update for ArcWriteSignal<T> {
 			let mut guard = self.inner.value.write();
 			fun(&mut *guard)
 		};
+
 		if changed {
 			self.inner.notify_write(caller_location());
 		}
+
 		changed
 	}
 }
@@ -1031,9 +1043,11 @@ impl<T: Send + Sync + 'static> Update for RwSignal<T> {
 			let mut guard = inner.value.write();
 			fun(&mut *guard)
 		};
+
 		if changed {
 			inner.notify_write(caller_location());
 		}
+
 		changed
 	}
 }
@@ -1338,9 +1352,11 @@ impl<T: Send + Sync + 'static> Update for WriteSignal<T> {
 			let mut guard = inner.value.write();
 			fun(&mut *guard)
 		};
+
 		if changed {
 			inner.notify_write(caller_location());
 		}
+
 		changed
 	}
 }

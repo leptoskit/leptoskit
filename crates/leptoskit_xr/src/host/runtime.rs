@@ -192,14 +192,18 @@ impl XrRuntime {
 
 				true
 			}
+
 			Running::Suspended(Some(_)) if !allowed => {
 				session.running = Running::Suspended(None);
 				false
 			}
+
 			Running::Recorded if allowed => state.resume(Begin::Start),
+
 			Running::Suspended(retry) if allowed && retry.is_none_or(|at| Instant::now() >= at) => {
 				state.resume(Begin::Resume)
 			}
+
 			_ => false,
 		}
 	}
@@ -283,6 +287,7 @@ impl XrRuntime {
 			);
 			(info, false, Running::Recorded)
 		};
+
 		state.generation += 1;
 		state.session = Some(Session {
 			generation: state.generation,
@@ -318,9 +323,11 @@ impl XrRuntime {
 
 		match &state.session {
 			None => return Err(Error::Unavailable),
+
 			Some(session) if session.config.mode != config.mode => {
 				return Err(Error::InvalidArgument);
 			}
+
 			Some(_) => {}
 		}
 
@@ -329,6 +336,7 @@ impl XrRuntime {
 			let session = state.session.as_mut().ok_or(Error::Unavailable)?;
 			session.config = config;
 			log::info!(target: &target(), "the session is suspended: recorded {config:?}");
+
 			return Ok(session.info);
 		}
 
@@ -482,6 +490,7 @@ impl XrRuntime {
 			}
 			None => state.backend.hit_test(request, &frame),
 		};
+
 		// Hit tests use the latest host frame, which may be newer than the
 		// guest's frame. Report the source of the picture actually hit.
 		if frame.depth_source == DepthSource::Estimated {
@@ -737,6 +746,7 @@ fn begin(
 		Begin::Configure => state.backend.configure(config, asked)?,
 		Begin::Resume => state.backend.resume(config, asked)?,
 	};
+
 	let estimate_depth = estimating
 		&& !started.features.contains(Features::DEPTH)
 		&& started.features.contains(Features::CAMERA_IMAGE);
@@ -889,6 +899,7 @@ impl Future for Settled {
 					return Poll::Ready(Ok(session.info));
 				}
 			}
+
 			_ => {
 				return Poll::Ready(Err(match state.failed {
 					Some((generation, error)) if Some(generation) == self.generation => error,

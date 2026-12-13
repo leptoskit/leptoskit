@@ -77,11 +77,13 @@ impl Cluster {
 		profile
 			.validate()
 			.map_err(|error| RuntimeError::Other(error.to_string()))?;
+
 		if deadline.is_zero() {
 			return Err(RuntimeError::Other(
 				"operation deadline must be positive".to_owned(),
 			));
 		}
+
 		Ok(Self {
 			client,
 			profile,
@@ -99,6 +101,7 @@ impl Cluster {
 	pub fn with_egress_metrics_url(mut self, url: impl Into<String>) -> Self {
 		let url = url.into();
 		let trimmed = url.trim();
+
 		if trimmed.is_empty() {
 			self.egress_metrics_url = None;
 			self.egress_http = None;
@@ -111,6 +114,7 @@ impl Cluster {
 				.build()
 				.ok();
 		}
+
 		self
 	}
 
@@ -172,12 +176,14 @@ impl Cluster {
 			.map_err(|error| RuntimeError::Other(error.to_string()))?;
 		let namespace = spec.environment.namespace();
 		let mut desired = BTreeSet::new();
+
 		for object in &objects {
 			let value = serde_json::to_value(object)
 				.map_err(|_| RuntimeError::Other("cannot serialize manifest".to_owned()))?;
 			let name = object
 				.name()
 				.ok_or_else(|| RuntimeError::Other("manifest has no name".to_owned()))?;
+
 			if object.kind() == "Namespace" {
 				Api::<Namespace>::all(self.client.clone())
 					.patch(
@@ -204,26 +210,32 @@ impl Cluster {
 				desired.insert((resource.kind.to_owned(), name.to_owned()));
 			}
 		}
+
 		for resource in RESOURCES {
 			if resource.group == "traefik.io" && self.profile.web_assets_public_url.is_none() {
 				continue;
 			}
+
 			if matches!(resource.kind, "PersistentVolumeClaim" | "Cluster") {
 				continue;
 			}
+
 			if self.profile.keda_http.is_none()
 				&& matches!(resource.group, "http.keda.sh" | "keda.sh")
 			{
 				continue;
 			}
+
 			if spec.database.is_none() && resource.group == "postgresql.cnpg.io" {
 				continue;
 			}
+
 			let existing = self
 				.api(*resource, &namespace)
 				.list(&ListParams::default().labels(SELECTOR))
 				.await
 				.map_err(api_error)?;
+
 			for object in prune_set(&existing.items, &desired) {
 				deleted(
 					self.api(*resource, &namespace)
@@ -232,6 +244,7 @@ impl Cluster {
 				)?;
 			}
 		}
+
 		let until = Instant::now() + self.deadline;
 		let mut last_pending = (
 			spec.processes
@@ -239,6 +252,7 @@ impl Cluster {
 				.map_or_else(String::new, |process| process.name.clone()),
 			"new ReplicaSet has not become available".to_owned(),
 		);
+
 		loop {
 			let observed =
 				match tokio::time::timeout_at(until, self.observe_inner(&spec.environment, false))
@@ -273,6 +287,7 @@ impl Cluster {
 					})
 					.unwrap_or_else(|| "new ReplicaSet has not become available".to_owned()),
 			);
+
 			if Instant::now() >= until {
 				let reason = observed
 					.processes
@@ -288,11 +303,13 @@ impl Cluster {
 					reason,
 				});
 			}
+
 			tokio::time::sleep(
 				Duration::from_millis(250).min(until.saturating_duration_since(Instant::now())),
 			)
 			.await;
 		}
+
 		Ok(Applied {
 			environment: spec.environment.clone(),
 			deployment: spec.deployment,
@@ -335,6 +352,7 @@ impl Cluster {
 				if let ProcessState::Failed { reason } = &mut observed.state {
 					*reason = self.redact(reason);
 				}
+
 				observed
 			})
 			.collect();
@@ -343,6 +361,7 @@ impl Cluster {
 		} else {
 			None
 		};
+
 		Ok(Observed {
 			environment: environment.clone(),
 			processes,
@@ -357,6 +376,7 @@ impl Cluster {
 	/// nodes hosting `pods`. Always degrades gracefully to `None`.
 	async fn collect_egress_bytes(&self, namespace: &str, pods: &[Pod]) -> Option<u64> {
 		let timeout = EGRESS_SCRAPE_TIMEOUT.min(self.deadline);
+
 		if let (Some(url), Some(http)) = (&self.egress_metrics_url, &self.egress_http)
 			&& let Some(bytes) = scrape_prometheus_egress(http, url, namespace, timeout).await
 		{
@@ -379,9 +399,11 @@ impl Cluster {
 		let pods = Api::<Pod>::namespaced(self.client.clone(), &environment.namespace());
 		let mut lines = Vec::new();
 		let limit = query.limit.unwrap_or(100).min(10_000);
+
 		if limit == 0 {
 			return Ok(lines);
 		}
+
 		for pod in pods
 			.list(&ListParams::default().labels(SELECTOR))
 			.await
@@ -393,9 +415,11 @@ impl Cluster {
 				.get("app.kubernetes.io/name")
 				.cloned()
 				.unwrap_or_default();
+
 			if query.process.as_ref().is_some_and(|name| name != &process) {
 				continue;
 			}
+
 			let name = pod.name_any();
 			let text = pods
 				.logs(
@@ -412,6 +436,7 @@ impl Cluster {
 				)
 				.await
 				.map_err(api_error)?;
+
 			for line in text.lines() {
 				let Some((time, message)) = line.split_once(' ') else {
 					continue;
@@ -432,6 +457,7 @@ impl Cluster {
 	async fn destroy_environment(&self, environment: &EnvironmentRef) -> Result<(), RuntimeError> {
 		let namespaces = Api::<Namespace>::all(self.client.clone());
 		let name = environment.namespace();
+
 		if namespaces
 			.get_opt(&name)
 			.await
@@ -442,6 +468,7 @@ impl Cluster {
 		}
 		deleted(namespaces.delete(&name, &DeleteParams::default()).await)?;
 		let until = Instant::now() + self.deadline;
+
 		loop {
 			if namespaces
 				.get_opt(&name)
@@ -451,11 +478,13 @@ impl Cluster {
 			{
 				return Ok(());
 			}
+
 			if Instant::now() >= until {
 				return Err(RuntimeError::Other(
 					"namespace deletion deadline exceeded".to_owned(),
 				));
 			}
+
 			tokio::time::sleep(
 				Duration::from_millis(250).min(until.saturating_duration_since(Instant::now())),
 			)
@@ -474,6 +503,7 @@ impl Cluster {
 
 		let namespace = environment.namespace();
 		let namespaces = Api::<Namespace>::all(self.client.clone());
+
 		if namespaces
 			.get_opt(&namespace)
 			.await
@@ -495,6 +525,7 @@ impl Cluster {
 		} else {
 			&["HorizontalPodAutoscaler"]
 		};
+
 		for resource in RESOURCES
 			.iter()
 			.copied()
@@ -506,9 +537,12 @@ impl Cluster {
 				.await
 			{
 				Ok(list) => list,
+
 				Err(kube::Error::Api(response)) if response.code == 404 => continue,
+
 				Err(error) => return Err(api_error(error)),
 			};
+
 			for object in prune_set(&existing.items, &BTreeSet::new()) {
 				deleted(
 					self.api(resource, &namespace)
@@ -524,6 +558,7 @@ impl Cluster {
 			.await
 			.map_err(api_error)?;
 		let scale_zero = serde_json::json!({ "spec": { "replicas": 0 } });
+
 		for deployment in list.items {
 			let name = deployment.name_any();
 			deployments
@@ -598,6 +633,7 @@ fn configure_deadline(config: &mut Config, deadline: Duration) {
 fn deleted<T>(result: Result<T, kube::Error>) -> Result<(), RuntimeError> {
 	match result {
 		Ok(_) => Ok(()),
+
 		Err(kube::Error::Api(response)) if response.code == 404 => Ok(()),
 		Err(error) => Err(api_error(error)),
 	}
@@ -611,6 +647,7 @@ fn api_error(error: kube::Error) -> RuntimeError {
 			500..=599 => RuntimeError::Unavailable,
 			code => RuntimeError::Other(format!("Kubernetes API returned HTTP {code}")),
 		},
+
 		kube::Error::HyperError(_)
 		| kube::Error::Service(_)
 		| kube::Error::ReadEvents(_)
@@ -814,7 +851,9 @@ fn observe_process(deployment: &Deployment, sets: &[ReplicaSet], pods: &[Pod]) -
 	let mut observed_restarts = 0;
 	let mut last_oom_kill = None;
 	let mut image = String::new();
+
 	let mut failure = None;
+
 	for pod in current {
 		if let Some(status) = &pod.status {
 			for condition in status.conditions.as_deref().unwrap_or_default() {
@@ -833,11 +872,14 @@ fn observe_process(deployment: &Deployment, sets: &[ReplicaSet], pods: &[Pod]) -
 					));
 				}
 			}
+
 			for container in status.container_statuses.as_deref().unwrap_or_default() {
 				observed_restarts += u64::try_from(container.restart_count).unwrap_or(0);
+
 				if image.is_empty() {
 					image.clone_from(&container.image_id);
 				}
+
 				for state in [container.last_state.as_ref(), container.state.as_ref()]
 					.into_iter()
 					.flatten()
@@ -849,6 +891,7 @@ fn observe_process(deployment: &Deployment, sets: &[ReplicaSet], pods: &[Pod]) -
 						last_oom_kill = last_oom_kill.max(Some(time.0.as_millisecond()));
 					}
 				}
+
 				if let Some(waiting) = container
 					.state
 					.as_ref()
@@ -872,6 +915,7 @@ fn observe_process(deployment: &Deployment, sets: &[ReplicaSet], pods: &[Pod]) -
 			}
 		}
 	}
+
 	let observed_generation = deployment
 		.status
 		.as_ref()
@@ -887,6 +931,7 @@ fn observe_process(deployment: &Deployment, sets: &[ReplicaSet], pods: &[Pod]) -
 	} else {
 		ProcessState::Pending
 	};
+
 	ObservedProcess {
 		name: deployment.name_any(),
 		ready_replicas: available,
@@ -969,29 +1014,35 @@ fn pod_network_tx_bytes(network: &KubeletNetworkStats) -> Option<u64> {
 	if let Some(tx) = network.tx_bytes {
 		return Some(tx);
 	}
+
 	let mut total = 0_u64;
 	let mut saw_any = false;
+
 	for iface in &network.interfaces {
 		if let Some(tx) = iface.tx_bytes {
 			total = total.saturating_add(tx);
 			saw_any = true;
 		}
 	}
+
 	saw_any.then_some(total)
 }
 
 fn sum_kubelet_summary_egress(summary: &KubeletStatsSummary, namespace: &str) -> Option<u64> {
 	let mut total = 0_u64;
 	let mut saw_any = false;
+
 	for pod in &summary.pods {
 		let matches_ns = pod
 			.pod_ref
 			.as_ref()
 			.and_then(|pod_ref| pod_ref.namespace.as_deref())
 			== Some(namespace);
+
 		if !matches_ns {
 			continue;
 		}
+
 		if let Some(network) = &pod.network
 			&& let Some(tx) = pod_network_tx_bytes(network)
 		{
@@ -999,6 +1050,7 @@ fn sum_kubelet_summary_egress(summary: &KubeletStatsSummary, namespace: &str) ->
 			saw_any = true;
 		}
 	}
+
 	saw_any.then_some(total)
 }
 
@@ -1013,11 +1065,13 @@ async fn scrape_kubelet_egress(client: &Client, namespace: &str, pods: &[Pod]) -
 				.filter(|name| valid_node_name(name))
 		})
 		.collect::<Option<_>>()?;
+
 	if nodes.is_empty() {
 		return None;
 	}
 
 	let mut total = 0_u64;
+
 	for node in nodes {
 		let request = http::Request::builder()
 			.method(http::Method::GET)
@@ -1027,6 +1081,7 @@ async fn scrape_kubelet_egress(client: &Client, namespace: &str, pods: &[Pod]) -
 		let summary = client.request::<KubeletStatsSummary>(request).await.ok()?;
 		total = total.saturating_add(sum_kubelet_summary_egress(&summary, namespace)?);
 	}
+
 	Some(total)
 }
 
@@ -1039,9 +1094,11 @@ async fn scrape_prometheus_egress(
 	let Ok(Ok(mut response)) = tokio::time::timeout(timeout, http.get(url).send()).await else {
 		return None;
 	};
+
 	if !response.status().is_success() {
 		return None;
 	}
+
 	if response
 		.content_length()
 		.is_some_and(|len| len > MAX_PROMETHEUS_BYTES as u64)
@@ -1049,12 +1106,15 @@ async fn scrape_prometheus_egress(
 		return None;
 	}
 	let mut bytes = Vec::new();
+
 	while let Some(chunk) = response.chunk().await.ok()? {
 		if bytes.len().saturating_add(chunk.len()) > MAX_PROMETHEUS_BYTES {
 			return None;
 		}
+
 		bytes.extend_from_slice(&chunk);
 	}
+
 	let text = std::str::from_utf8(&bytes).ok()?;
 	parse_prometheus_egress(text, namespace)
 }
@@ -1074,12 +1134,15 @@ fn parse_prometheus_egress(text: &str, namespace: &str) -> Option<u64> {
 
 	for raw_line in text.lines() {
 		let line = raw_line.trim();
+
 		if line.is_empty() || line.starts_with('#') {
 			continue;
 		}
+
 		let Some(sample) = parse_prometheus_sample(line) else {
 			continue;
 		};
+
 		match sample.metric {
 			"leptoskit_egress_bytes_total" => {
 				if label_value(&sample.labels, "namespace") == Some(namespace) {
@@ -1156,6 +1219,7 @@ fn parse_prometheus_sample(line: &str) -> Option<PrometheusSample<'_>> {
 		let value_token = parts.next()?;
 		(metric, value_token)
 	};
+
 	let value = parse_prometheus_u64(rest)?;
 	Some(PrometheusSample {
 		metric,
@@ -1173,35 +1237,47 @@ fn parse_prometheus_labels(input: &str) -> Option<(Vec<(String, String)>, &str)>
 		while i < bytes.len() && bytes[i].is_ascii_whitespace() {
 			i += 1;
 		}
+
 		if i >= bytes.len() {
 			return None;
 		}
+
 		if bytes[i] == b'}' {
 			return Some((labels, &input[i + 1..]));
 		}
+
 		let key_start = i;
+
 		while i < bytes.len() && bytes[i] != b'=' && bytes[i] != b'}' {
 			i += 1;
 		}
+
 		if i >= bytes.len() || bytes[i] != b'=' {
 			return None;
 		}
+
 		let key = input[key_start..i].trim().to_owned();
 		i += 1; // skip '='
+
 		while i < bytes.len() && bytes[i].is_ascii_whitespace() {
 			i += 1;
 		}
+
 		if i >= bytes.len() || bytes[i] != b'"' {
 			return None;
 		}
+
 		i += 1; // skip opening '"'
 		let mut value = String::new();
+
 		while i < bytes.len() && bytes[i] != b'"' {
 			if bytes[i] == b'\\' {
 				i += 1;
+
 				if i >= bytes.len() {
 					return None;
 				}
+
 				match bytes[i] {
 					b'n' => value.push('\n'),
 					b'\\' => value.push('\\'),
@@ -1214,17 +1290,21 @@ fn parse_prometheus_labels(input: &str) -> Option<(Vec<(String, String)>, &str)>
 				i += ch.len_utf8();
 				continue;
 			}
+
 			i += 1;
 		}
+
 		if i >= bytes.len() || bytes[i] != b'"' {
 			return None;
 		}
+
 		i += 1; // skip closing '"'
 		labels.push((key, value));
 
 		while i < bytes.len() && bytes[i].is_ascii_whitespace() {
 			i += 1;
 		}
+
 		if i < bytes.len() && bytes[i] == b',' {
 			i += 1;
 		}
@@ -1235,13 +1315,17 @@ fn parse_prometheus_u64(token: &str) -> Option<u64> {
 	if let Ok(int) = token.parse::<u64>() {
 		return Some(int);
 	}
+
 	let float = token.parse::<f64>().ok()?;
+
 	if !float.is_finite() || float < 0.0 {
 		return None;
 	}
+
 	if float >= u64::MAX as f64 {
 		return Some(u64::MAX);
 	}
+
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,

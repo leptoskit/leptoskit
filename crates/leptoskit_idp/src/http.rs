@@ -373,6 +373,7 @@ where
 			} else {
 				leptoskit_rpc::spec::scopes_for(request.method(), &path).unwrap_or_default()
 			};
+
 			let granted = required
 				.iter()
 				.all(|scope| access.scopes.iter().any(|granted| granted == scope));
@@ -406,15 +407,20 @@ async fn serve_idp_endpoint(idp: &Idp, endpoints: Router, request: Request<Body>
 		Ok(request) => request,
 		Err(response) => return *response,
 	};
+
 	let mut info = idp.inner.auth.request_info(&request);
+
 	if let Some(ip) = forwarded_client_ip(request.headers(), idp.inner.trusted_proxy_hops) {
 		info.ip = Some(ip);
 	}
+
 	if let Some(response) = check_oauth_rate_limit(idp, request.uri().path(), &info).await {
 		return response;
 	}
+
 	let mut request = request;
 	request.extensions_mut().insert(Source(info));
+
 	let Ok(response) = endpoints
 		.oneshot(request)
 		.await
@@ -437,6 +443,7 @@ async fn limit_oauth_router_body(request: Request<Body>, next: axum::middleware:
 /// HTML error page.
 async fn enforce_oauth_body_limit(request: Request<Body>) -> Result<Request<Body>, Box<Response>> {
 	let path = request.uri().path();
+
 	if request.method() == Method::POST && FORM_POSTS.contains(&path) {
 		return Ok(request);
 	}
@@ -490,10 +497,12 @@ fn forwarded_client_ip(headers: &HeaderMap, trusted_proxy_hops: u8) -> Option<st
 	}
 
 	let mut ips: Vec<std::net::IpAddr> = Vec::new();
+
 	for value in headers.get_all("x-forwarded-for") {
 		let Ok(text) = value.to_str() else {
 			continue;
 		};
+
 		for part in text.split(',') {
 			if let Ok(ip) = part.trim().parse::<std::net::IpAddr>() {
 				ips.push(ip);
@@ -502,9 +511,11 @@ fn forwarded_client_ip(headers: &HeaderMap, trusted_proxy_hops: u8) -> Option<st
 	}
 
 	let skip = usize::from(trusted_proxy_hops).saturating_sub(1);
+
 	if ips.len() <= skip {
 		return ips.first().copied();
 	}
+
 	ips.get(ips.len() - 1 - skip).copied()
 }
 
@@ -566,6 +577,7 @@ async fn admit(
 			},
 		);
 		expose_challenge(refused.headers_mut());
+
 		return Err(Box::new(refused));
 	};
 
@@ -956,6 +968,7 @@ async fn authorize(
 	if let Some(ip) = forwarded_client_ip(&headers, idp.inner.trusted_proxy_hops) {
 		info.ip = Some(ip);
 	}
+
 	if let Some(response) = check_oauth_rate_limit(&idp, "/oauth/authorize", &info).await {
 		return response;
 	}
@@ -1368,6 +1381,7 @@ async fn userinfo(State(idp): State<Idp>, method: Method, headers: HeaderMap) ->
 	.await
 	{
 		Ok(access) => access,
+
 		Err(refused) => return *refused,
 	};
 

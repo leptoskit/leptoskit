@@ -98,9 +98,11 @@ impl KeyCommand {
 		let id = id.into();
 		let title = title.into();
 		let input = input.into();
+
 		if !valid_id(&id) || !valid_label(&title) {
 			return Err(Error::InvalidDefinition);
 		}
+
 		if input.is_empty()
 			|| input.len() > 32
 			|| !input.is_ascii()
@@ -109,11 +111,13 @@ impl KeyCommand {
 			return Err(Error::InvalidAccelerator);
 		}
 		let mut deduped = Vec::new();
+
 		for modifier in modifiers {
 			if !deduped.contains(&modifier) {
 				deduped.push(modifier);
 			}
 		}
+
 		Ok(Self {
 			id,
 			title,
@@ -132,9 +136,11 @@ impl KeyCommand {
 	/// control characters.
 	pub fn discoverability_title(mut self, subtitle: impl Into<String>) -> Result<Self, Error> {
 		let subtitle = subtitle.into();
+
 		if !valid_label(&subtitle) {
 			return Err(Error::InvalidDefinition);
 		}
+
 		self.discoverability_title = Some(subtitle);
 		Ok(self)
 	}
@@ -209,9 +215,11 @@ impl IosMenuSection {
 	) -> Result<Self, Error> {
 		let id = id.into();
 		let title = title.into();
+
 		if !valid_id(&id) || !valid_label(&title) {
 			return Err(Error::InvalidDefinition);
 		}
+
 		if let IosMenuPlacement::Custom(name) = &placement
 			&& !valid_id(name)
 		{
@@ -316,9 +324,11 @@ impl IosMenuBar {
 
 		let chord = chord_key(&command);
 		let mut seen = HashSet::new();
+
 		for existing in &self.key_commands {
 			seen.insert(chord_key(existing));
 		}
+
 		if !seen.insert(chord) {
 			return Err(Error::InvalidAccelerator);
 		}
@@ -397,6 +407,7 @@ fn valid_id(id: &str) -> bool {
 
 fn chord_key(command: &KeyCommand) -> (String, u8) {
 	let mut bits = 0u8;
+
 	for modifier in &command.modifiers {
 		bits |= match modifier {
 			KeyModifier::Command => 1 << 0,
@@ -405,6 +416,7 @@ fn chord_key(command: &KeyCommand) -> (String, u8) {
 			KeyModifier::Control => 1 << 3,
 		};
 	}
+
 	(command.input.to_ascii_lowercase(), bits)
 }
 

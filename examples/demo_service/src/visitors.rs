@@ -306,6 +306,7 @@ impl PassCookie {
 			} else {
 				"demo-pass"
 			},
+
 			secure,
 		}
 	}
@@ -721,6 +722,7 @@ mod tests {
 		.insert(&db)
 		.await
 		.expect("pass");
+
 		for persona in [Persona::Ada, Persona::Grace] {
 			let result = NewDemoPerson {
 				pass_id: pass.id,
@@ -732,6 +734,7 @@ mod tests {
 			}
 			.insert(&db)
 			.await;
+
 			if persona == Persona::Ada {
 				assert!(result.is_ok());
 			} else {
@@ -777,6 +780,7 @@ mod tests {
 		assert!(value.contains("SameSite=Lax"));
 		assert!(value.contains("Secure"));
 		assert!(value.contains("Max-Age=3600"));
+
 		assert!(!value.to_ascii_lowercase().contains("domain"));
 
 		let plain = PassCookie::of_origin("http://localhost");
@@ -817,6 +821,7 @@ mod tests {
 		assert_eq!(persona, "ada");
 		assert_eq!(random.len(), EMAIL_RANDOM_CHARS);
 		assert!(random.bytes().all(|byte| byte.is_ascii_hexdigit()));
+
 		assert_eq!(display_tag(&email), random[..4].to_ascii_uppercase());
 
 		let grace = minted_email(Persona::Grace).expect("mints");
@@ -825,9 +830,11 @@ mod tests {
 
 		// The space is random: every mint in a run is its own address.
 		let mut seen = std::collections::HashSet::new();
+
 		for _ in 0..256 {
 			seen.insert(minted_email(Persona::Ada).expect("mints"));
 		}
+
 		assert_eq!(seen.len(), 256, "every mint is its own address");
 	}
 
@@ -849,12 +856,14 @@ mod tests {
 	fn client_ip_trusts_only_one_place() {
 		let headers = |values: &[(&str, &str)]| {
 			let mut headers = HeaderMap::new();
+
 			for (name, value) in values {
 				headers.insert(
 					header::HeaderName::from_bytes(name.as_bytes()).expect("a header name"),
 					header::HeaderValue::from_str(value).expect("a header value"),
 				);
 			}
+
 			headers
 		};
 		let peer: SocketAddr = "127.0.0.1:40000".parse().expect("a peer");

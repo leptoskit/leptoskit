@@ -67,6 +67,7 @@ impl Options {
 		if max_bytes > MAX_BYTES {
 			return Err(Error::TooLarge);
 		}
+
 		Ok(Self { media, max_bytes })
 	}
 
@@ -141,9 +142,11 @@ impl Asset {
 		{
 			return Err(Error::InvalidArgument);
 		}
+
 		if self.size_bytes == Some(u64::MAX) {
 			return Err(Error::InvalidArgument);
 		}
+
 		if self.width == Some(u32::MAX) || self.height == Some(u32::MAX) {
 			return Err(Error::InvalidArgument);
 		}
@@ -156,6 +159,7 @@ impl Asset {
 		let size = self.size_bytes.unwrap_or(u64::MAX).to_le_bytes();
 		output.u32(u32::from_le_bytes(size[..4].try_into().unwrap()));
 		output.u32(u32::from_le_bytes(size[4..].try_into().unwrap()));
+
 		Ok(output.finish())
 	}
 
@@ -164,15 +168,19 @@ impl Asset {
 		let mut input = Decoder::new(bytes);
 		let uri = input.string()?;
 		let mime = input.string()?;
+
 		if uri.is_empty() || uri.len() > MAX_URI_BYTES || mime.len() > MAX_MIME_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		let width = optional_u32(input.u32()?);
 		let height = optional_u32(input.u32()?);
 		let low = u64::from(input.u32()?);
+
 		let high = u64::from(input.u32()?);
 		let size = low | (high << 32);
 		let size_bytes = (size != u64::MAX).then_some(size);
+
 		if let Some(size) = size_bytes
 			&& size > u64::from(options.max_bytes())
 		{
@@ -216,14 +224,17 @@ mod tests {
 			Options::new(MediaKind::All, MAX_BYTES + 1),
 			Err(Error::TooLarge)
 		);
+
 		for media in [MediaKind::Images, MediaKind::Videos, MediaKind::All] {
 			let options = Options::new(media, 1024).unwrap();
 			assert_eq!(Options::decode(&options.encode()), Ok(options));
 			assert_eq!(options.media(), media);
 			assert_eq!(options.max_bytes(), 1024);
 		}
+
 		assert_eq!(Options::default().media(), MediaKind::Images);
 		assert_eq!(Options::default().max_bytes(), MAX_BYTES);
+
 		assert_eq!(Options::images(), Options::default());
 		assert_eq!(MediaKind::from_code(9), None);
 		assert!(Options::decode(&[1, 2, 3]).is_err());
@@ -259,6 +270,7 @@ mod tests {
 		for len in 0..bytes.len() {
 			assert!(Asset::decode(&bytes[..len], Options::default()).is_err());
 		}
+
 		let mut trailing = bytes.to_vec();
 		trailing.push(0);
 		assert!(Asset::decode(&trailing, Options::default()).is_err());
@@ -355,6 +367,7 @@ mod tests {
 		empty_uri.u32(u32::MAX);
 		empty_uri.u32(u32::MAX);
 		empty_uri.u32(u32::MAX);
+
 		assert_eq!(
 			Asset::decode(&empty_uri.finish(), options),
 			Err(Error::InvalidArgument)

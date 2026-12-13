@@ -155,6 +155,7 @@ impl Recorder {
 
 		if self.bytes_used.saturating_add(cost) > self.max_bytes {
 			self.truncated = true;
+
 			return;
 		}
 
@@ -178,6 +179,7 @@ impl Recorder {
 
 		if self.bytes_used.saturating_add(cost) > self.max_bytes {
 			self.truncated = true;
+
 			return;
 		}
 
@@ -272,6 +274,7 @@ impl Replayer {
 
 	fn diverge(&mut self, step: u64, expected: String, found: String) -> HostTrap {
 		let message = format!("replay diverged at step {step}: expected {expected}, found {found}");
+
 		if self.divergence.is_none() {
 			self.divergence = Some(Divergence {
 				step,
@@ -294,6 +297,7 @@ impl Replayer {
 
 	pub(crate) fn expect_clock(&mut self) -> Result<i64, HostTrap> {
 		let entry = self.next_import_entry("clock")?;
+
 		match entry.input {
 			Input::Clock { unix_ms } => Ok(unix_ms),
 			other => Err(self.diverge(entry.seq, other.kind_name().to_owned(), "clock".to_owned())),
@@ -302,6 +306,7 @@ impl Replayer {
 
 	pub(crate) fn expect_plugin_version(&mut self) -> Result<i32, Fault> {
 		let entry = self.next_import_entry("plugin_version")?;
+
 		match entry.input {
 			Input::PluginVersion { version } => Ok(version),
 			other => Err(self
@@ -316,6 +321,7 @@ impl Replayer {
 
 	pub(crate) fn expect_plugin_resolve(&mut self, name: &str) -> Result<i64, Fault> {
 		let entry = self.next_import_entry(&format!("plugin_resolve({name})"))?;
+
 		match entry.input {
 			Input::PluginResolve {
 				name: expected_name,
@@ -344,6 +350,7 @@ impl Replayer {
 	pub(crate) fn expect_plugin_submit(&mut self, plugin: u32, method: u32) -> Result<i64, Fault> {
 		let found = format!("plugin_submit(plugin={plugin}, method={method})");
 		let entry = self.next_import_entry(&found)?;
+
 		match entry.input {
 			Input::PluginSubmit {
 				plugin: exp_plugin,
@@ -370,6 +377,7 @@ impl Replayer {
 	pub(crate) fn expect_plugin_result_len(&mut self, call_id: u64) -> Result<i64, Fault> {
 		let found = format!("plugin_result_len(call_id={call_id})");
 		let entry = self.next_import_entry(&found)?;
+
 		match entry.input {
 			Input::PluginResultLen {
 				call_id: exp_id,
@@ -396,6 +404,7 @@ impl Replayer {
 	) -> Result<(i64, Vec<u8>), Fault> {
 		let found = format!("plugin_take_result(call_id={call_id})");
 		let entry = self.next_import_entry(&found)?;
+
 		match entry.input {
 			Input::PluginTakeResult {
 				call_id: exp_id,
@@ -420,6 +429,7 @@ impl Replayer {
 	pub(crate) fn expect_plugin_cancel(&mut self, call_id: u64) -> Result<i32, Fault> {
 		let found = format!("plugin_cancel(call_id={call_id})");
 		let entry = self.next_import_entry(&found)?;
+
 		match entry.input {
 			Input::PluginCancel {
 				call_id: exp_id,
@@ -438,6 +448,7 @@ impl Replayer {
 
 	pub(crate) fn expect_plugin_event_info(&mut self) -> Result<(i32, Option<[u8; 12]>), Fault> {
 		let entry = self.next_import_entry("plugin_event_info")?;
+
 		match entry.input {
 			Input::PluginEventInfo { result, info } => Ok((result, info)),
 			other => Err(self
@@ -452,6 +463,7 @@ impl Replayer {
 
 	pub(crate) fn expect_plugin_take_event(&mut self) -> Result<(i64, Vec<u8>), Fault> {
 		let entry = self.next_import_entry("plugin_take_event")?;
+
 		match entry.input {
 			Input::PluginTakeEvent { result, bytes } => Ok((result, bytes)),
 			other => Err(self
@@ -631,6 +643,7 @@ fn hash_subtree(state: &HostState, id: i64, hasher: &mut DigestHasher, scratch: 
 
 	let Some(node) = state.nodes.get(&id) else {
 		hasher.update(&[0]);
+
 		return;
 	};
 
@@ -645,11 +658,13 @@ fn hash_subtree(state: &HostState, id: i64, hasher: &mut DigestHasher, scratch: 
 	hash_opt_str(hasher, node.wire.component.as_deref());
 
 	scratch.clear();
+
 	if serde_json::to_writer(&mut *scratch, &node.wire.props).is_ok() {
 		hash_bytes(hasher, scratch);
 	}
 
 	scratch.clear();
+
 	if serde_json::to_writer(&mut *scratch, &node.wire.style).is_ok() {
 		hash_bytes(hasher, scratch);
 	}
@@ -694,6 +709,7 @@ pub(crate) fn prepare_event_payload(
 		&& let Ok(parsed) = serde_json::from_str::<crate::WireEvent>(payload)
 	{
 		let masked = leptoskit_trace::redact(&parsed.value, secure);
+
 		return Some(crate::serialize_value(&masked).into_bytes());
 	}
 
@@ -726,6 +742,7 @@ pub(crate) fn decode_panic_info(bytes: &[u8]) -> Option<GuestPanic> {
 	}
 
 	let text = std::str::from_utf8(bytes).ok()?.trim();
+
 	if text.is_empty() {
 		return None;
 	}

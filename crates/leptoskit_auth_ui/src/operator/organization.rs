@@ -278,6 +278,7 @@ impl OrganizationState {
 			self.made.set(None);
 			self.notice.set(None);
 			self.create.reset();
+
 			self.close();
 		}
 	}
@@ -366,6 +367,7 @@ impl OrganizationState {
 		let prompt = messages.operator_delete_organization_prompt(slug);
 		let matches = typed.with(|typed| confirms(typed, slug));
 		let then = deleted.cloned();
+
 		let delete = {
 			let slug = slug.to_owned();
 			let then = then.clone();
@@ -439,9 +441,11 @@ impl OrganizationState {
 				Some(Asking::Owner(id)) if id == member.account_id => {
 					body.push(self.member_form(member, &overview.name, true));
 				}
+
 				Some(Asking::Remove(id)) if id == member.account_id => {
 					body.push(self.member_form(member, &overview.name, false));
 				}
+
 				_ => {}
 			}
 		}
@@ -456,6 +460,7 @@ impl OrganizationState {
 				Done::Removed(who) => messages.operator_removed(&who),
 				Done::LinkEnded => return None,
 			};
+
 			Some(Status(notice).class(appearance.class(Part::Notice)))
 		}));
 
@@ -547,6 +552,7 @@ impl OrganizationState {
 				Part::DangerButton,
 			)
 		};
+
 		let go = move || {
 			let (action, done) = if owner {
 				(
@@ -562,6 +568,7 @@ impl OrganizationState {
 					Done::Removed(who.clone()),
 				)
 			};
+
 			this.change(action, Spot::Members, Some(done), None);
 		};
 
@@ -597,9 +604,11 @@ impl OrganizationState {
 
 		match &overview.setup_link {
 			Some(link) => body.push(self.link(link)),
+
 			None if self.made.with(Option::is_none) => {
 				body.push(self.link_form(overview.offers));
 			}
+
 			None => {}
 		}
 
@@ -699,6 +708,7 @@ impl OrganizationState {
 		let chosen = covered(self.parts.get(), offers);
 		let parts = self.parts;
 		let email = self.email;
+
 		let label = messages.setup_link_email();
 
 		View()
@@ -978,6 +988,7 @@ fn domains(overview: &OrganizationOverview) -> Option<Element> {
 		} else {
 			messages.unverified_badge()
 		};
+
 		let proved = domain
 			.owned_at
 			.map(|at| messages.domain_verified_by_dns(&messages.date(at)))
@@ -1036,6 +1047,7 @@ fn sign_in(overview: &OrganizationOverview) -> Element {
 		} else {
 			messages.sso_off_badge()
 		};
+
 		let test = sso.last_test.as_ref().map(|test| {
 			let at = messages.date(test.tested_at);
 			match &test.error {

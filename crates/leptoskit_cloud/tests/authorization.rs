@@ -167,9 +167,11 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		Caller::Token { scope, bound, .. } => Some((scope, bound)),
 		Caller::Person(_) | Caller::Cli(_) => None,
 	};
+
 	let permission = match requirement {
 		Requirement::Builtin => return builtin(operation, caller.who()),
 		Requirement::Worker => return Outcome::Refused(403, "worker_required"),
+
 		Requirement::Operator | Requirement::Person if token.is_some() => {
 			return Outcome::Refused(403, "person_required");
 		}
@@ -179,11 +181,13 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		Requirement::Person if matches!(operation, "accept_invitation" | "redeem_cloud_invite") => {
 			return Outcome::Answered(404);
 		}
+
 		// The matrix's control plane isn't invite-only, so it has no
 		// waitlist.
 		Requirement::Person if operation == "join_waitlist" => {
 			return Outcome::Refused(409, "waitlist_closed");
 		}
+
 		// A pairing code is its own credential: whoever holds the fixture's
 		// pairs a worker with it.
 		Requirement::Pairing | Requirement::SignedIn | Requirement::Person => {
@@ -204,9 +208,11 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		Some((scope, _)) if !scope.allows(permission) => {
 			Outcome::Refused(403, "insufficient_scope")
 		}
+
 		Some((_, true)) if !permission.reaches_project_tokens() => {
 			Outcome::Refused(403, "project_token")
 		}
+
 		// The fixture's production has no earlier release to return to: a
 		// caller who may roll back gets as far as finding that out.
 		_ if operation == "rollback" => Outcome::Refused(409, "rollback_unavailable"),
@@ -220,6 +226,7 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		_ if operation == "set_spend_cap" || operation == "estimate" => {
 			Outcome::Refused(409, "unpriced")
 		}
+
 		// It takes no payment either: a caller who may manage the bill gets
 		// as far as finding that out.
 		_ if matches!(
@@ -233,7 +240,9 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		{
 			Outcome::Refused(409, "payments_unavailable")
 		}
+
 		_ if operation == "create_backup" => Outcome::Refused(409, "no_database"),
+
 		_ if operation == "restore_backup" => Outcome::Refused(404, "backup_not_found"),
 		_ => Outcome::Answered(200),
 	}
@@ -359,6 +368,7 @@ impl Arranging<'_> {
 		let pending = b"pending";
 		let began =
 			shipping::begin(self.app, self.as_owner(), self.organization, "web", pending).await;
+
 		let ticket = began.expect(200).json()["ticket"].clone();
 		assert_eq!(shipping::put(self.app, &ticket, pending).await, 200);
 		self.app
@@ -474,6 +484,7 @@ impl Arranging<'_> {
 				)
 				.await
 		};
+
 		let (value, _) = self
 			.app
 			.token(
@@ -525,6 +536,7 @@ impl Fixture {
 			.await;
 		let extra_account = app.account(As::Session(&extra)).await;
 		let pending_invitation = arranging.pending_invitation().await;
+
 		let (_, token_id) = app
 			.token(As::Session(&owner), &organization, &["read"], None)
 			.await;
@@ -579,6 +591,7 @@ impl Fixture {
 			Caller::Token { bound: true, .. } => "web",
 			_ => "doomed",
 		};
+
 		let nothing = "00000000-0000-0000-0000-000000000000";
 
 		match operation {
@@ -940,6 +953,7 @@ async fn publishing_needs_the_publish_scope_by_name() {
 	let (deploy_only, _) = app
 		.token(As::Session(&owner), &organization, &["deploy"], None)
 		.await;
+
 	let args = json!({
 		"organization": organization,
 		"project": "web",
@@ -1015,7 +1029,9 @@ async fn operators_and_only_operators_run_the_cloud() {
 				}
 				_ => fixture.args(operation).await,
 			};
+
 			let answer = app.call(operation, args, caller).await;
+
 			let expected = match *operation {
 				"revoke_worker" => Outcome::Refused(404, "worker_not_found"),
 				"reconcile" => Outcome::Refused(404, "job_not_found"),
@@ -1028,6 +1044,7 @@ async fn operators_and_only_operators_run_the_cloud() {
 				"record_solana_collection" => Outcome::Refused(409, "collection_not_reserved"),
 				_ => Outcome::Answered(200),
 			};
+
 			assert!(
 				expected.matches(&answer),
 				"{label} {operation}: {expected:?}, got {answer:?}"
@@ -1063,6 +1080,7 @@ async fn a_worker_runs_only_the_protocol() {
 		let answer = app
 			.call(operation, fixture.args(operation).await, As::Bearer(&key))
 			.await;
+
 		let fine = match requirement {
 			Requirement::Worker => match *operation {
 				"claim" => answer.status == 200,
@@ -1074,11 +1092,13 @@ async fn a_worker_runs_only_the_protocol() {
 					.starts_with("notifications_worker_required"),
 				_ => answer.message().starts_with("job_not_held"),
 			},
+
 			// Spent by the fixture's own pairing above.
 			Requirement::Pairing => answer.message().starts_with("pairing_invalid"),
 			Requirement::Builtin => answer.status != 500,
 			_ => answer.status == 403 && answer.message().starts_with("not_for_workers"),
 		};
+
 		assert!(fine, "{operation}: {} {}", answer.status, answer.text);
 	}
 }
@@ -1102,6 +1122,7 @@ async fn a_cluster_worker_runs_only_the_protocol() {
 
 	for (operation, requirement) in in_matrix_order() {
 		let answer = cluster.call(operation, fixture.args(operation).await).await;
+
 		let fine = match requirement {
 			Requirement::Worker => match *operation {
 				"claim" | "cluster_environments" | "report_status_batch" => answer.status == 200,
@@ -1116,9 +1137,11 @@ async fn a_cluster_worker_runs_only_the_protocol() {
 				}
 				_ => answer.status == 404 && answer.message().starts_with("job_not_held"),
 			},
+
 			Requirement::Pairing | Requirement::Builtin => answer.status != 500,
 			_ => answer.status == 403 && answer.message().starts_with("not_for_workers"),
 		};
+
 		assert!(fine, "{operation}: {} {}", answer.status, answer.text);
 	}
 
@@ -1187,5 +1210,6 @@ async fn a_cluster_worker_runs_only_the_protocol() {
 		.finish(&held, shipping::built(&held, b"not mine", &[]))
 		.await
 		.refused(404, "job_not_held");
+
 	build.renew(&held).await.expect(200);
 }

@@ -94,6 +94,7 @@ async fn render_on_server(scope: QueryScope<u32, u32, Failure>) -> (String, Vec<
 	.await;
 	let html = owner.with(|| render(&query));
 	let streamed = consume_buffers(&context).await;
+
 	owner.cleanup();
 	(html, streamed)
 }
@@ -246,12 +247,14 @@ async fn a_streamed_error_needs_a_matching_client_codec() {
 		)
 		.await;
 		let mut client_scope = scope(Counter::new(), Ok(8));
+
 		if has_codec {
 			client_scope = client_scope.with_ssr_errors();
 			let mut payload: serde_json::Value = serde_json::from_str(&streamed[0].1).unwrap();
 			payload["error"]["error"] = serde_json::json!({"unexpected": "shape"});
 			streamed[0].1 = serde_json::to_string(&payload).unwrap();
 		}
+
 		let (_, owner, query) = hydrate_in_client(
 			quiet_client(),
 			client_scope,
@@ -274,17 +277,20 @@ async fn cached_data_and_newer_errors_win_over_a_streamed_error() {
 		let client = quiet_client();
 		let client_scope =
 			scope(Counter::new(), Err(Failure("newer browser error".into()))).with_ssr_errors();
+
 		if has_data {
 			client.set_query_data(&client_scope, 1, 99);
 		} else {
 			assert!(client.fetch_query(&client_scope, 1).await.is_err());
 		}
+
 		let (_, owner, query) = hydrate_in_client(
 			client,
 			client_scope,
 			streamed,
 			QueryObserverOptions::new().with_enabled(|| false),
 		);
+
 		if has_data {
 			assert_eq!(owner.with(|| query.data()), Some(99));
 			assert_eq!(owner.with(|| query.error()), None);
@@ -295,6 +301,7 @@ async fn cached_data_and_newer_errors_win_over_a_streamed_error() {
 			);
 			assert_eq!(owner.with(|| query.failure_count()), 1);
 		}
+
 		owner.cleanup();
 	}
 }
@@ -318,6 +325,7 @@ async fn a_real_suspense_view_renders_the_settled_query() {
 		.await;
 		assert!(output.settled, "the actual Async SSR renderer must settle");
 		assert!(!output.html.contains("loading=true"), "{}", output.html);
+
 		assert!(
 			output.html.contains(if answer.is_ok() {
 				"status=Success"
@@ -498,6 +506,7 @@ async fn reading_a_query_while_another_thread_writes_data_never_panics() {
 			if let Some(entered) = self.entered_drop.take() {
 				entered.wait();
 			}
+
 			if let Some(finish) = self.finish_drop.take() {
 				finish.wait();
 			}
@@ -614,8 +623,10 @@ async fn concurrent_ssr_reads_and_writes_never_panic() {
 	}
 
 	done.store(true, Ordering::Relaxed);
+
 	for writer in writers {
 		writer.join().expect("writer finishes cleanly");
 	}
+
 	owner.cleanup();
 }

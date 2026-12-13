@@ -364,6 +364,7 @@ pub(crate) async fn summary(
 		Some(id) => deployment_ref(db, id).await?,
 		None => None,
 	};
+
 	Ok(JobSummary {
 		id: job.id.uuid(),
 		kind: job.kind,
@@ -382,6 +383,7 @@ pub(crate) async fn summary(
 			) => Some(reason.clone()),
 			_ => None,
 		},
+
 		created_at: job.created_at,
 		updated_at: job.updated_at,
 	})
@@ -438,6 +440,7 @@ pub(crate) async fn lapse(tx: &Tx, mut job: Job, reason: &str) -> rpc::Result<La
 		job.state = JobState::Abandoned;
 		job.save(tx).await?;
 		backups::backup_abandoned(tx, &job, reason).await?;
+
 		return Ok(Lapsed::Abandoned);
 	}
 
@@ -453,6 +456,7 @@ pub(crate) async fn lapse(tx: &Tx, mut job: Job, reason: &str) -> rpc::Result<La
 			),
 		})));
 		job.save(tx).await?;
+
 		return Ok(Lapsed::Abandoned);
 	}
 
@@ -480,6 +484,7 @@ pub(crate) async fn lapse(tx: &Tx, mut job: Job, reason: &str) -> rpc::Result<La
 			&format!("{reason}, and the build has run {} times", job.attempt),
 		)
 		.await?;
+
 		return Ok(Lapsed::Abandoned);
 	}
 
@@ -558,6 +563,7 @@ where
 	loop {
 		attempt += 1;
 		let tx = db.begin_serializable().await?;
+
 		let result = match work(&tx).await {
 			Ok(value) => tx.commit().await.map(|()| value).map_err(rpc::Error::from),
 			Err(error) => Err(error),
@@ -678,6 +684,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	// each organisation is now on.
 	let (plan_grants, grants_woke) = super::plans::sweep(services).await?;
 	swept.plan_grants = plan_grants;
+
 	swept.meter_exports = super::subscriptions::export_metered_usage(services).await?;
 	let (suspended, resumed) = super::billing::enforce_limits(services).await?;
 	swept.suspended = suspended;
@@ -710,9 +717,11 @@ async fn sweep_expired_pairings(db: &Db, batch: u64) -> rpc::Result<u32> {
 		.limit(batch)
 		.all(db)
 		.await?;
+
 	if expired.is_empty() {
 		return Ok(0);
 	}
+
 	let ids: Vec<Id<Pairing>> = expired.into_iter().map(|row| row.id).collect();
 	let count = u32::try_from(ids.len()).unwrap_or(u32::MAX);
 	Pairing::query()
@@ -733,9 +742,11 @@ async fn sweep_terminal_jobs(db: &Db, batch: u64) -> rpc::Result<u32> {
 		.limit(batch)
 		.all(db)
 		.await?;
+
 	if old.is_empty() {
 		return Ok(0);
 	}
+
 	let ids: Vec<Id<Job>> = old.into_iter().map(|row| row.id).collect();
 	let count = u32::try_from(ids.len()).unwrap_or(u32::MAX);
 	Job::query()
@@ -853,6 +864,7 @@ async fn sweep_logs(services: &Services, batch: u64) -> rpc::Result<u32> {
 								(usage.runtime_log_bytes - chunk.bytes).max(0);
 						}
 					}
+
 					usage.save(tx).await?;
 				}
 
@@ -962,6 +974,7 @@ mod tests {
 		assert!(takes(&cluster_worker, &release));
 		release.cluster_id = Some(Id::new());
 		assert!(!takes(&cluster_worker, &release));
+
 		assert!(!takes(
 			&cluster_worker,
 			&job(JobKind::BuildServer, acme, &[])
@@ -1132,6 +1145,7 @@ mod tests {
 		let org_a = uuid::Uuid::now_v7();
 		let org_b = uuid::Uuid::now_v7();
 		let orphan_org = uuid::Uuid::now_v7();
+
 		for (id, slug) in [(org_a, "org-a"), (org_b, "org-b")] {
 			db.execute(Statement {
 				sql: "INSERT INTO auth_organizations \
@@ -1181,6 +1195,7 @@ mod tests {
 		})
 		.await
 		.expect("waitlist 2");
+
 		for (id, acct) in [
 			(uuid::Uuid::now_v7(), acct_both),
 			(grant_only_id, acct_grant_only),
@@ -1268,6 +1283,7 @@ mod tests {
 		})
 		.await
 		.expect("reconcile hold");
+
 		for period in ["2026-11", "2026-10"] {
 			db.execute(Statement {
 				sql: "INSERT INTO pending_export_periods (id, organization_id, period, \
@@ -1344,6 +1360,7 @@ mod tests {
 			.expect("both");
 		assert_eq!(b.id.uuid(), both_id);
 		assert!(b.waitlist_joined_at.is_some() && b.admitted_at.is_some());
+
 		let g = admissions
 			.iter()
 			.find(|a| a.account_id.uuid() == acct_grant_only)
@@ -1424,6 +1441,7 @@ mod tests {
 			.find(|e| e.meter == "egress_mb")
 			.expect("new meter");
 		assert_eq!(ex_new.exported_quantity, 0);
+
 		let p2 = ex_new.pending.as_ref().expect("pending 2").0.clone();
 		assert_eq!(
 			(p2.identifier.as_str(), p2.delta, p2.target_quantity),

@@ -108,9 +108,11 @@ pub(super) fn publish(
 		stores: stores.to_vec(),
 		submit,
 	})?;
+
 	if detach {
 		return value(publication);
 	}
+
 	note(
 		args,
 		&format!(
@@ -140,6 +142,7 @@ pub(super) fn refuse_root(root: &Path) -> Result<()> {
 		.as_deref()
 		.and_then(|home| home.canonicalize().ok())
 		.is_some_and(|home| home == canonical);
+
 	if canonical.parent().is_none()
 		|| is_home
 		|| root.join(".ssh").exists()
@@ -166,6 +169,7 @@ pub(super) fn upload(
 		digest: packed.digest.clone(),
 		size: packed.bytes.len() as u64,
 	})?;
+
 	match began {
 		deployments::BeganUpload::Stored { .. } => Ok(()),
 		deployments::BeganUpload::Upload { ticket } => {
@@ -191,6 +195,7 @@ fn follow(
 	id: uuid::Uuid,
 ) -> Result<publishing::PublicationSummary> {
 	let mut after = None;
+
 	loop {
 		let summary = context.client.publication(publishing::Publication {
 			organization: organization.to_owned(),
@@ -209,17 +214,21 @@ fn follow(
 				after,
 				limit: None,
 			})?;
+
 			for line in &page.lines {
 				anstream::eprintln!("{}", printable(&line.text));
 			}
+
 			match page.next {
 				Some(next) if !page.lines.is_empty() => after = Some(next),
 				_ => break,
 			}
 		}
+
 		if matches!(summary.state, JobState::Done | JobState::Abandoned) {
 			return Ok(summary);
 		}
+
 		std::thread::sleep(POLL);
 	}
 }
@@ -270,6 +279,7 @@ pub(super) fn report_text(report: &PublishReport) -> String {
 					StepTaker::Agent => steps::Who::Agent,
 					StepTaker::Person => steps::Who::Person,
 				},
+
 				what: printable(&step.what),
 				url: step.url.as_deref().map(line),
 				enter: step
@@ -308,6 +318,7 @@ pub(super) fn publications(
 	let organization = context.organization(args)?;
 	let project = context.project(args)?;
 	let environment = environment(args);
+
 	match command {
 		PublicationCommand::List { limit } => {
 			value(context.client.publications(publishing::Publications {

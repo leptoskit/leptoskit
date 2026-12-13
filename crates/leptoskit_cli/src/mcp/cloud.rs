@@ -309,6 +309,7 @@ fn tool_error(error: &anyhow::Error) -> String {
 
 fn run_cloud(arguments: &Value, command: CloudCommand) -> Value {
 	let args = cloud_args(arguments, command);
+
 	match crate::cloud::execute_json(&args) {
 		Ok(value) => ok_json(&value),
 		Err(error) => err_text(&tool_error(&error)),
@@ -367,6 +368,7 @@ fn call_solana_billing(name: &str, arguments: &Value) -> Value {
 		},
 		other => return err_text(&format!("unknown cloud MCP tool: {other}")),
 	};
+
 	run_cloud(
 		arguments,
 		CloudCommand::Billing {
@@ -384,6 +386,7 @@ pub(super) fn call(name: &str, arguments: &Value) -> Value {
 		let Some(arguments) = arguments.as_object() else {
 			return err_text("Expected a JSON object for the tool arguments.");
 		};
+
 		if arguments
 			.keys()
 			.any(|key| schema["inputSchema"]["properties"].get(key).is_none())
@@ -391,6 +394,7 @@ pub(super) fn call(name: &str, arguments: &Value) -> Value {
 			return err_text("Unsupported tool argument.");
 		}
 	}
+
 	match name {
 		"cloud_estimate" => run_cloud(arguments, CloudCommand::Estimate),
 		"cloud_deploy" => {
@@ -516,6 +520,7 @@ mod tests {
 				tool["inputSchema"]["additionalProperties"], false,
 				"{name} must disallow additionalProperties"
 			);
+
 			if name != "db_check" {
 				let props = &tool["inputSchema"]["properties"];
 				assert!(props.get("url").is_none(), "{name} must not offer `url`");
@@ -537,9 +542,11 @@ mod tests {
 			"mnemonic",
 			"submit",
 		];
+
 		for tool in tools() {
 			let name = tool["name"].as_str().unwrap();
 			let props = &tool["inputSchema"]["properties"];
+
 			for key in forbidden {
 				assert!(
 					props.get(key).is_none(),

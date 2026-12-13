@@ -238,6 +238,7 @@ impl<'a> Shop<'a> {
 			self.state(environment, number).await,
 			json!({ "state": "live" })
 		);
+
 		number
 	}
 
@@ -481,6 +482,7 @@ pub async fn a_deployment_goes_live(app: &App) {
 			Vec::new(),
 		)
 		.await;
+
 	assert_eq!((status, downloaded.as_slice()), (200, &archive[..]));
 	assert_eq!(
 		shop.state("production", 1).await,
@@ -531,6 +533,7 @@ pub async fn a_deployment_goes_live(app: &App) {
 		json!({ "state": "rolling_out" })
 	);
 	let sheet = shop.sheet("production", 1).await;
+
 	assert_eq!(line(&sheet, "server")["stamp"], "built");
 	assert_eq!(line(&sheet, "server")["steps"][0]["name"], "cargo build");
 	let migrations = line(&sheet, "migrations");
@@ -553,6 +556,7 @@ pub async fn a_deployment_goes_live(app: &App) {
 	let spec = &input["spec"];
 	assert_eq!(spec["deployment"], 1);
 	assert_eq!(spec["processes"][0]["name"], "app");
+
 	assert_eq!(spec["policy"]["runtime_class"], "gvisor");
 	assert!(spec.to_string().contains(&hostname), "{spec}");
 	shop.cluster.finish(&release, applied()).await.expect(200);
@@ -578,6 +582,7 @@ pub async fn a_deployment_goes_live(app: &App) {
 		.map(|event| event["seq"].as_u64().expect("a seq"))
 		.collect();
 	assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "{seqs:?}");
+
 	assert!(
 		app.call(
 			"in_flight",
@@ -656,6 +661,7 @@ pub async fn a_deployment_goes_live(app: &App) {
 	let rolled = rolled.expect(200).json();
 	assert_eq!(rolled["number"], third + 1);
 	assert_eq!(rolled["rollback_of"], 2);
+
 	assert_eq!(rolled["state"], json!({ "state": "rolling_out" }));
 	assert!(
 		shop.build.claim().await.is_none(),
@@ -721,6 +727,7 @@ async fn ship_postgres(shop: &Shop<'_>, bytes: &[u8]) -> u64 {
 		"the release carries its database: {release}"
 	);
 	shop.cluster.finish(&release, applied()).await.expect(200);
+
 	assert_eq!(
 		shop.state("production", number).await,
 		json!({ "state": "live" })
@@ -775,6 +782,7 @@ pub async fn a_rollback_refuses_a_database_the_live_release_changed(app: &App) {
 	let release = shop.cluster.take().await;
 	assert!(release["input"]["database"].is_object(), "{release}");
 	assert_eq!(release["input"]["migration"]["kind"], "none");
+
 	shop.cluster.finish(&release, applied()).await.expect(200);
 	assert_eq!(
 		shop.state("production", third + 1).await,
@@ -808,6 +816,7 @@ pub async fn the_cluster_reports_what_it_runs(app: &App) {
 		.json()[0]
 		.clone();
 	let environment_id = environment["id"].as_str().expect("an id");
+
 	let observed = json!({
 		"environment": {
 			"organization": { "slug": shop.org, "id": uuid::Uuid::now_v7() },
@@ -869,6 +878,7 @@ pub async fn the_cluster_reports_what_it_runs(app: &App) {
 	let leaked = all["lines"][1]["text"].as_str().expect("text");
 	assert!(!leaked.contains("0123456789abcdef0123"), "{leaked}");
 	let filtered = runtime(Some("listening")).await;
+
 	let filtered = filtered.expect(200).json();
 	assert_eq!(filtered["lines"].as_array().map(Vec::len), Some(1));
 	assert_eq!(filtered["lines"][0]["pod"], "app-1");
@@ -1186,6 +1196,7 @@ pub async fn a_lapsed_build_is_retried_then_abandoned(app: &App) {
 		shop.state("production", 1).await,
 		json!({ "state": "failed", "stage": "building", "blocker": "builder_unavailable" })
 	);
+
 	let events = shop.on("deployment_events", "production", 1).await;
 	let kinds = event_kinds(&events.expect(200).json());
 	assert_eq!(kinds.iter().filter(|kind| *kind == "retrying").count(), 2);
@@ -1238,6 +1249,7 @@ pub async fn a_lapsed_release_waits_for_reconciliation(app: &App) {
 	shop.lapse_leases().await;
 	let swept = shop.sweep().await;
 	assert_eq!(swept.unknown, 1, "{swept:?}");
+
 	let sheet = shop.sheet("production", 1).await;
 	assert_eq!(sheet["deployment"]["unknown"], true);
 	assert_eq!(
@@ -1269,6 +1281,7 @@ pub async fn a_lapsed_release_waits_for_reconciliation(app: &App) {
 	let unknown = app
 		.call("jobs", json!({ "state": "unknown" }), shop.as_ops())
 		.await;
+
 	let unknown = unknown.expect(200).json();
 	assert_eq!(unknown.as_array().map(Vec::len), Some(1));
 	assert_eq!(unknown[0]["id"], release["job"]);
@@ -1465,6 +1478,7 @@ pub async fn uploads_are_verified_per_organization(app: &App) {
 		.expect("expire it");
 	let swept = shop.sweep().await;
 	assert_eq!(swept.archives, 1, "{swept:?}");
+
 	complete(app, shop.as_ana(), &shop.org, "notes", &abandoned_digest)
 		.await
 		.refused(404, "upload_not_found");
@@ -1562,6 +1576,7 @@ pub async fn workers_pair_once_and_can_be_revoked(app: &App) {
 	let paired = paired.expect(200).json();
 	let key = paired["key"].as_str().expect("a key").to_owned();
 	assert!(key.starts_with("lkw_"));
+
 	app.call("pair", pairing, As::Nobody)
 		.await
 		.refused(404, "pairing_invalid");
@@ -1615,6 +1630,7 @@ pub async fn workers_pair_once_and_can_be_revoked(app: &App) {
 		id: paired["worker"]["id"].as_str().expect("an id").to_owned(),
 	};
 	let retried = other.take().await;
+
 	assert_eq!(retried["job"], build["job"]);
 	assert_eq!(retried["attempt"], 2);
 
@@ -1660,6 +1676,7 @@ pub async fn deleting_an_environment_tears_it_down(app: &App) {
 		)
 		.await
 		.expect(200);
+
 	let clusters = app.call("clusters", json!({}), shop.as_ops()).await;
 	assert_eq!(clusters.expect(200).json()[0]["environments"], 0);
 }
@@ -1782,6 +1799,7 @@ pub async fn deleting_while_a_resume_release_is_queued_keeps_the_queue_moving(ap
 	let swept = shop.sweep().await;
 	assert_eq!(swept.hibernated, 1, "{swept:?}");
 	let suspend = shop.cluster.take().await;
+
 	shop.cluster
 		.finish(
 			&suspend,
@@ -1879,6 +1897,7 @@ pub async fn build_logs_are_ordered_paged_and_expire(app: &App) {
 	let first: Vec<&str> = lines[..20].iter().map(String::as_str).collect();
 	let second: Vec<&str> = lines[20..].iter().map(String::as_str).collect();
 	shop.build.log(&build, 0, &first).await.expect(200);
+
 	shop.build
 		.log(&build, 2, &second)
 		.await
@@ -1966,6 +1985,7 @@ pub async fn a_build_that_forgets_migrations_fails(app: &App) {
 		json!({ "state": "failed", "stage": "migrating", "blocker": "schema_incompatible" })
 	);
 	let sheet = shop.sheet("production", 2).await;
+
 	let migrations = line(&sheet, "migrations");
 	assert_eq!(migrations["stamp"], "failed");
 	assert!(
@@ -2113,6 +2133,7 @@ pub async fn an_oversized_build_report_is_held_to_its_bounds(app: &App) {
 	let sheet = shop.sheet("production", 3).await;
 	let migrations = line(&sheet, "migrations");
 	assert_eq!(migrations["stamp"], "failed");
+
 	let detail = migrations["detail"].as_str().expect("a detail");
 	assert!(detail.contains("0002_tags"), "{detail}");
 	assert!(detail.ends_with('…'), "{detail}");
@@ -2145,6 +2166,7 @@ pub async fn races_have_one_winner(app: &App) {
 	let answers = futures::future::join_all(deploys).await;
 	let accepted = answers.iter().filter(|answer| answer.status == 200).count();
 	assert_eq!(accepted, 1, "{answers:?}");
+
 	assert!(
 		answers
 			.iter()
@@ -2369,6 +2391,7 @@ pub async fn cluster_environments_batches_and_paginates_without_removing(app: &A
 	// Seed 120 active placements plus 1 placement marked removing=true.
 	let total_active = 120_usize;
 	let mut expected_ids = Vec::with_capacity(total_active);
+
 	for idx in 0..=total_active {
 		let removing = idx == total_active;
 		let env = NewEnvironment {
@@ -2393,10 +2416,12 @@ pub async fn cluster_environments_batches_and_paginates_without_removing(app: &A
 		.insert(&system)
 		.await
 		.expect("insert placement");
+
 		if !removing {
 			expected_ids.push(env.id.uuid().to_string());
 		}
 	}
+
 	expected_ids.sort();
 
 	// Unpaginated call returns all 120 active placements in ascending ID order
@@ -2425,11 +2450,13 @@ pub async fn cluster_environments_batches_and_paginates_without_removing(app: &A
 	let mut paged_ids = Vec::new();
 	let mut page_sizes = Vec::new();
 	let mut after: Option<String> = None;
+
 	loop {
 		let args = match &after {
 			Some(cursor) => json!({ "after": cursor, "limit": 50 }),
 			None => json!({ "limit": 50 }),
 		};
+
 		let page = shop
 			.cluster
 			.call("cluster_environments", args)
@@ -2437,10 +2464,13 @@ pub async fn cluster_environments_batches_and_paginates_without_removing(app: &A
 			.expect(200)
 			.json();
 		let items = page.as_array().expect("page array");
+
 		if items.is_empty() {
 			break;
 		}
+
 		page_sizes.push(items.len());
+
 		for item in items {
 			paged_ids.push(
 				item["environment"]["environment"]["id"]
@@ -2449,8 +2479,10 @@ pub async fn cluster_environments_batches_and_paginates_without_removing(app: &A
 					.to_owned(),
 			);
 		}
+
 		after = paged_ids.last().cloned();
 	}
+
 	assert_eq!(page_sizes, vec![50, 50, 20]);
 	assert_eq!(paged_ids, expected_ids);
 
@@ -2474,6 +2506,7 @@ pub async fn cluster_environments_batches_and_paginates_without_removing(app: &A
 pub async fn cluster_worker_claims_concurrent_jobs_and_serializes_same_environment(app: &App) {
 	let shop = Shop::open(app).await;
 	super::databases::with_postgres(&shop, 5432).await;
+
 	for name in ["staging", "preview"] {
 		app.call(
 			"create_environment",
@@ -2607,6 +2640,7 @@ pub async fn cluster_worker_claims_concurrent_jobs_and_serializes_same_environme
 	for release in [&r3, &r1, &r2] {
 		shop.cluster.finish(release, applied()).await.expect(200);
 	}
+
 	let backup = shop
 		.cluster
 		.call("claim", json!({ "wait_seconds": 0, "max_in_flight": 4 }))
@@ -2694,6 +2728,7 @@ pub async fn report_status_batch_persists_multiple_environments_redacts_secrets_
 		.expect("id")
 		.to_owned();
 	let unknown_id = uuid::Uuid::now_v7().to_string();
+
 	let unknown_ref = json!({
 		"organization": prod_ref["organization"],
 		"project": prod_ref["project"],
@@ -3134,6 +3169,7 @@ impl<'a> ShardedShop<'a> {
 			None => "@shared-pooler-rw.database.svc.cluster.local:5432/".to_owned(),
 			Some(name) => format!("@{name}-pooler-rw.database.svc.cluster.local:5432/"),
 		};
+
 		assert!(db_url.contains(&expected_host), "{db_url}");
 		self.cluster_worker
 			.finish(&release_job, applied())
@@ -3151,6 +3187,7 @@ pub async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_remov
 	let shop = ShardedShop::open(app).await;
 
 	let mut env_names = vec!["production".to_owned()];
+
 	for idx in 1..=10 {
 		let name = format!("shard-env-{idx}");
 		app.call(
@@ -3170,8 +3207,10 @@ pub async fn sharded_postgres_assigns_persists_propagates_and_guards_shard_remov
 
 	let mut sharded_env: Option<(String, String)> = None;
 	let mut observed_shards = std::collections::BTreeSet::new();
+
 	for env_name in &env_names {
 		let assigned = shop.deploy(env_name, b"img").await;
+
 		if let Some(shard_name) = &assigned
 			&& sharded_env.is_none()
 			&& env_name != "production"
@@ -3358,6 +3397,7 @@ pub async fn a_build_is_named_by_ids_whatever_its_slug_becomes(app: &App) {
 	.await
 	.expect(200);
 	let theirs = shop.build.take().await;
+
 	assert_eq!(theirs["input"]["deployment"]["organization"], slug.as_str());
 	assert_eq!(
 		theirs["input"]["tenant"],
@@ -3477,6 +3517,7 @@ pub async fn a_rename_waits_for_deployments_and_keeps_hostnames(app: &App) {
 		.as_str()
 		.expect("a hostname")
 		.to_owned();
+
 	assert_ne!(theirs, hostname);
 	let label = theirs
 		.strip_suffix(&format!(".{APPS_DOMAIN}"))
@@ -3505,6 +3546,7 @@ pub async fn a_notifications_code_pairs_one_worker_per_shard(app: &App) {
 		.to_owned();
 
 	let mut keys = Vec::new();
+
 	for shard in 0..4 {
 		let paired = app
 			.call(
@@ -3517,6 +3559,7 @@ pub async fn a_notifications_code_pairs_one_worker_per_shard(app: &App) {
 		assert_eq!(paired["worker"]["role"], "notifications");
 		keys.push(paired["key"].as_str().expect("a key").to_owned());
 	}
+
 	// Every shard got its own key.
 	assert!(keys.windows(2).all(|pair| pair[0] != pair[1]));
 

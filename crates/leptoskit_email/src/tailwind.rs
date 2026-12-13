@@ -47,17 +47,21 @@ pub struct CompiledClasses {
 #[must_use]
 pub fn compile_classes(classes: &[String]) -> CompiledClasses {
 	let mut out = CompiledClasses::default();
+
 	for raw in classes {
 		if let Some((variant, utility)) = split_variant(raw) {
 			let mut map = StyleMap::new();
+
 			if resolve_utility(utility, &mut map) && !map.is_empty() {
 				let class_name = generated_class_name(raw);
 				let only_padding = map.iter().all(|(prop, _)| prop.starts_with("padding"));
+
 				if only_padding {
 					out.td_classes.push(class_name.clone());
 				} else {
 					out.kept_classes.push(class_name.clone());
 				}
+
 				let (media, suffix) = variant_rule(variant);
 				out.rules.push(MediaRule {
 					media,
@@ -71,6 +75,7 @@ pub fn compile_classes(classes: &[String]) -> CompiledClasses {
 			out.kept_classes.push(raw.clone());
 		}
 	}
+
 	out
 }
 
@@ -80,6 +85,7 @@ fn split_variant(token: &str) -> Option<(&str, &str)> {
 			return Some((&prefix[..prefix.len() - 1], rest));
 		}
 	}
+
 	None
 }
 
@@ -96,6 +102,7 @@ fn variant_rule(variant: &str) -> (Option<&'static str>, &'static str) {
 
 fn generated_class_name(raw: &str) -> String {
 	let mut out = String::from("tw-");
+
 	for ch in raw.chars() {
 		if ch.is_ascii_alphanumeric() {
 			out.push(ch.to_ascii_lowercase());
@@ -105,6 +112,7 @@ fn generated_class_name(raw: &str) -> String {
 			let _ = write!(out, "_{:x}_", u32::from(ch));
 		}
 	}
+
 	out
 }
 
@@ -121,15 +129,20 @@ fn resolve_spacing(token: &str, out: &mut StyleMap) -> bool {
 	if token == "mx-auto" {
 		out.set("margin-left", "auto");
 		out.set("margin-right", "auto");
+
 		return true;
 	}
+
 	if token == "my-auto" {
 		out.set("margin-top", "auto");
 		out.set("margin-bottom", "auto");
+
 		return true;
 	}
+
 	if token == "m-auto" {
 		out.set("margin", "auto");
+
 		return true;
 	}
 
@@ -143,6 +156,7 @@ fn resolve_spacing(token: &str, out: &mut StyleMap) -> bool {
 	let Some(val) = parse_spacing_value(raw_val, neg) else {
 		return false;
 	};
+
 	match prefix {
 		"p" => out.set("padding", val),
 		"px" => {
@@ -172,6 +186,7 @@ fn resolve_spacing(token: &str, out: &mut StyleMap) -> bool {
 		"ml" => out.set("margin-left", val),
 		_ => return false,
 	}
+
 	true
 }
 
@@ -179,45 +194,63 @@ fn resolve_sizing(token: &str, out: &mut StyleMap) -> bool {
 	if let Some(rest) = token.strip_prefix("max-w-") {
 		if let Some(val) = parse_max_width(rest) {
 			out.set("max-width", val);
+
 			return true;
 		}
+
 		return false;
 	}
+
 	if let Some(rest) = token.strip_prefix("min-w-") {
 		if let Some(val) = parse_size_value(rest) {
 			out.set("min-width", val);
+
 			return true;
 		}
+
 		return false;
 	}
+
 	if let Some(rest) = token.strip_prefix("max-h-") {
 		if let Some(val) = parse_size_value(rest) {
 			out.set("max-height", val);
+
 			return true;
 		}
+
 		return false;
 	}
+
 	if let Some(rest) = token.strip_prefix("min-h-") {
 		if let Some(val) = parse_size_value(rest) {
 			out.set("min-height", val);
+
 			return true;
 		}
+
 		return false;
 	}
+
 	if let Some(rest) = token.strip_prefix("w-") {
 		if let Some(val) = parse_size_value(rest) {
 			out.set("width", val);
+
 			return true;
 		}
+
 		return false;
 	}
+
 	if let Some(rest) = token.strip_prefix("h-") {
 		if let Some(val) = parse_size_value(rest) {
 			out.set("height", val);
+
 			return true;
 		}
+
 		return false;
 	}
+
 	false
 }
 
@@ -229,6 +262,7 @@ fn resolve_typography(token: &str, out: &mut StyleMap) -> bool {
 	{
 		return true;
 	}
+
 	match token {
 		"text-left" => out.set("text-align", "left"),
 		"text-center" => out.set("text-align", "center"),
@@ -255,6 +289,7 @@ fn resolve_typography(token: &str, out: &mut StyleMap) -> bool {
 		"break-words" => out.set("overflow-wrap", "break-word"),
 		_ => return false,
 	}
+
 	true
 }
 
@@ -291,6 +326,7 @@ fn resolve_font_keyword(token: &str, out: &mut StyleMap) -> bool {
 		"font-black" => out.set("font-weight", "900"),
 		_ => return false,
 	}
+
 	true
 }
 
@@ -298,13 +334,17 @@ fn resolve_text_size(token: &str, out: &mut StyleMap) -> bool {
 	let Some(rest) = token.strip_prefix("text-") else {
 		return false;
 	};
+
 	if let Some(arb) = parse_arbitrary(rest) {
 		if looks_like_length(arb) {
 			out.set("font-size", arb.to_owned());
+
 			return true;
 		}
+
 		return false;
 	}
+
 	let (size, line_height) = match rest {
 		"xs" => ("12px", "16px"),
 		"sm" => ("14px", "20px"),
@@ -317,6 +357,7 @@ fn resolve_text_size(token: &str, out: &mut StyleMap) -> bool {
 		"5xl" => ("48px", "48px"),
 		_ => return false,
 	};
+
 	out.set("font-size", size);
 	out.set("line-height", line_height);
 	true
@@ -326,6 +367,7 @@ fn resolve_leading(token: &str, out: &mut StyleMap) -> bool {
 	let Some(rest) = token.strip_prefix("leading-") else {
 		return false;
 	};
+
 	let value = match rest {
 		"none" => "1".to_owned(),
 		"tight" => "1.25".to_owned(),
@@ -343,6 +385,7 @@ fn resolve_leading(token: &str, out: &mut StyleMap) -> bool {
 			}
 		}
 	};
+
 	out.set("line-height", value);
 	true
 }
@@ -351,6 +394,7 @@ fn resolve_tracking(token: &str, out: &mut StyleMap) -> bool {
 	let Some(rest) = token.strip_prefix("tracking-") else {
 		return false;
 	};
+
 	let value = match rest {
 		"tighter" => "-0.05em".to_owned(),
 		"tight" => "-0.025em".to_owned(),
@@ -366,6 +410,7 @@ fn resolve_tracking(token: &str, out: &mut StyleMap) -> bool {
 			}
 		}
 	};
+
 	out.set("letter-spacing", value);
 	true
 }
@@ -374,21 +419,28 @@ fn resolve_colors(token: &str, out: &mut StyleMap) -> bool {
 	if let Some(rest) = token.strip_prefix("bg-") {
 		if let Some(color) = parse_color(rest) {
 			out.set("background-color", color);
+
 			return true;
 		}
+
 		return false;
 	}
+
 	if let Some(rest) = token.strip_prefix("text-") {
 		if let Some(color) = parse_color(rest) {
 			out.set("color", color);
+
 			return true;
 		}
+
 		return false;
 	}
+
 	if let Some(rest) = token.strip_prefix("border-")
 		&& let Some(color) = parse_color(rest)
 	{
 		out.set("border-color", color);
+
 		return true;
 	}
 	false
@@ -398,6 +450,7 @@ fn resolve_borders(token: &str, out: &mut StyleMap) -> bool {
 	if resolve_rounded(token, out) {
 		return true;
 	}
+
 	match token {
 		"border" => {
 			out.set("border-width", "1px");
@@ -434,6 +487,7 @@ fn resolve_borders(token: &str, out: &mut StyleMap) -> bool {
 		"border-none" => out.set("border-style", "none"),
 		_ => return false,
 	}
+
 	true
 }
 
@@ -460,6 +514,7 @@ fn resolve_rounded(token: &str, out: &mut StyleMap) -> bool {
 			}
 		}
 	};
+
 	out.set("border-radius", value);
 	true
 }
@@ -478,11 +533,13 @@ fn resolve_layout(token: &str, out: &mut StyleMap) -> bool {
 		"box-border" => out.set("box-sizing", "border-box"),
 		_ => return false,
 	}
+
 	true
 }
 
 fn parse_arbitrary(token: &str) -> Option<&str> {
 	let inner = token.strip_prefix('[')?.strip_suffix(']')?;
+
 	if inner.is_empty() { None } else { Some(inner) }
 }
 
@@ -498,12 +555,15 @@ fn parse_spacing_value(raw: &str, negative: bool) -> Option<String> {
 			arb.to_owned()
 		});
 	}
+
 	if raw == "px" {
 		return Some(if negative { "-1px" } else { "1px" }.to_owned());
 	}
+
 	let units = raw.parse::<f64>().ok()?;
 	let px = units * 4.0;
 	let signed = if negative { -px } else { px };
+
 	if signed == 0.0 {
 		Some("0px".to_owned())
 	} else {
@@ -549,8 +609,10 @@ fn parse_color(raw: &str) -> Option<String> {
 		{
 			return Some(arb.to_owned());
 		}
+
 		return None;
 	}
+
 	let hex = match raw {
 		"transparent" => "transparent",
 		"black" => "#000000",
@@ -629,5 +691,6 @@ fn parse_color(raw: &str) -> Option<String> {
 		"rose-600" => "#e11d48",
 		_ => return None,
 	};
+
 	Some(hex.to_owned())
 }

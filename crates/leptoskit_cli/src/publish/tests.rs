@@ -160,6 +160,7 @@ fn chrome_signs_in_uploads_and_submits() {
 
 		_ => StatusCode::NOT_FOUND.into_response(),
 	}));
+
 	let account = Secret::new(serde_json::json!({ "client_email": "ci@project.iam.gserviceaccount.com", "private_key": key }).to_string());
 	let http = Http::default();
 	let chrome = Chrome::connect(
@@ -204,6 +205,7 @@ fn chrome_reports_a_refused_package() {
 		"/token" => json(serde_json::json!({ "access_token": "t" })),
 		_ => (StatusCode::BAD_REQUEST, "manifest version must be newer").into_response(),
 	}));
+
 	let account =
 		Secret::new(serde_json::json!({ "client_email": "a@b", "private_key": key }).to_string());
 	let http = Http::default();
@@ -962,6 +964,7 @@ fn play_reports_a_missing_app_and_a_service_account_without_access() {
 		path if path.contains("com.example.new") => StatusCode::NOT_FOUND.into_response(),
 		_ => StatusCode::FORBIDDEN.into_response(),
 	}));
+
 	let http = Http::default();
 	let connect = |package: &str| {
 		super::play::Play::connect(&http, &base, &format!("{base}/token"), &account, package)
@@ -3611,6 +3614,7 @@ fn solana_project(summary: &str) -> (tempfile::TempDir, leptoskit_config::Leptos
 	.unwrap();
 	// Prepared for phones, as an upload prepares it.
 	std::fs::create_dir_all(root.path().join(".leptoskit/android")).unwrap();
+
 	std::fs::write(root.path().join(".leptoskit/android/abi.txt"), "arm64-v8a").unwrap();
 	std::fs::create_dir_all(root.path().join("android/app")).unwrap();
 	std::fs::write(root.path().join("android/Cargo.toml"), "").unwrap();
@@ -3785,6 +3789,7 @@ fn solana_steps_ask_for_the_onboarding_the_listing_and_the_release() {
 	assert!(app.enter.iter().any(|field| {
 		field.label == "Name" && field.value.contains("add name to store/listing.toml")
 	}));
+
 	assert!(
 		steps
 			.iter()
@@ -3983,6 +3988,7 @@ fn the_dapp_store_refuses_the_play_keystore_and_x86_only_builds() {
 	assert!(error.contains("arm64-v8a"), "{error}");
 	assert!(error.contains("x86_64 emulator build"), "{error}");
 	std::fs::write(&abi, "arm64-v8a").unwrap();
+
 	super::solana::check_abis(root.path()).unwrap();
 }
 
@@ -4089,6 +4095,7 @@ fn the_send_builds_once_and_submits_through_one_recorded_invocation() {
 	// The dApp Store keystore reaches Gradle under the names its script
 	// reads, in this one tool's environment.
 	let names: Vec<&str> = gradle.env.iter().map(|(name, _)| *name).collect();
+
 	assert_eq!(
 		names,
 		[
@@ -4126,6 +4133,7 @@ fn the_send_builds_once_and_submits_through_one_recorded_invocation() {
 		.join(".leptoskit/publish")
 		.join("solana")
 		.join("app-release.apk");
+
 	assert_eq!(
 		submit.args,
 		[
@@ -4214,6 +4222,7 @@ fn the_send_builds_for_the_store_version_code_and_the_apk_is_kept() {
 		version: "1.4.0",
 	};
 	super::solana_send(&send, || Ok(())).unwrap();
+
 	let gradle = &recorder.inner.seen.borrow()[0];
 	assert!(
 		!gradle
@@ -4350,6 +4359,7 @@ fn quest_project(table: &str) -> (tempfile::TempDir, leptoskit_config::Leptoskit
 		"Initial Quest release.",
 	)
 	.unwrap();
+
 	std::fs::write(
 		android.join("app/build.gradle.kts"),
 		"android {\n    defaultConfig {\n        targetSdk = 35\n        versionCode = \
@@ -4409,6 +4419,7 @@ fn a_quest_dry_run_checks_everything_and_sends_nothing() {
 		summary.contains("Nothing was built or uploaded"),
 		"{summary}"
 	);
+
 	assert!(steps.iter().all(|step| step.store == "quest"));
 	assert!(
 		steps
@@ -4459,6 +4470,7 @@ fn quest_send_builds_signed_apk_and_invokes_ovr_platform_util() {
 		let (summary, apk) = super::quest_send(&send, || Ok(())).unwrap();
 		assert_eq!(apk, ".leptoskit/publish/quest/app-release.apk");
 		assert!(root.path().join(&apk).is_file());
+
 		if expect_draft_flag {
 			assert!(summary.contains("as a draft"), "{summary}");
 		} else {

@@ -79,9 +79,11 @@ impl FieldTriggers {
 				.map(|(_, trigger)| trigger.clone())
 				.collect()
 		};
+
 		if to_notify.is_empty() {
 			return;
 		}
+
 		graph::batch(|| {
 			for trigger in to_notify {
 				trigger.notify();
@@ -94,6 +96,7 @@ impl FieldTriggers {
 		if paths.is_empty() {
 			return;
 		}
+
 		let to_notify: Vec<ArcTrigger> = {
 			let map = self.triggers.lock();
 			map.iter()
@@ -106,9 +109,11 @@ impl FieldTriggers {
 				.map(|(_, trigger)| trigger.clone())
 				.collect()
 		};
+
 		if to_notify.is_empty() {
 			return;
 		}
+
 		graph::batch(|| {
 			for trigger in to_notify {
 				trigger.notify();
@@ -529,9 +534,11 @@ impl<T: Send + Sync + 'static> Update for ArcStore<T> {
 			let mut guard = self.inner.value.write();
 			fun(&mut *guard)
 		};
+
 		if changed {
 			self.notify_path(&[]);
 		}
+
 		changed
 	}
 }
@@ -764,6 +771,7 @@ impl<T: Send + Sync + 'static> Set for Store<T> {
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		let mut value = Some(value);
+
 		if let Some(prev) = self.try_write_level(|slot| mem::replace(slot, value.take().unwrap())) {
 			drop(prev);
 			self.notify_path(&[]);
@@ -794,9 +802,11 @@ impl<T: Send + Sync + 'static> Update for Store<T> {
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let changed = self.try_write_level(fun).unwrap_or(false);
+
 		if changed {
 			self.notify_path(&[]);
 		}
+
 		changed
 	}
 }
@@ -892,6 +902,7 @@ where
 	{
 		let mut path = self.full_path();
 		let mut changed = Vec::new();
+
 		if self
 			.try_write_level(|slot| slot.patch_field(next, &mut path, &mut changed))
 			.is_some()
@@ -1083,6 +1094,7 @@ where
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
 		let mut value = Some(value);
+
 		if let Some(prev) = self.try_write_level(|slot| mem::replace(slot, value.take().unwrap())) {
 			drop(prev);
 			self.notify();
@@ -1120,9 +1132,11 @@ where
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
 		let changed = self.try_write_level(fun).unwrap_or(false);
+
 		if changed {
 			self.notify();
 		}
+
 		changed
 	}
 }
@@ -1317,6 +1331,7 @@ impl<T: Send + Sync + 'static> Set for ArcField<T> {
 			}
 		});
 		drop(prev);
+
 		if written {
 			self.inner.dyn_notify();
 		}
@@ -1332,6 +1347,7 @@ impl<T: Send + Sync + 'static> Set for ArcField<T> {
 			}
 		});
 		drop(prev);
+
 		if written {
 			self.inner.dyn_notify();
 			None
@@ -1365,9 +1381,11 @@ impl<T: Send + Sync + 'static> Update for ArcField<T> {
 				out = Some(f(slot));
 			}
 		});
+
 		if written {
 			self.inner.dyn_notify();
 		}
+
 		out
 	}
 
@@ -1380,9 +1398,11 @@ impl<T: Send + Sync + 'static> Update for ArcField<T> {
 				changed = f(slot);
 			}
 		});
+
 		if changed {
 			self.inner.dyn_notify();
 		}
+
 		changed
 	}
 }

@@ -152,16 +152,20 @@ pub fn rewrite_html_relative(html: &str) -> String {
 fn replace_non_protocol_relative(input: &str, needle: &str, replacement: &str) -> String {
 	let mut result = String::with_capacity(input.len());
 	let mut rest = input;
+
 	while let Some(pos) = rest.find(needle) {
 		result.push_str(&rest[..pos]);
 		let after = &rest[pos + needle.len()..];
+
 		if after.starts_with('/') {
 			result.push_str(needle);
 		} else {
 			result.push_str(replacement);
 		}
+
 		rest = after;
 	}
+
 	result.push_str(rest);
 	result
 }
@@ -187,6 +191,7 @@ fn is_text_asset(path: &str) -> bool {
 
 fn check_html(path: &str, text: &str, names: &BTreeSet<&str>, issues: &mut Vec<BundleIssue>) {
 	let lower = text.to_ascii_lowercase();
+
 	if path == ENTRY_HTML
 		&& !lower.contains("name=\"viewport\"")
 		&& !lower.contains("name='viewport'")
@@ -202,6 +207,7 @@ fn check_html(path: &str, text: &str, names: &BTreeSet<&str>, issues: &mut Vec<B
 
 	for value in html_attr_values(text) {
 		let trimmed = value.trim();
+
 		if trimmed.is_empty()
 			|| trimmed.starts_with('#')
 			|| trimmed.starts_with("data:")
@@ -211,6 +217,7 @@ fn check_html(path: &str, text: &str, names: &BTreeSet<&str>, issues: &mut Vec<B
 		{
 			continue;
 		}
+
 		if is_external_url(trimmed) {
 			issues.push(BundleIssue {
 				severity: Severity::Error,
@@ -223,6 +230,7 @@ fn check_html(path: &str, text: &str, names: &BTreeSet<&str>, issues: &mut Vec<B
 			});
 			continue;
 		}
+
 		if trimmed.starts_with('/') {
 			issues.push(BundleIssue {
 				severity: Severity::Error,
@@ -235,7 +243,9 @@ fn check_html(path: &str, text: &str, names: &BTreeSet<&str>, issues: &mut Vec<B
 			});
 			continue;
 		}
+
 		let normalized = normalize_relative(path, trimmed);
+
 		if !names.contains(normalized.as_str()) {
 			issues.push(BundleIssue {
 				severity: Severity::Error,
@@ -294,17 +304,21 @@ fn is_external_url(value: &str) -> bool {
 /// Extracts `src="..."` and `href="..."` attribute values from HTML markup.
 fn html_attr_values(html: &str) -> Vec<&str> {
 	let mut values = Vec::new();
+
 	for attr in ["src=", "href="] {
 		let mut rest = html;
+
 		while let Some(pos) = rest.find(attr) {
 			let after = &rest[pos + attr.len()..];
 			let Some(quote) = after.as_bytes().first().copied() else {
 				break;
 			};
+
 			if quote != b'"' && quote != b'\'' {
 				rest = after;
 				continue;
 			}
+
 			let content = &after[1..];
 			let Some(end) = content.find(quote as char) else {
 				break;
@@ -313,6 +327,7 @@ fn html_attr_values(html: &str) -> Vec<&str> {
 			rest = &content[end + 1..];
 		}
 	}
+
 	values
 }
 
@@ -321,6 +336,7 @@ fn normalize_relative(base_file: &str, reference: &str) -> String {
 	let mut segments: Vec<&str> = base_file
 		.rsplit_once('/')
 		.map_or(Vec::new(), |(dir, _)| dir.split('/').collect());
+
 	for part in clean.split('/') {
 		match part {
 			"" | "." => {}
@@ -330,6 +346,7 @@ fn normalize_relative(base_file: &str, reference: &str) -> String {
 			other => segments.push(other),
 		}
 	}
+
 	segments.join("/")
 }
 

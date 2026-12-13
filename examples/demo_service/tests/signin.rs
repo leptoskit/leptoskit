@@ -85,6 +85,7 @@ impl Browser {
 		} else {
 			request.header(header::COOKIE, cookies)
 		};
+
 		let response = router
 			.clone()
 			.oneshot(request.body(body).expect("a request body"))
@@ -147,6 +148,7 @@ impl Browser {
 		if let Some(value) = origin {
 			request = request.header(header::ORIGIN, value);
 		}
+
 		for (name, value) in headers {
 			request = request.header(*name, *value);
 		}
@@ -460,6 +462,7 @@ async fn admin_flow(
 	);
 
 	let finished = browser.get(admin, admin_origin, &back).await;
+
 	if finished.status() == StatusCode::SEE_OTHER {
 		location(&finished)
 	} else {
@@ -706,6 +709,7 @@ async fn unusable_pass_cookies_are_cleared_and_named() -> Result<()> {
 		yesterday.pass(SECURE_SITE_ORIGIN).is_none(),
 		"the old-day cookie is cleared"
 	);
+
 	Ok(())
 }
 
@@ -742,6 +746,7 @@ async fn two_jars_get_distinct_people_and_accounts() -> Result<()> {
 	let grace_email = grace_view["people"][0]["email"].as_str().expect("email");
 	assert_ne!(ada_email, grace_email, "two jars, two people");
 	assert!(ada_email.starts_with("ada-") && ada_email.ends_with("@demo.invalid"));
+
 	assert!(grace_email.starts_with("grace-"));
 
 	// The display tag is the address's random part, uppercased.
@@ -933,6 +938,7 @@ async fn the_gate_refuses_foreign_identities_with_no_auth_effects() -> Result<()
 		!messages[0]["text"].as_str().expect("text").is_empty(),
 		"the code's text arrives with it"
 	);
+
 	Ok(())
 }
 
@@ -1152,6 +1158,7 @@ async fn caps_hold_under_concurrency_across_two_instances() -> Result<()> {
 		} else {
 			second.clone()
 		};
+
 		async move {
 			let mut browser = Browser::default();
 			let response = browser
@@ -1199,6 +1206,7 @@ async fn caps_hold_under_concurrency_across_two_instances() -> Result<()> {
 		} else {
 			second.clone()
 		};
+
 		async move {
 			let mut browser = Browser::default();
 			let response = browser
@@ -1378,6 +1386,7 @@ async fn a_configured_ip_header_gates_send_and_verify() -> Result<()> {
 			"{path} refuses a non-IP header value"
 		);
 	}
+
 	Ok(())
 }
 
@@ -1486,6 +1495,7 @@ async fn the_oidc_flow_admits_ada_refuses_grace_and_leaks_nothing() -> Result<()
 			"/_leptoskit/admin/api/analytics/dashboards",
 		)
 		.await;
+
 	assert!(
 		matches!(
 			dashboards.status(),
@@ -1555,6 +1565,7 @@ async fn the_oidc_flow_admits_ada_refuses_grace_and_leaks_nothing() -> Result<()
 		text_body(no_pass_inbox).await,
 		finished,
 	];
+
 	for body in &bodies {
 		for secret in &secrets {
 			assert!(
@@ -1563,6 +1574,7 @@ async fn the_oidc_flow_admits_ada_refuses_grace_and_leaks_nothing() -> Result<()
 			);
 		}
 	}
+
 	Ok(())
 }
 
@@ -1707,6 +1719,7 @@ async fn the_front_door_and_sign_in_render_what_the_pass_says() -> Result<()> {
 		html.contains("action=\"/demo/pass\""),
 		"a visitor without scripts can still choose"
 	);
+
 	assert!(
 		!html.contains("demo.invalid"),
 		"a browser without a pass has no people to show"
@@ -1760,6 +1773,7 @@ async fn the_front_door_and_sign_in_render_what_the_pass_says() -> Result<()> {
 	let html = text_body(page).await;
 	assert!(shows(&html, "who-name"), "Ada is chosen");
 	assert!(!shows(&html, "flow-line"), "a plain sign-in");
+
 	assert!(
 		shows(&html, "pane-send") && !shows(&html, "code"),
 		"nothing sent yet"
@@ -1837,6 +1851,7 @@ async fn notes_welcomes_the_signed_in_account_and_sends_others_to_sign_in() -> R
 		"the admin's address comes from configuration"
 	);
 	assert!(html.contains("Your notebook"), "the notebook is drawn");
+
 	assert!(
 		!html.contains("next slice"),
 		"the page no longer says notes are missing"
@@ -1904,6 +1919,7 @@ async fn stale_passes_and_lost_mail_are_named_without_leaking_codes() -> Result<
 	);
 	let html = text_body(door).await;
 	assert!(html.contains("A new demo day started at 00:00 UTC."));
+
 	assert!(shows(&html, "notice-new-day"));
 
 	let mut ada = Browser::default();

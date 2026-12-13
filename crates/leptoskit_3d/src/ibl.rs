@@ -70,25 +70,30 @@ impl HdrImage {
 		let sun_rgb = Vec3::from(sun_color) * sun_intensity.max(0.0);
 
 		let mut pixels = Vec::with_capacity((width as usize) * (height as usize));
+
 		for y in 0..height {
 			let v = (y as f32 + 0.5) / height as f32;
 			let theta = v * std::f32::consts::PI;
 			let sin_t = theta.sin();
 			let cos_t = theta.cos();
+
 			for x in 0..width {
 				let u = (x as f32 + 0.5) / width as f32;
 				let phi = (u - 0.5) * std::f32::consts::TAU;
 				let dir = Vec3::new(sin_t * phi.cos(), cos_t, sin_t * phi.sin());
+
 				let base = if dir.y >= 0.0 {
 					horizon.lerp(zenith, dir.y.powf(0.6))
 				} else {
 					horizon.lerp(ground, (-dir.y).powf(0.4))
 				};
+
 				let lobe = dir.dot(sun).max(0.0).powf(64.0);
 				let rgb = (base + sun_rgb * lobe).clamp(Vec3::ZERO, Vec3::splat(MAX_RADIANCE));
 				pixels.push([rgb.x, rgb.y, rgb.z, 1.0]);
 			}
 		}
+
 		Self {
 			width,
 			height,
@@ -102,6 +107,7 @@ impl HdrImage {
 		if bytes.len() > MAX_HDR_BYTES {
 			return Err(IblError::Limit("file exceeds 64 MiB"));
 		}
+
 		if !(bytes.starts_with(b"#?RADIANCE") || bytes.starts_with(b"#?RGBE")) {
 			return Err(IblError::Malformed(
 				"missing Radiance #?RADIANCE/#?RGBE magic",
@@ -111,6 +117,7 @@ impl HdrImage {
 		// Find blank line terminating header (`\n\n` or `\r\n\r\n`).
 		let mut pos = 0;
 		let mut found_header_end = false;
+
 		while pos < bytes.len() {
 			let line_end = bytes[pos..]
 				.iter()
@@ -119,11 +126,13 @@ impl HdrImage {
 			let line = &bytes[pos..line_end];
 			let trimmed = line.strip_suffix(b"\r").unwrap_or(line);
 			pos = (line_end + 1).min(bytes.len());
+
 			if trimmed.is_empty() {
 				found_header_end = true;
 				break;
 			}
 		}
+
 		if !found_header_end {
 			return Err(IblError::Malformed("unterminated Radiance header"));
 		}
@@ -143,17 +152,20 @@ impl HdrImage {
 		pos = res_end + 1;
 
 		let tokens: Vec<&str> = res_str.split_whitespace().collect();
+
 		if tokens.len() != 4 || tokens[0] != "-Y" || tokens[2] != "+X" {
 			return Err(IblError::Unsupported(
 				"only -Y <H> +X <W> scanline order is supported",
 			));
 		}
+
 		let height: u32 = tokens[1]
 			.parse()
 			.map_err(|_| IblError::Malformed("invalid height"))?;
 		let width: u32 = tokens[3]
 			.parse()
 			.map_err(|_| IblError::Malformed("invalid width"))?;
+
 		if width == 0 || height == 0 || width > MAX_HDR_DIMENSION || height > MAX_HDR_DIMENSION {
 			return Err(IblError::Limit("HDR dimensions out of bounds"));
 		}
@@ -168,6 +180,7 @@ impl HdrImage {
 			if pos + 4 > bytes.len() {
 				return Err(IblError::Malformed("truncated HDR scanline"));
 			}
+
 			let is_new_rle = (8..=0x7fff).contains(&width)
 				&& bytes[pos] == 2
 				&& bytes[pos + 1] == 2
@@ -178,14 +191,18 @@ impl HdrImage {
 				decode_rle_scanline(bytes, &mut pos, width as usize, &mut scanline)?;
 			} else {
 				let raw_len = (width as usize) * 4;
+
 				if pos + raw_len > bytes.len() {
 					return Err(IblError::Malformed("truncated raw RGBE scanline"));
 				}
+
 				scanline.copy_from_slice(&bytes[pos..pos + raw_len]);
+
 				pos += raw_len;
 			}
 
 			let row_base = y * width as usize;
+
 			for x in 0..width as usize {
 				let r = scanline[x * 4];
 				let g = scanline[x * 4 + 1];
@@ -211,9 +228,11 @@ impl HdrImage {
 		);
 		let mut out = Vec::with_capacity(header.len() + self.pixels.len() * 4);
 		out.extend_from_slice(header.as_bytes());
+
 		for &[r, g, b, _] in &self.pixels {
 			out.extend_from_slice(&encode_rgbe(r, g, b));
 		}
+
 		out
 	}
 
@@ -223,13 +242,17 @@ impl HdrImage {
 		if bytes.len() > MAX_HDR_BYTES {
 			return Err(IblError::Limit("file exceeds 64 MiB"));
 		}
+
 		if bytes.len() < 8 || &bytes[0..4] != b"\x76\x2f\x31\x01" {
 			return Err(IblError::Malformed("missing OpenEXR magic"));
 		}
+
 		let version_flags = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or([0; 4]));
+
 		if (version_flags & 0xff) != 2 {
 			return Err(IblError::Unsupported("only OpenEXR version 2 is supported"));
 		}
+
 		// Reject tiled/multipart/deep flags for uncompressed scanline path.
 		if (version_flags & 0x1e00) != 0 {
 			return Err(IblError::Unsupported(
@@ -247,17 +270,22 @@ impl HdrImage {
 				pos += 1;
 				break;
 			}
+
 			let name = read_cstr(bytes, &mut pos)?;
 			let attr_type = read_cstr(bytes, &mut pos)?;
+
 			if pos + 4 > bytes.len() {
 				return Err(IblError::Malformed("truncated EXR attribute size"));
 			}
+
 			let size =
 				u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap_or([0; 4])) as usize;
 			pos += 4;
+
 			if pos + size > bytes.len() {
 				return Err(IblError::Malformed("truncated EXR attribute payload"));
 			}
+
 			let payload = &bytes[pos..pos + size];
 			pos += size;
 
@@ -266,9 +294,11 @@ impl HdrImage {
 					let mut cpos = 0;
 					while cpos < payload.len() && payload[cpos] != 0 {
 						let cname = read_cstr(payload, &mut cpos)?.to_owned();
+
 						if cpos + 16 > payload.len() {
 							return Err(IblError::Malformed("truncated EXR channel entry"));
 						}
+
 						let pixel_type = i32::from_le_bytes(
 							payload[cpos..cpos + 4].try_into().unwrap_or([0; 4]),
 						);
@@ -276,9 +306,11 @@ impl HdrImage {
 						channels.push((cname, pixel_type));
 					}
 				}
+
 				("compression", "compression") if !payload.is_empty() => {
 					compression = payload[0];
 				}
+
 				("dataWindow", "box2i") if payload.len() == 16 => {
 					let x_min = i32::from_le_bytes(payload[0..4].try_into().unwrap_or([0; 4]));
 					let y_min = i32::from_le_bytes(payload[4..8].try_into().unwrap_or([0; 4]));
@@ -286,6 +318,7 @@ impl HdrImage {
 					let y_max = i32::from_le_bytes(payload[12..16].try_into().unwrap_or([0; 4]));
 					data_window = Some((x_min, y_min, x_max, y_max));
 				}
+
 				_ => {}
 			}
 		}
@@ -295,16 +328,21 @@ impl HdrImage {
 				"only NO_COMPRESSION scanline EXR is supported",
 			));
 		}
+
 		let (x_min, y_min, x_max, y_max) =
 			data_window.ok_or(IblError::Malformed("missing EXR dataWindow"))?;
+
 		if x_max < x_min || y_max < y_min {
 			return Err(IblError::Malformed("invalid EXR dataWindow"));
 		}
+
 		let width = (x_max - x_min + 1) as u32;
 		let height = (y_max - y_min + 1) as u32;
+
 		if width == 0 || height == 0 || width > MAX_HDR_DIMENSION || height > MAX_HDR_DIMENSION {
 			return Err(IblError::Limit("EXR dimensions out of bounds"));
 		}
+
 		if channels.is_empty() {
 			return Err(IblError::Malformed("EXR has no channels"));
 		}
@@ -313,9 +351,11 @@ impl HdrImage {
 		let table_bytes = (height as usize)
 			.checked_mul(8)
 			.ok_or(IblError::Limit("offset table overflow"))?;
+
 		if pos + table_bytes > bytes.len() {
 			return Err(IblError::Malformed("truncated EXR offset table"));
 		}
+
 		let offsets_start = pos;
 		let total = (width as usize)
 			.checked_mul(height as usize)
@@ -372,9 +412,11 @@ impl HdrImage {
 				let p = self.pixels[py * self.width as usize + px];
 				let color = Vec3::new(p[0], p[1], p[2]);
 				let terms = sh_terms(dir);
+
 				for i in 0..9 {
 					coefficients[i] += color * (SH_BASIS[i] * terms[i] * solid);
 				}
+
 				total += solid;
 			}
 		}
@@ -384,6 +426,7 @@ impl HdrImage {
 		} else {
 			0.0
 		};
+
 		let band = [
 			1.0,
 			2.0 / 3.0,
@@ -396,21 +439,26 @@ impl HdrImage {
 			0.25,
 		];
 		let mut out = [[0.0_f32; 4]; 9];
+
 		for i in 0..9 {
 			let v = coefficients[i] * scale * band[i] * SH_BASIS[i];
+
 			out[i] = [v.x, v.y, v.z, 0.0];
 		}
+
 		out
 	}
 
 	fn to_rgba16f_bytes(&self) -> Vec<u8> {
 		let mut bytes = Vec::with_capacity(self.pixels.len() * 8);
+
 		for &[r, g, b, a] in &self.pixels {
 			bytes.extend_from_slice(&f16::from_f32(r).to_le_bytes());
 			bytes.extend_from_slice(&f16::from_f32(g).to_le_bytes());
 			bytes.extend_from_slice(&f16::from_f32(b).to_le_bytes());
 			bytes.extend_from_slice(&f16::from_f32(a).to_le_bytes());
 		}
+
 		bytes
 	}
 }
@@ -423,28 +471,37 @@ fn decode_rle_scanline(
 ) -> Result<(), IblError> {
 	for channel in 0..4 {
 		let mut x = 0_usize;
+
 		while x < width {
 			if *pos >= bytes.len() {
 				return Err(IblError::Malformed("truncated RLE channel"));
 			}
+
 			let code = bytes[*pos];
 			*pos += 1;
+
 			if code > 128 {
 				let run = usize::from(code - 128);
+
 				if *pos >= bytes.len() || x + run > width {
 					return Err(IblError::Malformed("RLE run overflows scanline"));
 				}
+
 				let val = bytes[*pos];
 				*pos += 1;
+
 				for i in 0..run {
 					scanline[(x + i) * 4 + channel] = val;
 				}
+
 				x += run;
 			} else {
 				let count = usize::from(code);
+
 				if count == 0 || *pos + count > bytes.len() || x + count > width {
 					return Err(IblError::Malformed("RLE literal overflows scanline"));
 				}
+
 				for i in 0..count {
 					scanline[(x + i) * 4 + channel] = bytes[*pos + i];
 				}
@@ -453,6 +510,7 @@ fn decode_rle_scanline(
 			}
 		}
 	}
+
 	Ok(())
 }
 
@@ -468,18 +526,24 @@ fn decode_exr_scanline(
 	if offset + 8 > bytes.len() {
 		return Err(IblError::Malformed("EXR scanline offset out of bounds"));
 	}
+
 	let y_coord = i32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap_or([0; 4]));
 	let data_size =
 		u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap_or([0; 4])) as usize;
 	let y_index = (y_coord - y_min) as usize;
+
 	if y_coord < y_min || y_index >= height {
 		return Err(IblError::Malformed("EXR scanline y out of window"));
 	}
+
 	let mut cursor = offset + 8;
+
 	if cursor + data_size > bytes.len() {
 		return Err(IblError::Malformed("EXR scanline data truncated"));
 	}
+
 	let row_base = y_index * width;
+
 	for (cname, pixel_type) in channels {
 		let ch_idx = match cname.as_str() {
 			"R" => Some(0),
@@ -488,28 +552,36 @@ fn decode_exr_scanline(
 			"A" => Some(3),
 			_ => None,
 		};
+
 		let elem_bytes = match *pixel_type {
 			1 => 2_usize,
 			0 | 2 => 4_usize,
 			_ => return Err(IblError::Unsupported("unknown EXR pixel type")),
 		};
+
 		let plane_len = width * elem_bytes;
+
 		if cursor + plane_len > offset + 8 + data_size {
 			return Err(IblError::Malformed("EXR channel plane truncated"));
 		}
+
 		if let Some(ch) = ch_idx {
 			for x in 0..width {
 				let p = cursor + x * elem_bytes;
+
 				let val = match *pixel_type {
 					1 => f16::from_le_bytes([bytes[p], bytes[p + 1]]).to_f32(),
 					2 => f32::from_le_bytes(bytes[p..p + 4].try_into().unwrap_or([0; 4])),
 					_ => 0.0,
 				};
+
 				pixels[row_base + x][ch] = clamp_radiance(val);
 			}
 		}
+
 		cursor += plane_len;
 	}
+
 	Ok(())
 }
 
@@ -536,6 +608,7 @@ fn decode_rgbe(r: u8, g: u8, b: u8, e: u8) -> [f32; 4] {
 	if e == 0 {
 		return [0.0, 0.0, 0.0, 1.0];
 	}
+
 	let scale = f32::exp2((i32::from(e) - 136) as f32);
 	[
 		((f32::from(r) + 0.5) * scale).min(MAX_RADIANCE),
@@ -547,9 +620,11 @@ fn decode_rgbe(r: u8, g: u8, b: u8, e: u8) -> [f32; 4] {
 
 fn encode_rgbe(r: f32, g: f32, b: f32) -> [u8; 4] {
 	let peak = r.max(g).max(b);
+
 	if !peak.is_finite() || peak < 1.0e-32 {
 		return [0, 0, 0, 0];
 	}
+
 	let exp = peak.log2().floor() as i32 + 1;
 	let scale = f32::exp2((-exp) as f32) * 256.0;
 	let e = (exp + 128).clamp(1, 255) as u8;
@@ -579,6 +654,7 @@ fn sh_terms(Vec3 { x, y, z }: Vec3) -> [f32; 9] {
 #[must_use]
 pub fn probe_to_sh_uniforms(probe: &EnvironmentProbe) -> [[f32; 4]; 9] {
 	let mut out = [[0.0_f32; 4]; 9];
+
 	for (dst, src) in out.iter_mut().zip(&probe.sh) {
 		*dst = [
 			src[0] * probe.intensity,
@@ -587,6 +663,7 @@ pub fn probe_to_sh_uniforms(probe: &EnvironmentProbe) -> [[f32; 4]; 9] {
 			0.0,
 		];
 	}
+
 	out
 }
 
@@ -639,6 +716,7 @@ impl IblBaker {
 		if !gpu.capabilities().supports_compute {
 			return None;
 		}
+
 		let device = gpu.device();
 		let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_3d ibl compute"),
@@ -706,6 +784,7 @@ impl IblBaker {
 			min_filter: wgpu::FilterMode::Linear,
 			..wgpu::SamplerDescriptor::default()
 		});
+
 		Some(Self {
 			pipeline,
 			bind_group_layout,
@@ -773,6 +852,7 @@ impl IblBaker {
 		let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 			label: Some("leptoskit_3d ibl bake"),
 		});
+
 		for mip in 0..mips {
 			let mip_size = (face_size >> mip).max(1);
 			let roughness = mip as f32 / (mips - 1) as f32;
@@ -814,6 +894,7 @@ impl IblBaker {
 					},
 				],
 			});
+
 			let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
 				label: Some("leptoskit_3d ibl mip"),
 				timestamp_writes: None,
@@ -822,6 +903,7 @@ impl IblBaker {
 			pass.set_bind_group(0, &bg, &[]);
 			pass.dispatch_workgroups(mip_size.div_ceil(8), mip_size.div_ceil(8), 6);
 		}
+
 		queue.submit([encoder.finish()]);
 
 		let cubemap_view = cube_tex.create_view(&wgpu::TextureViewDescriptor {

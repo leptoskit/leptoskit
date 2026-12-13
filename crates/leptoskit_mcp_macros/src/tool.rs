@@ -53,14 +53,17 @@ struct ToolOptions {
 
 fn parse_tool_options(args: TokenStream) -> syn::Result<ToolOptions> {
 	let mut opts = ToolOptions::default();
+
 	for option in parse_options(args)? {
 		apply_tool_option(&mut opts, &option)?;
 	}
+
 	Ok(opts)
 }
 
 fn apply_tool_option(opts: &mut ToolOptions, option: &MacroOption) -> syn::Result<()> {
 	let key = option.key.to_string();
+
 	match key.as_str() {
 		"name" => {
 			let lit = expect_str(option)?;
@@ -86,6 +89,7 @@ fn apply_tool_option(opts: &mut ToolOptions, option: &MacroOption) -> syn::Resul
 					"`review_class` must be \"read\", \"write\", or \"sensitive_write\"",
 				));
 			}
+
 			opts.review_class = Some(lit);
 		}
 		"crate" => opts.crate_path = Some(expect_str(option)?),
@@ -96,6 +100,7 @@ fn apply_tool_option(opts: &mut ToolOptions, option: &MacroOption) -> syn::Resul
 			));
 		}
 	}
+
 	Ok(())
 }
 
@@ -113,6 +118,7 @@ pub(crate) fn expand_tool(args: TokenStream, item: TokenStream) -> syn::Result<T
 
 pub(crate) fn expand_hidden(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
 	let mut crate_lit = None;
+
 	for option in parse_options(args)? {
 		if option.key == "crate" {
 			crate_lit = Some(expect_str(&option)?);
@@ -123,6 +129,7 @@ pub(crate) fn expand_hidden(args: TokenStream, item: TokenStream) -> syn::Result
 			));
 		}
 	}
+
 	let func: ItemFn = syn::parse2(item)?;
 	let crate_path = parse_crate_path(crate_lit.as_ref())?;
 	Ok(expand_rpc_overlay(
@@ -155,6 +162,7 @@ fn find_rpc_operation_name(func: &ItemFn) -> String {
 		) {
 			continue;
 		}
+
 		if let Meta::List(list) = &attr.meta
 			&& let Ok(parsed) = syn::parse::Parser::parse2(
 				Punctuated::<MacroOption, Token![,]>::parse_terminated,
@@ -171,6 +179,7 @@ fn find_rpc_operation_name(func: &ItemFn) -> String {
 			}
 		}
 	}
+
 	func.sig.ident.unraw().to_string()
 }
 
@@ -238,12 +247,14 @@ fn expand_standalone_tool(
 			"standalone `#[mcp::tool]` functions must be `async fn`",
 		));
 	}
+
 	if !func.sig.generics.params.is_empty() {
 		return Err(syn::Error::new(
 			func.sig.generics.span(),
 			"standalone `#[mcp::tool]` functions cannot take generic parameters",
 		));
 	}
+
 	if !cfg!(feature = "server") {
 		return Ok(quote!(#func));
 	}
@@ -261,12 +272,14 @@ fn expand_standalone_tool(
 		.clone()
 		.next()
 		.is_some_and(|arg| is_context_arg(arg, "ToolCx"));
+
 	if first_is_cx {
 		let _ = inputs.next();
 	}
 
 	let mut fields = Vec::new();
 	let mut call_args = Vec::new();
+
 	for arg in inputs {
 		let (ident, _wire, ty, doc) = parse_typed_arg(arg, &arg_docs)?;
 		let doc_attr = (!doc.is_empty()).then(|| quote!(#[doc = #doc]));
@@ -285,6 +298,7 @@ fn expand_standalone_tool(
 	} else {
 		quote!(#fn_ident(#(#call_args),*).await)
 	};
+
 	let crate_str = opts
 		.crate_path
 		.as_ref()

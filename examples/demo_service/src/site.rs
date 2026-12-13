@@ -421,6 +421,7 @@ async fn pass_gate(State(shared): State<Shared>, request: Request, next: Next) -
 			Ok(owned) => owned,
 			Err(error) => return internal_error(&error),
 		},
+
 		PassState::Absent | PassState::EarlierDay => false,
 	};
 
@@ -496,6 +497,7 @@ async fn mint_pass(State(shared): State<Shared>, request: Request) -> Response {
 	.await
 	{
 		Ok(minted) => minted,
+
 		Err(MintRefusal::CrossOrigin) => return json_error(StatusCode::FORBIDDEN, "cross_origin"),
 		Err(MintRefusal::BadClientIp) => {
 			return json_error(StatusCode::BAD_REQUEST, "bad_client_ip");
@@ -508,6 +510,7 @@ async fn mint_pass(State(shared): State<Shared>, request: Request) -> Response {
 			);
 			return response;
 		}
+
 		Err(MintRefusal::Full) => return json_error(StatusCode::SERVICE_UNAVAILABLE, "full"),
 		Err(MintRefusal::Failed(error)) => return internal_error(&error),
 	};
@@ -647,6 +650,7 @@ async fn demo_inbox(
 		};
 
 		let mut body = serde_json::json!({ "error": "no_pass", "pass": state });
+
 		if matches!(&pass, PassState::EarlierDay) {
 			body["day"] = serde_json::Value::String(shared.visitors.day().to_owned());
 		}
@@ -661,6 +665,7 @@ async fn demo_inbox(
 
 		return response;
 	};
+
 	let people = match shared.visitors.people(&pass).await {
 		Ok(people) => people,
 		Err(error) => {
@@ -918,6 +923,7 @@ async fn home(
 ) -> Response {
 	let shared = shared.0;
 	let params = Params::of(query.as_deref());
+
 	let visit = match visit(&shared, &headers, session.as_ref()).await {
 		Ok(visit) => visit,
 		Err(error) => return no_store(internal_error(&error)),
@@ -983,6 +989,7 @@ async fn sign_in(
 ) -> Response {
 	let shared = shared.0;
 	let params = Params::of(query.as_deref());
+
 	let visit = match visit(&shared, &headers, session.as_ref()).await {
 		Ok(visit) => visit,
 		Err(error) => return no_store(internal_error(&error)),
@@ -1006,6 +1013,7 @@ async fn sign_in(
 		// Someone is signed in and the admin asked who is signing in: they
 		// pick, even when the pass owns one person.
 		None if signed_in.is_some() => None,
+
 		None if visit.people.len() == 1 => visit.people.first(),
 		None => None,
 	};
@@ -1075,6 +1083,7 @@ async fn notes(
 	session: Option<SignedIn>,
 ) -> Response {
 	let shared = shared.0;
+
 	let visit = match visit(&shared, &headers, session.as_ref()).await {
 		Ok(visit) => visit,
 		Err(error) => return no_store(internal_error(&error)),
@@ -1085,6 +1094,7 @@ async fn notes(
 			"/sign-in?return_to={}",
 			return_to::encoded_query_value(return_to::FALLBACK)
 		);
+
 		return see_other(&location, clearing(&shared, &visit));
 	};
 
@@ -1171,6 +1181,7 @@ async fn owner(
 			if refusal.pass == "new_day" {
 				body["day"] = serde_json::Value::String(shared.visitors.day().to_owned());
 			}
+
 			Err(Box::new(notes_response(
 				StatusCode::UNAUTHORIZED,
 				body,
@@ -1220,6 +1231,7 @@ async fn list_notes(
 	session: Option<SignedIn>,
 ) -> Response {
 	let shared = shared.0;
+
 	let owner = match owner(&shared, &headers, session.as_ref()).await {
 		Ok(owner) => owner,
 		Err(refusal) => return *refusal,
@@ -1371,6 +1383,7 @@ fn no_store(mut response: Response) -> Response {
 /// same-origin` stand in. Neither, or a contradictory pair, refuses.
 fn same_origin(headers: &HeaderMap, origin: &str) -> bool {
 	let mut origins = headers.get_all(header::ORIGIN).iter();
+
 	if let Some(requested) = origins.next() {
 		return origins.next().is_none() && requested.to_str().ok() == Some(origin);
 	}
@@ -1546,6 +1559,7 @@ mod tests {
 		assert!(!same_origin(&headers, origin));
 		headers.insert(header::ORIGIN, origin.parse().expect("header"));
 		assert!(same_origin(&headers, origin));
+
 		headers.append(
 			header::ORIGIN,
 			"https://foreign.example".parse().expect("header"),

@@ -312,6 +312,7 @@ fn selecting_a_row_selects_and_highlights_it_in_the_app() {
 	// The node's frame in its details, and each value beside the web
 	// session's in the comparison.
 	tester.find(&Finder::text("0, 120 · 390×40")).unwrap();
+
 	assert_eq!(tester.find_all(&Finder::text("120")).len(), 2);
 	assert_eq!(tester.find_all(&Finder::text("390")).len(), 2);
 
@@ -422,6 +423,7 @@ fn a_pick_on_another_session_shows_it_and_stops_the_rest() {
 		store::peek(|model| model.node().map(|node| node.kind.clone())),
 		Some("Button".to_owned())
 	);
+
 	assert_eq!(hub::take_sent(), [(ios(), Command::Pick { on: false })]);
 }
 
@@ -463,6 +465,7 @@ fn styles_list_declarations_and_inactive_classes() {
 	// Both edges' 1rem, in pixels.
 	assert_eq!(tester.find_all(&Finder::text("16px")).len(), 2);
 	tester.find(&Finder::text("NOT ACTIVE HERE")).unwrap();
+
 	tester.find(&Finder::text("dark:bg-black")).unwrap();
 }
 
@@ -486,6 +489,7 @@ fn the_route_panel_navigates() {
 	tester
 		.enter_text(&Finder::label("Go to route"), "/settings")
 		.unwrap();
+
 	tester.tap(&Finder::text("Navigate")).unwrap();
 	assert_eq!(
 		hub::take_sent(),
@@ -513,6 +517,7 @@ fn queries_refetch_invalidate_and_take_new_data() {
 	tester
 		.find(&Finder::label("web, same as here. Show it there"))
 		.unwrap();
+
 	tester.tap(&Finder::label("Refetch projects")).unwrap();
 	tester.tap(&Finder::label("Invalidate projects")).unwrap();
 	assert_eq!(
@@ -594,6 +599,7 @@ fn named_state_is_edited_unless_truncated() {
 		))
 		.unwrap();
 	tester.tap(&Finder::label("cart.count, usize, 2")).unwrap();
+
 	tester.tap(&Finder::label("Edit cart.count")).unwrap();
 	tester
 		.enter_text(&Finder::label("cart.count as JSON"), "5")
@@ -627,6 +633,7 @@ fn ctrl_brackets_step_through_the_views_from_a_row() {
 	tester.press_key(&row, KeyPress::new("]").ctrl()).unwrap();
 	assert_eq!(store::peek(|model| model.panel), Panel::Mutations);
 	let mut tester = self::tester();
+
 	tester
 		.press_key(&Finder::label("Mutations 1"), KeyPress::new("[").ctrl())
 		.unwrap();
@@ -652,10 +659,14 @@ fn the_keys_sheet_lists_every_key() {
 	assert!(store::peek(|model| model.keys_open));
 	let mut tester = self::tester();
 	// Each key is read as words, then what it does.
-	tester
-		.find(&Finder::text("Control plus right bracket: "))
-		.unwrap();
+	let shortcut = if cfg!(target_vendor = "apple") {
+		"Command plus right bracket: "
+	} else {
+		"Control plus right bracket: "
+	};
+	tester.find(&Finder::text(shortcut)).unwrap();
 	tester.find(&Finder::text("The view after")).unwrap();
+
 	tester.tap(&Finder::text("Close")).unwrap();
 	assert!(!store::peek(|model| model.keys_open));
 }
@@ -729,6 +740,7 @@ fn calls_and_commits_show_guest_reloads() {
 			.find_all(&Finder::text("http.fetch"))
 			.is_empty()
 	);
+
 	assert!(!tester_calls.find_all(&Finder::text("0.120")).is_empty());
 	// A picked call's details time each phase and give its sizes.
 	store::pick_item(Panel::Calls, "call-1");
@@ -794,6 +806,7 @@ fn a_node_on_several_platforms_is_compared_and_highlighted_everywhere() {
 		.find(&Finder::text("390×40 ·\u{a0}iPhone\u{a0}17"))
 		.unwrap();
 	tester.tap(&Finder::text("Highlight everywhere")).unwrap();
+
 	let key = MatchKey::new("src/screen.rs:3:5#0");
 
 	assert_eq!(
@@ -872,6 +885,7 @@ fn a_list_narrows_to_the_rows_that_show_the_words_typed() {
 		.find(&Finder::label("tags, pending, Vec<Tag>, no data yet"))
 		.unwrap();
 	assert!(tester.find_all(&Finder::text("projects")).is_empty());
+
 	// The count says how many rows show, and, typed, says it aloud once.
 	assert_eq!(tester.find_all(&Finder::text("1 of 2 queries")).len(), 2);
 	// Words that match nothing keep the details pane; the list says so
@@ -900,6 +914,7 @@ fn a_list_sorts_by_a_column_and_back() {
 	// Newest first, as they happened.
 	assert!(fetch_first());
 	tester().find(&Finder::label("Sort by start (s)")).unwrap();
+
 	// By start: latest first, then earliest first, then back in time order.
 	store::sort(Panel::Calls, 0, "start (s)", true);
 	assert!(fetch_first());
@@ -964,10 +979,12 @@ fn a_commit_opens_the_calls_just_before_it_and_time_lists_clear() {
 #[test]
 fn the_theme_cycles_through_the_device_light_and_dark() {
 	load(false);
+
 	for name in ["Theme: System", "Theme: Light", "Theme: Dark"] {
 		tester().find(&Finder::label(name)).unwrap();
 		store::cycle_appearance();
 	}
+
 	tester().find(&Finder::label("Theme: System")).unwrap();
 }
 

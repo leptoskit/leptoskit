@@ -544,6 +544,7 @@ const F_VALUE: u32 = 1 << 4;
 const F_ACCESSIBILITY_LABEL: u32 = 1 << 5;
 const F_ID: u32 = 1 << 6;
 const F_COLOR: u32 = 1 << 7;
+
 const F_BACKGROUND: u32 = 1 << 8;
 const F_BORDER_COLOR: u32 = 1 << 9;
 const F_ENABLED: u32 = 1 << 10;
@@ -785,96 +786,118 @@ pub fn encode_binary_with_interactions(
 	let header = out.len();
 	out.push(BINARY_MAGIC);
 	out.extend_from_slice(&[0; 4]);
+
 	let mut present: u32 = 0;
 
 	if !class.is_empty() {
 		present |= F_CLASS;
 		put_str(out, class);
 	}
+
 	if let Some(s) = props.text.as_deref() {
 		present |= F_TEXT;
 		put_str(out, s);
 	}
+
 	if let Some(s) = props.source.as_deref() {
 		present |= F_SOURCE;
 		put_str(out, s);
 	}
+
 	if let Some(rare) = rare {
 		if let Some(s) = rare.placeholder.as_deref() {
 			present |= F_PLACEHOLDER;
 			put_str(out, s);
 		}
+
 		if let Some(s) = rare.value.as_deref() {
 			present |= F_VALUE;
 			put_str(out, s);
 		}
 	}
+
 	if let Some(s) = props.accessibility_label.as_deref() {
 		present |= F_ACCESSIBILITY_LABEL;
 		put_str(out, s);
 	}
+
 	if let Some(s) = props.id.as_deref() {
 		present |= F_ID;
 		put_str(out, s);
 	}
+
 	if let Some(c) = props.color {
 		present |= F_COLOR;
 		out.extend_from_slice(&c.0.to_le_bytes());
 	}
+
 	if let Some(c) = props.background {
 		present |= F_BACKGROUND;
 		out.extend_from_slice(&c.0.to_le_bytes());
 	}
+
 	if let Some(c) = props.border_color {
 		present |= F_BORDER_COLOR;
 		out.extend_from_slice(&c.0.to_le_bytes());
 	}
+
 	if let Some(b) = props.enabled {
 		present |= F_ENABLED;
 		out.push(u8::from(b));
 	}
+
 	if let Some(b) = props.hidden {
 		present |= F_HIDDEN;
 		out.push(u8::from(b));
 	}
+
 	if let Some(b) = props.clip {
 		present |= F_CLIP;
 		out.push(u8::from(b));
 	}
+
 	if let Some(b) = props.italic {
 		present |= F_ITALIC;
 		out.push(u8::from(b));
 	}
+
 	if let Some(rare) = rare {
 		if let Some(b) = rare.focused {
 			present |= F_FOCUSED;
 			out.push(u8::from(b));
 		}
+
 		if let Some(b) = rare.checked {
 			present |= F_CHECKED;
 			out.push(u8::from(b));
 		}
+
 		if let Some(b) = rare.running {
 			present |= F_RUNNING;
 			out.push(u8::from(b));
 		}
 	}
+
 	if let Some(v) = props.corner_radius {
 		present |= F_CORNER_RADIUS;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
+
 	if let Some(v) = props.border_width {
 		present |= F_BORDER_WIDTH;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
+
 	if let Some(v) = props.opacity {
 		present |= F_OPACITY;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
+
 	if let Some(v) = props.font_size {
 		present |= F_FONT_SIZE;
 		out.extend_from_slice(&v.to_le_bytes());
 	}
+
 	if let Some(w) = props.font_weight {
 		present |= F_FONT_WEIGHT;
 		out.push(match w {
@@ -889,6 +912,7 @@ pub fn encode_binary_with_interactions(
 			FontWeight::Black => 8,
 		});
 	}
+
 	if let Some(a) = props.text_align {
 		present |= F_TEXT_ALIGN;
 		out.push(match a {
@@ -897,6 +921,7 @@ pub fn encode_binary_with_interactions(
 			TextAlign::End => 2,
 		});
 	}
+
 	if let Some(d) = props.direction {
 		present |= F_DIRECTION;
 		out.push(match d {
@@ -904,8 +929,10 @@ pub fn encode_binary_with_interactions(
 			Direction::Rtl => 1,
 		});
 	}
+
 	if let Some(lh) = props.line_height {
 		present |= F_LINE_HEIGHT;
+
 		match lh {
 			LineHeight::Relative(v) => {
 				out.push(0);
@@ -917,6 +944,7 @@ pub fn encode_binary_with_interactions(
 			}
 		}
 	}
+
 	if let Some(rare) = rare {
 		if let Some(so) = rare.scroll_offset {
 			present |= F_SCROLL_OFFSET;
@@ -924,10 +952,12 @@ pub fn encode_binary_with_interactions(
 			out.extend_from_slice(&so.y.to_le_bytes());
 			out.push(u8::from(so.animated));
 		}
+
 		if let Some(fr) = rare.focus_request {
 			present |= F_FOCUS_REQUEST;
 			out.extend_from_slice(&fr.to_le_bytes());
 		}
+
 		if let Some(ap) = rare.appearance {
 			present |= F_APPEARANCE;
 			out.push(match ap {
@@ -937,22 +967,27 @@ pub fn encode_binary_with_interactions(
 			});
 		}
 	}
+
 	if let Some(s) = devtools_source {
 		present |= F_DEVTOOLS_SOURCE;
 		put_str(out, s);
 	}
+
 	if let Some(s) = devtools_component {
 		present |= F_DEVTOOLS_COMPONENT;
 		put_str(out, s);
 	}
+
 	if let Some(style) = packed {
 		present |= F_PACKED_STYLE;
 		let written = style.write_packed(out);
 		debug_assert!(written, "a style without grid properties packs");
 	}
+
 	if let Some(aria) = aria {
 		write_extended(out, header, aria);
 	}
+
 	if rest {
 		present |= F_REST_JSON;
 	}
@@ -1013,11 +1048,13 @@ fn write_rest(
 		slider: props.slider,
 		progress: props.progress,
 		drawing: props.drawing.as_ref(),
+
 		aria: if aria_packed {
 			None
 		} else {
 			props.aria.as_deref()
 		},
+
 		border_widths: props.border_widths,
 		corner_radii: props.corner_radii,
 		box_shadow: props.box_shadow,
@@ -1106,6 +1143,7 @@ impl<'a> Cursor<'a> {
 		if len > self.rest().len() / 4 {
 			return Err("binary wire payload truncated".to_owned());
 		}
+
 		(0..len).map(|_| self.string()).collect()
 	}
 
@@ -1178,74 +1216,97 @@ impl WireNode {
 		let node = self;
 		let mut cursor = Cursor::new(bytes);
 		let magic = cursor.u8()?;
+
 		if magic != BINARY_MAGIC && magic != BINARY_MAGIC_EXTENDED {
 			return Err(format!("unexpected binary wire magic {magic}"));
 		}
+
 		let present = cursor.u32()?;
 
 		if present & F_CLASS != 0 {
 			node.class = cursor.string()?;
 		}
+
 		if present & F_TEXT != 0 {
 			node.props.text = Some(cursor.string()?);
 		}
+
 		if present & F_SOURCE != 0 {
 			node.props.source = Some(cursor.string()?);
 		}
+
 		if present & F_PLACEHOLDER != 0 {
 			node.props.placeholder = Some(cursor.string()?);
 		}
+
 		if present & F_VALUE != 0 {
 			node.props.value = Some(cursor.string()?);
 		}
+
 		if present & F_ACCESSIBILITY_LABEL != 0 {
 			node.props.accessibility_label = Some(cursor.string()?);
 		}
+
 		if present & F_ID != 0 {
 			node.props.id = Some(cursor.string()?);
 		}
+
 		if present & F_COLOR != 0 {
 			node.props.color = Some(Color(cursor.u32()?));
 		}
+
 		if present & F_BACKGROUND != 0 {
 			node.props.background = Some(Color(cursor.u32()?));
 		}
+
 		if present & F_BORDER_COLOR != 0 {
 			node.props.border_color = Some(Color(cursor.u32()?));
 		}
+
 		if present & F_ENABLED != 0 {
 			node.props.enabled = Some(cursor.bool()?);
 		}
+
 		if present & F_HIDDEN != 0 {
 			node.props.hidden = Some(cursor.bool()?);
 		}
+
 		if present & F_CLIP != 0 {
 			node.props.clip = Some(cursor.bool()?);
 		}
+
 		if present & F_ITALIC != 0 {
 			node.props.italic = Some(cursor.bool()?);
 		}
+
 		if present & F_FOCUSED != 0 {
 			node.props.focused = Some(cursor.bool()?);
 		}
+
 		if present & F_CHECKED != 0 {
 			node.props.checked = Some(cursor.bool()?);
 		}
+
 		if present & F_RUNNING != 0 {
 			node.props.running = Some(cursor.bool()?);
 		}
+
 		if present & F_CORNER_RADIUS != 0 {
 			node.props.corner_radius = Some(cursor.f32()?);
 		}
+
 		if present & F_BORDER_WIDTH != 0 {
 			node.props.border_width = Some(cursor.f32()?);
 		}
+
 		if present & F_OPACITY != 0 {
 			node.props.opacity = Some(cursor.f32()?);
 		}
+
 		if present & F_FONT_SIZE != 0 {
 			node.props.font_size = Some(cursor.f32()?);
 		}
+
 		if present & F_FONT_WEIGHT != 0 {
 			node.props.font_weight = Some(match cursor.u8()? {
 				0 => FontWeight::Thin,
@@ -1260,6 +1321,7 @@ impl WireNode {
 				other => return Err(format!("invalid font_weight code {other}")),
 			});
 		}
+
 		if present & F_TEXT_ALIGN != 0 {
 			node.props.text_align = Some(match cursor.u8()? {
 				0 => TextAlign::Start,
@@ -1268,6 +1330,7 @@ impl WireNode {
 				other => return Err(format!("invalid text_align code {other}")),
 			});
 		}
+
 		if present & F_DIRECTION != 0 {
 			node.props.direction = Some(match cursor.u8()? {
 				0 => Direction::Ltr,
@@ -1275,6 +1338,7 @@ impl WireNode {
 				other => return Err(format!("invalid direction code {other}")),
 			});
 		}
+
 		if present & F_LINE_HEIGHT != 0 {
 			let tag = cursor.u8()?;
 			let val = cursor.f32()?;
@@ -1284,15 +1348,18 @@ impl WireNode {
 				other => return Err(format!("invalid line_height tag {other}")),
 			});
 		}
+
 		if present & F_SCROLL_OFFSET != 0 {
 			let x = cursor.f32()?;
 			let y = cursor.f32()?;
 			let animated = cursor.bool()?;
 			node.props.scroll_offset = Some(ScrollOffset { x, y, animated });
 		}
+
 		if present & F_FOCUS_REQUEST != 0 {
 			node.props.focus_request = Some(cursor.u64()?);
 		}
+
 		if present & F_APPEARANCE != 0 {
 			node.props.appearance = Some(match cursor.u8()? {
 				0 => Appearance::System,
@@ -1301,9 +1368,11 @@ impl WireNode {
 				other => return Err(format!("invalid appearance code {other}")),
 			});
 		}
+
 		if present & F_DEVTOOLS_SOURCE != 0 {
 			node.source = Some(cursor.string()?);
 		}
+
 		if present & F_DEVTOOLS_COMPONENT != 0 {
 			node.component = Some(cursor.string()?);
 		}
@@ -1315,15 +1384,19 @@ impl WireNode {
 		} else {
 			None
 		};
+
 		if magic == BINARY_MAGIC_EXTENDED {
 			let extended = cursor.u32()?;
+
 			if extended & !X_ARIA != 0 {
 				return Err(format!("unknown extended wire fields {extended:#x}"));
 			}
+
 			if extended & X_ARIA != 0 {
 				node.props.aria = Some(Box::new(read_packed_aria(&mut cursor)?));
 			}
 		}
+
 		if present & F_REST_JSON != 0 {
 			let rest: RestWireNodeOwned = serde_json::from_slice(cursor.rest())
 				.map_err(|error| format!("invalid binary wire tail JSON: {error}"))?;
@@ -1336,6 +1409,7 @@ impl WireNode {
 					}
 				)*};
 			}
+
 			set_carried!(
 				rive,
 				scene3d,
@@ -1369,13 +1443,17 @@ impl WireNode {
 				reveal,
 				overlay,
 			);
+
 			if rest.aria.is_some() {
 				node.props.aria = rest.aria;
 			}
+
 			node.props.font_family = rest.font_family;
+
 			if !rest.extra.is_empty() {
 				node.props.extra = rest.extra;
 			}
+
 			node.style = rest.style;
 			node.rive_inputs = rest.rive_inputs;
 			node.gesture = rest.gesture;
@@ -1383,6 +1461,7 @@ impl WireNode {
 		} else if !cursor.rest().is_empty() {
 			return Err("trailing bytes in binary wire payload".to_owned());
 		}
+
 		if let Some(style) = packed {
 			node.style = style;
 		}

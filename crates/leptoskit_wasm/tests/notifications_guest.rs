@@ -52,9 +52,11 @@ fn token(seed: u8) -> String {
 	use std::fmt::Write as _;
 
 	let mut hex = String::new();
+
 	for byte in 0..32_u8 {
 		let _ = write!(hex, "{:02x}", byte.wrapping_add(seed));
 	}
+
 	hex
 }
 
@@ -187,6 +189,7 @@ impl Service {
 			} else {
 				panic!("the guest sent no credential the service can parse: {body}");
 			};
+
 		let destination = destination.to_owned();
 
 		// A renewal stands on the enrollment it names, before anything
@@ -209,6 +212,7 @@ impl Service {
 		}
 
 		self.details.push(body["device"].clone());
+
 		match self.register.first().copied().unwrap_or(Refusal::Success) {
 			Refusal::Network => {
 				self.register.remove(0);
@@ -319,14 +323,17 @@ impl Service {
 		if !self.owned.contains(&endpoint) {
 			return (404, "ServerError|not yours".into());
 		}
+
 		if self.revoke_fails {
 			return (500, "ServerError|the revoke did not commit".into());
 		}
 
 		self.owned.retain(|owned| *owned != endpoint);
+
 		if let Some(key) = key {
 			self.receipts.insert(key, endpoint);
 		}
+
 		(200, String::new())
 	}
 }
@@ -386,15 +393,18 @@ fn run_receiving(
 	let mut host = WasmHost::<HeadlessBackend>::headless(wasm).expect("compile the guest");
 	let report = register(&mut host, REPORT, &[ASK, PANICKED, STEP]);
 	let mut methods = vec![REMOTE_TOKEN, REMOTE_REGISTER, DEVICE];
+
 	if devices
 		.iter()
 		.any(|device| matches!(device, Device::Signed(..)))
 	{
 		methods.push(APS_ENVIRONMENT);
 	}
+
 	if inbox.is_some() {
 		methods.push(RECEIVED);
 	}
+
 	let notifications = register(&mut host, "notifications", &methods);
 	let mut batches = inbox.unwrap_or_default().into_iter();
 	let mut waits = Vec::new();
@@ -427,10 +437,12 @@ fn run_receiving(
 			.encode()
 			.expect("the codec"),
 	});
+
 	let mut latest = RemoteRegistration::none().encode().expect("the codec");
 
 	let mut steps = Vec::new();
 	let deadline = Instant::now() + Duration::from_secs(10);
+
 	loop {
 		while let Some(request) = host.plugins().next_request() {
 			let reply = if request.plugin == report {
@@ -469,12 +481,14 @@ fn run_receiving(
 							Device::Unavailable => Err(Error::Unavailable),
 						}
 					}
+
 					APS_ENVIRONMENT => match &reported {
 						Device::Signed(_, environment) => {
 							Ok(Bytes::copy_from_slice(&environment.encode()))
 						}
 						Device::Reports(_) | Device::Unavailable => Err(Error::Unavailable),
 					},
+
 					RECEIVED => {
 						waits.push(
 							leptoskit_plugin_notifications::decode_received_wait(&request.payload)
@@ -492,15 +506,18 @@ fn run_receiving(
 			} else {
 				Err(Error::Unavailable)
 			};
+
 			host.plugins()
 				.complete(request.id, reply)
 				.expect("complete");
 		}
+
 		host.wake_plugins().expect("wake the guest");
 		let done = host
 			.dispatch_wire(0, EventKind::Press, None)
 			.expect("poll the guest")
 			== EventOutcome::Handled;
+
 		if done && host.plugins().next_request().is_none() {
 			// The guest's exit poll can submit its last step after the
 			// handled event: nothing more is queued only once every step
@@ -511,6 +528,7 @@ fn run_receiving(
 				waits,
 			};
 		}
+
 		assert!(Instant::now() < deadline, "the guest didn't finish");
 		std::thread::sleep(Duration::from_millis(2));
 	}
@@ -523,9 +541,11 @@ fn register(host: &mut WasmHost<HeadlessBackend>, name: &str, methods: &[MethodI
 		.plugins()
 		.register(name, methods.iter().copied())
 		.expect("register");
+
 	for method in methods {
 		host.plugins().grant(plugin, *method, true).expect("grant");
 	}
+
 	plugin
 }
 
@@ -605,9 +625,11 @@ fn fcm_token(seed: u8) -> String {
 	use std::fmt::Write as _;
 
 	let mut fcm = String::new();
+
 	for byte in 0..16_u8 {
 		let _ = write!(fcm, "{}", char::from(b'a' + (byte.wrapping_add(seed) % 26)));
 	}
+
 	format!("{}:{}{}", fcm, "_-0", seed)
 }
 

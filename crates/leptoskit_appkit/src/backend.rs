@@ -202,6 +202,7 @@ impl Widget {
 		if props.backdrop.is_none() && self.backdrop.is_none() {
 			return;
 		}
+
 		crate::backdrop::sync(
 			&self.view,
 			&mut self.backdrop,
@@ -416,10 +417,12 @@ impl AppKitBackend {
 				sheet.cancel();
 				true
 			}
+
 			Some(Control::Popover(popover)) if popover.is_shown() => {
 				popover.cancel();
 				true
 			}
+
 			_ => false,
 		}
 	}
@@ -557,6 +560,7 @@ impl AppKitBackend {
 			let Some(overlay) = self.widget(id).and_then(|widget| widget.overlay.clone()) else {
 				continue;
 			};
+
 			let shown = match self.widget(id).map(|widget| &widget.control) {
 				Some(Control::Sheet(_)) => self.refresh_sheet(id, overlay.open),
 				Some(Control::Popover(_)) => self.refresh_popover(id, &overlay),
@@ -630,6 +634,7 @@ impl AppKitBackend {
 			return;
 		};
 		let widget = self.expect_widget(id);
+
 		let window = match &widget.control {
 			Control::Sheet(sheet) => Some(sheet.window().retain()),
 			_ => widget.view.window(),
@@ -700,6 +705,7 @@ impl AppKitBackend {
 			};
 			let visible = scroll.contentSize();
 			let extent = document.frame().size;
+
 			let clip = scroll.contentView();
 			clip.scrollToPoint(NSPoint::new(
 				f64::from(offset.x).clamp(0.0, (extent.width - visible.width).max(0.0)),
@@ -1136,6 +1142,7 @@ fn apply_common(view: &NSView, props: &NativeProps, kind: NativeKind) {
 	let background = props.background.map(|color| ns_color(color).CGColor());
 	layer.setBackgroundColor(background.as_deref());
 	let rounded = props.corner_radius.is_some_and(|radius| radius > 0.0);
+
 	sync_corners(view, kind, props.corner_radius);
 	layer.setMasksToBounds(rounded || props.clip.unwrap_or(false));
 	layer.setBorderWidth(f64::from(props.border_width.unwrap_or(0.0).max(0.0)));
@@ -1343,6 +1350,7 @@ fn apply_area(
 	} else {
 		NSBorderType::BezelBorder
 	});
+
 	scroll.setDrawsBackground(!custom);
 	text.setDrawsBackground(!custom);
 
@@ -1354,6 +1362,7 @@ fn apply_area(
 		leptoskit_yoga::Direction::Ltr => NSWritingDirection::LeftToRight,
 		leptoskit_yoga::Direction::Rtl => NSWritingDirection::RightToLeft,
 	});
+
 	// A read-only or disabled view refuses edits; only a disabled
 	// one also refuses selection.
 	text.setEditable(enabled && props.read_only != Some(true));
@@ -1641,6 +1650,7 @@ impl NativeBackend for AppKitBackend {
 		let resized = widget.view.frame().size != frame.size;
 		widget.view.setFrame(frame);
 		sync_corners(&widget.view, widget.kind, widget.corner_radius);
+
 		if let Some(backdrop) = &widget.backdrop {
 			crate::backdrop::fit(backdrop, &widget.view);
 		}

@@ -75,15 +75,18 @@ pub(crate) fn resolve_build_layout(root: &Path, config: &LeptoskitConfig) -> Res
 				app_root.display()
 			)
 		})?;
+
 		if !candidate.is_dir() {
 			bail!("[cloud].context `{raw_context}` is not a directory.");
 		}
+
 		if !app_root.starts_with(&candidate) {
 			bail!(
 				"[cloud].context `{raw_context}` must contain the directory holding \
 				 leptoskit.toml."
 			);
 		}
+
 		candidate
 	} else {
 		find_cargo_workspace_root(&app_root).unwrap_or_else(|| app_root.clone())
@@ -102,15 +105,19 @@ pub(crate) fn resolve_build_layout(root: &Path, config: &LeptoskitConfig) -> Res
 				context_root.display()
 			)
 		})?;
+
 		if !meta.file_type().is_file() {
 			bail!("[cloud].dockerfile `{raw_dockerfile}` must be a regular file, not a symlink.");
 		}
+
 		let canonical = candidate.canonicalize().with_context(|| {
 			format!("Could not canonicalize [cloud].dockerfile `{raw_dockerfile}`")
 		})?;
+
 		if !canonical.starts_with(&context_root) {
 			bail!("[cloud].dockerfile `{raw_dockerfile}` escapes the build context.");
 		}
+
 		Some(raw_dockerfile.to_owned())
 	} else if let Some(dir) = &app_dir {
 		let candidate = app_root.join("Dockerfile");
@@ -137,6 +144,7 @@ pub(crate) fn resolve_build_layout(root: &Path, config: &LeptoskitConfig) -> Res
 
 fn posix_relative_path(relative: &Path) -> Result<Option<String>> {
 	let mut parts = Vec::new();
+
 	for component in relative.components() {
 		match component {
 			std::path::Component::CurDir => {}
@@ -149,6 +157,7 @@ fn posix_relative_path(relative: &Path) -> Result<Option<String>> {
 			_ => bail!("App directory path relative to build context must be a plain sub-path."),
 		}
 	}
+
 	if parts.is_empty() {
 		Ok(None)
 	} else {
@@ -165,15 +174,18 @@ fn cargo_manifest_has_workspace(path: &Path) -> bool {
 
 fn find_cargo_workspace_root(app_root: &Path) -> Option<PathBuf> {
 	let own_manifest = app_root.join("Cargo.toml");
+
 	if !own_manifest.is_file() || cargo_manifest_has_workspace(&own_manifest) {
 		return None;
 	}
 
 	for ancestor in app_root.ancestors().skip(1) {
 		let manifest = ancestor.join("Cargo.toml");
+
 		if manifest.is_file() && cargo_manifest_has_workspace(&manifest) {
 			return ancestor.canonicalize().ok();
 		}
+
 		if ancestor.join(".git").exists() {
 			break;
 		}
@@ -227,6 +239,7 @@ pub(crate) fn app_facts_with_layout(
 		DbDialect::Sqlite => DatabaseDialect::Sqlite,
 		DbDialect::Postgres => DatabaseDialect::Postgres,
 	});
+
 	let live = config.rpc.live.relay_url_env.is_some()
 		|| config.rpc.live_path.is_some()
 		|| config
@@ -382,6 +395,7 @@ pub(super) fn launch(
 	} else {
 		let display_name = name.unwrap_or(&full_config.app.name);
 		let desired_slug = slug(display_name);
+
 		if !args.json {
 			anstream::eprintln!(
 				"Creating project {}/{}…",
@@ -389,6 +403,7 @@ pub(super) fn launch(
 				printable(&desired_slug)
 			);
 		}
+
 		let created = context.client.create_project(projects::CreateProject {
 			organization: organization.clone(),
 			slug: desired_slug.clone(),
@@ -410,6 +425,7 @@ pub(super) fn launch(
 			.file
 			.as_ref()
 			.context("leptoskit.toml is required to record [cloud].project")?;
+
 		write_link(
 			file,
 			&organization,
@@ -451,9 +467,11 @@ pub(super) fn launch(
 			printable(&project_slug),
 			printable(&env_name)
 		);
+
 		for line in &preview.lines {
 			anstream::eprintln!("  - {:?}", line.kind);
 		}
+
 		match &preview.cost {
 			deployments::PreviewCost::Estimate(estimate) => {
 				anstream::eprintln!(
@@ -467,11 +485,14 @@ pub(super) fn launch(
 				anstream::eprintln!("  Pricing: {}", printable(reason));
 			}
 		}
+
 		anstream::eprint!("Continue with launch? [y/N] ");
 		std::io::stderr().flush()?;
 		let mut answer = String::new();
 		std::io::stdin().read_line(&mut answer)?;
+
 		let trimmed = answer.trim().to_ascii_lowercase();
+
 		if trimmed != "y" && trimmed != "yes" {
 			bail!("Launch cancelled.");
 		}
@@ -501,6 +522,7 @@ pub(super) fn deploy(args: &CloudArgs, context: &Context, detach: bool) -> Resul
 	refuse_root(&layout.context_root)?;
 	let organization = context.organization(args)?;
 	let project = context.project(args)?;
+
 	let env_name = environment(args);
 	let deploy_config = DeployConfig {
 		cloud,
@@ -540,6 +562,7 @@ fn ship(
 		&archive::PackOptions::default(),
 	)
 	.map_err(|error| anyhow::anyhow!("Could not pack the project: {error}."))?;
+
 	if !args.json {
 		anstream::eprintln!(
 			"Packed {} files ({} bytes) as {}.",
@@ -548,6 +571,7 @@ fn ship(
 			packed.digest.as_str()
 		);
 	}
+
 	upload(context, organization, project, &packed)?;
 
 	let summary = context.client.deploy(deployments::Deploy {
@@ -572,6 +596,7 @@ fn ship(
 			summary.number
 		);
 	}
+
 	follow_deployment(
 		args,
 		context,
@@ -591,6 +616,7 @@ fn follow_deployment(
 	number: u64,
 ) -> Result<Value> {
 	let mut after = None;
+
 	loop {
 		let sheet = context.client.deployment(deployments::Deployment {
 			organization: organization.to_owned(),
@@ -608,11 +634,13 @@ fn follow_deployment(
 				after,
 				limit: None,
 			})?;
+
 			if !args.json {
 				for line in &page.lines {
 					anstream::eprintln!("{}", printable(&line.text));
 				}
 			}
+
 			match page.next {
 				Some(next) if !page.lines.is_empty() => after = Some(next),
 				_ => break,
@@ -705,6 +733,7 @@ pub(super) fn logs(
 	}
 
 	let mut after = None;
+
 	loop {
 		let page = context.client.runtime_logs(deployments::RuntimeLogs {
 			organization: organization.clone(),
@@ -716,6 +745,7 @@ pub(super) fn logs(
 			after,
 			limit,
 		})?;
+
 		for line in &page.lines {
 			if args.json {
 				anstream::println!("{}", serde_json::to_string(line)?);
@@ -724,6 +754,7 @@ pub(super) fn logs(
 				anstream::println!("[{prefix}] {}", printable(&line.text));
 			}
 		}
+
 		if let Some(next) = page.next
 			&& !page.lines.is_empty()
 		{
@@ -749,6 +780,7 @@ pub(super) fn open(args: &CloudArgs, context: &Context, print_only: bool) -> Res
 		.hostname
 		.context("This environment does not have a live hostname yet. Run `lk cloud deploy`.")?;
 	let url = format!("https://{host}");
+
 	if !print_only
 		&& !args.json
 		&& std::io::stdin().is_terminal()
@@ -792,6 +824,7 @@ url = "https://api.example.com"
 		assert!(!worker.remote);
 		assert!(worker.public);
 		assert!(worker.isolated);
+
 		assert!(worker.database);
 		let external = facts.services.get("external").expect("external service");
 		assert!(external.remote);

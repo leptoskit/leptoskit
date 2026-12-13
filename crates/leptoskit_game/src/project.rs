@@ -116,15 +116,20 @@ fn push_body(quads: &mut Vec<Quad>, transform: &Transform, mesh: &Mesh, projecti
 			transform.position[2] + corner[2] * mesh.scale[2],
 		)
 	};
+
 	for face in FACES {
 		let corners = face.map(|index| world_of(CORNERS[index]));
 		let normal = (corners[1] - corners[0]).cross(corners[3] - corners[0]);
+
 		if normal.length_squared() < 1e-8 || normal.dot(projection.eye - corners[0]) <= 0.0 {
 			continue;
 		}
+
 		let mut points = [(0.0, 0.0); 4];
 		let mut depth = 0.0;
+
 		let mut visible = true;
+
 		for (slot, corner) in points.iter_mut().zip(corners) {
 			let Some(projected) = project(corner, projection) else {
 				visible = false;
@@ -133,9 +138,11 @@ fn push_body(quads: &mut Vec<Quad>, transform: &Transform, mesh: &Mesh, projecti
 			*slot = (projected.0, projected.1);
 			depth += projected.2;
 		}
+
 		if !visible {
 			continue;
 		}
+
 		quads.push(Quad {
 			points,
 			depth: depth / 4.0,
@@ -146,15 +153,20 @@ fn push_body(quads: &mut Vec<Quad>, transform: &Transform, mesh: &Mesh, projecti
 
 fn project(point: Vec3, projection: &Projection) -> Option<(f32, f32, f32)> {
 	let clip = projection.clip * Vec4::new(point.x, point.y, point.z, 1.0);
+
 	if clip.w <= 1e-4 {
 		return None;
 	}
+
 	let ndc = clip.truncate() / clip.w;
+
 	if !ndc.is_finite() || ndc.z < -1.0 || ndc.z > 1.0 {
 		return None;
 	}
+
 	let x = f32::midpoint(ndc.x, 1.0) * projection.width as f32;
 	let y = f32::midpoint(-ndc.y, 1.0) * projection.height as f32;
+
 	let view_z = (projection.view * point.extend(1.0)).z;
 	Some((x, y, view_z))
 }

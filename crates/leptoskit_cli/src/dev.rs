@@ -157,6 +157,7 @@ pub fn run(options: Options<'_>) -> Result<()> {
 		selection.web || selection.extension || !selection.native.is_empty(),
 		"this machine can run none of the platforms in app.platforms"
 	);
+
 	if selection.web {
 		serve_address(&config, port)?;
 	}
@@ -213,6 +214,7 @@ fn develop<D, W, S>(
 	rebuild: impl FnOnce(S, &W),
 ) -> Result<()> {
 	let watching = watch(&database)?;
+
 	let started = match start(database) {
 		Ok(started) => started,
 		// Asked to stop while starting: the build it stopped failed, and
@@ -220,6 +222,7 @@ fn develop<D, W, S>(
 		Err(_) if stop::requested() => return Ok(()),
 		Err(error) => return Err(error),
 	};
+
 	rebuild(started, &watching);
 	Ok(())
 }
@@ -1046,6 +1049,7 @@ impl Web {
 		{
 			let edit = crate::budgets::classify_config_change(&self.config, &reloaded);
 			self.config = reloaded;
+
 			return edit;
 		}
 		classify_edit(
@@ -1109,6 +1113,7 @@ impl Web {
 				if edit.compiles_client() || edit.compiles_server() {
 					hot_patch::clear_patch(output.out_dir.as_std_path());
 				}
+
 				let elapsed = started.elapsed();
 				let budget = crate::budgets::EDIT_TO_PRESENT;
 				let place = if elapsed <= budget {
@@ -1116,6 +1121,7 @@ impl Web {
 				} else {
 					"outside"
 				};
+
 				ui::tagged(
 					"web",
 					format_args!(
@@ -1979,6 +1985,7 @@ mod tests {
 			std::thread::sleep(std::time::Duration::from_secs(30));
 			let _ = deadline.send(Wake::Stop);
 		});
+
 		let mut order = Vec::new();
 		let mut rebuilds = 0;
 
@@ -2011,6 +2018,7 @@ mod tests {
 					assert!(Instant::now() < expires, "the watcher hears the edit");
 					std::thread::sleep(std::time::Duration::from_millis(50));
 				}
+
 				order.push("started");
 				Ok(())
 			},

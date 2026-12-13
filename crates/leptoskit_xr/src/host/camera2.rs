@@ -236,22 +236,28 @@ impl Drop for Open {
 				(camera.ACameraCaptureSession_stopRepeating)(self.session);
 				(camera.ACameraCaptureSession_close)(self.session);
 			}
+
 			if !self.device.is_null() {
 				(camera.ACameraDevice_close)(self.device);
 				log::info!(target: &target(), "closed the camera");
 			}
+
 			if !self.request.is_null() {
 				(camera.ACaptureRequest_free)(self.request);
 			}
+
 			if !self.target.is_null() {
 				(camera.ACameraOutputTarget_free)(self.target);
 			}
+
 			if !self.output.is_null() {
 				(camera.ACaptureSessionOutput_free)(self.output);
 			}
+
 			if !self.container.is_null() {
 				(camera.ACaptureSessionOutputContainer_free)(self.container);
 			}
+
 			if !self.reader.is_null() {
 				(media.AImageReader_delete)(self.reader);
 			}
@@ -323,6 +329,7 @@ impl Camera2Source {
 			}),
 			manager: Manager::new(camera).ok_or(Error::Native)?,
 		};
+
 		let check = |status: i32| match status {
 			OK => Ok(()),
 			PERMISSION_DENIED => Err(Error::PermissionDenied),
@@ -331,6 +338,7 @@ impl Camera2Source {
 				Err(Error::Native)
 			}
 		};
+
 		let (width, height) = choice.size;
 		let mut window = std::ptr::null_mut();
 
@@ -630,6 +638,7 @@ fn describe(metadata: &Metadata, id: CString) -> Option<Choice> {
 		[_, _, width, height, ..] if *width > 0 && *height > 0 => (*width as f32, *height as f32),
 		_ => return None,
 	};
+
 	let sizes: Vec<(u32, u32)> = metadata
 		.ints(SCALER_AVAILABLE_STREAM_CONFIGURATIONS)
 		.as_chunks::<4>()

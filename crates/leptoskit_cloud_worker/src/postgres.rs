@@ -69,6 +69,7 @@ impl ArchiveLogin {
 			))
 			.await
 			.map_err(|error| said(&error))?;
+
 		Ok(Self { name, password })
 	}
 
@@ -298,6 +299,7 @@ impl Postgres {
 			if let Err(error) = result {
 				let insufficient_privilege =
 					error.code().is_some_and(|code| code.code() == "42501");
+
 				if self.allow_unowned_system_databases
 					&& insufficient_privilege
 					&& is_allowed_unowned_system_db(&name)
@@ -309,6 +311,7 @@ impl Postgres {
 					);
 					continue;
 				}
+
 				return Err(said(&error));
 			}
 		}
@@ -327,6 +330,7 @@ impl Postgres {
 				.map(String::as_str)
 				.filter(|name| !is_allowed_unowned_system_db(name))
 				.collect();
+
 			if self.allow_unowned_system_databases && disallowed.is_empty() {
 				eprintln!(
 					"leptoskit-cloud-worker: warning: system database(s) {} remain open to PUBLIC \
@@ -465,6 +469,7 @@ impl Postgres {
 		// already over its configured storage quota.
 		if let Some(limit_bytes) = step.storage_limit_bytes.filter(|limit| *limit > 0) {
 			let bytes = measure_bytes_on(&client, &step.name).await?;
+
 			if bytes > limit_bytes {
 				set_read_only_on(&client, &step.name, true).await?;
 			}
@@ -517,11 +522,13 @@ impl Postgres {
 			.await
 			.map_err(|error| said(&error))?;
 		let mut sizes = BTreeMap::new();
+
 		for row in rows {
 			let name: String = row.get(0);
 			let bytes: i64 = row.get(1);
 			sizes.insert(name, u64::try_from(bytes.max(0)).unwrap_or(0));
 		}
+
 		Ok(sizes)
 	}
 
@@ -596,6 +603,7 @@ impl Postgres {
 			Some(tokio_postgres::config::Host::Unix(path)) => path.to_string_lossy().into_owned(),
 			None => return Err("Postgres configuration has no host".to_owned()),
 		};
+
 		let port = self.config.get_ports().first().copied().unwrap_or(5432);
 		let mut cmd = tokio::process::Command::new(program);
 		cmd.kill_on_drop(true)
@@ -615,6 +623,7 @@ impl Postgres {
 
 		if self.tls {
 			cmd.env("PGSSLMODE", "verify-full");
+
 			if let Some(ca_path) = &self.ca_path {
 				cmd.env("PGSSLROOTCERT", ca_path);
 			} else {
@@ -623,6 +632,7 @@ impl Postgres {
 		} else {
 			cmd.env("PGSSLMODE", "disable");
 		}
+
 		Ok(cmd)
 	}
 
@@ -682,11 +692,13 @@ impl Postgres {
 				if read == 0 {
 					break;
 				}
+
 				let remaining = MAX_TOOL_STDERR.saturating_sub(captured.len());
 				if remaining > 0 {
 					captured.extend_from_slice(&buf[..read.min(remaining)]);
 				}
 			}
+
 			captured
 		});
 
@@ -714,15 +726,19 @@ impl Postgres {
 					return Err(format!("couldn't read pg_dump output: {error}"));
 				}
 			};
+
 			if read == 0 {
 				break;
 			}
+
 			total_bytes = total_bytes.saturating_add(read as u64);
+
 			if let Some(limit) = max_bytes
 				&& total_bytes > limit
 			{
 				drop(file);
 				let _ = child.kill().await;
+
 				let _ = child.wait().await;
 				let _ = tokio::fs::remove_file(dest).await;
 				return Err(format!(
@@ -730,11 +746,13 @@ impl Postgres {
 				));
 			}
 			hasher.update(&buf[..read]);
+
 			if let Err(error) = file.write_all(&buf[..read]).await {
 				drop(file);
 				let _ = child.kill().await;
 				let _ = child.wait().await;
 				let _ = tokio::fs::remove_file(dest).await;
+
 				return Err(format!("couldn't write dump output: {error}"));
 			}
 		}
@@ -742,8 +760,10 @@ impl Postgres {
 		if let Err(error) = file.sync_all().await {
 			drop(file);
 			let _ = tokio::fs::remove_file(dest).await;
+
 			return Err(format!("couldn't sync dump file: {error}"));
 		}
+
 		drop(file);
 
 		let status = child
@@ -790,6 +810,7 @@ impl Postgres {
 			.map_err(|error| said(&error))?
 			.map(|row| row.get(0))
 			.ok_or_else(|| "the target database does not exist".to_owned())?;
+
 		if owner != database {
 			return Err("the target database belongs to another role".to_owned());
 		}
@@ -836,9 +857,11 @@ impl Postgres {
 				))
 				.await
 				.map_err(|error| said(&error))?;
+
 			if database_open_to_public(client, staging_name).await? {
 				return Err("staging database remained open to PUBLIC".to_owned());
 			}
+
 			client
 				.batch_execute(&format!(
 					"ALTER DATABASE {staging_ident} WITH ALLOW_CONNECTIONS true"
@@ -863,6 +886,7 @@ impl Postgres {
 				.await
 				.map_err(|error| format!("couldn't remove staging database: {}", said(&error)))?;
 		}
+
 		result
 	}
 
@@ -886,6 +910,7 @@ impl Postgres {
 			.output()
 			.await
 			.map_err(|error| format!("couldn't run pg_restore: {error}"))?;
+
 		if !output.status.success() {
 			let detail = sanitize_tool_stderr(&output.stderr, Some(login.password.as_bytes()));
 			return Err(if detail.is_empty() {
@@ -894,6 +919,7 @@ impl Postgres {
 				format!("pg_restore failed: {detail}")
 			});
 		}
+
 		Ok(())
 	}
 }
@@ -921,9 +947,11 @@ async fn swap_restored_database(
 			.await
 			.map_err(|error| said(&error))?;
 		terminate_db_sessions(client, &[database, staging_name]).await?;
+
 		if database_open_to_public(client, staging_name).await? {
 			return Err("staging database is open to PUBLIC".to_owned());
 		}
+
 		let row = client
 			.query_one(
 				"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1",
@@ -931,6 +959,7 @@ async fn swap_restored_database(
 			)
 			.await
 			.map_err(|error| said(&error))?;
+
 		if row.get::<_, String>(0) != owner {
 			return Err("staging database owner changed".to_owned());
 		}
@@ -945,6 +974,7 @@ async fn swap_restored_database(
 			.await
 			.map_err(|error| said(&error))?
 			.get(0);
+
 		if read_only {
 			set_read_only_on(client, staging_name, true).await?;
 		}
@@ -971,8 +1001,10 @@ async fn swap_restored_database(
 			.batch_execute(&format!("DROP DATABASE {staging} WITH (FORCE)"))
 			.await
 			.map_err(|cleanup| format!("{error}; removing staging database: {}", said(&cleanup)))?;
+
 		return Err(error);
 	}
+
 	// Keep the replacement closed until the old database has been removed.
 	// No application write can be lost if deletion fails and we undo the swap.
 	let finish = async {
@@ -991,9 +1023,11 @@ async fn swap_restored_database(
 				.batch_execute(&format!("ALTER DATABASE {live} ALLOW_CONNECTIONS true"))
 				.await?;
 		}
+
 		Ok::<(), tokio_postgres::Error>(())
 	}
 	.await;
+
 	if let Err(error) = finish {
 		client
 			.batch_execute(&format!(
@@ -1012,8 +1046,10 @@ async fn swap_restored_database(
 			.batch_execute(&format!("DROP DATABASE {staging} WITH (FORCE)"))
 			.await
 			.map_err(|cleanup| said(&cleanup))?;
+
 		return Err(format!("couldn't drop replaced database: {}", said(&error)));
 	}
+
 	Ok(())
 }
 
@@ -1053,11 +1089,13 @@ async fn terminate_db_sessions(
 				)
 			})?;
 	}
+
 	Ok(())
 }
 
 fn sanitize_tool_stderr(raw: &[u8], password: Option<&[u8]>) -> String {
 	let mut text = String::from_utf8_lossy(&raw[..raw.len().min(MAX_TOOL_STDERR)]).into_owned();
+
 	if let Some(pw_bytes) = password
 		&& let Ok(pw) = std::str::from_utf8(pw_bytes)
 		&& !pw.is_empty()
@@ -1224,6 +1262,7 @@ fn is_allowed_unowned_system_db(name: &str) -> bool {
 /// for same-machine servers only.
 fn all_hosts_loopback(config: &tokio_postgres::Config) -> bool {
 	let hosts = config.get_hosts();
+
 	if hosts.is_empty() {
 		return false;
 	}
@@ -1290,10 +1329,12 @@ fn describe_connect_error(error: &tokio_postgres::Error, tls_enabled: bool) -> S
 
 	let mut chain = String::new();
 	let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+
 	while let Some(err) = current {
 		if !chain.is_empty() {
 			chain.push(' ');
 		}
+
 		chain.push_str(&err.to_string().to_ascii_lowercase());
 		current = err.source();
 	}

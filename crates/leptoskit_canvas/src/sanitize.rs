@@ -39,7 +39,9 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
 	if s.len() <= max_bytes {
 		return s;
 	}
+
 	let mut end = max_bytes;
+
 	while end > 0 && !s.is_char_boundary(end) {
 		end -= 1;
 	}
@@ -312,9 +314,11 @@ impl DashPattern {
 	pub fn sanitized(self) -> Self {
 		let len = self.len.min(8);
 		let mut intervals = [0.0; 8];
+
 		for (dst, src) in intervals.iter_mut().zip(self.intervals).take(len as usize) {
 			*dst = length(src, MAX_COORDINATE);
 		}
+
 		Self {
 			intervals,
 			len,

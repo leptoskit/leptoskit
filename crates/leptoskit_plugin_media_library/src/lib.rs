@@ -113,6 +113,7 @@ impl ListOptions {
 		if limit == 0 || limit > MAX_LIST {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { kind, limit })
 	}
 
@@ -172,12 +173,15 @@ impl Asset {
 		if matches!(kind, MediaKind::All) {
 			return Err(Error::InvalidArgument);
 		}
+
 		if width == Some(u32::MAX) || height == Some(u32::MAX) {
 			return Err(Error::InvalidArgument);
 		}
+
 		if creation_time_ms == Some(u64::MAX) {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self {
 			id: required_field(id.into(), MAX_ID_BYTES)?,
 			kind,
@@ -241,6 +245,7 @@ impl Asset {
 		if bytes.len() > max_asset_frame() {
 			return Err(Error::TooLarge);
 		}
+
 		let mut input = Decoder::new(bytes);
 		let asset = decode_asset_fields(&mut input)?;
 		input.finish()?;
@@ -261,6 +266,7 @@ impl SaveRequest {
 		if matches!(kind, MediaKind::All) {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self {
 			uri: required_field(uri.into(), MAX_URI_BYTES)?,
 			kind,
@@ -292,6 +298,7 @@ impl SaveRequest {
 		if bytes.len() > MAX_URI_BYTES + 8 {
 			return Err(Error::TooLarge);
 		}
+
 		let mut input = Decoder::new(bytes);
 		let kind = MediaKind::from_code(input.u32()?).ok_or(Error::InvalidArgument)?;
 		let uri = input.string()?.to_owned();
@@ -305,12 +312,15 @@ pub fn encode_assets(assets: &[Asset]) -> Result<Bytes, Error> {
 	if assets.len() > MAX_LIST as usize {
 		return Err(Error::TooLarge);
 	}
+
 	let mut output = Encoder::with_capacity(4);
 	output.u32(assets.len() as u32);
+
 	for asset in assets {
 		let frame = asset.encode()?;
 		output.bytes(&frame)?;
 	}
+
 	Ok(output.finish())
 }
 
@@ -319,16 +329,21 @@ pub fn decode_assets(bytes: &[u8]) -> Result<Vec<Asset>, Error> {
 	if bytes.len() > 4 + max_asset_frame() * MAX_LIST as usize {
 		return Err(Error::TooLarge);
 	}
+
 	let mut input = Decoder::new(bytes);
 	let count = input.u32()?;
+
 	if count > MAX_LIST {
 		return Err(Error::TooLarge);
 	}
+
 	let mut assets = Vec::with_capacity(count as usize);
+
 	for _ in 0..count {
 		let frame = input.bytes()?;
 		assets.push(Asset::decode(frame)?);
 	}
+
 	input.finish()?;
 	Ok(assets)
 }
@@ -347,9 +362,11 @@ fn required_field(value: String, max: usize) -> Result<String, Error> {
 	if value.is_empty() || value.contains('\0') {
 		return Err(Error::InvalidArgument);
 	}
+
 	if value.len() > max {
 		return Err(Error::InvalidArgument);
 	}
+
 	Ok(value)
 }
 
@@ -415,6 +432,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		match method {
 			STATUS | REQUEST_PERMISSION => Ok(Bytes::copy_from_slice(&Status::Unknown.encode())),
 			_ => Err(Error::Unavailable),
@@ -516,6 +534,7 @@ mod tests {
 		] {
 			assert_eq!(Status::decode(&u32::to_le_bytes(value)), Ok(expected));
 		}
+
 		for bytes in [&[][..], &[1], &[1, 0, 0], &[1, 0, 0, 0, 0], &[5, 0, 0, 0]] {
 			assert_eq!(Status::decode(bytes), Err(Error::InvalidArgument));
 		}
@@ -560,6 +579,7 @@ mod tests {
 			SaveRequest::new("x".repeat(MAX_URI_BYTES + 1), MediaKind::Images),
 			Err(Error::InvalidArgument)
 		);
+
 		assert_eq!(
 			SaveRequest::decode(&vec![0_u8; MAX_URI_BYTES + 9]),
 			Err(Error::TooLarge)
@@ -643,9 +663,11 @@ mod tests {
 		let mut trailing = encoded.to_vec();
 		trailing.push(0);
 		assert!(decode_assets(&trailing).is_err());
+
 		for end in 0..encoded.len() {
 			assert!(decode_assets(&encoded[..end]).is_err());
 		}
+
 		let too_many = (0..=MAX_LIST)
 			.map(|index| {
 				Asset::new(

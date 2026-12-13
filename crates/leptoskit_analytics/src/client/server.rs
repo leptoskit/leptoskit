@@ -251,6 +251,7 @@ impl Analytics {
 	pub async fn flush(&self) -> Result<(), FlushError> {
 		send_waiting(&self.shared).await;
 		let queue = self.queue();
+
 		if queue.is_empty() && !queue.is_sending() {
 			Ok(())
 		} else {
@@ -274,6 +275,7 @@ impl Analytics {
 			queue.push(entry, now);
 			queue.len()
 		};
+
 		if waiting >= self.shared.flush_at {
 			self.shared.wake.notify_one();
 		}
@@ -320,6 +322,7 @@ async fn register_events(shared: &Shared) {
 	if shared.registered.load(Ordering::Relaxed) {
 		return;
 	}
+
 	#[cfg(feature = "derive")]
 	{
 		let schemas: Vec<serde_json::Value> = crate::compiled_events()
@@ -331,15 +334,18 @@ async fn register_events(shared: &Shared) {
 				})
 			})
 			.collect();
+
 		for chunk in schemas.chunks(SCHEMAS_PER_REGISTRATION) {
 			let mut request = shared
 				.http
 				.post(&shared.register_url)
 				.header("content-type", "application/json")
 				.body(serde_json::json!({ "schemas": chunk }).to_string());
+
 			if let Some(token) = &shared.token {
 				request = request.bearer_auth(token);
 			}
+
 			match request.send().await {
 				Ok(response) if response.status().is_success() => {}
 				_ => return,
@@ -355,6 +361,7 @@ async fn register_events(shared: &Shared) {
 async fn send_waiting(shared: &Shared) {
 	let _sending = shared.sending.lock().await;
 	register_events(shared).await;
+
 	loop {
 		let pending = {
 			let mut queue = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
@@ -369,9 +376,11 @@ async fn send_waiting(shared: &Shared) {
 			.post(&shared.url)
 			.header("content-type", wire::CONTENT_TYPE)
 			.body(pending.body);
+
 		if let Some(token) = &shared.token {
 			request = request.bearer_auth(token);
 		}
+
 		let (outcome, refused) = match request.send().await {
 			Ok(response) => {
 				let outcome = Outcome::from_status(
@@ -397,6 +406,7 @@ async fn send_waiting(shared: &Shared) {
 		System.fill_random(&mut jitter);
 		let jitter = f64::from(jitter[0]) / 255.0;
 		let mut queue = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
+
 		if outcome == Outcome::Stored {
 			let refused: Vec<(u32, &str)> = refused
 				.iter()
@@ -406,6 +416,7 @@ async fn send_waiting(shared: &Shared) {
 		} else {
 			queue.settle(outcome, System.now(), jitter);
 		}
+
 		if matches!(outcome, Outcome::Retry { .. }) {
 			return;
 		}

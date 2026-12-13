@@ -361,6 +361,7 @@ fn the_camera_plugin_registers_without_a_presentation_context() {
 			.unwrap(),
 	)
 	.unwrap();
+
 	plugin.directory = manifest.parent().unwrap().to_path_buf();
 	plugin.package_name = "leptoskit_plugin_camera".into();
 	let registry = Registry {
@@ -468,6 +469,7 @@ fn generated_hosts_install_rust_workers_and_register_only_native_plugins() {
 	assert!(installs_only_named_plugins(&registrant), "{registrant}");
 	let sources = root.join(".leptoskit/android/sources");
 	let kotlin = std::fs::read_to_string(sources.join("GeneratedPlugins.kt")).unwrap();
+
 	assert_eq!(kotlin.matches("dispatcher.register(").count(), 1);
 
 	assert!(kotlin.contains("dispatcher.register(bridge, dev.example.HapticsPlugin(context))"));
@@ -497,6 +499,7 @@ fn generated_hosts_install_rust_workers_and_register_only_native_plugins() {
 			)
 		})
 		.collect();
+
 	assert_eq!(
 		receivers,
 		[
@@ -776,6 +779,7 @@ fn an_android_build_skips_an_apple_only_plugin_with_a_warning() {
 	haptics.android_context = false;
 	haptics.android_permissions.clear();
 	haptics.android_query_intents.clear();
+
 	haptics.android_receivers.clear();
 
 	registry
@@ -874,6 +878,7 @@ fn experimental_rust_plugin_installs_in_rust_and_skips_native_wrappers() {
 		std::fs::read_to_string(root.join(".leptoskit/ios/GeneratedPlugins.swift")).unwrap();
 	assert!(!swift.contains("LeptosKitClipboard"));
 	assert!(!swift.contains("ClipboardPlugin"));
+
 	assert!(
 		!root
 			.join(".leptoskit/ios/packages/clipboard_crate")
@@ -919,6 +924,7 @@ fn android_declares_selected_file_providers_and_copies_their_paths() {
 	let paths = "<paths><cache-path name=\"share\" path=\"share/\"/></paths>";
 	write(&plugin.join("android/res/xml/example_paths.xml"), paths).unwrap();
 	registry.plugins[0].directory = plugin.clone();
+
 	let config = leptoskit_config::LeptoskitConfig::default();
 	android(&root, &config, &registry, "arm64-v8a").unwrap();
 	assert_eq!(
@@ -997,6 +1003,7 @@ fn android_adds_selected_query_packages_and_activities_to_the_manifest() {
 	let manifest =
 		std::fs::read_to_string(root.join(".leptoskit/android/AndroidManifest.xml")).unwrap();
 	assert!(manifest.contains("<package android:name=\"com.google.android.apps.healthdata\"/>"));
+
 	let activity = manifest
 		.find("<activity android:name=\"dev.example.Rationale\" android:exported=\"true\">")
 		.unwrap();
@@ -1027,6 +1034,7 @@ fn ios_signs_with_selected_plugin_entitlements_and_drops_them_when_deselected() 
 	.unwrap();
 	plugin.directory = directory;
 	plugin.package_name = "Health".into();
+
 	let mut registry = Registry {
 		package: "demo".into(),
 		plugins: vec![plugin],
@@ -1098,6 +1106,7 @@ fn the_aps_environment_entitlement_is_a_string_that_comes_and_goes_with_the_sett
 	write(&root.join("sdk/Health/Package.swift"), "// plugin").unwrap();
 	let mut config = leptoskit_config::LeptoskitConfig::default();
 	let path = root.join(".leptoskit/ios/App.entitlements");
+
 	let project = root.join(".leptoskit/ios/Host.xcodeproj/project.pbxproj");
 	let generate = |plugins: Vec<super::super::registry::Plugin>,
 	                config: &leptoskit_config::LeptoskitConfig| {
@@ -1269,6 +1278,7 @@ fn the_android_push_configuration_comes_and_goes_with_the_setting() {
 	] {
 		fixture(&registry.bridge.join(source), "// bridge fixture");
 	}
+
 	let mut config = leptoskit_config::LeptoskitConfig::default();
 	let manifest = root.join(".leptoskit/android/AndroidManifest.xml");
 	let dependencies = root.join(".leptoskit/android/plugin-dependencies.txt");
@@ -1509,9 +1519,11 @@ fn ios_location_generation_covers_default_foreground_only_and_explicit_backgroun
 
 	let write_plist = |entries: &[(&str, &str)]| {
 		let mut dict = plist::Dictionary::new();
+
 		for (key, value) in entries {
 			dict.insert((*key).into(), plist::Value::String((*value).into()));
 		}
+
 		let path = root.join("hosts/ios/Info.plist");
 		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
 		plist::Value::Dictionary(dict).to_file_xml(&path).unwrap();
@@ -1637,6 +1649,7 @@ fn android_location_generation_covers_default_foreground_only_and_explicit_backg
 	let directory = tempfile::tempdir().unwrap();
 	let root = directory.path().canonicalize().unwrap();
 	let bridge = root.join("bridge");
+
 	for source in platform_sources::ANDROID {
 		fixture(&bridge.join(source), "// bridge source");
 	}
@@ -1663,6 +1676,7 @@ fn android_location_generation_covers_default_foreground_only_and_explicit_backg
 		missing: Vec::new(),
 		scene3d: false,
 	};
+
 	let manifest_path = root.join(".leptoskit/android/AndroidManifest.xml");
 
 	// 1. Default (setting omitted): all four permissions.

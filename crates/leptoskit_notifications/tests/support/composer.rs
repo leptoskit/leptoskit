@@ -146,6 +146,7 @@ pub async fn serve(db: &Db, workers: bool) -> Service {
 		open_topics,
 	);
 	live.start().await.expect("live starts");
+
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let address = listener.local_addr().unwrap();
 	tokio::spawn(async move {
@@ -190,11 +191,13 @@ async fn call(service: &Service, operation: &str, args: Value, caller: As) -> (u
 		))
 		.json(&args)
 		.timeout(Duration::from_secs(120));
+
 	let request = match caller {
 		As::App => request.bearer_auth(TOKEN),
 		As::Person(person) => request.bearer_auth(signed_in(person)),
 		As::Nobody => request,
 	};
+
 	let response = request.send().await.unwrap();
 
 	(response.status().as_u16(), response.text().await.unwrap())
@@ -543,6 +546,7 @@ pub async fn each_kind_of_send_is_listed_with_its_content(service: &Service) {
 		),
 		(&json!(2), &json!(2), &json!(0))
 	);
+
 	assert_eq!(recipients["expires_at"], expiry.as_str());
 	assert!(recipients.get("visible_at").is_none(), "{recipients}");
 	assert!(recipients["created_at"].is_string(), "{recipients}");
@@ -672,9 +676,11 @@ pub async fn a_report_describes_the_send_and_counts_its_pushes_and_reads(service
 	.await;
 	assert_eq!(report["label"], "spring-sale");
 	let mut made = spec.clone();
+
 	for unset in ["data", "expires_at", "visible_at"] {
 		made[unset] = Value::Null;
 	}
+
 	assert_eq!(report["spec"], made, "the send as it was made: {report}");
 	assert_eq!(
 		report["target"],
@@ -684,6 +690,7 @@ pub async fn a_report_describes_the_send_and_counts_its_pushes_and_reads(service
 		report["progress"],
 		json!({ "state": "complete", "targeted": 5, "delivered": 4, "skipped_opted_out": 1 })
 	);
+
 	assert_eq!(report["inbox"]["rows"], 4);
 	assert_eq!(report["inbox"]["read"], 3);
 	assert_eq!(
@@ -2033,6 +2040,7 @@ pub async fn a_draft_is_saved_incomplete_and_revised(service: &Service) {
 		listed[0]["target"],
 		json!({ "kind": "condition", "text": "user.plan == 'pro'", "recipients": 0 })
 	);
+
 	assert!(
 		listed[0].get("draft").is_none(),
 		"a list row is not the whole draft"
@@ -2084,6 +2092,7 @@ pub async fn a_launch_makes_one_send_however_often_it_is_pressed(service: &Servi
 	assert_eq!(first["campaign"]["state"], "launched");
 	assert_eq!(first["campaign"]["send_key"], key.as_str());
 	assert_eq!(first["campaign"]["launched_by"], GRACE);
+
 	assert_eq!(first["campaign"]["revision"], 1);
 	assert!(first["campaign"]["launched_at"].is_string(), "{first}");
 
@@ -2274,6 +2283,7 @@ pub async fn a_launch_checks_what_a_send_checks(service: &Service) {
 	assert_eq!(launched["send"]["state"], "fanning_out");
 	let (events, _) = every(service, "campaign_events", json!({ "id": id }), 10).await;
 	assert_eq!(events[1]["kind"], "launched");
+
 	assert!(
 		events[1]["detail"].as_str().unwrap().contains("broadcast"),
 		"{events:?}"
@@ -2445,6 +2455,7 @@ pub async fn a_cancel_stops_a_scheduled_campaign_and_not_a_seen_one(service: &Se
 	assert_eq!(status, 409, "{body}");
 	let still = app(service, "campaign", json!({ "id": seen_id })).await;
 	assert_eq!(still["state"], "launched", "{still}");
+
 	assert!(still.get("cancelled_by").is_none(), "{still}");
 	assert_eq!(
 		event_kinds(service, &seen_id).await,
@@ -2481,6 +2492,7 @@ pub async fn a_duplicate_is_a_new_draft_without_the_schedule(service: &Service) 
 	draft["spec"]["options"] = json!({ "link": "/news/march" });
 	draft["note"] = json!("Goes out on the first.");
 	let original = create(service, draft, ADA).await;
+
 	let id = id_of(&original).to_owned();
 	let (status, body) = launch(service, &id, 1, ADA).await;
 	assert_eq!(status, 200, "{body}");
@@ -2498,6 +2510,7 @@ pub async fn a_duplicate_is_a_new_draft_without_the_schedule(service: &Service) 
 	assert_eq!(copy["draft"]["name"], "Copy of March newsletter");
 	assert_eq!(copy["draft"]["note"], "Goes out on the first.");
 	assert_eq!(copy["draft"]["spec"]["title"], "March newsletter");
+
 	assert_eq!(copy["draft"]["spec"]["label"], "newsletter");
 	assert_eq!(copy["draft"]["spec"]["options"]["link"], "/news/march");
 	assert_eq!(copy["draft"]["target"], json!({ "recipients": people }));
@@ -2543,6 +2556,7 @@ pub async fn a_duplicate_is_a_new_draft_without_the_schedule(service: &Service) 
 	assert_eq!(from_send["draft"]["name"], "Copy of Server-made");
 	assert_eq!(from_send["draft"]["spec"]["title"], "Server-made");
 	assert_eq!(from_send["draft"]["target"], json!({ "topic": "news.all" }));
+
 	assert!(
 		from_send["draft"]["spec"]["visible_at"].is_null(),
 		"{from_send}"
@@ -2866,6 +2880,7 @@ pub async fn campaigns_are_bounded(service: &Service) {
 	assert_eq!(pages, 20);
 	let mut ids = field(&all, "id");
 	ids.sort_unstable();
+
 	ids.dedup();
 	assert_eq!(ids.len(), 1_000, "each campaign once");
 
@@ -3128,6 +3143,7 @@ pub async fn an_occurrence_is_one_send_when_its_time_comes(service: &Service) {
 		first > chrono::Utc::now(),
 		"the first one is ahead: {saved}"
 	);
+
 	assert_eq!(first.format("%H:%M:%S").to_string(), "09:00:00");
 	assert_eq!(sends_of(service, &id).await, 0, "creating it sends nothing");
 
@@ -3147,6 +3163,7 @@ pub async fn an_occurrence_is_one_send_when_its_time_comes(service: &Service) {
 	assert_eq!(rows_of(service, &key).await, 2, "two rows, one opted out");
 	let status = app(service, "send_status", json!({ "idempotency_key": key })).await;
 	assert_eq!(status["delivered"], 2, "{status}");
+
 	assert_eq!(status["skipped_opted_out"], 1, "{status}");
 
 	// It is listed like any send, with the recurrence's label.
@@ -3255,6 +3272,7 @@ pub async fn a_recurrence_catches_up_with_its_latest_occurrence_only(service: &S
 	let now = read_recurrence(service, &id).await;
 	assert_eq!(now["sent"], 1);
 	assert_eq!(now["skipped"], 3);
+
 	assert_eq!(instant(&now, "next_at"), first + days(4));
 	// Out of the way of the next part, which has a clock of its own.
 	app(service, "end_recurrence", json!({ "id": id, "by": ADA })).await;
@@ -3269,6 +3287,7 @@ pub async fn a_recurrence_catches_up_with_its_latest_occurrence_only(service: &S
 		chrono::Weekday::Sat => "saturday",
 		chrono::Weekday::Sun => "sunday",
 	};
+
 	let mut weekly = daily("Weekly, after an outage", &people);
 	weekly["rule"]["repeat"] = json!({ "weekly": { "on": [weekday] } });
 	let saved = recur(service, weekly).await;
@@ -3309,6 +3328,7 @@ pub async fn a_recurrence_ends_by_count_and_by_date(service: &Service) {
 	assert_eq!(now["state"], "ended", "{now}");
 	assert_eq!(now["sent"], 2);
 	assert!(now["next_at"].is_null(), "{now}");
+
 	assert!(now["ended_at"].is_string(), "{now}");
 	assert_eq!(
 		due(service, first + days(2)).await,
@@ -3327,6 +3347,7 @@ pub async fn a_recurrence_ends_by_count_and_by_date(service: &Service) {
 	let id = id_of(&saved).to_owned();
 	let first = instant(&saved, "next_at");
 	assert_eq!(first.format("%Y-%m-%d").to_string(), tomorrow);
+
 	let ran = due(service, first).await;
 	assert_eq!((ran.sent, ran.ended), (1, 1), "{ran:?}");
 	assert_eq!(read_recurrence(service, &id).await["state"], "ended");
@@ -3474,6 +3495,7 @@ pub async fn a_refused_occurrence_pauses_the_recurrence(service: &Service) {
 	assert!(now["error"].as_str().unwrap().contains("title"), "{now}");
 	assert_eq!(now["sent"], 0);
 	assert_eq!(now["skipped"], 2);
+
 	assert_eq!(
 		due(service, first + days(3)).await,
 		recurrence::Ran::default(),
@@ -3506,6 +3528,7 @@ pub async fn a_refused_occurrence_pauses_the_recurrence(service: &Service) {
 	assert_eq!(now["sent"], 0, "{now}");
 	assert!(now["last_send_key"].is_null(), "{now}");
 	assert!(now["ended_at"].is_null(), "{now}");
+
 	assert_eq!(rows_of(service, &key).await, 1, "only the app's own send");
 	assert_eq!(sends_of(service, &id).await, 0);
 }
@@ -3613,6 +3636,7 @@ pub async fn recurrences_are_bounded_and_refused_by_name(service: &Service) {
 		"starts_on",
 	)
 	.await;
+
 	refused(
 		Box::new(|r| r["rule"]["ends"] = json!({ "after": 0 })),
 		400,
@@ -3733,6 +3757,7 @@ pub async fn recurrences_are_bounded_and_refused_by_name(service: &Service) {
 		.find(|entry| entry["name"] == "Room for one")
 		.expect("the one just created is listed");
 	assert_eq!(newest["target"]["kind"], "recipients");
+
 	assert_eq!(newest["target"]["recipients"], 1);
 	assert_eq!(newest["category"], "reminders");
 	assert_eq!(newest["state"], "active");
@@ -3777,6 +3802,7 @@ pub async fn a_local_time_recurrence_arrives_at_each_persons_own_time(service: &
 	let first = instant(&saved, "next_at");
 	let date = first.date_naive();
 	let wall = date.and_hms_opt(9, 0, 0).unwrap().and_utc();
+
 	let send_due = wall - chrono::Duration::hours(14);
 	assert!(send_due > chrono::Utc::now(), "its send is still ahead");
 
@@ -3967,6 +3993,7 @@ pub async fn the_job_makes_what_is_due_and_schedules_the_next(service: &Service)
 	let id = id_of(&saved).to_owned();
 	// Today's occurrence has passed, so the first one is tomorrow's.
 	let first = instant(&saved, "next_at");
+
 	let waiting = || async {
 		rpc::server::jobs::JobRow::query()
 			.filter(|job| {

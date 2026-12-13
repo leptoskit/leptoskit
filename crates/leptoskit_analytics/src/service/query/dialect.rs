@@ -74,16 +74,19 @@ pub fn checked_property(key: &str) -> Result<PropertyKey, PlanError> {
 			"a property's name can't be empty".into(),
 		));
 	}
+
 	if key.len() > MAX_PROPERTY_BYTES {
 		return Err(PlanError::Property(format!(
 			"a property's name is at most {MAX_PROPERTY_BYTES} bytes"
 		)));
 	}
+
 	if key.bytes().any(|byte| byte < 0x20) {
 		return Err(PlanError::Property(format!(
 			"the property name {key:?} has a control character in it"
 		)));
 	}
+
 	Ok(PropertyKey {
 		path: format!(r#"$."{}""#, key.replace('"', "\"\"")),
 		key: key.to_owned(),
@@ -195,6 +198,7 @@ impl DialectSql {
 	) -> Result<String, PlanError> {
 		let sql = self;
 		let text = sql.property_text(column, name_at);
+
 		match operator {
 			Operator::Equals => Ok(format!(
 				"({}) = {}",
@@ -222,12 +226,14 @@ impl DialectSql {
 					)
 				}
 			}),
+
 			Operator::Regex => match sql.dialect {
 				Dialect::Postgres => Ok(format!("({text}) ~ {}", sql.placeholder(value_at))),
 				Dialect::Sqlite => Err(PlanError::Unsupported(
 					"regular expressions need Postgres; SQLite has none to offer".into(),
 				)),
 			},
+
 			Operator::GreaterThan | Operator::LessThan => {
 				let comparison = if operator == Operator::GreaterThan {
 					">"
@@ -284,6 +290,7 @@ impl DialectSql {
 	) -> Result<String, PlanError> {
 		let placeholder = self.placeholder(value_at);
 		let at = format!(r#""s"."{column}""#);
+
 		match operator {
 			Operator::Equals | Operator::NotEquals => {
 				let comparison = if operator == Operator::Equals {
@@ -298,6 +305,7 @@ impl DialectSql {
 					SessionColumn::Bool => format!("{at} {comparison} ({placeholder})"),
 				})
 			}
+
 			Operator::Contains => match kind {
 				SessionColumn::Text => Ok(format!("instr(lower({at}), lower({placeholder})) > 0")),
 				_ => Err(PlanError::Column(format!(
@@ -309,6 +317,7 @@ impl DialectSql {
 					}
 				))),
 			},
+
 			Operator::Regex => Err(PlanError::Column(
 				"session columns don't take regular expressions; use `contains`".into(),
 			)),
@@ -338,6 +347,7 @@ impl DialectSql {
 				} else {
 					format!("{at} = ''")
 				};
+
 				Ok(set)
 			}
 		}
@@ -359,6 +369,7 @@ impl DialectSql {
 		value: Option<&serde_json::Value>,
 	) -> Result<Vec<leptoskit_db::Value>, PlanError> {
 		use leptoskit_db::Value;
+
 		match operator {
 			Operator::IsSet | Operator::IsNotSet => Ok(Vec::new()),
 			Operator::Equals | Operator::NotEquals => {
@@ -438,6 +449,7 @@ impl DialectSql {
 					crate::query::Interval::Week => "week",
 					crate::query::Interval::Month => "month",
 				};
+
 				format!(
 					"to_char(date_trunc('{part}', \"events\".\"timestamp\" + {shift}::interval), \
 					 'YYYY-MM-DD\"T\"HH24:MI:SS')"
@@ -451,6 +463,7 @@ impl DialectSql {
 					// week's Monday shift rides below.
 					_ => "%Y-%m-%dT00:00:00",
 				};
+
 				// The Monday that starts the week: step back six days,
 				// then forward to the next-or-same Monday, which lands on
 				// the week's own Monday whatever day it was.
@@ -459,6 +472,7 @@ impl DialectSql {
 				} else {
 					""
 				};
+
 				format!("strftime('{format}', \"events\".\"timestamp\", {shift}{week})")
 			}
 		})
@@ -548,6 +562,7 @@ mod tests {
 		assert!(week.contains("weekday 1"));
 		let postgres = DialectSql::new(Dialect::Postgres);
 		let hour = postgres.bucket(crate::query::Interval::Hour, 1).unwrap();
+
 		assert!(hour.contains("date_trunc('hour'"));
 		assert!(hour.contains("$1::interval"));
 	}

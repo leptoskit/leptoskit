@@ -427,6 +427,7 @@ pub mod native {
 				decode_response::<HubInfo>(&response)?
 			}
 		};
+
 		let sessions_response = send(sessions_request(base)).await?;
 		let infos: Vec<SessionInfo> = decode_response(&sessions_response)?;
 		let to_fetch = sessions_to_fetch(&infos, current, wanted, known);
@@ -804,6 +805,7 @@ mod imp {
 			if retried {
 				store::announce("Still not answering. DevTools keeps trying.");
 			}
+
 			// Said once, when it happens; the band under the views keeps
 			// saying it on screen.
 			// The band's own words, its time included.
@@ -817,6 +819,7 @@ mod imp {
 					"The hub isn't sending changes. What shows is from when this page loaded, and nothing reaches the app until it answers.",
 				);
 			}
+
 			let closed = STREAM.with_borrow(|stream| {
 				stream
 					.as_ref()
@@ -1041,6 +1044,7 @@ mod imp {
 			return;
 		};
 		let session = session.clone();
+
 		let request = match native::send_command_request(&base, &session, &command) {
 			Ok(request) => request,
 			Err(error) => {
@@ -1220,10 +1224,12 @@ mod imp {
 	async fn execute_http(request: HttpRequest) -> Result<HttpResponse, String> {
 		let client = HttpClient::connect()
 			.map_err(|error| format!("The HTTP plugin isn't available: {error}"))?;
+
 		let method = match request.method {
 			HttpMethod::Get => Method::Get,
 			HttpMethod::Post => Method::Post,
 		};
+
 		let headers = request
 			.headers
 			.into_iter()
@@ -1262,6 +1268,7 @@ mod imp {
 
 	async fn load_saved_address() -> Option<String> {
 		let store = Store::new().ok()?;
+
 		match store.get(native::ADDRESS_STORE_KEY).await.ok()?? {
 			StoreValue::String(address) => Some(address),
 			_ => None,

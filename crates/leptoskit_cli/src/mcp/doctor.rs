@@ -36,14 +36,17 @@ pub(super) fn run_doctor(
 	let checks = audit_config(config, root, release, manifest);
 
 	let mut summary = Summary::default();
+
 	for check in checks {
 		summary.row(check.outcome, check.name, check.detail, None);
 	}
+
 	summary.print();
 
 	if summary.failed() {
 		anyhow::bail!("MCP doctor found one or more failing checks");
 	}
+
 	Ok(())
 }
 
@@ -75,6 +78,7 @@ pub(super) fn audit_config(
 	if let Some(manifest) = manifest {
 		checks.push(check_plugin_drift(config, mcp, root, manifest));
 	}
+
 	checks
 }
 
@@ -108,11 +112,13 @@ fn check_exposure(mcp: &McpConfig, release: bool) -> DoctorCheck {
 		},
 		McpExpose::Public => DoctorCheck {
 			name: "mcp.expose",
+
 			outcome: if release {
 				Outcome::Failed
 			} else {
 				Outcome::Warned
 			},
+
 			detail: "expose = \"public\" publishes every non-internal #[api] route; switch to \
 			         \"annotated\" or \"scoped\" before production release"
 				.to_owned(),
@@ -137,10 +143,12 @@ fn check_auth_and_idp(
 			} else {
 				Outcome::Passed
 			},
+
 			detail: "unauthenticated (`auth = \"none\"`); ensure only public read-only tools are \
 			         exposed"
 				.to_owned(),
 		});
+
 		return checks;
 	}
 
@@ -153,6 +161,7 @@ fn check_auth_and_idp(
 				mcp.auth
 			),
 		});
+
 		return checks;
 	}
 
@@ -169,6 +178,7 @@ fn check_auth_and_idp(
 			detail: format!("{:?} mode active", mcp.auth),
 		});
 	}
+
 	checks
 }
 
@@ -179,6 +189,7 @@ fn check_idp_origin(origin: Option<&str>, release: bool) -> DoctorCheck {
 			outcome: Outcome::Passed,
 			detail: format!("HTTPS issuer origin `{url}`"),
 		},
+
 		Some(url) if !release => DoctorCheck {
 			name: "auth.origin",
 			outcome: Outcome::Warned,
@@ -186,6 +197,7 @@ fn check_idp_origin(origin: Option<&str>, release: bool) -> DoctorCheck {
 				"non-HTTPS origin `{url}` (acceptable locally, must be https:// in release)"
 			),
 		},
+
 		Some(url) => DoctorCheck {
 			name: "auth.origin",
 			outcome: Outcome::Failed,
@@ -193,11 +205,13 @@ fn check_idp_origin(origin: Option<&str>, release: bool) -> DoctorCheck {
 		},
 		None => DoctorCheck {
 			name: "auth.origin",
+
 			outcome: if release {
 				Outcome::Failed
 			} else {
 				Outcome::Warned
 			},
+
 			detail: "set `auth.origin = \"https://...\"` for OAuth 2.1 issuer & RFC 9728 metadata"
 				.to_owned(),
 		},
@@ -311,11 +325,13 @@ fn check_openai_challenge(mcp: &McpConfig, release: bool) -> DoctorCheck {
 	} else {
 		DoctorCheck {
 			name: "openai.verify",
+
 			outcome: if release {
 				Outcome::Failed
 			} else {
 				Outcome::Warned
 			},
+
 			detail: format!("`{env_var}` is not set in the current environment"),
 		}
 	}
@@ -331,6 +347,7 @@ fn check_plugin_drift(
 	let ctx = GenerateContext::new(manifest, &mcp.plugins, endpoint).with_project_root(root);
 	let mut registry = ProviderRegistry::with_builtins();
 	registry.register_from_config(&mcp.plugins);
+
 	let files = match registry.generate(&ctx, &[]) {
 		Ok(files) => files,
 		Err(err) => {
@@ -341,13 +358,16 @@ fn check_plugin_drift(
 			};
 		}
 	};
+
 	let bundle_dir = root.join(&mcp.plugins.out).join(ctx.slug());
+
 	match check_generated(root, &bundle_dir, &files) {
 		Ok(report) if report.is_clean() => DoctorCheck {
 			name: "mcp.plugins",
 			outcome: Outcome::Passed,
 			detail: format!("{} generated file(s) in sync", report.in_sync.len()),
 		},
+
 		Ok(report) => DoctorCheck {
 			name: "mcp.plugins",
 			outcome: Outcome::Failed,
@@ -375,6 +395,7 @@ pub(super) fn resolved_endpoint_url(
 	if let Some(url) = explicit {
 		return url.trim_end_matches('/').to_owned();
 	}
+
 	let origin = config
 		.auth
 		.as_ref()

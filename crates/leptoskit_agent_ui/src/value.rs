@@ -154,9 +154,11 @@ impl Value {
 
 		match self {
 			Self::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+
 			Self::Number(number) if number.is_finite() => {
 				let _ = write!(out, "{number}");
 			}
+
 			Self::Null | Self::Number(_) => out.push_str("null"),
 			Self::Text(text) => write_json_text(out, text),
 			Self::List(items) => {
@@ -165,8 +167,10 @@ impl Value {
 					if index > 0 {
 						out.push(',');
 					}
+
 					item.write_json(out);
 				}
+
 				out.push(']');
 			}
 			Self::Record(fields) => {
@@ -175,10 +179,12 @@ impl Value {
 					if index > 0 {
 						out.push(',');
 					}
+
 					write_json_text(out, key);
 					out.push(':');
 					value.write_json(out);
 				}
+
 				out.push('}');
 			}
 		}
@@ -189,6 +195,7 @@ fn write_json_text(out: &mut String, text: &str) {
 	use fmt::Write as _;
 
 	out.push('"');
+
 	for character in text.chars() {
 		match character {
 			'"' => out.push_str("\\\""),
@@ -196,12 +203,15 @@ fn write_json_text(out: &mut String, text: &str) {
 			'\n' => out.push_str("\\n"),
 			'\r' => out.push_str("\\r"),
 			'\t' => out.push_str("\\t"),
+
 			control if u32::from(control) < 0x20 => {
 				let _ = write!(out, "\\u{:04x}", u32::from(control));
 			}
+
 			other => out.push(other),
 		}
 	}
+
 	out.push('"');
 }
 

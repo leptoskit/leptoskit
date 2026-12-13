@@ -91,6 +91,7 @@ pub(crate) async fn render(
 			return server::failure(&format!("the control service didn't answer: {error}"));
 		}
 	};
+
 	let facts = server::analytics_facts(admin).await;
 	let messaging = server::messaging(admin, gate).await;
 	let proof = learn::Proof {
@@ -139,8 +140,10 @@ async fn notifications(
 		Ok(gate) => gate,
 		Err(response) => return response,
 	};
+
 	let tab = params.tab.as_deref().and_then(Tab::from_param);
 	let after = params.after.filter(|after| !after.is_empty());
+
 	let state = match connection(&admin) {
 		None => State::NotConfigured,
 		Some(connection) => state(
@@ -155,6 +158,7 @@ async fn notifications(
 			.map(Found::Here),
 		),
 	};
+
 	let status = status_of(&state);
 	let page = Page::Notifications(Box::new(Notifications { state }));
 
@@ -176,7 +180,9 @@ async fn campaign(
 		Ok(gate) => gate,
 		Err(response) => return response,
 	};
+
 	let mut drawers = Vec::new();
+
 	let (title, state) = match (connection(&admin), id.parse::<uuid::Uuid>()) {
 		(None, _) => ("Campaign".to_owned(), State::NotConfigured),
 		(Some(_), Err(_)) => (
@@ -205,6 +211,7 @@ async fn campaign(
 			)
 		}
 	};
+
 	let status = status_of(&state);
 	let page = Page::NotificationResults(Box::new(Results {
 		title,
@@ -227,7 +234,9 @@ async fn send(
 		Ok(gate) => gate,
 		Err(response) => return response,
 	};
+
 	let mut drawers = Vec::new();
+
 	let (title, state) = match connection(&admin) {
 		None => (key, State::NotConfigured),
 		Some(connection) => {
@@ -237,6 +246,7 @@ async fn send(
 			(if title.is_empty() { key } else { title }, state)
 		}
 	};
+
 	let status = status_of(&state);
 	let page = Page::NotificationResults(Box::new(Results {
 		title,
@@ -271,6 +281,7 @@ async fn audiences_page(
 		Ok(gate) => gate,
 		Err(response) => return response,
 	};
+
 	let state = match connection(&admin) {
 		None => State::NotConfigured,
 		Some(connection) => state(
@@ -284,6 +295,7 @@ async fn audiences_page(
 			.map(Found::Here),
 		),
 	};
+
 	let status = status_of(&state);
 	let page = Page::Audiences(Box::new(Audiences { state }));
 

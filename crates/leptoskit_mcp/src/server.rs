@@ -81,16 +81,19 @@ impl CallerRateLimiter {
 		if limit_per_minute == 0 {
 			return Ok(());
 		}
+
 		let now = Instant::now();
 		let window = Duration::from_secs(60);
 		let mut map = self.windows.lock();
 		let entries = map.entry(caller_key.to_owned()).or_default();
+
 		while entries
 			.front()
 			.is_some_and(|oldest| now.duration_since(*oldest) >= window)
 		{
 			let _ = entries.pop_front();
 		}
+
 		if entries.len() >= limit_per_minute as usize {
 			let retry = entries.front().map_or(60, |oldest| {
 				window
@@ -98,8 +101,10 @@ impl CallerRateLimiter {
 					.as_secs()
 					.max(1)
 			});
+
 			return Err(retry);
 		}
+
 		entries.push_back(now);
 		Ok(())
 	}
@@ -304,10 +309,13 @@ impl Server {
 
 	pub(crate) fn capabilities(&self) -> ServerCapabilities {
 		let mut caps = ServerCapabilities::default();
+
 		if !self.inner.tools.is_empty() {
 			caps.tools = Some(ToolsCapability::default());
 		}
+
 		let has_apps = self.inner.apps_enabled && !self.inner.apps.is_empty();
+
 		if !self.inner.resources.is_empty()
 			|| has_apps
 			|| self
@@ -318,6 +326,7 @@ impl Server {
 		{
 			caps.resources = Some(ResourcesCapability::default());
 		}
+
 		if !self.inner.prompts.is_empty()
 			|| self
 				.inner
@@ -327,36 +336,44 @@ impl Server {
 		{
 			caps.prompts = Some(PromptsCapability::default());
 		}
+
 		if !self.skill_manifests().is_empty() {
 			caps.extensions.insert(
 				SKILLS_EXTENSION_ID.to_owned(),
 				serde_json::to_value(SkillsCapability::default()).unwrap_or(Value::Null),
 			);
 		}
+
 		if has_apps {
 			caps.extensions
 				.insert(UI_EXTENSION_ID.to_owned(), ui_capability_json());
 		}
+
 		if self.inner.tasks_enabled && self.inner.tools.iter().any(|tool| tool.task) {
 			caps.extensions
 				.insert(TASKS_EXTENSION_ID.to_owned(), tasks_capability_json());
 		}
+
 		caps
 	}
 
 	pub(crate) fn instructions_for(&self, caller: &Caller) -> Option<String> {
 		let mut parts = Vec::new();
+
 		if let Some(static_text) = &self.inner.instructions
 			&& !static_text.trim().is_empty()
 		{
 			parts.push(static_text.trim().to_owned());
 		}
+
 		if let Some(guide) = &self.inner.guide {
 			let rendered = guide.render_instructions(&caller.scopes, self.level_set());
+
 			if !rendered.trim().is_empty() {
 				parts.push(rendered);
 			}
 		}
+
 		if parts.is_empty() {
 			None
 		} else {
@@ -393,6 +410,7 @@ impl Server {
 			.iter()
 			.map(ResolvedPrompt::to_manifest_prompt)
 			.collect();
+
 		if let Some(guide) = &self.inner.guide
 			&& let Some(spec) = &guide.prompt
 		{
@@ -407,12 +425,15 @@ impl Server {
 		prompts.sort_by(|a, b| a.name.cmp(&b.name));
 
 		let mut extensions = Vec::new();
+
 		if !self.skill_manifests().is_empty() {
 			extensions.push(SKILLS_EXTENSION_ID.to_owned());
 		}
+
 		if self.inner.apps_enabled && !self.inner.apps.is_empty() {
 			extensions.push(UI_EXTENSION_ID.to_owned());
 		}
+
 		if self.inner.tasks_enabled && self.inner.tools.iter().any(|tool| tool.task) {
 			extensions.push(TASKS_EXTENSION_ID.to_owned());
 		}
@@ -458,6 +479,7 @@ impl Server {
 			.filter(|res| !res.is_template)
 			.map(ResolvedResource::to_manifest_resource)
 			.collect();
+
 		if let Some(guide) = &self.inner.guide
 			&& let Some(spec) = &guide.resource
 		{
@@ -473,6 +495,7 @@ impl Server {
 				scopes: Vec::new(),
 			});
 		}
+
 		if self.inner.apps_enabled {
 			for app in &self.inner.apps {
 				resources.push(crate::manifest::ManifestResource {
@@ -485,7 +508,9 @@ impl Server {
 				});
 			}
 		}
+
 		resources.sort_by(|a, b| a.uri.cmp(&b.uri));
+
 		resources
 	}
 
@@ -496,6 +521,7 @@ impl Server {
 			return;
 		};
 		let manifest = self.manifest();
+
 		let json = match manifest.to_json_pretty() {
 			Ok(text) => text,
 			Err(error) => {
@@ -503,10 +529,12 @@ impl Server {
 				std::process::exit(1);
 			}
 		};
+
 		if let Err(error) = std::fs::write(&path, json) {
 			eprintln!("leptoskit_mcp: failed to write manifest to {path}: {error}");
 			std::process::exit(1);
 		}
+
 		std::process::exit(0);
 	}
 }
@@ -627,14 +655,17 @@ impl ServerBuilder {
 	pub fn from_config(mut self, config: &LeptoskitConfig) -> Result<Self> {
 		self.name.clone_from(&config.app.name);
 		self.version = config.app.version.to_string();
+
 		if let Some(auth) = &config.auth
 			&& let Some(origin) = &auth.origin
 		{
 			self.site_url = Some(origin.clone());
 		}
+
 		if let Some(mcp) = &config.mcp {
 			self = self.mcp_config(mcp)?;
 		}
+
 		Ok(self)
 	}
 
@@ -647,13 +678,16 @@ impl ServerBuilder {
 		if let Some(problem) = mcp.problem() {
 			return Err(McpError::Config(problem));
 		}
+
 		if let Some(name) = &mcp.name {
 			self.name.clone_from(name);
 		}
+
 		self.title.clone_from(&mcp.title);
 		self.description.clone_from(&mcp.description);
 		self.instructions.clone_from(&mcp.instructions);
 		mcp.path.trim_end_matches('/').clone_into(&mut self.path);
+
 		self.expose = mcp.expose;
 		self.exclude.clone_from(&mcp.exclude);
 		self.tags.clone_from(&mcp.tags);
@@ -666,17 +700,20 @@ impl ServerBuilder {
 		self.tasks_enabled = mcp.tasks;
 		self.events_enabled = mcp.events;
 		self.serve_connect_metadata = mcp.serve_connect_metadata;
+
 		if let Some(env_var) = &mcp.providers.openai.domain_challenge_env
 			&& let Ok(val) = std::env::var(env_var)
 			&& !val.trim().is_empty()
 		{
 			self.openai_domain_challenge = Some(val.trim().to_owned());
 		}
+
 		for (provider, table) in &mcp.providers.extra {
 			if let Ok(json_val) = serde_json::to_value(table) {
 				self.provider_metadata.insert(provider.clone(), json_val);
 			}
 		}
+
 		Ok(self)
 	}
 
@@ -980,11 +1017,13 @@ impl ServerBuilder {
 					.to_owned(),
 			));
 		}
+
 		if matches!(self.auth_mode, McpAuthMode::Bearer) && self.bearer_verifier.is_none() {
 			return Err(McpError::Config(
 				"MCP auth mode `bearer` requires `.bearer_verifier(...)`".to_owned(),
 			));
 		}
+
 		#[cfg(not(any(feature = "postgres", feature = "sqlite")))]
 		let _ = &self.pat_prefix;
 		#[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -999,6 +1038,7 @@ impl ServerBuilder {
 		} else {
 			None
 		};
+
 		#[cfg(any(feature = "postgres", feature = "sqlite"))]
 		if self.auth_mode.uses_pat() && pat.is_none() {
 			return Err(McpError::Config(
@@ -1031,6 +1071,7 @@ impl ServerBuilder {
 				} else {
 					self.path
 				},
+
 				site_url: self.site_url,
 				resource_metadata_url: self.resource_metadata_url,
 				expose: self.expose,
@@ -1081,14 +1122,18 @@ impl ServerBuilder {
 				has_idp,
 				service: self.service.as_deref(),
 			};
+
 			for tool in collect_rpc_tools(&policy) {
 				insert_unique_tool(&mut by_name, tool)?;
 			}
+
 			for desc in inventory::iter::<StandaloneToolDescriptor>() {
 				if self.exclude.iter().any(|name| name == desc.name) {
 					continue;
 				}
+
 				let resolved = resolve_standalone_tool(desc, self.auth_mode, has_idp);
+
 				insert_unique_tool(&mut by_name, resolved)?;
 			}
 		}
@@ -1103,6 +1148,7 @@ impl ServerBuilder {
 
 	fn collect_all_resources(&self) -> Vec<ResolvedResource> {
 		let mut out = Vec::new();
+
 		if self.collect_inventory {
 			for desc in inventory::iter::<ResourceDescriptor>() {
 				let handler = desc.handler;
@@ -1119,6 +1165,7 @@ impl ServerBuilder {
 				});
 			}
 		}
+
 		for dyn_res in &self.dynamic_resources {
 			let is_template = dyn_res.uri.contains('{') && dyn_res.uri.contains('}');
 			out.push(ResolvedResource {
@@ -1133,11 +1180,13 @@ impl ServerBuilder {
 				handler: Arc::clone(&dyn_res.handler),
 			});
 		}
+
 		out
 	}
 
 	fn collect_all_prompts(&self) -> Vec<ResolvedPrompt> {
 		let mut out = Vec::new();
+
 		if self.collect_inventory {
 			for desc in inventory::iter::<PromptDescriptor>() {
 				let handler = desc.handler;
@@ -1160,6 +1209,7 @@ impl ServerBuilder {
 				});
 			}
 		}
+
 		for dyn_prompt in &self.dynamic_prompts {
 			out.push(ResolvedPrompt {
 				name: dyn_prompt.name.clone(),
@@ -1170,20 +1220,25 @@ impl ServerBuilder {
 				handler: Arc::clone(&dyn_prompt.handler),
 			});
 		}
+
 		out
 	}
 
 	fn collect_all_apps(&self) -> Result<Vec<McpApp>> {
 		let mut by_uri: BTreeMap<String, McpApp> = BTreeMap::new();
+
 		if self.collect_inventory {
 			for desc in inventory::iter::<AppDescriptor>() {
 				let mut app = (desc.build)();
+
 				if app.uri.is_empty() {
 					desc.uri.clone_into(&mut app.uri);
 				}
+
 				if app.description.is_empty() && !desc.description.is_empty() {
 					desc.description.clone_into(&mut app.description);
 				}
+
 				if let Some(scope) = desc.scope
 					&& !app.scopes.iter().any(|existing| existing == scope)
 				{
@@ -1192,9 +1247,11 @@ impl ServerBuilder {
 				insert_unique_app(&mut by_uri, app)?;
 			}
 		}
+
 		for app in &self.dynamic_apps {
 			insert_unique_app(&mut by_uri, app.clone())?;
 		}
+
 		Ok(by_uri.into_values().collect())
 	}
 }
@@ -1206,6 +1263,7 @@ fn insert_unique_app(map: &mut BTreeMap<String, McpApp>, app: McpApp) -> Result<
 			app.uri
 		)));
 	}
+
 	map.insert(app.uri.clone(), app);
 	Ok(())
 }
@@ -1217,6 +1275,7 @@ fn insert_unique_tool(map: &mut BTreeMap<String, ResolvedTool>, tool: ResolvedTo
 			tool.name
 		)));
 	}
+
 	map.insert(tool.name.clone(), tool);
 	Ok(())
 }
@@ -1252,6 +1311,7 @@ pub mod spec {
 		if std::env::var_os(SPEC_OUT_ENV).is_none() {
 			return;
 		}
+
 		if let Ok(server) = ServerBuilder::new().build() {
 			server.export_manifest_if_requested();
 		}
@@ -1263,6 +1323,7 @@ pub mod spec {
 		if std::env::var_os(SPEC_OUT_ENV).is_none() {
 			return;
 		}
+
 		match configure(Server::builder()).build() {
 			Ok(server) => server.export_manifest_if_requested(),
 			Err(error) => {

@@ -117,6 +117,7 @@ pub(crate) async fn summary(
 			.map(|row| row.slug),
 		None => None,
 	};
+
 	let cluster = match worker.cluster_id {
 		Some(id) => crate::tables::Cluster::query()
 			.filter(|row| row.id.eq(id))
@@ -125,6 +126,7 @@ pub(crate) async fn summary(
 			.map(|row| row.name),
 		None => None,
 	};
+
 	Ok(WorkerSummary {
 		id: worker.id.uuid(),
 		name: worker.name.clone(),
@@ -225,11 +227,14 @@ async fn pair_worker(cx: &rpc::MutationCx, args: PairWorker) -> rpc::Result<Pair
 	}
 	.insert(cx.tx())
 	.await?;
+
 	if pairing.used_at.is_none() {
 		pairing.used_at = Some(now);
 	}
+
 	pairing.uses_left -= 1;
 	pairing.save(cx.tx()).await?;
+
 	audit::record_system(
 		cx.tx(),
 		"worker.pair",
@@ -337,6 +342,7 @@ async fn ensure_claim_capacity(
 		.order_by(|job| job.created_at.asc())
 		.all(tx)
 		.await?;
+
 	if held.len() >= usize::try_from(allowed).unwrap_or(usize::MAX) {
 		let first = held.first().map_or_else(Uuid::nil, |job| job.id.uuid());
 		return Err(rpc::Error::conflict(format!(
@@ -345,6 +351,7 @@ async fn ensure_claim_capacity(
 			held.len()
 		)));
 	}
+
 	Ok(())
 }
 
@@ -355,6 +362,7 @@ async fn busy_environments(
 	if row.role != WorkerRole::Cluster {
 		return Ok(Vec::new());
 	}
+
 	Ok(Job::query()
 		.filter(|job| {
 			job.cluster_id.eq(row.cluster_id)
@@ -398,6 +406,7 @@ async fn claim_job(
 			]
 		}
 	};
+
 	// A cluster worker takes one job per environment at a time, and none
 	// while one is unknown.
 	let busy = busy_environments(tx, &row).await?;
@@ -414,6 +423,7 @@ async fn claim_job(
 	let cluster = row.cluster_id;
 	let role = row.role;
 	let mut offset = 0;
+
 	let found = loop {
 		let page = Job::query()
 			.filter(|job| {
@@ -500,6 +510,7 @@ async fn claim_job(
 	} else {
 		crate::workers::LeasedSecrets::default()
 	};
+
 	job.save(tx).await?;
 	// A build or a publish is told whose it is by ID, from its row as it is
 	// now: the worker keys its caches by it.
@@ -507,6 +518,7 @@ async fn claim_job(
 		JobKind::BuildServer | JobKind::Publish => jobs::tenant(tx, &job).await?,
 		_ => None,
 	};
+
 	let attempt = u32::try_from(job.attempt).unwrap_or(u32::MAX);
 
 	match job.kind {
@@ -737,6 +749,7 @@ async fn append_chunk(cx: &rpc::MutationCx, args: AppendChunk) -> rpc::Result<St
 			));
 		}
 	};
+
 	let settings = services.shipping().settings;
 	let bytes = i64::from(args.bytes);
 	let build_cap = i64::try_from(settings.build_log_cap).unwrap_or(i64::MAX);
@@ -752,10 +765,12 @@ async fn append_chunk(cx: &rpc::MutationCx, args: AppendChunk) -> rpc::Result<St
 	charge_log(tx, job.organization_id, bytes, &settings).await?;
 	job.log_bytes += bytes;
 	job.save(tx).await?;
+
 	let first_line = match deployment {
 		Some(deployment) => next_line(tx, |chunk| chunk.deployment_id.eq(Some(deployment))).await?,
 		None => next_line(tx, |chunk| chunk.job_id.eq(Some(job_id))).await?,
 	};
+
 	let key = log_key(
 		job.organization_id.uuid(),
 		environment.uuid(),
@@ -1067,6 +1082,7 @@ pub(crate) async fn finish(
 		JobOutcome::DestroyEnvironment(DestroyOutcome::Failed { .. }) => JobState::Unknown,
 		_ => JobState::Done,
 	};
+
 	row.lease_expires_at = None;
 	row.outcome = Json(Some(outcome.clone()));
 	row.save(tx).await?;
@@ -1302,14 +1318,18 @@ pub(crate) async fn report_status_batch(
 	for mut item in items {
 		let lines = if report_needs_redaction(&item.observed.0, &item.logs) {
 			let mut secrets = services.shipping().redactions.to_vec();
+
 			if let Some(extra) = env_secrets.get(&item.environment) {
 				secrets.extend(extra.iter().cloned());
 			}
+
 			redact_report(&mut item.observed.0, item.logs, &secrets)
 		} else {
 			Vec::new()
 		};
+
 		let groups = status_chunks(&lines)?;
+
 		let chunks: Vec<ReportedChunk> = groups
 			.iter()
 			.map(|(group, bytes)| ReportedChunk {
@@ -1458,6 +1478,7 @@ async fn persist_one_status_in_tx(
 		existing.egress_carry = egress_carry;
 		existing.db_hours_carry = db_hours_carry;
 		existing.observed = Json(observed);
+
 		existing.reported_at = now;
 		existing.save(tx).await?;
 		existing
@@ -1539,9 +1560,11 @@ async fn persist_runtime_chunks_in_tx(
 
 	for reported in reported_chunks {
 		let chunk_bytes = i64::from(reported.bytes);
+
 		if runtime_used.saturating_add(chunk_bytes) > runtime_cap {
 			break;
 		}
+
 		runtime_used = runtime_used.saturating_add(chunk_bytes);
 		added_bytes = added_bytes.saturating_add(chunk_bytes);
 		let key = log_key(
@@ -1567,6 +1590,7 @@ async fn persist_runtime_chunks_in_tx(
 		.insert(tx)
 		.await?;
 		first_line += i64::from(reported.lines);
+
 		lines += reported.lines;
 		chunks.push(key);
 	}
@@ -1606,6 +1630,7 @@ async fn report(cx: &rpc::MutationCx, args: ReportStatus) -> rpc::Result<Reporte
 		.one(tx)
 		.await?;
 	let project_id = environment.project_id;
+
 	let project = crate::tables::Project::query()
 		.filter(|row| row.id.eq(project_id))
 		.one(tx)
@@ -1725,6 +1750,7 @@ async fn report_batch(
 				.map(|row| (row.id, row))
 				.collect()
 		};
+
 	let mut project_ids: Vec<Id<crate::tables::Project>> =
 		environments.values().map(|env| env.project_id).collect();
 	project_ids.sort_unstable();
@@ -1741,6 +1767,7 @@ async fn report_batch(
 				.map(|row| (row.id, row))
 				.collect()
 		};
+
 	let mut existing_reports: HashMap<Id<crate::tables::Environment>, StatusReport> =
 		if placed_ids.is_empty() {
 			HashMap::new()
@@ -1791,6 +1818,7 @@ async fn report_batch(
 		existing_reports.insert(env_id, saved);
 		reported_count += 1;
 		received_items.push(reported.status);
+
 		if !reported.chunks.is_empty() {
 			chunk_keys.push((index, reported.chunks));
 		}
@@ -1956,6 +1984,7 @@ async fn batch_environment_secrets(
 	let Some(cluster_id) = caller.cluster else {
 		return Ok(HashMap::new());
 	};
+
 	if args.environments.is_empty() {
 		return Ok(HashMap::new());
 	}
@@ -1972,12 +2001,15 @@ async fn batch_environment_secrets(
 		.await?;
 
 	let mut out = HashMap::with_capacity(placements.len());
+
 	for placement in placements {
 		let values = load_environment_secrets(db, services, placement.environment_id).await?;
+
 		if !values.is_empty() {
 			out.insert(placement.environment_id.uuid(), values);
 		}
 	}
+
 	Ok(out)
 }
 
@@ -1997,6 +2029,7 @@ async fn resolve_placement_batch(
 ) -> rpc::Result<()> {
 	let env_ids: Vec<Id<crate::tables::Environment>> =
 		placements.iter().map(|p| p.environment_id).collect();
+
 	if env_ids.is_empty() {
 		return Ok(());
 	}
@@ -2014,6 +2047,7 @@ async fn resolve_placement_batch(
 		environments.values().map(|env| env.project_id).collect();
 	project_ids.sort_unstable();
 	project_ids.dedup();
+
 	if project_ids.is_empty() {
 		return Ok(());
 	}
@@ -2033,6 +2067,7 @@ async fn resolve_placement_batch(
 		.collect();
 	org_ids.sort_unstable();
 	org_ids.dedup();
+
 	if org_ids.is_empty() {
 		return Ok(());
 	}
@@ -2098,10 +2133,12 @@ pub(crate) async fn cluster_environments(
 				if remaining == 0 {
 					break;
 				}
+
 				remaining.min(CLUSTER_ENV_CHUNK)
 			}
 			None => CLUSTER_ENV_CHUNK,
 		};
+
 		let placements = Placement::query()
 			.filter(|row| {
 				// Skip idle-hibernated environments: their namespaces were
@@ -2119,9 +2156,11 @@ pub(crate) async fn cluster_environments(
 			.limit(batch_size as u64)
 			.all(db)
 			.await?;
+
 		if placements.is_empty() {
 			break;
 		}
+
 		let fetched = placements.len();
 		cursor = placements.last().map(|row| row.environment_id);
 		resolve_placement_batch(db, &placements, &mut out).await?;

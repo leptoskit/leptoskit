@@ -1012,6 +1012,7 @@ fn toon_shadow_takes_the_shade_tint() {
 		None,
 	)]);
 	let tinted = draw(&mut renderer).at(32, 32);
+
 	assert!(tinted[2] > tinted[0] + 40, "{tinted:?}");
 	assert!(tinted[2] > tinted[1] + 20, "{tinted:?}");
 }
@@ -1043,6 +1044,7 @@ fn outlines_ring_the_silhouette_in_ink() {
 	assert_eq!(plain.at(right + length - 1, 32)[3], 0, "{runs:?}");
 	let stats = renderer.stats();
 	assert_eq!(stats.outlines, 0);
+
 	renderer
 		.world_mut()
 		.apply([style(Shading::Pbr, Some(red_ink(3.0)))]);
@@ -1077,6 +1079,7 @@ fn outline_width_holds_in_screen_space() {
 	let far_runs = ink_runs(&draw(&mut renderer), 32);
 	assert_eq!(near_runs.len(), 2);
 	assert_eq!(far_runs.len(), 2);
+
 	assert!(
 		far_runs[0].0 > near_runs[0].0 + 5,
 		"the sphere is smaller: {far_runs:?}"
@@ -1184,6 +1187,7 @@ fn skinned_and_morphed_parts_carry_their_outline() {
 	let thin = weigh(&mut renderer, 0.0);
 	let wide = weigh(&mut renderer, 1.0);
 	assert_eq!(thin.len(), 2, "{thin:?}");
+
 	assert_eq!(wide.len(), 2, "{wide:?}");
 	assert!(wide[0].0 + 2 <= thin[0].0, "{thin:?} {wide:?}");
 	assert!(wide[1].0 >= thin[1].0 + 2, "{thin:?} {wide:?}");
@@ -1308,6 +1312,7 @@ fn parts_too_small_to_see_are_not_outlined() {
 		node: NodeId(1),
 		transform: Transform::IDENTITY.with_scale(0.5),
 	}]);
+
 	draw(&mut renderer);
 	assert_eq!(renderer.stats().outlines, 1);
 }
@@ -1493,6 +1498,7 @@ fn stereo_views_ink_each_eye() {
 	];
 	let image = render_with(&mut renderer, &views, Background::Scene, None);
 	let runs = ink_runs(&image, 32);
+
 	assert_eq!(runs.len(), 4, "two edges in each eye: {runs:?}");
 
 	for (_, length) in &runs {
@@ -1526,6 +1532,7 @@ fn back_facing_quad(color: [f32; 4], alpha_mode: &str, ink_red: Option<f32>) -> 
 		let values: Vec<f32> = (0..4).flat_map(|_| [red, 0.0, 0.0, 1.0]).collect();
 		format!(r#","COLOR_1":{}"#, builder.floats(&values, 4, false))
 	});
+
 	let json = format!(
 		r#""asset":{{"version":"2.0"}},
 "scenes":[{{"nodes":[0]}}],
@@ -1741,6 +1748,7 @@ fn toon_rim_is_hard_edged_rather_than_soft() {
 	let left = *opaque.first().unwrap();
 	let right = *opaque.last().unwrap();
 	let half = (right - left) / 2;
+
 	let center = u32::midpoint(left, right);
 	// With power = 1.0, hard toon rim starts at facing = 0.5.
 	// At ~60% of the radius from center, facing is ~0.2 (< 0.5): a soft rim
@@ -1841,6 +1849,7 @@ fn quantized_scale_mesh_hatches_at_rest_pose_density() {
 		shaded_ink > 1000,
 		"quantized sphere should hatch in rest-pose metres, got only {shaded_ink} ink pixels"
 	);
+
 	let row: Vec<bool> = (112..224).map(|x| is_ink(image.at(x, 256))).collect();
 	let changes = row.windows(2).filter(|pair| pair[0] != pair[1]).count();
 	assert!(changes >= 8, "expected distinct hatch lines, got {changes}");
@@ -1856,6 +1865,7 @@ fn exact_srgb(color: [f32; 3]) -> [u8; 4] {
 		} else {
 			1.055 * value.powf(1.0 / 2.4) - 0.055
 		};
+
 		(srgb * 255.0).round() as u8
 	};
 	[encode(color[0]), encode(color[1]), encode(color[2]), 255]
@@ -1937,6 +1947,7 @@ fn print_bands_output_exact_un_tonemapped_colours_and_flat_mode() {
 		},
 	}]);
 	let flat = draw(&mut renderer);
+
 	for x in [16, 32, 48] {
 		assert!(
 			near(flat.at(x, 32), exact_srgb(lit), 2),
@@ -2417,6 +2428,7 @@ fn print_outline_wobble_frequency_and_per_figure_three_slot_boil() {
 	};
 
 	let mut frames = Vec::new();
+
 	for slot in 0..=3_u8 {
 		renderer.world_mut().apply([Op::SetPrint {
 			node: NodeId(1),
@@ -2578,26 +2590,32 @@ fn print_paper_knockout_frames_figure_outside_key_line() {
 	// -> backdrop.
 	let mut saw_ink = false;
 	let mut saw_paper_after_ink = false;
+
 	for x in 64..128 {
 		let p = image.at(x, 64);
+
 		if is_ink(p) {
 			assert!(
 				!saw_paper_after_ink,
 				"key ink must sit inside paper knockout at x={x}"
 			);
+
 			saw_ink = true;
 		} else if is_paper(p) {
 			assert!(saw_ink, "paper knockout must sit outside key ink at x={x}");
 			saw_paper_after_ink = true;
 		}
 	}
+
 	assert!(saw_ink && saw_paper_after_ink);
 
 	// Same ordering scanning left from center.
 	let mut saw_ink_l = false;
 	let mut saw_paper_l = false;
+
 	for x in (0..=64).rev() {
 		let p = image.at(x, 64);
+
 		if is_ink(p) {
 			assert!(!saw_paper_l, "left ink inside paper at x={x}");
 			saw_ink_l = true;
@@ -2606,6 +2624,7 @@ fn print_paper_knockout_frames_figure_outside_key_line() {
 			saw_paper_l = true;
 		}
 	}
+
 	assert!(saw_ink_l && saw_paper_l);
 }
 
@@ -2677,8 +2696,10 @@ fn print_paper_knockout_separates_overlapping_figures() {
 	let mut seen_blue = false;
 	let mut paper_between = 0_usize;
 	let mut seen_green_after_paper = false;
+
 	for x in 20..115 {
 		let p = image.at(x, 64);
+
 		if near(p, exact_srgb(blue), 12) {
 			seen_blue = true;
 		} else if seen_blue && is_paper(p) && !seen_green_after_paper {
@@ -2687,6 +2708,7 @@ fn print_paper_knockout_separates_overlapping_figures() {
 			seen_green_after_paper = true;
 		}
 	}
+
 	assert!(
 		seen_blue && paper_between >= 3 && seen_green_after_paper,
 		"expected paper separation between near blue and far green figures \
@@ -3119,12 +3141,15 @@ fn outline_smooth_rings_loads_and_renders_closed_smoothed_hull() {
 	];
 	let mut push_quad = |quad: [[f32; 3]; 4], normal: [f32; 3]| {
 		let base = (positions.len() / 3) as u16;
+
 		for p in quad {
 			positions.extend_from_slice(&p);
 			normals.extend_from_slice(&normal);
 		}
+
 		indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 	};
+
 	for &(y0, y1, r0, r1) in &bands {
 		let side_dirs: [([f32; 2], [f32; 2], [f32; 3]); 4] = [
 			([-1.0, 1.0], [1.0, 1.0], [0.0, 0.0, 1.0]),
@@ -3132,6 +3157,7 @@ fn outline_smooth_rings_loads_and_renders_closed_smoothed_hull() {
 			([1.0, -1.0], [-1.0, -1.0], [0.0, 0.0, -1.0]),
 			([-1.0, -1.0], [-1.0, 1.0], [-1.0, 0.0, 0.0]),
 		];
+
 		for (a, b, n) in side_dirs {
 			push_quad(
 				[
@@ -3144,6 +3170,7 @@ fn outline_smooth_rings_loads_and_renders_closed_smoothed_hull() {
 			);
 		}
 	}
+
 	// Top and bottom caps.
 	push_quad(
 		[
@@ -3323,6 +3350,7 @@ fn print_a_figure_spawned_under_a_model_keeps_its_knockout() {
 			"{:?}",
 			image.at(64, 64)
 		);
+
 		assert!(
 			near(image.at(4, 4), exact_srgb(green), 4),
 			"{:?}",
@@ -3361,12 +3389,14 @@ fn print_knockout_references_go_to_figures_in_view() {
 			asset: Some(AssetId(1)),
 			parent: None,
 		});
+
 		let transform = match node {
 			1 => Transform::from_translation(-0.22, 0.0, 0.45).with_scale(0.55),
 			256 => Transform::from_translation(0.25, 0.0, -0.75).with_scale(1.05),
 			// Everyone else stands behind the camera.
 			_ => Transform::from_translation(0.0, 0.0, 40.0),
 		};
+
 		ops.push(Op::SetTransform {
 			node: NodeId(node),
 			transform,
@@ -3661,6 +3691,7 @@ fn print_draws_unlit_parts_flat_by_default() {
 	]);
 
 	let image = render_size(&mut renderer, 128);
+
 	for x in [44, 52, 72, 80] {
 		assert!(
 			near(image.at(x, 64), exact_srgb(color), 2),
@@ -3900,9 +3931,11 @@ fn read_texture_layer(
 	rx.recv().unwrap().unwrap();
 	let mapped = buf.get_mapped_range(..).unwrap();
 	let mut out = Vec::with_capacity(row * SIZE as usize);
+
 	for line in mapped.chunks(padded) {
 		out.extend_from_slice(&line[..row]);
 	}
+
 	drop(mapped);
 	buf.unmap();
 	out
@@ -3911,8 +3944,10 @@ fn read_texture_layer(
 #[test]
 fn single_pass_multiview_matches_two_pass_stereo_and_exports_depth() {
 	let Some(gpu) = gpu() else { return };
+
 	if !gpu.device().features().contains(wgpu::Features::MULTIVIEW) {
 		eprintln!("skipping: adapter lacks Features::MULTIVIEW");
+
 		return;
 	}
 
@@ -4034,6 +4069,7 @@ fn single_pass_multiview_matches_two_pass_stereo_and_exports_depth() {
 #[test]
 fn csm_real_shadows_darken_occluded_receiver() {
 	let Some(gpu) = gpu() else { return };
+
 	if !gpu.capabilities().is_modern() {
 		return;
 	}
@@ -4098,15 +4134,18 @@ fn csm_real_shadows_darken_occluded_receiver() {
 	let unshadowed = draw(&mut renderer);
 
 	let mut darkened_pixels = 0_usize;
+
 	for y in 12..SIZE - 12 {
 		for x in (SIZE / 2 + 8)..SIZE - 8 {
 			let s = shadowed.at(x, y);
 			let u = unshadowed.at(x, y);
+
 			if u[0] > 80 && i32::from(u[0]) - i32::from(s[0]) > 40 {
 				darkened_pixels += 1;
 			}
 		}
 	}
+
 	assert!(
 		darkened_pixels > 40,
 		"expected real CSM shadow to darken >40 receiver pixels, got {darkened_pixels}"
@@ -4116,6 +4155,7 @@ fn csm_real_shadows_darken_occluded_receiver() {
 #[test]
 fn clustered_forward_plus_point_and_spot_lights_illuminate_distinct_regions() {
 	let Some(gpu) = gpu() else { return };
+
 	if !gpu.capabilities().is_modern() {
 		return;
 	}
@@ -4181,6 +4221,7 @@ fn clustered_forward_plus_point_and_spot_lights_illuminate_distinct_regions() {
 #[test]
 fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 	let Some(gpu) = gpu() else { return };
+
 	if !gpu.capabilities().is_modern() || !gpu.capabilities().supports_hdr_rgba16f_render {
 		return;
 	}
@@ -4229,6 +4270,7 @@ fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 	let bloom_agx = draw(&mut renderer);
 	let profile = renderer.last_frame_profile().clone();
 	assert!(profile.pass_names.iter().any(|n| n == "hdr_composite"));
+
 	assert!(
 		profile
 			.pass_names
@@ -4268,6 +4310,7 @@ fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 #[test]
 fn gpu_baked_hdr_ibl_and_ar_probe_tint_surface() {
 	let Some(gpu) = gpu() else { return };
+
 	if !gpu.capabilities().is_modern() {
 		return;
 	}
@@ -4570,6 +4613,7 @@ fn procedural_primitives_and_projected_decal_render_and_raycast() {
 #[allow(clippy::too_many_lines)]
 fn gltf_pbr_extensions_ktx2_texcoord1_and_eight_bone_compute_skinning() {
 	let Some(gpu) = gpu() else { return };
+
 	if !gpu.capabilities().supports_compute {
 		return;
 	}
@@ -4579,6 +4623,7 @@ fn gltf_pbr_extensions_ktx2_texcoord1_and_eight_bone_compute_skinning() {
 		while !buf.len().is_multiple_of(4) {
 			buf.push(0);
 		}
+
 		let off = buf.len();
 		buf.extend_from_slice(bytes);
 		(off, bytes.len())
@@ -4592,6 +4637,7 @@ fn gltf_pbr_extensions_ktx2_texcoord1_and_eight_bone_compute_skinning() {
 	let w0: [[f32; 4]; 3] = [[0.0, 0.0, 0.0, 0.0]; 3];
 	let j1: [[u8; 4]; 3] = [[5, 4, 0, 0]; 3];
 	let w1: [[f32; 4]; 3] = [[1.0, 0.0, 0.0, 0.0]; 3];
+
 	let ibms = [Mat4::IDENTITY.to_cols_array(); 6];
 	let green_mip0: Vec<u8> = [20_u8, 240, 30, 255].repeat(16);
 	let ktx2_bytes = Ktx2Image::encode(4, 4, Ktx2Format::Rgba8Unorm, &[&green_mip0]);
@@ -4604,6 +4650,7 @@ fn gltf_pbr_extensions_ktx2_texcoord1_and_eight_bone_compute_skinning() {
 	let (w0_off, w0_len) = push_bytes(&mut bin, bytemuck::cast_slice(&w0));
 	let (j1_off, j1_len) = push_bytes(&mut bin, bytemuck::cast_slice(&j1));
 	let (w1_off, w1_len) = push_bytes(&mut bin, bytemuck::cast_slice(&w1));
+
 	let (ibm_off, ibm_len) = push_bytes(&mut bin, bytemuck::cast_slice(&ibms));
 	let (ktx_off, ktx_len) = push_bytes(&mut bin, &ktx2_bytes);
 
@@ -4680,15 +4727,19 @@ fn gltf_pbr_extensions_ktx2_texcoord1_and_eight_bone_compute_skinning() {
 	);
 
 	let mut json_bytes = json.into_bytes();
+
 	while !json_bytes.len().is_multiple_of(4) {
 		json_bytes.push(b' ');
 	}
+
 	while !bin.len().is_multiple_of(4) {
 		bin.push(0);
 	}
+
 	let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
 	let mut glb = Vec::with_capacity(total_len);
 	glb.extend_from_slice(b"glTF");
+
 	glb.extend_from_slice(&2_u32.to_le_bytes());
 	glb.extend_from_slice(&(total_len as u32).to_le_bytes());
 	glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
@@ -4738,6 +4789,7 @@ fn gltf_pbr_extensions_ktx2_texcoord1_and_eight_bone_compute_skinning() {
 	let mapped = slice.get_mapped_range().expect("mapped view");
 	let floats: &[f32] = bytemuck::cast_slice(&mapped);
 	assert!((floats[0] - 3.5).abs() < 1.0e-4, "deformed x={}", floats[0]);
+
 	assert!((floats[1] + 2.0).abs() < 1.0e-4, "deformed y={}", floats[1]);
 	assert!(
 		(floats[2] - 1.25).abs() < 1.0e-4,
@@ -4757,6 +4809,7 @@ fn gltf_pbr_extensions_ktx2_texcoord1_and_eight_bone_compute_skinning() {
 #[allow(clippy::too_many_lines)]
 fn gpu_meshlet_frustum_hiz_culling_mega_buffer_and_devtools_inspector() {
 	let Some(gpu) = gpu() else { return };
+
 	if !gpu.capabilities().supports_compute {
 		return;
 	}
@@ -4907,6 +4960,7 @@ fn gpu_meshlet_frustum_hiz_culling_mega_buffer_and_devtools_inspector() {
 		stats.visible_count, 1,
 		"only meshlet 0 should survive culling: {stats:?}"
 	);
+
 	assert_eq!(
 		stats.frustum_culled, 1,
 		"meshlet 1 must be frustum-culled: {stats:?}"
@@ -4932,6 +4986,7 @@ fn gpu_meshlet_frustum_hiz_culling_mega_buffer_and_devtools_inspector() {
 #[test]
 fn gpu_particles_and_screen_space_taa_gtao_ssr_compute_execute_on_gpu() {
 	let Some(gpu) = gpu() else { return };
+
 	if !gpu.capabilities().supports_compute {
 		return;
 	}
@@ -5012,6 +5067,7 @@ fn gpu_particles_and_screen_space_taa_gtao_ssr_compute_execute_on_gpu() {
 		wgpu::TextureUsages::STORAGE_BINDING,
 	);
 	let proj = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 100.0);
+
 	let cfg = ScreenSpaceConfig::default();
 	ss.dispatch_taa(
 		gpu.device(),
@@ -5069,6 +5125,7 @@ fn gpu_particles_and_screen_space_taa_gtao_ssr_compute_execute_on_gpu() {
 		"particle must bounce off floor y=0 with positive vy, got {:?}",
 		out_p[0]
 	);
+
 	assert!((out_p[0].pos_age[3] - 0.05).abs() < 1.0e-4);
 	drop(mapped);
 	readback.unmap();

@@ -204,11 +204,14 @@ impl ContentState {
 			if value.is_empty() {
 				continue;
 			}
+
 			self.upsert_field(key, value)?;
 		}
+
 		if let Some(hex) = layout.keyline_tint_hex.as_deref() {
 			self.upsert_field(island::KEY_KEYLINE_TINT, hex)?;
 		}
+
 		Ok(self)
 	}
 
@@ -266,12 +269,14 @@ impl ContentState {
 
 		if let Some((_, existing)) = self.fields.iter_mut().find(|(k, _)| k == key) {
 			value.clone_into(existing);
+
 			return Ok(());
 		}
 
 		if self.fields.len() >= MAX_FIELDS {
 			return Err(Error::InvalidArgument);
 		}
+
 		self.fields.push((key.to_owned(), value.to_owned()));
 		Ok(())
 	}
@@ -604,6 +609,7 @@ impl ScheduledStartRequest {
 		if payload.len() > MAX_SCHEDULED_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut input = Decoder::new(payload);
 		let start = StartRequest::decode_from(&mut input)?;
 		let schedule = ActivitySchedule::decode_from(&mut input)?;
@@ -653,6 +659,7 @@ impl ScheduledUpdateRequest {
 		if payload.len() > MAX_SCHEDULED_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut input = Decoder::new(payload);
 		let update = UpdateRequest::decode_from(&mut input)?;
 		let schedule = ActivitySchedule::decode_from(&mut input)?;
@@ -701,6 +708,7 @@ impl AndroidLiveUpdateRequest {
 		if payload.len() > MAX_ANDROID_LIVE_UPDATE_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut input = Decoder::new(payload);
 		let id = Identifier::decode(&mut input)?;
 		let update = AndroidLiveUpdate::decode_from(&mut input)?;
@@ -1529,6 +1537,7 @@ mod tests {
 		);
 		let mut end_android = Encoder::with_capacity(16);
 		id.encode_into(&mut end_android).unwrap();
+
 		assert_eq!(
 			unsupported.invoke(END_ANDROID_LIVE_UPDATE, end_android.finish()),
 			Err(Error::Unavailable)

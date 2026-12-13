@@ -499,11 +499,13 @@ impl ClusterProfile {
 				)));
 			}
 		}
+
 		if self.tmp_size_limit_mib == 0 {
 			return Err(ManifestError::Profile(
 				"tmp_size_limit_mib must be positive".to_owned(),
 			));
 		}
+
 		if let Some(addon) = &self.keda_http
 			&& ([
 				&addon.namespace,
@@ -520,17 +522,20 @@ impl ClusterProfile {
 				"invalid HTTP add-on endpoint or selector".to_owned(),
 			));
 		}
+
 		for cidr in &self.blocked_egress_cidrs {
 			let valid = cidr.split_once('/').is_some_and(|(address, prefix)| {
 				address.parse::<std::net::Ipv4Addr>().is_ok()
 					&& prefix.parse::<u8>().is_ok_and(|prefix| prefix <= 32)
 			});
+
 			if !valid {
 				return Err(ManifestError::Profile(
 					"invalid IPv4 egress CIDR".to_owned(),
 				));
 			}
 		}
+
 		for (key, value) in &self.tenant_node_selector {
 			if !is_label_key(key) || !is_label_value(value) {
 				return Err(ManifestError::Profile(
@@ -538,9 +543,11 @@ impl ClusterProfile {
 				));
 			}
 		}
+
 		for toleration in &self.tenant_tolerations {
 			validate_toleration(toleration)?;
 		}
+
 		Ok(())
 	}
 }
@@ -549,15 +556,18 @@ fn is_label_key(key: &str) -> bool {
 	if key.is_empty() || key.len() > 253 + 1 + 63 {
 		return false;
 	}
+
 	let name = match key.split_once('/') {
 		Some((prefix, name)) => {
 			if prefix.is_empty() || prefix.len() > 253 || !prefix.split('.').all(is_dns_label) {
 				return false;
 			}
+
 			name
 		}
 		None => key,
 	};
+
 	!name.is_empty()
 		&& name.len() <= 63
 		&& name
@@ -595,6 +605,7 @@ fn validate_toleration(toleration: &TolerationSpec) -> Result<(), ManifestError>
 			"invalid tenant_tolerations key".to_owned(),
 		));
 	}
+
 	match toleration.operator.as_str() {
 		"Equal" => {
 			if let Some(value) = &toleration.value
@@ -656,9 +667,11 @@ impl SecretValues {
 	#[cfg(feature = "kube")]
 	pub(crate) fn redact(&self, text: &str) -> String {
 		let mut redacted = text.to_owned();
+
 		for value in self.inner.values().filter(|value| !value.is_empty()) {
 			redacted = redacted.replace(value, "[redacted]");
 		}
+
 		redacted
 	}
 }
@@ -1076,6 +1089,7 @@ pub fn manifests(
 ) -> Result<Vec<Object>, ManifestError> {
 	spec.validate()?;
 	cluster.validate()?;
+
 	if spec.processes.iter().any(|process| process.scale.sleep)
 		&& (spec
 			.processes
@@ -1105,6 +1119,7 @@ pub fn manifests(
 	objects.extend(deployment_objects(spec, cluster, &namespace, &labels)?);
 	objects.extend(service_objects(spec, &namespace, &labels));
 	objects.extend(platform_objects(spec, &namespace, &labels));
+
 	if spec.processes.iter().any(|process| process.scale.sleep)
 		&& let Some(addon) = &cluster.keda_http
 	{
@@ -1130,6 +1145,7 @@ pub fn manifests(
 	objects.extend(scaling_objects(spec, cluster, &namespace, &labels)?);
 	objects.extend(budget_objects(spec, &namespace, &labels));
 	objects.extend(ingress_objects(spec, cluster, &namespace, &labels)?);
+
 	if let Some(assets) = &spec.web_assets {
 		let origin = cluster.web_assets_public_url.as_deref().ok_or_else(|| {
 			ManifestError::Profile("no CDN origin configured for the uploaded assets".into())
@@ -1173,6 +1189,7 @@ pub fn manifests(
 			serde_json::json!({"entryPoints":["websecure"],"routes":routes,"tls":{}}),
 		));
 	}
+
 	for object in &mut objects {
 		let Object::Deployment(deployment) = object else {
 			continue;
@@ -1184,8 +1201,10 @@ pub fn manifests(
 		else {
 			continue;
 		};
+
 		if !process.secret_env.is_empty() {
 			let mut checksum = Sha256::new();
+
 			for key in process.secret_env.values() {
 				let value = secrets
 					.get(key)
@@ -1199,6 +1218,7 @@ pub fn manifests(
 				checksum.update((value.len() as u64).to_be_bytes());
 				checksum.update(value);
 			}
+
 			if let Some(deployment_spec) = &mut deployment.spec {
 				deployment_spec
 					.template
@@ -1213,6 +1233,7 @@ pub fn manifests(
 			}
 		}
 	}
+
 	Ok(objects)
 }
 
@@ -1273,12 +1294,14 @@ fn storage_gib(gib: u32) -> Quantity {
 /// level: nothing in the environment may run privileged.
 fn namespace_object(namespace: &str, labels: &BTreeMap<String, String>) -> Object {
 	let mut security = labels.clone();
+
 	for level in ["enforce", "warn", "audit"] {
 		security.insert(
 			format!("pod-security.kubernetes.io/{level}"),
 			"restricted".to_owned(),
 		);
 	}
+
 	Object::Namespace(core::Namespace {
 		metadata: object_meta(None, namespace, &security),
 		spec: None,
@@ -1342,6 +1365,7 @@ fn quota_objects(
 	} else {
 		(None, None)
 	};
+
 	objects.push(Object::LimitRange(core::LimitRange {
 		metadata: object_meta(Some(namespace), "limits", labels),
 		spec: Some(core::LimitRangeSpec {
@@ -1393,24 +1417,30 @@ fn network_policies(
 		),
 	];
 	policies.extend(ingress_policies(spec, cluster, namespace, labels));
+
 	if !cluster.edge_terminated_custom_domains
 		&& spec.routes.iter().any(|route| route.tls == Tls::Issued)
 	{
 		policies.push(acme_http01_solver_policy(cluster, namespace, labels));
 	}
 	policies.push(dns_policy(cluster, namespace, labels));
+
 	if spec.policy.egress == Egress::Internet {
 		policies.push(internet_policy(cluster, namespace, labels));
 	}
+
 	if let Some(database) = &spec.policy.database {
 		policies.push(database_policy(database, namespace, labels));
 	}
+
 	if spec.database.is_some() {
 		policies.push(dedicated_database_policy(namespace, labels));
 	}
+
 	for service in &spec.platform {
 		policies.push(platform_policy(service, namespace, labels));
 	}
+
 	policies
 }
 
@@ -1507,15 +1537,18 @@ fn ingress_policies(
 	labels: &BTreeMap<String, String>,
 ) -> Vec<Object> {
 	let mut routed: Vec<&Process> = Vec::new();
+
 	for route in &spec.routes {
 		let Some(process) = spec.processes.iter().find(|p| p.name == route.process) else {
 			// The spec was validated: a route always names a process.
 			continue;
 		};
+
 		if !routed.contains(&process) {
 			routed.push(process);
 		}
 	}
+
 	routed
 		.into_iter()
 		.map(|process| ingress_policy_for(process, cluster, namespace, labels))
@@ -1652,6 +1685,7 @@ fn database_policy(
 	labels: &BTreeMap<String, String>,
 ) -> Object {
 	let mut ports = vec![tcp_door(database.port)];
+
 	if let Some(pooler_port) = database.pooler_port
 		&& pooler_port != database.port
 	{
@@ -1773,11 +1807,14 @@ fn secret_objects(
 	labels: &BTreeMap<String, String>,
 ) -> Result<Vec<Object>, ManifestError> {
 	let mut objects = Vec::new();
+
 	for process in &spec.processes {
 		if process.secret_env.is_empty() {
 			continue;
 		}
+
 		let mut data = BTreeMap::new();
+
 		for (variable, key) in &process.secret_env {
 			let value = secrets
 				.get(key)
@@ -1790,6 +1827,7 @@ fn secret_objects(
 			// ever takes outside the vault.
 			data.insert(key.clone(), ByteString(value.as_bytes().to_vec()));
 		}
+
 		objects.push(Object::Secret(core::Secret {
 			metadata: object_meta(Some(namespace), &secret_name(process), labels),
 			type_: Some("Opaque".to_owned()),
@@ -1798,6 +1836,7 @@ fn secret_objects(
 			string_data: None,
 		}));
 	}
+
 	if let Some(db) = &spec.database {
 		let password = secrets
 			.get(&db.secret_key)
@@ -1806,6 +1845,7 @@ fn secret_objects(
 				variable: "password".to_owned(),
 				key: db.secret_key.clone(),
 			})?;
+
 		let data = BTreeMap::from([
 			(
 				"username".to_owned(),
@@ -1824,6 +1864,7 @@ fn secret_objects(
 			string_data: None,
 		}));
 	}
+
 	Ok(objects)
 }
 
@@ -1833,6 +1874,7 @@ fn claim_objects(
 	labels: &BTreeMap<String, String>,
 ) -> Vec<Object> {
 	let mut objects = Vec::new();
+
 	for process in &spec.processes {
 		for volume in &process.volumes {
 			objects.push(Object::PersistentVolumeClaim(core::PersistentVolumeClaim {
@@ -1852,6 +1894,7 @@ fn claim_objects(
 			}));
 		}
 	}
+
 	objects
 }
 
@@ -2275,6 +2318,7 @@ fn container_resources(process: &Process, cluster: &ClusterProfile) -> core::Res
 /// one of its own volumes there, which then serves the same purpose.
 fn container_mounts(process: &Process) -> Vec<core::VolumeMount> {
 	let mut mounts = Vec::new();
+
 	if !mounts_tmp(process) {
 		mounts.push(core::VolumeMount {
 			name: TMP_VOLUME.to_owned(),
@@ -2282,6 +2326,7 @@ fn container_mounts(process: &Process) -> Vec<core::VolumeMount> {
 			..Default::default()
 		});
 	}
+
 	mounts.extend(process.volumes.iter().map(|volume| core::VolumeMount {
 		name: volume.name.clone(),
 		mount_path: volume.mount_path.clone(),
@@ -2292,6 +2337,7 @@ fn container_mounts(process: &Process) -> Vec<core::VolumeMount> {
 
 fn pod_volumes(process: &Process, cluster: &ClusterProfile) -> Vec<core::Volume> {
 	let mut volumes = Vec::new();
+
 	if !mounts_tmp(process) {
 		volumes.push(core::Volume {
 			name: TMP_VOLUME.to_owned(),
@@ -2302,6 +2348,7 @@ fn pod_volumes(process: &Process, cluster: &ClusterProfile) -> Vec<core::Volume>
 			..Default::default()
 		});
 	}
+
 	volumes.extend(process.volumes.iter().map(|volume| core::Volume {
 		name: volume.name.clone(),
 		persistent_volume_claim: Some(core::PersistentVolumeClaimVolumeSource {
@@ -2361,6 +2408,7 @@ fn scaling_objects(
 	labels: &BTreeMap<String, String>,
 ) -> Result<Vec<Object>, ManifestError> {
 	let mut objects = Vec::new();
+
 	for process in &spec.processes {
 		match scaling_for(process, cluster)? {
 			Scaling::Sleeping => {
@@ -2372,6 +2420,7 @@ fn scaling_objects(
 			Scaling::Fixed => {}
 		}
 	}
+
 	Ok(objects)
 }
 
@@ -2537,12 +2586,14 @@ fn ingress_objects(
 	labels: &BTreeMap<String, String>,
 ) -> Result<Vec<Object>, ManifestError> {
 	let mut by_host: BTreeMap<&str, Vec<&Route>> = BTreeMap::new();
+
 	for route in &spec.routes {
 		by_host
 			.entry(route.hostname.as_str())
 			.or_default()
 			.push(route);
 	}
+
 	by_host
 		.into_iter()
 		.map(|(hostname, routes)| {
@@ -2560,6 +2611,7 @@ fn ingress(
 	labels: &BTreeMap<String, String>,
 ) -> Result<networking::Ingress, ManifestError> {
 	let (tls, annotations) = host_tls(hostname, &routes, cluster)?;
+
 	for route in &routes {
 		if route.strip_cookies {
 			return Err(ManifestError::StripCookies {
@@ -2569,6 +2621,7 @@ fn ingress(
 			});
 		}
 	}
+
 	routes.sort_by_key(|route| Reverse(route.path_prefix.len()));
 	let paths = routes
 		.iter()
@@ -2668,11 +2721,13 @@ fn host_tls(
 	cluster: &ClusterProfile,
 ) -> Result<HostTls, ManifestError> {
 	let tls = routes[0].tls;
+
 	if routes.iter().any(|route| route.tls != tls) {
 		return Err(ManifestError::MixedTls {
 			hostname: hostname.to_owned(),
 		});
 	}
+
 	match tls {
 		Tls::Wildcard => {
 			let _secret = cluster.wildcard_tls_secret.as_ref().ok_or_else(|| {
@@ -2703,6 +2758,7 @@ fn host_tls(
 					None,
 				));
 			}
+
 			let issuer =
 				cluster
 					.cluster_issuer
@@ -2745,12 +2801,14 @@ mod tests {
 				"postgres://test:test@db/test".to_owned(),
 			),
 		]));
+
 		for printed in [format!("{values:?}"), format!("{values}")] {
 			assert_eq!(printed, "[redacted]");
 			assert!(!printed.contains("hunter2"), "{printed}");
 			assert!(!printed.contains("postgres"), "{printed}");
 			assert!(!printed.contains("search-token"), "{printed}");
 		}
+
 		let empty = SecretValues::default();
 		assert_eq!(format!("{empty:?}"), "[redacted]");
 	}

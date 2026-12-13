@@ -43,6 +43,7 @@ pub(super) fn render(plan: &Plan, host: &str, bindings: &Bindings) -> Result<Vec
 		"match":[{"expression":invalid_path()?}],
 		"handle":[{"handler":"static_response","status_code":400}],"terminal":true
 	})];
+
 	for route in owners {
 		ensure!(
 			!route.mount.contains(['{', '}']),
@@ -52,9 +53,11 @@ pub(super) fn render(plan: &Plan, host: &str, bindings: &Bindings) -> Result<Vec
 			.targets
 			.get(&route.unit)
 			.context("public unit has no edge binding")?;
+
 		if route.mount != "/" {
 			routes.push(redirect(route)?);
 		}
+
 		let expression = format!(
 			"{{http.request.uri.path}}.startsWith({})",
 			serde_json::to_string(&route.mount)?
@@ -64,6 +67,7 @@ pub(super) fn render(plan: &Plan, host: &str, bindings: &Bindings) -> Result<Vec
 			"handle":[{"handler":"subroute","routes":handlers(route,target)?}],"terminal":true
 		}));
 	}
+
 	routes
 		.push(json!({"handle":[{"handler":"static_response","status_code":404}],"terminal":true}));
 	Ok(routes)
@@ -94,6 +98,7 @@ fn handlers(route: &Route, target: &Target) -> Result<Vec<Value>> {
 					json!({"handler":"rewrite", "strip_path_prefix":route.mount.trim_end_matches('/')}),
 				);
 			}
+
 			handle.push(json!({"handler":"file_server", "root":super::literal_path(root)?,"index_names":["index.html"]}));
 			Ok(vec![
 				json!({"match":[{"not":[{"method":["GET","HEAD"]}]}],"handle":[{"handler":"static_response","status_code":405,"headers":{"Allow":["GET, HEAD"]}}],"terminal":true}),
@@ -111,6 +116,7 @@ fn handlers(route: &Route, target: &Target) -> Result<Vec<Value>> {
 			if *isolated {
 				removed.push("Cookie");
 			}
+
 			let mut proxy = json!({"handler":"reverse_proxy",
 				"upstreams":[{"dial":format!("127.0.0.1:{port}")}],"flush_interval":-1,
 				"transport":{"protocol":"http","dial_timeout":"5s","response_header_timeout":"30s"},
@@ -122,6 +128,7 @@ fn handlers(route: &Route, target: &Target) -> Result<Vec<Value>> {
 			if *isolated {
 				proxy["headers"]["response"] = json!({"delete":["Set-Cookie"]});
 			}
+
 			// Strip caller-supplied proxy headers before reverse_proxy's own
 			// forwarding logic; install only the edge-derived values afterward.
 			Ok(vec![

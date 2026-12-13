@@ -165,26 +165,32 @@ fn tokens(code: &str) -> Vec<(Option<&'static str>, &str)> {
 	let bytes = code.as_bytes();
 	let mut pieces: Vec<(Option<&'static str>, &str)> = Vec::new();
 	let mut at = 0;
+
 	while at < bytes.len() {
 		let start = at;
 		let byte = bytes[at];
 		let kind = if byte == b'"' {
 			at += 1;
+
 			while at < bytes.len() && bytes[at] != b'"' {
 				at += if bytes[at] == b'\\' { 2 } else { 1 };
 			}
+
 			at = (at + 1).min(bytes.len());
 			Some("s")
 		} else if byte.is_ascii_digit() {
 			while at < bytes.len() && (bytes[at].is_ascii_digit() || bytes[at] == b'.') {
 				at += 1;
 			}
+
 			Some("n")
 		} else if byte.is_ascii_alphabetic() || byte == b'_' {
 			while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
 				at += 1;
 			}
+
 			let word = &code[start..at];
+
 			if KEYWORDS.contains(&word) {
 				Some("k")
 			} else if bytes.get(at) == Some(&b'!') {
@@ -203,22 +209,27 @@ fn tokens(code: &str) -> Vec<(Option<&'static str>, &str)> {
 			while at < bytes.len() && bytes[at].is_ascii_whitespace() {
 				at += 1;
 			}
+
 			None
 		} else {
 			// Punctuation, one character at a time (all of it ASCII here).
 			at += code[at..].chars().next().map_or(1, char::len_utf8);
 			Some("p")
 		};
+
 		let piece = &code[start..at];
+
 		match pieces.last_mut() {
 			// Runs of one kind join, so the page holds a span a token.
 			Some((last, text)) if *last == kind && (kind.is_none() || kind == Some("p")) => {
 				let from = text.as_ptr() as usize - code.as_ptr() as usize;
 				*text = &code[from..at];
 			}
+
 			_ => pieces.push((kind, piece)),
 		}
 	}
+
 	pieces
 }
 
@@ -409,10 +420,12 @@ fn paragraph(id: &str, content: &str) -> Element {
 /// technology too, so a screen reader can move by paragraphs.
 fn prose(content: &str) -> Element {
 	let mut element = View().role(Role::Paragraph).data("prose", "");
+
 	for (index, part) in content.split('`').enumerate() {
 		if part.is_empty() {
 			continue;
 		}
+
 		let piece = Text(part);
 		element = element.child(if index % 2 == 1 {
 			piece.data("code", "")
@@ -420,6 +433,7 @@ fn prose(content: &str) -> Element {
 			piece.data("run", "")
 		});
 	}
+
 	element
 }
 
@@ -433,6 +447,7 @@ fn link(id: &str, label: &str, href: &str) -> Element {
 	} else {
 		words.to_owned()
 	};
+
 	Pressable(name)
 		.id(id)
 		.href(href)
@@ -449,6 +464,7 @@ fn keep_arrow(label: &str) -> String {
 			let gap = label[words.len()..at].chars().count().max(1);
 			format!("{words}{}{arrow}", "\u{a0}".repeat(gap))
 		}
+
 		_ => label.to_owned(),
 	}
 }
@@ -857,6 +873,7 @@ fn device(prefix: &str, platform: &Platform, turn: Option<usize>) -> Element {
 		Some(turn) => element.motion(settle_on_stage(turn, from, lag).easing(easing)),
 		None => element,
 	};
+
 	View().id(id.clone()).child(chrome).child(
 		View()
 			.id(part("body"))
@@ -1253,6 +1270,7 @@ pub fn demo(count: RwSignal<u32>) -> Element {
 	} else {
 		format!("{shipped} ideas shipped")
 	};
+
 	let mut tally = Text(label).id("demo-count").aria_live(Live::Polite);
 
 	if pressed {
@@ -1780,6 +1798,7 @@ mod tests {
 		assert_eq!(kind("\"idea\""), Some(Some("s")));
 		assert_eq!(kind("1.35"), Some(Some("n")));
 		assert_eq!(kind("BOUNCY"), Some(Some("n")));
+
 		assert_eq!(kind("format!"), Some(Some("a")));
 		assert_eq!(kind("on_press"), Some(Some("f")));
 		// Names stay in the ink, joined with the spaces around them.
@@ -1801,6 +1820,7 @@ mod tests {
 					1 => "idea",
 					_ => "ideas",
 				};
+
 				let pop = Motion::enter(
 					Pose::new().scale(1.35),
 				)

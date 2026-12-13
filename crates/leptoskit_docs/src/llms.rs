@@ -30,17 +30,21 @@ pub(crate) fn clean_markdown(source: &str) -> String {
 
 	for line in source.lines() {
 		let trimmed = line.trim();
+
 		if is_mdt_marker(trimmed) {
 			continue;
 		}
+
 		if trimmed.is_empty() {
 			blank_run += 1;
+
 			if blank_run > 2 {
 				continue;
 			}
 		} else {
 			blank_run = 0;
 		}
+
 		out.push_str(line.trim_end());
 		out.push('\n');
 	}
@@ -86,6 +90,7 @@ pub(crate) fn render_index(site: &Site, summary: &Summary, chapters: &[ChapterTe
 				if opened_section {
 					out.push('\n');
 				}
+
 				let _ = writeln!(out, "## {part}\n");
 				opened_section = true;
 			}
@@ -94,6 +99,7 @@ pub(crate) fn render_index(site: &Site, summary: &Summary, chapters: &[ChapterTe
 					out.push_str("## Overview\n\n");
 					opened_section = true;
 				}
+
 				append_chapter_index(&mut out, chapter, 0, prefix, &summaries);
 			}
 			SummaryItem::Separator => {}
@@ -112,10 +118,12 @@ fn append_chapter_index(
 ) {
 	if let Some(path) = chapter.path.as_deref() {
 		let indent = "  ".repeat(depth);
+
 		match summaries.get(path) {
 			Some(desc) if !desc.is_empty() => {
 				let _ = writeln!(out, "{indent}- [{}]({prefix}{path}): {desc}", chapter.title);
 			}
+
 			_ => {
 				let _ = writeln!(out, "{indent}- [{}]({prefix}{path})", chapter.title);
 			}

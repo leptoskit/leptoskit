@@ -157,6 +157,7 @@ fn bytes(size: i64) -> String {
 	} else {
 		("MiB", 1024 * 1024)
 	};
+
 	let tenths = size * 10 / scale;
 	format!("{}.{} {unit}", tenths / 10, tenths % 10)
 }
@@ -290,6 +291,7 @@ fn mul_u128_wide(a: u128, b: u128) -> (u128, u128) {
 	let lo_lo = a_lo * b_lo;
 	let lo_hi = a_lo * b_hi;
 	let hi_lo = a_hi * b_lo;
+
 	let hi_hi = a_hi * b_hi;
 	let mid = (lo_lo >> 64) + (lo_hi & mask) + (hi_lo & mask);
 	let lo = (lo_lo & mask) | (mid << 64);
@@ -328,6 +330,7 @@ fn better_cluster_candidate(
 	{
 		let cand_denom = u128::from(cand_cap.max(1)) * cand_weight;
 		let cur_denom = u128::from(cur_cap.max(1)) * cur_weight;
+
 		return mul_u128_wide(u128::from(cand_placed), cur_denom)
 			< mul_u128_wide(u128::from(cur_placed), cand_denom);
 	}
@@ -439,6 +442,7 @@ async fn place(
 			.filter(|cluster| cluster.id.eq(cluster_id))
 			.one(tx)
 			.await?;
+
 		return Ok((cluster, placement));
 	}
 
@@ -470,6 +474,7 @@ async fn place(
 	} else {
 		wanted
 	};
+
 	let placement = NewPlacement {
 		environment_id,
 		cluster_id: cluster.id,
@@ -519,6 +524,7 @@ async fn signer(
 	host: Option<String>,
 ) -> rpc::Result<Signer> {
 	let via = caller.via();
+
 	let host = match via {
 		Via::Web => None,
 		Via::Cli | Via::Token => host,
@@ -540,6 +546,7 @@ async fn signer(
 			created_by: token.created_by.uuid(),
 		},
 	};
+
 	Ok(Signer { by, via, host })
 }
 
@@ -566,6 +573,7 @@ fn describe(process: &PlannedProcess) -> String {
 	} else {
 		""
 	};
+
 	format!("`{}` × {replicas}{sleeps}", process.size)
 }
 
@@ -616,6 +624,7 @@ fn initial_lines(plan: &Plan, source: &str) -> Vec<Line> {
 			Stamp::Skipped,
 		)
 	});
+
 	lines.push(line(
 		LineKind::WebAssets,
 		"Web assets".to_owned(),
@@ -639,6 +648,7 @@ fn rollback_lines(target: &Deployment) -> Vec<Line> {
 				}
 				_ => format!("from {from}'s image · nothing to build"),
 			};
+
 			line(old.kind.clone(), old.title.clone(), detail, Stamp::Skipped)
 		})
 		.collect()
@@ -771,6 +781,7 @@ pub(crate) async fn release_secrets(
 		.await?
 		{
 			Ok(address) => Some(address),
+
 			Err(why) => return Ok(Err(why)),
 		}
 	} else {
@@ -788,6 +799,7 @@ pub(crate) async fn release_secrets(
 		.await?
 		{
 			Ok(credentials) => Some(credentials),
+
 			Err(why) => return Ok(Err(why)),
 		}
 	} else {
@@ -1048,6 +1060,7 @@ pub(crate) async fn deploy(
 	let services = services(cx.context())?;
 	let shipping = services.shipping();
 	let organization = access.organization.clone();
+
 	let archive = match &source {
 		Source::Upload { archive } => verified_archive(cx.tx(), organization.id, archive).await?,
 		Source::Git { .. } | Source::Template { .. } => {
@@ -1063,6 +1076,7 @@ pub(crate) async fn deploy(
 			));
 		}
 	};
+
 	let signer = signer(cx.tx(), &access.caller, host).await?;
 	refuse_in_flight(cx.tx(), &environment).await?;
 	super::backups::refuse_restoring(cx.tx(), &environment).await?;
@@ -1260,9 +1274,11 @@ pub(crate) async fn preview_release(
 				))
 			})?,
 	};
+
 	check_config(&config, organization, &project)?;
 	let resolved = resolve(&config, &environment)?;
 	let mut extra = Vec::new();
+
 	let facts = match &placement {
 		Some(placement) => {
 			let cluster_id = placement.cluster_id;
@@ -1286,6 +1302,7 @@ pub(crate) async fn preview_release(
 			}
 		}
 	};
+
 	let hostname = placement.as_ref().map_or_else(
 		|| {
 			wanted_hostname(
@@ -1405,6 +1422,7 @@ async fn refuse_rollback(
 			 instead",
 		);
 	};
+
 	if target.plan.0.sqlite != live.plan.0.sqlite
 		|| target.plan.0.postgres.is_some() != live.plan.0.postgres.is_some()
 		|| target
@@ -1772,23 +1790,27 @@ fn requested_scale(
 /// [`crate::projects::EnvironmentScale`].
 fn scale_of_plan(plan: &Plan) -> crate::projects::EnvironmentScale {
 	let mut scale = crate::projects::EnvironmentScale::sleeping();
+
 	for process in &plan.processes {
 		let entry = crate::projects::ProcessScale {
 			size: process.size,
 			min: process.min,
 			max: process.max,
+
 			sleep: if process.sleep {
 				crate::size::Sleep::WhenIdle
 			} else {
 				crate::size::Sleep::Never
 			},
 		};
+
 		if process.kind == ProcessKind::App {
 			scale.app = entry;
 		} else {
 			scale.services.insert(process.name.clone(), entry);
 		}
 	}
+
 	scale
 }
 
@@ -1850,12 +1872,14 @@ fn rescale_processes(
 	facts: &ClusterFacts,
 ) -> bool {
 	let previous = spec.processes.clone();
+
 	for process in &mut spec.processes {
 		let target = if process.kind == ProcessKind::App {
 			Some(&scale.app)
 		} else {
 			scale.services.get(&process.name)
 		};
+
 		let Some(target) = target else {
 			continue;
 		};
@@ -1866,21 +1890,26 @@ fn rescale_processes(
 		let routed = planned_entry
 			.as_ref()
 			.map_or(process.kind == ProcessKind::App, |entry| entry.routed);
+
 		let has_volume =
 			!process.volumes.is_empty() || planned_entry.as_ref().is_some_and(|entry| entry.sqlite);
 
 		let mut min = target.min;
 		let mut max = target.max.max(1);
 		let mut sleep = target.sleep == crate::size::Sleep::WhenIdle && min == 0;
+
 		if sleep && (!facts.wakes_sleeping || !routed) {
 			sleep = false;
 		}
+
 		if !sleep && min == 0 {
 			min = 1;
 		}
+
 		if has_volume && max > 1 {
 			max = 1;
 		}
+
 		min = min.min(max);
 
 		process.resources = leptoskit_cloud_runtime::Resources {
@@ -1897,6 +1926,7 @@ fn rescale_processes(
 			entry.sleep = sleep;
 		}
 	}
+
 	spec.processes != previous
 }
 
@@ -1940,11 +1970,13 @@ async fn refuse_suspended_scale(
 			)));
 		}
 	}
+
 	if super::billing::environment_has_active_job(tx, environment.id).await? {
 		return Err(rpc::Error::conflict(
 			"deployment_in_flight: another operation is already running for this environment",
 		));
 	}
+
 	Ok(())
 }
 
@@ -1966,6 +1998,7 @@ pub(crate) async fn apply_live_scale(
 		.filter(|row| row.in_flight_environment.eq(Some(environment_id)))
 		.first(cx.tx())
 		.await?;
+
 	if in_flight.is_some()
 		|| super::backups::refuse_restoring(cx.tx(), environment)
 			.await
@@ -1993,11 +2026,13 @@ pub(crate) async fn apply_live_scale(
 		.await?;
 	let previous_processes = spec.processes.clone();
 	let mut plan = live.plan.0.clone();
+
 	if !rescale_processes(&mut spec, &mut plan, &environment.scale.0, &cluster.facts.0) {
 		return Ok(());
 	}
 
 	let services = services(cx.context())?;
+
 	if is_scaling_up(&previous_processes, &spec.processes) {
 		super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
 	}
@@ -2012,6 +2047,7 @@ pub(crate) async fn apply_live_scale(
 		hosted.is_some(),
 	)
 	.await?;
+
 	if !missing.is_empty() {
 		return Err(rpc::Error::conflict(format!(
 			"secret_missing: scaling `{}` requires {} that it no longer has: {}. Set {} again, or \
@@ -2026,6 +2062,7 @@ pub(crate) async fn apply_live_scale(
 			if missing.len() == 1 { "it" } else { "them" },
 		)));
 	}
+
 	let database = repoint_database(&mut spec, database);
 	let notifications = repoint(&mut spec, hosted);
 	spec.policy.quota =
@@ -2234,10 +2271,12 @@ pub(crate) async fn deployments(
 		Permission::ViewProjects,
 	)
 	.await?;
+
 	let only = match &environment_name {
 		Some(name) => Some(environment(cx.db(), &project, name).await?.id),
 		None => None,
 	};
+
 	let project_id = project.id;
 	let names: BTreeMap<Id<Environment>, String> = Environment::query()
 		.filter(|row| row.project_id.eq(project_id))
@@ -2458,6 +2497,7 @@ pub(crate) async fn before_removal(
 		.await?
 	else {
 		super::domains::environment_removed(tx, environment_id, false).await?;
+
 		return Ok(None);
 	};
 	// The cluster may still answer at the environment's hostname and on
@@ -2812,6 +2852,7 @@ async fn built(
 	} else {
 		None
 	};
+
 	let target = SpecTarget {
 		environment: environment_ref(&organization, &project, &environment),
 		deployment: number(changing.row.number),
@@ -2824,6 +2865,7 @@ async fn built(
 		notifications: tenant,
 		platform: Some(issuer),
 	};
+
 	let spec = match release::spec(&changing.row.plan.0, output, &target) {
 		Ok(spec) => spec,
 		Err(error) => {
@@ -2837,6 +2879,7 @@ async fn built(
 			return Ok(());
 		}
 	};
+
 	changing.row.build = Json(Some(output.clone()));
 	changing.row.spec = Json(Some(spec.clone()));
 	// From here the cluster may be asked to route them.
@@ -2869,9 +2912,11 @@ async fn built(
 				missing.join(", ")
 			))
 		};
+
 		changing.stamp(&LineKind::Migrations, Stamp::Failed, Some(why));
 		fail(&mut changing, Stage::Migrating, Blocker::SchemaIncompatible)?;
 		changing.save(tx).await?;
+
 		return Ok(());
 	}
 
@@ -2907,6 +2952,7 @@ async fn built(
 			pending,
 		}
 	};
+
 	let (database, notifications) = database_steps(
 		tx,
 		&changing.row.plan.0,
@@ -2978,6 +3024,7 @@ async fn database_steps(
 	} else {
 		None
 	};
+
 	Ok((database, notifications))
 }
 
@@ -3023,9 +3070,11 @@ pub(crate) async fn queue_resume_release(
 		notifications.is_some(),
 	)
 	.await?;
+
 	if !missing.is_empty() {
 		return Ok(false);
 	}
+
 	// The routes as recorded, less any custom domain the environment no
 	// longer holds: it may be someone else's by now.
 	let held = super::domains::for_release(tx, environment.id).await?;
@@ -3158,6 +3207,7 @@ pub(crate) async fn wake_environment(
 			live.plan.0.notifications.is_some(),
 		)
 		.await?;
+
 		if !missing.is_empty() {
 			return Err(rpc::Error::conflict(format!(
 				"secret_missing: waking `{}` requires {} that it no longer has: {}. Set {} again, \
@@ -3173,7 +3223,9 @@ pub(crate) async fn wake_environment(
 			)));
 		}
 	}
+
 	refuse_in_flight(cx.tx(), &environment).await?;
+
 	if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
 		return Err(rpc::Error::conflict(
 			"deployment_in_flight: another operation is already running for this environment",
@@ -3236,11 +3288,13 @@ pub(crate) async fn build_abandoned(tx: &Tx, job: &Job, reason: &str) -> rpc::Re
 	let Some(mut changing) = changing_for(tx, job).await? else {
 		return Ok(());
 	};
+
 	let stage = match changing.state() {
 		DeploymentState::Queued => Stage::Queued,
 		DeploymentState::Building => Stage::Building,
 		_ => return Ok(()),
 	};
+
 	changing.stamp(&LineKind::Server, Stamp::Failed, Some(detail(reason)));
 	fail(&mut changing, stage, Blocker::BuilderUnavailable)?;
 	changing.save(tx).await?;
@@ -3339,6 +3393,7 @@ pub(crate) async fn release_finished(
 			)
 			.await?;
 		}
+
 		return Ok(());
 	}
 
@@ -3433,6 +3488,7 @@ pub(crate) async fn release_finished(
 				// `leptoskit.toml` edits take effect again without losing a
 				// console override if a deploy fails before going live.
 				let deployed_scale = scale_of_plan(&changing.row.plan.0);
+
 				if let Some(mut env_row) = Environment::query()
 					.filter(|row| row.id.eq(environment_id))
 					.first(tx)

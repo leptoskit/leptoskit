@@ -241,6 +241,7 @@ pub fn record(
 	if !ENABLED.load(Ordering::Relaxed) {
 		return;
 	}
+
 	let _ = RECORDER.try_with(|cell| {
 		if let Ok(mut ring) = cell.try_borrow_mut() {
 			ring.push(kind, tx, node, location, tag);
@@ -344,10 +345,13 @@ pub fn format_for_panic(_limit: usize) -> String {
 #[cfg(any(test, feature = "diagnostics"))]
 fn format_events(ring: &RingBuffer, limit: usize) -> String {
 	let count = ring.events().count();
+
 	if count == 0 {
 		return String::new();
 	}
+
 	let mut out = String::from("recent causal trail:\n");
+
 	for event in ring.events().skip(count.saturating_sub(limit)) {
 		let _ = write!(
 			out,
@@ -356,17 +360,22 @@ fn format_events(ring: &RingBuffer, limit: usize) -> String {
 			event.tx,
 			event.kind.as_str()
 		);
+
 		if let Some(node) = event.node {
 			let _ = write!(out, " {node}");
 		}
+
 		if let Some(tag) = event.tag {
 			let _ = write!(out, " ({tag})");
 		}
+
 		if let Some(location) = event.location {
 			let _ = write!(out, " @ {location}");
 		}
+
 		out.push('\n');
 	}
+
 	out
 }
 
@@ -411,15 +420,20 @@ static SITES: RwLock<SiteTable> = RwLock::new(SiteTable::new());
 #[must_use]
 pub fn register_site(location: &'static Location<'static>, label: Option<&'static str>) -> SiteId {
 	let key: SiteKey = (location.file(), location.line(), location.column(), label);
+
 	if let Some(&id) = SITES.read().by_key.get(&key) {
 		return id;
 	}
+
 	let mut table = SITES.write();
+
 	if let Some(&id) = table.by_key.get(&key) {
 		return id;
 	}
+
 	let id = SiteId(u32::try_from(table.entries.len() + 1).unwrap_or(u32::MAX));
 	table.by_key.insert(key, id);
+
 	table.entries.push(SiteEntry {
 		id,
 		file: location.file().to_owned(),

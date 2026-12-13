@@ -203,6 +203,7 @@ impl ScissorRect {
 			.y
 			.saturating_add(self.h)
 			.min(other.y.saturating_add(other.h));
+
 		if x1 <= x0 || y1 <= y0 {
 			Self::default()
 		} else {
@@ -419,14 +420,18 @@ impl TessellatorPool {
 
 	fn get(&mut self, hash: u64, key: &TessKey) -> Option<&CachedMesh> {
 		let matched = self.cache.get(&hash).is_some_and(|entry| entry.key == *key);
+
 		if !matched {
 			self.misses += 1;
+
 			return None;
 		}
+
 		self.tick += 1;
 		self.hits += 1;
 		let entry = self.cache.get_mut(&hash)?;
 		entry.last_used = self.tick;
+
 		Some(entry)
 	}
 
@@ -434,15 +439,19 @@ impl TessellatorPool {
 		if positions.is_empty() || positions.len() > MAX_CACHED_PATH_VERTICES {
 			return;
 		}
+
 		let incoming = positions.len();
+
 		if let Some(old) = self.cache.remove(&hash) {
 			self.cached_vertices = self.cached_vertices.saturating_sub(old.positions.len());
 		}
+
 		if self.cache.len() >= MAX_CACHE_ENTRIES
 			|| self.cached_vertices + incoming > MAX_CACHE_VERTICES
 		{
 			self.evict_oldest_half();
 		}
+
 		if self.cached_vertices + incoming <= MAX_CACHE_VERTICES {
 			self.tick += 1;
 			self.cached_vertices += incoming;
@@ -462,6 +471,7 @@ impl TessellatorPool {
 		if self.cache.is_empty() {
 			return;
 		}
+
 		let mut ages: Vec<(u64, u64)> = self
 			.cache
 			.iter()
@@ -469,6 +479,7 @@ impl TessellatorPool {
 			.collect();
 		ages.sort_unstable_by_key(|&(used, _)| used);
 		let drop_count = (ages.len() / 2).max(1);
+
 		for &(_, hash) in &ages[..drop_count] {
 			if let Some(removed) = self.cache.remove(&hash) {
 				self.cached_vertices = self.cached_vertices.saturating_sub(removed.positions.len());
@@ -584,6 +595,7 @@ impl Encoder<'_> {
 	fn command(&mut self, command: &Command) {
 		if self.skipped_layers > 0 {
 			self.command_in_skipped_layer(command);
+
 			return;
 		}
 
@@ -684,6 +696,7 @@ impl Encoder<'_> {
 					self.stack.push(Open::ScissorClip(self.scissor));
 					return;
 				}
+
 				let range = self.clip_shape(path, *rule);
 				self.push_stencil_clip(range);
 			}
@@ -756,12 +769,15 @@ impl Encoder<'_> {
 			);
 			self.step(Draw::ClipPop(range));
 			self.depth -= 1;
+
 			return;
 		}
+
 		let Some(tessellation) = self.tessellation(path, 0.0) else {
 			return;
 		};
 		let paint = self.paint(paint);
+
 		if let Some(range) = self.fill(path, rule, paint, tessellation) {
 			self.step(Draw::Mesh(range));
 		}
@@ -769,6 +785,7 @@ impl Encoder<'_> {
 
 	fn stroke_path_cmd(&mut self, path: &Path, stroke: Stroke, paint: &Paint) {
 		let aligned_path;
+
 		let base = match stroke.alignment {
 			StrokeAlignment::Center => path,
 			StrokeAlignment::Inner => {
@@ -780,6 +797,7 @@ impl Encoder<'_> {
 				&aligned_path
 			}
 		};
+
 		let dashed_path;
 		let effective = if stroke.dash.is_empty() {
 			base
@@ -787,11 +805,14 @@ impl Encoder<'_> {
 			dashed_path = base.dash(stroke.dash.as_slice(), stroke.dash.offset);
 			&dashed_path
 		};
+
 		let reach = stroke.width * 0.5 * stroke.miter_limit.max(1.5);
+
 		let Some(tessellation) = self.tessellation(effective, reach) else {
 			return;
 		};
 		let paint_idx = self.paint(paint);
+
 		if let Some(range) = self.stroke(effective, stroke, paint_idx, tessellation) {
 			self.step(Draw::Mesh(range));
 		}
@@ -800,14 +821,19 @@ impl Encoder<'_> {
 	fn push_rect_clip(&mut self, rect: Rect, radii: CornerRadii) {
 		if self.scissor.is_empty() {
 			self.stack.push(Open::ScissorClip(self.scissor));
+
 			return;
 		}
+
 		if let Some(device_rect) = axis_aligned_scissor(rect, radii, self.device(), self.canvas) {
 			self.stack.push(Open::ScissorClip(self.scissor));
 			self.scissor = self.scissor.intersect(device_rect);
+
 			return;
 		}
+
 		let path = rounded_rect(rect, radii);
+
 		let range = self.clip_shape(&path, FillRule::NonZero);
 		self.push_stencil_clip(range);
 	}
@@ -816,8 +842,10 @@ impl Encoder<'_> {
 		if self.scissor.is_empty() {
 			self.skipped_layers += 1;
 			self.stack.push(Open::SkippedLayer);
+
 			return;
 		}
+
 		let bounds = self.scissor;
 		self.stack.push(Open::Layer {
 			opacity,
@@ -830,6 +858,7 @@ impl Encoder<'_> {
 		});
 		self.end_segment();
 		self.level += 1;
+
 		self.record_level_extent(self.level, bounds.w, bounds.h);
 		self.depth = 0;
 		self.level_bounds = bounds;
@@ -841,6 +870,7 @@ impl Encoder<'_> {
 		if self.frame.level_extents.len() <= level {
 			self.frame.level_extents.resize(level + 1, (1, 1));
 		}
+
 		let entry = &mut self.frame.level_extents[level];
 		entry.0 = entry.0.max(w.max(1));
 		entry.1 = entry.1.max(h.max(1));
@@ -880,6 +910,7 @@ impl Encoder<'_> {
 					Some(LayerEffect::Blur { radius }) if radius > 0.25 => radius * self.scale,
 					_ => 0.0,
 				};
+
 				let blurred = blur_radius_px > 0.25;
 				let bounds_f = [
 					bounds.x as f32,
@@ -911,6 +942,7 @@ impl Encoder<'_> {
 					if self.level == 0 {
 						self.frame.needs_backdrop = true;
 					}
+
 					let pre_pass = Some(PrePass::CopyBackdrop {
 						level: self.level,
 						bounds: parent_bounds,
@@ -1001,6 +1033,7 @@ impl Encoder<'_> {
 		if self.scissor.is_empty() {
 			return false;
 		}
+
 		let device = self.device();
 		let corners = [
 			device.apply(lo),
@@ -1063,18 +1096,21 @@ impl Encoder<'_> {
 		if rect.width <= 0.0 || rect.height <= 0.0 {
 			return;
 		}
+
 		if let Paint::ImagePattern {
 			image,
 			tile_x,
 			tile_y,
 			transform,
 			filter,
+
 			opacity,
 		} = *paint
 		{
 			self.draw_image_pattern(
 				rect, radii, image, tile_x, tile_y, transform, filter, opacity,
 			);
+
 			if let Some(border) = border
 				&& border.width > 0.0
 			{
@@ -1088,6 +1124,7 @@ impl Encoder<'_> {
 					transparent,
 				);
 			}
+
 			return;
 		}
 
@@ -1145,6 +1182,7 @@ impl Encoder<'_> {
 		if self.pixels_per_unit().is_none() {
 			return;
 		}
+
 		let all_pts = [
 			patch.corners[0],
 			patch.corners[1],
@@ -1160,16 +1198,19 @@ impl Encoder<'_> {
 			patch.left[1],
 		];
 		let (mut lo, mut hi) = (all_pts[0], all_pts[0]);
+
 		for p in all_pts {
 			lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
 			hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
 		}
+
 		if !self.visible(lo, hi) {
 			return;
 		}
 
 		let cols = COONS_STEPS + 1;
 		let needed = cols * cols;
+
 		if self.frame.color_mesh.vertices.len() + needed > MAX_VERTICES {
 			return;
 		}
@@ -1204,6 +1245,7 @@ impl Encoder<'_> {
 					- ((1.0 - u) * (1.0 - v) * tl.y
 						+ u * (1.0 - v) * tr.y
 						+ u * v * br.y + (1.0 - u) * v * bl.y);
+
 				let screen = device.apply(Point::new(x, y));
 				let color = mix_premultiplied(c_left, c_right, u, patch.color_space);
 				self.frame.color_mesh.vertices.push(ColorMeshVertex {
@@ -1225,7 +1267,9 @@ impl Encoder<'_> {
 					.extend_from_slice(&[a, b, d, a, d, c]);
 			}
 		}
+
 		let end_idx = self.frame.color_mesh.indices.len() as u32;
+
 		self.step(Draw::ColorMesh(start_idx..end_idx));
 	}
 
@@ -1244,12 +1288,15 @@ impl Encoder<'_> {
 		if dst.width <= 0.0 || dst.height <= 0.0 || opacity <= 0.0 {
 			return;
 		}
+
 		let (tex_w, tex_h) = self.image_sizes.get(&image).copied().unwrap_or((1, 1));
 		let (tw, th) = (tex_w.max(1) as f32, tex_h.max(1) as f32);
 		let full_src = src.unwrap_or_else(|| Rect::new(0.0, 0.0, tw, th));
+
 		if full_src.width <= 0.0 || full_src.height <= 0.0 {
 			return;
 		}
+
 		let tint_mul = [
 			tint.r * tint.a * opacity,
 			tint.g * tint.a * opacity,
@@ -1277,18 +1324,23 @@ impl Encoder<'_> {
 				full_src.y + full_src.height - b,
 				full_src.y + full_src.height,
 			];
+
 			for row in 0..3 {
 				let dh = ys_dst[row + 1] - ys_dst[row];
 				let sh = ys_src[row + 1] - ys_src[row];
+
 				if dh <= 0.0 || sh <= 0.0 {
 					continue;
 				}
+
 				for col in 0..3 {
 					let dw = xs_dst[col + 1] - xs_dst[col];
 					let sw = xs_src[col + 1] - xs_src[col];
+
 					if dw <= 0.0 || sw <= 0.0 {
 						continue;
 					}
+
 					let uv = [xs_src[col] / tw, ys_src[row] / th, sw / tw, sh / th];
 					let tile_radii = CornerRadii {
 						top_left: if row == 0 && col == 0 {
@@ -1296,16 +1348,19 @@ impl Encoder<'_> {
 						} else {
 							0.0
 						},
+
 						top_right: if row == 0 && col == 2 {
 							radii.top_right
 						} else {
 							0.0
 						},
+
 						bottom_right: if row == 2 && col == 2 {
 							radii.bottom_right
 						} else {
 							0.0
 						},
+
 						bottom_left: if row == 2 && col == 0 {
 							radii.bottom_left
 						} else {
@@ -1322,6 +1377,7 @@ impl Encoder<'_> {
 					);
 				}
 			}
+
 			return;
 		}
 
@@ -1356,12 +1412,14 @@ impl Encoder<'_> {
 		if rect.width <= 0.0 || rect.height <= 0.0 || opacity <= 0.0 {
 			return;
 		}
+
 		let (tex_w, tex_h) = self.image_sizes.get(&image).copied().unwrap_or((1, 1));
 		let (tw, th) = (tex_w.max(1) as f32, tex_h.max(1) as f32);
 		let inv = transform.inverse().unwrap_or(Affine::IDENTITY);
 		let p0 = inv.apply(Point::new(rect.x, rect.y));
 		let p1 = inv.apply(Point::new(rect.x + rect.width, rect.y + rect.height));
 		let uv = [p0.x / tw, p0.y / th, (p1.x - p0.x) / tw, (p1.y - p0.y) / th];
+
 		self.emit_image_quad(
 			image,
 			rect,
@@ -1392,10 +1450,13 @@ impl Encoder<'_> {
 		let margin = 1.0 / px;
 		let lo = Point::new(rect.x - margin, rect.y - margin);
 		let hi = Point::new(rect.x + rect.width + margin, rect.y + rect.height + margin);
+
 		if !self.visible(lo, hi) {
 			return;
 		}
+
 		let Affine(m) = self.device();
+
 		let instance = self.frame.image_quads.len() as u32;
 		self.frame.image_quads.push(ImageQuadInstance {
 			rect: [rect.x, rect.y, rect.width, rect.height],
@@ -1413,12 +1474,14 @@ impl Encoder<'_> {
 		if rect.width <= 0.0 || rect.height <= 0.0 {
 			return;
 		}
+
 		let Some(px) = self.pixels_per_unit() else {
 			return;
 		};
 		let margin = 1.0 / px;
 		let lo = Point::new(rect.x - margin, rect.y - margin);
 		let hi = Point::new(rect.x + rect.width + margin, rect.y + rect.height + margin);
+
 		if !self.visible(lo, hi) {
 			return;
 		}
@@ -1495,15 +1558,18 @@ impl Encoder<'_> {
 		if rect.width <= 0.0 || rect.height <= 0.0 {
 			return;
 		}
+
 		let Some(px) = self.pixels_per_unit() else {
 			return;
 		};
 		let margin = 1.0 / px;
 		let lo = Point::new(rect.x - margin, rect.y - margin);
 		let hi = Point::new(rect.x + rect.width + margin, rect.y + rect.height + margin);
+
 		if !self.visible(lo, hi) {
 			return;
 		}
+
 		let Affine(m) = self.device();
 		let idx = self.frame.effects.len();
 		self.frame.effects.push(EffectDraw {
@@ -1522,20 +1588,24 @@ impl Encoder<'_> {
 		if text.is_empty() || style.color.a <= 0.0 {
 			return;
 		}
+
 		let Some(px) = self.pixels_per_unit() else {
 			return;
 		};
 		let face = self.fonts.get(&style.font);
 		let layout = layout_text(text, style, face);
+
 		if layout.glyphs.is_empty() {
 			return;
 		}
+
 		let pad = style.size * 0.5;
 		let lo = Point::new(origin.x - pad, origin.y - pad);
 		let hi = Point::new(
 			origin.x + layout.width + pad,
 			origin.y + layout.height + pad,
 		);
+
 		if !self.visible(lo, hi) {
 			return;
 		}
@@ -1548,13 +1618,16 @@ impl Encoder<'_> {
 			m[1].abs() < 1e-4 && m[2].abs() < 1e-4 && (m[0] - m[3]).abs() < 1e-4 && m[0] > 0.0;
 
 		let start = self.frame.glyphs.len() as u32;
+
 		for glyph in &layout.glyphs {
 			let local_x = origin.x + glyph.x;
 			let local_y = origin.y + glyph.y;
+
 			if axis_aligned {
 				let dev_x = local_x * m[0] + m[4];
 				let dev_y = local_y * m[3] + m[5];
 				let sub_x = ((dev_x.fract() + 1.0).fract() * 4.0).floor() as u8 & 3;
+
 				let key = GlyphKey {
 					font: style.font,
 					glyph_id: glyph.glyph_id,
@@ -1611,7 +1684,9 @@ impl Encoder<'_> {
 				});
 			}
 		}
+
 		let end = self.frame.glyphs.len() as u32;
+
 		if end > start {
 			self.step(Draw::Glyphs(start..end));
 		}
@@ -1715,9 +1790,11 @@ impl Encoder<'_> {
 	) -> PaintRecord {
 		let (dx, dy) = (end.x - start.x, end.y - start.y);
 		let length = dx * dx + dy * dy;
+
 		if length <= 1e-12 || stops.is_empty() {
 			return solid(last_color(stops));
 		}
+
 		let row = self.ramp(stops, color_space);
 		let (has_xform, color, extra) = pack_paint_xform(transform);
 		PaintRecord {
@@ -1743,11 +1820,14 @@ impl Encoder<'_> {
 		if stops.is_empty() {
 			return solid(Color::TRANSPARENT);
 		}
+
 		let dc = Point::new(end_center.x - start_center.x, end_center.y - start_center.y);
 		let dr = end_radius - start_radius;
+
 		if dc.x.hypot(dc.y) <= 1e-6 && dr.abs() <= 1e-6 {
 			return solid(last_color(stops));
 		}
+
 		let row = self.ramp(stops, color_space);
 		// Shift gradient space so start_center is at the origin; that lets the
 		// shader keep full affine transforms inside 4 RGBA32F texels.
@@ -1776,9 +1856,11 @@ impl Encoder<'_> {
 		transform: Affine,
 	) -> PaintRecord {
 		let span = end_angle - start_angle;
+
 		if span.abs() <= 1e-6 || stops.is_empty() {
 			return solid(last_color(stops));
 		}
+
 		let row = self.ramp(stops, color_space);
 		let (has_xform, color, extra) = pack_paint_xform(transform);
 		PaintRecord {
@@ -1832,10 +1914,12 @@ impl Encoder<'_> {
 		if indices.is_empty() || self.frame.mesh.vertices.len() + positions.len() > MAX_VERTICES {
 			return None;
 		}
+
 		let device = self.device();
 		let base_vertex = self.frame.mesh.vertices.len() as u32;
 		let start_index = self.frame.mesh.indices.len() as u32;
 		self.frame.mesh.vertices.reserve(positions.len());
+
 		for &[x, y] in positions {
 			let pos = device.apply(Point::new(x, y));
 			self.frame.mesh.vertices.push(MeshVertex {
@@ -1844,6 +1928,7 @@ impl Encoder<'_> {
 				paint,
 			});
 		}
+
 		self.frame.mesh.indices.reserve(indices.len());
 		self.frame
 			.mesh
@@ -1856,18 +1941,22 @@ impl Encoder<'_> {
 		if self.pool.get(hash, key).is_none() {
 			return CacheEmit::Miss;
 		}
+
 		let Some(entry) = self.pool.cache.get(&hash) else {
 			return CacheEmit::Miss;
 		};
 		let positions = entry.positions.as_slice();
 		let indices = entry.indices.as_slice();
+
 		if indices.is_empty() || self.frame.mesh.vertices.len() + positions.len() > MAX_VERTICES {
 			return CacheEmit::Skipped;
 		}
+
 		let device = self.device();
 		let base_vertex = self.frame.mesh.vertices.len() as u32;
 		let start_index = self.frame.mesh.indices.len() as u32;
 		self.frame.mesh.vertices.reserve(positions.len());
+
 		for &[x, y] in positions {
 			let pos = device.apply(Point::new(x, y));
 			self.frame.mesh.vertices.push(MeshVertex {
@@ -1876,6 +1965,7 @@ impl Encoder<'_> {
 				paint,
 			});
 		}
+
 		self.frame.mesh.indices.reserve(indices.len());
 		self.frame
 			.mesh
@@ -1909,6 +1999,7 @@ impl Encoder<'_> {
 			FillRule::NonZero => lyon_tessellation::FillRule::NonZero,
 			FillRule::EvenOdd => lyon_tessellation::FillRule::EvenOdd,
 		});
+
 		let mut local: VertexBuffers<[f32; 2], u32> = VertexBuffers::new();
 		let ok = self
 			.pool
@@ -1922,9 +2013,11 @@ impl Encoder<'_> {
 				}),
 			)
 			.is_ok();
+
 		if !ok {
 			return None;
 		}
+
 		let range = self.emit_cached(&local.vertices, &local.indices, paint);
 		self.pool.insert(hash, key, local.vertices, local.indices);
 		range
@@ -1964,6 +2057,7 @@ impl Encoder<'_> {
 				LineJoin::Round => lyon_tessellation::LineJoin::Round,
 				LineJoin::Bevel => lyon_tessellation::LineJoin::Bevel,
 			});
+
 		let mut local: VertexBuffers<[f32; 2], u32> = VertexBuffers::new();
 		let ok = self
 			.pool
@@ -1977,9 +2071,11 @@ impl Encoder<'_> {
 				}),
 			)
 			.is_ok();
+
 		if !ok {
 			return None;
 		}
+
 		let range = self.emit_cached(&local.vertices, &local.indices, paint);
 		self.pool.insert(hash, key, local.vertices, local.indices);
 		range
@@ -2014,6 +2110,7 @@ fn pack_paint_xform(transform: Affine) -> (f32, [f32; 4], [f32; 4]) {
 	if transform == Affine::IDENTITY {
 		return (0.0, [0.0; 4], [0.0; 4]);
 	}
+
 	let Some(Affine(m)) = transform.inverse() else {
 		return (0.0, [0.0; 4], [0.0; 4]);
 	};
@@ -2048,16 +2145,21 @@ fn axis_aligned_scissor(
 		&& radii.top_right == 0.0
 		&& radii.bottom_right == 0.0
 		&& radii.bottom_left == 0.0;
+
 	if !unrounded {
 		return None;
 	}
+
 	let [a, b, c, d, ..] = device.0;
+
 	if b.abs() > 1e-6 || c.abs() > 1e-6 {
 		return None;
 	}
+
 	if a.abs() <= 1e-6 || d.abs() <= 1e-6 || rect.width <= 0.0 || rect.height <= 0.0 {
 		return Some(ScissorRect::default());
 	}
+
 	let p0 = device.apply(Point::new(rect.x, rect.y));
 	let p1 = device.apply(Point::new(rect.x + rect.width, rect.y + rect.height));
 	let x0 = p0.x.min(p1.x);
@@ -2067,13 +2169,16 @@ fn axis_aligned_scissor(
 
 	let cw = canvas.w as f32;
 	let ch = canvas.h as f32;
+
 	if x1 <= 0.0 || y1 <= 0.0 || x0 >= cw || y0 >= ch {
 		return Some(ScissorRect::default());
 	}
+
 	let aligned = (x0 - x0.round()).abs() <= 1e-3
 		&& (y0 - y0.round()).abs() <= 1e-3
 		&& (x1 - x1.round()).abs() <= 1e-3
 		&& (y1 - y1.round()).abs() <= 1e-3;
+
 	if !aligned {
 		return None;
 	}
@@ -2124,7 +2229,9 @@ fn hash_tess_key(key: &TessKey) -> u64 {
 	fnv_u32(&mut hash, key.mode.join as u32);
 	fnv_u32(&mut hash, key.mode.miter_bits);
 	fnv_u32(&mut hash, key.tol_bits);
+
 	fnv_u32(&mut hash, key.path.commands.len() as u32);
+
 	for command in &key.path.commands {
 		match *command {
 			PathCommand::MoveTo(p) => {
@@ -2149,6 +2256,7 @@ fn hash_tess_key(key: &TessKey) -> u64 {
 			PathCommand::Close => fnv_u32(&mut hash, 4),
 		}
 	}
+
 	hash
 }
 
@@ -2206,6 +2314,7 @@ fn bounds(path: &Path) -> Option<(Point, Point)> {
 		PathCommand::CubicTo(c1, c2, p) => [Some(c1), Some(c2), Some(p)],
 		PathCommand::Close => [None, None, None],
 	});
+
 	let first = points.find_map(|point| point)?;
 	Some(points.flatten().fold((first, first), |(lo, hi), p| {
 		(
@@ -2341,6 +2450,7 @@ mod tests {
 			}
 		);
 		assert_eq!(composite.stencil, 1);
+
 		assert_eq!(frame.steps.last().map(|step| step.stencil), Some(1));
 	}
 
@@ -2395,6 +2505,7 @@ mod tests {
 		let second = encode_with(
 			&scene, 100, 100, 1.0, &mut pool, &images, &fonts, &mut atlas,
 		);
+
 		assert_eq!(pool.stats(), (2, 2));
 		assert_eq!(first.mesh.vertices.len(), second.mesh.vertices.len());
 		assert_eq!(first.mesh.indices, second.mesh.indices);
@@ -2447,6 +2558,7 @@ mod tests {
 		assert_eq!(frame.paints[0].color, [0.0; 4]);
 		assert_eq!(frame.ramp_rows(), 0);
 		assert_eq!(frame.steps, [] as [Step; 0]);
+
 		assert_eq!(frame.levels(), 1);
 	}
 

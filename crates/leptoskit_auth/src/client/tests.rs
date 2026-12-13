@@ -515,11 +515,14 @@ async fn turns_on(server: &Server, laptop: &Device) -> Vec<String> {
 	// The authenticator can be asked for first; a missing passkey or the
 	// recovery codes can't.
 	let status = laptop.api.set_default_factor(Factor::Totp).await.unwrap();
+
 	assert_eq!(status.default_factor, Some(Factor::Totp));
+
 	for factor in [Factor::Passkey, Factor::RecoveryCode] {
 		let refused = laptop.api.set_default_factor(factor).await.unwrap_err();
 		assert_eq!(refused.error, "unavailable_factor", "{factor:?}");
 	}
+
 	confirmed.recovery_codes.unwrap().codes
 }
 
@@ -889,6 +892,7 @@ async fn a_password_sign_in_lets_the_password_manager_save_a_passkey() {
 	assert!(matches!(step, SignInStep::SecondFactor(_)), "{step:?}");
 	assert_eq!(upgrades(), 2);
 	phone.api.complete_sign_in(codes[0].clone()).await.unwrap();
+
 	assert_eq!(upgrades(), 3);
 
 	// An emailed code's second step doesn't ask.
@@ -1084,7 +1088,9 @@ async fn failed_sign_out_updates_the_session_query_when_local_credentials_are_go
 			} else {
 				server.browser()
 			};
+
 			install(Arc::clone(&device.api));
+
 			let client = QueryClient::new()
 				.with_defaults(QueryDefaults::new().with_network_mode(NetworkMode::Always));
 			let signed_in = sign_in(&server, &device).await;
@@ -1100,6 +1106,7 @@ async fn failed_sign_out_updates_the_session_query_when_local_credentials_are_go
 				.mutate_async(())
 				.await
 				.unwrap_err();
+
 			assert_eq!(error.error, if offline { "network" } else { "server" });
 			let sent = device.http.sent.lock().unwrap().clone();
 			assert_eq!(sent.len(), 1, "sign-out does not need another request");
@@ -1117,6 +1124,7 @@ async fn failed_sign_out_updates_the_session_query_when_local_credentials_are_go
 			assert_eq!(device.api.session().await.unwrap(), expected);
 		}
 	}
+
 	owner.cleanup();
 }
 
@@ -2076,6 +2084,7 @@ async fn a_browser_adds_passkeys_and_signs_in_with_them() {
 	assert_eq!(session_id(&laptop).await, Some(added.session.id));
 	let listed = laptop.api.passkeys().await.unwrap();
 	assert_eq!(listed.len(), 1);
+
 	laptop
 		.api
 		.rename_passkey(RenamePasskey {
@@ -2112,6 +2121,7 @@ async fn a_browser_adds_passkeys_and_signs_in_with_them() {
 		.unwrap();
 	other.api.cancel_passkey();
 	assert!(page.cancelled.load(Ordering::SeqCst));
+
 	assert_eq!(signalled(), 4);
 	let signals: crate::PasskeySignals = protocol::decode(
 		&other
@@ -2141,6 +2151,7 @@ async fn a_browser_adds_passkeys_and_signs_in_with_them() {
 	assert_eq!(prompt.factors[0], Factor::Passkey);
 	assert_eq!(signalled(), 4, "not until the second step");
 	let session = tablet.api.complete_sign_in_with_passkey().await.unwrap();
+
 	assert_eq!(session.aal, crate::Aal::Two);
 	assert_eq!(signalled(), 5);
 
@@ -3483,6 +3494,7 @@ async fn a_native_app_signs_in_with_providers_in_the_system_browser() {
 	let devices = Api::devices(&**api).await.unwrap();
 	assert_eq!(devices[0].session.id, session.id);
 	assert_eq!(devices[0].session.device, "Ada's phone");
+
 	assert_eq!(phone.returns.lock().unwrap().len(), 1);
 
 	// Connecting another provider, from the signed-in app.
@@ -3536,6 +3548,7 @@ async fn a_native_app_signs_in_with_providers_in_the_system_browser() {
 		Api::last_sign_in(&*other.api).await.unwrap(),
 		Some(SignInMethod::Provider("google".into()))
 	);
+
 	assert!(other.store().held().is_some());
 	assert_eq!(
 		Api::continue_provider_sign_up(&*other.api)
@@ -3811,6 +3824,7 @@ async fn makes_and_renames_an_organization(api: &dyn Api) -> crate::Organization
 			.iter()
 			.any(|role| role.name == "member" && role.default)
 	);
+
 	renamed
 }
 
@@ -3844,6 +3858,7 @@ async fn invites_and_revokes(server: &Server, api: &dyn Api, acme: Id<crate::Org
 		)
 		.await
 		.unwrap();
+
 	assert_eq!(revoked.status, 204);
 	assert!(api.organization_invitations(acme).await.unwrap().is_empty());
 	assert_eq!(api.members(acme).await.unwrap().len(), 1);
@@ -3877,6 +3892,7 @@ async fn sends_a_setup_link(api: &dyn Api, acme: Id<crate::Organization>) {
 	let asked = api.setup_invitation(token).await.unwrap();
 	assert_eq!(asked.organization, "Acme Labs");
 	assert!(asked.parts.domains && !asked.claimed && asked.access.is_none());
+
 	let ended = api
 		.send(
 			Method::Delete,

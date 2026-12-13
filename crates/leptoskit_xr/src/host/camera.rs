@@ -116,6 +116,7 @@ pub fn upright_transform(
 	} else {
 		(width, height)
 	};
+
 	let picture = shown_width.max(1) as f32 / shown_height.max(1) as f32;
 	let view = viewport.aspect();
 	let [sx, sy] = if view > picture {
@@ -123,6 +124,7 @@ pub fn upright_transform(
 	} else {
 		[view / picture, 1.0]
 	};
+
 	// From the view to the upright picture: the centre stays put.
 	let fill = [sx, 0.0, 0.0, sy, 0.5 - 0.5 * sx, 0.5 - 0.5 * sy];
 	// From the upright picture to the sensor's.
@@ -151,6 +153,7 @@ pub fn upright_fov(intrinsics: &Intrinsics, sensor_quarter_turns: u32, viewport:
 	} else {
 		(height as f32, intrinsics.focal[1])
 	};
+
 	let vertical = 2.0 * (shown * pixels * 0.5 / focal.max(f32::EPSILON)).atan();
 
 	Fov::symmetric(vertical, viewport.aspect())
@@ -338,6 +341,7 @@ fn reduce(
 				}
 			}
 		}
+
 		CameraPixels::Rgba(rgba) if rgba.is_complete(4) => {
 			for row in 0..height {
 				let source_row =
@@ -351,6 +355,7 @@ fn reduce(
 				}
 			}
 		}
+
 		#[cfg(all(target_os = "ios", target_arch = "aarch64"))]
 		CameraPixels::Native(NativeImage::PixelBuffer(buffer)) => {
 			let (y, cbcr) = buffer.planes()?;
@@ -428,6 +433,7 @@ mod tests {
 					quarter_turns: screen,
 				};
 				let (transform, _) = upright_transform(1000, 1000, sensor, viewport);
+
 				for corner in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
 					let (u, v) = apply_affine(&transform, corner.0, corner.1);
 					assert!(
@@ -496,6 +502,7 @@ mod tests {
 		assert_eq!(&*small.rgb.data, &[255, 255, 255, 0, 0, 0]);
 		assert_eq!(small.intrinsics.focal, [2.0, 2.0]);
 		assert!((small.time - 2.0).abs() < f64::EPSILON);
+
 		assert_eq!(small.view, frame.views[0]);
 		assert!(CameraFrame::from_frame(&XrFrame::default(), 2).is_none());
 		let without_a_view = XrFrame {

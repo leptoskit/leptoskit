@@ -42,6 +42,7 @@ impl Parse for MacroOption {
 		} else {
 			None
 		};
+
 		Ok(Self { key, value })
 	}
 }
@@ -51,6 +52,7 @@ pub(crate) fn parse_options(args: TokenStream) -> syn::Result<Vec<MacroOption>> 
 	if args.is_empty() {
 		return Ok(Vec::new());
 	}
+
 	let parsed =
 		syn::parse::Parser::parse2(Punctuated::<MacroOption, Token![,]>::parse_terminated, args)?;
 	Ok(parsed.into_iter().collect())
@@ -66,6 +68,7 @@ pub(crate) fn expect_str(option: &MacroOption) -> syn::Result<LitStr> {
 			),
 		));
 	};
+
 	match expr {
 		Expr::Lit(ExprLit {
 			lit: Lit::Str(lit), ..
@@ -81,6 +84,7 @@ pub(crate) fn expect_bool(option: &MacroOption) -> syn::Result<bool> {
 	let Some(expr) = &option.value else {
 		return Ok(true);
 	};
+
 	match expr {
 		Expr::Lit(ExprLit {
 			lit: Lit::Bool(LitBool { value, .. }),
@@ -100,6 +104,7 @@ pub(crate) fn expect_u64(option: &MacroOption) -> syn::Result<u64> {
 			format!("`{}` expects an integer literal", option.key),
 		));
 	};
+
 	match expr {
 		Expr::Lit(ExprLit {
 			lit: Lit::Int(LitInt { .. }),
@@ -145,10 +150,12 @@ pub(crate) fn parse_crate_path(explicit: Option<&LitStr>) -> syn::Result<Path> {
 /// parsed from an optional `# Arguments` markdown section.
 pub(crate) fn extract_docs(attrs: &[Attribute]) -> (String, HashMap<String, String>) {
 	let mut lines = Vec::new();
+
 	for attr in attrs {
 		if !attr.path().is_ident("doc") {
 			continue;
 		}
+
 		if let Meta::NameValue(nv) = &attr.meta
 			&& let Expr::Lit(ExprLit {
 				lit: Lit::Str(lit), ..
@@ -158,6 +165,7 @@ pub(crate) fn extract_docs(attrs: &[Attribute]) -> (String, HashMap<String, Stri
 			lines.push(line.strip_prefix(' ').unwrap_or(&line).to_owned());
 		}
 	}
+
 	split_arguments_section(&lines)
 }
 
@@ -169,6 +177,7 @@ fn split_arguments_section(lines: &[String]) -> (String, HashMap<String, String>
 
 	for line in lines {
 		let trimmed = line.trim();
+
 		if trimmed.eq_ignore_ascii_case("# arguments")
 			|| trimmed.eq_ignore_ascii_case("## arguments")
 		{
@@ -176,14 +185,17 @@ fn split_arguments_section(lines: &[String]) -> (String, HashMap<String, String>
 			current_arg = None;
 			continue;
 		}
+
 		if in_args && trimmed.starts_with('#') {
 			in_args = false;
 			current_arg = None;
 		}
+
 		if !in_args {
 			summary.push(line.as_str());
 			continue;
 		}
+
 		if let Some((name, desc)) = parse_arg_bullet(trimmed) {
 			arg_docs.insert(name.clone(), desc);
 			current_arg = Some(name);
@@ -194,6 +206,7 @@ fn split_arguments_section(lines: &[String]) -> (String, HashMap<String, String>
 			if !entry.is_empty() {
 				entry.push(' ');
 			}
+
 			entry.push_str(trimmed);
 		}
 	}
@@ -258,6 +271,7 @@ pub(crate) fn parse_typed_arg(
 	} else {
 		direct_doc
 	};
+
 	Ok((ident, wire_name, (*pat_type.ty).clone(), doc))
 }
 
@@ -267,12 +281,15 @@ pub(crate) fn option_inner(ty: &Type) -> Option<&Type> {
 		return None;
 	};
 	let last = type_path.path.segments.last()?;
+
 	if last.ident != "Option" {
 		return None;
 	}
+
 	let PathArguments::AngleBracketed(args) = &last.arguments else {
 		return None;
 	};
+
 	match args.args.first()? {
 		GenericArgument::Type(inner) => Some(inner),
 		_ => None,
@@ -297,6 +314,7 @@ pub(crate) fn scope_slice_tokens(scopes: &[Expr]) -> TokenStream {
 		}) => quote!(#lit),
 		other => quote!((#other).as_str()),
 	});
+
 	quote!(&[#(#items),*])
 }
 
@@ -332,5 +350,6 @@ pub(crate) fn validate_non_empty(span: Span, field: &str, value: &str) -> syn::R
 			format!("`{field}` must not be empty"),
 		));
 	}
+
 	Ok(())
 }

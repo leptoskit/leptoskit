@@ -590,6 +590,7 @@ impl UIKitBackend {
 				continue;
 			};
 			let visible = widget.view.bounds().size;
+
 			let extent = scroll.contentSize();
 			let point = CGPoint::new(
 				f64::from(offset.x).clamp(0.0, (extent.width - visible.width).max(0.0)),
@@ -809,6 +810,7 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 	view.setBackgroundColor(Some(&background.map_or_else(UIColor::clearColor, color)));
 	view.setHidden(props.hidden.unwrap_or(false));
 	view.setAlpha(f64::from(props.opacity.unwrap_or(1.0)));
+
 	view.setUserInteractionEnabled(enabled);
 
 	view.setSemanticContentAttribute(
@@ -957,9 +959,11 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 	{
 		crate::accessibility::announce(text);
 	}
+
 	if props.backdrop.is_some() || widget.backdrop.is_some() {
 		crate::backdrop::sync(&widget.view, &mut widget.backdrop, props.backdrop, mtm);
 	}
+
 	widget.props.clone_from(props);
 }
 
@@ -1209,6 +1213,7 @@ fn apply_area_props(
 			UITextSpellCheckingType::Default,
 		)
 	};
+
 	// SAFETY: every selector is a `UITextInputTraits` setter taking one
 	// NSInteger, which `UITextView` implements.
 	unsafe {
@@ -1245,6 +1250,7 @@ fn apply_area_props(
 	frame.origin.x = inset.left + 5.0;
 	frame.origin.y = inset.top;
 	placeholder.setFrame(frame);
+
 	placeholder.setHidden(!value.is_empty() || props.placeholder.is_none());
 }
 
@@ -1310,6 +1316,7 @@ fn apply_input_props(
 				UITextSpellCheckingType::Default,
 			)
 		};
+
 		traits.push((sel!(setAutocorrectionType:), correction.0));
 		traits.push((sel!(setSpellCheckingType:), spelling.0));
 
@@ -1451,6 +1458,7 @@ impl UIKitBackend {
 				presented.cancel();
 				true
 			}
+
 			_ => false,
 		}
 	}
@@ -1752,6 +1760,7 @@ impl NativeBackend for UIKitBackend {
 		} else {
 			CGPoint::new(f64::from(x), f64::from(y))
 		};
+
 		widget.view.setFrame(CGRect::new(origin, size));
 
 		if let (NativeKind::Popover, Control::Overlay(presented)) = (widget.kind, &widget.control) {

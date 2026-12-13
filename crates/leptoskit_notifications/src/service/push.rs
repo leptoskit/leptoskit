@@ -218,6 +218,7 @@ pub(crate) async fn register(
 	{
 		Ok(existing) => Some(existing),
 		Err(leptoskit_db::DbError::NotFound { .. }) => None,
+
 		Err(error) => return Err(error.into()),
 	};
 
@@ -226,6 +227,7 @@ pub(crate) async fn register(
 			if existing.invalidated_at.is_some() {
 				check_capacity(cx.tx(), me).await?;
 			}
+
 			// The same person's device: a re-enrollment rotates the
 			// stored credential in place — a browser's new keys, a
 			// device's refreshed token — and reactivates an endpoint a
@@ -448,6 +450,7 @@ pub(crate) async fn import(
 		entries.into_iter().enumerate()
 	{
 		let index = u32::try_from(index).unwrap_or(u32::MAX);
+
 		let holder = match PushEndpoint::query()
 			.filter(|endpoint| endpoint.fingerprint.eq(fingerprint.clone()))
 			.one(tx)
@@ -455,6 +458,7 @@ pub(crate) async fn import(
 		{
 			Ok(existing) => Some(existing.person),
 			Err(leptoskit_db::DbError::NotFound { .. }) => None,
+
 			Err(error) => return Err(error.into()),
 		};
 
@@ -463,6 +467,7 @@ pub(crate) async fn import(
 				report.unchanged += 1;
 				continue;
 			}
+
 			Some(_) => {
 				report.skipped.push(crate::push::SkippedImport {
 					index,
@@ -1058,6 +1063,7 @@ pub async fn round(cx: &rpc::JobCx, send_key: &str, round: u32, push: &Push) -> 
 	// this send skips, and says why in the send's status.
 	if push.paused.get() {
 		skip_all(cx.db(), send_key, DeliveryReason::Paused).await?;
+
 		return Ok(());
 	}
 
@@ -1065,6 +1071,7 @@ pub async fn round(cx: &rpc::JobCx, send_key: &str, round: u32, push: &Push) -> 
 		// Nothing is configured: every delivery of this send skips,
 		// loudly and visibly in the send's status.
 		skip_all(cx.db(), send_key, DeliveryReason::TransportUnavailable).await?;
+
 		return Ok(());
 	};
 
@@ -1148,6 +1155,7 @@ async fn due_page(
 				if let Some(after) = after {
 					condition = condition & delivery.id.gt(after);
 				}
+
 				condition
 			})
 			.order_by(|delivery| delivery.id.asc())
@@ -1268,6 +1276,7 @@ async fn next_round(
 			.and_then(|delivery| delivery.next_attempt_at)
 	};
 	let poll = now + chrono::Duration::seconds(FANOUT_POLL_SECS);
+
 	let at = match (waiting, fanning) {
 		(Some(at), true) => Some(at.min(poll)),
 		(None, true) => Some(poll),
@@ -1401,6 +1410,7 @@ async fn attempt(
 		Ok(endpoint) if endpoint.generation != delivery.generation => {
 			return Ok(Outcome::WaitUntil(now));
 		}
+
 		Ok(endpoint) if endpoint.invalidated_at.is_none() => endpoint,
 		Ok(_) => {
 			return Ok(Outcome::Ended {
@@ -1414,6 +1424,7 @@ async fn attempt(
 				invalidate: false,
 			});
 		}
+
 		Err(error) => return Err(error.into()),
 	};
 
@@ -1432,6 +1443,7 @@ async fn attempt(
 				invalidate: false,
 			});
 		}
+
 		Err(error) => return Err(error.into()),
 	};
 
@@ -1554,6 +1566,7 @@ async fn attempt(
 			options
 		}
 	};
+
 	let badge = match options.badge {
 		Some(crate::options::BadgeSetting::Unread) => {
 			u32::try_from(unread_for(db, delivery.person).await?).ok()
@@ -1642,9 +1655,11 @@ async fn write_outcome(db: &Db, delivery: &PushDelivery, outcome: Outcome) -> rp
 		.set(|row| row.generation, delivery.generation)
 		.run(&tx)
 		.await?;
+
 	if matched != 0 {
 		apply_outcome(&tx, delivery, outcome).await?;
 	}
+
 	tx.commit().await?;
 	Ok(())
 }
@@ -1779,6 +1794,7 @@ async fn apply_outcome(
 				),
 				Err(reason) => (DeliveryState::Rejected, Some(reason), None, Some(now)),
 			};
+
 			PushDelivery::update()
 				.filter(still_queued)
 				.set(|row| row.state, state.as_str())
@@ -1942,6 +1958,7 @@ fn retry_time(
 	delay: std::time::Duration,
 ) -> Result<leptoskit_db::Timestamp, DeliveryReason> {
 	let deadline = delivery_deadline(visible, expiry)?;
+
 	if deadline <= now {
 		return Err(if expiry.is_some_and(|expiry| expiry <= now) {
 			DeliveryReason::Expired
@@ -1949,6 +1966,7 @@ fn retry_time(
 			DeliveryReason::HorizonExceeded
 		});
 	}
+
 	let delay = chrono::Duration::from_std(delay).map_err(|_| DeliveryReason::RetryOverflow)?;
 	let at = now
 		.checked_add_signed(delay)
@@ -2127,6 +2145,7 @@ mod retry_tests {
 			retry_time(now, now, Some(now), delay),
 			Err(DeliveryReason::Expired)
 		);
+
 		assert_eq!(
 			retry_time(now, now, None, Duration::MAX),
 			Err(DeliveryReason::RetryOverflow)

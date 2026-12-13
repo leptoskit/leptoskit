@@ -96,6 +96,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 			let mut rt = self.runtime.lock();
 			std::mem::take(&mut rt.sources)
 		};
+
 		for source in old_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
@@ -119,6 +120,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 					true
 				} else {
 					let mut rt = self.runtime.lock();
+
 					if rt.state == EffectState::Dirty {
 						true
 					} else {
@@ -180,9 +182,11 @@ impl<T> Drop for EffectInner<T> {
 	fn drop(&mut self) {
 		let rt = self.runtime.get_mut();
 		let old_sources = std::mem::take(&mut rt.sources);
+
 		for source in old_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
+
 		if let Some(owner) = rt.child_owner.take() {
 			owner.cleanup();
 		}
@@ -213,6 +217,7 @@ impl<T: Send + Sync + 'static> ReactiveNode for EffectInner<T> {
 				true
 			}
 		};
+
 		if should_queue {
 			graph::schedule_effect(
 				Weak::clone(&self.self_weak) as Weak<dyn ScheduledEffect>,
@@ -234,6 +239,7 @@ impl<T: Send + Sync + 'static> ReactiveNode for EffectInner<T> {
 				true
 			}
 		};
+
 		if should_queue {
 			graph::schedule_effect(
 				Weak::clone(&self.self_weak) as Weak<dyn ScheduledEffect>,
@@ -252,6 +258,7 @@ impl<T: Send + Sync + 'static> ReactiveNode for EffectInner<T> {
 impl<T: Send + Sync + 'static> Subscriber for EffectInner<T> {
 	fn add_source(&self, source: AnySource) {
 		let mut rt = self.runtime.lock();
+
 		if !rt.sources.iter().any(|existing| existing == &source) {
 			rt.sources.push(source);
 		}
@@ -310,10 +317,12 @@ impl<T: Send + Sync + 'static> Effect<T> {
 			if !shared.is_browser() {
 				return Self::create_inert(NodeKind::Effect, loc, fun);
 			}
+
 			if shared.is_hydrating() {
 				return Self::create_deferred(NodeKind::Effect, false, loc, fun);
 			}
 		}
+
 		Self::create(NodeKind::Effect, false, loc, fun)
 	}
 

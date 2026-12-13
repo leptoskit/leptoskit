@@ -290,6 +290,7 @@ impl Pool {
 						self.texts.push(text);
 					}
 				}
+
 				NativeKind::View if self.views.len() < POOL_LIMIT => self.views.push(frame),
 				_ => {}
 			}
@@ -515,6 +516,7 @@ impl GtkBackend {
 		if gtk::minor_version() >= 22 {
 			let state = Rc::clone(&self.state);
 			let once = Rc::new(Cell::new(false));
+
 			let schedule = move || {
 				if once.replace(true) {
 					return;
@@ -989,6 +991,7 @@ impl NativeBackend for GtkBackend {
 		let scrolled = scroll_to_offsets(&mut self.state.borrow_mut());
 		sync_hosts(&mut self.state.borrow_mut());
 		self.refresh();
+
 		drop(guard);
 		self.report_scrolls(scrolled);
 		self.focus_requested(focus);
@@ -1218,6 +1221,7 @@ impl NativeBackend for GtkBackend {
 		if widget.overlay.is_some() {
 			drop(state);
 			self.refresh_if_unbatched();
+
 			return;
 		}
 
@@ -1244,6 +1248,7 @@ impl NativeBackend for GtkBackend {
 		let frame = widget.frame.clone();
 		let rect = widget.rect;
 		let overlay = widget.overlay.is_some();
+
 		let Some(siblings) = state.widgets.get(&parent).map(|parent| &parent.children) else {
 			return;
 		};
@@ -1263,6 +1268,7 @@ impl NativeBackend for GtkBackend {
 				})
 				.count()
 		};
+
 		let Some(parent) = state.widgets.get_mut(&parent) else {
 			return;
 		};
@@ -1347,6 +1353,7 @@ impl NativeBackend for GtkBackend {
 				if !self.applying {
 					self.pool.settle();
 				}
+
 			// A frame still in a tree would draw and take input until GTK
 			// dropped it; one out of every tree does neither.
 			} else if !left_in_parent && widget.frame.parent().is_some() {
@@ -1461,6 +1468,7 @@ fn plan(state: &State, id: NodeId) -> Plan {
 					viewport: graphene::Size::new(widget.rect.width(), widget.rect.height()),
 				}
 			}
+
 			_ => Plan::Hide,
 		};
 	}
@@ -1525,6 +1533,7 @@ fn refresh_overlays(shared: &Rc<RefCell<State>>) {
 			};
 			(plan(&state, id), overlay, widget.frame.clone())
 		};
+
 		let opened = match plan {
 			Plan::Hide => {
 				overlay.hide();
@@ -1852,6 +1861,7 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 	) {
 		widget.frame.set_overflow(gtk::Overflow::Hidden);
 	}
+
 	if !widget.styled.get() && needs_stylesheet(widget.kind, props) {
 		widget
 			.control
@@ -2121,10 +2131,12 @@ fn configure_text_view(view: &gtk::TextView, props: &NativeProps) {
 		TextAlign::Center => gtk::Justification::Center,
 		TextAlign::End => gtk::Justification::Right,
 	});
+
 	// A read-only field refuses edits but stays selectable and copyable.
 	view.set_editable(props.read_only != Some(true));
 
 	let mut hints = gtk::InputHints::NONE;
+
 	match props.capitalize {
 		Some(Capitalize::Words) => hints |= gtk::InputHints::UPPERCASE_WORDS,
 		Some(Capitalize::Sentences) => hints |= gtk::InputHints::UPPERCASE_SENTENCES,
@@ -2236,6 +2248,7 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 			)
 			| None => gtk::InputPurpose::FreeForm,
 		};
+
 		entry.set_input_purpose(purpose);
 	}
 
@@ -2251,6 +2264,7 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 
 	// Capitalization and spelling hints, combined into the input hints.
 	let mut hints = gtk::InputHints::NONE;
+
 	match props.capitalize {
 		Some(Capitalize::Words) => hints |= gtk::InputHints::UPPERCASE_WORDS,
 		Some(Capitalize::Sentences) => hints |= gtk::InputHints::UPPERCASE_SENTENCES,
@@ -2766,6 +2780,7 @@ fn arm_timer(state: &Rc<RefCell<State>>, decision: PointerDecision, now: u64) {
 fn pointer_sample(event: &gdk::Event) -> Option<PointerSample> {
 	let phase = phase_of(event.event_type())?;
 	let (x, y) = event.position()?;
+
 	let kind = match event.event_type() {
 		gdk::EventType::TouchBegin
 		| gdk::EventType::TouchUpdate
@@ -2773,6 +2788,7 @@ fn pointer_sample(event: &gdk::Event) -> Option<PointerSample> {
 		| gdk::EventType::TouchCancel => PointerKind::Touch,
 		_ => PointerKind::Mouse,
 	};
+
 	let id = 1;
 	Some(PointerSample::new(id, phase, x as f32, y as f32, u64::from(event.time())).kind(kind))
 }
@@ -2804,6 +2820,7 @@ mod phase_tests {
 		assert_eq!(phase_of(EventType::TouchEnd), Some(PointerPhase::Up));
 		assert_eq!(phase_of(EventType::TouchCancel), Some(PointerPhase::Cancel));
 		assert_eq!(phase_of(EventType::GrabBroken), Some(PointerPhase::Cancel));
+
 		assert_eq!(phase_of(EventType::Delete), None);
 	}
 }
@@ -2949,6 +2966,7 @@ mod gtk_tests {
 		assert!((reused.opacity() - 1.0).abs() < f64::EPSILON);
 		assert!(reused.is_visible());
 		assert!(reused.is_sensitive());
+
 		assert!(
 			!reused
 				.css_classes()
@@ -3138,6 +3156,7 @@ mod gtk_tests {
 			.and_downcast::<gtk::ScrolledWindow>()
 			.expect("a scroll view is a scrolled window");
 		let adjustment = scrolled.vadjustment();
+
 		let context = gtk::glib::MainContext::default();
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 

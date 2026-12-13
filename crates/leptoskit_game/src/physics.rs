@@ -393,6 +393,7 @@ pub fn step_physics(world: &mut World, dt: f32) {
 	if !dt.is_finite() || dt <= 0.0 {
 		return;
 	}
+
 	let config = world.get::<PhysicsConfig>().copied().unwrap_or_default();
 	let substeps = config.substeps.clamp(1, 8);
 	let sub_dt = dt / substeps as f32;
@@ -417,12 +418,14 @@ pub fn step_physics(world: &mut World, dt: f32) {
 		} else {
 			approx_inv_inertia(collider.shape, rb.mass)
 		};
+
 		let world_pos = tf.translation + tf.rotation * collider.offset;
 		let (aabb_min, aabb_max) = collider_aabb(world_pos, tf.rotation, collider.shape);
 		let idx = scratch.bodies.len();
 		if matches!(collider.shape, ColliderShape::Plane { .. }) {
 			scratch.planes.push(idx);
 		}
+
 		scratch.bodies.push(BodySnap {
 			entity,
 			pos: world_pos,
@@ -466,7 +469,9 @@ pub fn step_physics(world: &mut World, dt: f32) {
 				snap.lin_vel += config.gravity * g_scale * sub_dt;
 				snap.lin_vel *= (1.0 - lin_damp * sub_dt).clamp(0.0, 1.0);
 				snap.ang_vel *= (1.0 - ang_damp * sub_dt).clamp(0.0, 1.0);
+
 				snap.pos += snap.lin_vel * sub_dt;
+
 				if !snap.lock_rotation && snap.ang_vel.length_squared() > 1.0e-10 {
 					let omega = snap.ang_vel;
 					let dq = Quat::from_xyzw(omega.x, omega.y, omega.z, 0.0) * snap.rot;
@@ -478,6 +483,7 @@ pub fn step_physics(world: &mut World, dt: f32) {
 					);
 					snap.rot = next.normalize();
 				}
+
 				let (min, max) = collider_aabb(snap.pos, snap.rot, snap.collider.shape);
 				snap.aabb_min = min;
 				snap.aabb_max = max;
@@ -488,19 +494,24 @@ pub fn step_physics(world: &mut World, dt: f32) {
 		for cell in scratch.grid.values_mut() {
 			cell.clear();
 		}
+
 		scratch.pairs.clear();
+
 		for (idx, snap) in scratch.bodies.iter().enumerate() {
 			if matches!(snap.collider.shape, ColliderShape::Plane { .. }) {
 				continue;
 			}
+
 			let min_c = (snap.aabb_min * cell_inv).floor();
 			let max_c = (snap.aabb_max * cell_inv).floor();
+
 			let min_x = (min_c.x as i32).clamp(-10_000, 10_000);
 			let min_y = (min_c.y as i32).clamp(-10_000, 10_000);
 			let min_z = (min_c.z as i32).clamp(-10_000, 10_000);
 			let max_x = (max_c.x as i32).clamp(min_x, min_x + 8);
 			let max_y = (max_c.y as i32).clamp(min_y, min_y + 8);
 			let max_z = (max_c.z as i32).clamp(min_z, min_z + 8);
+
 			for cx in min_x..=max_x {
 				for cy in min_y..=max_y {
 					for cz in min_z..=max_z {
@@ -509,6 +520,7 @@ pub fn step_physics(world: &mut World, dt: f32) {
 				}
 			}
 		}
+
 		for cell in scratch.grid.values() {
 			for i in 0..cell.len() {
 				for j in (i + 1)..cell.len() {
@@ -518,6 +530,7 @@ pub fn step_physics(world: &mut World, dt: f32) {
 				}
 			}
 		}
+
 		// Add infinite planes against every non-plane body.
 		for &plane_idx in &scratch.planes {
 			for body_idx in 0..scratch.bodies.len() {
@@ -535,15 +548,19 @@ pub fn step_physics(world: &mut World, dt: f32) {
 
 		// 3. Narrowphase contact generation.
 		scratch.contacts.clear();
+
 		for &(idx_a, idx_b) in &scratch.pairs {
 			let body_a = scratch.bodies[idx_a];
 			let body_b = scratch.bodies[idx_b];
+
 			if body_a.inv_mass == 0.0 && body_b.inv_mass == 0.0 {
 				continue;
 			}
+
 			if !body_a.collider.interacts_with(&body_b.collider) {
 				continue;
 			}
+
 			if !aabb_overlaps(
 				body_a.aabb_min,
 				body_a.aabb_max,
@@ -552,6 +569,7 @@ pub fn step_physics(world: &mut World, dt: f32) {
 			) {
 				continue;
 			}
+
 			if let Some((point, normal, penetration)) = narrowphase(&body_a, &body_b) {
 				let is_sensor = body_a.collider.is_sensor || body_b.collider.is_sensor;
 				scratch.contacts.push(Contact {
@@ -562,6 +580,7 @@ pub fn step_physics(world: &mut World, dt: f32) {
 					penetration,
 					is_sensor,
 				});
+
 				if step_idx == 0 {
 					emitted_events.push(CollisionEvent {
 						entity_a: body_a.entity,
@@ -577,12 +596,15 @@ pub fn step_physics(world: &mut World, dt: f32) {
 
 		// 4. Sequential impulse velocity resolution.
 		let iters = config.solver_iterations.clamp(1, 32);
+
 		for _ in 0..iters {
 			for contact_idx in 0..scratch.contacts.len() {
 				let c = scratch.contacts[contact_idx];
+
 				if c.is_sensor {
 					continue;
 				}
+
 				resolve_contact_velocity(&mut scratch.bodies, &c);
 			}
 		}
@@ -590,9 +612,11 @@ pub fn step_physics(world: &mut World, dt: f32) {
 		// 5. Baumgarte positional projection to remove overlap.
 		for contact_idx in 0..scratch.contacts.len() {
 			let c = scratch.contacts[contact_idx];
+
 			if c.is_sensor {
 				continue;
 			}
+
 			resolve_contact_position(&mut scratch.bodies, &c);
 		}
 	}
@@ -604,6 +628,7 @@ pub fn step_physics(world: &mut World, dt: f32) {
 				tf.rotation = snap.rot;
 				tf.translation = snap.pos - snap.rot * snap.collider.offset;
 			}
+
 			if let Some(rb) = world.get_component_mut::<RigidBody>(snap.entity) {
 				rb.linear_velocity = snap.lin_vel;
 				rb.angular_velocity = snap.ang_vel;
@@ -622,6 +647,7 @@ fn resolve_contact_velocity(bodies: &mut [BodySnap], contact: &Contact) {
 	let body_a = bodies[contact.idx_a];
 	let body_b = bodies[contact.idx_b];
 	let inv_mass_sum = body_a.inv_mass + body_b.inv_mass;
+
 	if inv_mass_sum <= 0.0 {
 		return;
 	}
@@ -632,6 +658,7 @@ fn resolve_contact_velocity(bodies: &mut [BodySnap], contact: &Contact) {
 	let vel_b = body_b.lin_vel + body_b.ang_vel.cross(rb);
 	let rel_vel = vel_b - vel_a;
 	let vel_along_normal = rel_vel.dot(contact.normal);
+
 	if vel_along_normal > 0.0 {
 		return;
 	}
@@ -641,22 +668,27 @@ fn resolve_contact_velocity(bodies: &mut [BodySnap], contact: &Contact) {
 	} else {
 		0.0
 	};
+
 	let norm_cross_first = ra.cross(contact.normal);
 	let norm_cross_second = rb.cross(contact.normal);
 	let denom = inv_mass_sum
 		+ norm_cross_first.length_squared() * body_a.inv_inertia
 		+ norm_cross_second.length_squared() * body_b.inv_inertia;
+
 	if denom <= 1.0e-8 {
 		return;
 	}
+
 	let j_n = -(1.0 + restitution) * vel_along_normal / denom;
 	let impulse_n = contact.normal * j_n;
 
 	bodies[contact.idx_a].lin_vel -= impulse_n * body_a.inv_mass;
 	bodies[contact.idx_b].lin_vel += impulse_n * body_b.inv_mass;
+
 	if body_a.inv_inertia > 0.0 {
 		bodies[contact.idx_a].ang_vel -= ra.cross(impulse_n) * body_a.inv_inertia;
 	}
+
 	if body_b.inv_inertia > 0.0 {
 		bodies[contact.idx_b].ang_vel += rb.cross(impulse_n) * body_b.inv_inertia;
 	}
@@ -667,22 +699,27 @@ fn resolve_contact_velocity(bodies: &mut [BodySnap], contact: &Contact) {
 	let rel_after = (updated_b.lin_vel + updated_b.ang_vel.cross(rb))
 		- (updated_a.lin_vel + updated_a.ang_vel.cross(ra));
 	let tangent_vec = rel_after - contact.normal * rel_after.dot(contact.normal);
+
 	if tangent_vec.length_squared() > 1.0e-8 {
 		let tangent = tangent_vec.normalize();
 		let tan_cross_first = ra.cross(tangent);
+
 		let tan_cross_second = rb.cross(tangent);
 		let denom_t = inv_mass_sum
 			+ tan_cross_first.length_squared() * updated_a.inv_inertia
 			+ tan_cross_second.length_squared() * updated_b.inv_inertia;
+
 		if denom_t > 1.0e-8 {
 			let mu = (updated_a.friction * updated_b.friction).sqrt();
 			let j_t = (-rel_after.dot(tangent) / denom_t).clamp(-j_n * mu, j_n * mu);
 			let impulse_t = tangent * j_t;
 			bodies[contact.idx_a].lin_vel -= impulse_t * updated_a.inv_mass;
 			bodies[contact.idx_b].lin_vel += impulse_t * updated_b.inv_mass;
+
 			if updated_a.inv_inertia > 0.0 {
 				bodies[contact.idx_a].ang_vel -= ra.cross(impulse_t) * updated_a.inv_inertia;
 			}
+
 			if updated_b.inv_inertia > 0.0 {
 				bodies[contact.idx_b].ang_vel += rb.cross(impulse_t) * updated_b.inv_inertia;
 			}
@@ -696,13 +733,17 @@ fn resolve_contact_position(bodies: &mut [BodySnap], contact: &Contact) {
 	let inv_a = bodies[contact.idx_a].inv_mass;
 	let inv_b = bodies[contact.idx_b].inv_mass;
 	let sum = inv_a + inv_b;
+
 	if sum <= 0.0 {
 		return;
 	}
+
 	let depth = (contact.penetration - SLOP).max(0.0);
+
 	if depth <= 0.0 {
 		return;
 	}
+
 	let corr = contact.normal * (depth * PERCENT / sum);
 	bodies[contact.idx_a].pos -= corr * inv_a;
 	bodies[contact.idx_b].pos += corr * inv_b;
@@ -724,6 +765,7 @@ fn approx_inv_inertia(shape: ColliderShape, mass: f32) -> f32 {
 		}
 		ColliderShape::Plane { .. } => return 0.0,
 	};
+
 	1.0 / inertia.max(1.0e-4)
 }
 
@@ -765,6 +807,7 @@ fn aabb_overlaps(min_a: Vec3, max_a: Vec3, min_b: Vec3, max_b: Vec3) -> bool {
 /// Returns `(contact_point, normal_a_to_b, penetration)` if `a` and `b` overlap.
 fn narrowphase(a: &BodySnap, b: &BodySnap) -> Option<(Vec3, Vec3, f32)> {
 	use ColliderShape as S;
+
 	match (a.collider.shape, b.collider.shape) {
 		(S::Sphere { radius: ra }, S::Sphere { radius: rb }) => sphere_sphere(a.pos, ra, b.pos, rb),
 		(S::Sphere { radius }, S::Box { half_extents }) => {
@@ -863,12 +906,15 @@ fn sphere_sphere(pos_a: Vec3, ra: f32, pos_b: Vec3, rb: f32) -> Option<(Vec3, Ve
 	let delta = pos_b - pos_a;
 	let dist_sq = delta.length_squared();
 	let rad_sum = ra + rb;
+
 	if dist_sq >= rad_sum * rad_sum {
 		return None;
 	}
+
 	let dist = dist_sq.sqrt();
 	let normal = if dist > 1.0e-6 { delta / dist } else { Vec3::Y };
 	let pen = rad_sum - dist;
+
 	let point = pos_a + normal * (ra - pen * 0.5);
 	Some((point, normal, pen))
 }
@@ -884,9 +930,11 @@ fn sphere_box(
 	let clamped = local.clamp(-half, half);
 	let diff = local - clamped;
 	let dist_sq = diff.length_squared();
+
 	if dist_sq >= radius * radius {
 		return None;
 	}
+
 	if dist_sq > 1.0e-10 {
 		let dist = dist_sq.sqrt();
 		let local_n = -diff / dist; // from sphere toward box
@@ -896,6 +944,7 @@ fn sphere_box(
 	} else {
 		// Sphere center is inside box: push out along nearest face.
 		let dists = half - local.abs();
+
 		let (axis, min_d) = if dists.x <= dists.y && dists.x <= dists.z {
 			(Vec3::X * if local.x >= 0.0 { -1.0 } else { 1.0 }, dists.x)
 		} else if dists.y <= dists.z {
@@ -903,6 +952,7 @@ fn sphere_box(
 		} else {
 			(Vec3::Z * if local.z >= 0.0 { -1.0 } else { 1.0 }, dists.z)
 		};
+
 		let normal = (box_rot * axis).normalize();
 		Some((sphere_pos, normal, radius + min_d))
 	}
@@ -917,9 +967,11 @@ fn sphere_plane(
 ) -> Option<(Vec3, Vec3, f32)> {
 	let n = plane_n.normalize_or(Vec3::Y);
 	let signed = sphere_pos.dot(n) - plane_off;
+
 	if signed >= radius {
 		return None;
 	}
+
 	let pen = radius - signed;
 	let point = sphere_pos - n * signed;
 	Some((point, n, pen))
@@ -940,9 +992,11 @@ fn box_plane(
 	let extent = half.x * ax.dot(n).abs() + half.y * ay.dot(n).abs() + half.z * az.dot(n).abs();
 	let center_dist = box_pos.dot(n) - plane_off;
 	let min_dist = center_dist - extent;
+
 	if min_dist >= 0.0 {
 		return None;
 	}
+
 	// Deepest vertex in direction `-n`.
 	let deepest = box_pos
 		- ax * (half.x * ax.dot(n).signum())
@@ -964,9 +1018,11 @@ fn capsule_plane(
 	let d0 = p0.dot(n) - plane_off;
 	let d1 = p1.dot(n) - plane_off;
 	let (deepest, dist) = if d0 <= d1 { (p0, d0) } else { (p1, d1) };
+
 	if dist >= radius {
 		return None;
 	}
+
 	Some((deepest - n * dist, n, radius - dist))
 }
 
@@ -983,6 +1039,7 @@ fn capsule_box(
 	// Sample endpoints and midpoint + closest point to box center; keep deepest contact.
 	let c_box = closest_point_on_segment(p0, p1, box_pos);
 	let mut best: Option<(Vec3, Vec3, f32)> = None;
+
 	for sample in [p0, p1, c_box, (p0 + p1) * 0.5] {
 		if let Some(hit) = sphere_box(sample, radius, box_pos, box_rot, half)
 			&& best.is_none_or(|b| hit.2 > b.2)
@@ -990,6 +1047,7 @@ fn capsule_box(
 			best = Some(hit);
 		}
 	}
+
 	best
 }
 
@@ -1018,6 +1076,7 @@ fn box_box_sat(
 	candidates[0..3].copy_from_slice(&axes_a);
 	candidates[3..6].copy_from_slice(&axes_b);
 	let mut cursor = 6;
+
 	for ax in &axes_a {
 		for bx in &axes_b {
 			candidates[cursor] = ax.cross(*bx);
@@ -1027,20 +1086,27 @@ fn box_box_sat(
 
 	for raw_axis in candidates {
 		let len_sq = raw_axis.length_squared();
+
 		if len_sq < 1.0e-6 {
 			continue;
 		}
+
 		let mut axis = raw_axis * len_sq.sqrt().recip();
+
 		if delta.dot(axis) < 0.0 {
 			axis = -axis;
 		}
+
 		let ra = project(axis, &axes_a, ext_a);
 		let rb = project(axis, &axes_b, ext_b);
+
 		let dist = delta.dot(axis).abs();
 		let pen = ra + rb - dist;
+
 		if pen <= 0.0 {
 			return None;
 		}
+
 		if pen < min_pen {
 			min_pen = pen;
 			best_axis = axis;
@@ -1050,6 +1116,7 @@ fn box_box_sat(
 	if !min_pen.is_finite() {
 		return None;
 	}
+
 	let point = (pos_a + pos_b) * 0.5;
 	Some((point, best_axis, min_pen))
 }
@@ -1064,9 +1131,11 @@ fn capsule_segment(pos: Vec3, rot: Quat, half_height: f32) -> (Vec3, Vec3) {
 fn closest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
 	let ab = b - a;
 	let denom = ab.length_squared();
+
 	if denom <= 1.0e-8 {
 		return a;
 	}
+
 	let t = ((p - a).dot(ab) / denom).clamp(0.0, 1.0);
 	a + ab * t
 }
@@ -1084,6 +1153,7 @@ fn closest_points_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec
 		(0.0, (proj_second / len_b).clamp(0.0, 1.0))
 	} else {
 		let proj_first = da.dot(diff);
+
 		if len_b <= 1.0e-8 {
 			((-proj_first / len_a).clamp(0.0, 1.0), 0.0)
 		} else {
@@ -1094,7 +1164,9 @@ fn closest_points_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec
 			} else {
 				0.0
 			};
+
 			let mut t_val = (dot_ab * s_val + proj_second) / len_b;
+
 			if t_val < 0.0 {
 				t_val = 0.0;
 				s_val = (-proj_first / len_a).clamp(0.0, 1.0);
@@ -1102,9 +1174,11 @@ fn closest_points_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec
 				t_val = 1.0;
 				s_val = ((dot_ab - proj_first) / len_a).clamp(0.0, 1.0);
 			}
+
 			(s_val, t_val)
 		}
 	};
+
 	(a0 + da * frac_a, b0 + db * frac_b)
 }
 
@@ -1126,6 +1200,7 @@ pub fn physics_raycast(
 		if (col.layer & layer_mask) == 0 {
 			return;
 		}
+
 		let pos = tf.translation + tf.rotation * col.offset;
 		if let Some((t, normal)) = ray_vs_shape(origin, dir, max_t, pos, tf.rotation, col.shape)
 			&& t < max_t
@@ -1162,6 +1237,7 @@ pub fn physics_sphere_cast(
 		if (col.layer & layer_mask) == 0 {
 			return;
 		}
+
 		let pos = tf.translation + tf.rotation * col.offset;
 		// Minkowski sum with sphere of radius `r` inflates target shapes cleanly.
 		let inflated = match col.shape {
@@ -1213,6 +1289,7 @@ fn ray_vs_shape(
 			if disc < 0.0 {
 				return None;
 			}
+
 			let t = (-b - disc.sqrt()).max(0.0);
 			if t <= max_t && (-b + disc.sqrt()) >= 0.0 {
 				let hit = origin + dir * t;
@@ -1232,6 +1309,7 @@ fn ray_vs_shape(
 				let o = lo[axis];
 				let d = ld[axis];
 				let h = half_extents[axis];
+
 				if d.abs() < 1.0e-7 {
 					if o < -h || o > h {
 						return None;
@@ -1241,22 +1319,27 @@ fn ray_vs_shape(
 					let mut t1 = (-h - o) * inv_d;
 					let mut t2 = (h - o) * inv_d;
 					let mut sign = -1.0;
+
 					if t1 > t2 {
 						std::mem::swap(&mut t1, &mut t2);
 						sign = 1.0;
 					}
+
 					if t1 > t_min {
 						t_min = t1;
 						let mut n = Vec3::ZERO;
 						n[axis] = sign;
 						hit_normal_local = n;
 					}
+
 					t_max = t_max.min(t2);
+
 					if t_min > t_max {
 						return None;
 					}
 				}
 			}
+
 			Some((t_min, (rot * hit_normal_local).normalize()))
 		}
 		ColliderShape::Plane { normal, offset } => {
@@ -1265,6 +1348,7 @@ fn ray_vs_shape(
 			if denom.abs() < 1.0e-7 {
 				return None;
 			}
+
 			let t = (offset - origin.dot(n)) / denom;
 			if t >= 0.0 && t <= max_t {
 				Some((t, if denom < 0.0 { n } else { -n }))
@@ -1288,10 +1372,13 @@ fn ray_vs_shape(
 			let quad_c = lo.x * lo.x + lo.z * lo.z - radius * radius;
 			if quad_a > 1.0e-8 {
 				let disc = quad_b * quad_b - quad_a * quad_c;
+
 				if disc >= 0.0 {
 					let hit_dist = (-quad_b - disc.sqrt()) / quad_a;
+
 					if hit_dist >= 0.0 && hit_dist <= max_t {
 						let hit_local = lo + ld * hit_dist;
+
 						if hit_local.y.abs() <= half_height {
 							let ln = Vec3::new(hit_local.x, 0.0, hit_local.z).normalize_or(Vec3::X);
 							best = Some((hit_dist, (rot * ln).normalize()));
@@ -1299,6 +1386,7 @@ fn ray_vs_shape(
 					}
 				}
 			}
+
 			// Top & bottom hemispherical caps.
 			for cap_y in [-half_height, half_height] {
 				let cap_center = pos + rot * Vec3::new(0.0, cap_y, 0.0);
@@ -1314,6 +1402,7 @@ fn ray_vs_shape(
 					best = Some((t, n));
 				}
 			}
+
 			best
 		}
 	}
@@ -1337,6 +1426,7 @@ pub fn move_character(
 		if other == entity || col.is_sensor {
 			return;
 		}
+
 		let pos = tf.translation + tf.rotation * col.offset;
 		let (aabb_min, aabb_max) = collider_aabb(pos, tf.rotation, col.shape);
 		obstacles.push(BodySnap {
@@ -1361,6 +1451,7 @@ pub fn move_character(
 		let mut hit_any = false;
 		let mut grounded = false;
 		let mut ground_normal = Vec3::Y;
+
 		for _ in 0..4 {
 			let char_snap = BodySnap {
 				entity,
@@ -1378,22 +1469,26 @@ pub fn move_character(
 				aabb_max: p + Vec3::new(ctrl.radius, ctrl.half_height + ctrl.radius, ctrl.radius),
 			};
 			let mut depenetrated = false;
+
 			for obs in &obstacles {
 				if let Some((_, normal_char_to_obs, pen)) = narrowphase(&char_snap, obs) {
 					let push = -normal_char_to_obs; // out of obstacle
 					p += push * pen;
 					hit_any = true;
 					depenetrated = true;
+
 					if push.y >= min_ground_dot {
 						grounded = true;
 						ground_normal = push;
 					}
 				}
 			}
+
 			if !depenetrated {
 				break;
 			}
 		}
+
 		(p, grounded, ground_normal, hit_any)
 	};
 
@@ -1406,6 +1501,7 @@ pub fn move_character(
 	// If horizontal progress was blocked by a low step, try lifting by step_height,
 	// moving horizontally, then snapping back down onto the ledge.
 	let direct_horiz = Vec3::new(final_pos.x - start_pos.x, 0.0, final_pos.z - start_pos.z);
+
 	if hit_direct
 		&& ctrl.step_height > 0.01
 		&& horiz.length_squared() > 1.0e-6
@@ -1414,12 +1510,15 @@ pub fn move_character(
 		let lifted = start_pos + Vec3::Y * ctrl.step_height + horiz;
 		let (step_pos, _, _, _) = resolve_pos(lifted);
 		let step_horiz = Vec3::new(step_pos.x - start_pos.x, 0.0, step_pos.z - start_pos.z);
+
 		if step_horiz.length_squared() > direct_horiz.length_squared() + 1.0e-5 {
 			// Drop down by up to step_height + small margin to land cleanly on the step.
 			let (landed, step_grounded, step_gn, _) =
 				resolve_pos(step_pos - Vec3::Y * (ctrl.step_height + 0.02));
+
 			if step_grounded {
 				final_pos = landed;
+
 				grounded = true;
 				ground_normal = step_gn;
 				stepped_up = true;
@@ -1429,9 +1528,11 @@ pub fn move_character(
 
 	ctrl.grounded = grounded;
 	ctrl.ground_normal = ground_normal;
+
 	if let Some(c) = world.get_component_mut::<CharacterController>(entity) {
 		*c = ctrl;
 	}
+
 	if let Some(tf) = world.get_component_mut::<Transform3d>(entity) {
 		tf.translation = final_pos;
 	}
@@ -1487,6 +1588,7 @@ mod tests {
 
 		let mut saw_collision = false;
 		let mut min_y = f32::INFINITY;
+
 		for _ in 0..180 {
 			app.step_fixed();
 			let y = app
@@ -1496,6 +1598,7 @@ mod tests {
 				.translation
 				.y;
 			min_y = min_y.min(y);
+
 			if app
 				.world()
 				.events::<CollisionEvent>()
@@ -1561,17 +1664,21 @@ mod tests {
 			CharacterController::default(),
 		));
 		let mut climbed = false;
+
 		for _ in 0..12 {
 			let res = move_character(&mut world, player, Vec3::new(0.15, -0.05, 0.0)).unwrap();
+
 			if res.stepped_up {
 				climbed = true;
 			}
 		}
+
 		let final_pos = world
 			.get_component::<Transform3d>(player)
 			.unwrap()
 			.translation;
 		assert!(climbed, "character must step up onto 0.25m ledge");
+
 		assert!(
 			final_pos.x > 1.5 && final_pos.y > 1.1,
 			"character must be standing atop the ledge, got {final_pos:?}"

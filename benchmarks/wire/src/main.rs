@@ -48,15 +48,19 @@ fn bench_us<F: FnMut() -> usize>(iters: usize, mut f: F) -> f64 {
 	for _ in 0..(iters / 10).max(2) {
 		black_box(f());
 	}
+
 	let mut samples = [0.0f64; 5];
 	let batch = (iters / 5).max(1);
+
 	for slot in &mut samples {
 		let start = Instant::now();
+
 		for _ in 0..batch {
 			black_box(f());
 		}
 		*slot = start.elapsed().as_secs_f64() * 1_000_000.0 / (batch as f64);
 	}
+
 	samples.sort_by(|a, b| a.total_cmp(b));
 	samples[2]
 }
@@ -79,6 +83,7 @@ fn print_table(title: &str, rows: &[Row]) {
 		"Format", "Raw (B)", "vs JSON", "Gzip (B)", "vs gz", "Br-4 (B)", "Enc (µs)", "Dec (µs)"
 	);
 	println!("{}", "-".repeat(98));
+
 	for r in rows {
 		println!(
 			"{:<26} {:>9} {:>7.2}x {:>9} {:>7.2}x {:>9} {:>10.1} {:>10.1}",
@@ -448,6 +453,7 @@ fn lk_pod_encode_notes(notes: &[NoteRow]) -> Vec<u8> {
 	out.extend_from_slice(&0u16.to_le_bytes()); // flags
 	out.extend_from_slice(&0u32.to_le_bytes()); // placeholder len
 	out.extend_from_slice(&(notes.len() as u32).to_le_bytes());
+
 	for n in notes {
 		out.extend_from_slice(&1u16.to_le_bytes()); // struct version
 		out.extend_from_slice(&n.id.to_le_bytes());
@@ -459,6 +465,7 @@ fn lk_pod_encode_notes(notes: &[NoteRow]) -> Vec<u8> {
 		out.extend_from_slice(&(n.url.len() as u32).to_le_bytes());
 		out.extend_from_slice(n.url.as_bytes());
 		out.extend_from_slice(&n.created_at_ms.to_le_bytes());
+
 		match n.edited_at_ms {
 			None => out.push(0),
 			Some(v) => {
@@ -466,21 +473,26 @@ fn lk_pod_encode_notes(notes: &[NoteRow]) -> Vec<u8> {
 				out.extend_from_slice(&v.to_le_bytes());
 			}
 		}
+
 		out.push(u8::from(n.pinned));
 		out.push(u8::from(n.starred));
+
 		let status_tag: u16 = match n.status {
 			NoteStatus::Draft => 0,
 			NoteStatus::Published => 1,
 			NoteStatus::Archived => 2,
 		};
+
 		out.extend_from_slice(&status_tag.to_le_bytes());
 		out.extend_from_slice(&n.word_count.to_le_bytes());
 		out.extend_from_slice(&(n.tags.len() as u32).to_le_bytes());
+
 		for t in &n.tags {
 			out.extend_from_slice(&(t.len() as u32).to_le_bytes());
 			out.extend_from_slice(t.as_bytes());
 		}
 	}
+
 	let body_len = (out.len() - 14) as u32;
 	out[10..14].copy_from_slice(&body_len.to_le_bytes());
 	out
@@ -494,6 +506,7 @@ fn lk_pod_encode_sensors(samples: &[SensorSample]) -> Vec<u8> {
 	out.extend_from_slice(&0u16.to_le_bytes());
 	out.extend_from_slice(&0u32.to_le_bytes());
 	out.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+
 	for s in samples {
 		out.extend_from_slice(&1u16.to_le_bytes()); // struct version
 		out.extend_from_slice(&s.ts_ms.to_le_bytes());
@@ -505,14 +518,17 @@ fn lk_pod_encode_sensors(samples: &[SensorSample]) -> Vec<u8> {
 		out.extend_from_slice(&s.skin_temp_c.to_le_bytes());
 		out.push(s.battery_pct);
 		out.push(u8::from(s.worn));
+
 		let act: u16 = match s.activity {
 			Activity::Still => 0,
 			Activity::Walking => 1,
 			Activity::Running => 2,
 			Activity::Sleeping => 3,
 		};
+
 		out.extend_from_slice(&act.to_le_bytes());
 	}
+
 	let body_len = (out.len() - 14) as u32;
 	out[10..14].copy_from_slice(&body_len.to_le_bytes());
 	out
@@ -835,6 +851,7 @@ fn main() {
 			} else {
 				None
 			},
+
 			pinned: i < 3,
 			starred: i % 12 == 0,
 			status: match i % 10 {
@@ -842,6 +859,7 @@ fn main() {
 				9 => NoteStatus::Archived,
 				_ => NoteStatus::Published,
 			},
+
 			word_count: 180 + ((i * 37) % 900) as u32,
 			tags: vec![
 				tag_pool[(i as usize) % tag_pool.len()].to_owned(),
@@ -867,6 +885,7 @@ fn main() {
 					NoteStatus::Published => 1,
 					NoteStatus::Archived => 2,
 				},
+
 				word_count: n.word_count,
 				tags: n.tags.clone(),
 			})
@@ -950,6 +969,7 @@ fn main() {
 			} else {
 				None
 			},
+
 			edited: i % 15 == 0,
 			body: format!(
 				"Hey team, update #{i}: binary wire format reduced payload dramatically!"
@@ -1034,6 +1054,7 @@ fn main() {
 			.map(|i| ((i.wrapping_mul(31) ^ (i >> 3)) & 0xFF) as u8)
 			.collect(),
 	};
+
 	let pb_media = PbMediaBundle {
 		id: media.id,
 		mime: media.mime.clone(),
@@ -1082,6 +1103,7 @@ fn main() {
 			} else {
 				None
 			},
+
 			utm_source: None,
 			utm_medium: None,
 			utm_campaign: None,
@@ -1091,6 +1113,7 @@ fn main() {
 			} else {
 				None
 			},
+
 			error_code: None,
 			experiment: if i % 8 == 0 {
 				Some("wire_v1".into())

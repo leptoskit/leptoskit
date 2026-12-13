@@ -36,6 +36,7 @@ const MAX_NAME_BYTES: usize = 200;
 
 fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
 	let mut name = None;
+
 	for attribute in input
 		.attrs
 		.iter()
@@ -69,18 +70,21 @@ fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
 			 with `#[event(name = \"...\")]`",
 		));
 	}
+
 	if !input.generics.params.is_empty() {
 		return Err(syn::Error::new_spanned(
 			&input.generics,
 			"an event can't be generic: its schema must be the same every time it's sent",
 		));
 	}
+
 	let syn::Data::Struct(data) = &input.data else {
 		return Err(syn::Error::new_spanned(
 			ident,
 			"an event is a struct with named fields, one per property",
 		));
 	};
+
 	let fields: Vec<_> = match &data.fields {
 		syn::Fields::Named(fields) => fields.named.iter().collect(),
 		syn::Fields::Unit => Vec::new(),
@@ -155,10 +159,12 @@ fn schema_id(name: &str, names: &[String], types: &[String]) -> u64 {
 		}
 	};
 	eat(name);
+
 	for (name, ty) in names.iter().zip(types) {
 		eat(name);
 		eat(ty);
 	}
+
 	hash
 }
 

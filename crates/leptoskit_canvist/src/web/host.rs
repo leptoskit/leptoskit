@@ -232,6 +232,7 @@ impl Host {
 		let spacer = create("div", "")?;
 		let label = label_of(container);
 		let mirror = Mirror::new(&document, &label);
+
 		let mut theme = ThemeReader::new(&document);
 		let first_theme = theme
 			.read(&window, &document, container)
@@ -329,6 +330,7 @@ impl Host {
 		self.snap_to_device();
 		self.apply_name();
 		self.apply_options();
+
 		self.render();
 		// Not before first paint: a long document takes a moment to copy.
 		self.schedule_mirror();
@@ -812,6 +814,7 @@ impl Host {
 				used = Some(editor.take_used_fonts());
 				frame
 			});
+
 			let frame = match frame {
 				Some(Ok(frame)) => frame,
 				Some(Err(error)) => {
@@ -820,6 +823,7 @@ impl Host {
 				}
 				None => return,
 			};
+
 			let height_changed =
 				frame.height.to_bits() != self.height.replace(frame.height).to_bits();
 
@@ -853,6 +857,7 @@ impl Host {
 			Scroller::Own => f64::from(self.container.client_height()),
 			Scroller::Page => inner_height(&self.window),
 		};
+
 		let document_height = f64::from(self.height.get());
 		let height = document_height.min(visible).max(0.0);
 		#[allow(clippy::float_cmp, reason = "an unchanged height is the same number")]
@@ -897,6 +902,7 @@ impl Host {
 			} else {
 				Scroller::Page
 			},
+
 			padding_top: style
 				.as_ref()
 				.map_or(0.0, |style| dom::pixels(style, "padding-top")),
@@ -907,6 +913,7 @@ impl Host {
 	fn viewport_top(&self, geometry: Geometry) -> f64 {
 		let canvas = self.canvas.get_bounding_client_rect();
 		let container = self.container.get_bounding_client_rect();
+
 		let scrolled = match geometry.scroller {
 			Scroller::Own => f64::from(self.container.scroll_top()),
 			Scroller::Page => 0.0,
@@ -1005,6 +1012,7 @@ impl Host {
 			- container.left()
 			- f64::from(self.container.client_left())
 			+ f64::from(self.container.scroll_left());
+
 		let top = canvas.top() + f64::from(caret.y)
 			- top - container.top()
 			- f64::from(self.container.client_top())

@@ -145,6 +145,7 @@ pub fn Font(
 		.unwrap_or("sans-serif")
 		.trim();
 	let first_fallback_escaped = escape_css_string(first_fallback);
+
 	let src = match web_font {
 		Some(wf) => {
 			let safe_url = sanitize_url(&wf.url);
@@ -156,6 +157,7 @@ pub fn Font(
 		}
 		None => String::new(),
 	};
+
 	let css = format!(
 		"@font-face{{font-family:'{family}';font-style:{style};font-weight:{weight};mso-font-alt:'\
 		 {first_fallback_escaped}';{src}}}*{{font-family:'{family}',{fallback_raw};}}"
@@ -204,9 +206,11 @@ pub fn Preview(text: impl AsRef<str>) -> Element {
 		.style("max-width", "0")
 		.style("mso-hide", "all")
 		.child(clipped);
+
 	if !padding.is_empty() {
 		el = el.child(Element::new("div").child(padding));
 	}
+
 	el.skip_in_text()
 }
 
@@ -286,9 +290,11 @@ pub fn Column() -> Element {
 pub fn Heading(text: impl Into<String>) -> Element {
 	let text = text.into();
 	let mut el = Element::new("h1");
+
 	if !text.is_empty() {
 		el = el.child(text);
 	}
+
 	el
 }
 
@@ -300,9 +306,11 @@ pub fn Heading(text: impl Into<String>) -> Element {
 pub fn Text(text: impl Into<String>) -> Element {
 	let text = text.into();
 	let mut el = Element::new("p").attr("data-lk-text", "true");
+
 	if !text.is_empty() {
 		el = el.child(text);
 	}
+
 	el
 }
 
@@ -330,9 +338,11 @@ pub fn Link(label: impl Into<String>, href: impl AsRef<str>) -> Element {
 		.attr("target", "_blank")
 		.attr("rel", "noopener noreferrer")
 		.attr("data-lk-link", "true");
+
 	if !label.is_empty() {
 		el = el.child(label);
 	}
+
 	el
 }
 
@@ -412,6 +422,7 @@ pub fn code_block_numbered(code: &str) -> Element {
 		.style("overflow-x", "auto")
 		.style("margin", "16px 0");
 	let mut inner = Element::new("code");
+
 	for (index, line) in code.lines().enumerate() {
 		let num = format!("{:>3}  ", index + 1);
 		inner = inner
@@ -419,6 +430,7 @@ pub fn code_block_numbered(code: &str) -> Element {
 			.child(preserve_code_spaces(line))
 			.child("\n");
 	}
+
 	block = block.child(inner);
 	block
 }
@@ -427,16 +439,21 @@ fn preserve_code_spaces(input: &str) -> String {
 	// Leading spaces on lines collapse in some email clients unless converted
 	// to non-breaking spaces.
 	let mut out = String::with_capacity(input.len());
+
 	for (index, line) in input.split('\n').enumerate() {
 		if index > 0 {
 			out.push('\n');
 		}
+
 		let leading = line.bytes().take_while(|&b| b == b' ').count();
+
 		for _ in 0..leading {
 			out.push('\u{00A0}');
 		}
+
 		out.push_str(&line[leading..]);
 	}
+
 	out
 }
 
@@ -483,9 +500,11 @@ pub fn Callout() -> Element {
 pub fn Span(text: impl Into<String>) -> Element {
 	let text = text.into();
 	let mut el = Element::new("span");
+
 	if !text.is_empty() {
 		el = el.child(text);
 	}
+
 	el
 }
 
@@ -495,9 +514,11 @@ pub fn Span(text: impl Into<String>) -> Element {
 pub fn Strong(text: impl Into<String>) -> Element {
 	let text = text.into();
 	let mut el = Element::new("strong").style("font-weight", "600");
+
 	if !text.is_empty() {
 		el = el.child(text);
 	}
+
 	el
 }
 
@@ -507,9 +528,11 @@ pub fn Strong(text: impl Into<String>) -> Element {
 pub fn Em(text: impl Into<String>) -> Element {
 	let text = text.into();
 	let mut el = Element::new("em").style("font-style", "italic");
+
 	if !text.is_empty() {
 		el = el.child(text);
 	}
+
 	el
 }
 
@@ -536,8 +559,10 @@ where
 	T: IntoNode,
 {
 	let mut out = Vec::new();
+
 	for item in nodes {
 		item.push_into(&mut out);
 	}
+
 	Node::Fragment(out)
 }

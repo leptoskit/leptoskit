@@ -94,9 +94,11 @@ impl<'a> SchemaTableRef<'a> {
 		let count = cur.read_usize()?;
 		Limits::check("max_schema_types", count, limits.max_schema_types)?;
 		let mut types = Vec::with_capacity(count.min(256));
+
 		for _ in 0..count {
 			types.push(decode_typedef_ref(cur, limits)?);
 		}
+
 		let table = Self { types };
 		table.validate_refs()?;
 		let root = u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
@@ -113,6 +115,7 @@ impl<'a> SchemaTableRef<'a> {
 				Err(Error::UnknownTypeId(id))
 			}
 		};
+
 		for def in &self.types {
 			match def {
 				TypeDefRef::FixedBytes(_) => {}
@@ -148,6 +151,7 @@ impl<'a> SchemaTableRef<'a> {
 				}
 			}
 		}
+
 		Ok(())
 	}
 
@@ -212,6 +216,7 @@ fn decode_fields_ref<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<Vec<Fi
 	let count = cur.read_usize()?;
 	Limits::check("max_fields", count, limits.max_fields)?;
 	let mut fields = Vec::with_capacity(count.min(64));
+
 	for _ in 0..count {
 		let name = cur.read_str(limits.max_string_bytes)?;
 		let ty = u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
@@ -222,11 +227,13 @@ fn decode_fields_ref<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<Vec<Fi
 			has_skips,
 		});
 	}
+
 	Ok(fields)
 }
 
 fn decode_typedef_ref<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<TypeDefRef<'a>> {
 	let tag_byte = cur.read_u8()?;
+
 	match tag_byte {
 		tag::FIXED_BYTES => {
 			let len = u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
@@ -254,6 +261,7 @@ fn decode_typedef_ref<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<TypeD
 			for _ in 0..count {
 				elems.push(u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?);
 			}
+
 			Ok(TypeDefRef::Tuple(elems))
 		}
 		tag::MAP => {
@@ -270,6 +278,7 @@ fn decode_typedef_ref<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<TypeD
 				let index = u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
 				let name = cur.read_str(limits.max_string_bytes)?;
 				let kind_tag = cur.read_u8()?;
+
 				let kind = match kind_tag {
 					0 => VariantKindRef::Unit,
 					1 => {
@@ -287,13 +296,16 @@ fn decode_typedef_ref<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<TypeD
 									.map_err(|_| Error::InvalidVarint)?,
 							);
 						}
+
 						VariantKindRef::Tuple(elems)
 					}
 					3 => VariantKindRef::Struct(decode_fields_ref(cur, limits)?),
 					other => return Err(Error::InvalidTypeTag(other)),
 				};
+
 				variants.push(VariantDefRef { index, name, kind });
 			}
+
 			Ok(TypeDefRef::Enum(variants))
 		}
 		other => Err(Error::InvalidTypeTag(other)),
@@ -344,12 +356,15 @@ impl<'a> FieldSlice<'a> {
 		if self.len() != expected.len() {
 			return false;
 		}
+
 		for (i, &exp) in expected.iter().enumerate() {
 			let (name, _, has_skips) = self.get(i);
+
 			if has_skips || name != exp {
 				return false;
 			}
 		}
+
 		true
 	}
 }
@@ -387,6 +402,7 @@ impl<'a> VariantSlice<'a> {
 					VariantKindRef::Tuple(t) => VariantKindView::Tuple(t),
 					VariantKindRef::Struct(f) => VariantKindView::Struct(FieldSlice::Ref(f)),
 				};
+
 				(vd.name, kind)
 			}),
 			Self::Owned(v) => v.get(slot).map(|vd| {
@@ -396,6 +412,7 @@ impl<'a> VariantSlice<'a> {
 					VariantKind::Tuple(t) => VariantKindView::Tuple(t),
 					VariantKind::Struct(f) => VariantKindView::Struct(FieldSlice::Owned(f)),
 				};
+
 				(vd.name.as_ref(), kind)
 			}),
 		}
@@ -473,6 +490,7 @@ impl<'a> SchemaView<'a> {
 						TypeDefRef::Struct(f) => Ok(ResolvedView::Struct(FieldSlice::Ref(f))),
 						TypeDefRef::Enum(v) => Ok(ResolvedView::Enum(VariantSlice::Ref(v))),
 					},
+
 					Self::Owned(t) => match t.resolve(id)? {
 						ResolvedType::Compound(TypeDef::FixedBytes(n)) => {
 							Ok(ResolvedView::FixedBytes(*n))
@@ -562,15 +580,19 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 	#[inline]
 	fn read_struct_mask(&mut self, fields: FieldSlice<'a>) -> Result<&'c [u8]> {
 		let mut bit_count = 0usize;
+
 		for i in 0..fields.len() {
 			let (_, fty, has_skips) = fields.get(i);
+
 			if has_skips {
 				bit_count += 1;
 			}
+
 			if SchemaView::is_bool(fty) || self.schema.option_inner(fty).is_some() {
 				bit_count += 1;
 			}
 		}
+
 		self.cur.read_slice(bit_count.div_ceil(8))
 	}
 
@@ -581,26 +603,35 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 		as_bytes: bool,
 	) -> Result<V::Value> {
 		let header = self.cur.read_uvarint()?;
+
 		if header == 0 {
 			if as_bytes {
 				return visitor.visit_bytes(&[]);
 			}
+
 			return visitor.visit_seq(U8SliceSeqAccess { slice: &[] });
 		}
+
 		let is_columnar = (header & 1) != 0;
 		let len = usize::try_from(header >> 1).map_err(|_| Error::InvalidVarint)?;
 		Limits::check("max_elements", len, self.limits.max_elements)?;
+
 		if !is_columnar {
 			if as_bytes && elem_ty == builtin::U8 {
 				let slice = self.cur.read_slice(len)?;
+
 				return visitor.visit_bytes(slice);
 			}
+
 			if elem_ty == builtin::U8 {
 				let slice = self.cur.read_slice(len)?;
+
 				return visitor.visit_seq(U8SliceSeqAccess { slice });
 			}
+
 			if elem_ty == builtin::I8 {
 				let slice = self.cur.read_slice(len)?;
+
 				return visitor.visit_seq(I8SliceSeqAccess { slice });
 			}
 			return visitor.visit_seq(DirectRowSeqAccess {
@@ -624,11 +655,14 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 				byte_len,
 				self.limits.max_uncompressed_bytes,
 			)?;
+
 			if codec == byte_codec::RAW && byte_len == len {
 				let slice = self.cur.read_slice(len)?;
+
 				if as_bytes {
 					return visitor.visit_bytes(slice);
 				}
+
 				return if elem_ty == builtin::U8 {
 					visitor.visit_seq(U8SliceSeqAccess { slice })
 				} else {
@@ -637,9 +671,11 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 			}
 			*self.cur = saved;
 			let bytes = decode_u8_col(self.cur, len, self.limits)?;
+
 			if as_bytes {
 				return visitor.visit_bytes(&bytes);
 			}
+
 			return if elem_ty == builtin::U8 {
 				visitor.visit_seq(U8SliceSeqAccess { slice: &bytes })
 			} else {
@@ -675,6 +711,7 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 		visitor: V,
 	) -> Result<V::Value> {
 		let header = self.cur.read_uvarint()?;
+
 		if header == 0 {
 			return visitor.visit_map(DirectRowMapAccess {
 				schema: self.schema,
@@ -687,9 +724,11 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 				human_readable: self.human_readable,
 			});
 		}
+
 		let is_columnar = (header & 1) != 0;
 		let len = usize::try_from(header >> 1).map_err(|_| Error::InvalidVarint)?;
 		Limits::check("max_elements", len, self.limits.max_elements)?;
+
 		if !is_columnar {
 			return visitor.visit_map(DirectRowMapAccess {
 				schema: self.schema,
@@ -702,6 +741,7 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 				human_readable: self.human_readable,
 			});
 		}
+
 		let owned = self.schema.as_owned_table();
 		let mut kcol = empty_col_for_type(&owned, key_ty, self.limits, self.depth + 1)?;
 		let mut vcol = empty_col_for_type(&owned, val_ty, self.limits, self.depth + 1)?;
@@ -745,6 +785,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 
 	fn deserialize_any<V: Visitor<'de>>(mut self, visitor: V) -> Result<V::Value> {
 		Limits::check("max_depth", self.depth, self.limits.max_depth)?;
+
 		match self.schema.resolve(self.ty)? {
 			ResolvedView::Unit => visitor.visit_unit(),
 			ResolvedView::Bool => visitor.visit_bool(self.cur.read_bool()?),
@@ -879,6 +920,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 
 	fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
 		Limits::check("max_depth", self.depth, self.limits.max_depth)?;
+
 		match self.schema.resolve(self.ty)? {
 			ResolvedView::Dyn => {
 				let dv = DynValue::decode(self.cur, self.limits, self.depth + 1)?;
@@ -922,6 +964,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		visitor: V,
 	) -> Result<V::Value> {
 		Limits::check("max_depth", self.depth, self.limits.max_depth)?;
+
 		if let ResolvedView::Struct(fields) = self.schema.resolve(self.ty)?
 			&& fields.matches_exact_order(expected_fields)
 		{
@@ -943,6 +986,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 
 	fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
 		Limits::check("max_depth", self.depth, self.limits.max_depth)?;
+
 		match self.schema.resolve(self.ty)? {
 			ResolvedView::Seq(builtin::U8) => self.visit_seq_col(builtin::U8, visitor, true),
 			ResolvedView::FixedArray {
@@ -964,6 +1008,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		visitor: V,
 	) -> Result<V::Value> {
 		Limits::check("max_depth", self.depth, self.limits.max_depth)?;
+
 		match self.schema.resolve(self.ty)? {
 			ResolvedView::Dyn => {
 				let dv = DynValue::decode(self.cur, self.limits, self.depth + 1)?;
@@ -1027,6 +1072,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 						},
 					));
 				}
+
 				let is_columnar = (header & 1) != 0;
 				let len = usize::try_from(header >> 1).map_err(|_| Error::InvalidVarint)?;
 				Limits::check("max_elements", len, self.limits.max_elements)?;
@@ -1044,6 +1090,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 						},
 					));
 				}
+
 				let owned = self.schema.as_owned_table();
 				let mut kcol = empty_col_for_type(&owned, key, self.limits, self.depth + 1)?;
 				let mut vcol = empty_col_for_type(&owned, value, self.limits, self.depth + 1)?;
@@ -1090,6 +1137,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		if self.ty == builtin::BOOL {
 			return visitor.visit_bool(self.cur.read_bool()?);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1098,6 +1146,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		if self.ty == builtin::U8 {
 			return visitor.visit_u8(self.cur.read_u8()?);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1106,6 +1155,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		if self.ty == builtin::I8 {
 			return visitor.visit_i8(self.cur.read_u8()? as i8);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1113,8 +1163,10 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 	fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
 		if self.ty == builtin::U16 {
 			let v = u16::try_from(self.cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
+
 			return visitor.visit_u16(v);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1122,8 +1174,10 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 	fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
 		if self.ty == builtin::U32 {
 			let v = u32::try_from(self.cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
+
 			return visitor.visit_u32(v);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1132,6 +1186,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		if self.ty == builtin::U64 {
 			return visitor.visit_u64(self.cur.read_uvarint()?);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1139,8 +1194,10 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 	fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
 		if self.ty == builtin::I16 {
 			let v = i16::try_from(self.cur.read_svarint()?).map_err(|_| Error::InvalidVarint)?;
+
 			return visitor.visit_i16(v);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1148,8 +1205,10 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 	fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
 		if self.ty == builtin::I32 {
 			let v = i32::try_from(self.cur.read_svarint()?).map_err(|_| Error::InvalidVarint)?;
+
 			return visitor.visit_i32(v);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1158,6 +1217,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		if self.ty == builtin::I64 {
 			return visitor.visit_i64(self.cur.read_svarint()?);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1166,6 +1226,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		if self.ty == builtin::F32 {
 			return visitor.visit_f32(self.cur.read_f32()?);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1174,6 +1235,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		if self.ty == builtin::F64 {
 			return visitor.visit_f64(self.cur.read_f64()?);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1182,6 +1244,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 		if self.ty == builtin::STR {
 			return visitor.visit_str(self.cur.read_str(self.limits.max_string_bytes)?);
 		}
+
 		self.deserialize_any(visitor)
 	}
 
@@ -1269,6 +1332,7 @@ impl<'de> de::Deserializer<'de> for AbsorbedOptionDe<'_, '_, '_> {
 		if self.is_some {
 			skip_row(self.schema, self.inner, self.cur, self.limits, self.depth)?;
 		}
+
 		visitor.visit_unit()
 	}
 
@@ -1322,15 +1386,20 @@ impl<'de> de::SeqAccess<'de> for DirectStructSeqAccess<'_, '_, '_> {
 		if self.next_field >= self.fields.len() {
 			return Ok(None);
 		}
+
 		let idx = self.next_field;
 		self.next_field += 1;
 		let (_, fty, _) = self.fields.get(idx);
+
 		if SchemaView::is_bool(fty) {
 			let b = self.next_bit();
+
 			return seed.deserialize(AbsorbedBoolDe(b)).map(Some);
 		}
+
 		if let Some(inner) = self.schema.option_inner(fty) {
 			let is_some = self.next_bit();
+
 			return seed
 				.deserialize(AbsorbedOptionDe {
 					is_some,
@@ -1343,6 +1412,7 @@ impl<'de> de::SeqAccess<'de> for DirectStructSeqAccess<'_, '_, '_> {
 				})
 				.map(Some);
 		}
+
 		seed.deserialize(DirectDeserializer {
 			schema: self.schema,
 			ty: fty,
@@ -1398,14 +1468,18 @@ impl<'de> de::MapAccess<'de> for DirectStructMapAccess<'_, '_, '_> {
 			} else {
 				CurrentField::Normal(fty)
 			};
+
 			if !present {
 				continue;
 			}
+
 			self.current = absorbed;
+
 			return seed
 				.deserialize(de::value::StrDeserializer::<Error>::new(name))
 				.map(Some);
 		}
+
 		Ok(None)
 	}
 
@@ -1454,6 +1528,7 @@ impl<'de> de::SeqAccess<'de> for DirectRowSeqAccess<'_, '_, '_> {
 		if self.remaining == 0 {
 			return Ok(None);
 		}
+
 		self.remaining -= 1;
 		seed.deserialize(DirectDeserializer {
 			schema: self.schema,
@@ -1492,6 +1567,7 @@ impl<'de> de::SeqAccess<'de> for DirectTupleAccess<'_, '_, '_> {
 		if self.idx >= self.elems.len() {
 			return Ok(None);
 		}
+
 		let ty = self.elems[self.idx];
 		self.idx += 1;
 		seed.deserialize(DirectDeserializer {
@@ -1528,6 +1604,7 @@ impl<'de> de::MapAccess<'de> for DirectRowMapAccess<'_, '_, '_> {
 		if self.remaining == 0 {
 			return Ok(None);
 		}
+
 		self.remaining -= 1;
 		seed.deserialize(DirectDeserializer {
 			schema: self.schema,
@@ -1716,16 +1793,21 @@ fn decode_direct_struct_fields<'de, V: Visitor<'de>>(
 	visitor: V,
 ) -> Result<V::Value> {
 	let mut bit_count = 0usize;
+
 	for i in 0..fields.len() {
 		let (_, fty, has_skips) = fields.get(i);
+
 		if has_skips {
 			bit_count += 1;
 		}
+
 		if SchemaView::is_bool(fty) || schema.option_inner(fty).is_some() {
 			bit_count += 1;
 		}
 	}
+
 	let mask_bytes = cur.read_slice(bit_count.div_ceil(8))?;
+
 	if expected_fields.is_some_and(|exp| fields.matches_exact_order(exp)) {
 		return visitor.visit_seq(DirectStructSeqAccess {
 			schema,
@@ -1739,6 +1821,7 @@ fn decode_direct_struct_fields<'de, V: Visitor<'de>>(
 			human_readable,
 		});
 	}
+
 	visitor.visit_map(DirectStructMapAccess {
 		schema,
 		fields,
@@ -1870,6 +1953,7 @@ fn skip_row(
 	depth: usize,
 ) -> Result<()> {
 	Limits::check("max_depth", depth, limits.max_depth)?;
+
 	match schema.resolve(ty)? {
 		ResolvedView::Unit => {}
 		ResolvedView::Bool => {
@@ -1919,6 +2003,7 @@ fn skip_row(
 				let is_columnar = (header & 1) != 0;
 				let len = usize::try_from(header >> 1).map_err(|_| Error::InvalidVarint)?;
 				Limits::check("max_elements", len, limits.max_elements)?;
+
 				if is_columnar {
 					let owned = schema.as_owned_table();
 					let mut col = empty_col_for_type(&owned, elem_ty, limits, depth + 1)?;
@@ -1951,6 +2036,7 @@ fn skip_row(
 				let is_columnar = (header & 1) != 0;
 				let len = usize::try_from(header >> 1).map_err(|_| Error::InvalidVarint)?;
 				Limits::check("max_elements", len, limits.max_elements)?;
+
 				if is_columnar {
 					let owned = schema.as_owned_table();
 					let mut kcol = empty_col_for_type(&owned, key, limits, depth + 1)?;
@@ -1989,6 +2075,7 @@ fn skip_row(
 			}
 		}
 	}
+
 	Ok(())
 }
 
@@ -2000,15 +2087,19 @@ fn skip_struct_row(
 	depth: usize,
 ) -> Result<()> {
 	let mut bit_count = 0usize;
+
 	for i in 0..fields.len() {
 		let (_, fty, has_skips) = fields.get(i);
+
 		if has_skips {
 			bit_count += 1;
 		}
+
 		if SchemaView::is_bool(fty) || schema.option_inner(fty).is_some() {
 			bit_count += 1;
 		}
 	}
+
 	let mask_bytes = cur.read_slice(bit_count.div_ceil(8))?;
 	let mut bit_idx = 0usize;
 	let mut next_bit = || {
@@ -2016,6 +2107,7 @@ fn skip_struct_row(
 		bit_idx += 1;
 		b
 	};
+
 	for i in 0..fields.len() {
 		let (_, fty, has_skips) = fields.get(i);
 		let present = if has_skips { next_bit() } else { true };
@@ -2024,9 +2116,11 @@ fn skip_struct_row(
 		} else {
 			None
 		};
+
 		if !present {
 			continue;
 		}
+
 		if let Some(flag_val) = absorbed {
 			if let Some(inner) = schema.option_inner(fty)
 				&& flag_val
@@ -2037,5 +2131,6 @@ fn skip_struct_row(
 			skip_row(schema, fty, cur, limits, depth)?;
 		}
 	}
+
 	Ok(())
 }

@@ -292,6 +292,7 @@ pub(crate) async fn build_ended(
 	let Some(claimed) = job.claimed_at else {
 		return Ok(());
 	};
+
 	let project = match (job.deployment_id, job.environment_id) {
 		(Some(id), _) => Deployment::query()
 			.filter(|row| row.id.eq(id))
@@ -306,6 +307,7 @@ pub(crate) async fn build_ended(
 			.map(|row| row.project_id),
 		(None, None) => None,
 	};
+
 	// A job that needs a Mac ran on one.
 	let meter = if job
 		.requirements
@@ -399,11 +401,13 @@ pub(crate) async fn observed_initial_egress(
 	observed: &Observed,
 ) -> leptoskit_db::Result<MeterCarry> {
 	let mut carry = MeterCarry::default();
+
 	if let Some(egress_bytes) = observed.egress_bytes
 		&& egress_bytes > 0
 	{
 		let (mb, rem) = accumulate_egress_mb(egress_bytes, 0);
 		carry.egress = rem;
+
 		if mb > 0 {
 			record(tx, project.organization_id, project.id, Meter::Egress, mb).await?;
 		}
@@ -444,6 +448,7 @@ pub(crate) async fn observed(
 
 	if seconds > 0 {
 		let environment_id = environment.id;
+
 		if let Some(live) = Deployment::query()
 			.filter(|row| row.live_environment.eq(Some(environment_id)))
 			.first(tx)
@@ -516,6 +521,7 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 
 	// Sum source archives per organisation in bounded pages.
 	let mut cursor: Option<Id<SourceArchive>> = None;
+
 	loop {
 		let batch = SourceArchive::query()
 			.filter(|row| match cursor {
@@ -527,6 +533,7 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 			.all(db)
 			.await?;
 		let count = batch.len();
+
 		for row in &batch {
 			if let Ok(size) = u64::try_from(row.size)
 				&& size > 0
@@ -535,7 +542,9 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 				*entry = entry.saturating_add(size);
 			}
 		}
+
 		cursor = batch.last().map(|row| row.id);
+
 		if count < ID_CHUNK {
 			break;
 		}
@@ -547,6 +556,7 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 	let now = leptoskit_db::now();
 	let mut advance_zero: Vec<Id<Organization>> = Vec::new();
 	let mut state_cursor: Option<Id<OrgMeteringState>> = None;
+
 	loop {
 		let batch = OrgMeteringState::query()
 			.filter(|row| match state_cursor {
@@ -558,10 +568,13 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 			.all(db)
 			.await?;
 		let count = batch.len();
+
 		for row in &batch {
 			let build = u64::try_from(row.log_bytes.max(0)).unwrap_or(0);
+
 			let runtime = u64::try_from(row.runtime_log_bytes.max(0)).unwrap_or(0);
 			let sum = build.saturating_add(runtime);
+
 			if sum > 0 {
 				let entry = bytes_by_org.entry(row.organization_id).or_default();
 				*entry = entry.saturating_add(sum);
@@ -574,7 +587,9 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 				advance_zero.push(row.organization_id);
 			}
 		}
+
 		state_cursor = batch.last().map(|row| row.id);
+
 		if count < ID_CHUNK {
 			break;
 		}
@@ -611,6 +626,7 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 				if gap < STORAGE_TICK_MIN {
 					return Ok(());
 				}
+
 				let elapsed =
 					u64::try_from(gap.min(MAX_STORAGE_SAMPLE).num_seconds().max(0)).unwrap_or(0);
 				let carry = u64::try_from(state.object_storage_carry.max(0)).unwrap_or(0);
@@ -621,6 +637,7 @@ async fn sweep_object_storage(services: &Services) -> rpc::Result<()> {
 				if mb_months > 0 {
 					record(tx, org_id, no_project(), Meter::ObjectStorage, mb_months).await?;
 				}
+
 				Ok(())
 			})
 		})
@@ -669,11 +686,14 @@ async fn sweep_custom_hostnames(services: &Services) -> rpc::Result<()> {
 			.all(db)
 			.await?;
 		let count = batch.len();
+
 		for row in &batch {
 			let entry = domain_counts_by_env.entry(row.environment_id).or_default();
 			*entry = entry.saturating_add(1);
 		}
+
 		cursor = batch.last().map(|row| row.id);
+
 		if count < ID_CHUNK {
 			break;
 		}
@@ -685,11 +705,13 @@ async fn sweep_custom_hostnames(services: &Services) -> rpc::Result<()> {
 
 	let env_ids: Vec<Id<Environment>> = domain_counts_by_env.keys().copied().collect();
 	let mut env_to_project: HashMap<Id<Environment>, Id<Project>> = HashMap::new();
+
 	for chunk in env_ids.chunks(ID_CHUNK) {
 		let rows = Environment::query()
 			.filter(|row| row.id.in_list(chunk.to_vec()))
 			.all(db)
 			.await?;
+
 		for env in rows {
 			env_to_project.insert(env.id, env.project_id);
 		}
@@ -699,17 +721,20 @@ async fn sweep_custom_hostnames(services: &Services) -> rpc::Result<()> {
 	project_ids.sort_unstable();
 	project_ids.dedup();
 	let mut project_to_org: HashMap<Id<Project>, Id<Organization>> = HashMap::new();
+
 	for chunk in project_ids.chunks(ID_CHUNK) {
 		let rows = Project::query()
 			.filter(|row| row.id.in_list(chunk.to_vec()))
 			.all(db)
 			.await?;
+
 		for project in rows {
 			project_to_org.insert(project.id, project.organization_id);
 		}
 	}
 
 	let mut by_project: BTreeMap<(Id<Organization>, Id<Project>), u64> = BTreeMap::new();
+
 	for (env_id, count) in domain_counts_by_env {
 		let Some(&project_id) = env_to_project.get(&env_id) else {
 			continue;
@@ -808,11 +833,13 @@ mod tests {
 		// MB-months.
 		let mut carry = 0;
 		let mut total_mb_months = 0;
+
 		for _ in 0..730 {
 			let (whole, rem) = prorate_mb_months(100_000_000, 3_600, carry);
 			total_mb_months += whole;
 			carry = rem;
 		}
+
 		assert_eq!(total_mb_months, 100);
 		assert_eq!(carry, 0);
 
@@ -825,11 +852,13 @@ mod tests {
 		// Twelve 5-minute intervals = 1 exact hour + 0 carried.
 		let mut h_carry = 0;
 		let mut hours = 0;
+
 		for _ in 0..12 {
 			let (whole, rem) = accumulate_hours(300, h_carry);
 			hours += whole;
 			h_carry = rem;
 		}
+
 		assert_eq!((hours, h_carry), (1, 0));
 	}
 }

@@ -145,6 +145,7 @@ impl BackupStore {
 	/// deletion fails.
 	pub async fn delete_for_database(&self, database: &str) -> Result<usize, String> {
 		validate_managed_db_name(database)?;
+
 		match self {
 			Self::Local { root } => delete_local_for_database(root, database).await,
 			Self::S3(client) => delete_s3_for_database(client, database).await,
@@ -164,15 +165,18 @@ pub fn validate_location_shape(location: &str) -> Result<(), String> {
 			"backup location must be between 1 and {MAX_BACKUP_LOCATION} characters"
 		));
 	}
+
 	if location
 		.chars()
 		.any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '?' | '#' | '@' | '%'))
 	{
 		return Err("backup location contains forbidden characters".to_owned());
 	}
+
 	if location.contains("..") {
 		return Err("backup location must not contain path traversal segments".to_owned());
 	}
+
 	Ok(())
 }
 
@@ -182,6 +186,7 @@ fn validate_managed_db_name(name: &str) -> Result<(), String> {
 		.strip_prefix("env_")
 		.or_else(|| name.strip_prefix("ntf_"))
 		.unwrap_or_default();
+
 	if hex.len() == 32
 		&& hex
 			.bytes()
@@ -204,12 +209,15 @@ fn verify_metadata_ownership(
 			meta.database
 		));
 	}
+
 	if meta.environment_id != expected_environment {
 		return Err("backup metadata belongs to a different environment".to_owned());
 	}
+
 	if meta.sha256.len() != 64 || !meta.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
 		return Err("backup metadata has an invalid sha256 digest".to_owned());
 	}
+
 	Ok(())
 }
 
@@ -220,9 +228,11 @@ fn parse_local_location(location: &str) -> Result<(&str, Uuid), String> {
 	let (database, filename) = rest
 		.split_once('/')
 		.ok_or_else(|| "malformed local backup location".to_owned())?;
+
 	if filename.contains('/') {
 		return Err("malformed local backup location".to_owned());
 	}
+
 	validate_managed_db_name(database)?;
 	let raw_id = filename
 		.strip_suffix(".dump")
@@ -237,6 +247,7 @@ fn parse_s3_location<'a>(client: &S3Client, location: &'a str) -> Result<&'a str
 	let key = location.strip_prefix(&prefix).ok_or_else(|| {
 		"backup location does not match this worker's configured S3 backup bucket".to_owned()
 	})?;
+
 	if key.is_empty()
 		|| !is_dump_extension(key)
 		|| key
@@ -246,9 +257,11 @@ fn parse_s3_location<'a>(client: &S3Client, location: &'a str) -> Result<&'a str
 		return Err("malformed S3 backup location key".to_owned());
 	}
 	let expected_root = client.prefixed_key("backups/");
+
 	if !key.starts_with(&expected_root) {
 		return Err("S3 backup location is outside the worker's backups prefix".to_owned());
 	}
+
 	Ok(key)
 }
 
@@ -279,18 +292,24 @@ async fn store_local(
 	// the same filesystem even when temp_dump lives in /tmp.
 	if let Err(error) = copy_and_sync(temp_dump, &tmp_dump_path).await {
 		let _ = tokio::fs::remove_file(&tmp_dump_path).await;
+
 		return Err(error);
 	}
+
 	if let Err(error) = write_and_sync(&tmp_meta_path, meta_bytes).await {
 		let _ = tokio::fs::remove_file(&tmp_dump_path).await;
 		let _ = tokio::fs::remove_file(&tmp_meta_path).await;
+
 		return Err(error);
 	}
+
 	if let Err(error) = tokio::fs::rename(&tmp_dump_path, &final_dump_path).await {
 		let _ = tokio::fs::remove_file(&tmp_dump_path).await;
 		let _ = tokio::fs::remove_file(&tmp_meta_path).await;
+
 		return Err(format!("couldn't commit backup dump atomically: {error}"));
 	}
+
 	if let Err(error) = tokio::fs::rename(&tmp_meta_path, &final_meta_path).await {
 		let _ = tokio::fs::remove_file(&tmp_meta_path).await;
 		let _ = tokio::fs::remove_file(&final_dump_path).await;
@@ -323,11 +342,13 @@ async fn store_s3(
 	validate_location_shape(&location)?;
 
 	client.put_dump(&dump_key, temp_dump, metadata).await?;
+
 	if let Err(error) = client
 		.put_object(&meta_key, meta_bytes, Some("application/json"), None, None)
 		.await
 	{
 		let _ = client.delete_object(&dump_key).await;
+
 		return Err(error);
 	}
 
@@ -349,9 +370,11 @@ async fn load_local_verified(
 	let meta_file = tokio::fs::metadata(&meta_path)
 		.await
 		.map_err(|_| "backup sidecar metadata is missing".to_owned())?;
+
 	if meta_file.len() > MAX_META_BYTES {
 		return Err("backup sidecar metadata exceeds maximum allowed size".to_owned());
 	}
+
 	let meta_raw = tokio::fs::read(&meta_path)
 		.await
 		.map_err(|error| format!("couldn't read backup metadata: {error}"))?;
@@ -373,31 +396,39 @@ async fn load_local_verified(
 	let mut hasher = sha2::Sha256::new();
 	let mut total = 0_u64;
 	let mut buf = vec![0_u8; 64 * 1024];
+
 	loop {
 		let read = source
 			.read(&mut buf)
 			.await
 			.map_err(|error| format!("couldn't read backup dump: {error}"))?;
+
 		if read == 0 {
 			break;
 		}
+
 		total = total.saturating_add(read as u64);
+
 		if total > meta.bytes {
 			drop(dest);
 			let _ = tokio::fs::remove_file(dest_dump).await;
+
 			return Err("backup dump size exceeds recorded metadata size".to_owned());
 		}
+
 		hasher.update(&buf[..read]);
 		dest.write_all(&buf[..read])
 			.await
 			.map_err(|error| format!("couldn't write staged restore dump: {error}"))?;
 	}
+
 	dest.flush()
 		.await
 		.map_err(|error| format!("couldn't flush staged restore dump: {error}"))?;
 	drop(dest);
 
 	let actual_sha256 = hex::encode(hasher.finalize());
+
 	if total != meta.bytes || !actual_sha256.eq_ignore_ascii_case(&meta.sha256) {
 		let _ = tokio::fs::remove_file(dest_dump).await;
 		return Err(
@@ -447,18 +478,23 @@ async fn load_s3_verified(
 	let mut file = tokio::fs::File::create(dest_dump)
 		.await
 		.map_err(|error| error.to_string())?;
+
 	while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
 		bytes = bytes.saturating_add(chunk.len() as u64);
+
 		if bytes > meta.bytes {
 			return Err("backup dump exceeds recorded size".into());
 		}
+
 		digest.update(&chunk);
 		file.write_all(&chunk)
 			.await
 			.map_err(|error| error.to_string())?;
 	}
+
 	file.flush().await.map_err(|error| error.to_string())?;
 	let actual_sha256 = hex::encode(digest.finalize());
+
 	if bytes != meta.bytes || !actual_sha256.eq_ignore_ascii_case(&meta.sha256) {
 		return Err(
 			"backup dump failed integrity verification (size or sha256 mismatch)".to_owned(),
@@ -471,10 +507,13 @@ async fn load_s3_verified(
 async fn prune_local_expired(root: &Path, now: DateTime<Utc>) -> Result<usize, String> {
 	let mut entries = match tokio::fs::read_dir(root).await {
 		Ok(entries) => entries,
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
 		Err(error) => return Err(format!("couldn't read backup root: {error}")),
 	};
+
 	let mut removed = 0_usize;
+
 	while let Some(db_entry) = entries
 		.next_entry()
 		.await
@@ -484,12 +523,15 @@ async fn prune_local_expired(root: &Path, now: DateTime<Utc>) -> Result<usize, S
 		let Ok(file_type) = db_entry.file_type().await else {
 			continue;
 		};
+
 		if !file_type.is_dir() {
 			continue;
 		}
+
 		let Ok(mut files) = tokio::fs::read_dir(&db_path).await else {
 			continue;
 		};
+
 		while let Ok(Some(file_entry)) = files.next_entry().await {
 			let meta_path = file_entry.path();
 			let Some(name) = meta_path.file_name().and_then(|n| n.to_str()) else {
@@ -504,6 +546,7 @@ async fn prune_local_expired(root: &Path, now: DateTime<Utc>) -> Result<usize, S
 			let Ok(meta) = serde_json::from_slice::<BackupMetadata>(&raw) else {
 				continue;
 			};
+
 			if meta.expires_at <= now {
 				let dump_path = db_path.join(format!("{stem}.dump"));
 				remove_artifact(&dump_path).await?;
@@ -511,6 +554,7 @@ async fn prune_local_expired(root: &Path, now: DateTime<Utc>) -> Result<usize, S
 				removed += 1;
 			}
 		}
+
 		// Remove empty database directory best-effort.
 		let _ = tokio::fs::remove_dir(&db_path).await;
 	}
@@ -521,6 +565,7 @@ async fn prune_s3_expired(client: &S3Client, now: DateTime<Utc>) -> Result<usize
 	let prefix = client.prefixed_key("backups/");
 	let keys = client.list_keys(&prefix).await?;
 	let mut removed = 0_usize;
+
 	for key in keys {
 		let Some(stem) = key.strip_suffix(".meta.json") else {
 			continue;
@@ -528,9 +573,11 @@ async fn prune_s3_expired(client: &S3Client, now: DateTime<Utc>) -> Result<usize
 		let Ok(raw) = client.get_object(&key, Some(MAX_META_BYTES)).await else {
 			continue;
 		};
+
 		let Ok(meta) = serde_json::from_slice::<BackupMetadata>(&raw) else {
 			continue;
 		};
+
 		if meta.expires_at <= now {
 			let dump_key = format!("{stem}.dump");
 			client.delete_object(&dump_key).await?;
@@ -538,12 +585,14 @@ async fn prune_s3_expired(client: &S3Client, now: DateTime<Utc>) -> Result<usize
 			removed += 1;
 		}
 	}
+
 	Ok(removed)
 }
 
 async fn remove_artifact(path: &Path) -> Result<(), String> {
 	match tokio::fs::remove_file(path).await {
 		Ok(()) => Ok(()),
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
 		Err(error) => Err(format!("couldn't remove backup artifact: {error}")),
 	}
@@ -551,18 +600,23 @@ async fn remove_artifact(path: &Path) -> Result<(), String> {
 
 async fn delete_local_for_database(root: &Path, database: &str) -> Result<usize, String> {
 	let db_dir = root.join(database);
+
 	let mut entries = match tokio::fs::read_dir(&db_dir).await {
 		Ok(entries) => entries,
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
 		Err(error) => return Err(format!("couldn't read database backup dir: {error}")),
 	};
+
 	let mut removed = 0_usize;
+
 	while let Some(entry) = entries
 		.next_entry()
 		.await
 		.map_err(|error| format!("couldn't iterate database backup dir: {error}"))?
 	{
 		let path = entry.path();
+
 		if path
 			.file_name()
 			.and_then(|n| n.to_str())
@@ -580,12 +634,15 @@ async fn delete_s3_for_database(client: &S3Client, database: &str) -> Result<usi
 	let prefix = client.prefixed_key(&format!("backups/{database}/"));
 	let keys = client.list_keys(&prefix).await?;
 	let mut removed = 0_usize;
+
 	for key in keys {
 		if is_dump_extension(&key) {
 			removed += 1;
 		}
+
 		client.delete_object(&key).await?;
 	}
+
 	Ok(removed)
 }
 

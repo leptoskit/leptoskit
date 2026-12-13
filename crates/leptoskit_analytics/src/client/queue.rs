@@ -197,10 +197,12 @@ impl Queue {
 	pub fn settle_with_refusals(&mut self, refused: &[(u32, &str)], now: i64, jitter: f64) {
 		let mut again = Vec::new();
 		let mut dropped = 0_u64;
+
 		for (index, reason) in refused {
 			if *reason != "unknown_schema" {
 				continue;
 			}
+
 			let Some(queued) = self.sending.get(*index as usize) else {
 				continue;
 			};
@@ -210,21 +212,25 @@ impl Queue {
 			let mut entry = queued.entry.clone();
 			entry.body = body;
 			let bytes = size(&entry);
+
 			if bytes > self.limits.queue_bytes.min(self.limits.batch_bytes) {
 				dropped += 1;
 				continue;
 			}
+
 			again.push(Queued {
 				bytes,
 				entry,
 				at: queued.at,
 			});
 		}
+
 		// Keep the entries visible while settling prunes unused contexts.
 		for queued in again.into_iter().rev() {
 			self.bytes += queued.bytes;
 			self.waiting.push_front(queued);
 		}
+
 		self.settle(Outcome::Stored, now, jitter);
 		self.dropped = self.dropped.saturating_add(dropped);
 		self.enforce_limits();
@@ -262,10 +268,13 @@ impl Queue {
 	fn append_with_context(&mut self, entry: Entry, at: i64) {
 		self.version += 1;
 		let bytes = size(&entry);
+
 		if bytes > self.limits.queue_bytes.min(self.limits.batch_bytes) {
 			self.dropped += 1;
+
 			return;
 		}
+
 		self.waiting.push_back(Queued { entry, bytes, at });
 		self.bytes += bytes;
 	}
@@ -328,21 +337,27 @@ impl Queue {
 		if self.is_sending() || now < self.retry_at {
 			return None;
 		}
+
 		self.drop_expired(now);
+
 		if self.waiting.is_empty() {
 			return None;
 		}
 
 		let mut bytes = 0;
+
 		while let Some(next) = self.waiting.front() {
 			let full = self.sending.len() >= self.batch_entries
 				|| (bytes + next.bytes > self.limits.batch_bytes && !self.sending.is_empty());
+
 			if full {
 				break;
 			}
+
 			bytes += next.bytes;
 			self.bytes -= next.bytes;
 			self.sending_bytes += next.bytes;
+
 			self.sending.extend(self.waiting.pop_front());
 		}
 
@@ -352,12 +367,15 @@ impl Queue {
 			entries: Vec::with_capacity(self.sending.len() + 1),
 		};
 		let mut used: Vec<u32> = Vec::new();
+
 		for queued in &self.sending {
 			let mut entry = queued.entry.clone();
 			entry.context = index_of(&mut used, entry.context);
 			batch.entries.push(entry);
 		}
+
 		self.reporting = self.dropped;
+
 		if self.dropped > 0 {
 			let first = &self.sending[0].entry;
 			batch.entries.push(Entry {
@@ -374,6 +392,7 @@ impl Queue {
 				},
 			});
 		}
+
 		batch.contexts = used
 			.iter()
 			.map(|generation| {
@@ -398,11 +417,13 @@ impl Queue {
 		if self.is_sending() || now < self.retry_at {
 			return None;
 		}
+
 		if name_entries(self.waiting.iter_mut(), &self.schemas) {
 			self.version += 1;
 			self.bytes = self.waiting.iter().map(|entry| entry.bytes).sum();
 			self.enforce_limits();
 		}
+
 		if self
 			.waiting
 			.iter()
@@ -424,6 +445,7 @@ impl Queue {
 	/// together don't all retry together.
 	pub fn settle(&mut self, outcome: Outcome, now: i64, jitter: f64) {
 		self.version += 1;
+
 		match outcome {
 			#[cfg(feature = "typed")]
 			Outcome::BadRequest => {
@@ -444,6 +466,7 @@ impl Queue {
 					// reported by the next one.
 					self.dropped -= self.reporting.min(self.dropped);
 				}
+
 				self.reporting = 0;
 				self.sending.clear();
 				self.sending_bytes = 0;
@@ -498,31 +521,41 @@ impl Queue {
 			if index > start && bytes + queued.bytes > max_bytes / 4 * 3 {
 				self.encode_segments(&all[start..index], max_bytes, &mut segments);
 				start = index;
+
 				bytes = 0;
 			}
+
 			bytes += queued.bytes;
 		}
+
 		if start < all.len() {
 			self.encode_segments(&all[start..], max_bytes, &mut segments);
 		}
+
 		if let Some(first) = segments.first_mut() {
 			first[1..9].copy_from_slice(&self.dropped.to_le_bytes());
 		}
+
 		segments
 	}
 
 	fn encode_segments(&self, entries: &[&Queued], max_bytes: usize, out: &mut Vec<Vec<u8>>) {
 		let mut used = Vec::new();
 		let mut batch = Batch::default();
+
 		for queued in entries {
 			let mut entry = queued.entry.clone();
+
 			#[cfg(feature = "typed")]
 			if let Some(body) = keyed_body(&entry.body, &self.schemas) {
 				entry.body = body;
 			}
+
 			entry.context = index_of(&mut used, entry.context);
+
 			batch.entries.push(entry);
 		}
+
 		batch.contexts = used
 			.iter()
 			.map(|generation| self.context(*generation))
@@ -530,6 +563,7 @@ impl Queue {
 		let mut segment = vec![SNAPSHOT_VERSION];
 		segment.extend_from_slice(&0_u64.to_le_bytes());
 		segment.extend_from_slice(&wire::encode(&batch));
+
 		if segment.len() <= max_bytes || entries.len() <= 1 {
 			// A lone entry larger than a file can hold is still saved whole;
 			// the platform decides what to do with a file too large.
@@ -557,9 +591,11 @@ impl Queue {
 	pub fn restore(&mut self, segment: &[u8]) -> Result<(), wire::DecodeError> {
 		let refused = |reason| wire::DecodeError { offset: 0, reason };
 		let (&version, rest) = segment.split_first().ok_or(refused("an empty file"))?;
+
 		if version != SNAPSHOT_VERSION || rest.len() < 8 {
 			return Err(refused("not a saved analytics queue"));
 		}
+
 		let dropped = u64::from_le_bytes(rest[..8].try_into().expect("8 bytes"));
 		let batch = wire::decode(&rest[8..], &wire::Limits::default())?;
 
@@ -578,6 +614,7 @@ impl Queue {
 			})
 			.collect();
 		self.dropped += dropped;
+
 		for mut entry in batch.entries {
 			let Some(generation) = generations.get(entry.context as usize) else {
 				continue;
@@ -586,6 +623,7 @@ impl Queue {
 			let at = wire::uuid_v7_millis(&entry.uuid).unwrap_or(0);
 			self.append_with_context(entry, at);
 		}
+
 		// Every restored entry must be present before dropping older ones:
 		// otherwise pruning contexts can forget a later entry's context.
 		self.forget_unused_contexts();
@@ -598,12 +636,14 @@ impl Queue {
 			self.bytes += queued.bytes;
 			self.waiting.push_front(queued);
 		}
+
 		self.sending_bytes = 0;
 		self.enforce_limits();
 	}
 
 	fn drop_oldest(&mut self) {
 		self.version += 1;
+
 		if let Some(oldest) = self.waiting.pop_front() {
 			self.bytes -= oldest.bytes;
 			self.dropped += 1;
@@ -666,19 +706,23 @@ fn keyed_body(body: &Body, schemas: &[Schema]) -> Option<Body> {
 		return None;
 	};
 	let (_, fields) = schemas.iter().find(|(have, _)| have == schema_id)?;
+
 	if fields.len() != values.len() {
 		return None;
 	}
+
 	let mut keyed: Properties = fields
 		.iter()
 		.zip(values)
 		.map(|((field, _), value)| ((*field).to_owned(), value.clone()))
 		.collect();
+
 	for (key, value) in properties {
 		if !keyed.iter().any(|(have, _)| have == key) {
 			keyed.push((key.clone(), value.clone()));
 		}
 	}
+
 	Some(Body::Event {
 		name: name.clone(),
 		properties: keyed,
@@ -688,6 +732,7 @@ fn keyed_body(body: &Body, schemas: &[Schema]) -> Option<Body> {
 #[cfg(feature = "typed")]
 fn name_entries<'a>(entries: impl Iterator<Item = &'a mut Queued>, schemas: &[Schema]) -> bool {
 	let mut named = false;
+
 	for queued in entries {
 		if let Some(body) = keyed_body(&queued.entry.body, schemas) {
 			queued.entry.body = body;
@@ -695,6 +740,7 @@ fn name_entries<'a>(entries: impl Iterator<Item = &'a mut Queued>, schemas: &[Sc
 			named = true;
 		}
 	}
+
 	named
 }
 
@@ -734,6 +780,7 @@ fn size(entry: &Entry) -> usize {
 			set,
 		} => group_type.len() + group_key.len() + properties_size(set),
 	};
+
 	36 + entry.distinct_id.len() + body
 }
 
@@ -820,6 +867,7 @@ mod tests {
 		assert!(matches!(batch.entries[0].body, Body::Event { .. }));
 		queue.settle(Outcome::Stored, 0, 0.0);
 		queue.limits.queue_bytes = 150;
+
 		queue.push(typed(1, LONG_FIELDS), 0);
 		assert!(
 			queue.take_named(0, [0; 10]).is_none(),
@@ -837,9 +885,11 @@ mod tests {
 		let uuid = entry.uuid;
 		source.push(entry, 0);
 		let mut restored = queue(Limits::default());
+
 		for segment in source.snapshot(1 << 20) {
 			restored.restore(&segment).unwrap();
 		}
+
 		let pending = restored.take(0, [0; 10]).unwrap();
 		let batch = wire::decode(&pending.body, &wire::Limits::default()).unwrap();
 		assert_eq!(batch.entries[0].uuid, uuid);
@@ -860,6 +910,7 @@ mod tests {
 		queue.settle(Outcome::from_status(400, None), 0, 0.0);
 		assert_eq!(queue.len(), 2, "the old service accepted neither entry");
 		let after = queue.take(0, [0; 10]).unwrap();
+
 		let before = wire::decode(&before.body, &wire::Limits::default()).unwrap();
 		let after = wire::decode(&after.body, &wire::Limits::default()).unwrap();
 		assert_eq!(after.entries[0], before.entries[0]);
@@ -878,12 +929,14 @@ mod tests {
 		queue.remember_schema(crate::schema_id("typed", FIELDS), FIELDS);
 		let mut entry = typed(0, FIELDS);
 		let uuid = entry.uuid;
+
 		if let Body::TypedEvent { properties, .. } = &mut entry.body {
 			properties.extend([
 				("plan".into(), Value::Text("shadow".into())),
 				("registered".into(), Value::Bool(true)),
 			]);
 		}
+
 		queue.push(entry, 0);
 		queue.take(0, [0; 10]).unwrap();
 		queue.set_context(vec![("$lib_version".into(), Value::Text("new".into()))]);
@@ -946,6 +999,7 @@ mod tests {
 		queue.settle_with_refusals(&[(0, "unknown_schema")], 0, 0.0);
 		assert_eq!(queue.len(), 1);
 		assert_eq!(queue.dropped(), 1);
+
 		assert_eq!(
 			names(&queue.take(0, [0; 10]).unwrap()),
 			["event 1", "$lk_dropped"]
@@ -979,14 +1033,17 @@ mod tests {
 			batch_entries: 2,
 			..Limits::default()
 		});
+
 		for n in 0..3 {
 			queue.push(event(n), 0);
 		}
+
 		let first = queue.take(0, [0; 10]).unwrap();
 		assert_eq!(names(&first), ["event 0", "event 1"]);
 		assert!(queue.take(0, [0; 10]).is_none(), "one batch at a time");
 		queue.settle(Outcome::Stored, 0, 0.0);
 		let second = queue.take(0, [0; 10]).unwrap();
+
 		assert_eq!(names(&second), ["event 2"]);
 		queue.settle(Outcome::Stored, 0, 0.0);
 		assert!(queue.take(0, [0; 10]).is_none());
@@ -1002,6 +1059,7 @@ mod tests {
 		queue.push(event(1), 10);
 		assert!(queue.take(999, [0; 10]).is_none(), "still waiting");
 		queue.take(1_000, [0; 10]).unwrap();
+
 		queue.settle(Outcome::Retry { after: None }, 1_000, 1.0);
 		assert_eq!(queue.retry_at(), Some(3_000));
 		queue.take(3_000, [0; 10]).unwrap();
@@ -1026,13 +1084,16 @@ mod tests {
 		queue.push(event(0), 0);
 		let mut now = 0;
 		let mut waits = Vec::new();
+
 		for _ in 0..12 {
 			queue.take(now, [0; 10]).unwrap();
 			queue.settle(Outcome::Retry { after: None }, now, 1.0);
 			let next = queue.retry_at().unwrap();
+
 			waits.push(next - now);
 			now = next;
 		}
+
 		assert_eq!(
 			waits,
 			[
@@ -1045,14 +1106,17 @@ mod tests {
 	#[test]
 	fn too_large_halves_the_batch_and_a_lone_entry_is_dropped() {
 		let mut queue = queue(Limits::default());
+
 		for n in 0..4 {
 			queue.push(event(n), 0);
 		}
+
 		queue.take(0, [0; 10]).unwrap();
 		queue.settle(Outcome::TooLarge, 0, 0.0);
 		let half = queue.take(0, [0; 10]).unwrap();
 		assert_eq!(half.entries, 2);
 		queue.settle(Outcome::TooLarge, 0, 0.0);
+
 		assert_eq!(queue.take(0, [0; 10]).unwrap().entries, 1);
 		queue.settle(Outcome::TooLarge, 0, 0.0);
 		assert_eq!(queue.dropped(), 1);
@@ -1065,9 +1129,11 @@ mod tests {
 			queue_entries: 2,
 			..Limits::default()
 		});
+
 		for n in 0..5 {
 			queue.push(event(n), 0);
 		}
+
 		assert_eq!(queue.dropped(), 3);
 		let pending = queue.take(0, [7; 10]).unwrap();
 		assert_eq!(names(&pending), ["event 3", "event 4", "$lk_dropped"]);
@@ -1079,6 +1145,7 @@ mod tests {
 				properties: vec![("count".into(), Value::Int(3))],
 			}
 		);
+
 		queue.settle(Outcome::Stored, 0, 0.0);
 		assert_eq!(queue.dropped(), 0);
 	}
@@ -1106,15 +1173,20 @@ mod tests {
 			queue_entries: 4,
 			..Limits::default()
 		});
+
 		for n in 0..3 {
 			queue.push(event(n), 0);
 		}
+
 		queue.take(0, [0; 10]).unwrap();
+
 		for n in 3..6 {
 			queue.push(event(n), 0);
 		}
+
 		assert_eq!(queue.len(), 1, "three on their way, one waiting");
 		assert_eq!(queue.dropped(), 2);
+
 		queue.settle(Outcome::Retry { after: None }, 0, 0.0);
 		assert_eq!(queue.len(), 4);
 	}
@@ -1126,9 +1198,11 @@ mod tests {
 			queue_bytes: 3 * small + 40,
 			..Limits::default()
 		});
+
 		for n in 0..3 {
 			queue.push(event(n), 0);
 		}
+
 		assert_eq!(queue.len(), 3);
 		queue.set_context(vec![("$lib".into(), Value::Text("x".repeat(small)))]);
 		assert!(
@@ -1136,6 +1210,7 @@ mod tests {
 			"a larger context leaves room for fewer entries"
 		);
 		let held = queue.bytes + queue.sending_bytes + queue.context_bytes;
+
 		assert!(held <= 3 * small + 40);
 	}
 
@@ -1165,6 +1240,7 @@ mod tests {
 		assert_eq!(batch.contexts.len(), 2);
 		assert_eq!(batch.entries[0].context, 0);
 		assert_eq!(batch.entries[1].context, 1);
+
 		assert_eq!(
 			batch.contexts[1],
 			vec![("$lib".to_owned(), Value::Text("second".into()))]
@@ -1176,18 +1252,22 @@ mod tests {
 	#[test]
 	fn restoring_with_a_smaller_limit_keeps_the_last_entry_s_context() {
 		let mut source = queue(Limits::default());
+
 		for number in 0..3 {
 			source.set_context(vec![("version".into(), Value::Int(number))]);
 			source.push(event(number as u8), 1_000);
 		}
+
 		let files = source.snapshot(1 << 20);
 		let mut restored = queue(Limits {
 			queue_entries: 1,
 			..Limits::default()
 		});
+
 		for file in files {
 			restored.restore(&file).unwrap();
 		}
+
 		let pending = restored.take(1_000, [0; 10]).unwrap();
 		let batch = wire::decode(&pending.body, &wire::Limits::default()).unwrap();
 		assert_eq!(batch.entries[0].body, event(2).body);
@@ -1211,14 +1291,17 @@ mod tests {
 			queue_entries: 3,
 			..Limits::default()
 		});
+
 		for n in 0..4 {
 			queue.push(event(n), 1_000);
 		}
+
 		queue.set_context(vec![("$lib".into(), Value::Text("second".into()))]);
 		queue.push(event(4), 1_000);
 		queue.take(1_000, [0; 10]).unwrap();
 		let before = queue.version();
 		let files = queue.snapshot(1 << 20);
+
 		assert_eq!(files.len(), 1);
 		assert_eq!(queue.version(), before, "a snapshot changes nothing");
 
@@ -1226,9 +1309,11 @@ mod tests {
 			Limits::default(),
 			vec![("$lib".into(), Value::Text("new".into()))],
 		);
+
 		for file in &files {
 			restored.restore(file).unwrap();
 		}
+
 		assert_eq!(restored.len(), 3);
 		assert_eq!(restored.dropped(), 2, "the drops are still reported");
 		let pending = restored.take(1_000, [0; 10]).unwrap();
@@ -1237,6 +1322,7 @@ mod tests {
 			["event 2", "event 3", "event 4", "$lk_dropped"]
 		);
 		let batch = wire::decode(&pending.body, &wire::Limits::default()).unwrap();
+
 		assert_eq!(batch.contexts.len(), 2);
 		assert_eq!(
 			batch.contexts[batch.entries[2].context as usize][0].1,
@@ -1260,6 +1346,7 @@ mod tests {
 	#[test]
 	fn a_large_queue_is_saved_in_files_under_the_limit() {
 		let mut queue = queue(Limits::default());
+
 		for n in 0..200 {
 			let mut entry = event(n);
 			entry.body = Body::Event {
@@ -1268,13 +1355,17 @@ mod tests {
 			};
 			queue.push(entry, 1_000);
 		}
+
 		let files = queue.snapshot(8 << 10);
 		assert!(files.len() > 3);
 		assert!(files.iter().all(|file| file.len() <= 8 << 10));
+
 		let mut restored = queue_with_default();
+
 		for file in &files {
 			restored.restore(file).unwrap();
 		}
+
 		assert_eq!(restored.len(), 200);
 	}
 
@@ -1304,6 +1395,7 @@ mod tests {
 			Outcome::from_status(503, Some("2")),
 			Outcome::Retry { after: Some(2_000) }
 		);
+
 		assert_eq!(
 			Outcome::from_status(429, Some(" \t2 \t")),
 			Outcome::Retry { after: Some(2_000) }

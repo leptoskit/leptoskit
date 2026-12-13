@@ -461,6 +461,7 @@ impl TargetArgs {
 		if self.local && self.remote.is_some() {
 			bail!("--local cannot be combined with --remote");
 		}
+
 		if let Some(name) = self.remote.as_deref() {
 			validate_name(name)?;
 		}
@@ -470,6 +471,7 @@ impl TargetArgs {
 					"web targets do not use --remote; pass --endpoint for a remote browser driver"
 				);
 			}
+
 			(TargetKind::Web, None)
 		} else if let Some(kind) = self.kind {
 			(
@@ -488,6 +490,7 @@ impl TargetArgs {
 					crate::cli::invoked_name()
 				)
 			})?;
+
 			(kind, entry.remote.clone())
 		} else {
 			bail!(
@@ -519,12 +522,14 @@ pub fn list_inventory(local_only: bool, remote_names: &[String]) -> Result<inven
 	if local_only {
 		return Ok(inventory::list());
 	}
+
 	let configured = config::load_remotes()?;
 	let selected = if remote_names.is_empty() {
 		configured
 	} else {
 		config::select_remotes(&configured, remote_names)?
 	};
+
 	Ok(inventory::list_with_remotes(true, &selected))
 }
 
@@ -535,11 +540,15 @@ fn discover_for_lookup(
 	if local_only {
 		return Ok(inventory::list());
 	}
+
 	let configured = config::load_remotes()?;
+
 	if let Some(name) = remote_filter {
 		let selected = config::select_remotes(&configured, &[name.to_owned()])?;
+
 		return Ok(inventory::list_with_remotes(false, &selected));
 	}
+
 	Ok(inventory::list_with_remotes(true, &configured))
 }
 
@@ -578,6 +587,7 @@ pub fn format_inventory_table(inventory: &inventory::Inventory) -> String {
 			"{:<id_w$}  {:<kind_w$}  {:<state_w$}  {:<remote_w$}  NAME",
 			"ID", "KIND", "STATE", "REMOTE"
 		);
+
 		for row in &rows {
 			let _ = writeln!(
 				out,
@@ -591,6 +601,7 @@ pub fn format_inventory_table(inventory: &inventory::Inventory) -> String {
 			"{:<id_w$}  {:<kind_w$}  {:<state_w$}  NAME",
 			"ID", "KIND", "STATE"
 		);
+
 		for row in &rows {
 			let _ = writeln!(
 				out,
@@ -605,8 +616,10 @@ pub fn format_inventory_table(inventory: &inventory::Inventory) -> String {
 		.iter()
 		.filter(|status| !status.is_complete())
 		.collect();
+
 	if !degraded.is_empty() {
 		let _ = writeln!(out);
+
 		for status in degraded {
 			if status.reachable {
 				let _ = writeln!(
@@ -618,6 +631,7 @@ pub fn format_inventory_table(inventory: &inventory::Inventory) -> String {
 				);
 			} else {
 				let reason = status.error.as_deref().unwrap_or("unreachable");
+
 				let _ = writeln!(
 					out,
 					"remote {:?} ({}): unreachable — {reason}",
@@ -650,6 +664,7 @@ pub fn run(command: DeviceCommand) -> Result<()> {
 			} else {
 				print!("{}", format_inventory_table(&inventory));
 			}
+
 			Ok(())
 		}
 		DeviceCommand::Remote { command } => remote::run(command),
@@ -664,18 +679,23 @@ pub fn run(command: DeviceCommand) -> Result<()> {
 fn execute_snapshot(command: DeviceCommand) -> Result<()> {
 	let json = matches!(command, DeviceCommand::Snapshot { json: true, .. });
 	let built = document(command)?;
+
 	if json {
 		return execute(&built);
 	}
+
 	let configured = config::load_remotes()?;
 	let outcome = leptoskit_testing::control::run_with_remotes(&built, &configured);
+
 	if !outcome.passed {
 		let message = outcome
 			.error
 			.unwrap_or_else(|| "snapshot failed".to_owned());
+
 		eprintln!("{message}");
 		std::process::exit(1);
 	}
+
 	if let Some(text) = outcome
 		.steps
 		.first()
@@ -704,7 +724,9 @@ fn execute_sanity(command: DeviceCommand) -> Result<()> {
 	} else {
 		inventory::Inventory::empty()
 	};
+
 	let built = sanity_suite(&target, path.as_deref(), driver, pointer, &listed)?;
+
 	let configured = config::load_remotes()?;
 	let outcome = leptoskit_testing::control::run_with_remotes(&built.document, &configured);
 	let mut report = serde_json::to_value(&outcome)?;
@@ -976,9 +998,11 @@ fn boot_document(
 	inventory: &inventory::Inventory,
 ) -> Result<Document> {
 	let (entry, kind) = resolve_bootable(&id, local_only, remote_filter, inventory)?;
+
 	if entry.kind == inventory::DeviceKind::AndroidEmulator {
 		bail!("{id:?} is an emulator that is already running; nothing to boot");
 	}
+
 	let resolved_remote = entry.remote.clone();
 	let (step, device) = if kind == TargetKind::IosSimulator {
 		(Step::Boot, Some(id))
@@ -1075,6 +1099,7 @@ fn sanity_suite(
 	} else {
 		default_injector(resolved.kind)?
 	};
+
 	Ok(suite(SuiteRequest {
 		target: resolved,
 		identifier: &identifier,
@@ -1135,9 +1160,11 @@ fn select_unique_device<'a>(
 	if local_only && remote_filter.is_some() {
 		bail!("--local cannot be combined with --remote");
 	}
+
 	if let Some(name) = remote_filter {
 		validate_name(name)?;
 	}
+
 	let matches: Vec<&inventory::Device> = inventory
 		.devices
 		.iter()
@@ -1180,10 +1207,12 @@ fn select_unique_device<'a>(
 	if !degraded.is_empty() {
 		if let Some(name) = remote_filter {
 			let status = degraded[0];
+
 			if !status.reachable {
 				let summary = format_degraded_remotes(&degraded);
 				bail!("remote {name:?} did not answer: {summary}");
 			}
+
 			// Explicit `--remote <name>` matched the device on that remote even
 			// though another listing tool on the same host failed.
 			if matches.is_empty() {
@@ -1198,12 +1227,14 @@ fn select_unique_device<'a>(
 			} else {
 				"did not return a complete listing"
 			};
+
 			if matches.len() == 1 {
 				bail!(
 					"cannot confirm {id:?} is unique because remote(s) {problem}: {summary}; \
 					 pass --remote <name> or --local"
 				);
 			}
+
 			bail!(
 				"{id:?} was not found on reachable machines and remote(s) {problem}: {summary}; \
 				 pass --remote <name> or --local"
@@ -1261,6 +1292,7 @@ fn resolve_bootable<'a>(
 		crate::cli::invoked_name()
 	);
 	let entry = select_unique_device(id, local_only, remote_filter, inventory, &not_found)?;
+
 	let kind = match entry.kind {
 		inventory::DeviceKind::IosSimulator => TargetKind::IosSimulator,
 		inventory::DeviceKind::AndroidAvd | inventory::DeviceKind::AndroidEmulator => {
@@ -1268,6 +1300,7 @@ fn resolve_bootable<'a>(
 		}
 		_ => bail!("{id:?} is not bootable here"),
 	};
+
 	Ok((entry, kind))
 }
 

@@ -40,6 +40,7 @@ pub fn runtime_profile(
 		.extend([cluster.pod_cidr.clone(), cluster.service_cidr.clone()]);
 	profile.blocked_egress_cidrs.sort();
 	profile.blocked_egress_cidrs.dedup();
+
 	match config.edge.custom_domains {
 		CustomDomains::CloudflareSaas => {
 			profile.edge_terminated_custom_domains = true;
@@ -50,15 +51,18 @@ pub fn runtime_profile(
 			profile.cluster_issuer = Some("apps-http01".to_owned());
 		}
 	}
+
 	if let Registry::External { pull_secret, .. } = &config.registry {
 		profile.image_pull_secret = Some(pull_secret.clone());
 	}
+
 	if cluster.nodes.values().any(|n| n.pool() == Pool::Tenant) {
 		let effect = if cluster.nodes.values().any(|n| n.pool() == Pool::Platform) {
 			"NoSchedule"
 		} else {
 			"PreferNoSchedule"
 		};
+
 		profile
 			.tenant_node_selector
 			.insert("leptoskit.dev/pool".to_owned(), "tenant".to_owned());
@@ -71,6 +75,7 @@ pub fn runtime_profile(
 				effect: effect.to_owned(),
 			});
 	}
+
 	profile
 }
 
@@ -125,6 +130,7 @@ fn placement(cluster: &Cluster, desired: Pool) -> Value {
 	} else {
 		Pool::Ingress
 	};
+
 	let name = match pool {
 		Pool::Platform => "platform",
 		Pool::Ingress => "ingress",
@@ -136,6 +142,7 @@ fn placement(cluster: &Cluster, desired: Pool) -> Value {
 	} else {
 		"PreferNoSchedule"
 	};
+
 	json!({"nodeSelector":{"leptoskit.dev/pool":name},"tolerations":[{"key":"leptoskit.dev/pool","operator":"Equal","value":name,"effect":effect}]})
 }
 
@@ -168,31 +175,41 @@ type Documents = Vec<(&'static str, Value)>;
 fn common_charts(config: &PlatformConfig, platform: &Value) -> Result<Documents, PlatformError> {
 	// Verified values: see the versioned upstream sources in the runbook.
 	let mut keda = platform.clone();
+
 	for component in ["operator", "metricsServer", "webhooks"] {
 		keda[component] = platform.clone();
 	}
+
 	let mut http = json!({});
+
 	for component in ["operator", "scaler", "interceptor"] {
 		http[component] = platform.clone();
 	}
+
 	http["interceptor"]["directPodRouting"] = json!(false);
+
 	if config.scaling.keda_interceptor_replicas.is_some()
 		|| config.scaling.keda_interceptor_max_replicas.is_some()
 	{
 		let mut replicas = serde_json::Map::new();
+
 		if let Some(min) = config.scaling.keda_interceptor_replicas {
 			replicas.insert("min".to_owned(), json!(min));
 		}
+
 		if let Some(max) = config.scaling.keda_interceptor_max_replicas {
 			replicas.insert("max".to_owned(), json!(max));
 		}
+
 		http["interceptor"]["replicas"] = Value::Object(replicas);
 	}
 	let mut cert = platform.clone();
 	cert["crds"] = json!({"enabled":true});
+
 	for component in ["webhook", "cainjector", "startupapicheck"] {
 		cert[component] = platform.clone();
 	}
+
 	Ok(vec![
 		(
 			"20-charts",
@@ -249,12 +266,15 @@ fn platform_namespaces(config: &PlatformConfig, primary_edge: bool) -> Vec<&'sta
 		"keda",
 		"cert-manager",
 	];
+
 	if primary_edge && matches!(config.registry, Registry::Zot { .. }) {
 		namespaces.push("registry");
 	}
+
 	if primary_edge && config.control_plane.is_some() {
 		namespaces.push(workloads::CONTROL_NAMESPACE);
 	}
+
 	namespaces
 }
 
@@ -270,21 +290,25 @@ fn namespaces_and_worker(namespaces: &[&'static str]) -> Result<Documents, Platf
 	);
 	documents.push(("10-worker-rbac", serde_json::to_value(vap)?));
 	documents.push(("10-worker-rbac", serde_json::to_value(vap_binding)?));
+
 	Ok(documents)
 }
 
 fn namespaces_and_runtime(namespaces: &[&'static str]) -> Documents {
 	let mut documents = Vec::new();
+
 	for &ns in namespaces {
 		let level = if ns == "kube-system" {
 			"privileged"
 		} else {
 			"baseline"
 		};
+
 		let mut doc = object("v1", "Namespace", ns, None, json!({}));
 		doc["metadata"]["labels"] = json!({"pod-security.kubernetes.io/enforce":level,"pod-security.kubernetes.io/enforce-version":"v1.35"});
 		documents.push(("00-namespaces", doc));
 	}
+
 	documents.push((
 		"10-runtime",
 		object(
@@ -295,6 +319,7 @@ fn namespaces_and_runtime(namespaces: &[&'static str]) -> Documents {
 			json!({"handler":"runsc"}),
 		),
 	));
+
 	documents
 }
 
@@ -320,6 +345,7 @@ pub(super) fn credential_keys(reference: &CredentialRef, cold: bool) -> (&str, &
 /// can reach platform pods across nodes.
 fn server_host_cidrs(cluster: &Cluster) -> Vec<String> {
 	let mut cidrs = Vec::new();
+
 	if let Some(private_cidr) = &cluster.private_cidr
 		&& cluster
 			.nodes
@@ -328,20 +354,24 @@ fn server_host_cidrs(cluster: &Cluster) -> Vec<String> {
 	{
 		cidrs.push(private_cidr.clone());
 	}
+
 	for node in cluster.nodes.values() {
 		if let crate::config::Node::Existing {
 			role: crate::config::Role::Server,
 			public_address,
+
 			private_address,
 			..
 		} = node
 		{
 			cidrs.push(format!("{public_address}/32"));
+
 			if let Some(private) = private_address {
 				cidrs.push(format!("{private}/32"));
 			}
 		}
 	}
+
 	cidrs.sort();
 	cidrs.dedup();
 	cidrs
@@ -356,6 +386,7 @@ fn server_host_cidrs(cluster: &Cluster) -> Vec<String> {
 pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 	config.validate()?;
 	let mut files = Generated::new();
+
 	for (region, entry) in &config.regions {
 		for (name, cluster) in &entry.clusters {
 			crate::config::require(
@@ -368,10 +399,12 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 			let primary_edge = region == &config.default_region && name == &config.edge.cluster;
 			let runs_edge = primary_edge || config.edge.multi_cluster;
 			let namespaces = platform_namespaces(config, primary_edge);
+
 			let mut documents = namespaces_and_worker(&namespaces)?;
 			let platform = placement(cluster, Pool::Platform);
 			documents.extend(common_charts(config, &platform)?);
 			documents.extend(registry::documents(config, &platform, primary_edge)?);
+
 			if runs_edge {
 				let mut traefik = placement(cluster, Pool::Ingress);
 				traefik["fullnameOverride"] = json!("traefik");
@@ -387,7 +420,9 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				} else {
 					config.edge.cloudflare_cidrs.clone()
 				};
+
 				traefik["ports"] = json!({"web":{"forwardedHeaders":{"trustedIPs":trusted}},"websecure":{"forwardedHeaders":{"trustedIPs":config.edge.cloudflare_cidrs}}});
+
 				if config.edge.mode == EdgeMode::Https {
 					traefik["deployment"] = json!({"kind":"DaemonSet"});
 					traefik["ports"]["websecure"]["hostPort"] = json!(443);
@@ -402,16 +437,19 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					// target port.
 					let mut traefik_ingress =
 						vec![json!({"from":sources,"ports":[{"protocol":"TCP","port":8443}]})];
+
 					if config.edge.custom_domains == CustomDomains::CertManager {
 						traefik["ports"]["web"]["hostPort"] = json!(80);
 						traefik_ingress.push(json!({"from":[{"ipBlock":{"cidr":"0.0.0.0/0"}},{"ipBlock":{"cidr":"::/0"}}],"ports":[{"protocol":"TCP","port":8000}]}));
 					}
+
 					documents.push(("10-policies",object("networking.k8s.io/v1","NetworkPolicy","cloudflare-https",Some("kube-system"),json!({"spec":{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"traefik"}},"policyTypes":["Ingress"],"ingress":traefik_ingress}}))));
 				} else if config.scaling.traefik_daemonset {
 					traefik["deployment"] = json!({"kind":"DaemonSet"});
 				} else if let Some(replicas) = config.scaling.traefik_replicas {
 					traefik["deployment"] = json!({"replicas":replicas});
 				}
+
 				documents.push((
 					"20-charts",
 					chart(
@@ -424,9 +462,11 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					)?,
 				));
 				documents.push(("30-certificates",object("cert-manager.io/v1","ClusterIssuer","apps",None,json!({"spec":{"acme":{"server":"https://acme-v02.api.letsencrypt.org/directory","email":config.addons.acme_email,"privateKeySecretRef":{"name":"apps-acme-account"},"solvers":[{"dns01":{"cloudflare":{"apiTokenSecretRef":{"name":config.addons.cloudflare_api_secret,"key":"api-token"}}}}]}}}))));
+
 				if config.edge.custom_domains == CustomDomains::CertManager {
 					documents.push(("30-certificates",object("cert-manager.io/v1","ClusterIssuer","apps-http01",None,json!({"spec":{"acme":{"server":"https://acme-v02.api.letsencrypt.org/directory","email":config.addons.acme_email,"privateKeySecretRef":{"name":"apps-http01-acme-account"},"solvers":[{"http01":{"ingress":{"ingressClassName":"traefik"}}}]}}}))));
 				}
+
 				documents.push(("30-certificates",object("cert-manager.io/v1","Certificate","apps-wildcard",Some("kube-system"),json!({"spec":{"secretName":"apps-wildcard-tls","issuerRef":{"name":"apps","kind":"ClusterIssuer"},"dnsNames":[format!("*.{}",config.apps_domain)]}}))));
 				documents.push((
 					"30-certificates",
@@ -438,6 +478,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 						json!({"spec":{"defaultCertificate":{"secretName":"apps-wildcard-tls"}}}),
 					),
 				));
+
 				if config.edge.mode == EdgeMode::Tunnel {
 					let cf_replicas = config.scaling.cloudflared_replicas.unwrap_or(2);
 					let cf_memory =
@@ -451,6 +492,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					documents.push(("40-tunnel",object("apps/v1","Deployment","cloudflared",Some("kube-system"),json!({"spec":{"replicas":cf_replicas,"selector":{"matchLabels":{"app":"cloudflared"}},"template":{"metadata":{"labels":{"app":"cloudflared"}},"spec":pod}}}))));
 				}
 			}
+
 			let (hot_secret, hot_access, hot_key) =
 				credential_keys(&config.object_storage.credentials, false);
 			let (backups_endpoint, backups_region, backups_cred_ref) =
@@ -460,6 +502,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 			let mut required = vec![
 				json!({"namespace":"database","name":db_secret,"keys":[db_access,db_key],"purpose":"WAL archives and base backups","source":backups_cred_ref,"createdBy":"operator"}),
 			];
+
 			if primary_edge
 				&& let Registry::Zot {
 					auth_secret,
@@ -468,21 +511,27 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 			{
 				required.push(json!({"namespace":"registry","name":auth_secret,"keys":["htpasswd"],"purpose":"Authenticated registry push and pull","source":"operator bcrypt htpasswd file","createdBy":"operator"}));
 				required.push(json!({"namespace":"registry","name":hot_secret,"keys":[hot_access,hot_key],"purpose":"Registry S3 storage","source":config.object_storage.credentials,"createdBy":"operator"}));
+
 				if *expose_ingress {
 					required.push(json!({"namespace":"registry","name":"registry-tls","keys":["tls.crt","tls.key"],"purpose":"Registry TLS","source":"Certificate registry","createdBy":"cert-manager"}));
 				}
 			}
+
 			if runs_edge {
 				required.push(json!({"namespace":"cert-manager","name":config.addons.cloudflare_api_secret,"keys":["api-token"],"purpose":"DNS-01 challenge","source":"Cloudflare token with zone DNS edit and zone read","createdBy":"operator"}));
 				required.push(json!({"namespace":"cert-manager","name":"apps-acme-account","keys":["tls.key"],"purpose":"ACME account key","source":"cert-manager generates this; do not precreate","createdBy":"cert-manager"}));
+
 				if config.edge.custom_domains == CustomDomains::CertManager {
 					required.push(json!({"namespace":"cert-manager","name":"apps-http01-acme-account","keys":["tls.key"],"purpose":"ACME account key for customer HTTP-01 domains","source":"cert-manager generates this; do not precreate","createdBy":"cert-manager"}));
 				}
+
 				required.push(json!({"namespace":"kube-system","name":"apps-wildcard-tls","keys":["tls.crt","tls.key"],"purpose":"Ingress default wildcard certificate","source":"Certificate apps-wildcard generates this; do not precreate","createdBy":"cert-manager"}));
+
 				if config.edge.mode == EdgeMode::Tunnel {
 					required.push(json!({"namespace":"kube-system","name":"cloudflare-tunnel","keys":["token"],"purpose":"Tunnel connector","source":"sensitive OpenTofu tunnel_token output","createdBy":"operator"}));
 				}
 			}
+
 			if primary_edge && let Some(cp) = &config.control_plane {
 				let (cp_docs, cp_secrets) = workloads::control_plane_documents(
 					config, cluster, &platform, cp, region, name,
@@ -490,6 +539,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				documents.extend(cp_docs);
 				required.extend(cp_secrets);
 			}
+
 			if let Some(workers) = &config.workers {
 				let (worker_docs, worker_secrets) = workloads::worker_documents(
 					config,
@@ -501,6 +551,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				documents.extend(worker_docs);
 				required.extend(worker_secrets);
 			}
+
 			documents.push((
 				"01-secrets",
 				object(
@@ -517,12 +568,14 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 			// rejects plaintext TCP connections before CNPG's defaults.
 			let mut affinity = platform.clone();
 			affinity["podAntiAffinityType"] = json!("preferred");
+
 			for shard in 1..=config.postgres.shards {
 				let cluster_name = if shard == 1 {
 					"shared".to_owned()
 				} else {
 					format!("shared-{shard}")
 				};
+
 				let backup_name = format!("{cluster_name}-daily");
 				let destination_path = if shard == 1 {
 					format!("s3://{}/{region}/{name}", config.postgres.wal_bucket)
@@ -532,6 +585,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 						config.postgres.wal_bucket
 					)
 				};
+
 				documents.push((
 					"30-database",
 					object(
@@ -592,6 +646,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 						}),
 					),
 				));
+
 				if config.postgres.pooler.enabled {
 					let pooler = &config.postgres.pooler;
 					let pooler_name = format!("{cluster_name}-pooler-rw");
@@ -625,12 +680,15 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					));
 				}
 			}
+
 			documents.extend(platform_network_policies(cluster, &namespaces));
+
 			for (index, (phase, mut document)) in documents.into_iter().enumerate() {
 				if document["kind"] == "Cluster" {
 					document["spec"]["env"] =
 						json!([{"name":"AWS_DEFAULT_REGION","value":backups_region}]);
 				}
+
 				files.insert(
 					format!("{region}/{name}/addons/{phase}-{index:02}.yaml"),
 					format!("{}\n", serde_json::to_string_pretty(&document)?),
@@ -638,6 +696,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 			}
 		}
 	}
+
 	Ok(files)
 }
 
@@ -647,6 +706,7 @@ fn platform_network_policies(cluster: &Cluster, namespaces: &[&str]) -> Document
 		.into_iter()
 		.map(|cidr| json!({"ipBlock":{"cidr":cidr}}))
 		.collect();
+
 	for &ns in namespaces {
 		// The runtime owns tenant default-deny and egress policies. Protect
 		// each destination namespace with an explicit allowlist of trusted
@@ -654,6 +714,7 @@ fn platform_network_policies(cluster: &Cluster, namespaces: &[&str]) -> Document
 		let mut ingress = vec![
 			json!({"from":[{"namespaceSelector":{"matchExpressions":[{"key":"kubernetes.io/metadata.name","operator":"In","values":namespaces}]}}]}),
 		];
+
 		if !control_plane_cidrs.is_empty()
 			&& matches!(ns, "kube-system" | "cnpg-system" | "keda" | "cert-manager")
 		{
@@ -661,9 +722,11 @@ fn platform_network_policies(cluster: &Cluster, namespaces: &[&str]) -> Document
 			// server node IPs on multi-node clusters.
 			ingress.push(json!({"from":control_plane_cidrs}));
 		}
+
 		if ns == "database" {
 			ingress.push(json!({"from":[{"namespaceSelector":{"matchLabels":{"app.kubernetes.io/managed-by":"leptoskit-cloud"}}}],"ports":[{"protocol":"TCP","port":5432}]}));
 		}
+
 		docs.push((
 			"10-policies",
 			object(
@@ -675,6 +738,7 @@ fn platform_network_policies(cluster: &Cluster, namespaces: &[&str]) -> Document
 			),
 		));
 	}
+
 	docs.push(("10-policies",object("networking.k8s.io/v1","NetworkPolicy","tenant-dns",Some("kube-system"),json!({"spec":{"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}},"policyTypes":["Ingress"],"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"app.kubernetes.io/managed-by":"leptoskit-cloud"}}}],"ports":[{"protocol":"UDP","port":53},{"protocol":"TCP","port":53}]}]}}))));
 	docs
 }

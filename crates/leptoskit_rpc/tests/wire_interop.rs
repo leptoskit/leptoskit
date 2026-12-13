@@ -78,6 +78,7 @@ pub async fn wire_snapshot(
 		"sensor-delta",
 	];
 	let mut readings = Vec::with_capacity(n);
+
 	for i in 0..n {
 		readings.push(SensorReading {
 			ts_us: 1_733_500_000_000_000i64 + (i as i64) * 10_000,
@@ -95,6 +96,7 @@ pub async fn wire_snapshot(
 	}
 
 	let mut events = Vec::with_capacity(n / 2);
+
 	for i in 0..(n / 2) {
 		let ev = match i % 4 {
 			0 => EventKind::Ping,
@@ -105,6 +107,7 @@ pub async fn wire_snapshot(
 			2 => EventKind::Metric(f64::from((i as i32) * 25) / 100.0),
 			_ => EventKind::Range(i as u32, (i as u32) + 10),
 		};
+
 		events.push(ev);
 	}
 
@@ -135,6 +138,7 @@ pub async fn wire_ingest(
 	} else {
 		readings.iter().map(|r| r.temp_c).sum::<f64>() / (readings.len() as f64)
 	};
+
 	Ok(IngestReceipt {
 		batch_name,
 		accepted,
@@ -390,11 +394,13 @@ console.log("TS_WIRE_OK");
 		out.status.success(),
 		"TypeScript wire SDK failed:\nstdout: {stdout}\nstderr: {stderr}"
 	);
+
 	for line in stdout.lines() {
 		if line.starts_with("TS_BENCH ") {
 			eprintln!("{line}");
 		}
 	}
+
 	assert!(stdout.contains("TS_WIRE_OK"));
 }
 
@@ -1028,6 +1034,7 @@ async fn cli_multi_transport_wire_interop() {
 		&format!("leptoskit_wire = {{ path = {wire_crate_path:?} }}"),
 	);
 	std::fs::write(&cargo_toml_path, patched).unwrap();
+
 	std::fs::copy(
 		workspace_root.join("Cargo.lock"),
 		dir.path().join("Cargo.lock"),
@@ -1063,6 +1070,7 @@ async fn cli_multi_transport_wire_interop() {
 
 	// 2. Exercise all 5 transports via --transport across query + mutation.
 	let mut baseline: Option<serde_json::Value> = None;
+
 	for transport in ["json", "wire", "wire+raw", "wire+lz4", "wire+deflate"] {
 		let snap_out = Command::new(&bin)
 			.args([
@@ -1087,6 +1095,7 @@ async fn cli_multi_transport_wire_interop() {
 			.unwrap_or_else(|e| panic!("invalid JSON stdout for {transport}: {e}"));
 		assert_eq!(snap["readings"].as_array().unwrap().len(), 32);
 		assert_eq!(snap["tags"][0], "cli-test/café-🚀-000");
+
 		if let Some(ref expected) = baseline {
 			assert_eq!(
 				&snap, expected,
@@ -1123,6 +1132,7 @@ async fn cli_multi_transport_wire_interop() {
 		let receipt: serde_json::Value = serde_json::from_slice(&ingest_out.stdout).unwrap();
 		assert_eq!(receipt["accepted"], 8);
 		assert_eq!(receipt["batch_name"], format!("cli-{transport}"));
+
 		assert_eq!(receipt["dry_run"], transport != "json");
 	}
 

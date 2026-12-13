@@ -51,13 +51,16 @@ impl HeartRateMeasurement {
 		if bytes.len() < 2 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let flags = bytes[0];
 		let mut pos = 1;
 		let bpm = if flags & 0x01 != 0 {
 			if bytes.len() < pos + 2 {
 				return Err(Error::InvalidArgument);
 			}
+
 			let v = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]);
+
 			pos += 2;
 			v
 		} else {
@@ -67,6 +70,7 @@ impl HeartRateMeasurement {
 		};
 
 		let contact_bits = (flags >> 1) & 0x03;
+
 		let sensor_contact = match contact_bits {
 			2 => Some(false),
 			3 => Some(true),
@@ -77,6 +81,7 @@ impl HeartRateMeasurement {
 			if bytes.len() < pos + 2 {
 				return Err(Error::InvalidArgument);
 			}
+
 			let v = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]);
 			pos += 2;
 			Some(v)
@@ -85,14 +90,18 @@ impl HeartRateMeasurement {
 		};
 
 		let mut rr_intervals_ms = Vec::new();
+
 		if flags & 0x10 != 0 {
 			let rem = &bytes[pos..];
 			let (pairs, rem_tail) = rem.as_chunks::<2>();
+
 			if !rem_tail.is_empty() {
 				return Err(Error::InvalidArgument);
 			}
+
 			for pair in pairs {
 				let ticks = u16::from_le_bytes(*pair);
+
 				rr_intervals_ms.push(f32::from(ticks) * (1000.0 / 1024.0));
 			}
 		}
@@ -112,11 +121,14 @@ impl HeartRateMeasurement {
 		if self.rr_intervals_ms.len() < 2 {
 			return None;
 		}
+
 		let mut sum_sq = 0.0_f64;
+
 		for pair in self.rr_intervals_ms.windows(2) {
 			let diff = f64::from(pair[1] - pair[0]);
 			sum_sq += diff * diff;
 		}
+
 		let mean = sum_sq / (self.rr_intervals_ms.len() - 1) as f64;
 		Some(mean.sqrt())
 	}
@@ -137,6 +149,7 @@ impl PulseOximeterMeasurement {
 		if bytes.len() < 5 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let spo2_percent = decode_sfloat(u16::from_le_bytes([bytes[1], bytes[2]]))?;
 		let pulse_bpm = decode_sfloat(u16::from_le_bytes([bytes[3], bytes[4]]))?;
 		Ok(Self {
@@ -160,6 +173,7 @@ impl TemperatureMeasurement {
 		if bytes.len() < 5 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let fahrenheit = bytes[0] & 0x01 != 0;
 		let raw = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
 		let value = decode_ieee_float(raw)?;
@@ -168,6 +182,7 @@ impl TemperatureMeasurement {
 		} else {
 			value
 		};
+
 		Ok(Self { celsius })
 	}
 }
@@ -199,6 +214,7 @@ impl RunningSpeedCadence {
 		if bytes.len() < 4 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let flags = bytes[0];
 		let speed_raw = u16::from_le_bytes([bytes[1], bytes[2]]);
 		let cadence_spm = bytes[3];
@@ -223,6 +239,7 @@ impl CyclingPower {
 		if bytes.len() < 4 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let watts = i16::from_le_bytes([bytes[2], bytes[3]]);
 		Ok(Self { watts })
 	}
@@ -234,14 +251,19 @@ fn decode_sfloat(raw: u16) -> Result<f64, Error> {
 	if matches!(raw, 0x07FE..=0x0802) {
 		return Err(Error::InvalidArgument);
 	}
+
 	let mut mantissa = i32::from(raw & 0x0FFF);
+
 	if mantissa >= 0x0800 {
 		mantissa -= 0x1000;
 	}
+
 	let mut exponent = i32::from((raw >> 12) & 0x0F);
+
 	if exponent >= 0x08 {
 		exponent -= 0x10;
 	}
+
 	let value = f64::from(mantissa) * 10.0_f64.powi(exponent);
 	value
 		.is_finite()
@@ -254,12 +276,15 @@ fn decode_sfloat(raw: u16) -> Result<f64, Error> {
 fn decode_ieee_float(raw: u32) -> Result<f64, Error> {
 	let exponent = ((raw >> 24) as u8).cast_signed();
 	let mut mantissa = (raw & 0x00FF_FFFF) as i32;
+
 	if mantissa >= 0x0080_0000 {
 		mantissa -= 0x0100_0000;
 	}
+
 	if matches!(mantissa, 0x007F_FFFF | 0x007F_FFFE) || mantissa == -0x0080_0000 {
 		return Err(Error::InvalidArgument);
 	}
+
 	let value = f64::from(mantissa) * 10.0_f64.powi(i32::from(exponent));
 	value
 		.is_finite()
@@ -283,6 +308,7 @@ mod tests {
 		assert_eq!(hr.sensor_contact, Some(true));
 		assert_eq!(hr.rr_intervals_ms.len(), 2);
 		let rmssd = hr.rmssd_ms().unwrap();
+
 		assert!((rmssd - 40.04).abs() < 0.2, "rmssd was {rmssd}");
 	}
 

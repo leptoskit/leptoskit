@@ -82,11 +82,13 @@ struct ClassVisitor<'a> {
 impl<'a> ClassVisitor<'a> {
 	fn new(source: &'a str) -> Self {
 		let mut line_starts = vec![0];
+
 		for (index, byte) in source.bytes().enumerate() {
 			if byte == b'\n' {
 				line_starts.push(index + 1);
 			}
 		}
+
 		Self {
 			source,
 			line_starts,
@@ -100,12 +102,15 @@ impl<'a> ClassVisitor<'a> {
 		let line_start = *self.line_starts.get(line_index)?;
 		let line_slice = &self.source[line_start..];
 		let mut offset = line_start;
+
 		for (col, ch) in line_slice.chars().enumerate() {
 			if col == loc.column {
 				return Some(offset);
 			}
+
 			offset += ch.len_utf8();
 		}
+
 		if line_slice.chars().count() == loc.column {
 			Some(offset)
 		} else {
@@ -123,6 +128,7 @@ impl<'ast> Visit<'ast> for ClassVisitor<'_> {
 			})) = call.args.first()
 		{
 			let span = lit.span();
+
 			if let (Some(start), Some(end)) =
 				(self.byte_offset(span.start()), self.byte_offset(span.end()))
 				&& start < end
@@ -166,6 +172,7 @@ pub fn diff_class_literals(old_source: &str, new_source: &str) -> Option<Vec<Cla
 
 	let old_skeleton = strip_literals(old_source, &old_visitor.literals)?;
 	let new_skeleton = strip_literals(new_source, &new_visitor.literals)?;
+
 	if old_skeleton != new_skeleton {
 		return None;
 	}
@@ -187,14 +194,17 @@ pub fn diff_class_literals(old_source: &str, new_source: &str) -> Option<Vec<Cla
 fn strip_literals(source: &str, literals: &[ClassLiteral]) -> Option<String> {
 	let mut out = String::with_capacity(source.len());
 	let mut cursor = 0;
+
 	for lit in literals {
 		if lit.start < cursor || lit.end > source.len() {
 			return None;
 		}
+
 		out.push_str(&source[cursor..lit.start]);
 		out.push_str("\"__LK_CLASS__\"");
 		cursor = lit.end;
 	}
+
 	out.push_str(&source[cursor..]);
 	Some(out)
 }
@@ -205,20 +215,26 @@ fn strip_literals(source: &str, literals: &[ClassLiteral]) -> Option<String> {
 #[must_use]
 pub fn compile_patch_css(replacements: &[ClassReplacement]) -> Option<String> {
 	let mut css = String::new();
+
 	for replacement in replacements {
 		let trimmed = replacement.to.trim();
+
 		if trimmed.is_empty() {
 			continue;
 		}
+
 		let parsed = Tailwind::parse(trimmed).ok()?;
 		let rendered = parsed.css();
+
 		if !rendered.is_empty() {
 			if !css.is_empty() {
 				css.push('\n');
 			}
+
 			css.push_str(&rendered);
 		}
 	}
+
 	Some(css)
 }
 
@@ -226,15 +242,18 @@ pub fn compile_patch_css(replacements: &[ClassReplacement]) -> Option<String> {
 /// `.class("...")` edit can be hot-patched immediately.
 pub fn seed_snapshots(roots: &[PathBuf]) -> BTreeMap<PathBuf, String> {
 	let mut snapshots = BTreeMap::new();
+
 	for root in roots {
 		if !root.is_dir() {
 			continue;
 		}
+
 		for entry in walkdir::WalkDir::new(root)
 			.into_iter()
 			.filter_map(Result::ok)
 		{
 			let path = entry.path();
+
 			if entry.file_type().is_file()
 				&& path.extension().and_then(|ext| ext.to_str()) == Some("rs")
 				&& let Ok(contents) = std::fs::read_to_string(path)
@@ -244,6 +263,7 @@ pub fn seed_snapshots(roots: &[PathBuf]) -> BTreeMap<PathBuf, String> {
 			}
 		}
 	}
+
 	snapshots
 }
 
@@ -269,8 +289,10 @@ pub fn try_patch_files(
 	}
 
 	let mut unique_paths = Vec::new();
+
 	for path in paths {
 		let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+
 		if !unique_paths.contains(&key) {
 			unique_paths.push(key);
 		}
@@ -285,16 +307,21 @@ pub fn try_patch_files(
 			continue;
 		};
 		let previous = snapshots.insert(path.clone(), new_source.clone());
+
 		if !eligible {
 			continue;
 		}
+
 		let Some(old_source) = previous else {
 			eligible = false;
+
 			continue;
 		};
+
 		if old_source == new_source {
 			continue;
 		}
+
 		match diff_class_literals(&old_source, &new_source) {
 			Some(replacements) => all_replacements.extend(replacements),
 			None => eligible = false,
@@ -338,6 +365,7 @@ fn write_patch(out_dir: &Path, patch: &HotPatch) -> Result<()> {
 	let manifest_path = dir.join(HOT_PATCH_MANIFEST);
 	std::fs::write(&manifest_path, json)
 		.with_context(|| format!("could not write {}", manifest_path.display()))?;
+
 	Ok(())
 }
 

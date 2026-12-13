@@ -54,15 +54,19 @@ impl GetThumbnail {
 	/// quality.
 	pub fn new(uri: impl Into<String>, time_ms: u64, quality: u32) -> Result<Self, Error> {
 		let uri = uri.into();
+
 		if uri.is_empty() || uri.contains('\0') || uri.len() > MAX_URI_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		if time_ms == u64::MAX {
 			return Err(Error::InvalidArgument);
 		}
+
 		if !(MIN_QUALITY..=MAX_QUALITY).contains(&quality) {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self {
 			uri,
 			time_ms,
@@ -123,12 +127,15 @@ impl Thumbnail {
 	/// Rejects empty/NUL/oversized URIs and `u32::MAX` dimensions.
 	pub fn new(uri: impl Into<String>, width: u32, height: u32) -> Result<Self, Error> {
 		let uri = uri.into();
+
 		if uri.is_empty() || uri.contains('\0') || uri.len() > MAX_URI_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		if width == u32::MAX || height == u32::MAX || width == 0 || height == 0 {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { uri, width, height })
 	}
 
@@ -267,6 +274,7 @@ mod tests {
 			GetThumbnail::new("x".repeat(MAX_URI_BYTES + 1), 0, 50),
 			Err(Error::InvalidArgument)
 		);
+
 		assert_eq!(
 			GetThumbnail::new("file:///a", u64::MAX, 50),
 			Err(Error::InvalidArgument)
@@ -301,6 +309,7 @@ mod tests {
 			Thumbnail::new("file:///a", u32::MAX, 1),
 			Err(Error::InvalidArgument)
 		);
+
 		assert_eq!(
 			Thumbnail::new("file:///a", 1, u32::MAX),
 			Err(Error::InvalidArgument)

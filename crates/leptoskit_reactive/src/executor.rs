@@ -141,8 +141,10 @@ impl Executor {
 	pub fn spawn(fut: impl Future<Output = ()> + Send + 'static) {
 		if let Some(exec) = GLOBAL_EXECUTOR.read().clone() {
 			exec.spawn(Box::pin(fut));
+
 			return;
 		}
+
 		let mut fut = Some(fut);
 		let spawned_locally = LOCAL_EXECUTOR.with_borrow(|slot| {
 			if let Some(exec) = slot.as_ref()
@@ -154,21 +156,27 @@ impl Executor {
 				false
 			}
 		});
+
 		if spawned_locally {
 			return;
 		}
+
 		#[cfg(feature = "tokio")]
 		if let Ok(handle) = tokio::runtime::Handle::try_current()
 			&& let Some(fut) = fut.take()
 		{
 			handle.spawn(fut);
+
 			return;
 		}
+
 		#[cfg(all(feature = "wasm-bindgen", target_arch = "wasm32"))]
 		if let Some(fut) = fut.take() {
 			wasm_bindgen_futures::spawn_local(fut);
+
 			return;
 		}
+
 		let _ = fut;
 		#[cfg(not(all(feature = "wasm-bindgen", target_arch = "wasm32")))]
 		panic!(
@@ -194,20 +202,26 @@ impl Executor {
 				false
 			}
 		});
+
 		if spawned {
 			return;
 		}
+
 		if let Some(exec) = GLOBAL_EXECUTOR.read().clone()
 			&& let Some(fut) = fut.take()
 		{
 			exec.spawn_local(Box::pin(fut));
+
 			return;
 		}
+
 		#[cfg(all(feature = "wasm-bindgen", target_arch = "wasm32"))]
 		if let Some(fut) = fut.take() {
 			wasm_bindgen_futures::spawn_local(fut);
+
 			return;
 		}
+
 		let _ = fut;
 		#[cfg(not(all(feature = "wasm-bindgen", target_arch = "wasm32")))]
 		panic!(
@@ -302,6 +316,7 @@ impl<F: Future> Future for ScopedFuture<F> {
 				poll_inner()
 			}
 		};
+
 		match owner {
 			Some(owner) => owner.with(run),
 			None => run(),

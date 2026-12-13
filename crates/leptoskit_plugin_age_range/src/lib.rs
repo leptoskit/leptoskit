@@ -84,6 +84,7 @@ impl Response {
 	/// Encodes kind, then lower/upper when shared.
 	pub fn encode(self) -> Bytes {
 		let mut output = Encoder::with_capacity(12);
+
 		match self {
 			Self::Declined => output.u32(0),
 			Self::Unavailable => output.u32(1),
@@ -93,6 +94,7 @@ impl Response {
 				output.u32(upper);
 			}
 		}
+
 		output.finish()
 	}
 
@@ -100,6 +102,7 @@ impl Response {
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
 		let kind = input.u32()?;
+
 		let response = match kind {
 			0 => Self::Declined,
 			1 => Self::Unavailable,
@@ -109,10 +112,12 @@ impl Response {
 				if upper != 0 && upper < lower {
 					return Err(Error::InvalidArgument);
 				}
+
 				Self::Shared { lower, upper }
 			}
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		input.finish()?;
 		Ok(response)
 	}
@@ -130,6 +135,7 @@ impl Request {
 		if !(MIN_THRESHOLD..=MAX_THRESHOLD).contains(&threshold) {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { threshold })
 	}
 
@@ -182,6 +188,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		if method == STATUS {
 			Ok(Bytes::copy_from_slice(&Capability::Unavailable.encode()))
 		} else {
@@ -250,6 +257,7 @@ mod tests {
 		] {
 			assert_eq!(Capability::decode(&u32::to_le_bytes(value)), Ok(expected));
 		}
+
 		for bytes in [&[][..], &[1], &[1, 0, 0], &[1, 0, 0, 0, 0], &[3, 0, 0, 0]] {
 			assert_eq!(Capability::decode(bytes), Err(Error::InvalidArgument));
 		}

@@ -61,6 +61,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Manifest> {
 	serde_json::from_slice::<unique::Unique>(bytes).map_err(problem)?;
 	let result: Manifest = serde_json::from_slice(bytes).map_err(problem)?;
 	let raw: serde_json::Value = serde_json::from_slice(bytes).map_err(problem)?;
+
 	for (name, captured) in &result.units {
 		if let Some(service) = &captured.service {
 			ensure!(
@@ -70,6 +71,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Manifest> {
 			);
 		}
 	}
+
 	Ok(result)
 }
 
@@ -130,6 +132,7 @@ impl Manifest {
 		ensure!(self.recipes == recipes, "graph receipt recipes differ");
 		let mut entries = 0_usize;
 		let mut bytes = 0_u64;
+
 		for (name, captured) in &self.units {
 			let unit = unit(name)?;
 			ensure!(
@@ -146,10 +149,13 @@ impl Manifest {
 				"graph receipt host placement differs"
 			);
 			captured.declaration(project, config, plan, &unit)?;
+
 			if let Some(service) = &captured.service {
 				assets::validate(&service.inputs)?;
 				ensure!(service.inputs.len() <= 256, "too many service inputs");
+
 				let mut total = 0u64;
+
 				for (path, member) in &service.inputs {
 					ensure!(!path.contains('/'), "service inputs must be flat files");
 					let Member::File { size, .. } = member else {
@@ -164,6 +170,7 @@ impl Manifest {
 					);
 				}
 			}
+
 			for member in captured
 				.assets
 				.iter()
@@ -179,6 +186,7 @@ impl Manifest {
 					.checked_add(1)
 					.filter(|count| *count <= assets::MAX_ENTRIES)
 					.context("graph receipt has too many members")?;
+
 				if let Member::File { size, .. } = member {
 					bytes = bytes
 						.checked_add(*size)
@@ -187,6 +195,7 @@ impl Manifest {
 				}
 			}
 		}
+
 		Ok(())
 	}
 }
@@ -202,6 +211,7 @@ impl Captured {
 		if let Some(tree) = &self.assets {
 			assets::validate(tree)?;
 		}
+
 		if let Some(backend) = &self.backend {
 			ensure!(
 				matches!(backend, Member::File {mode:0o755,size,sha256}
@@ -209,6 +219,7 @@ impl Captured {
 				"graph backend requires nonempty executable bytes and a SHA-256"
 			);
 		}
+
 		match unit {
 			Unit::Frontend(name) => {
 				let frontend = &config
@@ -222,6 +233,7 @@ impl Captured {
 				let mut excluded = plan.trees().exclusions(unit).map_err(anyhow::Error::msg)?;
 				if let Some(backend) = &frontend.backend {
 					let backend = backend.to_str().context("backend path is not UTF-8")?;
+
 					if frontend.directory == "." {
 						excluded.push(backend.into());
 					} else if let Some(relative) = backend
@@ -231,6 +243,7 @@ impl Captured {
 						excluded.push(relative.into());
 					}
 				}
+
 				ensure!(
 					assets.keys().all(|path| {
 						excluded.iter().all(|excluded| {
@@ -282,11 +295,13 @@ impl Captured {
 				}
 			}
 		}
+
 		Ok(())
 	}
 
 	pub(super) fn check(&self, root: &Root) -> Result<()> {
 		let mut expected = Vec::new();
+
 		if let Some(tree) = &self.assets {
 			expected.push("assets".to_owned());
 			ensure!(
@@ -294,6 +309,7 @@ impl Captured {
 				"graph assets differ from pinned membership, modes or bytes"
 			);
 		}
+
 		if let Some(backend) = &self.backend {
 			expected.push("backend".to_owned());
 			ensure!(
@@ -301,6 +317,7 @@ impl Captured {
 				"graph backend differs from pinned mode or bytes"
 			);
 		}
+
 		if let Some(service) = &self.service {
 			expected.push("service".to_owned());
 			ensure!(
@@ -308,6 +325,7 @@ impl Captured {
 				"service evidence differs from pinned bytes, membership or modes"
 			);
 		}
+
 		ensure!(
 			root.names()? == expected,
 			"graph unit contains missing or undeclared files"
@@ -322,6 +340,7 @@ pub(super) fn unit(value: &str) -> Result<Unit> {
 		Some(("services", name)) => Unit::Service(name.into()),
 		_ => anyhow::bail!("invalid qualified graph unit"),
 	};
+
 	Ok(unit)
 }
 

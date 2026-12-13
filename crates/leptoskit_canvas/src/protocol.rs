@@ -150,9 +150,11 @@ pub fn encode_ops(ops: &[CanvasOp]) -> Vec<u8> {
 	out.extend_from_slice(OPS_MAGIC);
 	out.push(VERSION);
 	write_u32(&mut out, ops.len().min(u32::MAX as usize) as u32);
+
 	for op in ops {
 		encode_op(&mut out, op);
 	}
+
 	out
 }
 
@@ -160,24 +162,33 @@ pub fn encode_ops(ops: &[CanvasOp]) -> Vec<u8> {
 pub fn decode_ops(bytes: &[u8]) -> Result<Vec<CanvasOp>, DecodeError> {
 	let mut reader = Reader::new(bytes);
 	let magic = reader.bytes(4)?;
+
 	if magic != OPS_MAGIC {
 		return Err(DecodeError("invalid LK2D magic header"));
 	}
+
 	let version = reader.u8()?;
+
 	if version != VERSION {
 		return Err(DecodeError("unsupported LK2D protocol version"));
 	}
+
 	let count = reader.u32()? as usize;
+
 	if count > MAX_OPS {
 		return Err(DecodeError("LK2D op count exceeds limit"));
 	}
+
 	let mut ops = Vec::with_capacity(count.min(256));
+
 	for _ in 0..count {
 		ops.push(decode_op(&mut reader)?);
 	}
+
 	if !reader.is_empty() {
 		return Err(DecodeError("trailing bytes after LK2D batch"));
 	}
+
 	Ok(ops)
 }
 
@@ -240,16 +251,20 @@ fn write_stroke(out: &mut Vec<u8>, stroke: Stroke) {
 		LineJoin::Round => 1,
 		LineJoin::Bevel => 2,
 	});
+
 	write_f32(out, stroke.miter_limit);
 	out.push(match stroke.alignment {
 		StrokeAlignment::Center => 0,
 		StrokeAlignment::Inner => 1,
 		StrokeAlignment::Outer => 2,
 	});
+
 	let dash_len = stroke.dash.len.min(8);
 	out.push(dash_len);
+
 	if dash_len > 0 {
 		write_f32(out, stroke.dash.offset);
+
 		for &v in &stroke.dash.intervals[..dash_len as usize] {
 			write_f32(out, v);
 		}
@@ -258,6 +273,7 @@ fn write_stroke(out: &mut Vec<u8>, stroke: Stroke) {
 
 fn write_stops(out: &mut Vec<u8>, stops: &[GradientStop]) {
 	write_u32(out, stops.len().min(u32::MAX as usize) as u32);
+
 	for stop in stops {
 		write_f32(out, stop.offset);
 		write_color(out, stop.color);
@@ -424,6 +440,7 @@ fn write_paint(out: &mut Vec<u8>, paint: &Paint) {
 
 fn write_path(out: &mut Vec<u8>, path: &Path) {
 	write_u32(out, path.commands.len().min(u32::MAX as usize) as u32);
+
 	for command in &path.commands {
 		match *command {
 			PathCommand::MoveTo(p) => {
@@ -543,6 +560,7 @@ fn write_command(out: &mut Vec<u8>, command: &Command) {
 			for p in patch.left {
 				write_point(out, p);
 			}
+
 			write_color_space(out, patch.color_space);
 		}
 		Command::DrawImage {
@@ -565,6 +583,7 @@ fn write_command(out: &mut Vec<u8>, command: &Command) {
 					write_rect(out, *r);
 				}
 			}
+
 			write_radii(out, *radii);
 			write_filter_quality(out, *filter);
 			write_color(out, *tint);
@@ -678,6 +697,7 @@ fn write_command(out: &mut Vec<u8>, command: &Command) {
 					write_f32(out, width);
 				}
 			}
+
 			write_color(out, style.color);
 		}
 	}
@@ -685,6 +705,7 @@ fn write_command(out: &mut Vec<u8>, command: &Command) {
 
 fn write_scene(out: &mut Vec<u8>, scene: &Scene) {
 	write_u32(out, scene.commands.len().min(u32::MAX as usize) as u32);
+
 	for command in &scene.commands {
 		write_command(out, command);
 	}
@@ -760,6 +781,7 @@ impl<'a> Reader<'a> {
 		if self.bytes.len() < len {
 			return Err(DecodeError("unexpected end of LK2D payload"));
 		}
+
 		let (head, tail) = self.bytes.split_at(len);
 		self.bytes = tail;
 		Ok(head)
@@ -837,37 +859,47 @@ impl<'a> Reader<'a> {
 
 	fn stroke(&mut self) -> Result<Stroke, DecodeError> {
 		let width = self.f32()?;
+
 		let cap = match self.u8()? {
 			0 => LineCap::Butt,
 			1 => LineCap::Round,
 			2 => LineCap::Square,
 			_ => return Err(DecodeError("unknown LK2D line cap")),
 		};
+
 		let join = match self.u8()? {
 			0 => LineJoin::Miter,
 			1 => LineJoin::Round,
 			2 => LineJoin::Bevel,
 			_ => return Err(DecodeError("unknown LK2D line join")),
 		};
+
 		let miter_limit = self.f32()?;
+
 		let alignment = match self.u8()? {
 			0 => StrokeAlignment::Center,
 			1 => StrokeAlignment::Inner,
 			2 => StrokeAlignment::Outer,
 			_ => return Err(DecodeError("unknown LK2D stroke alignment")),
 		};
+
 		let dash_len = self.u8()?;
+
 		if dash_len > 8 {
 			return Err(DecodeError("LK2D dash pattern exceeds 8 intervals"));
 		}
+
 		let mut dash = DashPattern::default();
+
 		if dash_len > 0 {
 			dash.len = dash_len;
 			dash.offset = self.f32()?;
+
 			for i in 0..dash_len as usize {
 				dash.intervals[i] = self.f32()?;
 			}
 		}
+
 		Ok(Stroke {
 			width,
 			cap,
@@ -940,13 +972,17 @@ impl<'a> Reader<'a> {
 
 	fn stops(&mut self) -> Result<Vec<GradientStop>, DecodeError> {
 		let count = self.u32()? as usize;
+
 		if count > MAX_GRADIENT_STOPS {
 			return Err(DecodeError("LK2D gradient stop count exceeds limit"));
 		}
+
 		let mut stops = Vec::with_capacity(count);
+
 		for _ in 0..count {
 			stops.push(GradientStop::new(self.f32()?, self.color()?));
 		}
+
 		Ok(stops)
 	}
 
@@ -1010,10 +1046,13 @@ impl<'a> Reader<'a> {
 
 	fn path(&mut self) -> Result<Path, DecodeError> {
 		let count = self.u32()? as usize;
+
 		if count > MAX_PATH_COMMANDS {
 			return Err(DecodeError("LK2D path command count exceeds limit"));
 		}
+
 		let mut commands = Vec::with_capacity(count.min(256));
+
 		for _ in 0..count {
 			let command = match self.u8()? {
 				0 => PathCommand::MoveTo(self.point()?),
@@ -1023,8 +1062,10 @@ impl<'a> Reader<'a> {
 				4 => PathCommand::Close,
 				_ => return Err(DecodeError("unknown LK2D path command")),
 			};
+
 			commands.push(command);
 		}
+
 		Ok(Path { commands })
 	}
 
@@ -1043,6 +1084,7 @@ impl<'a> Reader<'a> {
 					}),
 					_ => return Err(DecodeError("invalid LK2D optional border tag")),
 				};
+
 				Ok(Command::FillRect {
 					rect,
 					radii,
@@ -1105,6 +1147,7 @@ impl<'a> Reader<'a> {
 					1 => Some(self.rect()?),
 					_ => return Err(DecodeError("invalid LK2D optional src rect tag")),
 				};
+
 				let radii = self.radii()?;
 				let filter = self.filter_quality()?;
 				let tint = self.color()?;
@@ -1119,6 +1162,7 @@ impl<'a> Reader<'a> {
 					}),
 					_ => return Err(DecodeError("invalid LK2D optional nine-slice tag")),
 				};
+
 				Ok(Command::DrawImage {
 					image,
 					dst,
@@ -1149,6 +1193,7 @@ impl<'a> Reader<'a> {
 					},
 					_ => return Err(DecodeError("unknown LK2D backdrop filter kind")),
 				};
+
 				Ok(Command::BackdropFilter {
 					rect,
 					radii,
@@ -1172,6 +1217,7 @@ impl<'a> Reader<'a> {
 					}),
 					_ => return Err(DecodeError("unknown LK2D layer effect kind")),
 				};
+
 				Ok(Command::PushLayerWith {
 					opacity,
 					blend,
@@ -1183,6 +1229,7 @@ impl<'a> Reader<'a> {
 				if len > MAX_TEXT_BYTES {
 					return Err(DecodeError("LK2D text length exceeds limit"));
 				}
+
 				let bytes = self.bytes(len)?;
 				let text = std::str::from_utf8(bytes)
 					.map_err(|_| DecodeError("LK2D text is not valid UTF-8"))?
@@ -1203,6 +1250,7 @@ impl<'a> Reader<'a> {
 					1 => Some(self.f32()?),
 					_ => return Err(DecodeError("invalid LK2D text max_width flag")),
 				};
+
 				let color = self.color()?;
 				Ok(Command::DrawText {
 					text,
@@ -1224,13 +1272,17 @@ impl<'a> Reader<'a> {
 
 	fn scene(&mut self) -> Result<Scene, DecodeError> {
 		let count = self.u32()? as usize;
+
 		if count > MAX_COMMANDS {
 			return Err(DecodeError("LK2D scene command count exceeds limit"));
 		}
+
 		let mut commands = Vec::with_capacity(count.min(256));
+
 		for _ in 0..count {
 			commands.push(self.command()?);
 		}
+
 		Ok(Scene { commands })
 	}
 }
@@ -1357,9 +1409,11 @@ impl RetainedCanvas {
 		if ops.is_empty() {
 			return;
 		}
+
 		for op in ops.iter().take(MAX_OPS) {
 			self.apply_one(op);
 		}
+
 		self.mark_dirty();
 	}
 
@@ -1375,10 +1429,12 @@ impl RetainedCanvas {
 	pub fn scene(&mut self) -> &Scene {
 		if self.dirty {
 			let mut commands = Vec::with_capacity(self.entries.len());
+
 			for entry in &self.entries {
 				if commands.len() >= MAX_COMMANDS {
 					break;
 				}
+
 				match entry {
 					RetainedEntry::Immediate(command) => commands.push(command.clone()),
 					RetainedEntry::FillPath { id, rule, paint } => {
@@ -1411,6 +1467,7 @@ impl RetainedCanvas {
 					}
 				}
 			}
+
 			self.resolved = Scene { commands }.sanitized();
 			self.dirty = false;
 		}

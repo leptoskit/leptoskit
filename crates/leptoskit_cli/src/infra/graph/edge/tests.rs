@@ -37,14 +37,17 @@ fn tunnel_edges_keep_host_ownership_and_loopback_ingress() {
 		.unwrap();
 	let edges = configurations(&config, &plan, None).unwrap();
 	assert_eq!(edges.len(), 2);
+
 	for edge in edges.values() {
 		assert_eq!(edge["admin"]["disabled"], true);
 		assert_eq!(
 			edge["apps"]["http"]["servers"]["edge"]["listen"],
 			json!(["127.0.0.1:8088"])
 		);
+
 		assert!(edge["apps"].get("tls").is_none());
 	}
+
 	let web = serde_json::to_string(&edges["web"]).unwrap();
 	assert!(!web.contains("play-api.leptoskit.dev"));
 	assert!(web.contains("frontends.docs/current/assets"));
@@ -71,6 +74,7 @@ fn https_needs_ranges_and_explicit_certificate_files() {
 	let server = &edges["web"]["apps"]["http"]["servers"]["edge"];
 	assert_eq!(server["listen"], json!([":443"]));
 	assert_eq!(server["strict_sni_host"], true);
+
 	assert_eq!(server["trusted_proxies"]["ranges"], json!(ranges.all()));
 	assert_eq!(
 		edges["web"]["apps"]["tls"]["certificates"]["load_files"]
@@ -119,6 +123,7 @@ fn reserved_listener_port_and_placeholder_mounts_are_refused() {
 	let plan = leptoskit_config::deployment::compile(&config)
 		.unwrap()
 		.unwrap();
+
 	assert!(configurations(&config, &plan, None).is_err());
 }
 
@@ -152,7 +157,9 @@ fn generated_edges_serve_only_owned_routes_and_verified_proxy_headers() {
 	let plan = leptoskit_config::deployment::compile(&config)
 		.unwrap()
 		.unwrap();
+
 	let http = configurations(&config, &plan, None).unwrap();
+
 	for (name, port) in [("site", 3000), ("play", 3001)] {
 		let frontend = config
 			.graph_infra_mut()
@@ -175,6 +182,7 @@ fn generated_edges_serve_only_owned_routes_and_verified_proxy_headers() {
 			..Default::default()
 		});
 	}
+
 	let plan = leptoskit_config::deployment::compile(&config)
 		.unwrap()
 		.unwrap();

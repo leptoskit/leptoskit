@@ -56,6 +56,7 @@ impl SignInState {
 		let signing_in = self.with_password.is_pending();
 		let waiting = self.wait.left() > 0;
 		let email_label = messages.email_label();
+
 		let password_label = messages.password_label(false);
 		let sign_in = self.wait.label(
 			signing_in,
@@ -126,6 +127,7 @@ impl SignInState {
 		let saving = self.reset.is_pending();
 		let waiting = self.wait.left() > 0;
 		let code_label = messages.code_label();
+
 		let password_label = messages.password_label(true);
 		let rules = settings.map(|settings| messages.password_rules(settings.min_length));
 		let save = self.wait.label(
@@ -199,11 +201,13 @@ impl SignInState {
 
 		if !looks_like_email(&email) {
 			self.problem.set(Some(Problem::EmailMissing));
+
 			return;
 		}
 
 		if password.is_empty() {
 			self.problem.set(Some(Problem::PasswordMissing));
+
 			return;
 		}
 
@@ -249,6 +253,7 @@ impl SignInState {
 	fn forgot_password(&self) {
 		if !looks_like_email(self.email.get_untracked().trim()) {
 			self.problem.set(Some(Problem::EmailMissing));
+
 			return;
 		}
 
@@ -267,11 +272,13 @@ impl SignInState {
 
 		if code.is_empty() {
 			self.problem.set(Some(Problem::CodeMissing));
+
 			return;
 		}
 
 		if let Some(problem) = new_password_problem(&password, self.password_settings.data()) {
 			self.problem.set(Some(problem));
+
 			return;
 		}
 
@@ -316,12 +323,15 @@ pub(super) fn new_password_problem(
 
 	match settings {
 		_ if length == 0 => Some(Problem::NewPasswordMissing),
+
 		Some(settings) if length < settings.min_length => {
 			Some(Problem::PasswordTooShort(settings.min_length))
 		}
+
 		Some(settings) if length > settings.max_length => {
 			Some(Problem::PasswordTooLong(settings.max_length))
 		}
+
 		_ => None,
 	}
 }

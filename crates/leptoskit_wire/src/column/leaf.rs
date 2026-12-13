@@ -37,6 +37,7 @@ const fn fx_hash_u64(v: u64) -> u32 {
 #[inline]
 fn fx_hash_bytes(mut bytes: &[u8]) -> u32 {
 	let mut h = bytes.len() as u64;
+
 	while bytes.len() >= 8 {
 		let w = u64::from_ne_bytes([
 			bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
@@ -44,14 +45,18 @@ fn fx_hash_bytes(mut bytes: &[u8]) -> u32 {
 		h = (h.rotate_left(5) ^ w).wrapping_mul(FX_K);
 		bytes = &bytes[8..];
 	}
+
 	if bytes.len() >= 4 {
 		let w = u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
 		h = (h.rotate_left(5) ^ u64::from(w)).wrapping_mul(FX_K);
+
 		bytes = &bytes[4..];
 	}
+
 	for &b in bytes {
 		h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(FX_K);
 	}
+
 	((h >> 32) ^ h) as u32
 }
 
@@ -84,14 +89,18 @@ impl DictIndex {
 	#[inline]
 	fn probe(&self, h32: u32, mut eq: impl FnMut(usize) -> bool) -> Probe {
 		let mut pos = (h32 as usize) & self.mask;
+
 		loop {
 			let (sh, id) = self.slots[pos];
+
 			if id == u32::MAX {
 				return Probe::Vacant(pos);
 			}
+
 			if sh == h32 && eq(id as usize) {
 				return Probe::Found(id);
 			}
+
 			pos = (pos + 1) & self.mask;
 		}
 	}
@@ -100,6 +109,7 @@ impl DictIndex {
 	fn insert_at(&mut self, pos: usize, h32: u32, id: u32) {
 		self.slots[pos] = (h32, id);
 		self.len += 1;
+
 		if self.len * 2 >= self.slots.len() {
 			self.grow();
 		}
@@ -110,15 +120,19 @@ impl DictIndex {
 		let new_cap = self.slots.len() * 2;
 		let new_mask = new_cap - 1;
 		let mut new_slots = vec![(0, u32::MAX); new_cap];
+
 		for &(sh, id) in &self.slots {
 			if id != u32::MAX {
 				let mut pos = (sh as usize) & new_mask;
+
 				while new_slots[pos].1 != u32::MAX {
 					pos = (pos + 1) & new_mask;
 				}
+
 				new_slots[pos] = (sh, id);
 			}
 		}
+
 		self.slots = new_slots;
 		self.mask = new_mask;
 	}
@@ -209,28 +223,38 @@ fn read_framed<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<(u8, Cursor<
 /// Encodes `values` (`len >= 1`) as the smallest boolean column codec.
 pub fn encode_bool_col(out: &mut Vec<u8>, values: &[bool]) {
 	let n = values.len();
+
 	if n == 0 {
 		write_framed(out, bool_codec::ALL_FALSE, &[]);
+
 		return;
 	}
+
 	let mut true_count = 0usize;
 	let mut runs = 1usize;
 	let mut prev = values[0];
+
 	for &b in values {
 		true_count += usize::from(b);
+
 		if b != prev {
 			runs += 1;
 			prev = b;
 		}
 	}
+
 	if true_count == 0 {
 		write_framed(out, bool_codec::ALL_FALSE, &[]);
+
 		return;
 	}
+
 	if true_count == n {
 		write_framed(out, bool_codec::ALL_TRUE, &[]);
+
 		return;
 	}
+
 	let bitmap_bytes = n.div_ceil(8);
 	// Estimate RLE size (~1-2 bytes per run + 1 byte first_bit).
 	if runs * 2 + 1 < bitmap_bytes {
@@ -238,6 +262,7 @@ pub fn encode_bool_col(out: &mut Vec<u8>, values: &[bool]) {
 		payload.push(u8::from(values[0]));
 		let mut run_val = values[0];
 		let mut run_len = 0u64;
+
 		for &b in values {
 			if b == run_val {
 				run_len += 1;
@@ -247,12 +272,16 @@ pub fn encode_bool_col(out: &mut Vec<u8>, values: &[bool]) {
 				run_len = 1;
 			}
 		}
+
 		write_uvarint(&mut payload, run_len);
+
 		if payload.len() < bitmap_bytes {
 			write_framed(out, bool_codec::RLE, &payload);
+
 			return;
 		}
 	}
+
 	write_framed_with(out, bool_codec::BITMAP, |p| {
 		let start = p.len();
 		p.resize(start + bitmap_bytes, 0);
@@ -269,6 +298,7 @@ pub fn encode_bool_col(out: &mut Vec<u8>, values: &[bool]) {
 pub fn decode_bool_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<Vec<bool>> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	match codec {
 		bool_codec::ALL_FALSE => {
 			p.finish()?;
@@ -286,6 +316,7 @@ pub fn decode_bool_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> R
 			for i in 0..count {
 				out.push(((bytes[i >> 3] >> (i & 7)) & 1) != 0);
 			}
+
 			Ok(out)
 		}
 		bool_codec::RLE => {
@@ -293,19 +324,23 @@ pub fn decode_bool_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> R
 				p.finish()?;
 				return Ok(Vec::new());
 			}
+
 			let mut cur_val = p.read_bool()?;
 			let mut out = Vec::with_capacity(count.min(4096));
 			while p.remaining() > 0 {
 				let run = p.read_usize()?;
+
 				if run == 0 || out.len().saturating_add(run) > count {
 					return Err(Error::InvalidRleLength);
 				}
+
 				out.resize(out.len() + run, cur_val);
 				cur_val = !cur_val;
 			}
 			if out.len() != count {
 				return Err(Error::InvalidRleLength);
 			}
+
 			Ok(out)
 		}
 		other => Err(Error::InvalidCodec {
@@ -322,37 +357,48 @@ pub fn decode_bool_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> R
 /// Encodes a `u8` slice using RAW, CONST, or RLE.
 pub fn encode_u8_col(out: &mut Vec<u8>, values: &[u8]) {
 	let n = values.len();
+
 	if n == 0 {
 		write_framed(out, byte_codec::RAW, &[]);
+
 		return;
 	}
+
 	if n >= 128 {
 		let mut probe_runs = 1usize;
 		let mut prev = values[0];
+
 		for &v in &values[1..64] {
 			if v != prev {
 				probe_runs += 1;
 				prev = v;
 			}
 		}
+
 		if probe_runs >= 32 {
 			write_framed(out, byte_codec::RAW, values);
+
 			return;
 		}
 	}
+
 	let first = values[0];
 	let mut runs = 1usize;
 	let mut prev = first;
+
 	for &v in &values[1..] {
 		if v != prev {
 			runs += 1;
 			prev = v;
 		}
 	}
+
 	if runs == 1 {
 		write_framed(out, byte_codec::CONST, &[first]);
+
 		return;
 	}
+
 	if runs * 3 + 2 < n {
 		let start = out.len();
 		let mut payload_len = 0usize;
@@ -372,15 +418,19 @@ pub fn encode_u8_col(out: &mut Vec<u8>, values: &[u8]) {
 					cnt = 1;
 				}
 			}
+
 			p.push(cur);
 			write_uvarint(p, cnt);
 			payload_len = p.len() - s;
 		});
+
 		if payload_len < n {
 			return;
 		}
+
 		out.truncate(start);
 	}
+
 	write_framed(out, byte_codec::RAW, values);
 }
 
@@ -388,6 +438,7 @@ pub fn encode_u8_col(out: &mut Vec<u8>, values: &[u8]) {
 pub fn decode_u8_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<Vec<u8>> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	match codec {
 		byte_codec::RAW => {
 			let slice = p.read_slice(count)?;
@@ -406,15 +457,19 @@ pub fn decode_u8_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Res
 			for _ in 0..num_runs {
 				let val = p.read_u8()?;
 				let run = p.read_usize()?;
+
 				if run == 0 || out.len().saturating_add(run) > count {
 					return Err(Error::InvalidRleLength);
 				}
+
 				out.resize(out.len() + run, val);
 			}
+
 			p.finish()?;
 			if out.len() != count {
 				return Err(Error::InvalidRleLength);
 			}
+
 			Ok(out)
 		}
 		other => Err(Error::InvalidCodec {
@@ -442,18 +497,22 @@ fn scan_u64_varint_sizes(values: &[u64], runs: usize) -> (usize, usize, usize) {
 	let mut run_len = 1u64;
 	let mut delta_bytes = raw_bytes;
 	let mut prev = first;
+
 	for &v in &values[1..] {
 		raw_bytes += uvarint_len(v);
+
 		if v == prev {
 			run_len += 1;
 		} else {
 			rle_bytes += uvarint_len(prev) + uvarint_len(run_len);
 			run_len = 1;
 		}
+
 		let diff = v.wrapping_sub(prev) as i64;
 		delta_bytes += uvarint_len(zigzag_encode_i64(diff));
 		prev = v;
 	}
+
 	rle_bytes += uvarint_len(prev) + uvarint_len(run_len) + uvarint_len(runs as u64);
 	(raw_bytes, rle_bytes, delta_bytes)
 }
@@ -461,8 +520,10 @@ fn scan_u64_varint_sizes(values: &[u64], runs: usize) -> (usize, usize, usize) {
 /// Encodes unsigned integers (`u16`/`u32`/`u64`/`char`) using two-phase O(n) codec selection.
 pub fn encode_u64_col(out: &mut Vec<u8>, values: &[u64]) {
 	let n = values.len();
+
 	if n == 0 {
 		write_framed(out, int_codec::RAW_VARINT, &[]);
+
 		return;
 	}
 
@@ -474,6 +535,7 @@ pub fn encode_u64_col(out: &mut Vec<u8>, values: &[u64]) {
 	let mut min_delta = i64::MAX;
 	let mut max_delta = i64::MIN;
 	let mut prev = first;
+
 	for &v in &values[1..] {
 		min_val = min_val.min(v);
 		max_val = max_val.max(v);
@@ -483,8 +545,10 @@ pub fn encode_u64_col(out: &mut Vec<u8>, values: &[u64]) {
 		max_delta = max_delta.max(diff);
 		prev = v;
 	}
+
 	if runs == 1 {
 		write_framed_with(out, int_codec::CONST, |p| write_uvarint(p, first));
+
 		return;
 	}
 
@@ -509,6 +573,7 @@ pub fn encode_u64_col(out: &mut Vec<u8>, values: &[u64]) {
 	} else {
 		(int_codec::BITPACK, bp_bytes)
 	};
+
 	if packed_best < n && packed_best < runs.saturating_mul(2).saturating_add(1) {
 		let st = U64Stats {
 			min_val,
@@ -517,6 +582,7 @@ pub fn encode_u64_col(out: &mut Vec<u8>, values: &[u64]) {
 			min_delta,
 		};
 		emit_u64_codec(out, values, packed_codec, &st, bp_width, dbp_width);
+
 		return;
 	}
 
@@ -524,18 +590,23 @@ pub fn encode_u64_col(out: &mut Vec<u8>, values: &[u64]) {
 	let (raw_bytes, rle_bytes, delta_bytes) = scan_u64_varint_sizes(values, runs);
 	let mut best_codec = int_codec::RAW_VARINT;
 	let mut best_size = raw_bytes;
+
 	if rle_bytes < best_size {
 		best_size = rle_bytes;
 		best_codec = int_codec::RLE;
 	}
+
 	if bp_bytes < best_size {
 		best_size = bp_bytes;
+
 		best_codec = int_codec::BITPACK;
 	}
+
 	if delta_bytes < best_size {
 		best_size = delta_bytes;
 		best_codec = int_codec::DELTA;
 	}
+
 	if dbp_bytes < best_size {
 		best_size = dbp_bytes;
 		best_codec = int_codec::DELTA_BITPACK;
@@ -565,12 +636,14 @@ fn try_encode_u64_dict(out: &mut Vec<u8>, values: &[u64], best_size: usize) -> b
 
 	for &v in values {
 		let h = fx_hash_u64(v);
+
 		let idx = match index.probe(h, |i| dict[i] == v) {
 			Probe::Found(existing) => u64::from(existing),
 			Probe::Vacant(slot) => {
 				if dict.len() >= max_distinct {
 					return false;
 				}
+
 				let id = dict.len() as u32;
 				index.insert_at(slot, h, id);
 				dict.push(v);
@@ -578,19 +651,24 @@ fn try_encode_u64_dict(out: &mut Vec<u8>, values: &[u64], best_size: usize) -> b
 				u64::from(id)
 			}
 		};
+
 		indices.push(idx);
 	}
+
 	let idx_width = bit_width_u64((dict.len().saturating_sub(1)) as u64);
 	let total = uvarint_len(dict.len() as u64) + dict_bytes + 1 + bitpack_byte_len(n, idx_width);
+
 	if total >= best_size {
 		return false;
 	}
+
 	write_framed_with(out, int_codec::DICT, |p| {
 		p.reserve(total);
 		write_uvarint(p, dict.len() as u64);
 		for v in dict {
 			write_uvarint(p, v);
 		}
+
 		p.push(idx_width);
 		pack_bits_u64(p, &indices, idx_width);
 	});
@@ -620,6 +698,7 @@ fn emit_u64_codec(
 					cnt = 1;
 				}
 			}
+
 			write_uvarint(p, cur);
 			write_uvarint(p, cnt);
 		}
@@ -667,19 +746,24 @@ fn emit_u64_codec(
 pub fn decode_u64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<Vec<u64>> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	if count == 0 {
 		p.finish()?;
+
 		return Ok(Vec::new());
 	}
+
 	match codec {
 		int_codec::RAW_VARINT => {
 			if p.remaining() < count {
 				return Err(Error::Truncated);
 			}
+
 			let mut out = Vec::with_capacity(count);
 			for _ in 0..count {
 				out.push(p.read_uvarint()?);
 			}
+
 			p.finish()?;
 			Ok(out)
 		}
@@ -695,15 +779,19 @@ pub fn decode_u64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for _ in 0..num_runs {
 				let v = p.read_uvarint()?;
 				let run = p.read_usize()?;
+
 				if run == 0 || out.len().saturating_add(run) > count {
 					return Err(Error::InvalidRleLength);
 				}
+
 				out.resize(out.len() + run, v);
 			}
+
 			p.finish()?;
 			if out.len() != count {
 				return Err(Error::InvalidRleLength);
 			}
+
 			Ok(out)
 		}
 		int_codec::BITPACK => {
@@ -717,6 +805,7 @@ pub fn decode_u64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			if p.remaining() < count {
 				return Err(Error::Truncated);
 			}
+
 			let mut acc = p.read_uvarint()?;
 			let mut out = Vec::with_capacity(count);
 			out.push(acc);
@@ -725,6 +814,7 @@ pub fn decode_u64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 				acc = acc.wrapping_add(d as u64);
 				out.push(acc);
 			}
+
 			p.finish()?;
 			Ok(out)
 		}
@@ -748,6 +838,7 @@ pub fn decode_u64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for _ in 0..dict_len {
 				dict.push(p.read_uvarint()?);
 			}
+
 			let width = p.read_u8()?;
 			let mut out = Vec::with_capacity(count);
 			let mut bad_idx: Option<u64> = None;
@@ -765,6 +856,7 @@ pub fn decode_u64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 					len: dict.len(),
 				});
 			}
+
 			Ok(out)
 		}
 		other => Err(Error::InvalidCodec {
@@ -792,18 +884,22 @@ fn scan_i64_varint_sizes(values: &[i64], runs: usize) -> (usize, usize, usize) {
 	let mut run_len = 1u64;
 	let mut delta_bytes = raw_bytes;
 	let mut prev = first;
+
 	for &v in &values[1..] {
 		raw_bytes += uvarint_len(zigzag_encode_i64(v));
+
 		if v == prev {
 			run_len += 1;
 		} else {
 			rle_bytes += uvarint_len(zigzag_encode_i64(prev)) + uvarint_len(run_len);
 			run_len = 1;
 		}
+
 		let diff = v.wrapping_sub(prev);
 		delta_bytes += uvarint_len(zigzag_encode_i64(diff));
 		prev = v;
 	}
+
 	rle_bytes +=
 		uvarint_len(zigzag_encode_i64(prev)) + uvarint_len(run_len) + uvarint_len(runs as u64);
 	(raw_bytes, rle_bytes, delta_bytes)
@@ -812,8 +908,10 @@ fn scan_i64_varint_sizes(values: &[i64], runs: usize) -> (usize, usize, usize) {
 /// Encodes signed integers (`i16`/`i32`/`i64`) using two-phase O(n) codec selection.
 pub fn encode_i64_col(out: &mut Vec<u8>, values: &[i64]) {
 	let n = values.len();
+
 	if n == 0 {
 		write_framed(out, int_codec::RAW_VARINT, &[]);
+
 		return;
 	}
 
@@ -825,6 +923,7 @@ pub fn encode_i64_col(out: &mut Vec<u8>, values: &[i64]) {
 	let mut min_delta = i64::MAX;
 	let mut max_delta = i64::MIN;
 	let mut prev = first;
+
 	for &v in &values[1..] {
 		min_val = min_val.min(v);
 		max_val = max_val.max(v);
@@ -834,8 +933,10 @@ pub fn encode_i64_col(out: &mut Vec<u8>, values: &[i64]) {
 		max_delta = max_delta.max(diff);
 		prev = v;
 	}
+
 	if runs == 1 {
 		write_framed_with(out, int_codec::CONST, |p| write_svarint(p, first));
+
 		return;
 	}
 
@@ -867,6 +968,7 @@ pub fn encode_i64_col(out: &mut Vec<u8>, values: &[i64]) {
 	} else {
 		(int_codec::BITPACK, bp_bytes)
 	};
+
 	if packed_best < n && packed_best < runs.saturating_mul(2).saturating_add(1) {
 		let st = I64Stats {
 			min_val,
@@ -875,6 +977,7 @@ pub fn encode_i64_col(out: &mut Vec<u8>, values: &[i64]) {
 			min_delta,
 		};
 		emit_i64_codec(out, values, packed_codec, &st, bp_width, dbp_width);
+
 		return;
 	}
 
@@ -882,18 +985,23 @@ pub fn encode_i64_col(out: &mut Vec<u8>, values: &[i64]) {
 	let (raw_bytes, rle_bytes, delta_bytes) = scan_i64_varint_sizes(values, runs);
 	let mut best_codec = int_codec::RAW_VARINT;
 	let mut best_size = raw_bytes;
+
 	if rle_bytes < best_size {
 		best_size = rle_bytes;
 		best_codec = int_codec::RLE;
 	}
+
 	if bp_bytes < best_size {
 		best_size = bp_bytes;
+
 		best_codec = int_codec::BITPACK;
 	}
+
 	if delta_bytes < best_size {
 		best_size = delta_bytes;
 		best_codec = int_codec::DELTA;
 	}
+
 	if dbp_bytes < best_size {
 		best_size = dbp_bytes;
 		best_codec = int_codec::DELTA_BITPACK;
@@ -922,12 +1030,14 @@ fn try_encode_i64_dict(out: &mut Vec<u8>, values: &[i64], best_size: usize) -> b
 
 	for &v in values {
 		let h = fx_hash_u64(v.cast_unsigned());
+
 		let idx = match index.probe(h, |i| dict[i] == v) {
 			Probe::Found(existing) => u64::from(existing),
 			Probe::Vacant(slot) => {
 				if dict.len() >= max_distinct {
 					return false;
 				}
+
 				let id = dict.len() as u32;
 				index.insert_at(slot, h, id);
 				dict.push(v);
@@ -935,19 +1045,24 @@ fn try_encode_i64_dict(out: &mut Vec<u8>, values: &[i64], best_size: usize) -> b
 				u64::from(id)
 			}
 		};
+
 		indices.push(idx);
 	}
+
 	let idx_width = bit_width_u64((dict.len().saturating_sub(1)) as u64);
 	let total = uvarint_len(dict.len() as u64) + dict_bytes + 1 + bitpack_byte_len(n, idx_width);
+
 	if total >= best_size {
 		return false;
 	}
+
 	write_framed_with(out, int_codec::DICT, |p| {
 		p.reserve(total);
 		write_uvarint(p, dict.len() as u64);
 		for v in dict {
 			write_svarint(p, v);
 		}
+
 		p.push(idx_width);
 		pack_bits_u64(p, &indices, idx_width);
 	});
@@ -977,6 +1092,7 @@ fn emit_i64_codec(
 					cnt = 1;
 				}
 			}
+
 			write_svarint(p, cur);
 			write_uvarint(p, cnt);
 		}
@@ -1040,19 +1156,24 @@ fn decode_i64_col_map<T: Clone>(
 ) -> Result<Vec<T>> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	if count == 0 {
 		p.finish()?;
+
 		return Ok(Vec::new());
 	}
+
 	match codec {
 		int_codec::RAW_VARINT => {
 			if p.remaining() < count {
 				return Err(Error::Truncated);
 			}
+
 			let mut out = Vec::with_capacity(count);
 			for _ in 0..count {
 				out.push(f(p.read_svarint()?));
 			}
+
 			p.finish()?;
 			Ok(out)
 		}
@@ -1068,15 +1189,19 @@ fn decode_i64_col_map<T: Clone>(
 			for _ in 0..num_runs {
 				let v = p.read_svarint()?;
 				let run = p.read_usize()?;
+
 				if run == 0 || out.len().saturating_add(run) > count {
 					return Err(Error::InvalidRleLength);
 				}
+
 				out.resize(out.len() + run, f(v));
 			}
+
 			p.finish()?;
 			if out.len() != count {
 				return Err(Error::InvalidRleLength);
 			}
+
 			Ok(out)
 		}
 		int_codec::BITPACK => {
@@ -1092,6 +1217,7 @@ fn decode_i64_col_map<T: Clone>(
 			if p.remaining() < count {
 				return Err(Error::Truncated);
 			}
+
 			let mut acc = p.read_svarint()?;
 			let mut out = Vec::with_capacity(count);
 			out.push(f(acc));
@@ -1100,6 +1226,7 @@ fn decode_i64_col_map<T: Clone>(
 				acc = acc.wrapping_add(d);
 				out.push(f(acc));
 			}
+
 			p.finish()?;
 			Ok(out)
 		}
@@ -1123,6 +1250,7 @@ fn decode_i64_col_map<T: Clone>(
 			for _ in 0..dict_len {
 				dict.push(f(p.read_svarint()?));
 			}
+
 			let width = p.read_u8()?;
 			let mut out = Vec::with_capacity(count);
 			let mut bad_idx: Option<u64> = None;
@@ -1140,6 +1268,7 @@ fn decode_i64_col_map<T: Clone>(
 					len: dict.len(),
 				});
 			}
+
 			Ok(out)
 		}
 		other => Err(Error::InvalidCodec {
@@ -1157,12 +1286,16 @@ fn decode_i64_col_map<T: Clone>(
 pub fn encode_u128_col(out: &mut Vec<u8>, values: &[u128]) {
 	if values.is_empty() {
 		write_framed(out, int_codec::RAW_VARINT, &[]);
+
 		return;
 	}
+
 	if values.iter().all(|&v| v == values[0]) {
 		write_framed_with(out, int_codec::CONST, |p| write_uvarint128(p, values[0]));
+
 		return;
 	}
+
 	write_framed_with(out, int_codec::RAW_VARINT, |p| {
 		p.reserve(values.len() * 8);
 		for &v in values {
@@ -1175,15 +1308,18 @@ pub fn encode_u128_col(out: &mut Vec<u8>, values: &[u128]) {
 pub fn decode_u128_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<Vec<u128>> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	match codec {
 		int_codec::RAW_VARINT => {
 			if p.remaining() < count {
 				return Err(Error::Truncated);
 			}
+
 			let mut out = Vec::with_capacity(count);
 			for _ in 0..count {
 				out.push(p.read_uvarint128()?);
 			}
+
 			p.finish()?;
 			Ok(out)
 		}
@@ -1203,12 +1339,16 @@ pub fn decode_u128_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> R
 pub fn encode_i128_col(out: &mut Vec<u8>, values: &[i128]) {
 	if values.is_empty() {
 		write_framed(out, int_codec::RAW_VARINT, &[]);
+
 		return;
 	}
+
 	if values.iter().all(|&v| v == values[0]) {
 		write_framed_with(out, int_codec::CONST, |p| write_svarint128(p, values[0]));
+
 		return;
 	}
+
 	write_framed_with(out, int_codec::RAW_VARINT, |p| {
 		p.reserve(values.len() * 8);
 		for &v in values {
@@ -1221,15 +1361,18 @@ pub fn encode_i128_col(out: &mut Vec<u8>, values: &[i128]) {
 pub fn decode_i128_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<Vec<i128>> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	match codec {
 		int_codec::RAW_VARINT => {
 			if p.remaining() < count {
 				return Err(Error::Truncated);
 			}
+
 			let mut out = Vec::with_capacity(count);
 			for _ in 0..count {
 				out.push(p.read_svarint128()?);
 			}
+
 			p.finish()?;
 			Ok(out)
 		}
@@ -1265,10 +1408,13 @@ const fn nonzero_bytes_u64(x: u64) -> usize {
 /// Encodes an `f32` column adaptively while preserving bit-exact IEEE-754 identity.
 pub fn encode_f32_col(out: &mut Vec<u8>, values: &[f32]) {
 	let n = values.len();
+
 	if n == 0 {
 		write_framed(out, float_codec::RAW_LE, &[]);
+
 		return;
 	}
+
 	let first_bits = values[0].to_bits();
 
 	// Fast path: probe bit-exact decimal scaling first (skips full XOR scan on sensor/UI floats).
@@ -1289,6 +1435,7 @@ pub fn encode_f32_col(out: &mut Vec<u8>, values: &[f32]) {
 				if out.len() - start < n * 4 + 4 {
 					return;
 				}
+
 				out.truncate(start);
 			}
 		}
@@ -1297,16 +1444,22 @@ pub fn encode_f32_col(out: &mut Vec<u8>, values: &[f32]) {
 	let mut runs = 1usize;
 	let mut prev = first_bits;
 	let mut xor_est = 4usize;
+
 	for &v in &values[1..] {
 		let b = v.to_bits();
+
 		if b != prev {
 			runs += 1;
 		}
+
 		xor_est += 1 + nonzero_bytes_u32(b ^ prev);
+
 		prev = b;
 	}
+
 	if runs == 1 {
 		write_framed(out, float_codec::CONST, &first_bits.to_le_bytes());
+
 		return;
 	}
 
@@ -1314,10 +1467,12 @@ pub fn encode_f32_col(out: &mut Vec<u8>, values: &[f32]) {
 	let mut best_codec = float_codec::RAW_LE;
 	let mut best_size = raw_size;
 	let rle_est = uvarint_len(runs as u64) + runs * 5;
+
 	if rle_est < best_size {
 		best_size = rle_est;
 		best_codec = float_codec::RLE;
 	}
+
 	if xor_est < best_size {
 		best_size = xor_est;
 		best_codec = float_codec::XOR_BYTE;
@@ -1343,6 +1498,7 @@ pub fn encode_f32_col(out: &mut Vec<u8>, values: &[f32]) {
 					cnt = 1;
 				}
 			}
+
 			p.extend_from_slice(&cur.to_le_bytes());
 			write_uvarint(p, cnt);
 		}
@@ -1358,12 +1514,14 @@ pub fn encode_f32_col(out: &mut Vec<u8>, values: &[f32]) {
 						mask |= 1u8 << idx;
 					}
 				}
+
 				p.push(mask);
 				for &xb in &xbytes {
 					if xb != 0 {
 						p.push(xb);
 					}
 				}
+
 				prev_b = b;
 			}
 		}
@@ -1396,7 +1554,9 @@ fn scale_f32_zero(v: f32) -> Option<i64> {
 	if !v.is_finite() || f32_abs(v) > 16_777_215.0 {
 		return None;
 	}
+
 	let iv = v as i64;
+
 	if (iv as f32).to_bits() == v.to_bits() {
 		Some(iv)
 	} else {
@@ -1407,10 +1567,13 @@ fn scale_f32_zero(v: f32) -> Option<i64> {
 #[inline]
 fn scale_f32_one(v: f32, factor: f32) -> Option<i64> {
 	let x = v * factor;
+
 	if !x.is_finite() || f32_abs(x) > 16_777_215.0 {
 		return None;
 	}
+
 	let iv = (x + f32_half_with_sign(x)) as i64;
+
 	if ((iv as f32) / factor).to_bits() == v.to_bits() {
 		Some(iv)
 	} else {
@@ -1428,8 +1591,10 @@ fn try_scale_f32_checked(values: &[f32], first_bits: u32) -> Option<ScaledResult
 			probe.iter().all(|&v| scale_f32_one(v, factor).is_some())
 		})?
 	};
+
 	let mut out = Vec::with_capacity(values.len());
 	let mut diff_bits = 0u32;
+
 	if scale == 0 {
 		for &v in values {
 			diff_bits |= v.to_bits() ^ first_bits;
@@ -1437,11 +1602,13 @@ fn try_scale_f32_checked(values: &[f32], first_bits: u32) -> Option<ScaledResult
 		}
 	} else {
 		let factor = POW10_F32[usize::from(scale)];
+
 		for &v in values {
 			diff_bits |= v.to_bits() ^ first_bits;
 			out.push(scale_f32_one(v, factor)?);
 		}
 	}
+
 	if diff_bits == 0 {
 		Some(ScaledResult::AllSame)
 	} else {
@@ -1452,40 +1619,50 @@ fn try_scale_f32_checked(values: &[f32], first_bits: u32) -> Option<ScaledResult
 fn try_encode_f32_dict(out: &mut Vec<u8>, values: &[f32], best_size: usize) -> bool {
 	let n = values.len();
 	let max_distinct = (n / 3).min(2048);
+
 	if max_distinct == 0 {
 		return false;
 	}
+
 	let mut index = DictIndex::with_capacity(max_distinct.min(64));
 	let mut dict: Vec<u32> = Vec::new();
 	let mut indices: Vec<u64> = Vec::with_capacity(n);
+
 	for &v in values {
 		let b = v.to_bits();
 		let h = fx_hash_u64(u64::from(b));
+
 		let idx = match index.probe(h, |i| dict[i] == b) {
 			Probe::Found(existing) => u64::from(existing),
 			Probe::Vacant(slot) => {
 				if dict.len() >= max_distinct {
 					return false;
 				}
+
 				let id = dict.len() as u32;
 				index.insert_at(slot, h, id);
 				dict.push(b);
 				u64::from(id)
 			}
 		};
+
 		indices.push(idx);
 	}
+
 	let w = bit_width_u64((dict.len().saturating_sub(1)) as u64);
 	let total = uvarint_len(dict.len() as u64) + dict.len() * 4 + 1 + bitpack_byte_len(n, w);
+
 	if total >= best_size {
 		return false;
 	}
+
 	write_framed_with(out, float_codec::DICT, |p| {
 		p.reserve(total);
 		write_uvarint(p, dict.len() as u64);
 		for b in dict {
 			p.extend_from_slice(&b.to_le_bytes());
 		}
+
 		p.push(w);
 		pack_bits_u64(p, &indices, w);
 	});
@@ -1496,10 +1673,13 @@ fn try_encode_f32_dict(out: &mut Vec<u8>, values: &[f32], best_size: usize) -> b
 pub fn decode_f32_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<Vec<f32>> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	if count == 0 {
 		p.finish()?;
+
 		return Ok(Vec::new());
 	}
+
 	match codec {
 		float_codec::RAW_LE => {
 			let bytes = p.read_slice(count.checked_mul(4).ok_or(Error::Truncated)?)?;
@@ -1508,6 +1688,7 @@ pub fn decode_f32_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for &chunk in bytes.as_chunks::<4>().0 {
 				out.push(f32::from_le_bytes(chunk));
 			}
+
 			Ok(out)
 		}
 		float_codec::CONST => {
@@ -1522,15 +1703,19 @@ pub fn decode_f32_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for _ in 0..num_runs {
 				let v = p.read_f32()?;
 				let run = p.read_usize()?;
+
 				if run == 0 || out.len().saturating_add(run) > count {
 					return Err(Error::InvalidRleLength);
 				}
+
 				out.resize(out.len() + run, v);
 			}
+
 			p.finish()?;
 			if out.len() != count {
 				return Err(Error::InvalidRleLength);
 			}
+
 			Ok(out)
 		}
 		float_codec::XOR_BYTE => {
@@ -1539,21 +1724,26 @@ pub fn decode_f32_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			out.push(f32::from_bits(prev));
 			for _ in 1..count {
 				let mask = p.read_u8()?;
+
 				if mask > 0x0F {
 					return Err(Error::InvalidCodec {
 						kind: "f32_xor_mask",
 						codec: mask,
 					});
 				}
+
 				let mut xbytes = [0u8; 4];
+
 				for (i, slot) in xbytes.iter_mut().enumerate() {
 					if ((mask >> i) & 1) != 0 {
 						*slot = p.read_u8()?;
 					}
 				}
+
 				prev ^= u32::from_le_bytes(xbytes);
 				out.push(f32::from_bits(prev));
 			}
+
 			p.finish()?;
 			Ok(out)
 		}
@@ -1564,6 +1754,7 @@ pub fn decode_f32_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for _ in 0..dict_len {
 				dict.push(p.read_f32()?);
 			}
+
 			let width = p.read_u8()?;
 			let indices = unpack_bits_u64(p.rest(), count, width)?;
 			let mut out = Vec::with_capacity(count);
@@ -1575,6 +1766,7 @@ pub fn decode_f32_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 				})?;
 				out.push(v);
 			}
+
 			Ok(out)
 		}
 		float_codec::SCALED_INT => {
@@ -1591,6 +1783,7 @@ pub fn decode_f32_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			} else {
 				decode_i64_col_map(&mut p, count, limits, |i| (i as f32) / factor)?
 			};
+
 			#[cfg(target_arch = "wasm32")]
 			let out: Vec<f32> = decode_i64_col(&mut p, count, limits)?
 				.into_iter()
@@ -1609,10 +1802,13 @@ pub fn decode_f32_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 /// Encodes an `f64` column adaptively while preserving bit-exact IEEE-754 identity.
 pub fn encode_f64_col(out: &mut Vec<u8>, values: &[f64]) {
 	let n = values.len();
+
 	if n == 0 {
 		write_framed(out, float_codec::RAW_LE, &[]);
+
 		return;
 	}
+
 	let first_bits = values[0].to_bits();
 
 	if n >= 4
@@ -1632,6 +1828,7 @@ pub fn encode_f64_col(out: &mut Vec<u8>, values: &[f64]) {
 				if out.len() - start < n * 8 + 4 {
 					return;
 				}
+
 				out.truncate(start);
 			}
 		}
@@ -1640,16 +1837,22 @@ pub fn encode_f64_col(out: &mut Vec<u8>, values: &[f64]) {
 	let mut runs = 1usize;
 	let mut prev = first_bits;
 	let mut xor_est = 8usize;
+
 	for &v in &values[1..] {
 		let b = v.to_bits();
+
 		if b != prev {
 			runs += 1;
 		}
+
 		xor_est += 1 + nonzero_bytes_u64(b ^ prev);
+
 		prev = b;
 	}
+
 	if runs == 1 {
 		write_framed(out, float_codec::CONST, &first_bits.to_le_bytes());
+
 		return;
 	}
 
@@ -1657,10 +1860,12 @@ pub fn encode_f64_col(out: &mut Vec<u8>, values: &[f64]) {
 	let mut best_codec = float_codec::RAW_LE;
 	let mut best_size = raw_size;
 	let rle_est = uvarint_len(runs as u64) + runs * 9;
+
 	if rle_est < best_size {
 		best_size = rle_est;
 		best_codec = float_codec::RLE;
 	}
+
 	if xor_est < best_size {
 		best_size = xor_est;
 		best_codec = float_codec::XOR_BYTE;
@@ -1686,6 +1891,7 @@ pub fn encode_f64_col(out: &mut Vec<u8>, values: &[f64]) {
 					cnt = 1;
 				}
 			}
+
 			p.extend_from_slice(&cur.to_le_bytes());
 			write_uvarint(p, cnt);
 		}
@@ -1701,12 +1907,14 @@ pub fn encode_f64_col(out: &mut Vec<u8>, values: &[f64]) {
 						mask |= 1u8 << idx;
 					}
 				}
+
 				p.push(mask);
 				for &xb in &xbytes {
 					if xb != 0 {
 						p.push(xb);
 					}
 				}
+
 				prev_b = b;
 			}
 		}
@@ -1735,7 +1943,9 @@ fn scale_f64_zero(v: f64) -> Option<i64> {
 	if !v.is_finite() || f64_abs(v) > 9_007_199_254_740_991.0 {
 		return None;
 	}
+
 	let iv = v as i64;
+
 	if (iv as f64).to_bits() == v.to_bits() {
 		Some(iv)
 	} else {
@@ -1750,7 +1960,9 @@ fn scale_f64_one(v: f64, factor: f64) -> Option<i64> {
 	if !x.is_finite() || f64_abs(x) > 9_007_199_254_740_991.0 {
 		return None;
 	}
+
 	let iv = (x + f64_half_with_sign(x)) as i64;
+
 	if ((iv as f64) / factor).to_bits() == v.to_bits() {
 		Some(iv)
 	} else {
@@ -1768,8 +1980,10 @@ fn try_scale_f64_checked(values: &[f64], first_bits: u64) -> Option<ScaledResult
 			probe.iter().all(|&v| scale_f64_one(v, factor).is_some())
 		})?
 	};
+
 	let mut out = Vec::with_capacity(values.len());
 	let mut diff_bits = 0u64;
+
 	if scale == 0 {
 		for &v in values {
 			diff_bits |= v.to_bits() ^ first_bits;
@@ -1777,11 +1991,13 @@ fn try_scale_f64_checked(values: &[f64], first_bits: u64) -> Option<ScaledResult
 		}
 	} else {
 		let factor = POW10_F64[usize::from(scale)];
+
 		for &v in values {
 			diff_bits |= v.to_bits() ^ first_bits;
 			out.push(scale_f64_one(v, factor)?);
 		}
 	}
+
 	if diff_bits == 0 {
 		Some(ScaledResult::AllSame)
 	} else {
@@ -1792,40 +2008,50 @@ fn try_scale_f64_checked(values: &[f64], first_bits: u64) -> Option<ScaledResult
 fn try_encode_f64_dict(out: &mut Vec<u8>, values: &[f64], best_size: usize) -> bool {
 	let n = values.len();
 	let max_distinct = (n / 3).min(2048);
+
 	if max_distinct == 0 {
 		return false;
 	}
+
 	let mut index = DictIndex::with_capacity(max_distinct.min(64));
 	let mut dict: Vec<u64> = Vec::new();
 	let mut indices: Vec<u64> = Vec::with_capacity(n);
+
 	for &v in values {
 		let b = v.to_bits();
 		let h = fx_hash_u64(b);
+
 		let idx = match index.probe(h, |i| dict[i] == b) {
 			Probe::Found(existing) => u64::from(existing),
 			Probe::Vacant(slot) => {
 				if dict.len() >= max_distinct {
 					return false;
 				}
+
 				let id = dict.len() as u32;
 				index.insert_at(slot, h, id);
 				dict.push(b);
 				u64::from(id)
 			}
 		};
+
 		indices.push(idx);
 	}
+
 	let w = bit_width_u64((dict.len().saturating_sub(1)) as u64);
 	let total = uvarint_len(dict.len() as u64) + dict.len() * 8 + 1 + bitpack_byte_len(n, w);
+
 	if total >= best_size {
 		return false;
 	}
+
 	write_framed_with(out, float_codec::DICT, |p| {
 		p.reserve(total);
 		write_uvarint(p, dict.len() as u64);
 		for b in dict {
 			p.extend_from_slice(&b.to_le_bytes());
 		}
+
 		p.push(w);
 		pack_bits_u64(p, &indices, w);
 	});
@@ -1836,10 +2062,13 @@ fn try_encode_f64_dict(out: &mut Vec<u8>, values: &[f64], best_size: usize) -> b
 pub fn decode_f64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<Vec<f64>> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	if count == 0 {
 		p.finish()?;
+
 		return Ok(Vec::new());
 	}
+
 	match codec {
 		float_codec::RAW_LE => {
 			let bytes = p.read_slice(count.checked_mul(8).ok_or(Error::Truncated)?)?;
@@ -1848,6 +2077,7 @@ pub fn decode_f64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for &chunk in bytes.as_chunks::<8>().0 {
 				out.push(f64::from_le_bytes(chunk));
 			}
+
 			Ok(out)
 		}
 		float_codec::CONST => {
@@ -1862,15 +2092,19 @@ pub fn decode_f64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for _ in 0..num_runs {
 				let v = p.read_f64()?;
 				let run = p.read_usize()?;
+
 				if run == 0 || out.len().saturating_add(run) > count {
 					return Err(Error::InvalidRleLength);
 				}
+
 				out.resize(out.len() + run, v);
 			}
+
 			p.finish()?;
 			if out.len() != count {
 				return Err(Error::InvalidRleLength);
 			}
+
 			Ok(out)
 		}
 		float_codec::XOR_BYTE => {
@@ -1880,14 +2114,17 @@ pub fn decode_f64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for _ in 1..count {
 				let mask = p.read_u8()?;
 				let mut xbytes = [0u8; 8];
+
 				for (i, slot) in xbytes.iter_mut().enumerate() {
 					if ((mask >> i) & 1) != 0 {
 						*slot = p.read_u8()?;
 					}
 				}
+
 				prev ^= u64::from_le_bytes(xbytes);
 				out.push(f64::from_bits(prev));
 			}
+
 			p.finish()?;
 			Ok(out)
 		}
@@ -1898,6 +2135,7 @@ pub fn decode_f64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for _ in 0..dict_len {
 				dict.push(p.read_f64()?);
 			}
+
 			let width = p.read_u8()?;
 			let indices = unpack_bits_u64(p.rest(), count, width)?;
 			let mut out = Vec::with_capacity(count);
@@ -1909,6 +2147,7 @@ pub fn decode_f64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 				})?;
 				out.push(v);
 			}
+
 			Ok(out)
 		}
 		float_codec::SCALED_INT => {
@@ -1925,6 +2164,7 @@ pub fn decode_f64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			} else {
 				decode_i64_col_map(&mut p, count, limits, |i| (i as f64) / factor)?
 			};
+
 			#[cfg(target_arch = "wasm32")]
 			let out: Vec<f64> = decode_i64_col(&mut p, count, limits)?
 				.into_iter()
@@ -2006,16 +2246,20 @@ impl StrArena {
 pub fn encode_str_col(out: &mut Vec<u8>, arena: &StrArena, start: usize, count: usize) {
 	if count == 0 {
 		write_framed(out, str_codec::RAW, &[]);
+
 		return;
 	}
+
 	let first = arena.get(start);
 	let total_bytes = arena.offsets[start + count] - arena.offsets[start];
 	let all_same = (1..count).all(|i| arena.get(start + i) == first);
+
 	if all_same {
 		write_framed_with(out, str_codec::CONST, |p| {
 			write_uvarint(p, first.len() as u64);
 			p.extend_from_slice(first.as_bytes());
 		});
+
 		return;
 	}
 
@@ -2040,9 +2284,11 @@ fn encode_str_raw(
 	total_bytes: usize,
 ) {
 	let mut lens = Vec::with_capacity(count);
+
 	for i in 0..count {
 		lens.push((arena.offsets[start + i + 1] - arena.offsets[start + i]) as u64);
 	}
+
 	let byte_start = arena.offsets[start];
 	let byte_end = arena.offsets[start + count];
 	write_framed_with(out, str_codec::RAW, |p| {
@@ -2078,6 +2324,7 @@ fn try_write_str_dict(
 			}
 		};
 	}
+
 	// Fast early bailout on high-cardinality strings (UUIDs, titles, messages)
 	// before allocating the full `indices` vector.
 	if count >= 24 && dict.len() >= 14 {
@@ -2090,6 +2337,7 @@ fn try_write_str_dict(
 	for i in probe..count {
 		let s = arena.get(start + i);
 		let h = fx_hash_bytes(s.as_bytes());
+
 		let id = match index.probe(h, |id| dict.get(id) == s) {
 			Probe::Found(existing) => u64::from(existing),
 			Probe::Vacant(pos) => {
@@ -2099,12 +2347,14 @@ fn try_write_str_dict(
 				if i == 63 && dict.len() > 48 {
 					return false;
 				}
+
 				let next_id = dict.len() as u32;
 				index.insert_at(pos, h, next_id);
 				dict.push(s);
 				u64::from(next_id)
 			}
 		};
+
 		indices.push(id);
 	}
 
@@ -2119,9 +2369,11 @@ fn try_write_str_dict(
 		if !(dict_len >= 4 && try_write_str_prefix(p, &dict, 0, dict_len, dict_total)) {
 			encode_str_raw(p, &dict, 0, dict_len, dict_total);
 		}
+
 		encode_u64_col(p, &indices);
 		payload_len = p.len() - s;
 	});
+
 	if payload_len < raw_data_bytes + count / 2 {
 		true
 	} else {
@@ -2135,15 +2387,19 @@ fn common_utf8_prefix(a: &str, b: &str) -> usize {
 	let bb = b.as_bytes();
 	let limit = ab.len().min(bb.len());
 	let mut len = 0usize;
+
 	while len + 8 <= limit && ab[len..len + 8] == bb[len..len + 8] {
 		len += 8;
 	}
+
 	while len < limit && ab[len] == bb[len] {
 		len += 1;
 	}
+
 	while len > 0 && !a.is_char_boundary(len) {
 		len -= 1;
 	}
+
 	len
 }
 
@@ -2156,9 +2412,11 @@ fn try_write_str_prefix(
 ) -> bool {
 	let sample = count.min(16);
 	let mut sample_saved = 0usize;
+
 	for i in 1..sample {
 		sample_saved += common_utf8_prefix(arena.get(start + i - 1), arena.get(start + i));
 	}
+
 	if sample_saved < sample * 3 {
 		return false;
 	}
@@ -2193,6 +2451,7 @@ fn try_write_str_prefix(
 		p.extend_from_slice(&suffix_data);
 		payload_len = p.len() - s;
 	});
+
 	if payload_len + 8 < raw_data_bytes + count {
 		true
 	} else {
@@ -2217,10 +2476,13 @@ pub fn decode_str_col_lazy(
 ) -> Result<DecodedStr> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	if count == 0 {
 		p.finish()?;
+
 		return Ok(DecodedStr::Flat(StrArena::new()));
 	}
+
 	match codec {
 		str_codec::RAW => Ok(DecodedStr::Flat(decode_str_raw(&mut p, count, limits)?)),
 		str_codec::CONST => {
@@ -2251,6 +2513,7 @@ pub fn decode_str_col_lazy(
 			let mut indices = Vec::with_capacity(count);
 			for idx in raw_indices {
 				let i = idx as usize;
+
 				if i >= dict.len() {
 					return Err(Error::IndexOutOfBounds {
 						what: "str_dict",
@@ -2258,9 +2521,11 @@ pub fn decode_str_col_lazy(
 						len: dict.len(),
 					});
 				}
+
 				total = total.saturating_add(dict.offsets[i + 1] - dict.offsets[i]);
 				indices.push(i as u32);
 			}
+
 			Limits::check(
 				"max_uncompressed_bytes",
 				total,
@@ -2285,6 +2550,7 @@ pub fn decode_str_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for _ in 0..count {
 				arena.push(&val);
 			}
+
 			Ok(arena)
 		}
 		DecodedStr::Dict { dict, indices } => {
@@ -2292,6 +2558,7 @@ pub fn decode_str_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 			for idx in indices {
 				arena.push(dict.get(idx as usize));
 			}
+
 			Ok(arena)
 		}
 	}
@@ -2305,9 +2572,11 @@ fn decode_str_prefix(p: &mut Cursor<'_>, count: usize, limits: &Limits) -> Resul
 	let mut arena = StrArena::with_capacity(count, suf_bytes.len());
 	let mut prev = String::new();
 	let mut suf_pos = 0usize;
+
 	for i in 0..count {
 		let pre = usize::try_from(shared[i]).map_err(|_| Error::InvalidVarint)?;
 		let slen = usize::try_from(suf_lens[i]).map_err(|_| Error::InvalidVarint)?;
+
 		if pre > prev.len() || !prev.is_char_boundary(pre) {
 			return Err(if pre > prev.len() {
 				Error::InvalidRleLength
@@ -2315,7 +2584,9 @@ fn decode_str_prefix(p: &mut Cursor<'_>, count: usize, limits: &Limits) -> Resul
 				Error::InvalidUtf8
 			});
 		}
+
 		let suf_end = suf_pos.checked_add(slen).ok_or(Error::Truncated)?;
+
 		if suf_end > suf_bytes.len()
 			|| !suf_str.is_char_boundary(suf_pos)
 			|| !suf_str.is_char_boundary(suf_end)
@@ -2333,9 +2604,11 @@ fn decode_str_prefix(p: &mut Cursor<'_>, count: usize, limits: &Limits) -> Resul
 		arena.push(&prev);
 		suf_pos = suf_end;
 	}
+
 	if suf_pos != suf_bytes.len() {
 		return Err(Error::TrailingBytes(suf_bytes.len() - suf_pos));
 	}
+
 	Ok(arena)
 }
 
@@ -2346,18 +2619,24 @@ fn decode_str_raw(p: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<S
 	let mut offsets = Vec::with_capacity(count + 1);
 	offsets.push(0);
 	let mut pos = 0usize;
+
 	for len in lens {
 		let l = usize::try_from(len).map_err(|_| Error::InvalidVarint)?;
+
 		Limits::check("max_string_bytes", l, limits.max_string_bytes)?;
 		pos = pos.checked_add(l).ok_or(Error::Truncated)?;
+
 		if pos > raw.len() || !valid.is_char_boundary(pos) {
 			return Err(Error::InvalidUtf8);
 		}
+
 		offsets.push(pos);
 	}
+
 	if pos != raw.len() {
 		return Err(Error::TrailingBytes(raw.len() - pos));
 	}
+
 	Ok(StrArena {
 		data: valid.to_owned(),
 		offsets,
@@ -2417,16 +2696,20 @@ impl BytesArena {
 pub fn encode_bytes_col(out: &mut Vec<u8>, arena: &BytesArena, start: usize, count: usize) {
 	if count == 0 {
 		write_framed(out, bytes_codec::RAW, &[]);
+
 		return;
 	}
+
 	let first = arena.get(start);
 	let total = arena.offsets[start + count] - arena.offsets[start];
 	let all_same = (1..count).all(|i| arena.get(start + i) == first);
+
 	if all_same {
 		write_framed_with(out, bytes_codec::CONST, |p| {
 			write_uvarint(p, first.len() as u64);
 			p.extend_from_slice(first);
 		});
+
 		return;
 	}
 
@@ -2445,9 +2728,11 @@ fn encode_bytes_raw(
 	total: usize,
 ) {
 	let mut lens = Vec::with_capacity(count);
+
 	for i in 0..count {
 		lens.push((arena.offsets[start + i + 1] - arena.offsets[start + i]) as u64);
 	}
+
 	write_framed_with(out, bytes_codec::RAW, |p| {
 		p.reserve(total + count + 16);
 		encode_u64_col(p, &lens);
@@ -2463,29 +2748,36 @@ fn try_write_bytes_dict(
 	raw_total: usize,
 ) -> bool {
 	let max_distinct = (count / 2).min(2048);
+
 	if max_distinct == 0 {
 		return false;
 	}
+
 	let mut index = DictIndex::with_capacity(count.min(64));
 	let mut dict = BytesArena::new();
 	let mut indices = Vec::with_capacity(count);
+
 	for i in 0..count {
 		let b = arena.get(start + i);
 		let h = fx_hash_bytes(b);
+
 		let id = match index.probe(h, |id| dict.get(id) == b) {
 			Probe::Found(existing) => u64::from(existing),
 			Probe::Vacant(pos) => {
 				if dict.len() >= max_distinct || (i == 63 && dict.len() > 40) {
 					return false;
 				}
+
 				let next = dict.len() as u32;
 				index.insert_at(pos, h, next);
 				dict.push(b);
 				u64::from(next)
 			}
 		};
+
 		indices.push(id);
 	}
+
 	let out_start = out.len();
 	let mut payload_len = 0usize;
 	write_framed_with(out, bytes_codec::DICT, |p| {
@@ -2496,10 +2788,12 @@ fn try_write_bytes_dict(
 		encode_u64_col(p, &indices);
 		payload_len = p.len() - s;
 	});
+
 	if payload_len < raw_total + count / 2 {
 		true
 	} else {
 		out.truncate(out_start);
+
 		false
 	}
 }
@@ -2508,10 +2802,13 @@ fn try_write_bytes_dict(
 pub fn decode_bytes_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<BytesArena> {
 	Limits::check("max_elements", count, limits.max_elements)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	if count == 0 {
 		p.finish()?;
+
 		return Ok(BytesArena::new());
 	}
+
 	match codec {
 		bytes_codec::RAW => {
 			let lens = decode_u64_col(&mut p, count, limits)?;
@@ -2523,14 +2820,17 @@ pub fn decode_bytes_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> 
 				let l = usize::try_from(len).map_err(|_| Error::InvalidVarint)?;
 				Limits::check("max_string_bytes", l, limits.max_string_bytes)?;
 				pos = pos.checked_add(l).ok_or(Error::Truncated)?;
+
 				if pos > raw.len() {
 					return Err(Error::Truncated);
 				}
+
 				offsets.push(pos);
 			}
 			if pos != raw.len() {
 				return Err(Error::TrailingBytes(raw.len() - pos));
 			}
+
 			Ok(BytesArena {
 				data: raw.to_vec(),
 				offsets,
@@ -2557,6 +2857,7 @@ pub fn decode_bytes_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> 
 			for _ in 0..count {
 				arena.push(b);
 			}
+
 			Ok(arena)
 		}
 		bytes_codec::DICT => {
@@ -2568,6 +2869,7 @@ pub fn decode_bytes_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> 
 			let mut total = 0usize;
 			for &idx in &indices {
 				let i = idx as usize;
+
 				if i >= dict.len() {
 					return Err(Error::IndexOutOfBounds {
 						what: "bytes_dict",
@@ -2575,8 +2877,10 @@ pub fn decode_bytes_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> 
 						len: dict.len(),
 					});
 				}
+
 				total = total.saturating_add(dict.offsets[i + 1] - dict.offsets[i]);
 			}
+
 			Limits::check(
 				"max_uncompressed_bytes",
 				total,
@@ -2590,6 +2894,7 @@ pub fn decode_bytes_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> 
 			for idx in indices {
 				arena.push(dict.get(idx as usize));
 			}
+
 			Ok(arena)
 		}
 		other => Err(Error::InvalidCodec {
@@ -2607,13 +2912,18 @@ pub fn decode_bytes_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> 
 pub fn encode_fixed_bytes_col(out: &mut Vec<u8>, data: &[u8], width: usize, count: usize) {
 	if count == 0 || width == 0 {
 		write_framed(out, bytes_codec::RAW, &[]);
+
 		return;
 	}
+
 	let first = &data[..width];
+
 	if data.chunks_exact(width).all(|c| c == first) {
 		write_framed(out, bytes_codec::CONST, first);
+
 		return;
 	}
+
 	if count >= 4 {
 		let max_distinct = (count / 2).min(2048);
 		let mut index = DictIndex::with_capacity(count.min(64));
@@ -2621,8 +2931,10 @@ pub fn encode_fixed_bytes_col(out: &mut Vec<u8>, data: &[u8], width: usize, coun
 		let mut dict_len = 0usize;
 		let mut indices = Vec::with_capacity(count);
 		let mut aborted = false;
+
 		for (i, chunk) in data.chunks_exact(width).enumerate() {
 			let h = fx_hash_bytes(chunk);
+
 			match index.probe(h, |id| &dict_bytes[id * width..(id + 1) * width] == chunk) {
 				Probe::Found(id) => indices.push(u64::from(id)),
 				Probe::Vacant(pos) => {
@@ -2630,6 +2942,7 @@ pub fn encode_fixed_bytes_col(out: &mut Vec<u8>, data: &[u8], width: usize, coun
 						aborted = true;
 						break;
 					}
+
 					let id = dict_len as u32;
 					index.insert_at(pos, h, id);
 					dict_bytes.extend_from_slice(chunk);
@@ -2638,6 +2951,7 @@ pub fn encode_fixed_bytes_col(out: &mut Vec<u8>, data: &[u8], width: usize, coun
 				}
 			}
 		}
+
 		if !aborted {
 			let out_start = out.len();
 			let mut payload_len = 0usize;
@@ -2649,12 +2963,15 @@ pub fn encode_fixed_bytes_col(out: &mut Vec<u8>, data: &[u8], width: usize, coun
 				encode_u64_col(p, &indices);
 				payload_len = p.len() - s;
 			});
+
 			if payload_len < data.len() {
 				return;
 			}
+
 			out.truncate(out_start);
 		}
 	}
+
 	write_framed(out, bytes_codec::RAW, data);
 }
 
@@ -2677,10 +2994,13 @@ pub fn decode_fixed_bytes_col(
 		limits.max_uncompressed_bytes,
 	)?;
 	let (codec, mut p) = read_framed(cur, limits)?;
+
 	if count == 0 || width == 0 {
 		p.finish()?;
+
 		return Ok(Vec::new());
 	}
+
 	match codec {
 		bytes_codec::RAW => {
 			let slice = p.read_slice(total)?;
@@ -2694,6 +3014,7 @@ pub fn decode_fixed_bytes_col(
 			for _ in 0..count {
 				out.extend_from_slice(chunk);
 			}
+
 			Ok(out)
 		}
 		bytes_codec::DICT => {
@@ -2706,6 +3027,7 @@ pub fn decode_fixed_bytes_col(
 			let mut out = Vec::with_capacity(total);
 			for idx in indices {
 				let i = idx as usize;
+
 				if i >= dict_len {
 					return Err(Error::IndexOutOfBounds {
 						what: "fixed_bytes_dict",
@@ -2713,8 +3035,10 @@ pub fn decode_fixed_bytes_col(
 						len: dict_len,
 					});
 				}
+
 				out.extend_from_slice(&dict_bytes[i * width..(i + 1) * width]);
 			}
+
 			Ok(out)
 		}
 		other => Err(Error::InvalidCodec {

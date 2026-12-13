@@ -83,10 +83,13 @@ impl CommandRunner for SystemRunner {
 	) -> Result<String, PlatformError> {
 		let mut cmd = Command::new(program);
 		cmd.args(args);
+
 		if let Some(dir) = cwd {
 			cmd.current_dir(dir);
 		}
+
 		let output = cmd.output()?;
+
 		if !output.status.success() {
 			let stderr = String::from_utf8_lossy(&output.stderr);
 			return Err(PlatformError::Invalid(format!(
@@ -96,6 +99,7 @@ impl CommandRunner for SystemRunner {
 				stderr.trim()
 			)));
 		}
+
 		Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 	}
 }
@@ -119,9 +123,11 @@ impl CommandRunner for DryRunRunner {
 			args.to_vec(),
 			cwd.map(Path::to_path_buf),
 		));
+
 		if program == "tofu" && args.first().map(String::as_str) == Some("output") {
 			return Ok("{}".to_owned());
 		}
+
 		Ok(String::new())
 	}
 }
@@ -185,9 +191,11 @@ pub fn execute(
 		for (region, entry) in &config.regions {
 			for (cluster_name, cluster) in &entry.clusters {
 				let tofu_dir = options.out.join(region).join(cluster_name);
+
 				if !tofu_dir.join("main.tf.json").is_file() {
 					continue;
 				}
+
 				runner.run(
 					"tofu",
 					&["init".into(), "-input=false".into()],
@@ -205,13 +213,16 @@ pub fn execute(
 				applied_clusters += 1;
 
 				let cluster_has_cloud = cluster.nodes.values().any(crate::config::Node::cloud);
+
 				if cluster_has_cloud {
 					let raw =
 						runner.run("tofu", &["output".into(), "-json".into()], Some(&tofu_dir))?;
+
 					if !options.dry_run {
 						let (parsed, addresses) = parse_tofu_outputs(&raw)?;
 						let key = format!("{region}/{cluster_name}");
 						cluster_addresses.insert(key.clone(), addresses);
+
 						combined_outputs.insert(key, parsed);
 					}
 				}
@@ -236,6 +247,7 @@ pub fn execute(
 
 	// 3. Phase-two generation: node bootstrap scripts & cloud-init wrappers.
 	let can_bootstrap_generate = !has_cloud || (tofu_outputs.is_some() && !options.dry_run);
+
 	if can_bootstrap_generate {
 		let bootstrap_files = crate::bootstrap::generate(config, tofu_outputs.as_deref())?;
 		crate::cli::write_generated_files(&options.out, "bootstrap", &bootstrap_files)?;
@@ -266,18 +278,21 @@ pub fn execute(
 					.iter()
 					.filter(|m| m.node.role() == Role::Agent)
 					.collect();
+
 				for machine in servers.into_iter().chain(agents) {
 					let script_path = options
 						.out
 						.join(region)
 						.join(cluster_name)
 						.join(format!("{}.sh", machine.id));
+
 					if !script_path.is_file() {
 						return Err(PlatformError::Invalid(format!(
 							"missing generated bootstrap script {}",
 							script_path.display()
 						)));
 					}
+
 					let target_host = &machine.public;
 					let remote_script = format!("/root/leptoskit-bootstrap-{}.sh", machine.id);
 					let dest = format!("{}@{target_host}:{remote_script}", options.ssh_user);
@@ -295,6 +310,7 @@ pub fn execute(
 						None,
 					)?;
 				}
+
 				writeln!(transcript, "phase 4: bootstrapped {region}/{cluster_name}")?;
 			}
 		}
@@ -321,6 +337,7 @@ pub fn execute(
 						.filter(|path| path.starts_with(&phase_prefix))
 						.map(|path| options.out.join(path))
 						.collect();
+
 					if matching.is_empty() {
 						continue;
 					}
@@ -345,6 +362,7 @@ pub fn execute(
 						phase,
 					)?;
 				}
+
 				writeln!(
 					transcript,
 					"phase 5: applied add-ons and workloads for {region}/{cluster_name}"
@@ -362,10 +380,12 @@ fn kubectl(
 	args: &[String],
 ) -> Result<String, PlatformError> {
 	let mut full = Vec::with_capacity(args.len() + 2);
+
 	if let Some(kc) = kubeconfig {
 		full.push("--kubeconfig".into());
 		full.push(kc.to_string_lossy().into_owned());
 	}
+
 	full.extend(args.iter().cloned());
 	runner.run("kubectl", &full, None)
 }
@@ -438,6 +458,7 @@ fn wait_after_phase(
 				} else {
 					format!("shared-{shard}")
 				};
+
 				kubectl(
 					runner,
 					kubeconfig,
@@ -494,6 +515,7 @@ fn wait_after_phase(
 			)?;
 			if let Some(workers) = &config.workers {
 				let has_build_pool = cluster.nodes.values().any(|n| n.pool() == Pool::Build);
+
 				if workers.build_image.is_some()
 					&& (has_build_pool || workers.allow_build_on_shared_node)
 				{
@@ -515,6 +537,7 @@ fn wait_after_phase(
 		}
 		_ => {}
 	}
+
 	Ok(())
 }
 
@@ -595,6 +618,7 @@ mod tests {
 		assert!(pos("21-http-") < pos("keda-add-ons-http-interceptor"));
 		assert!(pos("keda-add-ons-http-interceptor") < pos("30-database-"));
 		assert!(pos("30-database-") < pos("cluster/shared"));
+
 		assert!(pos("cluster/shared") < pos("40-tunnel-"));
 	}
 
@@ -678,9 +702,11 @@ mod tests {
 					args.to_vec(),
 					cwd.map(Path::to_path_buf),
 				));
+
 				if program == "tofu" && args.first().map(String::as_str) == Some("output") {
 					return Ok(r#"{"node_addresses":{"value":{"control-0":"198.51.100.20","control-1":"198.51.100.21","control-2":"198.51.100.22"}}}"#.to_owned());
 				}
+
 				Ok(String::new())
 			}
 		}
@@ -740,6 +766,7 @@ mod tests {
 		assert_eq!(runner.commands.len(), 0);
 		assert!(transcript.contains("OpenTofu skipped"));
 		assert!(transcript.contains("node bootstrap skipped"));
+
 		assert!(transcript.contains("kubectl apply skipped"));
 	}
 }

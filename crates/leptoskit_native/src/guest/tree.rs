@@ -667,6 +667,7 @@ impl Tree {
 				}
 
 				element.release();
+
 				return id;
 			}
 
@@ -834,6 +835,7 @@ impl Tree {
 
 					slot.read()
 				}
+
 				// Built again with bindings that may read other signals.
 				Some(slot) => {
 					slot.rebind(bindings);
@@ -846,11 +848,13 @@ impl Tree {
 					values
 				}
 			};
+
 			changed |= send_bound(node, id, values, &mut self.wire_arena, host);
 		}
 
 		// Keep the list's buffer for the next frame's nodes.
 		visit.clear();
+
 		if self.bound.unread.is_empty() {
 			self.bound.unread = visit;
 		}
@@ -867,6 +871,7 @@ impl Tree {
 
 		if subscribe {
 			self.bound.unread.clone_from(&self.bound.ids);
+
 			return;
 		}
 
@@ -889,8 +894,10 @@ impl Tree {
 		if !element.children.is_empty() || element.region.is_some() {
 			return None;
 		}
+
 		let prev_id = previous?;
 		let node = self.nodes.get_mut(&prev_id)?;
+
 		if node.element.kind != element.kind || !node.children.is_empty() {
 			return None;
 		}
@@ -1000,6 +1007,7 @@ impl Tree {
 
 			children
 		};
+
 		let raw_children = std::mem::take(&mut element.children);
 		let old_len = children.len();
 		let new_len = raw_children.len();
@@ -1063,6 +1071,7 @@ impl Tree {
 				|| !same_style(node, &element.style, default_style)
 				|| moved(&node.element, &element)
 				|| interactions_changed(&node.element, &element);
+
 			let wire = changed.then(|| {
 				let prev_rive = node.element.props.rive.as_deref();
 				encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive)
@@ -1169,6 +1178,7 @@ impl Tree {
 				.expect("guest node ids exhausted");
 			self.next_id
 		};
+
 		self.order.push(id);
 		let op_index = self.build_ops.len();
 		self.build_ops.push(BuildOp {
@@ -1283,6 +1293,7 @@ impl Tree {
 
 			if !target_only || node_id == id {
 				let mut entries = node.element.handlers().to_vec();
+
 				if node_id == id
 					&& matches!(event, NativeEvent::Gesture(_))
 					&& let Some(gesture) = node.element.attached_gesture().cloned()
@@ -1291,6 +1302,7 @@ impl Tree {
 				}
 				handlers.push(entries);
 			}
+
 			current = node.parent;
 		}
 
@@ -1305,6 +1317,7 @@ fn gesture_handler_entry(gesture: crate::Gesture) -> HandlerEntry {
 			NativeEvent::Gesture(cb) if gesture.invoke_by_id(cb.recognizer_id, cb.event) => {
 				EventOutcome::Handled
 			}
+
 			_ => EventOutcome::Unhandled,
 		}),
 	}
@@ -1361,6 +1374,7 @@ fn plain_f32(bytes: &[u8]) -> Option<f32> {
 		(b'-', rest) => (true, rest),
 		_ => (false, bytes),
 	};
+
 	let (whole, fraction) = match digits.iter().position(|&byte| byte == b'.') {
 		Some(point) => (&digits[..point], &digits[point + 1..]),
 		None => (digits, &[][..]),
@@ -1386,6 +1400,7 @@ fn plain_f32(bytes: &[u8]) -> Option<f32> {
 
 	#[expect(clippy::cast_precision_loss, reason = "the mantissa fits in 24 bits")]
 	let value = mantissa as f32 / *SCALES.get(fraction.len())?;
+
 	Some(if negative { -value } else { value })
 }
 

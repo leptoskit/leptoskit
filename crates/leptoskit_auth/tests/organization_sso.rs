@@ -392,10 +392,12 @@ async fn unproven_claim(db: &Db, account: Id<leptoskit_auth::Account>, address: 
 	use leptoskit_db::Connection;
 
 	let system = db.system("test: an unproven claim");
+
 	let (table, values) = match system.dialect() {
 		leptoskit_db::Dialect::Postgres => ("auth.emails", "$1, $2, $3, NULL, $4, $5"),
 		leptoskit_db::Dialect::Sqlite => ("auth_emails", "?1, ?2, ?3, NULL, ?4, ?5"),
 	};
+
 	system
 		.execute(leptoskit_db::Statement {
 			sql: format!(
@@ -455,6 +457,7 @@ async fn an_organizations_provider_signs_its_people_in_and_they_join() {
 			unset.redirect_uri,
 			format!("{ORIGIN}/auth/callback/{provider}")
 		);
+
 		assert_eq!(unset.domains, ["acme.com"]);
 		assert_eq!(app.auth.sso_for_email("bob@acme.com").await.unwrap(), None);
 
@@ -615,6 +618,7 @@ async fn an_organizations_provider_signs_its_people_in_and_they_join() {
 			.all(&db.system("test: read addresses"))
 			.await
 			.unwrap();
+
 		assert_eq!(claims.len(), 1);
 		assert_eq!(claims[0].account_id, dave_me.account);
 
@@ -648,6 +652,7 @@ async fn an_organizations_provider_signs_its_people_in_and_they_join() {
 			.through(&app, &provider, person("okta2-carol", "carol@acme.com"))
 			.await;
 		assert_eq!(outcome(&landed), ProviderOutcome::SignedIn);
+
 		assert_eq!(again.me(&app).await.account, carol_me.account);
 		assert_eq!(identities(&db).await, 1);
 
@@ -751,6 +756,7 @@ async fn the_accounts_second_step_holds_unless_the_provider_did_one_and_it_is_tr
 		);
 		let me = laptop.me(&app).await;
 		assert_eq!(me.aal, Aal::Two);
+
 		let working = app.auth.active_organization(&me).await.unwrap().unwrap();
 		assert_eq!(working.id, acme);
 
@@ -772,6 +778,7 @@ async fn the_accounts_second_step_holds_unless_the_provider_did_one_and_it_is_tr
 		let mut phone = Browser::default();
 		let landed = phone.through(&app, &provider, strong()).await;
 		assert_eq!(outcome(&landed), ProviderOutcome::SignedIn);
+
 		let me = phone.me(&app).await;
 		assert_eq!(me.aal, Aal::Two);
 		assert!(me.mfa_at.is_some());
@@ -822,6 +829,7 @@ async fn a_test_sign_in_says_how_it_went_and_signs_no_one_in() {
 			.await;
 		assert_eq!(landed, "/setup?setup=lksetup_x&auth=sso_tested");
 		assert_eq!(outcome(&landed), ProviderOutcome::SsoTested);
+
 		assert_eq!(browser.jar["__Host-session"], session);
 		assert!(!browser.jar.contains_key("__Host-provider"));
 		let test = last_test().await.expect("a test");
@@ -1085,6 +1093,7 @@ async fn an_organization_may_ask_its_members_to_sign_in_through_it() {
 				json!({ "organization_id": acme }),
 			)
 			.await;
+
 		assert_eq!(chose.status(), StatusCode::FORBIDDEN);
 		let body = json_body(chose).await;
 		assert_eq!(body["error"], "organization_policy");
@@ -1480,6 +1489,7 @@ mod saml {
 		let root = document.root_element();
 		assert_eq!(root.tag_name().name(), "AuthnRequest");
 		assert_eq!(root.attribute("Destination"), Some(SSO_URL));
+
 		assert_eq!(
 			root.attribute("AssertionConsumerServiceURL"),
 			Some(format!("{ORIGIN}/auth/callback/{provider}").as_str())
@@ -1548,6 +1558,7 @@ mod saml {
 			assert!(!policy.contains("form-action"), "{policy}");
 			assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
 			assert_eq!(page.headers()[header::REFERRER_POLICY], "no-referrer");
+
 			let html = text(page).await;
 			assert_eq!(attribute(&html, "<form", "action"), SSO_URL);
 			let request = STANDARD
@@ -1787,6 +1798,7 @@ mod saml {
 			assert_eq!(connection.client_id, None);
 			assert!(!connection.has_secret);
 			assert_eq!(connection.certificates.len(), 1);
+
 			assert_eq!(connection.certificates[0].subject, "CN=idp.example RSA");
 			assert!(
 				!connection.certificates[0].expired && !connection.certificates[0].expires_soon,
@@ -1835,6 +1847,7 @@ mod saml {
 				.post_back(&app, &provider, &encoded, &started.relay_state, false)
 				.await;
 			assert_eq!(page.status(), StatusCode::OK);
+
 			let page = text(page).await;
 			assert!(page.contains("name=SAMLResponse"), "{page}");
 			assert!(
@@ -1938,6 +1951,7 @@ mod saml {
 				.await
 				.unwrap();
 			let mut bob = Browser::default();
+
 			bob.through(&app, &provider, super::person("okta-bob", "bob@acme.com"))
 				.await;
 			let bob_me = bob.me(&app).await;
@@ -1980,6 +1994,7 @@ mod saml {
 			assert_eq!(toggled.sso_url.as_deref(), Some(SSO_URL));
 			assert_eq!(toggled.certificates, connection.certificates);
 			assert!(!toggled.enabled);
+
 			app.auth
 				.save_organization_sso(&ada, acme, &okta_saml(), &request())
 				.await
@@ -2035,6 +2050,7 @@ mod saml {
 			assert!(test.domain_verified);
 			assert_eq!(test.subject.as_deref(), Some("00ubob"));
 			assert!(test.mfa);
+
 			assert_eq!(test.claims, ["email", "firstName"]);
 
 			// No address: where to send one.
@@ -2212,6 +2228,7 @@ mod saml {
 					person("00ucarol", "carol@acme.com"),
 				)
 				.await;
+
 			assert_eq!(outcome(&landed), ProviderOutcome::SignedIn, "{landed}");
 		}
 	}
@@ -2228,6 +2245,7 @@ mod saml {
 			let audience = format!("{ORIGIN}/auth/sso/{acme}/metadata");
 			let acs = format!("{ORIGIN}/auth/callback/{provider}");
 			let return_to = format!("{ORIGIN}/auth/native/return");
+
 			app.auth
 				.save_organization_sso(&ada, acme, &okta_saml(), &request())
 				.await
@@ -2293,6 +2311,7 @@ mod saml {
 			let returned = url::Url::parse(&location).unwrap();
 			assert!(location.starts_with(&return_to), "{location}");
 			let pairs: Vec<_> = returned.query_pairs().into_owned().collect();
+
 			assert_eq!(pairs, [("state".to_owned(), relay_state.clone())]);
 
 			// Someone else's response posted after it changes nothing: the
@@ -2476,6 +2495,7 @@ mod saml {
 				"no Keycloak to sign in through: LEPTOSKIT_KEYCLOAK_URL and LEPTOSKIT_KEYCLOAK_CA \
 				 aren't set"
 			);
+
 			return;
 		};
 		let keycloak = keycloak::Keycloak::new(&url, &ca);
@@ -2484,6 +2504,7 @@ mod saml {
 		let ada = sign_in(&app, "ada@acme.com").await;
 		let acme = acme(&app, &ada).await;
 		let provider = format!("sso-{acme}");
+
 		let entity_id = format!("{ORIGIN}/auth/sso/{acme}/metadata");
 		let acs = format!("{ORIGIN}/auth/callback/{provider}");
 		keycloak
@@ -2548,6 +2569,7 @@ mod saml {
 		let sent = browser.keycloak_request(&app, &url).await;
 		let posted = keycloak.sign_in(sent, "carol", PASSWORD).await;
 		assert_eq!(posted.action, acs);
+
 		// For the record, what Keycloak sent.
 		eprintln!(
 			"{}",

@@ -37,6 +37,7 @@ impl Drop for Server {
 		if let Some(stop) = self.stop.take() {
 			let _ = stop.send(());
 		}
+
 		if let Some(thread) = self.thread.take() {
 			thread.join().unwrap();
 		}
@@ -210,6 +211,7 @@ fn cloud_refresh_is_serialized_and_rotation_is_stored() {
 		}
 		_ => axum::http::StatusCode::NOT_FOUND.into_response(),
 	});
+
 	let directory = private_directory();
 	let store = Store::new(directory.path(), &server.url);
 	// TempDir starts private, matching the real cloud directory.
@@ -227,8 +229,10 @@ fn cloud_refresh_is_serialized_and_rotation_is_stored() {
 		}
 	});
 	assert_eq!(*refreshes.lock().unwrap(), 1);
+
 	let stored = store.load().unwrap().unwrap();
 	assert_eq!(stored.refresh.expose(), "rotated-refresh");
+
 	for secret in ["new-access", "rotated-refresh"] {
 		assert!(!format!("{stored:?}").contains(secret));
 	}
@@ -271,6 +275,7 @@ fn cloud_refreshes_once_after_unauthorized_and_ci_token_never_touches_storage() 
 			.count(),
 		1
 	);
+
 	let before = std::fs::read_dir(directory.path())
 		.unwrap()
 		.map(|entry| entry.unwrap().path())
@@ -304,6 +309,7 @@ fn cloud_logout_removes_credentials_online_and_offline() {
 	assert!(client.logout().unwrap());
 	assert!(store.load().unwrap().is_none());
 	store.save(&session(0)).unwrap();
+
 	drop(server);
 	assert!(!client.logout().unwrap());
 	assert!(store.load().unwrap().is_none());
@@ -332,6 +338,7 @@ fn cloud_credentials_are_private_and_refuse_broad_permissions() {
 		0o600
 	);
 	std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
 	let error = format!("{:#}", store.load().unwrap_err());
 	assert!(error.contains("chmod 600"));
 	assert!(!error.contains("known-access"));
@@ -353,6 +360,7 @@ fn cloud_link_preserves_unrelated_comments_and_refuses_overwrite() {
 	assert!(text.contains("# project comment"));
 	assert!(text.contains("# app comment"));
 	assert!(text.contains("# region comment"));
+
 	let parsed: toml::Value = toml::from_str(&text).unwrap();
 	let config: leptoskit_config::cloud::CloudConfig = parsed["cloud"].clone().try_into().unwrap();
 	leptoskit_config::LeptoskitConfig::load_from(directory.path()).unwrap();
@@ -366,6 +374,7 @@ fn cloud_help_tree_is_pinned() {
 	fn visit(mut command: clap::Command, path: &str) {
 		let help = command.render_long_help().to_string();
 		insta::assert_snapshot!(path.replace(' ', "_"), help);
+
 		for child in command.get_subcommands() {
 			visit(child.clone(), &format!("{path} {}", child.get_name()));
 		}
@@ -395,6 +404,7 @@ fn cloud_device_login_pending_slow_down_approved_denied_and_expired() {
 					json!({ "device_code": "known-device", "user_code": "ABCD-EFGH", "verification_uri": format!("{}/device", host.lock().unwrap()), "interval": 1, "expires_in": 60 }),
 				);
 			}
+
 			assert_eq!(path, "/identity/token");
 			assert!(body.contains("device_code=known-device"));
 			let mut count = seen.lock().unwrap();
@@ -425,16 +435,19 @@ fn cloud_device_login_pending_slow_down_approved_denied_and_expired() {
 		*origin.lock().unwrap() = server.url.clone();
 		let directory = private_directory();
 		let client = Client::new(&server.url, directory.path(), None).unwrap();
+
 		let mut printed = String::new();
 		let result = client.login(false, |verification| {
 			printed = format!("{verification:?}");
 			Ok(())
 		});
+
 		if outcome == "approved" {
 			result.unwrap();
 		} else {
 			write!(printed, "{:?}", result.unwrap_err()).unwrap();
 		}
+
 		for secret in ["known-device", "known-access", "known-refresh"] {
 			assert!(!printed.contains(secret));
 		}
@@ -455,6 +468,7 @@ fn a_fresh_login_asks_the_browser_for_a_recent_sign_in() {
 					json!({ "device_code": "known-device", "user_code": "ABCD-EFGH", "verification_uri": format!("{}/device", host.lock().unwrap()), "interval": 1, "expires_in": 60 }),
 				);
 			}
+
 			json_response(
 				json!({ "access_token": "known-access", "refresh_token": "known-refresh", "expires_in": 3600 }),
 			)
@@ -462,6 +476,7 @@ fn a_fresh_login_asks_the_browser_for_a_recent_sign_in() {
 		*origin.lock().unwrap() = server.url.clone();
 		let directory = private_directory();
 		let client = Client::new(&server.url, directory.path(), None).unwrap();
+
 		client.login(fresh, |_| Ok(())).unwrap();
 		assert_eq!(asked.lock().unwrap().contains("max_age=0"), fresh);
 	}
@@ -480,6 +495,7 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 		json!({"app": {"size": "xs", "min": 0, "max": 1, "sleep": "when-idle"}, "services": {}});
 	let environment = json!({"id": id, "name": "staging", "kind": "staging", "scale": scale, "revision": 7, "scale_differs": false, "created_at": time, "updated_at": time});
 	let token = json!({"id": id, "name": "ci", "prefix": "lkc_0123456789ab", "scopes": ["read"], "project": null, "expires_at": time, "last_used_at": null, "created_by": id, "created_at": time});
+
 	let invitation = json!({"id": id, "email": "invite@example.com", "role": "viewer", "invited_by": id, "expires_at": time, "created_at": time});
 	vec![
 		(
@@ -659,6 +675,7 @@ fn environment_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 	let deployment = json!({"id": id, "project": "notes", "environment": "production", "number": 3, "state": {"state": "queued"}, "source": {"kind": "rollback", "deployment": id}, "rollback_of": 1, "signer": {"by": {"kind": "person", "account": id, "email": "person@example.com"}, "via": "cli", "host": null}, "unknown": false, "created_at": time, "updated_at": time});
 	let backup = json!({"id": id, "kind": "manual", "state": "pending", "bytes": null, "failure": null, "created_at": time, "completed_at": null, "expires_at": time});
 	let publication = publication_fixture("queued", &Value::Null);
+
 	vec![
 		(
 			vec!["var", "list", "-e", "staging"],
@@ -802,6 +819,7 @@ fn publication_fixture(state: &str, outcome: &Value) -> Value {
 #[test]
 fn cloud_commands_send_named_arguments_and_render_results() {
 	use clap::Parser as _;
+
 	for (args, operation, expected, response) in
 		command_cases().into_iter().chain(environment_cases())
 	{
@@ -825,11 +843,13 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 			if operation == "update_environment" && path == "/rpc/environments" {
 				return json_response(json!([environment]));
 			}
+
 			assert_eq!(path, format!("/rpc/{operation}"));
 			assert_eq!(serde_json::from_str::<Value>(body).unwrap(), expected);
 			*count.lock().unwrap() += 1;
 			json_response(returned.clone())
 		});
+
 		let directory = private_directory();
 		Store::new(directory.path(), &server.url)
 			.save(&session(u64::MAX))
@@ -855,6 +875,7 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 		assert_eq!(output, response);
 		assert_eq!(*seen.lock().unwrap(), 1);
 		insta::assert_snapshot!(format!("cloud_output_{operation}"), human(&output));
+
 		for secret in ["known-access", "known-refresh", "known-device"] {
 			assert!(!human(&output).contains(secret));
 			assert!(!format!("{output:?}").contains(secret));
@@ -1118,6 +1139,7 @@ fn cloud_publish_uploads_the_project_once_follows_the_log_and_prints_the_report(
 			assert_eq!(authorization, "");
 			return axum::http::StatusCode::OK.into_response();
 		}
+
 		assert_eq!(authorization, "Bearer known-access");
 		let body: Value = serde_json::from_str(body).unwrap();
 		match path {
@@ -1166,6 +1188,7 @@ fn cloud_publish_uploads_the_project_once_follows_the_log_and_prints_the_report(
 	});
 	*origin.lock().unwrap() = server.url.clone();
 	let directory = private_directory();
+
 	let context = signed_in(
 		&server,
 		&directory,
@@ -1321,9 +1344,11 @@ fn tool_call(environment: &[(&str, &str)], config: &str, params: &Value) -> Valu
 	if let Some(system_root) = std::env::var_os("SystemRoot") {
 		command.env("SystemRoot", system_root);
 	}
+
 	if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
 		command.env("LLVM_PROFILE_FILE", profile);
 	}
+
 	for (name, value) in environment {
 		command.env(name, value);
 	}
@@ -1360,6 +1385,7 @@ fn cloud_tools_do_not_send_the_environment_token_to_a_url_argument() {
 	assert_eq!(answer["isError"], true);
 	let text = answer["content"][0]["text"].as_str().unwrap();
 	assert!(text.contains("LEPTOSKIT_CLOUD_URL"), "{text}");
+
 	assert!(!text.contains("--url"), "{text}");
 }
 
@@ -1405,6 +1431,7 @@ fn cloud_tools_send_the_environment_token_where_the_environment_names_a_cloud() 
 			"Bearer known-api".to_owned()
 		)]
 	);
+
 	assert_eq!(*called.lock().unwrap(), []);
 	assert_eq!(answer["isError"], false);
 	assert_eq!(
@@ -1524,6 +1551,7 @@ fn cloud_invite_redeem_plan_not_applied_names_current_plan_and_hides_code() {
 	let rendered = error.to_string();
 	assert!(rendered.contains("already on the `pro` plan"), "{rendered}");
 	assert!(rendered.contains("lk cloud billing status"), "{rendered}");
+
 	assert!(!rendered.contains(code), "{rendered}");
 	assert!(!format!("{error:?}").contains(code), "{error:?}");
 }
@@ -1742,6 +1770,7 @@ fn cloud_billing_status_and_solana_autonomous_flow_with_api_token() {
 		active_rendered.contains("Provider: solana"),
 		"{active_rendered}"
 	);
+
 	assert!(active_rendered.contains(&wallet), "{active_rendered}");
 
 	// 3. Cancel & resume --submit both sign and submit validly.
@@ -1939,6 +1968,7 @@ fn cloud_operator_invite_issue_list_revoke_and_forbids_api_token() {
 	]);
 	let issued = execute(&issue_args, &ctx).unwrap();
 	assert_eq!(issued["code"], issued_code);
+
 	if let CloudCommand::Operator { command } = &issue_args.command {
 		let text = operator::format_output(command, &issued);
 		assert!(text.contains(&issued_code), "{text}");
@@ -1948,6 +1978,7 @@ fn cloud_operator_invite_issue_list_revoke_and_forbids_api_token() {
 	let list_args = parsed(&["operator", "invite", "list"]);
 	let listed = execute(&list_args, &ctx).unwrap();
 	assert_eq!(listed.as_array().unwrap().len(), 1);
+
 	if let CloudCommand::Operator { command } = &list_args.command {
 		let text = operator::format_output(command, &listed);
 		assert!(text.contains("lki_0123abcd"), "{text}");
@@ -1958,10 +1989,12 @@ fn cloud_operator_invite_issue_list_revoke_and_forbids_api_token() {
 	let revoke_args = parsed(&["operator", "invite", "revoke", &invite_id.to_string()]);
 	let revoked = execute(&revoke_args, &ctx).unwrap();
 	assert!(revoked["revoked_at"].is_string());
+
 	if let CloudCommand::Operator { command } = &revoke_args.command {
 		let text = operator::format_output(command, &revoked);
 		assert!(text.contains("Revoked"), "{text}");
 	}
+
 	assert_eq!(seen.lock().unwrap().len(), 3);
 }
 
@@ -2050,6 +2083,7 @@ fn cloud_operator_grants_plans_and_issues_invites_that_carry_one() {
 		config: leptoskit_config::cloud::CloudConfig::default(),
 		file: None,
 	};
+
 	let text = |args: &CloudArgs, value: &Value| match &args.command {
 		CloudCommand::Operator { command } => operator::format_output(command, value),
 		_ => unreachable!("an operator command"),
@@ -2223,6 +2257,7 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 		"dave@example.com was in already, another way: marked their entry, granted nothing, and \
 		 mailed nobody."
 	);
+
 	let mut plan_kept = admitted.clone();
 	plan_kept["skipped"] = json!({ "reason": "plan_kept", "current_plan": "team" });
 	assert_eq!(
@@ -2485,6 +2520,7 @@ fn start_mock_solana_rpc(
 				sent_txs.lock().unwrap().push(raw_tx);
 				json_response(json!({ "jsonrpc": "2.0", "id": 1, "result": tx_sig }))
 			}
+
 			other => panic!("unexpected Solana RPC method: {other}"),
 		}
 	})
@@ -2647,8 +2683,10 @@ fn assert_dry_run_previews_clamped_pull(f: &SolanaCollectFixture) {
 	assert_eq!(dry_res["results"][0]["pull_amount_atomic"], 12_500);
 	assert_eq!(dry_res["results"][0]["overage_amount_minor"], 250);
 	assert_eq!(dry_res["results"][0]["clamped"], true);
+
 	assert!(f.sent_txs.lock().unwrap().is_empty());
 	assert!(f.recorded_calls.lock().unwrap().is_empty());
+
 	if let CloudCommand::Operator { command } = &dry_args.command {
 		let text = operator::format_output(command, &dry_res);
 		assert!(text.contains("dry-run"), "{text}");
@@ -2674,12 +2712,14 @@ fn assert_live_collect_signs_and_records(f: &SolanaCollectFixture) {
 	assert_eq!(live_res["results"][0]["tx_signature"], expected);
 	assert_eq!(live_res["results"][0]["pull_amount_atomic"], 12_500);
 	assert_eq!(live_res["results"][0]["overage_amount_minor"], 250);
+
 	assert_eq!(live_res["results"][0]["recorded"], true);
 	assert_eq!(live_res["results"][0]["synced"], true);
 	assert_eq!(f.sent_txs.lock().unwrap().len(), 1);
 	assert_eq!(f.recorded_calls.lock().unwrap().len(), 1);
 	let json_text = serde_json::to_string(&live_res).unwrap();
 	assert!(!json_text.contains("[51,51,51"));
+
 	if let CloudCommand::Operator { command } = &live_args.command {
 		let text = operator::format_output(command, &live_res);
 		assert!(text.contains("[collected] acme"), "{text}");
@@ -2763,12 +2803,14 @@ fn tool_call_with_session(
 	params: &Value,
 ) -> Value {
 	let scratch = private_directory();
+
 	if let Some(origin) = origin {
 		let cloud_root = scratch.path().join("leptoskit/cloud");
 		Store::new(&cloud_root, origin)
 			.save(&session(u64::MAX))
 			.unwrap();
 	}
+
 	let project = scratch.path().join("project");
 	std::fs::create_dir(&project).unwrap();
 	std::fs::write(project.join("leptoskit.toml"), config).unwrap();
@@ -2791,9 +2833,11 @@ fn tool_call_with_session(
 	if let Some(system_root) = std::env::var_os("SystemRoot") {
 		command.env("SystemRoot", system_root);
 	}
+
 	if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
 		command.env("LLVM_PROFILE_FILE", profile);
 	}
+
 	for (name, value) in environment {
 		command.env(name, value);
 	}
@@ -3090,6 +3134,7 @@ fn run_users(server: &Server, arguments: &[&str], api_token: bool) -> Result<(Cl
 		config: leptoskit_config::cloud::CloudConfig::default(),
 		file: None,
 	};
+
 	let result = execute(&args, &context)?;
 	Ok((args, result))
 }

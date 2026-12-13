@@ -486,15 +486,18 @@ fn inject_link_ends(
 /// mixin description gathered so far.
 pub(crate) fn expand_continued(input: TokenStream) -> syn::Result<TokenStream> {
 	let mut groups = input.into_iter();
+
 	let mut bracketed = |what: &str| match groups.next() {
 		Some(TokenTree::Group(group)) if group.delimiter() == proc_macro2::Delimiter::Bracket => {
 			Ok(group.stream())
 		}
+
 		_ => Err(syn::Error::new(
 			Span::call_site(),
 			format!("`table_continue!` expected the table's {what} in brackets"),
 		)),
 	};
+
 	let args = bracketed("arguments")?;
 	let item = bracketed("item")?;
 	let descriptions = groups
@@ -3202,6 +3205,7 @@ fn default_value(krate: &TokenStream, default: &DefaultSpec) -> TokenStream {
 		DefaultSpec::Sql(sql) => quote! { #value::Sql(::std::string::String::from(#sql)) },
 		DefaultSpec::Negative(lit @ syn::Lit::Float(_)) => quote! { #value::Float(-#lit) },
 		DefaultSpec::Negative(lit) => quote! { #value::Integer(-#lit) },
+
 		DefaultSpec::Lit(lit) => match lit {
 			syn::Lit::Str(text) => quote! { #value::Text(::std::string::String::from(#text)) },
 			syn::Lit::Bool(flag) => quote! { #value::Bool(#flag) },

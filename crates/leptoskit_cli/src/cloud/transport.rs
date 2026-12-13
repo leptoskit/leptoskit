@@ -58,8 +58,10 @@ impl std::fmt::Display for Rejected {
 		if self.code == "plan_not_applied" && !self.message.is_empty() {
 			let server = super::printable(&self.message).replace('\n', " ");
 			let server = server.trim_end_matches('.');
+
 			return write!(f, "{server}. Check `lk cloud billing status`.");
 		}
+
 		match message(&self.code) {
 			Some(message) => f.write_str(message),
 			None => f.write_str(&super::printable(&self.message).replace('\n', " ")),
@@ -293,9 +295,11 @@ impl Reply {
 		}
 
 		let mut body = self.body.clone();
+
 		for secret in secrets {
 			body = redact(&body, secret);
 		}
+
 		let wire = body.split_once('|').map_or(body.as_str(), |(_, text)| text);
 		let (code, text) = wire.split_once(':').unwrap_or(("request_rejected", wire));
 		let mut message = text.trim().to_owned();
@@ -355,16 +359,21 @@ impl Reply {
 /// `text` without `secret`, as is and as JSON would escape it.
 fn redact(text: &str, secret: &Secret) -> String {
 	let value = secret.expose();
+
 	if value.is_empty() {
 		return text.to_owned();
 	}
+
 	let mut text = text.replace(value, "[redacted]");
+
 	if let Ok(quoted) = serde_json::to_string(value) {
 		let escaped = &quoted[1..quoted.len() - 1];
+
 		if escaped != value {
 			text = text.replace(escaped, "[redacted]");
 		}
 	}
+
 	text
 }
 
@@ -407,16 +416,20 @@ pub(super) fn put(
 		.timeout_global(Some(std::time::Duration::from_mins(30)))
 		.max_redirects(0)
 		.http_status_as_error(false);
+
 	if loopback(&url) {
 		config = config.proxy(None);
 	}
+
 	let agent: ureq::Agent = config.build().into();
 	// Send to the address that was checked, as `url` serializes it, never
 	// the raw string another parser might read differently.
 	let mut request = agent.put(url.as_str());
+
 	for (name, value) in &ticket.headers {
 		request = request.header(name.as_str(), value.as_str());
 	}
+
 	let status = request
 		.send(bytes)
 		.map_err(|_| {

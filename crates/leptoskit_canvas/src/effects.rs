@@ -132,6 +132,7 @@ pub fn validate_and_wrap_effect(effect: &RuntimeEffect) -> Result<String, Runtim
 	if effect.source.len() > MAX_EFFECT_SOURCE_BYTES {
 		return Err(RuntimeEffectError::TooLarge);
 	}
+
 	if effect.source.contains("@vertex")
 		|| effect.source.contains("@fragment")
 		|| effect.source.contains("@compute")
@@ -160,11 +161,13 @@ pub fn validate_and_wrap_effect(effect: &RuntimeEffect) -> Result<String, Runtim
 fn audit_module(module: &naga::Module) -> Result<(), RuntimeEffectError> {
 	// Only the template's single uniform buffer `lk_eff` may exist as a global.
 	let mut globals_seen = 0_usize;
+
 	for (_, global) in module.global_variables.iter() {
 		match global.space {
 			AddressSpace::Uniform if global.name.as_deref() == Some("lk_eff") => {
 				globals_seen += 1;
 			}
+
 			AddressSpace::Storage { .. } => {
 				return Err(RuntimeEffectError::Forbidden("storage buffers"));
 			}
@@ -187,6 +190,7 @@ fn audit_module(module: &naga::Module) -> Result<(), RuntimeEffectError> {
 			}
 		}
 	}
+
 	if globals_seen != 1 {
 		return Err(RuntimeEffectError::Forbidden(
 			"template uniform binding missing",
@@ -207,6 +211,7 @@ fn audit_module(module: &naga::Module) -> Result<(), RuntimeEffectError> {
 		.functions
 		.iter()
 		.any(|(_, func)| func.name.as_deref() == Some("effect"));
+
 	if !has_effect_fn {
 		return Err(RuntimeEffectError::Validation(
 			"missing required `fn effect(pos: vec2<f32>, size: vec2<f32>, uniforms: vec4<f32>, extra: vec4<f32>) -> vec4<f32>`".into(),
@@ -216,9 +221,11 @@ fn audit_module(module: &naga::Module) -> Result<(), RuntimeEffectError> {
 	for (_, func) in module.functions.iter() {
 		audit_block(&func.body, 0)?;
 	}
+
 	for ep in &module.entry_points {
 		audit_block(&ep.function.body, 0)?;
 	}
+
 	Ok(())
 }
 
@@ -269,12 +276,14 @@ fn audit_block(block: &Block, loop_depth: usize) -> Result<(), RuntimeEffectErro
 						"unbounded loop without break or return",
 					));
 				}
+
 				audit_block(body, loop_depth + 1)?;
 				audit_block(continuing, loop_depth + 1)?;
 			}
 			_ => {}
 		}
 	}
+
 	Ok(())
 }
 

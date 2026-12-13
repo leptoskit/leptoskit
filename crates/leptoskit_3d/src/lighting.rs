@@ -386,6 +386,7 @@ pub fn compute_csm_cascades(
 	let res = config.resolution.max(64) as f32;
 
 	let mut splits = [max_dist; 4];
+
 	for (i, split) in splits.iter_mut().take(count).enumerate() {
 		let p = (i + 1) as f32 / count as f32;
 		let log_split = near * (max_dist / near).powf(p);
@@ -410,9 +411,11 @@ pub fn compute_csm_cascades(
 		let split_far = splits[i];
 		let mut corners = [Vec3::ZERO; 8];
 		let mut center = Vec3::ZERO;
+
 		for (z_idx, z_dist) in [prev_split, split_far].into_iter().enumerate() {
 			let half_w = z_dist / proj_x;
 			let half_h = z_dist / proj_y;
+
 			for (c_idx, (sx, sy)) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
 				.into_iter()
 				.enumerate()
@@ -423,13 +426,16 @@ pub fn compute_csm_cascades(
 				center += world_pt;
 			}
 		}
+
 		center *= 0.125;
 
 		// Bounding sphere radius gives rotationally invariant texel snapping.
 		let mut radius = 0.0_f32;
+
 		for c in &corners {
 			radius = radius.max(center.distance(*c));
 		}
+
 		let radius = (radius * 16.0).ceil() / 16.0;
 		let diameter = (radius * 2.0).max(1.0);
 		let texel_size = diameter / res;
@@ -443,14 +449,17 @@ pub fn compute_csm_cascades(
 
 		let mut min_z = f32::INFINITY;
 		let mut max_z = f32::NEG_INFINITY;
+
 		for c in &corners {
 			let ls = light_view.transform_point3(*c);
 			min_z = min_z.min(ls.z);
 			max_z = max_z.max(ls.z);
 		}
+
 		// Right-handed view space looks down -Z: near plane is -max_z, far plane is -min_z.
 		let caster_pullback = (radius * 3.0).max(20.0);
 		let z_near = (-max_z - caster_pullback).max(0.1);
+
 		let z_far = (-min_z + radius).max(z_near + 1.0);
 
 		let ortho = glam::camera::rh::proj::directx::orthographic(
@@ -490,14 +499,17 @@ pub fn compute_spot_shadow_matrix(light: &PunctualLight) -> Mat4 {
 	let pos = Vec3::from(light.position);
 	let dir = Vec3::from(light.direction).normalize_or(Vec3::NEG_Y);
 	let up = if dir.y.abs() < 0.98 { Vec3::Y } else { Vec3::Z };
+
 	let fov = match light.kind {
 		PunctualLightKind::Spot { outer_cone, .. } => (outer_cone * 2.0).clamp(0.1, 2.9),
 		_ => std::f32::consts::FRAC_PI_2,
 	};
+
 	let far = light.range.max(0.2);
 	let near = (far * 0.005).clamp(0.05, 0.5);
 	let view = look_to_rh(pos, dir, up);
 	let proj = glam::camera::rh::proj::directx::perspective(fov, 1.0, near, far);
+
 	proj * view
 }
 
@@ -506,6 +518,7 @@ pub fn compute_spot_shadow_matrix(light: &PunctualLight) -> Mat4 {
 pub(crate) fn extract_near_far(projection: Mat4) -> (f32, f32) {
 	let c = projection.z_axis.z;
 	let d = projection.w_axis.z;
+
 	if c.abs() > 1.0e-5 && (c + 1.0).abs() > 1.0e-5 && d.abs() > 1.0e-5 {
 		let near = (-d / c).abs().clamp(0.01, 100.0);
 		let far = (-d / (c + 1.0)).abs().clamp(near * 2.0, 10_000.0);
@@ -556,9 +569,11 @@ impl ModernLightingState {
 		instance_layout: wgpu::VertexBufferLayout<'_>,
 	) -> Option<Self> {
 		let caps = gpu.capabilities();
+
 		if !caps.is_modern() || !caps.supports_compute || !caps.supports_storage_in_fragment {
 			return None;
 		}
+
 		let device = gpu.device();
 
 		let group3_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -845,6 +860,7 @@ impl ModernLightingState {
 		if resolution == self.csm_resolution {
 			return;
 		}
+
 		let (tex, array_view, layer_views) = create_csm_texture(device, resolution);
 		self.csm_resolution = resolution;
 		self.csm_texture = tex;
@@ -904,6 +920,7 @@ impl ModernLightingState {
 		);
 
 		queue.write_buffer(&self.header_buf, 0, bytemuck::bytes_of(&header));
+
 		if !self.packed_lights.is_empty() {
 			queue.write_buffer(
 				&self.lights_buf,
@@ -965,9 +982,11 @@ impl ModernLightingState {
 		self.packed_lights.clear();
 		self.local_shadow_matrices.clear();
 		let mut header = LightingHeader::default();
+
 		for (dst, mat) in header.cascade_vp.iter_mut().zip(&cascades.matrices) {
 			*dst = mat.to_cols_array_2d();
 		}
+
 		header.cascade_splits = cascades.splits;
 		header.shadow_params = [
 			if shadow_config.enabled { 1.0 } else { 0.0 },
@@ -988,6 +1007,7 @@ impl ModernLightingState {
 				let tx = (slot % 4) as f32 * 0.25;
 				let ty = (slot / 4) as f32 * 0.25;
 				header.local_shadow_rect[slot] = [tx, ty, 0.25, 0.25];
+
 				self.local_shadow_matrices.push((slot, vp));
 				slot as f32
 			} else {
@@ -1002,6 +1022,7 @@ impl ModernLightingState {
 				} => (1.0, inner_cone.cos(), outer_cone.cos()),
 				PunctualLightKind::AreaRect { width, height } => (2.0, width * 0.5, height * 0.5),
 			};
+
 			let dir = Vec3::from(light.direction).normalize_or(Vec3::NEG_Y);
 			self.packed_lights.push(GpuPunctualLight {
 				position_range: [
@@ -1060,6 +1081,7 @@ impl ModernLightingState {
 		let stride = self.shadow_pass_stride as usize;
 		let total_passes = cascades.count + self.local_shadow_matrices.len();
 		let mut staging = vec![0_u8; total_passes * stride];
+
 		for (i, mat) in cascades.matrices.iter().take(cascades.count).enumerate() {
 			let u = ShadowPassUniform {
 				light_view_projection: mat.to_cols_array_2d(),
@@ -1067,6 +1089,7 @@ impl ModernLightingState {
 			let bytes = bytemuck::bytes_of(&u);
 			staging[i * stride..i * stride + bytes.len()].copy_from_slice(bytes);
 		}
+
 		for (idx, (_, vp)) in self.local_shadow_matrices.iter().enumerate() {
 			let u = ShadowPassUniform {
 				light_view_projection: vp.to_cols_array_2d(),
@@ -1075,6 +1098,7 @@ impl ModernLightingState {
 			let off = (cascades.count + idx) * stride;
 			staging[off..off + bytes.len()].copy_from_slice(bytes);
 		}
+
 		queue.write_buffer(&self.shadow_pass_buf, 0, &staging);
 
 		let shadow_pass_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1142,10 +1166,12 @@ impl ModernLightingState {
 				multiview_mask: None,
 			});
 			let tile = LOCAL_SHADOW_TILE_SIZE as f32;
+
 			for (idx, &(slot, _)) in self.local_shadow_matrices.iter().enumerate() {
 				let tx = (slot % 4) as f32 * tile;
 				let ty = (slot / 4) as f32 * tile;
 				let offset = ((cascades.count + idx) as u32) * (self.shadow_pass_stride as u32);
+
 				pass.set_viewport(tx, ty, tile, tile, 0.0, 1.0);
 				pass.set_scissor_rect(
 					tx as u32,
@@ -1308,6 +1334,7 @@ mod tests {
 		assert_eq!(csm.count, 4);
 		assert!(csm.splits[0] > 0.1);
 		assert!(csm.splits[1] > csm.splits[0]);
+
 		assert!(csm.splits[2] > csm.splits[1]);
 		assert!((csm.splits[3] - 80.0).abs() < 1.0e-3);
 

@@ -175,6 +175,7 @@ pub const fn color(rgba: Rgba) -> Color {
 /// ```
 pub fn tone_class(utility: &str, tone: Tone) -> String {
 	let light = format!("{utility}-[{}]", tone.light.css_hex());
+
 	if tone.is_fixed() {
 		light
 	} else {
@@ -307,6 +308,7 @@ pub fn layer(drawing: &InkDrawing) -> Element {
 fn vector_path(path: &InkPath) -> VectorPath {
 	let data = PathData::parse(&path.data).expect("the rough engine writes valid path data");
 	let vector = VectorPath::new(data);
+
 	match path.paint {
 		InkPaint::Fill(_) => vector.fill(Paint::CurrentColor),
 		InkPaint::Stroke { width, .. } => vector.stroke(
@@ -358,6 +360,7 @@ mod tests {
 		let classes = tone_class("text", Theme::SKRIBBLE.ink());
 		assert!(classes.contains("dark:text-"));
 		let layer = layer(&ink(InkShape::Ellipse).drawing());
+
 		for class in classes.split(' ') {
 			assert!(
 				layer.classes().classes().split(' ').any(|own| own == class),
@@ -376,6 +379,7 @@ mod tests {
 		assert!(fill.paths()[0].fill_paint().is_some());
 		let outline = vectors[1].props.drawing.as_ref().expect("an outline");
 		assert!(outline.paths()[0].stroke_style().is_some());
+
 		let layer = layer(&filled.drawing());
 		assert_eq!(layer.children.len(), 2);
 		assert_eq!(layer.props.aria().hidden, Some(true));

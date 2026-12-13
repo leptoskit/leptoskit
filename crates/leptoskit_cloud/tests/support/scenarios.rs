@@ -46,6 +46,7 @@ pub async fn a_personal_organization_is_made_once(app: &App) {
 	assert_eq!(whoami["token"], Value::Null);
 	assert_eq!(whoami["organizations"].as_array().map(Vec::len), Some(1));
 	assert_eq!(whoami["organizations"][0]["role"], "owner");
+
 	assert_eq!(whoami["organizations"][0]["plan"], "hobby");
 
 	let other = app.sign_in("ana@example.org").await;
@@ -144,6 +145,7 @@ pub async fn tokens_are_shown_once_and_stop_when_revoked(app: &App) {
 	assert_eq!(whoami["token"]["scopes"], json!(["read", "manage"]));
 	assert_eq!(whoami["organizations"].as_array().map(Vec::len), Some(1));
 	let used = row().await.last_used_at.expect("used");
+
 	app.call(
 		"projects",
 		json!({ "organization": org }),
@@ -159,6 +161,7 @@ pub async fn tokens_are_shown_once_and_stop_when_revoked(app: &App) {
 
 	// The wrong secret, or a value cut short, is nobody.
 	let wrong = format!("lkc_{prefix}_{}", "0".repeat(64));
+
 	for bad in [wrong.as_str(), &value[..value.len() - 1]] {
 		app.call("whoami", json!({}), As::Bearer(bad))
 			.await
@@ -174,9 +177,11 @@ pub async fn tokens_are_shown_once_and_stop_when_revoked(app: &App) {
 		(json!({ "scopes": ["read"], "name": " " }), "invalid_name"),
 	] {
 		let mut body = json!({ "organization": org, "name": "ci" });
+
 		for (key, value) in args.as_object().expect("an object") {
 			body[key] = value.clone();
 		}
+
 		app.call("create_token", body, As::Session(&ana))
 			.await
 			.refused(400, code);
@@ -335,6 +340,7 @@ pub async fn tokens_are_never_stronger_than_their_maker(app: &App) {
 		)
 		.await;
 	other.refused(404, "project_not_found");
+
 	missing.refused(404, "project_not_found");
 	app.call(
 		"create_environment",
@@ -442,6 +448,7 @@ pub async fn invitations_work_once_for_their_address(app: &App) {
 
 	// Bob can, and again, with the same answer.
 	let bob = app.sign_in("bob@example.com").await;
+
 	for _ in 0..2 {
 		let accepted = app
 			.call(
@@ -515,6 +522,7 @@ pub async fn invitations_work_once_for_their_address(app: &App) {
 		.invite(As::Session(&ana), &org, "carol@example.com", "viewer")
 		.await;
 	let carol_address = leptoskit_db::Email::parse("carol@example.com").expect("an address");
+
 	let open = Invitation::query()
 		.filter(|invitation| {
 			invitation.email.eq(carol_address.clone()) & invitation.closed_at.is_null()
@@ -581,6 +589,7 @@ pub async fn invitations_work_once_for_their_address(app: &App) {
 	.await
 	.refused(400, "invalid_email");
 	let (admin_token, _) = app.token(As::Session(&ana), &org, &["admin"], None).await;
+
 	let dans = app
 		.invite(As::Session(&ana), &org, "dan@example.com", "viewer")
 		.await;
@@ -710,6 +719,7 @@ pub async fn tenants_are_isolated(app: &App) {
 		.await;
 	app.invite(As::Session(&ana), &anas, "carol@example.com", "viewer")
 		.await;
+
 	let invitation = app
 		.call(
 			"invitations",
@@ -768,6 +778,7 @@ pub async fn tenants_are_isolated(app: &App) {
 	)
 	.await
 	.refused(404, "invitation_not_found");
+
 	for operation in ["set_member_role", "remove_member"] {
 		app.call(
 			operation,
@@ -835,6 +846,7 @@ pub async fn projects_and_environments(app: &App) {
 	assert_eq!(created["environment"]["name"], "production");
 	assert_eq!(created["environment"]["kind"], "production");
 	assert_eq!(created["environment"]["scale_differs"], false);
+
 	assert_eq!(created["detected"]["targets"], json!(["server", "web"]));
 	assert_eq!(
 		created["detected"]["variables"],
@@ -924,6 +936,7 @@ pub async fn projects_and_environments(app: &App) {
 	update(revision, scale.clone())
 		.await
 		.refused(409, "stale_revision");
+
 	update(
 		revision + 1,
 		json!({ "app": { "size": "s", "min": 3, "max": 1, "sleep": "never" } }),
@@ -993,6 +1006,7 @@ pub async fn projects_and_environments(app: &App) {
 	)
 	.await
 	.expect(200);
+
 	app.call(
 		"project",
 		json!({ "organization": org, "project": "web" }),
@@ -1150,6 +1164,7 @@ pub async fn operators_are_granted_on_the_command_line(app: &App) {
 			.await
 			.expect("revoked")
 	);
+
 	let whoami = app.call("whoami", json!({}), As::Session(&ana)).await;
 	assert_eq!(whoami.expect(200).json()["operator"], false);
 }
@@ -1177,6 +1192,7 @@ pub async fn tokens_never_grant_membership(app: &App) {
 		.json()[0]["id"]
 		.clone();
 	let (_, other_token) = app.token(As::Session(&ana), &org, &["read"], None).await;
+
 	let (admin, _) = app
 		.token(
 			As::Session(&ana),
@@ -1283,6 +1299,7 @@ pub async fn an_invitation_needs_its_inviters_authority(app: &App) {
 		.await;
 	assert_eq!(demoted.status, unknown.status, "{}", demoted.text);
 	assert_eq!(demoted.text, unknown.text);
+
 	let pending = app
 		.call(
 			"invitations",
@@ -1343,6 +1360,7 @@ pub async fn an_invitation_needs_its_inviters_authority(app: &App) {
 			As::Session(&eve),
 		)
 		.await;
+
 	assert_eq!(accepted.expect(200).json()["role"], "admin");
 
 	// However the inviter's role changes, acceptance checks it again itself:
@@ -1456,6 +1474,7 @@ pub async fn replacing_an_invitation_needs_authority_over_it(app: &App) {
 		.all(&app.system())
 		.await
 		.expect("read");
+
 	assert_eq!(revoked.len(), 1, "{revoked:?}");
 	let target = revoked[0].target.clone().unwrap_or_default();
 	assert!(target.contains(&first_id), "{target}");
@@ -1623,6 +1642,7 @@ pub async fn personal_organizations_cannot_be_squatted(app: &App) {
 				.all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
 			"{slug}"
 		);
+
 		assert!(!taken.contains(&slug));
 	}
 }
@@ -1675,6 +1695,7 @@ pub async fn token_secrets_are_never_stored(app: &App) {
 	let answers = futures::future::join_all(racing).await;
 	let made = answers.iter().filter(|answer| answer.status == 200).count();
 	assert_eq!(made, 1, "{answers:?}");
+
 	for answer in answers.iter().filter(|answer| answer.status != 200) {
 		answer.refused(409, "token_name_taken");
 	}
@@ -1726,7 +1747,9 @@ pub async fn the_last_owner_stays_under_concurrent_changes(app: &App) {
 		} else {
 			"set_member_role"
 		};
+
 		let ana_call = app.call(operation, change(&bea_account), As::Session(&ana));
+
 		let bea_call = app.call(operation, change(&ana_account), As::Session(&bea));
 		let (first, second) = futures::join!(ana_call, bea_call);
 		let answers = [&first, &second];
@@ -1915,6 +1938,7 @@ pub async fn a_members_tokens_follow_their_role(app: &App) {
 		.await;
 	let environment = |name: &str| json!({ "organization": org, "project": "web", "name": name, "kind": "preview" });
 	let delete = |name: &str| json!({ "organization": org, "project": "web", "environment": name, "confirm": name });
+
 	let demote = |role: &str| {
 		app.call(
 			"set_member_role",
@@ -1929,6 +1953,7 @@ pub async fn a_members_tokens_follow_their_role(app: &App) {
 			.await
 			.expect(200);
 	}
+
 	app.call("delete_environment", delete("one"), As::Bearer(&token))
 		.await
 		.expect(200);

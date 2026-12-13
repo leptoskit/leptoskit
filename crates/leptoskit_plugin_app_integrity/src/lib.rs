@@ -76,9 +76,11 @@ impl Challenge {
 	/// Rejects empty or oversized challenges.
 	pub fn new(bytes: impl Into<Bytes>) -> Result<Self, Error> {
 		let bytes = bytes.into();
+
 		if bytes.is_empty() || bytes.len() > MAX_CHALLENGE_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { bytes })
 	}
 
@@ -117,16 +119,19 @@ impl Attestation {
 	/// Encodes kind then optional token bytes.
 	pub fn encode(&self) -> Result<Bytes, Error> {
 		let mut output = Encoder::with_capacity(8);
+
 		match self {
 			Self::Unavailable => output.u32(0),
 			Self::Token(token) => {
 				if token.is_empty() || token.len() > MAX_TOKEN_BYTES {
 					return Err(Error::InvalidArgument);
 				}
+
 				output.u32(1);
 				output.bytes(token)?;
 			}
 		}
+
 		Ok(output.finish())
 	}
 
@@ -134,6 +139,7 @@ impl Attestation {
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
 		let kind = input.u32()?;
+
 		let value = match kind {
 			0 => Self::Unavailable,
 			1 => {
@@ -141,10 +147,12 @@ impl Attestation {
 				if token.is_empty() || token.len() > MAX_TOKEN_BYTES {
 					return Err(Error::InvalidArgument);
 				}
+
 				Self::Token(token)
 			}
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		input.finish()?;
 		Ok(value)
 	}
@@ -181,6 +189,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		if method == STATUS {
 			Ok(Bytes::copy_from_slice(&Capability::Unavailable.encode()))
 		} else {
@@ -249,6 +258,7 @@ mod tests {
 		] {
 			assert_eq!(Capability::decode(&u32::to_le_bytes(value)), Ok(expected));
 		}
+
 		for bytes in [&[][..], &[1], &[1, 0, 0], &[1, 0, 0, 0, 0], &[3, 0, 0, 0]] {
 			assert_eq!(Capability::decode(bytes), Err(Error::InvalidArgument));
 		}
@@ -289,6 +299,7 @@ mod tests {
 		);
 		let mut empty_token = Encoder::with_capacity(8);
 		empty_token.u32(1);
+
 		empty_token.bytes(&[]).unwrap();
 		assert_eq!(
 			Attestation::decode(&empty_token.finish()),

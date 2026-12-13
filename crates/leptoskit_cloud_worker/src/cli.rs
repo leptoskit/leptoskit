@@ -458,6 +458,7 @@ pub fn load_cluster_profile(
 			Some(secret.clone())
 		};
 	}
+
 	if let Some(issuer) = &arguments.cluster_issuer {
 		profile.cluster_issuer = if issuer.is_empty() {
 			None
@@ -465,14 +466,17 @@ pub fn load_cluster_profile(
 			Some(issuer.clone())
 		};
 	}
+
 	if let Some(edge_terminated) = arguments.edge_terminated_custom_domains {
 		profile.edge_terminated_custom_domains = edge_terminated;
 	}
+
 	for cidr in &arguments.blocked_egress_cidrs {
 		if !profile.blocked_egress_cidrs.contains(cidr) {
 			profile.blocked_egress_cidrs.push(cidr.clone());
 		}
 	}
+
 	if let Some(limit) = arguments.tmp_size_limit_mib {
 		profile.tmp_size_limit_mib = limit.max(1);
 	}
@@ -519,6 +523,7 @@ const BUILTIN_BUILDER_ENV_VARS: &[&str] = &[
 
 fn effective_build_env(explicit: Vec<String>, using_builtin: bool) -> Vec<String> {
 	let mut passed = explicit;
+
 	if using_builtin {
 		for &name in BUILTIN_BUILDER_ENV_VARS {
 			if !passed.iter().any(|existing| existing == name) {
@@ -526,11 +531,13 @@ fn effective_build_env(explicit: Vec<String>, using_builtin: bool) -> Vec<String
 			}
 		}
 	}
+
 	passed
 }
 
 fn build_args_have_sandbox_runner(args: &[String]) -> bool {
 	let mut iter = args.iter();
+
 	while let Some(arg) = iter.next() {
 		if arg == "--sandbox-runner" {
 			if iter.next().is_some_and(|value| !value.trim().is_empty()) {
@@ -542,6 +549,7 @@ fn build_args_have_sandbox_runner(args: &[String]) -> bool {
 			return true;
 		}
 	}
+
 	false
 }
 
@@ -627,6 +635,7 @@ pub async fn pair(arguments: Pair) -> Result<(), CommandError> {
 		)
 		.await
 		.map_err(CommandError::Pair)?;
+
 	if let Some(role) = arguments.role
 		&& paired.worker.role != role
 	{
@@ -645,6 +654,7 @@ pub async fn pair(arguments: Pair) -> Result<(), CommandError> {
 		role: paired.worker.role,
 		capabilities: arguments.capabilities,
 	})?;
+
 	println!(
 		"Paired as {} ({:?}). The key is kept in {}.",
 		paired.worker.name,
@@ -702,6 +712,7 @@ fn validate_run_args(arguments: &Run) -> Result<(), CommandError> {
 
 	if let Some(concurrency) = arguments.concurrency {
 		let max = leptoskit_cloud::workers::MAX_CLUSTER_WORKER_CONCURRENCY;
+
 		if !(1..=max).contains(&concurrency) {
 			return Err(CommandError::Usage(format!(
 				"--concurrency must be between 1 and {max}"
@@ -716,12 +727,14 @@ fn validate_run_args(arguments: &Run) -> Result<(), CommandError> {
 	}
 
 	let mut seen_shards = std::collections::BTreeSet::new();
+
 	for shard in &arguments.postgres_shards {
 		if shard == "shared" || !is_valid_shard_name(shard) {
 			return Err(CommandError::Usage(format!(
 				"--postgres-shard `{shard}` must be a lowercase DNS label other than `shared`"
 			)));
 		}
+
 		if !seen_shards.insert(shard.as_str()) {
 			return Err(CommandError::Usage(format!(
 				"duplicate --postgres-shard `{shard}`"
@@ -730,6 +743,7 @@ fn validate_run_args(arguments: &Run) -> Result<(), CommandError> {
 	}
 
 	let shard_cas = parse_shard_cas(&arguments.postgres_shard_cas)?;
+
 	for shard in shard_cas.keys() {
 		if !seen_shards.contains(shard.as_str()) {
 			return Err(CommandError::Usage(format!(
@@ -764,23 +778,27 @@ fn parse_shard_cas(
 	entries: &[String],
 ) -> Result<std::collections::BTreeMap<String, PathBuf>, CommandError> {
 	let mut map = std::collections::BTreeMap::new();
+
 	for entry in entries {
 		let Some((shard, path)) = entry.split_once('=') else {
 			return Err(CommandError::Usage(format!(
 				"--postgres-shard-ca `{entry}` must use `<SHARD>=<PATH>`"
 			)));
 		};
+
 		if shard.is_empty() || path.is_empty() {
 			return Err(CommandError::Usage(format!(
 				"--postgres-shard-ca `{entry}` must use `<SHARD>=<PATH>`"
 			)));
 		}
+
 		if map.insert(shard.to_owned(), PathBuf::from(path)).is_some() {
 			return Err(CommandError::Usage(format!(
 				"duplicate --postgres-shard-ca for `{shard}`"
 			)));
 		}
 	}
+
 	Ok(map)
 }
 
@@ -838,6 +856,7 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 					args.extend(arguments.build_arguments);
 					(self_bin, args)
 				};
+
 				let pass = effective_build_env(arguments.build_environment, using_builtin);
 				let mut builder = CommandBuilder::new(program, args)
 					.pass(pass)
@@ -851,6 +870,7 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 				if let Some(cache_dir) = arguments.build_cache_dir {
 					builder = builder.cache_dir(cache_dir);
 				}
+
 				// Offered publishes, it must be able to run them: one it can't
 				// would hold its organisation's credentials and then fail.
 				if arguments.publish_command.is_none()
@@ -903,13 +923,16 @@ fn build_cluster_worker(
 		.unwrap_or(crate::run::DEFAULT_CLUSTER_CONCURRENCY);
 	let deadline = Duration::from_secs(arguments.rollout_timeout_minutes.saturating_mul(60));
 	let profile = load_cluster_profile(&arguments)?;
+
 	let mut place = match arguments.kubeconfig {
 		Some(path) => Kubernetes::from_kubeconfig(path, profile, deadline),
 		None => Kubernetes::in_cluster(profile, deadline),
 	};
+
 	if let Some(url) = arguments.egress_metrics_url {
 		place = place.with_egress_metrics_url(url);
 	}
+
 	let mut bounds = Bounds {
 		runtime_class: arguments.runtime_class,
 		database: None,
@@ -947,16 +970,20 @@ fn build_cluster_worker(
 					.map_err(|error| CommandError::Usage(error.to_string()))?
 					.ca_path(path.clone());
 			}
+
 			if let Some(bin) = &pg_dump_bin {
 				postgres = postgres.pg_dump_bin(bin.clone());
 			}
+
 			if let Some(bin) = &pg_restore_bin {
 				postgres = postgres.pg_restore_bin(bin.clone());
 			}
+
 			Ok(postgres)
 		};
 
 		let primary = build_pg(address.expose(), primary_ca.as_ref())?;
+
 		for shard in &arguments.postgres_shards {
 			let env_name = postgres_shard_env_var(shard);
 			let uri = std::env::var(&env_name).map_err(|_| {
@@ -964,13 +991,16 @@ fn build_cluster_worker(
 					"Postgres shard `{shard}` requires environment variable `{env_name}`"
 				))
 			})?;
+
 			if uri.trim().is_empty() {
 				return Err(CommandError::Usage(format!(
 					"environment variable `{env_name}` for Postgres shard `{shard}` is empty"
 				)));
 			}
+
 			let ca = shard_cas.get(shard).or(primary_ca.as_ref());
 			let shard_pg = build_pg(&uri, ca)?;
+
 			shard_databases.push((shard.clone(), Arc::new(shard_pg)));
 		}
 
@@ -1001,9 +1031,11 @@ fn build_cluster_worker(
 	if let Some(postgres) = databases {
 		cluster = cluster.databases(postgres);
 	}
+
 	for (name, shard_db) in shard_databases {
 		cluster = cluster.database_shard(name, shard_db);
 	}
+
 	if let Some(backups) = backup_store {
 		cluster = cluster.backups(backups);
 	}
@@ -1025,12 +1057,14 @@ fn resolve_backup_store(
 ) -> Result<Option<crate::backups::BackupStore>, CommandError> {
 	let any_s3 =
 		s3_bucket.is_some() || s3_endpoint.is_some() || s3_region.is_some() || s3_prefix.is_some();
+
 	if backup_dir.is_some() && any_s3 {
 		return Err(CommandError::Usage(
 			"configure either --backup-dir or --backup-s3-* for database backups, not both"
 				.to_owned(),
 		));
 	}
+
 	if any_s3 {
 		let bucket = s3_bucket.ok_or_else(|| {
 			CommandError::Usage(
@@ -1064,16 +1098,20 @@ fn resolve_backup_store(
 			credentials,
 		)
 		.map_err(CommandError::Usage)?;
+
 		return Ok(Some(crate::backups::BackupStore::s3(client)));
 	}
+
 	if let Some(dir) = backup_dir {
 		return Ok(Some(crate::backups::BackupStore::local(dir)));
 	}
+
 	if has_postgres {
 		return Ok(Some(crate::backups::BackupStore::local(
 			state_dir.join("backups"),
 		)));
 	}
+
 	Ok(None)
 }
 

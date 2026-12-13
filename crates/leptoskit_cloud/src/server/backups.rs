@@ -117,24 +117,29 @@ fn restore_summary(job: &Job) -> Option<RestoreSummary> {
 	let StoredInput::RestoreDatabase(input) = &job.input.0 else {
 		return None;
 	};
+
 	let failed = match &job.outcome.0 {
 		Some(JobOutcome::RestoreDatabase(RestoreOutcome::Failed { reason })) => {
 			Some(reason.clone())
 		}
 		_ => None,
 	};
+
 	let (state, failure) = match job.state {
 		JobState::Queued | JobState::Leased => (RestoreState::Pending, None),
 		JobState::Unknown => (RestoreState::Unknown, None),
+
 		JobState::Done => match failed {
 			Some(reason) => (RestoreState::Failed, Some(reason)),
 			None => (RestoreState::Restored, None),
 		},
+
 		JobState::Abandoned => (
 			RestoreState::Failed,
 			Some("its cluster's worker didn't take it in time".to_owned()),
 		),
 	};
+
 	Some(RestoreSummary {
 		backup: input.backup,
 		state,
@@ -182,6 +187,7 @@ async fn refuse_under_way(
 	} else {
 		""
 	};
+
 	Err(rpc::Error::conflict(format!(
 		"backup_in_progress: {what} of `{}`'s database is under way{unknown}; wait for it",
 		environment.name
@@ -298,6 +304,7 @@ pub(crate) async fn create_backup(
 	.await?;
 	let environment = environment(cx.tx(), &project, environment_name).await?;
 	let database = ready_database(cx.tx(), &environment).await?;
+
 	if database.settings.0.size != crate::size::DatabaseSize::Shared {
 		// The job would carry no shard, which sends the worker to the shared
 		// server rather than the Cluster the environment actually uses.
@@ -307,6 +314,7 @@ pub(crate) async fn create_backup(
 			environment.name
 		)));
 	}
+
 	refuse_under_way(cx.tx(), &environment).await?;
 	let environment_id = environment.id;
 	let now = leptoskit_db::now();
@@ -475,6 +483,7 @@ pub(crate) async fn restore_backup(
 		.await?
 		.ok_or_else(not_found)?;
 	let database = ready_database(cx.tx(), &environment).await?;
+
 	if database.settings.0.size != crate::size::DatabaseSize::Shared {
 		return Err(rpc::Error::conflict(format!(
 			"backups_shared_only: `{}`'s database is a dedicated instance; backups are a \
@@ -482,7 +491,9 @@ pub(crate) async fn restore_backup(
 			environment.name
 		)));
 	}
+
 	let now = leptoskit_db::now();
+
 	let location = match (&row.state, &row.location) {
 		(BackupState::Complete, Some(location))
 			if row.expires_at > now
@@ -501,11 +512,13 @@ pub(crate) async fn restore_backup(
 				"backup_unavailable: backup {backup} failed, so there is nothing to restore"
 			)));
 		}
+
 		(BackupState::Complete, Some(_)) if row.expires_at <= now => {
 			return Err(rpc::Error::conflict(format!(
 				"backup_unavailable: backup {backup} has expired"
 			)));
 		}
+
 		_ => {
 			return Err(rpc::Error::conflict(format!(
 				"backup_unavailable: backup {backup} isn't of the database `{environment_name}` \
@@ -513,6 +526,7 @@ pub(crate) async fn restore_backup(
 			)));
 		}
 	};
+
 	deployments::refuse_in_flight(cx.tx(), &environment).await?;
 	refuse_under_way(cx.tx(), &environment).await?;
 	let placement = Placement::query()
@@ -637,12 +651,14 @@ pub(crate) fn kept(outcome: JobOutcome, cap: u64) -> JobOutcome {
 				reason: "the dump is larger than a backup may be".to_owned(),
 			})
 		}
+
 		JobOutcome::BackupDatabase(BackupOutcome::Taken(taken)) if !keepable(&taken) => {
 			JobOutcome::BackupDatabase(BackupOutcome::Failed {
 				reason: "its cluster's worker said where it is in a way that can't be kept"
 					.to_owned(),
 			})
 		}
+
 		JobOutcome::BackupDatabase(BackupOutcome::Failed { reason: why }) => {
 			JobOutcome::BackupDatabase(BackupOutcome::Failed {
 				reason: reason(&why),
@@ -743,6 +759,7 @@ pub(crate) async fn backup_finished(
 			);
 			row.completed_at = Some(leptoskit_db::now());
 		}
+
 		BackupOutcome::Taken(_) => {
 			row.state = BackupState::Failed;
 			row.failure = Some(
@@ -892,6 +909,7 @@ pub(crate) async fn sweep(db: &leptoskit_db::Db, batch: u64) -> rpc::Result<u32>
 			})
 		})
 		.await?;
+
 		if removed {
 			deleted += 1;
 		}

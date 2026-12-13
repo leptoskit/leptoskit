@@ -73,6 +73,7 @@ impl Options {
 	{
 		let mut options = Self::default();
 		let mut args = args.into_iter();
+
 		while let Some(arg) = args.next() {
 			match arg.as_ref() {
 				"--frames" => options.frames = flag_u32("--frames", args.next())?,
@@ -88,6 +89,7 @@ impl Options {
 				other => return Err(Error::Argument(other.to_owned())),
 			}
 		}
+
 		Ok(options)
 	}
 }
@@ -151,6 +153,7 @@ where
 	let mut sim = Sim::<G>::new();
 	sim.set_held(&options.hold);
 	let mut surface = NativeSurface::new(HeadlessBackend::new());
+
 	surface.set_viewport(options.width as f32, options.height as f32);
 	let framed = crate::project::camera_frame(&Camera::default(), options.width, options.height);
 	let mut gpu = scene::GpuPainter::new();
@@ -158,9 +161,11 @@ where
 	let tap_at = options.tap.as_ref().map(|_| options.frames / 2);
 	let started = std::time::Instant::now();
 	let mut painter_name = "cpu";
+
 	for index in 0..options.frames {
 		sim.step();
 		surface.set_owned_root(hud(sim.world()));
+
 		if let Some(label) = options.tap.as_deref()
 			&& tap_at == Some(index)
 		{
@@ -176,10 +181,13 @@ where
 			options.painter,
 		)?;
 	}
+
 	let frame_us = (started.elapsed().as_micros() / u128::from(options.frames)) as u64;
+
 	if let Some(path) = &options.out {
 		write_png(path, options.width, options.height, &pixels)?;
 	}
+
 	let report = Report {
 		id: G::ID,
 		frames: options.frames,
@@ -197,12 +205,15 @@ fn validate(options: &Options) -> Result<(), Error> {
 	if options.frames == 0 || options.width == 0 || options.height == 0 {
 		return Err(Error::Empty);
 	}
+
 	if options.width > MAX_EDGE || options.height > MAX_EDGE {
 		return Err(Error::TooLarge);
 	}
+
 	if options.tap.is_some() && options.frames < 2 {
 		return Err(Error::TapFrames);
 	}
+
 	Ok(())
 }
 
@@ -248,14 +259,18 @@ fn paint_with(
 ) -> Result<&'static str, Error> {
 	if painter == Painter::Cpu {
 		crate::raster::paint_into(pixels, list, width, height);
+
 		return Ok("cpu");
 	}
+
 	let scene = scene::to_scene(list, width, height);
+
 	match gpu(&scene, width, height) {
 		Ok(rgba) => {
 			*pixels = rgba;
 			Ok("gpu")
 		}
+
 		Err(error) if painter == Painter::Gpu => Err(Error::Gpu(error)),
 		Err(_) => {
 			crate::raster::paint_into(pixels, list, width, height);
@@ -270,9 +285,11 @@ fn print_report(report: &Report) {
 	println!("frames: {}", report.frames);
 	println!("tick: {}", report.tick);
 	println!("frame_us: {}", report.frame_us);
+
 	for (name, value) in &report.numbers {
 		println!("{name}: {value}");
 	}
+
 	if let Some(path) = &report.out {
 		println!("wrote: {}", path.display());
 	}
@@ -322,6 +339,7 @@ mod tests {
 			if input.held("move") {
 				world.position_mut("box").unwrap()[0] += world.dt();
 			}
+
 			let x = world.position("box").unwrap()[0];
 			world.publish("x", x);
 		}
@@ -354,6 +372,7 @@ mod tests {
 		assert_eq!(report.id, "still");
 		assert_eq!(report.painter, "cpu");
 		assert_eq!(report.tick, 2);
+
 		assert!(report.numbers[0].1 > 0.0);
 		assert!(report.frame_us < 100_000, "{}", report.frame_us);
 
@@ -471,6 +490,7 @@ mod tests {
 		.unwrap();
 		assert_eq!(gpu, "gpu");
 		assert_eq!(pixels.len(), 16);
+
 		assert!(matches!(
 			paint_with(&mut pixels, &list, 2, 2, Painter::Gpu, |_, _, _| {
 				Err("missing".to_owned())

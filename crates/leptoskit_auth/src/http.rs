@@ -476,6 +476,7 @@ impl Auth {
 				.and_then(|resolved| resolved.impersonator_name.clone()),
 			..request
 		};
+
 		let (signed_in, enrolling) = match resolved {
 			Some(resolved) if resolved.enrolling => (None, Some(resolved.signed_in)),
 			Some(resolved) => (Some(resolved.signed_in), None),
@@ -1227,11 +1228,13 @@ impl<S: Send + Sync> FromRequestParts<S> for AsOperator {
 			let token = token.to_str().map_err(|_| {
 				AuthError::PlatformToken("the platform's token isn't one it signed")
 			})?;
+
 			#[cfg(feature = "platform")]
 			return Ok(Self(auth.platform_operator(token.trim()).await?));
 			#[cfg(not(feature = "platform"))]
 			{
 				let _ = token;
+
 				return Err(AuthError::PlatformToken("this app trusts no platform"));
 			}
 		}
@@ -1753,11 +1756,13 @@ async fn session(
 			.map(PublicSession::from),
 		None => None,
 	};
+
 	#[cfg(feature = "organizations")]
 	let organization = match &current.signed_in {
 		Some(me) => auth.active_organization(me).await?,
 		None => None,
 	};
+
 	#[cfg(not(feature = "organizations"))]
 	let organization = None;
 
@@ -1874,6 +1879,7 @@ async fn mailbox(State(auth): State<Auth>) -> Html<String> {
 			escape(&mail.subject),
 			escape(&mail.text)
 		);
+
 		if let Some(html) = &mail.html {
 			let _ = write!(
 				page,
@@ -1883,6 +1889,7 @@ async fn mailbox(State(auth): State<Auth>) -> Html<String> {
 				escape(html)
 			);
 		}
+
 		page.push_str("</article>");
 	}
 
@@ -2364,6 +2371,7 @@ impl Auth {
 		};
 
 		let mut device_key = None;
+
 		let (outcome, cookie) = match result {
 			crate::ProviderResult::SignedIn(sign_in) => {
 				device_key = sign_in.device_key;
@@ -2906,6 +2914,7 @@ impl leptoskit_rpc::Identify for Auth {
 			} else {
 				current.signed_in.as_ref().map(|me| me.session.to_string())
 			};
+
 			let mut context = crate::context(current.signed_in);
 			if caller.is_some()
 				&& let Some(token) = current.token
@@ -3513,10 +3522,12 @@ async fn scim(
 	};
 	let answer = auth.scim(organization, &request, &info).await;
 	let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+
 	let mut response = match answer.body {
 		Some(body) => (status, body).into_response(),
 		None => status.into_response(),
 	};
+
 	let headers = response.headers_mut();
 
 	if headers.contains_key(header::CONTENT_TYPE) {

@@ -133,6 +133,7 @@ fn name_the_tab(model: &Model) {
 			),
 			_ => "leptoskit devtools".to_owned(),
 		};
+
 		if let Some(document) = web_sys::window().and_then(|window| window.document())
 			&& document.title() != title
 		{
@@ -178,12 +179,15 @@ fn step_view(by: isize) {
 				.position(|panel| *panel == model.panel)
 				.unwrap_or(0)
 		};
+
 		(at, model.panel.is_element())
 	});
 	let next = (current as isize + by).rem_euclid(order.len() as isize) as usize;
+
 	if !(next == 0 && elements) {
 		store::panel(order[next]);
 	}
+
 	if let Some(tab) = TAB.with(std::cell::Cell::get) {
 		tab.request();
 	}
@@ -193,6 +197,7 @@ fn step_view(by: isize) {
 /// isn't left on a control whose meaning just changed.
 fn switch_to(id: &SessionId) {
 	store::follow(|| store::switch(id));
+
 	if let Some(row) = ROW.with(std::cell::Cell::get) {
 		row.request();
 	}
@@ -216,12 +221,14 @@ fn shortcuts(search: FocusRequest) {
 	let find = move || {
 		let panel = store::peek(|model| model.panel);
 		let list = LIST_FIELD.with(std::cell::Cell::get);
+
 		match list {
 			Some(field) if !panel.is_element() && panel != Panel::Route => field.request(),
 			_ => {
 				if !panel.is_element() {
 					store::panel(Panel::Node);
 				}
+
 				search.request();
 			}
 		}
@@ -247,6 +254,7 @@ fn shortcuts(search: FocusRequest) {
 	use_shortcut(Shortcut::primary("f"), find);
 	use_shortcut(Shortcut::primary("["), || step_view(-1));
 	use_shortcut(Shortcut::primary("]"), || step_view(1));
+
 	use_shortcut(Shortcut::key("?").shift().unless_typing(), || {
 		if !store::peek(|model| model.question_key_off) {
 			store::show_keys(true);
@@ -389,12 +397,14 @@ fn keys_sheet(model: &Model) -> Element {
 	}
 	};
 	let mut sheet = Modal(model.keys_open).role(Role::Dialog);
+
 	// Closed, it holds nothing to name it or take focus.
 	if model.keys_open {
 		sheet = sheet
 			.aria_labelled_by(["dt-keys-title"])
 			.initial_focus("dt-keys-close");
 	}
+
 	sheet
 		.class(
 			"items-center justify-center bg-[var(--dt-scrim)] px-4 py-8 max-[480px]:px-2 max-[480px]:py-2",
@@ -565,6 +575,7 @@ struct ConnectScreenProps {
 fn ConnectScreen(props: ConnectScreenProps) -> Element {
 	let parsed = hub::native::parse_hub_address(&props.draft);
 	let valid = parsed.is_ok();
+
 	let (tone, status_text) = match (&props.connection, &props.hub_version) {
 		(Connection::Connecting, _) => (Tone::Info, format!("Connecting to {}…", props.address)),
 		(Connection::Live, Some(version)) => (
@@ -574,6 +585,7 @@ fn ConnectScreen(props: ConnectScreenProps) -> Element {
 		(Connection::Live, None) => (Tone::Good, format!("Connected to {}", props.address)),
 		(Connection::Lost, _) => (Tone::Warn, format!("No hub answered at {}", props.address)),
 	};
+
 	let hint = parsed.err().map(str::to_owned).or(props.error);
 	let missing_hub = props.connection == Connection::Lost || props.hub_version.is_none();
 	let connect = Button("Connect")
@@ -750,6 +762,7 @@ fn header(model: &Model) -> Element {
 fn connection(model: &Model) -> Element {
 	let (tone, word) = match model.connection {
 		Connection::Connecting => (Tone::Info, "Connecting…"),
+
 		Connection::Live if model.sessions.is_empty() => (Tone::Good, "Hub running"),
 		Connection::Live => (Tone::Good, "Live"),
 		Connection::Lost => (Tone::Warn, "Reconnecting…"),
@@ -771,6 +784,7 @@ fn connection(model: &Model) -> Element {
 					Connection::Lost if model.desktop.is_none() => {
 						"max-[480px]:absolute max-[480px]:h-px max-[480px]:w-px max-[480px]:overflow-hidden"
 					}
+
 					_ => {
 						"max-[360px]:absolute max-[360px]:h-px max-[360px]:w-px max-[360px]:overflow-hidden"
 					}
@@ -782,11 +796,13 @@ fn appearance_toggle() -> Element {
 	use leptoskit::appearance::Appearance;
 
 	let appearance = leptoskit::appearance::get();
+
 	let current = match appearance {
 		Appearance::System => "System",
 		Appearance::Light => "Light",
 		Appearance::Dark => "Dark",
 	};
+
 	// Drawn in ink: Cloud's sun and moon, or a disc half light and half
 	// dark for the device's own.
 	let drawn = match appearance {
@@ -880,8 +896,10 @@ fn session_picker(model: &Model) -> Element {
 				failed if failed > 0 && live.info.id.0 != current => {
 					format!("{name} ({failed} failed)")
 				}
+
 				_ => name,
 			};
+
 			SelectOption::new(live.info.id.0.clone(), label)
 		})
 	});
@@ -1093,6 +1111,7 @@ fn main(model: &Model, search: FocusRequest) -> Element {
 			if key.key == "Escape" && store::cancel_pick() {
 				return EventOutcome::Handled;
 			}
+
 			// Back from wherever a link left focus, except in a field,
 			// where the same keys move by word.
 			if key.alt
@@ -1112,6 +1131,7 @@ fn main(model: &Model, search: FocusRequest) -> Element {
 				}
 				return EventOutcome::Handled;
 			}
+
 			EventOutcome::Unhandled
 		})
 		.child(view_tabs(model, live))
@@ -1271,12 +1291,14 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 		} else {
 			model.panel.label()
 		});
+
 	for panel in &order {
 		let label = if panel.is_element() {
 			"Elements"
 		} else {
 			panel.label()
 		};
+
 		let (_, failed) = counts(model, live, *panel);
 		views = views.option_item(SelectOption::new(
 			label,
@@ -1287,6 +1309,7 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 			},
 		));
 	}
+
 	let views = views.on_change(|label| {
 		let panel = Panel::APP
 			.into_iter()
@@ -1303,6 +1326,7 @@ fn view_tabs(model: &Model, live: &Live) -> Element {
 			Step::First => 0,
 			Step::Last => order.len() - 1,
 		};
+
 		// Elements keeps whichever of its views shows.
 		if !(next == 0 && store::peek(|model| model.panel.is_element())) {
 			store::panel(order[next]);
@@ -1434,6 +1458,7 @@ fn tab(
 
 	// A tab the session can't show has no badge, so its name has none.
 	let failed = if enabled { failed } else { 0 };
+
 	if failed > 0 {
 		name.push_str(&format!(", {failed} failed"));
 	}
@@ -1509,6 +1534,7 @@ fn tab_strip(
 				"End" => Step::Last,
 				_ => return EventOutcome::Unhandled,
 			};
+
 			step(by);
 			focus.request();
 			EventOutcome::Handled
@@ -1566,6 +1592,7 @@ impl RowFit {
 		let search = Some(model.search.trim().to_lowercase())
 			.filter(|search| !search.is_empty() && row.matched);
 		let mut order: Vec<usize> = (0..node.classes.len()).collect();
+
 		if let Some(search) = &search
 			&& let Some(at) = node
 				.classes
@@ -1576,19 +1603,23 @@ impl RowFit {
 			order.insert(0, at);
 		}
 		let chars = |text: &str| text.chars().count() as f32 * MONO_ADVANCE;
+
 		let gap = 6.0;
 		// The row's own frame: its indent, the disclosure, the item's
 		// padding, and the gap before the spacer that pushes the size to
 		// the end.
 		let mut fixed = 8.0 + row.depth as f32 * 16.0 + 24.0 + 8.0 + 12.0 + gap;
+
 		if let Some(component) = row.component {
 			fixed += chars(component) + 2.0 * MONO_ADVANCE + gap;
 		}
+
 		fixed += chars(&node.kind);
 		// The mark of a difference elsewhere, only on rows that carry it.
 		if elsewhere.is_some() {
 			fixed += gap + 8.0 + 12.0;
 		}
+
 		// The size shows from 480px of tree.
 		let size_px = node
 			.frame
@@ -1606,6 +1637,7 @@ impl RowFit {
 		} else {
 			0.0
 		};
+
 		let count = node.classes.len();
 		let widths: Vec<f32> = order
 			.iter()
@@ -1622,6 +1654,7 @@ impl RowFit {
 		};
 		let mut needs = Vec::new();
 		let mut used = fixed + text_reserve;
+
 		for (index, width) in widths.iter().enumerate() {
 			used += width;
 			let without = used + plus(index + 1);
@@ -1630,6 +1663,7 @@ impl RowFit {
 			let need = if with < 480.0 { without } else { with };
 			needs.push(need.ceil() as u32);
 		}
+
 		// What the row's other parts leave the text at the measured width.
 		#[allow(
 			clippy::cast_possible_truncation,
@@ -1767,6 +1801,7 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 			"This session can't pick elements.".to_owned()
 		})
 		.on_press(store::pick);
+
 	let pick = match PICK.with(std::cell::Cell::get) {
 		Some(focus) => pick.focus_on(focus),
 		None => pick,
@@ -1810,6 +1845,7 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 								}) {
 									store::search_step(true);
 								}
+
 								tree.request();
 								EventOutcome::Handled
 							}
@@ -1823,6 +1859,7 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 								tree.request();
 								EventOutcome::Handled
 							}
+
 							_ => EventOutcome::Unhandled,
 						}),
 				)
@@ -1880,6 +1917,7 @@ fn tree_toolbar(model: &Model, live: &Live, field: FocusRequest, tree: FocusRequ
 							.unwrap_or_default();
 						format!("{at} of {count}: {name}")
 					}
+
 					(None, count) => format!(
 						"{}. Enter selects the first.",
 						plural(count, "match", "matches")
@@ -1947,10 +1985,12 @@ fn differs_stepper(
 		(_, Some(here)) => format!("{} of {marked} differ on other platforms", here + 1),
 		(_, None) => format!("{marked} differ on other platforms"),
 	};
+
 	let short = match here {
 		Some(here) if marked > 1 => format!("{}/{marked}", here + 1),
 		_ => marked.to_string(),
 	};
+
 	// In a narrow list it keeps its place as the mark and the count, with
 	// the same name.
 	let compact = model.list_width.is_some_and(|width| width < 640);
@@ -1992,6 +2032,7 @@ fn step_marked(marked: &[Marked], at: Option<usize>, forward: bool) -> Option<(u
 			.rposition(|(index, ..)| at.is_none_or(|at| *index < at))
 			.unwrap_or(marked.len() - 1)
 	};
+
 	Some((step, &marked[step]))
 }
 
@@ -2030,6 +2071,7 @@ fn next_difference(forward: bool, follow: bool) -> bool {
 				.rposition(|(index, _)| at.is_none_or(|at| *index < at))
 				.unwrap_or(marked.len().saturating_sub(1))
 		};
+
 		let (index, why) = marked.get(step)?;
 		let row = &rows[*index];
 		let place = format!("{} of {}", step + 1, marked.len());
@@ -2043,14 +2085,17 @@ fn next_difference(forward: bool, follow: bool) -> bool {
 			},
 		))
 	});
+
 	let Some((node, key, words)) = next else {
 		return false;
 	};
 	store::select(node, key);
 	store::announce(words);
+
 	if follow && let Some(row) = ROW.with(std::cell::Cell::get) {
 		row.request();
 	}
+
 	true
 }
 
@@ -2074,6 +2119,7 @@ fn lost_band(model: &Model) -> Element {
 			.retry_failed_at_ms
 			.map(|at| format!("Still not answering at {}.", clock(model, at)))
 	};
+
 	let band = View().key("lost-band").id("dt-lost-band");
 	// A landmark while it shows, so it is found among the regions.
 	let band = if lost {
@@ -2081,6 +2127,7 @@ fn lost_band(model: &Model) -> Element {
 	} else {
 		band
 	};
+
 	band
 		.class("shrink-0 flex-row flex-wrap items-center gap-x-3 gap-y-1 border-y-2 border-[var(--dt-warn)] bg-[var(--dt-warn-wash)] px-4 py-1")
 		.class(if lost { "flex" } else { "hidden" })
@@ -2189,6 +2236,7 @@ fn differences<'a>(model: &'a Model, live: &'a Live) -> impl Fn(&Node) -> Option
 		let here = node.frame.as_ref()?;
 		let mut differs = Vec::new();
 		let mut missing = Vec::new();
+
 		for (other, root, nodes) in &others {
 			match nodes.get(&node.key) {
 				None => missing.push(other.label()),
@@ -2203,6 +2251,7 @@ fn differences<'a>(model: &'a Model, live: &'a Live) -> impl Fn(&Node) -> Option
 				}
 			}
 		}
+
 		let said: Vec<String> = [
 			(!differs.is_empty()).then(|| format!("differs on {}", differs.join(", "))),
 			(!missing.is_empty()).then(|| format!("not on {}", missing.join(", "))),
@@ -2216,6 +2265,7 @@ fn differences<'a>(model: &'a Model, live: &'a Live) -> impl Fn(&Node) -> Option
 
 fn tree_rows(model: &Model, live: &Live, focus: Focus) -> Element {
 	ROW.with(|cell| cell.set(Some(focus.tree)));
+
 	if live.view.tree.is_none() {
 		return View().class("p-4").child(empty(
 			"No tree yet",
@@ -2271,24 +2321,30 @@ fn sibling_places(rows: &[Row<'_>]) -> Vec<(u32, u32)> {
 	let mut groups: Vec<Vec<usize>> = Vec::new();
 	let finish = |group: Vec<usize>, places: &mut Vec<(u32, u32)>| {
 		let size = u32::try_from(group.len()).unwrap_or(u32::MAX);
+
 		for (at, index) in group.into_iter().enumerate() {
 			places[index] = (u32::try_from(at + 1).unwrap_or(u32::MAX), size);
 		}
 	};
+
 	for (index, row) in rows.iter().enumerate() {
 		while groups.len() > row.depth + 1 {
 			if let Some(group) = groups.pop() {
 				finish(group, &mut places);
 			}
 		}
+
 		while groups.len() < row.depth + 1 {
 			groups.push(Vec::new());
 		}
+
 		groups[row.depth].push(index);
 	}
+
 	while let Some(group) = groups.pop() {
 		finish(group, &mut places);
 	}
+
 	places
 }
 
@@ -2481,17 +2537,20 @@ fn tree_row(
 		.frame
 		.as_ref()
 		.map(|frame| format!("{} by {}", round(frame.width), round(frame.height)));
+
 	let description = match (size, row.matched) {
 		(Some(size), true) => Some(format!("{size}, matches the search")),
 		(Some(size), false) => Some(size),
 		(None, true) => Some("Matches the search".to_owned()),
 		(None, false) => None,
 	};
+
 	let description = match (description, &fit.elsewhere) {
 		(Some(description), Some(elsewhere)) => Some(format!("{description}; {elsewhere}")),
 		(None, Some(elsewhere)) => Some(elsewhere.clone()),
 		(description, None) => description,
 	};
+
 	if let Some(description) = description {
 		item = item.aria_description(description);
 	}
@@ -2552,9 +2611,11 @@ fn row_label(node: &Node, component: Option<&str>) -> String {
 	// then its text.
 	let mut parts: Vec<String> = component.map(str::to_owned).into_iter().collect();
 	parts.push(node.kind.clone());
+
 	if !node.classes.is_empty() {
 		parts.push(node.classes.join(" "));
 	}
+
 	if let Some(text) = node
 		.text
 		.as_deref()
@@ -2667,6 +2728,7 @@ fn node_panel(model: &Model, live: &Live, focus: Focus) -> Vec<Element> {
 	);
 
 	let owners = model.owners(node);
+
 	if !owners.is_empty() {
 		title = title.child(
 			View()
@@ -2956,6 +3018,7 @@ fn across_platforms(model: &Model, live: &Live, node: &Node) -> Element {
 			})
 		})
 	});
+
 	if unexplained {
 		card = card.child(
 			View()
@@ -3028,6 +3091,7 @@ fn frame_row(
 ) -> Element {
 	let shown = switch.is_none();
 	let root = root_frame(live);
+
 	let fits: [Fit; 4] = match (frame, here) {
 		(Some(frame), Some((here, here_root))) => [
 			position_fit(
@@ -3065,6 +3129,7 @@ fn frame_row(
 		],
 		_ => [Fit::Same; 4],
 	};
+
 	// Whole points in the table, so a figure fits its cell; the row's name
 	// and Details keep the tenths.
 	let values = frame.map(|frame| {
@@ -3093,6 +3158,7 @@ fn frame_row(
 			.children((fit == Fit::Differs).then(|| icon(Tone::Warn).aria_hidden(true)))
 			.child(Text(text).class(DATA).class("tabular-nums"))
 	};
+
 	let label = live.label();
 	let platform = platform_name(live.info.hello.platform);
 	// The device and its window under the platform, which explain why a
@@ -3259,12 +3325,14 @@ fn classes_editor(model: &Model, live: &Live, node: &Node, focus: Focus) -> Elem
 				store::apply_classes();
 				field.request();
 			});
+
 		let state = match (&applied, changed) {
 			(Some(_), true) => Some(status_line(
 				Tone::Info,
 				Text("Waiting for the app…").class(HINT),
 			)),
 			(None, true) => Some(Text("Not applied yet").class(HINT)),
+
 			(Some(before), false) if before.split_whitespace().ne(current.split_whitespace()) => {
 				Some(status_line(
 					Tone::Good,
@@ -3275,8 +3343,10 @@ fn classes_editor(model: &Model, live: &Live, node: &Node, focus: Focus) -> Elem
 					.class(format!("text-[13px] {}", state_text(Tone::Good))),
 				))
 			}
+
 			_ => None,
 		};
+
 		// The draft can go to every session that can change classes at once.
 		let counterparts = model.counterparts();
 		let reached: Vec<String> = std::iter::once(live.label())
@@ -3307,6 +3377,7 @@ fn classes_editor(model: &Model, live: &Live, node: &Node, focus: Focus) -> Elem
 				.aria_description("Copy the applied classes, to paste into your source.")
 				.on_press(move || store::copy(&classes, "Copied the classes."))
 		});
+
 		let revert = applied
 			.filter(|before| !changed && before.split_whitespace().ne(current.split_whitespace()))
 			.map(|_| {
@@ -3350,13 +3421,17 @@ fn classes_editor(model: &Model, live: &Live, node: &Node, focus: Focus) -> Elem
 				.children(revert)
 				.children(copy),
 		);
+
 		if changed {
 			let mut hint = format!("{}+Enter applies · Esc resets", primary_key());
+
 			if everywhere.is_some() && !left_out.is_empty() {
 				hint.push_str(&format!(". {} can't change classes.", left_out.join(", ")));
 			}
+
 			body.push(Text(hint).class(HINT));
 		}
+
 		body.extend(state);
 	} else {
 		body.push(Text("This session can't change classes.").class(HINT));
@@ -3466,8 +3541,10 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 							let cut: String = name.chars().take(room.saturating_sub(1)).collect();
 							format!("{cut}…")
 						}
+
 						_ => name.clone(),
 					};
+
 					View()
 						.class(if long {
 							"basis-full gap-1".to_owned()
@@ -3541,6 +3618,7 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 				.filter(|class| !there.styles.iter().any(|rule| &rule.class == *class))
 				.eq(inactive.iter().copied())
 	};
+
 	if !counterparts.is_empty()
 		&& counterparts
 			.iter()
@@ -3560,6 +3638,7 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 				node.classes.len()
 			)
 		};
+
 		sections.push(same_on(
 			counterparts
 				.iter()
@@ -3596,6 +3675,7 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 						(false, true, false) => "other classes, all apply",
 						(_, false, false) => "not active:",
 					};
+
 					let id = counterpart.session.info.id.clone();
 					View().role(Role::ListItem).child(Pressable(format!(
 						"{}, {words}{}. Show it there",
@@ -3735,6 +3815,7 @@ fn unsupported(model: &Model, live: &Live, panel: Panel, what: &str) -> Element 
 		},
 		None,
 	)];
+
 	if !others.is_empty() {
 		body.push(View().class("w-full max-w-md self-center").child(section(
 			"SESSIONS THAT DO",
@@ -3765,6 +3846,7 @@ fn unsupported(model: &Model, live: &Live, panel: Panel, what: &str) -> Element 
 				],
 		)));
 	}
+
 	padded(body)
 }
 
@@ -3818,6 +3900,7 @@ fn narrow(model: &Model, panel: Panel, lines: Vec<Line>) -> Vec<Line> {
 			.iter()
 			.any(|line| matches!(line, Line::Item(item) if keeps(item, status)))
 	});
+
 	let lines: Vec<Line> = match filter {
 		Some(status) => lines
 			.into_iter()
@@ -3825,11 +3908,13 @@ fn narrow(model: &Model, panel: Panel, lines: Vec<Line>) -> Vec<Line> {
 			.collect(),
 		None => lines,
 	};
+
 	let words = model
 		.list_search
 		.get(&panel)
 		.map(|words| words.trim().to_lowercase())
 		.filter(|words| !words.is_empty());
+
 	match &words {
 		Some(words) => lines
 			.into_iter()
@@ -3901,10 +3986,12 @@ fn list_detail(
 				(None, Some(_)) => std::cmp::Ordering::Greater,
 				(None, None) => std::cmp::Ordering::Equal,
 			});
+
 			items.into_iter().map(Line::Item).collect()
 		}
 		None => lines,
 	};
+
 	let narrowed = words.is_some() || model.filters.contains_key(&panel);
 	let nothing = narrowed && lines.iter().all(|line| matches!(line, Line::Marker(_)));
 	let keys: Vec<String> = lines
@@ -3922,6 +4009,7 @@ fn list_detail(
 			_ => None,
 		})
 	};
+
 	let picked = model
 		.picked
 		.get(&panel)
@@ -3967,6 +4055,7 @@ fn list_detail(
 		.as_ref()
 		.and_then(|picked| keys.iter().position(|key| key == picked));
 	let mut head = head;
+
 	if !marked.is_empty() {
 		let here = marked.iter().position(|(at, ..)| Some(*at) == picked_at);
 		let all = marked.clone();
@@ -4032,6 +4121,7 @@ fn list_detail(
 							go_back();
 							return EventOutcome::Handled;
 						}
+
 						// Alt+Down and Alt+Up step through the rows that differ
 						// on another platform; the row reads its own name and
 						// why, so this says only where it is among them.
@@ -4074,6 +4164,7 @@ fn list_detail(
 							}
 							_ => return EventOutcome::Unhandled,
 						};
+
 						store::pick_item(panel, &order[next]);
 						focus.request();
 						EventOutcome::Handled
@@ -4239,8 +4330,10 @@ fn count_line(model: &Model, counted: String) -> [Element; 2] {
 		Some(words) if counted.starts_with("0 of ") => {
 			format!("Nothing matches “{}”.", words.trim())
 		}
+
 		_ => counted.clone(),
 	};
+
 	[
 		Text(counted).class(BODY).class("shrink-0"),
 		Status(if model.count_due {
@@ -4263,6 +4356,7 @@ fn empty_list(
 	field: FocusRequest,
 ) -> Option<Element> {
 	let what = panel.label().to_lowercase();
+
 	if nothing {
 		let words = model
 			.list_search
@@ -4270,6 +4364,7 @@ fn empty_list(
 			.map(|words| words.trim().to_owned())
 			.filter(|words| !words.is_empty());
 		let status = model.filters.get(&panel);
+
 		let title = match (status, words) {
 			(Some(status), Some(words)) => format!("No {status} {what} match “{words}”."),
 			(Some(status), None) => format!("No {status} {what}."),
@@ -4290,6 +4385,7 @@ fn empty_list(
 				})),
 		);
 	}
+
 	let (title, words) = blank.filter(|_| none)?;
 	Some(
 		View()
@@ -4308,6 +4404,7 @@ fn revealed(serial: u64, mut element: Element) -> Element {
 			align: leptoskit::native::ScrollAlign::Nearest,
 		});
 	}
+
 	element
 }
 
@@ -4321,6 +4418,7 @@ fn in_strip(class: &str) -> String {
 /// sitting beside its name, because beside it the title wrapped.
 fn stamp_below(model: &Model) -> bool {
 	let shown = SHOWN.with(|cell| cell.borrow().clone());
+
 	match (&model.stamp_below, shown) {
 		(Some((panel, key, width)), Some((shown_panel, shown_key))) => {
 			*panel == shown_panel && *key == shown_key && *width == model.details_width
@@ -4340,6 +4438,7 @@ fn class_px(class: &str) -> Option<f32> {
 		.split_whitespace()
 		.find(|part| part.starts_with("w-"))?;
 	let value = &width[2..];
+
 	if let Some(inner) = value
 		.strip_prefix('[')
 		.and_then(|value| value.strip_suffix(']'))
@@ -4347,6 +4446,7 @@ fn class_px(class: &str) -> Option<f32> {
 		if let Some(px) = inner.strip_suffix("px") {
 			return px.parse().ok();
 		}
+
 		return inner
 			.strip_suffix("rem")
 			.and_then(|rem| rem.parse::<f32>().ok())
@@ -4373,6 +4473,7 @@ fn flex_chars(model: &Model, columns: &[(&str, String, u32)], flex: usize) -> Op
 			((width.saturating_sub(32) as f32 / MONO_ADVANCE).floor() as usize).saturating_sub(1),
 		);
 	}
+
 	let shown: Vec<(usize, &String)> = columns
 		.iter()
 		.enumerate()
@@ -4395,6 +4496,7 @@ fn flex_chars(model: &Model, columns: &[(&str, String, u32)], flex: usize) -> Op
 		let room = width as f32 - 32.0 - fixed - gaps;
 		((room / MONO_ADVANCE).floor().max(0.0) as usize).saturating_sub(1)
 	};
+
 	Some(chars)
 }
 
@@ -4468,17 +4570,20 @@ fn list_toolbar(
 						store::search_list(panel, "");
 						EventOutcome::Handled
 					}
+
 					// With nothing to clear, Escape goes back to the list,
 					// as it goes back to the row from the details.
 					"Escape" if any => {
 						list.request();
 						EventOutcome::Handled
 					}
+
 					// Focus lands on the row the details show.
 					"ArrowDown" if any => {
 						list.request();
 						EventOutcome::Handled
 					}
+
 					_ => EventOutcome::Unhandled,
 				}),
 		)
@@ -4488,6 +4593,7 @@ fn list_toolbar(
 /// other numbers largest or smallest first, words A to Z or back.
 pub fn sort_words(spoken: &str, numeric: bool, descending: bool) -> &'static str {
 	let time = spoken.starts_with("start") || matches!(spoken, "updated" | "submitted");
+
 	match (time, numeric, descending) {
 		(true, _, true) => "newest first",
 		(true, _, false) => "oldest first",
@@ -4528,16 +4634,20 @@ fn head_cell(
 		.get(&panel)
 		.filter(|sort| sort.column == index)
 		.copied();
+
 	let spoken = match name {
 		"#" => "number".to_owned(),
 		"ms" => "duration".to_owned(),
 		"Obs" => "observers".to_owned(),
 		other => other.to_lowercase(),
 	};
+
 	let order = sorted.map(|sort| sort_words(&spoken, numeric, sort.descending));
+
 	if let Some(order) = &order {
 		SORTED.with(|cell| *cell.borrow_mut() = Some(format!("Sorted by {spoken}, {order}.")));
 	}
+
 	let end = width.contains("text-end");
 	// The name holds the column's visible name, for speech input, and the
 	// sort, since a description is often left unread.
@@ -4546,9 +4656,11 @@ fn head_cell(
 	} else {
 		format!("Sort by {spoken} ({name})")
 	};
+
 	if let Some(order) = order {
 		label.push_str(&format!(", sorted {order}"));
 	}
+
 	// The name says the sort, and the list's description repeats it, so
 	// the button carries no description of its own.
 	Pressable(label)
@@ -4608,6 +4720,7 @@ fn when_between(model: &Model, low: u32, high: u32, class: &str) -> String {
 	if high <= low {
 		return String::new();
 	}
+
 	// Once the list is laid out, its own width decides.
 	if let Some(width) = model.list_width {
 		return if (low..high).contains(&width) {
@@ -4621,6 +4734,7 @@ fn when_between(model: &Model, low: u32, high: u32, class: &str) -> String {
 	} else {
 		&PAGE_SPANS
 	};
+
 	spans
 		.iter()
 		.filter_map(|&(from, until, beside)| {
@@ -4695,6 +4809,7 @@ fn as_card(model: &Model, class: &str) -> String {
 		}
 	};
 	let tokens: Vec<&str> = class.split_whitespace().collect();
+
 	match model.list_width.map(|width| width < 480) {
 		None => tokens
 			.iter()
@@ -4801,6 +4916,7 @@ fn route_view(model: &Model, live: &Live) -> Vec<Element> {
 			other.info.id != live.info.id && other.info.hello.app == live.info.hello.app
 		})
 		.collect();
+
 	if !others.is_empty() && route.is_some() && others.iter().all(|other| other.view.route == route)
 	{
 		let shared = route.clone().unwrap_or_default();
@@ -4838,6 +4954,7 @@ fn route_view(model: &Model, live: &Live) -> Vec<Element> {
 							(Some(theirs), Verdict::Same) => format!("{theirs}, same as here"),
 							(Some(theirs), _) => format!("{theirs}, differs from here"),
 						};
+
 						let id = other.info.id.clone();
 						let detail = theirs
 							.filter(|_| verdict == Verdict::Differs)
@@ -4894,6 +5011,7 @@ fn tally(
 		.filter(|(status, _)| tone_of(status) == Tone::Bad)
 		.map(|(_, count)| *count)
 		.collect();
+
 	if failures.len() > 1 {
 		tally.retain(|(status, _)| tone_of(status) != Tone::Bad);
 		tally.insert(0, (FAILED.to_owned(), failures.iter().sum()));
@@ -5131,6 +5249,7 @@ impl Kind {
 				} else {
 					(*class).to_owned()
 				};
+
 				(*name, class, *need)
 			})
 			.collect()
@@ -5164,6 +5283,7 @@ fn query_updated(value: &Value) -> Option<u64> {
 fn value_status(kind: Kind, value: &Value) -> Option<String> {
 	match kind {
 		Kind::Query | Kind::Mutation => status_of(value).map(str::to_owned),
+
 		Kind::Form if form_errors(value).is_empty() => Some("valid".to_owned()),
 		Kind::Form => Some("invalid".to_owned()),
 		Kind::State => None,
@@ -5272,6 +5392,7 @@ fn preview(kind: Kind, value: &Value) -> String {
 			// The status beside it already says it failed.
 			json_str(value, "error").map_or_else(|| "no data".to_owned(), str::to_owned)
 		}
+
 		None if kind == Kind::Query => "no data yet".to_owned(),
 		None => String::new(),
 	}
@@ -5347,6 +5468,7 @@ fn value_item(
 		} else {
 			status.clone()
 		};
+
 		cells.push(
 			View()
 				.class(width(0))
@@ -5377,11 +5499,13 @@ fn value_item(
 		)
 		.children(elsewhere.is_some().then(|| icon(Tone::Warn)));
 	let said_elsewhere = elsewhere.clone();
+
 	if model.list_width.is_some_and(|width| width < 480) {
 		cells.insert(0, key);
 	} else {
 		cells.push(key);
 	}
+
 	cells.push(
 		Text(short.clone())
 			.class(DATA_QUIET)
@@ -5442,6 +5566,7 @@ fn value_item(
 				"observers",
 			)
 		});
+
 	let updated = match kind {
 		Kind::Query => query_updated(value).map(|at| format!("updated {}", clock(model, at))),
 		Kind::Mutation => {
@@ -5454,6 +5579,7 @@ fn value_item(
 	} else {
 		status.clone()
 	};
+
 	let label = [
 		Some(name.to_owned()),
 		said,
@@ -5471,6 +5597,7 @@ fn value_item(
 	.join(", ");
 
 	let number = |key: &str| json_u64(value, key).map(Order::Number);
+
 	let order = match kind {
 		Kind::Query => vec![
 			status.as_deref().and_then(Order::text),
@@ -5523,6 +5650,7 @@ fn value_facts(
 				Some(false) => "fresh",
 				None => "–",
 			};
+
 			let invalidated = json_bool(value, "invalidated") == Some(true);
 			rows.push((
 				"Freshness",
@@ -5546,6 +5674,7 @@ fn value_facts(
 			if let Some(observers) = json_u64(value, "observers") {
 				rows.push(("Observers", observers.to_string()));
 			}
+
 			// A failure's callout already gives the count and when; the
 			// facts then say how old the data it kept is.
 			if status_of(value) == Some("error") {
@@ -5558,6 +5687,7 @@ fn value_facts(
 				if let Some(at) = query_updated(value) {
 					rows.push(("Updated", of_day(model, live, at)));
 				}
+
 				if let Some(failures) = failures {
 					rows.push(("Failures", failures.to_string()));
 				}
@@ -5625,14 +5755,17 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 		.map(|other| (other, values_of(other, kind, name)))
 		.filter(|(other, value)| value.is_some() || supports(other, kind.panel()))
 		.collect();
+
 	if others.is_empty() {
 		return None;
 	}
+
 	// Where every other platform holds the same, one line says so, each
 	// name still a way there.
 	let all_same = others
 		.iter()
 		.all(|(_, value)| value.is_some_and(|value| compared(kind, value) == here));
+
 	if all_same {
 		return Some(same_on(
 			others
@@ -5645,6 +5778,7 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 			None,
 		));
 	}
+
 	Some(section(
 		"ON OTHER PLATFORMS",
 		vec![
@@ -5660,6 +5794,7 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 						Some(value) if compared(kind, value) == here => Verdict::Same,
 						Some(_) => Verdict::Differs,
 					};
+
 					let tone = status.as_deref().map(tone_of);
 					// A failed query says how, so two failures that differ
 					// read differently.
@@ -5678,6 +5813,7 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 						Verdict::Differs if words.is_empty() => "differs from here".to_owned(),
 						Verdict::Differs => format!("{words}, differs from here"),
 					};
+
 					// Only a difference spends a second line: a value the
 					// same as here is already shown above.
 					let detail = (verdict == Verdict::Differs).then(|| match (tone, value) {
@@ -5692,6 +5828,7 @@ fn on_other_platforms(model: &Model, live: &Live, kind: Kind, name: &str) -> Opt
 							.class(style::CODE_QUIET)
 							.class("min-w-0 shrink"),
 					});
+
 					let id = other.info.id.clone();
 					compare_row(other, verdict, "not there", &said, detail, move || {
 						switch_to(&id);
@@ -5832,10 +5969,12 @@ fn same_on<F: Fn() + Send + Sync + 'static>(
 	shared: Option<(String, Element)>,
 ) -> Element {
 	let count = others.len();
+
 	let (words, figure) = match shared {
 		Some((words, figure)) => (format!(", {words}"), Some(figure)),
 		None => (String::new(), None),
 	};
+
 	section(
 		"ON OTHER PLATFORMS",
 		vec![
@@ -5943,9 +6082,11 @@ fn value_detail(
 	if status.as_deref() == Some("error") {
 		let failures = json_u64(value, "failure_count").unwrap_or(1).max(1);
 		let when = epoch(value, "error_updated_at").map(|at| clock(model, at));
+
 		let detail = match &when {
 			Some(when) if failures == 1 => format!("at {when}"),
 			Some(when) => format!("{failures} failures, the last at {when}"),
+
 			None if failures == 1 => String::new(),
 			None => format!("{failures} failures"),
 		};
@@ -5984,6 +6125,7 @@ fn value_detail(
 			.filter_map(|moment| call_facts(&moment))
 			.filter(|call| call.name == name || call.name.ends_with(&format!(".{name}")))
 			.collect();
+
 		if !calls.is_empty() {
 			after.push(section(
 				"CALLS OF THE SAME NAME",
@@ -5997,6 +6139,7 @@ fn value_detail(
 	}
 
 	let errors = form_errors(value);
+
 	if !errors.is_empty() {
 		sections.push(section(
 			"ERRORS",
@@ -6094,6 +6237,7 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 		})
 		.collect();
 	let kept = kept_by_words(model, panel, &lines);
+
 	let head = match kind {
 		Kind::State => count_line(
 			model,
@@ -6151,6 +6295,7 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 				Kind::State => model.drafts.state.get(name),
 				Kind::Mutation | Kind::Form => None,
 			};
+
 			// A query whose scope has no codec says so in its value; its
 			// data can't be decoded, so it isn't offered for editing.
 			let read_only = json_str(value, "read_only");
@@ -6182,6 +6327,7 @@ fn value_view(model: &Model, live: &Live, kind: Kind) -> Element {
 						Kind::Query => store::edit_query(&key, &json),
 						_ => store::edit_state(&key, &json),
 					}
+
 					focus.request();
 				})
 			});
@@ -6322,6 +6468,7 @@ fn back_button(model: &Model) -> Option<Element> {
 		.then(|| model.sessions.get(&place.session))
 		.flatten();
 	let same_view = here.as_ref().is_some_and(|here| here.short == place.short);
+
 	let words = match other {
 		Some(other) if same_view => platform_name(other.info.hello.platform).to_owned(),
 		Some(other) => format!(
@@ -6331,6 +6478,7 @@ fn back_button(model: &Model) -> Option<Element> {
 		),
 		None => shorten(&place.short, 16),
 	};
+
 	Some(
 		Pressable(format!("Back to {}", place.name))
 			.class(in_strip(BUTTON_QUIET))
@@ -6381,9 +6529,11 @@ pub fn focus_shown_row() {
 /// its selected row. Returns whether there was somewhere to go.
 fn go_back() -> bool {
 	let went = store::back();
+
 	if went && let Some(row) = ROW.with(std::cell::Cell::get) {
 		row.request();
 	}
+
 	went
 }
 
@@ -6491,6 +6641,7 @@ fn call_facts<'a>(moment: &Moment<'a>) -> Option<CallFacts<'a>> {
 			attempt: None,
 			error: call.error.as_deref(),
 		}),
+
 		Moment::Rpc(attempt) => Some(CallFacts {
 			key: format!("rpc-{}", attempt.id),
 			name: attempt.function.clone(),
@@ -6502,6 +6653,7 @@ fn call_facts<'a>(moment: &Moment<'a>) -> Option<CallFacts<'a>> {
 				(None, Some(_)) => "ok".to_owned(),
 				(None, None) => "pending".to_owned(),
 			},
+
 			started: attempt.started_ms,
 			running: None,
 			finished: attempt.finished_ms,
@@ -6559,6 +6711,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 	} else {
 		ticks(start, end)
 	};
+
 	let sizes = sized(model, CALL_COLUMNS[5]);
 	let mut started_column = sized(model, CALL_COLUMNS[0]);
 	// The name column is as wide as the longest name it shows, within its
@@ -6616,6 +6769,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 		if width >= CALL_COLUMNS[5].2 {
 			used += 2 * (64 + 12);
 		}
+
 		width.saturating_sub(used)
 	});
 	// The axis's labels; where none fits, no tick lines either, since a
@@ -6625,6 +6779,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 	} else {
 		axis_labels(start, &marks, timeline_px)
 	};
+
 	// Only a labelled time gets a line: one nobody can read the time of
 	// would read as the column's edge. A label only a wide list shows
 	// takes its line with it.
@@ -6658,6 +6813,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 			}
 			"hidden".to_owned()
 		}
+
 		_ => sized(model, CALL_COLUMNS[4]),
 	};
 
@@ -6675,14 +6831,17 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 					Some((_, attempt)) if attempt > 1 => {
 						format!("{} (attempt {attempt})", call.name)
 					}
+
 					_ => call.name.clone(),
 				};
+
 				// A failure says so, in its own words, as the cross does.
 				let said = if tone == Tone::Bad {
 					format!("failed: {}", call.said())
 				} else {
 					call.said()
 				};
+
 				let label = format!(
 					"{name}, {}, {said}, started at {}{}",
 					call.kind,
@@ -6854,6 +7013,7 @@ fn calls_view(model: &Model, live: &Live) -> Element {
 						} else {
 							format!("right-[{}%] pr-1 text-end", 100 - at)
 						};
+
 						Text(label)
 							.class(MONO)
 							.class(format!(
@@ -6967,6 +7127,7 @@ fn timeline(
 	wide_only: &str,
 ) -> Element {
 	let waited = ran.saturating_sub(start);
+
 	let run = end.saturating_sub(ran).max(if open { 3 } else { 1 });
 	let start = start.min(100 - run.min(100));
 	View()
@@ -7062,20 +7223,25 @@ fn axis_labels(start: u64, ticks: &[Tick], width: Option<u32>) -> Vec<(u64, Stri
 			labels.iter().all(|(other, _, _)| other.abs_diff(at) >= gap)
 		};
 		let mut labels: Vec<(u64, String, bool)> = Vec::new();
+
 		for tick in ticks {
 			if tick.at >= 32 && spaced(&labels, tick.at, 40) {
 				labels.push((tick.at, tick.label.clone(), false));
 			}
 		}
+
 		for tick in ticks {
 			if tick.at >= 32 && spaced(&labels, tick.at, 28) {
 				labels.push((tick.at, tick.label.clone(), true));
 			}
 		}
+
 		labels.sort_by_key(|(at, _, _)| *at);
+
 		if labels.is_empty() {
 			labels.push((0, tick_label(start), false));
 		}
+
 		return labels;
 	};
 
@@ -7097,13 +7263,16 @@ fn axis_labels(start: u64, ticks: &[Tick], width: Option<u32>) -> Vec<(u64, Stri
 	};
 	let mut labels: Vec<(u64, String, bool)> = Vec::new();
 	let mut last_end = 0.0_f32;
+
 	for tick in ticks {
 		let starts = x(tick.at) - wide(&tick.label);
+
 		if starts >= 4.0 && starts - last_end >= 12.0 && !crosses(starts, x(tick.at), tick.at) {
 			labels.push((tick.at, tick.label.clone(), false));
 			last_end = x(tick.at);
 		}
 	}
+
 	// The axis's start, at its left edge, only where it clears both the
 	// first tick's line and the first label, which reaches left of its own
 	// tick, by 12px, so the two never run together.
@@ -7113,9 +7282,11 @@ fn axis_labels(start: u64, ticks: &[Tick], width: Option<u32>) -> Vec<(u64, Stri
 		.first()
 		.map_or(f32::MAX, |(at, text, _)| x(*at) - wide(text));
 	let room = line.min(label);
+
 	if room - wide(&first) >= 12.0 {
 		labels.insert(0, (0, first, false));
 	}
+
 	labels
 }
 
@@ -7132,6 +7303,7 @@ fn call_name(call: &CallFacts<'_>) -> (String, Option<String>) {
 		Some((_, attempt)) if attempt > 1 => {
 			(call.name.clone(), Some(format!("attempt {attempt}")))
 		}
+
 		_ => (call.name.clone(), None),
 	}
 }
@@ -7155,13 +7327,17 @@ fn jump(
 	let place = panel.label();
 	let words = format!("Showing {name} in {place}.");
 	let mut label = name.clone();
+
 	if let Some(note) = &note {
 		label.push_str(&format!(" {note}"));
 	}
+
 	label.push_str(&format!(", {said}"));
+
 	if !when.is_empty() {
 		label.push_str(&format!(", {when}"));
 	}
+
 	// The name stays whole. A short status sits beside it; a longer one
 	// takes the line under the name, whole, so nothing it says is cut.
 	let inline = said.chars().count() <= 16;
@@ -7180,6 +7356,7 @@ fn jump(
 				.class("min-w-0 shrink truncate"),
 		),
 	};
+
 	let status = |class: &str| {
 		Text(said.clone())
 			.class(MONO)
@@ -7270,18 +7447,23 @@ fn call_on_other_platforms(
 					.into_iter()
 					.min_by_key(|facts| facts.started.abs_diff(call.started))
 			};
+
 			(other, matched)
 		})
 		.collect();
+
 	if others.is_empty() {
 		return None;
 	}
+
 	let took_here = call.finished.map(|end| end.saturating_sub(call.started));
 	// A status of its own differs, and so does a time twice as long and
 	// 50 ms more either way.
 	let slower = |one: u64, other: u64| one >= 2 * other && one >= other + 50;
+
 	let verdict_of = |latest: &Option<CallFacts<'_>>| match latest {
 		None => Verdict::Absent,
+
 		Some(facts) if facts.said() != call.said() => Verdict::Differs,
 		Some(facts) => {
 			let theirs = facts.finished.map(|end| end.saturating_sub(facts.started));
@@ -7289,10 +7471,12 @@ fn call_on_other_platforms(
 				(Some(theirs), Some(here)) if slower(theirs, here) || slower(here, theirs) => {
 					Verdict::Differs
 				}
+
 				_ => Verdict::Same,
 			}
 		}
 	};
+
 	let occurrence = (here.len() > 1).then(|| {
 		format!(
 			"Each session's {} of its {} {} calls.",
@@ -7332,6 +7516,7 @@ fn call_on_other_platforms(
 					.children(took.map(|took| Text(took).class(DATA_QUIET))),
 			)
 			.children(occurrence.map(|occurrence| Text(occurrence).class(HINT)));
+
 		let name = call.name.clone();
 		return Some(same_on(
 			others
@@ -7386,6 +7571,7 @@ fn call_on_other_platforms(
 								format!("{}, differs from here", facts.said())
 							}
 						};
+
 						let target = latest
 							.as_ref()
 							.map(|facts| (facts.key.clone(), facts.started));
@@ -7471,20 +7657,25 @@ fn call_detail(
 		.finished
 		.zip(call.taken)
 		.map(|(finished, taken)| taken.saturating_sub(finished));
+
 	// The same total the list shows: from start to the host's answer. The
 	// app's read of the answer comes after, on its own line.
 	let total = call.finished.map(|end| end.saturating_sub(call.started));
 	let mut what = vec![("Kind", call.kind.to_owned())];
+
 	if let Some(number) = attempt {
 		what.push(("Attempt", number.to_string()));
 	}
+
 	let mut phases = vec![("Started", in_session(model, live, call.started))];
 
 	// Ran is only worth a line when something else shares the time.
 	let split = waited.is_some_and(|ms| ms > 0) || read.is_some_and(|ms| ms > 0);
+
 	if let Some(waited) = waited.filter(|ms| *ms > 0) {
 		phases.push(("Queued", format!("{waited}\u{a0}ms waiting for the host")));
 	}
+
 	if split || ran.is_none() {
 		phases.push((
 			"Ran",
@@ -7494,12 +7685,15 @@ fn call_detail(
 			),
 		));
 	}
+
 	if let Some(total) = total {
 		phases.push(("Total", format!("{total}\u{a0}ms")));
 	}
+
 	if let Some(read) = read.filter(|ms| *ms > 0) {
 		phases.push(("Read", format!("{read}\u{a0}ms after the answer")));
 	}
+
 	if call.sent.is_some() || call.back.is_some() {
 		phases.push(("Sent", call.sent.map_or_else(|| "–".to_owned(), bytes)));
 		phases.push(("Received", call.back.map_or_else(|| "–".to_owned(), bytes)));
@@ -7533,6 +7727,7 @@ fn call_detail(
 	} else if tone == Tone::Bad && call.error.is_none() {
 		body.push(callout(Tone::Bad, "The call answered with an error."));
 	}
+
 	body.push(facts(&what));
 
 	if let Some(late) = call.late {
@@ -7634,6 +7829,7 @@ fn call_detail(
 				)
 			})
 			.collect();
+
 		if !after.is_empty() {
 			body.push(section("RENDERS AFTER IT", after));
 		}
@@ -7644,6 +7840,7 @@ fn call_detail(
 			.iter()
 			.filter(|other| other.attempt.is_some() && other.name == call.name)
 			.collect();
+
 		if attempts.len() > 1 {
 			body.push(section(
 				"ATTEMPTS",
@@ -7656,6 +7853,7 @@ fn call_detail(
 							Some((error, _)) if !error.is_empty() => error.to_owned(),
 							_ => attempt.status.clone(),
 						};
+
 						View()
 							.class("min-h-7 flex-row items-center gap-3")
 							.child(Text(format!("#{number}")).class(DATA).class("w-8"))
@@ -7679,6 +7877,7 @@ fn call_detail(
 	if let Some(stamp) = stamp {
 		body.insert(0, stamp);
 	}
+
 	(title, body)
 }
 
@@ -7709,6 +7908,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 				format!("Profiling {label}: each commit's layout and apply are timed.")
 			});
 		});
+
 		// On or off, the button keeps its frame, so pressing it doesn't
 		// rebuild it and focus stays on it.
 		head.push(
@@ -7726,6 +7926,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 					style::PRIMARY_STRIP
 				})),
 		);
+
 		if on {
 			head.push(
 				View()
@@ -7791,6 +7992,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 	let slowest = costs.last().copied().unwrap_or(0).max(1);
 	let is_slow = |total: u64| median > 0 && total >= median * 2 && total >= 500;
 	let slow_count = costs.iter().filter(|total| is_slow(**total)).count();
+
 	let timed = median > 0;
 	// The bar column's width, once the list is measured.
 	#[allow(clippy::cast_precision_loss, reason = "a few hundred pixels")]
@@ -7838,6 +8040,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 				if slow {
 					label.push_str(", slow");
 				}
+
 				Some(Line::Item(Item {
 					key: format!("commit-{}", commit.seq),
 					elsewhere: None,
@@ -7937,6 +8140,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			},
 		)
 		.to_vec();
+
 		if timed {
 			facts.push(
 				// The Total column is read against it, so it stays at
@@ -7947,6 +8151,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 					.child(median_key())
 					.child(Text(format!("median {}\u{a0}ms", ms2(median))).class(DATA_QUIET)),
 			);
+
 			if slow_count > 0 {
 				let on = model
 					.filters
@@ -7961,6 +8166,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 				));
 			}
 		}
+
 		// Clear sits by the profiling toggle, so on a phone the two share
 		// the first line and the count and its filter the second.
 		let pills = filter_pills(facts);
@@ -7969,6 +8175,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			Moment::Reload(at) => *at,
 			_ => 0,
 		});
+
 		head.extend(clear_buttons(
 			Panel::Commits,
 			commits.len(),
@@ -7978,6 +8185,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			(clear_focus, restore_focus),
 		));
 		head.push(pills);
+
 		if !timed {
 			head.push(
 				Text("Profiling times each one's layout and apply.")
@@ -8087,6 +8295,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 					),
 				));
 			}
+
 			let mut body = Vec::new();
 			// Where it ranks, and its split, before the figures.
 			if this_timed && total > 0 {
@@ -8143,6 +8352,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 						),
 				);
 			}
+
 			body.push(facts(&rows));
 
 			// What happened just before it: the calls that answered in the
@@ -8167,6 +8377,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 						.min_by_key(|call| answered(call)),
 				);
 			}
+
 			// The last answer before it only counts within a second; past
 			// that, nothing it shows started this render.
 			before.retain(|call| close || answered(call).is_some_and(|ms| ms <= 1000));
@@ -8182,6 +8393,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 					Text("No call answered in the second before it.").class(style::BODY_QUIET),
 				);
 			}
+
 			body.push(section(
 				if close {
 					"JUST BEFORE IT"
@@ -8206,6 +8418,7 @@ fn commits_view(model: &Model, live: &Live) -> Element {
 			if let Some(stamp) = stamp {
 				body.insert(0, stamp);
 			}
+
 			(title, body)
 		},
 	)
@@ -8258,9 +8471,11 @@ fn commits_on_other_platforms(
 				&& other.reports(Panel::Commits)
 		})
 		.collect();
+
 	if others.is_empty() {
 		return None;
 	}
+
 	// Each fact keeps its own line-break-free piece, its dot attached, so
 	// a narrow pane breaks the line only between facts.
 	let facts_line = |pieces: Vec<String>| {
@@ -8283,9 +8498,11 @@ fn commits_on_other_platforms(
 			format!("median {}\u{a0}ms", ms2(median)),
 			plural(slow, "slow", "slow"),
 		];
+
 		if let Some((seq, _, total)) = slowest {
 			pieces.push(format!("slowest {}\u{a0}ms (#{seq})", ms2(total)));
 		}
+
 		pieces
 	};
 	// How a session's median compares with this one's: within a tenth is
@@ -8295,6 +8512,7 @@ fn commits_on_other_platforms(
 		if median == 0 || median_here == 0 {
 			return (Verdict::Absent, None);
 		}
+
 		let ratio = median as f64 / median_here as f64;
 		let words = if ratio >= 1.1 {
 			Some(format!("{ratio:.1}× slower"))
@@ -8305,6 +8523,7 @@ fn commits_on_other_platforms(
 		} else {
 			None
 		};
+
 		match words {
 			Some(words) => (Verdict::Differs, Some(words)),
 			None => (Verdict::Same, None),
@@ -8339,6 +8558,7 @@ fn commits_on_other_platforms(
 			Some((shared.join(", "), facts_line(shared))),
 		));
 	}
+
 	let rows = others.into_iter().map(|other| {
 		let (median, slow, slowest) = figures(other);
 		let label = other.label();
@@ -8347,6 +8567,7 @@ fn commits_on_other_platforms(
 		} else {
 			"no timed commits".to_owned()
 		};
+
 		let (verdict, words) = compare(median, slow);
 		let differs = verdict == Verdict::Differs;
 		let mut row = Pressable(format!(
@@ -8375,6 +8596,7 @@ fn commits_on_other_platforms(
 				),
 				_ => Text("same").class(DATA_QUIET).class("shrink-0"),
 			});
+
 		row = row
 			.child(line.child(line_icon(ARROW, "", "h-3 w-3 text-[var(--dt-quiet)]")))
 			// Only a difference spends a second line, as in the other
@@ -8426,6 +8648,7 @@ fn ordinal(rank: usize) -> String {
 		(3, _) => "rd",
 		_ => "th",
 	};
+
 	format!("{rank}{suffix}")
 }
 
@@ -8534,11 +8757,13 @@ enum Part {
 /// button in the section's title strip, which never sits over the value.
 fn json_section(model: &Model, title: &str, name: &str, json: &serde_json::Value) -> Element {
 	let text = serde_json::to_string_pretty(json).unwrap_or_default();
+
 	let size = match json {
 		serde_json::Value::Array(items) => format!("{} · ", plural(items.len(), "item", "items")),
 		serde_json::Value::Object(map) => format!("{} · ", plural(map.len(), "key", "keys")),
 		_ => String::new(),
 	};
+
 	let size = format!(
 		"{size}{}",
 		bytes(serde_json::to_string(json).map_or(0, |json| json.len() as u64))
@@ -8584,6 +8809,7 @@ fn json_view(model: &Model, name: &str, json: &serde_json::Value) -> Element {
 	} else {
 		lines.len().saturating_sub(MAX_JSON_LINES)
 	};
+
 	let shown = lines.len() - more;
 	let whole = name.to_owned();
 
@@ -8649,6 +8875,7 @@ fn json_view(model: &Model, name: &str, json: &serde_json::Value) -> Element {
 						}
 						None => rest,
 					};
+
 					View()
 						.class("min-w-0 shrink flex-row")
 						.children(key.map(|key| {
@@ -8750,6 +8977,7 @@ fn capped(parts: Vec<(Part, String)>, limit: usize) -> Vec<(Part, String)> {
 				part,
 				format!("{}…", text.chars().take(room).collect::<String>()),
 			));
+
 			return kept;
 		}
 
@@ -8777,6 +9005,7 @@ fn json_lines(
 	lines: &mut Vec<JsonLine>,
 ) {
 	let mut parts = Vec::new();
+
 	let key = match label {
 		Label::Key(key) => Some(key),
 		Label::Top | Label::Index(_) => None,
@@ -8834,6 +9063,7 @@ fn json_lines(
 				});
 			}
 		}
+
 		serde_json::Value::Object(map) if !map.is_empty() && !fits => {
 			let is_open = open(path, indent);
 			if is_open {
@@ -8867,16 +9097,19 @@ fn json_lines(
 				});
 			}
 		}
+
 		serde_json::Value::Array(items) if !items.is_empty() => {
 			parts.extend(spaced);
 			parts.push((Part::Mark, comma.to_owned()));
 			lines.push(line(parts));
 		}
+
 		serde_json::Value::Object(map) if !map.is_empty() => {
 			parts.extend(spaced);
 			parts.push((Part::Mark, comma.to_owned()));
 			lines.push(line(parts));
 		}
+
 		serde_json::Value::String(_) => {
 			parts.push((Part::Text, format!("{inline}{comma}")));
 			lines.push(line(parts));
@@ -8906,24 +9139,30 @@ fn inline_parts(value: &serde_json::Value, parts: &mut Vec<(Part, String)>) {
 				if index > 0 {
 					parts.push((Part::Mark, ", ".to_owned()));
 				}
+
 				inline_parts(item, parts);
 			}
+
 			parts.push((Part::Mark, "]".to_owned()));
 		}
+
 		serde_json::Value::Object(map) if !map.is_empty() => {
 			parts.push((Part::Mark, "{ ".to_owned()));
 			for (index, (name, item)) in map.iter().enumerate() {
 				if index > 0 {
 					parts.push((Part::Mark, ", ".to_owned()));
 				}
+
 				parts.push((
 					Part::Key,
 					format!("{}: ", serde_json::Value::from(name.as_str())),
 				));
 				inline_parts(item, parts);
 			}
+
 			parts.push((Part::Mark, " }".to_owned()));
 		}
+
 		serde_json::Value::String(_) => {
 			parts.push((Part::Text, value.to_string()));
 		}
@@ -8982,9 +9221,11 @@ fn json_editor(
 				EventOutcome::Unhandled
 			}
 		});
+
 	if invalid.is_some() {
 		field = field.aria_described_by([JSON_ERROR.to_owned()]);
 	}
+
 	View()
 		.class("gap-2")
 		.child(field)
@@ -9066,6 +9307,7 @@ fn drawn(strokes: &str, fill: &str, width: f32, class: &str) -> Element {
 		.class("shrink-0")
 		.class(class)
 		.aria_hidden(true);
+
 	for part in strokes.split('|').filter(|part| !part.is_empty()) {
 		if let (Ok(data), Ok(stroke)) = (
 			PathData::parse(part),
@@ -9074,11 +9316,13 @@ fn drawn(strokes: &str, fill: &str, width: f32, class: &str) -> Element {
 			vector = vector.path(VectorPath::new(data).stroke(stroke.round()));
 		}
 	}
+
 	for part in fill.split('|').filter(|part| !part.is_empty()) {
 		if let Ok(data) = PathData::parse(part) {
 			vector = vector.path(VectorPath::new(data).fill(Paint::CurrentColor));
 		}
 	}
+
 	vector
 }
 
@@ -9116,6 +9360,7 @@ fn icon(tone: Tone) -> Element {
 /// A state's icon in another colour: paper, on a pressed pill's ink.
 fn icon_in(tone: Tone, colour: &str) -> Element {
 	let class = format!("h-3 w-3 {colour}");
+
 	match tone {
 		Tone::Good => drawn("M4.5 12.5l5 5L19.5 7", "", 3.5, &class),
 		Tone::Warn => drawn("M12 4v8.5|M12 19.75v.01", "", 3.5, &class),
@@ -9167,9 +9412,11 @@ fn tag(status: &str, text: String) -> Element {
 /// case.
 fn eyebrow(text: &str) -> Element {
 	let mut spoken = text.to_lowercase();
+
 	if let Some(first) = spoken.get(..1) {
 		spoken.replace_range(..1, &first.to_uppercase());
 	}
+
 	Heading(3, text.to_owned())
 		.class(EYEBROW)
 		.accessibility_label(spoken)
@@ -9206,18 +9453,22 @@ fn facts(rows: &[(&str, String)]) -> Element {
 fn breakable(text: &str) -> String {
 	let mut out = String::with_capacity(text.len() + 8);
 	let mut chars = text.chars().peekable();
+
 	while let Some(char) = chars.next() {
 		out.push(char);
+
 		let seam = match char {
 			'/' => true,
 			':' => chars.peek() != Some(&':') && out.ends_with("::"),
 			'.' => chars.peek().is_some_and(|next| next.is_alphabetic()),
 			_ => false,
 		};
+
 		if seam {
 			out.push('\u{200B}');
 		}
 	}
+
 	out
 }
 
@@ -9364,6 +9615,7 @@ fn fit_words(text: &str, limit: usize) -> Option<String> {
 	if text.chars().count() <= limit + 1 {
 		return Some(text.to_owned());
 	}
+
 	let short: String = text.chars().take(limit).collect();
 	// A word that ends right at the limit is kept whole.
 	let ends_word = text
@@ -9375,6 +9627,7 @@ fn fit_words(text: &str, limit: usize) -> Option<String> {
 	} else {
 		short.rfind(' ')?
 	};
+
 	let kept = short[..cut]
 		.trim_end_matches(|character: char| {
 			character.is_whitespace() || matches!(character, ',' | '.' | ';' | ':' | '·' | '-')
@@ -9388,16 +9641,21 @@ fn fit_words(text: &str, limit: usize) -> Option<String> {
 /// "…light on the tiles". `None` when the start already shows it.
 fn around_match(text: &str, search: &str, limit: usize) -> Option<String> {
 	let lower = text.to_lowercase();
+
 	if lower.len() != text.len() || search.is_empty() {
 		return None;
 	}
+
 	let at = lower.find(search)?;
 	let end = text[..at + search.len()].chars().count();
+
 	if end <= limit || limit < search.chars().count() + 2 {
 		return None;
 	}
+
 	// Start on a word, leaving room for the leading ellipsis.
 	let from_char = end + 1 - limit;
+
 	let from = text
 		.char_indices()
 		.nth(from_char)
@@ -9416,11 +9674,13 @@ fn shorten(text: &str, limit: usize) -> String {
 	if text.chars().count() <= limit {
 		return text.to_owned();
 	}
+
 	// At a word where one ends past halfway; otherwise at the limit, never
 	// leaving a space or a stop before the ellipsis.
 	if let Some(words) = fit_words(text, limit).filter(|words| words.chars().count() * 2 > limit) {
 		return words;
 	}
+
 	let short: String = text.chars().take(limit).collect();
 	let kept = short.trim_end_matches(|character: char| {
 		character.is_whitespace() || matches!(character, ',' | '.' | ';' | ':' | '·' | '-')

@@ -35,6 +35,7 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// A Huddle server on a free localhost port, with its job workers polling
 /// quickly so a test never waits on the production cadence.
 struct Server {
+	db: leptoskit_db::Db,
 	huddle: Option<huddle_server::Huddle>,
 	base: String,
 	serving: tokio::task::JoinHandle<()>,
@@ -64,6 +65,7 @@ impl Server {
 				.unwrap();
 		});
 		Self {
+			db,
 			huddle: Some(huddle),
 			base,
 			serving,
@@ -453,6 +455,75 @@ async fn the_sidebar_history_members_and_read_markers_follow_the_rules() {
 		0
 	);
 
+	server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_and_unread_counts_survive_a_clock_that_falls_behind() {
+	let _serial = SERIAL.lock().await;
+	let server = Server::start(None).await;
+	let ada = server.sign_in("ada@huddle.test").await;
+	let grace = server.sign_in("grace@huddle.test").await;
+	let channel = general(&ada).await;
+	let db = server
+		.db
+		.system("seed read markers and messages ahead of the clock");
+	let ahead = leptoskit_db::now() + Duration::from_secs(3600);
+	huddle_db::Membership::update()
+		.set(|member| member.last_read_at, ahead)
+		.run(&db)
+		.await
+		.unwrap();
+
+	for key in ["first", "second"] {
+		grace
+			.ok(
+				"send_message",
+				json!({ "channel": channel, "body": key, "client_key": key }),
+			)
+			.await;
+	}
+
+	let page = ada
+		.ok("messages", json!({ "channel": channel, "limit": 2 }))
+		.await;
+	assert_eq!(page[0]["body"], "first");
+	assert_eq!(page[1]["body"], "second");
+	assert_ne!(page[0]["sent_at"], page[1]["sent_at"]);
+	assert_eq!(ada.ok("channels", json!({})).await[0]["unread"], 2);
+	ada.ok("read_channel", json!({ "channel": channel })).await;
+	assert_eq!(ada.ok("channels", json!({})).await[0]["unread"], 0);
+
+	// Older databases can have two messages at exactly the same instant.
+	let tied = ahead + Duration::from_secs(60);
+	huddle_db::Message::update()
+		.set(|message| message.created_at, tied)
+		.run(&db)
+		.await
+		.unwrap();
+	let latest = ada
+		.ok("messages", json!({ "channel": channel, "limit": 1 }))
+		.await;
+	let older = ada
+		.ok(
+			"messages",
+			json!({ "channel": channel, "limit": 1, "before": latest[0]["id"] }),
+		)
+		.await;
+	assert_eq!(older.as_array().unwrap().len(), 1);
+	assert!(older[0]["id"].as_str().unwrap() < latest[0]["id"].as_str().unwrap());
+
+	grace
+		.ok(
+			"send_message",
+			json!({ "channel": channel, "body": "third", "client_key": "third" }),
+		)
+		.await;
+	let newest = ada
+		.ok("messages", json!({ "channel": channel, "limit": 1 }))
+		.await;
+	assert_eq!(newest[0]["body"], "third");
+	assert_ne!(newest[0]["sent_at"], tied.to_rfc3339());
 	server.stop().await;
 }
 

@@ -151,6 +151,7 @@ pub async fn a_postgres_app_gets_a_database(app: &App) {
 	app.call("deploy", service, shop.as_ana())
 		.await
 		.refused(400, "service_database_unavailable");
+
 	assert_eq!(summary(&shop, "production").await, Value::Null);
 
 	let first = build(&shop, "production", b"first").await;
@@ -190,6 +191,7 @@ pub async fn a_postgres_app_gets_a_database(app: &App) {
 		json!({ "namespace": "leptoskit-postgres", "port": 5432 })
 	);
 	let secrets = release["secrets"].as_object().expect("secrets");
+
 	assert_eq!(secrets.len(), 1, "{:?}", secrets.keys());
 	let url = secrets["DATABASE_URL"].as_str().expect("an address");
 	let password = password(url, &name, 5432);
@@ -357,6 +359,7 @@ pub async fn a_rollback_finds_its_database_where_it_is_now(app: &App) {
 		6432,
 	);
 	assert_eq!(now, was);
+
 	shop.cluster.finish(&release, applied()).await.expect(200);
 
 	// A release built before the server moved has the old door in its
@@ -438,6 +441,7 @@ pub async fn a_deleted_environment_takes_its_database(app: &App) {
 	app.call("delete_environment", delete, shop.as_ana())
 		.await
 		.expect(200);
+
 	let destroy = shop.cluster.take().await;
 	assert_eq!(destroy["input"]["kind"], "destroy_environment");
 	assert_eq!(destroy["input"]["database"], name);
@@ -631,6 +635,7 @@ pub async fn a_shared_database_routes_through_the_pooler_and_carries_its_quota(a
 		input["spec"]["processes"][0]["env"]["LEPTOSKIT_DB_MAX_CONNECTIONS"],
 		"8"
 	);
+
 	let url = release["secrets"]["DATABASE_URL"]
 		.as_str()
 		.expect("DATABASE_URL");
@@ -699,6 +704,7 @@ pub async fn a_dedicated_database_is_planned_leased_and_removed_with_its_namespa
 		input["spec"]["processes"][0]["env"]["LEPTOSKIT_DB_MAX_CONNECTIONS"],
 		"40"
 	);
+
 	assert_eq!(
 		input["spec"]["database"],
 		json!({
@@ -838,6 +844,7 @@ pub async fn a_database_tier_change_is_refused_and_leaves_nothing_behind(app: &A
 	assert_eq!(release["input"]["database"]["size"], "m");
 	assert_eq!(release["input"]["database"]["dedicated"], true);
 	shop.cluster.finish(&release, applied()).await.expect(200);
+
 	assert_eq!(summary(&shop, "canary").await["size"], "m");
 
 	// Backups are a shared-Postgres feature: the job would carry no shard,
@@ -915,6 +922,7 @@ pub async fn a_database_tier_change_is_refused_and_leaves_nothing_behind(app: &A
 		.expect(200);
 	let release = shop.cluster.take().await;
 	assert_eq!(release["input"]["database"]["name"], shared.as_str());
+
 	assert_eq!(release["input"]["database"]["size"], "shared");
 	assert_eq!(release["input"]["database"]["backups"], "continuous");
 	shop.cluster.finish(&release, applied()).await.expect(200);

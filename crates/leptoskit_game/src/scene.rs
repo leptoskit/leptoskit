@@ -16,16 +16,21 @@ pub(crate) fn to_scene(list: &DrawList, width: u32, height: u32) -> Scene {
 		Rect::new(0.0, 0.0, width as f32, height as f32),
 		color(list.sky),
 	);
+
 	for quad in &list.quads {
 		let mut path = Path::new().move_to(quad.points[0].0, quad.points[0].1);
+
 		for point in &quad.points[1..] {
 			path = path.line_to(point.0, point.1);
 		}
+
 		scene = scene.fill_path(path.close(), FillRule::NonZero, color(quad.color));
 	}
+
 	for rect in &list.rects {
 		scene = scene.fill_rect(rect_of(rect), color(rect.color));
 	}
+
 	for run in &list.glyphs {
 		let size = (run.scale * 8.0).max(8.0);
 		scene = scene.draw_text(
@@ -34,6 +39,7 @@ pub(crate) fn to_scene(list: &DrawList, width: u32, height: u32) -> Scene {
 			TextStyle::new(size, color(run.color)),
 		);
 	}
+
 	scene
 }
 
@@ -64,6 +70,7 @@ impl GpuPainter {
 		if self.missed {
 			return Err("no GPU adapter is available".to_owned());
 		}
+
 		if self.renderer.is_none() {
 			let gpu = leptoskit_canvas::leptoskit_gpu::GpuHub::global()
 				.device(None)
@@ -76,6 +83,7 @@ impl GpuPainter {
 				leptoskit_canvas::wgpu::TextureFormat::Rgba8Unorm,
 			));
 		}
+
 		let Some(renderer) = self.renderer.as_mut() else {
 			return Err("the renderer was not installed".to_owned());
 		};
@@ -161,6 +169,7 @@ mod tests {
 			8,
 			4,
 		);
+
 		match paint_gpu(&scene, 8, 4) {
 			Ok(pixels) => assert_eq!(pixels.len(), 8 * 4 * 4),
 			Err(error) => assert_ne!(error.len(), 0),

@@ -56,6 +56,7 @@ fn find_node_by_text(
 		if surface.kind(id) == kind && surface.props(id).text.as_deref() == Some(text) {
 			return Some(id);
 		}
+
 		stack.extend(surface.children(id).iter().rev().copied());
 	}
 
@@ -66,6 +67,7 @@ fn collect_tree_texts(node: &TreeNode, out: &mut Vec<String>) {
 	if let Some(text) = &node.text {
 		out.push(text.clone());
 	}
+
 	for child in &node.children {
 		collect_tree_texts(child, out);
 	}
@@ -150,6 +152,7 @@ fn compiled_guest_record_encode_decode_and_replay_reproduces_panic() {
 		} => (*step, panic.clone()),
 		other => panic!("expected Trap with GuestPanic, got {other:?}"),
 	};
+
 	assert!(
 		recorded_panic
 			.message
@@ -194,6 +197,7 @@ fn compiled_guest_record_encode_decode_and_replay_reproduces_panic() {
 
 	// Headless replay must reproduce the exact panic at the exact same step.
 	let report = replay(&decoded, &wasm).expect("replay should succeed");
+
 	match report.outcome {
 		ReplayOutcome::Reproduced { step, outcome } => {
 			assert_eq!(step, recorded_step);
@@ -237,18 +241,22 @@ fn replay_reports_diverged_when_plugin_reply_or_clock_is_altered() {
 	//    adjusted result_len + take_result so the guest receives `safe` and
 	//    commits a non-crashing tree instead of panicking).
 	let mut altered_reply = trace.clone();
+
 	for entry in &mut altered_reply.tape {
 		match &mut entry.input {
 			Input::PluginResultLen { result, .. } if *result == 7 => {
 				*result = 4;
 			}
+
 			Input::PluginTakeResult { result, bytes, .. } if *result == 7 => {
 				*result = 4;
 				*bytes = b"safe".to_vec();
 			}
+
 			_ => {}
 		}
 	}
+
 	let reply_report = replay(&altered_reply, &wasm).expect("replay runs until divergence");
 	assert!(
 		matches!(reply_report.outcome, ReplayOutcome::Diverged { step, .. } if step > 0),
@@ -399,6 +407,7 @@ fn recording_respects_redaction_policy_and_truncation_cap() {
 	)
 	.expect("change password");
 	let plain_trace = host.take_trace().expect("plain trace");
+
 	let plain_payloads: Vec<String> = plain_trace
 		.tape
 		.iter()
@@ -431,6 +440,7 @@ fn recording_respects_redaction_policy_and_truncation_cap() {
 		},
 	)
 	.expect("change text");
+
 	host.dispatch(
 		children[1],
 		&NativeEvent::Change {
@@ -464,11 +474,14 @@ fn recording_respects_redaction_policy_and_truncation_cap() {
 	capped.max_bytes = 128;
 	host.start_recording(capped);
 	host.start(320.0, 480.0).expect("start");
+
 	for _ in 0..10 {
 		host.dispatch_wire(2, EventKind::Press, None)
 			.expect("press");
 	}
+
 	let truncated = host.take_trace().expect("truncated trace");
+
 	assert!(truncated.truncated);
 	assert!(matches!(
 		replay(&truncated, wasm),
@@ -521,13 +534,16 @@ fn timers_record_and_replay_without_real_timer_wait() {
 
 	let deadline = Instant::now() + Duration::from_secs(2);
 	let mut woke = false;
+
 	while Instant::now() < deadline {
 		if host.pump_timers().expect("pump timers") {
 			woke = true;
 			break;
 		}
+
 		std::thread::sleep(Duration::from_millis(2));
 	}
+
 	assert!(woke, "timer should wake guest");
 
 	let trace = host.take_trace().expect("timer trace");
@@ -566,6 +582,7 @@ fn boundary_exports_dark_mode_system_back_and_replace_guest_are_recorded() {
 	host.set_dark_mode(true);
 	host.set_viewport(500.0, 900.0);
 	assert_eq!(host.system_back().expect("back"), EventOutcome::Handled);
+
 	host.replace_guest(wasm).expect("replace");
 	assert!(host.is_recording(), "recording must survive replace_guest");
 
@@ -603,17 +620,20 @@ fn enforcement_every_data_returning_import_is_recorded() {
 
 	let mut discovered = BTreeSet::new();
 	let mut rest = guest_rs.as_str();
+
 	while let Some(pos) = rest.find("linker.func_wrap(") {
 		rest = &rest[pos + "linker.func_wrap(".len()..];
 		// Extract the first two comma-separated arguments (module, name).
 		let mut parts = rest.splitn(3, ',');
 		let module_expr = parts.next().unwrap().trim();
 		let name_expr = parts.next().unwrap().trim();
+
 		let module = match module_expr {
 			"\"leptoskit\"" => "leptoskit",
 			"module" => "leptoskit_plugins_v1",
 			other => panic!("unrecognized linker.func_wrap module expression: {other}"),
 		};
+
 		let name = name_expr.trim_matches('"');
 		discovered.insert(format!("{module}::{name}"));
 	}

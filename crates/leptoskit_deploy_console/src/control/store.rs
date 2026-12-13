@@ -40,13 +40,16 @@ fn checksum(sql: &str) -> String {
 /// the same contract the journal itself checks.
 fn migration_fingerprint(migrations: &[(u32, &str, &str)]) -> String {
 	let mut hasher = sha2::Sha256::new();
+
 	for (version, up, down) in migrations {
 		hasher.update(version.to_le_bytes());
+
 		for sql in [up, down] {
 			hasher.update((sql.len() as u64).to_le_bytes());
 			hasher.update(sql.as_bytes());
 		}
 	}
+
 	format!("{:x}", hasher.finalize())
 }
 
@@ -106,6 +109,7 @@ impl Store {
 		}
 		drop(options.open(path)?);
 		let mut db = rusqlite::Connection::open(path)?;
+
 		#[cfg(unix)]
 		{
 			use std::os::unix::fs::PermissionsExt as _;
@@ -133,6 +137,7 @@ impl Store {
 			applied.len() <= MIGRATIONS.len(),
 			"unsupported or modified management database migration"
 		);
+
 		for (index, expected) in checksums.iter().enumerate().take(applied.len()) {
 			ensure!(
 				applied[index] == *expected,
@@ -279,15 +284,18 @@ impl Store {
 				}
 				other => EnqueueError::Storage(other.into()),
 			})?;
+
 		if revision as u64 != intent.expected_revision {
 			return Err(EnqueueError::Rejected(Rejection::RevisionConflict));
 		}
+
 		let busy: bool = tx.query_row(
 			"SELECT EXISTS(SELECT 1 FROM operations WHERE project=?1 AND phase IN \
 			 ('queued','running'))",
 			[project],
 			|r| r.get(0),
 		)?;
+
 		if busy {
 			return Err(EnqueueError::Rejected(Rejection::OperationInProgress));
 		}
@@ -301,15 +309,18 @@ impl Store {
 					|r| Ok((r.get(0)?, r.get(1)?)),
 				)
 				.optional()?;
+
 			if plan != Some((plan_id.clone(), "succeeded".into())) {
 				return Err(EnqueueError::Rejected(Rejection::PlanIsNotCurrent));
 			}
+
 			let used: bool = tx.query_row(
 				"SELECT EXISTS(SELECT 1 FROM operations WHERE project=?1 AND \
 				 json_extract(request,'$.action.plan_id')=?2)",
 				params![project, plan_id],
 				|r| r.get(0),
 			)?;
+
 			if used {
 				return Err(EnqueueError::Rejected(Rejection::PlanAlreadyConsumed));
 			}
@@ -444,9 +455,11 @@ impl Store {
 			"UPDATE operations SET message=?1,updated=?2 WHERE id=?3 AND phase='running'",
 			params![message, now() as i64, id],
 		)?;
+
 		if changed == 0 {
 			return Ok(None);
 		}
+
 		let latest: Option<(i64, String, String, i64)> = db
 			.query_row(
 				"SELECT sequence,phase,message,created FROM operation_events WHERE operation=?1 \
@@ -816,9 +829,11 @@ impl Store {
 		self.backup(backup)?;
 		let mut db = self.db()?;
 		let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+
 		for (_, _, down) in MIGRATIONS.iter().rev() {
 			tx.execute_batch(down)?;
 		}
+
 		tx.execute("DELETE FROM _lk_migrations", [])?;
 		tx.commit()?;
 		Ok(())

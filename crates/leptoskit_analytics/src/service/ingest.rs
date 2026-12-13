@@ -206,6 +206,7 @@ impl Ingest {
 		let rate_limited = self.limiter.as_ref().map_or(0, |limiter| {
 			limiter.admit(&mut accepted.rows, std::time::Instant::now())
 		});
+
 		if rate_limited > 0 {
 			warnings.push(Warning {
 				reason: "rate_limited".into(),
@@ -213,6 +214,7 @@ impl Ingest {
 				detail: "a distinct id sent more than its rate limit".into(),
 			});
 		}
+
 		if !accepted.refused.is_empty() {
 			warnings.push(Warning {
 				reason: "invalid".into(),
@@ -220,6 +222,7 @@ impl Ingest {
 				detail: accepted.refused[0].reason.clone(),
 			});
 		}
+
 		if accepted.clamped > 0 {
 			warnings.push(Warning {
 				reason: "clock_clamped".into(),
@@ -227,9 +230,11 @@ impl Ingest {
 				detail: "the client's clock was more than 23 hours ahead".into(),
 			});
 		}
+
 		if accepted.rows.is_empty() && warnings.is_empty() {
 			return Ok(Committed::default());
 		}
+
 		let finish = |committed: Committed| Committed {
 			rate_limited,
 			..committed
@@ -237,6 +242,7 @@ impl Ingest {
 
 		let rows = u32::try_from(accepted.rows.len().max(1)).unwrap_or(u32::MAX);
 		let bytes = u32::try_from(accepted.bytes().div_ceil(BYTE_UNIT).max(1)).unwrap_or(u32::MAX);
+
 		if rows as usize > self.config.queue_rows
 			|| bytes as usize > self.config.queue_bytes.div_ceil(BYTE_UNIT)
 		{
@@ -271,6 +277,7 @@ impl Ingest {
 				..Committed::default()
 			}));
 		}
+
 		match wait.await {
 			Ok(Ok(committed)) => Ok(finish(committed)),
 			Ok(Err(error)) => Err(IngestError::Database(error)),
@@ -293,10 +300,12 @@ async fn write_batches(
 	// The last `ingest_ticks` bump: the writer is one task per process, so
 	// its own memory is the clock the refresh window needs.
 	let mut last_tick: Option<Timestamp> = None;
+
 	while let Some(first) = receiver.recv().await {
 		let mut rows = first.rows.len();
 		let mut submissions = vec![first];
 		let deadline = Instant::now() + config.batch_wait;
+
 		while rows < config.batch_rows {
 			match tokio::time::timeout_at(deadline, receiver.recv()).await {
 				Ok(Some(submission)) => {
@@ -317,6 +326,7 @@ async fn write_batches(
 						now - last
 							>= chrono::TimeDelta::seconds(config.refresh_seconds.max(1) as i64)
 					});
+
 					if due {
 						bump_tick(&db, now, i64::from(stored_total)).await;
 						last_tick = Some(now);
@@ -342,6 +352,7 @@ async fn write_batches(
 /// logged and dropped rather than fail the commit that already happened.
 async fn bump_tick(db: &Db, at: Timestamp, events: i64) {
 	let dialect = db.dialect();
+
 	let statement = match dialect {
 		Dialect::Postgres => Statement::new(
 			"INSERT INTO \"ingest_ticks\" (\"id\", \"at\", \"events\") VALUES ($1, $2, $3) ON \
@@ -356,7 +367,9 @@ async fn bump_tick(db: &Db, at: Timestamp, events: i64) {
 			vec![Value::Int(1), Value::Timestamp(at), Value::Int(events)],
 		),
 	};
+
 	let result = db.execute(statement).await;
+
 	if let Err(error) = result {
 		eprintln!("bumping ingest_ticks failed: {error}");
 	}
@@ -379,6 +392,7 @@ async fn write<'a>(
 	let tx = db.begin().await.map_err(|error| error.to_string())?;
 
 	let mut contexts: Vec<&ContextRow> = Vec::new();
+
 	for context in submissions
 		.iter()
 		.flat_map(|submission| &submission.contexts)
@@ -388,8 +402,10 @@ async fn write<'a>(
 		}
 	}
 	let now = submissions[0].received_at;
+
 	for chunk in contexts.chunks(ROWS_PER_STATEMENT) {
 		let mut statement = Insert::new(dialect, "contexts", &["id", "properties", "first_seen"]);
+
 		for context in chunk {
 			statement.row(vec![
 				Value::Int(context.id),
@@ -397,6 +413,7 @@ async fn write<'a>(
 				Value::Timestamp(now),
 			]);
 		}
+
 		tx.execute(statement.on_conflict_do_nothing("id"))
 			.await
 			.map_err(|error| error.to_string())?;
@@ -427,16 +444,19 @@ async fn write<'a>(
 		Dialect::Postgres => "GREATEST",
 		Dialect::Sqlite => "MAX",
 	};
+
 	let least = match dialect {
 		Dialect::Postgres => "LEAST",
 		Dialect::Sqlite => "MIN",
 	};
+
 	for chunk in volumes.chunks(ROWS_PER_STATEMENT) {
 		let mut statement = Insert::new(
 			dialect,
 			"event_definitions",
 			&["name", "first_seen", "last_seen", "volume"],
 		);
+
 		for (name, volume, first, last) in chunk {
 			statement.row(vec![
 				Value::Text(name.clone()),
@@ -445,6 +465,7 @@ async fn write<'a>(
 				Value::Int(*volume),
 			]);
 		}
+
 		let mut statement = statement.finish();
 		let _ = write!(
 			statement.sql,
@@ -465,6 +486,7 @@ async fn write<'a>(
 			"ingestion_warnings",
 			&["id", "at", "reason", "count", "detail"],
 		);
+
 		for warning in chunk {
 			let mut detail = warning.detail.clone();
 			truncate(&mut detail, 400);
@@ -476,6 +498,7 @@ async fn write<'a>(
 				Value::Text(detail),
 			]);
 		}
+
 		tx.execute(statement.finish())
 			.await
 			.map_err(|error| error.to_string())?;
@@ -506,12 +529,15 @@ async fn insert_events<'a>(
 	// Where a uuid sits, so the rows `RETURNING` confirms map back to the
 	// batch's own rows.
 	let mut row_by_uuid: HashMap<Uuid, (usize, usize)> = HashMap::new();
+
 	for (index, submission) in submissions.iter().enumerate() {
 		for (row_index, row) in submission.rows.iter().enumerate() {
 			row_by_uuid.entry(row.uuid).or_insert((index, row_index));
 		}
 	}
+
 	let mut inserted: Vec<&Row> = Vec::new();
+
 	for (index, submission) in submissions.iter().enumerate() {
 		for chunk in submission.rows.chunks(ROWS_PER_STATEMENT) {
 			let mut statement = Insert::new(
@@ -530,6 +556,7 @@ async fn insert_events<'a>(
 					"source",
 				],
 			);
+
 			for row in chunk {
 				statement.row(vec![
 					Value::Uuid(row.uuid),
@@ -544,6 +571,7 @@ async fn insert_events<'a>(
 					Value::Int(row.source as i64),
 				]);
 			}
+
 			let mut statement = statement.on_conflict_do_nothing("uuid");
 			statement.sql.push_str(" RETURNING \"uuid\"");
 			let written = tx
@@ -553,6 +581,7 @@ async fn insert_events<'a>(
 			let stored = written.len();
 			committed[index].stored += stored as u32;
 			committed[index].duplicates += (chunk.len() - stored) as u32;
+
 			for row in written {
 				let Some(uuid) = row.first().and_then(uuid_of) else {
 					continue;
@@ -562,6 +591,7 @@ async fn insert_events<'a>(
 				};
 				let row = &submissions[*submission_index].rows[*row_index];
 				inserted.push(row);
+
 				match volumes.iter_mut().find(|volume| volume.0 == row.name) {
 					Some(volume) => {
 						volume.1 += 1;
@@ -573,6 +603,7 @@ async fn insert_events<'a>(
 			}
 		}
 	}
+
 	Ok((committed, inserted, volumes))
 }
 
@@ -589,10 +620,12 @@ async fn fill_person_ids(
 		.zip(person_ids)
 		.filter_map(|(row, person)| person.map(|person| (row.uuid, person)))
 		.collect();
+
 	for chunk in known.chunks(100) {
 		let mut sql = String::from("UPDATE \"events\" SET \"person_id\" = CASE ");
 		let mut args = Vec::with_capacity(chunk.len() * 2);
 		let mut uuids = Vec::with_capacity(chunk.len());
+
 		for (uuid, person) in chunk {
 			let _ = write!(
 				sql,
@@ -604,6 +637,7 @@ async fn fill_person_ids(
 			args.push(Value::Uuid(*person));
 			uuids.push(persons::placeholder(dialect, args.len() - 1));
 		}
+
 		let _ = write!(
 			sql,
 			"ELSE \"person_id\" END WHERE \"uuid\" IN ({})",
@@ -613,6 +647,7 @@ async fn fill_person_ids(
 			.await
 			.map_err(|error| error.to_string())?;
 	}
+
 	Ok(())
 }
 
@@ -628,9 +663,11 @@ fn uuid_of(value: &Value) -> Option<Uuid> {
 fn truncate(text: &mut String, max: usize) {
 	if text.len() > max {
 		let mut end = max;
+
 		while !text.is_char_boundary(end) {
 			end -= 1;
 		}
+
 		text.truncate(end);
 	}
 }
@@ -662,18 +699,23 @@ impl Insert {
 		if self.rows > 0 {
 			self.sql.push_str(", ");
 		}
+
 		self.sql.push('(');
+
 		for (index, value) in values.into_iter().enumerate() {
 			if index > 0 {
 				self.sql.push_str(", ");
 			}
+
 			self.args.push(value);
 			let number = self.args.len();
+
 			let _ = match self.dialect {
 				Dialect::Postgres => write!(self.sql, "${number}"),
 				Dialect::Sqlite => write!(self.sql, "?{number}"),
 			};
 		}
+
 		self.sql.push(')');
 		self.rows += 1;
 	}

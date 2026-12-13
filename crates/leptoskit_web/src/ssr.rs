@@ -87,9 +87,11 @@ pub fn write_element_html(out: &mut String, element: &Element) {
 pub fn render_element_to_string(element: Element) -> String {
 	let compiled = compile_element(element);
 	let mut out = String::new();
+
 	if !compiled.stylesheet.is_empty() {
 		let _ = write!(out, "<style data-lk-styles>{}</style>", compiled.stylesheet);
 	}
+
 	write_vnode_html(&mut out, &compiled.root);
 	out
 }
@@ -113,6 +115,7 @@ pub fn render_to_string(view: impl FnOnce() -> HtmlNode) -> String {
 		for sheet in stylesheets {
 			let _ = write!(out, "<style data-lk-styles>{sheet}</style>");
 		}
+
 		write_vnode_html(&mut out, &vnode);
 		out
 	});
@@ -190,14 +193,17 @@ where
 				if shared.pending_async_tasks() > 0 {
 					shared.wait_idle().await;
 				}
+
 				if suspense.pending_untracked() > 0 {
 					suspense.wait_all().await;
 				}
+
 				if shared.pending_async_tasks() == 0 && suspense.pending_untracked() == 0 {
 					break;
 				}
 			}
 		};
+
 		let settled = tokio::time::timeout(options.timeout, wait_fut)
 			.await
 			.is_ok();
@@ -239,56 +245,69 @@ fn assemble_document(
 	html.push_str("<!DOCTYPE html><html lang=\"");
 	write_escaped_attr(&mut html, &options.shell.lang);
 	html.push('"');
+
 	for (name, value) in meta.html_attrs() {
 		if name == "lang" {
 			continue;
 		}
+
 		html.push(' ');
 		html.push_str(&name);
 		html.push_str("=\"");
 		write_escaped_attr(&mut html, &value);
 		html.push('"');
 	}
+
 	html.push_str("><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
 	meta.write_head_tags(&mut html);
 
 	if !stylesheets.is_empty() {
 		html.push_str("<style data-lk-styles");
+
 		if let Some(nonce) = &options.shell.csp_nonce {
 			html.push_str(" nonce=\"");
 			write_escaped_attr(&mut html, nonce);
 			html.push('"');
 		}
+
 		html.push('>');
+
 		for sheet in stylesheets {
 			html.push_str(&sheet);
 		}
+
 		html.push_str("</style>");
 	}
 
 	options.shell.hydration_scripts().write_html(&mut html);
 	html.push_str("</head><body");
+
 	if let Some(body_class) = meta.body_class() {
 		html.push_str(" class=\"");
 		write_escaped_attr(&mut html, &body_class);
 		html.push('"');
 	}
+
 	html.push('>');
 	html.push_str(&body_html);
 
 	if !payload_map.is_empty() {
 		// Serialize with deterministic BTreeMap key order for snapshot stability.
 		let ordered: std::collections::BTreeMap<u64, String> = payload_map.into_iter().collect();
+
 		if let Ok(json) = serde_json::to_string(&ordered) {
 			let safe_json = escape_json_for_script(&json);
 			html.push_str("<script id=\"");
 			html.push_str(HYDRATION_SCRIPT_ID);
 			html.push_str("\" type=\"application/json\"");
+
 			if let Some(nonce) = &options.shell.csp_nonce {
 				html.push_str(" nonce=\"");
+
 				write_escaped_attr(&mut html, nonce);
 				html.push('"');
 			}
+
 			html.push('>');
 			html.push_str(&safe_json);
 			html.push_str("</script>");

@@ -398,7 +398,9 @@ impl<B: Builder> Worker<B> {
 						saved.job
 					));
 				}
+
 				Err(error) if error.is_unauthorized() => return Err(RunError::Revoked),
+
 				Err(error) if error.is_transient() => return Err(RunError::Call(error)),
 				// The control plane has settled the job another way: the
 				// lease ran out and it was given out again, or an operator
@@ -413,6 +415,7 @@ impl<B: Builder> Worker<B> {
 
 			self.state.clear_job(saved.job)?;
 		}
+
 		Ok(())
 	}
 
@@ -481,14 +484,19 @@ impl<B: Builder> Worker<B> {
 	/// control plane couldn't be asked.
 	pub async fn step(&self) -> Result<Step, RunError> {
 		self.recover().await?;
+
 		let assignment = match self.control.claim(self.settings.wait_seconds).await {
 			Ok(Some(assignment)) => assignment,
 			Ok(None) => return Ok(Step::Idle),
+
 			Err(error) if error.is_unauthorized() => return Err(RunError::Revoked),
+
 			Err(error) if error.is("job_held") => return Ok(Step::Held),
 			Err(error) => return Err(RunError::Call(error)),
 		};
+
 		let job = assignment.job;
+
 		let ended = match (&assignment.input, &self.cluster) {
 			(JobInput::BuildServer(input), None) => {
 				note(&format!(
@@ -500,6 +508,7 @@ impl<B: Builder> Worker<B> {
 				));
 				self.job(&assignment, Work::Build(input)).await?
 			}
+
 			(JobInput::Publish(input), None) if self.publisher.is_some() => {
 				note(&format!(
 					"job {job}: publishing {}/{} to {} (attempt {})",
@@ -512,6 +521,7 @@ impl<B: Builder> Worker<B> {
 				self.job(&assignment, Work::Publish(input, publisher))
 					.await?
 			}
+
 			(input, Some(cluster))
 				if !matches!(input, JobInput::BuildServer(_) | JobInput::Publish(_)) =>
 			{
@@ -530,6 +540,7 @@ impl<B: Builder> Worker<B> {
 				Ended::Abandoned(format!("this worker doesn't run {kind:?} jobs"))
 			}
 		};
+
 		Ok(Step::Ran { job, ended })
 	}
 
@@ -560,6 +571,7 @@ impl<B: Builder> Worker<B> {
 			&mut fetching,
 		)
 		.await;
+
 		let outcome = match fetched {
 			// The fetch waited for the unpack it started, so nothing is
 			// left writing in the workspace.
@@ -633,6 +645,7 @@ impl<B: Builder> Worker<B> {
 			&mut fetching,
 		)
 		.await;
+
 		let outcome = match fetched {
 			// The fetch waited for the unpack it started, so nothing is
 			// left writing in the workspace.
@@ -699,7 +712,9 @@ impl<B: Builder> Worker<B> {
 			Arc::clone(&fate),
 			stopper,
 		));
+
 		let (log, mut shipping) = logs::ship(self.control.clone(), job, attempt);
+
 		let done = match work {
 			Work::Build(input) => self
 				.build_in(input, &log, &stop)
@@ -711,7 +726,9 @@ impl<B: Builder> Worker<B> {
 				.map(JobOutcome::Publish),
 			Work::Cluster(cluster) => Ok(cluster.run(assignment, &log).await),
 		};
+
 		let is_cluster = matches!(work, Work::Cluster(_));
+
 		let outcome = match (fate.load(Ordering::SeqCst), done) {
 			// A cluster job (release/destroy/restore) may have already taken
 			// effect on the cluster, and the control plane accepts a late
@@ -723,14 +740,17 @@ impl<B: Builder> Worker<B> {
 				));
 				Ok(done)
 			}
+
 			(LOST, _) => Err("its lease ran out".to_owned()),
 			// Only a build stops when its deployment is cancelled; a
 			// cluster's job runs to its end.
 			(CANCELLED, _) if matches!(work, Work::Build(_)) => {
 				Ok(JobOutcome::BuildServer(BuildOutcome::Stopped))
 			}
+
 			(_, done) => done,
 		};
+
 		// Every sink is dropped, so the log's task ends once it has sent
 		// what it holds.
 		drop(log);
@@ -789,8 +809,10 @@ impl<B: Builder> Worker<B> {
 		let Some(cluster) = &self.cluster else {
 			return Ok(0);
 		};
+
 		match cluster.rehydrate(&self.control).await {
 			Ok(count) => Ok(count),
+
 			Err(error) if error.is_unauthorized() => Err(RunError::Revoked),
 			Err(error) => Err(RunError::Call(error)),
 		}
@@ -817,6 +839,7 @@ impl<B: Builder> Worker<B> {
 						));
 					}
 				}
+
 				Err(error) if error.is_unauthorized() => return Err(RunError::Revoked),
 				Err(error) => {
 					note(&format!(
@@ -831,6 +854,7 @@ impl<B: Builder> Worker<B> {
 		// compute metering stay up to date.
 		let (status_trigger, status_rx) = watch::channel(0_u64);
 		let (revoked_tx, mut revoked_rx) = watch::channel(false);
+
 		let status_task = match (&self.cluster, self.settings.status_every) {
 			(Some(cluster), Some(interval)) if !interval.is_zero() => {
 				Some(tokio::spawn(status_reporter_loop(
@@ -843,6 +867,7 @@ impl<B: Builder> Worker<B> {
 					revoked_tx,
 				)))
 			}
+
 			_ => None,
 		};
 
@@ -855,10 +880,12 @@ impl<B: Builder> Worker<B> {
 				.await
 		} else {
 			let mut triggers = 0_u64;
+
 			loop {
 				if *revoked_rx.borrow() {
 					break Err(RunError::Revoked);
 				}
+
 				if *shutdown.borrow() {
 					break Ok(());
 				}
@@ -876,6 +903,7 @@ impl<B: Builder> Worker<B> {
 							triggers = triggers.wrapping_add(1);
 							let _ = status_trigger.send(triggers);
 						}
+
 						continue;
 					}
 					Ok(Step::Held) => HELD_WAIT,
@@ -897,6 +925,7 @@ impl<B: Builder> Worker<B> {
 		};
 
 		drop(status_trigger);
+
 		if let Some(mut task) = status_task
 			&& tokio::time::timeout(Duration::from_secs(5), &mut task)
 				.await
@@ -914,13 +943,16 @@ impl<B: Builder> Worker<B> {
 		revoked_rx: &mut watch::Receiver<bool>,
 	) -> Result<bool, RunError> {
 		let mut wait = Duration::from_secs(1);
+
 		loop {
 			if *revoked_rx.borrow() {
 				return Err(RunError::Revoked);
 			}
+
 			if *shutdown.borrow() {
 				return Ok(false);
 			}
+
 			match self.recover().await {
 				Ok(()) => return Ok(true),
 				Err(RunError::Call(error)) => {
@@ -970,9 +1002,11 @@ impl<B: Builder> Worker<B> {
 			if let Some(fatal) = reap_completed(&mut in_flight, &mut needs_saved_recover) {
 				break Err(fatal);
 			}
+
 			if *revoked_rx.borrow() {
 				break Err(RunError::Revoked);
 			}
+
 			if *shutdown.borrow() {
 				break Ok(());
 			}
@@ -1010,6 +1044,7 @@ impl<B: Builder> Worker<B> {
 				if *shutdown.borrow() {
 					break Ok(());
 				}
+
 				continue;
 			};
 
@@ -1030,12 +1065,15 @@ impl<B: Builder> Worker<B> {
 					);
 					continue;
 				}
+
 				Ok(None) if self.settings.wait_seconds == 0 => Duration::from_secs(1),
 				Ok(None) => {
 					wait = Duration::from_secs(1);
 					continue;
 				}
+
 				Err(error) if error.is_unauthorized() => break Err(RunError::Revoked),
+
 				Err(error) if error.is("job_held") => HELD_WAIT,
 				Err(error) => {
 					note(&format!("waiting for the control plane: {error}"));
@@ -1044,6 +1082,7 @@ impl<B: Builder> Worker<B> {
 					pause
 				}
 			};
+
 			drop(permit);
 
 			if !pause_while_draining(
@@ -1115,6 +1154,7 @@ impl<B: Builder> Worker<B> {
 			let kind = kind_of(&assignment.input);
 			note(&format!("job {job}: this worker doesn't run {kind:?} jobs"));
 			drop(permit);
+
 			return;
 		}
 		note(&format!(
@@ -1123,6 +1163,7 @@ impl<B: Builder> Worker<B> {
 			assignment.attempt
 		));
 		let control = self.control.clone();
+
 		let state = Arc::clone(&self.state);
 		let cluster = cluster.clone();
 		let renew_every = self.settings.renew_every;
@@ -1135,6 +1176,7 @@ impl<B: Builder> Worker<B> {
 				let next = seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
 				let _ = trigger.send(next);
 			}
+
 			outcome
 		});
 	}
@@ -1153,8 +1195,10 @@ async fn acquire_permit_or_reap(
 			if let Some(fatal) = handle_joined(joined, needs_saved_recover) {
 				return Err(fatal);
 			}
+
 			Ok(None)
 		}
+
 		() = asked(shutdown) => Ok(None),
 		() = asked(revoked_rx) => Err(RunError::Revoked),
 	}
@@ -1173,8 +1217,10 @@ async fn pause_while_draining(
 			if let Some(fatal) = handle_joined(joined, needs_saved_recover) {
 				return Err(fatal);
 			}
+
 			Ok(true)
 		}
+
 		() = asked(shutdown) => Ok(false),
 		() = asked(revoked_rx) => Err(RunError::Revoked),
 	}
@@ -1212,6 +1258,7 @@ fn reap_completed(
 			return Some(fatal);
 		}
 	}
+
 	None
 }
 
@@ -1247,15 +1294,18 @@ async fn finish_and_clear_job(
 	})?;
 	let mut wait = Duration::from_secs(1);
 	let mut tries = 0;
+
 	let ended = loop {
 		tries += 1;
 
 		match control.finish(job, attempt, outcome.clone()).await {
 			Ok(_) => break Ended::Reported(outcome),
+
 			Err(error) if error.is_unauthorized() => {
 				lease_task.abort();
 				return Err(RunError::Revoked);
 			}
+
 			Err(error)
 				if error.is_transient()
 					&& (is_cluster || fate.load(Ordering::SeqCst) != LOST)
@@ -1264,15 +1314,18 @@ async fn finish_and_clear_job(
 				tokio::time::sleep(wait).await;
 				wait = (wait * 2).min(MAX_BACKOFF);
 			}
+
 			Err(error) if error.is_transient() => {
 				// Keep the saved outcome on disk so `recover()` retries once
 				// the control plane returns.
 				lease_task.abort();
 				return Err(RunError::Call(error));
 			}
+
 			Err(error) => break Ended::Abandoned(format!("its outcome wasn't taken: {error}")),
 		}
 	};
+
 	lease_task.abort();
 	state.clear_job(job)?;
 
@@ -1375,10 +1428,12 @@ async fn status_reporter_loop(
 		if pending_rehydrate {
 			match cluster.rehydrate(&control).await {
 				Ok(_) => pending_rehydrate = false,
+
 				Err(error) if error.is_unauthorized() => {
 					let _ = revoked_tx.send(true);
 					break;
 				}
+
 				Err(_) => {}
 			}
 		}

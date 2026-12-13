@@ -105,14 +105,17 @@ pub(super) fn generate_watchos(
 	} else {
 		config.native.package_id.clone()
 	};
+
 	let watch_cfg = &config.native.watchos;
 
 	let mut imports = String::from("import Foundation\nimport LeptosKitBridge\n");
 	let mut registrations = String::new();
+
 	for (_, plugin, implementation) in registry.implementations(Target::Watchos)? {
 		if plugin.apple_context {
 			continue;
 		}
+
 		if let Some(Implementation::Apple { module, ty }) = implementation.native() {
 			writeln!(imports, "#if canImport({module})\nimport {module}\n#endif")?;
 			writeln!(
@@ -137,6 +140,7 @@ pub(super) fn generate_watchos(
 
 	let mut entitlements_entries = String::new();
 	let mut seen = std::collections::BTreeSet::new();
+
 	for plugin in &registry.plugins {
 		for ent in &plugin.apple_entitlements {
 			if seen.insert(ent.as_str()) {
@@ -148,6 +152,7 @@ pub(super) fn generate_watchos(
 			}
 		}
 	}
+
 	let entitlements = format!(
 		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 		 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -185,9 +190,11 @@ fn watchos_info_plist(
 	];
 	let watch_cfg = &config.native.watchos;
 	let mut bg_modes = Vec::new();
+
 	if watch_cfg.workout_background {
 		bg_modes.push("workout-processing");
 	}
+
 	for plugin in &registry.plugins {
 		for mode in &plugin.apple_background_modes {
 			if VALID_WATCHOS_BG_MODES.contains(&mode.as_str()) && !bg_modes.contains(&mode.as_str())
@@ -196,10 +203,13 @@ fn watchos_info_plist(
 			}
 		}
 	}
+
 	let mut bg_xml = String::new();
+
 	for mode in &bg_modes {
 		writeln!(bg_xml, "        <string>{mode}</string>")?;
 	}
+
 	let companion_xml = watch_cfg
 		.companion_bundle_id
 		.as_deref()
@@ -217,6 +227,7 @@ fn watchos_info_plist(
 
 	let mut usage_xml = String::new();
 	let mut seen_usage = std::collections::BTreeSet::new();
+
 	for plugin in &registry.plugins {
 		for key in &plugin.apple_usage_descriptions {
 			if seen_usage.insert(key.as_str()) {
@@ -312,11 +323,13 @@ pub(super) fn build_watchos(root: &Path, release: bool) -> Result<()> {
 	);
 	let configuration = if release { "Release" } else { "Debug" };
 	let mut command = Command::new("xcodebuild");
+
 	if project_path.is_dir() {
 		command.args(["-project", &project_path.to_string_lossy()]);
 	} else {
 		command.current_dir(&generated_dir);
 	}
+
 	command.args([
 		"-sdk",
 		"watchos",
@@ -428,6 +441,7 @@ mod tests {
 		generate_watchos(&root, &config, &registry).unwrap();
 		let plist = std::fs::read_to_string(root.join(".leptoskit/watchos/Info.plist")).unwrap();
 		assert!(plist.contains("dev.leptoskit.quant.watchkitapp"));
+
 		assert!(plist.contains("workout-processing"));
 		assert!(root.join(".leptoskit/watchos/WatchHost.xcconfig").is_file());
 		assert!(

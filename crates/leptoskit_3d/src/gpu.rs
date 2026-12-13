@@ -182,6 +182,7 @@ impl Gpu {
 		} else {
 			crate::upload::DEPTH_FORMAT
 		};
+
 		self.0.device.samples(format, Some(depth_format))
 	}
 }
@@ -279,11 +280,13 @@ fn depth_state(
 		format: depth_format(stencil),
 		depth_write_enabled: Some(write),
 		depth_compare: Some(compare),
+
 		stencil: if stencil && write_stencil {
 			stencil_write_state()
 		} else {
 			wgpu::StencilState::default()
 		},
+
 		bias: wgpu::DepthBiasState::default(),
 	}
 }
@@ -1188,6 +1191,7 @@ impl Shared {
 				} else {
 					wgpu::FrontFace::Ccw
 				},
+
 				cull_mode: (!variant.double_sided).then_some(wgpu::Face::Back),
 				..wgpu::PrimitiveState::default()
 			},
@@ -1227,6 +1231,7 @@ impl Shared {
 		} else {
 			&pipelines.outlines_solid
 		};
+
 		slot.get_or_init(|| {
 			[
 				(false, wgpu::FrontFace::Ccw),
@@ -1306,6 +1311,7 @@ impl Shared {
 				} else {
 					"vs_outline_static"
 				}),
+
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				buffers: &buffers,
 			},
@@ -1336,6 +1342,7 @@ impl Shared {
 				} else {
 					"fs_outline_solid"
 				}),
+
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				targets: &targets,
 			}),
@@ -1359,6 +1366,7 @@ impl Shared {
 		} else {
 			&pipelines.knockouts_solid
 		};
+
 		slot.get_or_init(|| {
 			let culls = [Some(wgpu::Face::Front), Some(wgpu::Face::Back), None];
 			std::array::from_fn(|index| {
@@ -1425,6 +1433,7 @@ impl Shared {
 		} else {
 			(&self.mesh_layout, &self.mesh_shader)
 		};
+
 		let depth = wgpu::DepthStencilState {
 			format: crate::upload::DEPTH_STENCIL_FORMAT,
 			depth_write_enabled: Some(false),
@@ -1449,6 +1458,7 @@ impl Shared {
 				} else {
 					"vs_knockout_static"
 				}),
+
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				buffers: &buffers,
 			},
@@ -1467,6 +1477,7 @@ impl Shared {
 				} else {
 					"fs_knockout_solid"
 				}),
+
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				targets: &targets,
 			}),

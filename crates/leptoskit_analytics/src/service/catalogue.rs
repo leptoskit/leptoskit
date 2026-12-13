@@ -89,9 +89,11 @@ impl Catalogue {
 			missing.dedup();
 			missing
 		};
+
 		if missing.is_empty() {
 			return Ok(());
 		}
+
 		let placeholders: Vec<String> = (1..=missing.len())
 			.map(|number| match db.dialect() {
 				leptoskit_db::Dialect::Postgres => format!("${number}"),
@@ -109,6 +111,7 @@ impl Catalogue {
 			})
 			.await?;
 		let mut schemas = self.schemas.write().unwrap_or_else(PoisonError::into_inner);
+
 		for row in rows {
 			let (Some(DbValue::Int(id)), Some(DbValue::Text(name)), Some(DbValue::Text(fields))) =
 				(row.first(), row.get(1), row.get(2))
@@ -126,6 +129,7 @@ impl Catalogue {
 				},
 			);
 		}
+
 		Ok(())
 	}
 
@@ -144,6 +148,7 @@ impl Catalogue {
 		let Some(schema) = schemas.get(&schema_id) else {
 			return Err("unknown_schema");
 		};
+
 		if schema.name != name
 			|| schema.fields.len() != values.len()
 			|| !schema
@@ -160,11 +165,13 @@ impl Catalogue {
 			.map(|(field, _)| field.clone())
 			.zip(values)
 			.collect();
+
 		for (key, value) in extra {
 			if !properties.iter().any(|(have, _)| *have == key) {
 				properties.push((key, value));
 			}
 		}
+
 		Ok(properties)
 	}
 
@@ -172,15 +179,19 @@ impl Catalogue {
 	/// isn't valid, so a build registers all of its events or none.
 	pub async fn register(&self, schemas: Vec<SchemaInput>) -> Result<Registered, String> {
 		let db = &self.db;
+
 		if schemas.len() > MAX_SCHEMAS {
 			return Err(format!("at most {MAX_SCHEMAS} schemas at once"));
 		}
+
 		for schema in &schemas {
 			validate(schema)?;
 		}
+
 		let now = leptoskit_db::now();
 		let tx = db.begin().await.map_err(|error| error.to_string())?;
 		let mut added = 0;
+
 		for chunk in schemas.chunks(200) {
 			let mut insert = Insert::new(
 				db.dialect(),
@@ -193,6 +204,7 @@ impl Catalogue {
 					"last_registered",
 				],
 			);
+
 			for schema in chunk {
 				insert.row(vec![
 					DbValue::Int(schema.schema_id as i64),
@@ -202,6 +214,7 @@ impl Catalogue {
 					DbValue::Timestamp(now),
 				]);
 			}
+
 			let mut statement = insert.on_conflict_do_nothing("schema_id");
 			statement.sql.push_str(" RETURNING \"schema_id\"");
 			added += tx
@@ -210,10 +223,12 @@ impl Catalogue {
 				.map_err(|error| error.to_string())?
 				.len() as u32;
 		}
+
 		let ids: Vec<DbValue> = schemas
 			.iter()
 			.map(|schema| DbValue::Int(schema.schema_id as i64))
 			.collect();
+
 		for chunk in ids.chunks(500) {
 			let placeholders: Vec<String> = (2..chunk.len() + 2)
 				.map(|number| match db.dialect() {
@@ -238,9 +253,11 @@ impl Catalogue {
 			.await
 			.map_err(|error| error.to_string())?;
 		}
+
 		tx.commit().await.map_err(|error| error.to_string())?;
 
 		let mut cached = self.schemas.write().unwrap_or_else(PoisonError::into_inner);
+
 		for schema in schemas {
 			cached.insert(
 				schema.schema_id,
@@ -250,6 +267,7 @@ impl Catalogue {
 				},
 			);
 		}
+
 		Ok(Registered {
 			added,
 			known: u32::try_from(ids.len()).unwrap_or(u32::MAX) - added,
@@ -259,6 +277,7 @@ impl Catalogue {
 
 fn validate(schema: &SchemaInput) -> Result<(), String> {
 	let name = &schema.name;
+
 	if name.trim().is_empty()
 		|| name.len() > 200
 		|| name.chars().any(char::is_control)
@@ -266,13 +285,16 @@ fn validate(schema: &SchemaInput) -> Result<(), String> {
 	{
 		return Err(format!("{name:?} isn't a valid event name"));
 	}
+
 	if schema.fields.len() > MAX_FIELDS {
 		return Err(format!("`{name}` has more than {MAX_FIELDS} fields"));
 	}
+
 	for (field, ty) in &schema.fields {
 		let valid = |text: &str| {
 			!text.is_empty() && text.len() <= MAX_FIELD_BYTES && !text.chars().any(char::is_control)
 		};
+
 		if !valid(field)
 			|| !valid(ty)
 			|| schema
@@ -284,16 +306,19 @@ fn validate(schema: &SchemaInput) -> Result<(), String> {
 			return Err(format!("`{name}` has a field that isn't valid: {field:?}"));
 		}
 	}
+
 	let fields: Vec<(&str, &str)> = schema
 		.fields
 		.iter()
 		.map(|(field, ty)| (field.as_str(), ty.as_str()))
 		.collect();
+
 	if crate::schema_id(name, &fields) != schema.schema_id {
 		return Err(format!(
 			"`{name}`'s schema id doesn't match its name and fields"
 		));
 	}
+
 	Ok(())
 }
 
@@ -307,12 +332,14 @@ fn fits(ty: &str, value: &Value) -> bool {
 	{
 		return matches!(value, Value::Null) || fits(inner, value);
 	}
+
 	if let Some(inner) = ty
 		.strip_prefix("Vec<")
 		.and_then(|rest| rest.strip_suffix('>'))
 	{
 		return matches!(value, Value::List(values) if values.iter().all(|value| fits(inner, value)));
 	}
+
 	match ty {
 		"String" | "&str" | "&String" | "&'staticstr" => matches!(value, Value::Text(_)),
 		"bool" => matches!(value, Value::Bool(_)),
@@ -420,6 +447,7 @@ mod tests {
 		let mut reserved = good.clone();
 		reserved.name = "$pageview".into();
 		assert!(validate(&reserved).is_err());
+
 		let mut twice = good;
 		twice.fields.push(("plan".into(), "String".into()));
 		assert!(validate(&twice).is_err());

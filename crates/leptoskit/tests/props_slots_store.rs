@@ -59,23 +59,30 @@ fn Card(props: CardProps) -> impl IntoView {
 	} else {
 		"p-4"
 	});
+
 	if let Some(header) = props.header {
 		root = root.child(Text(header.title)).children(header.children);
+
 		if let Some(sub) = header.subtitle {
 			root = root.child(Text(sub));
 		}
 	}
+
 	root = root.child(Text(props.title));
+
 	if let Some(badge) = props.badge {
 		root = root.child(Text(badge));
 	}
+
 	if let Some(note) = props.footer_note {
 		root = root.child(Text(note));
 	}
+
 	for action in props.actions {
 		let prefix = if action.primary { "*" } else { "" };
 		root = root.child(Button(format!("{prefix}{}", action.label)));
 	}
+
 	root.children(props.children)
 }
 
@@ -293,6 +300,7 @@ fn lazy_macro_defaults_to_fallible_and_supports_infallible() {
 	let mut cx = std::task::Context::from_waker(waker);
 
 	let mut fut_a = std::pin::pin!(fut_a);
+
 	match fut_a.as_mut().poll(&mut cx) {
 		std::task::Poll::Ready(Ok(val)) => assert_eq!(val, "hello world"),
 		other => panic!("expected Ready(Ok), got {other:?}"),

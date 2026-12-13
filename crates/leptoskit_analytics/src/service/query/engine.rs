@@ -24,6 +24,7 @@ pub(super) use crate::query::EventsCursor;
 pub(super) use crate::query::EventsPage;
 pub(super) use crate::query::FunnelBreakdown;
 pub(super) use crate::query::FunnelOrder;
+
 pub(super) use crate::query::FunnelStepResult;
 pub(super) use crate::query::FunnelsResult;
 pub(super) use crate::query::Metric;
@@ -230,14 +231,17 @@ pub(super) fn fold_series(
 	breakdown: Option<&crate::query::Breakdown>,
 ) -> Vec<TrendSeries> {
 	let mut values: BTreeMap<(String, String), f64> = BTreeMap::new();
+
 	for row in rows {
 		let Some(bucket) = text_of(row.first()) else {
 			continue;
 		};
 		let group = text_of(row.get(1)).unwrap_or_default();
+
 		let value = float_of(row.get(if breakdown.is_some() { 2 } else { 1 }));
 		*values.entry((bucket, group)).or_default() += value;
 	}
+
 	let Some(breakdown) = breakdown else {
 		let buckets = fill(
 			values
@@ -256,9 +260,11 @@ pub(super) fn fold_series(
 	// The top groups, by their totals, and the rest as `other`.
 	let limit = usize::try_from(breakdown.limit.max(1)).unwrap_or(usize::MAX);
 	let mut totals: BTreeMap<String, f64> = BTreeMap::new();
+
 	for ((_, group), value) in &values {
 		*totals.entry(group.clone()).or_default() += *value;
 	}
+
 	let mut ranked: Vec<(String, f64)> = totals.into_iter().collect();
 	ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 	let top: BTreeSet<String> = ranked
@@ -267,23 +273,28 @@ pub(super) fn fold_series(
 		.map(|(group, _)| group.clone())
 		.collect();
 	let mut kept: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
+
 	for ((bucket, group), value) in values {
 		let group = if top.contains(&group) {
 			group
 		} else {
 			"other".to_owned()
 		};
+
 		kept.entry(group).or_default().push((bucket, value));
 	}
+
 	// One series per kept group, ranked groups first, `other` last.
 	let mut order: Vec<String> = ranked
 		.iter()
 		.take(limit)
 		.map(|(group, _)| group.clone())
 		.collect();
+
 	if kept.contains_key("other") && ranked.len() > limit && !order.contains(&"other".to_owned()) {
 		order.push("other".to_owned());
 	}
+
 	order
 		.into_iter()
 		.filter_map(|group| {
@@ -297,6 +308,7 @@ pub(super) fn fold_series(
 				} else {
 					Some(serde_json::Value::from(group))
 				},
+
 				buckets,
 				total,
 			})
@@ -339,6 +351,7 @@ pub(super) fn walk_funnel(
 ) -> BTreeMap<PersonKey, Walker> {
 	let mut by_person: BTreeMap<PersonKey, Vec<(String, leptoskit_db::Timestamp, Option<String>)>> =
 		BTreeMap::new();
+
 	for row in rows {
 		let Some(person) = PersonKey::of(row.first()) else {
 			continue;
@@ -357,11 +370,13 @@ pub(super) fn walk_funnel(
 	} else {
 		rows
 	};
+
 	if order == FunnelOrder::Strict {
 		let mut strict: BTreeMap<
 			PersonKey,
 			Vec<(String, leptoskit_db::Timestamp, Option<String>)>,
 		> = BTreeMap::new();
+
 		for row in source {
 			let Some(person) = PersonKey::of(row.first()) else {
 				continue;
@@ -375,6 +390,7 @@ pub(super) fn walk_funnel(
 			let group = text_of(row.get(3));
 			strict.entry(person).or_default().push((name, at, group));
 		}
+
 		return strict
 			.into_iter()
 			.filter_map(|(person, events)| {
@@ -383,6 +399,7 @@ pub(super) fn walk_funnel(
 			})
 			.collect();
 	}
+
 	by_person
 		.into_iter()
 		.filter_map(|(person, events)| {
@@ -408,19 +425,23 @@ pub(super) fn walk_person(
 	let window = entry.0 + chrono::Duration::seconds(window_seconds as i64);
 	let mut reached = 1usize;
 	let mut last = entry.0;
+
 	if order == FunnelOrder::Strict {
 		// The next step must be this person's very next event.
 		let entry_index = events
 			.iter()
 			.position(|(name, ..)| name == &steps[0])
 			.unwrap_or(0);
+
 		for (offset, step) in steps.iter().skip(1).enumerate() {
 			let index = entry_index + 1 + offset;
+
 			match events.get(index) {
 				Some((name, at, _)) if name == step && *at <= window => {
 					reached += 1;
 					last = *at;
 				}
+
 				_ => break,
 			}
 		}
@@ -430,6 +451,7 @@ pub(super) fn walk_person(
 			.filter(|(_, at, _)| *at >= entry.0 && *at <= window)
 			.map(|(name, ..)| name)
 			.collect();
+
 		for step in steps.iter().skip(1) {
 			if within.contains(step) {
 				reached += 1;
@@ -437,6 +459,7 @@ pub(super) fn walk_person(
 				break;
 			}
 		}
+
 		if reached == steps.len() {
 			last = events
 				.iter()
@@ -452,6 +475,7 @@ pub(super) fn walk_person(
 				.iter()
 				.find(|(name, at, _)| name == step && *at >= last && *at <= window)
 				.map(|(_, at, _)| *at);
+
 			match found {
 				Some(at) => {
 					reached += 1;
@@ -461,6 +485,7 @@ pub(super) fn walk_person(
 			}
 		}
 	}
+
 	Some(Walker {
 		entry: entry.0,
 		reached,
@@ -482,16 +507,19 @@ pub(super) fn fold_funnel(
 	let entered = walks.len() as u64;
 	let mut step_counts = vec![0u64; steps.len()];
 	let mut seconds: Vec<f64> = Vec::new();
+
 	for walker in walks.values() {
 		for (index, count) in step_counts.iter_mut().enumerate() {
 			if walker.reached > index {
 				*count += 1;
 			}
 		}
+
 		if let Some(finished) = walker.finished_at {
 			seconds.push((finished - walker.entry).num_milliseconds() as f64 / 1_000.0);
 		}
 	}
+
 	let rate = |count: u64| {
 		if entered == 0 {
 			0.0
@@ -509,6 +537,7 @@ pub(super) fn fold_funnel(
 			} else {
 				step_counts[index - 1]
 			};
+
 			FunnelStepResult {
 				name: name.clone(),
 				count,
@@ -518,13 +547,17 @@ pub(super) fn fold_funnel(
 		})
 		.collect();
 	let mut breakdown = Vec::new();
+
 	if let Some(breakdown_by) = funnels.breakdown.as_ref() {
 		let limit = breakdown_by.limit.max(1);
+
 		let mut groups: BTreeMap<String, Vec<&Walker>> = BTreeMap::new();
+
 		for walker in walks.values() {
 			let group = walker.group.clone().unwrap_or_default();
 			groups.entry(group).or_default().push(walker);
 		}
+
 		let mut ranked: Vec<(String, usize)> = groups
 			.iter()
 			.map(|(group, walkers)| (group.clone(), walkers.len()))
@@ -535,6 +568,7 @@ pub(super) fn fold_funnel(
 			.take(usize::try_from(limit).unwrap_or(usize::MAX))
 			.map(|(group, _)| group.clone())
 			.collect();
+
 		for (group, walkers) in &groups {
 			if !top.contains(group) && ranked.len() > usize::try_from(limit).unwrap_or(usize::MAX) {
 				continue;
@@ -558,6 +592,7 @@ pub(super) fn fold_funnel(
 					} else {
 						group_counts[index - 1]
 					};
+
 					FunnelStepResult {
 						name: name.clone(),
 						count,
@@ -566,6 +601,7 @@ pub(super) fn fold_funnel(
 						} else {
 							count as f64 / group_entered as f64
 						},
+
 						drop_off: before.saturating_sub(count),
 					}
 				})
@@ -576,6 +612,7 @@ pub(super) fn fold_funnel(
 			});
 		}
 	}
+
 	FunnelsResult {
 		overall_conversion: rate(*step_counts.last().unwrap_or(&0)),
 		median_seconds_to_convert: median(&mut seconds),
@@ -590,6 +627,7 @@ pub(super) fn fold_funnel_group<'a>(
 	step_count: usize,
 ) -> Vec<u64> {
 	let mut counts = vec![0u64; step_count];
+
 	for walker in walkers {
 		for (index, count) in counts.iter_mut().enumerate() {
 			if walker.reached > index {
@@ -597,6 +635,7 @@ pub(super) fn fold_funnel_group<'a>(
 			}
 		}
 	}
+
 	counts
 }
 
@@ -606,6 +645,7 @@ pub(super) fn median(values: &mut [f64]) -> Option<f64> {
 	if values.is_empty() {
 		return None;
 	}
+
 	values.sort_by(f64::total_cmp);
 	Some(if values.len() % 2 == 1 {
 		values[values.len() / 2]
@@ -624,24 +664,29 @@ pub(super) fn cohort_members(
 	cohort_rows: &[Vec<Value>],
 ) -> Vec<BTreeSet<PersonKey>> {
 	let mut started: BTreeMap<PersonKey, BTreeSet<String>> = BTreeMap::new();
+
 	for row in cohort_rows {
 		if let (Some(person), Some(label)) = (PersonKey::of(row.first()), text_of(row.get(1))) {
 			started.entry(person).or_default().insert(label);
 		}
 	}
+
 	let mut members = vec![BTreeSet::new(); period_starts.len()];
+
 	for (person, labels) in started {
 		// Labels are wall-clock text, so they sort as time does.
 		let joined: Vec<&String> = match kind {
 			RetentionKind::FirstTime => labels.first().into_iter().collect(),
 			RetentionKind::Recurring => labels.iter().collect(),
 		};
+
 		for label in joined {
 			if let Some(index) = period_starts.iter().position(|start| start == label) {
 				members[index].insert(person.clone());
 			}
 		}
 	}
+
 	members
 }
 
@@ -651,6 +696,7 @@ pub(super) fn return_periods(
 	return_rows: &[Vec<Value>],
 ) -> BTreeMap<PersonKey, BTreeSet<usize>> {
 	let mut returned: BTreeMap<PersonKey, BTreeSet<usize>> = BTreeMap::new();
+
 	for row in return_rows {
 		if let (Some(person), Some(label)) = (PersonKey::of(row.first()), text_of(row.get(1)))
 			&& let Some(index) = period_starts.iter().position(|start| *start == label)
@@ -658,6 +704,7 @@ pub(super) fn return_periods(
 			returned.entry(person).or_default().insert(index);
 		}
 	}
+
 	returned
 }
 
@@ -690,6 +737,7 @@ pub(super) fn fold_retention(
 					}
 				}
 			}
+
 			RetentionCohort {
 				start: period_starts[index].clone(),
 				size: people.len() as u64,
@@ -758,6 +806,7 @@ pub(super) fn fold_web(
 		name: text_of(row.first()).unwrap_or_default(),
 		count: float_of(row.get(1)) as u64,
 	});
+
 	for (dimension, setter) in WEB_DIMENSIONS {
 		let counts: Vec<NamedCount> = dimension_rows
 			.iter()
@@ -770,6 +819,7 @@ pub(super) fn fold_web(
 			.collect();
 		setter(&mut result, counts);
 	}
+
 	result
 }
 
@@ -808,6 +858,7 @@ pub(super) fn fold_events(query: &crate::query::EventsQuery, rows: &[Vec<Value>]
 	} else {
 		query.columns.as_slice()
 	};
+
 	// The uuid and the timestamp ride first for the order and the cursor;
 	// the page's own list of columns follows, without them.
 	let shown: Vec<&crate::query::EventColumn> = columns
@@ -831,6 +882,7 @@ pub(super) fn fold_events(query: &crate::query::EventsQuery, rows: &[Vec<Value>]
 				Some(Value::Text(text)) => text.clone(),
 				_ => String::new(),
 			};
+
 			let mut event = EventRow {
 				uuid,
 				name: String::new(),
@@ -875,9 +927,11 @@ pub(super) fn fold_events(query: &crate::query::EventsQuery, rows: &[Vec<Value>]
 					crate::query::EventColumn::Uuid | crate::query::EventColumn::Timestamp => {}
 				}
 			}
+
 			Some(event)
 		})
 		.collect();
+
 	let next = (rows.len() > limit && !page_rows.is_empty())
 		.then(|| {
 			// The cursor is the last row of this page, which the next page
@@ -925,6 +979,7 @@ pub(super) async fn actors_people(
 				Some(strict) => Some(run_statement(db, strict, work).await?),
 				None => None,
 			};
+
 			let walks = walk_funnel(
 				steps,
 				*window_seconds,
@@ -1002,6 +1057,7 @@ pub(super) async fn persons_page(
 		.take(limit + 1)
 		.copied()
 		.collect();
+
 	if page.is_empty() {
 		return Ok(ActorsPage::default());
 	}
@@ -1010,9 +1066,11 @@ pub(super) async fn persons_page(
 	} else {
 		None
 	};
+
 	let page = &page[..limit.min(page.len())];
 	let dialect = db.dialect();
 	let mut rows = Vec::new();
+
 	for chunk in page.chunks(100) {
 		let placeholders = chunk
 			.iter()
@@ -1039,23 +1097,30 @@ pub(super) async fn persons_page(
 			.fetch(db)
 			.await
 			.map_err(|error| rpc::Error::server(error.to_string()))?;
+
 		rows.extend(found);
 	}
+
 	let mut by_id: BTreeMap<Uuid, (String, serde_json::Value, bool, String)> = BTreeMap::new();
+
 	for row in rows {
 		let Some(id) = uuid_of(row.first()) else {
 			continue;
 		};
+
 		let properties = match row.get(1) {
 			Some(Value::Text(text)) => serde_json::from_str(text).unwrap_or_default(),
 			_ => serde_json::Value::Null,
 		};
+
 		let created =
 			timestamp_of(row.get(2)).map_or_else(String::new, crate::service::persons::stamp);
 		let identified = matches!(row.get(3), Some(Value::Bool(true) | Value::Int(1)));
 		by_id.insert(id, (id.to_string(), properties, identified, created));
 	}
+
 	let mut distinct_ids: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
+
 	for chunk in page.chunks(100) {
 		let placeholders = chunk
 			.iter()
@@ -1079,12 +1144,14 @@ pub(super) async fn persons_page(
 			.fetch(db)
 			.await
 			.map_err(|error| rpc::Error::server(error.to_string()))?;
+
 		for row in found {
 			if let (Some(person), Some(id)) = (uuid_of(row.first()), text_of(row.get(1))) {
 				distinct_ids.entry(person).or_default().push(id);
 			}
 		}
 	}
+
 	let actors = page
 		.iter()
 		.filter_map(|id| {
@@ -1109,6 +1176,7 @@ pub(super) fn app_only(identity: &Identity) -> Result<(), rpc::Error> {
 			 service's token",
 		));
 	}
+
 	Ok(())
 }
 
@@ -1145,6 +1213,7 @@ pub(super) fn check_name(name: &str) -> Result<(), rpc::Error> {
 	if name.trim().is_empty() || name.len() > 200 {
 		return Err(rpc::Error::invalid("a name is 1 to 200 bytes"));
 	}
+
 	Ok(())
 }
 
@@ -1157,6 +1226,7 @@ pub(super) fn json_type(value: &serde_json::Value) -> String {
 	match value {
 		serde_json::Value::Null => "null",
 		serde_json::Value::Bool(_) => "boolean",
+
 		serde_json::Value::Number(number) if number.is_i64() || number.is_u64() => "integer",
 		serde_json::Value::Number(_) => "number",
 		serde_json::Value::String(_) => "string",

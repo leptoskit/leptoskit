@@ -44,8 +44,10 @@ pub fn expand_derive_props(input: TokenStream) -> TokenStream {
 	};
 
 	let (fields, is_unit) = parse_struct_fields(&data.fields, &derive.ident, &mut errors);
+
 	if !errors.is_empty() {
 		let errs = errors.iter().map(syn::Error::to_compile_error);
+
 		return quote!(#(#errs)*);
 	}
 
@@ -85,6 +87,7 @@ pub fn expand_slot(attribute: &TokenStream, item: TokenStream) -> TokenStream {
 
 	if !errors.is_empty() {
 		let errs = errors.iter().map(syn::Error::to_compile_error);
+
 		return quote!(#(#errs)* #item_struct);
 	}
 
@@ -106,6 +109,7 @@ pub fn expand_slot(attribute: &TokenStream, item: TokenStream) -> TokenStream {
 
 fn parse_crate_attr(attrs: &[Attribute], name: &str, errors: &mut Vec<syn::Error>) -> Path {
 	let mut krate: Path = syn::parse_quote!(::leptoskit);
+
 	for attr in attrs {
 		if !attr.path().is_ident(name) {
 			continue;
@@ -122,14 +126,17 @@ fn parse_crate_attr(attrs: &[Attribute], name: &str, errors: &mut Vec<syn::Error
 			errors.push(err);
 		}
 	}
+
 	krate
 }
 
 fn parse_slot_attr(attribute: &TokenStream, errors: &mut Vec<syn::Error>) -> Path {
 	let mut krate: Path = syn::parse_quote!(::leptoskit);
+
 	if attribute.is_empty() {
 		return krate;
 	}
+
 	let parser = syn::meta::parser(|meta| {
 		if meta.path.is_ident("crate") {
 			let lit: syn::LitStr = meta.value()?.parse()?;
@@ -139,9 +146,11 @@ fn parse_slot_attr(attribute: &TokenStream, errors: &mut Vec<syn::Error>) -> Pat
 			Err(meta.error("unknown `#[slot]` option; expected `crate = \"…\"`"))
 		}
 	});
+
 	if let Err(err) = syn::parse::Parser::parse2(parser, attribute.clone()) {
 		errors.push(err);
 	}
+
 	krate
 }
 
@@ -200,6 +209,7 @@ impl FieldOptions {
 					 …`, `into`, or `slot`",
 				));
 			}
+
 			Ok(())
 		})
 	}
@@ -225,6 +235,7 @@ impl FieldOptions {
 			self.default.is_some(),
 		];
 		let count = optional_kinds.iter().filter(|set| **set).count();
+
 		if count > 1 {
 			return Err(
 				"choose one of `optional`, `optional_no_strip`, and `default = …`; each makes the \
@@ -239,6 +250,7 @@ impl FieldOptions {
 					strip: true,
 				});
 			}
+
 			return Ok(FieldKind::Required);
 		}
 
@@ -302,6 +314,7 @@ fn parse_struct_fields(
 					is_children,
 				});
 			}
+
 			(parsed, false)
 		}
 	}
@@ -481,6 +494,7 @@ impl PropsSpec {
 			if !matches!(field.kind, FieldKind::Required) {
 				return None;
 			}
+
 			let trait_name = requirement_trait(ident, &field.name);
 			let message = format!("`{ident}` is missing the required prop `{}`", field.name);
 			let label = if field.is_children {
@@ -488,6 +502,7 @@ impl PropsSpec {
 			} else {
 				format!("set it with `.{}(…)`", field.name)
 			};
+
 			Some(quote! {
 				#[doc(hidden)]
 				#[allow(non_camel_case_types)]
@@ -698,6 +713,7 @@ impl PropsSpec {
 		for (field, slot) in self.fields.iter().zip(slot_map) {
 			let name = &field.name;
 			let ty = &field.ty;
+
 			match &field.kind {
 				FieldKind::Required => {
 					let slot_ident = slot.as_ref().expect("required slot");
@@ -746,6 +762,7 @@ impl PropsSpec {
 
 fn setter_argument(field: &PropField) -> (TokenStream, TokenStream) {
 	let ty = &field.ty;
+
 	match (&field.kind, field.into) {
 		(FieldKind::Optional { strip: true, .. }, true) => {
 			let inner = option_inner(ty).expect("stripped optional field is Option<T>");
@@ -811,12 +828,15 @@ fn vec_inner(ty: &Type) -> Option<&Type> {
 fn single_type_arg<'a>(ty: &'a Type, expected: &str) -> Option<&'a Type> {
 	let Type::Path(path) = ty else { return None };
 	let segment = path.path.segments.last()?;
+
 	if segment.ident != expected {
 		return None;
 	}
+
 	let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
 		return None;
 	};
+
 	match arguments.args.first() {
 		Some(syn::GenericArgument::Type(inner)) if arguments.args.len() == 1 => Some(inner),
 		_ => None,

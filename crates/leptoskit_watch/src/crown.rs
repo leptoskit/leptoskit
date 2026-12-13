@@ -46,6 +46,7 @@ impl CrownConfig {
 				"crown config requires finite min < max and step > 0".into(),
 			));
 		}
+
 		Ok(Self {
 			min,
 			max,
@@ -106,6 +107,7 @@ impl RotaryState {
 		} else {
 			config.min
 		};
+
 		Self {
 			config,
 			value: clamped,
@@ -130,12 +132,15 @@ impl RotaryState {
 		if !event.delta.is_finite() {
 			return 0;
 		}
+
 		let previous_bucket = ((self.value - self.config.min) / self.config.step).floor();
+
 		let scale = match self.config.sensitivity {
 			CrownSensitivity::Low => 0.5,
 			CrownSensitivity::Medium => 1.0,
 			CrownSensitivity::High => 2.0,
 		};
+
 		let span = self.config.max - self.config.min;
 		let next = self.value + (event.delta * scale);
 		let unwrapped_target = if self.config.wrap {
@@ -143,6 +148,7 @@ impl RotaryState {
 		} else {
 			next.clamp(self.config.min, self.config.max)
 		};
+
 		let next_bucket = ((unwrapped_target - self.config.min) / self.config.step).floor();
 		self.value = if self.config.wrap {
 			let offset = (next - self.config.min).rem_euclid(span);
@@ -150,6 +156,7 @@ impl RotaryState {
 		} else {
 			unwrapped_target
 		};
+
 		#[allow(
 			clippy::cast_possible_truncation,
 			clippy::cast_sign_loss,

@@ -42,6 +42,7 @@ pub(super) fn plan(graph: &Plan, inventory: &Value) -> Result<ActivationPlan> {
 		.collect();
 
 	let mut selected_units: BTreeSet<Unit> = BTreeSet::new();
+
 	for name in &selected_names {
 		let unit = super::super::unit(name)?;
 		ensure!(
@@ -64,6 +65,7 @@ pub(super) fn plan(graph: &Plan, inventory: &Value) -> Result<ActivationPlan> {
 	}
 
 	let mut units_by_host: BTreeMap<String, BTreeSet<Unit>> = BTreeMap::new();
+
 	for unit in &selected_units {
 		let host = graph.placements()[unit].host.clone();
 		units_by_host.entry(host).or_default().insert(unit.clone());
@@ -78,11 +80,14 @@ pub(super) fn plan(graph: &Plan, inventory: &Value) -> Result<ActivationPlan> {
 
 	for (host, units) in &units_by_host {
 		let mut unit_deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
 		for unit in units {
 			let unit_name = unit.to_string();
 			let entry = unit_deps.entry(unit_name).or_default();
+
 			for dependency in &graph.placements()[unit].depends_on {
 				let dep_host = &graph.placements()[dependency].host;
+
 				if dep_host == host {
 					hosts_with_internal_deps.insert(host.clone());
 					entry.insert(dependency.to_string());
@@ -94,6 +99,7 @@ pub(super) fn plan(graph: &Plan, inventory: &Value) -> Result<ActivationPlan> {
 				}
 			}
 		}
+
 		let ordered = topo_sort(&unit_deps, "same-host unit dependency cycle")?;
 		host_unit_orders.insert(host.clone(), ordered);
 	}
@@ -118,6 +124,7 @@ fn topo_sort(deps: &BTreeMap<String, BTreeSet<String>>, cycle_msg: &str) -> Resu
 
 	for (node, prereqs) in deps {
 		indegree.insert(node.clone(), prereqs.len());
+
 		for prereq in prereqs {
 			dependents
 				.entry(prereq.clone())
@@ -135,12 +142,14 @@ fn topo_sort(deps: &BTreeMap<String, BTreeSet<String>>, cycle_msg: &str) -> Resu
 
 	while let Some(node) = ready.pop_first() {
 		order.push(node.clone());
+
 		if let Some(children) = dependents.get(&node) {
 			for child in children {
 				let deg = indegree
 					.get_mut(child)
 					.context("missing topological indegree")?;
 				*deg -= 1;
+
 				if *deg == 0 {
 					ready.insert(child.clone());
 				}

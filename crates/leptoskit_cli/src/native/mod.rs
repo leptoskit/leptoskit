@@ -25,6 +25,7 @@ mod lock;
 mod machine_code;
 mod manifest;
 mod platforms;
+
 mod project;
 mod quest;
 
@@ -253,9 +254,11 @@ fn host_triple() -> &'static str {
 pub(crate) fn host_dir(root: &Path, target: Target) -> PathBuf {
 	let platform = target.host_platform().to_string();
 	let owned = root.join("platforms").join(&platform);
+
 	if owned.join("Cargo.toml").is_file() {
 		return owned;
 	}
+
 	let directory = root.join(&platform);
 
 	if directory.join("Cargo.toml").is_file() {
@@ -264,13 +267,17 @@ pub(crate) fn host_dir(root: &Path, target: Target) -> PathBuf {
 
 	if target == Target::Wearos {
 		let android_owned = root.join("platforms/android");
+
 		if android_owned.join("Cargo.toml").is_file() {
 			return android_owned;
 		}
+
 		let android_dir = root.join("android");
+
 		if android_dir.join("Cargo.toml").is_file() {
 			return android_dir;
 		}
+
 		if !root.join("hosts/wearos/Cargo.toml").is_file() {
 			return root.join("hosts/android");
 		}
@@ -288,6 +295,7 @@ pub(crate) fn generated_dir(root: &Path, target: Target) -> PathBuf {
 		if let Some(name) = host.file_name() {
 			return generated.join(name);
 		}
+
 		return generated.join(target.host_platform().to_string());
 	}
 
@@ -453,6 +461,7 @@ pub fn run(command: NativeCommand) -> Result<()> {
 	if let Some(signing::Signing::Android(_)) = &signing {
 		signing::check_android_script(&host_dir(&root, target))?;
 	}
+
 	let _guard = lock::acquire(&root)?;
 	let plugins = crate::build::resolve_plugins(&config)?;
 	plugins.generate(&root, target.platform(), release)?;
@@ -506,6 +515,7 @@ pub fn run(command: NativeCommand) -> Result<()> {
 		&build_dir,
 		ohos_ndk.as_deref(),
 	)?;
+
 	if target.is_android() {
 		// The archive is linked from CMake, which never sees Cargo's link
 		// directives, so the libraries rustc reports for it are written into
@@ -903,16 +913,20 @@ fn configure_android_toolchain(
 	// explicit in the final C and C++ flags, preserving the caller's flags.
 	for variable in ["CFLAGS", "CXXFLAGS"] {
 		let key = format!("{variable}_{}", target.rust());
+
 		let mut flags = match host.get_envs().find(|(name, _)| *name == key.as_str()) {
 			Some((_, value)) => value.unwrap_or_default().to_os_string(),
 			None => std::env::var_os(&key).unwrap_or_default(),
 		};
+
 		if !flags.is_empty() {
 			flags.push(" ");
 		}
+
 		flags.push(format!("--target={clang_target}"));
 		host.env(key, flags);
 	}
+
 	Ok(())
 }
 
@@ -992,6 +1006,7 @@ fn is_valid_java_home(dir: &Path) -> bool {
 	} else {
 		"bin/java"
 	};
+
 	dir.join(java).is_file()
 }
 
@@ -1009,6 +1024,7 @@ fn android_studio_jbr_candidates() -> Vec<PathBuf> {
 		candidates.push(PathBuf::from(
 			"/Applications/Android Studio Preview.app/Contents/jbr/Contents/Home",
 		));
+
 		if let Some(home) = &home {
 			candidates
 				.push(home.join("Applications/Android Studio.app/Contents/jbr/Contents/Home"));
@@ -1017,6 +1033,7 @@ fn android_studio_jbr_candidates() -> Vec<PathBuf> {
 			);
 			let toolbox =
 				home.join("Library/Application Support/JetBrains/Toolbox/apps/AndroidStudio/ch-0");
+
 			if let Ok(entries) = std::fs::read_dir(toolbox) {
 				let mut versions: Vec<PathBuf> = entries
 					.flatten()
@@ -1035,12 +1052,14 @@ fn android_studio_jbr_candidates() -> Vec<PathBuf> {
 		if let Some(program_files) = std::env::var_os("ProgramFiles") {
 			candidates.push(PathBuf::from(program_files).join("Android/Android Studio/jbr"));
 		}
+
 		if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
 			candidates.push(PathBuf::from(local_app_data).join("Programs/Android Studio/jbr"));
 		}
 	} else {
 		candidates.push(PathBuf::from("/opt/android-studio/jbr"));
 		candidates.push(PathBuf::from("/usr/local/android-studio/jbr"));
+
 		if let Some(home) = &home {
 			candidates.push(home.join("android-studio/jbr"));
 			candidates.push(home.join(".local/share/JetBrains/Toolbox/apps/android-studio/jbr"));
@@ -1830,11 +1849,13 @@ fn strip_ansi(text: &str) -> String {
 	while let Some(ch) = chars.next() {
 		if ch == '\u{1b}' && chars.peek() == Some(&'[') {
 			chars.next();
+
 			for next in chars.by_ref() {
 				if ('\u{40}'..='\u{7e}').contains(&next) {
 					break;
 				}
 			}
+
 			continue;
 		}
 
@@ -2196,6 +2217,7 @@ mod tests {
 			let error =
 				workspace_hosts_for(root, &config, &candidates, |target| Ok(registry(target)))
 					.unwrap_err();
+
 			assert_eq!(
 				error.to_string(),
 				".leptoskit must be an ordinary generated directory"
@@ -2556,6 +2578,7 @@ mod tests {
 		std::fs::create_dir_all(root.join("assets/.cache")).unwrap();
 		std::fs::write(root.join("assets/models/rig.glb"), b"glTF").unwrap();
 		std::fs::write(root.join("assets/nfts/ada.webp"), b"RIFF").unwrap();
+
 		std::fs::write(root.join("assets/.DS_Store"), b"finder").unwrap();
 		std::fs::write(root.join("assets/.cache/blob"), b"cache").unwrap();
 		let staged = assets_destination(root, Target::Android);
@@ -2786,6 +2809,7 @@ mod tests {
 			flags("CFLAGS_aarch64-linux-android"),
 			Some("-DLOCAL_C=1 --target=aarch64-linux-android26")
 		);
+
 		assert_eq!(
 			flags("CXXFLAGS_aarch64-linux-android"),
 			Some("-DLOCAL_CXX=1 --target=aarch64-linux-android26")
@@ -2864,6 +2888,7 @@ mod tests {
 				Some("--target=x86_64-linux-android26")
 			);
 		}
+
 		std::fs::remove_dir_all(&root).unwrap();
 	}
 

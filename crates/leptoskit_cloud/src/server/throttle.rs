@@ -224,6 +224,7 @@ impl Counters {
 			}
 
 			window.count += 1;
+
 			return Ok(());
 		}
 
@@ -263,6 +264,7 @@ impl Counters {
 			}
 
 			window.count += 1;
+
 			return Ok(());
 		}
 
@@ -316,6 +318,7 @@ impl Counters {
 			}
 
 			window.count += 1;
+
 			return Some(Ok(()));
 		}
 
@@ -324,6 +327,7 @@ impl Counters {
 		}
 
 		let removed = self.maybe_sweep(now, SHARD_SWEEP_AT);
+
 		if removed > 0 {
 			address_count.fetch_sub(removed, Ordering::Relaxed);
 		}
@@ -336,6 +340,7 @@ impl Counters {
 				count: 1,
 				fixed_window_start: None,
 			};
+
 			return Some(Ok(()));
 		}
 
@@ -373,6 +378,7 @@ impl Counters {
 			}
 
 			window.count += 1;
+
 			return Some(Ok(()));
 		}
 
@@ -381,6 +387,7 @@ impl Counters {
 		}
 
 		let removed = self.maybe_sweep(now, SHARD_SWEEP_AT);
+
 		if removed > 0 {
 			address_count.fetch_sub(removed, Ordering::Relaxed);
 		}
@@ -392,6 +399,7 @@ impl Counters {
 				count: 1,
 				fixed_window_start: Some(fixed.window_start_secs),
 			};
+
 			return Some(Ok(()));
 		}
 
@@ -415,6 +423,7 @@ impl Counters {
 /// Atomically reserves one address slot below [`MAX_ADDRESSES`].
 fn reserve_address_slot(address_count: &AtomicUsize) -> bool {
 	let mut current = address_count.load(Ordering::Relaxed);
+
 	loop {
 		if current >= MAX_ADDRESSES {
 			return false;
@@ -489,9 +498,11 @@ impl Throttle {
 		let now_ms = u64::try_from(now.saturating_duration_since(self.epoch).as_millis())
 			.unwrap_or(NEVER_SWEPT - 1);
 		let prev = self.last_address_sweep_ms.load(Ordering::Relaxed);
+
 		if prev != NEVER_SWEPT && now_ms.saturating_sub(prev) < SWEEP_EVERY_MS {
 			return false;
 		}
+
 		if self
 			.last_address_sweep_ms
 			.compare_exchange(prev, now_ms, Ordering::AcqRel, Ordering::Relaxed)
@@ -603,6 +614,7 @@ impl Throttle {
 		if !distributed {
 			return self.hit(key, rate);
 		}
+
 		self.hit_distributed(conn, key, rate).await
 	}
 
@@ -624,6 +636,7 @@ impl Throttle {
 		if !distributed {
 			return self.hit_address(address, rate);
 		}
+
 		self.hit_address_distributed(conn, address, rate).await
 	}
 
@@ -647,13 +660,16 @@ impl Throttle {
 			.map_err(refusal)?;
 
 		let hits = increment_window(conn, key, fixed).await?;
+
 		if hits > i64::from(rate.max) {
 			self.known[shard_idx]
 				.lock()
 				.unwrap_or_else(std::sync::PoisonError::into_inner)
 				.mark_fixed_exhausted(key, rate.max, now, fixed);
+
 			return Err(refusal(fixed.remaining));
 		}
+
 		Ok(())
 	}
 
@@ -671,6 +687,7 @@ impl Throttle {
 			.map_err(refusal)?;
 
 		let hits = increment_window(conn, &effective_key, fixed).await?;
+
 		if hits > i64::from(effective_rate.max) {
 			if overflowed {
 				self.overflow
@@ -684,8 +701,10 @@ impl Throttle {
 					.unwrap_or_else(std::sync::PoisonError::into_inner)
 					.mark_fixed_exhausted(&effective_key, effective_rate.max, now, fixed);
 			}
+
 			return Err(refusal(fixed.remaining));
 		}
+
 		Ok(())
 	}
 
@@ -712,6 +731,7 @@ impl Throttle {
 			.count_fixed_bounded(&key, rate, now, fixed, &self.address_count)
 		{
 			counted?;
+
 			return Ok((key, rate, false));
 		}
 
@@ -722,6 +742,7 @@ impl Throttle {
 				.count_fixed_bounded(&key, rate, now, fixed, &self.address_count)
 		{
 			counted?;
+
 			return Ok((key, rate, false));
 		}
 
@@ -758,6 +779,7 @@ async fn increment_window(
 			 \"rate_limit_windows\".\"hits\" + 1 RETURNING \"hits\""
 		}
 	};
+
 	let rows = conn
 		.fetch(Statement {
 			sql: sql.to_owned(),
@@ -769,6 +791,7 @@ async fn increment_window(
 			],
 		})
 		.await?;
+
 	match rows.first().and_then(|row| row.first()) {
 		Some(Value::Int(hits)) => Ok(*hits),
 		_ => Err(rpc::Error::server(
@@ -804,6 +827,7 @@ async fn prune_expired_before(
 			 ASC LIMIT ?2)"
 		}
 	};
+
 	let limit = i64::try_from(batch.max(1)).unwrap_or(i64::MAX);
 	let deleted = conn
 		.execute(Statement {
@@ -900,6 +924,7 @@ mod tests {
 		);
 		// Someone else's count is their own.
 		assert_eq!(throttle.count("person:b", rate, later), Ok(()));
+
 		// A new window starts when the old one ends, not before.
 		let next = start + Duration::from_secs(60);
 		assert_eq!(throttle.count("person:a", rate, next), Ok(()));
@@ -976,11 +1001,14 @@ mod tests {
 		let target_shard = throttle.shard_index("probe:seed");
 		let mut keys = Vec::with_capacity(SHARD_SWEEP_AT + 3);
 		let mut candidate = 0usize;
+
 		while keys.len() < SHARD_SWEEP_AT + 3 {
 			let key = format!("person:{candidate}");
+
 			if throttle.shard_index(&key) == target_shard {
 				keys.push(key);
 			}
+
 			candidate += 1;
 		}
 
@@ -1010,11 +1038,14 @@ mod tests {
 	fn exercise_worker_bucket(throttle: &Throttle, worker: usize, callers: usize, rate: Rate) {
 		for idx in 0..callers {
 			let key = format!("person:{worker}:{idx}");
+
 			for _ in 0..5 {
 				assert!(throttle.hit(&key, rate).is_ok());
 			}
+
 			assert!(throttle.hit(&key, rate).is_err());
 		}
+
 		for idx in 0..64 {
 			let addr = numbered(worker * 1000 + idx);
 			assert!(throttle.hit_address(addr, rate).is_ok());
@@ -1033,6 +1064,7 @@ mod tests {
 			} else {
 				denied
 			};
+
 			counter.fetch_add(1, Ordering::Relaxed);
 		}
 	}
@@ -1228,6 +1260,7 @@ mod tests {
 		// Insert 3 expired windows and verify bounded pruning deletes only
 		// expired rows.
 		let now_secs = now_unix_secs();
+
 		for idx in 0..3_i64 {
 			crate::tables::NewRateLimitWindow {
 				bucket_key: format!("person:expired-{idx}"),
@@ -1239,6 +1272,7 @@ mod tests {
 			.await
 			.expect("insert expired");
 		}
+
 		assert_eq!(
 			prune_expired_before(&db, now_secs, 2)
 				.await
@@ -1262,6 +1296,7 @@ mod tests {
 			.await
 			.expect("remaining");
 		assert_eq!(remaining.len(), 1);
+
 		assert_eq!(remaining[0].bucket_key, "person:shared");
 	}
 }

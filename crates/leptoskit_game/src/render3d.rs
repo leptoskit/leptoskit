@@ -248,19 +248,25 @@ pub fn intersect_world_ui_quad(
 	let inv = panel_world.inverse();
 	let local_o = inv.transform_point3(ray_origin);
 	let local_d = inv.transform_vector3(dir);
+
 	if local_d.z.abs() < 1.0e-6 {
 		return None;
 	}
+
 	let t = -local_o.z / local_d.z;
+
 	if t < 0.0 {
 		return None;
 	}
+
 	let hit_local = local_o + local_d * t;
 	let half_w = width.max(1.0e-4) * 0.5;
 	let half_h = height.max(1.0e-4) * 0.5;
+
 	if hit_local.x.abs() > half_w || hit_local.y.abs() > half_h {
 		return None;
 	}
+
 	let u = (hit_local.x / width.max(1.0e-4) + 0.5).clamp(0.0, 1.0);
 	let v = (0.5 - hit_local.y / height.max(1.0e-4)).clamp(0.0, 1.0);
 	let world_point = panel_world.transform_point3(hit_local);
@@ -319,9 +325,11 @@ impl WorldUiSurface {
 		let Some(node) = self.surface.hit_test(px, py) else {
 			return false;
 		};
+
 		if press {
 			self.surface.dispatch_event(node, &NativeEvent::Press);
 		}
+
 		true
 	}
 }
@@ -399,6 +407,7 @@ pub fn raycast_world_ui(
 		if !quad.visible {
 			return;
 		}
+
 		let mat = world
 			.get_component::<GlobalTransform>(entity)
 			.map(|g| g.0)
@@ -413,11 +422,13 @@ pub fn raycast_world_ui(
 
 	let store = world.get::<WorldUiStore>()?;
 	let mut best: Option<(Entity, WorldUiPanelId, WorldUiHit)> = None;
+
 	for (entity, quad, mat) in candidates {
 		let Some(panel) = store.get(quad.panel) else {
 			continue;
 		};
 		let (pw, ph) = panel.pixel_size();
+
 		if let Some(hit) =
 			intersect_world_ui_quad(mat, quad.width, quad.height, pw, ph, ray_origin, ray_dir)
 			&& best.is_none_or(|(_, _, prev)| hit.distance < prev.distance)
@@ -427,9 +438,11 @@ pub fn raycast_world_ui(
 	}
 
 	let (entity, panel_id, mut hit) = best?;
+
 	if let Some(panel) = store.get(panel_id) {
 		hit.hit_control = panel.pointer_interact(hit.pixel[0], hit.pixel[1], press);
 	}
+
 	Some((entity, hit))
 }
 
@@ -498,9 +511,11 @@ mod native_impl {
 
 		fn ensure_asset(&mut self, asset: &Arc<Asset>) -> AssetId {
 			let key = Arc::as_ptr(asset) as usize;
+
 			if let Some(&id) = self.asset_ids.get(&key) {
 				return id;
 			}
+
 			let id = AssetId(self.next_asset_id);
 			self.next_asset_id += 1;
 			let w3d = self.renderer_3d.world_mut();
@@ -509,6 +524,7 @@ mod native_impl {
 				path: format!("game/asset_{}.glb", id.0),
 			}]);
 			let _ = w3d.take_loads();
+
 			w3d.asset_loaded(id, Ok(Arc::clone(asset)));
 			let _ = w3d.take_events();
 			self.asset_ids.insert(key, id);
@@ -519,8 +535,10 @@ mod native_impl {
 			if let Some(cached) = self.cube_assets.get(&color) {
 				return Arc::clone(cached);
 			}
+
 			let srgb_to_lin = |c: u8| {
 				let s = f32::from(c) / 255.0;
+
 				if s <= 0.04045 {
 					s / 12.92
 				} else {
@@ -540,6 +558,7 @@ mod native_impl {
 					.roughness(0.55)
 					.metallic(0.05),
 			));
+
 			self.cube_assets.insert(color, Arc::clone(&asset));
 			asset
 		}
@@ -552,6 +571,7 @@ mod native_impl {
 			unlit: bool,
 		) -> Arc<Asset> {
 			let dims = (width_m, height_m, unlit);
+
 			if !panel.dirty
 				&& panel.cached_dims == dims
 				&& let Some(cached) = &panel.cached_asset
@@ -729,6 +749,7 @@ mod native_impl {
 				if !mesh.visible {
 					return;
 				}
+
 				let tf = world
 					.get_component::<GlobalTransform>(entity)
 					.map(GlobalTransform::to_3d_transform)
@@ -745,6 +766,7 @@ mod native_impl {
 			world.for_each_read::<(&Transform, &Mesh)>(|(tf, mesh)| {
 				legacy_cubes.push((tf.position, mesh.scale, mesh.color));
 			});
+
 			for (pos, scale, color) in legacy_cubes {
 				let asset = self.cube_asset_for_color(color);
 				let tf = leptoskit_3d::Transform {
@@ -761,6 +783,7 @@ mod native_impl {
 				if !quad.visible {
 					return;
 				}
+
 				let tf = world
 					.get_component::<GlobalTransform>(entity)
 					.map(GlobalTransform::to_3d_transform)
@@ -772,6 +795,7 @@ mod native_impl {
 					.unwrap_or(leptoskit_3d::Transform::IDENTITY);
 				ui_quads.push((*quad, tf));
 			});
+
 			if !ui_quads.is_empty()
 				&& let Some(mut store) = world.remove_resource::<WorldUiStore>()
 			{
@@ -782,6 +806,7 @@ mod native_impl {
 						mesh_draws.push((asset, tf, [1.0; 4]));
 					}
 				}
+
 				world.insert(store);
 			}
 
@@ -799,6 +824,7 @@ mod native_impl {
 					node,
 					transform: tf,
 				});
+
 				if tint != [1.0; 4] {
 					ops.push(Op::SetMaterial {
 						node,
@@ -821,6 +847,7 @@ mod native_impl {
 			// 6. Composite 2D screen-space leptoskit HUD over the 3D PBR picture.
 			if let Some(surface) = hud {
 				let ov = overlay::read(surface);
+
 				if !ov.rects.is_empty() || !ov.glyphs.is_empty() {
 					let list = DrawList {
 						sky: [0, 0, 0, 0],
@@ -936,6 +963,7 @@ mod native_impl {
 			if self.renderer.is_none() {
 				self.renderer = Some(GameRenderer3d::new()?);
 			}
+
 			let renderer = self
 				.renderer
 				.as_mut()
@@ -958,14 +986,18 @@ mod native_impl {
 			.zip(src.as_chunks::<4>().0)
 		{
 			let sa = u32::from(s[3]);
+
 			if sa == 0 {
 				continue;
 			}
+
 			if sa == 255 {
 				d.copy_from_slice(s);
 				continue;
 			}
+
 			let inv = 255 - sa;
+
 			d[0] = ((u32::from(s[0]) * sa + u32::from(d[0]) * inv + 127) / 255) as u8;
 			d[1] = ((u32::from(s[1]) * sa + u32::from(d[1]) * inv + 127) / 255) as u8;
 			d[2] = ((u32::from(s[2]) * sa + u32::from(d[2]) * inv + 127) / 255) as u8;

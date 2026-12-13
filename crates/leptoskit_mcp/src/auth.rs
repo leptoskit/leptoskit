@@ -161,6 +161,7 @@ impl Caller {
 		} else {
 			format!("client:{}", delegation.client_id)
 		};
+
 		Self {
 			account,
 			grant_id: delegation.grant_id.clone(),
@@ -230,9 +231,11 @@ impl Caller {
 	#[must_use]
 	pub fn rpc_identity(&self) -> leptoskit_rpc::Identity {
 		let mut context = leptoskit_db::Context::new();
+
 		if let Some(signed_in) = self.signed_in() {
 			context = context.with(signed_in);
 		}
+
 		leptoskit_rpc::Identity::new(context).with_caller(self.identity_key.clone())
 	}
 
@@ -330,19 +333,23 @@ pub fn format_www_authenticate(
 	resource_metadata_url: Option<&str>,
 ) -> String {
 	let mut params = Vec::new();
+
 	if let Some(code) = error {
 		params.push(format!("error=\"{code}\""));
 	}
+
 	if let Some(scope) = scope
 		&& !scope.is_empty()
 	{
 		params.push(format!("scope=\"{scope}\""));
 	}
+
 	if let Some(url) = resource_metadata_url
 		&& !url.is_empty()
 	{
 		params.push(format!("resource_metadata=\"{url}\""));
 	}
+
 	if params.is_empty() {
 		"Bearer".to_owned()
 	} else {
@@ -355,6 +362,7 @@ pub fn format_www_authenticate(
 pub fn extract_bearer(headers: &http::HeaderMap) -> Option<&str> {
 	let raw = headers.get(http::header::AUTHORIZATION)?.to_str().ok()?;
 	let (scheme, token) = raw.split_once(' ')?;
+
 	if scheme.eq_ignore_ascii_case("bearer") && !token.trim().is_empty() {
 		Some(token.trim())
 	} else {

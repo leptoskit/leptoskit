@@ -78,10 +78,12 @@ impl ScopeHasher {
 	#[inline]
 	fn update(&mut self, bytes: &[u8]) {
 		let mut state = self.0;
+
 		for &byte in bytes {
 			state ^= u64::from(byte);
 			state = state.wrapping_mul(Self::PRIME);
 		}
+
 		self.0 = state;
 	}
 
@@ -137,6 +139,7 @@ fn short_scope(prefix: &str, digest: u64) -> String {
 
 fn push_hex(out: &mut String, digest: u64) {
 	const HEX: &[u8; 16] = b"0123456789abcdef";
+
 	for shift in (0..16).rev() {
 		out.push(char::from(HEX[(digest >> (shift * 4)) as usize & 0xf]));
 	}
@@ -197,10 +200,12 @@ pub fn push_style_scope(
 #[must_use]
 pub fn root_scope(sheets: &BTreeMap<String, String>) -> String {
 	let mut hasher = ScopeHasher::new();
+
 	for scope in sheets.keys() {
 		hasher.update(scope.as_bytes());
 		hasher.update(b"\0");
 	}
+
 	short_scope("lk-r", hasher.finish())
 }
 
@@ -227,6 +232,7 @@ pub fn scoped_sheet(
 	} else {
 		format!(":where({selector}){{{base}}}")
 	};
+
 	format!(
 		"{base_rule}{}{}{motion}",
 		classes.css_scoped(&selector),
@@ -242,9 +248,11 @@ pub fn assemble_stylesheet(sheets: &BTreeMap<String, String>) -> (String, String
 	let scope = root_scope(sheets);
 	let sheets_len: usize = sheets.values().map(String::len).sum();
 	let mut css = base_stylesheet(&scope, sheets_len);
+
 	for sheet in sheets.values() {
 		css.push_str(sheet);
 	}
+
 	(scope, css)
 }
 
@@ -435,14 +443,17 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 		if props.corner_radius.is_none() {
 			css.push_str("border-radius:999px;");
 		}
+
 		if props.background.is_none() {
 			css.push_str("background-color:#777;");
 		}
+
 		css.push_str(
 			"background-image:radial-gradient(circle,#fff 68%,transparent \
 			 72%);background-size:20px 20px;background-repeat:no-repeat;background-position:2px \
 			 center;",
 		);
+
 		if let Some(color) = props.background {
 			write_color(css, "--lk-switch-active", color);
 		}
@@ -450,12 +461,15 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 
 	if root {
 		css.push_str("font-family:system-ui,sans-serif;");
+
 		if props.font_size.is_none() {
 			let _ = write!(css, "font-size:{}px;", TextStyle::DEFAULT_FONT_SIZE);
 		}
+
 		if props.font_weight.is_none() {
 			css.push_str("font-weight:400;");
 		}
+
 		if props.text_align.is_none() && element.kind != NativeKind::Button {
 			css.push_str("text-align:start;");
 		}
@@ -468,6 +482,7 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 	} else {
 		keyword::display(style.display)
 	};
+
 	if final_display != "flex" {
 		property(css, "display", final_display);
 	}
@@ -475,12 +490,15 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 	if style.box_sizing != BoxSizing::BorderBox {
 		property(css, "box-sizing", keyword::box_sizing(style.box_sizing));
 	}
+
 	if style.position != PositionType::Relative {
 		property(css, "position", keyword::position(style.position));
 	}
+
 	if style.direction != Direction::Ltr {
 		property(css, "direction", direction(style.direction));
 	}
+
 	if style.flex_direction != FlexDirection::Column {
 		property(
 			css,
@@ -488,9 +506,11 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 			keyword::flex_direction(style.flex_direction),
 		);
 	}
+
 	if style.flex_wrap != FlexWrap::NoWrap {
 		property(css, "flex-wrap", keyword::flex_wrap(style.flex_wrap));
 	}
+
 	if style.justify_content != JustifyContent::FlexStart {
 		property(
 			css,
@@ -498,12 +518,15 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 			keyword::justify_content(style.justify_content),
 		);
 	}
+
 	if style.align_items != leptoskit_yoga::Align::Stretch {
 		property(css, "align-items", keyword::align(style.align_items));
 	}
+
 	if style.align_self != leptoskit_yoga::Align::Auto {
 		property(css, "align-self", keyword::align(style.align_self));
 	}
+
 	if style.align_content != leptoskit_yoga::Align::Auto {
 		property(css, "align-content", keyword::align(style.align_content));
 	}
@@ -517,15 +540,19 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 	} else {
 		overflow(element.kind, style.overflow)
 	};
+
 	if final_overflow != "visible" {
 		property(css, "overflow", final_overflow);
 	}
+
 	if let Some(ox) = style.overflow_x {
 		property(css, "overflow-x", overflow(element.kind, ox));
 	}
+
 	if let Some(oy) = style.overflow_y {
 		property(css, "overflow-y", overflow(element.kind, oy));
 	}
+
 	if let Some(z) = style.z_index.or(props.z_index) {
 		let _ = write!(css, "z-index:{z};");
 	}
@@ -533,33 +560,43 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 	if style.flex_grow != 0.0 {
 		let _ = write!(css, "flex-grow:{};", style.flex_grow);
 	}
+
 	if style.flex_shrink != 0.0 {
 		let _ = write!(css, "flex-shrink:{};", style.flex_shrink);
 	}
+
 	if style.flex_basis != Dimension::Auto {
 		write_dimension(css, "flex-basis", style.flex_basis, "auto");
 	}
+
 	if style.width != Dimension::Auto {
 		write_dimension(css, "width", style.width, "auto");
 	}
+
 	if style.height != Dimension::Auto {
 		write_dimension(css, "height", style.height, "auto");
 	}
+
 	if !matches!(style.min_width, Dimension::Auto) && style.min_width != Dimension::Points(0.0) {
 		write_dimension(css, "min-width", style.min_width, "0px");
 	}
+
 	if !matches!(style.min_height, Dimension::Auto) && style.min_height != Dimension::Points(0.0) {
 		write_dimension(css, "min-height", style.min_height, "0px");
 	}
+
 	if style.max_width != Dimension::Auto {
 		write_dimension(css, "max-width", style.max_width, "none");
 	}
+
 	if style.max_height != Dimension::Auto {
 		write_dimension(css, "max-height", style.max_height, "none");
 	}
+
 	if !matches!(style.gap.top, Dimension::Auto) && style.gap.top != Dimension::Points(0.0) {
 		write_dimension(css, "row-gap", style.gap.top, "0px");
 	}
+
 	if !matches!(style.gap.left, Dimension::Auto) && style.gap.left != Dimension::Points(0.0) {
 		write_dimension(css, "column-gap", style.gap.left, "0px");
 	}
@@ -595,6 +632,7 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 		if inset != Dimension::Auto {
 			write_dimension(css, edge, inset, "auto");
 		}
+
 		if border != 0.0 {
 			let _ = write!(css, "border-{edge}-width:{border}px;");
 		}
@@ -603,6 +641,7 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 	if let Some(ratio) = style.aspect_ratio {
 		let _ = write!(css, "aspect-ratio:{ratio};");
 	}
+
 	if let Some(grid) = &style.grid {
 		grid_layout(css, grid);
 	}
@@ -630,6 +669,7 @@ fn base(element: &Element, root: bool) -> String {
 	) {
 		css.push_str("list-style:none;");
 	}
+
 	if root {
 		let _ = write!(
 			css,
@@ -637,14 +677,18 @@ fn base(element: &Element, root: bool) -> String {
 			TextStyle::DEFAULT_FONT_SIZE
 		);
 	}
+
 	box_layout(&mut css, element);
+
 	if let Some(grid) = &element.style.grid {
 		grid_layout(&mut css, grid);
 	}
+
 	paints(&mut css, &element.props);
 	corners(&mut css, &element.props);
 	motion_decl(&mut css, &element.props);
 	text(&mut css, element);
+
 	if element.props.clip == Some(true)
 		&& element.kind != NativeKind::ScrollView
 		&& element.style.overflow_x.is_none()
@@ -652,9 +696,11 @@ fn base(element: &Element, root: bool) -> String {
 	{
 		property(&mut css, "overflow", "hidden");
 	}
+
 	if element.props.hidden == Some(true) {
 		property(&mut css, "display", "none");
 	}
+
 	css
 }
 
@@ -683,6 +729,7 @@ fn text_block(element: &Element) -> bool {
 
 fn box_layout(css: &mut String, element: &Element) {
 	let style = &element.style;
+
 	let display = match style.display {
 		Display::Flex if element.props.spans.is_some() || text_block(element) => "block",
 		display => keyword::display(display),
@@ -708,15 +755,19 @@ fn box_layout(css: &mut String, element: &Element) {
 	] {
 		property(css, name, value);
 	}
+
 	if let Some(ox) = style.overflow_x {
 		property(css, "overflow-x", overflow(element.kind, ox));
 	}
+
 	if let Some(oy) = style.overflow_y {
 		property(css, "overflow-y", overflow(element.kind, oy));
 	}
+
 	if let Some(z) = style.z_index.or(element.props.z_index) {
 		let _ = write!(css, "z-index:{z};");
 	}
+
 	let _ = write!(
 		css,
 		"flex-grow:{};flex-shrink:{};",
@@ -746,6 +797,7 @@ fn box_layout(css: &mut String, element: &Element) {
 		write_dimension(css, edge, value, "auto");
 		let _ = write!(css, "border-{edge}-width:{border}px;");
 	}
+
 	if let Some(ratio) = style.aspect_ratio {
 		let _ = write!(css, "aspect-ratio:{ratio};");
 	}
@@ -781,16 +833,20 @@ fn motion_decl(css: &mut String, props: &NativeProps) {
 	if let Some(transform) = props.transform {
 		css.push_str(&transform.css());
 	}
+
 	let Some(animation) = props.animation.as_deref() else {
 		return;
 	};
+
 	if let Some(transition) = animation.transition {
 		css.push_str(&transition.css());
 	}
+
 	let animations = animation_keyframes(animation)
 		.into_iter()
 		.map(|(_, value)| value)
 		.collect::<Vec<_>>();
+
 	if !animations.is_empty() {
 		property(css, "animation", &animations.join(","));
 	}
@@ -813,14 +869,17 @@ pub fn motion_rules(props: &NativeProps) -> String {
 
 fn animation_keyframes(animation: &Animation) -> Vec<(String, String)> {
 	let mut keyframes = Vec::new();
+
 	if let Some(sequence) = &animation.keyframes {
 		let (rule, _) = sequence.css("_");
 		keyframes.push(sequence.css(&keyframes_name("k", &rule)));
 	}
+
 	if let Some(entering) = animation.entering {
 		let body = format!("from{{{}}}", entering.visual.css());
 		let name = keyframes_name("e", &body);
 		let (duration, easing) = entering.curve.css();
+
 		keyframes.push((
 			format!("@keyframes {name}{{{body}}}"),
 			format!(
@@ -829,6 +888,7 @@ fn animation_keyframes(animation: &Animation) -> Vec<(String, String)> {
 			),
 		));
 	}
+
 	keyframes
 }
 
@@ -847,6 +907,7 @@ fn paints(css: &mut String, props: &NativeProps) {
 		}
 	}
 	let mut shadows = Vec::new();
+
 	if let Some(widths) = props.border_widths {
 		for (width, x, y) in [
 			(widths.top, 0.0, 1.0),
@@ -865,12 +926,15 @@ fn paints(css: &mut String, props: &NativeProps) {
 	} else if let Some(width) = props.border_width {
 		shadows.push(format!("inset 0 0 0 {width}px var(--lk-border-color)"));
 	}
+
 	if let Some(shadow) = props.box_shadow {
 		shadows.push(shadow.to_css());
 	}
+
 	if !shadows.is_empty() {
 		property(css, "box-shadow", &shadows.join(","));
 	}
+
 	if let Some(vars) = props.theme_vars.as_ref() {
 		for (name, value) in vars {
 			if leptoskit_native::tailwind::is_valid_css_var_name(name)
@@ -880,6 +944,7 @@ fn paints(css: &mut String, props: &NativeProps) {
 			}
 		}
 	}
+
 	if let Some(backdrop) = props.backdrop {
 		backdrop_filter(css, backdrop);
 	}
@@ -889,6 +954,7 @@ fn paints(css: &mut String, props: &NativeProps) {
 /// only the prefixed property.
 fn backdrop_filter(css: &mut String, backdrop: leptoskit_native::Backdrop) {
 	let (blur, saturation) = backdrop.clamped();
+
 	for name in ["-webkit-backdrop-filter", "backdrop-filter"] {
 		css.push_str(name);
 		css.push_str(":blur(");
@@ -930,6 +996,7 @@ fn corners(css: &mut String, props: &NativeProps) {
 			},
 		);
 	}
+
 	if let Some(opacity) = props.opacity {
 		let _ = write!(css, "opacity:{};", opacity.clamp(0.0, 1.0));
 	}
@@ -937,18 +1004,23 @@ fn corners(css: &mut String, props: &NativeProps) {
 
 fn text(css: &mut String, element: &Element) {
 	let props = &element.props;
+
 	if let Some(italic) = props.italic {
 		property(css, "font-style", keyword::font_style(italic));
 	}
+
 	if let Some(size) = props.font_size {
 		let _ = write!(css, "font-size:{size}px;");
 	}
+
 	if let Some(weight) = props.font_weight {
 		property(css, "font-weight", keyword::font_weight(weight));
 	}
+
 	if let Some(line_height) = props.line_height {
 		property(css, "line-height", &keyword::line_height(line_height));
 	}
+
 	if let Some(alignment) = props.text_align {
 		let value = keyword::text_align(alignment);
 		property(css, "text-align", value);
@@ -956,6 +1028,7 @@ fn text(css: &mut String, element: &Element) {
 	} else if element.kind == NativeKind::Button {
 		property(css, "text-align", "var(--lk-text-align,center)");
 	}
+
 	if element.kind == NativeKind::Image {
 		property(css, "object-fit", "contain");
 	}
@@ -1027,21 +1100,27 @@ pub(crate) const DRAWN_FOCUS_SCOPE: &str = "lk-drawn-focus";
 #[must_use]
 pub fn span_css(span: &TextSpan) -> String {
 	let mut css = String::new();
+
 	if let Some(color) = span.color {
 		write_color(&mut css, "color", color);
 	}
+
 	if let Some(background) = span.background {
 		write_color(&mut css, "background-color", background);
 	}
+
 	if let Some(size) = span.font_size {
 		let _ = write!(css, "font-size:{size}px;");
 	}
+
 	if let Some(weight) = span.font_weight {
 		property(&mut css, "font-weight", keyword::font_weight(weight));
 	}
+
 	if let Some(italic) = span.italic {
 		property(&mut css, "font-style", keyword::font_style(italic));
 	}
+
 	if let Some(underline) = span.underline {
 		property(
 			&mut css,
@@ -1049,6 +1128,7 @@ pub fn span_css(span: &TextSpan) -> String {
 			if underline { "underline" } else { "none" },
 		);
 	}
+
 	css
 }
 
@@ -1065,6 +1145,7 @@ pub struct MotionCss {
 #[must_use]
 pub fn motion_css(props: &MotionProps, offset: Duration) -> MotionCss {
 	let mut out = MotionCss::default();
+
 	if let Some(name) = &props.timeline {
 		let _ = write!(
 			out.rules,
@@ -1072,6 +1153,7 @@ pub fn motion_css(props: &MotionProps, offset: Duration) -> MotionCss {
 			timeline_name(name)
 		);
 	}
+
 	let Some(motion) = &props.motion else {
 		return out;
 	};
@@ -1079,6 +1161,7 @@ pub fn motion_css(props: &MotionProps, offset: Duration) -> MotionCss {
 		return out;
 	};
 	let easing = motion_easing(motion.easing_curve());
+
 	let fill = if motion.holds_last_pose() {
 		"both"
 	} else {
@@ -1112,6 +1195,7 @@ pub fn motion_css(props: &MotionProps, offset: Duration) -> MotionCss {
 			);
 		}
 	}
+
 	out.keyframes = Some((name, keyframes));
 	out
 }
@@ -1176,6 +1260,7 @@ struct Animated {
 impl Animated {
 	fn of(poses: &[(f32, Pose)]) -> Self {
 		let mut animated = Self::default();
+
 		for (_, pose) in poses.iter().filter(|(_, pose)| *pose != Pose::REST) {
 			animated.opacity |= pose.opacity.is_some();
 			animated.translate |= pose.x.is_some() || pose.y.is_some();
@@ -1184,6 +1269,7 @@ impl Animated {
 			animated.clip |= pose.clip.is_some();
 			animated.blur |= pose.blur.is_some();
 		}
+
 		animated
 	}
 
@@ -1194,16 +1280,21 @@ impl Animated {
 
 fn motion_keyframes(motion: &Motion) -> Option<(String, String)> {
 	let animated = Animated::of(motion.poses());
+
 	if !animated.any() {
 		return None;
 	}
+
 	let mut body = String::new();
+
 	for (at, pose) in motion.poses() {
 		let decls = pose_declarations(pose, animated);
+
 		if !decls.is_empty() {
 			let _ = write!(body, "{}%{{{decls}}}", css_number(at * 100.0));
 		}
 	}
+
 	if animated.clip {
 		let clipped = |at_end: fn(f32) -> bool| {
 			motion
@@ -1212,18 +1303,23 @@ fn motion_keyframes(motion: &Motion) -> Option<(String, String)> {
 				.any(|(at, pose)| at_end(*at) && pose.clip.is_some())
 		};
 		let shown = "clip-path:inset(0% 0% 0% 0%);";
+
 		if !clipped(|at| at <= 0.0) {
 			body.insert_str(0, &format!("0%{{{shown}}}"));
 		}
+
 		if !clipped(|at| at >= 1.0) {
 			let _ = write!(body, "100%{{{shown}}}");
 		}
 	}
+
 	let digest = scope_hash(body.as_bytes());
 	let mut name = format!("lk-m-{:012x}", digest >> 16);
+
 	if let Some(key) = motion.replay_key() {
 		let _ = write!(name, "-{key}");
 	}
+
 	let css = format!("@keyframes {name}{{{body}}}");
 	Some((name, css))
 }
@@ -1231,26 +1327,32 @@ fn motion_keyframes(motion: &Motion) -> Option<(String, String)> {
 fn pose_declarations(pose: &Pose, animated: Animated) -> String {
 	let mut css = String::new();
 	let finite = |value: Option<f32>| value.filter(|v| v.is_finite());
+
 	if animated.opacity
 		&& let Some(opacity) = finite(pose.opacity)
 	{
 		let _ = write!(css, "opacity:{};", css_number(opacity.clamp(0.0, 1.0)));
 	}
+
 	if animated.translate && (pose.x.is_some() || pose.y.is_some()) {
 		let x = finite(pose.x).unwrap_or(0.0);
 		let y = finite(pose.y).unwrap_or(0.0);
+
 		let _ = write!(css, "translate:{}px {}px;", css_number(x), css_number(y));
 	}
+
 	if animated.scale
 		&& let Some(scale) = finite(pose.scale)
 	{
 		let _ = write!(css, "scale:{};", css_number(scale));
 	}
+
 	if animated.rotate
 		&& let Some(rotate) = finite(pose.rotate)
 	{
 		let _ = write!(css, "rotate:{}deg;", css_number(rotate));
 	}
+
 	if animated.clip
 		&& let Some(clip) = pose.clip
 	{
@@ -1263,6 +1365,7 @@ fn pose_declarations(pose: &Pose, animated: Animated) -> String {
 			css_number(fraction(clip.left) * 100.0),
 		);
 	}
+
 	if animated.blur
 		&& let Some(blur) = finite(pose.blur)
 	{
@@ -1295,14 +1398,18 @@ fn motion_easing(easing: Easing) -> String {
 fn spring_easing(spring: Spring) -> String {
 	const SAMPLES: u32 = 48;
 	let settle = spring.settle_duration().as_secs_f32();
+
 	if settle <= 0.0 {
 		return "linear".to_owned();
 	}
+
 	let mut points = String::from("linear(0");
+
 	for sample in 1..SAMPLES {
 		let at = settle * sample as f32 / SAMPLES as f32;
 		let _ = write!(points, ",{}", css_number(spring.position(at)));
 	}
+
 	points.push_str(",1)");
 	points
 }
@@ -1319,12 +1426,15 @@ fn write_css_number(out: &mut String, value: f32) {
 	let start = out.len();
 	let rounded = (value * 1000.0).round() / 1000.0;
 	let _ = write!(out, "{rounded:.3}");
+
 	while out.len() > start && out.as_bytes()[out.len() - 1] == b'0' {
 		out.pop();
 	}
+
 	if out.len() > start && out.as_bytes()[out.len() - 1] == b'.' {
 		out.pop();
 	}
+
 	if &out[start..] == "-0" {
 		out.truncate(start);
 		out.push('0');
@@ -1344,6 +1454,7 @@ pub fn vector_svg(drawing: Option<&Drawing>) -> HtmlElement {
 	let default = Drawing::default();
 	let drawing = drawing.unwrap_or(&default);
 	let alignment = drawing.alignment().svg_keyword();
+
 	let aspect = match drawing.vector_scaling() {
 		VectorScaling::Fit => format!("{alignment} meet"),
 		VectorScaling::Fill => format!("{alignment} slice"),
@@ -1457,6 +1568,7 @@ fn tracks(values: &[TrackSizing]) -> String {
 	if values.is_empty() {
 		return "none".to_owned();
 	}
+
 	values.iter().map(track).collect::<Vec<_>>().join(" ")
 }
 

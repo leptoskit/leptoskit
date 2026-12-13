@@ -57,6 +57,7 @@ impl ProviderPlugin for MuseProvider {
 		} else {
 			home_dir?.join(".config/muse/settings.json")
 		};
+
 		Some(InstallTarget::JsonConfigMerge {
 			config_path,
 			root_key: "mcpServers".to_owned(),
@@ -93,6 +94,7 @@ pub fn render_tools_markdown(ctx: &GenerateContext<'_>) -> String {
 		out.push_str("## Access Levels\n\n");
 		out.push_str("| Level | Scope | Default Consent Cap | Description |\n");
 		out.push_str("| --- | --- | --- | --- |\n");
+
 		for level in &ctx.manifest.levels {
 			let cap = if level.default_cap { "yes" } else { "no" };
 			let _ = writeln!(
@@ -103,15 +105,18 @@ pub fn render_tools_markdown(ctx: &GenerateContext<'_>) -> String {
 				one_line(&level.description)
 			);
 		}
+
 		out.push('\n');
 	}
 
 	out.push_str("## Tool Catalog & Review Classes\n\n");
+
 	if ctx.manifest.tools.is_empty() {
 		out.push_str("_No tools published._\n\n");
 	} else {
 		out.push_str("| Tool | Access Level / Scopes | Review Class | Hints | Description |\n");
 		out.push_str("| --- | --- | --- | --- | --- |\n");
+
 		for tool in &ctx.manifest.tools {
 			let _ = writeln!(
 				out,
@@ -123,6 +128,7 @@ pub fn render_tools_markdown(ctx: &GenerateContext<'_>) -> String {
 				one_line(&tool.description),
 			);
 		}
+
 		out.push('\n');
 	}
 
@@ -140,6 +146,7 @@ pub fn render_tools_markdown(ctx: &GenerateContext<'_>) -> String {
 fn append_resources_and_prompts(out: &mut String, ctx: &GenerateContext<'_>) {
 	if !ctx.manifest.resources.is_empty() || !ctx.manifest.resource_templates.is_empty() {
 		out.push_str("## Resources\n\n");
+
 		for res in &ctx.manifest.resources {
 			let _ = writeln!(
 				out,
@@ -149,6 +156,7 @@ fn append_resources_and_prompts(out: &mut String, ctx: &GenerateContext<'_>) {
 				one_line(&res.description)
 			);
 		}
+
 		for tpl in &ctx.manifest.resource_templates {
 			let _ = writeln!(
 				out,
@@ -158,11 +166,13 @@ fn append_resources_and_prompts(out: &mut String, ctx: &GenerateContext<'_>) {
 				one_line(&tpl.description)
 			);
 		}
+
 		out.push('\n');
 	}
 
 	if !ctx.manifest.prompts.is_empty() {
 		out.push_str("## Prompts\n\n");
+
 		for prompt in &ctx.manifest.prompts {
 			let _ = writeln!(
 				out,
@@ -171,6 +181,7 @@ fn append_resources_and_prompts(out: &mut String, ctx: &GenerateContext<'_>) {
 				one_line(&prompt.description)
 			);
 		}
+
 		out.push('\n');
 	}
 }

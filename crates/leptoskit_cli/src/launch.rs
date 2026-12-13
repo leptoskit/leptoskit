@@ -218,6 +218,7 @@ impl<'a> Launch<'a> {
 		} else {
 			""
 		};
+
 		let mut files = vec![
 			(
 				"values/leptoskit_launch.xml".to_owned(),
@@ -338,6 +339,7 @@ impl<'a> Launch<'a> {
 		} else {
 			""
 		};
+
 		files.push((
 			"splash/splash.html".to_owned(),
 			format!(
@@ -372,6 +374,7 @@ fn android_12_theme(
 		"        <item \
 		 name=\"android:windowSplashScreenBackground\">@color/leptoskit_launch_background</item>\n",
 	);
+
 	if has_icon {
 		items.push_str(
 			"        <item \
@@ -379,6 +382,7 @@ fn android_12_theme(
 			 item>\n",
 		);
 	}
+
 	if let Some(icon_bg) = config
 		.android_12
 		.as_ref()
@@ -475,20 +479,25 @@ pub fn inject_web_splash(html: &str, snippet: &str) -> String {
 	if html.contains(splash::HTML_ID) {
 		return html.to_owned();
 	}
+
 	if let Some(index) = html.find("</head>") {
 		let mut out = String::with_capacity(html.len() + snippet.len());
 		out.push_str(&html[..index]);
 		out.push_str(snippet);
 		out.push_str(&html[index..]);
+
 		return out;
 	}
+
 	if let Some(index) = html.find("</body>") {
 		let mut out = String::with_capacity(html.len() + snippet.len());
 		out.push_str(&html[..index]);
 		out.push_str(snippet);
 		out.push_str(&html[index..]);
+
 		return out;
 	}
+
 	format!("{html}\n{snippet}")
 }
 
@@ -540,6 +549,7 @@ mod tests {
 		let colors: serde_json::Value = serde_json::from_slice(&files[1].1).unwrap();
 		assert_eq!(colors["colors"][0]["color"]["components"]["red"], "0x0B");
 		assert_eq!(colors["colors"][1]["appearances"][0]["value"], "dark");
+
 		assert_eq!(colors["colors"][1]["color"]["components"]["blue"], "0x00");
 		assert_eq!(
 			[&files[2], &files[3], &files[4]].map(|(_, png)| width(png)),
@@ -586,6 +596,7 @@ mod tests {
 			"{splash}"
 		);
 		assert!(!splash.contains("windowBackground\""), "{splash}");
+
 		assert!(text("values-night/leptoskit_launch_colors.xml").contains(">#000000<"));
 		let layers = text("drawable/leptoskit_launch.xml");
 		assert!(
@@ -670,6 +681,7 @@ mod tests {
 			.map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
 			.expect("html");
 		assert!(html.contains(splash::HTML_DISMISS));
+
 		let injected = inject_web_splash("<html><head></head><body></body></html>", &html);
 		assert!(injected.contains(splash::HTML_ID));
 		assert_eq!(inject_web_splash(&injected, &html), injected);
@@ -712,6 +724,7 @@ mod tests {
 				html.contains(&format!("window.{} = function", splash::HTML_DISMISS)),
 				"{case}: {html}"
 			);
+
 			assert!(
 				html.contains(&format!("getElementById('{}')", splash::HTML_ID)),
 				"{case}: {html}"
@@ -752,6 +765,7 @@ mod tests {
 			splash.contains("windowSplashScreenIconBackgroundColor"),
 			"{splash}"
 		);
+
 		assert!(splash.contains("#445566"), "{splash}");
 	}
 }

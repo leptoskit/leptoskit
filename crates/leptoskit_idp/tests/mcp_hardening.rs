@@ -427,6 +427,15 @@ async fn oauth_body_cap_and_unused_dcr_pruning_work() {
 		.await;
 	assert_eq!(too_big.status(), StatusCode::PAYLOAD_TOO_LARGE);
 
+	// Keep the client younger than 24 hours but strictly older than the zero TTL.
+	let one_hour_ago = leptoskit_db::now() - chrono::TimeDelta::hours(1);
+	leptoskit_db::Update::<leptoskit_idp::Client>::new()
+		.filter(|row| row.client_id.eq(registered.client_id.clone()))
+		.set(|row| row.created_at, one_hour_ago)
+		.run(&app.db.system("test: backdate the unused client"))
+		.await
+		.unwrap();
+
 	// Unused DCR clients are pruned when older than the TTL, but fresh ones remain.
 	assert_eq!(
 		app.idp

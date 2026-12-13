@@ -10,9 +10,11 @@ fn tofu_examples_are_deterministic() {
 		let config = PlatformConfig::parse(input).unwrap();
 		let files = tofu::generate(&config).unwrap();
 		assert_eq!(files, tofu::generate(&config).unwrap());
+
 		for content in files.values() {
 			insta::assert_snapshot!(format!("tofu_{name}"), content);
 		}
+
 		for content in files.values() {
 			assert!(!content.contains("secret-sentinel"));
 		}
@@ -28,6 +30,7 @@ fn https_only_opens_ingress_and_uses_official_ranges() {
 	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
 	config.edge.mode = EdgeMode::Https;
 	config.edge.cloudflare_cidrs = CLOUDFLARE_CIDRS.iter().map(|s| (*s).into()).collect();
+
 	if let Node::Existing { pool, .. } = config
 		.regions
 		.get_mut("eu")
@@ -48,6 +51,7 @@ fn https_only_opens_ingress_and_uses_official_ranges() {
 			.get("cloudflare_zero_trust_tunnel_cloudflared")
 			.is_none()
 	);
+
 	assert_eq!(
 		doc["resource"]["cloudflare_dns_record"]["domain_0"]["type"],
 		"A"
@@ -62,12 +66,14 @@ fn https_only_opens_ingress_and_uses_official_ranges() {
 #[ignore = "requires OpenTofu and provider downloads, never provisions resources"]
 fn tofu_validate() {
 	let tofu = std::env::var_os("LEPTOSKIT_TEST_TOFU").unwrap_or_else(|| "tofu".into());
+
 	if std::process::Command::new(&tofu)
 		.arg("version")
 		.output()
 		.is_err()
 	{
 		eprintln!("OpenTofu unavailable; acceptance skipped");
+
 		return;
 	}
 	for input in [
@@ -75,9 +81,11 @@ fn tofu_validate() {
 		include_str!("../examples/growth.toml"),
 	] {
 		let root = tempfile::tempdir().unwrap();
+
 		for (path, content) in tofu::generate(&PlatformConfig::parse(input).unwrap()).unwrap() {
 			let path = root.path().join(path);
 			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
 			std::fs::write(&path, content).unwrap();
 			for args in [
 				vec!["init", "-backend=false", "-input=false", "-no-color"],
@@ -122,6 +130,7 @@ fn multi_cluster_edge_emits_unique_tunnels_and_dns_per_cluster() {
 			tunnel_names.insert(tunnel.clone()),
 			"duplicate tunnel name {tunnel}"
 		);
+
 		for record in doc["resource"]["cloudflare_dns_record"]
 			.as_object()
 			.unwrap()
@@ -187,14 +196,17 @@ fn slash_16_cluster_allocates_unique_multi_octet_private_ips_above_240_nodes() {
 	assert_eq!(servers.len(), 260);
 
 	let mut ips = std::collections::BTreeSet::new();
+
 	for server in servers.values() {
 		let ip_str = server["network"][0]["ip"].as_str().unwrap();
 		let ip: std::net::Ipv4Addr = ip_str.parse().unwrap();
 		assert_eq!(&ip.octets()[..2], &[10, 44], "IP {ip} outside 10.44.0.0/16");
 		assert!(ips.insert(ip), "duplicate private IP {ip}");
 	}
+
 	assert_eq!(ips.len(), 260);
 	assert!(ips.contains(&std::net::Ipv4Addr::new(10, 44, 0, 10)));
+
 	assert!(ips.contains(&std::net::Ipv4Addr::new(10, 44, 1, 0)));
 	assert!(ips.contains(&std::net::Ipv4Addr::new(10, 44, 1, 13)));
 }

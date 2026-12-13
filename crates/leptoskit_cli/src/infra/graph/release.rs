@@ -165,6 +165,7 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 	| Command::Rollback(args)) = command;
 	validate(args, command)?;
 	let infra_settings = super::lifecycle::settings(config)?;
+
 	if args.policy == "operator" {
 		ensure!(
 			!root
@@ -176,6 +177,7 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 			 --approval and --approval-trust"
 		);
 	}
+
 	let checked = crate::verify::graph::check(root, config, &args.bundle, &args.sha256)?;
 	// Reject missing dependencies, host cycles, and invalid approvals before
 	// any writes.
@@ -183,12 +185,14 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 	let graph = leptoskit_config::deployment::compile(config)
 		.map_err(anyhow::Error::msg)?
 		.context("graph required")?;
+
 	let activation = ordering::plan(&graph, &inventory)?;
 	let strict_approval = if args.policy == "strict" {
 		Some(approval::verify_strict(args, &inventory)?)
 	} else {
 		None
 	};
+
 	let trust_bytes = pinned(&args.trust, &args.trust_sha256, 1024 * 1024)?;
 	let trust: Trust = serde_json::from_slice(&trust_bytes)?;
 	let caddy = edge_runtime::bytes(args)?;
@@ -207,6 +211,7 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 		&activation,
 	)?;
 	edge_runtime::check_usage(&hosts, caddy.as_deref())?;
+
 	let evidence = match &strict_approval {
 		Some(verified) => json!({
 			"integrity": "checked",
@@ -225,6 +230,7 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 			"runtime_attestation": "absent"
 		}),
 	};
+
 	let plan = json!({"format_version":1,"kind":"graph-release","version":args.version,
 	"installer_sha256":hash(worker().as_bytes()),
 	"transport_sha256":hash(include_bytes!("release/transport.sh")),
@@ -289,9 +295,11 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 			&& recovery::inputs(&dir, config, historical.as_ref())? == inputs,
 		"release inputs changed during preparation; candidates remain inactive"
 	);
+
 	if let Some(verified) = &strict_approval {
 		approval::recheck_strict(args, verified)?;
 	}
+
 	// Each host commits in topological dependency order, completing readiness
 	// observation before any dependent host begins activation.
 	for host_name in &activation.host_order {
@@ -316,6 +324,7 @@ fn save_plan(path: &Path, plan: &Value, strict_approved: bool) -> Result<()> {
 		.open(path)?;
 	serde_json::to_writer_pretty(&mut file, plan)?;
 	file.sync_all()?;
+
 	if strict_approved {
 		println!(
 			"Saved strict quorum-approved graph release plan; runtime acceptance remains \
@@ -327,6 +336,7 @@ fn save_plan(path: &Path, plan: &Value, strict_approved: bool) -> Result<()> {
 			 unestablished."
 		);
 	}
+
 	Ok(())
 }
 
@@ -375,6 +385,7 @@ fn validate(args: &Args, command: &Command) -> Result<()> {
 			 --approval-trust, and --approval-trust-sha256; no mutation performed"
 		);
 	}
+
 	ensure!(
 		!args.version.is_empty()
 			&& args.version.len() <= 80
@@ -460,6 +471,7 @@ fn bound_hosts(
 			})
 			.map(|(k, v)| (k.clone(), v.clone()))
 			.collect();
+
 		let bound = contracts::bind(config, checked, &units, host.architecture)?;
 		ensure!(
 			public || units.keys().eq(bound.executables.keys()),
@@ -482,6 +494,7 @@ fn bound_hosts(
 			"linux_formats":bound.formats, "root":install,
 			"caddy_sha256":if public { args.caddy_sha256.as_deref() } else { None },
 			"caddy_version":public.then_some(super::edge::CADDY_VERSION)});
+
 		if activation.hosts_with_internal_deps.contains(host_name)
 			&& let Some(order) = activation.host_unit_orders.get(host_name)
 		{

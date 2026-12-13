@@ -78,6 +78,7 @@ impl ProviderRegistry {
 		registry.register(Box::new(GrokProvider));
 		registry.register(Box::new(MuseProvider));
 		registry.register(Box::new(CursorProvider));
+
 		registry.register(Box::new(VsCodeProvider));
 		registry.register(Box::new(RegistryProvider));
 		registry.register(Box::new(GenericProvider));
@@ -103,6 +104,7 @@ impl ProviderRegistry {
 		if config.enabled {
 			self.register(Box::new(CustomConfigProvider::new(id, config)));
 		}
+
 		self
 	}
 
@@ -117,6 +119,7 @@ impl ProviderRegistry {
 				)));
 			}
 		}
+
 		self
 	}
 
@@ -167,9 +170,11 @@ impl ProviderRegistry {
 
 		for id in source {
 			let normalized = id.trim().to_ascii_lowercase();
+
 			if !seen.insert(normalized.clone()) {
 				continue;
 			}
+
 			let Some(plugin) = self.provider(&normalized) else {
 				return Err(CodegenError::UnknownProvider {
 					id: normalized,
@@ -178,6 +183,7 @@ impl ProviderRegistry {
 			};
 			selected.push(plugin);
 		}
+
 		Ok(selected)
 	}
 
@@ -198,6 +204,7 @@ impl ProviderRegistry {
 
 		for provider in selected {
 			let emitted = provider.generate(ctx)?;
+
 			for file in emitted {
 				if !is_safe_relative_path(&file.path) {
 					return Err(CodegenError::UnsafePath {
@@ -205,6 +212,7 @@ impl ProviderRegistry {
 						path: file.path.display().to_string(),
 					});
 				}
+
 				by_key.insert((file.scope, file.path.clone()), file);
 			}
 		}

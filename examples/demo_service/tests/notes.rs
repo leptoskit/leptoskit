@@ -80,6 +80,7 @@ impl Browser {
 		} else {
 			request.header(header::COOKIE, cookies)
 		};
+
 		let response = router
 			.clone()
 			.oneshot(request.body(body).expect("a request body"))
@@ -451,14 +452,17 @@ async fn operation(
 		.await
 		.expect("an answer");
 	let text = String::from_utf8(bytes.to_vec()).expect("text");
+
 	let body = match text.split_once('|') {
 		// A refusal is `Refused|{"code": …}` on the wire.
 		Some(("Refused", refusal)) => {
 			serde_json::from_str::<Value>(refusal).expect("a refusal")["code"].clone()
 		}
+
 		Some((kind, message)) if !status.is_success() => json!(format!("{kind}: {message}")),
 		_ => serde_json::from_str(&text).expect("a JSON answer"),
 	};
+
 	(status, body)
 }
 
@@ -565,6 +569,7 @@ async fn the_pages_operations_answer_only_for_the_sessions_own_account() -> Resu
 	assert_eq!(notebook["max_chars"], 280);
 	assert_eq!(notebook["actor"], saved["actor"]);
 	assert_eq!(ada.list(site).await["notes"], notebook["notes"]);
+
 	let (_, hers) = operation(&mut grace, site, "notes", page, &json!({})).await;
 	assert_eq!(hers["notes"], json!([]), "Grace never reads Ada's note");
 	assert_eq!(harness.stored().await.len(), 1, "only the one real save");
@@ -659,6 +664,7 @@ async fn a_real_visit_is_required_before_the_body_is_read() -> Result<()> {
 	sign_in(&mut grace, &harness.site, "grace").await;
 
 	let oversized = format!("{{\"text\":\"{}\"}}", "a".repeat(10_000));
+
 	for body in ["not json at all", "", "{", oversized.as_str()] {
 		let mut stranger = Browser::default();
 		let response = stranger
@@ -701,11 +707,13 @@ async fn a_real_visit_is_required_before_the_body_is_read() -> Result<()> {
 	// Ada's pass with Grace's session: neither the pass nor the session
 	// alone is enough, so a mismatch is refused.
 	let mut mismatched = ada.clone();
+
 	for (name, value) in &grace.jar {
 		if name != "demo-pass" {
 			mismatched.jar.insert(name.clone(), value.clone());
 		}
 	}
+
 	assert_eq!(
 		mismatched.jar.get("demo-pass"),
 		ada.jar.get("demo-pass"),
@@ -714,6 +722,7 @@ async fn a_real_visit_is_required_before_the_body_is_read() -> Result<()> {
 	let response = mismatched.note(&harness.site, "wrong session").await;
 	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 	let listing = mismatched.get(&harness.site, "/demo/notes").await;
+
 	assert_eq!(listing.status(), StatusCode::UNAUTHORIZED);
 
 	assert!(harness.stored().await.is_empty(), "nothing was saved");
@@ -941,6 +950,7 @@ async fn the_cap_holds_across_two_handles_racing() -> Result<()> {
 		} else {
 			second.clone()
 		};
+
 		async move {
 			let response = browser.note(&router, &format!("note {index}")).await;
 			let status = response.status();
@@ -1009,12 +1019,14 @@ async fn a_saved_note_is_one_real_typed_event_with_no_private_data() -> Result<(
 	for _ in 0..3 {
 		ada.list(&harness.site).await;
 	}
+
 	let events = harness.events().await;
 	assert_eq!(events.len(), 1, "exactly one event, and reads add none");
 	let event = &events[0];
 	assert_eq!(event.name, "note_created");
 	assert_eq!(event.distinct_id, actor);
 	assert_eq!(event.properties["words"], 6);
+
 	assert_eq!(event.properties["shared"], false);
 	assert_eq!(event.properties["persona"], "ada");
 	assert_eq!(
@@ -1151,10 +1163,12 @@ async fn an_unconfirmed_event_still_saves_the_note_and_is_never_retried() -> Res
 			!answer.to_string().contains("a-stand-in-token"),
 			"{name}: the token never shows"
 		);
+
 		assert!(
 			took < Duration::from_secs(5),
 			"{name}: the wait is bounded, not {took:?}"
 		);
+
 		if delay > Duration::ZERO {
 			assert!(
 				took >= Duration::from_millis(1900),
@@ -1174,6 +1188,7 @@ async fn an_unconfirmed_event_still_saves_the_note_and_is_never_retried() -> Res
 			"{name}: asked once, never retried"
 		);
 	}
+
 	Ok(())
 }
 
@@ -1250,6 +1265,7 @@ async fn a_reopen_keeps_the_notes_and_a_new_day_starts_empty() -> Result<()> {
 		"the actor is stable across the reopen"
 	);
 	assert_eq!(visitor_events(&reopened.loopback, &token).await.len(), 2);
+
 	drop(reopened);
 
 	// Tomorrow: yesterday's pass is a new day, its session is gone, and a
@@ -1262,6 +1278,7 @@ async fn a_reopen_keeps_the_notes_and_a_new_day_starts_empty() -> Result<()> {
 	let old = json_body(old).await;
 	assert_eq!(old["pass"], "new_day", "{old}");
 	assert_eq!(old["day"], tomorrow.as_str());
+
 	let refused = ada.note(&next.site, "from yesterday").await;
 	assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
 

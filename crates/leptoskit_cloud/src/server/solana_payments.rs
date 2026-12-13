@@ -211,6 +211,7 @@ fn sanitize_rpc_message(raw: &str) -> String {
 		.take(MAX_RPC_ERROR_MSG_LEN)
 		.collect();
 	let trimmed = cleaned.trim();
+
 	if trimmed.is_empty() {
 		"unknown RPC error".to_owned()
 	} else {
@@ -223,10 +224,12 @@ fn sanitize_rpc_message(raw: &str) -> String {
 #[must_use]
 pub fn sanitize_rpc_url(url: &reqwest::Url) -> String {
 	let mut out = format!("{}://{}", url.scheme(), url.host_str().unwrap_or("unknown"));
+
 	if let Some(port) = url.port() {
 		out.push(':');
 		out.push_str(&port.to_string());
 	}
+
 	out
 }
 
@@ -245,16 +248,19 @@ fn is_loopback(url: &reqwest::Url) -> bool {
 /// path tokens, and the full URL when any secret component is present).
 fn extract_url_secrets(url: &reqwest::Url) -> Vec<String> {
 	let mut found = Vec::new();
+
 	if let Some(query) = url.query()
 		&& !query.is_empty()
 	{
 		found.push(query.to_owned());
+
 		for (_, value) in url.query_pairs() {
 			if value.len() >= 4 {
 				found.push(value.into_owned());
 			}
 		}
 	}
+
 	if let Some(segments) = url.path_segments() {
 		for segment in segments {
 			if segment.len() >= 12 {
@@ -262,9 +268,11 @@ fn extract_url_secrets(url: &reqwest::Url) -> Vec<String> {
 			}
 		}
 	}
+
 	if !found.is_empty() {
 		found.push(url.as_str().to_owned());
 	}
+
 	found.sort();
 	found.dedup();
 	found
@@ -302,6 +310,7 @@ impl HttpSolanaRpc {
 		{
 			return Err("Solana RPC address must be https, or http on a loopback host".to_owned());
 		}
+
 		if !endpoint.username().is_empty()
 			|| endpoint.password().is_some()
 			|| endpoint.fragment().is_some()
@@ -355,6 +364,7 @@ impl HttpSolanaRpc {
 		}
 
 		let mut bytes = Vec::new();
+
 		while let Some(chunk) = response
 			.chunk()
 			.await
@@ -363,6 +373,7 @@ impl HttpSolanaRpc {
 			if bytes.len() + chunk.len() > MAX_RESPONSE_LEN {
 				return Err(SolanaRpcError::Unavailable);
 			}
+
 			bytes.extend_from_slice(&chunk);
 		}
 
@@ -415,7 +426,9 @@ impl HttpSolanaRpc {
 		if addresses.is_empty() {
 			return Ok(Vec::new());
 		}
+
 		let mut out = Vec::with_capacity(addresses.len());
+
 		for chunk in addresses.chunks(MAX_MULTIPLE_ACCOUNTS_CHUNK) {
 			let keys: Vec<String> = chunk.iter().map(ToString::to_string).collect();
 			let params = json!([
@@ -430,13 +443,16 @@ impl HttpSolanaRpc {
 				.get("value")
 				.and_then(Value::as_array)
 				.ok_or(SolanaRpcError::InvalidResponse)?;
+
 			if items.len() != chunk.len() {
 				return Err(SolanaRpcError::InvalidResponse);
 			}
+
 			for item in items {
 				out.push(parse_rpc_account(item)?);
 			}
 		}
+
 		Ok(out)
 	}
 
@@ -447,9 +463,11 @@ impl HttpSolanaRpc {
 			.pointer("/value/blockhash")
 			.and_then(Value::as_str)
 			.ok_or(SolanaRpcError::InvalidResponse)?;
+
 		if base58::decode_exact::<32>(blockhash).is_none() {
 			return Err(SolanaRpcError::InvalidResponse);
 		}
+
 		Ok(blockhash.to_owned())
 	}
 
@@ -463,9 +481,11 @@ impl HttpSolanaRpc {
 		]);
 		let result = self.call_json_rpc("sendTransaction", params).await?;
 		let signature = result.as_str().ok_or(SolanaRpcError::InvalidResponse)?;
+
 		if base58::decode_exact::<64>(signature).is_none() {
 			return Err(SolanaRpcError::InvalidResponse);
 		}
+
 		Ok(signature.to_owned())
 	}
 }
@@ -509,6 +529,7 @@ impl SolanaRpc for HttpSolanaRpc {
 			if at < expired_slot || status["value"] != json!([null]) {
 				return Ok(false);
 			}
+
 			let first = self
 				.call_json_rpc("getFirstAvailableBlock", json!([]))
 				.await?
@@ -561,6 +582,7 @@ fn parse_rpc_account(value: &Value) -> Result<Option<RpcAccount>, SolanaRpcError
 	if value.is_null() {
 		return Ok(None);
 	}
+
 	let object = value.as_object().ok_or(SolanaRpcError::InvalidResponse)?;
 	let owner_text = object
 		.get("owner")
@@ -579,18 +601,22 @@ fn parse_rpc_account(value: &Value) -> Result<Option<RpcAccount>, SolanaRpcError
 		.get("data")
 		.and_then(Value::as_array)
 		.ok_or(SolanaRpcError::InvalidResponse)?;
+
 	if data_tuple.len() != 2 {
 		return Err(SolanaRpcError::InvalidResponse);
 	}
+
 	let encoded = data_tuple[0]
 		.as_str()
 		.ok_or(SolanaRpcError::InvalidResponse)?;
 	let encoding = data_tuple[1]
 		.as_str()
 		.ok_or(SolanaRpcError::InvalidResponse)?;
+
 	if encoding != "base64" {
 		return Err(SolanaRpcError::InvalidResponse);
 	}
+
 	let data = BASE64
 		.decode(encoded)
 		.map_err(|_| SolanaRpcError::InvalidResponse)?;
@@ -787,9 +813,11 @@ impl FakeSolanaRpc {
 		if let Some(error) = guard.fail_next.take() {
 			return Err(error);
 		}
+
 		if let Some(error) = guard.fail_all.clone() {
 			return Err(error);
 		}
+
 		Ok(())
 	}
 }
@@ -840,6 +868,7 @@ impl SolanaRpc for FakeSolanaRpc {
 		if addresses.is_empty() {
 			return Box::pin(async { Ok(Vec::new()) });
 		}
+
 		let result = {
 			let mut guard = self.state.write().expect("fake Solana RPC lock");
 			let chunks = addresses.len().div_ceil(MAX_MULTIPLE_ACCOUNTS_CHUNK);
@@ -1213,25 +1242,33 @@ fn validate_plan_for_config(
 	require_active_status: bool,
 ) -> Result<PlanAccount, SolanaBillingError> {
 	let raw = account.ok_or(SolanaBillingError::PlanNotFoundOnChain(plan_spec.plan_pda))?;
+
 	if raw.owner != config.program_id {
 		return Err(SolanaBillingError::PlanInvalidOwner);
 	}
+
 	let plan = PlanAccount::decode(&raw.data)?;
+
 	if plan.owner != config.merchant {
 		return Err(SolanaBillingError::PlanOwnerMismatch);
 	}
+
 	if plan.data.plan_id != plan_spec.plan_id || plan.data.mint != config.mint {
 		return Err(SolanaBillingError::PlanMintMismatch);
 	}
+
 	if check_plan_terms(&plan.data.terms, &plan_spec.terms()).is_err() {
 		return Err(SolanaBillingError::PlanTermsMismatch);
 	}
+
 	if require_active_status && plan.status != PlanStatus::Active {
 		return Err(SolanaBillingError::PlanInactive);
 	}
+
 	if is_expired(plan.data.end_ts, now_ts) {
 		return Err(SolanaBillingError::PlanInactive);
 	}
+
 	Ok(plan)
 }
 
@@ -1242,13 +1279,17 @@ fn validate_authority_account(
 	account: Option<&RpcAccount>,
 ) -> Result<SubscriptionAuthorityAccount, SolanaBillingError> {
 	let raw = account.ok_or(SolanaBillingError::AuthorityNotFoundOnChain(authority_pda))?;
+
 	if raw.owner != config.program_id {
 		return Err(SolanaBillingError::AuthorityInvalidOwner);
 	}
+
 	let authority = SubscriptionAuthorityAccount::decode(&raw.data)?;
+
 	if authority.user != *subscriber || authority.token_mint != config.mint {
 		return Err(SolanaBillingError::AuthorityMismatch);
 	}
+
 	Ok(authority)
 }
 
@@ -1261,25 +1302,32 @@ fn validate_token_account(
 	account: Option<&RpcAccount>,
 ) -> Result<SplTokenAccountSummary, SolanaBillingError> {
 	let raw = account.ok_or(SolanaBillingError::TokenAccountNotFound(ata_address))?;
+
 	if raw.owner != config.token_program {
 		return Err(SolanaBillingError::TokenAccountInvalidOwner);
 	}
+
 	let token = SplTokenAccountSummary::decode(&raw.data)?;
+
 	if token.state != SplTokenAccountState::Initialized {
 		return Err(SolanaBillingError::TokenAccountNotInitialized);
 	}
+
 	if token.owner != *subscriber || token.mint != config.mint {
 		return Err(SolanaBillingError::TokenAccountMismatch);
 	}
+
 	if token.delegate != Some(*authority_pda) {
 		return Err(SolanaBillingError::TokenDelegateMismatch);
 	}
+
 	if token.delegated_amount < min_allowance {
 		return Err(SolanaBillingError::InsufficientDelegatedAllowance {
 			required: min_allowance,
 			available: token.delegated_amount,
 		});
 	}
+
 	Ok(token)
 }
 
@@ -1291,6 +1339,7 @@ fn compute_period_end(
 	if delegation.expires_at_ts != 0 {
 		return Ok(delegation.expires_at_ts);
 	}
+
 	let period_len = period_seconds(delegation.terms.period_hours)?;
 	let allowance = RecurringAllowance {
 		period_start: delegation.current_period_start_ts,
@@ -1300,9 +1349,11 @@ fn compute_period_end(
 		expiry: delegation.expires_at_ts,
 	};
 	let mut end = allowance.current_period_end(now_ts)?;
+
 	if plan_end_ts != 0 {
 		end = end.min(plan_end_ts);
 	}
+
 	Ok(end)
 }
 
@@ -1325,6 +1376,7 @@ pub async fn prepare_subscription(
 		.ok_or_else(|| SolanaBillingError::PlanNotConfigured(plan_slug.to_owned()))?;
 	let derived_plan = find_plan(&config.program_id, &config.merchant, plan_spec.plan_id)
 		.ok_or(SolanaError::NoViableBump)?;
+
 	if derived_plan.address != plan_spec.plan_pda {
 		return Err(SolanaBillingError::PlanPdaMismatch);
 	}
@@ -1350,6 +1402,7 @@ pub async fn prepare_subscription(
 			subscriber_ata,
 		])
 		.await?;
+
 	if accounts.len() != 4 {
 		return Err(SolanaRpcError::InvalidResponse.into());
 	}
@@ -1388,6 +1441,7 @@ pub async fn prepare_subscription(
 			if raw.owner != config.token_program {
 				return Err(SolanaBillingError::TokenAccountInvalidOwner);
 			}
+
 			let token = SplTokenAccountSummary::decode(&raw.data)?;
 			if token.state != SplTokenAccountState::Initialized {
 				return Err(SolanaBillingError::TokenAccountNotInitialized);
@@ -1395,6 +1449,7 @@ pub async fn prepare_subscription(
 			if token.owner != *subscriber || token.mint != config.mint {
 				return Err(SolanaBillingError::TokenAccountMismatch);
 			}
+
 			false
 		}
 	};
@@ -1479,6 +1534,7 @@ pub async fn verify_subscription(
 		.ok_or_else(|| SolanaBillingError::PlanNotConfigured(plan_slug.to_owned()))?;
 	let derived_plan = find_plan(&config.program_id, &config.merchant, plan_spec.plan_id)
 		.ok_or(SolanaError::NoViableBump)?;
+
 	if derived_plan.address != plan_spec.plan_pda {
 		return Err(SolanaBillingError::PlanPdaMismatch);
 	}
@@ -1504,6 +1560,7 @@ pub async fn verify_subscription(
 			subscriber_ata,
 		])
 		.await?;
+
 	if accounts.len() != 4 {
 		return Err(SolanaRpcError::InvalidResponse.into());
 	}
@@ -1520,22 +1577,29 @@ pub async fn verify_subscription(
 		.ok_or(SolanaBillingError::SubscriptionNotFoundOnChain(
 			subscription_pda,
 		))?;
+
 	if raw_sub.owner != config.program_id {
 		return Err(SolanaBillingError::SubscriptionInvalidOwner);
 	}
+
 	let delegation = SubscriptionDelegationAccount::decode(&raw_sub.data)?;
+
 	if delegation.header.delegator != *subscriber {
 		return Err(SolanaBillingError::SubscriptionDelegatorMismatch);
 	}
+
 	if delegation.header.delegatee != plan_spec.plan_pda {
 		return Err(SolanaBillingError::SubscriptionPlanMismatch);
 	}
+
 	if delegation.header.init_id != authority.init_id {
 		return Err(SolanaBillingError::SubscriptionStaleAuthority);
 	}
+
 	if check_plan_terms(&delegation.terms, &plan.data.terms).is_err() {
 		return Err(SolanaBillingError::PlanTermsMismatch);
 	}
+
 	if is_expired(delegation.expires_at_ts, now_ts) {
 		return Err(SolanaBillingError::SubscriptionExpired);
 	}
@@ -1585,16 +1649,21 @@ pub async fn prepare_cancel(
 	let raw_sub = config.rpc.get_account(&subscription_pda).await?.ok_or(
 		SolanaBillingError::SubscriptionNotFoundOnChain(subscription_pda),
 	)?;
+
 	if raw_sub.owner != config.program_id {
 		return Err(SolanaBillingError::SubscriptionInvalidOwner);
 	}
+
 	let delegation = SubscriptionDelegationAccount::decode(&raw_sub.data)?;
+
 	if delegation.header.delegator != *subscriber {
 		return Err(SolanaBillingError::SubscriptionDelegatorMismatch);
 	}
+
 	if delegation.header.delegatee != *plan_pda {
 		return Err(SolanaBillingError::SubscriptionPlanMismatch);
 	}
+
 	if delegation.expires_at_ts != 0 {
 		return Err(SolanaBillingError::SubscriptionAlreadyCancelled);
 	}
@@ -1633,6 +1702,7 @@ pub async fn prepare_resume(
 		.rpc
 		.get_multiple_accounts(&[*plan_pda, authority_pda, subscription_pda])
 		.await?;
+
 	if accounts.len() != 3 {
 		return Err(SolanaRpcError::InvalidResponse.into());
 	}
@@ -1641,13 +1711,17 @@ pub async fn prepare_resume(
 	let raw_plan = accounts[0]
 		.as_ref()
 		.ok_or(SolanaBillingError::PlanNotFoundOnChain(*plan_pda))?;
+
 	if raw_plan.owner != config.program_id {
 		return Err(SolanaBillingError::PlanInvalidOwner);
 	}
+
 	let plan = PlanAccount::decode(&raw_plan.data)?;
+
 	if plan.data.mint != config.mint {
 		return Err(SolanaBillingError::PlanMintMismatch);
 	}
+
 	if is_expired(plan.data.end_ts, now_ts) {
 		return Err(SolanaBillingError::PlanInactive);
 	}
@@ -1660,25 +1734,33 @@ pub async fn prepare_resume(
 		.ok_or(SolanaBillingError::SubscriptionNotFoundOnChain(
 			subscription_pda,
 		))?;
+
 	if raw_sub.owner != config.program_id {
 		return Err(SolanaBillingError::SubscriptionInvalidOwner);
 	}
+
 	let delegation = SubscriptionDelegationAccount::decode(&raw_sub.data)?;
+
 	if delegation.header.delegator != *subscriber {
 		return Err(SolanaBillingError::SubscriptionDelegatorMismatch);
 	}
+
 	if delegation.header.delegatee != *plan_pda {
 		return Err(SolanaBillingError::SubscriptionPlanMismatch);
 	}
+
 	if delegation.header.init_id != authority.init_id {
 		return Err(SolanaBillingError::SubscriptionStaleAuthority);
 	}
+
 	if check_plan_terms(&delegation.terms, &plan.data.terms).is_err() {
 		return Err(SolanaBillingError::PlanTermsMismatch);
 	}
+
 	if delegation.expires_at_ts == 0 {
 		return Err(SolanaBillingError::SubscriptionNotCancelled);
 	}
+
 	if is_expired(delegation.expires_at_ts, now_ts) {
 		return Err(SolanaBillingError::SubscriptionExpired);
 	}
@@ -1723,21 +1805,25 @@ fn evaluate_synced_item(
 			reason: SolanaInactiveReason::PlanMissing,
 		};
 	};
+
 	if raw_plan.owner != config.program_id {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::PlanInvalid,
 		};
 	}
+
 	let Ok(plan) = PlanAccount::decode(&raw_plan.data) else {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::PlanInvalid,
 		};
 	};
+
 	if plan.owner != config.merchant || plan.data.mint != config.mint {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::PlanInvalid,
 		};
 	}
+
 	if is_expired(plan.data.end_ts, now_ts) {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::PlanExpired,
@@ -1749,16 +1835,19 @@ fn evaluate_synced_item(
 			reason: SolanaInactiveReason::AuthorityMissing,
 		};
 	};
+
 	if raw_auth.owner != config.program_id {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::AuthorityInvalid,
 		};
 	}
+
 	let Ok(authority) = SubscriptionAuthorityAccount::decode(&raw_auth.data) else {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::AuthorityInvalid,
 		};
 	};
+
 	if authority.user != target.subscriber || authority.token_mint != config.mint {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::AuthorityInvalid,
@@ -1770,16 +1859,19 @@ fn evaluate_synced_item(
 			reason: SolanaInactiveReason::SubscriptionMissing,
 		};
 	};
+
 	if raw_sub.owner != config.program_id {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::SubscriptionInvalid,
 		};
 	}
+
 	let Ok(delegation) = SubscriptionDelegationAccount::decode(&raw_sub.data) else {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::SubscriptionInvalid,
 		};
 	};
+
 	if delegation.header.delegator != target.subscriber
 		|| delegation.header.delegatee != target.plan_pda
 	{
@@ -1787,16 +1879,19 @@ fn evaluate_synced_item(
 			reason: SolanaInactiveReason::SubscriptionInvalid,
 		};
 	}
+
 	if delegation.header.init_id != authority.init_id {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::StaleAuthority,
 		};
 	}
+
 	if check_plan_terms(&delegation.terms, &plan.data.terms).is_err() {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::TermsMismatch,
 		};
 	}
+
 	if is_expired(delegation.expires_at_ts, now_ts) {
 		return SolanaSyncState::Canceled {
 			reason: SolanaInactiveReason::SubscriptionExpired,
@@ -1855,6 +1950,7 @@ fn evaluate_synced_item(
 				},
 				_ => SolanaCollectabilityIssue::InvalidTokenAccountData,
 			};
+
 			SolanaSyncState::CollectabilityIssue {
 				reason,
 				period_end,
@@ -1910,6 +2006,7 @@ pub async fn sync_subscriptions_batch(
 
 	let addresses: Vec<SolanaAddress> = unique.into_iter().collect();
 	let fetched = config.rpc.get_multiple_accounts(&addresses).await?;
+
 	if fetched.len() != addresses.len() {
 		return Err(SolanaRpcError::InvalidResponse.into());
 	}
@@ -1922,6 +2019,7 @@ pub async fn sync_subscriptions_batch(
 
 	let now_ts = now.timestamp();
 	let mut out = Vec::with_capacity(targets.len());
+
 	for target in targets {
 		let state = evaluate_synced_item(config, &accounts, &target, now_ts);
 		out.push(SyncedSolanaSubscription {
@@ -1969,6 +2067,7 @@ pub(super) async fn verify_collection(
 		.ok_or_else(|| Error::conflict("collection_not_finalized: transaction is not finalized"))?;
 	let data = &tx.transaction;
 	let message = &data.message;
+
 	if amount == 0
 		|| tx.slot < observed_slot
 		|| !tx.meta.err.is_null()
@@ -1983,9 +2082,11 @@ pub(super) async fn verify_collection(
 		return Err(invalid());
 	};
 	let puller = *message.account_keys.first().ok_or_else(invalid)?;
+
 	if !quote.authorized_pullers.contains(&puller.to_string()) {
 		return Err(invalid());
 	}
+
 	let source = parse(&quote.subscriber_ata)?;
 	let destination = parse(&quote.treasury_ata)?;
 	let delegation = parse(&quote.delegation_pda)?;
@@ -2008,6 +2109,7 @@ pub(super) async fn verify_collection(
 	)
 	.map_err(|_| invalid())?;
 	let data_bytes = BASE64.decode(expected.data_base64).map_err(|_| invalid())?;
+
 	if message.account_keys.get(instruction.program_id_index) != Some(&program_id)
 		|| instruction.data != base58::encode(&data_bytes)
 		|| expected.accounts.len() != instruction.accounts.len()
@@ -2037,6 +2139,7 @@ pub(super) async fn verify_collection(
 	let after = &tx.meta.post_token_balances;
 	let src = instruction.accounts[3];
 	let dst = instruction.accounts[4];
+
 	if src == dst
 		|| balance(before, src, subscriber)
 			.and_then(|v| v.checked_sub(balance(after, src, subscriber)?))
@@ -2128,6 +2231,7 @@ pub async fn inspect_collectible_subscriptions(
 
 	let addresses: Vec<SolanaAddress> = unique.into_iter().collect();
 	let fetched = config.rpc.get_multiple_accounts(&addresses).await?;
+
 	if fetched.len() != addresses.len() {
 		return Err(SolanaRpcError::InvalidResponse.into());
 	}
@@ -2140,6 +2244,7 @@ pub async fn inspect_collectible_subscriptions(
 
 	let now_ts = now.timestamp();
 	let mut out = Vec::new();
+
 	for item in &derived {
 		if let Some(collectible) = evaluate_collectible_candidate(config, &accounts, item, now_ts)?
 		{
@@ -2165,6 +2270,7 @@ impl SolanaCollectibleCandidate {
 		}) {
 			return None;
 		}
+
 		let settled = self.settled.as_ref().filter(|r| {
 			r.quote.period_start == advanced.period_start
 				&& r.quote.init_id == init_id
@@ -2178,6 +2284,7 @@ impl SolanaCollectibleCandidate {
 			if r.quote.currency != self.currency {
 				return None;
 			}
+
 			(
 				r.quote.settled_atomic + r.intent.amount_atomic,
 				r.quote.settled_base_minor
@@ -2186,6 +2293,7 @@ impl SolanaCollectibleCandidate {
 		} else {
 			(0, 0)
 		};
+
 		let external_atomic = advanced.pulled.checked_sub(settled_atomic)?;
 		let factor = rate.atomic_per_minor.get();
 		let remaining_base_minor = self
@@ -2217,12 +2325,15 @@ fn evaluate_collectible_candidate(
 	let Some(raw_auth) = accounts.get(&item.authority_pda) else {
 		return Ok(None);
 	};
+
 	if raw_auth.owner != config.program_id {
 		return Ok(None);
 	}
+
 	let Ok(authority) = SubscriptionAuthorityAccount::decode(&raw_auth.data) else {
 		return Ok(None);
 	};
+
 	if authority.user != item.candidate.subscriber || authority.token_mint != config.mint {
 		return Ok(None);
 	}
@@ -2230,12 +2341,15 @@ fn evaluate_collectible_candidate(
 	let Some(raw_sub) = accounts.get(&item.subscription_pda) else {
 		return Ok(None);
 	};
+
 	if raw_sub.owner != config.program_id {
 		return Ok(None);
 	}
+
 	let Ok(delegation) = SubscriptionDelegationAccount::decode(&raw_sub.data) else {
 		return Ok(None);
 	};
+
 	if delegation.header.delegator != item.candidate.subscriber
 		|| delegation.header.delegatee != item.candidate.plan_pda
 		|| delegation.header.init_id != authority.init_id
@@ -2266,6 +2380,7 @@ fn evaluate_collectible_candidate(
 	let Some(rate) = &config.collection_rate else {
 		return Ok(None);
 	};
+
 	if rate.currency.as_str() != item.candidate.currency
 		|| rate.mint != config.mint
 		|| now_ts < advanced.period_start
@@ -2293,6 +2408,7 @@ fn evaluate_collectible_candidate(
 	} else {
 		0
 	};
+
 	let limit = remaining_period_allowance
 		.min(token.delegated_amount)
 		.min(token.amount)
@@ -2302,6 +2418,7 @@ fn evaluate_collectible_candidate(
 	} else {
 		period_end_ts
 	};
+
 	let Ok(next_pull_at) = timestamp_from_unix(next_pull_ts) else {
 		return Ok(None);
 	};
@@ -2399,6 +2516,7 @@ mod tests {
 			let plan_id = 1u64;
 			let plan = find_plan(&program_id, &merchant, plan_id).unwrap();
 			let subscriber = SolanaAddress::from_bytes([20; 32]);
+
 			let authority = find_subscription_authority(&program_id, &subscriber, &mint).unwrap();
 			let subscription =
 				find_subscription_delegation(&program_id, &plan.address, &subscriber).unwrap();
@@ -2560,6 +2678,7 @@ mod tests {
 		assert!(debug.contains("https://mainnet.helius-rpc.com"));
 		assert_eq!(helius.public_endpoint(), "https://mainnet.helius-rpc.com");
 		let secrets = helius.secrets();
+
 		assert!(secrets.contains(&"super-secret-123".to_owned()));
 		assert!(secrets.contains(&"api-key=super-secret-123".to_owned()));
 
@@ -2614,6 +2733,7 @@ mod tests {
 		use leptoskit_axum::axum::Json;
 
 		let method = body["method"].as_str().unwrap_or("").to_owned();
+
 		match method.as_str() {
 			"getAccountInfo" => {
 				state.log.lock().await.push((method, 1));
@@ -2628,6 +2748,7 @@ mod tests {
 				} else {
 					Value::Null
 				};
+
 				(
 					StatusCode::OK,
 					Json(json!({"jsonrpc": "2.0", "id": 1, "result": {"value": value}})),
@@ -2802,6 +2923,7 @@ mod tests {
 			prepared.instructions[0].accounts[0].pubkey,
 			sponsor.to_string()
 		);
+
 		assert_eq!(
 			prepared.instructions[1].data_bytes().unwrap(),
 			vec![IX_INIT_SUBSCRIPTION_AUTHORITY]
@@ -2834,6 +2956,7 @@ mod tests {
 		assert_eq!(returning.instructions.len(), 1);
 		let sub_bytes = returning.instructions[0].data_bytes().unwrap();
 		assert_eq!(sub_bytes[0], IX_SUBSCRIBE);
+
 		assert_eq!(
 			i64::from_le_bytes(sub_bytes[66..74].try_into().unwrap()),
 			55_555
@@ -3347,6 +3470,7 @@ mod tests {
 		assert_eq!(rollover[0].next_pull_at, at(start + period_secs));
 		assert_eq!(rollover[0].treasury, env.config.merchant.to_string());
 		assert_eq!(rollover[0].allocate(20_017), (20_010, 1));
+
 		// The same authorization previously paid 500 catalogue minor at rate
 		// 10. Rotating to rate 20 prices only the remaining 1,500
 		// minor.

@@ -40,6 +40,7 @@ fn set(ready: bool) -> ReplicaSet {
 
 fn pod(reason: Option<&str>) -> Pod {
 	let mut value = json!({"metadata":{"name":"app-pod","labels":{"app.kubernetes.io/name":"app",MANAGED:OWNER},"ownerReferences":[{"apiVersion":"apps/v1","kind":"ReplicaSet","name":"app-new","uid":"set"}]},"status":{"containerStatuses":[{"name":"app","image":"app","imageID":"containerd://sha256:abc","ready":true,"restartCount":3,"state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}},"lastState":{"terminated":{"exitCode":137,"reason":"OOMKilled","finishedAt":"2026-01-01T00:00:00Z"}}}]}});
+
 	if let Some(reason) = reason {
 		if matches!(reason, "Unschedulable" | "ReadinessProbeFailed") {
 			value["status"]["conditions"] = json!([{"type":if reason=="Unschedulable" {"PodScheduled"} else {"Ready"},"status":"False","reason":reason,"message":"precise diagnostic"}]);
@@ -48,6 +49,7 @@ fn pod(reason: Option<&str>) -> Pod {
 				json!({"waiting":{"reason":reason,"message":"container start failed"}});
 		}
 	}
+
 	serde_json::from_value(value).unwrap()
 }
 
@@ -71,6 +73,7 @@ fn observations_use_current_set_pods_and_retained_oom_evidence() {
 	assert!(
 		matches!(actual.state, ProcessState::Failed { reason } if reason.contains("CrashLoopBackOff") && reason.contains("137"))
 	);
+
 	let actual = observe_process(&deployment(), &[set(true)], &[pod(None)]);
 	assert_eq!(actual.state, ProcessState::Ready);
 	let mut sleeping = deployment();
@@ -224,13 +227,17 @@ async fn handler(
 		.requests
 		.push((method.clone(), uri.to_string(), headers, value.clone()));
 	let response = |value: Value| axum::Json(value).into_response();
+
 	if let Some(code) = script.code {
 		return (StatusCode::from_u16(code).unwrap(), axum::Json(json!({"kind":"Status","apiVersion":"v1","status":"Failure","message":"secret-value","reason":"failure","code":code}))).into_response();
 	}
+
 	if method == Method::PATCH {
 		return response(value);
 	}
+
 	let path = uri.path();
+
 	if let Some(rest) = path.strip_prefix("/api/v1/nodes/")
 		&& let Some(node) = rest.strip_suffix("/proxy/stats/summary")
 	{
@@ -243,16 +250,20 @@ async fn handler(
 		)
 			.into_response();
 	}
+
 	if method == Method::DELETE {
 		if path.ends_with(&fixture().environment.namespace()) {
 			script.absent = true;
 		}
+
 		return response(json!({"kind":"Status","apiVersion":"v1","status":"Success"}));
 	}
+
 	if path.ends_with("/log") {
 		return "2026-01-01T00:00:01Z newest secret-value\n2026-01-01T00:00:00Z older\n"
 			.into_response();
 	}
+
 	if path.ends_with(&fixture().environment.namespace()) {
 		if script.absent {
 			return (StatusCode::NOT_FOUND, axum::Json(json!({"kind":"Status","apiVersion":"v1","code":404,"reason":"NotFound","message":"gone","status":"Failure"}))).into_response();
@@ -291,6 +302,7 @@ async fn handler(
 	} else {
 		vec![]
 	};
+
 	response(json!({"kind":"List","apiVersion":"v1","metadata":{},"items":items}))
 }
 
@@ -307,6 +319,7 @@ async fn server(script: Script) -> (Cluster, Arc<Mutex<Script>>, tokio::task::Jo
 	let mut config = Config::new(format!("http://{address}").parse().unwrap());
 	config.default_retry = false;
 	let client = Client::try_from(config).unwrap();
+
 	let cluster = Cluster::new(
 		client,
 		ClusterProfile::platform_defaults(),
@@ -344,17 +357,21 @@ async fn apply_uses_ssa_in_order_prunes_and_waits_for_new_set() {
 		.position(|request| request.1.contains("/deployments/"))
 		.unwrap();
 	assert!(secret < deployment);
+
 	for (method, path, headers, body) in &script.requests {
 		assert!(!path.contains("secret-value"));
 		assert!(!body.to_string().contains("secret-value"));
+
 		if body["kind"] != "Secret" {
 			assert!(!body.to_string().contains("c2VjcmV0LXZhbHVl"));
 		}
+
 		if *method == Method::PATCH {
 			assert_eq!(headers["content-type"], "application/apply-patch+yaml");
 			assert!(path.contains(&format!("fieldManager={FIELD_MANAGER}")));
 		}
 	}
+
 	assert!(
 		script.requests.iter().any(|request| {
 			request.0 == Method::DELETE
@@ -371,6 +388,7 @@ async fn apply_uses_ssa_in_order_prunes_and_waits_for_new_set() {
 			.map(|request| (&request.0, &request.1))
 			.collect::<Vec<_>>()
 	);
+
 	assert!(script.polls >= 2);
 	task.abort();
 }
@@ -401,6 +419,7 @@ async fn first_apply_does_not_prune_desired_objects() {
 			.map(crate::kubernetes::Object::kind)
 			.collect::<Vec<_>>()
 	);
+
 	assert!(script.polls >= 3);
 	task.abort();
 }
@@ -424,6 +443,7 @@ async fn status_logs_destroy_and_already_absent_destroy() {
 		.unwrap();
 	assert_eq!(logs.len(), 1);
 	assert_eq!(logs[0].pod.as_deref(), Some("app-pod"));
+
 	assert_eq!(logs[0].message, "newest [redacted]");
 	cluster.destroy(&environment).await.unwrap();
 	cluster.destroy(&environment).await.unwrap();
@@ -519,6 +539,7 @@ async fn suspend_sleep_scales_deployments_and_removes_autoscalers_while_hibernat
 				.any(|p| p.ends_with(&environment.namespace())),
 			"sleep must not delete namespace: {deletes:?}"
 		);
+
 		let patches: Vec<_> = requests
 			.iter()
 			.filter(|(method, ..)| *method == Method::PATCH)
@@ -551,9 +572,11 @@ async fn suspend_sleep_scales_deployments_and_removes_autoscalers_while_hibernat
 fn scheduled_pod(name: &str, node: Option<&str>) -> Value {
 	let mut value = serde_json::to_value(pod(None)).unwrap();
 	value["metadata"]["name"] = json!(name);
+
 	if let Some(node) = node {
 		value["spec"] = json!({"nodeName": node, "containers": []});
 	}
+
 	value
 }
 
@@ -795,6 +818,7 @@ async fn real_cluster_apply_status_logs_prune_destroy() {
 	let mut spec = fixture();
 	spec.environment.environment.id = uuid::Uuid::now_v7();
 	let app = &mut spec.processes[0];
+
 	app.image.repository = "docker.io/hashicorp/http-echo".into();
 	// https://hub.docker.com/v2/repositories/hashicorp/http-echo/tags/1.0.0
 	app.image.digest =

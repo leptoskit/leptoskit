@@ -93,6 +93,7 @@ impl DeviceKind {
 				"windows" => TargetKind::Windows,
 				_ => TargetKind::Linux,
 			}),
+
 			Self::WebBrowser => Some(TargetKind::Web),
 		}
 	}
@@ -167,6 +168,7 @@ impl Inventory {
 				.iter()
 				.find(|status| status.name == remote_name)
 				.and_then(|status| status.os.as_deref());
+
 			return match os {
 				Some("macos") => Some(TargetKind::Macos),
 				Some("linux") => Some(TargetKind::Linux),
@@ -249,10 +251,12 @@ pub fn merge_inventories(
 ) -> Inventory {
 	let mut devices = local.map_or_else(Vec::new, |inv| inv.devices);
 	let mut remotes = Vec::with_capacity(remote_results.len());
+
 	for (remote_devices, status) in remote_results {
 		devices.extend(remote_devices);
 		remotes.push(status);
 	}
+
 	Inventory {
 		schema_version: SCHEMA_VERSION,
 		devices,
@@ -282,6 +286,7 @@ pub(crate) fn discover_ssh_remote_with(
 ) -> (Vec<Device>, RemoteStatus) {
 	let started = Instant::now();
 	let connect_timeout = remote::DEFAULT_SSH_CONNECT_TIMEOUT_SECS.min(timeout.as_secs().max(1));
+
 	match remote::probe_ssh_with(ssh_bin, remote, connect_timeout, timeout, control_path) {
 		Ok(probe) => {
 			let remaining = timeout.saturating_sub(started.elapsed());
@@ -381,6 +386,7 @@ fn list_ssh_devices_with(
 			if budget.is_zero() {
 				return None;
 			}
+
 			running_avd_name_ssh_with(
 				ssh_bin,
 				remote,
@@ -419,6 +425,7 @@ fn collect_ssh_tool_devices_with(
 			if !has_xcrun {
 				return Ok(Vec::new());
 			}
+
 			tools::list_remote_simulators_with(
 				ssh_bin,
 				remote,
@@ -432,6 +439,7 @@ fn collect_ssh_tool_devices_with(
 			if !has_xcrun {
 				return Ok(Vec::new());
 			}
+
 			tools::list_remote_iphones_with(
 				ssh_bin,
 				remote,
@@ -445,6 +453,7 @@ fn collect_ssh_tool_devices_with(
 			if !has_adb {
 				return Ok(Vec::new());
 			}
+
 			tools::list_remote_android_with(
 				ssh_bin,
 				remote,
@@ -458,6 +467,7 @@ fn collect_ssh_tool_devices_with(
 			if !has_emulator {
 				return Ok(Vec::new());
 			}
+
 			tools::list_remote_avds_with(
 				ssh_bin,
 				remote,
@@ -484,12 +494,14 @@ fn collect_ssh_tool_devices_with(
 
 	let mut devices = Vec::new();
 	let mut incomplete = Vec::new();
+
 	for outcome in [simulators, iphones, android, avds] {
 		match outcome {
 			Ok(found) => devices.extend(found),
 			Err(reason) => incomplete.push(reason),
 		}
 	}
+
 	(devices, incomplete)
 }
 
@@ -510,13 +522,16 @@ fn discover_adb_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, Remo
 			);
 		}
 	};
+
 	command.args(["devices", "-l"]);
+
 	match tools::run(&mut command, timeout) {
 		Ok(output) if output.success() => {
 			let mut devices = parse_android(&output.stdout);
 			for device in &mut devices {
 				device.remote = Some(remote.name.clone());
 			}
+
 			(
 				devices,
 				RemoteStatus {
@@ -529,6 +544,7 @@ fn discover_adb_remote(remote: &Remote, timeout: Duration) -> (Vec<Device>, Remo
 				},
 			)
 		}
+
 		Ok(output) => (
 			Vec::new(),
 			RemoteStatus {
@@ -767,6 +783,7 @@ fn is_physical_ios(device: &serde_json::Value) -> bool {
 			"/properties/hardware/platform",
 		],
 	);
+
 	if platform.is_some_and(|platform| !platform.eq_ignore_ascii_case("ios")) {
 		return false;
 	}
@@ -855,9 +872,11 @@ fn running_avd_name(serial: &str) -> Option<String> {
 fn running_avd_name_on(remote: Option<&Remote>, serial: &str, timeout: Duration) -> Option<String> {
 	let mut command = tools::adb_command(remote, serial, &["emu", "avd", "name"]).ok()?;
 	let output = tools::run(&mut command, timeout).ok()?;
+
 	if !output.success() {
 		return None;
 	}
+
 	super::device::parse_emulator_avd_name(&output.stdout).map(str::to_owned)
 }
 
@@ -886,9 +905,11 @@ fn running_avd_name_ssh_with(
 	)
 	.ok()?;
 	let output = tools::run(&mut command, timeout).ok()?;
+
 	if !output.success() {
 		return None;
 	}
+
 	super::device::parse_emulator_avd_name(&output.stdout).map(str::to_owned)
 }
 
@@ -980,6 +1001,7 @@ mod tests {
 		assert_eq!(devices[0].kind, DeviceKind::IosDevice);
 		assert_eq!(devices[1].id, "00008120-0014485601E3C01E");
 		assert_eq!(devices[1].name, "iPhone");
+
 		assert_eq!(devices[1].state, "connected");
 	}
 

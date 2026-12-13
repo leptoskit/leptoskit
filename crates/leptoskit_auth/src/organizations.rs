@@ -45,6 +45,7 @@ pub use scim::MAX_SCIM_BODY;
 pub use scim::SCIM_CONTENT_TYPE;
 #[cfg(feature = "scim")]
 pub use scim::ScimRequest;
+
 #[cfg(feature = "scim")]
 pub use scim::ScimResponse;
 #[cfg(feature = "organizations")]
@@ -217,6 +218,7 @@ impl OrganizationOptions {
 			],
 			_ => &[READ_MEMBERS],
 		};
+
 		let mut permissions: Vec<String> = built_in.iter().map(|&known| known.to_owned()).collect();
 		permissions.extend(self.roles.get(role).into_iter().flatten().cloned());
 		permissions.sort();
@@ -668,6 +670,7 @@ mod server {
 			let options = self.organization_options()?;
 			let name = checked_name(&new.name)?;
 			let chosen = new.slug.as_deref().map(checked_slug).transpose()?;
+
 			let slug = match chosen {
 				Some(slug) => {
 					if self.slug_taken(&slug).await? {
@@ -678,6 +681,7 @@ mod server {
 				}
 				None => self.free_slug(&name).await?,
 			};
+
 			let tx = self.inner.db.begin().await?;
 			let result = async {
 				let organization = NewOrganization {
@@ -1834,6 +1838,7 @@ mod server {
 				self.organization_options()?;
 				None
 			};
+
 			Session::update()
 				.filter(|row| row.id.eq(me.session))
 				.set(|row| row.organization_id, organization)
@@ -2246,6 +2251,7 @@ mod tests {
 		assert!(checked_slug("a").is_err());
 		assert!(checked_slug("-acme").is_err());
 		assert!(checked_slug("acme--labs").is_err());
+
 		assert!(checked_slug("Acme").is_err());
 	}
 
@@ -2269,6 +2275,7 @@ mod tests {
 		assert!(options.allows(ADMIN_ROLE, MANAGE_DOMAINS));
 		assert!(!options.allows(ADMIN_ROLE, "billing:manage"));
 		assert!(options.allows(MEMBER_ROLE, "projects:read"));
+
 		assert!(!options.allows(MEMBER_ROLE, MANAGE_MEMBERS));
 		assert!(!options.allows(MEMBER_ROLE, MANAGE_DOMAINS));
 		assert_eq!(
@@ -2314,6 +2321,7 @@ mod tests {
 			..OrganizationOptions::default()
 		};
 		assert!(options.check().is_err());
+
 		let options = OrganizationOptions {
 			invitation_page: "https://elsewhere.example/join".to_owned(),
 			..OrganizationOptions::default()

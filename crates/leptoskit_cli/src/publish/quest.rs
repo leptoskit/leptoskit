@@ -60,9 +60,11 @@ impl Auth {
 		if let Some(secret) = credentials.get(APP_SECRET) {
 			return Ok(Self::AppSecret(secret));
 		}
+
 		if let Some(token) = credentials.get(TOKEN) {
 			return Ok(Self::UserToken(token));
 		}
+
 		credentials
 			.require(APP_SECRET, AUTH_HOW)
 			.map(Self::AppSecret)
@@ -185,9 +187,11 @@ pub fn upload(params: &Upload<'_>) -> Tool {
 pub fn redact_error(error: anyhow::Error, auth: &Auth) -> anyhow::Error {
 	let needle = auth.secret().expose();
 	let message = format!("{error:#}");
+
 	if needle.is_empty() || !message.contains(needle) {
 		return error;
 	}
+
 	anyhow::anyhow!("{}", message.replace(needle, "[redacted]"))
 }
 
@@ -196,6 +200,7 @@ pub fn redact_error(error: anyhow::Error, auth: &Auth) -> anyhow::Error {
 #[must_use]
 pub fn gradle_problems(script: &str, path: &Path) -> Vec<String> {
 	let mut problems = Vec::new();
+
 	if !script.contains("leptoskit.versionCode") {
 		problems.push(format!(
 			"{} doesn't take the build number leptoskit chooses: set versionCode from the \
@@ -203,6 +208,7 @@ pub fn gradle_problems(script: &str, path: &Path) -> Vec<String> {
 			path.display()
 		));
 	}
+
 	if !script.contains(KEYSTORE) {
 		problems.push(format!(
 			"{} doesn't sign the release with the upload key: add the signingConfigs block that \
@@ -210,6 +216,7 @@ pub fn gradle_problems(script: &str, path: &Path) -> Vec<String> {
 			path.display()
 		));
 	}
+
 	problems
 }
 
@@ -217,8 +224,10 @@ pub fn gradle_problems(script: &str, path: &Path) -> Vec<String> {
 /// `arm64-v8a`.
 pub fn check_abis(root: &Path) -> Result<()> {
 	let path = root.join(".leptoskit/android/abi.txt");
+
 	let abi = match std::fs::read_to_string(&path) {
 		Ok(abi) => Some(abi.trim().to_owned()),
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
 		Err(error) => {
 			return Err(error).with_context(|| format!("could not read {}", path.display()));
@@ -247,6 +256,7 @@ pub fn check_optional_paths(root: &Path, settings: &QuestStore) -> Result<()> {
 			path.display()
 		);
 	}
+
 	if let Some(assets_dir) = &settings.assets_dir {
 		let path = root.join(assets_dir);
 		anyhow::ensure!(
@@ -255,14 +265,17 @@ pub fn check_optional_paths(root: &Path, settings: &QuestStore) -> Result<()> {
 			path.display()
 		);
 	}
+
 	if let Some(debug_symbols_dir) = &settings.debug_symbols_dir {
 		let path = root.join(debug_symbols_dir);
+
 		anyhow::ensure!(
 			path.is_dir(),
 			"publish.quest.debug_symbols_dir `{debug_symbols_dir}` is not a directory at {}",
 			path.display()
 		);
 	}
+
 	Ok(())
 }
 
