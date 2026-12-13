@@ -1,0 +1,772 @@
+// The packaged control image's console, in headless Chrome: a disposable
+// control plane starts with local mail and a temporary SQLite database, and
+// a synthetic person journeys through the console the way a reader does.
+// Sign in through the sheet, with a wrong address and a wrong code on the
+// way. Recover and reach `/device`. A wrong terminal code expires and a
+// right one asks for explicit approval, which the terminal's own token
+// exchange must wait for. Continue opens the organisation. A starter project
+// is created, its card turns, its page and environment open, and a reload
+// keeps the session. Sign out returns to a signed-out console, and a direct
+// `/device?user_code=…` link still asks before it approves.
+//
+// The console's packaged Wasm also has to be the `wasm-bindgen --target web`
+// output: a raw `leptoskit_cloud_app.wasm` (what the image copied before the
+// packaging fix) answers 404 for `leptoskit_cloud_app.js` and
+// `leptoskit_cloud_app_bg.wasm`, the page never hydrates, and every control
+// above is inert.
+//
+// Nothing here reaches production: mail is a sink in this process, the
+// database is removed when the test ends, and the control plane listens only
+// on loopback. No credential is real and no deployment is made.
+//
+// Against the published image on Linux, set LEPTOSKIT_CLOUD_CONTROL_IMAGE to
+// the digest-pinned control image and run this file with deno test and the
+// env, read, net, run, and write permissions. The image needs host networking
+// so it can reach this process's mail sink. For a local build, set
+// LEPTOSKIT_CLOUD_CONTROL_BIN and LEPTOSKIT_CLOUD_SITE instead.
+//
+// `LEPTOSKIT_CLOUD_SIGN_IN=api` makes the session over HTTP and sets its
+// cookie before the browser opens `/device`. It exists to isolate a broken
+// `/device` Continue from a broken sign-in sheet while diagnosing a failed
+// package. The default `ui` signs in through the page, as a person does.
+//
+// `CHROME` names the browser executable. See
+// `crates/leptoskit_app/tests/browser.mjs`.
+
+import {
+	assert,
+	launch,
+	Page,
+	removeProfile,
+} from "../../leptoskit_app/tests/browser.mjs";
+import {
+	CATALOGUE,
+	certificate,
+	clickText,
+	deviceAuthorization,
+	EMAIL,
+	environment,
+	eventually,
+	fill,
+	freePort,
+} from "./console_image_harness.mjs";
+import {
+	HTTP_BAD_REQUEST,
+	HTTP_NOT_FOUND,
+	HTTP_OK,
+	Inbox,
+	run,
+	signInOverHttp,
+	sleep,
+	step,
+} from "./console_image_harness.mjs";
+import {
+	terminalSignedIn,
+	terminalWaits,
+	tlsProxy,
+	waitForText,
+	waitInPage,
+	waitReady,
+	WASM_PROBE,
+} from "./console_image_harness.mjs";
+
+const IMAGE = Deno.env.get("LEPTOSKIT_CLOUD_CONTROL_IMAGE");
+const BINARY = Deno.env.get("LEPTOSKIT_CLOUD_CONTROL_BIN");
+const SITE = Deno.env.get("LEPTOSKIT_CLOUD_SITE");
+const SIGN_IN = Deno.env.get("LEPTOSKIT_CLOUD_SIGN_IN") ?? "ui";
+
+const LOAD_TIMEOUT_MS = 30_000;
+const HYDRATION_TIMEOUT_MS = 20_000;
+const DOCKER_UID_FALLBACK = 65532;
+const IMAGE_DIGEST = /^[^\s@]+@sha256:[a-f0-9]{64}$/;
+
+/// The console's client as the shell loader names it
+/// (`crates/leptoskit_web/src/html.rs`).
+const PKG = "/_leptoskit/pkg/leptoskit_cloud_app";
+const REQUIRED_ASSETS = [`${PKG}.js`, `${PKG}_bg.wasm`];
+
+/// The answers to the deliberately wrong codes. Each is asserted through the
+/// sheet's visible error, so they are not package failures.
+const EXPECTED_FAILURES = new Set([
+	`${HTTP_BAD_REQUEST} /auth/email/verify`,
+	`${HTTP_NOT_FOUND} /oauth/device`,
+]);
+
+const WRONG_CODE_STATUS = new RegExp(`(${HTTP_BAD_REQUEST}|${HTTP_NOT_FOUND})`);
+
+/// The approval sheet, and the code it shows.
+const APPROVAL_SHEET = `(() => {
+	if (location.pathname !== "/device") return null;
+	if (!new URLSearchParams(location.search).has("user_code")) return null;
+	if (!document.body.innerText.includes("Does your terminal show this code?")) return null;
+	if (!document.body.innerText.includes("Approve this terminal")) return null;
+	return document.querySelector("[data-testid=device-code]")?.textContent ?? "";
+})()`;
+
+/// Whether a page error is the browser reporting one of those wrong-code
+/// answers rather than a failure of the package.
+function expectedPageError(error) {
+	return WRONG_CODE_STATUS.test(error) &&
+		(error.includes("/auth/email/verify") ||
+			error.includes("/oauth/device"));
+}
+
+function validateConfiguration() {
+	assert(
+		IMAGE || BINARY,
+		"set LEPTOSKIT_CLOUD_CONTROL_IMAGE (or LEPTOSKIT_CLOUD_CONTROL_BIN with LEPTOSKIT_CLOUD_SITE) to the packaged console",
+	);
+	assert(
+		!BINARY || SITE,
+		"set LEPTOSKIT_CLOUD_SITE to the client build the binary serves",
+	);
+	assert(
+		SIGN_IN === "ui" || SIGN_IN === "api",
+		`LEPTOSKIT_CLOUD_SIGN_IN is ui or api, not ${SIGN_IN}`,
+	);
+
+	if (IMAGE) {
+		assert(
+			Deno.build.os === "linux",
+			"the image test runs on Linux, where host networking reaches this process's mail sink; use LEPTOSKIT_CLOUD_CONTROL_BIN elsewhere",
+		);
+		assert(
+			IMAGE_DIGEST.test(IMAGE),
+			`the control image must be pinned by digest, not ${IMAGE}`,
+		);
+	}
+}
+
+/// Signing in through the console's sheet, with a wrong address and a wrong
+/// code first: each error stays visible, and each is recovered from.
+async function signInThroughSheet(page, inbox) {
+	step("signing in through the sheet, first wrongly");
+	await waitInPage(
+		page,
+		`location.pathname === "/sign-in" && document.querySelector("#sign-in-email")`,
+		"the sign-in sheet",
+	);
+	await fill(page, "#sign-in-email", "ana");
+	await clickText(page, "Email me a code");
+	await waitForText(
+		page,
+		"That doesn't look like an email address.",
+		"the invalid-address error",
+	);
+	await fill(page, "#sign-in-email", EMAIL);
+	await clickText(page, "Email me a code");
+
+	const code = await inbox.codeFor(EMAIL);
+	await waitInPage(
+		page,
+		`location.pathname === "/sign-in/email" && document.querySelector("#sign-in-code")`,
+		"the emailed-code sheet",
+	);
+	await fill(page, "#sign-in-code", "AAAA-AAAA");
+	await clickText(page, "Continue");
+	await waitForText(page, "That code didn't match", "the wrong-code error");
+	await fill(page, "#sign-in-code", code);
+	await clickText(page, "Continue");
+	await waitInPage(
+		page,
+		`location.pathname === "/device" && document.body.innerText.includes("Enter the code your terminal shows.")`,
+		"the device code sheet after signing in",
+	);
+}
+
+/// `/device`: a wrong code expires, the right one opens the approval sheet,
+/// and the terminal gets its token only after the person presses Approve.
+async function deviceThroughSheet(page, flow) {
+	step("entering a wrong terminal code, then the right one");
+	await fill(page, "#device-code-input", "ZZZZ-ZZZZ");
+	await clickText(page, "Continue");
+	await waitForText(
+		page,
+		"This code can't be used.",
+		"the expired-code sheet",
+	);
+	await clickText(page, "Enter a different code →");
+	await waitInPage(
+		page,
+		`location.pathname === "/device" && document.body.innerText.includes("Enter the code your terminal shows.")`,
+		"the device code sheet",
+	);
+	await fill(page, "#device-code-input", flow.userCode);
+	await clickText(page, "Continue");
+
+	const shown = await waitInPage(
+		page,
+		APPROVAL_SHEET,
+		"the approval sheet after pressing Continue on /device",
+	);
+	assert(
+		shown === flow.userCode,
+		`the approval sheet shows ${JSON.stringify(shown)}, not ${flow.userCode}`,
+	);
+	await terminalWaits(flow, "before the person approves");
+	await clickText(page, "Approve this terminal");
+	await waitForText(
+		page,
+		"Your terminal is signed in.",
+		"the approved sheet",
+	);
+	await terminalSignedIn(flow, "after the person approves");
+}
+
+/// Continue opens the organisation; a starter project is made through the
+/// console's own RPC, its card turns, its page and environment open, and a
+/// reload keeps the session.
+async function projectThroughConsole(page) {
+	step("opening the organisation and a starter project");
+	const href = await page.evaluate(`(() => {
+		const control = [...document.querySelectorAll("a")].find((element) =>
+			element.textContent.trim() === "Continue" &&
+			element.getBoundingClientRect().width > 0
+		);
+		return control?.getAttribute("href") ?? null;
+	})()`);
+	assert(
+		href && /^\/[^/]+$/.test(href),
+		`the approved sheet's Continue should link the organisation: ${href}`,
+	);
+
+	const organization = href.slice(1);
+	const created = await page.evaluate(`(async () => {
+		const response = await fetch("/rpc/create_project", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				accept: "application/json",
+			},
+			body: JSON.stringify({
+				organization: ${JSON.stringify(organization)},
+				slug: "starter",
+				name: "Starter",
+			}),
+		});
+		return { status: response.status, text: await response.text() };
+	})()`);
+	assert(
+		created.status === HTTP_OK,
+		`creating the starter project failed: ${created.status} ${created.text}`,
+	);
+
+	await clickText(page, "Continue");
+	await waitInPage(
+		page,
+		`location.pathname === ${
+			JSON.stringify(href)
+		} && document.querySelector('[data-testid="projects"]')`,
+		"the organisation's projects page",
+	);
+	await waitForText(page, "Starter", "the starter project card");
+	await page.click('[data-testid="workings-tab:project-starter"]');
+	await waitForText(page, "Workings: Starter", "the project card's workings");
+	await page.click('[data-testid="turn-back:project-starter"]');
+	await waitInPage(
+		page,
+		`document.body.innerText.includes("Starter") && !document.body.innerText.includes("Workings: Starter")`,
+		"the project card's front",
+	);
+	await clickText(page, "Starter");
+
+	const projectPath = `${href}/starter`;
+	await waitInPage(
+		page,
+		`location.pathname === ${
+			JSON.stringify(projectPath)
+		} && document.querySelector('[data-testid="project"]')`,
+		"the project page",
+	);
+	await waitForText(page, "Environments", "the project's environments");
+	await clickText(page, "production");
+
+	const environmentPath = `${projectPath}/production`;
+	await waitInPage(
+		page,
+		`location.pathname === ${
+			JSON.stringify(environmentPath)
+		} && document.querySelector('[data-testid="environment"]')`,
+		"the production environment page",
+	);
+	await waitForText(
+		page,
+		"Nothing has shipped to production yet.",
+		"the empty production environment",
+	);
+	step("reloading the signed-in page");
+	const loaded = page.once("Page.loadEventFired");
+	await page.send("Page.reload", { ignoreCache: true });
+	await loaded;
+	await waitInPage(
+		page,
+		`location.pathname === ${
+			JSON.stringify(environmentPath)
+		} && document.body.innerText.includes("Nothing has shipped to production yet.")`,
+		"the environment page after reload",
+	);
+}
+
+/// Sign out from the account page, and the signed-out console sends
+/// `/device` back to sign-in.
+async function signOutThroughConsole(page, origin) {
+	step("signing out");
+	await page.send("Page.navigate", { url: `${origin}/account` });
+	await waitInPage(
+		page,
+		`location.pathname === "/account" && document.querySelector('[data-testid="account"]')`,
+		"the account page",
+	);
+	await clickText(page, "Sign out", { last: true });
+	await waitInPage(
+		page,
+		`location.pathname === "/sign-in" && document.querySelector("#sign-in-email")`,
+		"the sign-in sheet after signing out",
+	);
+	await page.send("Page.navigate", { url: `${origin}/device` });
+	await waitInPage(
+		page,
+		`location.pathname === "/sign-in" && new URLSearchParams(location.search).get("next") === "/device"`,
+		"the signed-out /device redirect",
+	);
+}
+
+/// A direct `/device?user_code=…` link with a fresh session still asks for
+/// approval before the terminal's token is issued.
+async function directDeviceLink(page, origin, upstream, inbox) {
+	step("opening /device by its direct link with a fresh session");
+	await signInOverHttp(page, origin, upstream, inbox);
+
+	const flow = await deviceAuthorization(origin, upstream);
+	await page.send("Page.navigate", {
+		url: `${origin}/device?user_code=${encodeURIComponent(flow.userCode)}`,
+	});
+
+	const shown = await waitInPage(
+		page,
+		APPROVAL_SHEET,
+		"the direct device link's approval sheet",
+	);
+	assert(
+		shown === flow.userCode,
+		`the direct link's approval sheet shows ${
+			JSON.stringify(shown)
+		}, not ${flow.userCode}`,
+	);
+	await terminalWaits(flow, "before the direct link's approval");
+	await clickText(page, "Approve this terminal");
+	await waitForText(
+		page,
+		"Your terminal is signed in.",
+		"the approved sheet from the direct link",
+	);
+	await terminalSignedIn(flow, "after the direct link's approval");
+}
+
+function captureLogs(stream, logs) {
+	void (async () => {
+		for await (const chunk of stream) {
+			logs.push(new TextDecoder().decode(chunk));
+		}
+	})().catch((error) =>
+		step(`could not read control plane output: ${error.message}`)
+	);
+}
+
+function dockerArguments(work, catalogue, env) {
+	const uid = Deno.uid() ?? DOCKER_UID_FALLBACK;
+	const gid = Deno.gid() ?? DOCKER_UID_FALLBACK;
+	const args = [
+		"--rm",
+		"--network",
+		"host",
+		"--user",
+		`${uid}:${gid}`,
+		"-v",
+		`${work}:/data`,
+		"-v",
+		`${catalogue}:/tmp/catalogue.json:ro`,
+	];
+
+	for (const [name, value] of Object.entries(env)) {
+		args.push("--env", `${name}=${value}`);
+	}
+
+	return args;
+}
+
+async function startImageControlPlane(
+	{ image, work, catalogue, env, upstream, logs },
+) {
+	const docker = dockerArguments(work, catalogue, env);
+	const migrated = await run("docker", ["run", ...docker, image, "migrate"]);
+	assert(
+		migrated.success,
+		`the image could not migrate its database:\n${migrated.stderr}\n${migrated.stdout}`,
+	);
+
+	const container = `leptoskit-console-browser-${crypto.randomUUID()}`;
+	const started = await run("docker", [
+		"run",
+		"--detach",
+		"--name",
+		container,
+		...docker,
+		image,
+	]);
+	assert(
+		started.success,
+		`the image did not start:\n${started.stderr}\n${started.stdout}`,
+	);
+
+	await waitReady(upstream, async () => {
+		const shown = await run("docker", ["logs", container]);
+
+		return `${logs.join("")}\n${shown.stdout}${shown.stderr}`;
+	});
+
+	return container;
+}
+
+async function startLocalControlPlane({ binary, env, upstream, logs }) {
+	const migrated = await run(binary, ["migrate"], { env });
+	assert(
+		migrated.success,
+		`the control plane could not migrate its database:\n${migrated.stderr}\n${migrated.stdout}`,
+	);
+
+	const server = new Deno.Command(binary, {
+		args: ["serve"],
+		env,
+		stdin: "null",
+		stdout: "piped",
+		stderr: "piped",
+	}).spawn();
+	captureLogs(server.stdout, logs);
+	captureLogs(server.stderr, logs);
+
+	const timedOut = await Promise.race([
+		waitReady(upstream, () => logs.join("")).then(() => false),
+		server.status.then(() => true),
+	]);
+
+	assert(
+		!timedOut,
+		`the control plane exited before serving:\n${logs.join("")}`,
+	);
+
+	return server;
+}
+
+async function startControlPlane(options) {
+	if (options.image) {
+		const container = await startImageControlPlane(options);
+
+		return { container, server: undefined };
+	}
+
+	const server = await startLocalControlPlane({
+		binary: BINARY,
+		env: options.env,
+		upstream: options.upstream,
+		logs: options.logs,
+	});
+
+	return { container: "", server };
+}
+
+function diagnostics(assets, failures, errors) {
+	const lines = [
+		`packaged assets: ${
+			REQUIRED_ASSETS.map((path) =>
+				`${path} ${assets.get(path) ?? "was not requested"}`
+			).join(", ")
+		}`,
+	];
+
+	if (failures.length) lines.push(`failed requests:\n${failures.join("\n")}`);
+
+	if (errors.length) lines.push(`page errors:\n${errors.join("\n")}`);
+
+	return lines.join("\n");
+}
+
+function recordResponse(response, origin, assets, failures) {
+	if (!response.url.startsWith(origin)) return;
+
+	const path = new URL(response.url).pathname;
+
+	if (REQUIRED_ASSETS.includes(path)) {
+		assets.set(path, response.status);
+	}
+
+	if (response.status >= HTTP_BAD_REQUEST) {
+		failures.push(`${response.status} ${path}`);
+	}
+}
+
+function isRealLoadFailure(url, errorText, origin) {
+	const packaged = url.startsWith(origin) || REQUIRED_ASSETS.includes(url);
+
+	// A navigation cancels whatever the old page still had in flight; only a
+	// real load failure counts.
+	return packaged && errorText !== "net::ERR_ABORTED";
+}
+
+function watchConsolePage(page, origin, errors, assets, failures) {
+	const requested = new Map();
+	page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
+		errors.push(
+			exceptionDetails.exception?.description ?? exceptionDetails.text,
+		);
+	});
+	page.on("Runtime.consoleAPICalled", ({ type, args }) => {
+		if (type === "error" || type === "assert") {
+			errors.push(
+				args.map((arg) => arg.value ?? arg.description).join(" "),
+			);
+		}
+	});
+	page.on("Log.entryAdded", ({ entry }) => {
+		if (entry.level === "error") {
+			errors.push(`${entry.text} ${entry.url ?? ""}`);
+		}
+	});
+	page.on("Network.requestWillBeSent", ({ requestId, request }) => {
+		requested.set(requestId, request.url);
+	});
+	page.on("Network.responseReceived", ({ response }) => {
+		recordResponse(response, origin, assets, failures);
+	});
+	page.on("Network.loadingFailed", ({ requestId, errorText, type }) => {
+		const url = requested.get(requestId) ?? "";
+
+		if (isRealLoadFailure(url, errorText, origin)) {
+			failures.push(`failed ${type}: ${errorText} ${url}`);
+		}
+	});
+}
+
+async function preparePage(page) {
+	await Promise.all(
+		["Page.enable", "Runtime.enable", "Log.enable", "Network.enable"]
+			.map((method) => page.send(method)),
+	);
+	await page.send("Page.addScriptToEvaluateOnNewDocument", {
+		source: WASM_PROBE,
+	});
+}
+
+function withTimeout(promise, timeout, message) {
+	return Promise.race([
+		promise,
+		sleep(timeout).then(() => {
+			throw new Error(message);
+		}),
+	]);
+}
+
+async function waitForHydration(page, errors) {
+	// A page whose Wasm never instantiated cannot press anything. Continue the
+	// flow anyway: the timeout names the inert control, and the asset and page
+	// failures explain why.
+	try {
+		await waitInPage(
+			page,
+			"window.__leptoskit_console_wasm === true",
+			"the console's Wasm to run",
+			HYDRATION_TIMEOUT_MS,
+		);
+		await page.evaluate("new Promise((resolve) => setTimeout(resolve, 0))");
+		step("the console hydrated");
+	} catch (error) {
+		errors.push(error.message);
+	}
+}
+
+async function openFirstConsolePage(page, origin, errors) {
+	step(`opening ${origin}/device`);
+	const loaded = page.once("Page.loadEventFired");
+	await page.send("Page.navigate", { url: `${origin}/device` });
+	await withTimeout(
+		loaded,
+		LOAD_TIMEOUT_MS,
+		`the console never loaded: ${origin}/device`,
+	);
+	step("the first page loaded");
+	await waitForHydration(page, errors);
+}
+
+async function openSignedInDevice(page, origin) {
+	await page.send("Page.navigate", { url: `${origin}/device` });
+	await waitInPage(
+		page,
+		`location.pathname === "/device" && document.body.innerText.includes("Enter the code your terminal shows.")`,
+		"the device code sheet",
+	);
+}
+
+async function driveJourneys({ page, origin, upstream, inbox, firstDevice }) {
+	if (SIGN_IN === "ui") {
+		await signInThroughSheet(page, inbox);
+	} else {
+		await signInOverHttp(page, origin, upstream, inbox);
+		await openSignedInDevice(page, origin);
+	}
+
+	await deviceThroughSheet(page, firstDevice);
+	await projectThroughConsole(page);
+	await signOutThroughConsole(page, origin);
+	await directDeviceLink(page, origin, upstream, inbox);
+}
+
+function assertConsoleClean(assets, failures, errors) {
+	for (const path of REQUIRED_ASSETS) {
+		assert(
+			assets.get(path) === HTTP_OK,
+			`${path} answered ${assets.get(path) ?? "no request"}`,
+		);
+	}
+
+	const unexpectedFailures = failures.filter((failure) =>
+		!EXPECTED_FAILURES.has(failure)
+	);
+	assert(
+		unexpectedFailures.length === 0,
+		`the page requested something that failed:\n${
+			unexpectedFailures.join("\n")
+		}`,
+	);
+
+	const unexpectedErrors = errors.filter((error) => !expectedPageError(error));
+	assert(
+		unexpectedErrors.length === 0,
+		`the page logged errors:\n${unexpectedErrors.join("\n")}`,
+	);
+}
+
+async function closeBrowser(page, chrome, profile) {
+	if (page) {
+		await page.close().catch((error) =>
+			step(`closing the page failed: ${error.message}`)
+		);
+	}
+
+	if (chrome) {
+		chrome.process.kill();
+		await chrome.process.status;
+	}
+
+	if (profile) await removeProfile(profile);
+}
+
+async function stopServer(server) {
+	try {
+		server.kill();
+	} catch (error) {
+		step(`stopping the control plane failed: ${error.message}`);
+	}
+
+	await server.status;
+}
+
+async function stopControlPlane({ proxy, inbox, server, container, work }) {
+	proxy.close();
+	inbox.close();
+
+	if (server) await stopServer(server);
+
+	if (container) await run("docker", ["rm", "--force", container]);
+
+	await Deno.remove(work, { recursive: true }).catch((error) =>
+		step(`removing ${work} failed: ${error.message}`)
+	);
+}
+
+async function stageControlPlane() {
+	const work = await Deno.makeTempDir({
+		prefix: "leptoskit-cloud-console-",
+	});
+	const catalogue = `${work}/catalogue.json`;
+	await Deno.writeTextFile(catalogue, CATALOGUE);
+
+	const { cert, key } = await certificate(work);
+	const inbox = Inbox.start();
+	const upstream = freePort();
+	const proxy = tlsProxy(cert, key, upstream);
+	// WebAuthn's relying party is a host name, never an address, and the
+	// console asks for its passkey signals once it is live.
+	const origin = `https://localhost:${proxy.port}`;
+	const env = environment({
+		origin,
+		bind: `127.0.0.1:${upstream}`,
+		database: IMAGE ? "/data/control.db" : `${work}/control.db`,
+		catalogue: IMAGE ? "/tmp/catalogue.json" : catalogue,
+		site: IMAGE ? undefined : SITE,
+		smtp: inbox.port,
+	});
+
+	return { work, catalogue, inbox, upstream, proxy, origin, env, logs: [] };
+}
+
+async function runBrowserSession(
+	{ origin, upstream, inbox, firstDevice, errors, assets, failures },
+) {
+	const profile = await Deno.makeTempDir({
+		prefix: "leptoskit-cloud-console-chrome-",
+	});
+	let page;
+	let chrome;
+
+	try {
+		chrome = await launch(profile, ["--ignore-certificate-errors"]);
+		page = await Page.connect(chrome.endpoint);
+		watchConsolePage(page, origin, errors, assets, failures);
+		await preparePage(page);
+
+		await openFirstConsolePage(page, origin, errors);
+		await driveJourneys({ page, origin, upstream, inbox, firstDevice });
+		assertConsoleClean(assets, failures, errors);
+	} catch (error) {
+		throw new Error(
+			`${error.message}\n${diagnostics(assets, failures, errors)}`,
+			{ cause: error },
+		);
+	} finally {
+		await closeBrowser(page, chrome, profile);
+	}
+}
+
+Deno.test({
+	name: "the packaged console signs in and opens the device code in Chrome",
+	async fn() {
+		validateConfiguration();
+		const stage = await stageControlPlane();
+		const errors = [];
+		const assets = new Map();
+		const failures = [];
+		let server;
+		let container = "";
+
+		try {
+			({ server, container } = await startControlPlane({
+				image: IMAGE,
+				...stage,
+			}));
+			step("the control plane is ready");
+			const firstDevice = await deviceAuthorization(
+				stage.origin,
+				stage.upstream,
+			);
+			await runBrowserSession({
+				...stage,
+				firstDevice,
+				errors,
+				assets,
+				failures,
+			});
+		} finally {
+			await stopControlPlane({ ...stage, server, container });
+		}
+	},
+});
