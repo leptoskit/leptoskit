@@ -11,7 +11,7 @@ Options:
           Project display name (defaults to `[app].name` in leptoskit.toml)
 
       --url <URL>
-          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
 
       --json
           Prints the documented JSON result

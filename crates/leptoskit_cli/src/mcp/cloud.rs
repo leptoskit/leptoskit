@@ -3,7 +3,7 @@
 //!
 //! Security invariants enforced by schema and dispatch:
 //! - No cloud tool accepts a `url` or `rpc_url` argument (cloud origin comes
-//!   only from `LEPTOSKIT_CLOUD_URL` or `[cloud].url`).
+//!   only from `LEPTOSKIT_CLOUD_URL`, `[cloud].url`, or the hosted default).
 //! - `cloud_secrets_list` returns secret names and version metadata only —
 //!   secret values are never exposed over MCP.
 //! - Solana billing tools never accept private keys, keypair file paths, or

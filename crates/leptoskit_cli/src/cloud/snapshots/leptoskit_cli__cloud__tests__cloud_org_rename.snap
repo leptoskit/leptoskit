@@ -15,7 +15,7 @@ Options:
           The new slug: 3 to 40 lower-case letters, digits and hyphens
 
       --url <URL>
-          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
 
       --json
           Prints the documented JSON result

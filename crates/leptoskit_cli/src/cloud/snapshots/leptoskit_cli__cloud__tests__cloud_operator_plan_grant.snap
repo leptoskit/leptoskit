@@ -15,7 +15,7 @@ Options:
           The plan, such as `pro`, or a plan priced by agreement
 
       --url <URL>
-          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
 
       --days <DAYS>
           Days the grant lasts; without it, until revoked

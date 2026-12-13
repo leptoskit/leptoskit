@@ -15,7 +15,7 @@ Options:
           Also sends each upload for review or release, which reaches users
 
       --url <URL>
-          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
 
       --detach
           Answers once the publish is queued instead of following it
