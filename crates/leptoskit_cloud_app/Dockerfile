@@ -9,6 +9,11 @@ RUN apt-get update \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& rustup target add wasm32-unknown-unknown
 
+# The lockfile's wasm-bindgen turns the client Wasm into the loader and
+# `_bg.wasm` the console's pages import, under the console's own stem.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+	cargo install --locked wasm-bindgen-cli --version 0.2.129
+
 COPY . .
 
 # Build the production control plane binary (SSR console + Postgres + SQLite)
@@ -22,7 +27,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 	&& CARGO_BUILD_JOBS=4 cargo build --release --locked \
 		--target wasm32-unknown-unknown \
 		-p leptoskit_cloud_app --lib --no-default-features --features hydrate \
-	&& cp /src/target/wasm32-unknown-unknown/release/leptoskit_cloud_app.wasm /srv/site/pkg/
+	&& wasm-bindgen --target web --out-dir /srv/site/pkg --out-name leptoskit_cloud_app \
+		/src/target/wasm32-unknown-unknown/release/leptoskit_cloud_app.wasm \
+	&& test -s /srv/site/pkg/leptoskit_cloud_app.js \
+	&& test -s /srv/site/pkg/leptoskit_cloud_app_bg.wasm \
+	&& grep -q 'export function hydrate(' /srv/site/pkg/leptoskit_cloud_app.js \
+	&& grep -aq hydrate /srv/site/pkg/leptoskit_cloud_app_bg.wasm \
+	&& { ! grep -q './snippets/' /srv/site/pkg/leptoskit_cloud_app.js \
+		|| test -n "$(find /srv/site/pkg/snippets -type f -size +0c -print -quit)"; }
 
 FROM debian:trixie-slim AS runtime
 RUN apt-get update \

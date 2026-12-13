@@ -483,6 +483,37 @@ if [ "$(uname -s)" != "Linux" ]; then
 		env CLOUD_RELEASE_TOOLS_DIR="$work/tools-platform" bash "$install"
 fi
 
+# --- console image -------------------------------------------------------
+
+# The control plane serves the console from `pkg/`, and the page's loader
+# imports `leptoskit_cloud_app.js` and `leptoskit_cloud_app_bg.wasm`. Raw
+# compiler output has neither, so the image runs the lockfile's
+# wasm-bindgen-cli for the web target under the console's stem and keeps the
+# snippets its glue imports.
+dockerfile="$root/crates/leptoskit_cloud_app/Dockerfile"
+wasm_bindgen_version="$(
+	awk '
+		$0 == "name = \"wasm-bindgen\"" { found = 1; next }
+		found && /^version = / { gsub(/"/, "", $3); print $3; exit }
+	' "$root/Cargo.lock"
+)"
+[ -n "$wasm_bindgen_version" ] || fail "Cargo.lock does not pin wasm-bindgen"
+assert_contains "$dockerfile" "cargo install --locked wasm-bindgen-cli --version $wasm_bindgen_version" \
+	"the console image installs the lockfile's wasm-bindgen-cli"
+assert_contains "$dockerfile" \
+	"wasm-bindgen --target web --out-dir /srv/site/pkg --out-name leptoskit_cloud_app" \
+	"the console image binds the web package under the console stem"
+assert_contains "$dockerfile" "test -s /srv/site/pkg/leptoskit_cloud_app.js" \
+	"the image verifies the loader is nonempty"
+assert_contains "$dockerfile" "test -s /srv/site/pkg/leptoskit_cloud_app_bg.wasm" \
+	"the image verifies the bound Wasm is nonempty"
+assert_contains "$dockerfile" "export function hydrate(" "the image verifies the hydrate export"
+assert_contains "$dockerfile" "/srv/site/pkg/snippets" "the image verifies the bindgen snippets"
+if grep -Fq -- "cp /src/target/wasm32-unknown-unknown/release/leptoskit_cloud_app.wasm /srv/site/pkg/" "$dockerfile"; then
+	fail "the console image copies raw Wasm without the wasm-bindgen glue"
+fi
+pass "the console image ships a hydrating wasm-bindgen package"
+
 # --- workflow policy -----------------------------------------------------
 
 deploy_workflow="$root/.github/workflows/deploy-cloud-release.yml"
