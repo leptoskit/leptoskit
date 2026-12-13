@@ -378,7 +378,9 @@ backend=true
 
 	let deploy = leptoskit(root, &["generate", "deploy", "--target", "docker"]);
 	assert!(deploy.status.success(), "{}", text(&deploy.stderr));
-	let serve = leptoskit(root, &["serve"]);
+	// Port 0 makes preflight bind an ephemeral port, so a dev server already
+	// listening on the configured 3000 doesn't fail this test.
+	let serve = leptoskit(root, &["serve", "--port", "0"]);
 	assert!(serve.status.success(), "{}", text(&serve.stderr));
 	assert!(text(&serve.stdout).contains("api-backend-ran"));
 }
