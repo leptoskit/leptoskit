@@ -659,9 +659,12 @@ fn the_keys_sheet_lists_every_key() {
 	assert!(store::peek(|model| model.keys_open));
 	let mut tester = self::tester();
 	// Each key is read as words, then what it does.
-	tester
-		.find(&Finder::text("Control plus right bracket: "))
-		.unwrap();
+	let shortcut = if cfg!(target_vendor = "apple") {
+		"Command plus right bracket: "
+	} else {
+		"Control plus right bracket: "
+	};
+	tester.find(&Finder::text(shortcut)).unwrap();
 	tester.find(&Finder::text("The view after")).unwrap();
 
 	tester.tap(&Finder::text("Close")).unwrap();
