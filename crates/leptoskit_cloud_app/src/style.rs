@@ -178,7 +178,7 @@ pub fn fonts_css() -> String {
 /// hierarchy is size, ink and face (`docs/agents/cloud-design.md` §4, Type).
 #[must_use]
 pub fn document_css() -> String {
-	const PAGE_CSS: &str = r#"
+	const PAGE_CSS: &str = r"
 html,body {
 	margin:0;
 	background:var(--cloud-paper);
@@ -210,7 +210,7 @@ html,body {
 	}
 	:is(#cloud-paper,#cloud-desk) { background-image:none }
 }
-"#;
+";
 
 	format!("{}{}{PAGE_CSS}", tokens_css(), fonts_css())
 }
