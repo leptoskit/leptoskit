@@ -13,7 +13,7 @@ Options:
           Path to the authorized puller's 64-byte Solana JSON keypair file
 
       --url <URL>
-          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
 
       --json
           Prints the documented JSON result

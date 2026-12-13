@@ -11,7 +11,7 @@ Options:
           The month, such as 2026-11; defaults to this month
 
       --url <URL>
-          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
 
       --json
           Prints the documented JSON result

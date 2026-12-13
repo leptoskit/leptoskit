@@ -11,7 +11,7 @@ Options:
           Prints the URL and code without opening a browser
 
       --url <URL>
-          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
 
       --fresh
           Confirms it's you in the browser first, with a passkey, your authenticator app, or a new sign-in. Changes that need a recent sign-in, such as changing an app's users, then work for five minutes

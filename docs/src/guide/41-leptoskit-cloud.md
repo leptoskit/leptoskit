@@ -24,15 +24,14 @@ No code yet? `lk cloud waitlist join` takes a place in the queue with the email 
 
 <!-- {=cloudQuickstart} -->
 
-> [!NOTE] The default control plane URL (`https://cloud.leptoskit.dev`) is not yet open to the public; point `LEPTOSKIT_CLOUD_URL` (or `[cloud].url`) at your operator's deployment.
+> [!NOTE] LeptosKit Cloud is an invite-only pilot. `lk cloud login` needs no URL: commands use the hosted control plane at `https://cloud.leptoskit.dev` unless `--url`, `LEPTOSKIT_CLOUD_URL`, or `[cloud].url` (in that order) names a self-hosted one.
 
 ```sh
 # 1. Create a cloud-ready app (add --web-only to skip mobile/desktop runners)
 lk new notes --cloud --auth --web-only
 cd notes
 
-# 2. Point at your control-plane URL and approve the device code
-export LEPTOSKIT_CLOUD_URL=https://cloud.example.com
+# 2. Approve the device code (no URL is needed for the hosted cloud)
 lk cloud login
 
 # 3. Create and link the project, then ship the first release
@@ -50,7 +49,7 @@ lk cloud logs --follow
 
 When `[cloud].project` is set in `leptoskit.toml`, plain `lk deploy` automatically ships to LeptosKit Cloud—no separate deploy flag is needed.
 
-The CLI checks `--url`, `LEPTOSKIT_CLOUD_URL`, and `[cloud].url` in that order before falling back to the default. Use an HTTPS origin or an HTTP origin on loopback, with no path, query, fragment, or credentials.
+The CLI checks `--url`, `LEPTOSKIT_CLOUD_URL`, and `[cloud].url` in that order before falling back to `https://cloud.leptoskit.dev`. Use an HTTPS origin or an HTTP origin on loopback, with no path, query, fragment, or credentials.
 
 ### Check a local control plane
 

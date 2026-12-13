@@ -41,7 +41,7 @@ use serde_json::json;
 use crate::publish::secrets::Secret;
 
 /// The hosted cloud's default origin.
-pub const DEFAULT_URL: &str = "https://cloud.leptoskit.dev";
+pub const DEFAULT_URL: &str = leptoskit_config::cloud::DEFAULT_CLOUD_URL;
 
 /// Connects to a cloud and manages its accounts and projects.
 #[derive(Debug, Args)]
@@ -51,7 +51,8 @@ pub const DEFAULT_URL: &str = "https://cloud.leptoskit.dev";
 	              cloud <name> [ARGS]...`."
 )]
 pub struct CloudArgs {
-	/// Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url.
+	/// Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and
+	/// defaults to `https://cloud.leptoskit.dev`.
 	#[arg(long, global = true)]
 	pub url: Option<String>,
 	/// Prints the documented JSON result.
@@ -461,6 +462,17 @@ struct Context {
 	file: Option<PathBuf>,
 }
 
+/// The origin `lk cloud` talks to: `flag`, then `environment`, then
+/// `configured`, then the hosted default, normalized and validated before any
+/// request or credential work.
+fn resolve_url(
+	flag: Option<&str>,
+	environment: Option<&str>,
+	configured: Option<&str>,
+) -> Result<String> {
+	transport::origin(flag.or(environment).or(configured).unwrap_or(DEFAULT_URL))
+}
+
 impl Context {
 	fn load(args: &CloudArgs) -> Result<Self> {
 		let file = std::env::current_dir()?
@@ -480,7 +492,11 @@ impl Context {
 		};
 		let environment_url = std::env::var("LEPTOSKIT_CLOUD_URL").ok();
 		let explicit = args.url.as_deref().or(environment_url.as_deref());
-		let url = transport::origin(explicit.or(config.url.as_deref()).unwrap_or(DEFAULT_URL))?;
+		let url = resolve_url(
+			args.url.as_deref(),
+			environment_url.as_deref(),
+			config.url.as_deref(),
+		)?;
 		let token = std::env::var("LEPTOSKIT_CLOUD_TOKEN").ok().map(Secret::new);
 		check_token_origin(token.is_some(), explicit, &url)?;
 		let client = Client::new(&url, &credentials::Store::default_root()?, token)?;

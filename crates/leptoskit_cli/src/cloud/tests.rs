@@ -122,6 +122,77 @@ fn cloud_origin_validation() {
 }
 
 #[test]
+fn cloud_url_defaults_to_the_hosted_cloud_without_values() {
+	assert_eq!(resolve_url(None, None, None).unwrap(), DEFAULT_URL);
+	assert_eq!(DEFAULT_URL, leptoskit_config::cloud::DEFAULT_CLOUD_URL);
+}
+
+#[test]
+fn cloud_url_precedes_flag_then_environment_then_config_and_normalizes() {
+	assert_eq!(
+		resolve_url(
+			Some("https://flag.example/"),
+			Some("https://env.example"),
+			Some("https://config.example")
+		)
+		.unwrap(),
+		"https://flag.example"
+	);
+	assert_eq!(
+		resolve_url(
+			None,
+			Some("https://env.example/"),
+			Some("https://config.example")
+		)
+		.unwrap(),
+		"https://env.example"
+	);
+	assert_eq!(
+		resolve_url(None, None, Some("https://config.example/")).unwrap(),
+		"https://config.example"
+	);
+	assert_eq!(resolve_url(None, None, None).unwrap(), DEFAULT_URL);
+}
+
+#[test]
+fn cloud_url_rejects_invalid_overrides_before_use() {
+	for invalid in [
+		"http://cloud.example",
+		"https://cloud.example/path",
+		"https://cloud.example?q=1",
+		"https://cloud.example/#fragment",
+		"https://user:secret@cloud.example",
+	] {
+		assert!(
+			resolve_url(Some(invalid), None, Some("https://valid.example")).is_err(),
+			"{invalid}"
+		);
+		assert!(
+			resolve_url(None, Some(invalid), Some("https://valid.example")).is_err(),
+			"{invalid}"
+		);
+		assert!(resolve_url(None, None, Some(invalid)).is_err(), "{invalid}");
+	}
+	assert_eq!(
+		resolve_url(None, None, Some("https://valid.example/")).unwrap(),
+		"https://valid.example"
+	);
+}
+
+#[test]
+fn cloud_credentials_are_scoped_per_origin() {
+	let directory = private_directory();
+	let hosted = Store::new(directory.path(), DEFAULT_URL);
+	let self_hosted = Store::new(directory.path(), "https://cloud.example");
+	hosted.save(&session(0)).unwrap();
+	assert!(hosted.load().unwrap().is_some());
+	assert!(self_hosted.load().unwrap().is_none());
+	self_hosted.save(&session(1)).unwrap();
+	assert_eq!(hosted.load().unwrap().unwrap().expires_at, 0);
+	assert_eq!(self_hosted.load().unwrap().unwrap().expires_at, 1);
+}
+
+#[test]
 fn cloud_refresh_is_serialized_and_rotation_is_stored() {
 	let refreshes = Arc::new(Mutex::new(0));
 	let recorded = Arc::clone(&refreshes);
