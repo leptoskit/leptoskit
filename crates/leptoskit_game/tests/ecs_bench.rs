@@ -27,6 +27,7 @@ struct TagB;
 struct TagC;
 #[derive(Clone, Copy)]
 struct TagD;
+
 #[derive(Clone, Copy)]
 struct TagE;
 #[derive(Clone, Copy)]
@@ -39,9 +40,11 @@ fn measure(name: &str, iters: u32, mut f: impl FnMut()) {
 	// Warmup
 	f();
 	let started = Instant::now();
+
 	for _ in 0..iters {
 		f();
 	}
+
 	let total = started.elapsed();
 	let mean_us = total.as_secs_f64() * 1e6 / f64::from(iters);
 	println!("{name:<42} {mean_us:>9.2} us/iter  ({iters} iters)");
@@ -112,31 +115,39 @@ fn ecs_performance_suite() {
 
 	// 4. Fragmented iteration across 64 distinct archetypes (64,000 entities).
 	let mut frag = World::new();
+
 	for arch_bits in 0..64_u32 {
 		let entities = frag.spawn_batch(
 			(0..1000).map(|i| (Pos([i as f32, 0.0, 0.0, 1.0]), Vel([1.0, 0.0, 0.0, 0.0]))),
 		);
+
 		for e in entities {
 			if arch_bits & 1 != 0 {
 				frag.insert_component(e, TagA);
 			}
+
 			if arch_bits & 2 != 0 {
 				frag.insert_component(e, TagB);
 			}
+
 			if arch_bits & 4 != 0 {
 				frag.insert_component(e, TagC);
 			}
+
 			if arch_bits & 8 != 0 {
 				frag.insert_component(e, TagD);
 			}
+
 			if arch_bits & 16 != 0 {
 				frag.insert_component(e, TagE);
 			}
+
 			if arch_bits & 32 != 0 {
 				frag.insert_component(e, TagF);
 			}
 		}
 	}
+
 	let mut frag_plan = QueryPlan::new();
 	measure("fragmented_64_archetypes_64k (cached)", 200, || {
 		frag.for_each_cached::<(&mut Pos, &Vel), ()>(&mut frag_plan, 0, |(p, v)| {

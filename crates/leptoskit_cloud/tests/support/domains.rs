@@ -130,6 +130,7 @@ pub async fn a_verified_domain_reaches_the_release(app: &App) {
 	assert!(value.starts_with("leptoskit-verify="), "{value}");
 	// Nowhere to point it before the environment has been deployed.
 	assert_eq!(attached["records"].as_array().map(Vec::len), Some(1));
+
 	// Attaching it again changes nothing: the same record.
 	let again = on(&shop, "attach_domain", HOSTNAME).await;
 	assert_eq!(again.expect(200).json(), attached);
@@ -181,6 +182,7 @@ pub async fn a_verified_domain_reaches_the_release(app: &App) {
 	// Verifying again asks nothing.
 	let asked = app.dns.asked().len();
 	on(&shop, "verify_domain", HOSTNAME).await.expect(200);
+
 	assert_eq!(app.dns.asked().len(), asked);
 
 	// What is running hasn't changed; the next release routes it.
@@ -198,6 +200,7 @@ pub async fn a_verified_domain_reaches_the_release(app: &App) {
 		.all(&app.system())
 		.await
 		.expect("the audit log");
+
 	for action in ["domain.attach", "domain.verify"] {
 		let rows: Vec<_> = audit.iter().filter(|row| row.action == action).collect();
 		assert_eq!(rows.len(), 1, "{action}");
@@ -260,6 +263,7 @@ pub async fn domains_are_checked_and_the_tenants_alone(app: &App) {
 	let viewer = As::Session(&viewer);
 	let seen = app.call("domains", place(&shop.org, "notes"), viewer).await;
 	assert_eq!(seen.expect(200).json()[0]["hostname"], HOSTNAME);
+
 	for operation in ["attach_domain", "verify_domain", "detach_domain"] {
 		app.call(operation, named(&shop.org, "notes", HOSTNAME), viewer)
 			.await
@@ -269,6 +273,7 @@ pub async fn domains_are_checked_and_the_tenants_alone(app: &App) {
 	// Someone outside is told nothing is there, and nobody at all is asked
 	// to sign in. Neither causes a lookup.
 	let (mallory, _) = rival(app).await;
+
 	for operation in ["attach_domain", "verify_domain", "detach_domain"] {
 		app.call(
 			operation,
@@ -281,6 +286,7 @@ pub async fn domains_are_checked_and_the_tenants_alone(app: &App) {
 			.await
 			.expect(401);
 	}
+
 	app.call("domains", place(&shop.org, "notes"), As::Session(&mallory))
 		.await
 		.refused(404, "organization_not_found");
@@ -291,6 +297,7 @@ pub async fn domains_are_checked_and_the_tenants_alone(app: &App) {
 	app.call("domains", place(&shop.org, "notes"), As::Bearer(&read))
 		.await
 		.expect(200);
+
 	for operation in ["attach_domain", "verify_domain", "detach_domain"] {
 		app.call(
 			operation,
@@ -300,6 +307,7 @@ pub async fn domains_are_checked_and_the_tenants_alone(app: &App) {
 		.await
 		.refused(403, "insufficient_scope");
 	}
+
 	assert!(app.dns.asked().is_empty(), "{:?}", app.dns.asked());
 	app.call(
 		"attach_domain",
@@ -315,6 +323,7 @@ pub async fn domains_are_checked_and_the_tenants_alone(app: &App) {
 			.await
 			.expect(200);
 	}
+
 	on(&shop, "attach_domain", "one-too-many.example.org")
 		.await
 		.refused(409, "too_many_domains");
@@ -435,6 +444,7 @@ pub async fn verifying_races_to_one_holder(app: &App) {
 		.filter(|answer| answer.status == 200)
 		.count();
 	assert_eq!(won, 1, "{} / {}", ours.text, theirs.text);
+
 	for answer in [&ours, &theirs] {
 		if answer.status != 200 {
 			answer.refused(409, "domain_taken");
@@ -632,6 +642,7 @@ pub async fn a_hostname_is_held_while_the_cluster_may_route_it(app: &App) {
 		.await
 		.expect(200);
 	shop.ship("staging", b"short-lived", &[]).await;
+
 	app.call(
 		"delete_environment",
 		json!({

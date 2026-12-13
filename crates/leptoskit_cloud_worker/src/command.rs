@@ -265,10 +265,12 @@ async fn copy(stream: impl AsyncRead + Unpin, log: LogSink, redact: &Redactions)
 		}
 
 		let room = MAX_LOG_LINE_BYTES - line.len();
+
 		let (taken, ended) = match buffer.iter().take(room).position(|&byte| byte == b'\n') {
 			Some(at) => (at + 1, true),
 			None => (buffer.len().min(room), false),
 		};
+
 		line.extend_from_slice(&buffer[..taken]);
 		reader.consume(taken);
 
@@ -410,6 +412,7 @@ fn signal(group: Group, kill: bool) {
 		} else {
 			rustix::process::Signal::TERM
 		};
+
 		// The program leads a process group of its own, so this reaches
 		// whatever it started and nothing of the worker's.
 		let _ = rustix::process::kill_process_group(group, signal);
@@ -506,6 +509,7 @@ fn scoped_cache_root(base: &Path, deployment: &DeploymentRef, tenant: Option<&Te
 			.filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
 			.take(64)
 			.collect();
+
 		if cleaned.is_empty() {
 			"default".to_owned()
 		} else {
@@ -664,6 +668,7 @@ impl<S: AsRef<std::ffi::OsStr>> Launch<'_, S> {
 		}
 
 		command.process_group(0);
+
 		let child = match command.spawn() {
 			Ok(child) => child,
 			Err(error) => {
@@ -675,6 +680,7 @@ impl<S: AsRef<std::ffi::OsStr>> Launch<'_, S> {
 				return Exit::Unstarted;
 			}
 		};
+
 		let group = group_of(&child);
 		RUNNING.store(
 			rustix::process::Pid::as_raw(group),
@@ -741,6 +747,7 @@ impl<S: AsRef<std::ffi::OsStr>> Launch<'_, S> {
 				return Exit::TimedOut { minutes };
 			}
 		};
+
 		// The streams close once every process holding them is gone; one
 		// that left the group may hold them open for good.
 		if tokio::time::timeout(GRACE, &mut streams).await.is_err() {
@@ -821,6 +828,7 @@ impl CommandBuilder {
 			("HOME".to_owned(), home.into()),
 			("TMPDIR".to_owned(), temporary.into()),
 		];
+
 		if let Some(cache_root) = &self.cache_dir {
 			let scoped = scoped_cache_root(cache_root, &input.deployment, input.tenant.as_ref());
 			// What may not stay on the volume goes before the build adds to
@@ -830,6 +838,7 @@ impl CommandBuilder {
 			let cargo_home = scoped.join("cargo");
 			let sccache_dir = scoped.join("sccache");
 			let buildkit_dir = scoped.join("buildkit");
+
 			if crate::state::private_directory(&scoped).is_err()
 				|| crate::state::private_directory(&cargo_home).is_err()
 				|| crate::state::private_directory(&sccache_dir).is_err()
@@ -862,10 +871,12 @@ impl CommandBuilder {
 				if head.trim().is_empty() {
 					return failed("the build sandbox program is empty");
 				}
+
 				let mut args: Vec<std::ffi::OsString> =
 					rest.iter().map(std::ffi::OsString::from).collect();
 				args.push(self.program.as_os_str().to_owned());
 				args.extend(self.arguments.iter().map(std::ffi::OsString::from));
+
 				(PathBuf::from(head), args)
 			} else {
 				(
@@ -891,6 +902,7 @@ impl CommandBuilder {
 		}
 		.execute()
 		.await;
+
 		let status = match exit {
 			Exit::Exited(status) => status,
 			Exit::Stopped => return BuildOutcome::Stopped,
@@ -899,19 +911,23 @@ impl CommandBuilder {
 			}
 			Exit::Unstarted => return failed("the worker couldn't start its build command"),
 		};
+
 		let written = result(&output, input).await;
 
 		match (status, written) {
 			(Ok(status), Some(outcome)) if status.success() => outcome,
+
 			(Ok(status), _) if status.success() => {
 				failed("the build command ended without writing what it built")
 			}
+
 			// A build that says why it failed is believed over its status.
 			(_, Some(outcome @ BuildOutcome::Failed { .. })) => outcome,
 			(Ok(status), _) => failed(match status.code() {
 				Some(code) => format!("the build command exited with status {code}"),
 				None => "the build command was killed".to_owned(),
 			}),
+
 			(Err(_), _) => failed("the worker lost track of its build command"),
 		}
 	}
@@ -981,6 +997,7 @@ mod tests {
 			"/bin/sh",
 			vec!["-c".to_owned(), script.to_owned()],
 		));
+
 		let outcome = command
 			.build(BuildJob {
 				input: &input,
@@ -1025,6 +1042,7 @@ mod tests {
 		assert_eq!(output.processes[0].name, "app");
 		assert_eq!(output.steps[0].millis, 1200);
 		log.sort();
+
 		assert_eq!(log, ["building", "careful"]);
 	}
 
@@ -1164,6 +1182,7 @@ mod tests {
 			panic!("{outcome:?}");
 		};
 		assert!(reason.contains("ran past its limit of 1 min"), "{reason}");
+
 		assert!(log.iter().any(|line| line == "started"), "{log:?}");
 		assert!(started.elapsed() < Duration::from_secs(60));
 		assert!(
@@ -1187,6 +1206,7 @@ mod tests {
 		let started = std::time::Instant::now();
 		let (outcome, _, _directory) = build(&script, |builder| builder, stop).await;
 		assert_eq!(outcome, BuildOutcome::Stopped);
+
 		assert!(started.elapsed() < Duration::from_secs(10));
 		assert!(
 			gone(&child).await,
@@ -1294,6 +1314,7 @@ mod tests {
 			.join("project_019300000000700080000000000000b1");
 		assert!(ana.join("cargo/marker").is_file());
 		assert!(ana.join("buildkit").is_dir());
+
 		assert!(
 			!cache_path.join("tenants/ana").exists(),
 			"a build with IDs wrote a cache named by its slug"
@@ -1514,6 +1535,7 @@ mod tests {
 		let elsewhere = tempfile::tempdir().expect("another directory");
 		std::fs::create_dir_all(elsewhere.path().join("precious")).expect("a directory");
 		std::fs::write(elsewhere.path().join("precious/file"), b"keep").expect("a file");
+
 		std::fs::create_dir_all(tenants.join("bob")).expect("an organisation's directory");
 		std::os::unix::fs::symlink(elsewhere.path(), tenants.join("bob/site")).expect("a link");
 		std::os::unix::fs::symlink(elsewhere.path(), tenants.join("cid")).expect("a link");

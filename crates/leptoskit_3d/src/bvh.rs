@@ -71,6 +71,7 @@ fn surface_area(bounds: &Aabb) -> f32 {
 	if bounds.is_empty() {
 		return 0.0;
 	}
+
 	let d = bounds.max - bounds.min;
 	2.0 * (d.x * d.y + d.y * d.z + d.z * d.x)
 }
@@ -91,18 +92,21 @@ impl MeshBvh {
 	#[must_use]
 	pub fn build(vertices: &[Vertex], base_vertex: u32, indices: &[u32]) -> Self {
 		let tri_count = indices.len() / 3;
+
 		if tri_count <= MIN_BVH_TRIANGLES {
 			return Self::default();
 		}
 
 		let mut tris = Vec::with_capacity(tri_count);
 		let base = base_vertex as usize;
+
 		for (tri_idx, tri) in indices.as_chunks::<3>().0.iter().enumerate() {
 			let a = Vec3::from(vertices[base + tri[0] as usize].position);
 			let b = Vec3::from(vertices[base + tri[1] as usize].position);
 			let c = Vec3::from(vertices[base + tri[2] as usize].position);
 			let min = a.min(b).min(c);
 			let max = a.max(b).max(c);
+
 			tris.push(TriInfo {
 				index: tri_idx as u32,
 				bounds: Aabb { min, max },
@@ -149,6 +153,7 @@ impl MeshBvh {
 		if self.nodes.is_empty() {
 			return None;
 		}
+
 		ray_box(origin, inv_dir, &self.nodes[0].bounds(), max_t)?;
 
 		let base = base_vertex as usize;
@@ -162,14 +167,18 @@ impl MeshBvh {
 		while sp > 0 {
 			sp -= 1;
 			let node = &self.nodes[stack[sp] as usize];
+
 			if node.count > 0 {
 				let start = node.left_or_first as usize;
 				let end = start + node.count as usize;
+
 				for &tri_idx in &self.tri_indices[start..end] {
 					let off = idx_base + tri_idx as usize * 3;
 					let a = Vec3::from(vertices[base + indices[off] as usize].position);
+
 					let b = Vec3::from(vertices[base + indices[off + 1] as usize].position);
 					let c = Vec3::from(vertices[base + indices[off + 2] as usize].position);
+
 					if let Some(t) = ray_triangle(origin, direction, [a, b, c])
 						&& t <= nearest_t
 					{
@@ -177,6 +186,7 @@ impl MeshBvh {
 						nearest_tri = Some([a, b, c]);
 					}
 				}
+
 				continue;
 			}
 
@@ -206,6 +216,7 @@ impl MeshBvh {
 							stack[sp] = left;
 							stack[sp + 1] = right;
 						}
+
 						sp += 2;
 					}
 				}
@@ -239,6 +250,7 @@ fn build_recursive(
 	let count = end - start;
 	let mut bounds = Aabb::EMPTY;
 	let mut centroid_bounds = Aabb::EMPTY;
+
 	for tri in &tris[start..end] {
 		bounds = bounds.union(tri.bounds);
 		centroid_bounds.grow(tri.centroid);
@@ -250,6 +262,7 @@ fn build_recursive(
 	if count <= LEAF_THRESHOLD {
 		nodes[node_idx].left_or_first = start as u32;
 		nodes[node_idx].count = count as u32;
+
 		return;
 	}
 
@@ -263,12 +276,14 @@ fn build_recursive(
 			let c_min = axis_val(centroid_bounds.min, axis);
 			let c_max = axis_val(centroid_bounds.max, axis);
 			let span = c_max - c_min;
+
 			if span <= 1e-6 {
 				continue;
 			}
 
 			let mut bins = [Bin::EMPTY; SAH_BINS];
 			let scale = SAH_BINS as f32 / span;
+
 			for tri in &tris[start..end] {
 				let b =
 					(((axis_val(tri.centroid, axis) - c_min) * scale) as usize).min(SAH_BINS - 1);
@@ -280,25 +295,31 @@ fn build_recursive(
 			let mut left_count = [0_u32; SAH_BINS - 1];
 			let mut acc_bounds = Aabb::EMPTY;
 			let mut acc_count = 0_u32;
+
 			for i in 0..SAH_BINS - 1 {
 				acc_count += bins[i].count;
 				acc_bounds = acc_bounds.union(bins[i].bounds);
 				left_count[i] = acc_count;
+
 				left_area[i] = surface_area(&acc_bounds);
 			}
 
 			acc_bounds = Aabb::EMPTY;
 			acc_count = 0;
+
 			for i in (0..SAH_BINS - 1).rev() {
 				acc_count += bins[i + 1].count;
 				acc_bounds = acc_bounds.union(bins[i + 1].bounds);
+
 				if left_count[i] == 0 || acc_count == 0 {
 					continue;
 				}
+
 				let cost = 0.5
 					+ (left_area[i] * left_count[i] as f32
 						+ surface_area(&acc_bounds) * acc_count as f32)
 						/ parent_area;
+
 				if cost < best_cost {
 					best_cost = cost;
 					best_axis = Some(axis);
@@ -311,14 +332,17 @@ fn build_recursive(
 	let mid = if let Some(axis) = best_axis {
 		let mut left = start;
 		let mut right = end;
+
 		while left < right {
 			if axis_val(tris[left].centroid, axis) < best_split {
 				left += 1;
 			} else {
 				right -= 1;
+
 				tris.swap(left, right);
 			}
 		}
+
 		if left == start || left == end {
 			start + count / 2
 		} else {
@@ -329,8 +353,10 @@ fn build_recursive(
 		if count <= 8 {
 			nodes[node_idx].left_or_first = start as u32;
 			nodes[node_idx].count = count as u32;
+
 			return;
 		}
+
 		let extent = centroid_bounds.max - centroid_bounds.min;
 		let axis = if extent.x >= extent.y && extent.x >= extent.z {
 			0
@@ -339,6 +365,7 @@ fn build_recursive(
 		} else {
 			2
 		};
+
 		let mid_idx = start + count / 2;
 		tris[start..end].select_nth_unstable_by(count / 2, |a, b| {
 			axis_val(a.centroid, axis).total_cmp(&axis_val(b.centroid, axis))
@@ -368,6 +395,7 @@ mod tests {
 
 	fn make_grid_mesh(nx: u32, ny: u32) -> (Vec<Vertex>, Vec<u32>) {
 		let mut vertices = Vec::with_capacity(((nx + 1) * (ny + 1)) as usize);
+
 		for y in 0..=ny {
 			for x in 0..=nx {
 				vertices.push(Vertex {
@@ -379,8 +407,10 @@ mod tests {
 				});
 			}
 		}
+
 		let mut indices = Vec::with_capacity((nx * ny * 6) as usize);
 		let stride = nx + 1;
+
 		for y in 0..ny {
 			for x in 0..nx {
 				let v0 = y * stride + x;
@@ -390,6 +420,7 @@ mod tests {
 				indices.extend_from_slice(&[v0, v1, v3, v0, v3, v2]);
 			}
 		}
+
 		(vertices, indices)
 	}
 

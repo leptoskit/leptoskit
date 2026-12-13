@@ -1167,6 +1167,7 @@ fn format_errors(view: &Value) -> String {
 				.join(" -> ");
 			lines.push(format!("reactive cycle: {steps}"));
 		}
+
 		for violation in &graph.use_after_disposes {
 			let disposed = violation
 				.disposal
@@ -1224,9 +1225,11 @@ fn inspect_reactive_graph(
 	}
 
 	let mut graph = reactive_graph_of(hub, session)?;
+
 	if let Some(kind) = string(arguments, "kind") {
 		graph.nodes.retain(|node| node.kind == kind);
 	}
+
 	Ok(pretty(&json!({
 		"session": describe(session),
 		"summary": {
@@ -1314,6 +1317,7 @@ fn why_rendered(hub: &Hub, session: &SessionInfo, arguments: &Value) -> Result<S
 
 fn flight_recorder(hub: &Hub, session: &SessionInfo, arguments: &Value) -> Result<String, String> {
 	let graph = reactive_graph_of(hub, session)?;
+
 	if graph.flight_events.is_empty() {
 		return Ok(format!(
 			"no flight recorder events recorded in session {}",
@@ -1332,21 +1336,27 @@ fn flight_recorder(hub: &Hub, session: &SessionInfo, arguments: &Value) -> Resul
 		graph.flight_events.len(),
 		graph.flight_events.len() - start
 	);
+
 	for event in &graph.flight_events[start..] {
 		let _ = write!(out, "[{}] tx#{} {}", event.seq, event.tx, event.kind);
+
 		if let Some(node) = event.node {
 			let _ = write!(out, " node#{node}");
 		}
+
 		if let Some(tag) = &event.tag {
 			let _ = write!(out, " ({tag})");
 		}
+
 		if let Some(loc) = &event.location {
 			let _ = write!(out, " @ {}", format_loc(loc));
 		} else if let Some(site_id) = event.site_id {
 			let _ = write!(out, " @ site#{site_id}");
 		}
+
 		out.push('\n');
 	}
+
 	Ok(out)
 }
 

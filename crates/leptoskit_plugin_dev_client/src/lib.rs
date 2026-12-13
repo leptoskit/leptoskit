@@ -92,6 +92,7 @@ pub fn session_link(host: IpAddr, port: u16, token: &str) -> Option<String> {
 		IpAddr::V4(address) => address.to_string(),
 		IpAddr::V6(address) => format!("[{address}]"),
 	};
+
 	Some(format!("http://{host}:{port}/_leptoskit/dev/{token}"))
 }
 
@@ -139,12 +140,14 @@ pub fn guest_url(scanned: &str, platform: &str) -> Result<String, SessionError> 
 		Some(index) => (&rest[..index], &rest[index..]),
 		None => (rest, ""),
 	};
+
 	let (host, port) = split_host(authority, scheme)?;
 	let path = path.trim_end_matches('/');
 	let session = path
 		.strip_prefix("/_leptoskit/dev")
 		.ok_or(SessionError::Path)?;
 	let rest = session.strip_prefix('/').ok_or(SessionError::Path)?;
+
 	let (token, tail) = match rest.split_once('/') {
 		Some((token, tail)) => (token, Some(tail)),
 		None => (rest, None),
@@ -156,6 +159,7 @@ pub fn guest_url(scanned: &str, platform: &str) -> Result<String, SessionError> 
 
 	match tail {
 		None => {}
+
 		Some(tail) if tail == format!("{platform}/guest") => {}
 		_ => return Err(SessionError::Path),
 	}
@@ -193,6 +197,7 @@ fn split_host(authority: &str, scheme: &str) -> Result<(String, u16), SessionErr
 				after.strip_prefix(':').ok_or(SessionError::Port)?,
 			)?)
 		};
+
 		(host, port)
 	} else if let Some((host, port)) = authority.rsplit_once(':') {
 		if host.is_empty() || host.contains(':') {
@@ -214,6 +219,7 @@ fn split_host(authority: &str, scheme: &str) -> Result<(String, u16), SessionErr
 	} else {
 		host.to_owned()
 	};
+
 	Ok((rendered, port))
 }
 
@@ -377,6 +383,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 				} else {
 					finish(&payload)?;
 				}
+
 				Err(Error::Unavailable)
 			}
 			_ => Err(Error::Unavailable),
@@ -524,6 +531,7 @@ mod tests {
 			address("http://[fc00::1]:4/_leptoskit/dev/run-token", "android"),
 			"http://[fc00::1]:4/_leptoskit/dev/run-token/android/guest"
 		);
+
 		assert_eq!(
 			address("http://[fe80::1]:4/_leptoskit/dev/run-token", "ios"),
 			"http://[fe80::1]:4/_leptoskit/dev/run-token/ios/guest"
@@ -668,6 +676,7 @@ mod tests {
 		assert_eq!(&status[..], &1_u32.to_le_bytes());
 		let url = "http://192.168.1.9:4/_leptoskit/dev/run-token/android/guest";
 		plugin.invoke(CONNECT, encode_text(url).unwrap()).unwrap();
+
 		assert_eq!(seen.lock().unwrap().as_str(), url);
 		assert_eq!(
 			plugin.invoke(
@@ -716,6 +725,7 @@ mod tests {
 			Err(Error::InvalidArgument)
 		);
 		assert_eq!(plugin.invoke(SCAN, Bytes::new()), Err(Error::Unavailable));
+
 		assert_eq!(
 			plugin.invoke(SCAN, Bytes::from(vec![1])),
 			Err(Error::InvalidArgument)

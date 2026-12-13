@@ -184,10 +184,12 @@ async fn latest(db: &Db, kind: EventKind) -> Event {
 async fn stale(db: &Db, me: &SignedIn) -> SignedIn {
 	let then = leptoskit_db::now() - TimeDelta::minutes(20);
 	let system = db.system("test: age a session");
+
 	let (table, first, second) = match system.dialect() {
 		Dialect::Postgres => ("auth.sessions", "$1", "$2"),
 		Dialect::Sqlite => ("auth_sessions", "?1", "?2"),
 	};
+
 	system
 		.execute(Statement {
 			sql: format!("UPDATE {table} SET authenticated_at = {first} WHERE id = {second}"),
@@ -217,6 +219,7 @@ async fn operators_find_organizations_and_fix_what_owners_cant() {
 		let support = sign_in(&auth, &mailbox, "support@notes.example").await;
 		let acme = organization(&auth, &ada, "Acme").await;
 		join(&auth, &ada, &grace, "grace@example.org", acme).await;
+
 		let initech = organization(&auth, &grace, "Initech").await;
 		join(&auth, &grace, &support, "support@notes.example", initech).await;
 		auth.invite(
@@ -248,6 +251,7 @@ async fn operators_find_organizations_and_fix_what_owners_cant() {
 			.unwrap();
 		assert_eq!(next.len(), 1);
 		assert_eq!(next[0].name, "Acme");
+
 		for query in ["ACM", "acme", &acme.to_string()] {
 			let found = operator.search_organizations(query, None).await.unwrap();
 			assert_eq!(
@@ -256,6 +260,7 @@ async fn operators_find_organizations_and_fix_what_owners_cant() {
 				"{query}"
 			);
 		}
+
 		assert!(
 			operator
 				.search_organizations("100%", None)
@@ -283,6 +288,7 @@ async fn operators_find_organizations_and_fix_what_owners_cant() {
 		assert!(!overview.policy.require_sso);
 		assert!(overview.sso.is_none() && overview.directory.is_none());
 		assert!(overview.setup_link.is_none());
+
 		assert_eq!(
 			overview.offers,
 			SetupParts {
@@ -338,6 +344,7 @@ async fn operators_find_organizations_and_fix_what_owners_cant() {
 			(removed.account_id, removed.actor_id),
 			(Some(ada.account), Some(support.account))
 		);
+
 		assert_eq!(
 			auth.organization_role(ada.account, acme).await.unwrap(),
 			None
@@ -400,6 +407,7 @@ async fn operators_find_organizations_and_fix_what_owners_cant() {
 			(Some(support.account), Some(support.account))
 		);
 		let overview = operator.organization_overview(acme).await.unwrap();
+
 		assert_eq!(overview.setup_link.map(|link| link.id), Some(made.setup.id));
 		operator.revoke_setup_link(acme, &request()).await.unwrap();
 		assert!(
@@ -487,6 +495,7 @@ async fn the_routes_serve_operators_organizations() {
 	let grace = sign_in(&auth, &mailbox, "grace@example.org").await;
 	let acme = organization(&auth, &ada.signed_in(), "Acme").await;
 	join(&auth, &ada.signed_in(), &grace, "grace@example.org", acme).await;
+
 	let support = sign_in_by(&auth, &mailbox, "support@notes.example", &bearer).await;
 	let access = support.tokens().unwrap().access_token;
 	let router = Router::new().merge(auth.router()).layer(auth.layer());

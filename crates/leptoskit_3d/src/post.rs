@@ -62,9 +62,11 @@ impl HdrPostProcessor {
 	#[must_use]
 	pub fn new(gpu: &Gpu) -> Option<Self> {
 		let caps = gpu.capabilities();
+
 		if !caps.is_modern() || !caps.supports_hdr_rgba16f_render || !caps.supports_compute {
 			return None;
 		}
+
 		let device = gpu.device();
 		let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_3d post"),
@@ -206,11 +208,13 @@ impl HdrPostProcessor {
 		config: &PostProcessConfig,
 	) -> Vec<ResourceId> {
 		let mut bloom_down = Vec::new();
+
 		if config.bloom.enabled && size[0] >= 4 && size[1] >= 4 {
 			let mips = usize::from(config.bloom.mip_count.clamp(1, 6));
 			let mut w = (size[0] / 2).max(1);
 			let mut h = (size[1] / 2).max(1);
 			let mut prev = hdr_res;
+
 			for i in 0..mips {
 				let res = graph.declare_texture(
 					format!("bloom_down_{i}"),
@@ -224,26 +228,32 @@ impl HdrPostProcessor {
 					false,
 				);
 				bloom_down.push(res);
+
 				prev = res;
+
 				if w == 1 && h == 1 {
 					break;
 				}
+
 				w = (w / 2).max(1);
 				h = (h / 2).max(1);
 			}
 		}
 
 		let mut bloom_up = Vec::new();
+
 		if bloom_down.len() >= 2 {
 			let mut lower = *bloom_down.last().expect("non-empty");
 			let mut w = (size[0] / 2).max(1);
 			let mut h = (size[1] / 2).max(1);
 			let mut dims = Vec::with_capacity(bloom_down.len());
+
 			for _ in 0..bloom_down.len() {
 				dims.push((w, h));
 				w = (w / 2).max(1);
 				h = (h / 2).max(1);
 			}
+
 			for i in (0..bloom_down.len() - 1).rev() {
 				let (uw, uh) = dims[i];
 				let out = graph.declare_texture(
@@ -273,9 +283,11 @@ impl HdrPostProcessor {
 		}
 
 		let mut composite_reads = vec![hdr_res];
+
 		if let Some(&bloom_out) = bloom_up.last().or_else(|| bloom_down.first()) {
 			composite_reads.push(bloom_out);
 		}
+
 		graph.add_pass(
 			"hdr_composite",
 			PassKind::Render,
@@ -385,6 +397,7 @@ impl HdrPostProcessor {
 		let up_slice = &bloom_resources[down_count..];
 
 		let mut bloom_final_view: &wgpu::TextureView = &self.black_dummy_view;
+
 		if config.bloom.enabled && !down_slice.is_empty() {
 			let mut src_view = hdr_view;
 			let mut src_w = size[0].max(1);
@@ -418,11 +431,13 @@ impl HdrPostProcessor {
 				} else {
 					&self.downsample_pipeline
 				};
+
 				let ts = profiler
 					.as_deref_mut()
 					.and_then(|p| p.render_pass_timestamps(format!("bloom_down_{i}")));
 				draw_fullscreen(encoder, dst_view, pipeline, &bg, ts);
 				src_view = dst_view;
+
 				src_w = dst_w;
 				src_h = dst_h;
 			}
@@ -433,10 +448,12 @@ impl HdrPostProcessor {
 				let mut lower_view = src_view;
 				let mut lower_w = src_w;
 				let mut lower_h = src_h;
+
 				for (step, &up_res) in up_slice.iter().enumerate() {
 					let target_level = down_slice.len() - 2 - step;
 					let base_res = down_slice[target_level];
 					let base_view = pool.view(slot_to_pool[compiled.resource_slots[&base_res]]);
+
 					let dst_view = pool.view(slot_to_pool[compiled.resource_slots[&up_res]]);
 					let (dst_w, dst_h) = down_dims[target_level];
 

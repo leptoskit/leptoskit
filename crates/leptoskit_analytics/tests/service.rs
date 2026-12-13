@@ -91,12 +91,15 @@ async fn send(
 		.post(format!("http://{}{PREFIX}/v1/batch", service.address))
 		.header("content-type", wire::CONTENT_TYPE)
 		.body(body);
+
 	if let Some(encoding) = encoding {
 		request = request.header("content-encoding", encoding);
 	}
+
 	if let Some(token) = token {
 		request = request.bearer_auth(token);
 	}
+
 	let response = request.send().await.unwrap();
 	let retry_after = response
 		.headers()
@@ -392,11 +395,13 @@ async fn throughput() {
 	tokio::spawn(async move {
 		leptoskit_axum::axum::serve(listener, router).await.unwrap();
 	});
+
 	let service = Service { address, db };
 	let service = std::sync::Arc::new(service);
 
 	let started = std::time::Instant::now();
 	let mut clients = Vec::new();
+
 	for client in 0..16_u8 {
 		let service = std::sync::Arc::clone(&service);
 		clients.push(tokio::spawn(async move {
@@ -435,10 +440,13 @@ async fn throughput() {
 			}
 		}));
 	}
+
 	for client in clients {
 		client.await.unwrap();
 	}
+
 	let elapsed = started.elapsed();
+
 	let stored = rows(&service.db, "SELECT count(*) FROM events").await;
 	assert_eq!(text(&stored[0][0]), "80000");
 	println!(
@@ -463,6 +471,7 @@ async fn an_extreme_sent_at_is_clamped_without_losing_the_request() {
 	assert_eq!(result.stored, 1);
 	let warnings = rows(&service.db, "SELECT reason, count FROM ingestion_warnings").await;
 	assert_eq!(text(&warnings[0][0]), "clock_clamped");
+
 	assert_eq!(text(&warnings[0][1]), "1");
 }
 
@@ -526,8 +535,10 @@ async fn a_queued_ack_answers_before_the_commit_and_still_stores() {
 		if rows(&service.db, "SELECT uuid FROM events").await.len() == 2 {
 			return;
 		}
+
 		tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 	}
+
 	panic!("the queued events were never written");
 }
 
@@ -562,9 +573,11 @@ async fn send_metrics(
 			service.address
 		))
 		.json(body);
+
 	if let Some(token) = token {
 		request = request.bearer_auth(token);
 	}
+
 	let response = request.send().await.unwrap();
 	(response.status().as_u16(), response.text().await.unwrap())
 }
@@ -636,11 +649,14 @@ async fn leptoskit_apm_s_export_is_stored_and_accepted() {
 		operation: "/notes/:id".into(),
 		outcome: Outcome::Ok,
 	};
+
 	for duration in [4.0, 12.5, 30.0] {
 		assert!(apm.record(route.clone(), duration, None));
 	}
+
 	// The exporter sends only completed windows.
 	NOW.fetch_add(window, Ordering::Relaxed);
+
 	let body = leptoskit_apm::export::otlp_metrics(&apm.snapshot(), 0);
 
 	let (status, answer) = send_metrics(&service, &body, Some(TOKEN)).await;
@@ -707,6 +723,7 @@ async fn postgres_catalogue_migrates_recovers_and_deduplicates_typed_events() {
 	// A fresh catalogue and router must read the committed schema from
 	// Postgres.
 	let recovered = service::Catalogue::new(db.clone());
+
 	recovered.load(&[schema_id]).await.unwrap();
 	assert!(
 		recovered
@@ -759,9 +776,11 @@ async fn register(
 			service.address
 		))
 		.json(&json!({ "schemas": schemas }));
+
 	if let Some(token) = token {
 		request = request.bearer_auth(token);
 	}
+
 	let response = request.send().await.unwrap();
 	(response.status().as_u16(), response.text().await.unwrap())
 }
@@ -795,6 +814,7 @@ async fn typed_events_are_named_from_the_catalogue_and_checked_against_it() {
 		.map(|n| schema(&format!("event_{n}"), &[]))
 		.collect();
 	let (status, answer) = register(&service, too_many, Some(TOKEN)).await;
+
 	assert_ne!(status, 200, "{answer}");
 
 	let (status, answer) = register(&service, vec![schema("upgraded", v1)], Some(TOKEN)).await;
@@ -842,6 +862,7 @@ async fn typed_events_are_named_from_the_catalogue_and_checked_against_it() {
 		.iter()
 		.map(|refusal| (refusal.index, refusal.reason.as_str()))
 		.collect();
+
 	assert_eq!(
 		refused,
 		[

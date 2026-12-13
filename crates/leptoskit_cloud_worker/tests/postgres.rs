@@ -73,9 +73,11 @@ async fn a_database_is_made_kept_to_its_role_and_dropped() {
 		.await
 		.expect("the role");
 	assert!(role.get::<_, bool>(0), "logs in");
+
 	for column in 1..=5 {
 		assert!(!role.get::<_, bool>(column), "attribute {column}");
 	}
+
 	assert_eq!(
 		role.get::<_, i32>(6),
 		i32::try_from(leptoskit_cloud_worker::postgres::CONNECTION_LIMIT).expect("small")
@@ -104,6 +106,7 @@ async fn a_database_is_made_kept_to_its_role_and_dropped() {
 			.get(0);
 		assert_eq!(may, allowed, "{database}");
 	}
+
 	let public: bool = admin
 		.query_one(
 			"SELECT bool_or(acl::text LIKE '=%') FROM pg_database, unnest(datacl) AS acl WHERE \
@@ -856,14 +859,18 @@ async fn fake_backup_s3_handler(
 		.get("authorization")
 		.and_then(|v| v.to_str().ok())
 		.is_some_and(|a| a.starts_with("AWS4-HMAC-SHA256 Credential=AKIA-BK/"));
+
 	if !auth_ok {
 		return StatusCode::FORBIDDEN.into_response();
 	}
+
 	let path = uri.path().trim_start_matches('/');
 	let mut guard = store.lock().expect("lock");
+
 	if method == Method::GET && uri.query().is_some_and(|q| q.contains("list-type=2")) {
 		let bucket_prefix = format!("{path}/");
 		let mut xml = String::from("<ListBucketResult>");
+
 		for full_key in guard.keys() {
 			if let Some(rel) = full_key.strip_prefix(&bucket_prefix) {
 				xml.push_str("<Contents><Key>");
@@ -871,18 +878,23 @@ async fn fake_backup_s3_handler(
 				xml.push_str("</Key></Contents>");
 			}
 		}
+
 		xml.push_str("</ListBucketResult>");
+
 		return (StatusCode::OK, xml).into_response();
 	}
+
 	match method {
 		Method::PUT => {
 			guard.insert(path.to_owned(), body.to_vec());
 			StatusCode::OK.into_response()
 		}
+
 		Method::GET => match guard.get(path) {
 			Some(bytes) => (StatusCode::OK, bytes.clone()).into_response(),
 			None => StatusCode::NOT_FOUND.into_response(),
 		},
+
 		Method::DELETE => {
 			guard.remove(path);
 			StatusCode::NO_CONTENT.into_response()

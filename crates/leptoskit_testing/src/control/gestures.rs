@@ -193,6 +193,7 @@ pub fn suite(request: SuiteRequest<'_>) -> Result<Suite, Error> {
 
 	check_injector(request.target.kind, request.injector)?;
 	let (mut steps, gestures, omitted) = gesture_steps(request.target.kind, request.injector);
+
 	if let Some(path) = request.install {
 		steps.insert(
 			0,
@@ -201,6 +202,7 @@ pub fn suite(request: SuiteRequest<'_>) -> Result<Suite, Error> {
 			},
 		);
 	}
+
 	// `simctl install` refuses a simulator that is shut down. Booting one that
 	// is already up is still success: the boot step treats "Booted" as done.
 	if request.target.kind == TargetKind::IosSimulator && request.install.is_some() {
@@ -289,6 +291,7 @@ fn gesture_steps(
 		// can move two.
 		Injector::Driver => !matches!(kind, TargetKind::Macos | TargetKind::Windows),
 	};
+
 	let mut gestures = vec![
 		SanityGesture::Tap,
 		SanityGesture::LongPress,
@@ -304,6 +307,7 @@ fn gesture_steps(
 		} else {
 			"a single mouse pointer cannot pinch"
 		};
+
 		omitted.push(Omission {
 			gesture: SanityGesture::Pinch,
 			reason,
@@ -314,6 +318,7 @@ fn gesture_steps(
 		Injector::Driver => driver_steps(pinch),
 		Injector::Android | Injector::Xdotool => inject_steps(pinch),
 	};
+
 	(steps, gestures, omitted)
 }
 
@@ -434,6 +439,7 @@ pub fn install_plan(kind: TargetKind, device: &str, path: &str) -> Result<ToolPl
 			"install needs a device id and a package path".to_owned(),
 		));
 	}
+
 	let path = safe_path_arg(path);
 
 	match kind {
@@ -496,6 +502,7 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 			args: vec!["-n".to_owned(), safe_path_arg(identifier)],
 			detach: false,
 		}),
+
 		TargetKind::Macos => Ok(ToolPlan::Command {
 			program: "open".to_owned(),
 			args: vec!["-n".to_owned(), "-b".to_owned(), identifier.to_owned()],
@@ -506,7 +513,9 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 			args: Vec::new(),
 			detach: true,
 		}),
+
 		TargetKind::Linux => Err(Error::Configuration("linux apps open by path".to_owned())),
+
 		TargetKind::Windows if identifier.contains('\\') || identifier.contains('/') => {
 			Ok(ToolPlan::Command {
 				program: "cmd".to_owned(),
@@ -520,6 +529,7 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 				detach: false,
 			})
 		}
+
 		TargetKind::Windows => Err(Error::Configuration("windows apps open by path".to_owned())),
 		_ => Err(Error::Configuration(
 			"mobile apps open with start_app".to_owned(),
@@ -799,11 +809,13 @@ pub fn android_pinch(
 ) -> Result<ToolPlan, Error> {
 	let (register, gesture) =
 		android_pinch_program(display, x, y, start_span, end_span, duration_ms)?;
+
 	if device.trim().is_empty() {
 		return Err(Error::Configuration(
 			"android input needs a device serial".to_owned(),
 		));
 	}
+
 	Ok(ToolPlan::Adb {
 		device: device.to_owned(),
 		args: vec!["shell".to_owned(), "uinput".to_owned(), "-".to_owned()],
@@ -826,13 +838,16 @@ fn android_pinch_program(
 	duration_ms: u64,
 ) -> Result<(String, String), Error> {
 	let (width, height) = display;
+
 	if width < 2 || height < 2 {
 		return Err(Error::Configuration(
 			"a pinch needs the display size".to_owned(),
 		));
 	}
+
 	let (left_start, right_start, left_end, right_end) = pinch_points(x, y, start_span, end_span)?;
 	positive_duration(duration_ms)?;
+
 	for value in [left_start, right_start, left_end, right_end] {
 		if value >= width {
 			return Err(Error::Configuration(
@@ -840,6 +855,7 @@ fn android_pinch_program(
 			));
 		}
 	}
+
 	if y >= height {
 		return Err(Error::Configuration(
 			"a pinch must stay on the screen".to_owned(),
@@ -859,18 +875,22 @@ fn android_pinch_program(
 	let mut commands = Vec::new();
 	let steps = (duration_ms / 16).max(1);
 	let mut scheduled = 0u64;
+
 	for step in 1..=steps {
 		let slice = if step == steps {
 			duration_ms - scheduled
 		} else {
 			duration_ms / steps
 		};
+
 		scheduled += slice;
 		let left = along(left_start, left_end, step, steps);
 		let right = along(right_start, right_end, step, steps);
 		commands.push(json!({ "id": 1, "command": "delay", "duration": slice }));
+
 		commands.push(inject(move_events(left, right, y)));
 	}
+
 	commands.push(inject(lift_events()));
 	lines.extend(commands.iter().map(ToString::to_string));
 	Ok((register, lines.join("\n")))
@@ -914,6 +934,7 @@ fn move_events(left: i64, right: i64, y: i64) -> Vec<Value> {
 	event(&mut events, "EV_ABS", "ABS_MT_POSITION_X", right);
 	event(&mut events, "EV_ABS", "ABS_MT_POSITION_Y", y);
 	event(&mut events, "EV_SYN", "SYN_REPORT", 0);
+
 	events
 }
 
@@ -1455,6 +1476,7 @@ mod tests {
 		assert!(matches!(simulator, ToolPlan::Command { program, args, .. }
 			if program == "xcrun" && args[1] == "install" && args[2] == "UDID"));
 		let device = install_plan(TargetKind::IosDevice, "UDID", "App.ipa").unwrap();
+
 		assert!(matches!(device, ToolPlan::Command { args, .. } if args[2] == "install"));
 		let android = install_plan(TargetKind::Android, "emulator-5554", "app.apk").unwrap();
 		assert!(matches!(android, ToolPlan::Adb { device, args, .. }
@@ -1462,6 +1484,7 @@ mod tests {
 		let dash = install_plan(TargetKind::Android, "emulator-5554", "--version.apk").unwrap();
 		assert!(matches!(dash, ToolPlan::Adb { args, .. }
 			if args == ["install", "-r", "./--version.apk"]));
+
 		assert!(install_plan(TargetKind::Macos, "x", "y").is_err());
 		assert!(install_plan(TargetKind::Linux, "x", "y").is_err());
 		assert!(install_plan(TargetKind::Windows, "x", "y").is_err());
@@ -1487,7 +1510,9 @@ mod tests {
 			matches!(linux, ToolPlan::Command { program, detach: true, .. } if program == "/usr/bin/app")
 		);
 		assert!(open_plan(TargetKind::Linux, "app").is_err());
+
 		let windows = open_plan(TargetKind::Windows, r"C:\App\App.exe").unwrap();
+
 		assert!(matches!(windows, ToolPlan::Command { program, .. } if program == "cmd"));
 		assert!(open_plan(TargetKind::Windows, "App.exe").is_err());
 		assert!(open_plan(TargetKind::Android, "dev.app").is_err());
@@ -1507,6 +1532,7 @@ mod tests {
 		assert_eq!(session_pointer_type(TargetKind::Macos), "mouse");
 		assert_eq!(session_pointer_type(TargetKind::IosSimulator), "touch");
 		assert_eq!(session_pointer_type(TargetKind::IosDevice), "touch");
+
 		assert_eq!(session_pointer_type(TargetKind::Windows), "touch");
 		assert_eq!(session_pointer_type(TargetKind::Linux), "touch");
 		assert_eq!(session_pointer_type(TargetKind::Android), "touch");
@@ -1543,6 +1569,7 @@ mod tests {
 	#[test]
 	fn android_injectors_format_only_checked_numbers() {
 		let tap = android_tap("emulator-5554", 12, 34).unwrap();
+
 		assert!(matches!(tap, ToolPlan::Adb { args, .. } if args[2] == "tap" && args[3] == "12"));
 		let hold = android_long_press("emulator-5554", 12, 34, 600).unwrap();
 		assert!(matches!(hold, ToolPlan::Adb { args, .. }
@@ -1554,9 +1581,11 @@ mod tests {
 			300,
 		)
 		.unwrap();
+
 		assert!(matches!(pan, ToolPlan::Adb { args, .. } if args[5] == "90"));
 		assert!(android_tap(" ", 1, 1).is_err());
 		assert!(android_tap("serial", -1, 1).is_err());
+
 		assert!(android_long_press("serial", 1, 1, 0).is_err());
 		assert!(android_pan("serial", Point { x: 0, y: 0 }, Point { x: -1, y: 0 }, 10).is_err());
 		assert!(android_pinch("serial", (320, 640), 200, 400, 80, 160, 0).is_err());
@@ -1585,6 +1614,7 @@ mod tests {
 			!register.contains("inject"),
 			"events sent before the touchscreen attaches are dropped"
 		);
+
 		let (pause, script) = stdin_then.expect("the gesture follows the attach wait");
 		assert_eq!(pause, UINPUT_READY_MS);
 		assert!(
@@ -1665,6 +1695,7 @@ mod tests {
 			] && !args.contains(&"--sync".to_owned())));
 		assert!(xdotool_tap(-1, 0).is_err());
 		assert!(xdotool_long_press(0, 0, 0).is_err());
+
 		assert!(xdotool_pan(Point { x: 0, y: 0 }, Point { x: 1, y: 1 }, 0).is_err());
 	}
 

@@ -255,6 +255,7 @@ fn check_postgres_shards(shards: &[crate::operator::PostgresShard]) -> rpc::Resu
 	}
 
 	let mut seen_shards = std::collections::BTreeSet::new();
+
 	for shard in shards {
 		if !crate::release::is_dns_label(&shard.name) || shard.name == "shared" {
 			return Err(rpc::Error::invalid(
@@ -664,6 +665,7 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 		})?),
 		None => None,
 	};
+
 	let cluster = match &args.cluster {
 		Some(name) => Some(
 			Cluster::query()
@@ -678,6 +680,7 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 		),
 		None => None,
 	};
+
 	let code = format!(
 		"{PAIRING_CODE_PREFIX}{}",
 		secret::random_hex(PAIRING_CODE_LEN / 2)
@@ -1038,18 +1041,23 @@ async fn issue_invite(
 	};
 
 	let note = check_note(&args.note, crate::operator::MAX_INVITE_NOTE_LEN)?;
+
 	let plan = match &args.plan {
 		Some(plan) => Some(super::plans::catalogued(services(cx.context())?, plan)?),
+
 		None if args.plan_days.is_some() => {
 			return Err(rpc::Error::invalid(
 				"invalid_days: plan_days needs a plan to grant",
 			));
 		}
+
 		None => None,
 	};
+
 	super::plans::check_days(args.plan_days)?;
 
 	let max_uses = args.max_uses.unwrap_or(1);
+
 	if !(1..=crate::operator::MAX_INVITE_USES).contains(&max_uses) {
 		return Err(rpc::Error::invalid(format!(
 			"invalid_max_uses: max_uses must be between 1 and {}",
@@ -1058,6 +1066,7 @@ async fn issue_invite(
 	}
 
 	let now = leptoskit_db::now();
+
 	let expires_at = match args.expires_in_days {
 		Some(days) => {
 			if !(1..=crate::operator::MAX_INVITE_DAYS).contains(&days) {
@@ -1066,6 +1075,7 @@ async fn issue_invite(
 					crate::operator::MAX_INVITE_DAYS
 				)));
 			}
+
 			Some(now + chrono::TimeDelta::days(i64::from(days)))
 		}
 		None => None,
@@ -1090,6 +1100,7 @@ async fn issue_invite(
 	}
 	.insert(cx.tx())
 	.await?;
+
 	let carries = match (&row.plan, row.plan_days) {
 		(Some(plan), Some(days)) => format!(" with {plan} for {days} days"),
 		(Some(plan), None) => format!(" with {plan} until revoked"),
@@ -1276,11 +1287,13 @@ async fn load_collectible_candidates(
 		std::collections::HashMap::from([(org.id, org)])
 	} else {
 		let mut organizations = std::collections::HashMap::with_capacity(billing_accounts.len());
+
 		for batch in billing_accounts.chunks(SOLANA_ORG_BATCH) {
 			let ids: Vec<_> = batch.iter().map(|row| row.organization_id).collect();
 			let rows = Org::all_of(cx.db(), ids).await?;
 			organizations.extend(rows.into_iter().map(|org| (org.id, org)));
 		}
+
 		organizations
 	};
 
@@ -1291,6 +1304,7 @@ async fn load_collectible_candidates(
 		let Some(solana) = account.solana.as_ref().map(|row| &row.0) else {
 			continue;
 		};
+
 		if let Some(config) = &services.shipping().solana_payments
 			&& solana.mint != config.mint.to_string()
 		{
@@ -1350,9 +1364,11 @@ pub(crate) async fn solana_collectible_subscriptions(
 ) -> rpc::Result<Vec<crate::operator::CollectibleSolanaSubscription>> {
 	let services = services(cx.context())?;
 	let loaded = cx.query(LoadCollectibleCandidates { organization }).await?;
+
 	if loaded.is_empty() {
 		return Ok(Vec::new());
 	}
+
 	let Some(config) = &services.shipping().solana_payments else {
 		return Ok(Vec::new());
 	};
@@ -1363,10 +1379,13 @@ pub(crate) async fn solana_collectible_subscriptions(
 	let Some(rate) = &config.collection_rate else {
 		return Ok(Vec::new());
 	};
+
 	if &rate.currency != catalogue.currency() || rate.mint != config.mint {
 		return Ok(Vec::new());
 	}
+
 	let mut candidates = Vec::with_capacity(loaded.len());
+
 	for row in loaded {
 		let Some(monthly_minor) = catalogue
 			.plan(&row.plan_slug)
@@ -1381,6 +1400,7 @@ pub(crate) async fn solana_collectible_subscriptions(
 		) else {
 			continue;
 		};
+
 		candidates.push(super::solana_payments::SolanaCollectibleCandidate {
 			settled: row.settled,
 			currency: rate.currency.as_str().to_owned(),
@@ -1420,6 +1440,7 @@ pub(crate) async fn reserve_collection(
 		.first()
 		.ok_or_else(|| rpc::Error::conflict("nothing_collectible"))?;
 	let previous_receipt = quote.previous_receipt;
+
 	if quote.organization_id != organization
 		|| quote
 			.fingerprint()
@@ -1446,9 +1467,11 @@ pub(crate) async fn reserve_collection(
 		.finalized_blockhash(&attempt.blockhash, 0)
 		.await
 		.map_err(rpc_error)?;
+
 	if !valid {
 		return Err(rpc::Error::conflict("collection_blockhash_expired"));
 	}
+
 	if config
 		.rpc
 		.get_finalized_transaction(&attempt.tx_signature)
@@ -1478,6 +1501,7 @@ pub(crate) async fn reserve_collection(
 			if last.map(|r| r.id.uuid()) != previous_receipt {
 				return Err(rpc::Error::conflict("stale_collection_quote"));
 			}
+
 			// No overage is charged for a month in which the organisation
 			// held a grant at any moment. One put since the quote was made,
 			// while the chain was being asked above (the delegation lapsed,
@@ -1544,6 +1568,7 @@ pub(crate) async fn reconcile_collections(
 	operator(db, cx.context()).await?;
 	let config = services.shipping().solana_payments.as_ref();
 	let mut query = crate::tables::CollectionAttempt::query();
+
 	if let Some(slug) = organization {
 		let org = Organization::query()
 			.filter(|r| r.slug.eq(slug.as_str()))
@@ -1552,7 +1577,9 @@ pub(crate) async fn reconcile_collections(
 			.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
 		query = query.filter(|r| r.organization_id.eq(org.id));
 	}
+
 	let attempts = query.order_by(|r| r.created_at.asc()).all(db).await?;
+
 	for row in attempts {
 		let attempt = &row.attempt.0.intent;
 		let rpc = reservation_rpc(config, &row.attempt.0.quote)?;
@@ -1570,6 +1597,7 @@ pub(crate) async fn reconcile_collections(
 			.finalized_blockhash(&attempt.blockhash, slot)
 			.await
 			.map_err(rpc_error)?;
+
 		match rpc
 			.get_finalized_transaction(&attempt.tx_signature)
 			.await
@@ -1586,6 +1614,7 @@ pub(crate) async fn reconcile_collections(
 				)
 				.await?;
 			}
+
 			None if valid
 				|| !rpc
 					.signature_absent_since(&attempt.tx_signature, slot, checked_slot)
@@ -1596,6 +1625,7 @@ pub(crate) async fn reconcile_collections(
 			}
 		}
 	}
+
 	Ok(())
 }
 
@@ -1645,10 +1675,12 @@ async fn increment_collected_overage(
 	use leptoskit_db::Dialect;
 	use leptoskit_db::Statement;
 	use leptoskit_db::Value;
+
 	let placeholders = match tx.dialect() {
 		Dialect::Postgres => "$1,$2,$3,$4,$5,$6,$6",
 		Dialect::Sqlite => "?1,?2,?3,?4,?5,?6,?6",
 	};
+
 	tx.execute(Statement {
 		sql: format!(
 			"INSERT INTO meter_exports \
@@ -1690,6 +1722,7 @@ async fn settle_new_collection_event(
 		.await?
 		.ok_or_else(|| rpc::Error::conflict("collection_not_reserved"))?;
 	let intent = &pending.attempt.0.intent;
+
 	if intent.tx_signature != args.tx_signature
 		|| intent.amount_atomic != args.amount_atomic
 		|| intent.overage_minor != args.overage_amount_minor
@@ -1712,13 +1745,17 @@ async fn settle_new_collection_event(
 				"collection_already_recorded: signature has a different allocation",
 			));
 		}
+
 		Err(err) => return Err(err.into()),
 	};
+
 	pending.destroy(tx).await?;
+
 	if args.overage_amount_minor > 0 {
 		increment_collected_overage(tx, org_id, &args.billing_period, args.overage_amount_minor)
 			.await?;
 	}
+
 	Ok(inserted.created_at)
 }
 
@@ -1727,12 +1764,14 @@ async fn record_solana_collection_tx(
 	args: RecordSolanaCollectionTx,
 ) -> rpc::Result<RecordSolanaCollectionOutcome> {
 	let account = operator(cx.tx(), cx.context()).await?;
+
 	if !super::metering::is_period(&args.billing_period) {
 		return Err(rpc::Error::invalid(format!(
 			"invalid_period: `{}` isn't a month; write one as `2026-11`",
 			super::shown(&args.billing_period)
 		)));
 	}
+
 	let tx_signature = super::subscriptions::validate_tx_signature(Some(
 		args.tx_signature.clone(),
 	))?
@@ -1741,6 +1780,7 @@ async fn record_solana_collection_tx(
 			"invalid_tx_signature: transaction signature must be a valid base58 64-byte signature",
 		)
 	})?;
+
 	if args.amount_atomic == 0 {
 		return Err(rpc::Error::invalid(
 			"invalid_amount: expected a positive transfer",
@@ -1759,6 +1799,7 @@ async fn record_solana_collection_tx(
 	use leptoskit_db::Statement;
 	use leptoskit_db::Value;
 	let tx = cx.tx();
+
 	if tx.dialect() == Dialect::Postgres {
 		tx.fetch(Statement {
 			sql: "SELECT id FROM billing_accounts WHERE organization_id = $1 FOR UPDATE".into(),
@@ -1766,6 +1807,7 @@ async fn record_solana_collection_tx(
 		})
 		.await?;
 	}
+
 	let mut billing_account = crate::tables::BillingAccount::query()
 		.filter(|row| row.organization_id.eq(org_id))
 		.first(tx)
@@ -1793,14 +1835,17 @@ async fn record_solana_collection_tx(
 					&& intent.amount_atomic == args.amount_atomic
 					&& intent.overage_minor == args.overage_amount_minor
 			});
+
 		if !matches_allocation {
 			return Err(rpc::Error::conflict(
 				"collection_already_recorded: signature has a different allocation",
 			));
 		}
+
 		(false, event.created_at)
 	} else {
 		let collected_at = settle_new_collection_event(tx, org_id, event_key, &args).await?;
+
 		if let Some(account) = billing_account.as_mut()
 			&& let Some(solana) = account.solana.as_mut()
 		{
@@ -1865,6 +1910,7 @@ pub(crate) async fn record_solana_collection(
 		.first(services.db())
 		.await?;
 	let event_key = format!("solana_collect:{signature}");
+
 	if let Some(event) = crate::tables::PaymentEvent::query()
 		.filter(|r| r.event.eq(event_key.as_str()))
 		.first(services.db())
@@ -1873,12 +1919,14 @@ pub(crate) async fn record_solana_collection(
 		if event.organization_id != Some(org.id) {
 			return Err(rpc::Error::conflict("collection_already_recorded"));
 		}
+
 		let matches_allocation = event.collection_terms.as_ref().is_some_and(|terms| {
 			let intent = &terms.0.intent;
 			intent.billing_period == billing_period
 				&& intent.amount_atomic == amount_atomic
 				&& intent.overage_minor == overage_amount_minor
 		});
+
 		if !matches_allocation {
 			return Err(rpc::Error::conflict(
 				"collection_already_recorded: signature has a different allocation",
@@ -1898,6 +1946,7 @@ pub(crate) async fn record_solana_collection(
 	}
 	let pending = pending.ok_or_else(|| rpc::Error::conflict("collection_not_reserved"))?;
 	let reserved = &pending.attempt.0;
+
 	if reserved.intent.tx_signature != signature
 		|| reserved.intent.billing_period != billing_period
 		|| reserved.intent.amount_atomic != amount_atomic
@@ -1956,6 +2005,7 @@ pub(crate) async fn record_solana_collection(
 				if woke {
 					jobs::wake(services);
 				}
+
 				outcome.receipt.synced = true;
 			}
 			Err(error) => {

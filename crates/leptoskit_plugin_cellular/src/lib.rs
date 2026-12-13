@@ -208,15 +208,18 @@ impl Snapshot {
 		encode_code(&mut output, &self.mcc);
 		encode_code(&mut output, &self.mnc);
 		output.u32(self.carrier_name.status() as u32);
+
 		match &self.carrier_name {
 			Field::Value(name) => {
 				if name.is_empty() || name.len() > MAX_CARRIER_BYTES {
 					return Err(Error::InvalidArgument);
 				}
+
 				output.bytes(name.as_bytes())?;
 			}
 			_ => output.bytes(b"")?,
 		}
+
 		Ok(output.finish())
 	}
 
@@ -229,23 +232,28 @@ impl Snapshot {
 		let mnc = decode_code(&mut input)?;
 		let carrier_status = FieldStatus::from_code(input.u32()?).ok_or(Error::InvalidArgument)?;
 		let carrier_bytes = input.string()?;
+
 		if carrier_bytes.len() > MAX_CARRIER_BYTES {
 			return Err(Error::TooLarge);
 		}
+
 		let carrier_name = match carrier_status {
 			FieldStatus::Ready => {
 				if carrier_bytes.is_empty() {
 					return Err(Error::InvalidArgument);
 				}
+
 				Field::Value(carrier_bytes.to_owned())
 			}
 			status => {
 				if !carrier_bytes.is_empty() {
 					return Err(Error::InvalidArgument);
 				}
+
 				Field::from_status(status)?
 			}
 		};
+
 		input.finish()?;
 		Ok(Self {
 			carrier_name,
@@ -259,6 +267,7 @@ impl Snapshot {
 
 fn encode_code(output: &mut Encoder, field: &Field<u16>) {
 	output.u32(field.status() as u32);
+
 	match field {
 		Field::Value(code) => output.u32(u32::from(*code)),
 		_ => output.u32(0),
@@ -268,6 +277,7 @@ fn encode_code(output: &mut Encoder, field: &Field<u16>) {
 fn decode_code(input: &mut Decoder<'_>) -> Result<Field<u16>, Error> {
 	let status = FieldStatus::from_code(input.u32()?).ok_or(Error::InvalidArgument)?;
 	let value = input.u32()?;
+
 	match status {
 		FieldStatus::Ready => {
 			let code = u16::try_from(value).map_err(|_| Error::InvalidArgument)?;
@@ -277,6 +287,7 @@ fn decode_code(input: &mut Decoder<'_>) -> Result<Field<u16>, Error> {
 			if value != 0 {
 				return Err(Error::InvalidArgument);
 			}
+
 			Field::from_status(status)
 		}
 	}
@@ -308,9 +319,11 @@ pub mod desktop {
 			if method != SNAPSHOT {
 				return Err(Error::Unavailable);
 			}
+
 			if !payload.is_empty() {
 				return Err(Error::InvalidArgument);
 			}
+
 			Snapshot::unavailable().encode()
 		}
 	}
@@ -532,6 +545,7 @@ mod tests {
 		encode_code(&mut too_large, &Field::Restricted);
 		too_large.u32(FieldStatus::Ready as u32);
 		too_large.bytes(oversized.as_bytes()).unwrap();
+
 		assert_eq!(Snapshot::decode(&too_large.finish()), Err(Error::TooLarge));
 
 		let mut nonzero_unknown = Encoder::with_capacity(32);
@@ -542,6 +556,7 @@ mod tests {
 		encode_code(&mut nonzero_unknown, &Field::Unavailable);
 		nonzero_unknown.u32(FieldStatus::Unavailable as u32);
 		nonzero_unknown.bytes(b"").unwrap();
+
 		assert_eq!(
 			Snapshot::decode(&nonzero_unknown.finish()),
 			Err(Error::InvalidArgument)

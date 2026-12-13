@@ -66,6 +66,7 @@ pub(crate) async fn page(cx: &Context<'_>, kind: Kind, saved: Option<InsightView
 	let definitions = super::definitions(cx.facts);
 	let notes = super::notes(cx.preferences);
 	let defaults = Defaults::from(&definitions);
+
 	let (path, query) = match &saved {
 		Some(saved) if !params::has_query(cx.params) => (
 			format!("{BASE}/analytics/insights/{}", saved.id),
@@ -80,6 +81,7 @@ pub(crate) async fn page(cx: &Context<'_>, kind: Kind, saved: Option<InsightView
 			kind.query(cx.params, &defaults),
 		),
 	};
+
 	let here = params::href(&path, &params::of(&query));
 	let (answer, sample) = tokio::join!(
 		cx.connection.run(query.clone()),
@@ -88,6 +90,7 @@ pub(crate) async fn page(cx: &Context<'_>, kind: Kind, saved: Option<InsightView
 	let name = saved
 		.as_ref()
 		.map_or_else(|| suggested_name(&query), |saved| saved.name.clone());
+
 	let subtitle = match &saved {
 		Some(saved) => {
 			format!(
@@ -98,6 +101,7 @@ pub(crate) async fn page(cx: &Context<'_>, kind: Kind, saved: Option<InsightView
 		}
 		None => format!("{} · new · updates live", kind.title()),
 	};
+
 	// The drawer explains the chart, so it needs how the rows were drawn.
 	let (_, drawn, _) = answered(
 		kind,
@@ -161,6 +165,7 @@ pub(crate) async fn actors(connection: &Connection, params: &Params) -> Option<S
 		.cloned()
 		.unwrap_or_else(|| format!("{BASE}/analytics/trends"));
 	let section = Kind::of(&actors.query).map_or(Section::People, Kind::section);
+
 	let what = match &actors.point {
 		ActorPoint::Bucket {
 			bucket,
@@ -189,6 +194,7 @@ pub(crate) async fn actors(connection: &Connection, params: &Params) -> Option<S
 					Interval::Week => "Week",
 					Interval::Month => "Month",
 				},
+
 				_ => "Period",
 			};
 			let back = match return_period {
@@ -196,13 +202,16 @@ pub(crate) async fn actors(connection: &Connection, params: &Params) -> Option<S
 				1 => format!("1 {} later", unit.to_lowercase()),
 				later => format!("{later} {}s later", unit.to_lowercase()),
 			};
+
 			format!("{unit} {}'s cohort, back {back}", start_period + 1)
 		}
 	};
+
 	let answer: Result<Answer, _> = connection
 		.run(Query::Actors(Box::new(actors.clone())))
 		.await;
 	let mut next = None;
+
 	let people = match &answer {
 		Ok(Answer {
 			result: QueryResult::Actors(page),
@@ -238,6 +247,7 @@ pub(crate) async fn actors(connection: &Connection, params: &Params) -> Option<S
 		Ok(_) => Err("The service answered a different kind of query.".to_owned()),
 		Err(failure) => Err(failure.0.clone()),
 	};
+
 	let count = people.as_ref().map_or(0, Vec::len);
 	let next = next.map(|offset| {
 		let mut more = actors.clone();

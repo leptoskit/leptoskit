@@ -230,11 +230,13 @@ pub(super) fn guard_graph(config: &leptoskit_config::deployment::InfraGraph) -> 
 		return Ok(());
 	};
 	let mut offers = Vec::new();
+
 	for provider in [ComputeProvider::Hetzner, ComputeProvider::Digitalocean] {
 		if config.hosts.values().any(|host| host.compute == provider) {
 			offers.extend(fetch(provider)?);
 		}
 	}
+
 	let total = graph_total(config, &offers)?;
 	ensure!(
 		total <= budget.monthly_compute,
@@ -243,6 +245,7 @@ pub(super) fn guard_graph(config: &leptoskit_config::deployment::InfraGraph) -> 
 		budget.currency,
 		budget.monthly_compute
 	);
+
 	println!(
 		"Graph base compute + IPv4 estimate: {total:.2} {}/month; excludes tax, storage, excess \
 		 traffic, and other services",
@@ -254,11 +257,13 @@ pub(super) fn guard_graph(config: &leptoskit_config::deployment::InfraGraph) -> 
 fn graph_total(config: &leptoskit_config::deployment::InfraGraph, offers: &[Offer]) -> Result<f64> {
 	let budget = config.budget.as_ref().context("graph budget required")?;
 	let mut total = 0.0;
+
 	for (name, host) in &config.hosts {
 		let provider = match host.compute {
 			ComputeProvider::Hetzner => "hetzner",
 			ComputeProvider::Digitalocean => "digitalocean",
 		};
+
 		let selected: Vec<_> = offers
 			.iter()
 			.filter(|offer| {
@@ -274,6 +279,7 @@ fn graph_total(config: &leptoskit_config::deployment::InfraGraph, offers: &[Offe
 			offer.currency == budget.currency,
 			"graph host {name:?} uses a different currency; no automatic currency conversion"
 		);
+
 		ensure!(
 			offer.monthly_compute_ipv4.is_finite() && offer.monthly_compute_ipv4 >= 0.0,
 			"invalid graph compute price"
@@ -281,6 +287,7 @@ fn graph_total(config: &leptoskit_config::deployment::InfraGraph, offers: &[Offe
 		total += offer.monthly_compute_ipv4;
 		ensure!(total.is_finite(), "graph compute total overflowed");
 	}
+
 	Ok(total)
 }
 
@@ -501,6 +508,7 @@ mod tests {
 				monthly_compute_ipv4: 12.0,
 			},
 		];
+
 		assert!((graph_total(&graph, &offers).unwrap() - 16.0).abs() < f64::EPSILON);
 		offers[1].currency = "USD".into();
 		assert!(

@@ -285,6 +285,7 @@ impl Users {
 		access
 			.require(call.permission(environment.kind))
 			.map_err(|error| from_rpc(&error))?;
+
 		let acting = match access.caller.token() {
 			// The `users` scope reads and changes nothing: a change needs a
 			// recent sign-in, which a token never has. Its role check above
@@ -292,6 +293,7 @@ impl Users {
 			Some(_) if call.changes() => {
 				return Err(from_rpc(&authorize::person_required("change an app's users")).into());
 			}
+
 			Some(token) => Acting {
 				account: token.created_by,
 				token: Some(token.name.clone()),
@@ -308,6 +310,7 @@ impl Users {
 				} else {
 					proved_at(me)
 				};
+
 				Acting {
 					account: me.account,
 					token: None,
@@ -315,6 +318,7 @@ impl Users {
 				}
 			}
 		};
+
 		let body = leptoskit_axum::axum::body::to_bytes(body, BODY_LIMIT)
 			.await
 			.map_err(|_| {
@@ -434,6 +438,7 @@ impl Users {
 			.await
 			.map_err(|error| from_rpc(&error.into()))?
 			.map_or_else(|| format!("account {}", acting.account), String::from);
+
 		let name = match &acting.token {
 			Some(token) => format!("API token {token} of {person}"),
 			None => person,
@@ -454,6 +459,7 @@ impl Users {
 			operation: call.operation,
 			reason,
 		};
+
 		let claims = serde_json::to_value(&claims).map_err(|_| server_error())?;
 		Ok(self
 			.inner
@@ -545,6 +551,7 @@ impl Call {
 					"impersonate" => (PlatformOperation::Impersonate, "user.impersonate"),
 					_ => return None,
 				};
+
 				Some(Self {
 					operation,
 					path: format!("accounts/{account}/{action}"),
@@ -569,6 +576,7 @@ impl Call {
 					} else {
 						"user_organization.remove_member"
 					},
+
 					target: format!("organization {organization} member {account}"),
 				})
 			}
@@ -616,6 +624,7 @@ impl Call {
 			PlatformOperation::Delete | PlatformOperation::DeleteOrganization => {
 				Permission::DeleteUsers
 			}
+
 			_ if kind == EnvironmentKind::Production => Permission::ManageProductionUsers,
 			_ => Permission::ManageUsers,
 		}
@@ -692,6 +701,7 @@ fn answered(answer: AppAnswer, hostname: &str, environment: &str, call: &Call) -
 		(StatusCode::UNAUTHORIZED, Some(refusal)) if refusal.error == "platform_token" => {
 			(StatusCode::CONFLICT, Json(refusal)).into_response()
 		}
+
 		// No session, or no such route: a release from before the
 		// platform, or without it.
 		(StatusCode::UNAUTHORIZED, _) | (StatusCode::NOT_FOUND, None) => refused(
@@ -703,6 +713,7 @@ fn answered(answer: AppAnswer, hostname: &str, environment: &str, call: &Call) -
 				 them"
 			),
 		),
+
 		(_, Some(refusal)) if status.is_client_error() => (status, Json(refusal)).into_response(),
 		_ => unavailable(environment),
 	}
@@ -775,6 +786,7 @@ fn from_rpc(error: &rpc::Error) -> Response {
 	}
 
 	let message = error.message();
+
 	let fallback = match status {
 		StatusCode::UNAUTHORIZED => "signed_out",
 		StatusCode::FORBIDDEN => "forbidden",
@@ -783,6 +795,7 @@ fn from_rpc(error: &rpc::Error) -> Response {
 		StatusCode::TOO_MANY_REQUESTS => rpc::RATE_LIMITED,
 		_ => "invalid",
 	};
+
 	let (code, message) = match message.split_once(": ") {
 		Some((code, rest))
 			if status != StatusCode::UNAUTHORIZED

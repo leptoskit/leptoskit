@@ -254,6 +254,7 @@ pub fn organization_invitation_mail(
 	} else {
 		"a"
 	};
+
 	let expires = expires_at.format("%-d %B %Y, %H:%M UTC").to_string();
 	let subject = format!("Join {organization} on LeptosKit Cloud");
 	let text = format!(
@@ -365,6 +366,7 @@ pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
 	} else {
 		""
 	};
+
 	let subject = format!("Set up {organization} on LeptosKit Cloud");
 	let text = format!(
 		"{who} asked you to set up {parts} for {organization} on LeptosKit Cloud.\n\nOpen this \
@@ -573,6 +575,7 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 				"text-[#16111f] dark:text-[#f4efe8]",
 			)
 		};
+
 		Section()
 			.class(format!("{bg} {border} border rounded-lg px-4 py-3 my-5"))
 			.style("border-left", format!("3px solid {accent}"))
@@ -590,6 +593,7 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 	} else {
 		"pt-5 pb-2"
 	};
+
 	let account_cta = info.origin.map(|origin| {
 		let account_url = format!("{}/account", origin.trim_end_matches('/'));
 		Section()
@@ -876,9 +880,11 @@ fn format_env_changes_plain_text(
 		text,
 		"Affected environment variables (names only, no values):"
 	);
+
 	for change in info.changes {
 		let _ = writeln!(text, "  - [{}] {}", change.kind.badge_label(), change.name);
 	}
+
 	if info.key_rotated_without_previous_key {
 		let _ = writeln!(text);
 		let _ = writeln!(
@@ -888,6 +894,7 @@ fn format_env_changes_plain_text(
 			 cryptographically re-verified."
 		);
 	}
+
 	let _ = writeln!(text);
 	let _ = writeln!(text, "WARNING — WASN'T EXPECTING THIS CHANGE?");
 	let _ = writeln!(
@@ -915,6 +922,7 @@ fn render_env_changes_sheet(changes: &[EnvironmentVariableChange]) -> Element {
 		if index > 0 {
 			vars_sheet = vars_sheet.child(detail_divider());
 		}
+
 		let badge_classes = match change.kind {
 			EnvironmentVariableChangeKind::Added => {
 				"bg-[#e3f6ee] dark:bg-[#11302a] text-[#0a6e59] dark:text-[#5ef2c2] border \
@@ -929,6 +937,7 @@ fn render_env_changes_sheet(changes: &[EnvironmentVariableChange]) -> Element {
 				 border-[#f5c2cc] dark:border-[#5c2636]"
 			}
 		};
+
 		vars_sheet = vars_sheet.child(
 			Row()
 				.class("py-2")
@@ -962,6 +971,7 @@ fn summarize_change_counts(changes: &[EnvironmentVariableChange]) -> String {
 	let mut added = 0usize;
 	let mut modified = 0usize;
 	let mut removed = 0usize;
+
 	for change in changes {
 		match change.kind {
 			EnvironmentVariableChangeKind::Added => added += 1,
@@ -969,16 +979,21 @@ fn summarize_change_counts(changes: &[EnvironmentVariableChange]) -> String {
 			EnvironmentVariableChangeKind::Removed => removed += 1,
 		}
 	}
+
 	let mut parts = Vec::new();
+
 	if added > 0 {
 		parts.push(format!("{added} added"));
 	}
+
 	if modified > 0 {
 		parts.push(format!("{modified} changed"));
 	}
+
 	if removed > 0 {
 		parts.push(format!("{removed} removed"));
 	}
+
 	parts.join(", ")
 }
 
@@ -1246,14 +1261,18 @@ fn split_security_guidance(message: &str) -> (&str, Option<(&'static str, &str)>
 		if let Some(pos) = message.find(marker) {
 			let main = message[..pos].trim();
 			let advice = message[pos..].trim();
+
 			return (main, Some(("DIDN'T RECOGNIZE THIS?", advice)));
 		}
 	}
+
 	if let Some(pos) = message.find(" That needed access") {
 		let main = message[..pos].trim();
 		let advice = message[pos..].trim();
+
 		return (main, Some(("RECOMMENDED ACTION", advice)));
 	}
+
 	(message, None)
 }
 
@@ -1280,6 +1299,7 @@ mod tests {
 		assert!(html.starts_with("<!DOCTYPE html"));
 		assert!(html.contains("842 917"));
 		assert!(html.contains("LeptosKit Cloud"));
+
 		assert!(html.contains("#faf6f0"));
 		assert!(html.contains("@media (prefers-color-scheme: dark)"));
 	}
@@ -1352,6 +1372,7 @@ mod tests {
 		assert!(
 			html.contains("https://cloud.leptoskit.dev/organizations/setup?setup=lksetup_abc123")
 		);
+
 		assert!(html.contains("SETUP"));
 		assert!(html.contains("7 days"));
 		assert!(html.contains("it@acme.example"));
@@ -1380,6 +1401,7 @@ mod tests {
 		let html = mail.html.expect("HTML version");
 		assert!(html.contains("Accept invitation"));
 		assert!(html.contains("https://cloud.leptoskit.dev/organizations/join?invitation=abc123"));
+
 		assert!(html.contains("Acme Corp"));
 		assert!(html.contains("DEVELOPER"));
 	}
@@ -1572,6 +1594,7 @@ mod tests {
 		];
 
 		let export_dir = std::env::var_os("LEPTOSKIT_EMAIL_PREVIEW_DIR");
+
 		if let Some(dir) = &export_dir {
 			std::fs::create_dir_all(dir).unwrap();
 		}
@@ -1580,6 +1603,7 @@ mod tests {
 			let html = html.expect("HTML version");
 			assert!(!text.is_empty(), "{name} has plain-text fallback");
 			assert!(html.starts_with("<!DOCTYPE html"), "{name} has DOCTYPE");
+
 			if let Some(dir) = &export_dir {
 				let path = std::path::Path::new(dir);
 				std::fs::write(path.join(format!("{name}.html")), html).unwrap();
@@ -1612,6 +1636,7 @@ mod tests {
 		let html = single.html.expect("HTML version");
 		assert!(html.starts_with("<!DOCTYPE html"));
 		assert!(html.contains("CONFIG ALERT"));
+
 		assert!(html.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
 		assert!(html.contains("CHANGED"));
 		assert!(

@@ -174,6 +174,7 @@ fn columnar_trades_exercise_all_codecs_and_compress_massively() {
 					None
 				}),
 			},
+
 			tags: vec![
 				tags_pool[(i as usize) % tags_pool.len()].to_owned(),
 				tags_pool[((i as usize) + 2) % tags_pool.len()].to_owned(),
@@ -281,15 +282,19 @@ fn recursive_trees_and_recursive_enums_roundtrip() {
 #[test]
 fn maps_tuples_results_and_serde_enum_tags() {
 	let mut map: BTreeMap<u64, (String, Result<i32, String>)> = BTreeMap::new();
+
 	for i in 0..20u64 {
 		let res = if i % 3 == 0 {
 			Err(format!("err-{i}"))
 		} else {
 			Ok(i as i32 * 7)
 		};
+
 		map.insert(1000 + i, (format!("k-{i}"), res));
 	}
+
 	let bytes = to_bytes(&map).unwrap();
+
 	let back: BTreeMap<u64, (String, Result<i32, String>)> = from_bytes(&bytes).unwrap();
 	assert_eq!(back, map);
 
@@ -491,6 +496,7 @@ fn float_special_values_and_bit_exact_roundtrip() {
 	let bytes = to_bytes(&f64s).unwrap();
 	let back: Vec<f64> = from_bytes(&bytes).unwrap();
 	assert_eq!(back.len(), f64s.len());
+
 	for (a, b) in f64s.iter().zip(back.iter()) {
 		assert_eq!(a.to_bits(), b.to_bits());
 	}
@@ -518,6 +524,7 @@ fn float_special_values_and_bit_exact_roundtrip() {
 	let smooth: Vec<f32> = (0..200).map(|i| 98.6 + (i as f32 * 0.01).sin()).collect();
 	let sbytes = to_bytes(&smooth).unwrap();
 	let sback: Vec<f32> = from_bytes(&sbytes).unwrap();
+
 	for (a, b) in smooth.iter().zip(sback.iter()) {
 		assert_eq!(a.to_bits(), b.to_bits());
 	}
@@ -527,6 +534,7 @@ fn float_special_values_and_bit_exact_roundtrip() {
 		.map(|i| std::f64::consts::PI * (f64::from(i % 150) + 1.000_000_007))
 		.collect();
 	let df_back: Vec<f64> = from_bytes(&to_bytes(&dict_f64).unwrap()).unwrap();
+
 	for (a, b) in dict_f64.iter().zip(df_back.iter()) {
 		assert_eq!(a.to_bits(), b.to_bits());
 	}
@@ -535,6 +543,7 @@ fn float_special_values_and_bit_exact_roundtrip() {
 		.map(|i| std::f32::consts::PI * ((i % 150) as f32 + 1.000_07))
 		.collect();
 	let df32_back: Vec<f32> = from_bytes(&to_bytes(&dict_f32).unwrap()).unwrap();
+
 	for (a, b) in dict_f32.iter().zip(df32_back.iter()) {
 		assert_eq!(a.to_bits(), b.to_bits());
 	}
@@ -564,6 +573,7 @@ fn integer_codecs_extremes_and_dict_growth() {
 			123_456_789,
 		], // overflow/RAW
 	];
+
 	for case in &u64_cases {
 		let wire = to_bytes(case).unwrap();
 		assert_eq!(&from_bytes::<Vec<u64>>(&wire).unwrap(), case);
@@ -588,6 +598,7 @@ fn integer_codecs_extremes_and_dict_growth() {
 			i64::MIN,
 		], // overflow/RAW
 	];
+
 	for case in &i64_cases {
 		let wire = to_bytes(case).unwrap();
 		assert_eq!(&from_bytes::<Vec<i64>>(&wire).unwrap(), case);
@@ -703,6 +714,7 @@ fn columnar_from_json_value_roundtrip_and_typed_interop() {
 	assert_eq!(typed.readings[0].value, 72.0);
 	assert_eq!(typed.readings[1].value, 72.75);
 	assert_eq!(typed.readings[0].note, None);
+
 	assert_eq!(typed.readings[1].note.as_deref(), Some("ok-1"));
 	assert!(!typed.readings[0].valid);
 	assert!(typed.readings[1].valid);

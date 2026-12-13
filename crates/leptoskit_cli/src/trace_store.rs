@@ -119,16 +119,19 @@ impl TraceStore {
 	/// Lists all traces in `.leptoskit/traces/`, newest first.
 	pub fn list(&self) -> Result<Vec<TraceSummary>> {
 		let dir = self.traces_dir();
+
 		if !dir.is_dir() {
 			return Ok(Vec::new());
 		}
 
 		let mut summaries = Vec::new();
+
 		for entry in std::fs::read_dir(&dir)
 			.with_context(|| format!("reading trace directory {}", dir.display()))?
 		{
 			let entry = entry?;
 			let path = entry.path();
+
 			if !path.is_file()
 				|| path
 					.extension()
@@ -194,6 +197,7 @@ impl TraceStore {
 
 		if let Some(wasm) = guest_wasm {
 			let found = sha256_hex(wasm);
+
 			if found != trace.header.guest_sha256 {
 				bail!(
 					"guest digest mismatch while saving trace: trace expects {}, but guest has \
@@ -201,10 +205,12 @@ impl TraceStore {
 					trace.header.guest_sha256
 				);
 			}
+
 			let guests_dir = self.guests_dir();
 			std::fs::create_dir_all(&guests_dir)
 				.with_context(|| format!("creating guest cache {}", guests_dir.display()))?;
 			let guest_path = self.guest_path(&found);
+
 			if !guest_path.is_file() {
 				std::fs::write(&guest_path, wasm)
 					.with_context(|| format!("writing guest module {}", guest_path.display()))?;
@@ -226,11 +232,14 @@ impl TraceStore {
 		// would tie and fall back to the names, so a new id always starts
 		// after the newest one already saved.
 		let mut timestamp = now_ms().max(self.newest_id_ms().saturating_add(1));
+
 		let id = loop {
 			let candidate = format!("{timestamp}-{app}-{platform}");
+
 			if !self.trace_path(&candidate).exists() {
 				break candidate;
 			}
+
 			timestamp = timestamp.saturating_add(1);
 		};
 
@@ -273,10 +282,12 @@ impl TraceStore {
 		}
 
 		let cached = self.guest_path(expected_sha256);
+
 		if cached.is_file() {
 			let bytes = std::fs::read(&cached)
 				.with_context(|| format!("reading cached guest {}", cached.display()))?;
 			let found = sha256_hex(&bytes);
+
 			if found != expected_sha256 {
 				bail!(
 					"guest digest mismatch for {}: trace expects {expected_sha256}, but cached \
@@ -284,6 +295,7 @@ impl TraceStore {
 					cached.display()
 				);
 			}
+
 			return Ok(bytes);
 		}
 
@@ -291,6 +303,7 @@ impl TraceStore {
 			let bytes = std::fs::read(path)
 				.with_context(|| format!("reading guest module {}", path.display()))?;
 			let found = sha256_hex(&bytes);
+
 			if found != expected_sha256 {
 				bail!(
 					"guest digest mismatch for {}: trace expects {expected_sha256}, but guest has \
@@ -298,6 +311,7 @@ impl TraceStore {
 					path.display()
 				);
 			}
+
 			return Ok(bytes);
 		}
 
@@ -310,16 +324,19 @@ impl TraceStore {
 
 	fn resolve_trace_path(&self, trace_ref: &str) -> Result<PathBuf> {
 		let trimmed = trace_ref.trim();
+
 		if trimmed.is_empty() {
 			bail!("trace id or path cannot be empty");
 		}
 
 		let as_path = Path::new(trimmed);
 		let has_separator = trimmed.contains('/') || trimmed.contains('\\');
+
 		if has_separator || trimmed.starts_with('.') {
 			if !as_path.is_file() {
 				bail!("trace file not found: {}", as_path.display());
 			}
+
 			return Ok(as_path.to_path_buf());
 		}
 
@@ -327,10 +344,13 @@ impl TraceStore {
 			if as_path.is_file() {
 				return Ok(as_path.to_path_buf());
 			}
+
 			let in_store = self.traces_dir().join(trimmed);
+
 			if in_store.is_file() {
 				return Ok(in_store);
 			}
+
 			bail!(
 				"trace file not found: {trimmed} (also checked {})",
 				in_store.display()
@@ -342,6 +362,7 @@ impl TraceStore {
 		}
 
 		let by_id = self.trace_path(trimmed);
+
 		if by_id.is_file() {
 			return Ok(by_id);
 		}
@@ -386,18 +407,22 @@ fn is_valid_sha256_hex(digest: &str) -> bool {
 fn sanitize_segment(raw: &str, fallback: &str) -> String {
 	let mut out = String::with_capacity(raw.len());
 	let mut last_dash = false;
+
 	for ch in raw.chars() {
 		if ch.is_ascii_alphanumeric() || ch == '_' {
 			out.push(ch.to_ascii_lowercase());
 			last_dash = false;
 		} else if !last_dash && !out.is_empty() {
 			out.push('-');
+
 			last_dash = true;
 		}
 	}
+
 	while out.ends_with('-') {
 		out.pop();
 	}
+
 	if out.is_empty() {
 		fallback.to_owned()
 	} else {
@@ -407,9 +432,11 @@ fn sanitize_segment(raw: &str, fallback: &str) -> String {
 
 fn id_timestamp_ms(id: &str) -> Option<u64> {
 	let prefix = id.split('-').next()?;
+
 	if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_digit()) {
 		return None;
 	}
+
 	prefix.parse::<u64>().ok()
 }
 

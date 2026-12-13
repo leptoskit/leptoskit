@@ -484,22 +484,28 @@ fn rejects_empty_known_text_in_every_section() {
 	}
 
 	let mut apple = apple_fixture();
+
 	if let Platform::Apple(section) = &mut apple.platform {
 		section.os_build = Some(String::new());
 	}
+
 	snapshots.push(apple);
 	let mut android_empty = android_fixture();
 	android(&mut android_empty).fingerprint = Some(String::new());
 	snapshots.push(android_empty);
 	let mut windows = windows_fixture();
+
 	if let Platform::Windows(section) = &mut windows.platform {
 		section.edition_id = Some(String::new());
 	}
+
 	snapshots.push(windows);
 	let mut linux = linux_fixture();
+
 	if let Platform::Linux(section) = &mut linux.platform {
 		section.variant = Some(String::new());
 	}
+
 	snapshots.push(linux);
 
 	for snapshot in snapshots {
@@ -562,20 +568,25 @@ fn bounds_every_list() {
 	assert_eq!(long_feature.encode(), Err(Error::TooLarge));
 
 	let mut id_like = linux_fixture();
+
 	if let Platform::Linux(section) = &mut id_like.platform {
 		section.id_like = vec!["debian".into(); MAX_SHORT_LIST + 1];
 	}
+
 	assert_eq!(id_like.encode(), Err(Error::TooLarge));
 
 	let mut brands = web_fixture();
+
 	if let Platform::Web(section) = &mut brands.platform {
 		section.brands = vec![Brand::default(); 1];
 	}
+
 	assert_eq!(
 		brands.encode(),
 		Err(Error::InvalidArgument),
 		"a brand needs a name"
 	);
+
 	if let Platform::Web(section) = &mut brands.platform {
 		section.brands = vec![
 			Brand {
@@ -585,6 +596,7 @@ fn bounds_every_list() {
 			MAX_SHORT_LIST + 1
 		];
 	}
+
 	assert_eq!(brands.encode(), Err(Error::TooLarge));
 }
 
@@ -669,6 +681,7 @@ fn identifiers_round_trip_and_validate() {
 	assert_eq!(Identifiers::decode(&version), Err(Error::InvalidArgument));
 	let mut utf8 = encoded.to_vec();
 	utf8[8] = 0xff;
+
 	assert_eq!(Identifiers::decode(&utf8), Err(Error::InvalidArgument));
 
 	assert_eq!(
@@ -759,6 +772,7 @@ mod desktop_tests {
 		assert!(snapshot.kernel_version.is_some());
 		assert!(snapshot.total_memory.is_some());
 		assert!(snapshot.cpu_count.is_some());
+
 		assert!(snapshot.total_disk.is_some());
 		assert!(snapshot.free_disk <= snapshot.total_disk.map(NonZeroU64::get));
 		Identifiers::decode(&plugin.invoke(IDENTIFIERS, Bytes::new()).unwrap()).unwrap();
@@ -781,7 +795,9 @@ mod desktop_tests {
 		assert!(apple.os_build.is_some());
 		assert_eq!(apple.ios_app_on_mac, Some(false));
 		let identifiers = desktop::identifiers();
+
 		assert_eq!(identifiers.vendor_id, None);
+
 		if let Some(uuid) = identifiers.machine_id {
 			assert_eq!(uuid.len(), 36);
 		}

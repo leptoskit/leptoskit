@@ -191,6 +191,7 @@ fn uuid_bytes(text: Option<&str>) -> Option<[u8; 16]> {
 pub(crate) fn weigh(sample: &EventRow, fields: Option<&[(String, String)]>) -> (usize, usize) {
 	let properties = sample.properties.as_object().cloned().unwrap_or_default();
 	let millis = format::instant(&sample.timestamp).map_or(0, |time| time.timestamp_millis());
+
 	let body = match fields {
 		Some(fields) => {
 			let names: Vec<(&str, &str)> = fields
@@ -215,6 +216,7 @@ pub(crate) fn weigh(sample: &EventRow, fields: Option<&[(String, String)]>) -> (
 				.collect(),
 		},
 	};
+
 	let batch = wire::Batch {
 		sent_at: millis,
 		contexts: vec![Vec::new()],
@@ -262,6 +264,7 @@ fn send(
 	} else {
 		"binary, named"
 	};
+
 	let mut code = vec![
 		format!("{label:<20} {binary:>5} bytes"),
 		format!("{:<20} {json:>5} bytes", "JSON, named"),
@@ -322,6 +325,7 @@ fn tables() -> &'static [Table] {
 					if let Some(done) = current.take() {
 						tables.push(done);
 					}
+
 					current = rest
 						.split('"')
 						.next()
@@ -337,6 +341,7 @@ fn tables() -> &'static [Table] {
 					if let Some(done) = current.take() {
 						tables.push(done);
 					}
+
 					continue;
 				}
 

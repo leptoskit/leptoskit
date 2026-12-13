@@ -404,11 +404,13 @@ pub(crate) async fn rotate(
 			row.next_sealed_token = Some(token);
 			row.next_version = Some(version);
 			row.version = row.version.saturating_add(1);
+
 			row.save(tx).await?;
 			true
 		} else {
 			false
 		};
+
 		rotated.push(Rotated {
 			organization: row.organization_id,
 			project: row.project_id,
@@ -710,16 +712,21 @@ async fn open(
 			.to_owned()
 	};
 	let place = place_at(row, sealed.version);
+
 	let password = match key.open_tenant(&place, TenantValue::Password, sealed.password) {
 		Ok(password) => password,
+
 		Err(error) if vault::is_unavailable(&error) => return Ok(Err(unreadable())),
 		Err(error) => return Err(error),
 	};
+
 	let token = match key.open_tenant(&place, TenantValue::Token, sealed.token) {
 		Ok(token) => token,
+
 		Err(error) if vault::is_unavailable(&error) => return Ok(Err(unreadable())),
 		Err(error) => return Err(error),
 	};
+
 	Ok(Ok((
 		super::databases::url(&server, &row.database, &password),
 		token,
@@ -741,6 +748,7 @@ async fn data_key(
 	match vault.data_key(db, organization).await {
 		Ok(Some(key)) => Ok(Ok(key)),
 		Ok(None) => Ok(Err(unreadable())),
+
 		Err(error) if vault::is_unavailable(&error) => Ok(Err(unreadable())),
 		Err(error) => Err(error),
 	}
@@ -789,6 +797,7 @@ pub(crate) async fn credentials(
 		.platform
 		.iter()
 		.find(|platform| platform.name == PLATFORM_SERVICE);
+
 	let moved = match (&hub, built_for) {
 		(Some(hub), Some(built_for)) => {
 			hub.namespace != built_for.namespace
@@ -883,6 +892,7 @@ pub(crate) async fn leased_value(
 		DATABASE_URL_LEASE => TenantValue::Password,
 		_ => return Ok(None),
 	};
+
 	let tenant: Id<NotificationTenant> = Id::from_uuid(lease.secret_id.uuid());
 	let Some(row) = NotificationTenant::query()
 		.filter(|row| row.id.eq(tenant))
@@ -897,10 +907,12 @@ pub(crate) async fn leased_value(
 	else {
 		return Ok(None);
 	};
+
 	let value = match which {
 		TenantValue::Token => sealed.token,
 		TenantValue::Password => sealed.password,
 	};
+
 	Ok(key
 		.open_tenant(&place_at(&row, sealed.version), which, value)
 		.ok())
@@ -961,6 +973,7 @@ pub(crate) async fn tenants(
 
 	let shard = match (shard_index, shard_count) {
 		(None, None) => None,
+
 		(Some(index), Some(count)) if count >= 1 && index < count => Some((index, count)),
 		_ => {
 			return Err(rpc::Error::invalid(
@@ -1002,12 +1015,14 @@ async fn answer(
 		.order_by(|row| row.id.asc())
 		.all(tx)
 		.await?;
+
 	if let Some((shard_index, shard_count)) = shard {
 		rows.retain(|row| {
 			crate::notifications::shard_for_environment(row.environment_id.uuid(), shard_count)
 				== shard_index
 		});
 	}
+
 	let served: BTreeSet<Uuid> = rows.iter().map(|row| row.id.uuid()).collect();
 	let mut removed: Vec<Uuid> = held
 		.keys()
@@ -1140,10 +1155,12 @@ async fn config(
 		Ok(key) => key,
 		Err(why) => return Ok(Err(why)),
 	};
+
 	let (database_url, token) = match open(tx, &key, row, &current(row), cluster).await? {
 		Ok(opened) => opened,
 		Err(why) => return Ok(Err(why)),
 	};
+
 	let next = match next(row) {
 		Some(sealed) => match open(tx, &key, row, &sealed, cluster).await? {
 			Ok((database_url, token)) => Some(NextSecrets {
@@ -1152,8 +1169,10 @@ async fn config(
 			}),
 			Err(why) => return Ok(Err(why)),
 		},
+
 		None => None,
 	};
+
 	let mut settings: BTreeMap<String, String> = Variable::query()
 		.filter(|variable| variable.environment_id.eq(environment_id))
 		.all(tx)
@@ -1184,6 +1203,7 @@ async fn config(
 			&secret.sealed,
 		) {
 			Ok(value) => value,
+
 			Err(error) if vault::is_unavailable(&error) => {
 				return Ok(Err(format!(
 					"the vault couldn't open `{}`; set it again, or ask the operator about the \
@@ -1191,6 +1211,7 @@ async fn config(
 					secret.name
 				)));
 			}
+
 			Err(error) => return Err(error),
 		};
 		settings.insert(secret.name, value);
@@ -1323,6 +1344,7 @@ async fn reported(cx: &rpc::MutationCx, report: Report) -> rpc::Result<Notificat
 	let Some(cluster) = cluster else {
 		return Ok(out);
 	};
+
 	let named: BTreeSet<Uuid> = tenants
 		.iter()
 		.map(|report| report.tenant)
@@ -1363,6 +1385,7 @@ async fn reported(cx: &rpc::MutationCx, report: Report) -> rpc::Result<Notificat
 				(FAILED, Some(scrubbed(tx, services, row, &reason).await?))
 			}
 		};
+
 		row.hub_state = Some(state.to_owned());
 		row.hub_reason = reason;
 		row.reported_version = Some(report.version);
@@ -1537,6 +1560,7 @@ mod tests {
 				reason: "x".repeat(MAX_REASON_LEN + 1),
 			},
 		};
+
 		assert!(check_report(&[failed], &[]).is_err());
 	}
 }

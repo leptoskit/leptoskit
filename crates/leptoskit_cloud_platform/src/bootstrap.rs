@@ -33,6 +33,7 @@ pub fn generate(
 		.transpose()
 		.map_err(|_| PlatformError::Invalid("invalid OpenTofu outputs JSON".into()))?;
 	let mut files = Generated::new();
+
 	for (region, entry) in &config.regions {
 		for (name, cluster) in &entry.clusters {
 			let key = format!("{region}/{name}");
@@ -43,25 +44,30 @@ pub fn generate(
 				.map_err(|_| {
 					PlatformError::Invalid("outputs require node_addresses.value map".into())
 				})?;
+
 			if cluster.nodes.values().any(crate::config::Node::cloud) && addresses.is_none() {
 				return Err(PlatformError::Invalid(
 					"cloud nodes require tofu outputs; apply phase one first".into(),
 				));
 			}
+
 			let machines = crate::topology::machines(cluster, addresses.as_ref())?;
 			let first = machines
 				.iter()
 				.find(|m| m.node.role() == Role::Server)
 				.ok_or_else(|| PlatformError::Invalid("missing server".into()))?;
+
 			for machine in &machines {
 				let script = script(config, cluster, machine, first, &machines)?;
 				files.insert(format!("{key}/{}.sh", machine.id), script.clone());
+
 				if machine.node.cloud() {
 					files.insert(format!("{key}/{}.cloud-init.yaml",machine.id),format!("#cloud-config\n{}\n",serde_json::to_string_pretty(&json!({"write_files":[{"path":"/usr/local/sbin/leptoskit-bootstrap","permissions":"0700","content":script}],"runcmd":[["/usr/local/sbin/leptoskit-bootstrap"]]}))?));
 				}
 			}
 		}
 	}
+
 	Ok(files)
 }
 
@@ -71,6 +77,7 @@ pub fn generate(
 /// platform servers while tenant pods carry matching tenant tolerations.
 fn pool_taint_effect(cluster: &Cluster, pool: Pool) -> &'static str {
 	let has_dedicated_platform_pool = cluster.nodes.values().any(|n| n.pool() == Pool::Platform);
+
 	if pool == Pool::Build || (pool == Pool::Tenant && has_dedicated_platform_pool) {
 		"NoSchedule"
 	} else {
@@ -96,12 +103,14 @@ fn k3s_settings(
 	peers: &[Machine<'_>],
 ) -> Value {
 	let server = machine.node.role() == Role::Server;
+
 	let pool = match machine.node.pool() {
 		Pool::Tenant => "tenant",
 		Pool::Platform => "platform",
 		Pool::Build => "build",
 		Pool::Ingress => "ingress",
 	};
+
 	let effect = pool_taint_effect(cluster, machine.node.pool());
 	let mut settings = json!({
 		"node-name": machine.id,
@@ -115,6 +124,7 @@ fn k3s_settings(
 		.registration_address
 		.as_ref()
 		.unwrap_or(&first.public);
+
 	if server {
 		// The add-on slice owns pinned Traefik and ingress placement. Disable
 		// ServiceLB to avoid arbitrary host-port listeners. Keep bundled
@@ -136,21 +146,26 @@ fn k3s_settings(
 		} else {
 			machine.private.as_ref().unwrap_or(&machine.public)
 		};
+
 		settings["advertise-address"] = json!(advertise);
 		let mut sans = vec![registration.clone()];
+
 		if !sans.contains(&machine.public) {
 			sans.push(machine.public.clone());
 		}
+
 		if let Some(private) = &machine.private
 			&& !sans.contains(private)
 		{
 			sans.push(private.clone());
 		}
 		settings["tls-san"] = json!(sans);
+
 		if machine.id == first.id {
 			settings["cluster-init"] = json!(true);
 		}
 	}
+
 	if machine.id != first.id {
 		// Server join uses the first private address, even with a public DNS
 		// registration name; embedded etcd may never depend on the public
@@ -164,6 +179,7 @@ fn k3s_settings(
 		};
 		settings["server"] = json!(format!("https://{target}:6443"));
 	}
+
 	settings
 }
 
@@ -179,11 +195,14 @@ fn script(
 	} else {
 		"agent"
 	};
+
 	let effective_platform = machine.node.isolation_platform(config.isolation.platform);
+
 	let platform = match effective_platform {
 		GvisorPlatform::Systrap => "systrap",
 		GvisorPlatform::Kvm => "kvm",
 	};
+
 	let settings = k3s_settings(cluster, machine, first, peers);
 	let firewall = firewall(config, machine, peers)?;
 	let configuration = serde_json::to_string_pretty(&settings)?;
@@ -226,9 +245,11 @@ WantedBy=multi-user.target
 		 unattended-upgrades zstd\nmodprobe wireguard\nmodprobe br_netfilter\nprintf \
 		 'net.ipv4.ip_forward=1\\n' > /etc/sysctl.d/90-leptoskit.conf\n",
 	);
+
 	if config.scaling.sysctl_tuning {
 		script.push_str(SCALE_SYSCTL_SNIPPET);
 	}
+
 	script.push_str(
 		"sysctl --system\nmkdir -p /etc/rancher/k3s /var/lib/rancher/k3s/agent/etc/containerd \
 		 /etc/containerd /etc/ssh/sshd_config.d\n",
@@ -249,6 +270,7 @@ WantedBy=multi-user.target
 			);
 		}
 	}
+
 	if effective_platform == GvisorPlatform::Kvm {
 		script.push_str("test -c /dev/kvm\n");
 	}
@@ -299,6 +321,7 @@ fn firewall(
 		 established,related accept\n  iifname lo accept\n  ip protocol icmp accept\n  ip6 \
 		 nexthdr icmpv6 accept\n  iifname { cni0, flannel-wg } accept\n",
 	);
+
 	for rule in crate::tofu::rules(config, machine, peers) {
 		let protocol = rule["protocol"]
 			.as_str()
@@ -309,6 +332,7 @@ fn firewall(
 		let sources = rule["source_ips"]
 			.as_array()
 			.ok_or_else(|| PlatformError::Invalid("missing rule peers".into()))?;
+
 		for source in sources {
 			let source = source
 				.as_str()
@@ -320,6 +344,7 @@ fn firewall(
 			)?;
 		}
 	}
+
 	result.push_str(" }\n}\n");
 	Ok(result)
 }

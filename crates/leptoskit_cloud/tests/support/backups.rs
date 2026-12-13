@@ -109,6 +109,7 @@ pub async fn a_backup_is_taken_and_listed(app: &App) {
 		.expect(200);
 	let release = shop.cluster.take().await;
 	let database = release["input"]["database"]["name"].clone();
+
 	shop.cluster.finish(&release, applied()).await.expect(200);
 	assert_eq!(
 		list(&shop, "production").await,
@@ -141,6 +142,7 @@ pub async fn a_backup_is_taken_and_listed(app: &App) {
 		job["input"]["environment"]["environment"]["slug"],
 		"production"
 	);
+
 	assert!(job.get("secrets").is_none(), "{job}");
 	shop.cluster.finish(&job, taken("one")).await.expect(200);
 
@@ -162,6 +164,7 @@ pub async fn a_backup_is_taken_and_listed(app: &App) {
 	);
 	// Where it is kept is the worker's to know.
 	assert!(!listed.text.contains("lk-dumps"), "{}", listed.text);
+
 	let row = DatabaseBackup::query()
 		.one(&app.system())
 		.await
@@ -210,6 +213,7 @@ pub async fn a_backup_is_taken_and_listed(app: &App) {
 	let failed = listed.expect(200).json()["backups"][0].clone();
 	assert_eq!(failed["id"], failing);
 	assert_eq!(failed["state"], "failed");
+
 	assert!(
 		failed["failure"]
 			.as_str()
@@ -350,6 +354,7 @@ pub async fn a_backup_is_restored(app: &App) {
 	let early = back_up(&shop, "production", "early").await;
 	let elsewhere = back_up(&shop, "staging", "elsewhere").await;
 	ship(&shop, "production", b"second", &["a", "b"]).await;
+
 	let late = back_up(&shop, "production", "late").await;
 	let restore = |args: Value| app.call("restore_backup", args, shop.as_ana());
 
@@ -373,6 +378,7 @@ pub async fn a_backup_is_restored(app: &App) {
 		.expect(200);
 	let job = shop.cluster.take().await;
 	shop.cluster.finish(&job, taken("by-dev")).await.expect(200);
+
 	app.call(
 		"restore_backup",
 		restore_args(&shop, "production", &early),
@@ -416,6 +422,7 @@ pub async fn a_backup_is_restored(app: &App) {
 	set(known[..1].to_vec(), false).await;
 	let refused = restore(restore_args(&shop, "production", &late)).await;
 	refused.refused(409, "restore_unavailable");
+
 	assert!(
 		refused.text.contains("doesn't know (b)"),
 		"{}",
@@ -463,6 +470,7 @@ pub async fn a_backup_is_restored(app: &App) {
 	shop.deploy("production", &digest, json!({ "database": "postgres" }))
 		.await
 		.refused(409, "database_restoring");
+
 	let mut rollback = place(&shop, "production");
 	rollback["to"] = json!(2);
 	app.call("rollback", rollback, shop.as_ana())
@@ -499,6 +507,7 @@ pub async fn a_backup_is_restored(app: &App) {
 			shop.as_ana(),
 		)
 		.await;
+
 	let after = listed.expect(200).json();
 	assert_eq!(after["restore"]["state"], "restored");
 	assert_eq!(after["restore"]["backup"], early);
@@ -540,6 +549,7 @@ pub async fn a_backup_is_restored(app: &App) {
 			.is_some_and(|failure| failure.contains("never became ready")),
 		"{failed}"
 	);
+
 	assert_eq!(failed["backups"], after["backups"]);
 	assert_eq!(
 		app.find_in_every_table("c0ffee22").await,
@@ -577,6 +587,7 @@ pub async fn a_quiet_worker_fails_a_backup_and_leaves_a_restore_unknown(app: &Ap
 			.is_some_and(|failure| failure.contains("lease ran out")),
 		"{listed}"
 	);
+
 	// What it says later changes nothing: it deletes its dump.
 	shop.cluster
 		.finish(&quiet, taken("late"))
@@ -614,6 +625,7 @@ pub async fn a_quiet_worker_fails_a_backup_and_leaves_a_restore_unknown(app: &Ap
 	);
 	restore().await.refused(409, "backup_in_progress");
 	let digest = shop.upload(b"second").await;
+
 	shop.deploy("production", &digest, json!({ "database": "postgres" }))
 		.await
 		.refused(409, "database_restoring");
@@ -693,6 +705,7 @@ pub async fn a_quiet_worker_fails_a_backup_and_leaves_a_restore_unknown(app: &Ap
 	assert_eq!(shop.cluster.claim().await, None);
 	let given_up = list(&shop, "production").await["restore"].clone();
 	assert_eq!(given_up["state"], "failed");
+
 	assert!(
 		given_up["failure"]
 			.as_str()
@@ -744,6 +757,7 @@ pub async fn a_deleted_environment_takes_its_backups(app: &App) {
 		.await
 		.expect(200);
 	assert_eq!(shop.cluster.claim().await, None);
+
 	let rows = DatabaseBackup::query()
 		.all(&app.system())
 		.await

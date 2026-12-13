@@ -513,6 +513,7 @@ async fn set_wins_by_event_time_not_arrival() {
 		properties["email"], "ada@example.com",
 		"the missing one is set"
 	);
+
 	assert_eq!(
 		properties["seats"], 5,
 		"an unset older than the write removes nothing"
@@ -766,6 +767,7 @@ async fn groupidentify_registers_types_and_upserts_groups() {
 	.await;
 	assert_eq!(groups.len(), 2, "the same group twice is one row");
 	assert_eq!(groups[0][1], "acme");
+
 	assert_eq!(groups[0][2], r#"{"name":"Acme"}"#);
 
 	// A sixth kind is refused, with a warning.
@@ -776,6 +778,7 @@ async fn groupidentify_registers_types_and_upserts_groups() {
 		)
 		.await;
 	}
+
 	send(
 		&service,
 		wire::encode(&batch(now, vec![group_identify("universe", "x", now)])),
@@ -863,6 +866,7 @@ async fn postgres_processes_persons_and_sessions_like_sqlite() {
 		leptoskit_axum::axum::serve(listener, router).await.unwrap();
 	});
 	let service = Service { address, db };
+
 	let now = now_millis();
 	// Ids unique to this test: the ignored Postgres tests run in parallel
 	// against one database.
@@ -933,6 +937,7 @@ async fn postgres_processes_persons_and_sessions_like_sqlite() {
 		one(&service.db, properties).await,
 		Some(r#"{"email":"anon@example.com"}"#.into())
 	);
+
 	let sessions = text_rows(
 		&service.db,
 		"SELECT channel, referrer_domain, pageview_count FROM sessions WHERE distinct_id = \
@@ -971,6 +976,7 @@ async fn postgres_refuses_to_merge_two_identified_persons() {
 		leptoskit_axum::axum::serve(listener, router).await.unwrap();
 	});
 	let service = Service { address, db };
+
 	let now = now_millis();
 	// Ids unique to this test: the ignored Postgres tests run in parallel
 	// against one database.
@@ -1024,6 +1030,7 @@ async fn postgres_applies_set_by_event_time() {
 		leptoskit_axum::axum::serve(listener, router).await.unwrap();
 	});
 	let service = Service { address, db };
+
 	let now = now_millis();
 	// An id unique to this test: the ignored Postgres tests run in
 	// parallel against one database.
@@ -1107,6 +1114,7 @@ async fn a_json_batch_identifies_the_same_way() {
 		one(&service.db, "SELECT count(*) FROM persons").await,
 		Some("1".into())
 	);
+
 	assert_eq!(
 		one(&service.db, "SELECT properties FROM persons").await,
 		Some(r#"{"email":"ada@example.com"}"#.into())
@@ -1132,9 +1140,11 @@ async fn call(
 			service.address
 		))
 		.json(&body);
+
 	if let Some(token) = token {
 		request = request.bearer_auth(token);
 	}
+
 	let response = request.send().await.unwrap();
 	let status = response.status().as_u16();
 	let text = response.text().await.unwrap();

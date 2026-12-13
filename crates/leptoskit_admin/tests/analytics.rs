@@ -202,6 +202,7 @@ fn attribute_on(html: &str, test_id: &str, attribute: &str, last: bool) -> Strin
 	let start = html[..at].rfind('<').unwrap_or(0);
 	let end = at + html[at..].find('>').unwrap_or(html.len() - at);
 	let tag = &html[start..end];
+
 	let needle = format!(" {attribute}=\"");
 	tag.split_once(&needle)
 		.map_or_else(
@@ -273,6 +274,7 @@ fn redact(text: &str) -> String {
 				if !chars.get(cursor).is_some_and(char::is_ascii_hexdigit) {
 					return false;
 				}
+
 				cursor += 1;
 			}
 
@@ -280,6 +282,7 @@ fn redact(text: &str) -> String {
 				if chars.get(cursor) != Some(&'-') {
 					return false;
 				}
+
 				cursor += 1;
 			}
 		}
@@ -298,6 +301,7 @@ fn redact(text: &str) -> String {
 			index += 36;
 		} else {
 			out.push(chars[index]);
+
 			index += 1;
 		}
 	}
@@ -404,6 +408,7 @@ async fn live_workings_measures_a_stored_event() {
 	let mut ada = world.ada().await;
 	let path = format!("{BASE}/analytics/live");
 	let (status, html) = page(&world, &mut ada, &path).await;
+
 	assert_eq!(status, StatusCode::OK);
 	assert!(
 		html.contains("none has arrived yet"),
@@ -552,6 +557,7 @@ async fn every_page_reads_the_service_as_the_app() {
 	assert_eq!(insight["path"], format!("{BASE}/analytics/trends"));
 	assert_eq!(insight["address"]["interval"], "day");
 	assert_eq!(insight["query"]["interval"], "day");
+
 	assert!(insight["answer"]["Ok"].is_object(), "{json}");
 	assert_eq!(insight["drawer"]["id"], "trends");
 
@@ -829,6 +835,7 @@ async fn export_and_delete_need_a_confirmation_and_the_role() {
 			&format!("{BASE}/api/analytics/people/{id}/export"),
 		)
 		.await;
+
 	assert_eq!(response.status(), StatusCode::FORBIDDEN);
 	world
 		.admin_db
@@ -965,6 +972,7 @@ async fn pages_for_the_script() {
 	let dashboard = json_body(added).await["href"].as_str().unwrap().to_owned();
 	let (status, json) = page_model(&world, &mut ada, &dashboard).await;
 	assert_eq!(status, StatusCode::OK, "{dashboard}");
+
 	std::fs::write(directory.join("dashboard.json"), json).unwrap();
 
 	// The web overview over the last week, for a chip that changes it in

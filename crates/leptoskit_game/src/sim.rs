@@ -62,11 +62,13 @@ impl Input {
 	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 	pub(crate) fn set_held(&mut self, actions: &[String]) {
 		let desired: BTreeSet<String> = actions.iter().cloned().collect();
+
 		for action in &desired {
 			if self.held.insert(action.clone()) {
 				self.pressed.insert(action.clone());
 			}
 		}
+
 		self.held.retain(|action| desired.contains(action));
 		self.pressed.retain(|action| self.held.contains(action));
 	}
@@ -118,6 +120,7 @@ impl<G: Game> Sim<G> {
 	/// well as [`Input::held`].
 	pub fn hold(&mut self, action: impl Into<String>) {
 		let action = action.into();
+
 		if self.input.held.insert(action.clone()) {
 			self.input.pressed.insert(action);
 		}
@@ -127,11 +130,13 @@ impl<G: Game> Sim<G> {
 	/// tick.
 	pub fn set_held(&mut self, actions: &[String]) {
 		let desired: BTreeSet<String> = actions.iter().cloned().collect();
+
 		for action in &desired {
 			if self.input.held.insert(action.clone()) {
 				self.input.pressed.insert(action.clone());
 			}
 		}
+
 		self.input.held.retain(|action| desired.contains(action));
 		self.input
 			.pressed
@@ -157,6 +162,7 @@ impl<G: Game> Sim<G> {
 	pub fn run(&mut self, milliseconds: f32) {
 		let steps = (milliseconds * crate::world::TICK_HZ as f32 / 1000.0).floor();
 		let steps = steps.max(0.0) as u32;
+
 		for _ in 0..steps {
 			self.step();
 		}
@@ -188,6 +194,7 @@ mod tests {
 			} else if input.held("move") {
 				world.position_mut("player").unwrap()[0] += world.dt();
 			}
+
 			if input.pressed("jump") {
 				let jumps = world.number("jumps").unwrap_or(0.0);
 				world.publish("jumps", jumps + 1.0);
@@ -205,6 +212,7 @@ mod tests {
 		let once = sim.world().position("player").unwrap()[0];
 		assert!((once - sim.world().dt()).abs() < 1e-5);
 		sim.step();
+
 		let twice = sim.world().position("player").unwrap()[0];
 		assert!((twice - 2.0 * sim.world().dt()).abs() < 1e-5);
 

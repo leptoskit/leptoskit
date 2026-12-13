@@ -96,12 +96,15 @@ impl Source {
 	/// Schemes are not restricted here; the host may still refuse a URL.
 	pub fn url(url: impl Into<String>) -> Result<Self, Error> {
 		let url = url.into();
+
 		if url.is_empty() {
 			return Err(Error::InvalidArgument);
 		}
+
 		if url.len() > MAX_URL_BYTES {
 			return Err(Error::TooLarge);
 		}
+
 		Ok(Self { url })
 	}
 
@@ -122,15 +125,20 @@ impl Source {
 	/// Decodes through [`Source::url`], rejecting trailing bytes.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != WIRE_VERSION {
 			return Err(Error::InvalidArgument);
 		}
+
 		let url = input.string()?;
+
 		if url.len() > MAX_URL_BYTES {
 			return Err(Error::TooLarge);
 		}
+
 		let source = Self::url(url)?;
 		input.finish()?;
+
 		Ok(source)
 	}
 
@@ -147,14 +155,19 @@ impl Source {
 	pub fn decode_replace(bytes: &[u8]) -> Result<(PlayerId, Self), Error> {
 		let mut input = Decoder::new(bytes);
 		let player = PlayerId(input.u32()?);
+
 		if input.u32()? != WIRE_VERSION {
 			return Err(Error::InvalidArgument);
 		}
+
 		let url = input.string()?;
+
 		if url.len() > MAX_URL_BYTES {
 			return Err(Error::TooLarge);
 		}
+
 		let source = Self::url(url)?;
+
 		input.finish()?;
 		Ok((player, source))
 	}
@@ -197,6 +210,7 @@ impl Seek {
 		if position_ms == TIME_UNKNOWN {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self {
 			player,
 			position_ms,
@@ -266,6 +280,7 @@ impl Rate {
 		if !(RATE_MIN..=RATE_MAX).contains(&thousandths) {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self {
 			player,
 			thousandths,
@@ -317,9 +332,11 @@ impl Status {
 	/// Strictly validates a fixed 16-byte status reply.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != WIRE_VERSION {
 			return Err(Error::InvalidArgument);
 		}
+
 		let playing = decode_flag(input.u32()?)?;
 		let current_ms = input.u32()?;
 		let duration_ms = input.u32()?;
@@ -494,9 +511,11 @@ mod tests {
 			Err(Error::TooLarge)
 		);
 		let encoded = source.encode().unwrap();
+
 		for length in 0..encoded.len() {
 			assert!(Source::decode(&encoded[..length]).is_err());
 		}
+
 		let mut trailing = encoded.to_vec();
 		trailing.push(0);
 		assert_eq!(Source::decode(&trailing), Err(Error::InvalidArgument));
@@ -612,6 +631,7 @@ mod tests {
 		bad[4] = 3;
 		assert_eq!(Status::decode(&bad), Err(Error::InvalidArgument));
 		let mut trailing = status.encode().to_vec();
+
 		trailing.push(0);
 		assert_eq!(Status::decode(&trailing), Err(Error::InvalidArgument));
 		assert!(Status::decode(&status.encode()[..12]).is_err());

@@ -114,6 +114,7 @@ fn bad_roots_are_refused_with_a_nonzero_exit() {
 		let status = server
 			.wait_within(Duration::from_secs(15))
 			.expect("the process refuses a symlinked root and exits");
+
 		assert!(!status.success(), "a symlinked root is refused: {status:?}");
 		let stderr = support::stderr_of(&mut server);
 		assert!(stderr.contains("must not be a symlink"), "{stderr}");
@@ -133,6 +134,7 @@ fn bad_roots_are_refused_with_a_nonzero_exit() {
 			.expect("the process refuses a loose root and exits");
 		assert!(!status.success(), "a 0755 root is refused: {status:?}");
 		let stderr = support::stderr_of(&mut server);
+
 		assert!(stderr.contains("must be mode 0700"), "{stderr}");
 	}
 }
@@ -263,6 +265,7 @@ fn ingest_one_visit(
 			&body,
 			support::ANSWER,
 		);
+
 		if status != 0 {
 			return (status, serde_json::from_str(&answer).unwrap_or_default());
 		}
@@ -517,6 +520,7 @@ fn plant_generation(root: &Path, name: &str, published: bool) -> std::path::Path
 		let text = serde_json::to_vec_pretty(&marker).expect("the marker serializes");
 		std::fs::write(dir.join("published"), text).expect("the marker is written");
 	}
+
 	dir
 }
 
@@ -526,6 +530,7 @@ fn plant_generation(root: &Path, name: &str, published: bool) -> std::path::Path
 fn assert_no_descriptors_into(old_generation: &Path, pid: u32) {
 	let descriptors = std::fs::read_dir(format!("/proc/{pid}/fd"))
 		.expect("the live process's descriptors are listable");
+
 	for entry in descriptors.filter_map(Result::ok) {
 		let target = std::fs::read_link(entry.path()).unwrap_or_default();
 		assert!(
@@ -639,13 +644,16 @@ fn an_overlap_hands_the_worker_over_and_completes_operations() -> Result<()> {
 	// the abandoned operation to leave the live phases, which only the
 	// candidate's worker can do, and then hold it to `Interrupted`.
 	let deadline = std::time::Instant::now() + Duration::from_secs(15);
+
 	let finished = loop {
 		let operation = store
 			.operation(&abandoned.id)?
 			.expect("the abandoned operation is in the store");
+
 		if !matches!(operation.phase, Phase::Queued | Phase::Running) {
 			break operation;
 		}
+
 		ensure!(
 			std::time::Instant::now() < deadline,
 			"the abandoned operation ends interrupted under the new worker; it is still {:?}, \
@@ -655,6 +663,7 @@ fn an_overlap_hands_the_worker_over_and_completes_operations() -> Result<()> {
 		);
 		std::thread::sleep(Duration::from_millis(100));
 	};
+
 	assert_eq!(
 		finished.phase,
 		Phase::Interrupted,
@@ -671,19 +680,23 @@ fn an_overlap_hands_the_worker_over_and_completes_operations() -> Result<()> {
 		},
 	)?;
 	let deadline = std::time::Instant::now() + Duration::from_secs(15);
+
 	let next_operation = loop {
 		let operation = store
 			.operation(&next.id)?
 			.expect("the next operation is in the store");
+
 		if !matches!(operation.phase, Phase::Queued | Phase::Running) {
 			break operation;
 		}
+
 		ensure!(
 			std::time::Instant::now() < deadline,
 			"the next operation completes under the new worker"
 		);
 		std::thread::sleep(Duration::from_millis(100));
 	};
+
 	assert_eq!(
 		next_operation.phase,
 		Phase::Succeeded,
@@ -978,6 +991,7 @@ fn dispatch_answers_its_own_authorities_and_refuses_everyone_else() {
 		"the admin serves its home: {admin_home}"
 	);
 	let loopback = format!("{ADMIN_HOST}:{port}");
+
 	assert_eq!(
 		get(port, &loopback, "/").0,
 		404,
@@ -1077,6 +1091,7 @@ fn invalid_configuration_exits_nonzero_without_listening_or_writing_a_generation
 			.wait_within(Duration::from_secs(15))
 			.unwrap_or_else(|| panic!("{name}: the process refuses the configuration and exits"));
 		assert!(!status.success(), "{name} is refused: {status:?}");
+
 		let expected = match name {
 			"an empty configured client IP header" => "DEMO_CLIENT_IP_HEADER must not be empty",
 			"a whitespace-only configured client IP header" => {
@@ -1092,7 +1107,9 @@ fn invalid_configuration_exits_nonzero_without_listening_or_writing_a_generation
 			"the site and the admin fold to one authority" => "must be different hosts",
 			_ => unreachable!(),
 		};
+
 		let stderr = support::stderr_of(&mut server);
+
 		assert!(
 			stderr.contains(expected),
 			"{name}: expected {expected:?}, got {stderr}"
@@ -1134,6 +1151,7 @@ fn an_ipv6_site_origin_colliding_with_the_bind_is_refused() {
 	assert!(!status.success(), "the collision is refused: {status:?}");
 	let stderr = support::stderr_of(&mut server);
 	assert!(stderr.contains("must be distinct authorities"), "{stderr}");
+
 	assert!(
 		std::net::TcpStream::connect_timeout(
 			&std::net::SocketAddr::new(CONNECT_V4, port),
@@ -1166,8 +1184,10 @@ fn ipv6_loopback_available() -> bool {
 fn ipv6_loopback_authorities_route_and_foreign_hosts_are_refused() {
 	if !ipv6_loopback_available() {
 		eprintln!("skipping: this machine has no IPv6 loopback to bind; the proof needs one");
+
 		return;
 	}
+
 	let root = volume();
 	let clock = root.join("clock");
 	set_clock(&clock, noon(0));
@@ -1275,6 +1295,7 @@ fn schema_drift_is_refused_before_any_database_changes() -> Result<()> {
 			"{database} is byte-identical after the refusal"
 		);
 	}
+
 	// The tampered marker is still the marker: nothing rebuilt over it.
 	let after_marker: demo_service::marker::Published =
 		serde_json::from_slice(&std::fs::read(&marker_path)?)?;
@@ -1330,6 +1351,7 @@ fn a_corrupt_published_marker_fails_closed_without_touching_the_generation() -> 
 	// This process must keep the fallback instead, through at least one
 	// bounded re-exec retry.
 	let deadline = std::time::Instant::now() + Duration::from_secs(70);
+
 	loop {
 		assert!(refused.alive(), "the process keeps the fallback");
 		assert_ne!(
@@ -1337,12 +1359,16 @@ fn a_corrupt_published_marker_fails_closed_without_touching_the_generation() -> 
 			200,
 			"a corrupt marker must never serve, and never rebuild over the published generation"
 		);
+
 		if std::time::Instant::now() > deadline {
 			break;
 		}
+
 		std::thread::sleep(Duration::from_millis(250));
 	}
+
 	let stderr = support::stderr_of(&mut refused);
+
 	assert!(
 		stderr.contains("published") || stderr.contains("marker"),
 		"the refusal names the marker: {stderr}"
@@ -1355,6 +1381,7 @@ fn a_corrupt_published_marker_fails_closed_without_touching_the_generation() -> 
 			"{name} is byte-identical after the refusal"
 		);
 	}
+
 	assert_eq!(
 		std::fs::read(&marker_path)?,
 		truncated,
@@ -1405,6 +1432,7 @@ fn current_format_starts_beside_same_day_previous_format() -> Result<()> {
 	assert_eq!(current.format, GENERATION_FORMAT);
 	assert!(current.is_valid_for(&current_name, &Published::current_fingerprint()?));
 	assert_eq!(file_hash(&previous_marker), original_marker);
+
 	assert_eq!(file_hash(&previous_db), original_db);
 	Ok(())
 }
@@ -1550,6 +1578,7 @@ fn an_uncollectable_volume_stays_unready_with_an_honest_error() -> Result<()> {
 	// Five old generations, all held: more than the documented budget of
 	// four directories, and unremovable by their locks alone.
 	let mut held = Vec::new();
+
 	for days in 2..=6 {
 		let dir = plant_generation(&root, &format!("{}.f1", day_before(days)), true);
 		held.push(hold_shared(&dir));

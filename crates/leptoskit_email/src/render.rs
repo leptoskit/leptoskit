@@ -56,9 +56,11 @@ pub fn render_html(root: &Node) -> String {
 	let rules = collect_media_rules(root);
 	let mut out = String::with_capacity(4096);
 	let starts_with_html = matches!(root, Node::Element(el) if el.tag == "html");
+
 	if starts_with_html {
 		out.push_str(DOCTYPE);
 	}
+
 	write_node(root, &rules, &mut out);
 	out
 }
@@ -107,18 +109,23 @@ fn walk_for_rules(
 fn format_collected_rules(rules: &[MediaRule]) -> String {
 	let mut plain = String::new();
 	let mut by_media: BTreeMap<&'static str, String> = BTreeMap::new();
+
 	for rule in rules {
 		let entry = format!("{}{{{}}}", rule.selector, rule.declarations);
+
 		match rule.media {
 			None => plain.push_str(&entry),
 			Some(media) => by_media.entry(media).or_default().push_str(&entry),
 		}
 	}
+
 	let mut out = String::from(BASE_RESET_CSS);
 	out.push_str(&plain);
+
 	for (media, body) in by_media {
 		let _ = write!(out, "@media {media}{{{body}}}");
 	}
+
 	out
 }
 
@@ -165,13 +172,16 @@ fn write_head(el: &Element, rules: &[MediaRule], out: &mut String) {
 		r#"<meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />"#,
 	);
 	out.push_str(r#"<meta name="color-scheme" content="light dark" />"#);
+
 	out.push_str(r#"<meta name="supported-color-schemes" content="light dark" />"#);
 	out.push_str(OUTLOOK_DPI_XML);
 	let css = format_collected_rules(rules);
 	let _ = write!(out, r#"<style type="text/css">{css}</style>"#);
+
 	for child in &el.children {
 		write_node(child, rules, out);
 	}
+
 	out.push_str("</head>");
 }
 
@@ -179,23 +189,28 @@ fn write_style_tag(el: &Element, out: &mut String) {
 	out.push_str("<style");
 	write_attrs(&el.attrs, &[], &StyleMap::new(), out);
 	out.push('>');
+
 	for child in &el.children {
 		if let Node::Text(css) | Node::RawHtml(css) = child {
 			out.push_str(&sanitize_style_block(css));
 		}
 	}
+
 	out.push_str("</style>");
 }
 
 fn write_body(el: &Element, rules: &[MediaRule], out: &mut String) {
 	let (styles, compiled) = merged_styles(el);
 	let mut body_style = StyleMap::new();
+
 	if let Some(bg) = styles.get("background") {
 		body_style.set("background", bg);
 	}
+
 	if let Some(bg) = styles.get("background-color") {
 		body_style.set("background-color", bg);
 	}
+
 	body_style.set("margin", "0");
 	body_style.set("padding", "0");
 
@@ -207,9 +222,11 @@ fn write_body(el: &Element, rules: &[MediaRule], out: &mut String) {
 
 	out.push_str("<body");
 	let mut body_attrs = el.attrs.clone();
+
 	if el.get_attr("id").is_none() {
 		body_attrs.push(("id".to_owned(), "body".to_owned()));
 	}
+
 	write_attrs(&body_attrs, &compiled.kept_classes, &body_style, out);
 	out.push('>');
 
@@ -224,9 +241,11 @@ fn write_body(el: &Element, rules: &[MediaRule], out: &mut String) {
 	];
 	write_attrs(&td_attrs, &td_classes, &styles, out);
 	out.push('>');
+
 	for child in &el.children {
 		write_node(child, rules, out);
 	}
+
 	out.push_str("</td></tr></tbody></table></body>");
 }
 
@@ -236,6 +255,7 @@ fn write_container(el: &Element, rules: &[MediaRule], out: &mut String) {
 	styles.set_default("margin-left", "auto");
 	styles.set_default("margin-right", "auto");
 	let (mut table_style, td_style) = styles.split_padding();
+
 	if table_style.contains("border-radius") {
 		table_style.set_default("border-collapse", "separate");
 		table_style.set_default("border-spacing", "0");
@@ -258,9 +278,11 @@ fn write_container(el: &Element, rules: &[MediaRule], out: &mut String) {
 	out.push_str(r#"><tbody><tr style="width:100%"><td"#);
 	write_attrs(&[], &compiled.td_classes, &td_style, out);
 	out.push('>');
+
 	for child in &el.children {
 		write_node(child, rules, out);
 	}
+
 	out.push_str("</td></tr></tbody></table>");
 
 	if mso_width.is_some() {
@@ -271,6 +293,7 @@ fn write_container(el: &Element, rules: &[MediaRule], out: &mut String) {
 fn write_section(el: &Element, rules: &[MediaRule], out: &mut String) {
 	let (styles, compiled) = merged_styles(el);
 	let (mut table_style, td_style) = styles.split_padding();
+
 	if table_style.contains("border-radius") {
 		table_style.set_default("border-collapse", "separate");
 		table_style.set_default("border-spacing", "0");
@@ -281,9 +304,11 @@ fn write_section(el: &Element, rules: &[MediaRule], out: &mut String) {
 	out.push_str("><tbody><tr><td");
 	write_attrs(&[], &compiled.td_classes, &td_style, out);
 	out.push('>');
+
 	for child in &el.children {
 		write_node(child, rules, out);
 	}
+
 	out.push_str("</td></tr></tbody></table>");
 }
 
@@ -328,9 +353,11 @@ fn write_button(el: &Element, rules: &[MediaRule], out: &mut String) {
 		r#"<span style="max-width:100%;display:inline-block;line-height:120%;mso-padding-alt:0px;mso-text-raise:{}px">"#,
 		format_number(pb_raise),
 	);
+
 	for child in &el.children {
 		write_node(child, rules, out);
 	}
+
 	out.push_str("</span>");
 
 	let _ = write!(
@@ -348,12 +375,16 @@ fn compute_mso_spacing(expected_px: f64) -> (f64, usize) {
 	if expected_px <= 0.0 {
 		return (0.0, 0);
 	}
+
 	let mut spaces: usize = 1;
+
 	loop {
 		let width = expected_px / (spaces as f64) / 2.0;
+
 		if width <= MAX_MSO_FONT_WIDTH {
 			return (width, spaces);
 		}
+
 		spaces += 1;
 	}
 }
@@ -368,6 +399,7 @@ fn write_normal_element(el: &Element, rules: &[MediaRule], out: &mut String) {
 	if is_text {
 		styles.set_default("font-size", "14px");
 		styles.set_default("line-height", "24px");
+
 		if !styles.contains("margin") {
 			styles.set_default("margin-top", "16px");
 			styles.set_default("margin-bottom", "16px");
@@ -395,21 +427,26 @@ fn write_normal_element(el: &Element, rules: &[MediaRule], out: &mut String) {
 
 	if el.void {
 		out.push_str(" />");
+
 		return;
 	}
 
 	out.push('>');
+
 	if is_row {
 		out.push_str(r#"<tbody style="width:100%"><tr style="width:100%">"#);
+
 		for child in &el.children {
 			write_node(child, rules, out);
 		}
+
 		out.push_str("</tr></tbody>");
 	} else {
 		for child in &el.children {
 			write_node(child, rules, out);
 		}
 	}
+
 	let _ = write!(out, "</{}>", el.tag);
 }
 
@@ -422,10 +459,12 @@ fn write_attrs(
 	for (name, value) in attrs {
 		let _ = write!(out, r#" {name}="{}""#, escape_attr(value));
 	}
+
 	if !classes.is_empty() {
 		let joined = classes.join(" ");
 		let _ = write!(out, r#" class="{}""#, escape_attr(&joined));
 	}
+
 	if !styles.is_empty() {
 		let css = styles.to_css();
 		let _ = write!(out, r#" style="{}""#, escape_attr(&css));
@@ -436,19 +475,24 @@ fn prettify_html(html: &str) -> String {
 	let mut out = String::with_capacity(html.len() + 256);
 	let mut depth: usize = 0;
 	let mut chars = html.chars().peekable();
+
 	while let Some(ch) = chars.next() {
 		if ch == '<' {
 			let mut tag = String::from("<");
+
 			for inner in chars.by_ref() {
 				tag.push(inner);
+
 				if inner == '>' {
 					break;
 				}
 			}
+
 			let is_closing = tag.starts_with("</");
 			let is_self_closing =
 				tag.ends_with("/>") || tag.starts_with("<!") || tag.starts_with("<?");
 			let is_inline = is_inline_tag(&tag);
+
 			if is_closing && !is_inline {
 				depth = depth.saturating_sub(1);
 				push_indent(&mut out, depth);
@@ -456,6 +500,7 @@ fn prettify_html(html: &str) -> String {
 			} else if !is_inline {
 				push_indent(&mut out, depth);
 				out.push_str(&tag);
+
 				if !is_self_closing {
 					depth += 1;
 				}
@@ -466,6 +511,7 @@ fn prettify_html(html: &str) -> String {
 			out.push(ch);
 		}
 	}
+
 	out.trim().to_owned()
 }
 
@@ -473,6 +519,7 @@ fn push_indent(out: &mut String, depth: usize) {
 	if !out.is_empty() && !out.ends_with('\n') {
 		out.push('\n');
 	}
+
 	for _ in 0..depth {
 		out.push_str("  ");
 	}

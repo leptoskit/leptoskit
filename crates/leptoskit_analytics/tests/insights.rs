@@ -218,6 +218,7 @@ async fn a_trend_counts_its_buckets_fills_gaps_and_compares() {
 	assert_eq!(series.total, 4.0);
 	// The previous period, four days earlier, held nothing.
 	assert_eq!(trends.previous.len(), 1);
+
 	assert!(
 		trends.previous[0]
 			.buckets
@@ -316,10 +317,12 @@ async fn a_funnel_counts_order_windows_and_time_to_convert() {
 			test_accounts: None,
 		})
 	};
+
 	let fold = |answer: Answer| match answer.result {
 		QueryResult::Funnels(funnels) => funnels,
 		other => panic!("expected funnels, got {}", other.kind()),
 	};
+
 	let ordered = fold(
 		harness
 			.as_app(query::Run {
@@ -333,6 +336,7 @@ async fn a_funnel_counts_order_windows_and_time_to_convert() {
 	assert_eq!(ordered.steps[0].name, "$pageview");
 	assert_eq!(ordered.steps[2].drop_off, 1);
 	assert_eq!(ordered.overall_conversion, 0.25);
+
 	assert_eq!(ordered.median_seconds_to_convert, Some(2.0 * 86_400.0));
 
 	let unordered = fold(
@@ -424,10 +428,12 @@ async fn retention_builds_the_cohort_grid() {
 			test_accounts: None,
 		})
 	};
+
 	let fold = |answer: Answer| match answer.result {
 		QueryResult::Retention(retention) => retention,
 		other => panic!("expected retention, got {}", other.kind()),
 	};
+
 	let first_time = fold(
 		harness
 			.as_app(query::Run {
@@ -440,6 +446,7 @@ async fn retention_builds_the_cohort_grid() {
 	// One cohort per day of the range; only day zero's has anyone in it,
 	// and each later cohort is followed only as far as the range reaches.
 	assert_eq!(first_time.cohorts.len(), 4);
+
 	assert_eq!(
 		first_time
 			.cohorts
@@ -667,6 +674,7 @@ async fn the_web_overview_counts_sessions_with_deltas_and_tables() {
 		web.avg_session_duration_seconds.value, 3_600.0,
 		"ada's two hours and grace's nothing average an hour"
 	);
+
 	assert_eq!(web.sessions.previous, Some(1.0));
 	assert_eq!(web.sessions.delta, Some(1.0));
 
@@ -713,6 +721,7 @@ async fn the_web_overview_counts_sessions_with_deltas_and_tables() {
 async fn the_events_list_paginates_on_a_cursor() {
 	let harness = Harness::start().await;
 	let mut events = Vec::new();
+
 	for index in 0..5 {
 		events.push(event(
 			"note",
@@ -721,6 +730,7 @@ async fn the_events_list_paginates_on_a_cursor() {
 			&json!({ "n": index }),
 		));
 	}
+
 	harness.store(events).await;
 	let page = |cursor: Option<EventsCursor>| {
 		Query::Events(EventsQuery {
@@ -734,6 +744,7 @@ async fn the_events_list_paginates_on_a_cursor() {
 	};
 	let mut seen = Vec::new();
 	let mut cursor = None;
+
 	for _ in 0..4 {
 		let answer = harness
 			.as_app(query::Run {
@@ -745,6 +756,7 @@ async fn the_events_list_paginates_on_a_cursor() {
 			panic!("expected events");
 		};
 		assert_eq!(page.events.len(), 2.min(5 - seen.len()));
+
 		for row in &page.events {
 			assert!(
 				row.person_id.is_none(),
@@ -752,11 +764,14 @@ async fn the_events_list_paginates_on_a_cursor() {
 			);
 			seen.push(row.properties["n"].as_u64().expect("the index"));
 		}
+
 		cursor = page.next;
+
 		if cursor.is_none() {
 			break;
 		}
 	}
+
 	assert_eq!(seen, [4, 3, 2, 1, 0], "newest first, three pages");
 }
 
@@ -1017,6 +1032,7 @@ async fn a_run_reads_the_tick_so_watchers_rerun() {
 		.expect("the trend runs in process");
 	let reads = cx.into_reads();
 	let tables: Vec<String> = reads.iter().map(|read| read.table.to_string()).collect();
+
 	assert!(
 		tables.iter().any(|table| table == "ingest_ticks"),
 		"the run reads the tick, so the live layer re-runs it: {tables:?}"
@@ -1125,6 +1141,7 @@ async fn the_tail_holds_what_the_writer_stored() {
 	assert!(!missed);
 	assert_eq!(events[0].name, "note");
 	assert_eq!(events[0].properties["n"], 1);
+
 	assert!(events[0].timestamp.starts_with("2026-11-09T09:00"));
 }
 
@@ -1190,6 +1207,7 @@ async fn postgres_runs_the_same_queries() {
 		.iter()
 		.map(|count| count.name.clone())
 		.collect();
+
 	assert_eq!(names, ["/", "/pricing"]);
 }
 

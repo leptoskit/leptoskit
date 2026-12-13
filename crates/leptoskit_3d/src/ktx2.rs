@@ -255,11 +255,13 @@ impl Ktx2Image {
 		if bytes.len() > MAX_KTX2_BYTES {
 			return Err(Ktx2Error::Limit("KTX2 payload exceeds 64 MiB"));
 		}
+
 		if bytes.len() < 80 {
 			return Err(Ktx2Error::Malformed(
 				"file shorter than 80-byte KTX2 header",
 			));
 		}
+
 		if bytes[..12] != KTX2_MAGIC {
 			return Err(Ktx2Error::Malformed("invalid KTX2 magic header"));
 		}
@@ -279,21 +281,25 @@ impl Ktx2Image {
 		let layer_count = u32_at(32);
 		let face_count = u32_at(36);
 		let level_count = u32_at(40).max(1);
+
 		let supercompression = u32_at(44);
 
 		let format = Ktx2Format::from_vk_format(vk_format).ok_or(Ktx2Error::Unsupported(
 			"unsupported vkFormat (BasisU universal requires pre-transcoded BCn/ETC2/ASTC/RGBA)",
 		))?;
+
 		if supercompression != 0 {
 			return Err(Ktx2Error::Unsupported(
 				"supercompressed KTX2 (Zstd/BasisLZ) is not supported without pre-transcoding",
 			));
 		}
+
 		if pixel_depth > 1 || layer_count > 1 || face_count > 1 {
 			return Err(Ktx2Error::Unsupported(
 				"only 2D single-layer single-face KTX2 textures are supported",
 			));
 		}
+
 		if pixel_width == 0
 			|| pixel_height == 0
 			|| pixel_width > MAX_KTX2_DIMENSION
@@ -301,6 +307,7 @@ impl Ktx2Image {
 		{
 			return Err(Ktx2Error::Limit("KTX2 texture dimensions out of bounds"));
 		}
+
 		if level_count > MAX_KTX2_MIPS {
 			return Err(Ktx2Error::Limit("KTX2 mip count exceeds 15"));
 		}
@@ -308,6 +315,7 @@ impl Ktx2Image {
 		let index_end = 80_usize
 			.checked_add((level_count as usize) * 24)
 			.ok_or(Ktx2Error::Malformed("level index overflow"))?;
+
 		if index_end > bytes.len() {
 			return Err(Ktx2Error::Malformed("truncated KTX2 level index"));
 		}
@@ -322,10 +330,13 @@ impl Ktx2Image {
 			let end = byte_offset
 				.checked_add(byte_length)
 				.ok_or(Ktx2Error::Malformed("KTX2 level offset overflow"))?;
+
 			if end > bytes.len() {
 				return Err(Ktx2Error::Malformed("KTX2 mip data runs past end of file"));
 			}
+
 			let mip_w = (pixel_width >> mip).max(1);
+
 			let mip_h = (pixel_height >> mip).max(1);
 			let blocks_x = mip_w.div_ceil(bw);
 			let blocks_y = mip_h.div_ceil(bh);
@@ -333,11 +344,13 @@ impl Ktx2Image {
 				.checked_mul(blocks_y as usize)
 				.and_then(|n| n.checked_mul(bpb as usize))
 				.ok_or(Ktx2Error::Limit("mip byte count overflow"))?;
+
 			if byte_length < expected_bytes {
 				return Err(Ktx2Error::Malformed(
 					"KTX2 mip payload shorter than expected block size",
 				));
 			}
+
 			levels.push(Ktx2Level {
 				width: mip_w,
 				height: mip_h,
@@ -361,6 +374,7 @@ impl Ktx2Image {
 		let header_and_index = 80 + (level_count as usize) * 24;
 		let mut data_offset = header_and_index.next_multiple_of(16);
 		let mut offsets = Vec::with_capacity(mip_payloads.len());
+
 		for payload in mip_payloads {
 			offsets.push((data_offset as u64, payload.len() as u64));
 			data_offset = (data_offset + payload.len()).next_multiple_of(16);
@@ -374,6 +388,7 @@ impl Ktx2Image {
 		out.extend_from_slice(&height.to_le_bytes());
 		out.extend_from_slice(&0_u32.to_le_bytes()); // pixelDepth
 		out.extend_from_slice(&0_u32.to_le_bytes()); // layerCount
+
 		out.extend_from_slice(&1_u32.to_le_bytes()); // faceCount
 		out.extend_from_slice(&level_count.to_le_bytes());
 		out.extend_from_slice(&0_u32.to_le_bytes()); // supercompressionScheme = None
@@ -391,6 +406,7 @@ impl Ktx2Image {
 			out.resize(target_off, 0);
 			out.extend_from_slice(payload);
 		}
+
 		out
 	}
 
@@ -407,6 +423,7 @@ impl Ktx2Image {
 		if !self.format.is_supported_by(caps) {
 			return None;
 		}
+
 		let (bw, bh, bpb) = self.format.block_info();
 		// For block-compressed textures, wgpu requires physical size rounded up to block multiples.
 		let tex_w = self.width.next_multiple_of(bw);

@@ -269,6 +269,7 @@ impl RenderGraph {
 					reverse_edges[idx].push(writer);
 				}
 			}
+
 			for &write in &pass.writes {
 				if let Some(prev_writer) = last_writer[write.0 as usize]
 					&& prev_writer != idx
@@ -280,6 +281,7 @@ impl RenderGraph {
 				last_writer[write.0 as usize] = Some(idx);
 			}
 		}
+
 		(edges, reverse_edges)
 	}
 
@@ -291,16 +293,19 @@ impl RenderGraph {
 		let pass_count = self.passes.len();
 		let mut live = vec![false; pass_count];
 		let mut queue = VecDeque::new();
+
 		for (idx, pass) in self.passes.iter().enumerate() {
 			let writes_export = pass
 				.writes
 				.iter()
 				.any(|res| self.resources[res.0 as usize].exported);
+
 			if pass.has_side_effects || writes_export {
 				live[idx] = true;
 				queue.push_back(idx);
 			}
 		}
+
 		while let Some(node) = queue.pop_front() {
 			for &dep in &reverse_edges[node] {
 				if !live[dep] {
@@ -311,30 +316,39 @@ impl RenderGraph {
 		}
 
 		let mut live_indegree = vec![0_usize; pass_count];
+
 		for (u, outs) in edges.iter().enumerate() {
 			if !live[u] {
 				continue;
 			}
+
 			for &v in outs {
 				if live[v] {
 					live_indegree[v] += 1;
 				}
 			}
 		}
+
 		let mut ready = VecDeque::new();
+
 		for (idx, &is_live) in live.iter().enumerate() {
 			if is_live && live_indegree[idx] == 0 {
 				ready.push_back(idx);
 			}
 		}
+
 		let mut execution_order = Vec::new();
+
 		while let Some(u) = ready.pop_front() {
 			execution_order.push(u);
+
 			for &v in &edges[u] {
 				if !live[v] {
 					continue;
 				}
+
 				live_indegree[v] -= 1;
+
 				if live_indegree[v] == 0 {
 					ready.push_back(v);
 				}
@@ -342,12 +356,15 @@ impl RenderGraph {
 		}
 
 		let live_count = live.iter().filter(|&&x| x).count();
+
 		if execution_order.len() != live_count {
 			let culprit = (0..pass_count)
 				.find(|&i| live[i] && live_indegree[i] > 0)
 				.map_or_else(|| "unknown".to_string(), |i| self.passes[i].name.clone());
+
 			return Err(GraphError::Cycle(culprit));
 		}
+
 		Ok((execution_order, live_count))
 	}
 
@@ -357,10 +374,13 @@ impl RenderGraph {
 		res_count: usize,
 	) -> (HashMap<ResourceId, usize>, Vec<TransientTextureDesc>) {
 		let mut lifetimes: Vec<Option<(usize, usize)>> = vec![None; res_count];
+
 		for (step, &pass_idx) in execution_order.iter().enumerate() {
 			let pass = &self.passes[pass_idx];
+
 			for &res in pass.reads.iter().chain(pass.writes.iter()) {
 				let entry = &mut lifetimes[res.0 as usize];
+
 				match entry {
 					Some((first, last)) => {
 						*first = (*first).min(step);
@@ -402,9 +422,11 @@ impl RenderGraph {
 			} else {
 				let slot = physical_slots.len();
 				physical_slots.push(decl.desc);
+
 				slot_last_use.push(if decl.exported { usize::MAX } else { end });
 				slot
 			};
+
 			resource_slots.insert(res_id, slot);
 		}
 
@@ -467,11 +489,13 @@ impl TransientTexturePool {
 					usage: desc.usage,
 					view_formats: &[],
 				});
+
 				let dimension = if desc.array_layers > 1 {
 					Some(wgpu::TextureViewDimension::D2Array)
 				} else {
 					Some(wgpu::TextureViewDimension::D2)
 				};
+
 				let view = texture.create_view(&wgpu::TextureViewDescriptor {
 					dimension,
 					..wgpu::TextureViewDescriptor::default()
@@ -493,13 +517,16 @@ impl TransientTexturePool {
 			let current = self.frame;
 			let mut remap = vec![usize::MAX; self.textures.len()];
 			let mut kept = Vec::with_capacity(self.textures.len());
+
 			for (old_idx, entry) in self.textures.drain(..).enumerate() {
 				if current.saturating_sub(entry.last_used_frame) <= 60 {
 					remap[old_idx] = kept.len();
 					kept.push(entry);
 				}
 			}
+
 			self.textures = kept;
+
 			for pool_idx in &mut slot_to_pool {
 				*pool_idx = remap[*pool_idx];
 			}
@@ -581,6 +608,7 @@ impl GpuTimestampProfiler {
 		if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
 			return None;
 		}
+
 		let max_passes = Self::MAX_PASSES;
 		let query_count = max_passes * 2;
 		let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
@@ -601,6 +629,7 @@ impl GpuTimestampProfiler {
 			usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
 			mapped_at_creation: false,
 		});
+
 		Some(Self {
 			query_set,
 			resolve_buffer,
@@ -622,9 +651,11 @@ impl GpuTimestampProfiler {
 		name: impl Into<String>,
 	) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
 		let slot = self.recorded.len() as u32;
+
 		if slot >= self.max_passes {
 			return None;
 		}
+
 		self.recorded.push((name.into(), PassKind::Render, slot));
 		Some(wgpu::RenderPassTimestampWrites {
 			query_set: &self.query_set,
@@ -639,9 +670,11 @@ impl GpuTimestampProfiler {
 		name: impl Into<String>,
 	) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
 		let slot = self.recorded.len() as u32;
+
 		if slot >= self.max_passes {
 			return None;
 		}
+
 		self.recorded.push((name.into(), PassKind::Compute, slot));
 		Some(wgpu::ComputePassTimestampWrites {
 			query_set: &self.query_set,
@@ -655,6 +688,7 @@ impl GpuTimestampProfiler {
 		if self.recorded.is_empty() {
 			return;
 		}
+
 		let count = (self.recorded.len() as u32) * 2;
 		encoder.resolve_query_set(&self.query_set, 0..count, &self.resolve_buffer, 0);
 		encoder.copy_buffer_to_buffer(
@@ -672,6 +706,7 @@ impl GpuTimestampProfiler {
 		if self.recorded.is_empty() {
 			return Vec::new();
 		}
+
 		let byte_len = (self.recorded.len() * 2 * 8) as u64;
 		let (tx, rx) = std::sync::mpsc::channel();
 		self.readback_buffer
@@ -679,15 +714,19 @@ impl GpuTimestampProfiler {
 				let _ = tx.send(res);
 			});
 		let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
 		if rx.recv().ok().and_then(Result::ok).is_none() {
 			return Vec::new();
 		}
+
 		let Ok(mapped) = self.readback_buffer.get_mapped_range(0..byte_len) else {
 			self.readback_buffer.unmap();
+
 			return Vec::new();
 		};
 		let period_ms = f64::from(self.timestamp_period_ns) * 1.0e-6;
 		let mut timings = Vec::with_capacity(self.recorded.len());
+
 		for (name, kind, slot) in &self.recorded {
 			let base = (*slot as usize) * 16;
 			let start = u64::from_le_bytes(mapped[base..base + 8].try_into().unwrap_or([0; 8]));
@@ -699,6 +738,7 @@ impl GpuTimestampProfiler {
 				duration_ms: ticks as f64 * period_ms,
 			});
 		}
+
 		drop(mapped);
 		self.readback_buffer.unmap();
 		timings

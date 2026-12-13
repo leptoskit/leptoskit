@@ -317,12 +317,15 @@ fn app_with_services() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 /// apply would read it.
 fn as_yaml(objects: &[Object]) -> String {
 	let mut out = String::new();
+
 	for (index, object) in objects.iter().enumerate() {
 		if index > 0 {
 			out.push_str("---\n");
 		}
+
 		out.push_str(&object.to_yaml().expect("the fixture serializes"));
 	}
+
 	out
 }
 
@@ -375,6 +378,7 @@ fn one_xs_app_has_room_for_its_rolling_surge() {
 		.expect("quota");
 	assert_eq!(quota["pods"].0, "2");
 	assert_eq!(quota["limits.cpu"].0, "1000m");
+
 	assert_eq!(quota["limits.memory"].0, "256Mi");
 	let deployment = objects
 		.iter()
@@ -429,6 +433,7 @@ fn the_refusals() {
 	// Sleep on a cluster without the HTTP add-on.
 	cluster.keda_http = None;
 	let error = manifests(&spec, &cluster, &secrets).expect_err("no add-on");
+
 	assert!(matches!(error, ManifestError::SleepWithoutScaler { ref process } if process == "app"));
 	assert!(error.to_string().contains("cannot sleep"), "{}", error);
 
@@ -582,6 +587,7 @@ fn every_spec_builds_the_same_manifests_the_same_way() {
 		);
 
 		let namespace = spec.environment.namespace();
+
 		for object in &first {
 			if object.kind() == "Namespace" {
 				assert_eq!(object.name(), Some(namespace.as_str()), "{name}");
@@ -595,7 +601,9 @@ fn every_spec_builds_the_same_manifests_the_same_way() {
 				);
 			}
 		}
+
 		assert!(pods_are_hardened(&first), "{name}: a pod is not hardened");
+
 		assert_secrets_stay_in_data(&first, &values, &secrets, &name);
 	}
 }
@@ -645,14 +653,17 @@ fn assert_secrets_stay_in_data(
 	name: &str,
 ) {
 	let printed = format!("{secrets:?}");
+
 	for value in values {
 		assert!(
 			!printed.contains(value.as_str()),
 			"{name}: Debug prints a value"
 		);
 	}
+
 	for object in objects {
 		let yaml = as_yaml(std::slice::from_ref(object));
+
 		for value in values {
 			assert!(
 				!yaml.contains(value.as_str()),
@@ -660,8 +671,10 @@ fn assert_secrets_stay_in_data(
 				object.kind()
 			);
 		}
+
 		if let Object::Secret(secret) = object {
 			let data = secret.data.as_ref().expect("the secret has data");
+
 			for value in values {
 				assert!(
 					data.values()
@@ -693,6 +706,7 @@ fn the_sleeper_wakes_on_its_routes() {
 		Some("app")
 	);
 	assert_eq!(trigger.kind, "external-push");
+
 	let route = objects
 		.iter()
 		.find_map(|object| match object {
@@ -783,6 +797,7 @@ fn secret_changes_only_roll_processes_that_use_them() {
 		"changed-secret".to_owned(),
 	)]));
 	let after = build(&spec, &cluster, &changed);
+
 	for name in ["app", "search", "files"] {
 		let template = |objects: &[Object]| {
 			objects
@@ -797,6 +812,7 @@ fn secret_changes_only_roll_processes_that_use_them() {
 				})
 				.unwrap()
 		};
+
 		assert_eq!(template(&before) == template(&after), name != "search");
 	}
 }
@@ -806,6 +822,7 @@ fn platform_defaults_validate_and_use_the_controller_certificate() {
 	let profile = ClusterProfile::platform_defaults();
 	profile.validate().unwrap();
 	let (spec, _, secrets) = minimal_sleeping_app();
+
 	for object in build(&spec, &profile, &secrets) {
 		if let Object::Ingress(ingress) = object {
 			let spec = ingress.spec.unwrap();
@@ -813,6 +830,7 @@ fn platform_defaults_validate_and_use_the_controller_certificate() {
 			assert_eq!(spec.tls.unwrap()[0].secret_name, None);
 		}
 	}
+
 	assert!(ClusterProfile::default().validate().is_err());
 	let mut invalid = profile;
 	invalid.keda_http.as_mut().unwrap().interceptor_port = 0;
@@ -838,6 +856,7 @@ fn edge_terminated_custom_domains_skip_cert_manager_issuer() {
 		})
 		.expect("ingress present");
 	assert!(ingress.metadata.annotations.is_none());
+
 	let tls = ingress.spec.as_ref().unwrap().tls.as_ref().unwrap();
 	assert_eq!(tls[0].secret_name, None);
 	assert_eq!(
@@ -913,6 +932,7 @@ fn tenant_placement_tmp_limit_and_profile_json_round_trip() {
 		"kube-system",
 		"leptoskit-cloud-worker",
 	);
+
 	assert_eq!(
 		vap.metadata.name.as_deref(),
 		Some("leptoskit-cloud-worker-scope")
@@ -1033,6 +1053,7 @@ fn a_route_to_a_platform_service_crosses_one_bridge() {
 			Object::Ingress(ingress) if ingress.metadata.name.as_deref() == Some(&hostname) => {
 				Some(ingress)
 			}
+
 			_ => None,
 		})
 		.expect("the hostname's Ingress");
@@ -1156,6 +1177,7 @@ fn the_manifests_pass_kubectl_dry_run() {
 		to_yaml_of(minimal_sleeping_app()),
 		to_yaml_of(app_with_services()),
 	];
+
 	for yaml in cases {
 		let mut child = Command::new("kubectl")
 			.args(["apply", "--dry-run=client", "-f", "-"])
@@ -1171,6 +1193,7 @@ fn the_manifests_pass_kubectl_dry_run() {
 			.write_all(yaml.as_bytes())
 			.expect("kubectl reads stdin");
 		let result = child.wait_with_output().expect("kubectl finishes");
+
 		assert!(
 			result.status.success(),
 			"kubectl refused the manifests:\n{}",
@@ -1285,6 +1308,7 @@ fn shared_database_policy_opens_distinct_pooler_port() {
 	let ports = value["spec"]["egress"][0]["ports"].as_array().unwrap();
 	assert_eq!(ports.len(), 2);
 	assert_eq!(ports[0]["port"], 5432);
+
 	assert_eq!(ports[1]["port"], 6432);
 }
 
@@ -1302,6 +1326,7 @@ fn uploaded_assets_redirect_only_this_releases_hosts_to_the_immutable_directory(
 			})
 			.collect::<Vec<_>>()
 	};
+
 	assert!(render(&release).is_empty());
 	let directory = format!("shared/assets/{}", &DIGEST[7..]);
 	release.web_assets = Some(leptoskit_cloud_runtime::spec::WebAssetRoute {
@@ -1310,10 +1335,12 @@ fn uploaded_assets_redirect_only_this_releases_hosts_to_the_immutable_directory(
 	});
 	let resources = render(&release);
 	assert_eq!(resources.len(), 3);
+
 	assert_eq!(
 		resources[0].spec["redirectRegex"]["replacement"],
 		format!("https://assets.example.com/{directory}/${{1}}")
 	);
+
 	for route in &resources[1..] {
 		assert_eq!(
 			route.spec["routes"][0]["match"],

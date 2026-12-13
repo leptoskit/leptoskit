@@ -64,9 +64,11 @@ impl ThemeOverrides {
 	#[must_use]
 	pub fn color(mut self, name: impl AsRef<str>, color: Color) -> Self {
 		let key = normalize_name(name.as_ref());
+
 		if is_valid_css_var_name(&key) {
 			self.colors.insert(key.into_string(), color);
 		}
+
 		self
 	}
 
@@ -74,11 +76,13 @@ impl ThemeOverrides {
 	#[must_use]
 	pub fn semantic_color(mut self, name: impl AsRef<str>, light: Color, dark: Color) -> Self {
 		let key = normalize_name(name.as_ref());
+
 		if is_valid_css_var_name(&key) {
 			let key = key.into_string();
 			self.dark_colors.insert(key.clone(), dark);
 			self.colors.insert(key, light);
 		}
+
 		self
 	}
 
@@ -86,9 +90,11 @@ impl ThemeOverrides {
 	#[must_use]
 	pub fn length(mut self, name: impl AsRef<str>, length: ThemeLength) -> Self {
 		let key = normalize_name(name.as_ref());
+
 		if is_valid_css_var_name(&key) {
 			self.lengths.insert(key.into_string(), length);
 		}
+
 		self
 	}
 
@@ -104,26 +110,32 @@ impl ThemeOverrides {
 	#[must_use]
 	pub fn to_css_vars(&self) -> BTreeMap<String, String> {
 		let mut vars = BTreeMap::new();
+
 		for (name, &light) in &self.colors {
 			if !is_valid_css_var_name(name) {
 				continue;
 			}
+
 			let value = match self.dark_colors.get(name) {
 				Some(&dark) => format!("light-dark(#{:08x},#{:08x})", light.0, dark.0),
 				None => format!("#{:08x}", light.0),
 			};
+
 			vars.insert(name.clone(), value);
 		}
+
 		for (name, &dark) in &self.dark_colors {
 			if !self.colors.contains_key(name) && is_valid_css_var_name(name) {
 				vars.insert(name.clone(), format!("#{:08x}", dark.0));
 			}
 		}
+
 		for (name, &length) in &self.lengths {
 			if is_valid_css_var_name(name) {
 				vars.insert(name.clone(), length.css());
 			}
 		}
+
 		vars
 	}
 
@@ -131,11 +143,14 @@ impl ThemeOverrides {
 	#[must_use]
 	pub fn from_css_vars(vars: &BTreeMap<String, String>) -> Self {
 		let mut out = Self::new();
+
 		for (name, value) in vars {
 			if !is_valid_css_var_name(name) || !is_valid_css_var_value(value) {
 				continue;
 			}
+
 			let trimmed = value.trim();
+
 			if let Some(inner) = trimmed
 				.strip_prefix("light-dark(")
 				.and_then(|s| s.strip_suffix(')'))
@@ -147,12 +162,14 @@ impl ThemeOverrides {
 				out.dark_colors.insert(name.clone(), dark);
 				continue;
 			}
+
 			if let Ok(color) = parse_theme_color(trimmed) {
 				out.colors.insert(name.clone(), color);
 			} else if let Ok(length) = ThemeLength::parse(trimmed) {
 				out.lengths.insert(name.clone(), length);
 			}
 		}
+
 		out
 	}
 }
@@ -173,6 +190,7 @@ pub fn is_valid_css_var_name(name: &str) -> bool {
 #[must_use]
 pub fn is_valid_css_var_value(value: &str) -> bool {
 	let trimmed = value.trim();
+
 	if trimmed.is_empty()
 		|| trimmed.chars().any(|ch| {
 			ch.is_control() || matches!(ch, ';' | '{' | '}' | '<' | '>' | '"' | '\'' | '\\')
@@ -330,6 +348,7 @@ impl Theme {
 		if overrides.is_empty() {
 			return f();
 		}
+
 		SCOPES.with(|scopes| scopes.borrow_mut().push(overrides));
 		let _guard = ScopeGuard;
 		f()
@@ -356,15 +375,19 @@ impl Theme {
 					return Some(color);
 				}
 			}
+
 			None
 		});
+
 		if scoped.is_some() {
 			return scoped;
 		}
+
 		if dark {
 			if let Some(color) = DARK_COLORS.with(|colors| colors.borrow().get(&name).copied()) {
 				return Some(color);
 			}
+
 			if let Some(color) = GLOBAL
 				.read()
 				.unwrap_or_else(PoisonError::into_inner)
@@ -375,6 +398,7 @@ impl Theme {
 				return Some(color);
 			}
 		}
+
 		COLORS
 			.with(|colors| colors.borrow().get(&name).copied())
 			.or_else(|| {
@@ -404,11 +428,14 @@ impl Theme {
 					return Some(length);
 				}
 			}
+
 			None
 		});
+
 		if scoped.is_some() {
 			return scoped;
 		}
+
 		LENGTHS
 			.with(|lengths| lengths.borrow().get(&name).copied())
 			.or_else(|| {
@@ -450,9 +477,11 @@ impl Theme {
 	/// [`super::Tailwind::parse`] when styled by an app-supplied stylesheet.
 	pub fn allow_class(pattern: impl AsRef<str>) {
 		let pattern = pattern.as_ref().trim();
+
 		if pattern.is_empty() {
 			return;
 		}
+
 		ALLOWED_CLASSES.with(|allowed| {
 			let mut allowed = allowed.borrow_mut();
 			if !allowed.iter().any(|existing| existing.as_ref() == pattern) {
@@ -581,16 +610,22 @@ impl Theme {
 		let (parsed_colors, parsed_lengths) = parse_maps(colors, lengths)?;
 		let mut global = GLOBAL.write().unwrap_or_else(PoisonError::into_inner);
 		global.colors.clear();
+
 		for (name, color) in parsed_colors {
 			global.colors.insert(normalize_name(name), color);
 		}
+
 		global.lengths.clear();
+
 		for (name, length) in parsed_lengths {
 			global.lengths.insert(normalize_name(name), length);
 		}
+
 		global.allowed_classes.clear();
+
 		for pattern in allow_classes {
 			let pattern = pattern.trim();
+
 			if !pattern.is_empty()
 				&& !global
 					.allowed_classes
@@ -600,6 +635,7 @@ impl Theme {
 				global.allowed_classes.push(pattern.into());
 			}
 		}
+
 		global.allow_unknown_classes = allow_unknown_classes;
 		drop(global);
 		bump_generation();
@@ -725,6 +761,7 @@ fn write_css_token(
 	length: Option<ThemeLength>,
 ) {
 	use std::fmt::Write as _;
+
 	match (light, dark) {
 		(Some(light), Some(dark)) => {
 			let _ = write!(css, "{name}:light-dark(#{:08x},#{:08x});", light.0, dark.0);
@@ -823,7 +860,9 @@ pub(super) fn parse_rgb_color(value: &str) -> Result<Color, String> {
 				"invalid rgb/rgba color `{value}`: do not mix `,` and `/`"
 			));
 		}
+
 		let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+
 		match parts.as_slice() {
 			[r, g, b] => ([*r, *g, *b], None),
 			[r, g, b, a] => ([*r, *g, *b], Some(*a)),
@@ -837,11 +876,14 @@ pub(super) fn parse_rgb_color(value: &str) -> Result<Color, String> {
 		if alpha_part.contains('/') {
 			return Err(format!("invalid rgb/rgba color `{value}`: extra `/`"));
 		}
+
 		let parts: Vec<&str> = rgb_part.split_whitespace().collect();
 		let alpha_part = alpha_part.trim();
+
 		if alpha_part.is_empty() {
 			return Err(format!("invalid rgb/rgba color `{value}`: missing alpha"));
 		}
+
 		match parts.as_slice() {
 			[r, g, b] => ([*r, *g, *b], Some(alpha_part)),
 			_ => {
@@ -852,6 +894,7 @@ pub(super) fn parse_rgb_color(value: &str) -> Result<Color, String> {
 		}
 	} else {
 		let parts: Vec<&str> = inner.split_whitespace().collect();
+
 		match parts.as_slice() {
 			[r, g, b] => ([*r, *g, *b], None),
 			_ => {
@@ -865,6 +908,7 @@ pub(super) fn parse_rgb_color(value: &str) -> Result<Color, String> {
 	let r = parse_rgb_channel(channels[0], value)?;
 	let g = parse_rgb_channel(channels[1], value)?;
 	let b = parse_rgb_channel(channels[2], value)?;
+
 	let a = match alpha {
 		None => 255,
 		Some(alpha) => parse_rgb_alpha(alpha, value)?,
@@ -878,11 +922,13 @@ fn parse_rgb_channel(token: &str, whole: &str) -> Result<u8, String> {
 		let value: f32 = percent
 			.parse()
 			.map_err(|_| format!("invalid channel `{token}` in `{whole}`"))?;
+
 		if !value.is_finite() || !(0.0..=100.0).contains(&value) {
 			return Err(format!(
 				"channel `{token}` in `{whole}` must be between 0% and 100%"
 			));
 		}
+
 		#[expect(
 			clippy::cast_possible_truncation,
 			clippy::cast_sign_loss,
@@ -894,11 +940,13 @@ fn parse_rgb_channel(token: &str, whole: &str) -> Result<u8, String> {
 	let value: f32 = token
 		.parse()
 		.map_err(|_| format!("invalid channel `{token}` in `{whole}`"))?;
+
 	if !value.is_finite() || !(0.0..=255.0).contains(&value) {
 		return Err(format!(
 			"channel `{token}` in `{whole}` must be between 0 and 255"
 		));
 	}
+
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
@@ -912,23 +960,28 @@ fn parse_rgb_alpha(token: &str, whole: &str) -> Result<u8, String> {
 		let value: f32 = percent
 			.parse()
 			.map_err(|_| format!("invalid alpha `{token}` in `{whole}`"))?;
+
 		if !value.is_finite() || !(0.0..=100.0).contains(&value) {
 			return Err(format!(
 				"alpha `{token}` in `{whole}` must be between 0% and 100%"
 			));
 		}
+
 		value / 100.0
 	} else {
 		let value: f32 = token
 			.parse()
 			.map_err(|_| format!("invalid alpha `{token}` in `{whole}`"))?;
+
 		if !value.is_finite() || !(0.0..=1.0).contains(&value) {
 			return Err(format!(
 				"alpha `{token}` in `{whole}` must be between 0 and 1"
 			));
 		}
+
 		value
 	};
+
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,

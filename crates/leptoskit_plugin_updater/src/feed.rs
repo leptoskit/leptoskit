@@ -142,11 +142,13 @@ impl SemVer {
 	pub fn parse(input: &str) -> Result<Self, Error> {
 		let trimmed = input.trim().strip_prefix('v').unwrap_or(input.trim());
 		let without_build = trimmed.split('+').next().unwrap_or(trimmed);
+
 		let (core, pre) = match without_build.split_once('-') {
 			Some((c, p)) if !p.is_empty() => (c, Some(p.to_owned())),
 			Some(_) => return Err(Error::InvalidArgument),
 			None => (without_build, None),
 		};
+
 		let mut parts = core.split('.');
 		let major = parts
 			.next()
@@ -160,9 +162,11 @@ impl SemVer {
 			.next()
 			.and_then(|s| s.parse::<u64>().ok())
 			.ok_or(Error::InvalidArgument)?;
+
 		if parts.next().is_some() {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self {
 			major,
 			minor,
@@ -229,12 +233,15 @@ impl PlatformArtifact {
 		if !self.url.starts_with("https://") || self.url.len() <= "https://".len() {
 			return Err(Error::InvalidArgument);
 		}
+
 		if self.sha256_hex.len() != 64 || !self.sha256_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
 			return Err(Error::InvalidArgument);
 		}
+
 		if self.size_bytes == 0 {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(())
 	}
 }
@@ -264,17 +271,21 @@ impl ReleaseManifest {
 	/// Returns [`Error::InvalidArgument`] on invalid fields.
 	pub fn validate(&self) -> Result<(), Error> {
 		let _ = SemVer::parse(&self.version)?;
+
 		if let Some(percent) = self.rollout_percent
 			&& percent > 100
 		{
 			return Err(Error::InvalidArgument);
 		}
+
 		if self.artifacts.is_empty() {
 			return Err(Error::InvalidArgument);
 		}
+
 		for artifact in self.artifacts.values() {
 			artifact.validate()?;
 		}
+
 		Ok(())
 	}
 
@@ -341,6 +352,7 @@ pub trait IntegrityVerifier: Send {
 	/// Returns [`Error::Native`] on digest mismatch.
 	fn verify_sha256(&self, payload: &[u8], expected_hex: &str) -> Result<(), Error> {
 		let actual = sha256_hex(payload);
+
 		if actual.eq_ignore_ascii_case(expected_hex) {
 			Ok(())
 		} else {
@@ -444,16 +456,21 @@ impl<T: FeedTransport, V: IntegrityVerifier> Backend for FeedBackend<T, V> {
 		if manifest.channel != self.policy.channel {
 			return Ok(Status::UpToDate);
 		}
+
 		if !manifest.is_eligible_for_rollout(self.machine_bucket) {
 			return Ok(Status::UpToDate);
 		}
+
 		let parsed = SemVer::parse(&manifest.version)?;
+
 		if parsed.is_prerelease() && !self.policy.allow_prerelease {
 			return Ok(Status::UpToDate);
 		}
+
 		if !is_newer_version(&self.current_version, &manifest.version)? {
 			return Ok(Status::UpToDate);
 		}
+
 		if manifest.artifact_for(self.target).is_none() {
 			return Ok(Status::UpToDate);
 		}
@@ -474,11 +491,13 @@ impl<T: FeedTransport, V: IntegrityVerifier> Backend for FeedBackend<T, V> {
 			return Err(Error::Unavailable);
 		};
 		let payload = self.transport.download_artifact(&artifact)?;
+
 		if payload.len() as u64 != artifact.size_bytes {
 			return Ok(Status::Failed {
 				message: "downloaded artifact size did not match manifest".into(),
 			});
 		}
+
 		if self
 			.verifier
 			.verify_sha256(&payload, &artifact.sha256_hex)
@@ -488,12 +507,14 @@ impl<T: FeedTransport, V: IntegrityVerifier> Backend for FeedBackend<T, V> {
 				message: "downloaded artifact SHA-256 verification failed".into(),
 			});
 		}
+
 		if self.policy.require_signature {
 			let Some(signature) = artifact.signature.as_deref() else {
 				return Ok(Status::Failed {
 					message: "update manifest artifact is missing a required signature".into(),
 				});
 			};
+
 			if self.verifier.verify_signature(&payload, signature).is_err() {
 				return Ok(Status::Failed {
 					message: "downloaded artifact signature verification failed".into(),
@@ -550,16 +571,20 @@ pub fn sha256_hex(data: &[u8]) -> String {
 	let mut padded = Vec::with_capacity(data.len() + 72);
 	padded.extend_from_slice(data);
 	padded.push(0x80);
+
 	while padded.len() % 64 != 56 {
 		padded.push(0);
 	}
+
 	padded.extend_from_slice(&bit_len.to_be_bytes());
 
 	for chunk in padded.as_chunks::<64>().0 {
 		let mut words = [0u32; 64];
+
 		for (index, &word) in chunk.as_chunks::<4>().0.iter().enumerate() {
 			words[index] = u32::from_be_bytes(word);
 		}
+
 		for i in 16..64 {
 			let s0 = words[i - 15].rotate_right(7)
 				^ words[i - 15].rotate_right(18)
@@ -574,6 +599,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
 		}
 
 		let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+
 		for i in 0..64 {
 			let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
 			let ch = (e & f) ^ ((!e) & g);
@@ -602,9 +628,11 @@ pub fn sha256_hex(data: &[u8]) -> String {
 	}
 
 	let mut hex = String::with_capacity(64);
+
 	for word in state {
 		let _ = write!(&mut hex, "{word:08x}");
 	}
+
 	hex
 }
 

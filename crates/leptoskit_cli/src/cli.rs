@@ -884,6 +884,7 @@ pub fn main() {
 		command = command.after_help(format!("{ROOT_AFTER_HELP}\n\n{plugins}"));
 	}
 	let cli = Cli::from_arg_matches(&command.get_matches()).expect("clap derive matches");
+
 	if cli
 		.app_target
 		.as_ref()
@@ -891,8 +892,10 @@ pub fn main() {
 	{
 		if let Err(error) = run(cli) {
 			crate::ui::error(&error);
+
 			std::process::exit(1);
 		}
+
 		return;
 	}
 
@@ -929,8 +932,10 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			.env("LEPTOSKIT_APP_TARGET", target)
 			.status()?;
 		anyhow::ensure!(status.success(), "target `{target}` command failed");
+
 		return Ok(());
 	}
+
 	match cli.command {
 		Command::Targets => {
 			let root = leptoskit_config::LeptoskitConfig::find_root()?;
@@ -943,6 +948,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 					target.unavailable.as_deref().unwrap_or("available")
 				);
 			}
+
 			Ok(())
 		}
 		Command::Console { command } => crate::console::run(command),
@@ -1048,6 +1054,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Doctor { all } => doctor::run(all),
 		Command::Budgets => crate::budgets::run(),
 		Command::Workspace { command } => crate::workspace::run(command),
+
 		Command::Format(args) => match leptoskit_fmt::cli::execute(&args) {
 			Outcome::Formatted => Ok(()),
 			Outcome::WouldFormat(files) => {
@@ -1058,6 +1065,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			}
 			Outcome::Failed => anyhow::bail!("formatting failed"),
 		},
+
 		Command::Lint(args) => crate::lint::run(&args),
 		Command::Completions { shell } => {
 			completions(shell);

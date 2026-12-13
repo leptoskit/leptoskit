@@ -175,6 +175,7 @@ where
 				if let Some(rejected) = check_origin(&server, &headers) {
 					return Ok(rejected);
 				}
+
 				let metadata_url = resource_metadata_url(&server, &headers);
 				match pat.verify(&token).await {
 					Ok(Some(verified)) => {
@@ -200,6 +201,7 @@ async fn handle_mcp_options(State(server): State<Server>, headers: HeaderMap) ->
 	if let Some(rejected) = check_origin(&server, &headers) {
 		return rejected;
 	}
+
 	let mut response = StatusCode::NO_CONTENT.into_response();
 	apply_cors_headers(&headers, response.headers_mut());
 	response
@@ -209,6 +211,7 @@ async fn handle_method_not_allowed(State(server): State<Server>, headers: Header
 	if let Some(rejected) = check_origin(&server, &headers) {
 		return rejected;
 	}
+
 	let mut response = (
 		StatusCode::METHOD_NOT_ALLOWED,
 		[(header::ALLOW, "POST, OPTIONS")],
@@ -228,6 +231,7 @@ async fn handle_mcp_post(State(server): State<Server>, request: Request<Body>) -
 
 	// 2. Pre-auth body size cap -> 413 Payload Too Large.
 	let max_bytes = server.inner.max_body_bytes;
+
 	if let Some(len) = headers
 		.get(header::CONTENT_LENGTH)
 		.and_then(|v| v.to_str().ok())
@@ -243,6 +247,7 @@ async fn handle_mcp_post(State(server): State<Server>, request: Request<Body>) -
 
 	// 3. Resolve caller identity (IdpLayer Delegation, direct IdP JWT, PAT, or BearerVerifier).
 	let metadata_url = resource_metadata_url(&server, &parts.headers);
+
 	let caller = match resolve_caller(&server, &parts, metadata_url.as_deref()).await {
 		Ok(caller) => caller,
 		Err(mut response) => {
@@ -275,6 +280,7 @@ async fn handle_mcp_post(State(server): State<Server>, request: Request<Body>) -
 		)
 			.into_response();
 		apply_cors_headers(&headers, response.headers_mut());
+
 		return response;
 	}
 
@@ -290,15 +296,18 @@ async fn handle_mcp_post(State(server): State<Server>, request: Request<Body>) -
 		)
 			.into_response();
 		apply_cors_headers(&headers, response.headers_mut());
+
 		return response;
 	};
 
 	let meta = extract_request_meta(&headers, metadata_url);
+
 	let mut response = match server.dispatch_raw(text, &caller, &meta).await {
 		DispatchOutcome::Response(body) => (StatusCode::OK, Json(body)).into_response(),
 		DispatchOutcome::BadRequest(body) => (StatusCode::BAD_REQUEST, Json(body)).into_response(),
 		DispatchOutcome::Accepted => StatusCode::ACCEPTED.into_response(),
 	};
+
 	response.headers_mut().insert(
 		HeaderName::from_static("mcp-protocol-version"),
 		HeaderValue::from_static(PROTOCOL_VERSION_LATEST),
@@ -312,11 +321,14 @@ async fn handle_mcp_post(State(server): State<Server>, request: Request<Body>) -
 
 async fn handle_mcp_events(State(server): State<Server>, request: Request<Body>) -> Response {
 	let headers = request.headers().clone();
+
 	if let Some(rejected) = check_origin(&server, &headers) {
 		return rejected;
 	}
+
 	let (parts, _body) = request.into_parts();
 	let metadata_url = resource_metadata_url(&server, &parts.headers);
+
 	let caller = match resolve_caller(&server, &parts, metadata_url.as_deref()).await {
 		Ok(caller) => caller,
 		Err(mut response) => {
@@ -369,6 +381,7 @@ async fn handle_connect_metadata(State(server): State<Server>, headers: HeaderMa
 	if !server.inner.serve_connect_metadata {
 		return StatusCode::NOT_FOUND.into_response();
 	}
+
 	let manifest = server.manifest();
 	let base_url = resolve_site_origin(&server, &headers);
 	let endpoint = base_url.as_deref().map_or_else(
@@ -437,6 +450,7 @@ fn apply_cors_headers(request_headers: &HeaderMap, response_headers: &mut Header
 		response_headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
 		response_headers.insert(header::VARY, HeaderValue::from_static("Origin"));
 	}
+
 	response_headers.insert(
 		header::ACCESS_CONTROL_ALLOW_METHODS,
 		HeaderValue::from_static("POST, OPTIONS"),
@@ -503,6 +517,7 @@ async fn resolve_caller(
 		} else {
 			AuthKind::OAuth
 		};
+
 		return Ok(Caller::from_delegation(delegation, auth_kind));
 	}
 
@@ -566,6 +581,7 @@ async fn resolve_caller(
 		&& let Some(idp) = server.idp_server()
 	{
 		let resource = idp_resource_uri(server, &parts.headers);
+
 		return match idp.verify_access_token_for(token, &resource).await {
 			Ok(Some(access)) => {
 				let delegation = leptoskit_auth::Delegation {
@@ -643,6 +659,7 @@ fn resource_metadata_url(server: &Server, headers: &HeaderMap) -> Option<String>
 	if let Some(url) = &server.inner.resource_metadata_url {
 		return Some(url.clone());
 	}
+
 	let origin = resolve_site_origin(server, headers)?;
 	Some(format!(
 		"{origin}/.well-known/oauth-protected-resource{}",
@@ -662,7 +679,9 @@ fn resolve_site_origin(server: &Server, headers: &HeaderMap) -> Option<String> {
 	if let Some(site) = &server.inner.site_url {
 		return Some(site.trim_end_matches('/').to_owned());
 	}
+
 	let host = headers.get(header::HOST)?.to_str().ok()?.trim();
+
 	if host.is_empty() {
 		return None;
 	}
@@ -671,6 +690,7 @@ fn resolve_site_origin(server: &Server, headers: &HeaderMap) -> Option<String> {
 	} else {
 		"https"
 	};
+
 	Some(format!("{scheme}://{host}"))
 }
 
@@ -703,6 +723,7 @@ fn require_first_party_session(
 				.into_response(),
 		));
 	}
+
 	session
 		.signed_in
 		.as_ref()
@@ -719,9 +740,11 @@ async fn handle_list_pats(
 		Ok(account) => account,
 		Err(response) => return *response,
 	};
+
 	let Some(pat) = server.pat_service() else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
+
 	match pat.list(account).await {
 		Ok(items) => (
 			StatusCode::OK,
@@ -743,9 +766,11 @@ async fn handle_create_pat(
 		Ok(account) => account,
 		Err(response) => return *response,
 	};
+
 	let Some(pat) = server.pat_service() else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
+
 	match pat.create(account, request).await {
 		Ok(created) => (
 			StatusCode::CREATED,
@@ -772,12 +797,14 @@ async fn handle_revoke_pat(
 		Ok(account) => account,
 		Err(response) => return *response,
 	};
+
 	let Some(pat) = server.pat_service() else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
 	let Ok(token_id) = leptoskit_db::Id::parse(&id) else {
 		return StatusCode::BAD_REQUEST.into_response();
 	};
+
 	match pat.revoke(account, token_id).await {
 		Ok(true) => StatusCode::NO_CONTENT.into_response(),
 		Ok(false) => StatusCode::NOT_FOUND.into_response(),

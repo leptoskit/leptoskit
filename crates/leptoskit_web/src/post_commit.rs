@@ -44,15 +44,19 @@ pub(crate) fn run(root: &web_sys::Node, scan: TreeScan) {
 	if scan.has_radios {
 		scope_radios(root);
 	}
+
 	if scan.has_overlays {
 		sync_overlays_after_render();
 	}
+
 	if scan.scrolls {
 		scroll_after_render();
 	}
+
 	if scan.reveals {
 		reveal_after_render();
 	}
+
 	if scan.wants_focus {
 		focus_after_render();
 	}
@@ -81,6 +85,7 @@ pub(crate) fn keep_tab_inside(event: &web_sys::KeyboardEvent) {
 	if event.key() != "Tab" || event.alt_key() || event.ctrl_key() || event.meta_key() {
 		return;
 	}
+
 	let Some(dialog) = event
 		.current_target()
 		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
@@ -98,6 +103,7 @@ pub(crate) fn keep_tab_inside(event: &web_sys::KeyboardEvent) {
 			size.width() > 0.0 || size.height() > 0.0
 		})
 		.collect::<Vec<_>>();
+
 	let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
 		return;
 	};
@@ -148,6 +154,7 @@ fn scope_radios(root: &web_sys::Node) {
 		});
 		let value = id.to_string();
 		let _ = element.set_attribute(RADIO_SCOPE_ATTR, &value);
+
 		value
 	};
 
@@ -156,12 +163,14 @@ fn scope_radios(root: &web_sys::Node) {
 	};
 
 	let mut radios = Vec::new();
+
 	if let Some(self_radio) = element.dyn_ref::<web_sys::HtmlInputElement>()
 		&& self_radio.type_() == "radio"
 		&& self_radio.has_attribute("data-lk-radio-group")
 	{
 		radios.push(self_radio.clone());
 	}
+
 	for index in 0..nodes.length() {
 		if let Some(radio) = nodes
 			.item(index)
@@ -179,6 +188,7 @@ fn scope_radios(root: &web_sys::Node) {
 	for radio in &radios {
 		if let Some(group) = radio.get_attribute("data-lk-radio-group") {
 			let existing_name = radio.get_attribute("name");
+
 			if existing_name.is_none()
 				|| existing_name
 					.as_deref()
@@ -191,6 +201,7 @@ fn scope_radios(root: &web_sys::Node) {
 
 	for checked in [false, true] {
 		let expected = if checked { "true" } else { "false" };
+
 		for radio in &radios {
 			if radio.get_attribute("data-lk-checked").as_deref() == Some(expected) {
 				radio.set_checked(checked);
@@ -203,6 +214,7 @@ fn scope_radios(root: &web_sys::Node) {
 /// `data-lk-checked` state after a controlled browser input event.
 pub(crate) fn restore_radio_group(input: &web_sys::HtmlInputElement) {
 	let target_name = input.name();
+
 	if target_name.is_empty() {
 		return;
 	}
@@ -213,12 +225,14 @@ pub(crate) fn restore_radio_group(input: &web_sys::HtmlInputElement) {
 			.owner_document()
 			.and_then(|doc| doc.query_selector_all("input[type=radio]").ok())
 	};
+
 	let Some(radios) = nodes else {
 		return;
 	};
 
 	for checked in [false, true] {
 		let expected = if checked { "true" } else { "false" };
+
 		for index in 0..radios.length() {
 			if let Some(radio) = radios
 				.item(index)
@@ -246,6 +260,7 @@ fn each<T: wasm_bindgen::JsCast>(
 	let Ok(found) = document.query_selector_all(selector) else {
 		return;
 	};
+
 	for index in 0..found.length() {
 		if let Some(element) = found.item(index).and_then(|node| node.dyn_into::<T>().ok()) {
 			visit(element);
@@ -338,8 +353,10 @@ fn focus_initial(document: &web_sys::Document, overlay: &web_sys::Element, first
 	let named = overlay
 		.get_attribute("data-lk-initial-focus")
 		.and_then(|id| document.get_element_by_id(&id));
+
 	let target = match named {
 		Some(named) => Some(named),
+
 		None if first => overlay.query_selector(FOCUSABLE).ok().flatten(),
 		None => None,
 	};

@@ -74,11 +74,13 @@ impl SetupPart {
 	#[must_use]
 	pub const fn set(self, parts: SetupParts, covered: bool) -> SetupParts {
 		let mut parts = parts;
+
 		match self {
 			Self::Domains => parts.domains = covered,
 			Self::Sso => parts.sso = covered,
 			Self::Directory => parts.directory = covered,
 		}
+
 		parts
 	}
 }
@@ -241,6 +243,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	/// When the other account was made, and what merging moves here.
 	fn merge_description(&self, created: &str, moves: &[String]) -> String {
 		format!(
@@ -271,6 +274,7 @@ pub trait Messages: Send + Sync + 'static {
 	/// posts.".
 	fn merge_data(&self, data: &MergeData) -> String {
 		let what = format!("{} {}", data.count, data.label);
+
 		match data.fate {
 			MergeFate::Moves => format!("Moves {what}."),
 			MergeFate::MovesUnlessDuplicate => {
@@ -333,6 +337,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	fn wallet_sign_in_label(&self, wallet: &str, on: bool) -> String {
 		if on {
 			format!("Stop signing in with {wallet}")
@@ -418,6 +423,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	fn password_removed(&self) -> String {
 		"Your password is removed.".to_owned()
 	}
@@ -457,6 +463,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	/// A passkey the password manager saved on its own, right after a
 	/// password sign-in.
 	fn passkey_saved_automatically(&self) -> String {
@@ -529,6 +536,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	/// A passkey, as a second step, in two-step verification.
 	fn passkey_factor(&self) -> String {
 		"Passkey".to_owned()
@@ -593,6 +601,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	fn device_times(&self, signed_in: &str, last_used: &str) -> String {
 		format!("Signed in {signed_in} · last used {last_used}")
 	}
@@ -795,6 +804,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	fn app_code_missing(&self) -> String {
 		"Enter the code from your authenticator app.".to_owned()
 	}
@@ -846,6 +856,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	/// Signing in with a passkey, or starting a provider's sign-in, failed.
 	fn passkey_failed(&self, error: &ErrorResponse) -> String {
 		match error.error.as_str() {
@@ -1222,6 +1233,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	/// The button that opens a domain's enrollment menu.
 	fn enrollment_of(&self, domain: &str) -> String {
 		format!("How people at {domain} join")
@@ -1597,6 +1609,7 @@ pub trait Messages: Send + Sync + 'static {
 			Some(1) => "Every hour".to_owned(),
 			Some(24) => "Every day".to_owned(),
 			Some(168) => "Every week".to_owned(),
+
 			Some(hours) if hours % 24 == 0 => format!("Every {} days", hours / 24),
 			Some(hours) => format!("Every {hours} hours"),
 		}
@@ -1713,6 +1726,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	/// What choosing a part lets the IT admin do.
 	fn setup_part_detail(&self, part: SetupPart) -> String {
 		match part {
@@ -1724,6 +1738,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 		.to_owned()
 	}
+
 	/// What a link sets up, in a sentence, such as "single sign-on and
 	/// directory sync".
 	fn setup_parts(&self, parts: SetupParts) -> String {
@@ -1871,6 +1886,7 @@ pub trait Messages: Send + Sync + 'static {
 	/// Who invited the person, to what, and as what.
 	fn join_invited(&self, invited_by: Option<&str>, organization: &str, role: &str) -> String {
 		let role = article_with(&self.organization_role(role));
+
 		match invited_by {
 			Some(who) => format!("{who} invited you to join {organization} as {role}."),
 			None => format!("You're invited to join {organization} as {role}."),
@@ -2533,6 +2549,7 @@ pub fn sentence(message: &str) -> String {
 fn article_with(role: &str) -> String {
 	let lower = role.to_lowercase();
 	let vowel = lower.starts_with(['a', 'e', 'i', 'o', 'u']);
+
 	format!("{} {lower}", if vowel { "an" } else { "a" })
 }
 

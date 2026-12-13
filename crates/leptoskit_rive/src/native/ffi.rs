@@ -125,6 +125,7 @@ impl EmitTarget {
 		if self.use_gpu {
 			return self.gpu.as_ref().is_some_and(GpuSink::failed);
 		}
+
 		self.cpu.failed()
 	}
 
@@ -134,13 +135,16 @@ impl EmitTarget {
 			if let Some(gpu) = self.gpu.as_mut() {
 				gpu.fail(error);
 			}
+
 			return;
 		}
+
 		self.cpu.fail(error);
 	}
 
 	fn release(&mut self, id: u64) {
 		self.cpu.release(id);
+
 		#[cfg(feature = "gpu")]
 		if let Some(gpu) = self.gpu.as_mut() {
 			gpu.release(id);
@@ -152,6 +156,7 @@ impl EmitTarget {
 		if self.use_gpu {
 			return self.gpu.as_mut().expect("gpu sink").save();
 		}
+
 		self.cpu.save()
 	}
 
@@ -160,6 +165,7 @@ impl EmitTarget {
 		if self.use_gpu {
 			return self.gpu.as_mut().expect("gpu sink").restore();
 		}
+
 		self.cpu.restore()
 	}
 
@@ -168,6 +174,7 @@ impl EmitTarget {
 		if self.use_gpu {
 			return self.gpu.as_mut().expect("gpu sink").transform(matrix);
 		}
+
 		self.cpu.transform(matrix)
 	}
 
@@ -176,6 +183,7 @@ impl EmitTarget {
 		if self.use_gpu {
 			return self.gpu.as_mut().expect("gpu sink").opacity(opacity);
 		}
+
 		self.cpu.opacity(opacity)
 	}
 
@@ -188,6 +196,7 @@ impl EmitTarget {
 				.expect("gpu sink")
 				.clip(view, verbs, points);
 		}
+
 		self.cpu.clip(view, verbs, points)
 	}
 
@@ -208,6 +217,7 @@ impl EmitTarget {
 				.expect("gpu sink")
 				.draw(view, verbs, points, paint, colors, stops);
 		}
+
 		self.cpu.draw(view, verbs, points, paint, colors, stops)
 	}
 }
@@ -332,6 +342,7 @@ impl Runtime {
 		// views borrow C++ data for the duration of that callback only.
 		status(unsafe { lk_rive_draw(self.raw.as_ptr(), elapsed, width, height, &raw mut more) })?;
 		self.raster.target_mut().cpu.finish()?;
+
 		Ok(more != 0)
 	}
 

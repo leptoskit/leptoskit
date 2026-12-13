@@ -420,6 +420,7 @@ impl ListEvents {
 		}
 
 		let span = end_ms.checked_sub(start_ms).ok_or(Error::InvalidArgument)?;
+
 		if span > MAX_WINDOW_MS {
 			return Err(Error::InvalidArgument);
 		}
@@ -502,11 +503,13 @@ pub fn encode_calendars(calendars: &[CalendarInfo]) -> Result<Bytes, Error> {
 
 	let mut encoder = Encoder::with_capacity(4 + calendars.len() * 32);
 	encoder.u32(u32::try_from(calendars.len()).map_err(|_| Error::TooLarge)?);
+
 	for calendar in calendars {
 		encoder.bytes(calendar.id.as_bytes())?;
 		encoder.bytes(calendar.title.as_bytes())?;
 		encoder.u32(u32::from(calendar.allows_modifications));
 	}
+
 	Ok(encoder.finish())
 }
 
@@ -518,14 +521,17 @@ pub fn decode_calendars(payload: &[u8]) -> Result<Vec<CalendarInfo>, Error> {
 
 	let mut decoder = Decoder::new(payload);
 	let count = decoder.u32()? as usize;
+
 	if count > MAX_CALENDARS as usize {
 		return Err(Error::TooLarge);
 	}
 
 	let mut calendars = Vec::with_capacity(count);
+
 	for _ in 0..count {
 		calendars.push(CalendarInfo::decode_fields(&mut decoder)?);
 	}
+
 	decoder.finish()?;
 	Ok(calendars)
 }
@@ -538,9 +544,11 @@ pub fn encode_events(events: &[Event]) -> Result<Bytes, Error> {
 
 	let mut encoder = Encoder::with_capacity(4 + events.len() * 48);
 	encoder.u32(u32::try_from(events.len()).map_err(|_| Error::TooLarge)?);
+
 	for event in events {
 		Event::encode_fields(event, &mut encoder)?;
 	}
+
 	Ok(encoder.finish())
 }
 
@@ -552,14 +560,17 @@ pub fn decode_events(payload: &[u8], query: ListEvents) -> Result<Vec<Event>, Er
 
 	let mut decoder = Decoder::new(payload);
 	let count = decoder.u32()? as usize;
+
 	if count > query.limit() as usize || count > MAX_EVENTS as usize {
 		return Err(Error::TooLarge);
 	}
 
 	let mut events = Vec::with_capacity(count);
+
 	for _ in 0..count {
 		events.push(Event::decode_fields(&mut decoder)?);
 	}
+
 	decoder.finish()?;
 	Ok(events)
 }
@@ -715,7 +726,9 @@ fn required_field(value: String, max: usize) -> Result<String, Error> {
 fn optional_field(value: Option<String>, max: usize) -> Result<Option<String>, Error> {
 	match value {
 		None => Ok(None),
+
 		Some(value) if value.is_empty() => Err(Error::InvalidArgument),
+
 		Some(value) if value.len() > max || value.contains('\0') => Err(Error::InvalidArgument),
 		Some(value) => Ok(Some(value)),
 	}
@@ -846,9 +859,11 @@ mod tests {
 		);
 
 		let bytes = calendar.encode().unwrap();
+
 		for end in 0..bytes.len() {
 			assert!(CalendarInfo::decode(&bytes[..end]).is_err());
 		}
+
 		let mut trailing = bytes.to_vec();
 		trailing.push(0);
 		assert!(CalendarInfo::decode(&trailing).is_err());
@@ -869,6 +884,7 @@ mod tests {
 		assert_eq!(event.notes(), Some("daily"));
 		assert_eq!(event.location(), Some("Room A"));
 		assert_eq!(event.start_ms(), 1_700_000_000_000);
+
 		assert_eq!(event.end_ms(), 1_700_000_360_000);
 
 		let minimal = Event::new("a", "b", "c", 1, 1, None::<String>, None::<String>).unwrap();
@@ -916,6 +932,7 @@ mod tests {
 		assert_eq!(create.end_ms(), 1_700_000_360_000);
 		assert_eq!(create.notes(), Some("daily"));
 		assert_eq!(create.location(), Some("Room A"));
+
 		assert_eq!(
 			CreateEvent::new("a", "b", 2, 1, None::<String>, None::<String>),
 			Err(Error::InvalidArgument)
@@ -967,6 +984,7 @@ mod tests {
 		assert_eq!(query.start_ms(), 10);
 		assert_eq!(query.end_ms(), 20);
 		assert_eq!(query.limit(), 3);
+
 		assert_eq!(ListEvents::decode(&query.encode()), Ok(query));
 		assert_eq!(ListEvents::decode(&[1, 0]), Err(Error::InvalidArgument));
 		let mut trailing = query.encode().to_vec();
@@ -982,9 +1000,11 @@ mod tests {
 		let mut trailing = encoded.to_vec();
 		trailing.push(0);
 		assert!(decode_calendars(&trailing).is_err());
+
 		for end in 0..encoded.len() {
 			assert!(decode_calendars(&encoded[..end]).is_err());
 		}
+
 		let too_many = (0..=MAX_CALENDARS)
 			.map(|index| CalendarInfo::new(index.to_string(), "n", false).unwrap())
 			.collect::<Vec<_>>();
@@ -1019,9 +1039,11 @@ mod tests {
 		let mut trailing = encoded.to_vec();
 		trailing.push(0);
 		assert!(decode_events(&trailing, ListEvents::new(0, 10, 2).unwrap()).is_err());
+
 		for end in 0..encoded.len() {
 			assert!(decode_events(&encoded[..end], ListEvents::new(0, 10, 2).unwrap()).is_err());
 		}
+
 		let too_many = (0..=MAX_EVENTS)
 			.map(|index| {
 				Event::new(
@@ -1062,6 +1084,7 @@ mod tests {
 			Ok(())
 		);
 		assert_eq!(validate(CREATE_EVENT, &[]), Err(Error::InvalidArgument));
+
 		assert_eq!(validate(GET_EVENT, &encode_event_id("1").unwrap()), Ok(()));
 		assert_eq!(validate(GET_EVENT, &[]), Err(Error::InvalidArgument));
 		assert_eq!(
@@ -1074,6 +1097,7 @@ mod tests {
 		let mut plugin = Unsupported;
 		assert_eq!(plugin.name(), NAME);
 		assert_eq!(plugin.methods(), METHODS);
+
 		for method in METHODS {
 			let payload = match *method {
 				CREATE_EVENT => sample_create().encode().unwrap(),
@@ -1081,8 +1105,10 @@ mod tests {
 				LIST_EVENTS => Bytes::copy_from_slice(&ListEvents::new(0, 1, 1).unwrap().encode()),
 				_ => Bytes::new(),
 			};
+
 			assert_eq!(plugin.invoke(*method, payload), Err(Error::Unavailable));
 		}
+
 		assert_eq!(NAME, "calendar");
 		assert_eq!(MAX_CALENDARS, 64);
 		assert_eq!(MAX_EVENTS, 64);
@@ -1098,6 +1124,7 @@ mod tests {
 		write_i64(&mut encoder, 2);
 		encoder.bytes(b"").unwrap();
 		encoder.bytes(b"").unwrap();
+
 		assert_eq!(
 			Event::decode(&encoder.finish()),
 			Err(Error::InvalidArgument)

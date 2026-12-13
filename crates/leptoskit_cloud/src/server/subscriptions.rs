@@ -185,12 +185,15 @@ fn solana_info(services: &Services, account: &BillingAccount) -> Option<SolanaSu
 	if provider_of(account) != Some(BillingProvider::Solana) {
 		return None;
 	}
+
 	let solana = &account.solana.as_ref()?.0;
 	let delegation_pda = solana_delegation_pda(account)?.to_owned();
+
 	let (cluster, program_id) = match &services.shipping().solana_payments {
 		Some(config) => (config.cluster.clone(), config.program_id.to_string()),
 		None => (String::new(), SUBSCRIPTIONS_PROGRAM_ID.to_owned()),
 	};
+
 	Some(SolanaSubscriptionInfo {
 		cluster,
 		program_id,
@@ -384,6 +387,7 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 							raced.customer.clone_from(&made);
 							raced.save(cx.tx()).await?;
 						}
+
 						raced.customer
 					}
 					Err(error) => return Err(error.into()),
@@ -823,9 +827,11 @@ async fn write(services: &Services, subscription: &Subscription) -> rpc::Result<
 		})
 	})
 	.await?;
+
 	if woke {
 		jobs::wake(services);
 	}
+
 	Ok(())
 }
 
@@ -871,6 +877,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<u32> {
 	if let Some(config) = &services.shipping().payments {
 		asked += sweep_stripe(services, config).await?;
 	}
+
 	if let Some(config) = &services.shipping().solana_payments {
 		asked += sweep_solana(services, config).await?;
 	}
@@ -898,12 +905,14 @@ async fn sweep_stripe(services: &Services, config: &PaymentsConfig) -> rpc::Resu
 	for mut account in unheard {
 		if let Some(id) = account.subscription.clone() {
 			let wrote = follow(services, config, &id, None).await;
+
 			if !wrote {
 				// Move checked accounts to the back of the `updated_at ASC`
 				// queue so a permanently stalled subscription cannot starve
 				// newer overdue accounts past `ASK_BATCH`.
 				let _ = account.save(services.db()).await;
 			}
+
 			asked += 1;
 		}
 	}
@@ -1005,9 +1014,11 @@ async fn retry_reconcile_holds(services: &Services, config: &PaymentsConfig) -> 
 			.all(db)
 			.await?;
 		let page_len = held.len();
+
 		if held.is_empty() {
 			break;
 		}
+
 		cursor = held.last().map(|row| row.id);
 
 		for acct in held {
@@ -1103,6 +1114,7 @@ fn period_event_timestamp(period: &str, now: leptoskit_db::Timestamp) -> leptosk
 	if metering::period(now) == period {
 		return now;
 	}
+
 	let Some((year_str, month_str)) = period.split_once('-') else {
 		return now;
 	};
@@ -1114,6 +1126,7 @@ fn period_event_timestamp(period: &str, now: leptoskit_db::Timestamp) -> leptosk
 	} else {
 		(year, month + 1)
 	};
+
 	chrono::NaiveDate::from_ymd_opt(next_year, next_month, 1)
 		.and_then(|first_next| first_next.and_hms_opt(0, 0, 0))
 		.map(|naive| chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc))
@@ -1155,9 +1168,11 @@ pub(crate) async fn export_month(
 	let Some(config) = &services.shipping().payments else {
 		return Ok(0);
 	};
+
 	if !config.has_metered_billing() {
 		return Ok(0);
 	}
+
 	let Some(catalogue) = &services.shipping().catalogue else {
 		return Ok(0);
 	};
@@ -1173,14 +1188,17 @@ pub(crate) async fn export_month(
 	// First drain any prior periods that carried over due to a reconcile hold,
 	// provider outage, or lost acknowledgement before month's end.
 	let carryovers = load_carryover_orgs_by_period(db, month).await?;
+
 	for (carry_period, org_set) in carryovers {
 		let org_ids: Vec<Id<Organization>> = org_set.into_iter().collect();
+
 		for chunk in org_ids.chunks(EXPORT_CHUNK) {
 			let accounts = BillingAccount::query()
 				.filter(|row| row.organization_id.in_list(chunk.to_vec()))
 				.all(db)
 				.await?;
 			let granted = plans::held_grant(db, chunk, &carry_period).await?;
+
 			for account in accounts {
 				let ctx = ExportContext {
 					db,
@@ -1211,9 +1229,11 @@ pub(crate) async fn export_month(
 			.all(db)
 			.await?;
 		let page_len = accounts.len();
+
 		if accounts.is_empty() {
 			break;
 		}
+
 		cursor = accounts.last().map(|row| row.id);
 
 		let org_ids: Vec<Id<Organization>> = accounts.iter().map(|a| a.organization_id).collect();
@@ -1259,6 +1279,7 @@ async fn load_carryover_orgs_by_period(
 	let mut periods: BTreeMap<String, BTreeSet<Id<Organization>>> = BTreeMap::new();
 
 	let mut pending_cursor: Option<Id<MeterExport>> = None;
+
 	loop {
 		let rows = MeterExport::query()
 			.filter(|row| {
@@ -1273,22 +1294,27 @@ async fn load_carryover_orgs_by_period(
 			.all(db)
 			.await?;
 		let page_len = rows.len();
+
 		if rows.is_empty() {
 			break;
 		}
+
 		pending_cursor = rows.last().map(|row| row.id);
+
 		for row in rows {
 			periods
 				.entry(row.period)
 				.or_default()
 				.insert(row.organization_id);
 		}
+
 		if page_len < EXPORT_CHUNK {
 			break;
 		}
 	}
 
 	let mut period_cursor: Option<Id<BillingAccount>> = None;
+
 	loop {
 		let rows = BillingAccount::query()
 			.filter(|row| {
@@ -1303,10 +1329,13 @@ async fn load_carryover_orgs_by_period(
 			.all(db)
 			.await?;
 		let page_len = rows.len();
+
 		if rows.is_empty() {
 			break;
 		}
+
 		period_cursor = rows.last().map(|row| row.id);
+
 		for row in rows {
 			if let Some(Json(pending_periods)) = row.pending_export_periods {
 				for period in pending_periods {
@@ -1319,6 +1348,7 @@ async fn load_carryover_orgs_by_period(
 				}
 			}
 		}
+
 		if page_len < EXPORT_CHUNK {
 			break;
 		}
@@ -1344,6 +1374,7 @@ async fn drain_pending_meter_exports(
 			continue;
 		};
 		let delta = u64::try_from(pending.delta.max(0)).unwrap_or(0);
+
 		if delta == 0 {
 			confirm_pending_meter_export(
 				ctx.db,
@@ -1355,6 +1386,7 @@ async fn drain_pending_meter_exports(
 			.await?;
 			continue;
 		}
+
 		match ctx
 			.config
 			.provider
@@ -1410,6 +1442,7 @@ async fn export_new_meter_deltas(
 	still_pending: &HashSet<String>,
 ) -> rpc::Result<(u32, bool)> {
 	let usage_rows = metering::rows(ctx.db, org_id, ctx.period).await?;
+
 	if usage_rows.is_empty() {
 		return Ok((0, false));
 	}
@@ -1423,15 +1456,18 @@ async fn export_new_meter_deltas(
 		if still_pending.contains(meter_code) {
 			continue;
 		}
+
 		let Ok(meter) = meter_code.parse::<Meter>() else {
 			continue;
 		};
 		let allowance = plan.allowances.get(&meter).copied().unwrap_or(0);
 		let billable = usage.get(meter).saturating_sub(allowance);
 		let already = previous_exports.get(meter_code).copied().unwrap_or(0);
+
 		if billable <= already {
 			continue;
 		}
+
 		let delta = billable - already;
 		let identifier = format!(
 			"lk:{}:{}:{meter_code}:{billable}",
@@ -1501,16 +1537,20 @@ async fn export_account_for_period(
 	account: &BillingAccount,
 ) -> rpc::Result<u32> {
 	let org_id = account.organization_id;
+
 	if provider_of(account) == Some(BillingProvider::Solana) {
 		if has_pending_export_period(account, ctx.period) {
 			clear_pending_export_period(ctx.db, org_id, ctx.period).await?;
 		}
+
 		return Ok(0);
 	}
+
 	let Some(customer) = account.customer.as_deref() else {
 		if has_pending_export_period(account, ctx.period) {
 			clear_pending_export_period(ctx.db, org_id, ctx.period).await?;
 		}
+
 		return Ok(0);
 	};
 
@@ -1520,11 +1560,13 @@ async fn export_account_for_period(
 		.await?;
 	let mut previous_exports: HashMap<String, u64> = HashMap::with_capacity(meter_exports.len());
 	let mut pending_rows: Vec<(String, PendingMeterEvent)> = Vec::new();
+
 	for row in meter_exports {
 		previous_exports.insert(
 			row.meter.clone(),
 			u64::try_from(row.exported_quantity.max(0)).unwrap_or(0),
 		);
+
 		if let Some(Json(pending)) = row.pending {
 			pending_rows.push((row.meter, pending));
 		}
@@ -1537,6 +1579,7 @@ async fn export_account_for_period(
 		if (plans::pays(account) && !ctx.granted.contains(&org_id)) || !pending_rows.is_empty() {
 			record_pending_export_period(ctx.db, org_id, ctx.period).await?;
 		}
+
 		return Ok(0);
 	}
 
@@ -1598,6 +1641,7 @@ async fn record_pending_export_period(
 					acct.save(tx).await?;
 				}
 			}
+
 			Ok(())
 		})
 	})
@@ -1663,6 +1707,7 @@ async fn stage_pending_meter_export(
 				if let Some(Json(pending)) = existing.pending {
 					return Ok(pending);
 				}
+
 				existing.pending = Some(Json(event.clone()));
 				existing.save(tx).await?;
 				return Ok(event);
@@ -1707,6 +1752,7 @@ async fn confirm_pending_meter_export(
 				if quantity > row.exported_quantity {
 					row.exported_quantity = quantity;
 				}
+
 				row.pending = None;
 				row.save(tx).await?;
 			} else {
@@ -1759,6 +1805,7 @@ async fn settle(services: &Services, event: &Event, write: &Write) -> rpc::Resul
 				}
 				Write::Nothing => (None, false),
 			};
+
 			NewPaymentEvent {
 				collection_terms: None,
 				event: event.id.clone(),
@@ -1771,9 +1818,11 @@ async fn settle(services: &Services, event: &Event, write: &Write) -> rpc::Resul
 		})
 	})
 	.await?;
+
 	if woke {
 		jobs::wake(services);
 	}
+
 	Ok(())
 }
 
@@ -1814,6 +1863,7 @@ async fn deal_with(services: &Services, config: &PaymentsConfig, event: &Event) 
 					.flatten(),
 				None => None,
 			};
+
 			customer.map_or(Write::Nothing, |customer| Write::Note { action, customer })
 		}
 		Reason::Nothing => Write::Nothing,
@@ -1860,6 +1910,7 @@ pub(crate) async fn stripe_webhook(
 		leptoskit_db::now(),
 	) {
 		Ok(event) => event,
+
 		Err(EventError::Signature | EventError::Malformed) => return StatusCode::BAD_REQUEST,
 	};
 
@@ -1890,6 +1941,7 @@ pub(crate) fn validate_tx_signature(raw: Option<String>) -> rpc::Result<Option<S
 		return Ok(None);
 	};
 	let trimmed = raw.trim();
+
 	if trimmed.is_empty()
 		|| trimmed.len() > 88
 		|| leptoskit_db::base58::decode_exact::<64>(trimmed).is_none()
@@ -2067,6 +2119,7 @@ async fn start_solana_prepare(
 				)
 			}
 		};
+
 		return Err(rpc::Error::conflict(message));
 	}
 
@@ -2074,6 +2127,7 @@ async fn start_solana_prepare(
 		.ok_or_else(|| rpc::Error::server("could not derive Solana subscription PDA"))?
 		.address
 		.to_string();
+
 	if delegation_claimed_by_other(cx.tx(), organization_id, &delegation).await? {
 		return Err(rpc::Error::conflict(
 			"solana_subscription_already_bound: that wallet's subscription to this plan is \
@@ -2195,6 +2249,7 @@ async fn start_solana_verify(
 		.ok_or_else(|| rpc::Error::server("could not derive Solana subscription PDA"))?
 		.address
 		.to_string();
+
 	if delegation_claimed_by_other(cx.tx(), organization_id, &delegation).await? {
 		return Err(rpc::Error::conflict(
 			"solana_subscription_already_bound: that on-chain subscription is already attached to \
@@ -2258,9 +2313,11 @@ async fn commit_solana_subscription(
 	)
 	.await?;
 	let services = services(cx.context())?;
+
 	if services.shipping().solana_payments.is_none() {
 		return Err(unavailable());
 	}
+
 	let organization_id = access.organization.id;
 	let existing = account(cx.tx(), organization_id).await?;
 
@@ -2287,6 +2344,7 @@ async fn commit_solana_subscription(
 		.map(|existing| billed_by(services, existing));
 	let subscription_ref = solana_subscription_ref(&args.subscription_pda);
 	let subscribed_plan = (!args.status.is_over()).then(|| args.plan_slug.clone());
+
 	let mut billing_account = match existing {
 		Some(mut row) => {
 			let tx_signature = args
@@ -2437,9 +2495,11 @@ pub(crate) async fn solana_subscription_verify(
 		tx_signature: checked.tx_signature,
 	}))
 	.await?;
+
 	if committed.woke {
 		jobs::wake(services);
 	}
+
 	Ok(committed.summary)
 }
 
@@ -2488,9 +2548,11 @@ async fn start_solana_lifecycle(
 	)
 	.await?;
 	let services = services(cx.context())?;
+
 	if services.shipping().solana_payments.is_none() {
 		return Err(unavailable());
 	}
+
 	let organization_id = access.organization.id;
 	let billing_account = account(cx.tx(), organization_id)
 		.await?
@@ -2517,10 +2579,12 @@ async fn start_solana_lifecycle(
 		.map_err(|_| rpc::Error::server("stored Solana plan PDA is malformed"))?;
 
 	pace(cx.tx(), services, organization_id).await?;
+
 	let action = match args.kind {
 		SolanaLifecycleKind::Cancel => "billing.solana_cancel_prepare",
 		SolanaLifecycleKind::Resume => "billing.solana_resume_prepare",
 	};
+
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
@@ -2597,19 +2661,23 @@ async fn sweep_solana(services: &Services, config: &SolanaPaymentsConfig) -> rpc
 		.limit(SOLANA_SYNC_BATCH * 4)
 		.all(services.db())
 		.await?;
+
 	if accounts.is_empty() {
 		return Ok(0);
 	}
 
 	let batch_limit = usize::try_from(SOLANA_SYNC_BATCH).unwrap_or(25);
 	let mut delegations = Vec::with_capacity(accounts.len().min(batch_limit));
+
 	for row in &accounts {
 		let Some(solana) = row.solana.as_ref().map(|s| &s.0) else {
 			continue;
 		};
+
 		if solana.mint != mint {
 			continue;
 		}
+
 		let (Ok(subscriber), Ok(plan_pda)) = (
 			SolanaAddress::parse(&solana.subscriber),
 			SolanaAddress::parse(&solana.plan_pda),
@@ -2617,10 +2685,12 @@ async fn sweep_solana(services: &Services, config: &SolanaPaymentsConfig) -> rpc
 			continue;
 		};
 		delegations.push((row.organization_id.uuid(), subscriber, plan_pda));
+
 		if delegations.len() >= batch_limit {
 			break;
 		}
 	}
+
 	if delegations.is_empty() {
 		return Ok(0);
 	}
@@ -2638,15 +2708,19 @@ async fn sweep_solana(services: &Services, config: &SolanaPaymentsConfig) -> rpc
 
 	let mut checked = 0_u32;
 	let mut woke = false;
+
 	for item in synced {
 		if apply_synced_solana(services, config, item).await? {
 			woke = true;
 		}
+
 		checked += 1;
 	}
+
 	if woke {
 		jobs::wake(services);
 	}
+
 	Ok(checked)
 }
 
@@ -2677,6 +2751,7 @@ pub(crate) async fn apply_synced_solana(
 			if synced.period_end.is_some() {
 				billing_account.period_end = synced.period_end;
 			}
+
 			billing_account.cancel_at_period_end = Some(synced.cancel_at_period_end);
 
 			if !synced.status.is_over() {
@@ -2811,6 +2886,7 @@ mod tests {
 				charge: Some("ch_1".to_owned()),
 			}
 		);
+
 		assert_eq!(
 			reason(&event("customer.created", json!({ "id": "cus_1" }))),
 			Reason::Nothing
@@ -2939,6 +3015,7 @@ mod tests {
 					.cloned()
 					.ok_or(PaymentError::NotFound)
 			};
+
 			Box::pin(async move { res })
 		}
 
@@ -2948,9 +3025,11 @@ mod tests {
 
 		fn report_meter_event<'a>(&'a self, event: MeterEvent<'a>) -> payments::Call<'a, ()> {
 			let mut state = self.state.lock().expect("state");
+
 			if state.down {
 				return Box::pin(async { Err(PaymentError::Unavailable) });
 			}
+
 			state.received.push(CapturedEvent {
 				identifier: event.identifier.to_owned(),
 				value: event.value,
@@ -2960,10 +3039,13 @@ mod tests {
 				.accepted
 				.entry(event.identifier.to_owned())
 				.or_insert(event.value);
+
 			if state.drop_next_ack {
 				state.drop_next_ack = false;
+
 				return Box::pin(async { Err(PaymentError::Unavailable) });
 			}
+
 			Box::pin(async { Ok(()) })
 		}
 	}
@@ -3112,6 +3194,7 @@ mod tests {
 			"unconfirmed export must not advance exported_quantity"
 		);
 		let pending = staged.pending.expect("pending event").0;
+
 		assert_eq!(pending.delta, 100);
 		assert_eq!(pending.target_quantity, 100);
 
@@ -3139,6 +3222,7 @@ mod tests {
 			format!("lk:{}:2026-11:build_minutes_linux:110", org.id.uuid())
 		);
 		assert_eq!(received[2].timestamp, t2);
+
 		assert_eq!(
 			provider.accepted_total(),
 			110,
@@ -3272,6 +3356,7 @@ mod tests {
 			utc(2026, 11, 30, 23, 59, 59),
 			"closed-month export must carry a timestamp inside 2026-11"
 		);
+
 		let cleared_acct = account(&db, org.id)
 			.await
 			.expect("account")

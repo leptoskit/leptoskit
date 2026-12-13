@@ -213,6 +213,7 @@ pub async fn open_target(target: SidePanelTarget) -> Result<()> {
 			SidePanelTarget::Tab(tab_id) => json!({ "tabId": tab_id }),
 			SidePanelTarget::ActiveWindow => json!({}),
 		};
+
 		return js::call::<Value>("sidePanel.open", &[&options])
 			.await
 			.map(drop);
@@ -238,6 +239,7 @@ pub async fn close(target: SidePanelTarget) -> Result<()> {
 			SidePanelTarget::Tab(tab_id) => json!({ "tabId": tab_id }),
 			SidePanelTarget::ActiveWindow => json!({}),
 		};
+
 		return js::call::<Value>("sidePanel.close", &[&options])
 			.await
 			.map(drop);
@@ -278,6 +280,7 @@ pub async fn is_open(window_id: Option<i64>) -> Result<bool> {
 			Some(id) => json!({ "windowId": id }),
 			None => json!({}),
 		};
+
 		return js::call("sidebarAction.isOpen", &[&details]).await;
 	}
 
@@ -299,14 +302,17 @@ pub async fn set_options(options: &SidePanelOptions) -> Result<()> {
 
 	if js::has("sidebarAction.setPanel") {
 		let mut details = Map::new();
+
 		if let Some(tab_id) = options.tab_id {
 			details.insert("tabId".into(), json!(tab_id));
 		}
+
 		if let Some(path) = &options.path {
 			details.insert("panel".into(), json!(path));
 		} else if options.enabled == Some(false) {
 			details.insert("panel".into(), Value::Null);
 		}
+
 		return js::call::<Value>("sidebarAction.setPanel", &[&Value::Object(details)])
 			.await
 			.map(drop);
@@ -327,6 +333,7 @@ pub async fn get_options(tab_id: Option<i64>) -> Result<SidePanelOptions> {
 			Some(id) => json!({ "tabId": id }),
 			None => json!({}),
 		};
+
 		return js::call("sidePanel.getOptions", &[&query]).await;
 	}
 
@@ -335,6 +342,7 @@ pub async fn get_options(tab_id: Option<i64>) -> Result<SidePanelOptions> {
 			Some(id) => json!({ "tabId": id }),
 			None => json!({}),
 		};
+
 		let panel: String = js::call("sidebarAction.getPanel", &[&query]).await?;
 		return Ok(SidePanelOptions {
 			tab_id,
@@ -385,6 +393,7 @@ pub async fn get_behavior() -> Result<PanelBehavior> {
 pub async fn get_layout() -> Result<SidePanelSide> {
 	if js::has("sidePanel.getLayout") {
 		let layout: RawLayout = js::call("sidePanel.getLayout", &[]).await?;
+
 		return Ok(layout.side);
 	}
 
@@ -400,6 +409,7 @@ pub async fn set_title(title: &str, target: SidePanelTarget) -> Result<()> {
 	if js::has("sidebarAction.setTitle") {
 		let mut details = Map::new();
 		details.insert("title".into(), json!(title));
+
 		match target {
 			SidePanelTarget::Window(window_id) => {
 				details.insert("windowId".into(), json!(window_id));
@@ -409,6 +419,7 @@ pub async fn set_title(title: &str, target: SidePanelTarget) -> Result<()> {
 			}
 			SidePanelTarget::ActiveWindow => {}
 		}
+
 		return js::call::<Value>("sidebarAction.setTitle", &[&Value::Object(details)])
 			.await
 			.map(drop);
@@ -429,6 +440,7 @@ pub async fn get_title(target: SidePanelTarget) -> Result<String> {
 			SidePanelTarget::Tab(tab_id) => json!({ "tabId": tab_id }),
 			SidePanelTarget::ActiveWindow => json!({}),
 		};
+
 		return js::call("sidebarAction.getTitle", &[&details]).await;
 	}
 

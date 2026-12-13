@@ -163,17 +163,20 @@ impl Availability {
 	/// Decodes the fixed 16-byte availability reply.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != REPLY_VERSION {
 			return Err(Error::Native);
 		}
 
 		let hardware = Hardware::from_wire(input.u32()?)?;
 		let biometry = Biometry::from_wire(input.u32()?)?;
+
 		let enrolled = match input.u32()? {
 			0 => false,
 			1 => true,
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		input.finish()?;
 		Ok(Self {
 			hardware,
@@ -504,6 +507,7 @@ pub fn decode_generate(bytes: &[u8]) -> Result<PublicKey, KeyError> {
 
 	if let Some(error) = read_status(&mut input)? {
 		input.finish().map_err(KeyError::from_bridge)?;
+
 		return Err(error);
 	}
 
@@ -519,6 +523,7 @@ pub fn decode_public_key(bytes: &[u8]) -> Result<Option<PublicKey>, KeyError> {
 
 	if let Some(error) = read_status(&mut input)? {
 		input.finish().map_err(KeyError::from_bridge)?;
+
 		return Err(error);
 	}
 
@@ -542,6 +547,7 @@ pub fn decode_sign(bytes: &[u8]) -> Result<Signature, KeyError> {
 
 	if let Some(error) = read_status(&mut input)? {
 		input.finish().map_err(KeyError::from_bridge)?;
+
 		return Err(error);
 	}
 
@@ -556,6 +562,7 @@ pub fn decode_delete(bytes: &[u8]) -> Result<(), KeyError> {
 
 	if let Some(error) = read_status(&mut input)? {
 		input.finish().map_err(KeyError::from_bridge)?;
+
 		return Err(error);
 	}
 
@@ -948,6 +955,7 @@ mod tests {
 		for code in 1..=8 {
 			assert!(KeyError::from_wire(code).is_ok());
 		}
+
 		assert!(KeyError::from_wire(0).is_err());
 		assert!(KeyError::from_wire(9).is_err());
 
@@ -992,6 +1000,7 @@ mod tests {
 		for length in 0..sequence.len() {
 			assert!(Signature::from_der(&sequence[..length]).is_err());
 		}
+
 		assert!(Signature::from_der(&[]).is_err());
 		assert!(Signature::from_der(&[0x31, 0]).is_err());
 
@@ -1012,6 +1021,7 @@ mod tests {
 		der.push(32);
 		der.extend_from_slice(&s);
 		let mut sequence = vec![0x30, u8::try_from(der.len()).unwrap()];
+
 		sequence.extend_from_slice(&der);
 
 		let mut reply = fields(&[1, 0]);

@@ -372,6 +372,7 @@ impl Workings {
 	pub fn toggle_first(&self) {
 		if self.open.get_untracked().is_some() {
 			self.hide();
+
 			return;
 		}
 
@@ -535,6 +536,7 @@ pub fn panel(drawer: &Drawer) -> Element {
 
 	let count = drawer.stations.len();
 	let first = drawer.stations.first().map(|station| station.name.as_str());
+
 	let (guide, href) = match first {
 		Some("Emit") => (
 			"Open the product analytics guide",
@@ -549,6 +551,7 @@ pub fn panel(drawer: &Drawer) -> Element {
 			"https://leptoskit.dev/docs/guide/24-deploying.html",
 		),
 	};
+
 	let mut rail = View().class("flex-col px-5 pb-6 pt-1.5");
 
 	for (index, station) in drawer.stations.iter().enumerate() {
@@ -613,9 +616,11 @@ fn station_view(drawer: &str, station: &Station, index: usize, count: usize) -> 
 	let line = match (index, count) {
 		(_, 1) => None,
 		(0, _) => Some("absolute left-[6px] top-6 bottom-0 w-0.5 bg-[#14bf9b]"),
+
 		(last, count) if last + 1 == count => {
 			Some("absolute left-[6px] top-0 h-6 w-0.5 bg-[#5ef2c2]")
 		}
+
 		_ => Some("absolute left-[6px] top-0 bottom-0 w-0.5 bg-[#14bf9b]"),
 	};
 
@@ -708,12 +713,14 @@ fn station_body(drawer: &str, station: &Station, view: Element) -> Element {
 					Tone::Bad => "text-[#ff8a9e]",
 					Tone::Info => "text-[#c9c0d0]",
 				};
+
 				let icon = match tone {
 					Tone::Good => "✓",
 					Tone::Warn => "!",
 					Tone::Bad => "✕",
 					Tone::Info => "•",
 				};
+
 				list = list.child(
 					View()
 						.class("flex-row gap-2")
@@ -755,6 +762,7 @@ fn ask_tabs(drawer: &str, station: &Station, tabs: &[Tab]) -> [Element; 2] {
 		Some(workings) => workings.ask.with(|ask| *ask == tab.name.to_lowercase()),
 		None => index == 0,
 	};
+
 	let mut row = View()
 		.class("flex-row gap-1.5")
 		.role(leptoskit::native::Role::TabList)
@@ -914,11 +922,13 @@ mod browser {
 				if !self.0.is_connected() {
 					return false;
 				}
+
 				self.0.focus().is_ok()
 			}
 			#[cfg(not(feature = "hydrate"))]
 			{
 				let _ = self;
+
 				false
 			}
 		}

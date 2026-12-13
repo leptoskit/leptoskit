@@ -70,6 +70,7 @@ fn golden_request_matches_the_native_suites() {
 	assert_eq!(decoded.subject(), Some("S"));
 	assert_eq!(decoded.title(), Some("T"));
 	assert_eq!(decoded.shared_url(), None);
+
 	assert_eq!(decoded.excluded(), [AppleActivity::Mail]);
 	let anchor = decoded.anchor().unwrap();
 	assert_eq!(
@@ -124,6 +125,7 @@ fn replies_reject_unknown_versions_statuses_and_mismatched_raw_values() {
 	assert_eq!(reply(1, 0, b""), Err(Error::InvalidArgument));
 	assert_eq!(reply(1, 1, b"x"), Err(Error::InvalidArgument));
 	assert_eq!(reply(1, 2, b"x"), Err(Error::InvalidArgument));
+
 	assert_eq!(reply(1, 0, b"a\nb"), Err(Error::InvalidArgument));
 	assert_eq!(reply(1, 0, &[0xFF]), Err(Error::InvalidArgument));
 	assert_eq!(
@@ -169,6 +171,7 @@ fn text_and_url_bounds_and_framing() {
 	let url = Content::url("http://example.test:8080/path").unwrap();
 	assert_eq!(url.shared_url(), Some("http://example.test:8080/path"));
 	assert_eq!(url.shared_text(), None);
+
 	let text = Content::text("https://not-validated-as-a-url").unwrap();
 	assert_eq!(text.shared_url(), None);
 	assert_eq!(text.shared_text(), Some("https://not-validated-as-a-url"));
@@ -226,6 +229,7 @@ fn a_url_never_travels_with_text_or_files() {
 	encoder.bytes(b"").unwrap();
 	encoder.u32(0);
 	encoder.u32(0);
+
 	encoder.u32(1);
 	encoder.u32(0);
 	encoder.bytes(b"a.txt").unwrap();
@@ -303,6 +307,7 @@ fn excluded_activities_are_known_and_unique() {
 	for activity in AppleActivity::ALL {
 		assert_eq!(AppleActivity::from_code(activity.code()), Some(activity));
 	}
+
 	assert_eq!(AppleActivity::from_code(20), None);
 	assert_eq!(AppleActivity::from_code(u32::MAX), None);
 
@@ -387,6 +392,7 @@ fn names_and_mime_types_are_strict() {
 			Err(Error::InvalidArgument)
 		);
 	}
+
 	assert_eq!(
 		File::bytes("a".repeat(MAX_FILE_NAME_BYTES + 1), *b"x"),
 		Err(Error::TooLarge)
@@ -456,6 +462,7 @@ fn file_counts_and_inline_bytes_are_bounded() {
 				.with_name("n".repeat(MAX_FILE_NAME_BYTES))
 				.unwrap()
 		};
+
 		file.with_mime(format!("{}/{}", "a".repeat(127), "b".repeat(127)))
 			.unwrap()
 	}))
@@ -503,6 +510,7 @@ fn decoded_files_apply_every_rule() {
 	assert_eq!(decode(0, b"../a", b"", b""), Err(Error::InvalidArgument));
 	assert_eq!(decode(0, b"\xFF", b"", b""), Err(Error::InvalidArgument));
 	assert_eq!(decode(0, b"a", b"bad", b""), Err(Error::InvalidArgument));
+
 	assert_eq!(decode(0, b"a", b"", b"a/b"), Err(Error::InvalidArgument));
 	let mut count = GOLDEN_REQUEST.to_vec();
 	count[52] = 33;

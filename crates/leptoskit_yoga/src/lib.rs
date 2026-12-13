@@ -555,6 +555,7 @@ impl Yoga {
 			self.nodes[idx] = Node::new();
 			self.alive[idx] = true;
 			self.live_count += 1;
+
 			return NodeId {
 				index,
 				generation: self.generations[idx],
@@ -581,14 +582,18 @@ impl Yoga {
 		if !self.is_alive(node) {
 			return false;
 		}
+
 		let idx = node.index();
 		self.detach(node);
+
 		for child in std::mem::take(&mut self.nodes[idx].children) {
 			if self.is_alive(child) && self.nodes[child.index()].parent == Some(node) {
 				self.nodes[child.index()].parent = None;
 			}
 		}
+
 		self.nodes[idx] = Node::new();
+
 		self.alive[idx] = false;
 		self.generations[idx] = self.generations[idx].wrapping_add(1);
 		self.free.push(node.index);
@@ -907,6 +912,7 @@ impl Yoga {
 			if !self.is_alive(node) {
 				continue;
 			}
+
 			self.nodes[node.index()].queued = false;
 
 			if self.nodes[node.index()].dirty {
@@ -978,6 +984,7 @@ impl Yoga {
 				.expect("measure called on a node without a measure function");
 			measure(available)
 		};
+
 		let output = Size::new(output.width.max(0.0), output.height.max(0.0));
 		self.nodes[node.index()]
 			.measure_cache
@@ -1347,6 +1354,7 @@ pub(crate) fn content_available(
 		}
 		(None, other) => other,
 	};
+
 	Size::new(
 		axis(
 			definite_inner.width,
@@ -1822,14 +1830,17 @@ mod boundary_tests {
 	#[test]
 	fn sustained_alloc_free_cycles_keep_arena_slots_constant() {
 		let mut yoga = Yoga::new();
+
 		for generation in 0..100_000u32 {
 			let id = yoga.create_node();
 			assert_eq!(id.index(), 0);
 			assert_eq!(id.generation(), generation);
 			assert!(yoga.free_node(id));
 		}
+
 		assert_eq!(yoga.slot_count(), 1);
 		assert_eq!(yoga.live_node_count(), 0);
+
 		assert_eq!(yoga.free_slot_count(), 1);
 	}
 }

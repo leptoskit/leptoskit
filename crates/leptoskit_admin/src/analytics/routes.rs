@@ -92,10 +92,12 @@ async fn ready(
 		.await
 		.map_err(|error| server::failure(&format!("the control service didn't answer: {error}")))?;
 	let connection = admin.inner().analytics.clone();
+
 	let facts = match &connection {
 		Some(connection) => Some(connection.facts().await),
 		None => None,
 	};
+
 	Ok(Ready {
 		gate,
 		states,
@@ -149,6 +151,7 @@ macro_rules! analytics_page {
 			Ok(ready) => ready,
 			Err(response) => return response,
 		};
+
 		let shown: Option<Shown> = match (&ready.connection, &ready.facts) {
 			(Some(connection), Some(Ok(facts))) => {
 				let $cx = Context {
@@ -277,6 +280,7 @@ async fn saved_insight(
 					Some(kind) => Some(insights::page(&cx, kind, Some(saved)).await),
 					None => Some(web::page(&cx).await),
 				},
+
 				Ok(None) => None,
 				Err(failure) => {
 					Some(super::unreachable("Insight", Section::Library, &failure).into())
@@ -477,10 +481,12 @@ async fn requested_query(
 async fn save(connection: &Connection, who: &str, request: &SaveRequest) -> Result<Uuid, Response> {
 	let name = valid_name(&request.name)?;
 	let query = requested_query(connection, request).await?;
+
 	let saved = match request.insight {
 		Some(id) => connection.update_insight(id, Some(name), Some(query)).await,
 		None => connection.create_insight(name, query, who.to_owned()).await,
 	};
+
 	connection.forget_facts();
 	saved
 		.map(|insight| insight.id)
@@ -496,6 +502,7 @@ async fn save_insight(
 		Ok((_, who)) => who,
 		Err(response) => return response,
 	};
+
 	let connection = match connection(&admin) {
 		Ok(connection) => connection,
 		Err(response) => return response,
@@ -559,10 +566,12 @@ async fn add_to_dashboard(
 		Ok((_, who)) => who,
 		Err(response) => return response,
 	};
+
 	let connection = match connection(&admin) {
 		Ok(connection) => connection,
 		Err(response) => return response,
 	};
+
 	let dashboard = match request.dashboard {
 		Some(id) => match connection.dashboard(id).await {
 			Ok(Some(dashboard)) => Some(dashboard),
@@ -575,14 +584,18 @@ async fn add_to_dashboard(
 			}
 			Err(failure) => return unavailable(&failure),
 		},
+
 		None => None,
 	};
+
 	let dashboard_name = match (&dashboard, request.dashboard_name.as_deref()) {
 		(Some(_), _) => None,
+
 		(None, Some(name)) => match valid_name(name) {
 			Ok(name) => Some(name),
 			Err(response) => return response,
 		},
+
 		(None, None) => {
 			return server::problem(
 				StatusCode::BAD_REQUEST,
@@ -591,13 +604,16 @@ async fn add_to_dashboard(
 			);
 		}
 	};
+
 	let insight = match request.insight.insight {
 		Some(id) if !params::has_query(&request.insight.params) => id,
+
 		_ => match save(&connection, &who, &request.insight).await {
 			Ok(id) => id,
 			Err(response) => return response,
 		},
 	};
+
 	let wide = request.insight.kind == "web";
 	let mut tiles = dashboard
 		.as_ref()
@@ -611,11 +627,13 @@ async fn add_to_dashboard(
 		w: if wide { 12 } else { 6 },
 		h: 4,
 	});
+
 	let saved = match (dashboard, dashboard_name) {
 		(Some(dashboard), _) => connection.update_dashboard(dashboard.id, tiles).await,
 		(None, Some(name)) => connection.create_dashboard(name, tiles).await,
 		(None, None) => unreachable!("a dashboard or its name, checked above"),
 	};
+
 	connection.forget_facts();
 
 	match saved {
@@ -653,6 +671,7 @@ async fn export_person(
 					.headers_mut()
 					.insert(header::CONTENT_DISPOSITION, value);
 			}
+
 			server::no_store(response)
 		}
 		Err(failure) => unavailable(&failure),
@@ -679,6 +698,7 @@ async fn delete_person(
 		Ok(connection) => connection,
 		Err(response) => return response,
 	};
+
 	let person = match connection.person(id).await {
 		Ok(Some(person)) => person,
 		Ok(None) => {
@@ -690,6 +710,7 @@ async fn delete_person(
 		}
 		Err(failure) => return unavailable(&failure),
 	};
+
 	let expected = people::confirmation(&person.person);
 
 	if request.confirm.trim() != expected {

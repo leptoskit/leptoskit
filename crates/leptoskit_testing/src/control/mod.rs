@@ -692,6 +692,7 @@ impl Document {
 
 		if let Some(remote_name) = target.remote.as_deref() {
 			remote::validate_name(remote_name)?;
+
 			if target.kind == TargetKind::Web {
 				return Err(Error::Configuration(
 					"web targets do not use a device remote; pass target.endpoint for a remote \
@@ -699,6 +700,7 @@ impl Document {
 						.to_owned(),
 				));
 			}
+
 			if target.kind == TargetKind::Windows {
 				return Err(Error::Configuration(
 					"remote Windows machines are not supported".to_owned(),
@@ -754,6 +756,7 @@ impl Document {
 						"wait cannot exceed {MAX_WAIT_MILLISECONDS} milliseconds"
 					)));
 				}
+
 				Step::ExpectVisible {
 					locator: Locator::Ref(_),
 				}
@@ -1020,6 +1023,7 @@ impl ExecutionContext {
 				Some(found)
 			}
 		};
+
 		let parent = &target.artifacts;
 		std::fs::create_dir_all(parent)?;
 		let stamp = SystemTime::now()
@@ -1032,6 +1036,7 @@ impl ExecutionContext {
 		let run = RUN_NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 		let artifacts = parent.join(format!("{stamp}-{}-{run}", std::process::id()));
 		std::fs::create_dir(&artifacts)?;
+
 		Ok(Self {
 			target: target.clone(),
 			remote: resolved_remote,
@@ -1140,6 +1145,7 @@ impl ExecutionContext {
 						"wait cannot exceed {MAX_WAIT_MILLISECONDS} milliseconds"
 					)));
 				}
+
 				std::thread::sleep(Duration::from_millis(*milliseconds));
 				Ok(StepValue::default())
 			}
@@ -1428,11 +1434,13 @@ impl ExecutionContext {
 			height: rendered.height,
 			refs: rendered.refs,
 		};
+
 		match source {
 			snapshot::SnapshotSource::Adb => {
 				if !rendered.unchanged {
 					snapshot::save_ref_table(&snapshot::ref_table_path(&self.target), &table)?;
 				}
+
 				self.in_memory_refs = Some(table);
 			}
 			snapshot::SnapshotSource::Driver => {
@@ -1442,6 +1450,7 @@ impl ExecutionContext {
 						&target_id,
 					)?;
 				}
+
 				self.in_memory_refs = Some(table);
 			}
 		}
@@ -1479,6 +1488,7 @@ impl ExecutionContext {
 			in_memory
 		} else {
 			let path = snapshot::ref_table_path(&self.target);
+
 			loaded = match snapshot::load_ref_table(&path) {
 				Ok(table) => table,
 				Err(_)
@@ -1493,6 +1503,7 @@ impl ExecutionContext {
 			};
 			&loaded
 		};
+
 		let (ref_id, entry) = table.resolve_with_id(&expected, raw_ref)?;
 		let clipped = entry
 			.bounds
@@ -1513,6 +1524,7 @@ impl ExecutionContext {
 
 	fn tap_ref(&mut self, raw_ref: &str) -> Result<StepValue, Error> {
 		let (source, ref_id, entry, (x, y)) = self.resolve_ref(raw_ref)?;
+
 		match source {
 			snapshot::SnapshotSource::Adb => {
 				device::tap_point(
@@ -1527,6 +1539,7 @@ impl ExecutionContext {
 				self.driver()?.tap_at(x, y)?;
 			}
 		}
+
 		Ok(StepValue {
 			value: Some(Value::String(snapshot::format_ref_action(
 				"tapped", &ref_id, &entry, x, y,
@@ -1537,6 +1550,7 @@ impl ExecutionContext {
 
 	fn enter_text_ref(&mut self, raw_ref: &str, text: &str) -> Result<StepValue, Error> {
 		let (source, ref_id, entry, (x, y)) = self.resolve_ref(raw_ref)?;
+
 		match source {
 			snapshot::SnapshotSource::Adb => {
 				device::tap_point(
@@ -1558,6 +1572,7 @@ impl ExecutionContext {
 				self.driver()?.type_text(text)?;
 			}
 		}
+
 		Ok(StepValue {
 			value: Some(Value::String(snapshot::format_ref_action(
 				"typed into",
@@ -1606,10 +1621,12 @@ impl ExecutionContext {
 		// Close the driver session while the SSH tunnel (if any) is still open,
 		// then drop the tunnel guard so the port forward shuts down cleanly.
 		let tunnel = self.tunnel;
+
 		let result = match self.driver {
 			None => Ok(()),
 			Some(driver) => driver.close(failure),
 		};
+
 		drop(tunnel);
 		result
 	}
@@ -1653,6 +1670,7 @@ fn connect_driver(
 			.unwrap_or_else(|| DEFAULT_APPIUM_ENDPOINT.to_owned());
 		(endpoint, None)
 	};
+
 	let mut options = NativeOptions::new(endpoint, platform, application);
 	options.device.clone_from(&target.device);
 	options.capabilities.clone_from(&target.capabilities);
@@ -1802,6 +1820,7 @@ fn native_pointer_type(tester: &NativeTester) -> &'static str {
 		Platform::Windows => TargetKind::Windows,
 		Platform::Linux => TargetKind::Linux,
 	};
+
 	gestures::session_pointer_type(kind)
 }
 
@@ -2222,12 +2241,15 @@ mod tests {
 			assert!(!outcome.passed);
 			let err = outcome.error.as_deref().unwrap_or("");
 			assert!(err.contains("source"), "{kind:?}: {err}");
+
 			if let Some(dir) = outcome.artifacts {
 				let _ = std::fs::remove_dir_all(dir);
 			}
+
 			unsupported.steps = vec![Step::Wait { milliseconds: 1 }];
 			let waited = run(&unsupported);
 			assert!(waited.passed, "{:?}", waited.error);
+
 			if let Some(dir) = waited.artifacts {
 				let _ = std::fs::remove_dir_all(dir);
 			}
@@ -2295,6 +2317,7 @@ mod tests {
 			"{:?}",
 			outcome.error
 		);
+
 		if let Some(dir) = outcome.artifacts {
 			let _ = std::fs::remove_dir_all(dir);
 		}

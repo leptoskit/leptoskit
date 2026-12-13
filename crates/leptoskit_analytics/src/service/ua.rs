@@ -32,6 +32,7 @@ pub fn parse(user_agent: &str) -> Parts {
 	if user_agent.is_empty() {
 		return Parts::default();
 	}
+
 	Parts {
 		browser: browser(user_agent),
 		os: os(user_agent),
@@ -67,6 +68,7 @@ fn browser(ua: &str) -> Option<(&'static str, String)> {
 	if after(ua, "Version/").is_some() && ua.contains("Safari") {
 		return Some(("Safari", after(ua, "Version/")?));
 	}
+
 	None
 }
 
@@ -82,36 +84,47 @@ fn os(ua: &str) -> Option<(&'static str, String)> {
 			Some("10.") => "10 or later".to_owned(),
 			_ => rest.trim().to_owned(),
 		};
+
 		return Some(("Windows", version));
 	}
+
 	if ua.contains("Windows Phone") {
 		return Some(("Windows Phone", version_after(ua, "Windows Phone ")));
 	}
+
 	if ua.contains("iPad") || ua.contains("iPhone") || ua.contains("iPod") {
 		// `OS 17_4` in `like Mac OS X` is the iOS version.
 		let version = between(ua, " OS ", &['_'])
 			.or_else(|| between(ua, " OS ", &[' ']))
 			.map(str::to_owned);
+
 		return Some(("iOS", version.unwrap_or_default()));
 	}
+
 	if let Some(version) = after(ua, "Android/") {
 		return Some(("Android", version));
 	}
+
 	if ua.contains("Android") {
 		return Some(("Android", version_after(ua, "Android ")));
 	}
+
 	if ua.contains("CrOS") {
 		return Some(("Chrome OS", version_after(ua, "CrOS ")));
 	}
+
 	if let Some(version) = between(ua, "Mac OS X ", &[';', ')']) {
 		return Some(("Mac OS X", version.replace('_', ".")));
 	}
+
 	if ua.contains("Macintosh") {
 		return Some(("Mac OS X", String::new()));
 	}
+
 	if ua.contains("Linux") || ua.contains("X11") {
 		return Some(("Linux", String::new()));
 	}
+
 	None
 }
 
@@ -121,6 +134,7 @@ fn device_type(ua: &str) -> &'static str {
 	if ua.contains("iPad") || (ua.contains("Android") && !ua.contains("Mobile")) {
 		return "Tablet";
 	}
+
 	if ua.contains("Mobi") || ua.contains("iPhone") || ua.contains("iPod") {
 		return "Mobile";
 	}

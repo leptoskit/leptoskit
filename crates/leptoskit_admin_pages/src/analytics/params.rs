@@ -205,6 +205,7 @@ fn breakdown(params: &Params) -> Option<Breakdown> {
 		Some((prefix, key)) if source_of(prefix).is_some() => (source_of(prefix)?, key),
 		_ => (FilterSource::Event, by),
 	};
+
 	Some(Breakdown {
 		source,
 		key: key.to_owned(),
@@ -266,19 +267,23 @@ pub fn trends(params: &Params, defaults: &Defaults) -> TrendsQuery {
 
 	TrendsQuery {
 		range: range(params),
+
 		interval: match params.get("interval").map(String::as_str) {
 			Some("hour") => Interval::Hour,
 			Some("week") => Interval::Week,
 			Some("month") => Interval::Month,
 			_ => Interval::Day,
 		},
+
 		series: series.into_iter().map(Into::into).collect(),
 		filters: filters(params),
+
 		math: match params.get("math").map(String::as_str) {
 			Some("people") => Math::UniquePersons,
 			Some("sessions") => Math::UniqueSessions,
 			_ => Math::Total,
 		},
+
 		breakdown: breakdown(params),
 		compare: compare(params, true),
 		test_accounts: None,
@@ -303,11 +308,13 @@ pub fn funnels(params: &Params, defaults: &Defaults) -> FunnelsQuery {
 				.unwrap_or(14)
 				* 86_400,
 		),
+
 		order: match params.get("order").map(String::as_str) {
 			Some("strict") => FunnelOrder::Strict,
 			Some("any") => FunnelOrder::Unordered,
 			_ => FunnelOrder::Ordered,
 		},
+
 		filters: filters(params),
 		breakdown: breakdown(params),
 		test_accounts: None,
@@ -322,18 +329,22 @@ pub fn retention(params: &Params, defaults: &Defaults) -> RetentionQuery {
 			.filter(|value| !value.is_empty())
 			.unwrap_or_else(|| default.to_owned())
 	};
+
 	RetentionQuery {
 		range: range(params),
 		start_event: pick("start", &defaults.start),
 		return_event: pick("return", &defaults.back),
+
 		kind: match params.get("kind").map(String::as_str) {
 			Some("recurring") => RetentionKind::Recurring,
 			_ => RetentionKind::FirstTime,
 		},
+
 		period: match params.get("period").map(String::as_str) {
 			Some("day") => Interval::Day,
 			_ => Interval::Week,
 		},
+
 		periods: params
 			.get("periods")
 			.and_then(|periods| periods.parse().ok())
@@ -381,6 +392,7 @@ pub fn of(query: &Query) -> Params {
 			for (index, series) in trends.series.iter().enumerate() {
 				params.insert(format!("s{index}"), series.event.clone());
 			}
+
 			params.insert(
 				"math".into(),
 				match trends.math {
@@ -404,6 +416,7 @@ pub fn of(query: &Query) -> Params {
 			if let Some(breakdown) = &trends.breakdown {
 				params.insert("by".into(), breakdown_param(breakdown));
 			}
+
 			put_filters(&mut params, &trends.filters);
 		}
 		Query::Funnels(funnels) => {
@@ -411,6 +424,7 @@ pub fn of(query: &Query) -> Params {
 			for (index, step) in funnels.steps.iter().enumerate() {
 				params.insert(format!("s{index}"), step.clone());
 			}
+
 			params.insert(
 				"window".into(),
 				(funnels.window_seconds.unwrap_or(14 * 86_400) / 86_400).to_string(),
@@ -427,6 +441,7 @@ pub fn of(query: &Query) -> Params {
 			if let Some(breakdown) = &funnels.breakdown {
 				params.insert("by".into(), breakdown_param(breakdown));
 			}
+
 			put_filters(&mut params, &funnels.filters);
 		}
 		Query::Retention(retention) => {
@@ -453,6 +468,7 @@ pub fn of(query: &Query) -> Params {
 			if let Some(periods) = retention.periods {
 				params.insert("periods".into(), periods.to_string());
 			}
+
 			put_filters(&mut params, &retention.filters);
 		}
 		Query::WebOverview(web) => {
@@ -531,6 +547,7 @@ mod tests {
 		params.insert("math".into(), "people".into());
 		params.insert("from".into(), "2026-11-02".into());
 		params.insert("to".into(), "2026-11-09".into());
+
 		params.insert("f0".into(), "event:plan=pro".into());
 		let query = Query::Trends(trends(&params, &defaults));
 		assert_eq!(Query::Trends(trends(&of(&query), &defaults)), query);

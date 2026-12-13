@@ -97,6 +97,7 @@ struct RemoteListRow {
 
 fn run_list(json: bool) -> Result<()> {
 	let remotes = config::load_remotes()?;
+
 	if json {
 		let rows: Vec<RemoteListRow> = remotes
 			.into_iter()
@@ -108,6 +109,7 @@ fn run_list(json: bool) -> Result<()> {
 			})
 			.collect();
 		println!("{}", serde_json::to_string_pretty(&rows)?);
+
 		return Ok(());
 	}
 
@@ -116,13 +118,16 @@ fn run_list(json: bool) -> Result<()> {
 			"no remotes configured; add one with `{} device remote add <name> <url>`",
 			crate::cli::invoked_name()
 		);
+
 		return Ok(());
 	}
 
 	println!("{:<16} {:<30} APPIUM", "NAME", "URL");
+
 	for remote in remotes {
 		println!("{:<16} {:<30} {}", remote.name, remote.url(), remote.appium);
 	}
+
 	Ok(())
 }
 
@@ -140,6 +145,7 @@ fn run_remove(name: &str) -> Result<()> {
 
 fn run_check(name: Option<&str>, json: bool) -> Result<()> {
 	let configured = config::load_remotes()?;
+
 	let targets = match name {
 		Some(name) => config::select_remotes(&configured, &[name.to_owned()])?,
 		None => configured,
@@ -154,6 +160,7 @@ fn run_check(name: Option<&str>, json: bool) -> Result<()> {
 				crate::cli::invoked_name()
 			);
 		}
+
 		return Ok(());
 	}
 
@@ -190,6 +197,7 @@ fn run_check(name: Option<&str>, json: bool) -> Result<()> {
 	if checks.iter().any(|item| !item.reachable) {
 		std::process::exit(1);
 	}
+
 	Ok(())
 }
 
@@ -201,13 +209,16 @@ fn print_check_item(item: &RemoteCheck) {
 			item.url,
 			item.error.as_deref().unwrap_or("unknown error")
 		);
+
 		return;
 	}
+
 	let os = item.os.as_deref().unwrap_or("unknown");
 	println!(
 		"{} ({}): reachable (os: {}, devices: {})",
 		item.name, item.url, os, item.device_count
 	);
+
 	for (tool, resolved) in &item.tools {
 		match resolved {
 			Some(path) => println!("  {tool:<10} {path}"),
@@ -218,22 +229,27 @@ fn print_check_item(item: &RemoteCheck) {
 
 fn run_scan(add: bool, json: bool) -> Result<()> {
 	let candidates = scan::discover_candidates();
+
 	if candidates.is_empty() {
 		if json {
 			println!("[]");
 		} else {
 			println!("no candidate hosts found in tailscale or ~/.ssh/config");
 		}
+
 		return Ok(());
 	}
 
 	let mut results = scan::probe_candidates(&candidates);
+
 	if add && results.iter().any(scan::ScanResult::has_device_tool) {
 		let config_path = config::default_path()?;
+
 		for result in &mut results {
 			if !result.has_device_tool() {
 				continue;
 			}
+
 			let url = format!("ssh://{}", result.host);
 			if config::add_remote_if_absent_to(
 				&config_path,
@@ -249,10 +265,12 @@ fn run_scan(add: bool, json: bool) -> Result<()> {
 
 	if json {
 		println!("{}", serde_json::to_string_pretty(&results)?);
+
 		return Ok(());
 	}
 
 	println!("{:<32} {:<11} {:<10} DETAILS", "HOST", "SOURCE", "STATUS");
+
 	for result in &results {
 		let (status, details) = format_scan_status(result);
 		println!(
@@ -260,6 +278,7 @@ fn run_scan(add: bool, json: bool) -> Result<()> {
 			result.host, result.source, status, details
 		);
 	}
+
 	Ok(())
 }
 
@@ -273,6 +292,7 @@ fn format_scan_status(result: &scan::ScanResult) -> (&'static str, String) {
 				.unwrap_or_else(|| "connection failed".to_owned()),
 		);
 	}
+
 	let found_tools: Vec<&str> = result
 		.tools
 		.iter()
@@ -289,6 +309,7 @@ fn format_scan_status(result: &scan::ScanResult) -> (&'static str, String) {
 	} else {
 		String::new()
 	};
+
 	(
 		"reachable",
 		format!("os: {os}; tools: {tools_text}{suffix}"),

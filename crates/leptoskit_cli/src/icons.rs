@@ -163,6 +163,7 @@ impl Icon {
 				} else {
 					files.push(("maskable-512.png".to_owned(), self.padded_png(512, 410)?));
 				}
+
 				Ok(files)
 			}
 			Platform::Extension => crate::extension::ICON_SIZES
@@ -184,6 +185,7 @@ impl Icon {
 				self.opaque_png(1024)?,
 			),
 		];
+
 		if let Some(dark) = options.dark {
 			images.push(json_icon("icon-1024-dark.png", Some("dark")));
 			files.push((
@@ -191,6 +193,7 @@ impl Icon {
 				dark.opaque_png(1024)?,
 			));
 		}
+
 		if let Some(tinted) = options.tinted {
 			images.push(json_icon("icon-1024-tinted.png", Some("tinted")));
 			files.push((
@@ -198,6 +201,7 @@ impl Icon {
 				tinted.opaque_png(1024)?,
 			));
 		}
+
 		files.insert(
 			1,
 			(
@@ -226,28 +230,33 @@ impl Icon {
 				background(&bg).into_bytes(),
 			),
 		];
+
 		if let Some(bg_image) = options.adaptive_background_image {
 			files.push((
 				"mipmap-anydpi-v26/ic_launcher_background.png".to_owned(),
 				bg_image.png(432)?,
 			));
 		}
+
 		for (density, scale) in ANDROID_DENSITIES {
 			let launcher = 48 * scale / 4;
 			files.push((
 				format!("mipmap-{density}/ic_launcher.png"),
 				self.png(launcher)?,
 			));
+
 			files.push((
 				format!("mipmap-{density}/ic_launcher_foreground.png"),
 				foreground.padded_png(108 * scale / 4, 66 * scale / 4)?,
 			));
+
 			if let Some(mono) = options.monochrome {
 				files.push((
 					format!("mipmap-{density}/ic_launcher_monochrome.png"),
 					mono.padded_png(108 * scale / 4, 66 * scale / 4)?,
 				));
 			}
+
 			if let Some(notification) = options.notification {
 				let size = 24 * scale / 4;
 				files.push((
@@ -256,6 +265,7 @@ impl Icon {
 				));
 			}
 		}
+
 		Ok(files)
 	}
 
@@ -263,17 +273,23 @@ impl Icon {
 	fn ico(&self) -> Result<Vec<u8>> {
 		let sizes = [16_u32, 32, 48, 64, 128, 256];
 		let mut images = Vec::new();
+
 		for size in sizes {
 			images.push(self.png(size)?);
 		}
+
 		let mut ico = Vec::new();
 		ico.extend_from_slice(&0_u16.to_le_bytes()); // reserved
 		ico.extend_from_slice(&1_u16.to_le_bytes()); // type icon
 		ico.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
+
 		let mut offset = 6 + sizes.len() * 16;
+
 		for (index, size) in sizes.iter().enumerate() {
 			let bytes = &images[index];
+
 			ico.push(if *size >= 256 { 0 } else { *size as u8 });
+
 			ico.push(if *size >= 256 { 0 } else { *size as u8 });
 			ico.push(0); // colors
 			ico.push(0); // reserved
@@ -283,9 +299,11 @@ impl Icon {
 			ico.extend_from_slice(&(offset as u32).to_le_bytes());
 			offset += bytes.len();
 		}
+
 		for bytes in images {
 			ico.extend_from_slice(&bytes);
 		}
+
 		Ok(ico)
 	}
 
@@ -380,12 +398,14 @@ fn json_icon(filename: &str, appearance: Option<&str>) -> serde_json::Value {
 		"platform": "ios",
 		"size": "1024x1024",
 	});
+
 	if let Some(appearance) = appearance {
 		image["appearances"] = serde_json::json!([{
 			"appearance": "luminosity",
 			"value": appearance,
 		}]);
 	}
+
 	image
 }
 

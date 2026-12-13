@@ -218,6 +218,7 @@ pub(crate) fn run_configured(options: NewAppOptions<'_>) -> Result<()> {
 	} else {
 		DbDialect::Sqlite
 	}));
+
 	let sdk = sdk.map(resolve_sdk).transpose()?;
 	std::fs::create_dir_all(path).with_context(|| format!("could not create {path}"))?;
 	let dir = std::fs::canonicalize(path).with_context(|| format!("could not resolve {path}"))?;
@@ -228,6 +229,7 @@ pub(crate) fn run_configured(options: NewAppOptions<'_>) -> Result<()> {
 		.context("the project directory has no name")?;
 	ensure_package_name(name)?;
 	let platform = concrete_platform(platform);
+
 	// A requested destination beyond the defaults a new app enables, such as
 	// the terminal, joins the enabled set; a default for a disabled platform
 	// only fails the first build.
@@ -451,10 +453,12 @@ fn generated_routes_module(files: &[(&str, &str)]) -> Result<String> {
 
 	for (relative, contents) in files {
 		let path = routes.join(relative);
+
 		if let Some(parent) = path.parent() {
 			std::fs::create_dir_all(parent)
 				.with_context(|| format!("could not create {}", parent.display()))?;
 		}
+
 		std::fs::write(&path, contents)
 			.with_context(|| format!("could not write {}", path.display()))?;
 	}
@@ -729,16 +733,19 @@ fn template(config: &LeptoskitConfig, sdk: Option<&Utf8Path>) -> Result<Vec<(Str
 	if wants_native_hosts(config) {
 		files.extend(platform_files(config, sdk)?);
 	}
+
 	let mut files: Vec<_> = files
 		.into_iter()
 		.map(|(path, source)| (path, source.into_bytes()))
 		.collect();
+
 	if wants_native_hosts(config) {
 		files.push((
 			"android/gradle/wrapper/gradle-wrapper.jar".into(),
 			include_bytes!("native/templates/gradle/gradle-wrapper.jar").to_vec(),
 		));
 	}
+
 	Ok(files)
 }
 
@@ -882,6 +889,7 @@ fn database_files(
 			.replace("__NAME__", name)
 			.replace("__CRATE__", &crate_name)
 	};
+
 	let mut replace = |path: String, contents: String| match files
 		.iter_mut()
 		.find(|(existing, _)| *existing == path)
@@ -1763,6 +1771,7 @@ fn secrets_manifest(config: &LeptoskitConfig) -> Result<String> {
 	let mut profiles = toml::Table::new();
 	profiles.insert("default".into(), secrets.into());
 	let mut manifest = toml::Table::new();
+
 	manifest.insert("project".into(), project.into());
 	manifest.insert("defaults".into(), defaults.into());
 	manifest.insert("profiles".into(), profiles.into());
@@ -1794,6 +1803,7 @@ mod tests {
 						syn::Item::Fn(function) if function.sig.ident == entry => {
 							Some(function.block)
 						}
+
 						_ => None,
 					})
 					.expect("browser entrypoint");
@@ -1873,6 +1883,7 @@ fn startup() {
 					fixture.replace("__ENTRY_BODY__", &body.to_token_stream().to_string()),
 				)
 				.unwrap();
+
 				let compiled = std::process::Command::new("rustc")
 					.args(["--edition=2024", "--test"])
 					.arg(&source)

@@ -38,11 +38,14 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 	let (methods, channels) = member_names(context);
 	let mut index = context.banner("//");
 	index.push_str(LIVE_IMPORTS);
+
 	if context.options.wire {
 		index.push_str(WIRE_IMPORTS);
 	}
+
 	index.push_str(&types_section(context, &names));
 	index.push_str(&runtime(context.options.wire, context.options.default_wire));
+
 	index.push_str(&client_section(context, &names, &methods, &channels));
 	let mut live = context.banner("//");
 
@@ -51,11 +54,13 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 		GeneratedFile::code("index.ts", index),
 		GeneratedFile::code("live.ts", live),
 	];
+
 	if context.options.wire {
 		let mut wire = context.banner("//");
 		wire.push_str(include_str!("templates/wire.ts"));
 		files.push(GeneratedFile::code("wire.ts", wire));
 	}
+
 	files.extend([
 		GeneratedFile::scaffold("package.json", package_json(context)),
 		GeneratedFile::scaffold(
@@ -530,6 +535,7 @@ fn package_json(context: &Context<'_>) -> String {
 	} else {
 		serde_json::json!(["index.ts", "live.ts", "README.md"])
 	};
+
 	let value = serde_json::json!({
 		"name": context.options.package_name,
 		"version": context.version,
@@ -561,6 +567,7 @@ fn readme(context: &Context<'_>, methods: &[String], channels: &[String]) -> Str
 						.collect();
 					format!("{{ {} }}", fields.join(", "))
 				};
+
 				format!("const result = await api.{method}({args});\n")
 			});
 	let live = live_readme(context, methods, channels);
@@ -720,6 +727,7 @@ fn runtime(wire: bool, default_wire: bool) -> String {
 		} else {
 			RUNTIME_WIRE_CLIENT.to_owned()
 		};
+
 		format!("{RUNTIME_COMMON}{client}")
 	} else {
 		format!("{RUNTIME_COMMON}{RUNTIME_JSON_CLIENT}")

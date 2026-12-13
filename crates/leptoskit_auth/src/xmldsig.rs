@@ -244,6 +244,7 @@ impl PublicKey {
 			(SignatureMethod::EcdsaSha384, Self::P384(key)) => {
 				(&signature::ECDSA_P384_SHA384_FIXED, key)
 			}
+
 			_ => return false,
 		};
 
@@ -451,6 +452,7 @@ pub(crate) fn text<'a>(node: Node<'a, '_>) -> Result<&'a str, Refused> {
 
 	match (children.next(), children.next()) {
 		(None, _) => Ok(""),
+
 		(Some(child), None) if child.is_text() => Ok(child.text().unwrap_or_default()),
 		_ => Err(Refused("an element meant to hold only text holds more")),
 	}
@@ -472,6 +474,7 @@ fn base64_text(node: Node<'_, '_>) -> Result<Vec<u8>, Refused> {
 fn inclusive_prefixes<'a>(method: Node<'a, '_>) -> Result<Vec<&'a str>, Refused> {
 	match elements(method)?.as_slice() {
 		[] => Ok(Vec::new()),
+
 		[list] if is(*list, EXC_C14N, "InclusiveNamespaces") && elements(*list)?.is_empty() => {
 			let prefixes: Vec<&str> = list
 				.attribute("PrefixList")
@@ -485,6 +488,7 @@ fn inclusive_prefixes<'a>(method: Node<'a, '_>) -> Result<Vec<&'a str>, Refused>
 				Ok(prefixes)
 			}
 		}
+
 		_ => Err(Refused(
 			"a canonicalisation method has parts SAML doesn't use",
 		)),
@@ -574,6 +578,7 @@ impl Canonical<'_> {
 				node.lookup_namespace_uri(Some(prefix))
 					.ok_or(Refused("a prefix has no namespace"))?
 			};
+
 			let before = declared
 				.iter()
 				.rev()
@@ -620,6 +625,7 @@ impl Canonical<'_> {
 				NodeType::Element if Some(child.id()) != self.leave_out => {
 					self.element(child, &declared, depth + 1)?;
 				}
+
 				NodeType::Text => escape_text(&mut self.out, child.text().unwrap_or_default()),
 				NodeType::PI => {
 					if let Some(pi) = child.pi() {

@@ -133,6 +133,7 @@ pub(super) fn control_plane_documents(
 		json!({"name": "LEPTOSKIT_CLOUD_AUTH_KEYS", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "auth-keys"}}}),
 		json!({"name": "LEPTOSKIT_CLOUD_VAULT_KEYS", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "vault-keys"}}}),
 	];
+
 	if let Some(email) = &cp.bootstrap_operator_email {
 		env.push(json!({"name": "LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL", "value": email}));
 	}
@@ -211,23 +212,28 @@ pub(super) fn control_plane_documents(
 	serve_env
 		.push(json!({"name": "LEPTOSKIT_CLOUD_PRICE_CATALOGUE", "value": PRICE_CATALOGUE_PATH}));
 	serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_SWEEPER", "value": "true"}));
+
 	if config.scaling.invite_only {
 		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_INVITE_ONLY", "value": "true"}));
 	}
+
 	if let (Some(plan), Some(days)) = (&config.scaling.trial_plan, config.scaling.trial_days) {
 		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_TRIAL_PLAN", "value": plan}));
 		serve_env.push(json!({"name": "LEPTOSKIT_CLOUD_TRIAL_DAYS", "value": days.to_string()}));
 	}
+
 	if let Some(max_conns) = config.scaling.control_plane_db_max_connections {
 		serve_env.push(
 			json!({"name": "LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS", "value": max_conns.to_string()}),
 		);
 	}
+
 	if let Some(days) = config.scaling.hibernation_after_days {
 		serve_env.push(
 			json!({"name": "LEPTOSKIT_CLOUD_HIBERNATION_AFTER_DAYS", "value": days.to_string()}),
 		);
 	}
+
 	let mut serve_pod = platform.clone();
 	serve_pod["automountServiceAccountToken"] = json!(false);
 	serve_pod["securityContext"] = pod_security;
@@ -339,6 +345,7 @@ pub(super) fn control_plane_documents(
 		"source": config.object_storage.credentials,
 		"createdBy": "operator"
 	}));
+
 	if db_secret != hot_secret {
 		required.push(json!({
 			"namespace": CONTROL_NAMESPACE,
@@ -398,6 +405,7 @@ pub(super) fn worker_documents(
 	));
 
 	let cluster_replicas = config.scaling.cluster_worker_replicas.unwrap_or(1);
+
 	if cluster_replicas == 1 {
 		// Persistent state PVC for cluster worker identity + job markers.
 		documents.push((
@@ -438,12 +446,14 @@ pub(super) fn worker_documents(
 		json!({"name": "postgres-ca", "mountPath": "/etc/leptoskit/postgres-ca", "readOnly": true}),
 		json!({"name": "tmp", "mountPath": "/tmp"}),
 	];
+
 	if cluster_replicas == 1 {
 		cluster_volumes.insert(
 			0,
 			json!({"name": "state", "persistentVolumeClaim": {"claimName": "cluster-worker-state"}}),
 		);
 	}
+
 	let mut cluster_args = vec![
 		"run".to_owned(),
 		"--state".to_owned(),
@@ -462,6 +472,7 @@ pub(super) fn worker_documents(
 		"--status-interval-seconds".to_owned(),
 		workers.status_interval_seconds.to_string(),
 	];
+
 	if workers.notifications_image.is_some() {
 		// The worker refuses a release that bridges to anything but this
 		// hub, and makes each tenant's database in a release.
@@ -474,10 +485,12 @@ pub(super) fn worker_documents(
 			NOTIFICATIONS_PORT.to_string(),
 		]);
 	}
+
 	let mut cluster_env = vec![
 		json!({"name": "LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL", "valueFrom": {"secretKeyRef": {"name": "cluster-worker-postgres", "key": "uri"}}}),
 	];
 	let mut shard_required = Vec::new();
+
 	for shard in 2..=config.postgres.shards {
 		let shard_name = format!("shared-{shard}");
 		let env_name = format!("LEPTOSKIT_CLOUD_WORKER_POSTGRES_URL_SHARED_{shard}");
@@ -485,6 +498,7 @@ pub(super) fn worker_documents(
 		let ca_secret_name = format!("cluster-worker-postgres-ca-{shard_name}");
 		let ca_volume_name = format!("postgres-ca-{shard_name}");
 		let ca_mount_path = format!("/etc/leptoskit/postgres-ca-{shard_name}");
+
 		cluster_volumes.push(json!({
 			"name": ca_volume_name,
 			"secret": {"secretName": ca_secret_name}
@@ -521,11 +535,13 @@ pub(super) fn worker_documents(
 			"createdBy": "operator"
 		}));
 	}
+
 	if let Some(concurrency) = config.scaling.cluster_worker_concurrency {
 		cluster_env.push(
 			json!({"name": "LEPTOSKIT_CLOUD_WORKER_CONCURRENCY", "value": concurrency.to_string()}),
 		);
 	}
+
 	cluster_pod["volumes"] = Value::Array(cluster_volumes);
 	cluster_pod["containers"] = json!([{
 		"name": "cluster-worker",
@@ -543,6 +559,7 @@ pub(super) fn worker_documents(
 			"capabilities": {"drop": ["ALL"]}
 		}
 	}]);
+
 	if cluster_replicas == 1 {
 		documents.push((
 			"60-workers",
@@ -635,10 +652,12 @@ pub(super) fn worker_documents(
 	}
 
 	let has_build_pool = cluster.nodes.values().any(|n| n.pool() == Pool::Build);
+
 	if let Some(build_image) = &workers.build_image
 		&& (has_build_pool || workers.allow_build_on_shared_node)
 	{
 		let build_replicas = config.scaling.build_worker_replicas.unwrap_or(1);
+
 		if build_replicas == 1 {
 			documents.push((
 				"60-workers",
@@ -680,6 +699,7 @@ pub(super) fn worker_documents(
 				"RuntimeDefault"
 			}
 		};
+
 		let mut build_pod = placement(cluster, Pool::Build);
 		build_pod["automountServiceAccountToken"] = json!(false);
 		build_pod["securityContext"] = json!({
@@ -689,12 +709,14 @@ pub(super) fn worker_documents(
 			"fsGroup": 1000,
 			"seccompProfile": {"type": seccomp_type}
 		});
+
 		if build_replicas == 1 {
 			build_pod["volumes"] = json!([
 				{"name": "state", "persistentVolumeClaim": {"claimName": "build-worker-state"}},
 				{"name": "cache", "persistentVolumeClaim": {"claimName": "build-worker-cache"}}
 			]);
 		}
+
 		let mut build_args = vec![
 			"run".to_owned(),
 			"--state".to_owned(),
@@ -702,10 +724,12 @@ pub(super) fn worker_documents(
 			"--build-cache-dir".to_owned(),
 			"/var/cache/leptoskit-build".to_owned(),
 		];
+
 		if matches!(config.registry, Registry::Zot { .. }) {
 			build_args.push("--build-arg".to_owned());
 			build_args.push("--insecure-registry".to_owned());
 		}
+
 		let mut build_container = json!({
 			"name": "build-worker",
 			"image": build_image,
@@ -753,10 +777,12 @@ pub(super) fn worker_documents(
 				});
 			}
 		}
+
 		build_env.push(json!({
 			"name": "LEPTOSKIT_CLOUD_WEB_ASSETS_BUCKET",
 			"value": config.object_storage.web_assets
 		}));
+
 		if let Some(public_url) = &config.object_storage.web_assets_public_url {
 			let (hot_secret, hot_access, hot_key) =
 				credential_keys(&config.object_storage.credentials, false);
@@ -777,8 +803,10 @@ pub(super) fn worker_documents(
 				"createdBy": "operator"
 			}));
 		}
+
 		build_container["env"] = Value::Array(build_env);
 		build_pod["containers"] = Value::Array(vec![build_container]);
+
 		if build_replicas == 1 {
 			documents.push((
 				"60-workers",
@@ -988,12 +1016,14 @@ fn notifications_documents(
 			{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}
 		])
 	};
+
 	let mut hub_env = vec![
 		json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_LISTEN", "value": format!("0.0.0.0:{NOTIFICATIONS_PORT}")}),
 		json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_URL", "value": config.control_origin}),
 		json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_NAME", "value": worker_name}),
 		json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_PAIRING_CODE", "valueFrom": {"secretKeyRef": {"name": "hub-pairing", "key": "code", "optional": true}}}),
 	];
+
 	if shards > 1 {
 		hub_env.push(
 			json!({"name": "LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_COUNT", "value": shards.to_string()}),
@@ -1005,6 +1035,7 @@ fn notifications_documents(
 			json!({"name": "POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}),
 		);
 	}
+
 	pod["containers"] = json!([{
 		"name": "hub",
 		"image": image,
@@ -1027,6 +1058,7 @@ fn notifications_documents(
 			"capabilities": {"drop": ["ALL"]}
 		}
 	}]);
+
 	if shards == 1 {
 		// One replica: its state volume is `ReadWriteOnce`, and the paired key
 		// is locked by the process that holds it.
@@ -1128,6 +1160,7 @@ fn notifications_documents(
 			),
 		)
 	};
+
 	let required = vec![json!({
 		"namespace": NOTIFICATIONS_NAMESPACE,
 		"name": "hub-pairing",

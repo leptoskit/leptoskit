@@ -170,6 +170,7 @@ pub(crate) fn dev_postgres_url(
 			 shares it, with a database of its own but no isolation from the app's"
 		));
 		create(&server, &names, None, existing)?;
+
 		return dev_server::with_database(app_url, &names.database);
 	}
 
@@ -218,6 +219,7 @@ fn role(server: &str, root: &Path, service: &str, role: &str) -> Result<String> 
 			literal(&verifier)
 		)
 	};
+
 	crate::db::runtime()?.block_on(async {
 		let db = Db::connect(server).await?;
 		anyhow::Ok(db.run_script(&script).await?)
@@ -369,6 +371,7 @@ fn create(
 				format_args!("branch `{branch}` has its own `{name}`, created empty"),
 			);
 		}
+
 		(None, _) => crate::ui::tagged("db", format_args!("created the database `{name}`")),
 	}
 
@@ -420,10 +423,12 @@ pub fn migrations_dir(
 		}
 		super::Code::Remote => return None,
 	};
+
 	let directory = match dialect {
 		leptoskit_config::DbDialect::Sqlite => "migrations",
 		leptoskit_config::DbDialect::Postgres => "migrations-postgres",
 	};
+
 	Some(manifest.parent()?.join(directory))
 }
 
@@ -494,6 +499,7 @@ mod tests {
 			matches!(&set, Some(Value::Text(text)) if text.starts_with("SCRAM-SHA-256$")),
 			"the password reaches Postgres only as a verifier: {set:?}"
 		);
+
 		assert_eq!(service(), url, "a second start keeps the role's password");
 		assert_eq!(verifier(), set, "and doesn't set it again");
 
@@ -590,11 +596,13 @@ mod tests {
 			first(&branch_url, "SELECT count(*) FROM events"),
 			Some(Value::Int(1))
 		);
+
 		// Nor any branch's app database, even one made before the service ran.
 		for app_database in ["my_app", "my_app__feat_charts", "my_app__feat_other"] {
 			let reach = dev_server::with_database(&branch_url, app_database).unwrap();
 			assert_eq!(first(&reach, "SELECT 1"), None, "{app_database}");
 		}
+
 		let listed: Vec<String> = branches::list(&app, &postgres)
 			.unwrap()
 			.into_iter()

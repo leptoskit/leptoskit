@@ -96,6 +96,7 @@ pub fn init(options: Options) {
 	if STATE.with_borrow(Option::is_some) {
 		return;
 	}
+
 	if !in_page() {
 		return;
 	}
@@ -109,15 +110,19 @@ pub fn init(options: Options) {
 		})
 	});
 	let context = context();
+
 	let mut client = match identity {
 		Some(identity) => Client::restore(Browser, options.config.clone(), context, identity),
 		None => Client::new(Browser, options.config.clone(), context),
 	};
+
 	if options.persist && read(OPT_OUT_KEY).as_deref() == Some("1") {
 		client.opt_out();
 	}
+
 	let interval = options.interval;
 	let pageviews = options.pageviews;
+
 	STATE.with_borrow_mut(|state| {
 		*state = Some(State {
 			client,
@@ -135,6 +140,7 @@ pub fn init(options: Options) {
 		leave_current();
 		beacon();
 	});
+
 	if pageviews {
 		let navigate = Closure::<dyn FnMut()>::new(navigated);
 		view_page();
@@ -143,6 +149,7 @@ pub fn init(options: Options) {
 	} else {
 		watch_page(interval, &tick, &leave, &Closure::<dyn FnMut()>::new(|| {}));
 	}
+
 	tick.forget();
 	leave.forget();
 }
@@ -154,6 +161,7 @@ fn navigated() {
 		if !state.options.pageviews {
 			return;
 		}
+
 		leave(state);
 		view(state);
 	});
@@ -209,11 +217,13 @@ fn view(state: &mut State) {
 		("$current_url".into(), Value::Text(url.into())),
 		("$pathname".into(), Value::Text(pathname.into())),
 	];
+
 	for (name, value) in ["$host", "$title"].into_iter().zip(&mut parts) {
 		if !value.is_empty() {
 			properties.push((name.into(), Value::Text(value.into())));
 		}
 	}
+
 	if first {
 		// Where the session arrived from: the UTM parameters and the
 		// referrer belong to the visit's first view.
@@ -223,6 +233,7 @@ fn view(state: &mut State) {
 			}
 		}
 	}
+
 	state.client.capture("$pageview", properties);
 	state.page = Some(Page {
 		started: Browser.now(),
@@ -260,11 +271,13 @@ pub fn capture_event<E: crate::Event>(event: E) {
 pub fn capture_pageview(mut properties: Properties) {
 	let page = page_view();
 	let names = ["$current_url", "$pathname", "$host", "$title", "$referrer"];
+
 	for (name, value) in names.into_iter().zip(page.split('\n')) {
 		if !value.is_empty() && !properties.iter().any(|(have, _)| have == name) {
 			properties.push((name.into(), Value::Text(value.into())));
 		}
 	}
+
 	capture("$pageview", properties);
 }
 
@@ -355,6 +368,7 @@ fn save_identity() {
 				format!("{kind}:{}", identity.distinct_id)
 			})
 	});
+
 	if let Some(saved) = saved {
 		write(ID_KEY, Some(&saved));
 	}
@@ -367,6 +381,7 @@ fn read(key: &str) -> Option<String> {
 fn write(key: &str, value: Option<&str>) {
 	let persist =
 		STATE.with_borrow(|state| state.as_ref().is_some_and(|state| state.options.persist));
+
 	if persist {
 		storage_set(key, value);
 	}
@@ -393,11 +408,13 @@ fn context() -> Properties {
 			context.push((name.into(), Value::Int(number)));
 		}
 	}
+
 	for name in ["$locale", "$timezone", "$raw_user_agent"] {
 		if let Some(text) = values.next().filter(|text| !text.is_empty()) {
 			context.push((name.into(), Value::Text(text.into())));
 		}
 	}
+
 	context
 }
 
@@ -464,6 +481,7 @@ fn take(named: bool) -> Option<(super::Pending, String)> {
 		} else {
 			state.client.queue().take(now, random)?
 		};
+
 		Some((pending, state.options.endpoint.clone()))
 	})
 }
@@ -486,6 +504,7 @@ fn settle(outcome: Outcome, refused: &[(u32, String)]) {
 				.settle_with_refusals(&refused, Browser.now(), jitter);
 			return;
 		}
+
 		client.queue().settle(outcome, Browser.now(), jitter);
 	});
 }
@@ -500,6 +519,7 @@ async fn send_waiting() {
 	while let Some((pending, endpoint)) = take(false) {
 		let (outcome, refused) = post(&endpoint, &pending.body).await;
 		settle(outcome, &refused);
+
 		if matches!(outcome, Outcome::Retry { .. }) {
 			return;
 		}
@@ -527,6 +547,7 @@ async fn post(endpoint: &str, body: &[u8]) -> (Outcome, Vec<(u32, String)>) {
 		return (Outcome::Retry { after: None }, Vec::new());
 	};
 	let outcome = Outcome::from_status(status, Some(retry_after).filter(|after| !after.is_empty()));
+
 	let refused = indices
 		.split(',')
 		.filter_map(|index| index.parse().ok())
@@ -559,6 +580,7 @@ fn beacon() {
 			settle(Outcome::Stored, &[]);
 		} else {
 			settle(Outcome::Retry { after: None }, &[]);
+
 			return;
 		}
 	}

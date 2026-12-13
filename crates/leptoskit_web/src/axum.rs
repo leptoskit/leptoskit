@@ -156,28 +156,35 @@ pub fn normalize_axum_path(pattern: &str) -> String {
 	if pattern.is_empty() || pattern == "/" {
 		return "/".to_owned();
 	}
+
 	let mut out = String::with_capacity(pattern.len() + 4);
+
 	for segment in pattern.split('/') {
 		if segment.is_empty() {
 			continue;
 		}
+
 		out.push('/');
+
 		if let Some(param) = segment.strip_prefix(':') {
 			out.push('{');
 			out.push_str(param);
 			out.push('}');
 		} else if let Some(rest) = segment.strip_prefix('*') {
 			out.push_str("{*");
+
 			if rest.is_empty() {
 				out.push_str("rest");
 			} else {
 				out.push_str(rest);
 			}
+
 			out.push('}');
 		} else {
 			out.push_str(segment);
 		}
 	}
+
 	if out.is_empty() { "/".to_owned() } else { out }
 }
 
@@ -210,9 +217,11 @@ where
 	let mut builder = axum::http::Request::builder()
 		.method(request_parts.method.clone())
 		.uri(request_parts.uri.clone());
+
 	if let Some(headers) = builder.headers_mut() {
 		*headers = request_parts.headers.clone();
 	}
+
 	let (parts, ()) = builder
 		.body(())
 		.unwrap_or_else(|_| axum::http::Request::new(()))
@@ -256,6 +265,7 @@ where
 	.await;
 
 	let (status, mut headers) = response_options.snapshot();
+
 	if !headers.contains_key(header::CONTENT_TYPE) {
 		headers.insert(
 			header::CONTENT_TYPE,
@@ -325,6 +335,7 @@ where
 	{
 		for pattern in routes {
 			let axum_path = normalize_axum_path(pattern.as_ref());
+
 			let options = options.clone();
 			let provide_ctx = provide_ctx.clone();
 			let app = app.clone();
@@ -341,6 +352,7 @@ where
 				}),
 			);
 		}
+
 		self
 	}
 }

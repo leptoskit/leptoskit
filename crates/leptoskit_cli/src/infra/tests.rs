@@ -94,6 +94,7 @@ fn external_hosts_reuse_the_provider_and_edge_resources_without_a_managed_databa
 		.unwrap();
 	assert!(cloud_init.contains("PermitRootLogin prohibit-password"));
 	assert!(!cloud_init.contains("docker"));
+
 	assert!(cloud_init.contains("  - jq\n"));
 	assert!(cloud_init.contains("  - curl\n"));
 	assert!(!cloud_init.contains("python3"));
@@ -126,6 +127,7 @@ fn external_hosts_reject_runtime_features_instead_of_silently_ignoring_them() {
 	config.hosted_state = true;
 	assert!(config.problem().is_some());
 	config.hosted_state = false;
+
 	config.backup_bucket = "pilot-backups".into();
 	assert!(config.problem().is_none());
 	let value = resources(&config);
@@ -255,6 +257,7 @@ fn multi_host_runtime_has_shared_services_and_sequential_rollouts() {
 		value["accessories"]["cache"]["port"],
 		"10.42.0.10:6379:6379"
 	);
+
 	assert!(secrets.contains("NATS_TOKEN=$NATS_TOKEN"));
 	insta::assert_snapshot!("managed_multi_host", text);
 }
@@ -405,6 +408,7 @@ fn release_configuration_uses_private_services_and_secret_references() {
 	let (analytics_yaml, references) =
 		runtime::kamal(&c, &project, &["192.0.2.10".into()], "10.42.0.10").unwrap();
 	insta::assert_snapshot!("managed_analytics", analytics_yaml);
+
 	assert!(references.contains("LEPTOSKIT_APM_READ_KEY=$LEPTOSKIT_APM_READ_KEY"));
 	// For one release, an app still on the previous leptoskit_apm reads the
 	// old names.
@@ -461,6 +465,7 @@ async fn database_bootstrap_gives_the_app_ownership_without_superuser() {
 		.await
 		.unwrap();
 	assert_eq!(rows[0][0], leptoskit_db::Value::Bool(false));
+
 	let migrations =
 		[
 			leptoskit_db::Migration::new("first", "CREATE TABLE owned (id INTEGER PRIMARY KEY)")
@@ -647,6 +652,7 @@ fn a_raised_connection_limit_starts_postgres_with_it() {
 fn service_database_urls_bind_their_passwords_on_the_private_address() {
 	let root = tempfile::tempdir().unwrap();
 	let project = services_project(root.path(), "first-party");
+
 	let environment = |name: &str| match name {
 		"LEPTOSKIT_SERVICE_ANALYTICS_DATABASE_PASSWORD" => Some("p@ss word".to_owned()),
 		"LEPTOSKIT_SERVICE_ANALYTICS_TOKEN"
@@ -655,6 +661,7 @@ fn service_database_urls_bind_their_passwords_on_the_private_address() {
 		| "ANALYTICS_GEOIP_KEY" => Some("fixture".to_owned()),
 		_ => None,
 	};
+
 	let values = services::values_with(&project, "10.42.0.10", environment).unwrap();
 	assert_eq!(
 		values["LEPTOSKIT_SERVICE_ANALYTICS_DATABASE_URL"],
@@ -923,6 +930,7 @@ fn a_service_databases_history_is_read_before_and_after_it_migrates() {
 		.args(["-c", "command -v psql"])
 		.output()
 		.unwrap();
+
 	let psql_dir = Path::new(String::from_utf8_lossy(&psql.stdout).trim())
 		.parent()
 		.map(Path::to_path_buf);
@@ -1030,6 +1038,7 @@ fn a_rollback_checks_every_service_before_the_apps_down_migrations() {
 		completed_at: None,
 		services: schemas.clone(),
 	};
+
 	let plan = |lookup: &dyn Fn(&str) -> Option<String>, target: &Release| {
 		releases::plan_rollbacks(root.path(), &config, &project, target, lookup)
 	};

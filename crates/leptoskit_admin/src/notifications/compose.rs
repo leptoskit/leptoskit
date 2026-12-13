@@ -178,12 +178,14 @@ fn limits() -> Limits {
 /// What the composer's fields hold for `draft`.
 pub(crate) fn fields_of(draft: &CampaignDraft) -> MessageFields {
 	let options = &draft.spec.options;
+
 	let (sound, sound_name) = match &options.sound {
 		None => (Sound::Platform, String::new()),
 		Some(NotificationSound::Default) => (Sound::Default, String::new()),
 		Some(NotificationSound::Silent) => (Sound::Silent, String::new()),
 		Some(NotificationSound::Named(name)) => (Sound::Named, name.clone()),
 	};
+
 	let (badge, badge_number) = match options.badge {
 		None => (Badge::Leave, String::new()),
 		Some(BadgeSetting::Set(number)) => (Badge::Number, number.to_string()),
@@ -201,11 +203,13 @@ pub(crate) fn fields_of(draft: &CampaignDraft) -> MessageFields {
 		sound_name,
 		badge,
 		badge_number,
+
 		priority: match options.priority {
 			None => Priority::Platform,
 			Some(SendPriority::High) => Priority::High,
 			Some(SendPriority::Normal) => Priority::Normal,
 		},
+
 		silent: options.kind == MessageKind::Data,
 		data: draft.spec.data.clone().unwrap_or_default(),
 		collapse_key: options.collapse_key.clone().unwrap_or_default(),
@@ -244,8 +248,10 @@ pub(crate) fn written(mut draft: CampaignDraft, fields: &MessageFields) -> Campa
 	} else {
 		MessageKind::Notification
 	};
+
 	options.image = filled(&fields.image);
 	options.link = filled(&fields.link);
+
 	options.sound = match fields.sound {
 		Sound::Platform => None,
 		Sound::Default => Some(NotificationSound::Default),
@@ -254,6 +260,7 @@ pub(crate) fn written(mut draft: CampaignDraft, fields: &MessageFields) -> Campa
 			fields.sound_name.trim().to_owned(),
 		)),
 	};
+
 	options.badge = match fields.badge {
 		Badge::Leave => None,
 		Badge::Number => fields
@@ -264,11 +271,13 @@ pub(crate) fn written(mut draft: CampaignDraft, fields: &MessageFields) -> Campa
 			.map(BadgeSetting::Set),
 		Badge::Unread => Some(BadgeSetting::Unread),
 	};
+
 	options.priority = match fields.priority {
 		Priority::Platform => None,
 		Priority::High => Some(SendPriority::High),
 		Priority::Normal => Some(SendPriority::Normal),
 	};
+
 	options.collapse_key = filled(&fields.collapse_key);
 	options.push_ttl = fields.push_ttl.trim().parse().ok();
 
@@ -299,6 +308,7 @@ pub(crate) fn proofs_of(previews: Vec<PushPreview>) -> Proofs {
 					PushPlatform::Fcm => Provider::Fcm,
 					PushPlatform::WebPush => Provider::WebPush,
 				},
+
 				bytes: preview.bytes,
 				limit: preview.limit,
 				trimmed: preview
@@ -341,6 +351,7 @@ async fn measure(connection: &Connection, spec: SendSpec) -> rpc::Result<Proofs>
 				unmeasured: Some(why),
 			})
 		}
+
 		Err(error) => Err(rpc::Error::server(connection.explain(&error).0)),
 	}
 }
@@ -398,6 +409,7 @@ impl Composing {
 				FnError::Server(message) if message.ends_with(" exists") => {
 					rpc::Error::not_found("This draft no longer exists.")
 				}
+
 				error => self.failed(&error),
 			})
 	}
@@ -818,6 +830,7 @@ pub(crate) async fn recorded_as(
 ) -> Result<(Option<crate::MainSiteAccount>, String), crate::AdminError> {
 	let inner = admin.inner();
 	let found = access::main_site_account(&inner.db, account).await?;
+
 	let who = match found
 		.as_ref()
 		.and_then(|found| found.email.clone().or_else(|| found.name.clone()))
@@ -845,6 +858,7 @@ where
 		Ok(composing) => composing,
 		Err(error) => return refused(&error),
 	};
+
 	let op: O = match serde_json::from_slice(&body) {
 		Ok(op) => op,
 		Err(error) => {
@@ -854,9 +868,11 @@ where
 			)));
 		}
 	};
+
 	// Whatever it changes, the Learn track reads afresh on the next page.
 	let (connection, who) = (composing.connection.clone(), composing.who.clone());
 	let context = leptoskit_db::Context::new().with(ComposePort(Arc::new(composing)));
+
 	let identity = rpc::server::Identity::new(context);
 	let answer = rpc::server::call_as(&admin.inner().db, identity, None, op).await;
 	connection.kept().forget(&who);
@@ -874,6 +890,7 @@ where
 					.into_response(),
 			)
 		}
+
 		Err(error) => refused(&error),
 	}
 }
@@ -915,6 +932,7 @@ async fn delivery_card(
 		})
 		.unwrap_or_else(|| super::delivery::DEFAULT_ZONE.to_owned());
 	let now = Utc::now();
+
 	let devices = match account {
 		None => Devices::default(),
 		Some(account) => {
@@ -935,11 +953,13 @@ async fn delivery_card(
 
 	Delivery {
 		fields: super::delivery::fields_of(spec, &zone),
+
 		zones: if account.is_some() {
 			super::delivery::zones()
 		} else {
 			Vec::new()
 		},
+
 		now: super::delivery::now_in(&zone, now),
 		problem: super::delivery::passed(spec, &zone, now),
 		words: super::delivery::words(spec, &zone),
@@ -955,6 +975,7 @@ fn sending(admin: &Admin, roles: &[String]) -> Sending {
 	let broadcasting = Broadcasting::new(&admin.inner().notification_roles, may_broadcast);
 	let role = broadcasting.role();
 	let over = super::people(broadcasting.over);
+
 	let words = match (may_send, may_broadcast) {
 		(false, _) => {
 			"Your account may write drafts and test them on your own devices, but not send them. \
@@ -993,10 +1014,12 @@ async fn edit(
 	Path(id): Path<String>,
 ) -> Response {
 	let account = me.as_ref().map(|me| me.account);
+
 	let gate = match super::routes::reader(&admin, me, &headers).await {
 		Ok(gate) => gate,
 		Err(response) => return response,
 	};
+
 	let editable = admin.may(&gate.roles, NotificationCapability::Compose);
 	let chosen = super::delivery::chosen_zone(&headers);
 	let mut drawers = Vec::new();
@@ -1032,6 +1055,7 @@ async fn edit(
 						Some(_) => addressing::offered(connection).await,
 						None => Offered::default(),
 					};
+
 					let estimate = addressing::first_estimate(
 						connection,
 						campaign.draft.target.as_ref(),
@@ -1046,6 +1070,7 @@ async fn edit(
 							unmeasured: Some(error.message().to_owned()),
 						},
 					};
+
 					let draft = Draft {
 						id: id.to_string(),
 						revision: campaign.revision,
@@ -1081,6 +1106,7 @@ async fn edit(
 							spec: campaign.draft.spec.clone(),
 							target: campaign.draft.target.clone(),
 						},
+
 						by: match account {
 							Some(account) => recorded_as(&admin, account)
 								.await
@@ -1107,10 +1133,12 @@ async fn edit(
 			}
 		}
 	};
+
 	let status = match &state {
 		State::Missing(_) => StatusCode::NOT_FOUND,
 		_ => StatusCode::OK,
 	};
+
 	let page = Page::Composer(Box::new(Composer {
 		title,
 		state,
@@ -1151,6 +1179,7 @@ mod tests {
 		fields.badge_number = "3".into();
 		fields.push_ttl = "not a number".into();
 		fields.channel = "offers".into();
+
 		fields.data = " {\"order\": \"42\"} ".into();
 
 		let written = written(draft.clone(), &fields);
@@ -1164,6 +1193,7 @@ mod tests {
 		assert_eq!(written.spec.data.as_deref(), Some("{\"order\": \"42\"}"));
 		let android = written.spec.options.android.clone().unwrap();
 		assert_eq!(android.channel_id.as_deref(), Some("offers"));
+
 		assert_eq!(android.color.as_deref(), Some("#e5304f"), "kept");
 		// What the composer doesn't write is kept.
 		assert_eq!(written.target, draft.target);

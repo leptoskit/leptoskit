@@ -21,6 +21,7 @@ pub fn escape_html_text(input: &str) -> String {
 /// Appends HTML-escaped text directly into `out`.
 pub fn write_escaped_text(out: &mut String, input: &str) {
 	let mut last = 0;
+
 	for (idx, byte) in input.bytes().enumerate() {
 		let replacement = match byte {
 			b'&' => "&amp;",
@@ -28,12 +29,15 @@ pub fn write_escaped_text(out: &mut String, input: &str) {
 			b'>' => "&gt;",
 			_ => continue,
 		};
+
 		if idx > last {
 			out.push_str(&input[last..idx]);
 		}
+
 		out.push_str(replacement);
 		last = idx + 1;
 	}
+
 	if last < input.len() {
 		out.push_str(&input[last..]);
 	}
@@ -50,6 +54,7 @@ pub fn escape_html_attr(input: &str) -> String {
 /// Appends an HTML-escaped attribute value directly into `out`.
 pub fn write_escaped_attr(out: &mut String, input: &str) {
 	let mut last = 0;
+
 	for (idx, byte) in input.bytes().enumerate() {
 		let replacement = match byte {
 			b'&' => "&amp;",
@@ -59,12 +64,15 @@ pub fn write_escaped_attr(out: &mut String, input: &str) {
 			b'\'' => "&#x27;",
 			_ => continue,
 		};
+
 		if idx > last {
 			out.push_str(&input[last..idx]);
 		}
+
 		out.push_str(replacement);
 		last = idx + 1;
 	}
+
 	if last < input.len() {
 		out.push_str(&input[last..]);
 	}
@@ -79,31 +87,38 @@ pub fn escape_json_for_script(json: &str) -> String {
 	let mut out = String::with_capacity(json.len());
 	let bytes = json.as_bytes();
 	let mut i = 0;
+
 	while i < bytes.len() {
 		if bytes[i] == b'<' {
 			if bytes.get(i + 1) == Some(&b'/') {
 				out.push_str("<\\/");
 				i += 2;
+
 				continue;
 			}
+
 			if bytes.get(i + 1..i + 4) == Some(b"!--") {
 				out.push_str("<\\!--");
 				i += 4;
 				continue;
 			}
 		}
+
 		let rest = &json[i..];
+
 		if let Some(ch) = rest.chars().next() {
 			match ch {
 				'\u{2028}' => out.push_str("\\u2028"),
 				'\u{2029}' => out.push_str("\\u2029"),
 				_ => out.push(ch),
 			}
+
 			i += ch.len_utf8();
 		} else {
 			break;
 		}
 	}
+
 	out
 }
 
@@ -297,11 +312,13 @@ impl HtmlElement {
 	pub fn attr(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
 		let name = name.into();
 		let value = value.into();
+
 		if let Some(existing) = self.attrs.iter_mut().find(|(k, _)| k == &name) {
 			existing.1 = Some(value);
 		} else {
 			self.attrs.push((name, Some(value)));
 		}
+
 		self
 	}
 
@@ -320,10 +337,12 @@ impl HtmlElement {
 	pub fn bool_attr(mut self, name: impl Into<String>, enabled: bool) -> Self {
 		if enabled {
 			let name = name.into();
+
 			if !self.attrs.iter().any(|(k, _)| k == &name) {
 				self.attrs.push((name, None));
 			}
 		}
+
 		self
 	}
 
@@ -337,17 +356,21 @@ impl HtmlElement {
 	#[must_use]
 	pub fn class(mut self, class: impl Into<String>) -> Self {
 		let class = class.into();
+
 		if class.is_empty() {
 			return self;
 		}
+
 		if let Some((_, Some(existing))) = self.attrs.iter_mut().find(|(k, _)| k == "class") {
 			if !existing.is_empty() {
 				existing.push(' ');
 			}
+
 			existing.push_str(&class);
 		} else {
 			self.attrs.push(("class".to_owned(), Some(class)));
 		}
+
 		self
 	}
 
@@ -364,6 +387,7 @@ impl HtmlElement {
 		if let Some(c) = child {
 			self.children.push(c.into());
 		}
+
 		self
 	}
 
@@ -390,15 +414,19 @@ impl HtmlElement {
 	pub fn write_html(&self, out: &mut String) {
 		out.push('<');
 		out.push_str(&self.tag);
+
 		for (name, value) in &self.attrs {
 			out.push(' ');
 			out.push_str(name);
+
 			if let Some(value) = value {
 				out.push_str("=\"");
 				write_escaped_attr(out, value);
+
 				out.push('"');
 			}
 		}
+
 		out.push('>');
 
 		if is_void_element(&self.tag) && self.namespace.is_none() {
@@ -624,6 +652,7 @@ impl ShellOptions {
 		} else {
 			format!("/{pkg}")
 		};
+
 		let js_url = format!("{prefix}/{}.js", self.output_name);
 		let wasm_url = format!("{prefix}/{}_bg.wasm", self.output_name);
 		let entry_fn = if self.islands {
@@ -713,10 +742,12 @@ impl MetaContext {
 	/// On `wasm32`, also updates `document.title` immediately.
 	pub fn set_title(&self, title: impl Into<String>) {
 		let title = title.into();
+
 		#[cfg(all(target_arch = "wasm32", feature = "csr"))]
 		if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
 			doc.set_title(&title);
 		}
+
 		self.inner.lock().title = Some(title);
 	}
 
@@ -725,6 +756,7 @@ impl MetaContext {
 		let name = name.into();
 		let content = content.into();
 		let mut state = self.inner.lock();
+
 		if let Some(existing) = state.metas.iter_mut().find(|(k, _)| k == &name) {
 			existing.1 = content;
 		} else {
@@ -742,6 +774,7 @@ impl MetaContext {
 		let name = name.into();
 		let value = value.into();
 		let mut state = self.inner.lock();
+
 		if let Some(existing) = state.html_attrs.iter_mut().find(|(k, _)| k == &name) {
 			existing.1 = value;
 		} else {
@@ -785,20 +818,24 @@ impl MetaContext {
 	/// Renders all collected `<head>` tags into `out`.
 	pub fn write_head_tags(&self, out: &mut String) {
 		let state = self.inner.lock();
+
 		if let Some(t) = &state.title {
 			let _ = write!(out, "<title>");
 			write_escaped_text(out, t);
 			out.push_str("</title>");
 		}
+
 		for (name, content) in &state.metas {
 			meta()
 				.attr("name", name)
 				.attr("content", content)
 				.write_html(out);
 		}
+
 		for link_el in &state.links {
 			link_el.write_html(out);
 		}
+
 		for extra in &state.extra_head {
 			extra.write_html(out);
 		}

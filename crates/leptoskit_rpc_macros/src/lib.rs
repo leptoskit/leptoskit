@@ -213,6 +213,7 @@ pub fn server(
 	item: proc_macro::TokenStream,
 ) -> proc_macro::TokenStream {
 	let item = TokenStream::from(item);
+
 	match expand_server_macro(args.into(), item.clone()) {
 		Ok(tokens) => tokens.into(),
 		Err(error) => {
@@ -740,6 +741,7 @@ fn expand_server_macro(
 			endpoint.trim_start_matches('/')
 		)
 	};
+
 	let path_lit = LitStr::new(&full_path, Span::call_site());
 
 	let (output_ty, error_ty) = extract_result_types(&function.sig.output);
@@ -758,6 +760,7 @@ fn expand_server_macro(
 				_ => syn::parse_quote!(::leptoskit_rpc::server_fn::codec::PostUrl),
 			}
 		};
+
 		let output_codec: Type = server_args
 			.output
 			.clone()
@@ -766,14 +769,17 @@ fn expand_server_macro(
 	};
 
 	let mut struct_fields = Vec::new();
+
 	for arg in &mut function.sig.inputs {
 		let FnArg::Typed(typed) = arg else {
 			continue;
 		};
+
 		let ident = match &*typed.pat {
 			Pat::Ident(pat_ident) => pat_ident.ident.clone(),
 			_ => continue,
 		};
+
 		let unraw = ident.unraw();
 		let (wire_name, required, skipped) = server_param(typed, &unraw)?;
 		let default_fn = server_default_fn(typed)?;
@@ -786,9 +792,11 @@ fn expand_server_macro(
 		typed
 			.attrs
 			.retain(|attr| !attr.path().is_ident("server") && !attr.path().is_ident("doc"));
+
 		if skipped {
 			continue;
 		}
+
 		let ty = &typed.ty;
 		let default_attr = if let Some(path) = default_fn {
 			let lit = LitStr::new(&path, ident.span());
@@ -804,6 +812,7 @@ fn expand_server_macro(
 			let wire_lit = LitStr::new(&wire_name, ident.span());
 			quote!(#[serde(rename = #wire_lit)])
 		};
+
 		struct_fields.push(quote! {
 			#(#doc_attrs)*
 			#default_attr
@@ -847,6 +856,7 @@ fn extract_result_types(output: &syn::ReturnType) -> (Type, Type) {
 			syn::parse_quote!(::leptoskit_rpc::server_fn::ServerFnError),
 		);
 	};
+
 	if let Type::Path(type_path) = ty.as_ref()
 		&& let Some(segment) = type_path.path.segments.last()
 		&& let syn::PathArguments::AngleBracketed(angle) = &segment.arguments
@@ -855,12 +865,15 @@ fn extract_result_types(output: &syn::ReturnType) -> (Type, Type) {
 			syn::GenericArgument::Type(t) => Some(t.clone()),
 			_ => None,
 		});
+
 		let ok = types.next().unwrap_or_else(|| syn::parse_quote!(()));
 		let err = types
 			.next()
 			.unwrap_or_else(|| syn::parse_quote!(::leptoskit_rpc::server_fn::ServerFnError));
+
 		return (ok, err);
 	}
+
 	(
 		(**ty).clone(),
 		syn::parse_quote!(::leptoskit_rpc::server_fn::ServerFnError),
@@ -1750,10 +1763,12 @@ fn server_default_fn(typed: &PatType) -> syn::Result<Option<String>> {
 		if !attr.path().is_ident("server") {
 			continue;
 		}
+
 		let Meta::List(list) = &attr.meta else {
 			continue;
 		};
 		let metas = Punctuated::<Meta, Token![,]>::parse_terminated.parse2(list.tokens.clone())?;
+
 		for meta in metas {
 			if let Meta::NameValue(pair) = meta
 				&& pair.path.is_ident("default")
@@ -1762,6 +1777,7 @@ fn server_default_fn(typed: &PatType) -> syn::Result<Option<String>> {
 			}
 		}
 	}
+
 	Ok(None)
 }
 

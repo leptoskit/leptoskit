@@ -475,6 +475,7 @@ fn http_token_path() -> Result<std::path::PathBuf> {
 		)
 		.join(".config"),
 	};
+
 	Ok(root.join("leptoskit/mcp-http.token"))
 }
 
@@ -528,6 +529,7 @@ fn write_token(path: &std::path::Path, token: &str) -> Result<()> {
 			check_private(path, 0o600)?;
 			Ok(())
 		}
+
 		Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
 		Err(error) => Err(error.into()),
 	}
@@ -735,6 +737,7 @@ fn screenshot_input_schema() -> Value {
 		.get("Target")
 		.cloned()
 		.unwrap_or_else(|| json!({"type": "object"}));
+
 	if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
 		properties.insert(
 			"label".to_owned(),
@@ -753,6 +756,7 @@ fn screenshot_input_schema() -> Value {
 			}),
 		);
 	}
+
 	schema["$defs"] = defs;
 	schema
 }
@@ -766,6 +770,7 @@ fn snapshot_input_schema() -> Value {
 		.get("Target")
 		.cloned()
 		.unwrap_or_else(|| json!({"type": "object"}));
+
 	if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
 		properties.insert(
 			"interactive".to_owned(),
@@ -799,6 +804,7 @@ fn snapshot_input_schema() -> Value {
 			}),
 		);
 	}
+
 	schema["$defs"] = defs;
 	schema
 }
@@ -825,9 +831,11 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 	if devtools::NAMES.contains(&name) {
 		return Ok(devtools::call(name, &arguments));
 	}
+
 	if trace::NAMES.contains(&name) {
 		return Ok(trace::call(name, &arguments));
 	}
+
 	if cloud::NAMES.contains(&name) {
 		return Ok(cloud::call(name, &arguments));
 	}
@@ -1000,13 +1008,16 @@ fn snapshot_tool(mut arguments: Value) -> Result<Value, String> {
 	{
 		None | Some(Value::Null) => false,
 		Some(Value::Bool(flag)) => flag,
+
 		Some(_) => return Err("snapshot `interactive` must be a boolean".to_owned()),
 	};
+
 	let depth = match arguments
 		.as_object_mut()
 		.and_then(|fields| fields.remove("depth"))
 	{
 		None | Some(Value::Null) => None,
+
 		Some(value) => Some(
 			value
 				.as_u64()
@@ -1014,20 +1025,24 @@ fn snapshot_tool(mut arguments: Value) -> Result<Value, String> {
 				.ok_or_else(|| "snapshot `depth` must be a non-negative integer".to_owned())?,
 		),
 	};
+
 	let unchanged_since = match arguments
 		.as_object_mut()
 		.and_then(|fields| fields.remove("unchanged_since"))
 	{
 		None | Some(Value::Null) => None,
 		Some(Value::String(hash)) => Some(hash),
+
 		Some(_) => return Err("snapshot `unchanged_since` must be a string".to_owned()),
 	};
+
 	let driver = match arguments
 		.as_object_mut()
 		.and_then(|fields| fields.remove("driver"))
 	{
 		None | Some(Value::Null) => false,
 		Some(Value::Bool(flag)) => flag,
+
 		Some(_) => return Err("snapshot `driver` must be a boolean".to_owned()),
 	};
 
@@ -1045,6 +1060,7 @@ fn snapshot_tool(mut arguments: Value) -> Result<Value, String> {
 	};
 	let remotes = crate::device::config::load_remotes().map_err(|error| error.to_string())?;
 	let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
+
 	if outcome.passed
 		&& let Some(text) = outcome
 			.steps
@@ -1071,6 +1087,7 @@ fn list_devices_tool(arguments: &Value) -> Result<Value, String> {
 		Some(Value::Bool(flag)) => *flag,
 		Some(_) => return Err("list_devices `local` must be a boolean".to_owned()),
 	};
+
 	let remotes: Vec<String> = match arguments.get("remotes") {
 		None | Some(Value::Null) => Vec::new(),
 		Some(Value::Array(items)) => items
@@ -1083,9 +1100,11 @@ fn list_devices_tool(arguments: &Value) -> Result<Value, String> {
 			.collect::<Result<Vec<_>, _>>()?,
 		Some(_) => return Err("list_devices `remotes` must be an array of strings".to_owned()),
 	};
+
 	if local && !remotes.is_empty() {
 		return Err("list_devices cannot combine `local: true` with `remotes`".to_owned());
 	}
+
 	let inventory =
 		crate::device::list_inventory(local, &remotes).map_err(|error| error.to_string())?;
 	Ok(text_result(
@@ -1105,6 +1124,7 @@ fn read_logs(arguments: &Value) -> Result<Value, String> {
 		.filter(|device| !device.trim().is_empty())
 		.ok_or("read_logs needs device")?
 		.to_owned();
+
 	let remote = match arguments.get("remote") {
 		None | Some(Value::Null) => None,
 		Some(Value::String(name)) => {
@@ -1114,11 +1134,13 @@ fn read_logs(arguments: &Value) -> Result<Value, String> {
 		}
 		Some(_) => return Err("read_logs `remote` must be a string".to_owned()),
 	};
+
 	let kind = match kind {
 		"android" => leptoskit_testing::control::TargetKind::Android,
 		"ios_simulator" => leptoskit_testing::control::TargetKind::IosSimulator,
 		other => return Err(format!("read_logs does not read {other:?} logs")),
 	};
+
 	let tail = arguments.get("tail").and_then(Value::as_u64);
 	let document = leptoskit_testing::control::Document {
 		schema_version: leptoskit_testing::control::SCHEMA_VERSION,
@@ -1144,6 +1166,7 @@ fn read_logs(arguments: &Value) -> Result<Value, String> {
 	};
 	let remotes = crate::device::config::load_remotes().map_err(|error| error.to_string())?;
 	let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
+
 	let passed = outcome.passed;
 	Ok(json!({
 		"content": [{"type": "text", "text": serde_json::to_string_pretty(&outcome).unwrap()}],
@@ -1421,6 +1444,7 @@ mod tests {
 		);
 		let summary = shot["result"]["content"][1]["text"].as_str().unwrap();
 		assert!(summary.contains("original: 2x1"), "{summary}");
+
 		assert!(summary.contains("returned: 2x1"), "{summary}");
 		assert!(
 			summary.contains("multiply x by 1.0000 and y by 1.0000"),
@@ -1583,12 +1607,14 @@ mod tests {
 				.header("content-type", "application/json")
 				.body(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_owned())
 				.unwrap();
+
 			if let Some(authorization) = authorization {
 				request.headers_mut().insert(
 					axum::http::header::AUTHORIZATION,
 					authorization.parse().unwrap(),
 				);
 			}
+
 			async move {
 				let response = app.oneshot(request).await.unwrap();
 				let status = response.status();
@@ -1685,14 +1711,17 @@ mod tests {
 		fn resolve(root: &Value, node: &Value) {
 			if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
 				let mut cursor = root;
+
 				for part in reference.trim_start_matches("#/").split('/') {
 					cursor = cursor.get(part).unwrap_or(&Value::Null);
 				}
+
 				assert!(
 					!cursor.is_null(),
 					"{reference} does not resolve inside the screenshot schema"
 				);
 			}
+
 			match node {
 				Value::Array(items) => {
 					for item in items {
@@ -1714,6 +1743,7 @@ mod tests {
 			schema.to_string().contains("label"),
 			"the capture's label has to be part of the tool schema"
 		);
+
 		assert!(
 			schema.to_string().contains("max_edge"),
 			"max_edge has to be part of the screenshot schema"
@@ -1725,6 +1755,7 @@ mod tests {
 			.expect("snapshot");
 		let snap_schema = &snapshot["inputSchema"];
 		resolve(snap_schema, snap_schema);
+
 		for field in ["interactive", "depth", "unchanged_since", "driver"] {
 			assert!(
 				snap_schema.to_string().contains(field),
@@ -1758,6 +1789,7 @@ mod tests {
 		let expected_x = 1200.0 / f64::from(tall.returned_width);
 		let expected_y = 2670.0 / f64::from(tall.returned_height);
 		assert!((tall.scale_x - expected_x).abs() < 1e-9);
+
 		assert!((tall.scale_y - expected_y).abs() < 1e-9);
 		assert!(
 			(tall.scale_x - tall.scale_y).abs() > 1e-4,
@@ -2005,6 +2037,7 @@ mod tests {
 		}))
 		.unwrap();
 		assert_eq!(response["result"]["isError"], true);
+
 		let response = dispatch(&json!({
 			"jsonrpc": "2.0",
 			"id": 15,

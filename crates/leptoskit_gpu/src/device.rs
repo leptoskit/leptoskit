@@ -242,6 +242,7 @@ fn optional_features(adapter: &wgpu::Adapter) -> wgpu::Features {
 /// buffer limits (for Modern tier).
 fn negotiated_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
 	let adapter_limits = adapter.limits();
+
 	if adapter.get_info().backend == wgpu::Backend::Gl {
 		wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter_limits)
 	} else {
@@ -249,6 +250,7 @@ fn negotiated_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
 			wgpu::Limits::downlevel_defaults().using_resolution(adapter_limits.clone());
 		limits.max_storage_buffers_per_shader_stage =
 			adapter_limits.max_storage_buffers_per_shader_stage.min(16);
+
 		limits.max_storage_buffer_binding_size = adapter_limits
 			.max_storage_buffer_binding_size
 			.min(256 * 1024 * 1024);
@@ -533,15 +535,19 @@ impl GpuDevice {
 			.adapter
 			.get_texture_format_features(color_format)
 			.flags;
+
 		if !color_flags.sample_count_supported(4) {
 			return 1;
 		}
+
 		if let Some(depth) = depth_format {
 			let depth_flags = self.0.adapter.get_texture_format_features(depth).flags;
+
 			if !depth_flags.sample_count_supported(4) {
 				return 1;
 			}
 		}
+
 		4
 	}
 }
@@ -610,10 +616,12 @@ impl GpuHub {
 	/// it automatically if the previous device was lost.
 	pub fn device(&self, surface: Option<&wgpu::Surface<'_>>) -> Result<GpuDevice, GpuError> {
 		let mut guard = lock(&self.device);
+
 		if let Some(existing) = &*guard {
 			if !existing.is_lost() {
 				return Ok(existing.clone());
 			}
+
 			log::warn!(
 				target: leptoskit_log::target::GPU,
 				"recreating shared GPU device after device loss (previous gen={})",
@@ -621,6 +629,7 @@ impl GpuHub {
 			);
 			*guard = None;
 		}
+
 		let created = pollster::block_on(GpuDevice::request_on(self.instance().clone(), surface))?;
 		*guard = Some(created.clone());
 		Ok(created)
@@ -630,6 +639,7 @@ impl GpuHub {
 	/// initializes a fresh one.
 	pub fn invalidate(&self, device: &GpuDevice) {
 		let mut guard = lock(&self.device);
+
 		if guard
 			.as_ref()
 			.is_some_and(|existing| existing.same_device(device))
@@ -660,6 +670,7 @@ mod tests {
 		assert_eq!(Backend::from_name("webgl2"), Some(Backend::Gl));
 		assert_eq!(Backend::from_name("d3d12"), Some(Backend::Dx12));
 		assert_eq!(Backend::from_name("webgpu"), Some(Backend::WebGpu));
+
 		assert_eq!(Backend::from_name("software"), None);
 	}
 

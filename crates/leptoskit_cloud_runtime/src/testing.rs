@@ -126,6 +126,7 @@ impl Fake {
 		} else {
 			process.scale.min
 		};
+
 		// An outage answers pending; the error comes from `status_sync`.
 		let (ready, state) = if sleeping {
 			(0, ProcessState::Sleeping)
@@ -134,6 +135,7 @@ impl Fake {
 		} else {
 			(0, ProcessState::Pending)
 		};
+
 		ObservedProcess {
 			observed_restarts: 0,
 			last_oom_kill: None,
@@ -204,15 +206,18 @@ impl Fake {
 			environment: environment.clone(),
 		});
 		let script = inner.script;
+
 		if script == Script::Unavailable {
 			return Err(RuntimeError::Unavailable);
 		}
+
 		let sleeping = inner.suspended.contains(&environment.environment.id);
 		let last = inner
 			.applied
 			.iter()
 			.rev()
 			.find(|spec| &spec.environment == environment);
+
 		let processes = match last {
 			None => Vec::new(),
 			Some(spec) => spec
@@ -221,6 +226,7 @@ impl Fake {
 				.map(|process| Self::observed_process(process, script, sleeping))
 				.collect(),
 		};
+
 		Ok(Observed {
 			environment: environment.clone(),
 			processes,
@@ -239,9 +245,11 @@ impl Fake {
 			environment: environment.clone(),
 			query: query.clone(),
 		});
+
 		if inner.script == Script::Unavailable {
 			return Err(RuntimeError::Unavailable);
 		}
+
 		// Seconds fit an i64 comfortably; an absurd value clamps, it never
 		// wraps into a negative cutoff.
 		let since_millis = query
@@ -257,11 +265,13 @@ impl Fake {
 			.filter(|line| line.at_millis >= cutoff)
 			.cloned()
 			.collect();
+
 		if let Some(limit) = query.limit {
 			// The most recent lines: drop from the front, keep the tail.
 			let skip = lines.len().saturating_sub(limit as usize);
 			lines.drain(..skip);
 		}
+
 		Ok(lines)
 	}
 
@@ -293,9 +303,11 @@ impl Fake {
 			environment: environment.clone(),
 			hibernate,
 		});
+
 		if inner.script == Script::Unavailable {
 			return Err(RuntimeError::Unavailable);
 		}
+
 		if hibernate {
 			inner.suspended.remove(&environment.environment.id);
 			inner
@@ -304,6 +316,7 @@ impl Fake {
 		} else {
 			inner.suspended.insert(environment.environment.id);
 		}
+
 		Ok(())
 	}
 }

@@ -83,11 +83,13 @@ impl Shard {
 		if count == 0 {
 			return Err("shard count must be at least 1".to_owned());
 		}
+
 		if index >= count {
 			return Err(format!(
 				"shard index {index} must be less than shard count {count}"
 			));
 		}
+
 		Ok(Self { index, count })
 	}
 
@@ -492,6 +494,7 @@ impl Hub {
 				.then(|| (served.address.clone(), served.db.clone()))
 		});
 		let opening = open(self.open.as_ref(), config, reuse, paused);
+
 		let opened = match tokio::time::timeout(OPEN_WITHIN, opening).await {
 			Ok(opened) => opened,
 			Err(_) => Err(format!(
@@ -592,6 +595,7 @@ impl Hub {
 				let served = served.lock().unwrap_or_else(PoisonError::into_inner);
 				(served.db.clone(), served.cursor.clone())
 			};
+
 			let from = match after.as_deref().map(Cursor::parse) {
 				Some(None) => {
 					// Not a cursor this hub writes: counting from anywhere
@@ -705,8 +709,10 @@ impl Hub {
 		match router {
 			Some(router) => match router.oneshot(request).await {
 				Ok(response) => response,
+
 				Err(never) => match never {},
 			},
+
 			None => Response::builder()
 				.status(StatusCode::NOT_FOUND)
 				.body(Body::from("no notifications are served here"))
@@ -739,6 +745,7 @@ fn rewritten(uri: &Uri, path: &str) -> Option<Uri> {
 		Some(query) => format!("{path}?{query}"),
 		None => path.to_owned(),
 	};
+
 	Uri::builder().path_and_query(path_and_query).build().ok()
 }
 
@@ -752,10 +759,12 @@ fn host_of(request: &Request) -> Option<String> {
 		Some(host) => host.to_str().ok()?,
 		None => request.uri().host()?,
 	};
+
 	let host = match host.rsplit_once(':') {
 		Some((name, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => name,
 		_ => host,
 	};
+
 	(!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
@@ -855,6 +864,7 @@ async fn open(
 	} else {
 		Some(Arc::new(service::transport::PushRuntime::build(&push)?))
 	};
+
 	// Set before its job workers start, so a stopped tenant sends nothing.
 	let push = service::push::Push {
 		paused: service::push::Paused::default(),
@@ -880,10 +890,12 @@ async fn open(
 
 		tried?
 	};
+
 	let migrations = match db.dialect() {
 		leptoskit_db::Dialect::Postgres => leptoskit_notifications::POSTGRES_MIGRATIONS,
 		leptoskit_db::Dialect::Sqlite => leptoskit_notifications::MIGRATIONS,
 	};
+
 	db.migrate(migrations)
 		.await
 		.map_err(|error| format!("its database couldn't be migrated: {error}"))?;

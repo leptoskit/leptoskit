@@ -103,21 +103,26 @@ impl Time {
 		} else {
 			0.0
 		};
+
 		self.unscaled_delta = clamped;
 		self.delta = clamped * scale;
 		self.elapsed += f64::from(self.delta);
 		self.accumulator += self.delta;
 
 		let mut steps = 0_u32;
+
 		while self.accumulator >= self.fixed_dt && steps < self.max_fixed_steps {
 			self.accumulator -= self.fixed_dt;
 			steps += 1;
 		}
+
 		if steps == self.max_fixed_steps && self.accumulator > self.fixed_dt {
 			self.accumulator = self.fixed_dt * 0.999;
 		}
+
 		self.alpha = (self.accumulator / self.fixed_dt).clamp(0.0, 1.0);
 		self.frames += 1;
+
 		steps
 	}
 }
@@ -212,6 +217,7 @@ impl SystemAccess {
 		if self.exclusive || other.exclusive {
 			return true;
 		}
+
 		self.writes
 			.iter()
 			.any(|id| other.writes.contains(id) || other.reads.contains(id))
@@ -415,11 +421,14 @@ impl Schedule {
 		if !self.dirty {
 			return;
 		}
+
 		let count = self.systems.len();
 		let mut by_name: FastMap<&str, usize> = FastMap::default();
+
 		for (idx, sys) in self.systems.iter().enumerate() {
 			by_name.insert(sys.name.as_str(), idx);
 		}
+
 		let mut edges: Vec<Vec<usize>> = vec![Vec::new(); count];
 		let mut indegree = vec![0_usize; count];
 
@@ -432,6 +441,7 @@ impl Schedule {
 					indegree[dst] += 1;
 				}
 			}
+
 			for dep in &sys.after {
 				if let Some(&src) = by_name.get(dep.as_str())
 					&& src != idx
@@ -448,15 +458,19 @@ impl Schedule {
 			.filter_map(|(i, &deg)| (deg == 0).then_some(i))
 			.collect();
 		let mut order = Vec::with_capacity(count);
+
 		while let Some(node) = ready.pop_front() {
 			order.push(node);
+
 			for &next in &edges[node] {
 				indegree[next] -= 1;
+
 				if indegree[next] == 0 {
 					ready.push_back(next);
 				}
 			}
 		}
+
 		assert_eq!(
 			order.len(),
 			count,
@@ -467,34 +481,42 @@ impl Schedule {
 		let mut waves: Vec<Vec<usize>> = Vec::new();
 		let mut system_wave = vec![0_usize; count];
 		let mut parents: Vec<Vec<usize>> = vec![Vec::new(); count];
+
 		for (u, outs) in edges.iter().enumerate() {
 			for &v in outs {
 				parents[v].push(u);
 			}
 		}
+
 		for &idx in &order {
 			let min_wave = parents[idx]
 				.iter()
 				.map(|&p| system_wave[p] + 1)
 				.max()
 				.unwrap_or(0);
+
 			let mut placed = min_wave;
+
 			loop {
 				if placed == waves.len() {
 					waves.push(vec![idx]);
 					break;
 				}
+
 				let conflict = waves[placed].iter().any(|&other| {
 					self.systems[idx]
 						.access
 						.conflicts_with(&self.systems[other].access)
 				});
+
 				if !conflict {
 					waves[placed].push(idx);
 					break;
 				}
+
 				placed += 1;
 			}
+
 			system_wave[idx] = placed;
 		}
 
@@ -509,6 +531,7 @@ impl Schedule {
 	/// systems flush deferred commands cleanly between runs.
 	pub fn run(&mut self, world: &mut World) {
 		self.build();
+
 		for wave_idx in 0..self.waves.len() {
 			let enabled: Vec<usize> = self.waves[wave_idx]
 				.iter()
@@ -520,13 +543,16 @@ impl Schedule {
 						.is_none_or(|cond| cond(world))
 				})
 				.collect();
+
 			if enabled.is_empty() {
 				continue;
 			}
+
 			let can_parallel = enabled.len() > 1
 				&& enabled
 					.iter()
 					.all(|&idx| self.systems[idx].body.is_parallel());
+
 			if can_parallel {
 				self.run_parallel_wave(&enabled, world);
 			} else {
@@ -539,6 +565,7 @@ impl Schedule {
 
 	fn run_single_system(&mut self, idx: usize, world: &mut World) {
 		let tick = world.increment_change_tick();
+
 		match &mut self.systems[idx].body {
 			SystemBody::Exclusive(func) => {
 				func(world);
@@ -565,6 +592,7 @@ impl Schedule {
 	fn run_parallel_wave(&self, enabled: &[usize], world: &mut World) {
 		let tick = world.increment_change_tick();
 		let mut batches: Vec<Vec<crate::ecs::ExtractedColumn>> = Vec::with_capacity(enabled.len());
+
 		for &idx in enabled {
 			match &self.systems[idx].body {
 				SystemBody::ParallelWrite { write_type, .. } => {
@@ -603,6 +631,7 @@ impl Schedule {
 					SystemBody::Exclusive(_) => {}
 				}
 			}
+
 			#[cfg(not(target_arch = "wasm32"))]
 			{
 				rayon::scope(|scope| {
@@ -631,6 +660,7 @@ impl Schedule {
 				world.ecs_mut().restore_columns(cols);
 			}
 		}
+
 		if let Err(payload) = result {
 			std::panic::resume_unwind(payload);
 		}
@@ -807,13 +837,16 @@ impl GameApp {
 		systems: impl IntoIterator<Item = SystemConfig>,
 	) -> &mut Self {
 		let mut previous: Option<String> = None;
+
 		for mut config in systems {
 			if let Some(prev) = previous.take() {
 				config = config.after(prev);
 			}
+
 			previous = Some(config.name.clone());
 			self.add_system(stage, config);
 		}
+
 		self
 	}
 
@@ -834,6 +867,7 @@ impl GameApp {
 		if self.started {
 			return;
 		}
+
 		self.started = true;
 		self.run_stage(Stage::Startup);
 		self.flush_state_transitions();
@@ -850,6 +884,7 @@ impl GameApp {
 		if !self.started {
 			self.startup();
 		}
+
 		self.world.update_events();
 		let fixed_steps = self
 			.world
@@ -862,9 +897,11 @@ impl GameApp {
 		for _ in 0..fixed_steps {
 			self.run_stage(Stage::FixedUpdate);
 			self.world.advance();
+
 			if let Some(time) = self.world.get_mut::<Time>() {
 				time.fixed_ticks += 1;
 			}
+
 			self.flush_state_transitions();
 		}
 
@@ -898,6 +935,7 @@ impl GameApp {
 
 	fn flush_state_transitions(&mut self) {
 		let keys: Vec<TypeId> = self.state_drivers.keys().copied().collect();
+
 		for key in keys {
 			if let Some(mut driver) = self.state_drivers.remove(&key) {
 				driver(&mut self.world);
@@ -919,6 +957,7 @@ fn make_state_driver<S: Eq + Hash + Clone + 'static>() -> TransitionFn {
 		if prev.as_ref() == Some(&next) {
 			return;
 		}
+
 		// Run OnExit hooks for previous state.
 		if let Some(prev_state) = prev {
 			let mut exit_hooks = world
@@ -936,6 +975,7 @@ fn make_state_driver<S: Eq + Hash + Clone + 'static>() -> TransitionFn {
 					.insert(prev_state, exit_hooks);
 			}
 		}
+
 		// Commit new state.
 		world.insert(State::new(next.clone()));
 		// Run OnEnter hooks for new state.

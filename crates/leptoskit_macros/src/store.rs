@@ -40,6 +40,7 @@ pub fn expand_derive_store(input: TokenStream) -> TokenStream {
 
 	if !errors.is_empty() {
 		let errs = errors.iter().map(syn::Error::to_compile_error);
+
 		return quote!(#(#errs)*);
 	}
 
@@ -143,12 +144,14 @@ pub fn expand_derive_store(input: TokenStream) -> TokenStream {
 			quote!(#id)
 		}
 	});
+
 	let trait_ty_args_tokens = quote!(<#(#trait_ty_args),*>);
 	let trait_ty_use = if derive.generics.params.is_empty() {
 		quote!(#trait_ident)
 	} else {
 		quote!(#trait_ident #trait_ty_args_tokens)
 	};
+
 	let trait_decl_generics = if trait_generics.is_empty() {
 		quote!()
 	} else {
@@ -203,6 +206,7 @@ pub fn expand_derive_patch(input: TokenStream) -> TokenStream {
 
 	if !errors.is_empty() {
 		let errs = errors.iter().map(syn::Error::to_compile_error);
+
 		return quote!(#(#errs)*);
 	}
 
@@ -232,6 +236,7 @@ enum FieldPatchMode {
 
 fn parse_field_patch_mode(attrs: &[Attribute], errors: &mut Vec<syn::Error>) -> FieldPatchMode {
 	let mut mode = FieldPatchMode::Recurse;
+
 	for attr in attrs {
 		if !attr.path().is_ident("patch") {
 			continue;
@@ -250,15 +255,18 @@ fn parse_field_patch_mode(attrs: &[Attribute], errors: &mut Vec<syn::Error>) -> 
 			errors.push(err);
 		}
 	}
+
 	mode
 }
 
 fn patch_struct_body(fields: &Fields, krate: &Path, errors: &mut Vec<syn::Error>) -> TokenStream {
 	let mut stmts = Vec::new();
+
 	match fields {
 		Fields::Named(named) => {
 			for (idx, field) in named.named.iter().enumerate() {
 				let name = field.ident.as_ref().expect("named field");
+
 				match parse_field_patch_mode(&field.attrs, errors) {
 					FieldPatchMode::Skip => {}
 					FieldPatchMode::Replace => {
@@ -268,6 +276,7 @@ fn patch_struct_body(fields: &Fields, krate: &Path, errors: &mut Vec<syn::Error>
 								self.#name = new.#name;
 								changed.push(path.clone());
 							}
+
 							path.pop();
 						});
 					}
@@ -284,6 +293,7 @@ fn patch_struct_body(fields: &Fields, krate: &Path, errors: &mut Vec<syn::Error>
 		Fields::Unnamed(unnamed) => {
 			for (idx, field) in unnamed.unnamed.iter().enumerate() {
 				let member = Member::from(idx);
+
 				match parse_field_patch_mode(&field.attrs, errors) {
 					FieldPatchMode::Skip => {}
 					FieldPatchMode::Replace => {
@@ -293,6 +303,7 @@ fn patch_struct_body(fields: &Fields, krate: &Path, errors: &mut Vec<syn::Error>
 								self.#member = new.#member;
 								changed.push(path.clone());
 							}
+
 							path.pop();
 						});
 					}
@@ -308,6 +319,7 @@ fn patch_struct_body(fields: &Fields, krate: &Path, errors: &mut Vec<syn::Error>
 		}
 		Fields::Unit => {}
 	}
+
 	quote!(#(#stmts)*)
 }
 
@@ -327,6 +339,7 @@ fn patch_variant_field_stmt(
 				*#lhs = #rhs;
 				changed.push(path.clone());
 			}
+
 			path.pop();
 		}),
 		FieldPatchMode::Recurse => Some(quote! {
@@ -343,6 +356,7 @@ fn patch_enum_arm(
 	errors: &mut Vec<syn::Error>,
 ) -> TokenStream {
 	let v_ident = &variant.ident;
+
 	match &variant.fields {
 		Fields::Unit => quote!((Self::#v_ident, Self::#v_ident) => {}),
 		Fields::Unnamed(unnamed) => {
@@ -352,6 +366,7 @@ fn patch_enum_arm(
 			for (idx, field) in unnamed.unnamed.iter().enumerate() {
 				let lhs = format_ident!("__lhs_{idx}");
 				let rhs = format_ident!("__rhs_{idx}");
+
 				if let Some(stmt) =
 					patch_variant_field_stmt(idx, &lhs, &rhs, &field.attrs, krate, errors)
 				{
@@ -360,6 +375,7 @@ fn patch_enum_arm(
 				lhs_pats.push(lhs);
 				rhs_pats.push(rhs);
 			}
+
 			quote! {
 				(Self::#v_ident(#(#lhs_pats),*), Self::#v_ident(#(#rhs_pats),*)) => {
 					#(#stmts)*
@@ -374,6 +390,7 @@ fn patch_enum_arm(
 				let f_ident = field.ident.as_ref().expect("named variant field");
 				let lhs = format_ident!("__lhs_{idx}");
 				let rhs = format_ident!("__rhs_{idx}");
+
 				if let Some(stmt) =
 					patch_variant_field_stmt(idx, &lhs, &rhs, &field.attrs, krate, errors)
 				{
@@ -382,6 +399,7 @@ fn patch_enum_arm(
 				lhs_binds.push(quote!(#f_ident: #lhs));
 				rhs_binds.push(quote!(#f_ident: #rhs));
 			}
+
 			quote! {
 				(Self::#v_ident { #(#lhs_binds),* }, Self::#v_ident { #(#rhs_binds),* }) => {
 					#(#stmts)*
@@ -425,6 +443,7 @@ fn patch_enum_body(
 
 fn parse_crate_path(attrs: &[Attribute], attr_name: &str, errors: &mut Vec<syn::Error>) -> Path {
 	let mut krate: Path = syn::parse_quote!(::leptoskit::__private::reactive);
+
 	for attr in attrs {
 		if !attr.path().is_ident(attr_name) {
 			continue;
@@ -443,6 +462,7 @@ fn parse_crate_path(attrs: &[Attribute], attr_name: &str, errors: &mut Vec<syn::
 			errors.push(err);
 		}
 	}
+
 	krate
 }
 

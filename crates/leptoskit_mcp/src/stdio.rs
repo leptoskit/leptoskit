@@ -40,23 +40,29 @@ impl Server {
 	{
 		let meta = RequestMeta::default();
 		let mut line = String::new();
+
 		loop {
 			line.clear();
 			let bytes = reader
 				.read_line(&mut line)
 				.await
 				.map_err(|error| McpError::internal(format!("stdio read error: {error}")))?;
+
 			if bytes == 0 {
 				break;
 			}
+
 			let trimmed = line.trim();
+
 			if trimmed.is_empty() {
 				continue;
 			}
+
 			let response = match self.dispatch_raw(trimmed, &caller, &meta).await {
 				DispatchOutcome::Response(resp) | DispatchOutcome::BadRequest(resp) => Some(resp),
 				DispatchOutcome::Accepted => None,
 			};
+
 			if let Some(resp) = response {
 				let encoded = serde_json::to_string(&resp)
 					.map_err(|error| McpError::internal(format!("stdio encode error: {error}")))?;
@@ -74,6 +80,7 @@ impl Server {
 					.map_err(|error| McpError::internal(format!("stdio flush error: {error}")))?;
 			}
 		}
+
 		Ok(())
 	}
 }

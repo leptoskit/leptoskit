@@ -159,15 +159,18 @@ pub(crate) fn page(web: &Web, actions: Option<Actions>) -> Element {
 	let params = params::of(&web.query);
 	let here = params::href(&path(), &params);
 	let result = &web.result;
+
 	let range = match &web.query {
 		Query::WebOverview(overview) => overview.range.clone(),
 		_ => params::web(&params).range,
 	};
+
 	// What the deltas compare with: the same length of time just before.
 	let versus = match range.last_days {
 		Some(days) if range.from.is_none() => format!("previous {days} days"),
 		_ => "period before".to_owned(),
 	};
+
 	// With no sessions at all in the previous period, every change would
 	// read as a rise from nothing; say there's nothing to compare instead.
 	let compared = result
@@ -175,6 +178,7 @@ pub(crate) fn page(web: &Web, actions: Option<Actions>) -> Element {
 		.previous
 		.is_some_and(|previous| previous > 0.0);
 	let delta = |metric: &Metric| compared.then(|| format::delta(metric.delta)).flatten();
+
 	let points = |metric: &Metric| match (metric.previous, metric.delta) {
 		(Some(previous), Some(_)) if compared => {
 			let change = (metric.value - previous) * 100.0;
@@ -186,6 +190,7 @@ pub(crate) fn page(web: &Web, actions: Option<Actions>) -> Element {
 				format!("▼ {:.1} pts", -change)
 			})
 		}
+
 		_ => None,
 	};
 
@@ -239,6 +244,7 @@ pub(crate) fn page(web: &Web, actions: Option<Actions>) -> Element {
 		}
 		_ => Text("The daily visitors didn't come back.").class(style::MUTED),
 	};
+
 	let over_time = components::card("Visitors over time")
 		.aside("daily")
 		.workings("visitors", "$pageview → Trends")

@@ -251,6 +251,7 @@ pub fn report_at(start: &Path, command: Option<DebugCommand>) -> Result<String> 
 				if let Some(max_depth) = depth {
 					report.tree = report.tree.map(|tree| prune_tree(&tree, max_depth));
 				}
+
 				Ok(serde_json::to_string_pretty(&report)?)
 			} else {
 				Ok(format_trace_replay_text(
@@ -269,10 +270,12 @@ pub(crate) fn list_traces_report(start: &Path, limit: Option<usize>) -> Result<T
 	let store = TraceStore::open(start);
 	let all = store.list()?;
 	let total = all.len();
+
 	let traces: Vec<TraceSummary> = match limit {
 		Some(cap) => all.into_iter().take(cap).collect(),
 		None => all,
 	};
+
 	let shown = traces.len();
 	Ok(TracesReport {
 		total,
@@ -384,6 +387,7 @@ fn collect_event_snapshots(
 
 fn plugin_names_by_id(trace: &Trace) -> HashMap<u32, String> {
 	let mut names = HashMap::new();
+
 	for entry in &trace.observations {
 		if let Observation::PluginRequest {
 			plugin,
@@ -394,6 +398,7 @@ fn plugin_names_by_id(trace: &Trace) -> HashMap<u32, String> {
 			names.entry(*plugin).or_insert_with(|| name.clone());
 		}
 	}
+
 	names
 }
 
@@ -402,6 +407,7 @@ fn count_observations(trace: &Trace) -> ObservationCounts {
 		total: trace.observations.len(),
 		..ObservationCounts::default()
 	};
+
 	for entry in &trace.observations {
 		match entry.observation {
 			Observation::Commit { .. } => counts.commits += 1,
@@ -410,6 +416,7 @@ fn count_observations(trace: &Trace) -> ObservationCounts {
 			Observation::Breadcrumb { .. } => counts.breadcrumbs += 1,
 		}
 	}
+
 	counts
 }
 
@@ -420,6 +427,7 @@ fn describe_input(
 	max_text: Option<usize>,
 ) -> DescribedInput {
 	let mut target = None;
+
 	let description = match &entry.input {
 		Input::WireFeatures { features } => format!("offered wire features 0x{features:x}"),
 		Input::Start => "started guest (leptoskit_main)".to_owned(),
@@ -528,14 +536,17 @@ fn describe_input(
 fn find_node_by_wire_id(snapshot: &TreeSnapshot, wire_id: i64) -> Option<&TreeNode> {
 	let root = snapshot.root.as_ref()?;
 	let mut stack = vec![root];
+
 	while let Some(node) = stack.pop() {
 		if node.wire_id == Some(wire_id) {
 			return Some(node);
 		}
+
 		for child in node.children.iter().rev() {
 			stack.push(child);
 		}
 	}
+
 	None
 }
 
@@ -612,6 +623,7 @@ pub(crate) fn format_traces_text(report: &TracesReport, max_text: Option<usize>)
 	}
 
 	let mut out = String::new();
+
 	for summary in &report.traces {
 		let app = summary.header.app_name.as_deref().unwrap_or("unknown");
 		let platform = summary.header.platform.as_deref().unwrap_or("unknown");
@@ -621,6 +633,7 @@ pub(crate) fn format_traces_text(report: &TracesReport, max_text: Option<usize>)
 		} else {
 			"no cached guest"
 		};
+
 		let _ = writeln!(
 			out,
 			"{}  {app} ({platform})  {outcome}  [{} inputs, {guest_status}]",
@@ -672,6 +685,7 @@ pub(crate) fn format_trace_show_text(report: &TraceShowReport, max_text: Option<
 		"  source revision: {}",
 		report.header.source_revision.as_deref().unwrap_or("(none)")
 	);
+
 	let _ = writeln!(
 		out,
 		"  ABI: v{} (wire_features=0x{:x}, fuel_budget={}, capture={}, format=v{})",
@@ -709,7 +723,9 @@ pub(crate) fn format_trace_show_text(report: &TraceShowReport, max_text: Option<
 		} else {
 			format!("Inputs ({}):", report.total_inputs)
 		};
+
 		let _ = writeln!(out, "{header}");
+
 		for input in &report.inputs {
 			let _ = writeln!(
 				out,
@@ -784,6 +800,7 @@ fn format_tree_snapshot(
 ) {
 	let Some(root) = &tree.root else {
 		let _ = writeln!(out, "  (empty tree — nothing committed yet)");
+
 		return;
 	};
 
@@ -818,17 +835,21 @@ fn print_tree_node(
 	if let Some(text) = &node.text {
 		let _ = write!(out, " {:?}", truncate_text(text, max_text));
 	}
+
 	if let Some(label) = &node.label
 		&& node.text.as_deref() != Some(label.as_str())
 	{
 		let _ = write!(out, " label={:?}", truncate_text(label, max_text));
 	}
+
 	if let Some(component) = &node.component {
 		let _ = write!(out, " <{component}>");
 	}
+
 	for class in &node.classes {
 		let _ = write!(out, " .{class}");
 	}
+
 	if let Some(frame) = &node.frame {
 		let _ = write!(
 			out,
@@ -839,9 +860,11 @@ fn print_tree_node(
 			frame.height.round()
 		);
 	}
+
 	if let Some(source) = &node.source {
 		let _ = write!(out, " {source}");
 	}
+
 	let _ = writeln!(out);
 
 	if node.children.is_empty() {
@@ -850,6 +873,7 @@ fn print_tree_node(
 
 	if level >= max_depth {
 		let _ = writeln!(out, "{indent}  … {} more below", count_descendants(node));
+
 		return;
 	}
 
@@ -915,6 +939,7 @@ fn format_outcome_short(outcome: &Outcome, max_text: usize) -> String {
 		} => {
 			if let Some(panic) = panic {
 				let msg = truncate_text(&panic.message, max_text);
+
 				match &panic.location {
 					Some(loc) => format!("trap at step {step}: {msg} ({loc})"),
 					None => format!("trap at step {step}: {msg}"),
@@ -949,6 +974,7 @@ fn format_outcome_full(outcome: &Outcome, max_text: usize) -> String {
 			if let Some(panic) = panic {
 				let panic_msg = truncate_text(&panic.message, max_text);
 				let trap_msg = truncate_text(message, max_text);
+
 				match &panic.location {
 					Some(loc) => {
 						format!("Trap at step {step}: {panic_msg} at {loc} (trap: {trap_msg})")
@@ -1003,6 +1029,7 @@ fn format_bytes_preview(bytes: &[u8], max_chars: usize) -> String {
 fn truncate_text(text: &str, max_chars: usize) -> String {
 	let mut chars = text.chars();
 	let prefix: String = chars.by_ref().take(max_chars).collect();
+
 	if chars.next().is_some() {
 		format!("{prefix}…")
 	} else {
@@ -1024,10 +1051,13 @@ pub(crate) fn crash_on_press_wasm_for_test(props_json: &[u8], panic_json: &[u8])
 		loop {
 			let mut byte = (val & 0x7f) as u8;
 			val >>= 7;
+
 			if val != 0 {
 				byte |= 0x80;
 			}
+
 			out.push(byte);
+
 			if val == 0 {
 				break;
 			}
@@ -1039,7 +1069,9 @@ pub(crate) fn crash_on_press_wasm_for_test(props_json: &[u8], panic_json: &[u8])
 			let byte = (val & 0x7f) as u8;
 			val >>= 7;
 			let done = (val == 0 && (byte & 0x40) == 0) || (val == -1 && (byte & 0x40) != 0);
+
 			out.push(if done { byte } else { byte | 0x80 });
+
 			if done {
 				break;
 			}
@@ -1122,6 +1154,7 @@ pub(crate) fn crash_on_press_wasm_for_test(props_json: &[u8], panic_json: &[u8])
 	main_body.extend_from_slice(&[0x10, 1]);
 	// node_insert(1, 2, 0)
 	main_body.extend_from_slice(&[0x42, 1, 0x42, 2, 0x41, 0, 0x10, 2]);
+
 	// commit()
 	main_body.extend_from_slice(&[0x10, 3, 0x0b]);
 
@@ -1150,6 +1183,7 @@ pub(crate) fn crash_on_press_wasm_for_test(props_json: &[u8], panic_json: &[u8])
 	data.extend_from_slice(&[0x00, 0x41]);
 	push_sleb(&mut data, 512);
 	data.push(0x0b);
+
 	push_uleb(&mut data, panic_json.len());
 	data.extend_from_slice(panic_json);
 	push_section(&mut wasm, 11, &data);
@@ -1180,6 +1214,7 @@ mod tests {
 		opts.source_revision = Some("abc1234".to_owned());
 		host.start_recording(opts);
 		host.start(390.0, 844.0).expect("start");
+
 		let _ = host.dispatch_wire(2, EventKind::Press, None);
 		host.take_trace().expect("take trace")
 	}
@@ -1194,6 +1229,7 @@ mod tests {
 		assert!(error.to_string().contains("no hub is running"));
 		let error =
 			report_at(&directory, Some(DebugCommand::Errors { session: None })).unwrap_err();
+
 		assert!(error.to_string().contains("no hub is running"));
 		let error = report_at(
 			&directory,
@@ -1287,6 +1323,7 @@ mod tests {
 			Outcome::Trap { step, .. } => *step,
 			other => panic!("expected Trap outcome, got {other:?}"),
 		};
+
 		let replay_text = report_at(
 			dir.path(),
 			Some(DebugCommand::Replay {

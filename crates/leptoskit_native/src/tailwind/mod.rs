@@ -175,6 +175,7 @@ impl ParsedCache {
 
 	fn sync_theme_generation(&mut self) {
 		let current = Theme::generation();
+
 		if self.generation != current {
 			self.generation = current;
 			self.by_text.clear();
@@ -226,6 +227,7 @@ impl ParsedCache {
 /// its length and the bytes at each end: all the hashing a hit needs.
 fn recent_set(classes: &str) -> usize {
 	let bytes = classes.as_bytes();
+
 	let ends = match (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
 		(Some(head), Some(tail)) => {
 			u32::from_le_bytes(*head) ^ u32::from_le_bytes(*tail).rotate_left(16)
@@ -234,6 +236,7 @@ fn recent_set(classes: &str) -> usize {
 			.iter()
 			.fold(0, |word, &byte| word << 8 | u32::from(byte)),
 	};
+
 	// Class strings fit in `PARSED_MAX_BYTES` when cached, and a longer one
 	// only needs some set.
 	#[expect(clippy::cast_possible_truncation, reason = "only mixed into a hash")]
@@ -508,9 +511,11 @@ impl Tailwind {
 
 	fn parse_uncached(classes: &str) -> Result<Self, ClassError> {
 		let mut tokens = classes.split_whitespace().collect::<Vec<_>>();
+
 		if tokens.is_empty() {
 			return Ok(Self::default());
 		}
+
 		insertion_sort_by(&mut tokens, Ord::cmp);
 		tokens.dedup();
 		let classes = tokens.join(" ");
@@ -668,6 +673,7 @@ impl Tailwind {
 	#[inline]
 	pub fn active_class(&self) -> Option<&str> {
 		let inner = self.0.as_deref()?;
+
 		if inner.flags & FLAG_ACTIVE == 0 {
 			return None;
 		}
@@ -767,6 +773,7 @@ impl Tailwind {
 	pub fn apply(&self, style: &mut Style, props: &mut NativeProps, context: &StyleContext) {
 		let Some(inner) = self.0.as_deref() else {
 			props.sanitize_motion();
+
 			return;
 		};
 
@@ -1022,6 +1029,7 @@ impl Rule {
 				return Err(err);
 			}
 		};
+
 		let utility = parts.pop().ok_or("empty utility")?;
 		let mut conditions = Conditions::default();
 
@@ -1056,6 +1064,7 @@ impl Rule {
 					if Theme::allow_unknown_classes() || Theme::is_allowed_class(class) {
 						return Ok(Self::passthrough(class));
 					}
+
 					return Err(format!("unsupported variant `{variant}`"));
 				};
 				conditions.max_width = Some(
@@ -1075,6 +1084,7 @@ impl Rule {
 				if Theme::allow_unknown_classes() || Theme::is_allowed_class(class) {
 					return Ok(Self::passthrough(class));
 				}
+
 				return Err(format!("unsupported variant `{variant}`"));
 			};
 			conditions.min_width = Some(
@@ -1092,6 +1102,7 @@ impl Rule {
 		let important = utility.starts_with('!') || utility.ends_with('!');
 		let utility = utility.strip_prefix('!').unwrap_or(utility);
 		let utility = utility.strip_suffix('!').unwrap_or(utility);
+
 		let (order, declarations) = match utility::parse(utility) {
 			Ok(parsed) => parsed,
 			Err(err) => {
@@ -1371,6 +1382,7 @@ mod cache_tests {
 		let first = Tailwind::parse("gap-3 flex-row").unwrap();
 		let again = Tailwind::parse(&String::from("gap-3 flex-row")).unwrap();
 		assert!(first.same_classes(&again));
+
 		assert!(matches!((&first.0, &again.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b)));
 		// Short strings hash by every byte.
 		assert_ne!(recent_set("p-1"), recent_set("p-2"));

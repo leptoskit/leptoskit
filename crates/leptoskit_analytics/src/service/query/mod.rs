@@ -77,6 +77,7 @@ pub async fn run(cx: &rpc::QueryCx, query: crate::query::Query) -> rpc::Result<A
 					trends.breakdown.as_ref(),
 				));
 			}
+
 			let mut previous_series = Vec::new();
 			for (trend_series, statement) in trends.series.iter().zip(previous) {
 				let rows = run_statement(db, statement, &mut work).await?;
@@ -87,6 +88,7 @@ pub async fn run(cx: &rpc::QueryCx, query: crate::query::Query) -> rpc::Result<A
 					trends.breakdown.as_ref(),
 				));
 			}
+
 			QueryResult::Trends(TrendsResult {
 				series,
 				previous: previous_series,
@@ -107,6 +109,7 @@ pub async fn run(cx: &rpc::QueryCx, query: crate::query::Query) -> rpc::Result<A
 				Some(strict) => Some(run_statement(db, strict, &mut work).await?),
 				None => None,
 			};
+
 			QueryResult::Funnels(fold_funnel(
 				funnels,
 				steps,
@@ -153,6 +156,7 @@ pub async fn run(cx: &rpc::QueryCx, query: crate::query::Query) -> rpc::Result<A
 				Some(previous) => Some(run_statement(db, previous, &mut work).await?),
 				None => None,
 			};
+
 			let pages_rows = run_statement(db, pages, &mut work).await?;
 			let dimension_rows = run_statement(db, dimensions, &mut work).await?;
 			QueryResult::WebOverview(Box::new(fold_web(
@@ -175,6 +179,7 @@ pub async fn run(cx: &rpc::QueryCx, query: crate::query::Query) -> rpc::Result<A
 			} else {
 				persons_page(db, people, actors.limit, actors.offset).await?
 			};
+
 			QueryResult::Actors(page)
 		}
 		_ => {
@@ -247,9 +252,11 @@ pub async fn update_insight(
 	#[serde(default)] query: Option<crate::query::Query>,
 ) -> rpc::Result<InsightView> {
 	app_only(cx.identity())?;
+
 	if let Some(name) = name.as_deref() {
 		check_name(name)?;
 	}
+
 	let row = tables::Insight::query()
 		.filter(|insight| insight.id.eq(id))
 		.first(cx.tx())
@@ -260,11 +267,13 @@ pub async fn update_insight(
 		id: row.id,
 		name: name.unwrap_or(row.name),
 		description: description.unwrap_or(row.description),
+
 		query: match query {
 			Some(query) => serde_json::to_string(&query)
 				.map_err(|error| rpc::Error::server(error.to_string()))?,
 			None => row.query,
 		},
+
 		created_by: row.created_by,
 		created_at: row.created_at,
 		updated_at: now,
@@ -386,9 +395,11 @@ pub async fn update_dashboard(
 	#[serde(default)] tiles: Option<Vec<Tile>>,
 ) -> rpc::Result<DashboardView> {
 	app_only(cx.identity())?;
+
 	if let Some(name) = name.as_deref() {
 		check_name(name)?;
 	}
+
 	let row = tables::Dashboard::query()
 		.filter(|dashboard| dashboard.id.eq(id))
 		.first(cx.tx())
@@ -398,11 +409,13 @@ pub async fn update_dashboard(
 	let row = tables::NewDashboard {
 		id: row.id,
 		name: name.unwrap_or(row.name),
+
 		tiles: match tiles {
 			Some(tiles) => serde_json::to_string(&tiles)
 				.map_err(|error| rpc::Error::server(error.to_string()))?,
 			None => row.tiles,
 		},
+
 		created_at: row.created_at,
 		updated_at: now,
 	}

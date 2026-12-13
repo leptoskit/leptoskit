@@ -74,6 +74,7 @@ mod native {
 				Some("flat") => Some(PrintMode::Flat),
 				Some(other) => return Err(format!("unknown print mode {other:?}").into()),
 			};
+
 			Ok(PrintOverride {
 				lit: self.lit,
 				shade: self.shade,
@@ -204,6 +205,7 @@ mod native {
 				print.rim = self.number("rim")?.unwrap_or(print.rim);
 				print.paper = self.color("paper")?.unwrap_or(print.paper);
 				print.knockout_width = self.number("knockout")?.unwrap_or(print.knockout_width);
+
 				print.hatch_per_m = self.number("hatch-per-m")?.unwrap_or(print.hatch_per_m);
 				print.hatch_gain = self.number("hatch-gain")?.unwrap_or(print.hatch_gain);
 				print.hatch_max = self.number("hatch-max")?.unwrap_or(print.hatch_max);
@@ -286,18 +288,22 @@ mod native {
 		};
 		let parsed: PaletteFile = serde_json::from_str(&std::fs::read_to_string(path)?)?;
 		let mut ops = Vec::new();
+
 		if let Some(all) = parsed.all {
 			ops.push((PrintTarget::All, all.into_print_override()?));
 		}
+
 		for (material, entry) in parsed.materials {
 			ops.push((
 				PrintTarget::Material(material),
 				entry.into_print_override()?,
 			));
 		}
+
 		for (part, entry) in parsed.parts {
 			ops.push((PrintTarget::Part(part), entry.into_print_override()?));
 		}
+
 		Ok(ops)
 	}
 
@@ -333,12 +339,14 @@ mod native {
 				bone: bone.into(),
 			},
 		]);
+
 		if arguments.no_shadow {
 			world.apply([Op::SetShadow {
 				node: NodeId(2),
 				cast: false,
 			}]);
 		}
+
 		world.take_loads();
 		world.asset_loaded(AssetId(2), Ok(attached));
 		apply_palette(world, NodeId(2), palette_ops);
@@ -364,6 +372,7 @@ mod native {
 		let custom_camera = arguments.options.contains_key("aim-y")
 			|| arguments.options.contains_key("pitch")
 			|| arguments.options.contains_key("fov");
+
 		if custom_camera {
 			let aim_y = arguments.number("aim-y")?.unwrap_or(0.95);
 			let pitch = arguments.number("pitch")?.unwrap_or(6.88).to_radians();
@@ -402,6 +411,7 @@ mod native {
 		let clip = positional.next();
 		let seconds: f32 = positional.next().map_or(Ok(0.5), |value| value.parse())?;
 		let style = arguments.style()?;
+
 		let distance = arguments.number("distance")?.unwrap_or(3.6);
 		let backdrop = arguments.color("backdrop")?.unwrap_or([0.8, 0.8, 0.82]);
 		let exposure = arguments.number("exposure")?.unwrap_or(1.0);
@@ -441,21 +451,27 @@ mod native {
 		if arguments.options.contains_key("light") || arguments.camera_light || arguments.no_shadow
 		{
 			let mut light = Light::default();
+
 			if let Some(direction) = arguments.color("light")? {
 				light.direction = direction;
 			}
+
 			light.camera_space = arguments.camera_light;
+
 			if arguments.no_shadow {
 				light.shadow = 0.0;
 			}
+
 			world.apply([Op::SetLight(light)]);
 		}
+
 		if arguments.no_shadow {
 			world.apply([Op::SetShadow {
 				node: NodeId(1),
 				cast: false,
 			}]);
 		}
+
 		if let Some(yaw_deg) = arguments.number("yaw")? {
 			world.apply([Op::SetTransform {
 				node: NodeId(1),

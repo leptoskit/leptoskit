@@ -97,15 +97,18 @@ pub(crate) fn inspect(mut file: std::fs::File, expected: Architecture) -> Result
 		matches!(word(&header, 16), 2 | 3) && dword(&header, 20) == 1 && word(&header, 52) == 64,
 		"invalid ELF executable header"
 	);
+
 	let architecture = match word(&header, 18) {
 		62 => Architecture::X86_64,
 		183 => Architecture::Aarch64,
 		_ => anyhow::bail!("unsupported ELF machine"),
 	};
+
 	ensure!(
 		architecture == expected,
 		"executable architecture differs from named Linux host"
 	);
+
 	let offset = qword(&header, 32);
 	let count = u64::from(word(&header, 56));
 	ensure!(
@@ -114,6 +117,7 @@ pub(crate) fn inspect(mut file: std::fs::File, expected: Architecture) -> Result
 	);
 	extent(offset, count * 56, length)?;
 	let mut segments = Vec::new();
+
 	for index in 0..count {
 		let raw = bytes::<56>(&mut file, offset + index * 56)?;
 		let segment = Segment {
@@ -125,6 +129,7 @@ pub(crate) fn inspect(mut file: std::fs::File, expected: Architecture) -> Result
 			memory: qword(&raw, 40),
 		};
 		extent(segment.offset, segment.size, length)?;
+
 		if segment.kind == 1 {
 			ensure!(
 				segment.size <= segment.memory
@@ -136,12 +141,14 @@ pub(crate) fn inspect(mut file: std::fs::File, expected: Architecture) -> Result
 				"writable executable ELF segment is unsupported"
 			);
 		}
+
 		ensure!(
 			segment.kind != 0x6474_e551 || segment.flags & 1 == 0,
 			"executable stack is unsupported"
 		);
 		segments.push(segment);
 	}
+
 	let entry = qword(&header, 24);
 	ensure!(
 		segments.iter().any(|s| {
@@ -150,6 +157,7 @@ pub(crate) fn inspect(mut file: std::fs::File, expected: Architecture) -> Result
 		"ELF entry is not in executable file-backed memory"
 	);
 	let mut interpreter = None;
+
 	for segment in segments.iter().filter(|s| s.kind == 3) {
 		ensure!(
 			interpreter.is_none() && (2..=4096).contains(&segment.size),
@@ -167,6 +175,7 @@ pub(crate) fn inspect(mut file: std::fs::File, expected: Architecture) -> Result
 		);
 		interpreter = Some(path);
 	}
+
 	let needed = libraries(&mut file, &segments)?;
 	ensure!(
 		needed.is_empty() || interpreter.is_some(),
@@ -192,11 +201,14 @@ fn libraries(file: &mut std::fs::File, segments: &[Segment]) -> Result<Vec<Strin
 	let mut table = None;
 	let mut size = None;
 	let mut offsets = Vec::new();
+
 	let mut terminated = false;
+
 	for index in 0..dynamic.size / 16 {
 		let raw = bytes::<16>(file, dynamic.offset + index * 16)?;
 		let tag = qword(&raw, 0);
 		let value = qword(&raw, 8);
+
 		match tag {
 			0 => {
 				terminated = true;
@@ -217,10 +229,13 @@ fn libraries(file: &mut std::fs::File, segments: &[Segment]) -> Result<Vec<Strin
 			_ => {}
 		}
 	}
+
 	ensure!(terminated, "unterminated ELF dynamic table");
+
 	if offsets.is_empty() {
 		return Ok(Vec::new());
 	}
+
 	let address = table.context("missing ELF string table")?;
 	let size = size.context("missing ELF string size")?;
 	ensure!(size <= 1024 * 1024, "ELF strings exceed inspection budget");

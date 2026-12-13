@@ -106,12 +106,14 @@ fn clause_text(clause: &Clause) -> (String, Option<String>) {
 		Subject::Device => ("device", "Pick a device detail."),
 		_ => ("user", "Pick an attribute."),
 	};
+
 	let mut missing = clause.key.is_empty().then(|| nothing.to_owned());
 	let key = if clause.key.is_empty() {
 		GAP
 	} else {
 		clause.key.as_str()
 	};
+
 	let path = format!("{subject}.{key}");
 
 	if clause.op == Op::Has {
@@ -126,6 +128,7 @@ fn clause_text(clause: &Clause) -> (String, Option<String>) {
 		.values
 		.first()
 		.map_or_else(|| GAP.to_owned(), |value| quoted(value));
+
 	let text = match clause.op {
 		Op::Is => format!("{path} == {value}"),
 		Op::IsNot => format!("{path} != {value}"),
@@ -133,6 +136,7 @@ fn clause_text(clause: &Clause) -> (String, Option<String>) {
 		Op::AtMost => format!("{path} <= {value}"),
 		Op::More => format!("{path} > {value}"),
 		Op::AtLeast => format!("{path} >= {value}"),
+
 		Op::OneOf if clause.values.is_empty() => format!("{path} in [{GAP}]"),
 		Op::OneOf | Op::Has => {
 			let values: Vec<String> = clause.values.iter().map(|value| quoted(value)).collect();
@@ -217,6 +221,7 @@ pub fn write(sentence: &Sentence) -> Written {
 		text = match parts.len() {
 			0 => ruled_out,
 			1 => format!("{text} && {ruled_out}"),
+
 			_ if join == Join::Or => format!("({text}) && {ruled_out}"),
 			_ => format!("{text} && {ruled_out}"),
 		};
@@ -363,12 +368,14 @@ fn clause_of(condition: &Condition) -> Option<Clause> {
 		Condition::Device { key, test } => (Subject::Device, key.as_str().to_owned(), test),
 		_ => return None,
 	};
+
 	let ordering = |op: NumericOp| match op {
 		NumericOp::Less => Op::Less,
 		NumericOp::LessEq => Op::AtMost,
 		NumericOp::Greater => Op::More,
 		NumericOp::GreaterEq => Op::AtLeast,
 	};
+
 	let (op, values) = match test {
 		Test::Equals(value) => (Op::Is, vec![value.clone()]),
 		Test::NotEquals(value) => (Op::IsNot, vec![value.clone()]),
@@ -444,13 +451,17 @@ pub fn sentence_of(condition: &Condition) -> Option<Sentence> {
 			Condition::Not(inner) => (left.as_ref(), Some(inner.as_ref())),
 			_ => (condition, None),
 		},
+
 		_ => (condition, None),
 	};
+
 	let unless = match unless {
 		None => Vec::new(),
+
 		Some(inner) if join_of(inner) == Some(Join::And) => return None,
 		Some(inner) => clauses_of(inner, Join::Or)?,
 	};
+
 	let join = join_of(main).unwrap_or_default();
 	let parts = chain(main, join)
 		.into_iter()
@@ -654,6 +665,7 @@ pub fn words(target: Option<&SendTarget>) -> String {
 		}
 		Some(SendTarget::Topic(topic)) => format!("topic {topic}"),
 		Some(SendTarget::Condition(text)) => format!("people who match {text}"),
+
 		Some(SendTarget::Recipients(people)) if people.len() == 1 => "1 named person".to_owned(),
 		Some(SendTarget::Recipients(people)) => {
 			format!(

@@ -24,9 +24,11 @@ pub(crate) struct Overlay {
 
 pub(crate) fn read(surface: &NativeSurface<HeadlessBackend>) -> Overlay {
 	let mut overlay = Overlay::default();
+
 	if let Some(root) = surface.root() {
 		walk(surface, root, 0.0, 0.0, &mut overlay);
 	}
+
 	overlay
 }
 
@@ -43,6 +45,7 @@ fn walk(
 	let x = origin_x + frame.x;
 	let y = origin_y + frame.y;
 	let props = surface.props(id);
+
 	if let Some(color) = props.background.filter(|color| color.alpha() > 0) {
 		overlay.rects.push(ScreenRect {
 			x,
@@ -52,6 +55,7 @@ fn walk(
 			color: [color.red(), color.green(), color.blue(), color.alpha()],
 		});
 	}
+
 	if let Some(text) = props.text.as_ref().filter(|text| !text.is_empty()) {
 		let color = props
 			.color
@@ -66,6 +70,7 @@ fn walk(
 			scale,
 		});
 	}
+
 	for &child in surface.children(id) {
 		walk(surface, child, x, y, overlay);
 	}
@@ -78,13 +83,16 @@ pub(crate) fn tap(surface: &NativeSurface<HeadlessBackend>, label: &str) -> Resu
 	};
 	let (x, y, width, height) =
 		absolute(surface, id).ok_or_else(|| Error::Frame(label.to_owned()))?;
+
 	if width <= 0.0 || height <= 0.0 {
 		return Err(Error::Frame(label.to_owned()));
 	}
+
 	let hit = surface
 		.hit_test(x + width / 2.0, y + height / 2.0)
 		.ok_or_else(|| Error::Frame(label.to_owned()))?;
 	surface.dispatch_event(hit, &NativeEvent::Press);
+
 	Ok(())
 }
 
@@ -97,14 +105,17 @@ fn find(
 	let props = surface.props(id);
 	let named =
 		props.text.as_deref() == Some(label) || props.accessibility_label.as_deref() == Some(label);
+
 	if named && surface.kind(id) == NativeKind::Button {
 		return Some(id);
 	}
+
 	for &child in surface.children(id) {
 		if let Some(found) = find(surface, Some(child), label) {
 			return Some(found);
 		}
 	}
+
 	named.then_some(id)
 }
 
@@ -113,12 +124,15 @@ fn absolute(surface: &NativeSurface<HeadlessBackend>, id: NodeId) -> Option<(f32
 	let mut x = frame.x;
 	let mut y = frame.y;
 	let mut current = surface.parent(id);
+
 	while let Some(parent) = current {
 		let parent_frame = surface.frame(parent)?;
 		x += parent_frame.x;
 		y += parent_frame.y;
+
 		current = surface.parent(parent);
 	}
+
 	Some((x, y, frame.width, frame.height))
 }
 
@@ -162,6 +176,7 @@ mod tests {
 				.any(|rect| rect.color[0] == 0 && rect.height > 0.0)
 		);
 		tap(&surface, "Restart").unwrap();
+
 		let mut sim = Sim::<Recorder>::new();
 		sim.step();
 		assert_eq!(sim.world().text("message"), Some("restart"));

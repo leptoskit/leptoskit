@@ -69,9 +69,11 @@ pub struct Name {
 impl Name {
 	pub fn new(name: impl Into<String>) -> Result<Self, Error> {
 		let name = name.into();
+
 		if name.is_empty() || name.contains('\0') || name.len() > MAX_NAME_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { name })
 	}
 
@@ -104,22 +106,26 @@ pub enum Resolved {
 impl Resolved {
 	pub fn encode(&self) -> Result<Bytes, Error> {
 		let mut output = Encoder::with_capacity(8);
+
 		match self {
 			Self::Unavailable => output.u32(0),
 			Self::Uri(uri) => {
 				if uri.is_empty() || uri.contains('\0') || uri.len() > MAX_URI_BYTES {
 					return Err(Error::InvalidArgument);
 				}
+
 				output.u32(1);
 				output.bytes(uri.as_bytes())?;
 			}
 		}
+
 		Ok(output.finish())
 	}
 
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
 		let kind = input.u32()?;
+
 		let value = match kind {
 			0 => Self::Unavailable,
 			1 => {
@@ -127,10 +133,12 @@ impl Resolved {
 				if uri.is_empty() || uri.contains('\0') || uri.len() > MAX_URI_BYTES {
 					return Err(Error::InvalidArgument);
 				}
+
 				Self::Uri(uri)
 			}
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		input.finish()?;
 		Ok(value)
 	}
@@ -165,6 +173,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		if method == STATUS {
 			Ok(Bytes::copy_from_slice(&Capability::Unavailable.encode()))
 		} else {
@@ -221,9 +230,11 @@ mod tests {
 		] {
 			assert_eq!(Capability::decode(&u32::to_le_bytes(value)), Ok(expected));
 		}
+
 		for bytes in [&[][..], &[1], &[1, 0, 0], &[1, 0, 0, 0, 0], &[3, 0, 0, 0]] {
 			assert_eq!(Capability::decode(bytes), Err(Error::InvalidArgument));
 		}
+
 		assert_eq!(Name::new(""), Err(Error::InvalidArgument));
 		assert_eq!(Name::new("a\0b"), Err(Error::InvalidArgument));
 		assert_eq!(
@@ -232,6 +243,7 @@ mod tests {
 		);
 		let name = Name::new("icon.png").unwrap();
 		assert_eq!(name.as_str(), "icon.png");
+
 		assert_eq!(Name::decode(&name.encode().unwrap()), Ok(name));
 		assert_eq!(
 			Name::decode(&[4, 0, 0, 0, b'i', b'c', b'o', b'n', 0]),
@@ -276,6 +288,7 @@ mod tests {
 			Capability::decode(&plugin.invoke(STATUS, Bytes::new()).unwrap()).unwrap(),
 			Capability::Unavailable
 		);
+
 		assert_eq!(
 			Resolved::decode(
 				&plugin

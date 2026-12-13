@@ -106,11 +106,13 @@ fn feed(
 	then: Option<(Duration, &[u8])>,
 ) -> Result<ToolOutput, Error> {
 	isolate(command);
+
 	if input.is_some() {
 		command.stdin(Stdio::piped());
 	} else {
 		command.stdin(Stdio::null());
 	}
+
 	command.stdout(Stdio::piped()).stderr(Stdio::piped());
 
 	let name = command.get_program().to_string_lossy().into_owned();
@@ -118,6 +120,7 @@ fn feed(
 	let mut child = spawn(command, &name)?;
 	let (receiver, readers) = read_pipes(&mut child);
 	let stop_feeding = Arc::new(AtomicBool::new(false));
+
 	if let Some(bytes) = input
 		&& let Some(pipe) = child.stdin.take()
 	{
@@ -171,6 +174,7 @@ fn spawn_stdin_feeder(
 				if stop.load(Ordering::Relaxed) {
 					return;
 				}
+
 				let left = pause.saturating_sub(pause_started.elapsed());
 				std::thread::sleep(Duration::from_millis(20).min(left));
 			}
@@ -188,10 +192,12 @@ fn write_chunks(pipe: &mut ChildStdin, bytes: &[u8], stop: &AtomicBool) -> bool 
 		if stop.load(Ordering::Relaxed) {
 			return false;
 		}
+
 		if pipe.write_all(chunk).is_err() {
 			return false;
 		}
 	}
+
 	pipe.flush().is_ok()
 }
 
@@ -316,6 +322,7 @@ fn collect(
 				Stream::Out => raw.extend(bytes),
 				Stream::Err => err.extend(bytes),
 			},
+
 			Ok((_, None)) => readers -= 1,
 			Err(_) => break,
 		}
@@ -389,6 +396,7 @@ pub(super) fn local_android_tool_path(name: &str) -> Option<PathBuf> {
 	} else {
 		name.to_owned()
 	};
+
 	std::env::var_os("ANDROID_HOME")
 		.or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
 		.map(|sdk| {
@@ -438,15 +446,18 @@ pub fn adb_server_command(remote: &Remote) -> Result<Command, Error> {
 /// set (SSH or `adb -H/-P`), or locally when `None`.
 pub fn adb_command(remote: Option<&Remote>, serial: &str, args: &[&str]) -> Result<Command, Error> {
 	remote::validate_no_nul(serial, "adb serial")?;
+
 	for arg in args {
 		remote::validate_no_nul(arg, "adb argument")?;
 	}
+
 	match remote {
 		None => {
 			let mut command = adb(serial);
 			command.args(args);
 			Ok(command)
 		}
+
 		Some(remote) => match &remote.transport {
 			Transport::AdbServer { .. } => {
 				if args.first() == Some(&"emu") {
@@ -456,6 +467,7 @@ pub fn adb_command(remote: Option<&Remote>, serial: &str, args: &[&str]) -> Resu
 						remote.name
 					)));
 				}
+
 				let mut command = adb_server_command(remote)?;
 				command.args(["-s", serial]).args(args);
 				Ok(command)
@@ -480,6 +492,7 @@ pub fn adb_command(remote: Option<&Remote>, serial: &str, args: &[&str]) -> Resu
 /// `am`, `start`, `-a`, and numeric coordinates remain unchanged.
 pub fn adb_shell_quote_word(word: &str) -> Result<String, Error> {
 	remote::validate_no_nul(word, "adb shell argument")?;
+
 	if !word.is_empty()
 		&& word
 			.bytes()
@@ -496,9 +509,11 @@ pub fn adb_shell_quote_word(word: &str) -> Result<String, Error> {
 pub fn adb_shell_args(words: &[&str]) -> Result<Vec<String>, Error> {
 	let mut out = Vec::with_capacity(words.len() + 1);
 	out.push("shell".to_owned());
+
 	for word in words {
 		out.push(adb_shell_quote_word(word)?);
 	}
+
 	Ok(out)
 }
 
@@ -524,10 +539,12 @@ pub fn simctl_command(
 	for arg in args {
 		remote::validate_no_nul(arg, "simctl argument")?;
 	}
+
 	for (key, value) in env {
 		remote::validate_no_nul(key, "simctl environment variable")?;
 		remote::validate_no_nul(value, "simctl environment value")?;
 	}
+
 	match remote {
 		None => {
 			let mut command = simctl();
@@ -535,8 +552,10 @@ pub fn simctl_command(
 			for (key, value) in env {
 				command.env(key, value);
 			}
+
 			Ok(command)
 		}
+
 		Some(remote) => match &remote.transport {
 			Transport::Ssh { .. } => {
 				let mut full_args = Vec::with_capacity(args.len() + 1);
@@ -562,6 +581,7 @@ pub fn devicectl_command(remote: Option<&Remote>, args: &[&str]) -> Result<Comma
 			command.args(args);
 			Ok(command)
 		}
+
 		Some(remote) => match &remote.transport {
 			Transport::Ssh { .. } => {
 				let mut full_args = Vec::with_capacity(args.len() + 1);
@@ -588,9 +608,11 @@ pub fn run_checked(
 	timeout: Duration,
 ) -> Result<ToolOutput, Error> {
 	let output = run(command, timeout)?;
+
 	if !output.success() {
 		return Err(remote::classify_tool_failure(remote, tool_name, &output));
 	}
+
 	Ok(output)
 }
 
@@ -661,6 +683,7 @@ fn devicectl_listing_path() -> PathBuf {
 /// The JSON file devicectl wrote, when it wrote one.
 fn read_listing(path: &Path) -> Option<String> {
 	let text = std::fs::read_to_string(path).ok()?;
+
 	if text.trim().is_empty() {
 		None
 	} else {
@@ -674,6 +697,7 @@ fn read_listing(path: &Path) -> Option<String> {
 fn listing_body(command_ok: bool, path: &Path) -> Option<String> {
 	let body = read_listing(path);
 	let _ = std::fs::remove_file(path);
+
 	if command_ok { body } else { None }
 }
 
@@ -688,8 +712,10 @@ pub(super) fn list_remote(
 	if timeout.is_zero() {
 		return Err(format!("{tool_label}: exceeded discovery timeout"));
 	}
+
 	match run(&mut command, timeout) {
 		Ok(output) if output.success() => Ok(Some(output.stdout)),
+
 		Ok(output) if output.code == Some(127) => Ok(None),
 		Ok(output) => {
 			let detail = if output.code == Some(255) {
@@ -697,6 +723,7 @@ pub(super) fn list_remote(
 			} else {
 				output.failure()
 			};
+
 			Err(format!("{tool_label}: {detail}"))
 		}
 		Err(error) => Err(format!("{tool_label}: {error}")),
@@ -815,6 +842,7 @@ pub fn android_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<Str
 			command.args(["devices", "-l"]);
 			command
 		}
+
 		Some(remote) => match &remote.transport {
 			Transport::AdbServer { .. } => {
 				let mut command = adb_server_command(remote).ok()?;
@@ -830,6 +858,7 @@ pub fn android_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<Str
 			.ok()?,
 		},
 	};
+
 	list(command, timeout)
 }
 
@@ -841,6 +870,7 @@ pub fn avd_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<String>
 			command.arg("-list-avds");
 			command
 		}
+
 		Some(remote) => match &remote.transport {
 			Transport::Ssh { .. } => {
 				remote::ssh_exec_command(remote, &[], "emulator", &["-list-avds".to_owned()])
@@ -849,6 +879,7 @@ pub fn avd_list_on(remote: Option<&Remote>, timeout: Duration) -> Option<String>
 			Transport::AdbServer { .. } => return None,
 		},
 	};
+
 	list(command, timeout)
 }
 
@@ -1124,6 +1155,7 @@ mod tests {
 			read_listing(&path).as_deref(),
 			Some("{\"result\":{\"devices\":[]}}\n")
 		);
+
 		assert!(read_listing(directory.join("missing.json").as_path()).is_none());
 		std::fs::write(&path, "{\"ok\":true}\n").unwrap();
 		assert!(listing_body(false, &path).is_none());

@@ -249,6 +249,7 @@ async fn a_preview_estimates_with_the_catalogue() {
 	let preview = preview.expect(200).json();
 	assert_eq!(preview["number"], 1);
 	let cost = &preview["cost"];
+
 	assert_eq!(cost["kind"], "estimate", "{preview}");
 	assert_eq!(cost["currency"], "usd");
 	assert_eq!(cost["plan"], "hobby");
@@ -351,6 +352,7 @@ async fn presigned_addresses_are_never_stored() {
 	let upload_url = ticket["url"].as_str().expect("an address").to_owned();
 	assert_eq!(shipping::put(&app, &ticket, bytes).await, 200);
 	let digest = shipping::digest_of(bytes);
+
 	shipping::complete(&app, shop.as_ana(), &shop.org, "notes", &digest)
 		.await
 		.expect(200);
@@ -457,9 +459,11 @@ async fn subscribe(socket: &mut Socket, id: u32, query: &str, args: Value) -> Va
 				err: None,
 				..
 			} if request == id => return value,
+
 			ServerFrame::Done { request, err, .. } if request == id => {
 				panic!("subscription {id} failed: {err:?}")
 			}
+
 			_ => {}
 		}
 	}
@@ -505,6 +509,7 @@ async fn deployments_are_live() {
 	});
 	let events = subscribe(&mut screen, 1, "deployment_events", place).await;
 	assert!(!events.to_string().contains("claimed"), "{events}");
+
 	let listed = subscribe(
 		&mut screen,
 		2,
@@ -799,6 +804,7 @@ async fn rollback_is_refused_once_the_spend_cap_is_reached() {
 	assert_eq!(rolled["number"], 3);
 	assert_eq!(rolled["rollback_of"], 1);
 	let release = shop.cluster.take().await;
+
 	assert_eq!(release["input"]["previous"], 2);
 	shop.cluster
 		.finish(&release, shipping::applied())
@@ -832,6 +838,7 @@ async fn rollback_is_refused_once_the_spend_cap_is_reached() {
 		rolled.refused(403, "spend_cap_reached");
 		assert_eq!(rolled.text, deployed.text, "the refusal `deploy` gives");
 	}
+
 	// Nothing was made, and nothing that runs was touched.
 	shop.on("deployment", "production", 5).await.expect(404);
 	assert!(shop.cluster.claim().await.is_none(), "nothing was queued");
@@ -1281,6 +1288,7 @@ async fn plans_expose_scale_limits_and_catalogue_rejects_zero_max_replicas() {
 	let limits = &plans["plans"][0]["limits"];
 	assert_eq!(limits["max_size"], "xs");
 	assert_eq!(limits["max_replicas"], 1);
+
 	assert_eq!(limits["require_sleep"], true);
 }
 
@@ -1620,6 +1628,7 @@ async fn full_cluster_spills_over_and_returns_unavailable_when_all_full() {
 		.await
 		.expect(200);
 	}
+
 	app.call(
 		"deploy",
 		json!({
@@ -1652,6 +1661,7 @@ async fn full_cluster_spills_over_and_returns_unavailable_when_all_full() {
 		.await
 		.expect(200)
 		.json();
+
 	for cluster in clusters.as_array().unwrap() {
 		assert_eq!(cluster["environments"], 1);
 	}
@@ -1711,6 +1721,7 @@ async fn weighted_placement_distributes_across_heterogeneous_clusters() {
 		"env-6",
 		"env-7",
 	];
+
 	for env_name in env_names {
 		app.call(
 			"deploy",

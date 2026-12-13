@@ -130,6 +130,7 @@ impl BuildTimings {
 			} else {
 				Outcome::Passed
 			};
+
 			summary.row(outcome, &phase.name, &phase.detail, Some(phase.elapsed));
 		}
 
@@ -317,9 +318,11 @@ fn run_with(
 		let started = Instant::now();
 		let output = copy_assets_only(&config, &root, out_dir)?;
 		timings.record("assets & fonts", "copied without cargo", started.elapsed());
+
 		if timings_enabled() {
 			timings.print("web assets", wall.elapsed());
 		}
+
 		return Ok(output);
 	}
 
@@ -331,9 +334,11 @@ fn run_with(
 			"regenerated without cargo",
 			started.elapsed(),
 		);
+
 		if timings_enabled() {
 			timings.print("web theme", wall.elapsed());
 		}
+
 		return Ok(output);
 	}
 
@@ -472,6 +477,7 @@ fn prepare_plugins_and_options(
 
 	let mut rustflags = config.build.rustflags.clone();
 	rustflags.extend(context.rustflags.iter().cloned());
+
 	if !rustflags.is_empty() && std::env::var_os("RUSTFLAGS").is_some() {
 		crate::ui::warning(
 			"RUSTFLAGS is set, so cargo ignores build.rustflags and plugin rustflags",
@@ -501,12 +507,14 @@ fn record_bindgen_timing(
 	if !ran {
 		return;
 	}
+
 	if bound {
 		let detail = if optimized {
 			"split, bindgen, wasm-opt & minify"
 		} else {
 			"split & bindgen"
 		};
+
 		timings.record("wasm bindgen", detail, elapsed);
 	} else {
 		timings.record_skipped("wasm bindgen", "cached", elapsed);
@@ -548,11 +556,13 @@ fn finalize_build_output(
 		wasm_bundle,
 	};
 	registry.after_build(&mut post)?;
+
 	if !config.plugins.is_empty() {
 		timings.record("plugin hooks", "after_build", post_started.elapsed());
 	}
 
 	let mut sizes = BTreeMap::new();
+
 	if platform == Platform::Web {
 		inject_web_preloads(
 			out_dir.as_std_path(),
@@ -570,6 +580,7 @@ fn finalize_build_output(
 			compress::remove_precompressed(out_dir.as_std_path())?;
 		}
 	}
+
 	Ok(sizes)
 }
 
@@ -609,12 +620,14 @@ fn report_build_result(
 		} else {
 			"debug"
 		};
+
 		timings.print(&format!("{platform} ({mode_label})"), elapsed);
 	}
 
 	if release && builds_client {
 		report_client_bundle(&config.bundle, out_dir, sizes)?;
 	}
+
 	Ok(())
 }
 
@@ -827,9 +840,11 @@ fn record_side_timings(
 			Some(linker) => format!("compiled (linker: {})", linker.as_str()),
 			None => "compiled".to_owned(),
 		};
+
 		if sides.parallel {
 			detail.push_str(", parallel");
 		}
+
 		timings.record("cargo server", detail, elapsed);
 	}
 
@@ -839,6 +854,7 @@ fn record_side_timings(
 		} else {
 			"wasm32-unknown-unknown"
 		};
+
 		timings.record("cargo client", detail, elapsed);
 	}
 }
@@ -1550,9 +1566,11 @@ fn write_web_branding(root: &Utf8PathBuf, config: &LeptoskitConfig, out_dir: &Pa
 			.unwrap_or_default();
 		crate::launch::write_files(out_dir, files)?;
 		let index = out_dir.join("index.html");
+
 		if index.is_file() && !snippet.is_empty() {
 			let html = std::fs::read_to_string(&index)
 				.with_context(|| format!("read {}", index.display()))?;
+
 			std::fs::write(&index, crate::launch::inject_web_splash(&html, &snippet))
 				.with_context(|| format!("write {}", index.display()))?;
 		}
@@ -1619,6 +1637,7 @@ mod tests {
 		let mut config = LeptoskitConfig::default();
 		config.build.inputs.assets = "assets/public".into();
 		let output = root.join("dist/site");
+
 		collect_assets(&config, &root, &output).unwrap();
 		assert_eq!(
 			std::fs::read_to_string(output.join("assets/site.css")).unwrap(),

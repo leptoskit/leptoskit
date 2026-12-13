@@ -109,6 +109,7 @@ pub(crate) fn unfinished(fields: &DeliveryFields, earliest: &str) -> Option<Stri
 			Err(leptoskit::native::DateTimeError::BeforeMin) => {
 				return Some("That time has passed: choose a later one.".to_owned());
 			}
+
 			Err(_) => return Some("That isn't a date and a time.".to_owned()),
 		}
 	}
@@ -149,10 +150,12 @@ pub(crate) fn cautions(fields: &DeliveryFields, now: &str) -> Vec<String> {
 			.ok()
 	};
 	let now = wall(now);
+
 	let shows = match fields.when {
 		When::Now => now,
 		When::At | When::Local => wall(&fields.at),
 	};
+
 	let mut cautions = Vec::new();
 
 	if fields.when != When::Now
@@ -183,6 +186,7 @@ pub(crate) fn cautions(fields: &DeliveryFields, now: &str) -> Vec<String> {
 /// When it goes, in words, as the card holds it before the server has.
 fn spoken(fields: &DeliveryFields) -> String {
 	let wall = |text: &str| text.trim().replacen('T', " at ", 1);
+
 	let goes = match fields.when {
 		When::Now => "Now".to_owned(),
 		When::At => format!("{} ({})", wall(&fields.at), fields.zone.trim()),
@@ -404,6 +408,7 @@ fn zone_picker(writing: Writing, fields: &DeliveryFields) -> Element {
 		}
 		_ => "The clock the time and the expiry are on.".to_owned(),
 	});
+
 	let combobox: Element = ComboBox::new(id, state)
 		.field(field.clone())
 		.input(
@@ -530,6 +535,7 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 			}
 			_ => "Everyone gets it at this moment.",
 		};
+
 		card = card.child(labelled(
 			"at",
 			"Date and time",
@@ -570,6 +576,7 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 	} else {
 		draft.delivery.words.clone()
 	};
+
 	card = card.child(
 		Text(format!("Goes: {words}"))
 			.class(style::SECONDARY)
@@ -758,6 +765,7 @@ mod tests {
 			unfinished(&fields(When::Now, "", "", "2026-12-24T09:00"), earliest).as_deref(),
 			Some("Choose a time zone.")
 		);
+
 		assert_eq!(
 			unfinished(&fields(When::Now, "", "UTC", "soon"), earliest).as_deref(),
 			Some("The expiry isn't a date and a time.")
@@ -792,6 +800,7 @@ mod tests {
 			let far = said(&fields(when, "2027-01-01T12:01", "UTC", ""));
 			assert!(far.contains("more than 30 days ahead, in 30 days"), "{far}");
 		}
+
 		assert_eq!(said(&fields(When::At, "2027-01-01T12:00", "UTC", "")), "");
 		// An expiry under an hour after it shows, from a time or from now.
 		let close = said(&fields(
@@ -804,6 +813,7 @@ mod tests {
 			close.contains("expires less than an hour after it shows, 45 min later"),
 			"{close}"
 		);
+
 		let now_close = said(&fields(When::Now, "", "UTC", "2026-12-02T12:30"));
 		assert!(now_close.contains("30 min later"), "{now_close}");
 		assert_eq!(

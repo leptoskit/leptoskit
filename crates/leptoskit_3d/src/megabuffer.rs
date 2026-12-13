@@ -39,6 +39,7 @@ impl MegaBufferAllocator {
 		} else {
 			Vec::new()
 		};
+
 		Self {
 			capacity,
 			free_blocks,
@@ -75,13 +76,16 @@ impl MegaBufferAllocator {
 				count: 0,
 			});
 		}
+
 		for idx in 0..self.free_blocks.len() {
 			let block = self.free_blocks[idx];
+
 			if block.count >= count {
 				let alloc = MegaAllocation {
 					offset: block.offset,
 					count,
 				};
+
 				if block.count == count {
 					self.free_blocks.remove(idx);
 				} else {
@@ -90,10 +94,13 @@ impl MegaBufferAllocator {
 						count: block.count - count,
 					};
 				}
+
 				self.allocated = self.allocated.saturating_add(count);
+
 				return Some(alloc);
 			}
 		}
+
 		None
 	}
 
@@ -103,6 +110,7 @@ impl MegaBufferAllocator {
 		if alloc.count == 0 {
 			return;
 		}
+
 		self.allocated = self.allocated.saturating_sub(alloc.count);
 		let pos = self
 			.free_blocks
@@ -112,14 +120,17 @@ impl MegaBufferAllocator {
 		// Coalesce with next block if adjacent.
 		if pos + 1 < self.free_blocks.len() {
 			let cur_end = self.free_blocks[pos].offset + self.free_blocks[pos].count;
+
 			if cur_end == self.free_blocks[pos + 1].offset {
 				self.free_blocks[pos].count += self.free_blocks[pos + 1].count;
 				self.free_blocks.remove(pos + 1);
 			}
 		}
+
 		// Coalesce with previous block if adjacent.
 		if pos > 0 {
 			let prev_end = self.free_blocks[pos - 1].offset + self.free_blocks[pos - 1].count;
+
 			if prev_end == self.free_blocks[pos].offset {
 				self.free_blocks[pos - 1].count += self.free_blocks[pos].count;
 				self.free_blocks.remove(pos);
@@ -161,6 +172,7 @@ impl MegaBufferPool {
 		} else {
 			wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST
 		};
+
 		let vertices = device.create_buffer(&wgpu::BufferDescriptor {
 			label: Some("leptoskit_3d mega vertex buffer"),
 			size: u64::from(max_v) * vertex_stride,
@@ -194,8 +206,10 @@ impl MegaBufferPool {
 		let v_alloc = self.vertex_alloc.allocate(v_count)?;
 		let Some(i_alloc) = self.index_alloc.allocate(i_count) else {
 			self.vertex_alloc.free(v_alloc);
+
 			return None;
 		};
+
 		if !asset.vertices.is_empty() {
 			queue.write_buffer(
 				&self.vertices,
@@ -203,6 +217,7 @@ impl MegaBufferPool {
 				bytemuck::cast_slice(&asset.vertices),
 			);
 		}
+
 		if !asset.indices.is_empty() {
 			queue.write_buffer(
 				&self.indices,
@@ -210,6 +225,7 @@ impl MegaBufferPool {
 				bytemuck::cast_slice(&asset.indices),
 			);
 		}
+
 		Some((v_alloc, i_alloc))
 	}
 
@@ -303,6 +319,7 @@ impl BindlessMaterialTable {
 		if self.texture_count >= self.max_textures {
 			return None;
 		}
+
 		let idx = self.texture_count;
 		self.texture_count += 1;
 		Some(idx)
@@ -331,6 +348,7 @@ impl BindlessMaterialTable {
 		} else {
 			bytemuck::cast_slice(&self.records)
 		};
+
 		device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
 			label: Some("leptoskit_3d bindless materials"),
 			contents: bytes,

@@ -140,9 +140,11 @@ async fn the_page_reads_the_service_as_the_app() {
 	// the service's token, and the service answered each.
 	let calls = notifications.rpc_calls();
 	let names: Vec<&str> = calls.iter().map(|(name, _)| name.as_str()).collect();
+
 	for operation in ["notifications_overview", "list_sends", "send_counts"] {
 		assert!(names.contains(&operation), "{operation}: {names:?}");
 	}
+
 	let expected = format!("Bearer {NOTIFICATIONS_TOKEN}");
 	assert!(
 		calls
@@ -347,9 +349,11 @@ async fn the_send_list_shows_each_tab_with_its_rows() {
 	// One call counts every row's reads; no row asks for a report.
 	let calls = notifications.rpc_calls();
 	let names: Vec<&str> = calls.iter().map(|(name, _)| name.as_str()).collect();
+
 	for operation in ["campaigns", "send_counts", "count_sends", "list_sends"] {
 		assert!(names.contains(&operation), "{operation}: {names:?}");
 	}
+
 	assert!(!names.contains(&"send_report"), "{names:?}");
 	let expected = format!("Bearer {NOTIFICATIONS_TOKEN}");
 	assert!(
@@ -754,6 +758,7 @@ async fn the_composer_shows_a_filled_draft_with_the_services_bytes() {
 		.await
 		.unwrap();
 	let outline = outline(&html);
+
 	for preview in &previews {
 		let measured = format!("\"{} of 4,096 bytes\"", preview.bytes);
 		assert!(
@@ -812,6 +817,7 @@ async fn a_save_writes_the_fields_and_a_stale_one_says_who_changed_it() {
 	);
 	assert_eq!(saved.draft.spec.title, "Half price");
 	assert_eq!(saved.draft.spec.options.link.as_deref(), Some("/shop"));
+
 	assert_eq!(saved.draft.spec.options.push_ttl, Some(3600));
 	assert_eq!(saved.updated_by, "ada@example.com");
 
@@ -1027,12 +1033,14 @@ fn code_texts(outline: &str) -> Vec<String> {
 		if under.is_some() {
 			let text = line.trim();
 			let text = serde_json::from_str::<String>(text).unwrap_or_else(|_| text.to_owned());
+
 			if let Some(last) = lines.last_mut() {
 				let last: &mut String = last;
 				last.push_str(&without_spaces(&text));
 			}
 		} else if line.contains("[code-text]") {
 			under = Some(depth);
+
 			lines.push(String::new());
 		}
 	}
@@ -1229,6 +1237,7 @@ async fn who_may_only_read_is_refused_every_change_before_the_service_is_asked()
 	let mut grace = Browser::default();
 	world.notes_sign_in(&mut grace, "grace@example.com").await;
 	world.continue_with_notes(&mut grace).await;
+
 	notifications.authorizations.lock().unwrap().clear();
 
 	let response = ada
@@ -2192,6 +2201,7 @@ async fn an_admin_the_service_doesnt_know_has_no_devices_to_test_on() {
 		serde_json::json!({ "id": draft.id }),
 	)
 	.await;
+
 	assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 	assert!(body.contains("no devices enrolled"), "{body}");
 }
@@ -2260,6 +2270,7 @@ async fn a_launch_sends_once_however_often_it_is_pressed() {
 	let first: serde_json::Value = serde_json::from_str(&first).unwrap();
 	let again: serde_json::Value = serde_json::from_str(&again).unwrap();
 	assert_eq!(first["duplicate"], false, "{first}");
+
 	assert_eq!(again["duplicate"], true, "{again}");
 	assert_eq!(first["href"], again["href"]);
 	assert_eq!(
@@ -2396,6 +2407,7 @@ async fn a_broadcast_needs_its_role_a_fresh_sign_in_and_the_count_typed() {
 	let checked: serde_json::Value = serde_json::from_str(&body).unwrap();
 	assert_eq!(checked["people"], 4, "{checked}");
 	assert_eq!(checked["broadcast"], true, "{checked}");
+
 	assert_eq!(checked["confirm"], "4", "{checked}");
 	notifications.authorizations.lock().unwrap().clear();
 	let (status, body) = op(
@@ -2468,6 +2480,7 @@ async fn a_broadcast_needs_its_role_a_fresh_sign_in_and_the_count_typed() {
 				.unwrap(),
 		})
 	);
+
 	assert!(!asked(&notifications).contains(&"launch_campaign".to_owned()));
 
 	// Signed in just now, she has to type the count as the review showed it.
@@ -2746,6 +2759,7 @@ async fn the_notifications_track_ticks_itself_from_what_the_service_holds() {
 	let (status, html) = page(&world, &mut ada, &learn_path()).await;
 	assert_eq!(status, StatusCode::OK, "{html}");
 	let track = notifications_track(&html);
+
 	for slug in NOTIFICATION_LESSONS {
 		assert!(
 			track.contains(&format!("[lesson:{slug}]")),
@@ -2753,6 +2767,7 @@ async fn the_notifications_track_ticks_itself_from_what_the_service_holds() {
 		);
 		assert!(!done(&track, slug), "{slug}: {track}");
 	}
+
 	assert!(track.contains("0/6"), "{track}");
 
 	// Ada writes a draft and addresses it to a topic.
@@ -2775,6 +2790,7 @@ async fn the_notifications_track_ticks_itself_from_what_the_service_holds() {
 	let (_, html) = page(&world, &mut ada, &learn_path()).await;
 	let track = notifications_track(&html);
 	assert!(done(&track, "write-a-draft"), "{track}");
+
 	assert!(done(&track, "address-it"), "{track}");
 	assert!(track.contains("You wrote “Spring sale”"), "{track}");
 	assert!(track.contains("news.product"), "{track}");
@@ -2815,6 +2831,7 @@ async fn the_notifications_track_ticks_itself_from_what_the_service_holds() {
 		track.contains("You sent a test of “Spring sale” to your own devices"),
 		"{track}"
 	);
+
 	assert!(!done(&track, "schedule-or-launch"), "{track}");
 
 	let (status, body) = op(
@@ -2839,9 +2856,11 @@ async fn the_notifications_track_ticks_itself_from_what_the_service_holds() {
 
 	let (_, html) = page(&world, &mut ada, &learn_path()).await;
 	let track = notifications_track(&html);
+
 	for slug in NOTIFICATION_LESSONS {
 		assert!(done(&track, slug), "{slug}: {track}");
 	}
+
 	assert!(track.contains("You launched “Spring sale”"), "{track}");
 	assert!(!html.contains(NOTIFICATIONS_TOKEN), "the token stays home");
 	insta::assert_snapshot!("learn_notifications", undated(&track));

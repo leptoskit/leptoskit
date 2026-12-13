@@ -201,6 +201,7 @@ async fn domains_are_proven_by_an_address_there_or_an_emailed_code() {
 		assert_eq!(added.enrollment, DomainEnrollment::Manual);
 		assert_eq!(added.record.name, "_notes-challenge.acme.com");
 		assert!(added.record.value.starts_with("notes-domain-verification="));
+
 		assert_eq!(
 			events(&db, &ada, EventKind::OrganizationDomainVerified).await,
 			[Some("acme.com".to_owned())]
@@ -264,6 +265,7 @@ async fn domains_are_proven_by_an_address_there_or_an_emailed_code() {
 			"{}",
 			mail.subject
 		);
+
 		assert!(mail.text.contains("for Acme on Notes"), "{}", mail.text);
 		let code = last_code(&mailbox, "ops@acme-labs.io");
 		let confirm = |email: &str, code: &str| ConfirmDomain {
@@ -489,6 +491,7 @@ async fn people_at_a_proven_domain_join_or_ask_to() {
 			refused(auth.membership_requests(&bob, acme).await).contains("your role"),
 			"members can't answer requests"
 		);
+
 		auth.accept_membership_request(&ada, acme, requests[0].id, &request())
 			.await
 			.unwrap();
@@ -553,6 +556,7 @@ async fn people_at_a_proven_domain_join_or_ask_to() {
 		auth.accept_invitation_by_id(&bob, invitation, &request())
 			.await
 			.unwrap();
+
 		auth.leave_organization(&bob, acme, &request())
 			.await
 			.unwrap();
@@ -731,6 +735,7 @@ async fn the_routes_serve_domains_suggestions_and_requests() {
 		.unwrap();
 	let access = ada.tokens().unwrap().access_token;
 	let router = Router::new().merge(auth.router()).layer(auth.layer());
+
 	let (_, created) = call(
 		&router,
 		"POST",
@@ -773,6 +778,7 @@ async fn the_routes_serve_domains_suggestions_and_requests() {
 		(status, public["error"].as_str()),
 		(403, Some("organization_refused"))
 	);
+
 	let (_, labs) = call(
 		&router,
 		"POST",
@@ -866,6 +872,7 @@ async fn the_routes_serve_domains_suggestions_and_requests() {
 	)
 	.await;
 	assert_eq!(status, 200, "{suggestions}");
+
 	assert_eq!(suggestions[0]["organization"], "Acme");
 	assert_eq!(suggestions[0]["enrollment"], "automatic_suggestion");
 	assert_eq!(suggestions[0]["requested"], false);

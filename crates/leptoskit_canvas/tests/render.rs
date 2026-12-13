@@ -462,6 +462,7 @@ fn renderer_draws_repeatedly_into_a_bgra_target() {
 fn single_sample_renderer_draws_shapes_and_layers_without_msaa() {
 	let Ok((device, queue)) = headless_device() else {
 		eprintln!("skipping: no GPU");
+
 		return;
 	};
 	let mut renderer = Renderer::with_samples(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, 1);
@@ -476,6 +477,7 @@ fn single_sample_renderer_draws_shapes_and_layers_without_msaa() {
 		.render_to_rgba(&scene, 40, 40, 1.0)
 		.expect("render");
 	let image = Image { pixels, width: 40 };
+
 	assert_eq!(image.at(5, 5), [0; 4]);
 	let [r, g, b, a] = image.at(20, 20);
 	assert!((126..=129).contains(&a) && r == a && g == 0 && b == 0);
@@ -594,6 +596,7 @@ fn two_point_focal_radial_sweep_tile_modes_and_oklch_gradients() {
 	assert!(mid[0] > 140 || mid[1] > 100 || mid[2] > 140);
 	// Decal mode is transparent outside [20, 40].
 	assert_eq!(img.at(5, 30)[3], 0);
+
 	assert_eq!(img.at(70, 30)[3], 0);
 	assert_eq!(img.at(30, 30)[3], 255);
 }
@@ -612,6 +615,7 @@ fn coons_patch_mesh_gradient_interpolates_four_corners() {
 	let tr = img.at(63, 0);
 	let br = img.at(63, 63);
 	let bl = img.at(0, 63);
+
 	assert!(
 		tl[0] > 230 && tl[1] < 60 && tl[2] < 60 && tl[3] == 255,
 		"tl={tl:?}"
@@ -668,6 +672,7 @@ fn dashed_aligned_strokes_and_squircle_render_accurately() {
 	assert_eq!(img.at(17, 45), [0, 255, 0, 255]);
 	// Center of squircle filled, far corner transparent.
 	assert_eq!(img.at(105, 30), [255, 0, 0, 255]);
+
 	assert_eq!(img.at(85, 10)[3], 0);
 }
 
@@ -675,15 +680,18 @@ fn dashed_aligned_strokes_and_squircle_render_accurately() {
 fn images_bicubic_nine_slice_and_image_pattern_render_accurately() {
 	let Ok((device, queue)) = headless_device() else {
 		eprintln!("skipping: no GPU");
+
 		return;
 	};
 	let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
 
 	// 4x4 checkerboard/bordered image: 1px red border, 2x2 blue interior.
 	let mut pixels = Vec::with_capacity(4 * 4 * 4);
+
 	for y in 0..4 {
 		for x in 0..4 {
 			let border = x == 0 || y == 0 || x == 3 || y == 3;
+
 			if border {
 				pixels.extend_from_slice(&[255, 0, 0, 255]);
 			} else {
@@ -691,6 +699,7 @@ fn images_bicubic_nine_slice_and_image_pattern_render_accurately() {
 			}
 		}
 	}
+
 	let img_data = ImageData::new_rgba8(4, 4, pixels).expect("valid 4x4 image");
 	renderer
 		.upload_image(ImageId(1), &img_data)
@@ -764,6 +773,7 @@ fn images_bicubic_nine_slice_and_image_pattern_render_accurately() {
 	// 9-slice stretched rect: 1px top/left border red, wide center blue.
 	assert_eq!(img.at(0, 24), [255, 0, 0, 255]);
 	assert_eq!(img.at(20, 34), [0, 0, 255, 255]);
+
 	// ImagePattern (4x4 scaled 2x -> 8x8 tile): tile 0 border red at (48, 0), center blue at (52, 4), tile 1 border red at (56, 0).
 	assert_eq!(img.at(48, 0), [255, 0, 0, 255]);
 	assert_eq!(img.at(52, 4), [0, 0, 255, 255]);
@@ -888,6 +898,7 @@ fn frosted_glassmorphism_and_sdf_liquid_glass_refract_and_highlight() {
 	// Inside Liquid Glass top-left specular bevel edge: Fresnel brightens green channel well above pure red/tint.
 	let rim_px = img.at(25, 56);
 	let interior_px = img.at(32, 72);
+
 	assert!(
 		rim_px[1] > interior_px[1] + 15,
 		"expected Fresnel rim highlight on Liquid Glass edge: rim={rim_px:?}, interior={interior_px:?}"
@@ -898,6 +909,7 @@ fn frosted_glassmorphism_and_sdf_liquid_glass_refract_and_highlight() {
 fn sandboxed_runtime_effect_renders_and_rejects_unsafe_wgsl() {
 	let Ok((device, queue)) = headless_device() else {
 		eprintln!("skipping: no GPU");
+
 		return;
 	};
 	let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
@@ -951,6 +963,7 @@ fn sandboxed_runtime_effect_renders_and_rejects_unsafe_wgsl() {
 fn gpu_glyph_atlas_renders_fallback_and_truetype_text_cleanly() {
 	let Ok((device, queue)) = headless_device() else {
 		eprintln!("skipping: no GPU");
+
 		return;
 	};
 	let mut renderer = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
@@ -1027,10 +1040,12 @@ fn gpu_glyph_atlas_renders_fallback_and_truetype_text_cleanly() {
 fn compute_vector_renderer_rasterizes_curves_and_even_odd_holes() {
 	let Ok(gpu) = leptoskit_gpu::GpuDevice::headless() else {
 		eprintln!("skipping: no GPU");
+
 		return;
 	};
 	let Some(compute) = ComputeVectorRenderer::from_gpu(&gpu) else {
 		eprintln!("skipping: Compat GPU has no compute shaders");
+
 		return;
 	};
 
@@ -1082,6 +1097,7 @@ fn compute_vector_renderer_rasterizes_curves_and_even_odd_holes() {
 fn hdr_rgba16float_pipeline_preserves_wide_gamut_and_extended_range() {
 	let Ok(gpu) = leptoskit_gpu::GpuDevice::headless() else {
 		eprintln!("skipping: no GPU");
+
 		return;
 	};
 	let mut renderer = Renderer::from_gpu(&gpu, wgpu::TextureFormat::Rgba16Float);

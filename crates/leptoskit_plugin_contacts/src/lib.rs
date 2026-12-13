@@ -209,12 +209,14 @@ pub fn encode_contacts(contacts: &[Contact]) -> Result<Bytes, Error> {
 
 	let mut encoder = Encoder::with_capacity(4 + contacts.len() * 32);
 	encoder.u32(u32::try_from(contacts.len()).map_err(|_| Error::TooLarge)?);
+
 	for contact in contacts {
 		encoder.bytes(contact.id.as_bytes())?;
 		encoder.bytes(contact.display_name.as_bytes())?;
 		encoder.bytes(contact.phone.as_deref().unwrap_or_default().as_bytes())?;
 		encoder.bytes(contact.email.as_deref().unwrap_or_default().as_bytes())?;
 	}
+
 	Ok(encoder.finish())
 }
 
@@ -226,11 +228,13 @@ pub fn decode_contacts(payload: &[u8], query: Query) -> Result<Vec<Contact>, Err
 
 	let mut decoder = Decoder::new(payload);
 	let count = decoder.u32()? as usize;
+
 	if count > query.limit() as usize || count > MAX_QUERY as usize {
 		return Err(Error::TooLarge);
 	}
 
 	let mut contacts = Vec::with_capacity(count);
+
 	for _ in 0..count {
 		let id = decoder.string()?.to_owned();
 		let display_name = decoder.string()?.to_owned();
@@ -238,7 +242,9 @@ pub fn decode_contacts(payload: &[u8], query: Query) -> Result<Vec<Contact>, Err
 		let email = optional_decoded(decoder.string()?);
 		contacts.push(Contact::new(id, display_name, phone, email)?);
 	}
+
 	decoder.finish()?;
+
 	Ok(contacts)
 }
 
@@ -261,7 +267,9 @@ fn required_field(value: String, max: usize) -> Result<String, Error> {
 fn optional_field(value: Option<String>, max: usize) -> Result<Option<String>, Error> {
 	match value {
 		None => Ok(None),
+
 		Some(value) if value.is_empty() => Err(Error::InvalidArgument),
+
 		Some(value) if value.len() > max || value.contains('\0') => Err(Error::InvalidArgument),
 		Some(value) => Ok(Some(value)),
 	}
@@ -456,6 +464,7 @@ mod tests {
 			Contact::new("id", "name", None::<String>, Some("a\0b")),
 			Err(Error::InvalidArgument)
 		);
+
 		assert_eq!(
 			Contact::new(
 				"i".repeat(MAX_ID_BYTES + 1),
@@ -494,9 +503,11 @@ mod tests {
 		);
 
 		let bytes = contact.encode().unwrap();
+
 		for end in 0..bytes.len() {
 			assert!(Contact::decode(&bytes[..end]).is_err());
 		}
+
 		let mut trailing = bytes.to_vec();
 		trailing.push(0);
 		assert!(Contact::decode(&trailing).is_err());
@@ -587,19 +598,23 @@ mod tests {
 		assert_eq!(validate(PICK, &[0]), Err(Error::InvalidArgument));
 		assert_eq!(validate(QUERY, &Query::new(8).unwrap().encode()), Ok(()));
 		assert_eq!(validate(QUERY, &[]), Err(Error::InvalidArgument));
+
 		assert_eq!(validate(MethodId(9), &[]), Err(Error::Unavailable));
 
 		let mut plugin = Unsupported;
 		assert_eq!(plugin.name(), NAME);
 		assert_eq!(plugin.methods(), METHODS);
+
 		for method in METHODS {
 			let payload = if *method == QUERY {
 				Bytes::copy_from_slice(&Query::new(1).unwrap().encode())
 			} else {
 				Bytes::new()
 			};
+
 			assert_eq!(plugin.invoke(*method, payload), Err(Error::Unavailable));
 		}
+
 		assert_eq!(NAME, "contacts");
 		assert_eq!(MAX_QUERY, 32);
 	}

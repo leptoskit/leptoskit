@@ -170,6 +170,7 @@ pub fn to_bytes_with<T: Serialize + ?Sized>(value: &T, options: Options) -> Resu
 	} else {
 		None
 	};
+
 	buf.extend_from_slice(&payload);
 
 	finish_frame_in_place(buf, header_len, true, fingerprint, options)
@@ -190,6 +191,7 @@ pub fn encode_column_self_describing(col: &Column, options: Options) -> Result<V
 	} else {
 		None
 	};
+
 	encode_root(&mut buf, col);
 
 	finish_frame_in_place(buf, header_len, true, fingerprint, options)
@@ -223,12 +225,14 @@ pub fn to_bytes_with_schema<T: Serialize + ?Sized>(
 	options: Options,
 ) -> Result<Vec<u8>> {
 	let (frame, actual) = to_bytes_compiled(value, options)?;
+
 	if actual.fingerprint != expected.fingerprint {
 		return Err(Error::SchemaMismatch {
 			expected: expected.fingerprint,
 			actual: actual.fingerprint,
 		});
 	}
+
 	Ok(frame)
 }
 
@@ -240,9 +244,11 @@ fn finish_frame_in_place(
 	options: Options,
 ) -> Result<Vec<u8>> {
 	let mut flags = VERSION;
+
 	if self_describing {
 		flags |= flag::SELF_DESCRIBING;
 	}
+
 	if options.include_schema_hash && fingerprint.is_some() {
 		flags |= flag::HAS_SCHEMA_HASH;
 	}
@@ -260,18 +266,22 @@ fn finish_frame_in_place(
 		let mut out = Vec::with_capacity(header_len + 5 + comp_bytes.len());
 		out.push(MAGIC);
 		out.push(flags);
+
 		if options.include_schema_hash
 			&& let Some(fp) = fingerprint
 		{
 			out.extend_from_slice(&fp.to_le_bytes());
 		}
+
 		write_uvarint(&mut out, body_len);
 		out.extend_from_slice(&comp_bytes);
+
 		return Ok(out);
 	}
 
 	buf[0] = MAGIC;
 	buf[1] = flags;
+
 	if options.include_schema_hash
 		&& let Some(fp) = fingerprint
 	{
@@ -356,17 +366,23 @@ fn decode_header_and_body<'a>(
 	Limits::check("max_frame_bytes", bytes.len(), limits.max_frame_bytes)?;
 	let mut cur = Cursor::new(bytes);
 	let magic = cur.read_u8()?;
+
 	if magic != MAGIC {
 		return Err(Error::InvalidMagic(magic));
 	}
+
 	let flags = cur.read_u8()?;
+
 	if (flags & flag::RESERVED_MASK) != 0 {
 		return Err(Error::UnsupportedVersion(flags));
 	}
+
 	let version = flags & flag::VERSION_MASK;
+
 	if version != VERSION {
 		return Err(Error::UnsupportedVersion(version));
 	}
+
 	let self_describing = (flags & flag::SELF_DESCRIBING) != 0;
 	let has_hash = (flags & flag::HAS_SCHEMA_HASH) != 0;
 	let comp = flags & flag::COMPRESSION_MASK;
@@ -421,12 +437,14 @@ pub fn from_bytes_with<T: DeserializeOwned>(
 	let value = if hdr.self_describing {
 		if let Some(expected) = hdr.wire_hash {
 			let embedded = Schema::decode(&mut bcur, limits)?;
+
 			if embedded.fingerprint != expected {
 				return Err(Error::SchemaMismatch {
 					expected,
 					actual: embedded.fingerprint,
 				});
 			}
+
 			crate::direct_de::deserialize_direct(
 				crate::direct_de::SchemaView::Owned(&embedded.table),
 				embedded.root,
@@ -437,6 +455,7 @@ pub fn from_bytes_with<T: DeserializeOwned>(
 		} else {
 			let (table, root_ty) =
 				crate::direct_de::SchemaTableRef::decode_with_root(&mut bcur, limits)?;
+
 			crate::direct_de::deserialize_direct(
 				crate::direct_de::SchemaView::Borrowed(&table),
 				root_ty,
@@ -447,6 +466,7 @@ pub fn from_bytes_with<T: DeserializeOwned>(
 		}
 	} else {
 		let ext = external_schema.ok_or(Error::MissingExternalSchema)?;
+
 		if let Some(actual) = hdr.wire_hash
 			&& ext.fingerprint != actual
 		{
@@ -463,6 +483,7 @@ pub fn from_bytes_with<T: DeserializeOwned>(
 			human_readable,
 		)?
 	};
+
 	bcur.finish()?;
 	Ok(value)
 }
@@ -478,6 +499,7 @@ pub fn decode_frame(
 	let mut bcur = Cursor::new(body.as_slice());
 	let schema = if hdr.self_describing {
 		let embedded = Schema::decode(&mut bcur, limits)?;
+
 		if let Some(expected) = hdr.wire_hash
 			&& embedded.fingerprint != expected
 		{
@@ -489,6 +511,7 @@ pub fn decode_frame(
 		embedded
 	} else {
 		let ext = external_schema.ok_or(Error::MissingExternalSchema)?;
+
 		if let Some(actual) = hdr.wire_hash
 			&& ext.fingerprint != actual
 		{
@@ -509,14 +532,17 @@ pub fn decode_frame(
 /// without computing a schema fingerprint when no wire hash is present.
 pub fn decode_self_describing_column(bytes: &[u8], limits: &Limits) -> Result<Column> {
 	let (hdr, body) = decode_header_and_body(bytes, limits)?;
+
 	if !hdr.self_describing {
 		return Err(Error::MissingExternalSchema);
 	}
+
 	let mut bcur = Cursor::new(body.as_slice());
 	let table = SchemaTable::decode(&mut bcur, limits)?;
 	let root_ty = u32::try_from(bcur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
 	let _ = table.resolve(root_ty)?;
 	let root = decode_root(&table, root_ty, &mut bcur, limits)?;
+
 	bcur.finish()?;
 	Ok(root)
 }
@@ -530,12 +556,14 @@ fn decompress_deflate(input: &[u8], expected: usize) -> Result<Vec<u8>> {
 	limited
 		.read_to_end(&mut out)
 		.map_err(|e| Error::DecompressFailed(e.to_string()))?;
+
 	if out.len() != expected {
 		return Err(Error::DecompressFailed(alloc::format!(
 			"deflate decoded {} bytes, expected {expected}",
 			out.len()
 		)));
 	}
+
 	Ok(out)
 }
 
@@ -655,6 +683,7 @@ impl SchemaCache {
 	) -> Result<T> {
 		let (hdr, body) = decode_header_and_body(bytes, limits)?;
 		let mut bcur = Cursor::new(body.as_slice());
+
 		if !hdr.self_describing {
 			let ext = hdr
 				.wire_hash
@@ -668,10 +697,12 @@ impl SchemaCache {
 				human_readable,
 			)?;
 			bcur.finish()?;
+
 			return Ok(value);
 		}
 
 		let embedded = Schema::decode(&mut bcur, limits)?;
+
 		if let Some(expected) = hdr.wire_hash
 			&& embedded.fingerprint != expected
 		{

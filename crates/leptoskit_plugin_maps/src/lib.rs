@@ -176,9 +176,11 @@ impl Marker {
 		validate_latitude(latitude)?;
 		validate_longitude(longitude)?;
 		let title = title.into();
+
 		if title.contains('\0') || title.len() > MAX_TITLE_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self {
 			latitude,
 			longitude,
@@ -216,6 +218,7 @@ impl SetMarkers {
 		if markers.len() as u32 > MAX_MARKERS {
 			return Err(Error::TooLarge);
 		}
+
 		Ok(Self { session, markers })
 	}
 
@@ -224,9 +227,11 @@ impl SetMarkers {
 		let mut output = Encoder::with_capacity(8 + self.markers.len() * 48);
 		output.u32(self.session.0);
 		output.u32(self.markers.len() as u32);
+
 		for marker in &self.markers {
 			marker.encode_into(&mut output)?;
 		}
+
 		Ok(output.finish())
 	}
 
@@ -235,13 +240,17 @@ impl SetMarkers {
 		let mut input = Decoder::new(bytes);
 		let session = SessionId(input.u32()?);
 		let count = input.u32()?;
+
 		if count > MAX_MARKERS {
 			return Err(Error::TooLarge);
 		}
+
 		let mut markers = Vec::with_capacity(count as usize);
+
 		for _ in 0..count {
 			markers.push(Marker::decode_from(&mut input)?);
 		}
+
 		input.finish()?;
 		Self::new(session, markers)
 	}
@@ -297,15 +306,20 @@ impl Status {
 	/// Strictly validates a fixed-width status reply.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != WIRE_VERSION {
 			return Err(Error::InvalidArgument);
 		}
+
 		let camera = read_camera(&mut input)?;
 		let marker_count = input.u32()?;
+
 		if marker_count > MAX_MARKERS {
 			return Err(Error::InvalidArgument);
 		}
+
 		let active = decode_flag(input.u32()?)?;
+
 		input.finish()?;
 		Ok(Self {
 			camera,
@@ -319,6 +333,7 @@ fn validate_latitude(value: f64) -> Result<(), Error> {
 	if !value.is_finite() || !(-MAX_LATITUDE..=MAX_LATITUDE).contains(&value) {
 		return Err(Error::InvalidArgument);
 	}
+
 	Ok(())
 }
 
@@ -326,6 +341,7 @@ fn validate_longitude(value: f64) -> Result<(), Error> {
 	if !value.is_finite() || !(-MAX_LONGITUDE..=MAX_LONGITUDE).contains(&value) {
 		return Err(Error::InvalidArgument);
 	}
+
 	Ok(())
 }
 
@@ -333,6 +349,7 @@ fn validate_zoom(value: f64) -> Result<(), Error> {
 	if !value.is_finite() || !(0.0..=MAX_ZOOM).contains(&value) {
 		return Err(Error::InvalidArgument);
 	}
+
 	Ok(())
 }
 
@@ -508,6 +525,7 @@ mod tests {
 			Camera::new(0.0, f64::INFINITY, 1.0),
 			Err(Error::InvalidArgument)
 		);
+
 		let mut trailing = camera.encode().to_vec();
 		trailing.push(0);
 		assert_eq!(Camera::decode(&trailing), Err(Error::InvalidArgument));
@@ -573,6 +591,7 @@ mod tests {
 		let mut bad_count = status.encode().to_vec();
 		bad_count[28..32].copy_from_slice(&(MAX_MARKERS + 1).to_le_bytes());
 		assert_eq!(Status::decode(&bad_count), Err(Error::InvalidArgument));
+
 		let mut bad_flag = status.encode().to_vec();
 		bad_flag[32] = 2;
 		assert_eq!(Status::decode(&bad_flag), Err(Error::InvalidArgument));
@@ -625,6 +644,7 @@ mod tests {
 		);
 		assert_eq!(validate(MethodId(9), &[]), Err(Error::Unavailable));
 		assert_eq!(METHODS.len(), 5);
+
 		assert_eq!(NAME, "maps");
 
 		let mut plugin = Unsupported;

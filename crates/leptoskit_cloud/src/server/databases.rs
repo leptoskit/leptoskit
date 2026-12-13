@@ -142,6 +142,7 @@ pub(crate) async fn ensure(
 		// runs unbilled, and nothing drops the shared database it leaves
 		// behind at removal. Sizes inside a tier still change in place.
 		let was_shared = row.settings.0.size == crate::size::DatabaseSize::Shared;
+
 		if was_shared != (planned.size == crate::size::DatabaseSize::Shared) {
 			return Err(rpc::Error::conflict(
 				"database_tier_change: `[cloud.database]` can't move between `shared` and a \
@@ -157,6 +158,7 @@ pub(crate) async fn ensure(
 		} else {
 			planned.shard = None;
 		}
+
 		if row.settings.0 != planned {
 			row.settings = Json(planned);
 			row.save(tx).await?;
@@ -217,6 +219,7 @@ pub(crate) async fn step(
 				.and_then(|server| server.shared_storage_limit_mib)
 				.map(|mib| mib.saturating_mul(1024 * 1024))
 		};
+
 		let shard = (!dedicated).then_some(row.settings.0.shard).flatten();
 		DatabaseStep {
 			role: row.name.clone(),
@@ -400,9 +403,11 @@ pub(crate) async fn address(
 		"the vault couldn't open the database's password; ask the operator about the vault's keys"
 			.to_owned()
 	};
+
 	let key = match vault.data_key(db, organization.id).await {
 		Ok(Some(key)) => key,
 		Ok(None) => return Ok(Err(unreadable())),
+
 		Err(error) if vault::is_unavailable(&error) => return Ok(Err(unreadable())),
 		Err(error) => return Err(error),
 	};
@@ -416,6 +421,7 @@ pub(crate) async fn address(
 		&row.sealed_password,
 	) {
 		Ok(password) => password,
+
 		Err(error) if vault::is_unavailable(&error) => return Ok(Err(unreadable())),
 		Err(error) => return Err(error),
 	};
@@ -425,6 +431,7 @@ pub(crate) async fn address(
 		let resolved = resolved_shard.expect("shared database resolved shard above");
 		resolved_app_url(&resolved, &row.name, &password)
 	};
+
 	Ok(Ok(Address { row, url, password }))
 }
 

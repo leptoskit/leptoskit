@@ -266,14 +266,19 @@ pub fn current_tx() -> TxId {
 pub(crate) fn begin_write_tx() -> (TxId, bool) {
 	if BATCH_DEPTH.get() > 0 {
 		let tx = CURRENT_TX.get();
+
 		if tx != TxId::ZERO {
 			return (tx, false);
 		}
+
 		let fresh = TxId::next();
 		CURRENT_TX.set(fresh);
+
 		return (fresh, false);
 	}
+
 	let fresh = TxId::next();
+
 	CURRENT_TX.set(fresh);
 	(fresh, true)
 }
@@ -292,6 +297,7 @@ struct BatchGuard {
 impl Drop for BatchGuard {
 	fn drop(&mut self) {
 		BATCH_DEPTH.set(BATCH_DEPTH.get().saturating_sub(1));
+
 		if self.outermost {
 			flush_effects();
 		}
@@ -303,9 +309,11 @@ impl Drop for BatchGuard {
 pub fn batch<T>(fun: impl FnOnce() -> T) -> T {
 	let depth = BATCH_DEPTH.get();
 	let outermost = depth == 0;
+
 	if outermost {
 		CURRENT_TX.set(TxId::next());
 	}
+
 	BATCH_DEPTH.set(depth.saturating_add(1));
 	let _guard = BatchGuard { outermost };
 	fun()
@@ -316,6 +324,7 @@ pub fn batch<T>(fun: impl FnOnce() -> T) -> T {
 pub(crate) fn schedule_effect(effect: Weak<dyn ScheduledEffect>, immediate: bool) {
 	if immediate {
 		PENDING_IMMEDIATE.with_borrow_mut(|queue| queue.push_back(effect));
+
 		if BATCH_DEPTH.get() == 0 && !FLUSHING.get() {
 			flush_effects();
 		}
@@ -338,6 +347,7 @@ pub fn flush_effects() {
 	if FLUSHING.get() || BATCH_DEPTH.get() > 0 {
 		return;
 	}
+
 	FLUSHING.set(true);
 	let _guard = FlushGuard;
 
@@ -357,6 +367,7 @@ pub fn flush_effects() {
 		};
 
 		passes += 1;
+
 		if passes > MAX_FLUSH_PASSES {
 			PENDING_IMMEDIATE.with_borrow_mut(VecDeque::clear);
 			PENDING_EFFECTS.with_borrow_mut(VecDeque::clear);
@@ -409,6 +420,7 @@ pub(crate) fn enter_eval(
 			cycle.push(step.clone());
 			return Some(cycle);
 		}
+
 		stack.push(step);
 		None
 	});
@@ -431,6 +443,7 @@ fn report_cycle(steps: &[CycleStep], label: &'static str) -> ! {
 		Some(label),
 	);
 	let mut msg = format!("{label} detected ({} steps):\n", steps.len());
+
 	for step in steps {
 		match &step.defined_at {
 			Some(site) => {
@@ -441,6 +454,7 @@ fn report_cycle(steps: &[CycleStep], label: &'static str) -> ! {
 			}
 		}
 	}
+
 	panic!("{msg}");
 }
 
@@ -456,6 +470,7 @@ pub(crate) fn track_source(source: &dyn Source, any_source: &dyn Fn() -> AnySour
 				observer::emit_subscribed(src_id, sub_id);
 			}
 		}
+
 		source.add_subscriber(subscriber.clone());
 		subscriber.add_source(any_source());
 	} else {
@@ -520,6 +535,7 @@ impl SubscriberSet {
 	pub(crate) fn remove(&mut self, source_id: NodeId, subscriber: &AnySubscriber) {
 		let before = self.subscribers.len();
 		self.subscribers.retain(|existing| existing != subscriber);
+
 		if self.subscribers.len() < before
 			&& observer::has_observer()
 			&& let Some(sub_id) = subscriber.node_id()
@@ -536,6 +552,7 @@ impl SubscriberSet {
 				}
 			}
 		}
+
 		self.subscribers.clear();
 	}
 

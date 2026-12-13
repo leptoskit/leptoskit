@@ -251,6 +251,7 @@ impl VElement {
 	fn set_attr(&mut self, name: impl Into<Cow<'static, str>>, value: impl Into<String>) {
 		let name = name.into();
 		let value = value.into();
+
 		if let Some(existing) = self.attrs.iter_mut().find(|(k, _)| *k == name) {
 			existing.1 = Some(value);
 		} else {
@@ -267,6 +268,7 @@ impl VElement {
 	fn set_bool_attr(&mut self, name: impl Into<Cow<'static, str>>, enabled: bool) {
 		if enabled {
 			let name = name.into();
+
 			if !self.attrs.iter().any(|(k, _)| *k == name) {
 				self.attrs.push((name, None));
 			}
@@ -276,6 +278,7 @@ impl VElement {
 	fn set_prop(&mut self, name: impl Into<Cow<'static, str>>, value: impl Into<String>) {
 		let name = name.into();
 		let value = value.into();
+
 		if let Some(existing) = self.props.iter_mut().find(|(k, _)| *k == name) {
 			existing.1 = value;
 		} else {
@@ -515,6 +518,7 @@ pub fn compile_html(node: &HtmlNode, stylesheets: &mut Vec<String>, scan: &mut T
 			if !compiled.stylesheet.is_empty() {
 				stylesheets.push(compiled.stylesheet);
 			}
+
 			scan.merge(compiled.scan);
 			compiled.root
 		}
@@ -528,12 +532,15 @@ fn compile_html_element(
 ) -> VElement {
 	let mut out = VElement::new(el.tag.clone());
 	out.namespace = el.namespace;
+
 	for (name, value) in &el.attrs {
 		if name == "data-lk-key" {
 			out.key.clone_from(value);
 		}
+
 		out.attrs.push((Cow::Owned(name.clone()), value.clone()));
 	}
+
 	out.children = el
 		.children
 		.iter()
@@ -546,19 +553,25 @@ fn scan_element_tree(element: &Element, labels: &mut Labels, scan: &mut TreeScan
 	if element.props.focused == Some(true) || element.props.focus_request.is_some() {
 		scan.wants_focus = true;
 	}
+
 	if element.props.scroll_offset.is_some() {
 		scan.scrolls = true;
 	}
+
 	if element.props.reveal.is_some() {
 		scan.reveals = true;
 	}
+
 	if matches!(element.kind, NativeKind::Modal | NativeKind::Popover) {
 		scan.has_overlays = true;
 	}
+
 	if element.kind == NativeKind::Radio {
 		scan.has_radios = true;
 	}
+
 	labels.record(element);
+
 	for child in &element.children {
 		scan_element_tree(child, labels, scan);
 	}
@@ -609,10 +622,13 @@ fn announce_read_only(kind: NativeKind, props: &mut NativeProps) {
 
 fn link_href(kind: NativeKind, props: &mut NativeProps) -> Option<String> {
 	const HINT: &str = "Opens in a new tab";
+
 	if kind != NativeKind::Pressable {
 		return None;
 	}
+
 	let href = props.href()?.to_owned();
+
 	if props.link_target() == LinkTarget::NewTab {
 		let aria = props.aria_mut();
 		aria.description = Some(match aria.description.take() {
@@ -620,6 +636,7 @@ fn link_href(kind: NativeKind, props: &mut NativeProps) -> Option<String> {
 			None => HINT.to_owned(),
 		});
 	}
+
 	Some(href)
 }
 
@@ -659,11 +676,14 @@ fn compile_element_node(
 			.and_then(|hash| sheets.kept?.get(hash, inherited));
 		let Some(kept) = kept else {
 			sheets.stale = true;
+
 			return VNode::Fragment(Vec::new());
 		};
 		sheets.keepable = true;
+
 		return kept.clone();
 	}
+
 	let shown = element.shown_memo();
 	let tracking = sheets.tracking || shown.is_some();
 	let outer_tracking = std::mem::replace(&mut sheets.tracking, tracking);
@@ -690,12 +710,15 @@ fn compile_element_node(
 	let utilities = element.classes().classes();
 	let mut class = String::with_capacity(utilities.len() + 1 + styles::SCOPE_LEN);
 	class.push_str(utilities);
+
 	if !class.is_empty() {
 		class.push(' ');
 	}
+
 	let scope_start = class.len();
 	styles::push_style_scope(&mut class, &base, utilities, element.kind, styles_active);
 	let scope = &class[scope_start..];
+
 	if sheets.needs(scope) {
 		let sheet = styles::scoped_sheet(
 			scope,
@@ -707,9 +730,11 @@ fn compile_element_node(
 		);
 		sheets.map.insert(scope.to_owned(), sheet);
 	}
+
 	sheets.base = base;
 
 	let motion_scope = (!motion.rules.is_empty()).then(|| styles::motion_scope(&motion.rules));
+
 	if let Some(mscope) = &motion_scope
 		&& sheets.needs(mscope)
 	{
@@ -719,11 +744,13 @@ fn compile_element_node(
 			motion.rules.replace(styles::MOTION_SELECTOR, &selector),
 		);
 	}
+
 	if let Some((name, keyframes)) = motion.keyframes
 		&& sheets.needs(&name)
 	{
 		sheets.map.insert(name, keyframes);
 	}
+
 	if (element.props.draws_own_focus() || element.props.focus_indicator().is_some())
 		&& sheets.needs(styles::DRAWN_FOCUS_SCOPE)
 	{
@@ -773,6 +800,7 @@ fn compile_element_node(
 		}
 		.to_owned()
 	});
+
 	let enabled = inherited.enabled && props.enabled.unwrap_or(true);
 	let href = link_href(kind, &mut props);
 	let is_link = href.is_some();
@@ -863,6 +891,7 @@ fn compile_element_node(
 
 	let mut content_nodes = Vec::new();
 	let mut input_text = String::new();
+
 	if is_text_input {
 		input_text = props.text.take().unwrap_or_default();
 	} else if kind == NativeKind::RichText {
@@ -901,9 +930,11 @@ fn compile_element_node(
 	out.handlers = handlers;
 	out.control_chain = control_chain;
 	out.scroll_chain = scroll_chain;
+
 	if tracking {
 		sheets.tainted |= out.scroll_chain.is_some() || !out.control_chain.is_empty();
 	}
+
 	out.keepable = shown.map(|shown| Keepable {
 		shown,
 		inherited,
@@ -923,9 +954,11 @@ fn compile_element_node(
 	out.set_attr_opt("data-lk-source", devtools.source);
 	out.set_attr_opt("data-lk-kind", devtools.kind);
 	out.set_attr_opt("data-lk-component", devtools.component.map(str::to_owned));
+
 	if focused {
 		out.set_attr("data-lk-focus", "true");
 	}
+
 	out.set_attr_opt("data-lk-focus-request", focus_request);
 	out.set_attr_opt("data-lk-reveal", reveal);
 	out.set_attr_opt("data-lk-scroll", scroll);
@@ -936,16 +969,20 @@ fn compile_element_node(
 	// attribute.
 	out.set_attr("class", class);
 	out.set_attr_opt("aria-label", label);
+
 	if !enabled {
 		out.set_attr("aria-disabled", "true");
 	}
+
 	#[cfg(not(target_arch = "wasm32"))]
 	for (name, value) in data_attrs {
 		out.set_attr(name, value);
 	}
+
 	out.set_attr_opt("data-testid", test_id);
 	out.set_attr_opt("data-lk-focus-ring", focus_ring);
 	out.set_attr_opt("data-lk-focus-indicator", focus_indicator);
+
 	for (name, value) in semantic_attrs {
 		out.set_attr(name, value);
 	}
@@ -959,6 +996,7 @@ fn joined(mut content: Vec<VNode>, children: Vec<VNode>) -> Vec<VNode> {
 	if content.is_empty() {
 		return children;
 	}
+
 	content.extend(children);
 	content
 }
@@ -973,15 +1011,19 @@ fn compile_span(span: TextSpan) -> VNode {
 	} else {
 		VElement::new("span")
 	};
+
 	if let Some(href) = safe_href {
 		el.set_attr("href", href);
 	}
+
 	if !style.is_empty() {
 		el.set_attr("style", style);
 	}
+
 	if !span.text.is_empty() {
 		el.children.push(VNode::Text(span.text));
 	}
+
 	VNode::Element(Box::new(el))
 }
 
@@ -1007,6 +1049,7 @@ fn build_typed_velement(
 			if tag != Tag::Rule {
 				el.children = joined(content_nodes, child_nodes);
 			}
+
 			el
 		}
 		NativeKind::Form => {
@@ -1026,6 +1069,7 @@ fn build_typed_velement(
 				Tag::Heading(_) | Tag::Label => tag.as_str(),
 				_ => "span",
 			};
+
 			let mut el = VElement::new(tag_name);
 			el.children = joined(content_nodes, child_nodes);
 			el
@@ -1058,13 +1102,16 @@ fn build_typed_velement(
 				} else {
 					None
 				};
+
 				let download = enabled
 					.then(|| props.download().map(str::to_owned))
 					.flatten();
 				let mut el = VElement::new("a");
+
 				if enabled {
 					el.set_attr("href", href);
 				}
+
 				el.set_attr_opt("target", target);
 				el.set_attr_opt("rel", rel);
 				el.set_attr_opt("download", download);
@@ -1099,6 +1146,7 @@ fn build_typed_velement(
 			);
 			el
 		}
+
 		NativeKind::Scene3d => {
 			let mut el = VElement::new("canvas");
 			el.set_attr_opt("data-lk-scene3d", props.scene3d.map(|s| s.to_string()));
@@ -1165,6 +1213,7 @@ fn build_typed_velement(
 			if let Progress::Determinate(value) = props.progress.unwrap_or_default() {
 				el.set_attr("value", value.get().to_string());
 			}
+
 			el
 		}
 		NativeKind::ActivityIndicator => {
@@ -1175,6 +1224,7 @@ fn build_typed_velement(
 			if !running {
 				el.set_attr("aria-hidden", "true");
 			}
+
 			el.set_attr("aria-busy", flag);
 			el.set_attr("data-lk-running", flag);
 			el
@@ -1184,6 +1234,7 @@ fn build_typed_velement(
 			if props.names_itself() && props.aria().role.is_none() {
 				el.set_attr("role", "img");
 			}
+
 			let svg = styles::vector_svg(props.drawing.as_ref());
 			let mut dummy_sheets = Vec::new();
 			let mut dummy_scan = TreeScan::default();
@@ -1206,6 +1257,7 @@ fn build_typed_velement(
 			if cfg!(not(target_arch = "wasm32")) && overlay.open {
 				el.set_attr("open", "");
 			}
+
 			el.children = child_nodes;
 			el
 		}
@@ -1283,11 +1335,13 @@ fn build_form_control_velement(
 				el.set_attr("autocorrect", "off");
 				el.set_attr("spellcheck", "false");
 			}
+
 			el.set_attr("data-lk-value", value.clone());
 			el.set_prop("value", value.clone());
 			if !value.is_empty() {
 				el.children.push(VNode::Text(value));
 			}
+
 			el
 		}
 		NativeKind::TextInput | NativeKind::PasswordInput => {
@@ -1303,6 +1357,7 @@ fn build_form_control_velement(
 			} else {
 				(None, None, None)
 			};
+
 			let rare = props.rare.into_props();
 			let value = rare.value.unwrap_or(input_text);
 			let keyboard =
@@ -1324,6 +1379,7 @@ fn build_form_control_velement(
 			} else {
 				"text"
 			});
+
 			let autocorrect =
 				kind != NativeKind::PasswordInput && rare.autocorrect.is_some_and(|a| !a);
 
@@ -1351,6 +1407,7 @@ fn build_form_control_velement(
 				el.set_attr("autocorrect", "off");
 				el.set_attr("spellcheck", "false");
 			}
+
 			el.set_attr_opt(
 				"enterkeyhint",
 				rare.submit_label
@@ -1373,6 +1430,7 @@ fn build_form_control_velement(
 			} else {
 				None
 			};
+
 			let mut el = VElement::new("input");
 			el.set_attr(
 				"type",
@@ -1385,6 +1443,7 @@ fn build_form_control_velement(
 			if kind == NativeKind::Switch {
 				el.set_attr("role", "switch");
 			}
+
 			el.set_attr_opt("name", name);
 			el.set_attr_opt("value", value);
 			el.set_bool_attr("disabled", !enabled);
@@ -1398,11 +1457,13 @@ fn build_form_control_velement(
 					el.set_attr("aria-checked", "mixed");
 					el.set_attr("data-lk-indeterminate", "true");
 				}
+
 				el.set_prop(
 					"indeterminate",
 					if indeterminate { "true" } else { "false" },
 				);
 			}
+
 			el.set_attr_opt("data-lk-radio-group", radio_group);
 			el
 		}
@@ -1453,6 +1514,7 @@ fn build_number_velement(props: NativeProps, input_text: String, enabled: bool) 
 	el.set_bool_attr("readonly", rare.read_only == Some(true));
 	el.set_attr_opt("placeholder", rare.placeholder.filter(|p| !p.is_empty()));
 	el.set_attr_opt("autocomplete", rare.autocomplete);
+
 	el.set_attr_opt("min", min);
 	el.set_attr_opt("max", max);
 	el.set_attr_opt("step", step);
@@ -1476,9 +1538,11 @@ fn build_file_velement(props: NativeProps, enabled: bool) -> VElement {
 	el.set_bool_attr("multiple", multiple);
 	el.set_bool_attr("disabled", !enabled);
 	el.set_bool_attr("required", required);
+
 	if let Some(selected) = rare.value.filter(|v| !v.is_empty()) {
 		el.set_attr("data-lk-value", selected);
 	}
+
 	el
 }
 
@@ -1500,12 +1564,14 @@ fn build_color_velement(props: NativeProps, enabled: bool) -> VElement {
 	el.set_attr("value", value.clone());
 	el.set_attr("data-lk-value", value.clone());
 	el.set_prop("value", value);
+
 	el
 }
 
 fn normalize_hex_color(raw: &str) -> Option<String> {
 	let trimmed = raw.trim();
 	let hex = trimmed.strip_prefix('#')?;
+
 	if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
 		Some(format!("#{}", hex.to_ascii_lowercase()))
 	} else {
@@ -1574,6 +1640,7 @@ fn build_select_velement(props: NativeProps, enabled: bool) -> VElement {
 			el.children.push(node);
 		}
 	}
+
 	flush_group(&mut el.children, &mut current_group);
 
 	el
@@ -1588,12 +1655,14 @@ pub fn write_vnode_html(out: &mut String, node: &VNode) {
 			for (name, value) in &el.attrs {
 				out.push(' ');
 				out.push_str(name);
+
 				if let Some(value) = value {
 					out.push_str("=\"");
 					write_escaped_attr(out, value);
 					out.push('"');
 				}
 			}
+
 			out.push('>');
 			if is_void_element(&el.tag) && el.namespace.is_none() {
 				return;
@@ -1601,6 +1670,7 @@ pub fn write_vnode_html(out: &mut String, node: &VNode) {
 			for child in &el.children {
 				write_vnode_html(out, child);
 			}
+
 			let _ = write!(out, "</{}>", el.tag);
 		}
 		VNode::Text(text) => write_escaped_text(out, text),
@@ -1619,10 +1689,12 @@ pub fn write_vnode_html(out: &mut String, node: &VNode) {
 			if island.lazy {
 				out.push_str(" data-lk-lazy=\"true\"");
 			}
+
 			out.push('>');
 			for child in &island.children {
 				write_vnode_html(out, child);
 			}
+
 			out.push_str("</lk-island>");
 		}
 	}
@@ -1766,6 +1838,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
 			changed.then_some(NodePatch::PatchFragment(ops))
 		}
+
 		(VNode::Island(a), VNode::Island(b)) if a.name == b.name && a.lazy == b.lazy => {
 			let props_json = (a.props_json != b.props_json).then(|| b.props_json.clone());
 			let ops = diff_children(&a.children, &b.children);
@@ -1777,6 +1850,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 				children: ops,
 			})
 		}
+
 		(VNode::Element(a), VNode::Element(b)) if a.tag == b.tag && a.namespace == b.namespace => {
 			// Fast O(1) subtree skip when `Element::memo` produced the same hash
 			// in the same context: a parent that disables or hides its children
@@ -1821,6 +1895,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 				children,
 			})
 		}
+
 		_ => Some(NodePatch::Replace(new.clone())),
 	}
 }
@@ -1842,6 +1917,7 @@ fn diff_attrs(
 		return patches;
 	}
 	let mut patches = Vec::new();
+
 	for (name, old_val) in old {
 		match new.iter().find(|(k, _)| k == name) {
 			None => patches.push(AttrPatch::Remove(name.clone())),
@@ -1851,11 +1927,13 @@ fn diff_attrs(
 			Some(_) => {}
 		}
 	}
+
 	for (name, new_val) in new {
 		if !old.iter().any(|(k, _)| k == name) {
 			patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
 		}
 	}
+
 	patches
 }
 
@@ -1864,9 +1942,11 @@ fn diff_attrs(
 #[must_use]
 pub fn diff_children(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
 	let has_keys = old.iter().any(|n| n.key().is_some()) || new.iter().any(|n| n.key().is_some());
+
 	if !has_keys {
 		return diff_unkeyed(old, new);
 	}
+
 	diff_keyed(old, new)
 }
 
@@ -1890,6 +1970,7 @@ fn diff_unkeyed(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
 	for old_index in shared..old.len() {
 		ops.push(ChildOp::Remove { old_index });
 	}
+
 	for (offset, node) in new[shared..].iter().enumerate() {
 		ops.push(ChildOp::Insert {
 			new_index: shared + offset,
@@ -1902,6 +1983,7 @@ fn diff_unkeyed(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
 
 fn diff_keyed(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
 	let mut old_by_key: HashMap<&str, usize> = HashMap::with_capacity(old.len());
+
 	for (idx, node) in old.iter().enumerate() {
 		if let Some(key) = node.key() {
 			old_by_key.insert(key, idx);
@@ -1921,6 +2003,7 @@ fn diff_keyed(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
 			}
 		} else if new_idx < old.len() && old[new_idx].key().is_none() && !matched_old[new_idx] {
 			matched_old[new_idx] = true;
+
 			new_to_old[new_idx] = Some(new_idx);
 		}
 	}
@@ -1934,6 +2017,7 @@ fn diff_keyed(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
 	let lis_new_indices = longest_increasing_subsequence(&matched_seq);
 
 	let mut ops = Vec::with_capacity(old.len() + new.len());
+
 	for (old_idx, used) in matched_old.iter().enumerate() {
 		if !used {
 			ops.push(ChildOp::Remove { old_index: old_idx });
@@ -1972,6 +2056,7 @@ fn diff_keyed(old: &[VNode], new: &[VNode]) -> Vec<ChildOp> {
 fn longest_increasing_subsequence(pairs: &[(usize, usize)]) -> HashSet<usize> {
 	let n = pairs.len();
 	let mut result = HashSet::new();
+
 	if n == 0 {
 		return result;
 	}
@@ -1982,9 +2067,11 @@ fn longest_increasing_subsequence(pairs: &[(usize, usize)]) -> HashSet<usize> {
 	for i in 0..n {
 		let val = pairs[i].1;
 		let pos = tails.partition_point(|&tail_i| pairs[tail_i].1 < val);
+
 		if pos > 0 {
 			prev[i] = Some(tails[pos - 1]);
 		}
+
 		if pos == tails.len() {
 			tails.push(i);
 		} else {
@@ -1993,10 +2080,12 @@ fn longest_increasing_subsequence(pairs: &[(usize, usize)]) -> HashSet<usize> {
 	}
 
 	let mut cur = tails.last().copied();
+
 	while let Some(idx) = cur {
 		result.insert(pairs[idx].0);
 		cur = prev[idx];
 	}
+
 	result
 }
 

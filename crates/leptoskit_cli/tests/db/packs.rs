@@ -66,6 +66,7 @@ pub(super) fn generated_app_requires_explicit_removal(root: &Path) {
 		before["rows"]["notes"].as_array().unwrap().as_slice(),
 		empty_rows
 	);
+
 	for table in &rpc.tables {
 		assert!(before["rows"].get(table.flat()).is_some());
 	}
@@ -94,6 +95,7 @@ pub(super) fn generated_app_requires_explicit_removal(root: &Path) {
 		&["db", "migration", "consolidate", "--no-renames"],
 		&["db", "push", "--url", &url, "--allow-destructive"],
 	];
+
 	for command in commands {
 		let error = fails(&leptoskit(root, command));
 		assert!(error.contains("--drop-pack rpc"), "{command:?}: {error}");
@@ -108,6 +110,7 @@ pub(super) fn generated_app_requires_explicit_removal(root: &Path) {
 			"{command:?} changed data or schema"
 		);
 	}
+
 	let wrong = fails(&leptoskit(
 		root,
 		&[
@@ -122,6 +125,7 @@ pub(super) fn generated_app_requires_explicit_removal(root: &Path) {
 		],
 	));
 	assert!(wrong.contains("doesn't lose it"), "{wrong}");
+
 	assert_eq!(migration_files(root), files);
 	assert_eq!(database_state(root), before);
 
@@ -154,6 +158,7 @@ pub(super) fn generated_app_requires_explicit_removal(root: &Path) {
 			.iter()
 			.any(|pack| pack.name == "live" && pack.builtin)
 	);
+
 	for (path, bytes) in &files {
 		if let Some(bytes) = bytes
 			&& path != Path::new("registry.txt")
@@ -164,10 +169,12 @@ pub(super) fn generated_app_requires_explicit_removal(root: &Path) {
 			);
 		}
 	}
+
 	succeeds(&leptoskit(root, &["db", "check"]));
 	succeeds(&leptoskit(root, &["db", "migrate", "--url", &url]));
 	let after = database_state(root);
 	assert_eq!(after["rows"]["notes"], before["rows"]["notes"]);
+
 	for table in &rpc.tables {
 		assert!(after["rows"].get(table.flat()).is_none());
 	}

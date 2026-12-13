@@ -78,6 +78,7 @@ impl Transport {
 	/// Parses and strictly validates an `ssh://` or `adb://` remote URL.
 	pub fn parse(url: &str) -> Result<Self, Error> {
 		let trimmed = url.trim();
+
 		if trimmed != url {
 			return Err(Error::Configuration(format!(
 				"remote URL {url:?} must not have leading or trailing whitespace"
@@ -104,11 +105,13 @@ impl Transport {
 					out.push_str(user);
 					out.push('@');
 				}
+
 				out.push_str(host);
 				if let Some(port) = port {
 					out.push(':');
 					out.push_str(&port.to_string());
 				}
+
 				out
 			}
 			Self::AdbServer { host, port } => {
@@ -148,9 +151,11 @@ impl Remote {
 		let transport = Transport::parse(url)?;
 		let appium = appium.map_or_else(|| DEFAULT_APPIUM_ENDPOINT.to_owned(), str::to_owned);
 		parse_appium_endpoint(&appium)?;
+
 		for entry in &path {
 			validate_path_entry(entry)?;
 		}
+
 		Ok(Self {
 			name,
 			transport,
@@ -240,12 +245,14 @@ pub fn validate_name(name: &str) -> Result<(), Error> {
 	let valid_first = first.is_ascii_lowercase() || first.is_ascii_digit();
 	let valid_rest =
 		chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '_' | '-'));
+
 	if !valid_first || !valid_rest {
 		return Err(Error::Configuration(format!(
 			"invalid remote name {name:?}: use lowercase letters, digits, `-`, or `_`, starting \
 			 with a letter or digit (remotes must be configured by name, not URL)"
 		)));
 	}
+
 	Ok(())
 }
 
@@ -268,11 +275,13 @@ fn validate_authority_label(value: &str, kind: &str) -> Result<(), Error> {
 	};
 	let valid_first = first.is_ascii_alphanumeric();
 	let valid_rest = chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'));
+
 	if !valid_first || !valid_rest {
 		return Err(Error::Configuration(format!(
 			"invalid remote {kind} {value:?}: must match [A-Za-z0-9][A-Za-z0-9._-]*"
 		)));
 	}
+
 	Ok(())
 }
 
@@ -284,16 +293,19 @@ pub(crate) fn validate_no_nul(value: &str, what: &str) -> Result<(), Error> {
 			"{what} {value:?} must not contain NUL bytes"
 		)));
 	}
+
 	Ok(())
 }
 
 fn validate_path_entry(entry: &str) -> Result<(), Error> {
 	validate_no_nul(entry, "remote path entry")?;
+
 	if entry.is_empty() || entry.contains('\n') || entry.contains('\r') {
 		return Err(Error::Configuration(format!(
 			"invalid remote path entry {entry:?}: must be non-empty without control characters"
 		)));
 	}
+
 	Ok(())
 }
 
@@ -303,16 +315,19 @@ fn parse_port(raw: &str) -> Result<u16, Error> {
 			"invalid remote port {raw:?}: must be a number between 1 and 65535"
 		)));
 	}
+
 	let port = raw.parse::<u16>().map_err(|_| {
 		Error::Configuration(format!(
 			"invalid remote port {raw:?}: must be a number between 1 and 65535"
 		))
 	})?;
+
 	if port == 0 {
 		return Err(Error::Configuration(
 			"invalid remote port 0: must be between 1 and 65535".to_owned(),
 		));
 	}
+
 	Ok(port)
 }
 
@@ -322,6 +337,7 @@ fn parse_ssh_authority(authority: &str) -> Result<Transport, Error> {
 			"ssh:// remote URL is missing a host".to_owned(),
 		));
 	}
+
 	let (user, host_port) = match authority.split_once('@') {
 		Some((user, rest)) => {
 			if rest.contains('@') {
@@ -329,11 +345,13 @@ fn parse_ssh_authority(authority: &str) -> Result<Transport, Error> {
 					"invalid ssh:// URL authority {authority:?}: multiple `@` separators"
 				)));
 			}
+
 			validate_user(user)?;
 			(Some(user.to_owned()), rest)
 		}
 		None => (None, authority),
 	};
+
 	let (host, port) = split_host_port(host_port)?;
 	validate_host(host)?;
 	Ok(Transport::Ssh {
@@ -349,11 +367,13 @@ fn parse_adb_authority(authority: &str) -> Result<Transport, Error> {
 			"adb:// remote URL is missing a host".to_owned(),
 		));
 	}
+
 	if authority.contains('@') {
 		return Err(Error::Configuration(format!(
 			"adb:// remote URL {authority:?} does not accept a username"
 		)));
 	}
+
 	let (host, port) = split_host_port(authority)?;
 	validate_host(host)?;
 	Ok(Transport::AdbServer {
@@ -370,6 +390,7 @@ fn split_host_port(host_port: &str) -> Result<(&str, Option<u16>), Error> {
 					"invalid host:port {host_port:?}: multiple `:` separators"
 				)));
 			}
+
 			Ok((host, Some(parse_port(port_raw)?)))
 		}
 		None => Ok((host_port, None)),
@@ -402,6 +423,7 @@ pub fn parse_appium_endpoint(url: &str) -> Result<AppiumTarget, Error> {
 		Some(index) => (&rest[..index], &rest[index..]),
 		None => (rest, ""),
 	};
+
 	let (host, port) = split_host_port(host_port)?;
 	validate_host(host)?;
 	Ok(AppiumTarget {
@@ -459,9 +481,11 @@ fn ensure_safe_control_dir(dir: &Path) -> Result<(), String> {
 
 		let missing = match std::fs::symlink_metadata(dir) {
 			Ok(_) => false,
+
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
 			Err(error) => return Err(format!("could not be inspected: {error}")),
 		};
+
 		if missing
 			&& let Err(error) = std::fs::DirBuilder::new()
 				.recursive(true)
@@ -485,25 +509,32 @@ fn verify_unix_control_dir(dir: &Path) -> Result<(), String> {
 
 	let metadata = std::fs::symlink_metadata(dir)
 		.map_err(|error| format!("could not be inspected: {error}"))?;
+
 	if metadata.file_type().is_symlink() {
 		return Err("is a symlink".to_owned());
 	}
+
 	if !metadata.file_type().is_dir() {
 		return Err("is not a directory".to_owned());
 	}
+
 	let current_uid = rustix::process::geteuid().as_raw();
+
 	if metadata.uid() != current_uid {
 		return Err(format!(
 			"is owned by uid {}, expected {current_uid}",
 			metadata.uid()
 		));
 	}
+
 	let mode = metadata.mode() & 0o777;
+
 	if mode & 0o077 != 0 {
 		return Err(format!(
 			"has group or other permissions (mode {mode:04o}; expected 0700)"
 		));
 	}
+
 	Ok(())
 }
 
@@ -516,11 +547,13 @@ fn ssh_control_dir() -> PathBuf {
 		std::env::var_os("XDG_CACHE_HOME").map(|dir| PathBuf::from(dir).join("lk-ssh")),
 		std::env::var_os("HOME").map(|dir| PathBuf::from(dir).join(".cache").join("lk-ssh")),
 	];
+
 	for candidate in candidates.into_iter().flatten() {
 		if candidate.as_os_str().len() <= MAX_DIR_BYTES {
 			return candidate;
 		}
 	}
+
 	fallback_control_dir()
 }
 
@@ -540,6 +573,7 @@ fn fallback_control_dir() -> PathBuf {
 pub fn posix_quote(value: &str) -> String {
 	let mut out = String::with_capacity(value.len() + 2);
 	out.push('\'');
+
 	for ch in value.chars() {
 		if ch == '\'' {
 			out.push_str("'\\''");
@@ -547,7 +581,9 @@ pub fn posix_quote(value: &str) -> String {
 			out.push(ch);
 		}
 	}
+
 	out.push('\'');
+
 	out
 }
 
@@ -561,10 +597,12 @@ pub fn remote_shell_command(script: &str) -> String {
 /// Builds the POSIX `PATH` export preamble for non-interactive SSH commands.
 pub fn path_preamble(extra_paths: &[String]) -> String {
 	let mut prefix = String::new();
+
 	for entry in extra_paths {
 		prefix.push_str(&posix_quote(entry));
 		prefix.push(':');
 	}
+
 	format!(
 		"PATH={prefix}\"${{PATH}}\"\
 		\"${{ANDROID_HOME:+:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator}}\"\
@@ -584,11 +622,13 @@ fn validate_env_name(name: &str) -> Result<(), Error> {
 	};
 	let valid_first = first.is_ascii_alphabetic() || first == '_';
 	let valid_rest = chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+
 	if !valid_first || !valid_rest {
 		return Err(Error::Configuration(format!(
 			"invalid environment variable name {name:?}"
 		)));
 	}
+
 	Ok(())
 }
 
@@ -603,8 +643,10 @@ pub fn posix_exec_script(
 	for entry in extra_paths {
 		validate_path_entry(entry)?;
 	}
+
 	validate_no_nul(program, "remote program")?;
 	let mut script = path_preamble(extra_paths);
+
 	for (key, value) in env {
 		validate_env_name(key)?;
 		validate_no_nul(value, &format!("environment variable {key}"))?;
@@ -614,13 +656,16 @@ pub fn posix_exec_script(
 		script.push_str(&posix_quote(value));
 		script.push('\n');
 	}
+
 	script.push_str("exec ");
 	script.push_str(&posix_quote(program));
+
 	for arg in args {
 		validate_no_nul(arg, "remote argument")?;
 		script.push(' ');
 		script.push_str(&posix_quote(arg));
 	}
+
 	Ok(script)
 }
 
@@ -634,6 +679,7 @@ pub fn posix_detached_script(
 	for entry in extra_paths {
 		validate_path_entry(entry)?;
 	}
+
 	validate_no_nul(program, "remote program")?;
 	let mut script = path_preamble(extra_paths);
 	let quoted_program = posix_quote(program);
@@ -642,11 +688,13 @@ pub fn posix_detached_script(
 	script.push_str(" >/dev/null 2>&1 || exit 127\n");
 	script.push_str("nohup ");
 	script.push_str(&quoted_program);
+
 	for arg in args {
 		validate_no_nul(arg, "remote argument")?;
 		script.push(' ');
 		script.push_str(&posix_quote(arg));
 	}
+
 	script.push_str(" </dev/null >/dev/null 2>&1 &\n");
 	Ok(script)
 }
@@ -678,10 +726,12 @@ pub fn ssh_command_with(
 			remote.name
 		)));
 	};
+
 	let destination = match user {
 		Some(user) => format!("{user}@{host}"),
 		None => host.clone(),
 	};
+
 	let mut command = Command::new(program);
 	command.args([
 		"-T",
@@ -690,6 +740,7 @@ pub fn ssh_command_with(
 		"-o",
 		&format!("ConnectTimeout={connect_timeout_secs}"),
 	]);
+
 	if let Some(control) = control_path {
 		command.args([
 			"-o",
@@ -702,9 +753,11 @@ pub fn ssh_command_with(
 	} else {
 		command.args(["-o", "ControlMaster=no", "-S", "none"]);
 	}
+
 	if let Some(port) = port {
 		command.args(["-p", &port.to_string()]);
 	}
+
 	command
 		.arg("--")
 		.arg(destination)
@@ -778,6 +831,7 @@ pub fn classify_ssh_failure(
 	output: &tools::ToolOutput,
 ) -> Error {
 	let detail_text = relevant_stderr(&output.stderr);
+
 	match output.code {
 		Some(127) => Error::Tool {
 			name: tool_name.to_owned(),
@@ -855,6 +909,7 @@ pub(crate) fn relevant_stderr(stderr: &str) -> String {
 	} else {
 		filtered.join("; ")
 	};
+
 	joined.chars().take(400).collect()
 }
 
@@ -869,10 +924,13 @@ fn colon_detail(detail: &str) -> String {
 /// Normalizes `uname -s` output into the OS names used across leptoskit.
 pub fn normalize_os(uname_s: &str) -> Option<String> {
 	let trimmed = uname_s.trim();
+
 	if trimmed.is_empty() {
 		return None;
 	}
+
 	let lower = trimmed.to_ascii_lowercase();
+
 	if lower == "darwin" {
 		Some("macos".to_owned())
 	} else if lower == "linux" {
@@ -926,9 +984,11 @@ pub fn probe_ssh_with(
 	let mut command =
 		ssh_command_with(program, remote, &script, connect_timeout_secs, control_path)?;
 	let output = tools::run(&mut command, total_timeout)?;
+
 	if !output.success() {
 		return Err(classify_ssh_failure(&remote.name, "probe", &output));
 	}
+
 	Ok(parse_probe_output(&output.stdout))
 }
 
@@ -941,12 +1001,14 @@ pub fn parse_probe_output(stdout: &str) -> RemoteProbe {
 		("xcrun".to_owned(), None),
 		("emulator".to_owned(), None),
 	]);
+
 	for line in stdout.lines() {
 		let Some((key, value)) = line.split_once('=') else {
 			continue;
 		};
 		let value = value.trim();
 		let value = (!value.is_empty()).then(|| value.to_owned());
+
 		match key.trim() {
 			"OS" => raw_os = value,
 			"HOST" => hostname = value,
@@ -962,6 +1024,7 @@ pub fn parse_probe_output(stdout: &str) -> RemoteProbe {
 			_ => {}
 		}
 	}
+
 	let os = raw_os.as_deref().and_then(normalize_os);
 	RemoteProbe {
 		os,
@@ -982,6 +1045,7 @@ pub fn check(remote: &Remote, timeout: Duration) -> RemoteCheck {
 
 fn check_ssh(remote: &Remote, timeout: Duration) -> RemoteCheck {
 	let started = Instant::now();
+
 	match probe_ssh(remote, DEFAULT_SSH_CONNECT_TIMEOUT_SECS, timeout, true) {
 		Ok(probe) => {
 			let remaining = timeout.saturating_sub(started.elapsed());
@@ -1031,7 +1095,9 @@ fn check_adb_server(remote: &Remote, timeout: Duration) -> RemoteCheck {
 			};
 		}
 	};
+
 	command.args(["devices", "-l"]);
+
 	match tools::run(&mut command, timeout) {
 		Ok(output) if output.success() => {
 			let devices = super::inventory::parse_android(&output.stdout);
@@ -1045,6 +1111,7 @@ fn check_adb_server(remote: &Remote, timeout: Duration) -> RemoteCheck {
 				error: None,
 			}
 		}
+
 		Ok(output) => RemoteCheck {
 			name: remote.name.clone(),
 			url: remote.url(),
@@ -1096,6 +1163,7 @@ impl Drop for SshTunnel {
 		// Closing stdin sends EOF to the remote `cat`, letting the remote end
 		// exit cleanly alongside local termination.
 		drop(self.stdin.take());
+
 		if matches!(self.child.try_wait(), Ok(None)) {
 			let _ = tools::terminate_child(&mut self.child);
 			let _ = self.child.wait();
@@ -1136,6 +1204,7 @@ pub fn open_appium_tunnel_with(
 		)));
 	};
 	let appium = parse_appium_endpoint(&remote.appium)?;
+
 	let destination = match user {
 		Some(user) => format!("{user}@{host}"),
 		None => host.clone(),
@@ -1158,9 +1227,11 @@ pub fn open_appium_tunnel_with(
 		"-L",
 		&format!("127.0.0.1:{local_port}:{}:{}", appium.host, appium.port),
 	]);
+
 	if let Some(port) = port {
 		command.args(["-p", &port.to_string()]);
 	}
+
 	command
 		.arg("--")
 		.arg(destination)
@@ -1198,6 +1269,7 @@ fn spawn_tunnel_stdout_reader(stdout: Option<std::process::ChildStdout>) -> mpsc
 	let (tx, rx) = mpsc::channel::<bool>();
 	let Some(stdout) = stdout else {
 		let _ = tx.send(false);
+
 		return rx;
 	};
 	std::thread::spawn(move || {
@@ -1214,6 +1286,7 @@ fn spawn_tunnel_stdout_reader(stdout: Option<std::process::ChildStdout>) -> mpsc
 					let _ = tx.send(true);
 					signaled = true;
 				}
+
 				Ok(_) => {}
 			}
 		}
@@ -1229,6 +1302,7 @@ fn spawn_tunnel_stderr_reader(stderr: Option<std::process::ChildStderr>) -> mpsc
 	let (tx, rx) = mpsc::channel::<String>();
 	let Some(mut stderr) = stderr else {
 		let _ = tx.send(String::new());
+
 		return rx;
 	};
 	std::thread::spawn(move || {
@@ -1248,12 +1322,15 @@ fn wait_or_terminate_tunnel(
 	deadline: Instant,
 ) -> Option<std::process::ExitStatus> {
 	let wait_until = deadline.min(Instant::now() + Duration::from_millis(500));
+
 	loop {
 		match tunnel.child.try_wait() {
 			Ok(Some(status)) => return Some(status),
+
 			Ok(None) if Instant::now() < wait_until => {
 				std::thread::sleep(Duration::from_millis(10));
 			}
+
 			_ => {
 				drop(tunnel.stdin.take());
 				let _ = tools::terminate_child(&mut tunnel.child);
@@ -1298,6 +1375,7 @@ fn wait_for_tunnel_ready(
 				detail: format!("checking Appium tunnel: {error}"),
 			}),
 		},
+
 		Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => {
 			let status = wait_or_terminate_tunnel(tunnel, deadline);
 			let output = tools::ToolOutput {
@@ -1438,6 +1516,7 @@ mod tests {
 			.map(|arg| arg.to_string_lossy().into_owned())
 			.collect();
 		assert_eq!(args.len(), 16, "{args:?}");
+
 		assert_eq!(
 			&args[..15],
 			[
@@ -1477,6 +1556,7 @@ mod tests {
 
 		let before = &remote_cmd[..first_quote];
 		let after = &remote_cmd[last_quote + 1..];
+
 		for segment in [before, after] {
 			for word in segment.split_whitespace() {
 				assert!(
@@ -1742,9 +1822,11 @@ mod tests {
 			return;
 		};
 		let deadline = Instant::now() + Duration::from_secs(2);
+
 		loop {
 			match test_kill_process(raw) {
 				Err(rustix::io::Errno::SRCH) => return,
+
 				_ if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
 				other => panic!("expected child pid {pid} to be gone and reaped, got {other:?}"),
 			}
@@ -1902,6 +1984,7 @@ mod tests {
 			"tunnel timeout took {:?}",
 			started.elapsed()
 		);
+
 		let pid = read_pid_file(&pid_file);
 		assert_pid_gone(pid);
 

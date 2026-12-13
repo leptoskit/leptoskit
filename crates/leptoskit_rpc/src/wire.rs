@@ -226,10 +226,13 @@ pub(crate) fn response_transport(
 	if let Some(header) = accept {
 		for entry in header.split(',') {
 			let mt = media_type(entry);
+
 			if mt.is_empty() {
 				continue;
 			}
+
 			let q = parse_q_milli(entry);
+
 			if mt.eq_ignore_ascii_case(WIRE_CONTENT_TYPE) {
 				if q == 0 {
 					wire_rejected = true;
@@ -286,13 +289,16 @@ fn parse_q_milli(entry: &str) -> u16 {
 		let Some((k, v)) = param.split_once('=') else {
 			continue;
 		};
+
 		if k.trim().eq_ignore_ascii_case("q") {
 			let Ok(parsed) = v.trim().parse::<f32>() else {
 				return 0;
 			};
+
 			if !parsed.is_finite() || parsed <= 0.0 {
 				return 0;
 			}
+
 			#[expect(
 				clippy::cast_possible_truncation,
 				clippy::cast_sign_loss,
@@ -301,6 +307,7 @@ fn parse_q_milli(entry: &str) -> u16 {
 			return (parsed.min(1.0) * 1000.0).round() as u16;
 		}
 	}
+
 	1000
 }
 
@@ -310,6 +317,7 @@ fn parse_wire_compression(entry: &str) -> leptoskit_wire::Compression {
 		let Some((k, v)) = param.split_once('=') else {
 			continue;
 		};
+
 		if k.trim().eq_ignore_ascii_case("compress") {
 			match v.trim().to_ascii_lowercase().as_str() {
 				"none" | "raw" => return leptoskit_wire::Compression::None,
@@ -320,6 +328,7 @@ fn parse_wire_compression(entry: &str) -> leptoskit_wire::Compression {
 			}
 		}
 	}
+
 	// Plain `application/vnd.leptoskit.wire.v1` defaults to smart Auto-LZ4
 	// (skips payloads < 384 B and incompressible frames automatically).
 	leptoskit_wire::Compression::Lz4
@@ -405,6 +414,7 @@ mod tests {
 		);
 		// Without Deflate compiled in, a deflate hint gets the default Auto-LZ4.
 		#[cfg(not(feature = "deflate"))]
+
 		assert_eq!(
 			response_transport(
 				Some("application/vnd.leptoskit.wire.v1; compress=deflate"),

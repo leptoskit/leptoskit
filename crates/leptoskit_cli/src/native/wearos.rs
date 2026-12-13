@@ -34,11 +34,13 @@ pub fn manifest(source: &str, wearos: &WearosConfig) -> Result<String> {
 	let mut edits: Vec<Edit> = Vec::new();
 	let app_start = application.range().start;
 	let feature_xml = watch_feature(root, prefix)?;
+
 	if !feature_xml.is_empty() {
 		edits.push((app_start..app_start, feature_xml));
 	}
 
 	let metadata_xml = standalone_metadata(application, prefix, wearos.standalone)?;
+
 	if !metadata_xml.is_empty() {
 		let at = application
 			.first_child()
@@ -49,6 +51,7 @@ pub fn manifest(source: &str, wearos: &WearosConfig) -> Result<String> {
 	}
 
 	let services_xml = watch_services(application, prefix, wearos)?;
+
 	if !services_xml.is_empty() {
 		let close = source[..application.range().end]
 			.rfind("</application>")
@@ -59,6 +62,7 @@ pub fn manifest(source: &str, wearos: &WearosConfig) -> Result<String> {
 
 	edits.sort_by_key(|edit| std::cmp::Reverse((edit.0.start, edit.0.end)));
 	let mut output = source.to_owned();
+
 	for (range, replacement) in edits {
 		output.replace_range(range, &replacement);
 	}
@@ -72,9 +76,11 @@ fn watch_feature(root: roxmltree::Node<'_, '_>, prefix: &str) -> Result<String> 
 		node.has_tag_name("uses-feature")
 			&& node.attribute((ANDROID, "name")) == Some("android.hardware.type.watch")
 	});
+
 	if exists {
 		return Ok(String::new());
 	}
+
 	let mut out = String::new();
 	writeln!(
 		out,
@@ -92,9 +98,11 @@ fn standalone_metadata(
 		node.has_tag_name("meta-data")
 			&& node.attribute((ANDROID, "name")) == Some("com.google.android.wearable.standalone")
 	});
+
 	if exists {
 		return Ok(String::new());
 	}
+
 	let mut out = String::new();
 	write!(
 		out,
@@ -117,12 +125,14 @@ fn watch_services(
 			if node.attribute((ANDROID, "name")) == Some(name) {
 				return true;
 			}
+
 			node.descendants().any(|child| {
 				child.has_tag_name("action") && child.attribute((ANDROID, "name")) == Some(action)
 			})
 		})
 	};
 	let mut out = String::new();
+
 	if wearos.tile
 		&& !has_service_or_action(
 			"dev.leptoskit.wearos.LeptosKitTileService",
@@ -138,6 +148,7 @@ fn watch_services(
 			 service>"
 		)?;
 	}
+
 	if wearos.complication
 		&& !has_service_or_action(
 			"dev.leptoskit.wearos.LeptosKitComplicationDataSource",

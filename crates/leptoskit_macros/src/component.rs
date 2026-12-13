@@ -61,9 +61,11 @@ impl ComponentOptions {
 			island: island_default,
 			..Self::default()
 		};
+
 		if attribute.is_empty() {
 			return options;
 		}
+
 		let parser = syn::meta::parser(|meta| {
 			if meta.path.is_ident("props") {
 				options.props_struct = true;
@@ -79,9 +81,11 @@ impl ComponentOptions {
 					.error("unknown `#[component]` option; expected `props`, `island`, or `lazy`"))
 			}
 		});
+
 		if let Err(error) = syn::parse::Parser::parse2(parser, attribute.clone()) {
 			errors.push(error);
 		}
+
 		if options.lazy && !options.island {
 			errors.push(syn::Error::new(
 				attribute.span(),
@@ -89,6 +93,7 @@ impl ComponentOptions {
 				 `#[island(lazy)]`",
 			));
 		}
+
 		options
 	}
 }
@@ -147,12 +152,15 @@ fn is_implicit_props_struct(function: &ItemFn) -> bool {
 	if function.sig.inputs.len() != 1 {
 		return false;
 	}
+
 	let Some(FnArg::Typed(param)) = function.sig.inputs.first() else {
 		return false;
 	};
+
 	if param.attrs.iter().any(|attr| attr.path().is_ident("prop")) {
 		return false;
 	}
+
 	match param.pat.as_ref() {
 		Pat::Struct(_) => true,
 		Pat::Ident(ident) => {
@@ -191,6 +199,7 @@ fn expand_props_struct_component(
 
 	if !errors.is_empty() {
 		let errs = errors.iter().map(syn::Error::to_compile_error);
+
 		return quote!(#(#errs)* #function);
 	}
 
@@ -220,6 +229,7 @@ fn expand_props_struct_component(
 	} else {
 		quote!(<#(#all_params),*>)
 	};
+
 	let impl_generics = &builder_generics;
 
 	let scope = scope_guard();
@@ -878,6 +888,7 @@ impl Component {
 		} else {
 			quote!(::leptoskit::IntoView::into_view(#name(#(#values),*)))
 		};
+
 		quote! {
 			/// Renders the component with the props set so far.
 			#[allow(clippy::type_complexity)]

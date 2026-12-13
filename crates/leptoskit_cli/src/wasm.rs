@@ -402,6 +402,7 @@ pub(crate) fn target_client(
 	if platform == leptoskit_config::Platform::Server {
 		return Ok(None);
 	}
+
 	detect_client_with(
 		config.build.client_package.as_deref(),
 		Some(&config.app.name),
@@ -848,9 +849,11 @@ pub fn esbuild_version() -> Result<String> {
 	)?;
 	anyhow::ensure!(output.status.success(), "`esbuild --version` failed");
 	let mut version = String::from_utf8(output.stdout).context("esbuild version was not UTF-8")?;
+
 	if version.is_empty() {
 		version = String::from_utf8(output.stderr).context("esbuild version was not UTF-8")?;
 	}
+
 	Ok(version.trim().to_owned())
 }
 
@@ -976,6 +979,7 @@ pub fn strip_guest_metadata_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
 								.context("wasm export name too long")?,
 						);
 						section.extend_from_slice(export.name.as_bytes());
+
 						let kind = match export.kind {
 							wasmparser::ExternalKind::Func => 0x00,
 							wasmparser::ExternalKind::Table => 0x01,
@@ -986,6 +990,7 @@ pub fn strip_guest_metadata_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
 								anyhow::bail!("unsupported wasm export kind: {other:?}")
 							}
 						};
+
 						section.push(kind);
 						write_uleb128(&mut section, export.index);
 					}
@@ -1255,14 +1260,17 @@ pub fn host_linker_config(host_triple: &str, linker: HostLinker, has_clang: bool
 		HostLinker::Mold => "link-arg=-fuse-ld=mold",
 		HostLinker::Lld => "link-arg=-fuse-ld=lld",
 	};
+
 	let flags = toml::Value::Array(vec![
 		toml::Value::String("-C".to_owned()),
 		toml::Value::String(flag.to_owned()),
 	]);
 	let mut entries = Vec::new();
+
 	if linker == HostLinker::Mold && has_clang {
 		entries.push(format!("target.{host_triple}.linker=\"clang\""));
 	}
+
 	entries.push(format!("target.{host_triple}.rustflags={flags}"));
 	entries
 }
@@ -1278,6 +1286,7 @@ pub fn detect_host_linker_config(workspace_root: &Path) -> Option<(HostLinker, V
 	if std::env::var_os("RUSTFLAGS").is_some() {
 		return None;
 	}
+
 	let env_override = std::env::var(LINKER_ENV).ok();
 	let has_project_config = has_project_linker_config(workspace_root);
 	let linker = select_host_linker(
@@ -1315,9 +1324,11 @@ fn select_host_linker(
 	if has_tool("mold") && (has_tool("clang") || has_tool("gcc")) {
 		return Some(HostLinker::Mold);
 	}
+
 	if has_tool("ld.lld") || has_tool("lld") {
 		return Some(HostLinker::Lld);
 	}
+
 	None
 }
 
@@ -1327,10 +1338,12 @@ fn has_project_linker_config(workspace_root: &Path) -> bool {
 		let Ok(contents) = std::fs::read_to_string(path) else {
 			continue;
 		};
+
 		if config_sets_linker(&contents) {
 			return true;
 		}
 	}
+
 	false
 }
 
@@ -1357,6 +1370,7 @@ fn host_target_triple() -> Option<&'static str> {
 		if !output.status.success() {
 			return None;
 		}
+
 		String::from_utf8_lossy(&output.stdout)
 			.lines()
 			.find_map(|line| {
@@ -1575,6 +1589,7 @@ mod tests {
 		let minified = std::fs::read_to_string(&script).unwrap();
 		assert!(minified.contains("export"), "{minified}");
 		assert!(minified.contains("load"), "{minified}");
+
 		assert!(minified.contains("import.meta.url"), "{minified}");
 		assert!(minified.len() < 80, "{minified}");
 		std::fs::remove_dir_all(root).unwrap();
@@ -1626,6 +1641,7 @@ mod tests {
 		module.push(7);
 		module.push(exports.len() as u8);
 		module.extend_from_slice(&exports);
+
 		// Code section: 2 empty bodies
 		module.extend_from_slice(&[10, 7, 2, 2, 0, 0x0b, 2, 0, 0x0b]);
 		// Custom section: __wasm_bindgen_unstable
@@ -1643,6 +1659,7 @@ mod tests {
 
 		let mut kept_exports = Vec::new();
 		let mut custom_names = Vec::new();
+
 		for payload in wasmparser::Parser::new(0).parse_all(&stripped) {
 			match payload.unwrap() {
 				wasmparser::Payload::ExportSection(reader) => {

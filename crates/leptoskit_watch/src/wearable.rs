@@ -225,9 +225,11 @@ impl WearableStreams {
 impl FromIterator<WearableStream> for WearableStreams {
 	fn from_iter<I: IntoIterator<Item = WearableStream>>(iter: I) -> Self {
 		let mut set = Self::EMPTY;
+
 		for stream in iter {
 			set.insert(stream);
 		}
+
 		set
 	}
 }
@@ -344,6 +346,7 @@ impl WearableApp {
 		for &stream in streams {
 			self.streams.insert(stream);
 		}
+
 		self
 	}
 
@@ -433,6 +436,7 @@ impl WearableApp {
 
 		if let WearableSurfaceMode::Custom(app) = &self.surface {
 			app.validate()?;
+
 			if app.kind() != self.kind {
 				return Err(WatchError::Unavailable(format!(
 					"wearable app targets {} but custom WatchApp targets {}",
@@ -491,6 +495,7 @@ impl WearableApp {
 			WatchKind::WatchOs => {
 				if has_biometrics {
 					perms.insert("NSHealthShareUsageDescription");
+
 					if continuous {
 						perms.insert("NSHealthUpdateUsageDescription");
 					}
@@ -579,6 +584,7 @@ impl WearableApp {
 		} else {
 			"Not paired".to_owned()
 		};
+
 		let action_label = if status.recording { "Pause" } else { "Start" };
 
 		let mut page_root = View()
@@ -587,6 +593,7 @@ impl WearableApp {
 			.child(Text(hr_label.clone()).class("text-xl font-bold"))
 			.child(Text(steps_label.clone()).class("text-xs"))
 			.child(Text(queue_label).class("text-xs"));
+
 		if let Some(notice) = status
 			.notice
 			.as_deref()

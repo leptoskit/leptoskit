@@ -168,6 +168,7 @@ fn make_notes(n: usize) -> Vec<NoteItem> {
 			} else {
 				Some(cats[(i as usize) % cats.len()].into())
 			},
+
 			tags: vec![
 				tags[(i as usize) % tags.len()].into(),
 				tags[((i as usize) + 2) % tags.len()].into(),
@@ -265,10 +266,12 @@ fn make_events(n: usize) -> Vec<UiEvent> {
 fn make_media() -> MediaBundle {
 	let mut payload = Vec::with_capacity(16_384);
 	let mut x = 0x1234_5678_9abc_def0_u64;
+
 	for _ in 0..16_384 {
 		x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
 		payload.push((x >> 56) as u8);
 	}
+
 	MediaBundle {
 		id: 88_123,
 		filename: "hero-banner.webp".into(),
@@ -291,12 +294,14 @@ fn make_sparse(n: usize) -> Vec<SparseRecord> {
 			} else {
 				None
 			},
+
 			f2: None,
 			f3: if i % 15 == 0 {
 				Some(i as i64 * 10)
 			} else {
 				None
 			},
+
 			f4: None,
 			f5: if i % 50 == 0 { Some(true) } else { None },
 			f6: None,
@@ -326,15 +331,19 @@ fn time_us<F: FnMut()>(iters: usize, mut f: F) -> f64 {
 	for _ in 0..(iters / 10).max(2) {
 		f();
 	}
+
 	let mut samples = [0.0f64; 5];
 	let per = (iters / samples.len()).max(1);
+
 	for slot in &mut samples {
 		let start = Instant::now();
+
 		for _ in 0..per {
 			f();
 		}
 		*slot = start.elapsed().as_secs_f64() * 1_000_000.0 / (per as f64);
 	}
+
 	samples.sort_by(f64::total_cmp);
 	samples[samples.len() / 2]
 }
@@ -439,6 +448,7 @@ fn main() {
 	bench_workload("sensors_10k", &make_sensors(10_000), 30);
 	bench_workload("chat_500", &make_chat(500), 200);
 	bench_workload("events_2k", &make_events(2_000), 150);
+
 	bench_workload("media_16k", &make_media(), 1_500);
 	bench_workload("sparse_500", &make_sparse(500), 300);
 	bench_workload("urls_1k", &make_urls(1_000), 200);

@@ -455,6 +455,7 @@ mod ed25519_curve {
 				l[1] &= MASK51;
 				l[2] += c1;
 				let c2 = l[2] >> 51;
+
 				l[2] &= MASK51;
 				l[3] += c2;
 				let c3 = l[3] >> 51;
@@ -464,6 +465,7 @@ mod ed25519_curve {
 				l[4] &= MASK51;
 				l[0] += c4 * 19;
 			}
+
 			Self(l)
 		}
 
@@ -530,6 +532,7 @@ mod ed25519_curve {
 			c3 += c2 >> 51;
 			let l3 = (c3 as u64) & MASK51;
 			c4 += c3 >> 51;
+
 			let l4 = (c4 as u64) & MASK51;
 
 			let wrap = u128::from(l0) + (c4 >> 51) * 19;
@@ -547,6 +550,7 @@ mod ed25519_curve {
 			for _ in 0..count {
 				self = self.square();
 			}
+
 			self
 		}
 
@@ -562,6 +566,7 @@ mod ed25519_curve {
 			t[1] += c0;
 			let c1 = t[1] >> 51;
 			t[1] &= MASK51;
+
 			t[2] += c1;
 			let c2 = t[2] >> 51;
 			t[2] &= MASK51;
@@ -610,10 +615,12 @@ mod ed25519_curve {
 		let y = Fe::from_bytes(bytes);
 		let y2 = y.square();
 		let u = y2.sub(Fe::ONE); // y^2 - 1
+
 		if u.eq_mod_p(Fe::ZERO) {
 			// y == ±1 => x == 0; decompress accepts regardless of sign bit.
 			return true;
 		}
+
 		// v = d*y^2 + 1 is never 0 mod p because -1/d is non-square in F_p.
 		// Thus u/v is square iff u*v is a quadratic residue mod p.
 		let v = y2.mul(Fe::EDWARDS_D).add(Fe::ONE);
@@ -646,9 +653,11 @@ fn validate_seeds(seeds: &[&[u8]], max_seeds: usize) -> Result<(), SolanaError> 
 	if seeds.len() > max_seeds {
 		return Err(SolanaError::TooManySeeds);
 	}
+
 	if seeds.iter().any(|seed| seed.len() > MAX_PDA_SEED_LEN) {
 		return Err(SolanaError::SeedTooLong);
 	}
+
 	Ok(())
 }
 
@@ -663,15 +672,19 @@ pub fn create_program_address(
 ) -> Result<SolanaAddress, SolanaError> {
 	validate_seeds(seeds, MAX_PDA_SEEDS)?;
 	let mut hasher = Sha256::new();
+
 	for seed in seeds {
 		hasher.update(seed);
 	}
+
 	hasher.update(program_id.as_bytes());
 	hasher.update(PDA_MARKER);
 	let digest: [u8; 32] = hasher.finalize().into();
+
 	if is_on_curve(&digest) {
 		return Err(SolanaError::OnCurve);
 	}
+
 	Ok(SolanaAddress::from_bytes(digest))
 }
 
@@ -682,17 +695,20 @@ pub fn try_find_program_address(
 	program_id: &SolanaAddress,
 ) -> Result<Pda, SolanaError> {
 	validate_seeds(seeds, MAX_PDA_SEEDS - 1)?;
+
 	for bump in (0..=u8::MAX).rev() {
 		let bump_seed = [bump];
 		let mut with_bump = Vec::with_capacity(seeds.len() + 1);
 		with_bump.extend_from_slice(seeds);
 		with_bump.push(&bump_seed);
+
 		match create_program_address(&with_bump, program_id) {
 			Ok(address) => return Ok(Pda { address, bump }),
 			Err(SolanaError::OnCurve) => {}
 			Err(error) => return Err(error),
 		}
 	}
+
 	Err(SolanaError::NoViableBump)
 }
 
@@ -928,6 +944,7 @@ impl DelegationHeader {
 				}
 			});
 		}
+
 		let mut reader = BinaryReader::new(bytes);
 		Self::decode_from(&mut reader)
 	}
@@ -942,6 +959,7 @@ impl DelegationHeader {
 		out[35..67].copy_from_slice(self.delegatee.as_bytes());
 		out[67..99].copy_from_slice(self.payer.as_bytes());
 		out[99..107].copy_from_slice(&self.init_id.to_le_bytes());
+
 		out
 	}
 }
@@ -980,6 +998,7 @@ impl PlanTerms {
 				}
 			});
 		}
+
 		let mut reader = BinaryReader::new(bytes);
 		Self::decode_from(&mut reader)
 	}
@@ -1012,17 +1031,21 @@ impl SubscriptionAuthorityAccount {
 		if bytes.len() < SUBSCRIPTION_AUTHORITY_LEN {
 			return Err(SolanaError::Truncated);
 		}
+
 		if bytes.len() > SUBSCRIPTION_AUTHORITY_LEN {
 			return Err(SolanaError::UnexpectedLength {
 				expected: SUBSCRIPTION_AUTHORITY_LEN,
 				actual: bytes.len(),
 			});
 		}
+
 		let mut reader = BinaryReader::new(bytes);
 		let discriminator = reader.read_u8()?;
+
 		if discriminator != AccountDiscriminator::SubscriptionAuthority.as_u8() {
 			return Err(SolanaError::InvalidDiscriminator(discriminator));
 		}
+
 		Ok(Self {
 			discriminator,
 			user: reader.read_address()?,
@@ -1102,12 +1125,14 @@ impl PlanData {
 		if bytes.len() < PLAN_DATA_LEN {
 			return Err(SolanaError::Truncated);
 		}
+
 		if bytes.len() > PLAN_DATA_LEN {
 			return Err(SolanaError::UnexpectedLength {
 				expected: PLAN_DATA_LEN,
 				actual: bytes.len(),
 			});
 		}
+
 		let mut reader = BinaryReader::new(bytes);
 		Self::decode_from(&mut reader)
 	}
@@ -1116,23 +1141,28 @@ impl PlanData {
 	/// right-padding `metadata_uri` with NUL bytes to 128 bytes.
 	pub fn encode(&self) -> Result<Vec<u8>, SolanaError> {
 		let uri_bytes = self.metadata_uri.as_bytes();
+
 		if uri_bytes.len() > PLAN_METADATA_URI_LEN {
 			return Err(SolanaError::MetadataUriTooLong {
 				len: uri_bytes.len(),
 				max: PLAN_METADATA_URI_LEN,
 			});
 		}
+
 		let mut out = Vec::with_capacity(PLAN_DATA_LEN);
 		out.extend_from_slice(&self.plan_id.to_le_bytes());
 		out.extend_from_slice(self.mint.as_bytes());
 		out.extend_from_slice(&self.terms.encode());
 		out.extend_from_slice(&self.end_ts.to_le_bytes());
+
 		for address in &self.destinations {
 			out.extend_from_slice(address.as_bytes());
 		}
+
 		for address in &self.pullers {
 			out.extend_from_slice(address.as_bytes());
 		}
+
 		out.extend_from_slice(uri_bytes);
 		out.resize(PLAN_DATA_LEN, 0);
 		Ok(out)
@@ -1167,17 +1197,21 @@ impl PlanAccount {
 		if bytes.len() < PLAN_ACCOUNT_LEN {
 			return Err(SolanaError::Truncated);
 		}
+
 		if bytes.len() > PLAN_ACCOUNT_LEN {
 			return Err(SolanaError::UnexpectedLength {
 				expected: PLAN_ACCOUNT_LEN,
 				actual: bytes.len(),
 			});
 		}
+
 		let mut reader = BinaryReader::new(bytes);
 		let discriminator = reader.read_u8()?;
+
 		if discriminator != AccountDiscriminator::Plan.as_u8() {
 			return Err(SolanaError::InvalidDiscriminator(discriminator));
 		}
+
 		let owner = reader.read_address()?;
 		let bump = reader.read_u8()?;
 		let status = PlanStatus::try_from(reader.read_u8()?)?;
@@ -1220,13 +1254,17 @@ impl SubscriptionDelegationAccount {
 		if bytes.len() < SUBSCRIPTION_DELEGATION_LEN {
 			return Err(SolanaError::Truncated);
 		}
+
 		let mut reader = BinaryReader::new(bytes);
 		let header = DelegationHeader::decode_from(&mut reader)?;
+
 		if header.discriminator != AccountDiscriminator::SubscriptionDelegation.as_u8() {
 			return Err(SolanaError::InvalidDiscriminator(header.discriminator));
 		}
+
 		let terms = PlanTerms::decode_from(&mut reader)?;
 		let amount_pulled_in_period = reader.read_u64_le()?;
+
 		let current_period_start_ts = reader.read_i64_le()?;
 		let expires_at_ts = reader.read_i64_le()?;
 		Ok((
@@ -1244,12 +1282,14 @@ impl SubscriptionDelegationAccount {
 	/// Strictly decodes an exact 155-byte `SubscriptionDelegation` account.
 	pub fn decode(bytes: &[u8]) -> Result<Self, SolanaError> {
 		let (account, trailing) = Self::decode_prefix(bytes)?;
+
 		if !trailing.is_empty() {
 			return Err(SolanaError::UnexpectedLength {
 				expected: SUBSCRIPTION_DELEGATION_LEN,
 				actual: bytes.len(),
 			});
 		}
+
 		Ok(account)
 	}
 
@@ -1315,8 +1355,10 @@ impl SplTokenAccountSummary {
 		if bytes.len() < SPL_TOKEN_ACCOUNT_MIN_LEN {
 			return Err(SolanaError::Truncated);
 		}
+
 		if bytes.len() > SPL_TOKEN_ACCOUNT_MIN_LEN {
 			let account_type = bytes[TOKEN_2022_ACCOUNT_TYPE_OFFSET];
+
 			if account_type != TOKEN_2022_TOKEN_ACCOUNT_TYPE {
 				return Err(SolanaError::InvalidToken2022AccountType(account_type));
 			}
@@ -1328,12 +1370,15 @@ impl SplTokenAccountSummary {
 		let amount = reader.read_u64_le()?; // 64..72
 		let delegate_tag = reader.read_u32_le()?; // 72..76
 		let delegate_addr = reader.read_address()?; // 76..108
+
 		let delegate = match delegate_tag {
 			0 => None,
 			1 => Some(delegate_addr),
 			other => return Err(SolanaError::InvalidOptionTag(other)),
 		};
+
 		let state = SplTokenAccountState::try_from(reader.read_u8()?)?; // 108
+
 		let _is_native_tag = reader.read_u32_le()?; // 109..113
 		let _is_native = reader.read_u64_le()?; // 113..121
 		let delegated_amount = reader.read_u64_le()?; // 121..129
@@ -1355,11 +1400,14 @@ impl SplTokenAccountSummary {
 		out[0..32].copy_from_slice(self.mint.as_bytes());
 		out[32..64].copy_from_slice(self.owner.as_bytes());
 		out[64..72].copy_from_slice(&self.amount.to_le_bytes());
+
 		if let Some(delegate) = self.delegate {
 			out[72..76].copy_from_slice(&1u32.to_le_bytes());
 			out[76..108].copy_from_slice(delegate.as_bytes());
 		}
+
 		out[108] = self.state as u8;
+
 		out[121..129].copy_from_slice(&self.delegated_amount.to_le_bytes());
 		out
 	}
@@ -1503,6 +1551,7 @@ impl SubscribeData {
 		out[49..57].copy_from_slice(&self.expected_period_hours.to_le_bytes());
 		out[57..65].copy_from_slice(&self.expected_created_at.to_le_bytes());
 		out[65..73].copy_from_slice(&self.expected_subscription_authority_init_id.to_le_bytes());
+
 		out
 	}
 }
@@ -1547,9 +1596,11 @@ pub fn init_subscription_authority_ix(
 		SolanaAccountMeta::readonly(&system_program_id()),
 		SolanaAccountMeta::readonly(token_program),
 	];
+
 	if let Some(payer) = payer {
 		accounts.push(SolanaAccountMeta::writable_signer(&payer));
 	}
+
 	Ok(PreparedSolanaInstruction {
 		program_id: program_id.to_string(),
 		accounts,
@@ -1583,9 +1634,11 @@ pub fn subscribe_ix(
 		SolanaAccountMeta::readonly(&event_authority.address),
 		SolanaAccountMeta::readonly(program_id),
 	];
+
 	if let Some(payer) = payer {
 		accounts.push(SolanaAccountMeta::writable_signer(&payer));
 	}
+
 	let mut bytes = Vec::with_capacity(74);
 	bytes.push(IX_SUBSCRIBE);
 	bytes.extend_from_slice(&data.encode());
@@ -1764,6 +1817,7 @@ pub fn period_seconds(hours: u64) -> Result<i64, SolanaError> {
 	if hours == 0 {
 		return Err(SolanaError::InvalidPeriodLength);
 	}
+
 	let seconds = hours
 		.checked_mul(SECONDS_PER_HOUR)
 		.ok_or(SolanaError::ArithmeticOverflow)?;
@@ -1776,12 +1830,15 @@ pub fn validate_plan_end(end: i64, hours: u64, now: i64) -> Result<(), SolanaErr
 	if end == 0 {
 		return Ok(());
 	}
+
 	let earliest = now
 		.checked_add(period_seconds(hours)?)
 		.ok_or(SolanaError::ArithmeticOverflow)?;
+
 	if end < earliest {
 		return Err(SolanaError::InvalidEndTs);
 	}
+
 	Ok(())
 }
 
@@ -1795,12 +1852,15 @@ pub fn validate_fixed_transfer(
 	if amount == 0 {
 		return Err(SolanaError::InvalidAmount);
 	}
+
 	if is_expired(expiry, now) {
 		return Err(SolanaError::DelegationExpired);
 	}
+
 	if amount > remaining {
 		return Err(SolanaError::AmountExceedsLimit);
 	}
+
 	Ok(())
 }
 
@@ -1810,6 +1870,7 @@ pub fn check_plan_terms(snapshot: &PlanTerms, expected: &PlanTerms) -> Result<()
 	if snapshot != expected {
 		return Err(SolanaError::PlanTermsMismatch);
 	}
+
 	Ok(())
 }
 
@@ -1832,9 +1893,11 @@ impl RecurringAllowance {
 	fn checked_period(&self) -> Result<i64, SolanaError> {
 		let period =
 			i64::try_from(self.period_seconds).map_err(|_| SolanaError::InvalidPeriodLength)?;
+
 		if period == 0 {
 			return Err(SolanaError::InvalidPeriodLength);
 		}
+
 		Ok(period)
 	}
 
@@ -1845,6 +1908,7 @@ impl RecurringAllowance {
 		let elapsed_now = now
 			.checked_sub(self.period_start)
 			.ok_or(SolanaError::ArithmeticOverflow)?;
+
 		if elapsed_now < period {
 			return Ok(self);
 		}
@@ -1878,6 +1942,7 @@ impl RecurringAllowance {
 			self.period_start = next;
 			self.pulled = 0;
 		}
+
 		Ok(self)
 	}
 
@@ -1886,10 +1951,13 @@ impl RecurringAllowance {
 		if amount == 0 {
 			return Err(SolanaError::InvalidAmount);
 		}
+
 		if is_expired(self.expiry, now) {
 			return Err(SolanaError::DelegationExpired);
 		}
+
 		let _period = self.checked_period()?;
+
 		if now < self.period_start {
 			return Err(SolanaError::DelegationNotStarted);
 		}
@@ -1899,9 +1967,11 @@ impl RecurringAllowance {
 			.amount_per_period
 			.checked_sub(proposed.pulled)
 			.ok_or(SolanaError::ArithmeticUnderflow)?;
+
 		if amount > available {
 			return Err(SolanaError::AmountExceedsPeriodLimit);
 		}
+
 		proposed.pulled = proposed
 			.pulled
 			.checked_add(amount)
@@ -1920,6 +1990,7 @@ impl RecurringAllowance {
 				.ok_or(SolanaError::ArithmeticOverflow)?
 				/ period
 		};
+
 		let next_boundary = periods_elapsed
 			.checked_add(1)
 			.and_then(|count| count.checked_mul(period))
@@ -1943,10 +2014,12 @@ pub fn encode_short_u16(mut value: u16, out: &mut Vec<u8>) {
 	loop {
 		let mut byte = (value & 0x7f) as u8;
 		value >>= 7;
+
 		if value == 0 {
 			out.push(byte);
 			break;
 		}
+
 		byte |= 0x80;
 		out.push(byte);
 	}
@@ -1956,16 +2029,21 @@ pub fn encode_short_u16(mut value: u16, out: &mut Vec<u8>) {
 /// returning `(value, bytes_consumed)`.
 pub fn decode_short_u16(bytes: &[u8]) -> Result<(u16, usize), SolanaError> {
 	let mut value = 0u32;
+
 	for (index, &byte) in bytes.iter().take(3).enumerate() {
 		let low = u32::from(byte & 0x7f);
+
 		if index == 2 && (byte & 0x80 != 0 || low > 3) {
 			return Err(SolanaError::InvalidMessageHeader);
 		}
+
 		value |= low << (index * 7);
+
 		if byte & 0x80 == 0 {
 			return Ok((value as u16, index + 1));
 		}
 	}
+
 	Err(SolanaError::Truncated)
 }
 
@@ -1992,13 +2070,17 @@ fn parse_instructions(
 	instructions: &[PreparedSolanaInstruction],
 ) -> Result<Vec<ParsedInstruction>, SolanaError> {
 	let mut parsed = Vec::with_capacity(instructions.len());
+
 	for ix in instructions {
 		let program_id = SolanaAddress::parse(&ix.program_id)?;
 		let data = ix.data_bytes()?;
+
 		if u16::try_from(data.len()).is_err() || u16::try_from(ix.accounts.len()).is_err() {
 			return Err(SolanaError::InstructionLimitExceeded);
 		}
+
 		let mut accounts = Vec::with_capacity(ix.accounts.len());
+
 		for meta in &ix.accounts {
 			accounts.push((
 				SolanaAddress::parse(&meta.pubkey)?,
@@ -2006,12 +2088,14 @@ fn parse_instructions(
 				meta.is_writable,
 			));
 		}
+
 		parsed.push(ParsedInstruction {
 			program_id,
 			accounts,
 			data,
 		});
 	}
+
 	Ok(parsed)
 }
 
@@ -2028,17 +2112,21 @@ pub fn compile_legacy_message(
 ) -> Result<CompiledLegacyMessage, SolanaError> {
 	let blockhash =
 		base58::decode_exact::<32>(recent_blockhash).ok_or(SolanaError::InvalidBlockhash)?;
+
 	if u16::try_from(instructions.len()).is_err() {
 		return Err(SolanaError::InstructionLimitExceeded);
 	}
+
 	let parsed = parse_instructions(instructions)?;
 
 	// Merge account privileges across all instructions; `payer` is always a
 	// writable signer placed at index 0.
 	let mut flags: BTreeMap<SolanaAddress, (bool, bool)> = BTreeMap::new();
 	flags.insert(*payer, (true, true));
+
 	for ix in &parsed {
 		flags.entry(ix.program_id).or_insert((false, false));
+
 		for &(address, is_signer, is_writable) in &ix.accounts {
 			let entry = flags.entry(address).or_insert((false, false));
 			entry.0 |= is_signer;
@@ -2055,6 +2143,7 @@ pub fn compile_legacy_message(
 		if address == *payer {
 			continue;
 		}
+
 		match (is_signer, is_writable) {
 			(true, true) => writable_signers.push(address),
 			(true, false) => readonly_signers.push(address),
@@ -2068,6 +2157,7 @@ pub fn compile_legacy_message(
 		+ writable_unsigned.len()
 		+ readonly_unsigned.len();
 	let num_required_signatures = writable_signers.len() + readonly_signers.len();
+
 	if total_keys > MAX_LEGACY_ACCOUNT_KEYS
 		|| num_required_signatures > usize::from(u8::MAX)
 		|| readonly_signers.len() > usize::from(u8::MAX)
@@ -2101,6 +2191,7 @@ pub fn compile_legacy_message(
 
 	// Account keys
 	encode_short_u16(account_keys.len() as u16, &mut message_bytes);
+
 	for key in &account_keys {
 		message_bytes.extend_from_slice(key.as_bytes());
 	}
@@ -2110,12 +2201,15 @@ pub fn compile_legacy_message(
 
 	// Compiled instructions
 	encode_short_u16(parsed.len() as u16, &mut message_bytes);
+
 	for ix in &parsed {
 		message_bytes.push(index_of[&ix.program_id]);
 		encode_short_u16(ix.accounts.len() as u16, &mut message_bytes);
+
 		for (addr, ..) in &ix.accounts {
 			message_bytes.push(index_of[addr]);
 		}
+
 		encode_short_u16(ix.data.len() as u16, &mut message_bytes);
 		message_bytes.extend_from_slice(&ix.data);
 	}
@@ -2136,21 +2230,27 @@ pub fn assemble_legacy_transaction(
 	let required = *message_bytes
 		.first()
 		.ok_or(SolanaError::InvalidMessageHeader)?;
+
 	if required == 0 {
 		return Err(SolanaError::InvalidMessageHeader);
 	}
+
 	let expected = usize::from(required);
+
 	if signatures.len() != expected {
 		return Err(SolanaError::InvalidSignatureCount {
 			expected,
 			actual: signatures.len(),
 		});
 	}
+
 	let mut out = Vec::with_capacity(3 + signatures.len() * 64 + message_bytes.len());
 	encode_short_u16(signatures.len() as u16, &mut out);
+
 	for sig in signatures {
 		out.extend_from_slice(sig);
 	}
+
 	out.extend_from_slice(message_bytes);
 	Ok(out)
 }
@@ -2347,15 +2447,18 @@ mod tests {
 			// Cross-verify 2,000 deterministic SHA-256 outputs against
 			// `ed25519-dalek`.
 			let mut on_count = 0usize;
+
 			for i in 0u32..2_000 {
 				let digest: [u8; 32] = Sha256::digest(i.to_le_bytes()).into();
 				let ours = is_on_curve(&digest);
 				let dalek = ed25519_dalek::VerifyingKey::from_bytes(&digest).is_ok();
 				assert_eq!(ours, dalek, "mismatch at vector {i}");
+
 				if ours {
 					on_count += 1;
 				}
 			}
+
 			// Roughly half of random 256-bit strings decompress to curve
 			// points.
 			assert!(
@@ -2478,6 +2581,7 @@ mod tests {
 			SubscriptionAuthorityAccount::decode(&auth_bytes).unwrap(),
 			auth
 		);
+
 		assert_eq!(
 			identify_account(&auth_bytes).unwrap(),
 			AccountDiscriminator::SubscriptionAuthority
@@ -2517,6 +2621,7 @@ mod tests {
 		assert_eq!(plan_bytes.len(), PLAN_ACCOUNT_LEN);
 		assert_eq!(plan.encode().unwrap(), plan_bytes);
 		assert_eq!(PlanAccount::decode(&plan_bytes).unwrap(), plan);
+
 		assert_eq!(
 			identify_account(&plan_bytes).unwrap(),
 			AccountDiscriminator::Plan
@@ -3029,6 +3134,7 @@ mod tests {
 			assert_eq!(msg.signer_pubkeys, vec![real_payer, real_sub]);
 			// real_sub is a readonly signer -> header byte 1 == 1
 			assert_eq!(msg.message_bytes[0], 2);
+
 			assert_eq!(msg.message_bytes[1], 1);
 
 			let sig1 = payer_key.sign(&msg.message_bytes).to_bytes();
@@ -3041,6 +3147,7 @@ mod tests {
 			assert_eq!(wire[0], 2);
 			assert_eq!(&wire[1..65], &sig1);
 			assert_eq!(&wire[65..129], &sig2);
+
 			assert_eq!(&wire[129..], msg.message_bytes.as_slice());
 
 			// Verify both signatures strictly against the message slice inside

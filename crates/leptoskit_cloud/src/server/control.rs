@@ -279,6 +279,7 @@ impl Control {
 		check_registry(&config.registry)?;
 		check_catalogue(config.catalogue.as_ref(), config.allow_unpriced)?;
 		check_trial(config.trial.as_ref(), config.catalogue.as_ref())?;
+
 		check_payments(config.payments.as_ref(), config.catalogue.as_ref())?;
 		check_solana_payments(config.solana_payments.as_ref(), config.catalogue.as_ref())?;
 		let store = ObjectStore::new(&config.storage, &origin)
@@ -516,6 +517,7 @@ fn users(
 		Some(apps) => Arc::clone(apps),
 		None => Arc::new(super::users::AppRoutesOverHttps::new().map_err(ControlError::Config)?),
 	};
+
 	Ok(super::users::Users::new(
 		CloudIdentify::new(auth.clone(), services.clone(), cli_client_id),
 		services.clone(),
@@ -552,6 +554,7 @@ fn check_catalogue(
 			 on"
 		)));
 	}
+
 	Ok(())
 }
 
@@ -692,6 +695,7 @@ fn check_solana_payments(
 				.to_owned(),
 		));
 	};
+
 	if solana.cluster.is_empty()
 		|| solana.cluster.len() > 64
 		|| !solana.cluster.bytes().all(|byte| byte.is_ascii_graphic())
@@ -701,6 +705,7 @@ fn check_solana_payments(
 				.to_owned(),
 		));
 	}
+
 	if solana.plans.is_empty() {
 		return Err(ControlError::Config(
 			"Solana payment needs at least one configured plan".to_owned(),
@@ -717,29 +722,34 @@ fn check_solana_payments(
 				 for money"
 			)));
 		};
+
 		if sold.monthly.is_none() || sold.spend_cap.is_none() {
 			return Err(ControlError::Config(format!(
 				"Solana payment has a plan for `{plan}`, which the catalogue gives no `monthly` \
 				 price or no `spend_cap`: a plan sold here needs both"
 			)));
 		}
+
 		if spec.amount == 0 || spec.period_hours == 0 {
 			return Err(ControlError::Config(format!(
 				"Solana payment plan `{plan}` must have positive amount and period_hours"
 			)));
 		}
+
 		let derived = crate::solana::find_plan(&solana.program_id, &solana.merchant, spec.plan_id)
 			.ok_or_else(|| {
 				ControlError::Config(format!(
 					"Solana payment plan `{plan}` could not derive a canonical Plan PDA"
 				))
 			})?;
+
 		if derived.address != spec.plan_pda {
 			return Err(ControlError::Config(format!(
 				"Solana payment plan `{plan}` has a Plan PDA that doesn't match its merchant and \
 				 plan_id"
 			)));
 		}
+
 		if !plan_ids.insert(spec.plan_id) || !plan_pdas.insert(spec.plan_pda) {
 			return Err(ControlError::Config(
 				"two Solana payment plans share one on-chain plan_id or Plan PDA: each plan needs \
@@ -1007,6 +1017,7 @@ fn dev_routes(dev: &DevMode) -> Router {
 								leptoskit_email::escape::escape_attr(html),
 							);
 						}
+
 						let _ = write!(
 							page,
 							"<details><summary>Plain-text \
@@ -1014,6 +1025,7 @@ fn dev_routes(dev: &DevMode) -> Router {
 							leptoskit_email::escape::escape_html(&mail.text),
 						);
 					}
+
 					leptoskit_axum::axum::response::Html(page)
 				}
 			}),

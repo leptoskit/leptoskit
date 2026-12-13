@@ -179,10 +179,12 @@ impl SignIn {
 			Some(Some(_)) if state.return_to.get().is_some() => {
 				root.child(state.continue_card()).children(footer())
 			}
+
 			Some(Some(_)) => match &self.signed_in {
 				Some(render) => root.child(render()),
 				None => root.child(state.signed_in_card()).children(footer()),
 			},
+
 			Some(None) => {
 				let redirect_to = state.provider_return(self.redirect_to.as_deref());
 				root.child(state.card(redirect_to.as_ref()))
@@ -329,6 +331,7 @@ impl SignInState {
 		// A provider sign-in that came back says how it ended, in the page's
 		// query in the browser.
 		show_outcome(outcome, second, provider_outcome());
+
 		let return_to = RwSignal::new(None::<String>);
 		let going = RwSignal::new(false);
 		// Once someone signs in here, go where the page was opened to go:
@@ -350,6 +353,7 @@ impl SignInState {
 					going.set(go_to(&path).is_ok());
 					false
 				}
+
 				_ => seen,
 			}
 		});
@@ -366,6 +370,7 @@ impl SignInState {
 					offered.set(true);
 					passkey.mutate(PasskeyMode::Autofill);
 				}
+
 				Some(Some(_)) => offered.set(false),
 				_ => {}
 			}
@@ -511,11 +516,14 @@ impl SignInState {
 	fn step(&self) -> Step {
 		match (self.second.get(), self.sent_to.get(), self.outcome.get()) {
 			(Some(prompt), ..) => Step::Second(prompt),
+
 			(None, Some(email), _) if self.resetting.get() => Step::Reset(email),
 			(None, Some(email), _) => Step::Code(email),
 			(None, None, Some(ProviderOutcome::EmailInUse)) => Step::EmailInUse,
+
 			(None, None, _) => match self.sso_route.get() {
 				Some(route) => Step::Sso(route),
+
 				None if self.using_password.get() && self.passwords().is_some() => Step::Password,
 				None => Step::Email,
 			},
@@ -697,6 +705,7 @@ impl SignInState {
 		self.problem.set(None);
 		self.outcome.set(None);
 		self.wait.stop();
+
 		self.send.reset();
 		self.verify.reset();
 		self.finish.reset();

@@ -581,6 +581,7 @@ fn edit_field(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 			if format.is_some_and(|format| !takes(format, ch) || chars.len() >= format.len()) {
 				return Vec::new();
 			}
+
 			chars.insert(caret, ch);
 			caret += 1;
 			true
@@ -602,6 +603,7 @@ fn edit_field(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 			if max_length.is_some_and(|max| chars.len() >= max) {
 				return Vec::new();
 			}
+
 			chars.insert(caret, '\n');
 			caret += 1;
 			true
@@ -669,6 +671,7 @@ fn line_caret(chars: &[char], caret: usize, code: KeyCode) -> usize {
 	match code {
 		KeyCode::Home => start,
 		KeyCode::End => end,
+
 		KeyCode::Up if start == 0 => 0,
 		KeyCode::Up => {
 			let previous = chars[..start - 1]
@@ -678,6 +681,7 @@ fn line_caret(chars: &[char], caret: usize, code: KeyCode) -> usize {
 
 			(previous + column).min(start - 1)
 		}
+
 		KeyCode::Down if end == chars.len() => chars.len(),
 		KeyCode::Down => {
 			let next_end = chars[end + 1..]
@@ -898,11 +902,13 @@ fn select_key(backend: &TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 	if key.ctrl || key.alt {
 		return Vec::new();
 	}
+
 	let delta = match key.code {
 		KeyCode::Down | KeyCode::Right | KeyCode::Enter | KeyCode::Char(' ') => 1,
 		KeyCode::Up | KeyCode::Left => -1,
 		_ => return Vec::new(),
 	};
+
 	let Some(node) = backend.node(id) else {
 		return Vec::new();
 	};
@@ -923,10 +929,13 @@ fn select_step(node: &crate::backend::Node, delta: isize) -> Option<String> {
 		.filter(|opt| !opt.disabled)
 		.map(|opt| opt.value.as_str())
 		.collect();
+
 	if enabled.is_empty() {
 		return None;
 	}
+
 	let current = node.props.value.as_deref().unwrap_or_default();
+
 	let next_index = match enabled.iter().position(|val| *val == current) {
 		Some(idx) => {
 			let len = enabled.len() as isize;
@@ -934,6 +943,7 @@ fn select_step(node: &crate::backend::Node, delta: isize) -> Option<String> {
 		}
 		None => 0,
 	};
+
 	Some(enabled[next_index].to_owned())
 }
 
@@ -958,9 +968,11 @@ fn number_key(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 			.unwrap_or(0.0);
 		let delta = if key.code == KeyCode::Up { step } else { -step };
 		let mut next = current + delta;
+
 		if let Some(min) = node.props.numeric_min().and_then(|s| s.parse::<f64>().ok()) {
 			next = next.max(min);
 		}
+
 		if let Some(max) = node.props.numeric_max().and_then(|s| s.parse::<f64>().ok()) {
 			next = next.min(max);
 		}
@@ -974,6 +986,7 @@ fn number_key(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 			event: NativeEvent::Change { value: formatted },
 		}];
 	}
+
 	edit_field(backend, id, key)
 }
 
@@ -985,11 +998,13 @@ fn color_key(backend: &TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 	if key.ctrl || key.alt {
 		return Vec::new();
 	}
+
 	let delta = match key.code {
 		KeyCode::Right | KeyCode::Down | KeyCode::Enter | KeyCode::Char(' ') => 1,
 		KeyCode::Left | KeyCode::Up => -1,
 		_ => return Vec::new(),
 	};
+
 	let Some(node) = backend.node(id) else {
 		return Vec::new();
 	};
@@ -1008,6 +1023,7 @@ fn color_step(node: &crate::backend::Node, delta: isize) -> String {
 		.as_deref()
 		.unwrap_or(TUI_COLORS[0])
 		.to_ascii_lowercase();
+
 	let next_index = match TUI_COLORS.iter().position(|c| *c == current) {
 		Some(idx) => {
 			let len = TUI_COLORS.len() as isize;
@@ -1015,5 +1031,6 @@ fn color_step(node: &crate::backend::Node, delta: isize) -> String {
 		}
 		None => 0,
 	};
+
 	TUI_COLORS[next_index].to_owned()
 }

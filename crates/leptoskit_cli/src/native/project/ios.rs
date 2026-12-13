@@ -100,6 +100,7 @@ pub(super) fn generate(
 	}
 
 	let launch_assets = launch.as_ref().is_some_and(crate::launch::Launch::for_ios);
+
 	if icon || launch_assets {
 		writeln!(
 			objects,
@@ -579,11 +580,14 @@ fn versioned_info_plist(
 	orientation: Option<leptoskit_config::NativeOrientation>,
 ) -> Result<std::path::PathBuf> {
 	let owned = super::super::host_dir(root, Target::Ios).join("Info.plist");
+
 	let mut plist = match plist::Value::from_file(&owned) {
 		Ok(plist) => plist,
+
 		Err(_) if orientation.is_none() => return Ok(owned),
 		Err(error) => return Err(error).with_context(|| format!("read {}", owned.display())),
 	};
+
 	let dictionary = plist
 		.as_dictionary_mut()
 		.with_context(|| format!("{} must contain a dictionary", owned.display()))?;
@@ -605,6 +609,7 @@ fn versioned_info_plist(
 	if let Some(screen) = launch_screen {
 		dictionary.insert("UILaunchScreen".into(), screen.into());
 	}
+
 	if let Some(leptoskit_config::NativeOrientation::Portrait) = orientation {
 		set_portrait_orientation(dictionary);
 	}
@@ -1321,6 +1326,7 @@ mod tests {
 			background: Some("#0b0c10".into()),
 			..leptoskit_config::LaunchScreen::default()
 		});
+
 		super::generate(root, &config, &registry).unwrap();
 		let project =
 			std::fs::read_to_string(root.join(".leptoskit/ios/Host.xcodeproj/project.pbxproj"))
@@ -1368,6 +1374,7 @@ mod tests {
 			super::id(super::FONTS_BUILD),
 			super::id(super::THEME_BUILD)
 		)));
+
 		// Without app.icon, the launch screen's colour still needs the catalog,
 		// but no AppIcon set.
 		assert!(project.contains("folder.assetcatalog"));
@@ -1483,6 +1490,7 @@ mod tests {
 	fn generated_app_swift_typechecks_with_and_without_the_plugin_modules() {
 		let Some(sdk) = simulator_sdk() else {
 			eprintln!("skipped: no iOS simulator SDK on this machine");
+
 			return;
 		};
 
@@ -1508,6 +1516,7 @@ mod tests {
 		};
 		let packages = root.join(".leptoskit/ios/packages");
 		let app = root.join("hosts/ios/App.swift");
+
 		let registrant = root.join(".leptoskit/ios/GeneratedPlugins.swift");
 		let sources = app_sources(&bridge);
 
@@ -1588,6 +1597,7 @@ mod tests {
 			format!("--build-path={}", bridge_build.display()),
 		]);
 		let bridge_modules = modules(&bridge_build, "LeptosKitBridge");
+
 		for module in ["LeptosKitNotifications", "LeptosKitBackground"] {
 			assert!(
 				!bridge_modules
@@ -1595,6 +1605,7 @@ mod tests {
 					.exists()
 			);
 		}
+
 		typecheck(&sdk, &bridge_modules, &bridge, &sources, &[app, registrant]);
 	}
 
@@ -1603,17 +1614,22 @@ mod tests {
 		if !cfg!(target_os = "macos") {
 			return None;
 		}
+
 		let output = std::process::Command::new("xcrun")
 			.args(["--sdk", "iphonesimulator", "--show-sdk-path"])
 			.output()
 			.ok()?;
+
 		if !output.status.success() {
 			return None;
 		}
+
 		let path = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+
 		if path.is_empty() {
 			return None;
 		}
+
 		Some(PathBuf::from(path))
 	}
 
@@ -1648,12 +1664,14 @@ mod tests {
 	fn modules(build: &Path, module: &str) -> PathBuf {
 		let named = format!("{module}.swiftmodule");
 		let mut fallback = None;
+
 		for entry in walkdir::WalkDir::new(build)
 			.into_iter()
 			.filter_map(Result::ok)
 			.filter(|entry| entry.file_name().to_string_lossy() == named)
 		{
 			let parent = entry.path().parent().unwrap().to_path_buf();
+
 			if parent
 				.ancestors()
 				.any(|ancestor| ancestor.file_name().is_some_and(|name| name == "Products"))

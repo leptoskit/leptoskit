@@ -11,6 +11,7 @@ mod external;
 mod operator;
 pub(crate) mod ship;
 mod stores;
+
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -490,6 +491,7 @@ impl Context {
 		} else {
 			leptoskit_config::cloud::CloudConfig::default()
 		};
+
 		let environment_url = std::env::var("LEPTOSKIT_CLOUD_URL").ok();
 		let explicit = args.url.as_deref().or(environment_url.as_deref());
 		let url = resolve_url(
@@ -610,21 +612,28 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 	if let CloudCommand::External(argv) = &args.command {
 		return external::run_external(args, argv);
 	}
+
 	let context = Context::load(args)?;
 	let result = execute(args, &context)?;
+
 	if args.json {
 		anstream::println!("{}", serde_json::to_string_pretty(&result)?);
+
 		return Ok(());
 	}
+
 	if matches!(args.command, CloudCommand::Logout) {
 		crate::ui::success("Local cloud credentials removed.");
+
 		if result["revoked"] == false {
 			crate::ui::warning(
 				"The cloud could not revoke this session. It may still be live on the server.",
 			);
 		}
+
 		return Ok(());
 	}
+
 	anstream::println!("{}", format_human(&args.command, &result));
 	Ok(())
 }
@@ -652,18 +661,21 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 
 fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 	let client = &context.client;
+
 	let requirement = match &args.command {
 		CloudCommand::Invite { .. } | CloudCommand::Waitlist { .. } => Requirement::Person,
 		CloudCommand::Operator { .. } => Requirement::Operator,
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
 		CloudCommand::Users { command } => Requirement::Project(users::permission(command)),
+
 		CloudCommand::Billing { command } => match command {
 			billing::BillingCommand::Status => Requirement::Organization(Permission::ViewBilling),
 			billing::BillingCommand::Solana { .. } => {
 				Requirement::Organization(Permission::ManageCryptoBilling)
 			}
 		},
+
 		CloudCommand::Org { command } => match command {
 			OrgCommand::List => Requirement::SignedIn,
 			OrgCommand::Create { .. } => Requirement::Person,
@@ -671,8 +683,10 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			OrgCommand::Members { .. } => Requirement::Organization(Permission::ViewOrganization),
 			_ => Requirement::Organization(Permission::ManageMembers),
 		},
+
 		_ => Requirement::SignedIn,
 	};
+
 	let person_only = match requirement {
 		Requirement::Person | Requirement::Operator => true,
 		Requirement::Organization(permission) | Requirement::Project(permission) => {
@@ -680,10 +694,12 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		}
 		_ => false,
 	};
+
 	ensure!(
 		!person_only || !client.uses_api_token(),
 		"This needs `lk cloud login`. Unset LEPTOSKIT_CLOUD_TOKEN first."
 	);
+
 	match &args.command {
 		CloudCommand::Launch {
 			name,
@@ -771,6 +787,7 @@ fn sign_in(args: &CloudArgs, client: &Client, fresh: bool, no_browser: bool) -> 
 		if !no_browser && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
 			open_browser(&verification.url);
 		}
+
 		Ok(())
 	})
 }
@@ -783,6 +800,7 @@ fn open_browser(url: &str) {
 	} else {
 		"xdg-open"
 	};
+
 	match std::process::Command::new(program).arg(url).status() {
 		Ok(status) if status.success() => {}
 		_ => crate::ui::warning("Could not open a browser. Open the URL above manually."),
@@ -889,6 +907,7 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 fn project(command: &ProjectCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
 	let organization = context.organization(args)?;
 	let client = &context.client;
+
 	match command {
 		ProjectCommand::List => value(client.projects(projects::Projects { organization })?),
 		ProjectCommand::Create { name, region } => {
@@ -923,6 +942,7 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 	let organization = context.organization(args)?;
 	let project = context.project(args)?;
 	let client = &context.client;
+
 	match command {
 		EnvCommand::List => value(client.environments(projects::Environments {
 			organization,
@@ -964,6 +984,7 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 			if let Some(sleep) = sleep {
 				scale.app.sleep = *sleep;
 			}
+
 			scale.check().map_err(anyhow::Error::msg)?;
 			value(client.update_environment(projects::UpdateEnvironment {
 				organization,
@@ -1009,6 +1030,7 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 fn token(command: &TokenCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
 	let organization = context.organization(args)?;
 	let client = &context.client;
+
 	match command {
 		TokenCommand::List => value(client.tokens(tokens::Tokens { organization })?),
 		TokenCommand::Create {
@@ -1094,6 +1116,7 @@ fn write_link(
 		"This project is linked to a different cloud project. Use --force to replace the link."
 	);
 	set_link_value(&mut document, "project", project);
+
 	if personal {
 		document["cloud"]
 			.as_table_mut()
@@ -1102,6 +1125,7 @@ fn write_link(
 	} else {
 		set_link_value(&mut document, "organization", organization);
 	}
+
 	if url == DEFAULT_URL {
 		document["cloud"]
 			.as_table_mut()
@@ -1110,6 +1134,7 @@ fn write_link(
 	} else {
 		set_link_value(&mut document, "url", url);
 	}
+
 	std::fs::write(file, document.to_string())?;
 	Ok(())
 }
@@ -1121,9 +1146,11 @@ fn set_link_value(document: &mut toml_edit::DocumentMut, key: &str, value: &str)
 		.and_then(toml_edit::Item::as_value)
 		.map(|value| value.decor().clone());
 	let mut replacement = toml_edit::Value::from(value);
+
 	if let Some(decor) = decor {
 		*replacement.decor_mut() = decor;
 	}
+
 	document["cloud"][key] = toml_edit::Item::Value(replacement);
 }
 
@@ -1172,6 +1199,7 @@ fn rename_text(old: &str, result: &Value) -> String {
 fn human(value: &Value) -> String {
 	match value {
 		Value::Null => "Done.".into(),
+
 		Value::Array(values) if values.is_empty() => "None.".into(),
 		Value::Array(values) => values.iter().map(human).collect::<Vec<_>>().join("\n\n"),
 		Value::Object(fields) => fields

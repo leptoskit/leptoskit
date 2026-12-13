@@ -267,6 +267,7 @@ impl ObjectStore {
 			StorageConfig::S3(s3) => Inner::S3(Box::new(S3Store::new(s3)?)),
 			StorageConfig::Local { directory } => Inner::Local(LocalStore::new(directory, origin)?),
 		};
+
 		Ok(Self {
 			inner: Arc::new(inner),
 		})
@@ -519,6 +520,7 @@ impl S3Store {
 		} else {
 			rusty_s3::UrlStyle::VirtualHost
 		};
+
 		let bucket = |name: &str| {
 			rusty_s3::Bucket::new(
 				config.endpoint.clone(),
@@ -569,6 +571,7 @@ impl S3Store {
 			.headers_mut()
 			.insert("content-length", size.to_string());
 		let mut headers = BTreeMap::from([("content-length".to_owned(), size.to_string())]);
+
 		if self.checksum_headers {
 			let checksum = checksum_header(digest);
 			action
@@ -576,6 +579,7 @@ impl S3Store {
 				.insert("x-amz-checksum-sha256", checksum.clone());
 			headers.insert("x-amz-checksum-sha256".to_owned(), checksum);
 		}
+
 		Presigned {
 			url: action.sign(ttl).to_string(),
 			headers,
@@ -627,6 +631,7 @@ impl S3Store {
 
 		match response.status().as_u16() {
 			404 => return Ok(Verification::Missing),
+
 			status if !(200..300).contains(&status) => {
 				return Err(StoreError::Status {
 					method: "HEAD",
@@ -634,6 +639,7 @@ impl S3Store {
 					status,
 				});
 			}
+
 			_ => {}
 		}
 
@@ -696,6 +702,7 @@ impl S3Store {
 
 		match response.status().as_u16() {
 			404 => return Ok(Verification::Missing),
+
 			status if !(200..300).contains(&status) => {
 				return Err(StoreError::Status {
 					method: "GET",
@@ -703,6 +710,7 @@ impl S3Store {
 					status,
 				});
 			}
+
 			_ => {}
 		}
 
@@ -775,6 +783,7 @@ impl S3Store {
 
 		match response.status().as_u16() {
 			404 => return Ok(None),
+
 			status if !(200..300).contains(&status) => {
 				return Err(StoreError::Status {
 					method: "GET",
@@ -782,6 +791,7 @@ impl S3Store {
 					status,
 				});
 			}
+
 			_ => {}
 		}
 
@@ -892,11 +902,13 @@ impl LocalStore {
 	) -> Result<Verification, StoreError> {
 		let mut file = match tokio::fs::File::open(self.path(bucket, key)).await {
 			Ok(file) => file,
+
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
 				return Ok(Verification::Missing);
 			}
 			Err(error) => return Err(StoreError::Io(format!("can't open {key}: {error}"))),
 		};
+
 		let mut hasher = sha2::Sha256::new();
 		let mut total: u64 = 0;
 		let mut buffer = vec![0_u8; 64 * 1024];
@@ -949,7 +961,9 @@ impl LocalStore {
 			Ok(bytes) if bytes.len() > MAX_SMALL_OBJECT => {
 				Err(StoreError::Io(format!("{key} is too large to read")))
 			}
+
 			Ok(bytes) => Ok(Some(bytes)),
+
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
 			Err(error) => Err(StoreError::Io(format!("can't read {key}: {error}"))),
 		}
@@ -958,6 +972,7 @@ impl LocalStore {
 	async fn delete(&self, bucket: Bucket, key: &str) -> Result<(), StoreError> {
 		match tokio::fs::remove_file(self.path(bucket, key)).await {
 			Ok(()) => Ok(()),
+
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
 			Err(error) => Err(StoreError::Io(format!("can't delete {key}: {error}"))),
 		}
@@ -1043,6 +1058,7 @@ async fn local_get(
 		Ok(bucket) => bucket,
 		Err((status, message)) => return refusal(status, message),
 	};
+
 	let Some(local) = store.local() else {
 		return refusal(StatusCode::NOT_FOUND, "not found");
 	};
@@ -1089,6 +1105,7 @@ async fn local_put(
 		Ok(bucket) => bucket,
 		Err((status, message)) => return refusal(status, message),
 	};
+
 	let (Some(local), Some(size), Some(digest)) = (
 		store.local(),
 		query.size,
@@ -1294,10 +1311,12 @@ mod tests {
 
 					response
 				}
+
 				Method::GET => match objects.get(&path) {
 					Some((bytes, _)) => bytes.clone().into_response(),
 					None => StatusCode::NOT_FOUND.into_response(),
 				},
+
 				Method::DELETE => {
 					objects.remove(&path);
 					StatusCode::NO_CONTENT.into_response()
@@ -1368,6 +1387,7 @@ mod tests {
 				Duration::from_mins(15),
 			)
 			.unwrap();
+
 		let url = url::Url::parse(&presigned.url).unwrap();
 		let signed: String = url
 			.query_pairs()
@@ -1520,6 +1540,7 @@ mod tests {
 		let error = store.put(Bucket::Logs, &key, Vec::new()).await.unwrap_err();
 		let message = leptoskit_rpc::Error::from(error).to_string();
 		assert!(message.contains("storage_unavailable"), "{message}");
+
 		assert!(!message.contains("X-Amz"), "{message}");
 		assert!(!message.contains("wJalrXUtnFEMI"), "{message}");
 	}

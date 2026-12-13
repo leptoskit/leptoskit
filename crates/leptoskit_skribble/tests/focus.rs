@@ -165,10 +165,12 @@ fn nodes(tester: &WidgetTester) -> Vec<NodeId> {
 	let surface = tester.surface();
 	let mut found = Vec::new();
 	let mut pending: Vec<_> = surface.root().into_iter().collect();
+
 	while let Some(id) = pending.pop() {
 		found.push(id);
 		pending.extend(surface.children(id).iter().rev().copied());
 	}
+
 	found
 }
 
@@ -202,15 +204,19 @@ fn indicator_of(tester: &WidgetTester, control: NodeId) -> NodeId {
 	let surface = tester.surface();
 	let is_indicator = |id: NodeId| surface.props(id).focus_indicator().is_some();
 	let mut inside = vec![control];
+
 	while let Some(id) = inside.pop() {
 		if id != control && is_indicator(id) {
 			return id;
 		}
+
 		inside.extend(surface.children(id).iter().copied());
 	}
+
 	let frame = surface
 		.parent(control)
 		.expect("a text field sits in a frame");
+
 	surface
 		.children(frame)
 		.iter()
@@ -235,8 +241,10 @@ fn pen_strokes(tester: &WidgetTester, indicator: NodeId) -> Vec<(String, f32, bo
 	let pen = ink::color(FOCUS.light);
 	let mut found = Vec::new();
 	let mut pending = surface.children(indicator).to_vec();
+
 	while let Some(id) = pending.pop() {
 		let in_pen = surface.props(id).color == Some(pen);
+
 		if let Some(drawing) = surface.props(id).drawing.as_ref() {
 			for path in drawing.paths() {
 				if let Some(stroke) = path.stroke_style() {
@@ -244,8 +252,10 @@ fn pen_strokes(tester: &WidgetTester, indicator: NodeId) -> Vec<(String, f32, bo
 				}
 			}
 		}
+
 		pending.extend(surface.children(id).iter().copied());
 	}
+
 	found
 }
 
@@ -254,15 +264,19 @@ fn drawn_paths(tester: &WidgetTester, root: NodeId) -> Vec<String> {
 	let surface = tester.surface();
 	let mut found = Vec::new();
 	let mut pending = vec![root];
+
 	while let Some(id) = pending.pop() {
 		if surface.props(id).focus_indicator().is_some() {
 			continue;
 		}
+
 		if let Some(drawing) = surface.props(id).drawing.as_ref() {
 			found.extend(drawing.paths().iter().map(|path| path.data().to_string()));
 		}
+
 		pending.extend(surface.children(id).iter().copied());
 	}
+
 	found
 }
 
@@ -272,12 +286,15 @@ fn in_pen(tester: &WidgetTester, indicator: NodeId) -> bool {
 	let surface = tester.surface();
 	let pen = ink::color(FOCUS.light);
 	let mut pending = surface.children(indicator).to_vec();
+
 	while let Some(id) = pending.pop() {
 		if surface.kind(id) == NativeKind::Vector && surface.props(id).color == Some(pen) {
 			return true;
 		}
+
 		pending.extend(surface.children(id).iter().copied());
 	}
+
 	false
 }
 
@@ -323,6 +340,7 @@ fn every_focusable_control_turns_the_host_ring_off_and_has_a_drawn_one() {
 #[test]
 fn focus_redraws_the_outline_heavier_in_the_focus_pen_and_blur_removes_it() {
 	let heavier = focus_width(Theme::SKRIBBLE.stroke_width);
+
 	for control in controls() {
 		with_screen(control.screen, |tester| {
 			for id in focusables(tester) {
@@ -342,6 +360,7 @@ fn focus_redraws_the_outline_heavier_in_the_focus_pen_and_blur_removes_it() {
 					assert_eq!(band, path, "{}: the band follows the outline", control.name);
 					assert!(*band_width > heavier, "{}", control.name);
 				}
+
 				// The same hand-drawn path as the control's own border, not a
 				// new shape around it.
 				let owner = tester.surface().parent(indicator).expect("a parent");
@@ -427,16 +446,20 @@ fn every_source_that_makes_a_focusable_widget_draws_its_focus() {
 	let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
 	let mut pending = vec![root];
 	let mut checked = 0;
+
 	while let Some(path) = pending.pop() {
 		if path.is_dir() {
 			for entry in std::fs::read_dir(&path).expect("a readable source folder") {
 				pending.push(entry.expect("a directory entry").path());
 			}
+
 			continue;
 		}
+
 		if path.extension().is_none_or(|extension| extension != "rs") {
 			continue;
 		}
+
 		let source = std::fs::read_to_string(&path).expect("a readable source file");
 		// Doc examples and tests may build bare widgets.
 		let code: String = source
@@ -453,6 +476,7 @@ fn every_source_that_makes_a_focusable_widget_draws_its_focus() {
 				!code[..at].ends_with(|character: char| character.is_alphanumeric())
 			})
 		});
+
 		if makes && !path.ends_with("focus.rs") {
 			checked += 1;
 			assert!(
@@ -465,6 +489,7 @@ fn every_source_that_makes_a_focusable_widget_draws_its_focus() {
 			);
 		}
 	}
+
 	assert!(
 		checked >= 5,
 		"the scan found the focusable components ({checked})"

@@ -632,6 +632,7 @@ fn rest_units(asset: &Asset) -> Vec<f32> {
 
 	let scale = |matrix: Mat4| {
 		let scale = matrix.determinant().abs().cbrt();
+
 		if scale.is_finite() && scale > 0.0 {
 			scale
 		} else {
@@ -790,11 +791,13 @@ fn texture_ref(
 	let sampler = texture
 		.sampler
 		.and_then(|sampler| document.root.samplers.get(sampler));
+
 	let wrap = |mode: Option<u32>| match mode {
 		Some(CLAMP_TO_EDGE) => 0,
 		Some(MIRRORED_REPEAT) => 2,
 		_ => 1,
 	};
+
 	Ok(Some(TextureRef {
 		image,
 		sampler: SamplerDesc {
@@ -965,6 +968,7 @@ fn load_materials(
 				"BLEND" => AlphaMode::Blend,
 				_ => AlphaMode::Opaque,
 			},
+
 			double_sided: material.double_sided,
 			unlit: ext.unlit.is_some(),
 			ior: ext
@@ -1226,12 +1230,14 @@ fn find_root(parent: &mut [usize], mut index: usize) -> usize {
 		parent[index] = parent[parent[index]];
 		index = parent[index];
 	}
+
 	index
 }
 
 fn union_roots(parent: &mut [usize], a: usize, b: usize) {
 	let root_a = find_root(parent, a);
 	let root_b = find_root(parent, b);
+
 	if root_a != root_b {
 		parent[root_b] = root_a;
 	}
@@ -1480,6 +1486,7 @@ fn mesh_vertex_range(primitives: &[Primitive], vertex_len: usize) -> Option<(usi
 	if primitives.is_empty() {
 		return None;
 	}
+
 	let first = primitives
 		.iter()
 		.map(|primitive| primitive.base_vertex as usize)
@@ -1496,15 +1503,18 @@ fn mesh_vertex_range(primitives: &[Primitive], vertex_len: usize) -> Option<(usi
 fn mesh_extent_diagonal(vertices: &[Vertex]) -> f64 {
 	let mut min = [f64::INFINITY; 3];
 	let mut max = [f64::NEG_INFINITY; 3];
+
 	for vertex in vertices {
 		for axis in 0..3 {
 			let value = f64::from(vertex.position[axis]);
+
 			if value.is_finite() {
 				min[axis] = min[axis].min(value);
 				max[axis] = max[axis].max(value);
 			}
 		}
 	}
+
 	let extent = [
 		(max[0] - min[0]).max(0.0),
 		(max[1] - min[1]).max(0.0),
@@ -1639,8 +1649,10 @@ fn smooth_mesh_outline_normals(asset: &mut Asset, mesh_index: usize, rings: u8) 
 			})
 			.sum();
 		let valid = sum.length_squared() >= 0.01;
+
 		group_normals.push(if valid { sum.normalize() } else { Vec3::ZERO });
 		group_valid.push(valid);
+
 		for (.., offset) in copies {
 			group_of[*offset] = group;
 		}
@@ -1658,22 +1670,28 @@ fn smooth_mesh_outline_normals(asset: &mut Asset, mesh_index: usize, rings: u8) 
 
 	let mut current = group_normals;
 	let mut next = vec![Vec3::ZERO; group_count];
+
 	for _ in 0..rings {
 		for g in 0..group_count {
 			if !group_valid[g] {
 				next[g] = Vec3::ZERO;
 				continue;
 			}
+
 			let mut sum = current[g];
+
 			let mut count = 1_u32;
+
 			for &nbr in &neighbors[g] {
 				if group_valid[nbr] {
 					sum += current[nbr];
 					count += 1;
 				}
 			}
+
 			next[g] = sum / count as f32;
 		}
+
 		std::mem::swap(&mut current, &mut next);
 	}
 
@@ -1693,14 +1711,17 @@ fn build_group_neighbors(
 	end_vertex: usize,
 ) -> Vec<Vec<usize>> {
 	let mut neighbors: Vec<Vec<usize>> = vec![Vec::new(); group_count];
+
 	for primitive in primitives {
 		let base = primitive.base_vertex as usize;
 		let start = primitive.first_index as usize;
 		let end = start + primitive.index_count as usize;
+
 		for &[i0, i1, i2] in indices[start..end].as_chunks::<3>().0 {
 			let va = base + i0 as usize;
 			let vb = base + i1 as usize;
 			let vc = base + i2 as usize;
+
 			if va < first_vertex
 				|| vb < first_vertex
 				|| vc < first_vertex
@@ -1713,6 +1734,7 @@ fn build_group_neighbors(
 			let ga = group_of[va - first_vertex];
 			let gb = group_of[vb - first_vertex];
 			let gc = group_of[vc - first_vertex];
+
 			for (u, v) in [(ga, gb), (gb, gc), (gc, ga)] {
 				if u != v {
 					neighbors[u].push(v);
@@ -1721,10 +1743,12 @@ fn build_group_neighbors(
 			}
 		}
 	}
+
 	for list in &mut neighbors {
 		list.sort_unstable();
 		list.dedup();
 	}
+
 	neighbors
 }
 
@@ -1757,6 +1781,7 @@ fn build_mesh_knockout_vertices(asset: &mut Asset, mesh_index: usize) {
 		first_vertex,
 		end_vertex,
 	);
+
 	if !edge_counts.values().any(|&count| count == 1) {
 		return;
 	}
@@ -1780,13 +1805,17 @@ fn build_mesh_knockout_vertices(asset: &mut Asset, mesh_index: usize) {
 		if !primitive.has_open_edges {
 			continue;
 		}
+
 		let start = primitive.base_vertex as usize;
 		let end = start + primitive.vertex_count as usize;
+
 		for v in start..end {
 			let out_sum = boundary_outward[group_of[v - first_vertex]];
+
 			if out_sum.length_squared() <= 1.0e-6 {
 				continue;
 			}
+
 			let out_dir = out_sum.normalize();
 			let surf_n = Vec3::from(
 				asset.ink_vertices[v]
@@ -1795,6 +1824,7 @@ fn build_mesh_knockout_vertices(asset: &mut Asset, mesh_index: usize) {
 			)
 			.normalize_or_zero();
 			let combined = (out_dir + surf_n * 0.20).normalize_or_zero();
+
 			if combined.length_squared() > 0.0 {
 				asset.knockout_vertices[v].normal = snorm(combined);
 			}
@@ -1810,14 +1840,17 @@ fn count_mesh_edges(
 	end_vertex: usize,
 ) -> HashMap<(usize, usize), u32> {
 	let mut edge_counts: HashMap<(usize, usize), u32> = HashMap::new();
+
 	for primitive in primitives {
 		let base = primitive.base_vertex as usize;
 		let start = primitive.first_index as usize;
 		let end = start + primitive.index_count as usize;
+
 		for &[i0, i1, i2] in indices[start..end].as_chunks::<3>().0 {
 			let va = base + i0 as usize;
 			let vb = base + i1 as usize;
 			let vc = base + i2 as usize;
+
 			if va < first_vertex
 				|| vb < first_vertex
 				|| vc < first_vertex
@@ -1830,15 +1863,18 @@ fn count_mesh_edges(
 			let ga = group_of[va - first_vertex];
 			let gb = group_of[vb - first_vertex];
 			let gc = group_of[vc - first_vertex];
+
 			if ga == gb || gb == gc || gc == ga {
 				continue;
 			}
+
 			for (u, v) in [(ga, gb), (gb, gc), (gc, ga)] {
 				let edge = if u < v { (u, v) } else { (v, u) };
 				*edge_counts.entry(edge).or_insert(0) += 1;
 			}
 		}
 	}
+
 	edge_counts
 }
 
@@ -1854,6 +1890,7 @@ fn collect_boundary_outward(
 	edge_counts: &HashMap<(usize, usize), u32>,
 ) -> Vec<Vec3> {
 	let mut boundary_outward = vec![Vec3::ZERO; group_count];
+
 	for primitive in primitives {
 		let base = primitive.base_vertex as usize;
 		let start = primitive.first_index as usize;
@@ -1864,6 +1901,7 @@ fn collect_boundary_outward(
 			let va = base + i0 as usize;
 			let vb = base + i1 as usize;
 			let vc = base + i2 as usize;
+
 			if va < first_vertex
 				|| vb < first_vertex
 				|| vc < first_vertex
@@ -1874,26 +1912,33 @@ fn collect_boundary_outward(
 				continue;
 			}
 			let ga = group_of[va - first_vertex];
+
 			let gb = group_of[vb - first_vertex];
 			let gc = group_of[vc - first_vertex];
+
 			if ga == gb || gb == gc || gc == ga {
 				continue;
 			}
+
 			let verts = [(va, ga), (vb, gb), (vc, gc)];
+
 			for edge_idx in 0..3 {
 				let (v0, g0) = verts[edge_idx];
 				let (v1, g1) = verts[(edge_idx + 1) % 3];
 				let (v2, _) = verts[(edge_idx + 2) % 3];
 				let edge = if g0 < g1 { (g0, g1) } else { (g1, g0) };
+
 				if edge_counts.get(&edge).copied() != Some(1) {
 					continue;
 				}
+
 				prim_open = true;
 				let p0 = Vec3::from(vertices[v0].position);
 				let p1 = Vec3::from(vertices[v1].position);
 				let p2 = Vec3::from(vertices[v2].position);
 				let e = p1 - p0;
 				let len2 = e.length_squared();
+
 				if len2 > 1.0e-20 {
 					let to_opp = p2 - p0;
 					let perp = to_opp - e * (to_opp.dot(e) / len2);
@@ -1906,6 +1951,7 @@ fn collect_boundary_outward(
 
 		primitive.has_open_edges = prim_open;
 	}
+
 	boundary_outward
 }
 
@@ -2084,9 +2130,11 @@ fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u3
 	{
 		let (joints1, joint_width1) = reader.document.integers(joints1_idx)?;
 		let weights1 = reader.read(weights1_idx, 4)?;
+
 		if joint_width1 != 4 || joints1.len() != reader.count * 4 {
 			return Err(malformed("JOINTS_1 must be VEC4 per vertex"));
 		}
+
 		Some((joints1, weights1))
 	} else {
 		None
@@ -2120,6 +2168,7 @@ fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u3
 			clean(w1_raw[3]),
 		];
 		let sum8: f32 = all_w.iter().sum();
+
 		if sum8 > 0.0 {
 			for w in &mut all_w {
 				*w /= sum8;
@@ -2127,7 +2176,9 @@ fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u3
 		} else {
 			all_w[0] = 1.0;
 		}
+
 		let quant = |val: f32| (val.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
+
 		asset.skin_vertices_8.push(SkinVertex8 {
 			joints0: j0,
 			weights0: [
@@ -2652,6 +2703,7 @@ mod tests {
 
 		// A quarter turn carries u onto -v and v onto u.
 		let asset = transformed_triangle(r#"{"rotation":1.5707964}"#);
+
 		for (uv, expected) in uvs(&asset)
 			.iter()
 			.zip([[0.0, 0.0], [0.0, -1.0], [1.0, 0.0]])
@@ -2747,6 +2799,7 @@ mod tests {
 				.flatten()
 				.flat_map(|index| index.to_le_bytes()),
 		);
+
 		let (attribute, view, accessor) = match color_1 {
 			Some((kind, component, bytes)) => {
 				let offset = bin.len();
@@ -2763,6 +2816,7 @@ mod tests {
 			}
 			None => (String::new(), String::new(), String::new()),
 		};
+
 		let json = format!(
 			r#"{{"asset":{{"version":"2.0"}},
 			"buffers":[{{"byteLength":{},"uri":"cube.bin"}}],
@@ -2857,6 +2911,7 @@ mod tests {
 			.flat_map(f32::to_le_bytes)
 			.collect();
 		let asset = split_cube_file(Some(("VEC4", 5126, colors))).unwrap();
+
 		for (index, ink) in asset.ink_vertices.iter().enumerate() {
 			assert_eq!(ink.weight, ink_weight_byte((index % 24) as f32 / 23.0));
 		}
@@ -2866,6 +2921,7 @@ mod tests {
 			.flat_map(|vertex| [[0, 128, 255][usize::from(vertex % 3)], 7, 7])
 			.collect();
 		let asset = split_cube_file(Some(("VEC3", 5121, colors))).unwrap();
+
 		for (index, ink) in asset.ink_vertices.iter().enumerate() {
 			assert_eq!(ink.weight, [-127, 0, 127][index % 24 % 3], "vertex {index}");
 		}
@@ -2919,9 +2975,11 @@ mod tests {
 			2.0, 4.0, // A flat node measures nothing, so its units are one.
 			1.0,
 		];
+
 		for (unit, expected) in units.iter().zip(expected) {
 			assert!((unit - expected).abs() < 1.0e-5, "{units:?}");
 		}
+
 		assert_eq!(units.len(), 5);
 	}
 
@@ -3045,24 +3103,31 @@ mod tests {
 
 		let mut bin = Vec::new();
 		let pos_off = bin.len();
+
 		for p in &positions {
 			for v in p {
 				bin.extend_from_slice(&v.to_le_bytes());
 			}
 		}
+
 		let pos_len = bin.len() - pos_off;
 		let norm_off = bin.len();
+
 		for n in &normals {
 			for v in n {
 				bin.extend_from_slice(&v.to_le_bytes());
 			}
 		}
+
 		let norm_len = bin.len() - norm_off;
 		let idx_off = bin.len();
+
 		for i in &indices {
 			bin.extend_from_slice(&i.to_le_bytes());
 		}
+
 		let idx_len = bin.len() - idx_off;
+
 		while !bin.len().is_multiple_of(4) {
 			bin.push(0);
 		}
@@ -3078,11 +3143,14 @@ mod tests {
 			bin.len()
 		);
 		let mut json_bytes = json.into_bytes();
+
 		while !json_bytes.len().is_multiple_of(4) {
 			json_bytes.push(b' ');
 		}
+
 		let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
 		let mut glb = Vec::with_capacity(total);
+
 		glb.extend_from_slice(b"glTF");
 		glb.extend_from_slice(&2_u32.to_le_bytes());
 		glb.extend_from_slice(&(total as u32).to_le_bytes());
@@ -3273,6 +3341,7 @@ mod tests {
 		} else {
 			(f32::from_bits(nearest.to_bits() - 1), nearest)
 		};
+
 		let mut asset = closed_tetrahedron(low, high);
 
 		for face in asset.vertices.chunks_mut(3) {

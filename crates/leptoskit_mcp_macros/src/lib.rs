@@ -105,6 +105,7 @@ mod tests {
 		.expect("app expansion")
 		.to_string();
 		assert!(app_out.contains("pub fn budget_summary_app"));
+
 		if cfg!(feature = "server") {
 			assert!(app_out.contains("AppDescriptor"));
 			assert!(app_out.contains("ui://demo/summary"));
@@ -122,6 +123,7 @@ mod tests {
 		.expect("event expansion")
 		.to_string();
 		assert!(event_out.contains("pub struct TransactionCreated"));
+
 		if cfg!(feature = "server") {
 			assert!(event_out.contains("McpEvent"));
 			assert!(event_out.contains("budget.transaction.created"));
@@ -144,6 +146,7 @@ mod tests {
 		.to_string();
 
 		assert!(expanded.contains("pub async fn list_notes"));
+
 		if cfg!(feature = "server") {
 			assert!(expanded.contains("RpcToolOverlay"));
 			assert!(expanded.contains("list_notes"));
@@ -171,6 +174,7 @@ mod tests {
 		.to_string();
 
 		assert!(expanded.contains("pub async fn echo"));
+
 		if cfg!(feature = "server") {
 			assert!(expanded.contains("StandaloneToolDescriptor"));
 			assert!(expanded.contains("__LeptoskitMcpArgs_echo"));
@@ -194,6 +198,7 @@ mod tests {
 		.to_string();
 
 		assert!(expanded.contains("pub async fn purge_all"));
+
 		if cfg!(feature = "server") {
 			assert!(expanded.contains("hidden : true"));
 		}
@@ -213,6 +218,7 @@ mod tests {
 		)
 		.expect("resource expansion")
 		.to_string();
+
 		if cfg!(feature = "server") {
 			assert!(res.contains("is_template : true"));
 			assert!(res.contains("parse_uri_param"));
@@ -230,6 +236,7 @@ mod tests {
 		)
 		.expect("prompt expansion")
 		.to_string();
+
 		if cfg!(feature = "server") {
 			assert!(prompt.contains("parse_optional_prompt_arg"));
 			assert!(prompt.contains("parse_required_prompt_arg"));

@@ -76,9 +76,11 @@ const MAIL_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 /// waits [`MAIL_SETTLE`] more and checks exactly one went.
 async fn mailed_once(app: &App, email: &str) {
 	let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+
 	while admissions_mailed(app, email) == 0 && tokio::time::Instant::now() < deadline {
 		tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 	}
+
 	tokio::time::sleep(MAIL_SETTLE).await;
 	assert_eq!(
 		admissions_mailed(app, email),
@@ -138,10 +140,12 @@ pub async fn people_wait_until_an_operator_lets_them_in(app: &App) {
 	// Only `leptoskit_auth` writes its tables, so the test unverifies the
 	// address in SQL. Its tables are in a schema of their own on Postgres.
 	let erin = app.sign_in("erin@example.com").await;
+
 	let emails = match app.system().dialect() {
 		leptoskit_db::Dialect::Sqlite => r#""auth_emails""#,
 		leptoskit_db::Dialect::Postgres => r#""auth"."emails""#,
 	};
+
 	app.system()
 		.run_script(&format!(
 			r#"UPDATE {emails} SET "verified_at" = NULL WHERE "address" = 'erin@example.com'"#
@@ -174,6 +178,7 @@ pub async fn people_wait_until_an_operator_lets_them_in(app: &App) {
 		.json();
 	assert_eq!(again, joined);
 	assert_eq!(audited(app, "waitlist.join").await, 1);
+
 	let who = whoami(app, As::Session(&dave)).await;
 	assert_eq!(
 		(&who["admitted"], &who["waitlisted"]),
@@ -227,6 +232,7 @@ pub async fn people_wait_until_an_operator_lets_them_in(app: &App) {
 	assert_eq!(mail.subject, "You're in: LeptosKit Cloud");
 	assert!(mail.text.contains("team plan"), "{}", mail.text);
 	let who = whoami(app, As::Session(&frank)).await;
+
 	assert!(
 		who.get("admitted").is_none() && who.get("waitlisted").is_none(),
 		"{who}"
@@ -256,6 +262,7 @@ pub async fn people_wait_until_an_operator_lets_them_in(app: &App) {
 		.json();
 	assert_eq!(in_already["admitted"], true, "{in_already}");
 	assert_eq!(in_already["joined_at"], joined["joined_at"], "{in_already}");
+
 	assert_eq!(audited(app, "waitlist.admit").await, 2);
 
 	// The list keeps both, oldest first, marked.
@@ -427,6 +434,7 @@ pub async fn joining_answers_who_is_in_and_refuses_tokens(app: &App) {
 			.json();
 		assert_eq!(place, json!({ "admitted": true, "joined_at": null }));
 	}
+
 	assert_eq!(waitlist(app, &ops).await, Vec::<Value>::new());
 	assert_eq!(audited(app, "waitlist.join").await, 0);
 
@@ -478,6 +486,7 @@ pub async fn concurrent_joins_and_admissions_retry_unique_races(app: &App) {
 			blocker.commit().await.expect("commit the blocker");
 		};
 		let (answer, ()) = tokio::join!(join, commit);
+
 		let place = answer.expect(200).json();
 		assert_eq!(place["admitted"], false, "{place}");
 		let entry = entry_of(app, &ops, "kim@example.com").await;
@@ -533,9 +542,11 @@ pub async fn concurrent_joins_and_admissions_retry_unique_races(app: &App) {
 		1,
 		"{answers:?}"
 	);
+
 	for answer in answers.iter().filter(|answer| answer.status != 200) {
 		answer.refused(409, "already_admitted");
 	}
+
 	mailed_once(app, "lena@example.com").await;
 	assert_eq!(personal_plan(app, As::Session(&lena)).await["plan"], "team");
 }
@@ -568,6 +579,7 @@ pub async fn concurrent_acceptances_of_an_invitation_answer_alike(app: &App) {
 			.expect("the invitation");
 		let blocker = app.system().begin().await.expect("begin the blocker");
 		let rows = leptoskit_auth::organization_rows(&blocker);
+
 		rows.add_member(invitation.organization_id, account, &invitation.role)
 			.await
 			.expect("the blocker's membership");

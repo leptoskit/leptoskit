@@ -358,6 +358,7 @@ impl Request {
 	/// from now), `i64` interval (0 unless periodic), then the params.
 	pub fn encode(&self) -> Result<Bytes, Error> {
 		self.validate()?;
+
 		let (kind, time, interval) = match self.schedule {
 			Schedule::After(delay) => (Schedule::AFTER, millis(delay)?, 0),
 			Schedule::At(at) => (Schedule::AT, at.get(), 0),
@@ -367,12 +368,14 @@ impl Request {
 				millis(interval)?,
 			),
 		};
+
 		let mut output = Writer::with_capacity(SCHEDULE_HEADER_BYTES + self.params.len());
 		output.i32(self.id);
 		output.u8(kind);
 		output.u32(self.options.bits());
 		output.i64(time);
 		output.i64(interval);
+
 		output.bytes(&self.params);
 		Ok(output.finish())
 	}
@@ -391,11 +394,14 @@ impl Request {
 		let interval = input.i64()?;
 		let params = input.bytes(MAX_PARAMS_BYTES)?.to_vec();
 		input.finish()?;
+
 		let schedule = match kind {
 			Schedule::AFTER if interval == 0 => Schedule::After(duration(time)?),
+
 			Schedule::AT if interval == 0 => Schedule::At(UnixMillis::new(time)?),
 			Schedule::PERIODIC => Schedule::Periodic {
 				interval: duration(interval)?,
+
 				start: if time == FROM_NOW {
 					None
 				} else {
@@ -404,6 +410,7 @@ impl Request {
 			},
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		let request = Self {
 			id,
 			schedule,
@@ -734,6 +741,7 @@ impl FiredAlarm {
 		} else {
 			None
 		};
+
 		input.finish()?;
 		Ok(alarm)
 	}
@@ -1043,6 +1051,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 			STATUS | LIST | REQUEST_EXACT_PERMISSION | LAUNCH if !payload.is_empty() => {
 				return Err(Error::InvalidArgument);
 			}
+
 			SCHEDULE => {
 				Request::decode(&payload)?;
 			}

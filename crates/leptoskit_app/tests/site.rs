@@ -123,6 +123,7 @@ async fn one_origin_serves_the_landing_real_docs_console_and_api() {
 	// opaque origin of a sandboxed frame.
 	let played = docs.join("play/gallery");
 	std::fs::create_dir_all(played.join("pkg")).unwrap();
+
 	std::fs::write(played.join("index.html"), "<!doctype html>").unwrap();
 	std::fs::write(played.join("pkg/gallery_bg.wasm"), "fixture wasm").unwrap();
 	for path in [
@@ -286,6 +287,7 @@ async fn one_origin_serves_llms_txt_and_markdown_chapters() {
 			.unwrap();
 		let text = String::from_utf8(body.to_vec()).unwrap();
 		assert!(!text.is_empty(), "{path}");
+
 		if path.ends_with("llms.txt") {
 			assert!(text.contains("platforms/ios.md"), "{path}");
 		}
@@ -510,12 +512,14 @@ fn every_child_rule_in_the_landing_styles_reaches_the_page() {
 		"the scan reads the stage's rules"
 	);
 	let mut found = std::collections::BTreeSet::new();
+
 	for mode in [Mode::Public, Mode::Hosted] {
 		found.extend(children_of_ids(&leptoskit_app::site::landing_html(
 			"https://leptoskit.dev",
 			mode,
 		)));
 	}
+
 	let missing = rules.difference(&found).collect::<Vec<_>>();
 	assert!(
 		missing.is_empty(),
@@ -526,12 +530,14 @@ fn every_child_rule_in_the_landing_styles_reaches_the_page() {
 fn without_comments(css: &str) -> String {
 	let mut out = String::with_capacity(css.len());
 	let mut rest = css;
+
 	while let Some(start) = rest.find("/*") {
 		out.push_str(&rest[..start]);
 		rest = rest[start + 2..]
 			.find("*/")
 			.map_or("", |end| &rest[start + 2 + end + 2..]);
 	}
+
 	out.push_str(rest);
 	out
 }
@@ -540,6 +546,7 @@ fn without_comments(css: &str) -> String {
 fn child_rules(css: &str) -> std::collections::BTreeSet<(String, String)> {
 	let ident = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
 	let mut rules = std::collections::BTreeSet::new();
+
 	for (at, _) in css.match_indices('#') {
 		let rest = &css[at + 1..];
 		let id_end = rest.find(|c: char| !ident(c)).unwrap_or(rest.len());
@@ -547,13 +554,16 @@ fn child_rules(css: &str) -> std::collections::BTreeSet<(String, String)> {
 		let Some(rest) = rest.trim_start().strip_prefix('>') else {
 			continue;
 		};
+
 		let rest = rest.trim_start();
 		let tag_end = rest.find(|c: char| !ident(c)).unwrap_or(rest.len());
 		let tag = &rest[..tag_end];
+
 		if !id.is_empty() && tag.starts_with(|c: char| c.is_ascii_lowercase()) {
 			rules.insert((id.to_owned(), tag.to_owned()));
 		}
 	}
+
 	rules
 }
 
@@ -567,17 +577,22 @@ fn children_of_ids(html: &str) -> std::collections::BTreeSet<(String, String)> {
 	let mut pairs = std::collections::BTreeSet::new();
 	let mut open: Vec<Option<String>> = Vec::new();
 	let mut rest = html;
+
 	while let Some(start) = rest.find('<') {
 		rest = &rest[start + 1..];
+
 		if rest.starts_with('!') {
 			rest = rest.find('>').map_or("", |end| &rest[end + 1..]);
+
 			continue;
 		}
+
 		if let Some(closing) = rest.strip_prefix('/') {
 			open.pop();
 			rest = closing.find('>').map_or("", |end| &closing[end + 1..]);
 			continue;
 		}
+
 		let name_end = rest
 			.find(|c: char| c.is_whitespace() || c == '>' || c == '/')
 			.unwrap_or(rest.len());
@@ -585,9 +600,11 @@ fn children_of_ids(html: &str) -> std::collections::BTreeSet<(String, String)> {
 		// The tag's attributes, up to its `>` outside any quotes.
 		let mut quote = None;
 		let mut end = rest.len();
+
 		for (index, c) in rest.char_indices() {
 			match (quote, c) {
 				(None, '"' | '\'') => quote = Some(c),
+
 				(Some(q), c) if c == q => quote = None,
 				(None, '>') => {
 					end = index;
@@ -596,23 +613,29 @@ fn children_of_ids(html: &str) -> std::collections::BTreeSet<(String, String)> {
 				_ => {}
 			}
 		}
+
 		let attributes = &rest[name_end..end];
 		rest = rest.get(end + 1..).unwrap_or("");
 		let id = attributes
 			.split_once(" id=\"")
 			.and_then(|(_, value)| value.split_once('"'))
 			.map(|(id, _)| id.to_owned());
+
 		if let Some(Some(parent)) = open.last() {
 			pairs.insert((parent.clone(), tag.clone()));
 		}
+
 		if VOID.contains(&tag.as_str()) || attributes.ends_with('/') {
 			continue;
 		}
+
 		if tag == "script" || tag == "style" {
 			let close = format!("</{tag}");
 			rest = rest.find(&close).map_or("", |at| &rest[at..]);
 		}
+
 		open.push(id);
 	}
+
 	pairs
 }

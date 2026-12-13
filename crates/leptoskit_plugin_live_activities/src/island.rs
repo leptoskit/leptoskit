@@ -113,9 +113,11 @@ impl DynamicIslandLayout {
 				return Err(Error::InvalidArgument);
 			}
 		}
+
 		if let Some(hex) = self.keyline_tint_hex.as_deref() {
 			validate_hex_color(hex)?;
 		}
+
 		Ok(())
 	}
 }
@@ -153,6 +155,7 @@ impl ActivitySchedule {
 		if !self.relevance_score.is_finite() || !(0.0..=1.0).contains(&self.relevance_score) {
 			return Err(Error::InvalidArgument);
 		}
+
 		if let Some(seconds) = self.stale_after_seconds
 			&& (seconds == 0 || seconds > 86_400)
 		{
@@ -165,6 +168,7 @@ impl ActivitySchedule {
 	pub(crate) fn encode_into(self, out: &mut Encoder) -> Result<(), Error> {
 		let schedule = self.validate()?;
 		out.u32(1);
+
 		match schedule.stale_after_seconds {
 			None => {
 				out.u32(0);
@@ -175,6 +179,7 @@ impl ActivitySchedule {
 				out.u32(seconds);
 			}
 		}
+
 		out.u32(schedule.relevance_score.to_bits());
 		out.u32(u32::from(schedule.allow_push_to_start));
 		Ok(())
@@ -185,24 +190,30 @@ impl ActivitySchedule {
 		if input.u32()? != 1 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let has_stale = input.u32()?;
 		let stale_seconds = input.u32()?;
+
 		let stale_after_seconds = match has_stale {
 			0 => {
 				if stale_seconds != 0 {
 					return Err(Error::InvalidArgument);
 				}
+
 				None
 			}
 			1 => Some(stale_seconds),
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		let relevance_score = f32::from_bits(input.u32()?);
+
 		let allow_push_to_start = match input.u32()? {
 			0 => false,
 			1 => true,
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		Self {
 			stale_after_seconds,
 			relevance_score,
@@ -263,13 +274,16 @@ impl AndroidLiveUpdate {
 		{
 			return Err(Error::InvalidArgument);
 		}
+
 		if segments.len() > MAX_SEGMENTS {
 			return Err(Error::TooLarge);
 		}
+
 		for segment in &segments {
 			if segment.length == 0 || segment.length > 10_000 {
 				return Err(Error::InvalidArgument);
 			}
+
 			if let Some(color) = segment.color_hex.as_deref() {
 				validate_hex_color(color)?;
 			}
@@ -329,8 +343,10 @@ impl AndroidLiveUpdate {
 		out.bytes(self.short_critical_text.as_bytes())?;
 		out.u32(self.progress.to_bits());
 		out.u32(u32::try_from(self.segments.len()).map_err(|_| Error::TooLarge)?);
+
 		for segment in &self.segments {
 			out.u32(segment.length);
+
 			match &segment.color_hex {
 				None => out.u32(0),
 				Some(color) => {
@@ -339,6 +355,7 @@ impl AndroidLiveUpdate {
 				}
 			}
 		}
+
 		Ok(())
 	}
 
@@ -355,30 +372,38 @@ impl AndroidLiveUpdate {
 		if input.u32()? != 1 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let title = input.string()?;
 		let body = input.string()?;
 		let short_critical_text = input.string()?;
 		let progress = f32::from_bits(input.u32()?);
 		let count = input.u32()? as usize;
+
 		if count > MAX_SEGMENTS {
 			return Err(Error::TooLarge);
 		}
+
 		let mut segments = Vec::with_capacity(count);
+
 		for _ in 0..count {
 			let length = input.u32()?;
+
 			let color_hex = match input.u32()? {
 				0 => None,
 				1 => Some(input.string()?.to_owned()),
 				_ => return Err(Error::InvalidArgument),
 			};
+
 			segments.push(ProgressSegment { length, color_hex });
 		}
+
 		Self::new(title, body, short_critical_text, progress, segments)
 	}
 }
 
 fn validate_hex_color(value: &str) -> Result<(), Error> {
 	let bytes = value.as_bytes();
+
 	if bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit) {
 		Ok(())
 	} else {

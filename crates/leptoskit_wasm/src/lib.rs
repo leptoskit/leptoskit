@@ -156,6 +156,7 @@ mod plugins;
 pub mod replay;
 mod resource_limits;
 mod shims;
+
 mod trace;
 
 pub use budget::MAX_NODE_PROPERTY_BYTES;
@@ -942,6 +943,7 @@ impl<B: NativeBackend> WasmHost<B> {
 		}
 
 		let active_trace = self.runtime.state_mut().trace.take();
+
 		if let Some(mut session) = active_trace {
 			if let trace::Session::Recording(recorder) = &mut session {
 				recorder.record(leptoskit_trace::Input::ReplaceGuest {
@@ -949,6 +951,7 @@ impl<B: NativeBackend> WasmHost<B> {
 					wire_features: runtime.state().wire_features,
 				});
 			}
+
 			runtime.state_mut().trace = Some(session);
 		}
 
@@ -960,6 +963,7 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.identity = HostIdentity(std::sync::Arc::new(()));
 		self.runtime = runtime;
 		self.deferred = None;
+
 		self.layout_depth = 0;
 
 		if timers {
@@ -1003,6 +1007,7 @@ impl<B: NativeBackend> WasmHost<B> {
 
 	fn take_trace_inner(&mut self, note: Option<String>) -> Option<leptoskit_trace::Trace> {
 		let session = self.runtime.state_mut().trace.take()?;
+
 		match session {
 			trace::Session::Recording(recorder) => Some(recorder.finish(note)),
 			other @ trace::Session::Replaying(_) => {
@@ -1041,6 +1046,7 @@ impl<B: NativeBackend> WasmHost<B> {
 
 			if let Some(trace::Session::Recording(recorder)) = &mut self.runtime.state_mut().trace {
 				let step = recorder.last_step();
+
 				let (outcome, reason) = match &error {
 					WasmError::Trap(message) => (
 						leptoskit_trace::Outcome::Trap {
@@ -1067,6 +1073,7 @@ impl<B: NativeBackend> WasmHost<B> {
 						leptoskit_trace::CaptureReason::Trap,
 					),
 				};
+
 				recorder.set_outcome(outcome, reason);
 			}
 		}
@@ -2102,6 +2109,7 @@ impl<B: NativeBackend> WasmHost<B> {
 					let _ = self.dispatch_wire(wire_id, EventKind::Layout, Some(&payload))?;
 				}
 			}
+
 			Ok(())
 		})();
 		self.layout_depth -= 1;

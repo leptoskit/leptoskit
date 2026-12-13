@@ -617,10 +617,12 @@ impl Condition {
 			Condition::Attribute { .. } | Condition::Device { .. } | Condition::Not(_) => {
 				Tri::Unknown
 			}
+
 			Condition::And(left, right) => match (left.sans_topics(), right.sans_topics()) {
 				(Tri::False, _) | (_, Tri::False) => Tri::False,
 				(Tri::Unknown, Tri::Unknown) => Tri::Unknown,
 			},
+
 			Condition::Or(left, right) => match (left.sans_topics(), right.sans_topics()) {
 				(Tri::False, Tri::False) => Tri::False,
 				_ => Tri::Unknown,
@@ -1072,6 +1074,7 @@ impl Parser<'_> {
 				test: Test::Has,
 			}
 		};
+
 		self.skip_whitespace();
 
 		if !self.eat(b")") {
@@ -1297,10 +1300,12 @@ impl Parser<'_> {
 						offset: self.pos,
 					});
 				}
+
 				Some(b'\'') if self.text.get(self.pos + 1) == Some(&b'\'') => {
 					bytes.push(b'\'');
 					self.pos += 2;
 				}
+
 				Some(b'\'') => {
 					self.pos += 1;
 					break;
@@ -1568,6 +1573,7 @@ fn name_of(byte: u8) -> String {
 		b'u' => "an attribute".to_owned(),
 		b'd' => "a device predicate".to_owned(),
 		b'h' => "`has`".to_owned(),
+
 		other if other.is_ascii_whitespace() => "whitespace".to_owned(),
 		other => format!("`{}`", char::from(other)),
 	}
@@ -2130,6 +2136,7 @@ mod tests {
 			assert!(!on(text, None), "{text} with no device");
 
 			let user = text.replace("device.", "user.");
+
 			if !text.contains("platform") {
 				// The same predicate over an absent attribute agrees.
 				assert!(
@@ -2265,6 +2272,7 @@ mod tests {
 		] {
 			let error = Condition::parse(text).expect_err(text);
 			assert_eq!(error.offset, offset, "{text}: {error}");
+
 			for key in super::DeviceKey::ALL {
 				assert!(
 					error
@@ -2453,12 +2461,14 @@ mod tests {
 			"user.city in ['New York', 'Coeur d''Alene','Paris'] && 'a' in topics",
 		)
 		.expect("values in a list");
+
 		for held in ["New York", "Coeur d'Alene", "Paris"] {
 			assert!(
 				listed.matches_over(|_| true, attrs(&[("city", held)])),
 				"{held}"
 			);
 		}
+
 		assert!(!listed.matches_over(|_| true, attrs(&[("city", "Coeur d''Alene")])));
 
 		let not = Condition::parse("user.city != 'New York'").expect("the other operators too");

@@ -150,11 +150,13 @@ impl Guide {
 		for info in L::LEVELS {
 			if let Some(level) = L::from_scope(info.scope) {
 				let text = describe(level).into();
+
 				if !text.trim().is_empty() {
 					self.scope_instructions.insert(info.scope.to_owned(), text);
 				}
 			}
 		}
+
 		self
 	}
 
@@ -199,9 +201,11 @@ impl Guide {
 		levels: Option<&LevelSet>,
 	) -> String {
 		let mut parts = Vec::new();
+
 		if !self.static_rules.trim().is_empty() {
 			parts.push(self.static_rules.trim().to_owned());
 		}
+
 		for section in &self.sections {
 			parts.push(format!(
 				"## {}\n\n{}",
@@ -217,6 +221,7 @@ impl Guide {
 		if self.prompt_injection_guard {
 			parts.push(DEFAULT_PROMPT_INJECTION_GUARD.to_owned());
 		}
+
 		parts.join("\n\n")
 	}
 
@@ -234,15 +239,18 @@ impl Guide {
 			self.name,
 			yaml_quote(description)
 		);
+
 		if let Some(title) = &self.title {
 			out.push_str("# ");
 			out.push_str(title.trim());
 			out.push_str("\n\n");
 		}
+
 		if !self.static_rules.trim().is_empty() {
 			out.push_str(self.static_rules.trim());
 			out.push_str("\n\n");
 		}
+
 		for section in &self.sections {
 			out.push_str("## ");
 			out.push_str(section.heading.trim());
@@ -250,11 +258,13 @@ impl Guide {
 			out.push_str(section.body.trim());
 			out.push_str("\n\n");
 		}
+
 		if self.prompt_injection_guard {
 			out.push_str("## Security\n\n");
 			out.push_str(DEFAULT_PROMPT_INJECTION_GUARD);
 			out.push('\n');
 		}
+
 		out
 	}
 
@@ -274,6 +284,7 @@ impl Guide {
 			.iter()
 			.filter_map(|scope| self.scope_instructions.get(scope).map(String::as_str))
 			.collect();
+
 		if matched.is_empty() {
 			None
 		} else {

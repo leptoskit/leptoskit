@@ -4,6 +4,7 @@
 #[must_use]
 pub fn escape_html(input: &str) -> String {
 	let mut out = String::with_capacity(input.len());
+
 	for ch in input.chars() {
 		match ch {
 			'&' => out.push_str("&amp;"),
@@ -12,6 +13,7 @@ pub fn escape_html(input: &str) -> String {
 			_ => out.push(ch),
 		}
 	}
+
 	out
 }
 
@@ -19,6 +21,7 @@ pub fn escape_html(input: &str) -> String {
 #[must_use]
 pub fn escape_attr(input: &str) -> String {
 	let mut out = String::with_capacity(input.len());
+
 	for ch in input.chars() {
 		match ch {
 			'&' => out.push_str("&amp;"),
@@ -29,6 +32,7 @@ pub fn escape_attr(input: &str) -> String {
 			_ => out.push(ch),
 		}
 	}
+
 	out
 }
 
@@ -40,6 +44,7 @@ pub fn escape_attr(input: &str) -> String {
 #[must_use]
 pub fn sanitize_url(url: &str) -> &str {
 	let trimmed = url.trim();
+
 	if trimmed.is_empty()
 		|| trimmed.starts_with('#')
 		|| trimmed.starts_with('/')
@@ -61,6 +66,7 @@ pub fn sanitize_url(url: &str) -> &str {
 #[must_use]
 pub fn sanitize_img_src(url: &str) -> &str {
 	let trimmed = url.trim();
+
 	if starts_with_ignore_ascii_case(trimmed, "data:image/png;")
 		|| starts_with_ignore_ascii_case(trimmed, "data:image/jpeg;")
 		|| starts_with_ignore_ascii_case(trimmed, "data:image/gif;")
@@ -77,6 +83,7 @@ pub fn sanitize_img_src(url: &str) -> &str {
 #[must_use]
 pub fn escape_css_string(input: &str) -> String {
 	let mut out = String::with_capacity(input.len());
+
 	for ch in input.chars() {
 		match ch {
 			'\\' => out.push_str("\\\\"),
@@ -88,6 +95,7 @@ pub fn escape_css_string(input: &str) -> String {
 			_ => out.push(ch),
 		}
 	}
+
 	out
 }
 
@@ -97,13 +105,16 @@ pub fn sanitize_style_block(css: &str) -> String {
 	// Case-insensitively replace `</style` so embedded CSS can never terminate
 	// the tag.
 	let lower = css.to_ascii_lowercase();
+
 	if !lower.contains("</style") {
 		return css.to_owned();
 	}
+
 	let mut out = String::with_capacity(css.len());
 	let bytes = css.as_bytes();
 	let lower_bytes = lower.as_bytes();
 	let mut index = 0;
+
 	while index < bytes.len() {
 		if lower_bytes[index..].starts_with(b"</style") {
 			out.push_str("<\\/style");
@@ -115,6 +126,7 @@ pub fn sanitize_style_block(css: &str) -> String {
 			break;
 		}
 	}
+
 	out
 }
 

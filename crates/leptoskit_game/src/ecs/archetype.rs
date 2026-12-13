@@ -73,12 +73,14 @@ impl Archetype {
 		let max_id = components.last().map_or(0, |c| c.0 as usize + 1);
 		let mut col_lookup = vec![u16::MAX; max_id];
 		let mut columns = Vec::with_capacity(components.len());
+
 		for (col_idx, &comp_id) in components.iter().enumerate() {
 			mask.set(comp_id);
 			col_lookup[comp_id.0 as usize] =
 				u16::try_from(col_idx).expect("archetype column count exceeded u16::MAX");
 			columns.push(registry.make_column(comp_id));
 		}
+
 		Self {
 			id,
 			components,
@@ -129,9 +131,11 @@ impl Archetype {
 	/// slot) so the allocator can update its row index.
 	pub(crate) fn swap_remove_drop(&mut self, row: usize) -> Option<Entity> {
 		let _ = self.entities.swap_remove(row);
+
 		for col in &mut self.columns {
 			col.swap_remove_drop(row);
 		}
+
 		self.entities.get(row).copied()
 	}
 }
@@ -169,6 +173,7 @@ impl Archetypes {
 		if let Some(&id) = self.by_signature.get(components) {
 			return id;
 		}
+
 		let id =
 			ArchetypeId(u32::try_from(self.list.len()).expect("archetype count exceeded u32::MAX"));
 		let boxed: Box<[ComponentId]> = components.into();
@@ -190,6 +195,7 @@ impl Archetypes {
 		if let Some(&edge_idx) = self.list[src.0 as usize].add_edges.get(&comp) {
 			return edge_idx;
 		}
+
 		let (next, pos, src_len) = {
 			let src_components = &self.list[src.0 as usize].components;
 			let src_len = src_components.len();
@@ -230,6 +236,7 @@ impl Archetypes {
 		if let Some(&edge_idx) = self.list[src.0 as usize].remove_edges.get(&comp) {
 			return Some(edge_idx);
 		}
+
 		let (next, removed_col, src_len) = {
 			let src_components = &self.list[src.0 as usize].components;
 			let src_len = src_components.len();

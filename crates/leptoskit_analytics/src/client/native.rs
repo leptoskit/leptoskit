@@ -115,10 +115,12 @@ pub async fn init(options: Options) {
 	if STATE.with_borrow(Option::is_some) {
 		return;
 	}
+
 	let guest = Guest::default();
 	guest.state.set(seed().await);
 
 	let files = options.persist.then(|| Filesystem::new().ok()).flatten();
+
 	let read = async |path: &str| match files {
 		Some(files) => files.read(path).await.ok().map(|bytes| bytes.to_vec()),
 		None => None,
@@ -142,12 +144,14 @@ pub async fn init(options: Options) {
 		),
 	];
 	context.extend(options.context.iter().cloned());
+
 	let mut client = match identity {
 		Some(identity) => Client::restore(guest, options.config.clone(), context, identity),
 		None => Client::new(guest, options.config.clone(), context),
 	};
 
 	let mut checkpoint = None;
+
 	if opted_out {
 		client.opt_out();
 		// Commit an empty checkpoint before opt-in can remove the marker.
@@ -163,6 +167,7 @@ pub async fn init(options: Options) {
 			return;
 		};
 		checkpoint = stored;
+
 		for segment in segments {
 			if client.queue().restore(&segment).is_err() {
 				return;
@@ -175,9 +180,11 @@ pub async fn init(options: Options) {
 		options.origin.trim_end_matches('/')
 	);
 	let version = client.queue().version();
+
 	if STATE.with_borrow(Option::is_some) {
 		return;
 	}
+
 	STATE.with_borrow_mut(|state| {
 		*state = Some(State {
 			client,
@@ -257,6 +264,7 @@ pub fn opt_out() {
 			let _ = files.mkdir(DIRECTORY).await;
 			let _ = files.write(OPTED_OUT, b"1").await;
 		}
+
 		save().await;
 	});
 }
@@ -308,10 +316,12 @@ async fn seed() -> u64 {
 		Ok(crypto) => crypto.random_bytes(8).await.ok(),
 		Err(_) => None,
 	};
+
 	match random {
 		Some(bytes) if bytes.len() == 8 => {
 			u64::from_le_bytes(bytes[..8].try_into().expect("8 bytes"))
 		}
+
 		_ => leptoskit_query::now_ms().rotate_left(17) ^ 0xA076_1D64_78BD_642F,
 	}
 }
@@ -324,6 +334,7 @@ async fn save_identity() {
 			format!("{kind}:{}", identity.distinct_id)
 		})
 	});
+
 	if let (Some(saved), Some(files)) = (saved, files()) {
 		let _ = files.mkdir(DIRECTORY).await;
 		let _ = files.write(IDENTITY, saved.as_bytes()).await;
@@ -397,6 +408,7 @@ async fn save() {
 /// save. Ends if the host has no timer.
 async fn run() {
 	let mut sent_at = leptoskit_query::now_ms();
+
 	loop {
 		if leptoskit_bridge::guest::sleep(Duration::from_secs(1))
 			.await
@@ -413,10 +425,13 @@ async fn run() {
 						|| u128::from(elapsed) >= state.options.interval.as_millis())
 			})
 		});
+
 		if due {
 			send_waiting().await;
+
 			sent_at = leptoskit_query::now_ms();
 		}
+
 		save().await;
 	}
 }
@@ -454,6 +469,7 @@ async fn send_waiting() {
 				}
 			}
 		});
+
 		if matches!(outcome, Outcome::Retry { .. }) {
 			return;
 		}
@@ -473,6 +489,7 @@ async fn post(url: String, body: Vec<u8>) -> (Outcome, Vec<(u32, String)>) {
 		}],
 		body,
 	};
+
 	match http.execute(request).await {
 		Ok(response) => {
 			let retry_after = response

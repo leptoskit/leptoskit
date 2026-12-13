@@ -68,6 +68,7 @@ impl ComputeVectorRenderer {
 		if gpu.tier() != RenderTier::Modern {
 			return None;
 		}
+
 		Some(Self::new(gpu.device(), gpu.queue()))
 	}
 
@@ -193,6 +194,7 @@ impl ComputeVectorRenderer {
 		height: u32,
 	) -> Result<wgpu::Texture, Error> {
 		let limit = self.device.limits().max_texture_dimension_2d;
+
 		if width > limit || height > limit {
 			return Err(Error::TooLarge {
 				width,
@@ -200,6 +202,7 @@ impl ComputeVectorRenderer {
 				limit,
 			});
 		}
+
 		let w = width.max(1);
 		let h = height.max(1);
 		let size = wgpu::Extent3d {
@@ -255,6 +258,7 @@ impl ComputeVectorRenderer {
 
 		for fill in fills {
 			let segs = flatten_path_segments(fill.path, fill.transform);
+
 			if segs.is_empty() {
 				continue;
 			}
@@ -263,6 +267,7 @@ impl ComputeVectorRenderer {
 			} else {
 				(&view_a, &view_b)
 			};
+
 			self.dispatch_fill(
 				&segs,
 				ComputeParams {
@@ -275,6 +280,7 @@ impl ComputeVectorRenderer {
 						FillRule::NonZero => 0,
 						FillRule::EvenOdd => 1,
 					},
+
 					clear_target: u32::from(!drew_any),
 					_pad: 0,
 					color: fill.color.premultiplied(),
@@ -285,6 +291,7 @@ impl ComputeVectorRenderer {
 				out_view,
 				prev_view,
 			);
+
 			ping = !ping;
 			drew_any = true;
 		}
@@ -304,6 +311,7 @@ impl ComputeVectorRenderer {
 		if width == 0 || height == 0 {
 			return Ok(Vec::new());
 		}
+
 		let final_tex = self.render_fills_to_texture(fills, width, height)?;
 		self.readback_rgba8(&final_tex, width, height)
 	}
@@ -388,6 +396,7 @@ impl ComputeVectorRenderer {
 			pass.set_bind_group(0, &bg, &[]);
 			pass.dispatch_workgroups((segs.len() as u32).div_ceil(64), 1, 1);
 		}
+
 		{
 			let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
 				label: Some("leptoskit_canvas raster"),
@@ -453,9 +462,11 @@ impl ComputeVectorRenderer {
 			.get_mapped_range(..)
 			.map_err(|e| Error::Readback(e.to_string()))?;
 		let mut pixels = Vec::with_capacity(row * height as usize);
+
 		for line in mapped.chunks(padded) {
 			pixels.extend_from_slice(&line[..row]);
 		}
+
 		drop(mapped);
 		readback.unmap();
 		Ok(pixels)
@@ -484,6 +495,7 @@ fn flatten_path_segments(path: &Path, transform: Affine) -> Vec<ComputeSegment> 
 				if open && (cursor.x - start.x).hypot(cursor.y - start.y) > 1e-4 {
 					push_seg(cursor, start);
 				}
+
 				let p = transform.apply(p);
 				start = p;
 				cursor = p;
@@ -494,6 +506,7 @@ fn flatten_path_segments(path: &Path, transform: Affine) -> Vec<ComputeSegment> 
 				if open {
 					push_seg(cursor, p);
 				}
+
 				cursor = p;
 			}
 			PathCommand::QuadTo(c, p) => {
@@ -514,6 +527,7 @@ fn flatten_path_segments(path: &Path, transform: Affine) -> Vec<ComputeSegment> 
 					push_seg(prev, next);
 					prev = next;
 				}
+
 				cursor = p;
 			}
 			PathCommand::CubicTo(c1, c2, p) => {
@@ -539,19 +553,23 @@ fn flatten_path_segments(path: &Path, transform: Affine) -> Vec<ComputeSegment> 
 					push_seg(prev, next);
 					prev = next;
 				}
+
 				cursor = p;
 			}
 			PathCommand::Close => {
 				if open {
 					push_seg(cursor, start);
 				}
+
 				cursor = start;
 				open = false;
 			}
 		}
 	}
+
 	if open {
 		push_seg(cursor, start);
 	}
+
 	segs
 }

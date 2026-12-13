@@ -75,11 +75,13 @@ pub fn problem(message: impl Into<String>) {
 /// rather than beside wherever the action was pressed.
 fn unreachable(what: &str) -> bool {
 	let lost = peek(|model| model.connection == Connection::Lost && model.desktop.is_none());
+
 	if lost {
 		let words = format!("{what} wasn't sent. Try again once the hub is back.");
 		update(|model| model.refused = Some(words.clone()));
 		announce(words);
 	}
+
 	lost
 }
 
@@ -243,6 +245,7 @@ pub fn search_step(forward: bool) -> bool {
 				(None, true) => 0,
 				(None, false) => count - 1,
 			};
+
 			matches[index].clone()
 		})
 	});
@@ -300,6 +303,7 @@ fn fresh(last: Option<&str>, words: String) -> String {
 		Some(last) if last.trim_end_matches('\u{a0}') == words && !last.ends_with('\u{a0}') => {
 			format!("{words}\u{a0}")
 		}
+
 		_ => words,
 	}
 }
@@ -338,6 +342,7 @@ pub fn filter(panel: Panel, status: Option<&str>) {
 				model.filters.remove(&panel);
 			}
 		}
+
 		model.said = None;
 	});
 }
@@ -351,6 +356,7 @@ pub fn search_list(panel: Panel, text: &str) {
 		} else {
 			model.list_search.insert(panel, text.to_owned());
 		}
+
 		model.said = None;
 		model.count_due = true;
 	});
@@ -368,6 +374,7 @@ pub fn sort(panel: Panel, column: usize, name: &str, numeric: bool) {
 				column,
 				descending: !sort.descending,
 			}),
+
 			_ => Some(Sort {
 				column,
 				descending: numeric,
@@ -384,6 +391,7 @@ pub fn sort(panel: Panel, column: usize, name: &str, numeric: bool) {
 			Some(sort) => model.sorts.insert(panel, sort),
 			None => model.sorts.remove(&panel),
 		};
+
 		said
 	});
 	announce(said);
@@ -411,6 +419,7 @@ pub fn go_to(panel: Panel, key: &str, at: u64, words: impl Into<String>) {
 			model.list_width = None;
 			model.toolbar_height = None;
 		}
+
 		model.panel = panel;
 		model.picked.insert(panel, key.to_owned());
 		let narrowed =
@@ -425,11 +434,13 @@ pub fn go_to(panel: Panel, key: &str, at: u64, words: impl Into<String>) {
 			.is_some();
 		(narrowed, cleared)
 	});
+
 	match unhid {
 		(_, true) => words.push_str(" The cleared ones show again."),
 		(true, false) => words.push_str(" Its filter is cleared."),
 		_ => {}
 	}
+
 	announce(words);
 }
 
@@ -438,6 +449,7 @@ pub fn go_to(panel: Panel, key: &str, at: u64, words: impl Into<String>) {
 pub fn follow(go: impl FnOnce()) {
 	let place = peek(Model::place);
 	go();
+
 	if let Some(place) = place {
 		update(|model| model.remember(place));
 	}
@@ -456,15 +468,18 @@ pub fn back() -> bool {
 			model.list_width = None;
 			model.toolbar_height = None;
 		}
+
 		model.panel = place.panel;
 		model.said = None;
 		if let Some(picked) = place.picked.clone() {
 			model.picked.insert(place.panel, picked);
 		}
 	});
+
 	if let Some(selection) = place.selected {
 		select(selection.node, selection.key);
 	}
+
 	announce(format!("Back to {}.", place.name));
 	true
 }
@@ -477,6 +492,7 @@ pub fn clear(panel: Panel, until: u64, words: impl Into<String>) {
 		if let Some(id) = model.current.clone() {
 			model.cleared.insert((id, panel), until);
 		}
+
 		model.reveal += 1;
 		model.picked.remove(&panel);
 		model.filters.remove(&panel);
@@ -491,6 +507,7 @@ pub fn restore(panel: Panel, words: impl Into<String>) {
 		if let Some(id) = model.current.clone() {
 			model.cleared.remove(&(id, panel));
 		}
+
 		model.reveal += 1;
 	});
 	announce(words);
@@ -502,15 +519,18 @@ pub fn list_width(width: f32) {
 	if !width.is_finite() || width <= 0.0 {
 		return;
 	}
+
 	#[allow(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
 		reason = "a positive pane width in pixels"
 	)]
 	let bucket = (width as u32) / 8 * 8;
+
 	if peek(|model| model.list_width == Some(bucket)) {
 		return;
 	}
+
 	update(|model| {
 		model.list_width = Some(bucket);
 		model.reveal += 1;
@@ -524,7 +544,9 @@ pub fn title_height(height: f32, panel: Panel, key: &str) {
 	if height <= 40.0 {
 		return;
 	}
+
 	let wanted = peek(|model| Some((panel, key.to_owned(), model.details_width)));
+
 	if peek(|model| model.stamp_below != wanted) {
 		update(|model| model.stamp_below = wanted);
 	}
@@ -535,12 +557,14 @@ pub fn details_width(width: f32) {
 	if !width.is_finite() || width <= 0.0 {
 		return;
 	}
+
 	#[allow(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
 		reason = "a positive pane width in pixels"
 	)]
 	let bucket = (width as u32) / 8 * 8;
+
 	if peek(|model| model.details_width != Some(bucket)) {
 		update(|model| model.details_width = Some(bucket));
 	}
@@ -567,6 +591,7 @@ pub fn restore_settings() {
 /// the keys sheet from anywhere.
 pub fn question_key(on: bool) {
 	update(|model| model.question_key_off = !on);
+
 	hub::save_setting(QUESTION_KEY, if on { "on" } else { "off" });
 	announce(if on {
 		"The question mark opens the list of keys again."
@@ -580,15 +605,18 @@ pub fn toolbar_height(height: f32) {
 	if !height.is_finite() || height <= 0.0 {
 		return;
 	}
+
 	#[allow(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
 		reason = "a positive strip height in pixels"
 	)]
 	let height = height.round() as u32;
+
 	if peek(|model| model.toolbar_height == Some(height)) {
 		return;
 	}
+
 	update(|model| model.toolbar_height = Some(height));
 }
 
@@ -598,6 +626,7 @@ pub fn pick() {
 	if !peek(|model| model.picking) && unreachable("Pick") {
 		return;
 	}
+
 	let (on, targets) = update(|model| {
 		let targets = model.pick_targets();
 		model.picking = !model.picking;
@@ -610,6 +639,7 @@ pub fn pick() {
 		} else {
 			"Stopped picking.".to_owned()
 		});
+
 		// The hint over the tree shows it.
 		model.quiet = true;
 		(model.picking, targets)
@@ -646,17 +676,20 @@ pub fn receive(change: leptoskit_devtools_protocol::Change, now_ms: u64) -> bool
 		if let Some((panel, key)) = shown.filter(|(panel, _)| *panel == model.panel) {
 			model.picked.entry(panel).or_insert(key);
 		}
+
 		let reload = model.apply(change, now_ms);
 		let landed = (before && !waiting(model) && model.node().is_some())
 			.then(|| model.session().map(Live::label))
 			.flatten();
 		(reload, landed)
 	});
+
 	if let Some(label) = landed {
 		announce(format!(
 			"Applied in {label}. Your source still has the old classes."
 		));
 	}
+
 	let unpick = update(|model| std::mem::take(&mut model.unpick));
 
 	for session in unpick {
@@ -687,6 +720,7 @@ pub fn refresh() {
 	if unreachable("Refresh") {
 		return;
 	}
+
 	send(Command::RequestSnapshot);
 	say("Asked the app for a fresh tree.");
 }
@@ -701,6 +735,7 @@ pub fn panel(panel: Panel) {
 			model.list_width = None;
 			model.toolbar_height = None;
 		}
+
 		model.panel = panel;
 		model.said = None;
 	});
@@ -716,6 +751,7 @@ pub fn apply_classes() {
 	if unreachable("Apply") {
 		return;
 	}
+
 	let change = peek(|model| {
 		let node = model.node()?;
 		let draft = model.drafts.classes.clone()?;
@@ -735,10 +771,12 @@ pub fn apply_classes() {
 				Some((applied, earlier)) if *applied == key => earlier.clone(),
 				_ => before,
 			};
+
 			model.applied = Some((key, before));
 		});
 		let classes = draft.split_whitespace().map(str::to_owned).collect();
 		send(Command::SetClasses { node, classes });
+
 		if let Some(label) = peek(|model| model.session().map(Live::label)) {
 			announce(format!("Applying to {label}…"));
 		}
@@ -752,6 +790,7 @@ pub fn apply_classes_everywhere() {
 	if unreachable("Apply everywhere") {
 		return;
 	}
+
 	let others = peek(|model| {
 		let draft = model.drafts.classes.clone()?;
 		let classes: Vec<String> = draft.split_whitespace().map(str::to_owned).collect();
@@ -778,10 +817,12 @@ pub fn apply_classes_everywhere() {
 
 	apply_classes();
 	let mut places = vec![here];
+
 	for (session, label, node, classes) in others {
 		hub::send(&session, Command::SetClasses { node, classes });
 		places.push(label);
 	}
+
 	say(format!("Applied in {}.", list_words(&places)));
 }
 
@@ -823,6 +864,7 @@ pub fn navigate() {
 	if unreachable("Go to route") {
 		return;
 	}
+
 	let href = peek(|model| model.drafts.route.clone()).unwrap_or_default();
 	let href = href.trim();
 
@@ -843,6 +885,7 @@ pub fn refetch(key: &str) {
 	if unreachable("Refetch") {
 		return;
 	}
+
 	send(Command::RefetchQuery {
 		key: key.to_owned(),
 	});
@@ -854,6 +897,7 @@ pub fn invalidate(key: &str) {
 	if unreachable("Invalidate") {
 		return;
 	}
+
 	send(Command::InvalidateQuery {
 		key: key.to_owned(),
 	});
@@ -883,6 +927,7 @@ pub fn save_query(key: &str) {
 	if unreachable("Save") {
 		return;
 	}
+
 	let edit = peek(|model| {
 		let draft = model.drafts.queries.get(key)?.clone();
 		let value = model.session()?.view.queries.get(key)?.clone();
@@ -893,12 +938,14 @@ pub fn save_query(key: &str) {
 		&& let Some(data) = parsed(key, &draft, &current)
 	{
 		let mut json = current.json.clone();
+
 		match &mut json {
 			serde_json::Value::Object(map) => {
 				map.insert("data".to_owned(), data.json);
 			}
 			other => *other = serde_json::json!({ "data": data.json }),
 		}
+
 		send(Command::SetQueryData {
 			key: key.to_owned(),
 			value: Value {
@@ -933,6 +980,7 @@ pub fn save_state(name: &str) {
 	if unreachable("Save") {
 		return;
 	}
+
 	let edit = peek(|model| {
 		let draft = model.drafts.state.get(name)?.clone();
 		let value = model.session()?.view.state.get(name)?.clone();
@@ -973,6 +1021,7 @@ fn parsed(name: &str, draft: &str, current: &Value) -> Option<Value> {
 fn json_mistake(error: &serde_json::Error) -> String {
 	let said = error.to_string();
 	let said = said.split(" at line ").next().unwrap_or_default();
+
 	let plain = match said {
 		"EOF while parsing a string" => "The string isn't closed: add a closing quote",
 		"EOF while parsing an object" => "The object isn't closed: add a closing }",
@@ -987,6 +1036,7 @@ fn json_mistake(error: &serde_json::Error) -> String {
 		"trailing characters" => "Something follows the value: remove it",
 		other => other,
 	};
+
 	format!(
 		"{plain} (line {}, column {}).",
 		error.line(),
@@ -1005,6 +1055,7 @@ pub fn profile(on: bool) -> bool {
 	} else {
 		Command::StopProfiling
 	});
+
 	true
 }
 
@@ -1013,6 +1064,7 @@ pub fn highlight_everywhere() {
 	if unreachable("Highlight everywhere") {
 		return;
 	}
+
 	let targets = peek(|model| {
 		let key = model.selected.as_ref()?.key.clone();
 		let mut sessions: Vec<SessionId> = model.current.iter().cloned().collect();
@@ -1162,6 +1214,7 @@ pub fn cycle_appearance() {
 		Appearance::Light => (Appearance::Dark, "dark"),
 		Appearance::Dark => (Appearance::System, "system"),
 	};
+
 	leptoskit::appearance::set(next);
 	hub::save_theme(word);
 	announce(match next {
@@ -1180,6 +1233,7 @@ pub fn restore_appearance() {
 		Some("dark") => Appearance::Dark,
 		_ => return,
 	};
+
 	leptoskit::appearance::set(theme);
 }
 

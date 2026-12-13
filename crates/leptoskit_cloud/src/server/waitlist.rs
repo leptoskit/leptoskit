@@ -70,6 +70,7 @@ pub(crate) async fn is_waiting(
 /// When the database fails, or `Conflict` when a concurrent admission races.
 pub(crate) async fn admit_member(tx: &Tx, account: Id<Account>) -> leptoskit_db::Result<()> {
 	let now = leptoskit_db::now();
+
 	if let Some(mut existing) = CloudAdmission::query()
 		.filter(|row| row.account_id.eq(account))
 		.first(tx)
@@ -79,6 +80,7 @@ pub(crate) async fn admit_member(tx: &Tx, account: Id<Account>) -> leptoskit_db:
 			existing.admitted_at = Some(now);
 			existing.save(tx).await?;
 		}
+
 		return Ok(());
 	}
 
@@ -217,15 +219,19 @@ pub(crate) async fn admit_from_waitlist(
 ) -> rpc::Result<WaitlistEntrySummary> {
 	let operator = super::operator::operator(cx.tx(), cx.context()).await?;
 	let services = services(cx.context())?;
+
 	let plan = match &plan {
 		Some(plan) => Some(super::plans::catalogued(services, plan)?),
+
 		None if days.is_some() => {
 			return Err(rpc::Error::invalid(
 				"invalid_days: days need a plan to grant",
 			));
 		}
+
 		None => None,
 	};
+
 	super::plans::check_days(days)?;
 	let id = Id::<CloudAdmission>::from_uuid(entry);
 	let mut entry = CloudAdmission::query()
@@ -267,6 +273,7 @@ pub(crate) async fn admit_from_waitlist(
 
 	let mut organization =
 		super::personal::ensure_in_tx(cx.tx(), services, account, &client, plan.is_none()).await?;
+
 	let outcome = match &plan {
 		Some(plan) => Some(
 			super::plans::grant_on_admission(
@@ -281,6 +288,7 @@ pub(crate) async fn admit_from_waitlist(
 		),
 		None => None,
 	};
+
 	let (woke, skipped) = match outcome {
 		Some(OfferOutcome::Applied { woke }) => (woke, None),
 		Some(OfferOutcome::KeptExisting { current_plan, .. }) => {
@@ -288,6 +296,7 @@ pub(crate) async fn admit_from_waitlist(
 		}
 		Some(OfferOutcome::NoPlan) | None => (false, None),
 	};
+
 	entry.admitted_at = Some(leptoskit_db::now());
 	entry.admitted_by = Some(operator);
 	entry.save(cx.tx()).await?;

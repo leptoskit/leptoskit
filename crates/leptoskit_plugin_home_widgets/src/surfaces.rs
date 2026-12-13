@@ -98,20 +98,25 @@ impl TimelineSchedule {
 		if entries.is_empty() {
 			return Err(Error::InvalidArgument);
 		}
+
 		if entries.len() > MAX_TIMELINE_ENTRIES {
 			return Err(Error::TooLarge);
 		}
+
 		let expected_kind = entries[0].snapshot.kind();
+
 		for entry in &entries[1..] {
 			if entry.snapshot.kind() != expected_kind {
 				return Err(Error::InvalidArgument);
 			}
 		}
+
 		for pair in entries.windows(2) {
 			if pair[1].deliver_at_epoch_secs < pair[0].deliver_at_epoch_secs {
 				return Err(Error::InvalidArgument);
 			}
 		}
+
 		if let ReloadPolicy::AfterSeconds(seconds) = policy
 			&& seconds == 0
 		{
@@ -153,6 +158,7 @@ impl TimelineSchedule {
 		let mut out = Encoder::with_capacity(64 + self.entries.len() * 64);
 		out.u32(1);
 		out.u32(self.surface as u32);
+
 		match self.policy {
 			ReloadPolicy::AtEnd => {
 				out.u32(0);
@@ -167,30 +173,38 @@ impl TimelineSchedule {
 				out.u32(0);
 			}
 		}
+
 		out.u32(u32::try_from(self.entries.len()).map_err(|_| Error::TooLarge)?);
+
 		for entry in &self.entries {
 			out.u32((entry.deliver_at_epoch_secs & 0xFFFF_FFFF) as u32);
 			out.u32((entry.deliver_at_epoch_secs >> 32) as u32);
+
 			let snapshot = entry.snapshot.encode()?;
 			out.bytes(&snapshot)?;
 		}
+
 		Ok(out.finish())
 	}
 
 	/// Decodes a timeline schedule from bridge bytes.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != 1 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let surface = SurfaceKind::from_u32(input.u32()?)?;
 		let policy_tag = input.u32()?;
 		let policy_seconds = input.u32()?;
+
 		let policy = match policy_tag {
 			0 => {
 				if policy_seconds != 0 {
 					return Err(Error::InvalidArgument);
 				}
+
 				ReloadPolicy::AtEnd
 			}
 			1 => ReloadPolicy::AfterSeconds(policy_seconds),
@@ -198,18 +212,24 @@ impl TimelineSchedule {
 				if policy_seconds != 0 {
 					return Err(Error::InvalidArgument);
 				}
+
 				ReloadPolicy::Never
 			}
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		let count = input.u32()? as usize;
+
 		if count == 0 {
 			return Err(Error::InvalidArgument);
 		}
+
 		if count > MAX_TIMELINE_ENTRIES {
 			return Err(Error::TooLarge);
 		}
+
 		let mut entries = Vec::with_capacity(count);
+
 		for _ in 0..count {
 			let lo = u64::from(input.u32()?);
 			let hi = u64::from(input.u32()?);
@@ -220,6 +240,7 @@ impl TimelineSchedule {
 				snapshot,
 			});
 		}
+
 		input.finish()?;
 		Self::new(surface, entries, policy)
 	}
@@ -250,9 +271,11 @@ impl WidgetAction {
 		let label = label.into();
 		validate_id(&id)?;
 		validate_text(&label, MAX_LABEL_BYTES, false)?;
+
 		if let Some(url) = deep_link.as_deref() {
 			validate_safe_url(url)?;
 		}
+
 		Ok(Self {
 			id,
 			label,
@@ -390,31 +413,38 @@ impl ControlCenterControl {
 		out.bytes(self.title.as_bytes())?;
 		out.bytes(self.value_label.as_bytes())?;
 		out.bytes(self.symbol_name.as_bytes())?;
+
 		match self.kind {
 			ControlKind::Button => out.u32(0),
 			ControlKind::Toggle { is_on: false } => out.u32(1),
 			ControlKind::Toggle { is_on: true } => out.u32(2),
 		}
+
 		out.bytes(self.action_id.as_bytes())?;
+
 		Ok(out.finish())
 	}
 
 	/// Decodes a control descriptor from bridge bytes.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != 1 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let id = input.string()?;
 		let title = input.string()?;
 		let value_label = input.string()?;
 		let symbol_name = input.string()?;
+
 		let kind = match input.u32()? {
 			0 => ControlKind::Button,
 			1 => ControlKind::Toggle { is_on: false },
 			2 => ControlKind::Toggle { is_on: true },
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		let action_id = input.string()?;
 		input.finish()?;
 		Self::new(id, title, symbol_name, kind, action_id)?.value_label(value_label)
@@ -533,25 +563,30 @@ impl QuickSettingsTile {
 		out.bytes(self.icon_name.as_bytes())?;
 		out.u32(self.state as u32);
 		out.bytes(self.action_id.as_bytes())?;
+
 		Ok(out.finish())
 	}
 
 	/// Decodes a tile update from bridge bytes.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != 1 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let id = input.string()?;
 		let label = input.string()?;
 		let subtitle = input.string()?;
 		let icon_name = input.string()?;
+
 		let state = match input.u32()? {
 			0 => TileState::Unavailable,
 			1 => TileState::Inactive,
 			2 => TileState::Active,
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		let action_id = input.string()?;
 		input.finish()?;
 		Self::new(id, label, icon_name, state, action_id)?.subtitle(subtitle)
@@ -586,15 +621,19 @@ fn validate_safe_url(url: &str) -> Result<(), Error> {
 	if url.is_empty() || url.len() > MAX_URL_BYTES || url.chars().any(char::is_control) {
 		return Err(Error::InvalidArgument);
 	}
+
 	let lower = url.to_ascii_lowercase();
+
 	for blocked in ["javascript:", "data:", "file:", "blob:", "vbscript:"] {
 		if lower.starts_with(blocked) {
 			return Err(Error::InvalidArgument);
 		}
 	}
+
 	if !url.contains("://") {
 		return Err(Error::InvalidArgument);
 	}
+
 	Ok(())
 }
 

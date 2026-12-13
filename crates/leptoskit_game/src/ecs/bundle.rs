@@ -67,10 +67,13 @@ impl<T0: Component> Bundle for (T0,) {
 		let col = downcast_col_mut::<T0>(archetype.columns[cols[0]].as_mut());
 		col.reserve_data(lower);
 		let mut count = 0;
+
 		for (item,) in iter {
 			col.push_data_only(item);
+
 			count += 1;
 		}
+
 		col.finish_batch(prev_len, tick);
 		count
 	}
@@ -116,10 +119,13 @@ macro_rules! impl_bundle_tuple {
 					$col.reserve_data(lower);
 				)+
 				let mut count = 0;
+
 				for ($($val,)+) in iter {
 					$($col.push_data_only($val);)+
+
 					count += 1;
 				}
+
 				$(
 					$col.finish_batch(prev_len, tick);
 				)+
@@ -182,6 +188,7 @@ impl_bundle_tuple!(
 	(7, T7, c7, v7),
 	(8, T8, c8, v8),
 );
+
 impl_bundle_tuple!(
 	(0, T0, c0, v0),
 	(1, T1, c1, v1),
@@ -203,11 +210,13 @@ impl_bundle_tuple!(
 pub(crate) fn canonicalize_bundle_ids(raw: &[ComponentId]) -> Vec<ComponentId> {
 	let mut sorted = raw.to_vec();
 	sorted.sort_unstable();
+
 	for pair in sorted.windows(2) {
 		assert_ne!(
 			pair[0], pair[1],
 			"a bundle cannot contain duplicate component types"
 		);
 	}
+
 	sorted
 }

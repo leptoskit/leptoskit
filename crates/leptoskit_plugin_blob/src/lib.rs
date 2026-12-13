@@ -85,9 +85,11 @@ impl Create {
 	/// Rejects empty and oversized payloads.
 	pub fn new(bytes: impl Into<Bytes>) -> Result<Self, Error> {
 		let bytes = bytes.into();
+
 		if bytes.is_empty() || bytes.len() > MAX_CREATE_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { bytes })
 	}
 
@@ -144,6 +146,7 @@ impl Read {
 		if length == 0 || length > MAX_READ_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { id, offset, length })
 	}
 
@@ -197,9 +200,11 @@ impl Slice {
 	/// Rejects slices larger than [`MAX_READ_BYTES`]. Empty is allowed (EOF).
 	pub fn new(bytes: impl Into<Bytes>) -> Result<Self, Error> {
 		let bytes = bytes.into();
+
 		if bytes.len() > MAX_READ_BYTES as usize {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { bytes })
 	}
 
@@ -261,6 +266,7 @@ impl Blob {
 		if self.entries.len() >= MAX_LIVE_BLOBS {
 			return Err(Error::Busy);
 		}
+
 		let id = self.next_id.checked_add(1).ok_or(Error::Exhausted)?;
 		self.next_id = id;
 		self.entries.insert(id, bytes);
@@ -273,9 +279,11 @@ impl Blob {
 			.get(&request.id())
 			.ok_or(Error::InvalidArgument)?;
 		let offset = request.offset() as usize;
+
 		if offset >= entry.len() {
 			return Slice::new(Bytes::new());
 		}
+
 		let end = offset
 			.saturating_add(request.length() as usize)
 			.min(entry.len());
@@ -286,6 +294,7 @@ impl Blob {
 		if self.entries.remove(&id.0).is_none() {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(())
 	}
 }
@@ -343,6 +352,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		if method == STATUS {
 			Ok(Bytes::copy_from_slice(&Capability::Unavailable.encode()))
 		} else {
@@ -441,6 +451,7 @@ mod tests {
 		] {
 			assert_eq!(Capability::decode(&u32::to_le_bytes(value)), Ok(expected));
 		}
+
 		for bytes in [&[][..], &[1], &[1, 0, 0], &[1, 0, 0, 0, 0], &[3, 0, 0, 0]] {
 			assert_eq!(Capability::decode(bytes), Err(Error::InvalidArgument));
 		}
@@ -519,6 +530,7 @@ mod tests {
 				.unwrap(),
 		)
 		.unwrap();
+
 		assert_eq!(mid.bytes(), b"cde");
 		let eof = Slice::decode(
 			&plugin
@@ -551,6 +563,7 @@ mod tests {
 	#[test]
 	fn memory_store_live_cap_and_validate() {
 		let mut plugin = Blob::new();
+
 		for _ in 0..MAX_LIVE_BLOBS {
 			plugin
 				.invoke(
@@ -559,6 +572,7 @@ mod tests {
 				)
 				.unwrap();
 		}
+
 		assert_eq!(
 			plugin.invoke(
 				CREATE,
@@ -579,6 +593,7 @@ mod tests {
 			validate(READ, &Read::new(1, 0, 1).unwrap().encode()),
 			Ok(())
 		);
+
 		assert_eq!(validate(RELEASE, &BlobId(1).encode()), Ok(()));
 		assert_eq!(validate(MethodId(9), &[]), Err(Error::Unavailable));
 		assert_eq!(METHODS.len(), 4);

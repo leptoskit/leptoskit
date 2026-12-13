@@ -62,6 +62,7 @@ impl Store {
 					.join(".config")
 			}
 		};
+
 		Ok(root.join("leptoskit/cloud"))
 	}
 
@@ -70,6 +71,7 @@ impl Store {
 			.path
 			.parent()
 			.context("Credential file needs a parent.")?;
+
 		if !parent.exists() {
 			#[cfg(unix)]
 			{
@@ -82,6 +84,7 @@ impl Store {
 			#[cfg(not(unix))]
 			std::fs::create_dir_all(parent)?;
 		}
+
 		private(parent, 0o700)
 	}
 
@@ -96,6 +99,7 @@ impl Store {
 			options.mode(0o600);
 		}
 		let file = options.open(&path)?;
+
 		private(&path, 0o600)?;
 		fs4::FileExt::lock(&file)?;
 		Ok(file)
@@ -105,6 +109,7 @@ impl Store {
 		if !self.path.try_exists()? {
 			return Ok(None);
 		}
+
 		self.directory()?;
 		private(&self.path, 0o600)?;
 		serde_json::from_slice(&std::fs::read(&self.path)?)
@@ -118,9 +123,11 @@ impl Store {
 
 	pub fn save(&self, session: &Session) -> Result<()> {
 		self.directory()?;
+
 		if self.path.try_exists()? {
 			private(&self.path, 0o600)?;
 		}
+
 		let parent = self
 			.path
 			.parent()
@@ -129,6 +136,7 @@ impl Store {
 		temporary.write_all(&serde_json::to_vec(session)?)?;
 		temporary.as_file().sync_all()?;
 		temporary.persist(&self.path)?;
+
 		#[cfg(unix)]
 		File::open(parent)?.sync_all()?;
 		Ok(())
@@ -137,6 +145,7 @@ impl Store {
 	pub fn delete(&self) -> Result<()> {
 		match std::fs::remove_file(&self.path) {
 			Ok(()) => Ok(()),
+
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
 			Err(error) => Err(error.into()),
 		}

@@ -59,9 +59,11 @@ pub(crate) fn version(access: &mut impl Access) -> Result<i32, Fault> {
 	}
 
 	let ver = leptoskit_bridge::VERSION as i32;
+
 	if let Some(Session::Recording(recorder)) = access.state_mut().trace.as_mut() {
 		recorder.record(Input::PluginVersion { version: ver });
 	}
+
 	Ok(ver)
 }
 
@@ -70,6 +72,7 @@ pub(crate) fn resolve(access: &mut impl Access, ptr: i32, len: i32) -> Result<i6
 	// Plugin names are setup metadata; limit work even for a hostile guest.
 	if len as u32 > 256 {
 		let code = status(Error::TooLarge);
+
 		return finish_resolve_error(access, "", code);
 	}
 
@@ -80,6 +83,7 @@ pub(crate) fn resolve(access: &mut impl Access, ptr: i32, len: i32) -> Result<i6
 		.ok_or_else(|| host_trap("plugin name outside guest memory"))?;
 	let Ok(name) = std::str::from_utf8(bytes) else {
 		let code = status(Error::InvalidArgument);
+
 		return finish_resolve_error(access, "", code);
 	};
 
@@ -96,6 +100,7 @@ pub(crate) fn resolve(access: &mut impl Access, ptr: i32, len: i32) -> Result<i6
 		if result >= 0 {
 			recorder.remember_plugin_name(result as u32, name.to_owned());
 		}
+
 		recorder.record(Input::PluginResolve {
 			name: name.to_owned(),
 			result,
@@ -137,6 +142,7 @@ pub(crate) fn submit(
 
 	if let Err(error) = access.state().plugins.check_call(plugin, method, len) {
 		let code = status(error);
+
 		if let Some(Session::Recording(recorder)) = access.state_mut().trace.as_mut() {
 			recorder.record(Input::PluginSubmit {
 				plugin: plugin.0,
@@ -144,6 +150,7 @@ pub(crate) fn submit(
 				result: code,
 			});
 		}
+
 		return Ok(code);
 	}
 
@@ -208,6 +215,7 @@ fn replay_submit(
 			.get(start..start.saturating_add(len))
 			.ok_or_else(|| host_trap("plugin payload outside guest memory"))?;
 		let digest = sha256_hex(input);
+
 		if let Some(Session::Replaying(replayer)) = state.trace.as_mut() {
 			replayer.verify_plugin_request(plugin.0, method.0, &digest, len)?;
 		}
@@ -219,6 +227,7 @@ fn replay_submit(
 /// `result_len(id)`.
 pub(crate) fn result_len(access: &mut impl Access, id: i64) -> Result<i64, Fault> {
 	let call_id = id as u64;
+
 	if let Some(Session::Replaying(replayer)) = access.state_mut().trace.as_mut() {
 		return replayer.expect_plugin_result_len(call_id);
 	}
@@ -245,11 +254,13 @@ pub(crate) fn take_result(
 	capacity: i32,
 ) -> Result<i64, Fault> {
 	let call_id = id as u64;
+
 	if matches!(access.state().trace.as_ref(), Some(Session::Replaying(_))) {
 		return replay_take_result(access, call_id, ptr, capacity);
 	}
 
 	let id = CallId(call_id);
+
 	let reply = match access.state().plugins.result(id) {
 		Ok(Some(Ok(bytes))) if bytes.len() <= capacity as u32 as usize => bytes.len(),
 		_ => 0,
@@ -283,6 +294,7 @@ pub(crate) fn take_result(
 	if bytes.len() > capacity as u32 as usize {
 		let code = status(Error::TooLarge);
 		record_take_result(state, call_id, code, Vec::new());
+
 		return Ok(code);
 	}
 
@@ -297,6 +309,7 @@ pub(crate) fn take_result(
 	} else {
 		Vec::new()
 	};
+
 	state
 		.plugins
 		.take_result(id)
@@ -334,6 +347,7 @@ fn replay_take_result(
 	} else {
 		0
 	};
+
 	charge_copy(access, copy_len)?;
 
 	let (memory_bytes, _state) = access.split();
@@ -357,6 +371,7 @@ fn replay_take_result(
 /// `cancel(id)`.
 pub(crate) fn cancel(access: &mut impl Access, id: i64) -> Result<i32, Fault> {
 	let call_id = id as u64;
+
 	if let Some(Session::Replaying(replayer)) = access.state_mut().trace.as_mut() {
 		return replayer.expect_plugin_cancel(call_id);
 	}
@@ -402,6 +417,7 @@ pub(crate) fn event_info(access: &mut impl Access, ptr: i32) -> Result<i32, Faul
 				info: None,
 			});
 		}
+
 		return Ok(0);
 	};
 
@@ -444,12 +460,14 @@ pub(crate) fn take_event(access: &mut impl Access, ptr: i32, capacity: i32) -> R
 	let memory = memory(memory_bytes)?;
 	let Some(event) = state.plugins.event() else {
 		record_take_event(state, -1, Vec::new());
+
 		return Ok(-1);
 	};
 
 	if event.payload.len() > capacity as u32 as usize {
 		let code = status(Error::TooLarge);
 		record_take_event(state, code, Vec::new());
+
 		return Ok(code);
 	}
 
@@ -464,6 +482,7 @@ pub(crate) fn take_event(access: &mut impl Access, ptr: i32, capacity: i32) -> R
 	} else {
 		Vec::new()
 	};
+
 	state.plugins.next_event();
 	record_take_event(state, len as i64, recorded_bytes);
 	Ok(len as i64)
@@ -489,6 +508,7 @@ fn replay_take_event(access: &mut impl Access, ptr: i32, capacity: i32) -> Resul
 	} else {
 		0
 	};
+
 	charge_copy(access, copy_len)?;
 
 	let (memory_bytes, _state) = access.split();

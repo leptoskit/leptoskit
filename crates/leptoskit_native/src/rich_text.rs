@@ -93,9 +93,11 @@ pub fn sanitize_html(raw: &str) -> String {
 			if drop_tag.is_none() {
 				push_escaped_text(&mut out, &raw[pos..]);
 			}
+
 			break;
 		};
 		let lt = pos + rel_lt;
+
 		if lt > pos && drop_tag.is_none() {
 			push_escaped_text(&mut out, &raw[pos..lt]);
 		}
@@ -112,6 +114,7 @@ pub fn sanitize_html(raw: &str) -> String {
 			if drop_tag.is_none() {
 				push_escaped_text(&mut out, &raw[lt..]);
 			}
+
 			break;
 		};
 
@@ -128,6 +131,7 @@ pub fn sanitize_html(raw: &str) -> String {
 			.find(|ch: char| ch.is_ascii_whitespace() || ch == '/')
 			.unwrap_or(rest.len());
 		let tag_name = rest[..name_end].to_ascii_lowercase();
+
 		if tag_name.is_empty() || !tag_name.bytes().all(|b| b.is_ascii_alphanumeric()) {
 			continue;
 		}
@@ -136,6 +140,7 @@ pub fn sanitize_html(raw: &str) -> String {
 			if tag_name == *dropping {
 				if closing {
 					drop_depth = drop_depth.saturating_sub(1);
+
 					if drop_depth == 0 {
 						drop_tag = None;
 					}
@@ -143,6 +148,7 @@ pub fn sanitize_html(raw: &str) -> String {
 					drop_depth += 1;
 				}
 			}
+
 			continue;
 		}
 
@@ -151,6 +157,7 @@ pub fn sanitize_html(raw: &str) -> String {
 				drop_tag = Some(tag_name);
 				drop_depth = 1;
 			}
+
 			continue;
 		}
 
@@ -164,6 +171,7 @@ pub fn sanitize_html(raw: &str) -> String {
 				out.push_str(&tag_name);
 				out.push('>');
 			}
+
 			continue;
 		}
 
@@ -188,9 +196,11 @@ pub fn plain_text_fallback(html: &str) -> String {
 			break;
 		};
 		let lt = pos + rel_lt;
+
 		if lt > pos {
 			push_decoded_entities(&mut out, &sanitized[pos..lt]);
 		}
+
 		let Some(gt) = find_tag_end(&sanitized, lt + 1) else {
 			break;
 		};
@@ -230,16 +240,22 @@ pub fn plain_text_fallback(html: &str) -> String {
 fn find_tag_end(s: &str, mut index: usize) -> Option<usize> {
 	let bytes = s.as_bytes();
 	let mut quote: Option<u8> = None;
+
 	while index < bytes.len() {
 		let b = bytes[index];
+
 		match quote {
 			Some(q) if b == q => quote = None,
+
 			None if b == b'"' || b == b'\'' => quote = Some(b),
+
 			None if b == b'>' => return Some(index),
 			_ => {}
 		}
+
 		index += 1;
 	}
+
 	None
 }
 
@@ -255,6 +271,7 @@ fn write_sanitized_open_tag(out: &mut String, tag: &str, attr_str: &str) {
 		if name.starts_with("on") || name == "style" {
 			continue;
 		}
+
 		match (tag, name.as_str()) {
 			("a", "href") => {
 				let decoded = decode_entities(&value);
@@ -274,6 +291,7 @@ fn write_sanitized_open_tag(out: &mut String, tag: &str, attr_str: &str) {
 					if target == "_blank" {
 						is_blank_target = true;
 					}
+
 					write_attr(out, "target", target);
 				}
 			}
@@ -323,12 +341,15 @@ pub fn merge_blank_rel(existing: Option<&str>) -> String {
 		.split_whitespace()
 		.filter(|t| !t.is_empty())
 		.collect();
+
 	if !tokens.iter().any(|t| t.eq_ignore_ascii_case("noopener")) {
 		tokens.push("noopener");
 	}
+
 	if !tokens.iter().any(|t| t.eq_ignore_ascii_case("noreferrer")) {
 		tokens.push("noreferrer");
 	}
+
 	tokens.join(" ")
 }
 
@@ -341,10 +362,13 @@ fn parse_attrs(input: &str) -> Vec<(String, String)> {
 		while i < bytes.len() && bytes[i].is_ascii_whitespace() {
 			i += 1;
 		}
+
 		if i >= bytes.len() {
 			break;
 		}
+
 		let name_start = i;
+
 		while i < bytes.len()
 			&& !bytes[i].is_ascii_whitespace()
 			&& bytes[i] != b'='
@@ -353,6 +377,7 @@ fn parse_attrs(input: &str) -> Vec<(String, String)> {
 			i += 1;
 		}
 		let name = input[name_start..i].to_ascii_lowercase();
+
 		if name.is_empty() {
 			i += 1;
 			continue;
@@ -364,26 +389,34 @@ fn parse_attrs(input: &str) -> Vec<(String, String)> {
 
 		let value = if i < bytes.len() && bytes[i] == b'=' {
 			i += 1;
+
 			while i < bytes.len() && bytes[i].is_ascii_whitespace() {
 				i += 1;
 			}
+
 			if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
 				let quote = bytes[i];
 				i += 1;
 				let val_start = i;
+
 				while i < bytes.len() && bytes[i] != quote {
 					i += 1;
 				}
+
 				let val = input[val_start..i].to_owned();
+
 				if i < bytes.len() {
 					i += 1;
 				}
+
 				val
 			} else {
 				let val_start = i;
+
 				while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
 					i += 1;
 				}
+
 				input[val_start..i].to_owned()
 			}
 		} else {
@@ -400,6 +433,7 @@ fn write_attr(out: &mut String, name: &str, value: &str) {
 	out.push(' ');
 	out.push_str(name);
 	out.push_str("=\"");
+
 	for ch in value.chars() {
 		match ch {
 			'&' => out.push_str("&amp;"),
@@ -409,11 +443,13 @@ fn write_attr(out: &mut String, name: &str, value: &str) {
 			_ => out.push(ch),
 		}
 	}
+
 	out.push('"');
 }
 
 fn push_escaped_text(out: &mut String, text: &str) {
 	let decoded = decode_entities(text);
+
 	for ch in decoded.chars() {
 		match ch {
 			'&' => out.push_str("&amp;"),
@@ -432,6 +468,7 @@ fn decode_entities(input: &str) -> String {
 
 fn push_decoded_entities(out: &mut String, input: &str) {
 	let mut rest = input;
+
 	while let Some(amp) = rest.find('&') {
 		out.push_str(&rest[..amp]);
 		let after_amp = &rest[amp + 1..];
@@ -440,7 +477,9 @@ fn push_decoded_entities(out: &mut String, input: &str) {
 			rest = after_amp;
 			continue;
 		};
+
 		let entity = &after_amp[..semi];
+
 		let decoded = match entity {
 			"amp" => Some('&'),
 			"lt" => Some('<'),
@@ -448,16 +487,20 @@ fn push_decoded_entities(out: &mut String, input: &str) {
 			"quot" => Some('"'),
 			"apos" => Some('\''),
 			"nbsp" => Some(' '),
+
 			_ if entity.starts_with("#x") || entity.starts_with("#X") => {
 				u32::from_str_radix(&entity[2..], 16)
 					.ok()
 					.and_then(char::from_u32)
 			}
+
 			_ if entity.starts_with('#') => {
 				entity[1..].parse::<u32>().ok().and_then(char::from_u32)
 			}
+
 			_ => None,
 		};
+
 		if let Some(ch) = decoded {
 			out.push(ch);
 			rest = &after_amp[semi + 1..];
@@ -466,17 +509,21 @@ fn push_decoded_entities(out: &mut String, input: &str) {
 			rest = after_amp;
 		}
 	}
+
 	out.push_str(rest);
 }
 
 fn normalize_plain_text(input: &str) -> String {
 	let mut lines = Vec::new();
+
 	for raw_line in input.lines() {
 		let collapsed: Vec<&str> = raw_line.split_whitespace().collect();
+
 		if !collapsed.is_empty() {
 			lines.push(collapsed.join(" "));
 		}
 	}
+
 	lines.join("\n")
 }
 
@@ -502,6 +549,7 @@ mod tests {
 		);
 		assert!(!clean.contains("script"), "{clean}");
 		assert!(!clean.contains("evil()"), "{clean}");
+
 		assert!(!clean.contains("onclick"), "{clean}");
 		assert!(!clean.contains("onerror"), "{clean}");
 		assert!(!clean.contains("iframe"), "{clean}");

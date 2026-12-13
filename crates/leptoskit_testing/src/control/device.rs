@@ -56,6 +56,7 @@ pub fn boot(target: &Target, remote: Option<&Remote>, timeout: Duration) -> Resu
 	}
 	let mut status = tools::simctl_command(remote, &["bootstatus", id, "-b"], &[])?;
 	tools::run_checked(remote, "simctl", &mut status, timeout)?;
+
 	Ok(())
 }
 
@@ -111,6 +112,7 @@ pub fn start_emulator(
 	timeout: Duration,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "starting an emulator")?;
+
 	if let Some(remote) = remote
 		&& remote.is_adb_server()
 	{
@@ -163,6 +165,7 @@ pub fn start_emulator(
 	}
 
 	let port_string = port.to_string();
+
 	if let Some(remote) = remote {
 		let script = remote::posix_detached_script(
 			&remote.path,
@@ -186,6 +189,7 @@ pub fn start_emulator(
 			// Full snapshots would make two runs of one journey diverge.
 			.arg("-no-snapshot-save");
 		let mut child = tools::spawn_detached_child(&mut command)?;
+
 		// `adb wait-for-device` blocks for the whole deadline even when the
 		// emulator process has already exited, which is how a locked AVD turns
 		// into a five-minute hang.
@@ -210,6 +214,7 @@ const ANDROID_FOCUS_SETTLE: Duration = Duration::from_millis(500);
 /// Polls until `serial` is online, or the emulator process exits.
 fn wait_for_emulator(serial: &str, child: &mut Child, timeout: Duration) -> Result<(), Error> {
 	let deadline = Instant::now() + timeout;
+
 	loop {
 		match child.try_wait() {
 			Ok(Some(status)) => {
@@ -247,10 +252,12 @@ fn wait_for_emulator(serial: &str, child: &mut Child, timeout: Duration) -> Resu
 
 fn wait_for_remote_emulator(remote: &Remote, serial: &str, timeout: Duration) -> Result<(), Error> {
 	let deadline = Instant::now() + timeout;
+
 	loop {
 		if emulator_ready(Some(remote), serial) {
 			return Ok(());
 		}
+
 		if Instant::now() >= deadline {
 			return Err(Error::Tool {
 				name: format!("emulator on remote {:?}", remote.name),
@@ -260,6 +267,7 @@ fn wait_for_remote_emulator(remote: &Remote, serial: &str, timeout: Duration) ->
 				),
 			});
 		}
+
 		thread::sleep(Duration::from_millis(500));
 	}
 }
@@ -268,6 +276,7 @@ fn emulator_ready(remote: Option<&Remote>, serial: &str) -> bool {
 	let Ok(mut command) = tools::adb_command(remote, serial, &["get-state"]) else {
 		return false;
 	};
+
 	match tools::run(&mut command, Duration::from_secs(3)) {
 		Ok(output) => output.success() && output.stdout.trim() == "device",
 		Err(_) => false,
@@ -300,9 +309,11 @@ fn wait_until_focused(
 	grace: Duration,
 ) -> Result<(), Error> {
 	let deadline = Instant::now() + grace;
+
 	loop {
 		if android_window_focused(remote, serial, package) {
 			thread::sleep(ANDROID_FOCUS_SETTLE);
+
 			return Ok(());
 		}
 
@@ -558,6 +569,7 @@ fn simctl_screenshot(
 		));
 		let mut command = tools::simctl();
 		command.args(["io", udid, "screenshot"]).arg(&path);
+
 		let bytes = match super::tool(&mut command, timeout) {
 			Ok(_) => std::fs::read(&path),
 			Err(error) => {
@@ -567,6 +579,7 @@ fn simctl_screenshot(
 		};
 
 		let _ = std::fs::remove_file(&path);
+
 		return Ok(bytes?);
 	};
 
@@ -639,11 +652,13 @@ pub(crate) fn key_command(
 	key: &str,
 ) -> Result<Command, Error> {
 	remote::validate_no_nul(key, "keyevent code")?;
+
 	if key.is_empty() || key.contains(char::is_whitespace) {
 		return Err(Error::Configuration(
 			"key must be one keyevent code".to_owned(),
 		));
 	}
+
 	tools::adb_shell_command(remote, serial, &["input", "keyevent", key])
 }
 
@@ -686,19 +701,23 @@ pub fn android_uiautomator_dump(
 	for attempt in 0..2 {
 		let mut command = snapshot_dump_command(remote, serial)?;
 		let output = tools::run(&mut command, timeout)?;
+
 		if !output.success() {
 			// Do not retry missing-tool or SSH connection failures.
 			if remote.is_some_and(Remote::is_ssh) && matches!(output.code, Some(127 | 255)) {
 				return Err(remote::classify_tool_failure(remote, "adb", &output));
 			}
+
 			if attempt == 0 {
 				thread::sleep(Duration::from_millis(500));
 				continue;
 			}
+
 			return Err(remote::classify_tool_failure(remote, "adb", &output));
 		}
 
 		let cleaned = snapshot::clean_xml(&output.stdout);
+
 		if !cleaned.is_empty() && roxmltree::Document::parse(cleaned).is_ok() {
 			return Ok(output.stdout);
 		}
@@ -732,16 +751,20 @@ fn split_adb_input_line(line: &str) -> Vec<&str> {
 	let mut start = 0usize;
 	let bytes = line.as_bytes();
 	let mut idx = 0usize;
+
 	while idx + 1 < bytes.len() {
 		if bytes[idx] == b'%' && bytes[idx + 1] == b's' {
 			chunks.push(&line[start..=idx]);
 			start = idx + 1;
 		}
+
 		idx += 1;
 	}
+
 	if start < line.len() {
 		chunks.push(&line[start..]);
 	}
+
 	chunks
 }
 
@@ -755,11 +778,13 @@ pub(crate) fn input_text_command(
 	text: &str,
 ) -> Result<Command, Error> {
 	remote::validate_no_nul(text, "device text input")?;
+
 	if text.contains('\r') || text.contains('\n') {
 		return Err(Error::Configuration(
 			"single-line device text input must not contain CR or LF".to_owned(),
 		));
 	}
+
 	let escaped = text.replace(' ', "%s");
 	tools::adb_shell_command(remote, serial, &["input", "text", &escaped])
 }
@@ -774,21 +799,25 @@ pub(crate) fn input_text_commands(
 	text: &str,
 ) -> Result<Vec<Command>, Error> {
 	remote::validate_no_nul(text, "device text input")?;
+
 	if text.contains('\r') {
 		return Err(Error::Configuration(
 			"device text input cannot contain carriage return characters".to_owned(),
 		));
 	}
+
 	if text.is_empty() {
 		return Ok(Vec::new());
 	}
 
 	let mut commands = Vec::new();
 	let lines: Vec<&str> = text.split('\n').collect();
+
 	for (idx, line) in lines.iter().enumerate() {
 		for chunk in split_adb_input_line(line) {
 			commands.push(input_text_command(remote, serial, chunk)?);
 		}
+
 		if idx + 1 < lines.len() {
 			commands.push(tools::adb_shell_command(
 				remote,
@@ -797,6 +826,7 @@ pub(crate) fn input_text_commands(
 			)?);
 		}
 	}
+
 	Ok(commands)
 }
 
@@ -811,9 +841,11 @@ pub fn input_text(
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "device text input")?;
 	let serial = device_id(target)?;
+
 	for mut command in input_text_commands(remote, serial, text)? {
 		tools::run_checked(remote, "adb", &mut command, timeout)?;
 	}
+
 	Ok(())
 }
 
@@ -824,9 +856,11 @@ pub(crate) fn open_url_command(
 	url: &str,
 ) -> Result<(&'static str, Command), Error> {
 	remote::validate_no_nul(url, "open_url url")?;
+
 	if url.trim().is_empty() {
 		return Err(Error::Configuration("open_url requires a url".to_owned()));
 	}
+
 	if url.contains('\n') || url.contains('\r') {
 		return Err(Error::Configuration(
 			"open_url url must not contain control characters".to_owned(),
@@ -879,6 +913,7 @@ pub(crate) fn set_appearance_command(
 				Appearance::Dark => "yes",
 				Appearance::Light => "no",
 			};
+
 			let command = tools::adb_shell_command(remote, id, &["cmd", "uimode", "night", night])?;
 			Ok(("adb", command))
 		}
@@ -888,6 +923,7 @@ pub(crate) fn set_appearance_command(
 				Appearance::Dark => "dark",
 				Appearance::Light => "light",
 			};
+
 			let command =
 				tools::simctl_command(remote, &["ui", id, "appearance", appearance], &[])?;
 			Ok(("simctl", command))
@@ -918,6 +954,7 @@ pub(crate) fn clear_app_data_command(
 	identifier: &str,
 ) -> Result<(&'static str, Command), Error> {
 	remote::validate_no_nul(identifier, "clear_app_data identifier")?;
+
 	if identifier.trim().is_empty() || identifier.chars().any(char::is_whitespace) {
 		return Err(Error::Configuration(
 			"clear_app_data requires a valid package identifier".to_owned(),
@@ -1026,6 +1063,7 @@ pub fn install_app(
 				if remote.is_ssh() {
 					return install_package_over_ssh(remote, kind, device, path, timeout);
 				}
+
 				if kind != TargetKind::Android {
 					return Err(Error::Configuration(format!(
 						"installing a {kind:?} package requires an ssh:// remote; adb:// remote \
@@ -1034,6 +1072,7 @@ pub fn install_app(
 					)));
 				}
 			}
+
 			run_plan(
 				remote,
 				&super::gestures::install_plan(kind, device, path)?,
@@ -1058,21 +1097,25 @@ fn install_desktop_check(
 			)))
 		};
 	};
+
 	if kind == TargetKind::Windows {
 		return Err(Error::Configuration(format!(
 			"remote Windows machines are not supported (remote {:?})",
 			remote.name
 		)));
 	}
+
 	if !remote.is_ssh() {
 		return Err(Error::Configuration(format!(
 			"desktop install checks require an ssh:// remote, not adb:// remote {:?}",
 			remote.name
 		)));
 	}
+
 	let mut command =
 		remote::ssh_exec_command(remote, &[], "test", &["-e".to_owned(), path.to_owned()])?;
 	let output = tools::run(&mut command, timeout)?;
+
 	if output.success() {
 		Ok(format!("desktop app at {path} on remote {:?}", remote.name))
 	} else if output.code == Some(255) || output.code == Some(127) {
@@ -1118,12 +1161,14 @@ fn pack_directory_for_upload(
 		.arg("--")
 		.arg(format!("./{file_name}"));
 	let packed = tools::run(&mut tar, timeout)?;
+
 	if !packed.success() {
 		return Err(Error::Tool {
 			name: "tar".to_owned(),
 			detail: packed.failure(),
 		});
 	}
+
 	Ok(packed.raw)
 }
 
@@ -1141,6 +1186,7 @@ fn install_package_script(
 	remote::validate_no_nul(file_name, "package name")?;
 	let quoted_device = remote::posix_quote(device);
 	let quoted_name = remote::posix_quote(file_name);
+
 	let (tool_name, install_cmd) = match kind {
 		TargetKind::Android => ("adb", format!("adb -s {quoted_device} install -r \"$pkg\"")),
 		TargetKind::IosSimulator => (
@@ -1206,6 +1252,7 @@ fn install_package_over_ssh(
 	let mut command = remote::ssh_command(remote, &script)?;
 	let effective_timeout = upload_timeout(timeout, payload.len());
 	let output = tools::run_feeding(&mut command, effective_timeout, Some(&payload))?;
+
 	if !output.success() {
 		return Err(remote::classify_ssh_failure(
 			&remote.name,
@@ -1213,6 +1260,7 @@ fn install_package_over_ssh(
 			&output,
 		));
 	}
+
 	Ok(output.stdout)
 }
 
@@ -1246,6 +1294,7 @@ pub fn open_app(
 					remote.name
 				)));
 			}
+
 			open_linux(identifier, timeout)
 		}
 		TargetKind::Windows => {
@@ -1255,6 +1304,7 @@ pub fn open_app(
 					remote.name
 				)));
 			}
+
 			run_plan(
 				None,
 				&super::gestures::open_plan(target.kind, identifier)?,
@@ -1308,6 +1358,7 @@ fn open_linux_waiting(
 	let mut child = tools::spawn_detached_child(&mut command)?;
 	let pid = child.id();
 	let deadline = Instant::now() + grace.min(timeout);
+
 	loop {
 		if linux_window_visible(pid) {
 			break;
@@ -1315,6 +1366,7 @@ fn open_linux_waiting(
 
 		match child.try_wait() {
 			Ok(Some(_)) => break,
+
 			Ok(None) if Instant::now() >= deadline => {
 				let _ = child.kill();
 				let _ = child.wait();
@@ -1323,6 +1375,7 @@ fn open_linux_waiting(
 					detail: format!("pid {pid} never showed a window"),
 				});
 			}
+
 			Ok(None) => thread::sleep(Duration::from_millis(20)),
 			Err(error) => {
 				return Err(Error::Tool {
@@ -1388,6 +1441,7 @@ pub fn inject_tap(
 			)));
 		}
 	};
+
 	run_plan(remote, &plan, timeout).map(|_| ())
 }
 
@@ -1420,6 +1474,7 @@ pub fn inject_long_press(
 			)));
 		}
 	};
+
 	run_plan(remote, &plan, timeout).map(|_| ())
 }
 
@@ -1457,6 +1512,7 @@ pub fn inject_pan(
 			)));
 		}
 	};
+
 	run_plan(remote, &plan, timeout).map(|_| ())
 }
 
@@ -1468,6 +1524,7 @@ fn reject_remote_xdotool(remote: Option<&Remote>, action: &str) -> Result<(), Er
 			remote.name
 		)));
 	}
+
 	Ok(())
 }
 
@@ -1476,14 +1533,17 @@ fn reject_remote_xdotool(remote: Option<&Remote>, action: &str) -> Result<(), Er
 pub(super) fn parse_display_size(text: &str) -> Option<(i64, i64)> {
 	let mut physical = None;
 	let mut override_size = None;
+
 	for line in text.lines() {
 		let line = line.trim();
+
 		if let Some(rest) = line.strip_prefix("Override size:") {
 			override_size = parse_size_pair(rest);
 		} else if let Some(rest) = line.strip_prefix("Physical size:") {
 			physical = parse_size_pair(rest);
 		}
 	}
+
 	override_size.or(physical)
 }
 
@@ -1510,9 +1570,11 @@ fn require_on_display(
 	timeout: Duration,
 ) -> Result<(), Error> {
 	let (width, height) = display_size(remote, serial, timeout)?;
+
 	for (x, y) in points {
 		point_on_display(*x, *y, width, height)?;
 	}
+
 	Ok(())
 }
 
@@ -1520,6 +1582,7 @@ fn parse_size_pair(text: &str) -> Option<(i64, i64)> {
 	let (width, height) = text.trim().split_once('x')?;
 	let width = width.trim().parse::<i64>().ok()?;
 	let height = height.trim().parse::<i64>().ok()?;
+
 	if width < 2 || height < 2 {
 		None
 	} else {
@@ -1584,6 +1647,7 @@ pub fn inject_pinch(
 			)));
 		}
 	};
+
 	run_plan(remote, &plan, timeout).map(|_| ())
 }
 
@@ -1623,6 +1687,7 @@ pub(super) fn run_plan(
 			if !output.success() {
 				return Err(remote::classify_tool_failure(remote, "adb", &output));
 			}
+
 			Ok(output.stdout)
 		}
 		super::gestures::ToolPlan::Command {
@@ -1637,11 +1702,13 @@ pub(super) fn run_plan(
 						remote.name
 					)));
 				}
+
 				let script = remote::posix_detached_script(&remote.path, program, args)?;
 				let mut command = remote::ssh_command(remote, &script)?;
 				tools::run_checked(Some(remote), program, &mut command, timeout)?;
 				return Ok(String::new());
 			}
+
 			let mut command = Command::new(program);
 			command.args(args);
 			tools::spawn_detached(&mut command)?;
@@ -1659,11 +1726,13 @@ pub(super) fn run_plan(
 						remote.name
 					)));
 				}
+
 				let mut command = remote::ssh_exec_command(remote, &[], program, args)?;
 				return Ok(
 					tools::run_checked(Some(remote), program, &mut command, timeout)?.stdout,
 				);
 			}
+
 			let mut command = Command::new(program);
 			command.args(args);
 			Ok(super::tool(&mut command, timeout)?.stdout)
@@ -1751,6 +1820,7 @@ mod plan_tests {
 			},
 			Duration::from_secs(5),
 		);
+
 		assert!(adb.is_err());
 	}
 
@@ -1760,11 +1830,13 @@ mod plan_tests {
 			std::env::temp_dir().join(format!("leptoskit-install-{}", std::process::id()));
 		std::fs::create_dir_all(&directory).unwrap();
 		let path = directory.to_string_lossy().into_owned();
+
 		for kind in [TargetKind::Macos, TargetKind::Linux, TargetKind::Windows] {
 			let installed =
 				install_app(&target(kind, None), None, &path, Duration::from_secs(5)).unwrap();
 			assert!(installed.contains(&path));
 		}
+
 		let missing = install_app(
 			&target(TargetKind::Linux, None),
 			None,
@@ -1894,6 +1966,7 @@ mod plan_tests {
 			)
 			.is_err()
 		);
+
 		// A program that stays up without a window must not return before the
 		// grace: gestures injected the moment `open` returns land on the
 		// desktop, because the window is not mapped yet.
@@ -2013,6 +2086,7 @@ mod plan_tests {
 		assert!(inject_pinch(&mac, None, 40, 40, 20, 40, 300, timeout).is_err());
 		let linux = target(TargetKind::Linux, None);
 		assert!(inject_pinch(&linux, None, 40, 40, 20, 40, 300, timeout).is_err());
+
 		// `xdotool` may be installed. Either result ran the Linux plan.
 		let _ = inject_tap(&linux, None, 1, 1, timeout);
 		let _ = inject_long_press(&linux, None, 1, 1, 600, timeout);
@@ -2075,6 +2149,7 @@ mod plan_tests {
 		);
 		assert_eq!(super::parse_emulator_avd_name("OK\n"), None);
 		assert_eq!(super::parse_emulator_avd_name(""), None);
+
 		assert_eq!(super::package_of("dev.app/.Main"), "dev.app");
 	}
 
@@ -2083,9 +2158,11 @@ mod plan_tests {
 	fn an_emulator_process_that_exits_is_not_waited_out() {
 		let mut child = std::process::Command::new("true").spawn().unwrap();
 		let give_up = std::time::Instant::now() + Duration::from_secs(2);
+
 		while child.try_wait().unwrap().is_none() && std::time::Instant::now() < give_up {
 			std::thread::sleep(Duration::from_millis(10));
 		}
+
 		let started = std::time::Instant::now();
 		let error = super::wait_for_emulator("emulator-5554", &mut child, Duration::from_secs(30));
 		assert!(error.is_err(), "{error:?}");
@@ -2400,6 +2477,7 @@ mod plan_tests {
 		);
 		let (_, local_sim_dark) =
 			super::set_appearance_command(&sim, None, super::Appearance::Dark).unwrap();
+
 		assert_eq!(
 			command_args(&local_sim_dark),
 			["simctl", "ui", "SIM-UDID-1", "appearance", "dark"]
@@ -2630,6 +2708,7 @@ mod plan_tests {
 				"'BACK;id'"
 			]
 		);
+
 		let (_, quoted_clear) =
 			super::clear_app_data_command(&android, None, "dev.app;id").unwrap();
 		assert_eq!(
@@ -2689,8 +2768,10 @@ mod plan_tests {
 			let err = super::clear_app_data_command(&android, remote_opt, "dev.app\0x")
 				.unwrap_err()
 				.to_string();
+
 			assert!(err.contains("NUL"), "{err}");
 		}
+
 		let ref_err = super::super::snapshot::normalize_ref("e1\0x")
 			.unwrap_err()
 			.to_string();

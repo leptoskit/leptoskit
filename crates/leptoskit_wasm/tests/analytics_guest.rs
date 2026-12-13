@@ -66,6 +66,7 @@ fn run_with_write_failure(
 
 	let mut run = Run::default();
 	let deadline = Instant::now() + Duration::from_secs(10);
+
 	loop {
 		host.pump_timers().expect("pump timers");
 		// With timers on, the host moves every other plugin's calls to its
@@ -89,6 +90,7 @@ fn run_with_write_failure(
 					"https://app.test/_leptoskit/services/analytics/v1/batch"
 				);
 				run.sent.push(sent.body);
+
 				match status {
 					Some(status) => {
 						let batch =
@@ -116,6 +118,7 @@ fn run_with_write_failure(
 				}
 			} else if request.plugin == filesystem {
 				let path = Decoder::new(&request.payload).string().unwrap().to_owned();
+
 				if request.method == fs::WRITE && failed_path == Some(path.as_str()) {
 					failed_path = None;
 					run.failed_writes += 1;
@@ -126,6 +129,7 @@ fn run_with_write_failure(
 			} else {
 				Err(Error::Unavailable)
 			};
+
 			host.plugins()
 				.complete(request.id, reply)
 				.expect("complete");
@@ -135,9 +139,11 @@ fn run_with_write_failure(
 			.dispatch_wire(0, EventKind::Press, None)
 			.expect("poll the guest")
 			== EventOutcome::Handled;
+
 		if done {
 			return run;
 		}
+
 		assert!(Instant::now() < deadline, "the guest didn't finish");
 		std::thread::sleep(Duration::from_millis(2));
 	}
@@ -151,6 +157,7 @@ fn file(
 ) -> Result<Bytes, Error> {
 	let mut decoder = Decoder::new(payload);
 	let path = decoder.string()?.to_owned();
+
 	match method {
 		fs::READ => files
 			.get(&path)
@@ -173,6 +180,7 @@ fn file(
 			for name in names {
 				encoder.bytes(name.as_bytes())?;
 			}
+
 			Ok(encoder.finish())
 		}
 		fs::REMOVE => files
@@ -192,9 +200,11 @@ fn register(
 		.plugins()
 		.register(name, methods.iter().copied())
 		.expect("register");
+
 	for method in methods {
 		host.plugins().grant(plugin, *method, true).expect("grant");
 	}
+
 	plugin
 }
 
@@ -208,6 +218,7 @@ fn names(body: &[u8]) -> Vec<(String, String)> {
 				wire::Body::Event { name, .. } => name,
 				other => format!("{other:?}"),
 			};
+
 			(entry.distinct_id, name)
 		})
 		.collect()
@@ -270,6 +281,7 @@ fn events_recorded_offline_are_sent_on_the_next_run() {
 		batch.entries[0].uuid, restored.entries[0].uuid,
 		"the same event, so stored once"
 	);
+
 	assert_ne!(batch.entries[1].uuid, batch.entries[0].uuid);
 	assert!(
 		!files.contains_key("leptoskit_analytics/queue-0-0"),
@@ -305,9 +317,11 @@ fn a_failed_checkpoint_write_retries_without_recording_another_event() {
 			3,
 			"the failed save did not lose either offline run"
 		);
+
 		for (sent, saved) in sent.entries.iter().zip(&previous.entries) {
 			assert_eq!(sent.uuid, saved.uuid, "retry retains the deduplication key");
 		}
+
 		let after_ack = run(&wasm, &mut files, Some(200));
 		assert_eq!(
 			names(&after_ack.sent[0]).len(),
@@ -328,6 +342,7 @@ fn restarting_while_opted_out_cannot_resurrect_older_events_after_opt_in() {
 	let opted_out = run(&wasm, &mut files, Some(200));
 	assert_eq!(opted_out.sent, Vec::<Vec<u8>>::new());
 	files.remove("leptoskit_analytics/opted_out");
+
 	let opted_in = run(&wasm, &mut files, Some(200));
 	assert_eq!(
 		names(&opted_in.sent[0]).len(),
@@ -350,6 +365,7 @@ fn typed_guest_events_unknown_to_the_service_retry_with_names() {
 		wire::Body::TypedEvent { .. }
 	));
 	assert_eq!(first.entries[0].uuid, again.entries[0].uuid);
+
 	assert!(
 		matches!(&again.entries[0].body, wire::Body::Event { properties, .. }
 		if properties.contains(&("screen".into(), wire::Value::Text("home".into()))))
@@ -371,6 +387,7 @@ fn typed_offline_events_survive_a_build_without_the_old_event_schema() {
 		"the new build needs no old schema metadata"
 	);
 	let previous = wire::decode(&offline.sent[0], &wire::Limits::default()).unwrap();
+
 	let restored = wire::decode(&online.sent[0], &wire::Limits::default()).unwrap();
 	assert_eq!(restored.entries.len(), 2);
 	assert_eq!(restored.entries[0].uuid, previous.entries[0].uuid);

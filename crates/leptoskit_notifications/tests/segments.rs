@@ -74,6 +74,7 @@ async fn start(db: Db, open: &str) -> Service {
 	let jobs = leptoskit_notifications::service::workers(db.clone())
 		.poll(Duration::from_millis(50))
 		.start();
+
 	Service {
 		address,
 		db,
@@ -158,6 +159,7 @@ async fn start_with_push(db: Db) -> Service {
 	let jobs = leptoskit_notifications::service::workers(db.clone())
 		.poll(Duration::from_millis(50))
 		.start();
+
 	Service {
 		address,
 		db,
@@ -319,10 +321,12 @@ async fn inbox_len(service: &Service, person: Uuid) -> usize {
 fn uuid_blob(person: Uuid) -> String {
 	let mut hex = String::with_capacity(34);
 	hex.push_str("x'");
+
 	for byte in person.as_bytes() {
 		use std::fmt::Write as _;
 		let _ = write!(hex, "{byte:02x}");
 	}
+
 	hex.push('\'');
 	hex
 }
@@ -887,6 +891,7 @@ async fn conditions_pick_their_walk_by_anchoring() {
 			"{person} holds no topics"
 		);
 	}
+
 	for person in pro_beta.iter().chain(&free_no_topics).chain(&free_beta) {
 		assert_eq!(
 			inbox_len(&service, *person).await,
@@ -918,6 +923,7 @@ async fn conditions_pick_their_walk_by_anchoring() {
 			"{person} matched the anchored send"
 		);
 	}
+
 	for person in &pro_no_topics {
 		assert_eq!(
 			inbox_len(&service, *person).await,
@@ -925,6 +931,7 @@ async fn conditions_pick_their_walk_by_anchoring() {
 			"{person}: the topic anchors the walk, and they don't hold it"
 		);
 	}
+
 	for person in &free_beta {
 		assert_eq!(
 			inbox_len(&service, *person).await,
@@ -944,6 +951,7 @@ async fn conditions_pick_their_walk_by_anchoring() {
 	)
 	.await;
 	settled(&service, "mixed").await;
+
 	for person in &pro_no_topics {
 		assert_eq!(
 			inbox_len(&service, *person).await,
@@ -1016,6 +1024,7 @@ async fn everyone_except_walks_the_registry_and_leaves_out_who_the_condition_mat
 	for person in pro.iter().chain(&reader) {
 		assert_eq!(inbox_len(&service, *person).await, 1, "{person} is reached");
 	}
+
 	for person in free.iter().chain(&pro_beta) {
 		assert_eq!(
 			inbox_len(&service, *person).await,
@@ -1023,6 +1032,7 @@ async fn everyone_except_walks_the_registry_and_leaves_out_who_the_condition_mat
 			"{person} is left out"
 		);
 	}
+
 	assert_eq!(
 		inbox_len(&service, BOB).await,
 		0,

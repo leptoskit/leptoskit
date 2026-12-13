@@ -88,6 +88,7 @@ impl Arena {
 			entry.owner = owner_id;
 			entry.owner_defined_at = owner_defined_at;
 			entry.value = Some(value);
+
 			return ArenaKey {
 				slot,
 				generation: entry.generation,
@@ -112,6 +113,7 @@ impl Arena {
 
 	fn get(&self, key: ArenaKey) -> Option<Arc<dyn Any + Send + Sync>> {
 		let entry = self.entries.get(key.slot as usize)?;
+
 		if entry.generation == key.generation {
 			entry.value.clone()
 		} else {
@@ -146,9 +148,11 @@ impl Arena {
 		disposed_at: Option<&'static Location<'static>>,
 	) -> Option<(Arc<dyn Any + Send + Sync>, Option<DisposalRecord>)> {
 		let entry = self.entries.get_mut(key.slot as usize)?;
+
 		if entry.generation != key.generation {
 			return None;
 		}
+
 		let value = entry.value.take()?;
 		let record = if cfg!(any(test, feature = "diagnostics")) || observer::has_observer() {
 			let rec = DisposalRecord {
@@ -232,9 +236,11 @@ fn insert_any(
 	let key = ARENA
 		.write()
 		.insert(node, kind, defined_at, owner_meta, value);
+
 	if let Some(owner) = &owner {
 		owner.register_key(key);
 	}
+
 	observer::emit_created(node, kind, defined_at, owner.map(|o| o.id()));
 	key
 }
@@ -273,6 +279,7 @@ pub(crate) fn arena_dispose(key: ArenaKey) {
 
 pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Location<'static>>) {
 	let removed = ARENA.write().remove(key, disposed_at);
+
 	if let Some((value, record)) = removed {
 		// Drop value outside the arena lock to prevent reentrancy deadlocks.
 		drop(value);
@@ -395,8 +402,10 @@ impl MemorySharedContextInner {
 			pending.retain(|&id| id != task_id);
 			pending.is_empty()
 		};
+
 		if became_idle {
 			let wakers = std::mem::take(&mut *self.idle_wakers.lock());
+
 			for waker in wakers {
 				waker.wake();
 			}
@@ -465,9 +474,11 @@ impl MemorySharedContext {
 				cx: &mut std::task::Context<'_>,
 			) -> std::task::Poll<()> {
 				let pending = self.0.pending_tasks.lock();
+
 				if pending.is_empty() {
 					return std::task::Poll::Ready(());
 				}
+
 				self.0.idle_wakers.lock().push(cx.waker().clone());
 				drop(pending);
 				std::task::Poll::Pending
@@ -506,6 +517,7 @@ impl SharedContext for MemorySharedContext {
 		if self.inner.browser {
 			return;
 		}
+
 		let task_id = self.inner.register_async_task();
 		let inner = Arc::clone(&self.inner);
 		crate::executor::Executor::spawn(async move {
@@ -519,6 +531,7 @@ impl SharedContext for MemorySharedContext {
 		if !self.is_hydrating() {
 			return None;
 		}
+
 		self.inner.data.lock().remove(&id)
 	}
 
@@ -594,6 +607,7 @@ impl Owner {
 		if let Some(parent) = parent {
 			parent.add_child(owner.clone());
 		}
+
 		owner
 	}
 
@@ -668,10 +682,12 @@ impl Owner {
 	pub fn ancestry(&self) -> Vec<(OwnerId, Option<&'static Location<'static>>)> {
 		let mut chain = Vec::new();
 		let mut current = Some(Arc::clone(&self.inner));
+
 		while let Some(node) = current {
 			chain.push((node.id, node.defined_at));
 			current = node.parent.as_ref().and_then(Weak::upgrade);
 		}
+
 		chain
 	}
 
@@ -712,6 +728,7 @@ impl Owner {
 
 	pub(crate) fn register_key(&self, key: ArenaKey) {
 		let mut state = self.inner.state.lock();
+
 		if state.disposed {
 			drop(state);
 			arena_dispose(key);
@@ -821,8 +838,10 @@ pub fn provide_context<T: Send + Sync + 'static>(value: T) {
 #[must_use]
 pub fn use_context<T: Clone + Send + Sync + 'static>() -> Option<T> {
 	let mut current = Owner::current().map(|o| o.inner);
+
 	while let Some(node) = current {
 		let found = node.state.lock().contexts.get(&TypeId::of::<T>()).cloned();
+
 		if let Some(any) = found
 			&& let Ok(typed) = any.downcast::<T>()
 		{
@@ -830,6 +849,7 @@ pub fn use_context<T: Clone + Send + Sync + 'static>() -> Option<T> {
 		}
 		current = node.parent.as_ref().and_then(Weak::upgrade);
 	}
+
 	None
 }
 
@@ -860,6 +880,7 @@ pub fn expect_context<T: Clone + Send + Sync + 'static>() -> T {
 pub fn on_cleanup(fun: impl FnOnce() + Send + 'static) {
 	if let Some(owner) = Owner::current() {
 		let mut state = owner.inner.state.lock();
+
 		if state.disposed {
 			drop(state);
 			fun();

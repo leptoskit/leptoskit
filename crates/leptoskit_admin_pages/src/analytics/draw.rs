@@ -183,6 +183,7 @@ pub fn trend(chart: &Trend, label: &str) -> Element {
 	for step in 0..5 {
 		#[expect(clippy::cast_precision_loss, reason = "five gridlines")]
 		let y = HEIGHT - HEIGHT * step as f32 / 4.0;
+
 		if let Ok(data) = PathData::line(Point { x: 0.0, y }, Point { x: WIDTH, y }) {
 			grid = grid.path(VectorPath::new(data).stroke(stroke(1.0)));
 		}
@@ -311,6 +312,7 @@ pub fn trend(chart: &Trend, label: &str) -> Element {
 
 	for index in 1..ends.len() {
 		let floor = ends[index - 1].0 + GAP;
+
 		if ends[index].0 < floor {
 			ends[index].0 = floor;
 		}
@@ -322,6 +324,7 @@ pub fn trend(chart: &Trend, label: &str) -> Element {
 		} else {
 			ends[index + 1].0 - GAP
 		};
+
 		ends[index].0 = ends[index].0.min(ceiling).max(0.0);
 	}
 
@@ -457,6 +460,7 @@ pub fn bar_list(head: (&str, &str), rows: &[Bar], empty: &str) -> Element {
 		} else {
 			0.0
 		};
+
 		let content = View()
 			.class("relative flex-row items-center justify-between gap-3 rounded-lg px-3 py-1.5")
 			.child(
@@ -650,9 +654,13 @@ fn people(count: u64) -> String {
 fn ramp(share: f64) -> usize {
 	match share {
 		share if share >= 0.6 => 6,
+
 		share if share >= 0.45 => 5,
+
 		share if share >= 0.3 => 4,
+
 		share if share >= 0.18 => 3,
+
 		share if share >= 0.08 => 2,
 		_ => 1,
 	}
@@ -729,6 +737,7 @@ pub fn retention(cohorts: &[Cohort], period: &str, mean: &[f64]) -> Element {
 		} else {
 			cell_class(ramp(*share))
 		};
+
 		mean_row =
 			mean_row.child(cell(format!("{:.0}%", share * 100.0), class).class("font-semibold"));
 	}
@@ -762,6 +771,7 @@ pub fn retention(cohorts: &[Cohort], period: &str, mean: &[f64]) -> Element {
 			} else {
 				cell_class(ramp(share))
 			};
+
 			let text = cell(format!("{:.0}%", share * 100.0), class);
 			row = row.child(match cohort.targets.get(index).cloned().flatten() {
 				Some(href) => Pressable(format!(

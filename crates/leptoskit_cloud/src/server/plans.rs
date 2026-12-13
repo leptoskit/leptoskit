@@ -222,6 +222,7 @@ pub(crate) async fn current<'a>(
 		{
 			grants.insert(grant.organization_id, grant);
 		}
+
 		for account in BillingAccount::query()
 			.filter(|row| row.organization_id.in_list(chunk.to_vec()))
 			.all(db)
@@ -310,6 +311,7 @@ pub(crate) async fn held_grant(
 				held.insert(grant.organization_id);
 			}
 		}
+
 		for recorded in GrantMonth::query()
 			.filter(|row| row.organization_id.in_list(chunk.to_vec()) & row.month.eq(month))
 			.all(db)
@@ -358,6 +360,7 @@ async fn mark_live(db: &leptoskit_db::Db, now: Timestamp) -> leptoskit_db::Resul
 		Dialect::Postgres => ("gen_random_uuid()", "$1::text", "$2::timestamptz"),
 		Dialect::Sqlite => ("randomblob(16)", "?1", "?2"),
 	};
+
 	let sql = format!(
 		r#"INSERT INTO "grant_months" ("id", "organization_id", "month", "created_at")
 SELECT {id}, "plan_grants"."organization_id", {month}, {at}
@@ -538,6 +541,7 @@ async fn put_at(
 ) -> leptoskit_db::Result<Put> {
 	let before = organization.plan.clone();
 	settle_at(tx, organization, now).await?;
+
 	let replaced = match grant_of(tx, organization.id).await? {
 		Some(live) => {
 			let described = describe(&live);
@@ -735,10 +739,12 @@ async fn offer(
 	}
 
 	let Put { from, .. } = put(tx, organization, terms).await?;
+
 	let woke = match from {
 		Some(_) => moved(tx, services, organization).await?,
 		None => false,
 	};
+
 	Ok(OfferOutcome::Applied { woke })
 }
 
@@ -902,6 +908,7 @@ async fn end(tx: &Tx, services: &Services, id: Id<PlanGrant>) -> rpc::Result<Opt
 	};
 	let organization_id = grant.organization_id;
 	let mut organization = Org::one(tx, organization_id).await?;
+
 	let woke = match settle_at(tx, &mut organization, now)
 		.await
 		.map_err(super::retry_conflict)?
@@ -1046,15 +1053,19 @@ pub(crate) async fn grant_plan(
 		},
 	)
 	.await?;
+
 	let woke = match &from {
 		Some(_) => moved(cx.tx(), services, &organization).await?,
 		None => false,
 	};
+
 	let granted = format!("{} {}", describe(&grant), until(grant.expires_at));
+
 	let target = match replaced {
 		Some(replaced) => format!("{granted}; replaced {replaced}"),
 		None => granted,
 	};
+
 	audit::record(
 		cx.tx(),
 		&Actor::Person(operator),
@@ -1092,10 +1103,12 @@ pub(crate) async fn revoke_plan_grant(
 	remove(cx.tx(), grant, leptoskit_db::now())
 		.await
 		.map_err(super::retry_conflict)?;
+
 	let woke = match settle(cx.tx(), &mut organization).await? {
 		Some(_) => moved(cx.tx(), services, &organization).await?,
 		None => false,
 	};
+
 	audit::record(
 		cx.tx(),
 		&Actor::Person(operator),
@@ -1255,6 +1268,7 @@ mod tests {
 		let live_operator = grant("team", later);
 		let permanent = grant("staff", None);
 		let expired_operator = grant("team", earlier);
+
 		let paying = account(Some(SubscriptionStatus::Active), Some("pro"));
 		let canceled = account(Some(SubscriptionStatus::Canceled), Some("pro"));
 
@@ -1266,6 +1280,7 @@ mod tests {
 		assert!(!may_replace(Some(&permanent), None, now));
 		assert!(!may_replace(None, Some(&paying), now));
 		assert!(!may_replace(Some(&trial), Some(&paying), now));
+
 		assert!(!may_replace(Some(&expired_operator), Some(&paying), now));
 	}
 
@@ -1526,10 +1541,12 @@ mod tests {
 		) -> (Org, BillingAccount) {
 			let organization = super::super::organizations::made(self.db(), slug, "pro").await;
 			let stripe = provider == "stripe";
+
 			if stripe {
 				self.meters
 					.register(format!("sub_{slug}"), format!("cus_{slug}"), "price_pro");
 			}
+
 			let account = crate::tables::NewBillingAccount {
 				organization_id: organization.id,
 				spend_cap: None,
@@ -1750,6 +1767,7 @@ mod tests {
 		for day in [1, 15] {
 			bench.sweep_at(&mut granted, at_minute(11, day, 0, 5)).await;
 		}
+
 		bench.sweep_at(&mut granted, at_minute(12, 1, 0, 5)).await;
 		assert_eq!(
 			mark_live(bench.db(), at_minute(12, 1, 0, 6))

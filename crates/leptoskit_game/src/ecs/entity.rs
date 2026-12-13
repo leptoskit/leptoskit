@@ -101,6 +101,7 @@ impl EntityAllocator {
 	#[inline]
 	pub fn alloc(&mut self, location: EntityLocation) -> Entity {
 		self.alive += 1;
+
 		if let Some(index) = self.free.pop() {
 			let slot = &mut self.slots[index as usize];
 			slot.location = location;
@@ -111,6 +112,7 @@ impl EntityAllocator {
 				generation: 1,
 				location,
 			});
+
 			Entity::from_parts(index, 1)
 		}
 	}
@@ -127,11 +129,13 @@ impl EntityAllocator {
 		if count == 0 {
 			return;
 		}
+
 		out.reserve(count);
 		self.alive += count;
 
 		let reuse = self.free.len().min(count);
 		let mut row = start_row;
+
 		for _ in 0..reuse {
 			let index = self.free.pop().expect("reuse bounded by free.len()");
 			let slot = &mut self.slots[index as usize];
@@ -141,9 +145,11 @@ impl EntityAllocator {
 		}
 
 		let fresh = count - reuse;
+
 		if fresh > 0 {
 			let base_index = self.slots.len();
 			self.slots.reserve(fresh);
+
 			for offset in 0..fresh {
 				let index =
 					u32::try_from(base_index + offset).expect("entity capacity exceeded u32::MAX");
@@ -151,6 +157,7 @@ impl EntityAllocator {
 					generation: 1,
 					location: EntityLocation { archetype, row },
 				});
+
 				out.push(Entity::from_parts(index, 1));
 				row += 1;
 			}
@@ -163,13 +170,16 @@ impl EntityAllocator {
 	pub fn free(&mut self, entity: Entity) -> Option<EntityLocation> {
 		let index = entity.index() as usize;
 		let slot = self.slots.get_mut(index)?;
+
 		if slot.generation != entity.generation() || !slot.location.is_alive() {
 			return None;
 		}
+
 		let previous = slot.location;
 		slot.location = EntityLocation::UNASSIGNED;
 		slot.generation = slot.generation.wrapping_add(1).max(1);
 		self.free.push(entity.index());
+
 		self.alive -= 1;
 		Some(previous)
 	}
@@ -178,6 +188,7 @@ impl EntityAllocator {
 	#[inline]
 	pub fn location(&self, entity: Entity) -> Option<EntityLocation> {
 		let slot = self.slots.get(entity.index() as usize)?;
+
 		if slot.generation == entity.generation() && slot.location.is_alive() {
 			Some(slot.location)
 		} else {

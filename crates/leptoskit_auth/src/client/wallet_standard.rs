@@ -144,12 +144,14 @@ pub(crate) async fn sign_and_send_transaction(
 	let wallet = find_wallet(name)?;
 	let (account, _) = connect_account(&wallet, Some(signer.as_str())).await?;
 	let chain = solana_chain_id(chain);
+
 	if !Array::from(&get(&account, "chains")?).includes(&JsValue::from_str(&chain), 0) {
 		return Err(error(
 			"unsupported",
 			"the connected account does not support this chain",
 		));
 	}
+
 	let features = Array::from(&get(&account, "features")?);
 	let request = Object::new();
 	set(&request, "account", &account)?;
@@ -173,6 +175,7 @@ pub(crate) async fn sign_and_send_transaction(
 		let outputs = call(&sign_tx, "signTransaction", &[request.into()]).await?;
 		let output = Array::from(&outputs).get(0);
 		let transaction = bytes(&output, "signedTransaction")?;
+
 		if tx_bytes.first() != Some(&1)
 			|| transaction.first() != Some(&1)
 			|| transaction.len() <= 65
@@ -183,6 +186,7 @@ pub(crate) async fn sign_and_send_transaction(
 				"the wallet returned a different transaction",
 			));
 		}
+
 		return Ok(SignedTransaction::Signed { transaction });
 	}
 
@@ -295,20 +299,24 @@ pub(super) async fn broadcast_signed_transaction(
 
 	let body: serde_json::Value = serde_json::from_str(&text)
 		.map_err(|_| error("rpc_failed", "Solana RPC returned an unexpected response"))?;
+
 	if let Some(sig) = body.get("result").and_then(serde_json::Value::as_str) {
 		let transaction_id = signed_tx
 			.get(1..65)
 			.and_then(|bytes| <[u8; 64]>::try_from(bytes).ok())
 			.map(Signature::from_bytes)
 			.ok_or_else(failed)?;
+
 		if transaction_id.as_str() != sig {
 			return Err(error(
 				"rpc_failed",
 				"the RPC response named a different transaction",
 			));
 		}
+
 		return Ok(transaction_id.to_string());
 	}
+
 	let message = body
 		.pointer("/error/message")
 		.and_then(serde_json::Value::as_str)

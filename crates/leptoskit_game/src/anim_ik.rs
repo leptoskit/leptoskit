@@ -37,9 +37,11 @@ impl PoseTransform {
 		let weight = t.clamp(0.0, 1.0);
 		let rot_a = self.rotation.normalize();
 		let mut rot_b = other.rotation.normalize();
+
 		if rot_a.dot(rot_b) < 0.0 {
 			rot_b = -rot_b;
 		}
+
 		Self {
 			translation: self.translation.lerp(other.translation, weight),
 			rotation: rot_a.slerp(rot_b, weight).normalize(),
@@ -69,9 +71,11 @@ impl SkeletonPose {
 	pub fn blend(&self, other: &Self, t: f32) -> Self {
 		let count = self.joints.len().min(other.joints.len());
 		let mut joints = Vec::with_capacity(count);
+
 		for idx in 0..count {
 			joints.push(self.joints[idx].lerp(&other.joints[idx], t));
 		}
+
 		Self { joints }
 	}
 
@@ -86,11 +90,13 @@ impl SkeletonPose {
 			.min(reference.joints.len())
 			.min(additive.joints.len());
 		let mut joints = Vec::with_capacity(count);
+
 		for idx in 0..count {
 			let base = self.joints[idx];
 			let ref_j = reference.joints[idx];
 			let add_j = additive.joints[idx];
 			let delta_t = add_j.translation - ref_j.translation;
+
 			let delta_r =
 				(add_j.rotation.normalize() * ref_j.rotation.normalize().conjugate()).normalize();
 			let scaled_r = Quat::IDENTITY.slerp(delta_r, w).normalize();
@@ -101,6 +107,7 @@ impl SkeletonPose {
 				scale: base.scale + delta_s * w,
 			});
 		}
+
 		Self { joints }
 	}
 }
@@ -132,22 +139,30 @@ impl BlendSpace1D {
 	#[must_use]
 	pub fn sample_weights(&self, param: f32) -> Option<(usize, usize, f32)> {
 		let first = *self.samples.first()?;
+
 		if self.samples.len() == 1 || param <= first.0 {
 			return Some((first.1, first.1, 0.0));
 		}
+
 		let last = *self.samples.last()?;
+
 		if param >= last.0 {
 			return Some((last.1, last.1, 0.0));
 		}
+
 		for pair in self.samples.windows(2) {
 			let (p0, idx0) = pair[0];
+
 			let (p1, idx1) = pair[1];
+
 			if param >= p0 && param <= p1 {
 				let span = (p1 - p0).max(1.0e-6);
 				let t = ((param - p0) / span).clamp(0.0, 1.0);
+
 				return Some((idx0, idx1, t));
 			}
 		}
+
 		Some((last.1, last.1, 0.0))
 	}
 
@@ -191,53 +206,68 @@ impl BlendSpace2D {
 		if self.samples.is_empty() {
 			return Vec::new();
 		}
+
 		if self.samples.len() == 1 {
 			return vec![(self.samples[0].1, 1.0)];
 		}
+
 		// Exact hit check.
 		for &(coord, pose_idx) in &self.samples {
 			if (query - coord).length_squared() < 1.0e-8 {
 				return vec![(pose_idx, 1.0)];
 			}
 		}
+
 		// Gradient-band (Johansen) style 2D polar influence weights: smooth C1
 		// falloff that honors directional separation and sums to 1.0.
 		let mut raw = Vec::with_capacity(self.samples.len());
+
 		let mut sum = 0.0_f32;
+
 		for (i, &(pi, pose_i)) in self.samples.iter().enumerate() {
 			let mut min_w = 1.0_f32;
+
 			for (j, &(pj, _)) in self.samples.iter().enumerate() {
 				if i == j {
 					continue;
 				}
+
 				let ij = pj - pi;
 				let iq = query - pi;
 				let denom = ij.length_squared();
+
 				if denom > 1.0e-8 {
 					let h = 1.0 - iq.dot(ij) / denom;
 					min_w = min_w.min(h);
 				}
 			}
+
 			let w = min_w.max(0.0);
+
 			if w > 1.0e-5 {
 				raw.push((pose_i, w));
 				sum += w;
 			}
 		}
+
 		// Fallback to Shepard inverse-distance squared if query lies outside hull.
 		if sum <= 1.0e-5 {
 			raw.clear();
 			sum = 0.0;
+
 			for &(coord, pose_idx) in &self.samples {
 				let w = 1.0 / (query - coord).length_squared().max(1.0e-6);
 				raw.push((pose_idx, w));
 				sum += w;
 			}
 		}
+
 		let inv = 1.0 / sum;
+
 		for (_, w) in &mut raw {
 			*w *= inv;
 		}
+
 		raw
 	}
 
@@ -254,17 +284,22 @@ impl BlendSpace2D {
 			let mut scale = Vec3::ZERO;
 			let mut rot_acc = glam::Vec4::ZERO;
 			let ref_rot = first_pose.joints[j].rotation.normalize();
+
 			for &(pose_idx, w) in &weights {
 				let pose = poses.get(pose_idx)?;
 				let jt = pose.joints[j];
+
 				trans += jt.translation * w;
 				scale += jt.scale * w;
 				let mut q = jt.rotation.normalize();
+
 				if q.dot(ref_rot) < 0.0 {
 					q = -q;
 				}
+
 				rot_acc += glam::Vec4::from_array(q.to_array()) * w;
 			}
+
 			let rotation = Quat::from_array(rot_acc.to_array()).normalize();
 			joints.push(PoseTransform {
 				translation: trans,
@@ -378,14 +413,18 @@ impl FabrikSolver {
 	/// Returns the final distance from the tip to `target`.
 	pub fn solve(&self, positions: &mut [Vec3], target: Vec3) -> f32 {
 		let count = positions.len();
+
 		if count < 2 {
 			return 0.0;
 		}
+
 		let origin = positions[0];
 		let mut lengths = Vec::with_capacity(count - 1);
 		let mut total_len = 0.0_f32;
+
 		for idx in 0..count - 1 {
 			let seg = (positions[idx + 1] - positions[idx]).length().max(1.0e-5);
+
 			lengths.push(seg);
 			total_len += seg;
 		}
@@ -393,29 +432,38 @@ impl FabrikSolver {
 		// Target unreachable: stretch straight toward target.
 		let to_target = target - origin;
 		let target_dist = to_target.length();
+
 		if target_dist >= total_len {
 			let dir = to_target.normalize_or(Vec3::Y);
+
 			for idx in 0..count - 1 {
 				positions[idx + 1] = positions[idx] + dir * lengths[idx];
 			}
+
 			return (positions[count - 1] - target).length();
 		}
 
 		let tol = self.tolerance.max(1.0e-5);
+
 		for _ in 0..self.max_iterations.max(1) {
 			if (positions[count - 1] - target).length() <= tol {
 				break;
 			}
+
 			// Forward pass: pull tip to target.
 			positions[count - 1] = target;
+
 			for idx in (0..count - 1).rev() {
 				let dir = (positions[idx] - positions[idx + 1]).normalize_or(Vec3::NEG_Y);
 				positions[idx] = positions[idx + 1] + dir * lengths[idx];
 			}
+
 			// Backward pass: pin root and re-apply bone lengths + optional cone clamp.
 			positions[0] = origin;
+
 			for idx in 0..count - 1 {
 				let mut dir = (positions[idx + 1] - positions[idx]).normalize_or(Vec3::Y);
+
 				if let Some(max_angle) = self.max_bend_angle
 					&& idx > 0
 				{
@@ -433,9 +481,11 @@ impl FabrikSolver {
 fn clamp_cone(dir: Vec3, axis: Vec3, max_angle: f32) -> Vec3 {
 	let cos_max = max_angle.clamp(0.01, std::f32::consts::PI).cos();
 	let cos_a = dir.dot(axis).clamp(-1.0, 1.0);
+
 	if cos_a >= cos_max {
 		return dir;
 	}
+
 	let perp = (dir - axis * cos_a).normalize_or(Vec3::X);
 	let sin_max = (1.0 - cos_max * cos_max).max(0.0).sqrt();
 	(axis * cos_max + perp * sin_max).normalize()
@@ -523,6 +573,7 @@ mod tests {
 		let err = FabrikSolver::default().solve(&mut chain, fabrik_target);
 		assert!(err < 1.0e-2, "FABRIK error too large: {err}");
 		assert_eq!(chain[0], Vec3::ZERO);
+
 		for pair in chain.windows(2) {
 			assert!(((pair[1] - pair[0]).length() - 1.0).abs() < 1.0e-3);
 		}

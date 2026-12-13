@@ -24,6 +24,7 @@ fn assembly_preserves_app_owned_usage_descriptions() {
 		std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap(),
 		plist
 	);
+
 	assert_eq!(
 		std::fs::read_to_string(bundle.join("Contents/Resources/app.wasm")).unwrap(),
 		"guest"
@@ -102,6 +103,7 @@ fn assembly_falls_back_to_the_template_plist_for_older_apps() {
 	config.native.package_id = "dev.example.legacy".into();
 	let bundle = assemble(&root, &config, &root.join("binary")).unwrap();
 	let info = std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap();
+
 	assert!(info.contains("dev.example.legacy"));
 
 	assert!(!info.contains("__PACKAGE__") && !info.contains("__NAME__"));
@@ -248,6 +250,7 @@ fn menu_bar_mode_replaces_only_the_stock_host() {
 	config.native.mode = leptoskit_config::application::NativeMode::MenuBar;
 	generate(&root, &config, &registry).unwrap();
 	let generated = root.join(".leptoskit/macos/Sources/App.swift");
+
 	assert_eq!(
 		std::fs::read_to_string(&generated).unwrap(),
 		include_str!("../templates/MacMenuBarApp.swift")
@@ -401,6 +404,7 @@ fn a_push_enabled_mac_app_is_never_ad_hoc_signed_with_its_entitlement() {
 
 	// No push: ad-hoc, no entitlements, whatever the environment holds.
 	let plain = LeptoskitConfig::default();
+
 	for env in [&nothing as crate::native::signing::Env<'_>, &identity] {
 		let signing = local_signing(&root, &plain, env, false).unwrap();
 		assert_eq!(signing, LocalSigning::AdHoc);
@@ -482,6 +486,7 @@ fn the_provisioning_profile_is_embedded_and_a_stale_one_removed() {
 fn generated_app_swift_typechecks_with_and_without_the_notifications_module() {
 	let Some(sdk) = macos_sdk() else {
 		eprintln!("skipped: no macOS SDK on this machine");
+
 		return;
 	};
 
@@ -570,17 +575,22 @@ fn macos_sdk() -> Option<PathBuf> {
 	if !cfg!(target_os = "macos") {
 		return None;
 	}
+
 	let output = Command::new("xcrun")
 		.args(["--sdk", "macosx", "--show-sdk-path"])
 		.output()
 		.ok()?;
+
 	if !output.status.success() {
 		return None;
 	}
+
 	let path = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+
 	if path.is_empty() {
 		return None;
 	}
+
 	Some(PathBuf::from(path))
 }
 
@@ -610,18 +620,21 @@ fn swift(arguments: &[String]) {
 fn modules(build: &Path, module: &str) -> PathBuf {
 	let named = format!("{module}.swiftmodule");
 	let mut fallback = None;
+
 	for entry in walkdir::WalkDir::new(build)
 		.into_iter()
 		.filter_map(Result::ok)
 		.filter(|entry| entry.file_name().to_string_lossy() == named)
 	{
 		let parent = entry.path().parent().unwrap().to_path_buf();
+
 		if parent
 			.ancestors()
 			.any(|ancestor| ancestor.file_name().is_some_and(|name| name == "Products"))
 		{
 			return parent;
 		}
+
 		fallback.get_or_insert(parent);
 	}
 
@@ -674,9 +687,11 @@ fn macos_generates_location_plugin_in_default_and_foreground_only_modes() {
 	let temporary = tempfile::tempdir().unwrap();
 	let root = std::fs::canonicalize(temporary.path()).unwrap();
 	let bridge = root.join("sdk/leptoskit_bridge_ffi");
+
 	for source in crate::native::project::platform_sources::MACOS {
 		write(&bridge.join(source), "// bridge source").unwrap();
 	}
+
 	write(&bridge.join("Package.swift"), "// bridge").unwrap();
 	write(&root.join("hosts/macos/App.swift"), "// app").unwrap();
 

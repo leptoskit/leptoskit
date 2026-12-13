@@ -43,6 +43,7 @@ pub fn send(key: &str, spec: &SendSpec, target: &SendTarget, validate_only: bool
 	rust.field("validate_only", validate_only.to_string());
 	rust.close("})");
 	rust.line(".await?");
+
 	rust.lines.join("\n")
 }
 
@@ -70,6 +71,7 @@ pub fn spec_lines(spec: &SendSpec) -> Vec<String> {
 	rust.field("body", owned(body));
 	rust.field("data", maybe(data.as_deref(), owned));
 	rust.field("visible_at", maybe(visible_at.as_ref(), timestamp));
+
 	rust.field("expires_at", maybe(expires_at.as_ref(), timestamp));
 	rust.nested("options: ", options_lines(options), ",");
 	rust.nested("variants: ", variants_lines(variants), ",");
@@ -93,6 +95,7 @@ pub fn target_lines(target: &SendTarget) -> Vec<String> {
 		SendTarget::Recipients(people) if people.is_empty() => {
 			vec![format!("{kind}::Recipients(vec![])")]
 		}
+
 		SendTarget::Recipients(people) => {
 			let mut rust = Rust::default();
 			rust.open(format!("{kind}::Recipients(vec!["));
@@ -150,6 +153,7 @@ fn options_lines(options: &MessageOptions) -> Vec<String> {
 	rust.field("image", maybe(image.as_deref(), owned));
 	rust.field("sound", maybe(sound.as_ref(), sound_of));
 	rust.field("badge", maybe(badge.as_ref(), |badge| badge_of(*badge)));
+
 	rust.field("link", maybe(link.as_deref(), owned));
 	rust.field("collapse_key", maybe(collapse_key.as_deref(), owned));
 	rust.field("push_ttl", maybe(push_ttl.as_ref(), |ttl| number_of(*ttl)));
@@ -216,6 +220,7 @@ fn android_lines(android: &AndroidOptions) -> Vec<String> {
 	rust.field("color", maybe(color.as_deref(), owned));
 	rust.field("icon", maybe(icon.as_deref(), owned));
 	rust.field("tag", maybe(tag.as_deref(), owned));
+
 	rust.field("sticky", maybe(sticky.as_ref(), bool::to_string));
 	rust.close("}");
 	rust.lines
@@ -252,6 +257,7 @@ fn apple_lines(apple: &AppleOptions) -> Vec<String> {
 		"relevance_score",
 		maybe(relevance_score.as_ref(), |score| float(*score)),
 	);
+
 	rust.close("}");
 	rust.lines
 }
@@ -450,6 +456,7 @@ pub fn string(text: &str) -> String {
 			.max()
 			.map_or(0, |run| run + 1);
 		let fence = "#".repeat(hashes);
+
 		return format!("r{fence}\"{text}\"{fence}");
 	}
 
@@ -464,9 +471,11 @@ pub fn string(text: &str) -> String {
 			'\r' => literal.push_str("\\r"),
 			'\t' => literal.push_str("\\t"),
 			'\0' => literal.push_str("\\0"),
+
 			character if escaped(character) => {
 				let _ = write!(literal, "\\u{{{:x}}}", u32::from(character));
 			}
+
 			character => literal.push(character),
 		}
 	}
@@ -521,6 +530,7 @@ impl Rust {
 			} else {
 				line
 			};
+
 			self.line(line);
 		}
 	}
@@ -930,6 +940,7 @@ mod tests {
 		// Quotes and backslashes read better raw, with enough hashes.
 		assert_eq!(string(r#"say "hi""#), "r#\"say \"hi\"\"#");
 		assert_eq!(string(r"C:\path"), "r\"C:\\path\"");
+
 		assert_eq!(string(r##"a "# b"##), r###"r##"a "# b"##"###);
 		// A quote beside a control character is escaped instead.
 		assert_eq!(string("\"\n"), "\"\\\"\\n\"");

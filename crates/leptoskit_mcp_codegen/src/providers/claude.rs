@@ -57,6 +57,7 @@ impl ProviderPlugin for ClaudeProvider {
 			Value::String("./.mcp.json".to_owned()),
 		);
 		plugin.insert("skills".to_owned(), Value::String("./skills/".to_owned()));
+
 		if !ctx.manifest.prompts.is_empty() {
 			plugin.insert(
 				"commands".to_owned(),
@@ -131,6 +132,7 @@ impl ProviderPlugin for ClaudeProvider {
 		} else {
 			home_dir?.join(".claude.json")
 		};
+
 		Some(InstallTarget::JsonConfigMerge {
 			config_path,
 			root_key: "mcpServers".to_owned(),
@@ -267,12 +269,15 @@ fn build_mcpb_manifest(ctx: &GenerateContext<'_>) -> Value {
 			"url": ctx.endpoint_url,
 		}),
 	);
+
 	if !tools.is_empty() {
 		manifest.insert("tools".to_owned(), Value::Array(tools));
 	}
+
 	if !prompts.is_empty() {
 		manifest.insert("prompts".to_owned(), Value::Array(prompts));
 	}
+
 	manifest.insert(
 		"compatibility".to_owned(),
 		json!({
@@ -285,6 +290,7 @@ fn build_mcpb_manifest(ctx: &GenerateContext<'_>) -> Value {
 
 fn claude_desktop_config_path(home_dir: Option<&Path>) -> Option<PathBuf> {
 	let home = home_dir?;
+
 	if cfg!(target_os = "macos") {
 		Some(home.join("Library/Application Support/Claude/claude_desktop_config.json"))
 	} else if cfg!(target_os = "windows") {

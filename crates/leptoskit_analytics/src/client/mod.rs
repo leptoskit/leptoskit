@@ -49,6 +49,7 @@ fn acknowledge(outcome: Outcome, bytes: &[u8]) -> (Outcome, Vec<(u32, String)>) 
 	if outcome != Outcome::Stored {
 		return (outcome, Vec::new());
 	}
+
 	match refusals(bytes) {
 		Ok(refused) => (outcome, refused),
 		Err(()) => (Outcome::Retry { after: None }, Vec::new()),
@@ -213,14 +214,17 @@ impl<P: Platform> Client<P> {
 		if self.opted_out {
 			return;
 		}
+
 		for (name, value) in &self.registered {
 			if !properties.iter().any(|(have, _)| have == name) {
 				properties.push((name.clone(), value.clone()));
 			}
 		}
+
 		if !self.groups.is_empty() {
 			properties.push(("$groups".into(), Value::Map(self.groups.clone())));
 		}
+
 		self.record(Body::Event {
 			name: name.into(),
 			properties,
@@ -238,15 +242,19 @@ impl<P: Platform> Client<P> {
 			if self.opted_out {
 				return;
 			}
+
 			let mut properties = Vec::new();
+
 			for (name, value) in &self.registered {
 				if !E::FIELDS.iter().any(|(field, _)| field == name) {
 					properties.push((name.clone(), value.clone()));
 				}
 			}
+
 			if !self.groups.is_empty() {
 				properties.push(("$groups".into(), Value::Map(self.groups.clone())));
 			}
+
 			self.queue.remember_schema(E::SCHEMA_ID, E::FIELDS);
 			self.record(Body::TypedEvent {
 				name: E::NAME.into(),
@@ -262,15 +270,19 @@ impl<P: Platform> Client<P> {
 	/// the made-up id before. `set` are properties of the person.
 	pub fn identify(&mut self, distinct_id: impl Into<String>, set: Properties) {
 		let distinct_id = distinct_id.into();
+
 		if self.opted_out || distinct_id.is_empty() {
 			return;
 		}
+
 		if distinct_id == self.identity.distinct_id {
 			if !set.is_empty() {
 				self.set(set, Vec::new());
 			}
+
 			return;
 		}
+
 		let anon_distinct_id = std::mem::replace(&mut self.identity.distinct_id, distinct_id);
 		self.identity.identified = true;
 		self.record(Body::Identify {
@@ -285,6 +297,7 @@ impl<P: Platform> Client<P> {
 		if self.opted_out {
 			return;
 		}
+
 		self.record(Body::Alias {
 			alias: alias.into(),
 		});
@@ -296,6 +309,7 @@ impl<P: Platform> Client<P> {
 		if self.opted_out {
 			return;
 		}
+
 		self.record(Body::Set {
 			set,
 			set_once,
@@ -308,6 +322,7 @@ impl<P: Platform> Client<P> {
 		if self.opted_out {
 			return;
 		}
+
 		self.record(Body::Set {
 			set: Vec::new(),
 			set_once: Vec::new(),
@@ -325,9 +340,11 @@ impl<P: Platform> Client<P> {
 		set: Properties,
 	) {
 		let (group_type, key) = (group_type.into(), key.into());
+
 		if self.opted_out {
 			return;
 		}
+
 		self.groups.retain(|(have, _)| *have != group_type);
 		self.groups
 			.push((group_type.clone(), Value::Text(key.clone())));
@@ -398,6 +415,7 @@ impl<P: Platform> Client<P> {
 			now - session.last > self.config.session_idle
 				|| now - session.started > self.config.session_max
 		});
+
 		if ended {
 			self.session = Some(Session {
 				id: wire::uuid_v7(now, random(&self.platform)),
@@ -405,6 +423,7 @@ impl<P: Platform> Client<P> {
 				last: now,
 			});
 		}
+
 		let session = self.session.as_mut().expect("just started");
 		session.last = now;
 		session.id
@@ -442,13 +461,16 @@ pub fn anonymous_id(platform: &impl Platform) -> String {
 pub fn format_uuid(uuid: &[u8; 16]) -> String {
 	const HEX: &[u8; 16] = b"0123456789abcdef";
 	let mut out = String::with_capacity(36);
+
 	for (index, byte) in uuid.iter().enumerate() {
 		if matches!(index, 4 | 6 | 8 | 10) {
 			out.push('-');
 		}
+
 		out.push(HEX[usize::from(byte >> 4)] as char);
 		out.push(HEX[usize::from(byte & 0x0F)] as char);
 	}
+
 	out
 }
 
@@ -568,12 +590,15 @@ mod tests {
 		platform.now.set(platform.now.get() + 31 * 60 * 1_000);
 		let second = client.session_id();
 		assert_ne!(second, first, "idle too long");
+
 		for _ in 0..50 {
 			platform.now.set(platform.now.get() + 29 * 60 * 1_000);
+
 			if client.session_id() != second {
 				return;
 			}
 		}
+
 		panic!("a session outlived its maximum");
 	}
 
@@ -587,6 +612,7 @@ mod tests {
 		assert!(client.queue().is_empty());
 		client.opt_in();
 		client.capture("after", props! {});
+
 		assert_eq!(client.queue().len(), 1);
 	}
 

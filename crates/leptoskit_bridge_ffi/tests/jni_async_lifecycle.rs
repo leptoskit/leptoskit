@@ -36,10 +36,12 @@ fn try_tool_home(name: &str) -> Option<PathBuf> {
 fn try_java_home() -> Option<PathBuf> {
 	if let Some(home) = std::env::var_os("JAVA_HOME") {
 		let home = PathBuf::from(home);
+
 		if home.join("bin").join("javac").is_file() {
 			return Some(home);
 		}
 	}
+
 	try_tool_home("javac")
 }
 
@@ -50,12 +52,15 @@ fn cxx_compiler() -> Option<PathBuf> {
 		return find_tool("c++");
 	};
 	let compiler = PathBuf::from(compiler);
+
 	if compiler.is_file() {
 		return Some(compiler);
 	}
+
 	if compiler.components().count() == 1 {
 		return compiler.to_str().and_then(find_tool);
 	}
+
 	None
 }
 
@@ -157,25 +162,35 @@ fn require_or_skip_jni_tools() -> Option<(PathBuf, PathBuf)> {
 
 	let Some(jdk) = try_java_home() else {
 		missing("a JDK (`javac` / `JAVA_HOME`)");
+
 		return None;
 	};
+
 	if find_tool("java").is_none() {
 		missing("`java`");
+
 		return None;
 	}
+
 	if !has_cxx_compiler() {
 		missing("a C++ compiler (`c++` / `CXX`)");
+
 		return None;
 	}
+
 	let Some(kotlin_home) = try_tool_home("kotlinc") else {
 		missing("`kotlinc`");
+
 		return None;
 	};
 	let coroutines = kotlin_home.join("lib/kotlinx-coroutines-core-jvm.jar");
+
 	if !coroutines.is_file() {
 		missing("Kotlin coroutines JAR (`lib/kotlinx-coroutines-core-jvm.jar`)");
+
 		return None;
 	}
+
 	Some((jdk, coroutines))
 }
 

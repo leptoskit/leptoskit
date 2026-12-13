@@ -147,8 +147,10 @@ impl State {
 			path: path.to_owned(),
 			source,
 		};
+
 		let length = match fs::metadata(path) {
 			Ok(metadata) => metadata.len(),
+
 			Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
 			Err(error) => return Err(io(error)),
 		};
@@ -169,9 +171,11 @@ impl State {
 
 	fn write_path<T: Serialize>(&self, path: &Path, value: &T) -> Result<(), StateError> {
 		let parent = path.parent().unwrap_or(&self.directory);
+
 		if parent != self.directory {
 			private_directory(parent)?;
 		}
+
 		let io = |source| StateError::Io {
 			path: path.to_owned(),
 			source,
@@ -187,9 +191,11 @@ impl State {
 		// the new file is made afresh, never written through.
 		match fs::remove_file(&temporary) {
 			Ok(()) => {}
+
 			Err(error) if error.kind() == io::ErrorKind::NotFound => {}
 			Err(error) => return Err(io(error)),
 		}
+
 		let mut file = private(&temporary, true).map_err(io)?;
 		file.write_all(&bytes).map_err(io)?;
 		file.sync_all().map_err(io)?;
@@ -201,8 +207,10 @@ impl State {
 
 	fn remove_path(&self, path: &Path) -> Result<(), StateError> {
 		let parent = path.parent().unwrap_or(&self.directory);
+
 		match fs::remove_file(path) {
 			Ok(()) => {}
+
 			Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
 			Err(source) => {
 				return Err(StateError::Io {
@@ -314,6 +322,7 @@ impl State {
 	pub fn pending_markers(&self) -> Result<Vec<Marker>, StateError> {
 		let mut by_job = std::collections::BTreeMap::new();
 		let jobs = self.jobs_dir();
+
 		match fs::read_dir(&jobs) {
 			Ok(entries) => {
 				for entry in entries {
@@ -322,6 +331,7 @@ impl State {
 						source,
 					})?;
 					let path = entry.path();
+
 					if path
 						.file_name()
 						.and_then(|name| name.to_str())
@@ -332,11 +342,13 @@ impl State {
 					}
 				}
 			}
+
 			Err(error) if error.kind() == io::ErrorKind::NotFound => {}
 			Err(source) => {
 				return Err(StateError::Io { path: jobs, source });
 			}
 		}
+
 		Ok(by_job.into_values().collect())
 	}
 
@@ -349,6 +361,7 @@ impl State {
 	pub fn saved_outcomes(&self) -> Result<Vec<Saved>, StateError> {
 		let mut by_job = std::collections::BTreeMap::new();
 		let jobs = self.jobs_dir();
+
 		match fs::read_dir(&jobs) {
 			Ok(entries) => {
 				for entry in entries {
@@ -357,6 +370,7 @@ impl State {
 						source,
 					})?;
 					let path = entry.path();
+
 					if path
 						.file_name()
 						.and_then(|name| name.to_str())
@@ -367,11 +381,13 @@ impl State {
 					}
 				}
 			}
+
 			Err(error) if error.kind() == io::ErrorKind::NotFound => {}
 			Err(source) => {
 				return Err(StateError::Io { path: jobs, source });
 			}
 		}
+
 		Ok(by_job.into_values().collect())
 	}
 
@@ -384,12 +400,15 @@ impl State {
 	pub fn clear_all(&self) -> Result<Vec<Marker>, StateError> {
 		let markers = self.pending_markers()?;
 		let outcomes = self.saved_outcomes()?;
+
 		for saved in outcomes {
 			self.clear_job(saved.job)?;
 		}
+
 		for marker in &markers {
 			self.clear_job(marker.job)?;
 		}
+
 		self.cleanup_empty_jobs_dir();
 		Ok(markers)
 	}
@@ -496,6 +515,7 @@ mod tests {
 			attempt: marker.attempt,
 			outcome: JobOutcome::BuildServer(BuildOutcome::Stopped),
 		};
+
 		state.save_job(&saved).expect("saves");
 		assert_eq!(state.saved_outcomes().expect("reads"), vec![saved]);
 		state.clear_job(marker.job).expect("clears");

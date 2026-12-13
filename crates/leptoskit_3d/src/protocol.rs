@@ -1271,6 +1271,7 @@ const SET_PART_OFFSET: u8 = 21;
 const SET_BLEND: u8 = 22;
 const SET_STYLE: u8 = 23;
 const SET_INK: u8 = 24;
+
 const EASE_TRANSFORM: u8 = 25;
 /// A [`Play`] that eases its crossfade or starts at a phase; one that does
 /// neither is written as [`PLAY`], as it always was.
@@ -1551,6 +1552,7 @@ fn read_style(reader: &mut Reader<'_>) -> Result<Style, DecodeError> {
 		}
 		_ => return Err(DecodeError("an unknown shading")),
 	};
+
 	let ink = read_ink(reader)?;
 	Ok(Style { shading, ink })
 }
@@ -1626,6 +1628,7 @@ fn write_print_override(writer: &mut Writer, print: &PrintOverride) {
 	writer.option(print.hatch_min, Writer::f32);
 	writer.option(print.hatch_per_m, Writer::f32);
 	writer.option(print.cross_hatch, Writer::bool);
+
 	writer.option(print.specular, Writer::f32);
 	writer.option(print.rim, Writer::bool);
 	writer.option(print.ink_weight, Writer::f32);
@@ -1644,6 +1647,7 @@ fn read_print_override(reader: &mut Reader<'_>) -> Result<PrintOverride, DecodeE
 			1 => Ok(PrintMode::Flat),
 			_ => Err(DecodeError("an unknown print mode")),
 		})?,
+
 		hatch_min: reader.option(Reader::f32)?,
 		hatch_per_m: reader.option(Reader::f32)?,
 		cross_hatch: reader.option(Reader::bool)?,
@@ -1671,12 +1675,14 @@ fn read_play(reader: &mut Reader<'_>, eased: bool) -> Result<Play, DecodeError> 
 	let mut play = Play {
 		clip: reader.str(crate::MAX_NAME_BYTES)?,
 		speed: reader.f32()?,
+
 		mode: match reader.u8()? {
 			0 => LoopMode::Once,
 			1 => LoopMode::Loop,
 			2 => LoopMode::PingPong,
 			_ => return Err(DecodeError("an unknown loop mode")),
 		},
+
 		fade: reader.f32()?,
 		fade_easing: Easing::Linear,
 		phase: None,
@@ -1845,6 +1851,7 @@ impl Op {
 						writer.str(name);
 					}
 				}
+
 				write_print_override(writer, print);
 			}
 			Self::SetShadow { node, cast } => {
@@ -1879,6 +1886,7 @@ impl Op {
 				} else {
 					SET_LIGHT
 				});
+
 				writer.floats(&light.direction);
 				writer.floats(&light.color);
 				writer.floats(&[light.intensity, light.ambient, light.shadow]);
@@ -1953,6 +1961,7 @@ impl Op {
 							writer.floats(&[width, height]);
 						}
 					}
+
 					writer.floats(&light.position);
 					writer.floats(&light.direction);
 					writer.floats(&light.color);
@@ -1980,6 +1989,7 @@ impl Op {
 					for coeff in &probe.sh {
 						writer.floats(coeff);
 					}
+
 					writer.f32(probe.intensity);
 				});
 			}
@@ -2077,6 +2087,7 @@ impl Op {
 					2 => PrintTarget::Material(reader.str(NAME)?),
 					_ => return Err(DecodeError("an unknown print target")),
 				};
+
 				Self::SetPrint {
 					node,
 					target,
@@ -2125,6 +2136,7 @@ impl Op {
 				2 => Backdrop::Camera,
 				_ => return Err(DecodeError("an unknown background")),
 			}),
+
 			SET_EXPOSURE => Self::SetExposure(reader.f32()?),
 			RAYCAST => Self::Raycast {
 				request: RequestId(reader.u32()?),
@@ -2146,6 +2158,7 @@ impl Op {
 					3 => ToneMapper::Reinhard,
 					_ => return Err(DecodeError("an unknown tonemapper")),
 				};
+
 				let bloom_enabled = reader.bool()?;
 				let [threshold, soft_knee, intensity] = reader.floats()?;
 				let mip_count = reader.u8()?;
@@ -2182,10 +2195,12 @@ impl Op {
 				if count > crate::MAX_PUNCTUAL_LIGHTS {
 					return Err(DecodeError("too many punctual lights"));
 				}
+
 				// Each light takes at least 46 bytes; reject oversized counts before allocation.
 				if count > reader.bytes.len() / 46 + 1 {
 					return Err(DecodeError("it ends early"));
 				}
+
 				let mut lights = Vec::with_capacity(count);
 				for _ in 0..count {
 					let kind = match reader.u8()? {
@@ -2203,6 +2218,7 @@ impl Op {
 						}
 						_ => return Err(DecodeError("an unknown punctual light kind")),
 					};
+
 					let position = reader.floats()?;
 					let direction = reader.floats()?;
 					let color = reader.floats()?;
@@ -2218,6 +2234,7 @@ impl Op {
 						casts_shadow,
 					});
 				}
+
 				Self::SetPunctualLights(lights)
 			}
 			SET_SHADOWS => {
@@ -2250,6 +2267,7 @@ impl Op {
 					for coeff in &mut sh {
 						*coeff = reader.floats()?;
 					}
+
 					let intensity = reader.f32()?;
 					Ok(EnvironmentProbe { sh, intensity })
 				})?;

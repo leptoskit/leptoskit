@@ -177,21 +177,27 @@ impl Capabilities {
 	#[must_use]
 	pub fn encode(&self) -> Vec<u8> {
 		let mut flags = 0_u32;
+
 		if self.passive_monitoring {
 			flags |= CAP_PASSIVE;
 		}
+
 		if self.live_sessions {
 			flags |= CAP_LIVE;
 		}
+
 		if self.samsung_sensor_sdk {
 			flags |= CAP_SAMSUNG;
 		}
+
 		if self.huawei_sensor_kit {
 			flags |= CAP_HUAWEI;
 		}
+
 		if self.off_body_detection {
 			flags |= CAP_OFF_BODY;
 		}
+
 		let mut out = Vec::with_capacity(12);
 		out.extend_from_slice(&(self.platform as u32).to_le_bytes());
 		out.extend_from_slice(&self.sensors.bits().to_le_bytes());
@@ -206,9 +212,11 @@ impl Capabilities {
 		let sensors = SensorMask::from_bits(r.u32()?)?;
 		let flags = r.u32()?;
 		r.finish()?;
+
 		if flags & !CAP_ALL_FLAGS != 0 {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self {
 			platform,
 			sensors,
@@ -243,6 +251,7 @@ impl Permission {
 		let mut r = Reader::new(payload);
 		let code = r.u32()?;
 		r.finish()?;
+
 		match code {
 			0 => Ok(Self::Unknown),
 			1 => Ok(Self::GrantedForeground),
@@ -271,6 +280,7 @@ impl LiveOptions {
 		if self.sensors.is_empty() || self.interval_ms < 200 {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut out = Vec::with_capacity(12);
 		out.extend_from_slice(&self.sensors.bits().to_le_bytes());
 		out.extend_from_slice(&self.interval_ms.to_le_bytes());
@@ -455,6 +465,7 @@ const KIND_STEPS: u32 = 4;
 const KIND_FLOORS: u32 = 5;
 const KIND_CALORIES: u32 = 6;
 const KIND_DISTANCE: u32 = 7;
+
 const KIND_WEAR: u32 = 8;
 const KIND_STRESS: u32 = 9;
 const KIND_BIA: u32 = 10;
@@ -475,12 +486,15 @@ impl Batch {
 		if self.readings.len() > MAX_BATCH {
 			return Err(Error::TooLarge);
 		}
+
 		let mut w = Writer::default();
 		w.u32(self.dropped);
 		w.u32(self.readings.len() as u32);
+
 		for reading in &self.readings {
 			encode_reading(&mut w, reading)?;
 		}
+
 		Ok(w.finish())
 	}
 
@@ -489,13 +503,17 @@ impl Batch {
 		let mut r = Reader::new(payload);
 		let dropped = r.u32()?;
 		let count = r.u32()? as usize;
+
 		if count > MAX_BATCH || count.saturating_mul(12) > r.remaining() {
 			return Err(Error::InvalidArgument);
 		}
+
 		let mut readings = Vec::with_capacity(count);
+
 		for _ in 0..count {
 			readings.push(decode_reading(&mut r)?);
 		}
+
 		r.finish()?;
 		Ok(Self { readings, dropped })
 	}
@@ -521,6 +539,7 @@ fn encode_reading(w: &mut Writer, reading: &Reading) -> Result<(), Error> {
 			if rr_intervals_ms.len() > 256 {
 				return Err(Error::TooLarge);
 			}
+
 			w.u32(KIND_HRV)
 				.i64(*time_ms)
 				.opt_f64(*rmssd_ms)?
@@ -543,6 +562,7 @@ fn encode_reading(w: &mut Writer, reading: &Reading) -> Result<(), Error> {
 			if end_ms < start_ms {
 				return Err(Error::InvalidArgument);
 			}
+
 			w.u32(KIND_STEPS)
 				.i64(*start_ms)
 				.i64(*end_ms)
@@ -556,6 +576,7 @@ fn encode_reading(w: &mut Writer, reading: &Reading) -> Result<(), Error> {
 			if end_ms < start_ms {
 				return Err(Error::InvalidArgument);
 			}
+
 			w.u32(KIND_FLOORS)
 				.i64(*start_ms)
 				.i64(*end_ms)
@@ -569,6 +590,7 @@ fn encode_reading(w: &mut Writer, reading: &Reading) -> Result<(), Error> {
 			if end_ms < start_ms {
 				return Err(Error::InvalidArgument);
 			}
+
 			w.u32(KIND_CALORIES)
 				.i64(*start_ms)
 				.i64(*end_ms)
@@ -582,6 +604,7 @@ fn encode_reading(w: &mut Writer, reading: &Reading) -> Result<(), Error> {
 			if end_ms < start_ms {
 				return Err(Error::InvalidArgument);
 			}
+
 			w.u32(KIND_DISTANCE)
 				.i64(*start_ms)
 				.i64(*end_ms)
@@ -616,6 +639,7 @@ fn encode_reading(w: &mut Writer, reading: &Reading) -> Result<(), Error> {
 				.opt_f64(*average_bpm)?;
 		}
 	}
+
 	Ok(())
 }
 
@@ -633,10 +657,12 @@ fn decode_reading(r: &mut Reader<'_>) -> Result<Reading, Error> {
 			if count > 256 || count.saturating_mul(4) > r.remaining() {
 				return Err(Error::InvalidArgument);
 			}
+
 			let mut rr_intervals_ms = Vec::with_capacity(count);
 			for _ in 0..count {
 				rr_intervals_ms.push(r.f32()?);
 			}
+
 			Ok(Reading::HrvIbi {
 				time_ms,
 				rmssd_ms,
@@ -658,6 +684,7 @@ fn decode_reading(r: &mut Reader<'_>) -> Result<Reading, Error> {
 			if end_ms < start_ms {
 				return Err(Error::InvalidArgument);
 			}
+
 			Ok(Reading::Steps {
 				start_ms,
 				end_ms,
@@ -671,6 +698,7 @@ fn decode_reading(r: &mut Reader<'_>) -> Result<Reading, Error> {
 			if end_ms < start_ms {
 				return Err(Error::InvalidArgument);
 			}
+
 			Ok(Reading::Floors {
 				start_ms,
 				end_ms,
@@ -684,6 +712,7 @@ fn decode_reading(r: &mut Reader<'_>) -> Result<Reading, Error> {
 			if end_ms < start_ms {
 				return Err(Error::InvalidArgument);
 			}
+
 			Ok(Reading::Calories {
 				start_ms,
 				end_ms,
@@ -697,6 +726,7 @@ fn decode_reading(r: &mut Reader<'_>) -> Result<Reading, Error> {
 			if end_ms < start_ms {
 				return Err(Error::InvalidArgument);
 			}
+
 			Ok(Reading::Distance {
 				start_ms,
 				end_ms,
@@ -711,6 +741,7 @@ fn decode_reading(r: &mut Reader<'_>) -> Result<Reading, Error> {
 				1 => true,
 				_ => return Err(Error::InvalidArgument),
 			};
+
 			Ok(Reading::WearState { time_ms, on_wrist })
 		}
 		KIND_STRESS => Ok(Reading::Stress {
@@ -737,6 +768,7 @@ pub fn mask_request(mask: SensorMask) -> Result<Vec<u8>, Error> {
 	if mask.is_empty() {
 		return Err(Error::InvalidArgument);
 	}
+
 	Ok(mask.bits().to_le_bytes().to_vec())
 }
 
@@ -758,6 +790,7 @@ impl Writer {
 		if !value.is_finite() {
 			return Err(Error::InvalidArgument);
 		}
+
 		self.0.extend_from_slice(&value.to_le_bytes());
 		Ok(self)
 	}
@@ -766,6 +799,7 @@ impl Writer {
 		if !value.is_finite() {
 			return Err(Error::InvalidArgument);
 		}
+
 		self.0.extend_from_slice(&value.to_le_bytes());
 		Ok(self)
 	}

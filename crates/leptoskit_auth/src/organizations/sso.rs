@@ -153,6 +153,7 @@ impl Auth {
 		}
 
 		let existing = connection_of(&self.inner.db, organization).await?;
+
 		let settings = match save.protocol {
 			SsoProtocol::Oidc => {
 				self.oidc_settings(organization, name, save, existing.as_ref())
@@ -160,6 +161,7 @@ impl Auth {
 			}
 			SsoProtocol::Saml => self.saml_settings(save, existing.as_ref()).await?,
 		};
+
 		let tx = self.inner.db.begin().await?;
 		let result = async {
 			let saved = match &existing {
@@ -241,6 +243,7 @@ impl Auth {
 					.await?
 				}
 			};
+
 			self.record(
 				&tx,
 				Some(me.account),
@@ -290,9 +293,11 @@ impl Auth {
 				.map(|row| self.open_secret(row))
 				.transpose()?
 				.flatten(),
+
 			Some(secret) if secret.trim().is_empty() => None,
 			Some(secret) => Some(secret.trim().to_owned()),
 		};
+
 		let checking = Provider::oidc(
 			provider_id(organization),
 			name,
@@ -309,6 +314,7 @@ impl Auth {
 					AuthError::Provider(why) => why,
 					other => other.to_string(),
 				};
+
 				AuthError::SsoIssuer(format!(
 					"the issuer's OpenID Connect discovery document didn't check out: {why}"
 				))
@@ -364,12 +370,14 @@ impl Auth {
 								AuthError::Provider(why) => why,
 								other => other.to_string(),
 							};
+
 							AuthError::SsoIssuer(format!(
 								"the identity provider's metadata couldn't be read: {why}"
 							))
 						})?;
 					&fetched
 				};
+
 				let read = crate::saml::read_metadata(xml).map_err(|why| {
 					AuthError::SsoIssuer(format!(
 						"the identity provider's metadata didn't check out: {why}"
@@ -601,10 +609,12 @@ impl Auth {
 			// It was removed while the test ran.
 			return Ok(());
 		};
+
 		let test = match &profile {
 			Ok(profile) => tested(row.protocol, profile),
 			Err(error) => Tested::failed(failure(error)),
 		};
+
 		let name = Organization::get(db, organization).await?.name;
 		let tx = db.begin().await?;
 		let result = async {
@@ -997,6 +1007,7 @@ const PROTOCOL_CLAIMS: &[&str] = &[
 /// that may change after.
 fn tested(protocol: SsoProtocol, profile: &ProviderProfile) -> Tested {
 	let claims = profile.claims.as_ref();
+
 	let names: Vec<String> = match protocol {
 		SsoProtocol::Saml => claims
 			.and_then(|claims| claims.get("attributes"))
@@ -1013,6 +1024,7 @@ fn tested(protocol: SsoProtocol, profile: &ProviderProfile) -> Tested {
 			})
 			.unwrap_or_default(),
 	};
+
 	let names: Vec<String> = names
 		.into_iter()
 		.filter(|name| !name.is_empty() && name.len() <= 200 && !name.contains('\n'))
@@ -1068,6 +1080,7 @@ fn failure(error: &AuthError) -> String {
 		AuthError::SignInExpired => "the test took too long; run it again".to_owned(),
 		_ => "the test couldn't finish; run it again".to_owned(),
 	};
+
 	// Kept to the column's length, on a character's edge.
 	why.chars().take(1000).collect()
 }
@@ -1177,6 +1190,7 @@ mod tests {
 		assert!(!strong_amr(Some(&claims(json!({ "amr": ["pwd", "kba"] })))));
 		assert!(!strong_amr(Some(&claims(json!({ "amr": ["pwd", "rba"] })))));
 		assert!(strong_amr(Some(&claims(json!({ "amr": ["hwk", "pin"] })))));
+
 		assert!(strong_amr(Some(&claims(json!({ "amr": ["swk", "face"] })))));
 		assert!(!strong_amr(Some(&claims(json!({ "amr": "mfa" })))));
 		assert!(!strong_amr(Some(&claims(json!({})))));

@@ -676,6 +676,7 @@ impl Capability {
 		if let Some(text) = self.mobile_summary() {
 			return text;
 		}
+
 		match self {
 			Self::AndroidPredictiveBack => {
 				"Android 14+ predictive back gesture animation (not yet wired as a built-in \
@@ -2082,6 +2083,7 @@ mod tests {
 		assert!(ios.is_supported(Capability::AppTrackingTransparency));
 		assert!(TargetPlatform::Ios.supports(Capability::LivePhotos));
 		assert!(!ios.is_available(Capability::AndroidQuickSettingsTiles));
+
 		assert!(!ios.is_available(Capability::AndroidExactAlarms));
 
 		let android = PlatformCapabilities::for_platform(TargetPlatform::Android);
@@ -2098,6 +2100,7 @@ mod tests {
 			android.support(Capability::AndroidPredictiveBack),
 			CapabilitySupport::Conditional
 		);
+
 		assert!(!android.is_available(Capability::Handoff));
 		assert!(!android.is_available(Capability::AppTrackingTransparency));
 	}
@@ -2131,6 +2134,7 @@ mod tests {
 	#[test]
 	fn capability_catalog_metadata_is_unique_and_honest() {
 		let mut seen_names = BTreeSet::new();
+
 		for &capability in Capability::ALL {
 			let name = capability.as_str();
 			assert_ne!(name, "");
@@ -2140,12 +2144,14 @@ mod tests {
 			);
 			assert_eq!(capability.to_string(), name);
 			assert_ne!(capability.summary(), "", "empty summary for `{name}`");
+
 			if capability.runtime_plugin_name().is_some() {
 				assert!(
 					capability.has_builtin_plugin(),
 					"runtime plugin `{name}` must report a plugin_crate"
 				);
 			}
+
 			if capability.cargo_feature().is_some() {
 				assert!(
 					capability.has_builtin_plugin(),

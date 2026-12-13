@@ -1295,10 +1295,12 @@ async fn send_command(inner: &Inner, connection: &dyn Connection, command: Comma
 			}
 		}
 		Command::Unsubscribe(id) => ClientFrame::Unsub { id },
+
 		Command::Mutate(id) => match mutation_frame(inner, id) {
 			Some(frame) => frame,
 			None => return true,
 		},
+
 		Command::Join(key) => match inner.channels().get(&key) {
 			Some(channel) => ClientFrame::Join {
 				channel: key.clone(),
@@ -1308,19 +1310,23 @@ async fn send_command(inner: &Inner, connection: &dyn Connection, command: Comma
 			},
 			None => return true,
 		},
+
 		Command::Act(id) => match action_frame(inner, id).await {
 			Some(frame) => frame,
 			None => return true,
 		},
+
 		Command::Leave(key) => ClientFrame::Leave { channel: key },
 		Command::Signal(key, message) => ClientFrame::Signal {
 			channel: key,
 			message,
 		},
+
 		Command::Stream(id) => match stream_frame(inner, id) {
 			Some(frame) => frame,
 			None => return true,
 		},
+
 		Command::Credit(id, n) => {
 			if !inner.streams().contains_key(&id) {
 				return true;
@@ -1705,6 +1711,7 @@ async fn stamp_identity(inner: &Inner) -> Option<String> {
 		Some(credentials) => credentials.authorization().await.ok().flatten(),
 		None => None,
 	};
+
 	lock(&inner.authorization).clone_from(&header);
 	header.as_deref().map(header_stamp)
 }
@@ -1801,6 +1808,7 @@ fn ensure_browser_executor() {}
 /// already running, or when this platform has no socket.
 pub(crate) fn install(config: &ClientConfig) {
 	ensure_browser_executor();
+
 	if CLIENT.get().is_some() {
 		return;
 	}
@@ -2009,6 +2017,7 @@ fn socket_url(origin: &str, live_path: &str) -> String {
 /// same shape the server's live router serves.
 fn live_mount(path: &str) -> String {
 	let trimmed = path.trim_matches('/');
+
 	if trimmed.is_empty() {
 		crate::live::LIVE_PATH.to_owned()
 	} else {

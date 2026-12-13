@@ -45,18 +45,22 @@ pub fn router() -> Router {
 async fn handle(request: Request) -> Response {
 	let Some(authority) = host_of(&request) else {
 		eprintln!("refusing a request with no single usable Host header");
+
 		return misdirected();
 	};
 
 	let Some(authorities) = crate::AUTHORITIES.get() else {
 		eprintln!("refusing {authority}: this process has no authorities yet");
+
 		return misdirected();
 	};
+
 	if !authorities.allows(&authority) {
 		eprintln!(
 			"refusing {authority}: this process answers for {} {} and {}",
 			authorities.site, authorities.admin, authorities.bind
 		);
+
 		return misdirected();
 	}
 
@@ -95,9 +99,11 @@ async fn handle(request: Request) -> Response {
 fn host_of(request: &Request) -> Option<Authority> {
 	let mut hosts = request.headers().get_all(header::HOST).iter();
 	let value = hosts.next()?;
+
 	if hosts.next().is_some() {
 		return None;
 	}
+
 	value.to_str().ok().and_then(Authority::of_host_header)
 }
 
@@ -178,6 +184,7 @@ fn generation_stream(generation: &Generation) -> Response {
 		response
 			.headers_mut()
 			.insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+
 		return response;
 	};
 
@@ -204,6 +211,7 @@ fn generation_stream(generation: &Generation) -> Response {
 					(None, permit, interval),
 				));
 			}
+
 			interval.tick().await;
 			Some((
 				Ok(axum::response::sse::Event::default().comment("keep-alive")),
@@ -225,9 +233,11 @@ mod tests {
 	/// values, and returns its status.
 	async fn status_of(hosts: &[&str]) -> StatusCode {
 		let mut builder = Request::builder();
+
 		for host in hosts {
 			builder = builder.header(header::HOST, *host);
 		}
+
 		let request = builder.body(Body::empty()).expect("the request builds");
 		router()
 			.oneshot(request)
@@ -308,6 +318,7 @@ mod tests {
 				|| html.contains("Notes is opening today's demo.")
 		);
 		assert!(html.contains("http-equiv=\"refresh\" content=\"5\""));
+
 		assert!(!html.contains("<script"), "the page needs no script");
 		assert!(!html.contains("reset happened"), "it never claims a reset");
 

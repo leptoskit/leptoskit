@@ -179,6 +179,7 @@ impl ShaderRegistry {
 		if depth > MAX_IMPORT_DEPTH {
 			return Err(ShaderPreprocessError::MaxDepthExceeded);
 		}
+
 		// Each entry tracks (parent_active, branch_active, seen_else).
 		let mut cond_stack: Vec<(bool, bool, bool)> = Vec::new();
 		let is_active = |stack: &[(bool, bool, bool)]| {
@@ -197,12 +198,15 @@ impl ShaderRegistry {
 				cond_stack.push((parent, defines.contains_key(key), false));
 				continue;
 			}
+
 			if let Some(rest) = trimmed.strip_prefix("#ifndef ") {
 				let key = rest.trim();
 				let parent = is_active(&cond_stack);
+
 				cond_stack.push((parent, !defines.contains_key(key), false));
 				continue;
 			}
+
 			if trimmed == "#else" {
 				let Some((_, active, seen_else)) = cond_stack.last_mut() else {
 					return Err(ShaderPreprocessError::MalformedConditional {
@@ -211,6 +215,7 @@ impl ShaderRegistry {
 						detail: "`#else` without matching `#ifdef`/`#ifndef`",
 					});
 				};
+
 				if *seen_else {
 					return Err(ShaderPreprocessError::MalformedConditional {
 						module: module_name.to_owned(),
@@ -222,6 +227,7 @@ impl ShaderRegistry {
 				*seen_else = true;
 				continue;
 			}
+
 			if trimmed == "#endif" {
 				if cond_stack.pop().is_none() {
 					return Err(ShaderPreprocessError::MalformedConditional {
@@ -230,6 +236,7 @@ impl ShaderRegistry {
 						detail: "`#endif` without matching `#ifdef`/`#ifndef`",
 					});
 				}
+
 				continue;
 			}
 
@@ -239,6 +246,7 @@ impl ShaderRegistry {
 
 			if let Some(rest) = trimmed.strip_prefix("#define ") {
 				let mut parts = rest.trim().splitn(2, char::is_whitespace);
+
 				if let Some(key) = parts.next()
 					&& !key.is_empty()
 				{
@@ -252,16 +260,20 @@ impl ShaderRegistry {
 
 			if let Some(rest) = trimmed.strip_prefix("#import ") {
 				let target = rest.trim().trim_matches('"');
+
 				if import_stack.iter().any(|m| m == target) {
 					return Err(ShaderPreprocessError::CircularImport(target.to_owned()));
 				}
+
 				if imported_once.contains(target) {
 					continue;
 				}
+
 				let Some(mod_src) = self.modules.get(target) else {
 					return Err(ShaderPreprocessError::UnknownModule(target.to_owned()));
 				};
 				imported_once.insert(target.to_owned());
+
 				dependencies.push(target.to_owned());
 				import_stack.push(target.to_owned());
 				out.push_str("// -- begin import ");
@@ -285,11 +297,13 @@ impl ShaderRegistry {
 			}
 
 			let mut line = raw_line.to_owned();
+
 			for (k, v) in defines.iter() {
 				if !v.is_empty() && line.contains(k.as_str()) {
 					line = line.replace(k.as_str(), v.as_str());
 				}
 			}
+
 			out.push_str(&line);
 			out.push('\n');
 		}

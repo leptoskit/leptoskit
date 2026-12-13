@@ -185,6 +185,7 @@ impl TakePicture {
 		if max_bytes > MAX_BYTES {
 			return Err(Error::TooLarge);
 		}
+
 		Ok(Self { session, max_bytes })
 	}
 
@@ -245,14 +246,17 @@ impl Status {
 	/// Strictly validates a fixed 20-byte status reply.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != WIRE_VERSION {
 			return Err(Error::InvalidArgument);
 		}
+
 		let facing = Facing::from_code(input.u32()?).ok_or(Error::InvalidArgument)?;
 		let torch_on = decode_flag(input.u32()?)?;
 		let torch_available = decode_flag(input.u32()?)?;
 		let active = decode_flag(input.u32()?)?;
 		input.finish()?;
+
 		Ok(Self {
 			facing,
 			torch_on,
@@ -293,9 +297,11 @@ impl Asset {
 		{
 			return Err(Error::InvalidArgument);
 		}
+
 		if self.size_bytes == Some(u64::MAX) {
 			return Err(Error::InvalidArgument);
 		}
+
 		if self.width == Some(u32::MAX) || self.height == Some(u32::MAX) {
 			return Err(Error::InvalidArgument);
 		}
@@ -308,6 +314,7 @@ impl Asset {
 		let size = self.size_bytes.unwrap_or(u64::MAX).to_le_bytes();
 		output.u32(u32::from_le_bytes(size[..4].try_into().unwrap()));
 		output.u32(u32::from_le_bytes(size[4..].try_into().unwrap()));
+
 		Ok(output.finish())
 	}
 
@@ -316,15 +323,19 @@ impl Asset {
 		let mut input = Decoder::new(bytes);
 		let uri = input.string()?;
 		let mime = input.string()?;
+
 		if uri.is_empty() || uri.len() > MAX_URI_BYTES || mime.len() > MAX_MIME_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		let width = optional_u32(input.u32()?);
 		let height = optional_u32(input.u32()?);
 		let low = u64::from(input.u32()?);
+
 		let high = u64::from(input.u32()?);
 		let size = low | (high << 32);
 		let size_bytes = (size != u64::MAX).then_some(size);
+
 		if let Some(size) = size_bytes
 			&& size > u64::from(max_bytes)
 		{
@@ -450,6 +461,7 @@ mod tests {
 		);
 		let mut trailing = create.encode().to_vec();
 		trailing.push(0);
+
 		assert_eq!(Create::decode(&trailing), Err(Error::InvalidArgument));
 		assert!(Create::decode(&[]).is_err());
 
@@ -486,6 +498,7 @@ mod tests {
 		let mut trailing = torch.encode().to_vec();
 		trailing.push(1);
 		assert_eq!(Torch::decode(&trailing), Err(Error::InvalidArgument));
+
 		assert!(Torch::decode(&torch.encode()[..4]).is_err());
 
 		let take = TakePicture::new(SessionId(3), 1_024).unwrap();
@@ -529,6 +542,7 @@ mod tests {
 		bad_facing[4] = 9;
 		assert_eq!(Status::decode(&bad_facing), Err(Error::InvalidArgument));
 		let mut bad_flag = status.encode().to_vec();
+
 		bad_flag[8] = 3;
 		assert_eq!(Status::decode(&bad_flag), Err(Error::InvalidArgument));
 		let mut bad_available = status.encode().to_vec();
@@ -666,6 +680,7 @@ mod tests {
 		wire.u32(u32::MAX);
 		wire.u32(u32::MAX);
 		wire.u32(u32::MAX);
+
 		assert_eq!(
 			Asset::decode(&wire.finish(), MAX_BYTES),
 			Err(Error::InvalidArgument)
@@ -693,6 +708,7 @@ mod tests {
 		mime_wire.u32(u32::MAX);
 		mime_wire.u32(u32::MAX);
 		mime_wire.u32(u32::MAX);
+
 		assert_eq!(
 			Asset::decode(&mime_wire.finish(), MAX_BYTES),
 			Err(Error::InvalidArgument)
@@ -709,6 +725,7 @@ mod tests {
 		assert_eq!(RELEASE, MethodId(4));
 		assert_eq!(NAME, "camera");
 		assert_eq!(MAX_BYTES, 16 * 1024 * 1024);
+
 		assert_eq!(MAX_URI_BYTES, 4096);
 		assert_eq!(MAX_MIME_BYTES, 256);
 	}

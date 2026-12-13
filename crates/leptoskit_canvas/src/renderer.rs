@@ -371,6 +371,7 @@ fn hardware_blend_state(mode: BlendMode) -> wgpu::BlendState {
 		color: comp(src_factor, dst_factor),
 		alpha: comp(src_factor, dst_factor),
 	};
+
 	match mode {
 		BlendMode::Src => wgpu::BlendState::REPLACE,
 		BlendMode::DstOver => pair(F::OneMinusDstAlpha, F::One),
@@ -392,26 +393,33 @@ fn kawase_plan(width: u32, height: u32, radius_px: f32) -> (Vec<(u32, u32)>, f32
 	if radius_px <= 0.25 || (width <= 1 && height <= 1) {
 		return (Vec::new(), 0.0);
 	}
+
 	let desired = (radius_px.max(1.0).log2().ceil() as usize).clamp(1, MAX_KAWASE_MIPS);
 	let mut mips = Vec::with_capacity(desired);
 	let mut cw = width.max(1);
 	let mut ch = height.max(1);
+
 	for _ in 0..desired {
 		let nw = (cw / 2).max(1);
+
 		let nh = (ch / 2).max(1);
+
 		if nw == cw && nh == ch {
 			break;
 		}
+
 		mips.push((nw, nh));
 		cw = nw;
 		ch = nh;
 	}
+
 	let iters = mips.len();
 	let offset = if iters == 0 {
 		0.0
 	} else {
 		(radius_px / (1u32 << iters) as f32).clamp(0.5, 2.5)
 	};
+
 	(mips, offset)
 }
 
@@ -423,9 +431,11 @@ fn push_kawase_uniforms(
 	radius_px: f32,
 ) {
 	let (mips, offset) = kawase_plan(width, height, radius_px);
+
 	if mips.is_empty() {
 		return;
 	}
+
 	let mut push = |dw: u32, dh: u32| {
 		let start = staging.len();
 		staging.resize(start + stride, 0);
@@ -436,6 +446,7 @@ fn push_kawase_uniforms(
 	for &(mw, mh) in &mips {
 		push(mw, mh);
 	}
+
 	// Upsample steps: mip[n-1] -> ... -> mip[0] -> dst
 	for i in (0..mips.len()).rev() {
 		let (dw, dh) = if i == 0 {
@@ -443,6 +454,7 @@ fn push_kawase_uniforms(
 		} else {
 			mips[i - 1]
 		};
+
 		push(dw, dh);
 	}
 }
@@ -1075,13 +1087,17 @@ impl Renderer {
 		if !self.images.contains_key(&id) && self.images.len() >= MAX_IMAGES {
 			return Err(Error::TooManyImages);
 		}
+
 		let expected = (image.width as usize)
 			.checked_mul(image.height as usize)
 			.and_then(|n| n.checked_mul(4));
+
 		if image.width == 0 || image.height == 0 || expected != Some(image.pixels.len()) {
 			return Err(Error::InvalidImage);
 		}
+
 		let limit = self.device.limits().max_texture_dimension_2d;
+
 		if image.width > limit || image.height > limit {
 			return Err(Error::TooLarge {
 				width: image.width,
@@ -1155,6 +1171,7 @@ impl Renderer {
 		if !self.effects.contains_key(&id) && self.effects.len() >= MAX_EFFECTS {
 			return Err(RuntimeEffectError::LimitReached);
 		}
+
 		let wrapped = validate_and_wrap_effect(effect)?;
 		let module = self
 			.device
@@ -1203,6 +1220,7 @@ impl Renderer {
 		if !self.fonts.contains_key(&id) && self.fonts.len() >= MAX_FONTS {
 			return Err(FontError::LimitReached);
 		}
+
 		self.fonts.insert(id, face);
 		self.glyph_atlas.invalidate_font(id);
 		Ok(())
@@ -1280,10 +1298,13 @@ impl Renderer {
 		} else {
 			0.0
 		};
+
 		let stride = self.globals_stride as usize;
 		let total_globals = frame.segments.len().max(1) * stride;
+
 		self.globals_staging.clear();
 		self.globals_staging.resize(total_globals, 0);
+
 		for (index, segment) in frame.segments.iter().enumerate() {
 			let data: [f32; 8] = [
 				segment.bounds.w.max(1) as f32,
@@ -1304,6 +1325,7 @@ impl Renderer {
 		self.kawase_staging.clear();
 		// Slot 0 is reserved for `fs_blit`.
 		self.kawase_staging.resize(self.kawase_stride as usize, 0);
+
 		for segment in &frame.segments {
 			match segment.pre_pass {
 				Some(PrePass::BlurLayer {
@@ -1347,17 +1369,22 @@ impl Renderer {
 		}
 
 		self.blend_staging.clear();
+
 		if !frame.blends.is_empty() {
 			let bstride = self.blend_stride as usize;
 			self.blend_staging.resize(frame.blends.len() * bstride, 0);
 		}
+
 		self.backdrop_staging.clear();
+
 		if !frame.backdrops.is_empty() {
 			let dstride = self.backdrop_stride as usize;
 			self.backdrop_staging
 				.resize(frame.backdrops.len() * dstride, 0);
 		}
+
 		self.effect_staging.clear();
+
 		if !frame.effects.is_empty() {
 			let estride = self.effect_stride as usize;
 			self.effect_staging.resize(frame.effects.len() * estride, 0);
@@ -1370,6 +1397,7 @@ impl Renderer {
 				segment.bounds.x as f32,
 				segment.bounds.y as f32,
 			];
+
 			for step in &frame.steps[segment.steps.clone()] {
 				match step.draw {
 					Draw::Composite { blend, .. }
@@ -1467,6 +1495,7 @@ impl Renderer {
 		);
 		self.image_instances
 			.upload(device, queue, bytemuck::cast_slice(&frame.image_quads));
+
 		self.glyph_instances
 			.upload(device, queue, bytemuck::cast_slice(&frame.glyphs));
 		self.composites
@@ -1531,11 +1560,13 @@ impl Renderer {
 		for (index, &(req_w, req_h)) in frame.level_extents.iter().enumerate() {
 			let req_w = req_w.max(1);
 			let req_h = req_h.max(1);
+
 			if index >= self.levels.len() {
 				self.levels.push(self.level(index, req_w, req_h));
 			} else if self.levels[index].size.0 < req_w || self.levels[index].size.1 < req_h {
 				let new_w = self.levels[index].size.0.max(req_w).min(width);
 				let new_h = self.levels[index].size.1.max(req_h).min(height);
+
 				self.levels[index] = self.level(index, new_w, new_h);
 			}
 		}
@@ -1563,6 +1594,7 @@ impl Renderer {
 						self.ensure_blur_scratch(lbounds.w, lbounds.h, lrad);
 						self.ensure_blurred_layer(child, lbounds.w, lbounds.h);
 					}
+
 					self.ensure_blur_scratch(bounds.w, bounds.h, blur_radius_px);
 				}
 				None => {}
@@ -1573,6 +1605,7 @@ impl Renderer {
 	fn ensure_blur_scratch(&mut self, width: u32, height: u32, radius_px: f32) {
 		let key = (width.max(1), height.max(1));
 		let (mips_spec, _) = kawase_plan(key.0, key.1, radius_px);
+
 		if self.blur_scratch.len() >= MAX_BLUR_SCRATCH_SIZES
 			&& !self.blur_scratch.contains_key(&key)
 		{
@@ -1602,6 +1635,7 @@ impl Renderer {
 			),
 			mips: Vec::new(),
 		});
+
 		while entry.mips.len() < mips_spec.len() {
 			let (mw, mh) = mips_spec[entry.mips.len()];
 			entry.mips.push(ColorTarget::new(
@@ -1618,9 +1652,11 @@ impl Renderer {
 
 	fn ensure_blurred_layer(&mut self, level: usize, width: u32, height: u32) {
 		let key = (level, width.max(1), height.max(1));
+
 		if self.blurred_layers.len() >= 16 && !self.blurred_layers.contains_key(&key) {
 			self.blurred_layers.clear();
 		}
+
 		self.blurred_layers.entry(key).or_insert_with(|| {
 			ColorTarget::new(
 				&self.device,
@@ -1638,6 +1674,7 @@ impl Renderer {
 
 	fn upload_dirty_glyphs(&mut self) {
 		let (atlas_cleared, dirty_glyphs) = self.glyph_atlas.take_dirty();
+
 		if atlas_cleared {
 			let zeros = vec![0u8; (ATLAS_SIZE * ATLAS_SIZE) as usize];
 			self.queue.write_texture(
@@ -1655,6 +1692,7 @@ impl Renderer {
 				},
 			);
 		}
+
 		for glyph in dirty_glyphs {
 			self.queue.write_texture(
 				wgpu::TexelCopyTextureInfo {
@@ -1731,6 +1769,7 @@ impl Renderer {
 				},
 			);
 		}
+
 		replaced
 	}
 
@@ -1939,6 +1978,7 @@ impl Renderer {
 	) {
 		let (w, h) = src.size;
 		let (mips_spec, _) = kawase_plan(w, h, radius_px);
+
 		if mips_spec.is_empty() {
 			encoder.copy_texture_to_texture(
 				src.texture.as_image_copy(),
@@ -1949,11 +1989,14 @@ impl Renderer {
 					depth_or_array_layers: 1,
 				},
 			);
+
 			return;
 		}
+
 		let iters = mips_spec.len();
 		// Downsample chain: src -> mip[0] -> ... -> mip[iters - 1]
 		let mut cur_view = &src.view;
+
 		for i in 0..iters {
 			let off = *kawase_cursor * self.kawase_stride;
 			*kawase_cursor += 1;
@@ -1966,6 +2009,7 @@ impl Renderer {
 			);
 			cur_view = &scratch.mips[i].view;
 		}
+
 		// Upsample chain: mip[iters - 1] -> ... -> mip[0] -> dst
 		for i in (0..iters).rev() {
 			let off = *kawase_cursor * self.kawase_stride;
@@ -1975,6 +2019,7 @@ impl Renderer {
 			} else {
 				&scratch.mips[i - 1].view
 			};
+
 			self.run_fs_pass(
 				encoder,
 				&self.kawase_up,
@@ -2068,6 +2113,7 @@ impl Renderer {
 					if let Some((child, lbounds, lrad)) = also_blur_layer {
 						self.run_blur_layer(encoder, child, lbounds, lrad, &mut kawase_cursor);
 					}
+
 					let w = bounds.w.max(1);
 					let h = bounds.h.max(1);
 					if let (Some(src), Some(scratch)) = (
@@ -2083,6 +2129,7 @@ impl Renderer {
 								depth_or_array_layers: 1,
 							},
 						);
+
 						if blur_radius_px > 0.25 {
 							self.run_kawase_chain(
 								encoder,
@@ -2137,6 +2184,7 @@ impl Renderer {
 						} else {
 							wgpu::LoadOp::Load
 						},
+
 						store: color_store,
 					},
 				})],
@@ -2148,6 +2196,7 @@ impl Renderer {
 						} else {
 							wgpu::LoadOp::Load
 						},
+
 						store: wgpu::StoreOp::Discard,
 					}),
 					stencil_ops: Some(wgpu::Operations {
@@ -2156,6 +2205,7 @@ impl Renderer {
 						} else {
 							wgpu::LoadOp::Load
 						},
+
 						store: stencil_store,
 					}),
 				}),
@@ -2177,6 +2227,7 @@ impl Renderer {
 				globals_bound: true,
 				..PassState::default()
 			};
+
 			for step in &frame.steps[segment.steps.clone()] {
 				let sx = step
 					.scissor
@@ -2190,18 +2241,23 @@ impl Renderer {
 					.min(segment.bounds.h);
 				let sw = step.scissor.w.min(segment.bounds.w.saturating_sub(sx));
 				let sh = step.scissor.h.min(segment.bounds.h.saturating_sub(sy));
+
 				if sw == 0 || sh == 0 {
 					continue;
 				}
+
 				let scissor = [sx, sy, sw, sh];
+
 				if state.scissor != Some(scissor) {
 					pass.set_scissor_rect(sx, sy, sw, sh);
 					state.scissor = Some(scissor);
 				}
+
 				if state.stencil != Some(step.stencil) {
 					pass.set_stencil_reference(step.stencil);
 					state.stencil = Some(step.stencil);
 				}
+
 				self.draw(
 					&mut pass,
 					frame,
@@ -2252,6 +2308,7 @@ impl Renderer {
 					pass.set_vertex_buffer(0, instances);
 					state.pipeline = Some(ActivePipeline::Quad);
 				}
+
 				pass.draw(0..4, range.clone());
 			}
 			Draw::Mesh(range) | Draw::ClipPush(range) | Draw::ClipPop(range) => {
@@ -2262,12 +2319,14 @@ impl Renderer {
 				if range.is_empty() {
 					return;
 				}
+
 				ensure_globals(pass, state);
 				let (target_kind, pipeline) = match draw {
 					Draw::ClipPush(_) => (ActivePipeline::ClipPush, &self.clip_push),
 					Draw::ClipPop(_) => (ActivePipeline::ClipPop, &self.clip_pop),
 					_ => (ActivePipeline::Mesh, &self.mesh),
 				};
+
 				let need_mesh_buffers = !matches!(
 					state.pipeline,
 					Some(ActivePipeline::Mesh | ActivePipeline::ClipPush | ActivePipeline::ClipPop)
@@ -2280,6 +2339,7 @@ impl Renderer {
 					pass.set_vertex_buffer(0, vertices);
 					pass.set_index_buffer(indices, wgpu::IndexFormat::Uint32);
 				}
+
 				pass.draw_indexed(range.clone(), 0, 0..1);
 			}
 			Draw::ColorMesh(range) => {
@@ -2291,6 +2351,7 @@ impl Renderer {
 				if range.is_empty() {
 					return;
 				}
+
 				ensure_globals(pass, state);
 				if state.pipeline != Some(ActivePipeline::ColorMesh) {
 					pass.set_pipeline(&self.color_mesh);
@@ -2298,6 +2359,7 @@ impl Renderer {
 					pass.set_index_buffer(indices, wgpu::IndexFormat::Uint32);
 					state.pipeline = Some(ActivePipeline::ColorMesh);
 				}
+
 				pass.draw_indexed(range.clone(), 0, 0..1);
 			}
 			Draw::Image { image, instance } => {
@@ -2312,11 +2374,13 @@ impl Renderer {
 					pass.set_vertex_buffer(0, instances);
 					state.pipeline = Some(ActivePipeline::Image);
 				}
+
 				let key = Group1Key::Image(*image);
 				if state.group1 != Some(key) {
 					pass.set_bind_group(1, &uploaded.bind_group, &[]);
 					state.group1 = Some(key);
 				}
+
 				pass.draw(0..4, *instance..*instance + 1);
 			}
 			Draw::Composite {
@@ -2350,6 +2414,7 @@ impl Renderer {
 					};
 					pipe
 				};
+
 				ensure_globals(pass, state);
 				if state.pipeline != Some(ActivePipeline::Composite(*blend)) {
 					pass.set_pipeline(pipeline);
@@ -2360,6 +2425,7 @@ impl Renderer {
 					pass.set_bind_group(1, bg, &[]);
 					state.group1 = Some(key);
 				}
+
 				pass.draw(0..4, *instance..*instance + 1);
 			}
 			Draw::BlendComposite(idx) => {
@@ -2380,6 +2446,7 @@ impl Renderer {
 					};
 					&layer.view
 				};
+
 				let Some(scratch) = self
 					.blur_scratch
 					.get(&(segment_bounds.w.max(1), segment_bounds.h.max(1)))
@@ -2412,6 +2479,7 @@ impl Renderer {
 					pass.set_pipeline(&self.blend_pipeline);
 					state.pipeline = Some(ActivePipeline::Blend);
 				}
+
 				let off = *idx as u32 * self.blend_stride;
 				pass.set_bind_group(0, &bg, &[off]);
 				state.globals_bound = false;
@@ -2431,6 +2499,7 @@ impl Renderer {
 				} else {
 					&scratch.sharp.view
 				};
+
 				let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
 					label: Some("leptoskit_canvas backdrop"),
 					layout: &self.backdrop_layout,
@@ -2461,6 +2530,7 @@ impl Renderer {
 					pass.set_pipeline(&self.backdrop_pipeline);
 					state.pipeline = Some(ActivePipeline::Backdrop);
 				}
+
 				let off = *idx as u32 * self.backdrop_stride;
 				pass.set_bind_group(0, &bg, &[off]);
 				state.globals_bound = false;
@@ -2492,6 +2562,7 @@ impl Renderer {
 				if range.is_empty() {
 					return;
 				}
+
 				ensure_globals(pass, state);
 				if state.pipeline != Some(ActivePipeline::Glyph) {
 					pass.set_pipeline(&self.glyph_quad);
@@ -2502,6 +2573,7 @@ impl Renderer {
 					pass.set_bind_group(1, &self.glyph_atlas_bg, &[]);
 					state.group1 = Some(Group1Key::GlyphAtlas);
 				}
+
 				pass.draw(0..4, range.clone());
 			}
 		}
@@ -2630,6 +2702,7 @@ impl Renderer {
 		if self.format != wgpu::TextureFormat::Rgba16Float {
 			return Err(Error::UnsupportedFormat(self.format));
 		}
+
 		if width == 0 || height == 0 {
 			return Ok(Vec::new());
 		}
@@ -2640,6 +2713,7 @@ impl Renderer {
 			depth_or_array_layers: 1,
 		};
 		let limit = self.device.limits().max_texture_dimension_2d;
+
 		if width > limit || height > limit {
 			return Err(Error::TooLarge {
 				width,
@@ -2703,6 +2777,7 @@ impl Renderer {
 			.map_err(|error| Error::Readback(error.to_string()))?;
 
 		let mut pixels = Vec::with_capacity(width as usize * height as usize);
+
 		for line in mapped.chunks(padded) {
 			for texel in line[..row_bytes].as_chunks::<8>().0 {
 				let r = u16::from_le_bytes([texel[0], texel[1]]);
@@ -2731,6 +2806,7 @@ pub fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), Error> {
 		leptoskit_gpu::GpuError::NoAdapter(msg) => Error::NoAdapter(msg),
 		other => Error::Device(other.to_string()),
 	})?;
+
 	Ok((gpu.device().clone(), gpu.queue().clone()))
 }
 
@@ -2751,6 +2827,7 @@ pub fn render_to_rgba(
 		leptoskit_gpu::GpuError::NoAdapter(msg) => Error::NoAdapter(msg),
 		other => Error::Device(other.to_string()),
 	})?;
+
 	Renderer::from_gpu(&gpu, wgpu::TextureFormat::Rgba8Unorm)
 		.render_to_rgba(scene, width, height, scale)
 }
@@ -2769,6 +2846,7 @@ pub fn render_to_rgba16f(
 		leptoskit_gpu::GpuError::NoAdapter(msg) => Error::NoAdapter(msg),
 		other => Error::Device(other.to_string()),
 	})?;
+
 	Renderer::from_gpu(&gpu, wgpu::TextureFormat::Rgba16Float)
 		.render_to_rgba16f(scene, width, height, scale)
 }
@@ -2810,6 +2888,7 @@ mod tests {
 			"reading the pixels back failed: lost"
 		);
 		assert!(Error::NoAdapter("none".into()).is_unavailable());
+
 		assert!(Error::Device("denied".into()).is_unavailable());
 		assert!(
 			!Error::TooLarge {

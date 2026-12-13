@@ -79,6 +79,7 @@ impl<T: Component> TypedColumn<T> {
 	#[inline]
 	pub fn push(&mut self, value: T, tick: u32) {
 		let entry = ComponentTicks::new(tick);
+
 		if self.data.is_empty() {
 			self.uniform_ticks = entry;
 		} else if !self.ticks.is_empty() {
@@ -86,8 +87,10 @@ impl<T: Component> TypedColumn<T> {
 		} else if self.uniform_ticks != entry {
 			self.ticks.reserve(self.data.len() + 1);
 			self.ticks.resize(self.data.len(), self.uniform_ticks);
+
 			self.ticks.push(entry);
 		}
+
 		self.data.push(value);
 		self.max_added = tick;
 		self.max_changed = tick;
@@ -114,7 +117,9 @@ impl<T: Component> TypedColumn<T> {
 		if self.data.len() == prev_len {
 			return;
 		}
+
 		let entry = ComponentTicks::new(tick);
+
 		if prev_len == 0 {
 			self.uniform_ticks = entry;
 		} else if !self.ticks.is_empty() {
@@ -124,6 +129,7 @@ impl<T: Component> TypedColumn<T> {
 			self.ticks.resize(prev_len, self.uniform_ticks);
 			self.ticks.resize(self.data.len(), entry);
 		}
+
 		self.max_added = tick;
 		self.max_changed = tick;
 	}
@@ -139,10 +145,13 @@ impl<T: Component> TypedColumn<T> {
 			self.ticks.resize(self.data.len(), self.uniform_ticks);
 			self.ticks.push(entry);
 		}
+
 		self.data.push(value);
+
 		if entry.added > self.max_added {
 			self.max_added = entry.added;
 		}
+
 		if entry.changed > self.max_changed {
 			self.max_changed = entry.changed;
 		}
@@ -158,9 +167,11 @@ impl<T: Component> TypedColumn<T> {
 		if self.ticks.is_empty() && self.uniform_ticks.changed != tick {
 			self.materialize_ticks();
 		}
+
 		if !self.ticks.is_empty() {
 			self.ticks[row].changed = tick;
 		}
+
 		self.max_changed = tick;
 		&mut self.data[row]
 	}
@@ -170,9 +181,11 @@ impl<T: Component> TypedColumn<T> {
 		if self.ticks.is_empty() && self.uniform_ticks.changed != tick {
 			self.materialize_ticks();
 		}
+
 		if !self.ticks.is_empty() {
 			self.ticks[row].changed = tick;
 		}
+
 		self.max_changed = tick;
 		std::mem::replace(&mut self.data[row], value)
 	}
@@ -185,6 +198,7 @@ impl<T: Component> TypedColumn<T> {
 		} else {
 			self.ticks.swap_remove(row)
 		};
+
 		(value, ticks)
 	}
 
@@ -199,6 +213,7 @@ impl<T: Component> TypedColumn<T> {
 	#[inline]
 	pub fn as_mut_slice_unchecked_ticks(&mut self, tick: u32) -> &mut [T] {
 		self.max_changed = tick;
+
 		if self.ticks.is_empty() {
 			self.uniform_ticks.changed = tick;
 		} else {
@@ -242,6 +257,7 @@ impl<T: Component> Column for TypedColumn<T> {
 	#[inline]
 	fn swap_remove_drop(&mut self, row: usize) {
 		let _ = self.data.swap_remove(row);
+
 		if !self.ticks.is_empty() {
 			let _ = self.ticks.swap_remove(row);
 		}

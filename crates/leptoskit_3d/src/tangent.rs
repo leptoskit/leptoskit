@@ -63,14 +63,17 @@ pub(crate) fn generate_tangents(
 
 	for tri in indices.as_chunks::<3>().0 {
 		let [i0, i1, i2] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+
 		if i0 >= count || i1 >= count || i2 >= count {
 			continue;
 		}
+
 		let p0 = positions[i0];
 		let p1 = positions[i1];
 		let p2 = positions[i2];
 		let w0 = uvs[i0];
 		let w1 = uvs[i1];
+
 		let w2 = uvs[i2];
 
 		let e1 = p1 - p0;
@@ -81,12 +84,15 @@ pub(crate) fn generate_tangents(
 		let dv2 = w2.y - w0.y;
 
 		let det = du1 * dv2 - du2 * dv1;
+
 		if !det.is_finite() || det.abs() < 1.0e-12 {
 			continue;
 		}
+
 		let inv_det = 1.0 / det;
 		let sdir = (e1 * dv2 - e2 * dv1) * inv_det;
 		let tdir = (e2 * du1 - e1 * du2) * inv_det;
+
 		if !(sdir.is_finite() && tdir.is_finite()) {
 			continue;
 		}
@@ -95,6 +101,7 @@ pub(crate) fn generate_tangents(
 		// skinny sliver triangles cannot dominate smooth tangent seams.
 		let area_w = e1.cross(e2).length().max(1.0e-8);
 		let edges = [(i0, e1, e2), (i1, p2 - p1, p0 - p1), (i2, p0 - p2, p1 - p2)];
+
 		for (vi, a, b) in edges {
 			let denom = (a.length() * b.length()).max(1.0e-12);
 			let angle = (a.dot(b) / denom).clamp(-1.0, 1.0).acos();
@@ -105,16 +112,19 @@ pub(crate) fn generate_tangents(
 	}
 
 	let mut out = Vec::with_capacity(count);
+
 	for i in 0..count {
 		let n = normals[i].try_normalize().unwrap_or(Vec3::Y);
 		let t = tan1[i];
 		let ortho = t - n * n.dot(t);
+
 		if let Some(unit_t) = ortho.try_normalize() {
 			let handedness = if n.cross(unit_t).dot(tan2[i]) < 0.0 {
 				-1.0
 			} else {
 				1.0
 			};
+
 			out.push(pack_tangent(Vec4::new(
 				unit_t.x, unit_t.y, unit_t.z, handedness,
 			)));
@@ -123,6 +133,7 @@ pub(crate) fn generate_tangents(
 			out.push(pack_tangent(Vec4::new(fb.x, fb.y, fb.z, 1.0)));
 		}
 	}
+
 	out
 }
 
@@ -174,9 +185,11 @@ mod tests {
 		let uvs = [Vec2::ZERO; 3];
 		let indices = [0, 1, 2];
 		let tangents = generate_tangents(&positions, &normals, &uvs, &indices);
+
 		for t in tangents {
 			let v = unpack_tangent(t);
 			assert!(v.is_finite());
+
 			assert!((v.truncate().length() - 1.0).abs() < 0.02);
 			assert!(v.truncate().dot(Vec3::Z).abs() < 0.02);
 		}

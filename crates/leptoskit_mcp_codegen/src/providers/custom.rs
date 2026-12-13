@@ -54,6 +54,7 @@ impl CustomConfigProvider {
 		} else {
 			"declarative manifest generator"
 		};
+
 		let description = format!("Custom provider `{id}` ({mode})");
 		Self {
 			id,
@@ -100,6 +101,7 @@ impl CustomConfigProvider {
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped());
+
 		if let Some(root) = ctx.project_root {
 			command.current_dir(root);
 		}
@@ -110,6 +112,7 @@ impl CustomConfigProvider {
 				provider: self.id.clone(),
 				message: format!("failed to launch `{program}`: {err}"),
 			})?;
+
 		if let Some(mut stdin) = child.stdin.take() {
 			stdin
 				.write_all(&stdin_bytes)
@@ -118,12 +121,14 @@ impl CustomConfigProvider {
 					message: format!("failed writing manifest JSON to `{program}` stdin: {err}"),
 				})?;
 		}
+
 		let output = child
 			.wait_with_output()
 			.map_err(|err| CodegenError::CustomProvider {
 				provider: self.id.clone(),
 				message: format!("waiting on `{program}` failed: {err}"),
 			})?;
+
 		if !output.status.success() {
 			let stderr = String::from_utf8_lossy(&output.stderr);
 			return Err(CodegenError::CustomProvider {
@@ -202,6 +207,7 @@ impl CustomConfigProvider {
 			Value::String(ctx.manifest.auth_mode.clone()),
 		);
 		doc.insert("tools".to_owned(), Value::Array(tools));
+
 		if !self.config.options.is_empty() {
 			doc.insert(
 				"options".to_owned(),
@@ -233,9 +239,11 @@ impl ProviderPlugin for CustomConfigProvider {
 		if let Some(cmd) = &self.config.command {
 			return self.run_external_command(ctx, cmd);
 		}
+
 		if let Some(template) = &self.config.template {
 			return self.render_template(ctx, template);
 		}
+
 		self.render_declarative(ctx)
 	}
 }
@@ -261,17 +269,21 @@ fn parse_command_output(
 	}
 
 	let mut files = Vec::with_capacity(obj.len());
+
 	for (path_str, content_val) in obj {
 		let path = PathBuf::from(path_str);
+
 		if !is_safe_relative_path(&path) {
 			return Err(CodegenError::UnsafePath {
 				provider: provider_id.to_owned(),
 				path: path_str.clone(),
 			});
 		}
+
 		let bytes = decode_file_payload(provider_id, path_str, content_val)?;
 		files.push(GeneratedFile::bundle_bytes(path, bytes));
 	}
+
 	Ok(files)
 }
 
@@ -280,6 +292,7 @@ fn parse_files_array(
 	entries: &[Value],
 ) -> Result<Vec<GeneratedFile>, CodegenError> {
 	let mut files = Vec::with_capacity(entries.len());
+
 	for entry in entries {
 		let Some(obj) = entry.as_object() else {
 			return Err(CodegenError::CustomProvider {
@@ -294,12 +307,14 @@ fn parse_files_array(
 			});
 		};
 		let path = PathBuf::from(path_str);
+
 		if !is_safe_relative_path(&path) {
 			return Err(CodegenError::UnsafePath {
 				provider: provider_id.to_owned(),
 				path: path_str.to_owned(),
 			});
 		}
+
 		let scope = match obj.get("scope").and_then(Value::as_str) {
 			None | Some("bundle") => FileScope::Bundle,
 			Some("repo_root" | "repoRoot") => FileScope::RepoRoot,
@@ -312,6 +327,7 @@ fn parse_files_array(
 				});
 			}
 		};
+
 		let payload = obj.get("content").unwrap_or(&Value::Null);
 		let contents = decode_file_payload(provider_id, path_str, payload)?;
 		files.push(GeneratedFile {
@@ -320,6 +336,7 @@ fn parse_files_array(
 			contents,
 		});
 	}
+
 	Ok(files)
 }
 
@@ -331,6 +348,7 @@ fn decode_file_payload(
 	if let Some(text) = value.as_str() {
 		return Ok(text.as_bytes().to_vec());
 	}
+
 	if let Some(b64) = value.get("base64").and_then(Value::as_str) {
 		return STANDARD
 			.decode(b64)
@@ -339,6 +357,7 @@ fn decode_file_payload(
 				message: format!("invalid base64 payload for `{path}`: {err}"),
 			});
 	}
+
 	Err(CodegenError::CustomProvider {
 		provider: provider_id.to_owned(),
 		message: format!("content for `{path}` must be a string or `{{\"base64\": \"...\"}}`"),
@@ -373,12 +392,15 @@ fn interpolate_template(
 
 	for (key, value) in &config.options {
 		let placeholder = format!("{{{{option.{key}}}}}");
+
 		let rendered = match value {
 			toml::Value::String(text) => text.clone(),
 			other => other.to_string(),
 		};
+
 		out = out.replace(&placeholder, &rendered);
 	}
+
 	Ok(out)
 }
 

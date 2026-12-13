@@ -374,6 +374,7 @@ fn the_sensors_rest_out_of_sight_too() {
 		.unwrap();
 	assert!(*running.lock().unwrap());
 	device.lifecycle.set(AppState::Background);
+
 	runtime.sync_lifecycle();
 	assert!(!*running.lock().unwrap());
 	device.lifecycle.set(AppState::Active);
@@ -467,6 +468,7 @@ fn a_headset_session_is_left_to_its_runtime() {
 		let info = runtime.start(film(mode)).unwrap();
 		assert!(info.features.contains(Features::CAMERA_IMAGE));
 		assert!(runtime.update(0.0).unwrap().is_some());
+
 		app.set(AppState::Inactive);
 		app.set(AppState::Background);
 		assert!(runtime.update(1.0).unwrap().is_some());
@@ -528,6 +530,7 @@ fn a_camera_lost_on_the_way_out_of_sight_is_opened_once_free() {
 	assert!(runtime.update(1.0).unwrap().unwrap().camera_image.is_none());
 	assert!(has_camera(&runtime), "the session keeps the feature");
 	device.release();
+
 	assert!(runtime.update(3.0).unwrap().unwrap().camera_image.is_some());
 	assert!(device.open());
 }
@@ -542,6 +545,7 @@ fn a_camera_no_longer_allowed_is_not_tried_again() {
 	device.release();
 	device.state().denied = true;
 	runtime.update(2.0).unwrap();
+
 	device.state().denied = false;
 	runtime.update(9.0).unwrap();
 	assert_eq!(device.opened(), 1);
@@ -561,6 +565,7 @@ fn tracking_that_cannot_resume_yet_is_tried_again_and_not_ended() {
 	device.take();
 	device.lifecycle.set(AppState::Active);
 	assert!(runtime.update(1.0).unwrap().is_none());
+
 	assert!(runtime.session().is_some());
 	device.release();
 
@@ -584,6 +589,7 @@ fn tracking_that_lost_its_permission_ends() {
 	device.state().denied = true;
 	let mut settled = runtime.settled();
 	device.lifecycle.set(AppState::Active);
+
 	assert!(runtime.update(1.0).unwrap().is_none());
 	assert!(runtime.session().is_none());
 	assert_eq!(
@@ -623,6 +629,7 @@ fn the_renderer_hears_of_every_suspension() {
 	runtime.start(film(Mode::Orientation)).unwrap();
 	device.lifecycle.set(AppState::Background);
 	runtime.update(0.0).unwrap();
+
 	runtime.update(0.1).unwrap();
 	device.lifecycle.set(AppState::Active);
 	runtime.update(0.2).unwrap();
@@ -702,6 +709,7 @@ fn a_guest_s_start_waits_out_of_sight_and_reports_what_it_got() {
 	assert!(poll(configure.as_mut()).is_pending());
 	assert!(poll(frame.as_mut()).is_pending());
 	device.lifecycle.set(AppState::Active);
+
 	runtime.update(3.0).unwrap();
 	let Poll::Ready(Ok(reply)) = poll(configure.as_mut()) else {
 		panic!("the configure did not settle");
@@ -728,6 +736,7 @@ fn a_guest_s_start_out_of_sight_reports_why_it_could_not_run() {
 	assert!(poll(start.as_mut()).is_pending());
 	device.lifecycle.set(AppState::Active);
 	runtime.update(0.0).unwrap();
+
 	assert_eq!(
 		poll(start.as_mut()),
 		Poll::Ready(Err(Error::PermissionDenied))
@@ -750,6 +759,7 @@ fn a_start_the_guest_gave_up_on_never_opens_the_camera() {
 	assert!(poll(start.as_mut()).is_pending());
 	cancellation.cancel();
 	assert_eq!(poll(start.as_mut()), Poll::Ready(Err(Error::Cancelled)));
+
 	assert!(runtime.session().is_none());
 
 	// Nor does one whose call the host drops.
@@ -800,6 +810,7 @@ fn the_plugin_a_host_makes_follows_its_app() {
 		CancellationToken::new()
 	));
 	assert!(poll(start.as_mut()).is_pending());
+
 	context.lifecycle.set(AppState::Active);
 	plugin.runtime().sync_lifecycle();
 	let Poll::Ready(Ok(reply)) = poll(start.as_mut()) else {

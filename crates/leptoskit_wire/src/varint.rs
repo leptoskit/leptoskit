@@ -40,11 +40,13 @@ pub const fn uvarint_len(value: u64) -> usize {
 #[inline]
 pub fn write_uvarint_at(dst: &mut [u8], mut value: u64) {
 	let mut i = 0;
+
 	while value >= 0x80 {
 		dst[i] = (value as u8 & 0x7F) | 0x80;
 		value >>= 7;
 		i += 1;
 	}
+
 	dst[i] = value as u8;
 }
 
@@ -64,6 +66,7 @@ pub fn write_len_prefixed(out: &mut Vec<u8>, f: impl FnOnce(&mut Vec<u8>)) {
 fn finish_len_prefixed(out: &mut Vec<u8>, len_pos: usize) {
 	let start = len_pos + 1;
 	let payload_len = out.len() - start;
+
 	if payload_len < 0x80 {
 		out[len_pos] = payload_len as u8;
 	} else {
@@ -88,6 +91,7 @@ pub fn write_uvarint(out: &mut Vec<u8>, mut value: u64) {
 		out.push((value as u8 & 0x7F) | 0x80);
 		value >>= 7;
 	}
+
 	out.push(value as u8);
 }
 
@@ -104,6 +108,7 @@ pub fn write_uvarint128(out: &mut Vec<u8>, mut value: u128) {
 		out.push((value as u8 & 0x7F) | 0x80);
 		value >>= 7;
 	}
+
 	out.push(value as u8);
 }
 
@@ -129,6 +134,7 @@ pub const fn bitpack_byte_len(count: usize, bit_width: u8) -> usize {
 	if bit_width == 0 || count == 0 {
 		return 0;
 	}
+
 	let total_bits = (count as u128) * (bit_width as u128);
 	total_bits.div_ceil(8) as usize
 }
@@ -145,6 +151,7 @@ pub fn pack_bits_iter(
 	if bit_width == 0 || count == 0 {
 		return;
 	}
+
 	let byte_len = bitpack_byte_len(count, bit_width);
 	let start = out.len();
 	out.resize(start + byte_len, 0);
@@ -179,19 +186,23 @@ pub fn pack_bits_iter(
 	}
 
 	let w = u32::from(bit_width);
+
 	if bit_width <= 56 {
 		let mut acc: u64 = 0;
 		let mut bits_in_acc: u32 = 0;
 		let mut pos: usize = 0;
+
 		for val in values {
 			acc |= val << bits_in_acc;
 			bits_in_acc += w;
+
 			if bits_in_acc >= 32 && pos + 4 <= buf.len() {
 				buf[pos..pos + 4].copy_from_slice(&(acc as u32).to_le_bytes());
 				pos += 4;
 				acc >>= 32;
 				bits_in_acc -= 32;
 			}
+
 			while bits_in_acc >= 8 {
 				buf[pos] = acc as u8;
 				pos += 1;
@@ -199,25 +210,31 @@ pub fn pack_bits_iter(
 				bits_in_acc -= 8;
 			}
 		}
+
 		if bits_in_acc > 0 {
 			buf[pos] = acc as u8;
 		}
+
 		return;
 	}
 
 	let mut acc: u128 = 0;
 	let mut bits_in_acc: u32 = 0;
 	let mut pos: usize = 0;
+
 	for val in values {
 		acc |= u128::from(val) << bits_in_acc;
 		bits_in_acc += w;
+
 		while bits_in_acc >= 8 {
 			buf[pos] = acc as u8;
+
 			pos += 1;
 			acc >>= 8;
 			bits_in_acc -= 8;
 		}
 	}
+
 	if bits_in_acc > 0 {
 		buf[pos] = acc as u8;
 	}
@@ -246,17 +263,21 @@ fn pack_bits_dyn(
 	if bit_width == 0 || count == 0 {
 		return;
 	}
+
 	let byte_len = bitpack_byte_len(count, bit_width);
 	let start = out.len();
 	out.resize(start + byte_len, 0);
 	let buf = &mut out[start..];
 	let w = u32::from(bit_width);
 	let mut acc: u128 = 0;
+
 	let mut bits_in_acc: u32 = 0;
 	let mut pos: usize = 0;
+
 	for val in values {
 		acc |= u128::from(val) << bits_in_acc;
 		bits_in_acc += w;
+
 		while bits_in_acc >= 8 {
 			buf[pos] = acc as u8;
 			pos += 1;
@@ -264,6 +285,7 @@ fn pack_bits_dyn(
 			bits_in_acc -= 8;
 		}
 	}
+
 	if bits_in_acc > 0 {
 		buf[pos] = acc as u8;
 	}
@@ -286,19 +308,25 @@ pub fn unpack_bits_iter(
 	if bit_width > 64 {
 		return Err(Error::InvalidBitWidth(bit_width));
 	}
+
 	if bit_width == 0 {
 		if !bytes.is_empty() {
 			return Err(Error::TrailingBytes(bytes.len()));
 		}
+
 		for _ in 0..count {
 			emit(0);
 		}
+
 		return Ok(());
 	}
+
 	let expected = bitpack_byte_len(count, bit_width);
+
 	if bytes.len() < expected {
 		return Err(Error::Truncated);
 	}
+
 	if bytes.len() > expected {
 		return Err(Error::TrailingBytes(bytes.len() - expected));
 	}
@@ -332,12 +360,14 @@ pub fn unpack_bits_iter(
 	}
 
 	let w = u32::from(bit_width);
+
 	if bit_width <= 56 {
 		let mask: u64 = (1u64 << bit_width) - 1;
 		let mut acc: u64 = 0;
 		let mut bits_in_acc: u32 = 0;
 		let mut pos: usize = 0;
 		let len = bytes.len();
+
 		for _ in 0..count {
 			if bits_in_acc < w {
 				if bits_in_acc <= 32 && pos + 4 <= len {
@@ -351,16 +381,19 @@ pub fn unpack_bits_iter(
 					pos += 4;
 					bits_in_acc += 32;
 				}
+
 				while bits_in_acc < w {
 					acc |= u64::from(bytes[pos]) << bits_in_acc;
 					pos += 1;
 					bits_in_acc += 8;
 				}
 			}
+
 			emit(acc & mask);
 			acc >>= w;
 			bits_in_acc -= w;
 		}
+
 		return Ok(());
 	}
 
@@ -369,19 +402,24 @@ pub fn unpack_bits_iter(
 	} else {
 		(1u128 << bit_width) - 1
 	};
+
 	let mut acc: u128 = 0;
 	let mut bits_in_acc: u32 = 0;
 	let mut pos: usize = 0;
+
 	for _ in 0..count {
 		while bits_in_acc < w {
 			acc |= u128::from(bytes[pos]) << bits_in_acc;
 			pos += 1;
 			bits_in_acc += 8;
 		}
+
 		emit((acc & mask) as u64);
+
 		acc >>= w;
 		bits_in_acc -= w;
 	}
+
 	Ok(())
 }
 
@@ -407,41 +445,52 @@ fn unpack_bits_dyn(
 	if bit_width > 64 {
 		return Err(Error::InvalidBitWidth(bit_width));
 	}
+
 	if bit_width == 0 {
 		if !bytes.is_empty() {
 			return Err(Error::TrailingBytes(bytes.len()));
 		}
+
 		for _ in 0..count {
 			emit(0);
 		}
+
 		return Ok(());
 	}
+
 	let expected = bitpack_byte_len(count, bit_width);
+
 	if bytes.len() < expected {
 		return Err(Error::Truncated);
 	}
+
 	if bytes.len() > expected {
 		return Err(Error::TrailingBytes(bytes.len() - expected));
 	}
+
 	let w = u32::from(bit_width);
 	let mask: u128 = if bit_width == 64 {
 		u128::from(u64::MAX)
 	} else {
 		(1u128 << bit_width) - 1
 	};
+
 	let mut acc: u128 = 0;
 	let mut bits_in_acc: u32 = 0;
 	let mut pos: usize = 0;
+
 	for _ in 0..count {
 		while bits_in_acc < w {
 			acc |= u128::from(bytes[pos]) << bits_in_acc;
 			pos += 1;
 			bits_in_acc += 8;
 		}
+
 		emit((acc & mask) as u64);
 		acc >>= w;
 		bits_in_acc -= w;
 	}
+
 	Ok(())
 }
 
@@ -482,6 +531,7 @@ impl<'a> Cursor<'a> {
 	#[inline]
 	pub fn finish(self) -> Result<()> {
 		let rem = self.remaining();
+
 		if rem == 0 {
 			Ok(())
 		} else {
@@ -511,9 +561,11 @@ impl<'a> Cursor<'a> {
 	#[inline]
 	pub fn read_slice(&mut self, len: usize) -> Result<&'a [u8]> {
 		let end = self.pos.checked_add(len).ok_or(Error::Truncated)?;
+
 		if end > self.bytes.len() {
 			return Err(Error::Truncated);
 		}
+
 		let slice = &self.bytes[self.pos..end];
 		self.pos = end;
 		Ok(slice)
@@ -548,22 +600,30 @@ impl<'a> Cursor<'a> {
 	#[inline]
 	pub fn read_uvarint(&mut self) -> Result<u64> {
 		let first = self.read_u8()?;
+
 		if first < 0x80 {
 			return Ok(u64::from(first));
 		}
+
 		let mut value = u64::from(first & 0x7F);
 		let mut shift = 7u32;
+
 		for _ in 1..10 {
 			let byte = self.read_u8()?;
+
 			if shift == 63 && byte > 1 {
 				return Err(Error::InvalidVarint);
 			}
+
 			value |= u64::from(byte & 0x7F) << shift;
+
 			if byte < 0x80 {
 				return Ok(value);
 			}
+
 			shift += 7;
 		}
+
 		Err(Error::InvalidVarint)
 	}
 
@@ -584,17 +644,23 @@ impl<'a> Cursor<'a> {
 	pub fn read_uvarint128(&mut self) -> Result<u128> {
 		let mut value = 0u128;
 		let mut shift = 0u32;
+
 		for _ in 0..19 {
 			let byte = self.read_u8()?;
+
 			if shift == 126 && byte > 3 {
 				return Err(Error::InvalidVarint);
 			}
+
 			value |= u128::from(byte & 0x7F) << shift;
+
 			if byte < 0x80 {
 				return Ok(value);
 			}
+
 			shift += 7;
 		}
+
 		Err(Error::InvalidVarint)
 	}
 
@@ -606,6 +672,7 @@ impl<'a> Cursor<'a> {
 	/// Reads a length-prefixed UTF-8 string checked against `max_bytes`.
 	pub fn read_str(&mut self, max_bytes: usize) -> Result<&'a str> {
 		let len = self.read_usize()?;
+
 		if len > max_bytes {
 			return Err(Error::LimitExceeded {
 				limit: "max_string_bytes",
@@ -613,6 +680,7 @@ impl<'a> Cursor<'a> {
 				max: max_bytes,
 			});
 		}
+
 		let slice = self.read_slice(len)?;
 		core::str::from_utf8(slice).map_err(|_| Error::InvalidUtf8)
 	}
@@ -620,6 +688,7 @@ impl<'a> Cursor<'a> {
 	/// Reads a length-prefixed byte slice checked against `max_bytes`.
 	pub fn read_bytes(&mut self, max_bytes: usize) -> Result<&'a [u8]> {
 		let len = self.read_usize()?;
+
 		if len > max_bytes {
 			return Err(Error::LimitExceeded {
 				limit: "max_string_bytes",
@@ -627,6 +696,7 @@ impl<'a> Cursor<'a> {
 				max: max_bytes,
 			});
 		}
+
 		self.read_slice(len)
 	}
 }
@@ -650,15 +720,19 @@ mod tests {
 			u64::MAX,
 		];
 		let mut buf = Vec::new();
+
 		for &v in &unsigned {
 			let start = buf.len();
 			write_uvarint(&mut buf, v);
 			assert_eq!(buf.len() - start, uvarint_len(v), "uvarint_len({v})");
 		}
+
 		let mut cur = Cursor::new(&buf);
+
 		for &v in &unsigned {
 			assert_eq!(cur.read_uvarint().unwrap(), v);
 		}
+
 		cur.finish().unwrap();
 
 		let signed = [
@@ -674,13 +748,17 @@ mod tests {
 			i64::MAX,
 		];
 		buf.clear();
+
 		for &v in &signed {
 			write_svarint(&mut buf, v);
 		}
+
 		let mut cur = Cursor::new(&buf);
+
 		for &v in &signed {
 			assert_eq!(cur.read_svarint().unwrap(), v);
 		}
+
 		cur.finish().unwrap();
 	}
 
@@ -694,9 +772,11 @@ mod tests {
 			} else {
 				(1u64 << width) - 1
 			};
+
 			let vals: Vec<u64> = (0u64..137)
 				.map(|i| i.wrapping_mul(2_654_435_761) & mask)
 				.collect();
+
 			let mut out = Vec::new();
 			pack_bits_u64(&mut out, &vals, width);
 			let decoded = unpack_bits_u64(&out, vals.len(), width).unwrap();

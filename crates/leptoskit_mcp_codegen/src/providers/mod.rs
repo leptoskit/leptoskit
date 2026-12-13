@@ -41,15 +41,19 @@ pub(crate) fn insert_common_metadata(map: &mut Map<String, Value>, ctx: &Generat
 		"homepage".to_owned(),
 		Value::String(ctx.homepage().to_owned()),
 	);
+
 	if let Some(repository) = &ctx.plugins.repository {
 		map.insert("repository".to_owned(), Value::String(repository.clone()));
 	}
+
 	if let Some(license) = &ctx.plugins.license {
 		map.insert("license".to_owned(), Value::String(license.clone()));
 	}
+
 	if let Some(icon) = &ctx.plugins.icon {
 		map.insert("icon".to_owned(), Value::String(icon.clone()));
 	}
+
 	if !ctx.plugins.keywords.is_empty() {
 		map.insert("keywords".to_owned(), json!(ctx.plugins.keywords));
 	}
@@ -74,9 +78,11 @@ pub(crate) fn render_skill_markdown(ctx: &GenerateContext<'_>) -> String {
 
 	if !ctx.manifest.tools.is_empty() {
 		out.push_str("## Available Tools\n\n");
+
 		for tool in &ctx.manifest.tools {
 			let _ = writeln!(out, "- `{}`: {}", tool.name, one_line(&tool.description));
 		}
+
 		out.push('\n');
 	}
 
@@ -107,12 +113,14 @@ pub(crate) fn render_prompt_command_markdown(prompt: &ManifestPrompt) -> String 
 
 	if !prompt.arguments.is_empty() {
 		out.push_str("\n## Arguments\n\n");
+
 		for arg in &prompt.arguments {
 			let req = if arg.required { "required" } else { "optional" };
 			let desc = arg.description.as_deref().unwrap_or("");
 			let _ = writeln!(out, "- `{}` ({req}): {desc}", arg.name);
 		}
 	}
+
 	out
 }
 
@@ -144,27 +152,35 @@ pub(crate) fn format_tool_access(ctx: &GenerateContext<'_>, tool: &ManifestTool)
 #[must_use]
 pub(crate) fn format_tool_annotations(tool: &ManifestTool) -> String {
 	let mut flags = Vec::new();
+
 	if tool.annotations.read_only_hint == Some(true) {
 		flags.push("read-only");
 	}
+
 	if tool.annotations.destructive_hint == Some(true) {
 		flags.push("destructive");
 	}
+
 	if tool.annotations.idempotent_hint == Some(true) {
 		flags.push("idempotent");
 	}
+
 	if tool.annotations.open_world_hint == Some(true) {
 		flags.push("open-world");
 	}
+
 	if tool.confirm.is_some() {
 		flags.push("confirm");
 	}
+
 	if tool.task {
 		flags.push("async-task");
 	}
+
 	if tool.ui.is_some() {
 		flags.push("mcp-app");
 	}
+
 	if flags.is_empty() {
 		"—".to_owned()
 	} else {

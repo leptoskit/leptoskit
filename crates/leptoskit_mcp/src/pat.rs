@@ -103,9 +103,11 @@ impl PatService {
 	#[must_use]
 	pub fn with_prefix(mut self, prefix: impl Into<String>) -> Self {
 		let prefix = prefix.into();
+
 		if !prefix.is_empty() {
 			self.prefix = prefix;
 		}
+
 		self
 	}
 
@@ -131,16 +133,19 @@ impl PatService {
 		request: CreatePersonalAccessTokenRequest,
 	) -> Result<CreatedPersonalAccessToken> {
 		let name = request.name.trim().to_owned();
+
 		if name.is_empty() || name.len() > 100 {
 			return Err(McpError::invalid_params(
 				"token name must be between 1 and 100 characters",
 			));
 		}
+
 		if request.scopes.is_empty() {
 			return Err(McpError::invalid_params(
 				"token must grant at least one scope",
 			));
 		}
+
 		for scope in &request.scopes {
 			if !leptoskit_rpc::is_scope_name(scope) {
 				return Err(McpError::invalid_params(format!(
@@ -161,11 +166,13 @@ impl PatService {
 					"expires_in_days must be at least 1",
 				));
 			}
+
 			Some(days) if days > MAX_EXPIRY_DAYS => {
 				return Err(McpError::invalid_params(format!(
 					"expires_in_days cannot exceed {MAX_EXPIRY_DAYS}"
 				)));
 			}
+
 			Some(days) => Some(leptoskit_db::now() + Duration::days(i64::from(days))),
 		};
 
@@ -206,6 +213,7 @@ impl PatService {
 		if !raw_token.starts_with(&self.prefix) || raw_token.len() < self.prefix.len() + 16 {
 			return Ok(None);
 		}
+
 		let digest = hash_token(raw_token);
 		let Some(row) = PersonalAccessToken::query()
 			.filter(|token| token.token_hash.eq(digest.clone()))
@@ -218,7 +226,9 @@ impl PatService {
 		if row.revoked_at.is_some() {
 			return Ok(None);
 		}
+
 		let now = leptoskit_db::now();
+
 		if row.expires_at.is_some_and(|expires| expires <= now) {
 			return Ok(None);
 		}
@@ -294,11 +304,13 @@ fn hash_token(raw_token: &str) -> Vec<u8> {
 
 fn dedup_scopes(scopes: &[String]) -> Vec<String> {
 	let mut out = Vec::with_capacity(scopes.len());
+
 	for scope in scopes {
 		if !out.contains(scope) {
 			out.push(scope.clone());
 		}
 	}
+
 	out
 }
 

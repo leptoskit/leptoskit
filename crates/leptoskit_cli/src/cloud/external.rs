@@ -54,22 +54,29 @@ pub(super) fn resolve_in(
 	path_var: Option<&OsStr>,
 ) -> Option<PathBuf> {
 	let filename = binary_name(name);
+
 	if let Some(dir) = sibling_dir {
 		let candidate = dir.join(&filename);
+
 		if is_executable_file(&candidate) {
 			return Some(candidate);
 		}
 	}
+
 	let path_var = path_var?;
+
 	for dir in std::env::split_paths(path_var) {
 		if dir.as_os_str().is_empty() {
 			continue;
 		}
+
 		let candidate = dir.join(&filename);
+
 		if is_executable_file(&candidate) {
 			return Some(candidate);
 		}
 	}
+
 	None
 }
 
@@ -92,6 +99,7 @@ fn is_executable_file(path: &Path) -> bool {
 #[must_use]
 pub(super) fn missing_command_hint(name: &str) -> String {
 	let bin = binary_name(name);
+
 	match name {
 		"platform" => {
 			format!(
@@ -132,25 +140,32 @@ pub(super) fn missing_command_hint(name: &str) -> String {
 #[must_use]
 pub(super) fn forwarded_args(args: &CloudArgs, raw_tail: &[OsString]) -> Vec<OsString> {
 	let mut forwarded = raw_tail.to_vec();
+
 	if let Some(url) = &args.url {
 		forwarded.push(OsString::from("--url"));
 		forwarded.push(OsString::from(url));
 	}
+
 	if args.json {
 		forwarded.push(OsString::from("--json"));
 	}
+
 	if let Some(org) = &args.org {
 		forwarded.push(OsString::from("--org"));
+
 		forwarded.push(OsString::from(org));
 	}
+
 	if let Some(project) = &args.project {
 		forwarded.push(OsString::from("--project"));
 		forwarded.push(OsString::from(project));
 	}
+
 	if let Some(environment) = &args.environment {
 		forwarded.push(OsString::from("--environment"));
 		forwarded.push(OsString::from(environment));
 	}
+
 	forwarded
 }
 
@@ -172,9 +187,11 @@ pub(super) fn run_external(args: &CloudArgs, external_args: &[OsString]) -> Resu
 		sibling_dir.as_deref(),
 		path_var.as_deref(),
 	)?;
+
 	if code != 0 {
 		std::process::exit(code);
 	}
+
 	Ok(())
 }
 
@@ -294,6 +311,7 @@ mod tests {
 		assert!(forwarded.contains(&OsString::from("--state")));
 		assert!(forwarded.contains(&OsString::from("/var/lib/worker")));
 		assert!(forwarded.contains(&OsString::from("--url")));
+
 		assert!(forwarded.contains(&OsString::from("https://cloud.example.com")));
 	}
 

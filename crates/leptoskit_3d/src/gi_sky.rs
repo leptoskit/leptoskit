@@ -111,13 +111,16 @@ impl SdfScene {
 	pub fn sample(&self, p: Vec3) -> (f32, Option<usize>) {
 		let mut best_d = f32::INFINITY;
 		let mut best_idx = None;
+
 		for (idx, prim) in self.primitives.iter().enumerate() {
 			let d = prim.distance(p);
+
 			if d < best_d {
 				best_d = d;
 				best_idx = Some(idx);
 			}
 		}
+
 		(best_d, best_idx)
 	}
 
@@ -136,12 +139,15 @@ impl SdfScene {
 	pub fn trace_ray(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<SdfHit> {
 		let unit_dir = dir.try_normalize()?;
 		let mut t = 0.02_f32;
+
 		for _ in 0..48 {
 			if t > max_dist {
 				break;
 			}
+
 			let pos = origin + unit_dir * t;
 			let (d, prim_idx) = self.sample(pos);
+
 			if d < 2.0e-3
 				&& let Some(idx) = prim_idx
 			{
@@ -156,6 +162,7 @@ impl SdfScene {
 			}
 			t += d.max(2.0e-3);
 		}
+
 		None
 	}
 }
@@ -188,6 +195,7 @@ impl IrradianceProbe {
 		if dist <= self.mean_distance || self.mean_distance <= 1.0e-4 {
 			return 1.0;
 		}
+
 		let variance =
 			(self.mean_distance_sq - self.mean_distance * self.mean_distance).max(1.0e-4);
 		let delta = dist - self.mean_distance;
@@ -271,6 +279,7 @@ impl IrradianceVolume {
 					);
 					let idx = self.probe_index(ix, iy, iz);
 					let prev = self.probes[idx];
+
 					if hyst > 0.0 && prev.mean_distance > 0.0 {
 						self.probes[idx] = IrradianceProbe {
 							sh: [
@@ -317,6 +326,7 @@ impl IrradianceVolume {
 
 		let mut sum_rgb = Vec3::ZERO;
 		let mut sum_w = 0.0_f32;
+
 		for corner in 0..8_u32 {
 			let cx = if (corner & 1) != 0 { x1 } else { x0 };
 			let cy = if (corner & 2) != 0 { y1 } else { y0 };
@@ -336,6 +346,7 @@ impl IrradianceVolume {
 			} else {
 				1.0 - frac.z
 			};
+
 			let trilinear = wx * wy * wz;
 
 			let probe = self.probes[self.probe_index(cx, cy, cz)];
@@ -347,11 +358,13 @@ impl IrradianceVolume {
 			} else {
 				1.0
 			};
+
 			let vis_w = probe.visibility_weight(dist);
 			let weight = trilinear * backface_w * vis_w;
 			sum_rgb += probe.evaluate(n) * weight;
 			sum_w += weight;
 		}
+
 		if sum_w > 1.0e-5 {
 			sum_rgb / sum_w
 		} else {
@@ -390,8 +403,10 @@ fn trace_probe(
 			} else {
 				hit.normal.dot(sun_toward).max(0.0)
 			};
+
 			let sky_fill = sky.evaluate(hit.normal, sun_toward) * 0.25;
 			let direct = hit.albedo * ((sun_radiance * ndl + sky_fill) / PI);
+
 			(hit.emissive + direct, hit.distance)
 		} else {
 			(sky.evaluate(dir, sun_toward), 32.0)
@@ -461,6 +476,7 @@ impl PhysicalSky {
 		if v.y < 0.0 {
 			// Ground hemisphere lit by attenuated sunlight + sky dome fill.
 			let sun_vis = (sun_elev * 4.0 + 0.2).clamp(0.0, 1.0);
+
 			return self.ground_albedo * (0.2 + 0.8 * sun_vis);
 		}
 
@@ -492,6 +508,7 @@ impl PhysicalSky {
 		} else {
 			Vec3::ZERO
 		};
+
 		(in_scatter + multi_scatter + sun_disk).max(Vec3::ZERO)
 	}
 }
@@ -542,28 +559,34 @@ impl FroxelFogConfig {
 		let dir = view_dir.normalize_or(Vec3::NEG_Z);
 		let steps = steps.clamp(4, 64);
 		let step_len = distance.max(0.0) / steps as f32;
+
 		if step_len <= 1.0e-5 || self.density <= 0.0 {
 			return (Vec3::ZERO, 1.0);
 		}
+
 		let cos_theta = dir.dot(sun_toward.normalize_or(Vec3::Y)).clamp(-1.0, 1.0);
 		let g = self.anisotropy.clamp(-0.9, 0.9);
 		let g2 = g * g;
+
 		let phase = (1.0 / (4.0 * PI)) * (1.0 - g2)
 			/ (1.0 + g2 - 2.0 * g * cos_theta).max(1.0e-4).powf(1.5);
 
 		let mut transmittance = 1.0_f32;
 		let mut scattered = Vec3::ZERO;
+
 		for i in 0..steps {
 			let t = (i as f32 + 0.5) * step_len;
 			let pos = origin + dir * t;
 			let h = (pos.y - self.base_height).max(0.0);
 			let sigma = self.density * (-h * self.height_falloff.max(0.0)).exp();
 			let step_trans = (-sigma * step_len).exp();
+
 			let lighting = sun_radiance * phase + self.ambient_radiance;
 			let slice_scatter = self.albedo * lighting * (1.0 - step_trans);
 			scattered += slice_scatter * transmittance;
 			transmittance *= step_trans;
 		}
+
 		(scattered, transmittance)
 	}
 }
@@ -691,6 +714,7 @@ impl GpuParticleSystem {
 		} else {
 			initial
 		};
+
 		let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
 			label: Some("leptoskit_3d particle buffer"),
 			contents: bytemuck::cast_slice(data),
@@ -727,9 +751,11 @@ impl GpuParticleSystem {
 		sim: &ParticleSimParams,
 	) {
 		use wgpu::util::DeviceExt;
+
 		if self.count == 0 {
 			return;
 		}
+
 		let (floor_y, bounce, floor_on) = sim.floor.map_or((0.0, 0.0, 0.0), |(y, b)| (y, b, 1.0));
 		let (emit_o, emit_v, emit_s, emit_on) = sim
 			.respawn_emitter
@@ -766,6 +792,7 @@ impl GpuParticleSystem {
 			label: Some("leptoskit_3d particle step"),
 			timestamp_writes: None,
 		});
+
 		pass.set_pipeline(&self.pipeline);
 		pass.set_bind_group(0, &bg, &[]);
 		pass.dispatch_workgroups(self.count.div_ceil(64), 1, 1);

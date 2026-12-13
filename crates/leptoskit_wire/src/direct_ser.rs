@@ -103,12 +103,15 @@ impl MaskBits {
 	#[inline]
 	fn insert_at(&self, out: &mut Vec<u8>, start_pos: usize) {
 		let mlen = self.byte_len();
+
 		if mlen == 0 {
 			return;
 		}
+
 		let old_len = out.len();
 		out.resize(old_len + mlen, 0);
 		out.copy_within(start_pos..old_len, start_pos + mlen);
+
 		match self {
 			Self::Inline { bits, .. } => {
 				let le = bits.to_le_bytes();
@@ -321,6 +324,7 @@ impl<'a> ser::Serializer for DirectSerializer<'a> {
 					elem_ty: builtin::UNIT,
 				}
 			}
+
 			Some(n) if n < COLUMNAR_THRESHOLD => SeqState::SmallWaitFirst { expected: n },
 			Some(n) => SeqState::ColWaitFirst { hint: n },
 			None => SeqState::Col {
@@ -329,6 +333,7 @@ impl<'a> ser::Serializer for DirectSerializer<'a> {
 				hint: 1,
 			},
 		};
+
 		Ok(DirectSeqSer {
 			table: self.table,
 			out: self.out,
@@ -389,6 +394,7 @@ impl<'a> ser::Serializer for DirectSerializer<'a> {
 				hint: other.unwrap_or(1).max(1),
 			},
 		};
+
 		Ok(DirectMapSer {
 			table: self.table,
 			out: self.out,
@@ -1113,6 +1119,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::BOOL) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		self.out.push(u8::from(v));
 		Ok(PrimProbe::Matched(builtin::BOOL as u8))
 	}
@@ -1122,6 +1129,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some() {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		Ok(PrimProbe::Byte(v, false))
 	}
 
@@ -1130,6 +1138,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some() {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		Ok(PrimProbe::Byte(v as u8, true))
 	}
 
@@ -1138,6 +1147,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::U16) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_uvarint(self.out, u64::from(v));
 		Ok(PrimProbe::Matched(builtin::U16 as u8))
 	}
@@ -1147,6 +1157,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::U32) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_uvarint(self.out, u64::from(v));
 		Ok(PrimProbe::Matched(builtin::U32 as u8))
 	}
@@ -1156,6 +1167,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::U64) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_uvarint(self.out, v);
 		Ok(PrimProbe::Matched(builtin::U64 as u8))
 	}
@@ -1164,6 +1176,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::U128) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_uvarint128(self.out, v);
 		Ok(PrimProbe::Matched(builtin::U128 as u8))
 	}
@@ -1173,6 +1186,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::I16) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_svarint(self.out, i64::from(v));
 		Ok(PrimProbe::Matched(builtin::I16 as u8))
 	}
@@ -1182,6 +1196,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::I32) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_svarint(self.out, i64::from(v));
 		Ok(PrimProbe::Matched(builtin::I32 as u8))
 	}
@@ -1191,6 +1206,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::I64) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_svarint(self.out, v);
 		Ok(PrimProbe::Matched(builtin::I64 as u8))
 	}
@@ -1199,6 +1215,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::I128) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_svarint128(self.out, v);
 		Ok(PrimProbe::Matched(builtin::I128 as u8))
 	}
@@ -1208,6 +1225,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::F32) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		self.out.extend_from_slice(&v.to_le_bytes());
 		Ok(PrimProbe::Matched(builtin::F32 as u8))
 	}
@@ -1217,6 +1235,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::F64) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		self.out.extend_from_slice(&v.to_le_bytes());
 		Ok(PrimProbe::Matched(builtin::F64 as u8))
 	}
@@ -1226,6 +1245,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::CHAR) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_uvarint(self.out, u64::from(v as u32));
 		Ok(PrimProbe::Matched(builtin::CHAR as u8))
 	}
@@ -1235,6 +1255,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::STR) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_uvarint(self.out, v.len() as u64);
 		self.out.extend_from_slice(v.as_bytes());
 		Ok(PrimProbe::Matched(builtin::STR as u8))
@@ -1244,6 +1265,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::BYTES) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		write_uvarint(self.out, v.len() as u64);
 		self.out.extend_from_slice(v);
 		Ok(PrimProbe::Matched(builtin::BYTES as u8))
@@ -1254,6 +1276,7 @@ impl ser::Serializer for PrimOnlySer<'_> {
 		if self.expected_ty.is_some_and(|e| e != builtin::UNIT) {
 			return Ok(PrimProbe::NotPrimitive);
 		}
+
 		Ok(PrimProbe::Matched(builtin::UNIT as u8))
 	}
 
@@ -1353,9 +1376,12 @@ impl DirectSeqSer<'_> {
 			let mut buf = Vec::with_capacity(cap);
 			buf.push(first);
 			self.state = SeqState::U8Fast(buf);
+
 			return Ok(());
 		}
+
 		let mut col = Column::Empty;
+
 		serialize_into_column(value, &mut col, self.human_readable, cap)?;
 		self.state = SeqState::Col {
 			col,
@@ -1381,6 +1407,7 @@ impl DirectSeqSer<'_> {
 		let mut col = empty_col_for_type(&empty_table, prim_ty, &limits, 0)?;
 		{
 			let mut rcur = Cursor::new(&self.out[items_start..]);
+
 			for _ in 0..count {
 				decode_row_into(&empty_table, prim_ty, &mut rcur, &mut col, &limits, 0)?;
 			}
@@ -1409,15 +1436,19 @@ impl DirectSeqSer<'_> {
 		{
 			buf[*count] = b;
 			*count += 1;
+
 			return Ok(());
 		}
+
 		let prev = buf[..*count].to_vec();
+
 		let prev_count = *count;
 		let mut col = if *is_i8 {
 			Column::I8(prev)
 		} else {
 			Column::U8(prev)
 		};
+
 		serialize_into_column(value, &mut col, self.human_readable, 1)?;
 		self.state = SeqState::Col {
 			col,
@@ -1462,6 +1493,7 @@ impl DirectSeqSer<'_> {
 				self.out.truncate(header_pos);
 			}
 		}
+
 		let mut col = Column::Empty;
 		serialize_into_column(value, &mut col, self.human_readable, exp)?;
 		self.state = SeqState::Col {
@@ -1487,6 +1519,7 @@ impl ser::SerializeSeq for DirectSeqSer<'_> {
 				}) {
 					return Ok(());
 				}
+
 				self.promote_u8_fast(value)
 			}
 			SeqState::Col { col, count, hint } => {
@@ -1509,6 +1542,7 @@ impl ser::SerializeSeq for DirectSeqSer<'_> {
 					*count += 1;
 					return Ok(());
 				}
+
 				self.promote_small_prim(value)
 			}
 			SeqState::SmallBytes { .. } => self.serialize_small_bytes(value),
@@ -1580,6 +1614,7 @@ impl ser::SerializeSeq for DirectSeqSer<'_> {
 					self.out.push(2);
 					self.out.push(buf[0]);
 				}
+
 				Ok(self.table.intern(TypeDef::Seq(builtin::U8)))
 			}
 			SeqState::Col { col, count, .. } => {
@@ -1595,10 +1630,12 @@ impl ser::SerializeSeq for DirectSeqSer<'_> {
 				} else {
 					write_uvarint(self.out, (count as u64) << 1);
 					let mut ccur = ColCursor::for_col(&col);
+
 					for _ in 0..count {
 						encode_row(self.out, &col, &mut ccur);
 					}
 				}
+
 				Ok(self.table.intern(TypeDef::Seq(ety)))
 			}
 		}
@@ -1722,11 +1759,13 @@ impl ser::SerializeMap for DirectMapSer<'_> {
 					write_uvarint(self.out, (count as u64) << 1);
 					let mut kcur = ColCursor::for_col(&keys);
 					let mut vcur = ColCursor::for_col(&values);
+
 					for _ in 0..count {
 						encode_row(self.out, &keys, &mut kcur);
 						encode_row(self.out, &values, &mut vcur);
 					}
 				}
+
 				Ok(self.table.intern(TypeDef::Map {
 					key: kty,
 					value: vty,

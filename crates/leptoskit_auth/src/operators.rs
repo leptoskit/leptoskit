@@ -216,6 +216,7 @@ impl Operator {
 				let _ = operation;
 				Ok(())
 			}
+
 			#[cfg(feature = "platform")]
 			Acting::Platform(actor) if actor.operation == operation => Ok(()),
 			#[cfg(feature = "platform")]
@@ -577,6 +578,7 @@ impl Operator {
 			.await?;
 		let token = SessionToken::generate()?;
 		let expires_at = leptoskit_db::now() + LINK_LIFETIME;
+
 		let (subject, state) = match &self.acting {
 			Acting::Account { me, .. } => (format!("{account}:{}", me.account), None),
 			#[cfg(feature = "platform")]
@@ -596,6 +598,7 @@ impl Operator {
 				(subject, Some(sealed))
 			}
 		};
+
 		NewChallenge {
 			purpose: Purpose::Impersonation,
 			subject,
@@ -609,10 +612,12 @@ impl Operator {
 		.await?;
 
 		let path = format!("/auth/impersonate?token={}", token.expose());
+
 		let url = match &self.auth.inner.origin {
 			Some(origin) => format!("{}{path}", origin.trim_end_matches('/')),
 			None => path,
 		};
+
 		Ok(ImpersonationLink { url, expires_at })
 	}
 
@@ -928,6 +933,7 @@ impl Auth {
 		if let Some((account, operator)) = challenge.subject.split_once(':') {
 			let account = Id::<Account>::parse(account).map_err(|_| AuthError::SignInExpired)?;
 			let operator = Id::<Account>::parse(operator).map_err(|_| AuthError::SignInExpired)?;
+
 			return Ok((account, LinkBy::Operator(operator)));
 		}
 
@@ -942,6 +948,7 @@ impl Auth {
 				.open(&[PLATFORM_LINK, challenge.subject.as_bytes()], sealed)?;
 			let link: PlatformLink =
 				serde_json::from_slice(&plaintext).map_err(|_| AuthError::SignInExpired)?;
+
 			Ok((account, LinkBy::Platform(link)))
 		}
 

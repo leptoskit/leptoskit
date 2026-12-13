@@ -415,6 +415,7 @@ pub fn env_pill(environment: crate::Environment) -> Element {
 				 text-[var(--admin-ink-2)]",
 		),
 	};
+
 	Text(label)
 		.class("rounded-full px-2.5 py-0.5 text-xs font-semibold")
 		.class(class)
@@ -444,6 +445,7 @@ pub fn meter(label: &str, used: f64, total: f64, used_text: &str) -> Element {
 	} else {
 		0.0
 	};
+
 	let over = fraction >= 0.8;
 	let value = if over {
 		Text(format!("! {used_text}"))
@@ -451,6 +453,7 @@ pub fn meter(label: &str, used: f64, total: f64, used_text: &str) -> Element {
 	} else {
 		Text(used_text.to_owned()).class("text-sm tabular-nums text-[var(--admin-ink)]")
 	};
+
 	View()
 		.class("flex-col gap-1.5")
 		.child(
@@ -554,6 +557,7 @@ const REMOVED: Color = Color::rgba(0xff, 0x8a, 0x9e, 0xff);
 /// keys, strings, numbers, and comments.
 fn highlight(text: &str, mark: Mark) -> Vec<TextSpan> {
 	let mut spans = Vec::new();
+
 	let (prefix, rest) = match mark {
 		Mark::Added => ("+", text.strip_prefix('+').unwrap_or(text)),
 		Mark::Removed => ("-", text.strip_prefix('-').unwrap_or(text)),
@@ -568,11 +572,13 @@ fn highlight(text: &str, mark: Mark) -> Vec<TextSpan> {
 
 	if trimmed.starts_with('#') {
 		spans.push(TextSpan::new(rest).color(COMMENT));
+
 		return spans;
 	}
 
 	if trimmed.starts_with('[') && trimmed.ends_with(']') {
 		spans.push(TextSpan::new(rest).color(KEY));
+
 		return spans;
 	}
 
@@ -667,9 +673,11 @@ pub fn code_block(lines: &[Line], copy_as: &str) -> Element {
 		let wash = match line.mark {
 			Mark::Added => "bg-[#5fd08a]/15",
 			Mark::Removed => "bg-[#ff8a9e]/15",
+
 			Mark::Plain if line.changed => "bg-[#5ef2c2]/15",
 			Mark::Plain => "",
 		};
+
 		let mut row = View()
 			.class("flex-row gap-3 px-3")
 			.class(wash)

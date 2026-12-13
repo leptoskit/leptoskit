@@ -86,6 +86,7 @@ impl ProviderHttp for Network {
 			} else {
 				Method::GET
 			};
+
 			let mut builder = self.0.request(method, &request.url);
 
 			for (name, value) in &request.headers {
@@ -158,15 +159,18 @@ async fn show(
 		Ok(gate) => gate,
 		Err(response) => return response,
 	};
+
 	let Some(me) = me else {
 		return server::failure("the gate let someone signed out through");
 	};
+
 	let states = match server::states(admin).await {
 		Ok(states) => states,
 		Err(error) => {
 			return server::failure(&format!("the control service didn't answer: {error}"));
 		}
 	};
+
 	let facts = server::analytics_facts(admin).await;
 	let messaging = server::messaging(admin, &gate).await;
 	let proof = learn::Proof {
@@ -269,6 +273,7 @@ async fn pass_on(
 		Ok((me, _)) => me,
 		Err(response) => return response,
 	};
+
 	let inner = admin.inner();
 
 	if !inner.main_site.operate {
@@ -315,10 +320,12 @@ async fn pass_on(
 		Some(query) => format!("{path}?{query}"),
 		None => path.clone(),
 	};
+
 	let answer = match send(&admin, &me, change, &path_and_query, &body).await {
 		Ok(answer) => answer,
 		Err(response) => return *response,
 	};
+
 	let data: Value = serde_json::from_slice(&answer.body).unwrap_or(Value::Null);
 
 	if answer.status == 401
@@ -366,12 +373,14 @@ async fn send(
 	body: &[u8],
 ) -> Result<ProviderResponse, Box<Response>> {
 	let inner = admin.inner();
+
 	let token = match inner
 		.auth
 		.provider_access_token(me.account, access::PROVIDER)
 		.await
 	{
 		Ok(Some(token)) => token,
+
 		Ok(None) => return Err(Box::new(sign_in_again())),
 		Err(error) => {
 			return Err(Box::new(server::problem(

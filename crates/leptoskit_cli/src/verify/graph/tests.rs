@@ -22,9 +22,11 @@ impl Fixture {
 		let config: LeptoskitConfig =
 			toml::from_str(include_str!("../../../tests/fixtures/website-graph.toml")).unwrap();
 		let mut units = serde_json::Map::new();
+
 		for (unit, body) in [("frontends.site", "landing"), ("frontends.docs", "docs")] {
 			let assets = bundle.path().join(unit).join("assets");
 			fs::create_dir_all(&assets).unwrap();
+
 			fs::set_permissions(&assets, fs::Permissions::from_mode(0o755)).unwrap();
 			fs::write(assets.join("index.html"), body).unwrap();
 			fs::set_permissions(assets.join("index.html"), fs::Permissions::from_mode(0o644))
@@ -34,6 +36,7 @@ impl Fixture {
 				json!({"host":"web","assets":Root::open(&assets).unwrap().tree(&[]).unwrap()}),
 			);
 		}
+
 		let manifest = json!({"format_version":1,"kind":"leptoskit-graph-build",
 			"configuration_sha256":hash(&serde_json::to_vec(&config).unwrap()),
 			"service_profile":"release","cli_sha256":"a".repeat(64),
@@ -97,6 +100,7 @@ fn selected_staging_keeps_original_pin_and_never_selects_a_call_target() {
 	);
 	assert!(!stage.join("frontends.site").exists());
 	assert!(!stage.join("services.play-api").exists());
+
 	assert_eq!(
 		hash(&fs::read(stage.join("source-manifest.json")).unwrap()),
 		fixture.pin()
@@ -165,6 +169,7 @@ fn changed_content_modes_membership_and_links_are_refused() {
 		let fixture = Fixture::new();
 		let unit = fixture.bundle.path().join("frontends.docs");
 		let file = unit.join("assets/index.html");
+
 		match change {
 			0 => fs::write(&file, "changed").unwrap(),
 			1 => fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap(),
@@ -177,6 +182,7 @@ fn changed_content_modes_membership_and_links_are_refused() {
 			}
 			_ => fs::remove_file(&file).unwrap(),
 		}
+
 		assert!(fixture.check().is_err(), "mutation {change}");
 	}
 }
@@ -204,6 +210,7 @@ fn current_configuration_and_declarations_are_independent_checks() {
 	for change in 0..10 {
 		let fixture = Fixture::new();
 		let mut manifest = fixture.manifest();
+
 		match change {
 			0 => manifest["format_version"] = json!(3),
 			1 => manifest["kind"] = json!("other"),
@@ -225,9 +232,11 @@ fn current_configuration_and_declarations_are_independent_checks() {
 					manifest["units"]["frontends.docs"].clone();
 			}
 		}
+
 		fixture.write(&manifest);
 		assert!(fixture.check().is_err(), "declaration {change}");
 	}
+
 	let mut fixture = Fixture::new();
 	fixture
 		.config
@@ -237,6 +246,7 @@ fn current_configuration_and_declarations_are_independent_checks() {
 		.get_mut("docs")
 		.unwrap()
 		.mount = "/reference/".into();
+
 	assert!(fixture.check().is_err());
 }
 
@@ -270,6 +280,7 @@ fn ownership_and_selection_cannot_reintroduce_excluded_units() {
 	let mut manifest = fixture.manifest();
 	manifest["units"]["frontends.site"]["assets"]["docs"] = json!({"kind":"directory","mode":493});
 	fixture.write(&manifest);
+
 	assert!(fixture.check().is_err());
 }
 
@@ -286,6 +297,7 @@ fn legacy_and_missing_service_evidence_are_rejected_without_execution() {
 		.project
 		.path()
 		.join("deploy/playground-toolchain.digest");
+
 	fs::write(&path, &pin).unwrap();
 	let mut manifest = fixture.manifest();
 	manifest["units"]["services.play-api"] = json!({"host":"compiler","backend":Root::open(&directory).unwrap().executable("backend").unwrap(),"toolchain_image":pin});
@@ -307,13 +319,16 @@ fn legacy_and_missing_service_evidence_are_rejected_without_execution() {
 fn metadata_and_aggregate_artifact_budgets_are_enforced_before_consumption() {
 	let fixture = Fixture::new();
 	let mut manifest = fixture.manifest();
+
 	for unit in ["frontends.site", "frontends.docs"] {
 		manifest["units"][unit]["assets"]["index.html"]["size"] = json!(assets::MAX_BYTES / 2 + 1);
 	}
+
 	fixture.write(&manifest);
 	let error = fixture.check().err().unwrap().to_string();
 	assert!(error.contains("aggregate byte limit"), "{error}");
 	let path = fixture.bundle.path().join("manifest.json");
+
 	fs::OpenOptions::new()
 		.write(true)
 		.open(path)
@@ -341,6 +356,7 @@ fn readiness_dependencies_are_retained_without_staging_their_artifacts() {
 	fixture.write(&manifest);
 	let checked = fixture.check().unwrap();
 	let selection = checked.selection(&["frontends.docs".into()]).unwrap();
+
 	let parent = tempfile::tempdir().unwrap();
 	let staged = checked.stage(parent.path(), &selection).unwrap();
 	assert!(!staged.join("services.play-api").exists());
@@ -365,6 +381,7 @@ fn typed_stage_rechecks_source_and_private_copy_during_consumption() {
 		0o700
 	);
 	assert!(!staged.path.join("frontends.site").exists());
+
 	staged
 		.consume(|root| {
 			root.beneath("frontends.docs")?

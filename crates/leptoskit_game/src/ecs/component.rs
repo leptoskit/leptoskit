@@ -70,15 +70,20 @@ impl ComponentMask {
 	pub fn set(&mut self, id: ComponentId) {
 		let word = (id.0 as usize) >> 6;
 		let bit = 1_u64 << (id.0 & 63);
+
 		if word < 4 {
 			self.inline[word] |= bit;
+
 			return;
 		}
+
 		let extra_idx = word - 4;
 		let mut vec = self.extra.take().map_or_else(Vec::new, Vec::from);
+
 		if extra_idx >= vec.len() {
 			vec.resize(extra_idx + 1, 0);
 		}
+
 		vec[extra_idx] |= bit;
 		self.extra = Some(vec.into_boxed_slice());
 	}
@@ -90,19 +95,23 @@ impl ComponentMask {
 			&& (self.inline[1] & required.inline[1]) == required.inline[1]
 			&& (self.inline[2] & required.inline[2]) == required.inline[2]
 			&& (self.inline[3] & required.inline[3]) == required.inline[3];
+
 		if !inline_ok {
 			return false;
 		}
+
 		match (&self.extra, &required.extra) {
 			(_, None) => true,
 			(None, Some(req)) => req.iter().all(|&w| w == 0),
 			(Some(own), Some(req)) => {
 				for (index, &rw) in req.iter().enumerate() {
 					let ow = own.get(index).copied().unwrap_or(0);
+
 					if (ow & rw) != rw {
 						return false;
 					}
 				}
+
 				true
 			}
 		}
@@ -115,9 +124,11 @@ impl ComponentMask {
 			&& (self.inline[1] & excluded.inline[1]) == 0
 			&& (self.inline[2] & excluded.inline[2]) == 0
 			&& (self.inline[3] & excluded.inline[3]) == 0;
+
 		if !inline_disjoint {
 			return false;
 		}
+
 		match (&self.extra, &excluded.extra) {
 			(Some(own), Some(exc)) => own.iter().zip(exc.iter()).all(|(&a, &b)| (a & b) == 0),
 			_ => true,
@@ -144,9 +155,11 @@ impl ComponentRegistry {
 	#[inline]
 	pub(crate) fn register<T: Component>(&mut self) -> ComponentId {
 		let type_id = TypeId::of::<T>();
+
 		if let Some(&id) = self.by_type.get(&type_id) {
 			return id;
 		}
+
 		let id = ComponentId(
 			u32::try_from(self.infos.len()).expect("component count exceeded u32::MAX"),
 		);

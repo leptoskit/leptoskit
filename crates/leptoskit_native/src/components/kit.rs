@@ -164,6 +164,7 @@ fn initials_from_name(name: &str) -> String {
 		.take(2)
 		.map(|c| c.to_ascii_uppercase());
 	let result: String = chars.by_ref().collect();
+
 	if result.is_empty() {
 		"?".to_owned()
 	} else {
@@ -196,6 +197,7 @@ pub fn SkeletonCircle(diameter: f32) -> Element {
 pub fn SkeletonText(lines: usize) -> Element {
 	let mut stack = Column().aria_hidden(true).class("gap-2 w-full");
 	let count = lines.max(1);
+
 	for idx in 0..count {
 		let is_last = idx + 1 == count && count > 1;
 		let line = View()
@@ -211,6 +213,7 @@ pub fn SkeletonText(lines: usize) -> Element {
 			});
 		stack = stack.child(line);
 	}
+
 	stack
 }
 
@@ -324,12 +327,14 @@ pub fn Pagination(
 		let mut btn = Button(p.to_string())
 			.class("px-3 py-1 rounded border text-sm")
 			.on_press(move || cb(p));
+
 		if active {
 			btn = btn
 				.aria_current(Current::Page)
 				.background(Color::rgba(30, 64, 175, 255))
 				.color(Color::rgba(255, 255, 255, 255));
 		}
+
 		bar = bar.child(btn);
 	}
 
@@ -465,6 +470,7 @@ pub fn Accordion(
 			.role(Role::Region)
 			.aria_labelled_by([button_id])
 			.class("px-4 pb-4");
+
 		if is_open {
 			panel = panel.child(item.content);
 		} else {
@@ -646,9 +652,11 @@ pub fn EmptyState(
 				.color(Color::rgba(100, 116, 139, 255))
 				.font(14.0, FontWeight::Regular),
 		);
+
 	if let Some(action) = action {
 		box_el = box_el.child(View().class("pt-2").child(action));
 	}
+
 	box_el
 }
 
@@ -670,6 +678,7 @@ pub fn StatCard(
 				.font(12.0, FontWeight::Medium),
 		)
 		.child(Text(value.into()).font(24.0, FontWeight::Bold));
+
 	if let Some(delta) = delta {
 		card = card.child(
 			Text(delta.to_owned())
@@ -677,5 +686,6 @@ pub fn StatCard(
 				.font(12.0, FontWeight::Semibold),
 		);
 	}
+
 	card
 }

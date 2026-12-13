@@ -148,6 +148,7 @@ impl<'a> Renderer<'a> {
 		walker.collect_definitions(&document.root);
 
 		let body = walker.children(&document.root, false);
+
 		let view = match walker.footnotes_section() {
 			Some(footnotes) => HtmlNode::fragment([body, footnotes]),
 			None => body,
@@ -514,6 +515,7 @@ impl<'d> Walker<'d, '_> {
 				Some(Node::Text(text)) => alert(&text.value),
 				_ => None,
 			},
+
 			_ => None,
 		};
 
@@ -543,9 +545,11 @@ impl<'d> Walker<'d, '_> {
 		self.prose(" ");
 
 		let mut body = Vec::new();
+
 		if !lead.is_empty() {
 			body.push(html::p().children(lead).into());
 		}
+
 		body.push(self.nodes(&quote.children[1..], false));
 		callout(kind, None, HtmlNode::Fragment(body))
 	}
@@ -675,6 +679,7 @@ impl<'d> Walker<'d, '_> {
 			Some(html) => html,
 			None => escape_text(source),
 		};
+
 		html::code()
 			.raw_html(RawHtml::trusted(code_lines(&html, source)))
 			.into()
@@ -704,15 +709,18 @@ impl<'d> Walker<'d, '_> {
 				_ => None,
 			})
 			.collect::<Vec<_>>();
+
 		if !terms.is_empty() && self.quiet == 0 {
 			self.prose("");
 			let section = self.sections.last_mut().expect("prose opens a section");
+
 			for term in terms {
 				if !section.terms.contains(&term) {
 					section.terms.push(term);
 				}
 			}
 		}
+
 		// A table of three or more columns whose values are all short (figures,
 		// yes or no, a version) stacks on a phone into cards whose values sit
 		// two to a line, rather than one under the other.
@@ -819,6 +827,7 @@ impl<'d> Walker<'d, '_> {
 						),
 				),
 			);
+
 		if dense {
 			html::div().class("lk-table-dense").child(table).into()
 		} else {
@@ -868,6 +877,7 @@ impl<'d> Walker<'d, '_> {
 							labels.get(column).filter(|label| !label.is_empty()),
 						),
 				};
+
 				element
 					.attr_opt("style", style)
 					.bool_attr("data-fit", fit.get(column).copied().unwrap_or(false))
@@ -1122,15 +1132,19 @@ const BOUNDARY: &str = " · ";
 /// space, and boundaries never stand twice in a row or at either end.
 fn searchable(text: &str) -> String {
 	let mut words: Vec<&str> = Vec::new();
+
 	for word in text.split_whitespace() {
 		if word == "·" && words.last().is_none_or(|last| *last == "·") {
 			continue;
 		}
+
 		words.push(word);
 	}
+
 	if words.last() == Some(&"·") {
 		words.pop();
 	}
+
 	words.join(" ")
 }
 
@@ -1168,13 +1182,16 @@ pub fn smart_quotes(text: &str) -> String {
 	if !text.contains(['\'', '"']) {
 		return text.to_owned();
 	}
+
 	let characters: Vec<char> = text.chars().collect();
 	let mut out = String::with_capacity(text.len() + 8);
+
 	for (index, &character) in characters.iter().enumerate() {
 		if character != '\'' && character != '"' {
 			out.push(character);
 			continue;
 		}
+
 		let after = characters.get(index + 1).copied();
 		let opening = if let Some(before) = index.checked_sub(1).map(|at| characters[at]) {
 			(before.is_whitespace() || "([{\u{2014}\u{2013}-/".contains(before))
@@ -1195,6 +1212,7 @@ pub fn smart_quotes(text: &str) -> String {
 			(_, false) => '\u{201d}',
 		});
 	}
+
 	out
 }
 
@@ -1204,19 +1222,23 @@ pub fn smart_quotes(text: &str) -> String {
 /// name) may still break at its seams when `breaks` is set.
 fn words_of(code: &str, breaks: bool) -> Vec<HtmlNode> {
 	let mut nodes = Vec::new();
+
 	for (index, word) in code.split(' ').enumerate() {
 		if index > 0 {
 			nodes.push(HtmlNode::text(" "));
 		}
+
 		if word.is_empty() {
 			continue;
 		}
+
 		if breaks && word.chars().count() > 20 {
 			nodes.extend(breakable(word));
 		} else {
 			nodes.push(html::span().class("lk-tok").text(word).into());
 		}
 	}
+
 	nodes
 }
 
@@ -1235,14 +1257,17 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 	// The last name stood alone on its line, so an indented line under it is
 	// its note (`.github/workflows/release.yml`, then its note below).
 	let mut bare = false;
+
 	for (index, line) in source.lines().enumerate() {
 		let characters = line.chars().collect::<Vec<_>>();
 		let text = |range: std::ops::Range<usize>| characters[range].iter().collect::<String>();
+
 		let prefix = characters
 			.iter()
 			.take_while(|c| rule(**c) || **c == ' ')
 			.count();
 		let branch = characters[..prefix].iter().any(|c| matches!(c, '├' | '└'));
+
 		if !branch && name_column > 0 && prefix > name_column && prefix < characters.len() {
 			if let Some(open) = note.take() {
 				note = Some(
@@ -1256,6 +1281,7 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 				);
 				continue;
 			}
+
 			if bare {
 				bare = false;
 				nodes.push(HtmlNode::text("\n"));
@@ -1275,21 +1301,27 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 				continue;
 			}
 		}
+
 		bare = false;
+
 		if let Some(open) = note.take() {
 			nodes.push(open.into());
 		}
+
 		if index > 0 {
 			nodes.push(HtmlNode::text("\n"));
 		}
+
 		if !branch || prefix == characters.len() {
 			nodes.push(HtmlNode::text(line));
 			continue;
 		}
+
 		name_column = prefix;
 		// The names come first, two spaces apart (`web/  assets/`), then the
 		// note: the first part after them that isn't a single path.
 		let (mut at, mut first, mut start) = (prefix, true, None);
+
 		while at < characters.len() {
 			let end = (at..characters.len())
 				.find(|&i| characters[i] == ' ' && characters.get(i + 1) == Some(&' '))
@@ -1299,15 +1331,18 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 			let path = !part.contains(' ')
 				&& !part.starts_with('/')
 				&& (part.contains('/') || part.contains('.'));
+
 			if !first && !path {
 				start = Some(at);
 				break;
 			}
+
 			first = false;
 			at = (end..characters.len())
 				.find(|&i| characters[i] != ' ')
 				.unwrap_or(characters.len());
 		}
+
 		let Some(start) = start else {
 			nodes.push(HtmlNode::text(line));
 			bare = true;
@@ -1349,9 +1384,11 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 				.text(text(start..characters.len())),
 		);
 	}
+
 	if let Some(open) = note {
 		nodes.push(open.into());
 	}
+
 	nodes
 }
 
@@ -1370,6 +1407,7 @@ fn escape_text(text: &str) -> String {
 fn line_indent(line: &str) -> Option<String> {
 	let tabs = line.chars().take_while(|c| *c == '\t').count();
 	let spaces = line[tabs..].chars().take_while(|c| *c == ' ').count();
+
 	match (tabs, spaces) {
 		(0, 0) => None,
 		(0, spaces) => Some(format!("--s:{}", spaces + 2)),
@@ -1383,6 +1421,7 @@ fn line_indent(line: &str) -> Option<String> {
 /// line. `source` gives each line's indentation.
 fn code_lines(html: &str, source: &str) -> String {
 	let mut lines = source.split('\n');
+
 	let open_line = |out: &mut String, line: Option<&str>| match line.and_then(line_indent) {
 		Some(style) => {
 			out.push_str("<span class=\"lk-line\" style=\"");
@@ -1391,18 +1430,22 @@ fn code_lines(html: &str, source: &str) -> String {
 		}
 		None => out.push_str("<span class=\"lk-line\">"),
 	};
+
 	let mut out = String::with_capacity(html.len() + html.len() / 4);
 	let mut open: Vec<&str> = Vec::new();
 	// A line opens at its first token or character, so a block's last
 	// newline leaves no empty line after it.
 	let mut pending = true;
 	let mut rest = html;
+
 	while let Some(c) = rest.chars().next() {
 		if c == '<' {
 			let end = rest.find('>').map_or(rest.len(), |at| at + 1);
 			let tag = &rest[..end];
+
 			if tag.starts_with("</") {
 				open.pop();
+
 				if !pending {
 					out.push_str(tag);
 				}
@@ -1412,29 +1455,37 @@ fn code_lines(html: &str, source: &str) -> String {
 					out.push_str(&open.concat());
 					pending = false;
 				}
+
 				out.push_str(tag);
 				open.push(tag);
 			}
+
 			rest = &rest[end..];
 			continue;
 		}
+
 		if pending {
 			open_line(&mut out, lines.next());
 			out.push_str(&open.concat());
 			pending = false;
 		}
+
 		out.push(c);
+
 		if c == '\n' {
 			out.push_str(&"</span>".repeat(open.len()));
 			out.push_str("</span>");
 			pending = true;
 		}
+
 		rest = &rest[c.len_utf8()..];
 	}
+
 	if !pending {
 		out.push_str(&"</span>".repeat(open.len()));
 		out.push_str("</span>");
 	}
+
 	out
 }
 
@@ -1462,6 +1513,7 @@ fn diagram_steps(source: &str) -> Vec<(usize, String)> {
 		Shaft,
 	}
 	let mut last = Last::None;
+
 	for line in source.lines() {
 		let characters = line.chars().collect::<Vec<_>>();
 		let lead = characters
@@ -1469,12 +1521,15 @@ fn diagram_steps(source: &str) -> Vec<(usize, String)> {
 			.take_while(|c| **c == ' ' || mark(**c))
 			.count();
 		let rest = characters[lead..].iter().collect::<String>();
+
 		if !rest.chars().any(char::is_alphanumeric) {
 			if characters.iter().any(|c| mark(*c)) {
 				last = Last::None;
 			}
+
 			continue;
 		}
+
 		let drawn_lead = characters[..lead].iter().any(|c| mark(*c));
 		let branch = characters[..lead]
 			.iter()
@@ -1483,11 +1538,13 @@ fn diagram_steps(source: &str) -> Vec<(usize, String)> {
 			&& branch.is_none()
 			&& characters[..lead].iter().all(|c| *c == ' ' || *c == '│')
 			&& characters[..lead].contains(&'│');
+
 		if let Some(column) = branch.filter(|_| !rest.contains(mark)) {
 			steps.push((column / 4 + 1, words(&rest)));
 			last = Last::Step;
 		} else if shaft {
 			let label = words(&rest);
+
 			match (last, steps.last_mut()) {
 				(Last::Shaft, Some((_, text))) => {
 					text.push(' ');
@@ -1495,6 +1552,7 @@ fn diagram_steps(source: &str) -> Vec<(usize, String)> {
 				}
 				_ => steps.push((0, format!("Passes on: {label}"))),
 			}
+
 			last = Last::Shaft;
 		} else if !drawn_lead && lead > 0 && last == Last::Step {
 			let (_, text) = steps.last_mut().expect("a step came before");
@@ -1512,6 +1570,7 @@ fn diagram_steps(source: &str) -> Vec<(usize, String)> {
 					)
 				});
 			let colon = !open && label.starts_with(char::is_uppercase);
+
 			text.push_str(if colon { ": " } else { " " });
 			text.push_str(&label);
 		} else {
@@ -1528,6 +1587,7 @@ fn diagram_steps(source: &str) -> Vec<(usize, String)> {
 			last = Last::Step;
 		}
 	}
+
 	steps
 }
 
@@ -1536,14 +1596,18 @@ fn diagram_steps(source: &str) -> Vec<(usize, String)> {
 fn nested_items(items: &[(usize, String)]) -> Vec<HtmlNode> {
 	fn list(items: &[(usize, String)], at: &mut usize, depth: usize) -> Vec<HtmlNode> {
 		let mut nodes = Vec::new();
+
 		while let Some((level, text)) = items.get(*at).filter(|(level, _)| *level >= depth) {
 			*at += 1;
 			let mut item = html::li().text(text);
+
 			if items.get(*at).is_some_and(|(next, _)| next > level) {
 				item = item.child(html::ul().children(list(items, at, level + 1)));
 			}
+
 			nodes.push(item.into());
 		}
+
 		nodes
 	}
 	list(items, &mut 0, 0)
@@ -1557,14 +1621,17 @@ fn nested_items(items: &[(usize, String)]) -> Vec<HtmlNode> {
 fn file_tree(source: &str) -> Option<Vec<HtmlNode>> {
 	let rule = |c: char| matches!(c, '├' | '└' | '│' | '─');
 	let drawn = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
+
 	if source.chars().any(|c| drawn(c) && !rule(c))
 		|| !(source.contains("├──") || source.contains("└──"))
 	{
 		return None;
 	}
 	let mut items: Vec<(usize, String)> = Vec::new();
+
 	for line in source.lines().filter(|line| !line.trim().is_empty()) {
 		let characters = line.chars().collect::<Vec<_>>();
+
 		let prefix = characters
 			.iter()
 			.take_while(|c| rule(**c) || **c == ' ')
@@ -1574,6 +1641,7 @@ fn file_tree(source: &str) -> Option<Vec<HtmlNode>> {
 			.collect::<String>()
 			.replace('`', "");
 		let rest = rest.trim();
+
 		match characters[..prefix]
 			.iter()
 			.position(|c| matches!(c, '├' | '└'))
@@ -1591,26 +1659,31 @@ fn file_tree(source: &str) -> Option<Vec<HtmlNode>> {
 					let path = !part.contains(' ')
 						&& !part.starts_with('/')
 						&& (part.contains('/') || part.contains('.'));
+
 					if note.is_empty() && (index == 0 || path) {
 						names.push(part);
 					} else {
 						note.push(part);
 					}
 				}
+
 				let (names, note) = (names.join(", "), note.join(" "));
 				let text = if note.is_empty() {
 					names
 				} else {
 					format!("{names}: {note}")
 				};
+
 				items.push((branch / 4 + 1, text));
 			}
+
 			None if prefix > 0 => {
 				if let Some((_, text)) = items.last_mut() {
 					text.push_str(if text.contains(": ") { " " } else { ": " });
 					text.push_str(rest);
 				}
 			}
+
 			None => items.push((0, rest.to_owned())),
 		}
 	}
@@ -1712,16 +1785,20 @@ fn breakable(code: &str) -> Vec<HtmlNode> {
 
 	let mut nodes = Vec::new();
 	let mut run = String::new();
+
 	for (at, character) in characters.iter().enumerate() {
 		if at > 0 && !run.is_empty() && can_break(at) {
 			nodes.push(HtmlNode::text(std::mem::take(&mut run)));
 			nodes.push(HtmlElement::new("wbr").into());
 		}
+
 		run.push(*character);
 	}
+
 	if !run.is_empty() {
 		nodes.push(HtmlNode::text(run));
 	}
+
 	nodes
 }
 

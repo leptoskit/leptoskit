@@ -30,17 +30,22 @@ pub fn classify(
 		if paid(&medium) || SOCIAL_MEDIA.contains(&medium.as_str()) {
 			return "Paid Social";
 		}
+
 		return "Organic Social";
 	}
+
 	if SOCIAL_MEDIA.contains(&medium.as_str()) {
 		return "Paid Social";
 	}
+
 	if PAID_SEARCH_MEDIA.contains(&medium.as_str()) {
 		return "Paid Search";
 	}
+
 	if SOCIAL_MEDIA_UNPAID.contains(&medium.as_str()) {
 		return "Organic Social";
 	}
+
 	if SEARCH_MEDIA.contains(&medium.as_str())
 		|| SEARCH_ENGINES.contains(&source.as_str())
 		|| SEARCH_DOMAINS
@@ -49,30 +54,39 @@ pub fn classify(
 	{
 		return "Organic Search";
 	}
+
 	if medium == "affiliate" {
 		return "Affiliate";
 	}
+
 	if medium == "audio" {
 		return "Audio";
 	}
+
 	if email(&medium) {
 		return "Email";
 	}
+
 	if medium == "mobile push" || medium == "push" || medium == "notification" {
 		return "Mobile Push";
 	}
+
 	if medium == "sms" || medium == "text" {
 		return "SMS";
 	}
+
 	if medium == "video" {
 		return "Video";
 	}
+
 	if !referrer.is_empty() && referrer != own {
 		return "Referral";
 	}
+
 	if source.is_empty() && medium.is_empty() && referrer.is_empty() {
 		return "Direct";
 	}
+
 	// A visit from the site's own domain, or parameters nobody classifies.
 	if source.is_empty() && medium.is_empty() {
 		return "Direct";

@@ -394,6 +394,7 @@ impl World {
 		if self.commands.is_empty() {
 			return;
 		}
+
 		let mut commands = std::mem::take(&mut self.commands);
 		commands.apply(self);
 	}
@@ -453,9 +454,11 @@ impl World {
 	#[allow(clippy::needless_pass_by_value)]
 	pub fn trigger<E: 'static>(&mut self, event: E) {
 		let mut entries = self.observers.take_entries::<E>();
+
 		if entries.is_empty() {
 			return;
 		}
+
 		run_observer_entries(&mut entries, &event, None, self);
 		self.observers.restore_entries::<E>(entries);
 	}
@@ -465,9 +468,11 @@ impl World {
 	#[allow(clippy::needless_pass_by_value)]
 	pub fn trigger_for<E: 'static>(&mut self, entity: Entity, event: E) {
 		let mut entries = self.observers.take_entries::<E>();
+
 		if entries.is_empty() {
 			return;
 		}
+
 		run_observer_entries(&mut entries, &event, Some(entity), self);
 		self.observers.restore_entries::<E>(entries);
 	}
@@ -483,15 +488,19 @@ impl World {
 			if !self.ecs.has_component::<Transform>(existing) {
 				self.ecs.insert_component(existing, Transform::default());
 			}
+
 			if !self.ecs.has_component::<Mesh>(existing) {
 				self.ecs.insert_component(existing, Mesh::default());
 			}
+
 			existing
 		} else {
 			let entity = self.ecs.spawn((Transform::default(), Mesh::default()));
 			self.ecs.set_name(entity, name);
+
 			entity
 		};
+
 		Prop {
 			world: self,
 			entity,
@@ -616,6 +625,7 @@ impl Prop<'_> {
 		if let Some(transform) = self.world.get_component_mut::<Transform>(self.entity) {
 			transform.position = [x, y, z];
 		}
+
 		self
 	}
 
@@ -625,6 +635,7 @@ impl Prop<'_> {
 		if let Some(mesh) = self.world.get_component_mut::<Mesh>(self.entity) {
 			mesh.scale = [x, y, z];
 		}
+
 		self
 	}
 
@@ -636,9 +647,11 @@ impl Prop<'_> {
 	#[must_use]
 	pub fn color(self, hex: &str) -> Self {
 		let parsed = parse_hex(hex).unwrap_or_else(|| panic!("invalid colour `{hex}`"));
+
 		if let Some(mesh) = self.world.get_component_mut::<Mesh>(self.entity) {
 			mesh.color = parsed;
 		}
+
 		self
 	}
 }
@@ -647,6 +660,7 @@ impl Prop<'_> {
 pub fn parse_hex(value: &str) -> Option<[u8; 4]> {
 	let digits = value.strip_prefix('#')?;
 	let packed = u32::from_str_radix(digits, 16).ok()?;
+
 	match digits.len() {
 		6 => Some([(packed >> 16) as u8, (packed >> 8) as u8, packed as u8, 255]),
 		8 => Some([
@@ -679,6 +693,7 @@ mod tests {
 		let mut count = 0;
 		world.for_each_body(|_, _| count += 1);
 		assert_eq!(count, 1);
+
 		world.position_mut("lantern").unwrap()[0] = 5.0;
 		assert_eq!(world.position("missing"), None);
 		assert!(world.position_mut("missing").is_none());
@@ -691,6 +706,7 @@ mod tests {
 		assert_eq!(world.text("label"), Some("hi"));
 		assert_eq!(world.flag("paused"), Some(true));
 		assert_eq!(world.number("label"), None);
+
 		assert_eq!(world.text("x"), None);
 		assert_eq!(world.flag("x"), None);
 		assert_eq!(world.numbers(), vec![("x".to_owned(), 6.0)]);

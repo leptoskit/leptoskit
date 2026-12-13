@@ -66,9 +66,11 @@ pub(crate) async fn upsert(
 	contexts: &HashMap<i64, &ContextRow>,
 ) -> Result<(), String> {
 	let visits = visit_rows(rows, person_ids);
+
 	if visits.is_empty() {
 		return Ok(());
 	}
+
 	write(tx, dialect, &visits, contexts).await
 }
 
@@ -76,6 +78,7 @@ pub(crate) async fn upsert(
 /// batch does before its sessions' rows are written.
 fn visit_rows(rows: &[&Row], person_ids: &[Option<Uuid>]) -> Vec<(Uuid, Visit)> {
 	let mut visits: Vec<(Uuid, Visit)> = Vec::new();
+
 	for (row, person) in rows.iter().zip(person_ids) {
 		let Some(session_id) = row.session_id else {
 			continue;
@@ -100,33 +103,41 @@ fn visit_rows(rows: &[&Row], person_ids: &[Option<Uuid>]) -> Vec<(Uuid, Visit)> 
 			));
 			&mut visits.last_mut().expect("just pushed").1
 		};
+
 		if when < visit.first {
 			visit.first = when;
 		}
+
 		if when >= visit.last {
 			visit.last = when;
 			visit.distinct_id.clone_from(&row.distinct_id);
+
 			if person.is_some() {
 				visit.person_id = *person;
 			}
 		} else if visit.person_id.is_none() {
 			visit.person_id = *person;
 		}
+
 		visit.events += 1;
+
 		if row.name == "$pageview" {
 			visit.pageviews += 1;
 		}
+
 		if let Some(page) = page {
 			match &visit.entry {
 				Some(entry) if entry.timestamp <= page.timestamp => {}
 				_ => visit.entry = Some(page.clone()),
 			}
+
 			match &visit.exit {
 				Some(exit) if exit.timestamp > page.timestamp => {}
 				_ => visit.exit = Some(page),
 			}
 		}
 	}
+
 	visits
 }
 
@@ -168,6 +179,7 @@ async fn write(
 			"os",
 		],
 	);
+
 	for (id, visit) in visits {
 		let (entry_url, entry_pathname) = visit
 			.entry
@@ -187,6 +199,7 @@ async fn write(
 		let utm_medium = page.map_or(String::new(), |page| page.utm_medium.clone());
 		let utm_campaign = page.map_or(String::new(), |page| page.utm_campaign.clone());
 		let own = host_of(&entry_url);
+
 		let channel = classify(&utm_source, &utm_medium, &referrer_domain, &own);
 		let (device_type, browser, os) = page
 			.map_or((String::new(), String::new(), String::new()), |page| {
@@ -239,6 +252,7 @@ async fn write(
 				 excluded.\"first_timestamp\"))) * 86400000 AS INTEGER)",
 		),
 	};
+
 	let duration = duration
 		.replace("{greatest}", greatest)
 		.replace("{least}", least);
@@ -286,6 +300,7 @@ fn page_of(row: &Row) -> Option<Page> {
 	if !PAGE_EVENTS.contains(&row.name.as_str()) {
 		return None;
 	}
+
 	let properties: Json = serde_json::from_str(&row.properties).ok()?;
 	let text = |name: &str| {
 		properties

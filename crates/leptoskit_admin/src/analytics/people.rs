@@ -70,6 +70,7 @@ pub(crate) async fn list(cx: &Context<'_>) -> Shown {
 	let now = chrono::Utc::now();
 	let path = format!("{BASE}/analytics/people");
 	let filter = property.zip(value);
+
 	let people = cx
 		.connection
 		.persons(
@@ -80,10 +81,12 @@ pub(crate) async fn list(cx: &Context<'_>) -> Shown {
 			offset,
 		)
 		.await;
+
 	let people = match people {
 		Ok(people) => people,
 		Err(failure) => return super::unreachable("People", Section::People, &failure).into(),
 	};
+
 	let more = people.len() > PAGE as usize;
 	let page_at = |offset: u32| {
 		params::href(
@@ -134,12 +137,14 @@ fn session_line(session: &leptoskit_analytics::service::read::SessionView) -> St
 			session.channel.clone()
 		},
 	];
+
 	let device = match (session.browser.is_empty(), session.os.is_empty()) {
 		(false, false) => Some(format!("{} on {}", session.browser, session.os)),
 		(false, true) => Some(session.browser.clone()),
 		(true, false) => Some(session.os.clone()),
 		(true, true) => None,
 	};
+
 	parts.extend(device);
 
 	if session.is_bounce {
@@ -157,6 +162,7 @@ pub(crate) async fn person(cx: &Context<'_>, id: Uuid) -> Option<Shown> {
 		cx.connection.person_events(id, 50),
 		cx.connection.person_sessions(id, 20),
 	);
+
 	let person = match person {
 		Ok(Some(person)) => person,
 		Ok(None) => return None,
@@ -164,6 +170,7 @@ pub(crate) async fn person(cx: &Context<'_>, id: Uuid) -> Option<Shown> {
 			return Some(super::unreachable("Person", Section::People, &failure).into());
 		}
 	};
+
 	let now = chrono::Utc::now();
 	let name = format::person_name(&person.person);
 	let properties = person

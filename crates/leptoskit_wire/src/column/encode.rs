@@ -30,9 +30,11 @@ fn should_columnar(elem: &Column, len: usize) -> bool {
 	if len < 2 {
 		return false;
 	}
+
 	if matches!(elem, Column::U8(_) | Column::I8(_)) {
 		return true;
 	}
+
 	len >= COLUMNAR_THRESHOLD
 }
 
@@ -126,6 +128,7 @@ pub fn encode_row(out: &mut Vec<u8>, col: &Column, cur: &mut ColCursor) {
 				encode_column(out, elem, ecur, len);
 			} else {
 				write_uvarint(out, (len as u64) << 1);
+
 				for _ in 0..len {
 					encode_row(out, elem, ecur);
 				}
@@ -166,6 +169,7 @@ pub fn encode_row(out: &mut Vec<u8>, col: &Column, cur: &mut ColCursor) {
 				encode_column(out, values, vcur, len);
 			} else {
 				write_uvarint(out, (len as u64) << 1);
+
 				for _ in 0..len {
 					encode_row(out, keys, kcur);
 					encode_row(out, values, vcur);
@@ -203,6 +207,7 @@ fn encode_enum_row(
 ) {
 	write_uvarint(out, slot as u64);
 	let var = &e.variants[slot];
+
 	match (&var.payload, &mut variants[slot]) {
 		(VariantPayloadCol::Newtype(c), VariantCursor::Newtype(icur)) => {
 			encode_row(out, c, icur);
@@ -233,10 +238,12 @@ fn encode_enum_row(
 fn encode_struct_row(out: &mut Vec<u8>, s: &StructCol, row_idx: usize, fcurs: &mut [ColCursor]) {
 	// Count total flag bits without allocating.
 	let mut bit_count = 0usize;
+
 	for field in &s.fields {
 		if field.present.is_some() {
 			bit_count += 1;
 		}
+
 		if matches!(field.col, Column::Bool(_) | Column::Option { .. }) {
 			bit_count += 1;
 		}
@@ -251,13 +258,17 @@ fn encode_struct_row(out: &mut Vec<u8>, s: &StructCol, row_idx: usize, fcurs: &m
 			if val {
 				out[start + (bit_idx >> 3)] |= 1u8 << (bit_idx & 7);
 			}
+
 			bit_idx += 1;
 		};
+
 		for (field, fcur) in s.fields.iter().zip(fcurs.iter()) {
 			let is_present = field.present.as_ref().is_none_or(|p| p[row_idx]);
+
 			if field.present.is_some() {
 				push_bit(is_present);
 			}
+
 			match (&field.col, fcur) {
 				(Column::Bool(v), ColCursor::Leaf(pos)) => {
 					push_bit(is_present && v[*pos]);
@@ -273,9 +284,11 @@ fn encode_struct_row(out: &mut Vec<u8>, s: &StructCol, row_idx: usize, fcurs: &m
 	// Write non-absorbed field payloads and advance cursors.
 	for (field, fcur) in s.fields.iter().zip(fcurs.iter_mut()) {
 		let is_present = field.present.as_ref().is_none_or(|p| p[row_idx]);
+
 		if !is_present {
 			continue;
 		}
+
 		match (&field.col, fcur) {
 			(Column::Bool(_), ColCursor::Leaf(pos)) => {
 				*pos += 1;
@@ -298,6 +311,7 @@ pub fn encode_column(out: &mut Vec<u8>, col: &Column, cur: &mut ColCursor, count
 	if count == 0 {
 		return;
 	}
+
 	match (col, cur) {
 		(Column::Empty | Column::Unit(_), ColCursor::Leaf(pos)) => {
 			*pos += count;
@@ -352,6 +366,7 @@ pub fn encode_column(out: &mut Vec<u8>, col: &Column, cur: &mut ColCursor, count
 			for &idx in &indices[*pos..*pos + count] {
 				arena.push(dict.get(idx as usize));
 			}
+
 			encode_str_col(out, &arena, 0, count);
 			*pos += count;
 		}
@@ -427,6 +442,7 @@ pub fn encode_column(out: &mut Vec<u8>, col: &Column, cur: &mut ColCursor, count
 			for item in &v[*pos..*pos + count] {
 				item.encode(&mut payload);
 			}
+
 			out.push(0); // codec = 0 (raw dyn)
 			write_uvarint(out, payload.len() as u64);
 			out.extend_from_slice(&payload);
@@ -446,10 +462,12 @@ fn encode_enum_column(
 	let slot_slice = &e.slots[*pos..*pos + count];
 	encode_u64_col(out, slot_slice);
 	let mut counts = alloc::vec![0usize; e.variants.len()];
+
 	for &slot in slot_slice {
 		counts[slot as usize] += 1;
 	}
 	*pos += count;
+
 	for ((var, vcur), &vcnt) in e
 		.variants
 		.iter()
@@ -459,6 +477,7 @@ fn encode_enum_column(
 		if vcnt == 0 {
 			continue;
 		}
+
 		match (&var.payload, vcur) {
 			(VariantPayloadCol::Newtype(c), VariantCursor::Newtype(icur)) => {
 				encode_column(out, c, icur, vcnt);
@@ -493,6 +512,7 @@ fn encode_struct_column(
 	count: usize,
 ) {
 	write_uvarint(out, s.fields.len() as u64);
+
 	for (field, fcur) in s.fields.iter().zip(fcurs.iter_mut()) {
 		crate::varint::write_len_prefixed(out, |buf| {
 			if let Some(pres) = &field.present {

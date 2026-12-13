@@ -165,6 +165,7 @@ impl From<AuthError> for Problem {
 			AuthError::Db(error) if error.is_conflict() => {
 				Problem::uniqueness("a user with this userName already exists")
 			}
+
 			AuthError::AddressNotAllowed(_) | AuthError::OrganizationRefused(_) => {
 				Problem::invalid_value(error.to_string())
 			}
@@ -470,6 +471,7 @@ impl Auth {
 			)
 		};
 		let header = authorization.map(str::trim).unwrap_or_default();
+
 		let token = match header.split_once(' ') {
 			Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => token.trim(),
 			_ => header,
@@ -518,6 +520,7 @@ impl Directory<'_> {
 				.collect::<Result<Vec<_>, _>>()?,
 			None => Vec::new(),
 		};
+
 		let start = number(query, "startIndex")?.unwrap_or(1).max(1);
 		let count = number(query, "count")?.unwrap_or(PAGE).min(MAX_PAGE);
 		let matching = || {
@@ -539,6 +542,7 @@ impl Directory<'_> {
 				.all(db)
 				.await?
 		};
+
 		let resources: Vec<Value> = users.iter().map(|user| self.render(user)).collect();
 		Ok(ok(&list(&resources, total, start)))
 	}
@@ -562,6 +566,7 @@ impl Directory<'_> {
 			} else {
 				None
 			};
+
 			let user = NewScimUser {
 				directory_id: self.row.id,
 				user_name: fields.user_name.clone(),
@@ -577,6 +582,7 @@ impl Directory<'_> {
 			Ok(user)
 		}
 		.await;
+
 		let user = finish_scim(tx, result).await?;
 
 		Ok(ScimResponse {
@@ -624,6 +630,7 @@ impl Directory<'_> {
 				}
 				_ => (user.account_id, user.email.clone()),
 			};
+
 			ScimUser::update()
 				.filter(|row| row.id.eq(user.id))
 				.set(|row| row.user_name, fields.user_name.clone())
@@ -732,10 +739,12 @@ impl Directory<'_> {
 					fields.user_name
 				))
 			})?;
+
 		let account = match linked {
 			Some(account) => account,
 			None => self.account_for(tx, &email, fields).await?,
 		};
+
 		let row = Account::get(tx, account).await?;
 
 		if row.disabled_at.is_some() && row.disabled_reason.as_deref() == Some(DEPROVISIONED) {
@@ -918,11 +927,13 @@ fn route<'a>(method: &str, path: &'a str) -> Result<Route<'a>, Problem> {
 	];
 	let nothing = || Problem::not_found("there's nothing here");
 	let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+
 	let (endpoint, id) = match segments.as_slice() {
 		[endpoint] => (*endpoint, None),
 		[endpoint, id] => (*endpoint, Some(*id)),
 		_ => return Err(nothing()),
 	};
+
 	let endpoint = ENDPOINTS
 		.into_iter()
 		.find(|known| known.eq_ignore_ascii_case(endpoint))
@@ -1346,6 +1357,7 @@ mod tests {
 		assert_eq!(route("POST", "/Groups").unwrap_err().status, 501);
 		assert_eq!(route("PATCH", "/Groups/1").unwrap_err().status, 501);
 		assert_eq!(route("GET", "/Groups/1").unwrap_err().status, 404);
+
 		assert_eq!(route("DELETE", "/Users").unwrap_err().status, 405);
 		assert_eq!(route("GET", "/Users/1/2").unwrap_err().status, 404);
 		assert_eq!(route("GET", "/Bulk").unwrap_err().status, 404);
@@ -1412,6 +1424,7 @@ mod tests {
 		let all = described(schemas(base), None).unwrap();
 		assert_eq!(all["totalResults"], json!(3));
 		let user = described(schemas(base), Some(USER_SCHEMA)).unwrap();
+
 		assert_eq!(user["attributes"][0]["name"], json!("userName"));
 		assert_eq!(user["attributes"][0]["uniqueness"], json!("server"));
 		assert!(described(schemas(base), Some("urn:nothing")).is_err());

@@ -453,10 +453,12 @@ impl From<ComboBox> for Element {
 		});
 
 		let input = input.unwrap_or_else(TextInput);
+
 		let input = match &field {
 			Some(field) => field.wire(input),
 			None => input,
 		};
+
 		let input = input
 			.id(id.clone())
 			.role(Role::ComboBox)
@@ -466,10 +468,12 @@ impl From<ComboBox> for Element {
 			.aria_attr("aria-autocomplete", "list")
 			.autocomplete("off")
 			.focus_on(focus);
+
 		let input = match active {
 			Some(active) => input.aria_attr("aria-activedescendant", option_id(active)),
 			None => input,
 		};
+
 		let input = {
 			let (typed, keyed) = (Arc::clone(&emit), Arc::clone(&emit));
 			let model = Arc::clone(&model);
@@ -494,6 +498,7 @@ impl From<ComboBox> for Element {
 		} else {
 			None
 		};
+
 		let classes = (option_class.as_deref(), active_class.as_deref());
 		let shown = options
 			.into_iter()
@@ -519,6 +524,7 @@ impl From<ComboBox> for Element {
 			})
 			.collect::<Vec<_>>();
 		let list = View().id(list_id).role(Role::ListBox);
+
 		let list = match &field {
 			Some(_) => list.aria_labelled_by([format!("{id}-label")]),
 			None => list,
@@ -541,6 +547,7 @@ impl From<ComboBox> for Element {
 			.on_dismiss(dismiss)
 			.child(list)
 			.children(status.map(|text| Status(text).id(format!("{id}-status"))));
+
 		let popover = match list_class {
 			Some(class) => popover.class(class),
 			None => popover,
@@ -579,14 +586,17 @@ fn option_element(
 		// the active one.
 		.tab_index(-1)
 		.child(content);
+
 	let element = match detail {
 		Some(detail) => element.aria_description(detail),
 		None => element,
 	};
+
 	let element = match option_class {
 		Some(class) => element.class(class),
 		None => element,
 	};
+
 	let element = match (active, active_class) {
 		(true, Some(class)) => element.aria_selected(true).class(class),
 		(true, None) => element.aria_selected(true),
@@ -741,6 +751,7 @@ impl Model {
 			.active
 			.filter(|_| self.state.open)
 			.and_then(|active| shown.iter().position(|index| *index == active));
+
 		let active = match (at, forward) {
 			(Some(at), true) => shown.get((at + 1) % shown.len()),
 			(Some(at), false) => shown.get((at + shown.len() - 1) % shown.len()),

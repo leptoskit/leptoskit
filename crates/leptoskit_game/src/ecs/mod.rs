@@ -14,6 +14,7 @@ pub mod column;
 pub mod commands;
 pub mod component;
 pub mod entity;
+
 pub mod events;
 pub mod hash;
 pub mod query;
@@ -119,20 +120,25 @@ impl EcsStore {
 	#[inline]
 	fn resolve_bundle<B: Bundle>(&mut self) -> CachedBundle {
 		let key = std::any::TypeId::of::<B>();
+
 		if let Some(&cached) = self.bundle_cache.get(&key) {
 			return cached;
 		}
+
 		let mut raw_ids = Vec::new();
 		B::register_ids(&mut self.registry, &mut raw_ids);
 		let sorted = canonicalize_bundle_ids(&raw_ids);
 		let arch_id = self.archetypes.get_or_create(&sorted, &self.registry);
 		let arch = self.archetypes.get(arch_id);
+
 		let mut cols = [0_usize; MAX_BUNDLE_COLS];
+
 		for (idx, &comp_id) in raw_ids.iter().enumerate() {
 			cols[idx] = arch
 				.column_index(comp_id)
 				.expect("bundle component missing from target archetype");
 		}
+
 		let cached = CachedBundle {
 			archetype: arch_id,
 			cols,
@@ -167,9 +173,11 @@ impl EcsStore {
 		let arch = self.archetypes.get_mut(cached.archetype);
 		let start_row = arch.len();
 		let count = B::push_batch(iter, arch, &cached.cols[..cached.len], tick);
+
 		if count == 0 {
 			return Vec::new();
 		}
+
 		let mut spawned = Vec::with_capacity(count);
 		self.entities.alloc_batch(
 			cached.archetype,
@@ -189,9 +197,11 @@ impl EcsStore {
 		let arch = self.archetypes.get_mut(cached.archetype);
 		let start_row = arch.len();
 		let count = B::push_batch(iter, arch, &cached.cols[..cached.len], tick);
+
 		if count == 0 {
 			return 0;
 		}
+
 		self.entities.alloc_batch(
 			cached.archetype,
 			u32::try_from(start_row).expect("archetype row count exceeded u32::MAX"),
@@ -206,25 +216,31 @@ impl EcsStore {
 		let Some(loc) = self.entities.free(entity) else {
 			return false;
 		};
+
 		if let Some(name) = self.entity_to_name.remove(&entity) {
 			self.name_to_entity.remove(&name);
 		}
+
 		if let Some(groups) = self.entity_groups.remove(&entity) {
 			for group in groups {
 				if let Some(members) = self.groups.get_mut(&group) {
 					if let Some(pos) = members.iter().position(|&e| e == entity) {
 						let _ = members.swap_remove(pos);
 					}
+
 					if members.is_empty() {
 						self.groups.remove(&group);
 					}
 				}
 			}
 		}
+
 		let arch = self.archetypes.get_mut(loc.archetype);
+
 		if let Some(moved) = arch.swap_remove_drop(loc.row as usize) {
 			self.entities.set_location(moved, loc);
 		}
+
 		true
 	}
 
@@ -233,10 +249,13 @@ impl EcsStore {
 		if !self.entities.is_alive(entity) {
 			return false;
 		}
+
 		let name = name.into();
+
 		if let Some(old_name) = self.entity_to_name.insert(entity, name.clone()) {
 			self.name_to_entity.remove(&old_name);
 		}
+
 		if let Some(previous_owner) = self.name_to_entity.insert(name, entity)
 			&& previous_owner != entity
 		{
@@ -262,11 +281,14 @@ impl EcsStore {
 		if !self.entities.is_alive(entity) {
 			return;
 		}
+
 		let group = group.into();
 		let entry = self.entity_groups.entry(entity).or_default();
+
 		if entry.iter().any(|g| g == &group) {
 			return;
 		}
+
 		entry.push(group.clone());
 		self.groups.entry(group).or_default().push(entity);
 	}
@@ -278,10 +300,12 @@ impl EcsStore {
 		{
 			let _ = list.swap_remove(pos);
 		}
+
 		if let Some(members) = self.groups.get_mut(group) {
 			if let Some(pos) = members.iter().position(|&e| e == entity) {
 				let _ = members.swap_remove(pos);
 			}
+
 			if members.is_empty() {
 				self.groups.remove(group);
 			}
@@ -308,6 +332,7 @@ impl EcsStore {
 			let arch = self.archetypes.get_mut(loc.archetype);
 			let col = downcast_col_mut::<T>(arch.columns[col_idx].as_mut());
 			let _ = col.set(loc.row as usize, component, tick);
+
 			return true;
 		}
 
@@ -325,11 +350,13 @@ impl EcsStore {
 		for &(src_col, dst_col) in &edge.column_map {
 			src.columns[src_col].move_row_to(loc.row as usize, dst.columns[dst_col].as_mut());
 		}
+
 		downcast_col_mut::<T>(dst.columns[edge.added_col].as_mut()).push(component, tick);
 
 		if let Some(moved) = swapped {
 			self.entities.set_location(moved, loc);
 		}
+
 		self.entities.set_location(
 			entity,
 			EntityLocation {
@@ -353,18 +380,21 @@ impl EcsStore {
 		let target = edge.target;
 		let new_row = u32::try_from(dst.len()).expect("archetype row count exceeded u32::MAX");
 		let _ = src.entities.swap_remove(loc.row as usize);
+
 		let swapped = src.entities.get(loc.row as usize).copied();
 		dst.entities.push(entity);
 
 		for &(src_col, dst_col) in &edge.column_map {
 			src.columns[src_col].move_row_to(loc.row as usize, dst.columns[dst_col].as_mut());
 		}
+
 		let (removed, _) = downcast_col_mut::<T>(src.columns[edge.removed_col].as_mut())
 			.swap_remove(loc.row as usize);
 
 		if let Some(moved) = swapped {
 			self.entities.set_location(moved, loc);
 		}
+
 		self.entities.set_location(
 			entity,
 			EntityLocation {
@@ -421,9 +451,11 @@ impl EcsStore {
 		let mut masks = FilterMasks::default();
 		let state = Q::init(&self.registry, &mut masks);
 		let filter_state = F::init(&self.registry, &mut masks);
+
 		if masks.missing_required_type {
 			return;
 		}
+
 		for arch in self.archetypes.as_slice() {
 			if !arch.is_empty() && masks.matches(arch) {
 				Q::visit_archetype::<F>(state, filter_state, arch, since_tick, &mut f);
@@ -440,10 +472,13 @@ impl EcsStore {
 		let mut masks = FilterMasks::default();
 		let state = Q::init(&self.registry, &mut masks);
 		let filter_state = F::init(&self.registry, &mut masks);
+
 		if masks.missing_required_type {
 			return;
 		}
+
 		let change_tick = self.change_tick;
+
 		for arch in self.archetypes.as_mut_slice() {
 			if !arch.is_empty() && masks.matches(arch) {
 				Q::visit_archetype_mut::<F>(
@@ -470,8 +505,10 @@ impl EcsStore {
 		let state = Q::init(&self.registry, &mut masks);
 		let filter_state = F::init(&self.registry, &mut masks);
 		plan.refresh(&self.archetypes, || masks);
+
 		for &arch_id in plan.archetypes() {
 			let arch = self.archetypes.get(arch_id);
+
 			if !arch.is_empty() {
 				Q::visit_archetype::<F>(state, filter_state, arch, since_tick, &mut f);
 			}
@@ -490,8 +527,10 @@ impl EcsStore {
 		let filter_state = F::init(&self.registry, &mut masks);
 		plan.refresh(&self.archetypes, || masks);
 		let change_tick = self.change_tick;
+
 		for &arch_id in plan.archetypes() {
 			let arch = self.archetypes.get_mut(arch_id);
+
 			if !arch.is_empty() {
 				Q::visit_archetype_mut::<F>(
 					state,
@@ -518,10 +557,12 @@ impl EcsStore {
 			return;
 		};
 		let tick = self.change_tick;
+
 		for arch in self.archetypes.as_mut_slice() {
 			if arch.is_empty() {
 				continue;
 			}
+
 			let (Some(ca), Some(cb)) = (arch.column_index(id_a), arch.column_index(id_b)) else {
 				continue;
 			};
@@ -550,10 +591,12 @@ impl EcsStore {
 				return;
 			};
 			let tick = self.change_tick;
+
 			for arch in self.archetypes.as_mut_slice() {
 				if arch.is_empty() {
 					continue;
 				}
+
 				let (Some(ca), Some(cb)) = (arch.column_index(id_a), arch.column_index(id_b))
 				else {
 					continue;
@@ -564,6 +607,7 @@ impl EcsStore {
 					.expect("chunk query cannot alias identical component types");
 				let sa = downcast_col_mut::<A>(col_a.as_mut()).as_mut_slice_unchecked_ticks(tick);
 				let sb = downcast_col::<B>(col_b.as_ref()).as_slice();
+
 				if sa.len() < PAR_CHUNK_SIZE * 2 {
 					f(sa, sb);
 				} else {
@@ -603,10 +647,12 @@ impl EcsStore {
 			return Vec::new();
 		};
 		let mut out = Vec::new();
+
 		for (arch_idx, arch) in self.archetypes.as_mut_slice().iter_mut().enumerate() {
 			if arch.is_empty() {
 				continue;
 			}
+
 			if let Some(col_idx) = arch.column_index(comp_id) {
 				let col =
 					std::mem::replace(&mut arch.columns[col_idx], Box::new(column::EmptyColumn));
@@ -617,12 +663,14 @@ impl EcsStore {
 				});
 			}
 		}
+
 		out
 	}
 
 	/// Restores previously extracted columns back into their exact archetype slots.
 	pub(crate) fn restore_columns(&mut self, extracted: Vec<ExtractedColumn>) {
 		let slice = self.archetypes.as_mut_slice();
+
 		for item in extracted {
 			slice[item.arch_idx].columns[item.col_idx] = item.column;
 		}

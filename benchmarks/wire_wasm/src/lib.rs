@@ -120,6 +120,7 @@ mod wasm_alloc {
 				self.heap_pos = cur;
 				self.heap_end = cur;
 			}
+
 			let mask = align - 1;
 			let Some(start) = self.heap_pos.checked_add(mask).map(|v| v & !mask) else {
 				return ptr::null_mut();
@@ -127,13 +128,17 @@ mod wasm_alloc {
 			let Some(end) = start.checked_add(size) else {
 				return ptr::null_mut();
 			};
+
 			if end > self.heap_end {
 				let pages = (end - self.heap_end).div_ceil(PAGE_SIZE);
+
 				if wasm32::memory_grow(0, pages) == usize::MAX {
 					return ptr::null_mut();
 				}
+
 				self.heap_end = wasm32::memory_size(0) * PAGE_SIZE;
 			}
+
 			self.heap_pos = end;
 			start as *mut u8
 		}
@@ -143,16 +148,21 @@ mod wasm_alloc {
 	unsafe impl GlobalAlloc for WasmAlloc {
 		unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
 			let st = unsafe { &mut *self.0.get() };
+
 			if layout.align() <= 16
 				&& let Some((idx, block)) = bucket_for(layout.size())
 			{
 				let head = st.free[idx];
+
 				if !head.is_null() {
 					st.free[idx] = unsafe { ptr::read(head.cast::<*mut u8>()) };
+
 					return head;
 				}
+
 				return unsafe { st.bump(block, 16) };
 			}
+
 			unsafe { st.bump(layout.size().max(16), layout.align().max(16)) }
 		}
 
@@ -160,6 +170,7 @@ mod wasm_alloc {
 			if ptr.is_null() || layout.align() > 16 {
 				return;
 			}
+
 			if let Some((idx, _)) = bucket_for(layout.size()) {
 				let st = unsafe { &mut *self.0.get() };
 				unsafe { ptr::write(ptr.cast::<*mut u8>(), st.free[idx]) };
@@ -179,12 +190,14 @@ mod wasm_alloc {
 				return ptr::null_mut();
 			};
 			let dst = unsafe { self.alloc(new_layout) };
+
 			if !dst.is_null() {
 				unsafe {
 					ptr::copy_nonoverlapping(ptr, dst, layout.size().min(new_size));
 					self.dealloc(ptr, layout);
 				}
 			}
+
 			dst
 		}
 	}
@@ -197,6 +210,7 @@ pub extern "C" fn lkw_alloc(len: usize) -> *mut u8 {
 	if len == 0 {
 		return ptr::null_mut();
 	}
+
 	let Ok(layout) = Layout::from_size_align(len, 1) else {
 		return ptr::null_mut();
 	};
@@ -213,6 +227,7 @@ pub unsafe extern "C" fn lkw_dealloc(ptr: *mut u8, len: usize) {
 	if ptr.is_null() || len == 0 {
 		return;
 	}
+
 	if let Ok(layout) = Layout::from_size_align(len, 1) {
 		// SAFETY: caller guarantees `(ptr, len)` came from `lkw_alloc`.
 		unsafe { dealloc(ptr, layout) };
@@ -227,14 +242,19 @@ pub extern "C" fn lkw_last_len() -> usize {
 fn export_bytes(bytes: Vec<u8>) -> *mut u8 {
 	let len = bytes.len();
 	LAST_LEN.store(len, Ordering::Relaxed);
+
 	if len == 0 {
 		return ptr::null_mut();
 	}
+
 	let ptr = lkw_alloc(len);
+
 	if ptr.is_null() {
 		LAST_LEN.store(0, Ordering::Relaxed);
+
 		return ptr::null_mut();
 	}
+
 	// SAFETY: freshly allocated buffer of `len` bytes.
 	unsafe {
 		ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, len);
@@ -250,14 +270,17 @@ fn export_bytes(bytes: Vec<u8>) -> *mut u8 {
 pub unsafe extern "C" fn lkw_wire_to_json(ptr: *const u8, len: usize) -> *mut u8 {
 	if ptr.is_null() && len > 0 {
 		LAST_LEN.store(0, Ordering::Relaxed);
+
 		return ptr::null_mut();
 	}
+
 	// SAFETY: caller passed valid linear-memory slice `(ptr, len)`.
 	let input = if len == 0 {
 		&[]
 	} else {
 		unsafe { slice::from_raw_parts(ptr, len) }
 	};
+
 	match wire_to_json(input) {
 		Ok(out) => export_bytes(out),
 		Err(_) => {
@@ -276,14 +299,17 @@ pub unsafe extern "C" fn lkw_wire_to_json(ptr: *const u8, len: usize) -> *mut u8
 pub unsafe extern "C" fn lkw_json_to_wire(ptr: *const u8, len: usize, compression: u32) -> *mut u8 {
 	if ptr.is_null() && len > 0 {
 		LAST_LEN.store(0, Ordering::Relaxed);
+
 		return ptr::null_mut();
 	}
+
 	// SAFETY: caller passed valid linear-memory slice `(ptr, len)`.
 	let input = if len == 0 {
 		&[]
 	} else {
 		unsafe { slice::from_raw_parts(ptr, len) }
 	};
+
 	match json_to_wire(input, compression) {
 		Ok(wire) => export_bytes(wire),
 		Err(()) => {
@@ -302,20 +328,27 @@ fn wire_to_json(bytes: &[u8]) -> Result<Vec<u8>> {
 	Limits::check("max_frame_bytes", bytes.len(), limits.max_frame_bytes)?;
 	let mut cur = Cursor::new(bytes);
 	let magic = cur.read_u8()?;
+
 	if magic != MAGIC {
 		return Err(Error::InvalidMagic(magic));
 	}
+
 	let flags = cur.read_u8()?;
+
 	if (flags & 0xC0) != 0 || (flags & 0x03) != VERSION {
 		return Err(Error::UnsupportedVersion(flags));
 	}
+
 	if (flags & 0x04) == 0 {
 		return Err(Error::MissingExternalSchema);
 	}
+
 	if (flags & 0x20) != 0 {
 		let _ = cur.read_u64_le()?;
 	}
+
 	let owned_body: Vec<u8>;
+
 	let body: &[u8] = match flags & 0x18 {
 		0x00 => cur.rest(),
 		0x08 => {
@@ -391,6 +424,7 @@ impl JsonCol {
 			Self::Flat(a) => out.extend_from_slice(a.get(i)),
 			Self::Const(b) => out.extend_from_slice(b),
 			Self::Dict { dict, indices } => out.extend_from_slice(dict.get(indices[i] as usize)),
+
 			Self::Bool(v) => out.extend_from_slice(if v[i] { b"true" } else { b"false" }),
 			Self::U8(v) => write_u64_dec(out, u64::from(v[i])),
 			Self::I8(v) => write_i64_dec(out, i64::from(v[i] as i8)),
@@ -412,6 +446,7 @@ fn decode_row_json(
 	out: &mut Vec<u8>,
 ) -> Result<()> {
 	Limits::check("max_depth", depth, limits.max_depth)?;
+
 	match table.resolve(ty)? {
 		ResolvedType::Unit => out.extend_from_slice(b"null"),
 		ResolvedType::Bool => {
@@ -441,6 +476,7 @@ fn decode_row_json(
 			let dv = DynValue::decode(cur, limits, depth + 1)?;
 			write_dyn_json(&dv, out);
 		}
+
 		ResolvedType::Compound(def) => match def {
 			TypeDef::FixedBytes(w) => write_byte_array_json(out, cur.read_slice(*w as usize)?),
 			TypeDef::Option(inner) => {
@@ -457,6 +493,7 @@ fn decode_row_json(
 					let is_col = (header & 1) != 0;
 					let len = usize::try_from(header >> 1).map_err(|_| Error::InvalidVarint)?;
 					Limits::check("max_elements", len, limits.max_elements)?;
+
 					if is_col
 						&& let ResolvedType::Compound(TypeDef::Struct(fields)) =
 							table.resolve(*elem_ty)?
@@ -465,10 +502,12 @@ fn decode_row_json(
 						decode_struct_col_direct(table, fields, cur, len, limits, depth + 1, out)?;
 					} else if is_col {
 						let col = decode_col_json(table, *elem_ty, cur, len, limits, depth + 1)?;
+
 						for i in 0..len {
 							if i > 0 {
 								out.push(b',');
 							}
+
 							col.write_item(i, out);
 						}
 					} else {
@@ -476,10 +515,12 @@ fn decode_row_json(
 							if i > 0 {
 								out.push(b',');
 							}
+
 							decode_row_json(table, *elem_ty, cur, limits, depth + 1, out)?;
 						}
 					}
 				}
+
 				out.push(b']');
 			}
 			TypeDef::FixedArray { elem, len } => {
@@ -487,18 +528,22 @@ fn decode_row_json(
 				out.push(b'[');
 				if *elem == builtin::U8 {
 					let slice = cur.read_slice(k)?;
+
 					for (i, &b) in slice.iter().enumerate() {
 						if i > 0 {
 							out.push(b',');
 						}
+
 						write_u64_dec(out, u64::from(b));
 					}
 				} else if *elem == builtin::I8 {
 					let slice = cur.read_slice(k)?;
+
 					for (i, &b) in slice.iter().enumerate() {
 						if i > 0 {
 							out.push(b',');
 						}
+
 						write_i64_dec(out, i64::from(b as i8));
 					}
 				} else {
@@ -506,9 +551,11 @@ fn decode_row_json(
 						if i > 0 {
 							out.push(b',');
 						}
+
 						decode_row_json(table, *elem, cur, limits, depth + 1, out)?;
 					}
 				}
+
 				out.push(b']');
 			}
 			TypeDef::Tuple(elems) => {
@@ -517,8 +564,10 @@ fn decode_row_json(
 					if i > 0 {
 						out.push(b',');
 					}
+
 					decode_row_json(table, ety, cur, limits, depth + 1, out)?;
 				}
+
 				out.push(b']');
 			}
 			TypeDef::Map { key, value } => {
@@ -528,13 +577,16 @@ fn decode_row_json(
 					let is_col = (header & 1) != 0;
 					let len = usize::try_from(header >> 1).map_err(|_| Error::InvalidVarint)?;
 					Limits::check("max_elements", len, limits.max_elements)?;
+
 					if is_col {
 						let ks = decode_col_json(table, *key, cur, len, limits, depth + 1)?;
 						let vs = decode_col_json(table, *value, cur, len, limits, depth + 1)?;
+
 						for i in 0..len {
 							if i > 0 {
 								out.push(b',');
 							}
+
 							ks.write_item(i, out);
 							out.push(b':');
 							vs.write_item(i, out);
@@ -544,12 +596,14 @@ fn decode_row_json(
 							if i > 0 {
 								out.push(b',');
 							}
+
 							decode_row_json(table, *key, cur, limits, depth + 1, out)?;
 							out.push(b':');
 							decode_row_json(table, *value, cur, limits, depth + 1, out)?;
 						}
 					}
 				}
+
 				out.push(b'}');
 			}
 			TypeDef::Struct(fields) => {
@@ -579,8 +633,10 @@ fn decode_row_json(
 							if i > 0 {
 								out.push(b',');
 							}
+
 							decode_row_json(table, ety, cur, limits, depth + 1, out)?;
 						}
+
 						out.extend_from_slice(b"]}");
 					}
 					VariantKind::Struct(fields) => {
@@ -594,6 +650,7 @@ fn decode_row_json(
 			}
 		},
 	}
+
 	Ok(())
 }
 
@@ -606,14 +663,17 @@ fn decode_struct_row_json(
 	out: &mut Vec<u8>,
 ) -> Result<()> {
 	let mut bit_count = 0usize;
+
 	for f in fields {
 		if f.has_skips {
 			bit_count += 1;
 		}
+
 		if table.is_bool(f.ty) || table.option_inner(f.ty).is_some() {
 			bit_count += 1;
 		}
 	}
+
 	let mask = cur.read_slice(bit_count.div_ceil(8))?;
 	let mut bit_idx = 0usize;
 	let mut next_bit = || {
@@ -623,6 +683,7 @@ fn decode_struct_row_json(
 	};
 	out.push(b'{');
 	let mut first = true;
+
 	for f in fields {
 		let present = if f.has_skips { next_bit() } else { true };
 		let absorbed = if table.is_bool(f.ty) || table.option_inner(f.ty).is_some() {
@@ -630,15 +691,19 @@ fn decode_struct_row_json(
 		} else {
 			None
 		};
+
 		if !present {
 			continue;
 		}
+
 		if !first {
 			out.push(b',');
 		}
+
 		first = false;
 		write_json_str(out, &f.name);
 		out.push(b':');
+
 		if let Some(flag_val) = absorbed {
 			if table.is_bool(f.ty) {
 				out.extend_from_slice(if flag_val { b"true" } else { b"false" });
@@ -653,6 +718,7 @@ fn decode_struct_row_json(
 			decode_row_json(table, f.ty, cur, limits, depth, out)?;
 		}
 	}
+
 	out.push(b'}');
 	Ok(())
 }
@@ -668,6 +734,7 @@ fn decode_struct_fields_cols(
 	let wire_fields = cur.read_usize()?;
 	Limits::check("max_fields", wire_fields, limits.max_fields)?;
 	let mut cols = Vec::with_capacity(fields.len());
+
 	for idx in 0..wire_fields {
 		let flen = cur.read_usize()?;
 		Limits::check(
@@ -676,14 +743,18 @@ fn decode_struct_fields_cols(
 			limits.max_uncompressed_bytes,
 		)?;
 		let slice = cur.read_slice(flen)?;
+
 		if idx >= fields.len() {
 			continue;
 		}
+
 		let fdef = &fields[idx];
 		let mut fcur = Cursor::new(slice);
 		let mut key_prefix = Vec::with_capacity(fdef.name.len() + 3);
+
 		write_json_str(&mut key_prefix, &fdef.name);
 		key_prefix.push(b':');
+
 		if fdef.has_skips {
 			let bits = decode_bool_col(&mut fcur, count, limits)?;
 			let present_count = bits.iter().filter(|&&b| b).count();
@@ -692,6 +763,7 @@ fn decode_struct_fields_cols(
 			} else {
 				JsonCol::Const(b"null".to_vec())
 			};
+
 			fcur.finish()?;
 			cols.push((key_prefix, Some(bits), jcol));
 		} else {
@@ -700,6 +772,7 @@ fn decode_struct_fields_cols(
 			cols.push((key_prefix, None, jcol));
 		}
 	}
+
 	for fdef in fields.iter().skip(wire_fields) {
 		if !fdef.has_skips && table.option_inner(fdef.ty).is_some() {
 			let mut key_prefix = Vec::with_capacity(fdef.name.len() + 3);
@@ -708,6 +781,7 @@ fn decode_struct_fields_cols(
 			cols.push((key_prefix, None, JsonCol::Const(b"null".to_vec())));
 		}
 	}
+
 	Ok(cols)
 }
 
@@ -721,21 +795,25 @@ fn write_struct_row_from_cols(
 ) {
 	out.push(b'{');
 	let mut first = true;
+
 	for (fi, (key_prefix, pres, jcol)) in cols.iter().enumerate() {
 		if let Some(bits) = pres
 			&& !bits[row]
 		{
 			continue;
 		}
+
 		if !first {
 			out.push(b',');
 		}
+
 		first = false;
 		out.extend_from_slice(key_prefix);
 		let pos = cursors[fi];
 		cursors[fi] += 1;
 		jcol.write_item(pos, out);
 	}
+
 	out.push(b'}');
 }
 
@@ -751,12 +829,15 @@ fn decode_struct_col_direct(
 	let cols = decode_struct_fields_cols(table, fields, cur, count, limits, depth)?;
 	out.reserve(count.saturating_mul(cols.len().saturating_mul(18).max(8)));
 	let mut cursors = vec![0usize; cols.len()];
+
 	for row in 0..count {
 		if row > 0 {
 			out.push(b',');
 		}
+
 		write_struct_row_from_cols(&cols, &mut cursors, row, out);
 	}
+
 	Ok(())
 }
 
@@ -771,10 +852,12 @@ fn decode_struct_col_arena(
 	let cols = decode_struct_fields_cols(table, fields, cur, count, limits, depth)?;
 	let mut cursors = vec![0usize; cols.len()];
 	let mut a = JsonArena::with_capacity(count, count * 24);
+
 	for row in 0..count {
 		write_struct_row_from_cols(&cols, &mut cursors, row, &mut a.data);
 		a.finish_item();
 	}
+
 	Ok(JsonCol::Flat(a))
 }
 
@@ -787,21 +870,28 @@ fn decode_tuple_col_arena(
 	depth: usize,
 ) -> Result<JsonCol> {
 	let mut ecols = Vec::with_capacity(elem_tys.len());
+
 	for &ety in elem_tys {
 		ecols.push(decode_col_json(table, ety, cur, count, limits, depth)?);
 	}
+
 	let mut a = JsonArena::with_capacity(count, count * 10);
+
 	for row in 0..count {
 		a.data.push(b'[');
+
 		for (j, ec) in ecols.iter().enumerate() {
 			if j > 0 {
 				a.data.push(b',');
 			}
+
 			ec.write_item(row, &mut a.data);
 		}
+
 		a.data.push(b']');
 		a.finish_item();
 	}
+
 	Ok(JsonCol::Flat(a))
 }
 
@@ -815,9 +905,11 @@ fn decode_col_json(
 ) -> Result<JsonCol> {
 	Limits::check("max_depth", depth, limits.max_depth)?;
 	Limits::check("max_elements", count, limits.max_elements)?;
+
 	if count == 0 {
 		return Ok(JsonCol::Const(Vec::new()));
 	}
+
 	match table.resolve(ty)? {
 		ResolvedType::Unit => Ok(JsonCol::Const(b"null".to_vec())),
 		ResolvedType::Bool => Ok(JsonCol::Bool(decode_bool_col(cur, count, limits)?)),
@@ -836,6 +928,7 @@ fn decode_col_json(
 				write_json_str(&mut a.data, ch.encode_utf8(&mut buf));
 				a.finish_item();
 			}
+
 			Ok(JsonCol::Flat(a))
 		}
 		ResolvedType::I16 | ResolvedType::I32 | ResolvedType::I64 => {
@@ -848,6 +941,7 @@ fn decode_col_json(
 				write_u128_dec(&mut a.data, v);
 				a.finish_item();
 			}
+
 			Ok(JsonCol::Flat(a))
 		}
 		ResolvedType::I128 => {
@@ -857,10 +951,12 @@ fn decode_col_json(
 				write_i128_dec(&mut a.data, v);
 				a.finish_item();
 			}
+
 			Ok(JsonCol::Flat(a))
 		}
 		ResolvedType::F32 => Ok(JsonCol::F32(decode_f32_col(cur, count, limits)?)),
 		ResolvedType::F64 => Ok(JsonCol::F64(decode_f64_col(cur, count, limits)?)),
+
 		ResolvedType::Str => match decode_str_col_lazy(cur, count, limits)? {
 			DecodedStr::Flat(sa) => Ok(JsonCol::Str(sa)),
 			DecodedStr::Const { val, .. } => {
@@ -874,9 +970,11 @@ fn decode_col_json(
 					write_json_str(&mut da.data, dict.get(i));
 					da.finish_item();
 				}
+
 				Ok(JsonCol::Dict { dict: da, indices })
 			}
 		},
+
 		ResolvedType::Bytes => {
 			let ba = decode_bytes_col(cur, count, limits)?;
 			let mut a = JsonArena::with_capacity(count, ba.data.len() * 3);
@@ -884,6 +982,7 @@ fn decode_col_json(
 				write_byte_array_json(&mut a.data, ba.get(i));
 				a.finish_item();
 			}
+
 			Ok(JsonCol::Flat(a))
 		}
 		ResolvedType::Dyn => {
@@ -891,6 +990,7 @@ fn decode_col_json(
 			if codec != 0 {
 				return Err(Error::InvalidCodec { kind: "dyn", codec });
 			}
+
 			let blen = cur.read_usize()?;
 			Limits::check(
 				"max_uncompressed_bytes",
@@ -904,9 +1004,11 @@ fn decode_col_json(
 				write_dyn_json(&dv, &mut a.data);
 				a.finish_item();
 			}
+
 			p.finish()?;
 			Ok(JsonCol::Flat(a))
 		}
+
 		ResolvedType::Compound(def) => match def {
 			TypeDef::FixedBytes(w) => {
 				let width = *w as usize;
@@ -916,6 +1018,7 @@ fn decode_col_json(
 					write_byte_array_json(&mut a.data, &data[i * width..(i + 1) * width]);
 					a.finish_item();
 				}
+
 				Ok(JsonCol::Flat(a))
 			}
 			TypeDef::Option(inner) => {
@@ -926,6 +1029,7 @@ fn decode_col_json(
 				} else {
 					return Ok(JsonCol::Const(b"null".to_vec()));
 				};
+
 				let mut a = JsonArena::with_capacity(count, count * 8);
 				let mut pos = 0usize;
 				for is_some in bits {
@@ -935,8 +1039,10 @@ fn decode_col_json(
 					} else {
 						a.data.extend_from_slice(b"null");
 					}
+
 					a.finish_item();
 				}
+
 				Ok(JsonCol::Flat(a))
 			}
 			TypeDef::Seq(elem_ty) => {
@@ -959,22 +1065,27 @@ fn decode_col_json(
 				} else {
 					None
 				};
+
 				let mut a = JsonArena::with_capacity(count, count * 8);
 				let mut pos = 0usize;
 				for l in lens {
 					a.data.push(b'[');
+
 					if let Some(ec) = &elems {
 						for j in 0..(l as usize) {
 							if j > 0 {
 								a.data.push(b',');
 							}
+
 							ec.write_item(pos, &mut a.data);
 							pos += 1;
 						}
 					}
+
 					a.data.push(b']');
 					a.finish_item();
 				}
+
 				Ok(JsonCol::Flat(a))
 			}
 			TypeDef::FixedArray { elem, len } => {
@@ -993,22 +1104,27 @@ fn decode_col_json(
 				} else {
 					None
 				};
+
 				let mut a = JsonArena::with_capacity(count, count * 8);
 				let mut pos = 0usize;
 				for _ in 0..count {
 					a.data.push(b'[');
+
 					if let Some(ec) = &elems {
 						for j in 0..k {
 							if j > 0 {
 								a.data.push(b',');
 							}
+
 							ec.write_item(pos, &mut a.data);
 							pos += 1;
 						}
 					}
+
 					a.data.push(b']');
 					a.finish_item();
 				}
+
 				Ok(JsonCol::Flat(a))
 			}
 			TypeDef::Tuple(elem_tys) => {
@@ -1029,24 +1145,29 @@ fn decode_col_json(
 				} else {
 					None
 				};
+
 				let mut a = JsonArena::with_capacity(count, count * 16);
 				let mut pos = 0usize;
 				for l in lens {
 					a.data.push(b'{');
+
 					if let Some((ks, vs)) = &kv {
 						for j in 0..(l as usize) {
 							if j > 0 {
 								a.data.push(b',');
 							}
+
 							ks.write_item(pos, &mut a.data);
 							a.data.push(b':');
 							vs.write_item(pos, &mut a.data);
 							pos += 1;
 						}
 					}
+
 					a.data.push(b'}');
 					a.finish_item();
 				}
+
 				Ok(JsonCol::Flat(a))
 			}
 			TypeDef::Struct(fields) => {
@@ -1057,6 +1178,7 @@ fn decode_col_json(
 				let mut counts = vec![0usize; variants.len()];
 				for &s in &slots {
 					let idx = s as usize;
+
 					if idx >= variants.len() {
 						return Err(Error::IndexOutOfBounds {
 							what: "enum_variant",
@@ -1064,14 +1186,17 @@ fn decode_col_json(
 							len: variants.len(),
 						});
 					}
+
 					counts[idx] += 1;
 				}
+
 				let mut payloads: Vec<Option<JsonCol>> = Vec::with_capacity(variants.len());
 				for (vd, &vcnt) in variants.iter().zip(counts.iter()) {
 					if vcnt == 0 {
 						payloads.push(None);
 						continue;
 					}
+
 					let jc = match &vd.kind {
 						VariantKind::Unit => None,
 						VariantKind::Newtype(inner) => Some(decode_col_json(
@@ -1099,13 +1224,16 @@ fn decode_col_json(
 							depth + 1,
 						)?),
 					};
+
 					payloads.push(jc);
 				}
+
 				let mut vpos = vec![0usize; variants.len()];
 				let mut a = JsonArena::with_capacity(count, count * 12);
 				for s in slots {
 					let idx = s as usize;
 					let vd = &variants[idx];
+
 					if let Some(pc) = &payloads[idx] {
 						let p = vpos[idx];
 						vpos[idx] += 1;
@@ -1117,8 +1245,10 @@ fn decode_col_json(
 					} else {
 						write_json_str(&mut a.data, &vd.name);
 					}
+
 					a.finish_item();
 				}
+
 				Ok(JsonCol::Flat(a))
 			}
 		},
@@ -1133,9 +1263,11 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 	if vals.is_empty() {
 		return builtin::UNIT;
 	}
+
 	if vals.iter().any(|v| matches!(v, DynValue::Null)) {
 		let mut present = Vec::with_capacity(vals.len());
 		let mut somes = Vec::with_capacity(vals.len());
+
 		for &v in vals {
 			if matches!(v, DynValue::Null) {
 				present.push(false);
@@ -1144,11 +1276,14 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 				somes.push(v);
 			}
 		}
+
 		if somes.is_empty() {
 			return builtin::UNIT;
 		}
+
 		encode_bool_col(out, &present);
 		let inner = encode_dyn_col(&somes, table, out);
+
 		return table.intern(TypeDef::Option(inner));
 	}
 
@@ -1158,8 +1293,10 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 			.map(|v| matches!(v, DynValue::Bool(true)))
 			.collect();
 		encode_bool_col(out, &col);
+
 		return builtin::BOOL;
 	}
+
 	if vals.iter().all(|v| matches!(v, DynValue::I64(_))) {
 		let col: Vec<i64> = vals
 			.iter()
@@ -1169,8 +1306,10 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 			})
 			.collect();
 		encode_i64_col(out, &col);
+
 		return builtin::I64;
 	}
+
 	if vals.iter().all(|v| match v {
 		DynValue::F64(_) => true,
 		DynValue::I64(x) => (-MAX_SAFE_F64_INT..=MAX_SAFE_F64_INT).contains(x),
@@ -1189,6 +1328,7 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 		encode_f64_col(out, &col);
 		return builtin::F64;
 	}
+
 	if vals.iter().all(|v| matches!(v, DynValue::Str(_))) {
 		let total_bytes: usize = vals
 			.iter()
@@ -1198,23 +1338,29 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 			})
 			.sum();
 		let mut arena = StrArena::with_capacity(vals.len(), total_bytes);
+
 		for v in vals {
 			if let DynValue::Str(s) = v {
 				arena.push(s);
 			}
 		}
+
 		encode_str_col(out, &arena, 0, vals.len());
+
 		return builtin::STR;
 	}
+
 	if vals.iter().all(|v| matches!(v, DynValue::Seq(_))) {
 		let mut lens = Vec::with_capacity(vals.len());
 		let mut flat = Vec::new();
+
 		for v in vals {
 			if let DynValue::Seq(items) = v {
 				lens.push(items.len() as u64);
 				flat.extend(items.iter());
 			}
 		}
+
 		out.push(0); // int_codec::RAW_VARINT
 		write_len_prefixed(out, |p| {
 			for &n in &lens {
@@ -1226,14 +1372,17 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 		} else {
 			encode_dyn_col(&flat, table, out)
 		};
+
 		return table.intern(TypeDef::Seq(elem));
 	}
+
 	if vals.iter().all(|v| matches!(v, DynValue::Map(_))) {
 		let mut names: Vec<&str> = Vec::new();
 		let mut present: Vec<Option<Vec<bool>>> = Vec::new();
 		let mut cols: Vec<Vec<&DynValue>> = Vec::new();
 		let mut seen: Vec<bool> = Vec::new();
 		let mut too_many = false;
+
 		for (row_idx, row) in vals.iter().enumerate() {
 			let DynValue::Map(entries) = row else {
 				too_many = true;
@@ -1241,6 +1390,7 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 			};
 			seen.fill(false);
 			let mut cursor = 0usize;
+
 			for (k, v) in entries {
 				let DynValue::Str(ks) = k else {
 					too_many = true;
@@ -1256,6 +1406,7 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 				} else {
 					None
 				};
+
 				if let Some(i) = idx {
 					if !seen[i] {
 						seen[i] = true;
@@ -1267,7 +1418,9 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 						too_many = true;
 						break;
 					}
+
 					names.push(ks.as_str());
+
 					if row_idx > 0 {
 						let mut pr = vec![false; row_idx];
 						pr.push(true);
@@ -1275,6 +1428,7 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 					} else {
 						present.push(None);
 					}
+
 					let mut col = Vec::with_capacity(vals.len().saturating_sub(row_idx));
 					col.push(v);
 					cols.push(col);
@@ -1282,9 +1436,11 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 					cursor = names.len();
 				}
 			}
+
 			if too_many {
 				break;
 			}
+
 			for (i, &is_seen) in seen.iter().enumerate() {
 				if !is_seen {
 					let pr = present[i].get_or_insert_with(|| vec![true; row_idx]);
@@ -1292,9 +1448,11 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 				}
 			}
 		}
+
 		if !too_many {
 			write_uvarint(out, names.len() as u64);
 			let mut fields = Vec::with_capacity(names.len());
+
 			for ((name, pres), col) in names.into_iter().zip(present).zip(cols) {
 				let mut fty = builtin::UNIT;
 				write_len_prefixed(out, |buf| {
@@ -1311,6 +1469,7 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 					has_skips: pres.is_some(),
 				});
 			}
+
 			return table.intern(TypeDef::Struct(fields));
 		}
 	}
@@ -1348,12 +1507,14 @@ fn encode_dyn_node(val: &DynValue, table: &mut SchemaTable, out: &mut Vec<u8>) -
 			out.extend_from_slice(s.as_bytes());
 			builtin::STR
 		}
+
 		DynValue::Seq(items) if items.len() >= COLUMNAR_THRESHOLD => {
 			write_uvarint(out, ((items.len() as u64) << 1) | 1);
 			let refs: Vec<&DynValue> = items.iter().collect();
 			let elem = encode_dyn_col(&refs, table, out);
 			table.intern(TypeDef::Seq(elem))
 		}
+
 		DynValue::Map(entries) if entries.len() <= MAX_JSON_STRUCT_FIELDS => {
 			let bool_count = entries
 				.iter()
@@ -1363,15 +1524,18 @@ fn encode_dyn_node(val: &DynValue, table: &mut SchemaTable, out: &mut Vec<u8>) -
 				let start = out.len();
 				out.resize(start + bool_count.div_ceil(8), 0);
 				let mut bi = 0usize;
+
 				for (_, v) in entries {
 					if let DynValue::Bool(b) = v {
 						if *b {
 							out[start + (bi >> 3)] |= 1u8 << (bi & 7);
 						}
+
 						bi += 1;
 					}
 				}
 			}
+
 			let mut fields = Vec::with_capacity(entries.len());
 			for (k, v) in entries {
 				let name = match k {
@@ -1383,14 +1547,17 @@ fn encode_dyn_node(val: &DynValue, table: &mut SchemaTable, out: &mut Vec<u8>) -
 				} else {
 					encode_dyn_node(v, table, out)
 				};
+
 				fields.push(FieldDef {
 					name: Cow::Owned(name),
 					ty,
 					has_skips: false,
 				});
 			}
+
 			table.intern(TypeDef::Struct(fields))
 		}
+
 		_ => {
 			val.encode(out);
 			builtin::DYN
@@ -1405,6 +1572,7 @@ fn json_to_wire(input: &[u8], compression: u32) -> core::result::Result<Vec<u8>,
 	};
 	let root_val = parser.parse_dyn(0)?;
 	parser.skip_ws();
+
 	if parser.pos != parser.bytes.len() {
 		return Err(());
 	}
@@ -1421,17 +1589,22 @@ fn json_to_wire(input: &[u8], compression: u32) -> core::result::Result<Vec<u8>,
 	buf.extend_from_slice(&payload);
 
 	let body = &buf[2..];
+
 	if compression == 1 && body.len() >= 384 {
 		let comp = lz4::compress_block(body);
+
 		if comp.len() + 8 < body.len() {
 			let mut out = Vec::with_capacity(8 + comp.len());
 			out.push(MAGIC);
 			out.push(VERSION | 0x04 | 0x08); // SELF_DESCRIBING | LZ4
 			write_uvarint(&mut out, body.len() as u64);
+
 			out.extend_from_slice(&comp);
+
 			return Ok(out);
 		}
 	}
+
 	Ok(buf)
 }
 
@@ -1467,30 +1640,41 @@ impl<'a> JsonParser<'a> {
 
 	fn parse_string_cow(&mut self) -> core::result::Result<Cow<'a, str>, ()> {
 		self.skip_ws();
+
 		if self.bytes.get(self.pos) != Some(&b'"') {
 			return Err(());
 		}
+
 		self.pos += 1;
 		let start = self.pos;
+
 		while self.pos < self.bytes.len() {
 			let b = self.bytes[self.pos];
+
 			if b == b'"' {
 				let s = core::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| ())?;
 				self.pos += 1;
+
 				return Ok(Cow::Borrowed(s));
 			}
+
 			if b == b'\\' {
 				break;
 			}
+
 			if b < 0x20 {
 				return Err(());
 			}
+
 			self.pos += 1;
 		}
+
 		let mut out = String::from_utf8(self.bytes[start..self.pos].to_vec()).map_err(|_| ())?;
+
 		while self.pos < self.bytes.len() {
 			let b = self.bytes[self.pos];
 			self.pos += 1;
+
 			match b {
 				b'"' => return Ok(Cow::Owned(out)),
 				b'\\' => {
@@ -1520,11 +1704,13 @@ impl<'a> JsonParser<'a> {
 							} else {
 								u32::from(code)
 							};
+
 							out.push(char::from_u32(cp).ok_or(())?);
 						}
 						_ => return Err(()),
 					}
 				}
+
 				c if c < 0x20 => return Err(()),
 				_ => {
 					let ch_start = self.pos - 1;
@@ -1541,6 +1727,7 @@ impl<'a> JsonParser<'a> {
 				}
 			}
 		}
+
 		Err(())
 	}
 
@@ -1548,6 +1735,7 @@ impl<'a> JsonParser<'a> {
 		let slice = self.bytes.get(self.pos..self.pos + 4).ok_or(())?;
 		self.pos += 4;
 		let mut val = 0u16;
+
 		for &b in slice {
 			let d = match b {
 				b'0'..=b'9' => b - b'0',
@@ -1555,8 +1743,10 @@ impl<'a> JsonParser<'a> {
 				b'A'..=b'F' => b - b'A' + 10,
 				_ => return Err(()),
 			};
+
 			val = (val << 4) | u16::from(d);
 		}
+
 		Ok(val)
 	}
 
@@ -1564,15 +1754,18 @@ impl<'a> JsonParser<'a> {
 		if depth > MAX_JSON_DEPTH {
 			return Err(());
 		}
+
 		match self.peek().ok_or(())? {
 			b'n' if self.bytes.get(self.pos..self.pos + 4) == Some(b"null") => {
 				self.pos += 4;
 				Ok(DynValue::Null)
 			}
+
 			b't' if self.bytes.get(self.pos..self.pos + 4) == Some(b"true") => {
 				self.pos += 4;
 				Ok(DynValue::Bool(true))
 			}
+
 			b'f' if self.bytes.get(self.pos..self.pos + 5) == Some(b"false") => {
 				self.pos += 5;
 				Ok(DynValue::Bool(false))
@@ -1587,6 +1780,7 @@ impl<'a> JsonParser<'a> {
 				}
 				loop {
 					items.push(self.parse_dyn(depth + 1)?);
+
 					match self.peek() {
 						Some(b',') => self.pos += 1,
 						Some(b']') => {
@@ -1606,12 +1800,15 @@ impl<'a> JsonParser<'a> {
 				}
 				loop {
 					let k = self.parse_string_cow()?.into_owned();
+
 					if self.peek() != Some(b':') {
 						return Err(());
 					}
+
 					self.pos += 1;
 					let v = self.parse_dyn(depth + 1)?;
 					entries.push((DynValue::Str(k), v));
+
 					match self.peek() {
 						Some(b',') => self.pos += 1,
 						Some(b'}') => {
@@ -1622,6 +1819,7 @@ impl<'a> JsonParser<'a> {
 					}
 				}
 			}
+
 			_ => match self.parse_number()? {
 				JsonNum::I64(v) => Ok(DynValue::I64(v)),
 				JsonNum::U64(v) => Ok(DynValue::U64(v)),
@@ -1633,19 +1831,24 @@ impl<'a> JsonParser<'a> {
 	fn parse_number(&mut self) -> core::result::Result<JsonNum, ()> {
 		self.skip_ws();
 		let mut neg = false;
+
 		if self.bytes.get(self.pos) == Some(&b'-') {
 			neg = true;
 			self.pos += 1;
 		}
+
 		let mut mantissa: u64 = 0;
 		let mut digits: usize = 0;
 		let mut extra_exp: i32 = 0;
+
 		let mut int_overflow = false;
 		let digits_start = self.pos;
+
 		while let Some(&b) = self.bytes.get(self.pos)
 			&& b.is_ascii_digit()
 		{
 			let d = u64::from(b - b'0');
+
 			if digits < 19
 				&& let Some(next) = mantissa.checked_mul(10).and_then(|m| m.checked_add(d))
 			{
@@ -1657,19 +1860,24 @@ impl<'a> JsonParser<'a> {
 			}
 			self.pos += 1;
 		}
+
 		if self.pos == digits_start {
 			return Err(());
 		}
+
 		let mut is_float = false;
 		let mut frac_digits: i32 = 0;
+
 		if self.bytes.get(self.pos) == Some(&b'.') {
 			is_float = true;
 			self.pos += 1;
 			let fstart = self.pos;
+
 			while let Some(&b) = self.bytes.get(self.pos)
 				&& b.is_ascii_digit()
 			{
 				let d = u64::from(b - b'0');
+
 				if digits < 19
 					&& let Some(next) = mantissa.checked_mul(10).and_then(|m| m.checked_add(d))
 				{
@@ -1679,15 +1887,19 @@ impl<'a> JsonParser<'a> {
 				}
 				self.pos += 1;
 			}
+
 			if self.pos == fstart {
 				return Err(());
 			}
 		}
+
 		let mut exp: i32 = 0;
+
 		if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
 			is_float = true;
 			self.pos += 1;
 			let mut exp_neg = false;
+
 			if let Some(&sign) = self.bytes.get(self.pos)
 				&& (sign == b'+' || sign == b'-')
 			{
@@ -1695,6 +1907,7 @@ impl<'a> JsonParser<'a> {
 				self.pos += 1;
 			}
 			let estart = self.pos;
+
 			while let Some(&b) = self.bytes.get(self.pos) {
 				if b.is_ascii_digit() {
 					exp = exp.saturating_mul(10).saturating_add(i32::from(b - b'0'));
@@ -1703,18 +1916,22 @@ impl<'a> JsonParser<'a> {
 					break;
 				}
 			}
+
 			if self.pos == estart {
 				return Err(());
 			}
+
 			if exp_neg {
 				exp = -exp;
 			}
 		}
+
 		if !is_float && !int_overflow {
 			if neg {
 				if mantissa == (i64::MAX as u64) + 1 {
 					return Ok(JsonNum::I64(i64::MIN));
 				}
+
 				if mantissa <= i64::MAX as u64 {
 					return Ok(JsonNum::I64(-(mantissa as i64)));
 				}
@@ -1722,17 +1939,22 @@ impl<'a> JsonParser<'a> {
 				if mantissa <= i64::MAX as u64 {
 					return Ok(JsonNum::I64(mantissa as i64));
 				}
+
 				return Ok(JsonNum::U64(mantissa));
 			}
 		}
+
 		let total_exp = exp.saturating_add(extra_exp).saturating_sub(frac_digits);
 		let mut f = scale_pow10(mantissa as f64, total_exp);
+
 		if neg {
 			f = -f;
 		}
+
 		if !f.is_finite() {
 			return Err(());
 		}
+
 		Ok(JsonNum::F64(f))
 	}
 }
@@ -1750,15 +1972,20 @@ enum JsonNum {
 fn write_u64_dec(out: &mut Vec<u8>, mut v: u64) {
 	if v == 0 {
 		out.push(b'0');
+
 		return;
 	}
+
 	let mut buf = [0u8; 20];
 	let mut i = 20;
+
 	while v > 0 {
 		i -= 1;
 		buf[i] = b'0' + (v % 10) as u8;
+
 		v /= 10;
 	}
+
 	out.extend_from_slice(&buf[i..]);
 }
 
@@ -1776,8 +2003,10 @@ fn write_i64_dec(out: &mut Vec<u8>, v: i64) {
 fn write_u128_dec(out: &mut Vec<u8>, v: u128) {
 	if v == 0 {
 		out.push(b'0');
+
 		return;
 	}
+
 	let mut limbs = [
 		(v >> 96) as u32,
 		(v >> 64) as u32,
@@ -1786,13 +2015,16 @@ fn write_u128_dec(out: &mut Vec<u8>, v: u128) {
 	];
 	let mut buf = [0u8; 45];
 	let mut i = buf.len();
+
 	while limbs != [0; 4] {
 		let mut rem = 0u64;
+
 		for limb in &mut limbs {
 			let cur = (rem << 32) | u64::from(*limb);
 			*limb = (cur / 1_000_000_000) as u32;
 			rem = cur % 1_000_000_000;
 		}
+
 		if limbs != [0; 4] {
 			for _ in 0..9 {
 				i -= 1;
@@ -1807,6 +2039,7 @@ fn write_u128_dec(out: &mut Vec<u8>, v: u128) {
 			}
 		}
 	}
+
 	out.extend_from_slice(&buf[i..]);
 }
 
@@ -1823,11 +2056,13 @@ fn write_json_str(out: &mut Vec<u8>, s: &str) {
 	out.push(b'"');
 	let bytes = s.as_bytes();
 	let mut start = 0usize;
+
 	for (i, &b) in bytes.iter().enumerate() {
 		if b < 0x20 || b == b'"' || b == b'\\' {
 			if start < i {
 				out.extend_from_slice(&bytes[start..i]);
 			}
+
 			match b {
 				b'"' => out.extend_from_slice(b"\\\""),
 				b'\\' => out.extend_from_slice(b"\\\\"),
@@ -1848,23 +2083,29 @@ fn write_json_str(out: &mut Vec<u8>, s: &str) {
 					]);
 				}
 			}
+
 			start = i + 1;
 		}
 	}
+
 	if start < bytes.len() {
 		out.extend_from_slice(&bytes[start..]);
 	}
+
 	out.push(b'"');
 }
 
 fn write_byte_array_json(out: &mut Vec<u8>, bytes: &[u8]) {
 	out.push(b'[');
+
 	for (i, &b) in bytes.iter().enumerate() {
 		if i > 0 {
 			out.push(b',');
 		}
+
 		write_u64_dec(out, u64::from(b));
 	}
+
 	out.push(b']');
 }
 
@@ -1877,19 +2118,24 @@ fn scale_pow10(mut v: f64, exp: i32) -> f64 {
 	if v == 0.0 || exp == 0 {
 		return v;
 	}
+
 	if exp > 0 {
 		let mut e = exp as u32;
+
 		while e > 22 {
 			v *= 1e22;
 			e -= 22;
 		}
+
 		v * POW10[e as usize]
 	} else {
 		let mut e = exp.unsigned_abs();
+
 		while e > 22 {
 			v /= 1e22;
 			e -= 22;
 		}
+
 		v / POW10[e as usize]
 	}
 }
@@ -1897,20 +2143,25 @@ fn scale_pow10(mut v: f64, exp: i32) -> f64 {
 fn write_f64_json(out: &mut Vec<u8>, mut v: f64) {
 	if !v.is_finite() {
 		out.extend_from_slice(b"null");
+
 		return;
 	}
+
 	if v == 0.0 {
 		if v.is_sign_negative() {
 			out.extend_from_slice(b"-0");
 		} else {
 			out.push(b'0');
 		}
+
 		return;
 	}
+
 	if v < 0.0 {
 		out.push(b'-');
 		v = -v;
 	}
+
 	if (1e-4..1e15).contains(&v) {
 		const IPOW10: [u64; 10] = [
 			1,
@@ -1924,37 +2175,50 @@ fn write_f64_json(out: &mut Vec<u8>, mut v: f64) {
 			100_000_000,
 			1_000_000_000,
 		];
+
 		for s in 0..=9usize {
 			let scaled_f = v * POW10[s];
+
 			if scaled_f > 9_007_199_254_740_991.0 {
 				continue;
 			}
+
 			let scaled = (scaled_f + 0.5) as u64;
+
 			if (scaled as f64) / POW10[s] != v {
 				continue;
 			}
+
 			let int_part = scaled / IPOW10[s];
 			let frac_part = scaled % IPOW10[s];
 			write_u64_dec(out, int_part);
+
 			if s > 0 && frac_part != 0 {
 				out.push(b'.');
 				let mut f = frac_part;
 				let mut buf = [b'0'; 9];
+
 				for slot in buf[..s].iter_mut().rev() {
 					*slot = b'0' + (f % 10) as u8;
 					f /= 10;
 				}
+
 				let mut end = s;
+
 				while end > 0 && buf[end - 1] == b'0' {
 					end -= 1;
 				}
+
 				out.extend_from_slice(&buf[..end]);
 			}
+
 			return;
 		}
 	}
+
 	let mut exp: i32 = 0;
 	let mut norm = v;
+
 	if norm >= 10.0 {
 		for &(step_e, step_f) in &[
 			(256, 1e256),
@@ -1989,32 +2253,43 @@ fn write_f64_json(out: &mut Vec<u8>, mut v: f64) {
 				exp -= step_e;
 			}
 		}
+
 		if norm < 1.0 {
 			norm *= 10.0;
 			exp -= 1;
 		}
 	}
+
 	let mut sig = (norm * 1e15 + 0.5) as u64;
+
 	if sig >= 10_000_000_000_000_000 {
 		sig /= 10;
 		exp += 1;
 	}
+
 	let mut digits = [b'0'; 16];
 	let mut x = sig;
+
 	for slot in digits.iter_mut().rev() {
 		*slot = b'0' + (x % 10) as u8;
 		x /= 10;
 	}
+
 	let mut end = 16;
+
 	while end > 1 && digits[end - 1] == b'0' {
 		end -= 1;
 	}
+
 	out.push(digits[0]);
+
 	if end > 1 {
 		out.push(b'.');
 		out.extend_from_slice(&digits[1..end]);
 	}
+
 	out.push(b'e');
+
 	if exp >= 0 {
 		out.push(b'+');
 		write_u64_dec(out, exp as u64);
@@ -2027,6 +2302,7 @@ fn write_f64_json(out: &mut Vec<u8>, mut v: f64) {
 fn write_dyn_json(v: &DynValue, out: &mut Vec<u8>) {
 	match v {
 		DynValue::Null => out.extend_from_slice(b"null"),
+
 		DynValue::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
 		DynValue::I64(x) => write_i64_dec(out, *x),
 		DynValue::U64(x) => write_u64_dec(out, *x),
@@ -2046,8 +2322,10 @@ fn write_dyn_json(v: &DynValue, out: &mut Vec<u8>) {
 				if i > 0 {
 					out.push(b',');
 				}
+
 				write_dyn_json(it, out);
 			}
+
 			out.push(b']');
 		}
 		DynValue::Map(entries) => {
@@ -2056,13 +2334,16 @@ fn write_dyn_json(v: &DynValue, out: &mut Vec<u8>) {
 				if i > 0 {
 					out.push(b',');
 				}
+
 				match k {
 					DynValue::Str(s) => write_json_str(out, s),
 					other => write_dyn_json(other, out),
 				}
+
 				out.push(b':');
 				write_dyn_json(val, out);
 			}
+
 			out.push(b'}');
 		}
 		DynValue::Enum { name, payload, .. } => {

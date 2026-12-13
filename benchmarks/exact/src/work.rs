@@ -95,9 +95,11 @@ fn message(index: usize) -> Element {
 		.child(Text(format!("{section} · Message {index}")).class("text-sm text-slate-900"))
 		.child(Button("Bookmark").class("text-xs"))
 		.child(Text("Saved for later").class("text-xs text-slate-500"));
+
 	if index.is_multiple_of(5) {
 		row = row.child(Text("Attachment").class("text-xs text-indigo-600"));
 	}
+
 	row
 }
 
@@ -112,6 +114,7 @@ fn heavy_tick(offset: f64, tick: u32) -> Element {
 		if index.is_multiple_of(4) {
 			row = row.child(View().class("h-10 rounded-lg bg-slate-200"));
 		}
+
 		row
 	})
 }
@@ -124,6 +127,7 @@ fn crypto_tick(offset: f64, tick: u32) -> Element {
 			let height = 8 + ((index + bar + tick as usize) % 5) * 4;
 			bars = bars.child(bar_view(height));
 		}
+
 		View()
 			.class("flex-row items-center gap-2 px-3")
 			.child(Text(format!("C{index}")).class("w-12 text-sm font-semibold"))
@@ -140,6 +144,7 @@ fn bar_view(height: usize) -> Element {
 		20 => "w-1 h-5 bg-indigo-500",
 		_ => "w-1 h-6 bg-indigo-500",
 	};
+
 	View().class(class)
 }
 
@@ -157,9 +162,11 @@ fn extra_row(index: usize) -> Element {
 	if index.is_multiple_of(12) {
 		return nested(1_000, 44.0, 400.0, Axis::Vertical, "Inbox");
 	}
+
 	if index.is_multiple_of(6) {
 		return nested(2_000, 72.0, 360.0, Axis::Horizontal, "Strip");
 	}
+
 	let kind = KINDS[index % KINDS.len()];
 	View()
 		.class("px-3 py-2")
@@ -194,6 +201,7 @@ fn markdown_block(index: usize) -> Element {
 		2 => "Table",
 		_ => "Inline",
 	};
+
 	View()
 		.class("px-3 py-2")
 		.child(Text(format!("{kind} {index}")).class("text-sm text-slate-900"))

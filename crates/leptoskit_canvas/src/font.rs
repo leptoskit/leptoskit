@@ -131,17 +131,22 @@ impl FontFace {
 		if bytes.len() > MAX_FONT_BYTES {
 			return Err(FontError::TooLarge);
 		}
+
 		if bytes.len() < 12 {
 			return Err(FontError::Invalid("truncated SFNT header"));
 		}
+
 		let tag = &bytes[0..4];
+
 		if tag != [0, 1, 0, 0] && tag != b"true" {
 			return Err(FontError::Invalid(
 				"unsupported SFNT signature (expected TrueType)",
 			));
 		}
+
 		let num_tables =
 			read_u16(bytes, 4).ok_or(FontError::Invalid("missing numTables"))? as usize;
+
 		if num_tables == 0 || num_tables > 128 || 12 + num_tables * 16 > bytes.len() {
 			return Err(FontError::Invalid("invalid table directory"));
 		}
@@ -149,14 +154,17 @@ impl FontFace {
 		let find_table = |want: &[u8; 4]| -> Option<(usize, usize)> {
 			for idx in 0..num_tables {
 				let rec = 12 + idx * 16;
+
 				if &bytes[rec..rec + 4] == want {
 					let off = read_u32(bytes, rec + 8)? as usize;
 					let len = read_u32(bytes, rec + 12)? as usize;
+
 					if off.checked_add(len)? <= bytes.len() {
 						return Some((off, len));
 					}
 				}
 			}
+
 			None
 		};
 
@@ -170,14 +178,19 @@ impl FontFace {
 		let kern = find_table(b"kern");
 
 		let head_b = &bytes[head.0..head.0 + head.1];
+
 		if head_b.len() < 54 {
 			return Err(FontError::Invalid("truncated head table"));
 		}
+
 		let units_per_em = read_u16(head_b, 18).ok_or(FontError::Invalid("head.unitsPerEm"))?;
+
 		if !(16..=16_384).contains(&units_per_em) {
 			return Err(FontError::Invalid("out-of-range unitsPerEm"));
 		}
+
 		let loc_fmt = read_i16(head_b, 50).ok_or(FontError::Invalid("head.indexToLocFormat"))?;
+
 		let long_loca = match loc_fmt {
 			0 => false,
 			1 => true,
@@ -186,19 +199,23 @@ impl FontFace {
 
 		let maxp_b = &bytes[maxp.0..maxp.0 + maxp.1];
 		let num_glyphs = read_u16(maxp_b, 4).ok_or(FontError::Invalid("maxp.numGlyphs"))?;
+
 		if num_glyphs == 0 {
 			return Err(FontError::Invalid("font contains zero glyphs"));
 		}
 
 		let hhea_b = &bytes[hhea.0..hhea.0 + hhea.1];
+
 		if hhea_b.len() < 36 {
 			return Err(FontError::Invalid("truncated hhea table"));
 		}
+
 		let ascender = read_i16(hhea_b, 4).ok_or(FontError::Invalid("hhea.ascender"))?;
 		let descender = read_i16(hhea_b, 6).ok_or(FontError::Invalid("hhea.descender"))?;
 		let line_gap = read_i16(hhea_b, 8).ok_or(FontError::Invalid("hhea.lineGap"))?;
 		let num_hmetrics =
 			read_u16(hhea_b, 34).ok_or(FontError::Invalid("hhea.numberOfHMetrics"))?;
+
 		if num_hmetrics == 0 {
 			return Err(FontError::Invalid("zero horizontal metrics"));
 		}
@@ -243,18 +260,24 @@ impl FontFace {
 		let Some(range) = self.cmap_ranges.get(idx) else {
 			return 0;
 		};
+
 		if cp < range.start || cp > range.end {
 			return 0;
 		}
+
 		if range.format12 {
 			let gid = (i64::from(range.delta) + i64::from(cp - range.start)) as u32;
+
 			return u16::try_from(gid).unwrap_or(0);
 		}
+
 		if range.range_offset == 0 {
 			return ((cp as i32).wrapping_add(range.delta) & 0xffff) as u16;
 		}
+
 		let array_idx = (range.range_offset as usize) + (cp - range.start) as usize;
 		let raw = self.cmap_glyph_ids.get(array_idx).copied().unwrap_or(0);
+
 		if raw == 0 {
 			0
 		} else {
@@ -274,6 +297,7 @@ impl FontFace {
 	#[must_use]
 	pub fn kern_units(&self, left: u16, right: u16) -> f32 {
 		let key = (u32::from(left) << 16) | u32::from(right);
+
 		match self.kern_pairs.binary_search_by_key(&key, |&(k, _)| k) {
 			Ok(idx) => f32::from(self.kern_pairs[idx].1),
 			Err(_) => 0.0,
@@ -300,6 +324,7 @@ impl FontFace {
 		if glyph_id >= self.num_glyphs {
 			return None;
 		}
+
 		let loca_b = &self.data[self.loca.0..self.loca.0 + self.loca.1];
 		let glyf_b = &self.data[self.glyf.0..self.glyf.0 + self.glyf.1];
 		let (start, end) = if self.long_loca {
@@ -315,9 +340,11 @@ impl FontFace {
 				usize::from(read_u16(loca_b, off + 2)?) * 2,
 			)
 		};
+
 		if start >= end || end > glyf_b.len() {
 			return None;
 		}
+
 		Some(&glyf_b[start..end])
 	}
 
@@ -325,12 +352,14 @@ impl FontFace {
 		if depth >= MAX_COMPOSITE_DEPTH {
 			return;
 		}
+
 		let Some(slice) = self.glyph_slice(glyph_id) else {
 			return;
 		};
 		let Some(contour_count) = read_i16(slice, 0) else {
 			return;
 		};
+
 		if contour_count >= 0 {
 			decode_simple_glyph(slice, contour_count as usize, xform, out);
 		} else {
@@ -340,6 +369,7 @@ impl FontFace {
 
 	fn decode_composite_glyph(&self, slice: &[u8], parent: Affine, depth: usize, out: &mut Path) {
 		let mut pos = 10;
+
 		while let Some(flags) = read_u16(slice, pos) {
 			let Some(component_gid) = read_u16(slice, pos + 2) else {
 				break;
@@ -356,6 +386,7 @@ impl FontFace {
 				let (Some(&a), Some(&b)) = (slice.get(pos), slice.get(pos + 1)) else {
 					break;
 				};
+
 				pos += 2;
 				(f32::from(a as i8), f32::from(b as i8))
 			};
@@ -367,6 +398,7 @@ impl FontFace {
 			};
 
 			let (mut m00, mut m01, mut m10, mut m11) = (1.0_f32, 0.0_f32, 0.0_f32, 1.0_f32);
+
 			if flags & 0x0008 != 0 {
 				let Some(s) = read_i16(slice, pos) else {
 					break;
@@ -412,33 +444,41 @@ fn decode_simple_glyph(slice: &[u8], contour_count: usize, xform: Affine, out: &
 	if contour_count == 0 || 10 + contour_count * 2 + 2 > slice.len() {
 		return;
 	}
+
 	let mut end_pts = Vec::with_capacity(contour_count);
+
 	for idx in 0..contour_count {
 		let Some(end_pt) = read_u16(slice, 10 + idx * 2) else {
 			return;
 		};
 		end_pts.push(usize::from(end_pt));
 	}
+
 	let num_pts = end_pts.last().copied().unwrap_or(0) + 1;
+
 	if num_pts == 0 || num_pts > MAX_GLYPH_POINTS {
 		return;
 	}
+
 	let instr_off = 10 + contour_count * 2;
 	let Some(instr_len) = read_u16(slice, instr_off) else {
 		return;
 	};
 	let mut pos = instr_off + 2 + usize::from(instr_len);
+
 	if pos > slice.len() {
 		return;
 	}
 
 	let mut flags = Vec::with_capacity(num_pts);
+
 	while flags.len() < num_pts {
 		let Some(&flag) = slice.get(pos) else {
 			return;
 		};
 		pos += 1;
 		flags.push(flag);
+
 		if flag & 0x08 != 0 {
 			let Some(&repeat) = slice.get(pos) else {
 				return;
@@ -451,6 +491,7 @@ fn decode_simple_glyph(slice: &[u8], contour_count: usize, xform: Affine, out: &
 
 	let mut xs = Vec::with_capacity(num_pts);
 	let mut cur_x = 0_i32;
+
 	for &flag in &flags {
 		if flag & 0x02 != 0 {
 			let Some(&dx) = slice.get(pos) else {
@@ -458,6 +499,7 @@ fn decode_simple_glyph(slice: &[u8], contour_count: usize, xform: Affine, out: &
 			};
 			pos += 1;
 			let delta = i32::from(dx);
+
 			cur_x += if flag & 0x10 != 0 { delta } else { -delta };
 		} else if flag & 0x10 == 0 {
 			let Some(dx) = read_i16(slice, pos) else {
@@ -466,11 +508,13 @@ fn decode_simple_glyph(slice: &[u8], contour_count: usize, xform: Affine, out: &
 			pos += 2;
 			cur_x += i32::from(dx);
 		}
+
 		xs.push(cur_x as f32);
 	}
 
 	let mut ys = Vec::with_capacity(num_pts);
 	let mut cur_y = 0_i32;
+
 	for &flag in &flags {
 		if flag & 0x04 != 0 {
 			let Some(&dy) = slice.get(pos) else {
@@ -478,6 +522,7 @@ fn decode_simple_glyph(slice: &[u8], contour_count: usize, xform: Affine, out: &
 			};
 			pos += 1;
 			let delta = i32::from(dy);
+
 			cur_y += if flag & 0x20 != 0 { delta } else { -delta };
 		} else if flag & 0x20 == 0 {
 			let Some(dy) = read_i16(slice, pos) else {
@@ -486,20 +531,26 @@ fn decode_simple_glyph(slice: &[u8], contour_count: usize, xform: Affine, out: &
 			pos += 2;
 			cur_y += i32::from(dy);
 		}
+
 		ys.push(cur_y as f32);
 	}
 
 	let pt = |i: usize| xform.apply(Point::new(xs[i], ys[i]));
 	let mut start = 0_usize;
+
 	for end in end_pts {
 		if end < start || end >= num_pts {
 			break;
 		}
+
 		let len = end - start + 1;
+
 		if len < 2 {
 			start = end + 1;
+
 			continue;
 		}
+
 		emit_truetype_contour(out, len, |k| {
 			let i = start + (k % len);
 			(pt(i), flags[i] & 0x01 != 0)
@@ -534,15 +585,19 @@ fn emit_truetype_contour(out: &mut Path, len: usize, at: impl Fn(usize) -> (Poin
 	} else {
 		len
 	};
+
 	while idx < limit {
 		let (cur, on) = at(idx);
+
 		if on {
 			out.commands.push(PathCommand::LineTo(cur));
 			idx += 1;
 		} else if idx + 1 < limit {
 			let (next, next_on) = at(idx + 1);
+
 			if next_on {
 				out.commands.push(PathCommand::QuadTo(cur, next));
+
 				idx += 2;
 			} else {
 				let mid = Point::new(f32::midpoint(cur.x, next.x), f32::midpoint(cur.y, next.y));
@@ -554,6 +609,7 @@ fn emit_truetype_contour(out: &mut Path, len: usize, at: impl Fn(usize) -> (Poin
 			idx += 1;
 		}
 	}
+
 	out.commands.push(PathCommand::Close);
 }
 
@@ -573,13 +629,16 @@ fn parse_cmap(cmap: &[u8]) -> Result<(Vec<CmapRange>, Vec<u16>), FontError> {
 		let Some(offset) = read_u32(cmap, rec + 4).map(|v| v as usize) else {
 			break;
 		};
+
 		let Some(format) = read_u16(cmap, offset) else {
 			continue;
 		};
 		let unicode = platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10));
+
 		if !unicode {
 			continue;
 		}
+
 		if format == 12 {
 			best_fmt12 = Some(offset);
 		} else if format == 4 && best_fmt4.is_none() {
@@ -590,9 +649,11 @@ fn parse_cmap(cmap: &[u8]) -> Result<(Vec<CmapRange>, Vec<u16>), FontError> {
 	if let Some(off) = best_fmt12 {
 		return parse_cmap_format12(cmap, off);
 	}
+
 	if let Some(off) = best_fmt4 {
 		return parse_cmap_format4(cmap, off);
 	}
+
 	Err(FontError::Invalid("no Unicode cmap (format 4 or 12) found"))
 }
 
@@ -600,6 +661,7 @@ fn parse_cmap_format12(cmap: &[u8], off: usize) -> Result<(Vec<CmapRange>, Vec<u
 	let num_groups =
 		read_u32(cmap, off + 12).ok_or(FontError::Invalid("cmap12 numGroups"))? as usize;
 	let mut ranges = Vec::with_capacity(num_groups.min(65_536));
+
 	for idx in 0..num_groups.min(65_536) {
 		let base = off + 16 + idx * 12;
 		let (Some(start), Some(end), Some(start_gid)) = (
@@ -617,6 +679,7 @@ fn parse_cmap_format12(cmap: &[u8], off: usize) -> Result<(Vec<CmapRange>, Vec<u
 			format12: true,
 		});
 	}
+
 	ranges.sort_by_key(|r| r.end);
 	Ok((ranges, Vec::new()))
 }
@@ -630,18 +693,22 @@ fn parse_cmap_format4(cmap: &[u8], off: usize) -> Result<(Vec<CmapRange>, Vec<u1
 	let delta_off = start_off + seg_count * 2;
 	let ro_off = delta_off + seg_count * 2;
 	let glyph_arr_off = ro_off + seg_count * 2;
+
 	let table_end = (off + length).min(cmap.len());
+
 	if glyph_arr_off > table_end {
 		return Err(FontError::Invalid("truncated cmap4 segments"));
 	}
 
 	let glyph_count = (table_end - glyph_arr_off) / 2;
 	let mut glyph_ids = Vec::with_capacity(glyph_count);
+
 	for idx in 0..glyph_count {
 		glyph_ids.push(read_u16(cmap, glyph_arr_off + idx * 2).unwrap_or(0));
 	}
 
 	let mut ranges = Vec::with_capacity(seg_count);
+
 	for idx in 0..seg_count {
 		let end = u32::from(read_u16(cmap, end_off + idx * 2).unwrap_or(0xffff));
 		let start = u32::from(read_u16(cmap, start_off + idx * 2).unwrap_or(0xffff));
@@ -651,12 +718,14 @@ fn parse_cmap_format4(cmap: &[u8], off: usize) -> Result<(Vec<CmapRange>, Vec<u1
 			0
 		} else {
 			let byte_addr = ro_off + idx * 2 + ro;
+
 			if byte_addr >= glyph_arr_off {
 				((byte_addr - glyph_arr_off) / 2) as u32
 			} else {
 				0
 			}
 		};
+
 		if start <= end && start != 0xffff {
 			ranges.push(CmapRange {
 				start,
@@ -667,6 +736,7 @@ fn parse_cmap_format4(cmap: &[u8], off: usize) -> Result<(Vec<CmapRange>, Vec<u1
 			});
 		}
 	}
+
 	ranges.sort_by_key(|r| r.end);
 	Ok((ranges, glyph_ids))
 }
@@ -677,6 +747,7 @@ fn parse_kern(kern: &[u8]) -> Vec<(u32, i16)> {
 	};
 	let mut pos = 4_usize;
 	let mut pairs = Vec::new();
+
 	for _ in 0..n_tables {
 		let Some(length) = read_u16(kern, pos + 2).map(usize::from) else {
 			break;
@@ -686,8 +757,10 @@ fn parse_kern(kern: &[u8]) -> Vec<(u32, i16)> {
 		};
 		let format = coverage >> 8;
 		let horizontal = coverage & 1 != 0;
+
 		if format == 0 && horizontal {
 			let n_pairs = read_u16(kern, pos + 6).map_or(0, usize::from).min(65_536);
+
 			for idx in 0..n_pairs {
 				let off = pos + 14 + idx * 6;
 				let (Some(left), Some(right), Some(val)) = (
@@ -699,13 +772,17 @@ fn parse_kern(kern: &[u8]) -> Vec<(u32, i16)> {
 				};
 				pairs.push(((u32::from(left) << 16) | u32::from(right), val));
 			}
+
 			break;
 		}
+
 		if length == 0 {
 			break;
 		}
+
 		pos = pos.saturating_add(length);
 	}
+
 	pairs.sort_unstable_by_key(|&(k, _)| k);
 	pairs.dedup_by_key(|pair| pair.0);
 	pairs
@@ -785,6 +862,7 @@ pub fn fallback_glyph_outline(ch: char, size_px: f32) -> GlyphOutline {
 	let cap = -size_px * 0.72;
 	let xh = -size_px * 0.50;
 	let mid = -size_px * 0.36;
+
 	let desc = size_px * 0.22;
 	let base = 0.0_f32;
 
@@ -1123,6 +1201,7 @@ pub fn fallback_glyph_outline(ch: char, size_px: f32) -> GlyphOutline {
 			push_oval(&mut path, cx, xh * 0.45, w * 0.44, -xh * 0.45);
 			push_seg(&mut path, r, xh, r, base);
 		}
+
 		_ => match ch_upper {
 			'A' => {
 				push_seg(&mut path, l, base, cx, top);
@@ -1333,6 +1412,7 @@ mod tests {
 		let gid_a = face.glyph_id('A');
 		let gid_v = face.glyph_id('V');
 		let gid_e_acute = face.glyph_id('é');
+
 		assert_ne!(gid_a, 0);
 		assert_ne!(gid_v, 0);
 		assert_ne!(gid_e_acute, 0);

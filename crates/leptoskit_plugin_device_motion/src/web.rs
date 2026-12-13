@@ -25,6 +25,7 @@ impl Reservation {
 			if busy.get() {
 				return Err(Error::Busy);
 			}
+
 			busy.set(true);
 			Ok(Self)
 		})
@@ -49,9 +50,11 @@ fn number(value: &JsValue, name: &str) -> Result<f64, Error> {
 
 fn window() -> Result<web_sys::Window, Error> {
 	let window = web_sys::window().ok_or(Error::Unavailable)?;
+
 	if property(window.as_ref(), "isSecureContext")?.as_bool() != Some(true) {
 		return Err(Error::PermissionDenied);
 	}
+
 	Ok(window)
 }
 
@@ -66,13 +69,17 @@ pub fn available() -> Result<bool, Error> {
 
 async fn request_named_permission(constructor_name: &str) -> Result<(), Error> {
 	let constructor = property(window()?.as_ref(), constructor_name)?;
+
 	if !constructor.is_function() {
 		return Err(Error::Unavailable);
 	}
+
 	let request = property(&constructor, "requestPermission")?;
+
 	if request.is_undefined() {
 		return Ok(());
 	}
+
 	let request: Function = request.dyn_into().map_err(|_| Error::Unavailable)?;
 	let promise = request
 		.call0(&constructor)
@@ -80,6 +87,7 @@ async fn request_named_permission(constructor_name: &str) -> Result<(), Error> {
 	let status = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&promise))
 		.await
 		.map_err(|_| Error::PermissionDenied)?;
+
 	if status.as_string().as_deref() == Some("denied") {
 		Err(Error::PermissionDenied)
 	} else {
@@ -97,9 +105,11 @@ pub async fn request_permission() -> Result<(), Error> {
 /// Acceleration triples from a `DeviceMotion` property; null means unavailable.
 fn acceleration(event: &web_sys::Event, name: &str) -> Result<(f64, f64, f64), Error> {
 	let values = property(event.as_ref(), name)?;
+
 	if values.is_null() || values.is_undefined() {
 		return Err(Error::Unavailable);
 	}
+
 	Ok((
 		number(&values, "x")?,
 		number(&values, "y")?,
@@ -110,9 +120,11 @@ fn acceleration(event: &web_sys::Event, name: &str) -> Result<(f64, f64, f64), E
 /// `rotationRate` beta/gamma/alpha are degrees per second around x/y/z.
 fn rotation_rate(event: &web_sys::Event) -> Result<(f64, f64, f64), Error> {
 	let values = property(event.as_ref(), "rotationRate")?;
+
 	if values.is_null() || values.is_undefined() {
 		return Err(Error::Unavailable);
 	}
+
 	Ok((
 		number(&values, "beta")?.to_radians(),
 		number(&values, "gamma")?.to_radians(),

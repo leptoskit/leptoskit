@@ -84,9 +84,11 @@ impl Name {
 	/// Rejects empty, NUL, and oversized names.
 	pub fn new(name: impl Into<String>) -> Result<Self, Error> {
 		let name = name.into();
+
 		if name.is_empty() || name.contains('\0') || name.len() > MAX_NAME_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { name })
 	}
 
@@ -164,6 +166,7 @@ impl Diagnostics {
 		if self.open.len() >= MAX_OPEN_SPANS {
 			return Err(Error::Busy);
 		}
+
 		let id = self.next_id.checked_add(1).ok_or(Error::Exhausted)?;
 		self.next_id = id;
 		self.open.insert(id);
@@ -174,6 +177,7 @@ impl Diagnostics {
 		if !self.open.remove(&id.0) {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(())
 	}
 }
@@ -228,6 +232,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		if method == STATUS {
 			Ok(Bytes::copy_from_slice(&Capability::Unavailable.encode()))
 		} else {
@@ -321,6 +326,7 @@ mod tests {
 		] {
 			assert_eq!(Capability::decode(&u32::to_le_bytes(value)), Ok(expected));
 		}
+
 		for bytes in [&[][..], &[1], &[1, 0, 0], &[1, 0, 0, 0, 0], &[3, 0, 0, 0]] {
 			assert_eq!(Capability::decode(bytes), Err(Error::InvalidArgument));
 		}
@@ -371,6 +377,7 @@ mod tests {
 			plugin.invoke(EVENT, Name::new("tap").unwrap().encode().unwrap()),
 			Ok(Bytes::new())
 		);
+
 		assert_eq!(
 			plugin.invoke(END, Bytes::copy_from_slice(&id.encode())),
 			Ok(Bytes::new())
@@ -384,11 +391,13 @@ mod tests {
 	#[test]
 	fn no_op_open_cap_and_validate() {
 		let mut plugin = Diagnostics::new();
+
 		for _ in 0..MAX_OPEN_SPANS {
 			plugin
 				.invoke(START, Name::new("s").unwrap().encode().unwrap())
 				.unwrap();
 		}
+
 		assert_eq!(
 			plugin.invoke(START, Name::new("s").unwrap().encode().unwrap()),
 			Err(Error::Busy)
@@ -400,6 +409,7 @@ mod tests {
 			Ok(())
 		);
 		assert_eq!(validate(END, &SpanId(1).encode()), Ok(()));
+
 		assert_eq!(
 			validate(EVENT, &Name::new("tap").unwrap().encode().unwrap()),
 			Ok(())

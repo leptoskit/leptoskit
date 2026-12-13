@@ -38,14 +38,18 @@ impl Checkpoint {
 	fn decode(bytes: &[u8]) -> Result<Self, ()> {
 		let text = std::str::from_utf8(bytes).map_err(|_| ())?;
 		let mut parts = text.split(':');
+
 		if parts.next() != Some("1") {
 			return Err(());
 		}
+
 		let bank = parts.next().ok_or(())?.parse::<u8>().map_err(|_| ())?;
 		let files = parts.next().ok_or(())?.parse::<usize>().map_err(|_| ())?;
+
 		if bank > 1 || files > MAX_FILES || parts.next().is_some() {
 			return Err(());
 		}
+
 		Ok(Self { bank, files })
 	}
 }
@@ -70,18 +74,23 @@ pub(super) async fn load(store: &impl Store) -> Result<(Option<Checkpoint>, Vec<
 			.filter_map(|name| name.strip_prefix("queue-")?.parse().ok())
 			.collect();
 		indices.sort_unstable();
+
 		if indices.len() > MAX_FILES || indices.iter().copied().ne(0..indices.len()) {
 			return Err(());
 		}
+
 		indices
 			.into_iter()
 			.map(|index| format!("{DIRECTORY}/queue-{index}"))
 			.collect()
 	};
+
 	let mut segments = Vec::with_capacity(paths.len());
+
 	for path in paths {
 		segments.push(store.read(&path).await?);
 	}
+
 	Ok((checkpoint, segments))
 }
 
@@ -96,6 +105,7 @@ pub(super) async fn save(
 	if segments.len() > MAX_FILES {
 		return Err(());
 	}
+
 	store.mkdir(DIRECTORY).await?;
 	// A commit may have reached disk even if its caller did not observe the
 	// acknowledgement. Choose the inactive bank from disk before each save.
@@ -105,25 +115,32 @@ pub(super) async fn save(
 	} else {
 		previous
 	};
+
 	let next = Checkpoint {
 		bank: previous.map_or(0, |checkpoint| checkpoint.bank ^ 1),
 		files: segments.len(),
 	};
+
 	for (index, segment) in segments.iter().enumerate() {
 		store.write(&next.path(index), segment).await?;
 	}
+
 	store.write(MANIFEST, &next.encode()).await?;
+
 	if let Ok(names) = store.list(DIRECTORY).await {
 		for name in names {
 			if name == "queue-manifest" || !name.starts_with("queue-") {
 				continue;
 			}
+
 			let path = format!("{DIRECTORY}/{name}");
+
 			if !(0..next.files).any(|index| path == next.path(index)) {
 				let _ = store.remove(&path).await;
 			}
 		}
 	}
+
 	Ok(next)
 }
 
@@ -141,10 +158,12 @@ impl Gate {
 			if !self.busy.replace(true) {
 				return Poll::Ready(());
 			}
+
 			let mut waiters = self.waiters.borrow_mut();
 			if !waiters.iter().any(|waker| waker.will_wake(cx.waker())) {
 				waiters.push(cx.waker().clone());
 			}
+
 			Poll::Pending
 		})
 		.await;
@@ -158,6 +177,7 @@ impl Drop for Guard {
 	fn drop(&mut self) {
 		self.0.busy.set(false);
 		let waiters = std::mem::take(&mut *self.0.waiters.borrow_mut());
+
 		for waker in waiters {
 			waker.wake();
 		}
@@ -203,9 +223,11 @@ mod tests {
 		fn write(&self, path: &str, bytes: &[u8]) -> impl Future<Output = Result<(), ()>> {
 			let write = self.writes.get();
 			self.writes.set(write + 1);
+
 			if self.fail_write.get() == Some(write) {
 				return std::future::ready(Err(()));
 			}
+
 			self.files.borrow_mut().insert(path.into(), bytes.to_vec());
 			std::future::ready(Ok(()))
 		}
@@ -214,6 +236,7 @@ mod tests {
 			if self.fail_cleanup.get() {
 				return std::future::ready(Err(()));
 			}
+
 			self.files.borrow_mut().remove(path);
 			std::future::ready(Ok(()))
 		}
@@ -236,6 +259,7 @@ mod tests {
 			disk.fail_write.set(Some(disk.writes.get() + failed));
 			assert!(save(&disk, Some(checkpoint), &next).await.is_err());
 			assert_eq!(load(&disk).await.unwrap(), (Some(checkpoint), old));
+
 			disk.fail_write.set(None);
 			let committed = save(&disk, Some(checkpoint), &next).await.unwrap();
 			assert_eq!(load(&disk).await.unwrap(), (Some(committed), next));
@@ -282,6 +306,7 @@ mod tests {
 			load(&disk).await.unwrap(),
 			(Some(checkpoint), segments(&["replacement"]))
 		);
+
 		assert!(
 			!disk
 				.files

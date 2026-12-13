@@ -171,6 +171,7 @@ fn tokenize(source: &str) -> Result<Vec<Token>, FormulaError> {
 			let end = rest
 				.find(|next: char| !(next.is_alphanumeric() || next == '_'))
 				.unwrap_or(rest.len());
+
 			tokens.push(Token::Name(rest[..end].to_owned()));
 			rest = &rest[end..];
 		} else if let Some(symbol) = SYMBOLS.iter().find(|symbol| rest.starts_with(**symbol)) {
@@ -495,10 +496,12 @@ impl Expr {
 
 		match self {
 			Self::Literal(value) => Ok(value.clone()),
+
 			Self::Variable(name) => match scope.variable(name, budget)? {
 				Some(value) => Ok(value),
 				None => error(format!("there is no variable `{name}`")),
 			},
+
 			Self::List(items) => {
 				budget.reserve_bytes(items.len() * 8 + 8)?;
 				let values = items
@@ -536,6 +539,7 @@ impl Expr {
 					otherwise.eval(scope, budget)
 				}
 			}
+
 			Self::Field(inner, field) => match inner.eval(scope, budget)? {
 				Value::Record(mut fields) => Ok(fields.remove(field).unwrap_or_default()),
 
@@ -543,6 +547,7 @@ impl Expr {
 
 				other => error(format!("a {} has no field `{field}`", other.kind())),
 			},
+
 			Self::Index(inner, index) => {
 				let inner = inner.eval(scope, budget)?;
 				let index = index.eval(scope, budget)?;
@@ -576,6 +581,7 @@ fn describe(value: &Value) -> String {
 fn unary(op: UnaryOp, value: &Value) -> Result<Value, FormulaError> {
 	match op {
 		UnaryOp::Not => Ok(Value::Bool(!value.truthy())),
+
 		UnaryOp::Negate => match value {
 			Value::List(items) => items
 				.iter()
@@ -1696,6 +1702,7 @@ mod tests {
 		);
 		assert_eq!(error("slice(1, 0)"), "`slice` needs a list, not a number");
 		assert_eq!(error("join(1)"), "`join` needs a list, not a number");
+
 		assert_eq!(error("reverse(1)"), "`reverse` needs a list, not a number");
 		assert_eq!(
 			error("pluck(1, \"a\")"),

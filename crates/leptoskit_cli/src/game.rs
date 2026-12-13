@@ -116,17 +116,21 @@ pub(crate) fn plan(command: GameCommand, start: &Path) -> Result<Plan> {
 				forwarded.push("--painter".to_owned());
 				forwarded.push(painter);
 			}
+
 			(path, release, "run", forwarded)
 		}
 	};
+
 	let game = resolve_game_dir(start, path.as_deref())?;
 	let manifest = game.join("Cargo.toml");
 	let name = package_name(&manifest)?;
 	let workspace = workspace_root(&game);
 	let mut args = vec![action.to_owned()];
+
 	if release {
 		args.push("--release".to_owned());
 	}
+
 	let cwd = if let Some(root) = workspace {
 		args.push("-p".to_owned());
 		args.push(name);
@@ -138,10 +142,12 @@ pub(crate) fn plan(command: GameCommand, start: &Path) -> Result<Plan> {
 		args.push(manifest.display().to_string());
 		game
 	};
+
 	if !forwarded.is_empty() {
 		args.push("--".to_owned());
 		args.extend(forwarded);
 	}
+
 	Ok(Plan {
 		program: "cargo".to_owned(),
 		args,
@@ -155,6 +161,7 @@ pub(crate) fn execute(plan: &Plan) -> Result<()> {
 		.current_dir(&plan.cwd)
 		.status()
 		.with_context(|| format!("failed to run {} {}", plan.program, plan.args.join(" ")))?;
+
 	if status.success() {
 		Ok(())
 	} else {
@@ -166,10 +173,13 @@ fn resolve_game_dir(start: &Path, explicit: Option<&Path>) -> Result<PathBuf> {
 	let dir = match explicit {
 		Some(path) if path.is_absolute() => path.to_path_buf(),
 		Some(path) => start.join(path),
+
 		None if start.join("game/lantern/Cargo.toml").is_file() => start.join("game/lantern"),
+
 		None if start.join("Cargo.toml").is_file() => start.to_path_buf(),
 		None => bail!("no game crate here; pass its directory, or run from game/lantern"),
 	};
+
 	if dir.join("Cargo.toml").is_file() {
 		Ok(dir)
 	} else {
@@ -181,31 +191,39 @@ fn package_name(manifest: &Path) -> Result<String> {
 	let text = std::fs::read_to_string(manifest)
 		.with_context(|| format!("reading {}", manifest.display()))?;
 	let mut in_package = false;
+
 	for line in text.lines() {
 		let line = line.trim();
+
 		if line.starts_with('[') {
 			in_package = line == "[package]";
 			continue;
 		}
+
 		if in_package && let Some(rest) = line.strip_prefix("name") {
 			let name = rest.trim().trim_start_matches('=').trim().trim_matches('"');
+
 			if !name.is_empty() && !name.contains(' ') {
 				return Ok(name.to_owned());
 			}
 		}
 	}
+
 	bail!("{} has no package name", manifest.display())
 }
 
 fn workspace_root(start: &Path) -> Option<PathBuf> {
 	let mut dir = start.to_path_buf();
+
 	loop {
 		let manifest = dir.join("Cargo.toml");
+
 		if manifest.is_file()
 			&& std::fs::read_to_string(&manifest).is_ok_and(|text| text.contains("[workspace]"))
 		{
 			return Some(dir);
 		}
+
 		if !dir.pop() {
 			return None;
 		}
@@ -265,6 +283,7 @@ mod tests {
 		assert!(plan.args.iter().any(|arg| arg == "--release"));
 		assert!(!plan.args.iter().any(|arg| arg == "-p"));
 		assert_eq!(plan.cwd, dir);
+
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 

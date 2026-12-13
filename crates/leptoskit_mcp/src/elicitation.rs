@@ -242,6 +242,7 @@ impl ElicitationSealer {
 			.map_err(|_| McpError::invalid_params("invalid continuation signature encoding"))?;
 
 		let expected = self.sign(&payload)?;
+
 		if expected.len() != sig.len() || !bool::from(expected.ct_eq(&sig)) {
 			return Err(McpError::invalid_params(
 				"continuation token signature verification failed",
@@ -254,16 +255,19 @@ impl ElicitationSealer {
 		if claims.exp < unix_now() {
 			return Err(McpError::invalid_params("continuation token has expired"));
 		}
+
 		if claims.tool != tool_name {
 			return Err(McpError::invalid_params(
 				"continuation token does not match tool name",
 			));
 		}
+
 		if claims.caller != caller_key {
 			return Err(McpError::invalid_params(
 				"continuation token does not belong to this caller",
 			));
 		}
+
 		if claims.args_sha256 != digest_arguments(arguments) {
 			return Err(McpError::invalid_params(
 				"tool arguments changed after confirmation was requested",
@@ -320,6 +324,7 @@ pub fn render_confirm_template(template: &str, arguments: &Value) -> String {
 		return template.to_owned();
 	};
 	let mut rendered = template.to_owned();
+
 	for (key, value) in map {
 		let replacement = match value {
 			Value::String(text) => text.clone(),
@@ -327,8 +332,10 @@ pub fn render_confirm_template(template: &str, arguments: &Value) -> String {
 			Value::Bool(flag) => flag.to_string(),
 			_ => continue,
 		};
+
 		rendered = rendered.replace(&format!("{{{key}}}"), &replacement);
 	}
+
 	rendered
 }
 

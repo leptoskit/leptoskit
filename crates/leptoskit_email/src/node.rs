@@ -112,6 +112,7 @@ impl Element {
 		for token in classes.as_ref().split_whitespace() {
 			self.classes.push(token.to_owned());
 		}
+
 		self
 	}
 
@@ -128,11 +129,13 @@ impl Element {
 	pub fn attr(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
 		let name = name.into();
 		let value = value.into();
+
 		if let Some(existing) = self.attrs.iter_mut().find(|(key, _)| key == &name) {
 			existing.1 = value;
 		} else {
 			self.attrs.push((name, value));
 		}
+
 		self
 	}
 
@@ -229,6 +232,7 @@ impl Element {
 		if let Some(node) = child {
 			node.push_into(&mut self.children);
 		}
+
 		self
 	}
 
@@ -242,6 +246,7 @@ impl Element {
 		for child in children {
 			child.push_into(&mut self.children);
 		}
+
 		self
 	}
 }
@@ -298,9 +303,11 @@ impl IntoNode for &String {
 impl<T: IntoNode> IntoNode for Vec<T> {
 	fn into_node(self) -> Node {
 		let mut nodes = Vec::with_capacity(self.len());
+
 		for item in self {
 			item.push_into(&mut nodes);
 		}
+
 		Node::Fragment(nodes)
 	}
 }

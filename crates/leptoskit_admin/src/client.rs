@@ -217,11 +217,14 @@ impl Client {
 					name.eq_ignore_ascii_case(encoding) && !refused
 				})
 		};
+
 		let (bytes, encoding) = match (&file.brotli, &file.gzip) {
 			(Some(brotli), _) if accepts("br") => (brotli.clone(), Some("br")),
+
 			(_, Some(gzip)) if accepts("gzip") => (gzip.clone(), Some("gzip")),
 			_ => (file.plain.clone(), None),
 		};
+
 		let mut response = (
 			[
 				(header::CONTENT_TYPE, file.content_type),
@@ -303,6 +306,7 @@ mod tests {
 
 	fn build(dir: &Path, files: &[(&str, &[u8])]) {
 		std::fs::create_dir_all(dir.join(PKG_DIR)).expect("a directory");
+
 		for (name, bytes) in files {
 			std::fs::write(dir.join(PKG_DIR).join(name), bytes).expect("a file");
 		}
@@ -315,6 +319,7 @@ mod tests {
 		let embedded = Client::embedded().expect("build.rs only embeds a client");
 
 		assert_eq!(embedded.is_some(), Client::is_embedded());
+
 		if let Some(client) = embedded {
 			for name in [
 				format!("{OUTPUT_NAME}.js"),
@@ -354,9 +359,11 @@ mod tests {
 		let client = Client::load(root.path()).expect("the client loads");
 		let encoding_for = |accept: Option<&'static str>, name: &str| {
 			let mut headers = HeaderMap::new();
+
 			if let Some(accept) = accept {
 				headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(accept));
 			}
+
 			let response = client.serve(name, &headers);
 			(
 				response.status(),

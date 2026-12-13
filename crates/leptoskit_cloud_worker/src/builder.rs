@@ -272,6 +272,7 @@ pub async fn run(args: BuildAppArgs) -> Result<(), String> {
 		.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
 	let mut steps = Vec::new();
+
 	let outcome = match build_and_push(&args, &request, &source, &mut steps).await {
 		Ok(output) => BuildOutcome::Succeeded(output),
 		Err(reason) => BuildOutcome::Failed { reason, steps },
@@ -403,6 +404,7 @@ async fn build_and_push(
 		} else {
 			None
 		};
+
 		let staging_dir = args
 			.web_assets_staging_dir
 			.clone()
@@ -433,10 +435,12 @@ async fn build_and_push(
 				millis: elapsed_millis(upload_started),
 				cached_percent: None,
 			});
+
 			if let WebAssets::Offloaded(info) = &mut offloaded {
 				info.location = Some(summary.location);
 			}
 		}
+
 		Some(offloaded)
 	} else {
 		Some(WebAssets::InImage {
@@ -511,6 +515,7 @@ fn validate_sandbox_profile(
 						.to_owned(),
 				);
 			}
+
 			Ok(())
 		}
 		other => Err(format!(
@@ -522,6 +527,7 @@ fn validate_sandbox_profile(
 
 fn validate_sandbox_runner(runner: &Path) -> Result<(), String> {
 	let raw = runner.to_string_lossy();
+
 	if raw.trim().is_empty()
 		|| raw
 			.chars()
@@ -540,6 +546,7 @@ fn validate_registry_cache_ref(value: &str) -> Result<String, String> {
 		&& value.bytes().all(|byte| {
 			byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/' | b':' | b'@')
 		});
+
 	if !valid {
 		return Err(format!(
 			"invalid cache registry reference `{value}` (expected OCI reference without \
@@ -558,6 +565,7 @@ fn validate_s3_bucket(bucket: &str) -> Result<String, String> {
 		&& bucket.bytes().all(|byte| {
 			byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
 		});
+
 	if !valid {
 		return Err(format!(
 			"invalid S3 cache bucket `{bucket}` (expected 3..=63 lowercase \
@@ -576,6 +584,7 @@ fn validate_s3_endpoint(endpoint: &str) -> Result<String, String> {
 		.host_str()
 		.is_some_and(|host| matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]"));
 	let scheme_ok = parsed.scheme() == "https" || (parsed.scheme() == "http" && is_loopback);
+
 	if !scheme_ok
 		|| parsed.host_str().is_none()
 		|| !parsed.username().is_empty()
@@ -599,6 +608,7 @@ fn validate_s3_region(region: &str) -> Result<String, String> {
 		&& region
 			.bytes()
 			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+
 	if !valid {
 		return Err(format!(
 			"invalid S3 cache region `{region}` (expected alphanumeric/hyphen identifier)"
@@ -635,6 +645,7 @@ fn resolve_remote_cache(args: &BuildAppArgs, cache_scope: &str) -> Result<Remote
 		})?;
 		let name = cache_id_characters(cache_scope);
 		validate_csv_safe("S3 cache scope", &name)?;
+
 		Some(S3BuildCache {
 			bucket: validate_s3_bucket(bucket)?,
 			endpoint_url: validate_s3_endpoint(endpoint)?,
@@ -666,6 +677,7 @@ fn validate_web_assets_prefix(prefix: &str) -> Result<String, String> {
 	} else {
 		prefix.trim_end_matches('/').to_owned()
 	};
+
 	Ok(normalized)
 }
 
@@ -687,6 +699,7 @@ fn resolve_assets_dir(source: &Path, raw: &Path) -> Result<PathBuf, String> {
 	let root = source
 		.canonicalize()
 		.map_err(|error| format!("couldn't resolve source: {error}"))?;
+
 	if !path
 		.canonicalize()
 		.is_ok_and(|target| target.starts_with(root))
@@ -720,6 +733,7 @@ pub fn collect_and_stage_web_assets(
 			assets_dir.display()
 		)
 	})?;
+
 	if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
 		return Err(format!(
 			"web assets directory `{}` must be a regular directory, not a symlink or file",
@@ -734,6 +748,7 @@ pub fn collect_and_stage_web_assets(
 	while let Some(dir) = stack.pop() {
 		let entries = std::fs::read_dir(&dir)
 			.map_err(|error| format!("couldn't read `{}`: {error}", dir.display()))?;
+
 		for entry in entries {
 			let entry = entry
 				.map_err(|error| format!("couldn't read entry in `{}`: {error}", dir.display()))?;
@@ -741,12 +756,14 @@ pub fn collect_and_stage_web_assets(
 			let meta = std::fs::symlink_metadata(&path)
 				.map_err(|error| format!("couldn't stat `{}`: {error}", path.display()))?;
 			let file_type = meta.file_type();
+
 			if file_type.is_symlink() {
 				return Err(format!(
 					"web assets directory must not contain symlinks: `{}`",
 					path.display()
 				));
 			}
+
 			if file_type.is_dir() {
 				stack.push(path);
 			} else if file_type.is_file() {
@@ -796,8 +813,10 @@ pub fn collect_and_stage_web_assets(
 				blobs_dir.display()
 			)
 		})?;
+
 		for (source_path, sha256) in staged_blobs {
 			let dest = blobs_dir.join(sha256);
+
 			if !dest.exists() {
 				std::fs::copy(&source_path, &dest).map_err(|error| {
 					format!(
@@ -808,6 +827,7 @@ pub fn collect_and_stage_web_assets(
 				})?;
 			}
 		}
+
 		std::fs::write(stage.join("manifest.json"), &manifest_bytes).map_err(|error| {
 			format!(
 				"couldn't write web asset manifest to `{}`: {error}",
@@ -852,9 +872,11 @@ fn resolve_web_assets_s3(args: &BuildAppArgs) -> Result<Option<crate::s3::S3Targ
 		|| args.web_assets_s3_endpoint.is_some()
 		|| args.web_assets_s3_region.is_some()
 		|| args.web_assets_s3_prefix.is_some();
+
 	if !any_s3 {
 		return Ok(None);
 	}
+
 	let bucket = args.web_assets_s3_bucket.as_deref().ok_or_else(|| {
 		"S3 web assets upload requires --web-assets-s3-bucket, --web-assets-s3-endpoint, and \
 		 --web-assets-s3-region"
@@ -870,10 +892,12 @@ fn resolve_web_assets_s3(args: &BuildAppArgs) -> Result<Option<crate::s3::S3Targ
 		 --web-assets-s3-region"
 			.to_owned()
 	})?;
+
 	let prefix = match args.web_assets_s3_prefix.as_deref() {
 		Some(raw) => crate::s3::validate_prefix("web assets S3 prefix", raw)?,
 		None => None,
 	};
+
 	Ok(Some(crate::s3::S3Target {
 		bucket: crate::s3::validate_bucket("web assets S3 bucket", bucket)?,
 		endpoint: crate::s3::validate_endpoint("web assets S3 endpoint", endpoint)?,
@@ -897,6 +921,7 @@ pub fn content_type_and_encoding(path: &str) -> (&'static str, Option<&'static s
 	};
 
 	let extension = inner.rsplit_once('.').map_or("", |(_, ext)| ext);
+
 	let content_type = match extension {
 		"wasm" => "application/wasm",
 		"js" | "mjs" => "text/javascript; charset=utf-8",
@@ -912,6 +937,7 @@ pub fn content_type_and_encoding(path: &str) -> (&'static str, Option<&'static s
 		"txt" => "text/plain; charset=utf-8",
 		_ => "application/octet-stream",
 	};
+
 	(content_type, encoding)
 }
 
@@ -958,6 +984,7 @@ pub async fn upload_staged_web_assets(
 	// Deduplicate by content-addressed blob key while preserving deterministic
 	// order and accurate MIME metadata from the asset path.
 	let mut upload_items: Vec<StagedBlobUpload> = Vec::new();
+
 	for entry in &manifest.files {
 		if entry.sha256.len() != 64
 			|| !entry.sha256.bytes().all(|b| b.is_ascii_hexdigit())
@@ -1010,6 +1037,7 @@ pub async fn upload_staged_web_assets(
 			if hex::encode(sha2::Sha256::digest(&body)) != item.digest {
 				return Err("staged asset changed before upload".to_owned());
 			}
+
 			client
 				.put_object(
 					&item.key,
@@ -1025,9 +1053,11 @@ pub async fn upload_staged_web_assets(
 
 	let mut uploaded = 0_usize;
 	let mut skipped = 0_usize;
+
 	while let Some(joined) = tasks.join_next().await {
 		let did_upload =
 			joined.map_err(|error| format!("web asset upload task panicked: {error}"))??;
+
 		if did_upload {
 			uploaded += 1;
 		} else {
@@ -1039,6 +1069,7 @@ pub async fn upload_staged_web_assets(
 	// referenced blob is present in object storage.
 	let manifest_key = client.prefixed_key(&format!("manifests/{manifest_hex}.json"));
 	let manifest_len = manifest_bytes.len() as u64;
+
 	if let Some(existing) = client.head_object(&manifest_key).await?
 		&& existing == manifest_len
 	{
@@ -1213,10 +1244,12 @@ fn push_remote_cache_args(
 	if let Some(registry_ref) = &remote.registry_ref {
 		let mut import_spec = format!("type=registry,ref={registry_ref}");
 		let mut export_spec = format!("type=registry,ref={registry_ref},mode=max");
+
 		if insecure_registry {
 			import_spec.push_str(",registry.insecure=true");
 			export_spec.push_str(",registry.insecure=true");
 		}
+
 		args.push(import_flag.to_owned());
 		args.push(import_spec);
 		args.push(export_flag.to_owned());
@@ -1264,9 +1297,11 @@ fn buildctl_invocation(program: &Path, ctx: &BuildContext<'_>) -> CommandInvocat
 	}
 
 	let mut output_spec = format!("type=image,name={},push=true", ctx.push_tag);
+
 	if ctx.insecure_registry {
 		output_spec.push_str(",registry.insecure=true");
 	}
+
 	args.push("--output".to_owned());
 	args.push(output_spec);
 
@@ -1346,6 +1381,7 @@ async fn invoke_backend(
 		ResolvedBackend::Buildctl(program) => buildctl_invocation(program, ctx),
 		ResolvedBackend::Docker => docker_buildx_invocation(ctx),
 	};
+
 	tokio::process::Command::new(&invocation.program)
 		.kill_on_drop(true)
 		.args(&invocation.args)
@@ -1384,6 +1420,7 @@ async fn extract_image_assets(
 	)
 	.await
 	.map_err(|error| error.to_string())?;
+
 	let (program, mut args) = match backend {
 		ResolvedBackend::Buildctl(path) => (
 			path.as_path(),
@@ -1399,6 +1436,7 @@ async fn extract_image_assets(
 		),
 		ResolvedBackend::Docker => (Path::new("docker"), vec!["buildx".into(), "build".into()]),
 	};
+
 	if let Some(platform) = ctx.platform {
 		match backend {
 			ResolvedBackend::Buildctl(_) => {
@@ -1407,13 +1445,16 @@ async fn extract_image_assets(
 			ResolvedBackend::Docker => args.extend(["--platform".into(), platform.into()]),
 		}
 	}
+
 	args.extend([
 		"--output".into(),
 		format!("type=local,dest={}", output.display()),
 	]);
+
 	if matches!(backend, ResolvedBackend::Docker) {
 		args.push(context.display().to_string());
 	}
+
 	let command = wrap_with_sandbox_runner(ctx.sandbox_runner, program, args);
 	let status = tokio::process::Command::new(command.program)
 		.kill_on_drop(true)
@@ -1422,9 +1463,11 @@ async fn extract_image_assets(
 		.status()
 		.await
 		.map_err(|error| format!("couldn't export web assets: {error}"))?;
+
 	if !status.success() {
 		return Err(format!("web asset export failed: {status}"));
 	}
+
 	Ok(workspace)
 }
 
@@ -1478,8 +1521,10 @@ fn resolve_source_rel_path(source: &Path, label: &str, raw: &str) -> Result<Path
 	}
 
 	let mut current = source.to_path_buf();
+
 	for segment in raw.split('/') {
 		current.push(segment);
+
 		if let Ok(meta) = std::fs::symlink_metadata(&current)
 			&& meta.file_type().is_symlink()
 		{
@@ -1495,9 +1540,11 @@ async fn dockerfile_has_service_binaries(path: &Path) -> bool {
 		return false;
 	};
 	let mut bytes = Vec::new();
+
 	if file.take(64 * 1024).read_to_end(&mut bytes).await.is_err() {
 		return false;
 	}
+
 	String::from_utf8_lossy(&bytes).contains("/app/services")
 }
 
@@ -1518,6 +1565,7 @@ async fn ensure_dockerfile(
 					"configured app directory `{rel}` must be a directory, not a file or symlink"
 				));
 			}
+
 			dir
 		}
 		None => source.to_path_buf(),
@@ -1528,11 +1576,13 @@ async fn ensure_dockerfile(
 		let meta = tokio::fs::symlink_metadata(&candidate).await.map_err(|_| {
 			format!("configured Dockerfile `{rel}` was not found in source archive")
 		})?;
+
 		if !meta.file_type().is_file() {
 			return Err(format!(
 				"configured Dockerfile `{rel}` must be a regular file, not a symlink or directory"
 			));
 		}
+
 		let has_service_binaries = dockerfile_has_service_binaries(&candidate).await;
 		return Ok(ResolvedDockerfile {
 			path: candidate,
@@ -1541,6 +1591,7 @@ async fn ensure_dockerfile(
 	}
 
 	let app_dockerfile = app_root.join("Dockerfile");
+
 	if let Ok(meta) = tokio::fs::symlink_metadata(&app_dockerfile).await {
 		if meta.file_type().is_file() {
 			let has_service_binaries = dockerfile_has_service_binaries(&app_dockerfile).await;
@@ -1557,6 +1608,7 @@ async fn ensure_dockerfile(
 
 	if app_root != source {
 		let root_dockerfile = source.join("Dockerfile");
+
 		if let Ok(meta) = tokio::fs::symlink_metadata(&root_dockerfile).await {
 			if meta.file_type().is_file() {
 				let has_service_binaries = dockerfile_has_service_binaries(&root_dockerfile).await;
@@ -1792,6 +1844,7 @@ pub fn build_server_output_for_processes(
 			} else {
 				Vec::new()
 			},
+
 			args: Vec::new(),
 			port: service.port.unwrap_or(app_port),
 			ready_path: "/readyz".to_owned(),
@@ -2267,6 +2320,7 @@ mod tests {
 				.collect::<Vec<_>>(),
 			vec!["app.js", "app.wasm", "chunks/chunk.css"]
 		);
+
 		for entry in &manifest.files {
 			assert!(
 				stage_a.join(&entry.blob).is_file(),
@@ -2436,6 +2490,7 @@ mod tests {
 		.expect("write runner");
 		let lk = tools.join("lk");
 		std::fs::write(&lk, "#!/bin/sh\ntouch Dockerfile\n").expect("write lk");
+
 		for program in [&runner, &lk] {
 			std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))
 				.expect("make executable");
@@ -2565,6 +2620,7 @@ mod tests {
 			("image/svg+xml", None)
 		);
 		assert_eq!(content_type_and_encoding("hero.png"), ("image/png", None));
+
 		assert_eq!(content_type_and_encoding("photo.jpg"), ("image/jpeg", None));
 		assert_eq!(content_type_and_encoding("img.webp"), ("image/webp", None));
 		assert_eq!(content_type_and_encoding("img.avif"), ("image/avif", None));
@@ -2635,6 +2691,7 @@ mod tests {
 			.get("authorization")
 			.and_then(|v| v.to_str().ok())
 			.map(str::to_owned);
+
 		if auth
 			.as_deref()
 			.is_none_or(|a| !a.starts_with("AWS4-HMAC-SHA256 Credential=AKIA-TEST/"))
@@ -2645,6 +2702,7 @@ mod tests {
 		}
 		let key = uri.path().trim_start_matches('/').to_owned();
 		let mut guard = store.lock().expect("lock");
+
 		match method {
 			Method::HEAD => {
 				guard.head_count += 1;
@@ -2717,6 +2775,7 @@ mod tests {
 		std::fs::write(assets.join("app.wasm.br"), b"brotli-wasm").expect("wasm.br");
 		std::fs::write(assets.join("app.js.gz"), b"gzip-js").expect("js.gz");
 		std::fs::write(assets.join("style.css"), b"body{color:red}").expect("css");
+
 		for i in 0..6 {
 			std::fs::write(
 				assets.join(format!("chunk_{i}.mjs")),

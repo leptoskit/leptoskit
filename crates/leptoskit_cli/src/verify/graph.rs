@@ -125,6 +125,7 @@ impl Checked {
 		} else {
 			requested.to_vec()
 		};
+
 		ensure!(
 			units
 				.iter()
@@ -145,6 +146,7 @@ impl Checked {
 	) -> Result<std::collections::BTreeMap<String, linux::Format>> {
 		self.recheck()?;
 		let mut formats = std::collections::BTreeMap::new();
+
 		for name in names(selection) {
 			if self.manifest.units[&name].backend.is_some() {
 				let root = self.root.beneath(&name)?;
@@ -154,6 +156,7 @@ impl Checked {
 				);
 			}
 		}
+
 		self.recheck()?;
 		Ok(formats)
 	}
@@ -176,8 +179,10 @@ impl Checked {
 			self.root.names()?.into_iter().collect::<BTreeSet<_>>() == expected,
 			"graph receipt root membership differs"
 		);
+
 		for (name, captured) in &self.manifest.units {
 			captured.check(&self.root.beneath(name)?)?;
+
 			if let Some(service) = &captured.service {
 				let name_only = name
 					.strip_prefix("services.")
@@ -192,6 +197,7 @@ impl Checked {
 				)?;
 			}
 		}
+
 		Ok(())
 	}
 
@@ -209,23 +215,28 @@ impl Checked {
 			use std::os::unix::fs::PermissionsExt as _;
 			builder.permissions(std::fs::Permissions::from_mode(0o700));
 		}
+
 		let temporary = builder.tempdir_in(&parent)?;
+
 		for name in names(selection) {
 			let captured = &self.manifest.units[&name];
 			let source = self.root.beneath(&name)?;
 			let destination = temporary.path().join(&name);
 			std::fs::create_dir(&destination)?;
+
 			if let Some(tree) = &captured.assets {
 				source
 					.beneath("assets")?
 					.copy(&destination.join("assets"), &[], tree)?;
 			}
+
 			if let Some(expected) = &captured.backend {
 				ensure!(
 					source.copy_executable("backend", &destination.join("backend"))? == *expected,
 					"graph executable changed while staging"
 				);
 			}
+
 			if let Some(service) = &captured.service {
 				source.beneath("service")?.copy(
 					&destination.join("service"),
@@ -233,8 +244,10 @@ impl Checked {
 					&service.inputs,
 				)?;
 			}
+
 			captured.check(&Root::open(&destination)?)?;
 		}
+
 		let document = serde_json::to_vec_pretty(&serde_json::json!({
 			"format_version":1,"kind":"leptoskit-graph-staged-artifacts",
 			"source_manifest_sha256":hash(&self.bytes),"configuration_sha256":self.manifest.configuration_sha256,
@@ -330,9 +343,11 @@ impl Staged<'_> {
 					== format!("{}\n", hash(&self.metadata)).as_bytes(),
 			"staged metadata changed"
 		);
+
 		for name in self.selected() {
 			self.checked.manifest.units[&name].check(&self.root.beneath(&name)?)?;
 		}
+
 		Ok(())
 	}
 
@@ -376,6 +391,7 @@ impl Checked {
 			 establish their readiness yet"
 		);
 		let mut result = serde_json::Map::new();
+
 		for name in names(&selection) {
 			let captured = &self.manifest.units[&name];
 			let assets = if let Some(tree) = &captured.assets {
@@ -384,8 +400,10 @@ impl Checked {
 				ensure!(captured.backend.is_some(), "unit has no release artifacts");
 				serde_json::json!({})
 			};
+
 			result.insert(name, assets);
 		}
+
 		self.recheck()?;
 		Ok(result.into())
 	}
@@ -428,8 +446,10 @@ impl Checked {
 		self.recheck()?;
 		let selection = self.selection(requested)?;
 		let mut result = Vec::new();
+
 		for unit in names(&selection) {
 			let captured = &self.manifest.units[&unit];
+
 			if let Some(backend) = &captured.backend {
 				result.push(Executable {
 					unit,
@@ -438,7 +458,9 @@ impl Checked {
 				});
 			}
 		}
+
 		self.recheck()?;
+
 		Ok(result)
 	}
 }

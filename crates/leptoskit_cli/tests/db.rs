@@ -236,17 +236,23 @@ fn parse_response(response: &str) -> Result<(u16, &str, &str), &'static str> {
 		.next()
 		.ok_or("missing HTTP status line")?
 		.split_whitespace();
+
 	if !matches!(words.next(), Some("HTTP/1.0" | "HTTP/1.1")) {
 		return Err("invalid HTTP protocol");
 	}
+
 	let status = words.next().ok_or("missing HTTP status")?;
+
 	if status.len() != 3 || !status.bytes().all(|byte| byte.is_ascii_digit()) {
 		return Err("invalid HTTP status");
 	}
+
 	let status = status.parse().map_err(|_| "invalid HTTP status")?;
+
 	if !(100..600).contains(&status) {
 		return Err("invalid HTTP status");
 	}
+
 	Ok((status, head, body))
 }
 
@@ -278,6 +284,7 @@ impl Server {
 			log,
 		};
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+
 		loop {
 			if let Some(status) = server.child.try_wait().expect("check scaffold process") {
 				panic!(
@@ -303,6 +310,7 @@ impl Server {
 				"the server never became HTTP-ready on {address}\n{}",
 				server.logs()
 			);
+
 			std::thread::sleep(std::time::Duration::from_millis(100));
 		}
 	}
@@ -339,6 +347,7 @@ impl Drop for Server {
 	fn drop(&mut self) {
 		let _ = self.child.kill();
 		let _ = self.child.wait();
+
 		if std::thread::panicking() {
 			eprintln!("scaffold server output:\n{}", self.logs());
 		}
@@ -576,6 +585,7 @@ fn exports_migration_checkpoint_without_startup(root: &Path, target: &Path) {
 		exported,
 		leptoskit_db::MigrationContract::new(&migrations, Some(&snapshot)).unwrap()
 	);
+
 	assert!(!database.exists(), "migration export created a database");
 	assert!(!run(&mut command).success());
 	assert_eq!(fs::read_to_string(out).unwrap(), json);
@@ -802,6 +812,7 @@ fn the_database_scaffold_migrates_and_serves() {
 	assert!(body.starts_with("Args|"), "{body}");
 	let (status, body) = listed;
 	assert_eq!(status, 200);
+
 	assert!(
 		body.starts_with('[') && body.contains(r#""body":"hello""#),
 		"{body}"
@@ -1219,6 +1230,7 @@ fn assert_their_own(notes: Option<[(u16, String); 7]>) {
 		"Bob sees only his: {body}"
 	);
 	let (status, body) = after_sign_out;
+
 	assert_eq!(status, 401, "a signed-out cookie still read notes: {body}");
 }
 

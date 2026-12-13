@@ -90,12 +90,15 @@ impl Server {
 	/// Waits for the process to exit within `timeout`.
 	pub fn wait_within(&mut self, timeout: Duration) -> Option<std::process::ExitStatus> {
 		let deadline = Instant::now() + timeout;
+
 		while Instant::now() < deadline {
 			if let Some(status) = self.try_wait() {
 				return Some(status);
 			}
+
 			thread::sleep(Duration::from_millis(50));
 		}
+
 		None
 	}
 
@@ -185,8 +188,10 @@ pub fn free_port() -> u16 {
 			continue;
 		};
 		drop(listener);
+
 		return port;
 	}
+
 	panic!("no free port in the test range")
 }
 
@@ -199,10 +204,12 @@ pub fn free_port() -> u16 {
 pub fn free_port_on_both_families() -> u16 {
 	for _ in 0..16 {
 		let port = free_port();
+
 		if TcpListener::bind((CONNECT_V6, port)).is_ok() {
 			return port;
 		}
 	}
+
 	panic!("no port is free on both loopback families")
 }
 
@@ -275,9 +282,11 @@ pub fn env(root: &Path, bind: SocketAddr, extra: &[(&str, String)]) -> Vec<(Stri
 			client_root().display().to_string(),
 		),
 	];
+
 	for (name, value) in extra {
 		variables.push(((*name).to_owned(), value.clone()));
 	}
+
 	variables
 }
 
@@ -305,32 +314,41 @@ fn spawn_fresh_with(
 	mut start: impl FnMut(u16) -> Server,
 ) -> Server {
 	let mut refused = Vec::new();
+
 	for _ in 0..5 {
 		let port = choose();
 		let mut server = start(port);
 		let deadline = Instant::now() + READY;
+
 		loop {
 			if let Some(exit) = server.try_wait() {
 				let stderr = stderr_of(&mut server);
 				let address = SocketAddr::new(server.addr, port);
+
 				if stderr.contains(&format!("binding {address}: Address already in use")) {
 					eprintln!("port {port} was refused; trying another port");
 					refused.push(port);
 					break;
 				}
+
 				panic!("the service exited with {exit} before binding its listener\n{stderr}");
 			}
+
 			let (status, _) = get_on(server.addr, port, SITE_HOST, "/healthz");
+
 			if status != 0 && server.alive() {
 				return server;
 			}
+
 			if Instant::now() > deadline {
 				let stderr = stderr_of(&mut server);
 				panic!("the service never bound its listener\n{stderr}");
 			}
+
 			thread::sleep(Duration::from_millis(50));
 		}
 	}
+
 	panic!("the service could not bind after five attempts; refused ports: {refused:?}");
 }
 
@@ -343,9 +361,11 @@ pub fn spawn_ipv6(root: &Path, port: u16, extra: &[(&str, String)]) -> Server {
 		"DEMO_ADMIN_ORIGIN".to_owned(),
 		format!("http://{ADMIN_HOST_V6}"),
 	));
+
 	for (name, value) in extra {
 		variables.push(((*name).to_owned(), value.clone()));
 	}
+
 	spawn_with_variables(variables)
 }
 
@@ -361,10 +381,12 @@ pub fn spawn_on(bind: SocketAddr, root: &Path, extra: &[(&str, String)]) -> Serv
 /// malformed value is the point.
 pub fn spawn_env(root: &Path, port: u16, overrides: &[(&str, String)]) -> Server {
 	let mut variables = env(root, SocketAddr::new(CONNECT_V4, port), &[]);
+
 	for (name, value) in overrides {
 		variables.retain(|(known, _)| known != name);
 		variables.push(((*name).to_owned(), value.clone()));
 	}
+
 	spawn_with_variables(variables)
 }
 
@@ -436,23 +458,28 @@ fn mark_inherited_descriptors_cloexec() -> std::io::Result<()> {
 	let dir_fd = dir.as_raw_fd();
 	let mut buffer = [MaybeUninit::uninit(); 2048];
 	let mut entries = rustix::fs::RawDir::new(&dir, &mut buffer);
+
 	while let Some(entry) = entries.next() {
 		let entry = entry?;
 		let Ok(name) = entry.file_name().to_str() else {
 			continue;
 		};
+
 		let Ok(fd) = name.parse::<RawFd>() else {
 			continue;
 		};
+
 		if fd <= 2 || fd == dir_fd {
 			continue;
 		}
+
 		// SAFETY: `fd` was just read from this single-threaded child's
 		// `/proc/self/fd` and is not `dir_fd`, so it stays open and valid
 		// for the duration of this `fcntl` call.
 		let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
 		rustix::io::fcntl_setfd(borrowed, rustix::io::FdFlags::CLOEXEC)?;
 	}
+
 	Ok(())
 }
 
@@ -509,8 +536,10 @@ fn spawn_with_variables(variables: Vec<(String, String)>) -> Server {
 /// minute of silence and a timeout whose cause it never named.
 pub fn wait_ready(server: &mut Server, timeout: Duration) -> u16 {
 	let deadline = Instant::now() + timeout;
+
 	loop {
 		let (status, body) = get_on(server.addr, server.port, SITE_HOST, "/readyz");
+
 		if std::env::var_os("DEMO_TEST_TRACE").is_some() {
 			eprintln!(
 				"[trace] /readyz on {addr}:{port} as {SITE_HOST} -> {status} {body}",
@@ -518,9 +547,11 @@ pub fn wait_ready(server: &mut Server, timeout: Duration) -> u16 {
 				port = server.port
 			);
 		}
+
 		if status == 200 {
 			return status;
 		}
+
 		if let Some(exit) = server.try_wait() {
 			let stderr = stderr_of(server);
 			panic!(
@@ -528,10 +559,12 @@ pub fn wait_ready(server: &mut Server, timeout: Duration) -> u16 {
 				 {status})\n{stderr}"
 			);
 		}
+
 		if Instant::now() > deadline {
 			let stderr = stderr_of(server);
 			panic!("the service never became ready (last /readyz was {status})\n{stderr}");
 		}
+
 		thread::sleep(Duration::from_millis(100));
 	}
 }
@@ -540,19 +573,24 @@ pub fn wait_ready(server: &mut Server, timeout: Duration) -> u16 {
 /// As [`wait_ready`], a child that has exited fails the wait at once.
 pub fn wait_bound(server: &mut Server, timeout: Duration) {
 	let deadline = Instant::now() + timeout;
+
 	loop {
 		let (status, _) = get_on(server.addr, server.port, SITE_HOST, "/healthz");
+
 		if status != 0 {
 			return;
 		}
+
 		if let Some(exit) = server.try_wait() {
 			let stderr = stderr_of(server);
 			panic!("the service exited with {exit} before binding its listener\n{stderr}");
 		}
+
 		if Instant::now() > deadline {
 			let stderr = stderr_of(server);
 			panic!("the service never bound its listener\n{stderr}");
 		}
+
 		thread::sleep(Duration::from_millis(50));
 	}
 }
@@ -560,11 +598,14 @@ pub fn wait_bound(server: &mut Server, timeout: Duration) {
 /// Polls until `/readyz` stops being ready.
 pub fn wait_unready(server: &mut Server, timeout: Duration) -> u16 {
 	let deadline = Instant::now() + timeout;
+
 	loop {
 		let (status, body) = get_on(server.addr, server.port, SITE_HOST, "/readyz");
+
 		if status != 200 {
 			return status;
 		}
+
 		assert!(
 			Instant::now() <= deadline,
 			"the service never became unready: {body}"
@@ -748,14 +789,17 @@ pub fn post(
 		"POST {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: demo-service-test\r\nAccept: \
 		 */*\r\nConnection: close\r\n"
 	);
+
 	for (name, value) in headers {
 		wire.push_str(name);
 		wire.push_str(": ");
 		wire.push_str(value);
 		wire.push_str("\r\n");
 	}
+
 	wire.push_str("Content-Length: ");
 	let _ = write!(wire, "{}\r\n\r\n", body.len());
+
 	stream
 		.write_all(wire.as_bytes())
 		.expect("the request is sent");
@@ -828,13 +872,16 @@ impl Sse {
 	/// Reads one SSE event: `(event, data)`. `None` on close or timeout.
 	pub fn read_event(&mut self, timeout: Duration) -> Option<(String, String)> {
 		let deadline = Instant::now() + timeout;
+
 		loop {
 			if let Some(event) = self.event_in_buffer() {
 				return Some(event);
 			}
+
 			let remaining = deadline.checked_duration_since(Instant::now())?;
 			self.stream.set_read_timeout(Some(remaining)).ok();
 			let mut chunk = [0_u8; 4096];
+
 			match self.stream.read(&mut chunk) {
 				Ok(0) | Err(_) => return None,
 				Ok(read) => self.buffer.extend_from_slice(&chunk[..read]),
@@ -845,16 +892,19 @@ impl Sse {
 	/// Whether the stream closes within `timeout`.
 	pub fn closes_within(&mut self, timeout: Duration) -> bool {
 		let deadline = Instant::now() + timeout;
+
 		loop {
 			if self.event_in_buffer().is_some() {
 				// Another event arrived instead of a close.
 				return false;
 			}
+
 			let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
 				return false;
 			};
 			self.stream.set_read_timeout(Some(remaining)).ok();
 			let mut chunk = [0_u8; 4096];
+
 			match self.stream.read(&mut chunk) {
 				Ok(0) => return true,
 				Ok(_) => {}
@@ -879,15 +929,19 @@ impl Sse {
 
 		let mut event = None;
 		let mut data = None;
+
 		for line in frame.lines() {
 			let line = line.trim_end_matches('\r');
+
 			if let Some(value) = line.strip_prefix("event: ") {
 				event = Some(value.trim().to_owned());
 			}
+
 			if let Some(value) = line.strip_prefix("data: ") {
 				data = Some(value.trim().to_owned());
 			}
 		}
+
 		Some((event?, data?))
 	}
 }
@@ -900,23 +954,28 @@ fn frame_end(buffer: &[u8]) -> Option<(usize, usize)> {
 			return Some((index, index + 4));
 		}
 	}
+
 	for (index, window) in buffer.windows(2).enumerate() {
 		if window == b"\n\n" && !buffer[..index].ends_with(b"\r") {
 			return Some((index, index + 2));
 		}
 	}
+
 	None
 }
 
 /// Whether a path exists after a bounded wait.
 pub fn appears_within(path: &Path, timeout: Duration) -> bool {
 	let deadline = Instant::now() + timeout;
+
 	while Instant::now() < deadline {
 		if path.exists() {
 			return true;
 		}
+
 		thread::sleep(Duration::from_millis(50));
 	}
+
 	false
 }
 
@@ -944,6 +1003,7 @@ pub fn stderr_contains_within(
 	timeout: Duration,
 ) -> bool {
 	let deadline = Instant::now() + timeout;
+
 	loop {
 		let occurrences = server.stderr.as_ref().map_or(0, |collected| {
 			collected
@@ -953,12 +1013,15 @@ pub fn stderr_contains_within(
 				.count()
 				.saturating_sub(1)
 		});
+
 		if occurrences >= times {
 			return true;
 		}
+
 		if Instant::now() > deadline {
 			return false;
 		}
+
 		thread::sleep(Duration::from_millis(50));
 	}
 }
@@ -971,12 +1034,15 @@ pub fn stderr_of(server: &mut Server) -> String {
 		.stderr_thread
 		.as_ref()
 		.is_none_or(thread::JoinHandle::is_finished);
+
 	if !finished {
 		let _ = server.child.kill();
 	}
+
 	if let Some(handle) = server.stderr_thread.take() {
 		let _ = handle.join();
 	}
+
 	stderr_so_far(server)
 }
 
@@ -1022,6 +1088,7 @@ pub fn date_of(millis: i64) -> String {
 	let year = yoe + era * 400;
 	let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
 	let mp = (5 * doy + 2) / 153;
+
 	let day = doy - (153 * mp + 2) / 5 + 1;
 	let month = if mp < 10 { mp + 3 } else { mp - 9 };
 	let year = if month <= 2 { year + 1 } else { year };

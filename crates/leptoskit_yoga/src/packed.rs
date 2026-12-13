@@ -187,6 +187,7 @@ impl Style {
 		code!(align_items, ALIGN_ITEMS, align_code(*align_items));
 		code!(align_self, ALIGN_SELF, align_code(*align_self));
 		code!(align_content, ALIGN_CONTENT, align_code(*align_content));
+
 		code!(flex_wrap, FLEX_WRAP, wrap_code(*flex_wrap));
 		code!(overflow, OVERFLOW, overflow_code(*overflow));
 		code!(box_sizing, BOX_SIZING, box_sizing_code(*box_sizing));
@@ -195,6 +196,7 @@ impl Style {
 			mask |= bit::FLEX_GROW;
 			put_f32(out, *flex_grow);
 		}
+
 		if *flex_shrink != default.flex_shrink {
 			mask |= bit::FLEX_SHRINK;
 			put_f32(out, *flex_shrink);
@@ -248,12 +250,15 @@ impl Style {
 			mask |= bit::OVERFLOW_X;
 			out.push(overflow_code(value));
 		}
+
 		if let Some(value) = *overflow_y {
 			mask |= bit::OVERFLOW_Y;
 			out.push(overflow_code(value));
 		}
+
 		if let Some(value) = *z_index {
 			mask |= bit::Z_INDEX;
+
 			put_i32(out, value);
 		}
 
@@ -307,6 +312,7 @@ impl Style {
 		code!(align_items, ALIGN_ITEMS, align_from);
 		code!(align_self, ALIGN_SELF, align_from);
 		code!(align_content, ALIGN_CONTENT, align_from);
+
 		code!(flex_wrap, FLEX_WRAP, wrap_from);
 		code!(overflow, OVERFLOW, overflow_from);
 		code!(box_sizing, BOX_SIZING, box_sizing_from);
@@ -314,6 +320,7 @@ impl Style {
 		if mask & bit::FLEX_GROW != 0 {
 			style.flex_grow = reader.f32()?;
 		}
+
 		if mask & bit::FLEX_SHRINK != 0 {
 			style.flex_shrink = reader.f32()?;
 		}
@@ -342,18 +349,23 @@ impl Style {
 		if mask & bit::ASPECT_RATIO != 0 {
 			style.aspect_ratio = Some(reader.f32()?);
 		}
+
 		if mask & bit::INSET != 0 {
 			reader.rect(&mut style.inset, |reader| reader.dimension(bit::INSET))?;
 		}
+
 		if mask & bit::MARGIN != 0 {
 			reader.rect(&mut style.margin, |reader| reader.dimension(bit::MARGIN))?;
 		}
+
 		if mask & bit::PADDING != 0 {
 			reader.rect(&mut style.padding, |reader| reader.dimension(bit::PADDING))?;
 		}
+
 		if mask & bit::BORDER != 0 {
 			reader.rect(&mut style.border, Reader::f32)?;
 		}
+
 		if mask & bit::OVERFLOW_X != 0 {
 			let code = reader.u8()?;
 			style.overflow_x = Some(overflow_from(code).ok_or(PackedStyleError::InvalidCode {
@@ -361,6 +373,7 @@ impl Style {
 				code,
 			})?);
 		}
+
 		if mask & bit::OVERFLOW_Y != 0 {
 			let code = reader.u8()?;
 			style.overflow_y = Some(overflow_from(code).ok_or(PackedStyleError::InvalidCode {
@@ -368,6 +381,7 @@ impl Style {
 				code,
 			})?);
 		}
+
 		if mask & bit::Z_INDEX != 0 {
 			style.z_index = Some(reader.i32()?);
 		}
@@ -485,12 +499,15 @@ impl Reader<'_> {
 		if mask & 1 != 0 {
 			rect.top = read(self)?;
 		}
+
 		if mask & 2 != 0 {
 			rect.right = read(self)?;
 		}
+
 		if mask & 4 != 0 {
 			rect.bottom = read(self)?;
 		}
+
 		if mask & 8 != 0 {
 			rect.left = read(self)?;
 		}
@@ -566,6 +583,7 @@ codes!(overflow_code, overflow_from, Overflow {
 	Hidden = 1,
 	Scroll = 2,
 });
+
 codes!(box_sizing_code, box_sizing_from, BoxSizing {
 	BorderBox = 0,
 	ContentBox = 1,

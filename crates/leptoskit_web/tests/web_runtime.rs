@@ -136,6 +136,7 @@ fn semantic_element_tailwind_and_vector_svg_rendering() {
 	assert!(html.contains("<section "), "{html}");
 	assert!(html.contains("<label "), "{html}");
 	assert!(html.contains("for=\"email-field\""), "{html}");
+
 	assert!(html.contains("value=\"alice@example.com\""), "{html}");
 	assert!(html.contains("<svg "), "{html}");
 	assert!(html.contains("viewBox=\"0 0 10 10\""), "{html}");
@@ -197,6 +198,7 @@ fn keyed_reconciliation_reuses_nodes_and_minimizes_moves() {
 					.child(Text(item)),
 			);
 		}
+
 		root
 	});
 
@@ -351,6 +353,7 @@ fn single_pass_hydration_reuses_nodes_and_replays_shared_context() {
 				*hydrated_value_c.lock() = parsed;
 			}
 		}
+
 		let current = hydrated_value_c.lock().clone();
 		compile_element(View().test_id("greeting").child(Text(current))).root
 	});
@@ -531,6 +534,7 @@ async fn async_ssr_waits_for_suspense_flushes_meta_and_csp_nonces() {
 		output.html
 	);
 	assert!(output.html.contains("hydrate_islands"), "{}", output.html);
+
 	assert!(
 		output.html.contains("/admin/pkg/cloud_app.js"),
 		"{}",
@@ -583,6 +587,7 @@ async fn axum_router_handles_ssr_params_headers_and_redirects() {
 						HeaderValue::from_static("zero-tachys"),
 					);
 				}
+
 				html::h1().text(format!("Path: {path}")).into()
 			}
 		}
@@ -879,6 +884,7 @@ fn fine_grained_bindings_update_dom_in_place_without_screen_rebuild() {
 	let input_val = owner.with(|| RwSignal::new("hello".to_owned()));
 	let checked = owner.with(|| RwSignal::new(false));
 	let enabled = owner.with(|| RwSignal::new(true));
+
 	let hidden = owner.with(|| RwSignal::new(false));
 	let screen_builds = Arc::new(AtomicUsize::new(0));
 	let builds_ref = Arc::clone(&screen_builds);
@@ -952,6 +958,7 @@ fn fine_grained_bindings_update_dom_in_place_without_screen_rebuild() {
 		dom.node_attr(input_id, "aria-disabled").as_deref(),
 		Some("true")
 	);
+
 	assert!(dom.node_attr(input_id, "disabled").is_some());
 	assert_eq!(dom.node_prop(check_id, "checked").as_deref(), Some("true"));
 
@@ -983,6 +990,7 @@ fn fine_grained_bindings_outperform_full_tree_rebuilds() {
 		for i in 0..120 {
 			root = root.child(Text(format!("Static row #{i}")).class("text-sm"));
 		}
+
 		root.child(Text(format!("Live: {}", coarse_sig.get())).test_id("live"))
 	});
 	let _fine_handle = fine_dom.mount_element(move || {
@@ -990,20 +998,25 @@ fn fine_grained_bindings_outperform_full_tree_rebuilds() {
 		for i in 0..120 {
 			root = root.child(Text(format!("Static row #{i}")).class("text-sm"));
 		}
+
 		root.child(Text(move || format!("Live: {}", fine_sig.get())).test_id("live"))
 	});
 
 	let iterations = 200_u32;
 	let t0 = std::time::Instant::now();
+
 	for i in 1..=iterations {
 		coarse_sig.set(i);
 	}
+
 	let coarse_elapsed = t0.elapsed();
 
 	let t1 = std::time::Instant::now();
+
 	for i in 1..=iterations {
 		fine_sig.set(i);
 	}
+
 	let fine_elapsed = t1.elapsed();
 
 	assert_eq!(coarse_dom.stats().commits, (iterations as usize) + 1);

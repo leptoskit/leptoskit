@@ -131,13 +131,17 @@ pub struct ClientDescription(pub String);
 impl ClientDescription {
 	fn new(text: String) -> Self {
 		let mut text = text;
+
 		if text.len() > MAX_CLIENT_LEN {
 			let mut end = MAX_CLIENT_LEN;
+
 			while !text.is_char_boundary(end) {
 				end -= 1;
 			}
+
 			text.truncate(end);
 		}
+
 		Self(text)
 	}
 }
@@ -321,6 +325,7 @@ fn allows_uninvited(path: &str) -> bool {
 	let op = path
 		.strip_prefix("/rpc/")
 		.or_else(|| path.strip_prefix("/api/"));
+
 	match op {
 		Some(name) => {
 			matches!(
@@ -365,6 +370,7 @@ impl CloudIdentify {
 					allow_uninvited,
 				)
 				.await?;
+
 			return Ok(Identity::new(context).with_caller(format!("cli:{account}")));
 		}
 
@@ -543,6 +549,7 @@ impl rpc::server::Guard for DistributedThrottleGuard {
 		if call.via != rpc::server::Via::Live || !self.services.shipping().distributed_throttle {
 			return Box::pin(std::future::ready(Ok(())));
 		}
+
 		Box::pin(count_identity(&self.services, call.identity))
 	}
 }
@@ -570,6 +577,7 @@ impl Identify for CloudIdentify {
 		if self.services.shipping().distributed_throttle {
 			return Ok(());
 		}
+
 		self.count_local(identity)
 	}
 

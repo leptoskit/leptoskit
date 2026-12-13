@@ -154,9 +154,11 @@ impl Video {
 	/// Drops the player and detaches any bound surface.
 	pub fn release(self, player: PlayerId) -> Result<(), Error> {
 		let removed = PLAYERS.with(|players| players.borrow_mut().remove(&player.0));
+
 		if removed.is_none() {
 			return Err(Error::InvalidArgument);
 		}
+
 		attach_surfaces();
 		Ok(())
 	}
@@ -168,47 +170,57 @@ impl Video {
 				let source = Source::decode(payload)?;
 				Ok(self.create(&source)?.encode())
 			}
+
 			x if x == REPLACE.0 => {
 				let (player, source) = Source::decode_replace(payload)?;
 				self.replace(player, &source)?;
 				Ok(empty_bytes())
 			}
+
 			x if x == PLAY.0 => {
 				self.play(PlayerCommand::decode(payload)?.player)?;
 				Ok(empty_bytes())
 			}
+
 			x if x == PAUSE.0 => {
 				self.pause(PlayerCommand::decode(payload)?.player)?;
 				Ok(empty_bytes())
 			}
+
 			x if x == SEEK.0 => {
 				let seek = Seek::decode(payload)?;
 				self.seek(seek.player, seek.position_ms)?;
 				Ok(empty_bytes())
 			}
+
 			x if x == SET_MUTED.0 => {
 				let flag = PlayerFlag::decode(payload)?;
 				self.set_muted(flag.player, flag.enabled)?;
 				Ok(empty_bytes())
 			}
+
 			x if x == SET_LOOP.0 => {
 				let flag = PlayerFlag::decode(payload)?;
 				self.set_loop(flag.player, flag.enabled)?;
 				Ok(empty_bytes())
 			}
+
 			x if x == SET_RATE.0 => {
 				let rate = Rate::decode(payload)?;
 				self.set_rate(rate.player, rate.thousandths)?;
 				Ok(empty_bytes())
 			}
+
 			x if x == STATUS.0 => {
 				let player = PlayerCommand::decode(payload)?.player;
 				Ok(self.status(player)?.encode())
 			}
+
 			x if x == RELEASE.0 => {
 				self.release(PlayerCommand::decode(payload)?.player)?;
 				Ok(empty_bytes())
 			}
+
 			_ => Err(Error::Unavailable),
 		}
 	}
@@ -244,7 +256,9 @@ fn seconds_to_ms(seconds: f64) -> u32 {
 	if !seconds.is_finite() || seconds < 0.0 {
 		return TIME_UNKNOWN;
 	}
+
 	let ms = (seconds * 1_000.0).round();
+
 	if ms > f64::from(u32::MAX - 1) {
 		TIME_UNKNOWN
 	} else {
@@ -278,6 +292,7 @@ fn attach_surfaces() {
 				if surface.src() != player.element.src() {
 					surface.set_src(&player.element.src());
 				}
+
 				surface.set_muted(player.muted);
 				surface.set_loop(player.looping);
 				surface.set_playback_rate(player.rate);
@@ -308,6 +323,7 @@ mod tests {
 		video.set_loop(id, true).unwrap();
 		video.set_rate(id, 1_250).unwrap();
 		video.seek(id, 250).unwrap();
+
 		let _ = video.play(id);
 		video.pause(id).unwrap();
 		let status = video.status(id).unwrap();
@@ -337,6 +353,7 @@ mod tests {
 				.invoke(PLAY.0, &PlayerCommand { player: id }.encode())
 				.is_ok()
 		);
+
 		assert!(
 			video
 				.invoke(PAUSE.0, &PlayerCommand { player: id }.encode())

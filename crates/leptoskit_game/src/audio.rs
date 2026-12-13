@@ -50,10 +50,12 @@ impl AudioClip {
 		let sr = sample_rate.max(8_000);
 		let count = ((duration_secs.max(0.0) * sr as f32).round() as usize).max(1);
 		let mut samples = Vec::with_capacity(count);
+
 		for i in 0..count {
 			let phase = TAU * freq_hz * (i as f32 / sr as f32);
 			samples.push(phase.sin());
 		}
+
 		Self {
 			sample_rate: sr,
 			samples,
@@ -67,13 +69,16 @@ impl AudioClip {
 		let count = ((duration_secs.max(0.0) * sr as f32).round() as usize).max(1);
 		let mut state = seed.max(1);
 		let mut samples = Vec::with_capacity(count);
+
 		for _ in 0..count {
 			state ^= state << 13;
 			state ^= state >> 17;
 			state ^= state << 5;
+
 			let norm = (state as f32 / u32::MAX as f32) * 2.0 - 1.0;
 			samples.push(norm);
 		}
+
 		Self {
 			sample_rate: sr,
 			samples,
@@ -84,19 +89,24 @@ impl AudioClip {
 	#[inline]
 	fn sample_linear(&self, cursor: f64, looping: bool) -> f32 {
 		let len = self.samples.len();
+
 		if len == 0 {
 			return 0.0;
 		}
+
 		let idx0 = cursor.floor() as usize;
+
 		if !looping && idx0 >= len {
 			return 0.0;
 		}
+
 		let i0 = idx0 % len;
 		let i1 = if looping {
 			(i0 + 1) % len
 		} else {
 			(i0 + 1).min(len - 1)
 		};
+
 		let frac = (cursor - cursor.floor()) as f32;
 		self.samples[i0] + (self.samples[i1] - self.samples[i0]) * frac
 	}
@@ -219,6 +229,7 @@ pub fn compute_spatial_gain(
 ) -> SpatialGain {
 	let base_gain = source.gain.max(0.0);
 	let base_pitch = source.pitch.clamp(0.1, 4.0);
+
 	if !source.spatial {
 		return SpatialGain {
 			left_gain: base_gain,
@@ -247,6 +258,7 @@ pub fn compute_spatial_gain(
 	} else {
 		fwd
 	};
+
 	// pan ∈ [-1.0 (full left), +1.0 (full right)].
 	let pan = dir.dot(right).clamp(-1.0, 1.0);
 	// Equal-power law + mild ILD head-shadow attenuation on contralateral ear.
@@ -265,6 +277,7 @@ pub fn compute_spatial_gain(
 
 	// Doppler shift: f' = f * (c + v_listener_toward_src) / (c + v_src_away_from_listener).
 	let mut doppler = 1.0_f32;
+
 	if source.doppler_factor > 0.0 && raw_dist > 1.0e-5 {
 		let vl = listener.velocity.dot(dir) * source.doppler_factor;
 		let vs = source.velocity.dot(dir) * source.doppler_factor;
@@ -335,22 +348,28 @@ impl AudioMixer {
 	) {
 		out_interleaved_stereo.fill(0.0);
 		let frames = out_interleaved_stereo.len() / 2;
+
 		if frames == 0 {
 			return;
 		}
+
 		let out_sr = f64::from(self.sample_rate);
 
 		for src in sources.iter_mut() {
 			if !src.playing {
 				continue;
 			}
+
 			let Some(clip) = self.clip(src.clip) else {
 				continue;
 			};
+
 			if clip.samples.is_empty() {
 				continue;
 			}
+
 			let spatial = compute_spatial_gain(&self.listener, src, self.sample_rate);
+
 			let step = (f64::from(clip.sample_rate) / out_sr) * f64::from(spatial.effective_pitch);
 			let clip_len = clip.samples.len() as f64;
 
@@ -377,6 +396,7 @@ impl AudioMixer {
 				out_interleaved_stereo[frame * 2 + 1] += sample_r * spatial.right_gain;
 
 				src.cursor += step;
+
 				if src.cursor >= clip_len {
 					if src.looping {
 						src.cursor = src.cursor.rem_euclid(clip_len);
@@ -390,6 +410,7 @@ impl AudioMixer {
 
 		// Master gain + smooth soft-clip limiter.
 		let master = self.master_gain.max(0.0);
+
 		for sample in out_interleaved_stereo.iter_mut() {
 			*sample = (*sample * master).tanh();
 		}
@@ -407,6 +428,7 @@ impl AudioMixer {
 			}
 		});
 		self.mix_stereo(&mut sources, out_interleaved_stereo);
+
 		for (entity, updated) in entities.into_iter().zip(sources) {
 			if let Some(src) = world.get_component_mut::<SpatialAudioSource>(entity) {
 				*src = updated;
@@ -430,8 +452,10 @@ pub fn sync_spatial_audio(world: &mut World) {
 			next.forward = tf.forward();
 			next.up = tf.up();
 		}
+
 		listener_update = Some(next);
 	});
+
 	if let Some(listener) = listener_update
 		&& let Some(mixer) = world.get_mut::<AudioMixer>()
 	{
@@ -447,6 +471,7 @@ pub fn sync_spatial_audio(world: &mut World) {
 			updates.push((entity, tf.translation));
 		}
 	});
+
 	for (entity, pos) in updates {
 		if let Some(src) = world.get_component_mut::<SpatialAudioSource>(entity) {
 			src.position = pos;

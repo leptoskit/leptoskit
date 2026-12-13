@@ -10,6 +10,7 @@ use crate::model::ColorSpace;
 #[must_use]
 pub fn srgb_channel_to_linear(channel: f32) -> f32 {
 	let c = channel.clamp(0.0, 1.0);
+
 	if c <= 0.04045 {
 		c / 12.92
 	} else {
@@ -21,6 +22,7 @@ pub fn srgb_channel_to_linear(channel: f32) -> f32 {
 #[must_use]
 pub fn linear_channel_to_srgb(channel: f32) -> f32 {
 	let c = channel.clamp(0.0, 1.0);
+
 	if c <= 0.003_130_8 {
 		c * 12.92
 	} else {
@@ -73,6 +75,7 @@ pub fn oklab_to_srgb(lightness: f32, axis_a: f32, axis_b: f32) -> [f32; 3] {
 #[must_use]
 pub fn mix_premultiplied(from: Color, to: Color, factor: f32, space: ColorSpace) -> [f32; 4] {
 	let factor = factor.clamp(0.0, 1.0);
+
 	match space {
 		ColorSpace::Srgb => {
 			let pa = from.premultiplied();
@@ -84,6 +87,7 @@ pub fn mix_premultiplied(from: Color, to: Color, factor: f32, space: ColorSpace)
 			if alpha <= 1e-6 {
 				return [0.0; 4];
 			}
+
 			let la = [
 				srgb_channel_to_linear(from.r) * from.a,
 				srgb_channel_to_linear(from.g) * from.a,
@@ -104,6 +108,7 @@ pub fn mix_premultiplied(from: Color, to: Color, factor: f32, space: ColorSpace)
 			if alpha <= 1e-6 {
 				return [0.0; 4];
 			}
+
 			let oa = srgb_to_oklab(from.r, from.g, from.b);
 			let ob = srgb_to_oklab(to.r, to.g, to.b);
 			let lightness = (oa[0] * from.a + (ob[0] * to.a - oa[0] * from.a) * factor) / alpha;
@@ -117,6 +122,7 @@ pub fn mix_premultiplied(from: Color, to: Color, factor: f32, space: ColorSpace)
 			if alpha <= 1e-6 {
 				return [0.0; 4];
 			}
+
 			let oa = srgb_to_oklab(from.r, from.g, from.b);
 			let ob = srgb_to_oklab(to.r, to.g, to.b);
 			let ca = oa[1].hypot(oa[2]);
@@ -133,11 +139,14 @@ pub fn mix_premultiplied(from: Color, to: Color, factor: f32, space: ColorSpace)
 				ha
 			} else {
 				let mut dh = (hb - ha).rem_euclid(TAU);
+
 				if dh > std::f32::consts::PI {
 					dh -= TAU;
 				}
+
 				ha + dh * factor
 			};
+
 			let [red, green, blue] =
 				oklab_to_srgb(lightness, chroma * hue.cos(), chroma * hue.sin());
 			[red * alpha, green * alpha, blue * alpha, alpha]
@@ -190,6 +199,7 @@ pub fn f16_to_f32(bits: u16) -> f32 {
 		} else {
 			// Subnormal half-float: normalize mantissa.
 			let shift = frac.leading_zeros() - 21;
+
 			let norm_frac = (frac << shift) & 0x03ff;
 			let norm_exp = 127 - 14 - shift;
 			sign | (norm_exp << 23) | (norm_frac << 13)
@@ -199,6 +209,7 @@ pub fn f16_to_f32(bits: u16) -> f32 {
 	} else {
 		sign | ((exp + (127 - 15)) << 23) | (frac << 13)
 	};
+
 	f32::from_bits(f32_bits)
 }
 
@@ -254,6 +265,7 @@ mod tests {
 		assert!((back[0] - 1.0).abs() < 1e-3 && back[1].abs() < 1e-3 && back[2].abs() < 1e-3);
 
 		let white = display_p3_to_linear_srgb(1.0, 1.0, 1.0);
+
 		for ch in white {
 			assert!((ch - 1.0).abs() < 1e-5, "D65 white invariant: {white:?}");
 		}

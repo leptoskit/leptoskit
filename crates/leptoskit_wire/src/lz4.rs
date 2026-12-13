@@ -27,6 +27,7 @@ fn write_ext_len(out: &mut Vec<u8>, mut extra: usize) {
 		out.push(255);
 		extra -= 255;
 	}
+
 	out.push(extra as u8);
 }
 
@@ -35,11 +36,14 @@ fn write_ext_len(out: &mut Vec<u8>, mut extra: usize) {
 pub fn compress_block(input: &[u8]) -> Vec<u8> {
 	let len = input.len();
 	let mut out = Vec::with_capacity(len / 2 + 16);
+
 	if len == 0 {
 		return out;
 	}
+
 	if len < MF_LIMIT {
 		emit_last_literals(&mut out, input);
+
 		return out;
 	}
 
@@ -61,6 +65,7 @@ pub fn compress_block(input: &[u8]) -> Vec<u8> {
 
 		let offset = pos - candidate;
 		let mut match_len = MIN_MATCH;
+
 		while pos + match_len < match_limit
 			&& input[candidate + match_len] == input[pos + match_len]
 		{
@@ -81,10 +86,13 @@ fn check_candidate(input: &[u8], pos: usize, prev: u32) -> Option<usize> {
 	if prev == u32::MAX {
 		return None;
 	}
+
 	let candidate = prev as usize;
+
 	if pos <= candidate || pos - candidate > MAX_DISTANCE {
 		return None;
 	}
+
 	if input[candidate..candidate + 4] == input[pos..pos + 4] {
 		Some(candidate)
 	} else {
@@ -97,11 +105,14 @@ fn emit_sequence(out: &mut Vec<u8>, literals: &[u8], offset: usize, match_len: u
 	let m_extra = match_len - MIN_MATCH;
 	let token = ((lit_len.min(15) as u8) << 4) | (m_extra.min(15) as u8);
 	out.push(token);
+
 	if lit_len >= 15 {
 		write_ext_len(out, lit_len - 15);
 	}
+
 	out.extend_from_slice(literals);
 	out.extend_from_slice(&(offset as u16).to_le_bytes());
+
 	if m_extra >= 15 {
 		write_ext_len(out, m_extra - 15);
 	}
@@ -111,9 +122,11 @@ fn emit_last_literals(out: &mut Vec<u8>, literals: &[u8]) {
 	let lit_len = literals.len();
 	let token = (lit_len.min(15) as u8) << 4;
 	out.push(token);
+
 	if lit_len >= 15 {
 		write_ext_len(out, lit_len - 15);
 	}
+
 	out.extend_from_slice(literals);
 }
 
@@ -140,25 +153,31 @@ pub fn decompress_block(input: &[u8], expected_len: usize) -> Result<Vec<u8>> {
 		let lit_end = pos
 			.checked_add(lit_len)
 			.ok_or_else(|| Error::DecompressFailed("LZ4 literal length overflow".into()))?;
+
 		if lit_end > input.len() || out.len().saturating_add(lit_len) > expected_len {
 			return Err(Error::DecompressFailed("LZ4 literal out of bounds".into()));
 		}
+
 		out.extend_from_slice(&input[pos..lit_end]);
 		pos = lit_end;
 
 		if pos == input.len() {
 			break;
 		}
+
 		if pos + 2 > input.len() {
 			return Err(Error::DecompressFailed("truncated LZ4 match offset".into()));
 		}
+
 		let offset = usize::from(u16::from_le_bytes([input[pos], input[pos + 1]]));
 		pos += 2;
+
 		if offset == 0 || offset > out.len() {
 			return Err(Error::DecompressFailed("invalid LZ4 match offset".into()));
 		}
 
 		let match_len = read_lz4_len(input, &mut pos, usize::from(token & 0x0F))? + MIN_MATCH;
+
 		if out.len().saturating_add(match_len) > expected_len {
 			return Err(Error::DecompressFailed(
 				"LZ4 match exceeds uncompressed length".into(),
@@ -173,11 +192,13 @@ pub fn decompress_block(input: &[u8], expected_len: usize) -> Result<Vec<u8>> {
 			"LZ4 decoded byte count does not match expected length".into(),
 		));
 	}
+
 	Ok(out)
 }
 
 fn read_lz4_len(input: &[u8], pos: &mut usize, base: usize) -> Result<usize> {
 	let mut total = base;
+
 	if base == 15 {
 		loop {
 			let b = *input
@@ -187,11 +208,13 @@ fn read_lz4_len(input: &[u8], pos: &mut usize, base: usize) -> Result<usize> {
 			total = total
 				.checked_add(usize::from(b))
 				.ok_or_else(|| Error::DecompressFailed("LZ4 length overflow".into()))?;
+
 			if b != 255 {
 				break;
 			}
 		}
 	}
+
 	Ok(total)
 }
 
@@ -224,6 +247,7 @@ mod tests {
 			b"the quick brown fox jumps over the lazy dog. ".repeat(50),
 			(0u8..=255).cycle().take(4096).collect(),
 		];
+
 		for case in cases {
 			let compressed = compress_block(&case);
 			let decoded = decompress_block(&compressed, case.len()).unwrap();

@@ -112,6 +112,7 @@ pub fn hostname_label(
 	} else {
 		format!("{environment}-{project}-{organization}")
 	};
+
 	shorten(&label)
 }
 
@@ -304,6 +305,7 @@ fn bounded(config: &DeployConfig) -> Result<(), ResolveError> {
 			&& toolchain
 				.bytes()
 				.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'));
+
 		if !valid {
 			return Err(ResolveError(format!(
 				"toolchain `{toolchain}` must be 1 to {MAX_TOOLCHAIN_LEN} ASCII letters, digits, \
@@ -381,6 +383,7 @@ fn bounded(config: &DeployConfig) -> Result<(), ResolveError> {
 		for (key, value) in &service.env {
 			crate::config::check_name(key)
 				.map_err(|reason| ResolveError(format!("`services.{svc_name}.env`: {reason}")))?;
+
 			if value.len() > crate::config::MAX_VARIABLE_VALUE_LEN || value.contains('\0') {
 				return Err(ResolveError(format!(
 					"`services.{svc_name}.env.{key}` value is invalid or exceeds the size limit"
@@ -639,10 +642,12 @@ pub fn plan(
 	cluster: &ClusterFacts,
 ) -> Result<Plan, PlanError> {
 	let mut fine_print = Vec::new();
+
 	let sqlite = match resolved.database {
 		ResolvedDatabase::Postgres { .. } | ResolvedDatabase::None => false,
 		ResolvedDatabase::Sqlite { .. } => true,
 	};
+
 	let postgres = match resolved.database {
 		ResolvedDatabase::Postgres { size, backups } => {
 			let Some(server) = &cluster.postgres else {
@@ -827,6 +832,7 @@ fn plan_services(
 		} else {
 			Vec::new()
 		};
+
 		process.env = declared.env;
 		services.push(process);
 	}
@@ -1056,6 +1062,7 @@ pub fn spec(
 	) {
 		(None, ..) => None,
 		(Some(planned), Some(hub), Some(tenant)) => Some((planned, hub, tenant)),
+
 		(Some(_), ..) => return Err(SpecBuildError::NoNotifications),
 	};
 	let public_origin = format!(
@@ -1292,6 +1299,7 @@ fn spec_database(
 	match (&plan.postgres, &target.cluster.postgres) {
 		(None, _) => Ok((None, None)),
 		(Some(_), None) => Err(SpecBuildError::NoPostgres),
+
 		(Some(planned_db), Some(server)) if planned_db.size == DatabaseSize::Shared => {
 			let shard_name = target.database_shard.or(planned_db.shard.as_deref());
 			let resolved = server
@@ -1306,6 +1314,7 @@ fn spec_database(
 				None,
 			))
 		}
+
 		(Some(planned_db), Some(server)) => {
 			if !server.dedicated_supported {
 				return Err(SpecBuildError::NoPostgres);
@@ -1645,6 +1654,7 @@ mod tests {
 		);
 		assert_eq!(app.resources.memory_mib, 256);
 		assert_eq!(spec.routes.len(), 1);
+
 		assert_eq!(spec.routes[0].path_prefix, "/");
 		assert_eq!(spec.policy.runtime_class.as_deref(), Some("gvisor"));
 		// Three replicas and one surge.
@@ -1692,6 +1702,7 @@ mod tests {
 		let spec = built(&plan, &["app", "search", "mailer"]);
 		let names: Vec<&str> = spec.processes.iter().map(|p| p.name.as_str()).collect();
 		assert_eq!(names, ["app", "mailer", "search"]);
+
 		let routed: Vec<(&str, &str)> = spec
 			.routes
 			.iter()
@@ -1719,6 +1730,7 @@ mod tests {
 			app.env.get("DATABASE_URL").map(String::as_str),
 			Some(SQLITE_URL)
 		);
+
 		// A process with a volume gets no surge replica.
 		assert_eq!(spec.policy.quota.pods, 1);
 		assert_eq!(spec.policy.quota.storage_gib, SQLITE_VOLUME_GIB);
@@ -1850,6 +1862,7 @@ mod tests {
 				.map(String::as_str),
 			Some("8")
 		);
+
 		assert_eq!(
 			spec.policy.database,
 			Some(DatabaseAccess {
@@ -2108,6 +2121,7 @@ mod tests {
 				.map(String::as_str),
 			Some("forward")
 		);
+
 		// The token is a secret, leased with the release.
 		assert_eq!(
 			app.secret_env
@@ -2339,6 +2353,7 @@ mod tests {
 			"preview-env",
 			false,
 		);
+
 		assert!(
 			is_dns_label(&hyphens) && !hyphens.contains("--"),
 			"{hyphens}"
@@ -2415,6 +2430,7 @@ mod tests {
 			refused(&more)
 		);
 		let mut long = config.clone();
+
 		long.cloud.environments.insert(
 			"e".repeat(MAX_NAME_LEN + 1),
 			leptoskit_config::cloud::CloudEnvironment::default(),
@@ -2592,6 +2608,7 @@ mod tests {
 		let plan = plan(&resolved, None, &config.app, &cluster).expect("plans");
 		let convert_plan = plan.processes.iter().find(|p| p.name == "convert").unwrap();
 		assert!(convert_plan.postgres);
+
 		assert_eq!(convert_plan.routes, vec!["/v1/convert"]);
 		assert_eq!(
 			convert_plan.env.get("CANVIST_ROLE").map(String::as_str),

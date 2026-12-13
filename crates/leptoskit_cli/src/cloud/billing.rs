@@ -129,6 +129,7 @@ pub(super) struct LoadedKeypair {
 /// Dispatches `lk cloud billing <command>`.
 pub(super) fn run(command: &BillingCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
 	let organization = context.organization(args)?;
+
 	match command {
 		BillingCommand::Status => value(
 			context
@@ -218,10 +219,12 @@ fn prepare(
 ) -> Result<Value> {
 	let loaded = keypair_path.map(load_solana_keypair).transpose()?;
 	let subscriber = resolve_wallet(wallet, loaded.as_ref())?;
+
 	if submit {
 		let Some(loaded) = loaded.as_ref() else {
 			bail!("`--submit` requires `--keypair <path>` to sign the transaction.");
 		};
+
 		if let Some(payer) = payer {
 			let parsed = SolanaAddress::parse(payer.trim())
 				.map_err(|_| anyhow::anyhow!("Invalid `--payer` Solana public key."))?;
@@ -308,6 +311,7 @@ fn lifecycle(
 	context: &Context,
 ) -> Result<Value> {
 	let loaded = keypair_path.map(load_solana_keypair).transpose()?;
+
 	if submit && loaded.is_none() {
 		bail!("`--submit` requires `--keypair <path>` to sign the transaction.");
 	}
@@ -400,12 +404,14 @@ pub(super) fn load_solana_keypair(path: &Path) -> Result<LoadedKeypair> {
 
 pub(super) fn validate_rpc_url(raw: &str) -> Result<url::Url> {
 	let url = url::Url::parse(raw).map_err(|_| anyhow::anyhow!("Invalid Solana RPC URL."))?;
+
 	let loopback = match url.host() {
 		Some(url::Host::Domain("localhost")) => true,
 		Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
 		Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
 		_ => false,
 	};
+
 	ensure!(
 		(url.scheme() == "https" || (url.scheme() == "http" && loopback))
 			&& url.username().is_empty()
@@ -475,6 +481,7 @@ pub(super) fn send_transaction(rpc_url: &url::Url, tx_base64: &str) -> Result<St
 	);
 	let parsed: Value = serde_json::from_str(&body)
 		.map_err(|_| anyhow::anyhow!("Solana RPC at {origin} returned invalid JSON."))?;
+
 	if let Some(error) = parsed.get("error")
 		&& !error.is_null()
 	{
@@ -507,15 +514,19 @@ pub(super) fn status_text(value: &Value) -> String {
 	if let Some(provider) = provider {
 		let _ = write!(out, "\nProvider: {}", printable(provider));
 	}
+
 	if let Some(status) = status {
 		let _ = write!(out, "\nStatus: {}", printable(status));
 	}
+
 	if let Some(period_end) = value["period_end"].as_str() {
 		let _ = write!(out, "\nPeriod end: {}", printable(period_end));
 	}
+
 	if value["cancel_at_period_end"].as_bool() == Some(true) {
 		out.push_str("\nCancels at period end: yes");
 	}
+
 	if let Some(grant) = value.get("grant").filter(|grant| grant.is_object()) {
 		let plan = printable(grant["plan"].as_str().unwrap_or("?"));
 		let kind = if grant["trial"].as_bool() == Some(true) {
@@ -523,17 +534,20 @@ pub(super) fn status_text(value: &Value) -> String {
 		} else {
 			"Granted"
 		};
+
 		let until = grant["expires_at"].as_str().map_or_else(
 			|| "until revoked".to_owned(),
 			|end| format!("until {}", printable(end)),
 		);
 		let _ = write!(out, "\n{kind}: {plan} {until}");
+
 		if grant["unbilled"].as_bool() == Some(true) {
 			out.push_str(
 				"\nUsage beyond what the plan includes stops until a subscription pays for it",
 			);
 		}
 	}
+
 	if let Some(solana) = value.get("solana").and_then(Value::as_object) {
 		if let Some(cluster) = solana
 			.get("cluster")
@@ -542,17 +556,21 @@ pub(super) fn status_text(value: &Value) -> String {
 		{
 			let _ = write!(out, "\nSolana cluster: {}", printable(cluster));
 		}
+
 		if let Some(subscriber) = solana.get("subscriber").and_then(Value::as_str) {
 			let _ = write!(out, "\nSolana subscriber: {}", printable(subscriber));
 		}
+
 		if let Some(delegation) = solana.get("delegation_pda").and_then(Value::as_str) {
 			let _ = write!(out, "\nSolana delegation: {}", printable(delegation));
 		}
 	}
+
 	if let Some(plans) = value.get("solana_sold").and_then(Value::as_array)
 		&& !plans.is_empty()
 	{
 		out.push_str("\nSolana plans:");
+
 		for entry in plans {
 			let slug = entry["plan"].as_str().unwrap_or("?");
 			let amount = entry["amount"].as_u64().unwrap_or(0);

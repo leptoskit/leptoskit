@@ -23,15 +23,18 @@ const CLOUDFLARE_VERSION: &str = "5.28.1";
 pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 	config.validate()?;
 	let mut files = Generated::new();
+
 	for (region, entry) in &config.regions {
 		for (name, cluster) in &entry.clusters {
 			let machines = crate::topology::machines(cluster, None)?;
 			let mut doc = json!({"terraform":{"required_version":">= 1.10, < 2.0","required_providers":{}},"provider":{},"resource":{},"output":{}});
+
 			if machines.iter().any(|m| m.node.cloud()) {
 				doc["terraform"]["required_providers"]["hcloud"] =
 					json!({"source":"hetznercloud/hcloud","version":HCLOUD_VERSION});
 				doc["provider"]["hcloud"] = json!({});
 			}
+
 			if machines
 				.iter()
 				.any(|m| m.node.cloud() && m.node.role() == Role::Server)
@@ -41,6 +44,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				doc["resource"]["hcloud_network_subnet"]["cluster"] = json!({"network_id":"${hcloud_network.cluster.id}","type":"cloud","network_zone":cluster.network_zone,"ip_range":cidr});
 			}
 			let mut addresses = serde_json::Map::new();
+
 			for machine in &machines {
 				addresses.insert(machine.id.clone(), json!(machine.public));
 				cloud_node(
@@ -51,19 +55,23 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					&machines,
 				);
 			}
+
 			doc["output"]["node_addresses"] = json!({"value":addresses});
 			let primary_edge = region == &config.default_region && name == &config.edge.cluster;
+
 			if primary_edge {
 				edge(&mut doc, config, &machines, None)?;
 			} else if config.edge.multi_cluster {
 				edge(&mut doc, config, &machines, Some((region, name)))?;
 			}
+
 			files.insert(
 				format!("{region}/{name}/main.tf.json"),
 				format!("{}\n", serde_json::to_string_pretty(&doc)?),
 			);
 		}
 	}
+
 	Ok(files)
 }
 
@@ -96,12 +104,14 @@ fn cloud_node(
 	// manual firewall list managed by hcloud_firewall_attachment in phase one.
 	doc["resource"]["hcloud_server"][&id]["labels"] = json!({"leptoskit-cloud":scope});
 	doc["resource"]["hcloud_server"][&id]["depends_on"] = json!(["hcloud_firewall.baseline"]);
+
 	if let Some(private) = &machine.private {
 		doc["resource"]["hcloud_server"][&id]["network"] =
 			json!([{"network_id":"${hcloud_network.cluster.id}","ip":private}]);
 		doc["resource"]["hcloud_server"][&id]["depends_on"] =
 			json!(["hcloud_network_subnet.cluster", "hcloud_firewall.baseline"]);
 	}
+
 	doc["resource"]["hcloud_firewall"][&id] =
 		json!({"name":format!("{}-peers",machine.id),"rule":rules(config,machine,peers)});
 	doc["resource"]["hcloud_firewall_attachment"][&id] = json!({"firewall_id":format!("${{hcloud_firewall.{id}.id}}"),"server_ids":[format!("${{hcloud_server.{id}.id}}") ]});
@@ -132,27 +142,34 @@ pub(crate) fn rules(
 	peers: &[Machine<'_>],
 ) -> Vec<Value> {
 	let mut rules = vec![rule("tcp", "22", &config.admin_cidrs)];
+
 	if machine.node.role() == Role::Server {
 		rules.push(rule("tcp", "6443", &config.admin_cidrs));
 	}
+
 	let has_external_agents = peers
 		.iter()
 		.any(|peer| peer.node.role() == Role::Agent && !peer.node.cloud());
+
 	for peer in peers.iter().filter(|p| p.id != machine.id) {
 		rules.push(rule("udp", "51820", &[host_cidr(&peer.public)]));
+
 		if machine.node.role() == Role::Server {
 			let address = if peer.node.role() == Role::Server {
 				peer.private.as_ref().unwrap_or(&peer.public)
 			} else {
 				&peer.public
 			};
+
 			rules.push(rule("tcp", "6443", &[host_cidr(address)]));
+
 			if peer.node.role() == Role::Server && has_external_agents && address != &peer.public {
 				// Servers advertise their public address when external agents
 				// exist, so server-to-server traffic to kubernetes.default.svc
 				// arrives from the peer's public IP as well.
 				rules.push(rule("tcp", "6443", &[host_cidr(&peer.public)]));
 			}
+
 			if peer.node.role() == Role::Agent
 				&& peer.node.cloud()
 				&& machine.node.cloud()
@@ -160,6 +177,7 @@ pub(crate) fn rules(
 			{
 				rules.push(rule("tcp", "6443", &[host_cidr(private)]));
 			}
+
 			if peer.node.role() == Role::Server {
 				for port in ["2379-2380", "10250"] {
 					rules.push(rule("tcp", port, &[host_cidr(address)]));
@@ -173,17 +191,21 @@ pub(crate) fn rules(
 			} else {
 				&peer.public
 			};
+
 			rules.push(rule("tcp", "10250", &[host_cidr(address)]));
 		}
 	}
+
 	if config.edge.mode == EdgeMode::Https && machine.node.pool() == Pool::Ingress {
 		rules.push(rule("tcp", "443", &config.edge.cloudflare_cidrs));
+
 		if config.edge.custom_domains == crate::config::CustomDomains::CertManager {
 			// Let's Encrypt HTTP-01 solvers validate customer domains over TCP
 			// 80 from non-Cloudflare IPs.
 			rules.push(rule("tcp", "80", &["0.0.0.0/0".into(), "::/0".into()]));
 		}
 	}
+
 	rules
 }
 
@@ -223,6 +245,7 @@ fn edge(
 			.host_str()
 			.ok_or_else(|| PlatformError::Invalid("origin requires a hostname".into()))?;
 		let apps_wildcard = format!("*.{}", config.apps_domain);
+
 		(
 			config.name.clone(),
 			vec![control.to_owned(), apps_wildcard.clone()],
@@ -233,6 +256,7 @@ fn edge(
 			],
 		)
 	};
+
 	let tunnel = config.edge.mode == EdgeMode::Tunnel;
 	let content = if tunnel {
 		// Forward unmatched hostnames to Traefik in both Cloudflare-for-SaaS
@@ -256,9 +280,11 @@ fn edge(
 			.public
 			.clone()
 	};
+
 	for (index, domain) in domains.iter().enumerate() {
 		doc["resource"]["cloudflare_dns_record"][format!("domain_{index}")] = json!({"zone_id":config.edge.zone_id,"name":domain,"type":if tunnel {"CNAME"} else {"A"},"content":content,"ttl":1,"proxied":true});
 	}
+
 	if secondary_cluster.is_none()
 		&& let Some(public_url) = &config.object_storage.web_assets_public_url
 	{

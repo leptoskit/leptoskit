@@ -168,6 +168,7 @@ impl SchemaTable {
 		if let Some(pos) = self.types.iter().position(|existing| existing == &def) {
 			return builtin::FIRST_COMPOUND + (pos as u32);
 		}
+
 		let id = builtin::FIRST_COMPOUND + (self.types.len() as u32);
 		self.types.push(def);
 		id
@@ -220,6 +221,7 @@ impl SchemaTable {
 	/// Encodes this table into canonical binary form.
 	pub fn encode(&self, out: &mut Vec<u8>) {
 		write_uvarint(out, self.types.len() as u64);
+
 		for def in &self.types {
 			encode_typedef(out, def);
 		}
@@ -230,9 +232,11 @@ impl SchemaTable {
 		let count = cur.read_usize()?;
 		Limits::check("max_schema_types", count, limits.max_schema_types)?;
 		let mut types = Vec::with_capacity(count.min(256));
+
 		for _ in 0..count {
 			types.push(decode_typedef(cur, limits)?);
 		}
+
 		let table = Self { types };
 		table.validate_refs()?;
 		Ok(table)
@@ -247,6 +251,7 @@ impl SchemaTable {
 				Err(Error::UnknownTypeId(id))
 			}
 		};
+
 		for def in &self.types {
 			match def {
 				TypeDef::FixedBytes(_) => {}
@@ -273,6 +278,7 @@ impl SchemaTable {
 				}
 			}
 		}
+
 		Ok(())
 	}
 }
@@ -285,12 +291,14 @@ fn validate_variant_refs(variant: &VariantDef, check: impl Fn(TypeId) -> Result<
 			for &id in elems {
 				check(id)?;
 			}
+
 			Ok(())
 		}
 		VariantKind::Struct(fields) => {
 			for field in fields {
 				check(field.ty)?;
 			}
+
 			Ok(())
 		}
 	}
@@ -354,6 +362,7 @@ impl Schema {
 
 fn encode_fields(out: &mut Vec<u8>, fields: &[FieldDef]) {
 	write_uvarint(out, fields.len() as u64);
+
 	for field in fields {
 		write_uvarint(out, field.name.len() as u64);
 		out.extend_from_slice(field.name.as_bytes());
@@ -366,6 +375,7 @@ fn decode_fields(cur: &mut Cursor<'_>, limits: &Limits) -> Result<Vec<FieldDef>>
 	let count = cur.read_usize()?;
 	Limits::check("max_fields", count, limits.max_fields)?;
 	let mut fields = Vec::with_capacity(count.min(64));
+
 	for _ in 0..count {
 		let name = Cow::Owned(cur.read_str(limits.max_string_bytes)?.to_owned());
 		let ty = u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
@@ -376,6 +386,7 @@ fn decode_fields(cur: &mut Cursor<'_>, limits: &Limits) -> Result<Vec<FieldDef>>
 			has_skips,
 		});
 	}
+
 	Ok(fields)
 }
 
@@ -421,6 +432,7 @@ fn encode_typedef(out: &mut Vec<u8>, def: &TypeDef) {
 				write_uvarint(out, u64::from(variant.index));
 				write_uvarint(out, variant.name.len() as u64);
 				out.extend_from_slice(variant.name.as_bytes());
+
 				match &variant.kind {
 					VariantKind::Unit => out.push(0),
 					VariantKind::Newtype(inner) => {
@@ -446,6 +458,7 @@ fn encode_typedef(out: &mut Vec<u8>, def: &TypeDef) {
 
 fn decode_typedef(cur: &mut Cursor<'_>, limits: &Limits) -> Result<TypeDef> {
 	let tag_byte = cur.read_u8()?;
+
 	match tag_byte {
 		tag::FIXED_BYTES => {
 			let len = u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
@@ -473,6 +486,7 @@ fn decode_typedef(cur: &mut Cursor<'_>, limits: &Limits) -> Result<TypeDef> {
 			for _ in 0..count {
 				elems.push(u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?);
 			}
+
 			Ok(TypeDef::Tuple(elems))
 		}
 		tag::MAP => {
@@ -490,10 +504,12 @@ fn decode_enum_def(cur: &mut Cursor<'_>, limits: &Limits) -> Result<TypeDef> {
 	let count = cur.read_usize()?;
 	Limits::check("max_fields", count, limits.max_fields)?;
 	let mut variants = Vec::with_capacity(count.min(64));
+
 	for _ in 0..count {
 		let index = u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
 		let name = Cow::Owned(cur.read_str(limits.max_string_bytes)?.to_owned());
 		let kind_tag = cur.read_u8()?;
+
 		let kind = match kind_tag {
 			0 => VariantKind::Unit,
 			1 => {
@@ -509,12 +525,15 @@ fn decode_enum_def(cur: &mut Cursor<'_>, limits: &Limits) -> Result<TypeDef> {
 						u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?,
 					);
 				}
+
 				VariantKind::Tuple(elems)
 			}
 			3 => VariantKind::Struct(decode_fields(cur, limits)?),
 			other => return Err(Error::InvalidTypeTag(other)),
 		};
+
 		variants.push(VariantDef { index, name, kind });
 	}
+
 	Ok(TypeDef::Enum(variants))
 }

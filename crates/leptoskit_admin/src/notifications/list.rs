@@ -83,6 +83,7 @@ pub(crate) async fn walk(connection: &Connection) -> Result<Walk, Failure> {
 pub(crate) fn tab_of(campaign: &CampaignEntry, now: DateTime<Utc>) -> Option<Tab> {
 	match campaign.state {
 		CampaignState::Draft => Some(Tab::Drafts),
+
 		CampaignState::Launched if ahead(campaign, now) => Some(Tab::Scheduled),
 		CampaignState::Launched | CampaignState::Cancelled => Some(Tab::Sent),
 		CampaignState::Archived => campaign.send_key.as_ref().map(|_| Tab::Sent),
@@ -166,6 +167,7 @@ pub(crate) async fn list(
 	} else {
 		campaign_rows(connection, now, tab, &in_tab(tab), after.as_deref()).await?
 	};
+
 	let note = (!walk.complete && tab != Tab::Server).then(|| {
 		format!(
 			"Drafts, Scheduled and Sent look through the newest {} campaigns.",
@@ -246,7 +248,9 @@ fn campaign_status(
 		CampaignState::Draft => word(Tone::Info, "Draft"),
 		CampaignState::Cancelled => word(Tone::Warn, "Cancelled"),
 		CampaignState::Archived => word(Tone::Info, "Archived"),
+
 		CampaignState::Launched if ahead(campaign, now) => word(Tone::Info, "Scheduled"),
+
 		CampaignState::Launched => match counts.map(|counts| counts.progress.state) {
 			Some(SendState::FanningOut) => word(Tone::Info, "Sending"),
 			Some(SendState::Cancelled) => word(Tone::Warn, "Cancelled"),
@@ -261,9 +265,11 @@ fn campaign_row(
 	now: DateTime<Utc>,
 ) -> SendRow {
 	let shows = super::first_shows(campaign.visible_at, campaign.local_time.as_ref());
+
 	let when = match (campaign.state, shows) {
 		(CampaignState::Draft, _) => format!("saved {}", super::ago(campaign.updated_at, now)),
 		(CampaignState::Cancelled, _) => "cancelled".to_owned(),
+
 		(_, Some(at)) if at > now => format!("goes out {}", super::ahead(at, now)),
 		(_, Some(at)) => format!("went out {}", super::ago(at, now)),
 		(_, None) => {
@@ -273,6 +279,7 @@ fn campaign_row(
 			)
 		}
 	};
+
 	let by = match campaign.state {
 		CampaignState::Draft => campaign.updated_by.clone(),
 		_ => campaign
@@ -280,6 +287,7 @@ fn campaign_row(
 			.clone()
 			.unwrap_or_else(|| campaign.updated_by.clone()),
 	};
+
 	let (delivered, read) = numbers(counts, shows.is_some_and(|at| at > now));
 
 	SendRow {
@@ -298,6 +306,7 @@ fn campaign_row(
 		} else {
 			format!("{BASE}/notifications/campaigns/{}", campaign.id)
 		},
+
 		source: Source::Campaign {
 			id: campaign.id.to_string(),
 			revision: campaign.revision,
@@ -350,19 +359,23 @@ pub(crate) fn send_status(
 	match state {
 		SendState::Cancelled => (Tone::Warn, "Cancelled".to_owned()),
 		SendState::FanningOut => (Tone::Info, "Sending".to_owned()),
+
 		SendState::Complete if shows.is_some_and(|at| at > now) => {
 			(Tone::Info, "Scheduled".to_owned())
 		}
+
 		SendState::Complete => (Tone::Good, "Sent".to_owned()),
 	}
 }
 
 fn server_row(send: &SendEntry, counts: Option<&CountedSend>, now: DateTime<Utc>) -> SendRow {
 	let shows = super::first_shows(send.visible_at, send.local_time.as_ref());
+
 	let when = match shows {
 		Some(at) if at > now => format!("goes out {}", super::ahead(at, now)),
 		_ => super::ago(send.created_at, now),
 	};
+
 	let (delivered, read) = numbers(counts, shows.is_some_and(|at| at > now));
 
 	SendRow {

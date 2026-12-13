@@ -48,6 +48,7 @@ pub fn empty_col_for_type(
 	depth: usize,
 ) -> Result<Column> {
 	Limits::check("max_depth", depth, limits.max_depth)?;
+
 	match table.resolve(ty)? {
 		ResolvedType::Unit => Ok(Column::Unit(0)),
 		ResolvedType::Bool => Ok(Column::Bool(Vec::new())),
@@ -120,6 +121,7 @@ fn empty_col_for_compound(
 			for &id in elems {
 				cols.push(empty_col_for_type(table, id, limits, depth + 1)?);
 			}
+
 			Ok(Column::Tuple {
 				rows: 0,
 				elems: cols,
@@ -152,6 +154,7 @@ fn empty_struct_col(
 	depth: usize,
 ) -> Result<StructCol> {
 	let mut cols = Vec::with_capacity(fields.len());
+
 	for f in fields {
 		cols.push(FieldCol {
 			name: f.name.clone(),
@@ -159,6 +162,7 @@ fn empty_struct_col(
 			col: empty_col_for_type(table, f.ty, limits, depth)?,
 		});
 	}
+
 	Ok(StructCol {
 		rows: 0,
 		fields: cols,
@@ -172,6 +176,7 @@ fn empty_enum_col(
 	depth: usize,
 ) -> Result<EnumCol> {
 	let mut out = Vec::with_capacity(variants.len());
+
 	for v in variants {
 		let payload = match &v.kind {
 			VariantKind::Unit => VariantPayloadCol::Unit(0),
@@ -183,18 +188,21 @@ fn empty_enum_col(
 				for &id in elems {
 					cols.push(empty_col_for_type(table, id, limits, depth)?);
 				}
+
 				VariantPayloadCol::Tuple(cols)
 			}
 			VariantKind::Struct(fields) => {
 				VariantPayloadCol::Struct(empty_struct_col(table, fields, limits, depth)?)
 			}
 		};
+
 		out.push(VariantCol {
 			index: v.index,
 			name: v.name.clone(),
 			payload,
 		});
 	}
+
 	Ok(EnumCol {
 		slots: Vec::new(),
 		variants: out,
@@ -223,6 +231,7 @@ pub fn decode_row_into(
 	depth: usize,
 ) -> Result<()> {
 	Limits::check("max_depth", depth, limits.max_depth)?;
+
 	match (table.resolve(ty)?, dst) {
 		(ResolvedType::Unit, Column::Unit(n)) => *n += 1,
 		(ResolvedType::Bool, Column::Bool(v)) => v.push(cur.read_bool()?),
@@ -269,12 +278,14 @@ pub fn decode_row_into(
 			});
 		}
 	}
+
 	Ok(())
 }
 
 fn validate_uint(kind: UintKind, raw: u64) -> Result<()> {
 	match kind {
 		UintKind::U16 if raw > u64::from(u16::MAX) => Err(Error::InvalidVarint),
+
 		UintKind::U32 if raw > u64::from(u32::MAX) => Err(Error::InvalidVarint),
 		UintKind::Char => {
 			let code = u32::try_from(raw).map_err(|_| Error::InvalidVarint)?;
@@ -290,9 +301,11 @@ fn validate_int(kind: IntKind, raw: i64) -> Result<()> {
 		IntKind::I16 if raw < i64::from(i16::MIN) || raw > i64::from(i16::MAX) => {
 			Err(Error::InvalidVarint)
 		}
+
 		IntKind::I32 if raw < i64::from(i32::MIN) || raw > i64::from(i32::MAX) => {
 			Err(Error::InvalidVarint)
 		}
+
 		_ => Ok(()),
 	}
 }
@@ -325,6 +338,7 @@ fn decode_compound_row_into(
 				let len = usize::try_from(header >> 1).map_err(|_| Error::InvalidVarint)?;
 				Limits::check("max_elements", len, limits.max_elements)?;
 				lens.push(len as u64);
+
 				if is_columnar {
 					decode_column_into(table, *elem_ty, cur, len, elem, limits, depth + 1)?;
 				} else {
@@ -338,6 +352,7 @@ fn decode_compound_row_into(
 			let k = *len as usize;
 			if *elem_ty == builtin::U8 || *elem_ty == builtin::I8 {
 				let slice = cur.read_slice(k)?;
+
 				match elem.as_mut() {
 					Column::U8(v) | Column::I8(v) => v.extend_from_slice(slice),
 					_ => {}
@@ -354,6 +369,7 @@ fn decode_compound_row_into(
 			}
 			*rows += 1;
 		}
+
 		(
 			TypeDef::Map {
 				key: key_ty,
@@ -369,8 +385,10 @@ fn decode_compound_row_into(
 				let len = usize::try_from(header >> 1).map_err(|_| Error::InvalidVarint)?;
 				Limits::check("max_elements", len, limits.max_elements)?;
 				lens.push(len as u64);
+
 				if is_columnar {
 					decode_column_into(table, *key_ty, cur, len, keys, limits, depth + 1)?;
+
 					decode_column_into(table, *val_ty, cur, len, values, limits, depth + 1)?;
 				} else {
 					for _ in 0..len {
@@ -409,6 +427,7 @@ fn decode_compound_row_into(
 		}
 		_ => {}
 	}
+
 	Ok(())
 }
 
@@ -421,14 +440,17 @@ fn decode_struct_row_into(
 	depth: usize,
 ) -> Result<()> {
 	let mut bit_count = 0usize;
+
 	for f in fields {
 		if f.has_skips {
 			bit_count += 1;
 		}
+
 		if table.is_bool(f.ty) || table.option_inner(f.ty).is_some() {
 			bit_count += 1;
 		}
 	}
+
 	let mask_bytes = cur.read_slice(bit_count.div_ceil(8))?;
 	let mut bit_idx = 0usize;
 	let mut next_bit = || {
@@ -444,12 +466,15 @@ fn decode_struct_row_into(
 		} else {
 			None
 		};
+
 		if let Some(pres_vec) = &mut fcol.present {
 			pres_vec.push(present);
 		}
+
 		if !present {
 			continue;
 		}
+
 		if let Some(flag_val) = absorbed {
 			if let Column::Bool(v) = &mut fcol.col {
 				v.push(flag_val);
@@ -457,6 +482,7 @@ fn decode_struct_row_into(
 				(table.option_inner(fdef.ty), &mut fcol.col)
 			{
 				op.push(flag_val);
+
 				if flag_val {
 					decode_row_into(table, inner_ty, cur, inner, limits, depth)?;
 				}
@@ -465,6 +491,7 @@ fn decode_struct_row_into(
 			decode_row_into(table, fdef.ty, cur, &mut fcol.col, limits, depth)?;
 		}
 	}
+
 	dst.rows += 1;
 	Ok(())
 }
@@ -481,9 +508,11 @@ pub fn decode_column_into(
 ) -> Result<()> {
 	Limits::check("max_depth", depth, limits.max_depth)?;
 	Limits::check("max_elements", count, limits.max_elements)?;
+
 	if count == 0 {
 		return Ok(());
 	}
+
 	match (table.resolve(ty)?, dst) {
 		(ResolvedType::Unit, Column::Unit(n)) => *n += count,
 		(ResolvedType::Bool, Column::Bool(v)) => {
@@ -578,6 +607,7 @@ pub fn decode_column_into(
 			} else {
 				let base = a.data.len();
 				a.data.extend_from_slice(&decoded.data);
+
 				for &off in &decoded.offsets[1..] {
 					a.offsets.push(base + off);
 				}
@@ -588,6 +618,7 @@ pub fn decode_column_into(
 			if codec != 0 {
 				return Err(Error::InvalidCodec { kind: "dyn", codec });
 			}
+
 			let byte_len = cur.read_usize()?;
 			Limits::check(
 				"max_uncompressed_bytes",
@@ -598,6 +629,7 @@ pub fn decode_column_into(
 			for _ in 0..count {
 				v.push(DynValue::decode(&mut p, limits, depth + 1)?);
 			}
+
 			p.finish()?;
 		}
 		(ResolvedType::Compound(def), dst) => {
@@ -610,6 +642,7 @@ pub fn decode_column_into(
 			});
 		}
 	}
+
 	Ok(())
 }
 
@@ -674,6 +707,7 @@ fn decode_compound_column_into(
 			}
 			*rows += count;
 		}
+
 		(
 			TypeDef::Map {
 				key: key_ty,
@@ -706,6 +740,7 @@ fn decode_compound_column_into(
 			let mut counts = vec![0usize; variants.len()];
 			for &slot in &slots {
 				let idx = slot as usize;
+
 				if idx >= variants.len() {
 					return Err(Error::IndexOutOfBounds {
 						what: "enum_variant",
@@ -713,6 +748,7 @@ fn decode_compound_column_into(
 						len: variants.len(),
 					});
 				}
+
 				counts[idx] += 1;
 			}
 			if e.slots.is_empty() {
@@ -728,6 +764,7 @@ fn decode_compound_column_into(
 				if vcnt == 0 {
 					continue;
 				}
+
 				match (&vdef.kind, &mut vcol.payload) {
 					(VariantKind::Unit, VariantPayloadCol::Unit(n)) => *n += vcnt,
 					(VariantKind::Newtype(inner_ty), VariantPayloadCol::Newtype(col)) => {
@@ -747,6 +784,7 @@ fn decode_compound_column_into(
 		}
 		_ => {}
 	}
+
 	Ok(())
 }
 
@@ -755,12 +793,14 @@ fn decode_compound_column_into(
 fn materialize_str_col(dst: &mut Column) -> &mut StrArena {
 	if !matches!(dst, Column::Str(_)) {
 		let prev = core::mem::replace(dst, Column::Str(StrArena::new()));
+
 		let arena = match prev {
 			Column::StrConst { val, count } => {
 				let mut a = StrArena::with_capacity(count, val.len() * count);
 				for _ in 0..count {
 					a.push(&val);
 				}
+
 				a
 			}
 			Column::StrDict { dict, indices } => {
@@ -768,12 +808,14 @@ fn materialize_str_col(dst: &mut Column) -> &mut StrArena {
 				for idx in indices {
 					a.push(dict.get(idx as usize));
 				}
+
 				a
 			}
 			_ => StrArena::new(),
 		};
 		*dst = Column::Str(arena);
 	}
+
 	match dst {
 		Column::Str(a) => a,
 		_ => unreachable!(),
@@ -789,15 +831,19 @@ fn decode_str_into_column(
 	limits: &Limits,
 ) -> Result<()> {
 	let decoded = decode_str_col_lazy(cur, count, limits)?;
+
 	if matches!(dst, Column::Str(a) if a.is_empty()) {
 		*dst = match decoded {
 			DecodedStr::Flat(arena) => Column::Str(arena),
 			DecodedStr::Const { val, count } => Column::StrConst { val, count },
 			DecodedStr::Dict { dict, indices } => Column::StrDict { dict, indices },
 		};
+
 		return Ok(());
 	}
+
 	let a = materialize_str_col(dst);
+
 	match decoded {
 		DecodedStr::Flat(flat) => {
 			let base = a.data.len();
@@ -820,6 +866,7 @@ fn decode_str_into_column(
 			}
 		}
 	}
+
 	Ok(())
 }
 
@@ -838,6 +885,7 @@ fn decode_struct_column_into(
 ) -> Result<()> {
 	let wire_fields = cur.read_usize()?;
 	Limits::check("max_fields", wire_fields, limits.max_fields)?;
+
 	for idx in 0..wire_fields {
 		let field_byte_len = cur.read_usize()?;
 		Limits::check(
@@ -846,21 +894,26 @@ fn decode_struct_column_into(
 			limits.max_uncompressed_bytes,
 		)?;
 		let slice = cur.read_slice(field_byte_len)?;
+
 		if idx >= fields.len() {
 			// Forward compatibility: O(1) skip of trailing unknown field column.
 			continue;
 		}
+
 		let fdef = &fields[idx];
 		let fcol = &mut dst.fields[idx];
 		let mut fcur = Cursor::new(slice);
+
 		if let Some(pres) = &mut fcol.present {
 			let bits = decode_bool_col(&mut fcur, count, limits)?;
 			let present_count = bits.iter().filter(|&&b| b).count();
+
 			if pres.is_empty() {
 				*pres = bits;
 			} else {
 				pres.extend(bits);
 			}
+
 			if present_count > 0 {
 				decode_column_into(
 					table,
@@ -883,8 +936,10 @@ fn decode_struct_column_into(
 				depth,
 			)?;
 		}
+
 		fcur.finish()?;
 	}
+
 	// If the wire payload had fewer fields than the local schema (backward compat),
 	// mark missing trailing skippable or Option fields as absent/None.
 	for idx in wire_fields..fields.len() {
@@ -894,6 +949,7 @@ fn decode_struct_column_into(
 			present.resize(present.len() + count, false);
 		}
 	}
+
 	dst.rows += count;
 	Ok(())
 }

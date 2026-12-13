@@ -183,6 +183,7 @@ impl ConsentState {
 			self.levels.set(levels.to_vec());
 			self.selected_level.set(None);
 		}
+
 		if self.request.get_untracked().as_deref() != request {
 			self.decide.reset();
 			self.leaving.set(None);
@@ -208,9 +209,11 @@ impl ConsentState {
 
 		match (self.details.data(), self.details.error()) {
 			(Some(request), _) => self.ask(&request),
+
 			(None, Some(error)) if error.error == "not_found" => {
 				Self::notice(Alert(messages.consent_expired()).class(appearance.class(Part::Alert)))
 			}
+
 			(None, error) => {
 				let details = self.details;
 				Self::notice(unloaded(error, move || drop(details.refetch())))
@@ -300,6 +303,7 @@ impl ConsentState {
 	fn level_picker(&self, request: &ConsentRequest) -> Option<Element> {
 		let levels = self.levels.get();
 		let eligible = eligible_levels(&levels, request);
+
 		if eligible.is_empty() {
 			return None;
 		}
@@ -317,6 +321,7 @@ impl ConsentState {
 			} else {
 				level.title.clone()
 			};
+
 			View()
 				.class(
 					"flex-row items-start gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700",
@@ -422,9 +427,11 @@ impl ConsentState {
 		let request = request?;
 		let levels = self.levels.get_untracked();
 		let eligible = eligible_levels(&levels, request);
+
 		if eligible.is_empty() {
 			return None;
 		}
+
 		let active_scope = self.active_level_scope(&eligible)?;
 		let active = eligible.iter().find(|level| level.scope == active_scope)?;
 		Some(compute_narrowed_scopes(request, &levels, active))
@@ -470,11 +477,14 @@ fn compute_narrowed_scopes(
 			out.push(scope.clone());
 		}
 	}
+
 	if !out.contains(&chosen.scope) && request.scopes.iter().any(|req| req.name == chosen.scope) {
 		out.push(chosen.scope.clone());
 	}
+
 	if out.is_empty() {
 		out.push(chosen.scope.clone());
 	}
+
 	out
 }

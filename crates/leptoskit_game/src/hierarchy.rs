@@ -99,6 +99,7 @@ impl Transform3d {
 		} else {
 			Quat::IDENTITY
 		};
+
 		self
 	}
 
@@ -113,17 +114,21 @@ impl Transform3d {
 	#[must_use]
 	pub fn looking_at(mut self, target: Vec3, up: Vec3) -> Self {
 		let dir = (target - self.translation).normalize_or_zero();
+
 		if dir.length_squared() > 1.0e-8 {
 			let ref_up = if dir.dot(up.normalize_or(Vec3::Y)).abs() > 0.999 {
 				Vec3::X
 			} else {
 				up.normalize_or(Vec3::Y)
 			};
+
 			let right = dir.cross(ref_up).normalize_or(Vec3::X);
 			let ortho_up = right.cross(dir).normalize_or(Vec3::Y);
+
 			let basis = glam::Mat3::from_cols(right, ortho_up, -dir);
 			self.rotation = Quat::from_mat3(&basis).normalize();
 		}
+
 		self
 	}
 
@@ -136,6 +141,7 @@ impl Transform3d {
 		} else {
 			Quat::IDENTITY
 		};
+
 		Mat4::from_scale_rotation_translation(self.scale, rot, self.translation)
 	}
 
@@ -242,19 +248,24 @@ pub fn set_parent(world: &mut World, child: Entity, parent: Entity) -> bool {
 	if child == parent || !world.is_alive(child) || !world.is_alive(parent) {
 		return false;
 	}
+
 	// Walk ancestors of `parent` to prevent cycles.
 	let mut cursor = Some(parent);
 	let mut hops = 0_usize;
+
 	while let Some(ancestor) = cursor {
 		if ancestor == child || hops > 1024 {
 			return false;
 		}
+
 		cursor = world.get_component::<Parent>(ancestor).map(|p| p.0);
+
 		hops += 1;
 	}
 
 	detach_parent(world, child);
 	world.insert_component(child, Parent(parent));
+
 	if let Some(children) = world.get_component_mut::<Children>(parent) {
 		if !children.0.contains(&child) {
 			children.0.push(child);
@@ -262,6 +273,7 @@ pub fn set_parent(world: &mut World, child: Entity, parent: Entity) -> bool {
 	} else {
 		world.insert_component(parent, Children(vec![child]));
 	}
+
 	true
 }
 
@@ -336,6 +348,7 @@ fn resolve_entity_global(entity: Entity, scratch: &mut HierarchyScratch) -> Mat4
 	if let Some(&cached) = scratch.resolved.get(&entity) {
 		return cached;
 	}
+
 	if !scratch.visiting.insert(entity) {
 		// Cycle guard: break cycles cleanly with local matrix.
 		return scratch
@@ -344,6 +357,7 @@ fn resolve_entity_global(entity: Entity, scratch: &mut HierarchyScratch) -> Mat4
 			.copied()
 			.unwrap_or(Mat4::IDENTITY);
 	}
+
 	let local = scratch
 		.locals
 		.get(&entity)
@@ -355,6 +369,7 @@ fn resolve_entity_global(entity: Entity, scratch: &mut HierarchyScratch) -> Mat4
 	} else {
 		local
 	};
+
 	scratch.visiting.remove(&entity);
 	scratch.resolved.insert(entity, global);
 	global

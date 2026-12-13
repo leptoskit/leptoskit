@@ -151,6 +151,7 @@ fn create_row_entry(
 fn longest_increasing_subsequence(pairs: &[(usize, usize)]) -> HashSet<usize> {
 	let n = pairs.len();
 	let mut result = HashSet::new();
+
 	if n == 0 {
 		return result;
 	}
@@ -161,21 +162,26 @@ fn longest_increasing_subsequence(pairs: &[(usize, usize)]) -> HashSet<usize> {
 	for i in 0..n {
 		let val = pairs[i].1;
 		let pos = tails.partition_point(|&tail_i| pairs[tail_i].1 < val);
+
 		if pos > 0 {
 			prev[i] = Some(tails[pos - 1]);
 		}
+
 		if pos == tails.len() {
 			tails.push(i);
 		} else {
+
 			tails[pos] = i;
 		}
 	}
 
 	let mut cur = tails.last().copied();
+
 	while let Some(idx) = cur {
 		result.insert(pairs[idx].0);
 		cur = prev[idx];
 	}
+
 	result
 }
 
@@ -189,12 +195,15 @@ fn reconcile_rows(
 	if next_rows.is_empty() {
 		if !state.order.is_empty() {
 			tbody.set_text_content(Some(""));
+
 			for (_, entry) in state.entries.drain() {
 				entry.owner.dispose();
 				entry.label.dispose();
 			}
+
 			state.order.clear();
 		}
+
 		return;
 	}
 
@@ -203,13 +212,17 @@ fn reconcile_rows(
 		let frag = doc.create_document_fragment();
 		state.entries.reserve(next_rows.len());
 		state.order.reserve(next_rows.len());
+
 		for &row in next_rows {
 			let entry = create_row_entry(doc, row, selected);
 			let _ = frag.append_child(&entry.tr);
 			state.entries.insert(row.id, entry);
+
 			state.order.push(row.id);
 		}
+
 		let _ = tbody.append_child(&frag);
+
 		return;
 	}
 
@@ -225,45 +238,58 @@ fn reconcile_rows(
 		let frag = doc.create_document_fragment();
 		state.entries.reserve(next_rows.len() - start);
 		state.order.reserve(next_rows.len() - start);
+
 		for &row in &next_rows[start..] {
 			let entry = create_row_entry(doc, row, selected);
+
 			let _ = frag.append_child(&entry.tr);
 			state.entries.insert(row.id, entry);
 			state.order.push(row.id);
 		}
+
 		let _ = tbody.append_child(&frag);
+
 		return;
 	}
 
 	let next_ids: HashSet<u32> = next_rows.iter().map(|row| row.id).collect();
+
 	if state.order.iter().all(|id| !next_ids.contains(id)) {
 		tbody.set_text_content(Some(""));
+
 		for (_, entry) in state.entries.drain() {
 			entry.owner.dispose();
 			entry.label.dispose();
 		}
+
 		state.order.clear();
 		let frag = doc.create_document_fragment();
+
 		state.entries.reserve(next_rows.len());
 		state.order.reserve(next_rows.len());
+
 		for &row in next_rows {
 			let entry = create_row_entry(doc, row, selected);
 			let _ = frag.append_child(&entry.tr);
 			state.entries.insert(row.id, entry);
 			state.order.push(row.id);
 		}
+
 		let _ = tbody.append_child(&frag);
+
 		return;
 	}
 
 	let mut old_pos: HashMap<u32, usize> = HashMap::with_capacity(state.order.len());
 	let mut surviving_idx = 0usize;
+
 	for &id in &state.order {
 		if next_ids.contains(&id) {
 			old_pos.insert(id, surviving_idx);
 			surviving_idx += 1;
 		} else if let Some(entry) = state.entries.remove(&id) {
 			let _ = tbody.remove_child(&entry.tr);
+
 			entry.owner.dispose();
 			entry.label.dispose();
 		}
@@ -277,20 +303,25 @@ fn reconcile_rows(
 	let lis = longest_increasing_subsequence(&matched_seq);
 
 	let mut anchor: Option<web_sys::Node> = None;
+
 	for (new_idx, &row) in next_rows.iter().enumerate().rev() {
 		let tr_node: web_sys::Node = if let Some(entry) = state.entries.get(&row.id) {
 			let node: web_sys::Node = entry.tr.clone().into();
+
 			if !lis.contains(&new_idx) {
 				let _ = tbody.insert_before(&node, anchor.as_ref());
 			}
+
 			node
 		} else {
+
 			let entry = create_row_entry(doc, row, selected);
 			let node: web_sys::Node = entry.tr.clone().into();
 			let _ = tbody.insert_before(&node, anchor.as_ref());
 			state.entries.insert(row.id, entry);
 			node
 		};
+
 		anchor = Some(tr_node);
 	}
 
@@ -373,6 +404,7 @@ fn mount_table_bench() {
 	add_button(&doc, &controls, "clear", "clear", move || {
 		rows.set(Vec::new());
 	});
+
 	add_button(&doc, &controls, "increment", "increment", move || {
 		count.update(|value| *value += 1);
 	});
@@ -459,6 +491,7 @@ fn mount_table_bench() {
 			entry.owner.dispose();
 			entry.label.dispose();
 		}
+
 		state.order.clear();
 	});
 

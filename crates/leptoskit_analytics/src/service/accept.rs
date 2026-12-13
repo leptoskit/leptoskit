@@ -158,6 +158,7 @@ pub fn batch(
 			accepted.refused.push(refused(index, "invalid_uuid"));
 			continue;
 		};
+
 		let entry_body = match entry.body {
 			Body::TypedEvent {
 				name,
@@ -180,6 +181,7 @@ pub fn batch(
 			used_empty = true;
 			empty.id
 		};
+
 		let (name, properties) = body(entry_body);
 		let timestamp = corrected(millis, skew, received_at, &mut accepted.clamped);
 		match row(
@@ -202,9 +204,11 @@ pub fn batch(
 		.zip(used)
 		.filter_map(|(context, used)| used.then_some(context))
 		.collect();
+
 	if used_empty {
 		accepted.contexts.push(empty);
 	}
+
 	accepted
 }
 
@@ -308,6 +312,7 @@ pub fn json_batch(batch: JsonBatch, received_at: Timestamp, source: Source) -> A
 					accepted.contexts.push(context);
 				}
 			}
+
 			Err(reason) => accepted.refused.push(refused(index, reason)),
 		}
 	}
@@ -329,13 +334,17 @@ fn row(
 	if !valid_name(&name) {
 		return Err("invalid_name");
 	}
+
 	if !valid_name(&distinct_id) {
 		return Err("invalid_distinct_id");
 	}
+
 	let properties = serde_json::to_string(properties).map_err(|_| "invalid_properties")?;
+
 	if properties.len() > MAX_PROPERTIES_BYTES {
 		return Err("properties_too_large");
 	}
+
 	Ok(Row {
 		uuid,
 		name,
@@ -366,6 +375,7 @@ fn clock_skew(sent_at: i64, received_at: Timestamp) -> TimeDelta {
 	if sent_at <= 0 {
 		return TimeDelta::zero();
 	}
+
 	TimeDelta::milliseconds(sent_at.saturating_sub(received_at.timestamp_millis()))
 }
 
@@ -374,6 +384,7 @@ fn clock_skew(sent_at: i64, received_at: Timestamp) -> TimeDelta {
 fn corrected(millis: i64, skew: TimeDelta, received_at: Timestamp, clamped: &mut u32) -> Timestamp {
 	let timestamp = DateTime::<Utc>::from_timestamp_millis(millis)
 		.and_then(|time| time.checked_sub_signed(skew));
+
 	match timestamp {
 		Some(timestamp) if timestamp <= received_at + MAX_FUTURE => timestamp,
 		_ => {
@@ -386,6 +397,7 @@ fn corrected(millis: i64, skew: TimeDelta, received_at: Timestamp, clamped: &mut
 /// An identity change, written as the event `PostHog`'s model has for it.
 fn body(body: Body) -> (String, Json) {
 	let mut properties = Map::new();
+
 	let name = match body {
 		Body::Event {
 			name,
@@ -439,6 +451,7 @@ fn body(body: Body) -> (String, Json) {
 			"$groupidentify"
 		}
 	};
+
 	(name.to_owned(), Json::Object(properties))
 }
 
@@ -485,6 +498,7 @@ fn context_row(mut properties: Vec<(String, Json)>) -> ContextRow {
 	if properties.iter().any(|(name, _)| name == "$raw_user_agent") {
 		enrich_user_agent(&mut properties);
 	}
+
 	properties.sort_by(|a, b| a.0.cmp(&b.0));
 	properties.dedup_by(|a, b| a.0 == b.0);
 	let properties = Json::Object(properties.into_iter().collect()).to_string();
@@ -509,22 +523,27 @@ fn enrich_user_agent(properties: &mut Vec<(String, Json)>) {
 	let mut push = |name: &str, text: String| {
 		properties.push((name.to_owned(), Json::String(text)));
 	};
+
 	if let Some((name, version)) = parsed.browser {
 		if !named("$browser") {
 			push("$browser", name.to_owned());
 		}
+
 		if !named("$browser_version") && !version.is_empty() {
 			push("$browser_version", version);
 		}
 	}
+
 	if let Some((name, version)) = parsed.os {
 		if !named("$os") {
 			push("$os", name.to_owned());
 		}
+
 		if !named("$os_version") && !version.is_empty() {
 			push("$os_version", version);
 		}
 	}
+
 	if let Some(device_type) = parsed.device_type
 		&& !named("$device_type")
 	{

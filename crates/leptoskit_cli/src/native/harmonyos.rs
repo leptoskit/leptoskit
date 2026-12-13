@@ -220,6 +220,7 @@ pub(super) fn configure_cargo(command: &mut Command, ndk: &Path, target: Target)
 	// Point the target-scoped variable at the validated native toolchain file
 	// without clobbering any explicit caller override.
 	let toolchain_key = format!("CMAKE_TOOLCHAIN_FILE_{key}");
+
 	if std::env::var_os(format!("AWS_LC_SYS_{toolchain_key}")).is_none()
 		&& std::env::var_os("AWS_LC_SYS_CMAKE_TOOLCHAIN_FILE").is_none()
 		&& std::env::var_os(&toolchain_key).is_none()
@@ -271,6 +272,7 @@ pub(super) fn generate(
 
 pub(super) fn harmonyos_host_dir(root: &Path, target: Target) -> PathBuf {
 	let dir = super::host_dir(root, target);
+
 	if dir.join("Cargo.toml").is_file() {
 		dir
 	} else {
@@ -290,14 +292,17 @@ fn apply_module_config(host: &Path, config: &LeptoskitConfig) -> Result<()> {
 		"ohos.permission.APPROXIMATELY_LOCATION",
 	];
 	let hcfg = &config.native.harmonyos;
+
 	if *hcfg == leptoskit_config::HarmonyosConfig::default() {
 		return Ok(());
 	}
+
 	let path = host.join("entry/src/main/module.json5");
 	let raw = std::fs::read_to_string(&path)
 		.with_context(|| format!("read HarmonyOS module manifest {}", path.display()))?;
 	let mut doc: serde_json::Value = serde_json::from_str(&raw)
 		.with_context(|| format!("parse HarmonyOS module manifest {}", path.display()))?;
+
 	if let Some(module) = doc
 		.get_mut("module")
 		.and_then(serde_json::Value::as_object_mut)
@@ -310,16 +315,19 @@ fn apply_module_config(host: &Path, config: &LeptoskitConfig) -> Result<()> {
 				.collect();
 			module.insert("deviceTypes".into(), serde_json::Value::Array(types));
 		}
+
 		if !hcfg.permissions.is_empty() {
 			let mut existing: Vec<serde_json::Value> = module
 				.get("requestPermissions")
 				.and_then(serde_json::Value::as_array)
 				.cloned()
 				.unwrap_or_default();
+
 			for perm in &hcfg.permissions {
 				let already = existing.iter().any(|entry| {
 					entry.get("name").and_then(serde_json::Value::as_str) == Some(perm.as_str())
 				});
+
 				if !already {
 					let entry = if USER_GRANT_PERMISSIONS.contains(&perm.as_str()) {
 						serde_json::json!({
@@ -333,9 +341,11 @@ fn apply_module_config(host: &Path, config: &LeptoskitConfig) -> Result<()> {
 					} else {
 						serde_json::json!({ "name": perm })
 					};
+
 					existing.push(entry);
 				}
 			}
+
 			module.insert(
 				"requestPermissions".into(),
 				serde_json::Value::Array(existing),
@@ -357,6 +367,7 @@ fn scaffold_into(host: &Path, config: &LeptoskitConfig) -> Result<()> {
 	} else {
 		config.native.package_id.clone()
 	};
+
 	let version = config.app.version.to_string();
 	let context = ScaffoldContext {
 		app_name: &config.app.name,

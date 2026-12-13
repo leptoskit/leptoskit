@@ -44,6 +44,7 @@ fn runtime_profile_and_platform_selectors_agree() {
 		profile.wildcard_tls_secret.as_deref(),
 		Some("apps-wildcard-tls")
 	);
+
 	assert!(profile.blocked_egress_cidrs.contains(&cluster.pod_cidr));
 	assert!(profile.blocked_egress_cidrs.contains(&cluster.service_cidr));
 	let spec: leptoskit_cloud_runtime::ReleaseSpec = serde_json::from_value(serde_json::json!({
@@ -142,20 +143,25 @@ fn documents_and_secret_inventory_agree() {
 			.collect();
 		let mut found = BTreeSet::new();
 		let mut listed = BTreeSet::new();
+
 		for doc in &docs {
 			for pointer in ["/apiVersion", "/kind", "/metadata/name"] {
 				assert!(doc.pointer(pointer).unwrap().as_str().is_some());
 			}
+
 			let ns = doc["metadata"]["namespace"]
 				.as_str()
 				.unwrap_or("cert-manager");
+
 			if doc["metadata"].get("namespace").is_some() {
 				assert!(namespaces.contains(ns));
 			}
+
 			if doc["kind"] == "ConfigMap" && doc["metadata"]["name"] == "required-secrets" {
 				let entries: Vec<Value> =
 					serde_json::from_str(doc["data"]["requirements.json"].as_str().unwrap())
 						.unwrap();
+
 				for entry in entries {
 					assert!(listed.insert((
 						entry["namespace"].as_str().unwrap().to_string(),
@@ -165,6 +171,7 @@ fn documents_and_secret_inventory_agree() {
 			} else {
 				refs(doc, ns, &mut found);
 			}
+
 			if doc["kind"] == "HelmChart" {
 				let pins = serde_json::to_value(&config.addons).unwrap();
 				assert!(
@@ -183,6 +190,7 @@ fn documents_and_secret_inventory_agree() {
 				);
 			}
 		}
+
 		assert_eq!(found, listed);
 		let tofu = leptoskit_cloud_platform::tofu::generate(&config).unwrap();
 		assert!(tofu.values().any(|s| s.contains(addons::TUNNEL_ORIGIN)));
@@ -194,6 +202,7 @@ fn documents_and_secret_inventory_agree() {
 		let values: Value =
 			serde_json::from_str(chart["spec"]["valuesContent"].as_str().unwrap()).unwrap();
 		assert_eq!(values["fullnameOverride"], "traefik");
+
 		for content in files.values() {
 			for forbidden in [
 				"secret-sentinel",
@@ -226,6 +235,7 @@ fn https_external_registry_and_environment_credentials() {
 	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
 	config.edge.mode = EdgeMode::Https;
 	config.edge.cloudflare_cidrs = CLOUDFLARE_CIDRS.iter().map(|s| (*s).into()).collect();
+
 	if let Node::Existing { pool, .. } = config
 		.regions
 		.get_mut("eu")
@@ -248,6 +258,7 @@ fn https_external_registry_and_environment_credentials() {
 		secret_key: "S3_SECRET_KEY".into(),
 	};
 	let files = addons::generate(&config).unwrap();
+
 	let docs: Vec<Value> = files
 		.values()
 		.map(|s| serde_json::from_str(s).unwrap())
@@ -328,6 +339,7 @@ fn cert_manager_http01_cold_s3_and_zot_ingress_opt_in() {
 		docs.iter()
 			.any(|d| d["kind"] == "Ingress" && d["metadata"]["name"] == "registry")
 	);
+
 	let cnpg = docs
 		.iter()
 		.find(|d| d["kind"] == "Cluster" && d["metadata"]["name"] == "shared")
@@ -400,11 +412,15 @@ fn growth() {
 			.map(String::as_str),
 		Some("tenant")
 	);
+
 	assert_eq!(profile.tenant_tolerations.len(), 1);
+
 	for content in addons::generate(&config).unwrap().values() {
 		let doc: Value = serde_json::from_str(content).unwrap();
+
 		if let Some(values) = doc["spec"]["valuesContent"].as_str() {
 			let values: Value = serde_json::from_str(values).unwrap();
+
 			if let Some(selector) = values.get("nodeSelector") {
 				assert_eq!(selector["leptoskit.dev/pool"], "platform");
 			}
@@ -490,6 +506,7 @@ fn full_stack_emits_control_plane_workers_and_ordered_up_plan() {
 	};
 	assert!(pos("50-control-plane-") < pos("job/control-migrate"));
 	assert!(pos("job/control-migrate") < pos("deployment/control"));
+
 	assert!(pos("deployment/control") < pos("60-workers-"));
 	assert!(pos("60-workers-") < pos("deployment/cluster-worker"));
 }
@@ -638,6 +655,7 @@ fn a_control_plane_takes_a_whole_catalogue_in_its_toml() {
 	let mounted: Value = serde_json::from_str(mounted["data"]["catalogue.json"].as_str().unwrap())
 		.expect("a catalogue");
 	assert_eq!(mounted["currency"], "usd");
+
 	assert!(
 		mounted["plans"]
 			.as_array()
@@ -684,6 +702,7 @@ fn a_notifications_image_runs_the_clusters_hub_and_tells_its_worker() {
 	);
 	assert_eq!(container["securityContext"]["readOnlyRootFilesystem"], true);
 	let env = container["env"].as_array().unwrap();
+
 	let value = |name: &str| {
 		env.iter()
 			.find(|e| e["name"] == name)
@@ -778,6 +797,7 @@ fn a_notifications_image_runs_the_clusters_hub_and_tells_its_worker() {
 fn without_a_notifications_image_there_is_no_hub() {
 	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
 	config.workers.as_mut().unwrap().notifications_image = None;
+
 	for content in addons::generate(&config).unwrap().values() {
 		assert!(!content.contains("leptoskit-notifications"), "{content}");
 	}
@@ -941,6 +961,7 @@ fn shared_postgres_pooler_and_multi_shard_generation() {
 	assert_eq!(pooler["spec"]["cluster"]["name"], "shared");
 	assert_eq!(pooler["spec"]["type"], "rw");
 	assert_eq!(pooler["spec"]["instances"], 2);
+
 	assert_eq!(pooler["spec"]["pgbouncer"]["poolMode"], "transaction");
 	assert_eq!(
 		pooler["spec"]["pgbouncer"]["parameters"]["max_client_conn"],
@@ -998,6 +1019,7 @@ fn shared_postgres_pooler_and_multi_shard_generation() {
 			("shared-3-pooler-rw", "shared-3"),
 		]
 	);
+
 	for doc in sharded
 		.iter()
 		.filter(|d| d["kind"] == "Pooler" && d["metadata"]["namespace"] == "database")
@@ -1068,15 +1090,18 @@ fn assert_cluster_secret_inventory(cluster_key: &str, docs: &[Value]) {
 		let ns = doc["metadata"]["namespace"]
 			.as_str()
 			.unwrap_or("cert-manager");
+
 		if doc["metadata"].get("namespace").is_some() {
 			assert!(
 				namespaces.contains(ns),
 				"{cluster_key}: missing Namespace/{ns}"
 			);
 		}
+
 		if doc["kind"] == "ConfigMap" && doc["metadata"]["name"] == "required-secrets" {
 			let entries: Vec<Value> =
 				serde_json::from_str(doc["data"]["requirements.json"].as_str().unwrap()).unwrap();
+
 			for entry in entries {
 				assert!(listed.insert((
 					entry["namespace"].as_str().unwrap().to_owned(),
@@ -1086,6 +1111,7 @@ fn assert_cluster_secret_inventory(cluster_key: &str, docs: &[Value]) {
 		} else {
 			refs(doc, ns, &mut found);
 		}
+
 		if doc["kind"] == "HelmChart" {
 			let values: Value =
 				serde_json::from_str(doc["spec"]["valuesContent"].as_str().unwrap()).unwrap();
@@ -1096,6 +1122,7 @@ fn assert_cluster_secret_inventory(cluster_key: &str, docs: &[Value]) {
 			);
 		}
 	}
+
 	assert_eq!(found, listed, "{cluster_key} secret inventory mismatch");
 }
 
@@ -1168,6 +1195,7 @@ fn assert_scale_1m_cluster_workloads(cluster_key: &str, docs: &[Value]) {
 		.iter()
 		.any(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "control");
 	assert_eq!(has_control, cluster_key == "eu/eu-1");
+
 	if cluster_key == "eu/eu-1" {
 		let control_plane = docs
 			.iter()
@@ -1215,6 +1243,7 @@ fn scale_1m_addons_and_per_cluster_secret_inventory_agree() {
 
 	let mut by_cluster: std::collections::BTreeMap<String, Vec<Value>> =
 		std::collections::BTreeMap::new();
+
 	for (path, content) in &files {
 		let prefix = path.split("/addons/").next().unwrap().to_owned();
 		by_cluster
@@ -1222,6 +1251,7 @@ fn scale_1m_addons_and_per_cluster_secret_inventory_agree() {
 			.or_default()
 			.push(serde_json::from_str(content).unwrap());
 	}
+
 	assert_eq!(
 		by_cluster.keys().map(String::as_str).collect::<Vec<_>>(),
 		["eu/eu-1", "eu/eu-2", "us/us-1"]
@@ -1443,6 +1473,7 @@ fn multi_shard_postgres_wires_cluster_worker_args_env_ca_and_secret_inventory() 
 			}),
 			"missing env {env_name} -> {secret_name}"
 		);
+
 		assert!(
 			mounts
 				.iter()

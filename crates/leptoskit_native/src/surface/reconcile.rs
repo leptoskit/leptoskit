@@ -51,6 +51,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		};
 		let new_root = if source.tree_declares_relationships() {
 			self.record_tree_context_flags(&source);
+
 			let (element, relationships) = source.resolved_tracking(&context, held.as_deref());
 			self.relationships = relationships;
 
@@ -197,6 +198,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.subtree_has_overlay[idx] = false;
 		} else {
 			debug_assert_eq!(idx, self.shadows.len());
+
 			self.shadows.push(fresh);
 			self.frames.push(None);
 			self.hit_areas.push(HitArea::DETACHED);
@@ -251,6 +253,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 				Some([first, rest @ ..]) if *first == index => Some(rest),
 				_ => None,
 			};
+
 			self.build_source_subtree(
 				Some((id, index)),
 				child,
@@ -312,6 +315,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 					Some([first, rest @ ..]) if *first == index => Some(rest),
 					_ => None,
 				};
+
 				self.build_source_subtree(
 					Some((new_id, index)),
 					child,
@@ -343,6 +347,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 							Some([first, rest @ ..]) if *first == previous => Some(rest),
 							_ => None,
 						};
+
 						self.update_source_node(
 							child_id,
 							child,
@@ -383,6 +388,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 				Some([first, rest @ ..]) if *first == index => Some(rest),
 				_ => None,
 			};
+
 			self.update_source_node(
 				child_id,
 				&source.children[index],
@@ -395,10 +401,12 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 		for (offset, child) in source.children[common..new_len].iter().enumerate() {
 			let index = common + offset;
+
 			let child_held = match held {
 				Some([first, rest @ ..]) if *first == index => Some(rest),
 				_ => None,
 			};
+
 			self.build_source_subtree(
 				Some((id, index)),
 				child,
@@ -454,6 +462,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			} else {
 				meta.applied_classes().classes()
 			};
+
 			shadow.classes = classes.split_whitespace().map(str::to_owned).collect();
 		}
 
@@ -464,6 +473,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		} else {
 			kind
 		};
+
 		out.push(Mutation::Create {
 			id,
 			kind: backend_kind,
@@ -708,6 +718,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			} else {
 				meta.applied_classes().classes()
 			};
+
 			self.shadows[idx].classes = classes.split_whitespace().map(str::to_owned).collect();
 		}
 		self.yoga.set_style(id, resolved.style);

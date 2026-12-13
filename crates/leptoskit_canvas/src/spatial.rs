@@ -86,6 +86,7 @@ impl Aabb {
 		if !self.min_x.is_finite() {
 			return Self::EMPTY;
 		}
+
 		let corners = [
 			xform.apply(Point::new(self.min_x, self.min_y)),
 			xform.apply(Point::new(self.max_x, self.min_y)),
@@ -162,6 +163,7 @@ impl SceneHitIndex {
 				Some(clip) => clip.intersect(world),
 				None => Some(world),
 			};
+
 			if let Some(bounds) = clipped {
 				items.push(HitItem {
 					command_index,
@@ -288,11 +290,13 @@ impl SceneHitIndex {
 			items,
 			nodes: Vec::new(),
 		};
+
 		if !index.items.is_empty() {
 			let len = index.items.len();
 			index.nodes.reserve(len * 2);
 			index.build_node(0, len);
 		}
+
 		index
 	}
 
@@ -307,17 +311,22 @@ impl SceneHitIndex {
 			left_or_leaf: !(start as i32),
 			count: count as u32,
 		});
+
 		if count <= 4 {
 			return node_idx;
 		}
+
 		let extent_x = bounds.max_x - bounds.min_x;
 		let extent_y = bounds.max_y - bounds.min_y;
+
 		let slice = &mut self.items[start..end];
+
 		if extent_x >= extent_y {
 			slice.sort_by(|a, b| a.bounds.centroid().0.total_cmp(&b.bounds.centroid().0));
 		} else {
 			slice.sort_by(|a, b| a.bounds.centroid().1.total_cmp(&b.bounds.centroid().1));
 		}
+
 		let mid = start + count / 2;
 		let left = self.build_node(start, mid);
 		let _right = self.build_node(mid, end);
@@ -330,24 +339,31 @@ impl SceneHitIndex {
 	#[must_use]
 	pub fn hit_test(&self, point: Point) -> Option<usize> {
 		let mut best: Option<usize> = None;
+
 		if self.nodes.is_empty() {
 			return None;
 		}
+
 		let mut stack = [0_usize; 64];
 		let mut sp = 1_usize;
+
 		while sp > 0 {
 			sp -= 1;
 			let node = &self.nodes[stack[sp]];
+
 			if !node.bounds.contains_point(point) {
 				continue;
 			}
+
 			if node.left_or_leaf < 0 {
 				let start = (!node.left_or_leaf) as usize;
 				let end = start + node.count as usize;
+
 				for item in &self.items[start..end] {
 					if best.is_some_and(|b| item.command_index <= b) {
 						continue;
 					}
+
 					if item.bounds.contains_point(point) && exact_hit(item, point) {
 						best = Some(item.command_index);
 					}
@@ -359,6 +375,7 @@ impl SceneHitIndex {
 				sp += 2;
 			}
 		}
+
 		best
 	}
 
@@ -366,20 +383,26 @@ impl SceneHitIndex {
 	#[must_use]
 	pub fn hit_test_all(&self, point: Point) -> Vec<usize> {
 		let mut hits = Vec::new();
+
 		if self.nodes.is_empty() {
 			return hits;
 		}
+
 		let mut stack = [0_usize; 64];
 		let mut sp = 1_usize;
+
 		while sp > 0 {
 			sp -= 1;
 			let node = &self.nodes[stack[sp]];
+
 			if !node.bounds.contains_point(point) {
 				continue;
 			}
+
 			if node.left_or_leaf < 0 {
 				let start = (!node.left_or_leaf) as usize;
 				let end = start + node.count as usize;
+
 				for item in &self.items[start..end] {
 					if item.bounds.contains_point(point) && exact_hit(item, point) {
 						hits.push(item.command_index);
@@ -392,6 +415,7 @@ impl SceneHitIndex {
 				sp += 2;
 			}
 		}
+
 		hits.sort_unstable_by(|a, b| b.cmp(a));
 		hits
 	}
@@ -401,20 +425,27 @@ impl SceneHitIndex {
 	pub fn query_rect(&self, rect: Rect) -> Vec<usize> {
 		let query = Aabb::from_rect(rect);
 		let mut out = Vec::new();
+
 		if self.nodes.is_empty() {
 			return out;
 		}
+
 		let mut stack = [0_usize; 64];
 		let mut sp = 1_usize;
+
 		while sp > 0 {
 			sp -= 1;
+
 			let node = &self.nodes[stack[sp]];
+
 			if !node.bounds.overlaps(query) {
 				continue;
 			}
+
 			if node.left_or_leaf < 0 {
 				let start = (!node.left_or_leaf) as usize;
 				let end = start + node.count as usize;
+
 				for item in &self.items[start..end] {
 					if item.bounds.overlaps(query) {
 						out.push(item.command_index);
@@ -427,6 +458,7 @@ impl SceneHitIndex {
 				sp += 2;
 			}
 		}
+
 		out.sort_unstable();
 		out
 	}
@@ -437,6 +469,7 @@ fn exact_hit(item: &HitItem, world_point: Point) -> bool {
 		return false;
 	};
 	let p = inv.apply(world_point);
+
 	match &item.shape {
 		HitShape::BoundsOnly => true,
 		HitShape::RoundedRect { rect, radii } => sd_rounded(p, *rect, *radii) <= 0.0,
@@ -460,6 +493,7 @@ fn sd_rounded(p: Point, rect: Rect, radii: CornerRadii) -> f32 {
 	} else {
 		radii.top_left
 	};
+
 	let r = r.min(hx).min(hy);
 	let dx = qx.abs() - hx + r;
 	let dy = qy.abs() - hy + r;
@@ -503,6 +537,7 @@ impl DamageTracker {
 	/// minimal [`Damage`] needed to repaint.
 	pub fn diff(&mut self, scene: &Scene, width: u32, height: u32) -> Damage {
 		let scene_hash = hash_scene(scene);
+
 		if self.viewport == (width, height)
 			&& self.prev_hash == scene_hash
 			&& !self.entries.is_empty()
@@ -521,11 +556,13 @@ impl DamageTracker {
 
 		if resized || has_backdrop || self.entries.is_empty() {
 			self.entries = next_entries;
+
 			return Damage::Full;
 		}
 
 		let mut dirty: Vec<Aabb> = Vec::new();
 		let max_len = self.entries.len().max(next_entries.len());
+
 		for i in 0..max_len {
 			match (self.entries.get(i), next_entries.get(i)) {
 				(Some(a), Some(b)) if a.hash == b.hash => {}
@@ -538,23 +575,28 @@ impl DamageTracker {
 				(None, None) => {}
 			}
 		}
+
 		self.entries = next_entries;
 
 		if dirty.is_empty() {
 			return Damage::None;
 		}
+
 		let canvas = Aabb::from_rect(Rect::new(0.0, 0.0, width as f32, height as f32));
 		let mut merged: Vec<Aabb> = Vec::new();
+
 		for bb in dirty {
 			let Some(clipped) = bb.expand(2.0).intersect(canvas) else {
 				continue;
 			};
+
 			if let Some(existing) = merged.iter_mut().find(|m| m.overlaps(clipped)) {
 				*existing = existing.union(clipped);
 			} else {
 				merged.push(clipped);
 			}
 		}
+
 		if merged.is_empty() {
 			Damage::None
 		} else {
@@ -567,6 +609,7 @@ fn collect_tracked_entries(scene: &Scene) -> Vec<TrackedEntry> {
 	let mut entries = Vec::with_capacity(scene.commands.len());
 	let mut transform = Affine::IDENTITY;
 	let mut stack = Vec::new();
+
 	for cmd in &scene.commands {
 		match cmd {
 			Command::PushTransform(a) => {
@@ -580,10 +623,12 @@ fn collect_tracked_entries(scene: &Scene) -> Vec<TrackedEntry> {
 			}
 			_ => {}
 		}
+
 		let bounds = command_bounds(cmd, transform);
 		let hash = hash_command(cmd, transform);
 		entries.push(TrackedEntry { hash, bounds });
 	}
+
 	entries
 }
 
@@ -631,18 +676,22 @@ fn command_bounds(cmd: &Command, xform: Affine) -> Aabb {
 fn hash_scene(scene: &Scene) -> u64 {
 	let mut h = std::collections::hash_map::DefaultHasher::new();
 	scene.commands.len().hash(&mut h);
+
 	for cmd in &scene.commands {
 		format!("{cmd:?}").hash(&mut h);
 	}
+
 	h.finish()
 }
 
 fn hash_command(cmd: &Command, xform: Affine) -> u64 {
 	let mut h = std::collections::hash_map::DefaultHasher::new();
 	format!("{cmd:?}").hash(&mut h);
+
 	for v in xform.0 {
 		v.to_bits().hash(&mut h);
 	}
+
 	h.finish()
 }
 
@@ -685,6 +734,7 @@ mod tests {
 		let s2 = Scene::new()
 			.fill_rect(Rect::new(10.0, 10.0, 20.0, 20.0), Color::BLACK)
 			.fill_rect(Rect::new(105.0, 100.0, 20.0, 20.0), Color::WHITE);
+
 		match tracker.diff(&s2, 200, 200) {
 			Damage::Regions(regions) => {
 				assert_eq!(regions.len(), 1);

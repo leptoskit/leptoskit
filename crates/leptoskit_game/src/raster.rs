@@ -42,9 +42,11 @@ fn paint(list: &DrawList, width: u32, height: u32) -> Vec<u8> {
 /// Draws into `pixels`, reusing its allocation when the size matches.
 pub(crate) fn paint_into(pixels: &mut Vec<u8>, list: &DrawList, width: u32, height: u32) {
 	let bytes = width as usize * height as usize * 4;
+
 	if pixels.len() != bytes {
 		pixels.resize(bytes, 0);
 	}
+
 	fill_rect(
 		pixels,
 		width,
@@ -57,12 +59,15 @@ pub(crate) fn paint_into(pixels: &mut Vec<u8>, list: &DrawList, width: u32, heig
 			color: list.sky,
 		},
 	);
+
 	for quad in &list.quads {
 		fill_polygon(pixels, width, height, &quad.points, quad.color);
 	}
+
 	for rect in &list.rects {
 		fill_rect(pixels, width, height, rect);
 	}
+
 	stamp_glyphs(pixels, list, width, height);
 }
 
@@ -77,6 +82,7 @@ fn fill_rect(pixels: &mut [u8], width: u32, height: u32, rect: &ScreenRect) {
 	if rect.width <= 0.0 || rect.height <= 0.0 || rect.color[3] == 0 {
 		return;
 	}
+
 	let x0 = rect.x.floor().max(0.0) as i32;
 	let y0 = rect.y.floor().max(0.0) as i32;
 	let x1 = (rect.x + rect.width).ceil().min(width as f32) as i32;
@@ -90,27 +96,35 @@ fn fill_rows(pixels: &mut [u8], width: u32, x0: i32, x1: i32, y0: i32, y1: i32, 
 	if x1 <= x0 || y1 <= y0 {
 		return;
 	}
+
 	let width = width as usize;
+
 	if color[3] == 255 {
 		for y in y0..y1 {
 			let start = (y as usize * width + x0 as usize) * 4;
 			let end = (y as usize * width + x1 as usize) * 4;
+
 			for pixel in pixels[start..end].as_chunks_mut::<4>().0 {
 				pixel.copy_from_slice(&color);
 			}
 		}
+
 		return;
 	}
+
 	let alpha = f32::from(color[3]) / 255.0;
 	let inverse = 1.0 - alpha;
+
 	for y in y0..y1 {
 		let start = (y as usize * width + x0 as usize) * 4;
 		let end = (y as usize * width + x1 as usize) * 4;
+
 		for pixel in pixels[start..end].as_chunks_mut::<4>().0 {
 			for channel in 0..3 {
 				let mixed = f32::from(color[channel]) * alpha + f32::from(pixel[channel]) * inverse;
 				pixel[channel] = mixed.round() as u8;
 			}
+
 			pixel[3] = 255;
 		}
 	}
@@ -120,6 +134,7 @@ fn fill_polygon(pixels: &mut [u8], width: u32, height: u32, points: &[(f32, f32)
 	if points.len() < 3 || color[3] == 0 {
 		return;
 	}
+
 	let min_y = points
 		.iter()
 		.map(|point| point.1)
@@ -130,22 +145,28 @@ fn fill_polygon(pixels: &mut [u8], width: u32, height: u32, points: &[(f32, f32)
 		.fold(f32::NEG_INFINITY, f32::max);
 	let y0 = min_y.floor().max(0.0) as i32;
 	let y1 = max_y.ceil().min(height as f32) as i32;
+
 	for y in y0..y1.max(y0) {
 		let scan = y as f32 + 0.5;
+
 		let mut count = 0;
 		let mut crossings = [0.0_f32; 8];
+
 		for index in 0..points.len() {
 			let (x0, y_start) = points[index];
 			let (x1, y_end) = points[(index + 1) % points.len()];
 			let crosses = (y_start <= scan && y_end > scan) || (y_end <= scan && y_start > scan);
+
 			if crosses && (y_end - y_start).abs() > f32::EPSILON && count < crossings.len() {
 				let t = (scan - y_start) / (y_end - y_start);
 				crossings[count] = x0 + t * (x1 - x0);
 				count += 1;
 			}
 		}
+
 		crossings[..count].sort_by(f32::total_cmp);
 		let mut index = 0;
+
 		while index + 1 < count {
 			fill_span(
 				pixels,
@@ -173,6 +194,7 @@ fn fill_span(
 	if !(0..height as i32).contains(&y) {
 		return;
 	}
+
 	let x0 = left.min(right).floor().max(0.0) as i32;
 	let x1 = left.max(right).ceil().min(width as f32) as i32;
 	fill_rows(pixels, width, x0, x1, y, y + 1, color);
@@ -181,12 +203,14 @@ fn fill_span(
 fn paint_run(pixels: &mut [u8], width: u32, height: u32, run: &GlyphRun) {
 	let scale = run.scale.max(1.0);
 	let mut pen = run.x;
+
 	for ch in run.text.chars() {
 		for (row, bits) in font::rows(ch).into_iter().enumerate() {
 			for col in 0..5 {
 				if bits & (1 << (4 - col)) == 0 {
 					continue;
 				}
+
 				fill_rect(
 					pixels,
 					width,
@@ -201,6 +225,7 @@ fn paint_run(pixels: &mut [u8], width: u32, height: u32, run: &GlyphRun) {
 				);
 			}
 		}
+
 		pen += 6.0 * scale;
 	}
 }
@@ -278,9 +303,11 @@ mod tests {
 	fn sixty_frames_paint_the_expected_ink() {
 		let list = budget_scene();
 		let mut pixels = Vec::new();
+
 		for _ in 0..60 {
 			paint_into(&mut pixels, &list, 480, 320);
 		}
+
 		assert_eq!(pixels.len(), 480 * 320 * 4);
 		assert_eq!(pixel(&pixels, 480, 400, 100), list.sky);
 		assert_eq!(pixel(&pixels, 480, 120, 110), [231, 177, 90, 255]);
@@ -296,9 +323,11 @@ mod tests {
 		let list = budget_scene();
 		let mut pixels = Vec::new();
 		let started = std::time::Instant::now();
+
 		for _ in 0..60 {
 			paint_into(&mut pixels, &list, 480, 320);
 		}
+
 		let elapsed = started.elapsed();
 		assert!(
 			elapsed.as_millis() < 250,

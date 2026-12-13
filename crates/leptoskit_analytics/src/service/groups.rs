@@ -42,9 +42,11 @@ pub(crate) async fn process(
 	now: Timestamp,
 ) -> Result<Vec<Warning>, String> {
 	let entries = entries(rows);
+
 	if entries.is_empty() {
 		return Ok(Vec::new());
 	}
+
 	let (types, warnings) = register_types(tx, dialect, &entries, now).await?;
 	let mut edits = load(tx, dialect, &entries, &types).await?;
 	merge_entries(&mut edits, rows, &types);
@@ -55,19 +57,23 @@ pub(crate) async fn process(
 /// The batch's `$groupidentify` entries, as (type, key).
 fn entries(rows: &[&Row]) -> Vec<(String, String)> {
 	let mut entries: Vec<(String, String)> = Vec::new();
+
 	for row in rows {
 		if row.name != "$groupidentify" {
 			continue;
 		}
+
 		let Ok(properties) = serde_json::from_str::<Json>(&row.properties) else {
 			continue;
 		};
 		let group_type = properties.get("$group_type").and_then(Json::as_str);
 		let group_key = properties.get("$group_key").and_then(Json::as_str);
+
 		if let Some((group_type, group_key)) = group_type.zip(group_key) {
 			entries.push((group_type.to_owned(), group_key.to_owned()));
 		}
 	}
+
 	entries
 }
 
@@ -88,6 +94,7 @@ async fn register_types(
 		})
 		.await
 		.map_err(|error| error.to_string())?;
+
 	for row in registry {
 		let (Some(Value::Text(name)), Some(Value::Int(index))) = (row.first(), row.get(1)) else {
 			continue;
@@ -101,10 +108,12 @@ async fn register_types(
 
 	let mut warnings = Vec::new();
 	let mut new_types: Vec<(String, i16)> = Vec::new();
+
 	for (group_type, _) in entries {
 		if types.contains_key(group_type) {
 			continue;
 		}
+
 		if types.len() >= MAX_GROUP_TYPES {
 			if !warnings
 				.iter()
@@ -121,12 +130,16 @@ async fn register_types(
 			}
 			continue;
 		}
+
 		highest += 1;
+
 		types.insert(group_type.clone(), highest);
 		new_types.push((group_type.clone(), highest));
 	}
+
 	if !new_types.is_empty() {
 		let mut insert = Insert::new(dialect, "group_types", &["name", "index", "created_at"]);
+
 		for (name, index) in &new_types {
 			insert.row(vec![
 				Value::Text(name.clone()),
@@ -134,10 +147,12 @@ async fn register_types(
 				Value::Timestamp(now),
 			]);
 		}
+
 		tx.execute(insert.on_conflict_do_nothing("name"))
 			.await
 			.map_err(|error| error.to_string())?;
 	}
+
 	Ok((types, warnings))
 }
 
@@ -160,6 +175,7 @@ async fn load(
 		.collect();
 	wanted.sort_unstable();
 	wanted.dedup();
+
 	for chunk in wanted.chunks(super::ingest::ROWS_PER_STATEMENT) {
 		let existing = tx
 			.fetch(Statement {
@@ -172,6 +188,7 @@ async fn load(
 			})
 			.await
 			.map_err(|error| error.to_string())?;
+
 		for row in existing {
 			let (Some(Value::Int(id)), Some(properties), Some(updated_at)) =
 				(row.first(), row.get(1), row.get(2))
@@ -194,6 +211,7 @@ async fn load(
 			);
 		}
 	}
+
 	Ok(edits)
 }
 
@@ -236,6 +254,7 @@ async fn write(
 ) -> Result<(), String> {
 	let mut edits: Vec<(&i64, &GroupEdit)> = edits.iter().collect();
 	edits.sort_by_key(|(id, _)| **id);
+
 	for chunk in edits.chunks(super::ingest::ROWS_PER_STATEMENT) {
 		let mut insert = Insert::new(
 			dialect,
@@ -249,6 +268,7 @@ async fn write(
 				"created_at",
 			],
 		);
+
 		for (id, edit) in chunk {
 			insert.row(vec![
 				Value::Int(**id),
@@ -259,6 +279,7 @@ async fn write(
 				Value::Timestamp(now),
 			]);
 		}
+
 		let mut statement = insert.finish();
 		statement.sql.push_str(
 			" ON CONFLICT (\"id\") DO UPDATE SET \"properties\" = excluded.\"properties\", \
@@ -268,6 +289,7 @@ async fn write(
 			.await
 			.map_err(|error| error.to_string())?;
 	}
+
 	Ok(())
 }
 
@@ -278,6 +300,7 @@ fn merge_set(properties: &mut Json, seen: &mut HashMap<String, String>, entry: &
 	let Some(set) = entry.get("$group_set").and_then(Json::as_object) else {
 		return;
 	};
+
 	for (key, value) in set {
 		if seen.get(key).is_none_or(|written| written.as_str() < when) {
 			properties[key.clone()] = value.clone();

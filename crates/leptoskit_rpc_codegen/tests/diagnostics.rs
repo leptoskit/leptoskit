@@ -281,14 +281,19 @@ fn query_and_form_diagnose_free_form_json_without_rejecting_json_input() {
 			schema,
 			required: true,
 		}];
+
 		for input in [HttpInput::Query, HttpInput::Form, HttpInput::Json] {
 			spec.functions[0].input = input.clone();
+
 			for target in TargetLanguage::ALL {
 				if *target == TargetLanguage::OpenApi {
 					continue;
 				}
+
 				let found = diagnostics(&spec, *target);
+
 				let losses = kinds(&found, "functions.read.params.value");
+
 				if input == HttpInput::Json {
 					assert!(losses.is_empty(), "{target}: {found:?}");
 				} else {
@@ -445,6 +450,7 @@ fn dart_query_and_form_arguments_preserve_null() {
 			required: true,
 		},
 	];
+
 	for input in [HttpInput::Query, HttpInput::Form, HttpInput::Json] {
 		spec.functions[0].input = input;
 		assert_eq!(diagnostics(&spec, TargetLanguage::Dart), []);
@@ -584,18 +590,21 @@ fn dynamic_query_diagnostics_handle_long_reference_chains_and_cycles() {
 		required: true,
 		schema: json!({"$ref": "#/components/schemas/Link0"}),
 	}];
+
 	for index in 0..4096 {
 		spec.schemas.insert(
 			format!("Link{index}"),
 			json!({"$ref": format!("#/components/schemas/Link{}", (index + 1) % 4096)}),
 		);
 	}
+
 	let path = "functions.read.params.value";
 	assert_eq!(
 		kinds(&diagnostics(&spec, TargetLanguage::TypeScript), path),
 		[]
 	);
 	spec.schemas.insert("Link4095".to_owned(), json!(true));
+
 	assert_eq!(
 		kinds(&diagnostics(&spec, TargetLanguage::TypeScript), path),
 		[DiagnosticKind::EncodingLoss]

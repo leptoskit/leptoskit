@@ -494,6 +494,7 @@ fn the_management_service_runs_existing_releases_after_the_request_client_discon
 		serde_json::json!({"kind":"apply","plan_id":id}),
 	);
 	follow(apply["id"].as_str().unwrap());
+
 	let deploy = post(
 		2,
 		"deploy-prebuilt-image",
@@ -640,6 +641,7 @@ fn releases_record_success_and_check_the_actual_database_before_rollback() {
 	assert!(calls.contains("app boot --version v1 -c release.yml"));
 	assert!(calls.contains("app boot --version v1 -c release.yml"));
 	assert!(!calls.contains("fixture-password") && !calls.contains("fixture-private"));
+
 	fs::create_dir(root.path().join("migrations/new_schema")).unwrap();
 	fs::write(
 		root.path().join("migrations/new_schema/migration.sql"),
@@ -734,6 +736,7 @@ fn shared_history_and_owner_locks_survive_changing_operator_workspaces() {
 		&["infra", "unlock", "--owner", owner, "--yes"],
 		&[],
 	));
+
 	assert!(!path.exists());
 	succeeds(&cli(root.path(), &["infra", "status"], &[]));
 }
@@ -759,6 +762,7 @@ fn backup_units_are_validated_before_repository_initialization_and_timer_enablem
 		let timer =
 			fs::read_to_string(units.join("leptoskit-notes-production-backup.timer")).unwrap();
 		assert!(service.contains("\nExecStart=/bin/bash "));
+
 		assert!(service.contains("\nReadWritePaths=/var/lib/leptoskit/notes-production/control "));
 		assert!(timer.contains("\n[Install]\nWantedBy=timers.target\n"));
 		let calls = fs::read_to_string(remote.join("ssh-calls")).unwrap();
@@ -1185,6 +1189,7 @@ async fn a_paired_outbound_worker_executes_a_hosted_plan_with_private_state_bind
 		),
 	)
 	.unwrap();
+
 	let data = root.path().join("worker");
 	let path = std::env::join_paths(
 		std::iter::once(root.path().join("bin"))
@@ -1664,6 +1669,7 @@ enabled = false
 		value["application_health"],
 		"inspect through the service supervisor"
 	);
+
 	succeeds(&cli(root.path(), &["infra", "plan"], &[]));
 	succeeds(&cli(root.path(), &["infra", "apply"], &[]));
 	fails_with(
@@ -2293,6 +2299,7 @@ fn verified_current_release_is_rechecked_without_boot_or_history_changes() {
 		.unwrap()
 		.remove("configuration_sha256");
 	fs::write(&history, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
 	fails_with(
 		&cli(root.path(), &args, &[]),
 		"predates configuration recording",
@@ -2440,6 +2447,7 @@ fn verified_release_lifecycle(website: bool) {
 			.exists()
 	);
 	succeeds(&cli(root.path(), &args, &[]));
+
 	for flags in [
 		vec!["deploy", "--rollback", "v1"],
 		vec!["deploy", "--recover", "--version", "v1"],
@@ -2528,6 +2536,7 @@ fn assert_verified_history(root: &Path) {
 	);
 	let mut unknown = history.clone();
 	unknown[0]["future_evidence"] = serde_json::json!({"verified": true});
+
 	fs::write(&history_path, serde_json::to_vec(&unknown).unwrap()).unwrap();
 	fails_with(
 		&cli(root, &["deploy", "--recover", "--version", "v1"], &[]),
@@ -2666,6 +2675,7 @@ fn backend_authorization(root: &Path, descriptor: &str, pin: &str) {
 	.unwrap();
 	let now = chrono::Utc::now().timestamp();
 	let policy = serde_json::json!({"format_version":2,"kind":"leptoskit-deployment-policy","repository":"https://github.com/example/backend","deployment":"production","origins":["https://app.example.com"],"sequence":1,"issued_at":now-60,"expires_at":now+3600,"releases":[{"commit":parsed["recipe"]["commit"],"inventory_sha256":parsed["inventory_sha256"],"executable_sha256":parsed["executable_sha256"],"backend":{"descriptor_sha256":pin,"engine_image_id":parsed["engine_image_id"]}}]});
+
 	fs::write(
 		root.join("policy.json"),
 		serde_json::to_vec(&policy).unwrap(),
@@ -2800,6 +2810,7 @@ fn operator_rpc_window_gates_release_reuse_rollback_and_recovery() {
 	let trust_path = dir.join("backend-trust.json");
 	let mut trust: serde_json::Value =
 		serde_json::from_slice(&fs::read(&trust_path).unwrap()).unwrap();
+
 	trust["format_version"] = serde_json::json!(2);
 	trust["rpc_contracts"] = serde_json::json!([contract_pin]);
 	let trusted = serde_json::to_vec(&trust).unwrap();

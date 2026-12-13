@@ -59,11 +59,14 @@ fn embed_skill() {
 		.unwrap_or_else(|err| panic!("could not read {}: {err}", list_path.display()));
 
 	let mut generated = String::from("pub(crate) const EMBEDDED_SKILL: &[(&str, &str)] = &[\n");
+
 	for raw in list.lines() {
 		let name = raw.trim();
+
 		if name.is_empty() || name.starts_with('#') {
 			continue;
 		}
+
 		assert!(
 			!name.contains('\\') && !name.contains(".."),
 			"invalid skill entry {name:?}"
@@ -74,15 +77,18 @@ fn embed_skill() {
 			"missing embedded skill file {}",
 			full.display()
 		);
+
 		println!("cargo::rerun-if-changed=skill/{name}");
 		let _ = writeln!(
 			generated,
 			"\t({name:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/skill/{name}\"))),"
 		);
 	}
+
 	generated.push_str("];\n");
 
 	let out_path = Path::new(&out_dir).join("embedded_skill.rs");
+
 	if std::fs::read_to_string(&out_path).ok().as_deref() != Some(generated.as_str()) {
 		std::fs::write(&out_path, generated).expect("write embedded_skill.rs");
 	}
@@ -94,11 +100,13 @@ fn embed_skill() {
 /// as a child, so the binaries are the targets that need the room.
 fn give_the_windows_binaries_a_large_stack() {
 	let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+
 	if target_os != "windows" {
 		return;
 	}
 
 	let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+
 	match target_env.as_str() {
 		"msvc" => println!("cargo::rustc-link-arg-bins=/STACK:8388608"),
 		"gnu" => println!("cargo::rustc-link-arg-bins=-Wl,--stack,8388608"),

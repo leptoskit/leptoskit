@@ -83,9 +83,11 @@ fn read_tailscale_status() -> Option<String> {
 		.args(["status", "--json"])
 		.output()
 		.ok()?;
+
 	if !output.status.success() {
 		return None;
 	}
+
 	String::from_utf8(output.stdout).ok()
 }
 
@@ -119,19 +121,23 @@ pub fn parse_tailscale_status(json: &str) -> Vec<ScanCandidate> {
 	};
 
 	let mut candidates = Vec::new();
+
 	for peer in status.peer.into_values() {
 		if !peer.online || is_mobile_os(&peer.os) {
 			continue;
 		}
+
 		let dns = peer.dns_name.trim().trim_end_matches('.');
 		let host = if dns.is_empty() {
 			peer.host_name.trim().to_owned()
 		} else {
 			dns.to_owned()
 		};
+
 		if validate_host(&host).is_err() {
 			continue;
 		}
+
 		let short_label = host.split('.').next().unwrap_or(&host);
 		let Some(suggested_name) = sanitize_remote_name(short_label) else {
 			continue;
@@ -142,6 +148,7 @@ pub fn parse_tailscale_status(json: &str) -> Vec<ScanCandidate> {
 			source: "tailscale",
 		});
 	}
+
 	candidates
 }
 
@@ -156,16 +163,21 @@ fn is_mobile_os(os: &str) -> bool {
 /// wildcard (`*`, `?`) and negated (`!`) patterns.
 pub fn parse_ssh_config(contents: &str) -> Vec<ScanCandidate> {
 	let mut candidates = Vec::new();
+
 	for raw_line in contents.lines() {
 		let line = strip_ssh_comment(raw_line).trim();
+
 		if line.is_empty() {
 			continue;
 		}
+
 		let Some(rest) = strip_host_keyword(line) else {
 			continue;
 		};
+
 		for token in rest.split_whitespace() {
 			let token = token.trim_matches('"');
+
 			if token.is_empty()
 				|| token.contains('*')
 				|| token.contains('?')
@@ -173,9 +185,11 @@ pub fn parse_ssh_config(contents: &str) -> Vec<ScanCandidate> {
 			{
 				continue;
 			}
+
 			if validate_host(token).is_err() {
 				continue;
 			}
+
 			let short_label = token.split('.').next().unwrap_or(token);
 			let Some(suggested_name) = sanitize_remote_name(short_label) else {
 				continue;
@@ -187,6 +201,7 @@ pub fn parse_ssh_config(contents: &str) -> Vec<ScanCandidate> {
 			});
 		}
 	}
+
 	candidates
 }
 
@@ -198,10 +213,13 @@ fn strip_host_keyword(line: &str) -> Option<&str> {
 	// OpenSSH accepts `Host foo bar` or `Host=foo` (case-insensitive), but not
 	// `HostName` or `HostKeyAlgorithms`.
 	let prefix = line.get(..4)?;
+
 	if !prefix.eq_ignore_ascii_case("host") {
 		return None;
 	}
+
 	let rest = &line[4..];
+
 	if let Some(after_eq) = rest.strip_prefix('=') {
 		Some(after_eq.trim())
 	} else if rest.starts_with(char::is_whitespace) {
@@ -214,17 +232,21 @@ fn strip_host_keyword(line: &str) -> Option<&str> {
 /// Turns a hostname or label into a valid remote name (`[a-z0-9][a-z0-9_-]*`).
 pub fn sanitize_remote_name(raw: &str) -> Option<String> {
 	let mut out = String::with_capacity(raw.len());
+
 	for ch in raw.chars() {
 		let lower = ch.to_ascii_lowercase();
+
 		if lower.is_ascii_lowercase() || lower.is_ascii_digit() || matches!(lower, '-' | '_') {
 			out.push(lower);
 		} else {
 			out.push('-');
 		}
 	}
+
 	let trimmed = out
 		.trim_start_matches(|ch: char| !(ch.is_ascii_lowercase() || ch.is_ascii_digit()))
 		.to_owned();
+
 	if trimmed.is_empty() || validate_name(&trimmed).is_err() {
 		None
 	} else {
@@ -240,12 +262,15 @@ pub fn merge_candidates(
 ) -> Vec<ScanCandidate> {
 	let mut seen_hosts = HashSet::new();
 	let mut merged = Vec::new();
+
 	for candidate in ssh_config.into_iter().chain(tailscale) {
 		let key = candidate.host.to_ascii_lowercase();
+
 		if seen_hosts.insert(key) {
 			merged.push(candidate);
 		}
 	}
+
 	merged
 }
 
@@ -278,6 +303,7 @@ pub fn probe_candidates(candidates: &[ScanCandidate]) -> Vec<ScanResult> {
 
 fn probe_one(candidate: &ScanCandidate) -> ScanResult {
 	let url = format!("ssh://{}", candidate.host);
+
 	let remote = match Remote::new(&candidate.suggested_name, &url, None, Vec::new()) {
 		Ok(remote) => remote,
 		Err(error) => {

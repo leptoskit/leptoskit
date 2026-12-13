@@ -98,6 +98,7 @@ fn refuse_unpriced(shipping: &Shipping, organization: &Org) -> Result<(), String
 		// opted in, whatever went looking for a price.
 		return Ok(());
 	}
+
 	priced(shipping, organization).map(|_| ())
 }
 
@@ -406,17 +407,21 @@ async fn charge(
 	let mut recorded_solana_overage = 0_u64;
 	let mut recorded_solana_base = 0_u64;
 	let mut has_solana_base = false;
+
 	for row in &collections {
 		let Some(terms) = &row.collection_terms else {
 			continue;
 		};
+
 		if terms.0.intent.billing_period != period {
 			continue;
 		}
+
 		let overage = terms.0.intent.overage_minor;
 		recorded_solana_overage = recorded_solana_overage.saturating_add(overage);
 		let total_minor = terms.0.intent.amount_atomic / terms.0.quote.atomic_per_minor.get();
 		let base_minor = total_minor.saturating_sub(overage);
+
 		recorded_solana_base = recorded_solana_base.saturating_add(base_minor);
 		has_solana_base = true;
 	}
@@ -432,12 +437,16 @@ async fn charge(
 	} else {
 		let current_plan_price = match subscribed_plan {
 			Some(plan) => plan.monthly,
+
 			None if paying.is_some() => bill.plan_price,
+
 			None if granted_now => bill.plan_price.map(|_| 0),
 			None => bill.plan_price,
 		};
+
 		(current_plan_price, !is_current)
 	};
+
 	bill.plan_price = plan_price;
 
 	let has_pending_exports = if is_current {
@@ -449,6 +458,7 @@ async fn charge(
 				.and_then(|row| row.pending_export_periods.as_ref())
 				.is_some_and(|periods| periods.0.iter().any(|p| p == period))
 	};
+
 	let can_bill_new_overage = paying.is_some()
 		&& !held_grant_in_period
 		&& plan_price.is_some_and(|price| price > 0)
@@ -478,6 +488,7 @@ pub(crate) async fn usage(
 		authorize::organization(cx.db(), cx.context(), organization, Permission::ViewBilling)
 			.await?;
 	let current_period = metering::period(leptoskit_db::now());
+
 	let month = match period {
 		Some(period) if metering::is_period(period) => period.to_owned(),
 		Some(period) => {
@@ -487,6 +498,7 @@ pub(crate) async fn usage(
 		}
 		None => current_period.clone(),
 	};
+
 	let services = services(cx.context())?;
 	let organization_id = access.organization.id;
 	let rows = metering::rows(cx.db(), organization_id, &month).await?;
@@ -521,6 +533,7 @@ pub(crate) async fn usage(
 
 	let mut organization = access.organization.clone();
 	super::plans::current(cx.db(), [&mut organization]).await?;
+
 	let cost = match priced(services.shipping(), &organization) {
 		Ok((catalogue, plan)) => {
 			let mut bill = bill(
@@ -542,6 +555,7 @@ pub(crate) async fn usage(
 		}
 		Err(reason) => UsageCost::Unpriced { reason },
 	};
+
 	Ok(UsageReport {
 		period: month,
 		plan: organization.plan,
@@ -813,6 +827,7 @@ pub(crate) async fn refuse_over_cap(
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
 	}
+
 	let Ok((catalogue, plan)) = priced(shipping, organization) else {
 		return Ok(());
 	};
@@ -895,6 +910,7 @@ pub(crate) async fn refuse_another_organization(
 		{
 			accounts.insert(billing.organization_id, billing);
 		}
+
 		for grant in crate::tables::PlanGrant::query()
 			.filter(|row| row.organization_id.in_list(chunk.to_vec()))
 			.all(db)
@@ -950,6 +966,7 @@ pub(crate) async fn refuse_another_project(
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
 	}
+
 	let Some(Limits {
 		projects: Some(limit),
 		..
@@ -990,6 +1007,7 @@ pub(crate) fn refuse_scale_above_plan(
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
 	}
+
 	let Some(plan_limits) = limits(shipping, organization) else {
 		return Ok(());
 	};
@@ -1052,6 +1070,7 @@ pub(crate) async fn refuse_another_domain(
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
 	}
+
 	let Some(Limits {
 		custom_domains: Some(limit),
 		..
@@ -1170,6 +1189,7 @@ pub(crate) async fn pending_solana_overage(
 		metered: metered_billing(shipping, Some(account)),
 	};
 	let (spend_cap, _) = effective_cap(plan, basis);
+
 	if plan.monthly.is_none()
 		|| plan.is_free()
 		|| !shipping
@@ -1185,10 +1205,12 @@ pub(crate) async fn pending_solana_overage(
 
 	let rows = metering::rows(db, organization.id, period).await?;
 	let summary = bill(catalogue, plan, metering::total(&rows), basis);
+
 	let capped_over = match summary.spend_cap {
 		Some(cap) => summary.over.min(cap),
 		None => summary.over,
 	};
+
 	let org_id = organization.id;
 	let already_collected = MeterExport::query()
 		.filter(|row| {
@@ -1222,6 +1244,7 @@ fn plan_limits_exceeded(
 	if refuse_unpriced(shipping, organization).is_err() {
 		return true;
 	}
+
 	let Some(plan_limits) = limits(shipping, organization) else {
 		return false;
 	};
@@ -1244,6 +1267,7 @@ fn plan_limits_exceeded(
 			if cluster_wakes_sleeping {
 				return true;
 			}
+
 			// On a cluster without KEDA wake-from-zero, `release::plan`
 			// upgrades sleeping processes to `min = 1, sleep = false`.
 			// Only flag `require_sleep` when the config itself requested
@@ -1263,6 +1287,7 @@ fn plan_limits_exceeded(
 				}
 			}
 		}
+
 		false
 	})
 }
@@ -1357,10 +1382,12 @@ async fn queue_suspend_in_tx(
 		},
 	)
 	.await?;
+
 	let action = match reason {
 		SuspendReason::IdleHibernation => "environment.hibernate",
 		SuspendReason::SpendCapReached | SuspendReason::PlanLimitExceeded => "environment.suspend",
 	};
+
 	audit::record_organization_system(
 		tx,
 		action,
@@ -1397,14 +1424,17 @@ pub(crate) async fn suspend_for_plan_downgrade(
 		.filter(|row| row.organization_id.eq(org_id))
 		.all(tx)
 		.await?;
+
 	if projects.is_empty() {
 		return Ok(0);
 	}
+
 	let project_map: HashMap<Id<Project>, Project> =
 		projects.into_iter().map(|p| (p.id, p)).collect();
 	let project_ids: Vec<Id<Project>> = project_map.keys().copied().collect();
 
 	let mut environments = Vec::new();
+
 	for chunk in project_ids.chunks(ENFORCE_CHUNK) {
 		environments.extend(
 			Environment::query()
@@ -1413,11 +1443,13 @@ pub(crate) async fn suspend_for_plan_downgrade(
 				.await?,
 		);
 	}
+
 	if environments.is_empty() {
 		return Ok(0);
 	}
 
 	let mut suspended = 0_u32;
+
 	for environment in environments {
 		let env_id = environment.id;
 		let Some(mut placement) = Placement::query()
@@ -1439,6 +1471,7 @@ pub(crate) async fn suspend_for_plan_downgrade(
 			continue;
 		};
 		let cluster_id = placement.cluster_id;
+
 		let cluster = Cluster::query()
 			.filter(|row| row.id.eq(cluster_id))
 			.one(tx)
@@ -1488,11 +1521,13 @@ pub(crate) async fn resume_eligible_for_organization(
 	organization: &Org,
 ) -> rpc::Result<u32> {
 	let shipping = services.shipping();
+
 	if shipping.catalogue.is_none() {
 		return Ok(0);
 	}
 
 	let month = metering::period(leptoskit_db::now());
+
 	if is_cap_reached(tx, shipping, organization, &month).await? {
 		return Ok(0);
 	}
@@ -1502,14 +1537,17 @@ pub(crate) async fn resume_eligible_for_organization(
 		.filter(|row| row.organization_id.eq(org_id))
 		.all(tx)
 		.await?;
+
 	if projects.is_empty() {
 		return Ok(0);
 	}
+
 	let project_map: HashMap<Id<Project>, Project> =
 		projects.into_iter().map(|p| (p.id, p)).collect();
 	let project_ids: Vec<Id<Project>> = project_map.keys().copied().collect();
 
 	let mut environments = Vec::new();
+
 	for chunk in project_ids.chunks(ENFORCE_CHUNK) {
 		environments.extend(
 			Environment::query()
@@ -1518,11 +1556,13 @@ pub(crate) async fn resume_eligible_for_organization(
 				.await?,
 		);
 	}
+
 	if environments.is_empty() {
 		return Ok(0);
 	}
 
 	let mut resumed = 0_u32;
+
 	for environment in environments {
 		let env_id = environment.id;
 		let Some(mut placement) = Placement::query()
@@ -1545,9 +1585,11 @@ pub(crate) async fn resume_eligible_for_organization(
 		) {
 			continue;
 		}
+
 		if environment_has_active_job(tx, env_id).await? {
 			continue;
 		}
+
 		let Some(live) = Deployment::query()
 			.filter(|row| row.live_environment.eq(Some(env_id)))
 			.first(tx)
@@ -1610,6 +1652,7 @@ pub(crate) async fn suspend_failed(tx: &Tx, job: &Job) -> rpc::Result<()> {
 	let Some(environment_id) = job.environment_id else {
 		return Ok(());
 	};
+
 	if let Some(mut placement) = Placement::query()
 		.filter(|row| row.environment_id.eq(environment_id) & row.removing.eq(false))
 		.first(tx)
@@ -1634,6 +1677,7 @@ pub(crate) async fn suspend_failed(tx: &Tx, job: &Job) -> rpc::Result<()> {
 /// When the database fails.
 pub(crate) async fn enforce_limits(services: &Services) -> rpc::Result<(u32, u32)> {
 	let shipping = services.shipping();
+
 	if shipping.catalogue.is_none() {
 		return Ok((0, 0));
 	}
@@ -1659,12 +1703,15 @@ pub(crate) async fn enforce_limits(services: &Services) -> rpc::Result<(u32, u32
 			.all(db)
 			.await?;
 		let page_len = placements.len();
+
 		if placements.is_empty() {
 			break;
 		}
+
 		cursor = placements.last().map(|row| row.id);
 
 		let ctx = load_enforcement_context(db, &placements).await?;
+
 		for placement in placements {
 			let outcome =
 				enforce_one_placement(services, &placement, &ctx, &month, &mut cap_cache).await?;
@@ -1728,6 +1775,7 @@ async fn load_enforcement_context(
 			.map(|p| (p.id, p))
 			.collect()
 	};
+
 	let mut org_ids: Vec<Id<Organization>> = projects.values().map(|p| p.organization_id).collect();
 	org_ids.sort_unstable();
 	org_ids.dedup();
@@ -1740,6 +1788,7 @@ async fn load_enforcement_context(
 			.map(|o| (o.id, o))
 			.collect()
 	};
+
 	// A grant that passed its date after the sweeper ended the last batch
 	// decides nothing either.
 	super::plans::current(db, orgs.values_mut()).await?;
@@ -1795,6 +1844,7 @@ async fn enforce_one_placement(
 		cap_cache.insert(organization.id, reached);
 		reached
 	};
+
 	let over_plan = plan_limits_exceeded(
 		shipping,
 		organization,
@@ -1923,6 +1973,7 @@ async fn decide_in_tx(
 	} else {
 		None
 	};
+
 	Ok(Some((
 		Placed {
 			environment,
@@ -2011,6 +2062,7 @@ pub(crate) async fn try_resume_placement(
 			if environment_has_active_job(tx, placement.environment_id).await? {
 				return Ok(false);
 			}
+
 			let Some((placed, None)) = decide_in_tx(tx, services.shipping(), &placement).await?
 			else {
 				return Ok(false);
@@ -2083,6 +2135,7 @@ pub(crate) async fn hibernate_idle_environments(services: &Services) -> rpc::Res
 	let Some(days) = services.shipping().settings.hibernation_after_days else {
 		return Ok(0);
 	};
+
 	if days == 0 {
 		return Ok(0);
 	}
@@ -2098,11 +2151,13 @@ pub(crate) async fn hibernate_idle_environments(services: &Services) -> rpc::Res
 		.limit(batch)
 		.all(db)
 		.await?;
+
 	if candidates.is_empty() {
 		return Ok(0);
 	}
 
 	let mut hibernated = 0_u32;
+
 	for chunk in candidates.chunks(ENFORCE_CHUNK) {
 		let env_ids: Vec<Id<Environment>> = chunk.iter().map(|row| row.environment_id).collect();
 		let lives: HashMap<Id<Environment>, Deployment> = Deployment::query()
@@ -2125,15 +2180,18 @@ pub(crate) async fn hibernate_idle_environments(services: &Services) -> rpc::Res
 			let Some(live) = lives.get(&placement.environment_id) else {
 				continue;
 			};
+
 			if live.updated_at >= cutoff || !live_allows_hibernation(live) {
 				continue;
 			}
+
 			if statuses
 				.get(&placement.environment_id)
 				.is_some_and(status_has_running_replicas)
 			{
 				continue;
 			}
+
 			if try_hibernate_placement(services, placement.id, cutoff).await? {
 				hibernated += 1;
 			}
@@ -2292,6 +2350,7 @@ mod tests {
 		assert_eq!(on_free.over, 0);
 		assert_eq!(on_free.unpriced, ["compute_seconds_s"]);
 		assert!(on_free.cap_reached);
+
 		let on_pro = bill(&catalogue, &pro, used, CapBasis::default());
 		assert_eq!(on_pro.unpriced, ["compute_seconds_s"]);
 		assert!(!on_pro.cap_reached);
@@ -2308,6 +2367,7 @@ mod tests {
 		assert_eq!(within.total, 2049);
 		let at = bill(&catalogue, &pro, minutes(160), CapBasis::default());
 		assert!(at.cap_reached);
+
 		// Its own cap replaces the plan's.
 		let raised = bill(&catalogue, &pro, minutes(160), own(500));
 		assert_eq!((raised.spend_cap, raised.own_spend_cap), (Some(500), true));
@@ -2357,6 +2417,7 @@ mod tests {
 		assert!(!bill(&catalogue, &pro, minutes(110), unbilled).cap_reached);
 		let over = bill(&catalogue, &pro, minutes(111), unbilled);
 		assert_eq!((over.over, over.cap_reached), (1, true));
+
 		// Usage with no price stops it too, as on a free plan.
 		assert!(bill(&catalogue, &pro, seconds(crate::size::Size::S, 1), unbilled).cap_reached);
 		// A plan priced by agreement has no price to stop at: it has the

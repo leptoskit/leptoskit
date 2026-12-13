@@ -292,6 +292,7 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 	assert_eq!(round.failed.len(), 1);
 	assert_eq!(round.failed[0].0, C);
 	assert!(round.failed[0].1.contains("APNS"), "{:?}", round.failed);
+
 	assert_eq!(round.unreachable, None);
 	assert_eq!(hub.serving(), BTreeMap::from([(A, 1), (B, 4)]));
 
@@ -385,6 +386,7 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 	let round = hub.round(&plane, now).await;
 	assert_eq!(round.pushes, BTreeMap::from([(A, 2)]));
 	let (_, usage) = plane.last_report();
+
 	assert_eq!(
 		usage,
 		vec![UsageReport {
@@ -424,6 +426,7 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 		404
 	);
 	let (code, body) = status(&by_host, Some("a.apps.example.test"), &token(A)).await;
+
 	assert_eq!(
 		(code, body.as_str()),
 		(404, "no notifications are served here")
@@ -522,6 +525,7 @@ async fn a_tenant_being_given_new_values_takes_the_old_and_the_new() {
 	let next_address = format!("{}-next", address(A));
 	// The same database, under the password it moves to.
 	let db = Db::connect("sqlite::memory:").await.expect("a database");
+
 	for address in [address(A), next_address.clone()] {
 		memory
 			.0
@@ -529,6 +533,7 @@ async fn a_tenant_being_given_new_values_takes_the_old_and_the_new() {
 			.expect("not poisoned")
 			.insert(address, db.clone());
 	}
+
 	let rotating = |version| {
 		let mut config = tenant(A, version, "a.apps.example.test", &[]);
 		config.secrets.next = Some(NextSecrets {
@@ -632,6 +637,7 @@ async fn a_paused_tenant_stops_pushing_until_it_is_named_no_more() {
 	assert_eq!(status, 400, "{body}");
 	assert!(body.contains("paused"), "{body}");
 	let (_, body) = test_send(B).await;
+
 	assert!(!body.contains("paused"), "{body}");
 
 	// Named no more, it pushes again, without being opened again.
@@ -733,6 +739,7 @@ async fn a_tenant_is_served_from_the_database_the_cluster_worker_made() {
 		sql: sql.into(),
 		args: Vec::new(),
 	};
+
 	let pid = match &db
 		.fetch(session("SELECT pg_backend_pid()"))
 		.await
@@ -756,6 +763,7 @@ async fn a_tenant_is_served_from_the_database_the_cluster_worker_made() {
 		.await
 		.expect("the worker sets it");
 	let watching = Db::connect(admin.as_str()).await.expect("connects");
+
 	let open = watching
 		.fetch(session(&format!(
 			"SELECT count(*) FROM pg_stat_activity WHERE pid = {pid}"
@@ -873,20 +881,24 @@ async fn sharded_hubs_partition_tenants_deterministically_without_overlap() {
 
 	let mut union = BTreeSet::new();
 	let mut hubs = Vec::new();
+
 	for index in 0_u32..3 {
 		let shard = Shard::new(index, 3).expect("valid shard");
 		let hub = Hub::new(Arc::new(Memory::default())).with_shard(shard);
 		assert_eq!(hub.shard(), Some(shard));
 		let round = hub.round(&plane, now).await;
 		assert_eq!(round.failed, Vec::new());
+
 		for tenant_id in hub.serving().keys() {
 			assert!(
 				union.insert(*tenant_id),
 				"tenant {tenant_id} served by multiple shards"
 			);
 		}
+
 		hubs.push(hub);
 	}
+
 	assert_eq!(union, all_ids, "all 9 tenants covered across 3 shards");
 
 	// Reassigning a hub to a different shard cleanly drops foreign tenants and

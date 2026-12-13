@@ -283,6 +283,7 @@ pub(crate) fn read_filter(text: &str) -> Result<Vec<Equals>, Problem> {
 
 		match words.word() {
 			None => return Ok(comparisons),
+
 			Some(joiner) if joiner.eq_ignore_ascii_case("and") => {}
 			Some(joiner) => {
 				return Err(Problem::invalid_filter(format!(
@@ -323,6 +324,7 @@ pub(crate) fn read_path(text: &str) -> Result<Path, Problem> {
 	}
 
 	let mut tail = &rest[name_end..];
+
 	let filter = match tail.strip_prefix('[') {
 		Some(inner) => {
 			let close = closing_bracket(inner)
@@ -333,8 +335,10 @@ pub(crate) fn read_path(text: &str) -> Result<Path, Problem> {
 		}
 		None => None,
 	};
+
 	let sub = match tail.strip_prefix('.') {
 		Some(sub) if is_name(sub) => Some(sub.to_owned()),
+
 		None if tail.is_empty() => None,
 		_ => return Err(Problem::invalid_path(format!("`{text}` isn't a path"))),
 	};
@@ -358,6 +362,7 @@ pub(crate) fn matches(item: &Value, filter: &[Equals]) -> bool {
 			}
 			None => field_of(item, &equals.attribute),
 		};
+
 		found.is_some_and(|found| same(found, &equals.value))
 	})
 }
@@ -379,7 +384,9 @@ pub(crate) fn same(found: &Value, wanted: &Value) -> bool {
 pub(crate) fn boolean(value: &Value, name: &str) -> Result<bool, Problem> {
 	match value {
 		Value::Bool(value) => Ok(*value),
+
 		Value::String(text) if text.eq_ignore_ascii_case("true") => Ok(true),
+
 		Value::String(text) if text.eq_ignore_ascii_case("false") => Ok(false),
 		_ => Err(Problem::invalid_value(format!(
 			"`{name}` must be true or false"
@@ -437,7 +444,9 @@ fn kept(mut resource: Map<String, Value>) -> Result<Map<String, Value>, Problem>
 fn apply(resource: &mut Map<String, Value>, operation: &Value) -> Result<(), Problem> {
 	let op = match get(operation, "op").and_then(Value::as_str) {
 		Some(op) if op.eq_ignore_ascii_case("add") => Op::Add,
+
 		Some(op) if op.eq_ignore_ascii_case("replace") => Op::Replace,
+
 		Some(op) if op.eq_ignore_ascii_case("remove") => Op::Remove,
 		_ => {
 			return Err(Problem::invalid_syntax(
@@ -445,6 +454,7 @@ fn apply(resource: &mut Map<String, Value>, operation: &Value) -> Result<(), Pro
 			));
 		}
 	};
+
 	let value = get(operation, "value").cloned();
 
 	if let Some(path) = get(operation, "path").and_then(Value::as_str) {
@@ -523,6 +533,7 @@ fn at_path(
 
 	if op == Op::Remove {
 		remove(container, path, value.as_ref());
+
 		return Ok(());
 	}
 
@@ -546,11 +557,14 @@ fn set_attribute(container: &mut Map<String, Value>, op: Op, name: &str, value: 
 	let multi = MULTI_VALUED
 		.iter()
 		.any(|multi| multi.eq_ignore_ascii_case(name));
+
 	let value = match value {
 		Value::Array(_) => value,
+
 		value if multi => Value::Array(vec![value]),
 		value => value,
 	};
+
 	let existing = key_of(container, name).and_then(|key| container.get_mut(&key));
 
 	match (op, existing, value) {
@@ -700,6 +714,7 @@ fn remove(container: &mut Map<String, Value>, path: &Path, value: Option<&Value>
 				})
 			});
 		}
+
 		(None, None, _) => {
 			container.remove(&key);
 		}
@@ -780,6 +795,7 @@ fn addresses(resource: &Map<String, Value>, user_name: &str) -> Vec<String> {
 		let primary =
 			field_of(email, "primary").is_some_and(|primary| same(primary, &Value::Bool(true)));
 		let work = field_of(email, "type").is_some_and(|kind| same(kind, &Value::from("work")));
+
 		match (primary, work) {
 			(true, _) => 0,
 			(false, true) => 1,
@@ -927,6 +943,7 @@ impl<'a> Words<'a> {
 				.ok_or_else(|| Problem::invalid_filter("a string in the filter isn't closed"))?;
 			let (quoted, rest) = self.rest.split_at(close + 1);
 			self.rest = rest;
+
 			return serde_json::from_str::<String>(quoted)
 				.map(Value::from)
 				.map_err(|_| Problem::invalid_filter("a string in the filter isn't valid"));

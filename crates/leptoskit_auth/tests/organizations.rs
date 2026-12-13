@@ -234,6 +234,7 @@ async fn people_make_organizations_and_choose_the_one_they_work_in() {
 			auth.create_organization(&ada, &chosen, &request()).await,
 			Err(AuthError::SlugTaken)
 		));
+
 		let bad = CreateOrganization {
 			name: "Labs".into(),
 			slug: Some("Not A Slug".into()),
@@ -322,6 +323,7 @@ async fn people_make_organizations_and_choose_the_one_they_work_in() {
 			slug: Some("acme-inc-2".into()),
 			..UpdateOrganization::default()
 		};
+
 		assert!(matches!(
 			auth.update_organization(&ada, acme.id, &taken).await,
 			Err(AuthError::SlugTaken)
@@ -476,6 +478,7 @@ async fn invited_people_join_with_the_address_invited() {
 			mail.text
 		);
 		assert!(mail.text.contains("https://notes.example/join?invitation="));
+
 		assert!(mail.html.unwrap().contains("Join Acme"));
 		let token = invitation_token(&mailbox, "grace@example.org");
 
@@ -517,6 +520,7 @@ async fn invited_people_join_with_the_address_invited() {
 			auth.accept_invitation(&grace, &token, &request()).await,
 			Err(AuthError::InvalidInvitation)
 		));
+
 		assert!(auth.invitations(&ada, acme.id).await.unwrap().is_empty());
 		let members = auth.members(&ada, acme.id).await.unwrap();
 		assert_eq!(
@@ -659,6 +663,7 @@ async fn invited_people_join_with_the_address_invited() {
 				.unwrap()
 				.is_empty()
 		);
+
 		assert_eq!(
 			Membership::query()
 				.count(&db.with_context(leptoskit_auth::context(Some(grace.clone()))))
@@ -910,6 +915,7 @@ async fn owners_delete_organizations_and_accounts_take_theirs_along() {
 			Err(AuthError::NotFound)
 		));
 		let system = db.system("test: organizations");
+
 		assert_eq!(
 			Organization::query()
 				.filter(|row| row.id.eq(solo.id))
@@ -978,6 +984,7 @@ impl OnOrganization for Workspaces {
 
 				"delete".to_owned()
 			}
+
 			OrganizationChange::Invite { email, role } => format!("invite {email} {role}"),
 			OrganizationChange::Join { role, how, .. } => format!("join {role} {how:?}"),
 			OrganizationChange::Role { from, to, .. } => format!("role {from} {to}"),
@@ -989,6 +996,7 @@ impl OnOrganization for Workspaces {
 		} else {
 			"provider"
 		};
+
 		HEARD.lock().unwrap().push(format!("{heard} by {by}"));
 		Ok(())
 	}
@@ -1016,6 +1024,7 @@ async fn an_organizations_policy_asks_for_a_second_step_or_a_recent_sign_in() {
 		.unwrap();
 		let token = invitation_token(&mailbox, "grace@example.org");
 		let grace = sign_in(&auth, &mailbox, "grace@example.org").await;
+
 		auth.accept_invitation(&grace, &token, &request())
 			.await
 			.unwrap();
@@ -1101,6 +1110,7 @@ async fn an_organizations_policy_asks_for_a_second_step_or_a_recent_sign_in() {
 			.unwrap()
 			.sign_in
 			.signed_in();
+
 		assert_eq!(
 			auth.organization_needs(&grace, acme.id).await.unwrap(),
 			Some(OrganizationNeed::SecondStep { enrolled: true })
@@ -1438,6 +1448,7 @@ async fn the_routes_serve_organizations() {
 		.await
 		.unwrap();
 	let grace_access = grace.tokens().unwrap().access_token;
+
 	let router = Router::new().merge(auth.router()).layer(auth.layer());
 
 	assert_eq!(
@@ -1572,6 +1583,7 @@ async fn the_routes_serve_organizations() {
 		Some(json!({ "token": token })),
 	)
 	.await;
+
 	assert_eq!((status, joined["role"].as_str()), (200, Some("member")));
 	let (status, members) = call(
 		&router,
@@ -1623,6 +1635,7 @@ async fn the_routes_serve_organizations() {
 		None,
 	)
 	.await;
+
 	assert_eq!((status, gone["error"].as_str()), (404, Some("not_found")));
 	let (status, bad) = call(
 		&router,

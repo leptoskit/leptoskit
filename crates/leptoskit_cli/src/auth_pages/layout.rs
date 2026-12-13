@@ -129,6 +129,7 @@ impl Metadata {
 						.any(|target| target.kind.iter().any(|kind| kind == "cdylib"))
 				})
 				.collect();
+
 			match candidates.as_slice() {
 				[package] => package,
 				[] => self
@@ -144,6 +145,7 @@ impl Metadata {
 				}
 			}
 		};
+
 		Ok(selected)
 	}
 
@@ -167,6 +169,7 @@ impl Metadata {
 						.iter()
 						.any(|feature| feature == "server")
 			});
+
 			if backend == Some(true)
 				|| (enabled
 					&& member
@@ -186,6 +189,7 @@ impl Metadata {
 			);
 			None
 		};
+
 		if let Some(server) = &server {
 			anyhow::ensure!(
 				server
@@ -196,6 +200,7 @@ impl Metadata {
 				 module; rename the target source before generating auth"
 			);
 		}
+
 		Ok(server)
 	}
 }
@@ -240,9 +245,11 @@ impl Member {
 			.iter()
 			.filter(|target| target.kind.iter().any(|kind| kind == "bin"))
 			.collect();
+
 		if let Some(target) = targets.iter().find(|target| target.name == self.name) {
 			return Ok(target);
 		}
+
 		match targets.as_slice() {
 			[target] => Ok(target),
 			[] => {
@@ -282,13 +289,17 @@ pub(super) fn relative(from: &Path, to: &Path) -> PathBuf {
 		.find(|ancestor| to.starts_with(ancestor))
 		.expect("absolute paths share a root");
 	let mut path = PathBuf::new();
+
 	for _ in from.strip_prefix(common).expect("ancestor").components() {
 		path.push("..");
 	}
+
 	path.push(to.strip_prefix(common).expect("shared ancestor"));
+
 	if path.as_os_str().is_empty() {
 		path.push(".");
 	}
+
 	path
 }
 

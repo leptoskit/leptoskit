@@ -389,6 +389,7 @@ fn der_tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
 
 		(length, rest.get(count..)?)
 	};
+
 	let contents = rest.get(..length)?;
 
 	Some((tag, contents, rest.get(length..)?))
@@ -407,6 +408,7 @@ fn rsa_public_half(pkcs8_der: &[u8]) -> (Vec<u8>, Vec<u8>) {
 	let (_, key_sequence, _) = der_tlv(key).expect("an RSAPrivateKey sequence");
 	let (_, _version, rest) = der_tlv(key_sequence).expect("an RSA version");
 	let (_, modulus, rest) = der_tlv(rest).expect("the modulus");
+
 	let (_, exponent, _) = der_tlv(rest).expect("the exponent");
 
 	let magnitude = |bytes: &[u8]| -> Vec<u8> {
@@ -1405,6 +1407,7 @@ async fn an_invalidated_destination_requires_its_owner_to_revoke() {
 	assert_eq!(status, 200, "{body}");
 	let (status, body) = enroll(&service, BOB, web_credential(&endpoint)).await;
 	assert_eq!(status, 200, "{body}");
+
 	let taken: Value = serde_json::from_str(&body).unwrap();
 	assert_ne!(
 		taken["id"], current["id"],
@@ -1454,6 +1457,7 @@ async fn the_endpoint_list_is_bounded_and_paginated() {
 	// Three endpoints invalidated, three more enroll within the live
 	// bound — invisible to a list that only counted or showed ten.
 	mock.scripted(|_, _| Scripted::Default);
+
 	for n in 11..=13_u8 {
 		let (status, body) = enroll(&service, ALICE, apns_credential(&device_token(n))).await;
 		assert_eq!(
@@ -1579,6 +1583,7 @@ async fn only_the_app_reads_delivery_status() {
 	assert_eq!(item["person"], ALICE.to_string());
 	assert!(item["endpoint"].as_str().is_some());
 	let shown = serde_json::to_string(&items).unwrap();
+
 	assert!(
 		!shown.contains(&device_token(1)),
 		"the status carries no credential: {shown}"
@@ -1647,6 +1652,7 @@ async fn a_send_fans_out_one_delivery_per_endpoint() {
 		let payload = seen.json();
 		assert_eq!(payload["aps"]["alert"]["title"], "It ships");
 		assert_eq!(payload["aps"]["alert"]["body"], "Push is here.");
+
 		assert!(
 			payload["lkn"].as_str().is_some(),
 			"the id rides in the payload"
@@ -2075,6 +2081,7 @@ async fn the_fcm_wire_exchanges_a_verified_rs256_account_jwt() {
 	assert_eq!(message["message"]["token"], "fcm-token-1");
 	assert_eq!(message["message"]["notification"]["title"], "It ships");
 	assert_eq!(message["message"]["notification"]["body"], "Push is here.");
+
 	assert_eq!(
 		message["message"]["android"]["collapse_key"], message["message"]["data"]["lkn"],
 		"the collapse key is the notification's id"
@@ -2531,6 +2538,7 @@ async fn the_web_push_wire_carries_vapid_and_an_independently_opened_body() {
 	assert_eq!(header["alg"], "ES256", "VAPID is ES256 only");
 	assert_eq!(claims["aud"], format!("https://{WEB_HOST}"));
 	assert_eq!(claims["sub"], "mailto:push@leptoskit.dev");
+
 	assert!(claims["exp"].as_i64().unwrap() > leptoskit_db::now().timestamp());
 	assert!(
 		claims["exp"].as_i64().unwrap() - leptoskit_db::now().timestamp() <= 24 * 3_600,
@@ -2561,6 +2569,7 @@ async fn the_web_push_wire_carries_vapid_and_an_independently_opened_body() {
 	assert_eq!(payload["title"], "It ships");
 	assert_eq!(payload["body"], "Push is here.");
 	assert!(payload["lkn"].as_str().is_some(), "the id rides");
+
 	assert!(
 		payload["lk"].is_null()
 			|| payload["lk"]
@@ -4137,6 +4146,7 @@ async fn the_apns_wire_carries_the_send_options() {
 	assert_eq!(payload["aps"]["thread-id"], "billing");
 	assert_eq!(payload["aps"]["category"], "BILLING");
 	assert_eq!(payload["aps"]["interruption-level"], "time-sensitive");
+
 	assert_eq!(payload["aps"]["relevance-score"], 0.9);
 	assert_eq!(payload["aps"]["mutable-content"], 1);
 	assert_eq!(payload["lkimg"], "https://cdn.example.test/paid.png");
@@ -4305,6 +4315,7 @@ async fn the_fcm_wire_carries_the_send_options() {
 	assert_eq!(android["notification"]["tag"], "billing");
 	assert_eq!(android["notification"]["sticky"], true);
 	assert_eq!(android["notification"]["sound"], "chime");
+
 	assert_eq!(android["notification"]["notification_count"], 7);
 
 	assert_eq!(
@@ -4398,6 +4409,7 @@ async fn the_fcm_data_wire_has_no_notification_block() {
 	assert_eq!(message["data"]["lkn"], message["android"]["collapse_key"]);
 	assert_eq!(message["android"]["priority"], "NORMAL");
 	assert_eq!(message["apns"]["headers"]["apns-push-type"], "background");
+
 	assert_eq!(message["apns"]["headers"]["apns-priority"], "5");
 	assert_eq!(
 		message["apns"]["payload"]["aps"],
@@ -4474,6 +4486,7 @@ async fn the_web_push_wire_carries_the_send_options() {
 	assert_eq!(payload["lklink"], "/invoice/42");
 	assert_eq!(payload["silent"], true);
 	assert_eq!(payload["lkw"]["icon"], "https://cdn.example.test/icon.png");
+
 	assert_eq!(payload["lkw"]["badge"], "/badge.png");
 	assert_eq!(payload["lkw"]["actions"][0]["action"], "open");
 	assert_eq!(payload["lkw"]["actions"][0]["title"], "Open");
@@ -4930,6 +4943,7 @@ async fn the_largest_send_text_reaches_an_fcm_device() {
 		message["apns"]["payload"]["aps"].get("alert").is_none(),
 		"FCM builds the iOS alert from the notification; the text rides once"
 	);
+
 	assert_eq!(
 		String::from_utf8_lossy(&sent[0].body)
 			.matches(body.as_str())
@@ -5105,10 +5119,12 @@ async fn fcm_sender_configuration_answers_end_without_retrying() {
 
 	let items = wait_not_enqueued(&service, "fcm-sender").await;
 	assert_eq!(items.len(), 2);
+
 	for item in &items {
 		assert_eq!(item["state"], "rejected", "{items:?}");
 		assert_eq!(item["reason"], "operator_configuration", "{items:?}");
 	}
+
 	assert_eq!(
 		mock.requests_to(FCM_HOST).len(),
 		2,
@@ -5256,15 +5272,18 @@ async fn credential_generations(db: Db) {
 	let mock = Mock::new();
 	let service = start(db, &all_transports(), &mock).await;
 	let endpoint = format!("https://{WEB_HOST}/push/generation-test");
+
 	for reactivate in [false, true] {
 		for status in [410, 503, 200] {
 			generation_case(&service, &mock, &endpoint, reactivate, status).await;
 		}
 	}
+
 	// Even inconsistent persisted ownership must never route somebody else's
 	// payload.
 	let sent = mock.requests_to(WEB_HOST).len();
 	assert_eq!(send(&service, "wrong-owner", spec(), &[ALICE]).await.0, 200);
+
 	leptoskit_notifications::push::PushDelivery::update()
 		.filter(|row| row.send_key.eq("wrong-owner"))
 		.set(|row| row.person, BOB)
@@ -5316,18 +5335,22 @@ async fn generation_case(
 	assert_eq!(send(service, &old, spec(), &[ALICE]).await.0, 200);
 	mock.scripted(move |_, _| Scripted::Hold(status, Vec::new(), String::new()));
 	let held = spawn_round(service, &old, 0);
+
 	mock.wait_held(1).await;
+
 	if reactivate {
 		mock.scripted(|_, _| Scripted::Reply(410, Vec::new(), String::new()));
 		let invalidate = format!("invalidate-{suffix}");
 		assert_eq!(send(service, &invalidate, spec(), &[ALICE]).await.0, 200);
 		spawn_round(service, &invalidate, 0).await.unwrap();
 	}
+
 	let (_, _, auth, public) = web_subscription(endpoint);
 	let rotated = json!({"web_push": {"endpoint": endpoint, "keys": {"p256dh": public, "auth": URL_SAFE_NO_PAD.encode(auth)}}});
 	let (code, body) = enroll(service, ALICE, rotated).await;
 	assert_eq!(code, 200, "{body}");
 	assert_eq!(send(service, &fresh, spec(), &[ALICE]).await.0, 200);
+
 	if !reactivate {
 		leptoskit_notifications::push::PushDelivery::update()
 			.filter(|row| row.send_key.eq(old.clone()))
@@ -5336,9 +5359,11 @@ async fn generation_case(
 			.await
 			.unwrap();
 	}
+
 	let before = delivery_status(service, &old).await;
 	mock.release();
 	held.await.unwrap();
+
 	if !reactivate {
 		let jobs = rpc::server::jobs::JobRow::query()
 			.filter(|row| {
@@ -5358,6 +5383,7 @@ async fn generation_case(
 			"a fenced response must schedule pending work"
 		);
 	}
+
 	assert_eq!(
 		delivery_status(service, &old).await,
 		before,
@@ -5385,6 +5411,7 @@ async fn assert_rotated_queue(
 		delivery_status(service, fresh).await[0]["state"],
 		"accepted"
 	);
+
 	if !reactivate {
 		spawn_round(service, old, 1).await.unwrap();
 		assert_eq!(delivery_status(service, old).await[0]["state"], "accepted");
@@ -5394,6 +5421,7 @@ async fn assert_rotated_queue(
 async fn reactivation_capacity(db: Db) {
 	let mock = Mock::new();
 	let service = start(db, &all_transports(), &mock).await;
+
 	for n in 1..=10 {
 		assert_eq!(
 			enroll(&service, ALICE, apns_credential(&device_token(n)))
@@ -5402,6 +5430,7 @@ async fn reactivation_capacity(db: Db) {
 			200
 		);
 	}
+
 	mock.scripted(|request, _| {
 		if request.url.ends_with(&device_token(1)) || request.url.ends_with(&device_token(2)) {
 			Scripted::Reply(
@@ -5418,6 +5447,7 @@ async fn reactivation_capacity(db: Db) {
 		200
 	);
 	spawn_round(&service, "invalidate-two", 0).await.unwrap();
+
 	for n in 11..=12 {
 		assert_eq!(
 			enroll(&service, ALICE, apns_credential(&device_token(n)))
@@ -5426,6 +5456,7 @@ async fn reactivation_capacity(db: Db) {
 			200
 		);
 	}
+
 	assert_eq!(
 		enroll(&service, ALICE, apns_credential(&device_token(1)))
 			.await
@@ -5512,11 +5543,13 @@ async fn postgres_credential_generation_and_capacity_races() {
 	let Some(postgres) = postgres::Postgres::start() else {
 		return;
 	};
+
 	for generations in [true, false] {
 		let db = Db::connect(&postgres.database()).await.unwrap();
 		db.migrate(leptoskit_notifications::POSTGRES_MIGRATIONS)
 			.await
 			.unwrap();
+
 		if generations {
 			credential_generations(db).await;
 		} else {
@@ -5552,6 +5585,7 @@ async fn auth_requests_are_bounded_and_oauth_failures_have_a_horizon() {
 		}
 	});
 	assert_eq!(send(&service, "auth-budget", spec(), &[ALICE]).await.0, 200);
+
 	for round in 0..9 {
 		// Simulate the queue's scheduled wake without waiting for backoff.
 		PushDelivery::update()
@@ -5562,6 +5596,7 @@ async fn auth_requests_are_bounded_and_oauth_failures_have_a_horizon() {
 			.unwrap();
 		spawn_round(&service, "auth-budget", round).await.unwrap();
 	}
+
 	let status = delivery_status(&service, "auth-budget").await;
 	assert_eq!(status[0]["state"], "rejected");
 	assert_eq!(status[0]["reason"], "attempts_exhausted");
@@ -5586,6 +5621,7 @@ async fn auth_requests_are_bounded_and_oauth_failures_have_a_horizon() {
 	spawn_round(&service, "oauth-horizon", 0).await.unwrap();
 	let status = delivery_status(&service, "oauth-horizon").await;
 	assert_eq!(status[0]["state"], "retrying");
+
 	assert_eq!(status[0]["reason"], "operator_configuration");
 	assert_eq!(status[0]["attempts"], 0);
 	Notification::update()
@@ -5637,6 +5673,7 @@ async fn provider_wait_is_not_shortened_and_cancellation_prevents_another_reques
 		.one(&service.db)
 		.await
 		.unwrap();
+
 	assert!(delivery.next_attempt_at.unwrap() >= before + chrono::Duration::hours(7));
 	// Simulate cancellation committed while the delivery waited. The public
 	// cancel operation itself only accepts sends that are not visible yet.
@@ -5681,6 +5718,7 @@ async fn revoke_receipts_replay_without_crossing_accounts_or_new_enrollments() {
 			.json(&json!({"endpoint": old["id"]}))
 			.send()
 	};
+
 	assert_eq!(revoke(ALICE).await.unwrap().status().as_u16(), 200);
 	let (status, body) = enroll(&service, BOB, credential).await;
 	assert_eq!(status, 200, "{body}");
@@ -7089,6 +7127,7 @@ async fn each_apple_device_is_pushed_through_the_environment_it_reported() {
 		vec![("accepted".to_owned(), None); 3]
 	);
 	assert!(host_of(&silent, 2).starts_with(APNS_PRODUCTION_HOST));
+
 	let endpoints = |deliveries: &[Value]| {
 		let mut ids = deliveries
 			.iter()

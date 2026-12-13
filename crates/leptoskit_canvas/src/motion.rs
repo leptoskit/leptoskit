@@ -63,6 +63,7 @@ impl SpringTrack {
 		} else if zeta < 1.0 {
 			// Underdamped oscillatory spring.
 			let wd = omega0 * (1.0 - zeta * zeta).sqrt();
+
 			let decay = (-zeta * omega0 * time).exp();
 			let amp_cos = x0;
 			let amp_sin = (v0 + zeta * omega0 * x0) / wd;
@@ -84,6 +85,7 @@ impl SpringTrack {
 			let e2 = (r2 * time).exp();
 			(c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
 		};
+
 		(self.to + dx, vel)
 	}
 
@@ -157,12 +159,15 @@ impl InkStrokeBuilder {
 				self.samples.pop();
 			}
 		}
+
 		if let Some(last) = self.samples.last() {
 			let d = (sample.point.x - last.point.x).hypot(sample.point.y - last.point.y);
+
 			if d < 0.25 && sample.predicted == last.predicted {
 				return;
 			}
 		}
+
 		self.samples.push(sample);
 	}
 
@@ -172,13 +177,16 @@ impl InkStrokeBuilder {
 	pub fn predict_next(&self, lead_s: f64) -> Option<InkSample> {
 		let committed: Vec<&InkSample> = self.samples.iter().filter(|s| !s.predicted).collect();
 		let n = committed.len();
+
 		if n < 2 || lead_s <= 0.0 {
 			return None;
 		}
+
 		let lead = lead_s.clamp(0.0, 0.032);
 		let s1 = committed[n - 1];
 		let s0 = committed[n - 2];
 		let dt = (s1.timestamp_s - s0.timestamp_s).max(1e-4);
+
 		let vx = f64::from(s1.point.x - s0.point.x) / dt;
 		let vy = f64::from(s1.point.y - s0.point.y) / dt;
 		let pred_x = s1.point.x + (vx * lead) as f32;
@@ -200,39 +208,47 @@ impl InkStrokeBuilder {
 		if self.samples.is_empty() {
 			return Path::new();
 		}
+
 		if self.samples.len() == 1 {
 			let s = self.samples[0];
 			let r = self.width_for(s.pressure) * 0.5;
+
 			return Path::new().circle(s.point.x, s.point.y, r);
 		}
 
 		// Subdivide via Catmull-Rom smoothing for silky stylus curves.
 		let mut dense: Vec<(Point, f32)> = Vec::with_capacity(self.samples.len() * 3);
 		let n = self.samples.len();
+
 		for i in 0..n - 1 {
 			let p0 = self.samples[i.saturating_sub(1)].point;
 			let p1 = self.samples[i].point;
 			let p2 = self.samples[i + 1].point;
 			let p3 = self.samples[(i + 2).min(n - 1)].point;
 			let r1 = self.width_for(self.samples[i].pressure) * 0.5;
+
 			let r2 = self.width_for(self.samples[i + 1].pressure) * 0.5;
+
 			for step in 0..3 {
 				let t = step as f32 / 3.0;
 				let pt = catmull_rom(p0, p1, p2, p3, t);
 				dense.push((pt, r1 + (r2 - r1) * t));
 			}
 		}
+
 		let last = self.samples[n - 1];
 		dense.push((last.point, self.width_for(last.pressure) * 0.5));
 
 		let mut left_edge = Vec::with_capacity(dense.len());
 		let mut right_edge = Vec::with_capacity(dense.len());
+
 		for i in 0..dense.len() {
 			let prev = dense[i.saturating_sub(1)].0;
 			let next = dense[(i + 1).min(dense.len() - 1)].0;
 			let dx = next.x - prev.x;
 			let dy = next.y - prev.y;
 			let len = dx.hypot(dy).max(1e-5);
+
 			let nx = -dy / len;
 			let ny = dx / len;
 			let (p, r) = dense[i];
@@ -241,12 +257,15 @@ impl InkStrokeBuilder {
 		}
 
 		let mut path = Path::new().move_to(left_edge[0].x, left_edge[0].y);
+
 		for p in &left_edge[1..] {
 			path = path.line_to(p.x, p.y);
 		}
+
 		for p in right_edge.iter().rev() {
 			path = path.line_to(p.x, p.y);
 		}
+
 		path.close()
 	}
 

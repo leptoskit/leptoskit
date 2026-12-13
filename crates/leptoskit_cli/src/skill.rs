@@ -160,6 +160,7 @@ fn slug_for(file: &str) -> String {
 	if file == "SKILL.md" {
 		return "overview".to_owned();
 	}
+
 	file.strip_prefix("references/")
 		.unwrap_or(file)
 		.strip_suffix(".md")
@@ -172,11 +173,13 @@ fn title_for(file: &str, contents: &str) -> String {
 		return "Core overview, CLI commands, workspace layout, builder syntax & topic index"
 			.to_owned();
 	}
+
 	for line in contents.lines() {
 		if let Some(heading) = line.strip_prefix("# ") {
 			return heading.trim().to_owned();
 		}
 	}
+
 	slug_for(file)
 }
 
@@ -202,6 +205,7 @@ fn resolve_topic<'a>(files: &'a Files, query: &str) -> Result<(&'a str, &'a str)
 	// Exact match on slug, alias (`skill`), or relative path.
 	for (file, contents) in files {
 		let slug = slug_for(file);
+
 		if file.eq_ignore_ascii_case(&needle)
 			|| slug == needle
 			|| slug == normalized
@@ -219,8 +223,10 @@ fn resolve_topic<'a>(files: &'a Files, query: &str) -> Result<(&'a str, &'a str)
 			slug.starts_with(normalized) || slug.contains(normalized)
 		})
 		.collect();
+
 	if matches.len() == 1 {
 		let (file, contents) = matches[0];
+
 		return Ok((file.as_str(), contents.as_str()));
 	}
 
@@ -229,6 +235,7 @@ fn resolve_topic<'a>(files: &'a Files, query: &str) -> Result<(&'a str, &'a str)
 		.map(|(file, _)| slug_for(file))
 		.collect::<Vec<_>>()
 		.join(", ");
+
 	if matches.len() > 1 {
 		let ambiguous = matches
 			.iter()
@@ -239,6 +246,7 @@ fn resolve_topic<'a>(files: &'a Files, query: &str) -> Result<(&'a str, &'a str)
 			"topic {query:?} is ambiguous (matches: {ambiguous}); pick one of: {available}"
 		);
 	}
+
 	anyhow::bail!("unknown skill topic {query:?}; available topics: {available}")
 }
 
@@ -318,9 +326,11 @@ pub fn run(args: &SkillArgs) -> Result<()> {
 			} else {
 				println!("Embedded leptoskit skill topics ({source}):\n");
 				let width = list.iter().map(|t| t.slug.len()).max().unwrap_or(10);
+
 				for topic in &list {
 					println!("  {:<width$}  {}", topic.slug, topic.title);
 				}
+
 				println!("\nRead any topic offline with: lk skill show <topic>");
 				println!("Install into this project with: lk skill install");
 			}
@@ -383,9 +393,11 @@ mod tests {
 		let workspace_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
 			.join("../..")
 			.join(FOLDER);
+
 		if !workspace_dir.join("files.txt").is_file() {
 			return;
 		}
+
 		let list = std::fs::read_to_string(workspace_dir.join("files.txt")).unwrap();
 		let expected: Files = listed(&list)
 			.into_iter()
@@ -400,6 +412,7 @@ mod tests {
 			expected.len(),
 			"crates/leptoskit_cli/skill is out of sync with skills/leptoskit; run `cp -r skills/leptoskit/* crates/leptoskit_cli/skill/`"
 		);
+
 		for ((a_name, a_body), (e_name, e_body)) in actual.iter().zip(expected.iter()) {
 			assert_eq!(a_name, e_name, "skill file order/name mismatch");
 			assert_eq!(
@@ -454,6 +467,7 @@ mod tests {
 			.unwrap_err()
 			.to_string();
 		assert!(err.contains("available topics:"), "{err}");
+
 		assert!(err.contains("components"), "{err}");
 	}
 

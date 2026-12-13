@@ -103,6 +103,7 @@ async fn filler(
 		} else {
 			Vec::new()
 		}),
+
 		input: Json(input),
 		attempt: 0,
 		max_attempts: 1,
@@ -177,6 +178,7 @@ pub async fn build_logs_are_capped(app: &App) {
 		.log(&build, 1, &[&sixty])
 		.await
 		.refused(409, "log_full");
+
 	shop.build
 		.log(&build, 1, &[&"w".repeat(39)])
 		.await
@@ -259,6 +261,7 @@ pub async fn an_expired_lease_holds_nothing(app: &App) {
 		.finish(&build, built(&build, b"late", &[]))
 		.await
 		.refused(404, "job_not_held");
+
 	assert_eq!(
 		shop.state("production", 1).await,
 		json!({ "state": "building" })
@@ -330,6 +333,7 @@ pub async fn rollback_waits_for_a_certain_schema(app: &App) {
 		.await
 		.expect(200);
 	let release = shop.cluster.take().await;
+
 	shop.cluster
 		.finish(
 			&release,
@@ -419,6 +423,7 @@ pub async fn the_largest_status_report_reads_back(app: &App) {
 		reported.expect(200).json()["log_lines"],
 		leptoskit_cloud::workers::MAX_STATUS_LOG_LINES
 	);
+
 	let mut read = 0;
 	let mut after: Option<u64> = None;
 
@@ -554,6 +559,7 @@ pub async fn a_swept_archive_never_takes_its_replacement(app: &App) {
 	expire().await;
 	assert_eq!(shop.sweep().await.archives, 1);
 	let began = begin(app, shop.as_ana(), &shop.org, "notes", bytes).await;
+
 	let ticket = began.expect(200).json()["ticket"].clone();
 	let second = ticket["url"]
 		.as_str()
@@ -614,6 +620,7 @@ pub async fn logs_hide_split_secrets_and_control_characters(app: &App) {
 			shop.as_ana(),
 		)
 		.await;
+
 	let page = page.expect(200).json();
 	let text: Vec<&str> = page["lines"]
 		.as_array()
@@ -649,6 +656,7 @@ pub async fn a_release_is_reported_after_its_lease(app: &App) {
 	let release = shop.cluster.take().await;
 	shop.lapse_leases().await;
 	shop.cluster.finish(&release, applied()).await.expect(200);
+
 	assert_eq!(
 		shop.state("production", 1).await,
 		json!({ "state": "live" })
@@ -698,6 +706,7 @@ pub async fn a_removal_that_then_works_is_done(app: &App) {
 		)
 		.await
 		.expect(200);
+
 	let left = app.call("jobs", json!({}), shop.as_ops()).await;
 	assert_eq!(left.expect(200).json(), json!([]));
 	// And it can't then be called failed again.
@@ -790,6 +799,7 @@ pub async fn a_builds_steps_are_bounded(app: &App) {
 		kept[1]["name"],
 		format!("{}…", "日".repeat((BUILD_STEP_NAME - ELLIPSIS) / 3))
 	);
+
 	for index in [0, 1] {
 		let name = kept[index]["name"].as_str().expect("a name");
 		assert!(
@@ -798,6 +808,7 @@ pub async fn a_builds_steps_are_bounded(app: &App) {
 			name.len()
 		);
 	}
+
 	assert_eq!(kept[BUILD_STEPS - 2]["name"], "a");
 	assert_eq!(
 		kept[BUILD_STEPS - 1]["name"],
@@ -845,6 +856,7 @@ async fn a_built_report_within_the_bound_is_kept_as_sent(shop: &Shop<'_>) {
 	report["steps"] = json!(steps);
 	shop.build.finish(&build, report).await.expect(200);
 	let sheet = shop.sheet("production", number).await;
+
 	assert_eq!(server(&sheet)["stamp"], "built");
 	assert_eq!(server(&sheet)["steps"], json!(steps));
 	let events = shop.on("deployment_events", "production", number).await;

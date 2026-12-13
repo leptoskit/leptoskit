@@ -370,6 +370,7 @@ pub async fn a_plan_follows_the_providers_subscription(app: &App, till: &Till) {
 	portal(As::Session(&dev))
 		.await
 		.refused(403, "insufficient_role");
+
 	let (token, _) = app.token(As::Session(&ana), &org, &["billing"], None).await;
 	checkout("pro", As::Bearer(&token))
 		.await
@@ -405,6 +406,7 @@ pub async fn a_plan_follows_the_providers_subscription(app: &App, till: &Till) {
 	// Another checkout is the same customer's.
 	checkout("pro", As::Session(&ana)).await.expect(200);
 	assert_eq!(till.customers(), ["cus_1"]);
+
 	assert_eq!(audited(app, "billing.checkout").await, 2);
 
 	// An event nobody signed, or signed with another secret, is refused
@@ -428,6 +430,7 @@ pub async fn a_plan_follows_the_providers_subscription(app: &App, till: &Till) {
 	let mut real_money = created.clone();
 	real_money["livemode"] = json!(true);
 	assert_eq!(post(app, WEBHOOK_SECRET, &real_money).await, 400);
+
 	assert_eq!(subscription().await["plan"], "hobby");
 	assert_eq!(events(app).await, 0);
 
@@ -441,6 +444,7 @@ pub async fn a_plan_follows_the_providers_subscription(app: &App, till: &Till) {
 	// Sent again, it is dealt with once.
 	assert_eq!(post(app, WEBHOOK_SECRET, &created).await, 200);
 	assert_eq!(events(app).await, 1);
+
 	assert_eq!(audited(app, "billing.plan_changed").await, 1);
 
 	// While it runs there is nothing to check out; the portal changes it.
@@ -510,6 +514,7 @@ pub async fn a_plan_follows_the_providers_subscription(app: &App, till: &Till) {
 		send(app, "evt_5", "customer.subscription.deleted", ended).await,
 		200
 	);
+
 	let over = subscription().await;
 	assert_eq!(
 		(&over["plan"], &over["status"]),
@@ -575,6 +580,7 @@ pub async fn a_plan_follows_the_providers_subscription(app: &App, till: &Till) {
 		200
 	);
 	till.down(false);
+
 	assert_eq!(audited(app, "billing.refund").await, 1);
 
 	// Somebody else's customer, a subscription the provider doesn't have,
@@ -625,6 +631,7 @@ pub async fn a_plan_follows_the_providers_subscription(app: &App, till: &Till) {
 		.all(&app.system())
 		.await
 		.expect("accounts");
+
 	assert_eq!(accounts.len(), 2);
 	// The signing secret is the configuration's alone.
 	assert_eq!(
@@ -661,6 +668,7 @@ pub async fn without_payment_nothing_is_sold(app: &App) {
 		.await
 		.refused(409, "payments_unavailable");
 	let event = json!({ "id": "evt_1", "type": "x", "data": { "object": {} } });
+
 	assert_eq!(post(app, WEBHOOK_SECRET, &event).await, 404);
 }
 
@@ -715,6 +723,7 @@ pub async fn a_missed_event_is_caught_up_with(app: &App, till: &Till) {
 		.await,
 		200
 	);
+
 	assert_eq!(subscription().await["plan"], "pro");
 
 	// A second subscription beside the running one changes nothing, and
@@ -803,6 +812,7 @@ pub async fn a_missed_event_is_caught_up_with(app: &App, till: &Till) {
 	app.control.sweep().await.expect("the sweep runs");
 	assert_eq!(subscription().await["plan"], "pro");
 	till.down(false);
+
 	let swept = app.control.sweep().await.expect("the sweep runs");
 	assert_eq!(swept.subscriptions, 1);
 	assert_eq!(subscription().await["plan"], "hobby");
@@ -844,6 +854,7 @@ pub async fn a_missed_event_is_caught_up_with(app: &App, till: &Till) {
 		(&agreed["plan"], &agreed["status"]),
 		(&json!("pro"), &json!("canceled"))
 	);
+
 	assert_eq!(
 		agreed["grant"],
 		json!({ "plan": "pro", "expires_at": null, "trial": false, "unbilled": true }),
@@ -1198,6 +1209,7 @@ pub async fn metered_usage_exports_to_provider_and_allows_raising_spend_cap(
 	.await
 	.expect(200);
 	let job = shop.build.take().await;
+
 	shop.build
 		.finish(&job, super::shipping::built(&job, b"free-build", &[]))
 		.await
@@ -1358,6 +1370,7 @@ impl SolanaTestCluster {
 		let plan_id = 1_u64;
 		let amount = 29_000_000_u64;
 		let period_hours = 720_u64;
+
 		let created_at = 1_700_000_000_i64;
 		let plan_derived = find_plan(&program_id, &merchant, plan_id).expect("plan PDA");
 
@@ -1478,7 +1491,9 @@ impl SolanaTestCluster {
 		)
 		.unwrap();
 		let mut keys = vec![self.merchant.to_string()];
+
 		let mut indices = Vec::new();
+
 		for account in ix.accounts {
 			let index = keys
 				.iter()
@@ -1489,6 +1504,7 @@ impl SolanaTestCluster {
 				});
 			indices.push(index);
 		}
+
 		let balance = |index: usize, owner: SolanaAddress, balance: u64| json!({"accountIndex":index, "mint":self.mint, "owner":owner,"programId":self.token_program,"uiTokenAmount":{"amount":balance.to_string()}});
 		let data = base64::engine::general_purpose::STANDARD
 			.decode(ix.data_base64)
@@ -1754,6 +1770,7 @@ pub async fn solana_autonomous_agent_lifecycle_and_dual_provider_rules(
 		verified["solana"]["delegation_pda"],
 		delegation_pda.to_string()
 	);
+
 	assert_eq!(
 		verified["solana"]["authority_pda"],
 		authority_pda.to_string()
@@ -2053,6 +2070,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	assert_eq!(item["organization_id"], json!(org_id));
 	assert_eq!(item["plan_slug"], "pro");
 	assert_eq!(item["subscriber"], subscriber_str);
+
 	assert_eq!(item["plan_pda"], solana.plan_pda.to_string());
 	assert_eq!(item["delegation_pda"], delegation_pda.to_string());
 	assert_eq!(item["mint"], solana.mint.to_string());
@@ -2102,6 +2120,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	solana
 		.rpc
 		.set_blockhash(SolanaAddress::from_bytes([8; 32]).to_string());
+
 	app.call(
 		"reconcile_solana_collections",
 		json!({"organization":org}),
@@ -2140,6 +2159,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		&pull_sig_1,
 		collected,
 	);
+
 	app.call("record_solana_collection", request, as_ops)
 		.await
 		.refused(400, "invalid_collection");
@@ -2355,6 +2375,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 			.subscriptions,
 		0
 	);
+
 	is_on(&shop, "pro").await;
 	assert_eq!(
 		rotated
@@ -2432,6 +2453,7 @@ pub async fn a_collection_records_to_its_organisation_after_the_slug_changes_han
 			.expect("an organisation")
 	};
 	let ana_id = row(slug.clone()).await.id;
+
 	let bob_id = row(bob_slug.clone()).await.id;
 
 	let subscriber = SolanaAddress::from_bytes([72; 32]);
@@ -2465,6 +2487,7 @@ pub async fn a_collection_records_to_its_organisation_after_the_slug_changes_han
 	.fingerprint()
 	.expect("a fingerprint");
 	let period = quote["billing_period"].clone();
+
 	let signature = leptoskit_db::base58::encode(&[73; 64]);
 	let blockhash = SolanaAddress::from_bytes([7; 32]).to_string();
 	app.call(

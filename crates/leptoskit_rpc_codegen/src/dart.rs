@@ -601,9 +601,11 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 	// The live runtime is its own library next to this one, and everything
 	// it declares is part of the package's API.
 	library.push_str("import 'src/live.dart';\n\nexport 'src/live.dart';\n\n");
+
 	if context.options.wire {
 		library.push_str("import 'src/wire.dart';\n\nexport 'src/wire.dart';\n\n");
 	}
+
 	library.push_str(&models);
 
 	for synthesized in &types.models {
@@ -624,11 +626,13 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 		GeneratedFile::code(format!("lib/{package}.dart"), library),
 		GeneratedFile::code("lib/src/live.dart", live),
 	];
+
 	if context.options.wire {
 		let mut wire = context.banner("//");
 		wire.push_str(include_str!("templates/wire.dart"));
 		files.push(GeneratedFile::code("lib/src/wire.dart", wire));
 	}
+
 	files.push(GeneratedFile::scaffold(
 		"README.md",
 		readme(context, &methods, &channels),
@@ -846,12 +850,14 @@ fn client_class(
 	));
 	out.push_str("/// A typed client over `package:http`, with a live side over one WebSocket.\n");
 	out.push_str("class Client {\n");
+
 	if context.options.wire {
 		let default_transport = if context.options.default_wire {
 			"WireTransport.wire"
 		} else {
 			"WireTransport.json"
 		};
+
 		out.push_str(&CLIENT_FIELDS_WIRE.replace("WireTransport.json", default_transport));
 	} else {
 		out.push_str(CLIENT_FIELDS);
@@ -914,6 +920,7 @@ fn client_class(
 	} else {
 		INVOKE
 	});
+
 	out.push_str(&members);
 	out
 }
