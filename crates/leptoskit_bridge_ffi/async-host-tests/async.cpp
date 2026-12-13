@@ -144,6 +144,14 @@ extern "C" int32_t lk_devtools_highlight(lk_devtools_frame*) { std::abort(); }
 extern "C" int32_t lk_devtools_picking(void) { std::abort(); }
 extern "C" int32_t lk_devtools_pick(size_t, float, float) { std::abort(); }
 
+// The JNI bridge also links host logging, fonts and themes.
+extern "C" void lk_log_write(uint32_t, const uint8_t*, size_t, const uint8_t*, size_t) {
+    std::abort();
+}
+extern "C" int32_t lk_fonts_install(const uint8_t*, size_t, const uint8_t*, size_t) { std::abort(); }
+extern "C" int32_t lk_fonts_select(uint32_t, uint32_t, bool, uint32_t*) { std::abort(); }
+extern "C" int32_t lk_theme_install(const uint8_t*, size_t) { std::abort(); }
+
 // The application bridge links every scene and timer entry point, but these
 // callback ownership tests never create an app that reaches them.
 extern "C" int32_t lk_app_enable_timers(lk_app*) { std::abort(); }
@@ -154,6 +162,9 @@ extern "C" int32_t lk_scene3d_set_backend(const uint8_t*, size_t) { std::abort()
 extern "C" int32_t lk_scene3d_set_asset_directory(const uint8_t*, size_t) { std::abort(); }
 extern "C" int32_t lk_scene3d_set_asset_reader(void*, lk_scene3d_read_fn) { std::abort(); }
 extern "C" void lk_scene3d_sink_write(void*, const uint8_t*, size_t) { std::abort(); }
+extern "C" int32_t lk_scene3d_pointer(uint32_t, uint32_t, float, float, float, float) {
+    std::abort();
+}
 extern "C" lk_scene3d_view* lk_scene3d_view_attach_layer(
     uint32_t, void*, uint32_t, uint32_t) {
     std::abort();
