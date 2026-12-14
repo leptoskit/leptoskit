@@ -522,11 +522,25 @@ const FLAG_ARRANGES: u16 = 1 << 6;
 const FLAG_RAW: u16 = 1 << 7;
 const FLAG_ARRANGES_CHILDREN: u16 = 1 << 8;
 
-#[derive(Debug, PartialEq)]
+#[derive(PartialEq)]
 struct TailwindInner {
 	classes: Box<str>,
 	rules: Box<[Rule]>,
 	flags: u16,
+}
+
+impl fmt::Debug for TailwindInner {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		// Mask out derived cache bits above bit 7 so `Debug` stays stable across
+		// internal flag additions (e.g., `FLAG_ARRANGES_CHILDREN`).
+		let flags = self.flags & 0xFF;
+		formatter
+			.debug_struct("TailwindInner")
+			.field("classes", &self.classes)
+			.field("rules", &self.rules)
+			.field("flags", &flags)
+			.finish()
+	}
 }
 
 /// A validated, reusable set of platform-neutral utility declarations.
