@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
-use leptoskit_bench_screen::Step as ScreenStep;
+#[path = "../screen/src/scenes.rs"]
+mod scenes;
+
 use leptoskit_native::ApproxTextMeasurer;
 use leptoskit_native::DirectHost;
 use leptoskit_native::HeadlessBackend;
@@ -25,6 +27,7 @@ use leptoskit_wasm::WasmHost;
 use leptoskit_yoga::AvailableSpace;
 use leptoskit_yoga::NodeId;
 use leptoskit_yoga::Size;
+use scenes::Step as ScreenStep;
 
 use crate::report::Config;
 use crate::report::Report;
@@ -344,14 +347,14 @@ fn run_feed(
 /// through [`DirectHost`], with zero Wasm VM or wire serialization.
 fn run_direct(report: &mut Report, config: Config) {
 	let mounted = || {
-		let mut host = leptoskit_bench_screen::direct::mount();
+		let mut host = scenes::mount_direct();
 		host.start(VIEWPORT.0, VIEWPORT.1)
 			.expect("the direct screen starts");
 		host
 	};
 
 	let frame = measure_direct(config, mounted, |host| {
-		leptoskit_bench_screen::direct::step(host, ScreenStep::Tick);
+		scenes::step_direct(host, ScreenStep::Tick);
 	});
 	report.duration(
 		"screen-direct.ticker-frame",
@@ -363,7 +366,7 @@ fn run_direct(report: &mut Report, config: Config) {
 		let mut host = mounted();
 		let measured = count_text_measurements_direct(&mut host);
 		host.take_mutations();
-		leptoskit_bench_screen::direct::step(&mut host, ScreenStep::Tick);
+		scenes::step_direct(&mut host, ScreenStep::Tick);
 
 		(
 			host.take_mutations().len() as f64,
@@ -382,7 +385,7 @@ fn run_direct(report: &mut Report, config: Config) {
 	);
 
 	let create = measure_direct(config, mounted, |host| {
-		leptoskit_bench_screen::direct::step(host, ScreenStep::CreateCards);
+		scenes::step_direct(host, ScreenStep::CreateCards);
 	});
 	report.duration(
 		"screen-direct.cards-create-1000",
@@ -391,8 +394,8 @@ fn run_direct(report: &mut Report, config: Config) {
 	);
 
 	let update = measure_direct(config, mounted, |host| {
-		leptoskit_bench_screen::direct::step(host, ScreenStep::CreateCards);
-		leptoskit_bench_screen::direct::step(host, ScreenStep::MarkCards);
+		scenes::step_direct(host, ScreenStep::CreateCards);
+		scenes::step_direct(host, ScreenStep::MarkCards);
 	});
 	report.duration(
 		"screen-direct.cards-update-1000",
@@ -401,8 +404,8 @@ fn run_direct(report: &mut Report, config: Config) {
 	);
 
 	let clear = measure_direct(config, mounted, |host| {
-		leptoskit_bench_screen::direct::step(host, ScreenStep::CreateCards);
-		leptoskit_bench_screen::direct::step(host, ScreenStep::ClearCards);
+		scenes::step_direct(host, ScreenStep::CreateCards);
+		scenes::step_direct(host, ScreenStep::ClearCards);
 	});
 	report.duration(
 		"screen-direct.cards-clear-1000",
@@ -411,7 +414,7 @@ fn run_direct(report: &mut Report, config: Config) {
 	);
 
 	let mount = measure_direct(config, mounted, |host| {
-		leptoskit_bench_screen::direct::step(host, ScreenStep::ShowFeed);
+		scenes::step_direct(host, ScreenStep::ShowFeed);
 	});
 	report.duration(
 		"screen-direct.feed-mount",
@@ -421,7 +424,7 @@ fn run_direct(report: &mut Report, config: Config) {
 
 	let feed = || {
 		let mut host = mounted();
-		leptoskit_bench_screen::direct::step(&mut host, ScreenStep::ShowFeed);
+		scenes::step_direct(&mut host, ScreenStep::ShowFeed);
 		host
 	};
 
