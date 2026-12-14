@@ -12,17 +12,73 @@ repository.workspace = true
 rust-version.workspace = true
 description = "The leptoskit AppKit backend: renders leptoskit element trees as real macOS views."
 
+[features]
+default = ["backend"]
+# Full Rust AppKit widget backend (`AppKitBackend`, windows, views, snapshots).
+# Disable default features when only `AppKitTextMeasurer` is needed (such as
+# `leptoskit_bridge_ffi`, whose Swift renderer draws the native views).
+backend = [
+	"dep:thiserror",
+	"dep:objc2-quartz-core",
+	"objc2-app-kit/objc2-core-graphics",
+	"objc2-app-kit/objc2-quartz-core",
+	"objc2-app-kit/NSAccessibilityConstants",
+	"objc2-app-kit/NSAccessibilityProtocols",
+	"objc2-app-kit/NSActionCell",
+	"objc2-app-kit/NSApplication",
+	"objc2-app-kit/NSAppearance",
+	"objc2-app-kit/NSBitmapImageRep",
+	"objc2-app-kit/NSButton",
+	"objc2-app-kit/NSButtonCell",
+	"objc2-app-kit/NSCell",
+	"objc2-app-kit/NSClipView",
+	"objc2-app-kit/NSColorSpace",
+	"objc2-app-kit/NSControl",
+	"objc2-app-kit/NSEvent",
+	"objc2-app-kit/NSGlassEffectView",
+	"objc2-app-kit/NSGraphics",
+	"objc2-app-kit/NSGraphicsContext",
+	"objc2-app-kit/NSImage",
+	"objc2-app-kit/NSImageRep",
+	"objc2-app-kit/NSImageView",
+	"objc2-app-kit/NSPanel",
+	"objc2-app-kit/NSPopover",
+	"objc2-app-kit/NSProgressIndicator",
+	"objc2-app-kit/NSResponder",
+	"objc2-app-kit/NSRunningApplication",
+	"objc2-app-kit/NSScrollView",
+	"objc2-app-kit/NSSecureTextField",
+	"objc2-app-kit/NSSlider",
+	"objc2-app-kit/NSSwitch",
+	"objc2-app-kit/NSTextContainer",
+	"objc2-app-kit/NSTextContent",
+	"objc2-app-kit/NSTextField",
+	"objc2-app-kit/NSTextFieldCell",
+	"objc2-app-kit/NSTextView",
+	"objc2-app-kit/NSView",
+	"objc2-app-kit/NSViewController",
+	"objc2-app-kit/NSVisualEffectView",
+	"objc2-app-kit/NSWindow",
+	"objc2-app-kit/block2",
+	"objc2-core-graphics/CGColor",
+	"objc2-core-graphics/CGPath",
+	"objc2-foundation/NSArray",
+	"objc2-foundation/NSData",
+	"objc2-foundation/NSEnumerator",
+	"objc2-foundation/NSNotification",
+]
+
 [target.'cfg(target_os = "macos")'.dependencies]
 leptoskit_native = { workspace = true }
 leptoskit_yoga = { workspace = true }
-thiserror = { workspace = true }
+thiserror = { workspace = true, optional = true }
 objc2 = { workspace = true }
-objc2-app-kit = { workspace = true, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-text", "objc2-quartz-core", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSActionCell", "NSApplication", "NSAppearance", "NSAttributedString", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSClipView", "NSColor", "NSColorSpace", "NSControl", "NSEvent", "NSFont", "NSFontDescriptor", "NSGlassEffectView", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView", "NSPanel", "NSParagraphStyle", "NSPopover", "NSProgressIndicator", "NSResponder", "NSRunningApplication", "NSScrollView", "NSSecureTextField", "NSSlider", "NSSwitch", "NSStringDrawing", "NSText", "NSTextContainer", "NSTextContent", "NSTextField", "NSTextFieldCell", "NSTextView", "NSView", "NSViewController", "NSVisualEffectView", "NSWindow", "block2"] }
+objc2-app-kit = { workspace = true, features = ["std", "objc2-core-foundation", "objc2-core-text", "NSAttributedString", "NSColor", "NSFont", "NSFontDescriptor", "NSParagraphStyle", "NSStringDrawing", "NSText"] }
 objc2-core-foundation = { workspace = true, features = ["std", "CFArray", "CFCGTypes", "CFNumber", "CFURL"] }
-objc2-core-graphics = { workspace = true, features = ["std", "CGColor", "CGDirectDisplay", "CGPath"] }
+objc2-core-graphics = { workspace = true, features = ["std", "CGDirectDisplay"] }
 objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTFontManager"] }
-objc2-foundation = { workspace = true, features = ["std", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSData", "NSEnumerator", "NSDictionary", "NSGeometry", "NSValue", "NSNotification", "NSObject", "NSString"] }
-objc2-quartz-core = { workspace = true, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "CALayer", "CAShapeLayer", "CATransaction"] }
+objc2-foundation = { workspace = true, features = ["std", "objc2-core-foundation", "NSAttributedString", "NSDictionary", "NSGeometry", "NSValue", "NSObject", "NSString"] }
+objc2-quartz-core = { workspace = true, optional = true, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "CALayer", "CAShapeLayer", "CATransaction"] }
 
 [dev-dependencies]
 leptoskit_testing = { workspace = true }
@@ -32,6 +88,7 @@ libtest-mimic = { workspace = true }
 leptoskit_native = { workspace = true, features = ["rive"] }
 leptoskit_rive = { workspace = true }
 objc2-app-kit = { workspace = true, features = ["std", "NSAccessibilityProtocols", "NSAccessibilityConstants", "NSScreen", "NSScroller", "NSTextContent", "NSTextField"] }
+objc2-core-foundation = { workspace = true, features = ["std", "CFDictionary"] }
 objc2-foundation = { workspace = true, features = ["std", "NSGeometry"] }
 
 [lints]

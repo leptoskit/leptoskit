@@ -1544,7 +1544,7 @@ fn host_manifest(
 	auth: bool,
 	database: bool,
 ) -> Result<String> {
-	let ffi = sdk_dependency("leptoskit_bridge_ffi", sdk, &["app"])?;
+	let ffi = sdk_dependency("leptoskit_bridge_ffi", sdk, &["app-core"])?;
 	// The terminal runner builds wherever cargo does, so its gate is the
 	// architecture; the widget runners stay behind their operating systems.
 	let gate = if platform == "tui" {
@@ -1556,8 +1556,20 @@ fn host_manifest(
 	let mut manifest = format!(
 		"[package]\nname = \"{name}_{platform}\"\nversion = \"0.1.0\"\nedition = \
 		 \"2024\"\npublish = false\n\n[lib]\nname = \"leptoskit_app\"\ncrate-type = \
-		 [\"staticlib\"]\n\n[target.'cfg({gate})'.dependencies]\nleptoskit_bridge_ffi = {ffi}\n"
+		 [\"staticlib\"]\n"
 	);
+
+	if matches!(platform, "windows" | "linux") {
+		manifest.push_str(
+			"\n[features]\ndev-reload = [\"leptoskit/codepush-http\"]\nrive = \
+			 [\"leptoskit/rive\"]\n",
+		);
+	}
+
+	writeln!(
+		manifest,
+		"\n[target.'cfg({gate})'.dependencies]\nleptoskit_bridge_ffi = {ffi}"
+	)?;
 
 	if (auth || database) && PLUGIN_PLATFORMS.contains(&platform) {
 		let plugins: &[(&str, &str)] = if auth {
@@ -1581,13 +1593,7 @@ fn host_manifest(
 			"tui" => "tui",
 			_ => "windows",
 		};
-		let features: &[&str] = if platform == "tui" {
-			&["wasm", feature, "codepush-http"]
-		} else {
-			&["wasm", "rive", feature, "codepush-http"]
-		};
-
-		let dependency = sdk_dependency("leptoskit", sdk, features)?;
+		let dependency = sdk_dependency("leptoskit", sdk, &["wasm", feature])?;
 		writeln!(manifest, "leptoskit = {dependency}")?;
 		writeln!(
 			manifest,
@@ -2019,16 +2025,34 @@ fn startup() {
 		assert!(manifest.contains("[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]"));
 		assert!(!manifest.contains("target_os = \"tui\""));
 		assert!(manifest.contains("name = \"demo-tui\""));
-		assert!(manifest.contains("features = [\"wasm\", \"tui\", \"codepush-http\"]"));
+		assert!(manifest.contains("features = [\"app-core\"]"), "{manifest}");
+		assert!(
+			manifest.contains("features = [\"wasm\", \"tui\"]"),
+			"{manifest}"
+		);
+		assert!(!manifest.contains("codepush-http"), "{manifest}");
 
 		let linux = host_manifest("demo", "linux", None, true, true).unwrap();
 		assert!(linux.contains("[target.'cfg(target_os = \"linux\")'.dependencies]"));
-		assert!(linux.contains("features = [\"wasm\", \"rive\", \"gtk\", \"codepush-http\"]"));
+		assert!(linux.contains("features = [\"app-core\"]"), "{linux}");
+		assert!(linux.contains("features = [\"wasm\", \"gtk\"]"), "{linux}");
+		assert!(
+			linux.contains("dev-reload = [\"leptoskit/codepush-http\"]"),
+			"{linux}"
+		);
+		assert!(linux.contains("rive = [\"leptoskit/rive\"]"), "{linux}");
 
 		let windows = host_manifest("demo", "windows", None, true, true).unwrap();
+		assert!(windows.contains("features = [\"app-core\"]"), "{windows}");
 		assert!(
-			windows.contains("features = [\"wasm\", \"rive\", \"windows\", \"codepush-http\"]")
+			windows.contains("features = [\"wasm\", \"windows\"]"),
+			"{windows}"
 		);
+		assert!(
+			windows.contains("dev-reload = [\"leptoskit/codepush-http\"]"),
+			"{windows}"
+		);
+		assert!(windows.contains("rive = [\"leptoskit/rive\"]"), "{windows}");
 		assert!(windows.contains("leptoskit_plugin_http"), "{windows}");
 		assert!(manifest.contains("leptoskit_plugin_http"), "{manifest}");
 	}

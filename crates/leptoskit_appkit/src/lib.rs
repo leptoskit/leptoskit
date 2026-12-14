@@ -47,7 +47,7 @@
 //! [`AppKitBackend::open_window`] with [`run_application`] shows it for real.
 //!
 //! ```no_run
-//! # #[cfg(target_os = "macos")]
+//! # #[cfg(all(target_os = "macos", feature = "backend"))]
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use leptoskit_appkit::AppKitBackend;
 //! use leptoskit_appkit::MainThreadMarker;
@@ -63,7 +63,7 @@
 //! std::fs::write("hello.png", png)?;
 //! # Ok(())
 //! # }
-//! # #[cfg(not(target_os = "macos"))]
+//! # #[cfg(not(all(target_os = "macos", feature = "backend")))]
 //! # fn main() {}
 //! ```
 //!
@@ -88,45 +88,45 @@
 // Each unsafe block carries a `SAFETY:` comment saying why it holds.
 #![allow(unsafe_code)]
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod accessibility;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod app;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod backdrop;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod backend;
 #[cfg(target_os = "macos")]
 mod fonts;
 #[cfg(target_os = "macos")]
 mod measure;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod overlay;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod pressable;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod rive;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod snapshot;
 #[cfg(target_os = "macos")]
 mod text;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod vector;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod views;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 pub use app::run_application;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 pub use backend::AppKitBackend;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 pub use backend::EventListener;
 #[cfg(target_os = "macos")]
 pub use measure::AppKitTextMeasurer;
 /// The proof of running on the main thread that AppKit requires.
 #[cfg(target_os = "macos")]
 pub use objc2::MainThreadMarker;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "backend"))]
 pub use snapshot::SnapshotError;

@@ -10,37 +10,37 @@
 //! creates independent Core Text values for every measurement.
 #![allow(unsafe_code)]
 
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod accessibility;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod backdrop;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod backend;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod events;
 #[cfg(target_os = "ios")]
 mod fonts;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod host;
 
 #[cfg(target_os = "ios")]
 mod measure;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod overlay;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod rive;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod text;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod vector;
 
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 pub use backend::UIKitBackend;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 pub use events::EventListener;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 pub use host::UIKitHost;
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "backend"))]
 pub use host::run_application;
 #[cfg(target_os = "ios")]
 pub use measure::UIKitTextMeasurer;

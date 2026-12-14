@@ -129,6 +129,15 @@ pub fn host_smallest_profile_config() -> Vec<String> {
 		"opt-level = \"z\"",
 		"lto = true",
 		"codegen-units = 1",
+		"strip = \"symbols\"",
+		// Keep the Wasm interpreter, Flexbox layout engine, and shadow-tree
+		// reconciler at `opt-level = 3` so shrinking the rest of the host
+		// library does not regress frame and dispatch throughput.
+		"package.wasmi.opt-level = 3",
+		"package.wasmi_core.opt-level = 3",
+		"package.wasmi_ir.opt-level = 3",
+		"package.leptoskit_yoga.opt-level = 3",
+		"package.leptoskit_native.opt-level = 3",
 		// The scaffold keeps proc-macros unstripped on macOS 27
 		// (rust-lang/rust#157750); a custom profile does not inherit the
 		// manifest's build overrides, so the rule is restated here.
@@ -1507,7 +1516,18 @@ mod tests {
 			format!("profile.{HOST_SMALLEST_PROFILE}.inherits = \"release\"")
 		);
 
-		for setting in ["opt-level = \"z\"", "lto = true", "codegen-units = 1"] {
+		for setting in [
+			"opt-level = \"z\"",
+			"lto = true",
+			"codegen-units = 1",
+			"strip = \"symbols\"",
+			"package.wasmi.opt-level = 3",
+			"package.wasmi_core.opt-level = 3",
+			"package.wasmi_ir.opt-level = 3",
+			"package.leptoskit_yoga.opt-level = 3",
+			"package.leptoskit_native.opt-level = 3",
+			"build-override.strip = \"none\"",
+		] {
 			assert!(
 				entries.iter().any(|entry| entry.ends_with(setting)),
 				"{setting} missing from {entries:?}"

@@ -112,14 +112,19 @@ pub fn build(root: &Path, config: &LeptoskitConfig, release: bool, unsigned: boo
 	let directory = root.join(".leptoskit/macos");
 	let profile = if release { "release" } else { "debug" };
 	let library = super::generated_dir(root, Target::Macos).join("lib");
-	super::run_tool(
-		Command::new("swift")
-			.current_dir(&directory)
-			.args(["build", "-c", profile, "-Xlinker", "-L"])
-			.arg("-Xlinker")
-			.arg(&library)
-			.args(["-Xlinker", "-dead_strip"]),
-	)?;
+	let mut swift = Command::new("swift");
+	swift
+		.current_dir(&directory)
+		.args(["build", "-c", profile, "-Xlinker", "-L"])
+		.arg("-Xlinker")
+		.arg(&library)
+		.args(["-Xlinker", "-dead_strip"]);
+
+	if release {
+		swift.args(["-Xswiftc", "-Osize"]);
+	}
+
+	super::run_tool(&mut swift)?;
 	let output = Command::new("swift")
 		.current_dir(&directory)
 		.args(["build", "-c", profile, "--show-bin-path"])
