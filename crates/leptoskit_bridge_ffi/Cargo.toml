@@ -70,12 +70,15 @@ codepush-http = ["updates", "leptoskit_codepush/http"]
 # Enables `leptoskit dev` live-reload guest polling (`lk_dev_*`).
 dev-reload = ["app-core", "dep:leptoskit_codepush", "leptoskit_codepush/http"]
 # Enables the native C++ Rive animation runtime (`lk_app_rive_tick`, `lk_guest_rive_tick`).
-rive = ["app-base", "leptoskit_native/rive", "leptoskit_wasm/rive"]
+rive = ["leptoskit_native?/rive", "leptoskit_wasm?/rive"]
 # Reports JSON field paths via `serde_path_to_error` on malformed guest props.
-detailed-errors = ["app-base", "leptoskit_wasm/detailed-errors"]
+detailed-errors = ["leptoskit_wasm?/detailed-errors"]
 # Accepts WebAssembly text format (`.wat`) guests in `wasmi`.
 wat = ["app-core", "leptoskit_wasm/wat"]
-async-host = ["app-base", "leptoskit_bridge/async-host", "dep:tokio", "dep:futures"]
+# Async plugin host runtime without selecting a Wasm execution engine (pair
+# with `app-core` or `compiled-only`).
+async-runtime = ["app-base", "leptoskit_bridge/async-host", "dep:tokio", "dep:futures"]
+async-host = ["app-core", "async-runtime"]
 # Runs the guest as the machine code a release build packaged
 # (`app::create_packaged_with_context`) on Wasmtime's runtime, keeping `wasmi`
 # available for fallback and CodePush.

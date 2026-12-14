@@ -83,13 +83,13 @@ pub use text::NativeTextMeasurer;
 pub use text::lk_app_set_text_measurer;
 pub use theme::lk_theme_install;
 
-#[cfg(feature = "async-host")]
+#[cfg(feature = "async-runtime")]
 mod async_jobs;
-#[cfg(feature = "async-host")]
+#[cfg(feature = "async-runtime")]
 pub use async_jobs::*;
-#[cfg(not(feature = "async-host"))]
+#[cfg(not(feature = "async-runtime"))]
 mod async_stub;
-#[cfg(not(feature = "async-host"))]
+#[cfg(not(feature = "async-runtime"))]
 pub use async_stub::*;
 pub use leptoskit_bridge::AppContext;
 pub use leptoskit_bridge::AppleOwnerKind;
@@ -277,7 +277,7 @@ pub struct App {
 	/// The root the last transaction named, so an unchanged one needs no
 	/// transaction of its own.
 	rendered_root: Option<usize>,
-	#[cfg(feature = "async-host")]
+	#[cfg(feature = "async-runtime")]
 	async_host: AsyncHost,
 	/// The report to the `DevTools` hub, when this process sends one.
 	#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
@@ -349,7 +349,7 @@ impl App {
 			started: false,
 			render_failed: false,
 			rendered_root: None,
-			#[cfg(feature = "async-host")]
+			#[cfg(feature = "async-runtime")]
 			async_host: AsyncHost::default(),
 			#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 			devtools,
@@ -571,7 +571,7 @@ impl App {
 			.chain(self.plugins.keys().map(|id| PluginId(*id)))
 			.chain(self.workers.keys().map(|id| PluginId(*id)));
 
-		#[cfg(feature = "async-host")]
+		#[cfg(feature = "async-runtime")]
 		let plugins = plugins.chain(self.async_host.plugins());
 
 		plugins.collect()
@@ -793,7 +793,7 @@ impl App {
 	}
 
 	/// Installs bounded nonblocking Rust futures on the shared native runtime.
-	#[cfg(feature = "async-host")]
+	#[cfg(feature = "async-runtime")]
 	pub fn install_async(
 		&mut self,
 		plugin: Arc<dyn leptoskit_bridge::async_host::AsyncPlugin>,
