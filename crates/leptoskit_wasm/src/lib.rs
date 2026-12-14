@@ -607,6 +607,25 @@ pub fn precompile(wasm: &[u8], target: &str) -> Result<Vec<u8>, WasmError> {
 	engine::precompile(wasm, target)
 }
 
+/// Compiles a guest's wasm to machine code for iOS (`aarch64-apple-ios` or
+/// `aarch64-apple-ios-sim`) with explicit bounds checks enabled (no signal
+/// traps or guard-page virtual reservations).
+///
+/// iOS forbids runtime `mmap(PROT_EXEC)` deserialization of `.cwasm` files on
+/// stock App Store devices, so apps that do not require over-the-air code push
+/// should prefer direct-native compilation (`leptoskit_native::DirectHost`),
+/// while static-AOT iOS toolchains can consume the precompiled ARM64 artifact
+/// produced here.
+#[cfg(feature = "precompile")]
+pub fn precompile_ios(wasm: &[u8], simulator: bool) -> Result<Vec<u8>, WasmError> {
+	let target = if simulator {
+		"aarch64-apple-ios-sim"
+	} else {
+		"aarch64-apple-ios"
+	};
+	engine::precompile(wasm, target)
+}
+
 /// Compiles a guest like [`precompile`], for an app to package beside its
 /// wasm and load with [`WasmHost::packaged`]: the machine code, after a
 /// header naming the wasm it came from, so a different guest, such as one

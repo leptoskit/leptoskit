@@ -17,14 +17,18 @@
 //!   `Scroll` reaches the feed's own scroll handler, the way a platform's
 //!   scroll view reports a move, and the feed renders the window at the new
 //!   offset.
+//! - `direct` links the same screens straight into the native host binary
+//!   through `leptoskit_native::DirectHost`, with zero Wasm VM or wire ABI.
 //! - `web` renders the same screens through the `leptoskit_web` DOM renderer, with a
 //!   `step` export the browser harness calls by name.
-#![cfg(target_arch = "wasm32")]
-#![cfg_attr(feature = "guest", allow(unsafe_code))] // Exported C names form the interpreter's entry points.
+#![cfg(any(target_arch = "wasm32", feature = "direct"))]
+#![cfg_attr(all(target_arch = "wasm32", feature = "guest"), allow(unsafe_code))] // Exported C names form the interpreter's entry points.
 
-#[cfg(feature = "guest")]
+#[cfg(all(target_arch = "wasm32", feature = "guest"))]
 mod abi;
-#[cfg(feature = "web")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "direct"))]
+pub mod direct;
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
 mod web;
 
 use std::cell::RefCell;
@@ -186,17 +190,21 @@ fn scrolled(offset: f64) {
 	if moved {
 		changed();
 	} else {
-		#[cfg(feature = "guest")]
+		#[cfg(all(target_arch = "wasm32", feature = "guest"))]
 		leptoskit_native::guest::unchanged();
+		#[cfg(all(not(target_arch = "wasm32"), feature = "direct"))]
+		leptoskit_native::direct::unchanged();
 	}
 }
 
 /// The height the screen fills, in points.
 fn viewport_height() -> f64 {
-	#[cfg(feature = "web")]
+	#[cfg(all(target_arch = "wasm32", feature = "web"))]
 	let height = web::viewport_height();
-	#[cfg(not(feature = "web"))]
+	#[cfg(all(target_arch = "wasm32", not(feature = "web")))]
 	let height = leptoskit_native::guest::viewport().map(|(_, height)| f64::from(height));
+	#[cfg(all(not(target_arch = "wasm32"), feature = "direct"))]
+	let height = leptoskit_native::direct::viewport().map(|(_, height)| f64::from(height));
 
 	height.unwrap_or(844.0)
 }
@@ -205,7 +213,7 @@ fn viewport_height() -> f64 {
 /// settles by rendering a view that keeps its state in plain values, so the
 /// guest has nothing to do; the browser renders when a signal says so.
 fn changed() {
-	#[cfg(feature = "web")]
+	#[cfg(all(target_arch = "wasm32", feature = "web"))]
 	web::changed();
 }
 

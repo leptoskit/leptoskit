@@ -11,24 +11,28 @@ rust-version.workspace = true
 description = "The screen guest: the arena's ticker, cards, and feed rendered through the real element-tree adapter."
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["guest"]
 # The native Wasm guest the native-layer bench embeds.
 guest = ["leptoskit_native/guest", "leptoskit_native/allocator"]
+# Direct-native host build linked straight into `leptoskit_bench` with zero Wasm.
+direct = []
 # The same screens in the browser, through the leptoskit_web DOM renderer.
 web = ["dep:leptoskit_reactive", "dep:leptoskit_web", "dep:wasm-bindgen", "dep:web-sys"]
 # Omit runtime Tailwind parsing in the browser build when a build-time CSS sheet is linked.
 static-tailwind = ["leptoskit_web?/static-tailwind"]
 
-# The guest compiles only for wasm32; the host build is an empty crate.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
+[dependencies]
 leptoskit_native = { workspace = true }
-leptoskit_reactive = { workspace = true, optional = true }
 leptoskit_virtual = { workspace = true }
-leptoskit_web = { workspace = true, features = ["csr"], optional = true }
 leptoskit_yoga = { workspace = true }
+
+# Browser-only dependencies are resolved only for wasm32 builds.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+leptoskit_reactive = { workspace = true, optional = true }
+leptoskit_web = { workspace = true, features = ["csr"], optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, features = ["Window"], optional = true }
 

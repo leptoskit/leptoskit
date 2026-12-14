@@ -475,6 +475,10 @@ pub fn run(command: NativeCommand) -> Result<()> {
 	}
 
 	project::generate(&root, &config, &registry, target, release)?;
+	if matches!(target, Target::Linux | Target::Windows | Target::Tui) {
+		return build_desktop_runner(&root, &config, &registry, target, release, &build_dir);
+	}
+
 	let generated = generated_dir(&root, target);
 	let bundle_dir = generated.join("bundle");
 	let contract = bundle(
@@ -489,23 +493,6 @@ pub fn run(command: NativeCommand) -> Result<()> {
 	)?;
 	write_capabilities(&generated.join("capabilities.json"), &contract)?;
 	package_bridge_machine_code(&root, &registry, target, release, &bundle_dir)?;
-
-	if matches!(target, Target::Linux | Target::Windows | Target::Tui) {
-		write_assets(&root, &config, target, &bundle_dir, release, &contract)?;
-
-		// The terminal shows no pictures, so it ships none.
-		if target != Target::Tui {
-			sync_folder(
-				&root.join(&config.build.inputs.assets),
-				&assets_destination(&root, target),
-			)?;
-		}
-
-		let features = desktop_host_features(&registry, release);
-		rust_desktop::build(&root, &config, target, release, &features)?;
-
-		return Ok(());
-	}
 
 	let mut host = host_library_command(
 		&root,
@@ -883,6 +870,47 @@ fn desktop_host_features(registry: &registry::Registry, release: bool) -> Vec<St
 	}
 
 	features
+}
+
+/// Builds a Rust desktop runner (`linux`, `windows`, or `tui`). Runners that
+/// mount through `DirectHost` skip Wasm guest bundling and machine-code
+/// precompilation completely.
+fn build_desktop_runner(
+	root: &Path,
+	config: &LeptoskitConfig,
+	registry: &registry::Registry,
+	target: Target,
+	release: bool,
+	build_dir: &Path,
+) -> Result<()> {
+	if !rust_desktop::uses_direct_host(&host_dir(root, target)) {
+		let generated = generated_dir(root, target);
+		let bundle_dir = generated.join("bundle");
+		let contract = bundle(
+			root,
+			config,
+			&registry.plugins,
+			&registry.missing,
+			target,
+			release,
+			Some(build_dir),
+			&bundle_dir,
+		)?;
+		write_capabilities(&generated.join("capabilities.json"), &contract)?;
+		package_bridge_machine_code(root, registry, target, release, &bundle_dir)?;
+		write_assets(root, config, target, &bundle_dir, release, &contract)?;
+	}
+
+	// The terminal shows no pictures, so it ships none.
+	if target != Target::Tui {
+		sync_folder(
+			&root.join(&config.build.inputs.assets),
+			&assets_destination(root, target),
+		)?;
+	}
+
+	let features = desktop_host_features(registry, release);
+	rust_desktop::build(root, config, target, release, &features)
 }
 
 /// The NDK's prebuilt toolchain directory for the machine running the build.

@@ -413,7 +413,7 @@ pub mod watchos {
 	pub use leptoskit_watchos::*;
 }
 
-#[cfg(feature = "wasm")]
+#[cfg(any(feature = "wasm", feature = "compiled-only"))]
 pub mod wasm {
 	//! The on-device wasm runtime host.
 	pub use leptoskit_wasm::*;
@@ -730,6 +730,8 @@ pub mod prelude {
 	pub use leptoskit_native::ButtonType;
 	pub use leptoskit_native::Color;
 	pub use leptoskit_native::CornerRadii;
+	#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
+	pub use leptoskit_native::DirectHost;
 	pub use leptoskit_native::Element;
 	pub use leptoskit_native::ErrorBoundary;
 	pub use leptoskit_native::EventOutcome;

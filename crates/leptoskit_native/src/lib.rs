@@ -53,6 +53,8 @@ pub mod controls;
 pub mod date_time;
 #[cfg(feature = "devtools")]
 pub mod devtools;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
+pub mod direct;
 pub mod element;
 pub mod flatten;
 pub mod focus;
@@ -117,6 +119,8 @@ pub use controls::ProgressValue;
 pub use controls::RadioGroup;
 pub use controls::SliderState;
 pub use date_time::DateTimeError;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
+pub use direct::DirectHost;
 pub use element::Element;
 pub use element::NativeEventSlot;
 pub use focus::FocusRequest;

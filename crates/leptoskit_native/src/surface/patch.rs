@@ -271,6 +271,241 @@ impl<B: NativeBackend> NativeSurface<B> {
 			|node, &index| self.shadows[node.index()].children[index],
 		)
 	}
+
+	/// Whether a direct-native render can open [`crate::memo::begin`] against
+	/// the committed tree and skip rebuilding unchanged memoized subtrees.
+	pub(crate) fn can_keep_memos(&self) -> bool {
+		self.has_memos
+			&& self.root.is_some()
+			&& self.source.is_some()
+			&& !self.relationships
+			&& self.pressed.is_none()
+	}
+
+	/// Collects the memoized elements currently committed in this surface for
+	/// [`crate::memo::begin`].
+	pub(crate) fn collect_memos(&self) -> crate::memo::Memos {
+		let mut memos = crate::memo::Memos::with_hasher(crate::hash::FastHash::new());
+		let Some(source) = self.source.as_ref() else {
+			return memos;
+		};
+		let mut stack = vec![source];
+
+		while let Some(element) = stack.pop() {
+			if let Some(shown) = element.shown_memo() {
+				memos.insert(
+					shown.hash,
+					crate::memo::Kept {
+						id: 0,
+						kind: shown.kind,
+						keying: shown.keying,
+						bound: false,
+						claimed: 0,
+					},
+				);
+			}
+
+			stack.extend(element.children.iter());
+		}
+
+		memos
+	}
+
+	/// Commits a tree that may hold [`Element::is_kept`] stand-ins produced
+	/// under [`crate::memo::begin`], splicing their committed subtrees back in
+	/// and skipping reconciliation for unchanged nodes.
+	///
+	/// Returns `Ok(false)`, leaving the surface untouched, when a stand-in
+	/// cannot be matched in the committed tree so the caller should rebuild
+	/// once without memo skipping.
+	pub(crate) fn try_set_owned_root_with_memos(
+		&mut self,
+		mut element: Element,
+	) -> Result<bool, ControlTreeError> {
+		if !self.can_keep_memos() {
+			if element.is_kept() || holds_kept(&element) {
+				return Ok(false);
+			}
+
+			self.try_set_owned_root(element)?;
+			return Ok(true);
+		}
+
+		let previous = self.source.as_ref().expect("checked in can_keep_memos");
+
+		if !can_splice_memos(previous, &element) {
+			return Ok(false);
+		}
+
+		element.validate()?;
+		let mut previous = self.source.take().expect("checked in can_keep_memos");
+		let root = self.root.expect("checked in can_keep_memos");
+		self.kept.clear();
+		splice_memos(
+			&mut previous,
+			&mut element,
+			root,
+			&self.shadows,
+			&mut self.kept,
+		);
+		self.source = Some(element);
+
+		if self.adopt_root_appearance() {
+			self.kept.clear();
+			self.commit_source();
+			return Ok(true);
+		}
+
+		if self.kept.contains(&root) {
+			self.kept.clear();
+			return Ok(true);
+		}
+
+		self.commit_source();
+		self.kept.clear();
+		Ok(true)
+	}
+}
+
+/// Read-only check that every [`Element::is_kept`] stand-in in `next` matches
+/// a committed element of the same kind and memo hash in `previous`.
+fn can_splice_memos(previous: &Element, next: &Element) -> bool {
+	let mut pending = vec![(Some(previous), next)];
+
+	while let Some((previous, next)) = pending.pop() {
+		if next.is_kept() {
+			let Some(previous) = previous else {
+				return false;
+			};
+
+			if previous.is_kept()
+				|| previous.kind != next.kind
+				|| previous.memo_hash().is_none()
+				|| previous.memo_hash() != next.memo_hash()
+			{
+				return false;
+			}
+
+			continue;
+		}
+
+		if next.children.is_empty() {
+			continue;
+		}
+
+		let Some(previous) = previous.filter(|previous| previous.kind == next.kind) else {
+			pending.extend(next.children.iter().map(|child| (None, child)));
+			continue;
+		};
+
+		let keyed = next
+			.children
+			.iter()
+			.any(|child| child.keying.key().is_some())
+			|| previous
+				.children
+				.iter()
+				.any(|child| child.keying.key().is_some());
+
+		if keyed {
+			let committed: std::collections::HashMap<
+				std::num::NonZeroU64,
+				&Element,
+				crate::hash::FastHash,
+			> = previous
+				.children
+				.iter()
+				.filter_map(|child| child.keying.key().map(|key| (key, child)))
+				.collect();
+
+			for child in &next.children {
+				let before = child
+					.keying
+					.key()
+					.and_then(|key| committed.get(&key).copied());
+				pending.push((before, child));
+			}
+		} else {
+			for (index, child) in next.children.iter().enumerate() {
+				pending.push((previous.children.get(index), child));
+			}
+		}
+	}
+
+	true
+}
+
+/// Swaps committed elements from `previous` into every [`Element::is_kept`]
+/// stand-in in `next` and records their committed [`NodeId`]s in `kept`.
+fn splice_memos(
+	previous: &mut Element,
+	next: &mut Element,
+	root: NodeId,
+	shadows: &[ShadowNode],
+	kept: &mut std::collections::HashSet<NodeId, crate::hash::FastHash>,
+) {
+	let mut pending = vec![(previous, next, root)];
+
+	while let Some((previous, next, node)) = pending.pop() {
+		if next.is_kept() {
+			std::mem::swap(next, previous);
+			kept.insert(node);
+			continue;
+		}
+
+		if next.kind != prev_kind(previous)
+			|| next.children.is_empty()
+			|| previous.children.is_empty()
+		{
+			continue;
+		}
+
+		let keyed = next
+			.children
+			.iter()
+			.any(|child| child.keying.key().is_some())
+			|| previous
+				.children
+				.iter()
+				.any(|child| child.keying.key().is_some());
+
+		if keyed {
+			let mut committed: std::collections::HashMap<
+				std::num::NonZeroU64,
+				(&mut Element, NodeId),
+				crate::hash::FastHash,
+			> = previous
+				.children
+				.iter_mut()
+				.zip(&shadows[node.index()].children)
+				.filter_map(|(child, &id)| child.keying.key().map(|key| (key, (child, id))))
+				.collect();
+
+			for child in &mut next.children {
+				let Some(key) = child.keying.key() else {
+					continue;
+				};
+				let Some((before, id)) = committed.remove(&key) else {
+					continue;
+				};
+				pending.push((before, child, id));
+			}
+		} else {
+			for ((before, &id), child) in previous
+				.children
+				.iter_mut()
+				.zip(&shadows[node.index()].children)
+				.zip(&mut next.children)
+			{
+				pending.push((before, child, id));
+			}
+		}
+	}
+}
+
+#[inline]
+const fn prev_kind(element: &Element) -> NativeKind {
+	element.kind
 }
 
 /// Whether `element` holds an [`Element::kept`] stand-in anywhere below it.

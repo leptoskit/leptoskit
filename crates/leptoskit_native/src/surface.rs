@@ -413,6 +413,8 @@ pub struct NativeSurface<B: NativeBackend> {
 	uses_safe_area: bool,
 	/// Whether any element in the committed source uses `dark:` utilities.
 	uses_dark: bool,
+	/// Whether any element in the committed source carries a `memo` hash.
+	has_memos: bool,
 	/// Whether `dark:` utilities apply: the app's choice resolved against
 	/// the device's setting.
 	dark: bool,
@@ -481,6 +483,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			uses_viewport: false,
 			uses_safe_area: false,
 			uses_dark: false,
+			has_memos: false,
 			dark: false,
 			system_dark: false,
 			appearance: crate::Appearance::System,

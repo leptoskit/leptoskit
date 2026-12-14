@@ -22,6 +22,7 @@ default = ["js"]
 js = ["dep:rquickjs"]
 
 [dependencies]
+leptoskit_bench_screen = { path = "screen", default-features = false, features = ["direct"] }
 leptoskit_native = { workspace = true, features = ["serde"] }
 leptoskit_reactive = { workspace = true }
 leptoskit_wasm = { workspace = true, features = ["interpreted"] }
