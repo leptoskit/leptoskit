@@ -19,6 +19,7 @@ use std::panic::Location;
 use std::sync::Arc;
 
 use crate::graph;
+use crate::graph::SmallList;
 use crate::id::NodeId;
 use crate::id::NodeKind;
 use crate::id::caller_location;
@@ -48,47 +49,82 @@ use crate::traits::WithUntracked;
 pub type StorePath = Vec<usize>;
 
 #[derive(Default)]
+struct TriggerNode {
+	trigger: Option<ArcTrigger>,
+	children: HashMap<usize, Self>,
+}
+
+impl TriggerNode {
+	fn collect_subtree(&self, out: &mut SmallList<ArcTrigger>, deduplicate: bool) {
+		if let Some(trigger) = &self.trigger {
+			push_trigger(out, trigger, deduplicate);
+		}
+
+		for child in self.children.values() {
+			child.collect_subtree(out, deduplicate);
+		}
+	}
+
+	fn collect_path(&self, path: &[usize], out: &mut SmallList<ArcTrigger>, deduplicate: bool) {
+		let mut current = self;
+
+		for &segment in path {
+			if let Some(trigger) = &current.trigger {
+				push_trigger(out, trigger, deduplicate);
+			}
+
+			let Some(next) = current.children.get(&segment) else {
+				return;
+			};
+			current = next;
+		}
+
+		current.collect_subtree(out, deduplicate);
+	}
+}
+
+fn push_trigger(out: &mut SmallList<ArcTrigger>, trigger: &ArcTrigger, deduplicate: bool) {
+	if deduplicate && out.any(|existing| existing.id() == trigger.id()) {
+		return;
+	}
+	out.push(trigger.clone());
+}
+
+#[derive(Default)]
 struct FieldTriggers {
-	triggers: Mutex<HashMap<StorePath, ArcTrigger>>,
+	root: Mutex<TriggerNode>,
 }
 
 impl FieldTriggers {
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self, path: &[usize]) {
+		if !graph::has_active_observer() {
+			return;
+		}
+
 		let trigger = {
-			let mut map = self.triggers.lock();
-			if let Some(trigger) = map.get(path) {
-				trigger.clone()
-			} else {
-				let trigger = ArcTrigger::new();
-				map.insert(path.to_vec(), trigger.clone());
-				trigger
+			let mut root = self.root.lock();
+			let mut current = &mut *root;
+
+			for &segment in path {
+				current = current.children.entry(segment).or_default();
 			}
+
+			current.trigger.get_or_insert_with(ArcTrigger::new).clone()
 		};
 		trigger.track();
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify_path(&self, path: &[usize]) {
-		let to_notify: Vec<ArcTrigger> = {
-			let map = self.triggers.lock();
-			map.iter()
-				.filter(|(candidate, _)| {
-					candidate.starts_with(path) || path.starts_with(candidate.as_slice())
-				})
-				.map(|(_, trigger)| trigger.clone())
-				.collect()
+		let to_notify = {
+			let root = self.root.lock();
+			let mut out = SmallList::new();
+			root.collect_path(path, &mut out, false);
+			out
 		};
 
-		if to_notify.is_empty() {
-			return;
-		}
-
-		graph::batch(|| {
-			for trigger in to_notify {
-				trigger.notify();
-			}
-		});
+		dispatch_triggers(to_notify);
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
@@ -97,28 +133,38 @@ impl FieldTriggers {
 			return;
 		}
 
-		let to_notify: Vec<ArcTrigger> = {
-			let map = self.triggers.lock();
-			map.iter()
-				.filter(|(candidate, _)| {
-					paths.iter().any(|path| {
-						candidate.starts_with(path.as_slice())
-							|| path.starts_with(candidate.as_slice())
-					})
-				})
-				.map(|(_, trigger)| trigger.clone())
-				.collect()
+		let deduplicate = paths.len() > 1;
+		let to_notify = {
+			let root = self.root.lock();
+			let mut out = SmallList::new();
+
+			for path in paths {
+				root.collect_path(path, &mut out, deduplicate);
+			}
+
+			out
 		};
 
-		if to_notify.is_empty() {
-			return;
-		}
+		dispatch_triggers(to_notify);
+	}
+}
 
-		graph::batch(|| {
+#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+fn dispatch_triggers(to_notify: SmallList<ArcTrigger>) {
+	match to_notify.len() {
+		0 => {}
+		1 => {
 			for trigger in to_notify {
 				trigger.notify();
 			}
-		});
+		}
+		_ => {
+			graph::batch(|| {
+				for trigger in to_notify {
+					trigger.notify();
+				}
+			});
+		}
 	}
 }
 
@@ -312,7 +358,7 @@ impl<T: Send + Sync + 'static> ArcStore<T> {
 	{
 		Subfield {
 			inner: self,
-			path: vec![index],
+			index,
 			read,
 			write,
 			_marker: PhantomData,
@@ -378,11 +424,47 @@ pub trait StoreAccess: Clone + Send + Sync + 'static {
 	/// Borrows the current level mutably, returning `None` if disposed.
 	fn try_write_level<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U>;
 
+	/// Tracks `path` and reads the current level in a single arena lookup when
+	/// supported.
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+	fn try_track_and_read_level<U>(
+		&self,
+		path: &[usize],
+		fun: impl FnOnce(&Self::Value) -> U,
+	) -> Option<U> {
+		self.track_path(path);
+		self.try_read_level(fun)
+	}
+
+	/// Writes the current level and notifies `path` after dropping the write
+	/// lock, in a single arena lookup when supported.
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+	fn try_write_and_notify_level<U>(
+		&self,
+		path: &[usize],
+		fun: impl FnOnce(&mut Self::Value) -> U,
+	) -> Option<U> {
+		let out = self.try_write_level(fun)?;
+		self.notify_path(path);
+		Some(out)
+	}
+
 	/// Panics with causal provenance when disposed.
 	fn panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> !;
 
 	/// Appends this level's path prefix onto `out`.
 	fn extend_path(&self, out: &mut StorePath);
+
+	/// Number of path segments owned by this store level and its ancestors.
+	fn path_depth(&self) -> usize {
+		0
+	}
+
+	/// Writes this level's path prefix into `out` and returns the number of
+	/// segments written.
+	fn fill_path(&self, _out: &mut [usize]) -> usize {
+		0
+	}
 }
 
 impl<T: Send + Sync + 'static> StoreAccess for ArcStore<T> {
@@ -404,6 +486,30 @@ impl<T: Send + Sync + 'static> StoreAccess for ArcStore<T> {
 
 	fn try_write_level<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
 		Some(fun(&mut self.inner.value.write()))
+	}
+
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+	fn try_track_and_read_level<U>(
+		&self,
+		path: &[usize],
+		fun: impl FnOnce(&Self::Value) -> U,
+	) -> Option<U> {
+		self.inner.triggers.track(path);
+		Some(fun(&self.inner.value.read_recursive()))
+	}
+
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+	fn try_write_and_notify_level<U>(
+		&self,
+		path: &[usize],
+		fun: impl FnOnce(&mut Self::Value) -> U,
+	) -> Option<U> {
+		let out = {
+			let mut guard = self.inner.value.write();
+			fun(&mut *guard)
+		};
+		self.inner.triggers.notify_path(path);
+		Some(out)
 	}
 
 	fn panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> ! {
@@ -598,7 +704,7 @@ impl<T: Send + Sync + 'static> Store<T> {
 	{
 		Subfield {
 			inner: self,
-			path: vec![index],
+			index,
 			read,
 			write,
 			_marker: PhantomData,
@@ -651,6 +757,9 @@ impl<T: Send + Sync + 'static> StoreAccess for Store<T> {
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track_path(&self, path: &[usize]) {
+		if !graph::has_active_observer() {
+			return;
+		}
 		if let Some(inner) = arena_get::<StoreInner<T>>(self.key) {
 			inner.triggers.track(path);
 		}
@@ -673,6 +782,33 @@ impl<T: Send + Sync + 'static> StoreAccess for Store<T> {
 		let inner = arena_get::<StoreInner<T>>(self.key)?;
 		let mut guard = inner.value.write();
 		Some(fun(&mut guard))
+	}
+
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+	fn try_track_and_read_level<U>(
+		&self,
+		path: &[usize],
+		fun: impl FnOnce(&Self::Value) -> U,
+	) -> Option<U> {
+		let inner = arena_get::<StoreInner<T>>(self.key)?;
+		inner.triggers.track(path);
+		let guard = inner.value.read_recursive();
+		Some(fun(&guard))
+	}
+
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+	fn try_write_and_notify_level<U>(
+		&self,
+		path: &[usize],
+		fun: impl FnOnce(&mut Self::Value) -> U,
+	) -> Option<U> {
+		let inner = arena_get::<StoreInner<T>>(self.key)?;
+		let out = {
+			let mut guard = inner.value.write();
+			fun(&mut guard)
+		};
+		inner.triggers.notify_path(path);
+		Some(out)
 	}
 
 	fn panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> ! {
@@ -717,8 +853,7 @@ impl<T: Send + Sync + 'static> With for Store<T> {
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
-		self.track();
-		self.try_read_level(fun)
+		self.try_track_and_read_level(&[], fun)
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
@@ -762,23 +897,29 @@ impl<T: Send + Sync + 'static> Set for Store<T> {
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn set(&self, value: Self::Value) {
-		if let Some(prev) = self.try_write_level(|slot| mem::replace(slot, value)) {
-			drop(prev);
-			self.notify_path(&[]);
-		}
+		let Some(inner) = arena_get::<StoreInner<T>>(self.key) else {
+			return;
+		};
+		let prev = {
+			let mut guard = inner.value.write();
+			mem::replace(&mut *guard, value)
+		};
+		drop(prev);
+		inner.triggers.notify_path(&[]);
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_set(&self, value: Self::Value) -> Option<Self::Value> {
-		let mut value = Some(value);
-
-		if let Some(prev) = self.try_write_level(|slot| mem::replace(slot, value.take().unwrap())) {
-			drop(prev);
-			self.notify_path(&[]);
-			None
-		} else {
-			value
-		}
+		let Some(inner) = arena_get::<StoreInner<T>>(self.key) else {
+			return Some(value);
+		};
+		let prev = {
+			let mut guard = inner.value.write();
+			mem::replace(&mut *guard, value)
+		};
+		drop(prev);
+		inner.triggers.notify_path(&[]);
+		None
 	}
 }
 
@@ -787,24 +928,26 @@ impl<T: Send + Sync + 'static> Update for Store<T> {
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
-		if self.try_write_level(fun).is_some() {
-			self.notify_path(&[]);
-		}
+		let _ = self.try_write_and_notify_level(&[], fun);
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
-		let out = self.try_write_level(fun)?;
-		self.notify_path(&[]);
-		Some(out)
+		self.try_write_and_notify_level(&[], fun)
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn maybe_update(&self, fun: impl FnOnce(&mut Self::Value) -> bool) -> bool {
-		let changed = self.try_write_level(fun).unwrap_or(false);
+		let Some(inner) = arena_get::<StoreInner<T>>(self.key) else {
+			return false;
+		};
+		let changed = {
+			let mut guard = inner.value.write();
+			fun(&mut guard)
+		};
 
 		if changed {
-			self.notify_path(&[]);
+			inner.triggers.notify_path(&[]);
 		}
 
 		changed
@@ -826,7 +969,7 @@ impl<T: 'static> Dispose for Store<T> {
 /// [`ArcStore`].
 pub struct Subfield<Inner, Prev, T, Read, Write> {
 	inner: Inner,
-	path: StorePath,
+	index: usize,
 	read: Read,
 	write: Write,
 	_marker: PhantomData<fn() -> (Prev, T)>,
@@ -841,7 +984,7 @@ where
 	fn clone(&self) -> Self {
 		Self {
 			inner: self.inner.clone(),
-			path: self.path.clone(),
+			index: self.index,
 			read: self.read.clone(),
 			write: self.write.clone(),
 			_marker: PhantomData,
@@ -855,7 +998,7 @@ impl<Inner, Prev, T, Read, Write> Subfield<Inner, Prev, T, Read, Write> {
 	pub fn new(inner: Inner, index: usize, read: Read, write: Write) -> Self {
 		Self {
 			inner,
-			path: vec![index],
+			index,
 			read,
 			write,
 			_marker: PhantomData,
@@ -872,10 +1015,26 @@ where
 	Write: Fn(&mut Prev) -> &mut T + Clone + Send + Sync + 'static,
 {
 	fn full_path(&self) -> StorePath {
-		let mut path = StorePath::new();
-		self.inner.extend_path(&mut path);
-		path.extend_from_slice(&self.path);
+		let mut path = StorePath::with_capacity(self.path_depth());
+		self.extend_path(&mut path);
 		path
+	}
+
+	/// Runs `fun` with this subfield's full path slice, staying on the stack
+	/// for depths up to 8 (zero heap allocation for typical stores).
+	#[inline]
+	fn with_path<R>(&self, fun: impl FnOnce(&[usize]) -> R) -> R {
+		let depth = self.path_depth();
+		if depth == 1 {
+			return fun(&[self.index]);
+		}
+		if depth <= 8 {
+			let mut buf = [0_usize; 8];
+			let len = self.fill_path(&mut buf);
+			return fun(&buf[..len]);
+		}
+		let path = self.full_path();
+		fun(&path)
 	}
 
 	/// Projects further into a nested field of `T`.
@@ -944,13 +1103,47 @@ where
 		self.inner.try_write_level(|prev| fun((self.write)(prev)))
 	}
 
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+	fn try_track_and_read_level<U>(
+		&self,
+		path: &[usize],
+		fun: impl FnOnce(&Self::Value) -> U,
+	) -> Option<U> {
+		self.inner
+			.try_track_and_read_level(path, |prev| fun((self.read)(prev)))
+	}
+
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+	fn try_write_and_notify_level<U>(
+		&self,
+		path: &[usize],
+		fun: impl FnOnce(&mut Self::Value) -> U,
+	) -> Option<U> {
+		self.inner
+			.try_write_and_notify_level(path, |prev| fun((self.write)(prev)))
+	}
+
 	fn panic_disposed(&self, op: &str, loc: Option<&'static Location<'static>>) -> ! {
 		self.inner.panic_disposed(op, loc)
 	}
 
 	fn extend_path(&self, out: &mut StorePath) {
 		self.inner.extend_path(out);
-		out.extend_from_slice(&self.path);
+		out.push(self.index);
+	}
+
+	fn path_depth(&self) -> usize {
+		self.inner.path_depth() + 1
+	}
+
+	fn fill_path(&self, out: &mut [usize]) -> usize {
+		let written = self.inner.fill_path(out);
+		if written < out.len() {
+			out[written] = self.index;
+			written + 1
+		} else {
+			written
+		}
 	}
 }
 
@@ -964,8 +1157,10 @@ where
 {
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn track(&self) {
-		let path = self.full_path();
-		self.inner.track_path(&path);
+		if !graph::has_active_observer() {
+			return;
+		}
+		self.with_path(|path| self.inner.track_path(path));
 	}
 }
 
@@ -979,8 +1174,7 @@ where
 {
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
-		let path = self.full_path();
-		self.inner.notify_path(&path);
+		self.with_path(|path| self.inner.notify_path(path));
 	}
 }
 
@@ -1019,8 +1213,10 @@ where
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_with<U>(&self, fun: impl FnOnce(&Self::Value) -> U) -> Option<U> {
-		self.track();
-		self.try_read_level(fun)
+		if !graph::has_active_observer() {
+			return self.try_read_level(fun);
+		}
+		self.with_path(|path| self.try_track_and_read_level(path, fun))
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
@@ -1117,16 +1313,12 @@ where
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn update(&self, fun: impl FnOnce(&mut Self::Value)) {
-		if self.try_write_level(fun).is_some() {
-			self.notify();
-		}
+		let _ = self.with_path(|path| self.try_write_and_notify_level(path, fun));
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn try_update<U>(&self, fun: impl FnOnce(&mut Self::Value) -> U) -> Option<U> {
-		let out = self.try_write_level(fun)?;
-		self.notify();
-		Some(out)
+		self.with_path(|path| self.try_write_and_notify_level(path, fun))
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]

@@ -278,6 +278,7 @@ impl Dispose for Trigger {
 pub(crate) struct SignalInner<T> {
 	id: NodeId,
 	defined_at: Option<&'static Location<'static>>,
+	has_subscribers: std::sync::atomic::AtomicBool,
 	value: RwLock<T>,
 	subscribers: Mutex<SubscriberSet>,
 }
@@ -287,6 +288,7 @@ impl<T: Send + Sync + 'static> SignalInner<T> {
 		Arc::new(Self {
 			id,
 			defined_at,
+			has_subscribers: std::sync::atomic::AtomicBool::new(false),
 			value: RwLock::new(value),
 			subscribers: Mutex::new(SubscriberSet::default()),
 		})
@@ -296,7 +298,22 @@ impl<T: Send + Sync + 'static> SignalInner<T> {
 		let (tx, should_flush) = graph::begin_write_tx();
 		observer::emit_set(self.id, tx, caller);
 		flight_recorder::record(FlightEventKind::SignalSet, tx, Some(self.id), caller, None);
-		let subs = self.subscribers.lock().snapshot_live();
+		if !self
+			.has_subscribers
+			.load(std::sync::atomic::Ordering::Acquire)
+		{
+			graph::finish_write_tx(should_flush);
+			return;
+		}
+		let subs = {
+			let mut guard = self.subscribers.lock();
+			let subs = guard.snapshot_live();
+			if subs.is_empty() {
+				self.has_subscribers
+					.store(false, std::sync::atomic::Ordering::Release);
+			}
+			subs
+		};
 
 		for sub in subs {
 			sub.mark_dirty();
@@ -324,7 +341,21 @@ impl<T: Send + Sync + 'static> ReactiveNode for SignalInner<T> {
 	fn mark_check(&self) {}
 
 	fn mark_subscribers_check(&self) {
-		let subs = self.subscribers.lock().snapshot_live();
+		if !self
+			.has_subscribers
+			.load(std::sync::atomic::Ordering::Acquire)
+		{
+			return;
+		}
+		let subs = {
+			let mut guard = self.subscribers.lock();
+			let subs = guard.snapshot_live();
+			if subs.is_empty() {
+				self.has_subscribers
+					.store(false, std::sync::atomic::Ordering::Release);
+			}
+			subs
+		};
 
 		for sub in subs {
 			sub.mark_check();
@@ -338,15 +369,26 @@ impl<T: Send + Sync + 'static> ReactiveNode for SignalInner<T> {
 
 impl<T: Send + Sync + 'static> Source for SignalInner<T> {
 	fn add_subscriber(&self, subscriber: AnySubscriber) {
-		self.subscribers.lock().add(subscriber);
+		let mut guard = self.subscribers.lock();
+		guard.add(subscriber);
+		self.has_subscribers
+			.store(true, std::sync::atomic::Ordering::Release);
 	}
 
 	fn remove_subscriber(&self, subscriber: &AnySubscriber) {
-		self.subscribers.lock().remove(self.id, subscriber);
+		let mut guard = self.subscribers.lock();
+		guard.remove(self.id, subscriber);
+		if guard.is_empty() {
+			self.has_subscribers
+				.store(false, std::sync::atomic::Ordering::Release);
+		}
 	}
 
 	fn clear_subscribers(&self) {
-		self.subscribers.lock().clear(self.id);
+		let mut guard = self.subscribers.lock();
+		guard.clear(self.id);
+		self.has_subscribers
+			.store(false, std::sync::atomic::Ordering::Release);
 	}
 }
 

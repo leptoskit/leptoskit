@@ -13,6 +13,7 @@ use crate::graph::AnySource;
 use crate::graph::AnySubscriber;
 use crate::graph::ReactiveNode;
 use crate::graph::ScheduledEffect;
+use crate::graph::SmallList;
 use crate::graph::Subscriber;
 use crate::graph::Timer;
 use crate::id::NodeId;
@@ -41,7 +42,7 @@ struct EffectRuntime<T> {
 	state: EffectState,
 	queued: bool,
 	value: Option<T>,
-	sources: Vec<AnySource>,
+	sources: SmallList<AnySource>,
 	child_owner: Option<Owner>,
 }
 
@@ -82,7 +83,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 					state: EffectState::Dirty,
 					queued: false,
 					value: None,
-					sources: Vec::new(),
+					sources: SmallList::new(),
 					child_owner: None,
 				}),
 				self_sub,
@@ -94,6 +95,9 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 	fn detach_sources(&self) {
 		let old_sources = {
 			let mut rt = self.runtime.lock();
+			if rt.sources.is_empty() {
+				return;
+			}
 			std::mem::take(&mut rt.sources)
 		};
 
@@ -103,71 +107,66 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 	}
 
 	fn execute(&self, tx: TxId) {
-		let (state, sources) = {
-			let rt = self.runtime.lock();
-			(rt.state, rt.sources.clone())
+		let check_sources = {
+			let mut rt = self.runtime.lock();
+			match rt.state {
+				EffectState::Clean => {
+					rt.queued = false;
+					return;
+				}
+				EffectState::Dirty => None,
+				EffectState::Check => Some(rt.sources.clone()),
+			}
 		};
 
-		let should_run = match state {
-			EffectState::Clean => {
-				self.runtime.lock().queued = false;
-				false
-			}
-			EffectState::Dirty => true,
-			EffectState::Check => {
-				let any_changed = sources.into_iter().any(|src| src.update_if_necessary());
-				if any_changed {
-					true
-				} else {
-					let mut rt = self.runtime.lock();
+		if let Some(sources) = check_sources {
+			let any_changed = sources.into_iter().any(|src| src.update_if_necessary());
+			if !any_changed {
+				let mut rt = self.runtime.lock();
 
-					if rt.state == EffectState::Dirty {
-						true
-					} else {
-						rt.state = EffectState::Clean;
-						rt.queued = false;
-						false
-					}
+				if rt.state != EffectState::Dirty {
+					rt.state = EffectState::Clean;
+					rt.queued = false;
+					return;
 				}
 			}
-		};
-
-		if !should_run {
-			return;
 		}
 
-		observer::emit_run_started(self.id, tx);
-		let timer = Timer::start();
+		let timer = observer::has_observer().then(|| {
+			observer::emit_run_started(self.id, tx);
+			Timer::start()
+		});
 
 		self.detach_sources();
 
-		let (previous_value, previous_owner) = {
+		let (previous_value, existing_owner) = {
 			let mut rt = self.runtime.lock();
 			rt.state = EffectState::Clean;
 			rt.queued = false;
-			(rt.value.take(), rt.child_owner.take())
+			(rt.value.take(), rt.child_owner.clone())
 		};
 
-		if let Some(old_owner) = previous_owner {
-			old_owner.cleanup();
-		}
-
-		let run_owner = self
-			.parent_owner
-			.as_ref()
-			.map_or_else(|| Owner::new_root(None), Owner::child);
+		let run_owner = if let Some(owner) = existing_owner {
+			owner.reset_for_rerun();
+			owner
+		} else {
+			let owner = self
+				.parent_owner
+				.as_ref()
+				.map_or_else(|| Owner::new_root(None), Owner::child);
+			self.runtime.lock().child_owner = Some(owner.clone());
+			owner
+		};
 
 		let next_value =
 			run_owner.with(|| self.self_sub.with_observer(|| (self.fun)(previous_value)));
 
-		{
-			let mut rt = self.runtime.lock();
-			rt.value = Some(next_value);
-			rt.child_owner = Some(run_owner);
+		self.runtime.lock().value = Some(next_value);
+
+		if let Some(timer) = timer {
+			observer::emit_run_finished(self.id, tx, true, timer.elapsed_ns());
 		}
 
-		let elapsed = timer.elapsed_ns();
-		observer::emit_run_finished(self.id, tx, true, elapsed);
 		flight_recorder::record(
 			FlightEventKind::EffectRun,
 			tx,
@@ -189,6 +188,7 @@ impl<T> Drop for EffectInner<T> {
 
 		if let Some(owner) = rt.child_owner.take() {
 			owner.cleanup();
+			owner.detach_from_parent();
 		}
 	}
 }
@@ -259,7 +259,7 @@ impl<T: Send + Sync + 'static> Subscriber for EffectInner<T> {
 	fn add_source(&self, source: AnySource) {
 		let mut rt = self.runtime.lock();
 
-		if !rt.sources.iter().any(|existing| existing == &source) {
+		if !rt.sources.any(|existing| existing == &source) {
 			rt.sources.push(source);
 		}
 	}

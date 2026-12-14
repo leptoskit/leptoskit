@@ -544,3 +544,251 @@ fn try_init_local_custom_executor_preserves_existing_executor() {
 	.join()
 	.expect("executor test thread finished cleanly");
 }
+
+#[test]
+fn effect_reruns_reuse_child_owner_without_leaking_zombies() {
+	let parent = fresh_owner();
+	let cleanups = Arc::new(AtomicUsize::new(0));
+	let stale_context_seen = Arc::new(AtomicUsize::new(0));
+
+	let (source, effect) = parent.with(|| {
+		let source = RwSignal::new(0_usize);
+		let cleanups_c = Arc::clone(&cleanups);
+		let stale_c = Arc::clone(&stale_context_seen);
+		let effect = Effect::new(move |_| {
+			let value = source.get();
+			// Context provided on run 0 must not leak into subsequent runs.
+			if value > 0 && use_context::<u64>().is_some() {
+				stale_c.fetch_add(1, Ordering::SeqCst);
+			}
+			if value == 0 {
+				provide_context(99_u64);
+			}
+			let cc = Arc::clone(&cleanups_c);
+			on_cleanup(move || {
+				cc.fetch_add(1, Ordering::SeqCst);
+			});
+		});
+		(source, effect)
+	});
+
+	assert_eq!(parent.child_count(), 1);
+	for step in 1..=250 {
+		source.set(step);
+	}
+	assert_eq!(
+		parent.child_count(),
+		1,
+		"re-running an effect must reuse its single child owner"
+	);
+	assert_eq!(cleanups.load(Ordering::SeqCst), 250);
+	assert_eq!(stale_context_seen.load(Ordering::SeqCst), 0);
+
+	effect.dispose();
+	assert_eq!(cleanups.load(Ordering::SeqCst), 251);
+	assert_eq!(
+		parent.child_count(),
+		0,
+		"disposing an effect must detach its child owner from its parent"
+	);
+	parent.dispose();
+}
+
+#[test]
+fn batch_flushes_more_than_100_distinct_effects_without_false_cycle_panic() {
+	let owner = fresh_owner();
+	let runs = Arc::new(AtomicUsize::new(0));
+	owner.with(|| {
+		let source = RwSignal::new(0_usize);
+		let mut effects = Vec::with_capacity(200);
+		for _ in 0..200 {
+			let runs_c = Arc::clone(&runs);
+			effects.push(Effect::new(move |_| {
+				let _ = source.get();
+				runs_c.fetch_add(1, Ordering::SeqCst);
+			}));
+		}
+		assert_eq!(runs.load(Ordering::SeqCst), 200);
+
+		batch(|| {
+			source.set(1);
+		});
+		assert_eq!(runs.load(Ordering::SeqCst), 400);
+		drop(effects);
+	});
+	owner.dispose();
+}
+
+#[test]
+fn small_list_spills_past_inline_capacity_for_many_subscribers_and_sources() {
+	let owner = fresh_owner();
+	owner.with(|| {
+		let signals: Vec<_> = (0_i32..8).map(RwSignal::new).collect();
+		let signals_for_memo = signals.clone();
+		let sum = Memo::new(move |_| signals_for_memo.iter().map(Get::get).sum::<i32>());
+
+		let hits = Arc::new(AtomicUsize::new(0));
+		let mut effects = Vec::with_capacity(10);
+		for _ in 0..10 {
+			let hits_c = Arc::clone(&hits);
+			effects.push(Effect::new(move |_| {
+				let _ = sum.get();
+				hits_c.fetch_add(1, Ordering::SeqCst);
+			}));
+		}
+		assert_eq!(sum.get(), 28);
+		assert_eq!(hits.load(Ordering::SeqCst), 10);
+
+		signals[7].set(17);
+		assert_eq!(sum.get(), 38);
+		assert_eq!(hits.load(Ordering::SeqCst), 20);
+
+		// Dispose half the effects and confirm remaining subscribers still fire.
+		for effect in effects.drain(..5) {
+			effect.dispose();
+		}
+		signals[0].set(10);
+		assert_eq!(sum.get(), 48);
+		assert_eq!(hits.load(Ordering::SeqCst), 25);
+	});
+	owner.dispose();
+}
+
+#[test]
+fn store_nested_subfields_notify_ancestors_and_descendants_via_trie() {
+	#[derive(Clone, Default, PartialEq)]
+	struct Leaf {
+		a: u32,
+		b: u32,
+	}
+
+	#[derive(Clone, Default, PartialEq)]
+	struct Branch {
+		leaf: Leaf,
+		sibling: u32,
+	}
+
+	impl PatchField for Leaf {
+		fn patch_field(&mut self, new: Self, path: &mut StorePath, changed: &mut Vec<StorePath>) {
+			path.push(0);
+			self.a.patch_field(new.a, path, changed);
+			path.pop();
+			path.push(1);
+			self.b.patch_field(new.b, path, changed);
+			path.pop();
+		}
+	}
+
+	impl PatchField for Branch {
+		fn patch_field(&mut self, new: Self, path: &mut StorePath, changed: &mut Vec<StorePath>) {
+			path.push(0);
+			self.leaf.patch_field(new.leaf, path, changed);
+			path.pop();
+			path.push(1);
+			self.sibling.patch_field(new.sibling, path, changed);
+			path.pop();
+		}
+	}
+
+	let owner = fresh_owner();
+	owner.with(|| {
+		let store = Store::new(Branch::default());
+		let leaf = store.subfield(0, |b| &b.leaf, |b| &mut b.leaf);
+		let leaf_a = leaf.clone().subfield(0, |l| &l.a, |l| &mut l.a);
+		let leaf_b = leaf.clone().subfield(1, |l| &l.b, |l| &mut l.b);
+		let sibling = store.subfield(1, |b| &b.sibling, |b| &mut b.sibling);
+
+		let root_hits = Arc::new(AtomicUsize::new(0));
+		let leaf_hits = Arc::new(AtomicUsize::new(0));
+		let a_hits = Arc::new(AtomicUsize::new(0));
+		let b_hits = Arc::new(AtomicUsize::new(0));
+		let sibling_hits = Arc::new(AtomicUsize::new(0));
+
+		let rc = Arc::clone(&root_hits);
+		let _e_root = Effect::new(move |_| {
+			let _ = store.with(|b| b.sibling);
+			rc.fetch_add(1, Ordering::SeqCst);
+		});
+		let lc = Arc::clone(&leaf_hits);
+		let leaf_sub = leaf.clone();
+		let _e_leaf = Effect::new(move |_| {
+			let _ = leaf_sub.with(|l| l.a);
+			lc.fetch_add(1, Ordering::SeqCst);
+		});
+		let ac = Arc::clone(&a_hits);
+		let a_sub = leaf_a.clone();
+		let _e_a = Effect::new(move |_| {
+			let _ = a_sub.get();
+			ac.fetch_add(1, Ordering::SeqCst);
+		});
+		let bc = Arc::clone(&b_hits);
+		let b_sub = leaf_b.clone();
+		let _e_b = Effect::new(move |_| {
+			let _ = b_sub.get();
+			bc.fetch_add(1, Ordering::SeqCst);
+		});
+		let sc = Arc::clone(&sibling_hits);
+		let sib_sub = sibling.clone();
+		let _e_sib = Effect::new(move |_| {
+			let _ = sib_sub.get();
+			sc.fetch_add(1, Ordering::SeqCst);
+		});
+
+		// Updating leaf.a must notify root, leaf, and leaf.a — never leaf.b or sibling.
+		leaf_a.update(|v| *v = 5);
+		assert_eq!(root_hits.load(Ordering::SeqCst), 2);
+		assert_eq!(leaf_hits.load(Ordering::SeqCst), 2);
+		assert_eq!(a_hits.load(Ordering::SeqCst), 2);
+		assert_eq!(b_hits.load(Ordering::SeqCst), 1);
+		assert_eq!(sibling_hits.load(Ordering::SeqCst), 1);
+
+		// Patching leaf with only b changed must notify root, leaf, and leaf.b — never leaf.a or sibling.
+		leaf.patch(Leaf { a: 5, b: 9 });
+		assert_eq!(root_hits.load(Ordering::SeqCst), 3);
+		assert_eq!(leaf_hits.load(Ordering::SeqCst), 3);
+		assert_eq!(a_hits.load(Ordering::SeqCst), 2);
+		assert_eq!(b_hits.load(Ordering::SeqCst), 2);
+		assert_eq!(sibling_hits.load(Ordering::SeqCst), 1);
+
+		// Writing whole leaf must notify descendant leaf.a and leaf.b as well.
+		leaf.set(Leaf { a: 10, b: 11 });
+		assert_eq!(a_hits.load(Ordering::SeqCst), 3);
+		assert_eq!(b_hits.load(Ordering::SeqCst), 3);
+		assert_eq!(sibling_hits.load(Ordering::SeqCst), 1);
+	});
+	owner.dispose();
+}
+
+#[test]
+fn memo_detaches_dropped_dynamic_branch_dependency() {
+	let owner = fresh_owner();
+	let computes = Arc::new(AtomicUsize::new(0));
+	owner.with(|| {
+		let use_a = RwSignal::new(true);
+		let a = RwSignal::new(10_i32);
+		let b = RwSignal::new(20_i32);
+		let c = Arc::clone(&computes);
+		let selected = Memo::new(move |_| {
+			c.fetch_add(1, Ordering::SeqCst);
+			if use_a.get() { a.get() } else { b.get() }
+		});
+		assert_eq!(selected.get(), 10);
+		assert_eq!(computes.load(Ordering::SeqCst), 1);
+
+		// Switch branch from `a` to `b`.
+		use_a.set(false);
+		assert_eq!(selected.get(), 20);
+		assert_eq!(computes.load(Ordering::SeqCst), 2);
+
+		// `a` was detached; updating `a` must not recompute `selected`.
+		a.set(999);
+		assert_eq!(selected.get(), 20);
+		assert_eq!(computes.load(Ordering::SeqCst), 2);
+
+		// `b` is active; updating `b` must recompute `selected`.
+		b.set(42);
+		assert_eq!(selected.get(), 42);
+		assert_eq!(computes.load(Ordering::SeqCst), 3);
+	});
+	owner.dispose();
+}

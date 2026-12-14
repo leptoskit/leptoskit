@@ -12,7 +12,6 @@
 )]
 
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::Weak;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -22,6 +21,7 @@ use leptoskit_reactive::graph::AnySubscriber;
 use leptoskit_reactive::graph::ReactiveNode;
 use leptoskit_reactive::graph::Subscriber;
 use leptoskit_reactive::graph::ToAnySubscriber;
+use leptoskit_reactive::sync::Mutex;
 
 use crate::local::local;
 use crate::reactive::Bindings;
@@ -83,7 +83,7 @@ impl BindingSlot {
 	/// Whether this slot subscribed `bindings` rather than the ones an
 	/// earlier build of the node had.
 	pub(super) fn reads(&self, bindings: &Bindings) -> bool {
-		self.lock_reads().same(bindings)
+		self.reads.lock().same(bindings)
 	}
 
 	/// Follows the bindings a new build of the node made, keeping the
@@ -92,23 +92,13 @@ impl BindingSlot {
 	/// afresh each time cost a tap a third more. The caller reads the slot
 	/// next, which subscribes whatever else the new bindings read.
 	pub(super) fn rebind(&self, bindings: &Bindings) {
-		*self.lock_reads() = bindings.clone();
+		*self.reads.lock() = bindings.clone();
 
-		let crowded = self
-			.sources
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner)
-			.len() > KEPT_SOURCES;
+		let crowded = self.sources.lock().len() > KEPT_SOURCES;
 
 		if crowded {
 			self.clear();
 		}
-	}
-
-	fn lock_reads(&self) -> std::sync::MutexGuard<'_, Bindings> {
-		self.reads
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner)
 	}
 
 	/// Whether a signal the bindings read changed since they were read.
@@ -125,7 +115,7 @@ impl BindingSlot {
 		self.queued.store(false, Ordering::Relaxed);
 		// Only the tree takes the lock, between reads, so holding it while
 		// the closures run leaves them free to read or write any signal.
-		let reads = self.lock_reads();
+		let reads = self.reads.lock();
 		self.this.with_observer(|| reads.read_all())
 	}
 
@@ -136,12 +126,7 @@ impl BindingSlot {
 	}
 
 	fn clear(&self) {
-		let sources = std::mem::take(
-			&mut *self
-				.sources
-				.lock()
-				.unwrap_or_else(std::sync::PoisonError::into_inner),
-		);
+		let sources = std::mem::take(&mut *self.sources.lock());
 
 		for source in sources {
 			source.remove_subscriber(&self.this);
@@ -179,10 +164,7 @@ impl ReactiveNode for BindingSlot {
 
 impl Subscriber for BindingSlot {
 	fn add_source(&self, source: AnySource) {
-		let mut sources = self
-			.sources
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let mut sources = self.sources.lock();
 
 		if !sources.iter().any(|known| known == &source) {
 			sources.push(source);

@@ -73,6 +73,18 @@ pub trait Subscriber: ReactiveNode {
 	/// Records `source` as an upstream dependency of this subscriber.
 	fn add_source(&self, source: AnySource);
 
+	/// Records `source` and reports whether `source` still needs
+	/// `Source::add_subscriber` called for this subscriber.
+	///
+	/// Steady-state memos that already hold an active subscription to `source`
+	/// from their previous run override this to return `false`, avoiding a
+	/// redundant lock acquisition on the upstream source.
+	#[doc(hidden)]
+	fn track_source_edge(&self, source: AnySource) -> bool {
+		self.add_source(source);
+		true
+	}
+
 	/// Removes this subscriber from all recorded upstream sources.
 	fn clear_sources(&self, subscriber: &AnySubscriber);
 }
@@ -128,6 +140,14 @@ impl AnySubscriber {
 		if let Some(sub) = self.1.upgrade() {
 			sub.add_source(source);
 		}
+	}
+
+	/// Records `source` on this subscriber and returns whether the upstream
+	/// source still needs `add_subscriber` called.
+	pub(crate) fn track_source_edge(&self, source: AnySource) -> bool {
+		self.1
+			.upgrade()
+			.is_some_and(|sub| sub.track_source_edge(source))
 	}
 
 	/// Marks this subscriber dirty if still alive.
@@ -202,6 +222,8 @@ thread_local! {
 	static CURRENT_TX: Cell<TxId> = const { Cell::new(TxId::ZERO) };
 	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 	static FLUSHING: Cell<bool> = const { Cell::new(false) };
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static HAS_PENDING: Cell<bool> = const { Cell::new(false) };
 	static PENDING_IMMEDIATE: RefCell<VecDeque<Weak<dyn ScheduledEffect>>> =
 		const { RefCell::new(VecDeque::new()) };
 	static PENDING_EFFECTS: RefCell<VecDeque<Weak<dyn ScheduledEffect>>> =
@@ -234,6 +256,13 @@ pub(crate) fn with_active_observer<T>(next: Option<AnySubscriber>, fun: impl FnO
 	let previous = ACTIVE_OBSERVER.with_borrow_mut(|slot| std::mem::replace(slot, next));
 	let _guard = ObserverGuard { previous };
 	fun()
+}
+
+/// Returns whether a reactive observer is currently active on this thread,
+/// without cloning its weak handle.
+#[inline]
+pub(crate) fn has_active_observer() -> bool {
+	ACTIVE_OBSERVER.with_borrow(Option::is_some)
 }
 
 /// Returns the currently active observer, if any.
@@ -284,8 +313,9 @@ pub(crate) fn begin_write_tx() -> (TxId, bool) {
 }
 
 /// Ends a single write outside a batch, flushing queued effects.
+#[inline]
 pub(crate) fn finish_write_tx(should_flush: bool) {
-	if should_flush {
+	if should_flush && HAS_PENDING.get() {
 		flush_effects();
 	}
 }
@@ -298,7 +328,7 @@ impl Drop for BatchGuard {
 	fn drop(&mut self) {
 		BATCH_DEPTH.set(BATCH_DEPTH.get().saturating_sub(1));
 
-		if self.outermost {
+		if self.outermost && HAS_PENDING.get() {
 			flush_effects();
 		}
 	}
@@ -322,6 +352,8 @@ pub fn batch<T>(fun: impl FnOnce() -> T) -> T {
 /// Queues a scheduled effect to run when the current write or [`batch`]
 /// settles.
 pub(crate) fn schedule_effect(effect: Weak<dyn ScheduledEffect>, immediate: bool) {
+	HAS_PENDING.set(true);
+
 	if immediate {
 		PENDING_IMMEDIATE.with_borrow_mut(|queue| queue.push_back(effect));
 
@@ -344,14 +376,19 @@ impl Drop for FlushGuard {
 /// Flushes all pending effects synchronously, detecting infinite reactive
 /// loops.
 pub fn flush_effects() {
-	if FLUSHING.get() || BATCH_DEPTH.get() > 0 {
+	if FLUSHING.get() || BATCH_DEPTH.get() > 0 || !HAS_PENDING.get() {
 		return;
 	}
 
 	FLUSHING.set(true);
 	let _guard = FlushGuard;
 
-	let mut passes = 0_usize;
+	let mut total_runs = 0_usize;
+	// Lazily allocated only if a flush exceeds `MAX_FLUSH_PASSES` total effect
+	// executions, so large legitimate batches of >100 distinct effects succeed
+	// while any single effect re-triggering past `MAX_FLUSH_PASSES` still
+	// panics as an infinite loop.
+	let mut per_node_runs: Option<std::collections::HashMap<NodeId, usize>> = None;
 	let mut trace: Vec<CycleStep> = Vec::new();
 
 	loop {
@@ -360,26 +397,35 @@ pub fn flush_effects() {
 			.or_else(|| PENDING_EFFECTS.with_borrow_mut(VecDeque::pop_front));
 
 		let Some(weak) = next else {
+			HAS_PENDING.set(false);
 			break;
 		};
 		let Some(effect) = weak.upgrade() else {
 			continue;
 		};
 
-		passes += 1;
+		total_runs += 1;
 
-		if passes > MAX_FLUSH_PASSES {
-			PENDING_IMMEDIATE.with_borrow_mut(VecDeque::clear);
-			PENDING_EFFECTS.with_borrow_mut(VecDeque::clear);
-			report_cycle(&trace, "infinite reactive effect loop");
-		}
+		if total_runs > MAX_FLUSH_PASSES {
+			let node_id = effect.node_id();
+			let counts = per_node_runs.get_or_insert_with(std::collections::HashMap::new);
+			let node_runs = counts.entry(node_id).or_insert(0);
+			*node_runs += 1;
 
-		if passes > MAX_FLUSH_PASSES.saturating_sub(16) {
-			trace.push(CycleStep {
-				node: effect.node_id(),
-				kind: effect.node_kind(),
-				defined_at: effect.defined_at().map(SourceSite::from_location),
-			});
+			if *node_runs > MAX_FLUSH_PASSES.saturating_sub(16) {
+				trace.push(CycleStep {
+					node: node_id,
+					kind: effect.node_kind(),
+					defined_at: effect.defined_at().map(SourceSite::from_location),
+				});
+			}
+
+			if *node_runs > MAX_FLUSH_PASSES {
+				PENDING_IMMEDIATE.with_borrow_mut(VecDeque::clear);
+				PENDING_EFFECTS.with_borrow_mut(VecDeque::clear);
+				HAS_PENDING.set(false);
+				report_cycle(&trace, "infinite reactive effect loop");
+			}
 		}
 
 		let tx = CURRENT_TX.get();
@@ -464,6 +510,8 @@ fn report_cycle(steps: &[CycleStep], label: &'static str) -> ! {
 /// every signal and memo type.
 pub(crate) fn track_source(source: &dyn Source, any_source: &dyn Fn() -> AnySource) {
 	if let Some(subscriber) = current_observer() {
+		let needs_subscribe = subscriber.track_source_edge(any_source());
+
 		if observer::has_observer() {
 			let src_id = source.node_id();
 			if let Some(sub_id) = subscriber.node_id() {
@@ -471,8 +519,9 @@ pub(crate) fn track_source(source: &dyn Source, any_source: &dyn Fn() -> AnySour
 			}
 		}
 
-		source.add_subscriber(subscriber.clone());
-		subscriber.add_source(any_source());
+		if needs_subscribe {
+			source.add_subscriber(subscriber);
+		}
 	} else {
 		let _ = (source, any_source);
 	}
@@ -515,19 +564,208 @@ impl Timer {
 	}
 }
 
+/// Compact inline-first list storing up to four items without heap allocation.
+///
+/// Signals, memos, effects, and store trigger snapshots almost always carry
+/// zero to four edges; keeping them inline avoids heap churn on every write
+/// and recomputation while spilling seamlessly to `Vec` for larger fan-outs.
+#[allow(variant_size_differences)]
+pub(crate) enum SmallList<T> {
+	Inline { items: [Option<T>; 4], len: u8 },
+	Heap(Vec<T>),
+}
+
+impl<T> Default for SmallList<T> {
+	#[inline]
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl<T: Clone> Clone for SmallList<T> {
+	fn clone(&self) -> Self {
+		match self {
+			Self::Inline { items, len } => {
+				let mut cloned = [const { None }; 4];
+				let count = usize::from(*len);
+				cloned[..count].clone_from_slice(&items[..count]);
+				Self::Inline {
+					items: cloned,
+					len: *len,
+				}
+			}
+			Self::Heap(vec) => Self::Heap(vec.clone()),
+		}
+	}
+}
+
+impl<T> SmallList<T> {
+	#[inline]
+	pub(crate) const fn new() -> Self {
+		Self::Inline {
+			items: [const { None }; 4],
+			len: 0,
+		}
+	}
+
+	#[inline]
+	pub(crate) const fn is_empty(&self) -> bool {
+		match self {
+			Self::Inline { len, .. } => *len == 0,
+			Self::Heap(vec) => vec.is_empty(),
+		}
+	}
+
+	#[inline]
+	pub(crate) fn len(&self) -> usize {
+		match self {
+			Self::Inline { len, .. } => usize::from(*len),
+			Self::Heap(vec) => vec.len(),
+		}
+	}
+
+	pub(crate) fn push(&mut self, value: T) {
+		match self {
+			Self::Inline { items, len } => {
+				let index = usize::from(*len);
+				if index < items.len() {
+					items[index] = Some(value);
+					*len += 1;
+				} else {
+					let mut vec = Vec::with_capacity(8);
+					for slot in items.iter_mut() {
+						if let Some(existing) = slot.take() {
+							vec.push(existing);
+						}
+					}
+					vec.push(value);
+					*self = Self::Heap(vec);
+				}
+			}
+			Self::Heap(vec) => vec.push(value),
+		}
+	}
+
+	pub(crate) fn any(&self, mut pred: impl FnMut(&T) -> bool) -> bool {
+		match self {
+			Self::Inline { items, len } => {
+				items[..usize::from(*len)].iter().flatten().any(&mut pred)
+			}
+			Self::Heap(vec) => vec.iter().any(pred),
+		}
+	}
+
+	pub(crate) fn for_each(&self, mut fun: impl FnMut(&T)) {
+		match self {
+			Self::Inline { items, len } => {
+				for item in items[..usize::from(*len)].iter().flatten() {
+					fun(item);
+				}
+			}
+			Self::Heap(vec) => {
+				for item in vec {
+					fun(item);
+				}
+			}
+		}
+	}
+
+	pub(crate) fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+		match self {
+			Self::Inline { items, len } => {
+				let old_len = usize::from(*len);
+				let mut write = 0;
+				for read in 0..old_len {
+					let keep_item = items[read].as_ref().is_some_and(&mut keep);
+					if keep_item {
+						if write != read {
+							items[write] = items[read].take();
+						}
+						write += 1;
+					} else {
+						items[read] = None;
+					}
+				}
+				*len = write as u8;
+			}
+			Self::Heap(vec) => vec.retain(keep),
+		}
+	}
+
+	pub(crate) fn clear(&mut self) {
+		match self {
+			Self::Inline { items, len } => {
+				for slot in &mut items[..usize::from(*len)] {
+					*slot = None;
+				}
+				*len = 0;
+			}
+			Self::Heap(vec) => vec.clear(),
+		}
+	}
+}
+
+pub(crate) enum SmallListIntoIter<T> {
+	Inline {
+		items: [Option<T>; 4],
+		index: u8,
+		len: u8,
+	},
+	Heap(std::vec::IntoIter<T>),
+}
+
+impl<T> Iterator for SmallListIntoIter<T> {
+	type Item = T;
+
+	#[inline]
+	fn next(&mut self) -> Option<Self::Item> {
+		match self {
+			Self::Inline { items, index, len } => {
+				while *index < *len {
+					let current = usize::from(*index);
+					*index += 1;
+					if let Some(item) = items[current].take() {
+						return Some(item);
+					}
+				}
+				None
+			}
+			Self::Heap(iter) => iter.next(),
+		}
+	}
+}
+
+impl<T> IntoIterator for SmallList<T> {
+	type Item = T;
+	type IntoIter = SmallListIntoIter<T>;
+
+	#[inline]
+	fn into_iter(self) -> Self::IntoIter {
+		match self {
+			Self::Inline { items, len } => SmallListIntoIter::Inline {
+				items,
+				index: 0,
+				len,
+			},
+			Self::Heap(vec) => SmallListIntoIter::Heap(vec.into_iter()),
+		}
+	}
+}
+
 /// Shared subscriber list helper used by signals, triggers, and memos.
 #[derive(Default)]
 pub(crate) struct SubscriberSet {
-	subscribers: Vec<AnySubscriber>,
+	subscribers: SmallList<AnySubscriber>,
 }
 
 impl SubscriberSet {
+	#[inline]
+	pub(crate) const fn is_empty(&self) -> bool {
+		self.subscribers.is_empty()
+	}
+
 	pub(crate) fn add(&mut self, subscriber: AnySubscriber) {
-		if !self
-			.subscribers
-			.iter()
-			.any(|existing| existing == &subscriber)
-		{
+		if !self.subscribers.any(|existing| existing == &subscriber) {
 			self.subscribers.push(subscriber);
 		}
 	}
@@ -546,18 +784,22 @@ impl SubscriberSet {
 
 	pub(crate) fn clear(&mut self, source_id: NodeId) {
 		if observer::has_observer() {
-			for sub in &self.subscribers {
+			self.subscribers.for_each(|sub| {
 				if let Some(sub_id) = sub.node_id() {
 					observer::emit_unsubscribed(source_id, sub_id);
 				}
-			}
+			});
 		}
 
 		self.subscribers.clear();
 	}
 
-	/// Clones live subscribers and prunes dropped weak references.
-	pub(crate) fn snapshot_live(&mut self) -> Vec<AnySubscriber> {
+	/// Clones live subscribers and prunes dropped weak references without heap
+	/// allocation for up to four subscribers.
+	pub(crate) fn snapshot_live(&mut self) -> SmallList<AnySubscriber> {
+		if self.subscribers.is_empty() {
+			return SmallList::new();
+		}
 		self.subscribers.retain(|sub| sub.1.strong_count() > 0);
 		self.subscribers.clone()
 	}

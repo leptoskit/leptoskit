@@ -5,6 +5,8 @@ use std::marker::PhantomData;
 use std::panic::Location;
 use std::sync::Arc;
 use std::sync::Weak;
+use std::sync::atomic::AtomicU8;
+use std::sync::atomic::Ordering;
 
 use crate::flight_recorder;
 use crate::flight_recorder::FlightEventKind;
@@ -12,6 +14,7 @@ use crate::graph;
 use crate::graph::AnySource;
 use crate::graph::AnySubscriber;
 use crate::graph::ReactiveNode;
+use crate::graph::SmallList;
 use crate::graph::Source;
 use crate::graph::Subscriber;
 use crate::graph::SubscriberSet;
@@ -41,23 +44,28 @@ use crate::traits::With;
 use crate::traits::WithUntracked;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 enum MemoState {
-	Clean,
-	Check,
-	Dirty,
+	Clean = 0,
+	Check = 1,
+	Dirty = 2,
 }
 
 type ComputeFn<T> = dyn Fn(Option<&T>) -> T + Send + Sync;
 
 struct MemoMeta {
 	state: MemoState,
-	sources: Vec<AnySource>,
+	sources: SmallList<AnySource>,
+	/// Sources kept from the previous run while recomputing so steady-state
+	/// dependencies skip both `remove_subscriber` and `add_subscriber`.
+	prev_sources: SmallList<AnySource>,
 	subscribers: SubscriberSet,
 }
 
 pub(crate) struct MemoInner<T> {
 	id: NodeId,
 	defined_at: Option<&'static Location<'static>>,
+	state_atomic: AtomicU8,
 	value: RwLock<Option<T>>,
 	compute: Box<ComputeFn<T>>,
 	meta: Mutex<MemoMeta>,
@@ -78,11 +86,13 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 			Self {
 				id,
 				defined_at,
+				state_atomic: AtomicU8::new(MemoState::Dirty as u8),
 				value: RwLock::new(None),
 				compute: Box::new(compute),
 				meta: Mutex::new(MemoMeta {
 					state: MemoState::Dirty,
-					sources: Vec::new(),
+					sources: SmallList::new(),
+					prev_sources: SmallList::new(),
 					subscribers: SubscriberSet::default(),
 				}),
 				self_sub,
@@ -90,13 +100,28 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 		})
 	}
 
+	#[inline]
+	fn set_state(&self, meta: &mut MemoMeta, state: MemoState) {
+		meta.state = state;
+		self.state_atomic.store(state as u8, Ordering::Release);
+	}
+
 	fn detach_sources(&self) {
-		let old_sources = {
+		let (old_sources, prev_sources) = {
 			let mut meta = self.meta.lock();
-			std::mem::take(&mut meta.sources)
+			if meta.sources.is_empty() && meta.prev_sources.is_empty() {
+				return;
+			}
+			(
+				std::mem::take(&mut meta.sources),
+				std::mem::take(&mut meta.prev_sources),
+			)
 		};
 
 		for source in old_sources {
+			source.remove_subscriber(&self.self_sub);
+		}
+		for source in prev_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
 	}
@@ -104,10 +129,16 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 	fn recompute(&self) -> bool {
 		let _eval_guard = graph::enter_eval(self.id, NodeKind::Memo, self.defined_at);
 		let tx = graph::current_tx();
-		observer::emit_run_started(self.id, tx);
-		let timer = Timer::start();
+		let observing = observer::has_observer();
+		let timer = observing.then(|| {
+			observer::emit_run_started(self.id, tx);
+			Timer::start()
+		});
 
-		self.detach_sources();
+		{
+			let mut meta = self.meta.lock();
+			meta.prev_sources = std::mem::take(&mut meta.sources);
+		}
 
 		let next = self.self_sub.with_observer(|| {
 			let prev = self.value.read_recursive();
@@ -124,22 +155,36 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 			changed
 		};
 
-		let subs = {
+		let (subs, stale_sources) = {
 			let mut meta = self.meta.lock();
-			meta.state = MemoState::Clean;
-			if changed {
+			self.set_state(&mut meta, MemoState::Clean);
+			let prev = std::mem::take(&mut meta.prev_sources);
+			let mut stale = SmallList::new();
+			for old in prev {
+				if !meta.sources.any(|active| active == &old) {
+					stale.push(old);
+				}
+			}
+			let subs = if changed {
 				meta.subscribers.snapshot_live()
 			} else {
-				Vec::new()
-			}
+				SmallList::new()
+			};
+			(subs, stale)
 		};
+
+		for stale in stale_sources {
+			stale.remove_subscriber(&self.self_sub);
+		}
 
 		for sub in subs {
 			sub.mark_dirty();
 		}
 
-		let elapsed = timer.elapsed_ns();
-		observer::emit_run_finished(self.id, tx, changed, elapsed);
+		if let Some(timer) = timer {
+			observer::emit_run_finished(self.id, tx, changed, timer.elapsed_ns());
+		}
+
 		flight_recorder::record(
 			FlightEventKind::MemoRun,
 			tx,
@@ -171,7 +216,7 @@ impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
 				return;
 			}
 
-			meta.state = MemoState::Dirty;
+			self.set_state(&mut meta, MemoState::Dirty);
 			meta.subscribers.snapshot_live()
 		};
 
@@ -187,7 +232,7 @@ impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
 				return;
 			}
 
-			meta.state = MemoState::Check;
+			self.set_state(&mut meta, MemoState::Check);
 			meta.subscribers.snapshot_live()
 		};
 
@@ -205,29 +250,41 @@ impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
 	}
 
 	fn update_if_necessary(&self) -> bool {
-		let (state, sources) = {
+		if self.state_atomic.load(Ordering::Acquire) == MemoState::Clean as u8 {
+			return false;
+		}
+
+		let sources = {
 			let meta = self.meta.lock();
-			(meta.state, meta.sources.clone())
+			match meta.state {
+				MemoState::Clean => return false,
+				MemoState::Dirty => {
+					drop(meta);
+					return self.recompute();
+				}
+				MemoState::Check => meta.sources.clone(),
+			}
 		};
 
-		match state {
-			MemoState::Clean => false,
-			MemoState::Check => {
-				let mut any_changed = false;
-				for source in sources {
-					if source.update_if_necessary() {
-						any_changed = true;
-						break;
-					}
-				}
-				if any_changed {
-					self.recompute()
-				} else {
-					self.meta.lock().state = MemoState::Clean;
-					false
-				}
+		let mut any_changed = false;
+		for source in sources {
+			if source.update_if_necessary() {
+				any_changed = true;
+				break;
 			}
-			MemoState::Dirty => self.recompute(),
+		}
+
+		if any_changed {
+			self.recompute()
+		} else {
+			let mut meta = self.meta.lock();
+			if meta.state == MemoState::Dirty {
+				drop(meta);
+				self.recompute()
+			} else {
+				self.set_state(&mut meta, MemoState::Clean);
+				false
+			}
 		}
 	}
 }
@@ -250,9 +307,21 @@ impl<T: PartialEq + Send + Sync + 'static> Subscriber for MemoInner<T> {
 	fn add_source(&self, source: AnySource) {
 		let mut meta = self.meta.lock();
 
-		if !meta.sources.iter().any(|existing| existing == &source) {
+		if !meta.sources.any(|existing| existing == &source) {
 			meta.sources.push(source);
 		}
+	}
+
+	fn track_source_edge(&self, source: AnySource) -> bool {
+		let mut meta = self.meta.lock();
+
+		if meta.sources.any(|existing| existing == &source) {
+			return false;
+		}
+
+		let already_subscribed = meta.prev_sources.any(|prev| prev == &source);
+		meta.sources.push(source);
+		!already_subscribed
 	}
 
 	fn clear_sources(&self, _subscriber: &AnySubscriber) {
