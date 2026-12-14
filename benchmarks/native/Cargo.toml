@@ -23,6 +23,7 @@ js = ["dep:rquickjs"]
 
 [dependencies]
 leptoskit_native = { workspace = true, features = ["serde"] }
+leptoskit_reactive = { workspace = true }
 leptoskit_wasm = { workspace = true }
 leptoskit_yoga = { workspace = true, features = ["serde"] }
 rquickjs = { workspace = true, optional = true }

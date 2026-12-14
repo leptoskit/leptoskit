@@ -32,6 +32,12 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) -> Result<
 		return Ok(());
 	};
 
+	report.bytes(
+		"wasm.guest-wasm-bytes",
+		bytes.len(),
+		"handwritten abi guest wasm size, raw",
+	);
+
 	let instantiate = sample(
 		config,
 		|| (),

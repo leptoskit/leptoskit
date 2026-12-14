@@ -22,6 +22,7 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { brotliCompressSync } from "node:zlib";
 
 import { launchBrowser, type Page } from "./cdp.ts";
 import {
@@ -370,6 +371,7 @@ async function measure(sides: Side[], runs: number): Promise<void> {
 	}
 
 	for (const [index, side] of sides.entries()) {
+		recordArtifactSizes(side.dist, collected[index].metrics);
 		const run: BenchmarkRun = {
 			...aggregate({
 				subject: side.subject,
@@ -386,6 +388,44 @@ async function measure(sides: Side[], runs: number): Promise<void> {
 		await Deno.writeTextFile(side.out, JSON.stringify(run, null, "\t") + "\n");
 		log(`wrote ${side.out}`);
 	}
+}
+
+/** Records exact raw and brotli sizes of the built wasm and JS glue artifacts. */
+function recordArtifactSizes(dist: string, metrics: Metrics): void {
+	const wasmBytes = Deno.readFileSync(`${dist}/pkg/${PACKAGE}_bg.wasm`);
+	const jsBytes = Deno.readFileSync(`${dist}/pkg/${PACKAGE}.js`);
+	metric(
+		metrics,
+		"web.wasm.raw",
+		"bytes",
+		"bytes",
+		"web screen wasm, raw",
+		wasmBytes.byteLength,
+	);
+	metric(
+		metrics,
+		"web.wasm.brotli",
+		"bytes",
+		"bytes",
+		"web screen wasm, brotli",
+		brotliCompressSync(wasmBytes).byteLength,
+	);
+	metric(
+		metrics,
+		"web.js.raw",
+		"bytes",
+		"bytes",
+		"web screen js glue, raw",
+		jsBytes.byteLength,
+	);
+	metric(
+		metrics,
+		"web.js.brotli",
+		"bytes",
+		"bytes",
+		"web screen js glue, brotli",
+		brotliCompressSync(jsBytes).byteLength,
+	);
 }
 
 async function main(): Promise<void> {

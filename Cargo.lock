@@ -5767,6 +5767,7 @@ name = "leptoskit_bench"
 version = "0.5.1"
 dependencies = [
  "leptoskit_native",
+ "leptoskit_reactive",
  "leptoskit_wasm",
  "leptoskit_yoga",
  "rquickjs",
