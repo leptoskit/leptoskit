@@ -26,16 +26,16 @@ use leptoskit_bridge::Event;
 use leptoskit_bridge::MethodId;
 use leptoskit_bridge::PluginId;
 
-#[cfg(feature = "app-core")]
+#[cfg(feature = "app-base")]
 pub mod app;
-#[cfg(feature = "app-core")]
+#[cfg(feature = "app-base")]
 pub mod development;
-#[cfg(feature = "app-core")]
+#[cfg(feature = "app-base")]
 pub mod devtools;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene3d;
 
-#[cfg(feature = "app-core")]
+#[cfg(feature = "app-base")]
 pub mod updates;
 
 /// A Rust-owned byte buffer, released exactly once with [`lk_buffer_release`].

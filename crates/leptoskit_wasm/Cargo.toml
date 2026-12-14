@@ -25,8 +25,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true, optional = true }
 thiserror = { workspace = true }
-wasmi = { workspace = true }
-wasmi_core = { workspace = true }
+wasmi = { workspace = true, optional = true }
+wasmi_core = { workspace = true, optional = true }
 wasmtime = { workspace = true, optional = true, features = ["runtime", "std"] }
 xxhash-rust = { workspace = true, optional = true }
 
@@ -45,7 +45,12 @@ uuid = { workspace = true }
 wasmi = { workspace = true, features = ["wat"] }
 
 [features]
-default = ["detailed-errors", "wat"]
+default = ["interpreted", "detailed-errors", "wat"]
+# Runs WebAssembly modules on the `wasmi` pure interpreter (needed on iOS and
+# when CodePush OTA Wasm updates are enabled). Hosts that ship only precompiled
+# Wasmtime AOT machine code can disable this feature and enable `compiled`
+# alone to drop `wasmi` from the binary.
+interpreted = ["dep:wasmi", "dep:wasmi_core"]
 # Reports the JSON field path (such as `style.flex_grow`) via
 # `serde_path_to_error` when a guest sends malformed props. Release hosts can
 # disable default features to omit the extra deserializer pass.
@@ -53,12 +58,12 @@ detailed-errors = ["dep:serde_path_to_error"]
 # Accepts WebAssembly text format (`.wat`) modules in `WasmHost::new` and
 # `WasmHost::headless`. Release hosts that only load binary `.wasm` modules can
 # disable default features to omit `wasmi/wat` and `wast`.
-wat = ["wasmi/wat"]
+wat = ["interpreted", "wasmi/wat"]
 devtools = ["leptoskit_native/devtools", "dep:leptoskit_devtools_protocol"]
 rive = ["leptoskit_native/rive"]
 # Runs a guest compiled to machine code when the app was built
 # (`WasmHost::from_precompiled`) on Wasmtime's runtime. Interpreting stays
-# available for code push and for platforms without executable memory.
+# available when `interpreted` is also enabled.
 compiled = ["dep:wasmtime", "dep:xxhash-rust"]
 # Compiles guests for `compiled` (`precompile`), for build tools rather than
 # apps: it adds Wasmtime's compiler for every target, and reads the wasm text

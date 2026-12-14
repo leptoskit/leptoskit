@@ -9,7 +9,7 @@
 //! This is the piece that makes code push work like React Native's: the app
 //! shipped through the store is a thin native shell, and the *interface* is a
 //! wasm module fetched over the air. The host runs that module in
-//! [`wasmi`] — a pure interpreter that needs no JIT compilation — and drives a
+//! `wasmi` — a pure interpreter that needs no JIT compilation — and drives a
 //! [`NativeSurface`] through a versioned ABI.
 //!
 //! With the `compiled` feature, a host can instead run the guest the app

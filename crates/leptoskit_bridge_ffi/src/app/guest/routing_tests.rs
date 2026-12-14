@@ -82,10 +82,10 @@ impl Plugin for Echo {
 	}
 }
 
-#[cfg(feature = "async-host")]
+#[cfg(feature = "async-runtime")]
 struct AsyncEcho;
 
-#[cfg(feature = "async-host")]
+#[cfg(feature = "async-runtime")]
 impl leptoskit_bridge::async_host::AsyncPlugin for AsyncEcho {
 	fn name(&self) -> &'static str {
 		"async"
@@ -125,7 +125,7 @@ fn app() -> App {
 	app.install(Box::new(Echo("inline"))).unwrap();
 	app.install_worker(Box::new(Echo("worker"))).unwrap();
 	app.install_main(Box::new(Echo("main"))).unwrap();
-	#[cfg(feature = "async-host")]
+	#[cfg(feature = "async-runtime")]
 	app.install_async(Arc::new(AsyncEcho)).unwrap();
 	app.with_host(|host| {
 		let id = host
@@ -233,7 +233,7 @@ fn every_plugin_but_the_platforms_is_a_rust_plugin() {
 		"inline",
 		"worker",
 		"main",
-		#[cfg(feature = "async-host")]
+		#[cfg(feature = "async-runtime")]
 		"async",
 		PLATFORM,
 	];

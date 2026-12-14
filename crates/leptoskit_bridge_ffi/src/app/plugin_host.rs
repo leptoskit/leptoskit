@@ -48,7 +48,7 @@ type Job = Box<dyn FnOnce() + Send>;
 pub struct PluginHost {
 	plugins: BTreeMap<u32, Box<dyn Plugin>>,
 	workers: BTreeMap<u32, Arc<Mutex<Box<dyn Plugin + Send>>>>,
-	#[cfg(feature = "async-host")]
+	#[cfg(feature = "async-runtime")]
 	async_host: super::AsyncHost,
 	pool: Option<WorkerPool>,
 	running: BTreeMap<u64, Running>,
@@ -66,7 +66,7 @@ pub struct PluginHost {
 /// How to stop a call that left the runner's thread.
 enum Running {
 	Worker(Arc<AtomicBool>),
-	#[cfg(feature = "async-host")]
+	#[cfg(feature = "async-runtime")]
 	Async(leptoskit_bridge::async_host::CancellationToken),
 }
 
@@ -74,7 +74,7 @@ impl Running {
 	fn cancel(&self) {
 		match self {
 			Self::Worker(cancelled) => cancelled.store(true, Ordering::Release),
-			#[cfg(feature = "async-host")]
+			#[cfg(feature = "async-runtime")]
 			Self::Async(token) => token.cancel(),
 		}
 	}
@@ -96,7 +96,7 @@ impl PluginHost {
 		Self {
 			plugins: BTreeMap::new(),
 			workers: BTreeMap::new(),
-			#[cfg(feature = "async-host")]
+			#[cfg(feature = "async-runtime")]
 			async_host: super::AsyncHost::default(),
 			pool: None,
 			running: BTreeMap::new(),
@@ -157,7 +157,7 @@ impl PluginHost {
 	/// # Errors
 	/// The bridge's error when the name is taken, or
 	/// [`Error::TooLarge`] when a method's reply limit is over the host's.
-	#[cfg(feature = "async-host")]
+	#[cfg(feature = "async-runtime")]
 	pub fn install_async<B: NativeBackend>(
 		&mut self,
 		host: &mut WasmHost<B>,
@@ -242,7 +242,7 @@ impl PluginHost {
 		self.workers.clear();
 		self.frames = None;
 		self.frame_waiters.clear();
-		#[cfg(feature = "async-host")]
+		#[cfg(feature = "async-runtime")]
 		{
 			self.async_host = super::AsyncHost::default();
 		}
@@ -405,7 +405,7 @@ impl PluginHost {
 			};
 		}
 
-		#[cfg(feature = "async-host")]
+		#[cfg(feature = "async-runtime")]
 		if let Some(job) = self.async_host.job(
 			host.plugins(),
 			request.id,

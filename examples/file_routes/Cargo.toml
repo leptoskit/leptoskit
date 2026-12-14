@@ -54,7 +54,7 @@ linux = ["native", "leptoskit/linux"]
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 leptoskit_native = { path = "../../crates/leptoskit_native" }
 leptoskit_testing = { workspace = true }
-leptoskit_wasm = { workspace = true }
+leptoskit_wasm = { workspace = true, features = ["interpreted"] }
 leptoskit_yoga = { path = "../../crates/leptoskit_yoga" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

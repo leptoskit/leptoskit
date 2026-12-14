@@ -100,6 +100,7 @@ fn a_guest_compiled_for_another_target_is_refused() {
 	assert!(matches!(loaded, Err(WasmError::Compile(_))));
 }
 
+#[cfg(feature = "interpreted")]
 #[test]
 fn an_interpreted_host_says_so() {
 	let host = WasmHost::headless(GUEST.as_bytes()).expect("interpret");
@@ -110,6 +111,21 @@ fn an_interpreted_host_says_so() {
 			Engine::Interpreted
 		};
 	assert_eq!(host.engine(), expected);
+}
+
+#[cfg(not(feature = "interpreted"))]
+#[test]
+fn compiled_only_rejects_raw_wasm_without_interpreter() {
+	if std::env::var_os("LEPTOSKIT_WASM_ENGINE").is_some_and(|engine| engine == "compiled") {
+		return;
+	}
+	let Err(err) = WasmHost::headless(GUEST.as_bytes()) else {
+		panic!("raw wasm must fail when `interpreted` feature is disabled");
+	};
+	assert!(
+		matches!(err, WasmError::Compile(ref msg) if msg.contains("interpreted")),
+		"expected clear error mentioning `interpreted`, got: {err:?}"
+	);
 }
 
 #[test]
@@ -127,6 +143,7 @@ fn a_packaged_guest_runs_its_machine_code() {
 	assert_eq!(host.engine(), Engine::Compiled);
 }
 
+#[cfg(feature = "interpreted")]
 #[test]
 fn a_package_from_another_guest_is_skipped() {
 	// Code push replaced the guest the app shipped: the machine code packaged

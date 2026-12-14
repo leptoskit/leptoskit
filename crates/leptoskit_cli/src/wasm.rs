@@ -769,10 +769,17 @@ static UNREADABLE_BINARYEN_WARNED: std::sync::atomic::AtomicBool =
 /// Fails when `wasm-opt` does not run, or reports a release older than
 /// [`BINARYEN_MIN_VERSION`].
 pub fn ensure_supported_binaryen() -> Result<()> {
+	let _ = ensure_supported_binaryen_version()?;
+	Ok(())
+}
+
+/// Validates binaryen like [`ensure_supported_binaryen`] and returns the raw
+/// `wasm-opt --version` line for cache fingerprinting.
+fn ensure_supported_binaryen_version() -> Result<String> {
 	let line = wasm_opt_version()?;
 
 	match Binaryen::detect(&line) {
-		Binaryen::Supported(_) => Ok(()),
+		Binaryen::Supported(_) => Ok(line),
 		Binaryen::TooOld(release) => Err(anyhow::anyhow!(unsupported_binaryen_message(release))),
 		Binaryen::Unreadable => {
 			if !UNREADABLE_BINARYEN_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -783,7 +790,7 @@ pub fn ensure_supported_binaryen() -> Result<()> {
 				));
 			}
 
-			Ok(())
+			Ok(line)
 		}
 	}
 }
@@ -1031,6 +1038,16 @@ pub fn strip_guest_metadata_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
 	Ok(out)
 }
 
+/// Flags passed to `wasm-opt` when optimizing a native guest Wasm module.
+const GUEST_WASM_OPT_FLAGS: [&str; 6] = [
+	"-O3",
+	"--one-caller-inline-max-function-size",
+	"0",
+	"--strip-debug",
+	"--strip-producers",
+	"--low-memory-unused",
+];
+
 /// Optimizes a wasm guest in place: strips dead browser `wasm-bindgen`
 /// metadata/exports, then runs `wasm-opt -O3` with `--strip-debug` and
 /// `--strip-producers`.
@@ -1048,15 +1065,15 @@ pub fn strip_guest_metadata_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
 /// Fails before running `wasm-opt` when the installed binaryen is missing or
 /// older than [`BINARYEN_MIN_VERSION`]; see [`ensure_supported_binaryen`].
 pub fn optimize_guest(wasm_path: &Path) -> Result<()> {
-	ensure_supported_binaryen()?;
+	let _ = ensure_supported_binaryen_version()?;
+	run_optimize_guest(wasm_path)
+}
+
+fn run_optimize_guest(wasm_path: &Path) -> Result<()> {
 	strip_guest_metadata(wasm_path)?;
 	let status = Command::new("wasm-opt")
-		.arg("-O3")
-		.args(["--one-caller-inline-max-function-size", "0"])
+		.args(GUEST_WASM_OPT_FLAGS)
 		.args(WASM_OPT_FEATURES)
-		.arg("--strip-debug")
-		.arg("--strip-producers")
-		.arg("--low-memory-unused")
 		.arg(wasm_path)
 		.arg("-o")
 		.arg(wasm_path)
@@ -1064,6 +1081,55 @@ pub fn optimize_guest(wasm_path: &Path) -> Result<()> {
 		.context("could not run wasm-opt; is binaryen installed?")?;
 	anyhow::ensure!(status.success(), "wasm-opt failed");
 	Ok(())
+}
+
+/// Content-addressed cached version of [`optimize_guest`].
+///
+/// Keyed by the unoptimized module bytes, the `wasm-opt --version` line, and
+/// the guest optimization flags under
+/// `<target_dir>/leptoskit/cache/guest-opt/<digest>.wasm`.
+///
+/// Returns `Ok(true)` when a cached module was copied into `wasm_path` without
+/// invoking `wasm-opt`, and `Ok(false)` when `wasm-opt` ran and stored the
+/// result.
+///
+/// # Errors
+///
+/// Fails when binaryen is missing or unsupported, when `wasm-opt` fails, or
+/// when reading/writing the module or cache entry fails.
+pub fn optimize_guest_cached(wasm_path: &Path, target_dir: &Path) -> Result<bool> {
+	static CACHE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+	let version = ensure_supported_binaryen_version()?;
+	let digest = Fingerprint::new("guest-wasm-opt", &version)
+		.with_file("wasm", wasm_path)
+		.with_input("flags", GUEST_WASM_OPT_FLAGS.join(" "))
+		.with_input("features", WASM_OPT_FEATURES.join(" "))
+		.with_input("strip_guest_metadata", "v1")
+		.digest();
+	let cache_dir = target_dir.join("leptoskit").join("cache").join("guest-opt");
+	let cached = cache_dir.join(format!("{digest}.wasm"));
+
+	if let Ok(bytes) = std::fs::read(&cached)
+		&& bytes.starts_with(b"\0asm")
+	{
+		std::fs::write(wasm_path, &bytes)
+			.with_context(|| format!("could not write cached guest {}", wasm_path.display()))?;
+		return Ok(true);
+	}
+
+	run_optimize_guest(wasm_path)?;
+
+	std::fs::create_dir_all(&cache_dir)
+		.with_context(|| format!("could not create {}", cache_dir.display()))?;
+	let seq = CACHE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	let partial = cached.with_extension(format!("{}.{seq}.partial", std::process::id()));
+	std::fs::copy(wasm_path, &partial)
+		.with_context(|| format!("could not stage cached guest {}", partial.display()))?;
+	std::fs::rename(&partial, &cached)
+		.with_context(|| format!("could not store cached guest {}", cached.display()))?;
+
+	Ok(false)
 }
 
 /// The SHA-256 of a file's bytes, hex encoded.
@@ -1634,6 +1700,48 @@ mod tests {
 		let optimized = std::fs::read(&module).unwrap();
 
 		assert_eq!(&optimized[..4], b"\0asm", "still a wasm module");
+		std::fs::remove_dir_all(root).unwrap();
+	}
+
+	#[test]
+	fn optimize_guest_cached_reuses_output_without_rerunning_wasm_opt() {
+		if wasm_opt_version().is_err() {
+			return;
+		}
+
+		let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+			"leptoskit-optimize-guest-cached-{}",
+			std::process::id()
+		));
+		let _ = std::fs::remove_dir_all(&root);
+		let target_dir = root.join("target");
+		std::fs::create_dir_all(&target_dir).unwrap();
+
+		let module = root.join("guest.wasm");
+		let original = *b"\0asm\x01\0\0\0";
+		std::fs::write(&module, original).unwrap();
+
+		let first_hit = optimize_guest_cached(&module, &target_dir).expect("first wasm-opt");
+		assert!(!first_hit, "first run must miss cache and invoke wasm-opt");
+		assert_eq!(&std::fs::read(&module).unwrap()[..4], b"\0asm");
+
+		let cache_dir = target_dir.join("leptoskit").join("cache").join("guest-opt");
+		let entries: Vec<_> = std::fs::read_dir(&cache_dir)
+			.unwrap()
+			.map(|entry| entry.unwrap().path())
+			.collect();
+		assert_eq!(entries.len(), 1, "expected one cached guest artifact");
+
+		// Overwrite the cache entry with a distinct valid wasm module so the
+		// second call proves it copied from cache rather than re-running wasm-opt.
+		let sentinel = b"\0asm\x01\0\0\0\x00\x05\x04note";
+		std::fs::write(&entries[0], sentinel).unwrap();
+		std::fs::write(&module, original).unwrap();
+
+		let second_hit = optimize_guest_cached(&module, &target_dir).expect("cached hit");
+		assert!(second_hit, "second run with identical input must hit cache");
+		assert_eq!(std::fs::read(&module).unwrap(), sentinel);
+
 		std::fs::remove_dir_all(root).unwrap();
 	}
 
