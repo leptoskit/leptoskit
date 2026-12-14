@@ -51,8 +51,25 @@ impl Reader<'_> {
 		u32::from_le_bytes(self.take(4).try_into().unwrap())
 	}
 
+	fn i32(&mut self) -> i32 {
+		i32::from_le_bytes(self.take(4).try_into().unwrap())
+	}
+
+	fn u64(&mut self) -> u64 {
+		u64::from_le_bytes(self.take(8).try_into().unwrap())
+	}
+
 	fn f32(&mut self) -> f32 {
 		f32::from_le_bytes(self.take(4).try_into().unwrap())
+	}
+
+	fn f64(&mut self) -> f64 {
+		f64::from_le_bytes(self.take(8).try_into().unwrap())
+	}
+
+	fn str8(&mut self) -> String {
+		let len = usize::from(self.u8());
+		String::from_utf8(self.take(len).to_vec()).unwrap()
 	}
 
 	fn string(&mut self) -> String {
@@ -295,6 +312,28 @@ impl Reader<'_> {
 			props.insert("spans".into(), self.spans());
 		}
 
+		if has(27) {
+			props.insert("id".into(), self.string().into());
+		}
+
+		if has(28) {
+			let mut offset = Map::new();
+			offset.insert("x".into(), self.f32().into());
+			offset.insert("y".into(), self.f32().into());
+			if self.u8() != 0 {
+				offset.insert("animated".into(), true.into());
+			}
+			props.insert("scroll_offset".into(), Value::Object(offset));
+		}
+
+		if has(29) {
+			props.insert("focused".into(), (self.u8() != 0).into());
+		}
+
+		if has(30) {
+			self.props_ext(props);
+		}
+
 		if has(31) {
 			let Value::Object(rest) = serde_json::from_str(&self.string()).unwrap() else {
 				panic!("the rest of the props is an object");
@@ -304,6 +343,183 @@ impl Reader<'_> {
 				assert!(props.insert(key, value).is_none(), "a property sent twice");
 			}
 		}
+	}
+
+	fn props_ext(&mut self, props: &mut Map<String, Value>) {
+		let ext = self.u32();
+		let has = |bit: u32| ext & (1 << bit) != 0;
+
+		if has(0) {
+			props.insert("focus_request".into(), self.u64().into());
+		}
+
+		if has(1) {
+			let mut overlay = Map::new();
+			overlay.insert("open".into(), (self.u8() != 0).into());
+			let flags = self.u8();
+			if flags & 1 != 0 {
+				overlay.insert("anchor".into(), self.string().into());
+			}
+			if flags & 2 != 0 {
+				let placement = [
+					"below_start",
+					"below",
+					"below_end",
+					"above_start",
+					"above",
+					"above_end",
+				][self.u8() as usize];
+				overlay.insert("placement".into(), placement.into());
+			}
+			if flags & 4 != 0 {
+				overlay.insert("initial_focus".into(), self.string().into());
+			}
+			props.insert("overlay".into(), Value::Object(overlay));
+		}
+
+		if has(2) {
+			let mut slider = Map::new();
+			slider.insert("min".into(), self.f64().into());
+			slider.insert("max".into(), self.f64().into());
+			slider.insert("value".into(), self.f64().into());
+			if self.u8() != 0 {
+				slider.insert("step".into(), self.f64().into());
+			}
+			props.insert("slider".into(), Value::Object(slider));
+		}
+
+		if has(3) {
+			let progress = match self.u8() {
+				0 => json!("indeterminate"),
+				1 => json!({ "determinate": self.f64() }),
+				tag => panic!("unknown progress {tag}"),
+			};
+			props.insert("progress".into(), progress);
+		}
+
+		if has(4) {
+			props.insert("read_only".into(), (self.u8() != 0).into());
+		}
+
+		if has(5) {
+			props.insert("max_length".into(), self.u32().into());
+		}
+
+		if has(6) {
+			props.insert("autocorrect".into(), (self.u8() != 0).into());
+		}
+
+		if has(7) {
+			props.insert("autocomplete".into(), self.string().into());
+		}
+
+		if has(8) {
+			let kb = [
+				"text",
+				"email",
+				"number",
+				"decimal",
+				"phone",
+				"url",
+				"search",
+				"date",
+				"time",
+				"date_time",
+			][self.u8() as usize];
+			props.insert("keyboard".into(), kb.into());
+		}
+
+		if has(9) {
+			let cap = ["none", "words", "sentences", "characters"][self.u8() as usize];
+			props.insert("capitalize".into(), cap.into());
+		}
+
+		if has(10) {
+			let label = ["done", "go", "next", "search", "send"][self.u8() as usize];
+			props.insert("submit_label".into(), label.into());
+		}
+
+		if has(11) {
+			props.insert("aria".into(), self.aria());
+		}
+	}
+
+	fn aria(&mut self) -> Value {
+		let mask = self.u32();
+		let has = |bit: u32| mask & (1 << bit) != 0;
+		let mut aria = Map::new();
+
+		if has(0) {
+			aria.insert("role".into(), self.str8().into());
+		}
+		if has(1) {
+			aria.insert("aria_level".into(), self.u32().into());
+		}
+		if has(2) {
+			aria.insert("aria_hidden".into(), (self.u8() != 0).into());
+		}
+		if has(3) {
+			let live = ["off", "polite", "assertive"][self.u8() as usize];
+			aria.insert("aria_live".into(), live.into());
+		}
+		if has(4) {
+			aria.insert("aria_live_text".into(), self.string().into());
+		}
+		if has(5) {
+			aria.insert("aria_expanded".into(), (self.u8() != 0).into());
+		}
+		if has(6) {
+			aria.insert("aria_selected".into(), (self.u8() != 0).into());
+		}
+		if has(7) {
+			let checked = ["false", "true", "mixed"][self.u8() as usize];
+			aria.insert("aria_checked".into(), checked.into());
+		}
+		if has(8) {
+			let pressed = ["false", "true", "mixed"][self.u8() as usize];
+			aria.insert("aria_pressed".into(), pressed.into());
+		}
+		if has(9) {
+			aria.insert("aria_busy".into(), (self.u8() != 0).into());
+		}
+		if has(10) {
+			let invalid = ["false", "true", "grammar", "spelling"][self.u8() as usize];
+			aria.insert("aria_invalid".into(), invalid.into());
+		}
+		if has(11) {
+			aria.insert("aria_required".into(), (self.u8() != 0).into());
+		}
+		if has(12) {
+			aria.insert("aria_read_only".into(), (self.u8() != 0).into());
+		}
+		if has(13) {
+			aria.insert("aria_modal".into(), (self.u8() != 0).into());
+		}
+		if has(14) {
+			let current =
+				["false", "true", "page", "step", "location", "date", "time"][self.u8() as usize];
+			aria.insert("aria_current".into(), current.into());
+		}
+		if has(15) {
+			aria.insert("aria_pos_in_set".into(), self.u32().into());
+		}
+		if has(16) {
+			aria.insert("aria_set_size".into(), self.u32().into());
+		}
+		if has(17) {
+			aria.insert("aria_description".into(), self.string().into());
+		}
+		if has(18) {
+			aria.insert("aria_role_description".into(), self.string().into());
+		}
+		if has(19) {
+			aria.insert("aria_value_text".into(), self.string().into());
+		}
+		if has(20) {
+			aria.insert("tab_index".into(), self.i32().into());
+		}
+
+		Value::Object(aria)
 	}
 
 	fn spans(&mut self) -> Value {
@@ -381,6 +597,10 @@ fn decode(bytes: &[u8]) -> Value {
 
 /// Every typed property, properties sent in the JSON form, and every kind of
 /// mutation.
+#[expect(
+	clippy::too_many_lines,
+	reason = "fixture populates every typed property and mutation kind in one sample"
+)]
 fn sample() -> (Option<usize>, Vec<Mutation>) {
 	let mut yoga = Yoga::new();
 	let ids: Vec<NodeId> = (0..5).map(|_| yoga.create_node()).collect();
@@ -464,9 +684,57 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 			id: ids[4],
 			kind: NativeKind::PasswordInput,
 			props: Box::new(NativeProps {
+				aria: Some(Box::new(leptoskit_native::aria::Aria {
+					role: Some(leptoskit_native::aria::Role::ListItem),
+					level: Some(2),
+					hidden: Some(false),
+					live: Some(leptoskit_native::aria::Live::Polite),
+					live_text: Some("Updated".into()),
+					expanded: Some(true),
+					selected: Some(true),
+					checked: Some(leptoskit_native::aria::Tristate::Mixed),
+					pressed: Some(leptoskit_native::aria::Tristate::True),
+					busy: Some(false),
+					invalid: Some(leptoskit_native::aria::Invalid::Spelling),
+					required: Some(true),
+					read_only: Some(false),
+					modal: Some(true),
+					current: Some(leptoskit_native::aria::Current::Page),
+					pos_in_set: Some(7),
+					set_size: Some(100),
+					description: Some("Password field".into()),
+					role_description: Some("item".into()),
+					value_text: Some("strong".into()),
+					tab_index: Some(0),
+					..leptoskit_native::aria::Aria::default()
+				})),
 				rare: leptoskit_native::RareProps {
 					placeholder: Some("Password".into()),
 					autocomplete: Some("new-password".into()),
+					focused: Some(true),
+					focus_request: Some(42),
+					read_only: Some(false),
+					max_length: Some(64),
+					autocorrect: Some(false),
+					keyboard: Some(leptoskit_native::Keyboard::Email),
+					capitalize: Some(leptoskit_native::Capitalize::Words),
+					submit_label: Some(leptoskit_native::SubmitLabel::Send),
+					slider: Some(
+						leptoskit_native::SliderState::new(0.0, 100.0, 25.0, Some(5.0)).unwrap(),
+					),
+					progress: Some(leptoskit_native::Progress::Determinate(
+						leptoskit_native::ProgressValue::new(0.75).unwrap(),
+					)),
+					overlay: Some(leptoskit_native::Overlay {
+						open: true,
+						anchor: Some("card-7".into()),
+						placement: leptoskit_native::Placement::AboveEnd,
+						initial_focus: Some("card-7".into()),
+					}),
+					extra: std::collections::BTreeMap::from([(
+						"focus_ring".into(),
+						leptoskit_native::PropValue::Str("drawn".into()),
+					)]),
 					..leptoskit_native::RareProps::default()
 				}
 				.into(),
@@ -515,6 +783,53 @@ fn the_binary_transaction_carries_exactly_what_the_json_one_does() {
 	let empty = encode(None, &[], usize::MAX).unwrap();
 	assert_eq!(empty.len(), 16, "the smallest transaction is its header");
 	assert_eq!(decode(&empty), json_transaction(None, &[]));
+}
+
+#[test]
+fn virtual_list_rows_with_id_aria_and_scroll_offset_avoid_rest_json() {
+	let mut yoga = Yoga::new();
+	let mut mutations = Vec::with_capacity(1_001);
+	mutations.push(Mutation::Create {
+		id: yoga.create_node(),
+		kind: NativeKind::ScrollView,
+		props: Box::new(NativeProps {
+			id: Some("feed".into()),
+			rare: leptoskit_native::RareProps {
+				scroll_offset: Some(ScrollOffset::new(0.0, 2_400.0)),
+				..leptoskit_native::RareProps::default()
+			}
+			.into(),
+			..NativeProps::default()
+		}),
+	});
+	for i in 0..1_000_u32 {
+		mutations.push(Mutation::Create {
+			id: yoga.create_node(),
+			kind: NativeKind::View,
+			props: Box::new(NativeProps {
+				id: Some(format!("row-{i}")),
+				aria: Some(Box::new(leptoskit_native::aria::Aria {
+					role: Some(leptoskit_native::aria::Role::ListItem),
+					pos_in_set: Some(i + 1),
+					set_size: Some(1_000),
+					..leptoskit_native::aria::Aria::default()
+				})),
+				..NativeProps::default()
+			}),
+		});
+	}
+
+	let bin = encode(Some(0), &mutations, usize::MAX).unwrap();
+	let json = serde_json::to_vec(&json_transaction(Some(0), &mutations)).unwrap();
+	assert!(!bin.windows(6).any(|w| w == b"\"aria\""));
+	assert!(!bin.windows(15).any(|w| w == b"\"scroll_offset\""));
+	assert!(
+		bin.len() * 2 < json.len(),
+		"expected binary ({} B) to be >2x smaller than JSON ({} B)",
+		bin.len(),
+		json.len()
+	);
+	assert_eq!(decode(&bin), json_transaction(Some(0), &mutations));
 }
 
 #[test]

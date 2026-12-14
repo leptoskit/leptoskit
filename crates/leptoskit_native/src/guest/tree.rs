@@ -354,8 +354,12 @@ impl Tree {
 		self.memos = memos;
 	}
 
-	/// Validates and prepares the complete tree before mutating the host.
+	/// Validates (in debug builds) and prepares the complete tree before
+	/// mutating the host. The host validates every assembled tree natively in
+	/// `WasmHost::assemble`, so release guests skip the duplicate Wasm-side
+	/// walk and keep `Element::validate` out of the guest binary.
 	pub(super) fn update(&mut self, element: Element, host: &mut impl Host) {
+		#[cfg(debug_assertions)]
 		element
 			.validate()
 			.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
@@ -882,26 +886,16 @@ impl Tree {
 		}
 	}
 
-	/// Fast path for reused leaf nodes (e.g. Text): one map lookup, zero `Vec`
-	/// allocations, and no staged `BuildOp` unless props/style/classes changed.
-	fn try_reuse_leaf(
+	/// Updates a verified reusable leaf node in place without allocating a
+	/// dummy replacement element or moving `Element` on the non-leaf path.
+	fn reuse_leaf(
 		&mut self,
-		element: &mut Element,
+		prev_id: i64,
+		element: Element,
 		parent: Option<i64>,
-		previous: Option<i64>,
 		kind: i32,
-	) -> Option<i64> {
-		if !element.children.is_empty() || element.region.is_some() {
-			return None;
-		}
-
-		let prev_id = previous?;
-		let node = self.nodes.get_mut(&prev_id)?;
-
-		if node.element.kind != element.kind || !node.children.is_empty() {
-			return None;
-		}
-
+	) -> i64 {
+		let node = self.nodes.get_mut(&prev_id).expect("reused leaf exists");
 		node.parent = parent;
 		node.key = element.keying.key();
 		self.order.push(prev_id);
@@ -914,12 +908,12 @@ impl Tree {
 		let changed = !node.element.classes().same_classes(element.classes())
 			|| node.element.props != element.props
 			|| !same_style(node, &element.style, default_style)
-			|| moved(&node.element, element)
-			|| interactions_changed(&node.element, element);
+			|| moved(&node.element, &element)
+			|| interactions_changed(&node.element, &element);
 
 		if changed {
 			let prev_rive = node.element.props.rive.as_deref();
-			let wire = encode_node_wire(&mut self.wire_arena, element, default_style, prev_rive);
+			let wire = encode_node_wire(&mut self.wire_arena, &element, default_style, prev_rive);
 			self.build_ops.push(BuildOp {
 				id: prev_id,
 				kind,
@@ -933,9 +927,8 @@ impl Tree {
 			release_leaf_memo(&mut self.memos, &mut self.rescued, prev_id, &node.element);
 		}
 
-		let taken = std::mem::replace(element, Element::view());
-		node.show(taken, default_style);
-		Some(prev_id)
+		node.show(element, default_style);
+		prev_id
 	}
 
 	/// Reconciles `element` into `self.nodes` in place, reusing existing
@@ -951,8 +944,15 @@ impl Tree {
 		assert!(depth <= 256, "the native guest tree exceeds 256 levels");
 		let kind = kind_code(element.kind);
 
-		if let Some(prev_id) = self.try_reuse_leaf(&mut element, parent, previous, kind) {
-			return prev_id;
+		if element.children.is_empty()
+			&& element.region.is_none()
+			&& let Some(prev_id) = previous
+			&& self
+				.nodes
+				.get(&prev_id)
+				.is_some_and(|node| node.element.kind == element.kind && node.children.is_empty())
+		{
+			return self.reuse_leaf(prev_id, element, parent, kind);
 		}
 
 		let reused = previous.filter(|id| {

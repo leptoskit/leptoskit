@@ -94,6 +94,20 @@ class RenderBatchTest {
                 props.running,
                 props.borderWidths,
                 props.spans,
+                props.name,
+                props.focused,
+                props.focusRequest,
+                props.overlay,
+                props.slider,
+                props.progress,
+                props.readOnly,
+                props.maxLength,
+                props.autocorrect,
+                props.autocomplete,
+                props.keyboard,
+                props.capitalize,
+                props.submitLabel,
+                props.aria,
             )
         val rest = props.rest
         val others =
@@ -138,6 +152,20 @@ class RenderBatchTest {
                 "running",
                 "border_widths",
                 "spans",
+                "id",
+                "focused",
+                "focus_request",
+                "overlay",
+                "slider",
+                "progress",
+                "read_only",
+                "max_length",
+                "autocorrect",
+                "autocomplete",
+                "keyboard",
+                "capitalize",
+                "submit_label",
+                "aria",
             )
     }
 }

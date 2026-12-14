@@ -216,8 +216,59 @@
         "id": 4,
         "kind": "password_input",
         "props": {
+          "aria": {
+            "aria_busy": false,
+            "aria_checked": "mixed",
+            "aria_current": "page",
+            "aria_description": "Password field",
+            "aria_expanded": true,
+            "aria_hidden": false,
+            "aria_invalid": "spelling",
+            "aria_level": 2,
+            "aria_live": "polite",
+            "aria_live_text": "Updated",
+            "aria_modal": true,
+            "aria_pos_in_set": 7,
+            "aria_pressed": "true",
+            "aria_read_only": false,
+            "aria_required": true,
+            "aria_role_description": "item",
+            "aria_selected": true,
+            "aria_set_size": 100,
+            "aria_value_text": "strong",
+            "role": "listitem",
+            "tab_index": 0
+          },
           "autocomplete": "new-password",
-          "placeholder": "Password"
+          "autocorrect": false,
+          "capitalize": "words",
+          "extra": {
+            "focus_ring": {
+              "Str": "drawn"
+            }
+          },
+          "focus_request": 42,
+          "focused": true,
+          "keyboard": "email",
+          "max_length": 64,
+          "overlay": {
+            "anchor": "card-7",
+            "initial_focus": "card-7",
+            "open": true,
+            "placement": "above_end"
+          },
+          "placeholder": "Password",
+          "progress": {
+            "determinate": 0.75
+          },
+          "read_only": false,
+          "slider": {
+            "max": 100.0,
+            "min": 0.0,
+            "step": 5.0,
+            "value": 25.0
+          },
+          "submit_label": "send"
         }
       }
     },

@@ -19,6 +19,8 @@ final class ExitingViews<View: AnyObject> {
         self.remove = remove
     }
 
+    var isEmpty: Bool { ghosts.isEmpty }
+
     func contains(_ view: View) -> Bool { ghosts[ObjectIdentifier(view)] != nil }
 
     /// Keeps `view` drawn after its removal, to animate out after the transaction.

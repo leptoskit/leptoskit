@@ -310,7 +310,7 @@ fn props_bound(props: &NativeProps) -> Option<usize> {
 		rare,
 	} = props;
 
-	if font_family.is_some() || !rare.is_unset() {
+	if !rare.is_unset() {
 		return None;
 	}
 
@@ -332,6 +332,7 @@ fn props_bound(props: &NativeProps) -> Option<usize> {
 		font_weight.is_some(),
 		line_height.is_some(),
 		italic.is_some(),
+		font_family.is_some(),
 		text_align.is_some(),
 		direction.is_some(),
 	]

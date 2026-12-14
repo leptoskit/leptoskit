@@ -38,11 +38,28 @@ internal class WidgetProps(
     val running: Boolean? = null,
     val borderWidths: BorderWidths? = null,
     val spans: List<TextSpan>? = null,
+    /** The `id` the app gave the element. */
+    val name: String? = null,
+    /** Where a scroll view's content is scrolled to. */
+    val scrollOffset: ScrollOffset? = null,
+    val focused: Boolean? = null,
+    /** The serial of a one-shot focus request, as `Element::focus_on` makes it. */
+    val focusRequest: Long? = null,
+    /** Whether a `Modal` or `Popover` is showing. */
+    val overlay: OverlayState? = null,
+    val slider: SliderProps? = null,
+    val progress: ProgressProps? = null,
+    val readOnly: Boolean? = null,
+    val maxLength: Int? = null,
+    val autocorrect: Boolean? = null,
+    /** What a text field holds, as HTML's `autocomplete`. */
+    val autocomplete: String? = null,
+    val keyboard: String? = null,
+    val capitalize: String? = null,
+    val submitLabel: String? = null,
+    val aria: WidgetAria? = null,
     val rest: JSONObject? = null,
 ) {
-    /** What a text field holds, as HTML's `autocomplete`; it travels in [rest]. */
-    val autocomplete: String? = rest?.takeUnless { it.isNull("autocomplete") }?.getString("autocomplete")
-
     /** The scene a `Scene3d` shows; it travels in [rest]. */
     val scene3d: Long? = rest?.takeUnless { it.isNull("scene3d") }?.getLong("scene3d")
 
@@ -61,21 +78,6 @@ internal class WidgetProps(
     /** The session a `LivePhoto` shows; it travels in [rest]. */
     val livePhoto: Long? = rest?.takeUnless { it.isNull("live_photo") }?.getLong("live_photo")
 
-    /**
-     * The serial of a one-shot focus request, as `Element::focus_on` makes
-     * it. It travels in [rest], only in the batch that makes the request.
-     */
-    val focusRequest: Long? = rest?.takeUnless { it.isNull("focus_request") }?.getLong("focus_request")
-
-    /** The `id` the app gave the element; it travels in [rest]. */
-    val name: String? = rest?.takeUnless { it.isNull("id") }?.getString("id")
-
-    /** Whether a `Modal` or `Popover` is showing; it travels in [rest]. */
-    val overlay: OverlayState? = rest?.optJSONObject("overlay")?.let(OverlayState::fromJson)
-
-    /** Where a scroll view's content is scrolled to; it travels in [rest]. */
-    val scrollOffset: ScrollOffset? = rest?.optJSONObject("scroll_offset")?.let(ScrollOffset::fromJson)
-
     /** Options for a native `Select` widget; it travels in [rest]. */
     val selectOptions: List<SelectOption>? =
         rest?.optJSONArray("select_options")?.let { array ->
@@ -91,6 +93,8 @@ internal class WidgetProps(
             fun string(key: String) = if (props.isNull(key)) null else props.getString(key)
 
             fun long(key: String) = if (props.isNull(key)) null else props.getLong(key)
+
+            fun int(key: String) = if (props.isNull(key)) null else props.getInt(key)
 
             fun double(key: String) = if (props.isNull(key)) null else props.getDouble(key)
 
@@ -117,6 +121,9 @@ internal class WidgetProps(
                 props.optJSONArray("spans")?.let { array ->
                     List(array.length()) { index -> TextSpan.fromJson(array.getJSONObject(index)) }
                 }
+            val slider = props.optJSONObject("slider")?.let(SliderProps::fromJson)
+            val progress = ProgressProps.fromJson(props)
+            val aria = props.optJSONObject("aria")?.let(WidgetAria::fromJson)
 
             return WidgetProps(
                 text = string("text"),
@@ -146,7 +153,115 @@ internal class WidgetProps(
                 running = boolean("running"),
                 borderWidths = borderWidths,
                 spans = spans,
+                name = string("id"),
+                scrollOffset = props.optJSONObject("scroll_offset")?.let(ScrollOffset::fromJson),
+                focused = boolean("focused"),
+                focusRequest = long("focus_request"),
+                overlay = props.optJSONObject("overlay")?.let(OverlayState::fromJson),
+                slider = slider,
+                progress = progress,
+                readOnly = boolean("read_only"),
+                maxLength = int("max_length"),
+                autocorrect = boolean("autocorrect"),
+                autocomplete = string("autocomplete"),
+                keyboard = string("keyboard"),
+                capitalize = string("capitalize"),
+                submitLabel = string("submit_label"),
+                aria = aria,
                 rest = props,
+            )
+        }
+    }
+}
+
+/** Slider range and value, matching `SliderState`. */
+internal data class SliderProps(
+    val min: Double,
+    val max: Double,
+    val value: Double,
+    val step: Double?,
+) {
+    companion object {
+        fun fromJson(obj: JSONObject) =
+            SliderProps(
+                min = obj.getDouble("min"),
+                max = obj.getDouble("max"),
+                value = obj.getDouble("value"),
+                step = if (obj.isNull("step")) null else obj.getDouble("step"),
+            )
+    }
+}
+
+/** Progress indicator state, matching `Progress`. */
+internal data class ProgressProps(
+    val determinate: Double?,
+) {
+    companion object {
+        fun fromJson(props: JSONObject): ProgressProps? =
+            when {
+                props.isNull("progress") -> null
+                props.optString("progress") == "indeterminate" -> ProgressProps(null)
+                else -> props.optJSONObject("progress")?.takeIf { it.has("determinate") }?.let {
+                    ProgressProps(it.getDouble("determinate"))
+                }
+            }
+    }
+}
+
+/** ARIA accessibility fields carried in typed `LKB1` records or JSON. */
+internal data class WidgetAria(
+    val role: String? = null,
+    val level: Int? = null,
+    val hidden: Boolean? = null,
+    val live: String? = null,
+    val liveText: String? = null,
+    val expanded: Boolean? = null,
+    val selected: Boolean? = null,
+    val checked: String? = null,
+    val pressed: String? = null,
+    val busy: Boolean? = null,
+    val invalid: String? = null,
+    val required: Boolean? = null,
+    val readOnly: Boolean? = null,
+    val modal: Boolean? = null,
+    val current: String? = null,
+    val posInSet: Int? = null,
+    val setSize: Int? = null,
+    val description: String? = null,
+    val roleDescription: String? = null,
+    val valueText: String? = null,
+    val tabIndex: Int? = null,
+) {
+    companion object {
+        fun fromJson(aria: JSONObject): WidgetAria {
+            fun string(key: String) = if (aria.isNull(key)) null else aria.getString(key)
+
+            fun int(key: String) = if (aria.isNull(key)) null else aria.getInt(key)
+
+            fun boolean(key: String) = if (aria.isNull(key)) null else aria.getBoolean(key)
+
+            return WidgetAria(
+                role = string("role"),
+                level = int("aria_level"),
+                hidden = boolean("aria_hidden"),
+                live = string("aria_live"),
+                liveText = string("aria_live_text"),
+                expanded = boolean("aria_expanded"),
+                selected = boolean("aria_selected"),
+                checked = string("aria_checked"),
+                pressed = string("aria_pressed"),
+                busy = boolean("aria_busy"),
+                invalid = string("aria_invalid"),
+                required = boolean("aria_required"),
+                readOnly = boolean("aria_read_only"),
+                modal = boolean("aria_modal"),
+                current = string("aria_current"),
+                posInSet = int("aria_pos_in_set"),
+                setSize = int("aria_set_size"),
+                description = string("aria_description"),
+                roleDescription = string("aria_role_description"),
+                valueText = string("aria_value_text"),
+                tabIndex = int("tab_index"),
             )
         }
     }
@@ -345,8 +460,25 @@ internal class RenderBatch(
             arrayOf("regular", "medium", "semibold", "bold", "thin", "extra_light", "light", "extra_bold", "black")
         private val TEXT_ALIGNS = arrayOf("start", "center", "end")
         private val DIRECTIONS = arrayOf("Ltr", "Rtl")
+        private val KEYBOARDS =
+            arrayOf("text", "email", "number", "decimal", "phone", "url", "search", "date", "time", "date_time")
+        private val CAPITALIZES = arrayOf("none", "words", "sentences", "characters")
+        private val SUBMIT_LABELS = arrayOf("done", "go", "next", "search", "send")
+        private val ARIA_LIVES = arrayOf("off", "polite", "assertive")
+        private val ARIA_TRISTATES = arrayOf("false", "true", "mixed")
+        private val ARIA_INVALIDS = arrayOf("false", "true", "grammar", "spelling")
+        private val ARIA_CURRENTS = arrayOf("false", "true", "page", "step", "location", "date", "time")
 
         private fun ByteBuffer.id(): Long = int.toLong() and U32
+
+        private fun ByteBuffer.str8(bytes: ByteArray): String {
+            val length = get().toInt() and 0xff
+            check(length in 0..remaining()) { "Malformed render transaction: str8 length" }
+            val text = String(bytes, position(), length, Charsets.UTF_8)
+            position(position() + length)
+
+            return text
+        }
 
         private fun ByteBuffer.string(bytes: ByteArray): String {
             val length = int
@@ -361,9 +493,7 @@ internal class RenderBatch(
             when (val op = get().toInt()) {
                 1 -> {
                     val id = id()
-                    val length = get().toInt() and 0xff
-                    val kind = String(bytes, position(), length, Charsets.UTF_8)
-                    position(position() + length)
+                    val kind = str8(bytes)
                     RenderMutation.Create(id, kind, props(bytes))
                 }
 
@@ -474,6 +604,47 @@ internal class RenderBatch(
                 } else {
                     null
                 }
+            val name = if (has(27)) string(bytes) else null
+            val scrollOffset =
+                if (has(28)) {
+                    ScrollOffset(float.toDouble(), float.toDouble(), get().toInt() != 0)
+                } else {
+                    null
+                }
+            val focused = if (has(29)) get().toInt() != 0 else null
+
+            var focusRequest: Long? = null
+            var overlay: OverlayState? = null
+            var slider: SliderProps? = null
+            var progress: ProgressProps? = null
+            var readOnly: Boolean? = null
+            var maxLength: Int? = null
+            var autocorrect: Boolean? = null
+            var autocomplete: String? = null
+            var keyboard: String? = null
+            var capitalize: String? = null
+            var submitLabel: String? = null
+            var aria: WidgetAria? = null
+
+            if (has(30)) {
+                val ext = int
+
+                fun hasExt(bit: Int) = ext and (1 shl bit) != 0
+
+                if (hasExt(0)) focusRequest = long
+                if (hasExt(1)) overlay = overlay(bytes)
+                if (hasExt(2)) slider = slider()
+                if (hasExt(3)) progress = progress()
+                if (hasExt(4)) readOnly = get().toInt() != 0
+                if (hasExt(5)) maxLength = int
+                if (hasExt(6)) autocorrect = get().toInt() != 0
+                if (hasExt(7)) autocomplete = string(bytes)
+                if (hasExt(8)) keyboard = KEYBOARDS[get().toInt()]
+                if (hasExt(9)) capitalize = CAPITALIZES[get().toInt()]
+                if (hasExt(10)) submitLabel = SUBMIT_LABELS[get().toInt()]
+                if (hasExt(11)) aria = aria(bytes)
+            }
+
             val rest = if (has(31)) JSONObject(string(bytes)) else null
 
             return WidgetProps(
@@ -504,7 +675,100 @@ internal class RenderBatch(
                 running = running ?: rest?.takeUnless { it.isNull("running") }?.getBoolean("running"),
                 borderWidths = borderWidths,
                 spans = spans,
+                name = name ?: rest?.takeUnless { it.isNull("id") }?.getString("id"),
+                scrollOffset = scrollOffset ?: rest?.optJSONObject("scroll_offset")?.let(ScrollOffset::fromJson),
+                focused = focused ?: rest?.takeUnless { it.isNull("focused") }?.getBoolean("focused"),
+                focusRequest = focusRequest ?: rest?.takeUnless { it.isNull("focus_request") }?.getLong("focus_request"),
+                overlay = overlay ?: rest?.optJSONObject("overlay")?.let(OverlayState::fromJson),
+                slider = slider ?: rest?.optJSONObject("slider")?.let(SliderProps::fromJson),
+                progress = progress ?: rest?.let(ProgressProps::fromJson),
+                readOnly = readOnly ?: rest?.takeUnless { it.isNull("read_only") }?.getBoolean("read_only"),
+                maxLength = maxLength ?: rest?.takeUnless { it.isNull("max_length") }?.getInt("max_length"),
+                autocorrect = autocorrect ?: rest?.takeUnless { it.isNull("autocorrect") }?.getBoolean("autocorrect"),
+                autocomplete = autocomplete ?: rest?.takeUnless { it.isNull("autocomplete") }?.getString("autocomplete"),
+                keyboard = keyboard ?: rest?.takeUnless { it.isNull("keyboard") }?.getString("keyboard"),
+                capitalize = capitalize ?: rest?.takeUnless { it.isNull("capitalize") }?.getString("capitalize"),
+                submitLabel = submitLabel ?: rest?.takeUnless { it.isNull("submit_label") }?.getString("submit_label"),
+                aria = aria ?: rest?.optJSONObject("aria")?.let(WidgetAria::fromJson),
                 rest = rest,
+            )
+        }
+
+        private fun ByteBuffer.overlay(bytes: ByteArray): OverlayState {
+            val open = get().toInt() != 0
+            val flags = get().toInt() and 0xff
+            if (flags and 1 != 0) string(bytes)
+            if (flags and 2 != 0) get()
+            val initialFocus = if (flags and 4 != 0) string(bytes) else null
+
+            return OverlayState(open, initialFocus)
+        }
+
+        private fun ByteBuffer.slider(): SliderProps {
+            val min = double
+            val max = double
+            val value = double
+            val step = if (get().toInt() != 0) double else null
+
+            return SliderProps(min = min, max = max, value = value, step = step)
+        }
+
+        private fun ByteBuffer.progress(): ProgressProps =
+            when (val tag = get().toInt()) {
+                0 -> ProgressProps(null)
+                1 -> ProgressProps(double)
+                else -> error("Unknown progress: $tag")
+            }
+
+        private fun ByteBuffer.aria(bytes: ByteArray): WidgetAria {
+            val mask = int
+
+            fun has(bit: Int) = mask and (1 shl bit) != 0
+
+            val role = if (has(0)) str8(bytes) else null
+            val level = if (has(1)) int else null
+            val hidden = if (has(2)) get().toInt() != 0 else null
+            val live = if (has(3)) ARIA_LIVES[get().toInt()] else null
+            val liveText = if (has(4)) string(bytes) else null
+            val expanded = if (has(5)) get().toInt() != 0 else null
+            val selected = if (has(6)) get().toInt() != 0 else null
+            val checked = if (has(7)) ARIA_TRISTATES[get().toInt()] else null
+            val pressed = if (has(8)) ARIA_TRISTATES[get().toInt()] else null
+            val busy = if (has(9)) get().toInt() != 0 else null
+            val invalid = if (has(10)) ARIA_INVALIDS[get().toInt()] else null
+            val required = if (has(11)) get().toInt() != 0 else null
+            val readOnly = if (has(12)) get().toInt() != 0 else null
+            val modal = if (has(13)) get().toInt() != 0 else null
+            val current = if (has(14)) ARIA_CURRENTS[get().toInt()] else null
+            val posInSet = if (has(15)) int else null
+            val setSize = if (has(16)) int else null
+            val description = if (has(17)) string(bytes) else null
+            val roleDescription = if (has(18)) string(bytes) else null
+            val valueText = if (has(19)) string(bytes) else null
+            val tabIndex = if (has(20)) int else null
+
+            return WidgetAria(
+                role = role,
+                level = level,
+                hidden = hidden,
+                live = live,
+                liveText = liveText,
+                expanded = expanded,
+                selected = selected,
+                checked = checked,
+                pressed = pressed,
+                busy = busy,
+                invalid = invalid,
+                required = required,
+                readOnly = readOnly,
+                modal = modal,
+                current = current,
+                posInSet = posInSet,
+                setSize = setSize,
+                description = description,
+                roleDescription = roleDescription,
+                valueText = valueText,
+                tabIndex = tabIndex,
             )
         }
 

@@ -72,6 +72,22 @@ private struct WidgetExtras: Decodable {
     let extra: WidgetExtraProps?
 }
 
+/// The properties decoded from the `EXT` bitmask (bit 30), before JSON extras.
+private struct BinaryExtProps {
+    var focusRequest: UInt64?
+    var overlay: WidgetOverlay?
+    var slider: WidgetSlider?
+    var progress: WidgetProgress?
+    var readOnly: Bool?
+    var maxLength: Int?
+    var autocorrect: Bool?
+    var autocomplete: String?
+    var keyboard: String?
+    var capitalize: String?
+    var submitLabel: String?
+    var aria: WidgetAria?
+}
+
 /// A cursor over one binary transaction; every read checks it stays in bounds.
 private struct BinaryReader {
     /// In wire order: the four first weights, then the ones added after them.
@@ -80,6 +96,18 @@ private struct BinaryReader {
     ]
     private static let textAligns = ["start", "center", "end"]
     private static let directions = ["Ltr", "Rtl"]
+    private static let placements = [
+        "below_start", "below", "below_end", "above_start", "above", "above_end"
+    ]
+    private static let keyboards = [
+        "text", "email", "number", "decimal", "phone", "url", "search", "date", "time", "date_time"
+    ]
+    private static let capitalizes = ["none", "words", "sentences", "characters"]
+    private static let submitLabels = ["done", "go", "next", "search", "send"]
+    private static let ariaLives = ["off", "polite", "assertive"]
+    private static let ariaTristates = ["false", "true", "mixed"]
+    private static let ariaInvalids = ["false", "true", "grammar", "spelling"]
+    private static let ariaCurrents = ["false", "true", "page", "step", "location", "date", "time"]
     private let bytes: UnsafeRawBufferPointer
     private var offset = 0
     var atEnd: Bool { offset == bytes.count }
@@ -104,6 +132,14 @@ private struct BinaryReader {
         UInt32(littleEndian: try take(4).loadUnaligned(as: UInt32.self))
     }
 
+    mutating func int32() throws -> Int32 {
+        Int32(littleEndian: try take(4).loadUnaligned(as: Int32.self))
+    }
+
+    mutating func uint64() throws -> UInt64 {
+        UInt64(littleEndian: try take(8).loadUnaligned(as: UInt64.self))
+    }
+
     mutating func int64() throws -> Int64 {
         Int64(littleEndian: try take(8).loadUnaligned(as: Int64.self))
     }
@@ -111,6 +147,10 @@ private struct BinaryReader {
     mutating func id() throws -> Int { Int(try uint32()) }
 
     mutating func float() throws -> CGFloat { CGFloat(Float(bitPattern: try uint32())) }
+
+    mutating func double() throws -> Double { Double(bitPattern: try uint64()) }
+
+    mutating func str8() throws -> String { try utf8(take(Int(try uint8()))) }
 
     mutating func string() throws -> String { try utf8(take(Int(try uint32()))) }
 
@@ -124,7 +164,7 @@ private struct BinaryReader {
         switch try uint8() {
         case 1:
             let id = try id()
-            let kind = try utf8(take(Int(try uint8())))
+            let kind = try str8()
             let widget = Change.Widget(id: id, kind: kind, props: try props())
 
             return .with(create: widget)
@@ -187,13 +227,18 @@ private struct BinaryReader {
         let running = has(24) ? try uint8() != 0 : nil
         let borderWidths = has(25) ? try self.borderWidths() : nil
         let spans = has(26) ? try self.spans() : nil
+        let widgetId = has(27) ? try string() : nil
+        let scrollOffset = has(28) ? try self.scrollOffset() : nil
+        let focused = has(29) ? try uint8() != 0 : nil
+        let ext = has(30) ? try self.extProps() : nil
         let extras = has(31) ? try extras() : nil
 
         return WidgetProps(
-            id: extras?.id, text: text, source: source, placeholder: placeholder,
-            autocomplete: extras?.autocomplete, value: value,
-            checked: checked ?? extras?.checked, slider: extras?.slider, progress: extras?.progress,
-            running: running ?? extras?.running, focused: extras?.focused, focusRequest: extras?.focusRequest,
+            id: widgetId ?? extras?.id, text: text, source: source, placeholder: placeholder,
+            autocomplete: ext?.autocomplete ?? extras?.autocomplete, value: value,
+            checked: checked ?? extras?.checked, slider: ext?.slider ?? extras?.slider,
+            progress: ext?.progress ?? extras?.progress, running: running ?? extras?.running,
+            focused: focused ?? extras?.focused, focusRequest: ext?.focusRequest ?? extras?.focusRequest,
             accessibilityLabel: accessibilityLabel, color: color, background: background,
             enabled: enabled, hidden: hidden, clip: clip, cornerRadius: cornerRadius,
             borderWidth: borderWidth, borderWidths: borderWidths ?? extras?.borderWidths,
@@ -201,12 +246,108 @@ private struct BinaryReader {
             italic: italic ?? extras?.italic, fontFamily: fontFamily ?? extras?.fontFamily,
             lineHeight: lineHeight ?? extras?.lineHeight, textAlign: textAlign,
             direction: direction ?? extras?.direction, spans: spans ?? extras?.spans,
-            selectOptions: extras?.selectOptions, drawing: extras?.drawing, aria: extras?.aria,
-            scrollOffset: extras?.scrollOffset, transform: transform, animation: animation,
+            selectOptions: extras?.selectOptions, drawing: extras?.drawing, aria: ext?.aria ?? extras?.aria,
+            scrollOffset: scrollOffset ?? extras?.scrollOffset, transform: transform, animation: animation,
             scene3d: extras?.scene3d, video: extras?.video, camera: extras?.camera, map: extras?.map,
-            livePhoto: extras?.livePhoto, keyboard: extras?.keyboard, readOnly: extras?.readOnly,
-            maxLength: extras?.maxLength, capitalize: extras?.capitalize, autocorrect: extras?.autocorrect,
-            submitLabel: extras?.submitLabel, overlay: extras?.overlay, extra: extras?.extra)
+            livePhoto: extras?.livePhoto, keyboard: ext?.keyboard ?? extras?.keyboard,
+            readOnly: ext?.readOnly ?? extras?.readOnly, maxLength: ext?.maxLength ?? extras?.maxLength,
+            capitalize: ext?.capitalize ?? extras?.capitalize,
+            autocorrect: ext?.autocorrect ?? extras?.autocorrect,
+            submitLabel: ext?.submitLabel ?? extras?.submitLabel, overlay: ext?.overlay ?? extras?.overlay,
+            extra: extras?.extra)
+    }
+
+    private mutating func scrollOffset() throws -> ScrollOffset {
+        let offsetX = try float()
+        let offsetY = try float()
+        let animated: Bool? = try uint8() != 0 ? true : nil
+
+        return ScrollOffset(offsetX: offsetX, offsetY: offsetY, animated: animated)
+    }
+
+    private mutating func extProps() throws -> BinaryExtProps {
+        let ext = try uint32()
+        func has(_ bit: UInt32) -> Bool { ext & (1 << bit) != 0 }
+        var props = BinaryExtProps()
+
+        if has(0) { props.focusRequest = try uint64() }
+        if has(1) { props.overlay = try overlay() }
+        if has(2) { props.slider = try slider() }
+        if has(3) { props.progress = try progress() }
+        if has(4) { props.readOnly = try uint8() != 0 }
+        if has(5) { props.maxLength = Int(try uint32()) }
+        if has(6) { props.autocorrect = try uint8() != 0 }
+        if has(7) { props.autocomplete = try string() }
+        if has(8) { props.keyboard = try choice(Self.keyboards) }
+        if has(9) { props.capitalize = try choice(Self.capitalizes) }
+        if has(10) { props.submitLabel = try choice(Self.submitLabels) }
+        if has(11) { props.aria = try aria() }
+
+        return props
+    }
+
+    private mutating func overlay() throws -> WidgetOverlay {
+        let open = try uint8() != 0
+        let flags = try uint8()
+        let anchor = flags & 1 != 0 ? try string() : nil
+        let placement = flags & 2 != 0 ? try choice(Self.placements) : nil
+        let initialFocus = flags & 4 != 0 ? try string() : nil
+
+        return WidgetOverlay(open: open, anchor: anchor, placement: placement, initialFocus: initialFocus)
+    }
+
+    private mutating func slider() throws -> WidgetSlider {
+        let min = try double()
+        let max = try double()
+        let value = try double()
+        let step = try uint8() != 0 ? try double() : nil
+
+        return WidgetSlider(min: min, max: max, value: value, step: step)
+    }
+
+    private mutating func progress() throws -> WidgetProgress {
+        switch try uint8() {
+        case 0: return .indeterminate
+        case 1: return .determinate(Float(try double()))
+        default: throw malformed
+        }
+    }
+
+    private mutating func aria() throws -> WidgetAria {
+        let mask = try uint32()
+        func has(_ bit: UInt32) -> Bool { mask & (1 << bit) != 0 }
+
+        let role = has(0) ? try str8() : nil
+        let ariaLevel = has(1) ? try uint32() : nil
+        let ariaHidden = has(2) ? try uint8() != 0 : nil
+        let ariaLive = has(3) ? try choice(Self.ariaLives) : nil
+        let ariaLiveText = has(4) ? try string() : nil
+        let ariaExpanded = has(5) ? try uint8() != 0 : nil
+        let ariaSelected = has(6) ? try uint8() != 0 : nil
+        let ariaChecked = has(7) ? try choice(Self.ariaTristates) : nil
+        let ariaPressed = has(8) ? try choice(Self.ariaTristates) : nil
+        let ariaBusy = has(9) ? try uint8() != 0 : nil
+        let ariaInvalid = has(10) ? try choice(Self.ariaInvalids) : nil
+        let ariaRequired = has(11) ? try uint8() != 0 : nil
+        let ariaReadOnly = has(12) ? try uint8() != 0 : nil
+        let ariaModal = has(13) ? try uint8() != 0 : nil
+        let ariaCurrent = has(14) ? try choice(Self.ariaCurrents) : nil
+        let ariaPosInSet = has(15) ? try uint32() : nil
+        let ariaSetSize = has(16) ? try uint32() : nil
+        let ariaDescription = has(17) ? try string() : nil
+        let ariaRoleDescription = has(18) ? try string() : nil
+        let ariaValueText = has(19) ? try string() : nil
+        let tabIndex = has(20) ? try int32() : nil
+
+        return WidgetAria(
+            role: role, ariaLevel: ariaLevel, ariaHidden: ariaHidden, ariaLive: ariaLive,
+            ariaLiveText: ariaLiveText, ariaExpanded: ariaExpanded, ariaSelected: ariaSelected,
+            ariaChecked: ariaChecked, ariaPressed: ariaPressed, ariaBusy: ariaBusy,
+            ariaInvalid: ariaInvalid, ariaRequired: ariaRequired, ariaReadOnly: ariaReadOnly,
+            ariaModal: ariaModal, ariaCurrent: ariaCurrent, ariaPosInSet: ariaPosInSet,
+            ariaSetSize: ariaSetSize, ariaDescription: ariaDescription,
+            ariaRoleDescription: ariaRoleDescription, ariaValueText: ariaValueText,
+            valueText: nil, tabIndex: tabIndex)
     }
 
     private mutating func lineHeight() throws -> WidgetLineHeight {
