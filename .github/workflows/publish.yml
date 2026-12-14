@@ -2115,6 +2115,7 @@ jobs:
     needs: [validate, finalize-release]
     if: inputs.dry_run != true && needs.validate.outputs.cloud_eligible == 'true' && (inputs.adapter_backfill_revision || '') == ''
     permissions:
+      actions: read
       contents: read
       packages: write
     uses: ./.github/workflows/cloud-images.yml
