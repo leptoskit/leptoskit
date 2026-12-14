@@ -48,9 +48,16 @@ fn engine(config: &rt::Config) -> Result<rt::Engine, WasmError> {
 	rt::Engine::new(config).map_err(|error| WasmError::Compile(format!("{error:#}")))
 }
 
-/// The engine that loads and runs guests on this machine.
-fn local_engine() -> Result<rt::Engine, WasmError> {
-	engine(&config(cfg!(target_os = "android")))
+/// The engine that loads and runs guests on this machine, cached across
+/// guest loads so repeated instantiations skip engine setup.
+fn local_engine() -> Result<&'static rt::Engine, WasmError> {
+	static ENGINE: std::sync::OnceLock<Result<rt::Engine, String>> = std::sync::OnceLock::new();
+	ENGINE
+		.get_or_init(|| {
+			engine(&config(cfg!(target_os = "android"))).map_err(|error| error.to_string())
+		})
+		.as_ref()
+		.map_err(|message| WasmError::Compile(message.clone()))
 }
 
 impl Guest {
@@ -66,9 +73,9 @@ impl Guest {
 		// SAFETY: the caller promises these bytes came from `precompile`.
 		// Wasmtime still refuses ones compiled by another version, with other
 		// settings, or for features this CPU lacks.
-		let module = unsafe { rt::Module::deserialize(&engine, bytes) }
+		let module = unsafe { rt::Module::deserialize(engine, bytes) }
 			.map_err(|error| WasmError::Compile(format!("{error:#}")))?;
-		Self::instantiate_with_features(&engine, &module, leptoskit_native::wire::READ_FEATURES)
+		Self::instantiate_with_features(engine, &module, leptoskit_native::wire::READ_FEATURES)
 	}
 
 	/// Compiles a wasm module for this machine, offering `wire_features`.
@@ -78,9 +85,9 @@ impl Guest {
 		wire_features: u64,
 	) -> Result<Self, WasmError> {
 		let engine = local_engine()?;
-		let module = rt::Module::new(&engine, wasm)
+		let module = rt::Module::new(engine, wasm)
 			.map_err(|error| WasmError::Compile(format!("{error:#}")))?;
-		Self::instantiate_with_features(&engine, &module, wire_features)
+		Self::instantiate_with_features(engine, &module, wire_features)
 	}
 }
 

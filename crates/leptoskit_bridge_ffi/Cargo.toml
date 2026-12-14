@@ -27,13 +27,10 @@ serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "macros"], optional = true }
 
 [features]
-# Core native app host runtime (Wasm guest, layout, render tree, plugin bridge)
-# without forcing CodePush HTTP (`ureq`/`rustls`), dev-reload polling, native
-# C++ Rive, `wasmi/wat`, or `serde_path_to_error` into the binary.
-# Downstream hosts that do not need those capabilities can enable `app-core`
-# and opt into `updates`, `codepush-http`, `dev-reload`, `rive`,
-# `detailed-errors`, or `wat` individually.
-app-core = [
+# Shared native app host dependencies without choosing a Wasm execution
+# engine. Prefer enabling `app-core` (interpreted `wasmi` engine) or
+# `compiled-only` (precompiled Wasmtime AOT engine without `wasmi`).
+app-base = [
 	"dep:leptoskit_appkit",
 	"dep:leptoskit_uikit",
 	"dep:leptoskit_native",
@@ -42,6 +39,17 @@ app-core = [
 	"dep:serde",
 	"dep:serde_json",
 ]
+# Core native app host runtime (Wasm guest, layout, render tree, plugin bridge)
+# without forcing CodePush HTTP (`ureq`/`rustls`), dev-reload polling, native
+# C++ Rive, `wasmi/wat`, or `serde_path_to_error` into the binary.
+# Downstream hosts that do not need those capabilities can enable `app-core`
+# and opt into `updates`, `codepush-http`, `dev-reload`, `rive`,
+# `detailed-errors`, or `wat` individually.
+app-core = ["app-base", "leptoskit_wasm/interpreted"]
+# Native app host runtime running only precompiled Wasmtime AOT packages
+# (`app::create_packaged_with_context`), omitting the `wasmi` interpreter when
+# CodePush OTA Wasm updates are disabled.
+compiled-only = ["app-base", "leptoskit_wasm/compiled"]
 # Full default app host runtime used by generated native hosts. Preserves
 # backwards compatibility for callers enabling `features = ["app"]`.
 app = [
@@ -62,16 +70,15 @@ codepush-http = ["updates", "leptoskit_codepush/http"]
 # Enables `leptoskit dev` live-reload guest polling (`lk_dev_*`).
 dev-reload = ["app-core", "dep:leptoskit_codepush", "leptoskit_codepush/http"]
 # Enables the native C++ Rive animation runtime (`lk_app_rive_tick`, `lk_guest_rive_tick`).
-rive = ["app-core", "leptoskit_native/rive", "leptoskit_wasm/rive"]
+rive = ["app-base", "leptoskit_native/rive", "leptoskit_wasm/rive"]
 # Reports JSON field paths via `serde_path_to_error` on malformed guest props.
-detailed-errors = ["app-core", "leptoskit_wasm/detailed-errors"]
+detailed-errors = ["app-base", "leptoskit_wasm/detailed-errors"]
 # Accepts WebAssembly text format (`.wat`) guests in `wasmi`.
 wat = ["app-core", "leptoskit_wasm/wat"]
-async-host = ["app-core", "leptoskit_bridge/async-host", "dep:tokio", "dep:futures"]
+async-host = ["app-base", "leptoskit_bridge/async-host", "dep:tokio", "dep:futures"]
 # Runs the guest as the machine code a release build packaged
-# (`app::create_packaged_with_context`) on Wasmtime's runtime, rather than
-# interpreting its wasm. `leptoskit build --release` turns it on for
-# Android.
+# (`app::create_packaged_with_context`) on Wasmtime's runtime, keeping `wasmi`
+# available for fallback and CodePush.
 compiled = ["app-core", "leptoskit_wasm/compiled"]
 # Shows 3D scenes (`leptoskit_3d`) in native surfaces: the
 # `leptoskit.scene3d` plugin and the `lk_scene3d_*` functions the Swift and

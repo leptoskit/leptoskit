@@ -1638,7 +1638,11 @@ fn bundle(
 		// build for devices. Without it we still strip dead wasm-bindgen
 		// sections in-process and warn that `wasm-opt` did not run.
 		if crate::wasm::wasm_opt_version().is_ok() {
-			crate::wasm::optimize_guest(&module)?;
+			let cache_target_dir = options
+				.target_directory
+				.as_deref()
+				.unwrap_or(metadata.target_directory.as_path());
+			crate::wasm::optimize_guest_cached(&module, cache_target_dir)?;
 		} else {
 			crate::wasm::strip_guest_metadata(&module)?;
 			crate::ui::warning(

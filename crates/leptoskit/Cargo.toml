@@ -334,11 +334,13 @@ virtual = ["dep:leptoskit_virtual"]
 storage = ["use", "leptoskit_use/local-storage"]
 # Import SVG documents into `Vector` drawings with `Drawing::parse_svg`.
 svg = ["leptoskit_native/svg"]
-wasm = ["dep:leptoskit_wasm", "leptoskit_native/serde"]
+wasm = ["dep:leptoskit_wasm", "leptoskit_wasm/interpreted", "leptoskit_native/serde"]
 # Runs a guest `leptoskit build` compiled to machine code, on Wasmtime, when
 # the runner finds it packaged; see `leptoskit::wasm::WasmHost::packaged`.
 # `leptoskit build` turns it on for release builds of the desktop runners.
 compiled = ["wasm", "leptoskit_wasm/compiled"]
+# Runs only precompiled Wasmtime AOT guests without linking `wasmi`.
+compiled-only = ["dep:leptoskit_wasm", "leptoskit_wasm/compiled", "leptoskit_native/serde"]
 # The DevTools agents: `leptoskit dev` turns this on in development builds of
 # apps that declare `devtools = ["leptoskit/devtools"]`, and never in
 # `leptoskit build`. See `leptoskit::devtools::install`. With `query` or

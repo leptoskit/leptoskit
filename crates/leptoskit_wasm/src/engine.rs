@@ -1,10 +1,11 @@
 //! The engines that run a guest.
 //!
-//! Every guest can run on the interpreter, [`wasmi`], which needs no
-//! executable memory and so runs everywhere, including iOS and a guest
-//! fetched by code push. With the `compiled` feature, a guest compiled to
-//! machine code when the app was built runs on Wasmtime instead, with the same
-//! imports, limits, and fuel; see [`crate::WasmHost::from_precompiled`].
+//! With the `interpreted` feature (enabled by default), every guest can run on
+//! the `wasmi` interpreter, which needs no executable memory and so runs
+//! everywhere, including iOS and guests fetched by code push. With the
+//! `compiled` feature, a guest compiled to machine code when the app was built
+//! runs on Wasmtime instead, with the same imports, limits, and fuel; see
+//! [`crate::WasmHost::from_precompiled`].
 //!
 //! Both engines build their guest from the same source, `engine/guest.rs`,
 //! so the two cannot drift apart: each engine module names its runtime `rt`
@@ -13,8 +14,12 @@
 use crate::HostState;
 use crate::WasmError;
 
+#[cfg(not(any(feature = "interpreted", feature = "compiled")))]
+compile_error!("leptoskit_wasm requires at least one of the `interpreted` or `compiled` features");
+
 #[cfg(feature = "compiled")]
 mod compiled;
+#[cfg(feature = "interpreted")]
 mod interpreted;
 
 #[cfg(feature = "precompile")]
@@ -23,6 +28,7 @@ pub(crate) use compiled::precompile;
 /// When the interpreter checks a guest's function bodies. Wasmtime checks
 /// a module whole when it compiles it, before the app is built.
 #[derive(Clone, Copy)]
+#[cfg_attr(not(feature = "interpreted"), allow(dead_code))]
 pub(crate) enum Validation {
 	/// Each function when it is first called. Starting an app then skips
 	/// checking the many functions its first frames never run, which was
@@ -42,6 +48,7 @@ pub(crate) enum Validation {
 )]
 pub(crate) enum Runtime {
 	/// Interpreted by wasmi.
+	#[cfg(feature = "interpreted")]
 	Interpreted(interpreted::Guest),
 	/// Compiled to machine code before it reached the device, run by Wasmtime.
 	#[cfg(feature = "compiled")]
@@ -52,6 +59,7 @@ pub(crate) enum Runtime {
 macro_rules! dispatch {
 	($runtime:expr, $guest:ident => $body:expr) => {
 		match $runtime {
+			#[cfg(feature = "interpreted")]
 			Runtime::Interpreted($guest) => $body,
 			#[cfg(feature = "compiled")]
 			Runtime::Compiled($guest) => $body,
@@ -79,8 +87,21 @@ impl Runtime {
 			return compiled::Guest::compile_with_features(wasm, wire_features).map(Self::Compiled);
 		}
 
-		interpreted::Guest::load_with_features(wasm, validation, wire_features)
-			.map(Self::Interpreted)
+		#[cfg(feature = "interpreted")]
+		{
+			interpreted::Guest::load_with_features(wasm, validation, wire_features)
+				.map(Self::Interpreted)
+		}
+
+		#[cfg(not(feature = "interpreted"))]
+		{
+			let _ = (wasm, validation, wire_features);
+			Err(WasmError::Compile(
+				"the wasm interpreter (`interpreted` feature) is disabled in this build; load a \
+				 precompiled guest package instead"
+					.to_owned(),
+			))
+		}
 	}
 
 	/// Loads a guest that [`precompile`] compiled for this build.
@@ -99,6 +120,7 @@ impl Runtime {
 	/// Which engine runs the guest.
 	pub(crate) fn engine(&self) -> crate::Engine {
 		match self {
+			#[cfg(feature = "interpreted")]
 			Self::Interpreted(_) => crate::Engine::Interpreted,
 			#[cfg(feature = "compiled")]
 			Self::Compiled(_) => crate::Engine::Compiled,

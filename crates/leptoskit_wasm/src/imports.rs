@@ -163,30 +163,42 @@ pub(crate) fn node_insert(
 	child: i64,
 	index: i32,
 ) -> Result<(), HostTrap> {
-	let shifted = state
-		.nodes
-		.get(&parent)
-		.map_or(0, |node| node.children.len())
-		.saturating_sub(index as u32 as usize);
-	state
-		.budget
-		.charge(256 + 8 * (state.sibling_count(child) + shifted))?;
+	let target_index = index as u32 as usize;
+	let (child_exists, old_parent) = match state.nodes.get(&child) {
+		Some(node) => (true, node.parent),
+		None => (false, None),
+	};
+	let sibling_count = old_parent
+		.and_then(|old| state.nodes.get(&old))
+		.map_or(0, |old| old.children.len());
+	let (parent_exists, parent_len, already_there, parent_parent) = match state.nodes.get(&parent) {
+		Some(node) => (
+			true,
+			node.children.len(),
+			node.children.get(target_index) == Some(&child),
+			node.parent,
+		),
+		None => (false, 0, false, None),
+	};
+	let shifted = parent_len.saturating_sub(target_index);
+	state.budget.charge(256 + 8 * (sibling_count + shifted))?;
 
-	// A parent whose children changed lists every child again, and most keep
-	// their place: one already at `index` under `parent` stays as it is.
-	if state
-		.nodes
-		.get(&parent)
-		.and_then(|node| node.children.get(index as u32 as usize))
-		== Some(&child)
-	{
+	// A parent whose children changed may list unchanged siblings; one already
+	// at `index` under `parent` stays as it is.
+	if already_there {
 		return Ok(());
 	}
 
 	// Walk up from the parent: finding the child means the insert would close
 	// a cycle. The walk is bounded, so a hostile chain cannot stall the host.
-	let mut ancestor = Some(parent);
-	let mut depth = 0usize;
+	if parent == child {
+		return Err(host_trap(format!(
+			"node_insert({parent}, {child}) would make node {child} its own ancestor"
+		)));
+	}
+
+	let mut ancestor = parent_parent;
+	let mut depth = 1usize;
 
 	while let Some(id) = ancestor {
 		if id == child {
@@ -206,23 +218,35 @@ pub(crate) fn node_insert(
 		ancestor = state.nodes.get(&id).and_then(|node| node.parent);
 	}
 
-	let additional = usize::from(!state.nodes.contains_key(&parent))
-		+ usize::from(!state.nodes.contains_key(&child));
-	state.check_nodes(additional)?;
-	state.detach(child);
-	state.ensure_node(parent);
-	state.ensure_node(child);
+	let additional = usize::from(!parent_exists) + usize::from(!child_exists);
 
-	let parent_node = state.nodes.get_mut(&parent).expect("ensured above");
-	let index = (index as u32 as usize).min(parent_node.children.len());
-	parent_node.children.insert(index, child);
+	if additional > 0 {
+		state.check_nodes(additional)?;
+	}
+
+	if old_parent.is_some() {
+		state.detach(child);
+	}
+
+	let parent_node = if parent_exists {
+		state.nodes.get_mut(&parent).expect("parent exists")
+	} else {
+		state.ensure_node(parent)
+	};
+	let clamped = target_index.min(parent_node.children.len());
+	parent_node.children.insert(clamped, child);
 
 	if !parent_node.dirty_structure {
 		parent_node.dirty_structure = true;
 		state.dirty_structure.push(parent);
 	}
 
-	state.nodes.get_mut(&child).expect("ensured above").parent = Some(parent);
+	let child_node = if child_exists {
+		state.nodes.get_mut(&child).expect("child exists")
+	} else {
+		state.ensure_node(child)
+	};
+	child_node.parent = Some(parent);
 	state.roots.remove(&child);
 	Ok(())
 }

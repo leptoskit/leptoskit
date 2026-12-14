@@ -31,7 +31,7 @@ pub(super) fn commit_bytes(
 ) -> Option<usize> {
 	fn collect<'a>(
 		tree: &'a leptoskit_native::Element,
-		nodes: &mut Vec<(&'a leptoskit_native::Element, usize)>,
+		interesting: &mut Vec<(&'a leptoskit_native::Element, usize)>,
 	) -> usize {
 		let mut content = tree
 			.props
@@ -40,7 +40,7 @@ pub(super) fn commit_bytes(
 			.map_or(0, |text| text.trim().len());
 
 		for child in &tree.children {
-			let size = collect(child, nodes);
+			let size = collect(child, interesting);
 			content = content.saturating_add(size).saturating_add(1);
 		}
 
@@ -53,16 +53,24 @@ pub(super) fn commit_bytes(
 			content = label.trim().len();
 		}
 
-		nodes.push((tree, content));
+		if tree.props.id.is_some() || tree.props.aria.is_some() {
+			interesting.push((tree, content));
+		}
+
 		content
 	}
 
-	let mut nodes = Vec::new();
-	collect(tree, &mut nodes);
+	let mut interesting = Vec::new();
+	collect(tree, &mut interesting);
+
+	if interesting.is_empty() {
+		return (property_bytes <= MAX_RENDER_COMMIT_BYTES).then_some(property_bytes);
+	}
+
 	let mut names = std::collections::BTreeMap::new();
 	let mut bytes = property_bytes;
 
-	for (node, content) in &nodes {
+	for (node, content) in &interesting {
 		if let Some(id) = node.props.id.as_deref() {
 			// Repeated IDs must not make the estimate depend on traversal
 			// order: the renderer can select a longer name for that ID.
@@ -72,19 +80,26 @@ pub(super) fn commit_bytes(
 		}
 	}
 
-	for (node, content) in nodes {
+	for (node, content) in interesting {
+		let Some(aria) = node.props.aria.as_deref() else {
+			if bytes > MAX_RENDER_COMMIT_BYTES {
+				return None;
+			}
+
+			continue;
+		};
 		let references = |ids: &[String]| {
 			ids.iter()
 				.filter_map(|id| names.get(id.as_str()))
-				.fold(0usize, |bytes, size| {
-					bytes.saturating_add(*size).saturating_add(1)
+				.fold(0usize, |acc, size| {
+					acc.saturating_add(*size).saturating_add(1)
 				})
 		};
-		let label = references(&node.props.aria().labelled_by);
-		let description = references(&node.props.aria().described_by);
+		let label = references(&aria.labelled_by);
+		let description = references(&aria.described_by);
 		bytes = bytes.saturating_add(label.saturating_add(description).saturating_mul(2));
 
-		if node.props.aria().live.is_some() || node.props.aria().role.is_some() {
+		if aria.live.is_some() || aria.role.is_some() {
 			bytes = bytes.saturating_add(content.max(label));
 		}
 
