@@ -344,6 +344,21 @@ pub struct NativeSupport {
 	pub package_name: String,
 }
 
+/// Optional host features resolved from the host crate and its
+/// `leptoskit_bridge_ffi` dependency. Each entry is `None` when the host or
+/// bridge predates that feature so older scaffolds keep building unchanged.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct OptionalHostFeatures {
+	/// Local `CodePush` bundle unpacking (`lk_bundle_entry`) without HTTP/TLS.
+	pub updates: Option<String>,
+	/// Remote `CodePush` sync (`ureq`/`rustls`).
+	pub codepush_http: Option<String>,
+	/// Live guest reload polling during `leptoskit dev`.
+	pub dev_reload: Option<String>,
+	/// JSON prop path diagnostics (`serde_path_to_error`) in debug builds.
+	pub detailed_errors: Option<String>,
+}
+
 pub struct Registry {
 	/// App-owned host package selected for this destination.
 	pub package: String,
@@ -360,6 +375,8 @@ pub struct Registry {
 	/// build packages: the app's `leptoskit_bridge_ffi` dependency's
 	/// `compiled`, when that version of the bridge has it.
 	pub compiled_feature: Option<String>,
+	/// Optional host/bridge features toggled per build mode and config.
+	pub optional_features: OptionalHostFeatures,
 	/// Selected plugins this destination leaves out, and why.
 	pub missing: Vec<MissingPlugin>,
 	/// Whether the app shows 3D scenes: it builds `leptoskit_3d` with more
@@ -430,6 +447,15 @@ pub fn resolve(
 		return resolve_for_target(metadata, &host_config, Some(target));
 	}
 
+	let app_uses_rive = {
+		let app_packages: BTreeMap<_, _> = metadata
+			.packages
+			.iter()
+			.map(|package| (&package.id, package))
+			.collect();
+		uses_rive(&metadata.resolve, &app_packages)
+	};
+
 	// A host is usually a member of the app's workspace. One inside a larger
 	// workspace, such as an example in a monorepo, can be a workspace of its
 	// own instead, so the larger workspace never builds it without the
@@ -452,7 +478,7 @@ pub fn resolve(
 		.context("platform host Cargo.toml must be a workspace member")?;
 	host_config.app.name.clone_from(&host.name);
 
-	resolve_for_target(metadata, &host_config, Some(target))
+	resolve_for_target_with_rive(metadata, &host_config, Some(target), app_uses_rive)
 }
 
 /// `cargo metadata` for the target, from the app's workspace or, with
@@ -514,6 +540,15 @@ fn resolve_for_target(
 	config: &leptoskit_config::LeptoskitConfig,
 	target: Option<Target>,
 ) -> Result<Registry> {
+	resolve_for_target_with_rive(metadata, config, target, false)
+}
+
+fn resolve_for_target_with_rive(
+	metadata: Metadata,
+	config: &leptoskit_config::LeptoskitConfig,
+	target: Option<Target>,
+	app_uses_rive: bool,
+) -> Result<Registry> {
 	let app = metadata
 		.packages
 		.iter()
@@ -567,14 +602,37 @@ fn resolve_for_target(
 		host_features.extend(plugin_features);
 	}
 
+	let is_desktop_runner = matches!(target, Some(Target::Linux | Target::Windows | Target::Tui));
+	let optional_features = if is_desktop_runner {
+		OptionalHostFeatures {
+			dev_reload: app
+				.features
+				.contains_key("dev-reload")
+				.then(|| "dev-reload".to_owned()),
+			..OptionalHostFeatures::default()
+		}
+	} else {
+		OptionalHostFeatures {
+			updates: optional_bridge_feature(app, node, &packages, "updates"),
+			codepush_http: optional_bridge_feature(app, node, &packages, "codepush-http"),
+			dev_reload: optional_bridge_feature(app, node, &packages, "dev-reload"),
+			detailed_errors: optional_bridge_feature(app, node, &packages, "detailed-errors"),
+		}
+	};
+	let rive_feature = if is_desktop_runner {
+		app.features.contains_key("rive").then(|| "rive".to_owned())
+	} else {
+		optional_bridge_feature(app, node, &packages, "rive")
+	};
+
+	if (app_uses_rive || uses_rive(&metadata.resolve, &packages))
+		&& let Some(feature) = rive_feature
+	{
+		host_features.push(feature);
+	}
+
 	let devtools_feature = bridge_feature(app, node, &packages, "devtools").ok();
-	let compiled_feature = packages
-		.values()
-		.any(|package| {
-			package.name == "leptoskit_bridge_ffi" && package.features.contains_key("compiled")
-		})
-		.then(|| bridge_feature(app, node, &packages, "compiled").ok())
-		.flatten();
+	let compiled_feature = optional_bridge_feature(app, node, &packages, "compiled");
 	Ok(Registry {
 		package: app.name.clone(),
 		plugins,
@@ -584,9 +642,27 @@ fn resolve_for_target(
 		host_features,
 		devtools_feature,
 		compiled_feature,
+		optional_features,
 		missing,
 		scene3d,
 	})
+}
+
+/// `<key>/<feature>` on the host's `leptoskit_bridge_ffi` dependency when that
+/// bridge package declares `feature`, or `None` for older bridges.
+fn optional_bridge_feature(
+	app: &Package,
+	node: &Node,
+	packages: &BTreeMap<&String, &Package>,
+	feature: &str,
+) -> Option<String> {
+	packages
+		.values()
+		.any(|package| {
+			package.name == "leptoskit_bridge_ffi" && package.features.contains_key(feature)
+		})
+		.then(|| bridge_feature(app, node, packages, feature).ok())
+		.flatten()
 }
 
 /// `<key>/<feature>` for each async plugin the host builds whose package has
@@ -626,6 +702,20 @@ fn uses_scene3d(resolve: &Resolve, packages: &BTreeMap<&String, &Package>) -> bo
 				.features
 				.iter()
 				.any(|feature| matches!(feature.as_str(), "guest" | "renderer" | "web" | "host"))
+	})
+}
+
+/// Whether the dependency graph builds `leptoskit_rive` with more than its
+/// protocol (`serde`). Every host has the protocol via `leptoskit_native` and
+/// `leptoskit_wasm`, so only a runtime feature means the app plays Rive scenes.
+fn uses_rive(resolve: &Resolve, packages: &BTreeMap<&String, &Package>) -> bool {
+	resolve.nodes.iter().any(|node| {
+		packages
+			.get(&node.id)
+			.is_some_and(|package| package.name == "leptoskit_rive")
+			&& node.features.iter().any(|feature| {
+				matches!(feature.as_str(), "native" | "web" | "gpu" | "gpu-renderer")
+			})
 	})
 }
 

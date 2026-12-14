@@ -155,7 +155,8 @@ pub fn build(
 	super::set_log_level(&mut command, config);
 
 	if release {
-		command.arg("--release");
+		let (_, host_arguments) = super::release_arguments(config, true);
+		command.args(&host_arguments);
 	} else {
 		command.args(super::DEBUG_HOST_ARGUMENTS);
 	}
@@ -279,6 +280,7 @@ mod tests {
 			host_features: vec![],
 			devtools_feature: None,
 			compiled_feature: None,
+			optional_features: crate::native::registry::OptionalHostFeatures::default(),
 			missing: Vec::new(),
 			scene3d: false,
 		}

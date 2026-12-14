@@ -31,6 +31,7 @@ fn metadata_registry(root: &Path, metadata: &[serde_json::Value]) -> Registry {
 		host_features: vec![],
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -252,6 +253,17 @@ fn android_cmake_links_the_libraries_rustc_reports_without_repeats() {
 	// build then adds the ones rustc reports for the archive.
 	write_android_cmake(&root, Target::Android, &registry, &[]).unwrap();
 	let cmake = std::fs::read_to_string(&path).unwrap();
+	for flag in [
+		"-ffunction-sections",
+		"-fdata-sections",
+		"-fvisibility=hidden",
+		"-fvisibility-inlines-hidden",
+		"-Wl,--gc-sections",
+		"-Wl,--exclude-libs,ALL",
+		"-Wl,--icf=safe",
+	] {
+		assert!(cmake.contains(flag), "missing {flag} in:\n{cmake}");
+	}
 	assert!(
 		cmake.contains(
 			"target_link_libraries(leptoskit_bridge_jni PRIVATE runtime log android dl m aaudio)\n"
@@ -325,6 +337,7 @@ fn ios_passes_presentation_context_only_to_plugins_that_request_it() {
 		host_features: vec![],
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -373,6 +386,7 @@ fn the_camera_plugin_registers_without_a_presentation_context() {
 		host_features: vec![],
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -698,6 +712,7 @@ fn host_registry(root: &Path) -> Registry {
 		host_features: vec![],
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -1044,6 +1059,7 @@ fn ios_signs_with_selected_plugin_entitlements_and_drops_them_when_deselected() 
 		host_features: vec![],
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -1119,6 +1135,7 @@ fn the_aps_environment_entitlement_is_a_string_that_comes_and_goes_with_the_sett
 			host_features: vec![],
 			devtools_feature: None,
 			compiled_feature: None,
+			optional_features: crate::native::registry::OptionalHostFeatures::default(),
 			missing: Vec::new(),
 			scene3d: false,
 		};
@@ -1537,6 +1554,7 @@ fn ios_location_generation_covers_default_foreground_only_and_explicit_backgroun
 		host_features: vec![],
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -1673,6 +1691,7 @@ fn android_location_generation_covers_default_foreground_only_and_explicit_backg
 		host_features: vec![],
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	};

@@ -2626,8 +2626,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-text",
- "objc2-foundation",
- "objc2-quartz-core",
  "objc2-ui-kit",
 ]
 
@@ -3098,13 +3096,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d87d638e33c06f577498cbcc50491496a3ed4246998a7fbba7ccb98b1e7eab22"
 dependencies = [
  "bitflags 2.13.2",
- "block2",
  "objc2",
  "objc2-core-foundation",
- "objc2-core-graphics",
  "objc2-core-text",
  "objc2-foundation",
- "objc2-quartz-core",
 ]
 
 [[package]]

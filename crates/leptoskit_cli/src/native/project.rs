@@ -589,8 +589,10 @@ pub(super) fn write_android_cmake(
 		 {})\ntarget_compile_features(leptoskit_bridge_jni PRIVATE \
 		 cxx_std_20)\ntarget_compile_options(leptoskit_bridge_jni PRIVATE -Wall -Wextra \
 		 -Werror)\ntarget_compile_options(leptoskit_bridge_jni PRIVATE -ffunction-sections \
-		 -fdata-sections)\ntarget_link_options(leptoskit_bridge_jni PRIVATE \
-		 -Wl,--gc-sections)\ntarget_link_libraries(leptoskit_bridge_jni PRIVATE {})\n",
+		 -fdata-sections -fvisibility=hidden \
+		 -fvisibility-inlines-hidden)\ntarget_link_options(leptoskit_bridge_jni PRIVATE \
+		 -Wl,--gc-sections -Wl,--exclude-libs,ALL \
+		 -Wl,--icf=safe)\ntarget_link_libraries(leptoskit_bridge_jni PRIVATE {})\n",
 		quote(&super::generated_dir(root, target).join("lib/libleptoskit_bridge_ffi.a"))?,
 		quote(&registry.bridge.join("android/bridge.cpp"))?,
 		quote(&registry.bridge.join("mobile/app.cpp"))?,

@@ -799,6 +799,7 @@ fn pod_registry(plugins: Vec<Plugin>) -> Registry {
 		host_features: Vec::new(),
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	}

@@ -56,7 +56,7 @@ leptoskit_table = { workspace = true, optional = true }
 leptoskit_tui = { workspace = true, optional = true }
 leptoskit_use = { workspace = true, optional = true }
 leptoskit_virtual = { workspace = true, optional = true }
-leptoskit_wasm = { workspace = true, default-features = true, optional = true }
+leptoskit_wasm = { workspace = true, default-features = false, optional = true }
 leptoskit_watch = { workspace = true, optional = true }
 leptoskit_watchos = { workspace = true, optional = true }
 leptoskit_wearos = { workspace = true, optional = true }
@@ -69,13 +69,13 @@ wasm_split_helpers = { workspace = true }
 leptoskit_android = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-leptoskit_appkit = { workspace = true, optional = true }
+leptoskit_appkit = { workspace = true, default-features = true, optional = true }
 
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 leptoskit_gtk = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-leptoskit_uikit = { workspace = true, optional = true }
+leptoskit_uikit = { workspace = true, default-features = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 leptoskit_windows = { workspace = true, optional = true }

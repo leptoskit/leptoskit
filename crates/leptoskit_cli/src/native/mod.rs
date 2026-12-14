@@ -501,7 +501,8 @@ pub fn run(command: NativeCommand) -> Result<()> {
 			)?;
 		}
 
-		rust_desktop::build(&root, &config, target, release, &registry.host_features)?;
+		let features = desktop_host_features(&registry, release);
+		rust_desktop::build(&root, &config, target, release, &features)?;
 
 		return Ok(());
 	}
@@ -774,6 +775,7 @@ fn host_library_command(
 
 	let features = host_features(
 		registry,
+		config,
 		target,
 		release,
 		crate::build::devtools::hub().is_some(),
@@ -807,12 +809,29 @@ fn host_library_command(
 	Ok(host)
 }
 
-/// The features a host build turns on: the plugins', the `DevTools`
-/// agent's in a debug build that `leptoskit dev` runs with a hub, and the
-/// one that runs the guest as machine code in a build that packages it.
-/// Release builds never get the agent (plan D4).
+/// Whether `target` unpacks its embedded guest from a `.lkb` container via
+/// `lk_bundle_entry` even when remote `CodePush` updates are disabled.
+const fn uses_bundle_container(target: Target) -> bool {
+	matches!(
+		target,
+		Target::Ios
+			| Target::IosSimulator
+			| Target::Android
+			| Target::AndroidX86_64
+			| Target::Quest
+			| Target::Wearos
+	)
+}
+
+/// The features a bridge host build turns on: the plugins' (plus `scene3d` and
+/// `rive` when the app uses them), local bundle unpacking (`updates`) or remote
+/// `CodePush` (`codepush-http`), machine code (`compiled`) on supported release
+/// hosts, and debug-only capabilities (`dev-reload`, `detailed-errors`, and the
+/// `DevTools` agent when `leptoskit dev` runs a hub). Release builds never get
+/// `dev-reload`, `detailed-errors`, `wat`, or the `DevTools` agent (plan D4).
 fn host_features(
 	registry: &registry::Registry,
+	config: &LeptoskitConfig,
 	target: Target,
 	release: bool,
 	devtools: bool,
@@ -823,11 +842,43 @@ fn host_features(
 		features.push(feature.to_owned());
 	}
 
-	if devtools
-		&& !release
-		&& target.reports_to_devtools()
-		&& let Some(feature) = &registry.devtools_feature
+	if config.codepush.enabled {
+		if let Some(feature) = &registry.optional_features.codepush_http {
+			features.push(feature.clone());
+		}
+	} else if uses_bundle_container(target)
+		&& let Some(feature) = &registry.optional_features.updates
 	{
+		features.push(feature.clone());
+	}
+
+	if !release {
+		if let Some(feature) = &registry.optional_features.dev_reload {
+			features.push(feature.clone());
+		}
+
+		if let Some(feature) = &registry.optional_features.detailed_errors {
+			features.push(feature.clone());
+		}
+
+		if devtools
+			&& target.reports_to_devtools()
+			&& let Some(feature) = &registry.devtools_feature
+		{
+			features.push(feature.clone());
+		}
+	}
+
+	features
+}
+
+/// The features a Rust desktop runner (`linux`, `windows`, `tui`) turns on:
+/// plugin and optional Rive features from `registry.host_features`, plus
+/// `dev-reload` in debug builds when the runner manifest declares it.
+fn desktop_host_features(registry: &registry::Registry, release: bool) -> Vec<String> {
+	let mut features = registry.host_features.clone();
+
+	if !release && let Some(feature) = &registry.optional_features.dev_reload {
 		features.push(feature.clone());
 	}
 
@@ -2137,6 +2188,7 @@ mod tests {
 			],
 			devtools_feature: None,
 			compiled_feature: None,
+			optional_features: registry::OptionalHostFeatures::default(),
 			missing: Vec::new(),
 			scene3d: false,
 		};
@@ -2975,11 +3027,14 @@ mod tests {
 			host_features: vec!["leptoskit_bridge_ffi/async-host".into()],
 			devtools_feature: Some("leptoskit_bridge_ffi/devtools".into()),
 			compiled_feature: None,
+			optional_features: registry::OptionalHostFeatures::default(),
 			missing: Vec::new(),
 			scene3d: false,
 		};
-		let features =
-			|target, release, devtools| host_features(&registry, target, release, devtools);
+		let config = LeptoskitConfig::default();
+		let features = |target, release, devtools| {
+			host_features(&registry, &config, target, release, devtools)
+		};
 		assert_eq!(
 			features(Target::Macos, false, true),
 			[
@@ -3013,6 +3068,82 @@ mod tests {
 			features(Target::Harmonyos, false, true),
 			["leptoskit_bridge_ffi/async-host"],
 			"the ArkUI host has no agent yet"
+		);
+	}
+
+	#[test]
+	fn selective_host_features_omit_debug_http_and_rive_in_release_builds() {
+		let mut registry = host_registry();
+		registry.optional_features = registry::OptionalHostFeatures {
+			updates: Some("leptoskit_bridge_ffi/updates".into()),
+			codepush_http: Some("leptoskit_bridge_ffi/codepush-http".into()),
+			dev_reload: Some("leptoskit_bridge_ffi/dev-reload".into()),
+			detailed_errors: Some("leptoskit_bridge_ffi/detailed-errors".into()),
+		};
+
+		let mut config = LeptoskitConfig::default();
+		config.codepush.enabled = false;
+
+		// iOS release without CodePush keeps local `.lkb` container unpacking
+		// (`updates`) without HTTP/TLS, dev-reload, detailed-errors, or rive.
+		let ios_release = host_features(&registry, &config, Target::Ios, true, false);
+		assert_eq!(
+			ios_release,
+			[
+				"leptoskit_bridge_ffi/async-host",
+				"leptoskit_bridge_ffi/updates",
+			]
+		);
+
+		// Android release without CodePush gets `compiled` + local `updates`.
+		let android_release = host_features(&registry, &config, Target::Android, true, false);
+		assert_eq!(
+			android_release,
+			[
+				"leptoskit_bridge_ffi/async-host",
+				"leptoskit_bridge_ffi/compiled",
+				"leptoskit_bridge_ffi/updates",
+			]
+		);
+
+		// macOS release without CodePush needs neither `updates` nor `codepush-http`.
+		let macos_release = host_features(&registry, &config, Target::Macos, true, false);
+		assert_eq!(
+			macos_release,
+			[
+				"leptoskit_bridge_ffi/async-host",
+				"leptoskit_bridge_ffi/compiled",
+			]
+		);
+
+		// HarmonyOS release without CodePush omits updates, HTTP, dev-reload, and errors.
+		let ohos_release = host_features(&registry, &config, Target::Harmonyos, true, false);
+		assert_eq!(ohos_release, ["leptoskit_bridge_ffi/async-host"]);
+
+		// Turning CodePush on switches release mobile hosts to `codepush-http`.
+		config.codepush.enabled = true;
+		let ios_codepush = host_features(&registry, &config, Target::Ios, true, false);
+		assert!(ios_codepush.contains(&"leptoskit_bridge_ffi/codepush-http".into()));
+		assert!(!ios_codepush.contains(&"leptoskit_bridge_ffi/dev-reload".into()));
+		assert!(!ios_codepush.contains(&"leptoskit_bridge_ffi/detailed-errors".into()));
+
+		// Debug builds opt into `dev-reload` and `detailed-errors`.
+		config.codepush.enabled = false;
+		let ios_debug = host_features(&registry, &config, Target::IosSimulator, false, true);
+		assert!(ios_debug.contains(&"leptoskit_bridge_ffi/updates".into()));
+		assert!(ios_debug.contains(&"leptoskit_bridge_ffi/dev-reload".into()));
+		assert!(ios_debug.contains(&"leptoskit_bridge_ffi/detailed-errors".into()));
+		assert!(ios_debug.contains(&"leptoskit_bridge_ffi/devtools".into()));
+
+		// Desktop runners only enable `dev-reload` in debug builds.
+		registry.optional_features.dev_reload = Some("dev-reload".into());
+		assert_eq!(
+			desktop_host_features(&registry, true),
+			["leptoskit_bridge_ffi/async-host"]
+		);
+		assert_eq!(
+			desktop_host_features(&registry, false),
+			["leptoskit_bridge_ffi/async-host", "dev-reload"]
 		);
 	}
 
@@ -3209,8 +3340,9 @@ mod tests {
 	fn only_android_and_macos_releases_package_the_guest_as_machine_code() {
 		let root = Path::new("/app");
 		let mut registry = host_registry();
+		let config = LeptoskitConfig::default();
 		let compiled = |registry: &registry::Registry, target, release| {
-			host_features(registry, target, release, false)
+			host_features(registry, &config, target, release, false)
 				.contains(&"leptoskit_bridge_ffi/compiled".to_owned())
 		};
 
@@ -3262,6 +3394,7 @@ mod tests {
 			host_features: vec!["leptoskit_bridge_ffi/async-host".into()],
 			devtools_feature: Some("leptoskit_bridge_ffi/devtools".into()),
 			compiled_feature: Some("leptoskit_bridge_ffi/compiled".into()),
+			optional_features: registry::OptionalHostFeatures::default(),
 			missing: Vec::new(),
 			scene3d: false,
 		}

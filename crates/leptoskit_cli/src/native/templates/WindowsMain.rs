@@ -21,6 +21,7 @@ mod application {
 	use std::time::Duration;
 	use std::time::Instant;
 
+	#[cfg(feature = "rive")]
 	use leptoskit::native::RiveEnvironment;
 	use leptoskit::wasm::WasmHost;
 	use leptoskit::windows::WindowsBackend;
@@ -39,6 +40,7 @@ mod application {
 	const INITIAL_HEIGHT: i32 = 600;
 	const FRAME_PERIOD_NS: u64 = 1_000_000_000 / 60;
 	/// How often a development session checks for a rebuilt guest.
+	#[cfg(feature = "dev-reload")]
 	const DEVELOPMENT_POLL: Duration = Duration::from_millis(100);
 	/// Maximum wait while an off-thread worker or async plugin call is in flight.
 	const PLUGIN_POLL: Duration = Duration::from_millis(8);
@@ -85,7 +87,10 @@ mod application {
 		let failure = Rc::new(RefCell::new(None));
 		install_events(&host, &plugins, &window, &mounted, &failure);
 		install_viewport(&host, &plugins, &window, &mounted, &failure);
+		#[cfg(feature = "dev-reload")]
 		let guests = leptoskit::codepush::dev::follow_environment(&wasm);
+		#[cfg(not(feature = "dev-reload"))]
+		let guests: Option<std::sync::mpsc::Receiver<Vec<u8>>> = None;
 		window.show();
 		run_frames(&host, &plugins, &window, &mounted, guests.as_ref())?;
 
@@ -96,6 +101,7 @@ mod application {
 		Ok(())
 	}
 
+	#[cfg(feature = "dev-reload")]
 	fn reload(
 		host: &mut WasmHost<WindowsBackend>,
 		plugins: &mut PluginHost,
@@ -128,8 +134,14 @@ mod application {
 		let interval = Duration::from_nanos(FRAME_PERIOD_NS);
 		let started = Instant::now();
 		let mut deadline = started;
+		#[cfg(feature = "rive")]
 		let mut previous = None;
+		#[cfg(feature = "rive")]
 		let mut pending = false;
+		#[cfg(not(feature = "rive"))]
+		let pending = false;
+		#[cfg(not(feature = "dev-reload"))]
+		let _ = guests;
 
 		while window.is_open() {
 			window.pump_messages();
@@ -160,6 +172,7 @@ mod application {
 				return Err(error);
 			}
 
+			#[cfg(feature = "dev-reload")]
 			if let Some(wasm) = guests.and_then(|guests| guests.try_iter().last()) {
 				let result = reload(
 					&mut host.borrow_mut(),
@@ -172,8 +185,11 @@ mod application {
 				if let Err(error) = result {
 					eprintln!("leptoskit dev: {error}");
 				} else {
-					previous = None;
-					pending = false;
+					#[cfg(feature = "rive")]
+					{
+						previous = None;
+						pending = false;
+					}
 				}
 			}
 
@@ -193,17 +209,20 @@ mod application {
 					remount(window, &host.borrow(), mounted)?;
 				}
 
-				let elapsed =
-					previous.map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
-				pending = host.borrow_mut().tick_rive(
-					elapsed,
-					RiveEnvironment {
-						scale: window.dpi() as f32 / 96.0,
-						active: window.is_active(),
-						reduced_motion: !window.animations_enabled()?,
-					},
-				)?;
-				previous = pending.then_some(now);
+				#[cfg(feature = "rive")]
+				{
+					let elapsed =
+						previous.map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
+					pending = host.borrow_mut().tick_rive(
+						elapsed,
+						RiveEnvironment {
+							scale: window.dpi() as f32 / 96.0,
+							active: window.is_active(),
+							reduced_motion: !window.animations_enabled()?,
+						},
+					)?;
+					previous = pending.then_some(now);
+				}
 				deadline = now + interval;
 			}
 
@@ -223,6 +242,7 @@ mod application {
 			} else {
 				wait
 			};
+			#[cfg(feature = "dev-reload")]
 			let wait = if guests.is_some() {
 				Some(wait.map_or(DEVELOPMENT_POLL, |wait| wait.min(DEVELOPMENT_POLL)))
 			} else {
