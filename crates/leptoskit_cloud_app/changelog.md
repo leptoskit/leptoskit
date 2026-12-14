@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
+
+### Fixes
+
+- **Hydrate the console in the production image.** The control-plane image copied its compiled WebAssembly without running wasm-bindgen, so every console page asked for `/_leptoskit/pkg/leptoskit_cloud_app.js` and `/_leptoskit/pkg/leptoskit_cloud_app_bg.wasm` that were never built. The image now runs the lockfile's `wasm-bindgen-cli` for the web target under the console's stem, ships the glue, bound Wasm and snippets, and fails the build if either file or the `hydrate` export is missing. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1470](https://github.com/leptoskit/leptoskit/pull/1470)
+
 ## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
 
 ### Features
