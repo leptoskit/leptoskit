@@ -74,13 +74,13 @@ pub fn render_island<P: Serialize>(
 		VNode::Fragment(nodes) => nodes,
 		other => vec![other],
 	};
-	VNode::Island(VIsland {
+	VNode::Island(Box::new(VIsland {
 		name: name.into(),
 		props_json,
 		lazy,
 		key: None,
 		children,
-	})
+	}))
 }
 
 /// Instantiates a registered island by name from its serialized JSON props.

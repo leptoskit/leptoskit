@@ -194,7 +194,7 @@ pub struct WireNode {
 	/// The widget properties.
 	pub props: NativeProps,
 	/// The layout style.
-	pub style: leptoskit_yoga::Style,
+	pub style: crate::LayoutStyle,
 	/// Built-in Tailwind utilities, validated before a tree is committed.
 	pub class: String,
 	/// Replaces inputs while reusing this node's existing Rive asset and scene.
@@ -335,27 +335,27 @@ impl From<FlatWireNode> for WireNode {
 		Self {
 			props: NativeProps {
 				text: flat.text,
-				source: flat.source,
 				color: flat.color,
 				background: flat.background,
 				enabled: flat.enabled,
-				accessibility_label: flat.accessibility_label,
-				aria: flat.aria,
-				id: flat.id,
 				corner_radius: flat.corner_radius,
-				border_width: flat.border_width,
-				border_color: flat.border_color,
-				opacity: flat.opacity,
 				hidden: flat.hidden,
 				clip: flat.clip,
 				font_size: flat.font_size,
 				font_weight: flat.font_weight,
-				line_height: flat.line_height,
 				italic: flat.italic,
-				font_family: flat.font_family,
 				text_align: flat.text_align,
 				direction: flat.direction,
 				rare: crate::props::RareProps {
+					source: flat.source,
+					accessibility_label: flat.accessibility_label,
+					aria: flat.aria,
+					id: flat.id,
+					border_width: flat.border_width,
+					border_color: flat.border_color,
+					opacity: flat.opacity,
+					line_height: flat.line_height,
+					font_family: flat.font_family,
 					rive: flat.rive,
 					scene3d: flat.scene3d,
 					canvas: flat.canvas,
@@ -400,7 +400,7 @@ impl From<FlatWireNode> for WireNode {
 				}
 				.into(),
 			},
-			style: flat.style,
+			style: crate::LayoutStyle::from(flat.style),
 			class: flat.class,
 			rive_inputs: flat.rive_inputs,
 			source: flat.source_location,
@@ -600,34 +600,21 @@ fn has_rest_fields(
 	// Exhaustive destructure ensures any new `NativeProps` field is classified.
 	let NativeProps {
 		text: _,
-		source: _,
 		color: _,
 		background: _,
 		enabled: _,
-		accessibility_label: _,
-		aria,
-		id: _,
 		corner_radius: _,
-		border_width: _,
-		border_color: _,
-		opacity: _,
 		hidden: _,
 		clip: _,
 		font_size: _,
 		font_weight: _,
-		line_height: _,
 		italic: _,
-		font_family,
 		text_align: _,
 		direction: _,
 		rare,
 	} = props;
 
-	if style.is_some()
-		|| rive_inputs.is_some()
-		|| (aria.is_some() && !packed_aria)
-		|| font_family.is_some()
-	{
+	if style.is_some() || rive_inputs.is_some() {
 		return true;
 	}
 	// Most widgets set no rarely set prop: one check covers them all.
@@ -635,6 +622,15 @@ fn has_rest_fields(
 		return false;
 	};
 	let crate::props::RareProps {
+		source: _,
+		accessibility_label: _,
+		aria,
+		id: _,
+		border_width: _,
+		border_color: _,
+		opacity: _,
+		line_height: _,
+		font_family,
 		rive,
 		scene3d,
 		canvas,
@@ -678,7 +674,9 @@ fn has_rest_fields(
 		extra,
 	} = rare;
 
-	(!omit_rive && rive.is_some())
+	(aria.is_some() && !packed_aria)
+		|| font_family.is_some()
+		|| (!omit_rive && rive.is_some())
 		|| scene3d.is_some()
 		|| canvas.is_some()
 		|| video.is_some()
@@ -1445,16 +1443,18 @@ impl WireNode {
 			);
 
 			if rest.aria.is_some() {
-				node.props.aria = rest.aria;
+				node.props.rare.get_mut().aria = rest.aria;
 			}
 
-			node.props.font_family = rest.font_family;
+			if rest.font_family.is_some() {
+				node.props.rare.get_mut().font_family = rest.font_family;
+			}
 
 			if !rest.extra.is_empty() {
 				node.props.extra = rest.extra;
 			}
 
-			node.style = rest.style;
+			node.style = crate::LayoutStyle::from(rest.style);
 			node.rive_inputs = rest.rive_inputs;
 			node.gesture = rest.gesture;
 			node.observes_layout = rest.observes_layout;
@@ -1463,7 +1463,7 @@ impl WireNode {
 		}
 
 		if let Some(style) = packed {
-			node.style = style;
+			node.style = crate::LayoutStyle::from(style);
 		}
 
 		Ok(())

@@ -70,6 +70,19 @@ where
 	}
 }
 
+/// Cold interactive and reactive metadata rarely present on plain container or
+/// text elements.
+///
+/// Boxing these together keeps `Element` compact so building, moving, and
+/// diffing thousands of nodes touches far less memory.
+#[derive(Clone, Default)]
+struct ElementExtras {
+	handlers: Vec<HandlerEntry>,
+	gesture: Option<Box<crate::gesture::Gesture>>,
+	bindings: Option<Box<Bindings>>,
+	region: Option<crate::reactive::Region>,
+}
+
 /// One node of a declarative interface: a widget kind, its style, its props,
 /// its children, and its event handlers.
 ///
@@ -81,8 +94,8 @@ where
 pub struct Element {
 	/// The widget kind.
 	pub kind: NativeKind,
-	/// The layout style.
-	pub style: Style,
+	/// The layout style, lazily allocated on first mutation.
+	pub style: crate::LayoutStyle,
 	/// The widget properties.
 	pub props: NativeProps,
 	/// The children, in order.
@@ -99,15 +112,9 @@ pub struct Element {
 	#[cfg(feature = "devtools")]
 	applied: Tailwind,
 	classes: Tailwind,
-	handlers: Vec<HandlerEntry>,
-	gesture: Option<Box<crate::gesture::Gesture>>,
-	/// Values that follow application state instead of being rebuilt with the
-	/// tree: see [`Element::text_from`] and [`Element::background_from`].
-	bindings: Option<Box<Bindings>>,
-	/// Children rebuilt on their own when the signals they read change.
-	/// [`For`](crate::reactive::For) and [`Show`](crate::reactive::Show) set
-	/// it.
-	pub(crate) region: Option<crate::reactive::Region>,
+	/// Event handlers, gesture recognizers, fine-grained signal bindings, and
+	/// reactive regions — unset (zero allocation) on plain elements.
+	extras: Option<Box<ElementExtras>>,
 	/// The identity [`Element::key`] gave the element among its siblings,
 	/// and whether rows that left hand their widgets to rows that arrived
 	/// (see [`Element::recycle_children`]).
@@ -168,18 +175,23 @@ impl std::fmt::Debug for Element {
 			.field("props", &self.props)
 			.field("children", &self.children)
 			.field("classes", &self.classes)
-			.field("handlers", &self.handlers);
-		if let Some(gesture) = &self.gesture {
+			.field("handlers", &self.handlers());
+		if let Some(gesture) = self.attached_gesture() {
 			debug.field("gesture", gesture);
 		}
 		// Bindings and a region are absent on almost every node. Leaving them
 		// out of the debug output when absent keeps the digest of an unchanged
 		// node stable.
-		if let Some(bindings) = self.bindings.as_deref().filter(|b| !b.is_empty()) {
+		if let Some(bindings) = self
+			.extras
+			.as_deref()
+			.and_then(|extras| extras.bindings.as_deref())
+			.filter(|b| !b.is_empty())
+		{
 			debug.field("bindings", bindings);
 		}
 
-		if self.region.is_some() {
+		if self.has_region() {
 			debug.field("region", &true);
 		}
 
@@ -580,7 +592,7 @@ impl Element {
 		) || self.style.overflow == leptoskit_yoga::Overflow::Scroll
 			|| self.classes.may_scroll()
 			|| (container == NativeKind::Pressable
-				&& (!self.handlers.is_empty() || matches!(self.kind, NativeKind::Custom(_)))))
+				&& (!self.handlers().is_empty() || matches!(self.kind, NativeKind::Custom(_)))))
 	}
 
 	/// The rules for kinds with rules of their own, and for media props on
@@ -808,7 +820,7 @@ impl Element {
 	pub fn new(kind: NativeKind) -> Self {
 		Self {
 			kind,
-			style: Style::default(),
+			style: crate::LayoutStyle::DEFAULT,
 			props: NativeProps::default(),
 			children: Vec::new(),
 			#[cfg(feature = "devtools")]
@@ -818,10 +830,7 @@ impl Element {
 			#[cfg(feature = "devtools")]
 			applied: Tailwind::default(),
 			classes: Tailwind::default(),
-			handlers: Vec::new(),
-			gesture: None,
-			bindings: None,
-			region: None,
+			extras: None,
 			keying: crate::keyed::Keying::default(),
 			memo: None,
 		}
@@ -917,7 +926,7 @@ impl Element {
 	#[inline(never)]
 	fn set_text_binding(&mut self, reactive: Binding<String>) {
 		self.props.text = Some(crate::reactive::read_binding(&reactive));
-		self.bindings.get_or_insert_default().text = Some(reactive);
+		self.extras_mut().bindings.get_or_insert_default().text = Some(reactive);
 	}
 
 	/// Binds this element's background colour to a reactive closure.
@@ -931,7 +940,10 @@ impl Element {
 	#[inline(never)]
 	fn set_background_binding(&mut self, reactive: Binding<Color>) {
 		self.props.background = Some(crate::reactive::read_binding(&reactive));
-		self.bindings.get_or_insert_default().background = Some(reactive);
+		self.extras_mut()
+			.bindings
+			.get_or_insert_default()
+			.background = Some(reactive);
 	}
 
 	/// Binds this element's foreground/text colour to a reactive closure.
@@ -945,7 +957,7 @@ impl Element {
 	#[inline(never)]
 	fn set_color_binding(&mut self, reactive: Binding<Color>) {
 		self.props.color = Some(crate::reactive::read_binding(&reactive));
-		self.bindings.get_or_insert_default().color = Some(reactive);
+		self.extras_mut().bindings.get_or_insert_default().color = Some(reactive);
 	}
 
 	/// Binds this element's opacity (`0.0..=1.0`) to a reactive closure.
@@ -958,8 +970,8 @@ impl Element {
 
 	#[inline(never)]
 	fn set_opacity_binding(&mut self, reactive: Binding<f32>) {
-		self.props.opacity = Some(crate::reactive::read_binding(&reactive));
-		self.bindings.get_or_insert_default().opacity = Some(reactive);
+		self.props.rare.get_mut().opacity = Some(crate::reactive::read_binding(&reactive));
+		self.extras_mut().bindings.get_or_insert_default().opacity = Some(reactive);
 	}
 
 	/// Binds this control's string value to a reactive closure.
@@ -973,7 +985,7 @@ impl Element {
 	#[inline(never)]
 	fn set_value_binding(&mut self, reactive: Binding<String>) {
 		self.props.rare.get_mut().value = Some(crate::reactive::read_binding(&reactive));
-		self.bindings.get_or_insert_default().value = Some(reactive);
+		self.extras_mut().bindings.get_or_insert_default().value = Some(reactive);
 	}
 
 	/// Binds this control's checked state to a reactive closure.
@@ -987,7 +999,7 @@ impl Element {
 	#[inline(never)]
 	fn set_checked_binding(&mut self, reactive: Binding<bool>) {
 		self.props.rare.get_mut().checked = Some(crate::reactive::read_binding(&reactive));
-		self.bindings.get_or_insert_default().checked = Some(reactive);
+		self.extras_mut().bindings.get_or_insert_default().checked = Some(reactive);
 	}
 
 	/// Binds this element's enabled state to a reactive closure.
@@ -1001,7 +1013,7 @@ impl Element {
 	#[inline(never)]
 	fn set_enabled_binding(&mut self, reactive: Binding<bool>) {
 		self.props.enabled = Some(crate::reactive::read_binding(&reactive));
-		self.bindings.get_or_insert_default().enabled = Some(reactive);
+		self.extras_mut().bindings.get_or_insert_default().enabled = Some(reactive);
 	}
 
 	/// Binds this element's hidden state to a reactive closure.
@@ -1015,12 +1027,15 @@ impl Element {
 	#[inline(never)]
 	fn set_hidden_binding(&mut self, reactive: Binding<bool>) {
 		self.props.aria_mut().hidden = Some(crate::reactive::read_binding(&reactive));
-		self.bindings.get_or_insert_default().hidden = Some(reactive);
+		self.extras_mut().bindings.get_or_insert_default().hidden = Some(reactive);
 	}
 
 	/// The values this node reads from application state.
 	pub fn bindings(&self) -> &Bindings {
-		self.bindings.as_deref().unwrap_or(&Bindings::EMPTY)
+		self.extras
+			.as_deref()
+			.and_then(|extras| extras.bindings.as_deref())
+			.unwrap_or(&Bindings::EMPTY)
 	}
 
 	/// A `Text` element with the given content.
@@ -1566,15 +1581,19 @@ impl Element {
 		held: Option<&[usize]>,
 	) -> ResolvedOwn {
 		let mut kind = self.kind;
-		let mut style = self.style.clone();
+		let mut style = self.style.to_style();
 		let mut props = self.props.clone();
 
 		props.color = props.color.or(parent.color);
 		props.font_size = props.font_size.or(parent.font_size);
 		props.font_weight = props.font_weight.or(parent.font_weight);
-		props.line_height = props.line_height.or(parent.line_height);
+		if parent.line_height.is_some() && props.line_height.is_none() {
+			props.rare.get_mut().line_height = parent.line_height;
+		}
 		props.italic = props.italic.or(parent.italic);
-		props.font_family = props.font_family.or(parent.font_family);
+		if parent.font_family.is_some() && props.font_family.is_none() {
+			props.rare.get_mut().font_family = parent.font_family;
+		}
 		props.text_align = props.text_align.or(parent.text_align);
 
 		if parent.disabled {
@@ -1656,7 +1675,8 @@ impl Element {
 			&& self.classes.active_class().is_none()
 			&& (self.kind == NativeKind::Pressable || props.is_custom_drawn())
 		{
-			props.opacity = Some(props.opacity.unwrap_or(1.0) * DEFAULT_PRESSED_OPACITY);
+			let next = props.opacity.unwrap_or(1.0) * DEFAULT_PRESSED_OPACITY;
+			props.rare.get_mut().opacity = Some(next);
 		}
 
 		ResolvedOwn { kind, style, props }
@@ -1673,7 +1693,7 @@ impl Element {
 		let resolved = self.resolve_own_into(context, parent, held);
 		Self {
 			kind: resolved.kind,
-			style: resolved.style,
+			style: crate::LayoutStyle::from(resolved.style),
 			props: resolved.props,
 			children: Vec::new(),
 			#[cfg(feature = "devtools")]
@@ -1683,10 +1703,7 @@ impl Element {
 			#[cfg(feature = "devtools")]
 			applied: self.classes.clone(),
 			classes: Tailwind::default(),
-			handlers: self.handlers.clone(),
-			gesture: self.gesture.clone(),
-			bindings: self.bindings.clone(),
-			region: self.region.clone(),
+			extras: self.extras.clone(),
 			keying: self.keying,
 			memo: self.memo,
 		}
@@ -1840,9 +1857,10 @@ impl Element {
 	}
 
 	/// Replaces the style.
+	#[inline]
 	#[must_use]
-	pub fn style(mut self, style: Style) -> Self {
-		self.style = style;
+	pub fn style(mut self, style: impl Into<crate::LayoutStyle>) -> Self {
+		self.style = style.into();
 		self
 	}
 
@@ -2417,33 +2435,21 @@ impl Element {
 			#[cfg(feature = "devtools")]
 			applied,
 			classes,
-			handlers,
-			gesture,
-			bindings,
-			region,
+			extras,
 			keying,
 			memo,
 		} = self;
 		let NativeProps {
 			text,
-			source: media_source,
 			color,
 			background,
 			enabled,
-			accessibility_label,
-			aria,
-			id,
 			corner_radius,
-			border_width,
-			border_color,
-			opacity,
 			hidden,
 			clip,
 			font_size,
 			font_weight,
-			line_height,
 			italic,
-			font_family,
 			text_align,
 			direction: text_direction,
 			rare,
@@ -2457,21 +2463,15 @@ impl Element {
 			background,
 			enabled,
 			corner_radius,
-			border_width,
-			border_color,
-			opacity,
 			hidden,
 			clip,
 			font_size,
 			font_weight,
-			line_height,
 			italic,
-			font_family,
 			text_align,
 			text_direction
 		);
 
-		let style_grid_none = Self::style_owns_nothing(style);
 		#[cfg(feature = "devtools")]
 		frees_nothing!(source, component);
 
@@ -2480,98 +2480,13 @@ impl Element {
 		#[cfg(not(feature = "devtools"))]
 		let applied = true;
 
-		style_grid_none
+		style.is_unset()
 			&& text.is_none()
-			&& media_source.is_none()
-			&& accessibility_label.is_none()
-			&& aria.is_none()
-			&& id.is_none()
-			&& rare.get_if_set().is_none()
+			&& rare.is_unset()
 			&& children.capacity() == 0
 			&& classes.owns_nothing()
-			&& handlers.capacity() == 0
-			&& gesture.is_none()
-			&& bindings.is_none()
-			&& region.is_none()
+			&& extras.is_none()
 			&& applied
-	}
-
-	#[cfg(any(target_arch = "wasm32", test))]
-	fn style_owns_nothing(style: &Style) -> bool {
-		macro_rules! frees_nothing {
-			($($field:expr),* $(,)?) => {
-				$(frees_nothing($field);)*
-			};
-		}
-
-		const fn frees_nothing<T>(_: &T) {
-			const { assert!(!std::mem::needs_drop::<T>()) }
-		}
-
-		let Style {
-			display,
-			position,
-			direction,
-			flex_direction,
-			justify_content,
-			align_items,
-			align_self,
-			align_content,
-			flex_wrap,
-			overflow,
-			overflow_x,
-			overflow_y,
-			z_index,
-			box_sizing,
-			flex_grow,
-			flex_shrink,
-			flex_basis,
-			gap,
-			width,
-			height,
-			min_width,
-			max_width,
-			min_height,
-			max_height,
-			aspect_ratio,
-			inset,
-			margin,
-			padding,
-			border,
-			grid,
-		} = style;
-		frees_nothing!(
-			display,
-			position,
-			direction,
-			flex_direction,
-			justify_content,
-			align_items,
-			align_self,
-			align_content,
-			flex_wrap,
-			overflow,
-			overflow_x,
-			overflow_y,
-			z_index,
-			box_sizing,
-			flex_grow,
-			flex_shrink,
-			flex_basis,
-			gap,
-			width,
-			height,
-			min_width,
-			max_width,
-			min_height,
-			max_height,
-			aspect_ratio,
-			inset,
-			margin,
-			padding,
-			border
-		);
-		grid.is_none()
 	}
 
 	/// Whether this element stands for a committed one, as [`kept`](Self::kept)
@@ -3833,10 +3748,10 @@ impl Element {
 	fn is_plain_text(&self) -> bool {
 		self.kind == NativeKind::Text
 			&& self.children.is_empty()
-			&& self.handlers.is_empty()
-			&& self.gesture.is_none()
+			&& self.handlers().is_empty()
+			&& self.attached_gesture().is_none()
 			&& self.classes.is_empty()
-			&& self.style == Style::default()
+			&& self.style.is_default()
 			&& has_no_props_other_than_text(&self.props)
 	}
 
@@ -3854,7 +3769,9 @@ impl Element {
 
 	#[inline(never)]
 	fn push_handler(&mut self, event: NativeEventSlot, handler: EventHandler) {
-		self.handlers.push(HandlerEntry { event, handler });
+		self.extras_mut()
+			.handlers
+			.push(HandlerEntry { event, handler });
 	}
 
 	/// Registers a press handler, the most common case.
@@ -4123,10 +4040,38 @@ impl Element {
 		self
 	}
 
+	#[inline]
+	fn extras_mut(&mut self) -> &mut ElementExtras {
+		self.extras.get_or_insert_default()
+	}
+
+	/// Whether this element owns a deferred reactive region (`For`/`Show`).
+	#[inline]
+	pub(crate) fn has_region(&self) -> bool {
+		self.extras
+			.as_deref()
+			.is_some_and(|extras| extras.region.is_some())
+	}
+
+	/// The element's deferred reactive region, if any.
+	#[cfg(all(feature = "guest", any(target_arch = "wasm32", test)))]
+	#[inline]
+	pub(crate) fn region(&self) -> Option<&crate::reactive::Region> {
+		self.extras
+			.as_deref()
+			.and_then(|extras| extras.region.as_ref())
+	}
+
+	/// Attaches a deferred reactive region to this element.
+	#[inline]
+	pub(crate) fn set_region(&mut self, region: crate::reactive::Region) {
+		self.extras_mut().region = Some(region);
+	}
+
 	/// Whether this element has registered a layout-observation callback.
 	#[must_use]
 	pub fn observes_layout(&self) -> bool {
-		self.handlers
+		self.handlers()
 			.iter()
 			.any(|entry| entry.event == NativeEventSlot::Layout)
 	}
@@ -4136,7 +4081,7 @@ impl Element {
 	#[doc(hidden)]
 	pub fn observe_layout(&mut self) {
 		if !self.observes_layout() {
-			self.handlers.push(HandlerEntry {
+			self.extras_mut().handlers.push(HandlerEntry {
 				event: NativeEventSlot::Layout,
 				handler: Arc::new(|_| crate::props::EventOutcome::Handled),
 			});
@@ -4146,21 +4091,27 @@ impl Element {
 	/// Attaches a host-side gesture recognizer tree in place.
 	#[doc(hidden)]
 	pub fn set_gesture(&mut self, gesture: crate::gesture::Gesture) {
-		self.gesture = Some(Box::new(gesture));
+		self.extras_mut().gesture = Some(Box::new(gesture));
 	}
 
 	/// The handlers registered on this element.
 	#[doc(hidden)]
 	#[must_use]
 	pub fn handlers(&self) -> &[HandlerEntry] {
-		&self.handlers
+		self.extras
+			.as_deref()
+			.map_or(&[], |extras| extras.handlers.as_slice())
 	}
 
 	/// Expands any deferred reactive regions (`For`, `Show`) into concrete
 	/// children in place.
 	#[doc(hidden)]
 	pub fn expand_regions(&mut self) {
-		if let Some(region) = self.region.take() {
+		if let Some(region) = self
+			.extras
+			.as_deref_mut()
+			.and_then(|extras| extras.region.take())
+		{
 			self.children = crate::reactive::defer_regions_scope(|| region.render())
 				.into_iter()
 				.map(|(_, child)| child)
@@ -4218,7 +4169,8 @@ impl Element {
 	/// existing press handling until they forward pointer samples.
 	#[must_use]
 	pub fn gesture(mut self, gesture: crate::gesture::Gesture) -> Self {
-		self.gesture = Some(Box::new(match self.gesture.take() {
+		let slot = &mut self.extras_mut().gesture;
+		*slot = Some(Box::new(match slot.take() {
 			Some(existing) => existing.simultaneous(gesture),
 			None => gesture,
 		}));
@@ -4226,7 +4178,9 @@ impl Element {
 	}
 
 	pub(crate) fn attached_gesture(&self) -> Option<&crate::gesture::Gesture> {
-		self.gesture.as_deref()
+		self.extras
+			.as_deref()
+			.and_then(|extras| extras.gesture.as_deref())
 	}
 }
 
@@ -4235,133 +4189,34 @@ impl Element {
 fn has_no_props_other_than_text(props: &NativeProps) -> bool {
 	let NativeProps {
 		text: _,
-		source,
 		color,
 		background,
 		enabled,
-		accessibility_label,
-		aria,
-		id,
 		corner_radius,
-		border_width,
-		border_color,
-		opacity,
 		hidden,
 		clip,
 		font_size,
 		font_weight,
-		line_height,
 		italic,
-		font_family,
 		text_align,
 		direction,
 		rare,
 	} = props;
-	let crate::props::RareProps {
-		rive,
-		scene3d,
-		canvas,
-		video,
-		camera,
-		map,
-		live_photo,
-		canvist_editor,
-		placeholder,
-		autocomplete,
-		keyboard,
-		read_only,
-		max_length,
-		capitalize,
-		backdrop,
-		autocorrect,
-		submit_label,
-		value,
-		checked,
-		radio_group,
-		slider,
-		progress,
-		running,
-		drawing,
-		border_widths,
-		corner_radii,
-		box_shadow,
-		z_index,
-		theme_vars,
-		transform,
-		animation,
-		spans,
-		focused,
-		focus_request,
-		reveal,
-		scroll_offset,
-		overlay,
-		motion,
-		appearance,
-		select_options,
-		extra,
-	} = rare.get();
 
-	rive.is_none()
-		&& select_options.is_none()
-		&& scene3d.is_none()
-		&& canvas.is_none()
-		&& video.is_none()
-		&& camera.is_none()
-		&& map.is_none()
-		&& live_photo.is_none()
-		&& canvist_editor.is_none()
-		&& source.is_none()
-		&& placeholder.is_none()
-		&& autocomplete.is_none()
-		&& keyboard.is_none()
-		&& read_only.is_none()
-		&& max_length.is_none()
-		&& capitalize.is_none()
-		&& backdrop.is_none()
-		&& autocorrect.is_none()
-		&& submit_label.is_none()
-		&& value.is_none()
-		&& checked.is_none()
-		&& radio_group.is_none()
-		&& slider.is_none()
-		&& progress.is_none()
-		&& running.is_none()
-		&& drawing.is_none()
-		&& color.is_none()
+	color.is_none()
 		&& background.is_none()
 		&& enabled.is_none()
-		&& accessibility_label.is_none()
-		&& aria.is_none()
-		&& id.is_none()
 		&& corner_radius.is_none()
-		&& border_width.is_none()
-		&& border_widths.is_none()
-		&& corner_radii.is_none()
-		&& box_shadow.is_none()
-		&& z_index.is_none()
-		&& theme_vars.is_none()
-		&& border_color.is_none()
-		&& opacity.is_none()
-		&& transform.is_none()
-		&& animation.is_none()
 		&& hidden.is_none()
 		&& clip.is_none()
 		&& font_size.is_none()
 		&& font_weight.is_none()
-		&& line_height.is_none()
 		&& italic.is_none()
-		&& font_family.is_none()
-		&& spans.is_none()
 		&& text_align.is_none()
 		&& direction.is_none()
-		&& focused.is_none()
-		&& focus_request.is_none()
-		&& reveal.is_none()
-		&& scroll_offset.is_none()
-		&& overlay.is_none()
-		&& motion.is_none()
-		&& appearance.is_none()
-		&& extra.is_empty()
+		&& rare
+			.get_if_set()
+			.is_none_or(|rare| *rare == crate::props::RareProps::EMPTY)
 }
 
 #[cfg(all(test, feature = "devtools"))]
@@ -4419,5 +4274,55 @@ impl std::fmt::Debug for HandlerEntry {
 		f.debug_struct("HandlerEntry")
 			.field("event", &self.event)
 			.finish_non_exhaustive()
+	}
+}
+
+#[cfg(test)]
+mod size_regression_tests {
+	use super::*;
+
+	#[test]
+	fn element_and_props_stay_compact() {
+		let element_size = size_of::<Element>();
+		let props_size = size_of::<NativeProps>();
+		let style_size = size_of::<crate::LayoutStyle>();
+
+		assert_eq!(style_size, size_of::<usize>());
+
+		#[cfg(target_pointer_width = "64")]
+		{
+			assert!(
+				props_size <= 80,
+				"NativeProps grew to {props_size} B (expected <= 80 B on 64-bit)"
+			);
+			#[cfg(not(feature = "devtools"))]
+			assert!(
+				element_size <= 168,
+				"Element grew to {element_size} B (expected <= 168 B on 64-bit without devtools)"
+			);
+			#[cfg(feature = "devtools")]
+			assert!(
+				element_size <= 200,
+				"Element grew to {element_size} B (expected <= 200 B on 64-bit with devtools)"
+			);
+		}
+
+		#[cfg(target_pointer_width = "32")]
+		{
+			assert!(
+				props_size <= 64,
+				"NativeProps grew to {props_size} B (expected <= 64 B on 32-bit)"
+			);
+			#[cfg(not(feature = "devtools"))]
+			assert!(
+				element_size <= 112,
+				"Element grew to {element_size} B (expected <= 112 B on 32-bit without devtools)"
+			);
+			#[cfg(feature = "devtools")]
+			assert!(
+				element_size <= 136,
+				"Element grew to {element_size} B (expected <= 136 B on 32-bit with devtools)"
+			);
+		}
 	}
 }

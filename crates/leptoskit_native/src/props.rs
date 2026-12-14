@@ -376,9 +376,6 @@ pub struct NativeProps {
 	/// The text content of `Text`, `TextRun`, `TextInput`, and `Button`.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub text: Option<String>,
-	/// The image or content source URI.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub source: Option<String>,
 	/// The foreground color.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub color: Option<Color>,
@@ -388,42 +385,12 @@ pub struct NativeProps {
 	/// Whether the widget accepts interaction.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub enabled: Option<bool>,
-	/// An accessibility label read by screen readers; the accessible name
-	/// when visible text does not name the widget.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub accessibility_label: Option<String>,
-	/// The ARIA properties beyond the name: roles, states, values, live
-	/// region, and relationships. Serialized as one nested `aria` object and
-	/// omitted entirely while unset, so traffic without accessibility stays
-	/// byte-for-byte what it was. Boxed, because the recursive tree passes
-	/// keep whole elements on their stacks and a deep tree must render inside
-	/// a default thread stack.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub aria: Option<Box<Aria>>,
-	/// A stable identifier unique within the tree, for ARIA relationships and
-	/// the DOM `id` attribute.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub id: Option<String>,
 	/// The radius of the widget's rounded corners, in layout units.
 	///
 	/// Content is clipped to the rounded shape, so an image inside a rounded
 	/// view gets rounded corners too.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub corner_radius: Option<f32>,
-	/// The width of the border stroke drawn inside the widget's bounds.
-	///
-	/// This is purely visual: the layout border lives in the yoga
-	/// [`Style`](leptoskit_yoga::Style) and is set separately when the stroke
-	/// should take space.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub border_width: Option<f32>,
-	/// The color of the border stroke.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub border_color: Option<Color>,
-	/// The widget's opacity, from `0.0` (transparent) to `1.0` (opaque),
-	/// applied to the widget and everything inside it.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub opacity: Option<f32>,
 	/// Whether the widget and its descendants are hidden. Unset means visible.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub hidden: Option<bool>,
@@ -439,19 +406,9 @@ pub struct NativeProps {
 	/// The font weight of `Text`, `TextInput`, and `Button`.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub font_weight: Option<FontWeight>,
-	/// The height of each line of a `Text` or `Button` label. Unset keeps
-	/// the font's own line height. Native text fields keep their platform's
-	/// single-line height.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub line_height: Option<LineHeight>,
 	/// Whether text draws in the font's italic style. Unset means upright.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub italic: Option<bool>,
-	/// The family text draws in, set by the `font-*` family utilities and
-	/// inherited like the other font properties. Unset means the system
-	/// font.
-	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-	pub font_family: Option<FontFamily>,
 	/// The horizontal alignment of text within the widget.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub text_align: Option<TextAlign>,
@@ -459,10 +416,11 @@ pub struct NativeProps {
 	/// this from the element's layout direction before committing props.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub direction: Option<Direction>,
-	/// The props few widgets set: media sessions, text input options,
-	/// controls, drawings, motion, requests, overlays, and `extra`. They are
-	/// kept behind one pointer that stays unset until one is set, so the
-	/// common widget stays small and cheap to compare, copy, and drop.
+	/// The props few widgets set: image sources, IDs, accessibility, borders,
+	/// opacity, line height, declared font families, media sessions, text input
+	/// options, controls, drawings, motion, requests, overlays, and `extra`.
+	/// They are kept behind one pointer that stays unset until one is set, so
+	/// the common widget stays small and cheap to compare, copy, and drop.
 	/// [`NativeProps`] reaches each by its own name, as `props.checked`,
 	/// through `Deref`.
 	#[cfg_attr(feature = "serde", serde(flatten))]
@@ -479,6 +437,49 @@ pub struct NativeProps {
 	serde(default)
 )]
 pub struct RareProps {
+	/// The image or content source URI.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub source: Option<String>,
+	/// An accessibility label read by screen readers; the accessible name
+	/// when visible text does not name the widget.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub accessibility_label: Option<String>,
+	/// The ARIA properties beyond the name: roles, states, values, live
+	/// region, and relationships. Serialized as one nested `aria` object and
+	/// omitted entirely while unset, so traffic without accessibility stays
+	/// byte-for-byte what it was. Boxed, because the recursive tree passes
+	/// keep whole elements on their stacks and a deep tree must render inside
+	/// a default thread stack.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub aria: Option<Box<Aria>>,
+	/// A stable identifier unique within the tree, for ARIA relationships and
+	/// the DOM `id` attribute.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub id: Option<String>,
+	/// The width of the border stroke drawn inside the widget's bounds.
+	///
+	/// This is purely visual: the layout border lives in the yoga
+	/// [`Style`](leptoskit_yoga::Style) and is set separately when the stroke
+	/// should take space.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub border_width: Option<f32>,
+	/// The color of the border stroke.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub border_color: Option<Color>,
+	/// The widget's opacity, from `0.0` (transparent) to `1.0` (opaque),
+	/// applied to the widget and everything inside it.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub opacity: Option<f32>,
+	/// The height of each line of a `Text` or `Button` label. Unset keeps
+	/// the font's own line height. Native text fields keep their platform's
+	/// single-line height.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub line_height: Option<LineHeight>,
+	/// The family text draws in, set by the `font-*` family utilities and
+	/// inherited like the other font properties. Unset means the system
+	/// font.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub font_family: Option<FontFamily>,
 	/// Rive content and controlled input updates. Rendering stays in the host.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub rive: Option<Box<leptoskit_rive::Playback>>,
@@ -736,6 +737,15 @@ impl SelectOption {
 impl RareProps {
 	/// Every rare prop unset.
 	pub const EMPTY: Self = Self {
+		source: None,
+		accessibility_label: None,
+		aria: None,
+		id: None,
+		border_width: None,
+		border_color: None,
+		opacity: None,
+		line_height: None,
+		font_family: None,
 		rive: None,
 		scene3d: None,
 		canvas: None,

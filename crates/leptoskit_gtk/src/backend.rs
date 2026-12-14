@@ -2895,15 +2895,15 @@ mod gtk_tests {
 			background: Some(Color(0x00ff_00ff)),
 			..NativeProps::default()
 		};
-		let styled = NativeProps {
+		let mut styled = NativeProps {
 			text: Some("First".into()),
-			opacity: Some(0.5),
 			hidden: Some(true),
 			enabled: Some(false),
 			corner_radius: Some(4.0),
 			background: Some(Color(0xff00_00ff)),
 			..NativeProps::default()
 		};
+		styled.opacity = Some(0.5);
 		batch(
 			&mut backend,
 			[

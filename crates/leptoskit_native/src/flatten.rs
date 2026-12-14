@@ -59,30 +59,45 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 	// which is the safe default.
 	let NativeProps {
 		text,
-		source,
 		// Inherited to descendants, so a container draws none of them.
 		color: _,
 		background,
 		enabled: _,
-		accessibility_label,
-		aria,
-		id,
 		corner_radius,
-		border_width,
-		border_color,
-		opacity,
 		hidden,
 		clip,
 		font_size: _,
 		font_weight: _,
-		line_height: _,
 		italic,
-		font_family: _,
 		text_align: _,
 		direction: _,
 		rare,
 	} = props;
+
+	if !(text.is_none()
+		&& background.is_none()
+		&& corner_radius.is_none()
+		&& hidden.is_none()
+		&& clip.is_none()
+		&& italic.is_none())
+	{
+		return false;
+	}
+
+	let Some(rare) = rare.get_if_set() else {
+		return true;
+	};
+
 	let crate::props::RareProps {
+		source,
+		accessibility_label,
+		aria,
+		id,
+		border_width,
+		border_color,
+		opacity,
+		line_height: _,
+		font_family: _,
 		rive,
 		scene3d,
 		canvas,
@@ -129,7 +144,7 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		appearance: _,
 		select_options,
 		extra,
-	} = rare.get();
+	} = rare;
 
 	rive.is_none()
 		&& select_options.is_none()
@@ -140,7 +155,6 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		&& map.is_none()
 		&& live_photo.is_none()
 		&& canvist_editor.is_none()
-		&& text.is_none()
 		&& source.is_none()
 		&& placeholder.is_none()
 		&& autocomplete.is_none()
@@ -158,10 +172,8 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		&& progress.is_none()
 		&& running.is_none()
 		&& drawing.is_none()
-		&& background.is_none()
 		&& accessibility_label.is_none()
 		&& id.is_none()
-		&& corner_radius.is_none()
 		&& border_width.is_none()
 		&& border_widths.is_none()
 		&& corner_radii.is_none()
@@ -171,9 +183,6 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		&& opacity.is_none()
 		&& transform.is_none()
 		&& animation.is_none()
-		&& hidden.is_none()
-		&& clip.is_none()
-		&& italic.is_none()
 		&& spans.is_none()
 		&& focused.is_none()
 		&& focus_request.is_none()

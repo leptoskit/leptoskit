@@ -103,7 +103,7 @@ pub enum VNode {
 	/// A sequence of sibling nodes rendered inline.
 	Fragment(Vec<VNode>),
 	/// A partial-hydration island boundary (`<lk-island>`).
-	Island(VIsland),
+	Island(Box<VIsland>),
 }
 
 impl VNode {
@@ -782,7 +782,7 @@ fn compile_element_node(
 
 	let kind = element.kind;
 	let mut props = element.props;
-	let id = props.id.take();
+	let id = props.rare.get_mut_if_set().and_then(|rare| rare.id.take());
 	announce_read_only(kind, &mut props);
 	let test_id = props.test_id().map(str::to_owned);
 	// `data-*` attributes are for scripts that enhance server-rendered HTML,
@@ -1129,7 +1129,8 @@ fn build_typed_velement(
 			let mut el = VElement::new("img");
 			el.set_attr(
 				"src",
-				leptoskit_native::asset::web_url(&props.source.unwrap_or_default()).into_owned(),
+				leptoskit_native::asset::web_url(props.source.as_deref().unwrap_or_default())
+					.into_owned(),
 			);
 			el.set_attr("alt", label.unwrap_or_default());
 			el
@@ -2250,5 +2251,20 @@ mod devtools_tests {
 		assert_eq!(web, native);
 		let unique: std::collections::BTreeSet<_> = web.iter().collect();
 		assert_eq!(unique.len(), web.len(), "every node has its own key");
+	}
+
+	#[test]
+	fn vnode_stays_compact() {
+		let size = size_of::<VNode>();
+		#[cfg(target_pointer_width = "64")]
+		assert!(
+			size <= 32,
+			"VNode grew to {size} B (expected <= 32 B on 64-bit)"
+		);
+		#[cfg(target_pointer_width = "32")]
+		assert!(
+			size <= 16,
+			"VNode grew to {size} B (expected <= 16 B on 32-bit)"
+		);
 	}
 }

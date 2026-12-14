@@ -192,15 +192,19 @@ fn text_sizes_take_a_line_height_after_a_slash() {
 
 #[test]
 fn line_heights_resolve_against_each_text_s_own_font_size() {
-	let relative = NativeProps {
+	let mut relative = NativeProps {
 		font_size: Some(20.0),
-		line_height: Some(LineHeight::Relative(1.5)),
 		..NativeProps::default()
 	};
+	relative.line_height = Some(LineHeight::Relative(1.5));
 	assert_eq!(relative.text_style().line_height, Some(30.0));
 
 	let default_size = NativeProps {
-		line_height: Some(LineHeight::Relative(2.0)),
+		rare: leptoskit_native::RareProps {
+			line_height: Some(LineHeight::Relative(2.0)),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	assert_eq!(
@@ -208,11 +212,11 @@ fn line_heights_resolve_against_each_text_s_own_font_size() {
 		Some(TextStyle::DEFAULT_FONT_SIZE * 2.0)
 	);
 
-	let fixed = NativeProps {
+	let mut fixed = NativeProps {
 		font_size: Some(20.0),
-		line_height: Some(LineHeight::Fixed(18.0)),
 		..NativeProps::default()
 	};
+	fixed.line_height = Some(LineHeight::Fixed(18.0));
 	assert_eq!(fixed.text_style().line_height, Some(18.0));
 
 	assert_eq!(NativeProps::default().text_style().line_height, None);
@@ -335,21 +339,21 @@ fn fitting_counts_whole_natural_lines() {
 #[cfg(feature = "serde")]
 #[test]
 fn weights_and_line_heights_cross_the_wire_in_snake_case() {
-	let props = NativeProps {
+	let mut props = NativeProps {
 		font_weight: Some(FontWeight::ExtraLight),
-		line_height: Some(LineHeight::Relative(1.25)),
 		..NativeProps::text("Hello")
 	};
+	props.line_height = Some(LineHeight::Relative(1.25));
 	let json = serde_json::to_value(&props).unwrap();
 	assert_eq!(json["font_weight"], "extra_light");
 	assert_eq!(json["line_height"], serde_json::json!({ "relative": 1.25 }));
 	assert_eq!(serde_json::from_value::<NativeProps>(json).unwrap(), props);
 
-	let fixed = NativeProps {
+	let mut fixed = NativeProps {
 		font_weight: Some(FontWeight::ExtraBold),
-		line_height: Some(LineHeight::Fixed(20.0)),
 		..NativeProps::default()
 	};
+	fixed.line_height = Some(LineHeight::Fixed(20.0));
 	let json = serde_json::to_value(&fixed).unwrap();
 	assert_eq!(json["font_weight"], "extra_bold");
 	assert_eq!(json["line_height"], serde_json::json!({ "fixed": 20.0 }));
