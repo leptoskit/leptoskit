@@ -62,42 +62,35 @@ struct MemoMeta {
 	subscribers: SubscriberSet,
 }
 
-pub(crate) struct MemoInner<T> {
+/// Non-generic dependency and state bookkeeping shared across all `MemoInner<T>`
+/// monomorphizations so graph maintenance compiles once regardless of how many
+/// distinct memo value types an app creates.
+struct MemoGraph {
 	id: NodeId,
 	defined_at: Option<&'static Location<'static>>,
 	state_atomic: AtomicU8,
-	value: RwLock<Option<T>>,
-	compute: Box<ComputeFn<T>>,
 	meta: Mutex<MemoMeta>,
 	self_sub: AnySubscriber,
 }
 
-impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
+impl MemoGraph {
 	fn new(
 		id: NodeId,
 		defined_at: Option<&'static Location<'static>>,
-		compute: impl Fn(Option<&T>) -> T + Send + Sync + 'static,
-	) -> Arc<Self> {
-		Arc::new_cyclic(|weak: &Weak<Self>| {
-			let self_sub = AnySubscriber(
-				weak.as_ptr() as usize,
-				Weak::clone(weak) as Weak<dyn Subscriber + Send + Sync>,
-			);
-			Self {
-				id,
-				defined_at,
-				state_atomic: AtomicU8::new(MemoState::Dirty as u8),
-				value: RwLock::new(None),
-				compute: Box::new(compute),
-				meta: Mutex::new(MemoMeta {
-					state: MemoState::Dirty,
-					sources: SmallList::new(),
-					prev_sources: SmallList::new(),
-					subscribers: SubscriberSet::default(),
-				}),
-				self_sub,
-			}
-		})
+		self_sub: AnySubscriber,
+	) -> Self {
+		Self {
+			id,
+			defined_at,
+			state_atomic: AtomicU8::new(MemoState::Dirty as u8),
+			meta: Mutex::new(MemoMeta {
+				state: MemoState::Dirty,
+				sources: SmallList::new(),
+				prev_sources: SmallList::new(),
+				subscribers: SubscriberSet::default(),
+			}),
+			self_sub,
+		}
 	}
 
 	#[inline]
@@ -126,45 +119,35 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 		}
 	}
 
-	fn recompute(&self) -> bool {
-		let _eval_guard = graph::enter_eval(self.id, NodeKind::Memo, self.defined_at);
+	fn begin_recompute(&self) -> (graph::EvalGuard, crate::id::TxId, Option<Timer>) {
+		let eval_guard = graph::enter_eval(self.id, NodeKind::Memo, self.defined_at);
 		let tx = graph::current_tx();
-		let observing = observer::has_observer();
-		let timer = observing.then(|| {
+		let timer = observer::has_observer().then(|| {
 			observer::emit_run_started(self.id, tx);
 			Timer::start()
 		});
 
 		{
-			let mut meta = self.meta.lock();
-			meta.prev_sources = std::mem::take(&mut meta.sources);
+			let mut guard = self.meta.lock();
+			let meta = &mut *guard;
+			std::mem::swap(&mut meta.prev_sources, &mut meta.sources);
+			meta.sources.clear();
 		}
 
-		let next = self.self_sub.with_observer(|| {
-			let prev = self.value.read_recursive();
-			(self.compute)(prev.as_ref())
-		});
+		(eval_guard, tx, timer)
+	}
 
-		let changed = {
-			let mut slot = self.value.write();
-			let changed = slot.as_ref() != Some(&next);
-			if changed {
-				*slot = Some(next);
-			}
-
-			changed
-		};
-
+	fn finish_recompute(&self, tx: crate::id::TxId, timer: Option<Timer>, changed: bool) {
 		let (subs, stale_sources) = {
 			let mut meta = self.meta.lock();
 			self.set_state(&mut meta, MemoState::Clean);
-			let prev = std::mem::take(&mut meta.prev_sources);
 			let mut stale = SmallList::new();
-			for old in prev {
-				if !meta.sources.any(|active| active == &old) {
-					stale.push(old);
+			for old in meta.prev_sources.as_slice() {
+				if !meta.sources.any(|active| active == old) {
+					stale.push(old.clone());
 				}
 			}
+			meta.prev_sources.clear();
 			let subs = if changed {
 				meta.subscribers.snapshot_live()
 			} else {
@@ -192,21 +175,6 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 			self.defined_at,
 			None,
 		);
-		changed
-	}
-}
-
-impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
-	fn node_id(&self) -> NodeId {
-		self.id
-	}
-
-	fn node_kind(&self) -> NodeKind {
-		NodeKind::Memo
-	}
-
-	fn node_defined_at(&self) -> Option<&'static Location<'static>> {
-		self.defined_at
 	}
 
 	fn mark_dirty(&self) {
@@ -249,7 +217,7 @@ impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
 		}
 	}
 
-	fn update_if_necessary(&self) -> bool {
+	fn needs_recompute(&self) -> bool {
 		if self.state_atomic.load(Ordering::Acquire) == MemoState::Clean as u8 {
 			return false;
 		}
@@ -258,10 +226,7 @@ impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
 			let meta = self.meta.lock();
 			match meta.state {
 				MemoState::Clean => return false,
-				MemoState::Dirty => {
-					drop(meta);
-					return self.recompute();
-				}
+				MemoState::Dirty => return true,
 				MemoState::Check => meta.sources.clone(),
 			}
 		};
@@ -275,21 +240,18 @@ impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
 		}
 
 		if any_changed {
-			self.recompute()
+			true
 		} else {
 			let mut meta = self.meta.lock();
 			if meta.state == MemoState::Dirty {
-				drop(meta);
-				self.recompute()
+				true
 			} else {
 				self.set_state(&mut meta, MemoState::Clean);
 				false
 			}
 		}
 	}
-}
 
-impl<T: PartialEq + Send + Sync + 'static> Source for MemoInner<T> {
 	fn add_subscriber(&self, subscriber: AnySubscriber) {
 		self.meta.lock().subscribers.add(subscriber);
 	}
@@ -301,9 +263,7 @@ impl<T: PartialEq + Send + Sync + 'static> Source for MemoInner<T> {
 	fn clear_subscribers(&self) {
 		self.meta.lock().subscribers.clear(self.id);
 	}
-}
 
-impl<T: PartialEq + Send + Sync + 'static> Subscriber for MemoInner<T> {
 	fn add_source(&self, source: AnySource) {
 		let mut meta = self.meta.lock();
 
@@ -323,9 +283,115 @@ impl<T: PartialEq + Send + Sync + 'static> Subscriber for MemoInner<T> {
 		meta.sources.push(source);
 		!already_subscribed
 	}
+}
+
+pub(crate) struct MemoInner<T> {
+	graph: MemoGraph,
+	value: RwLock<Option<T>>,
+	compute: Box<ComputeFn<T>>,
+}
+
+impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
+	fn new(
+		id: NodeId,
+		defined_at: Option<&'static Location<'static>>,
+		compute: impl Fn(Option<&T>) -> T + Send + Sync + 'static,
+	) -> Arc<Self> {
+		Arc::new_cyclic(|weak: &Weak<Self>| {
+			let self_sub = AnySubscriber(
+				weak.as_ptr() as usize,
+				Weak::clone(weak) as Weak<dyn Subscriber + Send + Sync>,
+			);
+			Self {
+				graph: MemoGraph::new(id, defined_at, self_sub),
+				value: RwLock::new(None),
+				compute: Box::new(compute),
+			}
+		})
+	}
+
+	fn recompute(&self) -> bool {
+		let (_eval_guard, tx, timer) = self.graph.begin_recompute();
+
+		let next = self.graph.self_sub.with_observer(|| {
+			let prev = self.value.read_recursive();
+			(self.compute)(prev.as_ref())
+		});
+
+		let changed = {
+			let mut slot = self.value.write();
+			let changed = slot.as_ref() != Some(&next);
+			if changed {
+				*slot = Some(next);
+			}
+
+			changed
+		};
+
+		self.graph.finish_recompute(tx, timer, changed);
+		changed
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> ReactiveNode for MemoInner<T> {
+	fn node_id(&self) -> NodeId {
+		self.graph.id
+	}
+
+	fn node_kind(&self) -> NodeKind {
+		NodeKind::Memo
+	}
+
+	fn node_defined_at(&self) -> Option<&'static Location<'static>> {
+		self.graph.defined_at
+	}
+
+	fn mark_dirty(&self) {
+		self.graph.mark_dirty();
+	}
+
+	fn mark_check(&self) {
+		self.graph.mark_check();
+	}
+
+	fn mark_subscribers_check(&self) {
+		self.graph.mark_subscribers_check();
+	}
+
+	fn update_if_necessary(&self) -> bool {
+		if self.graph.needs_recompute() {
+			self.recompute()
+		} else {
+			false
+		}
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> Source for MemoInner<T> {
+	fn add_subscriber(&self, subscriber: AnySubscriber) {
+		self.graph.add_subscriber(subscriber);
+	}
+
+	fn remove_subscriber(&self, subscriber: &AnySubscriber) {
+		self.graph.remove_subscriber(subscriber);
+	}
+
+	fn clear_subscribers(&self) {
+		self.graph.clear_subscribers();
+	}
+}
+
+impl<T: PartialEq + Send + Sync + 'static> Subscriber for MemoInner<T> {
+	fn add_source(&self, source: AnySource) {
+		self.graph.add_source(source);
+	}
+
+	fn track_source_edge(&self, source: AnySource) -> bool {
+		self.graph.track_source_edge(source)
+	}
 
 	fn clear_sources(&self, _subscriber: &AnySubscriber) {
-		self.detach_sources();
+		self.graph.detach_sources();
 	}
 }
 
@@ -362,21 +428,21 @@ impl<T: PartialEq + Send + Sync + 'static> ArcMemo<T> {
 	/// Stable node id.
 	#[must_use]
 	pub fn id(&self) -> NodeId {
-		self.inner.id
+		self.inner.graph.id
 	}
 }
 
 impl<T: fmt::Debug + PartialEq + Send + Sync + 'static> fmt::Debug for ArcMemo<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("ArcMemo")
-			.field("id", &self.inner.id)
+			.field("id", &self.inner.graph.id)
 			.finish()
 	}
 }
 
 impl<T: PartialEq + Send + Sync + 'static> DefinedAt for ArcMemo<T> {
 	fn defined_at(&self) -> Option<&'static Location<'static>> {
-		self.inner.defined_at
+		self.inner.graph.defined_at
 	}
 }
 

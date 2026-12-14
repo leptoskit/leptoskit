@@ -384,11 +384,12 @@ pub fn flush_effects() {
 	let _guard = FlushGuard;
 
 	let mut total_runs = 0_usize;
-	// Lazily allocated only if a flush exceeds `MAX_FLUSH_PASSES` total effect
+	// Lazily populated only if a flush exceeds `MAX_FLUSH_PASSES` total effect
 	// executions, so large legitimate batches of >100 distinct effects succeed
 	// while any single effect re-triggering past `MAX_FLUSH_PASSES` still
-	// panics as an infinite loop.
-	let mut per_node_runs: Option<std::collections::HashMap<NodeId, usize>> = None;
+	// panics as an infinite loop. Uses a sorted Vec instead of HashMap to avoid
+	// pulling a dedicated HashMap monomorphization into Wasm bundles.
+	let mut per_node_runs: Vec<(NodeId, usize)> = Vec::new();
 	let mut trace: Vec<CycleStep> = Vec::new();
 
 	loop {
@@ -408,11 +409,18 @@ pub fn flush_effects() {
 
 		if total_runs > MAX_FLUSH_PASSES {
 			let node_id = effect.node_id();
-			let counts = per_node_runs.get_or_insert_with(std::collections::HashMap::new);
-			let node_runs = counts.entry(node_id).or_insert(0);
-			*node_runs += 1;
+			let node_runs = match per_node_runs.binary_search_by_key(&node_id, |(id, _)| *id) {
+				Ok(index) => {
+					per_node_runs[index].1 += 1;
+					per_node_runs[index].1
+				}
+				Err(index) => {
+					per_node_runs.insert(index, (node_id, 1));
+					1
+				}
+			};
 
-			if *node_runs > MAX_FLUSH_PASSES.saturating_sub(16) {
+			if node_runs > MAX_FLUSH_PASSES.saturating_sub(16) {
 				trace.push(CycleStep {
 					node: node_id,
 					kind: effect.node_kind(),
@@ -420,7 +428,7 @@ pub fn flush_effects() {
 				});
 			}
 
-			if *node_runs > MAX_FLUSH_PASSES {
+			if node_runs > MAX_FLUSH_PASSES {
 				PENDING_IMMEDIATE.with_borrow_mut(VecDeque::clear);
 				PENDING_EFFECTS.with_borrow_mut(VecDeque::clear);
 				HAS_PENDING.set(false);
@@ -564,173 +572,111 @@ impl Timer {
 	}
 }
 
-/// Compact inline-first list storing up to four items without heap allocation.
+/// Compact inline-first list storing zero or one item without heap allocation
+/// and preserving `Vec` capacity when cleared after spilling.
 ///
-/// Signals, memos, effects, and store trigger snapshots almost always carry
-/// zero to four edges; keeping them inline avoids heap churn on every write
-/// and recomputation while spilling seamlessly to `Vec` for larger fan-outs.
-#[allow(variant_size_differences)]
+/// Most reactive nodes carry 0–1 subscribers or sources; storing one item
+/// inline keeps the enum the exact size of `Vec<T>` (no memory bloat per
+/// signal/memo/effect) and avoids heap churn on single-edge writes while
+/// emitting minimal Wasm code (no array bounds checks).
+#[derive(Clone, Default)]
 pub(crate) enum SmallList<T> {
-	Inline { items: [Option<T>; 4], len: u8 },
-	Heap(Vec<T>),
-}
-
-impl<T> Default for SmallList<T> {
-	#[inline]
-	fn default() -> Self {
-		Self::new()
-	}
-}
-
-impl<T: Clone> Clone for SmallList<T> {
-	fn clone(&self) -> Self {
-		match self {
-			Self::Inline { items, len } => {
-				let mut cloned = [const { None }; 4];
-				let count = usize::from(*len);
-				cloned[..count].clone_from_slice(&items[..count]);
-				Self::Inline {
-					items: cloned,
-					len: *len,
-				}
-			}
-			Self::Heap(vec) => Self::Heap(vec.clone()),
-		}
-	}
+	#[default]
+	Empty,
+	One(T),
+	Many(Vec<T>),
 }
 
 impl<T> SmallList<T> {
 	#[inline]
 	pub(crate) const fn new() -> Self {
-		Self::Inline {
-			items: [const { None }; 4],
-			len: 0,
-		}
+		Self::Empty
 	}
 
 	#[inline]
-	pub(crate) const fn is_empty(&self) -> bool {
+	pub(crate) fn is_empty(&self) -> bool {
 		match self {
-			Self::Inline { len, .. } => *len == 0,
-			Self::Heap(vec) => vec.is_empty(),
+			Self::Empty => true,
+			Self::One(_) => false,
+			Self::Many(vec) => vec.is_empty(),
 		}
 	}
 
 	#[inline]
 	pub(crate) fn len(&self) -> usize {
 		match self {
-			Self::Inline { len, .. } => usize::from(*len),
-			Self::Heap(vec) => vec.len(),
+			Self::Empty => 0,
+			Self::One(_) => 1,
+			Self::Many(vec) => vec.len(),
+		}
+	}
+
+	#[inline]
+	pub(crate) fn as_slice(&self) -> &[T] {
+		match self {
+			Self::Empty => &[],
+			Self::One(item) => std::slice::from_ref(item),
+			Self::Many(vec) => vec.as_slice(),
 		}
 	}
 
 	pub(crate) fn push(&mut self, value: T) {
 		match self {
-			Self::Inline { items, len } => {
-				let index = usize::from(*len);
-				if index < items.len() {
-					items[index] = Some(value);
-					*len += 1;
-				} else {
-					let mut vec = Vec::with_capacity(8);
-					for slot in items.iter_mut() {
-						if let Some(existing) = slot.take() {
-							vec.push(existing);
-						}
-					}
-					vec.push(value);
-					*self = Self::Heap(vec);
-				}
-			}
-			Self::Heap(vec) => vec.push(value),
+			Self::Empty => *self = Self::One(value),
+			Self::One(_) => self.spill_and_push(value),
+			Self::Many(vec) => vec.push(value),
 		}
 	}
 
-	pub(crate) fn any(&self, mut pred: impl FnMut(&T) -> bool) -> bool {
-		match self {
-			Self::Inline { items, len } => {
-				items[..usize::from(*len)].iter().flatten().any(&mut pred)
-			}
-			Self::Heap(vec) => vec.iter().any(pred),
+	#[cold]
+	#[inline(never)]
+	fn spill_and_push(&mut self, value: T) {
+		let prev = std::mem::replace(self, Self::Empty);
+		if let Self::One(first) = prev {
+			*self = Self::Many(vec![first, value]);
 		}
 	}
 
-	pub(crate) fn for_each(&self, mut fun: impl FnMut(&T)) {
-		match self {
-			Self::Inline { items, len } => {
-				for item in items[..usize::from(*len)].iter().flatten() {
-					fun(item);
-				}
-			}
-			Self::Heap(vec) => {
-				for item in vec {
-					fun(item);
-				}
-			}
-		}
+	#[inline]
+	pub(crate) fn any(&self, pred: impl FnMut(&T) -> bool) -> bool {
+		self.as_slice().iter().any(pred)
 	}
 
 	pub(crate) fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
 		match self {
-			Self::Inline { items, len } => {
-				let old_len = usize::from(*len);
-				let mut write = 0;
-				for read in 0..old_len {
-					let keep_item = items[read].as_ref().is_some_and(&mut keep);
-					if keep_item {
-						if write != read {
-							items[write] = items[read].take();
-						}
-						write += 1;
-					} else {
-						items[read] = None;
-					}
+			Self::Empty => {}
+			Self::One(item) => {
+				if !keep(item) {
+					*self = Self::Empty;
 				}
-				*len = write as u8;
 			}
-			Self::Heap(vec) => vec.retain(keep),
+			Self::Many(vec) => vec.retain(keep),
 		}
 	}
 
 	pub(crate) fn clear(&mut self) {
 		match self {
-			Self::Inline { items, len } => {
-				for slot in &mut items[..usize::from(*len)] {
-					*slot = None;
-				}
-				*len = 0;
-			}
-			Self::Heap(vec) => vec.clear(),
+			Self::Empty => {}
+			Self::One(_) => *self = Self::Empty,
+			Self::Many(vec) => vec.clear(),
 		}
 	}
 }
 
 pub(crate) enum SmallListIntoIter<T> {
-	Inline {
-		items: [Option<T>; 4],
-		index: u8,
-		len: u8,
-	},
-	Heap(std::vec::IntoIter<T>),
+	Empty,
+	One(Option<T>),
+	Many(std::vec::IntoIter<T>),
 }
 
 impl<T> Iterator for SmallListIntoIter<T> {
 	type Item = T;
 
-	#[inline]
 	fn next(&mut self) -> Option<Self::Item> {
 		match self {
-			Self::Inline { items, index, len } => {
-				while *index < *len {
-					let current = usize::from(*index);
-					*index += 1;
-					if let Some(item) = items[current].take() {
-						return Some(item);
-					}
-				}
-				None
-			}
-			Self::Heap(iter) => iter.next(),
+			Self::Empty => None,
+			Self::One(slot) => slot.take(),
+			Self::Many(iter) => iter.next(),
 		}
 	}
 }
@@ -739,15 +685,11 @@ impl<T> IntoIterator for SmallList<T> {
 	type Item = T;
 	type IntoIter = SmallListIntoIter<T>;
 
-	#[inline]
 	fn into_iter(self) -> Self::IntoIter {
 		match self {
-			Self::Inline { items, len } => SmallListIntoIter::Inline {
-				items,
-				index: 0,
-				len,
-			},
-			Self::Heap(vec) => SmallListIntoIter::Heap(vec.into_iter()),
+			Self::Empty => SmallListIntoIter::Empty,
+			Self::One(item) => SmallListIntoIter::One(Some(item)),
+			Self::Many(vec) => SmallListIntoIter::Many(vec.into_iter()),
 		}
 	}
 }
@@ -760,7 +702,7 @@ pub(crate) struct SubscriberSet {
 
 impl SubscriberSet {
 	#[inline]
-	pub(crate) const fn is_empty(&self) -> bool {
+	pub(crate) fn is_empty(&self) -> bool {
 		self.subscribers.is_empty()
 	}
 
@@ -784,21 +726,21 @@ impl SubscriberSet {
 
 	pub(crate) fn clear(&mut self, source_id: NodeId) {
 		if observer::has_observer() {
-			self.subscribers.for_each(|sub| {
+			for sub in self.subscribers.as_slice() {
 				if let Some(sub_id) = sub.node_id() {
 					observer::emit_unsubscribed(source_id, sub_id);
 				}
-			});
+			}
 		}
 
 		self.subscribers.clear();
 	}
 
 	/// Clones live subscribers and prunes dropped weak references without heap
-	/// allocation for up to four subscribers.
+	/// allocation for zero or one subscriber.
 	pub(crate) fn snapshot_live(&mut self) -> SmallList<AnySubscriber> {
 		if self.subscribers.is_empty() {
-			return SmallList::new();
+			return SmallList::Empty;
 		}
 		self.subscribers.retain(|sub| sub.1.strong_count() > 0);
 		self.subscribers.clone()

@@ -44,18 +44,114 @@ use crate::traits::With;
 use crate::traits::WithUntracked;
 
 // ---------------------------------------------------------------------------
+// Shared non-generic signal/trigger subscriber graph
+// ---------------------------------------------------------------------------
+
+/// Non-generic subscriber bookkeeping shared by [`TriggerInner`] and every
+/// `SignalInner<T>` so graph notifications and subscription updates compile
+/// once rather than once per signal value type `T`.
+struct SignalGraph {
+	id: NodeId,
+	defined_at: Option<&'static Location<'static>>,
+	has_subscribers: std::sync::atomic::AtomicBool,
+	subscribers: Mutex<SubscriberSet>,
+}
+
+impl SignalGraph {
+	fn new(id: NodeId, defined_at: Option<&'static Location<'static>>) -> Self {
+		Self {
+			id,
+			defined_at,
+			has_subscribers: std::sync::atomic::AtomicBool::new(false),
+			subscribers: Mutex::new(SubscriberSet::default()),
+		}
+	}
+
+	fn notify_write(&self, caller: Option<&'static Location<'static>>) {
+		let (tx, should_flush) = graph::begin_write_tx();
+		observer::emit_set(self.id, tx, caller);
+		flight_recorder::record(FlightEventKind::SignalSet, tx, Some(self.id), caller, None);
+		if !self
+			.has_subscribers
+			.load(std::sync::atomic::Ordering::Acquire)
+		{
+			graph::finish_write_tx(should_flush);
+			return;
+		}
+		let subs = {
+			let mut guard = self.subscribers.lock();
+			let subs = guard.snapshot_live();
+			if subs.is_empty() {
+				self.has_subscribers
+					.store(false, std::sync::atomic::Ordering::Release);
+			}
+			subs
+		};
+
+		for sub in subs {
+			sub.mark_dirty();
+		}
+
+		graph::finish_write_tx(should_flush);
+	}
+
+	fn mark_subscribers_check(&self) {
+		if !self
+			.has_subscribers
+			.load(std::sync::atomic::Ordering::Acquire)
+		{
+			return;
+		}
+		let subs = {
+			let mut guard = self.subscribers.lock();
+			let subs = guard.snapshot_live();
+			if subs.is_empty() {
+				self.has_subscribers
+					.store(false, std::sync::atomic::Ordering::Release);
+			}
+			subs
+		};
+
+		for sub in subs {
+			sub.mark_check();
+		}
+	}
+
+	fn add_subscriber(&self, subscriber: AnySubscriber) {
+		let mut guard = self.subscribers.lock();
+		guard.add(subscriber);
+		self.has_subscribers
+			.store(true, std::sync::atomic::Ordering::Release);
+	}
+
+	fn remove_subscriber(&self, subscriber: &AnySubscriber) {
+		let mut guard = self.subscribers.lock();
+		guard.remove(self.id, subscriber);
+		if guard.is_empty() {
+			self.has_subscribers
+				.store(false, std::sync::atomic::Ordering::Release);
+		}
+	}
+
+	fn clear_subscribers(&self) {
+		let mut guard = self.subscribers.lock();
+		guard.clear(self.id);
+		self.has_subscribers
+			.store(false, std::sync::atomic::Ordering::Release);
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Trigger / ArcTrigger
 // ---------------------------------------------------------------------------
 
 struct TriggerInner {
-	id: NodeId,
-	defined_at: Option<&'static Location<'static>>,
-	subscribers: Mutex<SubscriberSet>,
+	graph: SignalGraph,
 }
 
 impl ReactiveNode for TriggerInner {
 	fn node_id(&self) -> NodeId {
-		self.id
+		self.graph.id
 	}
 
 	fn node_kind(&self) -> NodeKind {
@@ -63,7 +159,7 @@ impl ReactiveNode for TriggerInner {
 	}
 
 	fn node_defined_at(&self) -> Option<&'static Location<'static>> {
-		self.defined_at
+		self.graph.defined_at
 	}
 
 	fn mark_dirty(&self) {}
@@ -71,11 +167,7 @@ impl ReactiveNode for TriggerInner {
 	fn mark_check(&self) {}
 
 	fn mark_subscribers_check(&self) {
-		let subs = self.subscribers.lock().snapshot_live();
-
-		for sub in subs {
-			sub.mark_check();
-		}
+		self.graph.mark_subscribers_check();
 	}
 
 	fn update_if_necessary(&self) -> bool {
@@ -85,15 +177,15 @@ impl ReactiveNode for TriggerInner {
 
 impl Source for TriggerInner {
 	fn add_subscriber(&self, subscriber: AnySubscriber) {
-		self.subscribers.lock().add(subscriber);
+		self.graph.add_subscriber(subscriber);
 	}
 
 	fn remove_subscriber(&self, subscriber: &AnySubscriber) {
-		self.subscribers.lock().remove(self.id, subscriber);
+		self.graph.remove_subscriber(subscriber);
 	}
 
 	fn clear_subscribers(&self) {
-		self.subscribers.lock().clear(self.id);
+		self.graph.clear_subscribers();
 	}
 }
 
@@ -113,9 +205,7 @@ impl ArcTrigger {
 		observer::emit_created(id, NodeKind::Trigger, loc, None);
 		Self {
 			inner: Arc::new(TriggerInner {
-				id,
-				defined_at: loc,
-				subscribers: Mutex::new(SubscriberSet::default()),
+				graph: SignalGraph::new(id, loc),
 			}),
 		}
 	}
@@ -123,7 +213,7 @@ impl ArcTrigger {
 	/// Stable node id.
 	#[must_use]
 	pub fn id(&self) -> NodeId {
-		self.inner.id
+		self.inner.graph.id
 	}
 }
 
@@ -136,13 +226,15 @@ impl Default for ArcTrigger {
 
 impl fmt::Debug for ArcTrigger {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("ArcTrigger").field(&self.inner.id).finish()
+		f.debug_tuple("ArcTrigger")
+			.field(&self.inner.graph.id)
+			.finish()
 	}
 }
 
 impl DefinedAt for ArcTrigger {
 	fn defined_at(&self) -> Option<&'static Location<'static>> {
-		self.inner.defined_at
+		self.inner.graph.defined_at
 	}
 }
 
@@ -162,23 +254,7 @@ impl Track for ArcTrigger {
 impl Notify for ArcTrigger {
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn notify(&self) {
-		let caller = caller_location();
-		let (tx, should_flush) = graph::begin_write_tx();
-		observer::emit_set(self.inner.id, tx, caller);
-		flight_recorder::record(
-			FlightEventKind::SignalSet,
-			tx,
-			Some(self.inner.id),
-			caller,
-			None,
-		);
-		let subs = self.inner.subscribers.lock().snapshot_live();
-
-		for sub in subs {
-			sub.mark_dirty();
-		}
-
-		graph::finish_write_tx(should_flush);
+		self.inner.graph.notify_write(caller_location());
 	}
 }
 
@@ -197,9 +273,7 @@ impl Trigger {
 		let id = NodeId::next();
 		let loc = caller_location();
 		let inner = Arc::new(TriggerInner {
-			id,
-			defined_at: loc,
-			subscribers: Mutex::new(SubscriberSet::default()),
+			graph: SignalGraph::new(id, loc),
 		});
 		let key = arena_insert(id, NodeKind::Trigger, loc, inner);
 		Self { key }
@@ -246,17 +320,7 @@ impl Notify for Trigger {
 		let Some(inner) = arena_get::<TriggerInner>(self.key) else {
 			return;
 		};
-		let caller = caller_location();
-		let (tx, should_flush) = graph::begin_write_tx();
-		observer::emit_set(inner.id, tx, caller);
-		flight_recorder::record(FlightEventKind::SignalSet, tx, Some(inner.id), caller, None);
-		let subs = inner.subscribers.lock().snapshot_live();
-
-		for sub in subs {
-			sub.mark_dirty();
-		}
-
-		graph::finish_write_tx(should_flush);
+		inner.graph.notify_write(caller_location());
 	}
 }
 
@@ -276,56 +340,37 @@ impl Dispose for Trigger {
 // ---------------------------------------------------------------------------
 
 pub(crate) struct SignalInner<T> {
-	id: NodeId,
-	defined_at: Option<&'static Location<'static>>,
-	has_subscribers: std::sync::atomic::AtomicBool,
+	graph: SignalGraph,
 	value: RwLock<T>,
-	subscribers: Mutex<SubscriberSet>,
 }
 
 impl<T: Send + Sync + 'static> SignalInner<T> {
 	fn new(value: T, id: NodeId, defined_at: Option<&'static Location<'static>>) -> Arc<Self> {
 		Arc::new(Self {
-			id,
-			defined_at,
-			has_subscribers: std::sync::atomic::AtomicBool::new(false),
+			graph: SignalGraph::new(id, defined_at),
 			value: RwLock::new(value),
-			subscribers: Mutex::new(SubscriberSet::default()),
 		})
 	}
 
+	#[inline]
+	fn id(&self) -> NodeId {
+		self.graph.id
+	}
+
+	#[inline]
+	fn defined_at(&self) -> Option<&'static Location<'static>> {
+		self.graph.defined_at
+	}
+
+	#[inline]
 	fn notify_write(&self, caller: Option<&'static Location<'static>>) {
-		let (tx, should_flush) = graph::begin_write_tx();
-		observer::emit_set(self.id, tx, caller);
-		flight_recorder::record(FlightEventKind::SignalSet, tx, Some(self.id), caller, None);
-		if !self
-			.has_subscribers
-			.load(std::sync::atomic::Ordering::Acquire)
-		{
-			graph::finish_write_tx(should_flush);
-			return;
-		}
-		let subs = {
-			let mut guard = self.subscribers.lock();
-			let subs = guard.snapshot_live();
-			if subs.is_empty() {
-				self.has_subscribers
-					.store(false, std::sync::atomic::Ordering::Release);
-			}
-			subs
-		};
-
-		for sub in subs {
-			sub.mark_dirty();
-		}
-
-		graph::finish_write_tx(should_flush);
+		self.graph.notify_write(caller);
 	}
 }
 
 impl<T: Send + Sync + 'static> ReactiveNode for SignalInner<T> {
 	fn node_id(&self) -> NodeId {
-		self.id
+		self.graph.id
 	}
 
 	fn node_kind(&self) -> NodeKind {
@@ -333,7 +378,7 @@ impl<T: Send + Sync + 'static> ReactiveNode for SignalInner<T> {
 	}
 
 	fn node_defined_at(&self) -> Option<&'static Location<'static>> {
-		self.defined_at
+		self.graph.defined_at
 	}
 
 	fn mark_dirty(&self) {}
@@ -341,25 +386,7 @@ impl<T: Send + Sync + 'static> ReactiveNode for SignalInner<T> {
 	fn mark_check(&self) {}
 
 	fn mark_subscribers_check(&self) {
-		if !self
-			.has_subscribers
-			.load(std::sync::atomic::Ordering::Acquire)
-		{
-			return;
-		}
-		let subs = {
-			let mut guard = self.subscribers.lock();
-			let subs = guard.snapshot_live();
-			if subs.is_empty() {
-				self.has_subscribers
-					.store(false, std::sync::atomic::Ordering::Release);
-			}
-			subs
-		};
-
-		for sub in subs {
-			sub.mark_check();
-		}
+		self.graph.mark_subscribers_check();
 	}
 
 	fn update_if_necessary(&self) -> bool {
@@ -369,26 +396,15 @@ impl<T: Send + Sync + 'static> ReactiveNode for SignalInner<T> {
 
 impl<T: Send + Sync + 'static> Source for SignalInner<T> {
 	fn add_subscriber(&self, subscriber: AnySubscriber) {
-		let mut guard = self.subscribers.lock();
-		guard.add(subscriber);
-		self.has_subscribers
-			.store(true, std::sync::atomic::Ordering::Release);
+		self.graph.add_subscriber(subscriber);
 	}
 
 	fn remove_subscriber(&self, subscriber: &AnySubscriber) {
-		let mut guard = self.subscribers.lock();
-		guard.remove(self.id, subscriber);
-		if guard.is_empty() {
-			self.has_subscribers
-				.store(false, std::sync::atomic::Ordering::Release);
-		}
+		self.graph.remove_subscriber(subscriber);
 	}
 
 	fn clear_subscribers(&self) {
-		let mut guard = self.subscribers.lock();
-		guard.clear(self.id);
-		self.has_subscribers
-			.store(false, std::sync::atomic::Ordering::Release);
+		self.graph.clear_subscribers();
 	}
 }
 
@@ -424,7 +440,7 @@ impl<T: Send + Sync + 'static> ArcRwSignal<T> {
 	/// Stable node id.
 	#[must_use]
 	pub fn id(&self) -> NodeId {
-		self.inner.id
+		self.inner.id()
 	}
 
 	/// Splits into separate read-only and write-only handles.
@@ -460,7 +476,7 @@ impl<T: Default + Send + Sync + 'static> Default for ArcRwSignal<T> {
 impl<T: fmt::Debug + Send + Sync + 'static> fmt::Debug for ArcRwSignal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("ArcRwSignal")
-			.field("id", &self.inner.id)
+			.field("id", &self.inner.id())
 			.field("value", &*self.inner.value.read_recursive())
 			.finish()
 	}
@@ -468,7 +484,7 @@ impl<T: fmt::Debug + Send + Sync + 'static> fmt::Debug for ArcRwSignal<T> {
 
 impl<T: Send + Sync + 'static> DefinedAt for ArcRwSignal<T> {
 	fn defined_at(&self) -> Option<&'static Location<'static>> {
-		self.inner.defined_at
+		self.inner.defined_at()
 	}
 }
 
@@ -624,14 +640,14 @@ impl<T: Send + Sync + 'static> ArcReadSignal<T> {
 	/// Stable node id.
 	#[must_use]
 	pub fn id(&self) -> NodeId {
-		self.inner.id
+		self.inner.id()
 	}
 }
 
 impl<T: fmt::Debug + Send + Sync + 'static> fmt::Debug for ArcReadSignal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("ArcReadSignal")
-			.field("id", &self.inner.id)
+			.field("id", &self.inner.id())
 			.field("value", &*self.inner.value.read_recursive())
 			.finish()
 	}
@@ -639,7 +655,7 @@ impl<T: fmt::Debug + Send + Sync + 'static> fmt::Debug for ArcReadSignal<T> {
 
 impl<T: Send + Sync + 'static> DefinedAt for ArcReadSignal<T> {
 	fn defined_at(&self) -> Option<&'static Location<'static>> {
-		self.inner.defined_at
+		self.inner.defined_at()
 	}
 }
 
@@ -731,21 +747,21 @@ impl<T: Send + Sync + 'static> ArcWriteSignal<T> {
 	/// Stable node id.
 	#[must_use]
 	pub fn id(&self) -> NodeId {
-		self.inner.id
+		self.inner.id()
 	}
 }
 
 impl<T: Send + Sync + 'static> fmt::Debug for ArcWriteSignal<T> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("ArcWriteSignal")
-			.field(&self.inner.id)
+			.field(&self.inner.id())
 			.finish()
 	}
 }
 
 impl<T: Send + Sync + 'static> DefinedAt for ArcWriteSignal<T> {
 	fn defined_at(&self) -> Option<&'static Location<'static>> {
-		self.inner.defined_at
+		self.inner.defined_at()
 	}
 }
 

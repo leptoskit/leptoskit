@@ -19,7 +19,6 @@ use std::panic::Location;
 use std::sync::Arc;
 
 use crate::graph;
-use crate::graph::SmallList;
 use crate::id::NodeId;
 use crate::id::NodeKind;
 use crate::id::caller_location;
@@ -51,29 +50,89 @@ pub type StorePath = Vec<usize>;
 #[derive(Default)]
 struct TriggerNode {
 	trigger: Option<ArcTrigger>,
-	children: HashMap<usize, Self>,
+	children: Vec<(usize, Self)>,
+}
+
+enum TriggerBatch {
+	Empty,
+	One(ArcTrigger),
+	Many(Vec<ArcTrigger>),
+}
+
+impl TriggerBatch {
+	fn push(&mut self, trigger: &ArcTrigger, deduplicate: bool) {
+		match self {
+			Self::Empty => *self = Self::One(trigger.clone()),
+			Self::One(first) => {
+				if deduplicate && first.id() == trigger.id() {
+					return;
+				}
+				let first = first.clone();
+				*self = Self::Many(vec![first, trigger.clone()]);
+			}
+			Self::Many(list) => {
+				if deduplicate && list.iter().any(|existing| existing.id() == trigger.id()) {
+					return;
+				}
+				list.push(trigger.clone());
+			}
+		}
+	}
+
+	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
+	fn dispatch(self) {
+		match self {
+			Self::Empty => {}
+			Self::One(trigger) => trigger.notify(),
+			Self::Many(list) => {
+				graph::batch(|| {
+					for trigger in list {
+						trigger.notify();
+					}
+				});
+			}
+		}
+	}
 }
 
 impl TriggerNode {
-	fn collect_subtree(&self, out: &mut SmallList<ArcTrigger>, deduplicate: bool) {
+	fn child(&self, segment: usize) -> Option<&Self> {
+		self.children
+			.iter()
+			.find_map(|(key, child)| (*key == segment).then_some(child))
+	}
+
+	fn child_mut(&mut self, segment: usize) -> &mut Self {
+		if let Some(pos) = self.children.iter().position(|(key, _)| *key == segment) {
+			return &mut self.children[pos].1;
+		}
+		self.children.push((segment, Self::default()));
+		&mut self
+			.children
+			.last_mut()
+			.expect("just pushed trigger child")
+			.1
+	}
+
+	fn collect_subtree(&self, out: &mut TriggerBatch, deduplicate: bool) {
 		if let Some(trigger) = &self.trigger {
-			push_trigger(out, trigger, deduplicate);
+			out.push(trigger, deduplicate);
 		}
 
-		for child in self.children.values() {
+		for (_, child) in &self.children {
 			child.collect_subtree(out, deduplicate);
 		}
 	}
 
-	fn collect_path(&self, path: &[usize], out: &mut SmallList<ArcTrigger>, deduplicate: bool) {
+	fn collect_path(&self, path: &[usize], out: &mut TriggerBatch, deduplicate: bool) {
 		let mut current = self;
 
 		for &segment in path {
 			if let Some(trigger) = &current.trigger {
-				push_trigger(out, trigger, deduplicate);
+				out.push(trigger, deduplicate);
 			}
 
-			let Some(next) = current.children.get(&segment) else {
+			let Some(next) = current.child(segment) else {
 				return;
 			};
 			current = next;
@@ -81,13 +140,6 @@ impl TriggerNode {
 
 		current.collect_subtree(out, deduplicate);
 	}
-}
-
-fn push_trigger(out: &mut SmallList<ArcTrigger>, trigger: &ArcTrigger, deduplicate: bool) {
-	if deduplicate && out.any(|existing| existing.id() == trigger.id()) {
-		return;
-	}
-	out.push(trigger.clone());
 }
 
 #[derive(Default)]
@@ -107,7 +159,7 @@ impl FieldTriggers {
 			let mut current = &mut *root;
 
 			for &segment in path {
-				current = current.children.entry(segment).or_default();
+				current = current.child_mut(segment);
 			}
 
 			current.trigger.get_or_insert_with(ArcTrigger::new).clone()
@@ -119,12 +171,12 @@ impl FieldTriggers {
 	fn notify_path(&self, path: &[usize]) {
 		let to_notify = {
 			let root = self.root.lock();
-			let mut out = SmallList::new();
+			let mut out = TriggerBatch::Empty;
 			root.collect_path(path, &mut out, false);
 			out
 		};
 
-		dispatch_triggers(to_notify);
+		to_notify.dispatch();
 	}
 
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
@@ -136,7 +188,7 @@ impl FieldTriggers {
 		let deduplicate = paths.len() > 1;
 		let to_notify = {
 			let root = self.root.lock();
-			let mut out = SmallList::new();
+			let mut out = TriggerBatch::Empty;
 
 			for path in paths {
 				root.collect_path(path, &mut out, deduplicate);
@@ -145,26 +197,7 @@ impl FieldTriggers {
 			out
 		};
 
-		dispatch_triggers(to_notify);
-	}
-}
-
-#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
-fn dispatch_triggers(to_notify: SmallList<ArcTrigger>) {
-	match to_notify.len() {
-		0 => {}
-		1 => {
-			for trigger in to_notify {
-				trigger.notify();
-			}
-		}
-		_ => {
-			graph::batch(|| {
-				for trigger in to_notify {
-					trigger.notify();
-				}
-			});
-		}
+		to_notify.dispatch();
 	}
 }
 
