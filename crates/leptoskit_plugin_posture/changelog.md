@@ -12,6 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 Each hinge now carries a `separating` flag on the wire (ten u32 words per hinge instead of nine). Android sets it from `FoldingFeature.isSeparating`, so a fully open continuous foldable keeps a single pane. `Posture::is_dual_pane`, `Posture::layout_mode`, and matching `use_posture` signals choose dual-pane, tabletop, book, or single layouts. `panes()` skips hinges marked not separating.
 
+## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
+
+### Changed
+
+- **No package-specific changes were recorded; `leptoskit_plugin_posture` was updated to 0.5.1 as part of group `release`.**
+
 ## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
 
 ### Fixes

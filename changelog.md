@@ -4,6 +4,42 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
+
+Grouped release for `release`.
+
+### Features
+
+#### Cut Wasm bundle size and runtime overhead across crates
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_plugin_http_, 🟠 _leptoskit_reactive_, 🟠 _leptoskit_web_, 🟠 _leptoskit_agent_ui_, 🟠 _leptoskit_router_, 🟠 _leptoskit_l10n_, 🟠 _leptoskit_l10n_codegen_, 🟠 _leptoskit_cli_, 🟠 _leptoskit_, 🟢 _leptoskit_apm_, 🟢 _leptoskit_log_, 🟢 _leptoskit_skribble_, 🟢 _leptoskit_macros_, 🟢 _leptoskit_devtools_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1466](https://github.com/leptoskit/leptoskit/pull/1466)
+
+Reduces Wasm binary size and runtime overhead across the LeptosKit stack:
+
+- Removes `url` (`idna` / ICU tables) from `leptoskit_router` and `leptoskit_plugin_http` on `wasm32`, and removes `parking_lot` from `leptoskit_reactive` and `leptoskit_web` on `wasm32`.
+- Gates `#[track_caller]`, `flight_recorder`, and arena tombstones in `leptoskit_reactive` behind the opt-in `diagnostics` feature, switches `SourceSite::file` to `Cow<'static, str>`, and avoids `Vec` allocations on `Store` field hits.
+- Fixes `leptoskit_web` hydration SSR style duplication, latches `lift_splash_after_render`, gates `MemoryDom` out of `wasm32`, fixes `props_changed` / `bindings.text` / allocation-free hydration child walking, and outlines `Pattern::href` and high-fanout `Element` builders.
+- Adds a release guest `Tailwind::from_guest_raw` fast path, drops workspace-wide `serde_json/float_roundtrip`, caches `leptoskit_skribble` rough drawings, inlines simple `leptoskit_l10n` plural rules, gates `leptoskit_agent_ui` prompt docs behind `reference`, and tightens `leptoskit_cli` release/guest profiles and `.ttf`/`.otf` precompression.
+
+#### Opt-in host features and wasm32 parking_lot removal
+
+_Packages:_ 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_wasm_, 🟢 _leptoskit_reactive_, 🟢 _leptoskit_web_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1465](https://github.com/leptoskit/leptoskit/pull/1465)
+
+- **`leptoskit_bridge_ffi`**: Split the `app` feature into `app-core` plus opt-in `updates`, `codepush-http`, `dev-reload`, `rive`, `detailed-errors`, and `wat` features. Existing callers enabling `features = ["app"]` keep identical behavior, while slim native hosts can enable `app-core` (and combine it with `async-host` or `compiled`) without pulling in `leptoskit_codepush`, `ureq`/`rustls`, the native C++ Rive runtime, `wasmi/wat`, or `serde_path_to_error`. Disabled `lk_updates_*`, `lk_bundle_entry`, and `lk_dev_*` C ABI functions still export stubs returning clear diagnostics so Swift and Kotlin hosts link unchanged.
+- **`leptoskit_wasm`**: Gate `serde_path_to_error` (`detailed-errors`) and `wasmi/wat` (`wat`) behind default features so callers using `default-features = false` can omit both in release hosts that only load binary `.wasm` guests.
+- **`leptoskit_reactive` and `leptoskit_web`**: Scope `parking_lot` to non-single-threaded-`wasm32` targets and use a lightweight `std::sync::Mutex` wrapper on single-threaded `wasm32`, removing `parking_lot` and its transitive crates from single-threaded Wasm guest and browser builds.
+
+### Fixes
+
+- **Soften hand-drawn borders.** Cards and panels pick up their wash. Idle controls keep a stronger outline, and disabled controls keep their labels readable. _Packages:_ 🟢 _leptoskit_skribble_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1463](https://github.com/leptoskit/leptoskit/pull/1463)
+- **Hydrate the console in the production image.** The control-plane image copied its compiled WebAssembly without running wasm-bindgen, so every console page asked for `/_leptoskit/pkg/leptoskit_cloud_app.js` and `/_leptoskit/pkg/leptoskit_cloud_app_bg.wasm` that were never built. The image now runs the lockfile's `wasm-bindgen-cli` for the web target under the console's stem, ships the glue, bound Wasm and snippets, and fails the build if either file or the `hydrate` export is missing. _Packages:_ 🟢 _leptoskit_cloud_app_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1470](https://github.com/leptoskit/leptoskit/pull/1470)
+- **Log in to LeptosKit Cloud without a URL.** `lk cloud` commands now default to the hosted control plane at `https://cloud.leptoskit.dev`. `--url` still wins over `LEPTOSKIT_CLOUD_URL`, which wins over `[cloud].url`, and an invalid override is rejected before any request. Credentials stay scoped to each normalized origin, so a self-hosted sign-in never mixes with the hosted one. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1468](https://github.com/leptoskit/leptoskit/pull/1468)
+- **Fix Huddle history pagination and unread counts.** The Huddle example no longer skips messages when identical timestamps span a page boundary. It also preserves unread counts when you send messages in quick succession. _Packages:_ 🟢 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1467](https://github.com/leptoskit/leptoskit/pull/1467)
+
 ## [0.5.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.0) (2026-12-12)
 
 Grouped release for `release`.
