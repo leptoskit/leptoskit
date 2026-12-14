@@ -13,19 +13,20 @@ header [top-bar]
   "⌘K"
   a [live-pulse] label="Live events: analytics isn't connected yet" href=/_leptoskit/admin/analytics/live
     "Not listening"
-  button [workings-mode] label="Show workings (Shift+W)"
-    div [workings-track]
-      div [workings-knob]
-    "Show workings"
-  button [theme] label="Switch between light and dark"
-    "◐"
-  button [avatar] label="Signed in as ada@example.com"
-    "A"
-  div [avatar-menu] role=menu
-    "Signed in as"
-    "ada@example.com"
-    button [sign-out] role=menuitem label="Sign out"
-      "Sign out"
+  div [top-actions]
+    button [workings-mode] label="Show workings (Shift+W)"
+      div [workings-track]
+        div [workings-knob]
+      "Show workings"
+    button [theme] label="Switch between light and dark"
+      "◐"
+    button [avatar] label="Signed in as ada@example.com"
+      "A"
+    div [avatar-menu] role=menu
+      "Signed in as"
+      "ada@example.com"
+      button [sign-out] role=menuitem label="Sign out"
+        "Sign out"
 nav [rail] label="Admin"
   span [rail-label]
     "ANALYTICS"

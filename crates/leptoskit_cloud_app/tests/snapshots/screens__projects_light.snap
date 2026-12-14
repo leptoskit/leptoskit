@@ -1,30 +1,29 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 564
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"ana"                                        #16111f on #fffdf8 18.22
-"Hobby"                                      #4d4558 on #fffdf8  8.95
-"A"                                          #16111f on #f3ede4 15.91
-"ana"                                        #16111f on #fffdf8 18.22
-"Filter projects"                            #4d4558 on #fffdf8  8.95
-"/"                                          #6e6578 on #fffdf8  5.44
-"Projects"                                   #16111f on #f3ede4 15.91
-"PROJECTS"                                   #6e6578 on #fffdf8  5.44
-"N"                                          #4d4558 on #f3ede4  7.82
-"notes"                                      #4d4558 on #fffdf8  8.95
-"B"                                          #4d4558 on #f3ede4  7.82
-"Blog"                                       #4d4558 on #fffdf8  8.95
-"New project"                                #4d4558 on #fffdf8  8.95
-"Billing"                                    #4d4558 on #fffdf8  8.95
-"Organisation"                               #4d4558 on #fffdf8  8.95
-"Projects"                                   #16111f on #faf6f0 17.20
-"New project"                                #faf6f0 on #16111f 17.20
-"notes"                                      #16111f on #fffdf8 18.22
-"Workings"                                   #0a6e59 on #e3f6ee  5.52
-"ana/notes"                                  #4d4558 on #fffdf8  8.95
-"Region eu-central · since 2 Nov 2026"       #6e6578 on #fffdf8  5.44
-"Blog"                                       #16111f on #fffdf8 18.22
-"Workings"                                   #0a6e59 on #e3f6ee  5.52
-"ana/blog"                                   #4d4558 on #fffdf8  8.95
-"Region eu-central · since 2 Nov 2026"       #6e6578 on #fffdf8  5.44
+"ana"                                        #34283f on #fdf3e4 12.57
+"Hobby"                                      #584d60 on #fdf3e4  7.23
+"A"                                          #fffaf0 on #34283f 13.27
+"ana"                                        #34283f on #fdf3e4 12.57
+"Filter projects"                            #584d60 on #fdf3e4  7.23
+"/"                                          #655869 on #fffaf0  6.40
+"Projects"                                   #34283f on #f6e6d8 11.33
+"PROJECTS"                                   #655869 on #fdf3e4  6.06
+"N"                                          #584d60 on #fffaf0  7.63
+"notes"                                      #584d60 on #fdf3e4  7.23
+"B"                                          #584d60 on #fffaf0  7.63
+"Blog"                                       #584d60 on #fdf3e4  7.23
+"New project"                                #584d60 on #fdf3e4  7.23
+"Billing"                                    #584d60 on #fdf3e4  7.23
+"Organisation"                               #584d60 on #fdf3e4  7.23
+"Projects"                                   #34283f on #fffaf0 13.27
+"New project"                                #2a2033 on #ffcc4d 10.35
+"notes"                                      #34283f on #fdf3e4 12.57
+"Workings"                                   #1d7468 on #e7f0e5  4.80
+"ana/notes"                                  #584d60 on #fdf3e4  7.23
+"Region eu-central · since 2 Nov 2026"       #655869 on #fdf3e4  6.06
+"Blog"                                       #34283f on #fdf3e4 12.57
+"Workings"                                   #1d7468 on #e7f0e5  4.80
+"ana/blog"                                   #584d60 on #fdf3e4  7.23
+"Region eu-central · since 2 Nov 2026"       #655869 on #fdf3e4  6.06

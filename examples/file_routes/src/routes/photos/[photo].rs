@@ -13,5 +13,7 @@ pub struct Photo {
 /// The photo, full screen.
 #[component]
 pub fn Page(route: &Photo) -> Element {
-	Text(format!("Photo {}", route.photo)).class("p-6")
+	View()
+		.class(crate::routes::layout::PAGE)
+		.child(Heading(1, format!("Photo {}", route.photo)).class(crate::routes::layout::TITLE))
 }

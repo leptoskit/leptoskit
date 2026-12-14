@@ -34,8 +34,8 @@ pub fn Panel(huddle: &Huddle) -> Element {
 				.child(
 					View()
 						.class("flex-1 min-w-0 gap-0.5")
-						.child(Text(message.author).class("text-sm font-semibold"))
-						.child(Text(message.body).class("text-base")),
+						.child(Text(message.author).class("text-sm font-semibold text-indigo-200"))
+						.child(Text(message.body).class("text-base leading-normal")),
 				)
 		})
 		.collect();
@@ -46,10 +46,10 @@ pub fn Panel(huddle: &Huddle) -> Element {
 		.collect();
 
 	View()
-		.class("flex-1 gap-3")
+		.class("flex-1 gap-2")
 		.child(
 			ScrollView()
-				.class("flex-1 min-h-80 rounded-xl bg-slate-900 p-4")
+				.class("flex-1 min-h-52 sm:min-h-80 rounded-xl bg-slate-900 p-3 sm:p-5")
 				.child(
 					View()
 						.class("gap-4")
@@ -64,14 +64,15 @@ pub fn Panel(huddle: &Huddle) -> Element {
 		.child(
 			View()
 				.role(Role::Status)
-				.child(Text(typing.unwrap_or_default()).class("text-xs text-slate-400 h-4")),
+				.child(Text(typing.unwrap_or_default()).class("text-sm text-slate-300 min-h-5")),
 		)
 		.child(
 			View()
 				.class("flex-row gap-2")
 				.child(
 					TextInput()
-						.class("flex-1 rounded-lg bg-slate-800 px-3 py-2 text-base")
+						.class(super::INPUT)
+						.class("flex-1")
 						.value(draft.clone())
 						.placeholder(format!("Message #{channel}"))
 						.accessibility_label(format!("Message #{channel}"))
@@ -88,7 +89,7 @@ pub fn Panel(huddle: &Huddle) -> Element {
 				)
 				.child(
 					Button("Send")
-						.class("rounded-lg bg-indigo-500 px-4 py-2 font-semibold")
+						.class(super::ACTION)
 						.enabled(!draft.trim().is_empty())
 						.test_id("send")
 						.on_press(move || huddle.send()),
@@ -108,7 +109,7 @@ fn PendingRow(huddle: &Huddle, message: Pending) -> Element {
 	};
 
 	View()
-		.class("flex-row gap-3 items-start opacity-50")
+		.class("flex-row gap-3 items-start")
 		.aria_busy(!message.failed)
 		.child(Avatar(
 			&huddle
@@ -121,12 +122,20 @@ fn PendingRow(huddle: &Huddle, message: Pending) -> Element {
 		.child(
 			View()
 				.class("flex-1 min-w-0 gap-0.5")
-				.child(Text(state).class("text-sm font-semibold"))
-				.child(Text(message.body).class("text-base")),
+				.child(
+					Text(state)
+						.class("text-sm font-semibold")
+						.class(if message.failed {
+							"text-rose-300"
+						} else {
+							"text-slate-300"
+						}),
+				)
+				.child(Text(message.body).class("text-base leading-normal text-slate-300")),
 		)
 		.children(message.failed.then(|| {
 			Button("Retry")
-				.class("rounded-lg bg-slate-700 px-3 py-1 text-sm")
+				.class(super::BUTTON)
 				.accessibility_label("Send this message again")
 				.on_press(move || huddle.resend(&key))
 		}))

@@ -493,11 +493,13 @@ pub fn start() {
 	use leptoskit::prelude::Button;
 	use leptoskit::prelude::Fragment;
 	use leptoskit::prelude::Get;
+	use leptoskit::prelude::Heading;
 	use leptoskit::prelude::RwSignal;
 	use leptoskit::prelude::Set;
 	use leptoskit::prelude::Text;
 	use leptoskit::prelude::Update;
 	use leptoskit::prelude::View;
+	use leptoskit_native::Role;
 
 	use crate::Assets;
 	use crate::SCREENS;
@@ -530,18 +532,22 @@ pub fn start() {
 		let selected_index = selected.get();
 		let screen = &SCREENS[selected_index];
 		let picker = View()
-			.class("flex-row flex-wrap justify-center gap-2")
+			.id("gallery-picker")
+			.role(Role::Group)
+			.aria_label("Choose a screen")
+			.class("flex-row flex-wrap gap-2")
 			.children(
 				SCREENS
 					.iter()
 					.enumerate()
 					.map(|(index, screen)| {
 						Button(screen.title)
-							.class("px-4 py-2 rounded-[20px] text-[14px] font-semibold")
+							.aria_pressed(index == selected_index)
+							.class("min-h-11 px-3 py-3 rounded-lg text-sm font-semibold")
 							.class(if index == selected_index {
-								"bg-[#16111f] text-[#ffffff]"
+								"bg-teal-200 text-slate-950"
 							} else {
-								"bg-[#ffffff] text-[#16111f]"
+								"bg-slate-800 text-white"
 							})
 							.on_press(move || selected.set(index))
 					})
@@ -549,9 +555,29 @@ pub fn start() {
 			);
 		let preview = web_preview(screen, &state);
 		View()
-			.class("min-h-screen bg-[#e8e7ec] p-3 md:p-6 gap-6 flex-col items-center")
-			.child(Text("leptoskit gallery").class("text-[24px] font-bold text-[#16111f]"))
-			.children(Fragment::new().with(picker).with(preview))
+			.class("min-h-screen bg-slate-200 gap-4 lg:gap-6 items-center pb-safe-offset-6")
+			.child(
+				View()
+					.class("w-full bg-slate-900 items-center px-3 lg:px-6 pt-safe-offset-4 pb-4")
+					.child(
+						View()
+							.class("w-full max-w-[1200px] gap-3")
+							.child(
+								View()
+									.class("flex-row flex-wrap items-center justify-between gap-2")
+									.child(
+										Heading(1, "leptoskit gallery")
+											.class("text-xl font-bold text-white"),
+									)
+									.child(
+										Text(format!("{} / {}", selected_index + 1, SCREENS.len()))
+											.class("text-sm font-semibold text-teal-200"),
+									),
+							)
+							.child(picker),
+					),
+			)
+			.child(preview)
 	})
 	.forget();
 }

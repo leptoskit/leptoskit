@@ -90,7 +90,10 @@ fn Clips(detail: &ProjectDetail) -> Element {
 					.child(
 						ui::PanelCard::builder()
 							.build()
-							.child(Text(format!("\u{201c}{}\u{201d}", clip.quote)))
+							.child(
+								Text(format!("\u{201c}{}\u{201d}", clip.quote))
+									.class("font-serif text-lg leading-normal"),
+							)
 							.child(match source {
 								Some(source) => Text(source.title).class(ui::QUIET),
 								None => View(),

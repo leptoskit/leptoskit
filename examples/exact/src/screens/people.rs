@@ -4,6 +4,7 @@ use leptoskit::prelude::*;
 
 use crate::frame::Card;
 use crate::frame::Choice;
+use crate::frame::Choices;
 use crate::frame::Frame;
 use crate::frame::Note;
 
@@ -88,11 +89,16 @@ pub fn Messages() -> Element {
 				)
 				.with(
 					Card()
-						.child(Text("Are you on the 5:40?").class("text-sm text-slate-900"))
-						.children(
-							replied
-								.then(|| Text("Yes — last car.").class("text-sm text-indigo-600")),
+						.child(Text("Train crew").class("text-base font-semibold text-indigo-900"))
+						.child(
+							Text("Are you on the 5:40?").class(
+								"self-start rounded-xl bg-indigo-50 p-3 text-sm text-slate-900",
+							),
 						)
+						.children(replied.then(|| {
+							Text("Yes — last car.")
+								.class("self-end rounded-xl bg-indigo-700 p-3 text-sm text-white")
+						}))
 						.child(
 							Choice::builder()
 								.label("Reply")
@@ -121,33 +127,53 @@ pub fn ExactLive() -> Element {
 						.text("Reorder photos, talk to the crew, read the runbook.")
 						.build(),
 				)
+				.with(Choices(&["Photos", "Crew", "Runbook"], tab))
 				.with(
-					View()
-						.class("flex-row flex-wrap gap-2")
-						.child(
-							Choice::builder()
-								.label("Photos")
-								.on_press(move || tab.set(0))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("Crew")
-								.on_press(move || tab.set(1))
-								.build()
-								.into_view(),
-						)
-						.child(
-							Choice::builder()
-								.label("Runbook")
-								.on_press(move || tab.set(2))
-								.build()
-								.into_view(),
-						),
-				)
-				.with(
-					Card().child(Text(LIVE[index]).class("text-sm font-semibold text-slate-900")),
+					Card()
+						.child(Text(LIVE[index]).class("text-sm font-semibold text-slate-900"))
+						.child(match index {
+							0 => View().class("gap-2").children(
+								[0, 1]
+									.map(|row| {
+										View().class("flex-row gap-2").children(
+											["bg-indigo-200", "bg-orange-100", "bg-indigo-900"]
+												.map(|sky| {
+													View()
+														.class(format!(
+															"flex-1 h-20 overflow-hidden rounded-lg justify-end {sky}"
+														))
+														.child(View().class(if row == 0 {
+															"size-7 ml-2 rounded-full bg-orange-400"
+														} else {
+															"size-5 self-end mr-3 rounded-full bg-orange-400"
+														}))
+														.child(View().class(if row == 0 {
+															"h-6 bg-indigo-700"
+														} else {
+															"h-9 bg-indigo-500"
+														}))
+												})
+												.into_iter()
+												.collect::<Fragment>(),
+										)
+									})
+									.into_iter()
+									.collect::<Fragment>(),
+							),
+							1 => View()
+								.class("gap-2")
+								.child(Text("Ready at the pier?").class(
+									"self-start rounded-xl bg-indigo-50 p-3 text-sm text-indigo-900",
+								))
+								.child(Text("Camera ready.").class(
+									"self-end rounded-xl bg-indigo-700 p-3 text-sm text-white",
+								)),
+							_ => View()
+								.class("gap-2")
+								.child(Text("01   Meet at the pier"))
+								.child(Text("02   Frame the sunset"))
+								.child(Text("03   Review the shots")),
+						}),
 				),
 		)
 		.build()
@@ -214,6 +240,14 @@ pub fn Conduit() -> Element {
 				} else {
 					Card()
 						.child(Text("Global feed").class("text-sm font-semibold text-slate-900"))
+						.child(
+							Text("How the board stays fast")
+								.class("font-serif text-2xl font-bold text-slate-900"),
+						)
+						.child(
+							Text("Rendering · Lists")
+								.class("text-xs font-semibold text-indigo-700"),
+						)
 						.child(
 							Choice::builder()
 								.label("Open article")

@@ -2,14 +2,25 @@
 
 use std::sync::Arc;
 
+use leptoskit::native::Capitalize;
+use leptoskit::native::Keyboard;
+use leptoskit::native::Paint;
+use leptoskit::native::PathData;
+use leptoskit::native::Stroke;
+use leptoskit::native::VectorPath;
+use leptoskit::native::ViewBox;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::Get;
 use leptoskit::prelude::GetUntracked;
+use leptoskit::prelude::Heading;
 use leptoskit::prelude::RwSignal;
+use leptoskit::prelude::ScrollView;
 use leptoskit::prelude::Set;
+use leptoskit::prelude::Status;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::TextInput;
+use leptoskit::prelude::Vector;
 use leptoskit::prelude::View;
 use leptoskit_plugin_dev_client::guest_url;
 
@@ -29,7 +40,40 @@ pub struct Session {
 	pub scan: Arc<dyn Fn() -> Option<String> + Send + Sync>,
 }
 
-/// The `LeptosKit` app's only screen.
+/// A terminal prompt inside the four corners of a scanner.
+fn wordmark() -> Element {
+	let mark = PathData::parse(
+		"M9 3 H5 Q3 3 3 5 V9 M23 3 H27 Q29 3 29 5 V9 \
+		 M3 23 V27 Q3 29 5 29 H9 M29 23 V27 Q29 29 27 29 H23 \
+		 M10 11 L15 16 L10 21 M18 21 H23",
+	)
+	.expect("valid scanner path");
+	let stroke = Stroke::new(Paint::CurrentColor, 2.5)
+		.expect("positive stroke width")
+		.round();
+	View()
+		.class("flex-row items-center gap-3")
+		.child(
+			Vector(ViewBox::new(0.0, 0.0, 32.0, 32.0).expect("valid view box"))
+				.class("size-9 text-teal-300")
+				.path(VectorPath::new(mark).stroke(stroke)),
+		)
+		.child(Text("LeptosKit").class("text-xl font-semibold tracking-tight text-white"))
+}
+
+pub(crate) fn screen(content: Element) -> Element {
+	ScrollView().class("h-screen bg-slate-950").child(
+		View()
+			.class(
+				"w-full max-w-lg self-center min-h-screen shrink-0 justify-center gap-7 \
+				 px-safe-offset-5 py-safe-offset-6 sm:px-safe-offset-8",
+			)
+			.child(wordmark())
+			.child(content),
+	)
+}
+
+/// The `LeptosKit` app's join screen.
 pub fn home(session: Session) -> Element {
 	let address = session.address;
 	let status = session.status;
@@ -74,32 +118,59 @@ pub fn home(session: Session) -> Element {
 			submit(platform, &text, message, &connect_scan);
 		}
 	};
-	View()
-		.class("min-h-screen flex-1 justify-center gap-6 bg-slate-950 p-6")
-		.child(Text("LeptosKit").class("text-4xl font-bold text-white"))
+	let introduction = View()
+		.class("gap-2")
 		.child(
-			Text("Scan the code from leptoskit dev, or paste the address.")
-				.class("text-base text-slate-300"),
+			Heading(1, "Open your app")
+				.class("text-3xl sm:text-4xl font-bold tracking-tight text-white"),
 		)
+		.child(
+			Text(
+				"Paste the address from leptoskit dev or scan its QR code. Only connect to a \
+				 computer you trust.",
+			)
+			.class("text-base leading-6 text-slate-300"),
+		);
+	let field = View()
+		.class("gap-2")
+		.child(Text("Development address").class("text-sm font-semibold text-slate-100"))
 		.child(
 			TextInput()
-				.class("rounded-xl bg-slate-900 px-4 py-3 text-white")
+				.class(
+					"w-full min-h-13 rounded-xl border border-slate-500 bg-slate-900 \
+					 px-4 py-3 text-base text-white focus-visible:border-teal-300",
+				)
 				.aria_label("Development address")
+				.keyboard(Keyboard::Url)
+				.capitalize(Capitalize::None)
+				.autocorrect(false)
+				.autocomplete("off")
 				.value(typed.get_untracked())
-				.placeholder("http://192.168.1.10:43123/_leptoskit/dev")
+				.placeholder("Paste the full address")
 				.on_change(move |text| typed.set(text.to_owned())),
-		)
+		);
+	let controls = View()
+		.class("gap-3")
+		.child(field)
 		.child(
 			Button("Connect")
-				.class("rounded-lg bg-indigo-500 px-6 py-3 font-semibold text-white")
+				.class(
+					"min-h-13 rounded-xl bg-teal-300 px-5 py-3 text-base font-bold text-slate-950 \
+					 hover:bg-teal-200 active:bg-teal-400",
+				)
 				.on_press(move || submit(platform, &typed.get(), message, &connect)),
 		)
 		.child(
 			Button("Scan")
-				.class("rounded-lg bg-slate-800 px-6 py-3 font-semibold text-white")
+				.class(
+					"min-h-13 rounded-xl border border-slate-500 px-5 py-3 text-base font-semibold \
+					 text-white hover:bg-slate-900 active:bg-slate-800",
+				)
+				.aria_description("Scan the QR code in your terminal with the camera")
 				.on_press(scan_code),
 		)
-		.child(Text(move || message.get()).class("text-base text-slate-300"))
+		.child(Status(move || message.get()).class("min-h-12 text-base leading-6 text-teal-100"));
+	screen(View().class("gap-6").child(introduction).child(controls))
 }
 
 fn submit(

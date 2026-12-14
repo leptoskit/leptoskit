@@ -39,13 +39,14 @@ pub fn Panel(huddle: &Huddle) -> Element {
 	let new_task = huddle.new_task.get();
 
 	View()
-		.class("flex-1 gap-3")
+		.class("grow gap-3")
 		.child(
 			View()
 				.class("flex-row gap-2")
 				.child(
 					TextInput()
-						.class("flex-1 rounded-lg bg-slate-800 px-3 py-2 text-base")
+						.class(super::INPUT)
+						.class("flex-1")
 						.value(new_task.clone())
 						.placeholder("A new card")
 						.accessibility_label("New card title")
@@ -53,7 +54,7 @@ pub fn Panel(huddle: &Huddle) -> Element {
 				)
 				.child(
 					Button("Add card")
-						.class("rounded-lg bg-indigo-500 px-4 py-2 font-semibold")
+						.class(super::ACTION)
 						.enabled(!new_task.trim().is_empty())
 						.on_press(move || {
 							let title = huddle.new_task.get_untracked();
@@ -67,7 +68,7 @@ pub fn Panel(huddle: &Huddle) -> Element {
 		)
 		.child(
 			View()
-				.class("flex-col gap-3 lg:flex-row")
+				.class("gap-3 md:flex-row md:items-start")
 				.children(Fragment::new().with(columns)),
 		)
 }
@@ -84,11 +85,11 @@ fn ColumnView(huddle: &Huddle, index: usize, cards: &[TaskCard]) -> Element {
 		.collect();
 
 	View()
-		.class("flex-1 gap-2 rounded-xl bg-slate-900 p-3")
+		.class("md:flex-1 min-w-0 gap-3 rounded-xl bg-slate-900 p-3")
 		.accessibility_label(title(column))
 		.child(
-			Text(format!("{} · {count}", title(column)))
-				.class("text-sm font-semibold text-slate-300"),
+			Heading(2, format!("{} · {count}", title(column)))
+				.class("text-base font-semibold tabular-nums text-slate-200"),
 		)
 		.children(Fragment::new().with(rows))
 }
@@ -107,14 +108,14 @@ fn CardView(huddle: &Huddle, column: usize, at: usize, count: usize, card: &Task
 		}
 	};
 	let name = card.title.clone();
-	let button = "rounded-lg bg-slate-700 px-2 py-1 text-sm";
+	let button = "min-w-11 min-h-11 rounded-lg bg-slate-700 hover:bg-slate-600 text-lg";
 
 	View()
-		.class("gap-2 rounded-lg bg-slate-800 p-3")
-		.child(Text(card.title.clone()).class("text-base"))
+		.class("gap-3 rounded-lg bg-slate-800 p-2 xl:p-3")
+		.child(Text(card.title.clone()).class("text-base leading-normal font-medium"))
 		.child(
 			View()
-				.class("flex-row gap-1")
+				.class("flex-row flex-wrap gap-1")
 				.children((column > 0).then(|| {
 					Button("←")
 						.class(button)

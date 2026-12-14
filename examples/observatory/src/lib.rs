@@ -26,23 +26,12 @@ pub use app::Observatory;
 pub use app::VIEWPORT;
 pub use app::grouped;
 
-/// Mounts the observatory when the browser loads the Wasm module, at the
-/// size it is laid out for. `leptoskit dev` builds it with the `csr` feature
+/// Mounts the observatory when the browser loads the Wasm module.
+/// `leptoskit dev` builds it with the `csr` feature
 /// and serves it from `web/index.html`.
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-	use leptoskit::prelude::*;
-	use leptoskit::yoga::Dimension;
-
 	let observatory = Observatory::new();
-	leptoskit::web::mount_element_to_body(move || {
-		View()
-			.with_style(|style| {
-				style.width = Dimension::Points(VIEWPORT.0);
-				style.height = Dimension::Points(VIEWPORT.1);
-			})
-			.child(observatory.render())
-	})
-	.forget();
+	leptoskit::web::mount_element_to_body(move || observatory.render()).forget();
 }

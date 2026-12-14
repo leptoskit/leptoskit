@@ -10,13 +10,17 @@ use crate::ui;
 #[component]
 pub fn Form(store: &Store) -> Element {
 	let form = store.with(|state| state.sign_in.clone());
-	let card = ui::PanelCard::builder()
-		.build()
+	let card = View()
+		.class(
+			"gap-4 rounded-xl border-t-4 border-amber-700 bg-white p-5 sm:p-7 \
+			 dark:border-amber-500 dark:bg-stone-900",
+		)
 		.child(ui::Title::builder().text("Sign in to Commonplace").build())
-		.child(match &form.error {
-			Some(error) => ui::Problem::builder().message(error).build(),
-			None => View(),
-		});
+		.children(
+			form.error
+				.as_ref()
+				.map(|error| ui::Problem::builder().message(error).build().into_view()),
+		);
 
 	if form.sent {
 		card.child(Text(format!(

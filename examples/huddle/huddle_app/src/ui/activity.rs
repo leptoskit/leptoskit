@@ -12,30 +12,27 @@ use huddle_api::TipView;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 
+use super::BUTTON;
 use crate::huddle::Huddle;
-
-const BUTTON: &str = "rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold";
 
 #[component]
 fn Section(title: &'static str, body: Element) -> Element {
 	View()
-		.class("gap-2 rounded-xl bg-slate-900 p-4")
+		.class("gap-3 rounded-xl bg-slate-900 p-3 sm:p-5")
 		.accessibility_label(title)
-		.child(Text(title).class("text-sm font-semibold text-slate-300"))
+		.child(Heading(2, title).class("text-lg font-semibold"))
 		.children(Fragment::new().with(body))
 }
 
 #[component]
 pub fn Panel(huddle: &Huddle) -> Element {
 	let huddle = *huddle;
-	ScrollView().class("flex-1").child(
-		View()
-			.class("gap-3")
-			.child(Section("Invite by email", Invites(&huddle)))
-			.child(Section("Remind me", Reminder(&huddle)))
-			.child(Section("Tip a teammate", Tips(&huddle)))
-			.child(Section("People in this channel", People(&huddle))),
-	)
+	View()
+		.class("w-full max-w-4xl gap-3")
+		.child(Section("Invite by email", Invites(&huddle)))
+		.child(Section("Remind me", Reminder(&huddle)))
+		.child(Section("Tip a teammate", Tips(&huddle)))
+		.child(Section("People in this channel", People(&huddle)))
 }
 
 #[component]
@@ -55,8 +52,8 @@ fn Invites(huddle: &Huddle) -> Element {
 			};
 
 			View()
-				.class("flex-row gap-2 items-center")
-				.child(Text(invite.email).class("flex-1 text-sm"))
+				.class("gap-2 sm:flex-row sm:items-center")
+				.child(Text(invite.email).class("sm:flex-1 text-sm leading-normal"))
 				.child(
 					View()
 						.role(Role::Status)
@@ -72,7 +69,8 @@ fn Invites(huddle: &Huddle) -> Element {
 				.class("flex-row gap-2")
 				.child(
 					TextInput()
-						.class("flex-1 rounded-lg bg-slate-800 px-3 py-2 text-base")
+						.class(super::INPUT)
+						.class("flex-1")
 						.value(email.clone())
 						.placeholder("name@example.com")
 						.accessibility_label("Email address to invite")
@@ -95,7 +93,7 @@ fn Invites(huddle: &Huddle) -> Element {
 		.children(Fragment::new().with(rows))
 		.child(
 			Text("In development the email lands at /_leptoskit/mail on the server.")
-				.class("text-xs text-slate-400"),
+				.class("text-sm leading-normal text-slate-300"),
 		)
 }
 
@@ -113,7 +111,7 @@ fn Reminder(huddle: &Huddle) -> Element {
 	};
 
 	View()
-		.class("flex-row gap-2 items-center")
+		.class("gap-2 sm:flex-row sm:items-center")
 		.child(
 			Button("Remind me in 10 minutes")
 				.class(BUTTON)
@@ -128,7 +126,7 @@ fn Reminder(huddle: &Huddle) -> Element {
 		.child(
 			View()
 				.role(Role::Status)
-				.class("flex-1")
+				.class("sm:flex-1")
 				.child(Text(status).class("text-sm text-slate-300")),
 		)
 }
@@ -185,10 +183,11 @@ fn Tips(huddle: &Huddle) -> Element {
 			});
 			View()
 				.class("flex-row gap-2 items-center flex-wrap")
-				.child(Text(line).class("flex-1 text-sm"))
+				.child(Text(line).class("w-full sm:flex-1 text-sm leading-normal"))
 				.child(
 					View()
 						.role(Role::Status)
+						.class("max-w-full")
 						.child(Text(tip_status(&tip)).class("text-sm text-slate-300")),
 				)
 				.children(Fragment::new().with(retry))
@@ -199,14 +198,15 @@ fn Tips(huddle: &Huddle) -> Element {
 		.class("gap-2")
 		.child(
 			Text("Coins are pretend, and settle through a simulated service inside the server: it takes a couple of seconds and declines some tips, so you can see each state.")
-				.class("text-xs text-slate-400"),
+				.class("text-sm leading-normal text-slate-300"),
 		)
 		.child(
 			View()
 				.class("flex-row gap-2 items-center flex-wrap")
 				.child(
 					TextInput()
-						.class("w-16 rounded-lg bg-slate-800 px-3 py-2 text-base")
+						.class(super::INPUT)
+						.class("w-20")
 						.value(amount.clone())
 						.accessibility_label("Coins to tip")
 						.on_change(move |text: &str| huddle.tip_amount.set(text.to_owned())),
@@ -249,7 +249,9 @@ fn People(huddle: &Huddle) -> Element {
 			});
 			let sign_out = (admin && !mine).then(|| {
 				Button("Sign out everywhere")
-					.class("rounded-lg bg-rose-700 px-3 py-2 text-sm font-semibold")
+					.class(
+						"min-h-11 rounded-lg bg-rose-700 hover:bg-rose-800 px-3 py-2 text-sm font-semibold",
+					)
 					.accessibility_label(format!("Sign {} out everywhere", person.name))
 					.on_press(move || {
 						huddle
@@ -266,7 +268,7 @@ fn People(huddle: &Huddle) -> Element {
 					} else {
 						format!("{} (not in this channel)", person.name)
 					})
-					.class("flex-1 text-sm"),
+					.class("flex-1 min-w-32 text-sm leading-normal"),
 				)
 				.children(Fragment::new().with(membership).with(sign_out))
 		})
@@ -276,7 +278,7 @@ fn People(huddle: &Huddle) -> Element {
 		.class("gap-2")
 		.children(owned.then(|| {
 			Text("You made this channel, so you decide who's in it. Someone you add sees it in their sidebar at once; someone you remove stops seeing it.")
-				.class("text-xs text-slate-400")
+				.class("text-sm leading-normal text-slate-300")
 		}))
 		.children(Fragment::new().with(rows))
 }

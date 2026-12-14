@@ -784,9 +784,14 @@ impl Shell {
 			.child(self.search_field())
 			.child(View().class("flex-1"))
 			.child(pulse_of(self.tail.pulse().as_ref()))
-			.child(self.workings_switch())
-			.child(self.theme_button())
-			.child(self.account_menu())
+			.child(
+				View()
+					.class("flex-row items-center gap-3 max-sm:gap-1.5")
+					.test_id("top-actions")
+					.child(self.workings_switch())
+					.child(self.theme_button())
+					.child(self.account_menu()),
+			)
 			.children(self.search_results())
 	}
 
@@ -1034,6 +1039,9 @@ pub fn stylesheet() -> String {
 		 antialiased}}:focus-visible{{outline:2px solid \
 		 var(--admin-ember);outline-offset:2px}}[data-testid=top-bar]{{z-index:\
 		 30}}[data-testid=search-results]{{z-index:45}}@media \
+		 (max-width:389px){{[data-testid=top-bar]{{height:auto;flex-wrap:wrap;padding-block:6px}}\
+		 [data-testid=top-actions]{{margin-left:auto}}[data-testid=tab-bar]>*{{flex-basis:auto}}\
+		 [data-testid=search-results]{{top:100%}}}}@media \
 		 (prefers-reduced-motion:reduce){{*{{animation:none!important;transition:none!\
 		 important}}}}",
 		tokens = style::tokens_css()

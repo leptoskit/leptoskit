@@ -189,7 +189,8 @@ fn header(console: &Console, organization: Option<&OrganizationSummary>) -> Elem
 					Kind::Primary,
 					"New project",
 					format!("/{}/new", organization.slug),
-				),
+				)
+				.class("self-stretch"),
 			)
 		}))
 }
@@ -265,9 +266,15 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 		),
 	];
 	let mut lines = vec![
-		Heading(1, "Ship your first app").class(style::DISPLAY),
-		Text("Three ways in. Each ends the same way: a signed release sheet and a live URL.")
-			.class(style::SECONDARY),
+		View()
+			.class("flex-col gap-2")
+			.child(Heading(1, "Ship your first app").class(style::DISPLAY))
+			.child(
+				Text(
+					"Three ways in. Each ends the same way: a signed release sheet and a live URL.",
+				)
+				.class(style::SECONDARY),
+			),
 		View()
 			.class("flex-col gap-2")
 			.role(Role::List)
@@ -288,7 +295,7 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 									)
 									.child(
 										View()
-											.class("flex-1 flex-col")
+											.class("flex-1 flex-col gap-1")
 											.child(Text(title).class(style::CARD_TITLE))
 											.child(Text(detail).class(style::SECONDARY)),
 									)
@@ -305,7 +312,7 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 	}
 
 	View()
-		.class("flex-col items-start w-full max-w-xl")
+		.class("flex-col items-center w-full")
 		.test_id("projects-empty")
 		.child(sheet(lines))
 }

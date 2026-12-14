@@ -133,7 +133,7 @@ pub fn notice(text: impl Into<String>) -> Element {
 /// What a button looks like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-	/// Ink fill on an ember-warm offset block.
+	/// Sun fill in an ink frame on an ink block.
 	Primary,
 	/// Surface with a control-contrast border.
 	Secondary,
@@ -167,7 +167,7 @@ pub fn link_button(kind: Kind, label: &str, href: impl Into<String>) -> Element 
 		.child(Text(label));
 
 	if kind == Kind::Primary {
-		raised(link)
+		raised_block(link)
 	} else {
 		link
 	}
@@ -178,10 +178,10 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 	let label = label.into();
 	Pressable(label.clone())
 		.href(href)
-		.class("min-h-11 justify-center cursor-pointer")
+		.class("min-h-11 min-w-11 justify-center cursor-pointer")
 		.child(
 			View()
-				.class("flex-col self-start gap-px")
+				.class("flex-col self-start max-w-full gap-1")
 				.child(Text(label).class(style::LINK))
 				.child(View().class(style::LINK_LINE).aria_hidden(true)),
 		)
@@ -242,7 +242,7 @@ pub fn block_button(
 /// replaces shadows.
 pub fn raised(control: Element) -> Element {
 	View()
-		.class("relative self-start")
+		.class("relative self-start max-w-full")
 		.child(View().class(style::BUTTON_PRIMARY_BLOCK).aria_hidden(true))
 		.child(control)
 }
@@ -295,7 +295,7 @@ pub fn focus_ring(focus: RwSignal<Option<String>>, id: &str, control: Element) -
 		} else {
 			style::FOCUS_RING_OFF
 		})
-		.class("self-start")
+		.class("self-start max-w-full")
 		.child(control)
 }
 
@@ -326,13 +326,13 @@ pub fn field(id: &str, label: &str, input: Element, error: Option<&str>) -> Elem
 		.children(error.map(|error| problem(error).id(error_id)))
 }
 
-/// A field being edited with its buttons on one line under it, Save first,
-/// at every width. The label and field take the row's full width, and the
+/// A field being edited with its buttons underneath, Save first. The
+/// actions wrap on narrow screens. The label and field use the full width. The
 /// error [`field`] puts under the field sits between it and the buttons.
 pub fn field_with_buttons(field: Element, buttons: impl IntoIterator<Item = Element>) -> Element {
 	View().class("flex-col gap-3 w-full").child(field).child(
 		View()
-			.class("flex-row items-center gap-2")
+			.class("flex-row flex-wrap items-center gap-2")
 			.children(buttons),
 	)
 }

@@ -4,13 +4,47 @@ use leptoskit::prelude::*;
 
 use crate::ScreenState;
 
+// Shared by the five studio screens. Keep the canvas outside the native
+// scroll view, whose document can be shorter than the viewport.
+pub(super) const CARD: &str =
+	"min-w-0 gap-4 p-4 lg:p-5 bg-white rounded-xl border border-slate-200";
+pub(super) const ACTION: &str =
+	"min-h-11 px-4 py-3 rounded-lg bg-indigo-700 text-white text-sm font-semibold";
+pub(super) const GRID: &str =
+	"grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5 p-3 lg:p-6 pb-safe-offset-6";
+
+#[component]
+pub(super) fn StudioFrame(document: Element) -> Element {
+	View()
+		.class("w-full h-full bg-slate-100 text-slate-900")
+		.child(document)
+}
+
+#[component]
+pub(super) fn StudioHeader(
+	section: &'static str,
+	title: &'static str,
+	detail: &'static str,
+) -> Element {
+	View()
+		.class("gap-1.5 px-4 lg:px-6 pt-safe-offset-5 pb-5 bg-slate-900")
+		.child(
+			View()
+				.class("flex-row items-center gap-2")
+				.child(View().class("w-5 h-1 rounded bg-teal-300"))
+				.child(Text(section).class("text-xs font-bold text-teal-200")),
+		)
+		.child(Heading(1, title).class("text-2xl lg:text-[28px] font-bold text-white"))
+		.child(Text(detail).class("text-sm text-slate-200"))
+}
+
 /// A numbered card heading, with the card title as a level-two heading.
 #[component]
 fn Title(number: &'static str, heading: &'static str, detail: &'static str) -> Element {
 	View()
-		.class("gap-2")
-		.child(Text(number).class("text-xs font-semibold text-indigo-600"))
-		.child(Heading(2, heading).class("font-bold text-[22px] text-slate-900"))
+		.class("gap-1.5")
+		.child(Text(number).class("text-xs font-bold text-indigo-700"))
+		.child(Heading(2, heading).class("font-bold text-xl text-slate-900"))
 		.child(Text(detail).class("text-sm text-slate-600"))
 }
 
@@ -18,7 +52,7 @@ fn Title(number: &'static str, heading: &'static str, detail: &'static str) -> E
 #[component]
 fn Pill(#[prop(into)] class: String, children: Children) -> Element {
 	View()
-		.class("justify-center items-center self-start py-0.5 px-1.5 font-semibold min-w-5 min-h-5 rounded-[10px] text-[11px]")
+		.class("justify-center items-center self-center py-1 px-2 font-semibold min-w-5 min-h-6 rounded-lg text-xs")
 		.class(class)
 		.children(children)
 }
@@ -37,16 +71,16 @@ fn Controls(state: &ScreenState) -> Element {
 		ProgressValue::new(state.volume() / 100.0).expect("volume is a completion fraction");
 
 	View()
-		.class("gap-4 p-4 bg-white rounded-xl")
+		.class(CARD)
 		.child(Title(
 			"01 / INPUT",
 			"Make it yours",
-			"Real controls. One shared state.",
+			"Adjust volume to move the progress bar.",
 		))
 		.child(Separator())
 		.child(
 			View()
-				.class("flex-row gap-3 items-center min-h-8")
+				.class("flex-row gap-3 items-center min-h-11")
 				.child(Text("Haptic feedback").class("flex-1 min-w-0 text-sm"))
 				.child(
 					Switch(state.is_on("Haptics"))
@@ -56,30 +90,45 @@ fn Controls(state: &ScreenState) -> Element {
 		)
 		.child(
 			View()
-				.class("flex-row gap-3 items-center min-h-8")
+				.class("flex-row gap-3 items-center min-h-11")
+				.child(Text("Enable previews").class("flex-1 min-w-0 text-sm"))
 				.child(
 					Checkbox(state.is_on("Preview enabled"))
+						.class("size-6")
 						.accessibility_label("Enable previews")
 						.on_toggle(state.set_switch("Preview enabled")),
-				)
-				.child(Text("Enable previews").class("flex-1 min-w-0 text-sm")),
+				),
 		)
-		.child(Text("Density").class("text-xs font-semibold text-slate-600"))
 		.child(
 			View()
-				.class("flex-row flex-wrap gap-3 items-center")
+				.class("gap-1")
+				.child(Text("Density").class("text-sm font-semibold text-slate-800"))
 				.child(
-					Radio(group.clone(), state.density() == 0)
-						.accessibility_label("Comfortable")
-						.on_toggle(state.select_density(0)),
-				)
-				.child(Text("Comfortable").class("text-sm"))
-				.child(
-					Radio(group, state.density() == 1)
-						.accessibility_label("Compact")
-						.on_toggle(state.select_density(1)),
-				)
-				.child(Text("Compact").class("text-sm")),
+					View()
+						.class("flex-row flex-wrap gap-3 items-center")
+						.child(
+							View()
+								.class("flex-row gap-2 items-center min-h-11")
+								.child(
+									Radio(group.clone(), state.density() == 0)
+										.class("size-6")
+										.accessibility_label("Comfortable")
+										.on_toggle(state.select_density(0)),
+								)
+								.child(Text("Comfortable").class("text-sm")),
+						)
+						.child(
+							View()
+								.class("flex-row gap-2 items-center min-h-11")
+								.child(
+									Radio(group, state.density() == 1)
+										.class("size-6")
+										.accessibility_label("Compact")
+										.on_toggle(state.select_density(1)),
+								)
+								.child(Text("Compact").class("text-sm")),
+						),
+				),
 		)
 		.child(
 			View()
@@ -87,9 +136,10 @@ fn Controls(state: &ScreenState) -> Element {
 				.child(
 					View()
 						.class("flex-row justify-between")
-						.child(Text("Volume").class("text-sm"))
+						.child(Text("Volume").class("text-sm font-semibold text-slate-800"))
 						.child(
-							Text(format!("{:.0}%", state.volume())).class("text-sm font-semibold"),
+							Text(format!("{:.0}%", state.volume()))
+								.class("text-sm font-bold text-indigo-700"),
 						),
 				)
 				.child(
@@ -102,10 +152,10 @@ fn Controls(state: &ScreenState) -> Element {
 		.child(
 			View()
 				.class("gap-2")
-				.child(Text("Password").class("text-xs font-semibold text-slate-600"))
+				.child(Text("Password").class("text-sm font-semibold text-slate-800"))
 				.child(
 					View()
-						.class("p-2 w-full h-10 rounded-lg border border-slate-300")
+						.class("px-3 py-2 w-full h-11 rounded-lg border border-slate-500")
 						.child(
 							PasswordInput()
 								.class("w-full h-full border-0 text-slate-900")
@@ -122,7 +172,10 @@ fn Controls(state: &ScreenState) -> Element {
 			View()
 				.class("flex-row gap-3 items-center")
 				.child(ActivityIndicator(true).accessibility_label("Syncing component preview"))
-				.child(Text("Syncing in the background").class("text-xs text-slate-600")),
+				.child(
+					Text("Syncing in the background")
+						.class("flex-1 min-w-0 text-sm text-slate-700"),
+				),
 		)
 		.child(
 			LinearProgressIndicator(Progress::Determinate(completion))
@@ -195,16 +248,16 @@ fn Composition(state: &ScreenState) -> Element {
 	});
 
 	View()
-		.class("gap-5 p-4 bg-white rounded-xl")
+		.class(CARD)
 		.child(Title(
 			"02 / COMPOSE",
 			"Small pieces, more room",
-			"Native primitives plus Tailwind.",
+			"Vectors, labels and flexible sizing.",
 		))
 		.child(
 			View()
 				.class(
-					"overflow-hidden relative justify-center items-center bg-indigo-100 rounded-xl h-[148px]",
+					"overflow-hidden relative justify-center items-center bg-indigo-100 rounded-xl h-[176px]",
 				)
 				.child(Sparkle())
 				.child(Stamp())
@@ -242,7 +295,7 @@ fn Composition(state: &ScreenState) -> Element {
 		.child(View().class("flex-1 min-h-0"))
 		.child(
 			Pressable("Add a preview")
-				.class("flex-row gap-3 p-4 text-white bg-indigo-600 rounded-xl")
+				.class("flex-row gap-3 items-center p-4 text-white bg-indigo-700 rounded-xl")
 				.on_press(state.adjust_count(1))
 				.child(Text("+").class("font-semibold text-[26px]"))
 				.child(
@@ -261,13 +314,13 @@ fn Collection() -> Element {
 	let previews = (1..=12)
 		.map(|index| {
 			View()
-				.class("flex-row gap-3 items-center p-2 rounded-xl min-h-12 bg-slate-50")
+				.class("flex-row gap-2 items-center py-2 px-1 min-h-12 border-b border-slate-200")
 				.child(
 					View()
-						.class("justify-center items-center bg-rose-100 rounded-lg size-10")
+						.class("justify-center items-center bg-indigo-100 rounded-lg size-10")
 						.child(
 							Text(format!("{index:02}"))
-								.class("text-xs font-semibold text-rose-700"),
+								.class("text-xs font-semibold text-indigo-800"),
 						),
 				)
 				.child(
@@ -280,22 +333,22 @@ fn Collection() -> Element {
 						.child(Text("Ready to explore").class("text-xs text-slate-600")),
 				)
 				.child(Pill(
-					"bg-slate-100 text-slate-600".into(),
+					"bg-teal-100 text-teal-900".into(),
 					Fragment::new().with("NEW"),
 				))
 		})
 		.collect::<Fragment>();
 
 	View()
-		.class("gap-5 p-4 bg-white rounded-xl")
+		.class(CARD)
 		.child(Title(
 			"03 / COLLECT",
 			"A place for every idea",
-			"An eager list with room to scroll.",
+			"Scroll through the sample list.",
 		))
 		.child(
 			ScrollView()
-				.class("gap-3 min-w-0 h-80 min-h-0 lg:h-auto lg:grow lg:shrink")
+				.class("gap-1 min-w-0 h-80 min-h-0 lg:h-auto lg:grow lg:shrink")
 				.children(Fragment::new().with(previews)),
 		)
 }
@@ -305,37 +358,18 @@ fn Collection() -> Element {
 pub fn Screen(state: &ScreenState) -> Element {
 	View()
 		.class("overflow-scroll w-full h-full lg:overflow-hidden bg-slate-100 text-slate-900")
+		.child(StudioHeader(
+			"LEPTOSKIT / GALLERY",
+			"Component studio",
+			"Try the controls, build a preview and browse the collection.",
+		))
 		.child(
 			View()
 				.class(
-					"flex-row flex-wrap gap-3 items-center px-6 pb-3 bg-white pt-safe-offset-3 min-h-20",
-				)
-				.child(
-					View()
-						.class("flex-row flex-wrap flex-1 gap-3 items-center min-w-0")
-						.child(Text("leptoskit").class("font-bold text-[22px] text-slate-900"))
-						.child(Pill(
-							"text-indigo-700 bg-indigo-100".into(),
-							Fragment::new().with("COMPONENT STUDIO"),
-						)),
-				)
-				.child(Text("Shared by design").class("text-sm text-slate-600")),
-		)
-		.child(
-			View()
-				.class(
-					"grid grid-cols-1 gap-5 p-6 min-w-0 min-h-0 lg:flex-1 lg:grid-cols-3 lg:grid-rows-1",
+					"grid grid-cols-1 gap-4 p-3 pb-safe-offset-6 min-w-0 min-h-0 lg:p-6 lg:gap-5 lg:flex-1 lg:grid-cols-3 lg:grid-rows-1",
 				)
 				.child(Controls(state))
 				.child(Composition(state))
 				.child(Collection()),
-		)
-		.child(
-			View()
-				.class(
-					"flex-row flex-wrap gap-3 justify-between items-center px-6 pt-3 pb-safe-offset-3",
-				)
-				.child(Text("Primitives first. Helpers optional.").class("text-xs text-slate-600"))
-				.child(Text("Native + Web").class("text-xs font-semibold text-indigo-600")),
 		)
 }

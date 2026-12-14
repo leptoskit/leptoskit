@@ -4,7 +4,6 @@ use leptoskit::prelude::*;
 use leptoskit_native::Color;
 
 use crate::ScreenState;
-use crate::ui::Circle;
 use crate::ui::Label;
 use crate::ui::hex;
 use crate::ui::type_scale;
@@ -20,14 +19,14 @@ struct Palette {
 
 fn palette() -> Palette {
 	Palette {
-		canvas: hex("#f2f2f7"),
+		canvas: hex("#eef1f6"),
 		group: hex("#ffffff"),
-		ink: hex("#000000"),
+		ink: hex("#111c2d"),
 		// Secondary text at 4.7:1 or more on its grouped background.
-		muted: hex("#6c6c70"),
+		muted: hex("#535f72"),
 		separator: hex("#e3e3e6"),
 		// A row's chevron holds the 3:1 an icon needs.
-		chevron: hex("#8e8e93"),
+		chevron: hex("#788398"),
 	}
 }
 
@@ -42,32 +41,26 @@ enum Accessory {
 	Switch(&'static str),
 }
 
-/// A rounded icon tile: a white glyph shape on a colored square.
+/// Decorative line art shared by the search field and row icons.
 #[component]
-fn Tile(color: Color, glyph: Glyph) -> Element {
-	let white = hex("#ffffff");
-
-	let mark = match glyph {
-		Glyph::Dot => Circle::builder().diameter(12.0).color(white).build(),
-		Glyph::Ring => View().class("w-3.5 h-3.5 rounded-[7px]").border(2.5, white),
-		Glyph::Bar => View().class("w-3.5 h-1 rounded-[2px]").background(white),
-		Glyph::Square => View().class("w-3 h-3 rounded-[3px]").background(white),
-	};
-
-	View()
-		.class("w-[30px] h-[30px]")
-		.background(color)
-		.class("justify-center items-center rounded-[7px]")
-		.children(Fragment::new().with(mark))
+fn Glyph(path: &'static str, tint: Color) -> Element {
+	Vector(ViewBox::new(0.0, 0.0, 24.0, 24.0).expect("valid icon bounds"))
+		.path(
+			VectorPath::new(PathData::parse(path).expect("valid icon path")).stroke(
+				Stroke::new(tint, 1.8)
+					.expect("positive stroke width")
+					.round(),
+			),
+		)
+		.class("size-5")
 }
 
-/// The white shapes standing in for SF Symbols.
-#[derive(Clone, Copy)]
-enum Glyph {
-	Dot,
-	Ring,
-	Bar,
-	Square,
+#[component]
+fn Tile(color: Color, path: &'static str) -> Element {
+	View()
+		.class("size-8 justify-center items-center rounded-[9px]")
+		.background(color)
+		.child(Glyph(path, hex("#ffffff")))
 }
 
 #[component]
@@ -107,13 +100,13 @@ fn Row(
 	};
 
 	View()
-		.class("flex-row gap-3 items-center py-0 px-4 h-[46px]")
+		.class("flex-row gap-3 items-center py-2 px-4 min-h-[52px]")
 		.children(Fragment::new().with(icon))
 		.child(
 			Label::builder()
 				.style(type_scale::BODY)
 				.color(colors.ink)
-				.class("flex-1")
+				.class("flex-1 text-[16px]")
 				.children(Fragment::new().with(title))
 				.build()
 				.into_view(),
@@ -133,7 +126,7 @@ fn Group(colors: &Palette, children: Children) -> Element {
 			let separator = (index + 1 < count).then(|| {
 				View()
 					.background(colors.separator)
-					.class("h-[1px] ml-[58px]")
+					.class("h-[1px] ml-[60px]")
 			});
 			Fragment::new().with(row).with(separator)
 		})
@@ -142,7 +135,7 @@ fn Group(colors: &Palette, children: Children) -> Element {
 	View()
 		.class("flex-col")
 		.background(colors.group)
-		.class("rounded-[12px]")
+		.class("rounded-[16px]")
 		.children(Fragment::new().with(rows))
 }
 
@@ -171,7 +164,8 @@ pub fn Screen(state: &ScreenState) -> Element {
 		.background(colors.canvas)
 		.child(
 			View()
-				.class("flex-col gap-6 px-4 pt-safe-offset-4 pb-safe-offset-6")
+				.class("flex-col min-h-full gap-5 px-4 pt-safe-offset-5 pb-safe-offset-6")
+				.background(colors.canvas)
 				.child(
 					View()
 						.class("flex-col gap-3")
@@ -185,14 +179,10 @@ pub fn Screen(state: &ScreenState) -> Element {
 						)
 						.child(
 							View()
-								.class("flex-row gap-2 items-center py-0 px-3 h-9")
-								.class("bg-[#e3e3e8]")
-								.class("rounded-[10px]")
-								.child(
-									View()
-										.class("w-[13px] h-[13px] rounded-[6.5px]")
-										.border(2.0, colors.muted),
-								)
+								.class("flex-row gap-2 items-center px-3 h-11")
+								.class("bg-[#dde3eb]")
+								.class("rounded-[12px]")
+								.child(Glyph("M18 10.5 A7.5 7.5 0 1 1 3 10.5 A7.5 7.5 0 1 1 18 10.5 Z M16 16 L21 21", colors.muted))
 								.child(
 									TextInput()
 										.value(state.draft("Search settings"))
@@ -202,15 +192,15 @@ pub fn Screen(state: &ScreenState) -> Element {
 										.font(type_scale::BODY.size, type_scale::BODY.weight)
 										.color(colors.ink)
 										.class("bg-[#00000000]")
-										.class("flex-1 h-5"),
+										.class("flex-1 h-11"),
 								),
 						),
 				)
 				.child(
 					View()
-						.class("flex-row gap-3 items-center py-3 px-4")
+						.class("flex-row gap-3 items-center py-4 px-4")
 						.background(colors.group)
-						.class("rounded-[12px]")
+						.class("rounded-[16px]")
 						.child(
 							Image(state.assets.avatar(2))
 								.aria_hidden(true)
@@ -245,28 +235,28 @@ pub fn Screen(state: &ScreenState) -> Element {
 					Fragment::new()
 						.with(Row(
 							state,
-							Tile(hex("#ff9500"), Glyph::Square),
+							Tile(hex("#c45408"), "M3 13 L10 10 V5 Q12 0 14 5 V10 L21 13 V15 L14 14 V18 L16 20 V21 L12 20 L8 21 V20 L10 18 V14 L3 15 Z"),
 							"Airplane Mode",
 							Accessory::Switch("Airplane Mode"),
 							colors,
 						))
 						.with(Row(
 							state,
-							Tile(hex("#007aff"), Glyph::Ring),
+							Tile(hex("#0965ca"), "M2 8 Q12 0 22 8 M5 12 Q12 6 19 12 M8 16 Q12 12 16 16 M12 19 V20"),
 							"Wi-Fi",
 							Accessory::Value("Home 5G"),
 							colors,
 						))
 						.with(Row(
 							state,
-							Tile(hex("#007aff"), Glyph::Dot),
+							Tile(hex("#2455bc"), "M6 6 L18 16 L12 21 V3 L18 8 L6 18"),
 							"Bluetooth",
 							Accessory::Value("On"),
 							colors,
 						))
 						.with(Row(
 							state,
-							Tile(hex("#34c759"), Glyph::Bar),
+							Tile(hex("#168257"), "M4 18 V16 M9 18 V12 M14 18 V8 M19 18 V4"),
 							"Mobile Data",
 							Accessory::Disclosure,
 							colors,
@@ -281,28 +271,28 @@ pub fn Screen(state: &ScreenState) -> Element {
 						Fragment::new()
 							.with(Row(
 								state,
-								Tile(hex("#ff3b30"), Glyph::Dot),
+								Tile(hex("#d13243"), "M5 16 H19 L17 13 V9 A5 5 0 0 0 7 9 V13 Z M10 19 Q12 22 14 19 M12 3 V4"),
 								"Notifications",
 								Accessory::Disclosure,
 								colors,
 							))
 							.with(Row(
 								state,
-								Tile(hex("#5856d6"), Glyph::Ring),
+								Tile(hex("#6151c4"), "M20 15 A9 9 0 0 1 9 4 A9 9 0 1 0 20 15 Z"),
 								"Focus",
 								Accessory::Value("Off"),
 								colors,
 							))
 							.with(Row(
 								state,
-								Tile(hex("#ff2d55"), Glyph::Bar),
+								Tile(hex("#be2862"), "M3 10 V14 M7 6 V18 M12 3 V21 M17 6 V18 M21 10 V14"),
 								"Haptics",
 								Accessory::Switch("Haptics"),
 								colors,
 							))
 							.with(Row(
 								state,
-								Tile(hex("#ffcc00"), Glyph::Square),
+								Tile(hex("#a56a04"), "M3 7 H19 V17 H3 Z M22 10 V14 M6 10 V14 M9 10 V14"),
 								"Low Power Mode",
 								Accessory::Switch("Low Power Mode"),
 								colors,

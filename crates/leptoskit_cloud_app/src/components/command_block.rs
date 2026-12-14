@@ -40,39 +40,49 @@ impl CommandBlock {
 		let is_copied = copied.with(|copied| copied.as_deref() == Some(text.as_str()));
 		let lines = self.commands.iter().map(|command| {
 			View()
-				.class("flex-row gap-2 px-3")
+				.class("flex-row gap-2")
 				.child(
 					Text("$")
 						.class(style::CODE)
 						.class("text-[var(--cloud-ink-3)]")
 						.aria_hidden(true),
 				)
-				.child(Text(command.clone()).class(style::CODE))
+				.child(
+					Text(command.clone())
+						.class(style::CODE)
+						.class("flex-1 min-w-0"),
+				)
 		});
 
 		View()
 			.class(style::CODE_BLOCK_PAPER)
-			.class("w-full flex-row flex-wrap items-center gap-2 pr-2")
-			.child(View().class("flex-1 flex-col gap-1").children(lines))
+			.class("w-full")
 			.child(
-				Pressable(if is_copied {
-					"Copied".to_owned()
-				} else {
-					format!("Copy {}", self.commands.join(", "))
-				})
-				.class(style::BUTTON_QUIET)
-				.test_id("copy-commands")
-				.on_press({
-					let text = text.clone();
-					move || copy(&text, copied)
-				})
-				.child(Text(if is_copied { "Copied" } else { "Copy" })),
+				View()
+					.class("flex-row items-center justify-between gap-2")
+					.child(Text("TERMINAL").class(style::GROUP_LABEL).aria_hidden(true))
+					.child(
+						Pressable(if is_copied {
+							"Copied".to_owned()
+						} else {
+							format!("Copy {}", self.commands.join(", "))
+						})
+						.class(style::BUTTON_SECONDARY)
+						.test_id("copy-commands")
+						.on_press({
+							let text = text.clone();
+							move || copy(&text, copied)
+						})
+						.child(Text(if is_copied { "Copied" } else { "Copy" })),
+					),
 			)
+			.child(View().class(style::RULE_ACROSS).aria_hidden(true))
+			.child(View().class("flex-col gap-1").children(lines))
 			.children(is_copied.then(|| {
 				Status("Copied to the clipboard.")
 					.aria_live(Live::Polite)
 					.class(style::LABEL)
-					.class("w-full px-3")
+					.class("w-full")
 			}))
 	}
 }

@@ -35,7 +35,7 @@ pub(crate) const BUTTON_QUIET: &str = "min-h-[44px] flex-row items-center gap-2 
 /// Body text, quieter text, and the smallest text.
 pub(crate) const SECONDARY: &str = "text-sm leading-normal text-[var(--admin-ink-2)]";
 pub(crate) const MUTED: &str = "text-[13px] leading-normal text-[var(--admin-ink-3)]";
-pub(crate) const LABEL: &str = "text-xs font-semibold text-[var(--admin-ink-2)]";
+pub(crate) const LABEL: &str = "text-[13px] font-semibold text-[var(--admin-ink-2)]";
 
 /// The leptoskit mark: two ember boxes and the mint piece that arrives
 /// over the air, tilted −12°.
@@ -99,7 +99,7 @@ pub(crate) fn raised(button: Element, full: bool) -> Element {
 	let width = if full {
 		"relative w-full"
 	} else {
-		"relative self-start"
+		"relative max-w-full self-start"
 	};
 	View()
 		.class(width)
@@ -208,7 +208,7 @@ pub(crate) fn band(shell: &Shell) -> Element {
 	let open = shell.band_open.get();
 	let band_open = shell.band_open;
 	let countdown_class = if late {
-		"font-semibold text-[var(--admin-warn)]"
+		"font-semibold text-[#e3b341]"
 	} else {
 		"text-[#f4efe8]"
 	};
@@ -229,9 +229,9 @@ pub(crate) fn band(shell: &Shell) -> Element {
 	// the same (`assets/demo.css`), so what is real is never hidden from
 	// anyone.
 	let panel_class = if open {
-		"w-full max-w-[1120px] self-center flex-col gap-4 px-4 pb-5 pt-1 md:flex-row md:gap-6"
+		"w-full max-w-[1120px] self-center flex-col gap-4 px-4 pb-5 pt-1 md:px-6 md:flex-row md:gap-6"
 	} else {
-		"hidden w-full max-w-[1120px] self-center flex-col gap-4 px-4 pb-5 pt-1 md:flex-row \
+		"hidden w-full max-w-[1120px] self-center flex-col gap-4 px-4 pb-5 pt-1 md:px-6 md:flex-row \
 		 md:gap-6"
 	};
 	View()
@@ -246,11 +246,15 @@ pub(crate) fn band(shell: &Shell) -> Element {
 			View()
 				.class(
 					"w-full max-w-[1120px] self-center flex-row flex-wrap items-center gap-x-2.5 \
-						       gap-y-1 px-4 py-2 text-[13px]",
+						       gap-y-1 px-4 py-2 text-[13px] md:px-6",
 				)
 				.child(piece())
 				.child(Text("Public demo").class("font-semibold text-[#f4efe8]"))
-				.child(Text("·").class("text-[#9d93a8]").aria_hidden(true))
+				.child(
+					Text("·")
+						.class("max-md:hidden text-[#9d93a8]")
+						.aria_hidden(true),
+				)
 				.child(Text(countdown).class(countdown_class).test_id("band-reset"))
 				.child(
 					Text(if late {
@@ -266,9 +270,9 @@ pub(crate) fn band(shell: &Shell) -> Element {
 				.child(
 					Button("What's real?")
 						.class(
-							"ml-auto min-h-[28px] flex-row items-center rounded-full border \
-							       border-[#5ef2c2]/50 px-3 py-0.5 text-[12.5px] font-semibold \
-							       text-[#5ef2c2] cursor-pointer",
+							"ml-auto min-h-[36px] flex-row items-center rounded-full border \
+							       border-[#5ef2c2]/50 px-3 py-0.5 text-[13px] font-semibold \
+							       text-[#5ef2c2] cursor-pointer hover:bg-[#251e30]",
 						)
 						.test_id("band-toggle")
 						.aria_expanded(open)
@@ -364,17 +368,19 @@ pub(crate) fn app_bar(right: Vec<Element>) -> Element {
 		.role(Role::Banner)
 		.child(
 			View()
-				.class("w-full max-w-[1120px] self-center h-14 flex-row items-center gap-3 px-4")
+				.class("w-full max-w-[1120px] self-center min-h-[56px] flex-row items-center gap-3 px-4 md:px-6")
 				.child(
 					Pressable("Notes, the demo's front door")
 						.href("/")
 						.class(
-							"min-h-[44px] flex-row items-center gap-2 text-[15px] font-semibold cursor-pointer",
+							"min-h-[44px] flex-row items-center gap-2 text-lg font-bold tracking-tight text-[var(--admin-ink)] cursor-pointer",
 						)
 						.child(
 							View()
-								.class("h-6 w-6 shrink-0 rounded-md bg-[var(--admin-ember)]")
-								.aria_hidden(true),
+								.class("h-6 w-6 shrink-0 flex-col justify-center gap-1 rounded-md bg-[var(--admin-ember)] px-1.5")
+								.aria_hidden(true)
+								.child(View().class("h-0.5 w-full rounded-full bg-[#fffdf8]"))
+								.child(View().class("h-0.5 w-2 rounded-full bg-[#fffdf8]")),
 						)
 						.child(Text("Notes")),
 				)

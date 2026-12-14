@@ -26,13 +26,22 @@ pub fn Page(route: &Search) -> Element {
 		format!("Notes matching “{}”", route.q)
 	};
 
-	let tags = route
-		.tag
-		.iter()
-		.map(|tag| Text(format!("#{tag}")).class("text-sm"));
-	View()
-		.class("gap-2 p-6")
-		.child(Text(title).class("text-2xl font-semibold"))
-		.children(tags.collect::<Fragment>())
-		.child(Text(format!("Page {}", route.page + 1)).class("text-sm"))
+	let tags = route.tag.iter().map(|tag| {
+		Text(format!("#{tag}")).class(
+			"max-w-full text-sm font-medium px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800",
+		)
+	});
+	ScrollView()
+		.class("flex-1")
+		.class(crate::routes::layout::PAGE)
+		.child(Heading(1, title).class(crate::routes::layout::TITLE))
+		.children((!route.tag.is_empty()).then(|| {
+			View()
+				.class("flex-row flex-wrap gap-2")
+				.children(tags.collect::<Fragment>())
+		}))
+		.child(
+			Text(format!("Page {}", route.page + 1))
+				.class("text-sm text-slate-600 dark:text-slate-300"),
+		)
 }

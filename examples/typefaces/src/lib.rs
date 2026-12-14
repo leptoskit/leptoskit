@@ -21,6 +21,9 @@ use leptoskit::prelude::*;
 /// The line every sample sets.
 pub const LINE: &str = "Reap the dead market";
 
+// Compare every specimen at the same size, including on narrow phones.
+const SAMPLE_SIZE: &str = "text-xl min-[380px]:text-2xl sm:text-3xl";
+
 /// The page: the line in the system font, then in each bundled family.
 #[component]
 pub fn Page() -> Element {
@@ -28,46 +31,67 @@ pub fn Page() -> Element {
 	View().class("flex-1 bg-stone-50").child(
 		ScrollView().class("flex-1").child(
 			View()
-				.class("flex-col gap-6 p-6")
-				.child(Heading(1, "Typefaces").class("font-[var(--hand)] text-4xl text-stone-900"))
+				.class("flex-col gap-5 p-4 sm:p-8 w-full max-w-3xl mx-auto")
 				.child(
-					Text(
-						"The same line in the system font and in the two families leptoskit.toml bundles.",
-					)
-					.class("text-base text-stone-600"),
+					Heading(1, "Typefaces")
+						.class("font-[var(--hand)] text-4xl sm:text-5xl text-stone-900"),
+				)
+				.child(
+					Text("Compare the system font with a hand-drawn face and a variable family.")
+						.class("text-base leading-6 text-stone-700"),
 				)
 				.child(
 					View()
-						.class("flex-col gap-2")
-						.child(Text("SYSTEM FONT").class("text-xs font-semibold text-stone-500"))
-						.child(Text(LINE).class("text-2xl text-stone-900"))
-						.child(Text(LINE).class("text-2xl font-black text-stone-900")),
+						.class("flex-col gap-2 pt-3 border-t border-stone-300")
+						.child(
+							Text("SYSTEM FONT")
+								.class("text-xs tracking-wider font-bold text-teal-800"),
+						)
+						.child(Text(LINE).class(SAMPLE_SIZE).class("text-stone-900"))
+						.child(
+							Text(LINE)
+								.class(SAMPLE_SIZE)
+								.class("font-black text-stone-900"),
+						),
 				)
 				.child(
 					View()
-						.class("flex-col gap-2 font-[var(--hand)] text-stone-900")
+						.class(
+							"flex-col gap-2 pt-3 border-t border-stone-300 font-[var(--hand)] text-stone-900",
+						)
 						.child(
 							Text("--HAND · SKRIBBLE NOTO SKETCH")
-								.class("font-sans text-xs font-semibold text-stone-500"),
+								.class("font-sans text-xs tracking-wider font-bold text-teal-800"),
 						)
-						.child(Text(LINE).class("text-2xl"))
+						.child(Text(LINE).class(SAMPLE_SIZE))
 						.child(Button("A button takes the family too").class(
-							"self-start px-4 py-2 rounded-lg bg-stone-900 text-white text-lg",
+							"self-start px-3 py-2 rounded-lg bg-teal-900 text-white text-lg",
 						)),
 				)
 				.child(
 					View()
-						.class("flex-col gap-2 font-[var(--gentle)] text-stone-900")
+						.class(
+							"flex-col gap-2 pt-3 border-t border-stone-300 font-[var(--gentle)] text-stone-900",
+						)
 						.child(
 							Text("--GENTLE · SKRIBBLE GENTLE, 300 TO 900")
-								.class("font-sans text-xs font-semibold text-stone-500"),
+								.class("font-sans text-xs tracking-wider font-bold text-teal-800"),
 						)
-						.child(Text(LINE).class("text-2xl font-light"))
-						.child(Text(LINE).class("text-2xl"))
-						.child(Text(LINE).class("text-2xl font-black")),
+						.child(WeightSample("300", "font-light"))
+						.child(WeightSample("400", "font-normal"))
+						.child(WeightSample("900", "font-black")),
 				),
 		),
 	)
+}
+
+/// Keep the weight labels in the system face so only the specimen varies.
+#[component]
+fn WeightSample(label: &'static str, weight: &'static str) -> Element {
+	View()
+		.class("flex-row items-center gap-2")
+		.child(Text(LINE).class(SAMPLE_SIZE).class("flex-1").class(weight))
+		.child(Text(label).class("font-sans text-sm tabular-nums text-stone-600"))
 }
 
 /// Mounts the page when the browser loads the Wasm module.

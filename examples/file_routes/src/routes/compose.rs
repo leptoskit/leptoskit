@@ -20,16 +20,24 @@ pub fn Page(navigation: &crate::routes::Navigation) -> Element {
 	let value = draft.get();
 	let back = navigation.clone();
 	View()
-		.class("gap-4 p-4")
+		.class(crate::routes::layout::PAGE)
+		.child(Heading(1, "Draft").class(crate::routes::layout::TITLE))
 		.child(
 			TextInput()
 				.value(value)
 				.on_change(move |value: &str| draft.set(value.to_owned()))
 				.accessibility_label("Note draft")
 				.placeholder("Write a note")
-				.class("p-3 rounded-lg"),
+				.class(
+					"min-w-0 min-h-12 p-3 text-lg rounded-lg border border-slate-400 \
+					 focus-visible:border-slate-900 dark:focus-visible:border-white",
+				),
 		)
-		.child(Button("Back").on_press(move || {
-			back.back();
-		}))
+		.child(
+			Button("Back")
+				.class(crate::routes::layout::BACK)
+				.on_press(move || {
+					back.back();
+				}),
+		)
 }

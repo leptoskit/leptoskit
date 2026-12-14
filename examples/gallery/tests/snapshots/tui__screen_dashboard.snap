@@ -4,50 +4,50 @@ expression: text
 ---
                                                                                                                                                       
                                                                                                                                                       
-    H   Harmattan                  Overview                                                           ╭──────────────────────────────╮   Export       
-                                   Tuesday, 20 October · Store performance across every channel       ╰──────────────────────────────╯                
-                                                                                                                                       ▀▀▀▀▀▀▀▀▀▀     
-   STORE                                                                                                                                              
-                                   ╭────────────────────────╮  ╭────────────────────────╮  ╭────────────────────────╮  ╭────────────────────────╮     
-   ┃┃  Overview                    │ Revenue                │  │ Orders                 │  │ Average order          │  │ Refund rate            │     
-                                   │                        │  │                        │  │                        │  │                        │     
-                                   │ $92,418                │  │ 1,864                  │  │ $49.58                 │  │ 2.1%                   │     
-   ┃┃  Orders                      │  +12.4%  vs last week  │  │  +8.1%  vs last week   │  │  +3.9%  vs last week   │  │  −0.6%  vs last week   │     
-                                   │ ▀▀▀▀▀▀▀▀               │  │ ▀▀▀▀▀▀▀                │  │ ▀▀▀▀▀▀▀                │  │ ▀▀▀▀▀▀▀                │     
-   ┃┃  Products                    ╰────────────────────────╯  ╰────────────────────────╯  ╰────────────────────────╯  ╰────────────────────────╯     
+     H   Harmattan               Overview                                                               ╭──────────────────────────────╮   Export     
+                                                                                                        │                              │              
+   ▀▀▀▀▀                         Tuesday, 20 October · Store performance across every channel           ╰──────────────────────────────╯              
                                                                                                                                                       
-                                   ╭──────────────────────────────────────────────────────────────────╮  ╭──────────────────────────────────────╮     
-   ┃┃  Customers                   │ Revenue                                   This month    Previous │  │  Top products               View all │     
-                                   │                                                                  │  │                                      │     
-   INSIGHTS                        │ $735,210  +18.2%                                                 │  │  ▒▒▒▒▒ Linen field jacket            │     
-                                   │          ▀▀▀▀▀▀▀▀                                                │  │  ▒▒▒▒▒                       $48,210 │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Outerwear                     │     
-   ┃┃  Analytics                   │                                                                  │  │                                      │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Clay pour-over set            │     
-   ┃┃  Reports                     │                                                                  │  │  ▒▒▒▒▒ Kitchen               $36,940 │     
-                                   │                                                                  │  │                                      │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Kente weekender               │     
-                                   │                                                                  │  │  ▒▒▒▒▒                       $29,115 │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Bags                          │     
-                                   │                                                                  │  │                                      │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Shea wax candle               │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Home                  $21,780 │     
-                                   │                                                                  │  │                                      │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Indigo throw                  │     
-                                   │                                                                  │  │  ▒▒▒▒▒                       $18,402 │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Home                          │     
-                                   │                                                                  │  │                                      │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Brass desk lamp               │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Lighting              $15,960 │     
-                                   │                                                                  │  │                                      │     
-                                   │                                                                  │  │  ▒▒▒▒▒ Raffia market tote            │     
-                                   │                                                                  │  │  ▒▒▒▒▒                       $12,337 │     
-    Free plan                      │                                                                  │  │  ▒▒▒▒▒ Bags                          │     
-    2,400 of 3,000 orders          │                                                                  │  │                                      │     
-    used this month.               │                                                                  │  │                                      │     
-                                   │                                                                  │  │                                      │     
-                                   │                                                                  │  │                                      │     
-                                   │                                                                  │  │                                      │     
-   ▒▒▒▒ Efua Mensah                │  Nov  Dec  Jan   Feb  Mar   Apr  May  Jun   Jul  Aug  Sep   Oct  │  │                                      │     
-   ▒▒▒▒                            ╰──────────────────────────────────────────────────────────────────╯  ╰──────────────────────────────────────╯     
-   ▒▒▒▒ efua@harmattan.example
+   STORE                                                                                                                                              
+                                 ╭─────────────────────────╮  ╭─────────────────────────╮  ╭─────────────────────────╮  ╭─────────────────────────╮   
+   ▒▒▒ Overview                  │ Revenue                 │  │ Orders                  │  │ Average order           │  │ Refund rate             │   
+                                 │ $92,418                 │  │ 1,864                   │  │ $49.58                  │  │ 2.1%                    │   
+                                 │                         │  │                         │  │                         │  │                         │   
+   ▒▒▒ Orders                    │  +12.4%  vs last week   │  │  +8.1%  vs last week    │  │  +3.9%  vs last week    │  │  −0.6%  vs last week    │   
+                                 │ ▀▀▀▀▀▀▀▀                │  │ ▀▀▀▀▀▀▀                 │  │ ▀▀▀▀▀▀▀                 │  │ ▀▀▀▀▀▀▀                 │   
+                                 ╰─────────────────────────╯  ╰─────────────────────────╯  ╰─────────────────────────╯  ╰─────────────────────────╯   
+   ▒▒▒ Products                                                                                                                                       
+                                 ╭──────────────────────────────────────────────────────────────────────╮  ╭──────────────────────────────────────╮   
+                                 │ Revenue                                     ▀ This month  ▀ Previous │  │  Top products               View all │   
+   ▒▒▒ Customers                 │ $735,210  +18.2%                                                     │  │                                      │   
+                                 │          ▀▀▀▀▀▀▀▀                                                    │  │                                      │   
+                                 │                                                                      │  │  ▒▒▒▒▒ Linen field jacket            │   
+   INSIGHTS                      │                                                                      │  │  ▒▒▒▒▒ Outerwear             $48,210 │   
+                                 │                                                                      │  │                                      │   
+   ▒▒▒ Analytics                 │                                                                      │  │                                      │   
+                                 │                                                                 92k  │  │  ▒▒▒▒▒ Clay pour-over set            │   
+                                 │                                                                      │  │  ▒▒▒▒▒ Kitchen               $36,940 │   
+   ▒▒▒ Reports                   │                                                           81k        │  │  ▒▒▒▒▒                               │   
+                                 │                                                                      │  │                                      │   
+                                 │                                               74k                    │  │  ▒▒▒▒▒ Kente weekender               │   
+                                 │                                                                      │  │  ▒▒▒▒▒                       $29,115 │   
+                                 │                                          68k        66k              │  │  ▒▒▒▒▒ Bags                          │   
+                                 │                              61k                                     │  │                                      │   
+                                 │        58k                                                           │  │                                      │   
+                                 │                         55k                                          │  │  ▒▒▒▒▒ Shea wax candle       $21,780 │   
+                                 │                                    52k                               │  │  ▒▒▒▒▒ Home                          │   
+                                 │                   47k                                                │  │                                      │   
+                                 │  42k                                                                 │  │                                      │   
+                                 │             39k                                                      │  │  ▒▒▒▒▒ Indigo throw                  │   
+                                 │                                                                      │  │  ▒▒▒▒▒ Home                  $18,402 │   
+                                 │                                                                      │  │                                      │   
+                                 │                                                                      │  │                                      │   
+    Free plan                    │                                                                      │  │  ▒▒▒▒▒ Brass desk lamp               │   
+    2,400 of 3,000 orders        │                                                                      │  │  ▒▒▒▒▒ Lighting              $15,960 │   
+    used this month.             │                                                                      │  │  ▒▒▒▒▒                               │   
+                                 │                                                                      │  │                                      │   
+                                 │                                                                      │  │  ▒▒▒▒▒ Raffia market tote            │   
+                                 │ ▀▀▀▀▀ ▀▀▀▀▀                 ▀▀▀▀▀             ▀▀▀▀ ▀▀▀▀▀ ▀▀▀▀▀       │  │  ▒▒▒▒▒                       $12,337 │   
+   ▒▒▒▒ Efua Mensah              │  Nov   Dec  Jan   Feb   Mar  Apr   May   Jun  Jul   Aug   Sep   Oct  │  │  ▒▒▒▒▒ Bags                          │   
+   ▒▒▒▒                          │                                                                      │  │                                      │   
+   ▒▒▒▒ efua@harmattan.example   ╰──────────────────────────────────────────────────────────────────────╯  ╰──────────────────────────────────────╯

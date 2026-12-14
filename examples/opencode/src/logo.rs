@@ -34,7 +34,7 @@ pub fn Logo() -> Element {
 		Text("").spans(spans)
 	});
 
-	View().children(rows.collect::<Fragment>())
+	View().id("wordmark").children(rows.collect::<Fragment>())
 }
 
 /// One half's row as runs, merging neighbours that share a style.

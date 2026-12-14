@@ -1234,6 +1234,26 @@ fn account_s_security_page_lists_passkeys_and_where_you_re_signed_in() {
 	}
 }
 
+#[test]
+fn the_passkey_rename_action_has_a_44px_touch_target_on_phones() {
+	let mut screen = Screen::open(Route::Account, &ana_s_account(), PHONE);
+	screen
+		.tester
+		.tap(&Finder::text("Security"))
+		.expect("the Security page");
+
+	let frame = screen
+		.tester
+		.find(&Finder::role(NativeKind::Button, "Rename iCloud Keychain"))
+		.expect("the passkey rename button")
+		.frame;
+
+	assert!(
+		frame.width >= 44.0 && frame.height >= 44.0,
+		"the passkey rename target is at least 44px on each side: {frame:?}"
+	);
+}
+
 /// Sends `event` to the widget labelled or reading `name`, as a backend
 /// would, so it bubbles through what holds it, and pumps.
 fn send(screen: &mut Screen, name: &str, event: &NativeEvent) {

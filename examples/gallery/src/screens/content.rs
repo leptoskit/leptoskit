@@ -3,6 +3,11 @@
 use leptoskit::prelude::*;
 use leptoskit_native::Role;
 
+use super::components::ACTION;
+use super::components::CARD;
+use super::components::GRID;
+use super::components::StudioFrame;
+use super::components::StudioHeader;
 use crate::ScreenState;
 
 const SAMPLE_HTML: &str = r#"<h3>Release v0.4 Highlights</h3>
@@ -25,27 +30,34 @@ fn RichTextCard() -> Element {
 	.fill(Color::rgba(79, 70, 229, 255));
 
 	View()
-		.class("p-5 bg-white rounded-xl gap-4 border border-slate-200")
+		.class(CARD)
 		.child(
 			View()
-				.class("flex-row items-center gap-3")
+				.class("flex-row items-center gap-2")
 				.child(
 					Vector(ViewBox::new(0.0, 0.0, 24.0, 24.0).expect("valid view box"))
 						.path(badge_path)
 						.aria_label("Featured")
 						.class("size-7"),
 				)
-				.child(Heading(2, "Sanitized RichText").class("text-lg font-semibold")),
+				.child(
+					Heading(2, "Sanitized RichText")
+						.class("flex-1 min-w-0 text-xl font-bold text-slate-900"),
+				),
 		)
-		.child(RichText(SAMPLE_HTML).class("text-sm text-slate-700 leading-relaxed"))
+		.child(RichText(SAMPLE_HTML).class("text-[15px] text-slate-800 leading-relaxed"))
 		.child(
 			View()
-				.class("p-3 rounded-lg bg-slate-50 gap-1")
-				.child(Text("Typography scale").class("text-xs font-semibold text-slate-600"))
-				.child(Heading(2, "Heading 2 — Section").class("text-xl font-bold"))
-				.child(Heading(3, "Heading 3 — Group").class("text-base font-semibold"))
+				.class("p-4 rounded-lg bg-indigo-50 gap-3")
+				.child(Text("Typography scale").class("text-sm font-semibold text-indigo-800"))
 				.child(
-					Heading(4, "Heading 4 — Detail").class("text-sm font-medium text-slate-600"),
+					Heading(2, "Heading 2 — Section").class("text-2xl font-bold text-indigo-950"),
+				)
+				.child(
+					Heading(3, "Heading 3 — Group").class("text-lg font-semibold text-indigo-900"),
+				)
+				.child(
+					Heading(4, "Heading 4 — Detail").class("text-sm font-medium text-slate-700"),
 				),
 		)
 }
@@ -69,26 +81,27 @@ fn CoverageTableCard(state: &ScreenState) -> Element {
 	];
 
 	let mut table = View()
+		.id("gallery-coverage")
 		.role(Role::Table)
 		.class("w-full border border-slate-200 rounded-lg overflow-hidden")
 		.child(
 			View()
 				.role(Role::Row)
-				.class("flex-row bg-slate-50 border-b border-slate-200 px-3 py-2")
+				.class("flex-row gap-2 bg-slate-800 px-2 lg:px-3 py-3")
 				.child(
 					Text("Component")
 						.role(Role::ColumnHeader)
-						.class("flex-1 text-xs font-semibold text-slate-600"),
+						.class("flex-1 min-w-0 text-xs font-semibold text-white"),
 				)
 				.child(
 					Text("Web HTML")
 						.role(Role::ColumnHeader)
-						.class("flex-1 text-xs font-semibold text-slate-600"),
+						.class("flex-1 min-w-0 text-xs font-semibold text-white"),
 				)
 				.child(
 					Text("Status")
 						.role(Role::ColumnHeader)
-						.class("w-20 text-xs font-semibold text-slate-600"),
+						.class("w-14 lg:w-20 text-xs font-semibold text-white"),
 				),
 		);
 
@@ -96,41 +109,41 @@ fn CoverageTableCard(state: &ScreenState) -> Element {
 		table = table.child(
 			View()
 				.role(Role::Row)
-				.class("flex-row border-b border-slate-100 px-3 py-2 items-center")
+				.class("flex-row gap-2 border-b border-slate-200 px-2 lg:px-3 py-3 items-center")
 				.child(
 					Text(name)
 						.role(Role::Cell)
-						.class("flex-1 text-sm font-medium text-slate-900"),
+						.class("flex-1 min-w-0 text-sm font-medium text-slate-900"),
 				)
 				.child(
 					Text(html_el)
 						.role(Role::Cell)
-						.class("flex-1 text-xs font-mono text-slate-600"),
+						.class("flex-1 min-w-0 text-xs font-mono text-slate-700"),
 				)
 				.child(
 					Text(status)
 						.role(Role::Cell)
-						.class("w-20 text-xs font-semibold text-emerald-700"),
+						.class("w-14 lg:w-20 text-xs font-bold text-emerald-800"),
 				),
 		);
 	}
 
 	View()
-		.class("p-5 bg-white rounded-xl gap-4 border border-slate-200")
-		.child(Heading(2, "Component Coverage Matrix").class("text-lg font-semibold"))
+		.class(CARD)
+		.child(Heading(2, "Component coverage").class("text-xl font-bold text-slate-900"))
 		.child(table)
 		.child(
 			View()
-				.class("flex-row flex-wrap items-center justify-between gap-2 pt-2")
+				.class(
+					"flex-row flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 rounded-lg",
+				)
 				.child(
 					Text(format!("Interactive clicks recorded: {}", state.count()))
-						.class("text-xs text-slate-600"),
+						.class("text-sm font-medium text-slate-700"),
 				)
 				.child(
 					Button("Test interaction")
-						.class(
-							"px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold",
-						)
+						.class(ACTION)
 						.on_press(state.adjust_count(1)),
 				),
 		)
@@ -140,29 +153,19 @@ fn CoverageTableCard(state: &ScreenState) -> Element {
 /// graphics, and structured tabular data.
 #[component]
 pub fn Screen(state: &ScreenState) -> Element {
-	ScrollView()
-		.class("w-full h-full bg-slate-100 text-slate-900")
-		.child(
-			View()
-				.class("px-6 pb-3 bg-white pt-safe-offset-4 gap-1 border-b border-slate-200")
-				.child(
-					Text("04 / RICH CONTENT & DATA").class("text-xs font-semibold text-indigo-600"),
-				)
-				.child(
-					Heading(1, "RichText, Vectors & Tables")
-						.class("text-2xl font-bold text-slate-900"),
-				)
-				.child(
-					Text(
-						"Sanitized HTML fragments, crisp vector paths, and accessible tabular views.",
-					)
-					.class("text-sm text-slate-600"),
-				),
-		)
-		.child(
-			View()
-				.class("p-6 gap-5 pb-safe-offset-4 grid grid-cols-1 lg:grid-cols-2")
-				.child(RichTextCard())
-				.child(CoverageTableCard(state)),
-		)
+	StudioFrame(
+		ScrollView()
+			.class("w-full h-full")
+			.child(StudioHeader(
+				"04 / RICH CONTENT & DATA",
+				"RichText, vectors & tables",
+				"Compare a formatted release note with its component coverage.",
+			))
+			.child(
+				View()
+					.class(GRID)
+					.child(RichTextCard())
+					.child(CoverageTableCard(state)),
+			),
+	)
 }

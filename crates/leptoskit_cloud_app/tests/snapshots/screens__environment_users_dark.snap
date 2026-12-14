@@ -2,38 +2,38 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"ana"                                        #f4efe8 on #1d1726 15.26
-"/"                                          #c9c0d0 on #1d1726  9.92
-"notes"                                      #f4efe8 on #1d1726 15.26
-"production"                                 #16111f on #ff5a73  6.14
-"Hobby"                                      #c9c0d0 on #1d1726  9.92
-"A"                                          #f4efe8 on #251e30 14.05
-"ana"                                        #f4efe8 on #1d1726 15.26
-"Filter projects"                            #c9c0d0 on #1d1726  9.92
-"/"                                          #9d93a8 on #1d1726  5.96
-"Projects"                                   #c9c0d0 on #1d1726  9.92
-"PROJECTS"                                   #9d93a8 on #1d1726  5.96
-"N"                                          #f4efe8 on #251e30 14.05
-"notes"                                      #f4efe8 on #251e30 14.05
-"B"                                          #c9c0d0 on #251e30  9.13
-"Blog"                                       #c9c0d0 on #1d1726  9.92
-"New project"                                #c9c0d0 on #1d1726  9.92
-"Billing"                                    #c9c0d0 on #1d1726  9.92
-"Organisation"                               #c9c0d0 on #1d1726  9.92
-"notes"                                      #f4efe8 on #16111f 16.19
-"ana/notes overview"                         #5ef2c2 on #16111f 13.19
-"production"                                 #16111f on #ff5a73  6.14
-"staging"                                    #ff5a73 on #16111f  6.14
-"pr-81"                                      #c9c0d0 on #251e30  9.13
-"pr-80"                                      #c9c0d0 on #251e30  9.13
-"Overview"                                   #c9c0d0 on #16111f 10.52
-"Users"                                      #f4efe8 on #251e30 14.05
-"Organisations"                              #c9c0d0 on #16111f 10.52
-"Users"                                      #f4efe8 on #1d1726 15.26
-"Accounts"                                   #f4efe8 on #1d1726 15.26
-"The newest accounts first, 50 at a time."   #c9c0d0 on #1d1726  9.92
-"bo@example.com"                             #f4efe8 on #1d1726 15.26
-"Made 21 November 2026"                      #c9c0d0 on #1d1726  9.92
-"cy@example.com"                             #f4efe8 on #1d1726 15.26
-"Disabled"                                   #c9c0d0 on #1d1726  9.92
-"Made 20 November 2026"                      #c9c0d0 on #1d1726  9.92
+"ana"                                        #f3ebdf on #241e2b 13.71
+"/"                                          #b9adbd on #241e2b  7.54
+"notes"                                      #f3ebdf on #241e2b 13.71
+"production"                                 #1d1722 on #f08e76  7.38
+"Hobby"                                      #c3bbb5 on #241e2b  8.56
+"A"                                          #1b1720 on #f3ebdf 14.92
+"ana"                                        #f3ebdf on #241e2b 13.71
+"Filter projects"                            #c3bbb5 on #241e2b  8.56
+"/"                                          #b9adbd on #1b1720  8.21
+"Projects"                                   #c3bbb5 on #241e2b  8.56
+"PROJECTS"                                   #b9adbd on #241e2b  7.54
+"N"                                          #f3ebdf on #1b1720 14.92
+"notes"                                      #f3ebdf on #32283a 11.84
+"B"                                          #c3bbb5 on #1b1720  9.32
+"Blog"                                       #c3bbb5 on #241e2b  8.56
+"New project"                                #c3bbb5 on #241e2b  8.56
+"Billing"                                    #c3bbb5 on #241e2b  8.56
+"Organisation"                               #c3bbb5 on #241e2b  8.56
+"notes"                                      #f3ebdf on #1b1720 14.92
+"ana/notes overview"                         #f3ebdf on #1b1720 14.92
+"production"                                 #1b1720 on #f3ebdf 14.92
+"staging"                                    #c3bbb5 on #1b1720  9.32
+"pr-81"                                      #c3bbb5 on #1b1720  9.32
+"pr-80"                                      #c3bbb5 on #1b1720  9.32
+"Overview"                                   #c3bbb5 on #1b1720  9.32
+"Users"                                      #f3ebdf on #32283a 11.84
+"Organisations"                              #c3bbb5 on #1b1720  9.32
+"Users"                                      #f3ebdf on #241e2b 13.71
+"Accounts"                                   #f3ebdf on #241e2b 13.71
+"The newest accounts first, 50 at a time."   #c3bbb5 on #241e2b  8.56
+"bo@example.com"                             #f3ebdf on #241e2b 13.71
+"Made 21 November 2026"                      #c3bbb5 on #241e2b  8.56
+"cy@example.com"                             #f3ebdf on #241e2b 13.71
+"Disabled"                                   #c3bbb5 on #241e2b  8.56
+"Made 20 November 2026"                      #c3bbb5 on #241e2b  8.56

@@ -17,5 +17,7 @@ pub fn Page(route: &About) -> Element {
 		_ => "About Field",
 	};
 
-	Text(greeting).class("p-6")
+	View()
+		.class(crate::routes::layout::PAGE)
+		.child(Heading(1, greeting).class(crate::routes::layout::TITLE))
 }

@@ -51,15 +51,14 @@ pub fn language_in_query(query: &str) -> Option<String> {
 		.map(str::to_owned)
 }
 
-/// Mounts the postcard when the browser loads the Wasm module, at the size
-/// it is laid out for, in the language the page's query string names (such
-/// as `?lang=ar`) or else the browser's own. `leptoskit dev` builds it with
-/// the `csr` feature and serves it from `web/index.html`.
+/// Mounts the postcard when the browser loads the Wasm module, in the
+/// language named by the query string (such as `?lang=ar`) or the browser's
+/// own. `leptoskit dev` builds it with the `csr` feature and serves it from
+/// `web/index.html`.
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
 	use leptoskit::prelude::*;
-	use leptoskit::yoga::Dimension;
 
 	let named = web_sys::window()
 		.and_then(|window| window.location().search().ok())
@@ -74,10 +73,7 @@ pub fn start() {
 	let app = PostcardApp::new(&preferred);
 	leptoskit::web::mount_element_to_body(move || {
 		View()
-			.with_style(|style| {
-				style.width = Dimension::Points(VIEWPORT.0);
-				style.height = Dimension::Points(VIEWPORT.1);
-			})
+			.class("w-full max-w-[1000px] mx-auto")
 			.child(app.render())
 	})
 	.forget();

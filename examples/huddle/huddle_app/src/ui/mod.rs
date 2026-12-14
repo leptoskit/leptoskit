@@ -18,6 +18,13 @@ use crate::Shell;
 use crate::huddle::Huddle;
 use crate::huddle::Tab;
 
+const ACTION: &str = "min-h-11 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 \
+	 px-4 py-2 text-white font-semibold";
+const BUTTON: &str =
+	"min-h-11 rounded-lg bg-slate-700 hover:bg-slate-600 px-3 py-2 text-sm font-semibold";
+const INPUT: &str = "min-w-0 min-h-11 rounded-lg border border-slate-500 \
+	 focus-visible:border-indigo-300 bg-slate-800 px-3 py-2 text-base";
+
 /// A small round badge with someone's initials.
 #[component]
 pub fn Avatar(name: &str) -> Element {
@@ -29,7 +36,7 @@ pub fn Avatar(name: &str) -> Element {
 		.collect();
 
 	View()
-		.class("w-8 h-8 rounded-[16px] bg-indigo-500 items-center justify-center")
+		.class("w-8 h-8 rounded-full bg-indigo-600 items-center justify-center")
 		.accessibility_label(name.to_owned())
 		.child(Text(initials).class("text-xs font-semibold text-white"))
 }
@@ -46,24 +53,28 @@ pub fn Screen(shell: &Shell, huddle: &Huddle) -> Element {
 		Tab::Activity => activity::Panel::builder().huddle(&huddle).build(),
 	};
 
-	View()
-		.class("min-h-screen bg-slate-950 text-white")
-		.child(TopBar(&shell, &huddle))
-		.children(
-			huddle
-				.show_inbox
-				.get()
-				.then(|| bell::Panel::builder().huddle(&huddle).build()),
-		)
+	ScrollView()
+		.class("h-screen bg-slate-950 text-base text-white")
 		.child(
 			View()
-				.class("flex-1 flex-col lg:flex-row")
-				.child(sidebar::Panel::builder().huddle(&huddle).build())
+				.class("w-full max-w-[1440px] min-h-screen lg:h-screen self-center")
+				.child(TopBar(&shell, &huddle))
+				.children(
+					huddle
+						.show_inbox
+						.get()
+						.then(|| bell::Panel::builder().huddle(&huddle).build()),
+				)
 				.child(
 					View()
-						.class("flex-1 min-w-0 p-4 gap-3")
-						.child(ChannelHeader(&huddle))
-						.child(body),
+						.class("grow lg:flex-1 lg:flex-row")
+						.child(sidebar::Panel::builder().huddle(&huddle).build())
+						.child(
+							View()
+								.class("grow lg:flex-1 min-w-0 p-3 sm:p-5 xl:p-6 gap-4")
+								.child(ChannelHeader(&huddle))
+								.child(body),
+						),
 				),
 		)
 }
@@ -94,11 +105,14 @@ fn TopBar(shell: &Shell, huddle: &Huddle) -> Element {
 	let sign_in = shell.sign_in;
 
 	View()
-		.class("flex-row items-center gap-3 px-4 py-3 bg-slate-900")
-		.child(Text("Huddle").class("text-xl font-bold"))
+		.class(
+			"flex-row flex-wrap items-center gap-2 sm:gap-3 px-3 sm:px-5 py-3 \
+			 bg-slate-900 border-b border-slate-700",
+		)
+		.child(Text("Huddle").class("text-xl font-bold tracking-tight text-indigo-300"))
 		.child(
 			View()
-				.class("flex-row items-center gap-1 flex-1")
+				.class("flex-row flex-wrap items-center gap-1 grow max-w-full")
 				.accessibility_label(format!("{count} here now"))
 				.children(
 					here.iter()
@@ -108,7 +122,7 @@ fn TopBar(shell: &Shell, huddle: &Huddle) -> Element {
 		)
 		.child(
 			Button(bell)
-				.class("rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold")
+				.class(BUTTON)
 				.accessibility_label(if unread == 0 {
 					"Notices, none unread".to_owned()
 				} else {
@@ -118,11 +132,15 @@ fn TopBar(shell: &Shell, huddle: &Huddle) -> Element {
 				.test_id("bell")
 				.on_press(move || huddle.show_inbox.update(|open| *open = !*open)),
 		)
-		.child(Text(me).class("text-sm text-slate-300"))
 		.child(
-			Button("Sign out")
-				.class("rounded-lg bg-slate-700 px-3 py-2 text-sm font-semibold")
-				.on_press(move || sign_in.sign_out()),
+			View()
+				.class("flex-row max-w-full items-center gap-2")
+				.child(Text(me).class("shrink text-sm text-slate-300"))
+				.child(
+					Button("Sign out")
+						.class(BUTTON)
+						.on_press(move || sign_in.sign_out()),
+				),
 		)
 }
 
@@ -138,10 +156,11 @@ fn ChannelHeader(huddle: &Huddle) -> Element {
 	let tab = huddle.tab.get();
 	let tab_button = move |label: &'static str, which: Tab| {
 		Button(label)
+			.class("min-h-11 max-sm:flex-1 rounded-lg px-3 py-2 text-sm font-semibold")
 			.class(if tab == which {
-				"rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold"
+				"bg-indigo-600"
 			} else {
-				"rounded-lg bg-slate-800 px-3 py-2 text-sm font-semibold"
+				"bg-slate-800 hover:bg-slate-700"
 			})
 			.aria_pressed(tab == which)
 			.on_press(move || huddle.tab.set(which))
@@ -152,28 +171,39 @@ fn ChannelHeader(huddle: &Huddle) -> Element {
 		.class("gap-2")
 		.child(
 			View()
-				.class("flex-row items-center gap-3 flex-wrap")
-				.child(Text(format!("#{}", channel.name)).class("text-2xl font-bold"))
-				.children(
-					channel.private.then(|| {
-						Text("Private").class("text-xs rounded-lg bg-slate-700 px-2 py-0.5")
-					}),
+				.class("gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between")
+				.child(
+					View()
+						.class("flex-row flex-wrap items-center gap-2 max-w-full")
+						.child(
+							Heading(1, format!("#{}", channel.name))
+								.class("max-w-full text-2xl sm:text-3xl tracking-tight font-bold"),
+						)
+						.children(channel.private.then(|| {
+							Text("Private").class("text-xs rounded-lg bg-slate-700 px-2 py-0.5")
+						})),
 				)
-				.child(View().class("flex-1"))
-				.child(tab_button("Chat", Tab::Chat))
-				.child(tab_button("Board", Tab::Board))
-				.child(tab_button("Activity", Tab::Activity)),
+				.child(
+					View()
+						.class("flex-row gap-1")
+						.child(tab_button("Chat", Tab::Chat))
+						.child(tab_button("Board", Tab::Board))
+						.child(tab_button("Activity", Tab::Activity)),
+				),
 		)
 		.child(
 			View()
-				.class("flex-row items-center gap-2 flex-wrap")
+				.class("gap-2 items-start sm:flex-row sm:items-center")
 				.child(
 					Button(if summarizing {
 						"Summarizing…"
 					} else {
 						"Summarize this channel"
 					})
-					.class("rounded-lg bg-slate-800 px-3 py-2 text-sm")
+					.class(
+						"min-h-11 rounded-lg px-3 py-2 text-sm font-medium text-indigo-200 \
+						 bg-slate-900 hover:bg-slate-800",
+					)
 					.enabled(!summarizing)
 					.aria_busy(summarizing)
 					.on_press(move || {
@@ -184,7 +214,7 @@ fn ChannelHeader(huddle: &Huddle) -> Element {
 				)
 				.children(channel.summary.map(|summary| {
 					Text(summary)
-						.class("flex-1 text-sm text-slate-300")
+						.class("sm:flex-1 text-sm leading-normal text-slate-300")
 						.accessibility_label("Pinned summary")
 				})),
 		)

@@ -315,7 +315,7 @@ fn persona_card(shell: &Shell, front: Front, door: &Door, persona: Persona) -> E
 				)
 				.child(
 					Text(text)
-						.class("flex-1 text-[13.5px] leading-normal text-[var(--admin-ink-2)]"),
+						.class("min-w-0 flex-1 text-sm leading-normal text-[var(--admin-ink-2)]"),
 				)
 		})
 		.collect::<Vec<_>>();
@@ -339,8 +339,8 @@ fn persona_card(shell: &Shell, front: Front, door: &Door, persona: Persona) -> E
 
 	View()
 		.class(
-			"flex-col gap-3.5 rounded-xl border border-[var(--admin-line)] \
-			       bg-[var(--admin-surface)] p-5",
+			"min-w-0 flex-col gap-3.5 rounded-xl border border-[var(--admin-line-strong)] \
+			       bg-[var(--admin-surface)] p-4 md:p-6",
 		)
 		.role(Role::Article)
 		.aria_labelled_by([heading_id.clone()])
@@ -378,7 +378,7 @@ fn persona_card(shell: &Shell, front: Front, door: &Door, persona: Persona) -> E
 		.child(Text(blurb).class(chrome::SECONDARY))
 		.child(
 			View()
-				.class("flex-col gap-1")
+				.class("flex-col gap-1 border-t border-[var(--admin-line)] pt-3")
 				.role(Role::List)
 				.aria_label(format!("What {name} can do"))
 				.children(Fragment::new().with(items)),
@@ -429,7 +429,7 @@ fn route(door: &Door, front: Front) -> Element {
 				.child(
 					Heading(2, "How sign-in travels")
 						.id("route-title")
-						.class("text-[13px] font-semibold text-[var(--admin-ink-2)]"),
+						.class("text-lg font-semibold text-[var(--admin-ink)]"),
 				)
 				.child(
 					Button("")
@@ -440,7 +440,7 @@ fn route(door: &Door, front: Front) -> Element {
 						.class(
 							"flex-row items-center gap-1.5 rounded-full border border-[var(--admin-mint)]/50 \
 							       bg-[var(--admin-mint-wash)] py-0.5 pl-1.5 pr-2.5 text-xs font-semibold \
-							       text-[var(--admin-mint-text)] cursor-pointer min-h-[28px]",
+							       text-[var(--admin-mint-text)] cursor-pointer min-h-[36px]",
 						)
 						.child(
 							View()
@@ -527,7 +527,10 @@ fn body(shell: &Shell, door: &Door, front: Front) -> Element {
 		.id("main")
 		.role(Role::Main)
 		.tab_index(-1)
-		.class(format!("{} flex-col gap-8 py-8 md:py-10", chrome::COLUMN))
+		.class(format!(
+			"{} flex-col gap-5 py-6 md:gap-7 md:py-8",
+			chrome::COLUMN
+		))
 		.children(notices(door, front))
 		.child(
 			View()
@@ -549,7 +552,7 @@ fn body(shell: &Shell, door: &Door, front: Front) -> Element {
 						.id("front-title")
 						.tab_index(-1)
 						.class(
-							"max-w-[620px] text-3xl font-bold leading-[1.1] tracking-tight md:text-5xl \
+							"max-w-[700px] text-3xl font-bold leading-[1.1] tracking-tight md:text-5xl \
 							       text-[var(--admin-ink)]",
 						),
 				)
@@ -566,7 +569,7 @@ fn body(shell: &Shell, door: &Door, front: Front) -> Element {
 		)
 		.child(
 			View()
-				.class("grid grid-cols-1 gap-4 md:grid-cols-2")
+				.class("grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-6")
 				.role(Role::Group)
 				.aria_label("Choose who to be")
 				.child(persona_card(shell, front, door, Persona::Ada))
@@ -591,10 +594,7 @@ pub(crate) fn page(shell: &Shell, door: &Door, front: Front) -> Element {
 				query_value(&door.return_to)
 			))
 			.test_id("app-bar-sign-in")
-			.class(
-				"min-h-[44px] flex-row items-center px-2 text-sm font-semibold \
-			       text-[var(--admin-ink-2)] cursor-pointer",
-			)
+			.class(chrome::BUTTON_SECONDARY)
 			.child(Text("Sign in")),
 	];
 

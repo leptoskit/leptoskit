@@ -12,5 +12,8 @@ pub struct Map {
 /// The second tab.
 #[component]
 pub fn Page() -> Element {
-	Text("Map").class("p-6 text-3xl font-bold")
+	View()
+		.class(crate::routes::layout::PAGE)
+		.child(Heading(1, "Map").class(crate::routes::layout::TITLE))
+		.child(Text("No locations to display.").class("text-slate-600 dark:text-slate-300"))
 }

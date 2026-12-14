@@ -32,10 +32,10 @@ pub fn Panel(huddle: &Huddle) -> Element {
 		.child(
 			View()
 				.class("flex-row items-center gap-2")
-				.child(Text("Notices").class("flex-1 text-sm font-semibold"))
+				.child(Heading(2, "Notices").class("flex-1 text-lg font-semibold"))
 				.child(
 					Button("Mark all read")
-						.class("rounded-lg bg-slate-700 px-3 py-1 text-sm")
+						.class(super::BUTTON)
 						.on_press(move || {
 							huddle
 								.inbox
@@ -58,14 +58,10 @@ fn Row(huddle: &Huddle, notice: &InboxNotice) -> Element {
 		let retry = action.decode::<RetryTip>()?;
 		let label = action.label;
 		let id = id.clone();
-		Some(
-			Button(label)
-				.class("rounded-lg bg-indigo-500 px-3 py-1 text-sm font-semibold")
-				.on_press(move || {
-					huddle.inbox.with_value(|inbox| inbox.mark_read(id.clone()));
-					huddle.run(retry.clone());
-				}),
-		)
+		Some(Button(label).class(super::ACTION).on_press(move || {
+			huddle.inbox.with_value(|inbox| inbox.mark_read(id.clone()));
+			huddle.run(retry.clone());
+		}))
 	});
 	let weight = if notice.read {
 		"text-sm"
@@ -74,10 +70,10 @@ fn Row(huddle: &Huddle, notice: &InboxNotice) -> Element {
 	};
 
 	View()
-		.class("flex-row gap-2 items-start rounded-lg bg-slate-800 p-3")
+		.class("flex-row flex-wrap gap-2 items-start rounded-lg bg-slate-800 p-3")
 		.child(
 			View()
-				.class("flex-1 gap-0.5")
+				.class("w-full sm:flex-1 gap-1")
 				.child(Text(notice.notice.title.clone()).class(weight))
 				.children(
 					(!notice.notice.body.is_empty())
@@ -87,7 +83,7 @@ fn Row(huddle: &Huddle, notice: &InboxNotice) -> Element {
 		.children(Fragment::new().with(action))
 		.children((!notice.read).then(|| {
 			Button("Read")
-				.class("rounded-lg bg-slate-700 px-3 py-1 text-sm")
+				.class(super::BUTTON)
 				.accessibility_label(format!("Mark “{}” read", notice.notice.title))
 				.on_press(move || huddle.inbox.with_value(|inbox| inbox.mark_read(id.clone())))
 		}))

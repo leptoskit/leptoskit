@@ -54,16 +54,23 @@ pub fn build(scene: &Scene) -> NodeId {
 #[component]
 pub fn Turntable() -> Element {
 	View()
-		.class("flex-col gap-4 p-6 w-full h-full bg-stone-100")
-		.child(Text("Turntable").class("text-2xl font-bold text-stone-900"))
+		.class("flex-col gap-3 p-4 sm:p-6 w-full h-full bg-stone-950")
+		.child(
+			View()
+				.class("flex-row flex-wrap items-center justify-between gap-2")
+				.child(
+					Heading(1, "Turntable").class("text-2xl sm:text-3xl font-bold text-stone-50"),
+				)
+				.child(Text("spin  ·  4 s loop").class("font-mono text-sm text-amber-300")),
+		)
 		.child(
 			Scene3d(SCENE)
 				.aria_label("A character swaying as it turns on a stand")
-				.class("w-full flex-1 rounded-2xl bg-stone-200"),
+				.class("w-full flex-1 min-h-0 rounded-xl bg-stone-200"),
 		)
 		.child(
-			Text("The host animates the character; this screen never re-renders to move it.")
-				.class("text-sm text-stone-600"),
+			Text("The host plays the animation on its display clock. The screen renders once.")
+				.class("text-sm leading-5 text-stone-300"),
 		)
 }
 

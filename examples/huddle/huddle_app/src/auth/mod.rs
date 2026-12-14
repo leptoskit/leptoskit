@@ -19,17 +19,22 @@ pub fn Screen(sign_in: SignIn) -> Element {
 		.class("min-h-screen bg-slate-950 text-white")
 		.child(
 			View()
-				.class("items-center gap-6 p-6")
+				.class("items-center gap-5 px-4 py-6 sm:gap-6 sm:py-12")
 				.child(
 					View()
-						.class("items-center gap-1 pt-8")
-						.child(Text("Huddle").class("text-3xl font-bold"))
+						.class("w-full max-w-[420px] items-center gap-2")
+						.child(
+							Text("Huddle").class(
+								"text-3xl sm:text-4xl font-bold tracking-tight text-indigo-300",
+							),
+						)
 						.child(
 							Text("A team chat and task board, live on every device.")
-								.class("text-sm text-slate-300"),
+								.class("text-center text-base leading-normal text-slate-300"),
 						),
 				)
-				.child(sign_in.screen())
+				// The generated form normally occupies the whole viewport.
+				.child(sign_in.screen().class("w-full max-w-[420px] min-h-0! p-0!"))
 				.children(dev_sign_in()),
 		)
 }
@@ -42,6 +47,7 @@ pub fn Screen(sign_in: SignIn) -> Element {
 	reason = "the same signature as the build without the buttons"
 )]
 fn dev_sign_in() -> Option<Element> {
+	let shortcut = "min-h-11 rounded-lg bg-slate-800 hover:bg-slate-700 px-4 py-2 font-semibold";
 	let client = leptoskit::query::use_query_client();
 	let as_teammate = move |email: &'static str| {
 		let client = client.clone();
@@ -70,32 +76,32 @@ fn dev_sign_in() -> Option<Element> {
 
 	Some(
 		View()
-			.class("items-center gap-2 p-4 rounded-xl bg-slate-900 w-full max-w-[420px]")
+			.class("items-center gap-3 pt-4 border-t border-slate-700 w-full max-w-[420px]")
 			.child(Text("Development").class("text-sm font-semibold"))
 			.child(
 				Text(
 					"Sign in as a teammate without a code. Open a second window to be two people.",
 				)
-				.class("text-xs text-slate-400 text-center"),
+				.class("text-sm leading-normal text-slate-300 text-center"),
 			)
 			.child(
 				View()
 					.class("flex-row flex-wrap gap-2 justify-center")
 					.child(
 						Button("Ada")
-							.class("rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold")
+							.class(shortcut)
 							.test_id("dev-ada")
 							.on_press(as_teammate("ada@huddle.dev")),
 					)
 					.child(
 						Button("Grace")
-							.class("rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold")
+							.class(shortcut)
 							.test_id("dev-grace")
 							.on_press(as_teammate("grace.hopper@huddle.dev")),
 					)
 					.child(
 						Button("Lin")
-							.class("rounded-lg bg-indigo-500 px-3 py-2 text-sm font-semibold")
+							.class(shortcut)
 							.test_id("dev-lin")
 							.on_press(as_teammate("lin@huddle.dev")),
 					),

@@ -9,9 +9,11 @@ use crate::routes::Navigation;
 pub fn Page(navigation: &Navigation) -> Element {
 	let settings = navigation
 		.link(crate::routes::Route::Settings, "Open settings")
-		.child(Text("Settings"));
+		.class(crate::routes::layout::ROW)
+		.child(Text("Settings"))
+		.child(Text("›").aria_hidden(true).class("text-xl"));
 	View()
-		.class("gap-4 p-6")
-		.child(Text("You").class("text-3xl font-bold"))
+		.class(crate::routes::layout::PAGE)
+		.child(Heading(1, "You").class(crate::routes::layout::TITLE))
 		.child(settings)
 }

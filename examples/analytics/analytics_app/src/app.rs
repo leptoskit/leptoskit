@@ -88,7 +88,12 @@ pub fn dashboard_view(state: DashboardState) -> HtmlNode {
 		counts_view(&summary)
 	} else if let Some(error) = state.summary.error() {
 		html::section()
-			.child(html::p().class("problem").text(error.to_string()))
+			.child(
+				html::p()
+					.class("problem")
+					.attr("role", "alert")
+					.text(error.to_string()),
+			)
 			.into()
 	} else {
 		html::section().child(html::p().text("Counting…")).into()
@@ -98,9 +103,9 @@ pub fn dashboard_view(state: DashboardState) -> HtmlNode {
 		.child(html::p().class("kicker").text("Analytics service"))
 		.child(html::h1().text("Events, counted somewhere else."))
 		.child(html::p().text(
-			"This page rendered on the app's server. The counts below come from the \
-			 analytics service, a separate process with its own database. The buttons \
-			 send it events, and the counts update as they arrive.",
+			"Try Buy or Share to send a test event. The app server rendered this page. \
+			 A separate analytics service counts events in its own database and sends \
+			 live updates.",
 		))
 		.child(
 			html::div()
@@ -112,12 +117,12 @@ pub fn dashboard_view(state: DashboardState) -> HtmlNode {
 					Button("Share").on_press(move || send("clicked_share")),
 				)),
 		)
-		.child_opt(
-			state
-				.problem
-				.get()
-				.map(|problem| html::p().class("problem").text(problem)),
-		)
+		.child_opt(state.problem.get().map(|problem| {
+			html::p()
+				.class("problem")
+				.attr("role", "alert")
+				.text(problem)
+		}))
 		.child(summary_section)
 		.into()
 }
@@ -132,9 +137,12 @@ fn counts_view(summary: &EventSummary) -> HtmlNode {
 	});
 
 	html::section()
+		.child(html::h2().text(format!("Last {DAYS} days")))
 		.child(
 			html::div()
 				.class("totals")
+				.attr("aria-live", "polite")
+				.attr("aria-atomic", "true")
 				.child(
 					html::p()
 						.text("Events: ")
@@ -157,6 +165,11 @@ fn counts_view(summary: &EventSummary) -> HtmlNode {
 				)
 				.child(html::tbody().children(rows)),
 		)
+		.child_opt(summary.events.is_empty().then(|| {
+			html::p()
+				.class("empty")
+				.text("No events yet. Try Buy or Share above.")
+		}))
 		.into()
 }
 

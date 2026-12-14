@@ -17,11 +17,16 @@ pub fn Page(navigation: &Navigation) -> Element {
 				},
 				format!("Open note {note}"),
 			)
-			.class("p-4")
+			.class(crate::routes::layout::ROW)
 			.child(Text(format!("Note {note}")))
+			.child(Text("›").aria_hidden(true).class("text-xl"))
 	});
 	View()
-		.class("gap-2 p-6")
-		.child(Text("Notes").class("text-3xl font-bold"))
-		.children(notes.into_iter().collect::<Fragment>())
+		.class(crate::routes::layout::PAGE)
+		.child(Heading(1, "Notes").class(crate::routes::layout::TITLE))
+		.child(
+			View()
+				.class("gap-3 sm:grid sm:grid-cols-3")
+				.children(notes.into_iter().collect::<Fragment>()),
+		)
 }

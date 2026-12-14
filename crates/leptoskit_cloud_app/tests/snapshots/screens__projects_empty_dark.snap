@@ -1,26 +1,25 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 568
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"ana"                                        #f4efe8 on #1d1726 15.26
-"Hobby"                                      #c9c0d0 on #1d1726  9.92
-"A"                                          #f4efe8 on #251e30 14.05
-"ana"                                        #f4efe8 on #1d1726 15.26
-"Filter projects"                            #c9c0d0 on #1d1726  9.92
-"/"                                          #9d93a8 on #1d1726  5.96
-"Projects"                                   #f4efe8 on #251e30 14.05
-"New project"                                #c9c0d0 on #1d1726  9.92
-"Billing"                                    #c9c0d0 on #1d1726  9.92
-"Organisation"                               #c9c0d0 on #1d1726  9.92
-"Ship your first app"                        #f4efe8 on #221b2c 14.56
-"Three ways in. Each ends the same way: a"   #c9c0d0 on #221b2c  9.46
-"From your terminal"                         #f4efe8 on #221b2c 14.56
-"For an app you already have."               #c9c0d0 on #221b2c  9.46
-"→"                                          #c9c0d0 on #221b2c  9.46
-"A starter, in one press"                    #f4efe8 on #221b2c 14.56
-"No code yet? Ship one of ours and change"   #c9c0d0 on #221b2c  9.46
-"→"                                          #c9c0d0 on #221b2c  9.46
-"From GitHub"                                #f4efe8 on #221b2c 14.56
-"Ship a repository you already have on Gi"   #c9c0d0 on #221b2c  9.46
-"→"                                          #c9c0d0 on #221b2c  9.46
+"ana"                                        #f3ebdf on #241e2b 13.71
+"Hobby"                                      #c3bbb5 on #241e2b  8.56
+"A"                                          #1b1720 on #f3ebdf 14.92
+"ana"                                        #f3ebdf on #241e2b 13.71
+"Filter projects"                            #c3bbb5 on #241e2b  8.56
+"/"                                          #b9adbd on #1b1720  8.21
+"Projects"                                   #f3ebdf on #32283a 11.84
+"New project"                                #c3bbb5 on #241e2b  8.56
+"Billing"                                    #c3bbb5 on #241e2b  8.56
+"Organisation"                               #c3bbb5 on #241e2b  8.56
+"Ship your first app"                        #f3ebdf on #241e2b 13.71
+"Three ways in. Each ends the same way: a"   #c3bbb5 on #241e2b  8.56
+"From your terminal"                         #f3ebdf on #241e2b 13.71
+"For an app you already have."               #c3bbb5 on #241e2b  8.56
+"→"                                          #c3bbb5 on #241e2b  8.56
+"A starter, in one press"                    #f3ebdf on #241e2b 13.71
+"No code yet? Ship one of ours and change"   #c3bbb5 on #241e2b  8.56
+"→"                                          #c3bbb5 on #241e2b  8.56
+"From GitHub"                                #f3ebdf on #241e2b 13.71
+"Ship a repository you already have on Gi"   #c3bbb5 on #241e2b  8.56
+"→"                                          #c3bbb5 on #241e2b  8.56

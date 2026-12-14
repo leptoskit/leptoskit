@@ -242,7 +242,19 @@ pub mod ui {
 	#[component]
 	pub fn AiSettingsScreen() -> Element {
 		View()
-			.class("flex-col gap-6 p-6")
+			.class(
+				"w-full max-w-[880px] self-center flex-col gap-4 px-3 py-5 md:gap-6 md:p-8 \
+				 text-slate-900 dark:text-slate-100",
+			)
+			.child(
+				View()
+					.class("flex-col gap-1")
+					.child(
+						Text("MCP Budget")
+							.class("text-sm font-semibold text-emerald-800 dark:text-emerald-300"),
+					)
+					.child(Heading(1, "AI connections").class("text-3xl font-bold tracking-tight")),
+			)
 			.child(
 				ConnectAi::new()
 					.customize_providers(|registry| {

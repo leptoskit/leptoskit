@@ -13,20 +13,126 @@
 				height: 100%;
 				margin: 0;
 				background: #0a0a0a;
+				color-scheme: dark;
 				overflow: hidden;
 			}
 
 			body [data-lk-style] {
 				font-family: "JetBrains Mono", Menlo, ui-monospace, monospace;
 				font-size: 13.33px;
+				font-variant-ligatures: none;
 				line-height: 16px;
 			}
 
 			body input[data-lk-style] {
 				padding: 0;
 				height: 16px;
-				outline: none;
-				caret-color: #eeeeee;
+				width: 100%;
+				caret-color: #fab283;
+			}
+
+			body input::placeholder {
+				color: #a3a3a3;
+				opacity: 1;
+			}
+
+			body input:focus-visible {
+				outline: 1px solid #6b6b6b;
+				outline-offset: 5px;
+			}
+
+			#home {
+				padding-inline: 16px;
+			}
+
+			#wordmark > span {
+				white-space: pre;
+				font-size: min(13.33px, 3.85vw);
+				line-height: min(16px, 4.62vw);
+			}
+
+			#home-hints,
+			#session-footer {
+				flex-wrap: wrap;
+				gap: 8px 16px;
+			}
+
+			/* Keep the newest turn at the bottom while letting readers
+			   scroll back through the single, chronologically ordered column. */
+			#conversation {
+				flex-direction: column-reverse;
+				justify-content: flex-start;
+				overflow-y: auto;
+				overflow-wrap: anywhere;
+			}
+
+			#conversation,
+			#context {
+				scrollbar-color: #555 transparent;
+				scrollbar-width: thin;
+			}
+
+			#context {
+				overflow-y: auto;
+			}
+
+			#commands {
+				box-shadow: 0 0 0 1px #383838, 0 16px 48px #0009;
+			}
+
+			#command-list:empty::before {
+				content: "No matching commands";
+				padding-inline: 24px;
+				color: #aaa;
+			}
+
+			@media (max-width: 480px) {
+				#home-hints,
+				#session-footer {
+					flex-direction: column;
+				}
+
+				#session-footer > div {
+					justify-content: space-between;
+					flex-wrap: wrap;
+				}
+
+				/* Each command must still occupy exactly one row. */
+				#command-list > div {
+					padding-inline: 8px;
+					gap: 8px;
+				}
+
+				#command-list > div > span:first-child {
+					flex-shrink: 1;
+					overflow: hidden;
+					text-overflow: ellipsis;
+					white-space: nowrap;
+				}
+			}
+
+			@media (max-height: 300px) {
+				#home {
+					justify-content: safe center;
+					overflow-y: auto;
+				}
+
+				#home-version {
+					position: static;
+					margin-top: 16px;
+				}
+
+				#commands {
+					max-height: 100%;
+					margin-top: 0;
+					overflow-y: auto;
+				}
+			}
+
+			@media (pointer: coarse) {
+				body input[data-lk-style] {
+					font-size: 16px;
+				}
 			}
 		</style>
 	</head>

@@ -36,7 +36,7 @@ const SIGN_IN_AGAIN: &str = "/sign-in?return_to=%2Fnotes";
 
 /// A card on the page's paper.
 const CARD: &str =
-	"flex-col gap-3 rounded-xl border border-[var(--admin-line)] bg-[var(--admin-surface)] p-4";
+	"flex-col rounded-xl border border-[var(--admin-line)] bg-[var(--admin-surface)] p-4 md:p-5";
 
 /// How long a message that has nowhere else to go stays on screen.
 const TOAST_FOR: Duration = Duration::from_secs(8);
@@ -563,7 +563,7 @@ fn admin_card(welcome: &Welcome) -> Element {
 	};
 
 	View()
-		.class(format!("{CARD} gap-3.5 p-5"))
+		.class(format!("{CARD} gap-3.5"))
 		.role(Role::Region)
 		.aria_labelled_by(["admin-title"])
 		.test_id("admin-card")
@@ -829,7 +829,7 @@ fn notebook(page: &Page) -> Element {
 	};
 
 	View()
-		.class(format!("{CARD} gap-4 p-5"))
+		.class(format!("{CARD} gap-4"))
 		.role(Role::Region)
 		.aria_labelled_by(["notebook-title"])
 		.test_id("notebook")
@@ -878,7 +878,7 @@ fn notebook(page: &Page) -> Element {
 								.on_key(keys)
 								.class(format!(
 									"min-h-[120px] w-full rounded-lg bg-[var(--admin-sunken)] px-3 py-2.5 \
-									 text-[15px] leading-relaxed text-[var(--admin-ink)] {border}"
+									 text-base leading-relaxed text-[var(--admin-ink)] {border}"
 								)),
 						)
 						.child(
@@ -1008,11 +1008,11 @@ pub(crate) fn page(shell: &Shell, welcome: &Arc<Welcome>, state: &State) -> Elem
 				.id("main")
 				.role(Role::Main)
 				.tab_index(-1)
-				.class(format!("{} flex-col gap-6 py-8 md:py-10", chrome::COLUMN))
+				.class(format!("{} flex-col gap-6 py-6 md:py-10", chrome::COLUMN))
 				.child(
 					View()
 						.class(
-							"grid grid-cols-1 items-start gap-6 md:grid-cols-[minmax(0,1fr)_340px]",
+							"grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]",
 						)
 						.child(
 							View()

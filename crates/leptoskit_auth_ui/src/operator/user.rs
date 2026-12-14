@@ -416,12 +416,14 @@ impl UserState {
 		}
 
 		let asking = self.asking.get();
-		let actions = if overview.operator || asking.is_some() {
-			Vec::new()
-		} else {
-			self.actions(overview)
-		};
-		let mut body = vec![row(name.clone(), badges, details, actions)];
+		let mut body = vec![row(name.clone(), badges, details, [])];
+		if !overview.operator && asking.is_none() {
+			body.push(
+				View()
+					.class(appearance.class(Part::RowActions))
+					.children(self.actions(overview)),
+			);
+		}
 
 		if let Some(asking) = asking {
 			body.push(self.form(asking, &name, deleted));

@@ -1,49 +1,39 @@
-//! The counter, polished: a daily tap goal in the leptoskit brand palette.
+//! A daily tap goal with a tally that fills one mark per tap.
 
 use leptoskit::prelude::*;
 use leptoskit_native::Color;
-use leptoskit_yoga::Dimension;
 
 use crate::ScreenState;
-use crate::ui::Label;
 use crate::ui::alpha;
 use crate::ui::hex;
-use crate::ui::type_scale;
 
-/// The daily goal the progress bar fills toward.
+/// The daily goal the tally fills toward.
 pub const GOAL: i32 = 20;
 
-struct Palette {
-	paper: Color,
-	ink: Color,
-	muted: Color,
-	ember: Color,
-	mint: Color,
-	/// Mint dark enough for text: 5.3:1 on the card, where the bar's mint
-	/// is 2.3:1.
-	mint_text: Color,
-	card: Color,
-}
+/// One mark per tap, including an empty track when the count is reset.
+#[component]
+fn Tally(count: i32, mint: Color, track: Color) -> Element {
+	let marks = (0..GOAL).map(|index| {
+		View()
+			.class("flex-1 h-8 rounded-[4px]")
+			.background(if index < count { mint } else { track })
+	});
 
-fn palette() -> Palette {
-	let ink = hex("#16111f");
-	Palette {
-		paper: hex("#faf6f0"),
-		ink,
-		// Every word on the screen holds 4.5:1 or more: muted text at 5.6:1,
-		// white on the ember button at 5.6:1.
-		muted: alpha(ink, 0.65),
-		ember: hex("#c8243f"),
-		mint: hex("#14bf9b"),
-		mint_text: hex("#0b7a63"),
-		card: hex("#ffffff"),
-	}
+	View()
+		.class("flex-row gap-1 self-stretch")
+		.aria_hidden(true)
+		.children(marks.collect::<Fragment>())
 }
 
 /// The counter screen.
 #[component]
 pub fn Screen(state: &ScreenState) -> Element {
-	let colors = palette();
+	let ink = hex("#211932");
+	let paper = hex("#faf5ed");
+	let ember = hex("#c8243f");
+	let mint = hex("#58e3bc");
+	let white = hex("#ffffff");
+	let muted = hex("#62596c");
 	let count = state.count();
 	let progress = (count as f32 / GOAL as f32).clamp(0.0, 1.0);
 	let remaining = (GOAL - count).max(0);
@@ -55,140 +45,88 @@ pub fn Screen(state: &ScreenState) -> Element {
 		format!("{remaining} taps to go")
 	};
 
-	// The spacers center the hero on tall phones; short ones scroll instead.
-	ScrollView()
-		.class("w-full h-full")
-		.background(colors.paper)
-		.child(
-			View()
-				.class("flex-col gap-6 px-6 min-h-full pt-safe-offset-4 pb-safe-offset-4")
-				.child(
-					View()
-						.class("flex-col gap-1")
-						.child(Label(
-							type_scale::EYEBROW,
-							colors.ember,
-							String::new(),
-							Fragment::new().with("LEPTOSKIT"),
-						))
-						.child(Label(
-							type_scale::LARGE_TITLE,
-							colors.ink,
-							String::new(),
-							Fragment::new().with("Daily taps"),
-						)),
-				)
-				.child(View().class("flex-1"))
-				.child(
-					View()
-						.class("flex-col gap-2 items-center py-8 px-6")
-						.background(colors.card)
-						.class("rounded-[28px]")
-						.border(1.0, alpha(colors.ink, 0.08))
-						.child(Label(
-							type_scale::EYEBROW,
-							colors.muted,
-							String::new(),
-							Fragment::new().with("TODAY"),
-						))
-						.child(
-							Text(count.to_string())
-								.class("font-bold text-[112px]")
-								.color(colors.ink),
-						)
-						.child(Label(
-							type_scale::BODY,
-							colors.muted,
-							String::new(),
-							Fragment::new().with(status),
-						))
-						.child(
-							View()
-								.class("flex-col gap-2 self-stretch pt-4")
-								.child(
-									View()
-										.class("h-2")
-										.background(alpha(colors.ink, 0.07))
-										.class("rounded-[4px]")
-										.child(
-											View()
-												.background(colors.mint)
-												.class("h-full rounded-[4px]")
-												.with_style(move |style| {
-													style.width = Dimension::Percent(progress);
-												}),
-										),
-								)
-								.child(
-									View()
-										.class("flex-row justify-between items-center")
-										.child(
-											Label::builder()
-												.style(type_scale::FOOTNOTE)
-												.color(colors.muted)
-												.children(
-													Fragment::new()
-														.with(count)
-														.with(" of ")
-														.with(GOAL),
-												)
-												.build()
-												.into_view(),
-										)
-										.child(
-											Label::builder()
-												.style(type_scale::FOOTNOTE)
-												.color(colors.mint_text)
-												.children(
-													Fragment::new()
-														.with((progress * 100.0).round())
-														.with("%"),
-												)
-												.build()
-												.into_view(),
-										),
-								),
-						),
-				)
-				.child(View().class("flex-1"))
-				.child(
-					View()
-						.class("flex-row gap-3 items-center")
-						.child(
-							Button("−")
-								.accessibility_label("Remove one")
-								.class("font-medium text-[28px]")
-								.color(colors.ink)
-								.background(colors.card)
-								.border(1.0, alpha(colors.ink, 0.12))
-								.class("w-16 h-16 rounded-[32px]")
-								.on_press(state.adjust_count(-1)),
-						)
-						.child(
-							Button("Add one")
-								.class("font-semibold text-[17px]")
-								.class("text-[#ffffff]")
-								.background(colors.ember)
-								.class("flex-1 h-16 rounded-[32px]")
-								.on_press(state.adjust_count(1)),
-						),
-				)
-				.child(
-					Button("Reset")
-						.font(type_scale::BODY_STRONG.size, type_scale::BODY_STRONG.weight)
-						.color(colors.muted)
-						.background(Color::rgba(0, 0, 0, 0))
-						.class("h-11")
-						.on_press(state.reset_count()),
-				)
-				.child(
-					Label::builder()
-						.style(type_scale::CAPTION)
-						.color(colors.muted)
-						.class("text-center")
-						.children(Fragment::new().with("One leptoskit screen, on every platform"))
-						.build()
-						.into_view(),
-				),
-		)
+	// Keep the full canvas opaque on hosts with a transparent scroll viewport.
+	ScrollView().class("w-full h-full").background(paper).child(
+		View()
+			.class("flex-col gap-4 px-5 min-h-full pt-safe-offset-6 pb-safe-offset-5")
+			.background(paper)
+			.child(
+				View()
+					.class("gap-1")
+					.child(Text("LEPTOSKIT").class("text-xs font-bold").color(ember))
+					.child(Text("Daily taps").class("text-[34px] font-bold").color(ink)),
+			)
+			.child(View().class("flex-1"))
+			.child(
+				View()
+					.class("gap-3 items-center py-9 px-5 rounded-[32px]")
+					.background(ink)
+					.child(Text("TODAY").class("text-sm font-bold").color(mint))
+					.child(
+						Text(count.to_string())
+							.class("font-bold text-center")
+							.class(match count {
+								0..=99 => "text-[124px]",
+								100..=999 => "text-[96px]",
+								1_000..=99_999 => "text-[64px]",
+								_ => "text-[32px]",
+							})
+							.color(white),
+					)
+					.child(Text(status).class("text-[18px] font-medium").color(white))
+					.child(
+						View()
+							.class("gap-3 self-stretch pt-7")
+							.child(Tally(count, mint, hex("#493f59")))
+							.child(
+								View()
+									.class("flex-row justify-between items-center")
+									.child(
+										Text(format!("{count} of {GOAL}"))
+											.class("text-[15px] font-medium")
+											.color(white),
+									)
+									.child(
+										Text(format!("{:.0}%", progress * 100.0))
+											.class("text-[15px] font-bold")
+											.color(mint),
+									),
+							),
+					),
+			)
+			.child(View().class("flex-1"))
+			.child(
+				View()
+					.class("flex-row gap-3 items-center")
+					.child(
+						Button("−")
+							.accessibility_label("Remove one")
+							.class("font-medium text-[32px] w-[72px] h-[72px] rounded-[36px]")
+							.color(ink)
+							.background(white)
+							.border(1.0, alpha(ink, 0.16))
+							.on_press(state.adjust_count(-1)),
+					)
+					.child(
+						Button("Add one")
+							.class("font-bold text-[19px] flex-1 h-[72px] rounded-[36px]")
+							.color(white)
+							.background(ember)
+							.on_press(state.adjust_count(1)),
+					),
+			)
+			.child(
+				Button("Reset")
+					.class("self-center px-5 h-11 rounded-[22px] text-[15px] font-semibold")
+					.color(ink)
+					.background(white)
+					.border(1.0, alpha(ink, 0.16))
+					.on_press(state.reset_count()),
+			)
+			.child(
+				Text("One leptoskit screen, on every platform")
+					.class("text-[13px] text-center")
+					.color(muted),
+			),
+	)
 }

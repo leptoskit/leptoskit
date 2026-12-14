@@ -196,7 +196,7 @@ const PLAYS = {
 				`location.pathname === "/docs/play/field/${
 					tab === "Today" ? "" : tab.toLowerCase()
 				}" &&
-					document.querySelector("span")?.textContent === "${tab}"`;
+					document.querySelector("h1")?.textContent === "${tab}"`;
 			const back = `#${player.id} [data-lk-play-back]`;
 			await player.until(shown("Today"), "Field starting on today");
 			assert(
