@@ -22,8 +22,8 @@ native-ui = [
 schema = ["native-ui", "dep:schemars"]
 
 [dependencies]
-leptoskit_native = { workspace = true }
-leptoskit_yoga = { workspace = true }
+leptoskit_native = { workspace = true, features = ["surface"] }
+leptoskit_yoga = { workspace = true, features = ["solver"] }
 png = { workspace = true }
 thiserror = { workspace = true }
 
