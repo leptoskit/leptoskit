@@ -70,6 +70,9 @@ memory-dom = []
 split = ["dep:wasm_split_helpers"]
 # Rive canvas runtime support in the browser (never compiles the native C++ Rive runtime).
 rive = ["dep:leptoskit_rive", "leptoskit_rive/web", "leptoskit_native/rive-web"]
+# Omit runtime Tailwind parsing and CSS emission on wasm32 web builds when a
+# build-time static stylesheet (`leptoskit-tailwind.css`) serves the utilities.
+static-tailwind = ["leptoskit_native/static-tailwind"]
 
 [lints]
 workspace = true

@@ -10,10 +10,13 @@
 //! also hands the rows that left to the rows that arrived, as a recycling
 //! list does, so scrolling creates and deletes nothing.
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface", feature = "guest"))]
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface", feature = "guest"))]
 use crate::hash::FastHash;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface", feature = "guest"))]
 use crate::props::NativeKind;
 
 /// A sibling key: the hash of what [`Element::key`](crate::Element::key) was
@@ -64,6 +67,7 @@ impl Keying {
 }
 
 /// One child as matching sees it: its key and its widget kind.
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface", feature = "guest"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Slot {
 	pub key: Option<Key>,
@@ -81,6 +85,7 @@ pub(crate) struct Slot {
 /// once the scans have read a few times as many children as there are, by a
 /// map built then. In the native guest's interpreter, building that map for
 /// every scrolled frame cost a twentieth of the frame.
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface", feature = "guest"))]
 pub(crate) fn plan(previous: &[Slot], next: &[Slot], recycle: bool) -> Vec<Option<usize>> {
 	// Most rebuilds keep every child where it was.
 	if previous == next {
@@ -136,6 +141,7 @@ pub(crate) fn plan(previous: &[Slot], next: &[Slot], recycle: bool) -> Vec<Optio
 }
 
 /// Finds previous children by key for [`plan`].
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface", feature = "guest"))]
 struct Finder<'a> {
 	previous: &'a [Slot],
 	/// Where the next child is looked for first: just past the last child
@@ -148,6 +154,7 @@ struct Finder<'a> {
 	by_key: Option<HashMap<Key, usize, FastHash>>,
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface", feature = "guest"))]
 impl<'a> Finder<'a> {
 	fn new(previous: &'a [Slot]) -> Self {
 		Self {
@@ -194,6 +201,7 @@ impl<'a> Finder<'a> {
 /// Which of `order`, the previous positions of the reused children in their
 /// new order, can stay where they are: the longest run that is already
 /// increasing. Every other child moves, so a reorder moves as few as it can.
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 pub(crate) fn stable(order: &[usize]) -> Vec<bool> {
 	// Patience sorting: `tails[k]` is the index in `order` ending the best
 	// increasing run of length `k + 1` found so far.

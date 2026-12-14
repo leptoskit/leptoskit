@@ -269,6 +269,10 @@ fn write_package(
 		stylesheets.push(crate::fonts::STYLESHEET);
 	}
 
+	if pkg.join(crate::tailwind::STYLESHEET).is_file() {
+		stylesheets.push("pkg/leptoskit-tailwind.css");
+	}
+
 	if assets.join("app.css").is_file() {
 		stylesheets.push("assets/app.css");
 	}

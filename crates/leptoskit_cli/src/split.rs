@@ -156,3 +156,45 @@ pub fn lazy_files(pkg_dir: &Path) -> Result<BTreeSet<PathBuf>> {
 		.map(|stem| pkg_dir.join(format!("{stem}.wasm")))
 		.collect())
 }
+
+/// Whether any Rust source under `project_root` appears to declare `#[lazy]`
+/// or `wasm_split` split points.
+///
+/// Skipping `--emit-relocs` when a project has no split points keeps linker
+/// overhead and intermediate relocation sections out of release builds that do
+/// not code-split.
+#[must_use]
+pub fn workspace_uses_lazy(project_root: &Path) -> bool {
+	const SKIP_DIRS: &[&str] = &["target", ".git", ".leptoskit", "dist", "node_modules"];
+	const MARKERS: &[&str] = &["#[lazy", "::lazy]", "::lazy(", "lazy)", "wasm_split"];
+
+	let walker = walkdir::WalkDir::new(project_root)
+		.into_iter()
+		.filter_entry(|entry| {
+			if entry.depth() == 0 {
+				return true;
+			}
+			if entry.file_type().is_dir() {
+				return entry
+					.file_name()
+					.to_str()
+					.is_none_or(|name| !SKIP_DIRS.contains(&name));
+			}
+			true
+		});
+
+	for entry in walker.flatten() {
+		if !entry.file_type().is_file()
+			|| entry.path().extension().and_then(|ext| ext.to_str()) != Some("rs")
+		{
+			continue;
+		}
+		if let Ok(source) = std::fs::read_to_string(entry.path())
+			&& MARKERS.iter().any(|marker| source.contains(marker))
+		{
+			return true;
+		}
+	}
+
+	false
+}

@@ -106,6 +106,10 @@ function build(
 		return false;
 	}
 
+	const manifestText = Deno.readTextFileSync(manifest);
+	const staticTailwind = manifestText.includes("static-tailwind =");
+	const features = staticTailwind ? "web,static-tailwind" : "web";
+
 	run(
 		[
 			"cargo",
@@ -118,7 +122,7 @@ function build(
 			PACKAGE,
 			"--no-default-features",
 			"--features",
-			"web",
+			features,
 		],
 		{
 			cwd: repo,
@@ -144,6 +148,38 @@ function build(
 
 	for (const file of ["index.html", "screen.js"]) {
 		Deno.copyFileSync(`${GLUE_DIR}/${file}`, `${dist}/${file}`);
+	}
+
+	if (staticTailwind) {
+		const extract = new Deno.Command("cargo", {
+			args: [
+				"run",
+				"--locked",
+				"-p",
+				"leptoskit_native",
+				"--example",
+				"extract_tailwind",
+				"--",
+				`${repo}/benchmarks/native/screen/src`,
+			],
+			cwd: repo,
+			env: {
+				...Deno.env.toObject(),
+				CARGO_TARGET_DIR: targetDir,
+			},
+			stdout: "piped",
+			stderr: "inherit",
+		}).outputSync();
+		if (!extract.success) {
+			fail("failed to extract static tailwind stylesheet for screen_web");
+		}
+		Deno.writeFileSync(`${dist}/pkg/leptoskit-tailwind.css`, extract.stdout);
+		const indexPath = `${dist}/index.html`;
+		const html = Deno.readTextFileSync(indexPath).replace(
+			"</head>",
+			'\t\t<link rel="stylesheet" href="./pkg/leptoskit-tailwind.css" />\n\t</head>',
+		);
+		Deno.writeTextFileSync(indexPath, html);
 	}
 
 	return true;
@@ -426,6 +462,26 @@ function recordArtifactSizes(dist: string, metrics: Metrics): void {
 		"web screen js glue, brotli",
 		brotliCompressSync(jsBytes).byteLength,
 	);
+	const cssPath = `${dist}/pkg/leptoskit-tailwind.css`;
+	if (existsSync(cssPath)) {
+		const cssBytes = Deno.readFileSync(cssPath);
+		metric(
+			metrics,
+			"web.css.raw",
+			"bytes",
+			"bytes",
+			"web screen static tailwind css, raw",
+			cssBytes.byteLength,
+		);
+		metric(
+			metrics,
+			"web.css.brotli",
+			"bytes",
+			"bytes",
+			"web screen static tailwind css, brotli",
+			brotliCompressSync(cssBytes).byteLength,
+		);
+	}
 }
 
 async function main(): Promise<void> {

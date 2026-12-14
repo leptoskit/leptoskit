@@ -17,10 +17,8 @@ use super::PointerKind;
 use super::PointerPhase;
 use super::PointerRoute;
 use super::PointerSample;
+use super::TOUCH_SLOP;
 
-pub(crate) const TOUCH_SLOP: f32 = 18.0;
-pub(crate) const LONG_PRESS_MS: u64 = 500;
-pub(crate) const FLING_SPEED: f32 = 800.0;
 const MAX_TRACKS: usize = 16;
 const VELOCITY_WINDOW_MS: u64 = 100;
 

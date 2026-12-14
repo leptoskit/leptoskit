@@ -1337,3 +1337,55 @@ fn fine_grained_show_error_boundary_and_suspense_regions_isolate_updates() {
 	pending.set(None);
 	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn parse_hydration_payload_matches_serde_json_for_escapes_and_unicode() {
+	use std::collections::BTreeMap;
+
+	use leptoskit_web::dom::parse_hydration_payload;
+
+	let mut source = BTreeMap::new();
+	source.insert(0_u64, String::new());
+	source.insert(
+		1,
+		String::from(r#"{"nested":"quote \" slash \\ line\n\t\r"}"#),
+	);
+	source.insert(
+		42,
+		String::from("emoji: 🚀 café \u{0008}\u{000C} </script>"),
+	);
+	let encoded = serde_json::to_string(&source).unwrap();
+	let parsed = parse_hydration_payload(&encoded);
+	assert_eq!(parsed.len(), source.len());
+	for (k, v) in source {
+		assert_eq!(parsed.get(&k).map(String::as_str), Some(v.as_str()));
+	}
+
+	// Surrogate pair escape emitted by non-Rust encoders.
+	let surrogate = parse_hydration_payload(r#" { "7" : "hi \uD83D\uDE80" } "#);
+	assert_eq!(surrogate.get(&7).map(String::as_str), Some("hi 🚀"));
+
+	// Empty and malformed inputs fall back to empty map without panicking.
+	assert!(parse_hydration_payload("{}").is_empty());
+	assert!(parse_hydration_payload("not json").is_empty());
+	assert!(parse_hydration_payload(r#"{"bad":"key"}"#).is_empty());
+	assert!(parse_hydration_payload(r#"{"1":123}"#).is_empty());
+}
+
+#[test]
+fn shell_options_links_static_tailwind_stylesheet_when_enabled() {
+	let without = ShellOptions::new("demo")
+		.hydration_scripts()
+		.to_html_string();
+	assert!(!without.contains("leptoskit-tailwind.css"), "{without}");
+
+	let with = ShellOptions::new("demo")
+		.site_pkg_dir("assets/pkg")
+		.static_tailwind(true)
+		.hydration_scripts()
+		.to_html_string();
+	assert!(
+		with.contains(r#"<link rel="stylesheet" href="/assets/pkg/leptoskit-tailwind.css">"#),
+		"{with}"
+	);
+}

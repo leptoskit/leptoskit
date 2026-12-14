@@ -17,14 +17,22 @@
 //! leaves the tree always ends; a later sample cannot find a gesture that is
 //! still down.
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 mod engine;
 
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 pub(crate) use engine::Collected;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 pub(crate) use engine::Effect;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 pub(crate) use engine::Session;
+
+const TOUCH_SLOP: f32 = 18.0;
+const LONG_PRESS_MS: u64 = 500;
+const FLING_SPEED: f32 = 800.0;
 
 /// Which part of a gesture a callback is seeing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,7 +329,7 @@ impl Gesture {
 	pub fn tap() -> Self {
 		Self {
 			node: GestureNode::Tap {
-				slop: engine::TOUCH_SLOP,
+				slop: TOUCH_SLOP,
 				max_ms: None,
 				calls: Calls::default(),
 			},
@@ -337,8 +345,8 @@ impl Gesture {
 	pub fn long_press() -> Self {
 		Self {
 			node: GestureNode::LongPress {
-				slop: engine::TOUCH_SLOP,
-				duration_ms: engine::LONG_PRESS_MS,
+				slop: TOUCH_SLOP,
+				duration_ms: LONG_PRESS_MS,
 				calls: Calls::default(),
 			},
 		}
@@ -349,7 +357,7 @@ impl Gesture {
 	pub fn pan() -> Self {
 		Self {
 			node: GestureNode::Pan {
-				slop: engine::TOUCH_SLOP,
+				slop: TOUCH_SLOP,
 				axis: Axis::Free,
 				preempt: false,
 				calls: Calls::default(),
@@ -385,7 +393,7 @@ impl Gesture {
 	pub fn fling() -> Self {
 		Self {
 			node: GestureNode::Fling {
-				min_speed: engine::FLING_SPEED,
+				min_speed: FLING_SPEED,
 				calls: Calls::default(),
 			},
 		}

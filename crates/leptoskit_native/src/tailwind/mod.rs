@@ -246,18 +246,29 @@ fn recent_set(classes: &str) -> usize {
 
 #[cfg(any(
 	test,
-	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
 ))]
 crate::local::local! {
-	/// Raw class strings cached by release Wasm guests so repeated renders
-	/// share one `Arc` and hit `Arc::ptr_eq` without linking the Tailwind parser.
+	/// Raw class strings cached by release Wasm guests and static-Tailwind web
+	/// builds so repeated renders share one `Arc` and hit `Arc::ptr_eq` without
+	/// linking the Tailwind parser.
 	static RAW_GUEST: std::cell::RefCell<RawGuestCache> =
 		std::cell::RefCell::new(RawGuestCache::new());
 }
 
 #[cfg(any(
 	test,
-	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
 ))]
 struct RawGuestCache {
 	by_text: std::collections::HashMap<Rc<str>, Tailwind, crate::hash::FastHash>,
@@ -266,7 +277,12 @@ struct RawGuestCache {
 
 #[cfg(any(
 	test,
-	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
 ))]
 impl RawGuestCache {
 	const fn new() -> Self {
@@ -310,29 +326,113 @@ impl RawGuestCache {
 	}
 }
 
+/// Strips variant prefixes (outside `[...]`) and leading/trailing `!` markers
+/// from one Tailwind class token without running the full parser.
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
+))]
+fn strip_token_utility(token: &str) -> &str {
+	let mut bracket = false;
+	let mut tail_start = 0;
+
+	for (index, ch) in token.char_indices() {
+		match ch {
+			'[' => bracket = true,
+			']' => bracket = false,
+			':' if !bracket => tail_start = index + 1,
+			_ => {}
+		}
+	}
+
+	let utility = &token[tail_start..];
+	let utility = utility.strip_prefix('!').unwrap_or(utility);
+	utility.strip_suffix('!').unwrap_or(utility)
+}
+
 /// Whether any whitespace-separated token is an `overflow*-scroll` utility
 /// (with any variant prefix or `!` marker), without running the full parser.
 #[cfg(any(
 	test,
-	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
 ))]
 fn tokens_may_scroll(classes: &str) -> bool {
 	classes.split_whitespace().any(|token| {
-		let utility = token.rsplit_once(':').map_or(token, |(_, tail)| tail);
-		let utility = utility.strip_prefix('!').unwrap_or(utility);
-		let utility = utility.strip_suffix('!').unwrap_or(utility);
 		matches!(
-			utility,
+			strip_token_utility(token),
 			"overflow-scroll" | "overflow-x-scroll" | "overflow-y-scroll"
 		)
 	})
+}
+
+/// Layout container flags (`FLAG_ARRANGES` and `FLAG_ARRANGES_CHILDREN`)
+/// computed directly from raw class tokens without running the full parser.
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
+))]
+fn token_layout_flags(classes: &str) -> u16 {
+	let mut flags = 0_u16;
+
+	for token in classes.split_whitespace() {
+		let utility = strip_token_utility(token);
+		let arranges_children = matches!(
+			utility,
+			"flex-row"
+				| "flex-row-reverse"
+				| "flex-col" | "flex-col-reverse"
+				| "flex-wrap"
+				| "flex-wrap-reverse"
+				| "flex-nowrap"
+		) || utility.starts_with("gap-")
+			|| (utility.starts_with("justify-") && !utility.starts_with("justify-self-"))
+			|| utility.starts_with("items-")
+			|| utility.starts_with("content-")
+			|| utility.starts_with("place-items-")
+			|| utility.starts_with("grid-cols-")
+			|| utility.starts_with("grid-rows-")
+			|| utility.starts_with("auto-cols-")
+			|| utility.starts_with("auto-rows-")
+			|| utility.starts_with("grid-flow-");
+
+		if arranges_children {
+			flags |= FLAG_ARRANGES | FLAG_ARRANGES_CHILDREN;
+			break;
+		}
+
+		if matches!(utility, "flex" | "grid" | "hidden" | "truncate") {
+			flags |= FLAG_ARRANGES;
+		}
+	}
+
+	flags
 }
 
 /// First class token carrying an `active:` variant outside `[...]`, without
 /// running the full parser.
 #[cfg(any(
 	test,
-	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
 ))]
 fn find_active_token(classes: &str) -> Option<&str> {
 	classes.split_whitespace().find(|token| {
@@ -357,26 +457,76 @@ fn find_active_token(classes: &str) -> Option<&str> {
 	})
 }
 
-const FLAG_ACTIVE: u8 = 1 << 0;
-const FLAG_STARTING: u8 = 1 << 1;
-const FLAG_MAY_SCROLL: u8 = 1 << 2;
-const FLAG_VIEWPORT: u8 = 1 << 3;
-const FLAG_SAFE_AREA: u8 = 1 << 4;
-const FLAG_DARK: u8 = 1 << 5;
-const FLAG_ARRANGES: u8 = 1 << 6;
-/// Raw class string stored by a release Wasm guest without running the
-/// Tailwind parser (the native host parses and validates the wire string).
+/// Normalizes whitespace, sorts tokens lexically, and deduplicates them —
+/// matching [`Tailwind::parse`] without invoking the utility parser so static
+/// web bundles produce identical `class` attributes and `style_scope` hashes
+/// for SSR hydration.
 #[cfg(any(
 	test,
-	all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
 ))]
-const FLAG_RAW: u8 = 1 << 7;
+fn normalize_raw_classes(classes: &str) -> Box<str> {
+	let bytes = classes.as_bytes();
+	let mut already_normalized = !bytes.is_empty()
+		&& !bytes[0].is_ascii_whitespace()
+		&& !bytes[bytes.len() - 1].is_ascii_whitespace()
+		&& !bytes.windows(2).any(|w| w[0] == b' ' && w[1] == b' ')
+		&& !bytes.iter().any(|&b| b.is_ascii_whitespace() && b != b' ');
+
+	if already_normalized {
+		let mut prev: Option<&str> = None;
+		for token in classes.split(' ') {
+			if let Some(prev) = prev
+				&& prev >= token
+			{
+				already_normalized = false;
+				break;
+			}
+			prev = Some(token);
+		}
+	}
+
+	if already_normalized {
+		return classes.into();
+	}
+
+	let mut tokens = classes.split_whitespace().collect::<Vec<_>>();
+	insertion_sort_by(&mut tokens, Ord::cmp);
+	tokens.dedup();
+	tokens.join(" ").into_boxed_str()
+}
+
+const FLAG_ACTIVE: u16 = 1 << 0;
+const FLAG_STARTING: u16 = 1 << 1;
+const FLAG_MAY_SCROLL: u16 = 1 << 2;
+const FLAG_VIEWPORT: u16 = 1 << 3;
+const FLAG_SAFE_AREA: u16 = 1 << 4;
+const FLAG_DARK: u16 = 1 << 5;
+const FLAG_ARRANGES: u16 = 1 << 6;
+/// Raw class string stored without running the Tailwind parser (native release
+/// guests parse on the host; static-Tailwind web builds serve a precompiled
+/// stylesheet).
+#[cfg(any(
+	test,
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
+))]
+const FLAG_RAW: u16 = 1 << 7;
+const FLAG_ARRANGES_CHILDREN: u16 = 1 << 8;
 
 #[derive(Debug, PartialEq)]
 struct TailwindInner {
 	classes: Box<str>,
 	rules: Box<[Rule]>,
-	flags: u8,
+	flags: u16,
 }
 
 /// A validated, reusable set of platform-neutral utility declarations.
@@ -520,7 +670,7 @@ impl Tailwind {
 		tokens.dedup();
 		let classes = tokens.join(" ");
 		let mut rules = Vec::with_capacity(tokens.len());
-		let mut flags = 0u8;
+		let mut flags = 0_u16;
 
 		for token in tokens {
 			let rule = Rule::parse(token).map_err(|reason| ClassError {
@@ -558,6 +708,24 @@ impl Tailwind {
 			if rule.declarations.iter().any(|declaration| {
 				matches!(
 					declaration,
+					Declaration::FlexDirection(_)
+						| Declaration::FlexWrap(_)
+						| Declaration::Gap(..)
+						| Declaration::Justify(_)
+						| Declaration::Align(
+							AlignField::Items | AlignField::Content | AlignField::JustifyItems,
+							_
+						) | Declaration::GridTracks(..)
+						| Declaration::GridAutoTrack(..)
+						| Declaration::GridAutoFlow(_)
+				)
+			}) {
+				flags |= FLAG_ARRANGES_CHILDREN;
+			}
+
+			if rule.declarations.iter().any(|declaration| {
+				matches!(
+					declaration,
 					Declaration::Overflow(leptoskit_yoga::Overflow::Scroll)
 						| Declaration::OverflowAxis(_, leptoskit_yoga::Overflow::Scroll)
 				)
@@ -584,6 +752,33 @@ impl Tailwind {
 		all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
 	))]
 	pub(crate) fn from_guest_raw(classes: &str) -> Self {
+		Self::from_raw_inner(classes, false)
+	}
+
+	/// Stores a normalized raw class string for static-Tailwind `wasm32` web
+	/// builds without linking the runtime Tailwind parser.
+	#[cfg(any(
+		test,
+		all(
+			target_arch = "wasm32",
+			any(feature = "static-tailwind", leptoskit_static_tailwind),
+			not(feature = "guest")
+		)
+	))]
+	pub(crate) fn from_static_raw(classes: &str) -> Self {
+		Self::from_raw_inner(classes, true)
+	}
+
+	#[cfg(any(
+		test,
+		all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+		all(
+			target_arch = "wasm32",
+			any(feature = "static-tailwind", leptoskit_static_tailwind),
+			not(feature = "guest")
+		)
+	))]
+	fn from_raw_inner(classes: &str, normalize: bool) -> Self {
 		if classes.trim().is_empty() {
 			return Self::default();
 		}
@@ -592,7 +787,7 @@ impl Tailwind {
 			return cached;
 		}
 
-		let mut flags = FLAG_RAW;
+		let mut flags = FLAG_RAW | token_layout_flags(classes);
 		if tokens_may_scroll(classes) {
 			flags |= FLAG_MAY_SCROLL;
 		}
@@ -600,8 +795,34 @@ impl Tailwind {
 			flags |= FLAG_ACTIVE;
 		}
 
+		#[cfg(any(
+			test,
+			all(
+				target_arch = "wasm32",
+				any(feature = "static-tailwind", leptoskit_static_tailwind),
+				not(feature = "guest")
+			)
+		))]
+		let stored: Box<str> = if normalize {
+			normalize_raw_classes(classes)
+		} else {
+			classes.into()
+		};
+		#[cfg(not(any(
+			test,
+			all(
+				target_arch = "wasm32",
+				any(feature = "static-tailwind", leptoskit_static_tailwind),
+				not(feature = "guest")
+			)
+		)))]
+		let stored: Box<str> = {
+			let _ = normalize;
+			classes.into()
+		};
+
 		let raw = Self(Some(Arc::new(TailwindInner {
-			classes: classes.into(),
+			classes: stored,
 			rules: Box::default(),
 			flags,
 		})));
@@ -622,43 +843,12 @@ impl Tailwind {
 	/// Whether any utility arranges the element's children rather than the
 	/// element itself: a flex direction or wrap, a gap, justified content,
 	/// child or content alignment, or grid tracks and flow.
+	#[inline]
 	#[must_use]
 	pub fn arranges_children(&self) -> bool {
-		self.0.as_deref().is_some_and(|inner| {
-			#[cfg(any(
-				test,
-				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
-			))]
-			if inner.flags & FLAG_RAW != 0 {
-				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.arranges_children());
-			}
-
-			// `FLAG_ARRANGES` is a superset of every child-arranging declaration,
-			// so elements without layout-container utilities skip scanning rules.
-			if inner.flags & FLAG_ARRANGES == 0 {
-				return false;
-			}
-
-			inner
-				.rules
-				.iter()
-				.flat_map(|rule| &rule.declarations)
-				.any(|declaration| {
-					matches!(
-						declaration,
-						Declaration::FlexDirection(_)
-							| Declaration::FlexWrap(_)
-							| Declaration::Gap(..)
-							| Declaration::Justify(_)
-							| Declaration::Align(
-								AlignField::Items | AlignField::Content | AlignField::JustifyItems,
-								_
-							) | Declaration::GridTracks(..)
-							| Declaration::GridAutoTrack(..)
-							| Declaration::GridAutoFlow(_)
-					)
-				})
-		})
+		self.0
+			.as_deref()
+			.is_some_and(|inner| inner.flags & FLAG_ARRANGES_CHILDREN != 0)
 	}
 
 	/// Opaque pointer identity for per-render caching of shared class sets.
@@ -708,7 +898,12 @@ impl Tailwind {
 
 		#[cfg(any(
 			test,
-			all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+			all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+			all(
+				target_arch = "wasm32",
+				any(feature = "static-tailwind", leptoskit_static_tailwind),
+				not(feature = "guest")
+			)
 		))]
 		if inner.flags & FLAG_RAW != 0 {
 			return find_active_token(&inner.classes);
@@ -734,11 +929,20 @@ impl Tailwind {
 
 	/// Whether any rule or length depends on `StyleContext::viewport`.
 	#[inline]
+	#[cfg_attr(
+		all(target_arch = "wasm32", not(feature = "surface")),
+		allow(dead_code)
+	)]
 	pub(crate) fn uses_viewport(&self) -> bool {
 		self.0.as_deref().is_some_and(|inner| {
 			#[cfg(any(
 				test,
-				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+				all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+				all(
+					target_arch = "wasm32",
+					any(feature = "static-tailwind", leptoskit_static_tailwind),
+					not(feature = "guest")
+				)
 			))]
 			if inner.flags & FLAG_RAW != 0 {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_viewport());
@@ -749,11 +953,20 @@ impl Tailwind {
 
 	/// Whether any declaration depends on `StyleContext::safe_area`.
 	#[inline]
+	#[cfg_attr(
+		all(target_arch = "wasm32", not(feature = "surface")),
+		allow(dead_code)
+	)]
 	pub(crate) fn uses_safe_area(&self) -> bool {
 		self.0.as_deref().is_some_and(|inner| {
 			#[cfg(any(
 				test,
-				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+				all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+				all(
+					target_arch = "wasm32",
+					any(feature = "static-tailwind", leptoskit_static_tailwind),
+					not(feature = "guest")
+				)
 			))]
 			if inner.flags & FLAG_RAW != 0 {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_safe_area());
@@ -767,25 +980,27 @@ impl Tailwind {
 	/// property.
 	#[inline]
 	pub fn arranges(&self) -> bool {
-		self.0.as_deref().is_some_and(|inner| {
-			#[cfg(any(
-				test,
-				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
-			))]
-			if inner.flags & FLAG_RAW != 0 {
-				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.arranges());
-			}
-			inner.flags & FLAG_ARRANGES != 0
-		})
+		self.0
+			.as_deref()
+			.is_some_and(|inner| inner.flags & FLAG_ARRANGES != 0)
 	}
 
 	/// Whether any rule depends on `StyleContext::dark`.
 	#[inline]
+	#[cfg_attr(
+		all(target_arch = "wasm32", not(feature = "surface")),
+		allow(dead_code)
+	)]
 	pub(crate) fn uses_dark(&self) -> bool {
 		self.0.as_deref().is_some_and(|inner| {
 			#[cfg(any(
 				test,
-				all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+				all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+				all(
+					target_arch = "wasm32",
+					any(feature = "static-tailwind", leptoskit_static_tailwind),
+					not(feature = "guest")
+				)
 			))]
 			if inner.flags & FLAG_RAW != 0 {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_dark());
@@ -807,7 +1022,12 @@ impl Tailwind {
 
 		#[cfg(any(
 			test,
-			all(target_arch = "wasm32", feature = "guest", not(debug_assertions))
+			all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+			all(
+				target_arch = "wasm32",
+				any(feature = "static-tailwind", leptoskit_static_tailwind),
+				not(feature = "guest")
+			)
 		))]
 		if inner.flags & FLAG_RAW != 0 {
 			if let Ok(parsed) = Self::parse(&inner.classes) {
@@ -917,6 +1137,23 @@ impl Tailwind {
 		self.stylesheet(Some(scope))
 	}
 
+	#[cfg(all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest"),
+		not(test)
+	))]
+	#[allow(clippy::unused_self)]
+	fn stylesheet(&self, _scope: Option<&str>) -> String {
+		String::new()
+	}
+
+	#[cfg(not(all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest"),
+		not(test)
+	)))]
 	fn stylesheet(&self, scope: Option<&str>) -> String {
 		let Some(inner) = self.0.as_deref() else {
 			return String::new();
@@ -1475,6 +1712,46 @@ mod cache_tests {
 		] {
 			let parsed = Tailwind::parse(class).expect(class);
 			assert!(!parsed.arranges_children(), "expected false for `{class}`");
+		}
+	}
+
+	#[test]
+	fn static_raw_matches_parsed_flags_and_normalizes_whitespace() {
+		assert!(Tailwind::from_static_raw("").is_empty());
+		assert!(Tailwind::from_static_raw("  \t\n ").is_empty());
+
+		let samples = [
+			"flex flex-row gap-3 items-center justify-between",
+			"grid grid-cols-3 auto-rows-fr gap-x-2",
+			"flex-col flex-wrap content-center place-items-center",
+			"overflow-scroll md:overflow-y-scroll",
+			"overflow-hidden px-4 py-2 text-sm bg-red-500",
+			"flex hidden truncate rounded-lg border",
+			"active:opacity-50 dark:active:bg-slate-800 hover:bg-slate-100",
+			"  flex-row\t gap-2\n !items-start  px-4 ",
+			"md:flex-row-reverse sm:grid-flow-dense max-md:justify-end",
+		];
+
+		for sample in samples {
+			let parsed = Tailwind::parse(sample).expect(sample);
+			let raw = Tailwind::from_static_raw(sample);
+			assert_eq!(raw.classes(), parsed.classes(), "classes for `{sample}`");
+			assert_eq!(raw.arranges(), parsed.arranges(), "arranges for `{sample}`");
+			assert_eq!(
+				raw.arranges_children(),
+				parsed.arranges_children(),
+				"arranges_children for `{sample}`"
+			);
+			assert_eq!(
+				raw.may_scroll(),
+				parsed.may_scroll(),
+				"may_scroll for `{sample}`"
+			);
+			assert_eq!(
+				raw.active_class(),
+				parsed.active_class(),
+				"active_class for `{sample}`"
+			);
 		}
 	}
 }

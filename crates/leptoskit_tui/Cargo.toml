@@ -13,8 +13,8 @@ rust-version.workspace = true
 description = "The leptoskit terminal backend, for long-lived interactive apps in the cell grid."
 
 [dependencies]
-leptoskit_native = { workspace = true }
-leptoskit_yoga = { workspace = true }
+leptoskit_native = { workspace = true, features = ["surface"] }
+leptoskit_yoga = { workspace = true, features = ["solver"] }
 thiserror = { workspace = true }
 unicode-width = { workspace = true }
 

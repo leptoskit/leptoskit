@@ -63,6 +63,7 @@ pub mod splash;
 mod hash;
 mod keyed;
 pub mod layout_style;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface", feature = "guest"))]
 mod links;
 mod local;
 pub mod memo;
@@ -75,7 +76,16 @@ pub mod reveal;
 pub mod rich_text;
 pub mod shortcut;
 pub mod store;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 pub mod surface;
+#[cfg_attr(
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	),
+	allow(dead_code)
+)]
 pub mod tailwind;
 pub mod target;
 pub mod vector;
@@ -183,12 +193,15 @@ pub use reactive::ThemeScope;
 pub use reveal::Reveal;
 pub use reveal::RevealRequest;
 pub use reveal::ScrollAlign;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 pub use surface::Frame;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 pub use surface::NativeSurface;
 #[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 pub use surface::RiveEnvironment;
 #[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 pub use surface::RivePresenter;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 pub use surface::SourcePatch;
 pub use tailwind::ClassError;
 pub use tailwind::StyleContext;

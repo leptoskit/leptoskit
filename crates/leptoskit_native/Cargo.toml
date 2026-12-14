@@ -57,6 +57,12 @@ serde = [
 	"leptoskit_animation/serde",
 	"leptoskit_canvas/serde",
 ]
+# Omit runtime Tailwind parsing and CSS emission on wasm32 web builds when a
+# build-time static stylesheet (`leptoskit-tailwind.css`) serves the utilities.
+static-tailwind = []
+# Enables `NativeSurface` and the Yoga layout solver on wasm32 targets (always
+# enabled on native targets).
+surface = ["leptoskit_yoga/solver"]
 svg = ["dep:roxmltree"]
 
 [lints]

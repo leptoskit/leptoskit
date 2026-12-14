@@ -291,6 +291,33 @@ fn the_report_reuses_sizes_the_build_already_measured() {
 }
 
 #[test]
+fn the_report_counts_static_tailwind_css_in_initial_load() {
+	let scratch = Scratch::new("css_report");
+	let pkg = scratch.path.join("pkg");
+	std::fs::create_dir_all(&pkg).expect("pkg");
+	std::fs::write(pkg.join("app.js"), compressible_text()).expect("write");
+	std::fs::write(pkg.join("app_bg.wasm"), compressible_text()).expect("write");
+	std::fs::write(pkg.join("leptoskit-tailwind.css"), compressible_text()).expect("write");
+
+	let report =
+		BundleReport::measure(&scratch.path, &pkg, |_| false, &BTreeMap::new()).expect("measure");
+	let paths: Vec<&str> = report
+		.entries
+		.iter()
+		.map(|entry| entry.path.as_str())
+		.collect();
+	assert_eq!(
+		paths,
+		[
+			"pkg/app.js",
+			"pkg/app_bg.wasm",
+			"pkg/leptoskit-tailwind.css",
+		]
+	);
+	assert_eq!(report.initial().raw, report.entries[0].sizes.raw * 3);
+}
+
+#[test]
 fn smallest_compiles_release_clients_with_leptoskits_profile() {
 	let options = CargoOptions {
 		release: true,

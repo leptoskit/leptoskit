@@ -5,7 +5,6 @@
 
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use std::fmt::Write as _;
@@ -124,9 +123,120 @@ impl Drop for MountedHandle {
 /// [`leptoskit_reactive::MemorySharedContext::new_hydrate`].
 #[must_use]
 pub fn parse_hydration_payload(json: &str) -> HashMap<u64, String> {
-	serde_json::from_str::<BTreeMap<u64, String>>(json)
-		.map(|ordered| ordered.into_iter().collect())
-		.unwrap_or_default()
+	parse_hydration_payload_inner(json).unwrap_or_default()
+}
+
+fn parse_hydration_payload_inner(json: &str) -> Option<HashMap<u64, String>> {
+	let bytes = json.as_bytes();
+	let mut pos = skip_json_ws(bytes, 0);
+	if bytes.get(pos) != Some(&b'{') {
+		return None;
+	}
+	pos = skip_json_ws(bytes, pos + 1);
+	let mut map = HashMap::new();
+	if bytes.get(pos) == Some(&b'}') {
+		return (skip_json_ws(bytes, pos + 1) == bytes.len()).then_some(map);
+	}
+	loop {
+		let (key_str, next) = parse_json_string(json, pos)?;
+		let key: u64 = key_str.parse().ok()?;
+		pos = skip_json_ws(bytes, next);
+		if bytes.get(pos) != Some(&b':') {
+			return None;
+		}
+		pos = skip_json_ws(bytes, pos + 1);
+		let (value, next) = parse_json_string(json, pos)?;
+		map.insert(key, value);
+		pos = skip_json_ws(bytes, next);
+		match bytes.get(pos) {
+			Some(&b',') => pos = skip_json_ws(bytes, pos + 1),
+			Some(&b'}') => {
+				return (skip_json_ws(bytes, pos + 1) == bytes.len()).then_some(map);
+			}
+			_ => return None,
+		}
+	}
+}
+
+fn skip_json_ws(bytes: &[u8], mut pos: usize) -> usize {
+	while matches!(bytes.get(pos), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+		pos += 1;
+	}
+	pos
+}
+
+fn parse_hex4(bytes: &[u8], pos: usize) -> Option<u16> {
+	let slice = bytes.get(pos..pos + 4)?;
+	let mut val = 0_u16;
+	for &b in slice {
+		let digit = match b {
+			b'0'..=b'9' => u16::from(b - b'0'),
+			b'a'..=b'f' => u16::from(b - b'a' + 10),
+			b'A'..=b'F' => u16::from(b - b'A' + 10),
+			_ => return None,
+		};
+		val = (val << 4) | digit;
+	}
+	Some(val)
+}
+
+fn parse_json_string(input: &str, start: usize) -> Option<(String, usize)> {
+	let bytes = input.as_bytes();
+	if bytes.get(start) != Some(&b'"') {
+		return None;
+	}
+	let mut pos = start + 1;
+	let mut out = String::new();
+	let mut chunk_start = pos;
+	while pos < bytes.len() {
+		match bytes[pos] {
+			b'"' => {
+				out.push_str(&input[chunk_start..pos]);
+				return Some((out, pos + 1));
+			}
+			b'\\' => {
+				out.push_str(&input[chunk_start..pos]);
+				pos += 1;
+				let esc = *bytes.get(pos)?;
+				pos += 1;
+				match esc {
+					b'"' => out.push('"'),
+					b'\\' => out.push('\\'),
+					b'/' => out.push('/'),
+					b'b' => out.push('\u{0008}'),
+					b'f' => out.push('\u{000C}'),
+					b'n' => out.push('\n'),
+					b'r' => out.push('\r'),
+					b't' => out.push('\t'),
+					b'u' => {
+						let code = parse_hex4(bytes, pos)?;
+						pos += 4;
+						let ch = if (0xD800..=0xDBFF).contains(&code) {
+							if bytes.get(pos..pos + 2) != Some(b"\\u") {
+								return None;
+							}
+							let low = parse_hex4(bytes, pos + 2)?;
+							if !(0xDC00..=0xDFFF).contains(&low) {
+								return None;
+							}
+							pos += 6;
+							let scalar = 0x10000
+								+ ((u32::from(code - 0xD800) << 10) | u32::from(low - 0xDC00));
+							char::from_u32(scalar)?
+						} else {
+							char::from_u32(u32::from(code))?
+						};
+						out.push(ch);
+					}
+					_ => return None,
+				}
+				chunk_start = pos;
+			}
+			0x00..=0x1F => return None,
+			_ => pos += 1,
+		}
+	}
+	None
 }
 
 // ===========================================================================

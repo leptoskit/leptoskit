@@ -374,7 +374,7 @@ fn run_with(
 		.as_ref()
 		.filter(|_| builds_client && platform == Platform::Extension)
 		.and_then(|client| metadata.package(&client.name));
-	let mut client_options = client_cargo_options(
+	let (mut client_options, static_tailwind) = client_cargo_options(
 		&config,
 		&root,
 		platform,
@@ -435,6 +435,7 @@ fn run_with(
 		&metadata,
 		&registry,
 		wasm_bundle,
+		&static_tailwind,
 		&mut timings,
 	)?;
 
@@ -532,6 +533,7 @@ fn finalize_build_output(
 	metadata: &wasm::CargoMetadata,
 	registry: &leptoskit_plugin::PluginRegistry,
 	wasm_bundle: Option<PathBuf>,
+	static_tailwind: &crate::tailwind::StaticTailwindPlan,
 	timings: &mut BuildTimings,
 ) -> Result<BTreeMap<PathBuf, compress::Sizes>> {
 	if platform == Platform::Web {
@@ -540,11 +542,14 @@ fn finalize_build_output(
 		write_web_branding(root, config, out_dir.as_std_path())?;
 		crate::theme::write_web(config, out_dir.as_std_path())?;
 		crate::fonts::write_web(root.as_std_path(), config, out_dir.as_std_path())?;
+		crate::tailwind::write_web(static_tailwind, out_dir.as_std_path())?;
 		timings.record(
 			"assets & fonts",
 			"web/, theme, fonts",
 			assets_started.elapsed(),
 		);
+	} else if platform == Platform::Extension {
+		crate::tailwind::write_web(static_tailwind, out_dir.as_std_path())?;
 	}
 
 	let post_started = Instant::now();
@@ -1059,7 +1064,7 @@ fn client_cargo_options(
 	portable: bool,
 	client_package: Option<&wasm::MetadataPackage>,
 	client_features: CargoOptions,
-) -> Result<CargoOptions> {
+) -> Result<(CargoOptions, crate::tailwind::StaticTailwindPlan)> {
 	let mut client_options = client_features;
 
 	if platform == Platform::Extension {
@@ -1103,15 +1108,29 @@ fn client_cargo_options(
 		(None, Optimize::Fast) => client_options,
 	};
 
-	if config.bundle.split {
+	if config.bundle.split && split::workspace_uses_lazy(root.as_std_path()) {
 		client_options.rustflags.push(split::EMIT_RELOCS.to_owned());
 	}
 
 	let release = client_options.release;
-	Ok(devtools::client_options(
-		client_options,
-		client_package,
+	let static_tailwind = crate::tailwind::plan(
+		config,
+		client_package.map(|package| package.manifest_path.as_path()),
+		client_package.map(|package| package.name.as_str()),
+		client_options.no_default_features,
+		&client_options.features,
+		platform,
 		release,
+	)?;
+	if static_tailwind.enabled {
+		client_options
+			.rustflags
+			.extend(crate::tailwind::RUSTFLAGS.into_iter().map(str::to_owned));
+	}
+
+	Ok((
+		devtools::client_options(client_options, client_package, release),
+		static_tailwind,
 	))
 }
 

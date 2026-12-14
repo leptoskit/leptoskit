@@ -225,19 +225,48 @@ pub fn scoped_sheet(
 	styles_active: bool,
 	motion: &str,
 ) -> String {
-	// Elements carry their scope as a class.
-	let selector = format!(".{scope}");
-	let base_rule = if base.is_empty() {
-		String::new()
-	} else {
-		format!(":where({selector}){{{base}}}")
-	};
+	#[cfg(all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(test)
+	))]
+	{
+		let _ = classes;
+		if base.is_empty() && motion.is_empty() && control_discriminant(kind, styles_active) == 0 {
+			return String::new();
+		}
+		let selector = format!(".{scope}");
+		let base_rule = if base.is_empty() {
+			String::new()
+		} else {
+			format!(":where({selector}){{{base}}}")
+		};
+		format!(
+			"{base_rule}{}{motion}",
+			control(&selector, kind, styles_active),
+		)
+	}
 
-	format!(
-		"{base_rule}{}{}{motion}",
-		classes.css_scoped(&selector),
-		control(&selector, kind, styles_active),
-	)
+	#[cfg(not(all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(test)
+	)))]
+	{
+		// Elements carry their scope as a class.
+		let selector = format!(".{scope}");
+		let base_rule = if base.is_empty() {
+			String::new()
+		} else {
+			format!(":where({selector}){{{base}}}")
+		};
+
+		format!(
+			"{base_rule}{}{}{motion}",
+			classes.css_scoped(&selector),
+			control(&selector, kind, styles_active),
+		)
+	}
 }
 
 /// Assembles the full document stylesheet for a rendered `Element` tree:

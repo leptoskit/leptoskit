@@ -25,12 +25,15 @@ path = "src/bin/tui.rs"
 
 [dependencies]
 base64 = { version = "0.22", optional = true }
-leptoskit = { workspace = true, features = ["svg", "tui"] }
+leptoskit = { workspace = true, features = ["svg"] }
 leptoskit_native = { workspace = true }
-leptoskit_tui = { workspace = true }
 leptoskit_yoga = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["Location", "Window"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+leptoskit = { workspace = true, features = ["tui"] }
+leptoskit_tui = { workspace = true }
 
 # Each platform renders the shared screens with its native widget backend.
 [target.'cfg(target_os = "macos")'.dependencies]

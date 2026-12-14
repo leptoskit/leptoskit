@@ -702,8 +702,9 @@ fn template(config: &LeptoskitConfig, sdk: Option<&Utf8Path>) -> Result<Vec<(Str
 			format!("{shared}/Cargo.toml"),
 			format!(
 				"[package]\nname = \"{shared}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish \
-				 = false\n\n[dependencies]\nschemars = \"1\"\nserde = {{ version = \"1\", \
-				 features = [\"derive\"] }}\n"
+				 = false\n\n[dependencies]\nschemars = {{ version = \"1\", optional = true \
+				 }}\nserde = {{ version = \"1\", features = [\"derive\"] }}\n\n[features]\nserver \
+				 = [\"dep:schemars\"]\n"
 			),
 		),
 		(
@@ -1191,17 +1192,13 @@ fn backend_manifest(name: &str, sdk: Option<&Utf8Path>, database: Option<&str>) 
 	let shared = format!("{name}_shared");
 	let mut features = vec!["server", "rpc-ssr"];
 
-	let shared_features = match database {
-		Some(feature) => {
-			features.push(feature);
-			", features = [\"server\"]"
-		}
-		None => "",
-	};
+	if let Some(feature) = database {
+		features.push(feature);
+	}
 
 	Ok(format!(
 		"[package]\nname = \"{backend}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = \
-		 false\n\n[dependencies]\n{shared} = {{ path = \"../{shared}\"{shared_features} \
+		 false\n\n[dependencies]\n{shared} = {{ path = \"../{shared}\", features = [\"server\"] \
 		 }}\nleptoskit = {}\nleptoskit_rpc = {}\n",
 		sdk_dependency("leptoskit", sdk, &features)?,
 		sdk_dependency("leptoskit_rpc", sdk, &["ssr"])?,

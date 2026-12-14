@@ -483,8 +483,10 @@ rust_2024_compatibility = { level = "deny", priority = -1 }
 unsafe_code = "deny"
 unstable_features = "deny"
 # `cargo fuzz` builds with `--cfg fuzzing`: `leptoskit_auth` has its fuzz
-# targets' entry points under it.
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+# targets' entry points under it. `leptoskit build --release --platform web`
+# passes `--cfg leptoskit_static_tailwind` when static Tailwind CSS extraction
+# covers the app.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(leptoskit_static_tailwind)"] }
 unused_extern_crates = "warn"
 unused_import_braces = "warn"
 unused_lifetimes = "warn"
