@@ -76,8 +76,14 @@ impl CalloutTone {
 
 /// A structured callout/banner for inline notices, confirmations, warnings,
 /// and errors.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Callout(tone: CalloutTone, title: impl Into<String>, body: impl Into<String>) -> Element {
+	callout_inner(tone, title.into(), body.into())
+}
+
+#[cfg_attr(feature = "devtools", track_caller)]
+fn callout_inner(tone: CalloutTone, title: String, body: String) -> Element {
 	let (role, bg, border, fg) = tone.palette();
 	Column()
 		.role(role)
@@ -85,12 +91,8 @@ pub fn Callout(tone: CalloutTone, title: impl Into<String>, body: impl Into<Stri
 		.border(1.0, border)
 		.corner_radius(10.0)
 		.class("p-4 gap-1")
-		.child(
-			Text(title.into())
-				.color(fg)
-				.font(14.0, FontWeight::Semibold),
-		)
-		.child(Text(body.into()).color(fg).font(13.0, FontWeight::Regular))
+		.child(Text(title).color(fg).font(14.0, FontWeight::Semibold))
+		.child(Text(body).color(fg).font(13.0, FontWeight::Regular))
 }
 
 /// Diameter preset for an [`Avatar`].
@@ -117,9 +119,14 @@ impl AvatarSize {
 
 /// Circular user avatar showing an [`Image`] when `image_source` is provided
 /// or centered initials derived from `name` otherwise.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Avatar(name: impl Into<String>, image_source: Option<&str>, size: AvatarSize) -> Element {
-	let name = name.into();
+	avatar_inner(name.into(), image_source, size)
+}
+
+#[cfg_attr(feature = "devtools", track_caller)]
+fn avatar_inner(name: String, image_source: Option<&str>, size: AvatarSize) -> Element {
 	let (diameter, font_size) = size.px();
 	let radius = diameter / 2.0;
 
@@ -490,8 +497,14 @@ pub fn Accordion(
 }
 
 /// An accessible floating tooltip anchored to the element with `id == anchor_id`.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Tooltip(anchor_id: impl Into<String>, text: impl Into<String>, open: bool) -> Element {
+	tooltip_inner(anchor_id.into(), text.into(), open)
+}
+
+#[cfg_attr(feature = "devtools", track_caller)]
+fn tooltip_inner(anchor_id: String, text: String, open: bool) -> Element {
 	Popover(anchor_id, open)
 		.role(Role::Tooltip)
 		.placement(Placement::Above)
@@ -499,12 +512,13 @@ pub fn Tooltip(anchor_id: impl Into<String>, text: impl Into<String>, open: bool
 		.color(Color::rgba(248, 250, 252, 255))
 		.corner_radius(6.0)
 		.class("px-2.5 py-1.5 text-xs")
-		.child(Text(text.into()))
+		.child(Text(text))
 }
 
 /// A confirmation dialog built on [`Modal`] with `Role::AlertDialog`, linked
 /// title/description semantics, cancel and confirm buttons, and dismiss
 /// wiring.
+#[inline]
 #[expect(
 	clippy::too_many_arguments,
 	reason = "confirmation dialog requires explicit title, message, labels, open state, and handlers"
@@ -521,9 +535,35 @@ pub fn AlertDialog(
 	on_cancel: impl Fn() + Send + Sync + 'static,
 ) -> Element {
 	let prefix = id_prefix.into();
+	alert_dialog_inner(
+		&prefix,
+		title.into(),
+		message.into(),
+		confirm_label.into(),
+		cancel_label.into(),
+		open,
+		Arc::new(on_confirm),
+		Arc::new(on_cancel),
+	)
+}
+
+#[expect(
+	clippy::too_many_arguments,
+	reason = "monomorphic body of AlertDialog keeps each argument explicit"
+)]
+#[cfg_attr(feature = "devtools", track_caller)]
+fn alert_dialog_inner(
+	prefix: &str,
+	title: String,
+	message: String,
+	confirm_label: String,
+	cancel_label: String,
+	open: bool,
+	on_confirm: Arc<dyn Fn() + Send + Sync>,
+	on_cancel: Arc<dyn Fn() + Send + Sync>,
+) -> Element {
 	let title_id = format!("{prefix}-title");
 	let desc_id = format!("{prefix}-desc");
-	let on_cancel: Arc<dyn Fn() + Send + Sync> = Arc::new(on_cancel);
 	let dismiss_cb = Arc::clone(&on_cancel);
 
 	Modal(open)
@@ -538,12 +578,12 @@ pub fn AlertDialog(
 				.corner_radius(14.0)
 				.class("p-6 gap-4 max-w-md w-full")
 				.child(
-					Heading(2, title.into())
+					Heading(2, title)
 						.id(title_id)
 						.font(18.0, FontWeight::Semibold),
 				)
 				.child(
-					Text(message.into())
+					Text(message)
 						.id(desc_id)
 						.color(Color::rgba(71, 85, 105, 255)),
 				)
@@ -560,7 +600,7 @@ pub fn AlertDialog(
 								.class("px-4 py-2 rounded-lg")
 								.background(Color::rgba(220, 38, 38, 255))
 								.color(Color::rgba(255, 255, 255, 255))
-								.on_press(on_confirm),
+								.on_press(move || on_confirm()),
 						),
 				),
 		)
@@ -580,6 +620,7 @@ pub enum SheetSide {
 
 /// A slide-over drawer or bottom sheet built on [`Modal`] with an accessible
 /// title, close action, and arbitrary body content.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Sheet(
 	id_prefix: impl Into<String>,
@@ -590,8 +631,26 @@ pub fn Sheet(
 	content: Element,
 ) -> Element {
 	let prefix = id_prefix.into();
+	sheet_inner(
+		&prefix,
+		title.into(),
+		side,
+		open,
+		Arc::new(on_dismiss),
+		content,
+	)
+}
+
+#[cfg_attr(feature = "devtools", track_caller)]
+fn sheet_inner(
+	prefix: &str,
+	title: String,
+	side: SheetSide,
+	open: bool,
+	on_dismiss: Arc<dyn Fn() + Send + Sync>,
+	content: Element,
+) -> Element {
 	let title_id = format!("{prefix}-sheet-title");
-	let on_dismiss: Arc<dyn Fn() + Send + Sync> = Arc::new(on_dismiss);
 	let close_cb = Arc::clone(&on_dismiss);
 
 	let (backdrop_class, panel_class) = match side {
@@ -621,7 +680,7 @@ pub fn Sheet(
 					Row()
 						.class("items-center justify-between gap-2")
 						.child(
-							Heading(2, title.into())
+							Heading(2, title)
 								.id(title_id)
 								.font(17.0, FontWeight::Semibold),
 						)
@@ -636,19 +695,25 @@ pub fn Sheet(
 }
 
 /// A centered empty-state placeholder for tables, lists, and search results.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn EmptyState(
 	title: impl Into<String>,
 	description: impl Into<String>,
 	action: Option<Element>,
 ) -> Element {
+	empty_state_inner(title.into(), description.into(), action)
+}
+
+#[cfg_attr(feature = "devtools", track_caller)]
+fn empty_state_inner(title: String, description: String, action: Option<Element>) -> Element {
 	let mut box_el = Column()
 		.border(1.0, Color::rgba(226, 232, 240, 255))
 		.corner_radius(12.0)
 		.class("p-8 gap-2 items-center justify-center text-center")
-		.child(Heading(3, title.into()).font(16.0, FontWeight::Semibold))
+		.child(Heading(3, title).font(16.0, FontWeight::Semibold))
 		.child(
-			Text(description.into())
+			Text(description)
 				.color(Color::rgba(100, 116, 139, 255))
 				.font(14.0, FontWeight::Regular),
 		);
@@ -661,23 +726,29 @@ pub fn EmptyState(
 }
 
 /// A dashboard KPI / summary metric card.
+#[inline]
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn StatCard(
 	label: impl Into<String>,
 	value: impl Into<String>,
 	delta: Option<&str>,
 ) -> Element {
+	stat_card_inner(label.into(), value.into(), delta)
+}
+
+#[cfg_attr(feature = "devtools", track_caller)]
+fn stat_card_inner(label: String, value: String, delta: Option<&str>) -> Element {
 	let mut card = Column()
 		.background(Color::rgba(255, 255, 255, 255))
 		.border(1.0, Color::rgba(226, 232, 240, 255))
 		.corner_radius(12.0)
 		.class("p-4 gap-1")
 		.child(
-			Text(label.into())
+			Text(label)
 				.color(Color::rgba(100, 116, 139, 255))
 				.font(12.0, FontWeight::Medium),
 		)
-		.child(Text(value.into()).font(24.0, FontWeight::Bold));
+		.child(Text(value).font(24.0, FontWeight::Bold));
 
 	if let Some(delta) = delta {
 		card = card.child(

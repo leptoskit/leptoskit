@@ -62,6 +62,7 @@ pub mod splash;
 
 mod hash;
 mod keyed;
+pub mod layout_style;
 mod links;
 mod local;
 pub mod memo;
@@ -122,6 +123,7 @@ pub use gesture::PointerKind;
 pub use gesture::PointerPhase;
 pub use gesture::PointerRoute;
 pub use gesture::PointerSample;
+pub use layout_style::LayoutStyle;
 pub use leptoskit_animation as animation;
 pub use leptoskit_animation::Animation;
 pub use leptoskit_animation::Transform;

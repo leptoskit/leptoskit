@@ -16,7 +16,14 @@ fn outline(element: &Element, depth: usize, lines: &mut Vec<String>) {
 	node.children.clear();
 	// Asset paths are joined with the platform's separator; record them the
 	// same way everywhere.
-	node.props.source = node.props.source.map(|source| source.replace('\\', "/"));
+	if let Some(source) = node
+		.props
+		.rare
+		.get_mut_if_set()
+		.and_then(|rare| rare.source.as_mut())
+	{
+		*source = source.replace('\\', "/");
+	}
 	let digest = Sha256::digest(format!("{node:?}").as_bytes());
 	let text = element
 		.props

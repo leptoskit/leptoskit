@@ -941,31 +941,32 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	let NativeProps {
 		// Typed fields sent directly in the binary record.
 		text: _,
-		source: _,
-		accessibility_label: _,
 		color: _,
 		background: _,
-		border_color: _,
 		enabled: _,
 		hidden: _,
 		clip: _,
 		corner_radius: _,
-		border_width: _,
-		opacity: _,
 		font_size: _,
 		font_weight: _,
 		text_align: _,
 		direction: _,
 		italic: _,
-		line_height: _,
-		font_family: _,
-		id: _,
-		// Conditionally typed fields.
-		aria,
 		rare,
 	} = props;
+	let Some(rare) = rare.get_if_set() else {
+		return Ok(None);
+	};
 	let leptoskit_native::RareProps {
 		// Typed fields sent directly in the binary record.
+		source: _,
+		accessibility_label: _,
+		id: _,
+		border_width: _,
+		border_color: _,
+		opacity: _,
+		line_height: _,
+		font_family: _,
 		placeholder: _,
 		value: _,
 		transform: _,
@@ -986,6 +987,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		capitalize: _,
 		submit_label: _,
 		// Conditionally typed fields.
+		aria,
 		spans,
 		max_length,
 		// `motion` is `#[serde(skip)]`, so it never serializes.
@@ -1010,7 +1012,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		z_index,
 		theme_vars,
 		extra,
-	} = rare.get();
+	} = rare;
 
 	let spans_in_binary = spans_use_binary(spans.as_deref());
 	let max_length_in_binary = max_length_uses_binary(*max_length);

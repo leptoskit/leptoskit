@@ -318,7 +318,7 @@ fn region_element(render: impl Fn() -> Vec<(u64, Element)> + Send + Sync + 'stat
 		element.children = initial.into_iter().map(|(_, child)| child).collect();
 	}
 
-	element.region = Some(region);
+	element.set_region(region);
 	element
 }
 

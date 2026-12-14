@@ -28,16 +28,16 @@ fn props_written_before_the_visual_fields_still_decode() {
 
 #[test]
 fn visual_fields_round_trip_with_snake_case_names() {
-	let props = NativeProps {
+	let mut props = NativeProps {
 		corner_radius: Some(12.0),
-		border_width: Some(1.0),
-		border_color: Color::hex("#16111f"),
-		opacity: Some(0.5),
 		font_size: Some(17.0),
 		font_weight: Some(FontWeight::Semibold),
 		text_align: Some(TextAlign::Center),
 		..NativeProps::text("Hello")
 	};
+	props.border_width = Some(1.0);
+	props.border_color = Color::hex("#16111f");
+	props.opacity = Some(0.5);
 
 	let json = serde_json::to_value(&props).expect("encode");
 	assert_eq!(json["font_weight"], "semibold");

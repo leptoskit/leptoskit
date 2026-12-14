@@ -118,60 +118,60 @@ fn every_prop() -> NativeProps {
 
 	NativeProps {
 		text: Some("Take the oath".into()),
-		source: Some("nfts/degenApes_1.webp".into()),
 		color: Some(Color(0xE9E4_D8FF)),
 		background: Some(Color(0x0708_0BFF)),
 		enabled: Some(false),
-		accessibility_label: Some("Oath".into()),
-		aria: Some(Box::new(Aria {
-			labelled_by: vec!["title".into()],
-			description: Some("Be bound to a reaper".into()),
-			described_by: vec!["subtitle".into()],
-			role_description: Some("pact".into()),
-			role: Some(Role::Slider),
-			level: Some(2),
-			pos_in_set: Some(1),
-			set_size: Some(3),
-			orientation: Some(Orientation::Vertical),
-			hidden: Some(true),
-			busy: Some(true),
-			checked: Some(Tristate::Mixed),
-			pressed: Some(Tristate::True),
-			selected: Some(true),
-			expanded: Some(true),
-			current: Some(Current::Page),
-			modal: Some(true),
-			required: Some(true),
-			invalid: Some(Invalid::True),
-			read_only: Some(true),
-			multiline: Some(true),
-			has_popup: Some(HasPopup::Menu),
-			value_now: Some(2.5),
-			value_min: Some(-1.25),
-			value_max: Some(10.0),
-			value_text: Some("two and a half".into()),
-			live: Some(Live::Polite),
-			atomic: Some(true),
-			live_text: Some("Bound".into()),
-			controls: vec!["panel".into()],
-			tab_index: Some(-1),
-			extra: BTreeMap::from([("aria-keyshortcuts".into(), "Alt+O".into())]),
-		})),
-		id: Some("oath".into()),
 		corner_radius: Some(8.5),
-		border_width: Some(1.25),
-		border_color: Some(Color(0x3A35_2EFF)),
-		opacity: Some(0.6),
 		hidden: Some(true),
 		clip: Some(true),
 		font_size: Some(13.5),
 		font_weight: Some(FontWeight::Semibold),
 		italic: Some(true),
-		font_family: Some(crate::FontFamily::Declared(2)),
-		line_height: Some(LineHeight::Relative(1.375)),
 		text_align: Some(TextAlign::Center),
 		direction: Some(leptoskit_yoga::Direction::Rtl),
 		rare: crate::props::Rare::from(crate::props::RareProps {
+			source: Some("nfts/degenApes_1.webp".into()),
+			accessibility_label: Some("Oath".into()),
+			aria: Some(Box::new(Aria {
+				labelled_by: vec!["title".into()],
+				description: Some("Be bound to a reaper".into()),
+				described_by: vec!["subtitle".into()],
+				role_description: Some("pact".into()),
+				role: Some(Role::Slider),
+				level: Some(2),
+				pos_in_set: Some(1),
+				set_size: Some(3),
+				orientation: Some(Orientation::Vertical),
+				hidden: Some(true),
+				busy: Some(true),
+				checked: Some(Tristate::Mixed),
+				pressed: Some(Tristate::True),
+				selected: Some(true),
+				expanded: Some(true),
+				current: Some(Current::Page),
+				modal: Some(true),
+				required: Some(true),
+				invalid: Some(Invalid::True),
+				read_only: Some(true),
+				multiline: Some(true),
+				has_popup: Some(HasPopup::Menu),
+				value_now: Some(2.5),
+				value_min: Some(-1.25),
+				value_max: Some(10.0),
+				value_text: Some("two and a half".into()),
+				live: Some(Live::Polite),
+				atomic: Some(true),
+				live_text: Some("Bound".into()),
+				controls: vec!["panel".into()],
+				tab_index: Some(-1),
+				extra: BTreeMap::from([("aria-keyshortcuts".into(), "Alt+O".into())]),
+			})),
+			id: Some("oath".into()),
+			border_width: Some(1.25),
+			border_color: Some(Color(0x3A35_2EFF)),
+			opacity: Some(0.6),
+			font_family: Some(crate::FontFamily::Declared(2)),
+			line_height: Some(LineHeight::Relative(1.375)),
 			rive: Some(Box::new(rive)),
 			scene3d: Some(3),
 			canvas: Some(9),
@@ -666,7 +666,7 @@ fn common_props(kind: NativeKind) -> Element {
 		NativeKind::Map => props.map = all.map,
 		NativeKind::LivePhoto => props.live_photo = all.live_photo,
 		NativeKind::CanvistEditor => props.canvist_editor = all.canvist_editor,
-		NativeKind::Image => props.source = all.source,
+		NativeKind::Image => props.source = all.source.clone(),
 		NativeKind::Vector => props.drawing = all.drawing.clone(),
 		NativeKind::Slider => props.slider = all.slider,
 		NativeKind::LinearProgressIndicator => props.progress = all.progress,
@@ -825,7 +825,11 @@ fn a_host_that_offers_packed_styles_reads_them_packed() {
 		..style.clone()
 	};
 	let labelled = NativeProps {
-		font_family: Some(crate::FontFamily::Declared(2)),
+		rare: crate::props::RareProps {
+			font_family: Some(crate::FontFamily::Declared(2)),
+			..crate::props::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	let plain = encode(&NativeProps::default(), &style, "row");
@@ -880,18 +884,19 @@ fn a_host_that_offers_packed_styles_reads_them_packed() {
 
 #[test]
 fn a_host_that_offers_packed_aria_reads_it_packed() {
-	let row = NativeProps {
-		text: Some("Row 12".into()),
-		aria: Some(Box::new(Aria {
-			role: Some(Role::ListItem),
-			pos_in_set: Some(13),
-			set_size: Some(10_000),
-			..Aria::default()
-		})),
-		..NativeProps::default()
-	};
+	let mut row = NativeProps::text("Row 12");
+	row.aria = Some(Box::new(Aria {
+		role: Some(Role::ListItem),
+		pos_in_set: Some(13),
+		set_size: Some(10_000),
+		..Aria::default()
+	}));
 	let every = NativeProps {
-		aria: every_prop().aria,
+		rare: crate::props::RareProps {
+			aria: every_prop().rare.into_props().aria,
+			..crate::props::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	let style = leptoskit_yoga::Style::default();

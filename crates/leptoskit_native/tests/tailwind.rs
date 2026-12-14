@@ -423,7 +423,11 @@ fn border_defaults_follow_current_text_color_without_replacing_explicit_color() 
 	let mut style = Style::default();
 	let color = Color::rgba(1, 2, 3, 255);
 	let mut props = NativeProps {
-		border_color: Some(color),
+		rare: leptoskit_native::RareProps {
+			border_color: Some(color),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
 		..NativeProps::default()
 	};
 	Tailwind::parse("border-2")
@@ -1474,17 +1478,18 @@ fn web_only_utilities_parse_everywhere_and_leave_native_unchanged() {
 	assert_eq!(props, NativeProps::default());
 
 	// The stacks choose the system face, so they reset an inherited family.
+	let system_font = NativeProps {
+		rare: leptoskit_native::RareProps {
+			font_family: Some(leptoskit_native::FontFamily::System),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
+		..NativeProps::default()
+	};
 	for class in ["font-sans", "font-serif", "font-mono"] {
 		let (style, props) = resolve(class);
 		assert_eq!(style, Style::default());
-		assert_eq!(
-			props,
-			NativeProps {
-				font_family: Some(leptoskit_native::FontFamily::System),
-				..NativeProps::default()
-			},
-			"{class}"
-		);
+		assert_eq!(props, system_font, "{class}");
 	}
 
 	// Held or not, dark or light, native hosts never hover.

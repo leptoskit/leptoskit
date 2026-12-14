@@ -32,16 +32,21 @@ use leptoskit_yoga::Style;
 
 #[test]
 fn style_and_prop_setters_replace_or_edit_their_groups() {
+	let props = NativeProps {
+		rare: leptoskit_native::RareProps {
+			opacity: Some(0.25),
+			..leptoskit_native::RareProps::default()
+		}
+		.into(),
+		..NativeProps::default()
+	};
 	let element = Element::view()
 		.style(Style {
 			width: Dimension::Points(10.0),
 			..Style::default()
 		})
 		.with_style(|style| style.height = Dimension::Points(20.0))
-		.props(NativeProps {
-			opacity: Some(0.25),
-			..NativeProps::default()
-		})
+		.props(props)
 		.with_props(|props| props.corner_radius = Some(4.0));
 
 	assert_eq!(element.style.width, Dimension::Points(10.0));

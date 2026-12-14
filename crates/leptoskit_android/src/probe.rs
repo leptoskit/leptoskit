@@ -659,11 +659,9 @@ pub extern "system" fn Java_dev_leptoskit_widgets_ProbeActivity_nativeDestroy(
 }
 
 fn contract_button(text: &str) -> NativeProps {
-	NativeProps {
-		text: Some(text.into()),
-		accessibility_label: Some("Contract".into()),
-		..NativeProps::default()
-	}
+	let mut props = NativeProps::text(text);
+	props.accessibility_label = Some("Contract".into());
+	props
 }
 
 /// Builds a root view holding one button on `host` through `create`,
@@ -811,11 +809,8 @@ pub extern "system" fn Java_dev_leptoskit_widgets_ProbeActivity_nativeOverlayMou
 	let [root, button, modal, panel, popover, list, after] =
 		std::array::from_fn(|_| arena.create_node());
 	let plain = NativeProps::default();
-	let menu = NativeProps {
-		id: Some("menu".into()),
-		text: Some("Menu".into()),
-		..NativeProps::default()
-	};
+	let mut menu = NativeProps::text("Menu");
+	menu.id = Some("menu".into());
 	backend.create(root, NativeKind::View, &plain);
 	backend.create(button, NativeKind::Button, &menu);
 	backend.create(modal, NativeKind::Modal, &overlay_props(false, None));

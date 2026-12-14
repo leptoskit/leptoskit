@@ -606,26 +606,26 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 	let ids: Vec<NodeId> = (0..5).map(|_| yoga.create_node()).collect();
 	let full = NativeProps {
 		text: Some("Card 7 — ✓".into()),
-		source: Some("file:///image.png".into()),
-		accessibility_label: Some("Seventh card".into()),
 		color: Some(Color(0x1122_33ff)),
 		background: Some(Color(0xffff_ff00)),
-		border_color: Some(Color(0x0000_0080)),
 		enabled: Some(false),
 		hidden: Some(true),
 		clip: Some(true),
 		corner_radius: Some(8.5),
-		border_width: Some(1.0),
-		opacity: Some(0.25),
 		font_size: Some(13.0),
 		font_weight: Some(FontWeight::Semibold),
 		text_align: Some(TextAlign::End),
 		direction: Some(leptoskit_yoga::Direction::Rtl),
-		id: Some("card-7".into()),
 		italic: Some(true),
-		line_height: Some(leptoskit_native::LineHeight::Relative(1.5)),
-		font_family: Some(leptoskit_native::FontFamily::Declared(2)),
 		rare: leptoskit_native::RareProps {
+			source: Some("file:///image.png".into()),
+			accessibility_label: Some("Seventh card".into()),
+			border_color: Some(Color(0x0000_0080)),
+			border_width: Some(1.0),
+			opacity: Some(0.25),
+			id: Some("card-7".into()),
+			line_height: Some(leptoskit_native::LineHeight::Relative(1.5)),
+			font_family: Some(leptoskit_native::FontFamily::Declared(2)),
 			placeholder: Some("Search".into()),
 			value: Some("typed".into()),
 			checked: Some(true),
@@ -662,7 +662,6 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 			..leptoskit_native::RareProps::default()
 		}
 		.into(),
-		..NativeProps::default()
 	};
 	let mutations = vec![
 		Mutation::Create {
@@ -684,31 +683,31 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 			id: ids[4],
 			kind: NativeKind::PasswordInput,
 			props: Box::new(NativeProps {
-				aria: Some(Box::new(leptoskit_native::aria::Aria {
-					role: Some(leptoskit_native::aria::Role::ListItem),
-					level: Some(2),
-					hidden: Some(false),
-					live: Some(leptoskit_native::aria::Live::Polite),
-					live_text: Some("Updated".into()),
-					expanded: Some(true),
-					selected: Some(true),
-					checked: Some(leptoskit_native::aria::Tristate::Mixed),
-					pressed: Some(leptoskit_native::aria::Tristate::True),
-					busy: Some(false),
-					invalid: Some(leptoskit_native::aria::Invalid::Spelling),
-					required: Some(true),
-					read_only: Some(false),
-					modal: Some(true),
-					current: Some(leptoskit_native::aria::Current::Page),
-					pos_in_set: Some(7),
-					set_size: Some(100),
-					description: Some("Password field".into()),
-					role_description: Some("item".into()),
-					value_text: Some("strong".into()),
-					tab_index: Some(0),
-					..leptoskit_native::aria::Aria::default()
-				})),
 				rare: leptoskit_native::RareProps {
+					aria: Some(Box::new(leptoskit_native::aria::Aria {
+						role: Some(leptoskit_native::aria::Role::ListItem),
+						level: Some(2),
+						hidden: Some(false),
+						live: Some(leptoskit_native::aria::Live::Polite),
+						live_text: Some("Updated".into()),
+						expanded: Some(true),
+						selected: Some(true),
+						checked: Some(leptoskit_native::aria::Tristate::Mixed),
+						pressed: Some(leptoskit_native::aria::Tristate::True),
+						busy: Some(false),
+						invalid: Some(leptoskit_native::aria::Invalid::Spelling),
+						required: Some(true),
+						read_only: Some(false),
+						modal: Some(true),
+						current: Some(leptoskit_native::aria::Current::Page),
+						pos_in_set: Some(7),
+						set_size: Some(100),
+						description: Some("Password field".into()),
+						role_description: Some("item".into()),
+						value_text: Some("strong".into()),
+						tab_index: Some(0),
+						..leptoskit_native::aria::Aria::default()
+					})),
 					placeholder: Some("Password".into()),
 					autocomplete: Some("new-password".into()),
 					focused: Some(true),
@@ -793,8 +792,8 @@ fn virtual_list_rows_with_id_aria_and_scroll_offset_avoid_rest_json() {
 		id: yoga.create_node(),
 		kind: NativeKind::ScrollView,
 		props: Box::new(NativeProps {
-			id: Some("feed".into()),
 			rare: leptoskit_native::RareProps {
+				id: Some("feed".into()),
 				scroll_offset: Some(ScrollOffset::new(0.0, 2_400.0)),
 				..leptoskit_native::RareProps::default()
 			}
@@ -807,13 +806,17 @@ fn virtual_list_rows_with_id_aria_and_scroll_offset_avoid_rest_json() {
 			id: yoga.create_node(),
 			kind: NativeKind::View,
 			props: Box::new(NativeProps {
-				id: Some(format!("row-{i}")),
-				aria: Some(Box::new(leptoskit_native::aria::Aria {
-					role: Some(leptoskit_native::aria::Role::ListItem),
-					pos_in_set: Some(i + 1),
-					set_size: Some(1_000),
-					..leptoskit_native::aria::Aria::default()
-				})),
+				rare: leptoskit_native::RareProps {
+					id: Some(format!("row-{i}")),
+					aria: Some(Box::new(leptoskit_native::aria::Aria {
+						role: Some(leptoskit_native::aria::Role::ListItem),
+						pos_in_set: Some(i + 1),
+						set_size: Some(1_000),
+						..leptoskit_native::aria::Aria::default()
+					})),
+					..leptoskit_native::RareProps::default()
+				}
+				.into(),
 				..NativeProps::default()
 			}),
 		});
@@ -843,11 +846,11 @@ fn binary_encoding_eliminates_rest_json_and_shrinks_wire_bytes() {
 				text: Some(format!("Row {i}")),
 				direction: Some(leptoskit_yoga::Direction::Ltr),
 				italic: Some(i % 2 == 0),
-				line_height: Some(leptoskit_native::LineHeight::Relative(1.4)),
-				font_family: Some(leptoskit_native::FontFamily::System),
 				font_size: Some(15.0),
 				color: Some(Color(0x1118_27ff)),
 				rare: leptoskit_native::RareProps {
+					line_height: Some(leptoskit_native::LineHeight::Relative(1.4)),
+					font_family: Some(leptoskit_native::FontFamily::System),
 					border_widths: Some(leptoskit_native::BorderWidths {
 						top: 0.0,
 						right: 0.0,
@@ -933,7 +936,11 @@ fn every_weight_and_a_line_height_cross_in_the_binary_transaction() {
 			kind: NativeKind::Text,
 			props: Box::new(NativeProps {
 				font_weight: Some(weight),
-				line_height: Some(leptoskit_native::LineHeight::Relative(1.25)),
+				rare: leptoskit_native::RareProps {
+					line_height: Some(leptoskit_native::LineHeight::Relative(1.25)),
+					..leptoskit_native::RareProps::default()
+				}
+				.into(),
 				..NativeProps::text("Weighed")
 			}),
 		})

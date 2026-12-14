@@ -498,7 +498,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let children = std::mem::take(&mut element.children);
 		let resolved = ResolvedOwn {
 			kind: element.kind,
-			style: std::mem::take(&mut element.style),
+			style: std::mem::take(&mut element.style).into_style(),
 			props: std::mem::take(&mut element.props),
 		};
 		let id = self.create_resolved_node(slot, resolved, &element, out);
@@ -565,7 +565,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let children = std::mem::take(&mut element.children);
 		let resolved = ResolvedOwn {
 			kind: element.kind,
-			style: std::mem::take(&mut element.style),
+			style: std::mem::take(&mut element.style).into_style(),
 			props: std::mem::take(&mut element.props),
 		};
 		self.update_own_resolved(id, resolved, &element, out);

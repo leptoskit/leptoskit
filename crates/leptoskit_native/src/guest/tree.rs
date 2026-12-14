@@ -945,7 +945,7 @@ impl Tree {
 		let kind = kind_code(element.kind);
 
 		if element.children.is_empty()
-			&& element.region.is_none()
+			&& !element.has_region()
 			&& let Some(prev_id) = previous
 			&& self
 				.nodes
@@ -987,7 +987,7 @@ impl Tree {
 			self.bound.push(id);
 		}
 
-		if let Some(region) = element.region.clone() {
+		if let Some(region) = element.region().cloned() {
 			let slot = RegionSlot::new(id, region);
 			element.children = keyed_children(slot.evaluate());
 			self.regions.insert(id, slot);
@@ -1196,7 +1196,7 @@ impl Tree {
 		// A region subscribes here, so a later write queues this node. The
 		// read is its own observer: it must not subscribe the screen that is
 		// being built around it.
-		if let Some(region) = element.region.clone() {
+		if let Some(region) = element.region().cloned() {
 			let slot = RegionSlot::new(id, region);
 			element.children = keyed_children(slot.evaluate());
 			self.regions.insert(id, slot);

@@ -287,67 +287,165 @@ const ARIA_KEY_BOUND: usize = 32;
 fn props_bound(props: &NativeProps) -> Option<usize> {
 	let NativeProps {
 		text,
-		source,
 		color,
 		background,
 		enabled,
-		accessibility_label,
-		aria,
-		id,
 		corner_radius,
-		border_width,
-		border_color,
-		opacity,
 		hidden,
 		clip,
 		font_size,
 		font_weight,
-		line_height,
 		italic,
-		font_family,
 		text_align,
 		direction,
 		rare,
 	} = props;
 
-	if !rare.is_unset() {
-		return None;
-	}
-
-	let aria = match aria {
-		Some(aria) => aria_bound(aria)?,
-		None => 0,
+	let (extra_bytes, rare_set) = match rare.get_if_set() {
+		Some(rare) => rare_props_bound(rare)?,
+		None => (0, 0),
 	};
+
 	let set = [
 		color.is_some(),
 		background.is_some(),
 		enabled.is_some(),
 		corner_radius.is_some(),
-		border_width.is_some(),
-		border_color.is_some(),
-		opacity.is_some(),
 		hidden.is_some(),
 		clip.is_some(),
 		font_size.is_some(),
 		font_weight.is_some(),
-		line_height.is_some(),
 		italic.is_some(),
-		font_family.is_some(),
 		text_align.is_some(),
 		direction.is_some(),
 	]
 	.into_iter()
 	.filter(|&set| set)
-	.count();
+	.count()
+		+ rare_set;
 
-	Some(
-		2 + string_bound(text.as_deref())
-			+ string_bound(source.as_deref())
-			+ string_bound(accessibility_label.as_deref())
-			+ string_bound(id.as_deref())
-			+ set * (KEY_BOUND + VALUE_BOUND)
-			+ aria,
-	)
+	Some(2 + string_bound(text.as_deref()) + extra_bytes + set * (KEY_BOUND + VALUE_BOUND))
+}
+
+fn rare_props_bound(rare: &crate::props::RareProps) -> Option<(usize, usize)> {
+	let crate::props::RareProps {
+		source,
+		accessibility_label,
+		aria,
+		id,
+		border_width,
+		border_color,
+		opacity,
+		line_height,
+		font_family,
+		rive,
+		scene3d,
+		canvas,
+		video,
+		camera,
+		map,
+		live_photo,
+		canvist_editor,
+		placeholder,
+		autocomplete,
+		keyboard,
+		read_only,
+		max_length,
+		capitalize,
+		backdrop,
+		autocorrect,
+		submit_label,
+		value,
+		checked,
+		radio_group,
+		select_options,
+		slider,
+		progress,
+		running,
+		drawing,
+		border_widths,
+		corner_radii,
+		box_shadow,
+		z_index,
+		theme_vars,
+		transform,
+		animation,
+		spans,
+		focused,
+		focus_request,
+		reveal,
+		scroll_offset,
+		overlay,
+		motion,
+		appearance,
+		extra,
+	} = rare;
+
+	if rive.is_some()
+		|| scene3d.is_some()
+		|| canvas.is_some()
+		|| video.is_some()
+		|| camera.is_some()
+		|| map.is_some()
+		|| live_photo.is_some()
+		|| canvist_editor.is_some()
+		|| placeholder.is_some()
+		|| autocomplete.is_some()
+		|| keyboard.is_some()
+		|| read_only.is_some()
+		|| max_length.is_some()
+		|| capitalize.is_some()
+		|| backdrop.is_some()
+		|| autocorrect.is_some()
+		|| submit_label.is_some()
+		|| value.is_some()
+		|| checked.is_some()
+		|| radio_group.is_some()
+		|| select_options.is_some()
+		|| slider.is_some()
+		|| progress.is_some()
+		|| running.is_some()
+		|| drawing.is_some()
+		|| border_widths.is_some()
+		|| corner_radii.is_some()
+		|| box_shadow.is_some()
+		|| z_index.is_some()
+		|| theme_vars.is_some()
+		|| transform.is_some()
+		|| animation.is_some()
+		|| spans.is_some()
+		|| focused.is_some()
+		|| focus_request.is_some()
+		|| reveal.is_some()
+		|| scroll_offset.is_some()
+		|| overlay.is_some()
+		|| motion.is_some()
+		|| appearance.is_some()
+		|| !extra.is_empty()
+	{
+		return None;
+	}
+
+	let aria_bytes = match aria {
+		Some(aria) => aria_bound(aria)?,
+		None => 0,
+	};
+	let rare_set = [
+		border_width.is_some(),
+		border_color.is_some(),
+		opacity.is_some(),
+		line_height.is_some(),
+		font_family.is_some(),
+	]
+	.into_iter()
+	.filter(|&set| set)
+	.count();
+	let extra_bytes = string_bound(source.as_deref())
+		+ string_bound(accessibility_label.as_deref())
+		+ string_bound(id.as_deref())
+		+ aria_bytes;
+
+	Some((extra_bytes, rare_set))
 }
 
 /// At least what a string prop adds: its key, and its value escaped to at

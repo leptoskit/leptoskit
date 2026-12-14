@@ -640,6 +640,11 @@ impl serde::Serialize for Style {
 	}
 }
 
+impl Style {
+	/// The default layout style, matching [`Style::default`].
+	pub const DEFAULT: Self = DEFAULT;
+}
+
 impl Default for Style {
 	/// A copy of one constant: in a wasm interpreter, such as the native
 	/// guest's, one bulk copy costs less than a store for each field.
