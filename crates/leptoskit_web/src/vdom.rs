@@ -511,6 +511,12 @@ fn compile_scoped_inner(
 /// `Show`, `ErrorBoundary`, `Suspense`) with its captured inherited state and
 /// ancestor handler chains, preserving nested regions for independent child
 /// effects.
+#[cfg(any(
+	not(target_arch = "wasm32"),
+	feature = "csr",
+	feature = "hydrate",
+	test
+))]
 pub(crate) fn compile_region_children(
 	items: Vec<(u64, Element)>,
 	vregion: &VRegion,
