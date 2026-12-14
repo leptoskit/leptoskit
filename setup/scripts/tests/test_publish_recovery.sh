@@ -438,6 +438,19 @@ run_step() {
 		"$@" bash "$script"
 }
 
+run_step_with_bash() {
+	local interpreter="$1"
+	local script="$2"
+	local state="$3"
+	local runner_temp="$4"
+	shift 4
+	mkdir -p "$runner_temp"
+	env PATH="$bin:$PATH" GH_STATE="$state" RUNNER_TEMP="$runner_temp" \
+		GH_TOKEN="fixture-token" GITHUB_RUN_ID="999999" \
+		RELEASE_WAIT_ATTEMPTS="2" RELEASE_WAIT_SECONDS="0" \
+		"$@" "$interpreter" "$script"
+}
+
 # =========================================================================
 # 1. Fresh release (0 assets) + dry_run + arm64 memory bounds + pre-build
 # =========================================================================
@@ -519,6 +532,41 @@ expect_success "pre-build builds leptoskit then lk with --jobs 1 on arm64 musl" 
 assert_contains "$prebuild_log" "cross build --profile dist --bin leptoskit --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target aarch64-unknown-linux-musl --jobs 1" "prebuild leptoskit arm64 musl"
 assert_contains "$prebuild_log" "cross build --profile dist --bin lk --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target aarch64-unknown-linux-musl --jobs 1" "prebuild lk arm64 musl"
 pass "pre-build runs sequentially with --jobs 1 on arm64 musl"
+
+# macOS runs `shell: bash` with /bin/bash 3.2, where a `set -u` script dies on
+# an empty `"${array[@]}"` expansion. The extracted step must build both
+# binaries there for Darwin (no optional arguments) and keep `--jobs 1` with
+# cargo or cross on ARM Linux.
+runner_bash=/bin/bash
+[ -x "$runner_bash" ] || fail "expected $runner_bash to exist"
+runner_bash_version="$("$runner_bash" -c "printf '%s' \"\$BASH_VERSION\"")"
+[ -n "$runner_bash_version" ] || fail "could not read the version of $runner_bash"
+printf 'Running the pre-build regression under %s (%s)\n' "$runner_bash" "$runner_bash_version"
+
+prebuild_cases=(
+	"x86_64-apple-darwin:cargo:"
+	"aarch64-apple-darwin:cargo:"
+	"aarch64-unknown-linux-gnu:cargo: --jobs 1"
+	"aarch64-unknown-linux-musl:cross: --jobs 1"
+)
+for entry in "${prebuild_cases[@]}"; do
+	target="${entry%%:*}"
+	rest="${entry#*:}"
+	tool="${rest%%:*}"
+	extra="${rest#*:}"
+	build_log="$fresh_rt/prebuild-${target}-runner-bash.log"
+	: >"$build_log"
+	expect_success "pre-build builds both binaries under /bin/bash $runner_bash_version on $target" \
+		run_step_with_bash "$runner_bash" "$steps_dir/prebuild_cli.sh" "$fresh_state" "$fresh_rt" \
+		env TARGET="$target" LEPTOSKIT_DEVTOOLS_UI_SHA256="$(printf '0%.0s' {1..64})" BUILD_LOG="$build_log"
+	expected="$(
+		printf '%s build --profile dist --bin leptoskit --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target %s%s\n' "$tool" "$target" "$extra"
+		printf '%s build --profile dist --bin lk --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target %s%s' "$tool" "$target" "$extra"
+	)"
+	actual="$(cat "$build_log")"
+	[ "$actual" = "$expected" ] || fail "pre-build under /bin/bash on $target logged '$actual', expected '$expected'"
+	pass "pre-build runs sequentially under /bin/bash with $tool$extra on $target"
+done
 
 # =========================================================================
 # 2. Partial recovery matching exact v0.5.0 attempt-1 96-asset state
