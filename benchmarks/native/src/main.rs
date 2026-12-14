@@ -8,11 +8,12 @@
 //! `LEPTOSKIT_BENCH_JSON_END` lines for the harness to harvest.
 //!
 //! ```text
-//! leptoskit_bench [--out run.json] [--runs 15] [--warmup 2] [--subject native-host] [--only native|yoga|wasm|screen|tap|js]
+//! leptoskit_bench [--out run.json] [--runs 15] [--warmup 2] [--subject native-host] [--only native|yoga|reactive|wasm|screen|tap|js]
 //! ```
 
 #[cfg(feature = "js")]
 mod js_layer;
+mod reactive;
 mod report;
 mod screen;
 mod tap;
@@ -83,6 +84,11 @@ fn run() -> Result<(), String> {
 	if wants(only, "native") || wants(only, "yoga") {
 		eprintln!("[bench] view layer");
 		view::run(&mut report, config)?;
+	}
+
+	if wants(only, "reactive") {
+		eprintln!("[bench] reactive layer");
+		reactive::run(&mut report, config)?;
 	}
 
 	if wants(only, "wasm") {

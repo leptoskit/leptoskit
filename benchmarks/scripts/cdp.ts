@@ -171,9 +171,11 @@ class CdpPage implements Page {
 		private readonly targetId: string,
 		private readonly closeTarget: () => Promise<void>,
 	) {
-		connection.on("Network.dataReceived", (params) => {
-			const { dataLength } = params as { dataLength: number };
-			this.#bytes += dataLength;
+		connection.on("Network.loadingFinished", (params) => {
+			const { encodedDataLength } = params as { encodedDataLength: number };
+			if (Number.isFinite(encodedDataLength)) {
+				this.#bytes += encodedDataLength;
+			}
 		});
 		connection.on("Page.loadEventFired", () => this.#loaded?.());
 		connection.on("Runtime.exceptionThrown", (params) => {

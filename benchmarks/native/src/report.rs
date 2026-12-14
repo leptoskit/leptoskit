@@ -74,6 +74,20 @@ impl Report {
 		);
 	}
 
+	/// Records a deterministic artifact size in bytes, checked against the
+	/// `bytes` regression thresholds in `benchmarks/policy.json`.
+	pub fn bytes(&mut self, id: &str, size: usize, label: &str) {
+		self.metrics.insert(
+			id.to_owned(),
+			Metric {
+				unit: "bytes",
+				class: "bytes",
+				label: label.to_owned(),
+				values: vec![size as f64],
+			},
+		);
+	}
+
 	/// Records a per-frame cost, in milliseconds: one scroll step or one
 	/// frame's work, which a display's frame budget bounds.
 	pub fn latency(&mut self, id: &str, label: &str, values: Vec<f64>) {

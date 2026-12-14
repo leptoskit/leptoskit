@@ -39,6 +39,12 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) -> Result<
 		return Ok(());
 	};
 
+	report.bytes(
+		"tap.counter-wasm-bytes",
+		bytes.len(),
+		"starter counter guest wasm size, raw",
+	);
+
 	let started = || -> (WasmHost<HeadlessBackend>, NodeId) {
 		let mut host = WasmHost::headless(bytes).expect("the counter guest instantiates");
 		host.start(VIEWPORT.0, VIEWPORT.1)

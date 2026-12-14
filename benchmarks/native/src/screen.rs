@@ -65,6 +65,12 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 		return;
 	};
 
+	report.bytes(
+		"screen.guest-wasm-bytes",
+		bytes.len(),
+		"screen guest wasm size, raw",
+	);
+
 	run_on(report, config, INTERPRETED, || {
 		Host::headless(bytes).expect("the embedded screen guest instantiates")
 	});

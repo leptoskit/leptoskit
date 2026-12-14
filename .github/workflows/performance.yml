@@ -78,7 +78,7 @@ jobs:
           fi
           # The crates a screen's frame passes through, the benchmarks, and
           # what builds them.
-          pattern='^(crates/leptoskit(_native|_reactive|_web|_yoga|_virtual|_wasm|_animation|_rive|_log|_aria)?/|benchmarks/(native|scripts|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+          pattern='^(crates/leptoskit(_native|_reactive|_web|_yoga|_virtual|_wasm|_animation|_rive|_log|_aria|_bridge_ffi|_macros)?/|benchmarks/(native|scripts|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
           if [ "$EVENT" = workflow_dispatch ] || git diff --name-only "$base...$head" | grep -Eq "$pattern"; then
             measure=true
           else
@@ -302,7 +302,7 @@ jobs:
           # Each line of `script` runs as its own command: no continuations.
           script: |
             mkdir -p target/perf
-            deno run -A benchmarks/scripts/native_bench.ts --platform android --device emulator-5554 --android-arch x86_64 --android-ndk "$ANDROID_HOME/ndk/$NDK_VERSION" --out target/perf/head.json --subject head --base-repo .perf-base --base-out target/perf/base.json --target-dir target/perf-head --base-target-dir target/perf-base --only native,yoga,wasm,screen,tap --runs 12 --rounds 4
+            deno run -A benchmarks/scripts/native_bench.ts --platform android --device emulator-5554 --android-arch x86_64 --android-ndk "$ANDROID_HOME/ndk/$NDK_VERSION" --out target/perf/head.json --subject head --base-repo .perf-base --base-out target/perf/base.json --target-dir target/perf-head --base-target-dir target/perf-base --only native,yoga,reactive,wasm,screen,tap --runs 12 --rounds 4
       - id: compare
         name: compare base with head
         shell: bash
