@@ -1884,85 +1884,37 @@ mod browser {
 		use wasm_bindgen::prelude::wasm_bindgen;
 
 		#[wasm_bindgen(inline_js = r#"
-let divTpl, spanTpl;
-function makeStyled(tagKind, cls) {
-	let el;
-	if (tagKind === 0) {
-		if (!divTpl) {
-			divTpl = document.createElement("div");
-			divTpl.setAttribute("data-lk-style", "");
-		}
-		el = divTpl.cloneNode(false);
-	} else {
-		if (!spanTpl) {
-			spanTpl = document.createElement("span");
-			spanTpl.setAttribute("data-lk-style", "");
-		}
-		el = spanTpl.cloneNode(false);
-	}
-	if (cls.length !== 0) el.className = cls;
-	return el;
+let d, s;
+export function mk(p, k, c, t) {
+	const e = (k
+		? (s || (s = document.createElement("span"), s.setAttribute("data-lk-style", ""), s))
+		: (d || (d = document.createElement("div"), d.setAttribute("data-lk-style", ""), d))
+	).cloneNode(false);
+	if (c) e.className = c;
+	if (t !== undefined) e.textContent = t;
+	if (p) p.appendChild(e);
+	return e;
 }
-export function create_styled(tagKind, cls) {
-	return makeStyled(tagKind, cls);
-}
-export function create_styled_into(parent, tagKind, cls) {
-	const el = makeStyled(tagKind, cls);
-	parent.appendChild(el);
-	return el;
-}
-export function create_styled_text(tagKind, cls, text) {
-	const el = makeStyled(tagKind, cls);
-	el.textContent = text;
-	return el;
-}
-export function create_styled_text_into(parent, tagKind, cls, text) {
-	const el = makeStyled(tagKind, cls);
-	el.textContent = text;
-	parent.appendChild(el);
-	return el;
-}
-export function append_void(parent, child) { parent.appendChild(child); }
-export function remove_void(parent, child) { parent.removeChild(child); }
-export function insert_before_void(parent, child, before) { parent.insertBefore(child, before || null); }
-export function replace_child_void(parent, next, old) { parent.replaceChild(next, old); }
-export function clear_children(parent) { parent.textContent = ""; }
-export function set_text_fast(node, text) { node.textContent = text; }
-export function set_data_fast(text, data) { text.data = data; }
+export function ap(p, c) { p.appendChild(c); }
+export function rm(p, c) { p.removeChild(c); }
+export function ib(p, c, b) { p.insertBefore(c, b || null); }
+export function rc(p, n, o) { p.replaceChild(n, o); }
 "#)]
 		extern "C" {
-			pub(super) fn create_styled(tag_kind: u8, cls: &str) -> web_sys::Element;
-			pub(super) fn create_styled_into(
-				parent: &web_sys::Node,
+			pub(super) fn mk(
+				parent: Option<&web_sys::Node>,
 				tag_kind: u8,
 				cls: &str,
+				text: Option<&str>,
 			) -> web_sys::Element;
-			pub(super) fn create_styled_text(
-				tag_kind: u8,
-				cls: &str,
-				text: &str,
-			) -> web_sys::Element;
-			pub(super) fn create_styled_text_into(
-				parent: &web_sys::Node,
-				tag_kind: u8,
-				cls: &str,
-				text: &str,
-			) -> web_sys::Element;
-			pub(super) fn append_void(parent: &web_sys::Node, child: &web_sys::Node);
-			pub(super) fn remove_void(parent: &web_sys::Node, child: &web_sys::Node);
-			pub(super) fn insert_before_void(
+			pub(super) fn ap(parent: &web_sys::Node, child: &web_sys::Node);
+			pub(super) fn rm(parent: &web_sys::Node, child: &web_sys::Node);
+			pub(super) fn ib(
 				parent: &web_sys::Node,
 				child: &web_sys::Node,
 				before: Option<&web_sys::Node>,
 			);
-			pub(super) fn replace_child_void(
-				parent: &web_sys::Node,
-				next: &web_sys::Node,
-				old: &web_sys::Node,
-			);
-			pub(super) fn clear_children(parent: &web_sys::Node);
-			pub(super) fn set_text_fast(node: &web_sys::Node, text: &str);
-			pub(super) fn set_data_fast(text: &web_sys::Text, data: &str);
+			pub(super) fn rc(parent: &web_sys::Node, next: &web_sys::Node, old: &web_sys::Node);
 		}
 	}
 
@@ -2281,13 +2233,12 @@ export function set_data_fast(text, data) { text.data = data; }
 		}
 	}
 
-	fn attach_browser_region(
+	fn attach_browser_region<const HYDRATE: bool>(
 		doc: &web_sys::Document,
 		el: &web_sys::Element,
 		vregion: &VRegion,
 		styles: Option<&SharedStyles>,
 		initial_state: Option<Rc<RefCell<RegionState>>>,
-		hydrate_existing: bool,
 	) -> RegionSlot {
 		let state = initial_state.unwrap_or_else(|| {
 			Rc::new(RefCell::new(RegionState {
@@ -2321,7 +2272,7 @@ export function set_data_fast(text, data) { text.data = data; }
 
 				{
 					let mut region_state = effect_state.borrow_mut();
-					if hydrate_existing && first.is_none() {
+					if HYDRATE && first.is_none() {
 						region_state.children =
 							hydrate_browser_children(&doc, &el, &next_vnodes, styles.as_deref());
 						region_state.vnodes = next_vnodes;
@@ -2439,7 +2390,7 @@ export function set_data_fast(text, data) { text.data = data; }
 			VNode::Text(text) => {
 				let node: web_sys::Node = doc.create_text_node(text).into();
 				if let Some(p) = parent {
-					fast_dom::append_void(p, &node);
+					fast_dom::ap(p, &node);
 				}
 				BrowserNode::leaf(node)
 			}
@@ -2448,7 +2399,7 @@ export function set_data_fast(text, data) { text.data = data; }
 				span.set_inner_html(raw.as_str());
 				let node: web_sys::Node = span.into();
 				if let Some(p) = parent {
-					fast_dom::append_void(p, &node);
+					fast_dom::ap(p, &node);
 				}
 				BrowserNode::leaf(node)
 			}
@@ -2466,7 +2417,7 @@ export function set_data_fast(text, data) { text.data = data; }
 					));
 				}
 				if let Some(p) = parent {
-					fast_dom::append_void(p, &wrapper_node);
+					fast_dom::ap(p, &wrapper_node);
 				}
 
 				BrowserNode {
@@ -2492,7 +2443,7 @@ export function set_data_fast(text, data) { text.data = data; }
 					child_nodes.push(create_dom_node_into(doc, child, Some(&el_node), styles));
 				}
 				if let Some(p) = parent {
-					fast_dom::append_void(p, &el_node);
+					fast_dom::ap(p, &el_node);
 				}
 
 				BrowserNode {
@@ -2535,11 +2486,7 @@ export function set_data_fast(text, data) { text.data = data; }
 
 		if is_plain_interactive && let Some((tag_kind, cls)) = plain_styled_class(ve) {
 			if let [VNode::Text(text)] = ve.children.as_slice() {
-				let el = if let Some(p) = parent {
-					fast_dom::create_styled_text_into(p, tag_kind, cls, text)
-				} else {
-					fast_dom::create_styled_text(tag_kind, cls, text)
-				};
+				let el = fast_dom::mk(parent, tag_kind, cls, Some(text));
 				return BrowserNode {
 					dom: el.into(),
 					listeners: Listeners::default(),
@@ -2551,11 +2498,7 @@ export function set_data_fast(text, data) { text.data = data; }
 				};
 			}
 
-			let el = if let Some(p) = parent {
-				fast_dom::create_styled_into(p, tag_kind, cls)
-			} else {
-				fast_dom::create_styled(tag_kind, cls)
-			};
+			let el = fast_dom::mk(parent, tag_kind, cls, None);
 			let el_node: web_sys::Node = el.into();
 			let mut child_nodes = Vec::with_capacity(ve.children.len());
 			for child in &ve.children {
@@ -2583,7 +2526,7 @@ export function set_data_fast(text, data) { text.data = data; }
 				.any(|(k, v)| k.as_ref() == "data-lk-style" && v.is_none());
 			if has_lk_style && let Some(tag_kind) = styled_tag_kind(&ve.tag) {
 				cloned_styled = true;
-				fast_dom::create_styled(tag_kind, "")
+				fast_dom::mk(None, tag_kind, "", None)
 			} else {
 				doc.create_element(&ve.tag).expect("create html element")
 			}
@@ -2611,10 +2554,10 @@ export function set_data_fast(text, data) { text.data = data; }
 		};
 
 		let (child_nodes, inline_text, region_slot) = if let Some(region) = &ve.region {
-			let slot = attach_browser_region(doc, &el, region, styles, None, false);
+			let slot = attach_browser_region::<false>(doc, &el, region, styles, None);
 			(Vec::new(), false, Some(slot))
 		} else if let [VNode::Text(text)] = ve.children.as_slice() {
-			fast_dom::set_text_fast(&el, text);
+			el.set_text_content(Some(text));
 			(Vec::new(), true, None)
 		} else {
 			let mut child_nodes = Vec::with_capacity(ve.children.len());
@@ -2628,7 +2571,7 @@ export function set_data_fast(text, data) { text.data = data; }
 		let binding_owner = attach_browser_bindings(doc, &el, ve.bindings.as_deref());
 		let dom: web_sys::Node = el.into();
 		if let Some(p) = parent {
-			fast_dom::append_void(p, &dom);
+			fast_dom::ap(p, &dom);
 		}
 		BrowserNode {
 			dom,
@@ -3602,18 +3545,18 @@ export function set_data_fast(text, data) { text.data = data; }
 
 	fn set_inline_text(node: &mut BrowserNode, next: &str) {
 		if let Some(text_node) = &node.inline_text_node {
-			fast_dom::set_data_fast(text_node, next);
+			text_node.set_data(next);
 			return;
 		}
 		if let Some(first) = node.dom.first_child()
 			&& first.node_type() == web_sys::Node::TEXT_NODE
 		{
 			let text_node: web_sys::Text = first.unchecked_into();
-			fast_dom::set_data_fast(&text_node, next);
+			text_node.set_data(next);
 			node.inline_text_node = Some(text_node);
 			return;
 		}
-		fast_dom::set_text_fast(&node.dom, next);
+		node.dom.set_text_content(Some(next));
 	}
 
 	fn materialize_inline_text(node: &mut BrowserNode) {
@@ -3676,9 +3619,9 @@ export function set_data_fast(text, data) { text.data = data; }
 			(VNode::Text(a), VNode::Text(b)) => {
 				if a != b {
 					if node.dom.node_type() == web_sys::Node::TEXT_NODE {
-						fast_dom::set_data_fast(node.dom.unchecked_ref::<web_sys::Text>(), b);
+						node.dom.unchecked_ref::<web_sys::Text>().set_data(b);
 					} else {
-						fast_dom::set_text_fast(&node.dom, b);
+						node.dom.set_text_content(Some(b));
 					}
 				}
 			}
@@ -3717,7 +3660,7 @@ export function set_data_fast(text, data) { text.data = data; }
 			}
 			_ => {
 				let fresh = create_dom_node(doc, new_vnode, styles);
-				fast_dom::replace_child_void(parent_dom, &fresh.dom, &node.dom);
+				fast_dom::rc(parent_dom, &fresh.dom, &node.dom);
 				*node = fresh;
 			}
 		}
@@ -3784,7 +3727,7 @@ export function set_data_fast(text, data) { text.data = data; }
 				return;
 			}
 			if new_e.children.is_empty() {
-				fast_dom::clear_children(&node.dom);
+				node.dom.set_text_content(Some(""));
 				node.inline_text = false;
 				node.inline_text_node = None;
 				return;
@@ -3794,7 +3737,7 @@ export function set_data_fast(text, data) { text.data = data; }
 			&& old_e.children.is_empty()
 			&& let [VNode::Text(new_text)] = new_e.children.as_slice()
 		{
-			fast_dom::set_text_fast(&node.dom, new_text);
+			node.dom.set_text_content(Some(new_text));
 			node.inline_text = true;
 			node.inline_text_node = None;
 			return;
@@ -3824,8 +3767,8 @@ export function set_data_fast(text, data) { text.data = data; }
 					return;
 				}
 				let prev_state = node.region_slot.take().map(|slot| slot.state);
-				node.region_slot = Some(attach_browser_region(
-					doc, el, new_r, styles, prev_state, false,
+				node.region_slot = Some(attach_browser_region::<false>(
+					doc, el, new_r, styles, prev_state,
 				));
 			}
 			(None, Some(new_r)) => {
@@ -3834,13 +3777,12 @@ export function set_data_fast(text, data) { text.data = data; }
 					vnodes: old_e.children.clone(),
 					children: std::mem::take(&mut node.children),
 				}));
-				node.region_slot = Some(attach_browser_region(
+				node.region_slot = Some(attach_browser_region::<false>(
 					doc,
 					el,
 					new_r,
 					styles,
 					Some(prev_state),
-					false,
 				));
 			}
 			(Some(_), None) => {
@@ -3893,7 +3835,7 @@ export function set_data_fast(text, data) { text.data = data; }
 		for vnode in new_vnodes {
 			children.push(create_dom_node_into(doc, vnode, Some(frag_node), styles));
 		}
-		fast_dom::append_void(parent_dom, frag_node);
+		fast_dom::ap(parent_dom, frag_node);
 	}
 
 	fn patch_browser_children(
@@ -3909,7 +3851,7 @@ export function set_data_fast(text, data) { text.data = data; }
 		}
 		if new_vnodes.is_empty() {
 			children.clear();
-			fast_dom::clear_children(parent_dom);
+			parent_dom.set_text_content(Some(""));
 			return;
 		}
 		if old_vnodes.is_empty() && children.is_empty() {
@@ -3933,7 +3875,7 @@ export function set_data_fast(text, data) { text.data = data; }
 			}
 			if children.len() > shared {
 				for removed in children.drain(shared..) {
-					fast_dom::remove_void(parent_dom, &removed.dom);
+					fast_dom::rm(parent_dom, &removed.dom);
 				}
 			}
 			if new_vnodes.len() > shared {
@@ -3997,7 +3939,7 @@ export function set_data_fast(text, data) { text.data = data; }
 
 		if matched_count == 0 {
 			children.clear();
-			fast_dom::clear_children(parent_dom);
+			parent_dom.set_text_content(Some(""));
 			append_browser_nodes(doc, parent_dom, children, new_vnodes, styles);
 			return;
 		}
@@ -4005,7 +3947,7 @@ export function set_data_fast(text, data) { text.data = data; }
 		let mut pool: Vec<Option<BrowserNode>> = children.drain(..).map(Some).collect();
 		for (old_idx, used) in matched_old.iter().enumerate() {
 			if !used && let Some(removed) = pool.get_mut(old_idx).and_then(Option::take) {
-				fast_dom::remove_void(parent_dom, &removed.dom);
+				fast_dom::rm(parent_dom, &removed.dom);
 			}
 		}
 
@@ -4044,12 +3986,12 @@ export function set_data_fast(text, data) { text.data = data; }
 		}
 
 		if let Some(frag) = trailing_fragment {
-			fast_dom::append_void(parent_dom, frag.as_ref());
+			fast_dom::ap(parent_dom, frag.as_ref());
 		} else if needs_reorder {
 			let mut after: Option<web_sys::Node> = None;
 			for child in ordered.iter().rev() {
 				if child.dom.next_sibling() != after {
-					fast_dom::insert_before_void(parent_dom, &child.dom, after.as_ref());
+					fast_dom::ib(parent_dom, &child.dom, after.as_ref());
 				}
 				after = Some(child.dom.clone());
 			}
@@ -4183,7 +4125,8 @@ export function set_data_fast(text, data) { text.data = data; }
 					);
 					let (hydrated_children, inline_text, inline_text_node, region_slot) =
 						if let Some(region) = &ve.region {
-							let slot = attach_browser_region(doc, &el, region, styles, None, true);
+							let slot =
+								attach_browser_region::<true>(doc, &el, region, styles, None);
 							(Vec::new(), false, None, Some(slot))
 						} else if let [VNode::RawHtml(raw)] = ve.children.as_slice() {
 							if el.inner_html() != raw.as_str() {

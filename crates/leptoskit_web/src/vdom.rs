@@ -952,50 +952,23 @@ fn resolve_element_class_and_sheet(
 ) -> String {
 	let base_is_empty = base.is_empty();
 	let base_is_block = !base_is_empty && base == "display:block;";
-	if (base_is_empty || base_is_block) && !has_rare {
-		let slot = Sheets::cache_slot(
+	let cache_slot = ((base_is_empty || base_is_block) && !has_rare).then(|| {
+		Sheets::cache_slot(
 			element.classes(),
 			element.kind,
 			styles_active,
 			base_is_block,
-		);
-		if let Some(entry) = &sheets.scope_cache[slot]
-			&& entry.classes.same_arc(element.classes())
-			&& entry.kind == element.kind
-			&& entry.styles_active == styles_active
-			&& entry.base_is_block == base_is_block
-		{
-			return entry.class_attr.clone();
-		}
+		)
+	});
 
-		let utilities = element.classes().classes();
-		let mut class = String::with_capacity(utilities.len() + 1 + styles::SCOPE_LEN);
-		class.push_str(utilities);
-		if !class.is_empty() {
-			class.push(' ');
-		}
-		let scope_start = class.len();
-		styles::push_style_scope(&mut class, base, utilities, element.kind, styles_active);
-		let scope = &class[scope_start..];
-		if sheets.needs(scope) {
-			let sheet = styles::scoped_sheet(
-				scope,
-				base,
-				element.classes(),
-				element.kind,
-				styles_active,
-				"",
-			);
-			sheets.map.insert(scope.to_owned(), sheet);
-		}
-		sheets.scope_cache[slot] = Some(ScopeCacheEntry {
-			classes: element.classes().clone(),
-			kind: element.kind,
-			styles_active,
-			base_is_block,
-			class_attr: class.clone(),
-		});
-		return class;
+	if let Some(slot) = cache_slot
+		&& let Some(entry) = &sheets.scope_cache[slot]
+		&& entry.classes.same_arc(element.classes())
+		&& entry.kind == element.kind
+		&& entry.styles_active == styles_active
+		&& entry.base_is_block == base_is_block
+	{
+		return entry.class_attr.clone();
 	}
 
 	// The class attribute: the utilities, then the scope, in one allocation.
@@ -1012,16 +985,32 @@ fn resolve_element_class_and_sheet(
 	let scope = &class[scope_start..];
 
 	if sheets.needs(scope) {
+		let motion = if has_rare {
+			styles::motion_rules(&element.props)
+		} else {
+			String::new()
+		};
 		let sheet = styles::scoped_sheet(
 			scope,
 			base,
 			element.classes(),
 			element.kind,
 			styles_active,
-			&styles::motion_rules(&element.props),
+			&motion,
 		);
 		sheets.map.insert(scope.to_owned(), sheet);
 	}
+
+	if let Some(slot) = cache_slot {
+		sheets.scope_cache[slot] = Some(ScopeCacheEntry {
+			classes: element.classes().clone(),
+			kind: element.kind,
+			styles_active,
+			base_is_block,
+			class_attr: class.clone(),
+		});
+	}
+
 	class
 }
 

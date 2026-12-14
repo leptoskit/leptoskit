@@ -198,29 +198,11 @@ impl RootStyles {
 					&mut self.base_generation,
 					self.ssr_style.is_some(),
 					base,
-				) {
+				) || sheets.is_empty()
+				{
 					return;
 				}
-
-				if sheets.is_empty() {
-					return;
-				}
-
-				let mut text = String::new();
-				let mut added = 0;
-				for (scope, css) in sheets {
-					if !self.scopes.contains(scope) {
-						self.scopes.insert(scope.clone());
-						if !css.is_empty() {
-							text.push_str(css);
-							added += 1;
-						}
-					}
-				}
-
-				if added > 0 {
-					add(doc, chunks, text, added);
-				}
+				adopt_new_scopes(doc, &mut self.scopes, chunks, sheets);
 			}
 			Target::Element(style) => {
 				let len = sheets.values().map(String::len).sum();
@@ -231,23 +213,9 @@ impl RootStyles {
 				if text == self.base {
 					return;
 				}
-
-				if style.is_none() {
-					let Some(head) = doc.head() else {
-						return;
-					};
-					let Ok(element) = doc.create_element("style") else {
-						return;
-					};
-					let _ = element.set_attribute("data-lk-styles", "");
-					let _ = head.append_child(&element);
-					*style = Some(element);
+				if write_style_element(doc, style, &text) {
+					self.base = text;
 				}
-
-				if let Some(style) = style {
-					style.set_text_content(Some(&text));
-				}
-				self.base = text;
 			}
 		}
 	}
@@ -265,21 +233,7 @@ impl RootStyles {
 
 		match &mut self.target {
 			Target::Adopted { chunks, .. } => {
-				let mut text = String::new();
-				let mut added = 0;
-				for (scope, css) in sheets {
-					if !self.scopes.contains(scope) {
-						self.scopes.insert(scope.clone());
-						if !css.is_empty() {
-							text.push_str(css);
-							added += 1;
-						}
-					}
-				}
-
-				if added > 0 {
-					add(doc, chunks, text, added);
-				}
+				adopt_new_scopes(doc, &mut self.scopes, chunks, sheets);
 			}
 			Target::Element(style) => {
 				let mut added = false;
@@ -292,25 +246,8 @@ impl RootStyles {
 						}
 					}
 				}
-
-				if !added {
-					return;
-				}
-
-				if style.is_none() {
-					let Some(head) = doc.head() else {
-						return;
-					};
-					let Ok(element) = doc.create_element("style") else {
-						return;
-					};
-					let _ = element.set_attribute("data-lk-styles", "");
-					let _ = head.append_child(&element);
-					*style = Some(element);
-				}
-
-				if let Some(style) = style {
-					style.set_text_content(Some(&self.base));
+				if added {
+					write_style_element(doc, style, &self.base);
 				}
 			}
 		}
@@ -374,6 +311,52 @@ fn sync_adopted_base(
 		*cached_base = text;
 	}
 	*cached_generation = Some(generation);
+	true
+}
+
+fn adopt_new_scopes(
+	doc: &web_sys::Document,
+	scopes: &mut ScopeSet,
+	chunks: &mut Vec<Chunk>,
+	sheets: &BTreeMap<String, String>,
+) {
+	let mut text = String::new();
+	let mut added = 0;
+	for (scope, css) in sheets {
+		if !scopes.contains(scope) {
+			scopes.insert(scope.clone());
+			if !css.is_empty() {
+				text.push_str(css);
+				added += 1;
+			}
+		}
+	}
+
+	if added > 0 {
+		add(doc, chunks, text, added);
+	}
+}
+
+fn write_style_element(
+	doc: &web_sys::Document,
+	style: &mut Option<web_sys::Element>,
+	text: &str,
+) -> bool {
+	if style.is_none() {
+		let Some(head) = doc.head() else {
+			return false;
+		};
+		let Ok(element) = doc.create_element("style") else {
+			return false;
+		};
+		let _ = element.set_attribute("data-lk-styles", "");
+		let _ = head.append_child(&element);
+		*style = Some(element);
+	}
+
+	if let Some(style) = style {
+		style.set_text_content(Some(text));
+	}
 	true
 }
 
