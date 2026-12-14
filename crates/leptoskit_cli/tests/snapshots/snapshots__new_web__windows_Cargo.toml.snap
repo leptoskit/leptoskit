@@ -12,9 +12,13 @@ publish = false
 name = "leptoskit_app"
 crate-type = ["staticlib"]
 
+[features]
+dev-reload = ["leptoskit/codepush-http"]
+rive = ["leptoskit/rive"]
+
 [target.'cfg(target_os = "windows")'.dependencies]
-leptoskit_bridge_ffi = { version = "=[version]", default-features = false, features = ["app"] }
-leptoskit = { version = "=[version]", default-features = false, features = ["wasm", "rive", "windows", "codepush-http"] }
+leptoskit_bridge_ffi = { version = "=[version]", default-features = false, features = ["app-core"] }
+leptoskit = { version = "=[version]", default-features = false, features = ["wasm", "windows"] }
 
 [[bin]]
 name = "snapshotted-windows"

@@ -486,8 +486,9 @@ fn ios_configurations(
 			id(PROJECT_DEBUG + offset)
 		)?;
 		let release_strip = if offset == 1 {
-			" DEAD_CODE_STRIPPING = YES; DEPLOYMENT_POSTPROCESSING = YES; STRIP_INSTALLED_PRODUCT \
-			 = YES; STRIP_STYLE = all;"
+			" DEAD_CODE_STRIPPING = YES; DEPLOYMENT_POSTPROCESSING = YES; ENABLE_NS_ASSERTIONS = \
+			 NO; GCC_OPTIMIZATION_LEVEL = s; STRIP_INSTALLED_PRODUCT = YES; STRIP_STYLE = all; \
+			 SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = \"-Osize\";"
 		} else {
 			""
 		};
@@ -1255,6 +1256,7 @@ mod tests {
 			host_features: Vec::new(),
 			devtools_feature: None,
 			compiled_feature: None,
+			optional_features: crate::native::registry::OptionalHostFeatures::default(),
 			missing: Vec::new(),
 			scene3d: false,
 		}
@@ -1305,6 +1307,18 @@ mod tests {
 		let project = project(&registry);
 
 		assert!(project.contains("lastKnownFileType = folder; name = assets;"));
+		for setting in [
+			"DEAD_CODE_STRIPPING = YES;",
+			"ENABLE_NS_ASSERTIONS = NO;",
+			"GCC_OPTIMIZATION_LEVEL = s;",
+			"SWIFT_COMPILATION_MODE = wholemodule;",
+			"SWIFT_OPTIMIZATION_LEVEL = \"-Osize\";",
+		] {
+			assert!(
+				project.contains(setting),
+				"missing {setting} in:\n{project}"
+			);
+		}
 		let assets =
 			crate::native::generated_dir(root, crate::native::Target::Ios).join("mobile/assets");
 		assert!(project.contains(&super::quote(&assets).unwrap()));
@@ -1447,6 +1461,7 @@ mod tests {
 			host_features: Vec::new(),
 			devtools_feature: None,
 			compiled_feature: None,
+			optional_features: crate::native::registry::OptionalHostFeatures::default(),
 			missing: Vec::new(),
 			scene3d: false,
 		};
@@ -1511,6 +1526,7 @@ mod tests {
 			host_features: Vec::new(),
 			devtools_feature: None,
 			compiled_feature: None,
+			optional_features: crate::native::registry::OptionalHostFeatures::default(),
 			missing: Vec::new(),
 			scene3d: false,
 		};

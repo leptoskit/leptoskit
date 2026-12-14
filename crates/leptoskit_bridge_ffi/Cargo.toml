@@ -102,10 +102,10 @@ leptoskit_devtools_protocol = { workspace = true, optional = true }
 leptoskit_plugin_devtools = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-leptoskit_appkit = { workspace = true, optional = true }
+leptoskit_appkit = { workspace = true, default-features = false, optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-leptoskit_uikit = { workspace = true, optional = true }
+leptoskit_uikit = { workspace = true, default-features = false, optional = true }
 
 [dev-dependencies]
 base64 = { workspace = true }

@@ -153,6 +153,62 @@ fn apps_that_draw_scenes_turn_on_async_plugins_scene3d_features() {
 }
 
 #[test]
+fn rive_is_enabled_only_when_the_app_builds_more_than_the_protocol() {
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	let with_rive = |rive_features: serde_json::Value| {
+		let mut metadata = async_metadata();
+		metadata.packages[1].features = serde_json::from_value(json!({
+			"app-core": [],
+			"updates": [],
+			"codepush-http": [],
+			"dev-reload": [],
+			"detailed-errors": [],
+			"rive": []
+		}))
+		.unwrap();
+		metadata.packages.push(
+			serde_json::from_value(json!({
+				"id": "rive",
+				"name": "leptoskit_rive",
+				"manifest_path": "/sdk/rive/Cargo.toml",
+				"metadata": null
+			}))
+			.unwrap(),
+		);
+		metadata.resolve.nodes.push(
+			serde_json::from_value(json!({"id": "rive", "deps": [], "features": rive_features}))
+				.unwrap(),
+		);
+		metadata
+	};
+
+	// Protocol-only (`serde`) never enables the native C++ Rive runtime.
+	let protocol_only = resolve_metadata(with_rive(json!(["serde"])), &config).unwrap();
+	assert!(!protocol_only.host_features.contains(&"ffi/rive".into()));
+	assert_eq!(
+		protocol_only.optional_features.updates.as_deref(),
+		Some("ffi/updates")
+	);
+	assert_eq!(
+		protocol_only.optional_features.codepush_http.as_deref(),
+		Some("ffi/codepush-http")
+	);
+	assert_eq!(
+		protocol_only.optional_features.dev_reload.as_deref(),
+		Some("ffi/dev-reload")
+	);
+	assert_eq!(
+		protocol_only.optional_features.detailed_errors.as_deref(),
+		Some("ffi/detailed-errors")
+	);
+
+	// Enabling a runtime feature (`native` or `web`) opts the host into Rive.
+	let with_runtime = resolve_metadata(with_rive(json!(["serde", "native"])), &config).unwrap();
+	assert!(with_runtime.host_features.contains(&"ffi/rive".into()));
+}
+
+#[test]
 fn quest_hosts_turn_on_async_plugins_quest_features() {
 	let mut config = LeptoskitConfig::default();
 	config.app.name = "app".into();

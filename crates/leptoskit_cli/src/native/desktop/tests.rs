@@ -190,6 +190,7 @@ fn clipboard_registry(root: &Path) -> Registry {
 		host_features: vec![],
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -228,6 +229,7 @@ fn support_registry(root: &Path) -> Registry {
 		host_features: vec![],
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	}
@@ -517,6 +519,7 @@ fn generated_app_swift_typechecks_with_and_without_the_notifications_module() {
 		host_features: Vec::new(),
 		devtools_feature: None,
 		compiled_feature: None,
+		optional_features: crate::native::registry::OptionalHostFeatures::default(),
 		missing: Vec::new(),
 		scene3d: false,
 	};
@@ -722,6 +725,7 @@ fn macos_generates_location_plugin_in_default_and_foreground_only_modes() {
 			host_features: vec![],
 			devtools_feature: None,
 			compiled_feature: None,
+			optional_features: crate::native::registry::OptionalHostFeatures::default(),
 			missing: Vec::new(),
 			scene3d: false,
 		}

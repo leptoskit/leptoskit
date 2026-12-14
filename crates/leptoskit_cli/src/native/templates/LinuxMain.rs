@@ -13,6 +13,7 @@ mod generated {
 
 #[cfg(target_os = "linux")]
 mod application {
+	#[cfg(feature = "rive")]
 	use std::cell::Cell;
 	use std::cell::RefCell;
 	use std::rc::Rc;
@@ -22,6 +23,7 @@ mod application {
 	use leptoskit::gtk::GtkBackend;
 	use leptoskit::gtk::gtk;
 	use leptoskit::gtk::gtk::prelude::*;
+	#[cfg(feature = "rive")]
 	use leptoskit::native::RiveEnvironment;
 	use leptoskit::wasm::WasmHost;
 	use leptoskit_bridge_ffi::app::Frame;
@@ -35,6 +37,7 @@ mod application {
 	const INITIAL_WIDTH: i32 = 800;
 	const INITIAL_HEIGHT: i32 = 600;
 	/// How often a development session checks for a rebuilt guest.
+	#[cfg(feature = "dev-reload")]
 	const DEVELOPMENT_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 	pub(super) fn run() -> runtime::AppResult<()> {
@@ -61,11 +64,17 @@ mod application {
 			INITIAL_HEIGHT,
 		);
 		let frames = Rc::new(RiveFrames {
+			#[cfg(feature = "rive")]
 			host: Rc::downgrade(&host),
+			#[cfg(feature = "rive")]
 			window: window.downgrade(),
+			#[cfg(feature = "rive")]
 			failure: Rc::clone(&failure),
+			#[cfg(feature = "rive")]
 			callback: RefCell::new(None),
+			#[cfg(feature = "rive")]
 			previous: Cell::new(None),
+			#[cfg(feature = "rive")]
 			deadline: Cell::new(0),
 		});
 		let wake = Rc::new(GuestWake {
@@ -143,6 +152,7 @@ mod application {
 
 	/// Swaps in each guest `leptoskit dev` rebuilds, when it launched this
 	/// debug build. The window and its unchanged widgets stay as they are.
+	#[cfg(feature = "dev-reload")]
 	fn install_development(
 		host: &Host,
 		plugins: &Plugins,
@@ -181,8 +191,19 @@ mod application {
 		});
 	}
 
+	#[cfg(not(feature = "dev-reload"))]
+	fn install_development(
+		_host: &Host,
+		_plugins: &Plugins,
+		_running: &[u8],
+		_frames: &Rc<RiveFrames>,
+		_wake: &Rc<GuestWake>,
+	) {
+	}
+
 	/// A guest that fails to load leaves the running one, and its plugins,
 	/// as they were.
+	#[cfg(feature = "dev-reload")]
 	fn reload(
 		host: &mut WasmHost<GtkBackend>,
 		plugins: &mut PluginHost,
@@ -379,15 +400,22 @@ mod application {
 	/// The GTK frame clock drives visible scenes, with no polling source while
 	/// idle.
 	struct RiveFrames {
+		#[cfg(feature = "rive")]
 		host: Weak<RefCell<WasmHost<GtkBackend>>>,
+		#[cfg(feature = "rive")]
 		window: gtk::glib::WeakRef<gtk::Window>,
+		#[cfg(feature = "rive")]
 		failure: Failure,
+		#[cfg(feature = "rive")]
 		callback: RefCell<Option<gtk::TickCallbackId>>,
+		#[cfg(feature = "rive")]
 		previous: Cell<Option<i64>>,
+		#[cfg(feature = "rive")]
 		deadline: Cell<i64>,
 	}
 
 	impl RiveFrames {
+		#[cfg(feature = "rive")]
 		fn stop(&self) {
 			if let Some(callback) = self.callback.take() {
 				callback.remove();
@@ -397,6 +425,12 @@ mod application {
 			self.deadline.set(0);
 		}
 
+		#[cfg(not(feature = "rive"))]
+		fn stop(&self) {
+			let _ = self;
+		}
+
+		#[cfg(feature = "rive")]
 		fn request(self: &Rc<Self>) {
 			let Some(window) = self.window.upgrade() else {
 				self.stop();
@@ -472,6 +506,11 @@ mod application {
 				}
 			});
 			self.callback.replace(Some(callback));
+		}
+
+		#[cfg(not(feature = "rive"))]
+		fn request(self: &Rc<Self>) {
+			let _ = self;
 		}
 	}
 
