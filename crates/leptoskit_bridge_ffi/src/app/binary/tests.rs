@@ -597,6 +597,10 @@ fn decode(bytes: &[u8]) -> Value {
 
 /// Every typed property, properties sent in the JSON form, and every kind of
 /// mutation.
+#[expect(
+	clippy::too_many_lines,
+	reason = "fixture populates every typed property and mutation kind in one sample"
+)]
 fn sample() -> (Option<usize>, Vec<Mutation>) {
 	let mut yoga = Yoga::new();
 	let ids: Vec<NodeId> = (0..5).map(|_| yoga.create_node()).collect();

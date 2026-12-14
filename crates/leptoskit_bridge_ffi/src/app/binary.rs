@@ -651,10 +651,6 @@ impl Writer {
 		}
 	}
 
-	#[expect(
-		clippy::too_many_lines,
-		reason = "one sequential pass encodes the 21 binary ARIA fields in bit order"
-	)]
 	fn aria(&mut self, aria: &Aria) -> io::Result<()> {
 		let mut mask = 0u32;
 		for (bit, set) in [
