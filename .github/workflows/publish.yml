@@ -1499,12 +1499,15 @@ jobs:
           if [[ "$TARGET" == *-musl ]]; then
             build_tool=cross
           fi
-          extra_args=()
+          # Bash 3.2, the macOS runner's /bin/bash, treats an empty array
+          # expansion as unbound under `set -u`, so optional arguments go
+          # through the positional parameters instead.
+          set --
           if [[ "$TARGET" == aarch64-unknown-linux-* ]]; then
-            extra_args+=(--jobs 1)
+            set -- --jobs 1
           fi
-          "$build_tool" build --profile dist --bin leptoskit --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target "$TARGET" "${extra_args[@]}"
-          "$build_tool" build --profile dist --bin lk --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target "$TARGET" "${extra_args[@]}"
+          "$build_tool" build --profile dist --bin leptoskit --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target "$TARGET" "$@"
+          "$build_tool" build --profile dist --bin lk --locked --manifest-path crates/leptoskit_cli/Cargo.toml --target "$TARGET" "$@"
 
       - name: guard cli release upload
         if: inputs.dry_run != true && steps.recovery.outputs.need_cli == 'true'
