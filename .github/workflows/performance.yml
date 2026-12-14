@@ -63,8 +63,13 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           DISPATCH_BASE: ${{ inputs.base }}
         run: |
           set -euo pipefail
@@ -79,7 +84,14 @@ jobs:
           # The crates a screen's frame passes through, the benchmarks, and
           # what builds them.
           pattern='^(crates/leptoskit(_native|_reactive|_web|_yoga|_virtual|_wasm|_animation|_rive|_log|_aria|_bridge_ffi|_macros)?/|benchmarks/(native|scripts|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
-          if [ "$EVENT" = workflow_dispatch ] || git diff --name-only "$base...$head" | grep -Eq "$pattern"; then
+          if [ "$EVENT" = pull_request ] &&
+            [ "$PR_BASE_REF" = main ] &&
+            [ "$PR_HEAD_REF" = "monochange/release/release" ] &&
+            [ "$PR_HEAD_REPO" = "$REPO" ] &&
+            [ "$PR_AUTHOR" = "monochange[bot]" ]; then
+            measure=false
+            echo "Automated Monochange release PR; skipping rendering performance measurements."
+          elif [ "$EVENT" = workflow_dispatch ] || git diff --name-only "$base...$head" | grep -Eq "$pattern"; then
             measure=true
           else
             measure=false
@@ -139,6 +151,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: perf-web
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: false
           cache-on-failure: false
       - name: measure base and head
@@ -199,6 +212,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: perf-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: false
           cache-on-failure: false
       - name: measure base and head
@@ -277,6 +291,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: perf-android
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: false
           cache-on-failure: false
       - name: build base and head
@@ -352,6 +367,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: perf-ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: false
           cache-on-failure: false
       - name: boot a simulator

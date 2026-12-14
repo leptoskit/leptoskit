@@ -75,6 +75,7 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: fmt
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
 
       - name: check formatting
@@ -204,6 +205,7 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: linux-clippy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
 
       - name: lint workspace and standalone Rust targets
@@ -245,7 +247,10 @@ jobs:
       - name: cache rust artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: linux-unit-tests
+          # Shared trusted main-only Linux dependency cache restored read-only
+          # by PR runs, acceptance gates, and release devtools-ui builds.
+          shared-key: linux-rust-deps
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
 
       - name: unit and core runtime tests
@@ -314,6 +319,7 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: linux-workspace-check
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
 
       - name: check standalone lockfiles

@@ -1006,7 +1006,14 @@ jobs:
     runs-on: ubuntu-latest
     # The admin pages' client builds here too.
     timeout-minutes: 60
+    # Disable debuginfo and incremental compilation for faster cold builds of
+    # the shipped DevTools archive and admin client without restoring any cache.
     env:
+      CARGO_TERM_COLOR: always
+      CARGO_NET_RETRY: "10"
+      CARGO_BUILD_JOBS: "4"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
       CC: gcc
       CXX: g++
     permissions:
@@ -1068,12 +1075,9 @@ jobs:
 
       - uses: ./.github/actions/rust
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          # Publication reads caches and never writes one a pull request could poison.
-          prefix-key: devtools-ui
-          lookup-only: true
-
+      # Build the shipped DevTools archive and embedded admin client cold
+      # without restoring or saving a Rust cache, preventing cache poisoning
+      # and eliminating dead tag-scoped cache uploads (~1.04 GiB in run 49197568368).
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24.21.0"
@@ -2015,12 +2019,9 @@ jobs:
 
       - uses: ./.github/actions/rust
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          # Package validation never restores a cache that pull requests could have written, so the
-          # package verification below builds cold.
-          lookup-only: true
-
+      # Package validation builds cold without restoring or writing a Rust
+      # cache, preserving supply-chain isolation and avoiding dead tag-scoped
+      # cache uploads.
       - name: embed the interface hash for `cargo install`
         # The published CLI's build script reads this file, so a binary built
         # from crates.io downloads the same interface as the release archives.
