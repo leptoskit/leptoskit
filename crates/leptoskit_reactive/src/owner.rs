@@ -747,6 +747,9 @@ impl Owner {
 	fn cleanup_at(&self, trigger: Option<&'static Location<'static>>) {
 		let (children, cleanups, keys) = {
 			let mut state = self.inner.state.lock();
+			if state.children.is_empty() && state.cleanups.is_empty() && state.keys.is_empty() {
+				return;
+			}
 			(
 				std::mem::take(&mut state.children),
 				std::mem::take(&mut state.cleanups),
@@ -765,6 +768,54 @@ impl Owner {
 		for key in keys.into_iter().rev() {
 			arena_dispose_at(key, trigger);
 		}
+	}
+
+	/// Resets this owner in place between effect re-runs: disposes children,
+	/// cleanups, arena keys, and run-scoped contexts while staying attached as
+	/// a single child of its parent owner.
+	pub(crate) fn reset_for_rerun(&self) {
+		let (children, cleanups, keys) = {
+			let mut state = self.inner.state.lock();
+			if !state.contexts.is_empty() {
+				state.contexts.clear();
+			}
+			if state.children.is_empty() && state.cleanups.is_empty() && state.keys.is_empty() {
+				return;
+			}
+			(
+				std::mem::take(&mut state.children),
+				std::mem::take(&mut state.cleanups),
+				std::mem::take(&mut state.keys),
+			)
+		};
+
+		for child in children.into_iter().rev() {
+			child.cleanup_at(None);
+		}
+
+		for cleanup in cleanups.into_iter().rev() {
+			cleanup();
+		}
+
+		for key in keys.into_iter().rev() {
+			arena_dispose_at(key, None);
+		}
+	}
+
+	/// Detaches this owner from its parent's children list when its owning
+	/// effect is dropped before the parent owner cleans up.
+	pub(crate) fn detach_from_parent(&self) {
+		if let Some(parent) = self.inner.parent.as_ref().and_then(Weak::upgrade) {
+			let mut state = parent.state.lock();
+			state
+				.children
+				.retain(|child| !Arc::ptr_eq(&child.inner, &self.inner));
+		}
+	}
+
+	#[cfg(test)]
+	pub(crate) fn child_count(&self) -> usize {
+		self.inner.state.lock().children.len()
 	}
 
 	/// Permanently disposes this owner (running [`Self::cleanup`] and clearing

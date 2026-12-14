@@ -12,7 +12,6 @@
 )]
 
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::Weak;
 
 use leptoskit_reactive::graph::AnySource;
@@ -20,6 +19,7 @@ use leptoskit_reactive::graph::AnySubscriber;
 use leptoskit_reactive::graph::ReactiveNode;
 use leptoskit_reactive::graph::Subscriber;
 use leptoskit_reactive::graph::ToAnySubscriber;
+use leptoskit_reactive::sync::Mutex;
 
 use crate::Element;
 use crate::reactive::Region;
@@ -81,12 +81,7 @@ impl RegionSlot {
 	}
 
 	fn clear(&self) {
-		let sources = std::mem::take(
-			&mut *self
-				.sources
-				.lock()
-				.unwrap_or_else(std::sync::PoisonError::into_inner),
-		);
+		let sources = std::mem::take(&mut *self.sources.lock());
 
 		for source in sources {
 			source.remove_subscriber(&self.this);
@@ -124,10 +119,7 @@ impl ReactiveNode for RegionSlot {
 
 impl Subscriber for RegionSlot {
 	fn add_source(&self, source: AnySource) {
-		let mut sources = self
-			.sources
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let mut sources = self.sources.lock();
 
 		if !sources.iter().any(|known| known == &source) {
 			sources.push(source);
