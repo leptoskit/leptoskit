@@ -108,7 +108,7 @@ internal class NativeWidgetProps(
         if (widget is NativeRiveImage) {
             widget.scaleType = ImageView.ScaleType.FIT_CENTER
             widget.importantForAccessibility =
-                if (props.rest?.optJSONObject("aria")?.optBoolean("aria_hidden", false) == true) {
+                if (props.aria?.hidden == true) {
                     View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 } else {
                     View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -125,33 +125,33 @@ internal class NativeWidgetProps(
         widget: View,
         props: WidgetProps,
     ) {
-        val aria = props.rest?.optJSONObject("aria") ?: return
-        if (aria.has("aria_hidden")) {
+        val aria = props.aria ?: return
+        if (aria.hidden != null) {
             widget.importantForAccessibility =
-                if (aria.optBoolean("aria_hidden", false)) {
+                if (aria.hidden) {
                     View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 } else {
                     View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 }
         }
-        when (aria.optString("aria_live")) {
+        when (aria.live) {
             "polite" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             "assertive" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
             "off" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
         }
-        val valueText = aria.takeUnless { it.isNull("aria_value_text") }?.optString("aria_value_text")
+        val valueText = aria.valueText
         if (valueText != null && android.os.Build.VERSION.SDK_INT >= 30) {
             widget.stateDescription = valueText
         }
-        val role = aria.takeUnless { it.isNull("role") }?.optString("role")
-        val hasSelected = aria.has("aria_selected")
-        val selected = aria.optBoolean("aria_selected", false)
-        val checked = aria.takeUnless { it.isNull("aria_checked") }?.optString("aria_checked")
-        val invalid = aria.takeUnless { it.isNull("aria_invalid") }?.optString("aria_invalid")
-        val desc = aria.takeUnless { it.isNull("aria_description") }?.optString("aria_description")
-        val roleDesc = aria.takeUnless { it.isNull("aria_role_description") }?.optString("aria_role_description")
-        val posInSet = if (aria.has("aria_pos_in_set")) aria.optInt("aria_pos_in_set") else null
-        val setSize = if (aria.has("aria_set_size")) aria.optInt("aria_set_size") else null
+        val role = aria.role
+        val hasSelected = aria.selected != null
+        val selected = aria.selected == true
+        val checked = aria.checked
+        val invalid = aria.invalid
+        val desc = aria.description
+        val roleDesc = aria.roleDescription
+        val posInSet = aria.posInSet
+        val setSize = aria.setSize
 
         if (role != null || hasSelected || checked != null || invalid != null || desc != null || roleDesc != null || posInSet != null) {
             widget.accessibilityDelegate =
@@ -192,7 +192,6 @@ internal class NativeWidgetProps(
         widget: View,
         props: WidgetProps,
     ) {
-        val rest = props.rest
         val tint = ColorStateList.valueOf(props.color?.let(NativeWidgetColor::argb) ?: 0xff2563eb.toInt())
         when (widget) {
             is CompoundButton -> {
@@ -219,11 +218,11 @@ internal class NativeWidgetProps(
             }
 
             is NativeSlider -> {
-                rest?.optJSONObject("slider")?.let { slider ->
-                    widget.minimum = slider.getDouble("min")
-                    widget.maximum = slider.getDouble("max")
-                    widget.step = if (slider.isNull("step")) null else slider.getDouble("step")
-                    val value = slider.getDouble("value")
+                props.slider?.let { slider ->
+                    widget.minimum = slider.min
+                    widget.maximum = slider.max
+                    widget.step = slider.step
+                    val value = slider.value
                     widget.progress = (((value - widget.minimum) / (widget.maximum - widget.minimum)) * widget.max).toInt()
 
                     if (android.os.Build.VERSION.SDK_INT >= 30) widget.stateDescription = value.toString()
@@ -233,11 +232,12 @@ internal class NativeWidgetProps(
             }
 
             is ProgressBar -> {
-                val progress = rest?.optJSONObject("progress")
-                widget.isIndeterminate = progress == null || !progress.has("determinate")
+                val progress = props.progress
+                val determinate = progress?.determinate
+                widget.isIndeterminate = determinate == null
                 widget.max = 10000
 
-                if (!widget.isIndeterminate) widget.progress = (progress!!.getDouble("determinate") * widget.max).toInt()
+                if (determinate != null) widget.progress = (determinate * widget.max).toInt()
                 widget.progressTintList = tint
                 widget.indeterminateTintList = tint
 
@@ -440,9 +440,9 @@ internal class NativeWidgetProps(
         if (widget is EditText) {
             val secure = widget.inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_PASSWORD
             if (!secure) {
-                val keyboard = props.rest?.optString("keyboard") ?: "text"
-                val capitalize = props.rest?.optString("capitalize") ?: "none"
-                val autocorrect = props.rest?.isNull("autocorrect") == true || props.rest?.optBoolean("autocorrect", true) == true
+                val keyboard = props.keyboard ?: "text"
+                val capitalize = props.capitalize ?: "none"
+                val autocorrect = props.autocorrect ?: true
                 var inputType =
                     when (keyboard) {
                         "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
@@ -469,7 +469,7 @@ internal class NativeWidgetProps(
             }
 
             // A read-only field refuses edits but stays selectable.
-            val readOnly = props.rest?.optBoolean("read_only") == true
+            val readOnly = props.readOnly == true
             if (readOnly) {
                 if (keyListeners[widget] == null) keyListeners[widget] = widget.keyListener
                 widget.keyListener = null
@@ -478,7 +478,7 @@ internal class NativeWidgetProps(
             }
 
             // The longest value the field accepts.
-            val maxLength = if (props.rest?.has("max_length") == true) props.rest?.getInt("max_length") else null
+            val maxLength = props.maxLength
             if (maxLength == null) {
                 widget.filters = emptyArray()
             } else if (widget.filters
@@ -495,7 +495,7 @@ internal class NativeWidgetProps(
                 if (widget is NativeTextArea) {
                     EditorInfo.IME_FLAG_NO_ENTER_ACTION
                 } else {
-                    when (props.rest?.optString("submit_label") ?: "done") {
+                    when (props.submitLabel ?: "done") {
                         "go" -> EditorInfo.IME_ACTION_GO
                         "next" -> EditorInfo.IME_ACTION_NEXT
                         "search" -> EditorInfo.IME_ACTION_SEARCH

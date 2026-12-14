@@ -15,6 +15,7 @@ pub(crate) const MACOS: &[&str] = &[
 	"desktop/MacOverlayView.swift",
 	"mobile/DevtoolsOverlay.swift",
 	"mobile/RenderTransaction.swift",
+	"mobile/BinaryTransaction.swift",
 	"mobile/WidgetProps.swift",
 	"mobile/NativeFonts.swift",
 	"mobile/WidgetMotion.swift",

@@ -41,6 +41,36 @@
 //!               24 running u8
 //!               25 border_widths (top:f32 right:f32 bottom:f32 left:f32)
 //!               26 spans (count:u16 span{count})
+//!               27 id str
+//!               28 scroll_offset (x:f32 y:f32 animated:u8)
+//!               29 focused u8
+//!               30 ext: present_ext:u32, then each present extended field in
+//!                  bit order:
+//!                   0 focus_request u64
+//!                   1 overlay (open:u8 flags:u8 (1 anchor, 2 placement,
+//!                     4 initial_focus) [anchor:str] [placement:u8]
+//!                     [initial_focus:str])
+//!                   2 slider (min:f64 max:f64 value:f64 has_step:u8
+//!                     [step:f64])
+//!                   3 progress (0 indeterminate | 1 determinate:f64)
+//!                   4 read_only u8
+//!                   5 max_length u32
+//!                   6 autocorrect u8
+//!                   7 autocomplete str
+//!                   8 keyboard u8 (0 text, 1 email, 2 number, 3 decimal,
+//!                     4 phone, 5 url, 6 search, 7 date, 8 time, 9 date_time)
+//!                   9 capitalize u8 (0 none, 1 words, 2 sentences, 3 characters)
+//!                  10 submit_label u8 (0 done, 1 go, 2 next, 3 search, 4 send)
+//!                  11 aria (mask:u32, then each present field in bit order:
+//!                     0 role:str8, 1 aria_level:u32, 2 aria_hidden:u8,
+//!                     3 aria_live:u8, 4 aria_live_text:str, 5 aria_expanded:u8,
+//!                     6 aria_selected:u8, 7 aria_checked:u8, 8 aria_pressed:u8,
+//!                     9 aria_busy:u8, 10 aria_invalid:u8, 11 aria_required:u8,
+//!                     12 aria_read_only:u8, 13 aria_modal:u8,
+//!                     14 aria_current:u8, 15 aria_pos_in_set:u32,
+//!                     16 aria_set_size:u32, 17 aria_description:str,
+//!                     18 aria_role_description:str, 19 aria_value_text:str,
+//!                     20 tab_index:i32)
 //!               31 rest str: every other set property, as the JSON object
 //!                  the JSON transaction sends for props
 //! str8        = length:u8 utf8
@@ -73,11 +103,19 @@
 use std::io;
 
 use leptoskit_native::BorderWidths;
+use leptoskit_native::Capitalize;
 use leptoskit_native::FontFamily;
 use leptoskit_native::FontWeight;
+use leptoskit_native::Keyboard;
 use leptoskit_native::LineHeight;
 use leptoskit_native::Mutation;
 use leptoskit_native::NativeProps;
+use leptoskit_native::Overlay;
+use leptoskit_native::Placement;
+use leptoskit_native::Progress;
+use leptoskit_native::ScrollOffset;
+use leptoskit_native::SliderState;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::TextAlign;
 use leptoskit_native::TextSpan;
 use leptoskit_native::animation::Animation;
@@ -87,6 +125,11 @@ use leptoskit_native::animation::Iterations;
 use leptoskit_native::animation::Presence;
 use leptoskit_native::animation::Transform;
 use leptoskit_native::animation::Visual;
+use leptoskit_native::aria::Aria;
+use leptoskit_native::aria::Current;
+use leptoskit_native::aria::Invalid;
+use leptoskit_native::aria::Live;
+use leptoskit_native::aria::Tristate;
 
 /// The first four bytes of every binary transaction.
 pub(super) const MAGIC: &[u8; 4] = b"LKB1";
@@ -127,7 +170,46 @@ const CHECKED: u32 = 1 << 23;
 const RUNNING: u32 = 1 << 24;
 const BORDER_WIDTHS: u32 = 1 << 25;
 const SPANS: u32 = 1 << 26;
+const ID: u32 = 1 << 27;
+const SCROLL_OFFSET: u32 = 1 << 28;
+const FOCUSED: u32 = 1 << 29;
+const EXT: u32 = 1 << 30;
 const REST: u32 = 1 << 31;
+
+const EXT_FOCUS_REQUEST: u32 = 1 << 0;
+const EXT_OVERLAY: u32 = 1 << 1;
+const EXT_SLIDER: u32 = 1 << 2;
+const EXT_PROGRESS: u32 = 1 << 3;
+const EXT_READ_ONLY: u32 = 1 << 4;
+const EXT_MAX_LENGTH: u32 = 1 << 5;
+const EXT_AUTOCORRECT: u32 = 1 << 6;
+const EXT_AUTOCOMPLETE: u32 = 1 << 7;
+const EXT_KEYBOARD: u32 = 1 << 8;
+const EXT_CAPITALIZE: u32 = 1 << 9;
+const EXT_SUBMIT_LABEL: u32 = 1 << 10;
+const EXT_ARIA: u32 = 1 << 11;
+
+const ARIA_ROLE: u32 = 1 << 0;
+const ARIA_LEVEL: u32 = 1 << 1;
+const ARIA_HIDDEN: u32 = 1 << 2;
+const ARIA_LIVE: u32 = 1 << 3;
+const ARIA_LIVE_TEXT: u32 = 1 << 4;
+const ARIA_EXPANDED: u32 = 1 << 5;
+const ARIA_SELECTED: u32 = 1 << 6;
+const ARIA_CHECKED: u32 = 1 << 7;
+const ARIA_PRESSED: u32 = 1 << 8;
+const ARIA_BUSY: u32 = 1 << 9;
+const ARIA_INVALID: u32 = 1 << 10;
+const ARIA_REQUIRED: u32 = 1 << 11;
+const ARIA_READ_ONLY: u32 = 1 << 12;
+const ARIA_MODAL: u32 = 1 << 13;
+const ARIA_CURRENT: u32 = 1 << 14;
+const ARIA_POS_IN_SET: u32 = 1 << 15;
+const ARIA_SET_SIZE: u32 = 1 << 16;
+const ARIA_DESCRIPTION: u32 = 1 << 17;
+const ARIA_ROLE_DESCRIPTION: u32 = 1 << 18;
+const ARIA_VALUE_TEXT: u32 = 1 << 19;
+const ARIA_TAB_INDEX: u32 = 1 << 20;
 
 /// Encodes one commit's mutations, failing once the transaction would pass
 /// `limit` bytes.
@@ -247,8 +329,21 @@ impl Writer {
 		self.put(&value.to_le_bytes())
 	}
 
+	fn u64(&mut self, value: u64) -> io::Result<()> {
+		self.put(&value.to_le_bytes())
+	}
+
+	fn f64(&mut self, value: f64) -> io::Result<()> {
+		self.put(&value.to_le_bytes())
+	}
+
 	fn id(&mut self, value: usize) -> io::Result<()> {
 		self.u32(u32::try_from(value).map_err(|_| too_large("id"))?)
+	}
+
+	fn str8(&mut self, value: &str) -> io::Result<()> {
+		self.put(&[u8::try_from(value.len()).map_err(|_| too_large("str8"))?])?;
+		self.put(value.as_bytes())
 	}
 
 	fn string(&mut self, value: &str) -> io::Result<()> {
@@ -258,6 +353,7 @@ impl Writer {
 
 	fn props(&mut self, props: &NativeProps) -> io::Result<()> {
 		let rest = encode_rest(props)?;
+		let ext = ext_mask(props);
 
 		let mut present = 0;
 		for (bit, set) in [
@@ -288,6 +384,10 @@ impl Writer {
 			(RUNNING, props.running.is_some()),
 			(BORDER_WIDTHS, props.border_widths.is_some()),
 			(SPANS, spans_use_binary(props.spans.as_deref())),
+			(ID, props.id.is_some()),
+			(SCROLL_OFFSET, props.scroll_offset.is_some()),
+			(FOCUSED, props.focused.is_some()),
+			(EXT, ext != 0),
 			(REST, rest.is_some()),
 		] {
 			if set {
@@ -355,10 +455,15 @@ impl Writer {
 			self.animation(animation)?;
 		}
 
-		self.props_extended(props, rest.as_deref())
+		self.props_extended(props, ext, rest.as_deref())
 	}
 
-	fn props_extended(&mut self, props: &NativeProps, rest: Option<&str>) -> io::Result<()> {
+	fn props_extended(
+		&mut self,
+		props: &NativeProps,
+		ext: u32,
+		rest: Option<&str>,
+	) -> io::Result<()> {
 		if let Some(direction) = props.direction {
 			self.put(&[match direction {
 				leptoskit_yoga::Direction::Ltr => 0,
@@ -396,8 +501,253 @@ impl Writer {
 			self.spans(spans)?;
 		}
 
+		if let Some(id) = props.id.as_deref() {
+			self.string(id)?;
+		}
+
+		if let Some(offset) = props.scroll_offset {
+			self.scroll_offset(offset)?;
+		}
+
+		if let Some(focused) = props.focused {
+			self.put(&[u8::from(focused)])?;
+		}
+
+		if ext != 0 {
+			self.u32(ext)?;
+			self.props_ext(props, ext)?;
+		}
+
 		if let Some(rest) = rest {
 			self.string(rest)?;
+		}
+
+		Ok(())
+	}
+
+	fn props_ext(&mut self, props: &NativeProps, ext: u32) -> io::Result<()> {
+		if ext & EXT_FOCUS_REQUEST != 0
+			&& let Some(request) = props.focus_request
+		{
+			self.u64(request)?;
+		}
+
+		if ext & EXT_OVERLAY != 0
+			&& let Some(overlay) = props.overlay.as_ref()
+		{
+			self.overlay(overlay)?;
+		}
+
+		if ext & EXT_SLIDER != 0
+			&& let Some(slider) = props.slider
+		{
+			self.slider(slider)?;
+		}
+
+		if ext & EXT_PROGRESS != 0
+			&& let Some(progress) = props.progress
+		{
+			self.progress(progress)?;
+		}
+
+		if ext & EXT_READ_ONLY != 0
+			&& let Some(read_only) = props.read_only
+		{
+			self.put(&[u8::from(read_only)])?;
+		}
+
+		if ext & EXT_MAX_LENGTH != 0
+			&& let Some(max_length) = props.max_length.and_then(|v| u32::try_from(v).ok())
+		{
+			self.u32(max_length)?;
+		}
+
+		if ext & EXT_AUTOCORRECT != 0
+			&& let Some(autocorrect) = props.autocorrect
+		{
+			self.put(&[u8::from(autocorrect)])?;
+		}
+
+		if ext & EXT_AUTOCOMPLETE != 0
+			&& let Some(autocomplete) = props.autocomplete.as_deref()
+		{
+			self.string(autocomplete)?;
+		}
+
+		if ext & EXT_KEYBOARD != 0
+			&& let Some(keyboard) = props.keyboard
+		{
+			self.put(&[keyboard_code(keyboard)])?;
+		}
+
+		if ext & EXT_CAPITALIZE != 0
+			&& let Some(capitalize) = props.capitalize
+		{
+			self.put(&[capitalize_code(capitalize)])?;
+		}
+
+		if ext & EXT_SUBMIT_LABEL != 0
+			&& let Some(submit_label) = props.submit_label
+		{
+			self.put(&[submit_label_code(submit_label)])?;
+		}
+
+		if ext & EXT_ARIA != 0
+			&& let Some(aria) = props.aria.as_deref()
+		{
+			self.aria(aria)?;
+		}
+
+		Ok(())
+	}
+
+	fn scroll_offset(&mut self, offset: ScrollOffset) -> io::Result<()> {
+		self.f32s(&[offset.x, offset.y])?;
+		self.put(&[u8::from(offset.animated)])
+	}
+
+	fn overlay(&mut self, overlay: &Overlay) -> io::Result<()> {
+		self.put(&[u8::from(overlay.open)])?;
+		let has_placement = overlay.placement != Placement::default();
+		let flags = u8::from(overlay.anchor.is_some())
+			| (u8::from(has_placement) << 1)
+			| (u8::from(overlay.initial_focus.is_some()) << 2);
+		self.put(&[flags])?;
+
+		if let Some(anchor) = overlay.anchor.as_deref() {
+			self.string(anchor)?;
+		}
+
+		if has_placement {
+			self.put(&[placement_code(overlay.placement)])?;
+		}
+
+		if let Some(focus) = overlay.initial_focus.as_deref() {
+			self.string(focus)?;
+		}
+
+		Ok(())
+	}
+
+	fn slider(&mut self, slider: SliderState) -> io::Result<()> {
+		self.f64(slider.min())?;
+		self.f64(slider.max())?;
+		self.f64(slider.value())?;
+		if let Some(step) = slider.step() {
+			self.put(&[1])?;
+			self.f64(step)
+		} else {
+			self.put(&[0])
+		}
+	}
+
+	fn progress(&mut self, progress: Progress) -> io::Result<()> {
+		match progress {
+			Progress::Indeterminate => self.put(&[0]),
+			Progress::Determinate(value) => {
+				self.put(&[1])?;
+				self.f64(f64::from(value))
+			}
+		}
+	}
+
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one sequential pass encodes the 21 binary ARIA fields in bit order"
+	)]
+	fn aria(&mut self, aria: &Aria) -> io::Result<()> {
+		let mut mask = 0u32;
+		for (bit, set) in [
+			(ARIA_ROLE, aria.role.is_some()),
+			(ARIA_LEVEL, aria.level.is_some()),
+			(ARIA_HIDDEN, aria.hidden.is_some()),
+			(ARIA_LIVE, aria.live.is_some()),
+			(ARIA_LIVE_TEXT, aria.live_text.is_some()),
+			(ARIA_EXPANDED, aria.expanded.is_some()),
+			(ARIA_SELECTED, aria.selected.is_some()),
+			(ARIA_CHECKED, aria.checked.is_some()),
+			(ARIA_PRESSED, aria.pressed.is_some()),
+			(ARIA_BUSY, aria.busy.is_some()),
+			(ARIA_INVALID, aria.invalid.is_some()),
+			(ARIA_REQUIRED, aria.required.is_some()),
+			(ARIA_READ_ONLY, aria.read_only.is_some()),
+			(ARIA_MODAL, aria.modal.is_some()),
+			(ARIA_CURRENT, aria.current.is_some()),
+			(ARIA_POS_IN_SET, aria.pos_in_set.is_some()),
+			(ARIA_SET_SIZE, aria.set_size.is_some()),
+			(ARIA_DESCRIPTION, aria.description.is_some()),
+			(ARIA_ROLE_DESCRIPTION, aria.role_description.is_some()),
+			(ARIA_VALUE_TEXT, aria.value_text.is_some()),
+			(ARIA_TAB_INDEX, aria.tab_index.is_some()),
+		] {
+			if set {
+				mask |= bit;
+			}
+		}
+		self.u32(mask)?;
+
+		if let Some(role) = aria.role {
+			self.str8(role.wire_name())?;
+		}
+		if let Some(level) = aria.level {
+			self.u32(level)?;
+		}
+		if let Some(hidden) = aria.hidden {
+			self.put(&[u8::from(hidden)])?;
+		}
+		if let Some(live) = aria.live {
+			self.put(&[live_code(live)])?;
+		}
+		if let Some(live_text) = aria.live_text.as_deref() {
+			self.string(live_text)?;
+		}
+		if let Some(expanded) = aria.expanded {
+			self.put(&[u8::from(expanded)])?;
+		}
+		if let Some(selected) = aria.selected {
+			self.put(&[u8::from(selected)])?;
+		}
+		if let Some(checked) = aria.checked {
+			self.put(&[tristate_code(checked)])?;
+		}
+		if let Some(pressed) = aria.pressed {
+			self.put(&[tristate_code(pressed)])?;
+		}
+		if let Some(busy) = aria.busy {
+			self.put(&[u8::from(busy)])?;
+		}
+		if let Some(invalid) = aria.invalid {
+			self.put(&[invalid_code(invalid)])?;
+		}
+		if let Some(required) = aria.required {
+			self.put(&[u8::from(required)])?;
+		}
+		if let Some(read_only) = aria.read_only {
+			self.put(&[u8::from(read_only)])?;
+		}
+		if let Some(modal) = aria.modal {
+			self.put(&[u8::from(modal)])?;
+		}
+		if let Some(current) = aria.current {
+			self.put(&[current_code(current)])?;
+		}
+		if let Some(pos_in_set) = aria.pos_in_set {
+			self.u32(pos_in_set)?;
+		}
+		if let Some(set_size) = aria.set_size {
+			self.u32(set_size)?;
+		}
+		if let Some(description) = aria.description.as_deref() {
+			self.string(description)?;
+		}
+		if let Some(role_description) = aria.role_description.as_deref() {
+			self.string(role_description)?;
+		}
+		if let Some(value_text) = aria.value_text.as_deref() {
+			self.string(value_text)?;
+		}
+		if let Some(tab_index) = aria.tab_index {
+			self.put(&tab_index.to_le_bytes())?;
 		}
 
 		Ok(())
@@ -613,9 +963,9 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		italic: _,
 		line_height: _,
 		font_family: _,
-		// Non-typed fields that ride in the JSON `rest` payload.
+		id: _,
+		// Conditionally typed fields.
 		aria,
-		id,
 		rare,
 	} = props;
 	let leptoskit_native::RareProps {
@@ -627,7 +977,21 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		checked: _,
 		running: _,
 		border_widths: _,
+		scroll_offset: _,
+		focused: _,
+		focus_request: _,
+		overlay: _,
+		slider: _,
+		progress: _,
+		read_only: _,
+		autocorrect: _,
+		autocomplete: _,
+		keyboard: _,
+		capitalize: _,
+		submit_label: _,
+		// Conditionally typed fields.
 		spans,
+		max_length,
 		// `motion` is `#[serde(skip)]`, so it never serializes.
 		motion: _,
 		// Non-typed fields that ride in the JSON `rest` payload.
@@ -639,24 +1003,11 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		map,
 		live_photo,
 		canvist_editor,
-		autocomplete,
-		keyboard,
-		read_only,
-		max_length,
-		capitalize,
 		backdrop,
-		autocorrect,
-		submit_label,
 		radio_group,
 		select_options,
-		slider,
-		progress,
 		drawing,
-		focused,
-		focus_request,
 		reveal,
-		scroll_offset,
-		overlay,
 		appearance,
 		corner_radii,
 		box_shadow,
@@ -666,6 +1017,8 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	} = rare.get();
 
 	let spans_in_binary = spans_use_binary(spans.as_deref());
+	let max_length_in_binary = max_length_uses_binary(*max_length);
+	let aria_in_binary = aria_uses_binary(aria.as_deref());
 	let has_rest = rive.is_some()
 		|| scene3d.is_some()
 		|| canvas.is_some()
@@ -674,32 +1027,19 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		|| map.is_some()
 		|| live_photo.is_some()
 		|| canvist_editor.is_some()
-		|| autocomplete.is_some()
-		|| keyboard.is_some()
-		|| read_only.is_some()
-		|| max_length.is_some()
-		|| capitalize.is_some()
 		|| backdrop.is_some()
-		|| autocorrect.is_some()
-		|| submit_label.is_some()
 		|| radio_group.is_some()
 		|| select_options.is_some()
-		|| slider.is_some()
-		|| progress.is_some()
 		|| drawing.is_some()
-		|| aria.is_some()
-		|| id.is_some()
-		|| focused.is_some()
-		|| focus_request.is_some()
 		|| reveal.is_some()
-		|| scroll_offset.is_some()
-		|| overlay.is_some()
 		|| appearance.is_some()
 		|| corner_radii.is_some()
 		|| box_shadow.is_some()
 		|| z_index.is_some()
 		|| theme_vars.is_some()
 		|| (spans.is_some() && !spans_in_binary)
+		|| (max_length.is_some() && !max_length_in_binary)
+		|| (aria.is_some() && !aria_in_binary)
 		|| !extra.is_empty();
 
 	if !has_rest {
@@ -733,12 +1073,160 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	rest.checked = None;
 	rest.running = None;
 	rest.border_widths = None;
+	rest.id = None;
+	rest.scroll_offset = None;
+	rest.focused = None;
+	rest.focus_request = None;
+	rest.overlay = None;
+	rest.slider = None;
+	rest.progress = None;
+	rest.read_only = None;
+	rest.autocorrect = None;
+	rest.autocomplete = None;
+	rest.keyboard = None;
+	rest.capitalize = None;
+	rest.submit_label = None;
 	if spans_in_binary {
 		rest.spans = None;
+	}
+	if max_length_in_binary {
+		rest.max_length = None;
+	}
+	if aria_in_binary {
+		rest.aria = None;
 	}
 	serde_json::to_string(&rest)
 		.map(Some)
 		.map_err(io::Error::other)
+}
+
+fn ext_mask(props: &NativeProps) -> u32 {
+	let mut ext = 0u32;
+	for (bit, set) in [
+		(EXT_FOCUS_REQUEST, props.focus_request.is_some()),
+		(EXT_OVERLAY, props.overlay.is_some()),
+		(EXT_SLIDER, props.slider.is_some()),
+		(EXT_PROGRESS, props.progress.is_some()),
+		(EXT_READ_ONLY, props.read_only.is_some()),
+		(EXT_MAX_LENGTH, max_length_uses_binary(props.max_length)),
+		(EXT_AUTOCORRECT, props.autocorrect.is_some()),
+		(EXT_AUTOCOMPLETE, props.autocomplete.is_some()),
+		(EXT_KEYBOARD, props.keyboard.is_some()),
+		(EXT_CAPITALIZE, props.capitalize.is_some()),
+		(EXT_SUBMIT_LABEL, props.submit_label.is_some()),
+		(EXT_ARIA, aria_uses_binary(props.aria.as_deref())),
+	] {
+		if set {
+			ext |= bit;
+		}
+	}
+	ext
+}
+
+const fn placement_code(placement: Placement) -> u8 {
+	match placement {
+		Placement::BelowStart => 0,
+		Placement::Below => 1,
+		Placement::BelowEnd => 2,
+		Placement::AboveStart => 3,
+		Placement::Above => 4,
+		Placement::AboveEnd => 5,
+	}
+}
+
+const fn keyboard_code(keyboard: Keyboard) -> u8 {
+	match keyboard {
+		Keyboard::Text => 0,
+		Keyboard::Email => 1,
+		Keyboard::Number => 2,
+		Keyboard::Decimal => 3,
+		Keyboard::Phone => 4,
+		Keyboard::Url => 5,
+		Keyboard::Search => 6,
+		Keyboard::Date => 7,
+		Keyboard::Time => 8,
+		Keyboard::DateTime => 9,
+	}
+}
+
+const fn capitalize_code(capitalize: Capitalize) -> u8 {
+	match capitalize {
+		Capitalize::None => 0,
+		Capitalize::Words => 1,
+		Capitalize::Sentences => 2,
+		Capitalize::Characters => 3,
+	}
+}
+
+const fn submit_label_code(label: SubmitLabel) -> u8 {
+	match label {
+		SubmitLabel::Done => 0,
+		SubmitLabel::Go => 1,
+		SubmitLabel::Next => 2,
+		SubmitLabel::Search => 3,
+		SubmitLabel::Send => 4,
+	}
+}
+
+const fn live_code(live: Live) -> u8 {
+	match live {
+		Live::Off => 0,
+		Live::Polite => 1,
+		Live::Assertive => 2,
+	}
+}
+
+const fn tristate_code(state: Tristate) -> u8 {
+	match state {
+		Tristate::False => 0,
+		Tristate::True => 1,
+		Tristate::Mixed => 2,
+	}
+}
+
+const fn invalid_code(invalid: Invalid) -> u8 {
+	match invalid {
+		Invalid::False => 0,
+		Invalid::True => 1,
+		Invalid::Grammar => 2,
+		Invalid::Spelling => 3,
+	}
+}
+
+const fn current_code(current: Current) -> u8 {
+	match current {
+		Current::False => 0,
+		Current::True => 1,
+		Current::Page => 2,
+		Current::Step => 3,
+		Current::Location => 4,
+		Current::Date => 5,
+		Current::Time => 6,
+	}
+}
+
+fn max_length_uses_binary(max_length: Option<usize>) -> bool {
+	max_length.is_some_and(|value| u32::try_from(value).is_ok())
+}
+
+/// Returns true when `aria` is present and sets only the 21 fields encoded in
+/// the `LKB1` binary `EXT_ARIA` record (covering every platform-rendered ARIA
+/// attribute, including virtual list roles/positions, headings, live regions,
+/// states, and descriptions).
+fn aria_uses_binary(aria: Option<&Aria>) -> bool {
+	aria.is_some_and(|aria| {
+		aria.labelled_by.is_empty()
+			&& aria.described_by.is_empty()
+			&& aria.orientation.is_none()
+			&& aria.multiline.is_none()
+			&& aria.has_popup.is_none()
+			&& aria.value_now.is_none()
+			&& aria.value_min.is_none()
+			&& aria.value_max.is_none()
+			&& aria.atomic.is_none()
+			&& aria.controls.is_empty()
+			&& aria.extra.is_empty()
+	})
 }
 
 /// Returns true when `spans` is present and every span uses only the four

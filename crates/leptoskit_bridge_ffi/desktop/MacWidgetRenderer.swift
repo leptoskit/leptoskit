@@ -114,6 +114,15 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private let view: NSView
     var widgets: [Int: NSView] = [:]
     var properties: [Int: WidgetProps] = [:]
+    /// How many children the renderer has inserted into each widget, avoiding
+    /// repeated `NSView.subviews` array copies on append.
+    private var childCounts: [Int: Int] = [:]
+    /// Which parent widget currently holds each inserted child.
+    private var parents: [Int: Int] = [:]
+    /// Active `MacOverlayView` node ids, so `presentOverlays` is O(1) when empty.
+    private var overlayIds: Set<Int> = []
+    /// Active `MacScrollView` node ids, so `updateScrollSizes` skips non-scroll widgets.
+    private var scrollViewIds: Set<Int> = []
     private let scrolls = ScrollTracker()
     private let motion = LayerMotion()
     /// Removed widgets still on screen while they animate out, after the children the renderer places.
@@ -143,7 +152,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         devtools?.close()
         devtools = nil
 
-		for widget in widgets.values {
+        for widget in widgets.values {
             (widget as? MacOverlayView)?.hide()
             (widget as? NSImageView)?.image = nil
             (widget as? NativeScene3dView)?.close()
@@ -155,6 +164,10 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
 
         widgets.removeAll()
         properties.removeAll()
+        childCounts.removeAll()
+        parents.removeAll()
+        overlayIds.removeAll()
+        scrollViewIds.removeAll()
         scrolls.removeAll()
         motion.removeAll()
         exits.removeAll()
@@ -213,8 +226,10 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     /// and hang from are in place. An overlay needs a window: until the modal's place in the tree, or
     /// the popover's anchor, is in one, it stays down.
     private func presentOverlays() {
+        guard !overlayIds.isEmpty else { return }
+
         // Lowest id first, so an overlay inside another finds the outer one already on screen.
-        for id in widgets.keys.sorted() {
+        for id in overlayIds.sorted() {
             guard let overlay = widgets[id] as? MacOverlayView, let state = properties[id]?.overlay else { continue }
             let anchor = state.open ? state.anchor.flatMap(named) : nil
 
@@ -290,9 +305,11 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     }
 
     private func updateScrollSizes() {
+        guard !scrollViewIds.isEmpty else { return }
+
         // A text area is a scroll view too, and sizes its own text.
-        for scroll in widgets.values.compactMap({ $0 as? MacScrollView }) {
-            guard let document = scroll.documentView else { continue }
+        for id in scrollViewIds {
+            guard let scroll = widgets[id] as? MacScrollView, let document = scroll.documentView else { continue }
 
             document.setFrameSize(document.subviews.reduce(scroll.contentSize) { size, child in
                 guard !exits.contains(child) else { return size }
@@ -377,6 +394,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         (widget as? NativeLivePhotoView)?.show(session: item.props.livePhoto)
         widget.identifier = NSUserInterfaceItemIdentifier(String(item.id))
         widgets[item.id] = widget
+        if widget is MacOverlayView { overlayIds.insert(item.id) }
+        if widget is MacScrollView { scrollViewIds.insert(item.id) }
         if item.props.focusRequest != nil { focusTarget = item.id }
         properties[item.id] = item.props
         try style(item.props, on: widget)
@@ -437,15 +456,28 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         if let item = change.delete {
             scrolls.forget(item.id)
             properties[item.id] = nil
+            overlayIds.remove(item.id)
+            scrollViewIds.remove(item.id)
+            childCounts.removeValue(forKey: item.id)
             if focusTarget == item.id { focusTarget = nil }
             if editing == item.id { editing = nil }
             motion.forget(item.id)
 
             // A view animating out, or inside one, goes when its animation ends.
             if let widget = widgets.removeValue(forKey: item.id), !exits.holds(widget) {
-                detach(widget)
+                detach(widget, childId: item.id)
                 exits.drop(in: widget)
+            } else {
+                releaseParent(childId: item.id)
             }
+        }
+    }
+
+    /// Decrements the tracked child count of `childId`'s former parent, if any.
+    private func releaseParent(childId: Int) {
+        if let parentId = parents.removeValue(forKey: childId),
+           let count = childCounts[parentId], count > 0 {
+            childCounts[parentId] = count - 1
         }
     }
 
@@ -457,18 +489,20 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         guard props?.animation?.exiting != nil, child.window != nil, let parent = child.superview,
               !exits.contains(child), !(child is MacOverlayView)
         else {
-            detach(child)
+            detach(child, childId: id)
 
             return
         }
+        releaseParent(childId: id)
         child.removeFromSuperview()
         parent.addSubview(child)
         exits.keep(child, props)
     }
 
     /// Takes a widget off screen, cancelling its exit if it was animating out.
-    private func detach(_ child: NSView) {
+    private func detach(_ child: NSView, childId: Int) {
         _ = exits.release(child)
+        releaseParent(childId: childId)
         // An overlay off the tree has no window to show on. One that is only moving shows again when
         // the transaction ends.
         (child as? MacOverlayView)?.hide()
@@ -478,13 +512,21 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private func insertChild(_ edge: Change.Edge) {
         if let parent = widgets[edge.parent], let child = widgets[edge.child] {
             let container = (parent as? NSScrollView)?.documentView ?? (parent as? MacOverlayView)?.content ?? parent
-            detach(child)
-            let index = min(edge.index ?? container.subviews.count, container.subviews.count)
+            detach(child, childId: edge.child)
+            let count = childCounts[edge.parent, default: 0]
+            let index = min(edge.index ?? count, count)
 
-            let sibling = index < container.subviews.count ? container.subviews[index] : nil
-            container.addSubview(
-                child, positioned: sibling == nil ? .above : .below, relativeTo: sibling
-            )
+            if index == count && exits.isEmpty {
+                container.addSubview(child)
+            } else {
+                let subviews = container.subviews
+                let sibling = index < subviews.count ? subviews[index] : nil
+                container.addSubview(
+                    child, positioned: sibling == nil ? .above : .below, relativeTo: sibling
+                )
+            }
+            parents[edge.child] = edge.parent
+            childCounts[edge.parent] = count + 1
         }
     }
 

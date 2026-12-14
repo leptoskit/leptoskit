@@ -80,6 +80,15 @@ internal class NativeWidgetRenderer(
     /** Scroll views whose target changed in the batch being applied. */
     private val retargeted = ArrayList<NativeScrollView>()
 
+    /** Active `NativeOverlayView` node ids, so `presentOverlays` is O(1) when empty. */
+    private val overlayIds = LinkedHashSet<Long>()
+
+    /** Active `EditText` node ids, so `configureEditors` skips tree traversal when empty. */
+    private val editorIds = LinkedHashSet<Long>()
+
+    /** Active `NativeRiveImage` node ids for `visibleRiveNodes`. */
+    private val riveIds = LinkedHashSet<Long>()
+
     /** The widget this batch asks to focus once, through `Element::focus_on`. */
     private var focusTarget: Long? = null
     var onRiveViewportChange: (() -> Unit)? = null
@@ -127,6 +136,9 @@ internal class NativeWidgetRenderer(
         riveBitmaps.clear()
         movedScrolls.clear()
         retargeted.clear()
+        overlayIds.clear()
+        editorIds.clear()
+        riveIds.clear()
         motion.clear()
 
         widgets.clear()
@@ -138,11 +150,11 @@ internal class NativeWidgetRenderer(
     }
 
     /** The Rive views on screen now, for the guest thread to advance. */
-    fun visibleRiveNodes(): LongArray =
-        widgets
-            .filter { (id, view) -> view is NativeRiveImage && riveVisible(id) }
-            .keys
-            .toLongArray()
+    fun visibleRiveNodes(): LongArray {
+        if (riveIds.isEmpty()) return LongArray(0)
+
+        return riveIds.filter(::riveVisible).toLongArray()
+    }
 
     fun riveVisible(id: Long): Boolean {
         val view = widgets[id] ?: return false
@@ -216,8 +228,10 @@ internal class NativeWidgetRenderer(
      * its place in the tree is attached to one, it stays down.
      */
     private fun presentOverlays() {
+        if (overlayIds.isEmpty()) return
+
         // Lowest id first, so an overlay inside another finds the outer one already on screen.
-        for (id in widgets.keys.sorted()) {
+        for (id in overlayIds.sorted()) {
             val overlay = widgets[id] as? NativeOverlayView ?: continue
 
             if (!overlay.present(root)) continue
@@ -353,6 +367,9 @@ internal class NativeWidgetRenderer(
                 riveBitmaps.remove(change.id)
                 controlProps.remove(change.id)
                 names.remove(change.id)
+                overlayIds.remove(change.id)
+                editorIds.remove(change.id)
+                riveIds.remove(change.id)
                 if (focusTarget == change.id) focusTarget = null
 
                 val view = widgets.remove(change.id) ?: return
@@ -555,6 +572,9 @@ internal class NativeWidgetRenderer(
             }
         widget.tag = id
         widgets[id] = widget
+        if (widget is NativeOverlayView) overlayIds.add(id)
+        if (widget is EditText) editorIds.add(id)
+        if (widget is NativeRiveImage) riveIds.add(id)
         rememberControl(id, widget, item.props)
         if (item.props.focusRequest != null) focusTarget = id
         motion.touch(id, widget, item.props, isNew = true)
@@ -593,6 +613,7 @@ internal class NativeWidgetRenderer(
     }
 
     private fun configureEditors() {
+        if (editorIds.isEmpty()) return
         val editors = mutableListOf<EditText>()
 
         fun visit(view: View) {

@@ -17,7 +17,7 @@ import android.widget.PopupWindow
 import org.json.JSONObject
 
 /** What a `Modal` or `Popover` shows, as `Element::modal` and `Element::popover` set it. */
-internal class OverlayState(
+internal data class OverlayState(
     val open: Boolean,
     /** The `id` of the element inside that takes focus when the overlay opens. */
     val initialFocus: String?,

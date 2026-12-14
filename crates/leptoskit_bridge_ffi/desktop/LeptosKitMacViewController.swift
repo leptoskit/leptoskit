@@ -181,14 +181,14 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
     }
 
     private func render(_ raw: OpaquePointer) throws {
-        let buffer = NativeBuffer(taking: lk_app_render(raw))
-        let transaction = try buffer.withUnsafeBytes {
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-
-            return try decoder.decode(Transaction.self, from: Data($0))
+        if lk_app_render_pending(raw) != 0 {
+            let buffer = NativeBuffer(taking: lk_app_render_binary(raw))
+            guard buffer.count > 0 else {
+                throw NativeAppError(message: try NativeBuffer(taking: lk_app_error(raw)).utf8())
+            }
+            let transaction = try buffer.withUnsafeBytes { try Transaction(binary: $0) }
+            try renderer?.render(transaction)
         }
-        try renderer?.render(transaction)
 
         if lk_app_has_rive(raw) == 1 { riveAnimator?.requestFrame() } else { riveAnimator?.stop() }
     }

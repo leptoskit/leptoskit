@@ -43,6 +43,12 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     /// inserting n children cost n copies of a growing list: over 200 ms for
     /// 1,000 cards.
     private var childCounts: [Int: Int] = [:]
+    /// Active `MobileOverlayView` node ids, so `presentOverlays` is O(1) when empty.
+    private var overlayIds: Set<Int> = []
+    /// Active `UIScrollView` (excluding `UITextView`) node ids for `updateScrollSizes`.
+    private var scrollViewIds: Set<Int> = []
+    /// Active `NativeRiveImageView` node ids for `visibleRiveNodes`.
+    private var riveIds: Set<Int> = []
     /// Deleted containers and labels, kept for the next screen to reuse, as
     /// React Native's Fabric does: creating a `UILabel` costs far more than
     /// restyling one, and `WidgetStyle.apply` sets every property it owns.
@@ -113,6 +119,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         widgets.removeAll()
         radii.removeAll()
         childCounts.removeAll()
+        overlayIds.removeAll()
+        scrollViewIds.removeAll()
+        riveIds.removeAll()
 
         scrolls.removeAll()
         recycled = RecycledViews()
@@ -177,8 +186,10 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     /// and hang from are in place. An overlay needs a window: until the modal's place in the tree, or
     /// the popover's anchor, is in one, it stays down.
     private func presentOverlays() {
+        guard !overlayIds.isEmpty else { return }
+
         // Lowest id first, so an overlay inside another finds the outer one already on screen.
-        for id in widgets.keys.sorted() {
+        for id in overlayIds.sorted() {
             guard let overlay = widgets[id] as? MobileOverlayView, let state = properties[id]?.overlay
             else { continue }
             let anchor = state.open ? state.anchor.flatMap(named) : nil
@@ -306,6 +317,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         (widget as? NativeLivePhotoView)?.show(session: item.props.livePhoto)
         widget.tag = item.id
         widgets[item.id] = widget
+        if widget is MobileOverlayView { overlayIds.insert(item.id) }
+        if widget is UIScrollView, !(widget is UITextView) { scrollViewIds.insert(item.id) }
+        if widget is NativeRiveImageView { riveIds.insert(item.id) }
         focusRequests[item.id] = item.props.focused
         if item.props.focusRequest != nil { focusTarget = item.id }
         properties[item.id] = item.props
@@ -345,7 +359,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             (widget as? NativeVideoView)?.show(player: item.props.video)
             (widget as? NativeCameraView)?.show(session: item.props.camera)
             (widget as? NativeMapView)?.show(session: item.props.map)
-        (widget as? NativeLivePhotoView)?.show(session: item.props.livePhoto)
+            (widget as? NativeLivePhotoView)?.show(session: item.props.livePhoto)
         }
 
         if let item = change.updateLayout, let widget = widgets[item.id] {
@@ -384,6 +398,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             focusRequests[item.id] = nil
             if focusTarget == item.id { focusTarget = nil }
             radii[item.id] = nil
+            overlayIds.remove(item.id)
+            scrollViewIds.remove(item.id)
+            riveIds.remove(item.id)
             scrolls.forget(item.id)
             motion.forget(item.id)
             // A view still holding children cannot be handed out again.
@@ -511,7 +528,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 extension MobileWidgetRenderer {
     /// The Rive views on screen now, for the guest thread to advance.
     func visibleRiveNodes() -> [Int] {
-        widgets.compactMap { node, widget in widget is NativeRiveImageView && riveVisible(node) ? node : nil }
+        guard !riveIds.isEmpty else { return [] }
+
+        return riveIds.compactMap { riveVisible($0) ? $0 : nil }
     }
 
     func riveVisible(_ node: Int) -> Bool {
@@ -558,8 +577,11 @@ extension MobileWidgetRenderer {
     }
 
     fileprivate func updateScrollSizes() {
+        guard !scrollViewIds.isEmpty else { return }
+
         // A text area is a scroll view too, and sizes its own text.
-        for scroll in widgets.values.compactMap({ $0 as? UIScrollView }) where !(scroll is UITextView) {
+        for id in scrollViewIds {
+            guard let scroll = widgets[id] as? UIScrollView, !(scroll is UITextView) else { continue }
             let size = scroll.subviews.reduce(CGSize.zero) { size, child in
 
                 guard !exits.contains(child) else { return size }
