@@ -366,7 +366,7 @@ impl From<Color> for PropValue {
 ///
 /// Layout lives in the yoga [`Style`](leptoskit_yoga::Style); these are the
 /// widget's own values. Anything platform-specific rides in `extra`.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default)]
 #[cfg_attr(
 	feature = "serde",
 	derive(serde::Serialize, serde::Deserialize),
@@ -860,9 +860,84 @@ impl PartialEq for Rare {
 	}
 }
 
+impl fmt::Debug for NativeProps {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let rare = self.rare.get();
+		formatter
+			.debug_struct("NativeProps")
+			.field("text", &self.text)
+			.field("source", &rare.source)
+			.field("color", &self.color)
+			.field("background", &self.background)
+			.field("enabled", &self.enabled)
+			.field("accessibility_label", &rare.accessibility_label)
+			.field("aria", &rare.aria)
+			.field("id", &rare.id)
+			.field("corner_radius", &self.corner_radius)
+			.field("border_width", &rare.border_width)
+			.field("border_color", &rare.border_color)
+			.field("opacity", &rare.opacity)
+			.field("hidden", &self.hidden)
+			.field("clip", &self.clip)
+			.field("font_size", &self.font_size)
+			.field("font_weight", &self.font_weight)
+			.field("line_height", &rare.line_height)
+			.field("italic", &self.italic)
+			.field("font_family", &rare.font_family)
+			.field("text_align", &self.text_align)
+			.field("direction", &self.direction)
+			.field("rare", &self.rare)
+			.finish()
+	}
+}
+
 impl fmt::Debug for Rare {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-		self.get().fmt(formatter)
+		let rare = self.get();
+		formatter
+			.debug_struct("RareProps")
+			.field("rive", &rare.rive)
+			.field("scene3d", &rare.scene3d)
+			.field("canvas", &rare.canvas)
+			.field("video", &rare.video)
+			.field("camera", &rare.camera)
+			.field("map", &rare.map)
+			.field("live_photo", &rare.live_photo)
+			.field("canvist_editor", &rare.canvist_editor)
+			.field("placeholder", &rare.placeholder)
+			.field("autocomplete", &rare.autocomplete)
+			.field("keyboard", &rare.keyboard)
+			.field("read_only", &rare.read_only)
+			.field("max_length", &rare.max_length)
+			.field("capitalize", &rare.capitalize)
+			.field("backdrop", &rare.backdrop)
+			.field("autocorrect", &rare.autocorrect)
+			.field("submit_label", &rare.submit_label)
+			.field("value", &rare.value)
+			.field("checked", &rare.checked)
+			.field("radio_group", &rare.radio_group)
+			.field("slider", &rare.slider)
+			.field("progress", &rare.progress)
+			.field("running", &rare.running)
+			.field("drawing", &rare.drawing)
+			.field("border_widths", &rare.border_widths)
+			.field("corner_radii", &rare.corner_radii)
+			.field("box_shadow", &rare.box_shadow)
+			.field("z_index", &rare.z_index)
+			.field("theme_vars", &rare.theme_vars)
+			.field("transform", &rare.transform)
+			.field("animation", &rare.animation)
+			.field("spans", &rare.spans)
+			.field("focused", &rare.focused)
+			.field("focus_request", &rare.focus_request)
+			.field("reveal", &rare.reveal)
+			.field("scroll_offset", &rare.scroll_offset)
+			.field("overlay", &rare.overlay)
+			.field("motion", &rare.motion)
+			.field("appearance", &rare.appearance)
+			.field("select_options", &rare.select_options)
+			.field("extra", &rare.extra)
+			.finish()
 	}
 }
 
