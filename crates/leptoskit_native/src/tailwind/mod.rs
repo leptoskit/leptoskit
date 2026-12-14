@@ -633,6 +633,12 @@ impl Tailwind {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.arranges_children());
 			}
 
+			// `FLAG_ARRANGES` is a superset of every child-arranging declaration,
+			// so elements without layout-container utilities skip scanning rules.
+			if inner.flags & FLAG_ARRANGES == 0 {
+				return false;
+			}
+
 			inner
 				.rules
 				.iter()
@@ -653,6 +659,28 @@ impl Tailwind {
 					)
 				})
 		})
+	}
+
+	/// Opaque pointer identity for per-render caching of shared class sets.
+	#[doc(hidden)]
+	#[inline]
+	#[must_use]
+	pub fn ptr_id(&self) -> usize {
+		self.0
+			.as_ref()
+			.map_or(0, |inner| Arc::as_ptr(inner) as usize)
+	}
+
+	/// Whether two `Tailwind` values point to the exact same parsed class set.
+	#[doc(hidden)]
+	#[inline]
+	#[must_use]
+	pub fn same_arc(&self, other: &Self) -> bool {
+		match (&self.0, &other.0) {
+			(None, None) => true,
+			(Some(a), Some(b)) => Arc::ptr_eq(a, b),
+			_ => false,
+		}
 	}
 
 	/// Fast check whether two `Tailwind` sets have the exact same normalized
@@ -1422,6 +1450,32 @@ mod cache_tests {
 		let mut props = NativeProps::default();
 		non_scroll.apply(&mut style, &mut props, &StyleContext::default());
 		assert_eq!(style.overflow, leptoskit_yoga::Overflow::Hidden);
+	}
+
+	#[test]
+	fn arranges_children_fast_path_matches_layout_utilities() {
+		for class in [
+			"flex-row",
+			"gap-2",
+			"justify-between",
+			"items-center",
+			"grid-cols-3",
+			"flex-wrap",
+		] {
+			let parsed = Tailwind::parse(class).expect(class);
+			assert!(parsed.arranges_children(), "expected true for `{class}`");
+		}
+		for class in [
+			"text-sm",
+			"px-4 py-2",
+			"bg-red-500",
+			"truncate",
+			"flex",
+			"hidden",
+		] {
+			let parsed = Tailwind::parse(class).expect(class);
+			assert!(!parsed.arranges_children(), "expected false for `{class}`");
+		}
 	}
 }
 

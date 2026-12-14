@@ -305,7 +305,10 @@ impl ThemeLength {
 pub struct Theme;
 
 impl Theme {
-	pub(super) fn generation() -> usize {
+	/// Monotonic counter bumped whenever the process-wide theme changes.
+	#[doc(hidden)]
+	#[must_use]
+	pub fn generation() -> usize {
 		THEME_GENERATION.load(Ordering::Relaxed)
 	}
 

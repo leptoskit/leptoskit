@@ -1198,3 +1198,142 @@ fn memory_dom_error_boundary_and_suspense_recover_reactively() {
 		"{html}"
 	);
 }
+
+#[test]
+fn fine_grained_for_region_reuses_keyed_nodes_without_screen_rebuild() {
+	use leptoskit_native::reactive::For;
+
+	let owner = Owner::new();
+	let items = owner.with(|| RwSignal::new(vec!["a", "b", "c", "d"]));
+	let screen_builds = Arc::new(AtomicUsize::new(0));
+	let builds_ref = Arc::clone(&screen_builds);
+	let region_runs = Arc::new(AtomicUsize::new(0));
+	let region_runs_ref = Arc::clone(&region_runs);
+
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		builds_ref.fetch_add(1, Ordering::Relaxed);
+		let runs = Arc::clone(&region_runs_ref);
+		View().test_id("root").child(
+			For(
+				move || {
+					runs.fetch_add(1, Ordering::Relaxed);
+					items.get()
+				},
+				|item| *item,
+				|item| View().test_id(format!("row-{item}")).child(Text(item)),
+			)
+			.test_id("for-list"),
+		)
+	});
+
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+	assert_eq!(dom.stats().commits, 1);
+
+	let row_a = dom.find_by_testid("row-a").unwrap();
+	let row_b = dom.find_by_testid("row-b").unwrap();
+	let row_c = dom.find_by_testid("row-c").unwrap();
+	let row_d = dom.find_by_testid("row-d").unwrap();
+	let created_before_reorder = dom.stats().nodes_created;
+
+	// Reordering keyed `For` items moves only the out-of-order row and creates zero nodes,
+	// without rebuilding the enclosing screen.
+	items.set(vec!["d", "a", "b", "c"]);
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+	assert_eq!(dom.stats().commits, 1);
+	assert_eq!(dom.find_by_testid("row-a").unwrap(), row_a);
+	assert_eq!(dom.find_by_testid("row-b").unwrap(), row_b);
+	assert_eq!(dom.find_by_testid("row-c").unwrap(), row_c);
+	assert_eq!(dom.find_by_testid("row-d").unwrap(), row_d);
+	assert_eq!(dom.stats().nodes_created, created_before_reorder);
+	assert_eq!(dom.stats().nodes_moved, 1);
+	let list_id = dom.find_by_testid("for-list").unwrap();
+	assert_eq!(dom.children_of(list_id), vec![row_d, row_a, row_b, row_c]);
+
+	// Inserting and deleting inside `For` updates only that region.
+	items.set(vec!["d", "b", "e"]);
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+	assert_eq!(dom.stats().commits, 1);
+	assert!(dom.find_by_testid("row-a").is_none());
+	assert!(dom.find_by_testid("row-e").is_some());
+
+	// Disposing the mount handle disposes child region effects (no signal leaks).
+	drop(handle);
+	let runs_after_drop = region_runs.load(Ordering::Relaxed);
+	items.set(vec!["x", "y"]);
+	assert_eq!(region_runs.load(Ordering::Relaxed), runs_after_drop);
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn fine_grained_show_error_boundary_and_suspense_regions_isolate_updates() {
+	use leptoskit_native::ErrorBoundary;
+	use leptoskit_native::Suspense;
+	use leptoskit_native::reactive::Show;
+
+	let owner = Owner::new();
+	let show_banner = owner.with(|| RwSignal::new(false));
+	let boundary_state = owner.with(|| RwSignal::new(Ok::<&'static str, &'static str>("ok")));
+	let pending = owner.with(|| RwSignal::new(None::<&'static str>));
+
+	let screen_builds = Arc::new(AtomicUsize::new(0));
+	let builds_ref = Arc::clone(&screen_builds);
+
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		builds_ref.fetch_add(1, Ordering::Relaxed);
+		View()
+			.test_id("root")
+			.child(
+				Show(
+					move || show_banner.get(),
+					|| {
+						Text("dynamic banner")
+							.test_id("banner")
+							.class("text-[#123456]")
+					},
+				)
+				.test_id("show-slot"),
+			)
+			.child(ErrorBoundary(
+				move || boundary_state.get().map(Text),
+				|err| Text(format!("err:{err}")),
+			))
+			.child(Suspense(
+				|| Text("loading"),
+				move || pending.get().map(Text),
+			))
+	});
+
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+	assert_eq!(dom.stats().commits, 1);
+	assert!(!dom.stylesheet().contains("#123456"));
+
+	// Toggling `Show` introduces a new CSS scope into `dom.stylesheet()` incrementally.
+	show_banner.set(true);
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+	assert_eq!(dom.stats().commits, 1);
+	assert!(dom.find_by_testid("banner").is_some());
+	assert!(
+		dom.stylesheet().contains("rgb(18, 52, 86)") || dom.stylesheet().contains("#123456"),
+		"expected newly mounted region CSS in stylesheet: {}",
+		dom.stylesheet()
+	);
+
+	// Updating `ErrorBoundary` and `Suspense` leaves the enclosing screen untouched.
+	boundary_state.set(Err("offline"));
+	pending.set(Some("ready"));
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+	assert_eq!(dom.stats().commits, 1);
+	let html = dom.to_html();
+	assert!(
+		html.contains("err:offline") && html.contains("ready"),
+		"{html}"
+	);
+
+	drop(handle);
+	show_banner.set(false);
+	boundary_state.set(Ok("recovered"));
+	pending.set(None);
+	assert_eq!(screen_builds.load(Ordering::Relaxed), 1);
+}

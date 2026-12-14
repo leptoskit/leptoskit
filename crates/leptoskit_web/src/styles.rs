@@ -404,25 +404,35 @@ pub fn delta_for(element: &Element, root: bool) -> String {
 
 /// Appends what [`delta_for`] returns to `css`, so a caller compiling many
 /// elements can reuse one buffer.
+pub fn delta_into(css: &mut String, element: &Element, root: bool) {
+	let tag = semantics::tag(
+		element.kind,
+		element.props.aria(),
+		element.props.names_itself(),
+		element.children.is_empty(),
+	);
+	delta_into_with_tag(css, element, root, tag);
+}
+
+/// Like [`delta_into`], reusing an already-computed semantic [`semantics::Tag`].
 #[expect(
 	clippy::too_many_lines,
 	clippy::cognitive_complexity,
 	reason = "flat exhaustive emission of non-default base CSS declarations keeps hot-path \
 	          zero-allocation"
 )]
-pub fn delta_into(css: &mut String, element: &Element, root: bool) {
+pub(crate) fn delta_into_with_tag(
+	css: &mut String,
+	element: &Element,
+	root: bool,
+	tag: semantics::Tag,
+) {
 	let props = &element.props;
 	let style = &element.style;
+	let default_style = style.is_default();
+	let has_rare = !props.rare.is_unset();
 
-	if matches!(
-		semantics::tag(
-			element.kind,
-			props.aria(),
-			props.names_itself(),
-			element.children.is_empty(),
-		),
-		semantics::Tag::List | semantics::Tag::ListItem
-	) {
+	if matches!(tag, semantics::Tag::List | semantics::Tag::ListItem) {
 		css.push_str("list-style:none;");
 	}
 
@@ -475,10 +485,15 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 		}
 	}
 
+	let has_spans = has_rare && props.spans.is_some();
 	let final_display = if props.hidden == Some(true) {
 		"none"
-	} else if style.display == Display::Flex && (props.spans.is_some() || text_block(element)) {
+	} else if (default_style || style.display == Display::Flex)
+		&& (has_spans || text_block(element))
+	{
 		"block"
+	} else if default_style {
+		"flex"
 	} else {
 		keyword::display(style.display)
 	};
@@ -487,168 +502,194 @@ pub fn delta_into(css: &mut String, element: &Element, root: bool) {
 		property(css, "display", final_display);
 	}
 
-	if style.box_sizing != BoxSizing::BorderBox {
-		property(css, "box-sizing", keyword::box_sizing(style.box_sizing));
-	}
+	if default_style {
+		let final_overflow = if props.clip == Some(true) && element.kind != NativeKind::ScrollView {
+			"hidden"
+		} else if element.kind == NativeKind::ScrollView {
+			"auto"
+		} else {
+			"visible"
+		};
 
-	if style.position != PositionType::Relative {
-		property(css, "position", keyword::position(style.position));
-	}
+		if final_overflow != "visible" {
+			property(css, "overflow", final_overflow);
+		}
 
-	if style.direction != Direction::Ltr {
-		property(css, "direction", direction(style.direction));
-	}
-
-	if style.flex_direction != FlexDirection::Column {
-		property(
-			css,
-			"flex-direction",
-			keyword::flex_direction(style.flex_direction),
-		);
-	}
-
-	if style.flex_wrap != FlexWrap::NoWrap {
-		property(css, "flex-wrap", keyword::flex_wrap(style.flex_wrap));
-	}
-
-	if style.justify_content != JustifyContent::FlexStart {
-		property(
-			css,
-			"justify-content",
-			keyword::justify_content(style.justify_content),
-		);
-	}
-
-	if style.align_items != leptoskit_yoga::Align::Stretch {
-		property(css, "align-items", keyword::align(style.align_items));
-	}
-
-	if style.align_self != leptoskit_yoga::Align::Auto {
-		property(css, "align-self", keyword::align(style.align_self));
-	}
-
-	if style.align_content != leptoskit_yoga::Align::Auto {
-		property(css, "align-content", keyword::align(style.align_content));
-	}
-
-	let final_overflow = if props.clip == Some(true)
-		&& element.kind != NativeKind::ScrollView
-		&& style.overflow_x.is_none()
-		&& style.overflow_y.is_none()
-	{
-		"hidden"
+		if has_rare && let Some(z) = props.z_index {
+			let _ = write!(css, "z-index:{z};");
+		}
 	} else {
-		overflow(element.kind, style.overflow)
-	};
-
-	if final_overflow != "visible" {
-		property(css, "overflow", final_overflow);
-	}
-
-	if let Some(ox) = style.overflow_x {
-		property(css, "overflow-x", overflow(element.kind, ox));
-	}
-
-	if let Some(oy) = style.overflow_y {
-		property(css, "overflow-y", overflow(element.kind, oy));
-	}
-
-	if let Some(z) = style.z_index.or(props.z_index) {
-		let _ = write!(css, "z-index:{z};");
-	}
-
-	if style.flex_grow != 0.0 {
-		let _ = write!(css, "flex-grow:{};", style.flex_grow);
-	}
-
-	if style.flex_shrink != 0.0 {
-		let _ = write!(css, "flex-shrink:{};", style.flex_shrink);
-	}
-
-	if style.flex_basis != Dimension::Auto {
-		write_dimension(css, "flex-basis", style.flex_basis, "auto");
-	}
-
-	if style.width != Dimension::Auto {
-		write_dimension(css, "width", style.width, "auto");
-	}
-
-	if style.height != Dimension::Auto {
-		write_dimension(css, "height", style.height, "auto");
-	}
-
-	if !matches!(style.min_width, Dimension::Auto) && style.min_width != Dimension::Points(0.0) {
-		write_dimension(css, "min-width", style.min_width, "0px");
-	}
-
-	if !matches!(style.min_height, Dimension::Auto) && style.min_height != Dimension::Points(0.0) {
-		write_dimension(css, "min-height", style.min_height, "0px");
-	}
-
-	if style.max_width != Dimension::Auto {
-		write_dimension(css, "max-width", style.max_width, "none");
-	}
-
-	if style.max_height != Dimension::Auto {
-		write_dimension(css, "max-height", style.max_height, "none");
-	}
-
-	if !matches!(style.gap.top, Dimension::Auto) && style.gap.top != Dimension::Points(0.0) {
-		write_dimension(css, "row-gap", style.gap.top, "0px");
-	}
-
-	if !matches!(style.gap.left, Dimension::Auto) && style.gap.left != Dimension::Points(0.0) {
-		write_dimension(css, "column-gap", style.gap.left, "0px");
-	}
-
-	for (name, value) in [
-		("margin-top", style.margin.top),
-		("margin-right", style.margin.right),
-		("margin-bottom", style.margin.bottom),
-		("margin-left", style.margin.left),
-	] {
-		if value != Dimension::Points(0.0) {
-			write_dimension(css, name, value, "auto");
-		}
-	}
-
-	for (name, value) in [
-		("padding-top", style.padding.top),
-		("padding-right", style.padding.right),
-		("padding-bottom", style.padding.bottom),
-		("padding-left", style.padding.left),
-	] {
-		if !matches!(value, Dimension::Auto) && value != Dimension::Points(0.0) {
-			write_dimension(css, name, value, "0px");
-		}
-	}
-
-	for (edge, inset, border) in [
-		("top", style.inset.top, style.border.top),
-		("right", style.inset.right, style.border.right),
-		("bottom", style.inset.bottom, style.border.bottom),
-		("left", style.inset.left, style.border.left),
-	] {
-		if inset != Dimension::Auto {
-			write_dimension(css, edge, inset, "auto");
+		if style.box_sizing != BoxSizing::BorderBox {
+			property(css, "box-sizing", keyword::box_sizing(style.box_sizing));
 		}
 
-		if border != 0.0 {
-			let _ = write!(css, "border-{edge}-width:{border}px;");
+		if style.position != PositionType::Relative {
+			property(css, "position", keyword::position(style.position));
 		}
-	}
 
-	if let Some(ratio) = style.aspect_ratio {
-		let _ = write!(css, "aspect-ratio:{ratio};");
-	}
+		if style.direction != Direction::Ltr {
+			property(css, "direction", direction(style.direction));
+		}
 
-	if let Some(grid) = &style.grid {
-		grid_layout(css, grid);
+		if style.flex_direction != FlexDirection::Column {
+			property(
+				css,
+				"flex-direction",
+				keyword::flex_direction(style.flex_direction),
+			);
+		}
+
+		if style.flex_wrap != FlexWrap::NoWrap {
+			property(css, "flex-wrap", keyword::flex_wrap(style.flex_wrap));
+		}
+
+		if style.justify_content != JustifyContent::FlexStart {
+			property(
+				css,
+				"justify-content",
+				keyword::justify_content(style.justify_content),
+			);
+		}
+
+		if style.align_items != leptoskit_yoga::Align::Stretch {
+			property(css, "align-items", keyword::align(style.align_items));
+		}
+
+		if style.align_self != leptoskit_yoga::Align::Auto {
+			property(css, "align-self", keyword::align(style.align_self));
+		}
+
+		if style.align_content != leptoskit_yoga::Align::Auto {
+			property(css, "align-content", keyword::align(style.align_content));
+		}
+
+		let final_overflow = if props.clip == Some(true)
+			&& element.kind != NativeKind::ScrollView
+			&& style.overflow_x.is_none()
+			&& style.overflow_y.is_none()
+		{
+			"hidden"
+		} else {
+			overflow(element.kind, style.overflow)
+		};
+
+		if final_overflow != "visible" {
+			property(css, "overflow", final_overflow);
+		}
+
+		if let Some(ox) = style.overflow_x {
+			property(css, "overflow-x", overflow(element.kind, ox));
+		}
+
+		if let Some(oy) = style.overflow_y {
+			property(css, "overflow-y", overflow(element.kind, oy));
+		}
+
+		if let Some(z) = style
+			.z_index
+			.or(if has_rare { props.z_index } else { None })
+		{
+			let _ = write!(css, "z-index:{z};");
+		}
+
+		if style.flex_grow != 0.0 {
+			let _ = write!(css, "flex-grow:{};", style.flex_grow);
+		}
+
+		if style.flex_shrink != 0.0 {
+			let _ = write!(css, "flex-shrink:{};", style.flex_shrink);
+		}
+
+		if style.flex_basis != Dimension::Auto {
+			write_dimension(css, "flex-basis", style.flex_basis, "auto");
+		}
+
+		if style.width != Dimension::Auto {
+			write_dimension(css, "width", style.width, "auto");
+		}
+
+		if style.height != Dimension::Auto {
+			write_dimension(css, "height", style.height, "auto");
+		}
+
+		if !matches!(style.min_width, Dimension::Auto) && style.min_width != Dimension::Points(0.0)
+		{
+			write_dimension(css, "min-width", style.min_width, "0px");
+		}
+
+		if !matches!(style.min_height, Dimension::Auto)
+			&& style.min_height != Dimension::Points(0.0)
+		{
+			write_dimension(css, "min-height", style.min_height, "0px");
+		}
+
+		if style.max_width != Dimension::Auto {
+			write_dimension(css, "max-width", style.max_width, "none");
+		}
+
+		if style.max_height != Dimension::Auto {
+			write_dimension(css, "max-height", style.max_height, "none");
+		}
+
+		if !matches!(style.gap.top, Dimension::Auto) && style.gap.top != Dimension::Points(0.0) {
+			write_dimension(css, "row-gap", style.gap.top, "0px");
+		}
+
+		if !matches!(style.gap.left, Dimension::Auto) && style.gap.left != Dimension::Points(0.0) {
+			write_dimension(css, "column-gap", style.gap.left, "0px");
+		}
+
+		for (name, value) in [
+			("margin-top", style.margin.top),
+			("margin-right", style.margin.right),
+			("margin-bottom", style.margin.bottom),
+			("margin-left", style.margin.left),
+		] {
+			if value != Dimension::Points(0.0) {
+				write_dimension(css, name, value, "auto");
+			}
+		}
+
+		for (name, value) in [
+			("padding-top", style.padding.top),
+			("padding-right", style.padding.right),
+			("padding-bottom", style.padding.bottom),
+			("padding-left", style.padding.left),
+		] {
+			if !matches!(value, Dimension::Auto) && value != Dimension::Points(0.0) {
+				write_dimension(css, name, value, "0px");
+			}
+		}
+
+		for (edge, inset, border) in [
+			("top", style.inset.top, style.border.top),
+			("right", style.inset.right, style.border.right),
+			("bottom", style.inset.bottom, style.border.bottom),
+			("left", style.inset.left, style.border.left),
+		] {
+			if inset != Dimension::Auto {
+				write_dimension(css, edge, inset, "auto");
+			}
+
+			if border != 0.0 {
+				let _ = write!(css, "border-{edge}-width:{border}px;");
+			}
+		}
+
+		if let Some(ratio) = style.aspect_ratio {
+			let _ = write!(css, "aspect-ratio:{ratio};");
+		}
+
+		if let Some(grid) = &style.grid {
+			grid_layout(css, grid);
+		}
 	}
 
 	paints(css, props);
 	corners(css, props);
-	motion_decl(css, props);
+	if has_rare {
+		motion_decl(css, props);
+	}
 	text(css, element);
 }
 
@@ -711,20 +752,28 @@ fn base(element: &Element, root: bool) -> String {
 /// that arranges children may act on it: then that item stretches across
 /// the label as a block's lines do, and the two lay out the same.
 fn text_block(element: &Element) -> bool {
-	let style = &element.style;
-	let no_gap = |gap: Dimension| matches!(gap, Dimension::Auto) || gap == Dimension::Points(0.0);
+	if element.kind != NativeKind::Text || !element.children.is_empty() {
+		return false;
+	}
 
-	element.kind == NativeKind::Text
-		&& element.children.is_empty()
-		&& style.flex_direction == FlexDirection::Column
-		&& style.flex_wrap == FlexWrap::NoWrap
-		&& style.justify_content == JustifyContent::FlexStart
-		&& style.align_items == leptoskit_yoga::Align::Stretch
-		&& style.align_content == leptoskit_yoga::Align::Auto
-		&& no_gap(style.gap.top)
-		&& no_gap(style.gap.left)
-		&& style.grid.is_none()
-		&& !element.classes().arranges_children()
+	let style = &element.style;
+	if !style.is_default() {
+		let no_gap =
+			|gap: Dimension| matches!(gap, Dimension::Auto) || gap == Dimension::Points(0.0);
+		if style.flex_direction != FlexDirection::Column
+			|| style.flex_wrap != FlexWrap::NoWrap
+			|| style.justify_content != JustifyContent::FlexStart
+			|| style.align_items != leptoskit_yoga::Align::Stretch
+			|| style.align_content != leptoskit_yoga::Align::Auto
+			|| !no_gap(style.gap.top)
+			|| !no_gap(style.gap.left)
+			|| style.grid.is_some()
+		{
+			return false;
+		}
+	}
+
+	!element.classes().arranges_children()
 }
 
 fn box_layout(css: &mut String, element: &Element) {
@@ -855,6 +904,10 @@ fn motion_decl(css: &mut String, props: &NativeProps) {
 /// Emits `@keyframes` rules required by `props.animation`.
 #[must_use]
 pub fn motion_rules(props: &NativeProps) -> String {
+	if props.rare.is_unset() {
+		return String::new();
+	}
+
 	props
 		.animation
 		.as_deref()
@@ -897,14 +950,18 @@ fn keyframes_name(kind: &str, rule: &str) -> String {
 }
 
 fn paints(css: &mut String, props: &NativeProps) {
-	for (name, color) in [
-		("color", props.color),
-		("background-color", props.background),
-		("--lk-border-color", props.border_color),
-	] {
-		if let Some(color) = color {
-			write_color(css, name, color);
-		}
+	if let Some(color) = props.color {
+		write_color(css, "color", color);
+	}
+	if let Some(color) = props.background {
+		write_color(css, "background-color", color);
+	}
+	if props.rare.is_unset() {
+		return;
+	}
+
+	if let Some(color) = props.border_color {
+		write_color(css, "--lk-border-color", color);
 	}
 	let mut shadows = Vec::new();
 
@@ -966,7 +1023,8 @@ fn backdrop_filter(css: &mut String, backdrop: leptoskit_native::Backdrop) {
 }
 
 fn corners(css: &mut String, props: &NativeProps) {
-	if let Some(radii) = props.corner_radii {
+	let has_rare = !props.rare.is_unset();
+	if has_rare && let Some(radii) = props.corner_radii {
 		let _ = write!(
 			css,
 			"border-radius:{}px {}px {}px {}px;",
@@ -997,7 +1055,7 @@ fn corners(css: &mut String, props: &NativeProps) {
 		);
 	}
 
-	if let Some(opacity) = props.opacity {
+	if has_rare && let Some(opacity) = props.opacity {
 		let _ = write!(css, "opacity:{};", opacity.clamp(0.0, 1.0));
 	}
 }
@@ -1017,7 +1075,9 @@ fn text(css: &mut String, element: &Element) {
 		property(css, "font-weight", keyword::font_weight(weight));
 	}
 
-	if let Some(line_height) = props.line_height {
+	if !props.rare.is_unset()
+		&& let Some(line_height) = props.line_height
+	{
 		property(css, "line-height", &keyword::line_height(line_height));
 	}
 

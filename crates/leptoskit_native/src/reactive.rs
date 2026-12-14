@@ -264,13 +264,15 @@ impl Bindings {
 pub(crate) type RegionRender = Arc<Box<dyn Fn() -> Vec<(u64, Element)> + Send + Sync>>;
 
 /// A container whose children are rebuilt when the signals `render` reads
-/// change. The guest patches that container; the rest of the screen stays.
+/// change. The guest and web renderers patch that container directly; the rest
+/// of the screen stays untouched.
 ///
 /// The closure sits behind one more box so that the region is a thin
 /// pointer: every element has room for one, and a wide pointer would make
 /// each element 8 bytes larger.
+#[doc(hidden)]
 #[derive(Clone)]
-pub(crate) struct Region {
+pub struct Region {
 	render: RegionRender,
 }
 
@@ -282,8 +284,15 @@ impl Region {
 	}
 
 	/// The container's current children, each with the key it is reused by.
-	pub(crate) fn render(&self) -> Vec<(u64, Element)> {
+	#[must_use]
+	pub fn render(&self) -> Vec<(u64, Element)> {
 		(self.render)()
+	}
+
+	/// Whether `other` refers to the exact same region closure as `self`.
+	#[must_use]
+	pub fn same(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.render, &other.render)
 	}
 
 	/// The closure, for the guest subscription that re-runs it.

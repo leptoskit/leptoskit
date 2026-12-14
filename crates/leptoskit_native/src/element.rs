@@ -4046,8 +4046,10 @@ impl Element {
 	}
 
 	/// Whether this element owns a deferred reactive region (`For`/`Show`).
+	#[doc(hidden)]
 	#[inline]
-	pub(crate) fn has_region(&self) -> bool {
+	#[must_use]
+	pub fn has_region(&self) -> bool {
 		self.extras
 			.as_deref()
 			.is_some_and(|extras| extras.region.is_some())
@@ -4103,18 +4105,38 @@ impl Element {
 			.map_or(&[], |extras| extras.handlers.as_slice())
 	}
 
+	/// Removes and returns the deferred reactive region attached to this
+	/// element, if any, so renderers that manage regions reactively can
+	/// subscribe them without expanding inside the parent effect.
+	#[doc(hidden)]
+	#[inline]
+	pub fn take_region(&mut self) -> Option<crate::reactive::Region> {
+		self.extras
+			.as_deref_mut()
+			.and_then(|extras| extras.region.take())
+	}
+
+	/// Assigns the region-derived sibling key unless the element already
+	/// carries an explicit [`Element::key`].
+	#[doc(hidden)]
+	#[inline]
+	pub fn apply_region_key(&mut self, key: u64) {
+		if self.keying.key().is_none() {
+			self.keying = self.keying.with_key(key);
+		}
+	}
+
 	/// Expands any deferred reactive regions (`For`, `Show`) into concrete
 	/// children in place.
 	#[doc(hidden)]
 	pub fn expand_regions(&mut self) {
-		if let Some(region) = self
-			.extras
-			.as_deref_mut()
-			.and_then(|extras| extras.region.take())
-		{
+		if let Some(region) = self.take_region() {
 			self.children = crate::reactive::defer_regions_scope(|| region.render())
 				.into_iter()
-				.map(|(_, child)| child)
+				.map(|(key, mut child)| {
+					child.apply_region_key(key);
+					child
+				})
 				.collect();
 		}
 
