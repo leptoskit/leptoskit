@@ -30,14 +30,14 @@ pub struct Entry {
 /// The measured client bundle.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BundleReport {
-	/// Every `.js` and `.wasm` file, sorted by path.
+	/// Every `.css`, `.js`, and `.wasm` file, sorted by path.
 	pub entries: Vec<Entry>,
 }
 
 impl BundleReport {
-	/// Measures the scripts and wasm modules under `pkg_dir`, naming them
-	/// relative to `site_root`. `is_lazy` marks the files that load on
-	/// demand, and `known` holds sizes this build already computed (by
+	/// Measures the stylesheets, scripts, and wasm modules under `pkg_dir`,
+	/// naming them relative to `site_root`. `is_lazy` marks the files that load
+	/// on demand, and `known` holds sizes this build already computed (by
 	/// precompressing), which are reused rather than compressed again.
 	pub fn measure(
 		site_root: &Path,
@@ -52,7 +52,7 @@ impl BundleReport {
 			let path = entry.path();
 			let downloaded = matches!(
 				path.extension().and_then(|extension| extension.to_str()),
-				Some("js" | "wasm")
+				Some("css" | "js" | "wasm")
 			);
 
 			if !entry.file_type().is_file() || !downloaded {

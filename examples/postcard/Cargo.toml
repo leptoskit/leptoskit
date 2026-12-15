@@ -19,11 +19,13 @@ crate-type = ["cdylib", "rlib"]
 leptoskit = { workspace = true }
 # The generated `src/l10n.rs` calls into the runtime directly.
 leptoskit_l10n = { workspace = true }
-# The summary prints the screen's accessibility tree from the headless
-# renderer.
-leptoskit_testing = { workspace = true }
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["Location", "Window"] }
+
+# The summary binary prints the screen's accessibility tree from the headless
+# renderer; browser Wasm builds do not compile `src/main.rs`.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+leptoskit_testing = { workspace = true }
 
 # A real window on macOS, through the AppKit backend, and on Linux, through
 # GTK 4.

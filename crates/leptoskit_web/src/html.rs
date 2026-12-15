@@ -561,6 +561,9 @@ pub struct ShellOptions {
 	/// Whether the client hydrates only `#[component(island)]` islands via
 	/// `hydrate_islands()` instead of the full document body.
 	pub islands: bool,
+	/// Whether a build-time static Tailwind stylesheet
+	/// (`{site_pkg_dir}/leptoskit-tailwind.css`) is linked in `<head>`.
+	pub static_tailwind: bool,
 	/// Optional Content-Security-Policy nonce added to inline `<script>` and
 	/// `<style>` elements.
 	pub csp_nonce: Option<String>,
@@ -574,6 +577,7 @@ impl Default for ShellOptions {
 			output_name: String::from("app"),
 			site_pkg_dir: String::from("pkg"),
 			islands: false,
+			static_tailwind: false,
 			csp_nonce: None,
 			lang: String::from("en"),
 		}
@@ -604,10 +608,22 @@ impl ShellOptions {
 		let islands = std::env::var("LEPTOSKIT_ISLANDS")
 			.or_else(|_| std::env::var("LEPTOS_ISLANDS"))
 			.is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+		let static_tailwind = if let Ok(v) = std::env::var("LEPTOSKIT_STATIC_TAILWIND") {
+			v == "1" || v.eq_ignore_ascii_case("true")
+		} else {
+			let site_root = std::env::var("LEPTOSKIT_SITE_ROOT")
+				.or_else(|_| std::env::var("LEPTOS_SITE_ROOT"))
+				.unwrap_or_else(|_| String::from("dist"));
+			std::path::Path::new(&site_root)
+				.join(site_pkg_dir.trim_matches('/'))
+				.join("leptoskit-tailwind.css")
+				.is_file()
+		};
 		Self {
 			output_name,
 			site_pkg_dir,
 			islands,
+			static_tailwind,
 			..Self::default()
 		}
 	}
@@ -624,6 +640,13 @@ impl ShellOptions {
 	#[must_use]
 	pub const fn islands(mut self, islands: bool) -> Self {
 		self.islands = islands;
+		self
+	}
+
+	/// Links `{site_pkg_dir}/leptoskit-tailwind.css` into the document `<head>`.
+	#[must_use]
+	pub const fn static_tailwind(mut self, static_tailwind: bool) -> Self {
+		self.static_tailwind = static_tailwind;
 		self
 	}
 
@@ -682,11 +705,20 @@ impl ShellOptions {
 			.attr_opt("nonce", self.csp_nonce.as_deref())
 			.raw_html(RawHtml::trusted(boot_code));
 
-		HtmlNode::Fragment(vec![
-			preload_js.into(),
-			preload_wasm.into(),
-			boot_script.into(),
-		])
+		let mut nodes = Vec::with_capacity(if self.static_tailwind { 4 } else { 3 });
+		if self.static_tailwind {
+			let css_url = format!("{prefix}/leptoskit-tailwind.css");
+			nodes.push(
+				link()
+					.attr("rel", "stylesheet")
+					.attr("href", &css_url)
+					.into(),
+			);
+		}
+		nodes.push(preload_js.into());
+		nodes.push(preload_wasm.into());
+		nodes.push(boot_script.into());
+		HtmlNode::Fragment(nodes)
 	}
 }
 

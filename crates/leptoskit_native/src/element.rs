@@ -297,7 +297,14 @@ fn memo_site(location: &'static std::panic::Location<'static>) -> usize {
 
 /// Fails [`Element::class`], out of line so the panic's formatting stays
 /// out of every call.
-#[cfg(not(all(target_arch = "wasm32", feature = "guest", not(debug_assertions))))]
+#[cfg(not(any(
+	all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+	all(
+		target_arch = "wasm32",
+		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		not(feature = "guest")
+	)
+)))]
 #[cold]
 #[inline(never)]
 fn invalid_class(error: &ClassError) -> ! {
@@ -1357,7 +1364,14 @@ impl Element {
 		self
 	}
 
-	#[cfg(not(all(target_arch = "wasm32", feature = "guest", not(debug_assertions))))]
+	#[cfg(not(any(
+		all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+		all(
+			target_arch = "wasm32",
+			any(feature = "static-tailwind", leptoskit_static_tailwind),
+			not(feature = "guest")
+		)
+	)))]
 	#[inline(never)]
 	fn add_class(&mut self, classes: &str) {
 		match self.parse_classes(classes) {
@@ -1366,12 +1380,24 @@ impl Element {
 		}
 	}
 
-	#[cfg(all(target_arch = "wasm32", feature = "guest", not(debug_assertions)))]
+	#[cfg(any(
+		all(target_arch = "wasm32", feature = "guest", not(debug_assertions)),
+		all(
+			target_arch = "wasm32",
+			any(feature = "static-tailwind", leptoskit_static_tailwind),
+			not(feature = "guest")
+		)
+	))]
 	#[inline(never)]
 	fn add_class(&mut self, classes: &str) {
+		#[cfg(all(target_arch = "wasm32", feature = "guest", not(debug_assertions)))]
+		let build = Tailwind::from_guest_raw;
+		#[cfg(not(all(target_arch = "wasm32", feature = "guest", not(debug_assertions))))]
+		let build = Tailwind::from_static_raw;
+
 		let existing = self.classes.classes();
 		let next = if existing.is_empty() {
-			Tailwind::from_guest_raw(classes)
+			build(classes)
 		} else if classes.is_empty() {
 			return;
 		} else {
@@ -1379,7 +1405,7 @@ impl Element {
 			combined.push_str(existing);
 			combined.push(' ');
 			combined.push_str(classes);
-			Tailwind::from_guest_raw(&combined)
+			build(&combined)
 		};
 		self.classes = next;
 	}
@@ -1564,6 +1590,7 @@ impl Element {
 
 	/// Whether any element in this subtree declares accessibility
 	/// relationships. Read-only scan that allocates nothing.
+	#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 	pub(crate) fn tree_declares_relationships(&self) -> bool {
 		if self.declares_relationships() {
 			return true;
@@ -1711,6 +1738,7 @@ impl Element {
 
 	/// Whether resolving a child under `next` could differ from resolving it
 	/// under `previous`: the props children inherit changed.
+	#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 	pub(crate) fn inherited_differs(previous: &NativeProps, next: &NativeProps) -> bool {
 		previous.color != next.color
 			|| previous.font_size != next.font_size
@@ -1727,6 +1755,7 @@ impl Element {
 	/// Replaces everything about this element but its children with
 	/// `next`'s, leaving `next` what this element was, without its children.
 	/// Elements are large, so the two swap in place.
+	#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 	pub(crate) fn replace_own(&mut self, next: &mut Self) {
 		std::mem::swap(&mut self.children, &mut next.children);
 		std::mem::swap(self, next);

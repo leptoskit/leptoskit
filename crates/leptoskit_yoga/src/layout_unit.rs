@@ -62,6 +62,7 @@ pub(crate) fn percent_of(basis: f32, fraction: f32) -> f32 {
 /// sizes flexible grid tracks: each share is floored to a `LayoutUnit` and the
 /// truncated fractional remainder is carried into the next track in `f32`
 /// arithmetic.
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "solver"))]
 pub(crate) fn distribute_weighted(space: f32, weights: &[f32]) -> Vec<f32> {
 	let count = weights.len();
 

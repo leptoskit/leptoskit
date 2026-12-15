@@ -17,6 +17,7 @@ use std::sync::atomic::Ordering;
 use leptoskit_native::Element;
 
 pub mod assets;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod native;
 pub mod screens;
 pub mod ui;

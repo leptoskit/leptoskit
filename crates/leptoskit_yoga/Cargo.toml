@@ -22,6 +22,9 @@ rstest = { workspace = true }
 
 [features]
 default = []
+# Enables the flexbox and CSS Grid layout solver (`Yoga`) on wasm32 targets.
+# Always enabled on native targets.
+solver = []
 serde = ["dep:serde"]
 
 [lints]

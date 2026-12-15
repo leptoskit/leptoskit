@@ -9,6 +9,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-snapshotted_shared = { path = "../snapshotted_shared" }
+snapshotted_shared = { path = "../snapshotted_shared", features = ["server"] }
 leptoskit = { version = "=[version]", default-features = false, features = ["server", "rpc-ssr"] }
 leptoskit_rpc = { version = "=[version]", default-features = false, features = ["ssr"] }

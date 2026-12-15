@@ -145,6 +145,7 @@ pub mod __private {
 	pub use wasm_split_helpers as wasm_split;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod config {
 	//! Project configuration.
 	pub use leptoskit_config::*;
@@ -196,6 +197,7 @@ pub mod notifications {
 	pub use leptoskit_notifications::*;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod plugin {
 	//! The plugin system.
 	pub use leptoskit_plugin::*;
@@ -714,7 +716,9 @@ pub mod platform {
 /// The everything-import for apps: component macros, uppercase components,
 /// layout styles, elements, and configuration types in one glob.
 pub mod prelude {
+	#[cfg(not(target_arch = "wasm32"))]
 	pub use leptoskit_config::LeptoskitConfig;
+	#[cfg(not(target_arch = "wasm32"))]
 	pub use leptoskit_config::Platform;
 	pub use leptoskit_macros::Props;
 	pub use leptoskit_macros::component;
@@ -743,6 +747,7 @@ pub mod prelude {
 	pub use leptoskit_native::NativeEventSlot;
 	pub use leptoskit_native::NativeKind;
 	pub use leptoskit_native::NativeProps;
+	#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 	pub use leptoskit_native::NativeSurface;
 	pub use leptoskit_native::Placement;
 	pub use leptoskit_native::PointerEvent;

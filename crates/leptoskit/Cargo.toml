@@ -25,7 +25,6 @@ leptoskit_axum = { workspace = true, optional = true }
 leptoskit_bridge = { workspace = true, optional = true }
 leptoskit_canvas = { workspace = true, optional = true }
 leptoskit_codepush = { workspace = true, optional = true }
-leptoskit_config = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
 leptoskit_devtools = { workspace = true, optional = true, default-features = false }
 leptoskit_email = { workspace = true, optional = true }
@@ -39,7 +38,6 @@ leptoskit_mcp = { workspace = true, optional = true }
 leptoskit_mcp_ui = { workspace = true, optional = true }
 leptoskit_native = { workspace = true }
 leptoskit_notifications = { workspace = true, optional = true }
-leptoskit_plugin = { workspace = true }
 leptoskit_plugin_android_intent = { workspace = true, optional = true }
 leptoskit_plugin_app_shortcuts = { workspace = true, optional = true }
 leptoskit_plugin_home_widgets = { workspace = true, optional = true }
@@ -64,6 +62,10 @@ leptoskit_web = { workspace = true, optional = true }
 leptoskit_yoga = { workspace = true }
 monosecret = { workspace = true }
 wasm_split_helpers = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+leptoskit_config = { workspace = true }
+leptoskit_plugin = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 leptoskit_android = { workspace = true, optional = true }
@@ -394,6 +396,12 @@ mobile-surfaces = ["live-activities", "home-widgets", "app-shortcuts", "android-
 # Convenience bundle for desktop OS integrations (menus, floating/custom chrome
 # windows, background-only lifecycle, and auto-updater hooks).
 desktop-extras = ["menu", "window-state", "updater"]
+# Omit runtime Tailwind parsing and CSS emission on wasm32 web builds when a
+# build-time static stylesheet (`leptoskit-tailwind.css`) serves the utilities.
+static-tailwind = ["leptoskit_native/static-tailwind", "leptoskit_web?/static-tailwind"]
+# Enables `NativeSurface` and the Yoga layout solver on wasm32 targets (always
+# enabled on native targets).
+surface = ["leptoskit_native/surface"]
 windows = ["dep:leptoskit_windows"]
 
 [lints]

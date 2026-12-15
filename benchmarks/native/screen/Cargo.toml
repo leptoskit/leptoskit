@@ -19,6 +19,8 @@ default = ["guest"]
 guest = ["leptoskit_native/guest", "leptoskit_native/allocator"]
 # The same screens in the browser, through the leptoskit_web DOM renderer.
 web = ["dep:leptoskit_reactive", "dep:leptoskit_web", "dep:wasm-bindgen", "dep:web-sys"]
+# Omit runtime Tailwind parsing in the browser build when a build-time CSS sheet is linked.
+static-tailwind = ["leptoskit_web?/static-tailwind"]
 
 # The guest compiles only for wasm32; the host build is an empty crate.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

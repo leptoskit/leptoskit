@@ -137,7 +137,7 @@ function brotliSize(path: string): number {
 function measureWeb(dist: string, metrics: Record<string, MetricDraft>): void {
 	const pkg = `${dist}/pkg`;
 	const files = walkFiles(pkg).filter(([path]) =>
-		path.endsWith(".js") || path.endsWith(".wasm")
+		path.endsWith(".css") || path.endsWith(".js") || path.endsWith(".wasm")
 	).sort();
 	let initialRaw = 0;
 	let initialBrotli = 0;
@@ -146,7 +146,11 @@ function measureWeb(dist: string, metrics: Record<string, MetricDraft>): void {
 		const brotli = brotliSize(`${pkg}/${path}`);
 		initialRaw += raw;
 		initialBrotli += brotli;
-		const kind = path.endsWith(".wasm") ? "wasm" : "js";
+		const kind = path.endsWith(".wasm")
+			? "wasm"
+			: path.endsWith(".css")
+			? "css"
+			: "js";
 		add(metrics, `web.${kind}`, `web client ${kind}, raw`, raw);
 
 		add(metrics, `web.${kind}.brotli`, `web client ${kind}, brotli`, brotli);

@@ -1,4 +1,5 @@
 //! Shared host behavior; platform widget suites separately exercise real input.
+#![cfg(not(target_arch = "wasm32"))]
 
 use gallery::Assets;
 use gallery::ScreenState;
