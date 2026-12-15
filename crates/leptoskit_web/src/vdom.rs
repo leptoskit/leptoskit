@@ -24,6 +24,8 @@ use leptoskit_native::TextSpan;
 use leptoskit_native::element::HandlerEntry;
 use leptoskit_native::memo::Shown;
 use leptoskit_native::reactive::Bindings;
+use leptoskit_native::reactive::Region;
+use leptoskit_native::tailwind::Tailwind;
 use leptoskit_yoga::Overflow;
 
 use crate::html::HtmlElement;
@@ -195,9 +197,39 @@ pub struct VElement {
 	pub children: Vec<VNode>,
 	/// Fine-grained reactive bindings subscribed directly by the DOM driver.
 	pub bindings: Option<Box<Bindings>>,
+	/// Deferred reactive region (`For`/`Show`/`ErrorBoundary`/`Suspense`) whose
+	/// children are managed by an isolated child `RenderEffect`.
+	pub(crate) region: Option<Box<VRegion>>,
 	/// What `Element::memo` built this subtree from, and whether a later
 	/// render may keep it in place of building it again.
 	pub(crate) keepable: Option<Keepable>,
+}
+
+/// Deferred reactive region captured on a [`VElement`] so reactive DOM
+/// renderers subscribe only the region container rather than the enclosing
+/// screen.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct VRegion {
+	pub(crate) region: Region,
+	pub(crate) inherited: Inherited,
+	pub(crate) child_stagger: Duration,
+	pub(crate) ancestors: Vec<Handlers>,
+}
+
+impl std::fmt::Debug for VRegion {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("VRegion").finish_non_exhaustive()
+	}
+}
+
+impl VRegion {
+	pub(crate) fn same(&self, other: &Self) -> bool {
+		self.region.same(&other.region)
+			&& self.inherited == other.inherited
+			&& self.child_stagger == other.child_stagger
+			&& same_handler_chain(&self.ancestors, &other.ancestors)
+	}
 }
 
 impl std::fmt::Debug for VElement {
@@ -235,6 +267,7 @@ impl VElement {
 			is_root: false,
 			children: Vec::new(),
 			bindings: None,
+			region: None,
 			keepable: None,
 		}
 	}
@@ -353,7 +386,9 @@ pub(crate) struct Keepable {
 
 /// The memoized subtrees a browser shows that its next render may keep, by
 /// memo hash.
-pub(crate) struct KeptNodes<'a>(HashMap<u64, &'a VNode>);
+pub(crate) struct KeptNodes<'a>(
+	HashMap<u64, &'a VNode, std::hash::BuildHasherDefault<styles::KeyHasher>>,
+);
 
 impl<'a> KeptNodes<'a> {
 	/// The keepable subtrees in `root`, nested ones included: a render that
@@ -363,7 +398,10 @@ impl<'a> KeptNodes<'a> {
 		expect(dead_code, reason = "only the browser renderer keeps subtrees")
 	)]
 	pub(crate) fn collect(root: &'a VNode) -> Self {
-		fn walk<'a>(node: &'a VNode, kept: &mut HashMap<u64, &'a VNode>) {
+		fn walk<'a>(
+			node: &'a VNode,
+			kept: &mut HashMap<u64, &'a VNode, std::hash::BuildHasherDefault<styles::KeyHasher>>,
+		) {
 			match node {
 				VNode::Element(el) => {
 					if let Some(keepable) = el.keepable.filter(|keepable| keepable.independent) {
@@ -382,7 +420,7 @@ impl<'a> KeptNodes<'a> {
 			}
 		}
 
-		let mut kept = HashMap::new();
+		let mut kept = HashMap::default();
 		walk(root, &mut kept);
 		Self(kept)
 	}
@@ -413,26 +451,40 @@ impl<'a> KeptNodes<'a> {
 /// ones instead of replacing the whole document stylesheet. Scopes in
 /// `known` are left out of the sheets: their CSS is not built again.
 pub(crate) fn compile_scoped(
-	mut element: Element,
+	element: Element,
 	known: Option<&ScopeSet>,
 	kept: Option<&KeptNodes<'_>>,
 ) -> ScopedTree {
-	element.expand_regions();
+	compile_scoped_inner(element, known, kept, false)
+}
+
+/// Like [`compile_scoped`], but preserves deferred reactive regions (`For`,
+/// `Show`, `ErrorBoundary`, `Suspense`) as [`VRegion`] handles on their
+/// container [`VElement`]s instead of expanding them inside the parent render
+/// effect.
+pub(crate) fn compile_scoped_reactive(
+	element: Element,
+	known: Option<&ScopeSet>,
+	kept: Option<&KeptNodes<'_>>,
+) -> ScopedTree {
+	compile_scoped_inner(element, known, kept, true)
+}
+
+fn compile_scoped_inner(
+	mut element: Element,
+	known: Option<&ScopeSet>,
+	kept: Option<&KeptNodes<'_>>,
+	defer_regions: bool,
+) -> ScopedTree {
+	if !defer_regions {
+		element.expand_regions();
+	}
 	#[cfg(debug_assertions)]
 	element
 		.validate()
 		.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
 
-	let mut sheets = Sheets {
-		map: BTreeMap::new(),
-		known,
-		kept,
-		tracking: false,
-		tainted: false,
-		keepable: false,
-		stale: false,
-		base: String::new(),
-	};
+	let mut sheets = Sheets::new(known, kept, defer_regions);
 	let mut labels = Labels::default();
 	let mut scan = TreeScan::default();
 	scan_element_tree(&element, &mut labels, &mut scan);
@@ -455,6 +507,84 @@ pub(crate) fn compile_scoped(
 	}
 }
 
+/// Compiles the children yielded by a single reactive [`VRegion`] (`For`,
+/// `Show`, `ErrorBoundary`, `Suspense`) with its captured inherited state and
+/// ancestor handler chains, preserving nested regions for independent child
+/// effects.
+#[cfg(any(
+	not(target_arch = "wasm32"),
+	feature = "csr",
+	feature = "hydrate",
+	test
+))]
+pub(crate) fn compile_region_children(
+	items: Vec<(u64, Element)>,
+	vregion: &VRegion,
+	known: Option<&ScopeSet>,
+) -> (Vec<VNode>, BTreeMap<String, String>, TreeScan) {
+	let mut keyed_items: Vec<Element> = items
+		.into_iter()
+		.map(|(key, mut child)| {
+			child.apply_region_key(key);
+			#[cfg(debug_assertions)]
+			child
+				.validate()
+				.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
+			child
+		})
+		.collect();
+
+	let mut labels = Labels::default();
+	let mut scan = TreeScan::default();
+	for child in &keyed_items {
+		scan_element_tree(child, &mut labels, &mut scan);
+	}
+
+	let mut sheets = Sheets::new(known, None, true);
+	let root_path = NodePath::root();
+	#[cfg(feature = "devtools")]
+	let child_paths = root_path.children(&keyed_items);
+
+	let mut compiled = Vec::with_capacity(keyed_items.len());
+	for (index, child) in keyed_items.drain(..).enumerate() {
+		let next = Inherited {
+			root: false,
+			enabled: vregion.inherited.enabled,
+			hidden: vregion.inherited.hidden,
+			stagger: vregion
+				.child_stagger
+				.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
+		};
+		#[cfg(feature = "devtools")]
+		let child_path = &child_paths[index];
+		#[cfg(not(feature = "devtools"))]
+		let child_path = &root_path;
+		compiled.push(compile_element_node(
+			child,
+			next,
+			&vregion.ancestors,
+			&mut sheets,
+			&labels,
+			child_path,
+		));
+	}
+
+	(compiled, sheets.map, scan)
+}
+
+/// Number of slots in the direct-mapped per-render scope cache.
+const SCOPE_CACHE_SLOTS: usize = 32;
+
+/// One cached `(Tailwind, NativeKind, styles_active, base_is_block) -> full class attribute`
+/// entry for plain elements with empty or `display:block;` base CSS and no animation rules.
+struct ScopeCacheEntry {
+	classes: Tailwind,
+	kind: NativeKind,
+	styles_active: bool,
+	base_is_block: bool,
+	class_attr: String,
+}
+
 /// The scoped sheets a compile collects, by scope, and the subtrees it may
 /// keep.
 #[expect(
@@ -468,6 +598,8 @@ struct Sheets<'a> {
 	known: Option<&'a ScopeSet>,
 	/// Subtrees the caller shows, which stand-ins name.
 	kept: Option<&'a KeptNodes<'a>>,
+	/// Whether to preserve deferred regions on `VElement.region`.
+	defer_regions: bool,
 	/// Whether the element being compiled is inside a memoized one, so
 	/// whether it depends on the rest of the tree matters.
 	tracking: bool,
@@ -481,12 +613,58 @@ struct Sheets<'a> {
 	/// A buffer for each element's base declarations, reused so compiling
 	/// an element allocates none for them.
 	base: String,
+	/// Direct-mapped per-render cache avoiding repeated scope hashing and
+	/// `BTreeMap`/`HashSet` probes across repeated cards/tiles/rows.
+	scope_cache: [Option<ScopeCacheEntry>; SCOPE_CACHE_SLOTS],
 }
 
-impl Sheets<'_> {
+impl<'a> Sheets<'a> {
+	fn new(
+		known: Option<&'a ScopeSet>,
+		kept: Option<&'a KeptNodes<'a>>,
+		defer_regions: bool,
+	) -> Self {
+		Self {
+			map: BTreeMap::new(),
+			known,
+			kept,
+			defer_regions,
+			tracking: false,
+			tainted: false,
+			keepable: false,
+			stale: false,
+			base: String::new(),
+			scope_cache: [const { None }; SCOPE_CACHE_SLOTS],
+		}
+	}
+
 	/// Whether `scope`'s CSS is still to be built.
 	fn needs(&self, scope: &str) -> bool {
 		!self.map.contains_key(scope) && !self.known.is_some_and(|known| known.contains(scope))
+	}
+
+	#[inline]
+	fn cache_slot(
+		classes: &Tailwind,
+		kind: NativeKind,
+		styles_active: bool,
+		base_is_block: bool,
+	) -> usize {
+		let ptr = classes.ptr_id();
+		let kind_tag = match kind {
+			NativeKind::View => 0,
+			NativeKind::Text => 1,
+			NativeKind::Button => 2,
+			NativeKind::Pressable => 3,
+			NativeKind::ScrollView => 4,
+			_ => 5,
+		};
+		let mixed = (ptr >> 4)
+			^ (ptr >> 11)
+			^ (kind_tag * 7)
+			^ (usize::from(styles_active) << 3)
+			^ (usize::from(base_is_block) << 4);
+		mixed & (SCOPE_CACHE_SLOTS - 1)
 	}
 }
 
@@ -495,6 +673,40 @@ pub(crate) fn mark_root(root: &mut VNode, scope: String) {
 	if let VNode::Element(el) = root {
 		el.set_attr("data-lk-root", scope);
 		el.is_root = true;
+	}
+}
+
+/// Stamps `data-lk-root="<scope>"` onto every embedded native root marked by
+/// [`compile_html_scoped`].
+#[cfg_attr(
+	not(all(target_arch = "wasm32", feature = "csr")),
+	expect(
+		dead_code,
+		reason = "used by browser mount_html_to_body and hydrate_html_body"
+	)
+)]
+pub(crate) fn mark_native_roots(node: &mut VNode, scope: &str) {
+	match node {
+		VNode::Element(el) => {
+			if el.is_root {
+				el.set_attr("data-lk-root", scope.to_owned());
+				return;
+			}
+			for child in &mut el.children {
+				mark_native_roots(child, scope);
+			}
+		}
+		VNode::Fragment(children) => {
+			for child in children {
+				mark_native_roots(child, scope);
+			}
+		}
+		VNode::Island(island) => {
+			for child in &mut island.children {
+				mark_native_roots(child, scope);
+			}
+		}
+		VNode::Text(_) | VNode::RawHtml(_) => {}
 	}
 }
 
@@ -525,6 +737,81 @@ pub fn compile_html(node: &HtmlNode, stylesheets: &mut Vec<String>, scan: &mut T
 	}
 }
 
+/// Consumes an [`HtmlNode`] without deep-cloning embedded [`HtmlNode::Native`]
+/// elements, collecting only unseen CSS scopes into `sheets` for incremental
+/// browser stylesheet adoption and preserving reactive regions.
+#[cfg_attr(
+	not(all(target_arch = "wasm32", feature = "csr")),
+	expect(
+		dead_code,
+		reason = "used by browser mount_html_to_body and hydrate_html_body"
+	)
+)]
+pub(crate) fn compile_html_scoped(
+	node: HtmlNode,
+	known: Option<&ScopeSet>,
+	sheets: &mut BTreeMap<String, String>,
+	scan: &mut TreeScan,
+	has_native: &mut bool,
+) -> VNode {
+	match node {
+		HtmlNode::Element(el) => VNode::Element(Box::new(compile_html_element_scoped(
+			el, known, sheets, scan, has_native,
+		))),
+		HtmlNode::Text(text) => VNode::Text(text),
+		HtmlNode::Raw(raw) => VNode::RawHtml(raw),
+		HtmlNode::Fragment(children) => VNode::Fragment(
+			children
+				.into_iter()
+				.map(|child| compile_html_scoped(child, known, sheets, scan, has_native))
+				.collect(),
+		),
+		HtmlNode::Native(element) => {
+			*has_native = true;
+			let mut compiled = compile_scoped_reactive(*element, known, None);
+			if let VNode::Element(el) = &mut compiled.root {
+				el.is_root = true;
+			}
+			for (scope, css) in compiled.sheets {
+				sheets.entry(scope).or_insert(css);
+			}
+			scan.merge(compiled.scan);
+			compiled.root
+		}
+	}
+}
+
+#[cfg_attr(
+	not(all(target_arch = "wasm32", feature = "csr")),
+	expect(dead_code, reason = "used by compile_html_scoped")
+)]
+fn compile_html_element_scoped(
+	el: HtmlElement,
+	known: Option<&ScopeSet>,
+	sheets: &mut BTreeMap<String, String>,
+	scan: &mut TreeScan,
+	has_native: &mut bool,
+) -> VElement {
+	let mut out = VElement::new(el.tag);
+	out.namespace = el.namespace;
+	out.attrs.reserve(el.attrs.len());
+
+	for (name, value) in el.attrs {
+		if name == "data-lk-key" {
+			out.key.clone_from(&value);
+		}
+
+		out.attrs.push((Cow::Owned(name), value));
+	}
+
+	out.children = el
+		.children
+		.into_iter()
+		.map(|child| compile_html_scoped(child, known, sheets, scan, has_native))
+		.collect();
+	out
+}
+
 fn compile_html_element(
 	el: &HtmlElement,
 	stylesheets: &mut Vec<String>,
@@ -550,16 +837,18 @@ fn compile_html_element(
 }
 
 fn scan_element_tree(element: &Element, labels: &mut Labels, scan: &mut TreeScan) {
-	if element.props.focused == Some(true) || element.props.focus_request.is_some() {
-		scan.wants_focus = true;
-	}
+	if !element.props.rare.is_unset() {
+		if element.props.focused == Some(true) || element.props.focus_request.is_some() {
+			scan.wants_focus = true;
+		}
 
-	if element.props.scroll_offset.is_some() {
-		scan.scrolls = true;
-	}
+		if element.props.scroll_offset.is_some() {
+			scan.scrolls = true;
+		}
 
-	if element.props.reveal.is_some() {
-		scan.reveals = true;
+		if element.props.reveal.is_some() {
+			scan.reveals = true;
+		}
 	}
 
 	if matches!(element.kind, NativeKind::Modal | NativeKind::Popover) {
@@ -578,11 +867,11 @@ fn scan_element_tree(element: &Element, labels: &mut Labels, scan: &mut TreeScan
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Inherited {
-	root: bool,
-	enabled: bool,
-	hidden: bool,
-	stagger: Duration,
+pub(crate) struct Inherited {
+	pub(crate) root: bool,
+	pub(crate) enabled: bool,
+	pub(crate) hidden: bool,
+	pub(crate) stagger: Duration,
 }
 
 impl Inherited {
@@ -596,16 +885,18 @@ impl Inherited {
 
 /// Whether `element` reads or feeds the rest of the tree, so a subtree
 /// holding it cannot be kept from an earlier render: a value bound to a
-/// signal, an id other elements name, a focus, scroll or reveal request, or
-/// an overlay.
+/// signal, a reactive region, an id other elements name, a focus, scroll or
+/// reveal request, or an overlay.
 fn depends_on_tree(element: &Element) -> bool {
 	let props = &element.props;
-	!element.bindings().is_empty()
-		|| props.id.is_some()
-		|| props.focused == Some(true)
-		|| props.focus_request.is_some()
-		|| props.scroll_offset.is_some()
-		|| props.reveal.is_some()
+	element.has_region()
+		|| !element.bindings().is_empty()
+		|| (!props.rare.is_unset()
+			&& (props.id.is_some()
+				|| props.focused == Some(true)
+				|| props.focus_request.is_some()
+				|| props.scroll_offset.is_some()
+				|| props.reveal.is_some()))
 		|| matches!(element.kind, NativeKind::Modal | NativeKind::Popover)
 }
 
@@ -658,12 +949,84 @@ const fn capitalize_value(capitalize: Capitalize) -> &'static str {
 	}
 }
 
+fn resolve_element_class_and_sheet(
+	element: &Element,
+	base: &str,
+	styles_active: bool,
+	has_rare: bool,
+	sheets: &mut Sheets<'_>,
+) -> String {
+	let base_is_empty = base.is_empty();
+	let base_is_block = !base_is_empty && base == "display:block;";
+	let cache_slot = ((base_is_empty || base_is_block) && !has_rare).then(|| {
+		Sheets::cache_slot(
+			element.classes(),
+			element.kind,
+			styles_active,
+			base_is_block,
+		)
+	});
+
+	if let Some(slot) = cache_slot
+		&& let Some(entry) = &sheets.scope_cache[slot]
+		&& entry.classes.same_arc(element.classes())
+		&& entry.kind == element.kind
+		&& entry.styles_active == styles_active
+		&& entry.base_is_block == base_is_block
+	{
+		return entry.class_attr.clone();
+	}
+
+	// The class attribute: the utilities, then the scope, in one allocation.
+	let utilities = element.classes().classes();
+	let mut class = String::with_capacity(utilities.len() + 1 + styles::SCOPE_LEN);
+	class.push_str(utilities);
+
+	if !class.is_empty() {
+		class.push(' ');
+	}
+
+	let scope_start = class.len();
+	styles::push_style_scope(&mut class, base, utilities, element.kind, styles_active);
+	let scope = &class[scope_start..];
+
+	if sheets.needs(scope) {
+		let motion = if has_rare {
+			styles::motion_rules(&element.props)
+		} else {
+			String::new()
+		};
+		let sheet = styles::scoped_sheet(
+			scope,
+			base,
+			element.classes(),
+			element.kind,
+			styles_active,
+			&motion,
+		);
+		sheets.map.insert(scope.to_owned(), sheet);
+	}
+
+	if let Some(slot) = cache_slot {
+		sheets.scope_cache[slot] = Some(ScopeCacheEntry {
+			classes: element.classes().clone(),
+			kind: element.kind,
+			styles_active,
+			base_is_block,
+			class_attr: class.clone(),
+		});
+	}
+
+	class
+}
+
 #[expect(
 	clippy::too_many_lines,
+	clippy::cognitive_complexity,
 	reason = "single-pass element compilation covers every NativeKind without extra allocations"
 )]
 fn compile_element_node(
-	element: Element,
+	mut element: Element,
 	inherited: Inherited,
 	ancestors: &[Handlers],
 	sheets: &mut Sheets<'_>,
@@ -690,46 +1053,41 @@ fn compile_element_node(
 	let outer_tainted =
 		std::mem::replace(&mut sheets.tainted, tracking && depends_on_tree(&element));
 
+	let deferred_region = if sheets.defer_regions {
+		element.take_region()
+	} else {
+		None
+	};
+
+	let has_rare = !element.props.rare.is_unset();
+	let named = element.props.names_itself();
+	let aria_ref = element.props.aria();
+	let base_tag = semantics::tag(element.kind, aria_ref, named, element.children.is_empty());
+
 	let devtools = path.attributes(&element);
 	let mut base = std::mem::take(&mut sheets.base);
 	base.clear();
-	styles::delta_into(&mut base, &element, inherited.root);
+	styles::delta_into_with_tag(&mut base, &element, inherited.root, base_tag);
+
 	let scrolls = element.kind == NativeKind::ScrollView
-		|| element.style.overflow == Overflow::Scroll
-		|| element.style.overflow_x == Some(Overflow::Scroll)
-		|| element.style.overflow_y == Some(Overflow::Scroll)
+		|| (!element.style.is_default()
+			&& (element.style.overflow == Overflow::Scroll
+				|| element.style.overflow_x == Some(Overflow::Scroll)
+				|| element.style.overflow_y == Some(Overflow::Scroll)))
 		|| element.classes().may_scroll();
 	let styles_active = element.classes().active_class().is_some();
-	let motion = element
-		.props
-		.motion
-		.as_deref()
-		.map(|props| styles::motion_css(props, inherited.stagger))
-		.unwrap_or_default();
-	// The class attribute: the utilities, then the scope, in one allocation.
-	let utilities = element.classes().classes();
-	let mut class = String::with_capacity(utilities.len() + 1 + styles::SCOPE_LEN);
-	class.push_str(utilities);
+	let motion = if has_rare {
+		element
+			.props
+			.motion
+			.as_deref()
+			.map(|props| styles::motion_css(props, inherited.stagger))
+			.unwrap_or_default()
+	} else {
+		styles::MotionCss::default()
+	};
 
-	if !class.is_empty() {
-		class.push(' ');
-	}
-
-	let scope_start = class.len();
-	styles::push_style_scope(&mut class, &base, utilities, element.kind, styles_active);
-	let scope = &class[scope_start..];
-
-	if sheets.needs(scope) {
-		let sheet = styles::scoped_sheet(
-			scope,
-			&base,
-			element.classes(),
-			element.kind,
-			styles_active,
-			&styles::motion_rules(&element.props),
-		);
-		sheets.map.insert(scope.to_owned(), sheet);
-	}
+	let class = resolve_element_class_and_sheet(&element, &base, styles_active, has_rare, sheets);
 
 	sheets.base = base;
 
@@ -751,7 +1109,8 @@ fn compile_element_node(
 		sheets.map.insert(name, keyframes);
 	}
 
-	if (element.props.draws_own_focus() || element.props.focus_indicator().is_some())
+	if has_rare
+		&& (element.props.draws_own_focus() || element.props.focus_indicator().is_some())
 		&& sheets.needs(styles::DRAWN_FOCUS_SCOPE)
 	{
 		sheets.map.insert(
@@ -760,12 +1119,16 @@ fn compile_element_node(
 		);
 	}
 
-	let child_stagger = element
-		.props
-		.motion
-		.as_deref()
-		.and_then(|props| props.stagger)
-		.unwrap_or_default();
+	let child_stagger = if has_rare {
+		element
+			.props
+			.motion
+			.as_deref()
+			.and_then(|props| props.stagger)
+			.unwrap_or_default()
+	} else {
+		Duration::ZERO
+	};
 
 	let element_key = element.element_key().map(|k| format!("{k:016x}"));
 	let memo_hash = element.memo_hash();
@@ -782,43 +1145,81 @@ fn compile_element_node(
 
 	let kind = element.kind;
 	let mut props = element.props;
-	let id = props.rare.get_mut_if_set().and_then(|rare| rare.id.take());
-	announce_read_only(kind, &mut props);
-	let test_id = props.test_id().map(str::to_owned);
+	let id = if has_rare {
+		props.rare.get_mut_if_set().and_then(|rare| rare.id.take())
+	} else {
+		None
+	};
+	if has_rare {
+		announce_read_only(kind, &mut props);
+	}
+	let test_id = if has_rare {
+		props.test_id().map(str::to_owned)
+	} else {
+		None
+	};
 	// `data-*` attributes are for scripts that enhance server-rendered HTML,
 	// such as an MCP Apps widget, so the wasm client leaves them out.
 	#[cfg(not(target_arch = "wasm32"))]
-	let data_attrs: Vec<(String, String)> = props
-		.data_attributes()
-		.map(|(name, value)| (name.to_owned(), value.to_owned()))
-		.collect();
-	let focus_ring = props.draws_own_focus().then(|| String::from("drawn"));
-	let focus_indicator = props.focus_indicator().map(|shows| {
-		match shows {
-			leptoskit_native::FocusIndicator::WhileFocused => "focused",
-			leptoskit_native::FocusIndicator::WhileFocusVisible => "focus-visible",
-		}
-		.to_owned()
-	});
+	let data_attrs: Vec<(String, String)> = if has_rare {
+		props
+			.data_attributes()
+			.map(|(name, value)| (name.to_owned(), value.to_owned()))
+			.collect()
+	} else {
+		Vec::new()
+	};
+	let focus_ring = (has_rare && props.draws_own_focus()).then(|| String::from("drawn"));
+	let focus_indicator = if has_rare {
+		props.focus_indicator().map(|shows| {
+			match shows {
+				leptoskit_native::FocusIndicator::WhileFocused => "focused",
+				leptoskit_native::FocusIndicator::WhileFocusVisible => "focus-visible",
+			}
+			.to_owned()
+		})
+	} else {
+		None
+	};
 
 	let enabled = inherited.enabled && props.enabled.unwrap_or(true);
-	let href = link_href(kind, &mut props);
+	let href = if has_rare {
+		link_href(kind, &mut props)
+	} else {
+		None
+	};
 	let is_link = href.is_some();
-	let hidden = inherited.hidden || props.aria().hidden == Some(true);
-	let named = props.names_itself();
+	let hidden = inherited.hidden || (has_rare && props.aria().hidden == Some(true));
 	let decorative = kind == NativeKind::Vector && !named && props.aria().role.is_none();
-	let tag = semantics::tag(kind, props.aria(), named, element.children.is_empty());
-	let label_for = labels.target(kind, tag, &props, id.as_deref());
-	let tag = if label_for.is_some() { Tag::Label } else { tag };
-	let label = props
-		.accessibility_label
-		.clone()
-		.or_else(|| (kind == NativeKind::ActivityIndicator).then(|| "Loading".to_owned()));
-	let custom_control = semantics::custom_control(kind, props.aria());
-	let focused = props.focused == Some(true);
-	let scroll = props.scroll_offset.map(scroll_target);
-	let focus_request = props.focus_request.as_ref().map(u64::to_string);
-	let reveal = props.reveal.map(reveal_target);
+	let label_for = labels.target(kind, base_tag, &props, id.as_deref());
+	let tag = if label_for.is_some() {
+		Tag::Label
+	} else {
+		base_tag
+	};
+	let label = if has_rare {
+		props.accessibility_label.clone()
+	} else {
+		None
+	}
+	.or_else(|| (kind == NativeKind::ActivityIndicator).then(|| "Loading".to_owned()));
+	let custom_control = has_rare && semantics::custom_control(kind, props.aria());
+	let focused = has_rare && props.focused == Some(true);
+	let scroll = if has_rare {
+		props.scroll_offset.map(scroll_target)
+	} else {
+		None
+	};
+	let focus_request = if has_rare {
+		props.focus_request.as_ref().map(u64::to_string)
+	} else {
+		None
+	};
+	let reveal = if has_rare {
+		props.reveal.map(reveal_target)
+	} else {
+		None
+	};
 
 	// Scroll events reach only the element that scrolls, so only an element
 	// that can scroll listens for them.
@@ -851,36 +1252,70 @@ fn compile_element_node(
 		Vec::new()
 	};
 
-	#[cfg(feature = "devtools")]
-	let child_paths = path.children(&element.children);
-
-	let child_nodes: Vec<VNode> = element
-		.children
-		.into_iter()
-		.enumerate()
-		.map(|(index, child)| {
-			let next = Inherited {
+	let region = deferred_region.map(|region| {
+		Box::new(VRegion {
+			region,
+			inherited: Inherited {
 				root: false,
 				enabled,
 				hidden,
-				stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
-			};
-			#[cfg(feature = "devtools")]
-			let child_path = &child_paths[index];
-			#[cfg(not(feature = "devtools"))]
-			let child_path = path;
-			compile_element_node(child, next, chain_slice, sheets, labels, child_path)
+				stagger: Duration::ZERO,
+			},
+			child_stagger,
+			ancestors: chain_slice.to_vec(),
 		})
-		.collect();
+	});
 
-	let semantic_attrs = semantics::attributes(
-		id,
-		props.aria(),
-		kind,
-		tag,
-		hidden || decorative,
-		custom_control,
-	);
+	let child_nodes: Vec<VNode> = if region.is_some() || element.children.is_empty() {
+		Vec::new()
+	} else {
+		#[cfg(feature = "devtools")]
+		let child_paths = path.children(&element.children);
+
+		element
+			.children
+			.into_iter()
+			.enumerate()
+			.map(|(index, child)| {
+				let next = Inherited {
+					root: false,
+					enabled,
+					hidden,
+					stagger: child_stagger.saturating_mul(u32::try_from(index).unwrap_or(u32::MAX)),
+				};
+				#[cfg(feature = "devtools")]
+				let child_path = &child_paths[index];
+				#[cfg(not(feature = "devtools"))]
+				let child_path = path;
+				compile_element_node(child, next, chain_slice, sheets, labels, child_path)
+			})
+			.collect()
+	};
+
+	let semantic_attrs = if !has_rare
+		&& !hidden
+		&& !decorative
+		&& !matches!(
+			kind,
+			NativeKind::Rive
+				| NativeKind::Scene3d
+				| NativeKind::Canvas
+				| NativeKind::Video
+				| NativeKind::Camera
+				| NativeKind::Map
+				| NativeKind::LivePhoto
+		) {
+		Vec::new()
+	} else {
+		semantics::attributes(
+			id,
+			props.aria(),
+			kind,
+			tag,
+			hidden || decorative,
+			custom_control,
+		)
+	};
 	let is_text_input = matches!(
 		kind,
 		NativeKind::TextInput
@@ -898,18 +1333,24 @@ fn compile_element_node(
 		// Web renders the sanitized HTML fragment via `props.rich_html()`;
 		// `props.text` carries the plain-text fallback for native/TUI hosts.
 		let _ = props.text.take();
-	} else if let Some(spans) = props
-		.rare
-		.get_mut_if_set()
-		.and_then(|rare| rare.spans.take())
+	} else if has_rare
+		&& let Some(spans) = props
+			.rare
+			.get_mut_if_set()
+			.and_then(|rare| rare.spans.take())
 	{
 		content_nodes.extend(spans.into_iter().map(compile_span));
 	} else if let Some(text) = props.text.take()
 		&& !text.is_empty()
 	{
-		content_nodes.push(VNode::Text(text));
+		content_nodes = vec![VNode::Text(text)];
 	}
 
+	let typed_label = if matches!(kind, NativeKind::Image | NativeKind::Canvas) {
+		label.clone()
+	} else {
+		None
+	};
 	let mut out = build_typed_velement(
 		kind,
 		tag,
@@ -919,20 +1360,22 @@ fn compile_element_node(
 		child_nodes,
 		enabled,
 		href,
-		label.clone(),
+		typed_label,
 	);
 
-	// Room for the attributes most elements get, so they don't regrow.
-	out.attrs.reserve(4 + semantic_attrs.len());
+	// Room for `data-lk-style` + `class` plus semantic attrs so common nodes don't regrow.
+	out.attrs.reserve(2 + semantic_attrs.len());
 	out.key = element_key;
 	out.memo_hash = memo_hash;
 	out.bindings = bindings;
+	out.region = region;
 	out.handlers = handlers;
 	out.control_chain = control_chain;
 	out.scroll_chain = scroll_chain;
 
 	if tracking {
-		sheets.tainted |= out.scroll_chain.is_some() || !out.control_chain.is_empty();
+		sheets.tainted |=
+			out.region.is_some() || out.scroll_chain.is_some() || !out.control_chain.is_empty();
 	}
 
 	out.keepable = shown.map(|shown| Keepable {
@@ -1777,6 +2220,9 @@ pub enum NodePatch {
 		new_slider: Option<SliderState>,
 		/// Updated reactive bindings (`None` = unchanged, `Some(next)` = rebind).
 		new_bindings: Option<Option<Box<Bindings>>>,
+		/// Updated deferred reactive region (`None` = unchanged, `Some(next)` = attach/replace/detach).
+		#[doc(hidden)]
+		new_region: Option<Option<Box<VRegion>>>,
 		/// Child reconciliation operations.
 		children: Vec<ChildOp>,
 	},
@@ -1791,7 +2237,17 @@ pub enum NodePatch {
 	},
 }
 
-fn same_handlers(left: Option<&Handlers>, right: Option<&Handlers>) -> bool {
+pub(crate) fn same_memo(a: &VElement, b: &VElement) -> bool {
+	if let (Some(ha), Some(hb)) = (a.memo_hash, b.memo_hash) {
+		ha == hb
+			&& a.keepable.map(|keepable| keepable.inherited)
+				== b.keepable.map(|keepable| keepable.inherited)
+	} else {
+		false
+	}
+}
+
+pub(crate) fn same_handlers(left: Option<&Handlers>, right: Option<&Handlers>) -> bool {
 	match (left, right) {
 		(Some(a), Some(b)) => Arc::ptr_eq(a, b),
 		(None, None) => true,
@@ -1799,7 +2255,7 @@ fn same_handlers(left: Option<&Handlers>, right: Option<&Handlers>) -> bool {
 	}
 }
 
-fn same_handler_chain(left: &[Handlers], right: &[Handlers]) -> bool {
+pub(crate) fn same_handler_chain(left: &[Handlers], right: &[Handlers]) -> bool {
 	left.len() == right.len()
 		&& left
 			.iter()
@@ -1807,7 +2263,7 @@ fn same_handler_chain(left: &[Handlers], right: &[Handlers]) -> bool {
 			.all(|(a, b)| Arc::ptr_eq(a, b))
 }
 
-fn same_scroll_chain(left: Option<&[Handlers]>, right: Option<&[Handlers]>) -> bool {
+pub(crate) fn same_scroll_chain(left: Option<&[Handlers]>, right: Option<&[Handlers]>) -> bool {
 	match (left, right) {
 		(Some(a), Some(b)) => same_handler_chain(a, b),
 		(None, None) => true,
@@ -1815,7 +2271,15 @@ fn same_scroll_chain(left: Option<&[Handlers]>, right: Option<&[Handlers]>) -> b
 	}
 }
 
-fn same_bindings(left: Option<&Bindings>, right: Option<&Bindings>) -> bool {
+pub(crate) fn same_bindings(left: Option<&Bindings>, right: Option<&Bindings>) -> bool {
+	match (left, right) {
+		(Some(a), Some(b)) => a.same(b),
+		(None, None) => true,
+		_ => false,
+	}
+}
+
+pub(crate) fn same_region(left: Option<&VRegion>, right: Option<&VRegion>) -> bool {
 	match (left, right) {
 		(Some(a), Some(b)) => a.same(b),
 		(None, None) => true,
@@ -1856,10 +2320,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			// Fast O(1) subtree skip when `Element::memo` produced the same hash
 			// in the same context: a parent that disables or hides its children
 			// changes what a memoized child shows.
-			if let (Some(ha), Some(hb)) = (a.memo_hash, b.memo_hash)
-				&& ha == hb && a.keepable.map(|keepable| keepable.inherited)
-				== b.keepable.map(|keepable| keepable.inherited)
-			{
+			if same_memo(a, b) {
 				return None;
 			}
 
@@ -1870,7 +2331,12 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 				|| !same_scroll_chain(a.scroll_chain.as_deref(), b.scroll_chain.as_deref())
 				|| a.slider != b.slider;
 			let bindings_changed = !same_bindings(a.bindings.as_deref(), b.bindings.as_deref());
-			let children = diff_children(&a.children, &b.children);
+			let region_changed = !same_region(a.region.as_deref(), b.region.as_deref());
+			let children = if a.region.is_some() || b.region.is_some() {
+				Vec::new()
+			} else {
+				diff_children(&a.children, &b.children)
+			};
 			let children_changed = children
 				.iter()
 				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
@@ -1879,6 +2345,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 				&& !props_changed
 				&& !update_listeners
 				&& !bindings_changed
+				&& !region_changed
 				&& !children_changed
 			{
 				return None;
@@ -1888,11 +2355,24 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 				attrs,
 				props: b.props.clone(),
 				update_listeners,
-				new_handlers: b.handlers.clone(),
-				new_control_chain: b.control_chain.clone(),
-				new_scroll_chain: b.scroll_chain.clone(),
-				new_slider: b.slider,
+				new_handlers: if update_listeners {
+					b.handlers.clone()
+				} else {
+					None
+				},
+				new_control_chain: if update_listeners {
+					b.control_chain.clone()
+				} else {
+					Vec::new()
+				},
+				new_scroll_chain: if update_listeners {
+					b.scroll_chain.clone()
+				} else {
+					None
+				},
+				new_slider: if update_listeners { b.slider } else { None },
 				new_bindings: bindings_changed.then(|| b.bindings.clone()),
+				new_region: region_changed.then(|| b.region.clone()),
 				children,
 			})
 		}
