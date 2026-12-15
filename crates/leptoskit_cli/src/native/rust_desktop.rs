@@ -127,7 +127,8 @@ pub fn build(
 	let runner = host_dir(root, target);
 	let manifest = runner.join("Cargo.toml");
 	anyhow::ensure!(manifest.is_file(), "missing {}", manifest.display());
-	let compiled = release && loads_machine_code(&runner);
+	let direct = uses_direct_host(&runner);
+	let compiled = !direct && release && loads_machine_code(&runner);
 	let mut features = features.to_vec();
 
 	if compiled {
@@ -171,8 +172,10 @@ pub fn build(
 		.context("wait for desktop runner compilation")?;
 	anyhow::ensure!(status.success(), "desktop runner compilation failed");
 	let executable = executable?.context("Cargo produced no desktop executable")?;
-	let bundle = assemble(root, config, target, &executable)?;
-	package_machine_code(&bundle, target, compiled)?;
+	let bundle = assemble(root, config, target, &executable, direct)?;
+	if !direct {
+		package_machine_code(&bundle, target, compiled)?;
+	}
 	println!("built application at {}", bundle.display());
 
 	Ok(())
@@ -210,6 +213,16 @@ fn executable_in_messages(messages: impl BufRead) -> Result<Option<PathBuf>> {
 	Ok(executable)
 }
 
+/// Whether the runner links its view directly through `DirectHost` instead of
+/// running a Wasm guest through `WasmHost`. Direct-native runners skip the
+/// guest Wasm build, `app.wasm` bundling, and `app.cwasm` precompilation.
+pub(super) fn uses_direct_host(runner: &Path) -> bool {
+	let main = std::fs::read_to_string(runner.join("src/main.rs")).unwrap_or_default();
+	let runtime = std::fs::read_to_string(runner.join("src/runtime.rs")).unwrap_or_default();
+
+	main.contains("DirectHost") && !main.contains("WasmHost") && !runtime.contains("WasmHost")
+}
+
 /// Whether the runner loads a guest compiled to machine code, through
 /// `WasmHost::packaged` as the runners `leptoskit new` writes do. Older
 /// runners interpret the guest, so their builds leave the compiled engine
@@ -245,14 +258,17 @@ fn assemble(
 	config: &LeptoskitConfig,
 	target: Target,
 	executable: &Path,
+	direct: bool,
 ) -> Result<PathBuf> {
 	let generated = generated_dir(root, target);
 	let bundle = generated.join("app");
 	copy(executable, &application(root, config, target))?;
-	copy(
-		&generated.join("assets/app.wasm"),
-		&bundle.join("assets/app.wasm"),
-	)?;
+	if !direct {
+		copy(
+			&generated.join("assets/app.wasm"),
+			&bundle.join("assets/app.wasm"),
+		)?;
+	}
 	let icon_platform = match target {
 		Target::Windows => Some(crate::icons::Platform::Windows),
 		Target::Linux => Some(crate::icons::Platform::Linux),
@@ -520,7 +536,7 @@ mod tests {
 
 			let mut config = LeptoskitConfig::default();
 			config.app.name = "desktop_test".into();
-			let bundle = assemble(&root, &config, target, &root.join("runner")).unwrap();
+			let bundle = assemble(&root, &config, target, &root.join("runner"), false).unwrap();
 			let name = if matches!(target, Target::Windows) {
 				format!("{}.exe", config.app.name)
 			} else {
@@ -538,5 +554,39 @@ mod tests {
 			);
 			std::fs::remove_dir_all(root).unwrap();
 		}
+	}
+
+	#[test]
+	fn detects_direct_host_runners_and_assembles_without_wasm_assets() {
+		let root = std::env::temp_dir()
+			.canonicalize()
+			.unwrap()
+			.join(format!("leptoskit-desktop-direct-{}", std::process::id()));
+		let host = root.join("linux");
+		write(
+			&host.join("src/main.rs"),
+			"use leptoskit::native::DirectHost;\nfn main() { let _ = DirectHost::headless; }",
+		)
+		.unwrap();
+		assert!(uses_direct_host(&host));
+
+		write(&root.join("runner"), "native-executable").unwrap();
+		let mut config = LeptoskitConfig::default();
+		config.app.name = "direct_app".into();
+		let bundle = assemble(&root, &config, Target::Linux, &root.join("runner"), true).unwrap();
+		assert_eq!(
+			std::fs::read(bundle.join("direct_app")).unwrap(),
+			b"native-executable"
+		);
+		assert!(!bundle.join("assets/app.wasm").exists());
+
+		// A runner mentioning WasmHost stays on the Wasm path.
+		write(
+			&host.join("src/runtime.rs"),
+			"let _ = leptoskit::wasm::WasmHost::packaged;",
+		)
+		.unwrap();
+		assert!(!uses_direct_host(&host));
+		std::fs::remove_dir_all(root).unwrap();
 	}
 }

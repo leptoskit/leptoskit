@@ -11,9 +11,15 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
+#[path = "../screen/src/scenes.rs"]
+mod scenes;
+
 use leptoskit_native::ApproxTextMeasurer;
+use leptoskit_native::DirectHost;
+use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
+use leptoskit_native::NativeSurface;
 use leptoskit_native::TextMeasurer;
 use leptoskit_native::TextStyle;
 use leptoskit_wasm::EventKind;
@@ -21,6 +27,7 @@ use leptoskit_wasm::WasmHost;
 use leptoskit_yoga::AvailableSpace;
 use leptoskit_yoga::NodeId;
 use leptoskit_yoga::Size;
+use scenes::Step as ScreenStep;
 
 use crate::report::Config;
 use crate::report::Report;
@@ -29,7 +36,8 @@ use crate::view::VIEWPORT;
 /// Root wire id the guest's own tree assigns to the screen's root.
 const ROOT_WIRE_ID: i64 = 1;
 
-type Host = WasmHost<leptoskit_native::HeadlessBackend>;
+type Host = WasmHost<HeadlessBackend>;
+type Direct = DirectHost<HeadlessBackend>;
 
 /// The engine a screen run measures, and the names its results go under.
 #[derive(Clone, Copy)]
@@ -55,8 +63,11 @@ const COMPILED: Engine = Engine {
 
 /// Runs the screen scenarios into `report`, or records why not: on the
 /// interpreter, then, where the bench carries Wasmtime, on the guest
-/// compiled for this target as `lk build` would.
+/// compiled for this target as `lk build` would, and finally linked directly
+/// through [`DirectHost`] with zero Wasm VM or wire serialization.
 pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
+	run_direct(report, config);
+
 	let Some(bytes) = guest else {
 		report.note(
 			"screen layer skipped: no guest embedded (build with LEPTOSKIT_BENCH_SCREEN_WASM set)",
@@ -83,7 +94,7 @@ pub fn run(report: &mut Report, config: Config, guest: Option<&[u8]>) {
 		run_on(report, config, COMPILED, || {
 			// SAFETY: `precompile` produced these bytes in this process.
 			#[allow(unsafe_code)]
-			unsafe { Host::from_precompiled(leptoskit_native::HeadlessBackend::new(), &compiled) }
+			unsafe { Host::from_precompiled(HeadlessBackend::new(), &compiled) }
 				.expect("the compiled screen guest loads")
 		});
 	}
@@ -257,7 +268,7 @@ fn run_feed(
 
 		for iteration in 0..(config.warmup + config.runs) {
 			let mut host = feed();
-			let list = scroll_view(&host).expect("the feed shows a scroll view");
+			let list = scroll_view(host.surface()).expect("the feed shows a scroll view");
 			let mut times = Vec::with_capacity(FEED_STEPS);
 			let mut used = 0_u64;
 
@@ -294,7 +305,7 @@ fn run_feed(
 		// One unmeasured pass checks every step's window and counts what it
 		// sent the backend and how much text it measured.
 		let mut host = feed();
-		let list = scroll_view(&host).expect("the feed shows a scroll view");
+		let list = scroll_view(host.surface()).expect("the feed shows a scroll view");
 		let mut blanks = 0_usize;
 		let mut mutations = 0_usize;
 		let measured = count_text_measurements(&mut host);
@@ -305,7 +316,7 @@ fn run_feed(
 			scroll(&mut host, list, offset);
 			mutations += host.surface_mut().backend_mut().take_log().len();
 
-			if let Err(problem) = covered(&host, list, offset) {
+			if let Err(problem) = covered(host.surface(), list, offset) {
 				if blanks == 0 {
 					report.note(format!("feed {name}: {problem}"));
 				}
@@ -332,12 +343,182 @@ fn run_feed(
 	}
 }
 
+/// Runs the exact same screen scenarios linked directly into the native binary
+/// through [`DirectHost`], with zero Wasm VM or wire serialization.
+fn run_direct(report: &mut Report, config: Config) {
+	let mounted = || {
+		let mut host = scenes::mount_direct();
+		host.start(VIEWPORT.0, VIEWPORT.1)
+			.expect("the direct screen starts");
+		host
+	};
+
+	let frame = measure_direct(config, mounted, |host| {
+		scenes::step_direct(host, ScreenStep::Tick);
+	});
+	report.duration(
+		"screen-direct.ticker-frame",
+		"one ticker frame: 300 labels rewritten directly on DirectHost",
+		frame,
+	);
+
+	let (mutations, measured) = {
+		let mut host = mounted();
+		let measured = count_text_measurements_direct(&mut host);
+		host.take_mutations();
+		scenes::step_direct(&mut host, ScreenStep::Tick);
+
+		(
+			host.take_mutations().len() as f64,
+			measured.load(Ordering::Relaxed) as f64,
+		)
+	};
+	report.count(
+		"screen-direct.ticker-mutations",
+		vec![mutations],
+		"backend mutations queued by one direct ticker frame",
+	);
+	report.count(
+		"screen-direct.ticker-text-measurements",
+		vec![measured],
+		"labels measured by one direct ticker frame",
+	);
+
+	let create = measure_direct(config, mounted, |host| {
+		scenes::step_direct(host, ScreenStep::CreateCards);
+	});
+	report.duration(
+		"screen-direct.cards-create-1000",
+		"create 1,000 cards (2,000 labels) directly on DirectHost",
+		create,
+	);
+
+	let update = measure_direct(config, mounted, |host| {
+		scenes::step_direct(host, ScreenStep::CreateCards);
+		scenes::step_direct(host, ScreenStep::MarkCards);
+	});
+	report.duration(
+		"screen-direct.cards-update-1000",
+		"create 1,000 cards, then mark every tenth directly on DirectHost",
+		update,
+	);
+
+	let clear = measure_direct(config, mounted, |host| {
+		scenes::step_direct(host, ScreenStep::CreateCards);
+		scenes::step_direct(host, ScreenStep::ClearCards);
+	});
+	report.duration(
+		"screen-direct.cards-clear-1000",
+		"create 1,000 cards, then clear them directly on DirectHost",
+		clear,
+	);
+
+	let mount = measure_direct(config, mounted, |host| {
+		scenes::step_direct(host, ScreenStep::ShowFeed);
+	});
+	report.duration(
+		"screen-direct.feed-mount",
+		"show a 10,000-item virtual list directly on DirectHost",
+		mount,
+	);
+
+	let feed = || {
+		let mut host = mounted();
+		scenes::step_direct(&mut host, ScreenStep::ShowFeed);
+		host
+	};
+
+	for (motion, name, label) in [
+		(Motion::Drag, "drag", "dragged at 1.5 pt/ms"),
+		(Motion::Fling, "fling", "flung at 8,000 pt/s"),
+		(Motion::Jump, "jump", "jumped to unrelated offsets"),
+	] {
+		let mut wall = Vec::with_capacity(config.runs);
+		let mut worst = Vec::with_capacity(config.runs);
+
+		for iteration in 0..(config.warmup + config.runs) {
+			let mut host = feed();
+			let list = scroll_view(host.surface()).expect("the direct feed shows a scroll view");
+			let mut times = Vec::with_capacity(FEED_STEPS);
+
+			for index in 0..FEED_STEPS {
+				let start = std::time::Instant::now();
+				scroll_direct(&mut host, list, motion.offset(index));
+				times.push(start.elapsed().as_secs_f64() * 1000.0);
+			}
+
+			if iteration >= config.warmup {
+				wall.push(times.iter().sum::<f64>() / FEED_STEPS as f64);
+				worst.push(times.iter().copied().fold(0.0, f64::max));
+			}
+		}
+
+		report.latency(
+			&format!("screen-direct.feed-{name}-step"),
+			&format!("one direct scroll step of the 10,000-item feed, {label}"),
+			wall,
+		);
+		report.tail(
+			&format!("screen-direct.feed-{name}-worst-step"),
+			&format!("the slowest of 60 direct scroll steps, {label}"),
+			worst,
+		);
+
+		let mut host = feed();
+		let list = scroll_view(host.surface()).expect("the direct feed shows a scroll view");
+		let mut blanks = 0_usize;
+		let mut mutations = 0_usize;
+		let measured = count_text_measurements_direct(&mut host);
+		host.take_mutations();
+
+		for index in 0..FEED_STEPS {
+			let offset = motion.offset(index);
+			scroll_direct(&mut host, list, offset);
+			mutations += host.take_mutations().len();
+
+			if let Err(problem) = covered(host.surface(), list, offset) {
+				if blanks == 0 {
+					report.note(format!("direct feed {name}: {problem}"));
+				}
+
+				blanks += 1;
+			}
+		}
+
+		report.gate(
+			&format!("screen-direct.feed-{name}-blank-steps"),
+			vec![blanks as f64],
+			&format!("direct scroll steps that left blank space in the viewport, {label}"),
+		);
+		report.count(
+			&format!("screen-direct.feed-{name}-mutations"),
+			vec![mutations as f64 / FEED_STEPS as f64],
+			&format!("backend mutations per direct scroll step, {label}"),
+		);
+		report.count(
+			&format!("screen-direct.feed-{name}-text-measurements"),
+			vec![measured.load(Ordering::Relaxed) as f64 / FEED_STEPS as f64],
+			&format!("labels measured per direct scroll step, {label}"),
+		);
+	}
+}
+
 /// Counts the labels `host` measures from now on.
 fn count_text_measurements(host: &mut Host) -> Arc<AtomicUsize> {
 	let measured = Arc::new(AtomicUsize::new(0));
 	let counter = Arc::new(CountingMeasurer(Arc::clone(&measured)));
 	host.update_backend(|backend| backend.set_text_measurer(counter));
 	// Replacing the measurer measured the shown labels again.
+	measured.store(0, Ordering::Relaxed);
+
+	measured
+}
+
+/// Counts the labels `host` measures from now on on [`DirectHost`].
+fn count_text_measurements_direct(host: &mut Direct) -> Arc<AtomicUsize> {
+	let measured = Arc::new(AtomicUsize::new(0));
+	let counter = Arc::new(CountingMeasurer(Arc::clone(&measured)));
+	host.update_backend(|backend| backend.set_text_measurer(counter));
 	measured.store(0, Ordering::Relaxed);
 
 	measured
@@ -356,8 +537,7 @@ impl TextMeasurer for CountingMeasurer {
 }
 
 /// The first scroll view under the root: the feed's list.
-fn scroll_view(host: &Host) -> Option<NodeId> {
-	let surface = host.surface();
+fn scroll_view(surface: &NativeSurface<HeadlessBackend>) -> Option<NodeId> {
 	let mut stack = vec![surface.root()?];
 
 	while let Some(node) = stack.pop() {
@@ -383,11 +563,26 @@ fn scroll(host: &mut Host, list: NodeId, offset: f32) {
 	.expect("the feed takes the scroll");
 }
 
+/// Reports a scroll to `offset` on [`DirectHost`].
+fn scroll_direct(host: &mut Direct, list: NodeId, offset: f32) {
+	host.dispatch(
+		list,
+		&NativeEvent::Scroll {
+			offset_x: 0.0,
+			offset_y: offset,
+		},
+	)
+	.expect("the direct feed takes the scroll");
+}
+
 /// Checks that the committed window fills the list's viewport at `offset`
 /// with the right items: every point of it lies in an item, and each item
 /// sits where its index puts it, titled with that index.
-fn covered(host: &Host, list: NodeId, offset: f32) -> Result<(), String> {
-	let surface = host.surface();
+fn covered(
+	surface: &NativeSurface<HeadlessBackend>,
+	list: NodeId,
+	offset: f32,
+) -> Result<(), String> {
 	let viewport = surface.frame(list).ok_or("the list has no frame")?.height;
 	let expected_viewport = VIEWPORT.1 - HEADER_HEIGHT;
 
@@ -447,10 +642,7 @@ fn covered(host: &Host, list: NodeId, offset: f32) -> Result<(), String> {
 }
 
 /// The first text under `node`, depth first: an item's title.
-fn title_of(
-	surface: &leptoskit_native::NativeSurface<leptoskit_native::HeadlessBackend>,
-	node: NodeId,
-) -> Option<String> {
+fn title_of(surface: &NativeSurface<HeadlessBackend>, node: NodeId) -> Option<String> {
 	let mut stack = vec![node];
 
 	while let Some(node) = stack.pop() {
@@ -504,4 +696,29 @@ fn measure(
 	}
 
 	Fuel { wall, fuel }
+}
+
+/// Times `timed` on a fresh [`DirectHost`] per sample.
+fn measure_direct(
+	config: Config,
+	mut setup: impl FnMut() -> Direct,
+	timed: impl Fn(&mut Direct),
+) -> Vec<f64> {
+	let mut wall = Vec::with_capacity(config.runs);
+
+	for iteration in 0..(config.warmup + config.runs) {
+		let mut host = setup();
+		let start = std::time::Instant::now();
+
+		timed(&mut host);
+
+		let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+		drop(host);
+
+		if iteration >= config.warmup {
+			wall.push(elapsed);
+		}
+	}
+
+	wall
 }

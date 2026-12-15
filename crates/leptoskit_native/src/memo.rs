@@ -129,8 +129,15 @@ pub(crate) fn skip(hash: u64) -> Option<Kept> {
 /// The tree lends its map rather than copying it, so opening a render costs
 /// the same however many memoized elements it holds.
 #[cfg_attr(
-	not(all(feature = "guest", any(target_arch = "wasm32", test))),
-	allow(dead_code, reason = "only the wasm guest runtime skips elements")
+	not(any(
+		not(target_arch = "wasm32"),
+		feature = "surface",
+		all(feature = "guest", target_arch = "wasm32")
+	)),
+	allow(
+		dead_code,
+		reason = "only native surface and guest runtimes skip elements"
+	)
 )]
 pub(crate) fn begin(kept: Memos) {
 	RENDER.with_borrow_mut(|render| {
@@ -143,8 +150,15 @@ pub(crate) fn begin(kept: Memos) {
 /// elements built from here on, such as a region's children, are built in
 /// full.
 #[cfg_attr(
-	not(all(feature = "guest", any(target_arch = "wasm32", test))),
-	allow(dead_code, reason = "only the wasm guest runtime skips elements")
+	not(any(
+		not(target_arch = "wasm32"),
+		feature = "surface",
+		all(feature = "guest", target_arch = "wasm32")
+	)),
+	allow(
+		dead_code,
+		reason = "only native surface and guest runtimes skip elements"
+	)
 )]
 pub(crate) fn close() -> Memos {
 	RENDER.with_borrow_mut(|render| std::mem::take(&mut render.kept))
@@ -154,7 +168,7 @@ pub(crate) fn close() -> Memos {
 /// must survive until the stand-in finds it.
 #[cfg_attr(
 	not(all(feature = "guest", any(target_arch = "wasm32", test))),
-	allow(dead_code, reason = "only the wasm guest runtime skips elements")
+	allow(dead_code, reason = "only the wasm guest runtime checks claimed memos")
 )]
 pub(crate) fn claimed(kept: &Kept) -> bool {
 	RENDER.with_borrow(|render| kept.claimed == render.number)
@@ -162,8 +176,15 @@ pub(crate) fn claimed(kept: &Kept) -> bool {
 
 /// Ends the render.
 #[cfg_attr(
-	not(all(feature = "guest", any(target_arch = "wasm32", test))),
-	allow(dead_code, reason = "only the wasm guest runtime skips elements")
+	not(any(
+		not(target_arch = "wasm32"),
+		feature = "surface",
+		all(feature = "guest", target_arch = "wasm32")
+	)),
+	allow(
+		dead_code,
+		reason = "only native surface and guest runtimes skip elements"
+	)
 )]
 pub(crate) fn end() {
 	RENDER.with_borrow_mut(Render::advance);

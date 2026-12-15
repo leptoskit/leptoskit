@@ -103,4 +103,17 @@ mod tests {
 		assert!(!package.exists());
 		std::fs::remove_dir_all(directory).unwrap();
 	}
+
+	#[test]
+	fn precompiles_guest_for_ios_device_and_simulator_targets() {
+		let device = leptoskit_wasm::precompile_ios(EMPTY_MODULE, false)
+			.expect("iOS device AOT precompilation succeeds");
+		let simulator = leptoskit_wasm::precompile_ios(EMPTY_MODULE, true)
+			.expect("iOS simulator AOT precompilation succeeds");
+
+		assert!(!device.is_empty());
+		assert!(!simulator.is_empty());
+		assert_ne!(device, EMPTY_MODULE);
+		assert_ne!(simulator, EMPTY_MODULE);
+	}
 }

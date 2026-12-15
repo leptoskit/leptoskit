@@ -38,9 +38,12 @@ impl<B: NativeBackend> NativeSurface<B> {
 			safe_area: self.safe_area,
 			active: false,
 		};
-		self.uses_viewport = false;
-		self.uses_safe_area = false;
-		self.uses_dark = false;
+		if self.kept.is_empty() {
+			self.uses_viewport = false;
+			self.uses_safe_area = false;
+			self.uses_dark = false;
+			self.has_memos = false;
+		}
 
 		let mut mutations = if self.root.is_none() {
 			let count = count_nodes(&source);
@@ -97,13 +100,15 @@ impl<B: NativeBackend> NativeSurface<B> {
 		}
 	}
 
-	/// Records whether `element` depends on viewport, safe area, or dark mode.
+	/// Records whether `element` depends on viewport, safe area, dark mode, or
+	/// carries a memo hash.
 	#[inline]
 	pub(super) fn record_element_context_flags(&mut self, element: &Element) {
 		self.uses_viewport |=
 			element.classes().uses_viewport() || element.kind == NativeKind::Modal;
 		self.uses_safe_area |= element.classes().uses_safe_area();
 		self.uses_dark |= element.classes().uses_dark();
+		self.has_memos |= element.memo_hash().is_some();
 	}
 
 	/// Records context dependency flags across an entire subtree.

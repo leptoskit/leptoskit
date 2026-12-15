@@ -23,19 +23,28 @@ mod guest;
 
 pub(crate) use guest::Guest;
 
-/// The settings a guest is compiled with and loaded under, for Android or
-/// not. A precompiled guest loads only into an engine with the same
-/// settings, so both sides build theirs here.
-fn config(android: bool) -> rt::Config {
+/// Whether `target` disables signal-based traps and large virtual-memory guard
+/// reservations: Android's runtime installs its own fault handlers, and iOS
+/// forbids guard-page / Mach-signal trap tricks for static AOT code.
+#[cfg(feature = "precompile")]
+fn uses_explicit_bounds(target: &str) -> bool {
+	target.contains("android") || target.contains("ios")
+}
+
+/// The settings a guest is compiled with and loaded under. A precompiled guest
+/// loads only into an engine with the same settings, so both sides build theirs
+/// here.
+fn config(explicit_bounds: bool) -> rt::Config {
 	let mut config = rt::Config::new();
 	config.consume_fuel(true);
 	// A trap is an error the host reports, not something to debug in place:
 	// skip capturing the guest's stack for it.
 	config.wasm_backtrace_max_frames(None);
 
-	if android {
-		// Android's runtime installs its own fault handlers; until Wasmtime's
-		// are proven beside them, bounds are checked explicitly instead.
+	if explicit_bounds {
+		// Android's runtime installs its own fault handlers and iOS disallows
+		// large virtual-memory guard reservations / signal-based trap handling,
+		// so bounds are checked explicitly instead.
 		config.signals_based_traps(false);
 		config.memory_reservation(0);
 		config.memory_guard_size(0);
@@ -54,7 +63,8 @@ fn local_engine() -> Result<&'static rt::Engine, WasmError> {
 	static ENGINE: std::sync::OnceLock<Result<rt::Engine, String>> = std::sync::OnceLock::new();
 	ENGINE
 		.get_or_init(|| {
-			engine(&config(cfg!(target_os = "android"))).map_err(|error| error.to_string())
+			engine(&config(cfg!(any(target_os = "android", target_os = "ios"))))
+				.map_err(|error| error.to_string())
 		})
 		.as_ref()
 		.map_err(|message| WasmError::Compile(message.clone()))
@@ -96,7 +106,7 @@ impl Guest {
 /// `target`.
 #[cfg(feature = "precompile")]
 pub(crate) fn precompile(wasm: &[u8], target: &str) -> Result<Vec<u8>, WasmError> {
-	let mut config = config(target.contains("android"));
+	let mut config = config(uses_explicit_bounds(target));
 	config
 		.target(target)
 		.map_err(|error| WasmError::Compile(format!("{error:#}")))?;
