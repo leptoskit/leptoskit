@@ -199,10 +199,18 @@ internal data class ProgressProps(
     companion object {
         fun fromJson(props: JSONObject): ProgressProps? =
             when {
-                props.isNull("progress") -> null
-                props.optString("progress") == "indeterminate" -> ProgressProps(null)
-                else -> props.optJSONObject("progress")?.takeIf { it.has("determinate") }?.let {
-                    ProgressProps(it.getDouble("determinate"))
+                props.isNull("progress") -> {
+                    null
+                }
+
+                props.optString("progress") == "indeterminate" -> {
+                    ProgressProps(null)
+                }
+
+                else -> {
+                    props.optJSONObject("progress")?.takeIf { it.has("determinate") }?.let {
+                        ProgressProps(it.getDouble("determinate"))
+                    }
                 }
             }
     }
