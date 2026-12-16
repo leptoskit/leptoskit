@@ -94,6 +94,22 @@ pub enum BuildNumber {
 	Number(u64),
 }
 
+impl BuildNumber {
+	fn explicit(self) -> Option<u64> {
+		match self {
+			Self::Auto => None,
+			Self::Number(number) => Some(number),
+		}
+	}
+
+	fn apk_description(self) -> String {
+		match self {
+			Self::Auto => "the one the APK carries".to_owned(),
+			Self::Number(number) => number.to_string(),
+		}
+	}
+}
+
 impl std::str::FromStr for BuildNumber {
 	type Err = String;
 
@@ -280,6 +296,43 @@ fn api(variable: &str, default: &str) -> String {
 	std::env::var(variable).unwrap_or_else(|_| default.to_owned())
 }
 
+fn require_credentials(stores: &[&str], credentials: &Credentials) -> Result<()> {
+	for needed in NEEDED
+		.iter()
+		.filter(|needed| stores.contains(&needed.store))
+	{
+		// Keystore bytes and Meta user tokens can stand in for other credentials.
+		if alternative(needed.name).is_some_and(|other| credentials.get(other).is_some()) {
+			continue;
+		}
+
+		credentials.require(needed.name, needed.how)?;
+	}
+
+	Ok(())
+}
+
+/// Preserve configuration order and publish each store only once, even when
+/// the command line names it more than once.
+fn selected_stores(
+	mut configured: Vec<&'static str>,
+	requested: &[String],
+) -> Result<Vec<&'static str>> {
+	if requested.is_empty() {
+		return Ok(configured);
+	}
+
+	for store in requested {
+		anyhow::ensure!(
+			configured.contains(&store.as_str()),
+			"`{store}` isn't configured: add [publish.{store}] to leptoskit.toml"
+		);
+	}
+
+	configured.retain(|store| requested.iter().any(|named| named == store));
+	Ok(configured)
+}
+
 /// `leptoskit publish`.
 ///
 /// # Errors
@@ -309,35 +362,11 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 
 		return Ok(());
 	}
-	let stores: Vec<&str> = if args.stores.is_empty() {
-		configured.clone()
-	} else {
-		for store in &args.stores {
-			anyhow::ensure!(
-				configured.contains(&store.as_str()),
-				"`{store}` isn't configured: add [publish.{store}] to leptoskit.toml"
-			);
-		}
 
-		configured
-			.iter()
-			.copied()
-			.filter(|store| args.stores.iter().any(|named| named == store))
-			.collect()
-	};
+	let stores = selected_stores(configured, &args.stores)?;
 
 	if !args.dry_run {
-		for needed in NEEDED
-			.iter()
-			.filter(|needed| stores.contains(&needed.store))
-		{
-			// A keystore may be given as its file's path or as its bytes.
-			if alternative(needed.name).is_some_and(|other| credentials.get(other).is_some()) {
-				continue;
-			}
-
-			credentials.require(needed.name, needed.how)?;
-		}
+		require_credentials(&stores, &credentials)?;
 	}
 
 	let store = Store::load(&root)?;
@@ -589,85 +618,196 @@ impl Session<'_> {
 			.source
 			.clone()
 			.context("the build wrote no Firefox source archive")?;
-		let mut exists = true;
+		let mut run = FirefoxRun {
+			guid: &guid,
+			settings: &settings,
+			store: self.store,
+			submitted: self.submit,
+			exists: true,
+			zip: &zip,
+			source: &source,
+			root: self.root,
+			screenshots: !screenshots.is_empty(),
+		};
 		let summary = if self.args.dry_run {
 			self.checked() + &checked_images(&screenshots)
 		} else {
-			let client = firefox::Firefox::new(
-				self.http,
-				&api("LEPTOSKIT_PUBLISH_FIREFOX_API", firefox::API),
-				&guid,
-				self.credentials.require(firefox::ISSUER, firefox::HOW)?,
-				self.credentials.require(firefox::SECRET, firefox::HOW)?,
-			);
-			let upload = client.upload(&std::fs::read(&zip)?, settings.channel.name())?;
-
-			let summary = if self.submit {
-				match client.submit(&upload, &std::fs::read(&source)?) {
-					Ok(_) => {
-						format!(
-							"{} {} is submitted ({} channel).",
-							self.name,
-							self.version,
-							settings.channel.name()
-						)
-					}
-
-					Err(error) if error.to_string().contains("has no add-on") => {
-						exists = false;
-						format!(
-							"{} {} passed validation; the add-on needs its first submission on \
-							 the site.",
-							self.name, self.version
-						)
-					}
-					Err(error) => return Err(error),
-				}
-			} else {
-				format!(
-					"{} {} passed addons.mozilla.org's validation; nothing is submitted yet.",
-					self.name, self.version
-				)
-			};
-
-			// A listed add-on's text comes from `store/`; an unlisted one has
-			// no listing.
-			if exists && listed {
-				exists = client.listing(
-					self.store.listing.name.as_deref(),
-					self.store.summary.as_deref(),
-					self.store.description.as_deref(),
-				)?;
-			}
-
-			match screenshots.first() {
-				Some(set) if exists => {
-					exists = client.replace_previews(&set.images)?;
-					summary + &uploaded_images(&screenshots)
-				}
-
-				_ => summary,
-			}
+			self.upload_firefox(&mut run, &screenshots)?
 		};
 
-		Ok((
-			summary,
-			firefox_steps(&FirefoxRun {
-				guid: &guid,
-				settings: &settings,
-				store: self.store,
-				submitted: self.submit,
-				exists,
-				zip: &zip,
-				source: &source,
-				root: self.root,
-				screenshots: !screenshots.is_empty(),
-			}),
-		))
+		Ok((summary, firefox_steps(&run)))
+	}
+
+	/// A missing add-on requires a first submission on the site, so skip
+	/// listing updates and report that step instead of aborting the release.
+	fn upload_firefox(
+		&self,
+		run: &mut FirefoxRun<'_>,
+		screenshots: &[images::Set],
+	) -> Result<String> {
+		let client = firefox::Firefox::new(
+			self.http,
+			&api("LEPTOSKIT_PUBLISH_FIREFOX_API", firefox::API),
+			run.guid,
+			self.credentials.require(firefox::ISSUER, firefox::HOW)?,
+			self.credentials.require(firefox::SECRET, firefox::HOW)?,
+		);
+		let upload = client.upload(&std::fs::read(run.zip)?, run.settings.channel.name())?;
+
+		let summary = if self.submit {
+			match client.submit(&upload, &std::fs::read(run.source)?) {
+				Ok(_) => {
+					format!(
+						"{} {} is submitted ({} channel).",
+						self.name,
+						self.version,
+						run.settings.channel.name()
+					)
+				}
+
+				Err(error) if error.to_string().contains("has no add-on") => {
+					run.exists = false;
+
+					return Ok(format!(
+						"{} {} passed validation; the add-on needs its first submission on \
+						 the site.",
+						self.name, self.version
+					));
+				}
+				Err(error) => return Err(error),
+			}
+		} else {
+			format!(
+				"{} {} passed addons.mozilla.org's validation; nothing is submitted yet.",
+				self.name, self.version
+			)
+		};
+
+		if run.settings.channel == leptoskit_config::publish::FirefoxChannel::Listed {
+			run.exists = client.listing(
+				self.store.listing.name.as_deref(),
+				self.store.summary.as_deref(),
+				self.store.description.as_deref(),
+			)?;
+		}
+
+		if run.exists
+			&& let Some(set) = screenshots.first()
+		{
+			run.exists = client.replace_previews(&set.images)?;
+
+			return Ok(summary + &uploaded_images(screenshots));
+		}
+
+		Ok(summary)
+	}
+}
+
+fn testflight_audience(groups: &[app_store::Group]) -> String {
+	if groups.is_empty() {
+		String::new()
+	} else {
+		format!(
+			" for {}",
+			groups
+				.iter()
+				.map(|group| group.name.as_str())
+				.collect::<Vec<_>>()
+				.join(", ")
+		)
 	}
 }
 
 impl Session<'_> {
+	fn apple_key(&self) -> Result<app_store::Key> {
+		app_store::Key::new(
+			self.credentials
+				.require(app_store::ISSUER, app_store::HOW)?,
+			self.credentials
+				.require(app_store::KEY_ID, app_store::HOW)?,
+			&self.credentials.require(app_store::KEY, app_store::HOW)?,
+		)
+	}
+
+	fn archive_ios(
+		&self,
+		key: &app_store::Key,
+		out: &Path,
+		team: &str,
+		version: &str,
+		build: u64,
+	) -> Result<()> {
+		crate::native::run(crate::native::NativeCommand::Prepare {
+			target: crate::native::Target::Ios,
+			release: true,
+		})?;
+		// Installing the pods generation wrote turns the project into the
+		// workspace the archive below builds.
+		crate::native::install_ios_pods(self.root)?;
+
+		for stale in ["App.xcarchive", "export"] {
+			let stale = out.join(stale);
+
+			if stale.exists() {
+				std::fs::remove_dir_all(&stale)?;
+			}
+		}
+
+		let file = key.file(out)?;
+		self.runner.run(&app_store::archive(
+			self.root, out, team, version, build, &file,
+		))?;
+		self.runner.run(&app_store::export(out, &file))
+	}
+
+	/// Update the draft listing on every upload. Only a submission attaches the
+	/// build and sends this version to App Review.
+	fn app_store_listing(
+		&self,
+		client: &app_store::AppStore<'_>,
+		app: &str,
+		version: &str,
+		id: &str,
+		screenshots: &[images::Set],
+	) -> Result<String> {
+		let (version_id, first) = client.version(app, version)?;
+		let text = app_store_text(self.store);
+
+		if !text.is_empty() || !screenshots.is_empty() {
+			let localization =
+				client.localize(&version_id, "en-US", &serde_json::Value::Object(text))?;
+
+			for set in screenshots {
+				client.replace_screenshots(&localization, set.target.kind, &set.images)?;
+			}
+		}
+
+		if let Some(url) = &self.store.listing.privacy_policy {
+			client.privacy_policy(app, url)?;
+		}
+
+		if !self.submit {
+			return Ok(String::new());
+		}
+
+		if !first {
+			let notes = self
+				.store
+				.release_notes
+				.clone()
+				.unwrap_or_else(|| format!("Version {version}."));
+			client.localize(
+				&version_id,
+				"en-US",
+				&serde_json::json!({ "whatsNew": notes }),
+			)?;
+		}
+
+		client.attach(&version_id, id)?;
+		let state = client.submit_for_review(app, &version_id)?;
+		Ok(format!(", and submitted for App Review ({state})"))
+	}
+
 	fn app_store(&self) -> Result<(String, Vec<Step>)> {
 		let settings = self.config.publish.app_store.as_ref().expect("configured");
 		let app = &settings.app_id;
@@ -701,13 +841,7 @@ impl Session<'_> {
 				checked_images(&screenshots)
 			)
 		} else {
-			let key = app_store::Key::new(
-				self.credentials
-					.require(app_store::ISSUER, app_store::HOW)?,
-				self.credentials
-					.require(app_store::KEY_ID, app_store::HOW)?,
-				&self.credentials.require(app_store::KEY, app_store::HOW)?,
-			)?;
+			let key = self.apple_key()?;
 			let client = app_store::AppStore::new(
 				self.http,
 				&api("LEPTOSKIT_PUBLISH_APPLE_API", app_store::API),
@@ -719,28 +853,7 @@ impl Session<'_> {
 				BuildNumber::Number(number) => number,
 			};
 
-			crate::native::run(crate::native::NativeCommand::Prepare {
-				target: crate::native::Target::Ios,
-				release: true,
-			})?;
-			// Installing the pods generation wrote turns the project into the
-			// workspace the archive below builds.
-			crate::native::install_ios_pods(self.root)?;
-
-			for stale in ["App.xcarchive", "export"] {
-				let stale = out.join(stale);
-
-				if stale.exists() {
-					std::fs::remove_dir_all(&stale)?;
-				}
-			}
-
-			let file = key.file(&out)?;
-			self.runner.run(&app_store::archive(
-				self.root, &out, team, &version, build, &file,
-			))?;
-			self.runner.run(&app_store::export(&out, &file))?;
-			drop(file);
+			self.archive_ios(&key, &out, team, &version, build)?;
 			let id = client.wait_for_build(app, &version, build)?;
 			uploaded = Some(build);
 			let groups = client.add_to_groups(app, &id, &settings.testflight_groups)?;
@@ -750,66 +863,13 @@ impl Session<'_> {
 			{
 				beta_review = Some(format!("{error:#}"));
 			}
-			let tested = if groups.is_empty() {
-				String::new()
-			} else {
-				format!(
-					" for {}",
-					groups
-						.iter()
-						.map(|group| group.name.as_str())
-						.collect::<Vec<_>>()
-						.join(", ")
-				)
-			};
-
-			// The listing's text goes up with every upload, on the version in
-			// preparation, which nobody sees until it is submitted.
-			let (version_id, first) = client.version(app, &version)?;
-			let text = app_store_text(self.store);
-
-			if !text.is_empty() || !screenshots.is_empty() {
-				let localization =
-					client.localize(&version_id, "en-US", &serde_json::Value::Object(text))?;
-
-				for set in &screenshots {
-					client.replace_screenshots(&localization, set.target.kind, &set.images)?;
-				}
-			}
-
-			if let Some(url) = &self.store.listing.privacy_policy {
-				client.privacy_policy(app, url)?;
-			}
-
-			if self.submit {
-				if !first {
-					let notes = self
-						.store
-						.release_notes
-						.clone()
-						.unwrap_or_else(|| format!("Version {version}."));
-					client.localize(
-						&version_id,
-						"en-US",
-						&serde_json::json!({ "whatsNew": notes }),
-					)?;
-				}
-
-				client.attach(&version_id, &id)?;
-				let state = client.submit_for_review(app, &version_id)?;
-				format!(
-					"{} {version} (build {build}) is in TestFlight{tested}, and submitted for App \
-					 Review ({state}).{}",
-					self.name,
-					uploaded_images(&screenshots)
-				)
-			} else {
-				format!(
-					"{} {version} (build {build}) is in TestFlight{tested}.{}",
-					self.name,
-					uploaded_images(&screenshots)
-				)
-			}
+			let tested = testflight_audience(&groups);
+			let review = self.app_store_listing(&client, app, &version, &id, &screenshots)?;
+			format!(
+				"{} {version} (build {build}) is in TestFlight{tested}{review}.{}",
+				self.name,
+				uploaded_images(&screenshots)
+			)
 		};
 
 		Ok((
@@ -887,12 +947,50 @@ impl Session<'_> {
 			.to_string()
 	}
 
+	fn distribute_macos(
+		&self,
+		plan: &macos::Plan<'_>,
+		safari_entitlements: &Path,
+	) -> Result<macos::Artifacts> {
+		let identity = self.credentials.require(macos::IDENTITY, macos::HOW)?;
+		let key = self.apple_key()?;
+		crate::native::run(crate::native::NativeCommand::Build {
+			target: crate::native::Target::Macos,
+			release: true,
+			// The distribution signs the app itself, below, with the
+			// Developer ID identity, the entitlements, and the profile.
+			// A push-enabled app's own build would otherwise ask for a
+			// second, local identity only to have its signature replaced.
+			options: crate::native::signing::ReleaseOptions {
+				unsigned: plan.provisioning_profile.is_some(),
+				..crate::native::signing::ReleaseOptions::default()
+			},
+		})?;
+		std::fs::create_dir_all(plan.out)?;
+
+		std::fs::write(safari_entitlements, crate::native::safari::ENTITLEMENTS)?;
+		std::fs::write(
+			plan.entitlements,
+			crate::native::desktop::distribution_entitlements(self.config)?,
+		)?;
+		let file = key.file(plan.out)?;
+		macos::distribute(
+			self.runner,
+			&macos::Plan {
+				identity: identity.expose(),
+				..*plan
+			},
+			&file,
+		)
+	}
+
 	fn macos(&self) -> Result<(String, Vec<Step>)> {
 		let settings = self.config.publish.macos.clone().unwrap_or_default();
 		let out = self.root.join(OUTPUT).join("macos");
 		let version = apple_version(self.config);
 		let entitlements = out.join("SafariExtension.entitlements");
 		let app_entitlements = out.join("App.entitlements");
+
 		// A push-enabled app is checked for its provisioning profile here,
 		// before anything is built: without one embedded, macOS refuses to
 		// launch what this would sign and notarize.
@@ -902,12 +1000,7 @@ impl Session<'_> {
 			out: &out,
 			name: &self.name,
 			version: &version,
-
-			build: match self.args.build_number {
-				BuildNumber::Auto => None,
-				BuildNumber::Number(number) => Some(number),
-			},
-
+			build: self.args.build_number.explicit(),
 			identity: "",
 			safari_entitlements: crate::native::safari::configured(self.config)
 				.then_some(entitlements.as_path()),
@@ -918,7 +1011,6 @@ impl Session<'_> {
 		let (dmg, zip) = (self.relative(&artifacts.dmg), self.relative(&artifacts.zip));
 		let tag = format!("v{}", self.config.app.version);
 
-		let mut released = false;
 		let summary = if self.args.dry_run {
 			format!(
 				"{} {version} is checked; an upload signs it with your Developer ID, notarizes \
@@ -926,78 +1018,42 @@ impl Session<'_> {
 				self.name
 			)
 		} else {
-			let identity = self.credentials.require(macos::IDENTITY, macos::HOW)?;
-			let key = app_store::Key::new(
-				self.credentials
-					.require(app_store::ISSUER, app_store::HOW)?,
-				self.credentials
-					.require(app_store::KEY_ID, app_store::HOW)?,
-				&self.credentials.require(app_store::KEY, app_store::HOW)?,
-			)?;
-			crate::native::run(crate::native::NativeCommand::Build {
-				target: crate::native::Target::Macos,
-				release: true,
-				// The distribution signs the app itself, below, with the
-				// Developer ID identity, the entitlements, and the profile.
-				// A push-enabled app's own build would otherwise ask for a
-				// second, local identity only to have its signature replaced.
-				options: crate::native::signing::ReleaseOptions {
-					unsigned: profile.is_some(),
-					..crate::native::signing::ReleaseOptions::default()
-				},
-			})?;
-			std::fs::create_dir_all(&out)?;
+			let artifacts = self.distribute_macos(&plan, &entitlements)?;
 
-			std::fs::write(&entitlements, crate::native::safari::ENTITLEMENTS)?;
-			std::fs::write(
-				&app_entitlements,
-				crate::native::desktop::distribution_entitlements(self.config)?,
-			)?;
-			let file = key.file(&out)?;
-			let artifacts = macos::distribute(
-				self.runner,
-				&macos::Plan {
-					identity: identity.expose(),
-					..plan
-				},
-				&file,
-			)?;
-			drop(file);
+			if self.submit
+				&& let Some(repository) = &settings.github_release
+			{
+				let notes = self
+					.store
+					.release_notes
+					.clone()
+					.unwrap_or_else(|| format!("{} {version}.", self.name));
+				macos::release(
+					self.runner,
+					repository,
+					&tag,
+					&format!("{} {version}", self.name),
+					&notes,
+					&[&artifacts.dmg, &artifacts.zip],
+				)?;
 
-			match &settings.github_release {
-				Some(repository) if self.submit => {
-					let notes = self
-						.store
-						.release_notes
-						.clone()
-						.unwrap_or_else(|| format!("{} {version}.", self.name));
-					macos::release(
-						self.runner,
-						repository,
-						&tag,
-						&format!("{} {version}", self.name),
-						&notes,
-						&[&artifacts.dmg, &artifacts.zip],
-					)?;
-					released = true;
+				return Ok((
 					format!(
 						"{} {version} is notarized, and attached to the release {tag} of \
 						 {repository}.",
 						self.name
-					)
-				}
-
-				_ => {
-					format!(
-						"{} {version} is signed, notarized, and stapled: {dmg} and {zip}.",
-						self.name
-					)
-				}
+					),
+					Vec::new(),
+				));
 			}
+
+			format!(
+				"{} {version} is signed, notarized, and stapled: {dmg} and {zip}.",
+				self.name
+			)
 		};
 
 		let steps = match &settings.github_release {
-			_ if released => Vec::new(),
 			Some(repository) => {
 				vec![step(
 					"macos",
@@ -1073,8 +1129,18 @@ impl Session<'_> {
 
 		let version = self.config.app.version.to_string();
 		let aab = play::bundle_path(&android);
-		let mut exists = true;
-		let mut rollout = play::Rollout::Draft;
+		let mut run = PlayRun {
+			package,
+			track,
+			aab: &self.relative(&aab),
+			exists: true,
+			rollout: play::Rollout::Draft,
+			submitted: self.submit,
+			store: self.store,
+			root: self.root,
+			screenshots: &screenshots,
+			icon: icon.is_some(),
+		};
 		let summary = if self.args.dry_run {
 			let code = match self.args.build_number {
 				BuildNumber::Auto => "one more than the highest on Google Play".to_owned(),
@@ -1089,109 +1155,114 @@ impl Session<'_> {
 				checked_images(&screenshots)
 			)
 		} else {
-			let account = self.credentials.require(play::CREDENTIAL, play::HOW)?;
-			let signing = play::Signing {
-				keystore: self
-					.credentials
-					.require(play::KEYSTORE, play::KEYSTORE_HOW)?,
-				keystore_password: self
-					.credentials
-					.require(play::KEYSTORE_PASSWORD, play::KEYSTORE_HOW)?,
-				key_alias: self
-					.credentials
-					.require(play::KEY_ALIAS, play::KEYSTORE_HOW)?,
-				key_password: self
-					.credentials
-					.require(play::KEY_PASSWORD, play::KEYSTORE_HOW)?,
-			};
-			let client = play::Play::connect(
-				self.http,
-				&api("LEPTOSKIT_PUBLISH_PLAY_API", play::API),
-				&api("LEPTOSKIT_PUBLISH_GOOGLE_OAUTH", google::OAUTH),
-				&account,
-				package,
-			)?;
-			let highest = if let Some(edit) = client.edit()? {
-				let highest = edit.highest_version_code();
-				edit.discard();
-
-				highest?
-			} else {
-				exists = false;
-				None
-			};
-
-			let code = match self.args.build_number {
-				BuildNumber::Auto => highest.map_or(1, |highest| highest + 1),
-				BuildNumber::Number(number) => number,
-			};
-
-			crate::native::run(crate::native::NativeCommand::Prepare {
-				target: crate::native::Target::Android,
-				release: true,
-			})?;
-
-			if aab.exists() {
-				std::fs::remove_file(&aab)?;
-			}
-
-			self.runner.run(&play::bundle(&android, code, &signing))?;
-
-			match client.edit()? {
-				Some(edit) if exists => {
-					let uploaded = edit.upload(
-						std::fs::read(&aab)
-							.with_context(|| format!("Gradle wrote no {}", aab.display()))?,
-					)?;
-					anyhow::ensure!(
-						uploaded == code,
-						"Google Play read versionCode {uploaded} from the bundle, not {code}; \
-						 check versionCode in {}",
-						script.display()
-					);
-					if self.submit {
-						rollout = match settings.rollout {
-							Some(fraction) if track == "production" => {
-								play::Rollout::Staged(fraction)
-							}
-
-							_ => play::Rollout::Everyone,
-						};
-					}
-
-					self.play_listing(&edit, &screenshots, icon.as_ref())?;
-					edit.release(track, &play::release(&version, code, rollout, notes))?;
-					edit.commit()?;
-					play_summary(&self.name, &version, code, track, rollout)
-						+ &uploaded_images(&screenshots)
-				}
-
-				_ => {
-					exists = false;
-					format!(
-						"{} {version} (versionCode {code}) is built; Google Play has no app \
-						 {package} yet, so its first bundle is uploaded by hand.",
-						self.name
-					)
-				}
-			}
+			self.upload_play(
+				&mut run,
+				&android,
+				&aab,
+				&version,
+				settings.rollout,
+				icon.as_ref(),
+			)?
 		};
 
-		Ok((
-			summary,
-			play_steps(&PlayRun {
-				package,
-				track,
-				aab: &self.relative(&aab),
-				exists,
-				rollout,
-				submitted: self.submit,
-				store: self.store,
-				root: self.root,
-				screenshots: &screenshots,
-				icon: icon.is_some(),
-			}),
-		))
+		Ok((summary, play_steps(&run)))
+	}
+
+	/// Check the current version in a disposable edit before building. The
+	/// second edit commits the bundle, listing and rollout together.
+	fn upload_play(
+		&self,
+		run: &mut PlayRun<'_>,
+		android: &Path,
+		aab: &Path,
+		version: &str,
+		fraction: Option<f64>,
+		icon: Option<&crate::icons::Icon>,
+	) -> Result<String> {
+		let package = run.package;
+		let track = run.track;
+		let account = self.credentials.require(play::CREDENTIAL, play::HOW)?;
+		let signing = play::Signing {
+			keystore: self
+				.credentials
+				.require(play::KEYSTORE, play::KEYSTORE_HOW)?,
+			keystore_password: self
+				.credentials
+				.require(play::KEYSTORE_PASSWORD, play::KEYSTORE_HOW)?,
+			key_alias: self
+				.credentials
+				.require(play::KEY_ALIAS, play::KEYSTORE_HOW)?,
+			key_password: self
+				.credentials
+				.require(play::KEY_PASSWORD, play::KEYSTORE_HOW)?,
+		};
+		let client = play::Play::connect(
+			self.http,
+			&api("LEPTOSKIT_PUBLISH_PLAY_API", play::API),
+			&api("LEPTOSKIT_PUBLISH_GOOGLE_OAUTH", google::OAUTH),
+			&account,
+			package,
+		)?;
+
+		let highest = if let Some(edit) = client.edit()? {
+			let highest = edit.highest_version_code();
+			edit.discard();
+
+			highest?
+		} else {
+			run.exists = false;
+			None
+		};
+
+		let code = match self.args.build_number {
+			BuildNumber::Auto => highest.map_or(1, |highest| highest + 1),
+			BuildNumber::Number(number) => number,
+		};
+
+		crate::native::run(crate::native::NativeCommand::Prepare {
+			target: crate::native::Target::Android,
+			release: true,
+		})?;
+
+		if aab.exists() {
+			std::fs::remove_file(aab)?;
+		}
+
+		self.runner.run(&play::bundle(android, code, &signing))?;
+
+		let Some(edit) = client.edit()?.filter(|_| run.exists) else {
+			run.exists = false;
+
+			return Ok(format!(
+				"{} {version} (versionCode {code}) is built; Google Play has no app \
+				 {package} yet, so its first bundle is uploaded by hand.",
+				self.name
+			));
+		};
+
+		let script = android.join("app/build.gradle.kts");
+		let uploaded = edit.upload(
+			std::fs::read(aab).with_context(|| format!("Gradle wrote no {}", aab.display()))?,
+		)?;
+		anyhow::ensure!(
+			uploaded == code,
+			"Google Play read versionCode {uploaded} from the bundle, not {code}; \
+			 check versionCode in {}",
+			script.display()
+		);
+
+		run.rollout = match (run.submitted, track, fraction) {
+			(false, _, _) => play::Rollout::Draft,
+			(true, "production", Some(fraction)) => play::Rollout::Staged(fraction),
+			(true, _, _) => play::Rollout::Everyone,
+		};
+
+		self.play_listing(&edit, run.screenshots, icon)?;
+		let notes = run.store.release_notes.as_deref();
+		edit.release(track, &play::release(version, code, run.rollout, notes))?;
+		edit.commit()?;
+		Ok(play_summary(&self.name, version, code, track, run.rollout)
+			+ &uploaded_images(run.screenshots))
 	}
 }
 
@@ -1221,10 +1292,7 @@ impl Session<'_> {
 				solana::KeypairFile::resolve(self.root, &credential)?;
 			}
 
-			let code = match self.args.build_number {
-				BuildNumber::Auto => "the one the APK carries".to_owned(),
-				BuildNumber::Number(number) => number.to_string(),
-			};
+			let code = self.args.build_number.apk_description();
 			let address = self
 				.credentials
 				.get(solana::KEYPAIR)
@@ -1293,10 +1361,7 @@ impl Session<'_> {
 			root: self.root,
 			runner: self.runner,
 			submit: self.submit,
-			build_number: match self.args.build_number {
-				BuildNumber::Auto => None,
-				BuildNumber::Number(number) => Some(number),
-			},
+			build_number: self.args.build_number.explicit(),
 			signing,
 			keypair: &keypair,
 			api_key,
@@ -1643,6 +1708,36 @@ fn solana_steps(run: &SolanaRun<'_>) -> Vec<Step> {
 }
 
 impl Session<'_> {
+	fn quest_preview(
+		&self,
+		settings: &leptoskit_config::publish::QuestStore,
+		draft: bool,
+	) -> (String, Vec<Step>) {
+		let code = self.args.build_number.apk_description();
+		let mode = if draft {
+			"as a draft"
+		} else {
+			"to the channel"
+		};
+
+		(
+			format!(
+				"{} {} is checked; an upload builds the signed Quest APK (versionCode {code}) \
+				 and uploads it {mode} on `{}` via ovr-platform-util. Nothing was built or \
+				 uploaded.",
+				self.name, self.version, settings.channel
+			),
+			quest_steps(&QuestRun {
+				app_id: &settings.app_id,
+				channel: &settings.channel,
+				apk: ".leptoskit/publish/quest/app-release.apk",
+				draft,
+				submitted: false,
+				store: self.store,
+			}),
+		)
+	}
+
 	/// The Meta Horizon Store: checks, the release-signed Quest APK, and
 	/// `ovr-platform-util upload-quest-build`. Without `--submit`, the upload
 	/// goes up with `--draft` so nothing reaches testers or Production users.
@@ -1667,31 +1762,7 @@ impl Session<'_> {
 		let notes = self.store.release_notes.as_deref();
 
 		if self.args.dry_run {
-			let code = match self.args.build_number {
-				BuildNumber::Auto => "the one the APK carries".to_owned(),
-				BuildNumber::Number(number) => number.to_string(),
-			};
-			let mode = if draft {
-				"as a draft"
-			} else {
-				"to the channel"
-			};
-			return Ok((
-				format!(
-					"{} {} is checked; an upload builds the signed Quest APK (versionCode {code}) \
-					 and uploads it {mode} on `{}` via ovr-platform-util. Nothing was built or \
-					 uploaded.",
-					self.name, self.version, settings.channel
-				),
-				quest_steps(&QuestRun {
-					app_id: &settings.app_id,
-					channel: &settings.channel,
-					apk: ".leptoskit/publish/quest/app-release.apk",
-					draft,
-					submitted: false,
-					store: self.store,
-				}),
-			));
+			return Ok(self.quest_preview(settings, draft));
 		}
 
 		let auth = quest::Auth::resolve(self.credentials)?;
@@ -1736,10 +1807,7 @@ impl Session<'_> {
 			channel: &settings.channel,
 			draft,
 			age_group: settings.age_group,
-			build_number: match self.args.build_number {
-				BuildNumber::Auto => None,
-				BuildNumber::Number(number) => Some(number),
-			},
+			build_number: self.args.build_number.explicit(),
 			signing,
 			auth: &auth,
 			notes,
