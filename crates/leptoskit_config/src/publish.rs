@@ -419,6 +419,37 @@ impl PublishConfig {
 		stores
 	}
 
+	/// The stores that can upload a build for `platform`.
+	#[must_use]
+	pub(crate) fn for_platform(&self, platform: crate::Platform) -> Self {
+		match platform {
+			crate::Platform::Android => Self {
+				play: self.play.clone(),
+				solana: self.solana.clone(),
+				..Self::default()
+			},
+			crate::Platform::Ios => Self {
+				app_store: self.app_store.clone(),
+				..Self::default()
+			},
+			crate::Platform::Macos => Self {
+				macos: self.macos.clone(),
+				..Self::default()
+			},
+			crate::Platform::Quest => Self {
+				quest: self.quest.clone(),
+				..Self::default()
+			},
+			crate::Platform::Extension => Self {
+				chrome: self.chrome.clone(),
+				edge: self.edge.clone(),
+				firefox: self.firefox.clone(),
+				..Self::default()
+			},
+			_ => Self::default(),
+		}
+	}
+
 	/// The first problem with this configuration, in words.
 	#[must_use]
 	pub fn problem(&self, app: &Facts) -> Option<String> {

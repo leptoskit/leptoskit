@@ -214,6 +214,7 @@ impl LeptoskitConfig {
 	/// Rejects unknown, unavailable, or inconsistent targets.
 	pub fn resolve_target(&self, requested: Option<&str>) -> Result<Self, ConfigError> {
 		let Some(name) = requested.or(self.app.default_target.as_deref()) else {
+			self.validate()?;
 			return Ok(self.clone());
 		};
 		let target = self
@@ -223,6 +224,7 @@ impl LeptoskitConfig {
 		if let Some(reason) = &target.unavailable {
 			return Err(invalid(format!("target `{name}` is unavailable: {reason}")));
 		}
+		self.validate()?;
 		let config = self.project_target(name, target)?;
 		config.validate()?;
 		Ok(config)
@@ -236,6 +238,7 @@ impl LeptoskitConfig {
 		config.selected_target = Some(name.into());
 		config.app.default_platform = target.platform;
 		config.app.platforms = vec![target.platform];
+		config.publish = self.publish.for_platform(target.platform);
 		config.db.clone_from(&target.db);
 		config.infra.clone_from(&target.infra);
 		if let Some(frontend) = &target.frontend {
@@ -483,5 +486,204 @@ mod tests {
 				.contains("host not implemented")
 		);
 		assert!(config.resolve_target(Some("missing")).is_err());
+	}
+
+	const PUBLISH_TARGETS: &str = r#"
+[app]
+name = "notes"
+platforms = ["web", "android", "ios", "macos", "extension"]
+
+[native]
+package_id = "com.example.notes"
+
+[extension]
+browsers = ["chromium", "firefox"]
+
+[extension.popup]
+route = "/popup"
+
+[extension.firefox]
+id = "notes@example.com"
+
+[publish.play]
+track = "internal"
+
+[publish.solana]
+cli_version = "1.0.1"
+
+[publish.app_store]
+app_id = "1234567890"
+team_id = "ABCDE12345"
+
+[publish.macos]
+github_release = "example/notes"
+
+[publish.chrome]
+item_id = "abcdefghijklmnopabcdefghijklmnop"
+publisher_id = "publisher"
+
+[publish.edge]
+product_id = "product"
+
+[publish.firefox]
+
+[targets.web]
+platform = "web"
+
+[targets.android]
+platform = "android"
+
+[targets.ios]
+platform = "ios"
+
+[targets.macos]
+platform = "macos"
+
+[targets.extension]
+platform = "extension"
+"#;
+
+	#[test]
+	fn named_targets_project_only_their_publish_stores() {
+		let config = LeptoskitConfig::from_toml(PUBLISH_TARGETS, Path::new("/project")).unwrap();
+		assert_eq!(
+			config.publish.stores(),
+			[
+				"chrome",
+				"edge",
+				"firefox",
+				"app_store",
+				"macos",
+				"play",
+				"solana"
+			]
+		);
+
+		let web = config.resolve_target(Some("web")).unwrap();
+		assert!(web.publish.is_empty());
+
+		let android = config.resolve_target(Some("android")).unwrap();
+		assert_eq!(android.publish.stores(), ["play", "solana"]);
+		assert!(android.publish.app_store.is_none());
+
+		let ios = config.resolve_target(Some("ios")).unwrap();
+		assert_eq!(ios.publish.stores(), ["app_store"]);
+		assert!(ios.publish.play.is_none());
+
+		let macos = config.resolve_target(Some("macos")).unwrap();
+		assert_eq!(macos.publish.stores(), ["macos"]);
+
+		let extension = config.resolve_target(Some("extension")).unwrap();
+		assert_eq!(extension.publish.stores(), ["chrome", "edge", "firefox"]);
+		assert!(extension.publish.play.is_none());
+	}
+
+	const ROOT_STORES: &str = r#"
+[app]
+name = "notes"
+platforms = ["web", "android", "ios"]
+
+[native]
+package_id = "com.example.notes"
+
+[publish.app_store]
+app_id = "1234567890"
+team_id = "ABCDE12345"
+
+[publish.play]
+track = "internal"
+
+[publish.solana]
+cli_version = "1.0.1"
+
+[targets.web]
+platform = "web"
+"#;
+
+	#[test]
+	fn root_validation_keeps_every_publish_store_error() {
+		let config = LeptoskitConfig::from_toml(ROOT_STORES, Path::new("/project")).unwrap();
+		assert_eq!(config.publish.stores(), ["app_store", "play", "solana"]);
+		assert!(
+			config
+				.resolve_target(Some("web"))
+				.unwrap()
+				.publish
+				.is_empty()
+		);
+
+		for (from, to, expected) in [
+			(
+				"track = \"internal\"",
+				"track = \" \"",
+				"publish.play.track can't be empty",
+			),
+			(
+				"cli_version = \"1.0.1\"",
+				"cli_version = \"latest\"",
+				"plain semantic version",
+			),
+			(
+				"team_id = \"ABCDE12345\"",
+				"team_id = \"ABC\"",
+				"10 capital letters",
+			),
+		] {
+			let error =
+				LeptoskitConfig::from_toml(&ROOT_STORES.replace(from, to), Path::new("/project"))
+					.unwrap_err()
+					.to_string();
+			assert!(error.contains(expected), "{error}");
+		}
+
+		let incompatible = ROOT_STORES.replace(
+			"platforms = [\"web\", \"android\", \"ios\"]",
+			"platforms = [\"web\", \"ios\"]",
+		);
+		let error = LeptoskitConfig::from_toml(&incompatible, Path::new("/project"))
+			.unwrap_err()
+			.to_string();
+		assert!(
+			error.contains("publish.play needs `android` in app.platforms"),
+			"{error}"
+		);
+
+		let raw: LeptoskitConfig = toml::from_str(&incompatible).unwrap();
+		let error = raw.resolve_target(Some("web")).unwrap_err().to_string();
+		assert!(
+			error.contains("publish.play needs `android` in app.platforms"),
+			"{error}"
+		);
+	}
+
+	#[test]
+	fn legacy_single_target_keeps_publish_stores() {
+		let config = LeptoskitConfig::from_toml(
+			r#"
+[app]
+name = "notes"
+platforms = ["web", "android"]
+
+[publish.play]
+
+[publish.solana]
+"#,
+			Path::new("/project"),
+		)
+		.unwrap();
+		let resolved = config.resolve_target(None).unwrap();
+		assert_eq!(resolved.publish.stores(), ["play", "solana"]);
+		assert!(resolved.selected_target.is_none());
+
+		let error = LeptoskitConfig::from_toml(
+			"[app]\nname = \"notes\"\nplatforms = [\"web\"]\n[publish.play]\n",
+			Path::new("/project"),
+		)
+		.unwrap_err()
+		.to_string();
+		assert!(
+			error.contains("publish.play needs `android` in app.platforms"),
+			"{error}"
+		);
 	}
 }
