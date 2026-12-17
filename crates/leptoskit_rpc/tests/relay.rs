@@ -525,11 +525,13 @@ async fn the_publisher_fails_over_when_it_crashes() {
 		note(&db, &format!("after-{count}")).await;
 	}
 
+	let end = db.live_version().await.unwrap();
 	assert_eq!(until_count(&mut watcher, 10).await.len(), 10);
-	// A subscriber can receive the batch before the publish acknowledgment
-	// updates the publisher's statistics.
-	eventually("the second published a commit", || {
-		second.stats().commits >= 1
+	// A subscriber can read all ten notes before the publisher has sent
+	// the last batch to the stream.
+	eventually("the second published through the final commit", || {
+		let stats = second.stats();
+		stats.commits >= 1 && stats.version >= end
 	})
 	.await;
 	assert_eq!(server.live.stats().relay_fills, 0, "the stream had it all");
