@@ -2175,7 +2175,7 @@ fn pod_spec(policy: &Policy, cluster: &ClusterProfile, process: &Process) -> cor
 		node_selector: (!cluster.tenant_node_selector.is_empty())
 			.then(|| cluster.tenant_node_selector.clone()),
 		tolerations,
-		security_context: Some(pod_security()),
+		security_context: Some(pod_security(process)),
 		termination_grace_period_seconds: Some(30),
 		volumes: Some(pod_volumes(process, cluster)),
 		..Default::default()
@@ -2185,9 +2185,12 @@ fn pod_spec(policy: &Policy, cluster: &ClusterProfile, process: &Process) -> cor
 /// The pod runs as a non-root user under the runtime's default seccomp
 /// filter. No user is pinned by number: that is the image's job, and
 /// `runAsNonRoot` refuses an image that only offers root.
-fn pod_security() -> core::PodSecurityContext {
+fn pod_security(process: &Process) -> core::PodSecurityContext {
 	core::PodSecurityContext {
 		run_as_non_root: Some(true),
+		// A new claim can be root-owned. Kubernetes adds this group to
+		// the image user and grants it access on supported volume drivers.
+		fs_group: (!process.volumes.is_empty()).then_some(1000),
 		seccomp_profile: Some(core::SeccompProfile {
 			type_: "RuntimeDefault".to_owned(),
 			localhost_profile: None,
@@ -2210,6 +2213,13 @@ fn container(process: &Process, cluster: &ClusterProfile) -> core::Container {
 		}]),
 		env: (!process.env.is_empty()).then(|| container_env(process)),
 		env_from: container_env_from(process),
+		// A single writer may need to restore or back up its volume before
+		// opening the listener. Allow five minutes within the worker's
+		// ten-minute rollout budget, then use the normal liveness probe.
+		startup_probe: (!process.volumes.is_empty()).then(|| core::Probe {
+			failure_threshold: Some(30),
+			..http_probe(&process.probes.live, process.port, 5, 10)
+		}),
 		readiness_probe: Some(http_probe(&process.probes.ready, process.port, 5, 5)),
 		liveness_probe: Some(http_probe(&process.probes.live, process.port, 10, 10)),
 		resources: Some(container_resources(process, cluster)),

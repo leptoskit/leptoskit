@@ -399,6 +399,44 @@ fn one_xs_app_has_room_for_its_rolling_surge() {
 }
 
 #[test]
+fn persistent_volumes_allow_non_root_restore_before_liveness_checks() {
+	let (spec, cluster, secrets) = app_with_services();
+	let mut volumes = 0;
+	for object in build(&spec, &cluster, &secrets) {
+		let Object::Deployment(deployment) = object else {
+			continue;
+		};
+		let pod = deployment
+			.spec
+			.expect("deployment")
+			.template
+			.spec
+			.expect("pod");
+		let security = pod.security_context.expect("pod security");
+		let container = &pod.containers[0];
+		if deployment.metadata.name.as_deref() == Some("files") {
+			volumes += 1;
+			assert_eq!(security.fs_group, Some(1000));
+			let probe = container.startup_probe.as_ref().expect("startup probe");
+			assert_eq!(probe.failure_threshold, Some(30));
+			assert_eq!(probe.period_seconds, Some(10));
+			assert_eq!(
+				probe.http_get,
+				container
+					.liveness_probe
+					.as_ref()
+					.expect("liveness")
+					.http_get
+			);
+		} else {
+			assert_eq!(security.fs_group, None);
+			assert!(container.startup_probe.is_none());
+		}
+	}
+	assert_eq!(volumes, 1);
+}
+
+#[test]
 fn an_app_with_services() {
 	let (spec, cluster, secrets) = app_with_services();
 	let objects = build(&spec, &cluster, &secrets);
