@@ -908,6 +908,8 @@ where
 				Err(error) => return Ok(error.into_response()),
 			};
 
+			#[cfg(feature = "rpc")]
+			let context = app_session(leptoskit_rpc::Identity::new(context), &current).context;
 			let db = auth.inner.db.with_context(context);
 			request.extensions_mut().insert(db);
 			request.extensions_mut().insert(auth.clone());
@@ -2884,6 +2886,25 @@ fn delegated_caller(delegation: &Delegation, signed_in: Option<&SignedIn>) -> St
 	}
 }
 
+/// Keep the same first-party authority on the request's database handle
+/// and on identities resolved directly by the RPC server.
+#[cfg(feature = "rpc")]
+fn app_session(
+	identity: leptoskit_rpc::Identity,
+	current: &CurrentSession,
+) -> leptoskit_rpc::Identity {
+	if current.delegation.is_none()
+		&& current.token.is_some()
+		&& current.request.actor.is_none()
+		&& current.request.actor_name.is_none()
+		&& let Some(me) = &current.signed_in
+		&& !me.session.uuid().is_nil()
+	{
+		return identity.with_app_session(me.account.to_string());
+	}
+	identity
+}
+
 /// Queries and mutations run as the signed-in person: the session the
 /// layer resolved for the request, or, when the layer didn't run, the
 /// request's own cookie or bearer token. Each session's idempotency keys are
@@ -2915,15 +2936,23 @@ impl leptoskit_rpc::Identify for Auth {
 				current.signed_in.as_ref().map(|me| me.session.to_string())
 			};
 
-			let mut context = crate::context(current.signed_in);
+			let mut context = crate::context(current.signed_in.clone());
 			if caller.is_some()
-				&& let Some(token) = current.token
+				&& let Some(token) = &current.token
 			{
 				context = context.with(crate::live_identity::Credential(token.hash()));
 			}
-			let mut identity = leptoskit_rpc::Identity::new(context);
+			let mut identity = app_session(leptoskit_rpc::Identity::new(context), &current);
 			if let Some(delegation) = current.delegation {
-				identity = identity.with_agent_scopes(delegation.scopes);
+				identity = match (current.signed_in, delegation.grant_id) {
+					(Some(me), Some(grant)) => identity.with_agent_grant(
+						delegation.scopes,
+						me.account.to_string(),
+						delegation.client_id,
+						grant,
+					),
+					_ => identity.with_agent_scopes(delegation.scopes),
+				};
 			}
 			Ok(match caller {
 				Some(session) => identity.with_caller(session),
