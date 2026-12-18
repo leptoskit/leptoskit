@@ -92,6 +92,13 @@ pub struct SdkPage {
 	pub has_more: bool,
 }
 
+/// The identity the live server received on a subscription.
+#[api]
+#[rpc::query]
+pub async fn sdk_viewer(cx: &rpc::QueryCx) -> rpc::Result<String> {
+	Ok(cx.identity().caller.clone().unwrap_or_default())
+}
+
 /// Every note that starts with `prefix`, in alphabetical order.
 #[api]
 #[rpc::query]
@@ -864,13 +871,35 @@ async fn cli_line(
 	serde_json::from_str(&line).unwrap_or_else(|error| panic!("`{line}` isn't JSON: {error}"))
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "builds the generated CLI against the registry; run with --run-ignored all"]
-async fn cli_watch_streams_ndjson() {
-	use std::io::BufRead;
-	use std::io::Write;
+fn cli_sign_in(dir: &Path, server: &str) -> PathBuf {
+	// What `login` would have kept: the token names the caller.
+	let config = dir.join("config");
+	std::fs::create_dir_all(config.join("sdk-live-cli")).unwrap();
+	let mut credentials = std::fs::OpenOptions::new();
+	credentials.write(true).create_new(true);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::OpenOptionsExt;
+		credentials.mode(0o600);
+	}
+	serde_json::to_writer(
+		credentials
+			.open(config.join("sdk-live-cli/credentials.json"))
+			.unwrap(),
+		&serde_json::json!({
+			"server_url": server,
+			"client_id": "sdk-live-cli",
+			"token_endpoint": format!("{server}/oauth/token"),
+			"access_token": "cli",
+			"scope": "notes",
+			"expires_at": u64::from(u32::MAX) * 4,
+		}),
+	)
+	.unwrap();
+	config
+}
 
-	let dir = scratch("cli");
+fn build_live_cli(dir: &Path) -> PathBuf {
 	// A command that needs a scope gives the CLI its sign-in, whose token
 	// the live connection carries too: the channel lets only callers join.
 	let mut spec = rpc::spec::collect(&SpecOptions::new("SdkLive", "0.1.0")).expect("the spec");
@@ -882,32 +911,33 @@ async fn cli_watch_streams_ndjson() {
 	}
 
 	spec.generate(&GenerateOptions::new(TargetLanguage::Cli, "sdk-live-cli"))
-		.write_to(dir.path(), Scaffold::Full)
+		.write_to(dir, Scaffold::Full)
 		.expect("write the CLI");
-	cargo_build(dir.path(), &[]);
-	let cli = rust_target().join("debug/sdk-live-cli");
+	cargo_build(dir, &[]);
+	rust_target().join("debug/sdk-live-cli")
+}
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "builds the generated CLI against the registry; run with --run-ignored all"]
+async fn cli_watch_streams_ndjson() {
+	use std::io::BufRead;
+	use std::io::Write;
+
+	let dir = scratch("cli");
+	let cli = build_live_cli(dir.path());
 	let harness = start().await;
-	// What `login` would have kept: the token names the caller.
-	let config = dir.path().join("config");
-	std::fs::create_dir_all(config.join("sdk-live-cli")).unwrap();
-	std::fs::write(
-		config.join("sdk-live-cli/credentials.json"),
-		serde_json::json!({
-			"server_url": harness.url,
-			"client_id": "sdk-live-cli",
-			"token_endpoint": format!("{}/oauth/token", harness.url),
-			"access_token": "cli",
-			"expires_at": u64::from(u32::MAX) * 4,
-		})
-		.to_string(),
-	)
-	.unwrap();
-	let spawn = |args: &[&str]| {
-		let mut child = Command::new(&cli)
+	let config = cli_sign_in(dir.path(), &harness.url);
+	let spawn = |args: &[&str], token: Option<&str>| {
+		let mut command = Command::new(&cli);
+		command.env_remove("SDK_LIVE_CLI_TOKEN");
+		if let Some(token) = token {
+			command.env("SDK_LIVE_CLI_TOKEN", token);
+		}
+		let mut child = command
 			.args(["--server-url", &harness.url])
 			.args(args)
 			.env("XDG_CONFIG_HOME", &config)
+			.env("SDK_LIVE_CLI_TOKEN_ORIGIN", &harness.url)
 			.stdin(std::process::Stdio::piped())
 			.stdout(std::process::Stdio::piped())
 			.spawn()
@@ -928,8 +958,23 @@ async fn cli_watch_streams_ndjson() {
 		(child, receiver)
 	};
 
+	// An automation token must neither reach an unscoped watch nor
+	// fall back to the saved account.
+	for (profile, token, expected) in [
+		("default", None, "cli"),
+		("guest", None, ""),
+		("default", Some("pat_automation"), ""),
+		("default", Some(""), ""),
+	] {
+		let (mut viewer, mut lines) =
+			spawn(&["sdk-viewer", "--watch", "--profile", profile], token);
+		assert_eq!(cli_line(&mut lines, "the viewer").await, expected);
+		viewer.kill().unwrap();
+		viewer.wait().unwrap();
+	}
+
 	// `--watch` prints the first value, then each change, one line each.
-	let (mut watch, mut values) = spawn(&["sdk-notes", "--prefix", "\"cli-\"", "--watch"]);
+	let (mut watch, mut values) = spawn(&["sdk-notes", "--prefix", "\"cli-\"", "--watch"], None);
 	assert_eq!(
 		cli_line(&mut values, "the first value").await,
 		serde_json::json!([])
@@ -952,15 +997,26 @@ async fn cli_watch_streams_ndjson() {
 	assert_eq!(value[0]["body"], "cli-one", "{value}");
 	assert_eq!(value.as_array().map(Vec::len), Some(1), "{value}");
 
-	// A channel's command prints presence and signals, and sends what it
-	// reads as signals.
-	let (mut join, mut events) = spawn(&[
+	let room = [
 		"sdk-room-join",
 		"--room",
 		"\"cli-room\"",
 		"--presence",
 		"{\"name\":\"Cli\"}",
-	]);
+	];
+	// This room accepts any bearer, so a join with automation configured
+	// must be refused before the CLI sees even its own presence.
+	let (mut denied, mut lines) = spawn(&room, Some("pat_automation"));
+	let first = tokio::time::timeout(std::time::Duration::from_secs(20), lines.recv()).await;
+	if !matches!(first, Ok(None)) {
+		let _ = denied.kill();
+	}
+	assert_eq!(denied.wait().unwrap().code(), Some(5));
+	assert_eq!(first.unwrap(), None);
+
+	// A channel's command prints presence and signals, and sends what it
+	// reads as signals.
+	let (mut join, mut events) = spawn(&room, None);
 	let key = "{\"room\":\"cli-room\"}";
 	ada.send(Message::text(
 		serde_json::json!({

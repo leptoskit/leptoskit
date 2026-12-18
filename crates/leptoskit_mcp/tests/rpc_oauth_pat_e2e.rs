@@ -74,9 +74,21 @@ leptoskit_db::packs!(leptoskit_auth, leptoskit_idp, leptoskit_mcp);
 
 /// List the signed-in person's notes.
 #[leptoskit_mcp::tool(title = "List notes")]
-#[api(tag = "notes", scope = NotesLevel::Read)]
+#[api(agent, group = "notes", verb = "list", tag = "notes", scope = NotesLevel::Read)]
 #[leptoskit_rpc::query]
 pub async fn list_mcp_notes(cx: &leptoskit_rpc::QueryCx) -> leptoskit_rpc::Result<Vec<String>> {
+	notes_for(cx).await
+}
+
+/// The browser reads the same rows using its session, without delegated scopes.
+#[api]
+#[leptoskit_rpc::query]
+pub async fn browser_notes(cx: &leptoskit_rpc::QueryCx) -> leptoskit_rpc::Result<Vec<String>> {
+	cx.require::<SignedIn>()?;
+	notes_for(cx).await
+}
+
+async fn notes_for(cx: &leptoskit_rpc::QueryCx) -> leptoskit_rpc::Result<Vec<String>> {
 	let rows = McpNote::query()
 		.all(cx.db())
 		.await
@@ -85,8 +97,8 @@ pub async fn list_mcp_notes(cx: &leptoskit_rpc::QueryCx) -> leptoskit_rpc::Resul
 }
 
 /// Add a note owned by the signed-in person.
-#[leptoskit_mcp::tool(title = "Add note", destructive = true)]
-#[api(tag = "notes", scope = NotesLevel::Write)]
+#[leptoskit_mcp::tool(title = "Add note")]
+#[api(agent, group = "notes", verb = "add", tag = "notes", scope = NotesLevel::Write)]
 #[leptoskit_rpc::mutation]
 pub async fn add_mcp_note(
 	cx: &leptoskit_rpc::MutationCx,
@@ -352,6 +364,60 @@ impl E2eApp {
 		assert_eq!(tok_resp.status(), StatusCode::OK);
 		let tokens: TokenResponse = serde_json::from_value(json_body(tok_resp).await).unwrap();
 		tokens.access_token
+	}
+
+	async fn pat(&self, cookie: &str, scope: &str) -> CreatedPersonalAccessToken {
+		let created = self
+			.router
+			.clone()
+			.oneshot(
+				Request::post("/mcp-tokens")
+					.header(header::COOKIE, cookie)
+					.header(header::CONTENT_TYPE, "application/json")
+					.header(header::ORIGIN, ORIGIN)
+					.body(Body::from(
+						json!({"name":"CLI","scopes":[scope]}).to_string(),
+					))
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(created.status(), StatusCode::CREATED);
+		serde_json::from_value(json_body(created).await).unwrap()
+	}
+
+	async fn revoke_pat(&self, cookie: &str, pat: &CreatedPersonalAccessToken) {
+		let revoked = self
+			.router
+			.clone()
+			.oneshot(
+				Request::delete(format!("/mcp-tokens/{}", pat.summary.id))
+					.header(header::COOKIE, cookie)
+					.header(header::ORIGIN, ORIGIN)
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(revoked.status(), StatusCode::NO_CONTENT);
+	}
+
+	async fn browser_notes(&self, cookie: &str) -> Value {
+		let response = self
+			.router
+			.clone()
+			.oneshot(
+				Request::post("/rpc/browser_notes")
+					.header(header::COOKIE, cookie)
+					.header(header::ORIGIN, ORIGIN)
+					.header(header::CONTENT_TYPE, "application/json")
+					.body(Body::from("{}"))
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::OK);
+		json_body(response).await
 	}
 
 	async fn mcp_call(&self, bearer: &str, payload: Value) -> (StatusCode, Value) {
@@ -664,23 +730,8 @@ async fn rpc_pat_checks_every_scope_and_never_falls_back_to_the_cookie() {
 	let app = E2eApp::new(McpExpose::Annotated, McpScopeVisibility::All).await;
 	let ada = app.sign_in("ada-rpc@example.com").await;
 	let bob = app.sign_in("bob-rpc@example.com").await;
-	let created = app
-		.router
-		.clone()
-		.oneshot(
-			Request::post("/mcp-tokens")
-				.header(header::COOKIE, &ada)
-				.header(header::CONTENT_TYPE, "application/json")
-				.header(header::ORIGIN, ORIGIN)
-				.body(Body::from(
-					json!({"name":"CLI","scopes":["notes:read"]}).to_string(),
-				))
-				.unwrap(),
-		)
-		.await
-		.unwrap();
-	assert_eq!(created.status(), StatusCode::CREATED);
-	let pat: CreatedPersonalAccessToken = serde_json::from_value(json_body(created).await).unwrap();
+	let pat = app.pat(&ada, "notes:read").await;
+	let writer = app.pat(&ada, "notes:write").await;
 
 	let rpc = |name: &str, token: Option<&str>, cookie: &str| {
 		let mut request = Request::post(format!("/rpc/{name}"))
@@ -700,7 +751,10 @@ async fn rpc_pat_checks_every_scope_and_never_falls_back_to_the_cookie() {
 			.oneshot(request.body(Body::from(body)).unwrap())
 	};
 	assert_eq!(
-		rpc("add_mcp_note", None, &ada).await.unwrap().status(),
+		rpc("add_mcp_note", Some(&writer.token), &bob)
+			.await
+			.unwrap()
+			.status(),
 		StatusCode::OK
 	);
 	assert_eq!(
@@ -725,19 +779,7 @@ async fn rpc_pat_checks_every_scope_and_never_falls_back_to_the_cookie() {
 			StatusCode::UNAUTHORIZED
 		);
 	}
-	let revoked = app
-		.router
-		.clone()
-		.oneshot(
-			Request::delete(format!("/mcp-tokens/{}", pat.summary.id))
-				.header(header::COOKIE, &ada)
-				.header(header::ORIGIN, ORIGIN)
-				.body(Body::empty())
-				.unwrap(),
-		)
-		.await
-		.unwrap();
-	assert_eq!(revoked.status(), StatusCode::NO_CONTENT);
+	app.revoke_pat(&ada, &pat).await;
 	assert_eq!(
 		rpc("list_mcp_notes", Some(&pat.token), &bob)
 			.await
@@ -745,6 +787,114 @@ async fn rpc_pat_checks_every_scope_and_never_falls_back_to_the_cookie() {
 			.status(),
 		StatusCode::UNAUTHORIZED
 	);
+}
+
+fn build_notes_cli(dir: &std::path::Path) -> std::path::PathBuf {
+	use std::path::PathBuf;
+
+	use leptoskit_rpc::spec::SpecOptions;
+	use leptoskit_rpc_codegen::GenerateOptions;
+	use leptoskit_rpc_codegen::Scaffold;
+	use leptoskit_rpc_codegen::TargetLanguage;
+
+	let spec = leptoskit_rpc::spec::collect(&SpecOptions::new("Notes", "0.1.0")).unwrap();
+	spec.generate_app_cli(&GenerateOptions::new(TargetLanguage::Cli, "notes-cli"))
+		.unwrap()
+		.write_to(dir, Scaffold::Full)
+		.unwrap();
+	let build = std::process::Command::new("cargo")
+		.args(["build", "--message-format=json-render-diagnostics"])
+		.current_dir(dir)
+		.output()
+		.unwrap();
+	assert!(
+		build.status.success(),
+		"{}",
+		String::from_utf8_lossy(&build.stderr)
+	);
+	String::from_utf8(build.stdout)
+		.unwrap()
+		.lines()
+		.filter_map(|line| serde_json::from_str::<Value>(line).ok())
+		.filter(|event| {
+			event["reason"] == "compiler-artifact" && event["target"]["name"] == "notes-cli"
+		})
+		.find_map(|event| event["executable"].as_str().map(PathBuf::from))
+		.expect("Cargo reported the notes-cli executable")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "builds and runs a generated CLI against the SQLite app"]
+async fn generated_cli_uses_scoped_pat_for_rpc() {
+	let dir = tempfile::tempdir().unwrap();
+	let binary = build_notes_cli(dir.path());
+	let app = E2eApp::new(McpExpose::Annotated, McpScopeVisibility::All).await;
+	let ada = app.sign_in("ada-cli@example.com").await;
+	let bob = app.sign_in("bob-cli@example.com").await;
+	let reader = app.pat(&ada, "notes:read").await;
+	let writer = app.pat(&ada, "notes:write").await;
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let origin = format!("http://{}", listener.local_addr().unwrap());
+	// Simulate an ambient session on every CLI request. Only the bearer
+	// may determine whose rows are visible, even after revocation.
+	let cookie = header::HeaderValue::from_str(&bob).unwrap();
+	let router = app.router.clone().layer(axum::middleware::map_request(
+		move |mut request: Request<Body>| {
+			request.headers_mut().insert(header::COOKIE, cookie.clone());
+			async move { request }
+		},
+	));
+	let server = tokio::spawn(async move {
+		axum::serve(listener, router).await.unwrap();
+	});
+
+	let run = |pat: &CreatedPersonalAccessToken, args: &[&str], exit: i32| {
+		let output = std::process::Command::new(&binary)
+			.args(["--server-url", &origin, "notes"])
+			.args(args)
+			.env("XDG_CONFIG_HOME", dir.path())
+			.env("NOTES_CLI_TOKEN", &pat.token)
+			.env("NOTES_CLI_TOKEN_ORIGIN", &origin)
+			.output()
+			.unwrap();
+		let stdout = String::from_utf8(output.stdout).unwrap();
+		let stderr = String::from_utf8(output.stderr).unwrap();
+		assert!(!stdout.contains(&pat.token) && !stderr.contains(&pat.token));
+		assert_eq!(output.status.code(), Some(exit), "{args:?} {stderr}");
+		if exit == 0 {
+			Ok(serde_json::from_str::<Value>(&stdout).unwrap())
+		} else {
+			assert!(stdout.is_empty());
+			Err(stderr)
+		}
+	};
+	assert_eq!(
+		run(&writer, &["add", "--title", "Ada only"], 0).unwrap(),
+		"Ada only"
+	);
+	assert!(
+		run(&reader, &["add", "--title", "refused"], 4)
+			.unwrap_err()
+			.contains("HTTP 403")
+	);
+	let notes = run(&reader, &["list"], 0).unwrap();
+	assert_eq!(notes, json!(["Ada only"]));
+	let (status, listed) = app
+		.mcp_call(
+			&reader.token,
+			json!({
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": {"name": "list_mcp_notes", "arguments": {}}
+			}),
+		)
+		.await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(listed["result"]["structuredContent"]["result"], notes);
+	assert_eq!(app.browser_notes(&ada).await, notes);
+	assert_eq!(app.browser_notes(&bob).await, json!([]));
+	app.revoke_pat(&ada, &reader).await;
+	assert!(run(&reader, &["list"], 3).unwrap_err().contains("HTTP 401"));
+	server.abort();
 }
 
 /// A service calling this route must never inherit the accompanying cookie.
