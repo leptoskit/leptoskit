@@ -18,6 +18,8 @@ use super::MutationCx;
 use super::OperationContext;
 use super::QueryCx;
 use super::ReadSink;
+use super::approval::Attempt as ApprovalAttempt;
+use super::identity::AgentAccess;
 use super::receipts::ReceiptKey;
 use super::receipts::ReceiptOwner;
 use crate::Error;
@@ -61,8 +63,20 @@ pub(super) fn authorize_agent(
 	service: Option<&str>,
 	name: &str,
 	identity: &Identity,
-	arguments: Option<&WireArgs>,
 ) -> crate::Result<()> {
+	if required_confirmation(service, name, identity)?.is_some() {
+		return Err(super::approval::denied());
+	}
+	Ok(())
+}
+
+/// An app session can use ordinary operations. A sensitive operation always
+/// requires verified scopes and a separate, transport-specific confirmation.
+pub(super) fn required_confirmation(
+	service: Option<&str>,
+	name: &str,
+	identity: &Identity,
+) -> crate::Result<Option<crate::spec::AgentOperation<&'static str>>> {
 	static AGENTS: LazyLock<AgentRegistry> = LazyLock::new(|| {
 		inventory::iter::<crate::spec::ApiFnDescriptor>()
 			.filter(|descriptor| descriptor.agent.is_some())
@@ -70,26 +84,20 @@ pub(super) fn authorize_agent(
 			.collect()
 	});
 	let Some(descriptor) = AGENTS.get(&(service, name)) else {
-		return Ok(());
+		return Ok(None);
 	};
+	let confirmation = descriptor.agent.filter(|agent| {
+		agent.confirm.is_some() || agent.effect == crate::spec::AgentEffect::Destructive
+	});
+	if confirmation.is_none()
+		&& matches!(identity.context.get::<AgentAccess>(), Some(AgentAccess::Session(account)) if !account.is_empty())
+	{
+		return Ok(None);
+	}
 	if !identity.has_agent_scopes(descriptor.scopes) {
 		return Err(Error::forbidden("missing required operation scopes"));
 	}
-	if let Some(agent) = descriptor.agent
-		&& (agent.confirm.is_some() || agent.effect == crate::spec::AgentEffect::Destructive)
-		&& !identity
-			.context
-			.get::<McpConfirmation>()
-			.is_some_and(|confirmed| {
-				agent.mcp
-					&& confirmed.name == name
-					&& matches!(arguments, Some(WireArgs::Json(args)) if args == &confirmed.arguments)
-			}) {
-		return Err(Error::forbidden(
-			"operation requires verified MCP confirmation",
-		));
-	}
-	Ok(())
+	Ok(confirmation)
 }
 
 /// Decodes JSON or LKW wire arguments of `O`, runs it, and encodes the response
@@ -101,12 +109,7 @@ where
 	<O as Operation>::Output: Serialize + DeserializeOwned,
 {
 	Box::pin(async move {
-		authorize_agent(
-			O::SERVICE,
-			O::NAME,
-			&invocation.identity,
-			Some(&invocation.arguments),
-		)?;
+		let confirmation = required_confirmation(O::SERVICE, O::NAME, &invocation.identity)?;
 		let op: O = match &invocation.arguments {
 			WireArgs::Json(value) => serde_json::from_value(value.clone()).map_err(|error| {
 				Error::invalid(format!("the arguments of `{}` don't fit: {error}", O::NAME))
@@ -126,6 +129,24 @@ where
 				})?
 			}
 		};
+		if let Some(agent) = confirmation {
+			let context = &invocation.identity.context;
+			let WireArgs::Json(args) = &invocation.arguments else {
+				return Err(super::approval::denied());
+			};
+			if let Some(confirmed) = context.get::<McpConfirmation>() {
+				if !agent.mcp || confirmed.name != O::NAME || &confirmed.arguments != args {
+					return Err(super::approval::denied());
+				}
+			} else if agent.cli
+				&& let Some(prompt) = agent.confirm
+				&& let Some(attempt) = context.get::<ApprovalAttempt>()
+			{
+				attempt.verify(&invocation.identity, prompt, args, &op)?;
+			} else {
+				return Err(super::approval::denied());
+			}
+		}
 		let output = O::Context::dispatch_recording(
 			&invocation.db,
 			invocation.identity,
@@ -167,7 +188,7 @@ pub trait Target<C> {
 impl<C: OperationContext> Target<C> for Db {
 	async fn invoke<O: Operation<Context = C>>(&self, op: O) -> crate::Result<O::Output> {
 		let identity = Identity::of(self);
-		authorize_agent(O::SERVICE, O::NAME, &identity, None)?;
+		authorize_agent(O::SERVICE, O::NAME, &identity)?;
 		C::dispatch(self, identity, None, op).await
 	}
 }
@@ -176,7 +197,7 @@ impl<C: OperationContext> Target<C> for Db {
 /// join the caller's read set.
 impl Target<QueryCx> for QueryCx {
 	async fn invoke<O: Operation<Context = QueryCx>>(&self, op: O) -> crate::Result<O::Output> {
-		authorize_agent(O::SERVICE, O::NAME, self.identity(), None)?;
+		authorize_agent(O::SERVICE, O::NAME, self.identity())?;
 		op.run(self).await
 	}
 }
@@ -185,7 +206,7 @@ impl Target<QueryCx> for QueryCx {
 /// with it, or not at all.
 impl Target<MutationCx> for MutationCx {
 	async fn invoke<O: Operation<Context = MutationCx>>(&self, op: O) -> crate::Result<O::Output> {
-		authorize_agent(O::SERVICE, O::NAME, self.identity(), None)?;
+		authorize_agent(O::SERVICE, O::NAME, self.identity())?;
 		op.run(self).await
 	}
 }
@@ -225,7 +246,7 @@ pub async fn call_as<O: Operation>(
 	request_id: Option<&str>,
 	op: O,
 ) -> crate::Result<O::Output> {
-	authorize_agent(O::SERVICE, O::NAME, &identity, None)?;
+	authorize_agent(O::SERVICE, O::NAME, &identity)?;
 	let db = db.with_context(identity.context.clone());
 	O::Context::dispatch(&db, identity, request_id, op).await
 }

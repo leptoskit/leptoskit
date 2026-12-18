@@ -61,6 +61,32 @@ use schemars::Schema;
 use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
 
+/// Renders scalar `{field}` placeholders for a browser or MCP prompt.
+/// Only the template may introduce placeholders, never a substituted argument.
+#[must_use]
+pub fn render_confirm_template(template: &str, arguments: &serde_json::Value) -> String {
+	use serde_json::Value;
+
+	let mut rendered = String::new();
+	for part in template.split_inclusive('}') {
+		let Some((prefix, field)) = part.strip_suffix('}').and_then(|s| s.rsplit_once('{')) else {
+			rendered.push_str(part);
+			continue;
+		};
+		let replacement = match arguments.get(field) {
+			Some(Value::String(value)) => value.clone(),
+			Some(value @ (Value::Number(_) | Value::Bool(_))) => value.to_string(),
+			_ => {
+				rendered.push_str(part);
+				continue;
+			}
+		};
+		rendered.push_str(prefix);
+		rendered.push_str(&replacement);
+	}
+	rendered
+}
+
 /// One `#[api]` function, as the macro registers it.
 ///
 /// Every field is a compile-time constant or a function pointer so the

@@ -90,7 +90,7 @@ impl ActionCx {
 	///
 	/// What the query fails with.
 	pub async fn query<Q: Operation<Context = QueryCx>>(&self, op: Q) -> Result<Q::Output> {
-		super::run::authorize_agent(Q::SERVICE, Q::NAME, &self.identity, None)?;
+		super::run::authorize_agent(Q::SERVICE, Q::NAME, &self.identity)?;
 		QueryCx::dispatch(&self.db, self.identity.clone(), None, op).await
 	}
 
@@ -101,7 +101,7 @@ impl ActionCx {
 	///
 	/// What the mutation fails with.
 	pub async fn mutate<M: Operation<Context = MutationCx>>(&self, op: M) -> Result<M::Output> {
-		super::run::authorize_agent(M::SERVICE, M::NAME, &self.identity, None)?;
+		super::run::authorize_agent(M::SERVICE, M::NAME, &self.identity)?;
 		super::run::mutate(&self.db, self.identity.clone(), None, op).await
 	}
 

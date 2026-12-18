@@ -217,8 +217,39 @@ pub async fn list_notes(cx: &rpc::QueryCx) -> rpc::Result<Vec<String>> {
 Use `spec.app_cli_operations()?` on the exported Rust `ApiSpec` to select commands. Each entry pairs the original `function` with its `agent` metadata. Without a group the command is at the root, and the default verb is the RPC name in kebab case. The selector rejects conflicting names and unsupported routes. Existing specs select no commands. The general-purpose `lk rpc generate --target cli` keeps its existing selection rules.
 
 - Set `cli = false` or `mcp = false` in `#[api]` to exclude a surface. An MCP exclusion also applies under `expose = "public"`. Use `#[leptoskit_mcp::tool(name = "search_notes")]` above the annotation to override the MCP name.
-- Declare at least one `scope` and repeat it to require all of them. Every call to a shared operation needs verified grants, including calls from your own app. The RPC auth adapter uses the delegated credential's scopes. If you implement `Identify`, pass only verified grants to `Identity::with_agent_scopes`. A session ID alone grants nothing. Keep row-level policies and application checks in place.
-- Queries are reads. Mutations and actions are writes. For a destructive write use `#[rpc::api(agent, scope = "notes:write", destructive, confirm = "Delete note {id}?")]`. A `confirm` prompt makes a write MCP-only. The server requires a verified confirmation for the same caller, tool and arguments. Older MCP protocols and direct RPC calls are refused. A local command flag cannot approve a write.
+- Declare at least one `scope` and repeat it to require all of them. The app's own signed-in web and native sessions can keep calling ordinary operations. RPC guards and row-level policies still apply. Delegated credentials and MCP callers need every scope. Anonymous requests and caller IDs alone grant no access.
+- Queries are reads. Mutations and actions are writes. Add `confirm` to require a separate approval for a write. A `destructive` write always needs a prompt. MCP checks the caller, tool and arguments and refuses older clients that cannot confirm. Confirmed writes stay out of the app CLI unless you set `cli = true`.
+
+#### Approve an exact CLI write in the browser
+
+To let someone delete a note from their terminal, enable browser approvals on the RPC server and opt in on the operation. This example uses a web session for review and an OAuth token issued for the app's API for the command.
+
+```rust
+/// Delete a note the caller owns.
+#[rpc::api(agent, cli = true, scope = "notes:write", destructive, confirm = "Delete this note?")]
+#[rpc::mutation]
+pub async fn delete_note(cx: &rpc::MutationCx, id: u32) -> rpc::Result<()> {
+	delete_owned_note(cx, id).await
+}
+
+let rpc = rpc::server::Server::new(db).identify(auth.clone()).cli_approvals();
+let app = axum::Router::new()
+	.merge(rpc.router())
+	.merge(auth.router())
+	.merge(idp.router())
+	.layer(auth.layer())
+	.layer(idp.layer());
+```
+
+1. Send a JSON `POST /rpc/delete_note` with `{"id":42}`, `Content-Type: application/json` and the bearer token. The server checks the caller, guards, scopes and argument types. It returns HTTP `428` with `{"code":"approval_required","approval_id":"…","approval_path":"/rpc/-/approvals/…","expires_in":300}`. The write has not run.
+2. Open the returned path on the app's own origin in a browser signed in to the same account. Keep the bearer token in the terminal. Review the client, operation and exact arguments, then choose **Approve once**. Opening the page alone does nothing.
+3. Repeat the original JSON request with the same grant and `LeptosKit-Approval: <approval_id>`. The server rechecks access and consumes the approval before executing. A changed request, an unapproved or expired ID, or a second use returns `403`. Start a fresh request if you need a new approval.
+
+The review page requires a first-party session. The command needs a stable, account-backed grant. A machine token, a command flag or a session alone cannot approve and execute the write. Without `.cli_approvals()`, confirmed CLI writes are refused. MCP keeps its own confirmation flow.
+
+The review path follows your configured RPC prefix. Approvals last five minutes from the initial request and live in memory on one server. Route all three steps to that instance. Restarting it clears pending approvals. Each server holds up to 1,024 requests and accepts up to 16 KiB of serialized arguments per review.
+
+For a custom `Identify`, use `Identity::with_app_session` only after verifying a live first-party session. Use `with_agent_grant` for verified user grants or `with_agent_scopes` for scoped credentials without review support. Set `with_caller` to the verified session or grant identifier. Never copy identity or scope claims from unverified headers.
 
 ### Bridge existing `#[api]` / `#[rpc::*]` operations
 
