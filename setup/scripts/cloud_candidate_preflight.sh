@@ -88,14 +88,19 @@ esac
 if [ "$rollback" = "1" ]; then
 	[[ "$expected_live_revision" =~ ^[0-9a-f]{40}$ ]] ||
 		fail "EXPECTED_LIVE_REVISION must be a full lowercase 40-hex commit SHA when ROLLBACK=1"
+
 	[ "$expected_live_revision" != "$candidate_sha" ] ||
 		fail "rollback target CANDIDATE_SHA must differ from EXPECTED_LIVE_REVISION"
+
 	[ -n "$rollback_reason" ] ||
 		fail "ROLLBACK_REASON is required when ROLLBACK=1"
+
 	[[ "$rollback_reason" != *$'\n'* && "$rollback_reason" != *$'\r'* && ! "$rollback_reason" =~ [[:cntrl:]] ]] ||
 		fail "ROLLBACK_REASON must be a single line without control characters"
+
 	[ "${#rollback_reason}" -le 200 ] ||
 		fail "ROLLBACK_REASON must be 200 characters or fewer"
+
 	[[ "$rollback_reason" =~ [^[:space:]] ]] ||
 		fail "ROLLBACK_REASON must not be blank"
 else
@@ -107,9 +112,11 @@ fi
 
 # Operator digest pins are optional, but must be all-or-nothing when supplied.
 has_any_pin=no
+
 for pin_val in "$pin_control" "$pin_worker" "$pin_builder" "$pin_notifications"; do
 	[ -z "$pin_val" ] || has_any_pin=yes
 done
+
 if [ "$has_any_pin" = "yes" ]; then
 	for pin_name in CONTROL_DIGEST WORKER_DIGEST BUILDER_DIGEST NOTIFICATIONS_DIGEST; do
 		val="${!pin_name:-}"
@@ -158,8 +165,11 @@ resolve_candidate_metadata() {
 
 deploy_tag="cloud-${candidate_sha:0:12}"
 
+# Because stale candidates must never jump ahead of the newest public stable
+# release, enforce forward-only ordering; rollback mode keeps cloud-<sha>
+# unless the target exactly matches a verified stable release tag.
 check_release_order() {
-	local releases_raw latest_tag latest_sha tag_commit release_json
+	local releases_raw latest_tag latest_sha tag_commit release_json tag_ref
 	releases_raw="$("$gh_cmd" api --paginate "repos/${repo}/releases?per_page=100" 2>"$work/releases.err")" ||
 		fail "cannot read public GitHub releases: $(tr '\n' ' ' <"$work/releases.err")"
 
@@ -185,7 +195,8 @@ check_release_order() {
 		# stable release, preserve its canonical semver tag on cluster metadata.
 		deploy_tag="cloud-${candidate_sha:0:12}"
 		if [[ "$release_record_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-			if tag_commit="$("$git_cmd" rev-parse --verify --quiet "refs/tags/${release_record_tag}^{commit}" 2>/dev/null)" &&
+			tag_ref="refs/tags/${release_record_tag}^{commit}"
+			if tag_commit="$("$git_cmd" rev-parse --verify --quiet "$tag_ref" 2>/dev/null)" &&
 				[ "$tag_commit" = "$candidate_sha" ]; then
 				if release_json="$("$gh_cmd" api "repos/${repo}/releases/tags/${release_record_tag}" 2>/dev/null)" &&
 					jq -e --arg tag "$release_record_tag" '
@@ -200,8 +211,10 @@ check_release_order() {
 
 ci_run_id=""
 check_ci() {
-	local ci_runs
-	ci_runs="$("$gh_cmd" api "repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${candidate_sha}&status=completed&per_page=20" 2>"$work/ci.err")" ||
+	local ci_runs ci_runs_url
+	ci_runs_url="repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${candidate_sha}"
+	ci_runs_url+="&status=completed&per_page=20"
+	ci_runs="$("$gh_cmd" api "$ci_runs_url" 2>"$work/ci.err")" ||
 		fail "cannot query ci.yml runs for ${candidate_sha}: $(tr '\n' ' ' <"$work/ci.err")"
 	ci_run_id="$(jq -r \
 		--arg repo "$trusted_repo" \
