@@ -322,6 +322,25 @@ impl ApiSpec {
 		crate::diagnostics::diagnose(self, options)
 	}
 
+	/// Generate a standalone CLI for explicitly published app operations.
+	/// Uses the CLI target regardless of the language in `options`. Legacy
+	/// RPC clients use [`Self::generate`] and retain their flat command names.
+	///
+	/// # Errors
+	///
+	/// Returns the shared operation validation error for unsafe or ambiguous commands.
+	pub fn generate_app_cli(&self, options: &GenerateOptions) -> Result<Generated, CodegenError> {
+		let selected = self.app_cli_operations()?;
+		let ids: std::collections::BTreeSet<_> =
+			selected.iter().map(|op| &op.function.name).collect();
+		let spec = self
+			.published(false, &options.exclude)
+			.filtered_by(|f| ids.contains(&f.name), |_| false);
+		let mut options = options.clone();
+		options.language = TargetLanguage::Cli;
+		Ok(crate::cli::generate(&Context::new(&spec, &options), true))
+	}
+
 	/// Generates `options.language`.
 	///
 	/// Internal functions and channels (unless included) and
@@ -339,7 +358,7 @@ impl ApiSpec {
 			TargetLanguage::Go => crate::go::generate(&context),
 			TargetLanguage::Rust => crate::rust::generate(&context),
 			TargetLanguage::Dart => crate::dart::generate(&context),
-			TargetLanguage::Cli => crate::cli::generate(&context),
+			TargetLanguage::Cli => crate::cli::generate(&context, false),
 			TargetLanguage::OpenApi => {
 				let document = spec.to_openapi();
 				let json = serde_json::to_string_pretty(&document)

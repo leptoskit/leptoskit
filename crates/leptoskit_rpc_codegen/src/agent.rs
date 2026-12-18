@@ -144,6 +144,12 @@ impl ApiSpec {
 					"expected lowercase kebab-case command names other than help",
 				));
 			}
+			let root = group.unwrap_or(verb);
+			if matches!(root, "snapshot" | "discover" | "describe" | "completions") {
+				return Err(error(&format!(
+					"`{root}` is reserved for an offline app command"
+				)));
+			}
 			let conflict = if let Some(group) = group {
 				groups.insert(group);
 				roots.contains(group)
