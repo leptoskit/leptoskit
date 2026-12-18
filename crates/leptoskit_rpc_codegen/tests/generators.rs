@@ -1442,3 +1442,6 @@ fn a_signing_in_cli_compiles() {
 
 #[path = "support/cli_commands.rs"]
 mod cli_commands;
+
+#[path = "support/cli_approval.rs"]
+mod cli_approval;
