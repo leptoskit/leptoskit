@@ -979,7 +979,7 @@ fn client_module(
 		} else {
 			""
 		},
-		runtime = rust_runtime(context.options.wire, context.options.default_wire),
+		runtime = rust_runtime(context),
 		server_url = rust_string(
 			context
 				.server_url
@@ -1240,17 +1240,28 @@ fn live_readme(context: &Context<'_>) -> String {
 	)
 }
 
-fn rust_runtime(wire: bool, default_wire: bool) -> String {
-	if wire {
-		let client = if default_wire {
+fn rust_runtime(context: &Context<'_>) -> String {
+	let auth_errors = if context.options.language == crate::generate::TargetLanguage::Cli
+		&& context
+			.functions()
+			.any(|function| !function.scopes.is_empty())
+	{
+		CLI_AUTH_ERRORS
+	} else {
+		""
+	};
+	if context.options.wire {
+		let client = if context.options.default_wire {
 			RUNTIME_WIRE_CLIENT
 				.replace("transport: Transport::Json,", "transport: Transport::Wire,")
 		} else {
 			RUNTIME_WIRE_CLIENT.to_owned()
 		};
-		format!("{RUNTIME_ERRORS}{client}{RUNTIME_CLASSIFY}")
+		format!("{RUNTIME_ERRORS}{client}{CLASSIFY_START}{auth_errors}{RUNTIME_CLASSIFY}")
 	} else {
-		format!("{RUNTIME_ERRORS}{RUNTIME_JSON_CLIENT}{RUNTIME_CLASSIFY}")
+		format!(
+			"{RUNTIME_ERRORS}{RUNTIME_JSON_CLIENT}{CLASSIFY_START}{auth_errors}{RUNTIME_CLASSIFY}"
+		)
 	}
 }
 
@@ -1792,10 +1803,26 @@ impl Client {
 }
 "#;
 
-const RUNTIME_CLASSIFY: &str = r#"
+const CLASSIFY_START: &str = r"
 /// Parses the server's `Kind|message` error text.
 fn classify(status: u16, body: &str) -> Error {
-	if let Some(("Refused", refusal)) = body.split_once('|') {
+";
+
+// The authentication layers can return an empty body. Never echo credentials
+// from a gateway's rejection, and provide an actionable error in scripts.
+const CLI_AUTH_ERRORS: &str = r#"	if matches!(status, 401 | 403) {
+		let message = if status == 401 {
+			"HTTP 401: credential rejected; sign in again or replace the automation token"
+		} else {
+			"HTTP 403: access denied; check the command's required scopes and account permissions"
+		};
+		return Error::Refused {
+			status, code: "access_denied".to_owned(), message: message.to_owned(), retry_after: None,
+		};
+	}
+"#;
+
+const RUNTIME_CLASSIFY: &str = r#"	if let Some(("Refused", refusal)) = body.split_once('|') {
 		let refusal = serde_json::from_str::<serde_json::Value>(refusal).unwrap_or_default();
 		if let Some(code) = refusal["code"].as_str() {
 			return Error::Refused {

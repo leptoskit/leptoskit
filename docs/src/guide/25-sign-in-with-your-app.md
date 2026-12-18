@@ -333,18 +333,46 @@ The code reads in any case, with or without its dash. Guessing someone else's is
 
 **A recent sign-in from a CLI.** A CLI about to do something dangerous can send `max_age` to `/oauth/device_authorization`, in seconds, as an app does to `/oauth/authorize`. If the person last proved who they are longer ago than that, approving answers `step_up_required` when they have a passkey or an authenticator app, and `reauthenticate` when they don't; the drop-in `DeviceCode` asks them to confirm it's them, or to sign in again, and then approves. A step-up counts as much as a sign-in, and any proof given after the CLI asked counts, however long it took, so `max_age=0` asks for a new one every time. The tokens' `auth_time` is that proof, for the server to check. Your own page can do the same with `ConfirmItsYou`, the dialog the drop-ins use: give it the refusal and the answer to send again.
 
-**Your own app's CLI.** If you [publish your RPC](13-sharing-the-rpc.md) and generate a command line with `leptoskit rpc generate --target cli`, and any of your functions needs a scope, the generated CLI gets `login` and `logout` commands built on this flow:
+**Your own app's CLI.** To let someone list their notes from a terminal, [publish your RPC](13-sharing-the-rpc.md) with a `notes:read` scope and generate a CLI with `leptoskit rpc generate --target cli`. With the app's device approval page and open dynamic registration enabled, they can sign in without looking up a client ID.
 
 ```console
-$ leptoskit auth idp client add "notes-cli" --public --grant device --scopes notes:read,notes:write
-$ export NOTES_CLI_CLIENT_ID=3Jk2…
 $ notes-cli login
 To sign in, open https://notes.example/device and enter the code WDJB-MJHT
 Signed in to https://notes.example.
 $ notes-cli list-my-notes
+$ notes-cli permissions
+$ notes-cli login --scope notes:write
+$ notes-cli --profile work login --scope notes:read --scope openid
+$ notes-cli --profile work whoami
 ```
 
-The CLI keeps its tokens in your config directory (`~/.config/notes-cli/credentials.json`, or under `%APPDATA%` on Windows), readable only by you, renews the access token as it runs out, and sends it with every command. Two commands renewing at once take turns, since a refresh token works once. `logout` revokes the tokens and deletes the file.
+Sign-in commands appear when at least one published function declares scopes. If a function already uses a command name such as `login`, use `auth-login` as shown in `--help`. The first plain login asks for the scoped query with the fewest required scopes. Without a scoped query it picks the smallest set required by one command. Ties follow the order in the spec. To choose the first grant yourself, pass `--scope` once per permission. Later logins add to this profile's grant. Use `logout` first to start over with less access.
+
+Enable `dynamic_registration = true` under `[auth.idp]` to allow registration. This opens registration to other apps too. The CLI registers a public client for the requested scopes and may register a new one when you add scopes. If registration is off or requires an initial access token, register a public client once and supply its ID with `login --client-id` or `NOTES_CLI_CLIENT_ID`.
+
+```sh
+lk auth idp client add "notes-cli" --public --grant device --scopes notes:read,notes:write,openid
+```
+
+The CLI renews saved tokens as needed. It stores them in plain text under the user's config directory, for example `~/.config/notes-cli/credentials.json` for the default profile. On Unix it uses directory mode 700 and file mode 600. On Windows, keep the inherited permissions on the config directory private to the user. Use a separate `--profile` for each account or server. Credentials and sign-in endpoints must share the selected HTTPS origin. Local development also works over HTTP on loopback. `logout` attempts revocation before deleting the local credentials.
+
+`status` reports local metadata. `permissions` lists command requirements and any known granted scopes. Neither verifies that a saved grant is still active. For device sign-ins, `whoami` fetches the subject from the app's UserInfo endpoint and needs `openid`. The CLI never starts browser approval while running an RPC. `login --non-interactive` fails before starting device approval.
+
+**Automation.** Inject `NOTES_CLI_TOKEN` through your job's secret store. It takes precedence over saved credentials. The CLI sends it only to the generated origin unless you explicitly set `NOTES_CLI_TOKEN_ORIGIN` to the origin selected by `--server-url`. Use a personal access token (PAT) or an app API access token obtained separately through delegation or client credentials. Keep client secrets out of the binary. The CLI never saves, renews or revokes environment tokens. It reports their source and leaves the identity and scopes unknown. Your server verifies each call.
+
+For delegated and service tokens, mount the app's IdP layer outside its auth layer. For PATs, enable the `sqlite` or `postgres` feature of `leptoskit_mcp`, install its database pack and add the following middleware to the HTTP RPC router. Use the same PAT service you use to issue tokens, including any custom prefix. Here `rpc` uses `.identify(auth.clone())`.
+
+```rust,ignore
+let routes = rpc.router()
+    .layer(auth.layer())
+    .layer(axum::middleware::from_fn_with_state(
+        pats.clone(),
+        leptoskit_mcp::pat::authorize_rpc,
+    ))
+    .layer(idp.layer());
+```
+
+Apply this middleware only to RPC routes. With no Authorization header, ordinary session authentication still works. A bearer must verify and carry every scope on the exact registered HTTP method and path. Unscoped routes, unregistered aliases and custom mounts that differ from the scope registry refuse bearers. Service tokens carry no signed-in user. Account policies still apply to user tokens. A token for another resource such as `/mcp` does not authorize the app API. This setup covers one-shot HTTP commands. Live watches and channels need separate server support.
 
 ## Protect an MCP server
 

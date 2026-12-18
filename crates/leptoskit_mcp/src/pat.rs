@@ -330,3 +330,54 @@ fn summarize(row: &PersonalAccessToken) -> PersonalAccessTokenSummary {
 fn format_ts(ts: Timestamp) -> String {
 	ts.to_rfc3339()
 }
+
+/// Opts the app's HTTP RPC router into scoped Personal Access Tokens.
+///
+/// Install with `axum::middleware::from_fn_with_state(pats, pat::authorize_rpc)`
+/// outside `auth.layer()` and inside `idp.layer()` (if present). Mount on
+/// RPC routes only. The outer `IdP` handles OAuth and service access tokens.
+/// Without an Authorization header, normal cookie authentication still works.
+/// Every other bearer must verify here, even alongside a valid session.
+pub async fn authorize_rpc(
+	axum::extract::State(pats): axum::extract::State<PatService>,
+	mut request: axum::extract::Request,
+	next: axum::middleware::Next,
+) -> axum::response::Response {
+	use axum::response::IntoResponse;
+	use http::StatusCode;
+	use http::header::AUTHORIZATION;
+
+	let headers = request.headers();
+	if !headers.contains_key(AUTHORIZATION) {
+		return next.run(request).await;
+	}
+	if headers.get_all(AUTHORIZATION).iter().count() != 1 {
+		return StatusCode::UNAUTHORIZED.into_response();
+	}
+
+	let delegation = if let Some(verified) = request.extensions().get::<Delegation>() {
+		verified.clone()
+	} else {
+		let Some(token) = crate::auth::extract_bearer(headers) else {
+			return StatusCode::UNAUTHORIZED.into_response();
+		};
+		match pats.verify(token).await {
+			Ok(Some(pat)) => pat.to_delegation(),
+			Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
+			Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+		}
+	};
+
+	let required =
+		leptoskit_rpc::spec::scopes_for(request.method(), request.uri().path()).unwrap_or_default();
+	if required.is_empty()
+		|| !required
+			.iter()
+			.all(|scope| delegation.scopes.iter().any(|held| held == scope))
+	{
+		return StatusCode::FORBIDDEN.into_response();
+	}
+
+	request.extensions_mut().insert(delegation);
+	next.run(request).await
+}
