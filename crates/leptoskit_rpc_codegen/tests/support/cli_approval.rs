@@ -30,6 +30,7 @@ fn generate(origin: &str, wire: bool) -> Generated {
 			} else {
 				ApiKind::Mutation
 			};
+
 			f.path = format!("{}/{name}", spec.rpc_path);
 			f.docs = format!("Run {name}.");
 			f.scopes = vec!["notes:write".to_owned()];
@@ -76,12 +77,14 @@ fn approval_is_local_to_confirmed_commands() {
 		syn::parse_file(source("src/api/mod.rs")).unwrap();
 		syn::parse_file(source("src/approval.rs")).unwrap();
 		assert_eq!(main.matches("approval::run(").count(), 2);
+
 		assert_eq!(
 			main.matches("api.with_transport(api::Transport::Json)")
 				.count(),
 			if wire { 2 } else { 0 }
 		);
 		assert!(!main.contains("verified MCP approval"));
+
 		for doc in ["SKILL.md", "README.md"] {
 			assert!(source(doc).contains("--approval <approval_id>"));
 			assert!(source(doc).contains("Never approve"));
@@ -103,6 +106,7 @@ impl Rpc {
 			.spawn()
 			.unwrap();
 		let deadline = Instant::now() + Duration::from_secs(10);
+
 		let mut stream = loop {
 			match self.listener.accept() {
 				Ok((socket, _)) => break socket,
@@ -113,14 +117,17 @@ impl Rpc {
 					);
 					std::thread::sleep(Duration::from_millis(10));
 				}
+
 				Err(error) => panic!("{error}"),
 			}
 		};
+
 		stream.set_nonblocking(false).unwrap();
 		stream
 			.set_read_timeout(Some(Duration::from_secs(5)))
 			.unwrap();
 		let mut reader = BufReader::new(&stream);
+
 		let mut line = String::new();
 		reader.read_line(&mut line).unwrap();
 		let name = if args.contains(&"save") {
@@ -128,16 +135,21 @@ impl Rpc {
 		} else {
 			"publish"
 		};
+
 		assert_eq!(line, format!("POST /custom/rpc/{name} HTTP/1.1\r\n"));
 		let mut headers = BTreeMap::new();
+
 		for line in reader.by_ref().lines() {
 			let line = line.unwrap();
+
 			if line.is_empty() {
 				break;
 			}
+
 			let (key, value) = line.split_once(':').unwrap();
 			headers.insert(key.to_ascii_lowercase(), value.trim().to_owned());
 		}
+
 		assert_eq!(headers["authorization"], format!("Bearer {TOKEN}"));
 		assert_eq!(headers["content-type"], "application/json");
 		assert_eq!(headers["accept"], "application/json");
@@ -159,11 +171,13 @@ impl Rpc {
 		.unwrap();
 		drop(stream);
 		let output = child.wait_with_output().unwrap();
+
 		for text in [&output.stdout, &output.stderr] {
 			for hidden in [SECRET, TOKEN, KEY, "evil.invalid"] {
 				assert!(!String::from_utf8_lossy(text).contains(hidden));
 			}
 		}
+
 		assert!(
 			self.listener.accept().is_err(),
 			"unexpected follow-up request"
@@ -212,6 +226,7 @@ fn generated_cli_requires_explicit_approval() {
 		listener,
 		binary: dir.path().join("target/debug/notes-cli"),
 	};
+
 	for args in [vec!["discover"], vec!["describe", "notes", "publish"]] {
 		let out = rpc.command_for(&args).output().unwrap();
 		assert!(out.status.success());
@@ -221,10 +236,12 @@ fn generated_cli_requires_explicit_approval() {
 		} else {
 			&data["operation"]
 		};
+
 		assert_eq!(op["approval"]["resume_flag"], "--approval");
 		assert_eq!(op["flags"]["approval"], "--approval2");
 		assert!(op["warning"].as_str().unwrap().contains("browser approval"));
 	}
+
 	let mut args = vec![
 		"--json",
 		"notes",
@@ -298,6 +315,7 @@ fn reject_invalid_challenges(rpc: &Rpc, args: &[&str], challenge: &Value, path: 
 	let mut bad_id = challenge.clone();
 	bad_id["approval_id"] = json!(ID.to_uppercase());
 	bad_id["approval_path"] = json!(format!("/custom/rpc/-/approvals/{}", ID.to_uppercase()));
+
 	for bad in [json!("not a challenge"), bad_id] {
 		assert_eq!(
 			failure(&rpc.call(args, 428, &bad, false), 5)["code"],

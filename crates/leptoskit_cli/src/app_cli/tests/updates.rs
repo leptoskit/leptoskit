@@ -102,6 +102,7 @@ fn local_releases_verify_with_or_without_a_pin() {
 			Ok(b"program".to_vec())
 		})
 		.unwrap();
+
 		let file = root
 			.path()
 			.join("releases/notes-v1.2.3")
@@ -132,8 +133,10 @@ fn release(case: &str, key: &Ed25519KeyPair) -> (Vec<u8>, Vec<u8>, String) {
 		.unwrap(),
 		artifacts: vec![],
 	};
+
 	let (mut artifact, mut archive) = release::package(&manifest, target, b"test program").unwrap();
 	let file = artifact.file.clone();
+
 	match case {
 		"target" => artifact.target = "other".into(),
 		"file" => artifact.file = "../other".into(),
@@ -147,6 +150,7 @@ fn release(case: &str, key: &Ed25519KeyPair) -> (Vec<u8>, Vec<u8>, String) {
 		"short" => archive.truncate(1),
 		_ => {}
 	}
+
 	manifest.artifacts.push(artifact);
 	let mut signed = if case == "key" {
 		manifest.sign(&Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap())
@@ -154,9 +158,11 @@ fn release(case: &str, key: &Ed25519KeyPair) -> (Vec<u8>, Vec<u8>, String) {
 		manifest.sign(key)
 	}
 	.unwrap();
+
 	if case == "signature" {
 		signed.signature = "00".repeat(64);
 	}
+
 	(serde_json::to_vec_pretty(&signed).unwrap(), archive, file)
 }
 
@@ -171,6 +177,7 @@ async fn generated_cli_verifies_downloads() {
 	config.cli.publish.provider = Provider::Cloud;
 	config.cli.publish.public_key = Some(hex::encode(key.public_key().as_ref()));
 	let root = tempfile::tempdir().unwrap();
+
 	let dir = root.path();
 	generate(&config, &spec(), Some(origin.clone()))
 		.unwrap()
@@ -200,6 +207,7 @@ async fn generated_cli_verifies_downloads() {
 			_ if path.ends_with(&file) => archive.into_response(),
 			_ => manifest.into_response(),
 		};
+
 		async move { response }
 	});
 	tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
@@ -215,15 +223,18 @@ async fn generated_cli_verifies_downloads() {
 		.output()
 		.unwrap()
 	};
+
 	for args in [["update", "--help"], ["update", "--snapshot"]] {
 		let output = run(&args);
 		assert!(output.status.success(), "{output:?}");
+
 		assert!(
 			String::from_utf8(output.stdout)
 				.unwrap()
 				.contains("manifest-url")
 		);
 	}
+
 	assert!(received.try_recv().is_err());
 	let update = |args: &[&str], status: i32| {
 		let output = run(&[&["--json", "update"][..], args].concat());
@@ -233,6 +244,7 @@ async fn generated_cli_verifies_downloads() {
 		} else {
 			(output.stderr, output.stdout)
 		};
+
 		assert!(empty.is_empty());
 		let result: Value = serde_json::from_slice(&data).unwrap();
 		assert_eq!(result["ok"], status == 0);
@@ -277,10 +289,12 @@ async fn generated_cli_verifies_downloads() {
 	] {
 		update(&["--check", "--manifest-url", &url(case)], 5);
 	}
+
 	for case in ["older", "equal", "tampered", "long", "short"] {
 		update(&["--download", "archive", "--manifest-url", &url(case)], 5);
 		assert!(!dir.join("archive").exists());
 	}
+
 	#[cfg(unix)]
 	{
 		std::os::unix::fs::symlink("missing", dir.join("link")).unwrap();

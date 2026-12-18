@@ -87,6 +87,7 @@ fn selection_and_registry_share_defaults_and_respect_exclusions() {
 	assert!(!commands[2].agent.mcp);
 	assert_eq!(commands[0].agent.verb, "create-note");
 	assert_eq!(commands[0].agent.effect, spec::AgentEffect::Write);
+
 	assert_eq!(commands[1].agent.group.as_deref(), Some("notes"));
 	assert_eq!(commands[1].agent.verb, "list");
 	let manifest = Server::builder().build().unwrap().manifest();
@@ -174,6 +175,7 @@ async fn mcp_requires_every_scope_and_verified_approval_before_execution() {
 	assert_eq!(denied.result.unwrap()["isError"], true);
 	let caller = Caller::with_scopes("writer", ["team", "notes:read", "notes:write"]);
 	let client = TestClient::new(server.clone()).as_caller(caller.clone());
+
 	let ok = client.call_tool("list_notes", json!({})).await;
 	assert_eq!(ok.result.unwrap()["structuredContent"]["result"], "notes");
 	let legacy = TestClient::new(server)
@@ -228,6 +230,7 @@ async fn app_sessions_keep_direct_access_without_granting_mcp_or_confirmation_au
 	auth.send_email_code(email, &info).await.unwrap();
 	let mail = mailbox.latest_to(email).unwrap();
 	let code = mail.subject.split_whitespace().next_back().unwrap();
+
 	let signed = auth
 		.verify_email_code(email, code, &info)
 		.await
@@ -290,6 +293,7 @@ async fn app_sessions_keep_direct_access_without_granting_mcp_or_confirmation_au
 			StatusCode::FORBIDDEN
 		);
 	}
+
 	for (cookie, expected) in [("", StatusCode::FORBIDDEN), (&cookie, StatusCode::OK)] {
 		let request = Request::post("/rpc/list_notes")
 			.header("origin", "https://notes.example")

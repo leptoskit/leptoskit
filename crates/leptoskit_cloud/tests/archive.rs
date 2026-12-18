@@ -46,6 +46,7 @@ fn project() -> TempDir {
 	write(path, "src/lib.rs", "pub fn notes() {}\n");
 	write(path, ".gitignore", "ignored.txt\n/cache/\n");
 	write(path, "ignored.txt", "left out\n");
+
 	write(path, "cache/blob", "left out\n");
 	write(path, "target/debug/notes", "left out\n");
 	write(path, "crates/inner/target/x", "left out\n");
@@ -287,6 +288,7 @@ fn secret_files_are_refused_unless_ignored() {
 	let message = error.to_string();
 	assert!(message.contains("`.env`, `keys/AuthKey.p8`"), "{message}");
 	assert!(message.contains("lk cloud secret set"), "{message}");
+
 	assert!(!message.contains("TOKEN"), "{message}");
 
 	write(root.path(), ".leptoskitignore", "keys/\n");
@@ -370,6 +372,7 @@ fn hostile(entries: &[Raw<'_>]) -> Vec<u8> {
 
 	for entry in entries {
 		let mut header = tar::Header::new_ustar();
+
 		let (path, link, kind, data): (&str, &str, tar::EntryType, &[u8]) = match *entry {
 			Raw::File(path, data) | Raw::Sized(path, _, data) => {
 				(path, "", tar::EntryType::Regular, data)
@@ -379,17 +382,20 @@ fn hostile(entries: &[Raw<'_>]) -> Vec<u8> {
 			Raw::HardLink(path, target) => (path, target, tar::EntryType::Link, &[]),
 			Raw::Fifo(path) => (path, "", tar::EntryType::Fifo, &[]),
 		};
+
 		let old = header.as_old_mut();
 		old.name.fill(0);
 		old.name[..path.len()].copy_from_slice(path.as_bytes());
 		old.linkname.fill(0);
 		old.linkname[..link.len()].copy_from_slice(link.as_bytes());
+
 		header.set_entry_type(kind);
 		header.set_mode(0o644);
 		header.set_size(match *entry {
 			Raw::Sized(_, size, _) => size,
 			_ => data.len() as u64,
 		});
+
 		header.set_cksum();
 		builder.append(&header, data).unwrap();
 	}
@@ -998,6 +1004,7 @@ fn legacy_pack_matches_empty_assets_and_generated_packing_is_deterministic() {
 	);
 	assert!(first.files.windows(2).all(|pair| pair[0] < pair[1]));
 	assert_eq!(first.uncompressed_bytes, legacy.uncompressed_bytes + 4);
+
 	assert_ne!(first.digest, legacy.digest);
 }
 
@@ -1154,6 +1161,7 @@ fn generated_assets_refuse_collisions_with_files_links_and_each_other() {
 			"{path}: {error}"
 		);
 	}
+
 	assert_eq!(
 		fs::read_to_string(root.path().join("src/main.rs")).unwrap(),
 		"fn main() {}\n"

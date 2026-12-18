@@ -67,6 +67,7 @@ pub(crate) fn assets(
 ) -> Result<BTreeMap<String, Vec<u8>>> {
 	let tag = format!("{}-v{}", name(config), config.app.version);
 	let mut dir = root.to_owned();
+
 	for part in [".leptoskit", "cli", "releases", &tag] {
 		dir.push(part);
 		let meta = dir
@@ -95,6 +96,7 @@ pub(crate) fn assets(
 	);
 
 	let mut assets = BTreeMap::new();
+
 	for target in targets {
 		let artifact = manifest
 			.artifacts
@@ -114,6 +116,7 @@ pub(crate) fn assets(
 		artifact.verify(&archive)?;
 		let (checksum, line) = artifact.checksum();
 		let sidecar = read_file(&dir.join(&checksum), line.len() as u64)?;
+
 		ensure!(
 			sidecar == line.as_bytes(),
 			"invalid CLI checksum file for {target}"
@@ -121,6 +124,7 @@ pub(crate) fn assets(
 		assets.insert(format!("{prefix}/{file}"), archive);
 		assets.insert(format!("{prefix}/{checksum}"), sidecar);
 	}
+
 	assets.insert(
 		format!("{prefix}/{}", release::FILE),
 		serde_json::to_vec_pretty(&signed)?,
@@ -140,22 +144,26 @@ fn escape(value: &str) -> String {
 pub(super) fn page(manifest: &Manifest) -> Result<String> {
 	let name = escape(&manifest.name);
 	let mut links = String::new();
+
 	for artifact in &manifest.artifacts {
 		let (arch, platform) = artifact
 			.target
 			.split_once('-')
 			.context("invalid CLI target")?;
+
 		let os = match platform {
 			"apple-darwin" => "macOS",
 			"pc-windows-msvc" => "Windows",
 			"unknown-linux-gnu" => "Linux (GNU)",
 			_ => anyhow::bail!("unsupported CLI platform"),
 		};
+
 		let arch = match arch {
 			"aarch64" => "ARM64",
 			"x86_64" => "x86-64",
 			_ => anyhow::bail!("unsupported CLI architecture"),
 		};
+
 		let file = escape(&artifact.file);
 		writeln!(
 			links,
@@ -163,6 +171,7 @@ pub(super) fn page(manifest: &Manifest) -> Result<String> {
 			size = artifact.size
 		)?;
 	}
+
 	Ok(format!(
 		r#"<!doctype html>
 <html lang="en">

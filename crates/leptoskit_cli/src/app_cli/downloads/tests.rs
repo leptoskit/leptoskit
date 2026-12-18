@@ -57,10 +57,12 @@ fn cloud_publish_requires_matching_targets_before_building() {
 	let config = config(root);
 	let out = workspace(root).unwrap();
 	let expected = targets(&config.cli, vec![], true).unwrap();
+
 	for dry_run in [false, true] {
 		let signer = publish::Signer::new(&config, key(), dry_run).unwrap();
 		assert!(publish::distribute(signer, &out, &expected[..1], |_| panic!()).is_err());
 	}
+
 	assert!(!out.join("releases").exists());
 	assert!(
 		pack(root, &config)
@@ -84,6 +86,7 @@ fn cloud_deploy_packs_only_verified_downloads_for_nested_app_with_custom_assets(
 	)
 	.unwrap();
 	let config = LeptoskitConfig::load_from(&app).unwrap();
+
 	let dir = stage(&app, &config);
 	let page = fs::read_to_string(dir.join(INDEX)).unwrap();
 	for text in [
@@ -117,6 +120,7 @@ fn cloud_deploy_packs_only_verified_downloads_for_nested_app_with_custom_assets(
 	let manifest = signed
 		.verify("notes", public_key(&config).unwrap())
 		.unwrap();
+
 	for artifact in &manifest.artifacts {
 		assert!(page.contains(&format!("href=\"./{}\"", artifact.file)));
 		artifact
@@ -154,6 +158,7 @@ fn cloud_deploy_resolves_default_frontend_and_refuses_conflicting_assets() {
 	.unwrap();
 	let config = LeptoskitConfig::load_from(root).unwrap();
 	stage(root, &config);
+
 	let dest = "site/images/cli/index.html";
 	assert!(
 		pack(root, &config)
@@ -199,6 +204,7 @@ fn cloud_deploy_rejects_tampered_files_and_untrusted_key() {
 		assert!(pack(root, &config).is_err());
 		fs::write(&path, original).unwrap();
 	}
+
 	let pin = config.cli.publish.public_key.replace("00".repeat(32));
 	assert!(pack(root, &config).is_err());
 	config.cli.publish.public_key = pin;
@@ -229,6 +235,7 @@ fn cloud_deploy_rejects_even_signed_mismatches() {
 		|m| m.artifacts[0].sha256 = "00".repeat(32),
 		|m| m.artifacts.truncate(1),
 	];
+
 	for change in changes {
 		let mut release: SignedRelease = serde_json::from_slice(&original).unwrap();
 		change(&mut release.manifest);
