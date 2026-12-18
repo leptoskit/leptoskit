@@ -1,0 +1,16 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Print a normalized JSON snapshot of the CLI surface
+
+Usage: leptoskit snapshot [OPTIONS] [command]...
+
+Arguments:
+  [command]...  Optional command path to render
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --view <view>        Snapshot view to render [default: full] [possible values: full, light, index]
+  -h, --help               Print help
+  -V, --version            Print version

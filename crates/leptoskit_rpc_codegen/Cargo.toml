@@ -13,8 +13,10 @@ rust-version.workspace = true
 description = "The RPC specification behind leptoskit server functions, and the typed clients generated from it for TypeScript, Python, Go, Rust, Dart, and the command line."
 
 [dependencies]
+clap = { workspace = true, optional = true }
 heck = { workspace = true, optional = true }
 indexmap = { workspace = true, features = ["serde"] }
+monochange_snapshot = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -28,6 +30,8 @@ tempfile = { workspace = true }
 
 [features]
 default = ["generators"]
+# Shared by the toolkit CLI and the standalone CLI source we emit.
+cli-snapshot = ["dep:clap", "dep:monochange_snapshot"]
 # The client generators. Off in the server binary, which only needs the
 # specification types and the OpenAPI rendering.
 generators = ["dep:heck", "dep:toml"]

@@ -1332,13 +1332,40 @@ fn clis_whose_functions_need_scopes_can_sign_in() {
 	assert!(main.contains("#[command(name = \"logout\")]"), "{main}");
 }
 
-/// The signing-in CLI compiles. It needs clap, reqwest and tokio from the
-/// registry, so it's run on request: `cargo test -- --ignored`.
+fn snapshot_collisions() -> ApiSpec {
+	let mut scoped = spec();
+	scoped.functions[0].scopes = vec!["todos:read".to_owned()];
+	"snapshot".clone_into(&mut scoped.functions[0].name);
+	"snapshot".clone_into(&mut scoped.functions[0].params[0].name);
+	"snapshot2".clone_into(&mut scoped.functions[1].name);
+	scoped
+}
+
+#[test]
+fn cli_snapshot_keeps_existing_rpc_commands_and_flags() {
+	let generated =
+		snapshot_collisions().generate(&GenerateOptions::new(TargetLanguage::Cli, "todos-cli"));
+	let file = |path: &str| {
+		&generated
+			.files
+			.iter()
+			.find(|file| file.path == std::path::Path::new(path))
+			.unwrap()
+			.contents
+	};
+	let main = file("src/main.rs");
+	assert!(main.contains("#[command(name = \"snapshot\")]"));
+	assert!(main.contains("#[command(name = \"snapshot2\")]"));
+	assert!(main.contains("snapshot: Json<TodoFilter>"));
+	assert!(main.contains("cli_snapshot::parse::<Cli>(\"snapshot3\""));
+	assert!(file("README.md").contains("todos-cli snapshot3"));
+}
+
+/// Build and run the standalone CLI against the registry on request.
 #[test]
 #[ignore = "builds a generated crate against the registry; run with --ignored"]
 fn a_signing_in_cli_compiles() {
-	let mut scoped = spec();
-	scoped.functions[0].scopes = vec!["todos:read".to_owned()];
+	let scoped = snapshot_collisions();
 	let generated = scoped.generate(&GenerateOptions::new(TargetLanguage::Cli, "todos-cli"));
 	let directory = tempfile::tempdir().unwrap();
 
@@ -1348,15 +1375,37 @@ fn a_signing_in_cli_compiles() {
 		std::fs::write(path, &file.contents).unwrap();
 	}
 
-	let output = std::process::Command::new(env!("CARGO"))
-		.args(["check", "--quiet"])
-		.current_dir(directory.path())
-		.env("CARGO_TARGET_DIR", directory.path().join("target"))
-		.output()
-		.unwrap();
-	assert!(
-		output.status.success(),
-		"{}",
-		String::from_utf8_lossy(&output.stderr)
+	let run = |args: &[&str]| {
+		std::process::Command::new("cargo")
+			.args(["run", "--quiet", "--"])
+			.args(args)
+			.current_dir(directory.path())
+			.output()
+			.unwrap()
+	};
+	let snapshot = |args: &[&str]| {
+		let output = run(args);
+		assert!(
+			output.status.success(),
+			"{}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+		serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+	};
+	let root = snapshot(&["--snapshot"]);
+	assert_eq!(root, snapshot(&["snapshot3"]));
+	assert_eq!(
+		root["standard_entrypoints"]["snapshot"]["commands"],
+		json!([["snapshot3"]])
 	);
+	let subtree = snapshot(&["snapshot", "--snapshot"]);
+	assert_eq!(subtree, snapshot(&["snapshot3", "snapshot"]));
+	assert_eq!(subtree["commands"][0]["path"], json!(["snapshot"]));
+	assert_eq!(
+		subtree["commands"][0]["options"][0]["canonical_name"],
+		"--snapshot"
+	);
+	let bad_argument = run(&["snapshot", "--snapshot", "invalid-json"]);
+	assert!(!bad_argument.status.success());
+	assert!(String::from_utf8_lossy(&bad_argument.stderr).contains("not valid JSON"));
 }
