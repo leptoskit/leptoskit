@@ -1,6 +1,7 @@
 //! Packing a project into a source archive.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
@@ -174,7 +175,7 @@ enum Entry {
 /// A [`PackError`] for the first rule the project breaks, or a file that
 /// can't be read.
 pub fn pack(root: &Path, options: &PackOptions) -> Result<Packed, PackError> {
-	pack_with_app_ignore(root, None, options)
+	pack_with_app_assets(root, None, options, BTreeMap::new())
 }
 
 /// Packs the build context at `root`, honouring both `root/.leptoskitignore`
@@ -190,9 +191,46 @@ pub fn pack_with_app_ignore(
 	app_dir: Option<&str>,
 	options: &PackOptions,
 ) -> Result<Packed, PackError> {
+	pack_with_app_assets(root, app_dir, options, BTreeMap::new())
+}
+
+/// Packs the build context at `root` like [`pack_with_app_ignore`], adding
+/// explicit generated files from `assets`.
+///
+/// Each key in `assets` is a path relative to `app_dir` (or to `root` when
+/// `app_dir` is absent), and its bytes are written as a non-executable file
+/// without reading them from disk. Generated paths are checked by the same
+/// path, always-excluded, ignore, secret, collision, and size rules as files
+/// read from the project. An explicit path that is forbidden, ignored, or
+/// collides with a file or link already in the archive is refused rather
+/// than left out or replaced.
+///
+/// # Errors
+///
+/// A [`PackError`] for the first rule the project or an asset breaks, an
+/// invalid `app_dir`, or a file that can't be read.
+pub fn pack_with_app_assets(
+	root: &Path,
+	app_dir: Option<&str>,
+	options: &PackOptions,
+	assets: BTreeMap<String, Vec<u8>>,
+) -> Result<Packed, PackError> {
 	let limits = options.limits;
+	let app_prefix = app_dir.filter(|dir| !dir.is_empty());
+	let has_assets = !assets.is_empty();
+
+	if has_assets
+		&& let Some(dir) = app_dir
+		&& let Some(reason) = paths::path_problem(dir)
+	{
+		return Err(PackError::Path {
+			path: dir.to_owned(),
+			reason,
+		});
+	}
+
 	let ignore = leptoskit_ignore(root)?;
-	let app_ignore = match app_dir.filter(|dir| !dir.is_empty()) {
+	let app_ignore = match app_prefix {
 		Some(dir) => Some((dir, leptoskit_ignore(&root.join(dir))?)),
 		None => None,
 	};
@@ -226,25 +264,68 @@ pub fn pack_with_app_ignore(
 	}
 
 	let present = present_files(root, listed)?;
+	let generated = map_assets(app_prefix, assets, &ignore, app_ignore.as_ref())?;
+	check_collisions(&present, &generated)?;
 
-	if present.len() as u64 > limits.max_files {
+	if (present.len() as u64).saturating_add(generated.len() as u64) > limits.max_files {
 		return Err(PackError::TooManyFiles {
 			limit: limits.max_files,
 		});
 	}
 
-	let secrets: Vec<String> = present
+	let mut secrets: Vec<String> = present
 		.iter()
 		.map(|(path, _)| path)
 		.filter(|path| paths::looks_secret(path))
 		.cloned()
 		.collect();
+	secrets.extend(
+		generated
+			.iter()
+			.map(|(path, _)| path)
+			.filter(|path| paths::looks_secret(path))
+			.cloned(),
+	);
+	secrets.sort_unstable();
 
 	if !secrets.is_empty() {
 		return Err(PackError::Secrets { paths: secrets });
 	}
 
-	let entries = read_entries(root, present, limits)?;
+	let (mut entries, mut total) = read_entries(root, present, limits)?;
+
+	for (path, data) in generated {
+		let bytes = data.len() as u64;
+
+		if bytes > limits.max_file_bytes {
+			return Err(PackError::FileTooLarge {
+				path,
+				bytes,
+				limit: limits.max_file_bytes,
+			});
+		}
+
+		total = total.saturating_add(bytes);
+
+		if total > limits.max_bytes {
+			return Err(PackError::TooLarge {
+				limit: limits.max_bytes,
+			});
+		}
+
+		entries.push((
+			path,
+			Entry::File {
+				data,
+				executable: false,
+			},
+		));
+	}
+
+	if has_assets {
+		entries.sort_by(|left, right| left.0.cmp(&right.0));
+	}
+
 	let links: BTreeMap<String, String> = entries
 		.iter()
 		.filter_map(|(path, entry)| match entry {
@@ -264,6 +345,111 @@ pub fn pack_with_app_ignore(
 	}
 
 	write_archive(entries)
+}
+
+fn asset_path(app_dir: Option<&str>, relative: &str) -> Result<String, PackError> {
+	let path = match app_dir {
+		Some(dir) => format!("{dir}/{relative}"),
+		None => relative.to_owned(),
+	};
+
+	if let Some(reason) = paths::path_problem(relative) {
+		return Err(PackError::Path { path, reason });
+	}
+
+	if let Some(reason) = paths::path_problem(&path) {
+		return Err(PackError::Path { path, reason });
+	}
+
+	Ok(path)
+}
+
+fn map_assets(
+	app_dir: Option<&str>,
+	assets: BTreeMap<String, Vec<u8>>,
+	ignore: &Gitignore,
+	app_ignore: Option<&(&str, Gitignore)>,
+) -> Result<Vec<(String, Vec<u8>)>, PackError> {
+	let mut generated = Vec::with_capacity(assets.len());
+
+	for (relative, data) in assets {
+		let path = asset_path(app_dir, &relative)?;
+
+		if paths::always_excluded(&path) {
+			return Err(PackError::Path {
+				path,
+				reason: "is in a directory the source archive always excludes",
+			});
+		}
+
+		if ignored(ignore, &path) {
+			return Err(PackError::Path {
+				path,
+				reason: "is excluded by .leptoskitignore",
+			});
+		}
+
+		if app_ignore.is_some_and(|(prefix, matcher)| ignored_under(matcher, prefix, &path)) {
+			return Err(PackError::Path {
+				path,
+				reason: "is excluded by the app's .leptoskitignore",
+			});
+		}
+
+		generated.push((path, data));
+	}
+
+	Ok(generated)
+}
+
+fn check_collisions(
+	present: &[(String, std::fs::Metadata)],
+	generated: &[(String, Vec<u8>)],
+) -> Result<(), PackError> {
+	if generated.is_empty() {
+		return Ok(());
+	}
+
+	let existing: BTreeSet<&str> = present.iter().map(|(path, _)| path.as_str()).collect();
+	let generated_paths: BTreeSet<&str> = generated.iter().map(|(path, _)| path.as_str()).collect();
+
+	for (path, _) in generated {
+		if existing.contains(path.as_str()) {
+			return Err(PackError::Path {
+				path: path.clone(),
+				reason: "is already in the archive",
+			});
+		}
+	}
+
+	let mut all_paths = existing;
+	all_paths.extend(generated_paths.iter().copied());
+
+	for (path, _) in generated {
+		if path_ancestor(path, &all_paths).is_some() {
+			return Err(PackError::Path {
+				path: path.clone(),
+				reason: "is under a file or symlink in the archive",
+			});
+		}
+	}
+
+	for (path, _) in present {
+		if let Some(ancestor) = path_ancestor(path, &generated_paths) {
+			return Err(PackError::Path {
+				path: ancestor.to_owned(),
+				reason: "is both a file and a directory in the archive",
+			});
+		}
+	}
+
+	Ok(())
+}
+
+fn path_ancestor<'a>(path: &'a str, paths: &BTreeSet<&str>) -> Option<&'a str> {
+	path.match_indices('/')
+		.map(|(index, _)| &path[..index])
+		.find(|ancestor| paths.contains(ancestor))
 }
 
 /// The `.leptoskitignore` matcher, or an empty one when the file is absent.
@@ -462,12 +648,13 @@ fn present_files(
 	Ok(present)
 }
 
-/// Reads each present path, holding the size bounds.
+/// Reads each present path, holding the size bounds, and returns the entries
+/// with their total uncompressed bytes.
 fn read_entries(
 	root: &Path,
 	present: Vec<(String, std::fs::Metadata)>,
 	limits: Limits,
-) -> Result<Vec<(String, Entry)>, PackError> {
+) -> Result<(Vec<(String, Entry)>, u64), PackError> {
 	let mut entries = Vec::with_capacity(present.len());
 	let mut total: u64 = 0;
 
@@ -532,7 +719,7 @@ fn read_entries(
 		));
 	}
 
-	Ok(entries)
+	Ok((entries, total))
 }
 
 /// A symlink's target in `/` form, or `None` when it isn't UTF-8.
