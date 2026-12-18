@@ -10,6 +10,7 @@ use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::apps::v1::ReplicaSet;
 use k8s_openapi::api::core::v1::Namespace;
 use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ManagedFieldsEntry;
 use kube::Client;
 use kube::Config;
 use kube::ResourceExt;
@@ -22,6 +23,7 @@ use kube::api::PatchParams;
 use kube::core::ApiResource;
 use kube::core::DynamicObject;
 use kube::core::GroupVersionKind;
+use serde_json::Value;
 use tokio::time::Instant;
 
 use crate::Applied;
@@ -44,6 +46,9 @@ const OWNER: &str = "leptoskit-cloud";
 const SELECTOR: &str = "app.kubernetes.io/managed-by=leptoskit-cloud";
 /// Field ownership is stable across worker restarts and releases.
 pub const FIELD_MANAGER: &str = "leptoskit-cloud-runtime";
+/// Dedicated manager for the replica-only sleep patch, kept apart from
+/// [`FIELD_MANAGER`] so resuming sees only a guarded replica conflict.
+const SLEEP_FIELD_MANAGER: &str = "leptoskit-cloud-runtime-sleep";
 /// Hard cap on the sum of returned log message and pod-name bytes.
 pub const LOG_BYTES: usize = 256 * 1024;
 /// Per-request timeout for best-effort egress telemetry scrapes so telemetry
@@ -175,6 +180,7 @@ impl Cluster {
 		let objects = manifests(spec, &self.profile, &self.secrets)
 			.map_err(|error| RuntimeError::Other(error.to_string()))?;
 		let namespace = spec.environment.namespace();
+		let autoscaled_floors = autoscaled_floors(spec);
 		let mut desired = BTreeSet::new();
 
 		for object in &objects {
@@ -199,14 +205,24 @@ impl Cluster {
 					.copied()
 					.find(|resource| resource.kind == object.kind())
 					.ok_or_else(|| RuntimeError::Other("unsupported manifest kind".to_owned()))?;
-				self.api(resource, &namespace)
-					.patch(
+				if resource.kind == "Deployment" {
+					self.apply_deployment(
+						&namespace,
 						name,
-						&PatchParams::apply(FIELD_MANAGER),
-						&Patch::Apply(&value),
+						&value,
+						autoscaled_floors.get(name).copied(),
 					)
-					.await
-					.map_err(api_error)?;
+					.await?;
+				} else {
+					self.api(resource, &namespace)
+						.patch(
+							name,
+							&PatchParams::apply(FIELD_MANAGER),
+							&Patch::Apply(&value),
+						)
+						.await
+						.map_err(api_error)?;
+				}
 				desired.insert((resource.kind.to_owned(), name.to_owned()));
 			}
 		}
@@ -236,7 +252,7 @@ impl Cluster {
 				.await
 				.map_err(api_error)?;
 
-			for object in prune_set(&existing.items, &desired) {
+			for object in prune_set(resource.kind, &existing.items, &desired) {
 				deleted(
 					self.api(*resource, &namespace)
 						.delete(&object, &DeleteParams::default())
@@ -319,6 +335,130 @@ impl Cluster {
 				.map(|process| process.name.clone())
 				.collect(),
 		})
+	}
+
+	async fn apply_deployment(
+		&self,
+		namespace: &str,
+		name: &str,
+		value: &Value,
+		autoscaled_floor: Option<u32>,
+	) -> Result<(), RuntimeError> {
+		let deployments = Api::<Deployment>::namespaced(self.client.clone(), namespace);
+		let applied = match deployments
+			.patch(
+				name,
+				&PatchParams::apply(FIELD_MANAGER),
+				&Patch::Apply(value),
+			)
+			.await
+		{
+			Ok(deployment) => deployment,
+
+			Err(kube::Error::Api(status))
+				if status.code == 409
+					&& is_replica_only_conflict(&status)
+					&& value
+						.pointer("/spec/replicas")
+						.and_then(Value::as_i64)
+						.is_some_and(|replicas| replicas > 0) =>
+			{
+				self.recover_suspended_deployment(&deployments, name, value, &status)
+					.await?;
+				return Ok(());
+			}
+
+			Err(error) => return Err(api_error(error)),
+		};
+
+		// HPA disables scaling while its target is at zero, so a suspended
+		// autoscaled workload must start again at the release's minimum.
+		if let Some(floor) = autoscaled_floor
+			&& applied.spec.as_ref().and_then(|spec| spec.replicas) == Some(0)
+		{
+			self.restore_autoscaled_replicas(&deployments, name, &applied, floor)
+				.await?;
+		}
+
+		Ok(())
+	}
+
+	async fn recover_suspended_deployment(
+		&self,
+		deployments: &Api<Deployment>,
+		name: &str,
+		manifest: &Value,
+		conflict: &kube::core::Status,
+	) -> Result<(), RuntimeError> {
+		let live = deployments.get(name).await.map_err(api_error)?;
+		if !safe_to_restore_replicas(&live) {
+			return Err(conflict_error(conflict));
+		}
+		let Some(resource_version) = deployment_resource_version(&live) else {
+			return Err(conflict_error(conflict));
+		};
+		let mut guarded = manifest.clone();
+		let metadata = guarded
+			.get_mut("metadata")
+			.and_then(Value::as_object_mut)
+			.ok_or_else(|| conflict_error(conflict))?;
+		metadata.insert(
+			"resourceVersion".to_owned(),
+			Value::String(resource_version.to_owned()),
+		);
+
+		// Re-check against the locked resourceVersion without forcing: anything
+		// that changed since the read, or any conflict beyond replicas, stops
+		// here before the guarded force can transfer replica ownership.
+		match deployments
+			.patch(
+				name,
+				&PatchParams::apply(FIELD_MANAGER),
+				&Patch::Apply(&guarded),
+			)
+			.await
+		{
+			Ok(_) => return Ok(()),
+
+			Err(kube::Error::Api(status))
+				if status.code == 409 && is_replica_only_conflict(&status) => {}
+
+			Err(error) => return Err(api_error(error)),
+		}
+
+		deployments
+			.patch(
+				name,
+				&PatchParams::apply(FIELD_MANAGER).force(),
+				&Patch::Apply(&guarded),
+			)
+			.await
+			.map_err(api_error)?;
+		Ok(())
+	}
+
+	async fn restore_autoscaled_replicas(
+		&self,
+		deployments: &Api<Deployment>,
+		name: &str,
+		applied: &Deployment,
+		floor: u32,
+	) -> Result<(), RuntimeError> {
+		if !safe_to_restore_replicas(applied) {
+			return Err(RuntimeError::Conflict);
+		}
+		let Some(resource_version) = deployment_resource_version(applied) else {
+			return Err(RuntimeError::Conflict);
+		};
+		let patch = serde_json::json!({
+			"metadata": { "resourceVersion": resource_version },
+			"spec": { "replicas": floor },
+		});
+		deployments
+			.patch(name, &update_params(), &Patch::Merge(&patch))
+			.await
+			.map_err(api_error)?;
+		Ok(())
 	}
 
 	async fn observe(&self, environment: &EnvironmentRef) -> Result<Observed, RuntimeError> {
@@ -543,7 +683,7 @@ impl Cluster {
 				Err(error) => return Err(api_error(error)),
 			};
 
-			for object in prune_set(&existing.items, &BTreeSet::new()) {
+			for object in prune_set(resource.kind, &existing.items, &BTreeSet::new()) {
 				deleted(
 					self.api(resource, &namespace)
 						.delete(&object, &DeleteParams::default())
@@ -557,12 +697,25 @@ impl Cluster {
 			.list(&ListParams::default().labels(SELECTOR))
 			.await
 			.map_err(api_error)?;
-		let scale_zero = serde_json::json!({ "spec": { "replicas": 0 } });
+		let params = PatchParams {
+			field_manager: Some(SLEEP_FIELD_MANAGER.to_owned()),
+			..Default::default()
+		};
 
 		for deployment in list.items {
 			let name = deployment.name_any();
+			let Some(resource_version) = deployment_resource_version(&deployment) else {
+				return Err(RuntimeError::Conflict);
+			};
+			// A minimal replicas-only merge patch under its own manager keeps
+			// other managers' fields and annotations intact; replaying the live
+			// Deployment through apply would take ownership of them.
+			let patch = serde_json::json!({
+				"metadata": { "resourceVersion": resource_version },
+				"spec": { "replicas": 0 },
+			});
 			deployments
-				.patch(&name, &PatchParams::default(), &Patch::Merge(&scale_zero))
+				.patch(&name, &params, &Patch::Merge(&patch))
 				.await
 				.map_err(api_error)?;
 		}
@@ -621,6 +774,131 @@ impl Runtime for Cluster {
 			.map_err(|_| RuntimeError::Other("environment suspend deadline exceeded".to_owned()))?
 		})
 	}
+}
+
+fn autoscaled_floors(spec: &ReleaseSpec) -> std::collections::BTreeMap<&str, u32> {
+	spec.processes
+		.iter()
+		.filter(|process| {
+			!process.scale.sleep && process.scale.max > process.scale.min && process.scale.min > 0
+		})
+		.map(|process| (process.name.as_str(), process.scale.min))
+		.collect()
+}
+
+fn deployment_resource_version(deployment: &Deployment) -> Option<&str> {
+	deployment
+		.metadata
+		.resource_version
+		.as_deref()
+		.filter(|version| !version.is_empty())
+}
+
+fn owned_by_runtime(deployment: &Deployment) -> bool {
+	let owned = deployment
+		.metadata
+		.labels
+		.as_ref()
+		.and_then(|labels| labels.get(MANAGED))
+		.is_some_and(|owner| owner == OWNER);
+	let has_controller = deployment
+		.metadata
+		.owner_references
+		.as_ref()
+		.is_some_and(|references| !references.is_empty());
+
+	owned && !has_controller
+}
+
+/// A Deployment suspended at zero may only have its replicas restored when the
+/// runtime owns its template, nothing else controls or autoscales it, and its
+/// replicas belong only to our sleep update or a known legacy client update.
+fn safe_to_restore_replicas(deployment: &Deployment) -> bool {
+	owned_by_runtime(deployment)
+		&& deployment.spec.as_ref().and_then(|spec| spec.replicas) == Some(0)
+		&& runtime_applies_template(deployment)
+		&& !has_scale_owner(deployment)
+		&& replica_owners_are_recoverable(deployment)
+		&& deployment_resource_version(deployment).is_some()
+}
+
+fn runtime_applies_template(deployment: &Deployment) -> bool {
+	deployment
+		.metadata
+		.managed_fields
+		.as_deref()
+		.unwrap_or_default()
+		.iter()
+		.any(|entry| {
+			entry.manager.as_deref() == Some(FIELD_MANAGER)
+				&& entry.operation.as_deref() == Some("Apply")
+				&& entry.subresource.as_deref().is_none_or(str::is_empty)
+				&& owns_path(entry, "f:spec", "f:template")
+		})
+}
+
+fn has_scale_owner(deployment: &Deployment) -> bool {
+	deployment
+		.metadata
+		.managed_fields
+		.as_deref()
+		.unwrap_or_default()
+		.iter()
+		.any(|entry| entry.subresource.as_deref() == Some("scale"))
+}
+
+fn replica_owners_are_recoverable(deployment: &Deployment) -> bool {
+	let mut owners = deployment
+		.metadata
+		.managed_fields
+		.as_deref()
+		.unwrap_or_default()
+		.iter()
+		.filter(|entry| owns_path(entry, "f:spec", "f:replicas"));
+	let Some(first) = owners.next() else {
+		return false;
+	};
+	recoverable_replica_owner(first) && owners.all(recoverable_replica_owner)
+}
+
+fn recoverable_replica_owner(entry: &ManagedFieldsEntry) -> bool {
+	let manager = entry.manager.as_deref();
+	entry.operation.as_deref() == Some("Update")
+		&& entry.subresource.as_deref().is_none_or(str::is_empty)
+		&& (manager == Some(SLEEP_FIELD_MANAGER) || matches!(manager, Some("kube" | "unknown")))
+}
+
+fn owns_path(entry: &ManagedFieldsEntry, group: &str, field: &str) -> bool {
+	entry
+		.fields_v1
+		.as_ref()
+		.and_then(|fields| fields.0.get(group))
+		.and_then(|fields| fields.get(field))
+		.is_some()
+}
+
+fn conflict_error(conflict: &kube::core::Status) -> RuntimeError {
+	api_error(kube::Error::Api(Box::new(conflict.clone())))
+}
+
+fn update_params() -> PatchParams {
+	PatchParams {
+		field_manager: Some(FIELD_MANAGER.to_owned()),
+		..Default::default()
+	}
+}
+
+fn is_replica_only_conflict(status: &kube::core::Status) -> bool {
+	let Some(details) = &status.details else {
+		return false;
+	};
+
+	!details.causes.is_empty()
+		&& details.causes.iter().all(|cause| {
+			cause.reason == "FieldManagerConflict"
+				&& cause.field == ".spec.replicas"
+				&& !cause.message.contains("subresource")
+		})
 }
 
 fn configure_deadline(config: &mut Config, deadline: Duration) {
@@ -779,7 +1057,11 @@ const RESOURCES: &[Resource] = &[
 	},
 ];
 
-fn prune_set(existing: &[DynamicObject], desired: &BTreeSet<(String, String)>) -> Vec<String> {
+fn prune_set(
+	resource_kind: &str,
+	existing: &[DynamicObject],
+	desired: &BTreeSet<(String, String)>,
+) -> Vec<String> {
 	existing
 		.iter()
 		.filter(|object| {
@@ -790,10 +1072,16 @@ fn prune_set(existing: &[DynamicObject], desired: &BTreeSet<(String, String)>) -
 				&& object.owner_references().is_empty()
 		})
 		.filter_map(|object| {
-			let kind = object.types.as_ref()?.kind.clone();
+			// Kubernetes list items normally omit apiVersion and kind, so the
+			// homogeneous resource being listed supplies the kind. An explicit
+			// kind that disagrees is not treated as this resource.
+			let kind = match object.types.as_ref() {
+				Some(types) if types.kind != resource_kind => return None,
+				_ => resource_kind,
+			};
 			let name = object.name_any();
-			(!matches!(kind.as_str(), "PersistentVolumeClaim" | "Cluster")
-				&& !desired.contains(&(kind, name.clone())))
+			(!matches!(kind, "PersistentVolumeClaim" | "Cluster")
+				&& !desired.contains(&(kind.to_owned(), name.clone())))
 			.then_some(name)
 		})
 		.collect()
