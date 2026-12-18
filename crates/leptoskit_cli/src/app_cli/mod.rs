@@ -1,6 +1,7 @@
 //! Build and distribute the app's standalone command-line client.
 
 mod build;
+pub(crate) mod downloads;
 mod publish;
 pub mod release;
 
