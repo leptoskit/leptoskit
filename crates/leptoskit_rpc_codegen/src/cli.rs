@@ -733,11 +733,11 @@ fn main_source(
 	}
 
 	let apply_transport = if context.options.wire {
-		r#"
-	let api = match resolve_transport(cli.transport).map_err(|_| ux::Failure::input("Invalid transport"))? {
+		r"
+	let api = match resolve_transport(cli.transport).map_err(ux::Failure::input)? {
 		Some(transport) => api.with_transport(transport),
 		None => api,
-	};"#
+	};"
 	} else {
 		""
 	};
@@ -846,7 +846,7 @@ fn transport_helpers(context: &Context<'_>) -> String {
 		 \t\t\t\t\"wire+lz4\" | \"wire-lz4\" => Ok(Some(Self::WireLz4)),\n\
 		 \t\t\t\t\"wire+deflate\" | \"wire-deflate\" => Ok(Some(Self::WireDeflate)),\n\
 		 \t\t\t\t_ => Err(format!(\n\
-		 \t\t\t\t\t\"invalid `{{var}}` value `{{value}}`: expected one of json, wire, wire+raw, wire+lz4, wire+deflate\"\n\
+		 \t\t\t\t\t\"Invalid transport in `{{var}}`. Expected json, wire, wire+raw, wire+lz4 or wire+deflate.\"\n\
 		 \t\t\t\t)),\n\
 		 \t\t\t}},\n\
 		 \t\t\t_ => Ok(None),\n\
