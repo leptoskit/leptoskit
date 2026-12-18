@@ -1,0 +1,117 @@
+name: App CLI release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the signed release after all native builds pass
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  LK_VERSION: "__VERSION__"
+  CARGO_BUILD_JOBS: 4
+
+jobs:
+  spec:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: cargo install --locked --version "=$LK_VERSION" --bin lk leptoskit_cli
+      - run: lk cli spec --out cli-spec.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cli-spec
+          path: cli-spec.json
+          if-no-files-found: error
+  build:
+    needs: spec
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    env:
+      TRIPLE: ${{ matrix.target }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cli-spec
+      - run: |
+          export RUSTUP_TOOLCHAIN="stable-$TRIPLE"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          test "$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')" = "$TRIPLE"
+          cargo install --locked --version "=$LK_VERSION" --bin lk leptoskit_cli
+          lk cli generate --from cli-spec.json --target "$TRIPLE"
+          mkdir -p "out/$TRIPLE"
+          cp .leptoskit/cli/bin/"$TRIPLE"/* "out/$TRIPLE/"
+          cli=$(jq -er .executable "out/$TRIPLE/"*.build.json | tr -d '\r')
+          "out/$TRIPLE/$cli" --help
+          "out/$TRIPLE/$cli" snapshot | jq -e '.kind == "cli-surface"'
+          "out/$TRIPLE/$cli" discover | jq -e '.operations | length > 0'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: cli-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: cargo install --locked --version "=$LK_VERSION" --bin lk leptoskit_cli
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cli-spec
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: builds/
+      - name: Assemble all six native builds
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          LEPTOSKIT_CLI_SIGNING_KEY: ${{ inputs.publish && secrets.LEPTOSKIT_CLI_SIGNING_KEY || '' }}
+          GH_TOKEN: ${{ inputs.publish && github.token || '' }}
+          AWS_ACCESS_KEY_ID: ${{ inputs.publish && secrets.AWS_ACCESS_KEY_ID || '' }}
+          AWS_SECRET_ACCESS_KEY: ${{ inputs.publish && secrets.AWS_SECRET_ACCESS_KEY || '' }}
+          AWS_SESSION_TOKEN: ${{ inputs.publish && secrets.AWS_SESSION_TOKEN || '' }}
+        run: |
+          flags=()
+          if [[ "$PUBLISH" != true ]]; then flags+=(--dry-run); fi
+          lk cli publish --from cli-spec.json --artifacts builds "${flags[@]}" \
+            --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
+            --target x86_64-apple-darwin --target aarch64-apple-darwin \
+            --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.publish && hashFiles('.leptoskit/cli/releases/**/manifest.json') != ''
+        with:
+          name: signed-cli-release
+          path: .leptoskit/cli/releases/
+          include-hidden-files: true

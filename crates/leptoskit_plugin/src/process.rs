@@ -186,6 +186,7 @@ impl ProcessPlugin {
 			context,
 		};
 		let mut child = StdCommand::new(&self.command)
+			.env_remove(leptoskit_config::cli::SIGNING_KEY_ENV)
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped())

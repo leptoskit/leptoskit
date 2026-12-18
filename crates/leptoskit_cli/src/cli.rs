@@ -289,6 +289,11 @@ pub enum Command {
 	/// Reads or installs the offline-embedded leptoskit agent skill (`list`,
 	/// `show <topic>`, `install`, or full dump with no subcommand).
 	Skill(crate::skill::SkillArgs),
+	/// Builds and distributes a standalone command-line client for this app.
+	Cli {
+		#[command(subcommand)]
+		command: crate::app_cli::AppCliCommand,
+	},
 	/// Describes the published RPC and generates clients for it.
 	Rpc {
 		#[command(subcommand)]
@@ -977,6 +982,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		} => crate::devtools::fetch::run(force),
 		Command::Debug { command } => crate::debug::run(command),
 		Command::Mcp { command } => crate::mcp::run(command),
+		Command::Cli { command } => crate::app_cli::run(command),
 		Command::Rpc { command } => rpc::run(command),
 		Command::Publish(args) => crate::publish::run(&args),
 		Command::Skill(args) => crate::skill::run(&args),

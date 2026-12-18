@@ -72,6 +72,49 @@ pub struct S3Bucket {
 }
 
 impl S3Bucket {
+	/// Create a CLI release object once. An interrupted release can resume
+	/// only with exactly the same bytes, including for the signed manifest.
+	pub(crate) fn upload_cli_file(&self, file: &str, bytes: &[u8]) -> Result<()> {
+		let name = format!("{}{file}", self.prefix);
+		let mut action = self.bucket.put_object(Some(&self.credentials), &name);
+		action.headers_mut().insert("if-none-match", "*");
+		let response = self
+			.agent
+			.put(action.sign(PRESIGN_DURATION).as_str())
+			.header("if-none-match", "*")
+			.send(bytes)
+			.map_err(|error| request_error("PUT", &name, &error))?;
+		if response.status().as_u16() == 412 {
+			let url = self
+				.bucket
+				.get_object(Some(&self.credentials), &name)
+				.sign(PRESIGN_DURATION);
+			let mut existing = self
+				.agent
+				.get(url.as_str())
+				.call()
+				.map_err(|error| request_error("GET", &name, &error))?;
+			anyhow::ensure!(
+				existing.status().is_success()
+					&& existing
+						.body_mut()
+						.with_config()
+						.limit(bytes.len() as u64 + 1)
+						.read_to_vec()
+						.map_err(|error| request_error("GET", &name, &error))?
+						== bytes,
+				"refusing to replace existing CLI object {name}"
+			);
+		} else {
+			anyhow::ensure!(
+				response.status().is_success(),
+				"uploading {name}: HTTP {}",
+				response.status()
+			);
+		}
+		Ok(())
+	}
+
 	/// Streams an operator backup into a private bucket. This deliberately
 	/// does not expose arbitrary object keys through the code-push API.
 	pub fn upload_backup(&self, name: &str, path: &std::path::Path) -> Result<()> {
@@ -616,6 +659,18 @@ mod tests {
 			path_style: true,
 		};
 		S3Bucket::new(&location, Credentials::new("key", "secret")).expect("bucket")
+	}
+
+	#[test]
+	fn app_cli_upload_is_conditional_and_respects_the_bucket_prefix() {
+		let server = answering(1, "HTTP/1.1 200 OK", "", b"");
+		bucket_at(&server, Some("tools"))
+			.upload_cli_file("notes-v1.0.0/manifest.json", b"signed")
+			.unwrap();
+		let request = server.requests()[0].to_ascii_lowercase();
+		assert!(request.starts_with("put /test/tools/notes-v1.0.0/manifest.json?"));
+		assert!(request.contains("if-none-match: *"));
+		assert_eq!(server.bodies(), [b"signed".to_vec()]);
 	}
 
 	#[test]

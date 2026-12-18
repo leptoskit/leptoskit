@@ -1143,6 +1143,7 @@ pub fn hash_file(path: &Path) -> Result<String> {
 /// so the fixed cost lands once.
 pub fn cargo_metadata(root: &Path) -> Result<CargoMetadata> {
 	let output = Command::new("cargo")
+		.env_remove(leptoskit_config::cli::SIGNING_KEY_ENV)
 		.args(["metadata", "--no-deps", "--format-version", "1"])
 		.current_dir(root)
 		.output()
@@ -1438,10 +1439,14 @@ fn command_on_path(program: &str) -> bool {
 	std::env::split_paths(&paths).any(|dir| dir.join(program).is_file())
 }
 
-fn host_target_triple() -> Option<&'static str> {
+pub(crate) fn host_target_triple() -> Option<&'static str> {
 	static HOST: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 	HOST.get_or_init(|| {
-		let output = Command::new("rustc").arg("-vV").output().ok()?;
+		let output = Command::new("rustc")
+			.env_remove(leptoskit_config::cli::SIGNING_KEY_ENV)
+			.arg("-vV")
+			.output()
+			.ok()?;
 		if !output.status.success() {
 			return None;
 		}

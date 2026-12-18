@@ -98,6 +98,7 @@ leptoskit_wasm = { workspace = true, default-features = true, features = ["preco
 # The checksum App Store Connect asks for with each uploaded screenshot.
 md-5 = "0.11"
 notify = { workspace = true }
+object = { version = "0.40", default-features = false, features = ["read", "std"] }
 plist = "1.10"
 # Hashes a development role's password into a SCRAM verifier, so the
 # password itself never reaches Postgres or its logs.

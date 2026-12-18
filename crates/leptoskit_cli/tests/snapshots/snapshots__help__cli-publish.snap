@@ -1,0 +1,17 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Build, package, sign and publish one release for all selected targets
+
+Usage: leptoskit cli publish [OPTIONS]
+
+Options:
+      --app-target <NAME>        Select a named target from the root leptoskit.toml
+      --from <FROM>              Read an RPC specification file or URL instead of running the server
+      --server-url <SERVER_URL>  Override the embedded RPC server origin
+      --target <TARGET>          Rust target triple. Repeat to override `cli.publish.targets`
+      --artifacts <DIR>          Package trusted native builds from this directory instead of compiling locally
+      --dry-run                  Build and package locally without credentials or uploads
+  -h, --help                     Print help
+  -V, --version                  Print version
