@@ -3,6 +3,7 @@
 
 #![cfg(unix)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
 use std::io::Write as _;
@@ -23,6 +24,8 @@ use leptoskit_cloud::archive::PackOptions;
 use leptoskit_cloud::archive::Packed;
 use leptoskit_cloud::archive::UnpackError;
 use leptoskit_cloud::archive::pack;
+use leptoskit_cloud::archive::pack_with_app_assets;
+use leptoskit_cloud::archive::pack_with_app_ignore;
 use leptoskit_cloud::archive::unpack;
 use tempfile::TempDir;
 
@@ -74,6 +77,13 @@ fn walk() -> PackOptions {
 		use_git: false,
 		..PackOptions::default()
 	}
+}
+
+fn asset_map(entries: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
+	entries
+		.iter()
+		.map(|(path, bytes)| ((*path).to_owned(), (*bytes).to_vec()))
+		.collect()
 }
 
 fn packed(root: &Path, options: &PackOptions) -> Packed {
@@ -247,12 +257,8 @@ fn app_scoped_leptoskitignore_applies_inside_monorepo_context() {
 	write(root.path(), "services/cloud/scratch/tmp.txt", "ignored\n");
 	write(root.path(), "scratch/keep.txt", "kept outside app_dir\n");
 
-	let archive = leptoskit_cloud::archive::pack_with_app_ignore(
-		root.path(),
-		Some("services/cloud"),
-		&walk(),
-	)
-	.expect("packs monorepo context");
+	let archive = pack_with_app_ignore(root.path(), Some("services/cloud"), &walk())
+		.expect("packs monorepo context");
 	assert!(archive.files.contains(&"Cargo.toml".to_owned()));
 	assert!(
 		archive
@@ -839,4 +845,443 @@ fn a_directory_s_declared_payload_counts_toward_the_limits() {
 		"{result:?}"
 	);
 	assert_nothing_written(&parent);
+}
+
+#[test]
+fn generated_assets_pack_round_trip_in_root_and_nested_layouts() {
+	let root = tempfile::tempdir().unwrap();
+	write(
+		root.path(),
+		"Cargo.toml",
+		"[workspace]\nmembers = [\"services/cloud\"]\n",
+	);
+	write(
+		root.path(),
+		"services/cloud/leptoskit.toml",
+		"[app]\nname = \"cloud\"\n",
+	);
+	write(root.path(), "services/cloud/src/main.rs", "fn main() {}\n");
+
+	let root_assets = asset_map(&[
+		("assets/cli/leptoskit-linux.tar.gz", b"root cli bytes"),
+		("assets/cli/leptoskit-macos.tar.gz", b"root mac bytes"),
+	]);
+	let archive = pack_with_app_assets(root.path(), None, &walk(), root_assets).unwrap();
+	assert_eq!(
+		archive.files,
+		[
+			"Cargo.toml",
+			"assets/cli/leptoskit-linux.tar.gz",
+			"assets/cli/leptoskit-macos.tar.gz",
+			"services/cloud/leptoskit.toml",
+			"services/cloud/src/main.rs",
+		]
+	);
+	assert_eq!(archive.digest, Digest::of(&archive.bytes));
+	assert_eq!(
+		archive.uncompressed_bytes,
+		fs::metadata(root.path().join("Cargo.toml")).unwrap().len()
+			+ fs::metadata(root.path().join("services/cloud/leptoskit.toml"))
+				.unwrap()
+				.len() + fs::metadata(root.path().join("services/cloud/src/main.rs"))
+			.unwrap()
+			.len() + b"root cli bytes".len() as u64
+			+ b"root mac bytes".len() as u64
+	);
+
+	let out = tempfile::tempdir().unwrap();
+	let unpacked = unpack(archive.bytes.as_slice(), out.path(), &Limits::DEFAULT).unwrap();
+	assert_eq!(unpacked.files, archive.files);
+	assert_eq!(unpacked.bytes, archive.uncompressed_bytes);
+	for (path, bytes) in [
+		(
+			"assets/cli/leptoskit-linux.tar.gz",
+			b"root cli bytes".as_slice(),
+		),
+		(
+			"assets/cli/leptoskit-macos.tar.gz",
+			b"root mac bytes".as_slice(),
+		),
+	] {
+		assert_eq!(fs::read(out.path().join(path)).unwrap(), bytes);
+		let mode = fs::symlink_metadata(out.path().join(path))
+			.unwrap()
+			.permissions()
+			.mode() & 0o7777;
+		assert_eq!(mode, 0o644, "{path}");
+	}
+
+	let nested_assets = asset_map(&[
+		("assets/cli/leptoskit-windows.zip", b"nested cli bytes"),
+		("downloads/cli/leptoskit.exe", b"nested download bytes"),
+	]);
+	let nested =
+		pack_with_app_assets(root.path(), Some("services/cloud"), &walk(), nested_assets).unwrap();
+	assert_eq!(
+		nested.files,
+		[
+			"Cargo.toml",
+			"services/cloud/assets/cli/leptoskit-windows.zip",
+			"services/cloud/downloads/cli/leptoskit.exe",
+			"services/cloud/leptoskit.toml",
+			"services/cloud/src/main.rs",
+		]
+	);
+
+	let out = tempfile::tempdir().unwrap();
+	let unpacked = unpack(nested.bytes.as_slice(), out.path(), &Limits::DEFAULT).unwrap();
+	assert_eq!(unpacked.files, nested.files);
+	for (path, bytes) in [
+		(
+			"services/cloud/assets/cli/leptoskit-windows.zip",
+			b"nested cli bytes".as_slice(),
+		),
+		(
+			"services/cloud/downloads/cli/leptoskit.exe",
+			b"nested download bytes".as_slice(),
+		),
+	] {
+		assert_eq!(fs::read(out.path().join(path)).unwrap(), bytes);
+		let mode = fs::symlink_metadata(out.path().join(path))
+			.unwrap()
+			.permissions()
+			.mode() & 0o7777;
+		assert_eq!(mode, 0o644, "{path}");
+	}
+	assert!(!out.path().join("assets/cli/leptoskit-windows.zip").exists());
+}
+
+#[test]
+fn legacy_pack_matches_empty_assets_and_generated_packing_is_deterministic() {
+	let root = project();
+	let legacy = packed(root.path(), &walk());
+	let app_ignore = pack_with_app_ignore(root.path(), None, &walk()).unwrap();
+	let empty_assets = pack_with_app_assets(root.path(), None, &walk(), BTreeMap::new()).unwrap();
+
+	for archive in [&app_ignore, &empty_assets] {
+		assert_eq!(archive.files, legacy.files);
+		assert_eq!(archive.digest, legacy.digest);
+		assert_eq!(archive.uncompressed_bytes, legacy.uncompressed_bytes);
+		assert_eq!(archive.bytes, legacy.bytes);
+	}
+
+	let nested_legacy = pack_with_app_ignore(root.path(), Some("src"), &walk()).unwrap();
+	let nested_empty =
+		pack_with_app_assets(root.path(), Some("src"), &walk(), BTreeMap::new()).unwrap();
+	assert_eq!(nested_legacy.bytes, nested_empty.bytes);
+
+	let mut first_assets = BTreeMap::new();
+	first_assets.insert("assets/cli/z.bin".to_owned(), b"zz".to_vec());
+	first_assets.insert("assets/cli/a.bin".to_owned(), b"aa".to_vec());
+	let mut second_assets = BTreeMap::new();
+	second_assets.insert("assets/cli/a.bin".to_owned(), b"aa".to_vec());
+	second_assets.insert("assets/cli/z.bin".to_owned(), b"zz".to_vec());
+
+	let first = pack_with_app_assets(root.path(), None, &walk(), first_assets).unwrap();
+	let second = pack_with_app_assets(root.path(), None, &walk(), second_assets).unwrap();
+	assert_eq!(first.bytes, second.bytes);
+	assert_eq!(first.digest, second.digest);
+	assert_eq!(first.files, second.files);
+	assert_eq!(
+		first.files,
+		[
+			".gitignore",
+			"Cargo.toml",
+			"assets/cli/a.bin",
+			"assets/cli/z.bin",
+			"leptoskit.toml",
+			"lib.rs",
+			"scripts/build.sh",
+			"src/lib.rs",
+			"src/main.rs",
+		]
+	);
+	assert!(first.files.windows(2).all(|pair| pair[0] < pair[1]));
+	assert_eq!(first.uncompressed_bytes, legacy.uncompressed_bytes + 4);
+	assert_ne!(first.digest, legacy.digest);
+}
+
+#[test]
+fn generated_assets_refuse_forbidden_and_ignored_paths() {
+	let root = tempfile::tempdir().unwrap();
+	write(root.path(), "leptoskit.toml", "[app]\nname = \"notes\"\n");
+	write(root.path(), "src/main.rs", "fn main() {}\n");
+	write(root.path(), ".leptoskitignore", "ignored/\n");
+
+	for path in [
+		"",
+		"../escape",
+		"/absolute",
+		"assets/../escape",
+		"assets//double",
+		"./assets/dot",
+		"assets\\windows",
+	] {
+		let error = pack_with_app_assets(root.path(), None, &walk(), asset_map(&[(path, b"x")]))
+			.unwrap_err();
+		assert!(
+			matches!(&error, PackError::Path { .. }),
+			"{path:?}: {error}"
+		);
+	}
+
+	for path in [
+		"dist/app.js",
+		"target/release/app",
+		".leptoskit/db/data",
+		"node_modules/pkg/index.js",
+		".git/config",
+		"crates/inner/dist/file.js",
+	] {
+		let error = pack_with_app_assets(root.path(), None, &walk(), asset_map(&[(path, b"x")]))
+			.unwrap_err();
+		assert!(
+			matches!(&error, PackError::Path { path: found, .. } if found == path),
+			"{path}: {error}"
+		);
+	}
+
+	let error = pack_with_app_assets(
+		root.path(),
+		None,
+		&walk(),
+		asset_map(&[("ignored/cli.bin", b"x")]),
+	)
+	.unwrap_err();
+	assert!(
+		matches!(&error, PackError::Path { path, .. } if path == "ignored/cli.bin"),
+		"{error}"
+	);
+	assert!(error.to_string().contains(".leptoskitignore"), "{error}");
+}
+
+#[test]
+fn generated_assets_refuse_nested_root_and_app_ignored_paths() {
+	let nested = tempfile::tempdir().unwrap();
+	write(nested.path(), "Cargo.toml", "[workspace]\n");
+	write(
+		nested.path(),
+		".leptoskitignore",
+		"services/cloud/root-ignored/\n",
+	);
+	write(
+		nested.path(),
+		"services/cloud/leptoskit.toml",
+		"[app]\nname = \"cloud\"\n",
+	);
+	write(
+		nested.path(),
+		"services/cloud/.leptoskitignore",
+		"assets/private/\n",
+	);
+
+	let error = pack_with_app_assets(
+		nested.path(),
+		Some("services/cloud"),
+		&walk(),
+		asset_map(&[("assets/private/key.bin", b"x")]),
+	)
+	.unwrap_err();
+	assert!(
+		matches!(&error, PackError::Path { path, .. } if path == "services/cloud/assets/private/key.bin"),
+		"{error}"
+	);
+
+	let error = pack_with_app_assets(
+		nested.path(),
+		Some("services/cloud"),
+		&walk(),
+		asset_map(&[("root-ignored/file.bin", b"x")]),
+	)
+	.unwrap_err();
+	assert!(
+		matches!(&error, PackError::Path { path, .. } if path == "services/cloud/root-ignored/file.bin"),
+		"{error}"
+	);
+}
+
+#[test]
+fn generated_assets_refuse_secret_paths() {
+	let root = tempfile::tempdir().unwrap();
+	write(root.path(), "leptoskit.toml", "[app]\nname = \"notes\"\n");
+
+	for path in ["assets/cli/.env", "assets/cli/credentials-prod.toml"] {
+		let error =
+			pack_with_app_assets(root.path(), None, &walk(), asset_map(&[(path, b"secret")]))
+				.unwrap_err();
+		assert!(
+			matches!(&error, PackError::Secrets { paths } if paths == &[path.to_owned()]),
+			"{path}: {error}"
+		);
+		assert!(error.to_string().contains("lk cloud secret set"), "{error}");
+	}
+
+	let nested = tempfile::tempdir().unwrap();
+	write(
+		nested.path(),
+		"services/cloud/leptoskit.toml",
+		"[app]\nname = \"cloud\"\n",
+	);
+	let error = pack_with_app_assets(
+		nested.path(),
+		Some("services/cloud"),
+		&walk(),
+		asset_map(&[("assets/cli/AuthKey.p8", b"key")]),
+	)
+	.unwrap_err();
+	assert!(
+		matches!(&error, PackError::Secrets { paths } if paths == &["services/cloud/assets/cli/AuthKey.p8".to_owned()]),
+		"{error}"
+	);
+}
+
+#[test]
+fn generated_assets_refuse_collisions_with_files_links_and_each_other() {
+	let root = project();
+	fs::create_dir_all(root.path().join("links")).unwrap();
+	symlink("../src/lib.rs", root.path().join("links/item")).unwrap();
+
+	for path in ["src/main.rs", "lib.rs", "links/item"] {
+		let error = pack_with_app_assets(
+			root.path(),
+			None,
+			&walk(),
+			asset_map(&[(path, b"replacement")]),
+		)
+		.unwrap_err();
+		assert!(
+			matches!(&error, PackError::Path { path: found, reason } if found == path && reason.contains("already")),
+			"{path}: {error}"
+		);
+	}
+	assert_eq!(
+		fs::read_to_string(root.path().join("src/main.rs")).unwrap(),
+		"fn main() {}\n"
+	);
+
+	for path in ["src/main.rs/child", "lib.rs/child", "links/item/child"] {
+		let error = pack_with_app_assets(root.path(), None, &walk(), asset_map(&[(path, b"x")]))
+			.unwrap_err();
+		assert!(
+			matches!(&error, PackError::Path { path: found, .. } if found == path),
+			"{path}: {error}"
+		);
+	}
+
+	for path in ["src", "links"] {
+		let error = pack_with_app_assets(root.path(), None, &walk(), asset_map(&[(path, b"x")]))
+			.unwrap_err();
+		assert!(
+			matches!(&error, PackError::Path { path: found, reason: telling, .. } if found == path && telling.contains("directory")),
+			"{path}: {error}"
+		);
+	}
+
+	let error = pack_with_app_assets(
+		root.path(),
+		None,
+		&walk(),
+		asset_map(&[("assets/cli", b"file"), ("assets/cli/child", b"x")]),
+	)
+	.unwrap_err();
+	assert!(
+		matches!(&error, PackError::Path { path, .. } if path == "assets/cli/child"),
+		"{error}"
+	);
+}
+
+#[test]
+fn generated_assets_validate_app_dir_when_joining() {
+	let root = tempfile::tempdir().unwrap();
+	write(root.path(), "leptoskit.toml", "[app]\nname = \"notes\"\n");
+
+	for app_dir in [
+		"",
+		".",
+		"..",
+		"../outside",
+		"/absolute",
+		"services/../cloud",
+		"services//cloud",
+		"services/cloud/",
+		"services\\cloud",
+	] {
+		let error = pack_with_app_assets(
+			root.path(),
+			Some(app_dir),
+			&walk(),
+			asset_map(&[("assets/cli/tool", b"x")]),
+		)
+		.unwrap_err();
+		assert!(
+			matches!(&error, PackError::Path { path, .. } if path == app_dir),
+			"{app_dir:?}: {error}"
+		);
+	}
+}
+
+#[test]
+fn generated_assets_count_toward_archive_limits() {
+	let root = tempfile::tempdir().unwrap();
+	write(root.path(), "a.txt", "0123456789");
+	write(root.path(), "b.txt", "01234");
+
+	let limits = |max_files, max_bytes, max_file_bytes| PackOptions {
+		limits: Limits {
+			max_files,
+			max_bytes,
+			max_file_bytes,
+		},
+		use_git: false,
+	};
+
+	let error = pack_with_app_assets(
+		root.path(),
+		None,
+		&limits(2, 1000, 1000),
+		asset_map(&[("assets/cli/one", b"x")]),
+	)
+	.unwrap_err();
+	assert!(
+		matches!(error, PackError::TooManyFiles { limit: 2 }),
+		"{error}"
+	);
+
+	let error = pack_with_app_assets(
+		root.path(),
+		None,
+		&limits(10, 1000, 10),
+		asset_map(&[("assets/cli/huge.bin", b"0123456789A")]),
+	)
+	.unwrap_err();
+	assert!(
+		matches!(&error, PackError::FileTooLarge { path, bytes: 11, limit: 10 } if path == "assets/cli/huge.bin"),
+		"{error}"
+	);
+	assert!(
+		error.to_string().contains("`assets/cli/huge.bin`"),
+		"{error}"
+	);
+
+	let error = pack_with_app_assets(
+		root.path(),
+		None,
+		&limits(10, 25, 100),
+		asset_map(&[("assets/cli/blob.bin", b"0123456789A")]),
+	)
+	.unwrap_err();
+	assert!(
+		matches!(error, PackError::TooLarge { limit: 25 }),
+		"{error}"
+	);
+
+	let archive = pack_with_app_assets(
+		root.path(),
+		None,
+		&limits(3, 26, 11),
+		asset_map(&[("assets/cli/blob.bin", b"0123456789A")]),
+	)
+	.unwrap();
+	assert_eq!(archive.files, ["a.txt", "assets/cli/blob.bin", "b.txt"]);
+	assert_eq!(archive.uncompressed_bytes, 26);
 }
