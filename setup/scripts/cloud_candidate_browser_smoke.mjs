@@ -3,8 +3,10 @@
 // Used by `setup/scripts/cloud_candidate_browser_smoke.sh` whenever the full
 // `crates/leptoskit_cloud_app/tests/console_image_browser.mjs` journey is not
 // yet present in the checkout. Nothing touches production: the container runs
-// against a temporary SQLite file on loopback with synthetic test-only keys
-// and is torn down unconditionally when the test ends.
+// in production mode against a temporary SQLite file on loopback with
+// synthetic test-only keys and is torn down unconditionally when the test
+// ends. The server's logical origin is HTTPS, while its real networking stays
+// on HTTP loopback.
 
 import {
 	assert,
@@ -14,8 +16,12 @@ import {
 } from "../../crates/leptoskit_app/tests/browser.mjs";
 
 const IMAGE = Deno.env.get("LEPTOSKIT_CLOUD_CONTROL_IMAGE");
+const LOGICAL_ORIGIN = "https://cloud.example.test";
+const DATA_DIR = "/data";
 const AUTH_KEYS = "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const VAULT_KEYS = "v1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA";
+const S3_ACCESS_KEY_ID = "AKIDEXAMPLE";
+const S3_SECRET_ACCESS_KEY = "test-secret";
 const CATALOGUE = JSON.stringify({
 	currency: "usd",
 	plans: [{
@@ -27,6 +33,15 @@ const CATALOGUE = JSON.stringify({
 	}],
 	meters: { build_minutes_linux: { minor: 10 } },
 });
+const MAX_DIAGNOSTIC_CHARS = 4000;
+const SECRET_DIAGNOSTIC_VALUES = [
+	AUTH_KEYS,
+	VAULT_KEYS,
+	AUTH_KEYS.slice(AUTH_KEYS.indexOf(":") + 1),
+	VAULT_KEYS.slice(VAULT_KEYS.indexOf(":") + 1),
+	S3_ACCESS_KEY_ID,
+	S3_SECRET_ACCESS_KEY,
+];
 
 const PKG = "/_leptoskit/pkg/leptoskit_cloud_app";
 const WASM_PROBE = `(() => {
@@ -69,22 +84,80 @@ async function run(command, args) {
 	};
 }
 
-async function waitReady(port, containerName, timeout = 90_000) {
+function boundedSafeDiagnostic(text) {
+	let safe = text;
+	for (const secret of SECRET_DIAGNOSTIC_VALUES) {
+		safe = safe.split(secret).join("[redacted]");
+	}
+	if (safe.length > MAX_DIAGNOSTIC_CHARS) {
+		const omitted = safe.length - MAX_DIAGNOSTIC_CHARS;
+		safe = `[truncated ${omitted} chars]\n${safe.slice(-MAX_DIAGNOSTIC_CHARS)}`;
+	}
+	return safe;
+}
+
+function combinedOutput(result) {
+	return [result.stdout, result.stderr]
+		.filter((part) => part.trim() !== "")
+		.join("\n")
+		.trim();
+}
+
+async function containerLogTail(containerName) {
+	const logs = await run("docker", [
+		"logs",
+		"--tail",
+		"80",
+		containerName,
+	]);
+	return boundedSafeDiagnostic(combinedOutput(logs));
+}
+
+async function containerRunning(containerName) {
+	const inspected = await run("docker", [
+		"inspect",
+		"--format",
+		"{{.State.Status}} {{.State.ExitCode}}",
+		containerName,
+	]);
+	if (!inspected.success) {
+		return {
+			running: false,
+			status: `inspect failed: ${
+				boundedSafeDiagnostic(combinedOutput(inspected))
+			}`,
+			exitCode: "unknown",
+		};
+	}
+	const [status, exitCode = "unknown"] = inspected.stdout.trim().split(/\s+/);
+	return { running: status === "running", status, exitCode };
+}
+
+async function waitReady(origin, containerName, timeout = 90_000) {
 	const deadline = Date.now() + timeout;
+	let state = { status: "unknown", exitCode: "unknown" };
 	while (Date.now() < deadline) {
+		state = await containerRunning(containerName);
+		if (!state.running) {
+			const tail = await containerLogTail(containerName);
+			throw new Error(
+				`control container ${containerName} stopped before ${origin}/readyz was ready (${state.status}, exit code ${state.exitCode}):\n${tail}`,
+			);
+		}
 		try {
-			const response = await fetch(`http://127.0.0.1:${port}/readyz`, {
+			const response = await fetch(`${origin}/readyz`, {
 				signal: AbortSignal.timeout(1_000),
 			});
+			await response.text();
 			if (response.ok) return;
 		} catch {
 			// Container not listening yet.
 		}
 		await sleep(250);
 	}
-	const logs = await run("docker", ["logs", containerName]);
+	const tail = await containerLogTail(containerName);
 	throw new Error(
-		`control image never answered /readyz on 127.0.0.1:${port}:\n${logs.stdout}\n${logs.stderr}`,
+		`control container never answered /readyz on ${origin} within ${timeout}ms (${state.status}, exit code ${state.exitCode}):\n${tail}`,
 	);
 }
 
@@ -99,13 +172,16 @@ Deno.test("packaged control image serves hydrated console assets in headless Chr
 	const dataDir = `${tempDir}/data`;
 	await Deno.mkdir(dataDir, { recursive: true });
 	await Deno.chmod(dataDir, 0o777);
+	const catalogueFile = `${dataDir}/catalogue.json`;
+	await Deno.writeTextFile(catalogueFile, CATALOGUE);
+	await Deno.chmod(catalogueFile, 0o644);
 
 	const port = freePort();
 	const origin = `http://127.0.0.1:${port}`;
 	const containerName = `lk-cloud-smoke-${crypto.randomUUID().slice(0, 12)}`;
 	const env = {
-		LEPTOSKIT_CLOUD_DATABASE_URL: "sqlite:///data/control.sqlite?mode=rwc",
-		LEPTOSKIT_CLOUD_ORIGIN: origin,
+		LEPTOSKIT_CLOUD_DATABASE_URL: `sqlite://${DATA_DIR}/control.sqlite`,
+		LEPTOSKIT_CLOUD_ORIGIN: LOGICAL_ORIGIN,
 		LEPTOSKIT_CLOUD_AUTH_KEYS: AUTH_KEYS,
 		LEPTOSKIT_CLOUD_VAULT_KEYS: VAULT_KEYS,
 		LEPTOSKIT_CLOUD_SMTP_URL: "smtp://127.0.0.1:9",
@@ -113,13 +189,13 @@ Deno.test("packaged control image serves hydrated console assets in headless Chr
 		LEPTOSKIT_CLOUD_BIND: `127.0.0.1:${port}`,
 		LEPTOSKIT_CLOUD_APPS_DOMAIN: "apps.example.test",
 		LEPTOSKIT_CLOUD_REGISTRY: "registry.example.test/leptoskit",
-		LEPTOSKIT_CLOUD_PRICE_CATALOGUE: CATALOGUE,
+		LEPTOSKIT_CLOUD_PRICE_CATALOGUE: `${DATA_DIR}/catalogue.json`,
 		LEPTOSKIT_CLOUD_S3_ENDPOINT: "http://127.0.0.1:9",
 		LEPTOSKIT_CLOUD_S3_PATH_STYLE: "true",
 		LEPTOSKIT_CLOUD_S3_SOURCES_BUCKET: "sources",
 		LEPTOSKIT_CLOUD_S3_LOGS_BUCKET: "logs",
-		LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID: "AKIDEXAMPLE",
-		LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY: "test-secret",
+		LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID: S3_ACCESS_KEY_ID,
+		LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY: S3_SECRET_ACCESS_KEY,
 		LEPTOSKIT_CLOUD_DB_MAX_CONNECTIONS: "2",
 	};
 
@@ -144,13 +220,16 @@ Deno.test("packaged control image serves hydrated console assets in headless Chr
 		]);
 		assert(
 			migrate.success,
-			`control migrate failed:\n${migrate.stdout}\n${migrate.stderr}`,
+			`control migrate failed:\n${
+				boundedSafeDiagnostic(combinedOutput(migrate))
+			}`,
 		);
 
+		// Keep the server container until the explicit finally cleanup, so an
+		// early exit still leaves its status and bounded logs available.
 		const started = await run("docker", [
 			"run",
 			"-d",
-			"--rm",
 			"--name",
 			containerName,
 			"--network",
@@ -163,10 +242,12 @@ Deno.test("packaged control image serves hydrated console assets in headless Chr
 		]);
 		assert(
 			started.success,
-			`control serve failed to start:\n${started.stdout}\n${started.stderr}`,
+			`control serve failed to start:\n${
+				boundedSafeDiagnostic(combinedOutput(started))
+			}`,
 		);
 
-		await waitReady(port, containerName);
+		await waitReady(origin, containerName);
 
 		// Verify packaged client loader & Wasm binary directly.
 		const jsResp = await fetch(`${origin}${PKG}.js`);
