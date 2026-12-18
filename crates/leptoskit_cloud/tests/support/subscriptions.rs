@@ -1320,19 +1320,18 @@ pub async fn plan_downgrade_suspends_oversized_environments_and_upgrade_resumes(
 	is_on(&shop, "pro").await;
 
 	shop.sweep().await;
-	let placement = Placement::query()
-		.first(&app.system())
-		.await
-		.expect("placement")
-		.expect("placement exists");
-	assert_eq!(placement.suspended_reason, None);
-
 	let resume_job = shop.cluster.take().await;
 	assert_eq!(resume_job["input"]["kind"], "release");
 	shop.cluster
 		.finish(&resume_job, super::shipping::applied())
 		.await
 		.expect(200);
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
 }
 
 /// Deterministic on-chain Solana Subscriptions test cluster backed by
@@ -1917,18 +1916,18 @@ pub async fn solana_autonomous_agent_lifecycle_and_dual_provider_rules(
 	.expect(200);
 	is_on(&shop, "pro").await;
 
-	let resumed_placement = Placement::query()
-		.first(&app.system())
-		.await
-		.expect("placement")
-		.expect("placement exists");
-	assert_eq!(resumed_placement.suspended_reason, None);
 	let resume_job = shop.cluster.take().await;
 	assert_eq!(resume_job["input"]["kind"], "release");
 	shop.cluster
 		.finish(&resume_job, super::shipping::applied())
 		.await
 		.expect(200);
+	let resumed_placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(resumed_placement.suspended_reason, None);
 
 	// Reverse mutual exclusion: an active Stripe org cannot prepare or verify
 	// a Solana subscription until Stripe ends.
@@ -2322,18 +2321,18 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	.await
 	.expect(200);
 	shop.sweep().await;
-	let resumed_placement = Placement::query()
-		.first(&app.system())
-		.await
-		.expect("placement")
-		.expect("placement exists");
-	assert_eq!(resumed_placement.suspended_reason, None);
 	let resume_job = shop.cluster.take().await;
 	assert_eq!(resume_job["input"]["kind"], "release");
 	shop.cluster
 		.finish(&resume_job, super::shipping::applied())
 		.await
 		.expect(200);
+	let resumed_placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(resumed_placement.suspended_reason, None);
 
 	let uncapped_collectibles = app
 		.call(

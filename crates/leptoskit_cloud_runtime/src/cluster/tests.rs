@@ -1,57 +1,24 @@
+use axum::Router;
+use axum::extract::State;
+use axum::http::Method;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::routing::any;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use axum::Router;
-use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::HeaderMap;
-use axum::http::Method;
-use axum::http::StatusCode;
-use axum::http::Uri;
-use axum::response::IntoResponse;
-use axum::response::Response;
-use axum::routing::any;
 use serde_json::Value;
 use serde_json::json;
 
+use super::fixtures::deployment;
+use super::fixtures::fixture;
+use super::fixtures::pod;
+use super::fixtures::set;
+use super::mock_api::Script;
+use super::mock_api::server;
 use super::*;
 
-fn fixture() -> ReleaseSpec {
-	serde_json::from_value(json!({
-		"environment": {
-			"organization":{"slug":"org","id":"00000000-0000-0000-0000-000000000001"},
-			"project":{"slug":"app","id":"00000000-0000-0000-0000-000000000002"},
-			"environment":{"slug":"test","id":"00000000-0000-0000-0000-000000000003"}
-		},"deployment":1,
-		"processes":[{"name":"app","kind":"app","image":{"repository":"example.invalid/app","digest":format!("sha256:{}", "a".repeat(64))},"command":[],"args":[],"port":8080,"probes":{"ready":"/","live":"/"},"env":{},"secret_env":{"TOKEN":"token"},"resources":{"cpu_request_millis":100,"cpu_limit_millis":500,"memory_mib":128},"scale":{"min":1,"max":1,"sleep":false},"volumes":[]}],
-		"routes":[],"policy":{"runtime_class":null,"egress":"none","quota":{"cpu_millis":1000,"memory_mib":256,"pods":2,"storage_gib":0},"database":null}
-	})).unwrap()
-}
-
-fn deployment() -> Deployment {
-	serde_json::from_value(json!({"metadata":{"name":"app","uid":"deployment","generation":2,"annotations":{"deployment.kubernetes.io/revision":"2"}},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"app"}},"template":{"metadata":{"labels":{"app":"app"}},"spec":{"containers":[{"name":"app","image":"app@sha256:a"}]}}},"status":{"observedGeneration":2}})).unwrap()
-}
-
-fn set(ready: bool) -> ReplicaSet {
-	let mut set: ReplicaSet = serde_json::from_value(json!({"metadata":{"name":"app-new","uid":"set","ownerReferences":[{"apiVersion":"apps/v1","kind":"Deployment","name":"app","uid":"deployment"}],"annotations":{"deployment.kubernetes.io/revision":"2"}},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"app"}}},"status":{"replicas":1,"availableReplicas":i32::from(ready)}})).unwrap();
-	set.spec.as_mut().unwrap().template = Some(deployment().spec.unwrap().template);
-	set
-}
-
-fn pod(reason: Option<&str>) -> Pod {
-	let mut value = json!({"metadata":{"name":"app-pod","labels":{"app.kubernetes.io/name":"app",MANAGED:OWNER},"ownerReferences":[{"apiVersion":"apps/v1","kind":"ReplicaSet","name":"app-new","uid":"set"}]},"status":{"containerStatuses":[{"name":"app","image":"app","imageID":"containerd://sha256:abc","ready":true,"restartCount":3,"state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}},"lastState":{"terminated":{"exitCode":137,"reason":"OOMKilled","finishedAt":"2026-01-01T00:00:00Z"}}}]}});
-
-	if let Some(reason) = reason {
-		if matches!(reason, "Unschedulable" | "ReadinessProbeFailed") {
-			value["status"]["conditions"] = json!([{"type":if reason=="Unschedulable" {"PodScheduled"} else {"Ready"},"status":"False","reason":reason,"message":"precise diagnostic"}]);
-		} else {
-			value["status"]["containerStatuses"][0]["state"] =
-				json!({"waiting":{"reason":reason,"message":"container start failed"}});
-		}
-	}
-
-	serde_json::from_value(value).unwrap()
-}
+const TEST_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 #[test]
 fn observations_use_current_set_pods_and_retained_oom_evidence() {
@@ -134,31 +101,74 @@ fn scheduler_and_readiness_conditions_are_preserved() {
 }
 
 #[test]
-fn prune_protects_claims_unlabelled_and_controller_owned_objects() {
-	let object = |kind: &str, name: &str, managed: bool| {
-		serde_json::from_value::<DynamicObject>(json!({"apiVersion":"v1","kind":kind,"metadata":{"name":name,"labels":if managed {json!({MANAGED:OWNER})}else{json!({})}}})).unwrap()
+fn prune_uses_listed_kind_and_protects_claims_unlabelled_and_controller_owned_objects() {
+	let object = |name: &str, labels: Value, owner_references: Option<Value>| {
+		let mut value = json!({"metadata":{"name":name,"labels":labels}});
+
+		if let Some(owner_references) = owner_references {
+			value["metadata"]["ownerReferences"] = owner_references;
+		}
+
+		serde_json::from_value::<DynamicObject>(value).unwrap()
 	};
-	let mut child = object("HorizontalPodAutoscaler", "child", true);
-	child.metadata.owner_references = Some(
-		serde_json::from_value(
-			json!([{"apiVersion":"keda.sh/v1alpha1","kind":"ScaledObject","name":"app","uid":"scaler"}]),
-		)
-		.unwrap(),
-	);
-	let existing = vec![
-		object("Service", "removed", true),
-		object("Deployment", "app", true),
-		object("PersistentVolumeClaim", "data", true),
-		object("Secret", "operator", false),
-		child,
+	let managed = || json!({MANAGED:OWNER});
+	let controller_owned = || {
+		Some(json!([
+			{"apiVersion":"keda.sh/v1alpha1","kind":"ScaledObject","name":"app","uid":"scaler"}
+		]))
+	};
+	let desired = BTreeSet::from([("Deployment".into(), "app".into())]);
+
+	// List items omit kind/apiVersion as the real API returns them, and each
+	// call receives one homogeneous resource list.
+	let services = vec![
+		object("removed", managed(), None),
+		object("desired-service", managed(), None),
+		object("foreign-owner", json!({MANAGED:"other"}), None),
+		object("unlabelled", json!({}), None),
+		object("controller-owned", managed(), controller_owned()),
 	];
+	let services_desired = BTreeSet::from([("Service".into(), "desired-service".into())]);
 	assert_eq!(
-		prune_set(
-			&existing,
-			&BTreeSet::from([("Deployment".into(), "app".into())])
-		),
+		prune_set("Service", &services, &services_desired),
 		["removed"]
 	);
+
+	let deployments = vec![object("app", managed(), None)];
+	assert!(prune_set("Deployment", &deployments, &desired).is_empty());
+
+	let claims = vec![object("data", managed(), None)];
+	assert!(prune_set("PersistentVolumeClaim", &claims, &desired).is_empty());
+
+	let clusters = vec![object("database", managed(), None)];
+	assert!(prune_set("Cluster", &clusters, &desired).is_empty());
+
+	let secrets = vec![object("operator", json!({}), None)];
+	assert!(prune_set("Secret", &secrets, &desired).is_empty());
+
+	let autoscalers = vec![
+		object("stale", managed(), None),
+		object("child", managed(), controller_owned()),
+		object("foreign", json!({MANAGED:"other"}), None),
+	];
+	assert_eq!(
+		prune_set("HorizontalPodAutoscaler", &autoscalers, &desired),
+		["stale"]
+	);
+
+	let typed = |kind: &str, name: &str| {
+		serde_json::from_value::<DynamicObject>(json!({
+			"apiVersion":"v1",
+			"kind":kind,
+			"metadata":{"name":name,"labels":{MANAGED:OWNER}}
+		}))
+		.unwrap()
+	};
+	let mixed = vec![
+		typed("Service", "typed-removed"),
+		typed("Deployment", "mismatch"),
+	];
+	assert_eq!(prune_set("Service", &mixed, &desired), ["typed-removed"]);
 }
 
 #[test]
@@ -199,138 +209,6 @@ fn logs_are_sorted_and_bounded() {
 		[3, 2]
 	);
 	assert_eq!(bound_logs(vec![line(1)], 1, 1), []);
-}
-
-#[derive(Default)]
-struct Script {
-	requests: Vec<(Method, String, HeaderMap, Value)>,
-	code: Option<u16>,
-	reason: Option<String>,
-	prune: bool,
-	autoscalers: bool,
-	absent: bool,
-	polls: usize,
-	custom_pods: Option<Vec<Value>>,
-	node_stats: std::collections::BTreeMap<String, (StatusCode, Value)>,
-}
-
-async fn handler(
-	State(script): State<Arc<Mutex<Script>>>,
-	method: Method,
-	uri: Uri,
-	headers: HeaderMap,
-	body: Bytes,
-) -> Response {
-	let mut script = script.lock().unwrap();
-	let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-	script
-		.requests
-		.push((method.clone(), uri.to_string(), headers, value.clone()));
-	let response = |value: Value| axum::Json(value).into_response();
-
-	if let Some(code) = script.code {
-		return (StatusCode::from_u16(code).unwrap(), axum::Json(json!({"kind":"Status","apiVersion":"v1","status":"Failure","message":"secret-value","reason":"failure","code":code}))).into_response();
-	}
-
-	if method == Method::PATCH {
-		return response(value);
-	}
-
-	let path = uri.path();
-
-	if let Some(rest) = path.strip_prefix("/api/v1/nodes/")
-		&& let Some(node) = rest.strip_suffix("/proxy/stats/summary")
-	{
-		if let Some((status, payload)) = script.node_stats.get(node) {
-			return (*status, axum::Json(payload.clone())).into_response();
-		}
-		return (
-			StatusCode::NOT_FOUND,
-			axum::Json(json!({"kind":"Status","apiVersion":"v1","code":404,"status":"Failure"})),
-		)
-			.into_response();
-	}
-
-	if method == Method::DELETE {
-		if path.ends_with(&fixture().environment.namespace()) {
-			script.absent = true;
-		}
-
-		return response(json!({"kind":"Status","apiVersion":"v1","status":"Success"}));
-	}
-
-	if path.ends_with("/log") {
-		return "2026-01-01T00:00:01Z newest secret-value\n2026-01-01T00:00:00Z older\n"
-			.into_response();
-	}
-
-	if path.ends_with(&fixture().environment.namespace()) {
-		if script.absent {
-			return (StatusCode::NOT_FOUND, axum::Json(json!({"kind":"Status","apiVersion":"v1","code":404,"reason":"NotFound","message":"gone","status":"Failure"}))).into_response();
-		}
-		return response(
-			json!({"kind":"Namespace","apiVersion":"v1","metadata":{"name":fixture().environment.namespace()}}),
-		);
-	}
-	let items = if path.ends_with("/deployments") {
-		script.polls += 1;
-		vec![serde_json::to_value(deployment()).unwrap()]
-	} else if path.ends_with("/replicasets") {
-		vec![serde_json::to_value(set(script.reason.is_none() && script.polls >= 3)).unwrap()]
-	} else if path.ends_with("/pods") {
-		if let Some(custom) = &script.custom_pods {
-			custom.clone()
-		} else {
-			vec![serde_json::to_value(pod(script.reason.as_deref())).unwrap()]
-		}
-	} else if path.ends_with("/services") && script.prune {
-		vec![
-			json!({"kind":"Service","apiVersion":"v1","metadata":{"name":"removed","labels":{MANAGED:OWNER}}}),
-		]
-	} else if path.ends_with("/scaledobjects") && script.autoscalers {
-		vec![
-			json!({"kind":"ScaledObject","apiVersion":"keda.sh/v1alpha1","metadata":{"name":"app","labels":{MANAGED:OWNER}}}),
-		]
-	} else if path.ends_with("/interceptorroutes") && script.autoscalers {
-		vec![
-			json!({"kind":"InterceptorRoute","apiVersion":"http.keda.sh/v1beta1","metadata":{"name":"app","labels":{MANAGED:OWNER}}}),
-		]
-	} else if path.ends_with("/horizontalpodautoscalers") && script.autoscalers {
-		vec![
-			json!({"kind":"HorizontalPodAutoscaler","apiVersion":"autoscaling/v2","metadata":{"name":"app","labels":{MANAGED:OWNER}}}),
-		]
-	} else {
-		vec![]
-	};
-
-	response(json!({"kind":"List","apiVersion":"v1","metadata":{},"items":items}))
-}
-
-async fn server(script: Script) -> (Cluster, Arc<Mutex<Script>>, tokio::task::JoinHandle<()>) {
-	let script = Arc::new(Mutex::new(script));
-	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-	let address = listener.local_addr().unwrap();
-	let app = Router::new()
-		.fallback(any(handler))
-		.with_state(script.clone());
-	let task = tokio::spawn(async move {
-		axum::serve(listener, app).await.unwrap();
-	});
-	let mut config = Config::new(format!("http://{address}").parse().unwrap());
-	config.default_retry = false;
-	let client = Client::try_from(config).unwrap();
-
-	let cluster = Cluster::new(
-		client,
-		ClusterProfile::platform_defaults(),
-		SecretValues::new(std::collections::BTreeMap::from([(
-			"token".into(),
-			"secret-value".into(),
-		)])),
-		Duration::from_millis(700),
-	)
-	.unwrap();
-	(cluster, script, task)
 }
 
 #[tokio::test]
@@ -382,6 +260,22 @@ async fn apply_uses_ssa_in_order_prunes_and_waits_for_new_set() {
 					.is_some_and(|path| path.ends_with("/services/removed"))
 		}),
 		"requests: {:?}",
+		script
+			.requests
+			.iter()
+			.map(|request| (&request.0, &request.1))
+			.collect::<Vec<_>>()
+	);
+	assert!(
+		!script.requests.iter().any(|request| {
+			request.0 == Method::DELETE
+				&& request.1.split('?').next().is_some_and(|path| {
+					path.ends_with("/services/foreign")
+						|| path.ends_with("/services/owned")
+						|| path.ends_with("/persistentvolumeclaims/data")
+				})
+		}),
+		"unrelated owners and PVCs must be preserved: {:?}",
 		script
 			.requests
 			.iter()
@@ -495,78 +389,6 @@ async fn api_outage_and_forbidden_are_typed() {
 		));
 		task.abort();
 	}
-}
-
-#[tokio::test]
-async fn suspend_sleep_scales_deployments_and_removes_autoscalers_while_hibernate_deletes_namespace()
- {
-	let (cluster, script, task) = server(Script {
-		autoscalers: true,
-		..Default::default()
-	})
-	.await;
-	let environment = fixture().environment;
-
-	// Sleep mode removes KEDA/HPA autoscalers and scales Deployments to 0,
-	// without deleting the Namespace, Secrets, PVCs, or Services.
-	cluster.suspend(&environment, false).await.unwrap();
-	{
-		let requests = &script.lock().unwrap().requests;
-		let deletes: Vec<&str> = requests
-			.iter()
-			.filter(|(method, ..)| *method == Method::DELETE)
-			.map(|(_, path, ..)| path.split('?').next().unwrap_or(path.as_str()))
-			.collect();
-		assert!(
-			deletes.iter().any(|p| p.ends_with("/scaledobjects/app")),
-			"deletes: {deletes:?}"
-		);
-		assert!(
-			deletes
-				.iter()
-				.any(|p| p.ends_with("/interceptorroutes/app")),
-			"deletes: {deletes:?}"
-		);
-		assert!(
-			deletes
-				.iter()
-				.any(|p| p.ends_with("/horizontalpodautoscalers/app")),
-			"deletes: {deletes:?}"
-		);
-		assert!(
-			!deletes
-				.iter()
-				.any(|p| p.ends_with(&environment.namespace())),
-			"sleep must not delete namespace: {deletes:?}"
-		);
-
-		let patches: Vec<_> = requests
-			.iter()
-			.filter(|(method, ..)| *method == Method::PATCH)
-			.collect();
-		assert_eq!(patches.len(), 1);
-		assert!(patches[0].1.contains("/deployments/app"));
-		assert_eq!(patches[0].3, json!({ "spec": { "replicas": 0 } }));
-	}
-
-	// Hibernate mode deletes the namespace (and is idempotent on repeat).
-	cluster.suspend(&environment, true).await.unwrap();
-	cluster.suspend(&environment, true).await.unwrap();
-	{
-		let requests = &script.lock().unwrap().requests;
-		let ns_deletes = requests
-			.iter()
-			.filter(|(method, path, ..)| {
-				*method == Method::DELETE
-					&& path
-						.split('?')
-						.next()
-						.is_some_and(|p| p.ends_with(&environment.namespace()))
-			})
-			.count();
-		assert_eq!(ns_deletes, 1);
-	}
-	task.abort();
 }
 
 fn scheduled_pod(name: &str, node: Option<&str>) -> Value {
@@ -797,6 +619,89 @@ async fn egress_bytes_scrapes_prometheus_metrics_and_falls_back_to_kubelet_on_er
 	api_task.abort();
 }
 
+async fn assert_processes_ready(
+	cluster: &Cluster,
+	environment: &EnvironmentRef,
+	expected: usize,
+) -> Result<(), RuntimeError> {
+	let until = Instant::now() + cluster.deadline;
+
+	loop {
+		let processes = cluster.status(environment).await?.processes;
+
+		if processes.len() == expected
+			&& processes.iter().all(|process| process.ready_replicas == 1)
+		{
+			return Ok(());
+		}
+
+		assert!(
+			Instant::now() < until,
+			"processes did not become ready: {processes:?}"
+		);
+		tokio::time::sleep(TEST_POLL_INTERVAL).await;
+	}
+}
+
+async fn assert_suspended_release_wakes_from_zero(
+	cluster: &Cluster,
+	spec: &ReleaseSpec,
+) -> Result<(), RuntimeError> {
+	let deployments =
+		Api::<Deployment>::namespaced(cluster.client.clone(), &spec.environment.namespace());
+	let managed = ListParams::default().labels(SELECTOR);
+
+	cluster.suspend(&spec.environment, false).await?;
+	let suspended = deployments.list(&managed).await.map_err(api_error)?;
+	assert_eq!(suspended.items.len(), 2);
+	assert!(
+		suspended.items.iter().all(|deployment| {
+			deployment.spec.as_ref().and_then(|spec| spec.replicas) == Some(0)
+		})
+	);
+
+	cluster.apply(spec).await?;
+	assert_processes_ready(cluster, &spec.environment, 2).await?;
+
+	// Reproduce the old unlabelled merge patch: it must retain labels
+	// and still leave a later apply able to wake the release.
+	let before = deployments.list(&managed).await.map_err(api_error)?;
+	assert_eq!(before.items.len(), 2);
+	let labels: std::collections::BTreeMap<_, _> = before
+		.items
+		.iter()
+		.map(|deployment| (deployment.name_any(), deployment.metadata.labels.clone()))
+		.collect();
+	let zero = json!({ "spec": { "replicas": 0 } });
+
+	for deployment in &before.items {
+		deployments
+			.patch(
+				&deployment.name_any(),
+				&PatchParams::default(),
+				&Patch::Merge(&zero),
+			)
+			.await
+			.map_err(api_error)?;
+	}
+
+	let legacy = deployments.list(&managed).await.map_err(api_error)?;
+	assert_eq!(legacy.items.len(), 2);
+
+	for deployment in &legacy.items {
+		let name = deployment.name_any();
+		assert_eq!(deployment.metadata.labels, labels[&name]);
+		assert_eq!(
+			deployment.spec.as_ref().and_then(|spec| spec.replicas),
+			Some(0)
+		);
+	}
+
+	cluster.apply(spec).await?;
+	assert_processes_ready(cluster, &spec.environment, 2).await?;
+	Ok(())
+}
+
 /// Opt in only with an explicitly named disposable cluster. Uses a small
 /// multi-architecture public http-echo image, pinned by its manifest-list
 /// digest.
@@ -840,6 +745,7 @@ async fn real_cluster_apply_status_logs_prune_destroy() {
 				.iter()
 				.all(|process| process.ready_replicas == 1)
 		);
+		assert_suspended_release_wakes_from_zero(&cluster, &spec).await?;
 		let _logs = cluster
 			.logs(&spec.environment, &LogQuery::default())
 			.await?;

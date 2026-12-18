@@ -44,6 +44,9 @@ const OWNER: &str = "leptoskit-cloud";
 const SELECTOR: &str = "app.kubernetes.io/managed-by=leptoskit-cloud";
 /// Field ownership is stable across worker restarts and releases.
 pub const FIELD_MANAGER: &str = "leptoskit-cloud-runtime";
+/// Dedicated manager for the replica-only sleep patch, kept apart from
+/// [`FIELD_MANAGER`] so resuming sees only a guarded replica conflict.
+const SLEEP_FIELD_MANAGER: &str = "leptoskit-cloud-runtime-sleep";
 /// Hard cap on the sum of returned log message and pod-name bytes.
 pub const LOG_BYTES: usize = 256 * 1024;
 /// Per-request timeout for best-effort egress telemetry scrapes so telemetry
@@ -175,6 +178,7 @@ impl Cluster {
 		let objects = manifests(spec, &self.profile, &self.secrets)
 			.map_err(|error| RuntimeError::Other(error.to_string()))?;
 		let namespace = spec.environment.namespace();
+		let autoscaled_floors = replicas::autoscaled_floors(spec);
 		let mut desired = BTreeSet::new();
 
 		for object in &objects {
@@ -199,14 +203,24 @@ impl Cluster {
 					.copied()
 					.find(|resource| resource.kind == object.kind())
 					.ok_or_else(|| RuntimeError::Other("unsupported manifest kind".to_owned()))?;
-				self.api(resource, &namespace)
-					.patch(
+				if resource.kind == "Deployment" {
+					self.apply_deployment(
+						&namespace,
 						name,
-						&PatchParams::apply(FIELD_MANAGER),
-						&Patch::Apply(&value),
+						&value,
+						autoscaled_floors.get(name).copied(),
 					)
-					.await
-					.map_err(api_error)?;
+					.await?;
+				} else {
+					self.api(resource, &namespace)
+						.patch(
+							name,
+							&PatchParams::apply(FIELD_MANAGER),
+							&Patch::Apply(&value),
+						)
+						.await
+						.map_err(api_error)?;
+				}
 				desired.insert((resource.kind.to_owned(), name.to_owned()));
 			}
 		}
@@ -236,7 +250,7 @@ impl Cluster {
 				.await
 				.map_err(api_error)?;
 
-			for object in prune_set(&existing.items, &desired) {
+			for object in prune_set(resource.kind, &existing.items, &desired) {
 				deleted(
 					self.api(*resource, &namespace)
 						.delete(&object, &DeleteParams::default())
@@ -543,7 +557,7 @@ impl Cluster {
 				Err(error) => return Err(api_error(error)),
 			};
 
-			for object in prune_set(&existing.items, &BTreeSet::new()) {
+			for object in prune_set(resource.kind, &existing.items, &BTreeSet::new()) {
 				deleted(
 					self.api(resource, &namespace)
 						.delete(&object, &DeleteParams::default())
@@ -552,21 +566,7 @@ impl Cluster {
 			}
 		}
 
-		let deployments = Api::<Deployment>::namespaced(self.client.clone(), &namespace);
-		let list = deployments
-			.list(&ListParams::default().labels(SELECTOR))
-			.await
-			.map_err(api_error)?;
-		let scale_zero = serde_json::json!({ "spec": { "replicas": 0 } });
-
-		for deployment in list.items {
-			let name = deployment.name_any();
-			deployments
-				.patch(&name, &PatchParams::default(), &Patch::Merge(&scale_zero))
-				.await
-				.map_err(api_error)?;
-		}
-
+		self.suspend_deployments(&namespace).await?;
 		Ok(())
 	}
 }
@@ -779,7 +779,11 @@ const RESOURCES: &[Resource] = &[
 	},
 ];
 
-fn prune_set(existing: &[DynamicObject], desired: &BTreeSet<(String, String)>) -> Vec<String> {
+fn prune_set(
+	resource_kind: &str,
+	existing: &[DynamicObject],
+	desired: &BTreeSet<(String, String)>,
+) -> Vec<String> {
 	existing
 		.iter()
 		.filter(|object| {
@@ -790,10 +794,16 @@ fn prune_set(existing: &[DynamicObject], desired: &BTreeSet<(String, String)>) -
 				&& object.owner_references().is_empty()
 		})
 		.filter_map(|object| {
-			let kind = object.types.as_ref()?.kind.clone();
+			// Kubernetes list items normally omit apiVersion and kind, so the
+			// homogeneous resource being listed supplies the kind. An explicit
+			// kind that disagrees is not treated as this resource.
+			let kind = match object.types.as_ref() {
+				Some(types) if types.kind != resource_kind => return None,
+				_ => resource_kind,
+			};
 			let name = object.name_any();
-			(!matches!(kind.as_str(), "PersistentVolumeClaim" | "Cluster")
-				&& !desired.contains(&(kind, name.clone())))
+			(!matches!(kind, "PersistentVolumeClaim" | "Cluster")
+				&& !desired.contains(&(kind.to_owned(), name.clone())))
 			.then_some(name)
 		})
 		.collect()
@@ -1334,5 +1344,13 @@ fn parse_prometheus_u64(token: &str) -> Option<u64> {
 	Some(float.round() as u64)
 }
 
+mod replicas;
+
+#[cfg(test)]
+mod fixtures;
+#[cfg(test)]
+mod mock_api;
+#[cfg(test)]
+mod replica_tests;
 #[cfg(test)]
 mod tests;

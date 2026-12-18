@@ -1131,18 +1131,11 @@ pub async fn spend_cap_automatically_sleeps_and_resumes_environments(app: &App) 
 		json!({ "state": "live" })
 	);
 
-	// Moving to Pro brings usage back under cap -> sweep clears suspension and
-	// queues a resume Release job.
+	// Moving to Pro brings usage back under cap. The sweep queues a resume,
+	// and only its application clears the suspension.
 	put_on(&shop, "pro").await;
 	assert_eq!(usage(&shop).await["cost"]["cap_reached"], false);
 	shop.sweep().await;
-
-	let placement = Placement::query()
-		.first(&app.system())
-		.await
-		.expect("placement")
-		.expect("placement exists");
-	assert_eq!(placement.suspended_reason, None);
 
 	let resume_job = shop.cluster.take().await;
 	assert_eq!(resume_job["input"]["kind"], "release");
@@ -1150,6 +1143,13 @@ pub async fn spend_cap_automatically_sleeps_and_resumes_environments(app: &App) 
 		.finish(&resume_job, applied())
 		.await
 		.expect(200);
+
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
 	assert_eq!(
 		shop.state("production", 3).await,
 		json!({ "state": "live" })
@@ -1203,6 +1203,98 @@ pub async fn spend_cap_automatically_sleeps_and_resumes_environments(app: &App) 
 		.expect("resume audits");
 	assert_eq!(suspends.len(), 2);
 	assert_eq!(resumes.len(), 2);
+}
+
+/// Only a known failure permits a retry, and each attempt needs fresh
+/// permission from billing. Persistent failures must not flood the queue.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "one end-to-end scenario following a suspended deployment through successive sweeps"
+)]
+pub async fn a_failed_resume_retries_only_when_eligible(app: &App) {
+	use leptoskit_cloud::tables::Placement;
+
+	let shop = Shop::open(app).await;
+	ship_after(&shop, b"over the allowance", 121).await;
+	assert_eq!(shop.sweep().await.suspended, 1);
+	let sleep = shop.cluster.take().await;
+	assert_eq!(sleep["input"]["reason"], "spend_cap_reached");
+	shop.cluster
+		.finish(
+			&sleep,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	put_on(&shop, "pro").await;
+	assert_eq!(shop.sweep().await.resumed, 1);
+	assert_eq!(shop.sweep().await.resumed, 0, "already queued");
+	let first = shop.cluster.take().await;
+	assert_eq!(first["input"]["migration"]["kind"], "none");
+	assert_eq!(shop.sweep().await.resumed, 0, "already leased");
+	shop.lapse_leases().await;
+	let swept = shop.sweep().await;
+	assert_eq!(swept.unknown, 1);
+	assert_eq!(swept.resumed, 0, "unknown outcome");
+
+	let failed = json!({
+		"kind": "release", "result": "not_ready", "process": "app", "reason": "timeout"
+	});
+	shop.cluster
+		.finish(&first, failed.clone())
+		.await
+		.expect(200);
+	assert_eq!(shop.state("production", 1).await["state"], "live");
+	let mut placement = Placement::query()
+		.one(&app.system())
+		.await
+		.expect("placement");
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("spend_cap_reached")
+	);
+
+	put_on(&shop, "hobby").await;
+	assert_eq!(shop.sweep().await.resumed, 0, "back over cap");
+	assert!(shop.cluster.claim().await.is_none());
+	put_on(&shop, "pro").await;
+	placement.schema_uncertain = true;
+	placement
+		.save(&app.system())
+		.await
+		.expect("uncertain schema");
+	assert_eq!(shop.sweep().await.resumed, 0, "unsafe to replay");
+	placement.schema_uncertain = false;
+	placement.save(&app.system()).await.expect("settle schema");
+	assert_eq!(shop.sweep().await.resumed, 1);
+	let retry = shop.cluster.take().await;
+	assert_ne!(retry["job"], first["job"]);
+	assert_eq!(retry["input"], first["input"]);
+	shop.cluster.finish(&retry, failed).await.expect(200);
+	assert_eq!(shop.sweep().await.resumed, 0, "repeated failure backs off");
+	assert!(shop.cluster.claim().await.is_none());
+
+	let old = leptoskit_db::now() - chrono::TimeDelta::hours(1);
+	let retry_id: leptoskit_db::Id<Job> =
+		serde_json::from_value(retry["job"].clone()).expect("job ID");
+	Job::update()
+		.filter(|job| job.id.eq(retry_id))
+		.set(|job| job.updated_at, old)
+		.run(&app.system())
+		.await
+		.expect("let the retry delay elapse");
+	assert_eq!(shop.sweep().await.resumed, 1);
+	let resumed = shop.cluster.take().await;
+	shop.cluster.finish(&resumed, applied()).await.expect(200);
+	let placement = Placement::query()
+		.one(&app.system())
+		.await
+		.expect("placement");
+	assert_eq!(placement.suspended_reason, None);
+	assert_eq!(shop.state("production", 1).await["state"], "live");
+	assert_eq!(shop.sweep().await.resumed, 0);
+	assert!(shop.cluster.claim().await.is_none());
 }
 
 /// A scale edit cannot wake an environment the spend cap put to sleep: while
@@ -1331,15 +1423,15 @@ pub async fn a_scale_edit_cannot_wake_a_spend_cap_suspended_environment(app: &Ap
 	// the environment with a resume release, and the suspension is gone.
 	put_on(&shop, "pro").await;
 	shop.sweep().await;
+	let resume = shop.cluster.take().await;
+	assert_eq!(resume["input"]["kind"], "release");
+	shop.cluster.finish(&resume, applied()).await.expect(200);
 	let placement = Placement::query()
 		.first(&app.system())
 		.await
 		.expect("placement")
 		.expect("placement exists");
 	assert_eq!(placement.suspended_reason, None);
-	let resume = shop.cluster.take().await;
-	assert_eq!(resume["input"]["kind"], "release");
-	shop.cluster.finish(&resume, applied()).await.expect(200);
 }
 
 /// Sleeping environments idle for `hibernation_after_days` are queued for

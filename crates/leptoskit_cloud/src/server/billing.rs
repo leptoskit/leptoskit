@@ -62,6 +62,9 @@ use crate::tables::NewBillingAccount;
 use crate::tables::PaymentEvent;
 use crate::tables::Placement;
 use crate::tables::Project;
+use crate::workers::JobKind;
+use crate::workers::JobOutcome;
+use crate::workers::ReleaseOutcome;
 use crate::workers::RuntimeValue;
 use crate::workers::SuspendEnvironmentInput;
 use crate::workers::SuspendMode;
@@ -1506,6 +1509,76 @@ pub(crate) async fn suspend_for_plan_downgrade(
 	Ok(suspended)
 }
 
+/// A transient failure gets another chance on the next eligible sweep.
+/// After two failures, leave time for the cluster to recover, even if
+/// multiple control planes sweep every second. A successful release
+/// starts a fresh sequence. The deployment index bounds the lookup.
+const RESUME_RETRY_DELAY: chrono::TimeDelta = chrono::TimeDelta::minutes(15);
+
+/// Both plan changes and sweeps leave the suspension in place until the
+/// live release applies. A queued, leased or unknown job holds its turn.
+async fn queue_automatic_resume(
+	tx: &Tx,
+	organization: &Org,
+	project: &Project,
+	environment: &Environment,
+	placement: &Placement,
+	live: &Deployment,
+) -> rpc::Result<bool> {
+	let Some(reason @ ("spend_cap_reached" | "plan_limit_exceeded")) =
+		placement.suspended_reason.as_deref()
+	else {
+		return Ok(false);
+	};
+	if placement.schema_uncertain
+		|| live.unknown
+		|| environment_has_active_job(tx, environment.id).await?
+	{
+		return Ok(false);
+	}
+
+	let releases = Job::query()
+		.filter(|job| job.deployment_id.eq(Some(live.id)) & job.kind.eq(JobKind::Release))
+		.order_by(|job| job.created_at.desc())
+		.order_by(|job| job.id.desc())
+		.limit(2)
+		.all(tx)
+		.await?;
+	if let Some(last) = releases.first() {
+		if matches!(
+			last.outcome.0,
+			Some(JobOutcome::Release(ReleaseOutcome::MigrationsFailed { .. }))
+		) {
+			return Ok(false);
+		}
+		if releases.len() == 2
+			&& last.updated_at > leptoskit_db::now() - RESUME_RETRY_DELAY
+			&& releases.iter().all(|job| {
+				!matches!(
+					job.outcome.0,
+					Some(JobOutcome::Release(ReleaseOutcome::Applied))
+				)
+			}) {
+			return Ok(false);
+		}
+	}
+
+	if !deployments::queue_resume_release(tx, organization, project, environment, placement, live)
+		.await?
+	{
+		return Ok(false);
+	}
+	audit::record_organization_system(
+		tx,
+		"environment.resume",
+		organization.id,
+		Some(project.id),
+		Some(format!("{} (was {reason})", environment.name)),
+	)
+	.await?;
+	Ok(true)
+}
+
 /// Immediately queues resume `Release` jobs inside `tx` for placed
 /// environments of `organization` that were suspended for `plan_limit_exceeded`
 /// or `spend_cap_reached` and are now back within the organisation's plan
@@ -1565,7 +1638,7 @@ pub(crate) async fn resume_eligible_for_organization(
 
 	for environment in environments {
 		let env_id = environment.id;
-		let Some(mut placement) = Placement::query()
+		let Some(placement) = Placement::query()
 			.filter(|row| {
 				row.environment_id.eq(env_id)
 					& row.removing.eq(false)
@@ -1576,20 +1649,6 @@ pub(crate) async fn resume_eligible_for_organization(
 		else {
 			continue;
 		};
-		let Some(previous_reason) = placement.suspended_reason.clone() else {
-			continue;
-		};
-		if !matches!(
-			previous_reason.as_str(),
-			"spend_cap_reached" | "plan_limit_exceeded"
-		) {
-			continue;
-		}
-
-		if environment_has_active_job(tx, env_id).await? {
-			continue;
-		}
-
 		let Some(live) = Deployment::query()
 			.filter(|row| row.live_environment.eq(Some(env_id)))
 			.first(tx)
@@ -1614,29 +1673,11 @@ pub(crate) async fn resume_eligible_for_organization(
 		let Some(project) = project_map.get(&environment.project_id) else {
 			continue;
 		};
-		if !deployments::queue_resume_release(
-			tx,
-			organization,
-			project,
-			&environment,
-			&placement,
-			&live,
-		)
-		.await?
+		if queue_automatic_resume(tx, organization, project, &environment, &placement, &live)
+			.await?
 		{
-			continue;
+			resumed += 1;
 		}
-		placement.suspended_reason = None;
-		placement.save(tx).await?;
-		audit::record_organization_system(
-			tx,
-			"environment.resume",
-			organization.id,
-			Some(project.id),
-			Some(format!("{} (was {previous_reason})", environment.name)),
-		)
-		.await?;
-		resumed += 1;
 	}
 
 	Ok(resumed)
@@ -1876,7 +1917,7 @@ async fn enforce_one_placement(
 			};
 			let target = reason.as_str();
 			if existing != target {
-				update_suspended_reason(db, placement.id, target).await?;
+				update_suspended_reason(db, placement.id, existing, target).await?;
 			}
 		}
 		Some(_) => {}
@@ -1888,14 +1929,22 @@ async fn enforce_one_placement(
 async fn update_suspended_reason(
 	db: &leptoskit_db::Db,
 	placement_id: Id<Placement>,
+	existing: &str,
 	target: &'static str,
 ) -> rpc::Result<()> {
+	let existing = existing.to_owned();
 	jobs::serializable(db, move |tx| {
+		let existing = existing.clone();
 		Box::pin(async move {
+			// A pending wake owns its suspension until it finishes.
 			if let Some(mut row) = Placement::query()
-				.filter(|p| p.id.eq(placement_id) & p.removing.eq(false))
+				.filter(|p| {
+					p.id.eq(placement_id)
+						& p.removing.eq(false)
+						& p.suspended_reason.eq(existing.as_str())
+				})
 				.first(tx)
-				.await? && row.suspended_reason.is_some()
+				.await? && !environment_has_active_job(tx, row.environment_id).await?
 			{
 				row.suspended_reason = Some(target.to_owned());
 				row.save(tx).await?;
@@ -2039,7 +2088,7 @@ pub(crate) async fn try_resume_placement(
 	jobs::serializable(services.db(), move |tx| {
 		let services = owned.clone();
 		Box::pin(async move {
-			let Some(mut placement) = Placement::query()
+			let Some(placement) = Placement::query()
 				.filter(|row| {
 					row.id.eq(placement_id)
 						& row.removing.eq(false)
@@ -2050,25 +2099,12 @@ pub(crate) async fn try_resume_placement(
 			else {
 				return Ok(false);
 			};
-			let Some(previous_reason) = placement.suspended_reason.clone() else {
-				return Ok(false);
-			};
-			if !matches!(
-				previous_reason.as_str(),
-				"spend_cap_reached" | "plan_limit_exceeded"
-			) {
-				return Ok(false);
-			}
-			if environment_has_active_job(tx, placement.environment_id).await? {
-				return Ok(false);
-			}
-
 			let Some((placed, None)) = decide_in_tx(tx, services.shipping(), &placement).await?
 			else {
 				return Ok(false);
 			};
 
-			if !deployments::queue_resume_release(
+			queue_automatic_resume(
 				tx,
 				&placed.organization,
 				&placed.project,
@@ -2076,26 +2112,7 @@ pub(crate) async fn try_resume_placement(
 				&placement,
 				&placed.live,
 			)
-			.await?
-			{
-				return Ok(false);
-			}
-
-			placement.suspended_reason = None;
-			placement.save(tx).await?;
-
-			audit::record_organization_system(
-				tx,
-				"environment.resume",
-				placed.organization.id,
-				Some(placed.project.id),
-				Some(format!(
-					"{} (was {previous_reason})",
-					placed.environment.name
-				)),
-			)
-			.await?;
-			Ok(true)
+			.await
 		})
 	})
 	.await
