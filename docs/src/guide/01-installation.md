@@ -40,6 +40,18 @@ The rest of this page is for later: completions for your shell, the binaryen rel
 leptoskit completions zsh > ~/.zfunc/_leptoskit
 ```
 
+## Inspect commands offline
+
+To see which commands and flags an installed CLI supports, run `lk snapshot`. It prints the built-in command tree as MonoChange JSON without loading a project or running its plugins. Both `lk` and `leptoskit` report the same tool name, `leptoskit`.
+
+```bash
+lk snapshot --view index
+lk rpc check --snapshot
+leptoskit snapshot rpc check --view light
+```
+
+The default `full` view includes descriptions and options. Use `light` to omit descriptions or `index` to list command paths. The last two examples inspect `rpc check` without running it or supplying its required `--against` argument. Options that take a snapshot identifier, such as `lk infra restore --snapshot ID`, still select a backup.
+
 ## Binaryen
 
 > [!WARNING]

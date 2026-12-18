@@ -5,11 +5,11 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use clap::FromArgMatches as _;
 use clap::Parser;
 use clap::Subcommand;
 use clap_complete::Shell;
 use leptoskit_fmt::cli::Outcome;
+use leptoskit_rpc_codegen::cli_snapshot;
 
 use crate::build;
 use crate::codepush;
@@ -863,6 +863,10 @@ pub fn main() {
 	if arguments
 		.first()
 		.is_some_and(|argument| crate::plugin_command::matches(argument))
+		&& (arguments
+			.last()
+			.is_none_or(|argument| argument != "--snapshot")
+			|| arguments.iter().any(|argument| argument == "--"))
 	{
 		if let Err(error) = crate::plugin_command::run(&arguments) {
 			crate::ui::error(&error);
@@ -871,19 +875,22 @@ pub fn main() {
 
 		return;
 	}
-	let mut command = Cli::command();
-
-	// Offline verification and workspace inspection must not execute project
-	// plugins merely to add their commands to the help text.
-	if arguments
-		.first()
-		.is_none_or(|argument| !matches!(argument.as_str(), "verify" | "workspace"))
-		&& let Some(root) = std::env::current_dir().ok()
-		&& let Some(plugins) = crate::plugin_command::help_section(&root)
-	{
-		command = command.after_help(format!("{ROOT_AFTER_HELP}\n\n{plugins}"));
-	}
-	let cli = Cli::from_arg_matches(&command.get_matches()).expect("clap derive matches");
+	let Some(cli) = cli_snapshot::parse::<Cli>("snapshot", |command| {
+		// Offline verification and workspace inspection must not execute project
+		// plugins merely to add their commands to the help text.
+		if arguments
+			.first()
+			.is_none_or(|argument| !matches!(argument.as_str(), "verify" | "workspace"))
+			&& let Some(root) = std::env::current_dir().ok()
+			&& let Some(plugins) = crate::plugin_command::help_section(&root)
+		{
+			command.after_help(format!("{ROOT_AFTER_HELP}\n\n{plugins}"))
+		} else {
+			command
+		}
+	}) else {
+		return;
+	};
 
 	if cli
 		.app_target
@@ -1159,7 +1166,7 @@ fn generate_command(kind: GenerateCommand) -> anyhow::Result<()> {
 }
 
 fn completions(shell: Shell) {
-	let mut command = Cli::command();
+	let mut command = cli_snapshot::command(Cli::command(), "snapshot");
 	// Completions follow the invoked name, so `lk completions zsh`
 	// completes `lk` rather than the canonical command.
 	let name = invoked_name().to_owned();
