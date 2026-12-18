@@ -9,12 +9,16 @@
 #   LK_RUNTIME_S3_SECRET_ACCESS_KEY   hot object-storage secret access key
 #   LK_RUNTIME_SMTP_URL               production sign-in mail transport URL
 #   LK_RUNTIME_MAIL_FROM              verified sign-in mail sender
-#   RELEASE_TAG                       canonical vMAJOR.MINOR.PATCH tag (never latest)
+#   RELEASE_TAG                       canonical vMAJOR.MINOR.PATCH tag (or cloud-<sha12> in candidate mode; never latest)
 #   RELEASE_SHA                       40-character lowercase hex git commit SHA
 #   CONTROL_DIGEST                    sha256:<64 lowercase hex>
 #   WORKER_DIGEST                     sha256:<64 lowercase hex>
 #   BUILDER_DIGEST                    sha256:<64 lowercase hex>
 #   NOTIFICATIONS_DIGEST              sha256:<64 lowercase hex>
+#   LK_DEPLOY_MODE                    optional release|candidate (default: release)
+#   LK_DEPLOY_ALLOW_ROLLBACK          optional 0|1 (1 = audited CAS-guarded rollback; candidate mode only)
+#   LK_DEPLOY_EXPECTED_LIVE_REVISION  required 40-hex live control revision when LK_DEPLOY_ALLOW_ROLLBACK=1
+#   LK_DEPLOY_ROLLBACK_REASON         required single-line reason (<=200 chars) when LK_DEPLOY_ALLOW_ROLLBACK=1
 #   LK_DEPLOY_PREFLIGHT               optional 0|1 (1 = server-side dry-run only)
 #   LK_DEPLOY_VERIFY_READYZ           optional 0|1 (1 = probe https://<origin>/readyz after rollout)
 #   LK_DEPLOY_VERIFY_SMTP             optional 0|1 (1 = verify TLS SMTP connectivity & auth with zero email sent during preflight, and before Secret mutation when an alert is due)
@@ -35,11 +39,13 @@ readonly MIGRATION_TIMEOUT_SECONDS=600
 readonly MIGRATION_POLL_SECONDS=2
 readonly ROLLOUT_TIMEOUT="300s"
 readonly CURL_CMD="${CLOUD_RELEASE_CURL:-curl}"
+readonly GIT_CMD="${CLOUD_RELEASE_GIT:-git}"
 readonly READYZ_ATTEMPTS="${CLOUD_RELEASE_READYZ_ATTEMPTS:-12}"
 readonly READYZ_SLEEP_SECONDS="${CLOUD_RELEASE_READYZ_SLEEP_SECONDS:-5}"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly script_dir
+readonly GIT_DIR="${CLOUD_RELEASE_GIT_DIR:-$script_dir/../..}"
 readonly NOTIFIER_CMD="${CLOUD_RELEASE_NOTIFIER:-$script_dir/notify_cloud_secret_change.sh}"
 
 stage="startup"
@@ -81,13 +87,63 @@ for name in \
 	[ -n "${!name:-}" ] || fail "$name is required in the environment"
 done
 
+deploy_mode="${LK_DEPLOY_MODE:-release}"
+case "$deploy_mode" in
+release | candidate) ;;
+*) fail "LK_DEPLOY_MODE must be release or candidate" ;;
+esac
+
+allow_rollback="${LK_DEPLOY_ALLOW_ROLLBACK:-0}"
+case "$allow_rollback" in
+0 | 1) ;;
+*) fail "LK_DEPLOY_ALLOW_ROLLBACK must be 0 or 1" ;;
+esac
+if [ "$allow_rollback" = 1 ] && [ "$deploy_mode" != "candidate" ]; then
+	fail "LK_DEPLOY_ALLOW_ROLLBACK=1 is only allowed when LK_DEPLOY_MODE=candidate"
+fi
+
+expected_live_revision="${LK_DEPLOY_EXPECTED_LIVE_REVISION:-}"
+rollback_reason="${LK_DEPLOY_ROLLBACK_REASON:-}"
+
+[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+	fail "RELEASE_SHA must be a full lowercase 40-hex git commit SHA"
+
+if [ "$allow_rollback" = 1 ]; then
+	[[ "$expected_live_revision" =~ ^[0-9a-f]{40}$ ]] ||
+		fail "LK_DEPLOY_EXPECTED_LIVE_REVISION must be a full lowercase 40-hex git commit SHA when rolling back"
+	[ "$expected_live_revision" != "$RELEASE_SHA" ] ||
+		fail "LK_DEPLOY_EXPECTED_LIVE_REVISION must differ from RELEASE_SHA when rolling back"
+	[ -n "$rollback_reason" ] ||
+		fail "LK_DEPLOY_ROLLBACK_REASON is required when rolling back"
+	[[ "$rollback_reason" != *$'\n'* && "$rollback_reason" != *$'\r'* && ! "$rollback_reason" =~ [[:cntrl:]] ]] ||
+		fail "LK_DEPLOY_ROLLBACK_REASON must be a single line without control characters"
+	[ "${#rollback_reason}" -le 200 ] ||
+		fail "LK_DEPLOY_ROLLBACK_REASON must be 200 characters or fewer"
+	[[ "$rollback_reason" =~ [^[:space:]] ]] ||
+		fail "LK_DEPLOY_ROLLBACK_REASON must not be blank"
+else
+	[ -z "$expected_live_revision" ] ||
+		fail "LK_DEPLOY_EXPECTED_LIVE_REVISION requires LK_DEPLOY_ALLOW_ROLLBACK=1"
+	[ -z "$rollback_reason" ] ||
+		fail "LK_DEPLOY_ROLLBACK_REASON requires LK_DEPLOY_ALLOW_ROLLBACK=1"
+fi
+
 case "$RELEASE_TAG" in
 latest | LATEST) fail "RELEASE_TAG must name an immutable release tag, not latest" ;;
 esac
-[[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
-	fail "RELEASE_TAG must be a canonical vMAJOR.MINOR.PATCH release tag"
-[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
-	fail "RELEASE_SHA must be a full lowercase 40-hex git commit SHA"
+if [ "$deploy_mode" = "release" ]; then
+	[[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+		fail "RELEASE_TAG must be a canonical vMAJOR.MINOR.PATCH release tag"
+else
+	if [[ "$RELEASE_TAG" =~ ^cloud-[0-9a-f]{12}$ ]]; then
+		[ "$RELEASE_TAG" = "cloud-${RELEASE_SHA:0:12}" ] ||
+			fail "candidate RELEASE_TAG '$RELEASE_TAG' must match cloud-${RELEASE_SHA:0:12}"
+	elif [ "$allow_rollback" = 1 ] && [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+		:
+	else
+		fail "RELEASE_TAG in candidate mode must be cloud-${RELEASE_SHA:0:12} (or canonical vMAJOR.MINOR.PATCH during audited rollback)"
+	fi
+fi
 for digest_name in CONTROL_DIGEST WORKER_DIGEST BUILDER_DIGEST NOTIFICATIONS_DIGEST; do
 	[[ "${!digest_name}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
 		fail "$digest_name must be a lowercase sha256:<64 hex> digest"
@@ -357,21 +413,57 @@ read_resource() {
 	fi
 }
 
-# 1. Control Deployment: stale tag guard, Secret discovery, repository discovery, patch plan.
+# 1. Control Deployment: stale tag/ancestry guard, Secret discovery, repository discovery, patch plan.
 stage="preflight: control"
+sync_timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 read_resource "$CONTROL_NAMESPACE" deployment control "$work/control.json" no
 
+verify_git_ancestor() {
+	local ancestor="$1" descendant="$2" reason="$3"
+	[ "$ancestor" != "$descendant" ] || return 0
+	command -v "$GIT_CMD" >/dev/null 2>&1 || fail "$reason (git is required to prove revision ancestry)"
+	"$GIT_CMD" -C "$GIT_DIR" merge-base --is-ancestor "$ancestor" "$descendant" 2>/dev/null ||
+		fail "$reason"
+}
+
 if ! control_plan="$(
-	jq -er --arg tag "$RELEASE_TAG" --arg sha "$RELEASE_SHA" --arg digest "$CONTROL_DIGEST" "$JQ_LIB"'
+	jq -er \
+		--arg tag "$RELEASE_TAG" \
+		--arg sha "$RELEASE_SHA" \
+		--arg digest "$CONTROL_DIGEST" \
+		--arg mode "$deploy_mode" \
+		--arg allow_rollback "$allow_rollback" \
+		--arg expected_live_rev "$expected_live_revision" \
+		--arg rollback_reason "$rollback_reason" \
+		--arg rollback_at "$sync_timestamp" \
+		"$JQ_LIB"'
 		if (.metadata.name // "") != "control" then error("expected Deployment/control")
 		elif .spec.paused == true then error("Deployment/control is paused")
 		elif ((.spec.replicas // 1) | type) != "number" or (.spec.replicas // 1) < 1 then error("Deployment/control has no running replicas")
 		else . end
-		| semver_tuple($tag) as $target_ver
 		| ([.metadata.annotations["leptoskit.dev/release"], .spec.template.metadata.annotations["leptoskit.dev/release"]]
 			| map(select(. != null and . != ""))) as $live_releases
-		| (reduce $live_releases[] as $live (null;
-			if semver_tuple($live) > $target_ver then error("refusing stale release " + $tag + ": cluster already runs " + $live) else null end)) as $_stale
+		| ([.metadata.annotations["leptoskit.dev/revision"], .spec.template.metadata.annotations["leptoskit.dev/revision"]]
+			| map(select(. != null and . != ""))) as $live_revisions
+		| ($live_revisions | unique) as $unique_revs
+		| (if ($unique_revs | length) > 1 then error("Deployment/control has conflicting leptoskit.dev/revision annotations")
+		   elif ($unique_revs | length) == 1 then
+			if ($unique_revs[0] | test("^[0-9a-f]{40}$")) then $unique_revs[0]
+			else error("unreadable revision annotation: " + $unique_revs[0]) end
+		   else "" end) as $live_rev
+		| (.metadata.annotations["leptoskit.dev/rollback-from-revision"] // "") as $live_rollback_from
+		| (reduce $live_releases[] as $live (false;
+			if ($live | test("^v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")) then
+				if $mode == "release" and (semver_tuple($live) > semver_tuple($tag)) then
+					error("refusing stale release " + $tag + ": cluster already runs " + $live)
+				else . end
+			elif ($live | test("^cloud-[0-9a-f]{12}$")) then
+				if $live_rev == "" or (("cloud-" + ($live_rev[0:12])) != $live) then
+					error("live candidate annotation " + $live + " does not match leptoskit.dev/revision")
+				else true end
+			else
+				error("unreadable release annotation: " + $live)
+			end)) as $live_is_candidate
 		| ((.spec.template.spec.containers // []) | map(select(.name == "control"))) as $m
 		| if ($m | length) != 1 then error("Deployment/control must have exactly one container named control") else . end
 		| $m[0] as $c
@@ -395,6 +487,22 @@ if ! control_plan="$(
 			error("hot-storage fields collide with control Secret fields")
 		  else . end
 		| missing_smtp_refs($env; $auth.name; false) as $missing_smtp
+		| ({
+			"leptoskit.dev/release": $tag,
+			"leptoskit.dev/revision": $sha,
+			"leptoskit.dev/image-digest": $digest,
+			"leptoskit.dev/deploy-channel": $mode
+		  } + (if $allow_rollback == "1" then {
+			"leptoskit.dev/rollback-from-revision": $expected_live_rev,
+			"leptoskit.dev/rollback-reason": $rollback_reason,
+			"leptoskit.dev/rollback-at": $rollback_at
+		  } else {} end)) as $meta_ann
+		| {
+			"leptoskit.dev/release": $tag,
+			"leptoskit.dev/revision": $sha,
+			"leptoskit.dev/image-digest": $digest,
+			"leptoskit.dev/deploy-channel": $mode
+		  } as $pod_ann
 		| {
 			control_secret: $auth.name, hot_s3_secret: $s3a.name,
 			auth_field: $auth.key, vault_field: $vault.key,
@@ -402,6 +510,10 @@ if ! control_plan="$(
 			control_origin: ($env["LEPTOSKIT_CLOUD_ORIGIN"].value // ""),
 			bootstrap_operator_email: ($env["LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL"].value // ""),
 			control_repo: $repo, control_old_image: $c.image, control_image: $new_image,
+			live_release: ($live_releases[0] // ""),
+			live_revision: $live_rev,
+			live_is_candidate: $live_is_candidate,
+			live_rollback_from: $live_rollback_from,
 			live_control_secret_rv: (.spec.template.metadata.annotations["leptoskit.dev/control-secret-rv"] // ""),
 			live_hot_s3_secret_rv: (.spec.template.metadata.annotations["leptoskit.dev/hot-s3-secret-rv"] // ""),
 			pending_alert_env_vars: sanitize_env_csv(.metadata.annotations["leptoskit.dev/pending-secret-alert-env"] // ""),
@@ -412,11 +524,17 @@ if ! control_plan="$(
 				at_present: ((.metadata.annotations // {}) | has("leptoskit.dev/pending-secret-alert-at")),
 				at_raw: ((.metadata.annotations // {})["leptoskit.dev/pending-secret-alert-at"] // null)
 			},
-			up_to_date: (($c.image == $new_image) and (($missing_smtp | length) == 0) and release_annotations_match($tag; $sha; $digest)),
+			up_to_date: (
+				($c.image == $new_image)
+				and (($missing_smtp | length) == 0)
+				and release_annotations_match($tag; $sha; $digest)
+				and (if $mode == "candidate" then (.metadata.annotations["leptoskit.dev/deploy-channel"] // "") == "candidate" else true end)
+				and (if $allow_rollback == "1" then ($live_rollback_from == $expected_live_rev) else true end)
+			),
 			patch: {
-				metadata: {annotations: {"leptoskit.dev/release": $tag, "leptoskit.dev/revision": $sha, "leptoskit.dev/image-digest": $digest}},
+				metadata: {annotations: $meta_ann},
 				spec: {template: {
-					metadata: {annotations: {"leptoskit.dev/release": $tag, "leptoskit.dev/revision": $sha, "leptoskit.dev/image-digest": $digest}},
+					metadata: {annotations: $pod_ann},
 					spec: {containers: [({name: "control", image: $new_image} + (if ($missing_smtp | length) > 0 then {env: $missing_smtp} else {} end))]}
 				}}
 			}
@@ -425,6 +543,31 @@ if ! control_plan="$(
 )"; then
 	cat "$work/control-plan.err" >&2
 	fail "Deployment/$CONTROL_NAMESPACE/control failed validation"
+fi
+
+live_release="$(jq -r '.live_release' <<<"$control_plan")"
+live_revision="$(jq -r '.live_revision' <<<"$control_plan")"
+live_is_candidate="$(jq -r 'if .live_is_candidate then "yes" else "no" end' <<<"$control_plan")"
+live_rollback_from="$(jq -r '.live_rollback_from' <<<"$control_plan")"
+
+if [ "$deploy_mode" = "release" ] && [ "$live_is_candidate" = "yes" ]; then
+	verify_git_ancestor "$live_revision" "$RELEASE_SHA" \
+		"refusing stale release $RELEASE_TAG ($RELEASE_SHA): cluster already runs Cloud candidate $live_release ($live_revision)"
+elif [ "$deploy_mode" = "candidate" ] && [ "$allow_rollback" = "0" ]; then
+	[ -n "$live_revision" ] ||
+		fail "Deployment/$CONTROL_NAMESPACE/control has no leptoskit.dev/revision annotation; cannot prove forward ancestry for candidate rollout"
+	verify_git_ancestor "$live_revision" "$RELEASE_SHA" \
+		"refusing non-ancestor candidate $RELEASE_TAG ($RELEASE_SHA): cluster currently runs ${live_release:-$live_revision} ($live_revision); use an audited rollback if downgrading intentionally"
+elif [ "$deploy_mode" = "candidate" ] && [ "$allow_rollback" = "1" ]; then
+	[ -n "$live_revision" ] ||
+		fail "refusing rollback: Deployment/$CONTROL_NAMESPACE/control has no leptoskit.dev/revision annotation matching expected live revision $expected_live_revision"
+	if [ "$live_revision" != "$expected_live_revision" ]; then
+		if [ "$live_revision" = "$RELEASE_SHA" ] && [ "$live_rollback_from" = "$expected_live_revision" ]; then
+			note "resuming audited rollback from $expected_live_revision to $RELEASE_TAG ($RELEASE_SHA)"
+		else
+			fail "refusing rollback: expected live revision $expected_live_revision, but cluster currently runs $live_revision"
+		fi
+	fi
 fi
 
 control_secret="$(jq -r '.control_secret' <<<"$control_plan")"
@@ -838,7 +981,6 @@ fi
 
 control_secret_rv="$(jq -r '.metadata.resourceVersion // ""' "$work/control-secret.live.json")"
 hot_s3_secret_rv="$(jq -r '.metadata.resourceVersion // ""' "$work/hot-secret.live.json")"
-sync_timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 alert_env_json="$(jq -nc --argjson pending "$pending_alert_env_json" --argjson changed "$changed_env_json" "$JQ_LIB"'
 	($pending + $changed) as $combined
 	| [allowed_env_vars[] as $v | select(($combined | index($v)) != null) | $v]
@@ -848,10 +990,10 @@ alert_timestamp="${pending_alert_at:-$sync_timestamp}"
 
 write_workload_patch() {
 	local dest="$1" container="$2" image="$3" digest="$4"
-	jq -nc --arg c "$container" --arg img "$image" --arg d "$digest" --arg t "$RELEASE_TAG" --arg s "$RELEASE_SHA" '
-		{metadata: {annotations: {"leptoskit.dev/release": $t, "leptoskit.dev/revision": $s, "leptoskit.dev/image-digest": $d}},
+	jq -nc --arg c "$container" --arg img "$image" --arg d "$digest" --arg t "$RELEASE_TAG" --arg s "$RELEASE_SHA" --arg m "$deploy_mode" '
+		{metadata: {annotations: {"leptoskit.dev/release": $t, "leptoskit.dev/revision": $s, "leptoskit.dev/image-digest": $d, "leptoskit.dev/deploy-channel": $m}},
 		 spec: {template: {
-			metadata: {annotations: {"leptoskit.dev/release": $t, "leptoskit.dev/revision": $s, "leptoskit.dev/image-digest": $d}},
+			metadata: {annotations: {"leptoskit.dev/release": $t, "leptoskit.dev/revision": $s, "leptoskit.dev/image-digest": $d, "leptoskit.dev/deploy-channel": $m}},
 			spec: {containers: [{name: $c, image: $img}]}}}}
 	' >"$dest"
 	chmod 600 "$dest"
@@ -915,9 +1057,11 @@ secret_unchanged_after_failed_patch() {
 }
 
 job_state() {
-	jq -er --arg sha "$RELEASE_SHA" --arg tag "$RELEASE_TAG" --arg digest "$CONTROL_DIGEST" --arg image "$control_image" '
+	jq -er --arg sha "$RELEASE_SHA" --arg tag "$RELEASE_TAG" --arg digest "$CONTROL_DIGEST" --arg image "$control_image" --arg mode "$deploy_mode" '
 		(.metadata.annotations // {}) as $a
-		| if $a["leptoskit.dev/revision"] != $sha or $a["leptoskit.dev/release"] != $tag or $a["leptoskit.dev/control-digest"] != $digest then
+		| (($a["leptoskit.dev/release"] // "") == $tag
+			or ($mode == "release" and (($a["leptoskit.dev/release"] // "") == ("cloud-" + ($sha[0:12]))))) as $release_ok
+		| if $a["leptoskit.dev/revision"] != $sha or ($release_ok | not) or $a["leptoskit.dev/control-digest"] != $digest then
 			error("existing migration Job belongs to another release")
 		  else . end
 		| ((.spec.template.spec.containers // []) | map(select(.name == "migrate"))) as $m
@@ -1421,7 +1565,8 @@ if [ "$verify_readyz" = 1 ]; then
 fi
 
 stage="summary"
-note "release $RELEASE_TAG ($RELEASE_SHA) is live"
+note "release $RELEASE_TAG ($RELEASE_SHA) is live (channel: $deploy_mode)"
+[ "$allow_rollback" = 1 ] && note "  rollback from:  $expected_live_revision ($rollback_reason)"
 note "  control:        $control_image"
 note "  cluster-worker: $worker_image ($worker_label)"
 [ "$build_worker_present" = yes ] && note "  build-worker:   $builder_image ($builder_label)"
@@ -1435,6 +1580,11 @@ summary ""
 summary "| Field | Value |"
 summary "| --- | --- |"
 summary "| Release | \`${RELEASE_TAG}\` (\`${RELEASE_SHA}\`) |"
+summary "| Channel | \`${deploy_mode}\` |"
+if [ "$allow_rollback" = 1 ]; then
+	summary "| Rollback from | \`${expected_live_revision}\` |"
+	summary "| Rollback reason | ${rollback_reason} |"
+fi
 summary "| Changed runtime env vars | ${changed_env_csv:+\`${changed_env_csv}\`}${changed_env_csv:-none} |"
 if [ -n "$pending_alert_env_csv" ]; then
 	summary "| Pending alert env vars | \`${pending_alert_env_csv}\` |"
@@ -1462,10 +1612,12 @@ if [ -n "$alert_env_csv" ]; then
 			if [ -n "${GITHUB_SERVER_URL:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ]; then
 				run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 			fi
+			notify_source="deploy-cloud-release"
+			[ "$deploy_mode" = "candidate" ] && notify_source="deploy-cloud-candidate"
 			notify_event_file="$work/notify-event.json"
 			jq -nc \
 				--arg recipient "$alert_recipient" \
-				--arg source "deploy-cloud-release" \
+				--arg source "$notify_source" \
 				--arg origin "$control_origin" \
 				--arg release_tag "$RELEASE_TAG" \
 				--arg trigger "${GITHUB_EVENT_NAME:-release}" \

@@ -523,12 +523,18 @@ run_adapter() {
 		FAKE_NOTIFY_MUTATE_MARKER_AT="${TEST_NOTIFY_MUTATE_MARKER_AT:-}" \
 		FAKE_ACTIVE_JOB_TICKS="${TEST_ACTIVE_JOB_TICKS:-0}" \
 		CLOUD_RELEASE_CURL="${TEST_CURL:-curl}" \
+		CLOUD_RELEASE_GIT="${TEST_GIT:-git}" \
+		CLOUD_RELEASE_GIT_DIR="${TEST_GIT_DIR:-$root}" \
 		CLOUD_RELEASE_NOTIFIER="${TEST_NOTIFIER:-$root/setup/scripts/notify_cloud_secret_change.sh}" \
 		CLOUD_RELEASE_READYZ_ATTEMPTS="${TEST_READYZ_ATTEMPTS:-3}" \
 		CLOUD_RELEASE_READYZ_SLEEP_SECONDS="${TEST_READYZ_SLEEP:-0}" \
 		GITHUB_STEP_SUMMARY="${TEST_STEP_SUMMARY:-}" \
 		OP_SERVICE_ACCOUNT_TOKEN="CANARY-OP-SERVICE-ACCOUNT-TOKEN" \
 		LK_DEPLOY_KUBECONFIG="$kc" \
+		LK_DEPLOY_MODE="${TEST_DEPLOY_MODE:-release}" \
+		LK_DEPLOY_ALLOW_ROLLBACK="${TEST_ALLOW_ROLLBACK:-0}" \
+		LK_DEPLOY_EXPECTED_LIVE_REVISION="${TEST_EXPECTED_LIVE_REVISION:-}" \
+		LK_DEPLOY_ROLLBACK_REASON="${TEST_ROLLBACK_REASON:-}" \
 		LK_DEPLOY_PREFLIGHT="$preflight" \
 		LK_DEPLOY_VERIFY_READYZ="$verify_readyz" \
 		LK_DEPLOY_VERIFY_SMTP="${TEST_VERIFY_SMTP:-0}" \
@@ -1344,6 +1350,134 @@ PROBE
 	fi
 else
 	printf 'SKIP wrapper handoff: setup/scripts/with_cloud_release_secrets.sh is not present in this checkout\n'
+fi
+
+# --- Test 16: Cloud candidate mode (forward ancestry, stale candidate/release refusal, candidate->release promotion, audited CAS rollback) ---
+cand_repo="$work/candidate-history"
+mkdir -p "$cand_repo"
+git -C "$cand_repo" init -q -b main
+git -C "$cand_repo" -c user.email="fixture@example.invalid" -c user.name="fixture" commit -q --allow-empty -m "v0.4.0"
+sha_v040="$(git -C "$cand_repo" rev-parse HEAD)"
+git -C "$cand_repo" -c user.email="fixture@example.invalid" -c user.name="fixture" commit -q --allow-empty -m "cloud candidate 1"
+sha_cand1="$(git -C "$cand_repo" rev-parse HEAD)"
+git -C "$cand_repo" -c user.email="fixture@example.invalid" -c user.name="fixture" commit -q --allow-empty -m "cloud candidate 2"
+sha_cand2="$(git -C "$cand_repo" rev-parse HEAD)"
+git -C "$cand_repo" checkout -q -b side "$sha_v040"
+git -C "$cand_repo" -c user.email="fixture@example.invalid" -c user.name="fixture" commit -q --allow-empty -m "unrelated branch"
+sha_side="$(git -C "$cand_repo" rev-parse HEAD)"
+git -C "$cand_repo" checkout -q main
+
+cand_tag1="cloud-${sha_cand1:0:12}"
+cand_tag2="cloud-${sha_cand2:0:12}"
+side_tag="cloud-${sha_side:0:12}"
+
+setup_case "candidate-lifecycle"
+# Seed cluster at v0.4.0 (sha_v040).
+TEST_RELEASE_TAG="v0.4.0" TEST_RELEASE_SHA="$sha_v040" TEST_GIT_DIR="$cand_repo" run_adapter
+if [ "$rc" -ne 0 ]; then
+	fail_case "Candidate lifecycle seed v0.4.0 failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+else
+	# 16a. Forward candidate rollout from v0.4.0 -> cloud-<sha_cand1> succeeds and stamps deploy-channel=candidate.
+	: >"$case_dir/mutations.log"
+	TEST_DEPLOY_MODE="candidate" TEST_RELEASE_TAG="$cand_tag1" TEST_RELEASE_SHA="$sha_cand1" \
+		TEST_GIT_DIR="$cand_repo" run_adapter
+	if [ "$rc" -eq 0 ] &&
+		jq -e --arg t "$cand_tag1" --arg s "$sha_cand1" '
+			(.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/release"] == $t)
+			and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/revision"] == $s)
+			and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/deploy-channel"] == "candidate")
+			and (.deployments["kube-system/cluster-worker"].metadata.annotations["leptoskit.dev/deploy-channel"] == "candidate")
+		' "$case_dir/state.json" >/dev/null; then
+		pass_case "Candidate mode rolls forward along main ancestry and records deploy-channel=candidate"
+	else
+		fail_case "Forward candidate rollout failed (rc=$rc): $(cat "$case_dir/stderr.log")"
+	fi
+
+	# 16b. Stale stable release (v0.4.0 at sha_v040) is refused when cluster already runs newer Cloud candidate sha_cand1!
+	: >"$case_dir/mutations.log"
+	TEST_DEPLOY_MODE="release" TEST_RELEASE_TAG="v0.4.0" TEST_RELEASE_SHA="$sha_v040" \
+		TEST_GIT_DIR="$cand_repo" run_adapter
+	if [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+		grep -Fq "refusing stale release v0.4.0" "$case_dir/stderr.log"; then
+		pass_case "Stable release mode refuses stale release when cluster already runs a newer Cloud candidate"
+	else
+		fail_case "Stale release against live candidate was not refused (rc=$rc): $(cat "$case_dir/stderr.log")"
+	fi
+
+	# 16c. Forward candidate to unrelated/older revision fails closed without mutation; release-mode rollback is refused.
+	: >"$case_dir/mutations.log"
+	TEST_DEPLOY_MODE="candidate" TEST_RELEASE_TAG="$side_tag" TEST_RELEASE_SHA="$sha_side" \
+		TEST_GIT_DIR="$cand_repo" run_adapter
+	rc_side="$rc"
+	err_side="$(cat "$case_dir/stderr.log")"
+	TEST_DEPLOY_MODE="release" TEST_ALLOW_ROLLBACK="1" TEST_EXPECTED_LIVE_REVISION="$sha_cand1" \
+		TEST_ROLLBACK_REASON="cannot rollback in release mode" \
+		TEST_RELEASE_TAG="v0.4.0" TEST_RELEASE_SHA="$sha_v040" TEST_GIT_DIR="$cand_repo" run_adapter
+	if [ "$rc_side" -ne 0 ] && [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+		grep -Fq "refusing non-ancestor candidate" <<<"$err_side" &&
+		grep -Fq "LK_DEPLOY_ALLOW_ROLLBACK=1 is only allowed when LK_DEPLOY_MODE=candidate" "$case_dir/stderr.log"; then
+		pass_case "Candidate mode refuses non-ancestor revision and release mode refuses LK_DEPLOY_ALLOW_ROLLBACK=1"
+	else
+		fail_case "Non-ancestor / release-rollback refusal failed (rc_side=$rc_side, rc=$rc): $err_side / $(cat "$case_dir/stderr.log")"
+	fi
+
+	# 16d. Candidate->release promotion at exact same commit+digest reuses completed migration Job cleanly.
+	: >"$case_dir/mutations.log"
+	TEST_DEPLOY_MODE="release" TEST_RELEASE_TAG="v0.4.1" TEST_RELEASE_SHA="$sha_cand1" \
+		TEST_GIT_DIR="$cand_repo" run_adapter
+	if [ "$rc" -eq 0 ] &&
+		grep -Fq "reused completed migration Job/" "$case_dir/stdout.log" &&
+		! grep -Fq "create job" "$case_dir/mutations.log" &&
+		jq -e '.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/release"] == "v0.4.1"' "$case_dir/state.json" >/dev/null; then
+		pass_case "Promoting a live Cloud candidate to its canonical semver release at the same commit+digest reuses the completed migration Job"
+	else
+		fail_case "Candidate->release promotion failed (rc=$rc): $(cat "$case_dir/stdout.log") $(cat "$case_dir/stderr.log")"
+	fi
+
+	# 16e. Advance to cand2, verify CAS mismatch refuses rollback, then execute audited rollback to v0.4.0 with audit annotations and resumable replay.
+	TEST_DEPLOY_MODE="candidate" TEST_RELEASE_TAG="$cand_tag2" TEST_RELEASE_SHA="$sha_cand2" \
+		TEST_GIT_DIR="$cand_repo" run_adapter
+	: >"$case_dir/mutations.log"
+	TEST_DEPLOY_MODE="candidate" TEST_ALLOW_ROLLBACK="1" \
+		TEST_EXPECTED_LIVE_REVISION="$sha_cand1" \
+		TEST_ROLLBACK_REASON="wrong expected live sha" \
+		TEST_RELEASE_TAG="v0.4.0" TEST_RELEASE_SHA="$sha_v040" TEST_GIT_DIR="$cand_repo" run_adapter
+	rc_cas_mismatch="$rc"
+	err_cas_mismatch="$(cat "$case_dir/stderr.log")"
+
+	: >"$case_dir/mutations.log"
+	TEST_DEPLOY_MODE="candidate" TEST_ALLOW_ROLLBACK="1" \
+		TEST_EXPECTED_LIVE_REVISION="$sha_cand2" \
+		TEST_ROLLBACK_REASON="incident #991: revert console login regression" \
+		TEST_RELEASE_TAG="v0.4.0" TEST_RELEASE_SHA="$sha_v040" \
+		TEST_STEP_SUMMARY="$case_dir/rollback-summary.md" \
+		TEST_GIT_DIR="$cand_repo" run_adapter
+	rc_rb="$rc"
+	if [ "$rc_cas_mismatch" -ne 0 ] && grep -Fq "expected live revision $sha_cand1" <<<"$err_cas_mismatch" &&
+		[ "$rc_rb" -eq 0 ] &&
+		jq -e --arg from "$sha_cand2" --arg to "$sha_v040" '
+			(.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/release"] == "v0.4.0")
+			and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/revision"] == $to)
+			and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/rollback-from-revision"] == $from)
+			and (.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/rollback-reason"] == "incident #991: revert console login regression")
+			and ((.deployments["leptoskit-cloud-control/control"].metadata.annotations["leptoskit.dev/rollback-at"] // "") | length > 0)
+		' "$case_dir/state.json" >/dev/null &&
+		grep -Fq "incident #991: revert console login regression" "$case_dir/rollback-summary.md"; then
+		# Idempotent replay of the same audited rollback succeeds with zero mutations.
+		: >"$case_dir/mutations.log"
+		TEST_DEPLOY_MODE="candidate" TEST_ALLOW_ROLLBACK="1" \
+			TEST_EXPECTED_LIVE_REVISION="$sha_cand2" \
+			TEST_ROLLBACK_REASON="incident #991: revert console login regression" \
+			TEST_RELEASE_TAG="v0.4.0" TEST_RELEASE_SHA="$sha_v040" \
+			TEST_GIT_DIR="$cand_repo" run_adapter
+		if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ]; then
+			pass_case "Audited rollback enforces CAS expected_live_revision, records rollback audit annotations, and replays idempotently"
+		else
+			fail_case "Audited rollback idempotent replay failed (rc=$rc): $(cat "$case_dir/mutations.log") $(cat "$case_dir/stderr.log")"
+		fi
+	else
+		fail_case "Audited rollback check failed (rc_cas=$rc_cas_mismatch, rc_rb=$rc_rb): $err_cas_mismatch / $(cat "$case_dir/stderr.log")"
+	fi
 fi
 
 if [ "$failures" -ne 0 ]; then

@@ -1,0 +1,231 @@
+name: deploy cloud candidate
+
+# Independently deploys a verified immutable Cloud candidate built on protected
+# `main` without cutting a 188-crate or CLI release.
+#
+# Safety invariants:
+#   - Manual `workflow_dispatch` ONLY (never runs automatically on push/PR/schedule).
+#   - `preflight_only` defaults to `true`, so an accidental dispatch with defaults
+#     never mutates production.
+#   - Runs strictly from `refs/heads/main` in `leptoskit/leptoskit`.
+#   - Every input is untrusted: `preflight` proves `candidate_sha` is on `main`,
+#     has a green `ci.yml` run on `main`, respects release ordering against the
+#     newest public stable release (unless explicit audited rollback), and resolves
+#     all four multi-arch digests strictly from trusted workflow artifact provenance
+#     (never mutable tags).
+#   - `browser-smoke` pulls and boots the exact immutable control digest in a
+#     disposable local container with headless Chrome (delegating automatically to
+#     `console_image_browser.mjs` when present) before any production secret exists.
+#   - `deploy` runs inside the protected `cloud-production` environment (human
+#     review gate), shares the `cloud-production` concurrency lock
+#     (`cancel-in-progress: false`) with `deploy-cloud-release.yml` and
+#     `sync-cloud-secrets.yml`, re-checks release ordering immediately before
+#     reading `OP_SERVICE_ACCOUNT_TOKEN`, and delegates to `deploy_cloud_release.sh`
+#     in `LK_DEPLOY_MODE=candidate`.
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: "Exact 40-char commit SHA on protected main to deploy"
+        required: true
+        type: string
+      control_digest:
+        description: "Optional sha256 digest pin for control (if pinning, supply all four)"
+        required: false
+        default: ""
+        type: string
+      worker_digest:
+        description: "Optional sha256 digest pin for cluster worker (if pinning, supply all four)"
+        required: false
+        default: ""
+        type: string
+      builder_digest:
+        description: "Optional sha256 digest pin for build worker (if pinning, supply all four)"
+        required: false
+        default: ""
+        type: string
+      notifications_digest:
+        description: "Optional sha256 digest pin for notifications hub (if pinning, supply all four)"
+        required: false
+        default: ""
+        type: string
+      preflight_only:
+        description: "Run server-side dry-run + TLS SMTP connectivity preflight only (default true; zero cluster mutations)"
+        required: false
+        default: true
+        type: boolean
+      rollback:
+        description: "Explicit audited rollback (requires expected_live_revision and rollback_reason)"
+        required: false
+        default: false
+        type: boolean
+      expected_live_revision:
+        description: "Exact 40-char live control revision currently running in cluster (required when rollback=true)"
+        required: false
+        default: ""
+        type: string
+      rollback_reason:
+        description: "Single-line audit reason for rollback, max 200 chars (required when rollback=true)"
+        required: false
+        default: ""
+        type: string
+
+run-name: "cloud candidate ${{ inputs.candidate_sha }}${{ inputs.rollback && ' (rollback)' || '' }}${{ inputs.preflight_only && ' (preflight)' || '' }}"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-production
+  cancel-in-progress: false
+
+jobs:
+  # A run dispatched at a tag, branch, or fork must fail visibly, not sit skipped.
+  ref-guard:
+    name: require trusted main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - name: refuse anything but trusted main
+        if: github.ref != 'refs/heads/main' || github.repository != 'leptoskit/leptoskit'
+        env:
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "::error::cloud candidate deploys only from refs/heads/main in leptoskit/leptoskit; this run is ${REPO}@${REF}"
+          exit 1
+
+  preflight:
+    name: verify candidate provenance and digests
+    needs: ref-guard
+    if: github.ref == 'refs/heads/main' && github.repository == 'leptoskit/leptoskit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      deploy_tag: ${{ steps.verify.outputs.deploy_tag }}
+      candidate_sha: ${{ steps.verify.outputs.candidate_sha }}
+      control_digest: ${{ steps.verify.outputs.control_digest }}
+      worker_digest: ${{ steps.verify.outputs.worker_digest }}
+      builder_digest: ${{ steps.verify.outputs.builder_digest }}
+      notifications_digest: ${{ steps.verify.outputs.notifications_digest }}
+      provenance_run_id: ${{ steps.verify.outputs.provenance_run_id }}
+      ci_run_id: ${{ steps.verify.outputs.ci_run_id }}
+    steps:
+      - name: checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: verify candidate commit, CI, release ordering, and immutable digests
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CONTROL_DIGEST: ${{ inputs.control_digest }}
+          WORKER_DIGEST: ${{ inputs.worker_digest }}
+          BUILDER_DIGEST: ${{ inputs.builder_digest }}
+          NOTIFICATIONS_DIGEST: ${{ inputs.notifications_digest }}
+          ROLLBACK: ${{ inputs.rollback && '1' || '0' }}
+          EXPECTED_LIVE_REVISION: ${{ inputs.expected_live_revision }}
+          ROLLBACK_REASON: ${{ inputs.rollback_reason }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash setup/scripts/cloud_candidate_preflight.sh
+
+  browser-smoke:
+    name: verify packaged console in Chrome
+    needs: preflight
+    if: github.ref == 'refs/heads/main' && github.repository == 'leptoskit/leptoskit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: setup Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+
+      - name: run browser smoke against immutable control digest
+        env:
+          CONTROL_DIGEST: ${{ needs.preflight.outputs.control_digest }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash setup/scripts/cloud_candidate_browser_smoke.sh
+
+  deploy:
+    name: roll out candidate to production
+    needs: [preflight, browser-smoke]
+    if: github.ref == 'refs/heads/main' && github.repository == 'leptoskit/leptoskit'
+    runs-on: ${{ vars.LEPTOSKIT_DEPLOY_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    environment: cloud-production
+    permissions:
+      contents: read
+    steps:
+      - name: checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      # Installed before the credential step, so a broken tool install never
+      # reads OP_SERVICE_ACCOUNT_TOKEN.
+      - name: install MonoSecret, kubectl, and 1Password CLI
+        run: bash setup/scripts/install_cloud_release_tools.sh
+
+      # Closes the window between preflight and the credential step while the
+      # run queued on cloud-production or awaited human approval.
+      - name: re-check candidate ordering before reading secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ needs.preflight.outputs.candidate_sha }}
+          ROLLBACK: ${{ inputs.rollback && '1' || '0' }}
+          EXPECTED_LIVE_REVISION: ${{ inputs.expected_live_revision }}
+          ROLLBACK_REASON: ${{ inputs.rollback_reason }}
+        run: bash setup/scripts/cloud_candidate_preflight.sh --release-order-only
+
+      - name: roll out candidate
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          LK_DEPLOY_MODE: candidate
+          LK_DEPLOY_ALLOW_ROLLBACK: ${{ inputs.rollback && '1' || '0' }}
+          LK_DEPLOY_EXPECTED_LIVE_REVISION: ${{ inputs.expected_live_revision }}
+          LK_DEPLOY_ROLLBACK_REASON: ${{ inputs.rollback_reason }}
+          LK_DEPLOY_PREFLIGHT: ${{ inputs.preflight_only && '1' || '0' }}
+          LK_DEPLOY_VERIFY_READYZ: ${{ inputs.preflight_only && '0' || '1' }}
+          LK_DEPLOY_VERIFY_SMTP: "1"
+          LK_DEPLOY_NOTIFY_ON_CHANGE: ${{ inputs.preflight_only && '0' || '1' }}
+          LK_DEPLOY_ALERT_EMAIL: ${{ vars.LEPTOSKIT_CLOUD_ALERT_EMAIL || '' }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.deploy_tag }}
+          RELEASE_SHA: ${{ needs.preflight.outputs.candidate_sha }}
+          CONTROL_DIGEST: ${{ needs.preflight.outputs.control_digest }}
+          WORKER_DIGEST: ${{ needs.preflight.outputs.worker_digest }}
+          BUILDER_DIGEST: ${{ needs.preflight.outputs.builder_digest }}
+          NOTIFICATIONS_DIGEST: ${{ needs.preflight.outputs.notifications_digest }}
+        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/deploy_cloud_release.sh

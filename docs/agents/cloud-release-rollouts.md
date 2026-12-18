@@ -141,6 +141,25 @@ To propagate changes to `LeptosKit/Runtime` in 1Password (such as updating `mail
 
 Rollouts verify `observedGeneration`, updated/ready/current/unavailable replica counts (and revision convergence for StatefulSets), pod phase, container readiness, pod images, and (for `control`) non-optional SMTP `secretKeyRef`s. On partial failure, the adapter reports the failing stage and leaves already-completed targets serving without performing a destructive rollback (migrations must be expand/contract compatible). Rerunning the same release reuses the completed migration Job and skips re-patching workloads that already match the target image, annotations, Secret `resourceVersion`s, and SMTP references.
 
+## Immutable Cloud image reuse
+
+[`.github/workflows/cloud-images.yml`](../../.github/workflows/cloud-images.yml) publishes the four multi-arch (`linux/amd64` + `linux/arm64`) Cloud images on every `push` to `main` and is also called by `publish.yml` during a release. To avoid repeating eight Docker builds when `publish.yml` releases a commit that `main` already built:
+
+- [`setup/scripts/cloud_images_resolve_version.sh`](../../setup/scripts/cloud_images_resolve_version.sh) resolves `org.opencontainers.image.version` for `main` builds: when `SOURCE_REVISION` itself adds a valid committed Monochange release record whose sole canonical `vMAJOR.MINOR.PATCH` tag matches `[workspace.package].version` in `Cargo.toml`, the `main` build carries that exact `vMAJOR.MINOR.PATCH` version label; non-release commits carry `SOURCE_REVISION`.
+- [`setup/scripts/cloud_images_find_reusable.sh`](../../setup/scripts/cloud_images_find_reusable.sh) discovers candidate digests strictly from non-expired immutable GitHub Actions artifacts (`leptoskit-cloud-{control,worker,builder,notifications}-digest`) owned by a completed trusted same-repo `cloud-images.yml` run on `main` (or prior `publish.yml` run) for the exact 40-char `SOURCE_REVISION`. Mutable tags (`:main`, `:<sha>`, `:vX.Y.Z`) are never queried to pick candidate digests.
+- Each candidate is verified against GHCR strictly by immutable `@sha256:...` digest: raw manifest SHA-256 must match, mediaType must be a multi-platform OCI index or Docker manifest list, both `linux/amd64` and `linux/arm64` must be present, all four digests must be pairwise distinct, and both architectures' image configs must match exact `org.opencontainers.image.revision`, `org.opencontainers.image.source`, and allowed `org.opencontainers.image.version` labels.
+- Any missing, expired, untrusted, or mismatched artifact cleanly falls back to building (`REQUIRE_REUSE=0` in `cloud-images.yml`); [`setup/scripts/cloud_images_publish_manifests.sh`](../../setup/scripts/cloud_images_publish_manifests.sh) consolidates tagging/merging and double-read digest pinning for all four images into one runner.
+
+## Independent Cloud-only candidate deployment and audited rollback
+
+To roll out a verified Cloud change on protected `main` without cutting a full 188-crate/CLI release, dispatch [`.github/workflows/deploy-cloud-candidate.yml`](../../.github/workflows/deploy-cloud-candidate.yml) manually from `refs/heads/main`. Existing stable release rollouts through `deploy-cloud-release.yml` and `cloud_release_preflight.sh` remain unchanged.
+
+- **Manual-only, safe by default:** `deploy-cloud-candidate.yml` triggers only on `workflow_dispatch` (never automatically on push, PR, or schedule) and defaults `preflight_only: true` so an accidental default dispatch performs only dry-run and SMTP checks.
+- **Provenance and ordering preflight:** [`setup/scripts/cloud_candidate_preflight.sh`](../../setup/scripts/cloud_candidate_preflight.sh) proves `candidate_sha` is on protected `origin/main` and `HEAD`, has a successful completed `ci.yml` run on `main`, has all four verified immutable multi-arch digests from trusted workflow provenance (`REQUIRE_REUSE=1`, never mutable tags; optional operator digest pins must supply all four and match provenance), and is a descendant of the newest public stable release unless an explicit audited rollback is requested. The `deploy` job repeats `--release-order-only` immediately before reading `OP_SERVICE_ACCOUNT_TOKEN`.
+- **Browser smoke before credentials:** [`setup/scripts/cloud_candidate_browser_smoke.sh`](../../setup/scripts/cloud_candidate_browser_smoke.sh) pulls the exact immutable `leptoskit-cloud-control@sha256:...` digest (refusing mutable tags) and delegates directly to `crates/leptoskit_cloud_app/tests/console_image_browser.mjs` when present in the checkout, or runs the loopback headless-Chrome smoke in [`setup/scripts/cloud_candidate_browser_smoke.mjs`](../../setup/scripts/cloud_candidate_browser_smoke.mjs) (temp SQLite DB, zero production credentials) before the `deploy` job starts.
+- **Shared lock, human review, and release integrity:** `deploy-cloud-candidate.yml` runs inside the protected `cloud-production` environment and shares the `cloud-production` concurrency lock (`cancel-in-progress: false`) with `deploy-cloud-release.yml` and `sync-cloud-secrets.yml`. `deploy_cloud_release.sh` in `LK_DEPLOY_MODE=candidate` stamps `cloud-<sha12>` and `leptoskit.dev/deploy-channel: candidate`, proves forward git ancestry from the live cluster revision before mutating anything, and blocks stale stable releases from overwriting a newer live Cloud candidate.
+- **Audited rollback:** Pass `rollback=true` with `expected_live_revision` (Compare-And-Swap against live `Deployment/control` `leptoskit.dev/revision`) and a single-line `rollback_reason` (<= 200 chars). Rollback is permitted only in `LK_DEPLOY_MODE=candidate`, records `leptoskit.dev/rollback-from-revision`, `leptoskit.dev/rollback-reason`, and `leptoskit.dev/rollback-at` on `Deployment/control`, preserves canonical `vMAJOR.MINOR.PATCH` when rolling back to a verified public stable release commit, and replays idempotently on partial failure.
+
 ## Tests and limits
 
 Run the offline regression suites:
@@ -148,6 +167,8 @@ Run the offline regression suites:
 ```sh
 setup/scripts/deploy_cloud_release_test.sh
 setup/scripts/tests/test_cloud_release.sh
+setup/scripts/tests/test_cloud_images_reuse.sh
+setup/scripts/tests/test_cloud_candidate_deploy.sh
 setup/scripts/tests/test_bootstrap_cloud_release_access.sh
 setup/scripts/tests/test_sync_cloud_secrets.sh
 ```
