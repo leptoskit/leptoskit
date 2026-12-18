@@ -29,11 +29,13 @@ fn build(directory: &Path, origin: &str) -> PathBuf {
 	spec.functions[0].scopes = vec!["todos:read".to_owned()];
 	spec.functions[1].scopes = vec!["todos:write".to_owned()];
 	let generated = spec.generate(&GenerateOptions::new(TargetLanguage::Cli, "todos-cli"));
+
 	for file in generated.files {
 		let path = directory.join(file.path);
 		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
 		std::fs::write(path, file.contents).unwrap();
 	}
+
 	let output = Command::new("cargo")
 		.args(["build", "--message-format=json-render-diagnostics"])
 		.current_dir(directory)
@@ -74,12 +76,16 @@ pub(super) fn request(stream: &TcpStream) -> Request {
 	let mut key = None;
 	let mut length = 0;
 	let mut auth = None;
+
 	for line in http.by_ref().lines() {
 		let line = line.unwrap();
+
 		if line.is_empty() {
 			break;
 		}
+
 		let (name, value) = line.split_once(':').unwrap();
+
 		if name.eq_ignore_ascii_case("content-length") {
 			length = value.trim().parse().unwrap();
 		} else if name.eq_ignore_ascii_case("authorization") {
@@ -88,6 +94,7 @@ pub(super) fn request(stream: &TcpStream) -> Request {
 			key = Some(value.trim().to_owned());
 		}
 	}
+
 	let mut body = vec![0; length];
 	http.read_exact(&mut body).unwrap();
 	Request {
@@ -103,13 +110,16 @@ fn serve(listener: &TcpListener, origin: &str) {
 	let mut scope = String::new();
 	let mut registrations = Vec::new();
 	let mut revoked = Vec::new();
+
 	for stream in listener.incoming() {
 		let mut stream = stream.unwrap();
 		let Request {
 			path, auth, body, ..
 		} = request(&stream);
+
 		if auth.as_deref() == Some("Bearer private-denied") {
 			let status = if path == "/api/read" { 401 } else { 403 };
+
 			write!(
 				stream,
 				"HTTP/1.1 {status} Denied\r\nConnection: close\r\n\r\nprivate-denied"
@@ -117,8 +127,10 @@ fn serve(listener: &TcpListener, origin: &str) {
 			.unwrap();
 			continue;
 		}
+
 		let form =
 			|| serde_qs::from_str::<std::collections::BTreeMap<String, String>>(&body).unwrap();
+
 		let response = match path.as_str() {
 			"/.well-known/openid-configuration" => json!({
 				"registration_endpoint":format!("{origin}/register"),
@@ -155,6 +167,7 @@ fn serve(listener: &TcpListener, origin: &str) {
 				);
 				json!({"verification_uri":format!("{origin}/approve"),"user_code":"ABCD","device_code":"private-code","expires_in":20,"interval":1})
 			}
+
 			"/token" if form()["grant_type"] == "refresh_token" => {
 				assert_eq!(form()["refresh_token"], "private-refresh");
 				json!({"access_token":"private-renewed","refresh_token":"private-next","expires_in":3600,"scope":scope})
@@ -189,9 +202,11 @@ fn serve(listener: &TcpListener, origin: &str) {
 			"/stop" => break,
 			_ => panic!("unexpected request {path}"),
 		};
+
 		let payload = response.to_string();
 		write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{payload}", payload.len()).unwrap();
 	}
+
 	assert_eq!(
 		registrations,
 		[json!("todos:read"), json!("todos:read todos:write")]
@@ -214,6 +229,7 @@ fn a_signing_in_cli_compiles_and_authenticates() {
 			.env_remove("TODOS_CLI_TOKEN")
 			.env_remove("TODOS_CLI_TOKEN_ORIGIN")
 			.env_remove("TODOS_CLI_CLIENT_ID");
+
 		match args {
 			["automation", rest @ ..] => {
 				cmd.env("TODOS_CLI_TOKEN", "private-automation").args(rest)
@@ -222,6 +238,7 @@ fn a_signing_in_cli_compiles_and_authenticates() {
 			["invalid", rest @ ..] => cmd.env("TODOS_CLI_TOKEN", "private-invalid\n").args(rest),
 			_ => cmd.args(args),
 		};
+
 		let out = cmd.output().unwrap();
 		let text = format!(
 			"{}{}",
@@ -233,6 +250,7 @@ fn a_signing_in_cli_compiles_and_authenticates() {
 		text
 	};
 	assert!(run(&["read"], false).contains("--scope todos:read"));
+
 	assert!(run(&["login", "--non-interactive"], false).contains("TODOS_CLI_TOKEN"));
 	run(&["login", "--scope", "admin"], false);
 	run(&["login", "--profile", "../escape"], false);

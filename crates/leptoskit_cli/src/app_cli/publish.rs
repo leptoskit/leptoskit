@@ -40,12 +40,14 @@ impl<'a> Signer<'a> {
 		dry_run: bool,
 	) -> Result<Self> {
 		let settings = &config.cli.publish;
+
 		if !dry_run && (settings.provider == Provider::Cloud || settings.public_key.is_some()) {
 			ensure!(
 				hex::encode(key.public_key().as_ref()) == downloads::public_key(config)?,
 				"CLI signing key does not match [cli.publish].public_key"
 			);
 		}
+
 		Ok(Self {
 			config,
 			key,
@@ -78,12 +80,14 @@ pub(super) fn distribute(
 	build: impl Fn(&str) -> Result<Vec<u8>>,
 ) -> Result<()> {
 	let settings = &config.cli.publish;
+
 	if settings.provider == Provider::Cloud {
 		ensure!(
 			targets == super::targets(&config.cli, Vec::new(), true)?,
 			"Cloud downloads must match the configured targets. Set [cli.publish].targets"
 		);
 	}
+
 	let mut manifest = Manifest {
 		schema_version: 1,
 		app: config.app.name.clone(),
@@ -94,6 +98,7 @@ pub(super) fn distribute(
 	let tag = format!("{}-v{}", manifest.name, manifest.version);
 	let stage = tempfile::tempdir_in(output)?;
 	let mut files = Vec::new();
+
 	for target in targets {
 		let bytes = build(target)?;
 		let (artifact, archive) = release::package(&manifest, target, &bytes)?;
@@ -106,9 +111,11 @@ pub(super) fn distribute(
 		fs::write(stage.path().join(&artifact.file), archive)?;
 		fs::write(stage.path().join(&checksum), &line)?;
 		print!("{line}");
+
 		files.extend([artifact.file.clone(), checksum]);
 		manifest.artifacts.push(artifact);
 	}
+
 	let signed = manifest.sign(&key)?;
 	signed.verify(&config.app.name, &signed.public_key)?;
 	fs::write(
@@ -121,13 +128,16 @@ pub(super) fn distribute(
 		serde_json::to_vec_pretty(&signed)?,
 	)?;
 	files.push(release::FILE.to_owned());
+
 	if dry_run {
 		println!(
 			"Dry run: verified {tag} for {:?} with a temporary key. Nothing published.",
 			settings.provider
 		);
+
 		return Ok(());
 	}
+
 	match settings.provider {
 		Provider::Local | Provider::Cloud => {
 			let dest = directory(output, "releases")?.join(&tag);
@@ -174,9 +184,11 @@ pub(super) fn distribute(
 					&fs::read(stage.path().join(file))?,
 				)?;
 			}
+
 			println!("Published {tag}/{}", release::FILE);
 		}
 	}
+
 	println!("CLI signing public key: {}", signed.public_key);
 	Ok(())
 }

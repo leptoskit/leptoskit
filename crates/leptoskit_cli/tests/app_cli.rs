@@ -68,6 +68,7 @@ fn app_cli_cannot_opt_in_a_denied_operation() {
 			&format!("[cli]\nenabled = true\noperations = ['find_notes', '{name}']"),
 		);
 		fs::write(dir.join("leptoskit.toml"), config).unwrap();
+
 		for args in [&["generate"][..], &["publish", "--dry-run"]] {
 			denied(
 				&lk(dir)
@@ -149,6 +150,7 @@ fn inspect(bin: &Path, dir: &Path) {
 	let find = run(&["notes", "find", "--help"]);
 	assert!(find.contains("--title") && find.contains("notes:read"));
 	let snapshot = json(&["snapshot"]);
+
 	assert_eq!(snapshot["kind"], "cli-surface");
 	assert_eq!(snapshot["tool"]["name"], "note_book");
 	assert_eq!(
@@ -222,6 +224,7 @@ echo {name} >> children
 	}
 	publish.env("PATH", &tools).env("TRIPLE", target);
 	denied(&publish.output().unwrap(), "cargo metadata");
+
 	success(publish.args([
 		"--from",
 		"https://spec.invalid/notes",
@@ -230,9 +233,11 @@ echo {name} >> children
 	]));
 	let calls = fs::read_to_string(dir.join("children")).unwrap();
 	assert!(!calls.contains("leaked"));
+
 	for tool in ["probe", "rustc", "cargo", "curl", "git", "gh"] {
 		assert!(calls.lines().any(|line| line == tool), "{tool}: {calls}");
 	}
+
 	fs::write(config, original).unwrap();
 }
 
@@ -250,6 +255,7 @@ fn app_cli_host_release() {
 	let build = || lk(dir).args(["cli", "generate"]).output().unwrap();
 	println!("{}", success(lk(dir).args(["cli", "generate"])));
 	let output = dir.join(".leptoskit/cli");
+
 	let bin = output
 		.join("bin")
 		.read_dir()
@@ -307,6 +313,7 @@ fn app_cli_host_release() {
 	let manifest = signed.verify("notes", &trusted).unwrap();
 	assert_eq!(manifest.name, "note_book");
 	assert_eq!(manifest.artifacts.len(), 1);
+
 	for artifact in &manifest.artifacts {
 		assert_eq!(
 			artifact.executable,
@@ -317,6 +324,7 @@ fn app_cli_host_release() {
 			.unwrap();
 		assert!(dest.join(format!("{}.sha256", artifact.file)).exists());
 	}
+
 	denied(
 		&publish().args(&import[2..]).output().unwrap(),
 		"already exists",

@@ -107,6 +107,7 @@ impl SignedRelease {
 
 pub(super) fn key(dry_run: bool) -> Result<Ed25519KeyPair> {
 	let mut seed = [0; 32];
+
 	if dry_run {
 		getrandom::fill(&mut seed)
 			.map_err(|e| anyhow::anyhow!("creating temporary dry-run key: {e}"))?;
@@ -117,6 +118,7 @@ pub(super) fn key(dry_run: bool) -> Result<Ed25519KeyPair> {
 		hex::decode_to_slice(raw.trim(), &mut seed)
 			.map_err(|_| anyhow::anyhow!("{SIGNING_KEY_ENV} must be 64 hex characters"))?;
 	}
+
 	Ed25519KeyPair::from_seed_unchecked(&seed)
 		.map_err(|_| anyhow::anyhow!("invalid Ed25519 signing key"))
 }

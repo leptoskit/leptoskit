@@ -63,9 +63,11 @@ impl<'a> Project<'a> {
 			.collect::<Vec<_>>();
 		let digest = sha256(&serde_json::to_vec(&files)?);
 		let source = directory(&directory(output, "projects")?, &digest)?;
+
 		for (file, contents) in files {
 			let mut parent = source.clone();
 			let mut parts = file.split('/').peekable();
+
 			while let Some(part) = parts.next() {
 				if parts.peek().is_some() {
 					parent = directory(&parent, part)?;
@@ -74,6 +76,7 @@ impl<'a> Project<'a> {
 				}
 			}
 		}
+
 		Ok(Self {
 			name,
 			output,
@@ -91,6 +94,7 @@ impl<'a> Project<'a> {
 		}
 	}
 
+	/// Cargo may build several binaries, so match the executable to both the manifest and target.
 	pub(super) fn compile(&self, target: &str) -> Result<Vec<u8>> {
 		let output = Command::new("cargo")
 			.current_dir(&self.source)
@@ -133,11 +137,13 @@ impl<'a> Project<'a> {
 		let artifact = artifact.context("Cargo reported no executable for the generated CLI")?;
 		let bytes =
 			fs::read(&artifact).with_context(|| format!("reading {}", artifact.display()))?;
+
 		verify_target(&bytes, target)?;
 		let dir = directory(&directory(self.output, "bin")?, target)?;
 		let receipt = self.receipt(target, &bytes);
 		let binary = dir.join(&receipt.executable);
 		let metadata = dir.join(format!("{}.build.json", self.name));
+
 		if metadata.try_exists()? || binary.try_exists()? {
 			ensure!(
 				metadata.symlink_metadata()?.is_file() && binary.symlink_metadata()?.is_file(),
@@ -153,6 +159,7 @@ impl<'a> Project<'a> {
 				binary.display()
 			);
 		}
+
 		let mut file = NamedTempFile::new_in(&dir)?;
 		file.write_all(&bytes)?;
 		file.as_file()
@@ -186,6 +193,7 @@ impl<'a> Project<'a> {
 	}
 }
 
+/// A copied receipt alone cannot establish the architecture of an imported binary.
 pub(super) fn verify_target(bytes: &[u8], target: &str) -> Result<()> {
 	let file = object::File::parse(bytes).context("invalid CLI executable")?;
 	let arch = if target.starts_with("aarch64-") {
@@ -200,6 +208,7 @@ pub(super) fn verify_target(bytes: &[u8], target: &str) -> Result<()> {
 	} else {
 		BinaryFormat::Elf
 	};
+
 	let pie =
 		format == BinaryFormat::Elf && file.kind() == ObjectKind::Dynamic && file.entry() != 0;
 	ensure!(

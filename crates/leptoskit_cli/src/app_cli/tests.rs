@@ -56,6 +56,7 @@ fn enable_preserves_user_configuration_and_workflow() {
 	assert_eq!(fs::read_to_string(&file).unwrap(), original);
 	enable(root.path(), false, true).unwrap();
 	let enabled = fs::read_to_string(&file).unwrap();
+
 	assert!(enabled.starts_with(original));
 	assert!(LeptoskitConfig::load_from(root.path()).unwrap().cli.enabled);
 	enable(root.path(), false, true).unwrap();
@@ -76,6 +77,7 @@ fn annotations_define_the_maximum_surface() {
 	assert!(selected.schema("PrivateStats").is_none());
 	config.cli.operations = vec!["find_notes".into()];
 	let files = generate(&config, &raw, None).unwrap();
+
 	let sources = files
 		.files
 		.iter()
@@ -111,9 +113,11 @@ fn annotations_define_the_maximum_surface() {
 		);
 	}
 	let mut legacy = raw;
+
 	for f in &mut legacy.functions {
 		f.agent = None;
 	}
+
 	config.cli.operations.clear();
 	assert!(generate(&config, &legacy, None).is_err());
 }
@@ -128,6 +132,7 @@ fn selected_writes_keep_browser_approval_with_wire_enabled() {
 	let mut raw = spec();
 	raw.functions[1].agent.as_mut().unwrap().confirm = Some("Add this note?".into());
 	let files = generate(&config, &raw, None).unwrap();
+
 	let source = |path: &str| {
 		&files
 			.files
@@ -149,6 +154,7 @@ fn selected_writes_keep_browser_approval_with_wire_enabled() {
 fn annotations_cannot_hide_ambiguity_or_invalid_scopes() {
 	let mut config = config();
 	config.cli.operations = vec!["find_notes".into()];
+
 	for index in [2, 3, 4, 5] {
 		let mut spec = spec();
 		"find_notes".clone_into(&mut spec.functions[index].name);
@@ -159,10 +165,12 @@ fn annotations_cannot_hide_ambiguity_or_invalid_scopes() {
 				.contains("duplicate RPC")
 		);
 	}
+
 	let mut raw = spec();
 	"/rpc/find_notes".clone_into(&mut raw.functions[3].path);
 	assert!(generate(&config, &raw, None).is_err());
 	let mut raw = spec();
+
 	raw.functions[0].scopes.clear();
 	assert!(
 		generate(&config, &raw, None)
@@ -217,6 +225,7 @@ fn embeds_the_effective_origin_and_exact_command_name() {
 	raw.servers.clear();
 	check(&config, &raw, None, "");
 	config.rpc.servers = vec!["https://rpc.example".into()];
+
 	check(&config, &raw, None, "https://rpc.example");
 	config.cli.server_url = Some("https://cli.example".into());
 	check(&config, &raw, None, "https://cli.example");
@@ -233,13 +242,16 @@ fn embeds_the_effective_origin_and_exact_command_name() {
 fn selection_defaults_to_host_and_rejects_wrong_or_duplicate_triples() {
 	let mut config = config();
 	let host = crate::wasm::host_target_triple().unwrap();
+
 	if TARGETS.contains(&host) {
 		assert_eq!(targets(&config.cli, vec![], false).unwrap(), [host]);
 	}
+
 	config.cli.target = Some(TARGETS[1].to_owned());
 	config.cli.publish.targets = vec![TARGETS[0].to_owned()];
 	assert_eq!(targets(&config.cli, vec![], false).unwrap(), [TARGETS[1]]);
 	assert_eq!(targets(&config.cli, vec![], true).unwrap(), [TARGETS[0]]);
+
 	assert_eq!(
 		targets(&config.cli, vec![TARGETS[2].into()], true).unwrap(),
 		[TARGETS[2]]
@@ -247,6 +259,7 @@ fn selection_defaults_to_host_and_rejects_wrong_or_duplicate_triples() {
 	assert!(targets(&config.cli, vec!["../bad".into()], true).is_err());
 	assert!(targets(&config.cli, vec![TARGETS[0].to_owned(); 2], true).is_err());
 	let workflow = workflow_template();
+
 	for target in TARGETS {
 		assert!(workflow.contains(&format!("target: {target}")));
 		assert!(workflow.contains(&format!("--target {target}")));
@@ -274,6 +287,7 @@ fn releases_are_signed_and_archives_are_reproducible() {
 	changed[0] ^= 1;
 	assert!(artifact.verify(&changed).is_err());
 	let mut tar = tar::Archive::new(GzDecoder::new(archive.as_slice()));
+
 	let mut entries = tar.entries().unwrap();
 	let mut entry = entries.next().unwrap().unwrap();
 	assert_eq!(entry.path().unwrap().as_ref(), Path::new("notes.exe"));
@@ -311,6 +325,7 @@ fn refuses_changed_files_and_invalid_ci_builds() {
 	fs::write(&file, "user edit").unwrap();
 	assert!(build::Project::new("notes", &generated, &out).is_err());
 	assert_eq!(fs::read_to_string(&file).unwrap(), "user edit");
+
 	assert!(build::verify_target(b"fake", TARGETS[0]).is_err());
 	assert!(
 		publish::run(
