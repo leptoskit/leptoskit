@@ -37,4 +37,5 @@ static REGISTERED: leptoskit::rpc::spec::ApiFnDescriptor = leptoskit::rpc::spec:
     scopes: &[],
     service: ::core::option::Option::None,
     rpc_operation: false,
+    agent: ::core::option::Option::None,
 };

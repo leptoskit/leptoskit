@@ -66,6 +66,7 @@ fn go_distinguishes_omitted_values_from_explicit_zero_values() {
 			deprecated: false,
 			tags: Vec::new(),
 			scopes: Vec::new(),
+			agent: None,
 		});
 	}
 	let dir = tempfile::tempdir().unwrap();

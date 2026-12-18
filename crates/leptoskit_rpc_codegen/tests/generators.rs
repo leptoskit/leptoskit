@@ -346,6 +346,7 @@ fn api_function(name: &str, method: &str, input: HttpInput) -> ApiFunction {
 		deprecated: false,
 		tags: Vec::new(),
 		scopes: Vec::new(),
+		agent: None,
 	}
 }
 
@@ -674,6 +675,7 @@ fn unsupported_encodings_are_skipped_with_the_reason() {
 		deprecated: true,
 		tags: Vec::new(),
 		scopes: Vec::new(),
+		agent: None,
 	});
 	let generated = spec.generate(&GenerateOptions::new(TargetLanguage::TypeScript, "todos"));
 	let cli = spec.generate(&GenerateOptions::new(TargetLanguage::Cli, "todos-cli"));
@@ -824,6 +826,7 @@ fn edge_spec() -> ApiSpec {
 				deprecated: false,
 				tags: Vec::new(),
 				scopes: Vec::new(),
+				agent: None,
 			},
 			ApiFunction {
 				kind: ApiKind::Call,
@@ -847,6 +850,7 @@ fn edge_spec() -> ApiSpec {
 				deprecated: false,
 				tags: Vec::new(),
 				scopes: Vec::new(),
+				agent: None,
 			},
 			ApiFunction {
 				kind: ApiKind::Call,
@@ -865,6 +869,7 @@ fn edge_spec() -> ApiSpec {
 				deprecated: false,
 				tags: Vec::new(),
 				scopes: Vec::new(),
+				agent: None,
 			},
 			ApiFunction {
 				module_path: "todos".to_owned(),
@@ -1001,6 +1006,7 @@ fn colliding_spec() -> ApiSpec {
 			deprecated: false,
 			tags: Vec::new(),
 			scopes: Vec::new(),
+			agent: None,
 		};
 	let param = |name: &str, docs: &str, schema: serde_json::Value| ApiParam {
 		name: name.to_owned(),

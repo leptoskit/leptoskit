@@ -69,6 +69,7 @@ fn go_wire_names_cannot_escape_struct_tags() {
 			deprecated: false,
 			tags: Vec::new(),
 			scopes: Vec::new(),
+			agent: None,
 		});
 	}
 

@@ -227,6 +227,7 @@ fn supported_spec() -> ApiSpec {
 		deprecated: false,
 		tags: Vec::new(),
 		scopes: Vec::new(),
+		agent: None,
 	}];
 	spec.schemas.insert(
 		"Filter".to_owned(),

@@ -155,6 +155,26 @@ mod tests {
 	}
 
 	#[test]
+	fn shared_operations_keep_policy_on_the_rpc_attribute() {
+		let item = quote! {
+			#[rpc::api(agent, scope = "notes:write")]
+			#[rpc::mutation]
+			pub async fn remove(cx: &rpc::MutationCx) -> rpc::Result<()> { Ok(()) }
+		};
+		for option in [
+			quote!(scope = "extra"),
+			quote!(confirm = "Remove?"),
+			quote!(read_only = true),
+			quote!(destructive = false),
+			quote!(review_class = "read"),
+		] {
+			let error = crate::tool::expand_tool(option, item.clone()).unwrap_err();
+			assert!(error.to_string().contains("direct RPC"));
+		}
+		assert!(crate::tool::expand_tool(quote!(name = "delete_note"), item).is_ok());
+	}
+
+	#[test]
 	fn standalone_tool_extracts_arguments_section_and_cx() {
 		let expanded = crate::tool::expand_tool(
 			quote!(title = "Echo", read_only = true, scope = "notes:read"),

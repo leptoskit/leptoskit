@@ -509,21 +509,18 @@ impl Server {
 		};
 
 		if !is_stateless_v2026(version) {
+			if matches!(tool.executor, ToolExecutor::Rpc { shared: true, .. }) {
+				return Err(McpError::invalid_params(
+					"this operation requires MCP confirmation support",
+				));
+			}
 			return Ok(None);
 		}
 
 		if let Some(elicit) = verified
 			&& elicit.prompt_id == "confirm"
 		{
-			let approved = elicit.action == ElicitationAction::Accept
-				&& elicit
-					.content
-					.as_ref()
-					.and_then(|val| val.get("confirmed"))
-					.and_then(Value::as_bool)
-					== Some(true);
-
-			if approved {
+			if accepted_confirmation(elicit) {
 				return Ok(None);
 			}
 			return Ok(Some((
@@ -594,8 +591,14 @@ impl Server {
 		verified: Option<VerifiedElicitation>,
 	) -> Result<CallToolResult> {
 		match &tool.executor {
-			ToolExecutor::Rpc { rpc_name } => {
-				self.execute_rpc_tool(rpc_name, arguments, caller).await
+			ToolExecutor::Rpc { rpc_name, shared } => {
+				// Only the accepted continuation can reach this point for a
+				// shared tool with a prompt (including background tasks).
+				let confirmed = *shared
+					&& tool.confirm.is_some()
+					&& verified.as_ref().is_some_and(accepted_confirmation);
+				self.execute_rpc_tool(rpc_name, arguments, caller, confirmed)
+					.await
 			}
 			ToolExecutor::Handler(handler) => {
 				let cx = self
@@ -612,16 +615,23 @@ impl Server {
 		rpc_name: &str,
 		arguments: Value,
 		caller: &Caller,
+		confirmed: bool,
 	) -> Result<CallToolResult> {
 		let rpc = self.rpc_server().ok_or_else(|| {
 			McpError::Config(format!(
 				"RPC tool `{rpc_name}` cannot run because MCP server was not constructed with Server::from_rpc"
 			))
 		})?;
-		let identity = caller.rpc_identity();
-
-		match rpc
-			.dispatch_json_with_identity(
+		let scopes = self.level_set().map_or_else(
+			|| caller.scopes.clone(),
+			|levels| levels.expand_scopes(&caller.scopes),
+		);
+		let identity = caller.rpc_identity().with_agent_scopes(scopes);
+		let result = if confirmed {
+			rpc.dispatch_confirmed_mcp(identity, rpc_name, arguments)
+				.await
+		} else {
+			rpc.dispatch_json_with_identity(
 				identity,
 				None,
 				rpc_name,
@@ -630,7 +640,8 @@ impl Server {
 				leptoskit_rpc::server::Via::Mcp,
 			)
 			.await
-		{
+		};
+		match result {
 			Ok(value) => Ok(CallToolResult::structured(value)),
 			Err(leptoskit_rpc::Error::RateLimited { retry_after }) => Err(McpError::RateLimited {
 				retry_after_secs: retry_after.as_secs(),
@@ -646,6 +657,7 @@ impl Server {
 		rpc_name: &str,
 		_arguments: Value,
 		_caller: &Caller,
+		_confirmed: bool,
 	) -> std::future::Ready<Result<CallToolResult>> {
 		std::future::ready(Err(McpError::Config(format!(
 			"RPC tool `{rpc_name}` requires the `sqlite` or `postgres` feature on `leptoskit_mcp`"
@@ -1109,6 +1121,17 @@ impl Server {
 			traceparent: trace.traceparent.clone(),
 		});
 	}
+}
+
+fn accepted_confirmation(response: &VerifiedElicitation) -> bool {
+	response.prompt_id == "confirm"
+		&& response.action == ElicitationAction::Accept
+		&& response
+			.content
+			.as_ref()
+			.and_then(|value| value.get("confirmed"))
+			.and_then(Value::as_bool)
+			== Some(true)
 }
 
 fn attach_related_task_meta(result: &mut CallToolResult, task_id: &str) {

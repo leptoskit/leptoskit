@@ -460,6 +460,24 @@ impl Server {
 			.await
 	}
 
+	/// For the MCP server after it has verified the caller-bound continuation
+	/// and accepted confirmation for these exact arguments. A transport tag
+	/// alone never establishes approval.
+	#[doc(hidden)]
+	pub async fn dispatch_confirmed_mcp(
+		&self,
+		mut identity: super::Identity,
+		name: &str,
+		arguments: serde_json::Value,
+	) -> crate::Result<serde_json::Value> {
+		identity.context = identity.context.with(super::run::McpConfirmation {
+			name: name.to_owned(),
+			arguments: arguments.clone(),
+		});
+		self.dispatch_json_with_identity(identity, None, name, arguments, None, super::Via::Mcp)
+			.await
+	}
+
 	/// Like [`dispatch_json`](Self::dispatch_json), when the caller's
 	/// [`Identity`] and optional client IP address have already been resolved
 	/// (for example over MCP `stdio` or in-process tests).

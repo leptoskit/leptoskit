@@ -36,6 +36,8 @@ use crate::server_fn::Encoding;
 use crate::server_fn::FromServerFnError;
 use crate::server_fn::Http;
 use crate::server_fn::ServerFn;
+pub use leptoskit_rpc_codegen::AgentEffect;
+pub use leptoskit_rpc_codegen::AgentOperation;
 pub use leptoskit_rpc_codegen::ApiChannel;
 pub use leptoskit_rpc_codegen::ApiFunction;
 pub use leptoskit_rpc_codegen::ApiKind;
@@ -113,6 +115,8 @@ pub struct ApiFnDescriptor {
 	/// configured prefix and [`name`](Self::name), so a spec describes where
 	/// a client really sends them.
 	pub rpc_operation: bool,
+	/// Explicit app CLI and MCP policy, absent on legacy operations.
+	pub agent: Option<AgentOperation<&'static str>>,
 }
 
 /// One argument of an [`ApiFnDescriptor`].
@@ -546,6 +550,7 @@ pub fn collect_with_channels(
 					.iter()
 					.map(|tag| (*tag).to_owned())
 					.collect(),
+				agent: descriptor.agent.map(AgentOperation::into_owned),
 				scopes: descriptor
 					.scopes
 					.iter()
