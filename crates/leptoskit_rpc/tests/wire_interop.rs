@@ -1026,11 +1026,11 @@ async fn cli_multi_transport_wire_interop() {
 	let cargo_toml_path = dir.path().join("Cargo.toml");
 	let cargo_toml = std::fs::read_to_string(&cargo_toml_path).unwrap();
 	assert!(
-		cargo_toml.contains("leptoskit_wire = \"0.4\""),
+		cargo_toml.contains("leptoskit_wire = \"0.5\""),
 		"generated CLI Cargo.toml missing leptoskit_wire dep"
 	);
 	let patched = cargo_toml.replace(
-		"leptoskit_wire = \"0.4\"",
+		"leptoskit_wire = \"0.5\"",
 		&format!("leptoskit_wire = {{ path = {wire_crate_path:?} }}"),
 	);
 	std::fs::write(&cargo_toml_path, patched).unwrap();

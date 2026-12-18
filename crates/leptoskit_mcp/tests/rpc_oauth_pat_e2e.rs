@@ -113,7 +113,15 @@ pub async fn add_mcp_note(
 }
 
 /// Publish a note after its owner approves the proposed title.
-#[api(agent, cli = true, mcp = false, scope = NotesLevel::Write, confirm = "Publish {title}?")]
+#[api(
+	agent,
+	group = "notes",
+	verb = "publish",
+	cli = true,
+	mcp = false,
+	scope = NotesLevel::Write,
+	confirm = "Publish {title}?"
+)]
 #[leptoskit_rpc::mutation]
 pub async fn publish_note(
 	cx: &leptoskit_rpc::MutationCx,
@@ -904,6 +912,41 @@ async fn generated_cli_uses_scoped_pat_for_rpc() {
 	assert_eq!(listed["result"]["structuredContent"]["result"], notes);
 	assert_eq!(app.browser_notes(&ada).await, notes);
 	assert_eq!(app.browser_notes(&bob).await, json!([]));
+
+	let publish = ["publish", "--title", "Reviewed", "--json"];
+	let stderr = run(&writer, &publish, 7).unwrap_err();
+	let challenge: Value = serde_json::from_str(&stderr).unwrap();
+	let error = &challenge["error"];
+	assert_eq!(error["code"], "approval_required");
+	let id = error["approval_id"].as_str().unwrap();
+	let path = format!("/rpc/-/approvals/{id}");
+	assert_eq!(error["review_url"], format!("{origin}{path}"));
+	let html = app.review_page(&path, &ada).await;
+	assert!(html.contains("Publish Reviewed?"));
+	assert_eq!(
+		app.review(&path, &ada, Some(approval_nonce(&html)))
+			.await
+			.status(),
+		StatusCode::OK
+	);
+	assert_eq!(app.browser_notes(&ada).await, notes);
+
+	let retry = ["publish", "--title", "Reviewed", "--json", "--approval", id];
+	assert_eq!(
+		run(&writer, &retry, 0).unwrap(),
+		json!({"ok": true, "result": "Reviewed"})
+	);
+	let replay = run(&writer, &retry, 4).unwrap_err();
+	assert_eq!(
+		serde_json::from_str::<Value>(&replay).unwrap()["error"]["code"],
+		"forbidden"
+	);
+	let saved = app.browser_notes(&ada).await;
+	let saved = saved.as_array().unwrap();
+	assert_eq!(saved.len(), 2);
+	assert!(saved.contains(&json!("Reviewed")));
+	assert_eq!(app.browser_notes(&bob).await, json!([]));
+
 	app.revoke_pat(&ada, &reader).await;
 	assert!(run(&reader, &["list"], 3).unwrap_err().contains("HTTP 401"));
 	server.abort();
@@ -1032,6 +1075,21 @@ impl E2eApp {
 			.unwrap()
 	}
 
+	async fn review_page(&self, path: &str, cookie: &str) -> String {
+		let page = self.review(path, cookie, None).await;
+		assert_eq!(page.status(), StatusCode::OK);
+		assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
+		String::from_utf8(
+			page.into_body()
+				.collect()
+				.await
+				.unwrap()
+				.to_bytes()
+				.to_vec(),
+		)
+		.unwrap()
+	}
+
 	async fn notes(&self, cookie: &str) -> Value {
 		let response = self
 			.router
@@ -1048,6 +1106,15 @@ impl E2eApp {
 		assert_eq!(response.status(), StatusCode::OK);
 		json_body(response).await
 	}
+}
+
+fn approval_nonce(html: &str) -> &str {
+	html.split_once("name=\"approve\" value=\"")
+		.unwrap()
+		.1
+		.split('"')
+		.next()
+		.unwrap()
 }
 
 #[tokio::test]
@@ -1095,29 +1162,12 @@ async fn only_the_grant_owner_can_approve_one_exact_cli_write() {
 		.await
 		.unwrap();
 	assert_eq!(bearer.status(), StatusCode::FORBIDDEN);
-	let page = app.review(path, &ada, None).await;
-	assert_eq!(page.status(), StatusCode::OK);
-	assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
-	let html = String::from_utf8(
-		page.into_body()
-			.collect()
-			.await
-			.unwrap()
-			.to_bytes()
-			.to_vec(),
-	)
-	.unwrap();
+	let html = app.review_page(path, &ada).await;
 	assert!(html.contains("Publish A note &lt;script&gt;"));
 	assert!(html.contains("publish_note"));
 	assert!(html.contains("A note &lt;script&gt;"));
 	assert!(!html.contains("<script>"));
-	let nonce = html
-		.split_once("name=\"approve\" value=\"")
-		.unwrap()
-		.1
-		.split('"')
-		.next()
-		.unwrap();
+	let nonce = approval_nonce(&html);
 	assert_eq!(
 		app.review(path, &ada, Some(id)).await.status(),
 		StatusCode::FORBIDDEN
