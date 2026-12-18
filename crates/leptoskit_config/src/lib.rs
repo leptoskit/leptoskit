@@ -23,6 +23,7 @@ use serde::Serialize;
 
 pub mod application;
 pub mod assets;
+pub mod cli;
 pub mod cloud;
 pub mod deployment;
 pub mod extension;
@@ -44,6 +45,7 @@ pub use assets::IconPlatform;
 pub use assets::IconsConfig;
 pub use assets::PlatformIcons;
 pub use assets::WebIcons;
+pub use cli::CliConfig;
 pub use cloud::CloudConfig;
 pub use extension::Browser;
 pub use extension::ContentScript;
@@ -117,6 +119,9 @@ pub struct LeptoskitConfig {
 	/// The published RPC: what `leptoskit rpc` describes and generates
 	/// clients for.
 	pub rpc: RpcConfig,
+	/// App-specific CLI binaries and signed releases.
+	#[serde(skip_serializing_if = "CliConfig::is_default")]
+	pub cli: CliConfig,
 	/// Model Context Protocol server and AI provider plugin generation.
 	/// Present when the app sets `[mcp]`.
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -188,6 +193,7 @@ impl Default for LeptoskitConfig {
 			native: NativeConfig::default(),
 			codepush: CodePushConfig::default(),
 			rpc: RpcConfig::default(),
+			cli: CliConfig::default(),
 			mcp: None,
 			router: None,
 			l10n: None,
@@ -4879,6 +4885,7 @@ impl LeptoskitConfig {
 		self.validate_codepush()?;
 		self.validate_native()?;
 		self.validate_rpc()?;
+		self.cli.validate(&self.app.name)?;
 		self.validate_paths()?;
 
 		self.validate_db()?;
@@ -5450,6 +5457,9 @@ pub enum ConfigError {
 		 `AB:CD:…` (32 bytes), as `keytool -list` prints it"
 	)]
 	InvalidAndroidCertificate(String),
+	/// Invalid app CLI settings.
+	#[error("invalid cli: {0}")]
+	InvalidCli(String),
 	/// A `rpc.targets` entry names an unknown target.
 	#[error(
 		"unknown fns target `{0}`; expected one of typescript, python, go, rust, dart, cli, \

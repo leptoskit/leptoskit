@@ -63,6 +63,10 @@
 				"wasm_opt": true
 			}
 		},
+		"cli": {
+			"description": "App-specific CLI binaries and signed releases.",
+			"$ref": "#/$defs/CliConfig"
+		},
 		"cloud": {
 			"description": "`LeptosKit` Cloud: where the cloud runs the app, and how big. Present\nonce `lk cloud launch` has run, or when written by hand.",
 			"anyOf": [
@@ -1384,6 +1388,136 @@
 				"publisher_id",
 				"item_id"
 			]
+		},
+		"CliBucket": {
+			"description": "Object store address. AWS credentials come from the environment.",
+			"type": "object",
+			"properties": {
+				"bucket": {
+					"description": "Bucket name.",
+					"type": "string"
+				},
+				"endpoint": {
+					"description": "HTTPS endpoint.",
+					"type": "string"
+				},
+				"path_style": {
+					"description": "Address the bucket by path instead of subdomain.",
+					"type": "boolean",
+					"default": false
+				},
+				"prefix": {
+					"description": "Optional path within the bucket.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"region": {
+					"description": "Signing region, e.g. `auto` on R2.",
+					"type": "string"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"endpoint",
+				"bucket",
+				"region"
+			]
+		},
+		"CliConfig": {
+			"description": "Settings for `lk cli generate`.",
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"description": "Allow building this app's CLI.",
+					"type": "boolean",
+					"default": false
+				},
+				"name": {
+					"description": "Binary name, defaulting to the app package name.",
+					"type": [
+						"string",
+						"null"
+					],
+					"default": null
+				},
+				"operations": {
+					"description": "Optional list of exact RPC names. An empty list includes all eligible annotated commands.",
+					"type": "array",
+					"default": [],
+					"items": {
+						"type": "string"
+					}
+				},
+				"publish": {
+					"description": "Where to ship releases.",
+					"$ref": "#/$defs/CliPublish",
+					"default": {
+						"provider": "local",
+						"repository": null,
+						"s3": null,
+						"targets": []
+					}
+				},
+				"server_url": {
+					"description": "RPC origin embedded in the program.",
+					"type": [
+						"string",
+						"null"
+					],
+					"default": null
+				},
+				"target": {
+					"description": "Default Rust target triple. Omit to build for the host.",
+					"type": [
+						"string",
+						"null"
+					],
+					"default": null
+				}
+			},
+			"additionalProperties": false
+		},
+		"CliPublish": {
+			"description": "Settings for `lk cli publish`.",
+			"type": "object",
+			"properties": {
+				"provider": {
+					"description": "Defaults to local files.",
+					"$ref": "#/$defs/Provider",
+					"default": "local"
+				},
+				"repository": {
+					"description": "GitHub owner/repository.",
+					"type": [
+						"string",
+						"null"
+					],
+					"default": null
+				},
+				"s3": {
+					"description": "S3-compatible object store.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CliBucket"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null
+				},
+				"targets": {
+					"description": "Rust triples to release together, defaulting to the generation target.",
+					"type": "array",
+					"default": [],
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"additionalProperties": false
 		},
 		"ClosingTags": {
 			"description": "How the formatter closes elements that have no children.",
@@ -4741,6 +4875,26 @@
 				}
 			},
 			"additionalProperties": false
+		},
+		"Provider": {
+			"description": "Destination of a complete signed release.",
+			"oneOf": [
+				{
+					"description": "A versioned directory under the managed CLI output.",
+					"type": "string",
+					"const": "local"
+				},
+				{
+					"description": "A GitHub release in `repository`.",
+					"type": "string",
+					"const": "github"
+				},
+				{
+					"description": "The configured S3-compatible bucket.",
+					"type": "string",
+					"const": "s3"
+				}
+			]
 		},
 		"PublishConfig": {
 			"description": "The stores an app is published to.",
