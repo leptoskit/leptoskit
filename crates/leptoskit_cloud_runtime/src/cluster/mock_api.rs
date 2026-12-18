@@ -1,0 +1,363 @@
+//! Loopback Kubernetes API used by the cluster tests.
+//!
+//! `Script` controls the scripted responses and records every request so
+//! tests can assert on the exact API exchange. Live Deployment semantics are
+//! isolated in the `deployment` submodule.
+
+mod deployment;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::http::Method;
+use axum::http::StatusCode;
+use axum::http::Uri;
+use axum::response::IntoResponse;
+use axum::response::Response;
+use axum::routing::any;
+use kube::Client;
+use kube::Config;
+use serde_json::Value;
+use serde_json::json;
+
+use super::Cluster;
+use super::MANAGED;
+use super::OWNER;
+use super::fixtures::fixture;
+use super::fixtures::pod;
+use super::fixtures::set;
+use crate::ClusterProfile;
+use crate::SecretValues;
+
+const SERVER_DEADLINE: Duration = Duration::from_millis(700);
+const READY_POLLS: usize = 3;
+
+pub(super) type RecordedRequest = (Method, String, HeaderMap, Value);
+pub(super) type TestServer = (Cluster, Arc<Mutex<Script>>, tokio::task::JoinHandle<()>);
+
+#[derive(Default)]
+pub(super) struct Script {
+	pub(super) requests: Vec<RecordedRequest>,
+	pub(super) code: Option<u16>,
+	pub(super) reason: Option<String>,
+	pub(super) prune: bool,
+	pub(super) autoscalers: bool,
+	pub(super) absent: bool,
+	pub(super) polls: usize,
+	pub(super) custom_pods: Option<Vec<Value>>,
+	pub(super) node_stats: BTreeMap<String, (StatusCode, Value)>,
+	pub(super) live_deployments: Option<Vec<Value>>,
+	pub(super) stale_get_resource_version: Option<String>,
+	pub(super) stale_list_resource_version: Option<String>,
+	pub(super) conflict_causes: Option<Vec<Value>>,
+}
+
+pub(super) async fn server(script: Script) -> TestServer {
+	let script = Arc::new(Mutex::new(script));
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let app = Router::new()
+		.fallback(any(handler))
+		.with_state(script.clone());
+	let task = tokio::spawn(async move {
+		axum::serve(listener, app).await.unwrap();
+	});
+	let mut config = Config::new(format!("http://{address}").parse().unwrap());
+	config.default_retry = false;
+	let client = Client::try_from(config).unwrap();
+
+	let cluster = Cluster::new(
+		client,
+		ClusterProfile::platform_defaults(),
+		SecretValues::new(BTreeMap::from([("token".into(), "secret-value".into())])),
+		SERVER_DEADLINE,
+	)
+	.unwrap();
+	(cluster, script, task)
+}
+
+async fn handler(
+	State(script): State<Arc<Mutex<Script>>>,
+	method: Method,
+	uri: Uri,
+	headers: HeaderMap,
+	body: Bytes,
+) -> Response {
+	let mut script = script.lock().unwrap();
+	let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+	script.requests.push((
+		method.clone(),
+		uri.to_string(),
+		headers.clone(),
+		value.clone(),
+	));
+
+	if let Some(code) = script.code {
+		return scripted_failure(code);
+	}
+
+	dispatch(&mut script, &method, &uri, &headers, &value)
+}
+
+fn scripted_failure(code: u16) -> Response {
+	let status = StatusCode::from_u16(code).unwrap();
+	let body = json!({
+		"kind": "Status",
+		"apiVersion": "v1",
+		"status": "Failure",
+		"message": "secret-value",
+		"reason": "failure",
+		"code": code
+	});
+	(status, axum::Json(body)).into_response()
+}
+
+fn dispatch(
+	script: &mut Script,
+	method: &Method,
+	uri: &Uri,
+	headers: &HeaderMap,
+	patch: &Value,
+) -> Response {
+	if let Some(response) = deployment_route(script, method, uri, headers, patch) {
+		return response;
+	}
+
+	if *method == Method::PATCH {
+		return axum::Json(patch.clone()).into_response();
+	}
+
+	route_response(script, method, uri.path())
+}
+
+fn deployment_route(
+	script: &mut Script,
+	method: &Method,
+	uri: &Uri,
+	headers: &HeaderMap,
+	patch: &Value,
+) -> Option<Response> {
+	script.live_deployments.as_ref()?;
+
+	let name = deployment::deployment_item_name(uri.path())?;
+
+	if *method == Method::PATCH {
+		return Some(deployment::patch_live_deployment(
+			script, name, uri, headers, patch,
+		));
+	}
+
+	if *method == Method::GET {
+		return Some(live_deployment_response(script, name));
+	}
+
+	None
+}
+
+fn route_response(script: &mut Script, method: &Method, path: &str) -> Response {
+	if let Some(response) = node_stats_response(script, path) {
+		return response;
+	}
+
+	if *method == Method::DELETE {
+		return delete_response(script, path);
+	}
+
+	if path.ends_with("/log") {
+		return log_response();
+	}
+
+	namespace_response(script, path).unwrap_or_else(|| list_response(script, path))
+}
+
+fn log_response() -> Response {
+	"2026-01-01T00:00:01Z newest secret-value\n2026-01-01T00:00:00Z older\n".into_response()
+}
+
+fn live_deployment_response(script: &Script, name: &str) -> Response {
+	match deployment::get_live_deployment(script, name) {
+		Some(live) => axum::Json(live).into_response(),
+		None => (
+			StatusCode::NOT_FOUND,
+			axum::Json(json!({
+				"kind": "Status",
+				"apiVersion": "v1",
+				"code": StatusCode::NOT_FOUND.as_u16(),
+				"reason": "NotFound",
+				"message": "not found",
+				"status": "Failure"
+			})),
+		)
+			.into_response(),
+	}
+}
+
+fn node_stats_response(script: &Script, path: &str) -> Option<Response> {
+	let node = path
+		.strip_prefix("/api/v1/nodes/")
+		.and_then(|rest| rest.strip_suffix("/proxy/stats/summary"))?;
+
+	let response = match script.node_stats.get(node) {
+		Some((status, payload)) => (*status, axum::Json(payload.clone())).into_response(),
+		None => (
+			StatusCode::NOT_FOUND,
+			axum::Json(json!({
+				"kind": "Status",
+				"apiVersion": "v1",
+				"code": StatusCode::NOT_FOUND.as_u16(),
+				"status": "Failure"
+			})),
+		)
+			.into_response(),
+	};
+
+	Some(response)
+}
+
+fn delete_response(script: &mut Script, path: &str) -> Response {
+	if path.ends_with(&fixture().environment.namespace()) {
+		script.absent = true;
+	}
+
+	axum::Json(json!({"kind": "Status", "apiVersion": "v1", "status": "Success"})).into_response()
+}
+
+fn namespace_response(script: &Script, path: &str) -> Option<Response> {
+	let namespace = fixture().environment.namespace();
+
+	if !path.ends_with(&namespace) {
+		return None;
+	}
+
+	let response = if script.absent {
+		(
+			StatusCode::NOT_FOUND,
+			axum::Json(json!({
+				"kind": "Status",
+				"apiVersion": "v1",
+				"code": StatusCode::NOT_FOUND.as_u16(),
+				"reason": "NotFound",
+				"message": "gone",
+				"status": "Failure"
+			})),
+		)
+			.into_response()
+	} else {
+		axum::Json(json!({
+			"kind": "Namespace",
+			"apiVersion": "v1",
+			"metadata": {"name": namespace}
+		}))
+		.into_response()
+	};
+
+	Some(response)
+}
+
+fn list_response(script: &mut Script, path: &str) -> Response {
+	let items = list_items(script, path);
+	axum::Json(json!({"kind": "List", "apiVersion": "v1", "metadata": {}, "items": items}))
+		.into_response()
+}
+
+fn list_items(script: &mut Script, path: &str) -> Vec<Value> {
+	if path.ends_with("/deployments") {
+		return deployment::deployment_list_items(script);
+	}
+
+	if path.ends_with("/replicasets") {
+		return replica_set_list_items(script);
+	}
+
+	if path.ends_with("/pods") {
+		return pod_list_items(script);
+	}
+
+	if script.prune
+		&& let Some(items) = pruned_list_items(path)
+	{
+		return items;
+	}
+
+	if script.autoscalers
+		&& let Some(items) = autoscaler_list_items(path)
+	{
+		return items;
+	}
+
+	Vec::new()
+}
+
+fn replica_set_list_items(script: &Script) -> Vec<Value> {
+	let ready = script.reason.is_none() && script.polls >= READY_POLLS;
+	let base = serde_json::to_value(set(ready)).expect("replica set fixture");
+	deployment::replica_set_list_items(script, &base, ready).unwrap_or_else(|| vec![base])
+}
+
+fn pod_list_items(script: &Script) -> Vec<Value> {
+	if let Some(custom) = &script.custom_pods {
+		return custom.clone();
+	}
+
+	vec![serde_json::to_value(pod(script.reason.as_deref())).expect("pod fixture")]
+}
+
+fn pruned_list_items(path: &str) -> Option<Vec<Value>> {
+	if path.ends_with("/services") {
+		return Some(vec![
+			json!({"metadata": {"name": "removed", "labels": {MANAGED: OWNER}}}),
+			json!({"metadata": {"name": "foreign", "labels": {MANAGED: "other"}}}),
+			json!({"metadata": {
+				"name": "owned",
+				"labels": {MANAGED: OWNER},
+				"ownerReferences": [{
+					"apiVersion": "keda.sh/v1alpha1",
+					"kind": "ScaledObject",
+					"name": "app",
+					"uid": "scaler"
+				}]
+			}}),
+		]);
+	}
+
+	if path.ends_with("/persistentvolumeclaims") {
+		return Some(vec![
+			json!({"metadata": {"name": "data", "labels": {MANAGED: OWNER}}}),
+		]);
+	}
+
+	None
+}
+
+fn autoscaler_list_items(path: &str) -> Option<Vec<Value>> {
+	if path.ends_with("/scaledobjects") || path.ends_with("/interceptorroutes") {
+		return Some(vec![
+			json!({"metadata": {"name": "app", "labels": {MANAGED: OWNER}}}),
+		]);
+	}
+
+	if path.ends_with("/horizontalpodautoscalers") {
+		return Some(vec![
+			json!({"metadata": {"name": "app", "labels": {MANAGED: OWNER}}}),
+			json!({"metadata": {"name": "foreign", "labels": {MANAGED: "other"}}}),
+			json!({"metadata": {
+				"name": "owned",
+				"labels": {MANAGED: OWNER},
+				"ownerReferences": [{
+					"apiVersion": "keda.sh/v1alpha1",
+					"kind": "ScaledObject",
+					"name": "app",
+					"uid": "scaler"
+				}]
+			}}),
+		]);
+	}
+
+	None
+}
