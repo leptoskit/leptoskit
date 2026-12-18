@@ -304,29 +304,9 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 		out.push_str(&sign_in.commands());
 	}
 
-	out.push_str(&format!(
-		r"	/// List operations, effects, permissions and JSON schemas offline.
-	#[command(name = {})]
-	Discover,
-	/// Inspect one operation by command path or RPC id offline.
-	#[command(name = {})]
-	Describe {{
-		#[arg(required = true, num_args = 1..)]
-		path: Vec<String>,
-	}},
-	/// Print completion code for a shell.
-	#[command(name = {})]
-	Completions {{
-		#[arg(value_enum)]
-		shell: clap_complete::Shell,
-	}},
-}}
-
-{definitions}",
-		rust_string(&local.discover),
-		rust_string(&local.describe),
-		rust_string(&local.completions)
-	));
+	out.push_str(&local.declarations());
+	out.push_str("}\n\n");
+	out.push_str(&definitions);
 	let mut metadata = serde_json::json!({
 		"version": 1,
 		"operations": operations.iter().map(Operation::metadata).collect::<Vec<_>>(),
@@ -579,6 +559,32 @@ struct LocalCommands {
 	discover: String,
 	describe: String,
 	completions: String,
+}
+
+impl LocalCommands {
+	fn declarations(&self) -> String {
+		format!(
+			r"	/// List operations, effects, permissions and JSON schemas offline.
+	#[command(name = {})]
+	Discover,
+	/// Inspect one operation by command path or RPC id offline.
+	#[command(name = {})]
+	Describe {{
+		#[arg(required = true, num_args = 1..)]
+		path: Vec<String>,
+	}},
+	/// Print completion code for a shell.
+	#[command(name = {})]
+	Completions {{
+		#[arg(value_enum)]
+		shell: clap_complete::Shell,
+	}},
+",
+			rust_string(&self.discover),
+			rust_string(&self.describe),
+			rust_string(&self.completions)
+		)
+	}
 }
 
 const ENTRY: &str = r#"
