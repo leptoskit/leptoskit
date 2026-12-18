@@ -42,6 +42,11 @@ struct SignIn {
 	/// The `login` and `logout` command names, clear of the functions'.
 	login: String,
 	logout: String,
+	status: String,
+	whoami: String,
+	permissions: String,
+	default_scopes: String,
+	token_env: String,
 	/// The environment variable `login` reads the client ID from.
 	client_id_env: String,
 }
@@ -66,23 +71,69 @@ impl SignIn {
 				.any(|function| kebab(&function.name) == name)
 		};
 		let pick = |name: &str| {
-			if taken(name) {
-				format!("auth-{name}")
-			} else {
-				name.to_owned()
+			let mut candidate = name.to_owned();
+			while taken(&candidate) {
+				candidate = format!("auth-{candidate}");
 			}
+			candidate
 		};
+		let prefix = kebab(&context.options.package_name)
+			.to_ascii_uppercase()
+			.replace(['-', '.'], "_");
+		let default_scopes = context
+			.functions()
+			.filter(|function| !function.scopes.is_empty())
+			.min_by_key(|function| (function.kind != ApiKind::Query, function.scopes.len()))
+			.map(|function| function.scopes.join(" "))
+			.unwrap_or_default();
 		Some(Self {
 			scopes,
+			default_scopes,
 			login: pick("login"),
 			logout: pick("logout"),
-			client_id_env: format!(
-				"{}_CLIENT_ID",
-				kebab(&context.options.package_name)
-					.to_ascii_uppercase()
-					.replace(['-', '.'], "_")
-			),
+			status: pick("status"),
+			whoami: pick("whoami"),
+			permissions: pick("permissions"),
+			client_id_env: format!("{prefix}_CLIENT_ID"),
+			token_env: format!("{prefix}_TOKEN"),
 		})
+	}
+
+	fn commands(&self) -> String {
+		format!(
+			r"	/// Approve a device code in your browser and save the sign-in.
+	#[command(name = {login})]
+	Login {{
+		/// Public client ID (defaults to {client_id_env} or dynamic registration).
+		#[arg(long)]
+		client_id: Option<String>,
+		/// Add a scope to this profile. Repeat for more than one.
+		#[arg(long)]
+		scope: Vec<String>,
+		/// Fail instead of starting browser approval.
+		#[arg(long)]
+		non_interactive: bool,
+	}},
+	/// Revoke and forget this profile's saved sign-in.
+	#[command(name = {logout})]
+	Logout,
+	/// Show local sign-in status without printing credentials.
+	#[command(name = {status})]
+	Status,
+	/// Look up the signed-in subject when granted openid.
+	#[command(name = {whoami})]
+	Whoami,
+	/// Show command requirements and locally known grants.
+	#[command(name = {permissions})]
+	Permissions,
+",
+			login = rust_string(&self.login),
+			logout = rust_string(&self.logout),
+			status = rust_string(&self.status),
+			whoami = rust_string(&self.whoami),
+			permissions = rust_string(&self.permissions),
+			client_id_env = self.client_id_env,
+		)
 	}
 
 	/// The generated `login` module.
@@ -92,6 +143,9 @@ impl SignIn {
 				"\"__APP__\"",
 				&rust_string(&kebab(&context.options.package_name)),
 			)
+			.replace("\"__DEFAULT_SCOPES__\"", &rust_string(&self.default_scopes))
+			.replace("\"__TOKEN_ENV__\"", &rust_string(&self.token_env))
+			.replace("\"__LOGIN__\"", &rust_string(&self.login))
 			.replace("\"__SCOPES__\"", &rust_string(&self.scopes.join(" ")))
 			.replace("\"__CLIENT_ID_ENV__\"", &rust_string(&self.client_id_env));
 		format!("{}{source}", context.banner("//"))
@@ -99,6 +153,11 @@ impl SignIn {
 }
 
 fn cli_header(context: &Context<'_>, sign_in: bool) -> String {
+	let profile = if sign_in {
+		"\t/// Select an independent sign-in for this server.\n\t#[arg(long, global = true, default_value = \"default\")]\n\tprofile: String,\n"
+	} else {
+		""
+	};
 	let transport_field = if context.options.wire {
 		format!(
 			"\n\t/// HTTP wire transport (`json`, `wire`, `wire+raw`, `wire+lz4`, or \
@@ -117,7 +176,7 @@ fn cli_header(context: &Context<'_>, sign_in: bool) -> String {
 		 client for the {title} RPC.\n#[derive(Debug, Parser)]\n#[command(\n\tname = \
 		 {command_name},\n\tversion,\n\tabout = {about},\n)]\nstruct Cli {{\n\t/// The origin the \
 		 RPC is served from, such as https://api.example.com.\n\t#[arg(long, global = true)]\n\t\
-		 server_url: Option<String>,\n{transport_field}\n\t#[command(subcommand)]\n\tcommand: \
+		 server_url: Option<String>,\n{transport_field}{profile}\n\t#[command(subcommand)]\n\tcommand: \
 		 Command,\n}}\n\n/// One command per published function.\n#[derive(Debug, Subcommand)]\nenum \
 		 Command {{\n",
 		banner = context.banner("//"),
@@ -137,11 +196,20 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 	let sign_in = SignIn::for_context(context);
 	let mut types = crate::rust::fresh_types(context, RUST_CLI_RESERVED_TYPES);
 	let models = crate::rust::models_file(context, &mut types);
-	let api = crate::rust::api_module(context, &mut types);
+	let mut api = crate::rust::api_module(context, &mut types);
+	if sign_in.is_some() {
+		api.push_str(r"
+/// Keep the bearer on the origin selected for this command.
+pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValue) -> Result<Client, String> {
+	api.http = super::login::http()?;
+	Ok(api.with_header(reqwest::header::AUTHORIZATION, header))
+}
+");
+	}
 	let mut out = cli_header(context, sign_in.is_some());
 
 	for (function, variant) in context.functions().zip(variant_names(context)) {
-		let arguments = argument_names(function);
+		let arguments = argument_names(function, sign_in.is_some());
 		let mut docs: Vec<String> = if function.docs.is_empty() {
 			vec![format!("Runs {}.", function.name)]
 		} else {
@@ -163,6 +231,10 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 		for (param, argument) in documented {
 			docs.push(String::new());
 			docs.push(format!("[{argument}] {}", param.docs.trim()));
+		}
+
+		if !function.scopes.is_empty() {
+			docs.push(format!("Requires {}.", function.scopes.join(" ")));
 		}
 
 		if function.deprecated {
@@ -266,15 +338,7 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 	}
 
 	if let Some(sign_in) = &sign_in {
-		out.push_str(&format!(
-			"\t/// Signs in with the app's own sign-in: shows a code to enter in a browser, then \
-			 keeps\n\t/// the tokens for the commands that follow.\n\t#[command(name = \
-			 {login})]\n\tLogin {{\n\t\t/// This CLI's client ID, otherwise read from the \
-			 environment.\n\t\t#[arg(long)]\n\t\tclient_id: Option<String>,\n\t}},\n\t/// Signs \
-			 out: revokes the tokens and forgets them.\n\t#[command(name = {logout})]\n\tLogout,\n",
-			login = rust_string(&sign_in.login),
-			logout = rust_string(&sign_in.logout),
-		));
+		out.push_str(&sign_in.commands());
 	}
 
 	out.push_str("}\n\n");
@@ -322,7 +386,16 @@ fn variant_names(context: &Context<'_>) -> Vec<String> {
 /// [`variant_names`], and the scope they're bound in, for the channel
 /// commands to bind theirs after them.
 fn variant_scope(context: &Context<'_>) -> (Scope, Vec<String>) {
-	let mut scope = Scope::new(&["Login", "Logout"]);
+	let mut scope = Scope::new(
+		if context
+			.functions()
+			.any(|function| !function.scopes.is_empty())
+		{
+			&["Login", "Logout", "Status", "Whoami", "Permissions"]
+		} else {
+			&["Login", "Logout"]
+		},
+	);
 	let names = context
 		.functions()
 		.map(|function| scope.bind(&type_name(&function.name)))
@@ -332,12 +405,15 @@ fn variant_scope(context: &Context<'_>) -> (Scope, Vec<String>) {
 
 /// The field, and so the `--flag`, of every argument, in order, clear of the
 /// flags clap and the CLI define themselves, and of a query's `--watch`.
-fn argument_names(function: &ApiFunction) -> Vec<String> {
+fn argument_names(function: &ApiFunction, signed: bool) -> Vec<String> {
 	let mut scope = Scope::new(if function.kind == ApiKind::Query {
 		RUST_CLI_RESERVED_QUERY_ARGUMENTS
 	} else {
 		RUST_CLI_RESERVED_ARGUMENTS
 	});
+	if signed {
+		scope.bind("profile");
+	}
 
 	function
 		.params
@@ -379,6 +455,9 @@ fn channel_commands<'a>(
 	if let Some(sign_in) = sign_in {
 		names.bind(&sign_in.login);
 		names.bind(&sign_in.logout);
+		names.bind(&sign_in.status);
+		names.bind(&sign_in.whoami);
+		names.bind(&sign_in.permissions);
 	}
 
 	let methods = crate::rust::live_methods(context).channels;
@@ -390,6 +469,9 @@ fn channel_commands<'a>(
 		.map(|(channel, method)| {
 			let fields = crate::rust::channel_fields(context, channel, types);
 			let mut scope = Scope::new(RUST_CLI_RESERVED_CHANNEL_ARGUMENTS);
+			if sign_in.is_some() {
+				scope.bind("profile");
+			}
 			let arguments = fields
 				.iter()
 				.map(|field| scope.bind(&rust_identifier(&field.wire)))
@@ -414,8 +496,7 @@ fn flag(argument: &str) -> String {
 }
 
 /// The `main` that dispatches commands to the client. With sign-in, `login`
-/// and `logout` run first, and every other command carries the token, over
-/// HTTP and on the live connection alike.
+/// and `logout` run first. Only scoped functions receive a bearer.
 fn main_source(context: &Context<'_>, sign_in: bool, channels: &[ChannelCommand<'_>]) -> String {
 	let mut arms = String::new();
 	let calls = context
@@ -425,7 +506,7 @@ fn main_source(context: &Context<'_>, sign_in: bool, channels: &[ChannelCommand<
 		.zip(crate::rust::live_methods(context).functions);
 
 	for (((function, variant), method), live_method) in calls {
-		let arguments = argument_names(function);
+		let arguments = argument_names(function, sign_in);
 		let mut fields = Vec::new();
 
 		for (param, ident) in function.params.iter().zip(&arguments) {
@@ -519,7 +600,7 @@ fn main_source(context: &Context<'_>, sign_in: bool, channels: &[ChannelCommand<
 	};
 
 	if sign_in {
-		return signed_main(&arms, &helpers, apply_transport);
+		return signed_main(context, &arms, &helpers, apply_transport);
 	}
 
 	format!(
@@ -538,32 +619,65 @@ fn main_source(context: &Context<'_>, sign_in: bool, channels: &[ChannelCommand<
 
 /// `main` for a CLI that signs in: the commands run in `call`, after the
 /// sign-in's header is attached.
-fn signed_main(arms: &str, helpers: &str, apply_transport: &str) -> String {
-	let arms = arms.replace("\t\tCommand::", "\t\t\tCommand::");
-	format!(
+fn signed_main(context: &Context<'_>, arms: &str, helpers: &str, apply_transport: &str) -> String {
+	let mut requirements = String::new();
+	let mut commands = String::new();
+	for (function, variant) in context.functions().zip(variant_names(context)) {
+		if !function.scopes.is_empty() {
+			let scopes = rust_string(&function.scopes.join(" "));
+			requirements.push_str(&format!("\t\tCommand::{variant} {{ .. }} => {scopes},\n"));
+			commands.push_str(&format!(
+				"\t({}, {scopes}),\n",
+				rust_string(&kebab(&function.name))
+			));
+		}
+	}
+
+	let entry = format!(
 		"fn dispatch(cli: Cli) {{\n\tlet runtime = \
 		 tokio::runtime::Builder::new_current_thread()\n\t\t.enable_all()\n\t\t.build()\n\t\t.\
 		 expect(\"the CLI's async runtime\");\n\truntime.block_on(async move {{\n\t\tlet api = \
 		 match cli.server_url {{\n\t\t\tSome(server_url) => \
 		 api::Client::with_server_url(server_url),\n\t\t\tNone => \
 		 api::Client::new(),\n\t\t}};{apply_transport}\n\t\tlet outcome: Result<String, String> = \
-		 match cli.command {{\n\t\t\tCommand::Login {{ client_id }} => \
-		 login::login(api.server_url(), client_id).await,\n\t\t\tCommand::Logout => \
-		 login::logout(api.server_url()).await,\n\t\t\tcommand => match \
-		 login::authorization(api.server_url()).await {{\n\t\t\t\tOk(authorization) => \
-		 call(signed(api, authorization), command).await,\n\t\t\t\tErr(error) => \
-		 Err(error),\n\t\t\t}},\n\t\t}};\n\t\tmatch outcome {{\n\t\t\tOk(output) if \
+		 dispatch_signed(api, cli.command, &cli.profile).await;\n\t\tmatch outcome {{\n\t\t\tOk(output) if \
 		 output.is_empty() => {{}}\n\t\t\tOk(output) => \
 		 println!(\"{{output}}\"),\n\t\t\tErr(error) => {{\n\t\t\t\teprintln!(\"error: \
-		 {{error}}\");\n\t\t\t\tstd::process::exit(1);\n\t\t\t}}\n\t\t}}\n\t}});\n}}\n\n/// The \
-		 client, sending the sign-in's `Authorization` with every request.\nfn signed(api: \
-		 api::Client, authorization: Option<String>) -> api::Client {{\n\tmatch \
-		 authorization.and_then(|value| reqwest::header::HeaderValue::from_str(&value).ok()) \
-		 {{\n\t\tSome(value) => api.with_header(reqwest::header::AUTHORIZATION, value),\n\t\tNone \
-		 => api,\n\t}}\n}}\n\n/// Runs one command against the RPC.\nasync fn call(api: \
-		 api::Client, command: Command) -> Result<String, String> {{\n\tmatch command \
-		 {{\n{arms}\t\tCommand::Login {{ .. }} | Command::Logout => unreachable!(\"signing in and \
-		 out run before any call\"),\n\t}}\n}}\n\n{helpers}",
+		 {{error}}\");\n\t\t\t\tstd::process::exit(1);\n\t\t\t}}\n\t\t}}\n\t}});\n}}\n\n",
+	);
+	format!(
+		r#"{entry}const COMMANDS: &[(&str, &str)] = &[
+{commands}];
+
+async fn dispatch_signed(api: api::Client, command: Command, profile: &str) -> Result<String, String> {{
+	let required = match &command {{
+{requirements}		_ => "",
+	}};
+	let session = login::Profile::new(api.server_url(), profile)?;
+	match command {{
+		Command::Login {{ client_id, scope, non_interactive }} => session.login(client_id, scope, non_interactive).await,
+		Command::Logout => session.logout().await,
+		Command::Status => session.status(false).await,
+		Command::Whoami => session.status(true).await,
+		Command::Permissions => session.permissions(COMMANDS),
+		command => {{
+			let api = if required.is_empty() {{
+				api
+			}} else {{
+				api::authenticated(api, session.authorization(required).await?)?
+			}};
+			call(api, command).await
+		}}
+	}}
+}}
+
+async fn call(api: api::Client, command: Command) -> Result<String, String> {{
+	match command {{
+{arms}		Command::Login {{ .. }} | Command::Logout | Command::Status | Command::Whoami | Command::Permissions => unreachable!("handled before RPC dispatch"),
+	}}
+}}
+
+{helpers}"#
 	)
 }
 
@@ -805,7 +919,7 @@ fn readme(
 			let args: Vec<String> = function
 				.params
 				.iter()
-				.zip(argument_names(function))
+				.zip(argument_names(function, sign_in.is_some()))
 				.map(|(param, argument)| {
 					if param.is_required() {
 						format!("--{} '<json>'", flag(&argument))
@@ -881,13 +995,29 @@ to a command to inspect its options without calling the server.
 ",
 		sign_in = sign_in.map_or_else(String::new, |sign_in| {
 			format!(
-				"\n## Signing in\n\nSome commands act for you, with the scopes `{scopes}`. Run `{name} \
-				 {login}` once: it shows a code to enter in your browser, then keeps the tokens in \
-				 your config directory, readable only by you, and renews them as needed. `{name} \
-				 {logout}` revokes them.\n\n`{login}` needs this CLI's client ID, from `--client-id` or \
-				 the `{env}` environment variable. The app's operator registers it once with `lk auth \
-				 idp client add \"{name}\" --public --grant device --scopes {comma}`.\n",
-				scopes = sign_in.scopes.join(" "),
+				"
+## Signing in
+
+Run `{name} {login}` and approve the code in your browser. The first login requests
+`{initial}`. Use `{permissions}` to see each command's requirements. Repeat
+`{login} --scope <scope>` to add access, including `openid` for `{whoami}`.
+`{status}` shows local credential metadata. Select a separate sign-in with
+`--profile work`. `{logout}` tries to revoke and then removes that profile.
+
+Open dynamic registration creates a public device client automatically. Otherwise
+pass `--client-id` or set `{env}`. An operator can register one with
+`lk auth idp client add \"{name}\" --public --grant device --scopes {comma}`.
+
+For automation, set `{token}` to a scoped app access token or an accepted PAT.
+It overrides saved credentials and is never saved. It is bound to the generated
+origin unless `{token}_ORIGIN` names the intended server. Only scoped HTTP
+commands receive credentials. The server checks the token on each call.
+",
+				initial = sign_in.default_scopes,
+				status = sign_in.status,
+				whoami = sign_in.whoami,
+				permissions = sign_in.permissions,
+				token = sign_in.token_env,
 				name = kebab(&context.options.package_name),
 				login = sign_in.login,
 				logout = sign_in.logout,
@@ -895,7 +1025,7 @@ to a command to inspect its options without calling the server.
 				comma = sign_in.scopes.join(","),
 			)
 		}),
-		live = live_readme(context, channels),
+		live = live_readme(context, channels, sign_in.is_some()),
 		name = context.options.package_name,
 		commands = commands.join("\n"),
 		title = context.spec.title,
@@ -905,7 +1035,7 @@ to a command to inspect its options without calling the server.
 
 /// The README's live section: `--watch` on the first query, and the first
 /// channel's command.
-fn live_readme(context: &Context<'_>, channels: &[ChannelCommand<'_>]) -> String {
+fn live_readme(context: &Context<'_>, channels: &[ChannelCommand<'_>], signed: bool) -> String {
 	let name = kebab(&context.options.package_name);
 	let mut lines = Vec::new();
 
@@ -916,7 +1046,7 @@ fn live_readme(context: &Context<'_>, channels: &[ChannelCommand<'_>]) -> String
 		let args: String = function
 			.params
 			.iter()
-			.zip(argument_names(function))
+			.zip(argument_names(function, signed))
 			.filter(|(param, _)| param.is_required())
 			.map(|(_, argument)| format!("--{} '<json>' ", flag(&argument)))
 			.collect::<Vec<_>>()
