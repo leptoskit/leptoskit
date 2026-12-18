@@ -867,6 +867,13 @@ mod billing {
 	}
 
 	#[tokio::test]
+	async fn a_failed_resume_retries_only_when_eligible() {
+		if let Some((_postgres, app)) = app().await {
+			billing::a_failed_resume_retries_only_when_eligible(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_cap_raised_while_metered_billing_was_on_stops_when_metering_is_off() {
 		let Some(server) = postgres::Postgres::start() else {
 			return;

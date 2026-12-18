@@ -3350,6 +3350,42 @@ fn wake_if_idle_hibernation(placement: &mut Placement) {
 	}
 }
 
+/// A resume settles the routes and notifications of the spec it actually
+/// applied. Only billing suspensions remain recorded until application.
+async fn resume_applied(
+	tx: &Tx,
+	job: &Job,
+	live: &Deployment,
+	input: &ReleaseInput,
+) -> leptoskit_db::Result<()> {
+	Placement::update()
+		.filter(|row| {
+			row.environment_id.eq(live.environment_id)
+				& row.cluster_id.eq(live.cluster_id)
+				& row.removing.eq(false)
+				& (row.suspended_reason.eq("spend_cap_reached")
+					| row.suspended_reason.eq("plan_limit_exceeded"))
+		})
+		.set(|row| row.suspended_reason, None)
+		.run(tx)
+		.await?;
+	let routed = input
+		.spec
+		.0
+		.routes
+		.iter()
+		.map(|route| route.hostname.as_str())
+		.collect();
+	super::domains::released(tx, live.environment_id, &routed).await?;
+	super::notifications::released(
+		tx,
+		live.environment_id,
+		live.plan.0.notifications.is_some(),
+		job,
+	)
+	.await
+}
+
 /// What a release's outcome does to its deployment and the environment:
 /// live, superseding the deployment before it, or failed while the
 /// previous one keeps serving. It settles an unknown release too.
@@ -3373,25 +3409,12 @@ pub(crate) async fn release_finished(
 	let environment_id = changing.row.environment_id;
 
 	// A resume release re-applies the spec its deployment already went live
-	// with, so there is no state left to move: applying it still settles
-	// the domains it routed, and its notifications.
+	// with. Only its application ends a billing suspension. Until then the
+	// job holds the environment's turn and a failure leaves it eligible
+	// for the next sweep, without changing the live deployment.
 	if changing.state() == DeploymentState::Live {
 		if let (ReleaseOutcome::Applied, StoredInput::Release(input)) = (outcome, &job.input.0) {
-			let routed: std::collections::BTreeSet<&str> = input
-				.spec
-				.0
-				.routes
-				.iter()
-				.map(|route| route.hostname.as_str())
-				.collect();
-			super::domains::released(tx, environment_id, &routed).await?;
-			super::notifications::released(
-				tx,
-				environment_id,
-				changing.row.plan.0.notifications.is_some(),
-				job,
-			)
-			.await?;
+			resume_applied(tx, job, &changing.row, input).await?;
 		}
 
 		return Ok(());

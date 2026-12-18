@@ -1877,7 +1877,8 @@ pub async fn a_grant_wakes_and_sleeps_an_oversized_environment(app: &App) {
 		.await
 		.expect(200);
 
-	// 2. A new grant begins -> environment is woken immediately.
+	// 2. A new grant queues a wake immediately. If it fails, the sweep
+	// can still see the plan suspension and try again.
 	app.call(
 		"grant_plan",
 		json!({ "organization": org, "plan": "pro", "days": 30 }),
@@ -1890,13 +1891,29 @@ pub async fn a_grant_wakes_and_sleeps_an_oversized_environment(app: &App) {
 		.await
 		.expect("placement")
 		.expect("placement exists");
-	assert_eq!(placement.suspended_reason, None);
+	assert_eq!(
+		placement.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
 	let resume_job = shop.cluster.take().await;
 	assert_eq!(resume_job["input"]["kind"], "release");
 	shop.cluster
-		.finish(&resume_job, shipping::applied())
+		.finish(
+			&resume_job,
+			json!({
+				"kind": "release", "result": "not_ready", "process": "app", "reason": "timeout"
+			}),
+		)
 		.await
 		.expect(200);
+	assert_eq!(shop.sweep().await.resumed, 1);
+	let retry = shop.cluster.take().await;
+	assert_eq!(retry["input"], resume_job["input"]);
+	shop.cluster
+		.finish(&retry, shipping::applied())
+		.await
+		.expect(200);
+	assert_eq!(self::placement(app).await.suspended_reason, None);
 
 	// 3. Grant is revoked -> environment is put to sleep again.
 	app.call("revoke_plan_grant", json!({ "organization": org }), ops)
@@ -2924,13 +2941,13 @@ pub async fn enforcement_decides_again_when_it_queues(app: &App) {
 	// With a grant live again, the same step wakes it.
 	ends_in(app, org, chrono::TimeDelta::days(1)).await;
 	assert!(app.control.resume_placement(id).await.expect("a wake"));
-	assert_eq!(placement(app).await.suspended_reason, None);
 	let wake = shop.cluster.take().await;
 	assert_eq!(wake["input"]["kind"], "release");
 	shop.cluster
 		.finish(&wake, shipping::applied())
 		.await
 		.expect(200);
+	assert_eq!(placement(app).await.suspended_reason, None);
 }
 
 /// A control plane that starts asks the provider about every running Stripe
