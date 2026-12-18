@@ -932,7 +932,9 @@ fn build_runs_cargo_check_on_generated_crates() {
 		} else {
 			vec![
 				"clap",
+				"clap_complete",
 				"futures-util",
+				"monochange_snapshot",
 				"reqwest",
 				"serde",
 				"serde_json",
@@ -1005,11 +1007,18 @@ fn assert_typescript_client(root: &Path) {
 
 fn assert_cli_docs(root: &Path) {
 	let cli = read(&root.join("clients/cli/src/main.rs"));
-	assert!(cli.contains("ListTodos {"), "{cli}");
-	assert!(cli.contains("/// [filter] Which todos to list."), "{cli}");
+	assert!(cli.contains(r#"#[command(name = "list-todos")]"#), "{cli}");
 	assert!(
-		cli.contains("/// Which todos to list.\n\t\t#[arg(long)]"),
-		"argument docs reach the flag help: {cli}"
+		cli.contains(r#"#[command(about = "Lists todos.","#),
+		"{cli}"
+	);
+	assert!(
+		cli.contains(r#"long = "filter", help = "Which todos to list. [required]""#),
+		"required argument docs reach the flag help: {cli}"
+	);
+	assert!(
+		cli.contains(r#"long = "limit", help = "How many to return. [optional]""#),
+		"optional argument docs reach the flag help: {cli}"
 	);
 	assert!(cli.contains("server_url: Option<String>"), "{cli}");
 }
