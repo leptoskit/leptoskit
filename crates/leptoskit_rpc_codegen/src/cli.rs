@@ -32,6 +32,19 @@ use crate::spec::ApiKind;
 mod operation;
 use operation::Operation;
 
+pub(crate) fn requires_approval(context: &Context<'_>, function: &ApiFunction) -> bool {
+	matches!(function.kind, ApiKind::Mutation | ApiKind::Action)
+		&& function.method == "POST"
+		&& function.input == crate::HttpInput::Json
+		&& function.output == crate::HttpOutput::Json
+		&& crate::agent::safe_route(&context.spec.rpc_path, function)
+		&& !function.scopes.is_empty()
+		&& function
+			.agent
+			.as_ref()
+			.is_some_and(|a| a.cli && a.confirm.is_some())
+}
+
 /// The sign-in a CLI gets when its functions need scopes.
 struct SignIn {
 	/// Every scope a command needs, in the order first seen.
@@ -222,6 +235,7 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 			)
 		})
 		.collect();
+	let approvals = operations.iter().any(|op| op.approval);
 	let mut groups = std::collections::BTreeMap::new();
 	let mut definitions = String::new();
 	for op in &operations {
@@ -307,6 +321,9 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 		rust_string(&metadata.to_string()),
 		rust_string(&local.snapshot),
 	));
+	if approvals {
+		out.push_str("mod approval;\n");
+	}
 	out.push_str(ENTRY);
 	out.push_str(&main_source(
 		context,
@@ -316,6 +333,8 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 		&channels,
 	));
 
+	let banner = context.banner("//");
+	let module = |path: &str, source: &str| GeneratedFile::code(path, format!("{banner}{source}"));
 	let mut files = vec![
 		GeneratedFile::scaffold("Cargo.toml", cargo_toml(context)),
 		GeneratedFile::scaffold(".gitignore", "/target\n"),
@@ -323,23 +342,9 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 		GeneratedFile::code("src/api/mod.rs", api),
 		GeneratedFile::code("src/api/models.rs", models),
 		GeneratedFile::code("src/main.rs", out),
-		GeneratedFile::code(
-			"src/ux.rs",
-			format!(
-				"{}{}",
-				context.banner("//"),
-				include_str!("templates/cli_ux.rs")
-			),
-		),
-		GeneratedFile::code("SKILL.md", skill(context, &local)),
-		GeneratedFile::code(
-			"src/cli_snapshot.rs",
-			format!(
-				"{}{}",
-				context.banner("//"),
-				include_str!("cli_snapshot.rs")
-			),
-		),
+		module("src/ux.rs", include_str!("templates/cli_ux.rs")),
+		GeneratedFile::code("SKILL.md", skill(context, &local, approvals)),
+		module("src/cli_snapshot.rs", include_str!("cli_snapshot.rs")),
 		GeneratedFile::scaffold(
 			"README.md",
 			readme(context, sign_in.as_ref(), &channels, &operations, &local),
@@ -350,12 +355,20 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 		files.push(GeneratedFile::code("src/login.rs", sign_in.module(context)));
 	}
 
+	if approvals {
+		let source = include_str!("templates/cli_approval.rs").replace(
+			"\"__RPC_PREFIX__\"",
+			&rust_string(context.spec.rpc_path.trim_end_matches('/')),
+		);
+		files.push(module("src/approval.rs", &source));
+	}
+
 	Generated { files }
 }
 
 /// The field, and so the `--flag`, of every argument, in order, clear of the
 /// flags clap and the CLI define themselves, and of a query's `--watch`.
-fn argument_names(function: &ApiFunction, signed: bool) -> Vec<String> {
+fn argument_names(function: &ApiFunction, signed: bool, approval: bool) -> Vec<String> {
 	let mut scope = Scope::new(if function.kind == ApiKind::Query {
 		RUST_CLI_RESERVED_QUERY_ARGUMENTS
 	} else {
@@ -363,6 +376,9 @@ fn argument_names(function: &ApiFunction, signed: bool) -> Vec<String> {
 	});
 	for reserved in ["json", "input_json", "non_interactive"] {
 		scope.bind(reserved);
+	}
+	if approval {
+		scope.bind("approval");
 	}
 	if signed {
 		scope.bind("profile");
@@ -558,6 +574,9 @@ fn operation_arms(
 		if function.kind.is_idempotent_with_key() {
 			bindings.push("idempotency_key".to_owned());
 		}
+		if op.approval {
+			bindings.push("approval".to_owned());
+		}
 		let pattern = format!("{} {{ {} }}", op.variant, bindings.join(", "));
 		let pattern = match op.group {
 			Some(group) => {
@@ -603,6 +622,9 @@ fn operation_arms(
 "#,
 			);
 		}
+		if op.approval {
+			arms.push_str("\t\t\tlet __approval = approval.map(approval::header).transpose()?;\n");
+		}
 		if !function.scopes.is_empty() {
 			let scopes = rust_string(&function.scopes.join(" "));
 			commands.push_str(&format!(
@@ -619,7 +641,15 @@ fn operation_arms(
 			);
 		}
 		let args = arguments.join(", ");
-		let call = format!("run(api.{method}({args}).await)");
+		let call = if op.approval {
+			if context.options.wire {
+				arms.push_str("\t\t\tlet api = api.with_transport(api::Transport::Json);\n");
+			}
+			arms.push_str("\t\t\tlet api = approval::attach(api, __approval);\n");
+			format!("approval::run(api.server_url(), api.{method}({args}).await, cli.json)")
+		} else {
+			format!("run(api.{method}({args}).await)")
+		};
 		if let Some(live) = live_method.filter(|_| function.kind == ApiKind::Query) {
 			let client = live_client(sign_in && function.scopes.is_empty());
 			arms.push_str(&format!(
@@ -938,7 +968,7 @@ fn wire<T: serde::Serialize>(value: &T) -> serde_json::Value {
 
 fn cargo_toml(context: &Context<'_>) -> String {
 	let wire_dep = if context.options.wire {
-		"leptoskit_wire = \"0.4\"\n"
+		"leptoskit_wire = \"0.5\"\n"
 	} else {
 		""
 	};
@@ -1048,7 +1078,7 @@ Pass `--server-url https://api.example.com` to point it at a server.{transport_n
 Run `{name} {snapshot}` or `{name} --snapshot` to print the command tree as JSON offline. \
 Use `{name} {snapshot} --view index` for just the command paths, or append `--snapshot` \
 to a command to inspect its options without calling the server.
-{sign_in}{live}
+{sign_in}{approval_help}{live}
 ## Commands
 
 {commands}
@@ -1087,6 +1117,11 @@ the connection. Unscoped HTTP commands send no credentials.
 				comma = sign_in.scopes.join(","),
 			)
 		}),
+		approval_help = if operations.iter().any(|op| op.approval) {
+			APPROVAL_HELP
+		} else {
+			""
+		},
 		live = live_readme(context, channels, operations),
 		name = context.options.package_name,
 		commands = commands.join("\n"),
@@ -1138,7 +1173,18 @@ fn live_readme(
 	)
 }
 
-fn skill(context: &Context<'_>, local: &LocalCommands) -> String {
+const APPROVAL_HELP: &str = "
+## Browser approval
+
+For commands with `approval.required`, the CLI always sends JSON. Exit 7 means the
+write is waiting for review. Show the user the `review_url` from the
+`approval_required` error and the `expires_in` lifetime in seconds. Never approve
+on their behalf. After they approve, repeat the exact request once with
+`--approval <approval_id>`, the same credentials and any original idempotency key.
+Never include credentials or argument values in the review link.
+";
+
+fn skill(context: &Context<'_>, local: &LocalCommands, approvals: bool) -> String {
 	let name = kebab(&context.options.package_name);
 	let LocalCommands {
 		discover,
@@ -1163,6 +1209,7 @@ Watch and join commands stream newline-delimited JSON until interrupted.
 
 Success returns a result on stdout. Errors go to stderr. Exit codes are 2 for input,
 3 for sign-in, 4 for access denied, 5 for RPC failure and 6 for network failure.
-"
+{approval_help}",
+		approval_help = if approvals { APPROVAL_HELP } else { "" },
 	)
 }

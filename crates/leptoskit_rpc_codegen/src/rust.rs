@@ -1241,24 +1241,27 @@ fn live_readme(context: &Context<'_>) -> String {
 }
 
 fn rust_runtime(context: &Context<'_>) -> String {
-	let auth_errors = if context.options.language == crate::generate::TargetLanguage::Cli {
-		CLI_AUTH_ERRORS
+	let cli = context.options.language == crate::generate::TargetLanguage::Cli;
+	let auth_errors = if cli { CLI_AUTH_ERRORS } else { "" };
+	let (variant, challenge) = if cli
+		&& context
+			.functions()
+			.any(|f| crate::cli::requires_approval(context, f))
+	{
+		(CLI_APPROVAL_VARIANT, CLI_APPROVAL_ERROR)
 	} else {
-		""
+		("", "")
 	};
-	if context.options.wire {
-		let client = if context.options.default_wire {
-			RUNTIME_WIRE_CLIENT
-				.replace("transport: Transport::Json,", "transport: Transport::Wire,")
-		} else {
-			RUNTIME_WIRE_CLIENT.to_owned()
-		};
-		format!("{RUNTIME_ERRORS}{client}{CLASSIFY_START}{auth_errors}{RUNTIME_CLASSIFY}")
+	let client = if !context.options.wire {
+		RUNTIME_JSON_CLIENT.to_owned()
+	} else if context.options.default_wire {
+		RUNTIME_WIRE_CLIENT.replace("transport: Transport::Json,", "transport: Transport::Wire,")
 	} else {
-		format!(
-			"{RUNTIME_ERRORS}{RUNTIME_JSON_CLIENT}{CLASSIFY_START}{auth_errors}{RUNTIME_CLASSIFY}"
-		)
-	}
+		RUNTIME_WIRE_CLIENT.to_owned()
+	};
+	format!(
+		"{RUNTIME_ERRORS}{variant}{RUNTIME_ENCODING}{client}{CLASSIFY_START}{auth_errors}{challenge}{RUNTIME_CLASSIFY}"
+	)
 }
 
 /// The transport and error type the crate shares.
@@ -1316,7 +1319,21 @@ pub enum Error {
 	/// The response was not the JSON the schema promised.
 	#[error("decode error: {0}")]
 	Decode(#[source] serde_json::Error),
-}
+"#;
+
+const CLI_APPROVAL_VARIANT: &str = r#"	#[error("browser approval required")]
+	Approval(super::approval::Challenge),
+"#;
+
+const CLI_APPROVAL_ERROR: &str = r"	if status == 428 {
+		return match serde_json::from_str(body) {
+			Ok(challenge) => Error::Approval(challenge),
+			Err(error) => Error::Decode(error),
+		};
+	}
+";
+
+const RUNTIME_ENCODING: &str = r"}
 
 /// How a request body is encoded.
 // A spec whose functions all speak JSON never builds the others.
@@ -1327,7 +1344,7 @@ enum Encoding {
 	Form,
 	Json,
 }
-"#;
+";
 
 const RUNTIME_JSON_CLIENT: &str = r#"
 /// A typed client for the RPC.

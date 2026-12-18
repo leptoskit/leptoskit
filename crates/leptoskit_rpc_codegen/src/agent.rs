@@ -187,7 +187,7 @@ fn command_word(word: &str) -> bool {
 		})
 }
 
-fn safe_route(prefix: &str, function: &ApiFunction) -> bool {
+pub(crate) fn safe_route(prefix: &str, function: &ApiFunction) -> bool {
 	let Some(path) = function.path.strip_prefix('/') else {
 		return false;
 	};
