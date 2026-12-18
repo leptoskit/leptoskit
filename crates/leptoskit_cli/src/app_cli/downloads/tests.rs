@@ -38,7 +38,8 @@ fn config(root: &Path) -> LeptoskitConfig {
 fn stage(root: &Path, config: &LeptoskitConfig) -> PathBuf {
 	let out = workspace(root).unwrap();
 	let targets = targets(&config.cli, vec![], true).unwrap();
-	publish::distribute(config, &out, &targets, &key(), false, |target| {
+	let signer = publish::Signer::new(config, key(), false).unwrap();
+	publish::distribute(signer, &out, &targets, |target| {
 		Ok(target.as_bytes().to_vec())
 	})
 	.unwrap();
@@ -50,15 +51,15 @@ fn pack(root: &Path, config: &LeptoskitConfig) -> Result<archive::Packed> {
 }
 
 #[test]
-fn cloud_publish_requires_matching_key_and_targets_before_building() {
+fn cloud_publish_requires_matching_targets_before_building() {
 	let root = tempfile::tempdir().unwrap();
 	let root = root.path();
 	let config = config(root);
 	let out = workspace(root).unwrap();
 	let expected = targets(&config.cli, vec![], true).unwrap();
-	let other = Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
-	for (targets, key) in [(&expected[..1], key()), (&expected[..], other)] {
-		assert!(publish::distribute(&config, &out, targets, &key, false, |_| panic!()).is_err());
+	for dry_run in [false, true] {
+		let signer = publish::Signer::new(&config, key(), dry_run).unwrap();
+		assert!(publish::distribute(signer, &out, &expected[..1], |_| panic!()).is_err());
 	}
 	assert!(!out.join("releases").exists());
 	assert!(

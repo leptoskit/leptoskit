@@ -37,6 +37,81 @@ fn only_cloud_defaults_to_the_embedded_origin() {
 	}
 }
 
+#[test]
+fn every_provider_checks_the_signer_before_building_but_allows_dry_runs() {
+	let root = tempfile::tempdir().unwrap();
+	let mut config = config();
+	config.cli.publish.targets = vec![TARGETS[0].into()];
+	config.cli.publish.public_key = Some("ab".repeat(32));
+	for provider in [
+		Provider::Local,
+		Provider::Cloud,
+		Provider::Github,
+		Provider::S3,
+	] {
+		config.cli.publish.provider = provider;
+		let targets = &config.cli.publish.targets;
+		let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+		let error = publish::Signer::new(&config, key, false)
+			.and_then(|signer| {
+				publish::distribute(signer, root.path(), targets, |_| {
+					panic!("built for {provider:?}")
+				})
+			})
+			.unwrap_err();
+		assert!(
+			error
+				.to_string()
+				.contains("does not match [cli.publish].public_key"),
+			"{provider:?}: {error}"
+		);
+		let signer = publish::Signer::load(&config, true).unwrap();
+		publish::distribute(signer, root.path(), targets, |_| Ok(b"program".to_vec())).unwrap();
+		assert!(root.path().read_dir().unwrap().next().is_none());
+	}
+}
+
+#[test]
+fn only_cloud_requires_a_pin() {
+	let mut config = config();
+	for provider in [
+		Provider::Local,
+		Provider::Github,
+		Provider::S3,
+		Provider::Cloud,
+	] {
+		config.cli.publish.provider = provider;
+		let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+		assert_eq!(
+			publish::Signer::new(&config, key, false).is_err(),
+			provider == Provider::Cloud
+		);
+	}
+}
+
+#[test]
+fn local_releases_verify_with_or_without_a_pin() {
+	for pinned in [true, false] {
+		let root = tempfile::tempdir().unwrap();
+		let mut config = config();
+		let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+		let public_key = hex::encode(key.public_key().as_ref());
+		config.cli.publish.public_key = pinned.then(|| public_key.clone());
+		let signer = publish::Signer::new(&config, key, false).unwrap();
+		publish::distribute(signer, root.path(), &[TARGETS[0].into()], |_| {
+			Ok(b"program".to_vec())
+		})
+		.unwrap();
+		let file = root
+			.path()
+			.join("releases/notes-v1.2.3")
+			.join(release::FILE);
+		let release: release::SignedRelease =
+			serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+		release.verify("notes", &public_key).unwrap();
+	}
+}
+
 fn release(case: &str, key: &Ed25519KeyPair) -> (Vec<u8>, Vec<u8>, String) {
 	let target = crate::wasm::host_target_triple().unwrap();
 	let mut manifest = release::Manifest {
