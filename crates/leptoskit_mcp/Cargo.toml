@@ -52,6 +52,8 @@ leptoskit_auth = { workspace = true, features = ["sqlite", "axum", "rpc"] }
 leptoskit_db = { workspace = true, features = ["sqlite"] }
 leptoskit_idp = { workspace = true, features = ["sqlite", "axum"] }
 leptoskit_rpc = { workspace = true, features = ["sqlite", "server", "ssr"] }
+leptoskit_rpc_codegen = { workspace = true, features = ["generators"] }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }
 

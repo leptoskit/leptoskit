@@ -25,6 +25,16 @@ export LEPTOSKIT_SDK_TARGET_DIR
 cargo nextest run --locked --package leptoskit_rpc --all-features \
 	--test sdk_live --run-ignored all --no-tests=fail --test-threads=1
 
+# Exercise device sign-in and the generated binary against real scoped RPC tokens.
+cargo nextest run --locked -p leptoskit_rpc_codegen --features generators \
+	--test generators --run-ignored only --no-tests=fail --test-threads=1 cli_auth::
+
+cargo nextest run --locked -p leptoskit_rpc_codegen --features generators \
+	--test generators --run-ignored only --no-tests=fail --test-threads=1 cli_commands::generated_app_commands
+
+cargo nextest run --locked -p leptoskit_mcp --features sqlite \
+	--test rpc_oauth_pat_e2e --run-ignored all --no-tests=fail --test-threads=1
+
 cargo nextest run --locked -p leptoskit_rpc_codegen --features generators \
 	--test dart_presence --run-ignored all --no-tests=fail --test-threads=1
 
