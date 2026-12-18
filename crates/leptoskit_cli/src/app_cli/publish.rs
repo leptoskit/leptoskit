@@ -22,34 +22,59 @@ use super::release::Manifest;
 use crate::s3::S3Bucket;
 use crate::s3::S3Location;
 
+/// Check the signer before fetching the spec or building the server.
+pub(super) struct Signer<'a> {
+	config: &'a LeptoskitConfig,
+	key: Ed25519KeyPair,
+	dry_run: bool,
+}
+
+impl<'a> Signer<'a> {
+	pub(super) fn load(config: &'a LeptoskitConfig, dry_run: bool) -> Result<Self> {
+		Self::new(config, release::key(dry_run)?, dry_run)
+	}
+
+	pub(super) fn new(
+		config: &'a LeptoskitConfig,
+		key: Ed25519KeyPair,
+		dry_run: bool,
+	) -> Result<Self> {
+		let settings = &config.cli.publish;
+		if !dry_run && (settings.provider == Provider::Cloud || settings.public_key.is_some()) {
+			ensure!(
+				hex::encode(key.public_key().as_ref()) == downloads::public_key(config)?,
+				"CLI signing key does not match [cli.publish].public_key"
+			);
+		}
+		Ok(Self {
+			config,
+			key,
+			dry_run,
+		})
+	}
+}
+
 pub(super) fn run(
-	config: &LeptoskitConfig,
+	signer: Signer<'_>,
 	output: &Path,
 	project: &Project<'_>,
 	targets: &[String],
 	artifacts: Option<&Path>,
-	dry_run: bool,
 ) -> Result<()> {
-	let key = release::key(dry_run)?;
-	distribute(
-		config,
-		output,
-		targets,
-		&key,
-		dry_run,
-		|target| match artifacts {
-			Some(dir) => project.import(dir, target),
-			None => project.compile(target),
-		},
-	)
+	distribute(signer, output, targets, |target| match artifacts {
+		Some(dir) => project.import(dir, target),
+		None => project.compile(target),
+	})
 }
 
 pub(super) fn distribute(
-	config: &LeptoskitConfig,
+	Signer {
+		config,
+		key,
+		dry_run,
+	}: Signer<'_>,
 	output: &Path,
 	targets: &[String],
-	key: &Ed25519KeyPair,
-	dry_run: bool,
 	build: impl Fn(&str) -> Result<Vec<u8>>,
 ) -> Result<()> {
 	let settings = &config.cli.publish;
@@ -58,12 +83,6 @@ pub(super) fn distribute(
 			targets == super::targets(&config.cli, Vec::new(), true)?,
 			"Cloud downloads must match the configured targets. Set [cli.publish].targets"
 		);
-		if !dry_run {
-			ensure!(
-				hex::encode(key.public_key().as_ref()) == downloads::public_key(config)?,
-				"CLI signing key does not match [cli.publish].public_key"
-			);
-		}
 	}
 	let mut manifest = Manifest {
 		schema_version: 1,
@@ -90,7 +109,7 @@ pub(super) fn distribute(
 		files.extend([artifact.file.clone(), checksum]);
 		manifest.artifacts.push(artifact);
 	}
-	let signed = manifest.sign(key)?;
+	let signed = manifest.sign(&key)?;
 	signed.verify(&config.app.name, &signed.public_key)?;
 	fs::write(
 		stage.path().join(downloads::INDEX),

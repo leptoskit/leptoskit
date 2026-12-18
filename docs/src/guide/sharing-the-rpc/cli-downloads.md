@@ -18,6 +18,8 @@ public_key = "YOUR_PUBLIC_KEY"
 targets = ["x86_64-unknown-linux-gnu"]
 ```
 
+Cloud requires `public_key`. It’s optional for local, GitHub and S3 releases. When you set it, `lk cli publish` checks that `LEPTOSKIT_CLI_SIGNING_KEY` matches before fetching the RPC spec or building the CLI. A dry run uses a temporary key and skips this check.
+
 This example builds for x86-64 Linux. To offer macOS or Windows as well, add their Rust target triples and provide the corresponding [native builds](clients.md#ship-your-own-command-line). List the same targets wherever you publish and deploy. Without an explicit list both commands use `cli.target`, falling back to the host.
 
 ## Stage and deploy

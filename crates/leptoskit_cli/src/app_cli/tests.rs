@@ -314,12 +314,11 @@ fn refuses_changed_files_and_invalid_ci_builds() {
 	assert!(build::verify_target(b"fake", TARGETS[0]).is_err());
 	assert!(
 		publish::run(
-			&config(),
+			publish::Signer::load(&config(), true).unwrap(),
 			&out,
 			&project,
 			&[TARGETS[0].into()],
 			Some(root.path()),
-			true
 		)
 		.is_err()
 	);

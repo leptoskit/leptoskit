@@ -308,7 +308,10 @@ pub fn run(command: AppCliCommand) -> Result<()> {
 			target,
 			artifacts,
 			dry_run,
-		} => (input, target, Some((artifacts, dry_run))),
+		} => {
+			let signer = publish::Signer::load(&config, dry_run)?;
+			(input, target, Some((artifacts, signer)))
+		}
 	};
 	let targets = targets(&config.cli, requested, publish.is_some())?;
 	let spec = rpc::acquire_spec(&config, &root, input.from.as_deref())?;
@@ -321,16 +324,9 @@ pub fn run(command: AppCliCommand) -> Result<()> {
 	lock.try_lock()
 		.context("another CLI build is using this project")?;
 	let project = build::Project::new(name(&config), &generated, &dir)?;
-	if let Some((artifacts, dry_run)) = publish {
+	if let Some((artifacts, signer)) = publish {
 		let artifacts = artifacts.map(|path| root.as_std_path().join(path));
-		publish::run(
-			&config,
-			&dir,
-			&project,
-			&targets,
-			artifacts.as_deref(),
-			dry_run,
-		)
+		publish::run(signer, &dir, &project, &targets, artifacts.as_deref())
 	} else {
 		project.compile(&targets[0])?;
 		Ok(())
