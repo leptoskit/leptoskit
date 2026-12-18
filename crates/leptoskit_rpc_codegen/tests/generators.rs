@@ -189,7 +189,10 @@ fn assert_metadata_outputs(
 			);
 		}
 
-		if file.kind == FileKind::Code && language != TargetLanguage::OpenApi {
+		if file.path == std::path::Path::new("SKILL.md") {
+			// Front matter must come first. No remote text belongs in agent instructions.
+			assert_eq!(file.contents, original.contents);
+		} else if file.kind == FileKind::Code && language != TargetLanguage::OpenApi {
 			let banner = file.contents.lines().next().expect("banner");
 			assert!(
 				banner.ends_with("Do not edit; regenerate instead."),
@@ -1142,7 +1145,7 @@ fn rust_names_clear_the_runtime() {
 fn cli_names_clear_clap_and_the_runtime() {
 	let code = generate_colliding(TargetLanguage::Cli, "clash-cli");
 	assert!(code.contains("pub type Command2 = String;"), "{code}");
-	assert!(code.contains("server_url2: Json<String>"), "{code}");
+	assert!(code.contains("server_url2: Option<Json<String>>"), "{code}");
 	assert!(code.contains("run(api.call2("), "{code}");
 	insta::assert_snapshot!("cli_collisions", code);
 }
@@ -1383,8 +1386,8 @@ fn cli_snapshot_keeps_existing_rpc_commands_and_flags() {
 	let main = file("src/main.rs");
 	assert!(main.contains("#[command(name = \"snapshot\")]"));
 	assert!(main.contains("#[command(name = \"snapshot2\")]"));
-	assert!(main.contains("snapshot: Json<TodoFilter>"));
-	assert!(main.contains("cli_snapshot::parse::<Cli>(\"snapshot3\""));
+	assert!(main.contains("snapshot: Option<Json<TodoFilter>>"));
+	assert!(main.contains("const SNAPSHOT: &str = \"snapshot3\""));
 	assert!(file("README.md").contains("todos-cli snapshot3"));
 }
 
@@ -1436,3 +1439,6 @@ fn a_signing_in_cli_compiles() {
 	assert!(!bad_argument.status.success());
 	assert!(String::from_utf8_lossy(&bad_argument.stderr).contains("not valid JSON"));
 }
+
+#[path = "support/cli_commands.rs"]
+mod cli_commands;

@@ -16,7 +16,7 @@ leptoskit rpc generate --from spec.json --target cli
 | `go`         | A package over `net/http` with struct models, `json` tags, and string-enum types, and `live.go` over `github.com/gorilla/websocket`.                                                                                |
 | `rust`       | A `reqwest` crate with serde models reproducing the wire shapes — string enums, tagged enums, `Option` — depending on neither `leptoskit` nor `leptoskit_rpc`; its default `live` feature adds `tokio-tungstenite`. |
 | `dart`       | A package over `package:http` with model classes and `fromJson`/`toJson`, and `lib/src/live.dart` over `package:web_socket_channel`.                                                                                |
-| `cli`        | A clap command line, one kebab-case command per function, each `--flag` parsed as JSON into the function's own type; `--watch` on queries, and a `join` command per channel.                                        |
+| `cli`        | A clap command line, one kebab-case command per function, typed flags or a JSON object from a file or stdin; `--watch` on queries, and a `join` command per channel.                                                |
 | `openapi`    | `openapi.json` and `openapi.yaml`.                                                                                                                                                                                  |
 
 Functions whose encodings a client cannot speak (CBOR and friends) are skipped with the reason recorded in that client's README rather than failing the run.
@@ -145,23 +145,55 @@ except FnError as error:
     ...
 ```
 
-The command line:
+## Calling an RPC from the terminal
+
+On macOS, Linux or Windows, run a generated CLI with plain strings and JSON numbers, booleans, lists or objects. Scripts can keep using JSON-quoted strings.
 
 ```bash
-todos-cli --server-url https://api.todos.example list-todos --filter '"all"' --limit '20'
+todos-cli --server-url https://api.todos.example list-todos --filter all --limit 20
 ```
 
 To explore the generated CLI before connecting to a server, run `todos-cli snapshot` or `todos-cli --snapshot`. Both print [the command tree as JSON](../01-installation.md#inspect-commands-offline) without signing in. Run `todos-cli list-todos --snapshot` to see just that command, including its required flags.
 
 If an RPC already uses the command `snapshot`, it keeps that name. The discovery command moves to `snapshot2`, then `snapshot3` and so on until the name is free. Check `--help` for the chosen name. An RPC argument named `snapshot` still accepts `--snapshot '<json>'`.
 
-When regenerating an older CLI with a manifest you maintain, add `monochange_snapshot = "0.1.4"` under `[dependencies]`. The default scaffolding preserves existing manifests.
+When regenerating an older CLI with a manifest you maintain, add `monochange_snapshot = "0.1.4"` and `clap_complete = "4"` under `[dependencies]`. The default scaffolding preserves existing manifests.
 
 Mutations take an optional idempotency key: `idempotencyKey` in TypeScript's options and Dart's named arguments, `idempotency_key=` in Python, a context from `WithIdempotencyKey` in Go, `Client::with_idempotency_key` in Rust, and `--idempotency-key` on the command line. Send the same key again when a call's answer was lost, and it still runs once.
 
-Every `--flag` takes one JSON value — `'"all"'` for the enum, `'20'` for the number, `'["urgent"]'` for a list — parsed into the function's own type, so invalid input is rejected before anything is sent:
+## Publishing app commands
 
+To give operators a smaller set of commands, opt in the [RPC operations your app shares with agents](../43-mcp.md). For example, publish a query with `#[rpc::api(agent, group = "notes", verb = "find", scope = "notes:read")]`. Give it a documented `title` argument. Generate the standalone binary from your exported spec in Rust.
+
+```rust
+use leptoskit_rpc_codegen::{GenerateOptions, Scaffold, TargetLanguage};
+
+let options = GenerateOptions::new(TargetLanguage::Cli, "notebook");
+let cli = spec.generate_app_cli(&options)?;
+cli.write_to(std::path::Path::new("clients/notebook"), Scaffold::Create)?;
 ```
-error: invalid value '"bogus"' for '--filter <FILTER>': not valid JSON for this argument:
-unknown variant `bogus`, expected one of `all`, `done`, `pending`
+
+The app binary includes only opted-in commands. The general-purpose `rpc generate --target cli` still uses the flat RPC names. Operations that need verified approval stay on MCP. The server enforces that requirement even if a script calls the route directly.
+
+After building the generated crate, explore it offline on your desktop. Help, discovery, snapshots and completions run before any sign-in or server connection.
+
+```bash
+notebook notes find --help
+notebook discover
+notebook describe notes find
+notebook snapshot --view index
+notebook notes find --snapshot
+notebook completions bash > notebook.bash
 ```
+
+`discover` lists command paths, stable RPC IDs, scopes, effects, examples and input and output schemas. `describe` accepts a path or RPC ID. App CLIs reserve `snapshot`, `discover`, `describe` and `completions` at the root. Generation fails if a command or group uses one of these names at the root. A nested command such as `notes snapshot` is allowed. The generated `SKILL.md` explains how an agent can use the binary.
+
+For a script, set up a scoped sign-in first. Use the wire keys shown by `describe` in one JSON object. Choose argument flags, `--input-json @file` or `--input-json -` for stdin. Unknown top-level keys and mixed input sources fail before the call.
+
+```bash
+notebook notes find --title "Release notes"
+notebook --json --non-interactive notes find --input-json @args.json
+echo '{"title":"Release notes"}' | notebook --json notes find --input-json -
+```
+
+With `--json`, a successful call writes `{"ok":true,"result":...}` to stdout. A failure writes `{"ok":false,"error":{"code":"...","message":"..."}}` to stderr. Exit codes are 2 for input errors, 3 for sign-in, 4 for permission denied, 5 for RPC errors and 6 for network errors. Both `--non-interactive` and `--json` prevent device login from starting. Watches and joins keep printing one JSON event per line.
