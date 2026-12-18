@@ -234,6 +234,8 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: docs
+          save-if: ${{ github.ref == 'refs/heads/main' && inputs.publish != true }}
+          cache-on-failure: false
           workspaces: |
             . -> target
             examples/file_routes -> .leptoskit/web/target

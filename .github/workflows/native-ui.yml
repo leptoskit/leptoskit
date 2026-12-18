@@ -102,6 +102,9 @@ jobs:
       - name: install rust
         uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: build native test runner
         run: cargo build --locked -p leptoskit_testing --features native-ui --example native_conformance
       - name: test iOS native permissions
@@ -171,6 +174,9 @@ jobs:
       - name: install rust
         uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: build native test runner
         run: cargo build --locked -p leptoskit_testing --features native-ui --example native_conformance
       - name: enable KVM
@@ -215,6 +221,9 @@ jobs:
       - name: install rust
         uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - run: cargo build --locked -p leptoskit_testing --features native-ui --example native_conformance
       - name: test native Windows file chooser
         shell: pwsh
@@ -244,6 +253,9 @@ jobs:
       - name: install rust
         uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: describe the runner
         id: runner
         run: |
@@ -267,7 +279,7 @@ jobs:
         id: vgem
         run: bash setup/scripts/native_linux_vgem.sh
       - name: keep the vgem modules for this kernel
-        if: steps.vgem.outputs.fetched == 'true'
+        if: steps.vgem.outputs.fetched == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/leptoskit-vgem
@@ -295,7 +307,7 @@ jobs:
           docker build --build-arg UBUNTU_ARCHIVE="$ubuntu_archive" --build-arg NATIVE_UID="$(id -u)" --build-arg NATIVE_GID="$(id -g)" -t leptoskit-native-linux -f setup/native-ui/Dockerfile setup/native-ui
           docker save --output "$RUNNER_TEMP/native-linux-desktop.tar" leptoskit-native-linux
       - name: keep isolated native Linux desktop
-        if: steps.desktop.outputs.cache-hit != 'true'
+        if: steps.desktop.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/native-linux-desktop.tar

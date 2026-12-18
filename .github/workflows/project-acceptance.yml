@@ -19,12 +19,16 @@ jobs:
     name: database, auth and universal scaffolds
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # Match `ci.yml`'s `unit-tests` environment hash so this job restores the
+    # trusted `refs/heads/main` `linux-rust-deps` cache; nested generated-app
+    # builds scope `CARGO_BUILD_JOBS=2` to the execution step below.
     env:
-      CARGO_BUILD_JOBS: "2"
+      CARGO_TERM_COLOR: always
+      CARGO_NET_RETRY: "10"
+      CARGO_BUILD_JOBS: "4"
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_NET_RETRY: "10"
       CC: gcc
       CXX: g++
 
@@ -38,7 +42,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: project-acceptance
+          shared-key: linux-rust-deps
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -83,4 +88,6 @@ jobs:
           bash setup/scripts/tests/test_schema_pack_state.sh
 
       - name: exercise generated applications
+        env:
+          CARGO_BUILD_JOBS: "2"
         run: bash setup/scripts/project-acceptance.sh
