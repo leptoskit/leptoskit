@@ -51,6 +51,13 @@ pub struct Artifact {
 }
 
 impl Artifact {
+	pub(super) fn checksum(&self) -> (String, String) {
+		(
+			format!("{}.sha256", self.file),
+			format!("{}  {}\n", self.sha256, self.file),
+		)
+	}
+
 	/// Validate the downloaded archive before extraction.
 	pub fn verify(&self, bytes: &[u8]) -> Result<()> {
 		ensure!(
@@ -60,6 +67,10 @@ impl Artifact {
 		);
 		Ok(())
 	}
+}
+
+pub(super) fn archive_name(name: &str, version: &semver::Version, target: &str) -> String {
+	format!("{name}-v{version}-{target}.tar.gz")
 }
 
 impl Manifest {
@@ -125,7 +136,7 @@ pub(super) fn package(
 	let archive = tar.into_inner()?.finish()?;
 	let artifact = Artifact {
 		target: target.to_owned(),
-		file: format!("{}-v{}-{target}.tar.gz", manifest.name, manifest.version),
+		file: archive_name(&manifest.name, &manifest.version, target),
 		executable,
 		size: archive.len() as u64,
 		sha256: sha256(&archive),

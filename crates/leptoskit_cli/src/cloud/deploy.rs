@@ -1,6 +1,7 @@
 //! First-class `LeptosKit` Cloud shipping workflow: `launch`, `deploy`,
 //! `status`, `logs`, `estimate`, and `open`.
 
+use std::collections::BTreeMap;
 use std::io::IsTerminal as _;
 use std::io::Write as _;
 use std::path::Path;
@@ -25,6 +26,7 @@ use leptoskit_config::DbDialect;
 use leptoskit_config::DbLiveCapture;
 use leptoskit_config::LeptoskitConfig;
 use leptoskit_config::ResolvedService;
+use leptoskit_config::cli::Provider;
 use serde_json::Value;
 use serde_json::json;
 
@@ -502,6 +504,7 @@ pub(super) fn launch(
 		args,
 		context,
 		&layout,
+		&full_config,
 		&organization,
 		&project_slug,
 		&env_name,
@@ -533,12 +536,39 @@ pub(super) fn deploy(args: &CloudArgs, context: &Context, detach: bool) -> Resul
 		args,
 		context,
 		&layout,
+		&full_config,
 		&organization,
 		&project,
 		&env_name,
 		deploy_config,
 		detach,
 	)
+}
+
+pub(crate) fn pack_project(
+	layout: &BuildLayout,
+	config: &LeptoskitConfig,
+) -> Result<archive::Packed> {
+	let downloads = if config.cli.publish.provider == Provider::Cloud {
+		let root = layout
+			.context_root
+			.join(layout.app_dir.as_deref().unwrap_or_default());
+		// The Cloud web build selects the project's default frontend.
+		let inputs = config.resolve_target(None)?.build.inputs;
+		let prefix = posix_relative_path(&inputs.assets.join("cli"))?
+			.context("Invalid CLI assets directory")?;
+		crate::app_cli::downloads::assets(&root, config, &prefix)
+			.context("Could not verify Cloud CLI downloads. Check [cli.publish] and run lk cli publish before deploying")?
+	} else {
+		BTreeMap::new()
+	};
+	archive::pack_with_app_assets(
+		&layout.context_root,
+		layout.app_dir.as_deref(),
+		&archive::PackOptions::default(),
+		downloads,
+	)
+	.map_err(|error| anyhow::anyhow!("Could not pack the project: {error}."))
 }
 
 #[expect(
@@ -549,6 +579,7 @@ fn ship(
 	args: &CloudArgs,
 	context: &Context,
 	layout: &BuildLayout,
+	full_config: &LeptoskitConfig,
 	organization: &str,
 	project: &str,
 	env_name: &str,
@@ -556,12 +587,7 @@ fn ship(
 	detach: bool,
 ) -> Result<Value> {
 	announce(args, organization, project, env_name, "Deploying");
-	let packed = archive::pack_with_app_ignore(
-		&layout.context_root,
-		layout.app_dir.as_deref(),
-		&archive::PackOptions::default(),
-	)
-	.map_err(|error| anyhow::anyhow!("Could not pack the project: {error}."))?;
+	let packed = pack_project(layout, full_config)?;
 
 	if !args.json {
 		anstream::eprintln!(
@@ -794,6 +820,24 @@ pub(super) fn open(args: &CloudArgs, context: &Context, print_only: bool) -> Res
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn deploy_skips_managed_cli_output_without_cloud_opt_in() {
+		let root = tempfile::tempdir().unwrap();
+		let dir = root.path().join(".leptoskit/cli/releases/app-v1.0.0");
+		std::fs::create_dir_all(&dir).unwrap();
+		std::fs::write(dir.join("manifest.json"), "untrusted").unwrap();
+		let raw = "[app]\nname = 'app'\nversion = '1.0.0'\n[cli]\nenabled = true";
+		std::fs::write(root.path().join("leptoskit.toml"), raw).unwrap();
+		let config = LeptoskitConfig::load_from(root.path()).unwrap();
+		let layout = resolve_build_layout(root.path(), &config).unwrap();
+		let packed = pack_project(&layout, &config).unwrap();
+		assert_eq!(packed.files, ["leptoskit.toml"]);
+		assert_eq!(
+			packed,
+			archive::pack(root.path(), &archive::PackOptions::default()).unwrap()
+		);
+	}
 
 	#[test]
 	fn app_facts_extracts_database_live_and_services() {
