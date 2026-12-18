@@ -1,8 +1,10 @@
 //! Running an operation: decoding its arguments, the mutation's
 //! transaction, retries and receipt, and calling one from server code.
 
+use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use leptoskit_db::Db;
@@ -45,6 +47,51 @@ pub struct Invocation {
 /// What a registration runs.
 pub(crate) type Handler = fn(Invocation) -> BoxFuture<'static, crate::Result<WireBody>>;
 
+/// Only the trusted MCP bridge supplies a confirmation after checking the
+/// sealed continuation against the caller, tool and arguments.
+pub(super) struct McpConfirmation {
+	pub name: String,
+	pub arguments: Value,
+}
+
+type AgentRegistry =
+	HashMap<(Option<&'static str>, &'static str), &'static crate::spec::ApiFnDescriptor>;
+
+pub(super) fn authorize_agent(
+	service: Option<&str>,
+	name: &str,
+	identity: &Identity,
+	arguments: Option<&WireArgs>,
+) -> crate::Result<()> {
+	static AGENTS: LazyLock<AgentRegistry> = LazyLock::new(|| {
+		inventory::iter::<crate::spec::ApiFnDescriptor>()
+			.filter(|descriptor| descriptor.agent.is_some())
+			.map(|descriptor| ((descriptor.service, descriptor.name), descriptor))
+			.collect()
+	});
+	let Some(descriptor) = AGENTS.get(&(service, name)) else {
+		return Ok(());
+	};
+	if !identity.has_agent_scopes(descriptor.scopes) {
+		return Err(Error::forbidden("missing required operation scopes"));
+	}
+	if let Some(agent) = descriptor.agent
+		&& (agent.confirm.is_some() || agent.effect == crate::spec::AgentEffect::Destructive)
+		&& !identity
+			.context
+			.get::<McpConfirmation>()
+			.is_some_and(|confirmed| {
+				agent.mcp
+					&& confirmed.name == name
+					&& matches!(arguments, Some(WireArgs::Json(args)) if args == &confirmed.arguments)
+			}) {
+		return Err(Error::forbidden(
+			"operation requires verified MCP confirmation",
+		));
+	}
+	Ok(())
+}
+
 /// Decodes JSON or LKW wire arguments of `O`, runs it, and encodes the response
 /// in the negotiated transport without intermediate `Value` allocation for LKW wire.
 #[doc(hidden)]
@@ -54,6 +101,12 @@ where
 	<O as Operation>::Output: Serialize + DeserializeOwned,
 {
 	Box::pin(async move {
+		authorize_agent(
+			O::SERVICE,
+			O::NAME,
+			&invocation.identity,
+			Some(&invocation.arguments),
+		)?;
 		let op: O = match &invocation.arguments {
 			WireArgs::Json(value) => serde_json::from_value(value.clone()).map_err(|error| {
 				Error::invalid(format!("the arguments of `{}` don't fit: {error}", O::NAME))
@@ -112,33 +165,28 @@ pub trait Target<C> {
 }
 
 impl<C: OperationContext> Target<C> for Db {
-	fn invoke<O: Operation<Context = C>>(
-		&self,
-		op: O,
-	) -> impl Future<Output = crate::Result<O::Output>> + Send {
-		C::dispatch(self, Identity::of(self), None, op)
+	async fn invoke<O: Operation<Context = C>>(&self, op: O) -> crate::Result<O::Output> {
+		let identity = Identity::of(self);
+		authorize_agent(O::SERVICE, O::NAME, &identity, None)?;
+		C::dispatch(self, identity, None, op).await
 	}
 }
 
 /// A query inside a query reads through the same connection, so its reads
 /// join the caller's read set.
 impl Target<QueryCx> for QueryCx {
-	fn invoke<O: Operation<Context = QueryCx>>(
-		&self,
-		op: O,
-	) -> impl Future<Output = crate::Result<O::Output>> + Send {
-		op.run(self)
+	async fn invoke<O: Operation<Context = QueryCx>>(&self, op: O) -> crate::Result<O::Output> {
+		authorize_agent(O::SERVICE, O::NAME, self.identity(), None)?;
+		op.run(self).await
 	}
 }
 
 /// A mutation inside a mutation runs in the caller's transaction: it commits
 /// with it, or not at all.
 impl Target<MutationCx> for MutationCx {
-	fn invoke<O: Operation<Context = MutationCx>>(
-		&self,
-		op: O,
-	) -> impl Future<Output = crate::Result<O::Output>> + Send {
-		op.run(self)
+	async fn invoke<O: Operation<Context = MutationCx>>(&self, op: O) -> crate::Result<O::Output> {
+		authorize_agent(O::SERVICE, O::NAME, self.identity(), None)?;
+		op.run(self).await
 	}
 }
 
@@ -177,6 +225,7 @@ pub async fn call_as<O: Operation>(
 	request_id: Option<&str>,
 	op: O,
 ) -> crate::Result<O::Output> {
+	authorize_agent(O::SERVICE, O::NAME, &identity, None)?;
 	let db = db.with_context(identity.context.clone());
 	O::Context::dispatch(&db, identity, request_id, op).await
 }

@@ -36,6 +36,7 @@
 //! # }
 //! ```
 
+mod agent;
 pub mod asyncapi;
 #[cfg(feature = "cli-snapshot")]
 pub mod cli_snapshot;
@@ -68,6 +69,9 @@ mod schema;
 #[cfg(feature = "generators")]
 mod typescript;
 
+pub use agent::AgentEffect;
+pub use agent::AgentOperation;
+pub use agent::AppCliOperation;
 #[cfg(feature = "generators")]
 pub use diagnostics::Diagnostic;
 #[cfg(feature = "generators")]

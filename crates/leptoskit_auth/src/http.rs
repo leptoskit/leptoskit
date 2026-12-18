@@ -2921,7 +2921,10 @@ impl leptoskit_rpc::Identify for Auth {
 			{
 				context = context.with(crate::live_identity::Credential(token.hash()));
 			}
-			let identity = leptoskit_rpc::Identity::new(context);
+			let mut identity = leptoskit_rpc::Identity::new(context);
+			if let Some(delegation) = current.delegation {
+				identity = identity.with_agent_scopes(delegation.scopes);
+			}
 			Ok(match caller {
 				Some(session) => identity.with_caller(session),
 				None => identity,

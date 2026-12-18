@@ -725,6 +725,9 @@ impl Session {
 		args: &Value,
 		known: bool,
 	) -> Result<Started, WireError> {
+		// Check before joining a shared query, including on identity changes.
+		crate::server::run::authorize_agent(self.live.service_name(), query, &self.identity, None)
+			.map_err(|error| WireError::new(&error))?;
 		let hub = self.live.hub();
 		let key = ShareKey::new(query, args, &self.identity, self.number, id)
 			.with_revision(self.lease.continuity.clone());

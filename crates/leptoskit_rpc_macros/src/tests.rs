@@ -2165,3 +2165,47 @@ mod channels {
 		assert!(message.contains("can't be generic"), "{message}");
 	}
 }
+
+#[test]
+fn agent_requires_scopes_docs_and_a_supported_approval_path() {
+	let query = "/// List notes.\n#[rpc::query] async fn list() -> rpc::Result<()> { Ok(()) }";
+	let write = "/// Remove note.\n#[rpc::mutation] async fn remove(cx: &MutationCx) -> rpc::Result<()> { Ok(()) }";
+	for (options, item, expected) in [
+		("agent", query, "scope"),
+		("agent, scope = \"read\", internal", query, "public RPC"),
+		("group = \"notes\"", query, "require #[api(agent"),
+		(
+			"agent, scope = \"read\"",
+			"#[server] fn call() {}",
+			"public RPC",
+		),
+		(
+			"agent, scope = \"read\"",
+			"#[rpc::stream] fn stream() {}",
+			"public RPC",
+		),
+		(
+			"agent, scope = \"read\"",
+			"#[rpc::query] fn query() {}",
+			"doc comment",
+		),
+		(
+			"agent, scope = \"write\", destructive",
+			write,
+			"confirm prompt",
+		),
+		(
+			"agent, scope = \"write\", confirm = \"Remove?\", cli = true",
+			write,
+			"MCP-only",
+		),
+		(
+			"agent, scope = \"read\", cli = false, mcp = false",
+			query,
+			"one surface",
+		),
+	] {
+		let (message, _) = error(options, item);
+		assert!(message.contains(expected), "{message}");
+	}
+}
