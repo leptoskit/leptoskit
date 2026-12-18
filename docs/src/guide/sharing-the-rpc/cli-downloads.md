@@ -40,3 +40,16 @@ The web build copies the downloads from the configured `build.inputs.assets` dir
 Give users your public key through a separate trusted channel. The manifest contains a copy of the key, which alone cannot establish who signed it. An installer using `leptoskit_cli::app_cli::release` can deserialize `manifest.json` as `SignedRelease`, call `verify(app_name, pinned_key)`, check the binary name and version, then call `verify` on the selected artifact with the downloaded archive bytes.
 
 After verification, extract the tar.gz file and put the executable on your PATH. Run `todos --help` on Linux or macOS, or `todos.exe --help` on Windows.
+
+## Check for a newer release
+
+Once you have a trusted copy built with `[cli.publish].public_key`, you can check for updates on Linux, macOS or Windows. For example, run these commands with the `todos` client above.
+
+```bash
+todos update --check
+todos update --download todos-new.tar.gz
+```
+
+The first command checks the signed manifest for your app, binary and platform. Add `--json` to read `result.available` in a script. The second command saves a newer archive only after verifying its size and SHA-256. Choose a new file path. The client never checks automatically, installs software or runs the download.
+
+Cloud builds use `/assets/cli/manifest.json` on the origin embedded at build time. To use another host, add `--manifest-url https://downloads.example/todos/manifest.json` to either command. Serve the manifest and archives together over public HTTPS without redirects. The client sends no credentials. Use `todos update --help` or `todos update --snapshot` offline.

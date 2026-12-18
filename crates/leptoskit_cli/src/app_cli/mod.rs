@@ -21,8 +21,10 @@ use clap::Subcommand;
 use leptoskit_config::CONFIG_FILE;
 use leptoskit_config::CliConfig;
 use leptoskit_config::LeptoskitConfig;
+use leptoskit_config::cli::Provider;
 use leptoskit_config::cli::TARGETS;
 use leptoskit_rpc_codegen::ApiSpec;
+use leptoskit_rpc_codegen::CliUpdates;
 use leptoskit_rpc_codegen::GenerateOptions;
 use leptoskit_rpc_codegen::Generated;
 use leptoskit_rpc_codegen::TargetLanguage;
@@ -226,7 +228,27 @@ fn generate(config: &LeptoskitConfig, spec: &ApiSpec, url: Option<String>) -> Re
 			.collect::<Vec<_>>()
 			.join("\n")
 	);
-	Ok(spec.generate_app_cli(&options)?)
+	let updates = if let Some(key) = config.cli.publish.public_key.as_deref() {
+		ensure!(
+			key.len() == 64
+				&& key
+					.bytes()
+					.all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+			"cli.publish.public_key must be 64 lowercase hex characters"
+		);
+		Some(CliUpdates {
+			app: &config.app.name,
+			public_key: key,
+			default_manifest: options
+				.server_url
+				.as_deref()
+				.filter(|_| config.cli.publish.provider == Provider::Cloud)
+				.map(|origin| format!("{}/assets/cli/manifest.json", origin.trim_end_matches('/'))),
+		})
+	} else {
+		None
+	};
+	Ok(spec.generate_app_cli_with_updates(&options, updates)?)
 }
 
 fn name(config: &LeptoskitConfig) -> &str {

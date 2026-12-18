@@ -9,8 +9,8 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use super::cli_auth::{Request, request};
 
 use leptoskit_rpc_codegen::{
-	AgentEffect, AgentOperation, ApiKind, GenerateOptions, Generated, HttpInput, Scaffold,
-	TargetLanguage,
+	AgentEffect, AgentOperation, ApiKind, CliUpdates, GenerateOptions, Generated, HttpInput,
+	Scaffold, TargetLanguage,
 };
 use serde_json::{Value, json};
 
@@ -159,6 +159,51 @@ fn builtins_and_flags_clear_published_names() {
 		"non-interactive2",
 	] {
 		assert!(main.contains(&format!("long = \"{flag}\"")), "{flag}");
+	}
+}
+
+#[test]
+fn signed_downloads_reserve_update_only_when_enabled() {
+	let options = GenerateOptions::new(TargetLanguage::Cli, "todos-cli");
+	let pinned = |spec: &super::ApiSpec| {
+		spec.generate_app_cli_with_updates(
+			&options,
+			Some(CliUpdates {
+				app: "notes",
+				public_key: &"01".repeat(32),
+				default_manifest: None,
+			}),
+		)
+	};
+	let mut spec = app_spec();
+	for generated in [
+		spec.generate(&options),
+		spec.generate_app_cli(&options).unwrap(),
+	] {
+		assert!(generated.files.iter().all(|f| {
+			f.path != Path::new("src/update.rs")
+				&& f.path != Path::new("build.rs")
+				&& !f.contents.contains("update::Options")
+				&& !f.contents.contains("update_failed")
+		}));
+	}
+	for (group, verb, conflict) in [
+		(Some("notes"), "update", false),
+		(None, "update", true),
+		(Some("update"), "find", true),
+	] {
+		let agent = spec
+			.functions
+			.iter_mut()
+			.find(|f| f.name == "search_notes")
+			.unwrap()
+			.agent
+			.as_mut()
+			.unwrap();
+		agent.group = group.map(str::to_owned);
+		verb.clone_into(&mut agent.verb);
+		spec.generate_app_cli(&options).unwrap();
+		assert_eq!(pinned(&spec).is_err(), conflict);
 	}
 }
 

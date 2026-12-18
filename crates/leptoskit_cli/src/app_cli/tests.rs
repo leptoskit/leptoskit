@@ -7,6 +7,8 @@ use serde_json::json;
 
 use super::*;
 
+mod updates;
+
 fn config() -> LeptoskitConfig {
 	LeptoskitConfig::from_toml(
 		r#"

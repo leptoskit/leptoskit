@@ -295,6 +295,11 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 	};
 
 	channel_declarations(&mut out, &channels);
+	if context.updates.is_some() {
+		out.push_str(
+			"\t/// Check for a signed release or download a verified archive.\n\tUpdate(update::Options),\n",
+		);
+	}
 	if let Some(sign_in) = &sign_in {
 		out.push_str(&sign_in.commands());
 	}
@@ -338,6 +343,9 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 	if approvals {
 		out.push_str("mod approval;\n");
 	}
+	if context.updates.is_some() {
+		out.push_str("mod update;\n");
+	}
 	out.push_str(ENTRY);
 	out.push_str(&main_source(
 		context,
@@ -356,7 +364,7 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 		GeneratedFile::code("src/api/mod.rs", api),
 		GeneratedFile::code("src/api/models.rs", models),
 		GeneratedFile::code("src/main.rs", out),
-		module("src/ux.rs", include_str!("templates/cli_ux.rs")),
+		module("src/ux.rs", &ux_source(context)),
 		GeneratedFile::code("SKILL.md", skill(context, &local, approvals)),
 		module("src/cli_snapshot.rs", include_str!("cli_snapshot.rs")),
 		GeneratedFile::scaffold(
@@ -365,6 +373,9 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 		),
 	];
 
+	if let Some(updates) = &context.updates {
+		files.extend(update_modules(updates, module));
+	}
 	if let Some(sign_in) = &sign_in {
 		files.push(GeneratedFile::code("src/login.rs", sign_in.module(context)));
 	}
@@ -378,6 +389,45 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 	}
 
 	Generated { files }
+}
+
+fn ux_source(context: &Context<'_>) -> String {
+	let mut ux = include_str!("templates/cli_ux.rs").to_owned();
+	if context.updates.is_some() {
+		ux.push_str(
+			r#"
+impl Failure {
+	pub fn update(message: &'static str) -> Self {
+		Self { exit: 5, code: "update_failed", message: message.into() }
+	}
+}
+"#,
+		);
+	}
+	ux
+}
+
+fn update_modules(
+	updates: &crate::CliUpdates<'_>,
+	module: impl Fn(&str, &str) -> GeneratedFile,
+) -> [GeneratedFile; 2] {
+	let source = format!(
+		"{}\nconst APP: &str = {:?};\nconst PUBLIC_KEY: &str = {:?};\nconst DEFAULT_MANIFEST: Option<&str> = {:?};\n",
+		include_str!("templates/cli_update.rs"),
+		updates.app,
+		updates.public_key,
+		updates.default_manifest
+	);
+	[
+		module("src/update.rs", &source),
+		module(
+			"build.rs",
+			r#"fn main() {
+	println!("cargo:rustc-env=CLI_BUILD_TARGET={}", std::env::var("TARGET").unwrap());
+}
+"#,
+		),
+	]
 }
 
 /// The field, and so the `--flag`, of every argument, in order, clear of the
@@ -695,6 +745,12 @@ fn main_source(
 	channels: &[ChannelCommand<'_>],
 ) -> String {
 	let (mut arms, commands) = operation_arms(context, sign_in, operations, groups);
+	let update = if context.updates.is_some() {
+		arms.push_str("\t\tCommand::Update(_) => unreachable!(),\n");
+		"\n\tif let Command::Update(options) = cli.command { return update::run(options).await; }"
+	} else {
+		""
+	};
 	for command in channels {
 		let values: Vec<String> = command
 			.fields
@@ -793,7 +849,7 @@ async fn authorize(api: api::Client, profile: &str, required: Option<&str>) -> R
 	}
 	format!(
 		r"
-async fn dispatch(cli: Cli) -> Result<String, ux::Failure> {{
+async fn dispatch(cli: Cli) -> Result<String, ux::Failure> {{{update}
 	let api = match cli.server_url {{
 		Some(server_url) => api::Client::with_server_url(server_url),
 		None => api::Client::new(),
@@ -981,6 +1037,15 @@ fn wire<T: serde::Serialize>(value: &T) -> serde_json::Value {
 "#;
 
 fn cargo_toml(context: &Context<'_>) -> String {
+	let update_deps = if context.updates.is_some() {
+		r#"hex = "0.4"
+ring = "0.17"
+semver = { version = "1", features = ["serde"] }
+tempfile = "3"
+"#
+	} else {
+		""
+	};
 	let wire_dep = if context.options.wire {
 		"leptoskit_wire = \"0.5\"\n"
 	} else {
@@ -1003,7 +1068,7 @@ description = {description}
 clap = {{ version = \"4\", features = [\"derive\"] }}
 clap_complete = \"4\"
 futures-util = {{ version = \"0.3\", default-features = false, features = [\"sink\"] }}
-{wire_dep}monochange_snapshot = \"0.1.4\"
+{update_deps}{wire_dep}monochange_snapshot = \"0.1.4\"
 reqwest = {{ version = \"0.12\", default-features = false, features = [\"json\", \"rustls-tls\"] }}
 serde = {{ version = \"1\", features = [\"derive\"] }}
 serde_json = \"1\"
@@ -1055,6 +1120,13 @@ fn readme(
 		));
 	}
 
+	if context.updates.is_some() {
+		commands.push(
+			"- `update --check` checks a signed release. `update --download PATH` saves a verified \
+			 newer archive without installing it. Use `--manifest-url URL` to select a public manifest."
+				.into(),
+		);
+	}
 	let transport_note = if context.options.wire {
 		let default_name = if context.options.default_wire {
 			"wire"
@@ -1224,7 +1296,14 @@ Watch and join commands stream newline-delimited JSON until interrupted.
 
 Success returns a result on stdout. Errors go to stderr. Exit codes are 2 for input,
 3 for sign-in, 4 for access denied, 5 for RPC failure and 6 for network failure.
-{approval_help}",
+{update_help}{approval_help}",
+		update_help = if context.updates.is_some() {
+			"\nUse `update --help` offline. Only check or download releases on request.\n\
+			 `update --check` verifies the manifest. `update --download PATH` saves a newer archive\n\
+			 without installing it. Exit 5 also covers update failures.\n"
+		} else {
+			""
+		},
 		approval_help = if approvals { APPROVAL_HELP } else { "" },
 	)
 }
