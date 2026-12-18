@@ -88,6 +88,7 @@ extract_step() {
 steps_dir="$work/steps"
 mkdir -p "$steps_dir"
 extract_step "inspect draft release baseline" "$publish_workflow" "$steps_dir/validate_baseline.sh"
+extract_step "plan devtools archive build" "$publish_workflow" "$steps_dir/devtools_plan.sh"
 extract_step "check existing devtools archive" "$publish_workflow" "$steps_dir/devtools_check.sh"
 extract_step "upload the interface to the draft release" "$publish_workflow" "$steps_dir/devtools_upload.sh"
 extract_step "plan target release recovery" "$publish_workflow" "$steps_dir/upload_plan.sh"
@@ -1629,8 +1630,166 @@ expect_failure "Windows harness rejects wrong-length digest in .sha512" "Malform
 	BASELINE_FILE="$win_empty_base" GITHUB_OUTPUT="$work/win-badlen512.out"
 
 # =========================================================================
+# 3k. Parallel DevTools/admin build & acceptance-gated upload checks
+# =========================================================================
+
+# Planning from baseline (read-only, zero API calls): empty baseline builds; partial baseline with DevTools skips; dry-run builds.
+dt_plan_fresh="$work/dt-plan-fresh.out"
+: >"$dt_plan_fresh"
+expect_success "devtools build plan builds archive when baseline has no DevTools assets" \
+	run_step "$steps_dir/devtools_plan.sh" "$fresh_state" "$fresh_rt" \
+	env DRY_RUN="false" BASELINE_FILE="$fresh_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$dt_plan_fresh"
+assert_contains "$dt_plan_fresh" "need_build=true" "fresh baseline plans devtools build"
+
+dt_plan_reuse="$work/dt-plan-reuse.out"
+: >"$dt_plan_reuse"
+expect_success "devtools build plan skips archive rebuild when baseline carries verified DevTools assets" \
+	run_step "$steps_dir/devtools_plan.sh" "$partial_state" "$partial_rt" \
+	env DRY_RUN="false" BASELINE_FILE="$partial_rt/release-baseline/baseline.json" GITHUB_OUTPUT="$dt_plan_reuse"
+assert_contains "$dt_plan_reuse" "need_build=false" "partial baseline with devtools skips rebuild"
+
+dt_plan_dry="$work/dt-plan-dry.out"
+: >"$dt_plan_dry"
+expect_success "devtools build plan builds archive in dry-run without baseline" \
+	run_step "$steps_dir/devtools_plan.sh" "$fresh_state" "$work/rt-dt-dry" \
+	env DRY_RUN="true" BASELINE_FILE="$work/nonexistent-baseline.json" GITHUB_OUTPUT="$dt_plan_dry"
+assert_contains "$dt_plan_dry" "need_build=true" "dry-run plans devtools build"
+
+# Negative gate: check existing devtools archive refuses rogue asset that appeared after baseline when DEVTOOLS_BUILT=true
+expect_failure "devtools check refuses post-baseline archive collision when DEVTOOLS_BUILT=true" "appeared on draft release" \
+	run_step "$steps_dir/devtools_check.sh" "$race_dt_state" "$fresh_rt" \
+	env BASELINE_FILE="$fresh_rt/release-baseline/baseline.json" DEVTOOLS_BUILT="true" GITHUB_OUTPUT="$work/dt-race-chk.out"
+
+# Negative gate: staged devtools upload verifies checksum and expected sha256 before uploading
+staged_rt="$work/rt-dt-staged"
+cp -R "$fresh_rt" "$staged_rt"
+mkdir -p "$staged_rt/devtools"
+printf 'staged-devtools-archive-bytes\n' >"$staged_rt/devtools/leptoskit-devtools-${VERSION}.tar.gz"
+staged_sha="$(sha256_file "$staged_rt/devtools/leptoskit-devtools-${VERSION}.tar.gz")"
+printf '%s\n' "$staged_sha" >"$staged_rt/devtools/leptoskit-devtools-${VERSION}.tar.gz.sha256"
+
+staged_upload_state="$work/state-dt-staged-ok"
+cp -R "$fresh_state" "$staged_upload_state"
+: >"$staged_upload_state/uploads.log"
+expect_success "devtools upload succeeds when staged archive matches checksum and devtools-ui output" \
+	run_step "$steps_dir/devtools_upload.sh" "$staged_upload_state" "$staged_rt" \
+	env BASELINE_FILE="$staged_rt/release-baseline/baseline.json" EXPECTED_SHA256="$staged_sha"
+assert_contains "$staged_upload_state/uploads.log" "leptoskit-devtools-${VERSION}.tar.gz" "staged devtools upload calls gh release upload"
+
+staged_mismatch_state="$work/state-dt-staged-bad"
+cp -R "$fresh_state" "$staged_mismatch_state"
+: >"$staged_mismatch_state/uploads.log"
+expect_failure "devtools upload refuses staged archive whose sha256 differs from devtools-ui output" "does not match devtools-ui output" \
+	run_step "$steps_dir/devtools_upload.sh" "$staged_mismatch_state" "$staged_rt" \
+	env BASELINE_FILE="$staged_rt/release-baseline/baseline.json" EXPECTED_SHA256="$(printf 'f%.0s' {1..64})"
+[ ! -s "$staged_mismatch_state/uploads.log" ] || fail "mismatched staged devtools archive must not trigger gh release upload"
+
+# Owning job window: when upload-devtools-ui exists in prior run, DevTools assets MUST fall in its window, NOT the read-only build job window.
+split_owner_ok_state="$work/state-split-owner-ok"
+cp -R "$partial_96_state" "$split_owner_ok_state"
+cat >"$split_owner_ok_state/jobs-48987889355-1.json" <<'EOF'
+{
+  "jobs": [
+    {"name": "validate", "conclusion": "success", "started_at": "2026-12-10T10:00:05Z", "completed_at": "2026-12-10T10:02:00Z"},
+    {"name": "build the DevTools interface", "conclusion": "success", "started_at": "2026-12-10T10:02:05Z", "completed_at": "2026-12-10T10:03:00Z"},
+    {"name": "upload the DevTools interface", "conclusion": "success", "started_at": "2026-12-10T10:04:00Z", "completed_at": "2026-12-10T10:08:00Z"},
+    {"name": "build x86_64-unknown-linux-gnu", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build x86_64-unknown-linux-musl", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build x86_64-pc-windows-msvc", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build aarch64-pc-windows-msvc", "conclusion": "success", "started_at": "2026-12-10T10:10:00Z", "completed_at": "2026-12-10T10:18:00Z"},
+    {"name": "build x86_64-apple-darwin", "conclusion": "success", "started_at": "2026-12-10T10:18:00Z", "completed_at": "2026-12-10T10:25:00Z"},
+    {"name": "build aarch64-apple-darwin", "conclusion": "success", "started_at": "2026-12-10T10:18:00Z", "completed_at": "2026-12-10T10:25:00Z"}
+  ]
+}
+EOF
+expect_success "validate baseline accepts DevTools assets in upload-devtools-ui window" \
+	run_step "$steps_dir/validate_baseline.sh" "$split_owner_ok_state" "$work/rt-split-owner-ok"
+
+split_owner_bad_state="$work/state-split-owner-bad"
+cp -R "$split_owner_ok_state" "$split_owner_bad_state"
+jq '
+  .assets |= map(
+    if .name == "leptoskit-devtools-0.5.0.tar.gz" then
+      .createdAt = "2026-12-10T10:02:30Z" | .updatedAt = "2026-12-10T10:02:30Z"
+    else . end
+  )
+' "$split_owner_bad_state/release.json" >"$split_owner_bad_state/release.json.tmp"
+mv "$split_owner_bad_state/release.json.tmp" "$split_owner_bad_state/release.json"
+expect_failure "validate baseline rejects DevTools asset created during read-only build window when upload job exists" \
+	"outside every trusted run/job window" \
+	run_step "$steps_dir/validate_baseline.sh" "$split_owner_bad_state" "$work/rt-split-owner-bad"
+
+# =========================================================================
 # 4. Workflow invariants and lint verification
 # =========================================================================
+
+# Structural negative gate checks on parallel DevTools/admin build and acceptance gates
+extract_job_block() {
+	awk -v job="$1" '
+		$0 == ("  " job ":") { in_job = 1; print; next }
+		in_job && /^  [A-Za-z0-9_-]+:/ { exit }
+		in_job { print }
+	' "$publish_workflow"
+}
+
+devtools_block="$(extract_job_block devtools-ui)"
+upload_dt_block="$(extract_job_block upload-devtools-ui)"
+upload_assets_block="$(extract_job_block upload-assets)"
+validate_crates_block="$(extract_job_block validate-crates)"
+attest_block="$(extract_job_block attest-assets)"
+publish_crates_block="$(extract_job_block publish-crates)"
+finalize_block="$(extract_job_block finalize-release)"
+
+grep -Eq '^    needs: validate$' <<<"$devtools_block" ||
+	fail "devtools-ui must depend only on validate so it runs in parallel with SDK/project acceptance"
+grep -Eq '^      contents: read$' <<<"$devtools_block" ||
+	fail "devtools-ui must keep read-only contents permission"
+if grep -Eq 'contents: write|gh release upload' <<<"$devtools_block"; then
+	fail "devtools-ui must never hold contents: write or upload to a draft release before acceptance"
+fi
+pass "devtools-ui builds in parallel after validate with read-only permissions and zero release writes"
+
+extract_job_needs() {
+	awk '
+		/^    needs:/ { in_needs = 1; print; if ($0 ~ /\]$/ || $0 !~ /\[/) { if ($0 ~ /\[/) exit } next }
+		in_needs {
+			if (/^    [A-Za-z0-9_-]+:/) exit
+			print
+			if (/\]$/) exit
+		}
+	' <<<"$1" | tr '\n' ' '
+}
+
+for gated_pair in \
+	"upload-devtools-ui:$upload_dt_block" \
+	"upload-assets:$upload_assets_block" \
+	"validate-crates:$validate_crates_block" \
+	"attest-assets:$attest_block" \
+	"publish-crates:$publish_crates_block" \
+	"finalize-release:$finalize_block"; do
+	job_name="${gated_pair%%:*}"
+	job_body="${gated_pair#*:}"
+	needs_line="$(extract_job_needs "$job_body")"
+	grep -Fq "sdk-acceptance" <<<"$needs_line" ||
+		fail "$job_name must be gated on sdk-acceptance (got: $needs_line)"
+	grep -Fq "project-acceptance" <<<"$needs_line" ||
+		fail "$job_name must be gated on project-acceptance (got: $needs_line)"
+done
+grep -Fq "devtools-ui" <<<"$(extract_job_needs "$upload_dt_block")" ||
+	fail "upload-devtools-ui must depend on devtools-ui"
+for downstream_pair in \
+	"upload-assets:$upload_assets_block" \
+	"validate-crates:$validate_crates_block" \
+	"attest-assets:$attest_block" \
+	"publish-crates:$publish_crates_block" \
+	"finalize-release:$finalize_block"; do
+	job_name="${downstream_pair%%:*}"
+	job_body="${downstream_pair#*:}"
+	needs_line="$(extract_job_needs "$job_body")"
+	grep -Fq "upload-devtools-ui" <<<"$needs_line" ||
+		fail "$job_name must depend on upload-devtools-ui (got: $needs_line)"
+done
+pass "all write, packaging, attestation, and publication jobs preserve both acceptance gates"
 
 shipped_bins="$(grep -E '^[[:space:]]*bin:' "$publish_workflow" | sed -E 's/^[[:space:]]*bin:[[:space:]]*//' | tr ', ' '[\n*]' | sed '/^$/d' | sort | tr '\n' ' ')"
 [ "$shipped_bins" = "leptoskit leptoskit-cloud-control leptoskit-cloud-notifications leptoskit-cloud-platform leptoskit-cloud-worker lk " ] ||

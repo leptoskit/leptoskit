@@ -880,15 +880,21 @@ jobs:
               --argjson targets "$targets_json" \
               --argjson assets "$baseline_assets_json" '
               def parse_ts: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601;
-              def owner_job($name):
+              def owner_jobs($r; $name):
                 if ($name | startswith("leptoskit-devtools-")) then
-                  "build the DevTools interface"
+                  ([$r.jobs[]? | select(.name == "upload the DevTools interface" and (.started_at // "") != "")]) as $upload_jobs
+                  | if ($upload_jobs | length) > 0 then
+                      $upload_jobs
+                    else
+                      [$r.jobs[]? | select(.name == "build the DevTools interface" and (.started_at // "") != "")]
+                    end
                 else
                   ([
                     $targets[] as $t
                     | select(($name | contains("-" + $t + "-" + $tag + ".")) or ($name | contains("-" + $t + ".")))
                     | "build " + $t
-                  ] | .[0] // error("could not map asset \($name) to an owning job"))
+                  ] | .[0] // error("could not map asset \($name) to an owning job")) as $job_name
+                  | [$r.jobs[]? | select(.name == $job_name and (.started_at // "") != "")]
                 end;
               def run_end($r; $now_epoch):
                 [
@@ -904,8 +910,8 @@ jobs:
                 else
                   ($r.updated_at | parse_ts)
                 end;
-              def job_interval_ok($r; $job_name; $ts; $now_epoch):
-                ([$r.jobs[]? | select(.name == $job_name and (.started_at // "") != "")]) as $owner_jobs
+              def job_interval_ok($r; $asset_name; $ts; $now_epoch):
+                owner_jobs($r; $asset_name) as $owner_jobs
                 | if ($owner_jobs | length) > 0 then
                     any($owner_jobs[];
                       ($ts >= ((.started_at | parse_ts) - 10))
@@ -914,20 +920,19 @@ jobs:
                   else
                     true
                   end;
-              def run_covers($r; $job_name; $c; $u; $now_epoch):
+              def run_covers($r; $asset_name; $c; $u; $now_epoch):
                 (($r.created_at | parse_ts) - 10) as $r_start
                 | (run_end($r; $now_epoch) + 60) as $r_end
                 | ($c >= $r_start and $c <= $r_end)
                 and ($u >= $r_start and $u <= $r_end)
-                and (job_interval_ok($r; $job_name; $c; $now_epoch) and job_interval_ok($r; $job_name; $u; $now_epoch));
+                and (job_interval_ok($r; $asset_name; $c; $now_epoch) and job_interval_ok($r; $asset_name; $u; $now_epoch));
               . as $runs
               | (now | floor) as $now_epoch
               | reduce $assets[] as $a (
                   true;
                   ($a.created_at | parse_ts) as $c
                   | ($a.updated_at | parse_ts) as $u
-                  | owner_job($a.name) as $job_name
-                  | if any($runs[]; run_covers(.; $job_name; $c; $u; $now_epoch)) then
+                  | if any($runs[]; run_covers(.; $a.name; $c; $u; $now_epoch)) then
                       .
                     else
                       error("asset \($a.name) timestamps (created=\($a.created_at), updated=\($a.updated_at)) fall outside every trusted run/job window")
@@ -969,8 +974,10 @@ jobs:
           path: ${{ runner.temp }}/release-baseline
           if-no-files-found: error
 
-  # Resolve the tag once in validate, then test and build that exact commit.
-  # Every publication side effect depends on both acceptance gates through devtools-ui.
+  # Resolve the tag once in validate, then run both acceptance gates and the
+  # read-only DevTools/admin build in parallel against that exact commit.
+  # Every write and publication side effect remains gated on both acceptance
+  # jobs through `upload-devtools-ui` and direct job dependencies.
   sdk-acceptance:
     name: verify generated SDKs before publication
     needs: validate
@@ -987,16 +994,14 @@ jobs:
     with:
       revision: ${{ needs.validate.outputs.revision }}
 
-  # The DevTools interface is built once, for the version being released, and the hash of its
-  # archive goes into every binary below. `leptoskit dev` downloads exactly that archive and checks
-  # the hash before serving it, so the interface and the CLI that fetches it always match.
-  #
-  # The admin pages' Wasm client is built here too, with the same `leptoskit`, and passed on as the
-  # `admin-client` artifact. The crate jobs copy it into `leptoskit_admin` before packaging, so
-  # every `leptoskit-admin` built from crates.io serves the client made from its own pages.
+  # The DevTools interface and admin pages' Wasm client build in parallel with
+  # acceptance after `validate`. This job holds read-only permissions and writes
+  # nothing to the draft release; it stages its outputs as workflow artifacts so
+  # `upload-devtools-ui` only publishes to the draft release after both
+  # `sdk-acceptance` and `project-acceptance` succeed.
   devtools-ui:
     name: build the DevTools interface
-    needs: [validate, sdk-acceptance, project-acceptance]
+    needs: validate
     if: (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     # The admin pages' client builds here too.
@@ -1005,10 +1010,175 @@ jobs:
       CC: gcc
       CXX: g++
     permissions:
-      # The archive is attached to the draft release, like the binaries.
+      contents: read
+    outputs:
+      built: ${{ steps.plan.outputs.need_build }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - name: download release baseline
+        if: inputs.dry_run != true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-baseline
+          path: ${{ runner.temp }}/release-baseline
+
+      - name: plan devtools archive build
+        id: plan
+        env:
+          DRY_RUN: ${{ inputs.dry_run == true }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            echo "need_build=true" >> "$GITHUB_OUTPUT"
+            echo "Dry run: building DevTools archive without inspecting draft release baseline."
+            exit 0
+          fi
+
+          if [ ! -f "$BASELINE_FILE" ]; then
+            echo "::error::Missing baseline file at $BASELINE_FILE."
+            exit 1
+          fi
+
+          tarball="leptoskit-devtools-${VERSION}.tar.gz"
+          sha_file="leptoskit-devtools-${VERSION}.tar.gz.sha256"
+
+          found_count="$(jq -r --arg t "$tarball" --arg s "$sha_file" '
+            [.assets[]? | select(.name == $t or .name == $s)] | length
+          ' "$BASELINE_FILE" | tr -d '\r')"
+
+          if [ "$found_count" = "2" ]; then
+            echo "need_build=false" >> "$GITHUB_OUTPUT"
+            echo "Verified baseline already carries DevTools archive for ${VERSION}; skipping archive rebuild."
+          elif [ "$found_count" = "0" ]; then
+            echo "need_build=true" >> "$GITHUB_OUTPUT"
+            echo "Baseline carries no pre-existing DevTools archive for ${VERSION}; building archive."
+          else
+            echo "::error::Partial DevTools asset set in baseline for ${VERSION}: found ${found_count}/2 files."
+            exit 1
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # Publication reads caches and never writes one a pull request could poison.
+          prefix-key: devtools-ui
+          lookup-only: true
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.21.0"
+          package-manager-cache: false
+
+      - name: install native libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libssl-dev cmake clang libclang-dev
+
+      - name: install binaryen and esbuild
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/binaryen.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz \
+            -o "$archive"
+          echo "195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-version_132/bin" >> "$GITHUB_PATH"
+          archive="$RUNNER_TEMP/esbuild.tgz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.27.2.tgz \
+            -o "$archive"
+          echo "4ac0a36a8573ef6b612263661e7c77343a38789485344e1875cf33a498292310  $archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/esbuild"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/esbuild"
+          echo "$RUNNER_TEMP/esbuild/package/bin" >> "$GITHUB_PATH"
+
+      - name: build the interface and its archive
+        id: build
+        if: inputs.dry_run == true || steps.plan.outputs.need_build == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE"
+          out="$RUNNER_TEMP/devtools"
+          metadata="$(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml")"
+          version="$(jq -r '.packages[] | select(.name == "leptoskit_cli") | .version' <<<"$metadata")"
+          target="$(jq -r .target_directory <<<"$metadata")"
+          test "$version" = "$VERSION"
+          cargo build --locked --manifest-path "$root/Cargo.toml" --package leptoskit_cli --bin leptoskit
+          rm -rf "$root/devtools/dist" "$out/ui"
+          (cd "$root/devtools" && "$target/debug/leptoskit" build --platform web --release)
+          mkdir -p "$out"
+          cp -R "$root/devtools/dist" "$out/ui"
+          archive="$out/leptoskit-devtools-$VERSION.tar.gz"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$out/ui" -cf - . | gzip -n -9 >"$archive"
+          sha256sum "$archive" | cut -d' ' -f1 >"$archive.sha256"
+          test -s "$archive"
+          echo "sha256=$(cat "$archive.sha256")" >> "$GITHUB_OUTPUT"
+
+      - name: stage the DevTools archive for acceptance-gated upload
+        if: inputs.dry_run != true && steps.plan.outputs.need_build == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: devtools-ui-archive
+          path: |
+            ${{ runner.temp }}/devtools/leptoskit-devtools-${{ needs.validate.outputs.version }}.tar.gz
+            ${{ runner.temp }}/devtools/leptoskit-devtools-${{ needs.validate.outputs.version }}.tar.gz.sha256
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: build the admin pages' client
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE"
+          target="$(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml" | jq -r .target_directory)"
+          if [ ! -x "$target/debug/leptoskit" ]; then
+            cargo build --locked --manifest-path "$root/Cargo.toml" --package leptoskit_cli --bin leptoskit
+          fi
+          rm -rf "$root/crates/leptoskit_admin_pages/dist" "$RUNNER_TEMP/admin-client"
+          (cd "$root/crates/leptoskit_admin_pages" && "$target/debug/leptoskit" build --platform web --release)
+          mkdir -p "$RUNNER_TEMP/admin-client"
+          cp -R "$root/crates/leptoskit_admin_pages/dist/pkg" "$RUNNER_TEMP/admin-client/pkg"
+          test -s "$RUNNER_TEMP/admin-client/pkg/leptoskit_admin_pages.js"
+          test -s "$RUNNER_TEMP/admin-client/pkg/leptoskit_admin_pages_bg.wasm"
+
+      - name: pass the admin pages' client to the crate jobs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: admin-client
+          path: ${{ runner.temp }}/admin-client
+          if-no-files-found: error
+
+  # Publishes the staged DevTools archive (or verifies the pre-existing one on
+  # recovery) ONLY after both `sdk-acceptance` and `project-acceptance` succeed.
+  # Every downstream binary build, attestation, crate publish, and release flip
+  # depends on this job and both acceptance gates.
+  upload-devtools-ui:
+    name: upload the DevTools interface
+    needs: [validate, sdk-acceptance, project-acceptance, devtools-ui]
+    if: (inputs.adapter_backfill_revision || '') == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Reading and attaching assets to the draft release requires contents: write.
       contents: write
     outputs:
-      sha256: ${{ steps.existing.outputs.sha256 || steps.build.outputs.sha256 }}
+      sha256: ${{ steps.existing.outputs.sha256 || needs.devtools-ui.outputs.sha256 }}
     steps:
       - name: download release baseline
         if: inputs.dry_run != true
@@ -1024,6 +1194,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
           BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+          DEVTOOLS_BUILT: ${{ needs.devtools-ui.outputs.built }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1042,6 +1213,10 @@ jobs:
           ' "$release_file")"
 
           if [ "$found_count" = "0" ]; then
+            if [ "${DEVTOOLS_BUILT:-}" = "false" ]; then
+              echo "::error::DevTools archive was expected from baseline on draft release $RELEASE_TAG, but 0/2 assets were found."
+              exit 1
+            fi
             echo "reuse=false" >> "$GITHUB_OUTPUT"
             echo "No pre-existing DevTools archive found on draft release $RELEASE_TAG."
             exit 0
@@ -1049,6 +1224,11 @@ jobs:
 
           if [ "$found_count" != "2" ]; then
             echo "::error::Partial DevTools asset set on draft release $RELEASE_TAG: found $found_count/2 files."
+            exit 1
+          fi
+
+          if [ "${DEVTOOLS_BUILT:-}" = "true" ]; then
+            echo "::error::DevTools archive or checksum appeared on draft release $RELEASE_TAG after baseline; refusing to reuse or overwrite."
             exit 1
           fi
 
@@ -1106,97 +1286,12 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Reusing verified pre-existing DevTools archive ($actual_tar_sha)."
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: download staged devtools archive
+        if: inputs.dry_run != true && steps.existing.outputs.reuse != 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          ref: ${{ needs.validate.outputs.revision }}
-          persist-credentials: false
-
-      - uses: ./.github/actions/rust
-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          # Publication reads caches and never writes one a pull request could poison.
-          prefix-key: devtools-ui
-          lookup-only: true
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "24.21.0"
-          package-manager-cache: false
-
-      - name: install native libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libssl-dev cmake clang libclang-dev
-
-      - name: install binaryen and esbuild
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/binaryen.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz \
-            -o "$archive"
-          echo "195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572  $archive" | sha256sum --check --strict
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/binaryen-version_132/bin" >> "$GITHUB_PATH"
-          archive="$RUNNER_TEMP/esbuild.tgz"
-          curl --fail --silent --show-error --location --retry 3 \
-            https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.27.2.tgz \
-            -o "$archive"
-          echo "4ac0a36a8573ef6b612263661e7c77343a38789485344e1875cf33a498292310  $archive" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/esbuild"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/esbuild"
-          echo "$RUNNER_TEMP/esbuild/package/bin" >> "$GITHUB_PATH"
-
-      - name: build the interface and its archive
-        id: build
-        if: inputs.dry_run == true || steps.existing.outputs.reuse != 'true'
-        shell: bash
-        env:
-          VERSION: ${{ needs.validate.outputs.version }}
-        run: |
-          set -euo pipefail
-          root="$GITHUB_WORKSPACE"
-          out="$RUNNER_TEMP/devtools"
-          metadata="$(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml")"
-          version="$(jq -r '.packages[] | select(.name == "leptoskit_cli") | .version' <<<"$metadata")"
-          target="$(jq -r .target_directory <<<"$metadata")"
-          test "$version" = "$VERSION"
-          cargo build --locked --manifest-path "$root/Cargo.toml" --package leptoskit_cli --bin leptoskit
-          rm -rf "$root/devtools/dist" "$out/ui"
-          (cd "$root/devtools" && "$target/debug/leptoskit" build --platform web --release)
-          mkdir -p "$out"
-          cp -R "$root/devtools/dist" "$out/ui"
-          archive="$out/leptoskit-devtools-$VERSION.tar.gz"
-          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$out/ui" -cf - . | gzip -n -9 >"$archive"
-          sha256sum "$archive" | cut -d' ' -f1 >"$archive.sha256"
-          test -s "$archive"
-          echo "sha256=$(cat "$archive.sha256")" >> "$GITHUB_OUTPUT"
-
-      - name: build the admin pages' client
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$GITHUB_WORKSPACE"
-          target="$(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml" | jq -r .target_directory)"
-          if [ ! -x "$target/debug/leptoskit" ]; then
-            cargo build --locked --manifest-path "$root/Cargo.toml" --package leptoskit_cli --bin leptoskit
-          fi
-          rm -rf "$root/crates/leptoskit_admin_pages/dist" "$RUNNER_TEMP/admin-client"
-          (cd "$root/crates/leptoskit_admin_pages" && "$target/debug/leptoskit" build --platform web --release)
-          mkdir -p "$RUNNER_TEMP/admin-client"
-          cp -R "$root/crates/leptoskit_admin_pages/dist/pkg" "$RUNNER_TEMP/admin-client/pkg"
-          test -s "$RUNNER_TEMP/admin-client/pkg/leptoskit_admin_pages.js"
-          test -s "$RUNNER_TEMP/admin-client/pkg/leptoskit_admin_pages_bg.wasm"
-
-      - name: pass the admin pages' client to the crate jobs
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: admin-client
-          path: ${{ runner.temp }}/admin-client
-          if-no-files-found: error
+          name: devtools-ui-archive
+          path: ${{ runner.temp }}/devtools
 
       - name: upload the interface to the draft release
         if: inputs.dry_run != true && steps.existing.outputs.reuse != 'true'
@@ -1204,25 +1299,55 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
           BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
+          EXPECTED_SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
         shell: bash
         run: |
           set -euo pipefail
           # shellcheck source=/dev/null
           source "$(dirname "$BASELINE_FILE")/lib.sh"
-          release_file="$RUNNER_TEMP/devtools-upload-release.json"
-          fetch_and_verify_draft_release "$BASELINE_FILE" "$release_file"
           tarball="leptoskit-devtools-${VERSION}.tar.gz"
           sha_file="leptoskit-devtools-${VERSION}.tar.gz.sha256"
+          release_file="$RUNNER_TEMP/devtools-upload-release.json"
+          fetch_and_verify_draft_release "$BASELINE_FILE" "$release_file"
           if jq -e --arg t "$tarball" --arg s "$sha_file" '
             any(.assets[]?; .name == $t or .name == $s)
           ' "$release_file" >/dev/null; then
             echo "::error::DevTools archive or checksum already exists on draft release; refusing to overwrite."
             exit 1
           fi
+          tar_path="$RUNNER_TEMP/devtools/$tarball"
+          sha_path="$RUNNER_TEMP/devtools/$sha_file"
+          if [ ! -s "$tar_path" ] || [ ! -s "$sha_path" ]; then
+            echo "::error::Staged DevTools archive or checksum file is missing or empty."
+            exit 1
+          fi
+          actual_sha="$(sha256_file "$tar_path")"
+          file_sha="$(tr -d ' \t\r\n' < "$sha_path")"
+          if ! [[ "$file_sha" =~ ^[0-9a-f]{64}$ ]] || [ "$file_sha" != "$actual_sha" ]; then
+            echo "::error::Staged DevTools .sha256 contents ('$file_sha') do not match archive sha256 ('$actual_sha')."
+            exit 1
+          fi
+          if [ -n "${EXPECTED_SHA256:-}" ] && [ "$actual_sha" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Staged DevTools archive sha256 ('$actual_sha') does not match devtools-ui output ('$EXPECTED_SHA256')."
+            exit 1
+          fi
           gh release upload "$RELEASE_TAG" \
-            "$RUNNER_TEMP/devtools/leptoskit-devtools-$VERSION.tar.gz" \
-            "$RUNNER_TEMP/devtools/leptoskit-devtools-$VERSION.tar.gz.sha256" \
+            "$tar_path" \
+            "$sha_path" \
             --repo "$GITHUB_REPOSITORY"
+
+      - name: verify dry-run devtools hash
+        if: inputs.dry_run == true
+        env:
+          EXPECTED_SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Missing or malformed devtools-ui sha256 output in dry run: '${EXPECTED_SHA256:-<empty>}'."
+            exit 1
+          fi
+          echo "Dry run verified acceptance gates and staged DevTools archive hash ($EXPECTED_SHA256) with zero writes."
 
   # The binaries users install are built here, one runner per target, and uploaded straight onto
   # the draft release that the release workflow created for the tag. A release that reached the
@@ -1230,7 +1355,7 @@ jobs:
   # later job waits on this one.
   upload-assets:
     name: build ${{ matrix.target }}
-    needs: [validate, devtools-ui]
+    needs: [validate, sdk-acceptance, project-acceptance, upload-devtools-ui]
     if: (inputs.adapter_backfill_revision || '') == ''
     runs-on: ${{ matrix.os }}
     # Five dist-profile (full LTO) binaries built sequentially take ~75-100 minutes on Windows and macOS runners.
@@ -1490,7 +1615,7 @@ jobs:
         # tool and environment lets the upload step reuse them without parallel LTO.
         if: inputs.dry_run == true || steps.recovery.outputs.need_cli == 'true'
         env:
-          LEPTOSKIT_DEVTOOLS_UI_SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
+          LEPTOSKIT_DEVTOOLS_UI_SHA256: ${{ needs.upload-devtools-ui.outputs.sha256 }}
           TARGET: ${{ matrix.target }}
         shell: bash
         run: |
@@ -1525,7 +1650,7 @@ jobs:
         # `leptoskit devtools fetch` can verify what it downloads.
         if: inputs.dry_run == true || steps.recovery.outputs.need_cli == 'true'
         env:
-          LEPTOSKIT_DEVTOOLS_UI_SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
+          LEPTOSKIT_DEVTOOLS_UI_SHA256: ${{ needs.upload-devtools-ui.outputs.sha256 }}
         uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
         with:
           # Both binaries of the CLI crate, the canonical name and its `lk` alias, go into the one
@@ -1699,7 +1824,13 @@ jobs:
   # nothing to attest.
   attest-assets:
     name: attest release assets
-    needs: [validate, devtools-ui, upload-assets]
+    needs: [
+      validate,
+      sdk-acceptance,
+      project-acceptance,
+      upload-devtools-ui,
+      upload-assets,
+    ]
     if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1725,7 +1856,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
-          DEVTOOLS_SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
+          DEVTOOLS_SHA256: ${{ needs.upload-devtools-ui.outputs.sha256 }}
           BASELINE_FILE: ${{ runner.temp }}/release-baseline/baseline.json
         shell: bash
         run: |
@@ -1870,7 +2001,7 @@ jobs:
   # credentials or the publisher environment. Both jobs use the validated SHA.
   validate-crates:
     name: validate packaged crates and consumers
-    needs: [validate, devtools-ui]
+    needs: [validate, sdk-acceptance, project-acceptance, upload-devtools-ui]
     if: (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -1897,7 +2028,7 @@ jobs:
         # checkout dirty: every crate published from it is the tagged tree plus
         # this one hash.
         env:
-          SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
+          SHA256: ${{ needs.upload-devtools-ui.outputs.sha256 }}
         run: |
           set -euo pipefail
           test -n "$SHA256"
@@ -1974,7 +2105,14 @@ jobs:
   # tested archive hashes before this job requests a registry credential.
   publish-crates:
     name: publish crates
-    needs: [validate, attest-assets, devtools-ui, validate-crates]
+    needs: [
+      validate,
+      sdk-acceptance,
+      project-acceptance,
+      attest-assets,
+      upload-devtools-ui,
+      validate-crates,
+    ]
     if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -1992,7 +2130,7 @@ jobs:
 
       - name: restore the validated interface hash
         env:
-          SHA256: ${{ needs.devtools-ui.outputs.sha256 }}
+          SHA256: ${{ needs.upload-devtools-ui.outputs.sha256 }}
         run: |
           set -euo pipefail
           test -n "$SHA256"
@@ -2167,7 +2305,15 @@ jobs:
   # promote it over the newer site.
   finalize-release:
     name: publish the github release
-    needs: [validate, upload-assets, attest-assets, publish-crates]
+    needs: [
+      validate,
+      sdk-acceptance,
+      project-acceptance,
+      upload-devtools-ui,
+      upload-assets,
+      attest-assets,
+      publish-crates,
+    ]
     if: inputs.dry_run != true && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
