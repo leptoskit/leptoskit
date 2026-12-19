@@ -209,6 +209,9 @@ impl Live {
 			return;
 		}
 
+		// Subscribe before the hub exposes the connection or the client sees
+		// Welcome. A drain at either point would be lost to a later subscriber.
+		let mut drained = self.inner.shared.drain.subscribe();
 		let (events, batches) = mailbox::channel();
 		let (acts, finished) = mpsc::channel(MAX_ACTIONS);
 		self.hub().connect(number, events);
@@ -261,8 +264,6 @@ impl Live {
 				outdated_client: false,
 			})
 			.await;
-
-		let mut drained = self.inner.shared.drain.subscribe();
 
 		if session.run(&mut frames, &mut drained).await && session.interrupt_streams().await {
 			let after_ms = 250 + u64::from(number).wrapping_mul(7919) % 2_000;
