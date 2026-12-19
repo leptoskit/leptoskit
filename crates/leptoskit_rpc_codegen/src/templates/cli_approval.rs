@@ -26,9 +26,11 @@ fn valid_id(id: &str) -> bool {
 
 pub fn header(id: String) -> Result<HeaderValue, Failure> {
 	let invalid = || Failure::input("Expected --approval to be 32 lowercase hexadecimal digits");
+
 	if !valid_id(&id) {
 		return Err(invalid());
 	}
+
 	let mut value = HeaderValue::from_str(&id).map_err(|_| invalid())?;
 	value.set_sensitive(true);
 	Ok(value)
@@ -59,6 +61,7 @@ pub fn run<T: serde::Serialize>(
 		expires_in,
 	} = challenge;
 	let path = format!("{PREFIX}/-/approvals/{approval_id}");
+
 	if code != "approval_required"
 		|| !valid_id(&approval_id)
 		|| approval_path != path
@@ -71,6 +74,7 @@ pub fn run<T: serde::Serialize>(
 		.origin();
 	let review_url = format!("{}{path}", origin.ascii_serialization());
 	let message = "Review in a signed-in browser. Only after approval, repeat the same command with the same arguments, credentials and any idempotency key.";
+
 	if machine {
 		eprintln!(
 			"{}",
@@ -84,5 +88,6 @@ pub fn run<T: serde::Serialize>(
 			"Approval required (expires in {expires_in} seconds): {review_url}\n{message}\nAdd --approval {approval_id}"
 		);
 	}
+
 	std::process::exit(7)
 }

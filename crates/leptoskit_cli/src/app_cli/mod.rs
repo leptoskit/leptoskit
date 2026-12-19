@@ -21,8 +21,10 @@ use clap::Subcommand;
 use leptoskit_config::CONFIG_FILE;
 use leptoskit_config::CliConfig;
 use leptoskit_config::LeptoskitConfig;
+use leptoskit_config::cli::Provider;
 use leptoskit_config::cli::TARGETS;
 use leptoskit_rpc_codegen::ApiSpec;
+use leptoskit_rpc_codegen::CliUpdates;
 use leptoskit_rpc_codegen::GenerateOptions;
 use leptoskit_rpc_codegen::Generated;
 use leptoskit_rpc_codegen::TargetLanguage;
@@ -92,26 +94,35 @@ fn enable(root: &Path, dry_run: bool, workflow: bool) -> Result<()> {
 	let path = root.join(CONFIG_FILE);
 	let raw = fs::read_to_string(&path)?;
 	let mut doc = raw.parse::<toml_edit::DocumentMut>()?;
+
 	if !doc.contains_key("cli") {
 		doc.insert("cli", toml_edit::Item::Table(toml_edit::Table::new()));
 	}
+
 	let enabled = &mut doc["cli"]["enabled"];
+
 	if enabled.as_bool() != Some(true) {
 		let mut value = toml_edit::Value::from(true);
+
 		if let Some(old) = enabled.as_value() {
 			*value.decor_mut() = old.decor().clone();
 		}
 		*enabled = toml_edit::Item::Value(value);
 	}
+
 	let rendered = doc.to_string();
 	LeptoskitConfig::from_toml(&rendered, root)?;
+
 	if dry_run {
 		print!("{rendered}");
+
 		if workflow {
 			print!("{}", workflow_template());
 		}
+
 		return Ok(());
 	}
+
 	if workflow {
 		let github = directory(root, ".github")?;
 		let workflows = directory(&github, "workflows")?;
@@ -120,9 +131,11 @@ fn enable(root: &Path, dry_run: bool, workflow: bool) -> Result<()> {
 			workflow_template().as_bytes(),
 		)?;
 	}
+
 	if raw != rendered {
 		fs::write(&path, rendered)?;
 	}
+
 	println!(
 		"App CLI enabled. Annotate scoped RPCs with #[api(agent, ...)], then run lk cli generate."
 	);
@@ -131,9 +144,11 @@ fn enable(root: &Path, dry_run: bool, workflow: bool) -> Result<()> {
 
 fn directory(parent: &Path, name: &str) -> Result<PathBuf> {
 	let path = parent.join(name);
+
 	if !path.try_exists()? {
 		fs::create_dir(&path)?;
 	}
+
 	ensure!(
 		path.symlink_metadata()?.is_dir(),
 		"expected a directory, not a link or file at {}",
@@ -144,6 +159,7 @@ fn directory(parent: &Path, name: &str) -> Result<PathBuf> {
 
 fn write_once(path: &Path, bytes: &[u8]) -> Result<()> {
 	use std::io::Write;
+
 	if path.try_exists()? {
 		ensure!(
 			path.symlink_metadata()?.is_file() && fs::read(path)? == bytes,
@@ -153,6 +169,7 @@ fn write_once(path: &Path, bytes: &[u8]) -> Result<()> {
 	} else {
 		fs::File::create_new(path)?.write_all(bytes)?;
 	}
+
 	Ok(())
 }
 
@@ -182,12 +199,14 @@ fn approved_spec(config: &LeptoskitConfig, spec: &ApiSpec) -> Result<ApiSpec> {
 		|f| eligible.contains(f.name.as_str()) && (allowed.is_empty() || allowed.contains(&f.name)),
 		|_| false,
 	);
+
 	for name in allowed {
 		ensure!(
 			selected.functions.iter().any(|f| &f.name == name),
 			"cli.operations entry `{name}` must name a public, non-excluded RPC opted into the CLI"
 		);
 	}
+
 	ensure!(
 		!selected.functions.is_empty(),
 		"no eligible CLI operations. Annotate a public RPC with #[api(agent, scope = \"...\")]"
@@ -202,9 +221,11 @@ fn generate(config: &LeptoskitConfig, spec: &ApiSpec, url: Option<String>) -> Re
 		.or_else(|| config.cli.server_url.clone())
 		.or_else(|| config.rpc.servers.first().cloned())
 		.or_else(|| spec.servers.first().cloned());
+
 	if let Some(origin) = &server_url {
 		CliConfig::validate_server(origin)?;
 	}
+
 	let options = GenerateOptions {
 		language: TargetLanguage::Cli,
 		out_dir: PathBuf::new(),
@@ -226,7 +247,29 @@ fn generate(config: &LeptoskitConfig, spec: &ApiSpec, url: Option<String>) -> Re
 			.collect::<Vec<_>>()
 			.join("\n")
 	);
-	Ok(spec.generate_app_cli(&options)?)
+
+	let updates = if let Some(key) = config.cli.publish.public_key.as_deref() {
+		ensure!(
+			key.len() == 64
+				&& key
+					.bytes()
+					.all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+			"cli.publish.public_key must be 64 lowercase hex characters"
+		);
+		Some(CliUpdates {
+			app: &config.app.name,
+			public_key: key,
+			default_manifest: options
+				.server_url
+				.as_deref()
+				.filter(|_| config.cli.publish.provider == Provider::Cloud)
+				.map(|origin| format!("{}/assets/cli/manifest.json", origin.trim_end_matches('/'))),
+		})
+	} else {
+		None
+	};
+
+	Ok(spec.generate_app_cli_with_updates(&options, updates)?)
 }
 
 fn name(config: &LeptoskitConfig) -> &str {
@@ -237,14 +280,17 @@ fn targets(config: &CliConfig, mut requested: Vec<String>, publish: bool) -> Res
 	if requested.is_empty() && publish {
 		requested.clone_from(&config.publish.targets);
 	}
+
 	if requested.is_empty() {
 		let target = match config.target.as_deref() {
 			Some(target) => target,
 			None => crate::wasm::host_target_triple()
 				.context("cannot determine rustc host, pass --target <triple>")?,
 		};
+
 		requested.push(target.to_owned());
 	}
+
 	for (i, target) in requested.iter().enumerate() {
 		ensure!(
 			TARGETS.contains(&target.as_str()),
@@ -256,6 +302,7 @@ fn targets(config: &CliConfig, mut requested: Vec<String>, publish: bool) -> Res
 			"duplicate target `{target}`"
 		);
 	}
+
 	requested.sort();
 	Ok(requested)
 }
@@ -269,9 +316,11 @@ pub fn run(command: AppCliCommand) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
 	let root = Utf8PathBuf::from_path_buf(root)
 		.map_err(|_| anyhow::anyhow!("project path is not UTF-8"))?;
+
 	if !matches!(command, AppCliCommand::Enable { .. }) {
 		ensure!(config.cli.enabled, "run lk cli enable first");
 	}
+
 	let (input, requested, publish) = match command {
 		AppCliCommand::Enable { dry_run, workflow } => {
 			return enable(root.as_std_path(), dry_run, workflow);
@@ -286,11 +335,16 @@ pub fn run(command: AppCliCommand) -> Result<()> {
 			target,
 			artifacts,
 			dry_run,
-		} => (input, target, Some((artifacts, dry_run))),
+		} => {
+			let signer = publish::Signer::load(&config, dry_run)?;
+			(input, target, Some((artifacts, signer)))
+		}
 	};
+
 	let targets = targets(&config.cli, requested, publish.is_some())?;
 	let spec = rpc::acquire_spec(&config, &root, input.from.as_deref())?;
 	let generated = generate(&config, &spec, input.server_url)?;
+
 	let dir = workspace(root.as_std_path())?;
 	let lock = fs::OpenOptions::new()
 		.read(true)
@@ -299,16 +353,10 @@ pub fn run(command: AppCliCommand) -> Result<()> {
 	lock.try_lock()
 		.context("another CLI build is using this project")?;
 	let project = build::Project::new(name(&config), &generated, &dir)?;
-	if let Some((artifacts, dry_run)) = publish {
+
+	if let Some((artifacts, signer)) = publish {
 		let artifacts = artifacts.map(|path| root.as_std_path().join(path));
-		publish::run(
-			&config,
-			&dir,
-			&project,
-			&targets,
-			artifacts.as_deref(),
-			dry_run,
-		)
+		publish::run(signer, &dir, &project, &targets, artifacts.as_deref())
 	} else {
 		project.compile(&targets[0])?;
 		Ok(())

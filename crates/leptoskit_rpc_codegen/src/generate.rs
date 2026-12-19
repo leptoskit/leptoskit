@@ -309,6 +309,16 @@ impl GenerateOptions {
 	}
 }
 
+/// Trust settings embedded only in a standalone app CLI.
+pub struct CliUpdates<'a> {
+	/// App identity in the signed release, independent of the binary name.
+	pub app: &'a str,
+	/// Trusted Ed25519 key in lowercase hex.
+	pub public_key: &'a str,
+	/// Public manifest URL used when the user supplies no override.
+	pub default_manifest: Option<String>,
+}
+
 impl ApiSpec {
 	/// Reports every schema detail `options.language` cannot represent.
 	///
@@ -330,7 +340,30 @@ impl ApiSpec {
 	///
 	/// Returns the shared operation validation error for unsafe or ambiguous commands.
 	pub fn generate_app_cli(&self, options: &GenerateOptions) -> Result<Generated, CodegenError> {
+		self.generate_app_cli_with_updates(options, None)
+	}
+
+	/// Generate an app CLI with optional signed archive downloads.
+	///
+	/// # Errors
+	///
+	/// Rejects invalid app operations and collisions with the enabled update command.
+	pub fn generate_app_cli_with_updates(
+		&self,
+		options: &GenerateOptions,
+		updates: Option<CliUpdates<'_>>,
+	) -> Result<Generated, CodegenError> {
 		let selected = self.app_cli_operations()?;
+		if updates.is_some()
+			&& let Some(op) = selected
+				.iter()
+				.find(|op| op.agent.group.as_deref().unwrap_or(&op.agent.verb) == "update")
+		{
+			return Err(CodegenError::AppCli {
+				operation: op.function.name.clone(),
+				reason: "`update` is reserved for signed CLI downloads".into(),
+			});
+		}
 		let ids: std::collections::BTreeSet<_> =
 			selected.iter().map(|op| &op.function.name).collect();
 		let spec = self
@@ -340,6 +373,7 @@ impl ApiSpec {
 		options.language = TargetLanguage::Cli;
 		let mut context = Context::new(&spec, &options);
 		context.app_cli = true;
+		context.updates = updates;
 		// Never bind app credentials to the SDK's example origin. Without a
 		// configured origin, authenticated commands require --server-url.
 		context.server_url.get_or_insert_default();
@@ -409,6 +443,7 @@ pub(crate) struct Context<'a> {
 	pub version: String,
 	/// The standalone app CLI uses the configured binary name and command groups.
 	pub app_cli: bool,
+	pub updates: Option<CliUpdates<'a>>,
 	/// The default server origin, when one is configured.
 	pub server_url: Option<String>,
 	/// Functions whose encodings generated clients can speak.
@@ -444,6 +479,7 @@ impl<'a> Context<'a> {
 			options,
 			version,
 			app_cli: false,
+			updates: None,
 			server_url,
 			functions,
 			skipped,

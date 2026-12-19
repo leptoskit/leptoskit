@@ -101,7 +101,9 @@ monochange snapshot --list
 monochange snapshot --package notes --save
 ```
 
-Commit `.monochange/cli-snapshots/notebook.json` as the baseline. Rebuild after changing the RPCs and review the command and flag differences before refreshing that baseline. Use the full snapshot for comparisons. The index view lists paths only.
+Commit the full snapshot in `.monochange/cli-snapshots/notebook.json` as the baseline. The index view lists paths only. After changing the RPCs, rebuild `notebook` and run `monochange change classify --base origin/main --head HEAD` to review command and flag changes before refreshing the baseline. Replace `origin/main` with the branch your pull request targets.
+
+For pull request reports, run MonoChange's [change-classification action](https://github.com/monochange/actions/tree/main/change-classification) with full Git history, the pull request's base branch and the rebuilt `notebook` on your path. Read-only workflows show the report in the job summary. Grant permission to post comments only to trusted workflows.
 
 ### Choose targets and publish a version
 
@@ -144,39 +146,43 @@ Run `lk cli enable --workflow` to install a manually triggered GitHub Actions wo
 
 ### Download and verify a release
 
-For example, to install the x64 Linux build from GitHub Releases, use a fresh directory and substitute your repository. Get the hex public key independently from the publisher and set `APP_CLI_PUBLIC_KEY` to that value. This example uses the GitHub CLI and Python 3 with the `cryptography` package. You can also copy the manifest and matching archive from the local release directory and start at the Python step.
+To install `notebook` on x64 Linux, get the publisher's Ed25519 public key through a trusted channel and set `APP_CLI_PUBLIC_KEY` to its 64 lowercase hex digits. Never take the key from the download itself. Replace `example/notes` with your repository and run this block in Bash with `gh`, `jq`, `xxd`, OpenSSL 3, `sha256sum` and GNU tar installed.
 
 ```bash
-gh release download notebook-v1.2.3 --repo example/notes \
-  --pattern manifest.json --pattern notebook-v1.2.3-x86_64-unknown-linux-gnu.tar.gz
-python3 - <<'PY'
-import hashlib, io, json, os, pathlib, tarfile
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+(
+  set -euo pipefail
+  [[ $APP_CLI_PUBLIC_KEY =~ ^[0-9a-f]{64}$ ]]
+  target=x86_64-unknown-linux-gnu
+  archive="notebook-v1.2.3-$target.tar.gz"
+  mkdir -m 700 notebook-v1.2.3
+  cd ./notebook-v1.2.3
+  gh release download notebook-v1.2.3 --repo example/notes \
+    --pattern manifest.json --pattern "$archive"
 
-release = json.loads(pathlib.Path("manifest.json").read_bytes())
-manifest = release["manifest"]
-key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(os.environ["APP_CLI_PUBLIC_KEY"]))
-payload = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False).encode()
-key.verify(bytes.fromhex(release["signature"]), b"leptoskit-cli-release-v1\0" + payload)
-if (manifest["schema_version"], manifest["app"], manifest["name"], manifest["version"]) != (1, "notes", "notebook", "1.2.3"):
-    raise SystemExit("Unexpected release")
-target = "x86_64-unknown-linux-gnu"
-item = next(a for a in manifest["artifacts"] if a["target"] == target)
-archive = pathlib.Path(f"notebook-v1.2.3-{target}.tar.gz")
-data = archive.read_bytes()
-if len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
-    raise SystemExit("Archive verification failed")
-with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-    member = tar.getmember("notebook")
-    if not member.isfile():
-        raise SystemExit("Expected a regular executable")
-    with open("notebook", "xb") as binary:
-        binary.write(tar.extractfile(member).read())
-os.chmod("notebook", 0o755)
-PY
+  printf '302a300506032b6570032100%s' "$APP_CLI_PUBLIC_KEY" | xxd -r -p > key.der
+  printf 'leptoskit-cli-release-v1\0' > message
+  jq -cj -es --arg key "$APP_CLI_PUBLIC_KEY" '
+    select(length == 1) | .[0] | select(.public_key == $key) | .manifest
+    | select(.schema_version == 1 and .app == "notes" and
+             .name == "notebook" and .version == "1.2.3")' manifest.json >> message
+  jq -er '.signature | select(test("^[0-9a-f]{128}$"))' manifest.json | xxd -r -p > signature
+  openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey key.der -in message -sigfile signature
+
+  digest=$(sha256sum "$archive")
+  jq -e --arg target "$target" --arg file "$archive" \
+    --argjson size "$(stat -c %s "$archive")" --arg hash "${digest%% *}" '
+    .manifest.artifacts | map(select(.target == $target)) ==
+      [{target: $target, file: $file, executable: "notebook", size: $size, sha256: $hash}]
+  ' manifest.json > /dev/null
+  tar -xOzf "$archive" -- notebook > notebook
+  test -s notebook
+  chmod 755 notebook
+)
 ```
 
-After verification succeeds, run `./notebook --help`. On ARM64 Linux or macOS, substitute the matching target triple in both the download and verification commands. Windows archives contain `notebook.exe`.
+The block stops if the destination already exists or any check fails. After it succeeds, run `./notebook-v1.2.3/notebook --help`. For ARM64 Linux, change `target` to `aarch64-unknown-linux-gnu`. To verify a local release, replace the `gh` command with a copy of `manifest.json` and the matching archive into the new directory.
+
+The signature covers `leptoskit-cli-release-v1`, a zero byte and the compact manifest. Keep the publisher's field order and use `jq -cj` to avoid adding a trailing newline.
 
 ## Schema fidelity and `--strict`
 

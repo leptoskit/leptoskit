@@ -79,6 +79,7 @@ impl ApiSpec {
 	pub fn app_cli_operations(&self) -> Result<Vec<AppCliOperation<'_>>, CodegenError> {
 		let mut names = BTreeMap::new();
 		let mut routes = BTreeMap::new();
+
 		for function in &self.functions {
 			*names.entry(&function.name).or_insert(0usize) += 1;
 			*routes
@@ -90,6 +91,7 @@ impl ApiSpec {
 		let mut commands = BTreeMap::new();
 		let mut groups = BTreeSet::new();
 		let mut roots = BTreeSet::new();
+
 		for function in &self.functions {
 			let Some(agent) = function.agent.as_ref().filter(|agent| agent.cli) else {
 				continue;
@@ -98,9 +100,11 @@ impl ApiSpec {
 				operation: function.name.clone(),
 				reason: reason.to_owned(),
 			};
+
 			if function.internal || function.docs.trim().is_empty() {
 				return Err(error("expected a documented public operation"));
 			}
+
 			if agent
 				.confirm
 				.as_ref()
@@ -125,6 +129,7 @@ impl ApiSpec {
 					"expected a matching JSON POST query, mutation or action",
 				));
 			}
+
 			if function.scopes.is_empty()
 				|| function.scopes.iter().any(|scope| {
 					scope.is_empty()
@@ -134,10 +139,13 @@ impl ApiSpec {
 				}) {
 				return Err(error("expected explicit, valid OAuth scopes"));
 			}
+
 			if names[&function.name] != 1 || routes[&(&function.method, &function.path)] != 1 {
 				return Err(error("duplicate RPC name or route"));
 			}
+
 			let mut arguments = BTreeSet::new();
+
 			if function
 				.params
 				.iter()
@@ -147,12 +155,15 @@ impl ApiSpec {
 			}
 			let group = agent.group.as_deref();
 			let verb = agent.verb.as_str();
+
 			if !command_word(verb) || group.is_some_and(|g| !command_word(g)) {
 				return Err(error(
 					"expected lowercase kebab-case command names other than help",
 				));
 			}
+
 			let root = group.unwrap_or(verb);
+
 			if matches!(root, "snapshot" | "discover" | "describe" | "completions") {
 				return Err(error(&format!(
 					"`{root}` is reserved for an offline app command"
@@ -165,14 +176,18 @@ impl ApiSpec {
 				roots.insert(verb);
 				groups.contains(verb)
 			};
+
 			if conflict {
 				return Err(error("a root command and a group have the same name"));
 			}
+
 			if let Some(first) = commands.insert((group, verb), &function.name) {
 				return Err(error(&format!("duplicate command with `{first}`")));
 			}
+
 			selected.push(AppCliOperation { function, agent });
 		}
+
 		Ok(selected)
 	}
 }

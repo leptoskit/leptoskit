@@ -102,6 +102,10 @@ fn valid_origin(raw: &str, allow_local: bool) -> bool {
 		&& url.path() == "/"
 }
 
+fn invalid(reason: &str) -> ConfigError {
+	ConfigError::InvalidCli(reason.into())
+}
+
 impl CliConfig {
 	pub(crate) fn is_default(&self) -> bool {
 		self == &Self::default()
@@ -114,13 +118,14 @@ impl CliConfig {
 					.into(),
 			));
 		}
+
 		Ok(())
 	}
 
 	pub(crate) fn validate(&self, app: &str) -> Result<(), ConfigError> {
-		let invalid = |reason: &str| ConfigError::InvalidCli(reason.into());
 		if self.enabled || self.name.is_some() {
 			let name = self.name.as_deref().unwrap_or(app);
+
 			if !name.starts_with(|c: char| c.is_ascii_alphabetic())
 				|| !name
 					.bytes()
@@ -131,9 +136,11 @@ impl CliConfig {
 				));
 			}
 		}
+
 		if let Some(url) = &self.server_url {
 			Self::validate_server(url)?;
 		}
+
 		for target in self.target.iter().chain(&self.publish.targets) {
 			if !TARGETS.contains(&target.as_str()) {
 				return Err(ConfigError::InvalidCli(format!(
@@ -142,6 +149,7 @@ impl CliConfig {
 				)));
 			}
 		}
+
 		for list in [&self.operations, &self.publish.targets] {
 			if list
 				.iter()
@@ -153,58 +161,73 @@ impl CliConfig {
 				));
 			}
 		}
+
 		match self.publish.provider {
-			Provider::Local => {}
-			Provider::Cloud => {
-				if !self.enabled {
-					return Err(invalid("Cloud CLI downloads require cli.enabled = true"));
-				}
-				if !self.publish.public_key.as_deref().is_some_and(|key| {
-					key.len() == 64
-						&& key
-							.bytes()
-							.all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-				}) {
-					return Err(invalid(
-						"Cloud CLI downloads require publish.public_key (64 lowercase hex characters)",
-					));
-				}
-			}
-			Provider::Github => {
-				let segment = |s: &str| {
-					!s.is_empty()
-						&& !s.starts_with(['.', '-'])
-						&& s.bytes()
-							.all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
-				};
-				if !self
-					.publish
-					.repository
-					.as_deref()
-					.and_then(|s| s.split_once('/'))
-					.is_some_and(|(owner, repo)| segment(owner) && segment(repo))
-				{
-					return Err(invalid(
-						"publish.repository must be owner/repository for GitHub releases",
-					));
-				}
-			}
-			Provider::S3 => {
-				let bucket = self
-					.publish
-					.s3
-					.as_ref()
-					.ok_or_else(|| invalid("configure [cli.publish.s3] for S3 releases"))?;
-				if !valid_origin(&bucket.endpoint, false)
-					|| bucket.bucket.is_empty()
-					|| bucket.region.is_empty()
-				{
-					return Err(invalid(
-						"publish.s3 needs an HTTPS origin, bucket and region",
-					));
-				}
-			}
+			Provider::Local => Ok(()),
+			Provider::Cloud => self.validate_cloud(),
+			Provider::Github => self.validate_github(),
+			Provider::S3 => self.validate_s3(),
 		}
+	}
+
+	fn validate_cloud(&self) -> Result<(), ConfigError> {
+		if !self.enabled {
+			return Err(invalid("Cloud CLI downloads require cli.enabled = true"));
+		}
+
+		if !self.publish.public_key.as_deref().is_some_and(|key| {
+			key.len() == 64
+				&& key
+					.bytes()
+					.all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+		}) {
+			return Err(invalid(
+				"Cloud CLI downloads require publish.public_key (64 lowercase hex characters)",
+			));
+		}
+
+		Ok(())
+	}
+
+	fn validate_github(&self) -> Result<(), ConfigError> {
+		let segment = |s: &str| {
+			!s.is_empty()
+				&& !s.starts_with(['.', '-'])
+				&& s.bytes()
+					.all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+		};
+
+		if !self
+			.publish
+			.repository
+			.as_deref()
+			.and_then(|s| s.split_once('/'))
+			.is_some_and(|(owner, repo)| segment(owner) && segment(repo))
+		{
+			return Err(invalid(
+				"publish.repository must be owner/repository for GitHub releases",
+			));
+		}
+
+		Ok(())
+	}
+
+	fn validate_s3(&self) -> Result<(), ConfigError> {
+		let bucket = self
+			.publish
+			.s3
+			.as_ref()
+			.ok_or_else(|| invalid("configure [cli.publish.s3] for S3 releases"))?;
+
+		if !valid_origin(&bucket.endpoint, false)
+			|| bucket.bucket.is_empty()
+			|| bucket.region.is_empty()
+		{
+			return Err(invalid(
+				"publish.s3 needs an HTTPS origin, bucket and region",
+			));
+		}
+
 		Ok(())
 	}
 }
@@ -230,6 +253,7 @@ mod tests {
 		assert!(cli.validate("notes").is_err());
 		cli.enabled = true;
 		cli.validate("notes").unwrap();
+
 		for invalid in ["ab".repeat(31), "xx".repeat(32), "AB".repeat(32)] {
 			cli.publish.public_key = Some(invalid);
 			assert!(cli.validate("notes").is_err());

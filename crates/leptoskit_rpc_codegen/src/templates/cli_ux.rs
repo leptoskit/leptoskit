@@ -43,6 +43,7 @@ impl Failure {
 			} else {
 				&self.message
 			};
+
 			eprintln!(
 				"{}",
 				json!({"ok": false, "error": {"code": self.code, "message": message}})
@@ -50,6 +51,7 @@ impl Failure {
 		} else {
 			eprintln!("error: {}", self.message);
 		}
+
 		std::process::exit(self.exit)
 	}
 }
@@ -84,10 +86,12 @@ impl From<api::Error> for Failure {
 pub fn finish(result: Result<String, Failure>, machine: bool) {
 	match result {
 		Ok(output) if output.is_empty() => {}
+
 		Ok(output) if machine => {
 			let result = serde_json::from_str::<Value>(&output).unwrap_or(Value::String(output));
 			println!("{}", json!({"ok": true, "result": result}));
 		}
+
 		Ok(output) => println!("{output}"),
 		Err(error) => error.report(machine),
 	}
@@ -95,6 +99,7 @@ pub fn finish(result: Result<String, Failure>, machine: bool) {
 
 pub fn discovery(document: &str, path: Option<&[String]>) -> Result<String, Failure> {
 	let mut data: Value = serde_json::from_str(document).map_err(|_| Failure::remote())?;
+
 	if let Some(path) = path {
 		let operations = data["operations"].as_array().ok_or_else(Failure::remote)?;
 		let requested = json!(path);
@@ -111,6 +116,7 @@ pub fn discovery(document: &str, path: Option<&[String]>) -> Result<String, Fail
 		data.as_object_mut().unwrap().remove("operations");
 		data["operation"] = selected;
 	}
+
 	Ok(data.to_string())
 }
 
@@ -144,10 +150,12 @@ impl Input {
 		} else if let Some(path) = source.strip_prefix('@') {
 			let file =
 				std::fs::File::open(path).map_err(|_| Failure::input("Cannot open input file"))?;
+
 			serde_json::from_reader(std::io::BufReader::new(file))
 		} else {
 			return Err(invalid());
 		};
+
 		object.map(Self).map_err(|_| invalid())
 	}
 
@@ -159,6 +167,7 @@ impl Input {
 		if let Some(value) = flag {
 			return Ok(Some(value.0));
 		}
+
 		self.0
 			.remove(key)
 			.map(|value| {

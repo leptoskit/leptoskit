@@ -106,13 +106,17 @@ fn directory() -> Result<PathBuf, String> {
 			}
 		})
 		.ok_or("can't tell where to keep the sign-in: set XDG_CONFIG_HOME or HOME")?;
+
 	if !base.is_absolute() {
 		return Err("use an absolute config directory".to_owned());
 	}
+
 	let dir = base.join(APP);
+
 	if dir.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
 		return Err("config directory must not be a symlink".to_owned());
 	}
+
 	Ok(dir)
 }
 
@@ -120,6 +124,7 @@ fn directory() -> Result<PathBuf, String> {
 fn origin(value: &str) -> Result<String, String> {
 	let url = Url::parse(value).map_err(|_| "invalid server origin")?;
 	let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+
 	if !(url.scheme() == "https" || (local && url.scheme() == "http"))
 		|| url.host_str().is_none()
 		|| !url.username().is_empty()
@@ -145,6 +150,7 @@ fn bearer(token: &str) -> Result<HeaderValue, String> {
 	if token.is_empty() || token.bytes().any(|c| !c.is_ascii_graphic()) {
 		return Err("invalid bearer token".to_owned());
 	}
+
 	let mut value =
 		HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| "invalid bearer token")?;
 	value.set_sensitive(true);
@@ -159,6 +165,7 @@ fn check_grant(granted: Option<&str>, requested: &str) -> Result<(), String> {
 	}) {
 		return Err("server returned an unrequested scope".to_owned());
 	}
+
 	Ok(())
 }
 
@@ -185,6 +192,7 @@ impl Profile {
 
 	fn endpoint(&self, value: &str) -> Result<(), String> {
 		let url = Url::parse(value).map_err(|_| "invalid sign-in endpoint")?;
+
 		if url.origin().ascii_serialization() != self.server
 			|| !url.username().is_empty()
 			|| url.password().is_some()
@@ -206,11 +214,13 @@ impl Profile {
 			.map_or(Ok(crate::api::DEFAULT_SERVER_URL), |s| {
 				s.to_str().ok_or("invalid token origin")
 			})?;
+
 		if origin(expected)? != self.server {
 			return Err(format!(
 				"refusing to forward {TOKEN_ENV} to this server; check {key}"
 			));
 		}
+
 		bearer(raw.to_str().ok_or("invalid bearer token")?).map(Some)
 	}
 
@@ -220,33 +230,41 @@ impl Profile {
 		} else {
 			format!("credentials.{}.json", self.name)
 		};
+
 		Ok(directory()?.join(filename))
 	}
 
 	fn load(&self) -> Result<Option<Credentials>, String> {
 		let path = self.path()?;
+
 		let meta = match path.symlink_metadata() {
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
 			other => other.map_err(|_| "cannot inspect credentials")?,
 		};
+
 		if !meta.is_file() {
 			return Err("credentials must be a regular file".to_owned());
 		}
+
 		#[cfg(unix)]
 		{
 			use std::os::unix::fs::PermissionsExt;
+
 			if meta.permissions().mode() & 0o077 != 0 {
 				return Err(format!("restrict {} to mode 600", path.display()));
 			}
 		}
+
 		let bytes = std::fs::read(&path).map_err(|_| "cannot read credentials")?;
 		let saved: Credentials = serde_json::from_slice(&bytes)
 			.map_err(|_| format!("damaged credentials at {}", path.display()))?;
+
 		if origin(&saved.server_url)? != self.server {
 			return Err(
 				"this profile belongs to another server; use a different --profile".to_owned(),
 			);
 		}
+
 		Ok(Some(saved))
 	}
 
@@ -266,6 +284,7 @@ impl Profile {
 			.write(true)
 			.open(self.path()?.with_extension("lock"))
 			.map_err(|_| "cannot open profile lock")?;
+
 		for _ in 0..100 {
 			match lock.try_lock() {
 				Ok(()) => return Ok(lock),
@@ -275,6 +294,7 @@ impl Profile {
 				Err(_) => return Err("cannot lock this profile".to_owned()),
 			}
 		}
+
 		Err("another command is updating this profile; retry shortly".to_owned())
 	}
 
@@ -289,6 +309,7 @@ impl Profile {
 			options.mode(0o600);
 		}
 		let bytes = serde_json::to_vec(saved).map_err(|_| "cannot encode credentials")?;
+
 		let mut file = options
 			.open(&staged)
 			.map_err(|_| "cannot stage credentials")?;
@@ -313,6 +334,7 @@ impl Profile {
 				"device login requires approval; for automation set {TOKEN_ENV} and run the command directly"
 			));
 		}
+
 		let _lock = self.lock().await?;
 		let saved = self.load()?;
 		let previous = saved
@@ -320,17 +342,21 @@ impl Profile {
 			.and_then(|old| old.scope.as_deref())
 			.unwrap_or_default();
 		let mut scopes: Vec<&str> = previous.split_whitespace().collect();
+
 		if requested.is_empty() && scopes.is_empty() {
 			scopes.extend(DEFAULT_SCOPES.split_whitespace());
 		}
+
 		for scope in &requested {
 			if scope != "openid" && !SCOPES.split_whitespace().any(|s| s == scope) {
 				return Err(format!("unknown scope; choose from {SCOPES} or openid"));
 			}
+
 			if !scopes.contains(&scope.as_str()) {
 				scopes.push(scope);
 			}
 		}
+
 		let scope = scopes.join(" ");
 		let http = http()?;
 		let discovery = discover(&http, &self.server).await?;
@@ -340,9 +366,11 @@ impl Profile {
 			.ok_or("server doesn't offer device sign-in")?;
 		self.endpoint(endpoint)?;
 		self.endpoint(&discovery.token_endpoint)?;
+
 		if let Some(revoke) = &discovery.revocation_endpoint {
 			self.endpoint(revoke)?;
 		}
+
 		let (client_id, dynamic) = match explicit.or_else(|| std::env::var(CLIENT_ID_ENV).ok()) {
 			Some(id) if id.trim().is_empty() => return Err("empty client ID".to_owned()),
 			Some(id) => (id, false),
@@ -350,19 +378,24 @@ impl Profile {
 				Some(old) if !old.dynamic || previous == scope => {
 					(old.client_id.clone(), old.dynamic)
 				}
+
 				_ => (self.register(&http, &discovery, &scope).await?, true),
 			},
 		};
+
 		let device = start_device(&http, endpoint, &client_id, &scope).await?;
 		self.endpoint(&device.verification_uri)?;
 		eprintln!(
 			"To sign in, open {} and enter the code {}",
 			device.verification_uri, device.user_code
 		);
+
 		if let Some(complete) = &device.verification_uri_complete {
 			self.endpoint(complete)?;
+
 			eprintln!("(or open {complete})");
 		}
+
 		let tokens = wait_for_approval(&http, &discovery, &client_id, &device).await?;
 		check_grant(tokens.scope.as_deref(), &scope)?;
 		let credentials = Credentials {
@@ -377,11 +410,13 @@ impl Profile {
 			expires_at: now().saturating_add(tokens.expires_in),
 		};
 		self.save(&credentials)?;
+
 		if let Some(old) = saved {
 			if self.revoke(&old).await.is_err() {
 				eprintln!("The previous sign-in could not be revoked.");
 			}
 		}
+
 		Ok(format!("Signed in to {}.", self.server))
 	}
 
@@ -420,13 +455,17 @@ impl Profile {
 			.send()
 			.await
 			.map_err(|_| guidance())?;
+
 		if !response.status().is_success() {
 			return Err(guidance());
 		}
+
 		let client: Registration = response.json().await.map_err(|_| guidance())?;
+
 		if client.client_secret.is_some() || client.client_id.trim().is_empty() {
 			return Err(guidance());
 		}
+
 		Ok(client.client_id)
 	}
 
@@ -443,9 +482,11 @@ impl Profile {
 			&[("token", token), ("client_id", &saved.client_id)],
 		)
 		.await?;
+
 		if !response.status().is_success() {
 			return Err("revocation failed".to_owned());
 		}
+
 		Ok(())
 	}
 
@@ -456,9 +497,11 @@ impl Profile {
 		};
 		let revoked = self.revoke(&saved).await.is_ok();
 		std::fs::remove_file(self.path()?).map_err(|_| "couldn't remove credentials")?;
+
 		if !revoked {
 			eprintln!("Local sign-in removed; remote revocation could not be confirmed.");
 		}
+
 		Ok(format!("Signed out of {}.", self.server))
 	}
 
@@ -468,6 +511,7 @@ impl Profile {
 		if std::env::var_os(TOKEN_ENV).is_some() {
 			return Ok(None);
 		}
+
 		let Some(saved) = self.load()? else {
 			return Ok(None);
 		};
@@ -478,6 +522,7 @@ impl Profile {
 		if let Some(value) = self.automation()? {
 			return Ok(value);
 		}
+
 		let saved = self.load()?.ok_or_else(|| self.prompt(required))?;
 		self.device_authorization(saved, required).await
 	}
@@ -499,9 +544,11 @@ impl Profile {
 		required: &str,
 	) -> Result<HeaderValue, String> {
 		let prompt = || self.prompt(required);
+
 		if now() + EARLY >= saved.expires_at {
 			let _lock = self.lock().await?;
 			saved = self.load()?.ok_or_else(prompt)?;
+
 			if now() + EARLY >= saved.expires_at {
 				let Some(refresh) = saved.refresh_token.as_deref() else {
 					return Err(format!("sign-in expired; {}", prompt()));
@@ -520,9 +567,11 @@ impl Profile {
 				let Answer::Tokens(tokens) = answer else {
 					return Err(format!("renewal refused; {}", prompt()));
 				};
+
 				if let Some(previous) = saved.scope.as_deref() {
 					check_grant(tokens.scope.as_deref(), previous)?;
 				}
+
 				saved.access_token = tokens.access_token;
 				saved.refresh_token = tokens.refresh_token.or(saved.refresh_token);
 				saved.scope = tokens.scope.or(saved.scope);
@@ -530,6 +579,7 @@ impl Profile {
 				self.save(&saved)?;
 			}
 		}
+
 		if let Some(granted) = &saved.scope {
 			if !required
 				.split_whitespace()
@@ -538,11 +588,13 @@ impl Profile {
 				return Err(format!("missing permission; {}", prompt()));
 			}
 		}
+
 		bearer(&saved.access_token)
 	}
 
 	fn summary(&self) -> Result<serde_json::Value, String> {
 		let mut info = serde_json::json!({"profile":self.name, "server":self.server, "source":"none", "scopes":null});
+
 		if self.automation()?.is_some() {
 			info["source"] = TOKEN_ENV.into();
 		} else if let Some(saved) = self.load()? {
@@ -551,6 +603,7 @@ impl Profile {
 			info["expired"] = (saved.expires_at <= now()).into();
 			info["scopes"] = saved.scope.into();
 		}
+
 		Ok(info)
 	}
 
@@ -567,11 +620,13 @@ impl Profile {
 
 	pub async fn status(&self, whoami: bool) -> Result<String, String> {
 		let mut info = self.summary()?;
+
 		if whoami && info["source"] == "none" {
 			return Err(format!(
 				"no credentials; run `{APP} {LOGIN}` or set {TOKEN_ENV}"
 			));
 		}
+
 		if whoami && info["source"] == "device" {
 			let value = self.authorization("openid").await?;
 			let http = http()?;
@@ -580,15 +635,18 @@ impl Profile {
 				.userinfo_endpoint
 				.ok_or("no userinfo endpoint")?;
 			self.endpoint(&url)?;
+
 			let response = http
 				.get(url)
 				.header(reqwest::header::AUTHORIZATION, value)
 				.send()
 				.await
 				.map_err(|_| "couldn't reach userinfo")?;
+
 			if !response.status().is_success() {
 				return Err("userinfo refused this credential".to_owned());
 			}
+
 			#[derive(Deserialize)]
 			struct User {
 				sub: String,
@@ -597,6 +655,7 @@ impl Profile {
 			info = self.summary()?;
 			info["subject"] = user.sub.into();
 		}
+
 		Ok(info.to_string())
 	}
 }
@@ -656,6 +715,7 @@ async fn token(http: &reqwest::Client, url: &str, form: &[(&str, &str)]) -> Resu
 	if success {
 		let tokens: Tokens =
 			serde_json::from_slice(&bytes).map_err(|_| "invalid token response")?;
+
 		if tokens
 			.token_type
 			.as_deref()
@@ -721,6 +781,7 @@ async fn wait_for_approval(
 ) -> Result<Tokens, String> {
 	let mut interval = device.interval.unwrap_or(5).max(1);
 	let deadline = now().saturating_add(device.expires_in.min(1800));
+
 	while interval <= deadline.saturating_sub(now()) {
 		tokio::time::sleep(Duration::from_secs(interval)).await;
 		match token(
@@ -736,9 +797,11 @@ async fn wait_for_approval(
 		{
 			Answer::Tokens(tokens) => return Ok(tokens),
 			Answer::Refused(error) if error.error == "authorization_pending" => {}
+
 			Answer::Refused(error) if error.error == "slow_down" => interval += 5,
 			Answer::Refused(error) => return Err(refusal(&error)),
 		}
 	}
+
 	Err(format!("the code expired; run `{APP} {LOGIN}` again"))
 }

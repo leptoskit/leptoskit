@@ -93,9 +93,11 @@ impl Attempt {
 			.map(|value| value.to_str().map(str::to_owned))
 			.transpose()
 			.map_err(|_| denied())?;
+
 		if supplied.next().is_some() {
 			return Err(denied());
 		}
+
 		identity.context = identity.context.clone().with(Self {
 			approvals: approvals.clone(),
 			id,
@@ -125,13 +127,17 @@ impl Attempt {
 			.map_err(|_| Error::invalid("cannot display operation arguments"))?;
 		typed.sort_all_objects();
 		let arguments = typed.to_string();
+
 		if arguments.len() > MAX_ARGUMENTS {
 			return Err(Error::invalid("approval arguments exceed 16 KiB"));
 		}
+
 		let prompt = crate::spec::render_confirm_template(prompt, &typed);
+
 		if prompt.len() > MAX_ARGUMENTS {
 			return Err(Error::invalid("approval prompt exceeds 16 KiB"));
 		}
+
 		let action = Action {
 			grant: grant.clone(),
 			caller: caller.clone(),
@@ -150,19 +156,24 @@ impl Approvals {
 		let mut entries = self.0.lock().map_err(|_| denied())?;
 		let now = Instant::now();
 		entries.retain(|_, entry| entry.expires > now);
+
 		if let Some(id) = id {
 			// Check and consume under one lock, before dispatch or receipt lookup.
 			if entries.get(id).is_some_and(|entry| {
 				matches!(entry.state, State::Approved) && entry.action == action
 			}) {
 				entries.remove(id);
+
 				return Ok(());
 			}
+
 			return Err(denied());
 		}
+
 		if entries.len() >= MAX_PENDING {
 			return Err(Error::too_many("too many pending approvals"));
 		}
+
 		let id = random_id()?;
 		entries.insert(
 			id.clone(),
@@ -212,8 +223,10 @@ impl Approvals {
 			Ok(identity) if !parts.headers.contains_key(header::AUTHORIZATION) => {
 				self.review(&identity, id, form)
 			}
+
 			_ => Err(denied()),
 		};
+
 		match result {
 			Ok(html) => (
 				[
@@ -254,14 +267,17 @@ impl Approvals {
 					&& !matches!(entry.state, State::Approved)
 			})
 			.ok_or_else(denied)?;
+
 		if let Some(form) = form {
 			if !matches!(&entry.state, State::Reviewing { session: expected, nonce } if session == expected && &form.approve == nonce)
 			{
 				return Err(denied());
 			}
 			entry.state = State::Approved;
+
 			return Ok("Approved once. Return to your terminal to repeat the command.".into());
 		}
+
 		let nonce = random_id()?;
 		entry.state = State::Reviewing {
 			session: session.to_owned(),
@@ -339,6 +355,7 @@ mod tests {
 		assert!(approvals.verify(Some(id), action("publish")).is_err());
 		let mut other_service = request();
 		other_service.service = Some("billing");
+
 		assert!(approvals.verify(Some(id), other_service).is_err());
 		approvals.0.lock().unwrap().get_mut(id).unwrap().expires = Instant::now();
 		assert!(approvals.verify(Some(id), request()).is_err());

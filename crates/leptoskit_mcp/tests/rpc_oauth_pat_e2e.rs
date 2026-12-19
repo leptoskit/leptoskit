@@ -336,9 +336,11 @@ impl E2eApp {
 			.into_owned();
 
 		let mut consent_body = json!({ "request": handle, "approve": true });
+
 		if let Some(scopes) = approved {
 			consent_body["scopes"] = json!(scopes);
 		}
+
 		let decided = self
 			.router
 			.clone()
@@ -758,6 +760,7 @@ async fn rpc_pat_checks_every_scope_and_never_falls_back_to_the_cookie() {
 			.header(header::COOKIE, cookie)
 			.header(header::ORIGIN, ORIGIN)
 			.header(header::CONTENT_TYPE, "application/json");
+
 		if let Some(token) = token {
 			request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
 		}
@@ -766,6 +769,7 @@ async fn rpc_pat_checks_every_scope_and_never_falls_back_to_the_cookie() {
 		} else {
 			"{}"
 		};
+
 		app.router
 			.clone()
 			.oneshot(request.body(Body::from(body)).unwrap())
@@ -784,12 +788,14 @@ async fn rpc_pat_checks_every_scope_and_never_falls_back_to_the_cookie() {
 	let read = rpc("list_mcp_notes", Some(&pat.token), &bob).await.unwrap();
 	assert_eq!(read.status(), StatusCode::OK);
 	assert_eq!(json_body(read).await, json!(["Ada only"]));
+
 	for name in ["session_only", "both_scopes", "add_mcp_note"] {
 		assert_eq!(
 			rpc(name, Some(&pat.token), &bob).await.unwrap().status(),
 			StatusCode::FORBIDDEN
 		);
 	}
+
 	for unknown in ["pat_unknown_and_not_a_real_token", "unknown"] {
 		assert_eq!(
 			rpc("list_mcp_notes", Some(unknown), &bob)
@@ -799,6 +805,7 @@ async fn rpc_pat_checks_every_scope_and_never_falls_back_to_the_cookie() {
 			StatusCode::UNAUTHORIZED
 		);
 	}
+
 	app.revoke_pat(&ada, &pat).await;
 	assert_eq!(
 		rpc("list_mcp_notes", Some(&pat.token), &bob)
@@ -854,6 +861,7 @@ async fn generated_cli_uses_scoped_pat_for_rpc() {
 	let reader = app.pat(&ada, "notes:read").await;
 	let writer = app.pat(&ada, "notes:write").await;
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+
 	let origin = format!("http://{}", listener.local_addr().unwrap());
 	// Simulate an ambient session on every CLI request. Only the bearer
 	// may determine whose rows are visible, even after revocation.
@@ -881,6 +889,7 @@ async fn generated_cli_uses_scoped_pat_for_rpc() {
 		let stderr = String::from_utf8(output.stderr).unwrap();
 		assert!(!stdout.contains(&pat.token) && !stderr.contains(&pat.token));
 		assert_eq!(output.status.code(), Some(exit), "{args:?} {stderr}");
+
 		if exit == 0 {
 			Ok(serde_json::from_str::<Value>(&stdout).unwrap())
 		} else {
@@ -898,6 +907,7 @@ async fn generated_cli_uses_scoped_pat_for_rpc() {
 			.contains("HTTP 403")
 	);
 	let notes = run(&reader, &["list"], 0).unwrap();
+
 	assert_eq!(notes, json!(["Ada only"]));
 	let (status, listed) = app
 		.mcp_call(
@@ -921,6 +931,7 @@ async fn generated_cli_uses_scoped_pat_for_rpc() {
 	let id = error["approval_id"].as_str().unwrap();
 	let path = format!("/rpc/-/approvals/{id}");
 	assert_eq!(error["review_url"], format!("{origin}{path}"));
+
 	let html = app.review_page(&path, &ada).await;
 	assert!(html.contains("Publish Reviewed?"));
 	assert_eq!(
@@ -945,6 +956,7 @@ async fn generated_cli_uses_scoped_pat_for_rpc() {
 	let saved = saved.as_array().unwrap();
 	assert_eq!(saved.len(), 2);
 	assert!(saved.contains(&json!("Reviewed")));
+
 	assert_eq!(app.browser_notes(&bob).await, json!([]));
 
 	app.revoke_pat(&ada, &reader).await;
@@ -993,6 +1005,7 @@ async fn rpc_pat_middleware_preserves_verified_user_and_service_grants() {
 		.append_pair("client_id", &client.client_id)
 		.append_pair("client_secret", client.client_secret.as_deref().unwrap())
 		.finish();
+
 	let response = app
 		.router
 		.clone()
@@ -1034,9 +1047,11 @@ impl E2eApp {
 		let mut request = Request::post("/rpc/publish_note")
 			.header(header::CONTENT_TYPE, "application/json")
 			.header(header::AUTHORIZATION, format!("Bearer {token}"));
+
 		if let Some(id) = approval {
 			request = request.header("LeptosKit-Approval", id);
 		}
+
 		self.router
 			.clone()
 			.oneshot(
@@ -1062,6 +1077,7 @@ impl E2eApp {
 			),
 			None => (Request::get(path), Body::empty()),
 		};
+
 		self.router
 			.clone()
 			.oneshot(
@@ -1134,18 +1150,21 @@ async fn only_the_grant_owner_can_approve_one_exact_cli_write() {
 	let response = app.publish(&token, title, None).await;
 	assert_eq!(response.status(), StatusCode::PRECONDITION_REQUIRED);
 	let challenge = json_body(response).await;
+
 	assert_eq!(challenge["code"], "approval_required");
 	assert_eq!(challenge["expires_in"], 300);
 	let id = challenge["approval_id"].as_str().unwrap();
 	assert_eq!(id.len(), 32);
 	let path = challenge["approval_path"].as_str().unwrap();
 	assert_eq!(path, format!("/rpc/-/approvals/{id}"));
+
 	for invalid in [id, "yes", "00000000000000000000000000000000"] {
 		assert_eq!(
 			app.publish(&token, title, Some(invalid)).await.status(),
 			StatusCode::FORBIDDEN
 		);
 	}
+
 	assert_eq!(
 		app.review(path, &bob, None).await.status(),
 		StatusCode::FORBIDDEN
