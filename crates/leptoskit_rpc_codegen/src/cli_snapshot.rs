@@ -36,10 +36,23 @@ pub fn command(root: Command, name: &'static str) -> Command {
 
 /// Answer discovery before running any project or application code. Only ordinary
 /// invocations need the project's extra help text.
+#[allow(dead_code)] // Standalone binaries use try_parse to format errors.
 pub fn parse<T: clap::Parser>(
 	name: &'static str,
 	decorate: impl FnOnce(Command) -> Command,
 ) -> Option<T> {
+	try_parse::<T>(name, decorate).unwrap_or_else(|error| error.exit())
+}
+
+/// Like [`parse`], allowing callers to report usage errors in their own format.
+///
+/// # Errors
+///
+/// Returns clap usage, help and version responses, or a snapshot rendering error.
+pub fn try_parse<T: clap::Parser>(
+	name: &'static str,
+	decorate: impl FnOnce(Command) -> Command,
+) -> Result<Option<T>, clap::Error> {
 	let mut args: Vec<_> = std::env::args_os().collect();
 	// A leading flag selects the root. Only rewrite a subtree flag when
 	// bare: --snapshot VALUE and arguments forwarded after -- belong to
@@ -58,9 +71,9 @@ pub fn parse<T: clap::Parser>(
 	if !args.iter().skip(1).any(|arg| arg == name) {
 		root = decorate(root);
 	}
-	let matches = root.get_matches_from(args);
+	let matches = root.try_get_matches_from(args)?;
 	let Some(request) = matches.subcommand_matches(name) else {
-		return Some(T::from_arg_matches(&matches).unwrap_or_else(|error| error.exit()));
+		return T::from_arg_matches(&matches).map(Some);
 	};
 
 	let mut surface = T::command().arg(flag().global(true));
@@ -83,32 +96,43 @@ pub fn parse<T: clap::Parser>(
 	// Extract the unbuilt tree so clap doesn't duplicate inherited flags on
 	// every child. The flag is global for discovery only, so a local argument
 	// named snapshot never inherits a boolean default during RPC dispatch.
-	if name != "snapshot" {
-		// MonoChange omits the metadata command by name. Temporarily give
-		// the real RPC its unused alternate name so it survives extraction.
-		surface = surface.mut_subcommand("snapshot", |rpc| rpc.name(name));
-	}
+	surface = surface.mut_subcommands(preserve);
 	let mut snapshot = snapshot_from_clap(&surface);
-	if name != "snapshot" {
-		snapshot.standard_entrypoints.snapshot.commands = vec![vec![name.to_owned()]];
-		for node in &mut snapshot.commands {
-			if node.path == [name] {
-				"snapshot".clone_into(&mut node.path[0]);
-			}
-		}
-	}
+	snapshot.standard_entrypoints.snapshot.commands = vec![vec![name.to_owned()]];
+	restore(&mut snapshot.commands);
 	let Some(subtree) = snapshot.subtree(&path) else {
-		surface
-			.error(
-				ErrorKind::InvalidSubcommand,
-				format!("snapshot command path not found: {}", path.join(" ")),
-			)
-			.exit();
+		return Err(surface.error(
+			ErrorKind::InvalidSubcommand,
+			format!("snapshot command path not found: {}", path.join(" ")),
+		));
 	};
 	let json = subtree
 		.view(view)
 		.to_json()
-		.unwrap_or_else(|error| clap::Error::raw(ErrorKind::Io, error).exit());
+		.map_err(|error| clap::Error::raw(ErrorKind::Io, error))?;
 	print!("{json}");
-	None
+	Ok(None)
+}
+
+// MonoChange skips any command named snapshot, including nested verbs.
+// A name outside the kebab-case command alphabet preserves RPCs during
+// extraction. Restore their paths before selecting a subtree.
+fn preserve(command: Command) -> Command {
+	let command = if command.get_name() == "snapshot" {
+		command.name("__rpc_snapshot")
+	} else {
+		command
+	};
+	command.mut_subcommands(preserve)
+}
+
+fn restore(nodes: &mut [monochange_snapshot::CommandNode]) {
+	for node in nodes {
+		for word in &mut node.path {
+			if word == "__rpc_snapshot" {
+				"snapshot".clone_into(word);
+			}
+		}
+		restore(&mut node.commands);
+	}
 }

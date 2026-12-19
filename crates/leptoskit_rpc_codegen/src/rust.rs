@@ -630,7 +630,7 @@ pub(crate) fn api_module(context: &Context<'_>, types: &mut RustTypes) -> String
 	let mut out = context.banner("//");
 	out.push_str(
 		"//! The generated client the CLI embeds.\n#![allow(dead_code)]\n\npub mod live;\npub mod \
-		 models;\npub use models::*;\n\n",
+		 models;\n#[allow(unused_imports)]\npub use models::*;\n\n",
 	);
 	// The CLI always speaks live, so it has no `live` feature to gate on.
 	let client = client_file(context, types, false);
@@ -1241,11 +1241,7 @@ fn live_readme(context: &Context<'_>) -> String {
 }
 
 fn rust_runtime(context: &Context<'_>) -> String {
-	let auth_errors = if context.options.language == crate::generate::TargetLanguage::Cli
-		&& context
-			.functions()
-			.any(|function| !function.scopes.is_empty())
-	{
+	let auth_errors = if context.options.language == crate::generate::TargetLanguage::Cli {
 		CLI_AUTH_ERRORS
 	} else {
 		""
