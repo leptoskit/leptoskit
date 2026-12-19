@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-19)
+
+### Features
+
+#### Build-time static Tailwind CSS and slimmer Wasm bundles
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1485](https://github.com/leptoskit/leptoskit/pull/1485)
+
+- Extract static Tailwind utilities at build time into `pkg/leptoskit-tailwind.css` for release web and browser extension builds, stripping the runtime Tailwind parser, palette tables, and CSS emitter from the `.wasm` binary while automatically falling back when dynamic class parsing (`try_class`, `Tailwind::parse`, `leptoskit_agent_ui`, `leptoskit_auth_ui`) is used.
+- Target-gate `leptoskit_yoga`'s layout solver, `leptoskit_native`'s `NativeSurface` / gesture arena, and `leptoskit`'s `config` / `plugin` crates off `wasm32` targets, and parse SSR hydration payloads without pulling `serde_json` into browser clients.
+- Gate `--emit-relocs` on actual `#[lazy]` / `wasm_split` usage, make `schemars` optional behind `server` in scaffolded `shared` crates, and count `pkg/*.css` honestly in `BundleReport` and `size_bench.ts`.
+
+### Fixes
+
+#### Shrink Element, NativeProps, WireNode, and VNode layouts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1483](https://github.com/leptoskit/leptoskit/pull/1483)
+
+- Expose `leptoskit_yoga::Style::DEFAULT` and introduce `leptoskit_native::LayoutStyle` (`Option<Box<Style>>`, 1 word) for `Element.style` and `WireNode.style`, eliminating ~256 bytes of inline default-style traffic on every declarative node and making default checks/equality O(1).
+- Move 9 cold/large fields (`source`, `accessibility_label`, `aria`, `id`, `border_width`, `border_color`, `opacity`, `line_height`, `font_family`) from `NativeProps` into `RareProps` (still accessible by name via `Deref`/`DerefMut` and serialized identically on the wire), preserving `LogBudget`'s O(1) fast path for ARIA rows.
+- Box cold `Element` interactive metadata (`handlers`, `gesture`, `bindings`, `region`) into `ElementExtras` and simplify `Element::owns_nothing`, cutting `Element` by ~3.6× on 64-bit (~4.2× on `wasm32`) and cutting Wasmtime AOT guest instruction counts by ~50% and `native.build-1000` by 67% (3× faster).
+- Box `VNode::Island(Box<VIsland>)` in `leptoskit_web` (cutting `VNode` from 112 B to 32 B on 64-bit), outline generic UI kit builders in `components/kit.rs`, and add unit tests locking in `Element`, `NativeProps`, `LayoutStyle`, and `VNode` size bounds.
+
+#### Fine-grained web regions and fast browser DOM patching
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1484](https://github.com/leptoskit/leptoskit/pull/1484)
+
+- Keep deferred reactive regions (`For`, `Show`, `ErrorBoundary`, and `Suspense`) isolated in their own child `RenderEffect`s in both `MemoryDom` and browser CSR/hydration, so signal updates inside a region patch only that container without rebuilding the enclosing screen and incrementally adopt newly discovered CSS scopes.
+- Replace intermediate `NodePatch`/`ChildOp`/`VNode::clone()` browser diff allocations with single-pass in-place DOM patching (`patch_browser_node` / `patch_browser_children_keyed`), `DocumentFragment` batch appends, O(1) `textContent = ""` clears, cached inline text-node `CharacterData.data` mutations, and a compact `fast_dom` inline JS bridge that collapses styled `div`/`span` creation and append into one call with zero `instanceof` or `try/catch` overhead.
+- Add per-render scope caching in `leptoskit_web::vdom` for plain `View` and `Text` elements, cache `RootStyles` base stylesheet generation against `Theme::generation()`, short-circuit `Tailwind::arranges_children()` on `FLAG_ARRANGES`, eliminate unnecessary `Element` clones in `mount_html_to_body`/`hydrate_html_body`, and add regression tests locking in zero-rebuild reactive region updates and disposal cleanup.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Features

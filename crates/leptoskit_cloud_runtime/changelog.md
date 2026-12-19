@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-19)
+
+### Fixes
+
+#### Give volume-backed applications time to restore data
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1490](https://github.com/leptoskit/leptoskit/pull/1490)
+
+Cloud Kubernetes deployments with persistent volumes now give non-root containers access through filesystem group 1000 on supported storage drivers. A startup probe allows five minutes for database restore, backup or migration before regular liveness checks begin. Processes without persistent volumes keep their existing probes and groups.
+
+#### Resume suspended environments from zero
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1491](https://github.com/leptoskit/leptoskit/pull/1491)
+
+Suspending an environment scales its Deployments to zero in place, and resuming quickly brings them back from zero. Resume respects external scaling changes and only recovers Deployments this runtime suspended; autoscaled processes return to their configured minimum, while later scale changes update their autoscalers without resetting running replicas.
+
+Suspending also removes managed autoscalers, including when Kubernetes list items omit individual kinds.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed
