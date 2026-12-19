@@ -1,0 +1,135 @@
+name: CLI compatibility comment
+
+on:
+  # Fork comments need a separate default-branch job. It never checks out
+  # code or runs artifact contents, and GitHub identifies the target PR.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CLI compatibility]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+concurrency:
+  group: cli-comment-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/cli-compatibility.yml'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Never check out PR code. Only read data from this attempt, outside the workspace.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lk-compatibility-${{ github.event.workflow_run.run_attempt }}
+          path: ${{ runner.temp }}/report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Replace the previous result, including on failure
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          run=$(jq -c '.workflow_run | {head_sha, head_branch, head_repository: .head_repository.id,
+            numbers: [.pull_requests[].number], run_number, run_attempt, id, conclusion}' "$GITHUB_EVENT_PATH")
+          head=$(jq -er .head_sha <<<"$run")
+
+          # Fork runs may omit PRs. Resolve a unique live match before reading any artifact.
+          pr=$(gh api --paginate --slurp "$repo/commits/$head/pulls" | jq -c \
+            --argjson run "$run" --arg repo "$GITHUB_REPOSITORY" '
+            [.[][] | select(.state == "open" and .base.repo.full_name == $repo
+              and .head.sha == $run.head_sha and .head.ref == $run.head_branch
+              and .head.repo.id != null and .head.repo.id == $run.head_repository
+              and ($run.numbers == [] or (.number as $n | $run.numbers | index($n))))
+              | {pr: .number, base: .base.sha, head: .head.sha}]
+            | if length > 1 then error("Ambiguous PR for this revision") else .[0] end')
+          if [[ $pr == null ]]; then
+            echo "No current PR for this revision."
+            exit 0
+          fi
+
+          comments="$repo/issues/$(jq -er .pr <<<"$pr")/comments"
+          marker='<!-- lk-compatibility '
+          previous=$(gh api --paginate --slurp "$comments" | jq -r --arg marker "$marker" --argjson run "$run" '
+            [.[][] | select(.user.login == "github-actions[bot]" and ((.body // "") | startswith($marker)))
+              | {id, version: ((.body | ltrimstr($marker) | capture("^(?<n>[0-9]+)\\.(?<a>[0-9]+)")
+                  | [.n, .a] | map(tonumber)) // [])}]
+            | max_by(.version)
+            | if .version > [$run.run_number, $run.run_attempt] then "stale" else .id end')
+          case $previous in
+            stale) echo "A newer result is already posted."; exit 0 ;;
+            null) method=POST; target=$comments ;;
+            *) method=PATCH; target="$repo/issues/comments/$previous" ;;
+          esac
+
+          # Accept a single bounded document. Check MonoChange's CLI change kinds,
+          # impact and maximum bump together, including major positional changes.
+          file="$RUNNER_TEMP/report/lk.json"
+          if [[ -f $file && ! -L $file ]] && (( $(stat -c %s "$file") <= 2000000 )) &&
+            report=$(jq -ecs --argjson pr "$pr" '
+              def valid:
+                all(.location, .summary; type == "string" and length > 0) and
+                (if .change | IN("command-removed","option-removed","positional-removed","option-value-narrowed")
+                 then .impact == "breaking" and .bump == "major"
+                 elif .change | IN("command-added","option-added","option-value-widened","positional-added")
+                 then .impact == "additive" and (.bump == "minor" or (.change == "positional-added" and .bump == "major"))
+                 elif .change | IN("command-description-changed","option-description-changed")
+                 then .impact == "compatible" and .bump == "patch"
+                 else .change == "positional-changed" and .impact == "compatible" and .bump == "major" end);
+              select(length == 1) | .[0] | select({pr, base, head} == $pr and .cli.name == "lk")
+              | select(.findings | type == "array")
+              | if .cli.status == "missing_baseline" then
+                  select(.findings == [] and .cli.recommendation == null and .cli.finding_count == null)
+                  | {status: .cli.status, severity: null, findings: []}
+                else
+                  select(.cli.status == "diffed" and .cli.finding_count == (.findings | length))
+                  | select(all(.findings[]; valid))
+                  | (.findings | sort_by({major:0, minor:1, patch:2}[.bump])) as $ordered
+                  | select(.cli.recommendation == ($ordered[0].bump // "none"))
+                  | {status: .cli.status, severity: .cli.recommendation, count: ($ordered | length),
+                     breaking: ([$ordered[] | select(.bump == "major")] | length),
+                     findings: ($ordered[:20] | map({change, location, summary, impact, bump}))}
+                end' "$file" 2>/dev/null); then
+            title=$(jq -r 'if .status == "missing_baseline" then "First baseline. No comparison is available on the base branch."
+              else (if .breaking > 0 then "**Breaking**" else "**Compatible**" end)
+                + " · \(.breaking) breaking · \(.count) total changes · severity **\(.severity)**" end' <<<"$report")
+          else
+            report='{"status":"unavailable","severity":null,"findings":[]}'
+            title="Comparison unavailable. Check the run and refresh the snapshot."
+          fi
+
+          # Bound the escaped JSON, keeping whole findings and the original totals.
+          check=$(jq -er .conclusion <<<"$run")
+          if [[ $check != success ]]; then title="**Check incomplete.** $title"; fi
+          while true; do
+            json=$(jq -a --argjson pr "$pr" --arg check "$check" '$pr + . + {check: $check}' <<<"$report" |
+              sed 's/\x60/\\u0060/g; s/</\\u003c/g; s/@/\\u0040/g')
+            (( ${#json} <= 50000 )) && break
+            report=$(jq -c 'del(.findings[-1])' <<<"$report")
+          done
+
+          jq -n --argjson run "$run" --arg marker "$marker" --arg title "$title" --arg json "$json" '
+            ($json | fromjson) | {body: ([
+              "\($marker)\($run.run_number).\($run.run_attempt) -->",
+              "## `lk` CLI compatibility\n", $title, "",
+              ("`\(.base[:12])` → `\(.head[:12])` · [Run and full MonoChange report]" +
+               "(https://github.com/\(env.GITHUB_REPOSITORY)/actions/runs/\($run.id)/attempts/\($run.run_attempt))\n"),
+              (select(.findings != []) | "```text", (.findings[:8][] |
+                "\(.bump)  \(.location)  \(.summary)" | .[:350] | gsub("[[:cntrl:]\u202a-\u202e\u2066-\u2069]"; " ")
+                | gsub("`"; "′") | gsub("@"; "＠") | gsub("<"; "＜")), "```\n"),
+              "<details><summary>JSON · up to 20 findings, breaks first</summary>\n",
+              "```json", $json, "```", "</details>"
+            ] | join("\n"))}' | gh api --silent -X "$method" "$target" --input -
+
+          if [[ $(jq -r .status <<<"$report") == unavailable ]]; then
+            echo "::error::Missing, invalid or stale CLI report"
+            exit 1
+          fi

@@ -13,6 +13,7 @@ Notes for people and coding agents working on leptoskit itself. The public site 
 | [images.md](images.md)                               | The no-committed-images rule: Backblaze and GitHub attachment commands, URL checks, and the allowlist.                        |
 | [platform-validation.md](platform-validation.md)     | What CI runs per platform, the platform probe, the widget journey, and the native fixtures.                                   |
 | [ci-gate.md](ci-gate.md)                             | How the `monochange ci` gate skips heavy jobs on pull requests, how `ci-verify` learns on `main`, and how to add a gated job. |
+| [cli-compatibility.md](cli-compatibility.md)         | How to capture the `lk` baseline and review MonoChange findings on pull requests.                                             |
 | [testing.md](testing.md)                             | What `leptoskit_testing` borrowed from other frameworks, and why.                                                             |
 | [solana-wallet-release.md](solana-wallet-release.md) | Lockstep release notes for `solana_kit_leptoskit`.                                                                            |
 
