@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use leptoskit_config::McpAuthMode;
 use leptoskit_config::McpExpose;
+use leptoskit_rpc::spec::AgentEffect;
 use leptoskit_rpc::spec::ApiFnDescriptor;
 use leptoskit_rpc::spec::ApiKind;
 use schemars::JsonSchema;
@@ -488,7 +489,7 @@ pub(crate) struct ResolvedTool {
 
 #[derive(Clone)]
 pub(crate) enum ToolExecutor {
-	Rpc { rpc_name: String },
+	Rpc { rpc_name: String, shared: bool },
 	Handler(Arc<dyn Fn(ToolCx, Value) -> BoxToolFuture + Send + Sync>),
 }
 
@@ -655,8 +656,8 @@ pub(crate) struct RpcExposurePolicy<'a> {
 /// Collects RPC-backed MCP tools from `leptoskit_rpc::spec::ApiFnDescriptor`
 /// and `RpcToolOverlay` inventory entries.
 pub(crate) fn collect_rpc_tools(policy: &RpcExposurePolicy<'_>) -> Vec<ResolvedTool> {
-	let overlays: BTreeMap<&'static str, &RpcToolOverlay> = inventory::iter::<RpcToolOverlay>()
-		.map(|overlay| (overlay.rpc_name, overlay))
+	let overlays: BTreeMap<_, _> = inventory::iter::<RpcToolOverlay>()
+		.map(|overlay| ((overlay.module_path, overlay.rpc_name), overlay))
 		.collect();
 
 	let mut tools = Vec::new();
@@ -666,7 +667,9 @@ pub(crate) fn collect_rpc_tools(policy: &RpcExposurePolicy<'_>) -> Vec<ResolvedT
 			continue;
 		}
 
-		let overlay = overlays.get(descriptor.name).copied();
+		let overlay = overlays
+			.get(&(descriptor.module_path, descriptor.name))
+			.copied();
 
 		if !should_expose_rpc(descriptor, overlay, policy) {
 			continue;
@@ -687,12 +690,17 @@ fn should_expose_rpc(
 		return false;
 	}
 
-	if policy.exclude.iter().any(|name| name == descriptor.name) {
+	if policy.exclude.iter().any(|name| {
+		name == descriptor.name || overlay.and_then(|o| o.tool_name) == Some(name.as_str())
+	}) {
+		return false;
+	}
+	if descriptor.agent.is_some_and(|agent| !agent.mcp) {
 		return false;
 	}
 
-	// Explicit `#[mcp::tool]` always opts the operation in.
-	if overlay.is_some() {
+	// Keep the legacy overlay opt-in. Shared operations respect tag filters.
+	if descriptor.agent.is_none() && overlay.is_some() {
 		return true;
 	}
 
@@ -710,7 +718,7 @@ fn should_expose_rpc(
 	}
 
 	match policy.expose {
-		McpExpose::Annotated => false,
+		McpExpose::Annotated => descriptor.agent.is_some(),
 		McpExpose::Scoped => !descriptor.scopes.is_empty(),
 		McpExpose::Public => true,
 	}
@@ -740,7 +748,11 @@ fn build_rpc_tool(
 		}
 	}
 
-	let annotations = derive_rpc_annotations(descriptor.kind, title.clone(), overlay);
+	let mut annotations = derive_rpc_annotations(descriptor.kind, title.clone(), overlay);
+	if let Some(agent) = descriptor.agent {
+		annotations.read_only_hint = Some(agent.effect == AgentEffect::Read);
+		annotations.destructive_hint = Some(agent.effect == AgentEffect::Destructive);
+	}
 	let review_class = derive_review_class(&annotations, overlay.and_then(|o| o.review_class));
 	let security_schemes = build_security_schemes(&scopes, policy.auth_mode, policy.has_idp);
 
@@ -754,7 +766,11 @@ fn build_rpc_tool(
 		security_schemes,
 		scopes,
 		review_class,
-		confirm: overlay.and_then(|o| o.confirm).map(str::to_owned),
+		confirm: descriptor
+			.agent
+			.and_then(|a| a.confirm)
+			.or_else(|| overlay.and_then(|o| o.confirm))
+			.map(str::to_owned),
 		ui: overlay.and_then(|o| o.ui).map(str::to_owned),
 		visibility: ToolVisibility::ModelAndApp,
 		task: overlay.is_some_and(|o| o.task),
@@ -762,6 +778,7 @@ fn build_rpc_tool(
 		source: ToolSource::Rpc,
 		executor: ToolExecutor::Rpc {
 			rpc_name: descriptor.name.to_owned(),
+			shared: descriptor.agent.is_some(),
 		},
 	}
 }

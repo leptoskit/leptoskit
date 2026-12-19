@@ -257,6 +257,7 @@ mod tests {
 				deprecated: false,
 				tags: Vec::new(),
 				scopes: Vec::new(),
+				agent: None,
 			},
 			ApiFunction {
 				name: "add_note".to_owned(),
@@ -280,6 +281,7 @@ mod tests {
 				deprecated: false,
 				tags: Vec::new(),
 				scopes: Vec::new(),
+				agent: None,
 			},
 		];
 		spec

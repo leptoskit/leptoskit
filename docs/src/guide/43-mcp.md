@@ -63,7 +63,7 @@ By default, `[mcp].expose` is `"annotated"` so nothing is published to AI client
 
 | `expose` value          | What becomes an MCP tool by default                                                                                      | Per-operation override                                                                                 |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `"annotated"` (default) | Only `#[api]` / `#[rpc::*]` operations marked `#[mcp::tool]`, plus standalone `#[mcp::tool]` functions.                  | Add `#[mcp::tool]` to expose.                                                                          |
+| `"annotated"` (default) | `#[api(agent, ...)]` operations with MCP enabled and `#[mcp::tool]` functions.                                           | Add `#[mcp::tool]` to expose.                                                                          |
 | `"scoped"`              | Every `#[api(scope = ...)]` operation with declared scopes, plus standalone `#[mcp::tool]` functions.                    | Add `#[mcp::hidden]` to keep private; add `#[mcp::tool]` to customize or expose an unscoped operation. |
 | `"public"`              | Every `#[api]` operation not listed in `[mcp].exclude` or marked `#[mcp::hidden]`. Blocked by `lk mcp doctor --release`. | Add `#[mcp::hidden]` or list the name in `[mcp].exclude`.                                              |
 
@@ -198,6 +198,27 @@ Attaching `.guide(budget_guide())` publishes that single source as:
 - Generated `SKILL.md` and `GEMINI.md` files inside your provider plugin bundles
 
 ## Expose tools, resources, prompts, apps, and events
+
+### Share an RPC operation with app commands and MCP
+
+To offer the same scoped operation to a command generator and an MCP client, annotate the existing Rust function. On a server with RPC and MCP enabled, this query publishes a `notes list` command description and a `list_notes` tool. Both use the same argument schema, doc comment and scope.
+
+```rust
+use leptoskit_rpc as rpc;
+
+/// List the caller's notes.
+#[rpc::api(agent, scope = "notes:read", group = "notes", verb = "list")]
+#[rpc::query]
+pub async fn list_notes(cx: &rpc::QueryCx) -> rpc::Result<Vec<String>> {
+	load_notes(cx).await
+}
+```
+
+Use `spec.app_cli_operations()?` on the exported Rust `ApiSpec` to select commands. Each entry pairs the original `function` with its `agent` metadata. Without a group the command is at the root, and the default verb is the RPC name in kebab case. The selector rejects conflicting names and unsupported routes. Existing specs select no commands. The general-purpose `lk rpc generate --target cli` keeps its existing selection rules.
+
+- Set `cli = false` or `mcp = false` in `#[api]` to exclude a surface. An MCP exclusion also applies under `expose = "public"`. Use `#[leptoskit_mcp::tool(name = "search_notes")]` above the annotation to override the MCP name.
+- Declare at least one `scope` and repeat it to require all of them. Every call to a shared operation needs verified grants, including calls from your own app. The RPC auth adapter uses the delegated credential's scopes. If you implement `Identify`, pass only verified grants to `Identity::with_agent_scopes`. A session ID alone grants nothing. Keep row-level policies and application checks in place.
+- Queries are reads. Mutations and actions are writes. For a destructive write use `#[rpc::api(agent, scope = "notes:write", destructive, confirm = "Delete note {id}?")]`. A `confirm` prompt makes a write MCP-only. The server requires a verified confirmation for the same caller, tool and arguments. Older MCP protocols and direct RPC calls are refused. A local command flag cannot approve a write.
 
 ### Bridge existing `#[api]` / `#[rpc::*]` operations
 

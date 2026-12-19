@@ -110,6 +110,25 @@ pub(crate) fn expand_tool(args: TokenStream, item: TokenStream) -> syn::Result<T
 	let crate_path = parse_crate_path(opts.crate_path.as_ref())?;
 
 	if is_rpc_decorated(&func.attrs) {
+		if (opts.confirm.is_some()
+			|| !opts.scopes.is_empty()
+			|| opts.destructive.is_some()
+			|| opts.read_only.is_some()
+			|| opts.review_class.is_some())
+			&& let Some(api) = func.attrs.iter().find(|attr| {
+				attr.path()
+					.segments
+					.last()
+					.is_some_and(|s| s.ident == "api")
+					&& attr
+						.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+						.is_ok_and(|args| args.iter().any(|arg| arg.path().is_ident("agent")))
+			}) {
+			return Err(syn::Error::new_spanned(
+				api,
+				"put shared scopes, effects and confirmation on #[api(agent, ...)] so direct RPC enforces them too",
+			));
+		}
 		return Ok(expand_rpc_overlay(&func, &opts, &crate_path, false));
 	}
 

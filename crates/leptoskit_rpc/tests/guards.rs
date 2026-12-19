@@ -37,6 +37,27 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
+/// A scoped operation must check clients before allowing a subscription.
+#[rpc::api(agent, scope = "notes:read")]
+#[rpc::query]
+pub async fn scoped_notes() -> rpc::Result<String> {
+	Ok("private".to_owned())
+}
+
+#[tokio::test]
+async fn typed_calls_also_require_verified_grants() {
+	let db = leptoskit_db::testing::sqlite().await;
+	let result = rpc::call(&db, ScopedNotes {}).await;
+	assert!(matches!(result, Err(rpc::Error::Forbidden(_))));
+	let identity = Identity::anonymous().with_agent_scopes(vec!["notes:read".to_owned()]);
+	assert_eq!(
+		rpc::server::call_as(&db, identity, None, ScopedNotes {})
+			.await
+			.unwrap(),
+		"private"
+	);
+}
+
 /// Answers anyone, as often as the server lets them.
 #[rpc::query]
 pub async fn guarded_ping() -> rpc::Result<String> {
@@ -361,7 +382,7 @@ async fn a_live_connection_is_counted_frame_by_frame() {
 	let server = Server::new(db)
 		.identify(Header)
 		.client_ip_header("x-real-ip")
-		.rate_limit(RateLimit::new().anonymous(Rate::per_minute(3)))
+		.rate_limit(RateLimit::new().anonymous(Rate::per_minute(4)))
 		.guard(SignedInOnly(Arc::clone(&seen)));
 	let live = server.live();
 	let app = live
@@ -383,6 +404,18 @@ async fn a_live_connection_is_counted_frame_by_frame() {
 	let ServerFrame::Welcome { .. } = next(&mut socket).await else {
 		panic!("welcome first");
 	};
+
+	// A session without explicit grants cannot subscribe to a shared query.
+	send(
+		&mut socket,
+		ClientFrame::Sub {
+			id: 9,
+			query: "scoped_notes".to_owned(),
+			args: json!({}),
+		},
+	)
+	.await;
+	assert_eq!(answer(&mut socket, 9).await.unwrap_err().status, 403);
 
 	// The operation's own limit: one a minute.
 	send(
@@ -410,7 +443,7 @@ async fn a_live_connection_is_counted_frame_by_frame() {
 	assert_eq!(refused.status, 429);
 	assert_eq!(refused.code.as_deref(), Some("rate_limited"));
 
-	// The address's allowance of three is spent by the third call, and the
+	// The address's allowance of four is spent by the fourth call, and the
 	// connection stays open.
 	send(
 		&mut socket,
@@ -441,6 +474,7 @@ async fn a_live_connection_is_counted_frame_by_frame() {
 	assert_eq!(
 		*seen.lock().unwrap(),
 		[
+			("scoped_notes".to_owned(), Kind::Query, Via::Live, address),
 			(
 				"guarded_send".to_owned(),
 				Kind::Mutation,

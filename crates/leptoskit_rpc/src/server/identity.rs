@@ -42,7 +42,30 @@ pub struct Identity {
 	pub caller: Option<String>,
 }
 
+struct AgentScopes(Vec<String>);
+
 impl Identity {
+	/// Attach explicit grants from a trusted credential verifier. Never copy
+	/// scopes from unverified headers or call arguments. Sessions have none
+	/// by default, even when they have a caller ID.
+	#[must_use]
+	pub fn with_agent_scopes(mut self, grants: Vec<String>) -> Self {
+		self.context = self.context.with(AgentScopes(grants));
+		self
+	}
+
+	/// Whether the credential grants every named agent scope. An empty
+	/// requirement never grants access to a shared operation.
+	#[must_use]
+	pub fn has_agent_scopes(&self, required: &[&str]) -> bool {
+		!required.is_empty()
+			&& self.context.get::<AgentScopes>().is_some_and(|grants| {
+				required.iter().all(|scope| {
+					crate::is_scope_name(scope) && grants.0.iter().any(|grant| grant == scope)
+				})
+			})
+	}
+
 	/// Nobody: policies that read a global match no rows.
 	pub fn anonymous() -> Self {
 		Self::default()

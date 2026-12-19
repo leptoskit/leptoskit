@@ -420,6 +420,7 @@ mod tests {
 			deprecated: false,
 			tags: Vec::new(),
 			scopes: Vec::new(),
+			agent: None,
 		}
 	}
 
@@ -545,6 +546,7 @@ mod tests {
 			deprecated: false,
 			tags: vec!["a".to_owned(), "a".to_owned()],
 			scopes: Vec::new(),
+			agent: None,
 		}];
 		let document = spec.to_openapi();
 		assert_eq!(document["info"]["description"], "The demo.");

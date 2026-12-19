@@ -56,6 +56,7 @@ use syn::parse::ParseStream;
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 
+mod agent;
 mod channel;
 mod cron;
 mod manifest;
@@ -378,6 +379,11 @@ fn operation_macro(
 ///
 /// Options:
 ///
+/// - `agent` — share a documented, scoped query, mutation or action with
+///   the app CLI and MCP. Set `group` and `verb` for the command, or
+///   `cli = false` / `mcp = false` to exclude a surface. A `confirm`
+///   prompt requires MCP approval and disables direct calls. A
+///   `destructive` write must have a prompt;
 /// - `internal` — the function stays callable, it is just not publicized:
 ///   generated clients leave it out unless `--include-internal` is passed;
 /// - `name = "..."` — the operation name, when the function name is taken; it
@@ -419,6 +425,7 @@ pub fn api(
 /// The options `#[api(...)]` accepts.
 #[derive(Default)]
 struct ApiArgs {
+	agent: agent::Options,
 	internal: bool,
 	name: Option<LitStr>,
 	tags: Vec<LitStr>,
@@ -432,7 +439,9 @@ impl ApiArgs {
 		let mut args = Self::default();
 
 		for meta in metas {
-			api_option(&mut args, &meta)?;
+			if !args.agent.parse(&meta)? {
+				api_option(&mut args, &meta)?;
+			}
 		}
 
 		Ok(args)
@@ -949,6 +958,7 @@ fn expand_in(
 	server_feature: fn() -> Result<Option<String>, String>,
 ) -> syn::Result<TokenStream> {
 	let args = ApiArgs::parse(args)?;
+	args.agent.validate(&args, &item)?;
 
 	if let Ok(channel) = syn::parse2::<syn::ItemStruct>(item.clone()) {
 		return expand_channel(&args, &channel, register);
@@ -1160,6 +1170,7 @@ fn server_fn_registration(
 				tags: &[#(#tags),*],
 				scopes: &[#(#scopes),*], service: ::core::option::Option::None,
 				rpc_operation: false,
+				agent: ::core::option::Option::None,
 			}
 		}
 	}
@@ -1350,6 +1361,7 @@ fn registration(
 	let tags = &args.tags;
 	let scopes = scope_strings(args);
 	let api_kind = kind.api_variant();
+	let agent = args.agent.descriptor(kind, name, krate);
 	let params = param_descriptors(signature, function, krate)?;
 	// A stream's result is one item.
 	let output_type = if kind == OperationKind::Stream {
@@ -1383,6 +1395,7 @@ fn registration(
 					scopes: &[#(#scopes),*],
 					service: #service,
 					rpc_operation: true,
+					agent: #agent,
 				}
 			}
 		};

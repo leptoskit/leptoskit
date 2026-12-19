@@ -165,6 +165,9 @@ pub struct ApiFunction {
 	/// the app's own sessions may call.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub scopes: Vec<String>,
+	/// Opt-in operation shared with agent surfaces. Absent in legacy specs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub agent: Option<crate::AgentOperation>,
 }
 
 /// One argument of an [`ApiFunction`].
@@ -717,6 +720,14 @@ pub fn glob_matches(pattern: &str, text: &str) -> bool {
 /// Failures while reading a specification.
 #[derive(Debug, thiserror::Error)]
 pub enum CodegenError {
+	/// An opt-in command cannot be exported safely or unambiguously.
+	#[error("invalid app CLI operation `{operation}`: {reason}")]
+	AppCli {
+		/// RPC name.
+		operation: String,
+		/// Why selection failed.
+		reason: String,
+	},
 	/// The spec could not be serialized.
 	#[error("could not serialize the RPC specification")]
 	Serialize(#[source] serde_json::Error),
@@ -792,6 +803,7 @@ mod tests {
 			deprecated: false,
 			tags: Vec::new(),
 			scopes: Vec::new(),
+			agent: None,
 		}
 	}
 

@@ -691,6 +691,7 @@ mod check_tests {
 			deprecated: false,
 			tags: Vec::new(),
 			scopes: Vec::new(),
+			agent: None,
 		}
 	}
 

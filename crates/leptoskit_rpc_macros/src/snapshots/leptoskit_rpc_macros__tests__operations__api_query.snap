@@ -31,6 +31,7 @@ const _: () = {
         required : true, }], output_schema : | generator | { generator.subschema_for:: <
         < Messages as leptoskit::rpc::Operation > ::Output > () }, internal : true,
         deprecated : false, tags : & ["chat"], scopes : & [], service :
-        ::core::option::Option::None, rpc_operation : true, }
+        ::core::option::Option::None, rpc_operation : true, agent :
+        ::core::option::Option::None, }
     }
 };
