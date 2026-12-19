@@ -125,6 +125,7 @@ fn help_text_is_pinned() {
 	let scratch = Scratch::new("help");
 	for args in [
 		&["--help"][..],
+		&["snapshot", "--help"][..],
 		&["targets", "--help"][..],
 		&["workspace", "--help"][..],
 		&["workspace", "explain", "--help"][..],
@@ -878,4 +879,61 @@ fn codepush_artifacts_are_pinned() {
 	assert!(behind.status.success(), "{}", stderr(&behind));
 	with_hex_as("[bundle hash]")
 		.bind(|| insta::assert_snapshot!("codepush__check_stdout", stdout(&behind)));
+}
+
+#[test]
+fn cli_snapshot_is_offline_and_matches_the_selected_subtree() {
+	let scratch = Scratch::new("cli-snapshot");
+	std::fs::write(scratch.path.join("leptoskit.toml"), "invalid = [").unwrap();
+	let snapshot = |args: &[&str]| {
+		let output = leptoskit(&scratch.path, args);
+		assert!(output.status.success(), "{}", stderr(&output));
+		assert!(output.stderr.is_empty(), "{}", stderr(&output));
+		serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+	};
+
+	let full = snapshot(&["snapshot"]);
+	assert_eq!(full, snapshot(&["--snapshot"]));
+	assert_eq!(full["tool"]["name"], "leptoskit");
+	assert_eq!(full["kind"], "cli-surface");
+	assert_eq!(full["provenance"]["extractor"], "clap");
+	let alias = Command::new(env!("CARGO_BIN_EXE_lk"))
+		.arg("--snapshot")
+		.current_dir(&scratch.path)
+		.output()
+		.unwrap();
+	assert!(alias.status.success(), "{}", stderr(&alias));
+	assert_eq!(
+		full,
+		serde_json::from_slice::<serde_json::Value>(&alias.stdout).unwrap()
+	);
+
+	assert_eq!(
+		snapshot(&["tofu", "restore", "--snapshot"]),
+		snapshot(&["snapshot", "infra", "restore"])
+	);
+	let subtree = snapshot(&["rpc", "check", "--snapshot"]);
+	assert_eq!(subtree, snapshot(&["snapshot", "rpc", "check"]));
+	let commands = subtree["commands"].as_array().unwrap();
+	assert_eq!(commands.len(), 1);
+	assert_eq!(commands[0]["path"], serde_json::json!(["rpc", "check"]));
+	assert_eq!(commands[0]["options"][0]["canonical_name"], "--against");
+	assert_eq!(commands[0]["options"][0]["value"]["required"], true);
+	let light = snapshot(&["snapshot", "--view", "light", "rpc", "check"]);
+	assert!(light["commands"][0].get("summary").is_none());
+	assert!(light["commands"][0].get("options").is_some());
+	let index = snapshot(&["snapshot", "rpc", "--view", "index"]);
+	assert!(index["commands"][0]["commands"][0].get("options").is_none());
+	assert!(index.get("global_options").is_none());
+
+	for args in [
+		&["snapshot", "missing"][..],
+		&["missing", "--snapshot"],
+		&["snapshot", "--view", "invalid"],
+	] {
+		let output = leptoskit(&scratch.path, args);
+		assert!(!output.status.success());
+		assert!(output.stdout.is_empty());
+		assert!(!output.stderr.is_empty());
+	}
 }

@@ -37,6 +37,8 @@
 //! ```
 
 pub mod asyncapi;
+#[cfg(feature = "cli-snapshot")]
+pub mod cli_snapshot;
 mod compatibility;
 pub mod openapi;
 pub mod spec;

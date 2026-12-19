@@ -7978,9 +7978,11 @@ dependencies = [
 name = "leptoskit_rpc_codegen"
 version = "0.5.1"
 dependencies = [
+ "clap",
  "heck",
  "indexmap",
  "insta",
+ "monochange_snapshot",
  "serde",
  "serde_json",
  "serde_qs",
@@ -8697,6 +8699,17 @@ dependencies = [
  "log",
  "wasi 0.11.1+wasi-snapshot-preview1",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "monochange_snapshot"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16e8c621800ac21696f8de421f0d30768eae5ad6d2a11092f1c0b59a7bc3d663"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
