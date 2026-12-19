@@ -933,6 +933,7 @@ fn build_runs_cargo_check_on_generated_crates() {
 			vec![
 				"clap",
 				"futures-util",
+				"monochange_snapshot",
 				"reqwest",
 				"serde",
 				"serde_json",

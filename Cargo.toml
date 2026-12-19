@@ -153,6 +153,7 @@ libtest-mimic = "0.8"
 log = "0.4"
 lyon_tessellation = "1"
 markdown = "1"
+monochange_snapshot = "0.1.4"
 monosecret = { version = "0.5.4", default-features = false, features = ["client"] }
 notify = "8"
 objc2 = "0.6"

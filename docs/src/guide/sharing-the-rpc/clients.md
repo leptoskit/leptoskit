@@ -151,6 +151,12 @@ The command line:
 todos-cli --server-url https://api.todos.example list-todos --filter '"all"' --limit '20'
 ```
 
+To explore the generated CLI before connecting to a server, run `todos-cli snapshot` or `todos-cli --snapshot`. Both print [the command tree as JSON](../01-installation.md#inspect-commands-offline) without signing in. Run `todos-cli list-todos --snapshot` to see just that command, including its required flags.
+
+If an RPC already uses the command `snapshot`, it keeps that name. The discovery command moves to `snapshot2`, then `snapshot3` and so on until the name is free. Check `--help` for the chosen name. An RPC argument named `snapshot` still accepts `--snapshot '<json>'`.
+
+When regenerating an older CLI with a manifest you maintain, add `monochange_snapshot = "0.1.4"` under `[dependencies]`. The default scaffolding preserves existing manifests.
+
 Mutations take an optional idempotency key: `idempotencyKey` in TypeScript's options and Dart's named arguments, `idempotency_key=` in Python, a context from `WithIdempotencyKey` in Go, `Client::with_idempotency_key` in Rust, and `--idempotency-key` on the command line. Send the same key again when a call's answer was lost, and it still runs once.
 
 Every `--flag` takes one JSON value — `'"all"'` for the enum, `'20'` for the number, `'["urgent"]'` for a list — parsed into the function's own type, so invalid input is rejected before anything is sent:
