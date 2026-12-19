@@ -115,6 +115,8 @@ lk cli publish
 
 The default local destination for this example is `.leptoskit/cli/releases/notebook-v1.2.3/`. Each target gets a tar.gz archive containing one program and a separate SHA-256 checksum. The signed `manifest.json` identifies the app, version, and each archive's target, filename, size, and hash. Distribute the printed public key through a trusted channel. Verify the signature against that key and check the archive hash before installation. Use a new app version for a new release.
 
+To [host downloads with your app](cli-downloads.md), pin the public key and set `provider = "cloud"` in `[cli.publish]`. Run `lk deploy` to serve the verified release. Each destination includes an `index.html` download page with links relative to the release files.
+
 To publish to GitHub Releases, authenticate `gh` and set the repository that contains the current commit.
 
 ```toml

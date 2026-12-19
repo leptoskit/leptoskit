@@ -15,6 +15,8 @@
 //!   excludes more. `target/`, `.leptoskit/`, `.git/`, `dist/`, and
 //!   `node_modules/` are always left out, at any depth. Files deleted from the
 //!   working tree are left out even while Git still tracks them.
+//!   [`pack_with_app_assets`] adds explicit in-memory files under the app
+//!   directory, with the same rules and without reading them from disk.
 //! - **Deterministic.** Paths are sorted, times and owners are zero, modes are
 //!   `0644`, or `0755` for executables, and the gzip header carries no time or
 //!   operating system. Packing the same tree twice gives the same bytes, and so
@@ -54,6 +56,8 @@ pub use pack::PackOptions;
 pub use pack::Packed;
 #[cfg(feature = "archive")]
 pub use pack::pack;
+#[cfg(feature = "archive")]
+pub use pack::pack_with_app_assets;
 #[cfg(feature = "archive")]
 pub use pack::pack_with_app_ignore;
 #[cfg(feature = "archive")]

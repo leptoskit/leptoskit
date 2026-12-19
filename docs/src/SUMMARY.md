@@ -85,6 +85,7 @@
 - [Sharing the RPC: clients for any language](guide/13-sharing-the-rpc.md)
   - [Queries and mutations](guide/sharing-the-rpc/queries-and-mutations.md)
   - [Generating clients](guide/sharing-the-rpc/clients.md)
+  - [Host CLI downloads with your app](guide/sharing-the-rpc/cli-downloads.md)
   - [Live updates in generated clients](guide/sharing-the-rpc/live-updates.md)
   - [How the wire protocol is spoken](guide/sharing-the-rpc/wire.md)
   - [RPCs beside plain Axum routers](guide/sharing-the-rpc/axum-routers.md)
