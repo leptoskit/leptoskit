@@ -20,6 +20,7 @@
 )]
 
 pub mod admin;
+pub mod app_cli;
 pub mod auth_command;
 pub mod auth_pages;
 pub mod budgets;

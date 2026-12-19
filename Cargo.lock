@@ -5946,6 +5946,7 @@ dependencies = [
  "leptoskit_yoga",
  "md-5",
  "notify",
+ "object 0.40.0",
  "plist",
  "png 0.17.16",
  "postgres-protocol",

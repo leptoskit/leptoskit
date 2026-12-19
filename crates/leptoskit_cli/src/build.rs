@@ -1531,6 +1531,7 @@ pub(crate) fn compile_server(
 	options: &CargoOptions,
 ) -> Result<Option<PathBuf>> {
 	let mut child = wasm::cargo_build_command(root.as_std_path(), package, options)
+		.env_remove(leptoskit_config::cli::SIGNING_KEY_ENV)
 		.arg("--message-format=json-render-diagnostics")
 		.stdout(Stdio::piped())
 		.spawn()

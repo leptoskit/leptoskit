@@ -1,0 +1,13 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Export only the app CLI operations and their schemas for native builders
+
+Usage: leptoskit cli spec [OPTIONS] --out <OUT>
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --out <OUT>          Write the spec to this file relative to the project root
+  -h, --help               Print help
+  -V, --version            Print version

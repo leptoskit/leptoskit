@@ -126,6 +126,11 @@ fn help_text_is_pinned() {
 	for args in [
 		&["--help"][..],
 		&["snapshot", "--help"][..],
+		&["cli", "--help"][..],
+		&["cli", "enable", "--help"][..],
+		&["cli", "spec", "--help"][..],
+		&["cli", "generate", "--help"][..],
+		&["cli", "publish", "--help"][..],
 		&["targets", "--help"][..],
 		&["workspace", "--help"][..],
 		&["workspace", "explain", "--help"][..],

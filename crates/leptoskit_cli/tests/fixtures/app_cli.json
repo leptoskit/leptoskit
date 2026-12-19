@@ -1,0 +1,105 @@
+{
+  "leptoskit_rpc_spec": 4,
+  "title": "Notes",
+  "version": "1.0.0",
+  "servers": ["https://spec.example"],
+  "functions": [
+    {
+      "name": "find_notes",
+      "module_path": "notes",
+      "struct_name": "FindNotes",
+      "kind": "query",
+      "docs": "Find notes by title.",
+      "scopes": ["notes:read"],
+      "agent": { "cli": true, "mcp": true, "group": "notes", "verb": "find", "effect": "read" },
+      "path": "/rpc/find_notes",
+      "method": "POST",
+      "input": "Json",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "params": [{ "name": "title", "schema": { "type": "string" }, "required": true }],
+      "output_schema": { "type": "array", "items": { "$ref": "#/components/schemas/Note" } }
+    },
+    {
+      "name": "add_note",
+      "module_path": "notes",
+      "struct_name": "AddNote",
+      "kind": "mutation",
+      "docs": "Add a note.",
+      "scopes": ["notes:write"],
+      "agent": { "cli": true, "mcp": false, "group": "notes", "verb": "add", "effect": "write" },
+      "path": "/rpc/add_note",
+      "method": "POST",
+      "input": "Json",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "params": [{ "name": "title", "schema": { "type": "string" }, "required": true }],
+      "output_schema": { "$ref": "#/components/schemas/Receipt" }
+    },
+    {
+      "name": "hidden_stats",
+      "module_path": "notes",
+      "struct_name": "HiddenStats",
+      "kind": "query",
+      "docs": "Show statistics.",
+      "scopes": ["notes:stats"],
+      "agent": { "cli": true, "mcp": true, "group": "notes", "verb": "stats", "effect": "read" },
+      "path": "/rpc/hidden_stats",
+      "method": "POST",
+      "input": "Json",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "output_schema": { "$ref": "#/components/schemas/PrivateStats" }
+    },
+    {
+      "name": "internal",
+      "module_path": "notes",
+      "struct_name": "Internal",
+      "internal": true,
+      "path": "/rpc/internal",
+      "method": "POST",
+      "input": "Json",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "output_schema": { "$ref": "#/components/schemas/PrivateStats" }
+    },
+    {
+      "name": "mcp_only",
+      "module_path": "notes",
+      "struct_name": "McpOnly",
+      "kind": "query",
+      "docs": "Show private notes.",
+      "scopes": ["notes:private"],
+      "agent": { "cli": false, "mcp": true, "verb": "private", "effect": "read" },
+      "path": "/rpc/mcp_only",
+      "method": "POST",
+      "input": "Json",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "output_schema": { "$ref": "#/components/schemas/PrivateStats" }
+    },
+    {
+      "name": "plain_query",
+      "module_path": "notes",
+      "struct_name": "PlainQuery",
+      "kind": "query",
+      "docs": "An ordinary scoped RPC.",
+      "scopes": ["notes:plain"],
+      "path": "/rpc/plain_query",
+      "method": "POST",
+      "input": "Json",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "output_schema": { "$ref": "#/components/schemas/PrivateStats" }
+    }
+  ],
+  "schemas": {
+    "Note": {
+      "type": "object",
+      "properties": { "title": { "type": "string" } },
+      "required": ["title"]
+    },
+    "Receipt": { "type": "string" },
+    "PrivateStats": { "oneOf": [{ "type": "string" }, { "type": "integer" }] }
+  }
+}

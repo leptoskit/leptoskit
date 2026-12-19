@@ -21,6 +21,161 @@ leptoskit rpc generate --from spec.json --target cli
 
 Functions whose encodings a client cannot speak (CBOR and friends) are skipped with the reason recorded in that client's README rather than failing the run.
 
+## Ship your own command line
+
+Give people one program they can use to search notes from Linux, macOS or Windows. The program gets its commands, help and permissions from your app's RPCs. For example, add this query to the server of a [notes app with RPC enabled](../13-sharing-the-rpc.md).
+
+```rust
+use leptoskit_rpc as rpc;
+
+/// Find notes by title.
+#[rpc::api(agent, group = "notes", verb = "find", scope = "notes:read")]
+#[rpc::query]
+pub async fn find_notes(title: String) -> rpc::Result<Vec<String>> {
+    let notes = ["Release notes", "Meeting notes"];
+    Ok(notes.into_iter().filter(|n| n.contains(&title)).map(String::from).collect())
+}
+```
+
+The example searches two sample titles. When querying your database, keep your usual checks on which notes the caller can read. Configure the server to [verify the caller's scopes](../43-mcp.md#share-an-rpc-operation-with-app-commands-and-mcp). Enable the `ssr` feature of `leptoskit_rpc` in the server build and call `leptoskit_rpc::spec::export_if_requested();` at the start of `main`, before binding a port.
+
+Run `lk cli enable` from the app directory. For an app named `notes` at version `1.2.3`, edit the new section in `leptoskit.toml`, replacing the example origin with your server's.
+
+```toml
+[cli]
+enabled = true
+name = "notebook"
+server_url = "https://notes.example"
+```
+
+Omit `name` to use `app.name`. The name is also the Cargo package and executable name, including any underscores. Omit `operations` or set it to `[]` to include every eligible annotated command. To ship a subset, add `operations = ["find_notes"]` under `[cli]`. Use exact RPC names, even for grouped commands.
+
+A list can only narrow the selection. Unknown names, unannotated functions, `cli = false`, internal functions and matches for `[rpc].exclude` are rejected when listed. Even `rpc.include_internal = true` cannot expose an internal function. Channels and unused schemas stay out. Ambiguous commands, missing scopes, unsupported routes and lossy mappings of selected schemas stop the build. The general-purpose `lk rpc generate --target cli` still generates flat RPC commands.
+
+### Build and explore offline
+
+Run these commands in Bash with Rust installed. On Windows use Git Bash or run the printed `.exe` path directly.
+
+```bash
+lk cli generate
+triple=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+export PATH="$PWD/.leptoskit/cli/bin/$triple:$PATH"
+notebook notes --help
+notebook notes find --help
+notebook discover
+notebook describe notes find
+notebook snapshot --view index
+notebook notes find --snapshot
+```
+
+Generation builds the server, reads its exported spec and compiles an optimized native program. The project and builds under `.leptoskit/cli` are ignored by Git. Help, discovery and snapshots work without credentials or a running server. Check `describe` for the `title` argument and the `notes:read` scope.
+
+To share just the selected RPCs and schemas with another builder, run `lk cli spec --out cli-spec.json` with a fresh output path. Both `generate` and `publish` accept `--from cli-spec.json` or a trusted spec URL to skip server export. The build uses the first available origin in this order — `--server-url`, `cli.server_url`, the first configured RPC server, then the first server in the spec. Use HTTPS or loopback HTTP. Without a default, pass `--server-url` to the generated program when signing in and calling the server.
+
+### Sign in and search
+
+Set up [device sign-in](../25-sign-in-with-your-app.md#sign-in-from-a-cli-or-a-tv) on your server and allow the `notes:read` scope. With open dynamic registration, run `notebook login`. Otherwise, register a public client once with `lk auth idp client add notebook --public --grant device --scopes notes:read` and run `notebook login --client-id "$CLIENT_ID"` with the returned ID. Open the printed URL, enter the code and approve access.
+
+```bash
+notebook status
+notebook permissions
+notebook notes find --title Release
+echo '{"title":"Meeting"}' | notebook --non-interactive --json notes find --input-json -
+```
+
+The first query returns `Release notes`. The second writes a JSON result containing `Meeting notes`. For automation, supply a scoped access token through `NOTEBOOK_TOKEN`. The token is bound to the generated origin by default. Run `notebook logout` to revoke and remove a saved sign-in.
+
+### Track command changes with MonoChange
+
+With the freshly built binary on your path, add the `cli` entry to your app package in `monochange.toml`. This example assumes the `notes` Cargo package is at the repository root.
+
+```toml
+[package.notes]
+path = "."
+type = "cargo"
+cli = { name = "notebook", snapshot = "notebook snapshot" }
+```
+
+```bash
+monochange snapshot --list
+monochange snapshot --package notes --save
+```
+
+Commit `.monochange/cli-snapshots/notebook.json` as the baseline. Rebuild after changing the RPCs and review the command and flag differences before refreshing that baseline. Use the full snapshot for comparisons. The index view lists paths only.
+
+### Choose targets and publish a version
+
+By default `lk cli publish` regenerates the client and builds for the host. Set `cli.target` to change the build default, or `cli.publish.targets` to release several triples together. Pass `--target` to override these settings. Repeat it on `publish` to select multiple targets. Each build needs a matching Rust toolchain and linker.
+
+`lk cli publish --dry-run` packages every selected build and checks a signature with a temporary key. It leaves the builds on disk and skips distribution. For a real release, keep a dedicated random 32-byte Ed25519 seed in your secret store and supply it as 64 hex characters in `LEPTOSKIT_CLI_SIGNING_KEY`. Keep the same key for later versions. Supply it only to the publishing step. Run builds and sign releases only from trusted projects.
+
+```bash
+lk cli publish
+```
+
+The default local destination for this example is `.leptoskit/cli/releases/notebook-v1.2.3/`. Each target gets a tar.gz archive containing one program and a separate SHA-256 checksum. The signed `manifest.json` identifies the app, version, and each archive's target, filename, size, and hash. Distribute the printed public key through a trusted channel. Verify the signature against that key and check the archive hash before installation. Use a new app version for a new release.
+
+To publish to GitHub Releases, authenticate `gh` and set the repository that contains the current commit.
+
+```toml
+[cli.publish]
+provider = "github"
+repository = "example/notes"
+```
+
+The release stays a draft until every file is attached. If uploading fails, inspect the draft before retrying. For S3-compatible storage use the following settings instead.
+
+```toml
+[cli.publish]
+provider = "s3"
+
+[cli.publish.s3]
+endpoint = "https://s3.us-west-2.amazonaws.com"
+bucket = "notes-downloads"
+region = "us-west-2"
+prefix = "cli"
+```
+
+Provide `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optionally `AWS_SESSION_TOKEN`. Use a bucket that supports conditional writes. The manifest goes up last, so readers can ignore partial uploads. A retry can reuse identical files.
+
+Run `lk cli enable --workflow` to install a manually triggered GitHub Actions workflow. It exports the selected app CLI spec once and builds on x64 and ARM64 runners for Linux, macOS, and Windows. Each runner verifies its host triple and runs help, snapshots and discovery. The final job uses `--artifacts builds` to package those six trusted builds together, checking the generated source digest, executable digest, architecture and file format. Only use this option with artifacts from trusted builders. The workflow defaults to a dry run. Configure the `cli-release` environment with your signing key and any provider credentials before selecting publish.
+
+### Download and verify a release
+
+For example, to install the x64 Linux build from GitHub Releases, use a fresh directory and substitute your repository. Get the hex public key independently from the publisher and set `APP_CLI_PUBLIC_KEY` to that value. This example uses the GitHub CLI and Python 3 with the `cryptography` package. You can also copy the manifest and matching archive from the local release directory and start at the Python step.
+
+```bash
+gh release download notebook-v1.2.3 --repo example/notes \
+  --pattern manifest.json --pattern notebook-v1.2.3-x86_64-unknown-linux-gnu.tar.gz
+python3 - <<'PY'
+import hashlib, io, json, os, pathlib, tarfile
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+release = json.loads(pathlib.Path("manifest.json").read_bytes())
+manifest = release["manifest"]
+key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(os.environ["APP_CLI_PUBLIC_KEY"]))
+payload = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False).encode()
+key.verify(bytes.fromhex(release["signature"]), b"leptoskit-cli-release-v1\0" + payload)
+if (manifest["schema_version"], manifest["app"], manifest["name"], manifest["version"]) != (1, "notes", "notebook", "1.2.3"):
+    raise SystemExit("Unexpected release")
+target = "x86_64-unknown-linux-gnu"
+item = next(a for a in manifest["artifacts"] if a["target"] == target)
+archive = pathlib.Path(f"notebook-v1.2.3-{target}.tar.gz")
+data = archive.read_bytes()
+if len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
+    raise SystemExit("Archive verification failed")
+with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+    member = tar.getmember("notebook")
+    if not member.isfile():
+        raise SystemExit("Expected a regular executable")
+    with open("notebook", "xb") as binary:
+        binary.write(tar.extractfile(member).read())
+os.chmod("notebook", 0o755)
+PY
+```
+
+After verification succeeds, run `./notebook --help`. On ARM64 Linux or macOS, substitute the matching target triple in both the download and verification commands. Windows archives contain `notebook.exe`.
+
 ## Schema fidelity and `--strict`
 
 Every schema becomes a type in each client, but some JSON Schemas describe more than a target's type system can carry. By default the generators still produce a client and use the target's broad type where they must:
@@ -161,7 +316,7 @@ When regenerating an older CLI with a manifest you maintain, add `monochange_sna
 
 Mutations take an optional idempotency key: `idempotencyKey` in TypeScript's options and Dart's named arguments, `idempotency_key=` in Python, a context from `WithIdempotencyKey` in Go, `Client::with_idempotency_key` in Rust, and `--idempotency-key` on the command line. Send the same key again when a call's answer was lost, and it still runs once.
 
-## Publishing app commands
+## Generate app commands from Rust
 
 To give operators a smaller set of commands, opt in the [RPC operations your app shares with agents](../43-mcp.md). For example, publish a query with `#[rpc::api(agent, group = "notes", verb = "find", scope = "notes:read")]`. Give it a documented `title` argument. Generate the standalone binary from your exported spec in Rust.
 

@@ -1,0 +1,19 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Builds and distributes a standalone command-line client for this app
+
+Usage: leptoskit cli [OPTIONS] <COMMAND>
+
+Commands:
+  enable    Enable the app CLI in `leptoskit.toml`. Only annotated commands are eligible
+  spec      Export only the app CLI operations and their schemas for native builders
+  generate  Generate the client and compile an optimized executable
+  publish   Build, package, sign and publish one release for all selected targets
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+  -h, --help               Print help
+  -V, --version            Print version

@@ -228,7 +228,7 @@ struct GenerateRequest {
 
 /// Resolves `(wire_enabled, default_wire)` from CLI `--transport` / `--default-transport`
 /// overrides and `[rpc]` config, supporting single or multiple transports (`json` and `wire`).
-fn resolve_transports(
+pub(crate) fn resolve_transports(
 	config: &LeptoskitConfig,
 	cli_transports: &[String],
 	cli_default: Option<&str>,
@@ -498,7 +498,7 @@ fn default_package_name(language: TargetLanguage, app_name: &str) -> String {
 }
 
 /// Reads the spec from `--from`, or exports it from the server binary.
-fn acquire_spec(
+pub(crate) fn acquire_spec(
 	config: &LeptoskitConfig,
 	root: &Utf8PathBuf,
 	from: Option<&str>,
@@ -506,6 +506,7 @@ fn acquire_spec(
 	let spec = match from {
 		Some(source) if source.starts_with("http://") || source.starts_with("https://") => {
 			let output = Command::new("curl")
+				.env_remove(leptoskit_config::cli::SIGNING_KEY_ENV)
 				.args(["--fail", "--silent", "--show-error", "--location", source])
 				.output()
 				.context("could not run curl to fetch the spec; install curl or pass a file")?;

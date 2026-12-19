@@ -1,0 +1,14 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Enable the app CLI in `leptoskit.toml`. Only annotated commands are eligible
+
+Usage: leptoskit cli enable [OPTIONS]
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --dry-run            Print the edited configuration without writing it
+      --workflow           Also install a GitHub Actions workflow for native release builds
+  -h, --help               Print help
+  -V, --version            Print version
