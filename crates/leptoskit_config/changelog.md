@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-19)
+
+### Fixes
+
+- **Project publish stores per named target.** Validate every configured `[publish]` store against the root `app.platforms`, then keep only stores supported by the selected target's platform when resolving a named target. Multi-target apps no longer reject stores for other platforms, while invalid or incompatible root stores still fail validation. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1488](https://github.com/leptoskit/leptoskit/pull/1488)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

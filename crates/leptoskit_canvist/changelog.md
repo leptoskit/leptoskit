@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## leptoskit_canvist [0.3.4](https://github.com/leptoskit/leptoskit/releases/tag/leptoskit_canvist/v0.3.4) (2026-12-19)
+
+### Changed
+
+- **No package-specific changes were recorded; `leptoskit_canvist` was updated to 0.3.4.**
+
 ## leptoskit_canvist [0.3.3](https://github.com/leptoskit/leptoskit/releases/tag/leptoskit_canvist/v0.3.3) (2026-12-14)
 
 ### Changed
