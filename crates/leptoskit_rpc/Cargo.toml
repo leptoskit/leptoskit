@@ -21,7 +21,7 @@ base64 = { workspace = true, optional = true }
 bytes = { workspace = true }
 chrono = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
-# The secret in a server-sent events connection's name.
+# Approval codes and the secret in a server-sent events connection's name.
 getrandom = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 http = { workspace = true }
@@ -148,6 +148,7 @@ db = [
 	"server",
 	"dep:base64",
 	"dep:chrono",
+	"dep:getrandom",
 	"dep:hmac",
 	"dep:leptoskit_config",
 	"dep:leptoskit_db",

@@ -316,28 +316,7 @@ pub fn cancelled_tool_result(message: impl Into<String>) -> CallToolResult {
 	CallToolResult::structured_with_text(message, json!({ "cancelled": true }))
 }
 
-/// Interpolates `{field}` placeholders in a `confirm = "..."` template using
-/// scalar values from `arguments`.
-#[must_use]
-pub fn render_confirm_template(template: &str, arguments: &Value) -> String {
-	let Some(map) = arguments.as_object() else {
-		return template.to_owned();
-	};
-	let mut rendered = template.to_owned();
-
-	for (key, value) in map {
-		let replacement = match value {
-			Value::String(text) => text.clone(),
-			Value::Number(num) => num.to_string(),
-			Value::Bool(flag) => flag.to_string(),
-			_ => continue,
-		};
-
-		rendered = rendered.replace(&format!("{{{key}}}"), &replacement);
-	}
-
-	rendered
-}
+pub use leptoskit_rpc::spec::render_confirm_template;
 
 fn digest_arguments(arguments: &Value) -> String {
 	let canonical = canonical_json(arguments);

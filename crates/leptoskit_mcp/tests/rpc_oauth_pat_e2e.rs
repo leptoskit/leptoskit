@@ -112,6 +112,25 @@ pub async fn add_mcp_note(
 	Ok(row.title)
 }
 
+/// Publish a note after its owner approves the proposed title.
+#[api(
+	agent,
+	group = "notes",
+	verb = "publish",
+	cli = true,
+	mcp = false,
+	scope = NotesLevel::Write,
+	confirm = "Publish {title}?"
+)]
+#[leptoskit_rpc::mutation]
+pub async fn publish_note(
+	cx: &leptoskit_rpc::MutationCx,
+	title: String,
+) -> leptoskit_rpc::Result<String> {
+	let owner_id = cx.require::<SignedIn>()?.account;
+	Ok(NewMcpNote { owner_id, title }.insert(cx.tx()).await?.title)
+}
+
 /// Scoped RPC that is NOT annotated with `#[mcp::tool]` (hidden under default `annotated`).
 #[api(tag = "notes", scope = NotesLevel::Read)]
 #[leptoskit_rpc::query]
@@ -173,6 +192,7 @@ impl E2eApp {
 			.unwrap();
 		let rpc = leptoskit_rpc::server::Server::new(db.clone())
 			.identify(auth.clone())
+			.cli_approvals()
 			.rate_limit(RateLimit::new());
 		let mcp = Server::from_rpc(&rpc)
 			.name("notes-mcp")
@@ -892,6 +912,41 @@ async fn generated_cli_uses_scoped_pat_for_rpc() {
 	assert_eq!(listed["result"]["structuredContent"]["result"], notes);
 	assert_eq!(app.browser_notes(&ada).await, notes);
 	assert_eq!(app.browser_notes(&bob).await, json!([]));
+
+	let publish = ["publish", "--title", "Reviewed", "--json"];
+	let stderr = run(&writer, &publish, 7).unwrap_err();
+	let challenge: Value = serde_json::from_str(&stderr).unwrap();
+	let error = &challenge["error"];
+	assert_eq!(error["code"], "approval_required");
+	let id = error["approval_id"].as_str().unwrap();
+	let path = format!("/rpc/-/approvals/{id}");
+	assert_eq!(error["review_url"], format!("{origin}{path}"));
+	let html = app.review_page(&path, &ada).await;
+	assert!(html.contains("Publish Reviewed?"));
+	assert_eq!(
+		app.review(&path, &ada, Some(approval_nonce(&html)))
+			.await
+			.status(),
+		StatusCode::OK
+	);
+	assert_eq!(app.browser_notes(&ada).await, notes);
+
+	let retry = ["publish", "--title", "Reviewed", "--json", "--approval", id];
+	assert_eq!(
+		run(&writer, &retry, 0).unwrap(),
+		json!({"ok": true, "result": "Reviewed"})
+	);
+	let replay = run(&writer, &retry, 4).unwrap_err();
+	assert_eq!(
+		serde_json::from_str::<Value>(&replay).unwrap()["error"]["code"],
+		"forbidden"
+	);
+	let saved = app.browser_notes(&ada).await;
+	let saved = saved.as_array().unwrap();
+	assert_eq!(saved.len(), 2);
+	assert!(saved.contains(&json!("Reviewed")));
+	assert_eq!(app.browser_notes(&bob).await, json!([]));
+
 	app.revoke_pat(&ada, &reader).await;
 	assert!(run(&reader, &["list"], 3).unwrap_err().contains("HTTP 401"));
 	server.abort();
@@ -967,4 +1022,194 @@ async fn rpc_pat_middleware_preserves_verified_user_and_service_grants() {
 		json!(false)
 	);
 	assert_eq!(call(&mcp).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+}
+
+impl E2eApp {
+	async fn publish(
+		&self,
+		token: &str,
+		title: &str,
+		approval: Option<&str>,
+	) -> axum::response::Response {
+		let mut request = Request::post("/rpc/publish_note")
+			.header(header::CONTENT_TYPE, "application/json")
+			.header(header::AUTHORIZATION, format!("Bearer {token}"));
+		if let Some(id) = approval {
+			request = request.header("LeptosKit-Approval", id);
+		}
+		self.router
+			.clone()
+			.oneshot(
+				request
+					.body(Body::from(json!({"title": title}).to_string()))
+					.unwrap(),
+			)
+			.await
+			.unwrap()
+	}
+
+	async fn review(
+		&self,
+		path: &str,
+		cookie: &str,
+		approve: Option<&str>,
+	) -> axum::response::Response {
+		let (request, body) = match approve {
+			Some(nonce) => (
+				Request::post(path)
+					.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded"),
+				Body::from(format!("approve={nonce}")),
+			),
+			None => (Request::get(path), Body::empty()),
+		};
+		self.router
+			.clone()
+			.oneshot(
+				request
+					.header(header::ORIGIN, ORIGIN)
+					.header(header::COOKIE, cookie)
+					.body(body)
+					.unwrap(),
+			)
+			.await
+			.unwrap()
+	}
+
+	async fn review_page(&self, path: &str, cookie: &str) -> String {
+		let page = self.review(path, cookie, None).await;
+		assert_eq!(page.status(), StatusCode::OK);
+		assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
+		String::from_utf8(
+			page.into_body()
+				.collect()
+				.await
+				.unwrap()
+				.to_bytes()
+				.to_vec(),
+		)
+		.unwrap()
+	}
+
+	async fn notes(&self, cookie: &str) -> Value {
+		let response = self
+			.router
+			.clone()
+			.oneshot(
+				Request::post("/rpc/list_mcp_notes")
+					.header(header::COOKIE, cookie)
+					.header(header::ORIGIN, ORIGIN)
+					.body(Body::from("{}"))
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::OK);
+		json_body(response).await
+	}
+}
+
+fn approval_nonce(html: &str) -> &str {
+	html.split_once("name=\"approve\" value=\"")
+		.unwrap()
+		.1
+		.split('"')
+		.next()
+		.unwrap()
+}
+
+#[tokio::test]
+async fn only_the_grant_owner_can_approve_one_exact_cli_write() {
+	let app = E2eApp::new(McpExpose::Annotated, McpScopeVisibility::Filtered).await;
+	let ada = app.sign_in("ada@notes.example").await;
+	let bob = app.sign_in("bob@notes.example").await;
+	let token = app
+		.oauth_token_for(
+			&ada,
+			"notes:read notes:write",
+			Some(&["notes:write"]),
+			ORIGIN,
+		)
+		.await;
+	let title = "A note <script>alert(1)</script>";
+	let response = app.publish(&token, title, None).await;
+	assert_eq!(response.status(), StatusCode::PRECONDITION_REQUIRED);
+	let challenge = json_body(response).await;
+	assert_eq!(challenge["code"], "approval_required");
+	assert_eq!(challenge["expires_in"], 300);
+	let id = challenge["approval_id"].as_str().unwrap();
+	assert_eq!(id.len(), 32);
+	let path = challenge["approval_path"].as_str().unwrap();
+	assert_eq!(path, format!("/rpc/-/approvals/{id}"));
+	for invalid in [id, "yes", "00000000000000000000000000000000"] {
+		assert_eq!(
+			app.publish(&token, title, Some(invalid)).await.status(),
+			StatusCode::FORBIDDEN
+		);
+	}
+	assert_eq!(
+		app.review(path, &bob, None).await.status(),
+		StatusCode::FORBIDDEN
+	);
+	let bearer = app
+		.router
+		.clone()
+		.oneshot(
+			Request::get(path)
+				.header(header::AUTHORIZATION, format!("Bearer {token}"))
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(bearer.status(), StatusCode::FORBIDDEN);
+	let html = app.review_page(path, &ada).await;
+	assert!(html.contains("Publish A note &lt;script&gt;"));
+	assert!(html.contains("publish_note"));
+	assert!(html.contains("A note &lt;script&gt;"));
+	assert!(!html.contains("<script>"));
+	let nonce = approval_nonce(&html);
+	assert_eq!(
+		app.review(path, &ada, Some(id)).await.status(),
+		StatusCode::FORBIDDEN
+	);
+	assert_eq!(
+		app.review(path, &bob, Some(nonce)).await.status(),
+		StatusCode::FORBIDDEN
+	);
+	assert_eq!(
+		app.review(path, &ada, Some(nonce)).await.status(),
+		StatusCode::OK
+	);
+	assert_eq!(
+		app.review(path, &ada, Some(nonce)).await.status(),
+		StatusCode::FORBIDDEN
+	);
+
+	let other = app
+		.oauth_token_for(
+			&ada,
+			"notes:read notes:write",
+			Some(&["notes:write"]),
+			ORIGIN,
+		)
+		.await;
+	assert_eq!(
+		app.publish(&other, title, Some(id)).await.status(),
+		StatusCode::FORBIDDEN
+	);
+	assert_eq!(
+		app.publish(&token, "different", Some(id)).await.status(),
+		StatusCode::FORBIDDEN
+	);
+	assert_eq!(app.notes(&ada).await, json!([]));
+	assert_eq!(
+		app.publish(&token, title, Some(id)).await.status(),
+		StatusCode::OK
+	);
+	assert_eq!(
+		app.publish(&token, title, Some(id)).await.status(),
+		StatusCode::FORBIDDEN
+	);
+	assert_eq!(app.notes(&ada).await, json!([title]));
+	assert_eq!(app.notes(&bob).await, json!([]));
 }

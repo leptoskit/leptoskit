@@ -95,3 +95,28 @@ fn rejects_duplicate_commands_routes_and_root_group_collisions_in_either_order()
 		}
 	}
 }
+
+#[test]
+fn confirmed_commands_require_explicit_cli_and_a_json_write() {
+	for kind in ["action", "mutation"] {
+		let mut op = operation("remove");
+		op["kind"] = json!(kind);
+		op["agent"]["effect"] = json!("destructive");
+		for prompt in [Value::Null, json!(" ")] {
+			op["agent"]["confirm"] = prompt;
+			assert!(spec(vec![op.clone()]).app_cli_operations().is_err());
+		}
+		op["agent"]["confirm"] = json!("Remove this note?");
+		for effect in ["write", "destructive"] {
+			op["agent"]["effect"] = json!(effect);
+			let selected = spec(vec![op.clone()]);
+			let commands = selected.app_cli_operations().unwrap();
+			assert_eq!(
+				commands[0].agent.confirm.as_deref(),
+				Some("Remove this note?")
+			);
+		}
+		op["agent"]["cli"] = json!(false);
+		assert!(spec(vec![op]).app_cli_operations().unwrap().is_empty());
+	}
+}

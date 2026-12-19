@@ -42,7 +42,22 @@ pub struct Identity {
 	pub caller: Option<String>,
 }
 
-struct AgentScopes(Vec<String>);
+/// Established only by a credential verifier. Replacing the credential
+/// also drops any previous session authority.
+pub(super) enum AgentAccess {
+	Session(String),
+	Scoped {
+		scopes: Vec<String>,
+		grant: Option<UserGrant>,
+	},
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct UserGrant {
+	pub account: String,
+	pub client: String,
+	pub id: String,
+}
 
 impl Identity {
 	/// Attach explicit grants from a trusted credential verifier. Never copy
@@ -50,7 +65,39 @@ impl Identity {
 	/// by default, even when they have a caller ID.
 	#[must_use]
 	pub fn with_agent_scopes(mut self, grants: Vec<String>) -> Self {
-		self.context = self.context.with(AgentScopes(grants));
+		self.context = self.context.with(AgentAccess::Scoped {
+			scopes: grants,
+			grant: None,
+		});
+		self
+	}
+
+	/// Mark a verified first-party session. Only use this after resolving
+	/// a live session for this account, never for OAuth, PATs or services.
+	/// The app's own session can use ordinary operations without agent scopes.
+	#[must_use]
+	pub fn with_app_session(mut self, account: String) -> Self {
+		self.context = self.context.with(AgentAccess::Session(account));
+		self
+	}
+
+	/// Attach scopes and stable identifiers from a verified user grant.
+	/// A matching first-party session can review this grant's CLI requests.
+	#[must_use]
+	pub fn with_agent_grant(
+		mut self,
+		scopes: Vec<String>,
+		account: String,
+		client: String,
+		id: String,
+	) -> Self {
+		let grant =
+			(!account.is_empty() && !client.is_empty() && !id.is_empty()).then_some(UserGrant {
+				account,
+				client,
+				id,
+			});
+		self.context = self.context.with(AgentAccess::Scoped { scopes, grant });
 		self
 	}
 
@@ -59,11 +106,10 @@ impl Identity {
 	#[must_use]
 	pub fn has_agent_scopes(&self, required: &[&str]) -> bool {
 		!required.is_empty()
-			&& self.context.get::<AgentScopes>().is_some_and(|grants| {
-				required.iter().all(|scope| {
-					crate::is_scope_name(scope) && grants.0.iter().any(|grant| grant == scope)
-				})
-			})
+			&& matches!(self.context.get::<AgentAccess>(), Some(AgentAccess::Scoped { scopes, .. })
+			if required.iter().all(|scope| {
+				crate::is_scope_name(scope) && scopes.iter().any(|grant| grant == scope)
+			}))
 	}
 
 	/// Nobody: policies that read a global match no rows.

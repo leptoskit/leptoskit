@@ -19,6 +19,8 @@ use super::Anonymous;
 use super::Identify;
 use super::Invocation;
 use super::Registration;
+use super::approval;
+use super::identity::AgentAccess;
 pub(crate) use super::respond::failure;
 use crate::Error;
 use crate::Kind;
@@ -48,6 +50,7 @@ pub struct Server {
 struct Inner {
 	db: Db,
 	identify: Arc<dyn Identify>,
+	approvals: Option<approval::Approvals>,
 	/// The service these operations belong to; `None` for the app's own.
 	service: Option<&'static str>,
 	transports: crate::wire::TransportSet,
@@ -69,6 +72,7 @@ impl Server {
 			inner: Arc::new(Inner {
 				db,
 				identify: Arc::new(Anonymous),
+				approvals: None,
 				service: None,
 				transports: crate::wire::TransportSet::default(),
 				route_prefix: crate::RPC_ROUTE_PREFIX.to_owned(),
@@ -121,6 +125,18 @@ impl Server {
 	#[must_use]
 	pub fn identify(self, identify: impl Identify) -> Self {
 		self.with(|inner| inner.identify = Arc::new(identify))
+	}
+
+	/// Enables five-minute, single-use approvals for JSON writes explicitly
+	/// marked `cli = true` with a confirmation prompt. Mount behind the app's
+	/// session layer. The identifier must distinguish verified user grants
+	/// from first-party sessions (as `leptoskit_auth::Auth` does).
+	///
+	/// Requests, browser review and redemption must reach this same server.
+	/// Approval state lives in memory and is lost on restart.
+	#[must_use]
+	pub fn cli_approvals(self) -> Self {
+		self.with(|inner| inner.approvals = Some(approval::Approvals::default()))
 	}
 
 	/// Runs `guard` before every call a client sends, over HTTP and over
@@ -292,6 +308,9 @@ impl Server {
 			super::registrations_in(self.inner.service).unwrap_or_else(|error| panic!("{error}"));
 		self.install();
 		let mut router = Router::new();
+		if let Some(approvals) = &self.inner.approvals {
+			router = router.merge(approvals.routes(self, &self.inner.route_prefix));
+		}
 
 		for registration in registrations {
 			// Jobs run in the background; a worker claims them, not a route.
@@ -325,7 +344,7 @@ impl Server {
 
 		// Who is calling, and whether they may, before the body is read: a
 		// caller who is refused costs no more than their headers.
-		let identity = match self.inner.identify.identify(&parts).await {
+		let mut identity = match self.inner.identify.identify(&parts).await {
 			Ok(identity) => identity,
 			Err(error) => return failure(&error),
 		};
@@ -404,6 +423,20 @@ impl Server {
 			));
 		};
 
+		if let Some(approvals) = &self.inner.approvals
+			&& matches!(registration.kind, Kind::Mutation | Kind::Action)
+			&& content_type.is_some()
+			&& request_transport == crate::wire::Transport::Json
+			&& response_transport == crate::wire::Transport::Json
+			&& matches!(super::run::required_confirmation(registration.service, registration.name, &identity), Ok(Some(agent)) if agent.cli)
+		{
+			if let Err(error) = approval::Attempt::attach(&mut identity, approvals, &parts) {
+				return failure(&error);
+			}
+		} else if parts.headers.contains_key(approval::HEADER) {
+			return failure(&approval::denied());
+		}
+
 		let run = Self::invoke(
 			&self.inner.db,
 			registration,
@@ -415,6 +448,11 @@ impl Server {
 
 		match guards.within(&registration.limits, run).await {
 			Ok(body) => body.into_response(),
+			Err(Error::Refused {
+				code,
+				message,
+				status: 428,
+			}) if code == approval::REQUIRED => approval::challenge(&self.inner.route_prefix, &message),
 			Err(error) => failure(&error),
 		}
 	}
@@ -497,6 +535,17 @@ impl Server {
 		request_id: Option<String>,
 		via: super::Via,
 	) -> crate::Result<serde_json::Value> {
+		// An MCP caller must provide its own verified scopes, even if a
+		// first-party session happened to accompany the transport request.
+		let identity = if via == super::Via::Mcp
+			&& matches!(
+				identity.context.get::<AgentAccess>(),
+				Some(AgentAccess::Session(_))
+			) {
+			identity.with_agent_scopes(Vec::new())
+		} else {
+			identity
+		};
 		let registration = super::registrations_in(self.inner.service)
 			.map_err(|error| Error::server(error.to_string()))?
 			.into_iter()

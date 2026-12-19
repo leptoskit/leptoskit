@@ -382,8 +382,9 @@ fn operation_macro(
 /// - `agent` — share a documented, scoped query, mutation or action with
 ///   the app CLI and MCP. Set `group` and `verb` for the command, or
 ///   `cli = false` / `mcp = false` to exclude a surface. A `confirm`
-///   prompt requires MCP approval and disables direct calls. A
-///   `destructive` write must have a prompt;
+///   prompt defaults to MCP only. Set `cli = true` and enable
+///   `Server::cli_approvals` for browser-approved CLI calls.
+///   A `destructive` write must have a prompt;
 /// - `internal` — the function stays callable, it is just not publicized:
 ///   generated clients leave it out unless `--include-internal` is passed;
 /// - `name = "..."` — the operation name, when the function name is taken; it
