@@ -115,6 +115,20 @@ pub async fn hidden_scoped_op(_cx: &leptoskit_rpc::QueryCx) -> leptoskit_rpc::Re
 	Ok("never-exposed".to_owned())
 }
 
+/// Only a first-party session can run this operation.
+#[api]
+#[leptoskit_rpc::query]
+pub async fn session_only(_cx: &leptoskit_rpc::QueryCx) -> leptoskit_rpc::Result<bool> {
+	Ok(true)
+}
+
+/// A read token cannot supply the second permission.
+#[api(scope = NotesLevel::Read, scope = NotesLevel::Write)]
+#[leptoskit_rpc::query]
+pub async fn both_scopes(_cx: &leptoskit_rpc::QueryCx) -> leptoskit_rpc::Result<bool> {
+	Ok(true)
+}
+
 #[derive(Deserialize)]
 struct TokenResponse {
 	access_token: String,
@@ -159,14 +173,20 @@ impl E2eApp {
 			.build()
 			.unwrap();
 
-		let router = Router::new()
-			.merge(rpc.router())
-			.merge(mcp.router())
-			.merge(auth.router())
-			.merge(idp.router())
-			.layer(auth.layer())
-			.layer(idp.layer())
-			.layer(mcp.layer());
+		let router =
+			Router::new()
+				.merge(mcp.router())
+				.merge(auth.router())
+				.merge(idp.router())
+				.layer(auth.layer())
+				.merge(rpc.router().layer(auth.layer()).layer(
+					axum::middleware::from_fn_with_state(
+						mcp.pat_service().unwrap().clone(),
+						leptoskit_mcp::pat::authorize_rpc,
+					),
+				))
+				.layer(idp.layer())
+				.layer(mcp.layer());
 
 		Self {
 			router,
@@ -221,6 +241,17 @@ impl E2eApp {
 		requested: &str,
 		approved: Option<&[&str]>,
 	) -> String {
+		self.oauth_token_for(cookie, requested, approved, "https://notes.example/mcp")
+			.await
+	}
+
+	async fn oauth_token_for(
+		&self,
+		cookie: &str,
+		requested: &str,
+		approved: Option<&[&str]>,
+		resource: &str,
+	) -> String {
 		let reg_resp = self
 			.router
 			.clone()
@@ -250,7 +281,7 @@ impl E2eApp {
 			client.client_id,
 			url::form_urlencoded::byte_serialize(CALLBACK.as_bytes()).collect::<String>(),
 			url::form_urlencoded::byte_serialize(requested.as_bytes()).collect::<String>(),
-			url::form_urlencoded::byte_serialize(b"https://notes.example/mcp").collect::<String>(),
+			url::form_urlencoded::byte_serialize(resource.as_bytes()).collect::<String>(),
 		);
 		let redirect = self
 			.router
@@ -305,7 +336,7 @@ impl E2eApp {
 			.append_pair("redirect_uri", CALLBACK)
 			.append_pair("code_verifier", VERIFIER)
 			.append_pair("client_id", &client.client_id)
-			.append_pair("resource", "https://notes.example/mcp")
+			.append_pair("resource", resource)
 			.finish();
 		let tok_resp = self
 			.router
@@ -626,4 +657,164 @@ async fn personal_access_token_lifecycle_and_revocation_work() {
 		)
 		.await;
 	assert_eq!(revoked_status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn rpc_pat_checks_every_scope_and_never_falls_back_to_the_cookie() {
+	let app = E2eApp::new(McpExpose::Annotated, McpScopeVisibility::All).await;
+	let ada = app.sign_in("ada-rpc@example.com").await;
+	let bob = app.sign_in("bob-rpc@example.com").await;
+	let created = app
+		.router
+		.clone()
+		.oneshot(
+			Request::post("/mcp-tokens")
+				.header(header::COOKIE, &ada)
+				.header(header::CONTENT_TYPE, "application/json")
+				.header(header::ORIGIN, ORIGIN)
+				.body(Body::from(
+					json!({"name":"CLI","scopes":["notes:read"]}).to_string(),
+				))
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(created.status(), StatusCode::CREATED);
+	let pat: CreatedPersonalAccessToken = serde_json::from_value(json_body(created).await).unwrap();
+
+	let rpc = |name: &str, token: Option<&str>, cookie: &str| {
+		let mut request = Request::post(format!("/rpc/{name}"))
+			.header(header::COOKIE, cookie)
+			.header(header::ORIGIN, ORIGIN)
+			.header(header::CONTENT_TYPE, "application/json");
+		if let Some(token) = token {
+			request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+		}
+		let body = if name == "add_mcp_note" {
+			r#"{"title":"Ada only"}"#
+		} else {
+			"{}"
+		};
+		app.router
+			.clone()
+			.oneshot(request.body(Body::from(body)).unwrap())
+	};
+	assert_eq!(
+		rpc("add_mcp_note", None, &ada).await.unwrap().status(),
+		StatusCode::OK
+	);
+	assert_eq!(
+		rpc("session_only", None, &bob).await.unwrap().status(),
+		StatusCode::OK
+	);
+	let read = rpc("list_mcp_notes", Some(&pat.token), &bob).await.unwrap();
+	assert_eq!(read.status(), StatusCode::OK);
+	assert_eq!(json_body(read).await, json!(["Ada only"]));
+	for name in ["session_only", "both_scopes", "add_mcp_note"] {
+		assert_eq!(
+			rpc(name, Some(&pat.token), &bob).await.unwrap().status(),
+			StatusCode::FORBIDDEN
+		);
+	}
+	for unknown in ["pat_unknown_and_not_a_real_token", "unknown"] {
+		assert_eq!(
+			rpc("list_mcp_notes", Some(unknown), &bob)
+				.await
+				.unwrap()
+				.status(),
+			StatusCode::UNAUTHORIZED
+		);
+	}
+	let revoked = app
+		.router
+		.clone()
+		.oneshot(
+			Request::delete(format!("/mcp-tokens/{}", pat.summary.id))
+				.header(header::COOKIE, &ada)
+				.header(header::ORIGIN, ORIGIN)
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(revoked.status(), StatusCode::NO_CONTENT);
+	assert_eq!(
+		rpc("list_mcp_notes", Some(&pat.token), &bob)
+			.await
+			.unwrap()
+			.status(),
+		StatusCode::UNAUTHORIZED
+	);
+}
+
+/// A service calling this route must never inherit the accompanying cookie.
+#[api(scope = NotesLevel::Read)]
+#[leptoskit_rpc::query]
+pub async fn has_person(cx: &leptoskit_rpc::QueryCx) -> leptoskit_rpc::Result<bool> {
+	Ok(cx.get::<SignedIn>().is_some())
+}
+
+#[tokio::test]
+async fn rpc_pat_middleware_preserves_verified_user_and_service_grants() {
+	let app = E2eApp::new(McpExpose::Annotated, McpScopeVisibility::All).await;
+	let cookie = app.sign_in("user-rpc@example.com").await;
+	let user = app
+		.oauth_token_for(&cookie, "notes:read", None, ORIGIN)
+		.await;
+	let mcp = app.oauth_token(&cookie, "notes:read", None).await;
+	let registration = app
+		.router
+		.clone()
+		.oneshot(
+			Request::post("/oauth/register")
+				.header(header::CONTENT_TYPE, "application/json")
+				.body(Body::from(
+					json!({
+						"grant_types":["client_credentials"],
+						"response_types":[],
+						"token_endpoint_auth_method":"client_secret_post",
+						"scope":"notes:read",
+					})
+					.to_string(),
+				))
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(registration.status(), StatusCode::CREATED);
+	let client: ClientRegistration = serde_json::from_value(json_body(registration).await).unwrap();
+	let form = url::form_urlencoded::Serializer::new(String::new())
+		.append_pair("grant_type", "client_credentials")
+		.append_pair("client_id", &client.client_id)
+		.append_pair("client_secret", client.client_secret.as_deref().unwrap())
+		.finish();
+	let response = app
+		.router
+		.clone()
+		.oneshot(
+			Request::post("/oauth/token")
+				.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+				.body(Body::from(form))
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
+	let service: TokenResponse = serde_json::from_value(json_body(response).await).unwrap();
+	let call = |token: &str| {
+		app.router.clone().oneshot(
+			Request::post("/rpc/has_person")
+				.header(header::COOKIE, &cookie)
+				.header(header::AUTHORIZATION, format!("Bearer {token}"))
+				.header(header::CONTENT_TYPE, "application/json")
+				.body(Body::from("{}"))
+				.unwrap(),
+		)
+	};
+	assert_eq!(json_body(call(&user).await.unwrap()).await, json!(true));
+	assert_eq!(
+		json_body(call(&service.access_token).await.unwrap()).await,
+		json!(false)
+	);
+	assert_eq!(call(&mcp).await.unwrap().status(), StatusCode::UNAUTHORIZED);
 }

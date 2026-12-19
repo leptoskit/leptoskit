@@ -1312,15 +1312,25 @@ fn clis_whose_functions_need_scopes_can_sign_in() {
 		login.contains("urn:ietf:params:oauth:grant-type:device_code"),
 		"{login}"
 	);
+	assert!(login.contains("const TOKEN_ENV: &str = \"TODOS_CLI_TOKEN\";"));
+	assert!(login.contains("const DEFAULT_SCOPES: &str = \"todos:read\";"));
+	for (path, source) in &generated {
+		if std::path::Path::new(path)
+			.extension()
+			.is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
+		{
+			syn::parse_file(source).unwrap_or_else(|error| panic!("{path}: {error}"));
+		}
+	}
 	let main = &generated["src/main.rs"];
 	assert!(main.contains("mod login;"), "{main}");
 	assert!(main.contains("#[command(name = \"login\")]"), "{main}");
 	assert!(
-		main.contains("login::authorization(api.server_url())"),
+		main.contains("session.authorization(required).await?"),
 		"{main}"
 	);
 	assert!(
-		main.contains("Command::Login { .. } | Command::Logout =>"),
+		main.contains("Command::Login { .. } | Command::Logout | Command::Status"),
 		"{main}"
 	);
 	// Signing in waits between polls, as the live connection does anyway.
@@ -1336,7 +1346,18 @@ fn clis_whose_functions_need_scopes_can_sign_in() {
 	assert!(main.contains("#[command(name = \"auth-login\")]"), "{main}");
 	assert!(main.contains("#[command(name = \"login\")]"), "{main}");
 	assert!(main.contains("#[command(name = \"logout\")]"), "{main}");
+	scoped.functions[0].name = "auth_login".to_owned();
+	scoped.functions[1].name = "status".to_owned();
+	scoped.functions[1].params[0].name = "profile".to_owned();
+	let generated = files(&scoped, "todos-cli");
+	let main = &generated["src/main.rs"];
+	assert!(main.contains("#[command(name = \"auth-auth-login\")]"));
+	assert!(main.contains("#[command(name = \"auth-status\")]"));
+	assert!(main.contains("profile2:"));
 }
+
+#[path = "support/cli_auth.rs"]
+mod cli_auth;
 
 fn snapshot_collisions() -> ApiSpec {
 	let mut scoped = spec();
