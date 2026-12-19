@@ -287,9 +287,26 @@ Deno.test("packaged control image serves hydrated console assets in headless Chr
 			source: WASM_PROBE,
 		});
 
+		const LIVE_EVENTS_URL = `${origin}/live/events`;
+		const LIVE_FRAMES_PREFIX = `${origin}/live/frames?`;
 		const failedResponses = [];
 		const pageErrors = [];
-		page.on("Network.responseReceived", ({ response }) => {
+		const interceptionErrors = [];
+		const liveEventsStatuses = [];
+		const liveFramesStatuses = [];
+		const requestMethods = new Map();
+		page.on("Network.requestWillBeSent", ({ requestId, request }) => {
+			requestMethods.set(requestId, request.method);
+		});
+		page.on("Network.responseReceived", ({ requestId, response }) => {
+			const method = requestMethods.get(requestId);
+			requestMethods.delete(requestId);
+			if (method === "GET" && response.url === LIVE_EVENTS_URL) {
+				liveEventsStatuses.push(response.status);
+			}
+			if (method === "POST" && response.url.startsWith(LIVE_FRAMES_PREFIX)) {
+				liveFramesStatuses.push(response.status);
+			}
 			if (response.status >= 400) {
 				failedResponses.push(`${response.status} ${response.url}`);
 			}
@@ -298,6 +315,59 @@ Deno.test("packaged control image serves hydrated console assets in headless Chr
 			pageErrors.push(
 				exceptionDetails.exception?.description ?? exceptionDetails.text,
 			);
+		});
+		await page.send("Fetch.enable", {
+			patterns: [{
+				urlPattern: `${origin}/live/frames\\?*`,
+				requestStage: "Request",
+			}],
+		});
+		page.on("Fetch.requestPaused", async (params) => {
+			const requestId = params?.requestId;
+			const request = params?.request;
+			try {
+				if (!requestId || !request?.url || !request?.method) {
+					throw new Error("paused request is missing request fields");
+				}
+				const headers = Object.entries(request.headers ?? {});
+				const origins = headers.filter(([name]) =>
+					name.toLowerCase() === "origin"
+				);
+				if (
+					request.method !== "POST" ||
+					!request.url.startsWith(LIVE_FRAMES_PREFIX) ||
+					origins.length !== 1 ||
+					origins[0][1] !== origin
+				) {
+					throw new Error(
+						`unexpected paused request ${request.method} ${request.url} with Origin ${
+							JSON.stringify(origins.map(([, value]) => value))
+						}`,
+					);
+				}
+				await page.send("Fetch.continueRequest", {
+					requestId,
+					headers: headers.map(([name, value]) => ({
+						name,
+						value: name.toLowerCase() === "origin" ? LOGICAL_ORIGIN : value,
+					})),
+				});
+			} catch (error) {
+				interceptionErrors.push(
+					error instanceof Error ? error.message : String(error),
+				);
+				if (requestId) {
+					await page.send("Fetch.continueRequest", { requestId }).catch(
+						(continueError) => {
+							interceptionErrors.push(
+								continueError instanceof Error
+									? continueError.message
+									: String(continueError),
+							);
+						},
+					);
+				}
+			}
 		});
 
 		await page.send("Page.navigate", { url: `${origin}/sign-in` });
@@ -328,6 +398,44 @@ Deno.test("packaged control image serves hydrated console assets in headless Chr
 			`() => document.body.innerText.includes("That doesn't look like an email address.")`,
 			"hydrated invalid-email validation message",
 			15_000,
+		);
+
+		// Wait for the live transport's actual responses before checking for
+		// HTTP errors, so the smoke can't finish before the frames POST is
+		// observed. The event stream never finishes its body; only the
+		// response status is observed.
+		const liveDeadline = Date.now() + 15_000;
+		while (
+			liveEventsStatuses.length === 0 || liveFramesStatuses.length === 0
+		) {
+			assert(
+				Date.now() < liveDeadline,
+				`timed out waiting for live responses (events: ${
+					JSON.stringify(liveEventsStatuses)
+				}, frames: ${
+					JSON.stringify(liveFramesStatuses)
+				}, interception errors: ${
+					JSON.stringify(interceptionErrors)
+				}, failed responses: ${JSON.stringify(failedResponses)})`,
+			);
+			await sleep(50);
+		}
+
+		assert(
+			interceptionErrors.length === 0,
+			`live frames interception errors: ${interceptionErrors.join("; ")}`,
+		);
+		assert(
+			liveEventsStatuses.every((status) => status === 200),
+			`expected 200 for GET ${LIVE_EVENTS_URL} stream, got ${
+				JSON.stringify(liveEventsStatuses)
+			}`,
+		);
+		assert(
+			liveFramesStatuses.every((status) => status === 202),
+			`expected 202 for POST ${LIVE_FRAMES_PREFIX}*, got ${
+				JSON.stringify(liveFramesStatuses)
+			}`,
 		);
 
 		assert(
