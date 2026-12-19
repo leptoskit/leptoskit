@@ -1,19 +1,23 @@
 //! Signing in for the commands that need it: the device flow (RFC 8628)
 //! against the app's own sign-in. `login` shows a code to enter in a
-//! browser, and keeps the tokens in a file only you can read; each command
-//! then sends the access token, renewing it when it runs out.
+//! browser, then saves the tokens for scoped calls to the same origin.
 
 use std::path::PathBuf;
 use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+use reqwest::Url;
+use reqwest::header::HeaderValue;
 use serde::Deserialize;
 use serde::Serialize;
 
 /// The CLI's name: where its tokens are kept, and what to run.
 const APP: &str = "__APP__";
-/// The scopes `login` asks for: every one a command needs.
+const LOGIN: &str = "__LOGIN__";
+const TOKEN_ENV: &str = "__TOKEN_ENV__";
+const DEFAULT_SCOPES: &str = "__DEFAULT_SCOPES__";
+/// The scopes named by published commands.
 const SCOPES: &str = "__SCOPES__";
 /// The environment variable naming the app's client ID, when `--client-id`
 /// doesn't.
@@ -23,6 +27,8 @@ const EARLY: u64 = 30;
 
 #[derive(Deserialize)]
 struct Discovery {
+	registration_endpoint: Option<String>,
+	userinfo_endpoint: Option<String>,
 	token_endpoint: String,
 	#[serde(default)]
 	device_authorization_endpoint: Option<String>,
@@ -44,6 +50,8 @@ struct DeviceAuthorization {
 
 #[derive(Deserialize)]
 struct Tokens {
+	scope: Option<String>,
+	token_type: Option<String>,
 	access_token: String,
 	expires_in: u64,
 	#[serde(default)]
@@ -53,13 +61,15 @@ struct Tokens {
 #[derive(Deserialize)]
 struct OAuthError {
 	error: String,
-	#[serde(default)]
-	error_description: Option<String>,
 }
 
 /// What `login` keeps between commands. Never printed.
 #[derive(Serialize, Deserialize)]
 struct Credentials {
+	#[serde(default)]
+	dynamic: bool,
+	#[serde(default)]
+	scope: Option<String>,
 	server_url: String,
 	client_id: String,
 	token_endpoint: String,
@@ -96,112 +106,480 @@ fn directory() -> Result<PathBuf, String> {
 			}
 		})
 		.ok_or("can't tell where to keep the sign-in: set XDG_CONFIG_HOME or HOME")?;
-	Ok(base.join(APP))
-}
-
-fn credentials_path() -> Result<PathBuf, String> {
-	Ok(directory()?.join("credentials.json"))
-}
-
-fn load() -> Result<Option<Credentials>, String> {
-	let path = credentials_path()?;
-
-	match std::fs::read(&path) {
-		Ok(bytes) => serde_json::from_slice(&bytes)
-			.map(Some)
-			.map_err(|_| format!("{} is damaged; run `{APP} logout`", path.display())),
-
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-		Err(error) => Err(format!("couldn't read {}: {error}", path.display())),
+	if !base.is_absolute() {
+		return Err("use an absolute config directory".to_owned());
 	}
+	let dir = base.join(APP);
+	if dir.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
+		return Err("config directory must not be a symlink".to_owned());
+	}
+	Ok(dir)
 }
 
-/// Writes the credentials readable only by you, replacing the old file in
-/// one step.
-fn save(credentials: &Credentials) -> Result<(), String> {
-	let directory = directory()?;
-	std::fs::create_dir_all(&directory)
-		.map_err(|error| format!("couldn't create {}: {error}", directory.display()))?;
-	let path = directory.join("credentials.json");
-	let staged = directory.join(format!("credentials.{}.json", std::process::id()));
-	let json = serde_json::to_vec(credentials).map_err(|error| error.to_string())?;
-	let mut options = std::fs::OpenOptions::new();
-	options.write(true).create(true).truncate(true);
-	#[cfg(unix)]
+/// Credentials stay on the chosen origin, including on renewal and revocation.
+fn origin(value: &str) -> Result<String, String> {
+	let url = Url::parse(value).map_err(|_| "invalid server origin")?;
+	let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+	if !(url.scheme() == "https" || (local && url.scheme() == "http"))
+		|| url.host_str().is_none()
+		|| !url.username().is_empty()
+		|| url.password().is_some()
+		|| url.path() != "/"
+		|| url.query().is_some()
+		|| url.fragment().is_some()
 	{
-		use std::os::unix::fs::OpenOptionsExt;
-		options.mode(0o600);
+		return Err("use an HTTPS server origin (HTTP only on loopback)".to_owned());
 	}
-	let written = options
-		.open(&staged)
-		.and_then(|mut file| std::io::Write::write_all(&mut file, &json))
-		.and_then(|()| std::fs::rename(&staged, &path));
-	written.map_err(|error| {
-		let _ = std::fs::remove_file(&staged);
-		format!("couldn't write {}: {error}", path.display())
-	})
+	Ok(url.origin().ascii_serialization())
 }
 
-fn forget() -> Result<(), String> {
-	let path = credentials_path()?;
-
-	match std::fs::remove_file(&path) {
-		Ok(()) => Ok(()),
-
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-		Err(error) => Err(format!("couldn't remove {}: {error}", path.display())),
-	}
+pub fn http() -> Result<reqwest::Client, String> {
+	reqwest::Client::builder()
+		.redirect(reqwest::redirect::Policy::none())
+		.timeout(Duration::from_secs(30))
+		.build()
+		.map_err(|_| "couldn't initialize HTTP".to_owned())
 }
 
-/// Holds the renewal lock: two commands renewing at once would each spend
-/// the same refresh token, and the second use signs you out.
-struct Lock(PathBuf);
+fn bearer(token: &str) -> Result<HeaderValue, String> {
+	if token.is_empty() || token.bytes().any(|c| !c.is_ascii_graphic()) {
+		return Err("invalid bearer token".to_owned());
+	}
+	let mut value =
+		HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| "invalid bearer token")?;
+	value.set_sensitive(true);
+	Ok(value)
+}
 
-impl Lock {
-	async fn take() -> Result<Self, String> {
-		let directory = directory()?;
-		std::fs::create_dir_all(&directory)
-			.map_err(|error| format!("couldn't create {}: {error}", directory.display()))?;
-		let path = directory.join("credentials.lock");
+fn check_grant(granted: Option<&str>, requested: &str) -> Result<(), String> {
+	if granted.is_some_and(|grant| {
+		grant
+			.split_whitespace()
+			.any(|held| !requested.split_whitespace().any(|s| s == held))
+	}) {
+		return Err("server returned an unrequested scope".to_owned());
+	}
+	Ok(())
+}
 
-		for _ in 0..100 {
-			match std::fs::OpenOptions::new()
-				.write(true)
-				.create_new(true)
-				.open(&path)
-			{
-				Ok(_) => return Ok(Self(path)),
+pub struct Profile {
+	server: String,
+	name: String,
+}
 
-				Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-					// A lock left by a command that crashed is stale after 30
-					// s.
-					let stale = std::fs::metadata(&path)
-						.and_then(|metadata| metadata.modified())
-						.ok()
-						.and_then(|modified| modified.elapsed().ok())
-						.is_some_and(|age| age > Duration::from_secs(30));
-					if stale {
-						let _ = std::fs::remove_file(&path);
-					} else {
-						tokio::time::sleep(Duration::from_millis(100)).await;
-					}
-				}
+impl Profile {
+	pub fn new(server: &str, name: &str) -> Result<Self, String> {
+		if name.is_empty()
+			|| name.len() > 64
+			|| !name
+				.bytes()
+				.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+		{
+			return Err("use 1-64 lowercase letters, digits, '-' or '_' for --profile".to_owned());
+		}
+		Ok(Self {
+			server: origin(server)?,
+			name: name.to_owned(),
+		})
+	}
 
-				Err(error) => return Err(format!("couldn't lock {}: {error}", path.display())),
+	fn endpoint(&self, value: &str) -> Result<(), String> {
+		let url = Url::parse(value).map_err(|_| "invalid sign-in endpoint")?;
+		if url.origin().ascii_serialization() != self.server
+			|| !url.username().is_empty()
+			|| url.password().is_some()
+			|| url.fragment().is_some()
+		{
+			return Err("refusing a sign-in endpoint outside this server".to_owned());
+		}
+		Ok(())
+	}
+
+	fn automation(&self) -> Result<Option<HeaderValue>, String> {
+		let Some(raw) = std::env::var_os(TOKEN_ENV) else {
+			return Ok(None);
+		};
+		let key = format!("{TOKEN_ENV}_ORIGIN");
+		let configured = std::env::var_os(&key);
+		let expected = configured
+			.as_deref()
+			.map_or(Ok(crate::api::DEFAULT_SERVER_URL), |s| {
+				s.to_str().ok_or("invalid token origin")
+			})?;
+		if origin(expected)? != self.server {
+			return Err(format!(
+				"refusing to forward {TOKEN_ENV} to this server; check {key}"
+			));
+		}
+		bearer(raw.to_str().ok_or("invalid bearer token")?).map(Some)
+	}
+
+	fn path(&self) -> Result<PathBuf, String> {
+		let filename = if self.name == "default" {
+			"credentials.json".to_owned()
+		} else {
+			format!("credentials.{}.json", self.name)
+		};
+		Ok(directory()?.join(filename))
+	}
+
+	fn load(&self) -> Result<Option<Credentials>, String> {
+		let path = self.path()?;
+		let meta = match path.symlink_metadata() {
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+			other => other.map_err(|_| "cannot inspect credentials")?,
+		};
+		if !meta.is_file() {
+			return Err("credentials must be a regular file".to_owned());
+		}
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			if meta.permissions().mode() & 0o077 != 0 {
+				return Err(format!("restrict {} to mode 600", path.display()));
 			}
 		}
+		let bytes = std::fs::read(&path).map_err(|_| "cannot read credentials")?;
+		let saved: Credentials = serde_json::from_slice(&bytes)
+			.map_err(|_| format!("damaged credentials at {}", path.display()))?;
+		if origin(&saved.server_url)? != self.server {
+			return Err(
+				"this profile belongs to another server; use a different --profile".to_owned(),
+			);
+		}
+		Ok(Some(saved))
+	}
 
-		Err(format!(
-			"another `{APP}` command is renewing the sign-in; try again"
-		))
+	/// The OS releases this lock even if a process dies during refresh.
+	async fn lock(&self) -> Result<std::fs::File, String> {
+		let dir = directory()?;
+		std::fs::create_dir_all(&dir).map_err(|_| "cannot create config directory")?;
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+				.map_err(|_| "cannot secure config directory")?;
+		}
+		let lock = std::fs::OpenOptions::new()
+			.create(true)
+			.truncate(false)
+			.write(true)
+			.open(self.path()?.with_extension("lock"))
+			.map_err(|_| "cannot open profile lock")?;
+		for _ in 0..100 {
+			match lock.try_lock() {
+				Ok(()) => return Ok(lock),
+				Err(std::fs::TryLockError::WouldBlock) => {
+					tokio::time::sleep(Duration::from_millis(100)).await
+				}
+				Err(_) => return Err("cannot lock this profile".to_owned()),
+			}
+		}
+		Err("another command is updating this profile; retry shortly".to_owned())
+	}
+
+	fn save(&self, saved: &Credentials) -> Result<(), String> {
+		let path = self.path()?;
+		let staged = path.with_extension(format!("{}.tmp", std::process::id()));
+		let mut options = std::fs::OpenOptions::new();
+		options.write(true).create_new(true);
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::OpenOptionsExt;
+			options.mode(0o600);
+		}
+		let bytes = serde_json::to_vec(saved).map_err(|_| "cannot encode credentials")?;
+		let mut file = options
+			.open(&staged)
+			.map_err(|_| "cannot stage credentials")?;
+		let result = std::io::Write::write_all(&mut file, &bytes).and_then(|()| file.sync_all());
+		drop(file);
+		result
+			.and_then(|()| std::fs::rename(&staged, path))
+			.map_err(|_| {
+				let _ = std::fs::remove_file(staged);
+				"cannot save credentials".to_owned()
+			})
+	}
+
+	pub async fn login(
+		&self,
+		explicit: Option<String>,
+		requested: Vec<String>,
+		non_interactive: bool,
+	) -> Result<String, String> {
+		if non_interactive || std::env::var_os(TOKEN_ENV).is_some() {
+			return Err(format!(
+				"device login requires approval; for automation set {TOKEN_ENV} and run the command directly"
+			));
+		}
+		let _lock = self.lock().await?;
+		let saved = self.load()?;
+		let previous = saved
+			.as_ref()
+			.and_then(|old| old.scope.as_deref())
+			.unwrap_or_default();
+		let mut scopes: Vec<&str> = previous.split_whitespace().collect();
+		if requested.is_empty() && scopes.is_empty() {
+			scopes.extend(DEFAULT_SCOPES.split_whitespace());
+		}
+		for scope in &requested {
+			if scope != "openid" && !SCOPES.split_whitespace().any(|s| s == scope) {
+				return Err(format!("unknown scope; choose from {SCOPES} or openid"));
+			}
+			if !scopes.contains(&scope.as_str()) {
+				scopes.push(scope);
+			}
+		}
+		let scope = scopes.join(" ");
+		let http = http()?;
+		let discovery = discover(&http, &self.server).await?;
+		let endpoint = discovery
+			.device_authorization_endpoint
+			.as_deref()
+			.ok_or("server doesn't offer device sign-in")?;
+		self.endpoint(endpoint)?;
+		self.endpoint(&discovery.token_endpoint)?;
+		if let Some(revoke) = &discovery.revocation_endpoint {
+			self.endpoint(revoke)?;
+		}
+		let (client_id, dynamic) = match explicit.or_else(|| std::env::var(CLIENT_ID_ENV).ok()) {
+			Some(id) if id.trim().is_empty() => return Err("empty client ID".to_owned()),
+			Some(id) => (id, false),
+			None => match saved.as_ref() {
+				Some(old) if !old.dynamic || previous == scope => {
+					(old.client_id.clone(), old.dynamic)
+				}
+				_ => (self.register(&http, &discovery, &scope).await?, true),
+			},
+		};
+		let device = start_device(&http, endpoint, &client_id, &scope).await?;
+		self.endpoint(&device.verification_uri)?;
+		eprintln!(
+			"To sign in, open {} and enter the code {}",
+			device.verification_uri, device.user_code
+		);
+		if let Some(complete) = &device.verification_uri_complete {
+			self.endpoint(complete)?;
+			eprintln!("(or open {complete})");
+		}
+		let tokens = wait_for_approval(&http, &discovery, &client_id, &device).await?;
+		check_grant(tokens.scope.as_deref(), &scope)?;
+		let credentials = Credentials {
+			dynamic,
+			server_url: self.server.clone(),
+			client_id,
+			token_endpoint: discovery.token_endpoint,
+			revocation_endpoint: discovery.revocation_endpoint,
+			scope: tokens.scope.or(Some(scope)),
+			access_token: tokens.access_token,
+			refresh_token: tokens.refresh_token,
+			expires_at: now().saturating_add(tokens.expires_in),
+		};
+		self.save(&credentials)?;
+		if let Some(old) = saved {
+			if self.revoke(&old).await.is_err() {
+				eprintln!("The previous sign-in could not be revoked.");
+			}
+		}
+		Ok(format!("Signed in to {}.", self.server))
+	}
+
+	async fn register(
+		&self,
+		http: &reqwest::Client,
+		discovery: &Discovery,
+		scope: &str,
+	) -> Result<String, String> {
+		#[derive(Deserialize)]
+		struct Registration {
+			client_id: String,
+			client_secret: Option<String>,
+		}
+		let guidance = || {
+			format!(
+				"public device registration unavailable; pass --client-id or set {CLIENT_ID_ENV}"
+			)
+		};
+		let endpoint = discovery
+			.registration_endpoint
+			.as_deref()
+			.ok_or_else(guidance)?;
+		self.endpoint(endpoint)?;
+		let response = http
+			.post(endpoint)
+			.json(&serde_json::json!({
+				"client_name": APP,
+				"application_type": "native",
+				"token_endpoint_auth_method": "none",
+				"grant_types": [DEVICE_GRANT, "refresh_token"],
+				"response_types": [],
+				"redirect_uris": [],
+				"scope": scope
+			}))
+			.send()
+			.await
+			.map_err(|_| guidance())?;
+		if !response.status().is_success() {
+			return Err(guidance());
+		}
+		let client: Registration = response.json().await.map_err(|_| guidance())?;
+		if client.client_secret.is_some() || client.client_id.trim().is_empty() {
+			return Err(guidance());
+		}
+		Ok(client.client_id)
+	}
+
+	async fn revoke(&self, saved: &Credentials) -> Result<(), String> {
+		let url = saved
+			.revocation_endpoint
+			.as_deref()
+			.ok_or("no revocation endpoint")?;
+		self.endpoint(url)?;
+		let token = saved.refresh_token.as_ref().unwrap_or(&saved.access_token);
+		let response = post(
+			&http()?,
+			url,
+			&[("token", token), ("client_id", &saved.client_id)],
+		)
+		.await?;
+		if !response.status().is_success() {
+			return Err("revocation failed".to_owned());
+		}
+		Ok(())
+	}
+
+	pub async fn logout(&self) -> Result<String, String> {
+		let _lock = self.lock().await?;
+		let Some(saved) = self.load()? else {
+			return Ok("No saved sign-in for this profile.".to_owned());
+		};
+		let revoked = self.revoke(&saved).await.is_ok();
+		std::fs::remove_file(self.path()?).map_err(|_| "couldn't remove credentials")?;
+		if !revoked {
+			eprintln!("Local sign-in removed; remote revocation could not be confirmed.");
+		}
+		Ok(format!("Signed out of {}.", self.server))
+	}
+
+	pub async fn authorization(&self, required: &str) -> Result<HeaderValue, String> {
+		if let Some(value) = self.automation()? {
+			return Ok(value);
+		}
+		let flags = required
+			.split_whitespace()
+			.map(|scope| format!(" --scope {scope}"))
+			.collect::<String>();
+		let prompt = || {
+			format!(
+				"run `{APP} {LOGIN}{flags} --profile {}` or set {TOKEN_ENV}",
+				self.name
+			)
+		};
+		let mut saved = self.load()?.ok_or_else(prompt)?;
+		if now() + EARLY >= saved.expires_at {
+			let _lock = self.lock().await?;
+			saved = self.load()?.ok_or_else(prompt)?;
+			if now() + EARLY >= saved.expires_at {
+				let Some(refresh) = saved.refresh_token.as_deref() else {
+					return Err(format!("sign-in expired; {}", prompt()));
+				};
+				self.endpoint(&saved.token_endpoint)?;
+				let answer = token(
+					&http()?,
+					&saved.token_endpoint,
+					&[
+						("grant_type", "refresh_token"),
+						("refresh_token", refresh),
+						("client_id", &saved.client_id),
+					],
+				)
+				.await?;
+				let Answer::Tokens(tokens) = answer else {
+					return Err(format!("renewal refused; {}", prompt()));
+				};
+				if let Some(previous) = saved.scope.as_deref() {
+					check_grant(tokens.scope.as_deref(), previous)?;
+				}
+				saved.access_token = tokens.access_token;
+				saved.refresh_token = tokens.refresh_token.or(saved.refresh_token);
+				saved.scope = tokens.scope.or(saved.scope);
+				saved.expires_at = now().saturating_add(tokens.expires_in);
+				self.save(&saved)?;
+			}
+		}
+		if let Some(granted) = &saved.scope {
+			if !required
+				.split_whitespace()
+				.all(|need| granted.split_whitespace().any(|s| s == need))
+			{
+				return Err(format!("missing permission; {}", prompt()));
+			}
+		}
+		bearer(&saved.access_token)
+	}
+
+	fn summary(&self) -> Result<serde_json::Value, String> {
+		let mut info = serde_json::json!({"profile":self.name, "server":self.server, "source":"none", "scopes":null});
+		if self.automation()?.is_some() {
+			info["source"] = TOKEN_ENV.into();
+		} else if let Some(saved) = self.load()? {
+			info["source"] = "device".into();
+			info["expires_at"] = saved.expires_at.into();
+			info["expired"] = (saved.expires_at <= now()).into();
+			info["scopes"] = saved.scope.into();
+		}
+		Ok(info)
+	}
+
+	pub fn permissions(&self, commands: &[(&str, &str)]) -> Result<String, String> {
+		let mut info = self.summary()?;
+		info["required"] = serde_json::json!(
+			commands
+				.iter()
+				.copied()
+				.collect::<std::collections::BTreeMap<_, _>>()
+		);
+		Ok(info.to_string())
+	}
+
+	pub async fn status(&self, whoami: bool) -> Result<String, String> {
+		let mut info = self.summary()?;
+		if whoami && info["source"] == "none" {
+			return Err(format!(
+				"no credentials; run `{APP} {LOGIN}` or set {TOKEN_ENV}"
+			));
+		}
+		if whoami && info["source"] == "device" {
+			let value = self.authorization("openid").await?;
+			let http = http()?;
+			let url = discover(&http, &self.server)
+				.await?
+				.userinfo_endpoint
+				.ok_or("no userinfo endpoint")?;
+			self.endpoint(&url)?;
+			let response = http
+				.get(url)
+				.header(reqwest::header::AUTHORIZATION, value)
+				.send()
+				.await
+				.map_err(|_| "couldn't reach userinfo")?;
+			if !response.status().is_success() {
+				return Err("userinfo refused this credential".to_owned());
+			}
+			#[derive(Deserialize)]
+			struct User {
+				sub: String,
+			}
+			let user: User = response.json().await.map_err(|_| "invalid userinfo")?;
+			info = self.summary()?;
+			info["subject"] = user.sub.into();
+		}
+		Ok(info.to_string())
 	}
 }
 
-impl Drop for Lock {
-	fn drop(&mut self) {
-		let _ = std::fs::remove_file(&self.0);
-	}
-}
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 async fn discover(http: &reqwest::Client, server_url: &str) -> Result<Discovery, String> {
 	let url = format!("{server_url}/.well-known/openid-configuration");
@@ -209,7 +587,7 @@ async fn discover(http: &reqwest::Client, server_url: &str) -> Result<Discovery,
 		.get(&url)
 		.send()
 		.await
-		.map_err(|error| format!("couldn't reach {url}: {error}"))?;
+		.map_err(|_| "couldn't reach the sign-in server".to_owned())?;
 
 	if !response.status().is_success() {
 		return Err(format!(
@@ -245,7 +623,7 @@ async fn post(
 		.body(body)
 		.send()
 		.await
-		.map_err(|error| format!("couldn't reach {url}: {error}"))
+		.map_err(|_| "couldn't reach the sign-in server".to_owned())
 }
 
 async fn token(http: &reqwest::Client, url: &str, form: &[(&str, &str)]) -> Result<Answer, String> {
@@ -254,9 +632,18 @@ async fn token(http: &reqwest::Client, url: &str, form: &[(&str, &str)]) -> Resu
 	let bytes = response.bytes().await.map_err(|error| error.to_string())?;
 
 	if success {
-		serde_json::from_slice(&bytes)
-			.map(Answer::Tokens)
-			.map_err(|_| "the server's tokens didn't make sense".to_owned())
+		let tokens: Tokens =
+			serde_json::from_slice(&bytes).map_err(|_| "invalid token response")?;
+		if tokens
+			.token_type
+			.as_deref()
+			.is_some_and(|kind| !kind.eq_ignore_ascii_case("Bearer"))
+			|| tokens.expires_in == 0
+		{
+			return Err("expected an unexpired bearer token".to_owned());
+		}
+		bearer(&tokens.access_token)?;
+		Ok(Answer::Tokens(tokens))
 	} else {
 		serde_json::from_slice(&bytes)
 			.map(Answer::Refused)
@@ -264,61 +651,17 @@ async fn token(http: &reqwest::Client, url: &str, form: &[(&str, &str)]) -> Resu
 	}
 }
 
-fn describe(error: &OAuthError) -> String {
-	match &error.error_description {
-		Some(description) => format!("{}: {description}", error.error),
-		None => error.error.clone(),
-	}
-}
-
-/// `login`: shows a code to enter in a browser, waits for you to approve
-/// it, and keeps the tokens.
-pub async fn login(server_url: &str, client_id: Option<String>) -> Result<String, String> {
-	let client_id = registered_client_id(client_id)?;
-	let http = reqwest::Client::new();
-	let discovery = discover(&http, server_url).await?;
-	let device_endpoint = discovery
-		.device_authorization_endpoint
-		.as_deref()
-		.ok_or_else(|| format!("{server_url} doesn't offer sign-in for devices"))?;
-	let device = start_device(&http, device_endpoint, &client_id).await?;
-
-	eprintln!(
-		"To sign in, open {} and enter the code {}",
-		device.verification_uri, device.user_code
-	);
-
-	if let Some(complete) = &device.verification_uri_complete {
-		eprintln!("(or open {complete})");
-	}
-
-	wait_for_approval(&http, &discovery, &client_id, &device, server_url).await
-}
-
-/// The client ID from the flag or the environment, or what to do about it.
-fn registered_client_id(client_id: Option<String>) -> Result<String, String> {
-	client_id
-		.or_else(|| std::env::var(CLIENT_ID_ENV).ok())
-		.filter(|id| !id.is_empty())
-		.ok_or_else(|| {
-			format!(
-				"pass --client-id, or set {CLIENT_ID_ENV}: the client ID of this CLI, registered \
-				 with `lk auth idp client add \"{APP}\" --public --grant device --scopes {}`",
-				SCOPES.replace(' ', ",")
-			)
-		})
-}
-
 /// Asks the server for a device code to show.
 async fn start_device(
 	http: &reqwest::Client,
 	endpoint: &str,
 	client_id: &str,
+	scope: &str,
 ) -> Result<DeviceAuthorization, String> {
 	let response = post(
 		http,
 		endpoint,
-		&[("client_id", client_id), ("scope", SCOPES)],
+		&[("client_id", client_id), ("scope", scope)],
 	)
 	.await?;
 
@@ -328,7 +671,7 @@ async fn start_device(
 			.await
 			.map_err(|_| "the server refused to start signing in".to_owned())?;
 
-		return Err(describe(&error));
+		return Err(refusal(&error));
 	}
 
 	response
@@ -337,146 +680,43 @@ async fn start_device(
 		.map_err(|_| "the server's answer didn't make sense".to_owned())
 }
 
-/// Waits for the person to approve the code, and keeps the tokens.
+fn refusal(error: &OAuthError) -> String {
+	match error.error.as_str() {
+		"access_denied" => "sign-in refused",
+		"invalid_scope" => "scope unavailable for this client",
+		"invalid_client" => "invalid public client ID",
+		"expired_token" => "device code expired",
+		_ => "server refused sign-in",
+	}
+	.to_owned()
+}
+
 async fn wait_for_approval(
 	http: &reqwest::Client,
 	discovery: &Discovery,
 	client_id: &str,
 	device: &DeviceAuthorization,
-	server_url: &str,
-) -> Result<String, String> {
+) -> Result<Tokens, String> {
 	let mut interval = device.interval.unwrap_or(5).max(1);
-	let deadline = now() + device.expires_in;
-
-	while now() < deadline {
+	let deadline = now().saturating_add(device.expires_in.min(1800));
+	while interval <= deadline.saturating_sub(now()) {
 		tokio::time::sleep(Duration::from_secs(interval)).await;
-		let answer = token(
+		match token(
 			http,
 			&discovery.token_endpoint,
 			&[
-				("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+				("grant_type", DEVICE_GRANT),
 				("device_code", &device.device_code),
 				("client_id", client_id),
 			],
 		)
-		.await?;
-
-		match answer {
-			Answer::Tokens(tokens) => {
-				save(&Credentials {
-					server_url: server_url.to_owned(),
-					client_id: client_id.to_owned(),
-					token_endpoint: discovery.token_endpoint.clone(),
-					revocation_endpoint: discovery.revocation_endpoint.clone(),
-					access_token: tokens.access_token,
-					refresh_token: tokens.refresh_token,
-					expires_at: now() + tokens.expires_in,
-				})?;
-				return Ok(format!("Signed in to {server_url}."));
-			}
-
+		.await?
+		{
+			Answer::Tokens(tokens) => return Ok(tokens),
 			Answer::Refused(error) if error.error == "authorization_pending" => {}
-
 			Answer::Refused(error) if error.error == "slow_down" => interval += 5,
-
-			Answer::Refused(error) if error.error == "access_denied" => {
-				return Err("the sign-in was refused".to_owned());
-			}
-			Answer::Refused(error) => return Err(describe(&error)),
+			Answer::Refused(error) => return Err(refusal(&error)),
 		}
 	}
-
-	Err(format!("the code expired; run `{APP} login` again"))
-}
-/// `logout`: revokes the tokens, and forgets them.
-pub async fn logout(server_url: &str) -> Result<String, String> {
-	let Some(credentials) = load()? else {
-		return Ok("You weren't signed in.".to_owned());
-	};
-
-	if let (Some(revocation), Some(refresh)) =
-		(&credentials.revocation_endpoint, &credentials.refresh_token)
-	{
-		// Forgotten either way; a server that can't be reached ends the
-		// sign-in when its tokens expire.
-		let _ = post(
-			&reqwest::Client::new(),
-			revocation,
-			&[("token", refresh), ("client_id", &credentials.client_id)],
-		)
-		.await;
-	}
-	forget()?;
-	Ok(format!(
-		"Signed out of {}.",
-		if credentials.server_url.is_empty() {
-			server_url
-		} else {
-			&credentials.server_url
-		}
-	))
-}
-
-/// The `Authorization` header for a command, renewing the access token
-/// first when it's about to run out. `None` when nobody signed in to this
-/// server, so the command goes without.
-pub async fn authorization(server_url: &str) -> Result<Option<String>, String> {
-	let Some(credentials) = load()? else {
-		return Ok(None);
-	};
-
-	if credentials.server_url != server_url {
-		return Ok(None);
-	}
-
-	if now() + EARLY < credentials.expires_at {
-		return Ok(Some(format!("Bearer {}", credentials.access_token)));
-	}
-
-	let _lock = Lock::take().await?;
-	// Another command may have renewed it while this one waited.
-	let Some(credentials) = load()? else {
-		return Ok(None);
-	};
-
-	if now() + EARLY < credentials.expires_at {
-		return Ok(Some(format!("Bearer {}", credentials.access_token)));
-	}
-
-	let Some(refresh) = credentials.refresh_token.clone() else {
-		forget()?;
-
-		return Err(format!("the sign-in expired; run `{APP} login`"));
-	};
-
-	let answer = token(
-		&reqwest::Client::new(),
-		&credentials.token_endpoint,
-		&[
-			("grant_type", "refresh_token"),
-			("refresh_token", &refresh),
-			("client_id", &credentials.client_id),
-		],
-	)
-	.await?;
-
-	match answer {
-		Answer::Tokens(tokens) => {
-			let header = format!("Bearer {}", tokens.access_token);
-			save(&Credentials {
-				access_token: tokens.access_token,
-				refresh_token: tokens.refresh_token.or(Some(refresh)),
-				expires_at: now() + tokens.expires_in,
-				..credentials
-			})?;
-			Ok(Some(header))
-		}
-		Answer::Refused(error) => {
-			forget()?;
-			Err(format!(
-				"you've been signed out ({}); run `{APP} login`",
-				describe(&error)
-			))
-		}
-	}
+	Err(format!("the code expired; run `{APP} {LOGIN}` again"))
 }
