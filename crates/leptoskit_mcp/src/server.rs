@@ -977,6 +977,7 @@ impl ServerBuilder {
 	#[cfg(any(feature = "postgres", feature = "sqlite"))]
 	#[must_use]
 	pub fn rpc(mut self, rpc: leptoskit_rpc::server::Server) -> Self {
+		self.service = rpc.service_name().map(str::to_owned);
 		self.db = Some(rpc.db().clone());
 		self.rpc = Some(rpc);
 		self

@@ -402,6 +402,7 @@ fn descriptor(
 		scopes: &[],
 		service: None,
 		rpc_operation: false,
+		agent: None,
 	}
 }
 
