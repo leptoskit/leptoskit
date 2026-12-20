@@ -1783,8 +1783,25 @@ pub async fn the_last_owner_stays_under_concurrent_changes(app: &App) {
 	}
 }
 
+pub fn capped(config: &mut leptoskit_cloud::server::ControlConfig) {
+	config.catalogue = Some(
+		leptoskit_cloud::server::catalogue_from_json(
+			r#"{
+		"currency":"usd",
+		"plans":[{"id":"hobby","name":"Hobby","monthly":0,"limits":{"projects":200,"custom_domains":0}}]
+	}"#,
+		)
+		.expect("catalogue"),
+	);
+}
+
 /// Racing creates can't take an organisation or project past its caps:
 /// with one place left, one of eight calls gets it.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
 pub async fn caps_hold_under_concurrent_creates(app: &App) {
 	use leptoskit_cloud::access::TokenScope;
 	use leptoskit_cloud::projects::EnvironmentKind;
@@ -1860,7 +1877,7 @@ pub async fn caps_hold_under_concurrent_creates(app: &App) {
 	for (operation, code, args) in [
 		(
 			"create_project",
-			"too_many_projects",
+			"quota_exceeded",
 			(0..8)
 				.map(
 					|n| json!({ "organization": org, "slug": format!("race-{n}"), "name": "Race" }),
@@ -1899,7 +1916,11 @@ pub async fn caps_hold_under_concurrent_creates(app: &App) {
 		assert_eq!(made, 1, "{operation}: {answers:?}");
 
 		for answer in answers.iter().filter(|answer| answer.status != 200) {
-			assert!(refused_or_busy(answer, code), "{operation}: {answer:?}");
+			if operation == "create_project" && answer.status == 403 {
+				answer.refused(403, code);
+			} else {
+				assert!(refused_or_busy(answer, code), "{operation}: {answer:?}");
+			}
 		}
 	}
 
@@ -1921,6 +1942,44 @@ pub async fn caps_hold_under_concurrent_creates(app: &App) {
 		.await
 		.expect("count");
 	assert_eq!((projects, environments, tokens), (200, 50, 200));
+
+	// Removing only the project limit must work past the old global ceiling.
+	let ops = super::shipping::operator(app).await;
+	let change = |previous: Value, overrides: Value| {
+		app.call(
+			"set_organization_limits",
+			json!({"id": organization_id.uuid(), "previous": previous, "overrides": overrides}),
+			As::Session(&ops),
+		)
+	};
+	let unlimited = json!({"projects": "unlimited"});
+	let saved = change(json!({}), unlimited.clone())
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(saved["plan"], "hobby");
+	assert_eq!(saved["effective"]["custom_domains"], 0);
+	assert!(saved["effective"]["projects"].is_null());
+	app.project(As::Session(&ana), &org, "beyond").await;
+	change(json!({}), json!({}))
+		.await
+		.refused(409, "stale_revision");
+	change(unlimited, json!({})).await.expect(200);
+	app.call(
+		"create_project",
+		json!({"organization": org, "slug": "more", "name": "More"}),
+		As::Session(&ana),
+	)
+	.await
+	.refused(403, "quota_exceeded");
+	assert_eq!(
+		Project::query()
+			.filter(|row| row.organization_id.eq(organization_id))
+			.count(&system)
+			.await
+			.expect("projects"),
+		201
+	);
 }
 
 /// A token can do only what its maker's role allows now: demoting them

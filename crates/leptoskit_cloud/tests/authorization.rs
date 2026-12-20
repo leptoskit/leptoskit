@@ -597,6 +597,7 @@ impl Fixture {
 		match operation {
 			"rpc.inbox" => json!({ "limit": 10 }),
 			"rpc.mark_read" | "rpc.job_status" | "rpc.cancel_job" => json!({ "id": nothing }),
+			"set_organization_limits" => json!({"id": nothing, "previous": {}, "overrides": {}}),
 			"admit_from_waitlist" => json!({ "entry": nothing }),
 			"rpc.mark_all_read"
 			| "whoami"
@@ -608,6 +609,8 @@ impl Fixture {
 			| "plans"
 			| "cloud_invites"
 			| "plan_grants"
+			| "operator_catalogue"
+			| "set_price_catalogue"
 			| "waitlist"
 			| "join_waitlist"
 			| "cluster_environments"
@@ -622,6 +625,7 @@ impl Fixture {
 				json!({ "code": format!("lki_{}_{}", "0".repeat(8), "0".repeat(32)) })
 			}
 			"members"
+			| "organization_limits"
 			| "revoke_plan_grant"
 			| "projects"
 			| "invitations"
@@ -1037,7 +1041,10 @@ async fn operators_and_only_operators_run_the_cloud() {
 				"reconcile" => Outcome::Refused(404, "job_not_found"),
 				"revoke_cloud_invite" => Outcome::Refused(404, "invite_not_found"),
 				// The matrix's control plane has no catalogue to grant from.
-				"grant_plan" => Outcome::Refused(409, "unpriced"),
+				"grant_plan" | "organization_limits" | "set_price_catalogue" => {
+					Outcome::Refused(409, "unpriced")
+				}
+				"set_organization_limits" => Outcome::Refused(404, "organization_not_found"),
 				"revoke_plan_grant" => Outcome::Refused(404, "grant_not_found"),
 				"admit_from_waitlist" => Outcome::Refused(404, "entry_not_found"),
 				"reserve_solana_collection" => Outcome::Refused(409, "nothing_collectible"),

@@ -74,211 +74,15 @@ pub struct DefaultPlan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefaultCatalogue {
 	pub currency: String,
+	pub starting_plan: String,
 	pub plans: Vec<DefaultPlan>,
 	pub meters: BTreeMap<String, DefaultUnitPrice>,
 }
 
-/// The plan priced by agreement: no monthly price, no allowances, no limits
-/// and no spend cap. Nobody subscribes to it; an operator grants it, such as
-/// to their own organisation (`lk cloud operator plan grant`).
-fn staff_plan() -> DefaultPlan {
-	DefaultPlan {
-		id: "staff".to_owned(),
-		name: "Staff".to_owned(),
-		monthly: None,
-		included_usage: 0,
-		allowances: BTreeMap::new(),
-		limits: DefaultLimits {
-			organizations: None,
-			projects: None,
-			custom_domains: None,
-			max_size: None,
-			max_replicas: None,
-			require_sleep: false,
-		},
-		spend_cap: None,
-	}
-}
-
-/// Builds the default production price catalogue for `LeptosKit` Cloud.
-///
-/// Prices are in USD cents (`currency = "usd"`) sized for 65–85%+ gross margins
-/// on Hetzner bare-metal/cloud nodes, Cloudflare for `SaaS`, and R2/B2 storage.
+/// The deployment defaults, shared by the CLI, manifests and cost model.
 #[must_use]
 pub fn default_catalogue() -> DefaultCatalogue {
-	let plans = vec![
-		DefaultPlan {
-			id: "hobby".to_owned(),
-			name: "Hobby".to_owned(),
-			monthly: Some(0),
-			included_usage: 0,
-			allowances: BTreeMap::from([
-				("build_minutes_linux".to_owned(), 60),
-				("compute_seconds_xs".to_owned(), 72_000),
-				("database_storage_mb_months".to_owned(), 512),
-				("egress_mb".to_owned(), 5_120),
-				("notification_pushes".to_owned(), 5_000),
-				("object_storage_mb_months".to_owned(), 1_024),
-			]),
-			limits: DefaultLimits {
-				organizations: Some(1),
-				projects: Some(2),
-				custom_domains: Some(0),
-				max_size: Some("xs".to_owned()),
-				max_replicas: Some(1),
-				require_sleep: true,
-			},
-			spend_cap: Some(0),
-		},
-		DefaultPlan {
-			id: "pro".to_owned(),
-			name: "Pro".to_owned(),
-			monthly: Some(2_900),
-			included_usage: 1_000,
-			allowances: BTreeMap::from([
-				("build_minutes_linux".to_owned(), 500),
-				("database_storage_mb_months".to_owned(), 10_240),
-				("egress_mb".to_owned(), 102_400),
-				("notification_pushes".to_owned(), 100_000),
-				("object_storage_mb_months".to_owned(), 25_600),
-			]),
-			limits: DefaultLimits {
-				organizations: Some(5),
-				projects: Some(20),
-				custom_domains: Some(20),
-				max_size: Some("l".to_owned()),
-				max_replicas: Some(10),
-				require_sleep: false,
-			},
-			spend_cap: Some(5_000),
-		},
-		DefaultPlan {
-			id: "team".to_owned(),
-			name: "Team".to_owned(),
-			monthly: Some(9_900),
-			included_usage: 3_500,
-			allowances: BTreeMap::from([
-				("build_minutes_linux".to_owned(), 2_000),
-				("database_storage_mb_months".to_owned(), 51_200),
-				("egress_mb".to_owned(), 512_000),
-				("notification_pushes".to_owned(), 500_000),
-				("object_storage_mb_months".to_owned(), 102_400),
-			]),
-			limits: DefaultLimits {
-				organizations: Some(20),
-				projects: None,
-				custom_domains: None,
-				max_size: None,
-				max_replicas: None,
-				require_sleep: false,
-			},
-			spend_cap: Some(25_000),
-		},
-		staff_plan(),
-	];
-
-	// Retail meter prices targeting 65-85%+ gross margin on Hetzner + R2 +
-	// Cloudflare:
-	// - compute_seconds_xs: $0.01 / 5,000s (~$5.26/mo always-on vs ~$0.80 COGS)
-	// - compute_seconds_s:  $0.01 / 2,500s (~$10.51/mo always-on vs ~$1.60
-	//   COGS)
-	// - compute_seconds_m:  $0.01 / 1,250s (~$21.02/mo always-on vs ~$3.20
-	//   COGS)
-	// - compute_seconds_l:  $0.01 / 625s   (~$42.05/mo always-on vs ~$6.50
-	//   COGS)
-	// - compute_seconds_xl: $0.02 / 625s   (~$84.10/mo always-on vs ~$13.00
-	//   COGS)
-	// - database_hours_s:   $0.03 / hr     (~$21.90/mo vs ~$4.50 COGS)
-	// - database_hours_m:   $0.06 / hr     (~$43.80/mo vs ~$9.00 COGS)
-	// - database_hours_l:   $0.12 / hr     (~$87.60/mo vs ~$18.00 COGS)
-	// - database_storage:   $0.25 / GB-mo  ($0.01 / 40 MB-mo vs ~$0.05 COGS)
-	// - object_storage:     $0.05 / GB-mo  ($0.01 / 200 MB-mo vs $0.015 R2
-	//   COGS)
-	// - egress_mb:          $0.02 / GB     ($0.01 / 500 MB)
-	// - build_minutes_linux:$0.01 / min
-	// - build_minutes_macos:$0.08 / min
-	// - custom_hostname:    $1.00 / hostname-mo (vs $0.10 Cloudflare for SaaS)
-	// - notification_pushes:$0.50 / 100k pushes ($0.01 / 2,000 pushes)
-	let meters = BTreeMap::from([
-		(
-			"build_minutes_linux".to_owned(),
-			DefaultUnitPrice { minor: 1, per: 1 },
-		),
-		(
-			"build_minutes_macos".to_owned(),
-			DefaultUnitPrice { minor: 8, per: 1 },
-		),
-		(
-			"compute_seconds_xs".to_owned(),
-			DefaultUnitPrice {
-				minor: 1,
-				per: 5_000,
-			},
-		),
-		(
-			"compute_seconds_s".to_owned(),
-			DefaultUnitPrice {
-				minor: 1,
-				per: 2_500,
-			},
-		),
-		(
-			"compute_seconds_m".to_owned(),
-			DefaultUnitPrice {
-				minor: 1,
-				per: 1_250,
-			},
-		),
-		(
-			"compute_seconds_l".to_owned(),
-			DefaultUnitPrice { minor: 1, per: 625 },
-		),
-		(
-			"compute_seconds_xl".to_owned(),
-			DefaultUnitPrice { minor: 2, per: 625 },
-		),
-		(
-			"custom_hostname_months".to_owned(),
-			DefaultUnitPrice { minor: 100, per: 1 },
-		),
-		(
-			"database_hours_s".to_owned(),
-			DefaultUnitPrice { minor: 3, per: 1 },
-		),
-		(
-			"database_hours_m".to_owned(),
-			DefaultUnitPrice { minor: 6, per: 1 },
-		),
-		(
-			"database_hours_l".to_owned(),
-			DefaultUnitPrice { minor: 12, per: 1 },
-		),
-		(
-			"database_storage_mb_months".to_owned(),
-			DefaultUnitPrice { minor: 1, per: 40 },
-		),
-		(
-			"egress_mb".to_owned(),
-			DefaultUnitPrice { minor: 1, per: 500 },
-		),
-		(
-			"notification_pushes".to_owned(),
-			DefaultUnitPrice {
-				minor: 1,
-				per: 2_000,
-			},
-		),
-		(
-			"object_storage_mb_months".to_owned(),
-			DefaultUnitPrice { minor: 1, per: 200 },
-		),
-	]);
-
-	DefaultCatalogue {
-		currency: "usd".to_owned(),
-		plans,
-		meters,
-	}
+	serde_json::from_str(include_str!("catalogue.json")).expect("valid bundled catalogue")
 }
 
 /// Serialises [`default_catalogue`] to pretty-printed JSON suitable for
@@ -453,13 +257,13 @@ pub fn cost_model(scale: ScaleTier) -> CostModel {
 		.iter()
 		.find(|plan| plan.id == "pro")
 		.and_then(|plan| plan.monthly)
-		.unwrap_or(2_900);
+		.expect("the modelled plan has a monthly price");
 	let team_monthly = catalogue
 		.plans
 		.iter()
 		.find(|plan| plan.id == "team")
 		.and_then(|plan| plan.monthly)
-		.unwrap_or(9_900);
+		.expect("the modelled plan has a monthly price");
 
 	let monthly_infra_cents: u64 = bom.iter().fold(0_u64, |sum, item| {
 		sum.saturating_add(item.total_monthly_cents)

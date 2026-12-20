@@ -44,6 +44,7 @@ leptoskit_axum = { workspace = true, optional = true }
 leptoskit_cloud = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
 leptoskit_router = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, optional = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 url = { workspace = true, optional = true }
@@ -69,7 +70,6 @@ leptoskit_cloud_platform = { workspace = true }
 leptoskit_router_codegen = { workspace = true }
 leptoskit_testing = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls-tls"] }
-serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "time"] }
 tower = { workspace = true, features = ["util"] }

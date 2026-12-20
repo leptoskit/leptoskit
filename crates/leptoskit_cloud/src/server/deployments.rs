@@ -1055,9 +1055,8 @@ pub(crate) async fn deploy(
 	)
 	.await?;
 	// A grant past its date decides no limit or cap checked here.
-	super::plans::settle_for_check(cx, &mut access.organization).await?;
+	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let environment = environment(cx.tx(), &project, environment_name).await?;
-	let services = services(cx.context())?;
 	let shipping = services.shipping();
 	let organization = access.organization.clone();
 
@@ -1225,11 +1224,16 @@ pub(crate) async fn preview_release(
 	)
 	.await?;
 	let environment = environment(cx.db(), &project, environment_name).await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.db()).await?;
 	let shipping = services.shipping();
 	let mut organization = access.organization.clone();
 	// Priced on the plan in force now, not one an ended grant left behind.
-	super::plans::current(cx.db(), [&mut organization]).await?;
+	super::plans::current(
+		cx.db(),
+		services.shipping().starting_plan(),
+		[&mut organization],
+	)
+	.await?;
 	let organization = &organization;
 	let next = number(next_number(cx.db(), &environment).await?);
 	let environment_id = environment.id;
@@ -1603,9 +1607,8 @@ pub(crate) async fn rollback(
 	)
 	.await?;
 	// A grant past its date decides no limit or cap checked here.
-	super::plans::settle_for_check(cx, &mut access.organization).await?;
+	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let environment = environment(cx.tx(), &project, environment_name).await?;
-	let services = services(cx.context())?;
 	let target = by_number(cx.tx(), &environment, to).await?;
 	let environment_id = environment.id;
 	let placement = Placement::query()
@@ -1982,6 +1985,7 @@ async fn refuse_suspended_scale(
 
 pub(crate) async fn apply_live_scale(
 	cx: &rpc::MutationCx,
+	services: &super::Services,
 	access: &authorize::Access,
 	project: &Project,
 	environment: &Environment,
@@ -2030,8 +2034,6 @@ pub(crate) async fn apply_live_scale(
 	if !rescale_processes(&mut spec, &mut plan, &environment.scale.0, &cluster.facts.0) {
 		return Ok(());
 	}
-
-	let services = services(cx.context())?;
 
 	if is_scaling_up(&previous_processes, &spec.processes) {
 		super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
@@ -3136,9 +3138,8 @@ pub(crate) async fn wake_environment(
 	)
 	.await?;
 	// A grant past its date decides no limit or cap checked here.
-	super::plans::settle_for_check(cx, &mut access.organization).await?;
+	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let environment = environment(cx.tx(), &project, environment_name).await?;
-	let services = services(cx.context())?;
 	let environment_id = environment.id;
 	let Some(mut placement) = Placement::query()
 		.filter(|row| row.environment_id.eq(environment_id) & row.removing.eq(false))

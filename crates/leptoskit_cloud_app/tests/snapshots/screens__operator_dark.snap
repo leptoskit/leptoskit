@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 673
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
 "ana"                                        #f3ebdf on #241e2b 13.71
@@ -15,7 +16,7 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Operator"                                   #f3ebdf on #32283a 11.84
 "Operator"                                   #f3ebdf on #1b1720 14.92
 "Refresh"                                    #a9b4ff on #1b1720  8.96
-"Who gets into this cloud while it's invi"   #c3bbb5 on #1b1720  9.32
+"Manage access, plans, prices and individ"   #c3bbb5 on #1b1720  9.32
 "Invites"                                    #f3ebdf on #241e2b 13.71
 "What it's for"                              #c3bbb5 on #241e2b  8.56
 "Only for this email (optional)"             #c3bbb5 on #241e2b  8.56
@@ -77,3 +78,10 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Staff"                                      #f3ebdf on #241e2b 13.71
 "Until it's taken away"                      #b9adbd on #241e2b  7.54
 "Our own team"                               #b9adbd on #241e2b  7.54
+"Organisation limits"                        #f3ebdf on #241e2b 13.71
+"Use a personal organisation’s slug to ch"   #c3bbb5 on #241e2b  8.56
+"Organisation slug"                          #c3bbb5 on #241e2b  8.56
+"Look up limits"                             #f3ebdf on #241e2b 13.71
+"Plans and prices"                           #f3ebdf on #241e2b 13.71
+"This cloud uses the deployment catalogue"   #c3bbb5 on #241e2b  8.56
+"Edit catalogue"                             #f3ebdf on #241e2b 13.71

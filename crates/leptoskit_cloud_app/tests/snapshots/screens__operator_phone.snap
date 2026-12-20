@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 667
 expression: phone.tree()
 ---
 view text=None label=None value=None frame=(0.0,0.0,400.0,4000.0) visible=true enabled=true
@@ -62,15 +63,15 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,4000.0) visible=true e
           text text=Some("Operator") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
     view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
     scroll_view text=None label=None value=None frame=(0.0,49.0,400.0,3886.0) visible=true enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,400.0,2327.1) visible=true enabled=true
-        view text=None label=None value=None frame=(16.0,73.0,368.0,2279.1) visible=true enabled=true
+      view text=None label=None value=None frame=(0.0,49.0,400.0,2844.9) visible=true enabled=true
+        view text=None label=None value=None frame=(16.0,73.0,368.0,2796.9) visible=true enabled=true
           view text=None label=None value=None frame=(16.0,73.0,368.0,101.0) visible=true enabled=true
             view text=None label=None value=None frame=(16.0,73.0,368.0,48.0) visible=true enabled=true
               text text=Some("Operator") label=None value=None frame=(16.0,78.2,270.0,37.5) visible=true enabled=true
               view text=None label=None value=None frame=(298.0,73.0,86.0,48.0) visible=true enabled=true
-                pressable text=None label=Some("Refresh the invites, waitlist and plan grants") value=None frame=(300.0,75.0,82.0,44.0) visible=true enabled=true
+                pressable text=None label=Some("Refresh operator settings") value=None frame=(300.0,75.0,82.0,44.0) visible=true enabled=true
                   text text=Some("Refresh") label=None value=None frame=(311.0,88.4,60.0,17.1) visible=true enabled=true
-            text text=Some("Who gets into this cloud while it's invite-only, and on which plan.") label=None value=None frame=(16.0,129.0,368.0,45.0) visible=true enabled=true
+            text text=Some("Manage access, plans, prices and individual limits for this cloud.") label=None value=None frame=(16.0,129.0,368.0,45.0) visible=true enabled=true
           view text=None label=Some("Invites") value=None frame=(16.0,198.0,368.0,1146.1) visible=true enabled=true
             text text=Some("Invites") label=None value=None frame=(33.0,215.0,334.0,24.8) visible=true enabled=true
             view text=None label=Some("Issue an invite") value=None frame=(33.0,251.8,334.0,530.2) visible=true enabled=true
@@ -249,6 +250,22 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,4000.0) visible=true e
                   view text=None label=None value=None frame=(319.0,2263.6,48.0,48.0) visible=true enabled=true
                     pressable text=None label=Some("Take away acme's Staff plan") value=None frame=(321.0,2265.6,44.0,44.0) visible=true enabled=true
                       vector text=None label=None value=None frame=(334.0,2278.6,18.0,18.0) visible=true enabled=true
+          view text=None label=Some("Organisation limits") value=None frame=(16.0,2376.1,368.0,275.5) visible=true enabled=true
+            text text=Some("Organisation limits") label=None value=None frame=(33.0,2393.1,334.0,24.8) visible=true enabled=true
+            text text=Some("Use a personal organisation’s slug to change one account. Its plan and billing stay the same.") label=None value=None frame=(33.0,2429.9,334.0,67.5) visible=true enabled=true
+            view text=None label=None value=None frame=(33.0,2509.4,334.0,125.2) visible=true enabled=true
+              view text=None label=None value=None frame=(33.0,2509.4,334.0,69.2) visible=true enabled=true
+                text text=Some("Organisation slug") label=None value=None frame=(33.0,2509.4,334.0,19.2) visible=true enabled=true
+                text_input text=None label=Some("Organisation slug") value=Some("") frame=(33.0,2534.6,334.0,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(33.0,2590.6,334.0,44.0) visible=true enabled=true
+                pressable text=None label=Some("Look up limits") value=None frame=(33.0,2590.6,154.0,44.0) visible=true enabled=true
+                  text text=Some("Look up limits") label=None value=None frame=(50.0,2604.1,120.0,17.1) visible=true enabled=true
+          view text=None label=Some("Plans and prices") value=None frame=(16.0,2675.6,368.0,194.2) visible=true enabled=true
+            text text=Some("Plans and prices") label=None value=None frame=(33.0,2692.6,334.0,24.8) visible=true enabled=true
+            text text=Some("This cloud uses the deployment catalogue. Saving changes here replaces it for everyone.") label=None value=None frame=(33.0,2729.4,334.0,67.5) visible=true enabled=true
+            view text=None label=None value=None frame=(33.0,2808.9,334.0,44.0) visible=true enabled=true
+              pressable text=None label=Some("Edit catalogue") value=None frame=(33.0,2808.9,154.0,44.0) visible=true enabled=true
+                text text=Some("Edit catalogue") label=None value=None frame=(50.0,2822.3,120.0,17.1) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,3935.0,400.0,1.0) visible=true enabled=true
   view text=None label=Some("Sections") value=None frame=(0.0,3936.0,400.0,64.0) visible=true enabled=true
     pressable text=None label=Some("Apps") value=None frame=(0.0,3936.0,133.3,64.0) visible=true enabled=true

@@ -815,6 +815,7 @@ pub async fn make_org(
 		.await
 		.expect("an organisation");
 	let tenant = leptoskit_cloud::tables::NewTenant {
+		limit_overrides: None,
 		id: organization.id,
 		plan: plan.to_owned(),
 		personal_owner: None,

@@ -41,6 +41,18 @@ With `LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL` set, `migrate` and `serve` make 
 
 `serve` prints one line, `listening on <address>`, once it is listening, and never prints a secret. It stops on Ctrl-C or `SIGTERM`: `/readyz` fails first, the live socket drains, and requests in flight get 20 seconds.
 
+## Change plans and limits
+
+To give one Hobby account unlimited projects, sign in as an operator and open **Operator → Organisation limits**. Enter the slug of the user's personal organisation, choose **Look up limits**, then **Unlimited projects** and **Save limits**. The account stays on Hobby and keeps its other allowances. To undo this, empty the Projects field and save. **Clear overrides** prepares every field for reset. Save to confirm.
+
+You can also set a number (including zero for projects and domains), allow a larger process, change replicas or change whether processes must sleep. Leaving a field blank follows the plan, even after a plan change. Exceptions belong to the organisation, so changing its slug keeps them. The unpaid organisation count belongs to the creator's personal organisation and includes that organisation. Lowering a project or domain limit preserves existing resources and blocks new ones above the limit. Scale restrictions can put running environments to sleep.
+
+To change a tier for everyone, open **Operator → Plans and prices → Edit catalogue**. Select Hobby and set **Project limit** to `5`, or leave it blank for unlimited projects. Choose **Edit JSON** to add plans or change meter rates and allowances. The catalogue also controls monthly prices, included usage, spend caps, meter rates and allowances. Prices are in minor currency units. Use `starting_plan` to select the free plan for organisations without a subscription or grant. Older catalogues default to `hobby`.
+
+Run the Cloud migrations before upgrading. The deployment file supplied through `LEPTOSKIT_CLOUD_PRICE_CATALOGUE` supplies the defaults. Generate a starting file with `leptoskit-cloud-platform catalogue`. Saving in the console stores a complete replacement in the database. **Restore defaults** switches back to the deployment file and keeps organisation exceptions. Concurrent edits can require a refresh. Operator saves are audited.
+
+Changes affect current-month usage estimates. Keep the currency, configured trial and payment plans compatible with the deployment. Coordinate price changes with the payment provider separately. A catalogue edit does not update Stripe prices or on-chain agreements.
+
 ## Environment
 
 Every setting comes from the environment. Nothing secret has a default, and an error names the variable that is wrong without repeating its value.

@@ -1,6 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 2632
+assertion_line: 2832
 expression: desktop.semantics()
 ---
 banner
@@ -19,8 +19,8 @@ navigation "Console"
   button "Operator" [current=page]
 main
   heading(1) "Operator"
-  button "Refresh the invites, waitlist and plan grants"
-  text "Who gets into this cloud while it's invite-only, and on which plan."
+  button "Refresh operator settings"
+  text "Manage access, plans, prices and individual limits for this cloud."
   region "Invites"
     heading(2) "Invites"
     region "Invite code for Design partners"
@@ -114,6 +114,15 @@ main
         text "Until it's taken away"
         text "Our own team"
         button "Take away acme's Staff plan"
+  region "Organisation limits"
+    heading(2) "Organisation limits"
+    text "Use a personal organisation’s slug to change one account. Its plan and billing stay the same."
+    textbox "Organisation slug"
+    button "Look up limits"
+  region "Plans and prices"
+    heading(2) "Plans and prices"
+    text "This cloud uses the deployment catalogue. Saving changes here replaces it for everyone."
+    button "Edit catalogue"
 navigation "Sections"
   button "Apps"
   button "Operator" [current=page]

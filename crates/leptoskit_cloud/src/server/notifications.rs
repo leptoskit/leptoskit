@@ -218,7 +218,10 @@ pub(crate) async fn summary(
 		.map_or(0, |usage| u64::try_from(usage.quantity).unwrap_or(0));
 	let pushes_paused = super::billing::pushes_stopped(
 		cx.db(),
-		services(cx.context())?.shipping(),
+		services(cx.context())?
+			.with_pricing(cx.db())
+			.await?
+			.shipping(),
 		&BTreeSet::from([organization_id]),
 	)
 	.await?
@@ -1029,7 +1032,7 @@ async fn answer(
 		.filter(|tenant| !served.contains(*tenant))
 		.copied()
 		.collect();
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 	let vault = &services.shipping().vault;
 	let stopped = super::billing::pushes_stopped(
 		tx,

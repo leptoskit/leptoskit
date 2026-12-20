@@ -582,6 +582,7 @@ where
 ///
 /// When the database or the store fails; what it did before stays done.
 pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
+	let services = &services.with_pricing(services.db()).await?;
 	let db = services.db();
 	let now = leptoskit_db::now();
 	let settings = services.shipping().settings;

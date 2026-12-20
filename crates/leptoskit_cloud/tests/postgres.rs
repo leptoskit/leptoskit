@@ -24,13 +24,19 @@ use support::scenarios;
 /// which stops when the returned guard drops, or `None` when there is no
 /// Postgres to run on.
 async fn app() -> Option<(postgres::Postgres, App)> {
+	configured(|_| {}).await
+}
+
+async fn configured(
+	configure: impl FnOnce(&mut leptoskit_cloud::server::ControlConfig),
+) -> Option<(postgres::Postgres, App)> {
 	let server = postgres::Postgres::start()?;
 	let url = server.database();
 	let db = leptoskit_db::Db::connect(&url).await.expect("connect");
 	db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
 		.await
 		.expect("the Postgres migrations apply");
-	Some((server, support::app_on(db).await))
+	Some((server, support::app_with(db, configure).await))
 }
 
 #[tokio::test]
@@ -154,7 +160,7 @@ async fn the_last_owner_stays_under_concurrent_changes() {
 
 #[tokio::test]
 async fn caps_hold_under_concurrent_creates() {
-	if let Some((_postgres, app)) = app().await {
+	if let Some((_postgres, app)) = configured(scenarios::capped).await {
 		scenarios::caps_hold_under_concurrent_creates(&app).await;
 	}
 }

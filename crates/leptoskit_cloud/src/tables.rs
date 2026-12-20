@@ -64,6 +64,8 @@ pub struct Tenant {
 	/// never a price.
 	#[db(min_len = 1, max_len = 40)]
 	pub plan: String,
+	/// Operator exceptions to the current plan's resource limits.
+	pub limit_overrides: Option<Json<crate::operator::LimitOverrides>>,
 	/// The person whose personal organisation this is. Unique, so a person
 	/// has at most one, however many first requests race to make it.
 	#[db(unique, no_foreign_key)]
@@ -71,6 +73,16 @@ pub struct Tenant {
 	/// Who made it.
 	#[db(no_foreign_key)]
 	pub created_by: Id<Account>,
+}
+
+/// The operator's catalogue, when it replaces the deployment defaults.
+/// Replacing the singleton gives it a new ID for optimistic concurrency.
+#[table(name = "price_catalogues")]
+pub struct PriceCatalogue {
+	pub id: Id<Self>,
+	#[db(unique)]
+	pub slot: i32,
+	pub catalogue: Json<crate::pricing::Catalogue>,
 }
 
 /// An API token, `lkc_<prefix>_<secret>`. The prefix finds the row; only

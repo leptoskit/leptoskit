@@ -17,7 +17,6 @@ use super::jobs::Queue;
 use super::jobs::StoredInput;
 use super::organizations::Org;
 use super::projects::environment;
-use super::services;
 use super::storage::archive_key;
 use crate::access::Permission;
 use crate::archive::Digest;
@@ -181,10 +180,9 @@ pub(crate) async fn publish(
 	)
 	.await?;
 	// A grant past its date decides no limit or cap checked here.
-	super::plans::settle_for_check(cx, &mut access.organization).await?;
+	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let stores = checked_stores(&args.stores)?;
 	let environment = environment(cx.tx(), &project, &args.environment).await?;
-	let services = services(cx.context())?;
 	let shipping = services.shipping();
 	let organization = access.organization.clone();
 	let tx = cx.tx();

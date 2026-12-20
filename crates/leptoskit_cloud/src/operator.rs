@@ -1097,3 +1097,111 @@ mod tests {
 		}
 	}
 }
+
+/// A plan ceiling can be inherited, removed, or replaced (including with zero).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Ceiling<T> {
+	#[default]
+	Inherit,
+	Unlimited,
+	Set(T),
+}
+
+impl<T> Ceiling<T> {
+	/// Resolve an exception against the current plan, including after plan changes.
+	pub fn resolve(self, plan: Option<T>) -> Option<T> {
+		match self {
+			Self::Inherit => plan,
+			Self::Unlimited => None,
+			Self::Set(value) => Some(value),
+		}
+	}
+}
+
+/// Resource exceptions for one organisation. Unspecified fields follow its plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LimitOverrides {
+	/// Only on a personal organisation, for its owner's unpaid organisations.
+	pub organizations: Ceiling<u64>,
+	pub projects: Ceiling<u64>,
+	pub custom_domains: Ceiling<u64>,
+	pub max_size: Ceiling<crate::size::Size>,
+	pub max_replicas: Ceiling<u32>,
+	pub require_sleep: Option<bool>,
+}
+
+impl LimitOverrides {
+	/// Apply only the operator's explicit choices.
+	#[must_use]
+	pub fn apply(self, base: crate::pricing::Limits) -> crate::pricing::Limits {
+		crate::pricing::Limits {
+			organizations: self.organizations.resolve(base.organizations),
+			projects: self.projects.resolve(base.projects),
+			custom_domains: self.custom_domains.resolve(base.custom_domains),
+			max_size: self.max_size.resolve(base.max_size),
+			max_replicas: self.max_replicas.resolve(base.max_replicas),
+			require_sleep: self.require_sleep.unwrap_or(base.require_sleep),
+		}
+	}
+}
+
+/// The complete editable catalogue, or no catalogue in unpriced development mode.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CatalogueSettings {
+	/// Absent when following the deployment file.
+	pub revision: Option<Uuid>,
+	pub json: Option<String>,
+}
+
+/// Read this deployment's active pricing and limits.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::query]
+pub async fn operator_catalogue(cx: &rpc::QueryCx) -> rpc::Result<CatalogueSettings> {
+	crate::server::pricing::catalogue(cx).await
+}
+
+/// Save a validated catalogue or restore the deployment file by sending null.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::mutation]
+pub async fn set_price_catalogue(
+	cx: &rpc::MutationCx,
+	revision: Option<Uuid>,
+	json: Option<String>,
+) -> rpc::Result<CatalogueSettings> {
+	crate::server::pricing::replace(cx, revision, json).await
+}
+
+/// The limits in force for one organisation, including its exceptions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OrganizationLimitSummary {
+	pub id: Uuid,
+	pub organization: String,
+	pub personal: bool,
+	pub plan: String,
+	pub overrides: LimitOverrides,
+	pub effective: crate::billing::PlanLimits,
+}
+
+/// Look up an organisation by slug before editing its exceptions.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::query]
+pub async fn organization_limits(
+	cx: &rpc::QueryCx,
+	organization: String,
+) -> rpc::Result<OrganizationLimitSummary> {
+	crate::server::pricing::lookup(cx, &organization).await
+}
+
+/// Replace the exceptions for this organisation. An empty set restores the plan.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
+#[rpc::mutation]
+pub async fn set_organization_limits(
+	cx: &rpc::MutationCx,
+	id: Uuid,
+	previous: LimitOverrides,
+	overrides: LimitOverrides,
+) -> rpc::Result<OrganizationLimitSummary> {
+	crate::server::pricing::set_limits(cx, id, previous, overrides).await
+}

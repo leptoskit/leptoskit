@@ -228,9 +228,8 @@ pub(crate) async fn attach_domain(
 	)
 	.await?;
 	// A grant past its date decides no limit or cap checked here.
-	super::plans::settle_for_check(cx, &mut access.organization).await?;
+	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let environment_id = environment(cx.tx(), &project, environment_name).await?.id;
-	let services = services(cx.context())?;
 	check(
 		hostname,
 		&services.shipping().apps_domain,

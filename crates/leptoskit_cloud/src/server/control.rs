@@ -337,6 +337,7 @@ impl Control {
 				_jobs_listener: jobs_listener,
 			},
 		);
+		super::pricing::validate_saved(&services).await?;
 		let users = users(&config, &auth, &idp, &services, &cli_client_id)?;
 		let identify = CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone());
 		let server = Server::new(db.clone()).identify(identify).guard(
@@ -531,12 +532,10 @@ fn users(
 /// in to running it that way, or `catalogue` lacks the plan every
 /// organisation starts on: without a price none of them would be capped or
 /// limited, and nothing would say so.
-fn check_catalogue(
+pub(super) fn check_catalogue(
 	catalogue: Option<&Catalogue>,
 	allow_unpriced: bool,
 ) -> Result<(), ControlError> {
-	let starting = super::personal::STARTING_PLAN;
-
 	let Some(catalogue) = catalogue else {
 		if allow_unpriced {
 			return Ok(());
@@ -548,6 +547,7 @@ fn check_catalogue(
 		));
 	};
 
+	let starting = catalogue.starting_plan();
 	if catalogue.plan(starting).is_none() {
 		return Err(ControlError::Config(format!(
 			"the price catalogue has no `{starting}` plan, the one every organisation starts \
@@ -561,7 +561,7 @@ fn check_catalogue(
 /// `Config` when the trial names a plan the catalogue doesn't have, or a
 /// length out of `1..=MAX_GRANT_DAYS`: every new personal organisation
 /// would be unpriced, and so unlimited, or never get it.
-fn check_trial(
+pub(super) fn check_trial(
 	trial: Option<&super::plans::Trial>,
 	catalogue: Option<&Catalogue>,
 ) -> Result<(), ControlError> {
@@ -597,7 +597,7 @@ const MIN_WEBHOOK_SECRET_LEN: usize = 24;
 /// or an organisation could pay its way onto a plan nothing prices, caps
 /// or limits. A plan that is sold has a monthly price and a spend cap,
 /// and the secret events are signed with is one nobody guesses.
-fn check_payments(
+pub(super) fn check_payments(
 	payments: Option<&super::payments::PaymentsConfig>,
 	catalogue: Option<&Catalogue>,
 ) -> Result<(), ControlError> {
@@ -682,7 +682,7 @@ fn check_payments(
 /// plan in the catalogue with both `monthly` price and `spend_cap`, positive
 /// on-chain amount and cadence, canonical `Plan` PDA derivation, and unique
 /// on-chain `plan_id` / `plan_pda`.
-fn check_solana_payments(
+pub(super) fn check_solana_payments(
 	solana: Option<&super::solana_payments::SolanaPaymentsConfig>,
 	catalogue: Option<&Catalogue>,
 ) -> Result<(), ControlError> {

@@ -68,9 +68,10 @@ const INVITATION_MAIL_WINDOW: Duration = Duration::from_hours(1);
 
 pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 	let caller = caller(cx.context())?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.db()).await?;
 	let account = caller.account();
-	let organizations = visible_organizations(cx.db(), caller).await?;
+	let organizations =
+		visible_organizations(cx.db(), caller, services.shipping().starting_plan()).await?;
 
 	let (email, operator, token) = match caller {
 		Caller::Person { .. } => (
@@ -131,13 +132,23 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 
 pub(crate) async fn organizations(cx: &rpc::QueryCx) -> rpc::Result<Vec<OrganizationSummary>> {
 	let caller = caller(cx.context())?;
-	visible_organizations(cx.db(), caller).await
+	visible_organizations(
+		cx.db(),
+		caller,
+		services(cx.context())?
+			.with_pricing(cx.db())
+			.await?
+			.shipping()
+			.starting_plan(),
+	)
+	.await
 }
 
 /// Every organisation `caller` can see, with their role in each.
 async fn visible_organizations(
 	db: &impl Directory,
 	caller: &Caller,
+	starting: &str,
 ) -> rpc::Result<Vec<OrganizationSummary>> {
 	let account = caller.account();
 	let memberships = Membership::query()
@@ -160,7 +171,7 @@ async fn visible_organizations(
 			continue;
 		};
 		// The plan in force now, not one an ended grant left behind.
-		super::plans::current(db, [&mut organization]).await?;
+		super::plans::current(db, starting, [&mut organization]).await?;
 		out.push(summary(
 			&organization,
 			Role::from_auth_name(&membership.role),
@@ -226,7 +237,7 @@ pub(crate) async fn create_organization(
 		return Err(authorize::person_required("create an organisation"));
 	};
 
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 
 	if services.invite_only() && !super::personal::is_admitted(cx.tx(), *account).await? {
 		return Err(super::personal::invite_required());
@@ -240,7 +251,7 @@ pub(crate) async fn create_organization(
 		NewOrg {
 			slug: &slug,
 			name: &name,
-			plan: super::personal::STARTING_PLAN,
+			plan: services.shipping().starting_plan(),
 			personal_owner: None,
 			owner: *account,
 		},
@@ -765,7 +776,7 @@ pub(crate) async fn redeem_cloud_invite(
 	}
 
 	let client_desc = client(cx.context());
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 	let already_admitted =
 		!services.invite_only() || super::personal::is_admitted(tx, account).await?;
 	// An invite that grants a plan gives the new organisation that plan
