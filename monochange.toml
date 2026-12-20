@@ -914,6 +914,7 @@ type = "cargo"
 [package.leptoskit_cli]
 path = "crates/leptoskit_cli"
 type = "cargo"
+cli = { name = "lk", snapshot = "cargo run --locked --quiet -p leptoskit_cli --bin lk -- snapshot" }
 
 [package.leptoskit_fmt]
 path = "crates/leptoskit_fmt"

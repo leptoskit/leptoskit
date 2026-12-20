@@ -1,0 +1,96 @@
+name: CLI compatibility
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-compatibility-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number }}
+      CARGO_BUILD_JOBS: "4"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: monochange/actions/setup-monochange@9a38cba7f11b10c228efce7d3a4015a92c922455 # v0.12.6
+
+      - name: Install build dependencies and the pinned Rust toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libasound2-dev libclang-dev
+          rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: cli-snapshot
+          save-if: "false"
+          cache-on-failure: false
+
+      - name: Compare lk with the PR base using MonoChange
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          git cat-file -e "$BASE^{commit}"
+          baseline=.monochange/cli-snapshots/lk.json
+          # MonoChange 0.26 skips untouched packages. Put the live capture in
+          # package scope so dependency-only changes are compared too.
+          live=crates/leptoskit_cli/.ci-lk.json
+          monochange snapshot --package leptoskit_cli > "$live"
+          # The classifier reads the working tree baseline, even with --base.
+          expected=diffed
+          if git cat-file -e "$BASE:$baseline" 2>/dev/null; then
+            git restore --source="$BASE" -- "$baseline"
+          else
+            expected=missing_baseline
+            rm -f "$baseline"
+            echo "::warning::First lk baseline. No CLI comparison is possible on this base."
+          fi
+
+          monochange change classify --base "$BASE" --head HEAD --package leptoskit_cli \
+            --include-unchanged --format json > "$RUNNER_TEMP/classification.json"
+          jq -e --argjson pr "$PR" --arg base "$BASE" --arg head "$HEAD_SHA" '
+            select(.base_commit == $base and .head_commit == $head and .skipped == false)
+            | .packages[] | select(.package_id == "leptoskit_cli" and .cli.name == "lk")
+            | {pr: $pr, base: $base, head: $head, cli,
+               findings: [.findings[] | select(.analyzer.id == "monochange/cli-surface")
+                 | {change, location, summary, impact, bump}]}
+          ' "$RUNNER_TEMP/classification.json" > "$RUNNER_TEMP/lk.json"
+          jq .cli "$RUNNER_TEMP/lk.json"
+          jq -e --arg expected "$expected" '
+            .cli.status == $expected and ($expected == "missing_baseline" or
+              (.cli.recommendation != null and .cli.finding_count == (.findings | length)))
+          ' "$RUNNER_TEMP/lk.json"
+          # Keep the next PR's base fresh. A lockstep release changes tool.version alone.
+          if ! git show "HEAD:$baseline" | jq -S 'del(.tool.version)' > "$RUNNER_TEMP/expected.json" ||
+             ! jq -S 'del(.tool.version)' "$live" | diff -u "$RUNNER_TEMP/expected.json" -; then
+            echo "::error::Refresh and review the baseline with monochange snapshot --package leptoskit_cli --save"
+            exit 1
+          fi
+
+      - name: Preserve findings even when the checked-in capture is stale
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lk-compatibility-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lk.json
+            ${{ runner.temp }}/classification.json
+          if-no-files-found: error
