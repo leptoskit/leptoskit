@@ -16,6 +16,7 @@ pub(super) struct Operation<'a> {
 	pub arguments: Vec<Argument<'a>>,
 	pub example: String,
 	pub warning: &'static str,
+	pub approval: bool,
 }
 
 pub(super) struct Argument<'a> {
@@ -41,10 +42,11 @@ impl<'a> Operation<'a> {
 			(None, names.bind(&kebab(&function.name)))
 		};
 		let variant = variants.bind(&format!("Rpc{}", type_name(&function.name)));
+		let approval = super::requires_approval(context, function);
 		let arguments: Vec<_> = function
 			.params
 			.iter()
-			.zip(argument_names(function, signed))
+			.zip(argument_names(function, signed, approval))
 			.map(|(param, ident)| Argument {
 				param,
 				ident,
@@ -74,7 +76,9 @@ impl<'a> Operation<'a> {
 				));
 			}
 		}
-		let warning = if function
+		let warning = if approval {
+			"Warning: this write needs browser approval. Review the request before retrying once with --approval <ID> and unchanged arguments. Keep any idempotency key."
+		} else if function
 			.agent
 			.as_ref()
 			.is_some_and(|a| a.confirm.is_some() || a.effect == crate::AgentEffect::Destructive)
@@ -100,6 +104,7 @@ impl<'a> Operation<'a> {
 			arguments,
 			example,
 			warning,
+			approval,
 		}
 	}
 
@@ -153,6 +158,9 @@ impl<'a> Operation<'a> {
 		if function.kind.is_idempotent_with_key() {
 			out.push_str("\t\t/// Use the same key to retry this exact mutation once the response is lost.\n\t\t#[arg(long)]\n\t\tidempotency_key: Option<String>,\n");
 		}
+		if self.approval {
+			out.push_str("\t\t/// Resume this exact write once after the account owner approves it in a browser.\n\t\t#[arg(long, value_name = \"ID\")]\n\t\tapproval: Option<String>,\n");
+		}
 		out.push_str("\t},\n");
 		out
 	}
@@ -189,13 +197,17 @@ impl<'a> Operation<'a> {
 				_ => "unknown",
 			}),
 		};
-		json!({
+		let mut metadata = json!({
 			"id": f.name, "path": self.path(), "description": f.docs, "kind": f.kind,
 			"risk": risk, "scopes": f.scopes, "deprecated": f.deprecated, "flags": flags,
 			"examples": [self.example], "warning": self.warning,
 			"input_schema": {"type":"object", "properties":properties, "required":required, "additionalProperties":false},
 			"output_schema": f.output_schema,
-		})
+		});
+		if self.approval {
+			metadata["approval"] = json!({"required": true, "method": "browser", "resume_flag": "--approval", "exit_code": 7});
+		}
+		metadata
 	}
 }
 

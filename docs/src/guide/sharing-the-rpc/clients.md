@@ -173,7 +173,7 @@ let cli = spec.generate_app_cli(&options)?;
 cli.write_to(std::path::Path::new("clients/notebook"), Scaffold::Create)?;
 ```
 
-The app binary includes only opted-in commands. The general-purpose `rpc generate --target cli` still uses the flat RPC names. Operations that need verified approval stay on MCP. The server enforces that requirement even if a script calls the route directly.
+The app binary includes only opted-in commands. The general-purpose `rpc generate --target cli` still uses the flat RPC names. Writes with a confirmation prompt stay out of the app CLI unless you also set `cli = true`. The server enforces approval even if a script calls the route directly.
 
 After building the generated crate, explore it offline on your desktop. Help, discovery, snapshots and completions run before any sign-in or server connection.
 
@@ -196,4 +196,22 @@ notebook --json --non-interactive notes find --input-json @args.json
 echo '{"title":"Release notes"}' | notebook --json notes find --input-json -
 ```
 
-With `--json`, a successful call writes `{"ok":true,"result":...}` to stdout. A failure writes `{"ok":false,"error":{"code":"...","message":"..."}}` to stderr. Exit codes are 2 for input errors, 3 for sign-in, 4 for permission denied, 5 for RPC errors and 6 for network errors. Both `--non-interactive` and `--json` prevent device login from starting. Watches and joins keep printing one JSON event per line.
+With `--json`, a successful call writes `{"ok":true,"result":...}` to stdout. A failure writes `{"ok":false,"error":{"code":"...","message":"..."}}` to stderr. Exit codes are 2 for input errors, 3 for sign-in, 4 for permission denied, 5 for RPC errors, 6 for network errors and 7 for a pending browser review. Both `--non-interactive` and `--json` prevent device login from starting. Watches and joins keep printing one JSON event per line.
+
+### Review a write before it runs
+
+To let someone check the exact note a script will delete, [enable browser approval on the server](../43-mcp.md) and publish the mutation with `#[rpc::api(agent, cli = true, group = "notes", verb = "delete", scope = "notes:write", destructive, confirm = "Delete this note?")]`. On macOS, Linux or Windows, start the request from a terminal signed in with an account-backed grant.
+
+```bash
+notebook notes delete --id 42 --idempotency-key delete-note-42
+```
+
+The command sends JSON even when the CLI defaults to binary transport. It exits with code 7 and prints a review link, the lifetime in seconds and an approval ID. The note is still there. Open the link in a browser signed in to the same account, check the client and arguments, then choose **Approve once**. Repeat the exact command with the ID the CLI printed.
+
+```bash
+notebook notes delete --id 42 --idempotency-key delete-note-42 --approval "$approval_id"
+```
+
+Keep the same credentials, arguments and idempotency key. The approval works once and expires five minutes after the first request. A rejected retry exits with code 4. Start a new review if needed.
+
+For scripts, look for `approval.required` in the operation returned by `discover` or `describe`. With `--json`, exit 7 writes an `approval_required` error to stderr with `error.review_url`, `error.approval_id`, `error.expires_in` and `error.resume_flag`. Show the link to the account owner and wait for their decision. The CLI never opens the link or submits the review.

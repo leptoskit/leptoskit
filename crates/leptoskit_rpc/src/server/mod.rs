@@ -17,6 +17,8 @@
 mod action;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod ambient;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod approval;
 #[cfg(feature = "live")]
 pub mod channel;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

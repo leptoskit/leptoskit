@@ -101,13 +101,21 @@ impl ApiSpec {
 			if function.internal || function.docs.trim().is_empty() {
 				return Err(error("expected a documented public operation"));
 			}
-			if agent.confirm.is_some() || agent.effect == AgentEffect::Destructive {
-				return Err(error("direct RPC cannot collect approval; set cli = false"));
+			if agent
+				.confirm
+				.as_ref()
+				.is_some_and(|prompt| prompt.trim().is_empty() || agent.effect == AgentEffect::Read)
+				|| (agent.effect == AgentEffect::Destructive && agent.confirm.is_none())
+			{
+				return Err(error("expected a nonempty confirmation prompt on a write"));
 			}
 			if !matches!(
 				(function.kind, agent.effect),
 				(ApiKind::Query, AgentEffect::Read)
-					| (ApiKind::Mutation | ApiKind::Action, AgentEffect::Write)
+					| (
+						ApiKind::Mutation | ApiKind::Action,
+						AgentEffect::Write | AgentEffect::Destructive
+					)
 			) || function.method != "POST"
 				|| function.input != HttpInput::Json
 				|| function.output != HttpOutput::Json
@@ -179,7 +187,7 @@ fn command_word(word: &str) -> bool {
 		})
 }
 
-fn safe_route(prefix: &str, function: &ApiFunction) -> bool {
+pub(crate) fn safe_route(prefix: &str, function: &ApiFunction) -> bool {
 	let Some(path) = function.path.strip_prefix('/') else {
 		return false;
 	};

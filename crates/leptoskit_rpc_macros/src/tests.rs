@@ -2196,8 +2196,8 @@ fn agent_requires_scopes_docs_and_a_supported_approval_path() {
 		),
 		(
 			"agent, scope = \"write\", confirm = \"Remove?\", cli = true",
-			write,
-			"MCP-only",
+			query,
+			"mutation or action",
 		),
 		(
 			"agent, scope = \"read\", cli = false, mcp = false",

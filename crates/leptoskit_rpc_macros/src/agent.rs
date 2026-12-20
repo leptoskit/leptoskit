@@ -107,11 +107,8 @@ impl Options {
 		if self.destructive && self.confirm.is_none() {
 			return Err(err("destructive operations require a confirm prompt"));
 		}
-		if self.confirm.is_some() && (kind == Some(OperationKind::Query) || self.cli == Some(true))
-		{
-			return Err(err(
-				"confirmation requires an MCP-only write; direct RPC cannot collect approval",
-			));
+		if self.confirm.is_some() && kind == Some(OperationKind::Query) {
+			return Err(err("confirmation requires a mutation or action"));
 		}
 		if !self.cli_enabled() && self.mcp == Some(false) {
 			return Err(err("agent must enable at least one surface"));
