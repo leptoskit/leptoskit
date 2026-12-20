@@ -108,6 +108,7 @@ pub(crate) struct Org {
 	pub(crate) name: String,
 	/// The plan it is on, such as `hobby`.
 	pub(crate) plan: String,
+	pub(crate) overrides: crate::operator::LimitOverrides,
 	/// The person whose personal organisation this is.
 	pub(crate) personal_owner: Option<Id<Account>>,
 	pub(crate) created_at: Timestamp,
@@ -144,6 +145,7 @@ impl Org {
 			.create(new.slug, new.name, new.owner)
 			.await?;
 		let tenant = NewTenant {
+			limit_overrides: None,
 			id: organization.id,
 			plan: new.plan.to_owned(),
 			personal_owner: new.personal_owner,
@@ -160,6 +162,7 @@ impl Org {
 			slug: organization.slug,
 			name: organization.name,
 			plan: tenant.plan,
+			overrides: tenant.limit_overrides.map(|v| v.0).unwrap_or_default(),
 			personal_owner: tenant.personal_owner,
 			created_at: organization.created_at,
 			asks_sign_in: organization.require_sso

@@ -28,9 +28,6 @@ use crate::tables::NewEnvironment;
 use crate::tables::NewProject;
 use crate::tables::Project;
 
-/// The most projects one organisation may have.
-const MAX_PROJECTS: u64 = 200;
-
 /// The most environments one project may have.
 const MAX_ENVIRONMENTS: u64 = 50;
 
@@ -155,12 +152,12 @@ pub(crate) async fn create_project(
 	)
 	.await?;
 	// A grant past its date decides no limit or cap checked here.
-	super::plans::settle_for_check(cx, &mut access.organization).await?;
+	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
 	check_slug(&slug, &RESERVED_PROJECT_SLUGS, "a project")?;
 	let name = check_name(&name)?;
 	let region = match region {
 		Some(region) => region,
-		None => services(cx.context())?.default_region().to_owned(),
+		None => services.default_region().to_owned(),
 	};
 	let region = Region::parse(&region)
 		.map_err(|error| rpc::Error::invalid(format!("invalid_region: {error}")))?;
@@ -168,23 +165,8 @@ pub(crate) async fn create_project(
 		.checked()
 		.map_err(|error| rpc::Error::invalid(format!("invalid_detected: {error}")))?;
 	let organization_id = access.organization.id;
-	let count = Project::query()
-		.filter(|project| project.organization_id.eq(organization_id))
-		.count(cx.tx())
+	super::billing::refuse_another_project(cx.tx(), services.shipping(), &access.organization)
 		.await?;
-
-	super::billing::refuse_another_project(
-		cx.tx(),
-		services(cx.context())?.shipping(),
-		&access.organization,
-	)
-	.await?;
-
-	if count >= MAX_PROJECTS {
-		return Err(rpc::Error::conflict(format!(
-			"too_many_projects: `{organization}` has {MAX_PROJECTS} projects"
-		)));
-	}
 
 	let project = NewProject {
 		organization_id,
@@ -388,7 +370,7 @@ pub(crate) async fn update_environment(
 	)
 	.await?;
 	// A grant past its date decides no limit or cap checked here.
-	super::plans::settle_for_check(cx, &mut access.organization).await?;
+	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
 	let mut row = environment(cx.tx(), &project, environment_name).await?;
 	let out_of_date = || {
 		rpc::Error::conflict(format!(
@@ -404,7 +386,6 @@ pub(crate) async fn update_environment(
 	scale
 		.check()
 		.map_err(|error| rpc::Error::invalid(format!("invalid_scale: {error}")))?;
-	let services = services(cx.context())?;
 	super::billing::refuse_scale_above_plan(services.shipping(), &access.organization, &scale)?;
 
 	if row.scale.0 != scale {
@@ -421,7 +402,7 @@ pub(crate) async fn update_environment(
 		})?;
 		if access.require(Permission::Deploy).is_ok() {
 			Box::pin(super::deployments::apply_live_scale(
-				cx, &access, &project, &row,
+				cx, services, &access, &project, &row,
 			))
 			.await?;
 		}

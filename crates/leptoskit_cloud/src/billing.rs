@@ -56,6 +56,19 @@ pub struct PlanLimits {
 	pub require_sleep: bool,
 }
 
+impl From<crate::pricing::Limits> for PlanLimits {
+	fn from(limits: crate::pricing::Limits) -> Self {
+		PlanLimits {
+			organizations: limits.organizations,
+			projects: limits.projects,
+			custom_domains: limits.custom_domains,
+			max_size: limits.max_size,
+			max_replicas: limits.max_replicas,
+			require_sleep: limits.require_sleep,
+		}
+	}
+}
+
 /// A plan the cloud offers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanSummary {

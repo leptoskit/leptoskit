@@ -152,7 +152,8 @@ async fn the_last_owner_stays_under_concurrent_changes() {
 
 #[tokio::test]
 async fn caps_hold_under_concurrent_creates() {
-	scenarios::caps_hold_under_concurrent_creates(&support::app().await).await;
+	let app = support::app_with(sqlite().await, scenarios::capped).await;
+	scenarios::caps_hold_under_concurrent_creates(&app).await;
 }
 
 #[tokio::test]
@@ -808,4 +809,215 @@ async fn auths_member_changes_follow_the_clouds_rules() {
 #[tokio::test]
 async fn a_sign_in_policy_holds_for_the_clouds_operations() {
 	organizations::a_sign_in_policy_holds_for_the_clouds_operations(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn operator_pricing_survives_restart_and_preserves_personal_exceptions() {
+	use serde_json::Value;
+	use serde_json::json;
+	use support::As;
+	use support::shipping;
+
+	let db = sqlite().await;
+	let configure = |config: &mut leptoskit_cloud::server::ControlConfig| {
+		config.catalogue = Some(grants::catalogue());
+	};
+	let app = support::app_with(db.clone(), configure).await;
+	let ops = shipping::operator(&app).await;
+	let who = As::Session(&ops);
+	let org = app.personal(who).await;
+	let query = json!({"organization": org});
+	let initial = app
+		.call("organization_limits", query.clone(), who)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(initial["effective"]["projects"], 1);
+	let limits = |overrides: Value| {
+		app.call(
+			"set_organization_limits",
+			json!({
+				"id":initial["id"], "previous":{}, "overrides":overrides
+			}),
+			who,
+		)
+	};
+	limits(json!({"max_replicas":{"set":0}}))
+		.await
+		.refused(400, "invalid_limits");
+	limits(json!({"projects":"unlimited","organizations":{"set":1}}))
+		.await
+		.expect(200);
+	app.call(
+		"create_organization",
+		json!({"slug":"second","name":"Second"}),
+		who,
+	)
+	.await
+	.refused(403, "quota_exceeded");
+	app.project(who, &org, "first").await;
+	app.project(who, &org, "second").await;
+	let saved = app
+		.call("operator_catalogue", json!({}), who)
+		.await
+		.expect(200)
+		.json();
+	assert!(saved["revision"].is_null());
+	let mut catalogue: Value =
+		serde_json::from_str(saved["json"].as_str().expect("JSON")).expect("catalogue");
+	let save = |catalogue: &Value| {
+		app.call(
+			"set_price_catalogue",
+			json!({"revision":null,"json":catalogue.to_string()}),
+			who,
+		)
+	};
+	catalogue["starting_plan"] = json!("missing");
+	save(&catalogue).await.refused(400, "invalid_catalogue");
+	catalogue["starting_plan"] = json!("sandbox");
+	catalogue["plans"][0]["id"] = json!("sandbox");
+	catalogue["plans"][0]["limits"]["custom_domains"] = json!(4);
+	catalogue["plans"][0]["limits"]["projects"] = json!(0);
+	catalogue["plans"][1]["monthly"] = json!(3456);
+	catalogue["meters"]["build_minutes_linux"]["minor"] = json!(17);
+	let changed = save(&catalogue).await.expect(200).json();
+	assert!(changed["revision"].is_string());
+	save(&catalogue).await.refused(409, "stale_revision");
+	let effective = app
+		.call("organization_limits", query.clone(), who)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(effective["plan"], "sandbox");
+	assert_eq!(effective["effective"]["custom_domains"], 4);
+	assert!(effective["effective"]["projects"].is_null());
+	app.call("grant_plan", json!({"organization":org,"plan":"team"}), who)
+		.await
+		.expect(200);
+	let mut retired = catalogue.clone();
+	retired["plans"].as_array_mut().expect("plans").remove(2);
+	app.call(
+		"set_price_catalogue",
+		json!({"revision":changed["revision"],"json":retired.to_string()}),
+		who,
+	)
+	.await
+	.refused(409, "plan_in_use");
+	app.call("revoke_plan_grant", query.clone(), who)
+		.await
+		.expect(200);
+	let plan = app
+		.call("subscription", query.clone(), who)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(plan["plan"], "sandbox");
+	let other = app.sign_in("other@example.test").await;
+	let other = As::Session(&other);
+	let other_org = app.personal(other).await;
+	app.call(
+		"create_project",
+		json!({"organization":other_org,"slug":"blocked","name":"Blocked"}),
+		other,
+	)
+	.await
+	.refused(403, "quota_exceeded");
+	let offered = app.call("plans", json!({}), other).await.expect(200).json();
+	assert_eq!(offered["plans"][1]["monthly"], 3456);
+	assert!(
+		offered["prices"]
+			.as_array()
+			.expect("prices")
+			.iter()
+			.any(|price| price["meter"] == "build_minutes_linux" && price["minor"] == 17)
+	);
+
+	let restarted = support::app_with(db, configure).await;
+	let ops = restarted.sign_in("ops@example.com").await;
+	let who = As::Session(&ops);
+	let view = restarted
+		.call("organization_limits", query.clone(), who)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(view, effective);
+	restarted
+		.call(
+			"set_price_catalogue",
+			json!({"revision":changed["revision"],"json":null}),
+			who,
+		)
+		.await
+		.expect(200);
+	let reset = restarted
+		.call("organization_limits", query, who)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(reset["plan"], "hobby");
+	assert!(reset["effective"]["projects"].is_null());
+	assert_eq!(
+		leptoskit_cloud::tables::AuditEvent::query()
+			.filter(|row| row.action.eq("pricing.catalogue"))
+			.count(&restarted.system())
+			.await
+			.expect("audit"),
+		2
+	);
+}
+
+#[tokio::test]
+async fn changing_one_organisations_scale_limits_affects_environment_updates() {
+	use serde_json::json;
+	use support::As;
+	let app = support::app_with(sqlite().await, |config| {
+		config.catalogue = Some(
+			leptoskit_cloud::server::catalogue_from_json(
+				r#"{
+			"currency":"usd", "starting_plan":"sandbox", "plans":[
+				{"id":"sandbox","name":"Sandbox","monthly":0,
+				 "limits":{"max_size":"xs","max_replicas":1,"require_sleep":true}}
+			]
+		}"#,
+			)
+			.expect("sandbox"),
+		);
+	})
+	.await;
+	let ops = support::shipping::operator(&app).await;
+	let ana = app.sign_in("ana@example.com").await;
+	let user = As::Session(&ana);
+	let org = app.personal(user).await;
+	app.project(user, &org, "notes").await;
+	let limits = app
+		.call(
+			"organization_limits",
+			json!({"organization":org}),
+			As::Session(&ops),
+		)
+		.await
+		.expect(200)
+		.json();
+	let update = || {
+		app.call(
+			"update_environment",
+			json!({
+				"organization":org,"project":"notes","environment":"production","revision":0,
+				"scale":{"app":{"size":"s","min":1,"max":2,"sleep":"never"},"services":{}}
+			}),
+			user,
+		)
+	};
+	update().await.refused(403, "quota_exceeded");
+	app.call(
+		"set_organization_limits",
+		json!({
+			"id":limits["id"], "previous":{},
+			"overrides":{"max_size":{"set":"s"},"max_replicas":{"set":2},"require_sleep":false}
+		}),
+		As::Session(&ops),
+	)
+	.await
+	.expect(200);
+	update().await.expect(200);
 }

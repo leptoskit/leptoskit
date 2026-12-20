@@ -1,8 +1,10 @@
 //! `/operator`: who gets into an invite-only cloud, and on which plan
-//! (`docs/agents/cloud-design.md` §15). Three cards: invites, the waitlist,
-//! and plan grants. Only operators see the page: the shell draws the
+//! (`docs/agents/cloud-design.md` §15), pricing and organisation limits.
+//! Only operators see the page: the shell draws the
 //! not-found page for anyone else, and nobody else's browser asks for what
 //! it shows.
+
+mod pricing;
 
 use std::sync::Arc;
 
@@ -108,7 +110,7 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 						.child(refresh(console)),
 				)
 				.child(
-					Text("Who gets into this cloud while it's invite-only, and on which plan.")
+					Text("Manage access, plans, prices and individual limits for this cloud.")
 						.class(style::SECONDARY),
 				),
 		)
@@ -127,6 +129,16 @@ pub fn view(console: &Console, now: Timestamp) -> Element {
 			"operator-grants",
 			grants(console, &catalogue, now),
 		))
+		.child(card(
+			"Organisation limits",
+			"operator-limits",
+			pricing::limits(console),
+		))
+		.child(card(
+			"Plans and prices",
+			"operator-catalogue",
+			pricing::catalogue(console),
+		))
 }
 
 /// Asks again for every list on the page. The lists are asked for again on
@@ -144,8 +156,12 @@ fn refresh(console: &Console) -> Element {
 		drop(client.invalidate_scope(&query_scope::<Waitlist>()));
 		drop(client.invalidate_scope(&query_scope::<PlanGrants>()));
 		drop(client.invalidate_scope(&query_scope::<Plans>()));
+		drop(state.catalogue.refetch());
+		if state.lookup.get_untracked().is_some() {
+			drop(state.limits.refetch());
+		}
 	})
-	.accessibility_label("Refresh the invites, waitlist and plan grants");
+	.accessibility_label("Refresh operator settings");
 
 	focus_ring(console.focus, "operator-refresh", button)
 }

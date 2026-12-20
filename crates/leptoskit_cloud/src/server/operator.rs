@@ -1043,7 +1043,10 @@ async fn issue_invite(
 	let note = check_note(&args.note, crate::operator::MAX_INVITE_NOTE_LEN)?;
 
 	let plan = match &args.plan {
-		Some(plan) => Some(super::plans::catalogued(services(cx.context())?, plan)?),
+		Some(plan) => Some(super::plans::catalogued(
+			&services(cx.context())?.with_pricing(cx.tx()).await?,
+			plan,
+		)?),
 
 		None if args.plan_days.is_some() => {
 			return Err(rpc::Error::invalid(
@@ -1228,7 +1231,7 @@ async fn load_collectible_candidates(
 	args: LoadCollectibleCandidates,
 ) -> rpc::Result<Vec<LoadedCollectibleCandidate>> {
 	operator(cx.db(), cx.context()).await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.db()).await?;
 
 	let filter_org = match &args.organization {
 		Collectible::All => None,
@@ -1363,6 +1366,7 @@ pub(crate) async fn solana_collectible_subscriptions(
 	organization: Collectible,
 ) -> rpc::Result<Vec<crate::operator::CollectibleSolanaSubscription>> {
 	let services = services(cx.context())?;
+	let services = &services.with_pricing(services.db()).await?;
 	let loaded = cx.query(LoadCollectibleCandidates { organization }).await?;
 
 	if loaded.is_empty() {
@@ -1996,6 +2000,7 @@ pub(crate) async fn record_solana_collection(
 		.await
 		{
 			Ok(items) => {
+				let services = &services.with_pricing(services.db()).await?;
 				let mut woke = false;
 				for item in items {
 					if super::subscriptions::apply_synced_solana(services, config, item).await? {

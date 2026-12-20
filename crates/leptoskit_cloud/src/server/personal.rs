@@ -25,9 +25,6 @@ use super::organizations::NewOrg;
 use super::organizations::Org;
 use crate::tables::CloudAdmission;
 
-/// The plan a new organisation starts on.
-pub(crate) const STARTING_PLAN: &str = "hobby";
-
 /// How many friendly slugs to try: `ana`, `ana-2`, and `ana-3`.
 const FRIENDLY_SLUGS: u32 = 3;
 
@@ -93,6 +90,7 @@ pub(crate) async fn ensure(
 		return Err(invite_required());
 	}
 
+	let services = &services.with_pricing(db).await?;
 	let email = super::primary_email(db, account).await?;
 	let (base, name) = slug_and_name(email.as_deref());
 
@@ -157,7 +155,7 @@ pub(crate) async fn ensure_in_tx(
 			NewOrg {
 				slug: &slug,
 				name: &name,
-				plan: STARTING_PLAN,
+				plan: services.shipping().starting_plan(),
 				personal_owner: Some(account),
 				owner: account,
 			},
@@ -252,7 +250,7 @@ async fn create(
 			NewOrg {
 				slug,
 				name,
-				plan: STARTING_PLAN,
+				plan: services.shipping().starting_plan(),
 				personal_owner: Some(account),
 				owner: account,
 			},

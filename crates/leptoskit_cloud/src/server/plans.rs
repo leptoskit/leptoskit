@@ -79,7 +79,6 @@ use super::identity::client;
 use super::jobs;
 use super::metering;
 use super::organizations::Org;
-use super::personal::STARTING_PLAN;
 use super::services;
 use crate::billing::GrantedPlan;
 use crate::billing::SubscriptionStatus;
@@ -121,6 +120,7 @@ pub struct Trial {
 /// The plan an organisation with `grant` and `account` is on at `now`.
 #[must_use]
 pub(crate) fn decide<'a>(
+	starting: &'a str,
 	grant: Option<&'a PlanGrant>,
 	account: Option<&'a BillingAccount>,
 	now: Timestamp,
@@ -129,7 +129,7 @@ pub(crate) fn decide<'a>(
 		return &grant.plan;
 	}
 
-	account.and_then(subscribed).unwrap_or(STARTING_PLAN)
+	account.and_then(subscribed).unwrap_or(starting)
 }
 
 /// Whether `grant` hasn't ended at `now`.
@@ -204,6 +204,7 @@ pub(crate) async fn live_grant(
 /// When the database fails.
 pub(crate) async fn current<'a>(
 	db: &impl leptoskit_db::Read,
+	starting: &str,
 	organizations: impl IntoIterator<Item = &'a mut Org>,
 ) -> leptoskit_db::Result<()> {
 	let mut organizations: Vec<&mut Org> = organizations.into_iter().collect();
@@ -236,6 +237,7 @@ pub(crate) async fn current<'a>(
 
 	for organization in &mut organizations {
 		let plan = decide(
+			starting,
 			grants.get(&organization.id),
 			accounts.get(&organization.id),
 			now,
@@ -407,19 +409,21 @@ async fn remove(tx: &Tx, grant: PlanGrant, now: Timestamp) -> leptoskit_db::Resu
 /// When the database fails.
 pub(crate) async fn settle(
 	tx: &Tx,
+	starting: &str,
 	organization: &mut Org,
 ) -> leptoskit_db::Result<Option<String>> {
-	settle_at(tx, organization, leptoskit_db::now()).await
+	settle_at(tx, starting, organization, leptoskit_db::now()).await
 }
 
 async fn settle_at(
 	tx: &Tx,
+	starting: &str,
 	organization: &mut Org,
 	now: Timestamp,
 ) -> leptoskit_db::Result<Option<String>> {
 	let grant = grant_of(tx, organization.id).await?;
 	let account = account_of(tx, organization.id).await?;
-	let plan = decide(grant.as_ref(), account.as_ref(), now);
+	let plan = decide(starting, grant.as_ref(), account.as_ref(), now);
 
 	let from = if plan == organization.plan {
 		None
@@ -462,23 +466,23 @@ async fn settle_at(
 pub(crate) async fn settle_for_check(
 	cx: &rpc::MutationCx,
 	organization: &mut Org,
-) -> rpc::Result<()> {
-	let services = services(cx.context())?;
+) -> rpc::Result<Services> {
+	let services = services(cx.context())?.with_pricing(cx.tx()).await?;
 
-	if settle(cx.tx(), organization)
+	if settle(cx.tx(), services.shipping().starting_plan(), organization)
 		.await
 		.map_err(super::retry_conflict)?
 		.is_none()
 	{
-		return Ok(());
+		return Ok(services);
 	}
 
-	if moved(cx.tx(), services, organization).await? {
+	if moved(cx.tx(), &services, organization).await? {
 		let waker = services.clone();
 		cx.after_commit(async move { jobs::wake(&waker) });
 	}
 
-	Ok(())
+	Ok(services)
 }
 
 /// What a grant's beginning or end does once [`settle`] moved the plan: an
@@ -499,6 +503,14 @@ pub(crate) async fn moved(tx: &Tx, services: &Services, organization: &Org) -> r
 		.await?;
 	}
 
+	reconcile_limits(tx, services, organization).await
+}
+
+pub(super) async fn reconcile_limits(
+	tx: &Tx,
+	services: &Services,
+	organization: &Org,
+) -> rpc::Result<bool> {
 	let suspended = super::billing::suspend_for_plan_downgrade(tx, services, organization).await?;
 	let resumed =
 		super::billing::resume_eligible_for_organization(tx, services, organization).await?;
@@ -528,19 +540,25 @@ struct Put {
 /// Puts `terms` on `organization` in place of any grant it has, and
 /// settles its plan. A grant past its date ends first as the sweeper would
 /// end it, with its `plan_grant.expire` entry; a live one is replaced.
-async fn put_in_tx(tx: &Tx, organization: &mut Org, terms: Terms) -> leptoskit_db::Result<Put> {
-	put_at(tx, organization, terms, leptoskit_db::now()).await
+async fn put_in_tx(
+	tx: &Tx,
+	starting: &str,
+	organization: &mut Org,
+	terms: Terms,
+) -> leptoskit_db::Result<Put> {
+	put_at(tx, starting, organization, terms, leptoskit_db::now()).await
 }
 
 /// [`put_in_tx`] as of `now`.
 async fn put_at(
 	tx: &Tx,
+	starting: &str,
 	organization: &mut Org,
 	terms: Terms,
 	now: Timestamp,
 ) -> leptoskit_db::Result<Put> {
 	let before = organization.plan.clone();
-	settle_at(tx, organization, now).await?;
+	settle_at(tx, starting, organization, now).await?;
 
 	let replaced = match grant_of(tx, organization.id).await? {
 		Some(live) => {
@@ -568,7 +586,7 @@ async fn put_at(
 	// The month it is put in is the one its row was made in: `now` was read
 	// before the insert, and can be the last moment of the month before.
 	mark_months(tx, organization.id, grant.created_at, grant.created_at).await?;
-	settle_at(tx, organization, now).await?;
+	settle_at(tx, starting, organization, now).await?;
 	let from = (organization.plan != before).then_some(before);
 	Ok(Put {
 		grant,
@@ -579,8 +597,8 @@ async fn put_at(
 
 /// [`put_in_tx`] inside a serializable RPC mutation, retrying on a concurrent
 /// unique-key race on `plan_grants(organization_id)`.
-async fn put(tx: &Tx, organization: &mut Org, terms: Terms) -> rpc::Result<Put> {
-	put_in_tx(tx, organization, terms)
+async fn put(tx: &Tx, starting: &str, organization: &mut Org, terms: Terms) -> rpc::Result<Put> {
+	put_in_tx(tx, starting, organization, terms)
 		.await
 		.map_err(super::retry_conflict)
 }
@@ -611,6 +629,7 @@ pub(crate) async fn start_trial(
 
 	put_in_tx(
 		tx,
+		services.shipping().starting_plan(),
 		organization,
 		Terms {
 			plan: trial.plan.clone(),
@@ -733,12 +752,19 @@ async fn offer(
 
 	if !may_replace(existing.as_ref(), account.as_ref(), now) {
 		return Ok(OfferOutcome::KeptExisting {
-			current_plan: decide(existing.as_ref(), account.as_ref(), now).to_owned(),
+			current_plan: decide(
+				services.shipping().starting_plan(),
+				existing.as_ref(),
+				account.as_ref(),
+				now,
+			)
+			.to_owned(),
 			offered_plan: terms.plan,
 		});
 	}
 
-	let Put { from, .. } = put(tx, organization, terms).await?;
+	let Put { from, .. } =
+		put(tx, services.shipping().starting_plan(), organization, terms).await?;
 
 	let woke = match from {
 		Some(_) => moved(tx, services, organization).await?,
@@ -909,9 +935,14 @@ async fn end(tx: &Tx, services: &Services, id: Id<PlanGrant>) -> rpc::Result<Opt
 	let organization_id = grant.organization_id;
 	let mut organization = Org::one(tx, organization_id).await?;
 
-	let woke = match settle_at(tx, &mut organization, now)
-		.await
-		.map_err(super::retry_conflict)?
+	let woke = match settle_at(
+		tx,
+		services.shipping().starting_plan(),
+		&mut organization,
+		now,
+	)
+	.await
+	.map_err(super::retry_conflict)?
 	{
 		Some(_) => moved(tx, services, &organization).await?,
 		None => false,
@@ -941,7 +972,7 @@ fn summary(grant: &PlanGrant, organization: &str) -> PlanGrantSummary {
 }
 
 /// The organisation `slug` names.
-async fn organization_named(
+pub(super) async fn organization_named(
 	db: &impl super::organizations::Directory,
 	slug: &str,
 ) -> rpc::Result<Org> {
@@ -1030,7 +1061,7 @@ pub(crate) async fn grant_plan(
 	note: String,
 ) -> rpc::Result<PlanGrantSummary> {
 	let operator = super::operator::operator(cx.tx(), cx.context()).await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 	let plan = catalogued(services, plan)?;
 	check_days(days)?;
 	let note = super::operator::check_note(&note, MAX_GRANT_NOTE_LEN)?;
@@ -1042,6 +1073,7 @@ pub(crate) async fn grant_plan(
 		replaced,
 	} = put(
 		cx.tx(),
+		services.shipping().starting_plan(),
 		&mut organization,
 		Terms {
 			plan,
@@ -1090,7 +1122,7 @@ pub(crate) async fn revoke_plan_grant(
 	organization: &str,
 ) -> rpc::Result<PlanGrantSummary> {
 	let operator = super::operator::operator(cx.tx(), cx.context()).await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 	let mut organization = organization_named(cx.tx(), organization).await?;
 	let grant = grant_of(cx.tx(), organization.id).await?.ok_or_else(|| {
 		rpc::Error::not_found(format!(
@@ -1104,7 +1136,13 @@ pub(crate) async fn revoke_plan_grant(
 		.await
 		.map_err(super::retry_conflict)?;
 
-	let woke = match settle(cx.tx(), &mut organization).await? {
+	let woke = match settle(
+		cx.tx(),
+		services.shipping().starting_plan(),
+		&mut organization,
+	)
+	.await?
+	{
 		Some(_) => moved(cx.tx(), services, &organization).await?,
 		None => false,
 	};
@@ -1171,6 +1209,8 @@ pub(crate) async fn plan_grants(cx: &rpc::QueryCx) -> rpc::Result<Vec<PlanGrantS
 mod tests {
 	use super::*;
 
+	const STARTING_PLAN: &str = crate::pricing::Catalogue::LEGACY_START;
+
 	fn grant(plan: &str, expires_at: Option<Timestamp>) -> PlanGrant {
 		PlanGrant {
 			id: Id::new(),
@@ -1216,27 +1256,39 @@ mod tests {
 		let trial = grant("team", later);
 		let ended = grant("team", earlier);
 
-		assert_eq!(decide(Some(&staff), Some(&paying), now), "staff");
-		assert_eq!(decide(Some(&trial), None, now), "team");
+		assert_eq!(
+			decide(STARTING_PLAN, Some(&staff), Some(&paying), now),
+			"staff"
+		);
+		assert_eq!(decide(STARTING_PLAN, Some(&trial), None, now), "team");
 		// An ended grant falls through to what pays, then to the start.
-		assert_eq!(decide(Some(&ended), Some(&paying), now), "pro");
-		assert_eq!(decide(Some(&ended), None, now), STARTING_PLAN);
-		assert_eq!(decide(None, Some(&paying), now), "pro");
-		assert_eq!(decide(None, None, now), STARTING_PLAN);
+		assert_eq!(
+			decide(STARTING_PLAN, Some(&ended), Some(&paying), now),
+			"pro"
+		);
+		assert_eq!(
+			decide(STARTING_PLAN, Some(&ended), None, now),
+			STARTING_PLAN
+		);
+		assert_eq!(decide(STARTING_PLAN, None, Some(&paying), now), "pro");
+		assert_eq!(decide(STARTING_PLAN, None, None, now), STARTING_PLAN);
 
 		// A failed payment being retried still keeps the plan; one that is
 		// over doesn't, whatever plan it last paid for.
 		let retrying = account(Some(SubscriptionStatus::PastDue), Some("pro"));
-		assert_eq!(decide(None, Some(&retrying), now), "pro");
+		assert_eq!(decide(STARTING_PLAN, None, Some(&retrying), now), "pro");
 		let over = account(Some(SubscriptionStatus::Canceled), Some("pro"));
-		assert_eq!(decide(None, Some(&over), now), STARTING_PLAN);
+		assert_eq!(decide(STARTING_PLAN, None, Some(&over), now), STARTING_PLAN);
 		// A status in between, such as a first payment not through yet,
 		// keeps what was paid for before.
 		let waiting = account(Some(SubscriptionStatus::Incomplete), Some("pro"));
-		assert_eq!(decide(None, Some(&waiting), now), "pro");
+		assert_eq!(decide(STARTING_PLAN, None, Some(&waiting), now), "pro");
 		// A bill nobody subscribed with, such as one holding only a cap.
 		let capped = account(None, None);
-		assert_eq!(decide(None, Some(&capped), now), STARTING_PLAN);
+		assert_eq!(
+			decide(STARTING_PLAN, None, Some(&capped), now),
+			STARTING_PLAN
+		);
 	}
 
 	#[test]
@@ -1581,7 +1633,7 @@ mod tests {
 		/// `at`, ending at `ends`, as an operator's grant is put.
 		async fn grant(&self, organization: &mut Org, at: Timestamp, ends: Option<Timestamp>) {
 			let tx = self.db().begin().await.expect("a transaction");
-			let Put { grant, .. } = put_at(&tx, organization, staff(), at)
+			let Put { grant, .. } = put_at(&tx, STARTING_PLAN, organization, staff(), at)
 				.await
 				.expect("a grant");
 			PlanGrant::update()
@@ -1609,7 +1661,9 @@ mod tests {
 		/// for every grant still live.
 		async fn sweep_at(&self, organization: &mut Org, now: Timestamp) {
 			let tx = self.db().begin().await.expect("a transaction");
-			settle_at(&tx, organization, now).await.expect("settled");
+			settle_at(&tx, STARTING_PLAN, organization, now)
+				.await
+				.expect("settled");
 			tx.commit().await.expect("committed");
 			mark_live(self.db(), now).await.expect("live months");
 		}
@@ -1837,7 +1891,7 @@ mod tests {
 		let (mut granted, _) = bench.paying("granted", "stripe", "2026-11", 5).await;
 		let (december, read_before) = december();
 		let tx = bench.db().begin().await.expect("a transaction");
-		let Put { grant, .. } = put_at(&tx, &mut granted, staff(), read_before)
+		let Put { grant, .. } = put_at(&tx, STARTING_PLAN, &mut granted, staff(), read_before)
 			.await
 			.expect("a grant");
 		tx.commit().await.expect("committed");

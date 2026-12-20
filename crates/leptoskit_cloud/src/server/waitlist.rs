@@ -218,7 +218,7 @@ pub(crate) async fn admit_from_waitlist(
 	days: Option<u32>,
 ) -> rpc::Result<WaitlistEntrySummary> {
 	let operator = super::operator::operator(cx.tx(), cx.context()).await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 
 	let plan = match &plan {
 		Some(plan) => Some(super::plans::catalogued(services, plan)?),

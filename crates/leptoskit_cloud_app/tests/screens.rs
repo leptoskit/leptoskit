@@ -278,6 +278,36 @@ struct OperatorLists {
 	plans: serde_json::Value,
 }
 
+/// The catalogue an operator edits and one organisation's limits.
+fn fill_pricing(client: &QueryClient) {
+	use leptoskit_cloud::operator;
+
+	client.set_query_data(
+		&query_scope::<operator::OperatorCatalogue>(),
+		Args::new(operator::OperatorCatalogue {}),
+		operator::CatalogueSettings {
+			revision: None,
+			json: Some(
+				r#"{"currency":"usd","plans":[{"id":"hobby","name":"Hobby","monthly":0}]}"#
+					.to_owned(),
+			),
+		},
+	);
+	client.set_query_data(
+		&query_scope::<operator::OrganizationLimits>(),
+		Args::new(operator::OrganizationLimits {
+			organization: "ana".to_owned(),
+		}),
+		serde_json::from_value::<operator::OrganizationLimitSummary>(json!({
+			"id": "01952083-c710-7444-9000-000000000001",
+			"organization": "ana", "plan": "hobby", "personal": true,
+			"overrides": {"custom_domains":{"set":3}},
+			"effective":{"projects":2,"organizations":1,"custom_domains":3,"require_sleep":true}
+		}))
+		.expect("limits"),
+	);
+}
+
 impl World {
 	fn signed_out() -> Self {
 		Self {
@@ -428,6 +458,7 @@ impl World {
 				)
 				.expect("a waitlist"),
 			);
+			fill_pricing(client);
 			client.set_query_data(
 				&query_scope::<operator::PlanGrants>(),
 				Args::new(operator::PlanGrants {}),
@@ -2643,11 +2674,13 @@ fn someone_who_isnt_an_operator_gets_the_not_found_page_and_asks_for_nothing() {
 		!state.invites.is_fetching()
 			&& !state.waitlist.is_fetching()
 			&& !state.grants.is_fetching()
-			&& !state.plans.is_fetching(),
+			&& !state.plans.is_fetching()
+			&& !state.catalogue.is_fetching()
+			&& !state.limits.is_fetching(),
 		"nothing an operator reads is asked for"
 	);
 
-	// An operator's page with nothing in the cache asks for all four.
+	// An operator's page with nothing in the cache asks for the lists and catalogue.
 	let operator = World {
 		me: Some(me_operator()),
 		..World::ana(Vec::new())
@@ -2655,7 +2688,9 @@ fn someone_who_isnt_an_operator_gets_the_not_found_page_and_asks_for_nothing() {
 	let screen = operator_screen(&operator, DESKTOP);
 	let state = screen.console.operator;
 	assert!(state.invites.is_fetching() && state.waitlist.is_fetching());
-	assert!(state.grants.is_fetching() && state.plans.is_fetching());
+	assert!(
+		state.grants.is_fetching() && state.plans.is_fetching() && state.catalogue.is_fetching()
+	);
 }
 
 #[test]
@@ -3285,16 +3320,10 @@ fn the_operator_screen_asks_again_for_its_lists_when_refreshed() {
 			]
 		};
 		assert_eq!(asked_again(), [false; 3]);
-		reachable(
-			&screen,
-			width,
-			&["Refresh the invites, waitlist and plan grants"],
-		);
+		reachable(&screen, width, &["Refresh operator settings"]);
 		screen
 			.tester
-			.tap(&Finder::label(
-				"Refresh the invites, waitlist and plan grants",
-			))
+			.tap(&Finder::label("Refresh operator settings"))
 			.expect("refreshing");
 		assert_eq!(asked_again(), [true; 3], "every list is asked for again");
 	}
@@ -4395,4 +4424,87 @@ fn an_environment_s_organisations_are_the_app_s_own() {
 		"{semantics}"
 	);
 	assert!(semantics.contains("Bo's Bakery"), "{semantics}");
+}
+
+#[test]
+fn operator_can_remove_only_the_project_limit() {
+	use leptoskit_cloud::operator::Ceiling;
+
+	for width in [PHONE, DESKTOP] {
+		let mut screen = operator_screen(&operator_world(), width);
+		screen
+			.tester
+			.enter_text(&Finder::label("Organisation slug"), "ana")
+			.expect("slug");
+		screen
+			.tester
+			.tap(&Finder::label("Look up limits"))
+			.expect("load");
+		screen
+			.tester
+			.tap(&Finder::label("Unlimited projects"))
+			.expect("unlimited");
+		reachable(
+			&screen,
+			width,
+			&["Save limits", "Unlimited projects", "Clear overrides"],
+		);
+		screen
+			.tester
+			.tap(&Finder::label("Save limits"))
+			.expect("save");
+		let request = screen
+			.console
+			.operator
+			.save_limits
+			.variables()
+			.expect("limits");
+		assert_eq!(request.previous.projects, Ceiling::Inherit);
+		assert_eq!(request.overrides.projects, Ceiling::Unlimited);
+		assert_eq!(request.overrides.custom_domains, Ceiling::Set(3));
+		assert_eq!(request.overrides.require_sleep, None);
+	}
+}
+
+#[test]
+fn operator_edits_the_deployment_catalogue() {
+	let mut screen = operator_screen(&operator_world(), DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::label("Edit catalogue"))
+		.expect("edit");
+	screen
+		.tester
+		.enter_text(&Finder::label("Project limit"), "7")
+		.expect("projects");
+	screen
+		.tester
+		.tap(&Finder::label("Edit JSON"))
+		.expect("advanced");
+	let form = screen
+		.console
+		.operator
+		.catalogue_draft
+		.get_untracked()
+		.expect("form");
+	let changed: serde_json::Value = serde_json::from_str(&form.json.expect("JSON")).expect("json");
+	assert_eq!(changed["plans"][0]["limits"]["projects"], 7);
+	assert_eq!(changed["plans"][0]["monthly"], 0);
+	let edited = r#"{"currency":"usd","plans":[{"id":"hobby","name":"Free","monthly":0}]}"#;
+	screen
+		.tester
+		.enter_text(&Finder::label("Price catalogue (JSON)"), edited)
+		.expect("pricing");
+	screen
+		.tester
+		.tap(&Finder::label("Save catalogue"))
+		.expect("save");
+	let request = screen
+		.console
+		.operator
+		.save_catalogue
+		.variables()
+		.expect("catalogue");
+	assert_eq!(request.revision, None);
+	assert_eq!(request.json.as_deref(), Some(edited));
 }

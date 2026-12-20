@@ -35,7 +35,6 @@ use super::services;
 use crate::access::Permission;
 use crate::billing::MeterPrice;
 use crate::billing::MeterQuantity;
-use crate::billing::PlanLimits;
 use crate::billing::PlanList;
 use crate::billing::PlanSummary;
 use crate::billing::ProjectUsage;
@@ -122,7 +121,7 @@ fn unpriced_error(shipping: &Shipping, organization: &Org) -> Option<rpc::Error>
 fn limits(shipping: &Shipping, organization: &Org) -> Option<Limits> {
 	priced(shipping, organization)
 		.ok()
-		.map(|(_, plan)| plan.limits)
+		.map(|(_, plan)| organization.overrides.apply(plan.limits))
 }
 
 fn quantities(usage: &Usage) -> Vec<MeterQuantity> {
@@ -149,25 +148,14 @@ fn plan_summary(plan: &Plan) -> PlanSummary {
 				quantity: *quantity,
 			})
 			.collect(),
-		limits: PlanLimits {
-			organizations: plan.limits.organizations,
-			projects: plan.limits.projects,
-			custom_domains: plan.limits.custom_domains,
-			max_size: plan.limits.max_size,
-			max_replicas: plan.limits.max_replicas,
-			require_sleep: plan.limits.require_sleep,
-		},
+		limits: plan.limits.into(),
 		spend_cap: effective_cap(plan, CapBasis::default()).0,
 	}
 }
 
-#[expect(
-	clippy::unused_async,
-	reason = "an operation's body is awaited, whatever it does"
-)]
 pub(crate) async fn plans(cx: &rpc::QueryCx) -> rpc::Result<PlanList> {
 	caller(cx.context())?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.db()).await?;
 	let Some(catalogue) = &services.shipping().catalogue else {
 		return Ok(PlanList {
 			currency: None,
@@ -502,7 +490,7 @@ pub(crate) async fn usage(
 		None => current_period.clone(),
 	};
 
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.db()).await?;
 	let organization_id = access.organization.id;
 	let rows = metering::rows(cx.db(), organization_id, &month).await?;
 	let total = metering::total(&rows);
@@ -535,7 +523,12 @@ pub(crate) async fn usage(
 	}
 
 	let mut organization = access.organization.clone();
-	super::plans::current(cx.db(), [&mut organization]).await?;
+	super::plans::current(
+		cx.db(),
+		services.shipping().starting_plan(),
+		[&mut organization],
+	)
+	.await?;
 
 	let cost = match priced(services.shipping(), &organization) {
 		Ok((catalogue, plan)) => {
@@ -581,14 +574,19 @@ pub(crate) async fn estimate(
 		Permission::ViewProjects,
 	)
 	.await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.db()).await?;
 	let Some(catalogue) = &services.shipping().catalogue else {
 		return Err(rpc::Error::conflict(
 			"unpriced: this cloud wasn't given a price catalogue, so nothing is priced",
 		));
 	};
 	let mut organization = access.organization.clone();
-	super::plans::current(cx.db(), [&mut organization]).await?;
+	super::plans::current(
+		cx.db(),
+		services.shipping().starting_plan(),
+		[&mut organization],
+	)
+	.await?;
 	let wanted = plan.unwrap_or(organization.plan.as_str());
 	let plan = catalogue.plan(wanted).ok_or_else(|| {
 		rpc::Error::not_found(format!(
@@ -614,9 +612,8 @@ pub(crate) async fn set_spend_cap(
 		Permission::ManageBilling,
 	)
 	.await?;
-	let services = services(cx.context())?;
 	let mut organization = access.organization.clone();
-	super::plans::settle_for_check(cx, &mut organization).await?;
+	let services = &super::plans::settle_for_check(cx, &mut organization).await?;
 	let (_, plan) = priced(services.shipping(), &organization)
 		.map_err(|reason| rpc::Error::conflict(format!("unpriced: {reason}")))?;
 	let organization_id = organization.id;
@@ -785,7 +782,7 @@ pub(crate) async fn pushes_stopped(
 	}
 
 	let mut near = Org::all_of(db, near.clone()).await?;
-	super::plans::current(db, near.iter_mut()).await?;
+	super::plans::current(db, shipping.starting_plan(), near.iter_mut()).await?;
 
 	for organization in near {
 		let pushed = pushed.get(&organization.id).copied().unwrap_or_default();
@@ -886,12 +883,25 @@ pub(crate) async fn refuse_another_organization(
 	shipping: &Shipping,
 	account: Id<Account>,
 ) -> rpc::Result<()> {
-	let plan = super::personal::STARTING_PLAN;
-	let Some(limit) = shipping
+	let plan = shipping.starting_plan();
+	let Some(starting) = shipping
 		.catalogue
 		.as_ref()
 		.and_then(|catalogue| catalogue.plan(plan))
-		.and_then(|plan| plan.limits.organizations)
+	else {
+		return Ok(());
+	};
+	let personal = crate::tables::Tenant::query()
+		.filter(|row| row.personal_owner.eq(Some(account)))
+		.first(db)
+		.await?;
+	let overrides = personal
+		.and_then(|tenant| tenant.limit_overrides)
+		.map(|limits| limits.0)
+		.unwrap_or_default();
+	let Some(limit) = overrides
+		.organizations
+		.resolve(starting.limits.organizations)
 	else {
 		return Ok(());
 	};
@@ -938,7 +948,7 @@ pub(crate) async fn refuse_another_organization(
 
 			let grant = grants.get(id);
 			grant.is_some_and(|grant| super::plans::is_live(grant, now))
-				|| super::plans::decide(grant, account, now) == plan
+				|| super::plans::decide(plan, grant, account, now) == plan
 		})
 		.count();
 	let count = u64::try_from(count).unwrap_or(u64::MAX);
@@ -1751,7 +1761,7 @@ pub(crate) async fn enforce_limits(services: &Services) -> rpc::Result<(u32, u32
 
 		cursor = placements.last().map(|row| row.id);
 
-		let ctx = load_enforcement_context(db, &placements).await?;
+		let ctx = load_enforcement_context(shipping, db, &placements).await?;
 
 		for placement in placements {
 			let outcome =
@@ -1784,6 +1794,7 @@ struct EnforcementContext {
 }
 
 async fn load_enforcement_context(
+	shipping: &Shipping,
 	db: &leptoskit_db::Db,
 	placements: &[Placement],
 ) -> leptoskit_db::Result<EnforcementContext> {
@@ -1832,7 +1843,7 @@ async fn load_enforcement_context(
 
 	// A grant that passed its date after the sweeper ended the last batch
 	// decides nothing either.
-	super::plans::current(db, orgs.values_mut()).await?;
+	super::plans::current(db, shipping.starting_plan(), orgs.values_mut()).await?;
 	let mut cluster_ids: Vec<Id<Cluster>> = placements.iter().map(|p| p.cluster_id).collect();
 	cluster_ids.sort_unstable();
 	cluster_ids.dedup();
@@ -2007,7 +2018,12 @@ async fn decide_in_tx(
 		.filter(|row| row.id.eq(cluster_id))
 		.one(tx)
 		.await?;
-	super::plans::current(tx, std::iter::once(&mut organization)).await?;
+	super::plans::current(
+		tx,
+		shipping.starting_plan(),
+		std::iter::once(&mut organization),
+	)
+	.await?;
 	let month = metering::period(leptoskit_db::now());
 	let reason = if is_cap_reached(tx, shipping, &organization, &month).await? {
 		Some(SuspendReason::SpendCapReached)
@@ -2057,7 +2073,7 @@ pub(crate) async fn try_suspend_placement(
 				return Ok(false);
 			};
 			let Some((placed, Some(reason))) =
-				decide_in_tx(tx, services.shipping(), &placement).await?
+				decide_in_tx(tx, services.with_pricing(tx).await?.shipping(), &placement).await?
 			else {
 				return Ok(false);
 			};
@@ -2099,7 +2115,8 @@ pub(crate) async fn try_resume_placement(
 			else {
 				return Ok(false);
 			};
-			let Some((placed, None)) = decide_in_tx(tx, services.shipping(), &placement).await?
+			let Some((placed, None)) =
+				decide_in_tx(tx, services.with_pricing(tx).await?.shipping(), &placement).await?
 			else {
 				return Ok(false);
 			};

@@ -64,15 +64,21 @@ use leptoskit_cloud::billing::Usage;
 use leptoskit_cloud::billing::UsageReport;
 use leptoskit_cloud::deployments::EnvironmentStatus;
 use leptoskit_cloud::operator::AdmitFromWaitlist;
+use leptoskit_cloud::operator::CatalogueSettings;
 use leptoskit_cloud::operator::CloudInviteSummary;
 use leptoskit_cloud::operator::CloudInvites;
 use leptoskit_cloud::operator::GrantPlan;
 use leptoskit_cloud::operator::IssueCloudInvite;
 use leptoskit_cloud::operator::IssuedCloudInvite;
+use leptoskit_cloud::operator::OperatorCatalogue;
+use leptoskit_cloud::operator::OrganizationLimitSummary;
+use leptoskit_cloud::operator::OrganizationLimits;
 use leptoskit_cloud::operator::PlanGrantSummary;
 use leptoskit_cloud::operator::PlanGrants;
 use leptoskit_cloud::operator::RevokeCloudInvite;
 use leptoskit_cloud::operator::RevokePlanGrant;
+use leptoskit_cloud::operator::SetOrganizationLimits;
+use leptoskit_cloud::operator::SetPriceCatalogue;
 use leptoskit_cloud::operator::Waitlist;
 use leptoskit_cloud::operator::WaitlistEntrySummary;
 use leptoskit_cloud::projects;
@@ -379,6 +385,15 @@ impl BillingState {
 /// The operator screen's reads, forms and actions (`/operator`).
 #[derive(Clone, Copy)]
 pub struct OperatorState {
+	pub catalogue: QueryHandle<CatalogueSettings, FnError>,
+	pub catalogue_draft: RwSignal<Option<CatalogueSettings>>,
+	pub editing_plan: RwSignal<Option<usize>>,
+	pub save_catalogue: MutationHandle<SetPriceCatalogue, CatalogueSettings, FnError>,
+	pub limit_slug: RwSignal<String>,
+	pub lookup: RwSignal<Option<String>>,
+	pub limits: QueryHandle<OrganizationLimitSummary, FnError>,
+	pub limit_draft: RwSignal<Option<LimitDraft>>,
+	pub save_limits: MutationHandle<SetOrganizationLimits, OrganizationLimitSummary, FnError>,
 	/// Every cloud invite, newest first.
 	pub invites: QueryHandle<Vec<CloudInviteSummary>, FnError>,
 	/// Everyone on the waitlist, oldest first.
@@ -425,6 +440,18 @@ pub struct OperatorState {
 	/// Moves keyboard focus into a row when it opens, and back to `back`
 	/// when it closes.
 	pub row_focus: FocusRequest,
+}
+
+/// Preserve the exact organisation and previous values being edited across refetches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LimitDraft {
+	pub original: OrganizationLimitSummary,
+	pub projects: String,
+	pub organizations: String,
+	pub domains: String,
+	pub size: String,
+	pub replicas: String,
+	pub sleep: String,
 }
 
 /// The invite form, as typed.
@@ -530,7 +557,55 @@ impl OperatorState {
 					&& whoami.with_data(|me| me.operator) == Some(true)
 			}
 		};
+		let lookup = RwSignal::new(None);
 		Self {
+			catalogue: use_query_with(
+				query_scope::<OperatorCatalogue>(),
+				{
+					let allowed = allowed.clone();
+					move || allowed().then(|| Args::new(OperatorCatalogue {}))
+				},
+				QueryObserverOptions::default(),
+			),
+			catalogue_draft: RwSignal::new(None),
+			editing_plan: RwSignal::new(None),
+			save_catalogue: use_mutation(
+				mutation_scope::<SetPriceCatalogue>().with_on_success_async(|args| async move {
+					drop(args.client.invalidate_scope(&query_scope::<Plans>()));
+					drop(plans_changed(&args.client));
+					args.client
+						.invalidate_scope(&query_scope::<OperatorCatalogue>())
+						.await;
+				}),
+			),
+			limit_slug: RwSignal::new(String::new()),
+			lookup,
+			limits: use_query_with(
+				query_scope::<OrganizationLimits>(),
+				{
+					let allowed = allowed.clone();
+					move || {
+						if allowed() {
+							lookup
+								.get()
+								.map(|organization| Args::new(OrganizationLimits { organization }))
+						} else {
+							None
+						}
+					}
+				},
+				QueryObserverOptions::default(),
+			),
+			limit_draft: RwSignal::new(None),
+			save_limits: use_mutation(
+				mutation_scope::<SetOrganizationLimits>().with_on_success_async(
+					|args| async move {
+						args.client
+							.invalidate_scope(&query_scope::<OrganizationLimits>())
+							.await;
+					},
+				),
+			),
 			invites: use_query_with(
 				query_scope::<CloudInvites>(),
 				{
@@ -617,6 +692,7 @@ impl OperatorState {
 /// future finishes when the grants are back, so the button stays busy until
 /// then.
 pub fn plans_changed(client: &QueryClient) -> impl Future<Output = ()> + Send + use<> {
+	drop(client.invalidate_scope(&query_scope::<OrganizationLimits>()));
 	drop(client.invalidate_scope(&query_scope::<Whoami>()));
 	drop(client.invalidate_scope(&query_scope::<Organizations>()));
 	drop(client.invalidate_scope(&query_scope::<Subscription>()));

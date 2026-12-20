@@ -47,7 +47,6 @@ use super::payments::NewCustomer;
 use super::payments::PaymentError;
 use super::payments::PaymentsConfig;
 use super::payments::Subscription;
-use super::personal::STARTING_PLAN;
 use super::plans;
 use super::services;
 use super::solana_payments;
@@ -238,10 +237,15 @@ pub(crate) async fn subscription(
 	let access =
 		authorize::organization(cx.db(), cx.context(), organization, Permission::ViewBilling)
 			.await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.db()).await?;
 	let mut organization = access.organization;
 	// A grant past its date that the sweeper hasn't ended yet is no plan.
-	plans::current(cx.db(), [&mut organization]).await?;
+	plans::current(
+		cx.db(),
+		services.shipping().starting_plan(),
+		[&mut organization],
+	)
+	.await?;
 	let account = account(cx.db(), organization.id).await?;
 	let grant = plans::granted(cx.db(), services, organization.id, account.as_ref()).await?;
 	Ok(build_subscription_summary(
@@ -292,7 +296,7 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 		Permission::ManageBilling,
 	)
 	.await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 	let Some(config) = &services.shipping().payments else {
 		return Err(unavailable());
 	};
@@ -641,7 +645,7 @@ fn plan_for(
 	subscription: &Subscription,
 ) -> Option<String> {
 	if subscription.status.is_over() {
-		return Some(STARTING_PLAN.to_owned());
+		return Some(services.shipping().starting_plan().to_owned());
 	}
 
 	if !subscription.status.keeps_plan() {
@@ -788,7 +792,7 @@ async fn apply(
 	account.save(tx).await?;
 	let mut organization = Org::one(tx, organization_id).await?;
 	let mut woke = false;
-	let moved = plans::settle(tx, &mut organization).await?;
+	let moved = plans::settle(tx, services.shipping().starting_plan(), &mut organization).await?;
 
 	if moved.is_some() || billed_by(services, &account) != billed_before {
 		clamp_cap_to_plan(
@@ -1045,6 +1049,7 @@ async fn retry_reconcile_holds(services: &Services, config: &PaymentsConfig) -> 
 /// about.
 async fn reconcile_running(services: &Services) -> rpc::Result<u64> {
 	use futures::StreamExt as _;
+	let services = &services.with_pricing(services.db()).await?;
 
 	let Some(config) = &services.shipping().payments else {
 		return Ok(0);
@@ -1918,7 +1923,10 @@ pub(crate) async fn stripe_webhook(
 		return StatusCode::BAD_REQUEST;
 	}
 
-	match deal_with(&services, config, &event).await {
+	let Ok(current) = services.with_pricing(services.db()).await else {
+		return StatusCode::SERVICE_UNAVAILABLE;
+	};
+	match deal_with(&current, config, &event).await {
 		Ok(()) => StatusCode::OK,
 		Err(()) => StatusCode::SERVICE_UNAVAILABLE,
 	}
@@ -2088,7 +2096,7 @@ async fn start_solana_prepare(
 		Permission::ManageCryptoBilling,
 	)
 	.await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 	let Some(config) = &services.shipping().solana_payments else {
 		return Err(unavailable());
 	};
@@ -2225,7 +2233,7 @@ async fn start_solana_verify(
 		Permission::ManageCryptoBilling,
 	)
 	.await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 	let Some(config) = &services.shipping().solana_payments else {
 		return Err(unavailable());
 	};
@@ -2312,7 +2320,7 @@ async fn commit_solana_subscription(
 		Permission::ManageCryptoBilling,
 	)
 	.await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 
 	if services.shipping().solana_payments.is_none() {
 		return Err(unavailable());
@@ -2395,7 +2403,12 @@ async fn commit_solana_subscription(
 
 	let mut organization = Org::one(cx.tx(), organization_id).await?;
 	let mut woke = false;
-	let moved = plans::settle(cx.tx(), &mut organization).await?;
+	let moved = plans::settle(
+		cx.tx(),
+		services.shipping().starting_plan(),
+		&mut organization,
+	)
+	.await?;
 
 	// A cap raised past the plan's own while Stripe metered usage doesn't
 	// carry over to a subscription that doesn't, even on the same plan.
@@ -2547,7 +2560,7 @@ async fn start_solana_lifecycle(
 		Permission::ManageCryptoBilling,
 	)
 	.await?;
-	let services = services(cx.context())?;
+	let services = &services(cx.context())?.with_pricing(cx.tx()).await?;
 
 	if services.shipping().solana_payments.is_none() {
 		return Err(unavailable());
@@ -2769,7 +2782,10 @@ pub(crate) async fn apply_synced_solana(
 				billing_account.subscribed_plan = paid_for;
 				billing_account.save(tx).await?;
 				let mut organization = Org::one(tx, organization_id).await?;
-				let Some(from) = plans::settle(tx, &mut organization).await? else {
+				let Some(from) =
+					plans::settle(tx, services.shipping().starting_plan(), &mut organization)
+						.await?
+				else {
 					return Ok(false);
 				};
 				audit::record_provider(
@@ -2786,7 +2802,9 @@ pub(crate) async fn apply_synced_solana(
 			billing_account.save(tx).await?;
 			let mut organization = Org::one(tx, organization_id).await?;
 			// A grant that hasn't ended keeps the organisation on its plan.
-			let Some(from) = plans::settle(tx, &mut organization).await? else {
+			let Some(from) =
+				plans::settle(tx, services.shipping().starting_plan(), &mut organization).await?
+			else {
 				return Ok(false);
 			};
 

@@ -349,6 +349,8 @@ pub struct Limits {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "CatalogueFields")]
 pub struct Catalogue {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	starting_plan: Option<Slug>,
 	currency: Currency,
 	plans: Vec<Plan>,
 	meters: BTreeMap<Meter, UnitPrice>,
@@ -358,6 +360,7 @@ pub struct Catalogue {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CatalogueFields {
+	starting_plan: Option<Slug>,
 	currency: Currency,
 	plans: Vec<Plan>,
 	#[serde(default)]
@@ -368,7 +371,9 @@ impl TryFrom<CatalogueFields> for Catalogue {
 	type Error = CatalogueError;
 
 	fn try_from(fields: CatalogueFields) -> Result<Self, Self::Error> {
-		Self::new(fields.currency, fields.plans, fields.meters)
+		let mut catalogue = Self::new(fields.currency, fields.plans, fields.meters)?;
+		catalogue.starting_plan = fields.starting_plan;
+		Ok(catalogue)
 	}
 }
 
@@ -442,10 +447,22 @@ impl Catalogue {
 		}
 
 		Ok(Self {
+			starting_plan: None,
 			currency,
 			plans,
 			meters,
 		})
+	}
+
+	/// The fallback for catalogues predating the starting plan setting.
+	pub const LEGACY_START: &'static str = "hobby";
+
+	/// The plan in force without a subscription or grant.
+	#[must_use]
+	pub fn starting_plan(&self) -> &str {
+		self.starting_plan
+			.as_ref()
+			.map_or(Self::LEGACY_START, Slug::as_str)
 	}
 
 	/// The currency every price is in.

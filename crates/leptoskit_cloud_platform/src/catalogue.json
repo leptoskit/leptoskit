@@ -1,0 +1,141 @@
+{
+	"currency": "usd",
+	"starting_plan": "hobby",
+	"plans": [
+		{
+			"id": "hobby",
+			"name": "Hobby",
+			"monthly": 0,
+			"included_usage": 0,
+			"allowances": {
+				"build_minutes_linux": 60,
+				"compute_seconds_xs": 72000,
+				"database_storage_mb_months": 512,
+				"egress_mb": 5120,
+				"notification_pushes": 5000,
+				"object_storage_mb_months": 1024
+			},
+			"limits": {
+				"organizations": 1,
+				"projects": 2,
+				"custom_domains": 0,
+				"max_size": "xs",
+				"max_replicas": 1,
+				"require_sleep": true
+			},
+			"spend_cap": 0
+		},
+		{
+			"id": "pro",
+			"name": "Pro",
+			"monthly": 2900,
+			"included_usage": 1000,
+			"allowances": {
+				"build_minutes_linux": 500,
+				"database_storage_mb_months": 10240,
+				"egress_mb": 102400,
+				"notification_pushes": 100000,
+				"object_storage_mb_months": 25600
+			},
+			"limits": {
+				"organizations": 5,
+				"projects": 20,
+				"custom_domains": 20,
+				"max_size": "l",
+				"max_replicas": 10,
+				"require_sleep": false
+			},
+			"spend_cap": 5000
+		},
+		{
+			"id": "team",
+			"name": "Team",
+			"monthly": 9900,
+			"included_usage": 3500,
+			"allowances": {
+				"build_minutes_linux": 2000,
+				"database_storage_mb_months": 51200,
+				"egress_mb": 512000,
+				"notification_pushes": 500000,
+				"object_storage_mb_months": 102400
+			},
+			"limits": {
+				"organizations": 20,
+				"require_sleep": false
+			},
+			"spend_cap": 25000
+		},
+		{
+			"id": "staff",
+			"name": "Staff",
+			"monthly": null,
+			"included_usage": 0,
+			"allowances": {},
+			"limits": {
+				"require_sleep": false
+			}
+		}
+	],
+	"meters": {
+		"build_minutes_linux": {
+			"minor": 1,
+			"per": 1
+		},
+		"build_minutes_macos": {
+			"minor": 8,
+			"per": 1
+		},
+		"compute_seconds_l": {
+			"minor": 1,
+			"per": 625
+		},
+		"compute_seconds_m": {
+			"minor": 1,
+			"per": 1250
+		},
+		"compute_seconds_s": {
+			"minor": 1,
+			"per": 2500
+		},
+		"compute_seconds_xl": {
+			"minor": 2,
+			"per": 625
+		},
+		"compute_seconds_xs": {
+			"minor": 1,
+			"per": 5000
+		},
+		"custom_hostname_months": {
+			"minor": 100,
+			"per": 1
+		},
+		"database_hours_l": {
+			"minor": 12,
+			"per": 1
+		},
+		"database_hours_m": {
+			"minor": 6,
+			"per": 1
+		},
+		"database_hours_s": {
+			"minor": 3,
+			"per": 1
+		},
+		"database_storage_mb_months": {
+			"minor": 1,
+			"per": 40
+		},
+		"egress_mb": {
+			"minor": 1,
+			"per": 500
+		},
+		"notification_pushes": {
+			"minor": 1,
+			"per": 2000
+		},
+		"object_storage_mb_months": {
+			"minor": 1,
+			"per": 200
+		}
+	}
+}

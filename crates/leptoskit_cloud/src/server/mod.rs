@@ -45,6 +45,7 @@ pub(crate) mod organizations;
 mod payments;
 mod personal;
 pub(crate) mod plans;
+pub(crate) mod pricing;
 pub mod projects;
 pub(crate) mod publishing;
 mod secret;
@@ -149,6 +150,7 @@ use crate::tables::Operator;
 #[derive(Clone)]
 pub struct Services {
 	inner: Arc<ServicesInner>,
+	priced: Option<Arc<Shipping>>,
 }
 
 struct ServicesInner {
@@ -342,6 +344,14 @@ pub(crate) fn retry_conflict(error: leptoskit_db::DbError) -> rpc::Error {
 	}
 }
 
+impl Shipping {
+	pub(crate) fn starting_plan(&self) -> &str {
+		self.catalogue
+			.as_ref()
+			.map_or(Catalogue::LEGACY_START, Catalogue::starting_plan)
+	}
+}
+
 impl Services {
 	/// The services over `db`, sending mail with `mailer`, at `origin`.
 	pub(crate) fn new(
@@ -353,6 +363,7 @@ impl Services {
 		shipping: Shipping,
 	) -> Self {
 		Self {
+			priced: None,
 			inner: Arc::new(ServicesInner {
 				db: db.system("cloud: identity, addresses, and the audit log"),
 				mailer,
@@ -393,7 +404,7 @@ impl Services {
 	}
 
 	pub(crate) fn shipping(&self) -> &Shipping {
-		&self.inner.shipping
+		self.priced.as_deref().unwrap_or(&self.inner.shipping)
 	}
 
 	/// Wakes every worker waiting in `claim` on this replica and, when running
