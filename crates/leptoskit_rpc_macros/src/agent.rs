@@ -30,6 +30,7 @@ impl Options {
 		let Some(key) = meta.path().get_ident() else {
 			return Ok(false);
 		};
+
 		match (key.to_string().as_str(), meta) {
 			("agent", Meta::Path(_)) if !self.enabled => self.enabled = true,
 			("destructive", Meta::Path(_)) if !self.destructive => self.destructive = true,
@@ -56,6 +57,7 @@ impl Options {
 					"verb" => &mut self.verb,
 					_ => &mut self.confirm,
 				};
+
 				let value = crate::string_value(&pair.value, name)?;
 				if value.value().trim().is_empty() || slot.replace(value).is_some() {
 					return Err(syn::Error::new_spanned(
@@ -66,11 +68,13 @@ impl Options {
 			}
 			_ => return Ok(false),
 		}
+
 		Ok(true)
 	}
 
 	pub(super) fn validate(&self, args: &ApiArgs, item: &TokenStream) -> syn::Result<()> {
 		let err = |message| syn::Error::new_spanned(item, message);
+
 		if !self.enabled {
 			if self.cli.is_some()
 				|| self.mcp.is_some()
@@ -81,8 +85,10 @@ impl Options {
 			{
 				return Err(err("agent options require #[api(agent, ...)]"));
 			}
+
 			return Ok(());
 		}
+
 		let function = syn::parse2::<ItemFn>(item.clone()).ok();
 		let kind = function
 			.as_ref()
@@ -94,9 +100,11 @@ impl Options {
 		{
 			return Err(err("agent requires a public RPC query, mutation or action"));
 		}
+
 		if args.scopes.is_empty() {
 			return Err(err("agent requires at least one explicit scope"));
 		}
+
 		if let Some(f) = function
 			&& crate::strip_arguments_section(&crate::docs_of(&f.attrs))
 				.trim()
@@ -104,15 +112,19 @@ impl Options {
 		{
 			return Err(err("document the agent operation with a doc comment"));
 		}
+
 		if self.destructive && self.confirm.is_none() {
 			return Err(err("destructive operations require a confirm prompt"));
 		}
+
 		if self.confirm.is_some() && kind == Some(OperationKind::Query) {
 			return Err(err("confirmation requires a mutation or action"));
 		}
+
 		if !self.cli_enabled() && self.mcp == Some(false) {
 			return Err(err("agent must enable at least one surface"));
 		}
+
 		Ok(())
 	}
 
@@ -129,6 +141,7 @@ impl Options {
 		if !self.enabled {
 			return quote!(::core::option::Option::None);
 		}
+
 		let cli = self.cli_enabled();
 		let mcp = self.mcp.unwrap_or(true);
 		let verb = self.verb.clone().unwrap_or_else(|| {
@@ -152,6 +165,7 @@ impl Options {
 		} else {
 			quote!(Write)
 		};
+
 		quote!(::core::option::Option::Some(#krate::spec::AgentOperation {
 			cli: #cli, mcp: #mcp, group: #group, verb: #verb,
 			effect: #krate::spec::AgentEffect::#effect, confirm: #confirm,

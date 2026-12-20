@@ -28,6 +28,7 @@ fn legacy_specs_never_infer_commands_from_tags_or_scopes() {
 	let mut legacy = operation("list");
 	legacy.as_object_mut().unwrap().remove("agent");
 	legacy["tags"] = json!(["notes"]);
+
 	for version in 1..=4 {
 		let original = json!({"leptoskit_rpc_spec": version, "title": "Notes", "version": "1", "functions": [legacy]});
 		let spec = ApiSpec::from_json(&original.to_string()).unwrap();
@@ -86,6 +87,7 @@ fn rejects_duplicate_commands_routes_and_root_group_collisions_in_either_order()
 	root["agent"]["verb"] = json!("notes");
 	let mut shadow = operation("list");
 	shadow["agent"] = Value::Null;
+
 	for other in [root, shadow, operation("other")] {
 		for pair in [
 			vec![other.clone(), operation("list")],
@@ -102,11 +104,14 @@ fn confirmed_commands_require_explicit_cli_and_a_json_write() {
 		let mut op = operation("remove");
 		op["kind"] = json!(kind);
 		op["agent"]["effect"] = json!("destructive");
+
 		for prompt in [Value::Null, json!(" ")] {
 			op["agent"]["confirm"] = prompt;
 			assert!(spec(vec![op.clone()]).app_cli_operations().is_err());
 		}
+
 		op["agent"]["confirm"] = json!("Remove this note?");
+
 		for effect in ["write", "destructive"] {
 			op["agent"]["effect"] = json!(effect);
 			let selected = spec(vec![op.clone()]);
@@ -116,6 +121,7 @@ fn confirmed_commands_require_explicit_cli_and_a_json_write() {
 				Some("Remove this note?")
 			);
 		}
+
 		op["agent"]["cli"] = json!(false);
 		assert!(spec(vec![op]).app_cli_operations().unwrap().is_empty());
 	}

@@ -68,9 +68,11 @@ pub fn try_parse<T: clap::Parser>(
 	}
 
 	let mut root = command(T::command(), name);
+
 	if !args.iter().skip(1).any(|arg| arg == name) {
 		root = decorate(root);
 	}
+
 	let matches = root.try_get_matches_from(args)?;
 	let Some(request) = matches.subcommand_matches(name) else {
 		return T::from_arg_matches(&matches).map(Some);
@@ -79,6 +81,7 @@ pub fn try_parse<T: clap::Parser>(
 	let mut surface = T::command().arg(flag().global(true));
 	let mut path = Vec::new();
 	let mut current = &surface;
+
 	for segment in request.get_many::<String>("command").into_iter().flatten() {
 		// Resolve clap aliases before selecting the canonical snapshot path.
 		if let Some(child) = current.find_subcommand(segment) {
@@ -88,11 +91,13 @@ pub fn try_parse<T: clap::Parser>(
 			path.push(segment.clone());
 		}
 	}
+
 	let view = match request.get_one::<String>("view").map(String::as_str) {
 		Some("light") => SnapshotView::Light,
 		Some("index") => SnapshotView::Index,
 		_ => SnapshotView::Full,
 	};
+
 	// Extract the unbuilt tree so clap doesn't duplicate inherited flags on
 	// every child. The flag is global for discovery only, so a local argument
 	// named snapshot never inherits a boolean default during RPC dispatch.
@@ -123,6 +128,7 @@ fn preserve(command: Command) -> Command {
 	} else {
 		command
 	};
+
 	command.mut_subcommands(preserve)
 }
 
@@ -133,6 +139,7 @@ fn restore(nodes: &mut [monochange_snapshot::CommandNode]) {
 				"snapshot".clone_into(word);
 			}
 		}
+
 		restore(&mut node.commands);
 	}
 }

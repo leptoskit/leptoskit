@@ -9,8 +9,8 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use super::cli_auth::{Request, request};
 
 use leptoskit_rpc_codegen::{
-	AgentEffect, AgentOperation, ApiKind, GenerateOptions, Generated, HttpInput, Scaffold,
-	TargetLanguage,
+	AgentEffect, AgentOperation, ApiKind, CliUpdates, GenerateOptions, Generated, HttpInput,
+	Scaffold, TargetLanguage,
 };
 use serde_json::{Value, json};
 
@@ -40,6 +40,7 @@ fn app_spec() -> super::ApiSpec {
 		effect: AgentEffect::Read,
 		confirm: None,
 	});
+
 	let mut write = read.clone();
 	"add_note".clone_into(&mut write.name);
 	"/rpc/add_note".clone_into(&mut write.path);
@@ -84,6 +85,7 @@ fn only_selected_operations_and_reachable_schemas_ship() {
 			if item.ident != "OPERATIONS" {
 				return None;
 			}
+
 			let syn::Expr::Lit(literal) = &*item.expr else {
 				return None;
 			};
@@ -96,6 +98,7 @@ fn only_selected_operations_and_reachable_schemas_ship() {
 	let operations = metadata["operations"].as_array().unwrap();
 	assert_eq!(operations.len(), 2);
 	assert_eq!(operations[0]["id"], "search_notes");
+
 	assert_eq!(operations[0]["path"], json!(["notes", "find"]));
 	assert_eq!(operations[0]["input_schema"]["required"], json!(["title"]));
 	assert_eq!(operations[0]["flags"]["max_results"], "--max-results");
@@ -163,6 +166,51 @@ fn builtins_and_flags_clear_published_names() {
 }
 
 #[test]
+fn signed_downloads_reserve_update_only_when_enabled() {
+	let options = GenerateOptions::new(TargetLanguage::Cli, "todos-cli");
+	let pinned = |spec: &super::ApiSpec| {
+		spec.generate_app_cli_with_updates(
+			&options,
+			Some(CliUpdates {
+				app: "notes",
+				public_key: &"01".repeat(32),
+				default_manifest: None,
+			}),
+		)
+	};
+	let mut spec = app_spec();
+	for generated in [
+		spec.generate(&options),
+		spec.generate_app_cli(&options).unwrap(),
+	] {
+		assert!(generated.files.iter().all(|f| {
+			f.path != Path::new("src/update.rs")
+				&& f.path != Path::new("build.rs")
+				&& !f.contents.contains("update::Options")
+				&& !f.contents.contains("update_failed")
+		}));
+	}
+	for (group, verb, conflict) in [
+		(Some("notes"), "update", false),
+		(None, "update", true),
+		(Some("update"), "find", true),
+	] {
+		let agent = spec
+			.functions
+			.iter_mut()
+			.find(|f| f.name == "search_notes")
+			.unwrap()
+			.agent
+			.as_mut()
+			.unwrap();
+		agent.group = group.map(str::to_owned);
+		verb.clone_into(&mut agent.verb);
+		spec.generate_app_cli(&options).unwrap();
+		assert_eq!(pinned(&spec).is_err(), conflict);
+	}
+}
+
+#[test]
 fn app_commands_reserve_offline_entry_points_only_at_the_root() {
 	let generate = |group: Option<&str>, verb: &str| {
 		let mut spec = app_spec();
@@ -176,8 +224,10 @@ fn app_commands_reserve_offline_entry_points_only_at_the_root() {
 		verb.clone_into(&mut agent.verb);
 		spec.generate_app_cli(&GenerateOptions::new(TargetLanguage::Cli, "todos-cli"))
 	};
+
 	for name in ["snapshot", "discover", "describe", "completions"] {
 		generate(Some("notes"), name).unwrap();
+
 		for result in [generate(None, name), generate(Some(name), "find")] {
 			let error = result.unwrap_err().to_string();
 			assert!(
@@ -192,23 +242,28 @@ fn serve(listener: &TcpListener, requests: &Sender<Request>) {
 	for stream in listener.incoming() {
 		let mut stream = stream.unwrap();
 		let request = request(&stream);
+
 		if request.path == "/stop" {
 			break;
 		}
+
 		assert_eq!(request.method, "POST");
 		let body: Value = serde_json::from_str(&request.body).unwrap();
+
 		let status = match body["title"].as_str().unwrap() {
 			"expired" => 401,
 			"denied" => 403,
 			"failure" => 500,
 			_ => 200,
 		};
+
 		requests.send(request).unwrap();
 		let response = if status == 200 {
 			r#""ok""#
 		} else {
 			"private-credential"
 		};
+
 		write!(
 			stream,
 			"HTTP/1.1 {status} RPC\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{response}"
@@ -236,9 +291,11 @@ impl Cli<'_> {
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped());
+
 		if token {
 			command.env("TODOS_CLI_TOKEN", "private-credential");
 		}
+
 		let mut child = command.spawn().unwrap();
 		child
 			.stdin
@@ -248,6 +305,7 @@ impl Cli<'_> {
 			.unwrap();
 		let output = child.wait_with_output().unwrap();
 		let stdout = String::from_utf8(output.stdout).unwrap();
+
 		let stderr = String::from_utf8(output.stderr).unwrap();
 		assert!(!stdout.contains("private-") && !stderr.contains("private-"));
 		assert_eq!(
@@ -255,9 +313,11 @@ impl Cli<'_> {
 			Some(status),
 			"{args:?}: {stdout} {stderr}"
 		);
+
 		if status == 0 {
 			return stdout;
 		}
+
 		assert!(stdout.is_empty());
 		let error: Value = serde_json::from_str(&stderr).unwrap();
 		assert_eq!(error["ok"], false);
@@ -293,6 +353,7 @@ fn offline(cli: &Cli<'_>) {
 	assert_eq!(operations.len(), 2);
 	let read = &operations[0];
 	assert_eq!(read["id"], "search_notes");
+
 	assert_eq!(read["risk"], "read");
 	assert_eq!(operations[1]["id"], "add_note");
 	assert_eq!(operations[1]["risk"], "write");
@@ -365,18 +426,22 @@ fn calls(cli: &Cli<'_>, requests: &Receiver<Request>) {
 	let search = "/rpc/search_notes";
 	assert_eq!(cli.json(&["notes", "find", "--title=example"]), "ok");
 	check(search, None, json!({"title":"example"}));
+
 	for spelling in ["A note", r#""A note""#] {
 		let args = [FIND, &["--title", spelling]].concat();
 		assert_eq!(cli.json(&args), json!({"ok":true,"result":"ok"}));
 		check(search, None, json!({"title":"A note"}));
 	}
+
 	let payload = json!({"title":"from file","max_results":0});
 	let input = payload.to_string();
 	std::fs::write(cli.config.join("args.json"), &input).unwrap();
+
 	for (source, stdin) in [("@args.json", ""), ("-", input.as_str())] {
 		cli.run(&[FIND, &["--input-json", source]].concat(), stdin, true, 0);
 		check(search, None, payload.clone());
 	}
+
 	cli.run(
 		&[
 			"notes",
@@ -429,6 +494,7 @@ fn generated_app_commands() {
 	};
 	offline(&cli);
 	assert_eq!(requests.try_recv().unwrap_err(), TryRecvError::Empty);
+
 	local_errors(&cli);
 	assert_eq!(requests.try_recv().unwrap_err(), TryRecvError::Empty);
 	calls(&cli, &requests);
