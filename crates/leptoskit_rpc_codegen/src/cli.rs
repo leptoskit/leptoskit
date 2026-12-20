@@ -533,6 +533,7 @@ fn main() {
 
 fn operation_arms(
 	context: &Context<'_>,
+	sign_in: bool,
 	operations: &[Operation<'_>],
 	groups: &std::collections::BTreeMap<&str, (String, String)>,
 ) -> (String, String) {
@@ -609,7 +610,7 @@ fn operation_arms(
 				rust_string(&op.path().join(" "))
 			));
 			arms.push_str(&format!(
-				"\t\t\tlet api = self::authorize(api, &__profile, {scopes}).await.map_err(ux::Failure::auth)?;\n"
+				"\t\t\tlet api = self::authorize(api, &__profile, Some({scopes})).await.map_err(ux::Failure::auth)?;\n"
 			));
 		}
 		if function.kind.is_idempotent_with_key() {
@@ -620,8 +621,9 @@ fn operation_arms(
 		let args = arguments.join(", ");
 		let call = format!("run(api.{method}({args}).await)");
 		if let Some(live) = live_method.filter(|_| function.kind == ApiKind::Query) {
+			let client = live_client(sign_in && function.scopes.is_empty());
 			arms.push_str(&format!(
-				"\t\t\tif watch {{ print_changes(api.{live}({args})).await }} else {{ {call} }}\n"
+				"\t\t\tif watch {{ print_changes({client}.{live}({args})).await }} else {{ {call} }}\n"
 			));
 		} else {
 			arms.push_str(&format!("\t\t\t{call}\n"));
@@ -632,6 +634,15 @@ fn operation_arms(
 	(arms, commands)
 }
 
+/// Only unscoped live calls can opt into a saved device identity.
+fn live_client(use_device: bool) -> &'static str {
+	if use_device {
+		"self::authorize(api, &__profile, None).await.map_err(ux::Failure::auth)?"
+	} else {
+		"api"
+	}
+}
+
 fn main_source(
 	context: &Context<'_>,
 	sign_in: bool,
@@ -639,7 +650,7 @@ fn main_source(
 	groups: &std::collections::BTreeMap<&str, (String, String)>,
 	channels: &[ChannelCommand<'_>],
 ) -> String {
-	let (mut arms, commands) = operation_arms(context, operations, groups);
+	let (mut arms, commands) = operation_arms(context, sign_in, operations, groups);
 	for command in channels {
 		let values: Vec<String> = command
 			.fields
@@ -665,11 +676,12 @@ fn main_source(
 		bindings.push("presence".to_owned());
 		arms.push_str(&format!(
 			"\t\tCommand::{variant} {{ {bindings} }} => match channel_arguments({values}) {{ \
-			 Ok(args) => print_channel(api.{method}(args, presence.map(|json| json.0))).await, \
+			 Ok(args) => print_channel({client}.{method}(args, presence.map(|json| json.0))).await, \
 			 Err(error) => Err(error) }},\n",
 			variant = command.variant,
 			bindings = bindings.join(", "),
 			method = command.method,
+			client = live_client(sign_in),
 		));
 	}
 
@@ -710,9 +722,16 @@ fn main_source(
 const COMMANDS: &[(&str, &str)] = &[
 {commands}];
 
-async fn authorize(api: api::Client, profile: &str, required: &str) -> Result<api::Client, String> {{
+async fn authorize(api: api::Client, profile: &str, required: Option<&str>) -> Result<api::Client, String> {{
 	let session = login::Profile::new(api.server_url(), profile)?;
-	api::authenticated(api, session.authorization(required).await?)
+	let header = match required {{
+		Some(required) => Some(session.authorization(required).await?),
+		None => session.live_authorization().await?,
+	}};
+	match header {{
+		Some(header) => api::authenticated(api, header),
+		None => Ok(api),
+	}}
 }}
 "));
 		arms.push_str(r"		command @ (Command::Login { .. } | Command::Logout | Command::Status | Command::Whoami | Command::Permissions) => {
@@ -1051,8 +1070,10 @@ pass `--client-id` or set `{env}`. An operator can register one with
 
 For automation, set `{token}` to a scoped app access token or an accepted PAT.
 It overrides saved credentials and is never saved. It is bound to the generated
-origin unless `{token}_ORIGIN` names the intended server. Only scoped HTTP
-commands receive credentials. The server checks the token on each call.
+origin unless `{token}_ORIGIN` names the intended server. Only scoped commands
+receive this token. Unscoped watches and channel joins can use a saved device
+sign-in when no automation token is set. The live server must authenticate
+the connection. Unscoped HTTP commands send no credentials.
 ",
 				initial = sign_in.default_scopes,
 				status = sign_in.status,

@@ -372,7 +372,9 @@ let routes = rpc.router()
     .layer(idp.layer());
 ```
 
-Apply this middleware only to RPC routes. With no Authorization header, ordinary session authentication still works. A bearer must verify and carry every scope on the exact registered HTTP method and path. Unscoped routes, unregistered aliases and custom mounts that differ from the scope registry refuse bearers. Service tokens carry no signed-in user. Account policies still apply to user tokens. A token for another resource such as `/mcp` does not authorize the app API. This setup covers one-shot HTTP commands. Live watches and channels need separate server support.
+Apply this middleware only to RPC routes. With no Authorization header, ordinary session authentication still works. A bearer must verify and carry every scope on the exact registered HTTP method and path. Unscoped routes, unregistered aliases and custom mounts that differ from the scope registry refuse bearers. Service tokens carry no signed-in user. Account policies still apply to user tokens. A token for another resource such as `/mcp` does not authorize the app API. This setup covers one-shot HTTP commands.
+
+**Live identity.** Ordinary unscoped HTTP commands send no credentials. An unscoped `--watch` or channel join uses a saved device sign-in for the selected origin if one is available. Setting `NOTES_CLI_TOKEN` disables that fallback and leaves unscoped live connections anonymous. Scoped watches require the same permissions as the corresponding query. Your live server must authenticate the socket and enforce access to each subscription and channel separately.
 
 ## Protect an MCP server
 

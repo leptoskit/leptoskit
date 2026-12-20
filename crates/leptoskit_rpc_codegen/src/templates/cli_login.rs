@@ -1,6 +1,6 @@
 //! Signing in for the commands that need it: the device flow (RFC 8628)
 //! against the app's own sign-in. `login` shows a code to enter in a
-//! browser, then saves the tokens for scoped calls to the same origin.
+//! browser, then saves the tokens for scoped calls and live connections to the same origin.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -462,21 +462,43 @@ impl Profile {
 		Ok(format!("Signed out of {}.", self.server))
 	}
 
+	/// Unscoped live connections can carry a device sign-in. Never use an
+	/// automation token here or fall back to another identity when one is set.
+	pub async fn live_authorization(&self) -> Result<Option<HeaderValue>, String> {
+		if std::env::var_os(TOKEN_ENV).is_some() {
+			return Ok(None);
+		}
+		let Some(saved) = self.load()? else {
+			return Ok(None);
+		};
+		self.device_authorization(saved, "").await.map(Some)
+	}
+
 	pub async fn authorization(&self, required: &str) -> Result<HeaderValue, String> {
 		if let Some(value) = self.automation()? {
 			return Ok(value);
 		}
+		let saved = self.load()?.ok_or_else(|| self.prompt(required))?;
+		self.device_authorization(saved, required).await
+	}
+
+	fn prompt(&self, required: &str) -> String {
 		let flags = required
 			.split_whitespace()
 			.map(|scope| format!(" --scope {scope}"))
 			.collect::<String>();
-		let prompt = || {
-			format!(
-				"run `{APP} {LOGIN}{flags} --profile {}` or set {TOKEN_ENV}",
-				self.name
-			)
-		};
-		let mut saved = self.load()?.ok_or_else(prompt)?;
+		format!(
+			"run `{APP} {LOGIN}{flags} --profile {}` or set {TOKEN_ENV}",
+			self.name
+		)
+	}
+
+	async fn device_authorization(
+		&self,
+		mut saved: Credentials,
+		required: &str,
+	) -> Result<HeaderValue, String> {
+		let prompt = || self.prompt(required);
 		if now() + EARLY >= saved.expires_at {
 			let _lock = self.lock().await?;
 			saved = self.load()?.ok_or_else(prompt)?;
