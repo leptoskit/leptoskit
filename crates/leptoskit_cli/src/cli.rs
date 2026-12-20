@@ -886,6 +886,7 @@ pub fn main() {
 		if arguments
 			.first()
 			.is_none_or(|argument| !matches!(argument.as_str(), "verify" | "workspace"))
+			&& !arguments.iter().any(|argument| argument == "--preflight")
 			&& let Some(root) = std::env::current_dir().ok()
 			&& let Some(plugins) = crate::plugin_command::help_section(&root)
 		{

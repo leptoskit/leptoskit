@@ -1,6 +1,6 @@
-//! Publishing dry runs must work without SDKs or credentials and must keep
-//! their terminal and saved reports consistent. Every command runs in a
-//! throwaway project and is explicitly prevented from inheriting store keys.
+//! Preflight must leave the project untouched. Dry runs must work without SDKs
+//! or credentials and keep their terminal and saved reports consistent.
+//! Each command runs in a throwaway project without inherited store keys.
 
 use std::path::Path;
 use std::process::Command;
@@ -43,6 +43,118 @@ fn success(output: Output) -> String {
 		String::from_utf8_lossy(&output.stderr)
 	);
 	String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn preflight_checks_only_the_selected_stores_and_writes_nothing() {
+	let root = project();
+	let dir = root.path();
+	std::fs::write(
+		dir.join("leptoskit.toml"),
+		format!("{CONFIG}\n[publish.play]\ntrack = 'internal'\n"),
+	)
+	.unwrap();
+	std::fs::write(dir.join("build.json"), r#"{"build":42}"#).unwrap();
+	let args = [
+		"--preflight",
+		"play",
+		"play",
+		"--build-number",
+		"42",
+		"--json",
+	];
+	let json = success(run(dir, &args));
+	let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+	assert_eq!(report["ok"], true, "{json}");
+	assert_eq!(report["stores"], serde_json::json!(["play"]));
+	assert_eq!(report["version"], "1.2.3-beta.1");
+	assert_eq!(report["build_number"], 42);
+	assert_eq!(report["checked_in_build"], 42);
+	assert_eq!(report["errors"], serde_json::json!([]));
+	for key in ["warnings", "manual"] {
+		assert!(!report[key].as_array().unwrap().is_empty(), "{json}");
+	}
+	assert_eq!(success(run(dir, &args)), json);
+	assert_eq!(std::fs::read_dir(dir).unwrap().count(), 2);
+	assert_eq!(
+		std::fs::read_to_string(dir.join("build.json")).unwrap(),
+		r#"{"build":42}"#
+	);
+}
+
+#[test]
+fn preflight_emits_json_on_build_mismatch_and_missing_configuration() {
+	let root = project();
+	let dir = root.path();
+	std::fs::write(dir.join("build.json"), r#"{"build":42}"#).unwrap();
+	let check = |expected: &str| {
+		let output = run(dir, &["--preflight", "--json", "--build-number", "43"]);
+		assert!(!output.status.success());
+		let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+		assert_eq!(report["ok"], false);
+		assert!(
+			report["errors"]
+				.as_array()
+				.unwrap()
+				.iter()
+				.any(|error| error.as_str().unwrap().contains(expected)),
+			"{report}"
+		);
+	};
+	check("build.json");
+	std::fs::write(
+		dir.join("leptoskit.toml"),
+		"[app]\nname = 'empty_publish'\n",
+	)
+	.unwrap();
+	check("publish");
+	assert!(!dir.join(".leptoskit").exists());
+}
+
+#[test]
+fn preflight_rejects_commands_and_flags_with_side_effects() {
+	let root = project();
+	for flag in [
+		"workflow",
+		"screenshots",
+		"credentials",
+		"--credentials=missing.toml",
+		"--submit",
+		"--yes",
+		"--staged",
+		"--dry-run",
+	] {
+		let output = run(root.path(), &["--preflight", flag]);
+		assert!(!output.status.success(), "{flag}");
+		assert!(
+			String::from_utf8_lossy(&output.stderr).contains("preflight"),
+			"{flag}"
+		);
+	}
+	assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn preflight_skips_plugin_discovery() {
+	use std::os::unix::fs::PermissionsExt;
+
+	let root = project();
+	let dir = root.path();
+	let probe = dir.join("probe");
+	std::fs::write(&probe, "#!/bin/sh\necho ran > plugin-ran\n").unwrap();
+	std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+	std::fs::write(
+		dir.join("leptoskit.toml"),
+		format!(
+			"{CONFIG}\n[[plugins]]\nname = 'probe'\ncommand = '{}'\n",
+			probe.display()
+		),
+	)
+	.unwrap();
+	let text = success(run(dir, &["--preflight"]));
+	assert!(!text.is_empty());
+	assert!(!dir.join("plugin-ran").exists());
 }
 
 #[test]

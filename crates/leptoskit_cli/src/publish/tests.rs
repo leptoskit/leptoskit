@@ -807,6 +807,7 @@ fn commonplace(
 		manifest,
 	};
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: Vec::new(),
 		dry_run,
 		submit: false,
@@ -2071,6 +2072,7 @@ fn session_child(scenario: &str) {
 		manifest: serde_json::json!({ "permissions": [] }),
 	};
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec![store_name.to_owned()],
 		dry_run,
 		submit,
@@ -2193,6 +2195,7 @@ fn run_child(scenario: &str) {
 	}
 
 	let args = |stores: Vec<String>, credentials: Option<std::path::PathBuf>| super::PublishArgs {
+		preflight: false,
 		stores,
 		dry_run: false,
 		submit: false,
@@ -2308,6 +2311,7 @@ fn names_fall_back_from_the_extension_to_the_app() {
 #[test]
 fn confirm_skips_its_question_when_answered_up_front() {
 	let args = |yes: bool| super::PublishArgs {
+		preflight: false,
 		stores: vec!["chrome".to_owned()],
 		dry_run: false,
 		submit: true,
@@ -2324,6 +2328,7 @@ fn confirm_skips_its_question_when_answered_up_front() {
 /// question is skipped and everything is submitted.
 fn confirm_child() {
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec!["chrome".to_owned()],
 		dry_run: false,
 		submit: true,
@@ -3161,6 +3166,7 @@ fn a_store_publish_does_not_know_is_refused() {
 	.unwrap();
 	let store = super::listing::Store::load(root.path()).unwrap();
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec!["safari".to_owned()],
 		dry_run: true,
 		submit: false,
@@ -3213,6 +3219,7 @@ fn a_missing_package_is_named_with_its_browser() {
 		manifest: serde_json::json!({}),
 	};
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec!["firefox".to_owned()],
 		dry_run: true,
 		submit: false,
@@ -3293,6 +3300,7 @@ fn play_refuses_oversized_store_text_before_anything_builds() {
 	let (root, config) = play_project(Some("x".repeat(501).as_str()), true);
 	let store = super::listing::Store::load(root.path()).unwrap();
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec!["play".to_owned()],
 		dry_run: true,
 		submit: false,
@@ -3382,6 +3390,7 @@ fn a_play_dry_run_names_an_explicit_build_number_without_an_icon() {
 	let (root, config) = play_project(Some("Faster sync."), false);
 	let store = super::listing::Store::load(root.path()).unwrap();
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec!["play".to_owned()],
 		dry_run: true,
 		submit: false,
@@ -3409,6 +3418,7 @@ fn play_refuses_a_bundle_its_gradle_cannot_publish() {
 	.unwrap();
 	let store = super::listing::Store::load(root.path()).unwrap();
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec!["play".to_owned()],
 		dry_run: true,
 		submit: false,
@@ -3445,6 +3455,7 @@ fn the_play_listing_sends_nothing_without_text_an_icon_or_images() {
 	let (root, config) = play_project(None, false);
 	let store = super::listing::Store::load(root.path()).unwrap();
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec!["play".to_owned()],
 		dry_run: false,
 		submit: false,
@@ -3530,6 +3541,7 @@ fn the_play_listing_sends_text_images_and_the_icon() {
 
 	let store = super::listing::Store::load(root.path()).unwrap();
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec!["play".to_owned()],
 		dry_run: false,
 		submit: false,
@@ -3677,6 +3689,7 @@ fn solana_publish(
 
 fn solana_args(dry_run: bool, submit: bool, build: super::BuildNumber) -> super::PublishArgs {
 	super::PublishArgs {
+		preflight: false,
 		stores: vec!["solana".to_owned()],
 		dry_run,
 		submit,
@@ -4251,6 +4264,7 @@ github_release = "example/notes"
 fn run_macos_child(scenario: &str) {
 	let json = scenario == "run-macos-json";
 	let args = super::PublishArgs {
+		preflight: false,
 		stores: vec!["macos".to_owned()],
 		dry_run: true,
 		submit: false,
@@ -4383,6 +4397,7 @@ fn quest_project(table: &str) -> (tempfile::TempDir, leptoskit_config::Leptoskit
 
 fn quest_args(dry_run: bool, submit: bool, build: super::BuildNumber) -> super::PublishArgs {
 	super::PublishArgs {
+		preflight: false,
 		stores: vec!["quest".to_owned()],
 		dry_run,
 		submit,
