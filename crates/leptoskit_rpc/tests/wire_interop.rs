@@ -1154,16 +1154,18 @@ async fn cli_multi_transport_wire_interop() {
 		assert_eq!(String::from_utf8_lossy(&env_out.stdout).trim(), "\"pong\"");
 	}
 
-	// 4. Invalid env transport exits non-zero with a clear diagnostic.
-	let bad_env = Command::new(&bin)
-		.args(["--server-url", &base_url, "wire-ping"])
-		.env("WIRE_CLI_TRANSPORT", "pod")
-		.output()
-		.expect("run wire_cli with invalid env transport");
-	assert!(!bad_env.status.success());
-	assert!(
-		String::from_utf8_lossy(&bad_env.stderr).contains("WIRE_CLI_TRANSPORT"),
-		"stderr: {}",
-		String::from_utf8_lossy(&bad_env.stderr)
-	);
+	// 4. Name the invalid setting without echoing its contents.
+	for key in ["WIRE_CLI_TRANSPORT", "LEPTOSKIT_RPC_TRANSPORT"] {
+		let bad_env = Command::new(&bin)
+			.args(["--server-url", &base_url, "wire-ping"])
+			.env_remove("WIRE_CLI_TRANSPORT")
+			.env(key, "private-value")
+			.output()
+			.expect("run wire_cli with invalid env transport");
+		assert_eq!(bad_env.status.code(), Some(2));
+		assert!(bad_env.stdout.is_empty());
+		let stderr = String::from_utf8_lossy(&bad_env.stderr);
+		assert!(stderr.contains(key), "stderr: {stderr}");
+		assert!(!stderr.contains("private-value"));
+	}
 }

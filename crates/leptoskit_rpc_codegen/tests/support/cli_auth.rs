@@ -42,11 +42,23 @@ fn build(directory: &Path, origin: &str) {
 	);
 }
 
-fn request(stream: &TcpStream) -> (String, Option<String>, String) {
+#[derive(Debug)]
+pub(super) struct Request {
+	pub method: String,
+	pub path: String,
+	pub auth: Option<String>,
+	pub key: Option<String>,
+	pub body: String,
+}
+
+pub(super) fn request(stream: &TcpStream) -> Request {
 	let mut http = BufReader::new(stream);
 	let mut line = String::new();
 	http.read_line(&mut line).unwrap();
-	let path = line.split_whitespace().nth(1).unwrap().to_owned();
+	let mut words = line.split_whitespace();
+	let method = words.next().unwrap().to_owned();
+	let path = words.next().unwrap().to_owned();
+	let mut key = None;
 	let mut length = 0;
 	let mut auth = None;
 	for line in http.by_ref().lines() {
@@ -59,11 +71,19 @@ fn request(stream: &TcpStream) -> (String, Option<String>, String) {
 			length = value.trim().parse().unwrap();
 		} else if name.eq_ignore_ascii_case("authorization") {
 			auth = Some(value.trim().to_owned());
+		} else if name.eq_ignore_ascii_case("idempotency-key") {
+			key = Some(value.trim().to_owned());
 		}
 	}
 	let mut body = vec![0; length];
 	http.read_exact(&mut body).unwrap();
-	(path, auth, String::from_utf8(body).unwrap())
+	Request {
+		method,
+		path,
+		auth,
+		key,
+		body: String::from_utf8(body).unwrap(),
+	}
 }
 
 fn serve(listener: &TcpListener, origin: &str) {
@@ -72,7 +92,9 @@ fn serve(listener: &TcpListener, origin: &str) {
 	let mut revoked = Vec::new();
 	for stream in listener.incoming() {
 		let mut stream = stream.unwrap();
-		let (path, auth, body) = request(&stream);
+		let Request {
+			path, auth, body, ..
+		} = request(&stream);
 		if auth.as_deref() == Some("Bearer private-denied") {
 			let status = if path == "/api/read" { 401 } else { 403 };
 			write!(
