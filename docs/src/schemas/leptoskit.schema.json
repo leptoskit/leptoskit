@@ -1455,6 +1455,7 @@
 					"$ref": "#/$defs/CliPublish",
 					"default": {
 						"provider": "local",
+						"public_key": null,
 						"repository": null,
 						"s3": null,
 						"targets": []
@@ -1487,6 +1488,14 @@
 					"description": "Defaults to local files.",
 					"$ref": "#/$defs/Provider",
 					"default": "local"
+				},
+				"public_key": {
+					"description": "Pinned Ed25519 public key in lowercase hex. Required for Cloud downloads.",
+					"type": [
+						"string",
+						"null"
+					],
+					"default": null
 				},
 				"repository": {
 					"description": "GitHub owner/repository.",
@@ -4883,6 +4892,11 @@
 					"description": "A versioned directory under the managed CLI output.",
 					"type": "string",
 					"const": "local"
+				},
+				{
+					"description": "Stage locally for inclusion in the next LeptosKit Cloud deployment.",
+					"type": "string",
+					"const": "cloud"
 				},
 				{
 					"description": "A GitHub release in `repository`.",

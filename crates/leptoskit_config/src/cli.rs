@@ -45,6 +45,8 @@ pub enum Provider {
 	/// A versioned directory under the managed CLI output.
 	#[default]
 	Local,
+	/// Stage locally for inclusion in the next LeptosKit Cloud deployment.
+	Cloud,
 	/// A GitHub release in `repository`.
 	Github,
 	/// The configured S3-compatible bucket.
@@ -58,6 +60,8 @@ pub enum Provider {
 pub struct CliPublish {
 	/// Defaults to local files.
 	pub provider: Provider,
+	/// Pinned Ed25519 public key in lowercase hex. Required for Cloud downloads.
+	pub public_key: Option<String>,
 	/// Rust triples to release together, defaulting to the generation target.
 	pub targets: Vec<String>,
 	/// GitHub owner/repository.
@@ -151,6 +155,21 @@ impl CliConfig {
 		}
 		match self.publish.provider {
 			Provider::Local => {}
+			Provider::Cloud => {
+				if !self.enabled {
+					return Err(invalid("Cloud CLI downloads require cli.enabled = true"));
+				}
+				if !self.publish.public_key.as_deref().is_some_and(|key| {
+					key.len() == 64
+						&& key
+							.bytes()
+							.all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+				}) {
+					return Err(invalid(
+						"Cloud CLI downloads require publish.public_key (64 lowercase hex characters)",
+					));
+				}
+			}
 			Provider::Github => {
 				let segment = |s: &str| {
 					!s.is_empty()
@@ -205,6 +224,19 @@ mod tests {
 	}
 
 	#[test]
+	fn app_cli_cloud_requires_an_enabled_client_and_a_canonical_public_key() {
+		let mut cli: CliConfig = toml::from_str("[publish]\nprovider = 'cloud'").unwrap();
+		cli.publish.public_key = Some("ab".repeat(32));
+		assert!(cli.validate("notes").is_err());
+		cli.enabled = true;
+		cli.validate("notes").unwrap();
+		for invalid in ["ab".repeat(31), "xx".repeat(32), "AB".repeat(32)] {
+			cli.publish.public_key = Some(invalid);
+			assert!(cli.validate("notes").is_err());
+		}
+	}
+
+	#[test]
 	fn app_cli_rejects_unsafe_defaults_and_missing_provider_settings() {
 		for raw in [
 			"name = '../oops'",
@@ -215,6 +247,8 @@ mod tests {
 			"[publish]\nprovider = 'github'",
 			"[publish]\nprovider = 'github'\nrepository = '../app'",
 			"[publish]\nprovider = 's3'",
+			"enabled = true\n[publish]\nprovider = 'cloud'",
+			"enabled = true\n[publish]\nprovider = 'cloud'\npublic_key = 'bad'",
 			"[publish]\ntargets = ['aarch64-apple-darwin','aarch64-apple-darwin']",
 		] {
 			let cli: CliConfig = toml::from_str(raw).unwrap();
