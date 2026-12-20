@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "7fac4e955ede55106764d06fdbe6d411a2b0a509cfec699c54dc0cd64517fe5c",
+  "admin_schema_json": "873834713390d36ca8f934adec8d776326c1904cd66e3d20656340ee1751eb9a",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -155,6 +155,7 @@ expression: snapshot
       "persons_created_at_idx",
       "plan_grants_expires_at_idx",
       "plan_grants_organization_id_key",
+      "price_catalogues_slot_key",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -287,6 +288,7 @@ expression: snapshot
       "person_overrides",
       "persons",
       "plan_grants",
+      "price_catalogues",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -354,8 +356,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 347,
-    "sql_sha256": "094422869868e9d6cbfddf50ec687e058bce08c7903ecbeaec9bcc3b0d90edb3"
+    "objects": 349,
+    "sql_sha256": "59732e8705871c98bb785b44e053b18ea144904f7e2ca14e195e0931d8aaa601"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -436,8 +438,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "93124be69a9ab1dc4e61d2d5e410975841e44e2e7acc368b86dd59006576cf80",
-  "format": 27,
+  "fingerprint": "fec088c0c3a84925ea71afeb8df6f1697bda261b14f8ac346b07e9051ce9b582",
+  "format": 28,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -589,6 +591,7 @@ expression: snapshot
       "persons_created_at_idx",
       "plan_grants_expires_at_idx",
       "plan_grants_organization_id_key",
+      "price_catalogues_slot_key",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -721,6 +724,7 @@ expression: snapshot
       "person_overrides",
       "persons",
       "plan_grants",
+      "price_catalogues",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -788,7 +792,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 347,
-    "sql_sha256": "094422869868e9d6cbfddf50ec687e058bce08c7903ecbeaec9bcc3b0d90edb3"
+    "objects": 349,
+    "sql_sha256": "59732e8705871c98bb785b44e053b18ea144904f7e2ca14e195e0931d8aaa601"
   }
 }
