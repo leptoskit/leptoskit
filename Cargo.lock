@@ -8049,16 +8049,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "leptoskit_skribble"
-version = "0.5.1"
-dependencies = [
- "leptoskit",
- "leptoskit_testing",
- "leptoskit_web",
- "skribble_core",
-]
-
-[[package]]
 name = "leptoskit_table"
 version = "0.5.1"
 dependencies = [
@@ -11820,15 +11810,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
-]
-
-[[package]]
-name = "skribble_core"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf1a43222898b585e747871f97b7381154fc46b47e35fa52a7c94c3411484286"
-dependencies = [
- "skribble_rough",
 ]
 
 [[package]]

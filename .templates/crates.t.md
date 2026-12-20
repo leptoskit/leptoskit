@@ -1278,19 +1278,6 @@ browser fallbacks, so an app can switch sensors without relearning the contract.
 depend on the individual sensor crate; this crate is the common floor.
 <!-- {/sensorSummary} -->
 
-<!-- {@skribbleSummary} -->
-It turns the drawings of [skribble](https://openbudgetfun.github.io/skribble/), a
-hand-drawn design system, into leptoskit components. `skribble_core` decides what to
-draw; this crate lays the ink out as `Vector` elements, so the same rough strokes render
-on the web and every native backend.
-<!-- {/skribbleSummary} -->
-
-<!-- {@skribbleFocusRule} -->
-A focused Skribble control shows focus by redrawing its own hand-drawn outline in the
-focus colour with a heavier stroke. No host-drawn or rectangular focus ring ever appears
-on a Skribble control, on any host.
-<!-- {/skribbleFocusRule} -->
-
 <!-- {@tableSummary} -->
 It computes the model; the app renders rows with leptoskit components and keeps the same
 behavior on web and native. It pairs with `leptoskit_virtual` for long lists.
