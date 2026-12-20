@@ -52,6 +52,7 @@ pub(super) fn export_from_server(config: &LeptoskitConfig, root: &Utf8PathBuf) -
 	let mut child = Command::new(&binary)
 		.current_dir(root)
 		.envs(&options.env)
+		.env_remove(leptoskit_config::cli::SIGNING_KEY_ENV)
 		.env(spec::SPEC_OUT_ENV, &out)
 		.env(spec::SPEC_TITLE_ENV, title)
 		.env(spec::SPEC_VERSION_ENV, config.app.version.to_string())

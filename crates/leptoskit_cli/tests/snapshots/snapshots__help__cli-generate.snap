@@ -1,0 +1,15 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Generate the client and compile an optimized executable
+
+Usage: leptoskit cli generate [OPTIONS]
+
+Options:
+      --app-target <NAME>        Select a named target from the root leptoskit.toml
+      --from <FROM>              Read an RPC specification file or URL instead of running the server
+      --server-url <SERVER_URL>  Override the embedded RPC server origin
+      --target <TARGET>          Rust target triple, defaulting to `cli.target` or the host
+  -h, --help                     Print help
+  -V, --version                  Print version
