@@ -15,14 +15,15 @@
 
 ## Release workflow, step by step
 
-1. **Dry run:** Run `lk publish --dry-run`. It builds packages and validates listings, icons, and screenshots without touching store APIs. Fix every error first.
-2. **Credentials:** Run `lk publish credentials`. It reports which environment variables are present or missing and where to create them. **Never create developer credentials yourself and never ask users to paste secrets in chat.**
-3. **Upload:** Run `lk publish <stores>` (e.g. `lk publish chrome firefox edge`, `lk publish app_store`, `lk publish play`, `lk publish quest`, `lk publish solana`, `lk publish macos`). Override auto-incremented build numbers with `--build-number <n>`.
-4. **Complete remaining dashboard steps:** Read `.leptoskit/publish/next-steps.json`. Each item has `store`, `by` (`agent` or `person`), `what`, `url`, `enter`, `why`, and `done_when`.
+1. **Preflight.** Run `lk publish --preflight` before loading credentials. For CI, add `--json` and stop on a nonzero exit. Review warnings and manual checks separately. Preflight checks local files only and never builds or uploads.
+2. **Dry run:** Run `lk publish --dry-run`. It builds packages and validates listings, icons, and screenshots without touching store APIs. Fix every error first.
+3. **Credentials:** Run `lk publish credentials`. It reports which environment variables are present or missing and where to create them. **Never create developer credentials yourself and never ask users to paste secrets in chat.**
+4. **Upload:** Run `lk publish <stores>` (e.g. `lk publish chrome firefox edge`, `lk publish app_store`, `lk publish play`, `lk publish quest`, `lk publish solana`, `lk publish macos`). Override auto-incremented build numbers with `--build-number <n>`.
+5. **Complete remaining dashboard steps:** Read `.leptoskit/publish/next-steps.json`. Each item has `store`, `by` (`agent` or `person`), `what`, `url`, `enter`, `why`, and `done_when`.
    - For `by: "agent"` steps: follow the computer-use rules below.
    - For `by: "person"` steps: stop, show the user the exact `url` and requirements, and wait for confirmation.
-5. **Re-run to verify:** Re-running `lk publish <stores>` confirms what remains.
-6. **Submit when approved:** Only after explicit user confirmation, run `lk publish <stores> --submit` (pass `--yes` in non-interactive scripts).
+6. **Verify the upload.** Check the existing `next-steps.json` against the store dashboard. Use `lk publish --preflight` for local checks. Running `lk publish <stores>` again can upload another build.
+7. **Submit when approved:** Only after explicit user confirmation, run `lk publish <stores> --submit` (pass `--yes` in non-interactive scripts).
 
 ## Release signing environment variables
 

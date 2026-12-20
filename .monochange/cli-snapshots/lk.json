@@ -13812,6 +13812,25 @@
       "options": [
         {
           "names": [
+            "--preflight"
+          ],
+          "canonical_name": "--preflight",
+          "hidden": false,
+          "global": false,
+          "summary": "Check local release inputs without credentials, builds, writes or network access",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
             "--dry-run"
           ],
           "canonical_name": "--dry-run",

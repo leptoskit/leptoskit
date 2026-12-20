@@ -18,6 +18,7 @@ pub mod listing;
 
 pub mod macos;
 pub mod play;
+mod preflight;
 pub mod quest;
 pub mod screenshots;
 pub mod secrets;
@@ -53,6 +54,9 @@ pub struct PublishArgs {
 	/// `screenshots` captures the stores' screenshots, and `workflow` writes
 	/// the GitHub Actions workflow that publishes on a version tag, instead.
 	pub stores: Vec<String>,
+	/// Check local release inputs without credentials, builds, writes or network access.
+	#[arg(long, conflicts_with_all = ["dry_run", "submit", "staged", "yes", "credentials"])]
+	pub preflight: bool,
 	/// Build and check everything, and contact no store.
 	#[arg(long)]
 	pub dry_run: bool,
@@ -339,6 +343,10 @@ fn selected_stores(
 ///
 /// When the configuration, a check, a credential, or a store fails.
 pub fn run(args: &PublishArgs) -> Result<()> {
+	if args.preflight {
+		return preflight::run(args);
+	}
+
 	let (config, root) = LeptoskitConfig::load()?;
 	let credentials = Credentials::load(args.credentials.as_deref(), &root)?;
 

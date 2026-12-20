@@ -38,6 +38,23 @@ leptoskit publish                 # upload to every configured store, as a draft
 leptoskit publish chrome --submit # send it to review
 ```
 
+## Check a release before you build
+
+Check listing lengths, links, icons and screenshots before you start a signed build. These examples check the App Store and Google Play together, then Google Play alone.
+
+```bash
+lk publish --preflight app_store play
+lk publish --preflight play --build-number 42 --json
+```
+
+Omit the store names to check every configured store. Preflight reads local project files. It skips credentials, builds and store requests, and writes no files. Open the public links yourself to verify that they work.
+
+If you keep a counter in `build.json`, use the form `{"build": 42}`. Pass the same number with `--build-number` to check the candidate against it. The JSON report shows the app's `version`, the requested `build_number` and the `checked_in_build`. With `auto`, `build_number` is `null`. Preflight cannot look up the highest build in a store.
+
+In CI, use the exit status to stop on errors. With `--json`, read `ok`, `stores`, `errors`, `warnings` and `manual` from standard output. Warnings and manual checks do not fail the command. For example, test reviewer access yourself and verify privacy declarations in each store dashboard.
+
+Once the checks pass, run `lk publish --dry-run` separately to rehearse the store-specific build and packaging steps. A dry run can write files under `.leptoskit/publish/`. Neither command uploads a build.
+
 ## Upload, then submit
 
 Every store has two steps:
