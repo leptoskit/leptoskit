@@ -81,10 +81,10 @@ fn lock(path: &Path) -> Result<fs::File> {
 }
 
 fn sync(dir: &Path) -> Result<()> {
-	#[cfg(unix)]
-	fs::File::open(dir)?.sync_all()?;
-	#[cfg(not(unix))]
-	let _ = dir;
+	if cfg!(unix) {
+		fs::File::open(dir)?.sync_all()?;
+	}
+
 	Ok(())
 }
 
