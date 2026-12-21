@@ -29,7 +29,7 @@ pub(crate) fn channel(root: &Path, base: &str, platform: Platform) -> String {
 
 /// Platform features produce incompatible guests even with the same host ABI.
 pub(crate) fn shell(root: &Path, config: &LeptoskitConfig, platform: Platform) -> String {
-	if platform.is_native() && universal(root) {
+	if platform.is_native() && (config.codepush.native_track.is_some() || universal(root)) {
 		return format!("{}/{platform}", config.native.update_contract);
 	}
 

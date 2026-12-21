@@ -307,7 +307,7 @@ fn release_platform_validation_matches_the_shell() {
 /// no scenario and does nothing.
 fn run_scenario(scenario: &str) {
 	match scenario {
-		"release-rollout" => {
+		"release-rollout" | "release-strict" => {
 			use crate::cli::{Cli, Command};
 			use clap::Parser;
 			let run = |revision: &str, status: &str, key: &str| {
@@ -342,10 +342,31 @@ fn run_scenario(scenario: &str) {
 				};
 				super::run(command)
 			};
+			if scenario == "release-strict" {
+				let mut command = release_command();
+				if let crate::cli::CodepushCommand::Release { platform, .. } = &mut command {
+					*platform = Some(Platform::Ios);
+				}
+				super::run(command).unwrap();
+				run("1", "running", "publisher.key").unwrap();
+				return;
+			}
 			assert!(run("1", "running", "other.key").is_err());
 			run("1", "running", "publisher.key").unwrap();
 			assert!(run("1", "paused", "publisher.key").is_err());
 			run("2", "paused", "publisher.key").unwrap();
+		}
+		"release-wrong-major" => {
+			let mut command = release_command();
+			if let crate::cli::CodepushCommand::Release { platform, .. } = &mut command {
+				*platform = Some(Platform::Ios);
+			}
+			assert!(
+				super::run(command)
+					.unwrap_err()
+					.to_string()
+					.contains("outside the native track")
+			);
 		}
 		"release-approve-attach" => {
 			// Packing the first release, then the second with its delta.
@@ -529,7 +550,7 @@ fn subprocess_helper() {
 
 /// Runs one helper scenario in a child process, whose current directory is
 /// `root`: a project with its signing keys, store, and bundle.
-fn run_in_project(scenario: &str, root: &Path) {
+pub(crate) fn run_in_project(scenario: &str, root: &Path) {
 	let mut command = std::process::Command::new(std::env::current_exe().unwrap());
 	command
 		.args(["--exact", HELPER, "--nocapture", "--test-threads=1"])

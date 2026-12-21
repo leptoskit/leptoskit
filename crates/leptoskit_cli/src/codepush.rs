@@ -9,6 +9,7 @@ use anyhow::Result;
 use camino::Utf8PathBuf;
 use leptoskit_codepush::ReleaseSigningKey;
 use leptoskit_codepush::installed::RuntimeContract;
+use leptoskit_codepush::installed::UpdateConfiguration;
 use leptoskit_config::LeptoskitConfig;
 use leptoskit_config::Platform;
 use semver::Version;
@@ -126,16 +127,38 @@ fn release(
 	signing_key: Option<&str>,
 ) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
-	let channel = selected_channel(&root, &config, channel, platform)?;
+	let (channel, baseline) = release_target(&root, &config, channel, platform)?;
 	let source = root.join(from);
 	anyhow::ensure!(
 		source.is_dir(),
 		"{} does not exist; build first",
 		source.display()
 	);
-	validate_release_platform(&root, &source, &config, platform)?;
+
+	if let Some(host) = &baseline {
+		let track = host.track.as_ref().context("missing native track")?;
+		track.verify_version(&config.app.version)?;
+		let guest: RuntimeContract = serde_json::from_slice(
+			&std::fs::read(source.join("runtime.json"))
+				.context("native tracks require runtime.json")?,
+		)?;
+		host.verify_guest(&guest)?;
+	} else {
+		validate_release_platform(&root, &source, &config, platform)?;
+	}
+
 	let signer = load_signing_key(signing_key)?;
 	let public_key = signer.public_key().to_hex();
+
+	if let Some(host) = &baseline {
+		anyhow::ensure!(
+			host.public_keys
+				.iter()
+				.any(|key| key.eq_ignore_ascii_case(&public_key)),
+			"the shipped native baseline does not trust this publisher"
+		);
+	}
+
 	let trusted = &config.codepush.public_keys;
 	anyhow::ensure!(
 		trusted.is_empty()
@@ -191,7 +214,7 @@ fn pull(
 	location: &S3Location,
 ) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
-	let channel = selected_channel(&root, &config, channel, platform)?;
+	let (channel, baseline) = release_target(&root, &config, channel, platform)?;
 	anyhow::ensure!(
 		!config.codepush.public_keys.is_empty(),
 		"pulling verifies the bucket's release against codepush.public_keys; add your publisher \
@@ -203,9 +226,14 @@ fn pull(
 		.map_err(|error| anyhow::anyhow!("could not open the release store: {error}"))?;
 	let mut bucket = S3Bucket::from_env(location)?;
 	let app = &config.app.name;
-	let report =
-		leptoskit_codepush::pull_channel(&release_store, app, &channel, &mut bucket, &trusted)
-			.map_err(|error| anyhow::anyhow!("could not pull {app}/{channel}: {error}"))?;
+
+	let report = match baseline {
+		Some(host) => host.pull_channel(&release_store, &mut bucket, &trusted),
+		None => {
+			leptoskit_codepush::pull_channel(&release_store, app, &channel, &mut bucket, &trusted)
+		}
+	}
+	.map_err(|error| anyhow::anyhow!("could not pull {app}/{channel}: {error}"))?;
 
 	match report {
 		leptoskit_codepush::PullReport::Empty => {
@@ -244,13 +272,15 @@ fn publish(
 	location: &S3Location,
 ) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
-	let channel = selected_channel(&root, &config, channel, platform)?;
+	let (channel, baseline) = release_target(&root, &config, channel, platform)?;
 	let store_dir = root.join(store);
 	let release_store = leptoskit_codepush::ReleaseStore::open(&store_dir)
 		.map_err(|error| anyhow::anyhow!("could not open the release store: {error}"))?;
 	let mut bucket = S3Bucket::from_env(location)?;
 	let app = &config.app.name;
-	let report = if config.codepush.public_keys.is_empty() {
+	let report = if let Some(host) = baseline {
+		host.publish_channel(&release_store, &mut bucket)
+	} else if config.codepush.public_keys.is_empty() {
 		leptoskit_codepush::publish_channel(&release_store, app, &channel, &mut bucket)
 	} else {
 		let keys = leptoskit_codepush::TrustedKeys::from_hex(&config.codepush.public_keys)?;
@@ -422,12 +452,16 @@ fn check(
 	build: u64,
 ) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
-	let channel = selected_channel(&root, &config, channel, platform)?;
+	let (channel, baseline) = release_target(&root, &config, channel, platform)?;
 	let root = Utf8PathBuf::from_path_buf(root)
 		.map_err(|_| anyhow::anyhow!("project path is not UTF-8"))?;
 	let store_dir = root.join(store);
 	let release_store = leptoskit_codepush::ReleaseStore::open(store_dir.as_std_path())
 		.map_err(|error| anyhow::anyhow!("could not open the release store: {error}"))?;
+	anyhow::ensure!(
+		baseline.is_none(),
+		"native tracks require a rollout-aware host to check eligibility"
+	);
 	let current = Version::parse(version).context("could not parse the version")?;
 	let plan = release_store
 		.plan_update(&config.app.name, &channel, &current, build)
@@ -461,8 +495,24 @@ fn selected_channel(
 	base: &str,
 	platform: Option<Platform>,
 ) -> Result<String> {
+	Ok(release_target(root, config, base, platform)?.0)
+}
+
+/// The archived host is a local build input. Never infer the destination
+/// from a guest, a registry index, or the project's current version.
+fn release_target(
+	root: &Path,
+	config: &LeptoskitConfig,
+	base: &str,
+	platform: Option<Platform>,
+) -> Result<(String, Option<UpdateConfiguration>)> {
 	let Some(platform) = platform else {
-		return Ok(base.to_owned());
+		anyhow::ensure!(
+			config.codepush.native_track.is_none(),
+			"native tracks require --platform"
+		);
+
+		return Ok((base.to_owned(), None));
 	};
 	anyhow::ensure!(
 		platform.feature().is_some(),
@@ -471,7 +521,55 @@ fn selected_channel(
 	);
 	config.ensure_platform_enabled(platform)?;
 
-	Ok(native_config::channel(root, base, platform))
+	if platform.is_native()
+		&& let Some(settings) = &config.codepush.native_track
+	{
+		let path = settings
+			.baseline
+			.as_deref()
+			.context("set codepush.native_track.baseline to the shipped host's codepush.json")?;
+		let mut host: UpdateConfiguration = serde_json::from_slice(
+			&std::fs::read(root.join(path))
+				.with_context(|| format!("read native baseline {path}"))?,
+		)
+		.context("invalid native baseline codepush.json")?;
+		let track = host
+			.track
+			.as_ref()
+			.context("native baseline has no strict track")?;
+		track.verify_pin(&host)?;
+		anyhow::ensure!(
+			host.enabled
+				&& host.app == config.app.name
+				&& track.package_id == config.native.package_id
+				&& track.distribution == settings.distribution
+				&& track.logical_channel == base
+				&& host
+					.runtime
+					.host
+					.as_ref()
+					.is_some_and(|descriptor| descriptor.platform == platform.to_string()),
+			"native baseline must enable code push and match app, package id, distribution, --channel and --platform"
+		);
+		// A stricter project policy must also apply to the previous remote
+		// index when signing or publishing a replacement.
+		if !config.codepush.public_keys.is_empty() {
+			let project = leptoskit_codepush::TrustedKeys::from_hex(&config.codepush.public_keys)?;
+			host.public_keys = leptoskit_codepush::TrustedKeys::from_hex(&host.public_keys)?
+				.iter()
+				.filter(|key| project.contains(key))
+				.map(leptoskit_codepush::ReleasePublicKey::to_hex)
+				.collect();
+
+			anyhow::ensure!(
+				!host.public_keys.is_empty(),
+				"no publisher trusted by both the native baseline and the project"
+			);
+		}
+
+		return Ok((host.channel.clone(), Some(host)));
+	}
+	Ok((native_config::channel(root, base, platform), None))
 }
 
 /// A bundle's signed native requirements must agree with its release channel.
@@ -481,7 +579,7 @@ fn validate_release_platform(
 	config: &LeptoskitConfig,
 	platform: Option<Platform>,
 ) -> Result<()> {
-	if !native_config::universal(root) {
+	if config.codepush.native_track.is_none() && !native_config::universal(root) {
 		return Ok(());
 	}
 
@@ -517,4 +615,4 @@ fn validate_release_platform(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

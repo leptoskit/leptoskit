@@ -20,6 +20,20 @@ use super::firefox::Firefox;
 use super::http::Http;
 use super::secrets::Secret;
 
+#[test]
+fn codepush_internal_label_cannot_authorize_a_mobile_store_upload() {
+	let mut config = leptoskit_config::LeptoskitConfig::default();
+	assert!(super::check_codepush_stores(&config, &["app_store", "play"]).is_ok());
+	config.codepush.native_track = Some(leptoskit_config::NativeTrackConfig {
+		distribution: "internal".into(),
+		baseline: None,
+	});
+	for store in ["app_store", "play", "solana", "quest"] {
+		assert!(super::check_codepush_stores(&config, &["chrome", store]).is_err());
+	}
+	assert!(super::check_codepush_stores(&config, &["chrome", "macos"]).is_ok());
+}
+
 /// One request the fake store received.
 #[derive(Clone, Debug)]
 pub(crate) struct Seen {

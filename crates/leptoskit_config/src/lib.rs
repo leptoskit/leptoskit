@@ -2598,6 +2598,22 @@ pub struct CodePushConfig {
 	/// signature is enough.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub provenance: Option<CodePushProvenance>,
+	/// Isolate native updates by distribution, native build and host runtime.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub native_track: Option<NativeTrackConfig>,
+}
+
+/// Opt in to one update channel per eligible native build.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NativeTrackConfig {
+	/// `internal` for iOS or Android, or `direct` for Android only.
+	pub distribution: String,
+	/// Path from the project root to the shipped host's archived
+	/// `codepush.json`. Required for native code push commands only.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub baseline: Option<String>,
 }
 
 /// Who must approve a code push release as rebuilt from public source before
@@ -2954,6 +2970,7 @@ impl Default for CodePushConfig {
 			staging_dir: "codepush".to_owned(),
 			public_keys: Vec::new(),
 			provenance: None,
+			native_track: None,
 		}
 	}
 }

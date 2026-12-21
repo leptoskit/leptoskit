@@ -339,6 +339,19 @@ fn selected_stores(
 	Ok(configured)
 }
 
+/// A declared internal or direct distribution cannot override an actual
+/// mobile store destination.
+fn check_codepush_stores(config: &LeptoskitConfig, stores: &[&str]) -> Result<()> {
+	if config.codepush.native_track.is_some()
+		&& let Some(store) = stores
+			.iter()
+			.find(|store| matches!(**store, "app_store" | "play" | "solana" | "quest"))
+	{
+		anyhow::bail!("strict code push builds cannot be published to {store}");
+	}
+	Ok(())
+}
+
 /// `leptoskit publish`.
 ///
 /// # Errors
@@ -400,6 +413,7 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 	}
 
 	let stores = selected_stores(configured, &args.stores)?;
+	check_codepush_stores(&config, &stores)?;
 
 	if !args.dry_run {
 		require_credentials(&stores, &credentials)?;

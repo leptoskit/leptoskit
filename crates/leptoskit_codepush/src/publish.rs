@@ -22,6 +22,7 @@
 use semver::Version;
 
 use crate::CodePushError;
+use crate::installed::UpdateConfiguration;
 use crate::layout::ObjectKey;
 use crate::layout::ObjectKind;
 use crate::layout::RegistryIndex;
@@ -103,7 +104,7 @@ pub fn publish_channel(
 	channel: &str,
 	bucket: &mut impl Bucket,
 ) -> Result<PublishReport, CodePushError> {
-	publish(store, app, channel, bucket, None)
+	publish(store, app, channel, bucket, None, None)
 }
 
 /// Publish with explicit publisher pins for both the local and remote
@@ -113,7 +114,65 @@ pub fn publish_channel_with_keys(
 	track: Track<'_>,
 	bucket: &mut impl Bucket,
 ) -> Result<PublishReport, CodePushError> {
-	publish(store, track.app, track.channel, bucket, Some(track.keys))
+	publish(
+		store,
+		track.app,
+		track.channel,
+		bucket,
+		Some(track.keys),
+		None,
+	)
+}
+
+impl UpdateConfiguration {
+	fn verify_registry_target(&self, index: &RegistryIndex) -> Result<(), CodePushError> {
+		self.verify_target(&index.release.manifest)?;
+
+		if self.track.is_some() && index.rollout.is_none() {
+			return Err(CodePushError::Activation(
+				"native tracks require a signed rollout".into(),
+			));
+		}
+
+		Ok(())
+	}
+
+	/// Publishes only records this archived store build trusts. A copied
+	/// release directory or foreign bucket index fails before any writes.
+	pub fn publish_channel(
+		&self,
+		store: &ReleaseStore,
+		bucket: &mut impl Bucket,
+	) -> Result<PublishReport, CodePushError> {
+		if let Some(track) = &self.track {
+			track.verify_pin(self)?;
+		}
+
+		let keys = TrustedKeys::from_hex(&self.public_keys)?;
+		publish(
+			store,
+			&self.app,
+			&self.channel,
+			bucket,
+			Some(&keys),
+			Some(self),
+		)
+	}
+
+	/// Seeds a publisher store with the same track and key checks a host
+	/// makes before fetching a payload, in addition to project key policy.
+	pub fn pull_channel(
+		&self,
+		store: &ReleaseStore,
+		bucket: &mut impl Bucket,
+		trusted: &TrustedKeys,
+	) -> Result<PullReport, CodePushError> {
+		if let Some(track) = &self.track {
+			track.verify_pin(self)?;
+		}
+
+		pull(store, &self.app, &self.channel, bucket, trusted, Some(self))
+	}
 }
 
 fn publish(
@@ -122,9 +181,18 @@ fn publish(
 	channel: &str,
 	bucket: &mut impl Bucket,
 	trusted: Option<&TrustedKeys>,
+	host: Option<&UpdateConfiguration>,
 ) -> Result<PublishReport, CodePushError> {
 	let _lock = store.lock_channel(app, channel)?;
 	let records = store.list(app, channel)?;
+
+	if let (Some(host), Some(keys)) = (host, trusted) {
+		for record in &records {
+			keys.verify(&record.manifest, record.signature.as_ref())?;
+			host.verify_target(&record.manifest)?;
+		}
+	}
+
 	let latest = records
 		.first()
 		.ok_or_else(|| CodePushError::NoReleases(format!("{app}/{channel}")))?;
@@ -153,6 +221,14 @@ fn publish(
 		.map(RegistryIndex::parse)
 		.transpose()?;
 
+	if let Some(host) = host {
+		host.verify_registry_target(&index)?;
+
+		if let Some(remote) = &remote {
+			host.verify_registry_target(remote)?;
+		}
+	}
+
 	if trusted.is_some()
 		|| index.rollout.is_some()
 		|| remote.as_ref().is_some_and(|index| index.rollout.is_some())
@@ -169,7 +245,6 @@ fn publish(
 			let now = std::time::SystemTime::now()
 				.duration_since(std::time::UNIX_EPOCH)
 				.map_err(|error| CodePushError::Activation(error.to_string()))?;
-
 			policy.check_expiry(now.as_secs())?;
 		}
 	}
@@ -361,6 +436,17 @@ pub fn pull_channel(
 	bucket: &mut impl Bucket,
 	trusted: &TrustedKeys,
 ) -> Result<PullReport, CodePushError> {
+	pull(store, app, channel, bucket, trusted, None)
+}
+
+fn pull(
+	store: &ReleaseStore,
+	app: &str,
+	channel: &str,
+	bucket: &mut impl Bucket,
+	trusted: &TrustedKeys,
+	host: Option<&UpdateConfiguration>,
+) -> Result<PullReport, CodePushError> {
 	let Some(index_bytes) = bucket.get(&ObjectKey::index(app, channel))? else {
 		return Ok(PullReport::Empty);
 	};
@@ -390,6 +476,15 @@ pub fn pull_channel(
 		.signature
 		.as_ref()
 		.expect("verified signature");
+
+	if let Some(host) = host {
+		host.verify_registry_target(&index)?;
+		index.verify(Track {
+			app,
+			channel,
+			keys: &TrustedKeys::from_hex(&host.public_keys)?,
+		})?;
+	}
 
 	let (version, build) = (&manifest.version, manifest.build);
 	let release_key = ObjectKey::release(app, channel, version, build);

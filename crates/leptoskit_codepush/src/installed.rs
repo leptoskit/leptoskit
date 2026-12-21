@@ -11,7 +11,12 @@
 //! needs no approvals. Only the registry's approvals file counts; a file in
 //! the bundle, whatever its name, is just a bundle file.
 
+mod governance;
 mod ownership;
+mod track;
+
+pub use track::NativeTrack;
+pub use track::native_distribution_allowed;
 
 use std::fs;
 use std::path::Path;
@@ -58,6 +63,9 @@ pub struct UpdateConfiguration {
 	pub app: String,
 	/// Expected release channel.
 	pub channel: String,
+	/// Store-owned baseline, absent for legacy channels.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub track: Option<NativeTrack>,
 	/// Registry base URL.
 	pub server: String,
 	/// Trusted ed25519 public keys, hex encoded.
@@ -142,6 +150,9 @@ struct State {
 	/// A copy of `floor.json`, so damage to either file keeps the floor.
 	#[serde(default)]
 	floor: Option<Floor>,
+	/// Commits the local identity, signed policy and protected-work state together.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	rollout_hash: Option<String>,
 }
 
 /// The newest release ever confirmed on this store build, or the store
@@ -221,6 +232,7 @@ pub struct InstalledBundles {
 	// returns. Permit that one live handoff to reject even if its disk commit
 	// won the race.
 	just_confirmed: Option<(String, Option<String>)>,
+	cold_start: bool,
 	_directory_lock: fs::File,
 }
 
@@ -246,11 +258,23 @@ impl InstalledBundles {
 		let provenance = provenance_policy(&config, keys.as_ref())?;
 
 		let baseline = validate_container(embedded, &config)?.container;
+
+		if let Some(track) = &config.track {
+			track.verify_pin(&config)?;
+
+			if baseline.manifest.version != track.native_version || baseline.manifest.build != 0 {
+				return Err(activation(
+					"embedded guest must match the native version at guest build 0",
+				));
+			}
+		}
+
 		let baseline_hash = baseline.manifest.bundle_hash();
 		let directory_lock = ownership::acquire(directory)?;
 		fs::create_dir_all(directory.join("releases"))?;
 
 		let (state, state_recovery) = read_state(directory)?;
+		let empty_selector = state.is_none() && state_recovery.is_none();
 		let state = state.unwrap_or_else(|| initial_state(&baseline_hash));
 		let mut recovery = state_recovery;
 
@@ -281,6 +305,7 @@ impl InstalledBundles {
 			floor: Floor::of(&baseline.manifest, &baseline_hash),
 			recovery,
 			just_confirmed: None,
+			cold_start: true,
 			_directory_lock: directory_lock,
 		};
 		// A new store build is the newest trusted code even when it keeps the
@@ -294,8 +319,17 @@ impl InstalledBundles {
 			installed.state.rejected.clear();
 		}
 
+		let new_install = empty_selector && stored_floor.is_none() && installed.recovery.is_none();
+		let new_build = installed.state.embedded != baseline_hash
+			&& stored_floor
+				.as_ref()
+				.is_some_and(|floor| floor.embedded == installed.state.embedded);
 		installed.recover(&baseline.manifest, recorded);
 		installed.state.embedded = baseline_hash;
+
+		if installed.config.track.is_some() {
+			installed.open_rollout(new_install, new_build)?;
+		}
 
 		if stored_floor.as_ref() != Some(&installed.floor) {
 			installed.write_floor()?;
@@ -315,12 +349,10 @@ impl InstalledBundles {
 
 	/// Revalidates executable identity and durably marks a trial before handing
 	/// bytes to the host. Starting another launch abandons an unconfirmed
-	/// trial.
+	/// trial. On strict native tracks only the first launch after opening
+	/// may try a candidate, subject to a fresh offline authorization.
 	///
-	/// `open` and `sync_with` already ordered the candidate above the
-	/// confirmed release and that above the store baseline, so only the release
-	/// that runs is read, verified, and decompressed again. If it is damaged,
-	/// the next one down runs instead.
+	/// If the selected release is damaged, the next working release runs instead.
 	pub fn launch(&mut self) -> Result<LaunchBundle, CodePushError> {
 		self.just_confirmed = None;
 
@@ -329,11 +361,24 @@ impl InstalledBundles {
 			self.reject_release(release);
 		}
 
+		let cold_start = std::mem::take(&mut self.cold_start);
+		let may_try = if self.config.track.is_none() {
+			true
+		} else if cold_start && self.state.candidate.is_some() {
+			self.authorized_trial().unwrap_or_else(|error| {
+				self.recovery = Some(format!("rollout blocked trial: {error}"));
+				false
+			})
+		} else {
+			false
+		};
+
 		let (release, parsed) = loop {
 			let release = self
 				.state
 				.candidate
 				.as_ref()
+				.filter(|_| may_try)
 				.map(|candidate| candidate.release().to_owned())
 				.or_else(|| self.state.confirmed.clone());
 			// The store baseline was verified at `open`; only stored releases
@@ -344,7 +389,7 @@ impl InstalledBundles {
 			}
 		};
 
-		let candidate = self.state.candidate.is_some();
+		let candidate = may_try && self.state.candidate.is_some();
 
 		let wasm = entry_of(&parsed)?.to_vec();
 		self.state.generation = self
@@ -397,6 +442,10 @@ impl InstalledBundles {
 		});
 
 		if confirms_trial {
+			if self.config.track.is_some() && !self.authorized_trial()? {
+				return Err(activation("trial is no longer authorized"));
+			}
+
 			// Raised before the selection, so a crash in between leaves a
 			// floor that is too high, never one that is too low.
 			self.raise_floor(&parsed.manifest)?;
@@ -493,7 +542,9 @@ impl InstalledBundles {
 	) -> Result<UpdateReport, CodePushError> {
 		self.just_confirmed = None;
 
-		if let Some(Candidate::Ready { release }) = &self.state.candidate {
+		if self.config.track.is_none()
+			&& let Some(Candidate::Ready { release }) = &self.state.candidate
+		{
 			let (_, parsed, contract) = self.load(Some(release))?;
 
 			return Ok(report(UpdateStatus::Staged, parsed.manifest, contract));
@@ -534,11 +585,24 @@ impl InstalledBundles {
 		)
 		.with_max_container_bytes(MAX_BUNDLE_BYTES);
 
+		if let Some(track) = &self.config.track {
+			client = client.with_native_track(track.clone());
+		}
+
 		if let Some(policy) = &self.provenance {
 			client = client.with_provenance(policy.clone());
 		}
 
-		let UpdatePlan::Available(offer) = client.check()? else {
+		let offer = if self.config.track.is_some() {
+			self.governed_offer(&mut client, &current.manifest)?
+		} else {
+			match client.check()? {
+				UpdatePlan::Available(offer) => Some(*offer),
+				UpdatePlan::UpToDate => None,
+			}
+		};
+
+		let Some(offer) = offer else {
 			return Ok(report(
 				UpdateStatus::Current,
 				current.manifest,
@@ -566,7 +630,18 @@ impl InstalledBundles {
 		}
 
 		let offered = offer.manifest.bundle_hash();
-		let download = client.download_offer(*offer)?;
+
+		if let Some(Candidate::Ready { release }) = &self.state.candidate {
+			let (_, parsed, contract) = self.load(Some(release))?;
+
+			return Ok(report(UpdateStatus::Staged, parsed.manifest, contract));
+		}
+
+		let download = client.download_offer(offer)?;
+
+		if self.config.track.is_some() {
+			self.verify_stage(&current.manifest, &offered)?;
+		}
 
 		let validated = match validate_container(&download.container, &self.config) {
 			Ok(validated) => validated,
@@ -665,7 +740,13 @@ impl InstalledBundles {
 
 		if let Some(id) = self.state.confirmed.clone() {
 			match self.load(Some(&id)) {
-				Ok((_, parsed, _)) if release_order(&parsed.manifest) > release_order(baseline) => {
+				Ok((_, parsed, _))
+					if release_order(&parsed.manifest) > release_order(baseline)
+						&& (self.config.track.is_none()
+							|| recorded
+								.iter()
+								.any(|floor| floor.order() >= release_order(&parsed.manifest))) =>
+				{
 					working = parsed.manifest;
 				}
 
@@ -880,6 +961,7 @@ fn initial_state(embedded: &str) -> State {
 		rejected: Vec::new(),
 		launch: None,
 		floor: None,
+		rollout_hash: None,
 	}
 }
 
@@ -994,12 +1076,7 @@ fn validate_container(
 	config.runtime.validate_host()?;
 	let parsed = parse_bounded(bytes)?;
 
-	if parsed.manifest.app != config.app || parsed.manifest.channel != config.channel {
-		return Err(CodePushError::WrongTarget {
-			tracked: format!("{}/{}", config.app, config.channel),
-			offered: format!("{}/{}", parsed.manifest.app, parsed.manifest.channel),
-		});
-	}
+	config.verify_target(&parsed.manifest)?;
 
 	let descriptor = parsed
 		.files
@@ -1011,7 +1088,7 @@ fn validate_container(
 	// The guest's requirements are signed with the bundle. The host
 	// descriptor comes only from this store build's configuration; any
 	// capability fields in the downloaded descriptor are rejected.
-	let contract = runtime.verify_guest(&config.runtime)?;
+	let contract = config.verify_guest(&runtime)?;
 	entry_of(&parsed)?;
 	Ok(ValidatedBundle {
 		container: parsed,

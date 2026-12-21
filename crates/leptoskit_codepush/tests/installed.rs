@@ -16,11 +16,13 @@ use leptoskit_codepush::TrustedKeys;
 use leptoskit_codepush::bundle_directory_as;
 use leptoskit_codepush::installed::InstalledBundles;
 use leptoskit_codepush::installed::MAX_BUNDLE_BYTES;
+use leptoskit_codepush::installed::NativeTrack;
 use leptoskit_codepush::installed::RuntimeContract;
 use leptoskit_codepush::installed::UpdateConfiguration;
 use leptoskit_codepush::installed::UpdateStatus;
 use leptoskit_codepush::layout::INDEX_FORMAT_VERSION;
 use leptoskit_codepush::read_container;
+use leptoskit_codepush::rollout::*;
 use semver::Version;
 
 // Two valid modules: the replacement has an authenticated custom section.
@@ -47,6 +49,7 @@ fn configuration() -> UpdateConfiguration {
 		enabled: true,
 		app: "counter".to_owned(),
 		channel: "production".to_owned(),
+		track: None,
 		server: "https://updates.example".to_owned(),
 		public_keys: vec![publisher().public_key().to_hex()],
 		runtime: contract(),
@@ -56,6 +59,16 @@ fn configuration() -> UpdateConfiguration {
 }
 
 fn bundle(build: u64, wasm: Option<&[u8]>, runtime: Option<&[u8]>) -> Vec<u8> {
+	bundle_on("production", Version::new(1, 0, 0), build, wasm, runtime)
+}
+
+fn bundle_on(
+	channel: &str,
+	version: Version,
+	build: u64,
+	wasm: Option<&[u8]>,
+	runtime: Option<&[u8]>,
+) -> Vec<u8> {
 	let temporary = tempfile::tempdir().expect("bundle directory");
 	let source = temporary.path().join("source");
 	let output = temporary.path().join("app.lkb");
@@ -69,15 +82,7 @@ fn bundle(build: u64, wasm: Option<&[u8]>, runtime: Option<&[u8]>) -> Vec<u8> {
 		fs::write(source.join("runtime.json"), runtime).expect("descriptor");
 	}
 
-	bundle_directory_as(
-		&source,
-		&output,
-		"counter",
-		"production",
-		Version::new(1, 0, 0),
-		build,
-	)
-	.expect("bundle");
+	bundle_directory_as(&source, &output, "counter", channel, version, build).expect("bundle");
 	fs::read(output).expect("container")
 }
 
@@ -91,6 +96,7 @@ fn native_bundle(build: u64, wasm: &[u8]) -> Vec<u8> {
 
 struct Registry {
 	index: ChannelIndex,
+	rollout: Option<SignedRollout>,
 	container: Vec<u8>,
 	/// The release's approvals file; a 404 without one.
 	approvals: Option<Vec<u8>>,
@@ -100,10 +106,30 @@ struct Registry {
 }
 
 impl Registry {
+	fn governed(container: Vec<u8>, revision: u64) -> Self {
+		let mut registry = Self::new(container);
+		registry.control(running(revision));
+		registry
+	}
+
+	fn control(&mut self, policy: Rollout) {
+		self.index.format_version = 2;
+		self.rollout = Some(policy.sign(&self.index.manifest, &publisher()).unwrap());
+	}
+
+	fn index_bytes(&self) -> Vec<u8> {
+		let mut index = serde_json::to_value(&self.index).unwrap();
+		if let Some(control) = &self.rollout {
+			index["rollout"] = serde_json::to_value(control).unwrap();
+		}
+		serde_json::to_vec(&index).unwrap()
+	}
+
 	fn new(container: Vec<u8>) -> Self {
 		let parsed = read_container(&container).expect("container");
 		let signature = publisher().sign(&parsed.manifest);
 		Self {
+			rollout: None,
 			index: ChannelIndex {
 				format_version: INDEX_FORMAT_VERSION,
 				manifest: parsed.manifest,
@@ -122,7 +148,7 @@ impl Transport for Registry {
 		self.fetched.push(url.to_owned());
 
 		if url.ends_with("/index.json") {
-			return Ok(serde_json::to_vec(&self.index)?);
+			return Ok(self.index_bytes());
 		}
 
 		if url.contains("/approvals/") {
@@ -2597,5 +2623,802 @@ fn a_versioned_host_cannot_confuse_plugin_grants_with_resolved_support() {
 		guest_runtime(vec!["plugin.guessed"], Vec::new())
 			.verify_guest(&guessed_plugin)
 			.is_err()
+	);
+}
+
+fn running(revision: u64) -> Rollout {
+	Rollout {
+		revision,
+		status: Status::Running,
+		requirement: Requirement::Optional,
+		basis_points: 10_000,
+		expires_unix: u64::MAX,
+	}
+}
+
+fn govern(store: &leptoskit_codepush::ReleaseStore, host: &UpdateConfiguration) {
+	let keys = TrustedKeys::from_hex(&host.public_keys).unwrap();
+	let track = Track {
+		app: &host.app,
+		channel: &host.channel,
+		keys: &keys,
+	};
+	store
+		.set_rollout(track, &publisher(), running(1), 1)
+		.unwrap();
+}
+
+fn strict_host(major: u64) -> UpdateConfiguration {
+	let mut config = configuration_with(host_runtime());
+	let track = NativeTrack {
+		package_id: "org.example.counter".into(),
+		distribution: "internal".into(),
+		logical_channel: "production".into(),
+		native_version: Version::new(major, 0, 0),
+		native_build: 42,
+	};
+	config.channel = track.channel(&config.app, &config.runtime).unwrap();
+	config.track = Some(track);
+	config
+}
+
+fn strict_guest(channel: &str, version: &str, build: u64) -> Vec<u8> {
+	let guest = guest_runtime(vec![], vec![]);
+	bundle_on(
+		channel,
+		Version::parse(version).unwrap(),
+		build,
+		Some(if build == 0 { BASELINE } else { REPLACEMENT }),
+		Some(&serde_json::to_vec(&guest).unwrap()),
+	)
+}
+
+#[test]
+fn strict_track_canonicalizes_capabilities_and_preserves_field_boundaries() {
+	let host = strict_host(1);
+	let mut reordered = host.runtime.clone();
+	reordered.host.as_mut().unwrap().capabilities.reverse();
+	let mut track = host.track.unwrap();
+	assert_eq!(host.channel, track.channel(&host.app, &reordered).unwrap());
+	track.package_id = "beta-org.example.counter".into();
+	let first = track.channel(&host.app, &host.runtime).unwrap();
+	track.package_id = "org.example.counter".into();
+	assert_ne!(first, track.channel("counter-beta", &host.runtime).unwrap());
+}
+
+#[test]
+fn strict_distributions_fail_closed_at_generation_and_installation() {
+	use leptoskit_codepush::native_distribution_allowed;
+
+	for (platform, distribution) in [
+		("ios", "app-store"),
+		("ios", "app_store"),
+		("ios", "direct"),
+		("android", "play"),
+		("android", "google-play"),
+		("android", "unknown"),
+		("android", "Internal"),
+		("android", "direct "),
+		("ios", ""),
+		("quest", "internal"),
+		("windows", "direct"),
+	] {
+		assert!(!native_distribution_allowed(platform, distribution));
+		let mut host = strict_host(1);
+		host.runtime.host.as_mut().unwrap().platform = platform.into();
+		let track = host.track.as_mut().unwrap();
+		track.distribution = distribution.into();
+		assert!(track.channel(&host.app, &host.runtime).is_err());
+		let directory = tempfile::tempdir().unwrap();
+		let embedded = strict_guest(&host.channel, "1.0.0", 0);
+		let error = InstalledBundles::open(directory.path(), &embedded, host)
+			.err()
+			.unwrap();
+		assert!(error.to_string().contains("distributions"));
+		assert!(!directory.path().join("state.json").exists());
+	}
+}
+
+#[test]
+fn android_internal_and_direct_have_separate_signed_tracks() {
+	let mut host = strict_host(1);
+	let descriptor = host.runtime.host.as_mut().unwrap();
+	descriptor.platform = "android".into();
+	descriptor.flavor = "android".into();
+	let track = host.track.as_mut().unwrap();
+	host.channel = track.channel(&host.app, &host.runtime).unwrap();
+	let mut direct = track.clone();
+	direct.distribution = "direct".into();
+	let direct_channel = direct.channel(&host.app, &host.runtime).unwrap();
+	let directory = tempfile::tempdir().unwrap();
+	let embedded = strict_guest(&host.channel, "1.0.0", 0);
+	let mut installed = InstalledBundles::open(directory.path(), &embedded, host).unwrap();
+	let mut copied = Registry::governed(strict_guest(&direct_channel, "1.1.0", 1), 1);
+	assert!(matches!(
+		installed.sync_with(&mut copied),
+		Err(CodePushError::WrongTarget { .. })
+	));
+	assert_eq!(copied.fetched.len(), 1);
+}
+
+#[test]
+fn strict_track_rejects_copied_signed_indexes_before_any_payload() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let embedded = strict_guest(&host.channel, "1.0.0", 0);
+	let mut installed = InstalledBundles::open(directory.path(), &embedded, host.clone()).unwrap();
+	let track = host.track.as_ref().unwrap();
+	let mut android = host.runtime.clone();
+	android.host.as_mut().unwrap().platform = "android".into();
+	let mut other_runtime = host.runtime.clone();
+	other_runtime.shell.push_str("-new");
+	let mut other_protocol = host.runtime.clone();
+	other_protocol.host.as_mut().unwrap().protocol.bridge += 1;
+	let mut channels = vec![
+		"production".to_owned(),
+		track.channel(&host.app, &android).unwrap(),
+		track.channel(&host.app, &other_runtime).unwrap(),
+		track.channel(&host.app, &other_protocol).unwrap(),
+		track.channel("other", &host.runtime).unwrap(),
+	];
+	for other in [
+		NativeTrack {
+			package_id: "org.example.other".into(),
+			..track.clone()
+		},
+		NativeTrack {
+			logical_channel: "staging".into(),
+			..track.clone()
+		},
+		NativeTrack {
+			native_build: 43,
+			..track.clone()
+		},
+		NativeTrack {
+			native_version: Version::new(1, 0, 1),
+			..track.clone()
+		},
+	] {
+		channels.push(other.channel(&host.app, &host.runtime).unwrap());
+	}
+	for channel in channels {
+		let mut copied = Registry::governed(strict_guest(&channel, "1.1.0", 1), 1);
+		assert!(matches!(
+			installed.sync_with(&mut copied),
+			Err(CodePushError::WrongTarget { .. })
+		));
+		assert_eq!(
+			copied.fetched,
+			[format!(
+				"{}/counter/{}/index.json",
+				host.server, host.channel
+			)]
+		);
+	}
+	for version in ["1.0.0-rc.1", "2.2.0"] {
+		let mut wrong = Registry::governed(strict_guest(&host.channel, version, 1), 1);
+		assert!(matches!(
+			installed.sync_with(&mut wrong),
+			Err(CodePushError::Activation(_))
+		));
+		assert_eq!(wrong.fetched.len(), 1);
+	}
+	let mut tampered = Registry::governed(strict_guest(&strict_host(2).channel, "2.2.0", 1), 1);
+	tampered.index.manifest.channel.clone_from(&host.channel);
+	assert!(matches!(
+		installed.sync_with(&mut tampered),
+		Err(CodePushError::BadSignature(_))
+	));
+	assert_eq!(tampered.fetched.len(), 1);
+	assert_eq!(release_entries(directory.path()), 0);
+}
+
+#[test]
+fn strict_tracks_keep_a_hotfix_beside_a_new_major_in_one_static_store() {
+	let root = tempfile::tempdir().unwrap();
+	let store = leptoskit_codepush::ReleaseStore::open(root.path()).unwrap();
+	let mut old = strict_host(1);
+	let mut new = strict_host(2);
+	for host in [&mut old, &mut new] {
+		host.server = root.path().display().to_string();
+	}
+	let directory = tempfile::tempdir().unwrap();
+	let baseline = strict_guest(&old.channel, "1.0.0", 0);
+	let mut installed = InstalledBundles::open(directory.path(), &baseline, old.clone()).unwrap();
+	let publish = |host: &UpdateConfiguration, version: &str| {
+		let bytes = strict_guest(&host.channel, version, 1);
+		let signature = publisher().sign(&read_container(&bytes).unwrap().manifest);
+		store.import_release(&bytes, &signature).unwrap();
+		govern(&store, host);
+	};
+	publish(&new, "2.2.0");
+	assert_eq!(
+		installed
+			.sync_with(&mut leptoskit_codepush::FileTransport)
+			.unwrap()
+			.status,
+		UpdateStatus::Current
+	);
+	publish(&old, "1.0.1");
+	let other = tempfile::tempdir().unwrap();
+	let mut newer =
+		InstalledBundles::open(other.path(), &strict_guest(&new.channel, "2.0.0", 0), new).unwrap();
+	for (app, version) in [(&mut installed, "1.0.1"), (&mut newer, "2.2.0")] {
+		let report = app
+			.sync_with(&mut leptoskit_codepush::FileTransport)
+			.unwrap();
+		assert_eq!(report.status, UpdateStatus::Staged);
+		assert_eq!(report.version.to_string(), version);
+	}
+}
+
+#[test]
+fn strict_track_recovers_from_partial_download_and_crashed_trial() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut installed = open();
+	let hotfix = strict_guest(&host.channel, "1.0.0", 1);
+	let mut partial = Registry::governed(hotfix.clone(), 1);
+	partial.container.truncate(partial.container.len() / 2);
+	assert!(installed.sync_with(&mut partial).is_err());
+	drop(installed);
+	let mut installed = open();
+	assert_eq!(installed.launch().unwrap().wasm, BASELINE);
+	installed
+		.sync_with(&mut Registry::governed(hotfix, 1))
+		.unwrap();
+	// No live swap in the baseline session.
+	assert_eq!(installed.launch().unwrap().wasm, BASELINE);
+	drop(installed);
+	let mut installed = open();
+	let trial = installed.launch().unwrap();
+	assert!(trial.metadata.candidate);
+	installed.confirm(&trial.metadata.receipt).unwrap();
+	let candidate = strict_guest(&host.channel, "1.1.0", 1);
+	installed
+		.sync_with(&mut Registry::governed(candidate.clone(), 2))
+		.unwrap();
+	drop(installed);
+	let mut installed = open();
+	assert!(installed.launch().unwrap().metadata.candidate);
+	drop(installed);
+	let mut installed = open();
+	let recovered = installed.launch().unwrap();
+	assert_eq!(recovered.metadata.version, Version::new(1, 0, 0));
+	assert_eq!(recovered.metadata.build, 1);
+	assert!(!recovered.metadata.candidate);
+	assert_eq!(
+		installed
+			.sync_with(&mut Registry::governed(candidate, 2))
+			.unwrap()
+			.status,
+		UpdateStatus::Current
+	);
+}
+
+#[test]
+fn strict_track_rechecks_signed_files_referenced_by_a_tampered_selector() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	drop(open());
+	for bytes in [
+		strict_guest(&strict_host(2).channel, "2.2.0", 1),
+		strict_guest(&host.channel, "2.2.0", 1),
+	] {
+		let manifest = read_container(&bytes).unwrap().manifest;
+		let id = manifest.bundle_hash();
+		let dir = release_directory(directory.path(), &bytes);
+		fs::create_dir_all(&dir).unwrap();
+		fs::write(dir.join("release.lkb"), bytes).unwrap();
+		fs::write(
+			dir.join("release.sig"),
+			serde_json::to_vec(&publisher().sign(&manifest)).unwrap(),
+		)
+		.unwrap();
+		edit_state(directory.path(), |state| {
+			state["confirmed"] = serde_json::json!(id);
+			state["candidate"] = serde_json::json!({"status": "ready", "release": id});
+		});
+		let mut installed = open();
+		assert!(installed.recovery_diagnostic().is_some());
+		assert_eq!(installed.launch().unwrap().wasm, BASELINE);
+	}
+}
+
+#[test]
+fn strict_track_requires_the_original_host_and_versioned_guest() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let mut changed = host.clone();
+	changed.runtime.host.as_mut().unwrap().protocol.bridge += 1;
+	assert!(InstalledBundles::open(directory.path(), &baseline, changed).is_err());
+	let wrong = strict_guest(&host.channel, "1.1.0", 0);
+	assert!(InstalledBundles::open(directory.path(), &wrong, host.clone()).is_err());
+	let mut installed = InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	for (revision, runtime) in [
+		contract(),
+		RuntimeContract {
+			shell: "other".into(),
+			..guest_runtime(vec![], vec![])
+		},
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let bytes = bundle_on(
+			&host.channel,
+			Version::new(1, 1, 0),
+			1,
+			Some(REPLACEMENT),
+			Some(&serde_json::to_vec(&runtime).unwrap()),
+		);
+		let mut registry = Registry::governed(bytes, revision as u64 + 1);
+		assert!(installed.sync_with(&mut registry).is_err());
+		assert!(registry.fetched.len() > 1);
+	}
+	assert_eq!(release_entries(directory.path()), 0);
+}
+
+#[test]
+fn strict_publisher_checks_the_archived_track_before_transferring_releases() {
+	use leptoskit_codepush::Bucket;
+	use leptoskit_codepush::ObjectKey;
+	use leptoskit_codepush::StaticObject;
+
+	#[derive(Default)]
+	struct Mirror {
+		files: std::collections::HashMap<String, Vec<u8>>,
+		reads: Vec<String>,
+	}
+
+	impl Bucket for Mirror {
+		fn get(&mut self, key: &ObjectKey) -> Result<Option<Vec<u8>>, CodePushError> {
+			self.reads.push(key.as_str().into());
+			Ok(self.files.get(key.as_str()).cloned())
+		}
+
+		fn put(&mut self, object: &StaticObject) -> Result<(), CodePushError> {
+			self.files
+				.insert(object.key.as_str().into(), object.bytes.clone());
+			Ok(())
+		}
+	}
+
+	let root = tempfile::tempdir().unwrap();
+	let store = leptoskit_codepush::ReleaseStore::open(root.path().join("store")).unwrap();
+	let pulled = leptoskit_codepush::ReleaseStore::open(root.path().join("mirror")).unwrap();
+	let host = strict_host(1);
+	let keys = TrustedKeys::from_hex(&host.public_keys).unwrap();
+	let mut mirror = Mirror::default();
+	for (platform, distribution) in [
+		("ios", "app-store"),
+		("android", "play"),
+		("ios", "unknown"),
+	] {
+		let mut denied = host.clone();
+		denied.runtime.host.as_mut().unwrap().platform = platform.into();
+		denied.track.as_mut().unwrap().distribution = distribution.into();
+		assert!(
+			denied
+				.publish_channel(&store, &mut mirror)
+				.unwrap_err()
+				.to_string()
+				.contains("distributions")
+		);
+		assert!(denied.pull_channel(&pulled, &mut mirror, &keys).is_err());
+		assert!(mirror.reads.is_empty() && mirror.files.is_empty());
+	}
+	let bytes = strict_guest(&host.channel, "1.1.0", 1);
+	let signature = publisher().sign(&read_container(&bytes).unwrap().manifest);
+	store.import_release(&bytes, &signature).unwrap();
+	assert!(host.publish_channel(&store, &mut mirror).is_err());
+	assert!(mirror.files.is_empty());
+	govern(&store, &host);
+	host.publish_channel(&store, &mut mirror).unwrap();
+	host.pull_channel(&pulled, &mut mirror, &keys).unwrap();
+	assert_eq!(
+		pulled
+			.latest(&host.app, &host.channel)
+			.unwrap()
+			.unwrap()
+			.container,
+		bytes
+	);
+
+	let key = ObjectKey::index(&host.app, &host.channel);
+	for channel in [&strict_host(2).channel, &host.channel] {
+		let wrong = Registry::governed(strict_guest(channel, "2.2.0", 1), 1);
+		mirror
+			.files
+			.insert(key.as_str().into(), wrong.index_bytes());
+		mirror.reads.clear();
+		assert!(host.pull_channel(&pulled, &mut mirror, &keys).is_err());
+		assert_eq!(mirror.reads, [key.as_str()]);
+		assert!(matches!(
+			host.publish_channel(&store, &mut mirror),
+			Err(CodePushError::WrongTarget { .. } | CodePushError::Activation(_))
+		));
+	}
+}
+
+#[test]
+fn strict_tracks_require_governance_even_via_a_raw_channel() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let mut installed = InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut legacy = host.clone();
+	legacy.track = None;
+	assert!(
+		InstalledBundles::open(tempfile::tempdir().unwrap().path(), &baseline, legacy).is_err()
+	);
+	let mut registry = Registry::new(strict_guest(&host.channel, "1.1.0", 1));
+	assert!(installed.sync_with(&mut registry).is_err());
+	assert_eq!(registry.fetched.len(), 1);
+	let keys = TrustedKeys::from_hex(&host.public_keys).unwrap();
+	let mut client = CodePushClient::new(
+		&mut registry,
+		&host.server,
+		&host.app,
+		&host.channel,
+		Version::new(1, 0, 0),
+		0,
+		baseline,
+		keys,
+	);
+	assert!(client.check().is_err());
+	assert!(client.latest_with_rollout(1).is_err());
+	assert!(client.download_verified().is_err());
+	assert!(
+		registry
+			.fetched
+			.iter()
+			.all(|url| url.ends_with("index.json"))
+	);
+	registry.control(running(1));
+	registry.index.signature = None;
+	assert!(installed.sync_with(&mut registry).is_err());
+	assert_eq!(release_entries(directory.path()), 0);
+}
+
+#[test]
+fn strict_same_release_pauses_replays_resumes_and_withdraws_offline() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 1);
+	let mut app = open();
+	assert_eq!(
+		app.sync_with(&mut registry).unwrap().status,
+		UpdateStatus::Staged
+	);
+	registry.fetched.clear();
+	registry.control(Rollout {
+		status: Status::Paused,
+		..running(2)
+	});
+	assert_eq!(
+		app.sync_with(&mut registry).unwrap().status,
+		UpdateStatus::Current
+	);
+	drop(app);
+	let mut app = open();
+	for revision in [1, 2] {
+		registry.control(running(revision));
+		assert!(app.sync_with(&mut registry).is_err());
+	}
+	assert_eq!(app.launch().unwrap().wasm, BASELINE);
+	assert_eq!(release_entries(directory.path()), 1);
+	registry.control(running(3));
+	assert_eq!(
+		app.sync_with(&mut registry).unwrap().status,
+		UpdateStatus::Staged
+	);
+	assert_eq!(
+		app.observe_rollout(Work::SafePoint, Connectivity::Offline)
+			.unwrap()
+			.unwrap()
+			.action,
+		Action::Activate
+	);
+	assert_eq!(app.launch().unwrap().wasm, BASELINE);
+	registry.control(Rollout {
+		status: Status::Withdrawn,
+		..running(4)
+	});
+	app.sync_with(&mut registry).unwrap();
+	assert_eq!(release_entries(directory.path()), 0);
+	drop(app);
+	let mut app = open();
+	registry.control(running(3));
+	assert!(app.sync_with(&mut registry).is_err());
+	assert_eq!(app.launch().unwrap().wasm, BASELINE);
+	assert!(
+		registry
+			.fetched
+			.iter()
+			.all(|url| url.ends_with("index.json"))
+	);
+}
+
+#[test]
+fn strict_checkpoint_survives_restart_before_first_offer_and_snooze() {
+	for work in [Work::Unsaved, Work::InFlight] {
+		let directory = tempfile::tempdir().unwrap();
+		let host = strict_host(1);
+		let baseline = strict_guest(&host.channel, "1.0.0", 0);
+		let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+		let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 1);
+		let mut app = open();
+		assert!(
+			app.observe_rollout(work, Connectivity::Online)
+				.unwrap()
+				.is_none()
+		);
+		app.sync_with(&mut registry).unwrap();
+		drop(app);
+		let mut app = open();
+		assert_eq!(app.launch().unwrap().wasm, BASELINE);
+		let save = app
+			.observe_rollout(Work::SafePoint, Connectivity::Offline)
+			.unwrap()
+			.unwrap();
+		assert_eq!(save.action, Action::SaveOrRecover);
+		assert!(save.prompt);
+		drop(app);
+		let mut app = open();
+		assert!(
+			!app.observe_rollout(Work::SafePoint, Connectivity::Offline)
+				.unwrap()
+				.unwrap()
+				.prompt
+		);
+		app.snooze_rollout_until(u64::MAX).unwrap();
+		assert_eq!(
+			app.observe_rollout(Work::SavedOrRecovered, Connectivity::Offline)
+				.unwrap()
+				.unwrap()
+				.action,
+			Action::Defer
+		);
+		drop(app);
+		let mut app = open();
+		assert_eq!(app.launch().unwrap().wasm, BASELINE);
+		app.snooze_rollout_until(0).unwrap();
+		drop(app);
+		let trial = open().launch().unwrap();
+		assert!(trial.metadata.candidate);
+	}
+}
+
+#[test]
+fn strict_control_is_durable_before_download_and_cannot_be_reset_by_damage() {
+	for file in ["rollout.json", "state.json"] {
+		for delete in [false, true] {
+			let directory = tempfile::tempdir().unwrap();
+			let host = strict_host(1);
+			let baseline = strict_guest(&host.channel, "1.0.0", 0);
+			let open =
+				|| InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+			let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 7);
+			registry.interrupt = true;
+			assert!(open().sync_with(&mut registry).is_err());
+			assert!(registry.fetched.len() > 1);
+			registry.interrupt = false;
+			registry.control(running(6));
+			registry.fetched.clear();
+			assert!(open().sync_with(&mut registry).is_err());
+			assert_eq!(registry.fetched.len(), 1);
+			registry.control(running(7));
+			open().sync_with(&mut registry).unwrap();
+			let path = directory.path().join(file);
+			if delete {
+				fs::remove_file(path).unwrap();
+			} else {
+				fs::write(path, b"{}").unwrap();
+			}
+			registry.control(running(6));
+			for _ in 0..2 {
+				let mut app = open();
+				assert!(app.recovery_diagnostic().is_some());
+				assert!(app.sync_with(&mut registry).is_err());
+				assert_eq!(app.launch().unwrap().wasm, BASELINE);
+			}
+		}
+	}
+}
+
+#[test]
+fn strict_cohort_and_signed_native_deadline_persist_without_a_download() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 1);
+	registry.control(Rollout {
+		basis_points: 0,
+		..running(1)
+	});
+	assert_eq!(
+		open().sync_with(&mut registry).unwrap().status,
+		UpdateStatus::Current
+	);
+	let identity = || {
+		serde_json::from_slice::<serde_json::Value>(
+			&fs::read(directory.path().join("rollout.json")).unwrap(),
+		)
+		.unwrap()["installation"]
+			.clone()
+	};
+	let original = identity();
+	registry.control(Rollout {
+		requirement: Requirement::Security {
+			minimum_native: Some(ReleaseVersion {
+				version: Version::new(1, 0, 0),
+				build: 43,
+			}),
+			minimum_bundle: None,
+			deadline_unix: 1,
+		},
+		..running(2)
+	});
+	open().sync_with(&mut registry).unwrap();
+	let mut app = open();
+	let offline = app
+		.observe_rollout(Work::SafePoint, Connectivity::Offline)
+		.unwrap()
+		.unwrap();
+	assert_eq!(offline.action, Action::Recovery);
+	assert_eq!(offline.urgency, Urgency::RestrictNewSensitiveOperations);
+	let store = app
+		.observe_rollout(Work::SafePoint, Connectivity::StoreAvailable)
+		.unwrap()
+		.unwrap();
+	assert_eq!(store.action, Action::UpgradeViaStore);
+	assert!(store.prompt);
+	assert_eq!(identity(), original);
+	assert!(
+		registry
+			.fetched
+			.iter()
+			.all(|url| url.ends_with("index.json"))
+	);
+}
+
+#[test]
+fn strict_expired_offline_trial_and_tampered_cache_keep_the_confirmed_guest() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut app = open();
+	let mut initial = Registry::governed(strict_guest(&host.channel, "1.0.1", 1), 1);
+	app.sync_with(&mut initial).unwrap();
+	let trial = app.launch().unwrap();
+	app.confirm(&trial.metadata.receipt).unwrap();
+	let mut candidate = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 2);
+	app.sync_with(&mut candidate).unwrap();
+	drop(app);
+	// Model a previously valid, now expired signed control without sleeping.
+	let path = directory.path().join("rollout.json");
+	let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+	candidate.control(Rollout {
+		expires_unix: 2,
+		..running(2)
+	});
+	record["state"]["accepted"] = serde_json::to_value(&candidate.rollout).unwrap();
+	let bytes = serde_json::to_vec(&record).unwrap();
+	fs::write(&path, &bytes).unwrap();
+	edit_state(directory.path(), |s| {
+		s["rollout_hash"] = serde_json::json!(leptoskit_codepush::hash_bytes(&bytes));
+	});
+	let mut app = open();
+	let fallback = app.launch().unwrap();
+	assert!(!fallback.metadata.candidate);
+	assert_eq!(fallback.metadata.version, Version::new(1, 0, 1));
+	assert!(app.recovery_diagnostic().unwrap().contains("expired"));
+	candidate.control(running(1));
+	assert!(app.sync_with(&mut candidate).is_err());
+	candidate.control(running(3));
+	app.sync_with(&mut candidate).unwrap();
+	drop(app);
+	// Replacing just the policy file with an older valid snapshot fails closed.
+	fs::write(&path, bytes).unwrap();
+	let mut app = open();
+	assert!(app.sync_with(&mut candidate).is_err());
+	assert_eq!(
+		app.launch().unwrap().metadata.version,
+		Version::new(1, 0, 1)
+	);
+}
+
+#[test]
+fn strict_confirmation_rechecks_protected_work_and_rolls_back() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let mut app = InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 1);
+	app.sync_with(&mut registry).unwrap();
+	let trial = app.launch().unwrap();
+	assert!(trial.metadata.candidate);
+	app.observe_rollout(Work::InFlight, Connectivity::Offline)
+		.unwrap();
+	assert!(app.confirm(&trial.metadata.receipt).is_err());
+	app.reject(&trial.metadata.receipt).unwrap();
+	assert_eq!(app.launch().unwrap().wasm, BASELINE);
+}
+
+#[test]
+fn strict_crash_between_selector_commit_and_record_rename_preserves_a_pause() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 1);
+	let mut app = open();
+	app.sync_with(&mut registry).unwrap();
+	let path = directory.path().join("rollout.json");
+	let old = fs::read(&path).unwrap();
+	registry.control(Rollout {
+		status: Status::Paused,
+		..running(2)
+	});
+	app.sync_with(&mut registry).unwrap();
+	drop(app);
+
+	fs::rename(&path, directory.path().join("rollout.next")).unwrap();
+	fs::write(&path, old).unwrap();
+	let mut app = open();
+	assert_eq!(app.launch().unwrap().wasm, BASELINE);
+	registry.control(running(1));
+	assert!(app.sync_with(&mut registry).is_err());
+	assert!(!directory.path().join("rollout.next").exists());
+}
+
+#[test]
+fn strict_rejected_trial_cannot_return_through_a_stale_candidate_pointer() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 1);
+	let mut app = open();
+	app.sync_with(&mut registry).unwrap();
+	let trial = app.launch().unwrap();
+	app.reject(&trial.metadata.receipt).unwrap();
+	drop(app);
+	let release = registry.index.manifest.bundle_hash();
+	edit_state(directory.path(), |state| {
+		state["candidate"] = serde_json::json!({"status": "ready", "release": release});
+	});
+	assert_eq!(open().launch().unwrap().wasm, BASELINE);
+}
+
+#[test]
+fn upgrading_a_legacy_installation_to_a_strict_track_starts_with_the_new_baseline() {
+	let directory = tempfile::tempdir().unwrap();
+	let mut legacy = InstalledBundles::open(
+		directory.path(),
+		&native_bundle(0, BASELINE),
+		configuration(),
+	)
+	.unwrap();
+	install(&mut legacy, native_bundle(1, REPLACEMENT));
+	drop(legacy);
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let mut app = InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	assert_eq!(app.launch().unwrap().wasm, BASELINE);
+	let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 1);
+	assert_eq!(
+		app.sync_with(&mut registry).unwrap().status,
+		UpdateStatus::Staged
 	);
 }
