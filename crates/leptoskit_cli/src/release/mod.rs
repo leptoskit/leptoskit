@@ -1,6 +1,7 @@
 //! Offline release routing for a trusted build job. Only the selected
 //! shipped native build is a baseline, never a tag or the newest release.
 
+mod deliver;
 mod evidence;
 mod history;
 
@@ -25,6 +26,8 @@ use self::history::Snapshot;
 /// Offline native release commands.
 #[derive(Debug, clap::Subcommand)]
 pub enum ReleaseCommand {
+	/// Signs a verified guest and stages its rollout in a local release store.
+	Deliver(deliver::Args),
 	/// Internal child process for target selection and build log isolation.
 	#[command(hide = true)]
 	PrepareEvidence {
@@ -50,11 +53,18 @@ pub enum ReleaseCommand {
 		/// Trusted release request in JSON, run from the app's Git root.
 		#[arg(long)]
 		input: PathBuf,
+		/// Approved lowercase SHA-256 of the exact tree request bytes.
+		#[arg(long, requires = "merged_commit", value_name = "PIN")]
+		request_sha256: Option<String>,
+		/// Full commit ID checked out at HEAD after merging the approved tree.
+		#[arg(long, requires = "request_sha256", value_name = "COMMIT")]
+		merged_commit: Option<String>,
 	},
 }
 
 pub(crate) fn run(command: ReleaseCommand) -> Result<()> {
-	let input = match command {
+	let plan = match command {
+		ReleaseCommand::Deliver(args) => return args.run(),
 		ReleaseCommand::PrepareEvidence {
 			target,
 			build_number,
@@ -73,22 +83,72 @@ pub(crate) fn run(command: ReleaseCommand) -> Result<()> {
 			println!("{}", serde_json::to_string(&pin)?);
 			return Ok(());
 		}
-		ReleaseCommand::Plan { input } => input,
+		ReleaseCommand::Plan {
+			input,
+			request_sha256,
+			merged_commit,
+		} => plan_input(
+			Path::new("."),
+			&input,
+			request_sha256.as_deref(),
+			merged_commit.as_deref(),
+		)?,
 	};
 
-	let request = serde_json::from_slice(&std::fs::read(&input)?)
-		.with_context(|| format!("read release request {}", input.display()))?;
-	let plan = plan(
-		Path::new("."),
-		input.parent().context("missing input directory")?,
-		request,
-	)?;
 	println!("{}", serde_json::to_string(&plan)?);
 	ensure!(
 		plan.route != Route::Reject,
 		"release requires a corrected version or intent"
 	);
 	Ok(())
+}
+
+fn plan_input(root: &Path, input: &Path, pin: Option<&str>, merged: Option<&str>) -> Result<Plan> {
+	let bytes = std::fs::read(input)?;
+	let parse = || {
+		serde_json::from_slice::<Request>(&bytes)
+			.with_context(|| format!("read release request {}", input.display()))
+	};
+
+	let request = match (pin, merged) {
+		(None, None) => parse()?,
+		(Some(pin), Some(merged)) => {
+			ensure!(
+				hash_bytes(&bytes) == pin,
+				"release request SHA-256 mismatch"
+			);
+			let mut request = parse()?;
+			// Direct requests historically allow an absent baseline. An approval
+			// must explicitly name the shipped build or declare the first release.
+			let fields: serde_json::Value = serde_json::from_slice(&bytes)?;
+			let shipped = fields
+				.get("shipped")
+				.context("missing explicit shipped field")?;
+			ensure!(
+				match request.intent {
+					Intent::Bootstrap => shipped.is_null(),
+					_ => shipped.is_object(),
+				},
+				"expected explicit shipped revision, null only for bootstrap"
+			);
+			ensure!(
+				fields["candidate"].is_object()
+					&& (fields["previous"].is_null() || fields["previous"].is_object()),
+				"expected named revision fields"
+			);
+			request.candidate.commit =
+				history::approved_commit(root, merged, &request.candidate.commit)?;
+			request
+		}
+
+		_ => anyhow::bail!("--request-sha256 and --merged-commit must be supplied together"),
+	};
+
+	plan(
+		root,
+		input.parent().context("missing input directory")?,
+		request,
+	)
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -147,16 +207,16 @@ struct Plan {
 impl Request {
 	// A retry with a different staging directory or newly available evidence
 	// is still the same release. Persist the decision alongside this key.
-	fn release_id(&self) -> Result<String> {
+	fn release_id(&self, candidate: &Revision) -> Result<String> {
 		Ok(hash_bytes(&serde_json::to_vec(&(
 			"lk-release-v1",
 			&self.app_id,
 			&self.target,
 			&self.platform,
 			&self.distribution,
-			&self.candidate.commit,
-			&self.candidate.version,
-			self.candidate.build,
+			&candidate.commit,
+			&candidate.version,
+			candidate.build,
 		))?))
 	}
 
@@ -301,7 +361,7 @@ fn plan(root: &Path, dir: &Path, request: Request) -> Result<Plan> {
 	};
 
 	Ok(Plan {
-		release_id: request.release_id()?,
+		release_id: request.release_id(&request.candidate)?,
 		route,
 		reasons,
 		ota,

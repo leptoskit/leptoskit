@@ -67,6 +67,60 @@ The planner compares both committed trees, including deleted files, both paths o
 
 For MonoChange releases, keep the first-parent history and the original `.monochange/releases/<id>/release.json` files. The planner supports schema 0.12 with a single primary package or a group containing one package. It checks each new record at the commit that introduced it, including its target, filename, version and build counter. It recognizes the listed changeset deletions, `CHANGELOG.md`, `WHATS_NEW.md` and versioned JSON release notes. Editing an earlier record, adding unrelated files or supplying inconsistent metadata blocks code push.
 
+### Approve a release before the merge commit exists
+
+When MonoChange has prepared the release files, you can review the exact Git tree before the final commit ID is known. From the reviewed release checkout, run `git --no-replace-objects rev-parse --verify 'HEAD^{tree}'`. Save that full lowercase ID with a `tree:` prefix in `candidate.commit`. Keep the request outside the tree and protect its exact bytes and lowercase SHA-256 separately. If merging changes the tree, review the new tree and request again.
+
+For example, assume Whelmo shipped iOS 1.0.0 build 1. Save this as `whelmo-ios.json`, replacing both placeholders with the corresponding full Git IDs.
+
+```json
+{
+	"app_id": "dev.leptoskit.quant",
+	"target": "ios",
+	"platform": "ios",
+	"distribution": "app-store",
+	"intent": "patch",
+	"shipped": { "commit": "<shipped commit>", "version": "1.0.0", "build": 1 },
+	"candidate": {
+		"commit": "tree:<reviewed tree>",
+		"version": "1.0.1",
+		"build": 2
+	}
+}
+```
+
+For OpenBudgetFun on Google Play, assume Android 1.0.0 build 2 shipped. Use that app's release tree and shipped commit in `openbudget-android.json`.
+
+```json
+{
+	"app_id": "com.openbudget.app",
+	"target": "android",
+	"platform": "android",
+	"distribution": "google-play",
+	"intent": "patch",
+	"shipped": { "commit": "<shipped commit>", "version": "1.0.0", "build": 2 },
+	"candidate": {
+		"commit": "tree:<reviewed tree>",
+		"version": "1.0.1",
+		"build": 3
+	}
+}
+```
+
+After the merge, run the matching command from each app's Git root. Supply the approved digest from protected storage and the full commit ID from the verified merge event.
+
+```bash
+lk release plan --input "$RELEASE_DIR/whelmo-ios.json" \
+  --request-sha256 "$WHELMO_REQUEST_SHA256" --merged-commit "$WHELMO_MERGED_COMMIT"
+
+lk release plan --input "$RELEASE_DIR/openbudget-android.json" \
+  --request-sha256 "$OPENBUDGET_REQUEST_SHA256" --merged-commit "$OPENBUDGET_MERGED_COMMIT"
+```
+
+Both flags are required together. The planner checks the raw request digest, verifies that `HEAD` equals the supplied commit and compares its tree with the approved ID. It substitutes the commit in memory and prints the usual plan with the resolved `candidate.commit`. A compatible patch in either example still takes the `store` route. A native change on the same major produces `reject`.
+
+Always include `shipped` in a tree request. Only the first release uses `"intent": "bootstrap"` and `"shipped": null`. Keep real commit IDs for `shipped` and any `previous` guest. Include archived evidence pins as usual. Tree approval grants no permission to distribute code. Your release job must independently verify the merged release pull request and tag, protect approvals and retain the decision by release ID.
+
 ### Supply build evidence
 
 Keep the evidence for each native build so you can check future guests against the host you shipped. On an iOS or Android build machine, start in a clean Git root at the candidate's full commit ID. Put the trusted request outside the checkout. Supply a nonempty JSON object describing your persistent data, such as `{"database_schema":3,"preferences":1}`. Keep secrets out of it. The planner compares the exact bytes.
@@ -86,6 +140,47 @@ An `ota` plan includes the shipped app and signed channel in `ota.app` and `ota.
 
 Pin the digest independently of the app code. Only promote the receipt to `shipped.evidence` once you have verified those prepared inputs went into the distributed build. A receipt covers preparation and cannot attest to later packaging or signing changes. Without that assurance, omit evidence and use the store route.
 
+### Stage an approved guest in a local store
+
+Suppose your internal iOS target `phone` for `example.app` needs a 1.0.1 fix while 2.x is already active. Keep the 1.0.0 build 1 receipt in `first/`. Prepare 1.0.1 build 2 with `intent` set to `patch` and the first receipt pinned under `shipped.evidence`. Save the second receipt in `second/` and pin it under `candidate.evidence`. Both builds need the same strict track settings and publisher trust. Use the complete request that produced the `ota` plan.
+
+For example, save this request as `delivery-1.json` beside both directories, substituting the full commit IDs and receipt digests from the two builds.
+
+```json
+{
+	"app_id": "example.app",
+	"target": "phone",
+	"platform": "ios",
+	"distribution": "internal",
+	"intent": "patch",
+	"shipped": {
+		"commit": "<shipped commit>",
+		"version": "1.0.0",
+		"build": 1,
+		"evidence": { "path": "first/receipt.json", "sha256": "<first digest>" }
+	},
+	"candidate": {
+		"commit": "<fix commit>",
+		"version": "1.0.1",
+		"build": 2,
+		"evidence": { "path": "second/receipt.json", "sha256": "<second digest>" }
+	}
+}
+```
+
+Have the reviewer retain the SHA-256 of the final request bytes independently. In this example the trusted job supplies that lowercase hex digest as `APPROVED_REQUEST_SHA256` and MonoSecret injects the existing `LEPTOSKIT_CODEPUSH_SIGNING_KEY`. Run from the Git root. Only pass `--policy-approved` after confirming this distribution permits this specific guest.
+
+```bash
+msr --reason "Stage the approved internal iOS 1.0.1 fix" \
+  lk release deliver --input "$RELEASE_DIR/delivery-1.json" \
+  --request-sha256 "$APPROVED_REQUEST_SHA256" --store "$RELEASE_DIR/origin" \
+  --revision 1 --expires-unix 2000000000 --basis-points 10000 --policy-approved
+```
+
+This example admits all installations on the shipped 1.0.0 track. Use a future Unix expiry and choose the initial cohort before approval (100 basis points admits 1%). The command plans again, signs only the pinned `app.wasm` and `runtime.json`, and writes the release and signed rollout to the local store. It prints the release ID, destination, version, build, bundle hash and policy as JSON. It never uploads the update.
+
+Keep the whole store, including its private `.deliver` journal, on a trusted local filesystem with a writable parent. Retry with the identical request bytes, key and options before expiry. For a later guest, keep `shipped` unchanged, move the last delivered `candidate` including its receipt pin to `previous`, and use a higher revision. The store must still contain that release and its decision. A changed retry, a stale revision or a different native track cannot replace an approved decision. Use `lk codepush rollout` for subsequent policy changes.
+
 ## The release flow
 
 ```bash
@@ -100,6 +195,47 @@ leptoskit codepush publish --platform ios --channel production --endpoint https:
 3. **`release`** packs a built directory into a release: a single-file container with a content-hashed manifest, signed with your publisher key. It also computes a binary delta from the channel's previous release, and keeps it when it's at most three quarters of the size of the full container.
 4. **`publish`** uploads the channel to an S3-compatible bucket. A CDN in front of the bucket is the whole registry. If you'd rather run a server, `leptoskit codepush serve` serves the same files over HTTP under `/api/codepush`.
 5. **Devices download, try, and confirm.** In the generated iOS and Android hosts, the user taps **Check for update**. The [`CodePushClient`](https://docs.rs/leptoskit_codepush) reads the channel's `index.json` and checks its signature before downloading anything. If the release is newer than what the device runs, it asks for the delta from its exact current release, downloads the full container if there isn't one, and verifies every hash. `InstalledBundles` then checks `runtime.json` against the installed shell and stores the signed container. **Activate update** runs it as a trial, and the release becomes the device's working release only after it renders native controls. See [native application projects](../platforms/host-projects.md#code-push-in-the-generated-apps) for the full lifecycle. With a release track, the hosts skip the buttons and install updates at the next cold start instead; see [quiet updates](../platforms/host-projects.md#quiet-updates).
+
+## Keep a store build separate from internal updates
+
+To ship an iOS app through the App Store and test updates on an internal iOS build, give each build a named target. In this example both use the existing `phone` frontend. Replace the example registry and key placeholder with your HTTPS registry and the 64 hexadecimal characters of your publisher's public key.
+
+```toml
+[codepush]
+enabled = false
+
+[targets.store]
+platform = "ios"
+frontend = "phone"
+
+[targets.store.codepush]
+enabled = false
+
+[targets.testing]
+platform = "ios"
+frontend = "phone"
+
+[targets.testing.codepush]
+enabled = true
+server = "https://updates.example.org"
+public_keys = ["<publisher public key>"]
+
+[targets.testing.codepush.native_track]
+distribution = "internal"
+```
+
+Select the destination explicitly for each build.
+
+```bash
+lk --app-target store native build ios --release --build-number 47
+lk --app-target testing native build ios --release --export-method ad-hoc --build-number 47
+```
+
+The store build has code push disabled. The testing build accepts only its strict internal track. Use `--app-target testing` for the corresponding guest and code push commands. For release planning and evidence, set `target` and `distribution` in the request to `store` and `app-store`, or to `testing` and `internal`. Native builds for the same platform share a generated directory. Use separate clean checkouts for concurrent builds and archive each build's files before rebuilding.
+
+On Android use `platform = "android"` and keep the Google Play target disabled. An enabled Android override accepts `internal` or `direct`. Use `direct` only when distributing outside a store.
+
+Each override replaces the whole `[codepush]` table. Omitted settings use their built-in defaults, including `enabled = false`. Supply the registry, keys, track and any required source approval policy in the override itself. A target without an override uses the app-wide policy. Without a selection or an `app.default_target`, the app-wide policy also applies. Changes to these settings require a new native build.
 
 ## Keep updates on the native build they target
 
