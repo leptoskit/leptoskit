@@ -3901,7 +3901,7 @@
 			]
 		},
 		"MacAppStore": {
-			"description": "An app in App Store Connect for the Mac App Store. Preflight-only:\n`lk publish --preflight` checks it locally, and LeptosKit does not upload\nto the Mac App Store.",
+			"description": "A Mac App Store record in App Store Connect. The `mac_app_store` store\nname requires `--preflight`. To submit a signed installer for a sandboxed\napp, use `lk publish apple --platform macos`.",
 			"type": "object",
 			"properties": {
 				"app_id": {
@@ -5061,7 +5061,7 @@
 					]
 				},
 				"mac_app_store": {
-					"description": "The Mac App Store, checked by `lk publish --preflight`. LeptosKit\ndoes not upload to it.",
+					"description": "Local inputs for `lk publish --preflight mac_app_store`. Submit a\nsigned package separately with `lk publish apple --platform macos`.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/MacAppStore"

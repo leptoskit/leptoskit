@@ -1,6 +1,6 @@
 # Releasing to the Stores
 
-`leptoskit publish` (`lk publish`) builds the app, uploads it to each store configured in `[publish]`, and writes **What to do next** (`.leptoskit/publish/next-steps.json` and `.md`) detailing every step a store API cannot perform.
+`leptoskit publish` (`lk publish`) builds the app, uploads it to each configured upload target, and writes **What to do next** (`.leptoskit/publish/next-steps.json` and `.md`) detailing every step a store API cannot perform.
 
 <!-- {=publishingTwoHalves} -->
 
@@ -15,7 +15,7 @@
 
 ## Release workflow, step by step
 
-1. **Preflight.** Run `lk publish --preflight` before loading credentials. For CI, add `--json` and stop on a nonzero exit. Review warnings and manual checks separately. Preflight checks local files only and never builds or uploads. It also checks the preflight-only targets `mac_app_store`, `microsoft_store`, and `appgallery`; `lk publish <target>` refuses them because LeptosKit does not upload to them.
+1. **Preflight.** Run `lk publish --preflight` before loading credentials. For CI, add `--json` and stop on a nonzero exit. Review warnings and manual checks separately. Preflight checks local files only and never builds or uploads. The store names `mac_app_store`, `microsoft_store`, and `appgallery` require `--preflight`. Microsoft Store and AppGallery uploads are manual. Use `lk publish apple --platform macos` for a separately signed package containing a sandboxed Mac app. Keep `lk publish macos` for Developer ID downloads.
 2. **Dry run:** Run `lk publish --dry-run`. It builds packages and validates listings, icons, and screenshots without touching store APIs. Fix every error first.
 3. **Credentials:** Run `lk publish credentials`. It reports which environment variables are present or missing and where to create them. **Never create developer credentials yourself and never ask users to paste secrets in chat.**
 4. **Upload:** Run `lk publish <stores>` (e.g. `lk publish chrome firefox edge`, `lk publish app_store`, `lk publish play`, `lk publish quest`, `lk publish solana`, `lk publish macos`). Override auto-incremented build numbers with `--build-number <n>`.

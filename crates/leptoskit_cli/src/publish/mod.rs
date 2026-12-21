@@ -44,14 +44,22 @@ use self::steps::Status;
 use self::steps::Step;
 use self::steps::Who;
 
+/// Single-purpose delivery commands, separate from the source build flow.
+#[derive(Debug, clap::Subcommand)]
+pub enum PublishCommand {
+	/// Check or submit a verified IPA or Mac App Store PKG for manual release.
+	Apple(Box<app_store::delivery::Delivery>),
+}
+
 /// `leptoskit publish`'s arguments.
 #[derive(Debug, Clone, clap::Args)]
 #[allow(clippy::struct_excessive_bools, reason = "each is a command-line flag")]
 pub struct PublishArgs {
-	/// The stores: `chrome`, `edge`, `firefox`, `app_store`, `macos`,
-	/// `play`, `solana`, and `quest`; every store `[publish]` configures when
-	/// omitted. `mac_app_store`, `microsoft_store`, and `appgallery` are
-	/// preflight-only (`--preflight`): LeptosKit never uploads to them.
+	/// Choose from `chrome`, `edge`, `firefox`, `app_store`, `macos`,
+	/// `play`, `solana`, and `quest`. Omit names to publish to all configured
+	/// upload targets. Use `mac_app_store`, `microsoft_store`, and `appgallery` only
+	/// with `--preflight`. To submit a signed PKG for a sandboxed Mac app,
+	/// use `lk publish apple --platform macos`.
 	/// `credentials` lists the credentials each configured store needs,
 	/// `screenshots` captures the stores' screenshots, and `workflow` writes
 	/// the GitHub Actions workflow that publishes on a version tag, instead.
@@ -353,8 +361,8 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 	for store in &args.stores {
 		anyhow::ensure!(
 			!PREFLIGHT_ONLY_STORES.contains(&store.as_str()),
-			"`{store}` is a preflight-only target: run `lk publish --preflight {store}`; \
-			 LeptosKit does not upload to the Mac App Store, Microsoft Store or AppGallery"
+			"`{store}` is a preflight-only target. Run `lk publish --preflight {store}`. \
+			 `lk publish {store}` does not upload packages."
 		);
 	}
 	let credentials = Credentials::load(args.credentials.as_deref(), &root)?;
@@ -377,9 +385,8 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 				.to_owned()
 		} else {
 			format!(
-				"only preflight-only targets ({}) are configured: LeptosKit does not upload to \
-				 them; run `lk publish --preflight` to check them, or add a [publish] table for \
-				 an upload store such as [publish.chrome] or [publish.play]",
+				"only preflight-only targets ({}) are configured. Run `lk publish --preflight` \
+				 to check them, or add an upload target such as [publish.chrome] or [publish.play]",
 				preflight_only.join(", ")
 			)
 		}
@@ -393,8 +400,7 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 
 	if args.stores.is_empty() && !preflight_only.is_empty() {
 		eprintln!(
-			"skipping preflight-only targets ({}): LeptosKit does not upload to them; run `lk \
-			 publish --preflight` to check them",
+			"skipping preflight-only targets ({}). Run `lk publish --preflight` to check them.",
 			preflight_only.join(", ")
 		);
 	}
@@ -755,16 +761,6 @@ fn testflight_audience(groups: &[app_store::Group]) -> String {
 }
 
 impl Session<'_> {
-	fn apple_key(&self) -> Result<app_store::Key> {
-		app_store::Key::new(
-			self.credentials
-				.require(app_store::ISSUER, app_store::HOW)?,
-			self.credentials
-				.require(app_store::KEY_ID, app_store::HOW)?,
-			&self.credentials.require(app_store::KEY, app_store::HOW)?,
-		)
-	}
-
 	fn archive_ios(
 		&self,
 		key: &app_store::Key,
@@ -877,7 +873,7 @@ impl Session<'_> {
 				checked_images(&screenshots)
 			)
 		} else {
-			let key = self.apple_key()?;
+			let key = app_store::Key::from_credentials(self.credentials)?;
 			let client = app_store::AppStore::new(
 				self.http,
 				&api("LEPTOSKIT_PUBLISH_APPLE_API", app_store::API),
@@ -989,7 +985,7 @@ impl Session<'_> {
 		safari_entitlements: &Path,
 	) -> Result<macos::Artifacts> {
 		let identity = self.credentials.require(macos::IDENTITY, macos::HOW)?;
-		let key = self.apple_key()?;
+		let key = app_store::Key::from_credentials(self.credentials)?;
 		crate::native::run(crate::native::NativeCommand::Build {
 			target: crate::native::Target::Macos,
 			release: true,

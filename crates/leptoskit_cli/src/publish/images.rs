@@ -160,6 +160,14 @@ pub const TARGETS: &[Target] = &[
 		&[(1488, 2266), (1668, 2420), (1668, 2388), (1640, 2360)],
 	),
 	apple("ipad-10.5", "APP_IPAD_105", &[(1668, 2224)]),
+	Target {
+		store: "mac_app_store",
+		rule: Rule::Sizes {
+			sizes: &[(1280, 800), (1440, 900), (2560, 1600), (2880, 1800)],
+			rotated: false,
+		},
+		..apple("mac", "APP_DESKTOP", &[])
+	},
 	play("android-phone", "phoneScreenshots"),
 	play("android-tablet-7", "sevenInchScreenshots"),
 	play("android-tablet-10", "tenInchScreenshots"),
@@ -459,6 +467,7 @@ fn image(path: &Path, target: &Target) -> Result<Image> {
 fn store_name(store: &str) -> &'static str {
 	match store {
 		"app_store" => "the App Store",
+		"mac_app_store" => "the Mac App Store",
 		"play" => "Google Play",
 		"firefox" => "addons.mozilla.org",
 		"chrome" => "the Chrome Web Store",

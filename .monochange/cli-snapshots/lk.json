@@ -14099,13 +14099,245 @@
         {
           "name": "stores",
           "hidden": false,
-          "summary": "The stores: `chrome`, `edge`, `firefox`, `app_store`, `macos`, `play`, `solana`, and `quest`; every store `[publish]` configures when omitted. `mac_app_store`, `microsoft_store`, and `appgallery` are preflight-only (`--preflight`): LeptosKit never uploads to them. `credentials` lists the credentials each configured store needs, `screenshots` captures the stores' screenshots, and `workflow` writes the GitHub Actions workflow that publishes on a version tag, instead",
+          "summary": "Choose from `chrome`, `edge`, `firefox`, `app_store`, `macos`, `play`, `solana`, and `quest`. Omit names to publish to all configured upload targets. Use `mac_app_store`, `microsoft_store`, and `appgallery` only with `--preflight`. To submit a signed PKG for a sandboxed Mac app, use `lk publish apple --platform macos`. `credentials` lists the credentials each configured store needs, `screenshots` captures the stores' screenshots, and `workflow` writes the GitHub Actions workflow that publishes on a version tag, instead",
           "value": {
             "kind": "string",
             "required": false,
             "repeatable": true,
             "variadic": true
           }
+        }
+      ],
+      "commands": [
+        {
+          "path": [
+            "publish",
+            "apple"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Check or submit a verified IPA or Mac App Store PKG for manual release",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--app-id"
+              ],
+              "canonical_name": "--app-id",
+              "hidden": false,
+              "global": false,
+              "summary": "Numeric Apple ID of the app in App Store Connect",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--bundle-id"
+              ],
+              "canonical_name": "--bundle-id",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--team-id"
+              ],
+              "canonical_name": "--team-id",
+              "hidden": false,
+              "global": false,
+              "summary": "Expected Apple signing team, required when the project does not name it",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--platform"
+              ],
+              "canonical_name": "--platform",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "enum",
+                "required": true,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios",
+                  "macos"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--marketing-version"
+              ],
+              "canonical_name": "--marketing-version",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--build-number"
+              ],
+              "canonical_name": "--build-number",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--artifact"
+              ],
+              "canonical_name": "--artifact",
+              "hidden": false,
+              "global": false,
+              "summary": "Signed .ipa (ios) or Mac Installer Distribution .pkg (macos)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--sha256"
+              ],
+              "canonical_name": "--sha256",
+              "hidden": false,
+              "global": false,
+              "summary": "SHA-256 recorded by the trusted verification job",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--preflight"
+              ],
+              "canonical_name": "--preflight",
+              "hidden": false,
+              "global": false,
+              "summary": "Check local inputs only, without credentials or store requests",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--submit"
+              ],
+              "canonical_name": "--submit",
+              "hidden": false,
+              "global": false,
+              "summary": "Submit for App Review. Release after approval stays manual",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--declarations-confirmed"
+              ],
+              "canonical_name": "--declarations-confirmed",
+              "hidden": false,
+              "global": false,
+              "summary": "Confirm privacy, ratings, rights, export compliance and review access are complete",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--resume"
+              ],
+              "canonical_name": "--resume",
+              "hidden": false,
+              "global": false,
+              "summary": "After an interrupted upload, wait for Apple even if no record is visible yet",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--credentials"
+              ],
+              "canonical_name": "--credentials",
+              "hidden": false,
+              "global": false,
+              "summary": "Existing publish credentials file, as an alternative to the environment",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
         }
       ]
     },

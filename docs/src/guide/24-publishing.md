@@ -11,7 +11,7 @@ Getting an app into a store is where a release usually loses a day. Every store 
 
 <!-- {/publishingTwoHalves} -->
 
-Today it publishes [browser extensions](../platforms/extension.md) to the Chrome Web Store, Microsoft Edge Add-ons, and addons.mozilla.org, [iOS apps](../platforms/ios.md) to TestFlight and the App Store, [Android apps](../platforms/android.md) to Google Play and the [Solana dApp Store](#the-solana-dapp-store), [Meta Quest apps](../platforms/quest.md) to the [Meta Horizon Store](#the-meta-horizon-store), and [macOS apps](../platforms/macos.md) as notarized downloads.
+Today it publishes [browser extensions](../platforms/extension.md) to the Chrome Web Store, Microsoft Edge Add-ons, and addons.mozilla.org, [iOS apps](../platforms/ios.md) to TestFlight and the App Store, [Android apps](../platforms/android.md) to Google Play and the [Solana dApp Store](#the-solana-dapp-store), [Meta Quest apps](../platforms/quest.md) to the [Meta Horizon Store](#the-meta-horizon-store), and [macOS apps](../platforms/macos.md) as notarized downloads or [signed Mac App Store packages](#submit-a-signed-ipa-or-mac-app-store-package).
 
 ## An example
 
@@ -57,7 +57,7 @@ Once the checks pass, run `lk publish --dry-run` separately to rehearse the stor
 
 ## Preflight-only stores
 
-Three stores have local preflight checks but no upload yet: `leptoskit publish` refuses them, and `--preflight` checks their inputs so you can finish the portal steps by hand. Configure their tables in `leptoskit.toml`:
+The store names `mac_app_store`, `microsoft_store` and `appgallery` are accepted only with `lk publish --preflight`. Microsoft Store and AppGallery uploads are manual. For a separately signed, sandboxed Mac App Store package, use [`lk publish apple --platform macos`](#submit-a-signed-ipa-or-mac-app-store-package). Configure local checks in `leptoskit.toml`.
 
 ```toml
 [publish.mac_app_store]
@@ -102,7 +102,7 @@ Every store has two steps:
   Nobody else sees it yet.
 - **Submit.** `--submit` sends it for review, and then to users. In a terminal, it asks once more first; `--yes` skips the question for scripts, and CI never asks. `--staged` keeps an approved Chrome Web Store version until you publish it by hand.
 
-Each run builds what it uploads in release mode, so a stale build is never uploaded.
+The store commands above build in release mode before uploading. The separate [Apple artifact command](#submit-a-signed-ipa-or-mac-app-store-package) verifies a signed file you supply.
 
 ## Credentials
 
@@ -154,6 +154,34 @@ Every upload also fills in the version's page from `store/`: its text, and its s
 - App Review's contact details, and a demo account if the app needs signing in.
 
 `--dry-run` checks the configuration and the screenshots, and writes `.leptoskit/publish/ios/ExportOptions.plist`, but doesn't build the app, since an archive needs your signing team.
+
+### Submit a signed IPA or Mac App Store package
+
+If your signing job has already verified the release, pass its file and recorded SHA-256 to `lk publish apple` on a Mac with Xcode. This submits that build for App Review and keeps release manual. For example, check an iOS release locally, then submit it once the account holder has completed the declarations.
+
+```bash
+release=(--platform ios --artifact Demo.ipa --sha256 "$IPA_SHA256"
+         --app-id 1234567890 --bundle-id com.example.demo --team-id ABCDE12345
+         --marketing-version 1.2.3 --build-number 42)
+lk publish apple "${release[@]}" --preflight
+lk publish apple "${release[@]}" --submit --declarations-confirmed
+```
+
+For the Mac App Store, [package the sandboxed app](../platforms/macos.md#package-a-single-app-for-the-mac-app-store) and sign the installer with Mac Installer Distribution. Use `lk publish apple --platform macos --artifact Demo.pkg --sha256 "$PKG_SHA256"` with the remaining flags above and that app's Apple ID and bundle ID. Keep using `lk publish macos` for Developer ID downloads.
+
+Disable CodePush in the project and the packaged app for both stores. Supply `--team-id` unless the project sets `native.apple_team_id` or, for iOS, `publish.app_store.team_id`. If supplied, it must match the configured team. Before reading upload credentials, the command verifies the extracted app's signature and requires an unexpired embedded App Store profile authorizing the same distribution certificate, team and app. It rejects development, device and enterprise profiles and debug entitlements.
+
+The platform must be in `app.platforms`. Match `native.package_id`, the numeric portion of `app.version`, and the positive build number in `build.json` if present. The command checks these against the packaged app and requires a Boolean `ITSAppUsesNonExemptEncryption` answer. It never builds or signs. Supply the SHA-256 from the trusted job that checked the signatures.
+
+Provide `store/en-US/description.md`, `release_notes.md` in the same folder, and `keywords`, HTTPS `support` and `privacy_policy` in `store/listing.toml`. The command replaces the supplied screenshot sets for that platform. Use the iPhone and iPad folders below for iOS and `store/screenshots/mac/` for Mac (1280 × 800, 1440 × 900, 2560 × 1600 or 2880 × 1800). Include at least one set and cover every supported device.
+
+Preflight uses no store credentials. For submission, supply the App Store Connect team key described above through the environment or `--credentials`. Pass `--declarations-confirmed` only after checking privacy, age rating, content rights, export compliance and reviewer access in App Store Connect. The command never answers these for you. It updates the privacy policy only on a single editable App Information record. If only the live record exists, its policy URL must already match.
+
+Run one job per app and platform at a time. After an interruption, repeat the submission with **`--resume`** and the same inputs. It waits for the build without uploading again, even while Apple has no visible record. Processing is checked up to 120 times, 30 seconds apart. Check App Store Connect before starting a fresh upload.
+
+Before attaching any build, the command finds its completed `buildUploads` record and follows `assetFile` to the matching `buildUploadFiles` resource. It requires `attributes.sourceFileChecksums.file.algorithm` to be `SHA_256` and `file.hash` to equal the pinned hexadecimal digest. Apple can omit this field or supply only MD5. In either case the command stops, even for a new upload. A build number alone cannot establish that Apple received the same file.
+
+Multiple matches and unrelated reviews also stop delivery. An exact version already in review or awaiting manual release needs no second submission. After approval, release each platform yourself in App Store Connect.
 
 ## Google Play
 
@@ -268,7 +296,7 @@ With `github_release` and `--submit`, the `.dmg` and `.zip` are attached to the 
 
 **An app that receives push** (`[native.macos] aps-environment`) also needs `[native.macos] provisioning-profile`, and for a download it must be a **Developer ID** profile for the app's bundle id with the Push Notifications capability, together with `aps-environment = "production"`. `leptoskit publish macos` checks that the profile file is there before it builds anything, copies it into the app as `Contents/embedded.provisionprofile`, and signs the app with the push entitlement and your `LEPTOSKIT_PUBLISH_MACOS_IDENTITY`. It does not read the profile, so one that does not match the bundle id or lacks the capability is reported by macOS when the notarized app is first launched: open the app once before you publish it. `LEPTOSKIT_MACOS_IDENTITY` is a different variable: it names the certificate for local builds only ([signing](24-signing.md#macos-apps-that-receive-push)). The notifications service that pushes to this build must run with `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT=production`.
 
-The Mac App Store isn't an upload target: it needs the app sandboxed, which the macOS host isn't yet. `lk publish --preflight mac_app_store` checks its local inputs and prints the portal steps, including verifying the signed app carries the App Sandbox entitlement and disabling code push (App Review Guidelines 2.4.5(i) and 2.4.5(vii)).
+The Developer ID download host does not enable App Sandbox. For the Mac App Store, run `lk publish --preflight mac_app_store` to check local inputs and list the portal steps. Disable code push and verify the signed app carries the App Sandbox entitlement. Submit the separately signed `.pkg` with [`lk publish apple --platform macos`](#submit-a-signed-ipa-or-mac-app-store-package).
 
 ## What to do next
 
@@ -504,5 +532,6 @@ leptoskit skill                  # print it, to paste into any agent
 
 - **The Chrome Web Store and Edge screenshots** are uploaded by hand, since their APIs take no images. The steps name the folder.
 - **Screenshots in other languages:** each upload sends the `en-US` screenshots, which the stores show in every language without their own.
-- **The Mac App Store, Microsoft Store and AppGallery** have `--preflight` checks only; LeptosKit doesn't upload to them yet. Safari's extension ships inside your iOS app, so it goes through the App Store with the app.
+- **Microsoft Store and AppGallery** support local preflight checks only. Upload through their portals.
+- **Mac App Store signing** is a separate step. The Apple artifact command accepts a finished package. Safari's extension ships inside your iOS app, so it goes through the App Store with the app.
 - **A brand new Firefox add-on** needs its first version submitted on the site. After that, `leptoskit publish firefox --submit` adds versions.
