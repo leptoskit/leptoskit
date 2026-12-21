@@ -12,6 +12,8 @@ use leptoskit::guest::rollout::Admission;
 use leptoskit::guest::rollout::Connectivity::Online;
 use leptoskit::guest::rollout::Observation;
 use leptoskit::guest::rollout::Point;
+use leptoskit::guest::rollout::RecoveryCapture;
+use leptoskit::guest::rollout::RecoveryReceipt;
 use leptoskit::guest::rollout::Token;
 use leptoskit::guest::rollout::Work;
 use leptoskit::prelude::*;
@@ -23,7 +25,7 @@ enum Phase {
 	Active(Token),
 	Settling,
 	Checking,
-	NeedsRecovery,
+	NeedsRecovery(RecoveryReceipt),
 	Recovering,
 	Done(&'static str),
 }
@@ -90,9 +92,16 @@ fn check_hold() {
 
 	show(Phase::Checking);
 	guest::spawn(async {
+		// Capture before checking the hold so intervening work invalidates confirmation.
+		let receipt = match rollout::capture_recovery().await {
+			Ok(RecoveryCapture::Captured(receipt)) => receipt,
+			Ok(RecoveryCapture::Disabled) => return show(Phase::Done("Protection unavailable")),
+			Err(_) => return show(Phase::Done("Recovery failed. Restart to check.")),
+		};
+
 		let phase = match rollout::observe(Point::SafePoint, Online).await {
 			Ok(Observation::Enabled(Some(d))) if d.action == Action::SaveOrRecover => {
-				Phase::NeedsRecovery
+				Phase::NeedsRecovery(receipt)
 			}
 
 			Ok(Observation::Enabled(_)) => Phase::Idle("No staged update needs recovery"),
@@ -105,15 +114,17 @@ fn check_hold() {
 }
 
 fn recover() {
-	if !PHASE.with_borrow(|phase| matches!(phase, Phase::NeedsRecovery)) {
-		return;
-	}
+	// Take the receipt before yielding so a queued tap cannot reuse it.
+	let receipt = match PHASE.replace(Phase::Recovering) {
+		Phase::NeedsRecovery(receipt) => receipt,
+		other => return PHASE.set(other),
+	};
 
 	// Only a deliberate acknowledgement can clear an earlier process's hold.
 	// This fixture has no outstanding effects or unsaved data to reconcile.
-	show(Phase::Recovering);
+	guest::render();
 	guest::spawn(async {
-		let phase = match rollout::saved_or_recovered(Online).await {
+		let phase = match rollout::saved_or_recovered_with(receipt, Online).await {
 			Ok(Observation::Enabled(Some(d))) if d.action == Action::Activate => {
 				Phase::Done("Recovered. Ready on next launch.")
 			}
@@ -143,7 +154,7 @@ fn screen() -> Element {
 			Phase::Active(_) => "Protected work admitted",
 			Phase::Settling => "Settling token",
 			Phase::Checking => "Checking hold",
-			Phase::NeedsRecovery => "Update held. Recovery required.",
+			Phase::NeedsRecovery(_) => "Update held. Recovery required.",
 			Phase::Recovering => "Acknowledging recovery",
 		};
 
@@ -165,7 +176,7 @@ fn screen() -> Element {
 			.child(button("Check hold", idle, check_hold))
 			.child(button(
 				"Confirm recovery",
-				matches!(phase, Phase::NeedsRecovery),
+				matches!(phase, Phase::NeedsRecovery(_)),
 				recover,
 			))
 	})
