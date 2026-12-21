@@ -18925,6 +18925,134 @@
         {
           "path": [
             "release",
+            "deliver"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Signs a verified guest and stages its rollout in a local release store",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--input"
+              ],
+              "canonical_name": "--input",
+              "hidden": false,
+              "global": false,
+              "summary": "Trusted release request in JSON, run from the app's Git root",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--request-sha256"
+              ],
+              "canonical_name": "--request-sha256",
+              "hidden": false,
+              "global": false,
+              "summary": "Independently approved SHA-256 of the exact request bytes",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Persistent local release store directory",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--revision"
+              ],
+              "canonical_name": "--revision",
+              "hidden": false,
+              "global": false,
+              "summary": "Increasing rollout revision for this native track",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--expires-unix"
+              ],
+              "canonical_name": "--expires-unix",
+              "hidden": false,
+              "global": false,
+              "summary": "First Unix second when this approval expires",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--basis-points"
+              ],
+              "canonical_name": "--basis-points",
+              "hidden": false,
+              "global": false,
+              "summary": "Initial cohort size from 0 to 10000 (100 means 1%)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--policy-approved"
+              ],
+              "canonical_name": "--policy-approved",
+              "hidden": false,
+              "global": false,
+              "summary": "Confirm this distribution permits this downloaded code",
+              "value": {
+                "kind": "flag",
+                "required": true,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "release",
             "prepare-evidence"
           ],
           "hidden": true,
@@ -19074,6 +19202,36 @@
               "value": {
                 "kind": "string",
                 "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--request-sha256"
+              ],
+              "canonical_name": "--request-sha256",
+              "hidden": false,
+              "global": false,
+              "summary": "Approved lowercase SHA-256 of the exact tree request bytes",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--merged-commit"
+              ],
+              "canonical_name": "--merged-commit",
+              "hidden": false,
+              "global": false,
+              "summary": "Full commit ID checked out at HEAD after merging the approved tree",
+              "value": {
+                "kind": "string",
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
