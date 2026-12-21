@@ -101,8 +101,8 @@ pub struct ReleaseOptions {
 	/// development. Defaults to `native.ios.export-method`.
 	#[arg(long, requires = "release", conflicts_with = "unsigned")]
 	pub export_method: Option<ExportMethod>,
-	/// The release's build number: Android's `versionCode`, and iOS's
-	/// `CFBundleVersion`. Each store upload needs a higher one.
+	/// The release's build number (Android versionCode, iOS and unsigned
+	/// macOS `CFBundleVersion`). Each store upload needs a higher one.
 	#[arg(long, requires = "release")]
 	pub build_number: Option<u64>,
 }

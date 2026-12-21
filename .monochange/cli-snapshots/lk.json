@@ -8044,7 +8044,7 @@
               "canonical_name": "--build-number",
               "hidden": false,
               "global": false,
-              "summary": "The release's build number: Android's `versionCode`, and iOS's `CFBundleVersion`. Each store upload needs a higher one",
+              "summary": "The release's build number (Android versionCode, iOS and unsigned macOS `CFBundleVersion`). Each store upload needs a higher one",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -8077,6 +8077,145 @@
                   "linux",
                   "tui"
                 ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "native",
+            "package-mac-app-store"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Sign a reviewed, single-executable macOS release for a separate App Store Connect upload",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "App from native build macos --release --unsigned",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--approved-entitlements"
+              ],
+              "canonical_name": "--approved-entitlements",
+              "hidden": false,
+              "global": false,
+              "summary": "Reviewed App Sandbox plist with the team and application identifiers",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--provisioning-profile"
+              ],
+              "canonical_name": "--provisioning-profile",
+              "hidden": false,
+              "global": false,
+              "summary": "Explicit Mac App Store distribution profile for this app",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--team-id"
+              ],
+              "canonical_name": "--team-id",
+              "hidden": false,
+              "global": false,
+              "summary": "Apple Developer team ID",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--build-number"
+              ],
+              "canonical_name": "--build-number",
+              "hidden": false,
+              "global": false,
+              "summary": "Positive `CFBundleVersion` already present in the app",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--app-identity"
+              ],
+              "canonical_name": "--app-identity",
+              "hidden": false,
+              "global": false,
+              "summary": "Full Apple Distribution or 3rd Party Mac Developer Application certificate name",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--installer-identity"
+              ],
+              "canonical_name": "--installer-identity",
+              "hidden": false,
+              "global": false,
+              "summary": "Full 3rd Party Mac Developer Installer certificate name",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--out"
+              ],
+              "canonical_name": "--out",
+              "hidden": false,
+              "global": false,
+              "summary": "New .pkg path in an existing directory. Example.pkg installs Example.app",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
               }
             }
           ]
@@ -16115,7 +16254,7 @@
           "canonical_name": "--build-number",
           "hidden": false,
           "global": false,
-          "summary": "The release's build number: Android's `versionCode`, and iOS's `CFBundleVersion`. Each store upload needs a higher one",
+          "summary": "The release's build number (Android versionCode, iOS and unsigned macOS `CFBundleVersion`). Each store upload needs a higher one",
           "value": {
             "kind": "string",
             "required": false,

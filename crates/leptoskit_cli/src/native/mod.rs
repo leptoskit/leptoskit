@@ -22,6 +22,7 @@ pub(crate) mod desktop;
 mod guest_profile;
 mod harmonyos;
 mod lock;
+mod mac_app_store;
 mod machine_code;
 mod manifest;
 mod platforms;
@@ -77,6 +78,8 @@ pub enum NativeCommand {
 		#[command(flatten)]
 		options: signing::ReleaseOptions,
 	},
+	/// Sign a reviewed, single-executable macOS release for a separate App Store Connect upload.
+	PackageMacAppStore(mac_app_store::Options),
 	/// Lists and scaffolds in-tree platform extensions.
 	Platform {
 		#[command(subcommand)]
@@ -385,6 +388,7 @@ fn workspace_hosts_for(
 pub fn run(command: NativeCommand) -> Result<()> {
 	let (target, release, build, options) = match command {
 		NativeCommand::Bundle { out, target } => return run_bundle(&out, target),
+		NativeCommand::PackageMacAppStore(options) => return mac_app_store::run(&options),
 		NativeCommand::Platform { command } => return platforms::run(command),
 		NativeCommand::Prepare { target, release } => {
 			(target, release, false, signing::ReleaseOptions::default())
@@ -1020,7 +1024,7 @@ fn build_application(
 	unsigned: bool,
 ) -> Result<()> {
 	match target {
-		Target::Macos => desktop::build(root, config, release, unsigned),
+		Target::Macos => desktop::build(root, config, release, unsigned, build_number),
 		Target::Windows | Target::Linux | Target::Tui => unreachable!("desktop hosts built above"),
 		Target::Harmonyos | Target::HarmonyosX86_64 => harmonyos::build(root, target, release),
 		Target::Watchos => watch::build_watchos(root, release),
