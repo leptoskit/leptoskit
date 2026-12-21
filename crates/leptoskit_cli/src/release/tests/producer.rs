@@ -4,6 +4,15 @@ use leptoskit_codepush::manifest::bundle_directory_as;
 
 use super::*;
 
+const GRADLE: &str = include_str!("../../native/templates/build.gradle.kts");
+const INFO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>example.app</string>
+<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+<key>UILaunchScreen</key><dict/>
+</dict></plist>"#;
+
 pub(in crate::release) fn public_key() -> String {
 	ReleaseSigningKey::from_seed(&[0x5a; 32])
 		.public_key()
@@ -34,7 +43,7 @@ pub(super) fn release(
 		write(
 			root,
 			"platforms/android/app/build.gradle.kts",
-			"applicationId = \"example.app\"",
+			&GRADLE.replace("__PACKAGE__", "example.app"),
 		);
 	}
 	write(
@@ -122,8 +131,8 @@ fn generated(dir: &Path, request: &Request) {
 		write(dir, path, "generated");
 	}
 	if platform == "ios" {
+		write(dir, "Info.plist", INFO);
 		for path in [
-			"Info.plist",
 			"App.entitlements",
 			"GeneratedPlugins.swift",
 			"Host.xcodeproj/xcshareddata/xcschemes/App.xcscheme",
@@ -131,7 +140,11 @@ fn generated(dir: &Path, request: &Request) {
 		] {
 			write(dir, path, "generated");
 		}
-		write(dir,"Host.xcodeproj/project.pbxproj",&format!("PRODUCT_BUNDLE_IDENTIFIER = example.app; MARKETING_VERSION = {version}; CURRENT_PROJECT_VERSION = 1; CODE_SIGN_ENTITLEMENTS = App.entitlements;\n").repeat(2));
+		let project = format!(
+			"PRODUCT_NAME = App; PRODUCT_BUNDLE_IDENTIFIER = example.app; MARKETING_VERSION = {version}; CURRENT_PROJECT_VERSION = 1; CODE_SIGN_ENTITLEMENTS = App.entitlements;\n\
+			PRODUCT_NAME = AppUITests; PRODUCT_BUNDLE_IDENTIFIER = \"example.app.uitests\"; GENERATE_INFOPLIST_FILE = YES;\n"
+		);
+		write(dir, "Host.xcodeproj/project.pbxproj", &project.repeat(2));
 	} else {
 		for path in [
 			"AndroidManifest.xml",
@@ -474,6 +487,116 @@ fn strict_pins_cannot_cross_requests_or_native_tracks() {
 }
 
 #[test]
+fn ios_evidence_requires_an_unambiguous_generated_bundle_identity() -> Result<()> {
+	let repo = repo();
+	let root = &repo.path().canonicalize()?;
+	let store = tempfile::tempdir()?;
+	let dir = &store.path().canonicalize()?;
+	write(dir, "data.json", r#"{"schema":1}"#);
+	let input = revision(root, None, "ios", 1);
+	let variable = INFO.replace("example.app", "$(PRODUCT_BUNDLE_IDENTIFIER)");
+	capture(root, dir, &input, "variable", |path| {
+		write(path, "Info.plist", &variable)
+	})?;
+	let inventory: Value =
+		serde_json::from_slice(&fs::read(dir.join("variable/native/inputs.json"))?)?;
+	assert_eq!(inventory["Info.plist"], hash_bytes(variable.as_bytes()));
+	for bad in [
+		"not a plist".into(),
+		INFO.replace("example.app", "another.app"),
+		INFO.replace("example.app", "$(PRODUCT_BUNDLE_IDENTIFIER).other"),
+		INFO.replace("CFBundleIdentifier", "CFBundleName"),
+		INFO.replace("$(MARKETING_VERSION)", "1.0.0"),
+		INFO.replace("$(CURRENT_PROJECT_VERSION)", "1"),
+		INFO.replace(
+			"<key>CFBundleIdentifier</key>",
+			"<key>CFBundleIdentifier</key><string>other.app</string><key>CFBundleIdentifier</key>",
+		),
+		INFO.replace(
+			"<key>UILaunchScreen</key><dict/>",
+			"<key>CFBundleIdentifier-iphoneos</key><string>other.app</string>",
+		),
+	] {
+		assert!(
+			capture(root, dir, &input, "bad", |path| write(
+				path,
+				"Info.plist",
+				&bad
+			))
+			.is_err(),
+			"{bad}"
+		);
+	}
+	for setting in [
+		"PRODUCT_BUNDLE_IDENTIFIER = other.app;",
+		"CURRENT_PROJECT_VERSION = 7;",
+	] {
+		assert!(
+			capture(root, dir, &input, "bad", |path| {
+				write(path, "Info.plist", &variable);
+				let file = "Host.xcodeproj/project.pbxproj";
+				let project = fs::read_to_string(path.join(file)).unwrap();
+				write(path, file, &format!("{project}{setting}"));
+			})
+			.is_err()
+		);
+	}
+	assert!(!dir.join("bad").exists());
+	Ok(())
+}
+
+#[test]
+fn android_evidence_accepts_only_the_literal_debug_suffix() -> Result<()> {
+	let repo = repo();
+	let root = &repo.path().canonicalize()?;
+	let store = tempfile::tempdir()?;
+	let dir = &store.path().canonicalize()?;
+	write(dir, "data.json", r#"{"schema":1}"#);
+	let mut input = revision(root, None, "android", 1);
+	fs::rename(root.join("platforms/android"), root.join("android"))?;
+	let script = GRADLE
+		.replace("__PACKAGE__", "example.app")
+		.replace("../../../.leptoskit/", "../../.leptoskit/")
+		.replace(
+			"buildTypes {",
+			"buildTypes {\n        debug {\n            applicationIdSuffix = \".kitdebug\"\n        }",
+		);
+	let mut check = |source: &str, name: &str| {
+		write(root, "android/app/build.gradle.kts", source);
+		let commit = object(root, None);
+		git(root, &["update-ref", "HEAD", &commit]);
+		input["candidate"]["commit"] = json!(commit);
+		capture(root, dir, &input, name, |_| {
+			assert_eq!(name, "valid", "reject before preparing a host")
+		})
+	};
+	check(&script, "valid")?;
+	for bad in [
+		script.replace("debug {", "release {"),
+		script.replace(".kitdebug", ".other"),
+		script.replace("debug {", "getByName(\"debug\") {"),
+		script.replace("release {", "release { applicationIdSuffix = \".other\""),
+		script.replace("release {", "release {\n initWith(debug)"),
+		script.replace(
+			"applicationId = ",
+			"applicationId = \"example.app\"\n applicationId = ",
+		),
+		script.replace("applicationId = ", "applicationId = suffix + "),
+		script.replace(
+			"applicationId = ",
+			"applicationId = \"other.app\"\n namespace = ",
+		),
+		script.replace("applicationId = ", "// applicationId = "),
+		format!("{script}\nandroid.defaultConfig.applicationId = \"other.app\""),
+		format!("/*\n{script}\n*/"),
+	] {
+		assert!(check(&bad, "bad").is_err());
+	}
+	assert!(!dir.join("bad").exists());
+	Ok(())
+}
+
+#[test]
 fn incomplete_stale_or_ambiguous_builds_leave_no_receipt() {
 	let repo = repo();
 	let root = &repo.path().canonicalize().unwrap();
@@ -491,6 +614,7 @@ fn incomplete_stale_or_ambiguous_builds_leave_no_receipt() {
 	assert!(capture(root, dir, &input, "bad", |_| rejected()).is_err());
 	fs::remove_file(root.join("dirty")).unwrap();
 	for file in [
+		"Info.plist",
 		"App.entitlements",
 		"registrant.rs",
 		"mobile/app.lkb",
