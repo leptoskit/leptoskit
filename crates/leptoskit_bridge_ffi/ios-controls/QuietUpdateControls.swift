@@ -10,7 +10,7 @@ private enum Store: Int32 {
     case launches, syncs, confirms, rejects, abandoned
     case holdSync, holdConfirm, failSync, failBuild
     case confirmed, staged, trial
-    case dirty, busy, snoozed, invalid, notices, holdNotice
+    case dirty, busy, snoozed, invalid, notices, holdNotice, opens
 
     var value: Int32 { fixtureQuiet(rawValue) }
 
@@ -23,11 +23,13 @@ private enum Store: Int32 {
 /// starts at the next cold launch, where a failed first frame rolls back; other
 /// configurations keep their behavior.
 extension UIKitControls {
-    private static let quietConfiguration = Data(#"{"enabled":true,"track":{"name":"production"}}"#.utf8)
+    private static let quietConfiguration = Data(IdentityControls.valid.utf8)
 
     func quietUpdateControls() async throws {
         fixtureReset(5)
         MobileQuietUpdates.endProcess()
+        try await rejectedIdentities()
+        fixtureReset(5)
         try await quietCheck()
         try await quietDismissedReopen()
         try await quietNextLaunch()
@@ -35,6 +37,27 @@ extension UIKitControls {
         try await quietFailedTrial()
         try await quietOtherConfigurations()
         MobileQuietUpdates.endProcess()
+    }
+
+    private func rejectedIdentities() async throws {
+        Store.staged.set(2)
+        for json in IdentityControls.rejected {
+            let controller = try quietMount(Data(json.utf8))
+            record(
+                await until { field(controller) != nil } && controller.quiet == nil && !hasToolbar(controller),
+                "an unverified binary runs the embedded guest without an update toolbar")
+            let plugin = MobileRolloutPlugin(updates: controller.rollout)
+            do {
+                _ = try await plugin.invoke(method: 1, bytes: [0, 1, 1])
+                record(false, "an unverified binary must not admit work or claim disabled updates")
+            } catch PluginError.unavailable {}
+            plugin.close()
+            try await controller.closeAndWait()
+        }
+        record(
+            Store.opens.value == 0 && Store.launches.value == 0 && Store.syncs.value == 0 && Store.staged.value == 2,
+            "identity failure never opens a store, activates a staged guest or requests an update")
+        Store.staged.set(0)
     }
 
     /// The first process: confirm, check in the background, announce, dismiss, re-enter.

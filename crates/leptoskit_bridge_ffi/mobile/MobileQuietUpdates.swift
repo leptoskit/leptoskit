@@ -9,9 +9,18 @@ public protocol RolloutUpdates {
     func snoozeRollout(until unixSeconds: UInt64) async throws
 }
 
+/// Keep a failed identity check distinct from an explicitly disabled host.
+struct UnavailableRollout: RolloutUpdates {
+    func observeRollout(_ work: RolloutWork, connectivity: RolloutConnectivity) async throws -> RolloutObservation {
+        throw PluginError.unavailable
+    }
+
+    func snoozeRollout(until unixSeconds: UInt64) async throws { throw PluginError.unavailable }
+}
+
 /// Quiet code push for one process. A store build opts in by shipping
-/// `codepush.json` with `enabled: true` and a `track` object; every other
-/// configuration keeps the scene's own update toolbar.
+/// `codepush.json` with `enabled: true` and a `track` matching the installed
+/// bundle. Legacy configurations keep the scene's own update toolbar.
 ///
 /// The first scene selects the release this process runs. Every scene made
 /// later in the same process, such as a reconnected scene or a second window,
@@ -30,15 +39,6 @@ final class MobileQuietUpdates: RolloutUpdates {
     }
 
     private static var process: MobileQuietUpdates?
-
-    /// Whether `codepush.json` asks for quiet updates: enabled, with a `track` object.
-    nonisolated static func isRequested(_ configuration: Data) -> Bool {
-        guard let object = try? JSONSerialization.jsonObject(with: configuration) as? [String: Any] else {
-            return false
-        }
-
-        return object["enabled"] as? Bool == true && object["track"] is [String: Any]
-    }
 
     /// The process's session, opening the release store the first time.
     static func shared(configuration: Data, embedded: Data) -> MobileQuietUpdates {

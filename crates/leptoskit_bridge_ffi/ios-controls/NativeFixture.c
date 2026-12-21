@@ -33,7 +33,7 @@ enum {
     quiet_launches, quiet_syncs, quiet_confirms, quiet_rejects, quiet_abandoned,
     quiet_hold_sync, quiet_hold_confirm, quiet_fail_sync, quiet_fail_build,
     quiet_confirmed, quiet_staged, quiet_trial,
-    quiet_dirty, quiet_busy, quiet_snoozed, quiet_invalid, quiet_notices, quiet_hold_notice, quiet_fields
+    quiet_dirty, quiet_busy, quiet_snoozed, quiet_invalid, quiet_notices, quiet_hold_notice, quiet_opens, quiet_fields
 };
 static _Atomic int quiet[quiet_fields];
 static uint32_t quiet_run;
@@ -271,6 +271,7 @@ lk_buffer lk_app_render_binary(lk_app *app) {
 lk_updates *lk_updates_open(const uint8_t *config, size_t config_len,
     const uint8_t *embedded, size_t embedded_len,
     const uint8_t *directory, size_t directory_len, lk_buffer *error) {
+    atomic_fetch_add(&quiet[quiet_opens], 1);
     return calloc(1, sizeof(lk_updates));
 }
 void lk_updates_destroy(lk_updates *updates) { free(updates); }
