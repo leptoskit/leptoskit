@@ -577,6 +577,7 @@ in
         test:docs
         deno test crates/leptoskit_rive/tests/lifecycle.mjs
         deno test crates/leptoskit_app/tests/landing.mjs
+        deno test --allow-read docs/site/tests/play_frame.mjs
       '';
       description = "Run all tests.";
       binary = "bash";
