@@ -274,13 +274,18 @@ impl<'a> Origin<'a> {
 
 			file.write_all(&serde_json::to_vec(&decision)?)?;
 			file.sync_all()?;
+			// Windows can reject the directory rename while a child file is open.
+			drop(file);
+
 			fs::rename(
 				staged_index.with_file_name(release_name(&next, candidate.build)),
 				dir.join("release"),
-			)?;
-			fs::rename(staged_index, dir.join(INDEX_FILE))?;
+			)
+			.context("move staged release into delivery journal")?;
+			fs::rename(staged_index, dir.join(INDEX_FILE))
+				.context("move signed index into delivery journal")?;
 			sync(dir)?;
-			fs::rename(dir, &claim)?;
+			fs::rename(dir, &claim).context("commit delivery journal directory")?;
 			sync(&self.journal)?;
 		}
 
@@ -316,7 +321,8 @@ impl<'a> Origin<'a> {
 
 		if existing.is_none() {
 			ensure!(!destination.try_exists()?, "conflicting release directory");
-			fs::rename(claim.join("release"), &destination)?;
+			fs::rename(claim.join("release"), &destination)
+				.context("publish immutable release directory")?;
 			sync(&self.channel)?;
 		}
 
@@ -326,7 +332,8 @@ impl<'a> Origin<'a> {
 			.context("missing staged release")?;
 		saved.verify(&record)?;
 		keys.verify(&record.manifest, record.signature.as_ref())?;
-		fs::rename(pending, self.channel.join(INDEX_FILE))?;
+		fs::rename(pending, self.channel.join(INDEX_FILE))
+			.context("publish signed channel index")?;
 		sync(&self.channel)?;
 		sync(&claim)?;
 		Ok(saved.bundle)
