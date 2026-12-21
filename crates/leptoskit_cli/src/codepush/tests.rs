@@ -307,6 +307,46 @@ fn release_platform_validation_matches_the_shell() {
 /// no scenario and does nothing.
 fn run_scenario(scenario: &str) {
 	match scenario {
+		"release-rollout" => {
+			use crate::cli::{Cli, Command};
+			use clap::Parser;
+			let run = |revision: &str, status: &str, key: &str| {
+				let cli = Cli::try_parse_from([
+					"lk",
+					"codepush",
+					"rollout",
+					"--platform",
+					"ios",
+					"--store",
+					"store",
+					"--signing-key",
+					key,
+					"--revision",
+					revision,
+					"--expires-unix",
+					"4000000000",
+					"--basis-points",
+					"10000",
+					"--status",
+					status,
+					"--minimum-bundle",
+					"1.0.0+1",
+					"--minimum-native",
+					"1.0.0+2",
+					"--deadline-unix",
+					"3900000000",
+				])
+				.unwrap();
+				let Command::Codepush { command } = cli.command else {
+					panic!("wrong command")
+				};
+				super::run(command)
+			};
+			assert!(run("1", "running", "other.key").is_err());
+			run("1", "running", "publisher.key").unwrap();
+			assert!(run("1", "paused", "publisher.key").is_err());
+			run("2", "paused", "publisher.key").unwrap();
+		}
 		"release-approve-attach" => {
 			// Packing the first release, then the second with its delta.
 			super::run(release_command()).unwrap();
@@ -365,6 +405,100 @@ fn run_scenario(scenario: &str) {
 		}
 
 		other => panic!("unknown codepush scenario {other}"),
+	}
+}
+
+#[test]
+fn rollout_targets_the_resolved_platform_and_uses_the_publisher_key() {
+	use leptoskit_codepush::rollout::{Requirement, RolloutState, Status, Track};
+	use leptoskit_codepush::{CodePushClient, FileTransport, TrustedKeys};
+	let root = tempfile::tempdir().unwrap();
+	let root = root.path();
+	let key = ReleaseSigningKey::from_seed(&[0x11; 32]);
+	std::fs::write(root.join("publisher.key"), key.to_hex()).unwrap();
+	std::fs::write(
+		root.join("other.key"),
+		ReleaseSigningKey::from_seed(&[9; 32]).to_hex(),
+	)
+	.unwrap();
+	std::fs::create_dir(root.join("ios")).unwrap();
+	std::fs::write(root.join("ios/Cargo.toml"), "").unwrap();
+	std::fs::write(root.join("leptoskit.toml"), format!(
+		"[app]\nname = \"Notes\"\nversion = \"1.0.0\"\nplatforms = [\"web\", \"ios\"]\n[codepush]\npublic_keys = [\"{}\"]\n", key.public_key().to_hex()
+	)).unwrap();
+	let store = ReleaseStore::open(root.join("store")).unwrap();
+	let channel = "production-ios";
+	store
+		.ingest_directory(
+			&key,
+			"Notes",
+			channel,
+			&Version::new(1, 0, 0),
+			1,
+			&bundle(root),
+			false,
+		)
+		.unwrap();
+	run_in_project("release-rollout", root);
+	let keys = TrustedKeys::new([key.public_key()]).unwrap();
+	let track = Track {
+		app: "Notes",
+		channel,
+		keys: &keys,
+	};
+	let mut client = CodePushClient::new(
+		FileTransport,
+		format!("file://{}", store.root().display()),
+		"Notes",
+		channel,
+		Version::new(1, 0, 0),
+		1,
+		Vec::new(),
+		keys.clone(),
+	);
+	let (offer, signed) = client.latest_with_rollout(1).unwrap().unwrap();
+	let policy = RolloutState::default()
+		.accept(track, &offer, &signed.unwrap(), 1)
+		.unwrap();
+	assert_eq!((policy.status, policy.revision), (Status::Paused, 2));
+	let Requirement::Security {
+		minimum_bundle,
+		minimum_native,
+		deadline_unix,
+	} = policy.requirement
+	else {
+		panic!("security policy")
+	};
+	assert_eq!(minimum_bundle.unwrap().build, 1);
+	assert_eq!(minimum_native.unwrap().build, 2);
+	assert_eq!(deadline_unix, 3_900_000_000);
+}
+
+#[test]
+fn rollout_requires_complete_security_parameters() {
+	use clap::Parser;
+	let base = [
+		"lk",
+		"codepush",
+		"rollout",
+		"--revision",
+		"1",
+		"--expires-unix",
+		"4000000000",
+		"--basis-points",
+		"500",
+		"--status",
+		"running",
+	];
+	assert!(crate::cli::Cli::try_parse_from(base).is_ok());
+	for extra in [
+		&["--minimum-bundle", "1.0.0+1"][..],
+		&["--deadline-unix", "100"],
+		&["--minimum-native", "1.0.0", "--deadline-unix", "100"],
+	] {
+		assert!(
+			crate::cli::Cli::try_parse_from(base.into_iter().chain(extra.iter().copied())).is_err()
+		);
 	}
 }
 

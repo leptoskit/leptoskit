@@ -18107,6 +18107,192 @@
         {
           "path": [
             "codepush",
+            "rollout"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Signs a rollout for the latest local release. Run `publish` to update a bucket",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Release store directory",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "releases"
+              }
+            },
+            {
+              "names": [
+                "--channel"
+              ],
+              "canonical_name": "--channel",
+              "hidden": false,
+              "global": false,
+              "summary": "Release channel, as passed to `release`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "production"
+              }
+            },
+            {
+              "names": [
+                "--platform"
+              ],
+              "canonical_name": "--platform",
+              "hidden": false,
+              "global": false,
+              "summary": "Resolve the channel for this application platform",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--signing-key"
+              ],
+              "canonical_name": "--signing-key",
+              "hidden": false,
+              "global": false,
+              "summary": "Publisher key file. Defaults to `LEPTOSKIT_CODEPUSH_SIGNING_KEY`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--revision"
+              ],
+              "canonical_name": "--revision",
+              "hidden": false,
+              "global": false,
+              "summary": "Positive, increasing revision across all releases on this channel",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--expires-unix"
+              ],
+              "canonical_name": "--expires-unix",
+              "hidden": false,
+              "global": false,
+              "summary": "First Unix second when this policy can no longer authorize an update",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--status"
+              ],
+              "canonical_name": "--status",
+              "hidden": false,
+              "global": false,
+              "summary": "Use running to start, resume or expand a rollout",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--basis-points"
+              ],
+              "canonical_name": "--basis-points",
+              "hidden": false,
+              "global": false,
+              "summary": "Cohort size from 0 to 10000 (100 basis points is 1%)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--minimum-bundle"
+              ],
+              "canonical_name": "--minimum-bundle",
+              "hidden": false,
+              "global": false,
+              "summary": "Minimum supported bundle on this channel",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--minimum-native"
+              ],
+              "canonical_name": "--minimum-native",
+              "hidden": false,
+              "global": false,
+              "summary": "Minimum supported native shell",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--deadline-unix"
+              ],
+              "canonical_name": "--deadline-unix",
+              "hidden": false,
+              "global": false,
+              "summary": "First Unix second to restrict new sensitive work below a minimum",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "codepush",
             "keygen"
           ],
           "hidden": false,

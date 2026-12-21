@@ -22,15 +22,15 @@
 use semver::Version;
 
 use crate::CodePushError;
-use crate::layout::ChannelIndex;
-use crate::layout::INDEX_FORMAT_VERSION;
 use crate::layout::ObjectKey;
 use crate::layout::ObjectKind;
+use crate::layout::RegistryIndex;
 use crate::layout::StaticObject;
 use crate::layout::release_name;
 use crate::manifest::BundleManifest;
 use crate::manifest::container_manifest;
 use crate::provenance::ReleaseApprovals;
+use crate::rollout::Track;
 use crate::signing::TrustedKeys;
 use crate::store::ReleaseRecord;
 use crate::store::ReleaseStore;
@@ -95,32 +95,90 @@ pub struct PublishReport {
 ///
 /// One publisher per channel at a time: the read-compare-write of each object
 /// is not atomic against another publisher writing the same bucket.
+/// For governed channels the local release signer is the trust anchor.
+/// Use [`publish_channel_with_keys`] during rotation or with configured pins.
 pub fn publish_channel(
 	store: &ReleaseStore,
 	app: &str,
 	channel: &str,
 	bucket: &mut impl Bucket,
 ) -> Result<PublishReport, CodePushError> {
+	publish(store, app, channel, bucket, None)
+}
+
+/// Publish with explicit publisher pins for both the local and remote
+/// rollout and release signatures, including during key rotation.
+pub fn publish_channel_with_keys(
+	store: &ReleaseStore,
+	track: Track<'_>,
+	bucket: &mut impl Bucket,
+) -> Result<PublishReport, CodePushError> {
+	publish(store, track.app, track.channel, bucket, Some(track.keys))
+}
+
+fn publish(
+	store: &ReleaseStore,
+	app: &str,
+	channel: &str,
+	bucket: &mut impl Bucket,
+	trusted: Option<&TrustedKeys>,
+) -> Result<PublishReport, CodePushError> {
+	let _lock = store.lock_channel(app, channel)?;
 	let records = store.list(app, channel)?;
 	let latest = records
 		.first()
 		.ok_or_else(|| CodePushError::NoReleases(format!("{app}/{channel}")))?;
 	let latest_name = release_name(&latest.manifest.version, latest.manifest.build);
 
-	if latest.signature.is_none() {
+	let Some(signature) = &latest.signature else {
 		return Err(CodePushError::Unsigned(format!(
 			"{app}/{channel}/{latest_name}"
 		)));
-	}
+	};
 
 	let index_key = ObjectKey::index(app, channel);
-	let remote = bucket
-		.get(&index_key)?
-		.map(|bytes| parse_index(&bytes))
+	let index = store
+		.registry_index(app, channel)?
+		.ok_or_else(|| CodePushError::NotFound(index_key.as_str().into()))?;
+
+	if index.release.manifest != latest.manifest || index.release.signature != latest.signature {
+		return Err(CodePushError::RegistryConflict(format!(
+			"{app}/{channel} latest release (sign its rollout before publishing)"
+		)));
+	}
+
+	let remote_bytes = bucket.get(&index_key)?;
+	let remote = remote_bytes
+		.as_deref()
+		.map(RegistryIndex::parse)
 		.transpose()?;
-	let remote_id = remote
-		.as_ref()
-		.map(|index| (&index.manifest.version, index.manifest.build));
+
+	if trusted.is_some()
+		|| index.rollout.is_some()
+		|| remote.as_ref().is_some_and(|index| index.rollout.is_some())
+	{
+		let local_keys;
+		let keys = if let Some(keys) = trusted {
+			keys
+		} else {
+			local_keys = TrustedKeys::from_hex([&signature.public_key])?;
+			&local_keys
+		};
+
+		if let Some(policy) = index.verify_change(Track { app, channel, keys }, remote.as_ref())? {
+			let now = std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.map_err(|error| CodePushError::Activation(error.to_string()))?;
+
+			policy.check_expiry(now.as_secs())?;
+		}
+	}
+	let remote_id = remote.as_ref().map(|index| {
+		(
+			&index.release.manifest.version,
+			index.release.manifest.build,
+		)
+	});
 
 	if let (Some(remote), Some(remote_id)) = (&remote, remote_id) {
 		let remote_name = release_name(remote_id.0, remote_id.1);
@@ -134,7 +192,7 @@ pub fn publish_channel(
 
 		let diverged = records.iter().any(|record| {
 			record.id() == remote_id
-				&& record.manifest.bundle_hash() != remote.manifest.bundle_hash()
+				&& record.manifest.bundle_hash() != remote.release.manifest.bundle_hash()
 		});
 
 		if diverged {
@@ -187,12 +245,17 @@ pub fn publish_channel(
 
 	publish_approvals(store, &records, bucket, &mut report)?;
 
-	let index = latest.channel_index();
-
 	if remote.as_ref() != Some(&index) {
+		// An upload can take minutes. Refuse to overwrite a pause or other
+		// publication observed in the meantime. The final GET/PUT still
+		// requires one publisher per channel.
+		if bucket.get(&index_key)? != remote_bytes {
+			return Err(CodePushError::RegistryConflict(index_key.as_str().into()));
+		}
+
 		bucket.put(&StaticObject {
 			key: index_key,
-			bytes: serde_json::to_vec_pretty(&index)?,
+			bytes: index.bytes()?,
 		})?;
 		report.written += 1;
 	}
@@ -301,30 +364,32 @@ pub fn pull_channel(
 	let Some(index_bytes) = bucket.get(&ObjectKey::index(app, channel))? else {
 		return Ok(PullReport::Empty);
 	};
-	let index = parse_index(&index_bytes)?;
+	let index = RegistryIndex::parse(&index_bytes)?;
+	let track = Track {
+		app,
+		channel,
+		keys: trusted,
+	};
+	let _lock = store.lock_channel(app, channel)?;
+	let previous = store.registry_index(app, channel)?;
 
-	if index.format_version != INDEX_FORMAT_VERSION {
-		return Err(CodePushError::UnsupportedFormatVersion(
-			index.format_version,
-		));
+	if index.rollout.is_some()
+		|| previous
+			.as_ref()
+			.is_some_and(|index| index.rollout.is_some())
+	{
+		// A fresh runner may need to renew an expired policy. It still has
+		// to authenticate that revision and cannot discard or rewind it.
+		index.verify_change(track, previous.as_ref())?;
+	} else {
+		index.verify(track)?;
 	}
-
-	let manifest = &index.manifest;
-
-	if manifest.app != app || manifest.channel != channel {
-		return Err(CodePushError::WrongTarget {
-			tracked: format!("{app}/{channel}"),
-			offered: format!("{}/{}", manifest.app, manifest.channel),
-		});
-	}
-
-	let signature = index.signature.as_ref().ok_or_else(|| {
-		CodePushError::Unsigned(format!(
-			"{app}/{channel}/{}",
-			release_name(&manifest.version, manifest.build)
-		))
-	})?;
-	trusted.verify(manifest, Some(signature))?;
+	let manifest = &index.release.manifest;
+	let signature = index
+		.release
+		.signature
+		.as_ref()
+		.expect("verified signature");
 
 	let (version, build) = (&manifest.version, manifest.build);
 	let release_key = ObjectKey::release(app, channel, version, build);
@@ -344,7 +409,7 @@ pub fn pull_channel(
 	}
 
 	// Importing checks every file against the manifest.
-	let imported = match store.import_release(&container, signature) {
+	let imported = match store.import_files(&container, signature) {
 		Ok(imported) => imported,
 		Err(CodePushError::ReleaseExists(release)) => {
 			return Err(CodePushError::RegistryConflict(release));
@@ -352,17 +417,17 @@ pub fn pull_channel(
 		Err(error) => return Err(error),
 	};
 
+	if index.rollout.is_some() {
+		if previous.as_ref() != Some(&index) {
+			store.write_index(app, channel, &index)?;
+		}
+	} else {
+		store.refresh_index(app, channel)?;
+	}
+
 	Ok(PullReport::Pulled {
 		version: version.clone(),
 		build,
 		imported,
 	})
-}
-
-fn parse_index(bytes: &[u8]) -> Result<ChannelIndex, CodePushError> {
-	if bytes.len() as u64 > ObjectKind::Index.max_bytes() {
-		return Err(CodePushError::Malformed("index exceeds 2 MiB".to_owned()));
-	}
-
-	Ok(serde_json::from_slice(bytes)?)
 }

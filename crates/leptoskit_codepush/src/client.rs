@@ -25,6 +25,7 @@
 //! — `URLSession` on iOS, `OkHttp` on Android, `reqwest` on desktop — and
 //! everything else (the protocol, the verification, the staging) is shared.
 
+use std::io::Read;
 use std::path::Path;
 
 use semver::Version;
@@ -37,6 +38,7 @@ use crate::layout::ChannelIndex;
 use crate::layout::INDEX_FORMAT_VERSION;
 use crate::layout::ObjectKey;
 use crate::layout::ObjectKind;
+use crate::layout::RegistryIndex;
 use crate::layout::encode_component;
 use crate::manifest::BundleManifest;
 use crate::manifest::hash_bytes;
@@ -44,6 +46,8 @@ use crate::manifest::read_container;
 use crate::provenance::ProvenancePolicy;
 use crate::provenance::ReleaseApprovals;
 use crate::provenance::VerifiedSource;
+use crate::rollout::SignedRollout;
+use crate::rollout::Track;
 use crate::signing::ReleaseSignature;
 use crate::signing::TrustedKeys;
 use crate::store::ReleaseStore;
@@ -132,14 +136,29 @@ pub struct FileTransport;
 
 impl Transport for FileTransport {
 	fn fetch(&mut self, url: &str) -> Result<Vec<u8>, CodePushError> {
+		self.fetch_within(url, u64::MAX)
+	}
+
+	fn fetch_within(&mut self, url: &str, max_bytes: u64) -> Result<Vec<u8>, CodePushError> {
 		let path = decode_path(url.strip_prefix("file://").unwrap_or(url))?;
-		std::fs::read(&path).map_err(|error| {
+		let file = std::fs::File::open(&path).map_err(|error| {
 			if error.kind() == std::io::ErrorKind::NotFound {
 				CodePushError::NotFound(path)
 			} else {
 				CodePushError::Transport(format!("could not read {path}: {error}"))
 			}
-		})
+		})?;
+		let mut bytes = Vec::new();
+		file.take(max_bytes.saturating_add(1))
+			.read_to_end(&mut bytes)?;
+
+		if bytes.len() as u64 > max_bytes {
+			return Err(CodePushError::Malformed(format!(
+				"{url} exceeds {max_bytes} bytes"
+			)));
+		}
+
+		Ok(bytes)
 	}
 }
 
@@ -306,6 +325,54 @@ impl<T: Transport> CodePushClient<T> {
 	/// container's hash; whether the registry has it is only known by asking,
 	/// and [`Self::sync`] falls back to the full container when it does not.
 	pub fn check(&mut self) -> Result<UpdatePlan, CodePushError> {
+		let Some(index) = self.fetch_index()? else {
+			return Ok(UpdatePlan::UpToDate);
+		};
+
+		if index.rollout.is_some() {
+			return Err(CodePushError::Activation(
+				"this channel requires a rollout-aware host".into(),
+			));
+		}
+
+		self.verify_release(&index.release.manifest, index.release.signature.as_ref())?;
+
+		if !self.is_newer(&index.release.manifest) {
+			return Ok(UpdatePlan::UpToDate);
+		}
+
+		Ok(UpdatePlan::Available(Box::new(self.offer(index.release))))
+	}
+
+	/// Fetches one bounded index, even when the release is current or older.
+	/// Returns `None` only on a missing index. Verifies the signed manifest
+	/// and any signed rollout, including its binding and expiry at Unix second
+	/// `now`. No container, delta or approvals are fetched.
+	///
+	/// This is not installation authorization. Strict hosts must require a
+	/// control, check it against persisted [rollout state](crate::rollout::RolloutState)
+	/// and enforce their release floor before downloading.
+	pub fn latest_with_rollout(
+		&mut self,
+		now: u64,
+	) -> Result<Option<(UpdateOffer, Option<SignedRollout>)>, CodePushError> {
+		let Some(index) = self.fetch_index()? else {
+			return Ok(None);
+		};
+		let track = Track {
+			app: &self.app,
+			channel: &self.channel,
+			keys: &self.trusted_keys,
+		};
+
+		if let Some(policy) = index.verify(track)? {
+			policy.check_expiry(now)?;
+		}
+
+		Ok(Some((self.offer(index.release), index.rollout)))
+	}
+
+	fn fetch_index(&mut self) -> Result<Option<RegistryIndex>, CodePushError> {
 		let index_url = self.url(&ObjectKey::index(&self.app, &self.channel));
 
 		// The index has a tighter bound than releases, and it is read on
@@ -316,45 +383,27 @@ impl<T: Transport> CodePushClient<T> {
 		{
 			Ok(body) => body,
 
-			Err(CodePushError::NotFound(_)) => return Ok(UpdatePlan::UpToDate),
+			Err(CodePushError::NotFound(_)) => return Ok(None),
 			Err(error) => return Err(error),
 		};
 
-		// A custom transport may not apply the bound itself.
-		if body.len() as u64 > ObjectKind::Index.max_bytes() {
-			return Err(CodePushError::Malformed(format!(
-				"channel index exceeds {} bytes",
-				ObjectKind::Index.max_bytes()
-			)));
-		}
+		RegistryIndex::parse(&body).map(Some)
+	}
 
-		let index: ChannelIndex = serde_json::from_slice(&body)?;
-
-		if index.format_version != INDEX_FORMAT_VERSION {
-			return Err(CodePushError::UnsupportedFormatVersion(
-				index.format_version,
-			));
-		}
-
-		self.verify_release(&index.manifest, index.signature.as_ref())?;
-
-		if !self.is_newer(&index.manifest) {
-			return Ok(UpdatePlan::UpToDate);
-		}
-
+	fn offer(&self, index: ChannelIndex) -> UpdateOffer {
 		let manifest = index.manifest;
 		let (app, channel) = (manifest.app.as_str(), manifest.channel.as_str());
 		let (version, build) = (&manifest.version, manifest.build);
 		let release = ObjectKey::release(app, channel, version, build);
 		// Without a running container there is nothing to patch, so there is
 		// no point asking for a delta.
-		let delta = (!self.current_container.is_empty())
+		let delta = (self.is_newer(&manifest) && !self.current_container.is_empty())
 			.then(|| hash_bytes(&self.current_container))
 			.and_then(|base_hash| {
 				let key = ObjectKey::delta(app, channel, version, build, &base_hash)?;
 				Some((key, base_hash))
 			});
-		Ok(UpdatePlan::Available(Box::new(UpdateOffer {
+		UpdateOffer {
 			download_url: format!("/{}", release.url_path()),
 			delta_url: delta
 				.as_ref()
@@ -362,7 +411,7 @@ impl<T: Transport> CodePushClient<T> {
 			delta_base_hash: delta.map(|(_, base_hash)| base_hash),
 			manifest,
 			signature: index.signature,
-		})))
+		}
 	}
 
 	/// Checks that an offer may be installed: signed by a trusted key, for
@@ -652,6 +701,14 @@ impl ReleaseStore {
 		let Some(index) = self.index(app, channel)? else {
 			return Ok(UpdatePlan::UpToDate);
 		};
+
+		if index.format_version != INDEX_FORMAT_VERSION {
+			return Err(CodePushError::Activation(
+				"this channel requires a rollout-aware host".into(),
+			)
+			.into());
+		}
+
 		let latest = index.manifest;
 		let newer = latest.version > *current
 			|| (latest.version == *current && latest.build > current_build);

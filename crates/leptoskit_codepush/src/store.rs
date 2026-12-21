@@ -19,7 +19,10 @@ use crate::layout::ChannelIndex;
 use crate::layout::DELTAS_DIR;
 use crate::layout::INDEX_FORMAT_VERSION;
 use crate::layout::ObjectKey;
+use crate::layout::ObjectKind;
 use crate::layout::RELEASE_FILE;
+use crate::layout::ROLLOUT_INDEX_VERSION;
+use crate::layout::RegistryIndex;
 use crate::layout::SIGNATURE_FILE;
 use crate::layout::StaticObject;
 use crate::layout::channel_path;
@@ -35,6 +38,8 @@ use crate::manifest::pack_directory;
 use crate::manifest::read_container;
 use crate::provenance::ReleaseApprovals;
 use crate::provenance::SignedApproval;
+use crate::rollout::Rollout;
+use crate::rollout::Track;
 use crate::signing::ReleaseSignature;
 use crate::signing::ReleaseSigningKey;
 
@@ -147,7 +152,8 @@ impl ReleaseStore {
 	/// `index.json` at the newest release. The delta is kept only when it is
 	/// at most three quarters of the container's size. Fails with
 	/// [`CodePushError::ReleaseExists`] when the version and build are already
-	/// released on the channel.
+	/// released on the channel. Once a channel has a rollout, its index
+	/// stays on the previous release until [`Self::set_rollout`] signs the new one.
 	#[expect(
 		clippy::too_many_arguments,
 		reason = "each argument is an independent part of the release identity"
@@ -212,6 +218,8 @@ impl ReleaseStore {
 			files.push((path.as_str(), bytes.as_slice()));
 		}
 
+		let _lock = self.lock_channel(app, channel)?;
+
 		if !publish_release_dir(&release_dir, &files)? {
 			return Err(release_exists());
 		}
@@ -248,6 +256,21 @@ impl ReleaseStore {
 		container: &[u8],
 		signature: &ReleaseSignature,
 	) -> Result<bool, CodePushError> {
+		let (manifest, _) = bounded_container_manifest(container)?;
+		let (app, channel) = (manifest.app.as_str(), manifest.channel.as_str());
+		let _lock = self.lock_channel(app, channel)?;
+		let imported = self.import_files(container, signature)?;
+		self.refresh_index(app, channel)?;
+		Ok(imported)
+	}
+
+	/// Install immutable files first. The caller holds the channel lock and
+	/// commits the entire index, including any rollout, in a single rename.
+	pub(crate) fn import_files(
+		&self,
+		container: &[u8],
+		signature: &ReleaseSignature,
+	) -> Result<bool, CodePushError> {
 		let manifest = read_container(container)?.manifest;
 		let (app, channel) = (manifest.app.as_str(), manifest.channel.as_str());
 		let (version, build) = (&manifest.version, manifest.build);
@@ -280,45 +303,132 @@ impl ReleaseStore {
 			// importing it again.
 			let signature_path = release_dir.join(SIGNATURE_FILE);
 
-			if !signature_path.try_exists()? {
-				write_atomically(&signature_path, &signature_json)?;
+			match read_optional_json::<ReleaseSignature>(&signature_path)? {
+				Some(existing) if existing != *signature => {
+					return Err(CodePushError::RegistryConflict(format!(
+						"{app}/{channel}/{version}+{build}"
+					)));
+				}
+
+				Some(_) => {}
+				None => write_atomically(&signature_path, &signature_json)?,
 			}
 		}
 
-		self.refresh_index(app, channel)?;
 		Ok(imported)
 	}
 
-	/// Points the channel's `index.json` at its newest release.
-	///
-	/// Concurrent ingests can each write the index from a listing taken
-	/// before another's release — or its signature — appeared, so after
-	/// writing, the index is computed again and rewritten until the two agree.
-	/// Every ingest writes its container and signature before calling this, so
-	/// whichever writes last leaves the index naming the true newest release,
-	/// signed.
-	fn refresh_index(&self, app: &str, channel: &str) -> Result<(), CodePushError> {
-		let path = self.path_of(&ObjectKey::index(app, channel));
-		let mut written: Option<ChannelIndex> = None;
-
-		loop {
-			let Some(latest) = self.latest(app, channel)? else {
-				return Ok(());
-			};
-			let index = latest.channel_index();
-
-			if written.as_ref() == Some(&index) {
-				return Ok(());
-			}
-
-			write_atomically(&path, &serde_json::to_vec_pretty(&index)?)?;
-			written = Some(index);
-		}
+	// The index itself is replaced atomically, so lock a stable sibling.
+	pub(crate) fn lock_channel(&self, app: &str, channel: &str) -> Result<fs::File, CodePushError> {
+		let dir = self.root.join(channel_path(app, channel));
+		fs::create_dir_all(&dir)?;
+		let file = fs::OpenOptions::new()
+			.create(true)
+			.truncate(false)
+			.read(true)
+			.write(true)
+			.open(dir.join("index.lock"))?;
+		file.lock()?;
+		Ok(file)
 	}
 
-	/// The channel's `index.json`, when the channel has a release.
+	/// Called under the channel lock. A new immutable release must never
+	/// advance a governed index without a new policy bound to its hash.
+	pub(crate) fn refresh_index(&self, app: &str, channel: &str) -> Result<(), CodePushError> {
+		if self
+			.registry_index(app, channel)?
+			.is_some_and(|index| index.rollout.is_some())
+		{
+			return Ok(());
+		}
+
+		if let Some(latest) = self.latest(app, channel)? {
+			self.write_index(
+				app,
+				channel,
+				&RegistryIndex {
+					release: latest.channel_index(),
+					rollout: None,
+				},
+			)?;
+		}
+
+		Ok(())
+	}
+
+	pub(crate) fn write_index(
+		&self,
+		app: &str,
+		channel: &str,
+		index: &RegistryIndex,
+	) -> Result<(), CodePushError> {
+		write_atomically(
+			&self.path_of(&ObjectKey::index(app, channel)),
+			&index.bytes()?,
+		)?;
+		Ok(())
+	}
+
+	pub(crate) fn registry_index(
+		&self,
+		app: &str,
+		channel: &str,
+	) -> Result<Option<RegistryIndex>, CodePushError> {
+		let file = match fs::File::open(self.path_of(&ObjectKey::index(app, channel))) {
+			Ok(file) => file,
+
+			Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+			Err(error) => return Err(error.into()),
+		};
+
+		let mut bytes = Vec::new();
+		file.take(ObjectKind::Index.max_bytes() + 1)
+			.read_to_end(&mut bytes)?;
+		RegistryIndex::parse(&bytes).map(Some)
+	}
+
+	/// Sign a rollout for the newest stored release, then atomically publish
+	/// both in the local index. Use a higher revision across release changes.
+	/// Exact retries are harmless. Keep older publisher keys pinned in
+	/// `track` until the last policy signed by them has been superseded.
+	pub fn set_rollout(
+		&self,
+		track: Track<'_>,
+		signer: &ReleaseSigningKey,
+		policy: Rollout,
+		now: u64,
+	) -> Result<BundleManifest, CodePushError> {
+		let Track { app, channel, keys } = track;
+		let _lock = self.lock_channel(app, channel)?;
+		let previous = self.registry_index(app, channel)?;
+		let latest = self
+			.latest(app, channel)?
+			.ok_or_else(|| CodePushError::NoReleases(format!("{app}/{channel}")))?;
+		let mut release = latest.channel_index();
+		release.format_version = ROLLOUT_INDEX_VERSION;
+		policy.check_expiry(now)?;
+
+		if !keys.contains(&signer.public_key()) {
+			return Err(CodePushError::UntrustedKey(signer.public_key().to_hex()));
+		}
+
+		let rollout = Some(policy.sign(&release.manifest, signer)?);
+		let index = RegistryIndex { release, rollout };
+		index.verify_change(track, previous.as_ref())?;
+
+		if previous.as_ref() != Some(&index) {
+			self.write_index(app, channel, &index)?;
+		}
+
+		Ok(index.release.manifest)
+	}
+
+	/// The release portion of the channel's `index.json`. For governed
+	/// indexes use [`crate::CodePushClient::latest_with_rollout`] to check policy.
 	pub fn index(&self, app: &str, channel: &str) -> Result<Option<ChannelIndex>, StoreError> {
-		read_optional_json(&self.path_of(&ObjectKey::index(app, channel)))
+		Ok(self
+			.registry_index(app, channel)?
+			.map(|index| index.release))
 	}
 
 	/// The delta into the release `version`+`build` from the container that

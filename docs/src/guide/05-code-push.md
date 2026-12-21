@@ -91,6 +91,24 @@ Every release is signed. Without `--signing-key`, the key is read from the `LEPT
 
 The release is versioned as `app.version+<build>`. The build number goes up by one for each release of the same version. Releasing a version older than the channel's latest is an error, and so is releasing a version and build that already exist. A published release never changes.
 
+### `leptoskit codepush rollout`
+
+To try an iOS release with 5% of installations, start on a separate channel whose hosts require signed rollouts. Run this after `release` and before the first `publish`. Keep the store private until the first rollout is signed.
+
+```bash
+lk codepush rollout --platform ios --channel pilot --revision 1 \
+  --status running --basis-points 500 --expires-unix "$EXPIRY"
+lk codepush publish --platform ios --channel pilot --endpoint "$S3_ENDPOINT" --bucket my-app-updates
+```
+
+Set `EXPIRY` to a future Unix timestamp in seconds. The command uses the same `--store`, `--platform`, `--channel` and signing key as `release`. It signs the exact app, resolved channel and latest local bundle. Only `index.json` changes. Repeat both commands with a higher revision to pause (`paused`), resume (`running`), expand (up to 10000 basis points) or discard a staged candidate (`withdrawn`). A withdrawal cannot recall a confirmed release. Offline devices can keep using their last verified policy until expiry.
+
+Each revision replaces the whole policy. For a security update, include `--minimum-bundle 1.2.0+4`, `--minimum-native 1.0.0+2` or both, plus `--deadline-unix` with an absolute time before expiry. Only admitted installations below a minimum are affected. Keep the same deadline on renewal to preserve the grace period.
+
+After the first rollout, `release` leaves the previous index in place until you sign a higher revision for the new build. A fresh publisher should `pull` first, even for a policy-only change. It can authenticate an expired revision for renewal. Keep previous public keys configured during rotation. Run one publisher per channel at a time.
+
+Governed channels use index format 2. Legacy update checks refuse these indexes. In a Rust host, call `CodePushClient::latest_with_rollout(now)` even on the current release. Require a signed control and check and persist it with `RolloutState` before downloading or activating. A registry can withhold a control or replay an older index, so never fall back to an unrestricted check on this channel.
+
 ### `leptoskit codepush publish`
 
 | Flag                    | Default      | Meaning                                                 |
@@ -118,9 +136,9 @@ Credentials come only from the environment: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACC
 
 Copies the channel's newest release from the bucket into the store. It takes the same flags and credentials as `publish`.
 
-Before anything is written, the release has to be signed by a key in `codepush.public_keys`, its container has to carry exactly the signed manifest, which is checked before anything in it is decompressed, and every file has to match its hash in that manifest. So a tampered bucket can't plant a release for your next build to number from or patch against. Only the newest release is pulled. That's all `release` needs: the build to count up from, and the container devices run, which the next delta is computed against. Pulling when the store already has the release changes nothing, and an empty bucket leaves the store empty.
+Before importing the release, `pull` checks its signature against `codepush.public_keys`, compares the container's manifest with the signed one before decompression, then verifies every file hash. It copies only the newest release and its rollout, if any. Pulling the same release can still refresh its policy. An empty bucket leaves the store unchanged.
 
-A stateless CI job is then three commands:
+A stateless CI job without a rollout uses three commands.
 
 ```bash
 leptoskit codepush pull --platform ios --endpoint "$S3_ENDPOINT" --bucket my-app-updates --region us-west-004
