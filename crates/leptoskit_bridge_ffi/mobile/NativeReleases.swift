@@ -2,6 +2,44 @@ import CLeptosKitBridge
 import Foundation
 import LeptosKitBridge
 
+/// Decide before opening a store or reusing another scene's session. A rejected
+/// track runs the embedded guest but must never grant the legacy rollout bypass.
+enum MobileUpdateMode {
+    case disabled, legacy, quiet, blocked
+
+    static func resolve(
+        _ configuration: Data, development: Bool,
+        package: String? = Bundle.main.bundleIdentifier, info: [String: Any]? = Bundle.main.infoDictionary
+    ) -> Self {
+        guard let settings = try? JSONSerialization.jsonObject(with: configuration) as? [String: Any],
+              let enabled = settings["enabled"] as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID()
+        else { return .blocked }
+        guard enabled.boolValue else { return .disabled }
+        guard let track = settings["track"] as? [String: Any] else {
+            // Older hosts also accepted a channel name in place of a track object.
+            let value = settings["track"]
+            guard value == nil || value is NSNull || value is String,
+                  (settings["channel"] as? String)?.hasPrefix("native-v1-") != true
+            else { return .blocked }
+
+            return development ? .disabled : .legacy
+        }
+
+        let runtime = settings["runtime"] as? [String: Any]
+        let host = runtime?["host"] as? [String: Any]
+        guard host?["platform"] as? String == "ios",
+              let package, !package.isEmpty, track["package_id"] as? String == package,
+              let version = info?["CFBundleShortVersionString"] as? String, !version.isEmpty,
+              track["native_version"] as? String == version,
+              let build = track["native_build"] as? NSNumber, CFGetTypeID(build) == CFNumberGetTypeID(),
+              !CFNumberIsFloatType(build), let number = UInt64(build.stringValue), number > 0,
+              info?["CFBundleVersion"] as? String == String(number)
+        else { return .blocked }
+
+        return .quiet
+    }
+}
+
 /// Only report store availability after confirming a suitable build for this installation.
 public enum RolloutConnectivity: String, Sendable {
     case offline, online
