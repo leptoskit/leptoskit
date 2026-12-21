@@ -219,24 +219,62 @@ fn runtimes(
 			&& update.verify_guest(&runtime)? == ContractCompatibility::Verified,
 		"unverified or mismatched release runtime"
 	);
-	let manifest = read_container(&read("mobile/app.lkb")?)?.manifest;
-	let wasm = read("bundle/app.wasm")?;
+	let wasm = verified_guest_wasm(dir, update, &config.app.version, &guest)?;
+	Ok((guest, wasm))
+}
+
+fn verified_guest_wasm(
+	dir: &Path,
+	update: &UpdateConfiguration,
+	version: &semver::Version,
+	guest: &[u8],
+) -> Result<Vec<u8>> {
+	let manifest = read_container(&fs::read(dir.join("mobile/app.lkb"))?)?.manifest;
+	let wasm = fs::read(dir.join("bundle/app.wasm"))?;
 	ensure!(
 		manifest.app == update.app
 			&& manifest.channel == update.channel
-			&& manifest.version == config.app.version
+			&& manifest.version == *version
 			&& manifest.build == 0
 			&& manifest.entry == "app.wasm"
 			&& manifest
 				.file("runtime.json")
-				.is_some_and(|f| f.hash == hash_bytes(&guest))
+				.is_some_and(|f| f.hash == hash_bytes(guest))
 			&& manifest.files.len() == 2
 			&& manifest
 				.file("app.wasm")
 				.is_some_and(|f| f.size > 0 && f.hash == hash_bytes(&wasm)),
 		"embedded guest differs from the release build"
 	);
-	Ok((guest, wasm))
+	Ok(wasm)
+}
+
+// Reject syntax that could hide a block boundary or copy debug settings.
+fn obscures_android_identity(line: &str) -> bool {
+	const UNSUPPORTED: &[&str] = &[
+		"/*",
+		"*/",
+		"//",
+		"\"\"\"",
+		"`",
+		"\\",
+		"'",
+		"initWith",
+		"productFlavors",
+		"androidComponents",
+	];
+
+	if UNSUPPORTED.iter().any(|token| line.contains(token))
+		|| !line.matches('"').count().is_multiple_of(2)
+	{
+		return true;
+	}
+
+	// The block tracker below must never count braces inside string literals.
+	line.split('"')
+		.skip(1)
+		.step_by(2)
+		.any(|literal| literal.contains(['{', '}']))
 }
 
 // Recognize the scaffold's line-oriented Kotlin DSL only. In particular,
@@ -251,31 +289,12 @@ fn android_identity(gradle: &str, app_id: &str) -> bool {
 		.map(str::trim)
 		.filter(|line| !line.is_empty() && !line.starts_with("//"))
 		.peekable();
+
 	while let Some(line) = lines.next() {
-		// Reject syntax that could hide a block boundary or copy debug settings.
-		if [
-			"/*",
-			"*/",
-			"//",
-			"\"\"\"",
-			"`",
-			"\\",
-			"'",
-			"initWith",
-			"productFlavors",
-			"androidComponents",
-		]
-		.iter()
-		.any(|token| line.contains(token))
-			|| !line.matches('"').count().is_multiple_of(2)
-			|| line
-				.split('"')
-				.skip(1)
-				.step_by(2)
-				.any(|s| s.contains(['{', '}']))
-		{
+		if obscures_android_identity(line) {
 			return false;
 		}
+
 		if line == "debug {" && blocks == ["android {", "buildTypes {"] {
 			if debug_suffix
 				|| lines.next() != Some("applicationIdSuffix = \".kitdebug\"")
@@ -283,9 +302,11 @@ fn android_identity(gradle: &str, app_id: &str) -> bool {
 			{
 				return false;
 			}
+
 			debug_suffix = true;
 			continue;
 		}
+
 		if line.to_ascii_lowercase().contains("applicationid") {
 			if found
 				|| line != expected
@@ -294,8 +315,10 @@ fn android_identity(gradle: &str, app_id: &str) -> bool {
 			{
 				return false;
 			}
+
 			found = true;
 		}
+
 		match line.matches(['{', '}']).collect::<String>().as_str() {
 			"{" if line.ends_with('{') => blocks.push(line),
 			"}" if line.starts_with('}') && blocks.pop().is_some() => {}
@@ -303,7 +326,39 @@ fn android_identity(gradle: &str, app_id: &str) -> bool {
 			_ => return false,
 		}
 	}
+
 	found && blocks.is_empty()
+}
+
+// A platform-specific key can override the unqualified value. Inspect all
+// remaining key names without retaining unrelated settings or their values.
+fn has_identity_override<'de, D: serde::Deserializer<'de>>(de: D) -> Result<bool, D::Error> {
+	struct Overrides;
+
+	impl<'de> serde::de::Visitor<'de> for Overrides {
+		type Value = bool;
+
+		fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+			formatter.write_str("additional Info.plist entries")
+		}
+
+		fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<bool, M::Error> {
+			const KEYS: &[&str] = &[
+				"CFBundleIdentifier",
+				"CFBundleShortVersionString",
+				"CFBundleVersion",
+			];
+			let mut found = false;
+
+			while let Some((key, _)) = map.next_entry::<String, serde::de::IgnoredAny>()? {
+				found |= KEYS.iter().any(|base| key.starts_with(base));
+			}
+
+			Ok(found)
+		}
+	}
+
+	de.deserialize_map(Overrides)
 }
 
 fn ios_identity(bytes: &[u8], app_id: &str) -> Result<()> {
@@ -317,8 +372,8 @@ fn ios_identity(bytes: &[u8], app_id: &str) -> Result<()> {
 		version: String,
 		#[serde(rename = "CFBundleVersion")]
 		build: String,
-		#[serde(flatten)]
-		other: BTreeMap<String, serde::de::IgnoredAny>,
+		#[serde(flatten, deserialize_with = "has_identity_override")]
+		has_override: bool,
 	}
 	let info: Identity =
 		plist::from_reader_xml(bytes).context("invalid generated iOS Info.plist")?;
@@ -326,16 +381,49 @@ fn ios_identity(bytes: &[u8], app_id: &str) -> Result<()> {
 		(info.id == app_id || info.id == "$(PRODUCT_BUNDLE_IDENTIFIER)")
 			&& info.version == "$(MARKETING_VERSION)"
 			&& info.build == "$(CURRENT_PROJECT_VERSION)"
-			&& !info.other.keys().any(|key| [
-				"CFBundleIdentifier",
-				"CFBundleShortVersionString",
-				"CFBundleVersion"
-			]
-			.iter()
-			.any(|base| key.starts_with(base))),
+			&& !info.has_override,
 		"unexpected or ambiguous generated iOS Info.plist identity or version"
 	);
 	Ok(())
+}
+
+fn ios_project_digest(dir: &Path, bytes: &[u8], request: &Request) -> Result<String> {
+	let project = std::str::from_utf8(bytes)?;
+	let version = &request.candidate.version;
+	let setting = format!("MARKETING_VERSION = {version}; CURRENT_PROJECT_VERSION = 1;");
+	let app = format!("PRODUCT_BUNDLE_IDENTIFIER = {};", request.app_id);
+	let tests = format!(
+		"PRODUCT_NAME = AppUITests; PRODUCT_BUNDLE_IDENTIFIER = \"{}.uitests\";",
+		request.app_id
+	);
+
+	// The generator writes one line per build configuration. Both app
+	// configurations must pair this identity with the version settings.
+	ensure!(
+		project
+			.lines()
+			.filter(|line| line.contains(&setting) && line.contains(&app))
+			.count() == 2
+			&& project.matches("MARKETING_VERSION").count() == 2
+			&& project.matches("CURRENT_PROJECT_VERSION").count() == 2
+			&& project.matches("PRODUCT_BUNDLE_IDENTIFIER").count()
+				== 2 + project.matches(&tests).count(),
+		"unexpected generated iOS identity or version"
+	);
+	ensure!(
+		!project.contains("CODE_SIGN_ENTITLEMENTS")
+			|| dir
+				.join("App.entitlements")
+				.symlink_metadata()
+				.is_ok_and(|m| m.is_file() && m.len() > 0),
+		"missing generated entitlements"
+	);
+
+	let normalized = project.replace(
+		&setting,
+		"MARKETING_VERSION = <app.version>; CURRENT_PROJECT_VERSION = 1;",
+	);
+	Ok(hash_bytes(normalized.as_bytes()))
 }
 
 // Include newly generated files by default, including conditional entitlements,
@@ -383,58 +471,9 @@ fn native_inputs(dir: &Path, request: &Request) -> Result<BTreeMap<String, Strin
 			_ => {}
 		}
 
-		let mut bytes = fs::read(entry.path())?;
-		let version = &request.candidate.version;
-
-		if path == "version.properties" && request.platform == "android" {
-			ensure!(
-				bytes
-					== format!(
-						"# Generated by leptoskit from app.version.\nversionName={version}\nversionCode=1\n"
-					)
-					.as_bytes(),
-				"unexpected generated Android version"
-			);
-			bytes = b"# Generated by leptoskit from app.version.\nversionName=<app.version>\nversionCode=1\n".to_vec();
-		} else if path == "Info.plist" && request.platform == "ios" {
-			ios_identity(&bytes, &request.app_id)?;
-		} else if path == "Host.xcodeproj/project.pbxproj" && request.platform == "ios" {
-			let project = std::str::from_utf8(&bytes)?;
-			let setting = format!("MARKETING_VERSION = {version}; CURRENT_PROJECT_VERSION = 1;");
-			let app = format!("PRODUCT_BUNDLE_IDENTIFIER = {};", request.app_id);
-			let tests = format!(
-				"PRODUCT_NAME = AppUITests; PRODUCT_BUNDLE_IDENTIFIER = \"{}.uitests\";",
-				request.app_id
-			);
-			// The generator writes one line per build configuration. Both app
-			// configurations must pair this identity with the version settings.
-			ensure!(
-				project
-					.lines()
-					.filter(|line| line.contains(&setting) && line.contains(&app))
-					.count() == 2 && project.matches("MARKETING_VERSION").count() == 2
-					&& project.matches("CURRENT_PROJECT_VERSION").count() == 2
-					&& project.matches("PRODUCT_BUNDLE_IDENTIFIER").count()
-						== 2 + project.matches(&tests).count(),
-				"unexpected generated iOS identity or version"
-			);
-			ensure!(
-				!project.contains("CODE_SIGN_ENTITLEMENTS")
-					|| dir
-						.join("App.entitlements")
-						.symlink_metadata()
-						.is_ok_and(|m| m.is_file() && m.len() > 0),
-				"missing generated entitlements"
-			);
-			bytes = project
-				.replace(
-					&setting,
-					"MARKETING_VERSION = <app.version>; CURRENT_PROJECT_VERSION = 1;",
-				)
-				.into_bytes();
-		}
-
-		inputs.insert(path, hash_bytes(&bytes));
+		let bytes = fs::read(entry.path())?;
+		let digest = native_input_digest(dir, request, &path, &bytes)?;
+		inputs.insert(path, digest);
 	}
 	validate_inputs(&inputs, &request.platform)?;
 	ensure!(
@@ -442,6 +481,31 @@ fn native_inputs(dir: &Path, request: &Request) -> Result<BTreeMap<String, Strin
 		"missing host archive"
 	);
 	Ok(inputs)
+}
+
+// Normalize only the version fields that the generator rewrites on each build.
+// An identity change must still change the native inventory.
+fn native_input_digest(dir: &Path, request: &Request, path: &str, bytes: &[u8]) -> Result<String> {
+	match (request.platform.as_str(), path) {
+		("android", "version.properties") => {
+			let properties = |version: &str| {
+				format!(
+					"# Generated by leptoskit from app.version.\nversionName={version}\nversionCode=1\n"
+				)
+			};
+			ensure!(
+				bytes == properties(&request.candidate.version).as_bytes(),
+				"unexpected generated Android version"
+			);
+			Ok(hash_bytes(properties("<app.version>").as_bytes()))
+		}
+		("ios", "Info.plist") => {
+			ios_identity(bytes, &request.app_id)?;
+			Ok(hash_bytes(bytes))
+		}
+		("ios", "Host.xcodeproj/project.pbxproj") => ios_project_digest(dir, bytes, request),
+		_ => Ok(hash_bytes(bytes)),
+	}
 }
 
 pub(super) fn validate_inputs(inputs: &BTreeMap<String, String>, platform: &str) -> Result<()> {
