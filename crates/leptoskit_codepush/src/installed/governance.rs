@@ -26,6 +26,7 @@ use crate::rollout::Action;
 use crate::rollout::Connectivity;
 use crate::rollout::Decision;
 use crate::rollout::Host;
+use crate::rollout::Purpose;
 use crate::rollout::ReleaseVersion;
 use crate::rollout::RolloutState;
 use crate::rollout::Track;
@@ -208,6 +209,8 @@ impl InstalledBundles {
 	/// on legacy tracks or before a control arrives. Report `Work::SavedOrRecovered`
 	/// only after outstanding side effects settle and edits are durable.
 	/// `Action::Activate` means eligible for the next cold start, never a live swap.
+	/// An expired authenticated control returns silent recovery while retaining
+	/// any applicable restriction on starting new sensitive work.
 	pub fn observe_rollout(
 		&mut self,
 		work: Work,
@@ -226,7 +229,13 @@ impl InstalledBundles {
 		}
 
 		let (_, active, _) = self.load(self.state.confirmed.as_deref())?;
-		let decision = self.decide(&mut record, &active.manifest, work, connectivity)?;
+		let decision = self.decide(
+			&mut record,
+			&active.manifest,
+			work,
+			connectivity,
+			Purpose::ObserveWork,
+		)?;
 
 		if decision.action == Action::Activate {
 			self.load(self.state.candidate.as_ref().map(Candidate::release))?;
@@ -270,6 +279,7 @@ impl InstalledBundles {
 		active: &BundleManifest,
 		work: Work,
 		connectivity: Connectivity,
+		purpose: Purpose,
 	) -> Result<Decision, CodePushError> {
 		let native = self
 			.config
@@ -296,7 +306,9 @@ impl InstalledBundles {
 			connectivity,
 			now: now()?,
 		};
-		let mut decision = record.state.decide(self.track()?, offer, &host)?;
+		let mut decision = record
+			.state
+			.decide_for(self.track()?, offer, &host, purpose)?;
 
 		if matches!(decision.action, Action::StageSilently | Action::Activate)
 			&& self.state.rejected.contains(&offer.manifest.bundle_hash())
@@ -318,6 +330,7 @@ impl InstalledBundles {
 			&active.manifest,
 			Work::SafePoint,
 			Connectivity::Offline,
+			Purpose::AuthorizeUpdate,
 		)?;
 		Ok(decision.action == Action::Activate)
 	}
@@ -346,14 +359,26 @@ impl InstalledBundles {
 			self.save_record(&record)?;
 		}
 
-		let mut decision =
-			self.decide(&mut record, active, Work::SafePoint, Connectivity::Online)?;
+		let purpose = Purpose::AuthorizeUpdate;
+		let mut decision = self.decide(
+			&mut record,
+			active,
+			Work::SafePoint,
+			Connectivity::Online,
+			purpose,
+		)?;
 
 		if decision.action == Action::WithdrawStaged {
 			self.state.candidate = None;
 			self.persist()?;
 			self.prune()?;
-			decision = self.decide(&mut record, active, Work::SafePoint, Connectivity::Online)?;
+			decision = self.decide(
+				&mut record,
+				active,
+				Work::SafePoint,
+				Connectivity::Online,
+				purpose,
+			)?;
 		}
 
 		// This is a silent check. Only observe_rollout consumes a prompt.
@@ -366,7 +391,13 @@ impl InstalledBundles {
 		offered: &str,
 	) -> Result<(), CodePushError> {
 		let mut record = self.record()?;
-		let decision = self.decide(&mut record, active, Work::Running, Connectivity::Online)?;
+		let decision = self.decide(
+			&mut record,
+			active,
+			Work::Running,
+			Connectivity::Online,
+			Purpose::AuthorizeUpdate,
+		)?;
 
 		if decision.action != Action::StageSilently
 			|| record

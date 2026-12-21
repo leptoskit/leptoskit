@@ -265,7 +265,9 @@ lk codepush rollout --platform ios --channel production --revision 1 \
 
 A Rust host uses `InstalledBundles::sync_with` to check the control even when the guest is already staged. It can download silently during a session. Report unsaved edits and outstanding operations through `observe_rollout`, then report `Work::SavedOrRecovered` after saving or reconciling them. Use `snooze_rollout_until` to defer interruptions. A trial can start only on the first `launch` after opening the installer at cold start. Keep one owner for the entire session.
 
-Offline, the last signed control can authorize a trial until it expires. A received pause keeps staged bytes, and withdrawal discards them. Neither recalls a confirmed guest. Keep the installer directory private and exclude it from backups. A damaged policy record blocks new trials. Restoring the entire directory, including the selector and version floor, can restore earlier authority. Detecting that requires a trusted counter outside the restored storage. Expiry also depends on the device clock.
+Offline, the last signed control can authorize a trial until it expires. After expiry, `observe_rollout` still records work and returns `Action::Recovery` without a prompt. Let users finish, save and recover their work. Only an overdue security minimum on a running rollout restricts new sensitive operations, and only for admitted installations still below that minimum. A higher signed revision must renew the control before an update can proceed.
+
+A received pause keeps staged bytes, and withdrawal discards them. Neither recalls a confirmed guest. Keep the installer directory private and exclude it from backups. A damaged policy record blocks new trials. Restoring the entire directory, including the selector and version floor, can restore earlier authority. Detecting that requires a trusted counter outside the restored storage. Expiry also depends on the device clock.
 
 ## Code push with no server
 
