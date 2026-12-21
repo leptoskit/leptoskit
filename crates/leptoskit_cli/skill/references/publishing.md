@@ -15,7 +15,7 @@
 
 ## Release workflow, step by step
 
-1. **Preflight.** Run `lk publish --preflight` before loading credentials. For CI, add `--json` and stop on a nonzero exit. Review warnings and manual checks separately. Preflight checks local files only and never builds or uploads.
+1. **Preflight.** Run `lk publish --preflight` before loading credentials. For CI, add `--json` and stop on a nonzero exit. Review warnings and manual checks separately. Preflight checks local files only and never builds or uploads. It also checks the preflight-only targets `mac_app_store`, `microsoft_store`, and `appgallery`; `lk publish <target>` refuses them because LeptosKit does not upload to them.
 2. **Dry run:** Run `lk publish --dry-run`. It builds packages and validates listings, icons, and screenshots without touching store APIs. Fix every error first.
 3. **Credentials:** Run `lk publish credentials`. It reports which environment variables are present or missing and where to create them. **Never create developer credentials yourself and never ask users to paste secrets in chat.**
 4. **Upload:** Run `lk publish <stores>` (e.g. `lk publish chrome firefox edge`, `lk publish app_store`, `lk publish play`, `lk publish quest`, `lk publish solana`, `lk publish macos`). Override auto-incremented build numbers with `--build-number <n>`.

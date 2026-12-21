@@ -37,6 +37,18 @@ pub struct PublishConfig {
 	/// The Meta Horizon Store, for the release-signed Meta Quest APK.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub quest: Option<QuestStore>,
+	/// The Mac App Store, checked by `lk publish --preflight`. LeptosKit
+	/// does not upload to it.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub mac_app_store: Option<MacAppStore>,
+	/// The Microsoft Store, checked by `lk publish --preflight`. LeptosKit
+	/// does not upload to it.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub microsoft_store: Option<MicrosoftStore>,
+	/// `AppGallery` Connect, checked by `lk publish --preflight`. LeptosKit
+	/// does not upload to it.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub appgallery: Option<AppGallery>,
 }
 
 /// An app in Google Play Console, created once there. Its package name is
@@ -360,6 +372,74 @@ fn is_clean_relative_path(path: &str) -> bool {
 	})
 }
 
+/// An app in App Store Connect for the Mac App Store. Preflight-only:
+/// `lk publish --preflight` checks it locally, and LeptosKit does not upload
+/// to the Mac App Store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MacAppStore {
+	/// The app's Apple ID: the number in its App Store Connect address.
+	#[cfg_attr(feature = "schema", schemars(regex(pattern = r"^[0-9]+$")))]
+	pub app_id: String,
+	/// The Apple Developer team that signs the app, such as `ABCDE12345`.
+	/// Defaults to `native.apple_team_id`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "schema", schemars(regex(pattern = r"^[A-Z0-9]{10}$")))]
+	pub team_id: Option<String>,
+	/// An `LSApplicationCategoryType`, such as
+	/// `public.app-category.productivity`.
+	pub category: String,
+}
+
+/// How the Microsoft Store receives an app. Preflight-only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MicrosoftPackage {
+	/// An MSIX package, built with the MSIX Packaging Tool or `makeappx`.
+	#[default]
+	Msix,
+	/// A standalone `.msi` or `.exe` installer hosted at an HTTPS URL.
+	Installer,
+}
+
+/// A product in Microsoft Partner Center for the Microsoft Store.
+/// Preflight-only: `lk publish --preflight` checks it locally, and LeptosKit
+/// does not upload to the Microsoft Store.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct MicrosoftStore {
+	/// `msix` (the default) or `installer`.
+	#[serde(default)]
+	pub package: MicrosoftPackage,
+	/// The `Identity Name` from Partner Center's Product identity. Required
+	/// for `msix`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub identity_name: Option<String>,
+	/// The `Publisher` from Partner Center's Product identity, starting with
+	/// `CN=`. Required for `msix`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub publisher: Option<String>,
+	/// The `Publisher display name` from Partner Center's Product identity.
+	/// Required for `msix`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub publisher_display_name: Option<String>,
+}
+
+/// An app in `AppGallery` Connect. Preflight-only: `lk publish --preflight`
+/// checks it locally, and LeptosKit does not upload to `AppGallery`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct AppGallery {
+	/// The `AppGallery` Connect APP ID.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "schema", schemars(regex(pattern = r"^[0-9]+$")))]
+	pub app_id: Option<String>,
+}
+
 /// The stores `leptoskit publish` knows, as the command line names them.
 pub const STORES: [&str; 8] = [
 	"chrome",
@@ -371,6 +451,10 @@ pub const STORES: [&str; 8] = [
 	"solana",
 	"quest",
 ];
+
+/// The stores `lk publish --preflight` checks without uploading: LeptosKit
+/// does not upload to them.
+pub const PREFLIGHT_ONLY_STORES: [&str; 3] = ["mac_app_store", "microsoft_store", "appgallery"];
 
 impl PublishConfig {
 	/// Whether no store is configured.
@@ -419,7 +503,29 @@ impl PublishConfig {
 		stores
 	}
 
-	/// The stores that can upload a build for `platform`.
+	/// The configured preflight-only stores, in the order preflight checks
+	/// them. LeptosKit does not upload to them.
+	#[must_use]
+	pub fn preflight_only_stores(&self) -> Vec<&'static str> {
+		let mut stores = Vec::new();
+
+		if self.mac_app_store.is_some() {
+			stores.push("mac_app_store");
+		}
+
+		if self.microsoft_store.is_some() {
+			stores.push("microsoft_store");
+		}
+
+		if self.appgallery.is_some() {
+			stores.push("appgallery");
+		}
+
+		stores
+	}
+
+	/// The publish settings that apply to `platform`, including the
+	/// preflight-only tables for that platform.
 	#[must_use]
 	pub(crate) fn for_platform(&self, platform: crate::Platform) -> Self {
 		match platform {
@@ -434,6 +540,15 @@ impl PublishConfig {
 			},
 			crate::Platform::Macos => Self {
 				macos: self.macos.clone(),
+				mac_app_store: self.mac_app_store.clone(),
+				..Self::default()
+			},
+			crate::Platform::Windows => Self {
+				microsoft_store: self.microsoft_store.clone(),
+				..Self::default()
+			},
+			crate::Platform::Harmonyos => Self {
+				appgallery: self.appgallery.clone(),
 				..Self::default()
 			},
 			crate::Platform::Quest => Self {
@@ -905,5 +1020,92 @@ panel = "/devtools/panel"
 		)
 		.unwrap_err();
 		assert!(error.contains("relative path"), "{error}");
+	}
+
+	#[test]
+	fn preflight_only_stores_parse_without_becoming_upload_stores() {
+		let source = |extra: &str| {
+			format!(
+				"[app]\nname = \"notes\"\nplatforms = [\"web\", \"android\"]\n[native]\npackage_id = \
+				 \"com.example.notes\"\n{extra}"
+			)
+		};
+		let toml = |extra: &str| {
+			LeptoskitConfig::from_toml(&source(extra), Path::new("notes"))
+				.map_err(|error| error.to_string())
+		};
+		let parse_error =
+			|extra: &str| match LeptoskitConfig::from_toml(&source(extra), Path::new("notes")) {
+				Err(crate::ConfigError::Parse { source, .. }) => source.to_string(),
+				Err(error) => panic!("expected a parse error, got {error}"),
+				Ok(_) => panic!("expected a parse error"),
+			};
+
+		let config = toml(
+			"[publish.mac_app_store]\napp_id = \"1234567890\"\nteam_id = \"ABCDE12345\"\ncategory = \
+			 \"public.app-category.productivity\"\n[publish.microsoft_store]\npackage = \
+			 \"msix\"\nidentity_name = \"Notes\"\npublisher = \"CN=Example\"\npublisher_display_name \
+			 = \"Example\"\n[publish.appgallery]\napp_id = \"1234567890\"\n",
+		)
+		.unwrap();
+		assert!(config.publish.is_empty());
+		assert_eq!(config.publish.stores(), Vec::<&str>::new());
+		assert_eq!(
+			config.publish.preflight_only_stores(),
+			["mac_app_store", "microsoft_store", "appgallery"]
+		);
+		let mac = config.publish.mac_app_store.unwrap();
+		assert_eq!(mac.app_id, "1234567890");
+		assert_eq!(mac.team_id.as_deref(), Some("ABCDE12345"));
+		assert_eq!(mac.category, "public.app-category.productivity");
+		let microsoft = config.publish.microsoft_store.unwrap();
+		assert_eq!(microsoft.package, super::MicrosoftPackage::Msix);
+		assert_eq!(microsoft.identity_name.as_deref(), Some("Notes"));
+		assert_eq!(microsoft.publisher.as_deref(), Some("CN=Example"));
+		assert_eq!(microsoft.publisher_display_name.as_deref(), Some("Example"));
+		assert_eq!(
+			config.publish.appgallery.unwrap().app_id.as_deref(),
+			Some("1234567890")
+		);
+
+		// An empty appgallery table is valid, and the package defaults to msix.
+		let config =
+			toml("[publish.appgallery]\n[publish.microsoft_store]\npackage = \"installer\"\n")
+				.unwrap();
+		assert_eq!(config.publish.appgallery.unwrap().app_id, None);
+		assert_eq!(
+			config.publish.microsoft_store.unwrap().package,
+			super::MicrosoftPackage::Installer
+		);
+		let config = toml("[publish.microsoft_store]\n").unwrap();
+		let microsoft = config.publish.microsoft_store.unwrap();
+		assert_eq!(microsoft.package, super::MicrosoftPackage::Msix);
+		assert_eq!(microsoft.identity_name, None);
+		assert_eq!(microsoft.publisher, None);
+		assert_eq!(microsoft.publisher_display_name, None);
+
+		// Unknown fields in each table are refused.
+		for table in [
+			"[publish.mac_app_store]\napp_id = \"1\"\nteam_id = \"ABCDE12345\"\ncategory = \
+			 \"public.app-category.games\"\nunknown = \"field\"\n",
+			"[publish.microsoft_store]\nunknown = \"field\"\n",
+			"[publish.appgallery]\nunknown = \"field\"\n",
+		] {
+			let error = parse_error(table);
+			assert!(error.contains("unknown field"), "{error}");
+		}
+		let error = parse_error("[publish.microsoft_store]\npackage = \"msi\"\n");
+		assert!(error.contains("unknown variant"), "{error}");
+
+		// Preflight-only tables don't enter upload stores, and `problem`
+		// leaves them to preflight.
+		let config = toml(
+			"[publish.play]\ntrack = \"internal\"\n[publish.appgallery]\napp_id = \
+			 \"not-digits\"\n",
+		)
+		.unwrap();
+		assert_eq!(config.publish.stores(), ["play"]);
+		assert_eq!(config.publish.preflight_only_stores(), ["appgallery"]);
+		assert!(!config.publish.is_empty());
 	}
 }

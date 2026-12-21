@@ -13960,7 +13960,7 @@
         {
           "name": "stores",
           "hidden": false,
-          "summary": "The stores: `chrome`, `edge`, `firefox`, `app_store`, `macos`, `play`, `solana`, and `quest`; every store `[publish]` configures when omitted. `credentials` lists the credentials each configured store needs, `screenshots` captures the stores' screenshots, and `workflow` writes the GitHub Actions workflow that publishes on a version tag, instead",
+          "summary": "The stores: `chrome`, `edge`, `firefox`, `app_store`, `macos`, `play`, `solana`, and `quest`; every store `[publish]` configures when omitted. `mac_app_store`, `microsoft_store`, and `appgallery` are preflight-only (`--preflight`): LeptosKit never uploads to them. `credentials` lists the credentials each configured store needs, `screenshots` captures the stores' screenshots, and `workflow` writes the GitHub Actions workflow that publishes on a version tag, instead",
           "value": {
             "kind": "string",
             "required": false,

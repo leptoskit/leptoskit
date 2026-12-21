@@ -283,3 +283,249 @@ devices = ["chrome-1280x800"]
 	assert!(!error.status.success());
 	assert!(String::from_utf8_lossy(&error.stderr).contains("devices.unknown_size"));
 }
+
+const PREFLIGHT_ONLY_CONFIG: &str = r#"
+[app]
+name = "preflight_fixture"
+version = "1.2.3"
+platforms = ["web", "ios", "macos", "windows", "harmonyos"]
+
+[native]
+package_id = "com.example.fixture"
+
+[publish.mac_app_store]
+app_id = "1234567890"
+team_id = "ABCDE12345"
+category = "public.app-category.productivity"
+
+[publish.microsoft_store]
+package = "msix"
+identity_name = "PreflightFixture"
+publisher = "CN=Private Publisher"
+publisher_display_name = "Private Display"
+
+[publish.appgallery]
+app_id = "1234567890"
+"#;
+
+fn preflight_only_project() -> tempfile::TempDir {
+	let root = tempfile::tempdir().unwrap();
+	let dir = root.path();
+	std::fs::write(dir.join("leptoskit.toml"), PREFLIGHT_ONLY_CONFIG).unwrap();
+	std::fs::write(dir.join("build.json"), r#"{"build":1}"#).unwrap();
+	std::fs::create_dir_all(dir.join("hosts/harmonyos/AppScope")).unwrap();
+	std::fs::write(
+		dir.join("hosts/harmonyos/AppScope/app.json5"),
+		r#"{"app":{"bundleName":"com.example.fixture","versionCode":1,"versionName":"1.2.3"}}"#,
+	)
+	.unwrap();
+	root
+}
+
+fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
+	let mut entries = Vec::new();
+	let mut pending = vec![root.to_path_buf()];
+	while let Some(dir) = pending.pop() {
+		for entry in std::fs::read_dir(&dir).unwrap() {
+			let entry = entry.unwrap();
+			let path = entry.path();
+			let relative = path
+				.strip_prefix(root)
+				.unwrap()
+				.to_string_lossy()
+				.into_owned();
+			if entry.file_type().unwrap().is_dir() {
+				entries.push((format!("{relative}/"), Vec::new()));
+				pending.push(path);
+			} else {
+				entries.push((relative, std::fs::read(&path).unwrap()));
+			}
+		}
+	}
+	entries.sort();
+	entries
+}
+
+#[test]
+fn preflight_checks_preflight_only_targets_and_writes_nothing() {
+	let root = preflight_only_project();
+	let dir = root.path();
+	let before = tree(dir);
+	let output = run(dir, &["--preflight", "mac_app_store", "--json"]);
+	let json = success(output);
+	let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+	assert_eq!(report["ok"], true, "{json}");
+	assert_eq!(report["stores"], serde_json::json!(["mac_app_store"]));
+	assert_eq!(
+		report["preflight_only"],
+		serde_json::json!(["mac_app_store"])
+	);
+	assert_eq!(report["errors"], serde_json::json!([]));
+	for private in [
+		"1234567890",
+		"ABCDE12345",
+		"public.app-category.productivity",
+		"CN=Private Publisher",
+		"Private Display",
+		"com.example.fixture",
+	] {
+		assert!(!json.contains(private), "{private} in {json}");
+	}
+
+	let text = success(run(dir, &["--preflight", "mac_app_store"]));
+	assert!(
+		text.contains("Preflight-only (no upload): mac_app_store"),
+		"{text}"
+	);
+
+	let output = run(dir, &["--preflight", "--json"]);
+	let json = success(output);
+	let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+	assert_eq!(report["ok"], true, "{json}");
+	assert_eq!(
+		report["stores"],
+		serde_json::json!(["mac_app_store", "microsoft_store", "appgallery"])
+	);
+	assert_eq!(
+		report["preflight_only"],
+		serde_json::json!(["mac_app_store", "microsoft_store", "appgallery"])
+	);
+	assert_eq!(report["errors"], serde_json::json!([]));
+	assert_eq!(tree(dir), before);
+	assert!(!dir.join(".leptoskit").exists());
+}
+
+#[test]
+fn preflight_reports_broken_preflight_only_targets_in_json() {
+	let root = tempfile::tempdir().unwrap();
+	let dir = root.path();
+	std::fs::write(
+		dir.join("leptoskit.toml"),
+		r#"
+[app]
+name = "broken_fixture"
+version = "1.2.3"
+platforms = ["web"]
+
+[native]
+package_id = "com.example.fixture"
+
+[publish.mac_app_store]
+app_id = "private-bad-id"
+team_id = "ABCDE12345"
+category = "private-category"
+
+[publish.microsoft_store]
+package = "msix"
+publisher = "private-publisher"
+publisher_display_name = " "
+
+[publish.appgallery]
+app_id = "private-app-id"
+"#,
+	)
+	.unwrap();
+	let output = run(dir, &["--preflight", "--json"]);
+	assert!(!output.status.success());
+	let stdout = String::from_utf8_lossy(&output.stdout);
+	let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+	assert_eq!(report["ok"], false);
+	let errors = report["errors"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|error| error.as_str().unwrap())
+		.collect::<Vec<_>>()
+		.join("\n");
+	for store in ["mac_app_store", "microsoft_store", "appgallery"] {
+		assert!(errors.contains(store), "{store}: {errors}");
+	}
+	for private in [
+		"private-bad-id",
+		"private-category",
+		"private-publisher",
+		"private-app-id",
+	] {
+		assert!(!stdout.contains(private), "{private} in {stdout}");
+	}
+}
+
+#[test]
+fn publish_refuses_preflight_only_targets_and_reports_only_them() {
+	let root = preflight_only_project();
+	let dir = root.path();
+	for target in ["mac_app_store", "microsoft_store", "appgallery"] {
+		for extra in [&["--dry-run"][..], &[][..]] {
+			let mut arguments = vec![target];
+			arguments.extend(extra);
+			let output = run(dir, &arguments);
+			assert!(!output.status.success(), "{target} {extra:?}");
+			let stderr = String::from_utf8_lossy(&output.stderr);
+			assert!(
+				stderr.contains(&format!("`{target}` is a preflight-only target"))
+					&& stderr.contains(&format!("lk publish --preflight {target}"))
+					&& stderr.contains("does not upload"),
+				"{stderr}"
+			);
+			assert!(!dir.join(".leptoskit/publish").exists());
+		}
+	}
+
+	let output = run(dir, &["--dry-run"]);
+	assert!(!output.status.success());
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	assert!(
+		stderr.contains("only preflight-only targets")
+			&& stderr.contains("mac_app_store")
+			&& stderr.contains("microsoft_store")
+			&& stderr.contains("appgallery")
+			&& stderr.contains("--preflight"),
+		"{stderr}"
+	);
+	assert!(!dir.join(".leptoskit").exists());
+
+	// An uploadable store configured beside preflight-only ones is the only
+	// one published, and the skipped targets are named once on stderr.
+	let mixed = tempfile::tempdir().unwrap();
+	let dir = mixed.path();
+	std::fs::write(
+		dir.join("leptoskit.toml"),
+		format!(
+			"{PREFLIGHT_ONLY_CONFIG}\n[publish.app_store]\napp_id = \"1234567890\"\nteam_id = \
+			 \"ABCDE12345\"\n"
+		),
+	)
+	.unwrap();
+	let credentials = success(run(dir, &["credentials"]));
+	assert!(
+		credentials.contains("LEPTOSKIT_PUBLISH_APPLE_KEY_ID")
+			&& !credentials.contains("mac_app_store")
+			&& !credentials.contains("microsoft_store")
+			&& !credentials.contains("appgallery"),
+		"{credentials}"
+	);
+	success(run(dir, &["workflow"]));
+	let workflow =
+		std::fs::read_to_string(dir.join(leptoskit_cli::new_project::RELEASE_WORKFLOW)).unwrap();
+	for target in ["mac_app_store", "microsoft_store", "appgallery"] {
+		assert!(!workflow.contains(target), "{workflow}");
+	}
+	let output = run(dir, &["--dry-run", "--json"]);
+	assert!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	assert!(
+		stderr.contains("skipping preflight-only targets")
+			&& stderr.contains("mac_app_store")
+			&& stderr.contains("microsoft_store")
+			&& stderr.contains("appgallery"),
+		"{stderr}"
+	);
+	let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+	let stores = report["stores"].as_array().unwrap();
+	assert_eq!(stores.len(), 1, "{report}");
+	assert_eq!(stores[0]["store"], "app_store");
+}

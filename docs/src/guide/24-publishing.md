@@ -51,9 +51,39 @@ Omit the store names to check every configured store. Preflight reads local proj
 
 If you keep a counter in `build.json`, use the form `{"build": 42}`. Pass the same number with `--build-number` to check the candidate against it. The JSON report shows the app's `version`, the requested `build_number` and the `checked_in_build`. With `auto`, `build_number` is `null`. Preflight cannot look up the highest build in a store.
 
-In CI, use the exit status to stop on errors. With `--json`, read `ok`, `stores`, `errors`, `warnings` and `manual` from standard output. Warnings and manual checks do not fail the command. For example, test reviewer access yourself and verify privacy declarations in each store dashboard.
+In CI, use the exit status to stop on errors. With `--json`, read `ok`, `stores`, `preflight_only`, `errors`, `warnings` and `manual` from standard output. Warnings and manual checks do not fail the command. For example, test reviewer access yourself and verify privacy declarations in each store dashboard.
 
 Once the checks pass, run `lk publish --dry-run` separately to rehearse the store-specific build and packaging steps. A dry run can write files under `.leptoskit/publish/`. Neither command uploads a build.
+
+## Preflight-only stores
+
+Three stores have local preflight checks but no upload yet: `leptoskit publish` refuses them, and `--preflight` checks their inputs so you can finish the portal steps by hand. Configure their tables in `leptoskit.toml`:
+
+```toml
+[publish.mac_app_store]
+app_id = "1234567890" # the app's Apple ID in App Store Connect
+team_id = "ABCDE12345" # or set native.apple_team_id
+category = "public.app-category.productivity" # an LSApplicationCategoryType
+
+[publish.microsoft_store]
+package = "msix" # or "installer"; the default is "msix"
+identity_name = "Notes" # Partner Center > Product identity
+publisher = "CN=Contoso"
+publisher_display_name = "Contoso"
+
+[publish.appgallery]
+app_id = "1234567890" # optional AppGallery Connect APP ID
+```
+
+```bash
+lk publish --preflight mac_app_store microsoft_store appgallery
+```
+
+- **Mac App Store (`mac_app_store`)** checks that `app.platforms` includes `macos`, the Apple ID is numeric, the team is a 10-character Apple Developer team, the category is an `LSApplicationCategoryType`, `native.package_id` is set, and `app.version` is three period-separated integers without a pre-release or build metadata. It checks the support URL like `app_store`, warns that the signed app must carry the App Sandbox entitlement (`com.apple.security.app-sandbox`, App Review Guideline 2.4.5(i)), and fails when code push is on, since Guideline 2.4.5(vii) requires Mac App Store apps to get updates only through the Mac App Store. Its manual steps cover the App Store Connect record, signing and uploading the `.pkg`.
+- **Microsoft Store (`microsoft_store`)** checks that `app.platforms` includes `windows`. With `package = "msix"`, it checks the Partner Center product identity (`identity_name`, `publisher` starting with `CN=`, `publisher_display_name`) and that `app.version` fits an MSIX version (major 1 to 65535, minor and patch at most 65535, no pre-release or build metadata); with `installer`, it lists the signed installer hosting steps instead. It warns about a desktop screenshot of 1366×768 or larger and the privacy policy, and lists the manual packaging, certification and age rating steps.
+- **AppGallery (`appgallery`)** checks that `app.platforms` includes `harmonyos`, code push is off, `native.package_id` is a valid HarmonyOS bundle name, `--build-number` and `build.json` counters are at most 2147483647, and `app.version` is at most 127 bytes. When the HarmonyOS host exists, it checks `AppScope/app.json5` matches the bundle name, version and build number; otherwise it warns to prepare the host. It warns to verify the host's own app icon and lists the manual certificate, profile and upload steps.
+
+Naming one of these stores without `--preflight` fails before reading credentials or building anything. If a project configures only preflight-only stores, `leptoskit publish` points to `--preflight` or an upload store; if upload stores are configured too, `leptoskit publish` publishes those and names the skipped preflight-only targets on stderr. The JSON report lists checked preflight-only targets in `preflight_only`, and each target's manual portal steps appear in the report.
 
 ## Upload, then submit
 
@@ -238,7 +268,7 @@ With `github_release` and `--submit`, the `.dmg` and `.zip` are attached to the 
 
 **An app that receives push** (`[native.macos] aps-environment`) also needs `[native.macos] provisioning-profile`, and for a download it must be a **Developer ID** profile for the app's bundle id with the Push Notifications capability, together with `aps-environment = "production"`. `leptoskit publish macos` checks that the profile file is there before it builds anything, copies it into the app as `Contents/embedded.provisionprofile`, and signs the app with the push entitlement and your `LEPTOSKIT_PUBLISH_MACOS_IDENTITY`. It does not read the profile, so one that does not match the bundle id or lacks the capability is reported by macOS when the notarized app is first launched: open the app once before you publish it. `LEPTOSKIT_MACOS_IDENTITY` is a different variable: it names the certificate for local builds only ([signing](24-signing.md#macos-apps-that-receive-push)). The notifications service that pushes to this build must run with `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT=production`.
 
-The Mac App Store isn't supported: it needs the app sandboxed, which the macOS host isn't yet.
+The Mac App Store isn't an upload target: it needs the app sandboxed, which the macOS host isn't yet. `lk publish --preflight mac_app_store` checks its local inputs and prints the portal steps, including verifying the signed app carries the App Sandbox entitlement and disabling code push (App Review Guidelines 2.4.5(i) and 2.4.5(vii)).
 
 ## What to do next
 
@@ -474,5 +504,5 @@ leptoskit skill                  # print it, to paste into any agent
 
 - **The Chrome Web Store and Edge screenshots** are uploaded by hand, since their APIs take no images. The steps name the folder.
 - **Screenshots in other languages:** each upload sends the `en-US` screenshots, which the stores show in every language without their own.
-- **The Mac App Store** isn't supported. Safari's extension ships inside your iOS app, so it goes through the App Store with the app.
+- **The Mac App Store, Microsoft Store and AppGallery** have `--preflight` checks only; LeptosKit doesn't upload to them yet. Safari's extension ships inside your iOS app, so it goes through the App Store with the app.
 - **A brand new Firefox add-on** needs its first version submitted on the site. After that, `leptoskit publish firefox --submit` adds versions.
