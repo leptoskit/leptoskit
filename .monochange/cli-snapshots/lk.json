@@ -14338,6 +14338,262 @@
               }
             }
           ]
+        },
+        {
+          "path": [
+            "publish",
+            "play-artifact"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Verify a signed Android bundle, upload a draft, or submit for managed Play review",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--artifact"
+              ],
+              "canonical_name": "--artifact",
+              "hidden": false,
+              "global": false,
+              "summary": "Signed release App Bundle (.aab)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--sha256"
+              ],
+              "canonical_name": "--sha256",
+              "hidden": false,
+              "global": false,
+              "summary": "SHA-256 of the signed bytes from the trusted build job, in hex",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--bundle-id"
+              ],
+              "canonical_name": "--bundle-id",
+              "hidden": false,
+              "global": false,
+              "summary": "Android application ID from the release record",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--marketing-version"
+              ],
+              "canonical_name": "--marketing-version",
+              "hidden": false,
+              "global": false,
+              "summary": "Android versionName from the release record",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--build-number"
+              ],
+              "canonical_name": "--build-number",
+              "hidden": false,
+              "global": false,
+              "summary": "Android versionCode, also checked against build.json",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--preflight"
+              ],
+              "canonical_name": "--preflight",
+              "hidden": false,
+              "global": false,
+              "summary": "Verify locally without credentials or Play access",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--upload-draft"
+              ],
+              "canonical_name": "--upload-draft",
+              "hidden": false,
+              "global": false,
+              "summary": "Create a draft on the configured empty track",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--submit"
+              ],
+              "canonical_name": "--submit",
+              "hidden": false,
+              "global": false,
+              "summary": "Submit a production update for review. The owner must keep managed publishing on",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--track"
+              ],
+              "canonical_name": "--track",
+              "hidden": false,
+              "global": false,
+              "summary": "Explicit review destination. Drafts use the configured track instead",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "production"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--managed-publishing-confirmed"
+              ],
+              "canonical_name": "--managed-publishing-confirmed",
+              "hidden": false,
+              "global": false,
+              "summary": "Confirm fresh owner approval for these exact bytes and managed publishing ON in Play Console",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--resume"
+              ],
+              "canonical_name": "--resume",
+              "hidden": false,
+              "global": false,
+              "summary": "Reconcile a previous submission without uploading or committing again",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--state-dir"
+              ],
+              "canonical_name": "--state-dir",
+              "hidden": false,
+              "global": false,
+              "summary": "Durable private directory shared across attempts for this application",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--declarations-confirmed"
+              ],
+              "canonical_name": "--declarations-confirmed",
+              "hidden": false,
+              "global": false,
+              "summary": "Confirm the account holder completed the Play Console declarations",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--credentials"
+              ],
+              "canonical_name": "--credentials",
+              "hidden": false,
+              "global": false,
+              "summary": "Optional publisher credentials TOML, for upload only",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
         }
       ]
     },

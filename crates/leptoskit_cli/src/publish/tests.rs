@@ -855,7 +855,7 @@ fn commonplace(
 	published.map(|()| report)
 }
 
-fn google_account() -> Secret {
+pub(super) fn google_account() -> Secret {
 	let key = rsa_key();
 	Secret::new(
 		serde_json::json!({ "client_email": "ci@project.iam.gserviceaccount.com", "private_key": key })

@@ -18,6 +18,7 @@ pub mod listing;
 
 pub mod macos;
 pub mod play;
+mod play_artifact;
 mod preflight;
 pub mod quest;
 pub mod screenshots;
@@ -49,6 +50,8 @@ use self::steps::Who;
 pub enum PublishCommand {
 	/// Check or submit a verified IPA or Mac App Store PKG for manual release.
 	Apple(Box<app_store::delivery::Delivery>),
+	/// Verify a signed Android bundle, upload a draft, or submit for managed Play review.
+	PlayArtifact(Box<play_artifact::Args>),
 }
 
 /// `leptoskit publish`'s arguments.
