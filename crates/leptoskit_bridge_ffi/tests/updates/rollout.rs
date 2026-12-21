@@ -162,6 +162,106 @@ impl Owner {
 	fn notice(&mut self) -> Value {
 		self.request(json!({"work":"notice"})).unwrap()["eligible"].clone()
 	}
+
+	fn checkpoint(&mut self) -> Value {
+		let report = self.request(json!({"work":"capture_recovery"})).unwrap();
+		assert!(report["decision"].is_null());
+		let token = report["token"].as_str().unwrap();
+		assert_eq!(token.len(), 32);
+		json!({"work":"acknowledge_recovery","token":token})
+	}
+}
+
+#[test]
+fn recovery_requires_the_current_unused_receipt_of_a_launched_strict_session() {
+	let track = Track::new();
+	let mut app = track.open();
+	assert!(app.request(json!({"work":"capture_recovery"})).is_err());
+	assert!(!app.launch());
+
+	for invalid in [
+		json!({"work":"capture_recovery","connectivity":"online"}),
+		json!({"work":"capture_recovery","token":"unexpected"}),
+		json!({"work":"capture_recovery","sensitive":false}),
+		json!({"work":"acknowledge_recovery"}),
+	] {
+		assert!(app.request(invalid).is_err());
+	}
+
+	let first = app.checkpoint();
+	let current = app.checkpoint();
+	assert!(app.request(first).is_err());
+	let fabricated = json!({"work":"acknowledge_recovery","token":"0".repeat(32)});
+	assert!(app.request(fabricated).is_err());
+	assert!(
+		app.request(json!({"work":"completed","token":current["token"]}))
+			.is_err()
+	);
+	assert_eq!(
+		app.request(current.clone()).unwrap(),
+		json!({"decision":null})
+	);
+	assert!(app.request(current).is_err());
+
+	let prior = app.checkpoint();
+	assert!(!app.launch());
+	assert!(app.request(prior).is_err());
+	let next = app.checkpoint();
+	app.request(json!({"work":"saved_or_recovered"})).unwrap();
+	assert!(app.request(next).is_err());
+
+	let prior = app.checkpoint();
+	drop(app);
+	let mut reopened = track.open();
+	assert!(!reopened.launch());
+	let current = reopened.checkpoint();
+	assert!(reopened.request(prior).is_err());
+	reopened.request(current).unwrap();
+}
+
+#[test]
+fn a_grant_during_reconciliation_keeps_the_hold_even_after_settlement_and_restart() {
+	let track = Track::new();
+	let mut app = track.open();
+	assert!(!app.launch());
+	let stale = app.checkpoint();
+	let edit = app
+		.request(json!({"work":"unsaved","sensitive":false}))
+		.unwrap();
+	assert!(app.request(json!({"work":"capture_recovery"})).is_err());
+	app.request(json!({"work":"completed","token":edit["token"]}))
+		.unwrap();
+	assert!(app.request(stale).is_err());
+	assert!(
+		app.request(json!({"work":"acknowledge_recovery","token":edit["token"]}))
+			.is_err()
+	);
+	let pending = app.checkpoint();
+	let operation = app
+		.request(json!({"work":"in_flight","sensitive":true}))
+		.unwrap();
+	assert!(app.request(pending).is_err());
+	app.request(json!({"work":"completed","token":operation["token"]}))
+		.unwrap();
+	drop(app);
+
+	track.sync(1, Requirement::Optional);
+	let mut app = track.open();
+	assert!(!app.launch());
+	let record = std::path::Path::new(&track.directory).join("rollout.json");
+	let before = fs::read(&record).unwrap();
+	let current = app.checkpoint();
+	assert_eq!(fs::read(&record).unwrap(), before);
+	assert!(app.notice().is_null());
+	let safe = app.request(json!({"work":"safe_point"})).unwrap();
+	assert_eq!(safe["decision"]["action"], "save_or_recover");
+	assert_eq!(safe["decision"]["prompt"], true);
+
+	app.request(current).unwrap();
+	assert!(app.notice().is_string());
+	assert!(!app.launch());
+	drop(app);
+	assert!(track.open().launch());
 }
 
 #[test]
@@ -372,6 +472,8 @@ fn invalid_observations_fail_without_consuming_outputs_and_legacy_has_no_decisio
 	}
 	app.snooze(1);
 	assert!(app.notice().is_null());
+	assert!(!app.launch());
+	assert!(app.request(json!({"work":"capture_recovery"})).is_err());
 	assert_eq!(
 		app.request(json!({"work":"running"})).unwrap(),
 		json!({"decision":null})

@@ -69,8 +69,16 @@ sealed interface RolloutWork {
         val token: String,
     ) : RolloutWork
 
-    /** Explicit confirmation that all work, including earlier sessions, is durable. */
+    /** Only for a single owner excluding grants throughout save and acknowledgement. */
     data object SavedOrRecovered : RolloutWork
+
+    /** Before an app-wide save. Supersedes the previous receipt without observing policy. */
+    data object CaptureRecovery : RolloutWork
+
+    /** After durable reconciliation. Even a completed intervening grant invalidates this receipt. */
+    data class AcknowledgeRecovery(
+        val receipt: String,
+    ) : RolloutWork
 }
 
 data class RolloutDecision(
@@ -88,7 +96,7 @@ data class RolloutDecision(
 data class RolloutObservation(
     /** Null before a signed offer arrives. Protected work still needs its token. */
     val decision: RolloutDecision?,
-    /** Present only for an admitted begin. */
+    /** An admission token for a granted begin, or a recovery receipt for CaptureRecovery only. */
     val token: String?,
 )
 
@@ -101,6 +109,8 @@ internal fun RolloutWork.request(connectivity: RolloutConnectivity): ByteArray {
         is RolloutWork.InFlight -> request.put("work", "in_flight").put("sensitive", sensitive)
         is RolloutWork.Completed -> request.put("work", "completed").put("token", token)
         RolloutWork.SavedOrRecovered -> request.put("work", "saved_or_recovered")
+        RolloutWork.CaptureRecovery -> request.put("work", "capture_recovery")
+        is RolloutWork.AcknowledgeRecovery -> request.put("work", "acknowledge_recovery").put("token", receipt)
     }
 
     return request.toString().toByteArray(Charsets.UTF_8)

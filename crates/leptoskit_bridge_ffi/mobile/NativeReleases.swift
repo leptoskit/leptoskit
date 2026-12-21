@@ -14,7 +14,12 @@ public enum RolloutWork: Sendable {
     case running, safePoint
     case unsaved(sensitive: Bool), inFlight(sensitive: Bool)
     case completed(token: String)
+    /// Only for a single owner excluding grants throughout save and acknowledgement.
     case savedOrRecovered
+    /// Before an app-wide save. Supersedes the previous receipt without observing policy.
+    case captureRecovery
+    /// After durable reconciliation. A later grant invalidates the receipt even after completion.
+    case acknowledgeRecovery(receipt: String)
 
     fileprivate func request(_ connectivity: RolloutConnectivity) throws -> Data {
         var fields: [String: Any] = ["connectivity": connectivity.rawValue]
@@ -31,6 +36,10 @@ public enum RolloutWork: Sendable {
             fields["work"] = "completed"
             fields["token"] = token
         case .savedOrRecovered: fields["work"] = "saved_or_recovered"
+        case .captureRecovery: fields["work"] = "capture_recovery"
+        case .acknowledgeRecovery(let receipt):
+            fields["work"] = "acknowledge_recovery"
+            fields["token"] = receipt
         }
 
         return try JSONSerialization.data(withJSONObject: fields)
@@ -63,7 +72,7 @@ public struct RolloutDecision: Decodable, Sendable {
 public struct RolloutObservation: Decodable, Sendable {
     /// Nil before a signed offer arrives. Protected work still needs its token.
     public let decision: RolloutDecision?
-    /// Present only for an admitted begin.
+    /// An admission token for a granted begin, or a recovery receipt for captureRecovery only.
     public let token: String?
 }
 

@@ -1,4 +1,5 @@
 import UIKit
+import LeptosKitBridge
 
 @_silgen_name("fixture_reset") private func fixtureReset(_ mode: Int32)
 @_silgen_name("fixture_quiet") private func fixtureQuiet(_ field: Int32) -> Int32
@@ -85,6 +86,7 @@ extension UIKitControls {
             "guest receives the offline grace deadline in little-endian seconds")
         let snoozed = try await plugin.invoke(method: 4, bytes: Array(response.dropFirst(4)))
         record(snoozed == Data([1]), "guest can snooze optional interruptions")
+        try await quietRecovery(plugin, expected: response)
         plugin.close()
         let disabled = try await MobileRolloutPlugin(updates: nil).invoke(method: 0, bytes: [0, 1])
         record(disabled == Data([0]), "a disabled track explicitly allows the legacy path")
@@ -114,6 +116,40 @@ extension UIKitControls {
             "scene re-entry neither launches, confirms nor checks again, nor runs the staged release")
         record(notice(second) == nil, "a dismissed notice stays hidden in a recreated scene")
         try await second.closeAndWait()
+    }
+
+    private func quietRecovery(_ plugin: MobileRolloutPlugin, expected: Data) async throws {
+        let disabled = MobileRolloutPlugin(updates: nil)
+        let receipt = Array("0123456789abcdef0123456789abcdef".utf8)
+        let captureMethod: UInt32 = 5
+        let acknowledgeMethod: UInt32 = 6
+        let offline: [UInt8] = [0]
+
+        for (method, payload) in [(captureMethod, offline), (acknowledgeMethod, offline + receipt)] {
+            let reply = try await disabled.invoke(method: method, bytes: payload)
+            record(reply == Data([0]), "disabled recovery never acknowledges a save")
+        }
+
+        let capture = try await plugin.invoke(method: captureMethod, bytes: offline)
+        let header = [UInt8(1)] + Array(repeating: 0, count: 11)
+        record(capture == Data(header + receipt), "guest receives a receipt")
+        let invalid = offline + Array(repeating: UInt8.max, count: receipt.count)
+
+        for (method, payload) in [(captureMethod, [0, 1]), (acknowledgeMethod, offline), (acknowledgeMethod, invalid)] {
+            try await expectInvalid(plugin, method: method, bytes: payload)
+        }
+
+        let saved = try await plugin.invoke(method: acknowledgeMethod, bytes: offline + capture.dropFirst(header.count))
+        record(saved == expected, "guest returns the captured receipt with its acknowledgement")
+    }
+
+    private func expectInvalid(_ plugin: MobileRolloutPlugin, method: UInt32, bytes: [UInt8]) async throws {
+        do {
+            _ = try await plugin.invoke(method: method, bytes: bytes)
+            record(false, "malformed recovery request reached the store")
+        } catch PluginError.invalidArgument {
+            record(true, "guest rejects malformed recovery requests")
+        }
     }
 
     private func quietHold(_ first: LeptosKitApplicationController, _ session: MobileQuietUpdates) async throws {
