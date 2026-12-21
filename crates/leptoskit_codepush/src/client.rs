@@ -141,6 +141,14 @@ impl Transport for FileTransport {
 
 	fn fetch_within(&mut self, url: &str, max_bytes: u64) -> Result<Vec<u8>, CodePushError> {
 		let path = decode_path(url.strip_prefix("file://").unwrap_or(url))?;
+		// Windows verbatim paths from canonicalize require backslashes even
+		// in the URL suffix the client appends to the store root.
+		#[cfg(windows)]
+		let path = if path.starts_with(r"\\?\") {
+			path.replace('/', r"\")
+		} else {
+			path
+		};
 		let file = std::fs::File::open(&path).map_err(|error| {
 			if error.kind() == std::io::ErrorKind::NotFound {
 				CodePushError::NotFound(path)
