@@ -266,7 +266,7 @@ What each platform draws:
 - **Earlier macOS and iOS:** the system's blur material behind the element.
 - **Android, Linux, Windows, the terminal, HarmonyOS, and generated Apple and Android apps:** no blur yet. Only the element's background shows, so choose one that reads on its own.
 
-Keep glass on the controls that float above content, and don't stack glass on glass. With skribble, `WiredGlass` from `leptoskit_skribble` draws a pane with a hand-drawn rim on top of a backdrop.
+Keep glass on the controls that float above content, and don't stack glass on glass. With skribble, `WiredGlass` from the external [`leptoskit_skribble`](https://crates.io/crates/leptoskit_skribble) crate, maintained by [skribble](https://openbudgetfun.github.io/skribble/guides/leptoskit), draws a pane with a hand-drawn rim on top of a backdrop.
 
 ## Clear the status bar and home indicator
 
