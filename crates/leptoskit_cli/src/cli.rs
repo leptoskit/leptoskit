@@ -704,6 +704,8 @@ pub enum CodepushCommand {
 		#[arg(long, value_name = "PATH")]
 		signing_key: Option<String>,
 	},
+	/// Signs a rollout for the latest local release. Run `publish` to update a bucket.
+	Rollout(codepush::RolloutArgs),
 	/// Creates a publisher signing key for `codepush.public_keys`, or an
 	/// approver key with `--approver`, and prints its public key.
 	Keygen {

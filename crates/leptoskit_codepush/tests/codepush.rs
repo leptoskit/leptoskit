@@ -2290,3 +2290,327 @@ fn a_client_with_a_policy_refuses_releases_without_approvals_before_downloading(
 	));
 	assert!(!staging.exists());
 }
+
+mod rollout_transport {
+	use super::*;
+	use leptoskit_codepush::rollout::{Requirement, Rollout, RolloutState, Status, Track};
+
+	const INDEX: &str = "app/staging/index.json";
+	const EXPIRY: u64 = 4_000_000_000;
+
+	fn policy(revision: u64, status: Status) -> Rollout {
+		Rollout {
+			revision,
+			status,
+			expires_unix: EXPIRY,
+			basis_points: if revision < 3 { 500 } else { 10_000 },
+			requirement: Requirement::Optional,
+		}
+	}
+
+	fn track(keys: &TrustedKeys) -> Track<'_> {
+		Track {
+			app: "app",
+			channel: "staging",
+			keys,
+		}
+	}
+
+	fn set(store: &ReleaseStore, revision: u64, status: Status) {
+		store
+			.set_rollout(
+				track(&trusted()),
+				&publisher(),
+				policy(revision, status),
+				10,
+			)
+			.unwrap();
+	}
+
+	#[test]
+	fn latest_only_requests_one_bounded_index_and_rechecks_the_limit() {
+		struct IndexOnly {
+			body: Option<Vec<u8>>,
+		}
+		impl Transport for IndexOnly {
+			fn fetch(&mut self, _: &str) -> Result<Vec<u8>, CodePushError> {
+				panic!("unexpected unbounded fetch")
+			}
+
+			fn fetch_within(&mut self, url: &str, limit: u64) -> Result<Vec<u8>, CodePushError> {
+				assert_eq!(url, format!("{REGISTRY}/{INDEX}"));
+				assert_eq!(limit, ObjectKind::Index.max_bytes());
+				Ok(self.body.take().expect("one index request"))
+			}
+		}
+		let scratch = Scratch::new("rollout-bounds");
+		let (store, _) = staging_history(&scratch);
+		set(&store, 1, Status::Paused);
+		let read = |body| {
+			CodePushClient::new(
+				IndexOnly { body: Some(body) },
+				REGISTRY,
+				"app",
+				"staging",
+				Version::new(1, 0, 0),
+				2,
+				Vec::new(),
+				trusted(),
+			)
+			.latest_with_rollout(10)
+		};
+		assert!(
+			read(std::fs::read(store.root().join(INDEX)).unwrap())
+				.unwrap()
+				.unwrap()
+				.1
+				.is_some()
+		);
+		assert!(matches!(
+			read(vec![0; ObjectKind::Index.max_bytes() as usize + 1]),
+			Err(CodePushError::Malformed(_))
+		));
+	}
+
+	#[test]
+	fn concurrent_signers_cannot_commit_conflicting_revisions() {
+		let scratch = Scratch::new("rollout-race");
+		let (store, _) = staging_history(&scratch);
+		set(&store, 1, Status::Running);
+		let sign =
+			|status| store.set_rollout(track(&trusted()), &publisher(), policy(2, status), 10);
+		std::thread::scope(|scope| {
+			let paused = scope.spawn(|| sign(Status::Paused));
+			let withdrawn = scope.spawn(|| sign(Status::Withdrawn));
+			let results = [paused.join().unwrap(), withdrawn.join().unwrap()];
+			assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+			assert!(
+				results
+					.iter()
+					.any(|result| matches!(result, Err(CodePushError::RegistryConflict(_))))
+			);
+		});
+	}
+
+	#[test]
+	fn current_release_refreshes_policy_without_downloading_or_changing_release_files() {
+		let scratch = Scratch::new("rollout-local");
+		let (store, _) = staging_history(&scratch);
+		let original = store.latest("app", "staging").unwrap().unwrap();
+		let objects = store.release_objects(&original).unwrap();
+		let mut client = CodePushClient::new(
+			FileTransport,
+			format!("file://{}", store.root().display()),
+			"app",
+			"staging",
+			Version::new(1, 0, 0),
+			2,
+			Vec::new(),
+			trusted(),
+		);
+		assert!(client.latest_with_rollout(10).unwrap().unwrap().1.is_none());
+		let mut state = RolloutState::default();
+		for (revision, status) in [
+			(1, Status::Running),
+			(2, Status::Paused),
+			(3, Status::Running),
+			(4, Status::Withdrawn),
+		] {
+			set(&store, revision, status);
+			let (offer, control) = client.latest_with_rollout(10).unwrap().unwrap();
+			assert_eq!(offer.manifest, original.manifest);
+			assert_eq!(
+				state
+					.accept(track(&trusted()), &offer, &control.unwrap(), 10)
+					.unwrap(),
+				policy(revision, status)
+			);
+			assert!(client.check().is_err());
+			assert!(client.latest_with_rollout(EXPIRY).is_err());
+			for object in &objects {
+				assert_eq!(
+					store.read_object(&object.key).unwrap().as_ref(),
+					Some(&object.bytes)
+				);
+			}
+		}
+		let mut legacy = staging_client(published(&store, "staging").responses(), Vec::new());
+		assert!(legacy.download_verified().is_err());
+		assert!(
+			store
+				.plan_update("app", "staging", &Version::new(0, 9, 0), 1)
+				.is_err()
+		);
+	}
+
+	#[test]
+	fn publishing_does_not_overwrite_a_pause_seen_during_upload() {
+		struct RacingBucket {
+			initial: Option<Vec<u8>>,
+			paused: Vec<u8>,
+		}
+		impl Bucket for RacingBucket {
+			fn get(&mut self, key: &ObjectKey) -> Result<Option<Vec<u8>>, CodePushError> {
+				assert_eq!(key.as_str(), INDEX);
+				Ok(Some(
+					self.initial.take().unwrap_or_else(|| self.paused.clone()),
+				))
+			}
+
+			fn put(&mut self, _: &StaticObject) -> Result<(), CodePushError> {
+				panic!("must not replace a concurrent publication")
+			}
+		}
+		let scratch = Scratch::new("rollout-publish-race");
+		let (store, _) = staging_history(&scratch);
+		set(&store, 1, Status::Running);
+		let initial = std::fs::read(store.root().join(INDEX)).unwrap();
+		set(&store, 2, Status::Paused);
+		let paused = std::fs::read(store.root().join(INDEX)).unwrap();
+		set(&store, 3, Status::Running);
+		let mut bucket = RacingBucket {
+			initial: Some(initial),
+			paused,
+		};
+		assert!(matches!(
+			publish_channel(&store, "app", "staging", &mut bucket),
+			Err(CodePushError::RegistryConflict(_))
+		));
+	}
+
+	#[test]
+	fn republishing_and_pulling_reconcile_only_newer_authenticated_controls() {
+		let scratch = Scratch::new("rollout-bucket");
+		let (store, _) = staging_history(&scratch);
+		let mut bucket = published(&store, "staging");
+		let legacy = bucket.objects[INDEX].clone();
+		let runner = ReleaseStore::open(scratch.path.join("runner")).unwrap();
+		let pull =
+			|bucket: &mut MemoryBucket| pull_channel(&runner, "app", "staging", bucket, &trusted());
+		let publish = |bucket: &mut MemoryBucket| publish_channel(&store, "app", "staging", bucket);
+		set(&store, 1, Status::Running);
+		bucket.puts.clear();
+		bucket.fail_after = Some(0);
+		assert!(publish(&mut bucket).is_err());
+		assert_eq!(bucket.objects[INDEX], legacy);
+		bucket.fail_after = None;
+		assert_eq!(publish(&mut bucket).unwrap().written, 1);
+		let first = bucket.objects[INDEX].clone();
+		pull(&mut bucket).unwrap();
+		set(&store, 2, Status::Paused);
+		publish(&mut bucket).unwrap();
+		let second = bucket.objects[INDEX].clone();
+		assert_eq!(publish(&mut bucket).unwrap().written, 0);
+		assert_eq!(bucket.puts, [INDEX, INDEX]);
+		assert!(publish_channel(&runner, "app", "staging", &mut bucket).is_err());
+		set(&runner, 2, Status::Withdrawn);
+		assert!(pull(&mut bucket).is_err());
+		assert!(publish_channel(&runner, "app", "staging", &mut bucket).is_err());
+		assert_eq!(bucket.objects[INDEX], second);
+		set(&store, 3, Status::Running);
+		publish(&mut bucket).unwrap();
+		let latest = bucket.objects[INDEX].clone();
+		for _ in 0..2 {
+			assert!(matches!(
+				pull(&mut bucket).unwrap(),
+				PullReport::Pulled {
+					imported: false,
+					..
+				}
+			));
+		}
+		for stale in [first, second, legacy] {
+			bucket.objects.insert(INDEX.into(), stale);
+			assert!(pull(&mut bucket).is_err());
+			assert_eq!(
+				std::fs::read(runner.root().join(INDEX)).unwrap(),
+				latest.bytes
+			);
+		}
+	}
+
+	#[test]
+	fn invalid_control_cannot_be_used_as_a_revision_floor_or_silently_replaced() {
+		let scratch = Scratch::new("rollout-tamper");
+		let (store, _) = staging_history(&scratch);
+		set(&store, 1, Status::Running);
+		let mut bucket = published(&store, "staging");
+		let original = bucket.objects[INDEX].bytes.clone();
+		let mut value: serde_json::Value = serde_json::from_slice(&original).unwrap();
+		value["rollout"]["signature"] = "00".repeat(64).into();
+		let forged = serde_json::to_vec(&value).unwrap();
+		bucket.objects.get_mut(INDEX).unwrap().bytes = forged.clone();
+		assert!(
+			staging_client(bucket.responses(), Vec::new())
+				.latest_with_rollout(10)
+				.is_err()
+		);
+		assert!(publish_channel(&store, "app", "staging", &mut bucket).is_err());
+		assert!(pull_channel(&store, "app", "staging", &mut bucket, &trusted()).is_err());
+		let path = store.root().join(INDEX);
+		std::fs::write(&path, &forged).unwrap();
+		bucket.objects.get_mut(INDEX).unwrap().bytes = original;
+		assert!(pull_channel(&store, "app", "staging", &mut bucket, &trusted()).is_err());
+		assert!(
+			store
+				.set_rollout(
+					track(&trusted()),
+					&publisher(),
+					policy(2, Status::Running),
+					10
+				)
+				.is_err()
+		);
+		assert_eq!(std::fs::read(&path).unwrap(), forged);
+	}
+
+	#[test]
+	fn a_new_release_waits_for_its_own_higher_revision_even_after_expiry() {
+		let scratch = Scratch::new("rollout-next");
+		let (store, _) = staging_history(&scratch);
+		let mut old = policy(4, Status::Paused);
+		old.expires_unix = 11;
+		store
+			.set_rollout(track(&trusted()), &publisher(), old.clone(), 10)
+			.unwrap();
+		let before = std::fs::read(store.root().join(INDEX)).unwrap();
+		let mut bucket = MemoryBucket::default();
+		assert!(publish_channel(&store, "app", "staging", &mut bucket).is_err());
+		store
+			.ingest_directory(
+				&publisher(),
+				"app",
+				"staging",
+				&Version::new(2, 0, 0),
+				1,
+				&write_bundle(&scratch, "next", "third"),
+				false,
+			)
+			.unwrap();
+		assert_eq!(std::fs::read(store.root().join(INDEX)).unwrap(), before);
+		assert!(publish_channel(&store, "app", "staging", &mut bucket).is_err());
+		assert!(bucket.puts.is_empty());
+		for invalid in [old, policy(3, Status::Running), policy(4, Status::Running)] {
+			assert!(
+				store
+					.set_rollout(track(&trusted()), &publisher(), invalid, 11)
+					.is_err()
+			);
+		}
+		set(&store, 5, Status::Running);
+		set(&store, 5, Status::Running);
+		publish_channel(&store, "app", "staging", &mut bucket).unwrap();
+		let mut value: serde_json::Value =
+			serde_json::from_slice(&bucket.objects[INDEX].bytes).unwrap();
+		let previous: serde_json::Value = serde_json::from_slice(&before).unwrap();
+		for control in [previous["rollout"].clone(), serde_json::Value::Null] {
+			value["rollout"] = control;
+			bucket.objects.get_mut(INDEX).unwrap().bytes = serde_json::to_vec(&value).unwrap();
+			assert!(
+				staging_client(bucket.responses(), Vec::new())
+					.latest_with_rollout(10)
+					.is_err()
+			);
+		}
+	}
+}

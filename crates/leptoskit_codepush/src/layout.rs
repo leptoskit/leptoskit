@@ -31,7 +31,11 @@ use semver::Version;
 use serde::Deserialize;
 use serde::Serialize;
 
+use crate::CodePushError;
 use crate::manifest::BundleManifest;
+use crate::rollout::Rollout;
+use crate::rollout::SignedRollout;
+use crate::rollout::Track;
 use crate::signing::ReleaseSignature;
 
 /// The channel index file name.
@@ -58,6 +62,10 @@ pub const APPROVALS_EXTENSION: &str = "json";
 /// The `index.json` format version.
 pub const INDEX_FORMAT_VERSION: u32 = 1;
 
+// A v1 reader ignores extra JSON fields. Make it reject a governed release
+// instead of installing it without checking its policy.
+pub(crate) const ROLLOUT_INDEX_VERSION: u32 = 2;
+
 /// How long caches may serve `index.json` before revalidating: how quickly
 /// devices behind a CDN see a new release.
 pub const INDEX_CACHE_CONTROL: &str = "public, max-age=60";
@@ -80,6 +88,93 @@ pub struct ChannelIndex {
 	/// without one.
 	#[serde(default)]
 	pub signature: Option<ReleaseSignature>,
+}
+
+/// One atomic wire document. Keep the original public release type usable
+/// by callers constructing legacy indexes with struct literals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RegistryIndex {
+	#[serde(flatten)]
+	pub release: ChannelIndex,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub rollout: Option<SignedRollout>,
+}
+
+impl RegistryIndex {
+	pub fn parse(bytes: &[u8]) -> Result<Self, CodePushError> {
+		if bytes.len() as u64 > ObjectKind::Index.max_bytes() {
+			return Err(CodePushError::Malformed("index exceeds 2 MiB".into()));
+		}
+
+		let index: Self = serde_json::from_slice(bytes)?;
+
+		match (index.release.format_version, &index.rollout) {
+			(INDEX_FORMAT_VERSION, None) | (ROLLOUT_INDEX_VERSION, Some(_)) => Ok(index),
+			(version, _) => Err(CodePushError::UnsupportedFormatVersion(version)),
+		}
+	}
+
+	pub fn bytes(&self) -> Result<Vec<u8>, CodePushError> {
+		let bytes = serde_json::to_vec_pretty(self)?;
+
+		if bytes.len() as u64 > ObjectKind::Index.max_bytes() {
+			return Err(CodePushError::Malformed("index exceeds 2 MiB".into()));
+		}
+
+		Ok(bytes)
+	}
+
+	// Expiry matters when acting on a policy. An expired, authenticated
+	// revision still establishes a floor for the next publication.
+	pub fn verify(&self, track: Track<'_>) -> Result<Option<Rollout>, CodePushError> {
+		let manifest = &self.release.manifest;
+
+		if manifest.app != track.app || manifest.channel != track.channel {
+			return Err(CodePushError::WrongTarget {
+				tracked: format!("{}/{}", track.app, track.channel),
+				offered: format!("{}/{}", manifest.app, manifest.channel),
+			});
+		}
+
+		track
+			.keys
+			.verify(manifest, self.release.signature.as_ref())?;
+		self.rollout
+			.as_ref()
+			.map(|control| control.policy(track, manifest))
+			.transpose()
+	}
+
+	/// Compare only authenticated revisions. A retry may repeat the exact
+	/// document but cannot change its meaning or move the release backwards.
+	pub fn verify_change(
+		&self,
+		track: Track<'_>,
+		previous: Option<&Self>,
+	) -> Result<Option<Rollout>, CodePushError> {
+		let next = self.verify(track)?;
+
+		if let Some(previous) = previous.filter(|previous| *previous != self) {
+			let old = previous.verify(track)?;
+			let before = &previous.release.manifest;
+			let after = &self.release.manifest;
+			let before_id = (&before.version, before.build);
+			let after_id = (&after.version, after.build);
+			let changed_release = after_id == before_id
+				&& (before != after || previous.release.signature != self.release.signature);
+			let lost_or_stale =
+				old.is_some_and(|old| next.as_ref().is_none_or(|new| new.revision <= old.revision));
+
+			if after_id < before_id || changed_release || lost_or_stale {
+				return Err(CodePushError::RegistryConflict(format!(
+					"{}/{} release or rollout revision",
+					track.app, track.channel
+				)));
+			}
+		}
+
+		Ok(next)
+	}
 }
 
 /// What a file in the layout holds, which decides how it is served.

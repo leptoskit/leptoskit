@@ -1,0 +1,37 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Signs a rollout for the latest local release. Run `publish` to update a bucket
+
+Usage: leptoskit codepush rollout [OPTIONS] --revision <REVISION> --expires-unix <EXPIRES_UNIX> --status <running|paused|withdrawn> --basis-points <BASIS_POINTS>
+
+Options:
+      --app-target <NAME>
+          Select a named target from the root leptoskit.toml
+      --store <STORE>
+          Release store directory [default: releases]
+      --channel <CHANNEL>
+          Release channel, as passed to `release` [default: production]
+      --platform <PLATFORM>
+          Resolve the channel for this application platform
+      --signing-key <PATH>
+          Publisher key file. Defaults to `LEPTOSKIT_CODEPUSH_SIGNING_KEY`
+      --revision <REVISION>
+          Positive, increasing revision across all releases on this channel
+      --expires-unix <EXPIRES_UNIX>
+          First Unix second when this policy can no longer authorize an update
+      --status <running|paused|withdrawn>
+          Use running to start, resume or expand a rollout
+      --basis-points <BASIS_POINTS>
+          Cohort size from 0 to 10000 (100 basis points is 1%)
+      --minimum-bundle <VERSION+BUILD>
+          Minimum supported bundle on this channel
+      --minimum-native <VERSION+BUILD>
+          Minimum supported native shell
+      --deadline-unix <DEADLINE_UNIX>
+          First Unix second to restrict new sensitive work below a minimum
+  -h, --help
+          Print help
+  -V, --version
+          Print version

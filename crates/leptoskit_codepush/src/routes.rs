@@ -283,9 +283,16 @@ async fn check(
 	let current = Version::parse(&query.version)
 		.map_err(|error| ApiError::bad_request(format!("invalid version: {error}")))?;
 	let plan = blocking(permit, move || {
-		Ok(state
+		state
 			.store
-			.plan_update(&app, &channel, &current, query.build)?)
+			.plan_update(&app, &channel, &current, query.build)
+			.map_err(|error| match error {
+				StoreError::CodePush(crate::CodePushError::Activation(_)) => ApiError {
+					status: StatusCode::CONFLICT,
+					message: "this channel requires a rollout-aware host".into(),
+				},
+				error => error.into(),
+			})
 	})
 	.await?;
 	Ok(Json(plan))

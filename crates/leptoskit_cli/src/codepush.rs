@@ -19,6 +19,8 @@ use crate::s3::S3Bucket;
 use crate::s3::S3Location;
 
 mod approvals;
+mod rollout;
+pub use rollout::RolloutArgs;
 #[cfg(windows)]
 mod private_key_windows;
 
@@ -55,6 +57,7 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 			mandatory,
 			signing_key.as_deref(),
 		),
+		CodepushCommand::Rollout(args) => args.run(),
 		CodepushCommand::Keygen { out, approver } => keygen(&out, approver),
 		CodepushCommand::Approve {
 			release,
@@ -247,8 +250,18 @@ fn publish(
 		.map_err(|error| anyhow::anyhow!("could not open the release store: {error}"))?;
 	let mut bucket = S3Bucket::from_env(location)?;
 	let app = &config.app.name;
-	let report = leptoskit_codepush::publish_channel(&release_store, app, &channel, &mut bucket)
-		.map_err(|error| anyhow::anyhow!("could not publish {app}/{channel}: {error}"))?;
+	let report = if config.codepush.public_keys.is_empty() {
+		leptoskit_codepush::publish_channel(&release_store, app, &channel, &mut bucket)
+	} else {
+		let keys = leptoskit_codepush::TrustedKeys::from_hex(&config.codepush.public_keys)?;
+		let track = leptoskit_codepush::rollout::Track {
+			app,
+			channel: &channel,
+			keys: &keys,
+		};
+		leptoskit_codepush::publish::publish_channel_with_keys(&release_store, track, &mut bucket)
+	}
+	.map_err(|error| anyhow::anyhow!("could not publish {app}/{channel}: {error}"))?;
 	let uploaded = if report.releases.is_empty() {
 		"no new releases".to_owned()
 	} else {

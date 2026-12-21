@@ -518,3 +518,41 @@ async fn approvals_are_served_like_the_index() {
 		);
 	}
 }
+
+#[tokio::test]
+async fn a_governed_channel_serves_the_whole_policy_and_refuses_legacy_plans() {
+	use leptoskit_codepush::TrustedKeys;
+	use leptoskit_codepush::rollout::{Requirement, Rollout, Status, Track};
+	let scratch = Scratch::new("rollout");
+	let (store, _) = store(&scratch);
+	let router = codepush_router(store.clone());
+	let signer = ReleaseSigningKey::from_seed(&[0x11; 32]);
+	let keys = TrustedKeys::new([signer.public_key()]).unwrap();
+	let track = Track {
+		app: "app",
+		channel: "production",
+		keys: &keys,
+	};
+	for (revision, status) in [(1, Status::Running), (2, Status::Paused)] {
+		let policy = Rollout {
+			revision,
+			status,
+			expires_unix: 100,
+			basis_points: 500,
+			requirement: Requirement::Optional,
+		};
+		store.set_rollout(track, &signer, policy, 1).unwrap();
+		let response = request(&router, "/app/production/index.json").await;
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+		let bytes = axum::body::to_bytes(response.into_body(), 2 * 1024 * 1024)
+			.await
+			.unwrap();
+		assert_eq!(
+			bytes,
+			std::fs::read(store.root().join("app/production/index.json")).unwrap()
+		);
+		let legacy = request(&router, "/app/production/check?version=0.1.0&build=0").await;
+		assert_eq!(legacy.status(), StatusCode::CONFLICT);
+	}
+}

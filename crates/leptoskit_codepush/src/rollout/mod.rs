@@ -67,7 +67,8 @@
 //! safe point with fresh time and work state. Only health confirmation can
 //! raise the installed floor. To revert a confirmed update, package the
 //! known-good files under a higher version, sign it and advance the revision.
-//! The installer, CLI and native hosts do not yet apply these controls.
+//! Use `lk codepush rollout` to sign the channel index. Hosts must opt in
+//! explicitly and persist the accepted revision before downloading.
 
 use semver::Version;
 use serde::Deserialize;
@@ -317,6 +318,26 @@ impl SignedRollout {
 	) -> Result<Statement, CodePushError> {
 		let manifest = &offer.manifest;
 		track.keys.verify(manifest, offer.signature.as_ref())?;
+		let statement = self.bound_statement(track, manifest)?;
+		statement.rollout.check_expiry(now)?;
+		Ok(statement)
+	}
+
+	/// Authenticate the binding even for an expired revision being renewed.
+	/// The caller independently verifies the manifest signature.
+	pub(crate) fn policy(
+		&self,
+		track: Track<'_>,
+		manifest: &BundleManifest,
+	) -> Result<Rollout, CodePushError> {
+		Ok(self.bound_statement(track, manifest)?.rollout)
+	}
+
+	fn bound_statement(
+		&self,
+		track: Track<'_>,
+		manifest: &BundleManifest,
+	) -> Result<Statement, CodePushError> {
 		let statement = self.verify_statement(track)?;
 
 		if manifest.app != track.app
@@ -326,12 +347,17 @@ impl SignedRollout {
 			return Err(invalid("control, release or installed track mismatch"));
 		}
 		statement.rollout.validate_candidate(manifest)?;
+		Ok(statement)
+	}
+}
 
-		if now >= statement.rollout.expires_unix {
+impl Rollout {
+	pub(crate) fn check_expiry(&self, now: u64) -> Result<(), CodePushError> {
+		if now >= self.expires_unix {
 			return Err(invalid("expired control"));
 		}
 
-		Ok(statement)
+		Ok(())
 	}
 }
 

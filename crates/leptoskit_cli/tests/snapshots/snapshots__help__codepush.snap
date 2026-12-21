@@ -8,6 +8,7 @@ Usage: leptoskit codepush [OPTIONS] <COMMAND>
 
 Commands:
   release  Packs a directory into a versioned release signed with the publisher key
+  rollout  Signs a rollout for the latest local release. Run `publish` to update a bucket
   keygen   Creates a publisher signing key for `codepush.public_keys`, or an approver key with `--approver`, and prints its public key
   approve  Signs a source approval for a release you rebuilt yourself from a public commit, after checking that every file matches
   attach   Attaches signed source approvals to the releases they approve, so `publish` and `serve` hand them to devices
