@@ -32,6 +32,37 @@ pub fn configuration(id: &str) -> Schema {
 			}
 		}
 	}]);
+	// Only target overrides require a native track. Root policies retain
+	// their existing opt-in and legacy channel semantics.
+	definitions["TargetConfig"]["allOf"] = serde_json::json!([{
+		"if": {
+			"required": ["codepush"],
+			"properties": { "codepush": {
+				"type": "object",
+				"anyOf": [
+					{ "required": ["enabled"], "properties": { "enabled": { "const": true } } },
+					{ "required": ["native_track"], "properties": { "native_track": { "type": "object" } } }
+				]
+			} }
+		},
+		"then": {
+			"required": ["platform"],
+			"properties": { "codepush": {
+				"required": ["native_track"],
+				"properties": { "native_track": { "type": "object" } }
+			} },
+			"anyOf": [
+				{ "properties": {
+					"platform": { "enum": ["ios", "android"] },
+					"codepush": { "properties": { "native_track": { "properties": { "distribution": { "const": "internal" } } } } }
+				} },
+				{ "properties": {
+					"platform": { "const": "android" },
+					"codepush": { "properties": { "native_track": { "properties": { "distribution": { "const": "direct" } } } } }
+				} }
+			]
+		}
+	}]);
 	let target = &mut definitions["RpcTarget"];
 	target["required"] = serde_json::json!(["language"]);
 	target["properties"]["language"]["enum"] = serde_json::json!(RPC_TARGETS);

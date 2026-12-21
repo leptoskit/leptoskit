@@ -308,7 +308,7 @@ fn publish(
 
 /// Reads the signing key from `path`, or from [`SIGNING_KEY_ENV`] without
 /// one. Errors never quote the key.
-fn load_signing_key(path: Option<&str>) -> Result<ReleaseSigningKey> {
+pub(crate) fn load_signing_key(path: Option<&str>) -> Result<ReleaseSigningKey> {
 	load_key(path, SIGNING_KEY_ENV, "signing key", || {
 		format!(
 			"releases must be signed: pass --signing-key <PATH> or set {SIGNING_KEY_ENV}; create \

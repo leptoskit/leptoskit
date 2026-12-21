@@ -6089,6 +6089,17 @@
 					],
 					"default": null
 				},
+				"codepush": {
+					"description": "Replaces the entire application code push policy. Enabling it requires\nan internal iOS or Android track, or a direct Android track.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CodePushConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"db": {
 					"description": "Database used by this target, independent of other targets.",
 					"anyOf": [
@@ -6167,7 +6178,101 @@
 					"default": null
 				}
 			},
-			"additionalProperties": false
+			"additionalProperties": false,
+			"allOf": [
+				{
+					"if": {
+						"properties": {
+							"codepush": {
+								"type": "object",
+								"anyOf": [
+									{
+										"properties": {
+											"enabled": {
+												"const": true
+											}
+										},
+										"required": [
+											"enabled"
+										]
+									},
+									{
+										"properties": {
+											"native_track": {
+												"type": "object"
+											}
+										},
+										"required": [
+											"native_track"
+										]
+									}
+								]
+							}
+						},
+						"required": [
+							"codepush"
+						]
+					},
+					"then": {
+						"properties": {
+							"codepush": {
+								"properties": {
+									"native_track": {
+										"type": "object"
+									}
+								},
+								"required": [
+									"native_track"
+								]
+							}
+						},
+						"anyOf": [
+							{
+								"properties": {
+									"codepush": {
+										"properties": {
+											"native_track": {
+												"properties": {
+													"distribution": {
+														"const": "internal"
+													}
+												}
+											}
+										}
+									},
+									"platform": {
+										"enum": [
+											"ios",
+											"android"
+										]
+									}
+								}
+							},
+							{
+								"properties": {
+									"codepush": {
+										"properties": {
+											"native_track": {
+												"properties": {
+													"distribution": {
+														"const": "direct"
+													}
+												}
+											}
+										}
+									},
+									"platform": {
+										"const": "android"
+									}
+								}
+							}
+						],
+						"required": [
+							"platform"
+						]
+					}
+				}
+			]
 		},
 		"ThemeConfig": {
 			"description": "Design tokens from the `[theme]` table, matching CSS custom properties\nthat Tailwind `var(--name)` utilities and the process-wide `Theme` map\nresolve.\n\n```toml\n[theme.colors]\nbrand = \"#3b82f6\"\nink = \"black\"\n\n[theme.lengths]\ngap = \"1rem\"\npad = \"16px\"\n\n[theme.fonts.hand]\nfamily = \"Skribble Noto Sketch\"\nfaces = [{ file = \"fonts/NotoSketch-Regular.ttf\" }]\n```\n\nCall `Theme::install_maps(&theme.colors, &theme.lengths)` once at app\nstartup so native paint and the web `:root` sheet see the same names.\nFonts need no call: the build bundles them and every host registers them\nbefore its first layout.",

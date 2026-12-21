@@ -400,4 +400,5 @@ fn replacement_refs_and_a_clean_worktree_cannot_hide_native_edits() {
 	assert!(result.reasons.contains(&"major_required"));
 }
 
+mod approved;
 mod monochange;
