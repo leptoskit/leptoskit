@@ -7,6 +7,7 @@
 //! the steps the stores' APIs can't take, which a person, or an agent with
 //! `leptoskit skill`, finishes in each dashboard.
 
+mod android_artifact;
 pub mod app_store;
 pub mod chrome;
 pub mod edge;
@@ -24,6 +25,7 @@ pub mod quest;
 pub mod screenshots;
 pub mod secrets;
 pub mod solana;
+pub mod solana_artifact;
 pub mod steps;
 pub mod tools;
 
@@ -52,6 +54,8 @@ pub enum PublishCommand {
 	Apple(Box<app_store::delivery::Delivery>),
 	/// Verify a signed Android bundle, upload a draft, or submit for managed Play review.
 	PlayArtifact(Box<play_artifact::Args>),
+	/// Verify an approved Android APK for Solana dApp Store review.
+	SolanaArtifact(Box<solana_artifact::Delivery>),
 }
 
 /// `leptoskit publish`'s arguments.

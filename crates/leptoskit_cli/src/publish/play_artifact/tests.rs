@@ -19,6 +19,8 @@ use crate::publish::tests::store;
 #[cfg(unix)]
 mod review;
 
+const RUNTIME: &str = "base/assets/codepush.json";
+
 fn bundle_bytes() -> Vec<u8> {
 	crate::extension::zip::archive(&[(RUNTIME.into(), br#"{"enabled":false}"#.to_vec())]).unwrap()
 }
@@ -28,13 +30,21 @@ fn runtime_must_be_one_regular_entry_with_an_explicit_disabled_boolean() {
 	use crate::extension::zip::archive;
 
 	let valid = (RUNTIME.to_owned(), br#"{"enabled":false}"#.to_vec());
-	verify_runtime(&bundle_bytes()).unwrap();
+	AndroidArtifact::Aab
+		.verify_runtime(&bundle_bytes())
+		.unwrap();
 	let compressed = |size| {
 		let value = json!({"enabled":false, "app":"a".repeat(size)});
 		archive(&[(RUNTIME.into(), value.to_string().into_bytes())]).unwrap()
 	};
-	verify_runtime(&compressed(1024)).unwrap();
-	assert!(verify_runtime(&compressed(1024 * 1024)).is_err());
+	AndroidArtifact::Aab
+		.verify_runtime(&compressed(1024))
+		.unwrap();
+	assert!(
+		AndroidArtifact::Aab
+			.verify_runtime(&compressed(1024 * 1024))
+			.is_err()
+	);
 	for json in [
 		"{}",
 		"null",
@@ -49,10 +59,21 @@ fn runtime_must_be_one_regular_entry_with_an_explicit_disabled_boolean() {
 		r#"{"enabled":false,"enabled":false}"#,
 	] {
 		let bytes = archive(&[(RUNTIME.into(), json.as_bytes().to_vec())]).unwrap();
-		assert!(verify_runtime(&bytes).is_err(), "{json}");
+		assert!(
+			AndroidArtifact::Aab.verify_runtime(&bytes).is_err(),
+			"{json}"
+		);
 	}
-	assert!(verify_runtime(&archive(&[]).unwrap()).is_err());
-	assert!(verify_runtime(b"not an archive").is_err());
+	assert!(
+		AndroidArtifact::Aab
+			.verify_runtime(&archive(&[]).unwrap())
+			.is_err()
+	);
+	assert!(
+		AndroidArtifact::Aab
+			.verify_runtime(b"not an archive")
+			.is_err()
+	);
 
 	for name in [
 		RUNTIME,
@@ -67,16 +88,19 @@ fn runtime_must_be_one_regular_entry_with_an_explicit_disabled_boolean() {
 		"base/assets/codepush.json\0extra",
 	] {
 		let bytes = archive(&[valid.clone(), (name.to_owned(), valid.1.clone())]).unwrap();
-		assert!(verify_runtime(&bytes).is_err(), "{name}");
+		assert!(
+			AndroidArtifact::Aab.verify_runtime(&bytes).is_err(),
+			"{name}"
+		);
 	}
 	let mut mismatch = bundle_bytes();
 	// Mutate only the local filename. The central directory still has the expected name.
 	mismatch[30] = b'x';
-	assert!(verify_runtime(&mismatch).is_err());
+	assert!(AndroidArtifact::Aab.verify_runtime(&mismatch).is_err());
 	let mut symlink = bundle_bytes();
 	let central = symlink.windows(4).position(|m| m == b"PK\x01\x02").unwrap();
 	symlink[central + 40..central + 42].copy_from_slice(&0o120_777_u16.to_le_bytes());
-	assert!(verify_runtime(&symlink).is_err());
+	assert!(AndroidArtifact::Aab.verify_runtime(&symlink).is_err());
 }
 
 #[test]

@@ -14594,6 +14594,437 @@
               }
             }
           ]
+        },
+        {
+          "path": [
+            "publish",
+            "solana-artifact"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Verify an approved Android APK for Solana dApp Store review",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--package"
+              ],
+              "canonical_name": "--package",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--version-name"
+              ],
+              "canonical_name": "--version-name",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--version-code"
+              ],
+              "canonical_name": "--version-code",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--sha256"
+              ],
+              "canonical_name": "--sha256",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--certificate-sha256"
+              ],
+              "canonical_name": "--certificate-sha256",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--app-mint"
+              ],
+              "canonical_name": "--app-mint",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--publisher"
+              ],
+              "canonical_name": "--publisher",
+              "hidden": false,
+              "global": false,
+              "summary": "Public address of the publisher wallet",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--artifact"
+              ],
+              "canonical_name": "--artifact",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--play-upload-sha256"
+              ],
+              "canonical_name": "--play-upload-sha256",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--play-app-signing-sha256"
+              ],
+              "canonical_name": "--play-app-signing-sha256",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--whats-new"
+              ],
+              "canonical_name": "--whats-new",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--preflight"
+              ],
+              "canonical_name": "--preflight",
+              "hidden": false,
+              "global": false,
+              "summary": "Inspect the APK offline without credentials or a publisher installation",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--submit"
+              ],
+              "canonical_name": "--submit",
+              "hidden": false,
+              "global": false,
+              "summary": "Spend from the publisher wallet and submit for review with the approved publisher",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--resume"
+              ],
+              "canonical_name": "--resume",
+              "hidden": false,
+              "global": false,
+              "summary": "Continue an acknowledged interruption using the original private state",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--state-dir"
+              ],
+              "canonical_name": "--state-dir",
+              "hidden": false,
+              "global": false,
+              "summary": "Existing persistent directory owned by the runner, mode 0700",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--publisher-bin"
+              ],
+              "canonical_name": "--publisher-bin",
+              "hidden": false,
+              "global": false,
+              "summary": "Absolute path to the native solana-kit-publisher",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--publisher-sha256"
+              ],
+              "canonical_name": "--publisher-sha256",
+              "hidden": false,
+              "global": false,
+              "summary": "Trusted executable digest from the protected runner lock",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--publisher-version"
+              ],
+              "canonical_name": "--publisher-version",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--publisher-revision"
+              ],
+              "canonical_name": "--publisher-revision",
+              "hidden": false,
+              "global": false,
+              "summary": "Reviewed full git revision from the protected runner lock",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--first-listing-confirmed"
+              ],
+              "canonical_name": "--first-listing-confirmed",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--kyb-confirmed"
+              ],
+              "canonical_name": "--kyb-confirmed",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wallet-funded"
+              ],
+              "canonical_name": "--wallet-funded",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--spend-approved"
+              ],
+              "canonical_name": "--spend-approved",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app-nft-confirmed"
+              ],
+              "canonical_name": "--app-nft-confirmed",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--release-approved"
+              ],
+              "canonical_name": "--release-approved",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--public-on-approval-confirmed"
+              ],
+              "canonical_name": "--public-on-approval-confirmed",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
         }
       ]
     },

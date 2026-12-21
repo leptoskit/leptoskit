@@ -998,6 +998,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Publish { args, command } => match command {
 			Some(crate::publish::PublishCommand::Apple(delivery)) => delivery.run(),
 			Some(crate::publish::PublishCommand::PlayArtifact(args)) => args.run(),
+			Some(crate::publish::PublishCommand::SolanaArtifact(delivery)) => delivery.run(),
 			None => crate::publish::run(&args),
 		},
 
