@@ -496,7 +496,7 @@ fn ios_evidence_requires_an_unambiguous_generated_bundle_identity() -> Result<()
 	let input = revision(root, None, "ios", 1);
 	let variable = INFO.replace("example.app", "$(PRODUCT_BUNDLE_IDENTIFIER)");
 	capture(root, dir, &input, "variable", |path| {
-		write(path, "Info.plist", &variable)
+		write(path, "Info.plist", &variable);
 	})?;
 	let inventory: Value =
 		serde_json::from_slice(&fs::read(dir.join("variable/native/inputs.json"))?)?;
@@ -567,7 +567,7 @@ fn android_evidence_accepts_only_the_literal_debug_suffix() -> Result<()> {
 		git(root, &["update-ref", "HEAD", &commit]);
 		input["candidate"]["commit"] = json!(commit);
 		capture(root, dir, &input, name, |_| {
-			assert_eq!(name, "valid", "reject before preparing a host")
+			assert_eq!(name, "valid", "reject before preparing a host");
 		})
 	};
 	check(&script, "valid")?;
