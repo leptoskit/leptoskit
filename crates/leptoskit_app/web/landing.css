@@ -158,18 +158,16 @@
 	--space-card: clamp(1.5rem, 1.1rem + 1.2vw, 2.25rem);
 }
 /* Plain lettering, chosen in either header (theme.js applies it on both
- * sites): text in the system's face, and the card titles a reader scans
- * (steps, features, deploy tracks) in its bold, as the docs set their
- * section headings; the hero and the section titles stay drawn, as the
- * signature, like the docs' page titles. */
+ * sites): every word in the system's faces, the hero, the section titles
+ * and the drawings of the example (the platform screens, the fan, the map,
+ * the live demo) included, and the headings in its bold, as the docs set
+ * theirs. Only the brand's name stays drawn, as the signature. */
 :root[data-lettering="plain"] {
-	--body:
-		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
-		"Helvetica Neue", Arial, system-ui, sans-serif;
-	--code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	--display: var(--sk-plain);
+	--body: var(--sk-plain);
+	--code: var(--sk-plain-mono);
 }
-:root[data-lettering="plain"] #site h3 {
-	font-family: var(--body);
+:root[data-lettering="plain"] #site :is(h1, h2, h3) {
 	font-weight: 650;
 }
 @media (prefers-color-scheme: dark) {
@@ -438,7 +436,9 @@ html {
 		background: ButtonText;
 	}
 }
-/* "Aa": plain lettering, as in the docs; the wash marks it switched on. */
+/* "Aa", as in the docs: named for the lettering it switches to, and set
+ * in it, the system's face while the page is drawn and the drawn face
+ * while it is plain. */
 #nav-lettering {
 	display: inline-grid;
 	place-items: center;
@@ -450,8 +450,11 @@ html {
 	border-radius: var(--sk-wobbly-small);
 	background: transparent;
 	color: var(--ink);
-	font: 1.1rem/1 var(--body);
+	font: 1.1rem/1 var(--sk-plain);
 	cursor: pointer;
+}
+:root[data-lettering="plain"] #nav-lettering {
+	font-family: var(--sk-font);
 }
 @media (hover: hover) {
 	#nav-lettering:hover {
@@ -470,13 +473,8 @@ html {
 	content: "Plain";
 	font-size: 0.85em;
 }
-#nav-lettering[aria-pressed="true"] {
-	background: color-mix(in srgb, var(--sk-wash) 35%, transparent);
-}
-/* Switched on, it is underlined in ink as well: a wash alone is too faint
- * to read as a state. */
-#nav-lettering[aria-pressed="true"] {
-	box-shadow: inset 0 -3px 0 var(--ink);
+:root[data-lettering="plain"] #nav-lettering::after {
+	content: "Drawn";
 }
 /* Plain at rest, like the buttons beside it (no transparent wavy underline,
  * which WebKit painted faintly): wavy coral arrives only on hover/focus. */
@@ -523,8 +521,9 @@ html {
 	align-items: center;
 	width: max-content;
 }
+/* The brand's name stays drawn under plain lettering. */
 #brand > span {
-	font-family: var(--display);
+	font-family: var(--sk-font);
 	font-size: 1.65rem;
 	letter-spacing: -0.02em;
 }
@@ -542,7 +541,7 @@ html {
 }
 /* Where a reader's larger text would run the header's words together
  * (landing.mjs marks it `data-crowded`), the name stands aside first,
- * still read as the link's name, then the switch's "Plain". */
+ * still read as the link's name, then the switch's word. */
 #header[data-crowded] #brand > span {
 	position: absolute;
 	width: 1px;
@@ -3072,7 +3071,7 @@ a#cloud-note {
 	flex-direction: row;
 	gap: 0.5rem;
 	align-items: center;
-	font-family: var(--display);
+	font-family: var(--sk-font);
 	font-size: 1.4rem;
 	color: var(--ink);
 }
@@ -3842,8 +3841,8 @@ noscript {
 		padding-top: 0.35rem;
 	}
 	/* The top row's switches, set as the links are, after a dashed rule
-	 * (GitHub's, where it is in the menu). Plain lettering shows a tick
-	 * when it is on. */
+	 * (GitHub's, where it is in the menu). The lettering switch is set in
+	 * the lettering it switches to, as the header's is. */
 	#nav-menu > button {
 		display: block;
 		width: fit-content;
@@ -3857,10 +3856,11 @@ noscript {
 		white-space: nowrap;
 		cursor: pointer;
 	}
-	#nav-menu > #menu-lettering[aria-pressed="true"]::after {
-		content: "✓" / "";
-		margin-inline-start: 0.5rem;
-		color: var(--ember-text);
+	#nav-menu > #menu-lettering {
+		font-family: var(--sk-plain);
+	}
+	:root[data-lettering="plain"] #nav-menu > #menu-lettering {
+		font-family: var(--sk-font);
 	}
 }
 @media (min-width: 30.01rem) {
@@ -4448,12 +4448,6 @@ noscript {
 	#ticker > a[aria-current="true"] {
 		text-decoration: underline 2px;
 		text-underline-offset: 0.35em;
-	}
-	/* Plain lettering's wash is dropped here: a Highlight edge says it is
-	 * on. */
-	#nav-lettering[aria-pressed="true"] {
-		outline: 2px solid Highlight;
-		outline-offset: -2px;
 	}
 }
 

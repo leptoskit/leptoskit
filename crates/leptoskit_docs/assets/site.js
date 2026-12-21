@@ -300,14 +300,22 @@
 		}
 	}
 
-	// The header's "Aa" and the sidebar's "Plain lettering" are one switch.
+	// The header's "Aa" and the sidebar's "Plain lettering" are one switch,
+	// named, as the theme switch is, for what it does: to plain lettering,
+	// or back to the site's own, which the theme names (site.css).
 	const letteringButtons = document.querySelectorAll("[data-lk-lettering]");
 	const pressed = () => {
+		const own = getComputedStyle(html)
+			.getPropertyValue("--lk-lettering-own")
+			.trim()
+			.replace(/^["']|["']$/g, "")
+			.toLowerCase() || "styled";
+		const name = html.dataset.lettering === "plain"
+			? `Switch to ${own} lettering`
+			: "Switch to plain lettering";
 		for (const button of letteringButtons) {
-			button.setAttribute(
-				"aria-pressed",
-				String(html.dataset.lettering === "plain"),
-			);
+			button.setAttribute("aria-label", name);
+			if (button.hasAttribute("title")) button.title = name;
 		}
 		measureTitle();
 		fitWholes();

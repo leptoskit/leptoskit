@@ -533,6 +533,13 @@
 		"SkribbleMonoPlayful", "SkribbleMonoFallback", "SkribbleMonoFallbackNarrow",
 		"SkribbleMonoFallbackCourier", ui-monospace, "SFMono-Regular", Menlo,
 		"Cascadia Mono", Consolas, monospace;
+	/* The lettering switch names this site's own lettering "Drawn". */
+	--lk-lettering-own: "Drawn";
+	/* Plain lettering: the system's own faces. */
+	--sk-plain:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
+		"Helvetica Neue", Arial, system-ui, sans-serif;
+	--sk-plain-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 	/* Leading for the drawn lettering. Its ascenders reach 0.77em above the
 	 * baseline and its descenders 0.26em below, so a line needs more room
 	 * than most fonts' to keep a "g" off the capital beneath it. */
@@ -603,38 +610,45 @@
 	color-scheme: light;
 }
 
-/* Plain lettering, chosen with the header's Aa button: text in the system's
- * face for long reading, the sidebar's part names and the contents bar
- * included, and the labels a reader scans while reading (section headings,
- * callout, card and pager titles), set in the face's bold. The page's title
- * and the brand stay drawn, as the signature; so do the frames. */
+/* Plain lettering, chosen with the header's Aa button: every word in the
+ * system's face, the page's title, the sidebar's part names and the
+ * contents bar included, and the headings and labels a reader scans
+ * (titles, callout, card and pager titles) in the face's bold. Only the
+ * brand stays drawn, as the signature; so do the frames. */
 :root:root[data-lettering="plain"] {
-	--lk-font-body:
-		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
-		"Helvetica Neue", Arial, system-ui, sans-serif;
-	--lk-font-display: var(--lk-font-body);
-	--lk-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	--lk-font-body: var(--sk-plain);
+	--lk-font-display: var(--sk-plain);
+	--lk-font-mono: var(--sk-plain-mono);
 }
 
-:root[data-lettering="plain"] :is(.lk-article h1, .lk-brand-name) {
+:root[data-lettering="plain"] .lk-brand-name {
 	font-family: var(--sk-font);
 }
 
+:root[data-lettering="plain"] .lk-article :is(h1, h2, h3, h4, h5, h6),
+:root[data-lettering="plain"] .lk-hero-copy h1,
 :root[data-lettering="plain"]
-	:is(.lk-article
-		:is(h2, h3, h4, h5, h6), .lk-callout-title, .lk-card-title, .lk-pager-title, .lk-toc-title, .lk-toc-mobile
-		summary) {
+	:is(.lk-callout-title, .lk-card-title, .lk-pager-title, .lk-toc-title),
+:root[data-lettering="plain"] .lk-toc-mobile summary {
 	font-weight: 650;
 }
 
-.lk-lettering {
-	font: 400 1.1rem/1 var(--lk-font-body);
+/* The switch names the lettering it switches to, set in that lettering:
+ * "Plain" in the system's face while the page is drawn, "Drawn" in the
+ * drawn face while it is plain. */
+.lk-lettering,
+.lk-sidebar-lettering {
+	font-family: var(--sk-plain);
 }
 
-.lk-lettering[aria-pressed="true"] {
-	background: color-mix(in srgb, var(--sk-wash) 45%, transparent);
-	/* A wash alone is too faint to read as a state. */
-	box-shadow: inset 0 -3px 0 var(--sk-ink);
+:root[data-lettering="plain"] :is(.lk-lettering, .lk-sidebar-lettering) {
+	font-family: var(--sk-font);
+}
+
+.lk-lettering {
+	font-size: 1.1rem;
+	font-weight: 400;
+	line-height: 1;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1977,9 +1991,9 @@ kbd {
 	color: var(--sk-on-accent);
 }
 
-/* Wrap, switched on, is pressed: a sun wash and an ink bar along its foot,
- * as the lettering switch is (a wash alone is too faint to read as a
- * state, 1.2:1 against the paper in light). */
+/* Wrap, switched on, is pressed: a sun wash and an ink bar along its foot
+ * (a wash alone is too faint to read as a state, 1.2:1 against the paper
+ * in light). */
 .lk-wrap[aria-pressed="true"] {
 	border-color: var(--sk-ink);
 	background: color-mix(in srgb, var(--sk-wash) 45%, var(--sk-paper));
@@ -4005,7 +4019,6 @@ summary {
 
 	/* A pressed switch's wash and inset line are dropped here: a
 	 * Highlight edge says it is on. */
-	.lk-lettering[aria-pressed="true"],
 	.lk-wrap[aria-pressed="true"] {
 		outline: 2px solid Highlight;
 		outline-offset: -2px;
@@ -4024,12 +4037,6 @@ summary {
 	.lk-toc a[aria-current="true"],
 	.lk-toc-mobile a[aria-current="true"] {
 		border-left: 3px solid Highlight;
-	}
-
-	.lk-sidebar-lettering[aria-pressed="true"]::before {
-		forced-color-adjust: none;
-		background: Highlight;
-		border-color: Highlight;
 	}
 
 	/* The phone's contents bar and an inline name lose their drawn frame
@@ -4240,8 +4247,8 @@ summary {
 	width: calc(var(--lk-title-last) + 1rem);
 }
 
-/* Where the header's switch is a bare "Aa", the sidebar names it in full,
- * with a drawn box that is filled while it is on. */
+/* Where the header's switch is a bare "Aa", the sidebar names it in full
+ * ("Plain lettering", or "Drawn lettering"). */
 .lk-sidebar-lettering {
 	display: none;
 }
@@ -4257,22 +4264,9 @@ summary {
 		border: 0;
 		background: none;
 		color: var(--sk-ink);
-		font: inherit;
+		font-size: inherit;
+		line-height: inherit;
 		cursor: pointer;
-	}
-
-	.lk-sidebar-lettering::before {
-		content: "";
-		flex: none;
-		width: 1.05rem;
-		height: 1.05rem;
-		border: 2px solid currentColor;
-		border-radius: 3px 5px 3px 4px;
-	}
-
-	.lk-sidebar-lettering[aria-pressed="true"]::before {
-		background: var(--sk-coral);
-		box-shadow: inset 0 0 0 2px var(--sk-paper);
 	}
 }
 
