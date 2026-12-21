@@ -30,7 +30,9 @@ use crate::cli::RpcCommand;
 use crate::cli::SpecFormat;
 
 mod export;
+mod manifest;
 use export::export_from_server;
+use manifest::SupportedClients;
 
 /// Runs a `leptoskit rpc` subcommand.
 pub fn run(command: RpcCommand) -> Result<()> {
@@ -54,9 +56,17 @@ pub fn run(command: RpcCommand) -> Result<()> {
 		),
 		RpcCommand::Check {
 			against,
+			manifest,
 			from,
 			include_internal,
-		} => check(&config, &root, &against, from.as_deref(), include_internal),
+		} => check(
+			&config,
+			&root,
+			against.as_deref(),
+			manifest.as_deref(),
+			from.as_deref(),
+			include_internal,
+		),
 		RpcCommand::List {
 			from,
 			include_internal,
@@ -138,6 +148,22 @@ fn write_spec(
 fn check(
 	config: &LeptoskitConfig,
 	root: &Utf8PathBuf,
+	against: Option<&str>,
+	manifest: Option<&str>,
+	from: Option<&str>,
+	include_internal: bool,
+) -> Result<()> {
+	match (against, manifest) {
+		(Some(against), None) => check_against(config, root, against, from, include_internal),
+		(None, Some(manifest)) => check_manifest(config, root, manifest, from, include_internal),
+		(Some(_), Some(_)) => anyhow::bail!("pass either `--against` or `--manifest`, not both"),
+		(None, None) => anyhow::bail!("pass `--against <spec>` or `--manifest <file>`"),
+	}
+}
+
+fn check_against(
+	config: &LeptoskitConfig,
+	root: &Utf8PathBuf,
 	against: &str,
 	from: Option<&str>,
 	include_internal: bool,
@@ -162,6 +188,66 @@ fn check(
 		"{} contract change(s) against {against} need review; retain the old wire contract or \
 		 publish a separately named endpoint while installed clients still use it",
 		breaks.len()
+	)
+}
+
+fn check_manifest(
+	config: &LeptoskitConfig,
+	root: &Utf8PathBuf,
+	manifest: &str,
+	from: Option<&str>,
+	include_internal: bool,
+) -> Result<()> {
+	let current = visible(config, &acquire_spec(config, root, from)?, include_internal);
+	let manifest_path = root.as_std_path().join(manifest);
+	let clients = SupportedClients::load(&manifest_path)?;
+	let failures = clients.compare(&current, include_internal);
+
+	if failures.is_empty() {
+		let protocols = clients
+			.baselines
+			.iter()
+			.map(|baseline| {
+				format!(
+					"protocol {} {} ({})",
+					baseline.protocol,
+					baseline.status.as_str(),
+					baseline.baseline
+				)
+			})
+			.collect::<Vec<_>>()
+			.join(", ");
+		println!(
+			"no breaking changes across {} still-supported client baseline(s) (protocol minimum \
+			 {}, current {}): {protocols}",
+			clients.baselines.len(),
+			clients.protocol_minimum,
+			clients.current_protocol
+		);
+
+		return Ok(());
+	}
+
+	for failure in &failures {
+		for line in &failure.breaks {
+			println!(
+				"breaking: protocol {} ({}): {line}",
+				failure.protocol, failure.baseline
+			);
+		}
+	}
+
+	let affected = failures
+		.iter()
+		.map(|failure| failure.protocol)
+		.collect::<std::collections::BTreeSet<_>>()
+		.len();
+	let changes: usize = failures.iter().map(|failure| failure.breaks.len()).sum();
+
+	anyhow::bail!(
+		"{changes} contract change(s) across {affected} still-supported client protocol \
+		 generation(s) in {manifest} need review; retain the old wire contract or publish a \
+		 separately named endpoint while installed clients still use it"
 	)
 }
 

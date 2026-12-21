@@ -50,7 +50,7 @@ lk rpc check --snapshot
 leptoskit snapshot rpc check --view light
 ```
 
-The default `full` view includes descriptions and options. Use `light` to omit descriptions or `index` to list command paths. The last two examples inspect `rpc check` without running it or supplying its required `--against` argument. Options that take a snapshot identifier, such as `lk infra restore --snapshot ID`, still select a backup.
+The default `full` view includes descriptions and options. Use `light` to omit descriptions or `index` to list command paths. The last two examples inspect `rpc check` without running it or supplying its required `--against` or `--manifest` argument. Options that take a snapshot identifier, such as `lk infra restore --snapshot ID`, still select a backup.
 
 ## Binaryen
 

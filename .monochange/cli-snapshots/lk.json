@@ -15659,7 +15659,22 @@
               "summary": "The previous spec, written by `leptoskit rpc spec`",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--manifest"
+              ],
+              "canonical_name": "--manifest",
+              "hidden": false,
+              "global": false,
+              "summary": "A supported-client manifest listing every still-supported client protocol generation and its baseline spec",
+              "value": {
+                "kind": "string",
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
