@@ -1,0 +1,31 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Sign a reviewed, single-executable macOS release for a separate App Store Connect upload
+
+Usage: leptoskit native package-mac-app-store [OPTIONS] --app <APP> --approved-entitlements <APPROVED_ENTITLEMENTS> --provisioning-profile <PROVISIONING_PROFILE> --team-id <TEAM_ID> --build-number <BUILD_NUMBER> --app-identity <APP_IDENTITY> --installer-identity <INSTALLER_IDENTITY> --out <OUT>
+
+Options:
+      --app <APP>
+          App from native build macos --release --unsigned
+      --app-target <NAME>
+          Select a named target from the root leptoskit.toml
+      --approved-entitlements <APPROVED_ENTITLEMENTS>
+          Reviewed App Sandbox plist with the team and application identifiers
+      --provisioning-profile <PROVISIONING_PROFILE>
+          Explicit Mac App Store distribution profile for this app
+      --team-id <TEAM_ID>
+          Apple Developer team ID
+      --build-number <BUILD_NUMBER>
+          Positive `CFBundleVersion` already present in the app
+      --app-identity <APP_IDENTITY>
+          Full Apple Distribution or 3rd Party Mac Developer Application certificate name
+      --installer-identity <INSTALLER_IDENTITY>
+          Full 3rd Party Mac Developer Installer certificate name
+      --out <OUT>
+          New .pkg path in an existing directory. Example.pkg installs Example.app
+  -h, --help
+          Print help
+  -V, --version
+          Print version

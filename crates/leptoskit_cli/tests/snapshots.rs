@@ -189,6 +189,7 @@ fn help_text_is_pinned() {
 		&["native", "--help"][..],
 		&["native", "prepare", "--help"][..],
 		&["native", "build", "--help"][..],
+		&["native", "package-mac-app-store", "--help"][..],
 		&["new", "--help"][..],
 		&["dev", "--help"][..],
 		&["game", "--help"][..],

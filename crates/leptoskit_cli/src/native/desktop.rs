@@ -105,7 +105,13 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, registry: &Registry) -> R
 	Ok(())
 }
 
-pub fn build(root: &Path, config: &LeptoskitConfig, release: bool, unsigned: bool) -> Result<()> {
+pub fn build(
+	root: &Path,
+	config: &LeptoskitConfig,
+	release: bool,
+	unsigned: bool,
+	build_number: Option<u64>,
+) -> Result<()> {
 	// What signs the bundle is settled before Swift compiles anything, so a
 	// missing identity doesn't cost the Swift build first.
 	let signing = local_signing(root, config, &super::signing::process_env, unsigned)?;
@@ -140,7 +146,7 @@ pub fn build(root: &Path, config: &LeptoskitConfig, release: bool, unsigned: boo
 		super::run_tool(Command::new("strip").arg(&binary))?;
 	}
 
-	let bundle = assemble(root, config, &binary)?;
+	let bundle = assemble(root, config, &binary, release && unsigned, build_number)?;
 
 	if super::safari::configured(config) {
 		super::safari::assemble_macos(
@@ -392,7 +398,13 @@ fn write_macos_entitlements(root: &Path, config: &LeptoskitConfig) -> Result<()>
 	Ok(())
 }
 
-fn assemble(root: &Path, config: &LeptoskitConfig, binary: &Path) -> Result<std::path::PathBuf> {
+fn assemble(
+	root: &Path,
+	config: &LeptoskitConfig,
+	binary: &Path,
+	unsigned_release: bool,
+	build_number: Option<u64>,
+) -> Result<std::path::PathBuf> {
 	let application = root.join(".leptoskit/macos/App.app");
 	let bundle = application.join("Contents");
 	copy(binary, &bundle.join("MacOS/App"))?;
@@ -439,13 +451,19 @@ fn assemble(root: &Path, config: &LeptoskitConfig, binary: &Path) -> Result<std:
 		};
 	// `app.icon` becomes the bundle's `.icns`, which Info.plist names.
 	let resources = bundle.join("Resources");
-	let info = if crate::icons::write(root, config, crate::icons::Platform::Macos, &resources)? {
+	let icon = crate::icons::write(root, config, crate::icons::Platform::Macos, &resources)?;
+	let info = if icon || unsigned_release {
 		let mut plist = plist::Value::from_reader_xml(info.as_bytes())
 			.context("hosts/macos/Info.plist isn't a property list")?;
-		plist
+		let entries = plist
 			.as_dictionary_mut()
-			.context("hosts/macos/Info.plist must contain a dictionary")?
-			.insert("CFBundleIconFile".into(), "AppIcon".into());
+			.context("hosts/macos/Info.plist must contain a dictionary")?;
+		if icon {
+			entries.insert("CFBundleIconFile".into(), "AppIcon".into());
+		}
+		if unsigned_release {
+			super::mac_app_store::mark_release(entries, config, build_number)?;
+		}
 		let mut xml = Vec::new();
 		plist.to_writer_xml(&mut xml)?;
 

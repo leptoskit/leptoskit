@@ -26,6 +26,40 @@ While you work, `leptoskit dev --platform macos` builds and opens the app, and r
 
 The `macos/` folder is yours: `App.swift` starts the app and owns its window, `Info.plist` holds its name and version, and `Cargo.toml` lists native Rust dependencies such as [runtime plugins](plugins.md). A plugin's third-party Swift dependencies come through Swift Package Manager and resolve automatically; CocoaPods libraries are iOS-only, because the macOS host builds with Swift packages.
 
+## Package a single app for the Mac App Store
+
+To prepare a signed installer for a separate App Store Connect upload, run both commands on a Mac with the two distribution certificates installed. This example builds version `app.version` of `com.example.notes` and installs it as `Notes.app`.
+
+```bash
+lk native build macos --release --unsigned --build-number 42
+lk native package-mac-app-store \
+  --app .leptoskit/macos/App.app --build-number 42 \
+  --approved-entitlements Store.entitlements \
+  --provisioning-profile "$HOME/Profiles/Notes.provisionprofile" \
+  --team-id ABCDE12345 \
+  --app-identity "Apple Distribution: Example (ABCDE12345)" \
+  --installer-identity "3rd Party Mac Developer Installer: Example (ABCDE12345)" \
+  --out Notes.pkg
+```
+
+Set `native.package_id` to your bundle ID, disable CodePush, and set `LSApplicationCategoryType` in the host's `Info.plist` to your [app category](https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/LaunchServicesKeys.html), such as `public.app-category.productivity`. Use a numeric three-part version. With a fixed build number the unsigned build stamps the version and build in the assembled copy. If you keep a `build.json` counter, its `build` must match.
+
+In the same plist, set `CFBundleSupportedPlatforms` to an array containing only `MacOSX`. Supply your app's approved export declaration as the Boolean `ITSAppUsesNonExemptEncryption`. Packaging stops if the declaration is absent or stored as a string.
+
+Review the sandbox permissions for your app before supplying `Store.entitlements`. The example above needs just these entries.
+
+```xml
+<plist version="1.0"><dict>
+  <key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.application-identifier</key><string>ABCDE12345.com.example.notes</string>
+  <key>com.apple.developer.team-identifier</key><string>ABCDE12345</string>
+</dict></plist>
+```
+
+Only add `com.apple.security.network.client` with a boolean value of `true` if the app needs outbound connections. Other permissions, push, extensions, helpers and daemons require separate sandbox and signing review. Test the sandboxed app's behavior, including any plugin that launches another process, before distribution.
+
+Use the full certificate names for your team and an unexpired [Mac App Store profile](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles) for the exact app ID and signing certificate. The app identity can also start with `3rd Party Mac Developer Application`. Packaging signs a temporary copy and writes a new `.pkg` in an existing directory. It refuses to overwrite a package. Upload the verified package separately. For Developer ID downloads, keep using `leptoskit publish macos`.
+
 ## How it differs from the other platforms
 
 - The generated app draws the common controls: `View`, `Text`, `Button`, `Pressable`, `TextInput`, `PasswordInput`, `TextArea`, `ScrollView`, `Image`, `Vector`, and `Rive`, plus `Switch`, `Checkbox`, `Radio`, `Slider`, `LinearProgressIndicator`, and `ActivityIndicator`. Switches use `NSSwitch`, choices use `NSButton`, sliders use `NSSlider`, and indicators use `NSProgressIndicator`. Update checked or slider state in your handler to accept a change; otherwise the control restores the previous value. Custom widgets remain unsupported. See [generated apps and backend crates](readme.md#generated-apps-and-backend-crates).

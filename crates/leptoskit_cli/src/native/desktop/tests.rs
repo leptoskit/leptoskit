@@ -4,6 +4,59 @@ use super::*;
 use crate::native::registry::Plugin;
 
 #[test]
+fn mac_app_store_build_stamps_only_the_assembled_plist() {
+	use clap::Parser as _;
+
+	let cli = crate::cli::Cli::try_parse_from([
+		"lk",
+		"native",
+		"build",
+		"macos",
+		"--release",
+		"--unsigned",
+		"--build-number",
+		"42",
+	])
+	.unwrap();
+	let crate::cli::Command::Native {
+		command: crate::native::NativeCommand::Build {
+			release, options, ..
+		},
+	} = cli.command
+	else {
+		panic!("expected native build")
+	};
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path().canonicalize().unwrap();
+	let source = root.join("hosts/macos/Info.plist");
+	let template = include_str!("../templates/MacInfo.plist").replace("__VERSION__", "0.1.0");
+	write(&source, &template).unwrap();
+	write(&root.join("binary"), "host").unwrap();
+	write(&root.join(".leptoskit/assets/app.wasm"), "guest").unwrap();
+	write(&root.join(".leptoskit/mobile/fonts.json"), "{}").unwrap();
+	let mut config = LeptoskitConfig::default();
+	config.app.version = "2.3.4".parse().unwrap();
+	let bundle = assemble(
+		&root,
+		&config,
+		&root.join("binary"),
+		release && options.unsigned,
+		options.build_number,
+	)
+	.unwrap();
+	let info = plist::Value::from_file(bundle.join("Contents/Info.plist"))
+		.unwrap()
+		.into_dictionary()
+		.unwrap();
+	assert_eq!(info["CFBundleVersion"].as_string(), Some("42"));
+	assert_eq!(
+		info["CFBundleShortVersionString"].as_string(),
+		Some("2.3.4")
+	);
+	assert_eq!(std::fs::read_to_string(source).unwrap(), template);
+}
+
+#[test]
 fn assembly_preserves_app_owned_usage_descriptions() {
 	let root = std::env::temp_dir()
 		.canonicalize()
@@ -19,7 +72,14 @@ fn assembly_preserves_app_owned_usage_descriptions() {
 		"{\"families\":[]}",
 	)
 	.unwrap();
-	let bundle = assemble(&root, &LeptoskitConfig::default(), &root.join("binary")).unwrap();
+	let bundle = assemble(
+		&root,
+		&LeptoskitConfig::default(),
+		&root.join("binary"),
+		false,
+		None,
+	)
+	.unwrap();
 	assert_eq!(
 		std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap(),
 		plist
@@ -101,7 +161,7 @@ fn assembly_falls_back_to_the_template_plist_for_older_apps() {
 	.unwrap();
 	let mut config = LeptoskitConfig::default();
 	config.native.package_id = "dev.example.legacy".into();
-	let bundle = assemble(&root, &config, &root.join("binary")).unwrap();
+	let bundle = assemble(&root, &config, &root.join("binary"), false, None).unwrap();
 	let info = std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap();
 
 	assert!(info.contains("dev.example.legacy"));

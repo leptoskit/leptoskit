@@ -39,7 +39,7 @@ Options:
           Who an iOS release's `.ipa` is for: app-store-connect, ad-hoc, or development. Defaults to `native.ios.export-method`
 
       --build-number <BUILD_NUMBER>
-          The release's build number: Android's `versionCode`, and iOS's `CFBundleVersion`. Each store upload needs a higher one
+          The release's build number (Android versionCode, iOS and unsigned macOS `CFBundleVersion`). Each store upload needs a higher one
 
   -h, --help
           Print help (see a summary with '-h')
