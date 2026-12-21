@@ -11,6 +11,8 @@ final class MobileApplicationChrome {
     private static let toolbarInset: CGFloat = 8
     private static let toolbarMargin: CGFloat = 16
     private static let errorInset: CGFloat = 20
+    /// Quiet updates show people a plain sentence; the full error goes to the log.
+    var plainErrors = false
 
     func configureToolbar(in view: UIView, onUpdate: @escaping () -> Void) {
         status.numberOfLines = 0
@@ -40,7 +42,8 @@ final class MobileApplicationChrome {
 
     func showError(_ error: Error, hasActive: Bool) {
         NativeLog.error(NativeLog.bridge, hasActive ? "an update cannot run" : "the app cannot run", error)
-        status.text = error.localizedDescription
+        let message = plainErrors ? "This app could not open. Close it and try again." : error.localizedDescription
+        status.text = message
         update.isEnabled = hasActive
 
         guard !hasActive else { return }
@@ -49,7 +52,7 @@ final class MobileApplicationChrome {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         label.numberOfLines = 0
-        label.text = error.localizedDescription
+        label.text = message
         label.accessibilityIdentifier = "leptoskit-error"
 
         content.addSubview(label)

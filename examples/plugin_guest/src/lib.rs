@@ -18,6 +18,8 @@ use leptoskit_bridge::MethodId;
 use leptoskit_bridge::guest::Client;
 use leptoskit_bridge::guest::Events;
 
+mod rollout;
+
 type Task = Pin<Box<dyn Future<Output = ()>>>;
 
 thread_local! {
@@ -82,6 +84,10 @@ async fn calls(client: Client) {
 pub extern "C" fn leptoskit_main() {
 	TASK.with_borrow_mut(|task| {
 		*task = Some(Box::pin(async {
+			if let Ok(probe) = Client::new("rollout.fixture") {
+				rollout::run(probe).await;
+				return;
+			}
 			let client = Client::new("echo").unwrap();
 			calls(client).await;
 			let mut events = Events::take().unwrap();

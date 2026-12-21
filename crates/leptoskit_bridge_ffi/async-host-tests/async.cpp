@@ -126,6 +126,8 @@ extern "C" lk_updates* lk_updates_open(
 extern "C" void lk_updates_destroy(lk_updates*) { std::abort(); }
 extern "C" int32_t lk_updates_launch(lk_updates*, lk_buffer*, lk_buffer*) { std::abort(); }
 extern "C" int32_t lk_updates_sync(lk_updates*, lk_buffer*) { std::abort(); }
+extern "C" int32_t lk_updates_observe_rollout(lk_updates*, const uint8_t*, size_t, lk_buffer*) { std::abort(); }
+extern "C" int32_t lk_updates_snooze_rollout_until(lk_updates*, uint64_t) { std::abort(); }
 extern "C" int32_t lk_updates_confirm(lk_updates*, const uint8_t*, size_t) { std::abort(); }
 extern "C" int32_t lk_updates_reject(lk_updates*, const uint8_t*, size_t) { std::abort(); }
 extern "C" lk_buffer lk_updates_error(lk_updates*) { std::abort(); }

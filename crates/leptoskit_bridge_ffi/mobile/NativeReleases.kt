@@ -2,9 +2,12 @@ package dev.leptoskit.mobile
 
 import android.os.Handler
 import android.os.Looper
+import android.util.AtomicFile
 import dev.leptoskit.bridge.NativeBridge
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.Executors
 
 /** Worker-only JNI boundary; no renderer or Android view handle crosses it. */
@@ -24,6 +27,16 @@ internal object NativeUpdates {
 
     @JvmStatic external fun sync(handle: Long): ByteArray
 
+    @JvmStatic external fun observeRollout(
+        handle: Long,
+        request: ByteArray,
+    ): ByteArray
+
+    @JvmStatic external fun snoozeRolloutUntil(
+        handle: Long,
+        unixSeconds: Long,
+    )
+
     @JvmStatic external fun confirm(
         handle: Long,
         receipt: ByteArray,
@@ -33,6 +46,83 @@ internal object NativeUpdates {
         handle: Long,
         receipt: ByteArray,
     )
+}
+
+/** STORE_AVAILABLE requires a suitable build confirmed for this installation. */
+enum class RolloutConnectivity { OFFLINE, ONLINE, STORE_AVAILABLE }
+
+/** Wait for the begin token before side effects. Complete each token once after settlement. */
+sealed interface RolloutWork {
+    data object Running : RolloutWork
+
+    data object SafePoint : RolloutWork
+
+    data class Unsaved(
+        val sensitive: Boolean,
+    ) : RolloutWork
+
+    data class InFlight(
+        val sensitive: Boolean,
+    ) : RolloutWork
+
+    data class Completed(
+        val token: String,
+    ) : RolloutWork
+
+    /** Explicit confirmation that all work, including earlier sessions, is durable. */
+    data object SavedOrRecovered : RolloutWork
+}
+
+data class RolloutDecision(
+    val action: Action,
+    val urgency: Urgency,
+    val deadlineUnix: Long?,
+    val prompt: Boolean,
+) {
+    /** ACTIVATE means eligible at the next cold start only. */
+    enum class Action { STAGE_SILENTLY, DEFER, WITHDRAW_STAGED, SAVE_OR_RECOVER, ACTIVATE, UPGRADE_VIA_STORE, RECOVERY }
+
+    enum class Urgency { OPTIONAL, GRACE, RESTRICT_NEW_SENSITIVE_OPERATIONS }
+}
+
+data class RolloutObservation(
+    /** Null before a signed offer arrives. Protected work still needs its token. */
+    val decision: RolloutDecision?,
+    /** Present only for an admitted begin. */
+    val token: String?,
+)
+
+internal fun RolloutWork.request(connectivity: RolloutConnectivity): ByteArray {
+    val request = JSONObject().put("connectivity", connectivity.name.lowercase())
+    when (this) {
+        RolloutWork.Running -> request.put("work", "running")
+        RolloutWork.SafePoint -> request.put("work", "safe_point")
+        is RolloutWork.Unsaved -> request.put("work", "unsaved").put("sensitive", sensitive)
+        is RolloutWork.InFlight -> request.put("work", "in_flight").put("sensitive", sensitive)
+        is RolloutWork.Completed -> request.put("work", "completed").put("token", token)
+        RolloutWork.SavedOrRecovered -> request.put("work", "saved_or_recovered")
+    }
+
+    return request.toString().toByteArray(Charsets.UTF_8)
+}
+
+internal fun decodeRollout(bytes: ByteArray): RolloutObservation {
+    val report = JSONObject(bytes.toString(Charsets.UTF_8))
+    val decision =
+        if (report.get("decision") == JSONObject.NULL) {
+            null
+        } else {
+            val value = report.getJSONObject("decision")
+            val urgency = RolloutDecision.Urgency.valueOf(value.getString("urgency").uppercase())
+            RolloutDecision(
+                RolloutDecision.Action.valueOf(value.getString("action").uppercase()),
+                urgency,
+                if (urgency == RolloutDecision.Urgency.GRACE) value.getLong("deadline_unix") else null,
+                value.getBoolean("prompt"),
+            )
+        }
+
+    return RolloutObservation(decision, if (report.has("token")) report.getString("token") else null)
 }
 
 /** Owned launch bytes and the opaque receipt identifying exactly this launch. */
@@ -94,13 +184,14 @@ internal class NativeReleases(
     private val directory: File,
     private val embedded: ByteArray,
     private val configuration: ByteArray,
-) : AutoCloseable {
+) : NativeReleaseStore {
     private companion object {
         val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "leptoskit-updates") }
         val directories = mutableSetOf<String>()
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private val dismissal = AtomicFile(File(directory, "dismissed-notice"))
     private var handle = 0L
 
     @Volatile private var closed = false
@@ -119,7 +210,7 @@ internal class NativeReleases(
             }
         }
 
-    fun launch(completion: (Result<NativeLaunch>) -> Unit) =
+    override fun launch(completion: (Result<NativeLaunch>) -> Unit) =
         submit(completion) {
             val values = NativeUpdates.launch(requireHandle())
             check(values.size == 2) { "Invalid native launch response" }
@@ -133,7 +224,7 @@ internal class NativeReleases(
             )
         }
 
-    fun sync(completion: (Result<NativeSync>) -> Unit) =
+    override fun sync(completion: (Result<NativeSync>) -> Unit) =
         submit(completion) {
             val metadata = JSONObject(NativeUpdates.sync(requireHandle()).toString(Charsets.UTF_8))
             val status = metadata.getString("status")
@@ -146,12 +237,57 @@ internal class NativeReleases(
             )
         }
 
-    fun confirm(
+    override fun observeRollout(
+        work: RolloutWork,
+        connectivity: RolloutConnectivity,
+        completion: (Result<RolloutObservation>) -> Unit,
+    ) = submit(completion) { decodeRollout(NativeUpdates.observeRollout(requireHandle(), work.request(connectivity))) }
+
+    override fun eligibleNotice(completion: (Result<String?>) -> Unit) =
+        submit(completion) {
+            val request = """{"work":"notice","connectivity":"offline"}""".toByteArray()
+            val response = JSONObject(NativeUpdates.observeRollout(requireHandle(), request).toString(Charsets.UTF_8))
+
+            val bundle = response.get("eligible") as? String ?: return@submit null
+            val dismissed =
+                try {
+                    dismissal.openRead().bufferedReader().use { it.readLine() }
+                } catch (_: FileNotFoundException) {
+                    null
+                }
+
+            bundle.takeUnless { it == dismissed }
+        }
+
+    override fun dismissNotice(bundle: String) {
+        // Queue before close, even if the last view is destroyed immediately.
+        worker.execute {
+            try {
+                val stream = dismissal.startWrite()
+                try {
+                    stream.write(bundle.toByteArray())
+                    dismissal.finishWrite(stream)
+                } catch (error: IOException) {
+                    dismissal.failWrite(stream)
+                    throw error
+                }
+            } catch (error: IOException) {
+                NativeLog.warn(NativeLog.BRIDGE, "cannot remember update dismissal", error)
+            }
+        }
+    }
+
+    override fun snoozeRollout(
+        unixSeconds: Long,
+        completion: (Result<Unit>) -> Unit,
+    ) = submit(completion) { NativeUpdates.snoozeRolloutUntil(requireHandle(), unixSeconds) }
+
+    override fun confirm(
         launch: NativeLaunch,
         completion: (Result<Unit>) -> Unit,
     ) = submit(completion) { NativeUpdates.confirm(requireHandle(), launch.receipt) }
 
-    fun reject(
+    override fun reject(
         launch: NativeLaunch,
         completion: (Result<Unit>) -> Unit,
     ) = submit(completion) { NativeUpdates.reject(requireHandle(), launch.receipt) }

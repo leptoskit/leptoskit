@@ -1,4 +1,4 @@
-#![cfg(feature = "app")]
+#![cfg(feature = "updates")]
 #![allow(unsafe_code)]
 
 use std::fs;
@@ -7,12 +7,16 @@ use std::ptr;
 use std::slice;
 
 use leptoskit_bridge_ffi::Buffer;
+#[cfg(feature = "codepush-http")]
 use leptoskit_bridge_ffi::app::App;
 use leptoskit_bridge_ffi::lk_buffer_release;
 use leptoskit_bridge_ffi::updates::*;
 use leptoskit_codepush::bundle_directory;
 use serde_json::Value;
 use tempfile::TempDir;
+
+#[path = "updates/rollout.rs"]
+mod rollout;
 
 fn take(buffer: Buffer) -> Vec<u8> {
 	// SAFETY: Each owned output buffer is copied then released exactly once.
@@ -152,6 +156,7 @@ fn overlapping_open_reports_a_diagnostic_until_destroy_releases_the_store() {
 }
 
 #[test]
+#[cfg(feature = "codepush-http")]
 fn launch_transfers_independent_buffers_and_preserves_receipt_for_runtime_validation() {
 	let (_temporary, configuration, embedded, directory) = fixture();
 	let mut wasm = MaybeUninit::uninit();
@@ -201,6 +206,7 @@ fn launch_transfers_independent_buffers_and_preserves_receipt_for_runtime_valida
 }
 
 #[test]
+#[cfg(feature = "codepush-http")]
 fn versioned_contract_states_reach_the_native_update_report() {
 	let protocol = serde_json::json!({"guest_abi": 1, "bridge": 1});
 	let requirements = serde_json::json!({
@@ -341,8 +347,20 @@ fn invalid_output_and_receipt_arguments_do_not_consume_the_owner() {
 				.unwrap()
 				.contains("UTF-8")
 		);
-		assert_eq!(lk_updates_sync(updates, output.as_mut_ptr()), 0);
-		take(output.assume_init());
+		#[cfg(feature = "codepush-http")]
+		{
+			assert_eq!(lk_updates_sync(updates, output.as_mut_ptr()), 0);
+			take(output.assume_init());
+		}
+		#[cfg(not(feature = "codepush-http"))]
+		{
+			assert_eq!(lk_updates_sync(updates, output.as_mut_ptr()), -1);
+			assert!(
+				String::from_utf8(take(lk_updates_error(updates)))
+					.unwrap()
+					.contains("HTTP")
+			);
+		}
 		lk_updates_destroy(updates);
 	}
 }

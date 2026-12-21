@@ -465,3 +465,104 @@ fn plugin_payload_copies_consume_fuel() {
 	let error = host.start(100.0, 100.0).unwrap_err();
 	assert!(matches!(error, WasmError::OutOfFuel), "{error}");
 }
+
+#[test]
+fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
+	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_PLUGIN_GUEST",
+		package: "plugin_guest_probe",
+		release: true,
+		features: &[],
+		target_subdir: "",
+	}) else {
+		return;
+	};
+	let new_host = || {
+		let mut host = WasmHost::headless(&wasm).unwrap();
+		let probe = host
+			.plugins()
+			.register("rollout.fixture", [MethodId(0)])
+			.unwrap();
+		host.plugins().grant(probe, MethodId(0), true).unwrap();
+		(host, probe)
+	};
+	let (mut missing, probe) = new_host();
+	missing.start(100.0, 100.0).unwrap();
+	let result = missing.plugins().next_request().unwrap();
+	assert_eq!(result.plugin, probe);
+	assert_eq!(result.payload.as_ref(), b"missing");
+
+	let (mut host, probe) = new_host();
+	let methods = [0, 1, 2, 3, 4].map(MethodId);
+	let rollout = host
+		.plugins()
+		.register("leptoskit.rollout", methods)
+		.unwrap();
+	for method in methods {
+		host.plugins().grant(rollout, method, true).unwrap();
+	}
+	host.start(100.0, 100.0).unwrap();
+	let resume = |host: &mut WasmHost<HeadlessBackend>, id, reply| {
+		host.plugins().complete(id, reply).unwrap();
+		host.wake_plugins().unwrap();
+		host.dispatch_wire(0, leptoskit_wasm::EventKind::Press, None)
+			.unwrap();
+	};
+	let next = |host: &mut WasmHost<HeadlessBackend>, plugin, method, bytes: &[u8]| {
+		let request = host.plugins().next_request().unwrap();
+		assert_eq!(request.plugin, plugin);
+		assert_eq!(request.method, MethodId(method));
+		assert_eq!(request.payload.as_ref(), bytes);
+		request.id
+	};
+	let denied = [1, 7, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+	for reply in [
+		Ok(Bytes::from_static(&[0])),
+		Err(Error::Native),
+		Err(Error::Unavailable),
+		Ok(Bytes::from_static(&[1])),
+		Ok(Bytes::from([denied.as_slice(), b"bad"].concat())),
+		Ok(Bytes::copy_from_slice(&denied)),
+	] {
+		let id = next(&mut host, rollout, 1, &[1, 1, 1]);
+		resume(&mut host, id, reply);
+	}
+	let cancelled = next(&mut host, rollout, 1, &[1, 1, 1]);
+	let barrier = next(&mut host, probe, 0, b"cancel");
+	resume(&mut host, barrier, Ok(Bytes::new()));
+	assert_eq!(host.plugins().next_cancelled(), Some(cancelled));
+	let empty = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+	let granted = Bytes::from([empty.as_slice(), b"old"].concat());
+	assert_eq!(
+		host.plugins().complete(cancelled, Ok(granted)),
+		Err(Error::InvalidCall)
+	);
+	let mut store = vec![1, 6, 1, 1];
+	store.extend_from_slice(&4_000_000_000_u64.to_le_bytes());
+	for (method, request, reply) in [
+		(
+			1,
+			&[0, 0, 0][..],
+			Ok(Bytes::from([empty.as_slice(), b"new"].concat())),
+		),
+		(2, b"\0new", Ok(Bytes::copy_from_slice(&empty))),
+		(2, b"\0new", Err(Error::Native)),
+		(3, &[1], Ok(Bytes::copy_from_slice(&empty))),
+		(
+			4,
+			&4_000_000_000_u64.to_le_bytes(),
+			Ok(Bytes::from_static(&[1])),
+		),
+		(0, &[0, 0], Ok(Bytes::copy_from_slice(&empty))),
+		(0, &[2, 1], Ok(Bytes::from(store))),
+		(1, &[1, 1, 1], Err(Error::Cancelled)),
+	] {
+		let id = next(&mut host, rollout, method, request);
+		assert!(host.plugins().next_request().is_none());
+		resume(&mut host, id, reply);
+	}
+	let passed = next(&mut host, probe, 0, b"passed");
+	resume(&mut host, passed, Ok(Bytes::new()));
+	assert!(host.plugins().next_request().is_none());
+	assert_eq!(host.plugins().buffered_bytes(), 0);
+}

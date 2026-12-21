@@ -31,6 +31,12 @@ import org.json.JSONObject
 /**
  * Native update controls and guest lifecycle. Runtime policy, signatures and
  * release selection stay inside Rust; only owned Wasm reaches the UI thread.
+ *
+ * With `enabled` alone, `codepush.json` gives this view its own update bar. With a
+ * `track` object as well, updates are quiet: the process session in
+ * [NativeQuietUpdates] selects and confirms one release at cold start, checks
+ * once in the background, and this view only says a staged release can install at
+ * the next start. Quiet views never replace their running guest.
  */
 class LeptosKitApplicationView(
     context: Context,
@@ -48,6 +54,25 @@ class LeptosKitApplicationView(
     private val status = TextView(context)
     private val action = Button(context)
     private var releases: NativeReleases? = null
+
+    /** The process's quiet update session, shared with every recreated Activity. */
+    private var quiet: NativeQuietUpdates? = null
+
+    /** Shared across Activities on enabled release tracks. Null for legacy and development hosts. */
+    val rollout: RolloutUpdates?
+        get() = quiet
+
+    private fun registerGuest(
+        bridge: Long,
+        dispatcher: NativeDispatcher,
+    ) {
+        register(bridge, dispatcher)
+        dispatcher.register(bridge, NativeRolloutPlugin(rollout))
+    }
+
+    /** Holds the guests and, above them, the quiet update notice. */
+    private var quietStage: FrameLayout? = null
+    private var notice: NativeUpdateNotice? = null
     private var development: NativeDevelopmentGuests? = null
     private var runningGuest = ByteArray(0)
     private var current: LeptosKitView? = null
@@ -76,7 +101,7 @@ class LeptosKitApplicationView(
     /** Breadcrumbs for the activity's pause and resume, for reading a failure's log. */
     private val lifecycleLog =
         (context as? Activity)?.let { activity ->
-            ActivityLifecycleLog(activity).also { activity.application.registerActivityLifecycleCallbacks(it) }
+            ActivityLifecycleLog(activity) { quiet?.resumed() }.also { activity.application.registerActivityLifecycleCallbacks(it) }
         }
 
     private fun transition(block: suspend () -> Unit) {
@@ -91,9 +116,11 @@ class LeptosKitApplicationView(
         fitsSystemWindows = true
         val developmentUrl = NativeDevelopmentGuests.url(context)
         // `leptoskit dev` serves every new guest itself, so it replaces the release store.
-        val enabled = developmentUrl == null && JSONObject(configuration.toString(Charsets.UTF_8)).getBoolean("enabled")
+        val settings = JSONObject(configuration.toString(Charsets.UTF_8))
+        val enabled = developmentUrl == null && settings.getBoolean("enabled")
+        val quietUpdates = enabled && NativeQuietUpdates.isRequested(settings)
 
-        if (enabled) {
+        if (enabled && !quietUpdates) {
             status.contentDescription = "leptoskit-update-status"
             status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             action.contentDescription = "leptoskit-update-action"
@@ -114,9 +141,26 @@ class LeptosKitApplicationView(
             addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
 
-        addView(guests, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        if (quietUpdates) {
+            val stage = FrameLayout(context)
+            stage.addView(guests, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            addView(stage, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+            quietStage = stage
+        } else {
+            addView(guests, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        }
 
-        if (enabled) {
+        if (quietUpdates) {
+            val session =
+                NativeQuietUpdates.shared {
+                    NativeReleases(context.noBackupFilesDir.resolve("leptoskit-updates"), embedded, configuration).apply {
+                        open { opened -> opened.onFailure { NativeLog.warn(NativeLog.BRIDGE, "Cannot open updates", it) } }
+                    }
+                }
+            quiet = session
+            session.observe(this)
+            activate()
+        } else if (enabled) {
             val owner = NativeReleases(context.noBackupFilesDir.resolve("leptoskit-updates"), embedded, configuration)
             releases = owner
             setBusy(true, "Loading application…")
@@ -131,7 +175,7 @@ class LeptosKitApplicationView(
             runningGuest = wasm
 
             try {
-                current = adopt(LeptosKitView(context, wasm, register = register))
+                current = adopt(LeptosKitView(context, wasm, register = ::registerGuest))
                 guests.addView(current, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             } catch (error: Exception) {
                 // A plugin that cannot start, or a guest that cannot load:
@@ -173,12 +217,15 @@ class LeptosKitApplicationView(
         action.isEnabled = false
         try {
             NativeBridge.load()
-            val view = adopt(LeptosKitView(context, NativeUpdates.entry(embedded), register = register))
+            val view = adopt(LeptosKitView(context, NativeUpdates.entry(embedded), register = ::registerGuest))
             current = view
 
             guests.addView(view, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         } catch (failure: Exception) {
             showError("Cannot start application", NativeApplicationTeardown.retain(error, failure))
+
+            // Without an update bar the reason goes to the log, and the person gets a plain sentence.
+            if (quiet != null) guests.addView(NativeFailureView.create(context, "This app could not open. Close it and try again."))
         }
     }
 
@@ -207,6 +254,20 @@ class LeptosKitApplicationView(
 
     private fun activate() {
         if (closed || pending != null) return
+        val session = quiet
+
+        if (session != null) {
+            // A quiet view starts a release only while nothing runs: it never swaps a live guest.
+            if (current != null) return
+            setBusy(true, "Starting application…")
+            // The session outlives this view, so its answer can arrive after close.
+            session.launch { result ->
+                if (!closed) result.fold({ mount(it) }, { runBundledIfIdle("Cannot launch application", it) })
+            }
+
+            return
+        }
+
         val owner = releases ?: return
         setBusy(true, "Starting application…")
         owner.launch { result ->
@@ -226,7 +287,7 @@ class LeptosKitApplicationView(
                         launch.wasm,
                         onReady = { confirm(launch, token) },
                         onFailure = { recover(launch, token, it) },
-                        register = register,
+                        register = ::registerGuest,
                     ),
                 )
             pending = view
@@ -263,14 +324,17 @@ class LeptosKitApplicationView(
     ) {
         if (closed || token != generation || pending == null) return
         val view = pending ?: return
-        releases?.confirm(launch) completion@{ result ->
-
-            if (closed || token != generation || pending !== view) return@completion
-            result.fold(
-                { transition { promote(launch, token, view) } },
-                { recover(launch, token, it) },
-            )
+        val completion = { result: Result<Unit> ->
+            if (!closed && token == generation && pending === view) {
+                result.fold(
+                    { transition { promote(launch, token, view) } },
+                    { recover(launch, token, it) },
+                )
+            }
         }
+        val session = quiet
+
+        if (session != null) session.confirm(launch, completion) else releases?.confirm(launch, completion)
     }
 
     private suspend fun promote(
@@ -348,8 +412,20 @@ class LeptosKitApplicationView(
         val warning = recoveryFailure?.let { NativeApplicationTeardown.retain(it, cleanup) } ?: cleanup
         recoveryFailure = null
         val running = "Running ${launch.version} (${launch.build})"
+        val session = quiet
 
-        if (warning == null) setBusy(false, running) else showError("$running; cleanup reported", warning)
+        if (session != null) {
+            // Quiet updates keep recovery and cleanup details in the log, off the screen.
+            setBusy(false, running)
+            NativeLog.info(NativeLog.BRIDGE, running)
+            warning?.let { NativeLog.warn(NativeLog.BRIDGE, "$running; cleanup reported", it) }
+            session.checkOnce()
+            quietUpdatesChanged()
+        } else if (warning == null) {
+            setBusy(false, running)
+        } else {
+            showError("$running; cleanup reported", warning)
+        }
     }
 
     /**
@@ -385,7 +461,9 @@ class LeptosKitApplicationView(
         pending = null
         staged = false
 
-        val owner = releases ?: return
+        val owner = releases
+
+        if (owner == null && quiet == null) return
 
         setBusy(true, "Recovering application…")
         transition { rejectAfterJoin(owner, launch, recovery, failed, error) }
@@ -393,7 +471,7 @@ class LeptosKitApplicationView(
 
     /** Reject only after the failed guest joins; generation guards every delayed callback. */
     private suspend fun rejectAfterJoin(
-        owner: NativeReleases,
+        owner: NativeReleases?,
         launch: NativeLaunch,
         token: Long,
         failed: LeptosKitView?,
@@ -406,7 +484,10 @@ class LeptosKitApplicationView(
         val diagnostic = NativeApplicationTeardown.retain(error, cleanup)
         recoveryFailure = diagnostic
         try {
-            owner.reject(launch) { result -> reportRejection(result, launch, token, error) }
+            val answer = { result: Result<Unit> -> reportRejection(result, launch, token, error) }
+            val session = quiet
+
+            if (session != null) session.reject(launch, answer) else owner?.reject(launch, answer)
         } catch (failure: Exception) {
             if (!closed && token == generation) {
                 runBundledIfIdle("Cannot recover application", NativeApplicationTeardown.retain(diagnostic, failure))
@@ -425,6 +506,23 @@ class LeptosKitApplicationView(
             { if (current == null && launch.candidate) activate() else showError("Update could not start", error) },
             { runBundledIfIdle("Cannot recover application", NativeApplicationTeardown.retain(error, it)) },
         )
+    }
+
+    /** Present a verified download without interrupting the running guest. */
+    internal fun quietUpdatesChanged() {
+        val session = quiet ?: return
+        val stage = quietStage ?: return
+
+        if (closed) return
+        val announce = session.announcesUpdate && current != null && pending == null
+        val shown = notice
+
+        if (announce && shown == null) {
+            notice = NativeUpdateNotice(context, session.takeAnnouncement(), session::dismiss).also { it.present(stage) }
+        } else if (!announce && shown != null) {
+            stage.removeView(shown)
+            notice = null
+        }
     }
 
     /**
@@ -466,7 +564,7 @@ class LeptosKitApplicationView(
                         wasm,
                         onReady = { transition { promoteDevelopment(token) } },
                         onFailure = { developmentFailed(candidate, it) },
-                        register = register,
+                        register = ::registerGuest,
                     ),
                 )
             candidate = view
@@ -549,6 +647,9 @@ class LeptosKitApplicationView(
         lifecycleLog?.let { it.activity.application.unregisterActivityLifecycleCallbacks(it) }
         development?.close()
         development = null
+        // The process keeps the quiet session and its store for the next Activity.
+        quiet?.forget(this)
+        notice = null
         ++generation
         val views = (listOfNotNull(pending, current) + retiring).distinct()
 
@@ -637,9 +738,13 @@ private fun Window.useLightSystemBars(light: Boolean) {
 /** Logs one activity's pause and resume at info level. */
 private class ActivityLifecycleLog(
     val activity: Activity,
+    private val onResume: () -> Unit,
 ) : Application.ActivityLifecycleCallbacks {
     override fun onActivityResumed(resumed: Activity) {
-        if (resumed === activity) NativeLog.info(NativeLog.BRIDGE, "resumed")
+        if (resumed === activity) {
+            NativeLog.info(NativeLog.BRIDGE, "resumed")
+            onResume()
+        }
     }
 
     override fun onActivityPaused(paused: Activity) {

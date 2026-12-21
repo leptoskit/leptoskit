@@ -2,6 +2,71 @@ import CLeptosKitBridge
 import Foundation
 import LeptosKitBridge
 
+/// Only report store availability after confirming a suitable build for this installation.
+public enum RolloutConnectivity: String, Sendable {
+    case offline, online
+    case storeAvailable = "store_available"
+}
+
+/// Wait for a token before starting protected work. Complete it only after settlement.
+/// Separately acknowledge that all work, including earlier sessions, is durable.
+public enum RolloutWork: Sendable {
+    case running, safePoint
+    case unsaved(sensitive: Bool), inFlight(sensitive: Bool)
+    case completed(token: String)
+    case savedOrRecovered
+
+    fileprivate func request(_ connectivity: RolloutConnectivity) throws -> Data {
+        var fields: [String: Any] = ["connectivity": connectivity.rawValue]
+        switch self {
+        case .running: fields["work"] = "running"
+        case .safePoint: fields["work"] = "safe_point"
+        case .unsaved(let sensitive):
+            fields["work"] = "unsaved"
+            fields["sensitive"] = sensitive
+        case .inFlight(let sensitive):
+            fields["work"] = "in_flight"
+            fields["sensitive"] = sensitive
+        case .completed(let token):
+            fields["work"] = "completed"
+            fields["token"] = token
+        case .savedOrRecovered: fields["work"] = "saved_or_recovered"
+        }
+
+        return try JSONSerialization.data(withJSONObject: fields)
+    }
+}
+
+public struct RolloutDecision: Decodable, Sendable {
+    public enum Action: String, Decodable, Sendable {
+        case stageSilently = "stage_silently"
+        case `defer`
+        case withdrawStaged = "withdraw_staged"
+        case saveOrRecover = "save_or_recover"
+        /// Eligibility at the next cold start only.
+        case activate
+        case upgradeViaStore = "upgrade_via_store"
+        case recovery
+    }
+
+    public enum Urgency: String, Decodable, Sendable {
+        case optional, grace
+        case restrictNewSensitiveOperations = "restrict_new_sensitive_operations"
+    }
+
+    public let action: Action
+    public let urgency: Urgency
+    public let deadlineUnix: UInt64?
+    public let prompt: Bool
+}
+
+public struct RolloutObservation: Decodable, Sendable {
+    /// Nil before a signed offer arrives. Protected work still needs its token.
+    public let decision: RolloutDecision?
+    /// Present only for an admitted begin.
+    public let token: String?
+}
+
 struct NativeLaunch: Decodable, Sendable {
     let receipt: String
     let version: String
@@ -75,6 +140,33 @@ final class NativeReleases: Sendable {
             try state.check(status)
 
             return try JSONDecoder().decode(NativeSyncReport.self, from: state.copy(metadata))
+        }
+    }
+
+    func observeRollout(_ work: RolloutWork, connectivity: RolloutConnectivity) async throws -> RolloutObservation {
+        try await worker.perform { state in
+            try state.observe(work.request(connectivity), as: RolloutObservation.self)
+        }
+    }
+
+    func eligibleNotice() async throws -> String? {
+        struct Notice: Decodable { let eligible: String? }
+        let request = Data(#"{"work":"notice","connectivity":"offline"}"#.utf8)
+
+        return try await worker.perform { state in
+            guard let bundle = try state.observe(request, as: Notice.self).eligible else { return nil }
+
+            if let file = state.dismissal, FileManager.default.fileExists(atPath: file.path),
+                try Data(contentsOf: file) == Data(bundle.utf8) { return nil }
+            return bundle
+        }
+    }
+
+    func dismissNotice(_ bundle: String) { worker.dismissNotice(bundle) }
+
+    func snoozeRollout(until: UInt64) async throws {
+        try await worker.perform { state in
+            try state.check(lk_updates_snooze_rollout_until(try state.open(), until))
         }
     }
 
@@ -158,6 +250,17 @@ private final class ReleaseWorker: Sendable {
         }
     }
 
+    func dismissNotice(_ bundle: String) {
+        let state = state
+        queue.async {
+            guard let file = state.dismissal else { return }
+
+            do { try Data(bundle.utf8).write(to: file, options: .atomic) } catch {
+                NativeLog.warn(NativeLog.bridge, "cannot remember update dismissal", error)
+            }
+        }
+    }
+
     func close() {
         let state = state
         queue.async { state.close() }
@@ -170,6 +273,7 @@ private final class ReleaseState: @unchecked Sendable {
     private let configuration: Data
     private let embedded: Data
     private var handle: OpaquePointer?
+    private(set) var dismissal: URL?
     private var closed = false
 
     init(configuration: Data, embedded: Data) {
@@ -211,8 +315,24 @@ private final class ReleaseState: @unchecked Sendable {
         }
 
         handle = raw
+        dismissal = directory.appendingPathComponent("dismissed-notice")
 
         return raw
+    }
+
+    func observe<T: Decodable>(_ request: Data, as type: T.Type) throws -> T {
+        let handle = try open()
+        var report = lk_buffer()
+        defer { lk_buffer_release(report) }
+        try request.withUnsafeBytes { bytes in
+            try check(
+                lk_updates_observe_rollout(
+                    handle, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &report))
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+
+        return try decoder.decode(type, from: copy(report))
     }
 
     func close() {

@@ -255,7 +255,7 @@ int32_t lk_worker_complete(lk_bridge *bridge, uint64_t id, lk_worker_reply *repl
 /* Release a discarded reply. Null is allowed. */
 void lk_worker_reply_release(lk_worker_reply *reply);
 
-/* Installed-bundle ABI, available with the Rust `app` feature.
+/* Installed-bundle ABI, available with the Rust `updates` feature.
  * All calls, including open/destroy, run on one serialized background worker.
  * The owner NEVER contains or borrows an lk_app. Only one owner may access a
  * directory. Configuration is UTF-8 JSON; directory/receipts are UTF-8 bytes.
@@ -282,6 +282,27 @@ int32_t lk_updates_launch(lk_updates *updates, lk_buffer *wasm, lk_buffer *metad
  * omit contract; callers must treat that absence as unreported, not verified.
  * On failure output remains uninitialized. */
 int32_t lk_updates_sync(lk_updates *updates, lk_buffer *metadata);
+/* Borrow up to 4096 bytes of UTF-8 JSON. Supply "connectivity" (offline,
+ * online or store_available for a confirmed suitable build) and "work":
+ * running, safe_point, unsaved or in_flight (both require a boolean
+ * "sensitive"), completed (requires "token"), or saved_or_recovered.
+ * Success returns owned JSON {decision:null|{action,urgency,deadline_unix?,
+ * prompt},token?:string}. No decision on legacy tracks or before an offer.
+ * Actions: stage_silently, defer, withdraw_staged, save_or_recover, activate
+ * (eligible at cold start only), upgrade_via_store, recovery. Urgency:
+ * optional, grace (Unix seconds), restrict_new_sensitive_operations.
+ * After launch, wait for a begin token before side effects. A restricted
+ * sensitive begin returns no token. Complete each token once after settlement.
+ * Only saved_or_recovered clears the durable hold, after all outstanding
+ * work, including earlier sessions, is reconciled. Never gate reads or saves.
+ * A host-only passive query {"work":"notice","connectivity":"offline"}
+ * instead returns {eligible:null|bundle_hash}. It checks a staged release
+ * without consuming a guest prompt, settling work or starting a trial.
+ * On failure the output remains uninitialized. */
+int32_t lk_updates_observe_rollout(lk_updates *updates, const uint8_t *request,
+                                   size_t len, lk_buffer *report);
+/* Defer optional interruptions until this Unix second. Zero cancels. */
+int32_t lk_updates_snooze_rollout_until(lk_updates *updates, uint64_t until);
 /* Confirm only after native first-frame attachment succeeds. Receipts identify
  * individual launches; stale callbacks cannot confirm a replacement launch. */
 int32_t lk_updates_confirm(lk_updates *updates, const uint8_t *receipt, size_t len);
