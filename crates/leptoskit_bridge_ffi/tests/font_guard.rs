@@ -42,6 +42,8 @@ const SYSTEM_FONTS: &[&str] = &[
 	"CTFont::with_name",
 ];
 
+const UPDATE_NOTICE: &str = "leptoskit_bridge_ffi/mobile/MobileUpdateNotice.swift";
+
 /// Where a system font may be made, how many times, and the call that each
 /// such file makes first to draw a declared face instead.
 const DESIGNATED: &[(&str, &str, usize, &str)] = &[
@@ -73,6 +75,8 @@ const DESIGNATED: &[(&str, &str, usize, &str)] = &[
 		1,
 		"status.font",
 	),
+	// The host's update status label sits outside the guest's layout tree.
+	(UPDATE_NOTICE, ".preferredFont(", 1, "text.font"),
 	// The Android system font, for text that names no declared family.
 	(
 		"leptoskit_bridge_ffi/mobile/NativeTextMeasurer.kt",
@@ -191,6 +195,26 @@ fn renderers_make_system_fonts_only_where_declared_faces_come_first() {
 		assert!(
 			source.contains(declared_first),
 			"{file} no longer calls {declared_first}"
+		);
+	}
+}
+
+#[test]
+fn the_update_notice_scales_its_host_message_with_dynamic_type() {
+	let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.parent()
+		.expect("crates folder");
+	let source = fs::read_to_string(crates.join(UPDATE_NOTICE)).expect("the UIKit update notice");
+
+	for line in [
+		r#"static let message = "Update downloaded.""#,
+		"text.text = Self.message",
+		"text.font = .preferredFont(forTextStyle: .footnote)",
+		"text.adjustsFontForContentSizeCategory = true",
+	] {
+		assert!(
+			source.lines().any(|code| code.trim() == line),
+			"{UPDATE_NOTICE} lost {line}"
 		);
 	}
 }

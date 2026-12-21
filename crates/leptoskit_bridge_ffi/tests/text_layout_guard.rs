@@ -105,6 +105,9 @@ const STATUS: &[&str] = &[
 	"leptoskit_bridge_ffi/mobile/LeptosKitView.kt",
 ];
 
+const UPDATE_NOTICE: &str = "leptoskit_bridge_ffi/mobile/NativeUpdateNotice.kt";
+const STATUS_LABEL: &str = "val message = TextView(context)";
+
 #[test]
 fn android_lays_text_out_only_through_the_object_that_measures_it() {
 	let mut scanned = 0;
@@ -125,6 +128,11 @@ fn android_lays_text_out_only_through_the_object_that_measures_it() {
 			};
 
 			for line in outside.lines().filter(|line| !is_comment(line)) {
+				// Only the host's status label sits outside the measured guest tree.
+				if name == UPDATE_NOTICE && line.trim() == STATUS_LABEL {
+					continue;
+				}
+
 				for pattern in TEXT_LAYOUT {
 					assert!(
 						!line.contains(pattern),
@@ -138,6 +146,26 @@ fn android_lays_text_out_only_through_the_object_that_measures_it() {
 	}
 
 	assert!(scanned > 0, "no Android host source was read");
+}
+
+#[test]
+fn the_update_notice_announces_its_single_host_status_label() {
+	let source = read(UPDATE_NOTICE);
+	let compact: String = source.split_whitespace().collect();
+	assert_eq!(compact.matches("TextView(").count(), 1, "{UPDATE_NOTICE}");
+
+	for line in [
+		STATUS_LABEL,
+		r#"const val MESSAGE = "Update downloaded.""#,
+		"message.text = MESSAGE",
+		"addView(message, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))",
+		"if (announce && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) accessibilityPaneTitle = MESSAGE",
+	] {
+		assert!(
+			source.lines().any(|code| code.trim() == line),
+			"{UPDATE_NOTICE} lost {line}"
+		);
+	}
 }
 
 #[test]
