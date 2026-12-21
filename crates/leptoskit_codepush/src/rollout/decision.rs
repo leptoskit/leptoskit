@@ -107,6 +107,12 @@ pub struct Decision {
 	pub prompt: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Purpose {
+	AuthorizeUpdate,
+	ObserveWork,
+}
+
 /// Persist atomically per installed track before acting, including on defer.
 /// Protect against local rollback like the confirmed floor. Never replace
 /// corrupt or missing previously initialized state with a fresh default.
@@ -138,7 +144,8 @@ impl RolloutState {
 		control: &SignedRollout,
 		now: u64,
 	) -> Result<Rollout, CodePushError> {
-		let next = control.verify(track, offer, now)?;
+		let next = control.authenticate(track, offer)?;
+		next.rollout.check_expiry(now)?;
 
 		if let Some(previous) = &self.accepted {
 			let old = previous.verify_statement(track)?;
@@ -181,12 +188,27 @@ impl RolloutState {
 		offer: &UpdateOffer,
 		host: &Host<'_>,
 	) -> Result<Decision, CodePushError> {
+		self.decide_for(track, offer, host, Purpose::AuthorizeUpdate)
+	}
+
+	pub(crate) fn decide_for(
+		&mut self,
+		track: Track<'_>,
+		offer: &UpdateOffer,
+		host: &Host<'_>,
+		purpose: Purpose,
+	) -> Result<Decision, CodePushError> {
 		let statement = self
 			.control()
 			.ok_or_else(|| invalid("missing control"))?
-			.verify(track, offer, host.now)?;
-		self.observe_work(host.work);
+			.authenticate(track, offer)?;
 		let policy = &statement.rollout;
+
+		if matches!(purpose, Purpose::AuthorizeUpdate) {
+			policy.check_expiry(host.now)?;
+		}
+
+		self.observe_work(host.work);
 		let admitted = policy.status == Status::Running
 			&& track.bucket(host.installation) < policy.basis_points;
 		let (urgency, needs_store) = if admitted {
@@ -194,6 +216,17 @@ impl RolloutState {
 		} else {
 			(Urgency::Optional, false)
 		};
+
+		// Expiry ends update authority. Work can still settle, and a signed
+		// security deadline still applies to admitted clients below its minimum.
+		if policy.expired(host.now) {
+			return Ok(Decision {
+				action: Action::Recovery,
+				urgency,
+				prompt: false,
+			});
+		}
+
 		let action = if host
 			.staged_hash
 			.is_some_and(|hash| hash != statement.bundle_hash || policy.status == Status::Withdrawn)
