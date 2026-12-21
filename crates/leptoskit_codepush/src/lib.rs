@@ -60,6 +60,7 @@ pub mod manifest;
 
 pub mod provenance;
 pub mod publish;
+pub mod rollout;
 
 #[cfg(feature = "server")]
 pub mod routes;
