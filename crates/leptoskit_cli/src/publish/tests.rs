@@ -1590,6 +1590,24 @@ version = "1.4.0"
 platforms = ["web"]
 "#;
 
+const PREFLIGHT_ONLY_PROJECT: &str = r#"
+[app]
+name = "Notes"
+version = "1.4.0"
+platforms = ["web"]
+
+[publish.mac_app_store]
+app_id = "1234567890"
+team_id = "ABCDE12345"
+category = "public.app-category.productivity"
+
+[publish.microsoft_store]
+package = "installer"
+
+[publish.appgallery]
+app_id = "1234567890"
+"#;
+
 fn browser_credentials() -> Vec<(String, String)> {
 	[
 		("LEPTOSKIT_PUBLISH_EDGE_CLIENT_ID", "client"),
@@ -1969,6 +1987,12 @@ fn publish_run_rejects_no_store_and_an_unknown_store() {
 }
 
 #[test]
+fn publish_run_points_preflight_only_configuration_to_preflight() {
+	let configured = project(PREFLIGHT_ONLY_PROJECT);
+	run_scenario("run-preflight-only-no-store", configured.path(), &[]);
+}
+
+#[test]
 fn publish_run_names_a_missing_credential() {
 	let configured = project(EXTENSION_PROJECT);
 	run_scenario("run-missing-credential", configured.path(), &[]);
@@ -2208,6 +2232,11 @@ fn run_child(scenario: &str) {
 
 	let error = match scenario {
 		"run-no-store" => super::run(&args(Vec::new(), None)).unwrap_err(),
+		"run-preflight-only-no-store" => super::run(&super::PublishArgs {
+			dry_run: true,
+			..args(Vec::new(), None)
+		})
+		.unwrap_err(),
 		"run-unknown-store" => super::run(&args(vec!["play".to_owned()], None)).unwrap_err(),
 		"run-missing-credential" => super::run(&args(vec!["chrome".to_owned()], None)).unwrap_err(),
 		"run-credentials-inside" => {
@@ -2228,6 +2257,7 @@ fn run_child(scenario: &str) {
 
 	let expected = match scenario {
 		"run-no-store" => "no store is configured",
+		"run-preflight-only-no-store" => "only preflight-only targets",
 		"run-unknown-store" => "`play` isn't configured",
 		"run-missing-credential" => "LEPTOSKIT_PUBLISH_CHROME_SERVICE_ACCOUNT isn't set",
 		"run-credentials-inside" => "inside the project and git doesn't ignore it",
@@ -2236,6 +2266,9 @@ fn run_child(scenario: &str) {
 	};
 
 	assert!(text.contains(expected), "{text}");
+	if scenario == "run-preflight-only-no-store" {
+		assert!(text.contains("--preflight"), "{text}");
+	}
 }
 
 #[test]

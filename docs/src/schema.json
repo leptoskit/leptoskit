@@ -448,6 +448,21 @@
 			},
 			"additionalProperties": false
 		},
+		"AppGallery": {
+			"description": "An app in `AppGallery` Connect. Preflight-only: `lk publish --preflight`\nchecks it locally, and LeptosKit does not upload to `AppGallery`.",
+			"type": "object",
+			"properties": {
+				"app_id": {
+					"description": "The `AppGallery` Connect APP ID.",
+					"type": [
+						"string",
+						"null"
+					],
+					"pattern": "^[0-9]+$"
+				}
+			},
+			"additionalProperties": false
+		},
 		"AppStore": {
 			"description": "An app in App Store Connect, created once there.",
 			"type": "object",
@@ -3885,6 +3900,34 @@
 				}
 			]
 		},
+		"MacAppStore": {
+			"description": "An app in App Store Connect for the Mac App Store. Preflight-only:\n`lk publish --preflight` checks it locally, and LeptosKit does not upload\nto the Mac App Store.",
+			"type": "object",
+			"properties": {
+				"app_id": {
+					"description": "The app's Apple ID: the number in its App Store Connect address.",
+					"type": "string",
+					"pattern": "^[0-9]+$"
+				},
+				"category": {
+					"description": "An `LSApplicationCategoryType`, such as\n`public.app-category.productivity`.",
+					"type": "string"
+				},
+				"team_id": {
+					"description": "The Apple Developer team that signs the app, such as `ABCDE12345`.\nDefaults to `native.apple_team_id`.",
+					"type": [
+						"string",
+						"null"
+					],
+					"pattern": "^[A-Z0-9]{10}$"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"app_id",
+				"category"
+			]
+		},
 		"MacosConfig": {
 			"description": "What opts the macOS app into push. Leave it unset for apps that only post\nlocal notifications; they generate exactly as before, with no push\nentitlement.",
 			"type": "object",
@@ -4428,6 +4471,54 @@
 				}
 			]
 		},
+		"MicrosoftPackage": {
+			"description": "How the Microsoft Store receives an app. Preflight-only.",
+			"oneOf": [
+				{
+					"description": "An MSIX package, built with the MSIX Packaging Tool or `makeappx`.",
+					"type": "string",
+					"const": "msix"
+				},
+				{
+					"description": "A standalone `.msi` or `.exe` installer hosted at an HTTPS URL.",
+					"type": "string",
+					"const": "installer"
+				}
+			]
+		},
+		"MicrosoftStore": {
+			"description": "A product in Microsoft Partner Center for the Microsoft Store.\nPreflight-only: `lk publish --preflight` checks it locally, and LeptosKit\ndoes not upload to the Microsoft Store.",
+			"type": "object",
+			"properties": {
+				"identity_name": {
+					"description": "The `Identity Name` from Partner Center's Product identity. Required\nfor `msix`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"package": {
+					"description": "`msix` (the default) or `installer`.",
+					"$ref": "#/$defs/MicrosoftPackage",
+					"default": "msix"
+				},
+				"publisher": {
+					"description": "The `Publisher` from Partner Center's Product identity, starting with\n`CN=`. Required for `msix`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"publisher_display_name": {
+					"description": "The `Publisher display name` from Partner Center's Product identity.\nRequired for `msix`.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"additionalProperties": false
+		},
 		"MissingPlugins": {
 			"description": "What a native build does with a selected plugin that has no\nimplementation on the platform being built.",
 			"oneOf": [
@@ -4925,6 +5016,17 @@
 						}
 					]
 				},
+				"appgallery": {
+					"description": "`AppGallery` Connect, checked by `lk publish --preflight`. LeptosKit\ndoes not upload to it.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AppGallery"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"chrome": {
 					"description": "The Chrome Web Store, for the Chromium package.",
 					"anyOf": [
@@ -4958,11 +5060,33 @@
 						}
 					]
 				},
+				"mac_app_store": {
+					"description": "The Mac App Store, checked by `lk publish --preflight`. LeptosKit\ndoes not upload to it.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/MacAppStore"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"macos": {
 					"description": "The macOS app, signed with a Developer ID and notarized, for download\noutside the Mac App Store.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/MacosStore"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"microsoft_store": {
+					"description": "The Microsoft Store, checked by `lk publish --preflight`. LeptosKit\ndoes not upload to it.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/MicrosoftStore"
 						},
 						{
 							"type": "null"

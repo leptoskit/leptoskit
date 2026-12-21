@@ -306,10 +306,12 @@ The skill's first pull request can land early, because it does not depend on pub
 
 ## Later
 
-- The Mac App Store, which needs a sandboxed macOS host.
-- The Microsoft Store (MSIX through the Partner Center submission API), Flathub, and Snapcraft.
-- AppGallery Connect for HarmonyOS, once that host leaves its experimental status.
+- The Mac App Store, Microsoft Store, and AppGallery Connect have preflight-only checks (`lk publish --preflight`); uploads remain later work. The Mac App Store still needs a sandboxed macOS host, the Microsoft Store an MSIX upload through the Partner Center submission API, and AppGallery Connect a HarmonyOS host out of its experimental status.
+- Snapcraft.
 - App Store Connect's Safari Web Extension Packager, for extension-only apps, once it works for every account.
+- [ ] TODO: Samsung Galaxy Store — preflight and upload for the Android build (Seller Portal).
+- [ ] TODO: Amazon Appstore for Fire devices — preflight and upload for the Android build (Amazon Developer Console / App Submission API).
+- [ ] TODO: Flathub — preflight and a Flatpak manifest for the Linux build (flathub/flathub submission).
 
 ## Decided
 

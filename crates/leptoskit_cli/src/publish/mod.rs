@@ -33,6 +33,7 @@ use std::path::PathBuf;
 use anyhow::Context;
 use anyhow::Result;
 use leptoskit_config::LeptoskitConfig;
+use leptoskit_config::publish::PREFLIGHT_ONLY_STORES;
 
 use self::listing::Store;
 use self::secrets::Credentials;
@@ -49,7 +50,8 @@ use self::steps::Who;
 pub struct PublishArgs {
 	/// The stores: `chrome`, `edge`, `firefox`, `app_store`, `macos`,
 	/// `play`, `solana`, and `quest`; every store `[publish]` configures when
-	/// omitted.
+	/// omitted. `mac_app_store`, `microsoft_store`, and `appgallery` are
+	/// preflight-only (`--preflight`): LeptosKit never uploads to them.
 	/// `credentials` lists the credentials each configured store needs,
 	/// `screenshots` captures the stores' screenshots, and `workflow` writes
 	/// the GitHub Actions workflow that publishes on a version tag, instead.
@@ -348,6 +350,13 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 	}
 
 	let (config, root) = LeptoskitConfig::load()?;
+	for store in &args.stores {
+		anyhow::ensure!(
+			!PREFLIGHT_ONLY_STORES.contains(&store.as_str()),
+			"`{store}` is a preflight-only target: run `lk publish --preflight {store}`; \
+			 LeptosKit does not upload to the Mac App Store, Microsoft Store or AppGallery"
+		);
+	}
 	let credentials = Credentials::load(args.credentials.as_deref(), &root)?;
 
 	if args.stores.iter().any(|store| store == "screenshots") {
@@ -359,16 +368,35 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 	}
 
 	let configured = config.publish.stores();
+	let preflight_only = config.publish.preflight_only_stores();
 	anyhow::ensure!(
 		!configured.is_empty(),
-		"no store is configured: add a [publish] table for a store, such as [publish.chrome] or \
-		 [publish.play], to leptoskit.toml"
+		if preflight_only.is_empty() {
+			"no store is configured: add a [publish] table for a store, such as [publish.chrome] \
+			 or [publish.play], to leptoskit.toml"
+				.to_owned()
+		} else {
+			format!(
+				"only preflight-only targets ({}) are configured: LeptosKit does not upload to \
+				 them; run `lk publish --preflight` to check them, or add a [publish] table for \
+				 an upload store such as [publish.chrome] or [publish.play]",
+				preflight_only.join(", ")
+			)
+		}
 	);
 
 	if args.stores.iter().any(|store| store == "credentials") {
 		print!("{}", list_credentials(&configured, &credentials));
 
 		return Ok(());
+	}
+
+	if args.stores.is_empty() && !preflight_only.is_empty() {
+		eprintln!(
+			"skipping preflight-only targets ({}): LeptosKit does not upload to them; run `lk \
+			 publish --preflight` to check them",
+			preflight_only.join(", ")
+		);
 	}
 
 	let stores = selected_stores(configured, &args.stores)?;

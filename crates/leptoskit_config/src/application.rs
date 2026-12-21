@@ -491,7 +491,7 @@ mod tests {
 	const PUBLISH_TARGETS: &str = r#"
 [app]
 name = "notes"
-platforms = ["web", "android", "ios", "macos", "extension"]
+platforms = ["web", "android", "ios", "macos", "windows", "harmonyos", "extension"]
 
 [native]
 package_id = "com.example.notes"
@@ -518,6 +518,20 @@ team_id = "ABCDE12345"
 [publish.macos]
 github_release = "example/notes"
 
+[publish.mac_app_store]
+app_id = "1234567890"
+team_id = "ABCDE12345"
+category = "public.app-category.productivity"
+
+[publish.microsoft_store]
+package = "msix"
+identity_name = "Notes"
+publisher = "CN=Example"
+publisher_display_name = "Example"
+
+[publish.appgallery]
+app_id = "1234567890"
+
 [publish.chrome]
 item_id = "abcdefghijklmnopabcdefghijklmnop"
 publisher_id = "publisher"
@@ -538,6 +552,12 @@ platform = "ios"
 
 [targets.macos]
 platform = "macos"
+
+[targets.windows]
+platform = "windows"
+
+[targets.harmonyos]
+platform = "harmonyos"
 
 [targets.extension]
 platform = "extension"
@@ -572,9 +592,19 @@ platform = "extension"
 
 		let macos = config.resolve_target(Some("macos")).unwrap();
 		assert_eq!(macos.publish.stores(), ["macos"]);
+		assert_eq!(macos.publish.preflight_only_stores(), ["mac_app_store"]);
+
+		let windows = config.resolve_target(Some("windows")).unwrap();
+		assert!(windows.publish.stores().is_empty());
+		assert_eq!(windows.publish.preflight_only_stores(), ["microsoft_store"]);
+
+		let harmonyos = config.resolve_target(Some("harmonyos")).unwrap();
+		assert!(harmonyos.publish.stores().is_empty());
+		assert_eq!(harmonyos.publish.preflight_only_stores(), ["appgallery"]);
 
 		let extension = config.resolve_target(Some("extension")).unwrap();
 		assert_eq!(extension.publish.stores(), ["chrome", "edge", "firefox"]);
+		assert!(extension.publish.preflight_only_stores().is_empty());
 		assert!(extension.publish.play.is_none());
 	}
 
