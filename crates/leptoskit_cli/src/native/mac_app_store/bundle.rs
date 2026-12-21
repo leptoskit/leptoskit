@@ -17,6 +17,7 @@ use crate::publish::tools::Tool;
 
 const INFO: &str = "Contents/Info.plist";
 const EXECUTABLE: &str = "Contents/MacOS/App";
+const GUEST: &str = "Contents/Resources/app.wasm";
 const RELEASE: &str = "LeptosKitUnsignedReleaseWithoutCodePush";
 
 /// The ad-hoc signature seals this build's configuration. Only write the
@@ -49,12 +50,14 @@ pub(super) fn stage(
 		source.extension().is_some_and(|e| e == "app") && source.symlink_metadata()?.is_dir(),
 		"expected an unsigned .app directory"
 	);
+
 	for entry in WalkDir::new(source).follow_root_links(false).min_depth(1) {
 		let entry = entry?;
 		let relative = entry.path().strip_prefix(source)?;
 		let name = relative.to_str().context("expected a UTF-8 bundle path")?;
 		#[cfg(windows)]
 		let name = &*name.replace('\\', "/");
+
 		let ty = entry.file_type();
 		let allowed = if ty.is_dir() {
 			matches!(
@@ -72,57 +75,41 @@ pub(super) fn stage(
 			allowed && !nested_code(entry.path()),
 			"unsupported helper, nested code or link at {name}"
 		);
+
 		let to = app.join(relative);
 		if ty.is_dir() {
 			fs::create_dir_all(to)?;
 		} else {
 			fs::copy(entry.path(), &to)?;
-			#[cfg(unix)]
-			{
-				use std::os::unix::fs::PermissionsExt as _;
-				ensure!(
-					(to.metadata()?.permissions().mode() & 0o111 != 0) == (name == EXECUTABLE),
-					"only {EXECUTABLE} may be executable, check {name}"
-				);
-			}
-			let mut magic = Vec::new();
-			fs::File::open(&to)?.take(4).read_to_end(&mut magic)?;
-			let native = matches!(
-				magic.as_slice(),
-				[0xfe, 0xed, 0xfa, 0xce | 0xcf]
-					| [0xce | 0xcf, 0xfa, 0xed, 0xfe]
-					| [0xca, 0xfe, 0xba, 0xbe | 0xbf]
-					| [0xbe | 0xbf, 0xba, 0xfe, 0xca]
-			);
-			ensure!(
-				native == (name == EXECUTABLE) && !magic.starts_with(b"#!"),
-				"unexpected code at {name}"
-			);
-			if name == "Contents/Resources/app.wasm" {
-				ensure!(magic == b"\0asm", "invalid app.wasm");
-			}
+			check_staged_file(&to, name)?;
 		}
 	}
 
+	ensure!(app.join(EXECUTABLE).is_file(), "missing host executable");
+	let guest = fs::read(app.join(GUEST)).context("read staged app.wasm")?;
 	ensure!(
-		app.join(EXECUTABLE).is_file()
-			&& app.join("Contents/Resources/app.wasm").metadata()?.len() > 0,
-		"missing host or guest"
+		wasmparser::Parser::is_core_wasm(&guest),
+		"expected a core WebAssembly module in app.wasm"
 	);
+	wasmparser::validate(&guest).context("invalid app.wasm")?;
+
 	let path = app.join(INFO);
 	let mut value = Value::from_file(&path).context("read app Info.plist")?;
 	let info = value
 		.as_dictionary_mut()
 		.context("expected an Info.plist dictionary")?;
+
 	ensure!(
 		info.remove(RELEASE) == Some(Value::Boolean(true)),
 		"rebuild with --release --unsigned and CodePush disabled"
 	);
+
 	let version = &config.app.version;
 	ensure!(
 		version.pre.is_empty() && version.build.is_empty(),
 		"use a numeric app.version for the Mac App Store"
 	);
+
 	for (key, expected) in [
 		("CFBundlePackageType", "APPL"),
 		("CFBundleExecutable", "App"),
@@ -135,22 +122,26 @@ pub(super) fn stage(
 			"missing or mismatched {key}, expected {expected}"
 		);
 	}
+
 	ensure!(
 		info.get("CFBundleSupportedPlatforms") == Some(&Value::Array(vec!["MacOSX".into()])),
 		"CFBundleSupportedPlatforms must contain only MacOSX"
 	);
+
 	ensure!(
 		info.get("ITSAppUsesNonExemptEncryption")
 			.and_then(Value::as_boolean)
 			.is_some(),
 		"set ITSAppUsesNonExemptEncryption to the approved Boolean declaration in the macOS Info.plist"
 	);
+
 	ensure!(
 		info.get("LSApplicationCategoryType")
 			.and_then(Value::as_string)
 			.is_some_and(category),
 		"set a valid LSApplicationCategoryType in the macOS Info.plist"
 	);
+
 	ensure!(
 		![
 			"SMPrivilegedExecutables",
@@ -163,6 +154,7 @@ pub(super) fn stage(
 		.any(|key| info.contains_key(key)),
 		"unsupported helper or service declaration"
 	);
+
 	runner.run(
 		&Tool::new("/usr/bin/codesign")
 			.args([
@@ -174,6 +166,34 @@ pub(super) fn stage(
 			.path(app),
 	)?;
 	value.to_file_xml(path)?;
+	Ok(())
+}
+
+fn check_staged_file(path: &Path, name: &str) -> Result<()> {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt as _;
+
+		ensure!(
+			(path.metadata()?.permissions().mode() & 0o111 != 0) == (name == EXECUTABLE),
+			"only {EXECUTABLE} may be executable, check {name}"
+		);
+	}
+
+	let mut magic = Vec::new();
+	fs::File::open(path)?.take(4).read_to_end(&mut magic)?;
+	let native = matches!(
+		magic.as_slice(),
+		[0xfe, 0xed, 0xfa, 0xce | 0xcf]
+			| [0xce | 0xcf, 0xfa, 0xed, 0xfe]
+			| [0xca, 0xfe, 0xba, 0xbe | 0xbf]
+			| [0xbe | 0xbf, 0xba, 0xfe, 0xca]
+	);
+	ensure!(
+		native == (name == EXECUTABLE) && !magic.starts_with(b"#!"),
+		"unexpected code at {name}"
+	);
+
 	Ok(())
 }
 

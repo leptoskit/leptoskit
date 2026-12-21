@@ -107,7 +107,7 @@ impl Fixture {
 			use std::os::unix::fs::PermissionsExt as _;
 			fs::set_permissions(binary, fs::Permissions::from_mode(0o755)).unwrap();
 		}
-		fs::write(contents.join("Resources/app.wasm"), b"\0asm").unwrap();
+		fs::write(contents.join("Resources/app.wasm"), b"\0asm\x01\0\0\0").unwrap();
 		let mut info = dictionary([
 			("CFBundlePackageType", "APPL".into()),
 			("CFBundleIdentifier", ID.into()),
@@ -364,6 +364,21 @@ fn rejects_stale_metadata_and_daemon_declarations() {
 	let f = Fixture::new();
 	fs::write(f.root.path().join("build.json"), r#"{"build":41}"#).unwrap();
 	f.rejected("build.json");
+}
+
+#[test]
+fn rejects_invalid_guests_before_running_any_platform_tool() {
+	for guest in [
+		&b"\0asm"[..],                // Truncated header.
+		b"\0asm\x01\0\0\0\x08\x01\0", // Start function 0 does not exist.
+		b"\0asm\x0d\0\x01\0",         // Empty WebAssembly component.
+	] {
+		let f = Fixture::new();
+		fs::write(f.opts.app.join("Contents/Resources/app.wasm"), guest).unwrap();
+
+		f.rejected("app.wasm");
+		assert!(f.mac.seen.borrow().is_empty());
+	}
 }
 
 #[test]
