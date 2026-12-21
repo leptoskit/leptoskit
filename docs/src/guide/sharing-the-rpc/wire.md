@@ -12,6 +12,28 @@ The generated clients reproduce the server's codecs per function:
 
 Because the schemas come from `schemars`, `serde` attributes — `rename_all`, `tag`, `default`, `skip` — are already reflected in the generated types; the clients do not guess.
 
+## Keep older apps working during an HTTP upgrade
+
+When a server adds a second request generation, installed apps may still send v1. On the Rust server, keep both generations available and warn v1 callers while they update.
+
+```rust
+use leptoskit_rpc::ProtocolSupport;
+use leptoskit_rpc::server::Server;
+
+let support = ProtocolSupport::new(1, 2)?.deprecate_through(1)?;
+let rpc = Server::new(db).protocol_support(support);
+let routes = rpc.router::<()>();
+```
+
+The default window is 1 through 1. A missing `Leptoskit-Protocol` request header always means v1. Both the default Rust client and older clients omit it, so existing browser requests add no CORS preflight requirement. An older server can still answer the default client without sending any protocol headers.
+
+1. Deploy support for both generations on every server first. A window declares which contracts your handlers implement. It doesn't translate arguments. Responses on the operation routes include `Leptoskit-Protocol-Minimum` and `Leptoskit-Protocol-Current`, even on errors. During the grace period above, a v1 call also gets `Leptoskit-Protocol-Deprecated: true` and its usual result.
+2. Once every server understands v2, pass your existing config to `leptoskit_rpc::client::configure_http_protocol(config, 2)?`. This selects v2 for new HTTP calls to the app and its services. Calling `client::configure(config)` again selects headerless v1. Existing service callers keep the generation they were created with. Older servers may ignore the header. For cross-origin browser requests, allow `Leptoskit-Protocol` and expose the response headers if browser code reads them.
+3. Keep update and recovery endpoints reachable. For custom Axum routes, use `support.apply(operation_routes).merge(recovery_routes)`. Handlers on the protected routes can extract `axum::Extension<leptoskit_rpc::protocol::RequestProtocol>` to read the accepted generation.
+4. Only after callers have had time to migrate, explicitly set `ProtocolSupport::new(2, 2)?` to retire v1. This also retires headerless calls. App releases, native host and Wasm guest versions, LKW framing and live connections never advance the minimum.
+
+Send one positive decimal generation without signs or leading zeros. Malformed or repeated headers get HTTP 400. Unsupported generations get HTTP 409 with the refusal code `unsupported_protocol`. Both failures happen before dispatch. A protocol error never triggers a downgrade or replay. Later generations make one HTTP attempt even on a lost response or a 401. Headerless v1 retains its existing credential renewal and keyed network retries.
+
 ## Binary wire in generated clients
 
 Every generated client — TypeScript, Python (`Client` and `AsyncClient`), Go, Dart, and Rust — includes a built-in LKW v1 binary codec with zero extra runtime dependencies for the non-Rust targets. Once `[rpc] transports = ["json", "wire"]` is enabled on the server, callers can opt into binary wire per client while JSON callers keep working on the same routes:

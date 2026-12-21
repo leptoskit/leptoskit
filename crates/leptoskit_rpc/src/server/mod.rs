@@ -41,8 +41,7 @@ pub(crate) mod live;
 pub mod receipts;
 #[cfg(feature = "relay")]
 pub mod relay;
-#[cfg(any(feature = "live-streams", feature = "postgres", feature = "sqlite"))]
-mod respond;
+pub(crate) mod respond;
 mod roles;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod run;

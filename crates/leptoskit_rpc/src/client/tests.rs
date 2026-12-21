@@ -3,6 +3,7 @@
 //! answers.
 
 use std::collections::VecDeque;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -101,6 +102,22 @@ mod configured_roundtrip {
 	}
 
 	#[tokio::test]
+	async fn protocol_headerless_client_accepts_an_old_server_without_advertising() {
+		let old = axum::Router::new().route(
+			"/rpc/count",
+			axum::routing::post(|headers: http::HeaderMap| async move {
+				assert!(!headers.contains_key(crate::protocol::REQUEST));
+				"3"
+			}),
+		);
+		let client = Remote::new(ClientConfig::new(), NonZeroU32::MIN, RouterHttp(old));
+		assert_eq!(
+			client.call("count", json!({}), Key::None).await.unwrap(),
+			json!(3)
+		);
+	}
+
+	#[tokio::test]
 	async fn generated_operation_round_trips_through_a_configured_server() {
 		let db = leptoskit_db::testing::sqlite().await;
 		let config = leptoskit_config::RpcConfig {
@@ -110,6 +127,7 @@ mod configured_roundtrip {
 		let router = crate::server::Server::new(db).rpc_config(&config).router();
 		let client = Remote::new(
 			ClientConfig::new().rpc_path(&config.path),
+			NonZeroU32::MIN,
 			RouterHttp(router),
 		);
 		let arguments = serde_json::to_value(RemoteMountCount {}).unwrap();
@@ -135,6 +153,7 @@ mod configured_roundtrip {
 			.router();
 		let wire_client = Remote::new(
 			ClientConfig::new().rpc_path(&wire_config.path).wire_lz4(),
+			NonZeroU32::MIN,
 			RouterHttp(wire_router),
 		);
 		let args = bytes::Bytes::from(leptoskit_wire::to_bytes(&RemoteMountCount {}).unwrap());
@@ -172,7 +191,7 @@ impl Credentials for Token {
 }
 
 fn remote(script: &Script, config: ClientConfig) -> Remote<Script> {
-	Remote::new(config, script.clone())
+	Remote::new(config, NonZeroU32::MIN, script.clone())
 }
 
 #[tokio::test]
@@ -199,6 +218,62 @@ async fn calls_post_the_arguments_to_the_operations_route() {
 			("content-type", "application/json"),
 		]
 	);
+}
+
+#[tokio::test]
+async fn protocol_opt_in_never_replays_a_write_after_an_error() {
+	let refusal = crate::Error::refused(crate::protocol::UNSUPPORTED, "unsupported").to_wire();
+	for script in [
+		Script::default().answer(409, &refusal),
+		Script::default().answer(500, "ServerError|failed"),
+		Script::default().answer(401, "ServerError|expired"),
+		Script::default().answer(200, "broken JSON"),
+		Script::default().drop_connection(),
+	] {
+		let config = ClientConfig::new().credentials(Token {
+			current: Mutex::new("stale".to_owned()),
+			renewals: Mutex::new(0),
+		});
+		let client = Remote::new(config, NonZeroU32::new(2).unwrap(), script.clone());
+		assert!(
+			client
+				.call("write", json!({}), Key::Given("key".into()))
+				.await
+				.is_err()
+		);
+		let sent = script.sent();
+		assert_eq!(sent.len(), 1);
+		assert!(sent[0].headers().contains(&("leptoskit-protocol", "2")));
+	}
+}
+
+#[tokio::test]
+async fn protocol_error_does_not_trigger_a_v1_retry_or_a_wire_downgrade() {
+	let refusal = crate::Error::refused(crate::protocol::UNSUPPORTED, "unsupported").to_wire();
+	let script = Script::default().answer(409, &refusal);
+	let client = remote(&script, ClientConfig::new());
+	let error = client
+		.call("write", json!({}), Key::Fresh)
+		.await
+		.unwrap_err();
+	assert_eq!(error.code(), Some(crate::protocol::UNSUPPORTED));
+	assert_eq!(script.sent().len(), 1);
+
+	let script = Script::default().answer(409, &refusal);
+	let client = Remote::new(
+		ClientConfig::new().wire(),
+		NonZeroU32::new(3).unwrap(),
+		script.clone(),
+	);
+	let error = client
+		.call_wire("write", bytes::Bytes::new(), Key::Fresh)
+		.await
+		.unwrap_err();
+	assert_eq!(error.code(), Some(crate::protocol::UNSUPPORTED));
+	let sent = script.sent();
+	assert_eq!(sent.len(), 1);
+	assert!(sent[0].headers().contains(&(crate::protocol::REQUEST, "3")));
+	assert_eq!(sent[0].content_type, crate::WIRE_CONTENT_TYPE);
 }
 
 #[tokio::test]
@@ -319,7 +394,7 @@ fn answers_decode_as_values_or_classified_errors() {
 
 #[tokio::test]
 async fn a_build_with_no_way_to_the_server_says_so() {
-	let client = Remote::new(ClientConfig::new(), Unreachable);
+	let client = Remote::new(ClientConfig::new(), NonZeroU32::MIN, Unreachable);
 	let error = client
 		.call("notes", json!({}), Key::None)
 		.await
@@ -405,6 +480,45 @@ async fn keys_are_long_random_and_fresh() {
 	assert_ne!(first, second);
 }
 
+#[cfg(all(feature = "services", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn protocol_service_clients_keep_their_generation_across_reconfiguration() {
+	use super::services;
+
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let url = format!("http://{}", listener.local_addr().unwrap());
+	let router = axum::Router::new().route(
+		"/_leptoskit/services/echo/rpc/version",
+		axum::routing::post(|headers: http::HeaderMap| async move {
+			axum::Json(
+				headers
+					.get(crate::protocol::REQUEST)
+					.map(|v| v.to_str().unwrap().to_owned()),
+			)
+		}),
+	);
+	let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+	let caller = || services::as_app_at("echo", url.clone(), "test".into());
+
+	super::configure_http_protocol(ClientConfig::new(), 2).unwrap();
+	let cached = services::api("echo");
+	assert!(super::configure_http_protocol(ClientConfig::new(), 0).is_err());
+	assert!(Arc::ptr_eq(&cached, &services::api("echo")));
+	let v2 = caller();
+	super::configure(ClientConfig::new());
+	assert!(!Arc::ptr_eq(&cached, &services::api("echo")));
+	let v1 = caller();
+
+	for (api, expected) in [(v2, json!("2")), (v1, json!(null))] {
+		assert_eq!(
+			api.call("version", json!({}), Key::None).await.unwrap(),
+			expected
+		);
+	}
+
+	server.abort();
+}
+
 /// A server's client for a service: where it sends, and how it signs.
 #[tokio::test]
 async fn a_server_calls_a_service_at_its_url_anonymously_unless_as_the_app() {
@@ -420,7 +534,7 @@ async fn a_server_calls_a_service_at_its_url_anonymously_unless_as_the_app() {
 	// token, though the server has one, so a page only ever renders what
 	// the browser could fetch itself.
 	let script = Script::default().answer(200, r#""pong""#);
-	let client = FromEnvironment::new("event-store", script.clone(), lookup);
+	let client = FromEnvironment::new("event-store", NonZeroU32::MIN, script.clone(), lookup);
 	let value = client
 		.call("ping", json!({ "word": "hi" }), Key::None)
 		.await
@@ -435,7 +549,8 @@ async fn a_server_calls_a_service_at_its_url_anonymously_unless_as_the_app() {
 
 	// `call_as_app`: signed with the service's token.
 	let script = Script::default().answer(200, r#""pong""#);
-	let as_app = FromEnvironment::new("event-store", script.clone(), lookup).signed_as_app();
+	let as_app = FromEnvironment::new("event-store", NonZeroU32::MIN, script.clone(), lookup)
+		.signed_as_app();
 	as_app.call("ping", json!({}), Key::None).await.unwrap();
 	assert_eq!(
 		script.sent()[0].authorization.as_deref(),
@@ -444,7 +559,7 @@ async fn a_server_calls_a_service_at_its_url_anonymously_unless_as_the_app() {
 
 	// As the app without a token: refused before anything is sent.
 	let script = Script::default();
-	let tokenless = FromEnvironment::new("cards", script.clone(), |name| {
+	let tokenless = FromEnvironment::new("cards", NonZeroU32::MIN, script.clone(), |name| {
 		(name == "LEPTOSKIT_SERVICE_CARDS_URL").then(|| "http://cards:1".to_owned())
 	})
 	.signed_as_app();
@@ -461,7 +576,9 @@ async fn a_server_calls_a_service_at_its_url_anonymously_unless_as_the_app() {
 	assert_eq!(script.sent().len(), 0);
 
 	let script = Script::default();
-	let missing = FromEnvironment::new("cards", script.clone(), |_| Some("  ".to_owned()));
+	let missing = FromEnvironment::new("cards", NonZeroU32::MIN, script.clone(), |_| {
+		Some("  ".to_owned())
+	});
 	let error = missing
 		.call("count", json!({}), Key::None)
 		.await

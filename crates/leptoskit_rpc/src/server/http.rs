@@ -24,6 +24,7 @@ use super::identity::AgentAccess;
 pub(crate) use super::respond::failure;
 use crate::Error;
 use crate::Kind;
+use crate::ProtocolSupport;
 
 /// The header a mutation's request ID travels in.
 pub const IDEMPOTENCY_KEY: &str = "idempotency-key";
@@ -54,6 +55,7 @@ struct Inner {
 	/// The service these operations belong to; `None` for the app's own.
 	service: Option<&'static str>,
 	transports: crate::wire::TransportSet,
+	protocol_support: ProtocolSupport,
 	route_prefix: String,
 	/// Where [`live`](Self::live) serves its socket: the `[rpc]` config's
 	/// resolved live path, `/live` by default.
@@ -75,6 +77,7 @@ impl Server {
 				approvals: None,
 				service: None,
 				transports: crate::wire::TransportSet::default(),
+				protocol_support: ProtocolSupport::default(),
 				route_prefix: crate::RPC_ROUTE_PREFIX.to_owned(),
 				live_path: crate::live::LIVE_PATH.to_owned(),
 				guards: super::Guards::default(),
@@ -105,6 +108,14 @@ impl Server {
 			inner.route_prefix = route_prefix;
 			inner.live_path = super::mount_path(&config.resolved_live_path());
 		})
+	}
+
+	/// Sets the request generations accepted on HTTP operation routes, including
+	/// the legacy JSON routes. Defaults to headerless v1. Raising the minimum
+	/// retires older callers, so announce deprecation before doing so.
+	#[must_use]
+	pub fn protocol_support(self, support: ProtocolSupport) -> Self {
+		self.with(|inner| inner.protocol_support = support)
 	}
 
 	/// Enables optional LKW v1 binary wire (`application/vnd.leptoskit.wire.v1`)
@@ -308,9 +319,6 @@ impl Server {
 			super::registrations_in(self.inner.service).unwrap_or_else(|error| panic!("{error}"));
 		self.install();
 		let mut router = Router::new();
-		if let Some(approvals) = &self.inner.approvals {
-			router = router.merge(approvals.routes(self, &self.inner.route_prefix));
-		}
 
 		for registration in registrations {
 			// Jobs run in the background; a worker claims them, not a route.
@@ -334,6 +342,12 @@ impl Server {
 					}),
 				);
 			}
+		}
+
+		let router = self.inner.protocol_support.apply(router);
+		// Approval pages are browser forms, independent of the RPC client.
+		if let Some(approvals) = &self.inner.approvals {
+			return router.merge(approvals.routes(self, &self.inner.route_prefix));
 		}
 
 		router

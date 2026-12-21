@@ -24,13 +24,16 @@
 //! - **While the server renders** (`server`), in process: the request being
 //!   rendered is identified as the routes would identify it, with no HTTP hop.
 //!
-//! A mutation is sent with an idempotency key, the same one for every
+//! A v1 mutation is sent with an idempotency key, the same one for every
 //! attempt, so when its answer is lost and the client sends it again, it
 //! still runs once. While the app holds a live connection, the same
 //! mutation goes over it instead, and resolves only once the screen's live
 //! queries show its writes.
 
+use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::PoisonError;
 use std::sync::RwLock;
 
@@ -386,10 +389,36 @@ pub(crate) trait Api: Send + Sync + 'static {
 	}
 }
 
-static CLIENT: RwLock<Option<Arc<dyn Api>>> = RwLock::new(None);
+// Publish the app, its HTTP generation and its service cache together. A call
+// already holding a client keeps its original settings across reconfiguration.
+struct Clients {
+	config: ClientConfig,
+	protocol: NonZeroU32,
+	app: Arc<dyn Api>,
+	services: HashMap<&'static str, Arc<dyn Api>>,
+}
+
+impl Clients {
+	fn new(config: ClientConfig, protocol: NonZeroU32) -> Self {
+		Self {
+			app: backend(config.clone(), protocol),
+			config,
+			protocol,
+			services: HashMap::new(),
+		}
+	}
+}
+
+static CLIENTS: LazyLock<RwLock<Clients>> =
+	LazyLock::new(|| RwLock::new(Clients::new(ClientConfig::default(), NonZeroU32::MIN)));
+
+fn clients() -> std::sync::RwLockReadGuard<'static, Clients> {
+	CLIENTS.read().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Tells the client where the server is, and how to sign requests. Call it
-/// once, when the app starts; calling it again starts a fresh client.
+/// once, when the app starts. Calling it again starts a fresh client using
+/// headerless HTTP v1. See [`configure_http_protocol`] to opt into a later generation.
 /// Without it, the client uses the page's own origin, which works in the
 /// browser; a native app answers each call with a configuration error until
 /// it has an origin.
@@ -399,26 +428,32 @@ static CLIENT: RwLock<Option<Arc<dyn Api>>> = RwLock::new(None);
 /// has been set yet, so calling `configure` before `hydrate_body` or
 /// `hydrate_lazy` does not panic when starting the live client.
 pub fn configure(config: ClientConfig) {
-	services::remember(&config);
-	live::install(&config);
-	install(backend(config));
+	install(config, NonZeroU32::MIN);
 }
 
-pub(crate) fn install(api: Arc<dyn Api>) {
-	*CLIENT.write().unwrap_or_else(PoisonError::into_inner) = Some(api);
+/// Like [`configure`], selecting an HTTP generation for the app and its services.
+/// Generation 1 stays headerless. Later generations send `Leptoskit-Protocol`
+/// once, without automatic retries or downgrade. Confirm server support first,
+/// since older servers may ignore the header.
+///
+/// # Errors
+///
+/// Zero is invalid and leaves the installed clients unchanged.
+pub fn configure_http_protocol(config: ClientConfig, generation: u32) -> crate::Result<()> {
+	let protocol = NonZeroU32::new(generation)
+		.ok_or_else(|| crate::Error::invalid("HTTP protocol generation must be positive"))?;
+	install(config, protocol);
+	Ok(())
+}
+
+fn install(config: ClientConfig, protocol: NonZeroU32) {
+	live::install(&config);
+	let clients = Clients::new(config, protocol);
+	*CLIENTS.write().unwrap_or_else(PoisonError::into_inner) = clients;
 }
 
 fn api() -> Arc<dyn Api> {
-	if let Some(api) = CLIENT
-		.read()
-		.unwrap_or_else(PoisonError::into_inner)
-		.as_ref()
-	{
-		return Arc::clone(api);
-	}
-
-	let mut client = CLIENT.write().unwrap_or_else(PoisonError::into_inner);
-	Arc::clone(client.get_or_insert_with(|| backend(ClientConfig::default())))
+	Arc::clone(&clients().app)
 }
 
 /// While the server renders: in process.
@@ -427,20 +462,20 @@ fn api() -> Arc<dyn Api> {
 	any(feature = "postgres", feature = "sqlite"),
 	not(target_arch = "wasm32")
 ))]
-fn backend(_config: ClientConfig) -> Arc<dyn Api> {
+fn backend(_config: ClientConfig, _protocol: NonZeroU32) -> Arc<dyn Api> {
 	Arc::new(server::InProcess)
 }
 
 /// In a native app: the HTTP plugin.
 #[cfg(all(feature = "guest", target_arch = "wasm32"))]
-fn backend(config: ClientConfig) -> Arc<dyn Api> {
-	Arc::new(protocol::Remote::new(config, native::Plugin))
+fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
+	Arc::new(protocol::Remote::new(config, protocol, native::Plugin))
 }
 
 /// In the browser: `fetch`.
 #[cfg(all(feature = "web", not(feature = "guest"), target_arch = "wasm32"))]
-fn backend(config: ClientConfig) -> Arc<dyn Api> {
-	Arc::new(protocol::Remote::new(config, browser::Fetch))
+fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
+	Arc::new(protocol::Remote::new(config, protocol, browser::Fetch))
 }
 
 /// Anywhere else there's no way to reach the server, and each call says so.
@@ -452,8 +487,12 @@ fn backend(config: ClientConfig) -> Arc<dyn Api> {
 	),
 	all(any(feature = "guest", feature = "web"), target_arch = "wasm32"),
 )))]
-fn backend(config: ClientConfig) -> Arc<dyn Api> {
-	Arc::new(protocol::Remote::new(config, protocol::Unreachable))
+fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
+	Arc::new(protocol::Remote::new(
+		config,
+		protocol,
+		protocol::Unreachable,
+	))
 }
 
 /// The client for an operation of `service`, or of the app for `None`.
@@ -493,8 +532,8 @@ fn serves_in_process(_service: &str) -> bool {
 
 /// Calls an operation and returns its result.
 ///
-/// A mutation goes with a fresh idempotency key, so the client may send it
-/// again when the network drops its answer, and it still runs once.
+/// A mutation goes with a fresh idempotency key. On HTTP v1 the client may
+/// send it again when the network drops its answer, and it still runs once.
 ///
 /// While the server renders, the call runs in process as the request being
 /// rendered, which it reads when `call` is called, not when the future is
