@@ -61,6 +61,7 @@ pub mod new_project;
 
 pub mod plugin_command;
 pub mod publish;
+pub mod release;
 pub mod render;
 pub mod report;
 pub mod routes;

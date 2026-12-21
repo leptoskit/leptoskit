@@ -1,0 +1,13 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Prints a JSON routing decision from immutable Git history and build evidence
+
+Usage: leptoskit release plan [OPTIONS] --input <INPUT>
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --input <INPUT>      Trusted release request in JSON, run from the app's Git root
+  -h, --help               Print help
+  -V, --version            Print version

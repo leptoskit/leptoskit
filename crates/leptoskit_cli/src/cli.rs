@@ -514,6 +514,11 @@ pub enum Command {
 		#[command(subcommand)]
 		command: crate::auth_command::AuthCommand,
 	},
+	/// Plans native store and over-the-air releases offline.
+	Release {
+		#[command(subcommand)]
+		command: crate::release::ReleaseCommand,
+	},
 	/// Manages code push releases.
 	Codepush {
 		#[command(subcommand)]
@@ -887,7 +892,7 @@ pub fn main() {
 		// plugins merely to add their commands to the help text.
 		if arguments
 			.first()
-			.is_none_or(|argument| !matches!(argument.as_str(), "verify" | "workspace"))
+			.is_none_or(|argument| !matches!(argument.as_str(), "verify" | "workspace" | "release"))
 			&& !arguments.iter().any(|argument| argument == "--preflight")
 			&& let Some(root) = std::env::current_dir().ok()
 			&& let Some(plugins) = crate::plugin_command::help_section(&root)
@@ -1066,6 +1071,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Db { service, command } => crate::db::run(command, service.as_deref()),
 		Command::Jobs { command } => crate::jobs::run(command),
 		Command::Auth { command } => crate::auth_command::run(command),
+		Command::Release { command } => crate::release::run(command),
 		Command::Codepush { command } => codepush::run(command),
 		Command::Doctor { all } => doctor::run(all),
 		Command::Budgets => crate::budgets::run(),

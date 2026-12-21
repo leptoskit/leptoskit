@@ -37,6 +37,7 @@ Commands:
   db           Writes and applies database migrations from the app's `#[db::table]` structs
   jobs         Lists, retries, and cancels background jobs in a database: `jobs list`, `jobs retry <id>`, and `jobs cancel <id>`
   auth         Checks sign-in's configuration, rotates its keys, adds third-party providers, and registers the apps that may sign people in with yours
+  release      Plans native store and over-the-air releases offline
   codepush     Manages code push releases
   doctor       Checks the local environment for missing tooling: the tools every build uses, then each native platform the project targets; exits non-zero when a required check fails
   budgets      Runs the caps and boot checks, and prints the build, test, lint, and workspace commands

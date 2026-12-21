@@ -401,9 +401,32 @@ pub fn run(command: NativeCommand) -> Result<()> {
 		} => (target, release, true, options),
 	};
 
+	run_native(target, release, build, &options)
+}
+
+/// Prepare the unsigned host with the same counter as its store build.
+pub(crate) fn prepare_release(target: Target, build_number: Option<u64>) -> Result<()> {
+	run_native(
+		target,
+		true,
+		false,
+		&signing::ReleaseOptions {
+			build_number,
+			unsigned: true,
+			..Default::default()
+		},
+	)
+}
+
+fn run_native(
+	target: Target,
+	release: bool,
+	build: bool,
+	options: &signing::ReleaseOptions,
+) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
 	config.ensure_application_root()?;
-	check_track_build(&config, target, release, &options)?;
+	check_track_build(&config, target, release, options)?;
 
 	if matches!(target, Target::Wearos | Target::Watchos)
 		&& !host_dir(&root, target).join("Cargo.toml").is_file()
@@ -459,7 +482,7 @@ pub fn run(command: NativeCommand) -> Result<()> {
 	// A store release's signing material is read before anything compiles,
 	// so a missing variable fails in seconds, not after the build.
 	let signing = if build && release {
-		signing::resolve(&root, &config, target, &options, &signing::process_env)?
+		signing::resolve(&root, &config, target, options, &signing::process_env)?
 	} else {
 		None
 	};
@@ -544,7 +567,7 @@ pub fn run(command: NativeCommand) -> Result<()> {
 
 	if build {
 		match &signing {
-			Some(signing) => build_signed(&root, &config, target, signing, &options)?,
+			Some(signing) => build_signed(&root, &config, target, signing, options)?,
 			None => {
 				build_application(
 					&root,
