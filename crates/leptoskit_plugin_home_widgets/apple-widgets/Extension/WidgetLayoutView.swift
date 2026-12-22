@@ -143,7 +143,8 @@ struct WidgetNodeView: View {
             .font(text.style.font)
             .foregroundStyle(ink(text.paint, dim: text.style == .caption))
             .lineLimit(text.lines)
-            .minimumScaleFactor(0.85)
+            // One line has nowhere else to go; more can wrap first.
+            .minimumScaleFactor(text.lines == 1 ? 0.6 : 0.85)
             .privacySensitive(text.isPrivate)
     }
 
