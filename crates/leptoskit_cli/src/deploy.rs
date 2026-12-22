@@ -580,6 +580,22 @@ pub fn generate(
 	generate_with(root, config, target, force, false)
 }
 
+/// The `Dockerfile` and ignore file that [`generate`] would write for the app
+/// at `root`, by their names in it, and the directory its image is built from.
+///
+/// # Errors
+///
+/// As [`Project::read`].
+pub(crate) fn container_files(
+	root: &Path,
+	config: &LeptoskitConfig,
+) -> Result<(PathBuf, Vec<(String, String)>)> {
+	let project = Project::read(root, config)?;
+	let files = Target::Docker.files(&project);
+
+	Ok((project.workspace_root, files))
+}
+
 /// [`generate`], with each role as its own Deployment when `split_roles`.
 ///
 /// # Errors
