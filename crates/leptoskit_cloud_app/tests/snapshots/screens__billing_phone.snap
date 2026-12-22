@@ -80,9 +80,9 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                 text text=Some("Pro · $20.00 a month") label=None value=None frame=(33.0,188.2,334.0,22.5) visible=true enabled=true
                 text text=Some("$20.00 of usage included") label=None value=None frame=(33.0,222.8,334.0,22.5) visible=true enabled=true
                 view text=None label=None value=None frame=(33.0,257.2,334.0,48.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,257.2,209.4,48.0) visible=true enabled=true
-                    pressable text=None label=Some("Payment and invoices") value=None frame=(35.0,259.2,205.4,44.0) visible=true enabled=true
-                      text text=Some("Payment and invoices") label=None value=None frame=(52.0,272.7,171.4,17.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,257.2,210.4,48.0) visible=true enabled=true
+                    pressable text=None label=Some("Payment and invoices") value=None frame=(35.0,259.2,206.4,44.0) visible=true enabled=true
+                      text text=Some("Payment and invoices") label=None value=None frame=(52.5,272.7,171.4,17.1) visible=true enabled=true
               view text=None label=Some("Spend cap") value=None frame=(16.0,338.2,368.0,257.0) visible=true enabled=true
                 text text=Some("Spend cap") label=None value=None frame=(33.0,355.2,334.0,24.8) visible=true enabled=true
                 text text=Some("$50.00 of usage a month beyond the plan, the plan's cap.") label=None value=None frame=(33.0,392.0,334.0,45.0) visible=true enabled=true
@@ -90,9 +90,9 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                   text text=Some("New cap, in USD") label=None value=None frame=(33.0,449.0,334.0,19.2) visible=true enabled=true
                   text_input text=None label=Some("New cap, in USD") value=Some("") frame=(33.0,474.2,334.0,44.0) visible=true enabled=true
                 view text=None label=None value=None frame=(33.0,530.2,334.0,48.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,530.2,98.0,48.0) visible=true enabled=true
-                    pressable text=None label=Some("Set cap") value=None frame=(35.0,532.2,94.0,44.0) visible=true enabled=false
-                      text text=Some("Set cap") label=None value=None frame=(52.0,545.7,60.0,17.1) visible=true enabled=false
+                  view text=None label=None value=None frame=(33.0,530.2,99.0,48.0) visible=true enabled=true
+                    pressable text=None label=Some("Set cap") value=None frame=(35.0,532.2,95.0,44.0) visible=true enabled=false
+                      text text=Some("Set cap") label=None value=None frame=(52.5,545.7,60.0,17.1) visible=true enabled=false
             view text=None label=None value=None frame=(16.0,611.2,368.0,360.8) visible=true enabled=true
               view text=None label=Some("Usage") value=None frame=(16.0,611.2,368.0,360.8) visible=true enabled=true
                 text text=Some("November 2026 so far") label=None value=None frame=(33.0,628.2,334.0,24.8) visible=true enabled=true

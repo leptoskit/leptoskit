@@ -27,6 +27,6 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,558.2) visible=true en
         view text=None label=None value=None frame=(23.0,413.1,348.0,44.0) visible=true enabled=true
         pressable text=None label=Some("Redeem invite") value=None frame=(23.0,413.1,348.0,44.0) visible=true enabled=true
           text text=Some("Redeem invite") label=None value=None frame=(141.3,426.6,111.4,17.1) visible=true enabled=true
-    view text=None label=None value=None frame=(21.0,479.1,94.6,48.0) visible=true enabled=true
-      pressable text=None label=Some("Sign out") value=None frame=(23.0,481.1,90.6,44.0) visible=true enabled=true
-        text text=Some("Sign out") label=None value=None frame=(34.0,494.6,68.6,17.1) visible=true enabled=true
+    view text=None label=None value=None frame=(21.0,479.1,95.6,48.0) visible=true enabled=true
+      pressable text=None label=Some("Sign out") value=None frame=(23.0,481.1,91.6,44.0) visible=true enabled=true
+        text text=Some("Sign out") label=None value=None frame=(34.5,494.6,68.6,17.1) visible=true enabled=true

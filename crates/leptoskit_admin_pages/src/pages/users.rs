@@ -7,6 +7,7 @@
 use leptoskit::auth::Account;
 use leptoskit::auth::Organization;
 use leptoskit::auth_ui::Appearance;
+use leptoskit::auth_ui::Element as Part;
 use leptoskit::auth_ui::Role;
 use leptoskit::auth_ui::Variables;
 use leptoskit::auth_ui::operator;
@@ -102,32 +103,68 @@ pub(crate) fn provide() {
 
 /// The operator screens in the admin's colours (`style::TOKENS`).
 fn appearance() -> Appearance {
-	let colors = [
-		(Role::Background, "#faf6f0", "#16111f"),
-		(Role::Foreground, "#16111f", "#f4efe8"),
-		(Role::Card, "#fffdf8", "#1d1726"),
-		(Role::CardForeground, "#16111f", "#f4efe8"),
-		(Role::Muted, "#f3ede4", "#251e30"),
-		(Role::MutedForeground, "#6e6578", "#9d93a8"),
-		(Role::Primary, "#16111f", "#f4efe8"),
-		(Role::PrimaryForeground, "#faf6f0", "#16111f"),
-		(Role::Secondary, "#f3ede4", "#251e30"),
-		(Role::SecondaryForeground, "#16111f", "#f4efe8"),
-		(Role::Destructive, "#b8233f", "#ff8a9e"),
-		(Role::DestructiveForeground, "#fffdf8", "#16111f"),
-		(Role::Success, "#1f7a45", "#5fd08a"),
-		(Role::Border, "#e8e0d4", "#30283c"),
-		// A control's edge at 3:1 against the card.
-		(Role::Input, "#6e6578", "#9d93a8"),
+	let roles = [
+		(Role::Background, "paper"),
+		(Role::Foreground, "ink"),
+		(Role::Card, "surface"),
+		(Role::CardForeground, "ink"),
+		(Role::Muted, "sunken"),
+		(Role::MutedForeground, "ink-2"),
+		(Role::Primary, "button"),
+		(Role::PrimaryForeground, "button-text"),
+		(Role::Secondary, "sunken"),
+		(Role::SecondaryForeground, "ink"),
+		(Role::Destructive, "bad"),
+		(Role::DestructiveForeground, "on-bad"),
+		(Role::Success, "good"),
+		(Role::Border, "line-strong"),
+		(Role::Input, "control-line"),
 	];
 
-	Appearance::default().variables(
-		colors
-			.into_iter()
-			.fold(Variables::default(), |variables, (role, light, dark)| {
-				variables.color(role, light, dark)
-			}),
-	)
+	let appearance = Appearance::default().variables(roles.into_iter().fold(
+		Variables::default(),
+		|variables, (role, token)| {
+			let (light, dark) = style::values(token);
+			variables.color(role, light, dark)
+		},
+	));
+
+	// The panels' own type sizes stepped up to the drawn face's, their code
+	// in the mono face, and the admin's pens (`style::BUTTON_PRIMARY` and
+	// the rest).
+	Part::ALL.iter().fold(appearance, |appearance, &part| {
+		let look = part.look();
+		let mut classes = Vec::new();
+
+		for own in look.split_whitespace() {
+			match own {
+				"text-sm" => classes.push("text-[15px]"),
+				"text-xs" => classes.push("text-[13px]"),
+				"font-mono" => classes.push("font-[var(--admin-font-mono)]"),
+				_ => {}
+			}
+		}
+
+		match part {
+			Part::PrimaryButton | Part::ChoiceSelected => {
+				classes.push("border-2 border-[var(--admin-ink)]");
+			}
+			Part::SecondaryButton | Part::ProviderButton => {
+				classes.push("border-[1.5px] border-[var(--admin-action-line)]");
+			}
+			Part::Input | Part::CodeInput => classes.push("border-[1.5px]"),
+			Part::Choice => {
+				classes.push("border-[1.5px] border-[var(--admin-control-line)]");
+			}
+			_ => {}
+		}
+
+		if classes.is_empty() {
+			appearance
+		} else {
+			appearance.element(part, classes.join(" "))
+		}
+	})
 }
 
 /// `value` as one part of a query string.

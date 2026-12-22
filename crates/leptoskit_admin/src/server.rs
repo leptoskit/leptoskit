@@ -19,6 +19,7 @@ use axum::routing::get;
 use axum::routing::post;
 use leptoskit_admin_pages::model::Page;
 use leptoskit_admin_pages::model::Viewer;
+use leptoskit_admin_pages::style;
 use leptoskit_auth::SignedIn;
 use leptoskit_deploy_console::control::Action;
 use leptoskit_deploy_console::control::EnqueueError;
@@ -38,7 +39,7 @@ use crate::infra::ProjectState;
 use crate::learn;
 use crate::signin;
 
-const SKETCH: &[u8] = include_bytes!("../assets/fonts/SkribbleNotoSketch-Latin.woff2");
+const TEXT: &[u8] = include_bytes!("../assets/fonts/SkribbleNoto-Latin.woff2");
 const MONO: &[u8] = include_bytes!("../assets/fonts/SkribbleMonoPlayful-Latin.woff2");
 
 pub(crate) fn router(admin: Admin) -> Router {
@@ -61,8 +62,14 @@ pub(crate) fn router(admin: Admin) -> Router {
 		.route(&at("/learn/glossary"), get(glossary))
 		.route(&at("/learn/{track}/{lesson}"), get(lesson))
 		.route(&at("/pkg/{file}"), get(client_file))
-		.route(&at("/assets/sketch.woff2"), get(|| async { font(SKETCH) }))
-		.route(&at("/assets/mono.woff2"), get(|| async { font(MONO) }))
+		.route(
+			&at(&format!("/assets/{}", style::TEXT_FONT)),
+			get(|| async { font(TEXT) }),
+		)
+		.route(
+			&at(&format!("/assets/{}", style::MONO_FONT)),
+			get(|| async { font(MONO) }),
+		)
 		.merge(analytics::routes::router())
 		.merge(crate::notifications::routes::router())
 		.merge(crate::notifications::compose::router())

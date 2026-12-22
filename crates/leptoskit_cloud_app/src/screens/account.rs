@@ -33,7 +33,7 @@ pub fn date(at: &leptoskit::db::Timestamp) -> String {
 
 /// How the drop-in screens look in the console. Their colours are the
 /// console's tokens already (`style::AUTH_ROLES`); on top of that, the
-/// panel sits at the left edge like every page, the sketch face is set at
+/// panel sits at the left edge like every page, the drawn face is set at
 /// 15px (14px for fine print, never smaller), identifiers and codes take
 /// the mono face, and every control is a 44px target.
 #[must_use]
@@ -78,6 +78,21 @@ pub fn appearance() -> Appearance {
 					| Part::MenuItemDanger
 			) {
 				classes.push("min-h-11");
+			}
+
+			// The console's three pens (`style::BUTTON_PRIMARY` and the rest).
+			match part {
+				Part::PrimaryButton | Part::ChoiceSelected => {
+					classes.push("border-2 border-[var(--cloud-ink)]");
+				}
+				Part::SecondaryButton | Part::ProviderButton => {
+					classes.push("border-[1.5px] border-[var(--cloud-action-line)]");
+				}
+				Part::Input | Part::CodeInput => classes.push("border-[1.5px]"),
+				Part::Choice => {
+					classes.push("border-[1.5px] border-[var(--cloud-control-line)]");
+				}
+				_ => {}
 			}
 
 			if classes.is_empty() {

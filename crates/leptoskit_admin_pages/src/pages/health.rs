@@ -312,7 +312,7 @@ pub(crate) fn section(fleet: &Fleet, slo_ms: u64) -> Vec<Element> {
 				)
 				.child(
 					Text(format!("{:.1}", route.merged.count as f64 / minutes)).class(
-						"w-28 text-end text-sm tabular-nums max-sm:w-auto max-sm:text-start",
+						"w-28 text-end text-[15px] tabular-nums max-sm:w-auto max-sm:text-start",
 					),
 				)
 				.child(
@@ -322,7 +322,7 @@ pub(crate) fn section(fleet: &Fleet, slo_ms: u64) -> Vec<Element> {
 							.p95()
 							.map_or_else(|| "—".to_owned(), |v| charts::milliseconds(v as f64)),
 					)
-					.class("w-20 text-end text-sm tabular-nums max-sm:w-auto"),
+					.class("w-20 text-end text-[15px] tabular-nums max-sm:w-auto"),
 				)
 				.child(
 					Text(if rate > 0.0 {
@@ -330,7 +330,7 @@ pub(crate) fn section(fleet: &Fleet, slo_ms: u64) -> Vec<Element> {
 					} else {
 						charts::percent(rate)
 					})
-					.class("w-20 text-end text-sm tabular-nums max-sm:w-auto")
+					.class("w-20 text-end text-[15px] tabular-nums max-sm:w-auto")
 					.class(if rate > 1.0 {
 						Tone::Warn.text()
 					} else {
@@ -356,7 +356,7 @@ pub(crate) fn section(fleet: &Fleet, slo_ms: u64) -> Vec<Element> {
 
 	for host in &fleet.hosts {
 		let mut card = View()
-			.class("flex-col gap-3 rounded-[10px] border border-[var(--admin-line)] p-3")
+			.class("flex-col gap-3 rounded-[10px] border border-[var(--admin-line-strong)] p-3")
 			.test_id("host")
 			.child(
 				View()

@@ -995,12 +995,12 @@ fn dev_routes(dev: &DevMode) -> Router {
 					let mut page = String::from(
 						"<!doctype html><meta charset=utf-8><title>LeptosKit Cloud \
 						 Mailbox</title><style>body{font:15px \
-						 system-ui;background:#faf6f0;color:#16111f;max-width:52rem;margin:2rem \
-						 auto;padding:0 1rem}article{background:#fffdf8;border:1px solid \
-						 #e8e0d4;border-radius:12px;padding:1.25rem;margin-bottom:1.\
+						 system-ui;background:#ffffff;color:#2a1a40;max-width:52rem;margin:2rem \
+						 auto;padding:0 1rem}article{background:#fef0fc;border:1px solid \
+						 #958ea3;border-radius:12px;padding:1.25rem;margin-bottom:1.\
 						 5rem}iframe{width:100%;min-height:560px;border:1px solid \
-						 #e8e0d4;border-radius:8px;background:#faf6f0}pre{white-space:pre-wrap;\
-						 background:#f3ede4;padding:1rem;border-radius:8px}</style><h1>LeptosKit \
+						 #dfcde3;border-radius:8px;background:#ffffff}pre{white-space:pre-wrap;\
+						 background:#ffddef;padding:1rem;border-radius:8px}</style><h1>LeptosKit \
 						 Cloud Mailbox</h1>",
 					);
 					for mail in mailbox.messages().iter().rev() {

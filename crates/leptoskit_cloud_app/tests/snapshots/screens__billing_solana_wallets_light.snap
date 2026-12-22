@@ -2,30 +2,30 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"Acme"                                       #34283f on #fdf3e4 12.57
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"Acme"                                       #34283f on #fdf3e4 12.57
-"Switch"                                     #584d60 on #fdf3e4  7.23
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #584d60 on #fdf3e4  7.23
-"PROJECTS"                                   #655869 on #fdf3e4  6.06
-"N"                                          #584d60 on #fffaf0  7.63
-"notes"                                      #584d60 on #fdf3e4  7.23
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #34283f on #f6e6d8 11.33
-"Organisation"                               #584d60 on #fdf3e4  7.23
-"Billing"                                    #34283f on #fffaf0 13.27
-"Plan"                                       #34283f on #fdf3e4 12.57
-"Hobby · free"                               #34283f on #fdf3e4 12.57
-"✓"                                          #34283f on #fdf3e4 12.57
-"Phantom"                                    #34283f on #fdf3e4 12.57
-"Solflare"                                   #584d60 on #fdf3e4  7.23
-"Pay with Phantom (Solana)"                  #2a2033 on #ffcc4d 10.35
-"Or pay on chain with Solana Subscription"   #584d60 on #fdf3e4  7.23
-"lk cloud billing solana prepare --plan p"   #34283f on #fdf3e4 12.57
-"Spend cap"                                  #34283f on #fdf3e4 12.57
-"This cloud has no prices for the plan, s"   #584d60 on #fdf3e4  7.23
-"November 2026 so far"                       #34283f on #fdf3e4 12.57
-"Usage isn't priced here: no prices"         #584d60 on #fdf3e4  7.23
+"Acme"                                       #2a1a40 on #fef0fc 14.45
+"Hobby"                                      #4f4264 on #fef0fc  8.31
+"A"                                          #ffffff on #2a1a40 15.91
+"Acme"                                       #2a1a40 on #fef0fc 14.45
+"Switch"                                     #4f4264 on #fef0fc  8.31
+"Filter projects"                            #4f4264 on #fef0fc  8.31
+"/"                                          #6c5984 on #ffffff  6.18
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"PROJECTS"                                   #6c5984 on #fef0fc  5.61
+"N"                                          #4f4264 on #ffffff  9.15
+"notes"                                      #4f4264 on #fef0fc  8.31
+"New project"                                #4f4264 on #fef0fc  8.31
+"Billing"                                    #2a1a40 on #ffddef 12.76
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #2a1a40 on #ffffff 15.91
+"Plan"                                       #2a1a40 on #fef0fc 14.45
+"Hobby · free"                               #2a1a40 on #fef0fc 14.45
+"✓"                                          #2a1a40 on #fef0fc 14.45
+"Phantom"                                    #2a1a40 on #fef0fc 14.45
+"Solflare"                                   #4f4264 on #fef0fc  8.31
+"Pay with Phantom (Solana)"                  #2a1a40 on #fadb2c 11.54
+"Or pay on chain with Solana Subscription"   #4f4264 on #fef0fc  8.31
+"lk cloud billing solana prepare --plan p"   #2a1a40 on #fef0fc 14.45
+"Spend cap"                                  #2a1a40 on #fef0fc 14.45
+"This cloud has no prices for the plan, s"   #4f4264 on #fef0fc  8.31
+"November 2026 so far"                       #2a1a40 on #fef0fc 14.45
+"Usage isn't priced here: no prices"         #4f4264 on #fef0fc  8.31

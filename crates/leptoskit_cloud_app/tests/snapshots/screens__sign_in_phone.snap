@@ -39,12 +39,12 @@ scroll_view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible
             view text=None label=None value=None frame=(37.0,460.7,320.0,69.2) visible=true enabled=true
               text text=Some("Email") label=None value=None frame=(37.0,460.7,320.0,19.2) visible=true enabled=true
               text_input text=None label=Some("Email") value=Some("") frame=(37.0,486.0,320.0,44.0) visible=true enabled=true
-          view text=None label=None value=None frame=(37.0,538.0,166.6,48.0) visible=true enabled=true
-            view text=None label=None value=None frame=(37.0,538.0,166.6,48.0) visible=true enabled=true
-              pressable text=None label=Some("Email me a code") value=None frame=(39.0,540.0,162.6,44.0) visible=true enabled=true
-                text text=Some("Email me a code") label=None value=None frame=(56.0,553.4,128.6,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(37.0,538.0,167.6,48.0) visible=true enabled=true
+            view text=None label=None value=None frame=(37.0,538.0,167.6,48.0) visible=true enabled=true
+              pressable text=None label=Some("Email me a code") value=None frame=(39.0,540.0,163.6,44.0) visible=true enabled=true
+                text text=Some("Email me a code") label=None value=None frame=(56.5,553.4,128.6,17.1) visible=true enabled=true
         view text=None label=Some("Other ways to sign in") value=None frame=(37.0,606.0,320.0,44.0) visible=true enabled=true
-          pressable text=None label=Some("Google") value=None frame=(37.0,606.0,73.4,44.0) visible=true enabled=true
-            text text=Some("Google") label=None value=None frame=(48.0,619.4,51.4,17.1) visible=true enabled=true
+          pressable text=None label=Some("Google") value=None frame=(37.0,606.0,74.4,44.0) visible=true enabled=true
+            text text=Some("Google") label=None value=None frame=(48.5,619.4,51.4,17.1) visible=true enabled=true
         view text=None label=None value=None frame=(37.0,670.0,320.0,1.0) visible=true enabled=true
         text text=Some("By continuing you accept the Terms and the Privacy notice.") label=None value=None frame=(37.0,691.0,320.0,38.5) visible=true enabled=true

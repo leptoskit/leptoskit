@@ -40,22 +40,22 @@ view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true 
           text text=Some("/") label=None value=None frame=(206.6,153.8,21.4,20.9) visible=true enabled=true
       view text=None label=None value=None frame=(8.0,198.2,224.0,48.0) visible=true enabled=true
         pressable text=None label=Some("Projects") value=None frame=(10.0,200.2,220.0,44.0) visible=true enabled=true
-          vector text=None label=None value=None frame=(23.0,213.2,18.0,18.0) visible=true enabled=true
-          text text=Some("Projects") label=None value=None frame=(53.0,213.7,164.0,17.1) visible=true enabled=true
+          vector text=None label=None value=None frame=(24.0,213.2,18.0,18.0) visible=true enabled=true
+          text text=Some("Projects") label=None value=None frame=(54.0,213.7,162.0,17.1) visible=true enabled=true
       view text=None label=None value=None frame=(8.0,250.2,224.0,0.0) visible=false enabled=true
       view text=None label=None value=None frame=(8.0,254.2,224.0,48.0) visible=true enabled=true
         pressable text=None label=Some("New project") value=None frame=(10.0,256.2,220.0,44.0) visible=true enabled=true
-          vector text=None label=None value=None frame=(23.0,269.2,18.0,18.0) visible=true enabled=true
-          text text=Some("New project") label=None value=None frame=(53.0,269.7,164.0,17.1) visible=true enabled=true
+          vector text=None label=None value=None frame=(24.0,269.2,18.0,18.0) visible=true enabled=true
+          text text=Some("New project") label=None value=None frame=(54.0,269.7,162.0,17.1) visible=true enabled=true
       view text=None label=None value=None frame=(8.0,314.2,224.0,1.0) visible=true enabled=true
       view text=None label=None value=None frame=(8.0,327.2,224.0,48.0) visible=true enabled=true
         pressable text=None label=Some("Billing") value=None frame=(10.0,329.2,220.0,44.0) visible=true enabled=true
-          vector text=None label=None value=None frame=(23.0,342.2,18.0,18.0) visible=true enabled=true
-          text text=Some("Billing") label=None value=None frame=(53.0,342.7,164.0,17.1) visible=true enabled=true
+          vector text=None label=None value=None frame=(24.0,342.2,18.0,18.0) visible=true enabled=true
+          text text=Some("Billing") label=None value=None frame=(54.0,342.7,162.0,17.1) visible=true enabled=true
       view text=None label=None value=None frame=(8.0,379.2,224.0,48.0) visible=true enabled=true
         pressable text=None label=Some("Organisation settings") value=None frame=(10.0,381.2,220.0,44.0) visible=true enabled=true
-          vector text=None label=None value=None frame=(23.0,394.2,18.0,18.0) visible=true enabled=true
-          text text=Some("Organisation") label=None value=None frame=(53.0,394.7,164.0,17.1) visible=true enabled=true
+          vector text=None label=None value=None frame=(24.0,394.2,18.0,18.0) visible=true enabled=true
+          text text=Some("Organisation") label=None value=None frame=(54.0,394.7,162.0,17.1) visible=true enabled=true
     view text=None label=None value=None frame=(240.0,57.0,1.0,1543.0) visible=true enabled=true
     scroll_view text=None label=None value=None frame=(241.0,57.0,1039.0,1543.0) visible=true enabled=true
       view text=None label=None value=None frame=(241.0,57.0,1039.0,566.5) visible=true enabled=true

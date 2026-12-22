@@ -33,7 +33,7 @@ pub const PKG_PATH: &str = "_leptoskit/pkg";
 pub const OUTPUT_NAME: &str = "leptoskit_cloud_app";
 
 const MONO: &[u8] = include_bytes!("../../assets/fonts/SkribbleMonoPlayful-Latin.woff2");
-const HAND: &[u8] = include_bytes!("../../assets/fonts/SkribbleNotoSketch-Latin.woff2");
+const TEXT: &[u8] = include_bytes!("../../assets/fonts/SkribbleNoto-Latin.woff2");
 const FAVICON: &[u8] = include_bytes!("../../assets/favicon.svg");
 
 /// The SSR shell options the console renders with.
@@ -76,8 +76,8 @@ pub fn routes(site: Option<PathBuf>) -> Router {
 			get(|| async { font(MONO) }),
 		)
 		.route(
-			&format!("{}/{}", style::FONT_PATH, style::SKETCH_FONT),
-			get(|| async { font(HAND) }),
+			&format!("{}/{}", style::FONT_PATH, style::TEXT_FONT),
+			get(|| async { font(TEXT) }),
 		);
 
 	if let Some(site) = site {

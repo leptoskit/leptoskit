@@ -2,42 +2,42 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"ana"                                        #f3ebdf on #241e2b 13.71
-"/"                                          #b9adbd on #241e2b  7.54
-"notes"                                      #f3ebdf on #241e2b 13.71
-"staging"                                    #f08e76 on #241e2b  6.82
-"Hobby"                                      #c3bbb5 on #241e2b  8.56
-"A"                                          #1b1720 on #f3ebdf 14.92
-"ana"                                        #f3ebdf on #241e2b 13.71
-"Filter projects"                            #c3bbb5 on #241e2b  8.56
-"/"                                          #b9adbd on #1b1720  8.21
-"Projects"                                   #c3bbb5 on #241e2b  8.56
-"PROJECTS"                                   #b9adbd on #241e2b  7.54
-"N"                                          #f3ebdf on #1b1720 14.92
-"notes"                                      #f3ebdf on #32283a 11.84
-"B"                                          #c3bbb5 on #1b1720  9.32
-"Blog"                                       #c3bbb5 on #241e2b  8.56
-"New project"                                #c3bbb5 on #241e2b  8.56
-"Billing"                                    #c3bbb5 on #241e2b  8.56
-"Organisation"                               #c3bbb5 on #241e2b  8.56
-"notes"                                      #f3ebdf on #1b1720 14.92
-"ana/notes overview"                         #f3ebdf on #1b1720 14.92
-"production"                                 #c3bbb5 on #1b1720  9.32
-"staging"                                    #1b1720 on #f3ebdf 14.92
-"pr-81"                                      #c3bbb5 on #1b1720  9.32
-"pr-80"                                      #c3bbb5 on #1b1720  9.32
-"Overview"                                   #f3ebdf on #32283a 11.84
-"Users"                                      #c3bbb5 on #1b1720  9.32
-"Organisations"                              #c3bbb5 on #1b1720  9.32
-"Now running"                                #f3ebdf on #241e2b 13.71
-"Workings"                                   #5cc8b8 on #262c33  6.98
-"Nothing has shipped to staging yet."        #f3ebdf on #241e2b 13.71
-"TERMINAL"                                   #b9adbd on #32283a  6.52
-"Copy"                                       #f3ebdf on #241e2b 13.71
-"$"                                          #b9adbd on #32283a  6.52
-"lk cloud deploy --environment staging"      #f3ebdf on #32283a 11.84
-"Scale"                                      #f3ebdf on #241e2b 13.71
-"Workings"                                   #5cc8b8 on #262c33  6.98
-"For trying things before production."       #c3bbb5 on #241e2b  8.56
-"app: s, 256 MiB · 1 copy · always on"       #f3ebdf on #241e2b 13.71
-"! Changed here since the last release's "   #e3b341 on #241e2b  8.33
+"ana"                                        #ffffff on #211a41 16.29
+"/"                                          #bcb1d3 on #211a41  8.04
+"notes"                                      #ffffff on #211a41 16.29
+"staging"                                    #ff8c70 on #211a41  7.17
+"Hobby"                                      #cacad3 on #211a41 10.01
+"A"                                          #181232 on #ffffff 17.93
+"ana"                                        #ffffff on #211a41 16.29
+"Filter projects"                            #cacad3 on #211a41 10.01
+"/"                                          #bcb1d3 on #181232  8.85
+"Projects"                                   #cacad3 on #211a41 10.01
+"PROJECTS"                                   #bcb1d3 on #211a41  8.04
+"N"                                          #ffffff on #181232 17.93
+"notes"                                      #ffffff on #342556 13.59
+"B"                                          #cacad3 on #181232 11.01
+"Blog"                                       #cacad3 on #211a41 10.01
+"New project"                                #cacad3 on #211a41 10.01
+"Billing"                                    #cacad3 on #211a41 10.01
+"Organisation"                               #cacad3 on #211a41 10.01
+"notes"                                      #ffffff on #181232 17.93
+"ana/notes overview"                         #ffffff on #181232 17.93
+"production"                                 #cacad3 on #181232 11.01
+"staging"                                    #181232 on #ffffff 17.93
+"pr-81"                                      #cacad3 on #181232 11.01
+"pr-80"                                      #cacad3 on #181232 11.01
+"Overview"                                   #ffffff on #342556 13.59
+"Users"                                      #cacad3 on #181232 11.01
+"Organisations"                              #cacad3 on #181232 11.01
+"Now running"                                #ffffff on #211a41 16.29
+"Workings"                                   #2feda1 on #152d52  8.99
+"Nothing has shipped to staging yet."        #ffffff on #211a41 16.29
+"TERMINAL"                                   #bcb1d3 on #342556  6.71
+"Copy"                                       #ffffff on #211a41 16.29
+"$"                                          #bcb1d3 on #342556  6.71
+"lk cloud deploy --environment staging"      #ffffff on #342556 13.59
+"Scale"                                      #ffffff on #211a41 16.29
+"Workings"                                   #2feda1 on #152d52  8.99
+"For trying things before production."       #cacad3 on #211a41 10.01
+"app: s, 256 MiB · 1 copy · always on"       #ffffff on #211a41 16.29
+"! Changed here since the last release's "   #fadb2c on #211a41 11.82

@@ -116,7 +116,7 @@ pub fn render_ssr() -> leptoskit::web::HtmlNode {
 	if let Some(meta) = leptoskit::web::MetaContext::current() {
 		meta.set_title("LeptosKit Cloud");
 		meta.set_meta("color-scheme", "light dark");
-		for face in [crate::style::SKETCH_FONT, crate::style::MONO_FONT] {
+		for face in [crate::style::TEXT_FONT, crate::style::MONO_FONT] {
 			meta.add_link(
 				leptoskit::web::html::link()
 					.attr("rel", "preload")

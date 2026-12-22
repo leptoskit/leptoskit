@@ -2,11 +2,11 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"LeptosKit Cloud"                            #34283f on #fffaf0 13.27
-"Hello, ana."                                #34283f on #fffaf0 13.27
-"Your projects live at cloud.example.test"   #584d60 on #fffaf0  7.63
-"You're on Hobby, and nothing here can ch"   #584d60 on #fffaf0  7.63
-"Do you have a leptoskit app already?"       #34283f on #fffaf0 13.27
-"Yes, ship it from my terminal"              #2a2033 on #ffcc4d 10.35
-"Not yet, ship a starter"                    #34283f on #fdf3e4 12.57
-"Look around first"                          #27348b on #fffaf0 10.35
+"LeptosKit Cloud"                            #2a1a40 on #ffffff 15.91
+"Hello, ana."                                #2a1a40 on #ffffff 15.91
+"Your projects live at cloud.example.test"   #4f4264 on #ffffff  9.15
+"You're on Hobby, and nothing here can ch"   #4f4264 on #ffffff  9.15
+"Do you have a leptoskit app already?"       #2a1a40 on #ffffff 15.91
+"Yes, ship it from my terminal"              #2a1a40 on #fadb2c 11.54
+"Not yet, ship a starter"                    #2a1a40 on #fef0fc 14.45
+"Look around first"                          #27348b on #ffffff 10.77

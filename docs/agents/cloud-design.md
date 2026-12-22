@@ -59,11 +59,11 @@ A back is an index card, not a document: it's the size of the front and shows th
 
 ### Where the cloud sits between the public site and the admin
 
-The public site and docs are Skribble ink: sketch lettering for headings and body, rough frames, hatching. The admin is the calm product register of the same palette: system sans, hairlines, ember for data, mint for machinery. The cloud is a daily tool, so it keeps **the admin's layout and calm** (hairlines, ember for data, mint for machinery) but is **written in the site's hand**: Skribble Noto Sketch is the console's one reading face, for body, headings, buttons, fields and navigation, so the step from the landing page to the console never feels like a different company. Three things build on that:
+The public site and docs are Skribble ink: drawn lettering, rough frames, hatching. The admin is the calm product register of the same palette and lettering: straight lines, ember for data, mint for machinery. The cloud is a daily tool, so it keeps **the admin's layout and calm** but is **written in the site's hand**: Skribble Noto is the console's one reading face, for body, headings, buttons, fields and navigation, so the step from the landing page to the console never feels like a different company. Three things build on that:
 
 1. **The first-run screens borrow the site's voice.** Sign-up, `/welcome`, new project, and the first deploy set their headings at display size.
-2. **The release sheet is paper.** It's the one surface drawn as an object: warmer sheet colour, ruled lines, an ember margin rule, the hard offset block under it, a signature in pen, and stamps. Everything around it is calm.
-3. **Machines write in mono.** Code, commands, logs, identifiers, prices and quantities, capitals group labels and stamps are Skribble Mono: still drawn, but every figure lines up. A person's mark (a signature) is the sketch face in pen-blue ink.
+2. **The release sheet is paper.** It's the one surface drawn as an object: its own sheet of paper, ruled lines, an ember margin rule, the hard offset block under it, a signature in pen, and stamps. Everything around it is calm.
+3. **Machines write in mono.** Code, commands, logs, identifiers, prices and quantities, capitals group labels and stamps are Skribble Mono: still drawn, but every figure lines up. A person's mark (a signature) is the text face in pen-blue ink.
 
 Status, prices and logs never borrow the site's playfulness. The fun is in the sheet, the stamps and the turn-over, not in the chrome.
 
@@ -201,56 +201,54 @@ The shell is the admin's: `h-screen flex-col`, the top bar, a `flex-row flex-1` 
 
 ## 4. Tokens
 
-The cloud installs its tokens with `Theme::set_color` at mount, as the admin does, under a `--cloud-` prefix, and keeps class constants in `leptoskit_cloud_app::style` so no screen spells a colour. Values reuse the admin's wherever the role is the same; additions and changes are marked **new** or **changed**. Contrast is WCAG 2.2, computed for the surface the token is used on.
+The cloud installs its tokens with `Theme::set_color` at mount, as the admin does, under a `--cloud-` prefix, and keeps class constants in `leptoskit_cloud_app::style` so no screen spells a colour. Values are the shared palette's, Skribble's Notebook look ([design-language.md](design-language.md#colour)), and the admin's tokens of the same name match. Contrast is WCAG 2.2, computed for the surface the token is used on.
 
 ### Colour
 
-| Token                      | Light     | Dark      | Use                                                                 | Contrast                                 |
-| -------------------------- | --------- | --------- | ------------------------------------------------------------------- | ---------------------------------------- |
-| `--cloud-paper`            | `#faf6f0` | `#16111f` | page background                                                     |                                          |
-| `--cloud-surface`          | `#fffdf8` | `#1d1726` | cards, rail, top bar, tab bar                                       |                                          |
-| `--cloud-sunken`           | `#f3ede4` | `#251e30` | inputs, wells, skeletons, log background                            |                                          |
-| `--cloud-line`             | `#e8e0d4` | `#30283c` | hairlines, card borders (decorative)                                |                                          |
-| `--cloud-line-strong`      | `#cdbfad` | `#4a3f58` | dividers you need to see (decorative)                               |                                          |
-| `--cloud-control-line` new | `#8a7f96` | `#827591` | borders of inputs, steppers, toggles, size boxes                    | ≥ 3.25:1 light, ≥ 3.75:1 dark (non-text) |
-| `--cloud-ink`              | `#16111f` | `#f4efe8` | text, primary button fill (light)                                   | 17.2:1 / 16.2:1                          |
-| `--cloud-ink-2`            | `#4d4558` | `#c9c0d0` | secondary text                                                      | 8.5:1 / 9.9:1                            |
-| `--cloud-ink-3`            | `#6e6578` | `#9d93a8` | muted text, timestamps                                              | 5.1:1 (4.75:1 on sunken) / 6.0:1         |
-| `--cloud-ember`            | `#e5304f` | `#ff5a73` | the mark, the focus ring, your app's accent in drawings; never text | 4.2:1 on surface (non-text)              |
-| `--cloud-ember-text` new   | `#c42a47` | `#ff5a73` | ember words: "Serving", the staging pill, seal labels               | 5.5:1 / 5.8:1                            |
-| `--cloud-ember-fill` new   | `#c42a47` | `#ff5a73` | the production pill, the seal                                       | with `--cloud-on-ember`: 5.6:1 / 6.1:1   |
-| `--cloud-on-ember` new     | `#ffffff` | `#16111f` | text on `--cloud-ember-fill`                                        |                                          |
-| `--cloud-ember-warm`       | `#ff7a45` | `#ff8a5c` | the primary button's offset block                                   |                                          |
-| `--cloud-mint`             | `#14bf9b` | `#5ef2c2` | the mint tab's piece, the Workings rail                             |                                          |
-| `--cloud-mint-text`        | `#0a6e59` | `#5ef2c2` | mint words on paper                                                 | 5.5:1 / 13.2:1                           |
-| `--cloud-mint-wash`        | `#e3f6ee` | `#11302a` | a value that just changed, margin notes                             |                                          |
-| `--cloud-underside`        | `#16111f` | `#0f0b16` | the back of every card (always ink)                                 | text `#f4efe8`: 16.2:1                   |
-| `--cloud-underside-line`   | `#30283c` | `#2a2236` | rules on the back                                                   |                                          |
-| `--cloud-button`           | `#16111f` | `#f4efe8` | primary button fill                                                 |                                          |
-| `--cloud-button-text`      | `#faf6f0` | `#16111f` | primary button text                                                 | 17.2:1                                   |
-| `--cloud-sheet` new        | `#fffaf0` | `#221b2c` | the release sheet's paper (the brand's Skribble paper in light)     | ink 17.8:1 / 14.6:1; ink-3 5.3:1 / 5.7:1 |
-| `--cloud-rule` new         | `#efe4d4` | `#2c2437` | the sheet's ruled lines (decorative)                                |                                          |
-| `--cloud-block` new        | `#16111f` | `#4a3f58` | the hard offset block under raised paper (ink would vanish in dark) |                                          |
-| `--cloud-pen` new          | `#27348b` | `#a9b4ff` | signatures: pen-blue ink, the one place a person's hand appears     | 10.3:1 / 8.5:1 on the sheet              |
+| Token                    | Light     | Dark      | Use                                                                                         | Contrast (light / dark)                 |
+| ------------------------ | --------- | --------- | ------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `--cloud-paper`          | `#ffffff` | `#181232` | page background, with a faint dot every 24px                                                |                                         |
+| `--cloud-surface`        | `#fef0fc` | `#211a41` | cards, the rail, the top bar                                                                |                                         |
+| `--cloud-sunken`         | `#ffddef` | `#342556` | inputs, wells, table headers, skeletons                                                     |                                         |
+| `--cloud-line`           | `#dfcde3` | `#474266` | hairlines between rows, gridlines (decorative)                                              |                                         |
+| `--cloud-line-strong`    | `#958ea3` | `#77768b` | the surface pen, 1px: a card's, menu's or code block's edge                                 | 2.9:1 / 3.7:1 on surface (decorative)   |
+| `--cloud-control-line`   | `#635876` | `#b1b0bd` | the control pen, 1.5px: inputs, radios, small and quiet buttons                             | 6.0:1 / 7.6:1 on surface                |
+| `--cloud-action-line`    | `#45385b` | `#d7d7de` | the action pen, 1.5px: a secondary button's edge                                            | 9.7:1 / 11.4:1 on surface               |
+| `--cloud-ink`            | `#2a1a40` | `#ffffff` | text, headings, the 2px frame of a primary button or a selection                            | 14.5:1 / 16.3:1 on surface              |
+| `--cloud-ink-2`          | `#4f4264` | `#cacad3` | secondary text (80% ink)                                                                    | 8.3:1 / 10.0:1 on surface               |
+| `--cloud-ink-3`          | `#6c5984` | `#bcb1d3` | quiet text: captions, timestamps, placeholders                                              | 5.6:1 / 8.0:1 (5.0:1 / 6.7:1 on sunken) |
+| `--cloud-ember`          | `#fb6a50` | `#ff8c70` | coral: your app's accent in drawings; never text in light                                   | 2.6:1 / 7.2:1 on surface (non-text)     |
+| `--cloud-ember-text`     | `#c0321b` | `#ff8c70` | coral words ("Serving", the staging pill, seal labels), the focus ring                      | 5.1:1 / 7.2:1 on surface                |
+| `--cloud-ember-fill`     | `#c0321b` | `#ff8c70` | the production pill, the seal, with `--cloud-on-ember` (`#ffffff` / `#181232`) on it        | 5.7:1 / 7.9:1                           |
+| `--cloud-mint`           | `#2feda1` | `#2feda1` | the mint tab's piece, the Workings rail                                                     |                                         |
+| `--cloud-mint-text`      | `#007048` | `#2feda1` | mint words on paper                                                                         | 5.7:1 / 9.0:1 on the wash               |
+| `--cloud-mint-wash`      | `#e1fcec` | `#152d52` | a value that just changed, margin notes                                                     |                                         |
+| `--cloud-mark-ember`     | `#e5304f` | `#ff5a73` | the logo only, with `mark-warm` and `mark-mint`: the brand's own colours, as in the favicon |                                         |
+| `--cloud-button`         | `#fadb2c` | `#fadb2c` | sun: the primary button's fill, with `--cloud-button-text` on it                            | 11.5:1 / 13.0:1                         |
+| `--cloud-block`          | `#2a1a40` | `#ffffff` | the hard offset block under a primary button and raised paper                               |                                         |
+| `--cloud-sheet`          | `#ffffff` | `#211a41` | the release sheet's paper                                                                   | ink 15.9:1 / 16.3:1                     |
+| `--cloud-rule`           | `#dfcde3` | `#474266` | the sheet's ruled lines (decorative)                                                        |                                         |
+| `--cloud-pen`            | `#27348b` | `#a9b4ff` | signatures and quiet buttons' words: pen-blue ink                                           | 9.8:1 / 8.3:1 on surface                |
+| `--cloud-underside`      | `#2a1a40` | `#2a1a40` | the back of every card: ink in both themes, with `on-underside` and `on-underside-2` text   | white on it: 15.9:1                     |
+| `--cloud-underside-line` | `#474266` | `#474266` | rules on the back                                                                           |                                         |
+| `--cloud-underside-well` | `#181232` | `#181232` | code on the back                                                                            | white on it: 17.9:1                     |
 
 Status colours are the admin's and are reserved for state, always with an icon and a word:
 
-| Token          | Light     | Dark      | Icon and word, and the stamps that use it                                          | On the sheet  |
-| -------------- | --------- | --------- | ---------------------------------------------------------------------------------- | ------------- |
-| `--cloud-good` | `#1f7a45` | `#5fd08a` | ✓ Live, Running, Active · stamps `BUILT` `MIGRATED` `ROLLED OUT` `LIVE` `RELEASED` | 5.1:1 / 8.6:1 |
-| `--cloud-warn` | `#9a5b00` | `#e3b341` | ! Waiting, Needs you, Over cap soon · stamps `WAITING` `IN REVIEW` `UNKNOWN`       | 5.2:1 / 8.6:1 |
-| `--cloud-bad`  | `#b8233f` | `#ff8a9e` | ✕ Failed, Crashing, Cap reached · stamp `FAILED`                                   | 6.0:1 / 7.4:1 |
-| `--cloud-info` | `#4d4558` | `#c9c0d0` | • Queued, Asleep, Cancelled · stamps `QUEUED` `SKIPPED` `CANCELLED` `SUPERSEDED`   | 8.8:1 / 9.5:1 |
+| Token          | Light     | Dark      | Icon and word, and the stamps that use it                                          | On the sheet   |
+| -------------- | --------- | --------- | ---------------------------------------------------------------------------------- | -------------- |
+| `--cloud-good` | `#007048` | `#4ad496` | ✓ Live, Running, Active · stamps `BUILT` `MIGRATED` `ROLLED OUT` `LIVE` `RELEASED` | 6.2:1 / 8.7:1  |
+| `--cloud-warn` | `#86520c` | `#fadb2c` | ! Waiting, Needs you, Over cap soon · stamps `WAITING` `IN REVIEW` `UNKNOWN`       | 6.5:1 / 11.8:1 |
+| `--cloud-bad`  | `#ba3535` | `#f7857d` | ✕ Failed, Crashing, Cap reached · stamp `FAILED`                                   | 5.8:1 / 6.7:1  |
+| `--cloud-info` | `#6c5984` | `#bcb1d3` | • Queued, Asleep, Cancelled · stamps `QUEUED` `SKIPPED` `CANCELLED` `SUPERSEDED`   | 6.2:1 / 8.0:1  |
 
 `SEALED` uses `--cloud-ember-fill`: a seal is yours, not the machine's.
 
-**Changes from the admin, and why.** The admin fills its production pill with `#e5304f` under white 12px text (4.3:1) and colours the staging pill's text the same ember (4.2:1); both are under 4.5:1. The cloud uses `--cloud-ember-fill` and `--cloud-ember-text` instead. The admin's input borders use `--admin-line-strong` (1.7:1), under the 3:1 that WCAG asks of a control's boundary; the cloud uses `--cloud-control-line`. The admin should take both fixes.
-
 ### Type
 
-Two faces. `--cloud-font-sketch` is Skribble Noto Sketch, then the system UI face; the document's body and the root of each frame (`SHELL`, the desk) set it, and everything inherits it. `--cloud-font-mono` is Skribble Mono Playful, then `ui-monospace`. The console serves Latin subsets of each (`assets/fonts/`), so a character outside them, such as ✓ or ✕, comes from the fallback. Font families, `tabular-nums`, `truncate` and `tracking-*` apply on the web only today; native apps draw the system face (§19, gap 1).
+Two faces. `--cloud-font-text` is Skribble Noto, then Skribble Mono's arrows (the text face draws none), then the system UI face; the document's body and the root of each frame (`SHELL`, the desk) set it, and everything inherits it. `--cloud-font-mono` is Skribble Mono Playful, then `ui-monospace`. The console serves Latin subsets of each (`assets/fonts/`), so a character outside them, such as ✓ or ✕, comes from the fallback. Font families, `tabular-nums`, `truncate` and `tracking-*` apply on the web only today; native apps draw the system face (§19, gap 1).
 
-**Hierarchy without bold.** Each face ships one weight, and the document sets `font-synthesis: none`, so the browser never smears a fake bold over the sketch strokes. No class in the console asks for a weight. Hierarchy comes from three things instead:
+**Hierarchy without bold.** Each face ships one weight, and the document sets `font-synthesis: none`, so the browser never smears a fake bold over the drawn strokes. No class in the console asks for a weight. Hierarchy comes from three things instead:
 
 - **Size**, in bigger steps than a two-weight face needs: page titles 30px, card titles 18px, body 15px, labels 13px.
 - **Ink**: titles and actions in `--cloud-ink`, supporting text in `--cloud-ink-2`, captions in `--cloud-ink-3`. Quiet buttons are ink, so they read as actions beside `ink-2` prose.
@@ -258,23 +256,23 @@ Two faces. `--cloud-font-sketch` is Skribble Noto Sketch, then the system UI fac
 
 State that used to be weight is a shape now: the current rail entry is outlined and filled, the current tab sits under its ink bar, the chosen radio has a 2px ink outline and ✓, and a link has a pencil line under it.
 
-**Small sizes.** The sketch face's strokes break up below 13px, so 13px is its floor (labels, chips, pills, tabs) and body text is 15px rather than 14px. Only mono goes smaller: 11px group labels and the `/` key, 12px stamps.
+**Small sizes.** The drawn face's strokes break up below 13px, so 13px is its floor (labels, chips, pills, tabs) and body text is 15px rather than 14px. Only mono goes smaller: 11px group labels and the `/` key, 12px stamps.
 
-| Role                                            | Face   | Size | Classes                                                                   |
-| ----------------------------------------------- | ------ | ---- | ------------------------------------------------------------------------- |
-| First-run display (sign-up, new, first release) | sketch | 36px | `DISPLAY`: `text-[36px] leading-[1.15]` (28px under `sm`)                 |
-| Page title                                      | sketch | 30px | `PAGE_TITLE`: `text-3xl leading-tight`                                    |
-| Release number on a sheet                       | mono   | 36px | `font-[var(--cloud-font-mono)] text-4xl leading-none`                     |
-| Section and card title                          | sketch | 18px | `CARD_TITLE`: `text-lg leading-snug`                                      |
-| Body, table cells, sheet lines, buttons, fields | sketch | 15px | `BODY`: `text-[15px] leading-normal`                                      |
-| Labels, timestamps, fine print                  | sketch | 13px | `LABEL`: `text-[13px] leading-snug text-[var(--cloud-ink-2)]`             |
-| Group label (capitals in the source)            | mono   | 11px | `GROUP_LABEL`: `font-[var(--cloud-font-mono)] text-[11px] tracking-wider` |
-| Hero number (cost so far)                       | mono   | 30px | `HERO_NUMBER`: `font-[var(--cloud-font-mono)] text-3xl leading-none`      |
-| Prices and quantities                           | mono   | 13px | `CODE`, so columns line up without `tabular-nums`                         |
-| Code, commands, logs, hostnames                 | mono   | 13px | `CODE`: `font-[var(--cloud-font-mono)] text-[13px] leading-relaxed`       |
-| Stamp text                                      | mono   | 12px | `STAMP_TEXT`: `font-[var(--cloud-font-mono)] text-[12px] tracking-wider`  |
-| Signature                                       | sketch | 30px | `SIGNATURE`: `text-[30px] leading-none text-[var(--cloud-pen)]`           |
-| Margin notes                                    | sketch | 16px | `NOTE_TEXT`: `text-[16px] leading-snug`                                   |
+| Role                                            | Face | Size | Classes                                                                   |
+| ----------------------------------------------- | ---- | ---- | ------------------------------------------------------------------------- |
+| First-run display (sign-up, new, first release) | text | 36px | `DISPLAY`: `text-[36px] leading-[1.15]` (28px under `sm`)                 |
+| Page title                                      | text | 30px | `PAGE_TITLE`: `text-3xl leading-tight`                                    |
+| Release number on a sheet                       | mono | 36px | `font-[var(--cloud-font-mono)] text-4xl leading-none`                     |
+| Section and card title                          | text | 18px | `CARD_TITLE`: `text-lg leading-snug`                                      |
+| Body, table cells, sheet lines, buttons, fields | text | 15px | `BODY`: `text-[15px] leading-normal`                                      |
+| Labels, timestamps, fine print                  | text | 13px | `LABEL`: `text-[13px] leading-snug text-[var(--cloud-ink-2)]`             |
+| Group label (capitals in the source)            | mono | 11px | `GROUP_LABEL`: `font-[var(--cloud-font-mono)] text-[11px] tracking-wider` |
+| Hero number (cost so far)                       | mono | 30px | `HERO_NUMBER`: `font-[var(--cloud-font-mono)] text-3xl leading-none`      |
+| Prices and quantities                           | mono | 13px | `CODE`, so columns line up without `tabular-nums`                         |
+| Code, commands, logs, hostnames                 | mono | 13px | `CODE`: `font-[var(--cloud-font-mono)] text-[13px] leading-relaxed`       |
+| Stamp text                                      | mono | 12px | `STAMP_TEXT`: `font-[var(--cloud-font-mono)] text-[12px] tracking-wider`  |
+| Signature                                       | text | 30px | `SIGNATURE`: `text-[30px] leading-none text-[var(--cloud-pen)]`           |
+| Margin notes                                    | text | 16px | `NOTE_TEXT`: `text-[16px] leading-snug`                                   |
 
 Stamp words are written in capitals in the source string (there's no `uppercase` utility) and always carry an `accessibility_label` in sentence case, so a screen reader says "Live at 14:05", not letters.
 
@@ -282,9 +280,10 @@ Stamp words are written in capitals in the source string (there's no `uppercase`
 
 - Spacing is Tailwind's 4px scale, as the admin: card padding `p-4 md:p-5`, `gap-4` between cards, `gap-8` between sections, `gap-3` inside a card. Sheet padding is `px-5 py-6 md:px-8 md:py-8`; sheet lines are `min-h-12` rows.
 - Radius: cards `rounded-xl`, controls `rounded-lg`, pills `rounded-full`, **sheets `rounded-[6px]`** (paper has nearly square corners), **stamps `rounded-[4px]`**, seals `rounded-full`.
-- Elevation, without shadows: page, then card (`--cloud-surface` + `border border-[var(--cloud-line)]`), then **raised**: a sibling `View` behind the element, `absolute inset-0 translate-x-1 translate-y-1` (sheets `translate-x-1.5 translate-y-1.5`), filled `--cloud-block`, or `--cloud-ember-warm` under the primary button. Pressed raised buttons move onto their block (`active:translate-x-1 active:translate-y-1`).
+- Elevation, without shadows: page, then card (`--cloud-surface` + `border border-[var(--cloud-line-strong)]`), then **raised**: a sibling `View` behind the element, `absolute inset-0 translate-x-1 translate-y-1` (sheets `translate-x-1.5 translate-y-1.5`), filled `--cloud-block`, under the primary button too. Pressed raised buttons move onto their block (`active:translate-x-1 active:translate-y-1`).
 - **Rules are 1px `View`s, never per-edge borders.** UIKit, AppKit and Win32 don't paint per-edge borders yet (CSS coverage), so a `border-l-[3px]` margin line would vanish on iOS. The sheet's ruled lines, its ember margin rule and the margin note's pencil line are each a `View` with `h-px` or `w-px` (or `w-[3px]`) and a background.
-- Focus: a 2px `--cloud-ember` ring, drawn as `border-2` on a wrapper whose `focused` signal the element's `Focus` and `Blur` events set; never removed.
+- Lines are three pens: surfaces 1px (`line-strong`), controls 1.5px (`control-line`, and `action-line` for a secondary button), and the primary button's frame and a selection 2px in full ink.
+- Focus: in the browser, a 3px dashed `--cloud-ember-text` ring 4px clear of the control (`style::document_css`); elsewhere a 2px one, drawn as `border-2` on a wrapper whose `focused` signal the element's `Focus` and `Blur` events set; never removed.
 
 ### Motion
 
@@ -313,21 +312,21 @@ Screens never spell a class list; they use these constants from `leptoskit_cloud
 | `SHELL`             | `h-screen flex-col bg-[var(--cloud-paper)] text-[var(--cloud-ink)]`                                                                                                   | new                                                         |
 | `TOP_BAR`           | `h-12 sm:h-14 flex-row items-center gap-3 px-4 bg-[var(--cloud-surface)]`, with a 1px rule `View` under it                                                            | new                                                         |
 | `RAIL`              | `w-16 lg:w-60 flex-col gap-1 px-2 py-3 bg-[var(--cloud-surface)]`, with a 1px rule `View` beside it                                                                   | new; hidden under `sm`                                      |
-| `RAIL_ITEM`         | `min-h-11 flex-row items-center gap-3 rounded-lg border border-transparent px-3 text-[15px] text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)]`                 | new                                                         |
-| `RAIL_ITEM_CURRENT` | `RAIL_ITEM` with `border-[var(--cloud-line-strong)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]`, and `aria_current`                                             | new; the current page is outline and fill, not colour alone |
+| `RAIL_ITEM`         | `min-h-11 flex-row items-center gap-3 rounded-lg border-2 border-transparent px-3 text-[15px] text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)]`               | new                                                         |
+| `RAIL_ITEM_CURRENT` | `RAIL_ITEM` with `border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] text-[var(--cloud-ink)]`, and `aria_current`                                                     | new; the current page is outline and fill, not colour alone |
 | `TAB_BAR`           | `h-16 flex-row items-stretch bg-[var(--cloud-surface)] pb-safe`                                                                                                       | new; phones only                                            |
 | `TAB`               | `flex-1 flex-col items-center justify-center gap-0.5 text-[13px] text-[var(--cloud-ink-3)]`; current: `text-[var(--cloud-ink)]` + a 2px ink bar `View` above the icon | new                                                         |
 | `CONTENT`           | `flex-1 px-4 md:px-6 xl:px-8 py-6 gap-8 max-w-[1200px]`                                                                                                               | new                                                         |
-| `BUTTON_SECONDARY`  | as the admin, with `border-[var(--cloud-control-line)]`                                                                                                               | changed: control contrast (§4)                              |
+| `BUTTON_SECONDARY`  | as the admin: `border-[1.5px] border-[var(--cloud-action-line)]`                                                                                                      | the action pen (§4)                                         |
 | `BUTTON_DANGER`     | as the admin; `BUTTON_DANGER_QUIET` is `BUTTON_QUIET` with `text-[var(--cloud-bad)]`                                                                                  | quiet variant new                                           |
-| `INPUT`             | `min-h-11 rounded-lg border border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] px-3 text-[15px] text-[var(--cloud-ink)]`                                     | changed: control contrast                                   |
+| `INPUT`             | `min-h-11 rounded-lg border-[1.5px] border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)] px-3 text-[15px] text-[var(--cloud-ink)]`                             | changed: control contrast                                   |
 | `INPUT_ERROR`       | `INPUT` with `border-2 border-[var(--cloud-bad)]`, and the message under it with ✕                                                                                    | new                                                         |
 | `PILL_PRODUCTION`   | `rounded-full px-2 py-0.5 text-[13px] bg-[var(--cloud-ember-fill)] text-[var(--cloud-on-ember)]`                                                                      | changed: contrast (§4)                                      |
 | `PILL_STAGING`      | `rounded-full px-2 py-0.5 text-[13px] border border-[var(--cloud-ember-text)] text-[var(--cloud-ember-text)]`                                                         | changed                                                     |
 | `PILL_PREVIEW`      | `rounded-full px-2 py-0.5 text-[13px] bg-[var(--cloud-sunken)] text-[var(--cloud-ink-2)]`                                                                             | new                                                         |
 | `NOTE`              | `flex-row items-start gap-3 rounded-[10px] bg-[var(--cloud-mint-wash)] p-3`, with a `w-[3px]` mint `View` as its first child                                          | changed: no per-edge border (§4, rules)                     |
 | `SKELETON`          | `rounded-lg bg-[var(--cloud-sunken)]`                                                                                                                                 | new                                                         |
-| `FOCUS_RING`        | `rounded-[10px] border-2 border-[var(--cloud-ember)]` on the wrapper while focused; `border-2 border-transparent` otherwise, so nothing shifts                        | new                                                         |
+| `FOCUS_RING`        | `rounded-[10px] border-2 border-[var(--cloud-ember-text)]` on the wrapper while focused; `border-2 border-transparent` otherwise, so nothing shifts                   | new                                                         |
 | `TARGET`            | `min-h-11 min-w-11 items-center justify-center`                                                                                                                       | new; every pressable that isn't already that size           |
 
 The sheet's constants (`SHEET`, `STAMP`, `SIGNATURE` and the rest) are in §9.2, beside the screen that defines them.

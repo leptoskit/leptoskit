@@ -2,41 +2,41 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"Acme"                                       #f3ebdf on #241e2b 13.71
-"Pro"                                        #c3bbb5 on #241e2b  8.56
-"A"                                          #1b1720 on #f3ebdf 14.92
-"Acme"                                       #f3ebdf on #241e2b 13.71
-"Switch"                                     #c3bbb5 on #241e2b  8.56
-"Filter projects"                            #c3bbb5 on #241e2b  8.56
-"/"                                          #b9adbd on #1b1720  8.21
-"Projects"                                   #c3bbb5 on #241e2b  8.56
-"PROJECTS"                                   #b9adbd on #241e2b  7.54
-"N"                                          #c3bbb5 on #1b1720  9.32
-"notes"                                      #c3bbb5 on #241e2b  8.56
-"New project"                                #c3bbb5 on #241e2b  8.56
-"Billing"                                    #f3ebdf on #32283a 11.84
-"Organisation"                               #c3bbb5 on #241e2b  8.56
-"Billing"                                    #f3ebdf on #1b1720 14.92
-"Plan"                                       #f3ebdf on #241e2b 13.71
-"Pro · $20.00 a month"                       #f3ebdf on #241e2b 13.71
-"$20.00 of usage included"                   #c3bbb5 on #241e2b  8.56
-"Payment and invoices"                       #f3ebdf on #241e2b 13.71
-"Spend cap"                                  #f3ebdf on #241e2b 13.71
-"$50.00 of usage a month beyond the plan,"   #f3ebdf on #241e2b 13.71
-"New cap, in USD"                            #c3bbb5 on #241e2b  8.56
-"Set cap"                                    #f3ebdf on #241e2b 13.71
-"November 2026 so far"                       #f3ebdf on #241e2b 13.71
-"build_minutes_linux"                        #f3ebdf on #241e2b 13.71
-"240"                                        #c3bbb5 on #241e2b  8.56
-"$1.20"                                      #f3ebdf on #241e2b 13.71
-"egress_gb"                                  #f3ebdf on #241e2b 13.71
-"12 of 100 free"                             #c3bbb5 on #241e2b  8.56
-"$0.00"                                      #f3ebdf on #241e2b 13.71
-"Usage"                                      #f3ebdf on #241e2b 13.71
-"$1.20"                                      #f3ebdf on #241e2b 13.71
-"Included in the plan"                       #f3ebdf on #241e2b 13.71
-"−$1.20"                                     #f3ebdf on #241e2b 13.71
-"Plan"                                       #f3ebdf on #241e2b 13.71
-"$20.00"                                     #f3ebdf on #241e2b 13.71
-"So far"                                     #f3ebdf on #241e2b 13.71
-"$20.00"                                     #f3ebdf on #241e2b 13.71
+"Acme"                                       #ffffff on #211a41 16.29
+"Pro"                                        #cacad3 on #211a41 10.01
+"A"                                          #181232 on #ffffff 17.93
+"Acme"                                       #ffffff on #211a41 16.29
+"Switch"                                     #cacad3 on #211a41 10.01
+"Filter projects"                            #cacad3 on #211a41 10.01
+"/"                                          #bcb1d3 on #181232  8.85
+"Projects"                                   #cacad3 on #211a41 10.01
+"PROJECTS"                                   #bcb1d3 on #211a41  8.04
+"N"                                          #cacad3 on #181232 11.01
+"notes"                                      #cacad3 on #211a41 10.01
+"New project"                                #cacad3 on #211a41 10.01
+"Billing"                                    #ffffff on #342556 13.59
+"Organisation"                               #cacad3 on #211a41 10.01
+"Billing"                                    #ffffff on #181232 17.93
+"Plan"                                       #ffffff on #211a41 16.29
+"Pro · $20.00 a month"                       #ffffff on #211a41 16.29
+"$20.00 of usage included"                   #cacad3 on #211a41 10.01
+"Payment and invoices"                       #ffffff on #211a41 16.29
+"Spend cap"                                  #ffffff on #211a41 16.29
+"$50.00 of usage a month beyond the plan,"   #ffffff on #211a41 16.29
+"New cap, in USD"                            #cacad3 on #211a41 10.01
+"Set cap"                                    #ffffff on #211a41 16.29
+"November 2026 so far"                       #ffffff on #211a41 16.29
+"build_minutes_linux"                        #ffffff on #211a41 16.29
+"240"                                        #cacad3 on #211a41 10.01
+"$1.20"                                      #ffffff on #211a41 16.29
+"egress_gb"                                  #ffffff on #211a41 16.29
+"12 of 100 free"                             #cacad3 on #211a41 10.01
+"$0.00"                                      #ffffff on #211a41 16.29
+"Usage"                                      #ffffff on #211a41 16.29
+"$1.20"                                      #ffffff on #211a41 16.29
+"Included in the plan"                       #ffffff on #211a41 16.29
+"−$1.20"                                     #ffffff on #211a41 16.29
+"Plan"                                       #ffffff on #211a41 16.29
+"$20.00"                                     #ffffff on #211a41 16.29
+"So far"                                     #ffffff on #211a41 16.29
+"$20.00"                                     #ffffff on #211a41 16.29
