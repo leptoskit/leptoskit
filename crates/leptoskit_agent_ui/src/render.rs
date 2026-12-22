@@ -1035,22 +1035,22 @@ impl Pass {
 		};
 
 		let mut plan = plan;
-		let mut text = String::new();
-		if component.content == Content::Label {
+		let text = if component.content == Content::Label {
 			let mut pieces = Vec::new();
 			if let Err((node, error)) = label_pieces(&content, &mut pieces) {
-				return Some(self.failure(Some(&node), format!("<{name}> label: {error}")));
+				return Some(self.failure(Some(node), format!("<{name}> label: {error}")));
 			}
 			plan.label = Some(pieces);
+			String::new()
 		} else {
-			text = content
+			content
 				.iter()
 				.map(ToString::to_string)
 				.collect::<Vec<_>>()
 				.join(" ")
 				.trim()
-				.to_owned();
-		}
+				.to_owned()
+		};
 
 		let body = Body {
 			node: node.clone(),
@@ -1510,18 +1510,16 @@ fn collect_expressions(nodes: &[Node], out: &mut Vec<(String, Node)>) {
 
 /// The words and formulas of a label, in order. Markup around words is left
 /// out, as a label is one plain line.
-fn label_pieces(nodes: &[Node], out: &mut Vec<Piece>) -> Result<(), (Node, String)> {
+fn label_pieces<'a>(nodes: &'a [Node], out: &mut Vec<Piece>) -> Result<(), (&'a Node, String)> {
 	for node in nodes {
 		match node {
 			Node::Text(text) => out.push(Piece::Words(text.value.clone())),
 			Node::InlineCode(code) => out.push(Piece::Words(code.value.clone())),
 			Node::MdxTextExpression(mdast::MdxTextExpression { value, .. })
-			| Node::MdxFlowExpression(mdast::MdxFlowExpression { value, .. }) => {
-				match Expr::parse(value) {
-					Ok(expr) => out.push(Piece::Formula(Arc::new(expr))),
-					Err(error) => return Err((node.clone(), format!("`{{{value}}}`: {error}"))),
-				}
-			}
+			| Node::MdxFlowExpression(mdast::MdxFlowExpression { value, .. }) => match Expr::parse(value) {
+				Ok(expr) => out.push(Piece::Formula(Arc::new(expr))),
+				Err(error) => return Err((node, format!("`{{{value}}}`: {error}"))),
+			},
 			other => {
 				if let Some(children) = other.children() {
 					label_pieces(children, out)?;
@@ -1646,9 +1644,7 @@ fn push_spans(
 			Node::Image(image) => out.push(styled(ui, &format!("[{}]", image.alt), style)),
 			Node::MdxTextExpression(_) => {
 				let shown = match values.next() {
-					Some(Ok(value)) => {
-						styled(ui, &shorten(display(&value)), style)
-					}
+					Some(Ok(value)) => styled(ui, &shorten(display(&value)), style),
 
 					Some(Err(_)) | None if ui.show_errors => {
 						TextSpan::new("⚠").color(ui.theme.resolve("negative"))
