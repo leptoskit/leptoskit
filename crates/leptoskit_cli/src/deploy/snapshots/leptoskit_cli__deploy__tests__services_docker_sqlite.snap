@@ -38,17 +38,23 @@ ARG RUST_VERSION=1
 # The leptoskit CLI that builds the app. Keep it in step with the `leptoskit`
 # version in Cargo.toml.
 ARG LEPTOSKIT_VERSION=[version]
-# binaryen's wasm-opt shrinks the release client.
+# binaryen's wasm-opt shrinks the release client. Its checksums are below.
 ARG BINARYEN_VERSION=132
-# esbuild minifies the release client's JavaScript.
+# esbuild minifies the release client's JavaScript. Its checksums are below.
 ARG ESBUILD_VERSION=0.27.2
 
 FROM rust:${RUST_VERSION}-bookworm AS build
 ARG LEPTOSKIT_VERSION
 ARG BINARYEN_VERSION
-RUN curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+RUN case "$(uname -m)" in \
+      x86_64) checksum=195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572 ;; \
+      aarch64) checksum=c58562417836c5d0493d89bdefc434933bdc097db641b483df86bcfa557a107f ;; \
+      *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac \
+ && curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
       --output /tmp/binaryen.tar.gz \
       "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-$(uname -m)-linux.tar.gz" \
+ && echo "${checksum}  /tmp/binaryen.tar.gz" | sha256sum --check --strict \
  && tar -xzf /tmp/binaryen.tar.gz -C /opt \
  && rm /tmp/binaryen.tar.gz \
  && ln -s "/opt/binaryen-version_${BINARYEN_VERSION}/bin/wasm-opt" /usr/local/bin/wasm-opt
@@ -66,7 +72,17 @@ RUN case "$(uname -m)" in \
  && mv /opt/package "/opt/esbuild-${ESBUILD_VERSION}" \
  && rm /tmp/esbuild.tgz \
  && ln -s "/opt/esbuild-${ESBUILD_VERSION}/bin/esbuild" /usr/local/bin/esbuild
-RUN cargo install leptoskit_cli --version "${LEPTOSKIT_VERSION}" --locked
+# The released CLI, checked against the checksum published with it.
+RUN release="leptoskit-$(uname -m)-unknown-linux-musl-v${LEPTOSKIT_VERSION}" \
+ && cd /tmp \
+ && for file in "$release.tar.gz" "$release.sha256"; do \
+      curl --fail --silent --show-error --location --retry 5 --retry-all-errors --remote-name \
+        "https://github.com/leptoskit/leptoskit/releases/download/v${LEPTOSKIT_VERSION}/$file" \
+        || exit 1; \
+    done \
+ && sha256sum --check --strict "$release.sha256" \
+ && tar --no-same-owner -xzf "$release.tar.gz" -C /usr/local/bin \
+ && rm "$release".*
 WORKDIR /src
 RUN rustup target add wasm32-unknown-unknown
 COPY . .

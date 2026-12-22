@@ -108,8 +108,10 @@ EOF
 	fi
 )
 
-# shellcheck disable=SC2016 # the Dockerfile's own variable, kept as written
-install_line='RUN cargo install leptoskit_cli --version "${LEPTOSKIT_VERSION}" --locked'
+# The instruction that downloads the released CLI, by its first line. It goes on
+# for as long as its lines end in a backslash.
+# shellcheck disable=SC2016,SC1003 # the Dockerfile's own line, kept as written
+install_line='RUN release="leptoskit-$(uname -m)-unknown-linux-musl-v${LEPTOSKIT_VERSION}" \'
 if ! grep -qxF "$install_line" "$destination/Dockerfile"; then
 	echo "the generated Dockerfile no longer installs the CLI with: $install_line" >&2
 	exit 1
@@ -119,6 +121,10 @@ OLD="$install_line" NEW="$replacement" awk '
 	!done && $0 == ENVIRON["OLD"] {
 		print ENVIRON["NEW"]
 		done = 1
+		skipping = 1
+	}
+	skipping {
+		skipping = /\\$/
 		next
 	}
 	{ print }
