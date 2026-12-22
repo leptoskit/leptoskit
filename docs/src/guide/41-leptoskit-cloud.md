@@ -49,6 +49,8 @@ lk cloud logs --follow
 
 When `[cloud].project` is set in `leptoskit.toml`, plain `lk deploy` automatically ships to LeptosKit Cloud—no separate deploy flag is needed.
 
+You don't need a Dockerfile. `lk deploy` generates one for an app that has none and sends it with your source, without adding it to your project. A Dockerfile of your own is used as it is.
+
 The CLI checks `--url`, `LEPTOSKIT_CLOUD_URL`, and `[cloud].url` in that order before falling back to `https://cloud.leptoskit.dev`. Use an HTTPS origin or an HTTP origin on loopback, with no path, query, fragment, or credentials.
 
 ### Check a local control plane

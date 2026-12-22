@@ -47,7 +47,11 @@ fn stage(root: &Path, config: &LeptoskitConfig) -> PathBuf {
 }
 
 fn pack(root: &Path, config: &LeptoskitConfig) -> Result<archive::Packed> {
-	pack_project(&resolve_build_layout(root, config)?, config)
+	pack_project(
+		&resolve_build_layout(root, config)?,
+		config,
+		BTreeMap::new(),
+	)
 }
 
 #[test]

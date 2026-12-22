@@ -545,9 +545,51 @@ pub(super) fn deploy(args: &CloudArgs, context: &Context, detach: bool) -> Resul
 	)
 }
 
+/// The container files of an app that has no Dockerfile, by their names in the
+/// app's directory. They are made here because the build worker can't: it
+/// would run Cargo on the project beside its own credentials, and a project's
+/// Cargo configuration names programs to run.
+///
+/// # Errors
+///
+/// When the app isn't one a Dockerfile can be generated for.
+fn generated_container_files(
+	layout: &BuildLayout,
+	config: &LeptoskitConfig,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+	let app_root = layout
+		.context_root
+		.join(layout.app_dir.as_deref().unwrap_or_default());
+	let exists = |path: PathBuf| path.symlink_metadata().is_ok();
+
+	if layout.dockerfile.is_some()
+		|| exists(app_root.join("Dockerfile"))
+		|| exists(layout.context_root.join("Dockerfile"))
+	{
+		return Ok(BTreeMap::new());
+	}
+
+	let (context, files) = crate::deploy::container_files(&app_root, config)?;
+	anyhow::ensure!(
+		context == layout.context_root,
+		"it would build from {}, but [cloud].context is {}",
+		context.display(),
+		layout.context_root.display()
+	);
+
+	Ok(files
+		.into_iter()
+		// An ignore file the app already has is its own to decide.
+		.filter(|(name, _)| !exists(app_root.join(name)))
+		.map(|(name, contents)| (name, contents.into_bytes()))
+		.collect())
+}
+
+/// Packs the project's source with the files `generated` for its app.
 pub(crate) fn pack_project(
 	layout: &BuildLayout,
 	config: &LeptoskitConfig,
+	mut generated: BTreeMap<String, Vec<u8>>,
 ) -> Result<archive::Packed> {
 	let downloads = if config.cli.publish.provider == Provider::Cloud {
 		let root = layout
@@ -562,11 +604,12 @@ pub(crate) fn pack_project(
 	} else {
 		BTreeMap::new()
 	};
+	generated.extend(downloads);
 	archive::pack_with_app_assets(
 		&layout.context_root,
 		layout.app_dir.as_deref(),
 		&archive::PackOptions::default(),
-		downloads,
+		generated,
 	)
 	.map_err(|error| anyhow::anyhow!("Could not pack the project: {error}."))
 }
@@ -587,7 +630,17 @@ fn ship(
 	detach: bool,
 ) -> Result<Value> {
 	announce(args, organization, project, env_name, "Deploying");
-	let packed = pack_project(layout, full_config)?;
+	let generated = generated_container_files(layout, full_config).unwrap_or_else(|error| {
+		if !args.json {
+			anstream::eprintln!(
+				"This app has no Dockerfile, and LeptosKit couldn't generate one: {error:#}. The \
+				 build will compile its server alone."
+			);
+		}
+
+		BTreeMap::new()
+	});
+	let packed = pack_project(layout, full_config, generated)?;
 
 	if !args.json {
 		anstream::eprintln!(
@@ -831,12 +884,93 @@ mod tests {
 		std::fs::write(root.path().join("leptoskit.toml"), raw).unwrap();
 		let config = LeptoskitConfig::load_from(root.path()).unwrap();
 		let layout = resolve_build_layout(root.path(), &config).unwrap();
-		let packed = pack_project(&layout, &config).unwrap();
+		let packed = pack_project(&layout, &config, BTreeMap::new()).unwrap();
 		assert_eq!(packed.files, ["leptoskit.toml"]);
 		assert_eq!(
 			packed,
 			archive::pack(root.path(), &archive::PackOptions::default()).unwrap()
 		);
+	}
+
+	/// Writes a server package called `app` at `dir`.
+	fn write_app(dir: &Path) -> LeptoskitConfig {
+		std::fs::create_dir_all(dir.join("src")).unwrap();
+		std::fs::write(
+			dir.join("Cargo.toml"),
+			"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+		)
+		.unwrap();
+		std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+		std::fs::write(dir.join("leptoskit.toml"), "[app]\nname = \"app\"\n").unwrap();
+		LeptoskitConfig::load_from(dir).unwrap()
+	}
+
+	/// The names of the container files generated for the app at `dir`, and
+	/// of every file packed with them.
+	fn generated_and_packed(dir: &Path, config: &LeptoskitConfig) -> (Vec<String>, Vec<String>) {
+		let layout = resolve_build_layout(dir, config).unwrap();
+		let generated = generated_container_files(&layout, config).unwrap();
+		let names = generated.keys().cloned().collect();
+
+		(
+			names,
+			pack_project(&layout, config, generated).unwrap().files,
+		)
+	}
+
+	#[test]
+	fn an_app_without_a_dockerfile_is_sent_with_a_generated_one() {
+		let root = tempfile::tempdir().unwrap();
+		let config = write_app(root.path());
+		let (generated, packed) = generated_and_packed(root.path(), &config);
+		assert_eq!(generated, [".dockerignore", "Dockerfile"]);
+		assert!(packed.contains(&"Dockerfile".to_owned()), "{packed:?}");
+		assert!(!root.path().join("Dockerfile").exists(), "only sent");
+
+		std::fs::write(root.path().join(".dockerignore"), "notes\n").unwrap();
+		assert_eq!(
+			generated_and_packed(root.path(), &config).0,
+			["Dockerfile"],
+			"the app's own ignore file is kept"
+		);
+
+		std::fs::write(root.path().join("Dockerfile"), "FROM scratch\n").unwrap();
+		assert_eq!(
+			generated_and_packed(root.path(), &config).0,
+			Vec::<String>::new(),
+			"and so is its own Dockerfile"
+		);
+	}
+
+	#[test]
+	fn a_generated_dockerfile_goes_beside_the_app_in_its_workspace() {
+		let root = tempfile::tempdir().unwrap();
+		std::fs::write(
+			root.path().join("Cargo.toml"),
+			"[workspace]\nresolver = \"3\"\nmembers = [\"services/app\"]\n",
+		)
+		.unwrap();
+		let app = root.path().join("services/app");
+		let config = write_app(&app);
+		let (generated, packed) = generated_and_packed(&app, &config);
+		assert_eq!(generated, ["Dockerfile", "Dockerfile.dockerignore"]);
+		assert!(
+			packed.contains(&"services/app/Dockerfile".to_owned()),
+			"{packed:?}"
+		);
+	}
+
+	#[test]
+	fn no_dockerfile_is_generated_for_something_cargo_does_not_build() {
+		let root = tempfile::tempdir().unwrap();
+		std::fs::write(
+			root.path().join("leptoskit.toml"),
+			"[app]\nname = \"app\"\n",
+		)
+		.unwrap();
+		let config = LeptoskitConfig::load_from(root.path()).unwrap();
+		let layout = resolve_build_layout(root.path(), &config).unwrap();
+		generated_container_files(&layout, &config).unwrap_err();
 	}
 
 	#[test]
