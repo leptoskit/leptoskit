@@ -25,11 +25,12 @@
 //! for the person it renders for. Either way the service sees the same person,
 //! so a rendered page still holds only what that person's browser could fetch.
 
+#[cfg(target_arch = "wasm32")]
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::RwLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
@@ -41,46 +42,25 @@ use super::ClientConfig;
 use super::Key;
 use crate::FnError;
 
-/// The configuration [`configure`](super::configure) was last given, which
-/// every service's client starts from.
-static CONFIG: RwLock<Option<ClientConfig>> = RwLock::new(None);
-
-/// Each service's client, made on its first call.
-static CLIENTS: RwLock<Option<HashMap<&'static str, Arc<dyn Api>>>> = RwLock::new(None);
-
-/// Keeps `config` for the services' clients, and forgets the ones made
-/// from the previous configuration.
-pub(crate) fn remember(config: &ClientConfig) {
-	*CONFIG.write().unwrap_or_else(PoisonError::into_inner) = Some(config.clone());
-	*CLIENTS.write().unwrap_or_else(PoisonError::into_inner) = None;
-}
-
 /// The configuration [`configure`](super::configure) was last given, or
 /// the default: the page's own origin.
 pub(crate) fn config() -> ClientConfig {
-	CONFIG
-		.read()
-		.unwrap_or_else(PoisonError::into_inner)
-		.clone()
-		.unwrap_or_default()
+	super::clients().config.clone()
 }
 
 /// The client for the service `service`.
 pub(crate) fn api(service: &'static str) -> Arc<dyn Api> {
-	if let Some(api) = CLIENTS
-		.read()
-		.unwrap_or_else(PoisonError::into_inner)
-		.as_ref()
-		.and_then(|clients| clients.get(service))
-	{
+	if let Some(api) = super::clients().services.get(service) {
 		return Arc::clone(api);
 	}
 
-	let mut clients = CLIENTS.write().unwrap_or_else(PoisonError::into_inner);
+	let clients = &mut *super::CLIENTS
+		.write()
+		.unwrap_or_else(PoisonError::into_inner);
 	let api = clients
-		.get_or_insert_with(HashMap::new)
+		.services
 		.entry(service)
-		.or_insert_with(|| backend(service, &config()));
+		.or_insert_with(|| backend(service, &clients.config, clients.protocol));
 	Arc::clone(api)
 }
 
@@ -422,27 +402,30 @@ pub(crate) fn at_service(config: &ClientConfig, service: &str) -> ClientConfig {
 
 /// In a native app: the HTTP plugin, to the app's origin.
 #[cfg(all(feature = "guest", target_arch = "wasm32"))]
-fn backend(service: &'static str, config: &ClientConfig) -> Arc<dyn Api> {
+fn backend(service: &'static str, config: &ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
 	Arc::new(super::protocol::Remote::new(
 		at_service(config, service),
+		protocol,
 		super::native::Plugin,
 	))
 }
 
 /// In the browser: `fetch`, to the page's origin.
 #[cfg(all(feature = "web", not(feature = "guest"), target_arch = "wasm32"))]
-fn backend(service: &'static str, config: &ClientConfig) -> Arc<dyn Api> {
+fn backend(service: &'static str, config: &ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
 	Arc::new(super::protocol::Remote::new(
 		at_service(config, service),
+		protocol,
 		super::browser::Fetch,
 	))
 }
 
 /// From a server: HTTP to the service's private URL.
 #[cfg(all(feature = "services", not(target_arch = "wasm32")))]
-fn backend(service: &'static str, _config: &ClientConfig) -> Arc<dyn Api> {
+fn backend(service: &'static str, _config: &ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
 	Arc::new(FromEnvironment::new(
 		service,
+		protocol,
 		super::reqwest::Reqwest::shared(),
 		|name| std::env::var(name).ok(),
 	))
@@ -454,9 +437,12 @@ fn backend(service: &'static str, _config: &ClientConfig) -> Arc<dyn Api> {
 #[cfg(all(feature = "services", not(target_arch = "wasm32")))]
 pub(crate) fn as_app(service: &'static str) -> Arc<dyn Api> {
 	Arc::new(
-		FromEnvironment::new(service, super::reqwest::Reqwest::shared(), |name| {
-			std::env::var(name).ok()
-		})
+		FromEnvironment::new(
+			service,
+			super::clients().protocol,
+			super::reqwest::Reqwest::shared(),
+			|name| std::env::var(name).ok(),
+		)
 		.signed_as_app(),
 	)
 }
@@ -468,15 +454,20 @@ pub(crate) fn as_app_at(service: &'static str, url: String, token: String) -> Ar
 	let url_name = crate::service_env_name(service, "URL");
 	let token_name = crate::service_env_name(service, "TOKEN");
 	Arc::new(
-		FromEnvironment::new(service, super::reqwest::Reqwest::shared(), move |name| {
-			if name == url_name {
-				Some(url.clone())
-			} else if name == token_name {
-				Some(token.clone())
-			} else {
-				None
-			}
-		})
+		FromEnvironment::new(
+			service,
+			super::clients().protocol,
+			super::reqwest::Reqwest::shared(),
+			move |name| {
+				if name == url_name {
+					Some(url.clone())
+				} else if name == token_name {
+					Some(token.clone())
+				} else {
+					None
+				}
+			},
+		)
 		.signed_as_app(),
 	)
 }
@@ -486,7 +477,7 @@ pub(crate) fn as_app_at(service: &'static str, url: String, token: String) -> Ar
 	all(any(feature = "guest", feature = "web"), target_arch = "wasm32"),
 	all(feature = "services", not(target_arch = "wasm32")),
 )))]
-fn backend(service: &'static str, _config: &ClientConfig) -> Arc<dyn Api> {
+fn backend(service: &'static str, _config: &ClientConfig, _protocol: NonZeroU32) -> Arc<dyn Api> {
 	Arc::new(Refuse(format!(
 		"this build can't reach the `{service}` service: turn on leptoskit_rpc's `web` feature \
 		 for the browser, `guest` for a native app, or `services` for a server"
@@ -533,6 +524,7 @@ type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
 )]
 pub(crate) struct FromEnvironment<H> {
 	service: &'static str,
+	protocol: NonZeroU32,
 	http: H,
 	/// Whether calls carry the service's token, so the service identifies
 	/// them as the app.
@@ -551,11 +543,13 @@ pub(crate) struct FromEnvironment<H> {
 impl<H: super::protocol::Http + Clone> FromEnvironment<H> {
 	pub(crate) fn new(
 		service: &'static str,
+		protocol: NonZeroU32,
 		http: H,
 		lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
 	) -> Self {
 		Self {
 			service,
+			protocol,
 			http,
 			as_app: false,
 			lookup: Arc::new(lookup),
@@ -609,6 +603,7 @@ impl<H: super::protocol::Http + Clone> Api for FromEnvironment<H> {
 		};
 
 		let origin = service_origin(Some(&url), self.service);
+		let protocol = self.protocol;
 		// A service keeps the toolkit's default mounts under its prefix:
 		// this build's `[rpc].path` moves the app's own operations.
 		let endpoints = ClientConfig {
@@ -635,7 +630,7 @@ impl<H: super::protocol::Http + Clone> Api for FromEnvironment<H> {
 					credentials,
 					..endpoints
 				};
-				super::protocol::Remote::new(config, http)
+				super::protocol::Remote::new(config, protocol, http)
 					.call(name, arguments, key)
 					.await
 			});
@@ -646,7 +641,7 @@ impl<H: super::protocol::Http + Clone> Api for FromEnvironment<H> {
 			credentials,
 			..endpoints
 		};
-		super::protocol::Remote::new(config, self.http.clone()).call(name, arguments, key)
+		super::protocol::Remote::new(config, protocol, self.http.clone()).call(name, arguments, key)
 	}
 }
 

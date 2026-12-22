@@ -144,6 +144,7 @@ pub use page::PageArgs;
 pub use page::Paginated;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use page::paginate;
+pub use protocol::ProtocolSupport;
 pub use scopes::ScopeInfo;
 pub use scopes::Scopes;
 pub use scopes::is_scope_name;
@@ -211,6 +212,7 @@ pub mod live;
 
 mod operation;
 mod page;
+pub mod protocol;
 pub mod scopes;
 #[cfg(feature = "server")]
 pub mod server;

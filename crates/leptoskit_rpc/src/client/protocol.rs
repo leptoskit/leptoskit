@@ -7,6 +7,7 @@
 	reason = "each platform's build uses its own part of this, and the tests all of it"
 )]
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +28,8 @@ pub(crate) struct HttpRequest {
 	pub authorization: Option<String>,
 	/// A mutation's idempotency key.
 	pub idempotency_key: Option<String>,
+	/// Only later generations need an explicit request header.
+	protocol: Option<Arc<str>>,
 	/// `Accept` header value.
 	pub accept: &'static str,
 	/// `Content-Type` header value.
@@ -39,6 +42,10 @@ impl HttpRequest {
 	/// The headers every sender puts on the request.
 	pub(crate) fn headers(&self) -> Vec<(&'static str, &str)> {
 		let mut headers = vec![("accept", self.accept), ("content-type", self.content_type)];
+
+		if let Some(protocol) = &self.protocol {
+			headers.push((crate::protocol::REQUEST, protocol));
+		}
 
 		if let Some(authorization) = &self.authorization {
 			headers.push(("authorization", authorization));
@@ -106,10 +113,11 @@ struct Inner<H> {
 	http: H,
 	credentials: Option<Arc<dyn Credentials>>,
 	transport: crate::wire::Transport,
+	protocol: Option<Arc<str>>,
 }
 
 impl<H: Http> Remote<H> {
-	pub(crate) fn new(config: ClientConfig, http: H) -> Self {
+	pub(crate) fn new(config: ClientConfig, protocol: NonZeroU32, http: H) -> Self {
 		Self {
 			inner: Arc::new(Inner {
 				origin: config
@@ -121,6 +129,7 @@ impl<H: Http> Remote<H> {
 				http,
 				credentials: config.credentials,
 				transport: config.transport,
+				protocol: (protocol.get() > 1).then(|| Arc::from(protocol.to_string())),
 			}),
 		}
 	}
@@ -134,8 +143,8 @@ impl<H: Http> Inner<H> {
 		}
 	}
 
-	/// Sends one request, signed; when the server refuses the credentials,
-	/// renews them and sends it once more.
+	/// Sends one signed request. Only headerless v1 renews refused credentials
+	/// and sends the call again.
 	async fn send(
 		&self,
 		url: &str,
@@ -148,6 +157,7 @@ impl<H: Http> Inner<H> {
 			url: url.to_owned(),
 			authorization,
 			idempotency_key: idempotency_key.cloned(),
+			protocol: self.protocol.clone(),
 			accept,
 			content_type,
 			body: body.clone(),
@@ -155,7 +165,7 @@ impl<H: Http> Inner<H> {
 		let authorization = self.authorization().await?;
 		let response = self.http.send(request(authorization.clone())).await?;
 
-		if response.status != 401 {
+		if response.status != 401 || self.protocol.is_some() {
 			return Ok(response);
 		}
 
@@ -181,8 +191,9 @@ impl<H: Http> Inner<H> {
 		idempotency_key: Option<String>,
 	) -> Result<HttpResponse, FnError> {
 		let url = format!("{}{}/{}", self.origin, self.path, name);
-		// Only a keyed call is safe to send again: the server runs it once.
-		let attempts = if idempotency_key.is_some() {
+		// Keep v1's receipt-backed retries. Explicit generations are sent once,
+		// even if the server drops the answer after committing a write.
+		let attempts = if idempotency_key.is_some() && self.protocol.is_none() {
 			KEYED_ATTEMPTS
 		} else {
 			1
