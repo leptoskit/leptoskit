@@ -714,8 +714,12 @@ pub(super) fn worker_documents(
 
 		// Rootless `BuildKit` mounts layers inside its own user namespace,
 		// which the runtime's default `AppArmor` profile refuses.
+		// The pod is in a user namespace of its own, whose ids are nobody's on
+		// the node. Only there may a container see a whole `/proc`, and only
+		// with one can `BuildKit` give each step processes of its own.
 		if config.scaling.build_sandbox_profile == BuildSandboxProfile::RootlessBuildkit {
 			build_pod["securityContext"]["appArmorProfile"] = json!({"type": "Unconfined"});
+			build_pod["hostUsers"] = json!(false);
 		}
 
 		if build_replicas == 1 {
@@ -763,6 +767,7 @@ pub(super) fn worker_documents(
 					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
 					"value": "rootless-buildkit"
 				}));
+				build_container["securityContext"] = json!({"procMount": "Unmasked"});
 			}
 			BuildSandboxProfile::HardenedContainer => {
 				build_env.push(json!({

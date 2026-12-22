@@ -40,6 +40,7 @@ FROM $base
 COPY changes /changes
 RUN --mount=type=cache,target=/kept \\
 	cat /changes && ls /kept && touch /kept/from-the-first-build
+RUN echo "this step is process \$\$"
 DOCKERFILE
 
 request() {
@@ -69,6 +70,7 @@ build() {
 	# shellcheck disable=SC2086 # both variables hold several arguments
 	docker run --rm --name "$name" --network "$name" \
 		--security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+		--security-opt systempaths=unconfined \
 		--volume "$work:/work:ro" --volume "$name:/cache" \
 		${CLOUD_BUILDER_SMOKE_DOCKER_ARGS:-} \
 		--entrypoint env "$image" -i \
@@ -84,4 +86,6 @@ build 1 || fail "$image can't build an image"
 build 2 || fail "$image can't build an image on the cache it kept"
 grep -q "from-the-first-build" "$work.log" ||
 	fail "$image didn't keep the project's cache between two builds"
-echo "PASS $image builds, pushes, and keeps a project's cache"
+grep -Eq '^#[0-9]+ [0-9.]+ this step is process 1$' "$work.log" ||
+	fail "$image runs a build's steps among the worker's processes"
+echo "PASS $image builds apart from the worker, pushes, and keeps a project's cache"

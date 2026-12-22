@@ -147,7 +147,7 @@ fn sysctl_tuning_emits_scale_conf_and_valid_shell() {
 }
 
 #[test]
-fn only_a_machine_that_runs_rootless_builds_allows_unprivileged_user_namespaces() {
+fn only_a_machine_that_runs_rootless_builds_is_set_up_for_their_user_namespaces() {
 	use leptoskit_cloud_platform::config::BuildSandboxProfile;
 
 	const SYSCTL: &str = "kernel.apparmor_restrict_unprivileged_userns=0";
@@ -155,6 +155,17 @@ fn only_a_machine_that_runs_rootless_builds_allows_unprivileged_user_namespaces(
 		let script = &bootstrap::generate(config, None).unwrap()["eu/launch/box-0.sh"];
 		let at = script.find(SYSCTL);
 		assert!(at.is_none_or(|at| at < script.find("sysctl --system").unwrap()));
+		// The kubelet is told of the ids by a file that is there before it.
+		let ids = script.find("idsPerPod: 131072");
+		assert_eq!(ids.is_some(), at.is_some());
+		assert_eq!(script.contains("kubelet:1048576:14417920"), at.is_some());
+		assert_eq!(
+			script.contains("config=/etc/rancher/k3s/kubelet.yaml"),
+			at.is_some()
+		);
+		assert!(
+			ids.is_none_or(|ids| ids < script.find("systemctl restart leptoskit-k3s").unwrap())
+		);
 		at.is_some()
 	};
 

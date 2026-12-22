@@ -1304,6 +1304,7 @@ fn traefik_replicas_and_hardened_build_sandbox_profile() {
 		bw["spec"]["template"]["spec"]["securityContext"]["appArmorProfile"],
 		Value::Null
 	);
+	assert_eq!(bw["spec"]["template"]["spec"]["hostUsers"], Value::Null);
 }
 
 #[test]
@@ -1374,6 +1375,13 @@ fn web_assets_public_url_wires_traefik_cdn_build_worker_and_tofu_r2_domain() {
 	let bw_security = &bw["spec"]["template"]["spec"]["securityContext"];
 	assert_eq!(bw_security["seccompProfile"]["type"], "Unconfined");
 	assert_eq!(bw_security["appArmorProfile"]["type"], "Unconfined");
+	// Kubernetes takes an unmasked `/proc` only from a pod that isn't among
+	// the node's own users.
+	assert_eq!(bw["spec"]["template"]["spec"]["hostUsers"], false);
+	assert_eq!(
+		bw["spec"]["template"]["spec"]["containers"][0]["securityContext"]["procMount"],
+		"Unmasked"
+	);
 	let bw_env = bw["spec"]["template"]["spec"]["containers"][0]["env"]
 		.as_array()
 		.unwrap();
