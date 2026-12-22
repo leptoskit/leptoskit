@@ -49,6 +49,8 @@ pub const FIELD_MANAGER: &str = "leptoskit-cloud-runtime";
 const SLEEP_FIELD_MANAGER: &str = "leptoskit-cloud-runtime-sleep";
 /// Hard cap on the sum of returned log message and pod-name bytes.
 pub const LOG_BYTES: usize = 256 * 1024;
+/// How often a release looks at its rollout until it is ready.
+const ROLLOUT_POLL: Duration = Duration::from_millis(250);
 /// Per-request timeout for best-effort egress telemetry scrapes so telemetry
 /// never stalls `observe`.
 const EGRESS_SCRAPE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -225,39 +227,13 @@ impl Cluster {
 			}
 		}
 
-		for resource in RESOURCES {
-			if resource.group == "traefik.io" && self.profile.web_assets_public_url.is_none() {
-				continue;
-			}
-
-			if matches!(resource.kind, "PersistentVolumeClaim" | "Cluster") {
-				continue;
-			}
-
-			if self.profile.keda_http.is_none()
-				&& matches!(resource.group, "http.keda.sh" | "keda.sh")
-			{
-				continue;
-			}
-
-			if spec.database.is_none() && resource.group == "postgresql.cnpg.io" {
-				continue;
-			}
-
-			let existing = self
-				.api(*resource, &namespace)
-				.list(&ListParams::default().labels(SELECTOR))
-				.await
-				.map_err(api_error)?;
-
-			for object in prune_set(resource.kind, &existing.items, &desired) {
-				deleted(
-					self.api(*resource, &namespace)
-						.delete(&object, &DeleteParams::default())
-						.await,
-				)?;
-			}
-		}
+		// An autoscaler the release dropped from a process it keeps would
+		// fight it over the replica count, so those go first. Everything else
+		// waits until the release is ready: if it never is, the version
+		// before it is still serving, and still needs its processes, routes,
+		// and secrets.
+		self.prune(spec, &namespace, &desired, Prune::Autoscalers)
+			.await?;
 
 		let until = Instant::now() + self.deadline;
 		let mut last_pending = (
@@ -272,7 +248,18 @@ impl Cluster {
 				match tokio::time::timeout_at(until, self.observe_inner(&spec.environment, false))
 					.await
 				{
-					Ok(result) => result?,
+					Ok(Ok(observed)) => observed,
+					// The rollout goes on while the API server restarts or drops a
+					// request, so one failed look doesn't end the release.
+					Ok(Err(RuntimeError::Unavailable)) if Instant::now() < until => {
+						tokio::time::sleep(
+							ROLLOUT_POLL.min(until.saturating_duration_since(Instant::now())),
+						)
+						.await;
+
+						continue;
+					}
+					Ok(Err(error)) => return Err(error),
 					Err(_) => {
 						return Err(RuntimeError::NotReady {
 							process: last_pending.0,
@@ -318,10 +305,21 @@ impl Cluster {
 				});
 			}
 
-			tokio::time::sleep(
-				Duration::from_millis(250).min(until.saturating_duration_since(Instant::now())),
-			)
-			.await;
+			tokio::time::sleep(ROLLOUT_POLL.min(until.saturating_duration_since(Instant::now())))
+				.await;
+		}
+
+		// The release serves by now, so a dropped request here doesn't fail it
+		// either.
+		while let Err(error) = self
+			.prune(spec, &namespace, &desired, Prune::Everything)
+			.await
+		{
+			if !matches!(error, RuntimeError::Unavailable) || Instant::now() >= until {
+				return Err(error);
+			}
+
+			tokio::time::sleep(ROLLOUT_POLL).await;
 		}
 
 		Ok(Applied {
@@ -333,6 +331,61 @@ impl Cluster {
 				.map(|process| process.name.clone())
 				.collect(),
 		})
+	}
+
+	/// Deletes the environment's objects that the release no longer names,
+	/// of those `which` covers. Volumes and databases always stay.
+	async fn prune(
+		&self,
+		spec: &ReleaseSpec,
+		namespace: &str,
+		desired: &BTreeSet<(String, String)>,
+		which: Prune,
+	) -> Result<(), RuntimeError> {
+		for resource in RESOURCES {
+			if which == Prune::Autoscalers && !is_autoscaler(resource.kind) {
+				continue;
+			}
+
+			if resource.group == "traefik.io" && self.profile.web_assets_public_url.is_none() {
+				continue;
+			}
+
+			if matches!(resource.kind, "PersistentVolumeClaim" | "Cluster") {
+				continue;
+			}
+
+			if self.profile.keda_http.is_none()
+				&& matches!(resource.group, "http.keda.sh" | "keda.sh")
+			{
+				continue;
+			}
+
+			if spec.database.is_none() && resource.group == "postgresql.cnpg.io" {
+				continue;
+			}
+
+			let existing = self
+				.api(*resource, namespace)
+				.list(&ListParams::default().labels(SELECTOR))
+				.await
+				.map_err(api_error)?;
+
+			for object in prune_set(resource.kind, &existing.items, desired)
+				.into_iter()
+				.filter(|name| {
+					which == Prune::Everything
+						|| desired.contains(&("Deployment".to_owned(), name.clone()))
+				}) {
+				deleted(
+					self.api(*resource, namespace)
+						.delete(&object, &DeleteParams::default())
+						.await,
+				)?;
+			}
+		}
+
+		Ok(())
 	}
 
 	async fn observe(&self, environment: &EnvironmentRef) -> Result<Observed, RuntimeError> {
@@ -778,6 +831,23 @@ const RESOURCES: &[Resource] = &[
 		plural: "poolers",
 	},
 ];
+
+/// What a release deletes of what it no longer names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prune {
+	/// The autoscalers of processes it keeps, before its rollout.
+	Autoscalers,
+	/// Everything, once it is ready.
+	Everything,
+}
+
+/// Whether objects of `kind` set a Deployment's replica count.
+fn is_autoscaler(kind: &str) -> bool {
+	matches!(
+		kind,
+		"HorizontalPodAutoscaler" | "InterceptorRoute" | "ScaledObject"
+	)
+}
 
 fn prune_set(
 	resource_kind: &str,

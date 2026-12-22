@@ -339,7 +339,6 @@ spec:
             path: /healthz
             port: 8080
             scheme: HTTP
-          initialDelaySeconds: 10
           periodSeconds: 10
         name: app
         ports:
@@ -350,7 +349,6 @@ spec:
             path: /readyz
             port: 8080
             scheme: HTTP
-          initialDelaySeconds: 5
           periodSeconds: 5
         resources:
           limits:
@@ -367,6 +365,13 @@ spec:
             drop:
             - ALL
           readOnlyRootFilesystem: true
+        startupProbe:
+          failureThreshold: 300
+          httpGet:
+            path: /healthz
+            port: 8080
+            scheme: HTTP
+          periodSeconds: 1
         volumeMounts:
         - mountPath: /tmp
           name: tmp
@@ -433,7 +438,6 @@ spec:
             path: /healthz
             port: 3110
             scheme: HTTP
-          initialDelaySeconds: 10
           periodSeconds: 10
         name: search
         ports:
@@ -444,7 +448,6 @@ spec:
             path: /readyz
             port: 3110
             scheme: HTTP
-          initialDelaySeconds: 5
           periodSeconds: 5
         resources:
           limits:
@@ -461,6 +464,13 @@ spec:
             drop:
             - ALL
           readOnlyRootFilesystem: true
+        startupProbe:
+          failureThreshold: 300
+          httpGet:
+            path: /healthz
+            port: 3110
+            scheme: HTTP
+          periodSeconds: 1
         volumeMounts:
         - mountPath: /tmp
           name: tmp
@@ -514,7 +524,6 @@ spec:
             path: /healthz
             port: 3111
             scheme: HTTP
-          initialDelaySeconds: 10
           periodSeconds: 10
         name: files
         ports:
@@ -525,7 +534,6 @@ spec:
             path: /readyz
             port: 3111
             scheme: HTTP
-          initialDelaySeconds: 5
           periodSeconds: 5
         resources:
           limits:
@@ -543,13 +551,12 @@ spec:
             - ALL
           readOnlyRootFilesystem: true
         startupProbe:
-          failureThreshold: 30
+          failureThreshold: 300
           httpGet:
             path: /healthz
             port: 3111
             scheme: HTTP
-          initialDelaySeconds: 5
-          periodSeconds: 10
+          periodSeconds: 1
         volumeMounts:
         - mountPath: /tmp
           name: tmp
