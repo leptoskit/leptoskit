@@ -48,6 +48,8 @@ visible_on_all_workspaces = true
 close_to_tray = true
 ```
 
+On macOS, `[native.panel]` with `mode = "menu-bar"` drops the interface down [under the menu bar](macos.md#a-panel-under-the-menu-bar) instead of opening a window.
+
 In a desktop host, configure floating overlays, click-through HUDs, vibrancy/Mica backdrops, close-to-tray behavior, and taskbar progress through `leptoskit_plugin_window_state`:
 
 ```rust

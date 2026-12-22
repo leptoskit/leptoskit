@@ -4641,6 +4641,17 @@
 					"default": "",
 					"pattern": "^(?:$|[A-Za-z][A-Za-z0-9]*(?:\\.[A-Za-z][A-Za-z0-9]*)+)$"
 				},
+				"panel": {
+					"description": "With `mode = \"menu-bar\"` on macOS, show the app in a panel that drops\ndown from its menu-bar item instead of in a window.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/PanelConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"plugin-options": {
 					"description": "Host-owned options for explicitly selected runtime plugins. These values\nare embedded in native registration, never read from guest requests.",
 					"type": "object",
@@ -4855,6 +4866,37 @@
 					"const": "closed"
 				}
 			]
+		},
+		"PanelConfig": {
+			"description": "The panel under a menu-bar app's item, under `[native.panel]`.",
+			"type": "object",
+			"properties": {
+				"height": {
+					"description": "The panel's height in points. A screen too short for it gets a\nshorter panel.",
+					"type": "integer",
+					"format": "uint16",
+					"default": 480,
+					"maximum": 2000,
+					"minimum": 120
+				},
+				"symbol": {
+					"description": "The SF Symbol shown in the menu bar, such as `waveform`. Unset, or\nwhen this macOS has no such symbol, the item shows the app's name.",
+					"type": [
+						"string",
+						"null"
+					],
+					"pattern": "^[a-z0-9]+(?:\\.[a-z0-9]+)*$"
+				},
+				"width": {
+					"description": "The panel's width in points.",
+					"type": "integer",
+					"format": "uint16",
+					"default": 360,
+					"maximum": 2000,
+					"minimum": 120
+				}
+			},
+			"additionalProperties": false
 		},
 		"Platform": {
 			"description": "The platforms leptoskit builds for.",

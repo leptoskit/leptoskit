@@ -143,6 +143,15 @@ impl NativeTray {
 		self.update(|_| {})
 	}
 
+	/// The desktop opens the menu, and never on a left click.
+	pub(super) fn set_menu_on_left_click(&self, enabled: bool) -> Result<(), Error> {
+		if enabled || self.handle.is_closed() {
+			Err(Error::Unavailable)
+		} else {
+			Ok(())
+		}
+	}
+
 	pub(super) fn bounds(&self) -> Result<Option<Rect>, Error> {
 		if self.handle.is_closed() {
 			Err(Error::Unavailable)
