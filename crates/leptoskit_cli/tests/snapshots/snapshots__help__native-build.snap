@@ -41,6 +41,9 @@ Options:
       --build-number <BUILD_NUMBER>
           The release's build number (Android versionCode, iOS and unsigned macOS `CFBundleVersion`). Each store upload needs a higher one
 
+      --without-widgets
+          Leave the widgets under `[[native.widgets]]` out of this build, as the Mac App Store and manual iOS signing need
+
   -h, --help
           Print help (see a summary with '-h')
 
