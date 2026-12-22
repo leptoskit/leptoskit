@@ -51,6 +51,9 @@ const SLEEP_FIELD_MANAGER: &str = "leptoskit-cloud-runtime-sleep";
 pub const LOG_BYTES: usize = 256 * 1024;
 /// How often a release looks at its rollout until it is ready.
 const ROLLOUT_POLL: Duration = Duration::from_millis(250);
+/// How long a release that ran out of time may still take to let its
+/// sleeping processes sleep again.
+const SETTLE: Duration = Duration::from_secs(10);
 /// Per-request timeout for best-effort egress telemetry scrapes so telemetry
 /// never stalls `observe`.
 const EGRESS_SCRAPE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -182,6 +185,7 @@ impl Cluster {
 		let namespace = spec.environment.namespace();
 		let autoscaled_floors = replicas::autoscaled_floors(spec);
 		let mut desired = BTreeSet::new();
+		let mut sleepers = Vec::new();
 
 		for object in &objects {
 			let value = serde_json::to_value(object)
@@ -213,7 +217,7 @@ impl Cluster {
 						autoscaled_floors.get(name).copied(),
 					)
 					.await?;
-				} else {
+				} else if resource.kind != SCALED_OBJECT.kind {
 					self.api(resource, &namespace)
 						.patch(
 							name,
@@ -224,6 +228,10 @@ impl Cluster {
 						.map_err(api_error)?;
 				}
 				desired.insert((resource.kind.to_owned(), name.to_owned()));
+
+				if resource.kind == SCALED_OBJECT.kind {
+					sleepers.push((name.to_owned(), value));
+				}
 			}
 		}
 
@@ -236,11 +244,54 @@ impl Cluster {
 			.await?;
 
 		let until = Instant::now() + self.deadline;
+		let started = self.start(spec, &namespace, &sleepers, until).await;
+		// Whatever became of the release, nothing it started is kept awake.
+		let slept = self.let_sleep(&namespace, &sleepers, until).await;
+		started?;
+		slept?;
+
+		// The release serves by now, so a dropped request here doesn't fail it
+		// either.
+		while let Err(error) = self
+			.prune(spec, &namespace, &desired, Prune::Everything)
+			.await
+		{
+			if !matches!(error, RuntimeError::Unavailable) || Instant::now() >= until {
+				return Err(error);
+			}
+
+			tokio::time::sleep(ROLLOUT_POLL).await;
+		}
+
+		Ok(Applied {
+			environment: spec.environment.clone(),
+			deployment: spec.deployment,
+			processes: spec
+				.processes
+				.iter()
+				.map(|process| process.name.clone())
+				.collect(),
+		})
+	}
+
+	/// Waits until every process of the release has run and answered. One
+	/// that sleeps when idle is started for it: it would otherwise be asleep
+	/// through its own release, and a version that can't start would go live
+	/// and fail its first visitor.
+	async fn start(
+		&self,
+		spec: &ReleaseSpec,
+		namespace: &str,
+		sleepers: &[(String, serde_json::Value)],
+		until: Instant,
+	) -> Result<(), RuntimeError> {
+		self.apply_sleepers(namespace, sleepers, true).await?;
+
 		let mut last_pending = (
 			spec.processes
 				.first()
 				.map_or_else(String::new, |process| process.name.clone()),
-			"new ReplicaSet has not become available".to_owned(),
+			NOT_AVAILABLE.to_owned(),
 		);
 
 		loop {
@@ -267,54 +318,66 @@ impl Cluster {
 						});
 					}
 				};
-			let pending = spec.processes.iter().find(|process| {
-				!observed.processes.iter().any(|actual| {
-					actual.name == process.name
-						&& matches!(actual.state, ProcessState::Ready | ProcessState::Sleeping)
-				})
-			});
-			let Some(process) = pending else {
-				break;
+			let Some(pending) = first_pending(spec, &observed) else {
+				return Ok(());
 			};
-			last_pending = (
-				process.name.clone(),
-				observed
-					.processes
-					.iter()
-					.find(|actual| actual.name == process.name)
-					.and_then(|actual| match &actual.state {
-						ProcessState::Failed { reason } => Some(reason.clone()),
-						_ => None,
-					})
-					.unwrap_or_else(|| "new ReplicaSet has not become available".to_owned()),
-			);
 
 			if Instant::now() >= until {
-				let reason = observed
-					.processes
-					.iter()
-					.find(|actual| actual.name == process.name)
-					.and_then(|actual| match &actual.state {
-						ProcessState::Failed { reason } => Some(reason.clone()),
-						_ => None,
-					})
-					.unwrap_or_else(|| "new ReplicaSet has not become available".to_owned());
 				return Err(RuntimeError::NotReady {
-					process: process.name.clone(),
-					reason,
+					process: pending.0,
+					reason: pending.1,
 				});
 			}
 
+			last_pending = pending;
 			tokio::time::sleep(ROLLOUT_POLL.min(until.saturating_duration_since(Instant::now())))
 				.await;
 		}
+	}
 
-		// The release serves by now, so a dropped request here doesn't fail it
-		// either.
-		while let Err(error) = self
-			.prune(spec, &namespace, &desired, Prune::Everything)
-			.await
-		{
+	/// Applies the scaled objects of the processes that sleep when idle: as
+	/// the release has them, or, to keep each `awake`, with at least one
+	/// replica. KEDA owns the count either way, so one that is serving keeps
+	/// the replicas its visitors need.
+	async fn apply_sleepers(
+		&self,
+		namespace: &str,
+		sleepers: &[(String, serde_json::Value)],
+		awake: bool,
+	) -> Result<(), RuntimeError> {
+		let scaled_objects = self.api(SCALED_OBJECT, namespace);
+
+		for (name, released) in sleepers {
+			let mut value = released.clone();
+
+			if awake {
+				value["spec"]["minReplicaCount"] = 1.into();
+			}
+
+			scaled_objects
+				.patch(
+					name,
+					&PatchParams::apply(FIELD_MANAGER),
+					&Patch::Apply(&value),
+				)
+				.await
+				.map_err(api_error)?;
+		}
+
+		Ok(())
+	}
+
+	/// Lets the processes that sleep when idle do so again. A dropped request
+	/// is made again: one that stayed awake would cost its owner money.
+	async fn let_sleep(
+		&self,
+		namespace: &str,
+		sleepers: &[(String, serde_json::Value)],
+		until: Instant,
+	) -> Result<(), RuntimeError> {
+		let until = until.max(Instant::now() + SETTLE);
+
+		while let Err(error) = self.apply_sleepers(namespace, sleepers, false).await {
 			if !matches!(error, RuntimeError::Unavailable) || Instant::now() >= until {
 				return Err(error);
 			}
@@ -322,15 +385,7 @@ impl Cluster {
 			tokio::time::sleep(ROLLOUT_POLL).await;
 		}
 
-		Ok(Applied {
-			environment: spec.environment.clone(),
-			deployment: spec.deployment,
-			processes: spec
-				.processes
-				.iter()
-				.map(|process| process.name.clone())
-				.collect(),
-		})
+		Ok(())
 	}
 
 	/// Deletes the environment's objects that the release no longer names,
@@ -676,6 +731,30 @@ impl Runtime for Cluster {
 	}
 }
 
+/// Why a process isn't ready, when nothing in the cluster says.
+const NOT_AVAILABLE: &str = "new ReplicaSet has not become available";
+
+/// The first process of the release that hasn't answered yet, and why. One
+/// that sleeps when idle has to be seen awake; one the release keeps at no
+/// replicas has nothing to answer with.
+fn first_pending(spec: &ReleaseSpec, observed: &Observed) -> Option<(String, String)> {
+	spec.processes.iter().find_map(|process| {
+		let actual = observed
+			.processes
+			.iter()
+			.find(|actual| actual.name == process.name);
+		let reason = match actual.map(|actual| &actual.state) {
+			Some(ProcessState::Ready) => return None,
+			Some(ProcessState::Sleeping) if !process.scale.sleep => return None,
+			Some(ProcessState::Sleeping) => "the cluster has not started it",
+			Some(ProcessState::Failed { reason }) => reason,
+			Some(ProcessState::Pending) | None => NOT_AVAILABLE,
+		};
+
+		Some((process.name.clone(), reason.to_owned()))
+	})
+}
+
 fn configure_deadline(config: &mut Config, deadline: Duration) {
 	config.default_retry = false;
 	config.connect_timeout = Some(deadline);
@@ -726,6 +805,14 @@ impl Resource {
 		)
 	}
 }
+
+/// What KEDA scales a process that sleeps when idle by.
+const SCALED_OBJECT: Resource = Resource {
+	group: "keda.sh",
+	version: "v1alpha1",
+	kind: "ScaledObject",
+	plural: "scaledobjects",
+};
 
 const RESOURCES: &[Resource] = &[
 	Resource {
@@ -800,12 +887,7 @@ const RESOURCES: &[Resource] = &[
 		kind: "InterceptorRoute",
 		plural: "interceptorroutes",
 	},
-	Resource {
-		group: "keda.sh",
-		version: "v1alpha1",
-		kind: "ScaledObject",
-		plural: "scaledobjects",
-	},
+	SCALED_OBJECT,
 	Resource {
 		group: "policy",
 		version: "v1",

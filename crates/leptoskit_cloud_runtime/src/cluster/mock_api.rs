@@ -41,6 +41,15 @@ const READY_POLLS: usize = 3;
 pub(super) type RecordedRequest = (Method, String, HeaderMap, Value);
 pub(super) type TestServer = (Cluster, Arc<Mutex<Script>>, tokio::task::JoinHandle<()>);
 
+/// What scales a process that sleeps when idle.
+#[derive(Clone, Copy)]
+pub(super) enum Scaler {
+	/// Gives it the replicas its scaled object last asked for at least.
+	Works,
+	/// Leaves it at none.
+	Down,
+}
+
 #[derive(Default)]
 pub(super) struct Script {
 	pub(super) requests: Vec<RecordedRequest>,
@@ -54,6 +63,10 @@ pub(super) struct Script {
 	pub(super) outage: usize,
 	/// How many deletions answer 503.
 	pub(super) failed_deletes: usize,
+	/// What scales a process that sleeps when idle, when the process does.
+	pub(super) scaler: Option<Scaler>,
+	/// How many requests that let a process sleep answer 503.
+	pub(super) failed_sleeps: usize,
 	/// How long a rollout may take, when not [`SERVER_DEADLINE`].
 	pub(super) deadline: Option<Duration>,
 	pub(super) custom_pods: Option<Vec<Value>>,
@@ -121,7 +134,24 @@ async fn handler(
 		return scripted_failure(StatusCode::SERVICE_UNAVAILABLE.as_u16());
 	}
 
+	if script.failed_sleeps > 0 && value["spec"]["minReplicaCount"] == 0 {
+		script.failed_sleeps -= 1;
+
+		return scripted_failure(StatusCode::SERVICE_UNAVAILABLE.as_u16());
+	}
+
 	dispatch(&mut script, &method, &uri, &headers, &value)
+}
+
+impl Script {
+	/// The least replicas each applied scaled object asked for, in order.
+	pub(super) fn minimums(&self) -> Vec<i64> {
+		self.requests
+			.iter()
+			.filter(|request| request.0 == Method::PATCH)
+			.filter_map(|request| request.3["spec"]["minReplicaCount"].as_i64())
+			.collect()
+	}
 }
 
 fn scripted_failure(code: u16) -> Response {
