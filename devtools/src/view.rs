@@ -7,7 +7,7 @@
 //! take the full width. Controls run the actions in [`crate::store`].
 //!
 //! Everything is drawn in the shared design language's working register
-//! ([`crate::style`]): the sketch hand for what a person reads, the mono for
+//! ([`crate::style`]): the text face for what a person reads, the mono for
 //! what the app reports, hairlines between rows, and state shown with an
 //! icon, a word and a state colour, never colour alone.
 
@@ -392,7 +392,7 @@ fn keys_sheet(model: &Model) -> Element {
 		.class(KEYCAP)
 		.class("text-[var(--dt-ink)]"),
 		Cap::Arrow(path) => View()
-			.class("h-[22px] w-6 items-center justify-center rounded border border-[var(--dt-control-line)] bg-[var(--dt-paper)]")
+			.class("h-[22px] w-6 items-center justify-center rounded border border-[var(--dt-surface-line)] bg-[var(--dt-paper)]")
 			.child(line_icon(path, "", "h-3 w-3 text-[var(--dt-ink)]")),
 	}
 	};
@@ -413,12 +413,12 @@ fn keys_sheet(model: &Model) -> Element {
 		// Closed, it holds nothing, so nothing in it answers a search by
 		// name.
 		.children(model.keys_open.then(|| {
-			// A card whose edge holds against the scrim in the dark. Its
+			// A card edged in full ink, so it holds against the scrim. Its
 			// title and Close stay put; only the list scrolls, so at any
 			// zoom every key can be reached and Close never goes.
 			View()
 				.class(
-					CARD.replace("border-[var(--dt-line)]", "border-[var(--dt-control-line)]")
+					CARD.replace(style::EDGE, "border-[var(--dt-ink)]")
 						.replace(" p-3", "")
 						.replace("gap-3 ", ""),
 				)
@@ -856,13 +856,13 @@ fn session_chip(model: &Model, live: &Live, label: String) -> Element {
 	let shown = model.current.as_ref() == Some(&id);
 	let failed = failures(model, live);
 	Pressable(health_label(&label, failed))
-		.class(
-			"min-h-7 shrink-0 flex-row items-center gap-2 rounded-full border px-3 cursor-pointer",
-		)
+		.class("min-h-7 shrink-0 flex-row items-center gap-2 rounded-full cursor-pointer")
+		// The shown one takes the thicker pen, and pads by that much less,
+		// so its neighbours stay put as the choice moves.
 		.class(if shown {
-			"border-[var(--dt-ink)] bg-[var(--dt-mark)]"
+			"border-2 border-[var(--dt-ink)] bg-[var(--dt-mark)] px-[11.5px]"
 		} else {
-			"border-[var(--dt-control-line)] hover:bg-[var(--dt-sunken)]"
+			"border-[1.5px] border-[var(--dt-control-line)] px-3 hover:bg-[var(--dt-hover)]"
 		})
 		.aria_current(if shown { Current::True } else { Current::False })
 		.child(platform_dot(live))
@@ -1034,12 +1034,12 @@ fn session_row(model: &Model, live: &Live) -> Element {
 	.class(if shown {
 		"bg-[var(--dt-mark)]"
 	} else {
-		"hover:bg-[var(--dt-sunken)]"
+		"hover:bg-[var(--dt-hover)]"
 	})
 	.aria_current(if shown { Current::True } else { Current::False })
 	.children(shown.then(|| {
 		View()
-			.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-ink)]")
+			.class("absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--dt-ink)]")
 			.aria_hidden(true)
 	}))
 	.child(platform_dot(live))
@@ -2579,7 +2579,7 @@ fn tree_row(
 		// isn't rebuilt when it is selected.
 		.child(
 			View()
-				.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-ink)]")
+				.class("absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--dt-ink)]")
 				.class(if selected { "flex" } else { "hidden" })
 				.aria_hidden(true),
 		)
@@ -2748,7 +2748,7 @@ fn node_panel(model: &Model, live: &Live, focus: Focus) -> Vec<Element> {
 							separator.into_iter().chain(std::iter::once(
 								Pressable(format!("Select <{name}>"))
 									.class(
-										"min-h-6 rounded px-0.5 cursor-pointer hover:bg-[var(--dt-sunken)]",
+										"min-h-6 rounded px-0.5 cursor-pointer hover:bg-[var(--dt-hover)]",
 									)
 									.child(
 										Text(format!("<{name}>"))
@@ -3231,7 +3231,7 @@ fn frame_row(
 									)
 									.children(shown.then(|| {
 										Text("HERE").class(style::EYEBROW).class(
-											"shrink-0 rounded-[4px] border border-[var(--dt-control-line)] px-1 leading-4",
+											"shrink-0 rounded-[4px] border border-[var(--dt-surface-line)] px-1 leading-4",
 										)
 									})),
 							),
@@ -3260,7 +3260,7 @@ fn frame_row(
 			"{label}, {frame_words}{screen}{}. Show it there",
 			if differs { ", differs from here" } else { "" }
 		)))
-		.class("cursor-pointer hover:bg-[var(--dt-sunken)]")
+		.class("cursor-pointer hover:bg-[var(--dt-hover)]")
 		.on_press(move || {
 			store::compare(&id);
 			landing.request();
@@ -3524,7 +3524,7 @@ fn styles_panel(model: &Model, live: &Live) -> Vec<Element> {
 		.role(Role::List)
 		.aria_label("Rules")
 		.class("rounded-xl border bg-[var(--dt-surface)]")
-		.class(LINE)
+		.class(style::EDGE)
 		.children(node.styles.iter().enumerate().map(|(index, rule)| {
 			View()
 				.role(Role::ListItem)
@@ -3761,7 +3761,7 @@ fn swatch(value: &str) -> Option<Element> {
 	valid.then(|| {
 		View()
 			.class("size-3 shrink-0 rounded-sm border")
-			.class(LINE)
+			.class(style::EDGE)
 			.class(format!("bg-[{value}]"))
 			.aria_hidden(true)
 	})
@@ -4108,7 +4108,7 @@ fn list_detail(
 				})
 				.child(
 					View()
-						.class("absolute left-0 top-0 bottom-0 w-1 bg-[var(--dt-ink)]")
+						.class("absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--dt-ink)]")
 						.class(if on { "flex" } else { "hidden" })
 						.aria_hidden(true),
 				)
@@ -5090,12 +5090,18 @@ fn filter_pill(panel: Panel, status: &str, count: usize, noun: (&str, &str), on:
 		})
 		.class("min-h-7 shrink-0 flex-row items-center gap-1 rounded-full cursor-pointer")
 		.class(match (on, tone) {
-			(true, _) => "border border-[var(--dt-ink)] bg-[var(--dt-ink)] px-2",
-			(false, Tone::Good) => "border border-[var(--dt-good)] px-2 hover:bg-[var(--dt-hover)]",
-			(false, Tone::Warn) => "border border-[var(--dt-warn)] px-2 hover:bg-[var(--dt-hover)]",
-			(false, Tone::Bad) => "border border-[var(--dt-bad)] px-2 hover:bg-[var(--dt-hover)]",
+			(true, _) => "border-[1.5px] border-[var(--dt-ink)] bg-[var(--dt-ink)] px-2",
+			(false, Tone::Good) => {
+				"border-[1.5px] border-[var(--dt-good)] px-2 hover:bg-[var(--dt-hover)]"
+			}
+			(false, Tone::Warn) => {
+				"border-[1.5px] border-[var(--dt-warn)] px-2 hover:bg-[var(--dt-hover)]"
+			}
+			(false, Tone::Bad) => {
+				"border-[1.5px] border-[var(--dt-bad)] px-2 hover:bg-[var(--dt-hover)]"
+			}
 			(false, Tone::Info) => {
-				"border border-[var(--dt-control-line)] px-2 hover:bg-[var(--dt-hover)]"
+				"border-[1.5px] border-[var(--dt-control-line)] px-2 hover:bg-[var(--dt-hover)]"
 			}
 		})
 		.child(if on {
@@ -6578,7 +6584,7 @@ fn callout_frame(tone: Tone) -> Element {
 			Tone::Bad => "border-[var(--dt-bad)] bg-[var(--dt-bad-wash)]",
 			Tone::Warn => "border-[var(--dt-warn)] bg-[var(--dt-warn-wash)]",
 			Tone::Good => "border-[var(--dt-good)] bg-[var(--dt-good-wash)]",
-			Tone::Info => "border-[var(--dt-control-line)] bg-[var(--dt-surface)]",
+			Tone::Info => "border-[var(--dt-surface-line)] bg-[var(--dt-surface)]",
 		})
 		.child(
 			View()
@@ -7138,14 +7144,14 @@ fn timeline(
 		// The axis's ticks run through every row, so bars line up by eye.
 		.children(ticks.iter().map(|tick| axis_tick(tick, wide_only)))
 		.child(View().class(format!("h-0 shrink-0 w-[{start}%]")))
-		.children((waited > 0).then(|| bar(waited, "border-[var(--dt-control-line)]")))
+		.children((waited > 0).then(|| bar(waited, "border-[var(--dt-bar-wait)]")))
 		.child(
 			bar(
 				run,
 				match tone {
 					Tone::Bad => "border-[var(--dt-bad)]",
 					Tone::Warn => "border-[var(--dt-warn)]",
-					Tone::Info => "border-[var(--dt-control-line)]",
+					Tone::Info => "border-[var(--dt-bar-wait)]",
 					Tone::Good => "border-[var(--dt-bar-good)]",
 				},
 			)
@@ -7341,7 +7347,7 @@ fn jump(
 	// The name stays whole. A short status sits beside it; a longer one
 	// takes the line under the name, whole, so nothing it says is cut.
 	let inline = said.chars().count() <= 16;
-	// "Commit #6" sets its word in the sketch face and its number in mono,
+	// "Commit #6" sets its word in the text face and its number in mono,
 	// as the commit's own title does.
 	let shown_name = match name.strip_prefix("Commit ") {
 		Some(number) => View()
@@ -7740,7 +7746,7 @@ fn call_detail(
 		));
 	}
 
-	// Its phases as one bar, in proportion: queued in the control colour,
+	// Its phases as one bar, in proportion: queued in a light ink,
 	// the run in ink, the app's read in quiet, with a legend. A call that
 	// spent nearly all its time running gets no bar: it would be one ink
 	// stroke saying what Total already says.
@@ -7749,7 +7755,7 @@ fn call_detail(
 		(split && span > 0 && ran.is_some_and(|ran| ran * 100 / span < 97)).then(|| {
 			let share = |ms: u64| ms * 100 / span;
 			let parts = [
-				(waited, "border-[var(--dt-control-line)]", "queued"),
+				(waited, "border-[var(--dt-bar-wait)]", "queued"),
 				(ran, "border-[var(--dt-ink)]", "ran"),
 				(read, "border-[var(--dt-quiet)]", "read"),
 			];
@@ -8623,8 +8629,8 @@ fn commits_on_other_platforms(
 
 /// The profiling toggle while it records: ink fill, sized for a strip.
 const PROFILING_ON: &str = "min-h-7 flex-row items-center justify-center gap-2 rounded-lg \
-                            border border-[var(--dt-ink)] bg-[var(--dt-ink)] px-3 text-[15px] \
-                            text-[var(--dt-paper)] cursor-pointer";
+                            border-[1.5px] border-[var(--dt-ink)] bg-[var(--dt-ink)] px-3 \
+                            text-[15px] text-[var(--dt-paper)] cursor-pointer";
 
 /// The commits list's columns: their names, widths, and the list width
 /// each needs. Apply gives way first, since the bar shows the split, then
@@ -8772,7 +8778,9 @@ fn json_section(model: &Model, title: &str, name: &str, json: &serde_json::Value
 
 	// Framed like the terminal block: a title strip, then the value.
 	View()
-		.class("overflow-hidden rounded-xl border border-[var(--dt-line)] bg-[var(--dt-surface)]")
+		.class(
+			"overflow-hidden rounded-xl border border-[var(--dt-surface-line)] bg-[var(--dt-surface)]",
+		)
 		.child(
 			View()
 				// Copy is a little shorter than the strip, so its focus ring
@@ -8838,7 +8846,7 @@ fn json_view(model: &Model, name: &str, json: &serde_json::Value) -> Element {
 					// which, so the name doesn't change under the reader.
 					Some((path, open, words)) => Pressable(format!("{}, {words}", shown_path(&path)))
 					.aria_expanded(open)
-					.class("-ml-6 h-6 w-6 shrink-0 items-center justify-center rounded cursor-pointer hover:bg-[var(--dt-sunken)]")
+					.class("-ml-6 h-6 w-6 shrink-0 items-center justify-center rounded cursor-pointer hover:bg-[var(--dt-hover)]")
 					.child(
 						line_icon(CHEVRON, "", "h-3 w-3 text-[var(--dt-quiet)]")
 							.class(if open { "rotate-90" } else { "" }),
@@ -9397,7 +9405,7 @@ fn tag(status: &str, text: String) -> Element {
 			Tone::Good => "border-[var(--dt-good)]",
 			Tone::Warn => "border-[var(--dt-warn)]",
 			Tone::Bad => "border-[var(--dt-bad)]",
-			Tone::Info => "border-[var(--dt-control-line)]",
+			Tone::Info => "border-[var(--dt-surface-line)]",
 		})
 		.child(icon(tone))
 		.child(
@@ -9476,7 +9484,7 @@ fn chip(text: &str) -> Element {
 	Text(text.to_owned())
 		.class(DATA)
 		.class("rounded-full border px-2")
-		.class(LINE)
+		.class(style::EDGE)
 }
 
 /// A shell command, in the mono face, in a well.
@@ -9497,7 +9505,9 @@ fn command(text: &str) -> Element {
 /// Copy just pressed says Copied, `said` being what the copy announced.
 fn terminal(said: Option<&str>, lines: &[&str]) -> Element {
 	View()
-		.class("overflow-hidden rounded-xl border border-[var(--dt-line)] bg-[var(--dt-paper)]")
+		.class(
+			"overflow-hidden rounded-xl border border-[var(--dt-surface-line)] bg-[var(--dt-paper)]",
+		)
 		.child(
 			View()
 				.class("h-8 flex-row items-center border-b px-3")

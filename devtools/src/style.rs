@@ -1,8 +1,8 @@
 //! The interface's tokens and the classes every screen is built from.
 //!
 //! DevTools is drawn in the shared design language's working register
-//! (`docs/agents/design-language.md`): warm paper and ink, the sketch hand for
-//! what a person reads, the drawn mono for everything the app reports, and
+//! (`docs/agents/design-language.md`): white paper and indigo ink, the drawn text
+//! face for what a person reads, the drawn mono for everything the app reports, and
 //! hairlines for dense rows. Screens never spell a colour: they use these
 //! constants, which read the `--dt-*` custom properties.
 //!
@@ -32,54 +32,62 @@ const fn token(name: &'static str, light: &'static str, dark: &'static str) -> T
 }
 
 /// Every colour token. The first group are the design language's canonical
-/// values, unchanged; the washes are those colours mixed toward paper in
-/// OKLCH, as the language asks, and chosen so every text token on them still
-/// reads at 4.5:1.
+/// values, unchanged; the washes are its tints and see-through fills worked
+/// out over paper, and every text token on them still reads at 4.5:1.
 pub const TOKENS: &[Token] = &[
-	token("paper", "#fffaf0", "#1b1720"),
-	token("surface", "#fdf3e4", "#241e2b"),
-	token("sunken", "#f6e6d8", "#32283a"),
-	token("line", "#d9cdc1", "#463c4d"),
-	token("control-line", "#8a7f96", "#827591"),
-	token("ink", "#34283f", "#f3ebdf"),
-	token("quiet", "#6f6273", "#b9adbd"),
-	token("coral", "#e2674d", "#f08e76"),
-	token("coral-text", "#b8432b", "#f08e76"),
-	token("sun", "#ffcc4d", "#f2c14e"),
-	token("mint", "#3fb3a4", "#5cc8b8"),
-	token("mint-text", "#1d7468", "#5cc8b8"),
+	token("paper", "#ffffff", "#181232"),
+	token("surface", "#fef0fc", "#211a41"),
+	token("sunken", "#ffddef", "#342556"),
+	token("line", "#dfcde3", "#474266"),
+	// The three pens' strengths, ink at 46%, 70% and 85% in paper: a
+	// surface's edge (1px), a control at rest and a secondary button (both
+	// 1.5px). A primary action and a selection take 2px or more in full ink.
+	token("surface-line", "#958ea3", "#77768b"),
+	token("control-line", "#635876", "#b1b0bd"),
+	token("action-line", "#45385b", "#d7d7de"),
+	token("ink", "#2a1a40", "#ffffff"),
+	token("quiet", "#6c5984", "#bcb1d3"),
+	token("coral", "#fb6a50", "#ff8c70"),
+	token("coral-text", "#c0321b", "#ff8c70"),
+	token("sun", "#fadb2c", "#fadb2c"),
+	token("mint", "#2feda1", "#2feda1"),
+	token("mint-text", "#007048", "#2feda1"),
 	// The docs' code colours: text (strings) and types, as `--sk-tok-s`
 	// and `--sk-tok-t`, so a string never reads as a failure's red.
-	token("tok-s", "#35634b", "#9fd1a8"),
-	token("tok-t", "#315c83", "#9cc1ea"),
-	token("lilac", "#9c7bd4", "#b89ce6"),
-	token("sky", "#4e8fda", "#79aef0"),
-	token("pink", "#e57aa0", "#f09bbb"),
-	token("on-accent", "#2a2033", "#1d1722"),
-	token("good", "#1f7a45", "#5fd08a"),
-	token("warn", "#9a5b00", "#e3b341"),
-	token("bad", "#b8233f", "#ff8a9e"),
-	// Sun at 25% (18% in the dark): the highlighter under the selected row.
-	token("mark", "#ffefcd", "#3e331b"),
-	// State colours at 8% (14–16% in the dark), behind a row in that state.
-	// Warn leans to orange, away from the sun of the highlighter, so a
-	// warning never reads as a selection.
-	token("good-wash", "#e3f3e7", "#1d3124"),
-	token("warn-wash", "#f8e8db", "#3b281d"),
-	token("bad-wash", "#ffe7e7", "#3b2427"),
+	token("tok-s", "#1d6a45", "#8ae6b4"),
+	token("tok-t", "#1f5f99", "#8fd0ff"),
+	token("lilac", "#a879fa", "#a879fa"),
+	token("sky", "#60ccfc", "#60ccfc"),
+	token("pink", "#fc7eb3", "#fc7eb3"),
+	token("on-accent", "#2a1a40", "#181232"),
+	token("good", "#007048", "#4ad496"),
+	token("warn", "#86520c", "#fadb2c"),
+	token("bad", "#ba3535", "#f7857d"),
+	// The highlighter under the selected row: sun at 35%. At night a
+	// see-through sun is brown, so the marker is the sun's berry tint.
+	token("mark", "#fdf2b5", "#4f1d4c"),
+	// Behind something in a state: the mint, tangerine and coral tints, a
+	// fifth of the wash in paper, and their own recipe at night.
+	token("good-wash", "#e1fcec", "#152d52"),
+	token("warn-wash", "#ffede0", "#541433"),
+	token("bad-wash", "#ffe3dc", "#3b1547"),
 	// The empty part of a bar's track: the hairline's colour, kept when
 	// more contrast makes hairlines darker, so bars stay readable on it.
-	token("track", "#d9cdc1", "#463c4d"),
-	// Mint at 18%: a value that just changed.
-	token("mint-wash", "#d4f0eb", "#1c3732"),
+	token("track", "#dfcde3", "#474266"),
+	// A value that just changed: a step past the good tint, mint at 30% and
+	// 20% of it in the night's recipe.
+	token("mint-wash", "#d1fbe3", "#0d3a57"),
 	// Ink at 40% (near-black at 60% in the dark): behind a dialog.
-	token("scrim", "#34283f66", "#0d0a1099"),
-	// Under the pointer: a step past paper that reads in light (surface on
-	// paper is too close to see), and surface in the dark.
-	token("hover", "#f9ede0", "#2a2331"),
+	token("scrim", "#2a1a4066", "#0a071899"),
+	// Under the pointer: the marker's colour, lighter, so it never reads as
+	// selected. Sun at 16%, and Skribble's magenta at 12% at night.
+	token("hover", "#fef9dd", "#331742"),
 	// A bar for work that went well or a phase that isn't a state: mint
 	// dark enough to read against the rows it sits on.
-	token("bar-good", "#1d7468", "#5cc8b8"),
+	token("bar-good", "#007048", "#2feda1"),
+	// A bar for time spent waiting: the surface pen's colour, kept when more
+	// contrast draws edges in full ink, so it never matches the run beside it.
+	token("bar-wait", "#958ea3", "#77768b"),
 ];
 
 thread_local! {
@@ -103,16 +111,16 @@ pub fn install() {
 
 // Faces.
 
-/// The sketch hand: headings, labels, buttons, prose. `[theme.fonts]` in
+/// The drawn text face: headings, labels, buttons, prose. `[theme.fonts]` in
 /// `leptoskit.toml` declares it, so every host draws the same face.
-pub const SKETCH: &str = "font-[var(--dt-sketch)]";
+pub const FACE: &str = "font-[var(--dt-font)]";
 /// The drawn mono: everything the app reports (ids, classes, keys, frames,
 /// JSON, timings), so figures line up.
 pub const MONO: &str = "font-[var(--dt-mono)]";
 
 // Text.
 
-/// Working body text: the sketch face's strokes need 15px to stay crisp.
+/// Working body text: the drawn face's strokes need 15px to stay crisp.
 pub const BODY: &str = "text-[15px] leading-normal text-[var(--dt-ink)]";
 /// Quieter prose: hints and explanations.
 pub const HINT: &str = "text-[13px] leading-snug text-[var(--dt-quiet)]";
@@ -147,16 +155,19 @@ pub const DATA_QUIET: &str =
 /// so a short or zoomed window scrolls the page, header and tabs away,
 /// rather than squeezing each pane to a sliver.
 pub const PAGE: &str = "h-screen max-[800px]:min-h-[34rem] bg-[var(--dt-paper)] \
-                        text-[var(--dt-ink)] font-[var(--dt-sketch)]";
+                        text-[var(--dt-ink)] font-[var(--dt-font)]";
 /// A decorative hairline colour, for `border-*` utilities.
 pub const LINE: &str = "border-[var(--dt-line)]";
 /// A 1px rule across.
 pub const RULE: &str = "h-px w-full shrink-0 bg-[var(--dt-line)]";
-/// A card: surface, hairline, rounded.
-pub const CARD: &str = "gap-3 rounded-xl border border-[var(--dt-line)] bg-[var(--dt-surface)] p-3";
-/// A keycap: one key in mono on paper, framed in the control line. Hints
+/// The edge of a card, a panel or a value: the 1px surface pen.
+pub const EDGE: &str = "border-[var(--dt-surface-line)]";
+/// A card: surface, its own edge, rounded.
+pub const CARD: &str =
+	"gap-3 rounded-xl border border-[var(--dt-surface-line)] bg-[var(--dt-surface)] p-3";
+/// A keycap: one key in mono on paper, in a surface's edge. Hints
 /// add the quiet colour; the keys sheet keeps ink.
-pub const KEYCAP: &str = "min-w-6 rounded border border-[var(--dt-control-line)] \
+pub const KEYCAP: &str = "min-w-6 rounded border border-[var(--dt-surface-line)] \
                           bg-[var(--dt-paper)] px-1.5 text-center font-[var(--dt-mono)] \
                           text-[11px] leading-5";
 /// A well for values: JSON, commands. A surface fill with no frame, so a
@@ -165,30 +176,30 @@ pub const WELL: &str = "rounded-lg bg-[var(--dt-surface)] px-3 py-2";
 
 // Controls.
 
-/// A secondary button: paper, a control-contrast hairline, ink.
-pub const BUTTON: &str = "min-h-8 flex-row items-center justify-center gap-2 rounded-lg border \
-                          border-[var(--dt-control-line)] bg-[var(--dt-paper)] px-3 text-[15px] \
-                          text-[var(--dt-ink)] cursor-pointer hover:bg-[var(--dt-sunken)] \
-                          active:bg-[var(--dt-sunken)]";
+/// A secondary button: paper, the 1.5px pen at its action strength, ink.
+pub const BUTTON: &str = "min-h-8 flex-row items-center justify-center gap-2 rounded-lg \
+                          border-[1.5px] border-[var(--dt-action-line)] bg-[var(--dt-paper)] \
+                          px-3 text-[15px] text-[var(--dt-ink)] cursor-pointer \
+                          hover:bg-[var(--dt-hover)] active:bg-[var(--dt-mark)]";
 /// A toggle that is on: ink fill, paper text.
 pub const BUTTON_ON: &str = "min-h-8 flex-row items-center justify-center gap-2 rounded-lg \
-                             border border-[var(--dt-ink)] bg-[var(--dt-ink)] px-3 text-[15px] \
-                             text-[var(--dt-paper)] cursor-pointer";
+                             border-[1.5px] border-[var(--dt-ink)] bg-[var(--dt-ink)] px-3 \
+                             text-[15px] text-[var(--dt-paper)] cursor-pointer";
 /// A quiet button: words only, such as Dismiss.
 pub const BUTTON_QUIET: &str = "min-h-8 flex-row items-center justify-center gap-2 \
                                 rounded-lg px-2 text-[15px] text-[var(--dt-ink)] cursor-pointer \
-                                hover:bg-[var(--dt-sunken)] active:bg-[var(--dt-sunken)]";
-/// The one primary action on a view: sun fill, ink frame, on its offset
-/// block ([`PRIMARY_BLOCK`]), which it moves onto when pressed.
+                                hover:bg-[var(--dt-hover)] active:bg-[var(--dt-mark)]";
+/// The one primary action on a view: sun fill, the 2px pen in ink, on its
+/// offset block ([`PRIMARY_BLOCK`]), which it moves onto when pressed.
 pub const PRIMARY: &str = "relative min-h-8 flex-row items-center justify-center gap-2 \
-                           rounded-lg border-[1.5px] border-[var(--dt-ink)] bg-[var(--dt-sun)] \
+                           rounded-lg border-2 border-[var(--dt-ink)] bg-[var(--dt-sun)] \
                            px-3 text-[15px] text-[var(--dt-on-accent)] cursor-pointer \
                            transition-transform duration-75 active:translate-x-1 \
                            active:translate-y-1";
 /// [`PRIMARY`] in a 40px strip: 28px tall, so with its block it sits
 /// clear of the strip's rules and its focus ring shows whole.
 pub const PRIMARY_STRIP: &str = "relative min-h-7 flex-row items-center justify-center gap-2 \
-                                 rounded-lg border-[1.5px] border-[var(--dt-ink)] \
+                                 rounded-lg border-2 border-[var(--dt-ink)] \
                                  bg-[var(--dt-sun)] px-3 text-[15px] \
                                  text-[var(--dt-on-accent)] cursor-pointer \
                                  transition-transform duration-75 active:translate-x-1 \
@@ -205,7 +216,7 @@ pub const PRIMARY_FRAME: &str = "relative self-start mr-1";
 pub const PRIMARY_FRAME_STRIP: &str = "relative self-center mr-1";
 /// A control that can't be used now: quiet, with a quiet frame.
 pub const BUTTON_OFF: &str = "min-h-8 flex-row items-center justify-center gap-2 rounded-lg \
-                              border border-[var(--dt-line)] bg-[var(--dt-paper)] px-3 \
+                              border-[1.5px] border-[var(--dt-line)] bg-[var(--dt-paper)] px-3 \
                               text-[15px] text-[var(--dt-quiet)] cursor-default";
 /// A fixed strip at the top of a pane: tabs, a toolbar, a title.
 pub const STRIP: &str = "h-10 shrink-0 flex-row items-center gap-2 border-b \
@@ -221,17 +232,17 @@ pub const SIDE_PANE: &str = "min-h-0 w-[26rem] min-[1400px]:w-[30rem] shrink-0 \
 /// a few rows fit), and the details take the rest.
 pub const LIST_PANE: &str = "flex-1 min-w-0 min-h-0 overflow-hidden max-[800px]:flex-none \
                              max-[800px]:max-h-[45%] max-[480px]:max-h-[60%]";
-/// A text field.
-pub const FIELD: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
+/// A text field: the 1.5px pen at a control's strength.
+pub const FIELD: &str = "min-h-8 rounded-lg border-[1.5px] border-[var(--dt-control-line)] \
                          bg-[var(--dt-paper)] px-3 text-[15px] text-[var(--dt-ink)]";
 /// A text field for machine data: mono.
-pub const FIELD_MONO: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
-                              bg-[var(--dt-paper)] px-3 py-1 font-[var(--dt-mono)] \
-                              text-[13px] text-[var(--dt-ink)]";
+pub const FIELD_MONO: &str = "min-h-8 rounded-lg border-[1.5px] \
+                              border-[var(--dt-control-line)] bg-[var(--dt-paper)] px-3 py-1 \
+                              font-[var(--dt-mono)] text-[13px] text-[var(--dt-ink)]";
 /// [`FIELD_MONO`] for several lines: classes, JSON.
-pub const AREA_MONO: &str = "min-h-8 rounded-lg border border-[var(--dt-control-line)] \
-                             bg-[var(--dt-paper)] px-3 py-2 font-[var(--dt-mono)] \
-                             text-[13px] text-[var(--dt-ink)]";
+pub const AREA_MONO: &str = "min-h-8 rounded-lg border-[1.5px] \
+                             border-[var(--dt-control-line)] bg-[var(--dt-paper)] px-3 py-2 \
+                             font-[var(--dt-mono)] text-[13px] text-[var(--dt-ink)]";
 
 /// A platform's tint, for the dot beside its name: illustration only, never
 /// text. Platforms that would share a tint differ by shape: Linux's sun dot
@@ -255,21 +266,89 @@ pub fn platform_tint(platform: leptoskit_devtools_protocol::Platform) -> &'stati
 
 #[cfg(test)]
 mod tests {
+	use leptoskit::native::Color;
+
 	use super::TOKENS;
+
+	/// A token's light and dark values.
+	fn value(name: &str) -> [Color; 2] {
+		let token = TOKENS
+			.iter()
+			.find(|token| token.name == name)
+			.unwrap_or_else(|| panic!("no --dt-{name}"));
+		[token.light, token.dark].map(|hex| Color::hex(hex).unwrap())
+	}
+
+	/// WCAG 2.2's relative luminance.
+	fn luminance(color: Color) -> f64 {
+		let [red, green, blue, _] = color.0.to_be_bytes().map(|channel| {
+			let channel = f64::from(channel) / 255.0;
+
+			if channel <= 0.040_45 {
+				channel / 12.92
+			} else {
+				((channel + 0.055) / 1.055).powf(2.4)
+			}
+		});
+		0.2126 * red + 0.7152 * green + 0.0722 * blue
+	}
+
+	/// WCAG 2.2's contrast ratio.
+	fn contrast(one: Color, other: Color) -> f64 {
+		let (one, other) = (luminance(one), luminance(other));
+		(one.max(other) + 0.05) / (one.min(other) + 0.05)
+	}
 
 	#[test]
 	fn every_token_parses_in_both_appearances() {
 		for token in TOKENS {
-			assert!(
-				leptoskit::native::Color::hex(token.light).is_some(),
-				"{}",
-				token.name
-			);
-			assert!(
-				leptoskit::native::Color::hex(token.dark).is_some(),
-				"{}",
-				token.name
-			);
+			assert!(Color::hex(token.light).is_some(), "{}", token.name);
+			assert!(Color::hex(token.dark).is_some(), "{}", token.name);
+		}
+	}
+
+	#[test]
+	fn text_reads_on_every_fill() {
+		const TEXT: &[&str] = &[
+			"ink",
+			"quiet",
+			"coral-text",
+			"mint-text",
+			"tok-s",
+			"tok-t",
+			"good",
+			"warn",
+			"bad",
+		];
+		const FILLS: &[&str] = &[
+			"paper",
+			"surface",
+			"sunken",
+			"mark",
+			"hover",
+			"good-wash",
+			"warn-wash",
+			"bad-wash",
+			"mint-wash",
+		];
+
+		for text in TEXT {
+			for fill in FILLS {
+				for (words, behind) in value(text).into_iter().zip(value(fill)) {
+					let ratio = contrast(words, behind);
+					assert!(ratio >= 4.5, "{text} on {fill} is {ratio:.2}:1");
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn a_control_shows_against_the_page() {
+		for line in ["control-line", "action-line", "surface-line"] {
+			for (edge, paper) in value(line).into_iter().zip(value("paper")) {
+				let ratio = contrast(edge, paper);
+				assert!(ratio >= 3.0, "{line} is {ratio:.2}:1");
+			}
 		}
 	}
 }
