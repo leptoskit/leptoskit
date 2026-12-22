@@ -185,7 +185,10 @@ internal class WidgetViews(
         val ink = button.ink ?: INK
         views.setTextViewText(id("label"), styled(button.label, WidgetTextStyle.LABEL))
         views.color(id("label"), "setTextColor", ink)
-        button.icon?.let { views.icon("icon", it, WidgetTextStyle.HEADLINE, ink) }
+        button.icon?.let {
+            views.setViewVisibility(id("icon"), View.VISIBLE)
+            views.icon("icon", it, WidgetTextStyle.HEADLINE, ink)
+        }
         views.tint("surface", button.surface ?: SURFACE)
         button.edge?.let {
             views.setViewVisibility(id("edge"), View.VISIBLE)
@@ -194,7 +197,7 @@ internal class WidgetViews(
         views.setContentDescription(id("button"), button.spoken.ifEmpty { button.label })
         views.setOnClickPendingIntent(
             id("button"),
-            if (button.link.isEmpty()) press(button.id) else open(button.link),
+            if (button.opens) open(button.link) else press(button.id),
         )
         return views
     }

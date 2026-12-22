@@ -36,7 +36,7 @@ const STACKS: [&str; 8] = ["ww", "wm", "mw", "mm", "fw", "fm", "wf", "mf"];
 
 /// `layout::Icon`'s names and drawings, on a 24 by 24 grid.
 const ICONS: [(&str, &str); 15] = [
-	("dot", "M12,6a6,6 0,1 0,0 12a6,6 0,1 0,0 -12z"),
+	("dot", "M12,3a9,9 0,1 0,0 18a9,9 0,1 0,0 -18z"),
 	("play", "M8,5v14l11,-7z"),
 	("pause", "M6,5h4v14h-4zM14,5h4v14h-4z"),
 	("stop", "M6,6h12v12h-12z"),

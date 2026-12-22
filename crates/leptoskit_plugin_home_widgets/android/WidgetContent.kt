@@ -127,6 +127,8 @@ internal sealed interface WidgetNode {
         val label: String,
         val spoken: String,
         val icon: String?,
+        /** Whether a press opens the app, at [link] when there is one. */
+        val opens: Boolean,
         val link: String,
         val ink: WidgetPaint?,
         val surface: WidgetPaint?,
@@ -254,17 +256,21 @@ private fun Reader.node(
         }
 
         5 -> {
-            WidgetNode.Button(
-                fill,
-                id = identifier(),
-                label = text(256, multiline = false, required = true),
-                spoken = text(256, multiline = false, required = false),
-                icon = choice(listOf(null) + ICONS),
-                link = link(),
-                ink = paint(),
-                surface = paint(),
-                edge = paint(),
-            )
+            val button =
+                WidgetNode.Button(
+                    fill,
+                    id = identifier(),
+                    label = text(256, multiline = false, required = true),
+                    spoken = text(256, multiline = false, required = false),
+                    icon = choice(listOf(null) + ICONS),
+                    opens = flag(),
+                    link = link(),
+                    ink = paint(),
+                    surface = paint(),
+                    edge = paint(),
+                )
+            valid(button.opens || button.link.isEmpty())
+            button
         }
 
         6 -> {

@@ -280,6 +280,7 @@ enum NodeKind {
 		label: String,
 		spoken: String,
 		icon: Option<Icon>,
+		opens: bool,
 		link: String,
 		ink: Option<Paint>,
 		surface: Option<Paint>,
@@ -388,7 +389,8 @@ pub fn Progress(fraction: f32) -> ProgressNode {
 
 /// A button. Pressing it hands `id` to the app through
 /// [`next_press`](crate::NEXT_PRESS) without opening it, unless
-/// [`link`](ButtonNode::link) says what to open instead.
+/// [`opens_app`](ButtonNode::opens_app) or [`link`](ButtonNode::link) says to
+/// open it instead.
 #[allow(non_snake_case)]
 pub fn Button(id: impl Into<String>, label: impl Into<String>) -> ButtonNode {
 	ButtonNode {
@@ -396,6 +398,7 @@ pub fn Button(id: impl Into<String>, label: impl Into<String>) -> ButtonNode {
 		label: label.into(),
 		spoken: String::new(),
 		icon: None,
+		opens: false,
 		link: String::new(),
 		ink: None,
 		surface: None,
@@ -602,6 +605,7 @@ pub struct ButtonNode {
 	label: String,
 	spoken: String,
 	icon: Option<Icon>,
+	opens: bool,
 	link: String,
 	ink: Option<Paint>,
 	surface: Option<Paint>,
@@ -623,6 +627,14 @@ impl ButtonNode {
 		self
 	}
 
+	/// Open the app instead of handing over the id, as a press beside the
+	/// buttons does. It works when the app isn't running, which nothing else
+	/// but a link does.
+	pub const fn opens_app(mut self) -> Self {
+		self.opens = true;
+		self
+	}
+
 	/// Open the app at this deep link instead of handing over the id. Treat
 	/// the link as untrusted when it arrives: any app or web page can open
 	/// one, so it should choose a screen, never do something.
@@ -631,7 +643,7 @@ impl ButtonNode {
 	/// widget's own, and draw a button with one as part of the widget.
 	pub fn link(mut self, link: impl Into<String>) -> Self {
 		self.link = link.into();
-		self
+		self.opens_app()
 	}
 
 	/// The colours of the label and of the surface behind it.
@@ -665,6 +677,7 @@ impl From<ButtonNode> for Node {
 				label: button.label,
 				spoken: button.spoken,
 				icon: button.icon,
+				opens: button.opens,
 				link: button.link,
 				ink: button.ink,
 				surface: button.surface,
@@ -1083,6 +1096,7 @@ fn encode_node(
 			label,
 			spoken,
 			icon,
+			opens,
 			link,
 			ink,
 			surface,
@@ -1097,6 +1111,7 @@ fn encode_node(
 			out.bytes(spoken.as_bytes())?;
 			// Zero is no icon.
 			out.u32(icon.map_or(0, |icon| icon as u32 + 1));
+			out.u32(u32::from(*opens));
 			out.bytes(link.as_bytes())?;
 			encode_paint(out, *ink);
 			encode_paint(out, *surface);
@@ -1185,12 +1200,21 @@ fn decode_node(input: &mut Decoder<'_>, depth: usize, nodes: &mut usize) -> Resu
 				value => Some(decode_choice(value - 1, &Icon::ALL)?),
 			};
 
+			let opens = decode_flag(input)?;
+			let link = input.string()?.to_owned();
+
+			// Only a button that opens the app has somewhere to open it at.
+			if !opens && !link.is_empty() {
+				return Err(Error::InvalidArgument);
+			}
+
 			NodeKind::Button {
 				id,
 				label,
 				spoken,
 				icon,
-				link: input.string()?.to_owned(),
+				opens,
+				link,
 				ink: decode_paint(input)?,
 				surface: decode_paint(input)?,
 				edge: decode_paint(input)?,
@@ -1259,6 +1283,13 @@ mod tests {
 		for length in 0..bytes.len() {
 			assert!(Widget::decode(&bytes[..length]).is_err(), "{length}");
 		}
+
+		// Opening the app without a link is not the same as a press.
+		let open = Button("open", "Open").opens_app();
+		let widget = Widget::new(kind(), Layouts::new().size(Size::Small, open.clone()));
+		let decoded = Widget::decode(&widget.encode().unwrap()).unwrap();
+		assert_eq!(decoded, widget);
+		assert_ne!(open, Button("open", "Open"));
 
 		let mut trailing = bytes.to_vec();
 		trailing.push(0);

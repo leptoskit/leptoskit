@@ -117,6 +117,8 @@ public struct WidgetButton: Equatable, Sendable {
     public let label: String
     public let spoken: String
     public let icon: WidgetIcon?
+    /// Whether a press opens the app, at `link` when there is one.
+    public let opens: Bool
     public let link: URL?
     public let ink: WidgetPaint?
     public let surface: WidgetPaint?
@@ -319,9 +321,12 @@ private struct WidgetReader {
             guard icon == 0 || known != nil, !label.allSatisfy(\.isWhitespace) else {
                 throw WidgetContentError.malformed
             }
+            let opens = try flag()
+            let link = try link()
+            guard opens || link == nil else { throw WidgetContentError.malformed }
             kind = .button(
                 WidgetButton(
-                    id: id, label: label, spoken: spoken, icon: known, link: try link(),
+                    id: id, label: label, spoken: spoken, icon: known, opens: opens, link: link,
                     ink: try paint(), surface: try paint(), edge: try paint()
                 )
             )

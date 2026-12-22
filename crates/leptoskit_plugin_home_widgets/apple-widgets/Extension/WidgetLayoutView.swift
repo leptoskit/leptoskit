@@ -149,17 +149,16 @@ struct WidgetNodeView: View {
 
     @ViewBuilder
     private func buttonView(_ button: WidgetButton) -> some View {
-        if let link = button.link {
-            if opensLinks {
-                Link(destination: link) { buttonLabel(button) }
-            } else {
-                buttonLabel(button)
-            }
-        } else {
+        if !button.opens {
             Button(intent: WidgetPressIntent(kind: kind, button: button.id)) {
                 buttonLabel(button)
             }
             .buttonStyle(.plain)
+        } else if let link = button.link, opensLinks {
+            Link(destination: link) { buttonLabel(button) }
+        } else {
+            // A press goes through to the widget, which opens the app.
+            buttonLabel(button).accessibilityAddTraits(.isButton)
         }
     }
 
@@ -175,15 +174,23 @@ struct WidgetNodeView: View {
         .foregroundStyle(ink(button.ink, dim: false))
         .padding(.horizontal, 10)
         .frame(maxWidth: node.fill ? .infinity : nil, minHeight: Self.buttonHeight)
-        .background(surface(button.surface), in: Self.buttonShape)
+        .background(buttonSurface(button), in: Self.buttonShape)
         .overlay {
-            if let edge = button.edge, isFullColor {
-                Self.buttonShape.strokeBorder(edge.color(scheme))
+            if let edge = button.edge {
+                Self.buttonShape.strokeBorder(
+                    isFullColor ? AnyShapeStyle(edge.color(scheme)) : AnyShapeStyle(.tertiary)
+                )
             }
         }
         .contentShape(Self.buttonShape)
         .widgetAccentable()
         .accessibilityLabel(button.spoken.isEmpty ? button.label : button.spoken)
+    }
+
+    /// Tinted, a button with an edge keeps only that, so the ones without still
+    /// stand out.
+    private func buttonSurface(_ button: WidgetButton) -> AnyShapeStyle {
+        button.edge != nil && !isFullColor ? AnyShapeStyle(.clear) : surface(button.surface)
     }
 
     private static let buttonShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -221,6 +228,8 @@ private struct Fill: ViewModifier {
             maxHeight: child.fill && !row && !child.isButton ? .infinity : nil,
             alignment: child.alignment
         )
+        // Text takes the height it needs before a spacer takes any.
+        .layoutPriority(child.isSpacer ? -1 : 0)
     }
 }
 
@@ -228,6 +237,10 @@ extension WidgetNode {
     /// In a column, a button that fills takes the width and keeps its height.
     fileprivate var isButton: Bool {
         if case .button = kind { true } else { false }
+    }
+
+    fileprivate var isSpacer: Bool {
+        if case .spacer = kind { true } else { false }
     }
 
     /// Where the node's content sits when it is given more room than it needs.
