@@ -65,7 +65,9 @@ pub(super) fn generate(
 		extensions.push(safari_extension(root, config, &dir)?);
 	}
 
-	if let Some(widgets) = super::super::widgets::apple::ios_extension(config, registry, &dir)? {
+	if let Some(widgets) =
+		super::super::widgets::apple::ios_extension(root, config, registry, &dir)?
+	{
 		extensions.push(widgets);
 	}
 

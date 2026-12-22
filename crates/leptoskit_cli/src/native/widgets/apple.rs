@@ -19,6 +19,7 @@ use super::super::project::ios::EXTENSION_SETTINGS;
 use super::super::project::ios::marketing_version;
 use super::super::project::write;
 use super::super::registry::Registry;
+use crate::native::Target;
 
 /// The extension's name, which is also its executable's.
 pub const NAME: &str = "Widgets";
@@ -104,18 +105,20 @@ pub fn app_group(config: &LeptoskitConfig) -> Result<Option<&str>> {
 ///
 /// When the plugin is missing or a source can't be written.
 pub(in crate::native) fn ios_extension(
+	root: &Path,
 	config: &LeptoskitConfig,
 	registry: &Registry,
 	dir: &Path,
 ) -> Result<Option<AppExtension<'static>>> {
 	configured(config, false)
-		.then(|| extension(config, registry, &dir.join(NAME), false))
+		.then(|| extension(root, config, registry, &dir.join(NAME), false))
 		.transpose()
 }
 
 /// Writes the extension's sources, `Info.plist`, and entitlements in `dir`,
 /// which it owns.
 fn extension(
+	root: &Path,
 	config: &LeptoskitConfig,
 	registry: &Registry,
 	dir: &Path,
@@ -148,7 +151,10 @@ fn extension(
 		.collect();
 	sources.sort();
 	let info = dir.join("Info.plist");
-	write(&info, &info_plist(config, macos)?)?;
+	write(
+		&info,
+		&info_plist(config, &app_name(root, config, macos), macos)?,
+	)?;
 	let entitlements_path = dir.join(format!("{NAME}.entitlements"));
 	write(&entitlements_path, &entitlements(config, macos)?)?;
 
@@ -205,11 +211,33 @@ fn literal(value: &str) -> String {
 	format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// The extension's `Info.plist`.
-fn info_plist(config: &LeptoskitConfig, macos: bool) -> Result<String> {
+/// The name the app itself shows. The widget gallery lists the widgets under
+/// the extension's, so the two must agree, and an app that owns its
+/// `Info.plist` may be called something other than `app.name`.
+fn app_name(root: &Path, config: &LeptoskitConfig, macos: bool) -> String {
+	let target = if macos { Target::Macos } else { Target::Ios };
+	let owned = plist::Value::from_file(super::super::host_dir(root, target).join("Info.plist"));
+
+	owned
+		.ok()
+		.and_then(|plist| {
+			let keys = plist.as_dictionary()?;
+
+			["CFBundleDisplayName", "CFBundleName"]
+				.into_iter()
+				.filter_map(|key| keys.get(key)?.as_string())
+				// A build setting such as `$(PRODUCT_NAME)` is the app target's.
+				.find(|name| !name.is_empty() && !name.contains("$("))
+				.map(ToOwned::to_owned)
+		})
+		.unwrap_or_else(|| config.app.name.clone())
+}
+
+/// The extension's `Info.plist`, for an app that shows itself as `name`.
+fn info_plist(config: &LeptoskitConfig, name: &str, macos: bool) -> Result<String> {
 	let mut keys: Vec<(&str, plist::Value)> = vec![
 		("CFBundleDevelopmentRegion", "en".into()),
-		("CFBundleDisplayName", config.app.name.as_str().into()),
+		("CFBundleDisplayName", name.into()),
 		("CFBundleExecutable", NAME.into()),
 		("CFBundleIdentifier", bundle_id(config).into()),
 		("CFBundleInfoDictionaryVersion", "6.0".into()),
@@ -320,7 +348,7 @@ pub fn generate_macos(root: &Path, config: &LeptoskitConfig, registry: &Registry
 		return Ok(());
 	}
 
-	let extension = extension(config, registry, &dir, true)?;
+	let extension = extension(root, config, registry, &dir, true)?;
 	write(
 		&dir.join("Widgets.xcodeproj/project.pbxproj"),
 		&extension.standalone()?,

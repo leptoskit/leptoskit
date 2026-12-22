@@ -65,7 +65,7 @@ fn temporary() -> tempfile::TempDir {
 fn each_platform_offers_the_widgets_and_sizes_it_has() {
 	let config = config(WIDGETS);
 	let dir = temporary();
-	let ios = apple::ios_extension(&config, &registry(), dir.path())
+	let ios = apple::ios_extension(dir.path(), &config, &registry(), dir.path())
 		.unwrap()
 		.unwrap();
 	let swift =
@@ -133,7 +133,7 @@ fn each_platform_offers_the_widgets_and_sizes_it_has() {
 fn the_ios_app_and_its_widgets_share_an_app_group() {
 	let config = config(WIDGETS);
 	let dir = temporary();
-	apple::ios_extension(&config, &registry(), dir.path())
+	apple::ios_extension(dir.path(), &config, &registry(), dir.path())
 		.unwrap()
 		.unwrap();
 	let read = |name: &str| {
@@ -152,6 +152,9 @@ fn the_ios_app_and_its_widgets_share_an_app_group() {
 		plist::Value::Array(vec!["group.com.example.notes".into()])
 	);
 
+	// The gallery lists the widgets under this name.
+	assert_eq!(text("CFBundleDisplayName"), "notes");
+
 	let mut without = config;
 	without.native.ios.app_group = None;
 	let error = apple::app_group(&without).unwrap_err().to_string();
@@ -159,6 +162,42 @@ fn the_ios_app_and_its_widgets_share_an_app_group() {
 		error.contains("app-group = \"group.com.example.notes\""),
 		"{error}"
 	);
+}
+
+#[test]
+fn the_extension_goes_by_the_name_the_app_shows() {
+	let config = config(WIDGETS);
+	let root = temporary();
+	let host = root.path().join("platforms/macos");
+	std::fs::create_dir_all(&host).unwrap();
+	std::fs::write(host.join("Cargo.toml"), "").unwrap();
+	let shown = |keys: &[(&str, &str)]| {
+		plist::Value::from(plist::Dictionary::from_iter(keys.iter().copied()))
+			.to_file_xml(host.join("Info.plist"))
+			.unwrap();
+		apple::generate_macos(root.path(), &config, &registry()).unwrap();
+		let info = plist::Value::from_file(root.path().join(".leptoskit/macos/Widgets/Info.plist"))
+			.unwrap();
+		info.as_dictionary().unwrap()["CFBundleDisplayName"]
+			.as_string()
+			.unwrap()
+			.to_owned()
+	};
+	assert_eq!(
+		shown(&[
+			("CFBundleName", "Notes"),
+			("CFBundleDisplayName", "Field Notes")
+		]),
+		"Field Notes"
+	);
+	assert_eq!(
+		shown(&[
+			("CFBundleName", "Notes"),
+			("CFBundleDisplayName", "$(PRODUCT_NAME)")
+		]),
+		"Notes"
+	);
+	assert_eq!(shown(&[]), "notes");
 }
 
 #[test]

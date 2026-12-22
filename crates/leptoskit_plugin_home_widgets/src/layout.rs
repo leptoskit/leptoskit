@@ -283,6 +283,7 @@ enum NodeKind {
 		link: String,
 		ink: Option<Paint>,
 		surface: Option<Paint>,
+		edge: Option<Paint>,
 	},
 	Spacer,
 }
@@ -398,6 +399,7 @@ pub fn Button(id: impl Into<String>, label: impl Into<String>) -> ButtonNode {
 		link: String::new(),
 		ink: None,
 		surface: None,
+		edge: None,
 		fill: false,
 	}
 }
@@ -603,6 +605,7 @@ pub struct ButtonNode {
 	link: String,
 	ink: Option<Paint>,
 	surface: Option<Paint>,
+	edge: Option<Paint>,
 	fill: bool,
 }
 
@@ -638,7 +641,15 @@ impl ButtonNode {
 		self
 	}
 
-	/// Share the parent's remaining space equally with other filling children.
+	/// A thin line around the button. Give a surface that is close to the
+	/// widget's background one, or it is hard to see where the button is.
+	pub const fn edge(mut self, edge: Paint) -> Self {
+		self.edge = Some(edge);
+		self
+	}
+
+	/// Share a row's remaining width equally with other filling children, or
+	/// take a column's whole width. A button never grows taller.
 	pub const fn fill(mut self) -> Self {
 		self.fill = true;
 		self
@@ -657,6 +668,7 @@ impl From<ButtonNode> for Node {
 				link: button.link,
 				ink: button.ink,
 				surface: button.surface,
+				edge: button.edge,
 			},
 		}
 	}
@@ -1074,6 +1086,7 @@ fn encode_node(
 			link,
 			ink,
 			surface,
+			edge,
 		} => {
 			validate_id(id)?;
 			validate_text(label, MAX_TEXT_BYTES, false, true)?;
@@ -1087,6 +1100,7 @@ fn encode_node(
 			out.bytes(link.as_bytes())?;
 			encode_paint(out, *ink);
 			encode_paint(out, *surface);
+			encode_paint(out, *edge);
 		}
 		NodeKind::Spacer => {}
 	}
@@ -1179,6 +1193,7 @@ fn decode_node(input: &mut Decoder<'_>, depth: usize, nodes: &mut usize) -> Resu
 				link: input.string()?.to_owned(),
 				ink: decode_paint(input)?,
 				surface: decode_paint(input)?,
+				edge: decode_paint(input)?,
 			}
 		}
 		NodeKind::SPACER if fill => NodeKind::Spacer,
@@ -1212,6 +1227,7 @@ mod tests {
 					.spoken("Save the last 5 minutes")
 					.icon(Icon::Save)
 					.paint(INK, SURFACE)
+					.edge(INK)
 					.fill(),
 				Button("open", "Open").link("myapp://now"),
 			]);

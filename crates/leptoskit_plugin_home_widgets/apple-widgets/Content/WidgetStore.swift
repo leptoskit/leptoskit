@@ -13,6 +13,12 @@ public struct WidgetStore: Sendable {
         public let kind: String
         public let button: String
         public let at: Date
+
+        public init(kind: String, button: String, at: Date) {
+            self.kind = kind
+            self.button = button
+            self.at = at
+        }
     }
 
     static let maximumPresses = 32

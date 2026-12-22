@@ -7,6 +7,7 @@ import LeptosKitWidgetContent
 
 /// What each `[[native.widgets]]` entry becomes. The build generates one
 /// `Widget` for each, which calls this.
+@MainActor
 public func leptosKitWidget(
     kind: String,
     name: String,

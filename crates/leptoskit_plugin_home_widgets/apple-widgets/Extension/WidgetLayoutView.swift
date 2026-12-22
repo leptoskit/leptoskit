@@ -128,7 +128,7 @@ struct WidgetNodeView: View {
     private func stackView(_ stack: WidgetStack) -> some View {
         let children = ForEach(Array(stack.children.enumerated()), id: \.offset) { _, child in
             WidgetNodeView(node: child, kind: kind, opensLinks: opensLinks)
-                .modifier(Fill(row: stack.isRow, fill: child.fill, align: child.alignment))
+                .modifier(Fill(row: stack.isRow, child: child))
         }
 
         if stack.isRow {
@@ -175,11 +175,18 @@ struct WidgetNodeView: View {
         .foregroundStyle(ink(button.ink, dim: false))
         .padding(.horizontal, 10)
         .frame(maxWidth: node.fill ? .infinity : nil, minHeight: Self.buttonHeight)
-        .background(surface(button.surface), in: .rect(cornerRadius: 10, style: .continuous))
-        .contentShape(.rect(cornerRadius: 10, style: .continuous))
+        .background(surface(button.surface), in: Self.buttonShape)
+        .overlay {
+            if let edge = button.edge, isFullColor {
+                Self.buttonShape.strokeBorder(edge.color(scheme))
+            }
+        }
+        .contentShape(Self.buttonShape)
         .widgetAccentable()
         .accessibilityLabel(button.spoken.isEmpty ? button.label : button.spoken)
     }
+
+    private static let buttonShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
     #if os(macOS)
     private static let buttonHeight = 32.0
@@ -206,19 +213,23 @@ struct WidgetNodeView: View {
 /// Shares a stack's remaining space with a child that asks for it.
 private struct Fill: ViewModifier {
     let row: Bool
-    let fill: Bool
-    let align: Alignment
+    let child: WidgetNode
 
     func body(content: Content) -> some View {
         content.frame(
-            maxWidth: fill && row ? .infinity : nil,
-            maxHeight: fill && !row ? .infinity : nil,
-            alignment: align
+            maxWidth: child.fill && row ? .infinity : nil,
+            maxHeight: child.fill && !row && !child.isButton ? .infinity : nil,
+            alignment: child.alignment
         )
     }
 }
 
 extension WidgetNode {
+    /// In a column, a button that fills takes the width and keeps its height.
+    fileprivate var isButton: Bool {
+        if case .button = kind { true } else { false }
+    }
+
     /// Where the node's content sits when it is given more room than it needs.
     fileprivate var alignment: Alignment {
         guard case .stack(let stack) = kind else { return .leading }

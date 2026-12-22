@@ -179,6 +179,28 @@ class HomeWidgetsPluginTest {
                             .toInt(),
                 )
                 assertEquals(button.width to button.height, surface.width to surface.height)
+                // The first button asks for an edge, and the second does not.
+                val edges = drawn.descendants().filter { it.id == id(context, "edge") }
+                assertEquals(listOf(View.VISIBLE, View.GONE), edges.map { it.visibility }.toList())
+            }
+        }
+
+    @Test
+    fun aFillingButtonInAColumnOnlyGrowsWider() =
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val content = WidgetContent.decode(buffer(WIDGET))
+                val views = WidgetViews(context, ComponentName(context, "Status"), content)
+                val save = WidgetNode.Button(true, "save", "Save", "Save", null, "", null, null, null)
+                val open = WidgetNode.Button(false, "open", "Open", "Open", null, "", null, null, null)
+                val column = WidgetNode.Stack(false, false, 0, 0, listOf(save, open))
+                val drawn = inflate(context, views.root(column), width = 160, height = 160)
+                val (wide, narrow) =
+                    drawn.descendants().filter { it.id == id(context, "button") }.toList()
+
+                assertEquals(narrow.height, wide.height)
+                assertTrue(wide.width > narrow.width)
             }
         }
 
@@ -235,6 +257,11 @@ class HomeWidgetsPluginTest {
                 }
             }
         }
+
+    private fun id(
+        context: Context,
+        name: String,
+    ): Int = context.resources.getIdentifier("lk_widget_$name", "id", context.packageName)
 
     private fun inflate(
         context: Context,
@@ -297,12 +324,12 @@ class HomeWidgetsPluginTest {
                     "0000331219fffff1f4ff02000000010000000d0000005265636f7264696e6720e29c930100000000" +
                     "00000001000000000000000600000001000000050000000100000006000000736176652e35050000" +
                     "0035206d696e170000005361766520746865206c6173742035206d696e7574657305000000000000" +
-                    "0001000000331219fffff1f4ff01000000ffe8ecff5c2128ff0500000000000000040000006f7065" +
-                    "6e040000004f70656e00000000000000000b0000006d796170703a2f2f6e6f770000000000000000" +
-                    "02000000000000000d00000041206c6f6e676572206c696e650000000001000000331219fffff1f4" +
-                    "ff03000000010000000400000000000000a401000001000000331219fffff1f4ff00d2496b000000" +
-                    "0001000000000000000200000000000000120000004e6f742075706461746564206c6174656c7900" +
-                    "000000000000000100000000000000"
+                    "0001000000331219fffff1f4ff01000000ffe8ecff5c2128ff01000000331219fffff1f4ff050000" +
+                    "0000000000040000006f70656e040000004f70656e00000000000000000b0000006d796170703a2f" +
+                    "2f6e6f7700000000000000000000000002000000000000000d00000041206c6f6e676572206c696e" +
+                    "650000000001000000331219fffff1f4ff03000000010000000400000000000000a4010000010000" +
+                    "00331219fffff1f4ff00d2496b0000000001000000000000000200000000000000120000004e6f74" +
+                    "2075706461746564206c6174656c7900000000000000000100000000000000"
             ).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
         fun empty(): ByteBuffer = ByteBuffer.allocate(0)

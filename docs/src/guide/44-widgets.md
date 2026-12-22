@@ -73,6 +73,8 @@ async fn show(distance: &str) -> Result<(), leptoskit_bridge::Error> {
 
 A layout is made of `Column`, `Row`, `Text`, `Symbol`, `Progress`, `Button`, and `Spacer`. The system's own views draw it, with the system's font and the person's text size. Give each size its own layout. `medium`, `large`, and `extra-large` fall back to the next smaller one you gave; a Lock Screen size needs its own.
 
+`fill` shares out the room that is left. In a row, everything that fills gets an equal width. In a column, a filling text grows taller, and a filling button takes the whole width. Give a button colours with `paint`. When its surface is close to the widget's background, add a line around it with `edge`, so people can see where to press.
+
 - **Colours** come in pairs: `Paint::new(0x1C1C1E, 0xFFFFFF)` is the colour on a light surface, then on a dark one. Text without a paint uses the system's colour.
 - **Changes you already know about**, such as an event that ends at six, go in the same widget with `change(epoch_seconds, layouts)`. The system switches to them with your app closed, sometimes a few minutes late.
 - **Private text** marked with `.private()` is hidden while an iPhone or iPad is locked. Android shows it.

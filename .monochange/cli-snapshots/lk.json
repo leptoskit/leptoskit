@@ -8051,6 +8051,25 @@
                 "repeatable": true,
                 "variadic": false
               }
+            },
+            {
+              "names": [
+                "--without-widgets"
+              ],
+              "canonical_name": "--without-widgets",
+              "hidden": false,
+              "global": false,
+              "summary": "Leave the widgets under `[[native.widgets]]` out of this build, as the Mac App Store and manual iOS signing need",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
             }
           ],
           "positionals": [
@@ -17194,6 +17213,25 @@
             "required": false,
             "repeatable": true,
             "variadic": false
+          }
+        },
+        {
+          "names": [
+            "--without-widgets"
+          ],
+          "canonical_name": "--without-widgets",
+          "hidden": false,
+          "global": false,
+          "summary": "Leave the widgets under `[[native.widgets]]` out of this build, as the Mac App Store and manual iOS signing need",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
           }
         }
       ]

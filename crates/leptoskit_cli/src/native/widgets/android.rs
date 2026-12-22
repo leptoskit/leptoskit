@@ -29,7 +29,9 @@ const CELLS: [(WidgetSize, (u32, u32)); 3] = [
 	(WidgetSize::Medium, (4, 2)),
 	(WidgetSize::Large, (4, 4)),
 ];
-const FILLABLE: [&str; 4] = ["ww", "fw", "mf", "mm"];
+const TEXTS: [&str; 4] = ["ww", "fw", "mf", "mm"];
+/// A button takes a column's width, and never its height.
+const BUTTONS: [&str; 4] = ["ww", "fw", "mw", "mm"];
 const STACKS: [&str; 8] = ["ww", "wm", "mw", "mm", "fw", "fm", "wf", "mf"];
 
 /// `layout::Icon`'s names and drawings, on a 24 by 24 grid.
@@ -172,6 +174,14 @@ pub fn resources(config: &LeptoskitConfig) -> Result<Vec<(String, String)>> {
 		(
 			"drawable/lk_widget_surface.xml".to_owned(),
 			shape("#FFFFFFFF", "12dp"),
+		),
+		(
+			"drawable/lk_widget_edge.xml".to_owned(),
+			format!(
+				"<shape {ANDROID}>\n    <solid android:color=\"#00000000\"/>\n    <stroke \
+				 android:width=\"1dp\" android:color=\"#FFFFFFFF\"/>\n    <corners \
+				 android:radius=\"12dp\"/>\n</shape>\n"
+			),
 		),
 		(
 			"drawable/lk_widget_pressed.xml".to_owned(),
@@ -374,7 +384,7 @@ fn layouts() -> Vec<(String, String)> {
 		}
 	}
 
-	for size in FILLABLE {
+	for size in TEXTS {
 		add(
 			&format!("text_{size}"),
 			format!(
@@ -383,8 +393,18 @@ fn layouts() -> Vec<(String, String)> {
 				dimensions(size)
 			),
 		);
-		// The surface takes the content's bounds: a frame would measure it as
-		// nothing, because a shape has no size of its own.
+	}
+
+	for size in BUTTONS {
+		// The surface and its edge take the content's bounds: a frame would
+		// measure them as nothing, because a shape has no size of its own.
+		let behind = "android:layout_width=\"wrap_content\" \
+		              android:layout_height=\"wrap_content\" \
+		              android:layout_alignStart=\"@+id/lk_widget_label_row\" \
+		              android:layout_alignTop=\"@+id/lk_widget_label_row\" \
+		              android:layout_alignEnd=\"@+id/lk_widget_label_row\" \
+		              android:layout_alignBottom=\"@+id/lk_widget_label_row\" \
+		              android:scaleType=\"fitXY\" android:importantForAccessibility=\"no\"";
 		let across = if size.starts_with('w') {
 			"wrap_content"
 		} else {
@@ -400,14 +420,11 @@ fn layouts() -> Vec<(String, String)> {
 			format!(
 				"<RelativeLayout {ANDROID} android:id=\"@+id/lk_widget_button\" {} \
 				 android:foreground=\"@drawable/lk_widget_pressed\">\n    <ImageView \
-				 android:id=\"@+id/lk_widget_surface\" android:layout_width=\"wrap_content\" \
-				 android:layout_height=\"wrap_content\" \
-				 android:layout_alignStart=\"@+id/lk_widget_label_row\" \
-				 android:layout_alignTop=\"@+id/lk_widget_label_row\" \
-				 android:layout_alignEnd=\"@+id/lk_widget_label_row\" \
-				 android:layout_alignBottom=\"@+id/lk_widget_label_row\" \
-				 android:scaleType=\"fitXY\" android:src=\"@drawable/lk_widget_surface\" \
-				 android:importantForAccessibility=\"no\"/>\n    <LinearLayout \
+				 android:id=\"@+id/lk_widget_surface\" {behind} \
+				 android:src=\"@drawable/lk_widget_surface\"/>\n    <ImageView \
+				 android:id=\"@+id/lk_widget_edge\" {behind} \
+				 android:src=\"@drawable/lk_widget_edge\" android:visibility=\"gone\"/>\n    \
+				 <LinearLayout \
 				 android:id=\"@id/lk_widget_label_row\" android:layout_width=\"{across}\" \
 				 android:layout_height=\"{down}\" android:minHeight=\"48dp\" \
 				 android:orientation=\"horizontal\" android:gravity=\"center\" \

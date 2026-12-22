@@ -120,6 +120,7 @@ public struct WidgetButton: Equatable, Sendable {
     public let link: URL?
     public let ink: WidgetPaint?
     public let surface: WidgetPaint?
+    public let edge: WidgetPaint?
 }
 
 public struct WidgetText: Equatable, Sendable {
@@ -321,7 +322,7 @@ private struct WidgetReader {
             kind = .button(
                 WidgetButton(
                     id: id, label: label, spoken: spoken, icon: known, link: try link(),
-                    ink: try paint(), surface: try paint()
+                    ink: try paint(), surface: try paint(), edge: try paint()
                 )
             )
         case 6 where fill:

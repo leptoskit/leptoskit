@@ -91,8 +91,11 @@ internal sealed interface WidgetNode {
         val align: Int,
         val children: List<WidgetNode>,
     ) : WidgetNode {
-        override val stretchesWidth = children.any { (row && it.fill) || it.stretchesWidth }
-        override val stretchesHeight = children.any { (!row && it.fill) || it.stretchesHeight }
+        // A button that fills takes a column's width, and never its height.
+        override val stretchesWidth =
+            children.any { (it.fill && (row || it is Button)) || it.stretchesWidth }
+        override val stretchesHeight =
+            children.any { (it.fill && !row && it !is Button) || it.stretchesHeight }
     }
 
     class Text(
@@ -127,6 +130,7 @@ internal sealed interface WidgetNode {
         val link: String,
         val ink: WidgetPaint?,
         val surface: WidgetPaint?,
+        val edge: WidgetPaint?,
     ) : WidgetNode
 
     data object Spacer : WidgetNode {
@@ -259,6 +263,7 @@ private fun Reader.node(
                 link = link(),
                 ink = paint(),
                 surface = paint(),
+                edge = paint(),
             )
         }
 

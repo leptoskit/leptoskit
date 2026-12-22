@@ -17,6 +17,7 @@ import android.text.style.TypefaceSpan
 import android.util.SizeF
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.widget.RemoteViews
 
 /**
@@ -113,6 +114,9 @@ internal class WidgetViews(
             // Matching the width inside a row would push out what comes after.
             row -> (if (child.fill || child.stretchesWidth) "f" else "w") + height
 
+            // In a column a button takes the width, and keeps its height.
+            child.fill && child is WidgetNode.Button -> "mw"
+
             child.fill -> "mf"
 
             child.stretchesHeight -> width + "f"
@@ -183,6 +187,10 @@ internal class WidgetViews(
         views.color(id("label"), "setTextColor", ink)
         button.icon?.let { views.icon("icon", it, WidgetTextStyle.HEADLINE, ink) }
         views.tint("surface", button.surface ?: SURFACE)
+        button.edge?.let {
+            views.setViewVisibility(id("edge"), View.VISIBLE)
+            views.tint("edge", it)
+        }
         views.setContentDescription(id("button"), button.spoken.ifEmpty { button.label })
         views.setOnClickPendingIntent(
             id("button"),
