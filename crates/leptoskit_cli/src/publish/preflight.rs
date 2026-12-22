@@ -168,6 +168,10 @@ impl Report {
 			return;
 		}
 
+		if let Err(error) = super::check_codepush_stores(config, &self.stores) {
+			self.errors.push(error.to_string());
+		}
+
 		self.check_build(root);
 		let store = Store::load(root).unwrap_or_else(|error| {
 			self.errors.push(error.to_string());

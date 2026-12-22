@@ -245,6 +245,7 @@ pub struct CodePushClient<T: Transport> {
 	max_container_bytes: u64,
 	/// The source approvals releases must carry, when the host requires them.
 	provenance: Option<ProvenancePolicy>,
+	native_track: Option<crate::installed::NativeTrack>,
 }
 
 impl<T: Transport> CodePushClient<T> {
@@ -280,7 +281,14 @@ impl<T: Transport> CodePushClient<T> {
 			trusted_keys,
 			max_container_bytes: crate::manifest::MAX_CONTAINER_BYTES,
 			provenance: None,
+			native_track: None,
 		}
+	}
+
+	/// The installed host has already verified the channel against this pin.
+	pub(crate) fn with_native_track(mut self, track: crate::installed::NativeTrack) -> Self {
+		self.native_track = Some(track);
+		self
 	}
 
 	/// Requires every release to carry source approvals that satisfy
@@ -329,7 +337,7 @@ impl<T: Transport> CodePushClient<T> {
 			return Ok(UpdatePlan::UpToDate);
 		};
 
-		if index.rollout.is_some() {
+		if self.native_track.is_some() || index.rollout.is_some() {
 			return Err(CodePushError::Activation(
 				"this channel requires a rollout-aware host".into(),
 			));
@@ -367,8 +375,17 @@ impl<T: Transport> CodePushClient<T> {
 
 		if let Some(policy) = index.verify(track)? {
 			policy.check_expiry(now)?;
+		} else if self.native_track.is_some() {
+			return Err(CodePushError::Activation(
+				"native tracks require a signed rollout".into(),
+			));
 		}
 
+		index.release.manifest.verify_target(
+			&self.app,
+			&self.channel,
+			self.native_track.as_ref(),
+		)?;
 		Ok(Some((self.offer(index.release), index.rollout)))
 	}
 
@@ -443,14 +460,7 @@ impl<T: Transport> CodePushClient<T> {
 	) -> Result<(), CodePushError> {
 		self.trusted_keys.verify(manifest, signature)?;
 
-		if manifest.app != self.app || manifest.channel != self.channel {
-			return Err(CodePushError::WrongTarget {
-				tracked: format!("{}/{}", self.app, self.channel),
-				offered: format!("{}/{}", manifest.app, manifest.channel),
-			});
-		}
-
-		Ok(())
+		manifest.verify_target(&self.app, &self.channel, self.native_track.as_ref())
 	}
 
 	/// Whether a release is newer than the running one, comparing version and
@@ -702,13 +712,14 @@ impl ReleaseStore {
 			return Ok(UpdatePlan::UpToDate);
 		};
 
-		if index.format_version != INDEX_FORMAT_VERSION {
+		if index.format_version != INDEX_FORMAT_VERSION
+			|| crate::installed::NativeTrack::is_channel(channel)
+		{
 			return Err(CodePushError::Activation(
 				"this channel requires a rollout-aware host".into(),
 			)
 			.into());
 		}
-
 		let latest = index.manifest;
 		let newer = latest.version > *current
 			|| (latest.version == *current && latest.build > current_build);

@@ -70,9 +70,12 @@ fn parse_minimum(value: &str) -> Result<ReleaseVersion, String> {
 impl RolloutArgs {
 	pub(super) fn run(self) -> Result<()> {
 		let (config, root) = LeptoskitConfig::load()?;
-		let channel = super::selected_channel(&root, &config, &self.channel, self.platform)?;
+		let (channel, baseline) =
+			super::release_target(&root, &config, &self.channel, self.platform)?;
 		let signer = super::load_signing_key(self.signing_key.as_deref())?;
-		let keys = if config.codepush.public_keys.is_empty() {
+		let keys = if let Some(host) = &baseline {
+			TrustedKeys::from_hex(&host.public_keys)?
+		} else if config.codepush.public_keys.is_empty() {
 			TrustedKeys::new([signer.public_key()])?
 		} else {
 			TrustedKeys::from_hex(&config.codepush.public_keys)?
@@ -101,6 +104,12 @@ impl RolloutArgs {
 			requirement,
 		};
 		let store = ReleaseStore::open(root.join(self.store))?;
+
+		if let Some(host) = baseline
+			&& let Some(latest) = store.latest(track.app, track.channel)?
+		{
+			host.verify_target(&latest.manifest)?;
+		}
 		let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
 		let manifest = store.set_rollout(track, &signer, policy, now)?;
 		println!(

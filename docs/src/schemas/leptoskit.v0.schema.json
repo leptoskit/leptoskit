@@ -1821,6 +1821,17 @@
 					"type": "boolean",
 					"default": false
 				},
+				"native_track": {
+					"description": "Isolate native updates by distribution, native build and host runtime.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/NativeTrackConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"provenance": {
 					"description": "Independent source approvals every code push release must carry\nbefore the native app installs it. Without this table, the publisher\nsignature is enough.",
 					"anyOf": [
@@ -4779,6 +4790,27 @@
 					"type": "string",
 					"const": "linux"
 				}
+			]
+		},
+		"NativeTrackConfig": {
+			"description": "Opt in to one update channel per eligible native build.",
+			"type": "object",
+			"properties": {
+				"baseline": {
+					"description": "Path from the project root to the shipped host's archived\n`codepush.json`. Required for native code push commands only.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"distribution": {
+					"description": "`internal` for iOS or Android, or `direct` for Android only.",
+					"type": "string"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"distribution"
 			]
 		},
 		"OpenAiMcpConfig": {

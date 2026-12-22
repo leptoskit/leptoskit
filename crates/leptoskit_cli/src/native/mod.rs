@@ -11,6 +11,7 @@ use clap::Subcommand;
 use clap::ValueEnum;
 use leptoskit_codepush::capability::HostCapabilityDescriptor;
 use leptoskit_codepush::capability::RUNTIME_CONTRACT_VERSION;
+use leptoskit_codepush::installed::NativeTrack;
 use leptoskit_config::LeptoskitConfig;
 use leptoskit_config::Optimize;
 use leptoskit_config::Platform;
@@ -400,8 +401,18 @@ pub fn run(command: NativeCommand) -> Result<()> {
 		} => (target, release, true, options),
 	};
 
+	run_native(target, release, build, &options)
+}
+
+fn run_native(
+	target: Target,
+	release: bool,
+	build: bool,
+	options: &signing::ReleaseOptions,
+) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
 	config.ensure_application_root()?;
+	check_track_build(&config, target, release, options)?;
 
 	if matches!(target, Target::Wearos | Target::Watchos)
 		&& !host_dir(&root, target).join("Cargo.toml").is_file()
@@ -457,7 +468,7 @@ pub fn run(command: NativeCommand) -> Result<()> {
 	// A store release's signing material is read before anything compiles,
 	// so a missing variable fails in seconds, not after the build.
 	let signing = if build && release {
-		signing::resolve(&root, &config, target, &options, &signing::process_env)?
+		signing::resolve(&root, &config, target, options, &signing::process_env)?
 	} else {
 		None
 	};
@@ -526,7 +537,15 @@ pub fn run(command: NativeCommand) -> Result<()> {
 			.join("libleptoskit_app.a"),
 		&generated.join("lib").join("libleptoskit_bridge_ffi.a"),
 	)?;
-	write_assets(&root, &config, target, &bundle_dir, release, &contract)?;
+	write_assets(
+		&root,
+		&config,
+		target,
+		&bundle_dir,
+		release,
+		&contract,
+		options.build_number,
+	)?;
 	sync_folder(
 		&root.join(&config.build.inputs.assets),
 		&assets_destination(&root, target),
@@ -534,7 +553,7 @@ pub fn run(command: NativeCommand) -> Result<()> {
 
 	if build {
 		match &signing {
-			Some(signing) => build_signed(&root, &config, target, signing, &options)?,
+			Some(signing) => build_signed(&root, &config, target, signing, options)?,
 			None => {
 				build_application(
 					&root,
@@ -902,7 +921,7 @@ fn build_desktop_runner(
 		)?;
 		write_capabilities(&generated.join("capabilities.json"), &contract)?;
 		package_bridge_machine_code(root, registry, target, release, &bundle_dir)?;
-		write_assets(root, config, target, &bundle_dir, release, &contract)?;
+		write_assets(root, config, target, &bundle_dir, release, &contract, None)?;
 	}
 
 	// The terminal shows no pictures, so it ships none.
@@ -1495,6 +1514,57 @@ fn assets_destination(root: &Path, target: Target) -> PathBuf {
 	}
 }
 
+/// Debug projects stamp 1 by default. Release builds must pass the same
+/// positive counter to the native toolchain and the embedded pin.
+fn track_build_number(release: bool, number: Option<u64>) -> Result<u64> {
+	match (release, number) {
+		(false, None) => Ok(1),
+
+		(_, Some(n)) if n > 0 => Ok(n),
+		_ => anyhow::bail!(
+			"strict code push releases require native build --release with a positive --build-number"
+		),
+	}
+}
+
+/// Reject unsupported packaging before looking up signing credentials.
+fn check_track_build(
+	config: &LeptoskitConfig,
+	target: Target,
+	release: bool,
+	options: &signing::ReleaseOptions,
+) -> Result<()> {
+	let Some(settings) = &config.codepush.native_track else {
+		return Ok(());
+	};
+
+	if !target.is_android()
+		&& !matches!(target, Target::Ios | Target::IosSimulator | Target::Watchos)
+	{
+		return Ok(());
+	}
+	anyhow::ensure!(
+		leptoskit_codepush::native_distribution_allowed(
+			&target.platform().to_string(),
+			&settings.distribution
+		),
+		"unsupported strict code push distribution for {}",
+		target.platform()
+	);
+	track_build_number(release, options.build_number)?;
+	anyhow::ensure!(
+		!(release
+			&& target == Target::Ios
+			&& !options.unsigned
+			&& options
+				.export_method
+				.unwrap_or(config.native.ios.export_method)
+				== leptoskit_config::ExportMethod::AppStoreConnect),
+		"strict code push cannot use App Store Connect export"
+	);
+	Ok(())
+}
+
 /// Writes what the target's shell bundles from the built guest. Desktop gets
 /// the raw Wasm. Mobile gets the guest inside its store container, which the
 /// update store verifies, and the update configuration, but never the Wasm a
@@ -1507,6 +1577,7 @@ fn write_assets(
 	bundle_dir: &Path,
 	release: bool,
 	contract: &HostCapabilityDescriptor,
+	build_number: Option<u64>,
 ) -> Result<()> {
 	let generated = generated_dir(root, target);
 	// A missing face fails every build. The Apple and Android hosts register
@@ -1538,22 +1609,44 @@ fn write_assets(
 
 	let assets = generated.join("mobile");
 	std::fs::create_dir_all(&assets)?;
-	let channel = config::channel(root, &config.codepush.channel, target.platform());
+	let runtime = host_runtime_descriptor(root, config, target, contract);
+	let mut version = config.app.version.clone();
+	let mut update_config = serde_json::json!({
+		"enabled": config.codepush.enabled, "app": config.app.name,
+		"server": config.codepush.server,
+		"public_keys": config.codepush.public_keys,
+		"runtime": runtime,
+		"allow_http": config.codepush.allow_http && !release,
+	});
+	let channel = if let Some(settings) = &config.codepush.native_track {
+		// Apple stamps only the numeric marketing version.
+		if target.platform() == Platform::Ios {
+			version = semver::Version::new(version.major, version.minor, version.patch);
+		}
+
+		let track = NativeTrack {
+			package_id: config.native.package_id.clone(),
+			distribution: settings.distribution.clone(),
+			logical_channel: config.codepush.channel.clone(),
+			native_version: version.clone(),
+			native_build: track_build_number(release, build_number)?,
+		};
+		let channel = track.channel(&config.app.name, &serde_json::from_value(runtime)?)?;
+		update_config["track"] = serde_json::to_value(track)?;
+		channel
+	} else {
+		config::channel(root, &config.codepush.channel, target.platform())
+	};
+
+	update_config["channel"] = serde_json::json!(channel);
 	leptoskit_codepush::manifest::bundle_directory_as(
 		bundle_dir,
 		&assets.join("app.lkb"),
 		&config.app.name,
 		&channel,
-		config.app.version.clone(),
+		version,
 		0,
 	)?;
-	let mut update_config = serde_json::json!({
-		"enabled": config.codepush.enabled, "app": config.app.name,
-		"channel": channel, "server": config.codepush.server,
-		"public_keys": config.codepush.public_keys,
-		"runtime": host_runtime_descriptor(root, config, target, contract),
-		"allow_http": config.codepush.allow_http && !release,
-	});
 	// The host's own trust policy: shipped with the store build, never with a
 	// download.
 	if let Some(provenance) = &config.codepush.provenance {
@@ -2041,6 +2134,136 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn codepush_release_requires_an_explicit_counter_and_internal_ios_export() {
+		let mut config = LeptoskitConfig::default();
+		let mut options = signing::ReleaseOptions::default();
+		assert!(check_track_build(&config, Target::Ios, true, &options).is_ok());
+		config.codepush.native_track = Some(leptoskit_config::NativeTrackConfig {
+			distribution: "internal".into(),
+			baseline: None,
+		});
+		assert_eq!(track_build_number(false, None).unwrap(), 1);
+		for number in [None, Some(0)] {
+			options.build_number = number;
+			for target in [Target::Ios, Target::Android] {
+				assert!(
+					check_track_build(&config, target, true, &options)
+						.unwrap_err()
+						.to_string()
+						.contains("--build-number")
+				);
+			}
+		}
+		options.build_number = Some(47);
+		assert!(
+			check_track_build(&config, Target::Ios, true, &options)
+				.unwrap_err()
+				.to_string()
+				.contains("App Store Connect")
+		);
+		options.export_method = Some(leptoskit_config::ExportMethod::AdHoc);
+		assert!(check_track_build(&config, Target::Ios, true, &options).is_ok());
+		for (target, distribution) in [
+			(Target::Ios, "app-store"),
+			(Target::Android, "play"),
+			(Target::Android, "other"),
+		] {
+			config.codepush.native_track.as_mut().unwrap().distribution = distribution.into();
+			assert!(check_track_build(&config, target, true, &options).is_err());
+		}
+	}
+
+	#[test]
+	fn codepush_packs_a_separate_guest_for_the_archived_internal_build() {
+		use crate::codepush::tests::run_in_project;
+		use leptoskit_codepush::installed::InstalledBundles;
+		use leptoskit_codepush::installed::UpdateConfiguration;
+		use leptoskit_codepush::installed::UpdateStatus;
+
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		let publisher = leptoskit_codepush::ReleaseSigningKey::from_seed(&[33; 32]);
+		let mut config = LeptoskitConfig::from_toml(
+			&format!(
+				r#"
+			[app]
+			name = "Notes"
+			version = "1.0.0"
+			default_platform = "ios"
+			platforms = ["ios", "android"]
+			[native]
+			package_id = "org.example.notes"
+			[codepush]
+			enabled = true
+			server = "https://updates.example"
+			public_keys = ["{}"]
+			[codepush.native_track]
+			distribution = "internal"
+			baseline = "shipped.json"
+		"#,
+				publisher.public_key().to_hex()
+			),
+			root,
+		)
+		.unwrap();
+		let bundle = root.join("bundle");
+		std::fs::create_dir(&bundle).unwrap();
+		std::fs::write(bundle.join("app.wasm"), b"\0asm\x01\0\0\0").unwrap();
+		std::fs::write(
+			bundle.join("runtime.json"),
+			serde_json::to_vec(&guest_runtime_descriptor(root, &config, Target::Ios)).unwrap(),
+		)
+		.unwrap();
+		let contract = registry::descriptor(&config, Target::Ios, &[], &[]);
+		write_assets(
+			root,
+			&config,
+			Target::Ios,
+			&bundle,
+			true,
+			&contract,
+			Some(47),
+		)
+		.unwrap();
+		let mobile = generated_dir(root, Target::Ios).join("mobile");
+		let embedded = std::fs::read(mobile.join("app.lkb")).unwrap();
+		let archived = std::fs::read(mobile.join("codepush.json")).unwrap();
+		let mut host: UpdateConfiguration = serde_json::from_slice(&archived).unwrap();
+		let track = host.track.as_ref().unwrap();
+		assert_eq!(track.native_build, 47);
+		assert_eq!(track.native_version, semver::Version::new(1, 0, 0));
+		assert_eq!(track.package_id, "org.example.notes");
+		assert_eq!(
+			leptoskit_codepush::read_container(&embedded)
+				.unwrap()
+				.manifest
+				.build,
+			0
+		);
+		std::fs::write(root.join("shipped.json"), archived).unwrap();
+		std::fs::write(root.join("publisher.key"), publisher.to_hex()).unwrap();
+		std::fs::write(bundle.join("app.wasm"), b"\0asm\x01\0\0\0\0\x03\x01v2").unwrap();
+		for (major, scenario) in [(2, "release-wrong-major"), (1, "release-strict")] {
+			config.app.version = semver::Version::new(major, 2, 0);
+			std::fs::write(
+				root.join("leptoskit.toml"),
+				config.to_toml_string().unwrap(),
+			)
+			.unwrap();
+			run_in_project(scenario, root);
+		}
+		host.server = root.join("store").display().to_string();
+		let mut installed =
+			InstalledBundles::open(&root.join("installed"), &embedded, host).unwrap();
+		let staged = installed
+			.sync_with(&mut leptoskit_codepush::FileTransport)
+			.unwrap();
+		assert_eq!(staged.status, UpdateStatus::Staged);
+		assert_eq!(staged.version, semver::Version::new(1, 2, 0));
+		assert_eq!(staged.build, 1);
+	}
+
+	#[test]
 	fn generated_contract_reports_unresolved_grants_without_claiming_support() {
 		use leptoskit_codepush::capability::ContractCompatibility;
 		use leptoskit_codepush::installed::RuntimeContract;
@@ -2144,7 +2367,7 @@ mod tests {
 				serde_json::to_vec(&guest_runtime_descriptor(&root, &config, target)).unwrap(),
 			)
 			.unwrap();
-			write_assets(&root, &config, target, &bundle, false, contract).unwrap();
+			write_assets(&root, &config, target, &bundle, false, contract, None).unwrap();
 			let mobile = generated_dir(&root, target).join("mobile");
 			let container = std::fs::read(mobile.join("app.lkb")).unwrap();
 			let manifest = leptoskit_codepush::read_container(&container)
@@ -2756,6 +2979,7 @@ mod tests {
 			&bundle,
 			true,
 			&android_contract,
+			None,
 		)
 		.unwrap();
 		let mobile = root.join(".leptoskit/mobile");
@@ -2771,6 +2995,7 @@ mod tests {
 		assert_eq!(updates["app"], "demo");
 
 		assert!(updates.get("provenance").is_none(), "no policy, no table");
+		assert!(updates.get("track").is_none());
 
 		assert_eq!(updates["channel"], "production");
 		assert_eq!(
@@ -2786,6 +3011,7 @@ mod tests {
 			&bundle,
 			false,
 			&macos_contract,
+			None,
 		)
 		.unwrap();
 		assert_eq!(
@@ -2807,6 +3033,7 @@ mod tests {
 			&bundle,
 			true,
 			&android_contract,
+			None,
 		)
 		.unwrap();
 		let updates: leptoskit_codepush::installed::UpdateConfiguration =

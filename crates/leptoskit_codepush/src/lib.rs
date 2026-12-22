@@ -77,6 +77,7 @@ pub use delta::Delta;
 pub use delta::DeltaOp;
 pub use delta::apply_delta;
 pub use delta::create_delta;
+pub use installed::native_distribution_allowed;
 pub use layout::ChannelIndex;
 pub use layout::ObjectKey;
 pub use layout::ObjectKind;

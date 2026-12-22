@@ -220,6 +220,7 @@ fn configuration(server: &str, publisher: &ReleaseSigningKey) -> UpdateConfigura
 		app: APP.to_owned(),
 		channel: CHANNEL.to_owned(),
 		server: server.to_owned(),
+		track: None,
 		public_keys: vec![publisher.public_key().to_hex()],
 		runtime: contract(),
 		allow_http: false,

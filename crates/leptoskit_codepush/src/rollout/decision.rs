@@ -163,6 +163,15 @@ impl RolloutState {
 		self.snooze_until = until;
 	}
 
+	/// Persist protected work even before an offer arrives or during expiry.
+	pub(crate) fn observe_work(&mut self, work: Work) {
+		match work {
+			Work::Unsaved | Work::InFlight => self.needs_checkpoint = true,
+			Work::SavedOrRecovered => self.needs_checkpoint = false,
+			Work::Running | Work::SafePoint => {}
+		}
+	}
+
 	/// Reverify both signatures, track, hash and expiry on every decision,
 	/// including after a restart. On error keep running the confirmed bundle
 	/// and retry fetching a valid control. Never fall back to ungoverned activation.
@@ -176,13 +185,7 @@ impl RolloutState {
 			.control()
 			.ok_or_else(|| invalid("missing control"))?
 			.verify(track, offer, host.now)?;
-
-		match host.work {
-			Work::Unsaved | Work::InFlight => self.needs_checkpoint = true,
-			Work::SavedOrRecovered => self.needs_checkpoint = false,
-			Work::Running | Work::SafePoint => {}
-		}
-
+		self.observe_work(host.work);
 		let policy = &statement.rollout;
 		let admitted = policy.status == Status::Running
 			&& track.bucket(host.installation) < policy.basis_points;
