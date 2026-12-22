@@ -50,6 +50,11 @@ async fn a_deployment_goes_live() {
 }
 
 #[tokio::test]
+async fn a_failed_release_puts_the_live_one_back() {
+	shipping::a_failed_release_puts_the_live_one_back(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn the_cluster_reports_what_it_runs() {
 	shipping::the_cluster_reports_what_it_runs(&support::app().await).await;
 }

@@ -1573,8 +1573,16 @@ async fn queue_automatic_resume(
 		}
 	}
 
-	if !deployments::queue_resume_release(tx, organization, project, environment, placement, live)
-		.await?
+	if !deployments::queue_resume_release(
+		tx,
+		organization,
+		project,
+		environment,
+		placement,
+		live,
+		deployments::RESUMING,
+	)
+	.await?
 	{
 		return Ok(false);
 	}

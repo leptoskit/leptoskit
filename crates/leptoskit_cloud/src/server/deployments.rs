@@ -3030,11 +3030,15 @@ async fn database_steps(
 	Ok((database, notifications))
 }
 
-/// Queues a `Release` job that re-applies `live`'s saved [`ReleaseSpec`] so a
-/// suspended environment wakes back up with its database, notifications,
-/// routes, and leased secrets intact. Returns `false` if `live` has no saved
-/// spec to replay, or a secret the spec names is no longer kept, so the
-/// caller leaves the suspension recorded rather than waking nothing.
+/// Why [`queue_resume_release`] replays a suspended environment's release.
+pub(crate) const RESUMING: &str = "resuming a suspended environment";
+
+/// Queues a `Release` job that re-applies `live`'s saved [`ReleaseSpec`], for
+/// `reason`: a suspended environment wakes back up, or one a failed release
+/// left changed is put back, with its database, notifications, routes, and
+/// leased secrets intact. Returns `false` if `live` has no saved spec to
+/// replay, or a secret the spec names is no longer kept, so the caller
+/// leaves a suspension recorded rather than waking nothing.
 ///
 /// # Errors
 ///
@@ -3046,6 +3050,7 @@ pub(crate) async fn queue_resume_release(
 	environment: &Environment,
 	placement: &Placement,
 	live: &Deployment,
+	reason: &str,
 ) -> rpc::Result<bool> {
 	let Some(mut spec) = live.spec.0.clone() else {
 		return Ok(false);
@@ -3102,7 +3107,7 @@ pub(crate) async fn queue_resume_release(
 				},
 				spec: RuntimeValue(spec),
 				migration: MigrationStep::None {
-					reason: "resuming a suspended environment changes no schema".to_owned(),
+					reason: format!("{reason} changes no schema"),
 				},
 				previous: Some(deployment_number),
 				database,
@@ -3240,6 +3245,7 @@ pub(crate) async fn wake_environment(
 		&environment,
 		&placement,
 		&live,
+		RESUMING,
 	)
 	.await?
 	{
@@ -3553,6 +3559,70 @@ pub(crate) async fn release_finished(
 
 	placement.save(tx).await?;
 	changing.save(tx).await?;
+
+	if !matches!(outcome, ReleaseOutcome::Applied) {
+		restore_live(tx, &placement).await?;
+	}
+
+	Ok(())
+}
+
+/// Puts back the release that was live before one that failed. The failed
+/// one is still what the cluster was last told to run: pods already serving
+/// carry on, but one that is evicted, or an app that sleeps and wakes, would
+/// come back as the version that never became ready, and a process that keeps
+/// a volume was stopped to make way for it.
+///
+/// It is a job of its own, first in the environment's queue, so a deployment
+/// that fixes the failure follows it. Its failure changes nothing and isn't
+/// tried again. A first deployment has nothing to go back to, and a
+/// suspended environment is put back when it wakes.
+async fn restore_live(tx: &Tx, placement: &Placement) -> rpc::Result<()> {
+	if placement.removing || placement.suspended_reason.is_some() {
+		return Ok(());
+	}
+
+	let environment_id = placement.environment_id;
+	let Some(live) = Deployment::query()
+		.filter(|row| row.live_environment.eq(Some(environment_id)))
+		.first(tx)
+		.await?
+	else {
+		return Ok(());
+	};
+	let environment = Environment::query()
+		.filter(|row| row.id.eq(environment_id))
+		.one(tx)
+		.await?;
+	let project_id = environment.project_id;
+	let project = Project::query()
+		.filter(|row| row.id.eq(project_id))
+		.one(tx)
+		.await?;
+	let organization_id = project.organization_id;
+	let organization = Org::one(tx, organization_id).await?;
+
+	if queue_resume_release(
+		tx,
+		&organization,
+		&project,
+		&environment,
+		placement,
+		&live,
+		"putting the live release back after a failed one",
+	)
+	.await?
+	{
+		audit::record_organization_system(
+			tx,
+			"environment.restore",
+			organization_id,
+			Some(project_id),
+			Some(format!("{} (to #{})", environment.name, live.number)),
+		)
+		.await?;
+	}
+
 	Ok(())
 }
 
