@@ -32,6 +32,8 @@
 //! assert!(widget.encode().is_ok());
 //! ```
 
+use std::fmt;
+
 use leptoskit_bridge::Bytes;
 use leptoskit_bridge::Error;
 use leptoskit_bridge::codec::Decoder;
@@ -293,6 +295,34 @@ impl NodeKind {
 	const SPACER: u32 = 6;
 	const SYMBOL: u32 = 3;
 	const TEXT: u32 = 2;
+}
+
+/// An outline, one piece to a line and indented by what holds it, so a test can
+/// check what a widget says: `text "Paused"`, `button resume "Resume"`.
+impl fmt::Display for Node {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.outline(f, 0)
+	}
+}
+
+impl Node {
+	fn outline(&self, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
+		write!(f, "{:1$}", "", depth * 2)?;
+
+		match &self.kind {
+			NodeKind::Stack { row, children, .. } => {
+				writeln!(f, "{}", if *row { "row" } else { "column" })?;
+				children
+					.iter()
+					.try_for_each(|child| child.outline(f, depth + 1))
+			}
+			NodeKind::Text { value, .. } => writeln!(f, "text {value:?}"),
+			NodeKind::Symbol { icon, .. } => writeln!(f, "symbol {icon:?}"),
+			NodeKind::Progress { permille, .. } => writeln!(f, "progress {permille}/1000"),
+			NodeKind::Button { id, label, .. } => writeln!(f, "button {id} {label:?}"),
+			NodeKind::Spacer => writeln!(f, "spacer"),
+		}
+	}
 }
 
 /// Children from top to bottom.
@@ -1217,6 +1247,25 @@ mod tests {
 		let mut trailing = bytes.to_vec();
 		trailing.push(0);
 		assert!(Widget::decode(&trailing).is_err());
+	}
+
+	#[test]
+	fn a_layout_prints_as_an_outline() {
+		let widget = everything();
+		let medium = widget.now().get(Size::Medium).unwrap();
+		let outline = [
+			"column",
+			"  row",
+			"    symbol Dot",
+			"    text \"Recording ✓\"",
+			"    spacer",
+			"    button save.5 \"5 min\"",
+			"    button open \"Open\"",
+			"  text \"A longer line\"",
+			"  progress 420/1000",
+			"",
+		];
+		assert_eq!(medium.to_string(), outline.join("\n"));
 	}
 
 	/// The native decoders are tested against these same bytes, so a change

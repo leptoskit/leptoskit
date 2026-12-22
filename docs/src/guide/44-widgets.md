@@ -79,6 +79,8 @@ A layout is made of `Column`, `Row`, `Text`, `Symbol`, `Progress`, `Button`, and
 
 Publishing the same picture twice does nothing, so you can publish after every update. The system does limit how often it redraws a widget. Show "Running since 9:10", not a clock that counts seconds.
 
+In a test, `widget.now().get(Size::Small)` is the layout for a size, and it prints as an outline you can compare: `text "4.2 km"`, `button pause "Pause"`. `widget.encode()` fails on anything a host would refuse, such as a text over 256 bytes.
+
 ## Answer a button
 
 Wait for presses in one task that runs as long as your app does:
