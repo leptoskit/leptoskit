@@ -1,0 +1,242 @@
+{
+  "leptoskit_rpc_spec": 4,
+  "title": "Todos",
+  "version": "0.5.0",
+  "description": null,
+  "servers": [
+    "https://todos.example"
+  ],
+  "functions": [
+    {
+      "name": "count_todos",
+      "kind": "call",
+      "module_path": "todos_app::api",
+      "struct_name": "CountTodos",
+      "docs": "Counts todos.",
+      "path": "/api/count_todos",
+      "method": "POST",
+      "input": "Json",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "params": [],
+      "output_schema": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "internal": false,
+      "deprecated": false,
+      "tags": [
+        "todos"
+      ]
+    },
+    {
+      "name": "create_todo",
+      "kind": "call",
+      "module_path": "todos_app::api",
+      "struct_name": "CreateTodo",
+      "docs": "Creates a todo.",
+      "path": "/api/create_todo",
+      "method": "POST",
+      "input": "Json",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "params": [
+        {
+          "name": "title",
+          "docs": "What needs doing.",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "tags",
+          "docs": "",
+          "schema": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "required": false
+        }
+      ],
+      "output_schema": {
+        "$ref": "#/components/schemas/Todo"
+      },
+      "internal": false,
+      "deprecated": false,
+      "tags": []
+    },
+    {
+      "name": "get_todo",
+      "kind": "call",
+      "module_path": "todos_app::api",
+      "struct_name": "GetTodo",
+      "docs": "Reads one todo.",
+      "path": "/api/get_todo",
+      "method": "GET",
+      "input": "Query",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "params": [
+        {
+          "name": "id",
+          "docs": "",
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "required": true
+        }
+      ],
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Todo"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "internal": false,
+      "deprecated": false,
+      "tags": []
+    },
+    {
+      "name": "health",
+      "kind": "call",
+      "module_path": "todos_app::api",
+      "struct_name": "Health",
+      "docs": "Reports readiness.",
+      "path": "/api/health",
+      "method": "GET",
+      "input": "Query",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "params": [],
+      "output_schema": {
+        "type": "string"
+      },
+      "internal": false,
+      "deprecated": false,
+      "tags": [
+        "health"
+      ]
+    },
+    {
+      "name": "list_todos",
+      "kind": "call",
+      "module_path": "todos_app::api",
+      "struct_name": "ListTodos",
+      "docs": "Lists todos.",
+      "path": "/api/list_todos",
+      "method": "POST",
+      "input": "Form",
+      "output": "Json",
+      "error_content_type": "text/plain",
+      "params": [
+        {
+          "name": "filter",
+          "docs": "Which todos to list.",
+          "schema": {
+            "$ref": "#/components/schemas/TodoFilter"
+          },
+          "required": true
+        },
+        {
+          "name": "limit",
+          "docs": "How many to return.",
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "offset",
+          "docs": "How many to skip.",
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "search",
+          "docs": "Filters by title text.",
+          "schema": {
+            "type": "string"
+          },
+          "required": false
+        }
+      ],
+      "output_schema": {
+        "items": {
+          "$ref": "#/components/schemas/Todo"
+        },
+        "type": "array"
+      },
+      "internal": false,
+      "deprecated": false,
+      "tags": [
+        "todos"
+      ]
+    }
+  ],
+  "channels": [],
+  "live_path": "/live",
+  "rpc_path": "/rpc",
+  "schemas": {
+    "Todo": {
+      "description": "One todo item.",
+      "properties": {
+        "done": {
+          "description": "Whether it is done.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The identifier.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tags": {
+          "default": [],
+          "description": "Free-form labels.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "What to do.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "done"
+      ],
+      "type": "object"
+    },
+    "TodoFilter": {
+      "description": "Which todos to list.",
+      "enum": [
+        "all",
+        "done",
+        "pending"
+      ],
+      "type": "string"
+    }
+  }
+}

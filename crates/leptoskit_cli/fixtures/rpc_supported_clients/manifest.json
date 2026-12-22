@@ -1,0 +1,22 @@
+{
+  "leptoskit_rpc_clients": 1,
+  "protocol_minimum": 1,
+  "current_protocol": 3,
+  "generations": [
+    {
+      "protocol": 1,
+      "status": "supported",
+      "baseline": "v1.json"
+    },
+    {
+      "protocol": 2,
+      "status": "supported",
+      "baseline": "v2.json"
+    },
+    {
+      "protocol": 3,
+      "status": "current",
+      "baseline": "current.json"
+    }
+  ]
+}

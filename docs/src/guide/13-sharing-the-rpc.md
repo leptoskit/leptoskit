@@ -264,3 +264,62 @@ The comparison is conservative: any schema change needs review, even if some cli
 Keep the previous published spec as the baseline. Current `rpc.exclude` settings affect the new contract and cannot hide a removal from the baseline. Internal operations are included only with `--include-internal`. Fix the break or give the operation a new name, and keep the old one as a deprecated alias until installed clients have moved on. Changing the spec's version label alone does not preserve their contract.
 
 `--from` reads the current spec from a file or URL instead of building the server, so the check runs without a toolchain.
+
+### Checking every supported client generation
+
+When more than one client protocol generation is still installed, checking one baseline is not enough: a change can be compatible with the newest client and still break the oldest. Describe the still-supported generations in a supported-client manifest and pass it with `--manifest`:
+
+```json
+{
+	"leptoskit_rpc_clients": 1,
+	"protocol_minimum": 1,
+	"current_protocol": 3,
+	"generations": [
+		{ "protocol": 1, "status": "supported", "baseline": "rpc/v1.json" },
+		{
+			"protocol": 2,
+			"status": "deprecated",
+			"baseline": "rpc/v2.json",
+			"deprecated_in_protocol": 3
+		},
+		{ "protocol": 3, "status": "current", "baseline": "rpc/current.json" }
+	]
+}
+```
+
+```bash
+leptoskit rpc check --manifest rpc-clients.json --from current.json
+```
+
+The manifest is JSON with a version marker and no unknown fields. It stays beside the baselines and is read only by `rpc check`; it adds no metadata to the exported spec or the server runtime. `protocol_minimum` is the explicit oldest still-supported client protocol generation. Every generation from 1 through `current_protocol` must be listed, without gaps or duplicates. Every `current`, `supported`, and `deprecated` generation has a frozen baseline path relative to the manifest's directory, and the check loads and compares every one of them with the same conservative comparison. Baseline paths must stay inside the manifest's directory and name distinct regular files: absolute paths, `..`, symlink files, symlinked directories that escape the manifest directory, devices, and aliases that normalize or resolve to the same file (including `./` spellings) are rejected. Normal subdirectories are allowed. That includes the current generation: a deployment with only protocol 1 still fails when its shipped baseline changes, and an operation shipped in the current generation cannot break unnoticed for clients already using it. A break is reported with its protocol generation and baseline, including the oldest supported client.
+
+Create the first manifest and its current baseline outside the check, before the first release, for example by running `leptoskit rpc spec --out rpc/current.json` and committing that file with the manifest. `rpc check` never creates or refreshes a baseline; changing the baseline is a separate, reviewable release step.
+
+Treat the manifest and its frozen baselines as trusted, protected release inputs: keep them behind code review and branch protection, and do not let untrusted changes replace a baseline to make a breaking change pass. `rpc check` only reads the manifest and baselines and never writes them.
+
+Protocol generation numbers belong to the RPC contract, not to native app releases or code-push bundle versions. Many native and bundle versions can speak the same protocol generation, so the manifest keeps protocol generations separate: use the generation numbers you assign to the RPC protocol, never an app version or bundle version, in `protocol`, `protocol_minimum`, `current_protocol`, `deprecated_in_protocol`, or `retired_in_protocol`.
+
+Retiring a generation is explicit and staged:
+
+1. Mark it `deprecated` with `deprecated_in_protocol` set to a later protocol generation (`protocol < deprecated_in_protocol <= current_protocol`). Keep its `baseline`: deprecated clients are still checked.
+2. Later, after at least one protocol generation has passed, mark it `retired` with both `deprecated_in_protocol` and `retired_in_protocol` (`protocol < deprecated_in_protocol < retired_in_protocol <= current_protocol`), remove its `baseline`, and raise `protocol_minimum` past it. Retired entries stay in the manifest so dropping one creates a missing-generation error; their baseline files are no longer read.
+
+For example, to retire protocol 1 after it was deprecated in protocol 2:
+
+```json
+{
+	"protocol_minimum": 2,
+	"generations": [
+		{
+			"protocol": 1,
+			"status": "retired",
+			"deprecated_in_protocol": 2,
+			"retired_in_protocol": 3
+		},
+		{ "protocol": 2, "status": "supported", "baseline": "rpc/v2.json" },
+		{ "protocol": 3, "status": "current", "baseline": "rpc/current.json" }
+	]
+}
+```
+
+The check rejects an invalid manifest or baseline instead of skipping it: a missing or malformed baseline, a missing protocol generation or gap, a duplicate protocol or baseline, a still-supported generation below `protocol_minimum`, a retired generation without staged deprecation, a retired generation at or above `protocol_minimum`, a retired entry that still lists a baseline, an unknown field or version marker, or an unknown status. A missing baseline file for any `current`, `supported`, or `deprecated` generation fails the check. `--against` remains available for a single baseline; `--manifest` and `--against` cannot be combined.

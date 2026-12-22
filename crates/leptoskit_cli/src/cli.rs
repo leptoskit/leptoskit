@@ -91,8 +91,16 @@ pub enum RpcCommand {
 	/// on a change that would break an installed client.
 	Check {
 		/// The previous spec, written by `leptoskit rpc spec`.
-		#[arg(long)]
-		against: String,
+		#[arg(
+			long,
+			required_unless_present = "manifest",
+			conflicts_with = "manifest"
+		)]
+		against: Option<String>,
+		/// A supported-client manifest listing every still-supported client
+		/// protocol generation and its baseline spec.
+		#[arg(long, value_name = "FILE", required_unless_present = "against")]
+		manifest: Option<String>,
 		/// Read the current spec from a file or URL instead of running the
 		/// server.
 		#[arg(long)]
