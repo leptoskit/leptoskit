@@ -757,6 +757,16 @@ fn binary(
 		return Ok(Value::Text(joined));
 	}
 
+	let compares = matches!(
+		op,
+		BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual
+	);
+
+	// Nothing is neither below nor above a number, as in `where`.
+	if compares && (matches!(left, Value::Null) || matches!(right, Value::Null)) {
+		return Ok(Value::Bool(false));
+	}
+
 	let symbol = match op {
 		BinaryOp::Add => "`+`",
 		BinaryOp::Subtract => "`-`",
@@ -838,7 +848,7 @@ macro_rules! function {
 
 /// Every function a formula can call.
 pub(crate) const FUNCTIONS: &[Function] = &[
-	function!("sum", "sum(list)", "The total of a list of numbers."),
+	function!("sum", "sum(list)", "The total of a list of numbers. Like the next three, it leaves out `null`."),
 	function!("avg", "avg(list)", "The mean of a list of numbers."),
 	function!("min", "min(list) or min(a, b, …)", "The smallest number."),
 	function!("max", "max(list) or max(a, b, …)", "The largest number."),
@@ -1021,8 +1031,10 @@ impl Arguments {
 			values => values.iter().collect(),
 		};
 
+		// An amount nobody knows is left out of a total, not counted as zero.
 		items
 			.into_iter()
+			.filter(|item| !matches!(item, Value::Null))
 			.map(|item| number(item, &format!("`{}`", self.name)))
 			.collect()
 	}
@@ -1909,6 +1921,17 @@ mod tests {
 			error("budget.missing.amount + 1"),
 			"`+` needs a number, not nothing"
 		);
+	}
+
+	#[test]
+	fn nothing_is_left_out_of_totals_and_comparisons() {
+		assert_eq!(eval("sum([1, null, 2])").unwrap(), Value::Number(3.0));
+		assert_eq!(eval("avg([1, null, 3])").unwrap(), Value::Number(2.0));
+		assert_eq!(eval("max([null, 4])").unwrap(), Value::Number(4.0));
+		assert_eq!(eval("sum([null])").unwrap(), Value::Number(0.0));
+		assert_eq!(eval("null < 1").unwrap(), Value::Bool(false));
+		assert_eq!(eval("1 >= null").unwrap(), Value::Bool(false));
+		assert_eq!(error("null + 1"), "`+` needs a number, not nothing");
 	}
 
 	#[test]

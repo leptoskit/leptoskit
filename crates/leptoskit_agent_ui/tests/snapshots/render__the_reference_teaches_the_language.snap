@@ -31,7 +31,7 @@ Formulas are small expressions, not code. They have numbers (`1800`, `0.05`), te
 
 | Function | What it does |
 | --- | --- |
-| `sum(list)` | The total of a list of numbers. |
+| `sum(list)` | The total of a list of numbers. Like the next three, it leaves out `null`. |
 | `avg(list)` | The mean of a list of numbers. |
 | `min(list) or min(a, b, …)` | The smallest number. |
 | `max(list) or max(a, b, …)` | The largest number. |
