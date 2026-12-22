@@ -1,4 +1,10 @@
 //! Xcode project assembly for the generated native application.
+use super::app_extension::AppExtension;
+use super::app_extension::PROJECT;
+use super::app_extension::PROJECT_CONFIGURATIONS;
+use super::app_extension::ROOT_GROUP;
+use super::app_extension::id;
+use super::app_extension::project;
 use super::*;
 pub(super) fn generate(
 	root: &Path,
@@ -53,11 +59,17 @@ pub(super) fn generate(
 		)?;
 	}
 
-	let mut extras = if super::super::safari::configured(config) {
-		safari_target(&mut objects, root, config, &dir)?
-	} else {
-		Extras::default()
-	};
+	let mut extensions = Vec::new();
+
+	if super::super::safari::configured(config) {
+		extensions.push(safari_extension(root, config, &dir)?);
+	}
+
+	if let Some(widgets) = super::super::widgets::apple::ios_extension(config, registry, &dir)? {
+		extensions.push(widgets);
+	}
+
+	let mut extras = app_extensions(&mut objects, &extensions)?;
 
 	// `asset://` images, 3D models, and sounds read the bundle's `assets`
 	// folder, a copy of the app's own.
@@ -143,11 +155,7 @@ pub(super) fn generate(
 	targets(&mut objects, &products, &package_refs, &extras)?;
 	write(
 		&dir.join("Host.xcodeproj/project.pbxproj"),
-		&format!(
-			"// !$*UTF8*$!\n{{ archiveVersion = 1; classes = {{}}; objectVersion = 56; objects = \
-			 {{\n{objects}}}; rootObject = {}; }}\n",
-			id(PROJECT)
-		),
+		&project(&objects),
 	)?;
 	let scheme = format!(
 		r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -464,6 +472,7 @@ fn ios_configurations(
 		bg_task_identifiers,
 		launch_screen,
 		config.native.orientation,
+		super::super::widgets::apple::app_group(config)?,
 	)?;
 	let version = marketing_version(config);
 	// Settings only some apps carry: the icon set and plugin entitlements.
@@ -532,7 +541,9 @@ fn entitlements(
 		.collect();
 	let aps = config.native.ios.aps_environment;
 
-	if keys.is_empty() && aps.is_none() {
+	let group = super::super::widgets::apple::app_group(config)?;
+
+	if keys.is_empty() && aps.is_none() && group.is_none() {
 		if std::fs::symlink_metadata(&path).is_ok() {
 			std::fs::remove_file(&path)?;
 		}
@@ -553,6 +564,13 @@ fn entitlements(
 		);
 	}
 
+	if let Some(group) = group {
+		dictionary.insert(
+			super::super::widgets::apple::APP_GROUPS.into(),
+			plist::Value::Array(vec![group.into()]),
+		);
+	}
+
 	let mut xml = Vec::new();
 	plist::Value::Dictionary(dictionary).to_writer_xml(&mut xml)?;
 	write(&path, &String::from_utf8(xml)?)?;
@@ -561,7 +579,7 @@ fn entitlements(
 
 /// The app's version for `CFBundleShortVersionString`: Apple takes up to
 /// three integers, so a pre-release's label is dropped.
-fn marketing_version(config: &leptoskit_config::LeptoskitConfig) -> String {
+pub(in crate::native) fn marketing_version(config: &leptoskit_config::LeptoskitConfig) -> String {
 	let version = &config.app.version;
 	format!("{}.{}.{}", version.major, version.minor, version.patch)
 }
@@ -571,14 +589,16 @@ fn marketing_version(config: &leptoskit_config::LeptoskitConfig) -> String {
 /// chooses reach the app: `.leptoskit/ios/Info.plist`. Without an app-owned
 /// plist, Xcode is pointed at the missing file and says so. Selected plugins
 /// contribute `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers`,
-/// a `launch_screen` replaces its `UILaunchScreen`, and an explicit mobile
-/// orientation replaces the host's supported orientations.
+/// a `launch_screen` replaces its `UILaunchScreen`, an explicit mobile
+/// orientation replaces the host's supported orientations, and an app with
+/// widgets names the App Group it shares with them.
 fn versioned_info_plist(
 	root: &Path,
 	background_modes: &[String],
 	bg_task_identifiers: &[String],
 	launch_screen: Option<plist::Dictionary>,
 	orientation: Option<leptoskit_config::NativeOrientation>,
+	app_group: Option<&str>,
 ) -> Result<std::path::PathBuf> {
 	let owned = super::super::host_dir(root, Target::Ios).join("Info.plist");
 
@@ -609,6 +629,13 @@ fn versioned_info_plist(
 
 	if let Some(screen) = launch_screen {
 		dictionary.insert("UILaunchScreen".into(), screen.into());
+	}
+
+	if let Some(group) = app_group {
+		dictionary.insert(
+			super::super::widgets::apple::APP_GROUP_KEY.into(),
+			group.into(),
+		);
 	}
 
 	if let Some(leptoskit_config::NativeOrientation::Portrait) = orientation {
@@ -733,16 +760,10 @@ fn bg_task_identifiers(registry: &Registry) -> Vec<String> {
 
 	output
 }
-fn id(number: usize) -> String {
-	format!("{number:024X}")
-}
-const PROJECT: usize = 1;
-const ROOT_GROUP: usize = 2;
 const APP_TARGET: usize = 3;
 const SOURCE_PHASE: usize = 4;
 const RESOURCE_PHASE: usize = 5;
 const FRAMEWORK_PHASE: usize = 6;
-const PROJECT_CONFIGURATIONS: usize = 7;
 
 const APP_CONFIGURATIONS: usize = 8;
 const BUNDLE_FILE: usize = 30;
@@ -871,8 +892,8 @@ fn build_phases(
 	Ok(())
 }
 
-/// What a second target adds to the app's: files in the project's group, a
-/// build phase and dependency of the app, and the target itself.
+/// What app extensions add to the app's target: files in the project's group,
+/// a build phase and dependencies of the app, and the targets themselves.
 #[derive(Default)]
 struct Extras {
 	group: String,
@@ -881,165 +902,82 @@ struct Extras {
 	targets: String,
 }
 
-const SAFARI_SOURCE: usize = 60;
-const SAFARI_SOURCE_BUILD: usize = 61;
-const SAFARI_PRODUCT: usize = 62;
-const SAFARI_SOURCE_PHASE: usize = 63;
-const SAFARI_RESOURCE_PHASE: usize = 64;
-const SAFARI_TARGET: usize = 65;
-const SAFARI_CONFIGURATIONS: usize = 66;
-const SAFARI_DEBUG: usize = 67;
+const EMBED_PHASE: usize = 60;
+const SAFARI: usize = 61;
+const SAFARI_FILES: usize = 3000;
+/// The settings an extension needs to run where the app does.
+pub(in crate::native) const EXTENSION_SETTINGS: &str = "TARGETED_DEVICE_FAMILY = \"1,2\"; SUPPORTED_PLATFORMS = \"iphoneos iphonesimulator\"; \
+	 LD_RUNPATH_SEARCH_PATHS = \
+	 (\"$(inherited)\",\"@executable_path/Frameworks\",\"@executable_path/../../Frameworks\");";
 
-const SAFARI_RELEASE: usize = 68;
-const SAFARI_EMBED_PHASE: usize = 69;
-const SAFARI_EMBED_BUILD: usize = 70;
-const SAFARI_DEPENDENCY: usize = 71;
-const SAFARI_PROXY: usize = 72;
-const SAFARI_RESOURCE_START: usize = 3000;
+/// Writes each extension's target and embeds them all in the app.
+fn app_extensions(objects: &mut String, extensions: &[AppExtension<'_>]) -> Result<Extras> {
+	let mut extras = Extras::default();
 
-/// The Safari extension: an app extension target whose resources are the
-/// extension's Safari package, embedded in the app.
-fn safari_target(
-	objects: &mut String,
+	if extensions.is_empty() {
+		return Ok(extras);
+	}
+
+	let mut embedded = String::new();
+
+	for extension in extensions {
+		extras.group.push_str(&extension.write(objects)?);
+		extension.write_embedding(objects)?;
+		write!(embedded, "{},", extension.embedded())?;
+		write!(extras.app_dependencies, "{},", extension.dependency())?;
+		write!(extras.targets, ",{}", extension.target())?;
+	}
+
+	writeln!(
+		objects,
+		"{} = {{isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = \"\"; \
+		 dstSubfolderSpec = 13; files = ({embedded}); name = \"Embed Foundation Extensions\"; \
+		 runOnlyForDeploymentPostprocessing = 0; }};",
+		id(EMBED_PHASE)
+	)?;
+	extras.app_phases = format!(",{}", id(EMBED_PHASE));
+	Ok(extras)
+}
+
+/// The Safari extension: an app extension whose resources are the extension's
+/// Safari package.
+fn safari_extension(
 	root: &Path,
 	config: &leptoskit_config::LeptoskitConfig,
 	dir: &Path,
-) -> Result<Extras> {
+) -> Result<AppExtension<'static>> {
 	use super::super::safari;
 
 	let extension_dir = dir.join(safari::NAME);
-	write(
-		&extension_dir.join("SafariWebExtensionHandler.swift"),
-		safari::handler_swift(),
-	)?;
-	write(
-		&extension_dir.join("Info.plist"),
-		&safari::info_plist(config, false),
-	)?;
+	let handler = extension_dir.join("SafariWebExtensionHandler.swift");
+	let info_plist = extension_dir.join("Info.plist");
+	write(&handler, safari::handler_swift())?;
+	write(&info_plist, &safari::info_plist(config, false))?;
 	let package = root.join(crate::extension::OUTPUT).join("safari");
 	anyhow::ensure!(
 		package.is_dir(),
 		"the Safari package is missing from {}; build the extension first",
 		package.display()
 	);
-
-	writeln!(
-		objects,
-		"{} = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {}; \
-		 sourceTree = \"<absolute>\"; }};\n{} = {{isa = PBXBuildFile; fileRef = {}; }};\n{} = \
-		 {{isa = PBXFileReference; explicitFileType = \"wrapper.app-extension\"; path = {}.appex; \
-		 sourceTree = BUILT_PRODUCTS_DIR; }};",
-		id(SAFARI_SOURCE),
-		quote(&extension_dir.join("SafariWebExtensionHandler.swift"))?,
-		id(SAFARI_SOURCE_BUILD),
-		id(SAFARI_SOURCE),
-		id(SAFARI_PRODUCT),
-		safari::NAME
-	)?;
 	// Safari reads the extension from the app extension's resources, which
 	// on iOS is the bundle's top level: each file and folder of the package
 	// goes there as it is.
-	let mut entries: Vec<_> = std::fs::read_dir(&package)
+	let mut resources = std::fs::read_dir(&package)
 		.with_context(|| format!("could not read {}", package.display()))?
+		.map(|entry| Ok(entry?.path()))
 		.collect::<std::io::Result<Vec<_>>>()?;
-	entries.sort_by_key(std::fs::DirEntry::file_name);
-	let mut group = format!("{},{},", id(SAFARI_SOURCE), id(SAFARI_PRODUCT));
-	let mut resources = String::new();
-
-	for (index, entry) in entries.iter().enumerate() {
-		let reference = SAFARI_RESOURCE_START + index * 2;
-		let kind = if entry.file_type()?.is_dir() {
-			"folder"
-		} else {
-			"file"
-		};
-
-		writeln!(
-			objects,
-			"{} = {{isa = PBXFileReference; lastKnownFileType = {kind}; path = {}; sourceTree = \
-			 \"<absolute>\"; }};\n{} = {{isa = PBXBuildFile; fileRef = {}; }};",
-			id(reference),
-			quote(&entry.path())?,
-			id(reference + 1),
-			id(reference)
-		)?;
-		write!(group, "{},", id(reference))?;
-		write!(resources, "{},", id(reference + 1))?;
-	}
-
-	writeln!(
-		objects,
-		"{} = {{isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({}); \
-		 runOnlyForDeploymentPostprocessing = 0; }};\n{} = {{isa = PBXResourcesBuildPhase; \
-		 buildActionMask = 2147483647; files = ({resources}); runOnlyForDeploymentPostprocessing \
-		 = 0; }};",
-		id(SAFARI_SOURCE_PHASE),
-		id(SAFARI_SOURCE_BUILD),
-		id(SAFARI_RESOURCE_PHASE)
-	)?;
-
-	for (offset, name) in [(0, "Debug"), (1, "Release")] {
-		writeln!(
-			objects,
-			"{} = {{isa = XCBuildConfiguration; name = {name}; buildSettings = {{ PRODUCT_NAME = \
-			 {}; PRODUCT_BUNDLE_IDENTIFIER = {}; INFOPLIST_FILE = {}; SWIFT_VERSION = 6.0; \
-			 TARGETED_DEVICE_FAMILY = \"1,2\"; SUPPORTED_PLATFORMS = \"iphoneos \
-			 iphonesimulator\"; CODE_SIGN_STYLE = Automatic; SKIP_INSTALL = YES; \
-			 APPLICATION_EXTENSION_API_ONLY = YES; LD_RUNPATH_SEARCH_PATHS = \
-			 (\"$(inherited)\",\"@executable_path/Frameworks\",\"@executable_path/../../\
-			 Frameworks\"); MARKETING_VERSION = {}; CURRENT_PROJECT_VERSION = 1; }}; }};",
-			id(SAFARI_DEBUG + offset),
-			safari::NAME,
-			safari::bundle_id(config),
-			quote(&extension_dir.join("Info.plist"))?,
-			marketing_version(config)
-		)?;
-	}
-
-	writeln!(
-		objects,
-		"{} = {{isa = XCConfigurationList; buildConfigurations = ({},{}); \
-		 defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; }};\n{} = {{isa = \
-		 PBXNativeTarget; buildConfigurationList = {}; buildPhases = ({},{}); buildRules = (); \
-		 dependencies = (); name = {}; productName = {}; productReference = {}; productType = \
-		 \"com.apple.product-type.app-extension\"; }};",
-		id(SAFARI_CONFIGURATIONS),
-		id(SAFARI_DEBUG),
-		id(SAFARI_RELEASE),
-		id(SAFARI_TARGET),
-		id(SAFARI_CONFIGURATIONS),
-		id(SAFARI_SOURCE_PHASE),
-		id(SAFARI_RESOURCE_PHASE),
-		safari::NAME,
-		safari::NAME,
-		id(SAFARI_PRODUCT)
-	)?;
-	writeln!(
-		objects,
-		"{} = {{isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = \"\"; \
-		 dstSubfolderSpec = 13; files = ({}); name = \"Embed Foundation Extensions\"; \
-		 runOnlyForDeploymentPostprocessing = 0; }};\n{} = {{isa = PBXBuildFile; fileRef = {}; \
-		 settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};\n{} = {{isa = \
-		 PBXTargetDependency; target = {}; targetProxy = {}; }};\n{} = {{isa = \
-		 PBXContainerItemProxy; containerPortal = {}; proxyType = 1; remoteGlobalIDString = {}; \
-		 remoteInfo = {}; }};",
-		id(SAFARI_EMBED_PHASE),
-		id(SAFARI_EMBED_BUILD),
-		id(SAFARI_EMBED_BUILD),
-		id(SAFARI_PRODUCT),
-		id(SAFARI_DEPENDENCY),
-		id(SAFARI_TARGET),
-		id(SAFARI_PROXY),
-		id(SAFARI_PROXY),
-		id(PROJECT),
-		id(SAFARI_TARGET),
-		safari::NAME
-	)?;
-	Ok(Extras {
-		group,
-		app_phases: format!(",{}", id(SAFARI_EMBED_PHASE)),
-		app_dependencies: id(SAFARI_DEPENDENCY),
-		targets: format!(",{}", id(SAFARI_TARGET)),
+	resources.sort();
+	Ok(AppExtension {
+		first_id: SAFARI,
+		first_file_id: SAFARI_FILES,
+		name: safari::NAME,
+		bundle_id: safari::bundle_id(config),
+		info_plist,
+		entitlements: None,
+		sources: vec![handler],
+		resources,
+		version: marketing_version(config),
+		settings: EXTENSION_SETTINGS,
 	})
 }
 
@@ -1122,7 +1060,8 @@ mod tests {
 	use leptoskit_config::LeptoskitConfig;
 
 	use super::super::super::registry::Registry;
-	use super::safari_target;
+	use super::app_extensions;
+	use super::safari_extension;
 
 	fn config() -> LeptoskitConfig {
 		LeptoskitConfig::from_toml(
@@ -1150,7 +1089,7 @@ mod tests {
 				.replace("__NAME__", "notes"),
 		)
 		.unwrap();
-		let generated = super::versioned_info_plist(root, &[], &[], None, None).unwrap();
+		let generated = super::versioned_info_plist(root, &[], &[], None, None, None).unwrap();
 		assert_eq!(generated, root.join(".leptoskit/ios/Info.plist"));
 		let plist = plist::Value::from_file(&generated).unwrap();
 
@@ -1171,7 +1110,8 @@ mod tests {
 
 		let mut screen = plist::Dictionary::new();
 		screen.insert("UIColorName".into(), "LaunchBackground".into());
-		let generated = super::versioned_info_plist(root, &[], &[], Some(screen), None).unwrap();
+		let generated =
+			super::versioned_info_plist(root, &[], &[], Some(screen), None, None).unwrap();
 		let plist = plist::Value::from_file(&generated).unwrap();
 		assert_eq!(
 			plist
@@ -1199,7 +1139,8 @@ mod tests {
 		std::fs::write(package.join("assets/icon.png"), "png").unwrap();
 
 		let mut objects = String::new();
-		let extras = safari_target(&mut objects, root, &config(), &dir).unwrap();
+		let extension = safari_extension(root, &config(), &dir).unwrap();
+		let extras = app_extensions(&mut objects, &[extension]).unwrap();
 
 		assert!(objects.contains("SafariExtension"));
 		assert!(objects.contains("manifest.json"));

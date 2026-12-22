@@ -3622,6 +3622,13 @@
 			"description": "How `leptoskit build --release --platform ios` signs the app and exports\nits `.ipa`. Only settings that aren't secret live here: the team, the\nsigning identity, the provisioning profile, and the App Store Connect key\ncome from the environment.",
 			"type": "object",
 			"properties": {
+				"app-group": {
+					"description": "The App Group the app shares with its widgets, such as\n`group.com.example.notes`: iOS gives the two separate storage, and this\nis the part both can reach. An app with `[[native.widgets]]` needs\none. Automatic signing registers it with Apple; for manual signing,\nadd it to the provisioning profile.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"aps-environment": {
 					"description": "The APNs environment written into the iOS app's entitlements.\nSetting it opts the iOS app into push: generation writes the matching\n`aps-environment` entitlement, the generated app delegate forwards\nAPNs device tokens to the notifications plugin, and\n`leptoskit_notifications`' `native` module can enroll them. It must\nmatch the provisioning profile the build is signed with. Under\nautomatic signing that is a development profile, so keep\n`development` for TestFlight and store builds too: exporting re-signs\nthe app with the distribution profile, which carries the production\nenvironment. Use `production` when manual signing builds with a\ndistribution profile. The notifications service's\n`LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT` must name the environment\nof the build people install. Leave this unset for apps that only\npost local notifications; they generate exactly as before, with no\npush entitlement.",
 					"anyOf": [
@@ -4704,6 +4711,13 @@
 				"wearos": {
 					"description": "How the Wear OS build (`--platform wearos`) packages the Android app\nfor Wear OS watches (Pixel Watch, Samsung Galaxy Watch, etc.).",
 					"$ref": "#/$defs/WearosConfig"
+				},
+				"widgets": {
+					"description": "Widgets people can add to their home screen, desktop, or Lock Screen\non macOS, iOS, and Android. The app needs the `home-widgets` plugin.",
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/WidgetConfig"
+					}
 				},
 				"window": {
 					"description": "Desktop window defaults (always-on-top overlays, frameless/transparent\nchrome, vibrancy/Mica backdrop, and close-to-tray behavior).",
@@ -6297,6 +6311,82 @@
 				}
 			},
 			"additionalProperties": false
+		},
+		"WidgetConfig": {
+			"description": "One widget people can add. The app publishes what it shows with\n`leptoskit_plugin_home_widgets`, and the build generates the `WidgetKit`\nextension and the Android App Widget that draw it.",
+			"type": "object",
+			"properties": {
+				"description": {
+					"description": "One sentence on what it shows, beside the name.",
+					"type": "string"
+				},
+				"kind": {
+					"description": "The name the app publishes the widget under: lowercase letters,\ndigits, and single hyphens, starting with a letter. A widget someone\nhas placed is tied to it, so renaming it removes theirs.",
+					"type": "string",
+					"maxLength": 48,
+					"pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+				},
+				"name": {
+					"description": "What the system calls it where people pick a widget.",
+					"type": "string"
+				},
+				"sizes": {
+					"description": "The sizes it can be placed in: `small` and `medium` unless this says\notherwise. A platform leaves out the sizes it doesn't have.",
+					"type": "array",
+					"default": [
+						"small",
+						"medium"
+					],
+					"items": {
+						"$ref": "#/$defs/WidgetSize"
+					}
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"kind",
+				"name"
+			]
+		},
+		"WidgetSize": {
+			"description": "A size a widget can be placed in.",
+			"oneOf": [
+				{
+					"description": "A square, about 2 by 2 cells on Android.",
+					"type": "string",
+					"const": "small"
+				},
+				{
+					"description": "Twice as wide, about 4 by 2 cells.",
+					"type": "string",
+					"const": "medium"
+				},
+				{
+					"description": "Twice as wide and tall, about 4 by 4 cells.",
+					"type": "string",
+					"const": "large"
+				},
+				{
+					"description": "Twice as wide as `large`, on iPad and Mac.",
+					"type": "string",
+					"const": "extra-large"
+				},
+				{
+					"description": "One line above the iPhone's Lock Screen clock.",
+					"type": "string",
+					"const": "lock-inline"
+				},
+				{
+					"description": "A circle on the iPhone's Lock Screen.",
+					"type": "string",
+					"const": "lock-circular"
+				},
+				{
+					"description": "A short block on the iPhone's Lock Screen.",
+					"type": "string",
+					"const": "lock-rectangular"
+				}
+			]
 		}
 	}
 }

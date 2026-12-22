@@ -305,9 +305,12 @@ fn native_inputs(dir: &Path, request: &Request) -> Result<BTreeMap<String, Strin
 		} else if path == "Host.xcodeproj/project.pbxproj" && request.platform == "ios" {
 			let project = std::str::from_utf8(&bytes)?;
 			let setting = format!("MARKETING_VERSION = {version}; CURRENT_PROJECT_VERSION = 1;");
+			// Two configurations of the app, and of each extension in it.
+			let versions = project.matches(&setting).count();
 			ensure!(
-				project.matches(&setting).count() == 2
-					&& project.matches("MARKETING_VERSION").count() == 2
+				versions >= 2
+					&& versions.is_multiple_of(2)
+					&& project.matches("MARKETING_VERSION").count() == versions
 					&& project
 						.matches(&format!("PRODUCT_BUNDLE_IDENTIFIER = {};", request.app_id))
 						.count() == 2,

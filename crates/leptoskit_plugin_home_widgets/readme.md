@@ -33,18 +33,18 @@
 
 ## Overview
 
-Publish a bounded text snapshot from the Wasm guest, store it where a native widget extension can read it, and ask the OS to reload WidgetKit timelines or Android App Widgets. A successful call means the host accepted the snapshot or reload request. It does not create, pin, or draw a widget, and it does not prove that a home-screen instance exists.
+Put an app's status and its main buttons on the home screen, the Lock Screen, or a Mac's desktop. Describe a widget with `layout`, declare it under `[[native.widgets]]` in `leptoskit.toml`, and publish it whenever something it shows changes. The build generates the extension that draws it with the system's own views.
 
-| Platform        | Implementation                                  | Scope                                                                                     |
-| --------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| iOS / macOS     | Swift `UserDefaults` + `WidgetCenter`           | Capability, set/get/clear snapshot, reload timelines; installed state is always `Unknown` |
-| Android         | Kotlin `SharedPreferences` + `AppWidgetManager` | The above, plus best-effort installed queries against the app's own App Widget providers  |
-| Browser         | Unavailable                                     | No home-screen widget backend                                                             |
-| Windows / Linux | Unavailable                                     | No widget backend yet                                                                     |
+| Platform        | What draws the widget           | Scope                                                                           |
+| --------------- | ------------------------------- | ------------------------------------------------------------------------------- |
+| iOS / macOS     | A generated WidgetKit extension | Layouts, button presses, stored snapshots; installed state is always `Unknown`  |
+| Android         | A generated `AppWidgetProvider` | The above, plus best-effort installed queries against the app's own App Widgets |
+| Browser         | Unavailable                     | No home-screen widget backend                                                   |
+| Windows / Linux | Unavailable                     | No widget backend yet                                                           |
 
-The app still owns the WidgetKit extension target or `AppWidgetProvider`. On Apple, pass an App Group identifier when constructing `HomeWidgetsPlugin` so the extension and the host share the same suite; without it, snapshots land in standard `UserDefaults` and capability reports `shared_store = false`. On Android, providers are discovered from the app package's `APPWIDGET_UPDATE` receivers; kind-to-provider matching is best-effort by class name.
+iOS needs an App Group, set as `app-group` under `[native.ios]`, for the storage the app shares with its extension. On macOS the two share a folder instead, which the Mac App Store doesn't accept.
 
-Interactive widget controls, timeline entries with multiple dates, configuration intents, glance/complication surfaces, and scaffolded extension templates are not implemented.
+An app can also draw its own widgets: `set` and `set_timeline` store text for an app-owned WidgetKit extension, `AppWidgetProvider`, or Jetpack Glance receiver to read. Configuration intents, Control Center controls, and Quick Settings tiles still need that native code.
 
 ## Binary protocol
 
@@ -58,6 +58,8 @@ All integers are little-endian `u32`. Strings are `u32` byte lengths followed by
 | 3  | Clear      | Kind string                            | Empty            |
 | 4  | Reload     | Empty (all) or kind string             | Empty            |
 | 5  | Installed  | Kind string                            | Installed `u32`  |
+| 13 | Publish    | A `layout::Widget`, at most 64 KiB     | Empty            |
+| 14 | Next press | Empty                                  | `layout::Press`  |
 
 Capability bits: supported=1, can_reload=2, can_query_installed=4, shared_store=8. Family is System=0, Small=1, Medium=2, Large=3 or ExtraLarge=4. Installed is Unknown=0, None=1 or Some=2. Kinds are 1–64 ASCII letters, digits, `.`, `_` or `-`. Titles have at most 256 UTF-8 bytes, bodies 1024, URLs 2048. Titles must contain non-whitespace text. Control characters are rejected except line feeds and tabs in bodies. Empty URLs mean no deep link; non-empty URLs must include a scheme separator.
 
@@ -65,29 +67,44 @@ Capability bits: supported=1, can_reload=2, can_query_installed=4, shared_store=
 
 <!-- {=p_home_widgetsSummary} -->
 
-Add `leptoskit_plugin_home_widgets` as a direct dependency and select the `home-widgets` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. Guests enable the `guest` feature and reuse `guest::HomeWidgets` rather than resolving the plugin on every call. The plugin publishes bounded snapshot text for `WidgetKit` and Android App Widgets and asks the OS to reload them; it does not draw the widget UI or scaffold the extension target.
+Add `leptoskit_plugin_home_widgets` as a direct dependency and select the `home-widgets` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. Guests enable the `guest` feature and reuse `guest::HomeWidgets` rather than resolving the plugin on every call. An app describes a widget once in Rust and declares it under `[[native.widgets]]`; the macOS, iOS, and Android builds generate the `WidgetKit` extension or App Widget that draws it and passes on its button presses.
 
 <!-- {/p_home_widgetsSummary} -->
 
 ## Use it
 
+```toml
+[native]
+plugins = ["home-widgets"]
+
+[[native.widgets]]
+kind = "status"
+name = "Inbox"
+```
+
 ```rust,ignore
-use leptoskit_plugin_home_widgets::{Family, Kind, Snapshot};
+use leptoskit_plugin_home_widgets::Kind;
 use leptoskit_plugin_home_widgets::guest::HomeWidgets;
+use leptoskit_plugin_home_widgets::layout::Button;
+use leptoskit_plugin_home_widgets::layout::Column;
+use leptoskit_plugin_home_widgets::layout::Layouts;
+use leptoskit_plugin_home_widgets::layout::Size;
+use leptoskit_plugin_home_widgets::layout::Text;
+use leptoskit_plugin_home_widgets::layout::Widget;
 
 let widgets = HomeWidgets::new()?;
-let capability = widgets.capability().await?;
-// Inspect capability.supported / shared_store before relying on reload.
-let snapshot = Snapshot::new(
-	Kind::new("status")?,
-	Family::Medium,
-	"Inbox",
-	"3 unread",
-	"myapp://inbox",
-)?;
-widgets.set(&snapshot).await?;
-widgets.reload(Some(snapshot.kind())).await?;
+let small = Column()
+	.child(Text("3 unread"))
+	.child(Button("read", "Mark read"));
+let widget = Widget::new(Kind::new("status")?, Layouts::new().size(Size::Small, small));
+widgets.publish(&widget).await?;
+
+while let Ok(press) = widgets.next_press().await {
+	// `press.id()` is "read".
+}
 ```
+
+[Home-screen and desktop widgets](https://leptoskit.dev/docs/guide/44-widgets.html) covers colours, sizes, dated changes, and what each platform needs.
 
 ## Learn more
 

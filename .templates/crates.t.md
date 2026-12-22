@@ -1410,9 +1410,10 @@ Add `{{ plugin_home_widgets.package.name }}` as a direct dependency and select t
 Linux, Windows, and terminal hosts automatically register it where it has a Rust
 implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
 explicit registration in a custom host. Guests enable the `guest` feature and reuse
-`guest::HomeWidgets` rather than resolving the plugin on every call. The plugin
-publishes bounded snapshot text for `WidgetKit` and Android App Widgets and asks the OS
-to reload them; it does not draw the widget UI or scaffold the extension target.
+`guest::HomeWidgets` rather than resolving the plugin on every call. An app describes a
+widget once in Rust and declares it under `[[native.widgets]]`; the macOS, iOS, and
+Android builds generate the `WidgetKit` extension or App Widget that draws it and passes
+on its button presses.
 <!-- {/p_home_widgetsSummary} -->
 
 <!-- {@p_live_activitiesSummary} -->

@@ -9,6 +9,7 @@ use roxmltree::Node;
 
 use super::ANDROID;
 use super::Edit;
+use super::MetaData;
 
 /// A plugin-declared Android `<service>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,12 +22,16 @@ pub struct ServiceComponent {
 	pub actions: Vec<String>,
 }
 
-/// A plugin-declared Android `<receiver>` with its intent-filter actions.
+/// A plugin-declared or generated Android `<receiver>` with its intent-filter
+/// actions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiverComponent {
 	pub name: String,
 	pub exported: bool,
+	/// What the system calls it, where it shows a receiver to people.
+	pub label: Option<String>,
 	pub actions: Vec<String>,
+	pub meta_data: Vec<MetaData<'static>>,
 }
 
 /// Inserts missing `<service>` and `<receiver>` elements into the application,
@@ -120,28 +125,39 @@ fn insertion(
 			continue;
 		}
 
-		if receiver.actions.is_empty() {
-			writeln!(
-				additions,
-				"<receiver {prefix}:name=\"{}\" {prefix}:exported=\"{}\"/>",
-				receiver.name, receiver.exported
-			)?;
-		} else {
-			writeln!(
-				additions,
-				"<receiver {prefix}:name=\"{}\" {prefix}:exported=\"{}\">",
-				receiver.name, receiver.exported
-			)?;
+		write!(
+			additions,
+			"<receiver {prefix}:name=\"{}\" {prefix}:exported=\"{}\"",
+			receiver.name, receiver.exported
+		)?;
 
-			for action in &receiver.actions {
-				writeln!(
-					additions,
-					"<intent-filter><action {prefix}:name=\"{action}\"/></intent-filter>"
-				)?;
-			}
-
-			additions.push_str("</receiver>\n");
+		if let Some(label) = &receiver.label {
+			write!(additions, " {prefix}:label=\"{label}\"")?;
 		}
+
+		if receiver.actions.is_empty() && receiver.meta_data.is_empty() {
+			additions.push_str("/>\n");
+			continue;
+		}
+
+		additions.push_str(">\n");
+
+		for action in &receiver.actions {
+			writeln!(
+				additions,
+				"<intent-filter><action {prefix}:name=\"{action}\"/></intent-filter>"
+			)?;
+		}
+
+		for entry in &receiver.meta_data {
+			writeln!(
+				additions,
+				"<meta-data {prefix}:name=\"{}\" {prefix}:{}=\"{}\"/>",
+				entry.name, entry.attribute, entry.value
+			)?;
+		}
+
+		additions.push_str("</receiver>\n");
 	}
 
 	if additions.is_empty() {
@@ -181,7 +197,9 @@ mod tests {
 		let receivers = [ReceiverComponent {
 			name: "dev.leptoskit.plugins.background.BootReceiver".into(),
 			exported: false,
+			label: None,
 			actions: vec!["android.intent.action.BOOT_COMPLETED".into()],
+			meta_data: Vec::new(),
 		}];
 		let output = app_components(source, &services, &receivers).unwrap();
 

@@ -692,6 +692,11 @@ impl IosSigning {
 					"manual iOS signing names one provisioning profile, and this app also embeds \
 					 its Safari extension, which needs its own; use automatic signing"
 				);
+				anyhow::ensure!(
+					!super::widgets::apple::configured(config, false),
+					"manual iOS signing names one provisioning profile, and this app also embeds \
+					 its widgets, which need their own; use automatic signing"
+				);
 				// The profile applies to every target Xcode builds, and the
 				// pods' own targets refuse one.
 				anyhow::ensure!(

@@ -97,7 +97,9 @@ Keep the lease for as long as the menu should stay installed; dropping it restor
 
 ## Desktop widgets
 
-The [`home-widgets`](plugin-inventory.md) plugin works on macOS the same way as on iOS: it publishes a snapshot and asks WidgetKit to reload timelines. Your app still owns the Widget extension and needs an App Group for a shared suite. macOS Notification Center widgets are not generated for you.
+Put a status and its main buttons on the desktop or in Notification Center, on macOS 14 and later. Describe the widget in Rust, declare it under `[[native.widgets]]`, and the build generates the WidgetKit extension inside your app. A press on one of its buttons reaches your running app, which suits an app that stays in the menu bar. [Home-screen and desktop widgets](../guide/44-widgets.md) shows how.
+
+The Mac App Store doesn't accept the way the app and its widgets share data, so ship an app with widgets with your Developer ID.
 
 ## Receive dropped files
 

@@ -647,6 +647,19 @@ fn configure(destination: &Path, sdk: &Path) -> Result<()> {
 			plugins.push((*name).into());
 		}
 
+		// `HomeWidgetsPluginTest` draws from the layouts this generates.
+		let widget = toml::toml! {
+			kind = "status"
+			name = "Status"
+			sizes = ["small", "medium", "large"]
+		};
+		native.insert("widgets".into(), vec![widget].into());
+		let ios = native
+			.entry("ios")
+			.or_insert_with(|| toml::Table::new().into())
+			.as_table_mut()
+			.context("native.ios must be a table")?;
+		ios.insert("app-group".into(), "group.dev.leptoskit.suite".into());
 		Ok(())
 	})?;
 

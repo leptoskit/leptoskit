@@ -1,6 +1,10 @@
 import Foundation
 import LeptosKitBridge
+import LeptosKitWidgetContent
 import WidgetKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Shared storage and WidgetKit reload surface used by the plugin.
 @MainActor
@@ -12,12 +16,20 @@ protocol HomeWidgetService {
     func kinds() -> [String]
     func reload(kind: String?)
     func reloadControls(kind: String?)
+    /// Stores a widget's layout and refreshes the widget when it changed.
+    func publish(_ content: Data, kind: String) throws
+    func unpublish(kind: String) throws
+    func nextPress() async throws -> WidgetStore.Press
 }
 
 extension HomeWidgetService {
     func reloadControls(kind: String?) {
         _ = kind
     }
+
+    func publish(_: Data, kind _: String) throws { throw PluginError.unavailable }
+    func unpublish(kind _: String) throws {}
+    func nextPress() async throws -> WidgetStore.Press { throw PluginError.unavailable }
 }
 
 /// Decoded home/lock-screen snapshot for WidgetKit extension targets.
@@ -145,9 +157,12 @@ public enum LeptosKitWidgetStore {
 private final class SystemHomeWidgetService: HomeWidgetService {
     static let prefix = LeptosKitWidgetStore.storagePrefix
     private let defaults: UserDefaults
+    private let host: LeptosKitWidgetHost?
     let sharedStoreReady: Bool
 
     init(appGroup: String?) {
+        host = LeptosKitWidgetHost(appGroup: appGroup)
+
         if let resolved = LeptosKitWidgetStore.resolvedAppGroup(appGroup),
            let suite = UserDefaults(suiteName: resolved) {
             defaults = suite
@@ -199,15 +214,116 @@ private final class SystemHomeWidgetService: HomeWidgetService {
         _ = kind
         #endif
     }
+
+    func publish(_ content: Data, kind _: String) throws {
+        guard let host else { throw PluginError.unavailable }
+        try host.publish(content)
+    }
+
+    func unpublish(kind: String) throws {
+        try host?.unpublish(kind: kind)
+    }
+
+    func nextPress() async throws -> WidgetStore.Press {
+        guard let host else { throw PluginError.unavailable }
+        return try await host.nextPress()
+    }
+}
+
+/// Publishes widgets and takes their button presses for an app whose Swift host
+/// or native Rust code decides what they show. A guest uses the plugin's
+/// `HomeWidgets` instead; an app needs only one of the two.
+@MainActor
+public final class LeptosKitWidgetHost {
+    private let store: WidgetStore
+    private var signal: WidgetPressSignal?
+    private var waiting: CheckedContinuation<Void, any Error>?
+    /// Which `nextPress` call is waiting, so an earlier one's cancellation
+    /// can't end a later one.
+    private var call = 0
+
+    /// Nil when the app and its widgets have no folder to share: on iOS, that
+    /// is without an App Group.
+    public init?(appGroup: String? = nil) {
+        guard let store = WidgetStore.current(appGroup: appGroup) else { return nil }
+        self.store = store
+        signal = WidgetPressSignal(store) { [weak self] in
+            MainActor.assumeIsolated { self?.wake() }
+        }
+        #if os(iOS)
+        // A suspended app isn't told about a press until it is in front again.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.wake() }
+        }
+        #endif
+    }
+
+    /// Shows an encoded `leptoskit_plugin_home_widgets::layout::Widget`. The
+    /// system limits how often it redraws a widget, so one that already shows
+    /// this is left alone.
+    public func publish(_ content: Data) throws {
+        let widget: WidgetContent
+
+        do {
+            widget = try WidgetContent(content)
+        } catch WidgetContentError.tooLarge {
+            throw PluginError.tooLarge
+        } catch {
+            throw PluginError.invalidArgument
+        }
+
+        if try store.write(content, kind: widget.kind) {
+            WidgetCenter.shared.reloadTimelines(ofKind: widget.kind)
+        }
+    }
+
+    /// Goes back to showing only the widget's name.
+    public func unpublish(kind: String) throws {
+        try store.remove(kind: kind)
+        WidgetCenter.shared.reloadTimelines(ofKind: kind)
+    }
+
+    /// The next button press, oldest first. A newer call ends an older one.
+    public func nextPress() async throws -> WidgetStore.Press {
+        finish(throwing: PluginError.cancelled)
+        call += 1
+        let current = call
+
+        while true {
+            if let press = store.takePress() { return press }
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { waiting = $0 }
+            } onCancel: {
+                Task { @MainActor in
+                    if self.call == current { self.finish(throwing: PluginError.cancelled) }
+                }
+            }
+        }
+    }
+
+    private func wake() {
+        let continuation = waiting
+        waiting = nil
+        continuation?.resume()
+    }
+
+    private func finish(throwing error: any Error) {
+        let continuation = waiting
+        waiting = nil
+        continuation?.resume(throwing: error)
+    }
 }
 
 /// Publishes snapshot, timeline, and Control Center bytes for WidgetKit
 /// extensions and asks WidgetCenter / ControlCenter to reload.
-/// Does not create, pin, or draw a widget; the app still owns its Widget extension.
+/// `[[native.widgets]]` has the build generate an extension that draws the
+/// layouts this stores; snapshots and timelines are for an app's own extension.
 @MainActor
 public final class HomeWidgetsPlugin: NativePlugin {
     public let name = "home-widgets"
-    public let methods: [UInt32] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    public let methods: [UInt32] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     private let service: any HomeWidgetService
     private var closed = false
 
@@ -246,6 +362,7 @@ public final class HomeWidgetsPlugin: NativePlugin {
         case 3:
             let kind = try payload.withUnsafeBytes { try KindReader($0).kind }
             service.remove(kind: kind)
+            try service.unpublish(kind: kind)
             return Data()
         case 4:
             let kind = try payload.withUnsafeBytes { try optionalKind($0) }
@@ -288,6 +405,16 @@ public final class HomeWidgetsPlugin: NativePlugin {
         case 12:
             _ = try payload.withUnsafeBytes { try KindReader($0).kind }
             throw PluginError.unavailable
+        case 13:
+            let content = payload.withUnsafeBytes { Data($0) }
+            guard let kind = try? WidgetContent(content).kind else {
+                throw PluginError.invalidArgument
+            }
+            try service.publish(content, kind: kind)
+            return Data()
+        case 14:
+            guard payload.count == 0 else { throw PluginError.invalidArgument }
+            return try await encode(service.nextPress())
         default:
             throw PluginError.unavailable
         }
@@ -305,6 +432,22 @@ public final class HomeWidgetsPlugin: NativePlugin {
 
         return data
     }
+}
+
+/// `layout::Press`: the widget, the button, and how many seconds ago.
+private func encode(_ press: WidgetStore.Press) -> Data {
+    var data = Data()
+    let append = { (value: UInt32) in
+        withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+    }
+
+    for text in [press.kind, press.button] {
+        append(UInt32(text.utf8.count))
+        data.append(contentsOf: text.utf8)
+    }
+
+    append(UInt32(clamping: Int(max(0, Date.now.timeIntervalSince(press.at)))))
+    return data
 }
 
 private func optionalKind(_ bytes: UnsafeRawBufferPointer) throws -> String? {
@@ -339,7 +482,7 @@ private struct Snapshot {
         url = try reader.text(maximum: 2048, multiline: false, required: false)
 
         if !url.isEmpty {
-            guard isAllowedURL(url) else { throw PluginError.invalidArgument }
+            guard widgetLinkIsAllowed(url) else { throw PluginError.invalidArgument }
         }
 
         try reader.finish()
@@ -489,37 +632,5 @@ private struct Reader {
 
     func finish() throws {
         guard offset == bytes.count else { throw PluginError.invalidArgument }
-    }
-}
-
-/// HTTP(S) or an app deep-link scheme; rejects javascript/data/file/blob/vbscript.
-private func isAllowedURL(_ url: String) -> Bool {
-    if url.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) {
-        return false
-    }
-
-    guard let separator = url.firstIndex(of: ":"),
-          separator > url.startIndex,
-          separator < url.index(before: url.endIndex)
-    else { return false }
-
-    let scheme = String(url[..<separator]).lowercased()
-
-    guard let first = scheme.unicodeScalars.first,
-          (97...122).contains(first.value)
-    else { return false }
-
-    guard scheme.unicodeScalars.dropFirst().allSatisfy({
-        let value = $0.value
-        return (97...122).contains(value)
-            || (48...57).contains(value)
-            || value == 43 || value == 45 || value == 46
-    }) else { return false }
-
-    switch scheme {
-    case "javascript", "data", "file", "blob", "vbscript":
-        return false
-    default:
-        return true
     }
 }

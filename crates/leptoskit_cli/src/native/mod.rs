@@ -37,6 +37,7 @@ mod registry;
 pub mod signing;
 mod watch;
 mod wearos;
+pub(crate) mod widgets;
 
 mod rust_desktop;
 pub(crate) mod safari;

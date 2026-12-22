@@ -1,13 +1,27 @@
 package dev.leptoskit.plugins.homewidgets
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Parcel
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.RemoteViews
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.leptoskit.bridge.PluginException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -117,6 +131,137 @@ class HomeWidgetsPluginTest {
             }
         }
 
+    @Test
+    fun publishedWidgetsAreStoredAndCleared() =
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val plugin = HomeWidgetsPlugin(context)
+                try {
+                    assertArrayEquals(byteArrayOf(), plugin.invoke(PUBLISH, buffer(WIDGET)))
+                    val content = WidgetPublications.read(context, "status")!!
+                    assertEquals("myapp://now", content.link)
+                    assertEquals(1_800_000_000_000, content.changeAfter(0))
+
+                    for (length in WIDGET.indices) {
+                        expectError(PluginException.INVALID_ARGUMENT) {
+                            plugin.invoke(PUBLISH, buffer(WIDGET.copyOf(length)))
+                        }
+                    }
+
+                    plugin.invoke(CLEAR, buffer(kindOnly("status")))
+                    assertNull(WidgetPublications.read(context, "status"))
+                } finally {
+                    plugin.close()
+                }
+            }
+        }
+
+    /** Inflates what a launcher would, from the resources the build generates. */
+    @Test
+    fun widgetsDrawFromTheGeneratedLayouts() =
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val content = WidgetContent.decode(buffer(WIDGET))
+                val views = WidgetViews(context, ComponentName(context, "Status"), content)
+                val medium = content.pictureAt(0).layoutAt(WidgetPicture.MEDIUM)!!
+                val drawn = inflate(context, views.root(medium), width = 320, height = 160)
+                val texts = drawn.descendants().filterIsInstance<TextView>().map { it.text.toString() }
+
+                assertEquals(listOf("Recording \u2713", "5 min", "Open", "A longer line"), texts)
+                val button = drawn.descendants().first { it.contentDescription == "Save the last 5 minutes" }
+                val surface = (button as ViewGroup).getChildAt(0)
+                assertTrue(button.hasOnClickListeners())
+                assertTrue(
+                    button.height >= 48 *
+                        context.resources.displayMetrics.density
+                            .toInt(),
+                )
+                assertEquals(button.width to button.height, surface.width to surface.height)
+            }
+        }
+
+    /** A launcher refuses views nested deeper than it allows. */
+    @Test
+    fun theDeepestLayoutReachesALauncher() =
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val content = WidgetContent.decode(buffer(WIDGET))
+                val views = WidgetViews(context, ComponentName(context, "Status"), content)
+                val text: WidgetNode = WidgetNode.Text(false, "deep", WidgetTextStyle.BODY, null, 1)
+                val deepest =
+                    (1..7).fold(text) { child, _ -> WidgetNode.Stack(false, false, 4, 0, listOf(child)) }
+                val parcel = Parcel.obtain()
+
+                try {
+                    views.root(deepest).writeToParcel(parcel, 0)
+                    parcel.setDataPosition(0)
+                    val drawn = inflate(context, RemoteViews(parcel), width = 160, height = 160)
+                    assertTrue(drawn.descendants().any { it is TextView && it.text == "deep" })
+                } finally {
+                    parcel.recycle()
+                }
+            }
+        }
+
+    @Test
+    fun pressesWaitForTheApp() =
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val plugin = HomeWidgetsPlugin(context)
+                val provider = object : LeptosKitWidgetProvider("status") {}
+                val press = { button: String ->
+                    provider.onReceive(
+                        context,
+                        Intent(LeptosKitWidgetProvider.ACTION_PRESS)
+                            .setData(Uri.fromParts("leptoskit-widget", button, null)),
+                    )
+                }
+                val expected = { button: String -> kindOnly("status") + kindOnly(button) + ByteArray(4) }
+                try {
+                    // Pressed while nothing was listening.
+                    press("save.5")
+                    assertArrayEquals(expected("save.5"), plugin.invoke(NEXT_PRESS, empty()))
+
+                    // Pressed while the app waits for one.
+                    val next = async(start = CoroutineStart.UNDISPATCHED) { plugin.invoke(NEXT_PRESS, empty()) }
+                    press("open")
+                    assertArrayEquals(expected("open"), next.await())
+                } finally {
+                    plugin.close()
+                }
+            }
+        }
+
+    private fun inflate(
+        context: Context,
+        views: RemoteViews,
+        width: Int,
+        height: Int,
+    ): View {
+        val density = context.resources.displayMetrics.density
+        val (across, down) = listOf(width, height).map { (it * density).toInt() }
+        val parent = FrameLayout(context)
+        val drawn = views.apply(context, parent)
+        parent.addView(drawn)
+        parent.measure(
+            View.MeasureSpec.makeMeasureSpec(across, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(down, View.MeasureSpec.EXACTLY),
+        )
+        parent.layout(0, 0, across, down)
+        return drawn
+    }
+
+    private fun View.descendants(): Sequence<View> =
+        sequence {
+            yield(this@descendants)
+            val group = this@descendants as? ViewGroup ?: return@sequence
+            for (index in 0 until group.childCount) yieldAll(group.getChildAt(index).descendants())
+        }
+
     private suspend fun expectError(
         code: Int,
         block: suspend () -> Unit,
@@ -139,6 +284,26 @@ class HomeWidgetsPluginTest {
         const val SET_QUICK_TILE = 11
         const val GET_QUICK_TILE = 12
         const val INSTALLED_NONE = 1
+        const val PUBLISH = 13
+        const val NEXT_PRESS = 14
+
+        /** `tests/widget.hex`, which the Rust and Swift tests read too. */
+        val WIDGET =
+            (
+                "01000000060000007374617475730b0000006d796170703a2f2f6e6f7701000000ffe8ecff5c2128" +
+                    "ff02000000000000000000000002000000000000000200000000000000090000005265636f726469" +
+                    "6e670000000000000000010000000000000001000000000000000000000009000000000000000300" +
+                    "00000100000001000000060000000200000005000000030000000000000000000000030000000100" +
+                    "0000331219fffff1f4ff02000000010000000d0000005265636f7264696e6720e29c930100000000" +
+                    "00000001000000000000000600000001000000050000000100000006000000736176652e35050000" +
+                    "0035206d696e170000005361766520746865206c6173742035206d696e7574657305000000000000" +
+                    "0001000000331219fffff1f4ff01000000ffe8ecff5c2128ff0500000000000000040000006f7065" +
+                    "6e040000004f70656e00000000000000000b0000006d796170703a2f2f6e6f770000000000000000" +
+                    "02000000000000000d00000041206c6f6e676572206c696e650000000001000000331219fffff1f4" +
+                    "ff03000000010000000400000000000000a401000001000000331219fffff1f4ff00d2496b000000" +
+                    "0001000000000000000200000000000000120000004e6f742075706461746564206c6174656c7900" +
+                    "000000000000000100000000000000"
+            ).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
         fun empty(): ByteBuffer = ByteBuffer.allocate(0)
 
