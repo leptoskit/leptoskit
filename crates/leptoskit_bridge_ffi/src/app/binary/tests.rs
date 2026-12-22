@@ -904,10 +904,12 @@ fn binary_encoding_eliminates_rest_json_and_shrinks_wire_bytes() {
 #[test]
 fn pointer_hints_reach_a_window_that_has_a_pointer() {
 	let id = Yoga::new().create_node();
-	let mut props = NativeProps::default();
-	props.tooltip = Some("Rename".into());
-	props.tracks_hover = Some(leptoskit_native::HoverTracking::Style);
-	props.tracks_context_menu = Some(true);
+	let props = NativeProps {
+		tooltip: Some("Rename".into()),
+		tracks_hover: Some(leptoskit_native::HoverTracking::Style),
+		tracks_context_menu: Some(true),
+		..NativeProps::default()
+	};
 	let mutations = [Mutation::UpdateProps {
 		id,
 		props: Box::new(props),

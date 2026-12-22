@@ -1172,9 +1172,8 @@ impl NativeBackend for GtkBackend {
 		};
 		widget.sync_pointer();
 		widget.overlay = matches!(kind, NativeKind::Modal | NativeKind::Popover).then(|| {
-			Overlay::new(kind == NativeKind::Popover, &widget.frame, move || {
-				emit(NativeEvent::Dismiss);
-			})
+			let popover = kind == NativeKind::Popover;
+			Overlay::new(popover, &widget.frame, move || emit(NativeEvent::Dismiss))
 		});
 		connect(&self.state, id, &widget);
 		let mut state = self.state.borrow_mut();
