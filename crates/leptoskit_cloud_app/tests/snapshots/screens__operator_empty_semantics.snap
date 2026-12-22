@@ -1,66 +1,103 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 2719
 expression: screen.semantics()
 ---
+button "Skip to the page"
 banner
   button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Account"
+  status "" live=polite atomic
+  button "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
   button "Your account"
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
+navigation "Console: ana"
   button "Projects"
   button "New project"
-  button "Billing"
-  button "Organisation settings"
-  button "Operator" [current=page]
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana"
+  group "This cloud"
+    button "Operator" [current=page]
 main
   heading(1) "Operator"
-  button "Refresh operator settings"
-  text "Manage access, plans, prices and individual limits for this cloud."
+  button "Refresh the lists, limits and prices"
+  status "" live=polite atomic
+  text "While this cloud is invite-only, invites and the waitlist decide who gets in. Plan grants, limits and prices decide what each organisation may use."
+  button "Waitlist"
+  button "Plan grants"
+  button "Limits"
+  button "Plans and prices"
   region "Invites"
     heading(2) "Invites"
+    text "A code lets someone in while this cloud is invite-only."
     group "Issue an invite"
-      textbox "What it's for"
-      textbox "Only for this email (optional)"
-      textbox "Uses"
-      textbox "Days until it expires (optional)"
-      radiogroup "Plan it grants (optional)"
-        radio "No plan" [checked=true]
+      text "Note (optional)"
+      textbox "Note (optional)" description="Who it's for, such as Beta group. Only operators see it, in this list."
+      text "Who it's for, such as Beta group. Only operators see it, in this list."
+      text "Only for this email (optional)"
+      textbox "Only for this email (optional)" description="Left empty, anyone with the code can use it."
+      text "Left empty, anyone with the code can use it."
+      text "Uses"
+      textbox "Uses" [required=true]
+      text "Days until it expires (optional)"
+      textbox "Days until it expires (optional)" description="Left empty, it never expires."
+      text "Left empty, it never expires."
+      radiogroup "Plan it grants"
+        radio "Usual plan" [checked=true] description="The usual plan is the one anyone signing up gets: this cloud's trial, if it has one, then its free plan."
         radio "Hobby" [checked=false]
         radio "Pro" [checked=false]
         radio "Staff" [checked=false]
+      text "The usual plan is the one anyone signing up gets: this cloud's trial, if it has one, then its free plan."
       button "Issue invite"
-    text "No invites yet. Issue one above, or from the CLI:"
-    button "Copy lk cloud operator invite issue --note \"Beta group\""
-    text "lk cloud operator invite issue --note \"Beta group\""
+      text ""
+    status "" live=polite atomic
+    text "No invites yet. Issue one above, or from the command line:"
+    text "lk cloud operator invite issue --note \"<who it's for>\" --url https://cloud.example.test"
+    button "Copy lk cloud operator invite issue"
+    status "" live=polite atomic
   region "Waitlist"
     heading(2) "Waitlist"
+    text "People who asked to get in, the longest waiting first."
+    status "" live=polite atomic
     text "Nobody has joined the waitlist yet."
   region "Plan grants"
     heading(2) "Plan grants"
+    text "A plan for an organisation without payment, for as long as you say."
     group "Grant a plan"
-      textbox "Organisation"
-      radiogroup "Plan"
+      text "Organisation"
+      textbox "Organisation" [required=true] description="The slug in its address, such as acme ."
+      text "The slug in its address, such as\u{a0}acme."
+      radiogroup "Plan" [required=true]
         radio "Hobby" [checked=false]
         radio "Pro" [checked=false]
         radio "Staff" [checked=false]
-      textbox "Note (optional)"
+      text "Days the plan lasts (optional)"
+      textbox "Days the plan lasts (optional)" description="Left empty, it lasts until it's revoked."
+      text "Left empty, it lasts until it's revoked."
+      text "Note (optional)"
+      textbox "Note (optional)" description="Why they have it, for the other operators."
+      text "Why they have it, for the other operators."
       button "Grant plan"
-    text "No organisation has a granted plan."
+      text ""
+    status "" live=polite atomic
+    text "No plan grants yet. Grant one above, or from the command line:"
+    text "lk cloud operator plan grant <organisation> --plan <plan> --url https://cloud.example.test"
+    button "Copy lk cloud operator plan grant"
+    status "" live=polite atomic
   region "Organisation limits"
     heading(2) "Organisation limits"
-    text "Use a personal organisation’s slug to change one account. Its plan and billing stay the same."
-    textbox "Organisation slug"
+    text "Raise or lower what one organisation may use. Its plan and billing stay the same."
+    text "Organisation slug"
+    textbox "Organisation slug" [required=true] description="The slug in its address, such as acme . For one person's account, use their personal\u{a0}organisation's."
+    text "The slug in its address, such as acme. For one person's account, use their personal\u{a0}organisation's."
     button "Look up limits"
   region "Plans and prices"
     heading(2) "Plans and prices"
-    text "This cloud uses the deployment catalogue. Saving changes here replaces it for everyone."
+    text "What every plan costs and includes, for everyone on this cloud."
+    text "This cloud uses its deployment's catalogue. Saving one here replaces it for everyone."
     button "Edit catalogue"
 navigation "Sections"
-  button "Apps"
-  button "Operator" [current=page]
-  button "You"
+  button "Projects"
+  button "Billing"
+  button "Settings for ana"
+  button "Account" [current=location]

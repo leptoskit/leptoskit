@@ -147,7 +147,7 @@ The handle is `Copy`, so any number of handlers can capture it. Give one handle 
 - **Web:** the element is focused with `focus()`. A `Text`, a heading or a container takes focus too: it gets `tabindex="-1"`, so it can be focused from code without joining the Tab order.
 - **Terminal:** focus moves to any widget in the focus ring, and the widget hears `Focus` as it would from Tab.
 - **Linux (GTK):** the widget grabs focus if GTK lets it take focus.
-- **macOS:** text fields and text areas become first responder. Buttons, switches, checkboxes and sliders take focus only while Keyboard Navigation is turned on in System Settings, which is how macOS treats them everywhere. Text and containers are left alone.
+- **macOS:** text fields and text areas become first responder. Buttons, pressables, switches, checkboxes and sliders take focus only while Keyboard Navigation is turned on in System Settings, which is how macOS treats them everywhere. Text and containers are left alone.
 - **Windows:** buttons, toggles, sliders and text fields take focus. Text and containers are left alone.
 - **iOS:** a text field or text area takes the keyboard. Any other widget takes the VoiceOver cursor instead, because iOS has no keyboard focus for it without a hardware keyboard.
 - **Android:** a text field takes input focus. Other widgets take focus when the device is driven by a keyboard or remote, and take the TalkBack cursor either way. The on-screen keyboard is not raised for you.

@@ -2,42 +2,113 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"ana"                                        #f3ebdf on #241e2b 13.71
-"/"                                          #b9adbd on #241e2b  7.54
-"notes"                                      #f3ebdf on #241e2b 13.71
-"staging"                                    #f08e76 on #241e2b  6.82
-"Hobby"                                      #c3bbb5 on #241e2b  8.56
-"A"                                          #1b1720 on #f3ebdf 14.92
-"ana"                                        #f3ebdf on #241e2b 13.71
-"Filter projects"                            #c3bbb5 on #241e2b  8.56
-"/"                                          #b9adbd on #1b1720  8.21
-"Projects"                                   #c3bbb5 on #241e2b  8.56
-"PROJECTS"                                   #b9adbd on #241e2b  7.54
-"N"                                          #f3ebdf on #1b1720 14.92
-"notes"                                      #f3ebdf on #32283a 11.84
-"B"                                          #c3bbb5 on #1b1720  9.32
-"Blog"                                       #c3bbb5 on #241e2b  8.56
-"New project"                                #c3bbb5 on #241e2b  8.56
-"Billing"                                    #c3bbb5 on #241e2b  8.56
-"Organisation"                               #c3bbb5 on #241e2b  8.56
-"notes"                                      #f3ebdf on #1b1720 14.92
-"ana/notes overview"                         #f3ebdf on #1b1720 14.92
-"production"                                 #c3bbb5 on #1b1720  9.32
-"staging"                                    #1b1720 on #f3ebdf 14.92
-"pr-81"                                      #c3bbb5 on #1b1720  9.32
-"pr-80"                                      #c3bbb5 on #1b1720  9.32
-"Overview"                                   #f3ebdf on #32283a 11.84
-"Users"                                      #c3bbb5 on #1b1720  9.32
-"Organisations"                              #c3bbb5 on #1b1720  9.32
-"Now running"                                #f3ebdf on #241e2b 13.71
-"Workings"                                   #5cc8b8 on #262c33  6.98
-"Nothing has shipped to staging yet."        #f3ebdf on #241e2b 13.71
-"TERMINAL"                                   #b9adbd on #32283a  6.52
-"Copy"                                       #f3ebdf on #241e2b 13.71
-"$"                                          #b9adbd on #32283a  6.52
-"lk cloud deploy --environment staging"      #f3ebdf on #32283a 11.84
-"Scale"                                      #f3ebdf on #241e2b 13.71
-"Workings"                                   #5cc8b8 on #262c33  6.98
-"For trying things before production."       #c3bbb5 on #241e2b  8.56
-"app: s, 256 MiB · 1 copy · always on"       #f3ebdf on #241e2b 13.71
-"! Changed here since the last release's "   #e3b341 on #241e2b  8.33
+"Skip to the page"                           #ffffff on #211a41 16.29
+"ana"                                        #ffffff on #211a41 16.29
+"/"                                          #cacad3 on #211a41 10.01
+"notes"                                      #ffffff on #211a41 16.29
+"/"                                          #cacad3 on #211a41 10.01
+"staging"                                    #ffffff on #211a41 16.29
+"Hobby"                                      #cacad3 on #211a41 10.01
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
+"ana"                                        #ffffff on #211a41 16.29
+"Projects"                                   #cacad3 on #211a41 10.01
+"N"                                          #ffffff on #342556 13.59
+"notes"                                      #ffffff on #342556 13.59
+"B"                                          #cacad3 on #211a41 10.01
+"Blog"                                       #cacad3 on #211a41 10.01
+"New project"                                #cacad3 on #211a41 10.01
+"Organisation"                               #cacad3 on #211a41 10.01
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #cacad3 on #211a41 10.01
+"staging"                                    #ffffff on #181232 17.93
+"Where you try things before production."    #cacad3 on #181232 11.01
+"production"                                 #ffffff on #181232 17.93
+"staging"                                    #ffffff on #342556 13.59
+"pr-81"                                      #ffffff on #181232 17.93
+"pr-80"                                      #ffffff on #181232 17.93
+"Overview"                                   #ffffff on #181232 17.93
+"App users"                                  #bcb1d3 on #181232  8.85
+"App orgs"                                   #bcb1d3 on #181232  8.85
+"Not running yet"                            #ffffff on #211a41 16.29
+"Workings"                                   #cacad3 on #211a41 10.01
+"Nothing has shipped to staging yet. In t"   #cacad3 on #211a41 10.01
+"Terminal"                                   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud login"                             #ffffff on #342556 13.59
+"--url https://cloud.example.test"           #cacad3 on #342556  8.35
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud link"                              #ffffff on #342556 13.59
+"--org ana --project notes --url https://"   #cacad3 on #342556  8.35
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud deploy"                            #ffffff on #342556 13.59
+"--environment staging"                      #cacad3 on #342556  8.35
+"Scale"                                      #ffffff on #211a41 16.29
+"Workings"                                   #cacad3 on #211a41 10.01
+"Size"                                       #cacad3 on #211a41 10.01
+"s, 256 MiB"                                 #ffffff on #211a41 16.29
+"Instances"                                  #cacad3 on #211a41 10.01
+"1"                                          #ffffff on #211a41 16.29
+"When idle"                                  #cacad3 on #211a41 10.01
+"Stays on"                                   #ffffff on #211a41 16.29
+"Scale changed:"                             #bcb1d3 on #211a41  8.04
+"the first deployment starts at it; after"   #cacad3 on #211a41 10.01
+"leptoskit.toml"                             #ffffff on #342556 13.59
+"sets the scale again, so set it under"      #cacad3 on #211a41 10.01
+"[cloud.environments.staging]"               #ffffff on #342556 13.59
+"there to keep\u{a0}it."                     #cacad3 on #211a41 10.01
+"From your terminal"                         #ffffff on #211a41 16.29
+"These work from any folder. Variables, s"   #cacad3 on #211a41 10.01
+"Set a\u{a0}variable"                        #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud var set <NAME> <value>"            #ffffff on #342556 13.59
+"--org ana --project notes --environment "   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Keep a secret, read from a variable in y"   #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud secret set <NAME> --from-env <V"   #ffffff on #342556 13.59
+"--org ana --project notes --environment "   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Add a domain: it prints the DNS records "   #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud domain add <hostname>"             #ffffff on #342556 13.59
+"--org ana --project notes --environment "   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud domain verify <hostname>"          #ffffff on #342556 13.59
+"--org ana --project notes --environment "   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Change its scale, such as to size"          #cacad3 on #211a41 10.01
+"xs"                                         #ffffff on #342556 13.59
+","                                          #cacad3 on #211a41 10.01
+"smaller than its"                           #cacad3 on #211a41 10.01
+"s"                                          #ffffff on #342556 13.59
+"now; sizes run from"                        #cacad3 on #211a41 10.01
+"xs"                                         #ffffff on #342556 13.59
+"to\u{a0}"                                   #cacad3 on #211a41 10.01
+"xl"                                         #ffffff on #342556 13.59
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud env update staging --size xs"      #ffffff on #342556 13.59
+"--org ana --project notes --url https://"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"The environment's first deployment start"   #bcb1d3 on #211a41  8.04
+"leptoskit.toml"                             #cacad3 on #342556  8.35
+"sets the scale again, so set"               #bcb1d3 on #211a41  8.04
+"size = \"xs\""                              #cacad3 on #342556  8.35
+"under"                                      #bcb1d3 on #211a41  8.04
+"[cloud.environments.staging]"               #cacad3 on #342556  8.35
+"there to keep\u{a0}it."                     #bcb1d3 on #211a41  8.04
+"Can't be undone"                            #f7857d on #211a41  6.68
+"Delete staging with its database, files "   #cacad3 on #211a41 10.01
+"staging"                                    #ffffff on #342556 13.59
+","                                          #cacad3 on #211a41 10.01
+"its name, in place"                         #cacad3 on #211a41 10.01
+"of\u{a0}"                                   #cacad3 on #211a41 10.01
+"<environment>"                              #ffffff on #342556 13.59
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud env delete staging --confirm <e"   #ffffff on #342556 13.59
+"--org ana --project notes --url https://"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Day-to-day "                                #ffffff on #211a41 16.29
+"commands"                                   #ffffff on #211a41 16.29

@@ -2,61 +2,62 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"ana"                                        #34283f on #fdf3e4 12.57
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"ana"                                        #34283f on #fdf3e4 12.57
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #584d60 on #fdf3e4  7.23
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #584d60 on #fdf3e4  7.23
-"Organisation"                               #34283f on #f6e6d8 11.33
-"Organisation"                               #34283f on #fdf3e4 12.57
-"A"                                          #2a2033 on #ffcc4d 10.35
-"ana"                                        #584d60 on #fdf3e4  7.23
-"General"                                    #34283f on #fdf3e4 12.57
-"Organisation profile"                       #34283f on #fdf3e4 12.57
-"Its name, short name and logo, which eve"   #584d60 on #fdf3e4  7.23
-"Name"                                       #34283f on #fdf3e4 12.57
-"Short name"                                 #34283f on #fdf3e4 12.57
-"Lowercase letters, digits and dashes, us"   #584d60 on #fdf3e4  7.23
-"Logo"                                       #34283f on #fdf3e4 12.57
-"The https address of a square picture. L"   #584d60 on #fdf3e4  7.23
-"Verified domains"                           #34283f on #fdf3e4 12.57
-"People with a confirmed address at these"   #584d60 on #fdf3e4  7.23
-"No domains yet."                            #584d60 on #fdf3e4  7.23
-"Single sign-on"                             #34283f on #fdf3e4 12.57
-"People at your verified domains sign in "   #584d60 on #fdf3e4  7.23
-"It signs in only people at domains verif"   #584d60 on #fdf3e4  7.23
-"Redirect URI"                               #34283f on #fdf3e4 12.57
-"https://cloud.example.test/auth/callback"   #34283f on #fdf3e4 12.57
-"Register this as the sign-in redirect UR"   #584d60 on #fdf3e4  7.23
-"Sign-in policy"                             #34283f on #fdf3e4 12.57
-"How members must have signed in to work "   #584d60 on #fdf3e4  7.23
-"Members' two-step verification"             #34283f on #fdf3e4 12.57
-"Optional"                                   #34283f on #fdf3e4 12.57
-"The identity provider's counts when sing"   #584d60 on #fdf3e4  7.23
-"Sign in again"                              #34283f on #fdf3e4 12.57
-"Not asked"                                  #34283f on #fdf3e4 12.57
-"Counted from when they last signed in."     #584d60 on #fdf3e4  7.23
-"Directory sync"                             #34283f on #fdf3e4 12.57
-"Your identity provider, such as Okta or "   #584d60 on #fdf3e4  7.23
-"It adds only people at domains verified "   #584d60 on #fdf3e4  7.23
-"SCIM base URL"                              #34283f on #fdf3e4 12.57
-"https://cloud.example.test/auth/scim/000"   #34283f on #fdf3e4 12.57
-"Enter this at your identity provider, wh"   #584d60 on #fdf3e4  7.23
-"IT admin setup"                             #34283f on #fdf3e4 12.57
-"Send your IT admin a link to set up what"   #584d60 on #fdf3e4  7.23
-"Domains"                                    #34283f on #f6e6d8 11.33
-"Add and verify domains. Only members rem"   #584d60 on #f6e6d8  6.51
-"Single sign-on"                             #34283f on #f6e6d8 11.33
-"Set up sign-in through your identity pro"   #584d60 on #f6e6d8  6.51
-"Directory sync"                             #34283f on #f6e6d8 11.33
-"Connect your identity provider's directo"   #584d60 on #f6e6d8  6.51
-"IT admin's email (optional)"                #34283f on #fdf3e4 12.57
-"We'll email them the link, and only some"   #584d60 on #fdf3e4  7.23
-"Leave organisation"                         #34283f on #fdf3e4 12.57
-"You'll lose access to ana until someone "   #584d60 on #fdf3e4  7.23
-"Delete organisation"                        #34283f on #fdf3e4 12.57
-"A personal organisation goes when the ac"   #584d60 on #fdf3e4  7.23
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Hobby"                                      #4f4264 on #fef0fc  8.31
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"New project"                                #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #2a1a40 on #ffddef 12.76
+"Organisation settings"                      #2a1a40 on #ffffff 15.91
+"A"                                          #2a1a40 on #ffddef 12.76
+"ana"                                        #4f4264 on #ffffff  9.15
+"General"                                    #2a1a40 on #ffffff 15.91
+"Organisation profile"                       #2a1a40 on #fef0fc 14.45
+"Its name, slug and logo, which everyone "   #4f4264 on #fef0fc  8.31
+"Name"                                       #2a1a40 on #fef0fc 14.45
+"Slug"                                       #2a1a40 on #fef0fc 14.45
+"Its address in the console and on the co"   #6c5984 on #fef0fc  5.61
+"Logo"                                       #2a1a40 on #fef0fc 14.45
+"The https address of a square picture. L"   #6c5984 on #fef0fc  5.61
+"Verified domains"                           #2a1a40 on #fef0fc 14.45
+"People with a confirmed address at these"   #4f4264 on #fef0fc  8.31
+"No domains yet."                            #4f4264 on #fef0fc  8.31
+"Single sign-on"                             #2a1a40 on #fef0fc 14.45
+"People at your verified domains sign in "   #4f4264 on #fef0fc  8.31
+"It signs in only people at domains verif"   #6c5984 on #fef0fc  5.61
+"Redirect URI"                               #2a1a40 on #fef0fc 14.45
+"https://cloud.example.test/auth/callback"   #2a1a40 on #ffddef 12.76
+"Register this as the sign-in redirect UR"   #6c5984 on #fef0fc  5.61
+"Sign-in policy"                             #2a1a40 on #fef0fc 14.45
+"How members must have signed in to work "   #4f4264 on #fef0fc  8.31
+"Members' two-step verification"             #2a1a40 on #fef0fc 14.45
+"Optional"                                   #2a1a40 on #fef0fc 14.45
+"A second step at the identity provider c"   #6c5984 on #fef0fc  5.61
+"How often members sign in again"            #2a1a40 on #fef0fc 14.45
+"Not asked"                                  #2a1a40 on #fef0fc 14.45
+"Counted from when they last signed in."     #6c5984 on #fef0fc  5.61
+"Directory sync"                             #2a1a40 on #fef0fc 14.45
+"Your identity provider, such as Okta or "   #4f4264 on #fef0fc  8.31
+"It adds only people at domains verified "   #6c5984 on #fef0fc  5.61
+"SCIM base URL"                              #2a1a40 on #fef0fc 14.45
+"https://cloud.example.test/auth/scim/000"   #2a1a40 on #ffddef 12.76
+"Enter this at your identity provider, wh"   #6c5984 on #fef0fc  5.61
+"IT admin setup"                             #2a1a40 on #fef0fc 14.45
+"Send your IT admin a link to set up what"   #4f4264 on #fef0fc  8.31
+"Domains"                                    #2a1a40 on #ffddef 12.76
+"Add and verify domains. Only members rem"   #4f4264 on #ffddef  7.34
+"Single sign-on"                             #2a1a40 on #ffddef 12.76
+"Set up sign-in through your identity pro"   #4f4264 on #ffddef  7.34
+"Directory sync"                             #2a1a40 on #ffddef 12.76
+"Connect your identity provider's directo"   #4f4264 on #ffddef  7.34
+"IT admin's email (optional)"                #2a1a40 on #fef0fc 14.45
+"An email takes them the link, and only s"   #6c5984 on #fef0fc  5.61
+"Leave organisation"                         #2a1a40 on #fef0fc 14.45
+"It's your own organisation, named for yo"   #4f4264 on #fef0fc  8.31
+"Delete organisation"                        #2a1a40 on #fef0fc 14.45
+"A personal organisation goes when the ac"   #4f4264 on #fef0fc  8.31

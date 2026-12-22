@@ -37,7 +37,6 @@ use crate::account::OrganizationSummary;
 use crate::account::PendingInvitation;
 use crate::account::WhoAmI;
 use crate::tables::ApiToken;
-use crate::tables::Deployment;
 use crate::tables::Project;
 
 /// How long an invitation's link works.
@@ -117,6 +116,13 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 	};
 
 	let waitlisted = !admitted && super::waitlist::is_waiting(cx.db(), account).await?;
+	// Only a person makes organisations.
+	let organization_room = match caller {
+		Caller::Person { .. } => {
+			super::billing::organization_room(cx.db(), services.shipping(), account).await?
+		}
+		Caller::Token(_) => None,
+	};
 
 	Ok(WhoAmI {
 		account: account.uuid(),
@@ -127,6 +133,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		waitlisted,
 		organizations,
 		token,
+		organization_room,
 	})
 }
 
@@ -204,7 +211,7 @@ pub(crate) fn check_organization_slug(slug: &str) -> rpc::Result<()> {
 
 	if RESERVED_ORGANIZATION_SLUGS.contains(&slug) {
 		return Err(rpc::Error::invalid(format!(
-			"invalid_slug: `{slug}` is reserved for the console's own pages"
+			"invalid_slug: `{slug}` is one of the console's own addresses; choose another"
 		)));
 	}
 
@@ -339,20 +346,18 @@ async fn refuse_while_deploying(
 	db: &impl leptoskit_db::Read,
 	organization: &Org,
 ) -> rpc::Result<()> {
-	let organization_id = organization.id;
-
-	if let Some(row) = Deployment::query()
-		.filter(|row| {
-			row.organization_id.eq(organization_id) & row.in_flight_environment.is_not_null()
-		})
-		.first(db)
-		.await?
-	{
+	if let Some(under_way) = super::deployments::under_way_in(db, organization.id).await? {
+		let super::deployments::UnderWay {
+			number,
+			project,
+			environment,
+			doing,
+		} = under_way;
 		return Err(rpc::Error::conflict(format!(
-			"deployment_in_flight: deployment #{} is {}; wait for it, or cancel it, before \
-			 changing the slug",
-			row.number,
-			row.state.0.name()
+			"deployment_in_flight: deployment #{number} of `{project}/{environment}` is {doing}, \
+			 and its build carries the slug; change the slug once it's done (`lk cloud \
+			 deployments --org {} --project {project} --environment {environment}` lists it)",
+			organization.slug
 		)));
 	}
 
@@ -823,9 +828,11 @@ pub(crate) async fn redeem_cloud_invite(
 				offered_plan: invite_plan,
 			} if already_admitted => {
 				return Err(rpc::Error::conflict(format!(
-					"plan_not_applied: `{}` is already on the `{current_plan}` plan, so this \
-					 invite's `{invite_plan}` plan wasn't applied",
-					org.slug
+					"plan_not_applied: `{}` is already on the {} plan, so this invite's {} plan \
+					 wasn't applied",
+					org.slug,
+					super::billing::plan_named(&current_plan),
+					super::billing::plan_named(&invite_plan)
 				)));
 			}
 			super::plans::OfferOutcome::NoPlan

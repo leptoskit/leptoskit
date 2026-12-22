@@ -213,9 +213,9 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 			Outcome::Refused(403, "project_token")
 		}
 
-		// The fixture's production has no earlier release to return to: a
+		// The fixture's production has its first deployment under way: a
 		// caller who may roll back gets as far as finding that out.
-		_ if operation == "rollback" => Outcome::Refused(409, "rollback_unavailable"),
+		_ if operation == "rollback" => Outcome::Refused(409, "deployment_in_flight"),
 		// The fixture's DNS holds no challenge record: a caller who may
 		// verify gets as far as finding that out.
 		_ if operation == "verify_domain" => Outcome::Refused(409, "domain_not_verified"),

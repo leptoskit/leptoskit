@@ -2,37 +2,36 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"ana"                                        #34283f on #fdf3e4 12.57
-"/"                                          #655869 on #fdf3e4  6.06
-"notes"                                      #34283f on #fdf3e4 12.57
-"production"                                 #fffaf0 on #b2412a  5.48
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"ana"                                        #34283f on #fdf3e4 12.57
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #584d60 on #fdf3e4  7.23
-"PROJECTS"                                   #655869 on #fdf3e4  6.06
-"N"                                          #34283f on #fffaf0 13.27
-"notes"                                      #34283f on #f6e6d8 11.33
-"B"                                          #584d60 on #fffaf0  7.63
-"Blog"                                       #584d60 on #fdf3e4  7.23
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #584d60 on #fdf3e4  7.23
-"Organisation"                               #584d60 on #fdf3e4  7.23
-"notes"                                      #34283f on #fffaf0 13.27
-"ana/notes overview"                         #34283f on #fffaf0 13.27
-"production"                                 #fffaf0 on #34283f 13.27
-"staging"                                    #584d60 on #fffaf0  7.63
-"pr-81"                                      #584d60 on #fffaf0  7.63
-"pr-80"                                      #584d60 on #fffaf0  7.63
-"Overview"                                   #584d60 on #fffaf0  7.63
-"Users"                                      #584d60 on #fffaf0  7.63
-"Organisations"                              #34283f on #f6e6d8 11.33
-"Organisations"                              #34283f on #fdf3e4 12.57
-"All organisations"                          #34283f on #fdf3e4 12.57
-"The newest organisations first, 50 at a "   #584d60 on #fdf3e4  7.23
-"Bo's Bakery"                                #34283f on #fdf3e4 12.57
-"bakery"                                     #584d60 on #fdf3e4  7.23
-"3 members"                                  #584d60 on #fdf3e4  7.23
-"Made 22 November 2026"                      #584d60 on #fdf3e4  7.23
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"/"                                          #4f4264 on #fef0fc  8.31
+"notes"                                      #2a1a40 on #fef0fc 14.45
+"/"                                          #4f4264 on #fef0fc  8.31
+"production"                                 #2a1a40 on #fef0fc 14.45
+"Hobby"                                      #4f4264 on #fef0fc  8.31
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"N"                                          #2a1a40 on #ffddef 12.76
+"notes"                                      #2a1a40 on #ffddef 12.76
+"B"                                          #4f4264 on #fef0fc  8.31
+"Blog"                                       #4f4264 on #fef0fc  8.31
+"New project"                                #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"production"                                 #2a1a40 on #ffffff 15.91
+"Where people use your app."                 #4f4264 on #ffffff  9.15
+"production"                                 #2a1a40 on #ffddef 12.76
+"staging"                                    #2a1a40 on #ffffff 15.91
+"pr-81"                                      #2a1a40 on #ffffff 15.91
+"pr-80"                                      #2a1a40 on #ffffff 15.91
+"Overview"                                   #6c5984 on #ffffff  6.18
+"App users"                                  #6c5984 on #ffffff  6.18
+"App orgs"                                   #2a1a40 on #ffffff 15.91
+"Organisations"                              #2a1a40 on #ffffff 15.91
+"All organisations"                          #2a1a40 on #fef0fc 14.45
+"The newest organisations first, 50 at a "   #4f4264 on #fef0fc  8.31
+"Bo's Bakery"                                #2a1a40 on #fef0fc 14.45
+"bakery 3 members Made 22\u{a0}November\u{a0}2026" #4f4264 on #fef0fc  8.31

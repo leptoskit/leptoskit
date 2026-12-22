@@ -66,7 +66,7 @@ Rules:
 - Coral at `#fb6a50` is never words on light paper; use `coral text`.
 - Don't introduce a new hue. A surface that needs one more role takes it from this table or asks for it to be added here.
 
-**Drift to fix.** The website, docs, playground and DevTools moved to Notebook in December 2026. Cloud and the admin still use the palette before it and follow next. In each, change the values and keep the names: paper `#fffaf0`/`#1b1720`, surface `#fdf3e4`/`#241e2b`, sunken `#f6e6d8`/`#32283a`, line `#d9cdc1`/`#463c4d`, control line `#8a7f96`/`#827591`, ink `#34283f`/`#f3ebdf`, quiet `#655869`/`#b9adbd`, coral `#e2674d`/`#f08e76`, coral text `#b8432b`/`#f08e76`, sun `#ffcc4d`/`#f2c14e`, mint `#3fb3a4`/`#5cc8b8`, mint text `#1d7468`/`#5cc8b8` and the state colours each take the row of the same name above; the lettering changes from Skribble Noto Sketch to Skribble Noto; and frames take the three pens under [Shape](#shape-frames-and-elevation). The underside (the back of a card) stays ink in both themes.
+**Drift to fix.** None known: the website, docs, playground, DevTools, Cloud, its emails and the admin all moved to Notebook in December 2026. Anything that still shows cream paper (`#fffaf0`), plum ink (`#34283f`), butter yellow (`#ffcc4d`) or Skribble Noto Sketch was missed in that move: change its values to the rows above, keep the names, and give its frames the three pens under [Shape](#shape-frames-and-elevation). The underside (the back of a card) stays ink in both themes.
 
 ## Type
 

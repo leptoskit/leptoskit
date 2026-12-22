@@ -2,18 +2,14 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"LeptosKit Cloud"                            #34283f on #fffaf0 13.27
-"CONNECT A TERMINAL"                         #655869 on #fffaf0  6.40
-"Your account is ready."                     #584d60 on #e7f0e5  6.80
-"Does your terminal show this code?"         #34283f on #fffaf0 13.27
-"WDJB-MJHT"                                  #34283f on #fffaf0 13.27
-"LeptosKit CLI asks to act as ana@example"   #34283f on #fffaf0 13.27
-"•"                                          #584d60 on #fffaf0  7.63
-"Know who you are."                          #584d60 on #fffaf0  7.63
-"•"                                          #584d60 on #fffaf0  7.63
-"See your email address."                    #584d60 on #fffaf0  7.63
-"•"                                          #584d60 on #fffaf0  7.63
-"See your organisations and projects, shi"   #584d60 on #fffaf0  7.63
-"Only approve a code you started yourself"   #34283f on #fffaf0 13.27
-"Approve this terminal"                      #2a2033 on #ffcc4d 10.35
-"Not me, deny"                               #27348b on #fffaf0 10.35
+"LeptosKit Cloud"                            #2a1a40 on #ffffff 15.91
+"Sign in a terminal"                         #4f4264 on #ffffff  9.15
+"Note"                                       #4f4264 on #fef0fc  8.31
+"Your account is ready."                     #4f4264 on #fef0fc  8.31
+"Does your terminal show this code? WDJB-"   #2a1a40 on #ffffff 15.91
+"Know who you are."                          #4f4264 on #ffffff  9.15
+"See your email address."                    #4f4264 on #ffffff  9.15
+"See your organisations and projects, shi"   #4f4264 on #ffffff  9.15
+"Only approve a code you started yourself"   #2a1a40 on #ffffff 15.91
+"Approve this terminal"                      #2a1a40 on #fadb2c 11.54
+"Not me, deny"                               #2a1a40 on #ffffff 15.91

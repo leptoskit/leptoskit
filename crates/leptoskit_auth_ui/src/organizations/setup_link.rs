@@ -20,7 +20,9 @@ use leptoskit_auth::client::revoke_setup_link;
 use leptoskit_auth::client::setup_link;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Pressable;
 use leptoskit_native::components::Status;
@@ -40,14 +42,16 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::Signal;
 use leptoskit_reactive::Update;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
 use crate::SetupPart;
 use crate::parts::field;
+use crate::parts::notice;
 use crate::parts::on_enter;
 use crate::parts::problem;
 use crate::parts::row;
-use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::proof::Proof;
 use crate::use_appearance;
@@ -86,6 +90,11 @@ pub(super) struct SetupLinkState {
 	ended: RwSignal<bool>,
 	/// Why making or ending a link failed.
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// Focus: the link just made, as it's shown; End, once it's copied;
+	/// the section's title, once the link is ended.
+	made_focus: FocusRequest,
+	end_focus: FocusRequest,
+	title_focus: FocusRequest,
 }
 
 impl SetupLinkState {
@@ -118,6 +127,9 @@ impl SetupLinkState {
 			made: RwSignal::new(None),
 			ended: RwSignal::new(false),
 			problem: RwSignal::new(None),
+			made_focus: FocusRequest::new(),
+			end_focus: FocusRequest::new(),
+			title_focus: FocusRequest::new(),
 		}
 	}
 
@@ -144,7 +156,6 @@ impl SetupLinkState {
 		}
 
 		let messages = use_messages();
-		let appearance = use_appearance();
 		let mut body = Vec::new();
 
 		match (self.link.data(), self.link.error()) {
@@ -162,17 +173,18 @@ impl SetupLinkState {
 			}
 		}
 
-		body.extend(
-			self.ended
-				.get()
-				.then(|| Status(messages.setup_link_ended()).class(appearance.class(Part::Notice))),
+		// Always there, so ending the link is announced as it happens.
+		body.insert(
+			0,
+			notice(self.ended.get().then(|| messages.setup_link_ended())),
 		);
 		body.extend(problem(self.problem.get()));
 
-		Some(section(
+		Some(section_focusing(
 			messages.setup_link_title(),
 			messages.setup_link_description(),
 			body,
+			self.title_focus,
 		))
 	}
 
@@ -207,8 +219,12 @@ impl SetupLinkState {
 						Pressable(name.clone())
 							.aria_pressed(on)
 							.aria_description(detail.clone())
-							.enabled(!busy)
-							.on_press(move || parts.update(|parts| *parts = part.set(*parts, !on)))
+							.aria_busy(busy)
+							.on_press(move || {
+								if !untrack(|| this.is_busy()) {
+									parts.update(|parts| *parts = part.set(*parts, !on));
+								}
+							})
 							.class(appearance.class(if on {
 								Part::ChoiceSelected
 							} else {
@@ -229,11 +245,15 @@ impl SetupLinkState {
 							.autocomplete("off")
 							.value(email.get_untracked())
 							.on_change(move |text| email.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(make))
+							.aria_described_by(["lk-setup-link-email-hint".to_owned()])
 							.class(appearance.class(Part::Input)),
 					)
 					.child(
-						Text(messages.setup_link_email_hint()).class(appearance.class(Part::Hint)),
+						Text(messages.setup_link_email_hint())
+							.id("lk-setup-link-email-hint")
+							.class(appearance.class(Part::Hint)),
 					),
 			))
 			.child(
@@ -243,10 +263,12 @@ impl SetupLinkState {
 					} else {
 						messages.setup_link_make()
 					})
-					.enabled(!busy && !chosen.is_empty())
-					.aria_busy(making)
+					.enabled(!chosen.is_empty())
+					.aria_busy(busy)
 					.on_press(make)
-					.class(appearance.class(Part::PrimaryButton)),
+					// The page's one primary is its profile's Save: a setup
+					// link is one of its quieter tools.
+					.class(appearance.class(Part::SecondaryButton)),
 				),
 			)
 	}
@@ -257,12 +279,16 @@ impl SetupLinkState {
 		let messages = use_messages();
 		let made = self.made.get()?;
 		let shown = self.made;
+		let end_focus = self.end_focus;
 
 		Some(
 			View()
 				.class(appearance.class(Part::Form))
 				.child(
+					// Focus comes here as it's shown, so it's read first.
 					Status(messages.setup_link_once(made.emailed.as_deref()))
+						.tab_index(-1)
+						.focus_on(self.made_focus)
 						.class(appearance.class(Part::Notice)),
 				)
 				.child(field(
@@ -272,7 +298,10 @@ impl SetupLinkState {
 				.child(
 					View().class(appearance.class(Part::RowActions)).child(
 						Button(messages.copied_secret())
-							.on_press(move || shown.set(None))
+							.on_press(move || {
+								shown.set(None);
+								end_focus.request();
+							})
 							.class(appearance.class(Part::PrimaryButton)),
 					),
 				),
@@ -311,9 +340,9 @@ impl SetupLinkState {
 				messages.setup_link_end()
 			})
 			.aria_label(messages.setup_link_end_label())
-			.enabled(!busy)
-			.aria_busy(ending)
+			.aria_busy(busy)
 			.on_press(move || this.end(organization))
+			.focus_on(self.end_focus)
 			.class(appearance.class(Part::LinkButton))],
 		)
 	}
@@ -323,7 +352,7 @@ impl SetupLinkState {
 	fn make(&self, organization: Id<Organization>, available: SetupParts) {
 		let parts = covered(self.parts.get_untracked(), available);
 
-		if self.create.is_pending() || parts.is_empty() {
+		if parts.is_empty() || untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -368,11 +397,13 @@ impl SetupLinkState {
 			link: made.link,
 			emailed,
 		}));
+		self.made_focus.request();
 	}
 
-	/// Ends the link, for whoever opened it too.
+	/// Ends the link, for whoever opened it too. Its row goes, so focus
+	/// goes to the section's title.
 	fn end(&self, organization: Id<Organization>) {
-		if self.revoke.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -384,6 +415,7 @@ impl SetupLinkState {
 				.on_success(move |_| {
 					this.made.set(None);
 					this.ended.set(true);
+					this.title_focus.request();
 				})
 				.on_error(move |args| this.problem.set(Some(args.error))),
 		);

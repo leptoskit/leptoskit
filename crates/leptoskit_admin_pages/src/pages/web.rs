@@ -194,49 +194,53 @@ pub(crate) fn page(web: &Web, actions: Option<Actions>) -> Element {
 		_ => None,
 	};
 
-	let tiles = View()
-		.class("grid grid-cols-4 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1")
-		.test_id("grid-tiles")
-		.child(analytics::stat(Stat {
-			label: "Visitors",
-			value: format::count(result.visitors.value),
-			delta: delta(&result.visitors),
-			up_is_good: true,
-			spark: values(web.visitors.as_ref()),
-			drawer: "web",
-			source: "$pageview → WebOverview",
-			versus: versus.clone(),
-		}))
-		.child(analytics::stat(Stat {
-			label: "Pageviews",
-			value: format::count(result.pageviews.value),
-			delta: delta(&result.pageviews),
-			up_is_good: true,
-			spark: web.pageviews.clone(),
-			drawer: "web",
-			source: "$pageview → WebOverview",
-			versus: versus.clone(),
-		}))
-		.child(analytics::stat(Stat {
-			label: "Sessions",
-			value: format::count(result.sessions.value),
-			delta: delta(&result.sessions),
-			up_is_good: true,
-			spark: web.sessions.clone(),
-			drawer: "web",
-			source: "sessions → WebOverview",
-			versus: versus.clone(),
-		}))
-		.child(analytics::stat(Stat {
-			label: "Bounce rate",
-			value: format::share(result.bounce_rate.value),
-			delta: points(&result.bounce_rate),
-			up_is_good: false,
-			spark: None,
-			drawer: "web",
-			source: "sessions.is_bounce",
-			versus,
-		}));
+	// Boxed, so the tiles' columns follow the room an open Workings drawer
+	// leaves them (`shell::stylesheet`), not the window.
+	let tiles = View().test_id("stat-tiles").child(
+		View()
+			.class("grid grid-cols-4 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1")
+			.test_id("grid-tiles")
+			.child(analytics::stat(Stat {
+				label: "Visitors",
+				value: format::count(result.visitors.value),
+				delta: delta(&result.visitors),
+				up_is_good: true,
+				spark: values(web.visitors.as_ref()),
+				drawer: "web",
+				source: "$pageview → WebOverview",
+				versus: versus.clone(),
+			}))
+			.child(analytics::stat(Stat {
+				label: "Pageviews",
+				value: format::count(result.pageviews.value),
+				delta: delta(&result.pageviews),
+				up_is_good: true,
+				spark: web.pageviews.clone(),
+				drawer: "web",
+				source: "$pageview → WebOverview",
+				versus: versus.clone(),
+			}))
+			.child(analytics::stat(Stat {
+				label: "Sessions",
+				value: format::count(result.sessions.value),
+				delta: delta(&result.sessions),
+				up_is_good: true,
+				spark: web.sessions.clone(),
+				drawer: "web",
+				source: "sessions → WebOverview",
+				versus: versus.clone(),
+			}))
+			.child(analytics::stat(Stat {
+				label: "Bounce rate",
+				value: format::share(result.bounce_rate.value),
+				delta: points(&result.bounce_rate),
+				up_is_good: false,
+				spark: None,
+				drawer: "web",
+				source: "sessions.is_bounce",
+				versus,
+			})),
+	);
 
 	let visitors_chart = match &web.visitors {
 		Ok(QueryResult::Trends(trend)) => {

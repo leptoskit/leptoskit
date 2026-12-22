@@ -3,12 +3,34 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
 main
-  text "LeptosKit Cloud"
-  heading(1) "Hello, ana."
-  text "Your projects live at cloud.example.test/ana."
-  text "You're on Hobby, and nothing here can charge you until you add a card."
-  text "Do you have a leptoskit app already?"
-  group "Do you have a leptoskit app already?"
-    button "Yes, ship it from my terminal"
-    button "Not yet, ship a starter"
-  button "Look around first"
+  button "LeptosKit Cloud: your projects"
+  button "Switch to dark appearance"
+  heading(1) "Ship your first app"
+  text "Hello, ana. Your projects live at cloud.example.test/ana."
+  button "Projects in ana"
+  button "Start with an empty project"
+  button "Change your username"
+  text "Both steps use lk, short for the leptoskit command\u{a0}line."
+  button "Installation" description="On leptoskit.dev"
+  list "Steps"
+    listitem
+      heading(2) "Make an app"
+      text "Skip this if you have one."
+      group "Terminal"
+        button "Copy lk new my-app and cd my-app"
+        text "lk new my-app --cloud"
+        text "cd my-app"
+        status "" live=polite atomic
+    listitem
+      heading(2) "Launch it"
+      text "In the app's folder, sign in once, then launch:"
+      group "Terminal"
+        button "Copy lk cloud login and lk cloud launch"
+        text "lk cloud login --url https://cloud.example.test"
+        text "lk cloud launch --url https://cloud.example.test"
+        status "" live=polite atomic
+      text "Launch makes the project, shows what it will cost each month, and ships the first deployment when you say yes."
+  heading(2) "Plan"
+  text "Hobby"
+  text "Nothing charges you for it."
+  button "Or start with an empty project"

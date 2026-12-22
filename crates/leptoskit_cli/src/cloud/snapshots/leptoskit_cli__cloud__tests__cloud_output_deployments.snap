@@ -1,20 +1,7 @@
 ---
 source: crates/leptoskit_cli/src/cloud/tests.rs
-expression: human(&output)
+expression: "format_human(&args, &output)"
 ---
-created_at: 2026-11-18T00:00:00Z
-environment: production
-id: 00000000-0000-0000-0000-000000000001
-number: 3
-project: notes
-rollback_of: 1
-signer: by: account: 00000000-0000-0000-0000-000000000001
-email: person@example.com
-kind: person
-host: Done.
-via: cli
-source: deployment: 00000000-0000-0000-0000-000000000001
-kind: rollback
-state: state: queued
-unknown: false
-updated_at: 2026-11-18T00:00:00Z
+#3 queued · a rollback to #1 · sent by person@example.com · 2026-11-18 00:00 UTC
+
+`lk cloud cancel 3 --org team --project notes` stops #3, which is queued.

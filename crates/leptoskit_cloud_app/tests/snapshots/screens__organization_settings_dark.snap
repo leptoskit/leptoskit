@@ -2,61 +2,62 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"ana"                                        #f3ebdf on #241e2b 13.71
-"Hobby"                                      #c3bbb5 on #241e2b  8.56
-"A"                                          #1b1720 on #f3ebdf 14.92
-"ana"                                        #f3ebdf on #241e2b 13.71
-"Filter projects"                            #c3bbb5 on #241e2b  8.56
-"/"                                          #b9adbd on #1b1720  8.21
-"Projects"                                   #c3bbb5 on #241e2b  8.56
-"New project"                                #c3bbb5 on #241e2b  8.56
-"Billing"                                    #c3bbb5 on #241e2b  8.56
-"Organisation"                               #f3ebdf on #32283a 11.84
-"Organisation"                               #f3ebdf on #241e2b 13.71
-"A"                                          #1d1722 on #f2c14e 10.45
-"ana"                                        #c3bbb5 on #241e2b  8.56
-"General"                                    #f3ebdf on #241e2b 13.71
-"Organisation profile"                       #f3ebdf on #241e2b 13.71
-"Its name, short name and logo, which eve"   #c3bbb5 on #241e2b  8.56
-"Name"                                       #f3ebdf on #241e2b 13.71
-"Short name"                                 #f3ebdf on #241e2b 13.71
-"Lowercase letters, digits and dashes, us"   #c3bbb5 on #241e2b  8.56
-"Logo"                                       #f3ebdf on #241e2b 13.71
-"The https address of a square picture. L"   #c3bbb5 on #241e2b  8.56
-"Verified domains"                           #f3ebdf on #241e2b 13.71
-"People with a confirmed address at these"   #c3bbb5 on #241e2b  8.56
-"No domains yet."                            #c3bbb5 on #241e2b  8.56
-"Single sign-on"                             #f3ebdf on #241e2b 13.71
-"People at your verified domains sign in "   #c3bbb5 on #241e2b  8.56
-"It signs in only people at domains verif"   #c3bbb5 on #241e2b  8.56
-"Redirect URI"                               #f3ebdf on #241e2b 13.71
-"https://cloud.example.test/auth/callback"   #f3ebdf on #241e2b 13.71
-"Register this as the sign-in redirect UR"   #c3bbb5 on #241e2b  8.56
-"Sign-in policy"                             #f3ebdf on #241e2b 13.71
-"How members must have signed in to work "   #c3bbb5 on #241e2b  8.56
-"Members' two-step verification"             #f3ebdf on #241e2b 13.71
-"Optional"                                   #f3ebdf on #241e2b 13.71
-"The identity provider's counts when sing"   #c3bbb5 on #241e2b  8.56
-"Sign in again"                              #f3ebdf on #241e2b 13.71
-"Not asked"                                  #f3ebdf on #241e2b 13.71
-"Counted from when they last signed in."     #c3bbb5 on #241e2b  8.56
-"Directory sync"                             #f3ebdf on #241e2b 13.71
-"Your identity provider, such as Okta or "   #c3bbb5 on #241e2b  8.56
-"It adds only people at domains verified "   #c3bbb5 on #241e2b  8.56
-"SCIM base URL"                              #f3ebdf on #241e2b 13.71
-"https://cloud.example.test/auth/scim/000"   #f3ebdf on #241e2b 13.71
-"Enter this at your identity provider, wh"   #c3bbb5 on #241e2b  8.56
-"IT admin setup"                             #f3ebdf on #241e2b 13.71
-"Send your IT admin a link to set up what"   #c3bbb5 on #241e2b  8.56
-"Domains"                                    #f3ebdf on #32283a 11.84
-"Add and verify domains. Only members rem"   #c3bbb5 on #32283a  7.40
-"Single sign-on"                             #f3ebdf on #32283a 11.84
-"Set up sign-in through your identity pro"   #c3bbb5 on #32283a  7.40
-"Directory sync"                             #f3ebdf on #32283a 11.84
-"Connect your identity provider's directo"   #c3bbb5 on #32283a  7.40
-"IT admin's email (optional)"                #f3ebdf on #241e2b 13.71
-"We'll email them the link, and only some"   #c3bbb5 on #241e2b  8.56
-"Leave organisation"                         #f3ebdf on #241e2b 13.71
-"You'll lose access to ana until someone "   #c3bbb5 on #241e2b  8.56
-"Delete organisation"                        #f3ebdf on #241e2b 13.71
-"A personal organisation goes when the ac"   #c3bbb5 on #241e2b  8.56
+"Skip to the page"                           #ffffff on #211a41 16.29
+"ana"                                        #ffffff on #211a41 16.29
+"Hobby"                                      #cacad3 on #211a41 10.01
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
+"ana"                                        #ffffff on #211a41 16.29
+"Projects"                                   #cacad3 on #211a41 10.01
+"New project"                                #cacad3 on #211a41 10.01
+"Organisation"                               #cacad3 on #211a41 10.01
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #ffffff on #342556 13.59
+"Organisation settings"                      #ffffff on #181232 17.93
+"A"                                          #ffffff on #342556 13.59
+"ana"                                        #cacad3 on #181232 11.01
+"General"                                    #ffffff on #181232 17.93
+"Organisation profile"                       #ffffff on #211a41 16.29
+"Its name, slug and logo, which everyone "   #cacad3 on #211a41 10.01
+"Name"                                       #ffffff on #211a41 16.29
+"Slug"                                       #ffffff on #211a41 16.29
+"Its address in the console and on the co"   #bcb1d3 on #211a41  8.04
+"Logo"                                       #ffffff on #211a41 16.29
+"The https address of a square picture. L"   #bcb1d3 on #211a41  8.04
+"Verified domains"                           #ffffff on #211a41 16.29
+"People with a confirmed address at these"   #cacad3 on #211a41 10.01
+"No domains yet."                            #cacad3 on #211a41 10.01
+"Single sign-on"                             #ffffff on #211a41 16.29
+"People at your verified domains sign in "   #cacad3 on #211a41 10.01
+"It signs in only people at domains verif"   #bcb1d3 on #211a41  8.04
+"Redirect URI"                               #ffffff on #211a41 16.29
+"https://cloud.example.test/auth/callback"   #ffffff on #342556 13.59
+"Register this as the sign-in redirect UR"   #bcb1d3 on #211a41  8.04
+"Sign-in policy"                             #ffffff on #211a41 16.29
+"How members must have signed in to work "   #cacad3 on #211a41 10.01
+"Members' two-step verification"             #ffffff on #211a41 16.29
+"Optional"                                   #ffffff on #211a41 16.29
+"A second step at the identity provider c"   #bcb1d3 on #211a41  8.04
+"How often members sign in again"            #ffffff on #211a41 16.29
+"Not asked"                                  #ffffff on #211a41 16.29
+"Counted from when they last signed in."     #bcb1d3 on #211a41  8.04
+"Directory sync"                             #ffffff on #211a41 16.29
+"Your identity provider, such as Okta or "   #cacad3 on #211a41 10.01
+"It adds only people at domains verified "   #bcb1d3 on #211a41  8.04
+"SCIM base URL"                              #ffffff on #211a41 16.29
+"https://cloud.example.test/auth/scim/000"   #ffffff on #342556 13.59
+"Enter this at your identity provider, wh"   #bcb1d3 on #211a41  8.04
+"IT admin setup"                             #ffffff on #211a41 16.29
+"Send your IT admin a link to set up what"   #cacad3 on #211a41 10.01
+"Domains"                                    #ffffff on #342556 13.59
+"Add and verify domains. Only members rem"   #cacad3 on #342556  8.35
+"Single sign-on"                             #ffffff on #342556 13.59
+"Set up sign-in through your identity pro"   #cacad3 on #342556  8.35
+"Directory sync"                             #ffffff on #342556 13.59
+"Connect your identity provider's directo"   #cacad3 on #342556  8.35
+"IT admin's email (optional)"                #ffffff on #211a41 16.29
+"An email takes them the link, and only s"   #bcb1d3 on #211a41  8.04
+"Leave organisation"                         #ffffff on #211a41 16.29
+"It's your own organisation, named for yo"   #cacad3 on #211a41 10.01
+"Delete organisation"                        #ffffff on #211a41 16.29
+"A personal organisation goes when the ac"   #cacad3 on #211a41 10.01

@@ -4,47 +4,59 @@ expression: desktop.tree()
 ---
 scroll_view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true enabled=true
-    view text=None label=None value=None frame=(416.0,64.0,448.0,675.2) visible=true enabled=true
-      view text=None label=None value=None frame=(422.0,70.0,442.0,669.2) visible=true enabled=true
-      view text=None label=None value=None frame=(416.0,64.0,442.0,669.2) visible=true enabled=true
-        view text=None label=None value=None frame=(429.0,65.0,1.0,667.2) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,97.0,376.0,20.0) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,97.0,20.0,20.0) visible=true enabled=true
-            view text=None label=None value=None frame=(449.0,99.9,7.9,17.1) visible=true enabled=true
-            view text=None label=None value=None frame=(459.0,109.1,7.9,7.9) visible=true enabled=true
-            view text=None label=None value=None frame=(459.7,97.0,7.9,7.9) visible=true enabled=true
-          text text=Some("LeptosKit Cloud") label=None value=None frame=(477.0,98.0,154.3,18.0) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,137.0,376.0,116.9) visible=true enabled=true
-          text text=Some("Sign here.") label=None value=None frame=(449.0,137.0,376.0,41.4) visible=true enabled=true
-          text text=Some("One account for your apps' servers, databases, over-the-air updates and store releases.") label=None value=None frame=(449.0,186.4,376.0,67.5) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,273.9,376.0,1.0) visible=true enabled=true
-        view text=None label=Some("What you get") value=None frame=(449.0,294.9,376.0,83.5) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,294.9,376.0,22.5) visible=true enabled=true
-            text text=Some("✓") label=None value=None frame=(449.0,294.9,8.6,22.5) visible=true enabled=true
-            text text=Some("A server and database for one app, free") label=None value=None frame=(465.6,294.9,359.4,22.5) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,325.4,376.0,22.5) visible=true enabled=true
-            text text=Some("✓") label=None value=None frame=(449.0,325.4,8.6,22.5) visible=true enabled=true
-            text text=Some("Every release can be rolled back") label=None value=None frame=(465.6,325.4,359.4,22.5) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,355.9,376.0,22.5) visible=true enabled=true
-            text text=Some("✓") label=None value=None frame=(449.0,355.9,8.6,22.5) visible=true enabled=true
-            text text=Some("A spend cap from the first minute") label=None value=None frame=(465.6,355.9,359.4,22.5) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,398.4,376.0,1.0) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,419.4,376.0,48.0) visible=true enabled=true
-          view text=None label=None value=None frame=(451.0,421.4,372.0,44.0) visible=true enabled=true
-            view text=None label=None value=None frame=(451.0,421.4,372.0,44.0) visible=true enabled=true
-            pressable text=None label=Some("Continue with GitHub") value=None frame=(451.0,421.4,372.0,44.0) visible=true enabled=true
-              text text=Some("Continue with GitHub") label=None value=None frame=(551.3,434.8,171.4,17.1) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,487.4,376.0,69.2) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,487.4,201.4,69.2) visible=true enabled=true
-            view text=None label=None value=None frame=(449.0,487.4,201.4,69.2) visible=true enabled=true
-              text text=Some("Email") label=None value=None frame=(449.0,487.4,201.4,19.2) visible=true enabled=true
-              text_input text=None label=Some("Email") value=Some("") frame=(449.0,512.7,201.4,44.0) visible=true enabled=true
-          view text=None label=None value=None frame=(658.4,508.6,166.6,48.0) visible=true enabled=true
-            view text=None label=None value=None frame=(658.4,508.6,166.6,48.0) visible=true enabled=true
-              pressable text=None label=Some("Email me a code") value=None frame=(660.4,510.6,162.6,44.0) visible=true enabled=true
-                text text=Some("Email me a code") label=None value=None frame=(677.4,524.1,128.6,17.1) visible=true enabled=true
-        view text=None label=Some("Other ways to sign in") value=None frame=(449.0,576.7,376.0,44.0) visible=true enabled=true
-          pressable text=None label=Some("Google") value=None frame=(449.0,576.7,73.4,44.0) visible=true enabled=true
-            text text=Some("Google") label=None value=None frame=(460.0,590.1,51.4,17.1) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,640.7,376.0,1.0) visible=true enabled=true
-        text text=Some("By continuing you accept the Terms and the Privacy notice.") label=None value=None frame=(449.0,661.7,376.0,38.5) visible=true enabled=true
+    view text=None label=None value=None frame=(416.0,64.0,448.0,680.9) visible=true enabled=true
+      view text=None label=None value=None frame=(416.0,64.0,448.0,680.9) visible=true enabled=true
+      view text=None label=None value=None frame=(416.0,64.0,448.0,680.9) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,97.0,382.0,30.0) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,97.0,198.3,30.0) visible=true enabled=true
+            image text=None label=None value=None frame=(449.0,97.0,30.0,30.0) visible=true enabled=true
+            text text=Some("LeptosKit Cloud") label=None value=None frame=(493.0,103.0,154.3,18.0) visible=true enabled=true
+          view text=None label=None value=None frame=(655.3,112.0,131.7,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(795.0,90.0,44.0,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(795.0,90.0,44.0,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(795.0,90.0,44.0,44.0) visible=true enabled=true
+                pressable text=None label=Some("Switch to dark appearance") value=None frame=(795.0,90.0,44.0,44.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(808.0,103.0,18.0,18.0) visible=true enabled=true
+                    vector text=None label=None value=None frame=(808.0,103.0,18.0,18.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(795.0,90.0,0.0,0.0) visible=false enabled=true
+                    vector text=None label=None value=None frame=(795.0,90.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(449.0,147.0,382.0,116.9) visible=true enabled=true
+          text text=Some("Sign in") label=None value=None frame=(449.0,147.0,382.0,41.4) visible=true enabled=true
+          text text=Some("One account for your apps' servers, databases and domains. New here? Signing in makes your account.") label=None value=None frame=(449.0,196.4,382.0,67.5) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,283.9,382.0,1.0) visible=true enabled=true
+        view text=None label=Some("What you get") value=None frame=(449.0,304.9,382.0,88.0) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,304.9,382.0,24.0) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,304.9,16.0,24.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(449.0,308.9,16.0,16.0) visible=true enabled=true
+            text text=Some("Ship an app from its folder") label=None value=None frame=(473.0,304.9,358.0,22.5) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,336.9,382.0,24.0) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,336.9,16.0,24.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(449.0,340.9,16.0,16.0) visible=true enabled=true
+            text text=Some("Go back to an earlier deployment that ran") label=None value=None frame=(473.0,336.9,358.0,22.5) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,368.9,382.0,24.0) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,368.9,16.0,24.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(449.0,372.9,16.0,16.0) visible=true enabled=true
+            text text=Some("Start free, with no card asked for") label=None value=None frame=(473.0,368.9,358.0,22.5) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,412.9,382.0,1.0) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,433.9,382.0,44.0) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,433.9,382.0,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,433.9,382.0,44.0) visible=true enabled=true
+            pressable text=None label=Some("Continue with GitHub") value=None frame=(449.0,433.9,382.0,44.0) visible=true enabled=true
+              text text=Some("Continue with GitHub") label=None value=None frame=(554.3,447.3,171.4,17.1) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,497.9,382.0,72.6) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,497.9,210.4,72.6) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,497.9,210.4,72.6) visible=true enabled=true
+              text text=Some("Email") label=None value=None frame=(449.0,497.9,210.4,22.6) visible=true enabled=true
+              text_input text=None label=Some("Email") value=Some("") frame=(449.0,526.5,210.4,44.0) visible=true enabled=true
+          view text=None label=None value=None frame=(667.4,526.5,163.6,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(667.4,526.5,163.6,44.0) visible=true enabled=true
+              pressable text=None label=Some("Email me a code") value=None frame=(667.4,526.5,163.6,44.0) visible=true enabled=true
+                text text=Some("Email me a code") label=None value=None frame=(684.9,540.0,128.6,17.1) visible=true enabled=true
+        view text=None label=Some("Other ways to sign in") value=None frame=(449.0,590.5,382.0,44.0) visible=true enabled=true
+          pressable text=None label=Some("Use Google") value=None frame=(449.0,590.5,85.7,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,602.5,85.7,20.1) visible=true enabled=true
+              view text=None label=None value=None frame=(449.0,602.5,85.7,20.1) visible=true enabled=true
+                text text=Some("Use Google") label=None value=None frame=(449.0,602.5,85.7,17.1) visible=true enabled=true
+                view text=None label=None value=None frame=(449.0,620.6,85.7,2.0) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,654.5,382.0,1.0) visible=true enabled=true
+        text text=Some("By continuing you accept the Terms and the Privacy notice.") label=None value=None frame=(449.0,675.5,382.0,36.4) visible=true enabled=true

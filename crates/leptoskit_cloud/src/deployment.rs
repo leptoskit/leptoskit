@@ -90,6 +90,18 @@ impl Stage {
 		Self::RollingOut,
 	];
 
+	/// When in it a deployment failed, as people read it: "while
+	/// building".
+	#[must_use]
+	pub const fn words(self) -> &'static str {
+		match self {
+			Self::Queued => "before it started",
+			Self::Building => "while building",
+			Self::Migrating => "while migrating",
+			Self::RollingOut => "while rolling out",
+		}
+	}
+
 	/// The stage's name, as the wire and the CLI spell it.
 	#[must_use]
 	pub const fn name(self) -> &'static str {
@@ -282,6 +294,27 @@ impl Blocker {
 				| Self::SpendCapReached
 				| Self::PaymentRequired
 		)
+	}
+
+	/// What went wrong, as a clause people read: "the build failed".
+	#[must_use]
+	pub const fn words(self) -> &'static str {
+		match self {
+			Self::BuildFailed => "the build failed",
+			Self::BuilderUnavailable => "no build worker could take it",
+			Self::SchemaIncompatible => "the new code can't run against the database's schema",
+			Self::MigrationFailed => "a migration failed to apply",
+			Self::NotReady => "the new instances never became ready",
+			Self::QuotaExceeded => "it would go past what the organisation's plan allows",
+			// The console's title where the cloud doesn't say which ("usage
+			// ran out"); the command line names the plan or the cap from
+			// the environment's status where it can ("Hobby is used up").
+			Self::SpendCapReached => "the organisation's usage ran out for this month",
+			Self::PaymentRequired => "the organisation needs a working payment method",
+			Self::ClusterUnavailable => "the environment's cluster couldn't be reached",
+			Self::Interrupted => "its worker stopped part way, and the cluster doesn't run it",
+			Self::SecretUnavailable => "a secret it starts with couldn't be read",
+		}
 	}
 
 	/// The stable code: `snake_case`, never renamed once released.

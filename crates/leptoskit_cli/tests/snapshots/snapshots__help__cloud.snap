@@ -26,6 +26,7 @@ Commands:
   domain         Manages an environment's custom domains
   deployments    Lists an environment's deployments, newest first
   rollback       Returns an environment to an earlier deployment that was live, reusing its image
+  cancel         Stops a deployment that is queued or building, before it changes what the environment runs
   db             Manages an environment's database and its backups
   notifications  Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month
   publish        Builds the project on a build worker and uploads it to stores, as `lk publish` does, with the environment's secrets as credentials

@@ -381,6 +381,20 @@ impl TrayHost {
 		Ok(())
 	}
 
+	/// Chooses whether a left click opens the menu, as it does by default on
+	/// macOS and Windows. Turn it off for an icon whose left click does
+	/// something else, such as showing a panel: the menu then opens on a right
+	/// click only, and left clicks still arrive as events.
+	///
+	/// On Linux the desktop opens the menu on a right click and reports a left
+	/// click as [`EventKind::Activated`], so `false` changes nothing there.
+	///
+	/// # Errors
+	/// Returns `Unavailable` for `true` on Linux.
+	pub fn set_menu_on_left_click(&mut self, id: TrayId, enabled: bool) -> Result<(), Error> {
+		self.tray(id)?.native.set_menu_on_left_click(enabled)
+	}
+
 	/// Drains at most `EVENT_CAPACITY` owned events and resets overflow
 	/// counters.
 	#[must_use]

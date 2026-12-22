@@ -2,28 +2,31 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"ana"                                        #f3ebdf on #241e2b 13.71
-"Hobby"                                      #c3bbb5 on #241e2b  8.56
-"A"                                          #1b1720 on #f3ebdf 14.92
-"ana"                                        #f3ebdf on #241e2b 13.71
-"Filter projects"                            #c3bbb5 on #241e2b  8.56
-"/"                                          #b9adbd on #1b1720  8.21
-"Projects"                                   #c3bbb5 on #241e2b  8.56
-"New project"                                #c3bbb5 on #241e2b  8.56
-"Billing"                                    #c3bbb5 on #241e2b  8.56
-"Organisation"                               #c3bbb5 on #241e2b  8.56
-"Account"                                    #f3ebdf on #241e2b 13.71
-"Manage your account info."                  #c3bbb5 on #241e2b  8.56
-"Profile"                                    #f3ebdf on #241e2b 13.71
-"Username"                                   #f3ebdf on #241e2b 13.71
-"Your console's address, and the organisa"   #c3bbb5 on #241e2b  8.56
-"ana"                                        #f3ebdf on #241e2b 13.71
-"Edit"                                       #a9b4ff on #241e2b  8.23
-"Email addresses"                            #f3ebdf on #241e2b 13.71
-"Codes and notices about your account go "   #c3bbb5 on #241e2b  8.56
-"ana@example.com"                            #f3ebdf on #241e2b 13.71
-"Primary"                                    #c3bbb5 on #241e2b  8.56
-"Connected accounts"                         #f3ebdf on #241e2b 13.71
-"Sign in with these as well as your email"   #c3bbb5 on #241e2b  8.56
-"No accounts connected yet."                 #c3bbb5 on #241e2b  8.56
-"Sign out"                                   #ff8a9e on #241e2b  7.24
+"Skip to the page"                           #ffffff on #211a41 16.29
+"LeptosKit Cloud"                            #ffffff on #211a41 16.29
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
+"ana"                                        #ffffff on #211a41 16.29
+"Projects"                                   #cacad3 on #211a41 10.01
+"New project"                                #cacad3 on #211a41 10.01
+"Organisation"                               #cacad3 on #211a41 10.01
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #cacad3 on #211a41 10.01
+"Your account"                               #ffffff on #181232 17.93
+"Who you are here, and how you sign in."     #cacad3 on #181232 11.01
+"Profile"                                    #ffffff on #181232 17.93
+"Username"                                   #ffffff on #211a41 16.29
+"Your console address,"                      #cacad3 on #211a41 10.01
+"cloud.example.test/ana"                     #ffffff on #342556 13.59
+","                                          #cacad3 on #211a41 10.01
+"and the organisation the command line us"   #cacad3 on #211a41 10.01
+"ana"                                        #ffffff on #211a41 16.29
+"Edit"                                       #ffffff on #211a41 16.29
+"Email addresses"                            #ffffff on #211a41 16.29
+"Codes and notices about your account go "   #cacad3 on #211a41 10.01
+"ana@example.com"                            #ffffff on #211a41 16.29
+"Primary"                                    #cacad3 on #211a41 10.01
+"Connected accounts"                         #ffffff on #211a41 16.29
+"Sign in with these as well as your email"   #cacad3 on #211a41 10.01
+"No accounts connected yet."                 #cacad3 on #211a41 10.01
+"Sign out"                                   #ffffff on #211a41 16.29

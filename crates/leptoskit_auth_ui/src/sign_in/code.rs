@@ -4,6 +4,7 @@ use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::client::EmailCode;
 use leptoskit_auth::client::SignInStep;
 use leptoskit_native::Element;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -51,6 +52,7 @@ impl SignInState {
 					.placeholder(messages.code_placeholder())
 					.value(code.get_untracked())
 					.on_change(move |text| code.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.verify_code()))
 					.class(appearance.class(Part::CodeInput)),
 			))

@@ -230,7 +230,7 @@ pub async fn people_wait_until_an_operator_lets_them_in(app: &App) {
 	mailed_once(app, "frank@example.com").await;
 	let mail = app.mailbox.latest_to("frank@example.com").expect("a mail");
 	assert_eq!(mail.subject, "You're in: LeptosKit Cloud");
-	assert!(mail.text.contains("team plan"), "{}", mail.text);
+	assert!(mail.text.contains("Plan: Team, until"), "{}", mail.text);
 	let who = whoami(app, As::Session(&frank)).await;
 
 	assert!(

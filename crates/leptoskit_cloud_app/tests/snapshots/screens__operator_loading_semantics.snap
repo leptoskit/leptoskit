@@ -1,56 +1,85 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 2696
 expression: screen.semantics()
 ---
+button "Skip to the page"
 banner
   button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Account"
+  status "" live=polite atomic
+  button "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
   button "Your account"
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
+navigation "Console: ana"
   button "Projects"
   button "New project"
-  button "Billing"
-  button "Organisation settings"
-  button "Operator" [current=page]
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana"
+  group "This cloud"
+    button "Operator" [current=page]
 main
   heading(1) "Operator"
-  button "Refresh operator settings"
-  text "Manage access, plans, prices and individual limits for this cloud."
+  button "Refresh the lists, limits and prices"
+  status "" live=polite atomic
+  text "While this cloud is invite-only, invites and the waitlist decide who gets in. Plan grants, limits and prices decide what each organisation may use."
+  button "Waitlist"
+  button "Plan grants"
+  button "Limits"
+  button "Plans and prices"
   region "Invites"
     heading(2) "Invites"
+    text "A code lets someone in while this cloud is invite-only."
     group "Issue an invite"
-      textbox "What it's for"
-      textbox "Only for this email (optional)"
-      textbox "Uses"
-      textbox "Days until it expires (optional)"
+      text "Note (optional)"
+      textbox "Note (optional)" description="Who it's for, such as Beta group. Only operators see it, in this list."
+      text "Who it's for, such as Beta group. Only operators see it, in this list."
+      text "Only for this email (optional)"
+      textbox "Only for this email (optional)" description="Left empty, anyone with the code can use it."
+      text "Left empty, anyone with the code can use it."
+      text "Uses"
+      textbox "Uses" [required=true]
+      text "Days until it expires (optional)"
+      textbox "Days until it expires (optional)" description="Left empty, it never expires."
+      text "Left empty, it never expires."
       group "Loading the plans" [busy=true]
       button "Issue invite"
+      text ""
+    status "" live=polite atomic
     group "Loading the invites" [busy=true]
   region "Waitlist"
     heading(2) "Waitlist"
+    text "People who asked to get in, the longest waiting first."
+    status "" live=polite atomic
     group "Loading the waitlist" [busy=true]
   region "Plan grants"
     heading(2) "Plan grants"
+    text "A plan for an organisation without payment, for as long as you say."
     group "Grant a plan"
-      textbox "Organisation"
+      text "Organisation"
+      textbox "Organisation" [required=true] description="The slug in its address, such as acme ."
+      text "The slug in its address, such as\u{a0}acme."
       group "Loading the plans" [busy=true]
-      textbox "Note (optional)"
+      text "Note (optional)"
+      textbox "Note (optional)" description="Why they have it, for the other operators."
+      text "Why they have it, for the other operators."
       button "Grant plan"
+      text ""
+    status "" live=polite atomic
     group "Loading the plan grants" [busy=true]
   region "Organisation limits"
     heading(2) "Organisation limits"
-    text "Use a personal organisation’s slug to change one account. Its plan and billing stay the same."
-    textbox "Organisation slug"
+    text "Raise or lower what one organisation may use. Its plan and billing stay the same."
+    text "Organisation slug"
+    textbox "Organisation slug" [required=true] description="The slug in its address, such as acme . For one person's account, use their personal\u{a0}organisation's."
+    text "The slug in its address, such as acme. For one person's account, use their personal\u{a0}organisation's."
     button "Look up limits"
   region "Plans and prices"
     heading(2) "Plans and prices"
-    status "Loading prices…" live=polite atomic
+    text "What every plan costs and includes, for everyone on this cloud."
+    group "Loading the prices" [busy=true]
 navigation "Sections"
-  button "Apps"
-  button "Operator" [current=page]
-  button "You"
+  button "Projects"
+  button "Billing"
+  button "Settings for ana"
+  button "Account" [current=location]

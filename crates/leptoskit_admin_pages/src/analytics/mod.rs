@@ -102,8 +102,8 @@ pub fn chip(label: &str, value: &str, href: String, on: bool) -> Element {
 pub fn segmented(label: &str, options: &[(String, String, bool)]) -> Element {
 	let mut row = View()
 		.class(
-			"flex-row self-start overflow-hidden rounded-lg border \
-			 border-[var(--admin-line-strong)]",
+			"flex-row self-start overflow-hidden rounded-lg border-[1.5px] \
+			 border-[var(--admin-control-line)]",
 		)
 		.role(leptoskit::native::Role::Group)
 		.aria_label(label.to_owned());
@@ -118,9 +118,9 @@ pub fn segmented(label: &str, options: &[(String, String, bool)]) -> Element {
 				"hover:bg-[var(--admin-sunken)]"
 			})
 			.child(Text(name.clone()).class(if *on {
-				"text-sm font-semibold text-[var(--admin-paper)]"
+				"text-[15px] font-semibold text-[var(--admin-paper)]"
 			} else {
-				"text-sm text-[var(--admin-ink-2)]"
+				"text-[15px] text-[var(--admin-ink-2)]"
 			}));
 
 		if *on {
@@ -132,7 +132,7 @@ pub fn segmented(label: &str, options: &[(String, String, bool)]) -> Element {
 
 	View()
 		.class("flex-col gap-1.5")
-		.child(Text(label.to_owned()).class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+		.child(Text(label.to_owned()).class("text-[15px] font-semibold text-[var(--admin-ink-2)]"))
 		.child(row)
 }
 
@@ -166,7 +166,7 @@ pub fn menu(label: &str, id: &str, items: Vec<MenuItem>) -> Element {
 		.button(
 			Button(label.to_owned())
 				.class(
-					"self-start rounded-lg px-1 py-1 text-sm font-semibold \
+					"self-start rounded-lg px-1 py-1 text-[15px] font-semibold \
 					 text-[var(--admin-ink)] cursor-pointer hover:bg-[var(--admin-sunken)]",
 				)
 				.test_id("menu-toggle")
@@ -180,7 +180,7 @@ pub fn menu(label: &str, id: &str, items: Vec<MenuItem>) -> Element {
 			.class("flex-row items-center gap-2 px-2 py-1.5")
 			.child(
 				Text(item.label.clone())
-					.class("min-w-0 flex-1 truncate text-sm text-[var(--admin-ink)]"),
+					.class("min-w-0 flex-1 truncate text-[15px] text-[var(--admin-ink)]"),
 			);
 
 		if let Some(detail) = &item.detail {
@@ -209,7 +209,7 @@ pub fn menu(label: &str, id: &str, items: Vec<MenuItem>) -> Element {
 	if let Some(list) = menu.children.get_mut(1) {
 		let mut panel = std::mem::replace(list, View()).test_id("menu-panel").class(
 			"max-h-72 w-72 flex-col gap-0.5 overflow-scroll rounded-xl border \
-			 border-[var(--admin-line)] bg-[var(--admin-surface)] p-1.5",
+			 border-[var(--admin-line-strong)] bg-[var(--admin-surface)] p-1.5",
 		);
 
 		for (item, href) in panel.children.iter_mut().zip(hrefs) {
@@ -259,7 +259,7 @@ pub fn stat(stat: Stat<'_>) -> Element {
 	card = card.child(match stat.spark {
 		Some(values) if values.len() > 1 => draw::sparkline(&values, "h-7 w-32"),
 		_ => Text("No daily series yet")
-			.class("h-7 truncate text-xs leading-7 text-[var(--admin-ink-3)]"),
+			.class("h-7 truncate text-[13px] leading-7 text-[var(--admin-ink-3)]"),
 	});
 
 	card.child(

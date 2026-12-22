@@ -11,6 +11,7 @@ use leptoskit_auth::client::SignInStep;
 use leptoskit_auth::client::cancel_passkey_sign_in;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::PasswordInput;
 use leptoskit_native::components::Text;
@@ -89,6 +90,7 @@ impl SignInState {
 					.autocomplete("current-password")
 					.value(password.get_untracked())
 					.on_change(move |text| password.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.sign_in_with_password()))
 					.class(appearance.class(Part::Input)),
 			))
@@ -143,6 +145,7 @@ impl SignInState {
 			.autocomplete("new-password")
 			.value(password.get_untracked())
 			.on_change(move |text| password.set(text.to_owned()))
+			.submit_label(SubmitLabel::Go)
 			.on_key(on_enter(move || this.reset_password()))
 			.class(appearance.class(Part::Input));
 

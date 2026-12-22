@@ -10,6 +10,7 @@
 use leptoskit::auth::client::SignedTransaction;
 use leptoskit::auth::client::WalletApp;
 use leptoskit::native::Role;
+use leptoskit::native::SubmitLabel;
 use leptoskit::native::Tristate;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
@@ -51,6 +52,7 @@ use crate::console::Console;
 use crate::console::Load;
 use crate::console::auth_problem;
 use crate::console::rpc_problem;
+use crate::console::rpc_refusal;
 use crate::data::plan_name;
 use crate::routes::Navigation;
 use crate::routes::OrgBilling;
@@ -76,6 +78,9 @@ pub enum BillingPage {
 	NotAllowed {
 		/// The organisation.
 		organization: OrganizationSummary,
+		/// Whether this cloud sells its plans, once known: where it
+		/// doesn't, its operators grant them.
+		sells: Option<bool>,
 	},
 	/// The organisation's billing.
 	Billing(Box<Billing>),
@@ -145,6 +150,7 @@ impl BillingPage {
 				if !organization.role.allows(Permission::ViewBilling) {
 					return Self::NotAllowed {
 						organization: organization.clone(),
+						sells: console.billing.plans.data().map(|plans| plans.sells),
 					};
 				}
 
@@ -181,7 +187,7 @@ impl BillingPage {
 						.set_cap
 						.error()
 						.filter(|_| ours)
-						.map(|error| rpc_problem(&error)),
+						.map(|error| rpc_refusal(&error)),
 					provider_link: link,
 					opening: ours && (billing.checkout.is_pending() || billing.portal.is_pending()),
 					provider_problem: billing
@@ -189,7 +195,7 @@ impl BillingPage {
 						.error()
 						.or_else(|| billing.portal.error())
 						.filter(|_| ours)
-						.map(|error| rpc_problem(&error)),
+						.map(|error| rpc_refusal(&error)),
 					solana_wallet: SolanaWalletUi {
 						wallets,
 						selected,
@@ -219,6 +225,14 @@ pub fn page(route: &OrgBilling, _navigation: &Navigation) -> Element {
 /// The page.
 pub fn view(console: &Console, page: &BillingPage) -> Element {
 	let console = *console;
+	// The page names whose billing it is under its heading, as the
+	// organisation's settings do.
+	let named = |name: &str| {
+		View()
+			.class(style::PAGE_HEAD)
+			.child(Heading(1, "Billing").class(style::PAGE_TITLE))
+			.child(Text(format!("Plan and usage for {name}.")).class(style::SECONDARY))
+	};
 	let title = || Heading(1, "Billing").class(style::PAGE_TITLE);
 	let body = match page {
 		BillingPage::Loading => {
@@ -236,43 +250,91 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 				}),
 			]
 		}
-		BillingPage::NotFound { slug } => {
+		BillingPage::NotFound { slug } => vec![super::no_organization(slug)],
+		BillingPage::NotAllowed {
+			organization,
+			sells,
+		} => {
+			// Where the cloud sells no plan, its operators grant them, as
+			// the plan's own terms already say: who changes the plan is
+			// then nobody in the organisation.
+			let who = if *sells == Some(false) {
+				"Owners, admins and billing members see the usage.".to_owned()
+			} else {
+				"Owners, admins and billing members see the usage; owners and billing members \
+				 change the plan."
+					.to_owned()
+			};
+			// The plan card the first-run pages show, word for word, then
+			// who sees the rest and where they're listed; as wide as one of
+			// Billing's two cards, its note in the quiet ink Billing's own
+			// plan notes take.
+			let terms = crate::data::plan_terms(
+				console.billing.plans.data().as_ref(),
+				&organization.plan,
+				None,
+			)
+			.for_operator(
+				matches!(console.me(), Load::Ready(me) if me.operator),
+				&organization.name,
+			);
 			vec![
-				Heading(1, "Not here.").class(style::PAGE_TITLE),
-				Text(format!(
-					"There's no organisation at {slug}, or you can't see it."
-				))
-				.class(style::SECONDARY),
-				crate::components::link("Your organisations →", "/organizations"),
-			]
-		}
-		BillingPage::NotAllowed { organization } => {
-			vec![
-				title(),
+				View().class("flex-col gap-1").child(title()).child(
+					Text(format!("The plan {} is on.", organization.name)).class(style::SECONDARY),
+				),
 				View()
-					.class(style::CARD)
-					.child(Heading(2, "Plan").class(style::CARD_TITLE))
-					.child(Text(plan_name(&organization.plan)).class(style::BODY))
-					.child(
-						Text("Billing is for owners and billing members.").class(style::SECONDARY),
-					),
+					.class("flex-col xl:flex-row gap-4 w-full")
+					.child(View().class("flex-col w-full xl:flex-1").child(
+						crate::components::plan_terms_and(
+							&terms,
+							vec![
+								Text(who).class(style::MUTED),
+								// Who sees Billing is on the organisation's
+								// Members tab, as every role-bound page says.
+								crate::components::link(
+									"See the members and their roles in Organisation settings →",
+									format!("/{}/settings/organization", organization.slug),
+								),
+							],
+						),
+					))
+					// The second column's room, left empty, so the card is
+					// one of Billing's two.
+					.child(View().class("hidden xl:flex xl:flex-1").aria_hidden(true)),
 			]
 		}
 		BillingPage::Billing(billing) => {
+			// A cloud that takes no payment bills nothing beyond the plan,
+			// so a cap there would limit nothing: it's shown only if reached.
+			let no_payment = matches!(
+				&billing.subscription,
+				Load::Ready(subscription)
+					if !(subscription.payments || subscription.solana_payments)
+			);
+			let reached = matches!(
+				&billing.usage,
+				Load::Ready(UsageReport { cost: UsageCost::Bill(bill), .. }) if bill.cap_reached
+			);
 			vec![
-				title(),
+				named(&billing.organization.name),
 				View()
-					.class("flex-col lg:flex-row gap-4 w-full items-start")
+					// Side by side, the two columns end level.
+					.class("flex-col xl:flex-row gap-4 w-full xl:items-stretch")
 					.child(
 						View()
-							.class("flex-col gap-4 w-full lg:w-[42%]")
-							.child(plan(&console, billing))
-							.child(cap(&console, billing)),
+							.class("flex-col gap-4 w-full xl:flex-1")
+							.child(plan(&console, billing).class("xl:flex-1"))
+							// Where nothing pays for more than the plan
+							// includes, the cap stays at zero: no card to set it.
+							.children(
+								(!nothing_pays(billing) && (!no_payment || reached))
+									.then(|| cap(&console, billing)),
+							),
 					)
 					.child(
 						View()
-							.class("flex-col gap-4 w-full lg:flex-1")
-							.child(receipt(&console, billing)),
+							.class("flex-col gap-4 w-full xl:flex-1")
+							.child(receipt(&console, billing).class("xl:flex-1")),
 					),
 			]
 		}
@@ -284,14 +346,86 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 		.children(body)
 }
 
+/// A billing card's heading: a small label over the card's headline, such
+/// as the plan's name. It's heard as `words`, not spelled out.
+fn eyebrow(words: &str) -> Element {
+	Heading(2, words).class(style::GROUP_LABEL)
+}
+
+/// How a stop at the cap ends besides next month, as the server's
+/// refusals and the stopped environment's card say it (one
+/// [`PastTheCap`](leptoskit_cloud::billing::PastTheCap) for all three):
+/// " or until …", or nothing while the console doesn't know whether this
+/// cloud takes payment. Said to an operator, the grant is theirs to give.
+fn way_on(billing: &Billing, operator: bool) -> String {
+	use leptoskit_cloud::billing::PastTheCap;
+	let Load::Ready(subscription) = &billing.subscription else {
+		return String::new();
+	};
+	let org = &billing.organization.name;
+	let free = matches!(
+		&billing.plans,
+		Load::Ready(plans) if plans
+			.plans
+			.iter()
+			.any(|plan| plan.id == billing.organization.plan && plan.monthly == Some(0))
+	);
+	let sells = subscription.payments || subscription.solana_payments;
+	match PastTheCap::of(sells, free, nothing_pays(billing)) {
+		PastTheCap::CapRaised => " or until the cap is raised".to_owned(),
+		PastTheCap::PaidPlan => format!(" or until {org} moves to a paid plan"),
+		PastTheCap::Subscription => " or until a subscription pays for more".to_owned(),
+		PastTheCap::OperatorsGrant if operator => {
+			format!(" or until you or another operator grants {org} another plan")
+		}
+		PastTheCap::OperatorsGrant => {
+			format!(" or until this cloud's operators grant {org} another plan")
+		}
+	}
+}
+
+/// Whether nothing pays for usage beyond what the plan includes, as the
+/// server decides it: a plan that costs nothing, or a grant no
+/// subscription pays for. Its cap stays at zero, so there's none to set,
+/// and once what it includes is used up, the plan is.
+fn nothing_pays(billing: &Billing) -> bool {
+	let Load::Ready(plans) = &billing.plans else {
+		return false;
+	};
+	let Some(plan) = plans
+		.plans
+		.iter()
+		.find(|plan| plan.id == billing.organization.plan)
+	else {
+		return false;
+	};
+	let unbilled = matches!(
+		&billing.subscription,
+		Load::Ready(subscription)
+			if subscription.grant.is_some()
+				&& !subscription.status.is_some_and(SubscriptionStatus::keeps_plan)
+	);
+	plan.monthly == Some(0) || (unbilled && plan.monthly.is_some())
+}
+
+/// The plan card's heading.
+fn plan_heading() -> Element {
+	eyebrow("Plan")
+}
+
 /// The plan, its price, and the way to change it.
+#[expect(
+	clippy::cognitive_complexity,
+	clippy::too_many_lines,
+	reason = "the card from its price to its button, each of the ways to pay in turn"
+)]
 fn plan(console: &Console, billing: &Billing) -> Element {
 	let console = *console;
 	let card = View()
 		.class(style::CARD)
 		.role(Role::Region)
 		.accessibility_label("Plan")
-		.child(Heading(2, "Plan").class(style::CARD_TITLE));
+		.child(plan_heading());
 
 	let subscription = match &billing.subscription {
 		Load::Loading => return card.child(super::loading("Loading the plan", &["h-11 w-full"])),
@@ -320,22 +454,52 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	// A grant names the plan at the top; its price would read as a charge.
 	let mut lines = match &subscription.grant {
 		Some(grant) => vec![granted(grant, pays)],
-		None => vec![Text(plan_line(subscription, plans)).class(style::BODY)],
+		// The plan is the card's headline, under its small heading, as
+		// the month is the usage card's.
+		None => vec![
+			// Its price in the mono face money is set in.
+			crate::components::figured(
+				&plan_line(subscription, plans),
+				style::CARD_HEADLINE,
+				style::AMOUNT_HEADLINE,
+			),
+		],
 	};
 
+	// In the order the first-run plan card has (`components::plan_terms`):
+	// what's included, what the plan allows, then what happens once it's
+	// used up.
+	let mut used_up_line = None;
 	if let Some((Some(currency), offered)) = &offered
 		&& offered.included_usage > 0
 	{
-		lines.push(
-			Text(format!(
-				"{} of usage included",
-				money(currency, offered.included_usage)
-			))
-			.class(style::SECONDARY),
+		lines.push(crate::components::amount_line(
+			&money(currency, offered.included_usage),
+			"of usage included each month",
+		));
+
+		// What a free plan does once that's used, as the first-run pages
+		// say it too. Once it is, the usage card says so instead.
+		let used_up = matches!(
+			&billing.usage,
+			Load::Ready(UsageReport { cost: UsageCost::Bill(bill), .. }) if bill.cap_reached
 		);
+		if offered.monthly == Some(0) && subscription.grant.is_none() && !used_up {
+			used_up_line = Some(Text(crate::data::USED_UP).class(style::SECONDARY));
+		}
 	}
 
-	if let Some((tone, sentence)) = standing(subscription) {
+	// What the plan allows, so the limits a stopped environment's card and
+	// the refusals name are here to read.
+	if let Some(allows) = offered
+		.as_ref()
+		.and_then(|(_, offered)| super::plan_allows(&offered.limits))
+	{
+		lines.push(crate::components::prose(&allows, style::SECONDARY));
+	}
+	lines.extend(used_up_line);
+
+	if let Some((tone, sentence)) = standing(subscription, &crate::data::free_plan(plans)) {
 		lines.push(status_word(tone, sentence));
 	}
 
@@ -347,7 +511,27 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 
 	let takes_payment = subscription.payments || subscription.solana_payments;
 	if !takes_payment {
-		return card.child(Text("This cloud doesn't take payment.").class(style::MUTED));
+		// An operator is who that sentence sends people to: they get the way.
+		let operator = matches!(console.me(), Load::Ready(me) if me.operator);
+		return card
+			.child(
+				Text(if operator {
+					crate::data::no_charge_granted_by_you(&billing.organization.name)
+				} else {
+					crate::data::no_charge_granted(&billing.organization.name)
+				})
+				.class(style::MUTED),
+			)
+			.children(operator.then(|| {
+				grant_link(
+					&console,
+					&billing.organization,
+					(
+						format!("{}'s billing", billing.organization.name),
+						format!("/{}/settings/billing", billing.organization.slug),
+					),
+				)
+			}));
 	}
 
 	if !billing.manage {
@@ -364,7 +548,11 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	let unpaid_grant = subscription.grant.as_ref().filter(|_| !pays);
 
 	if let Some(grant) = unpaid_grant {
-		card = card.children(grant_ends(subscription, grant));
+		card = card.children(grant_ends(
+			subscription,
+			grant,
+			&crate::data::free_plan(plans),
+		));
 	}
 
 	let mut actions = Vec::new();
@@ -388,13 +576,17 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 			} else {
 				"cancel"
 			};
-			card = card.child(
-				Text(format!(
-					"Manage on chain with the CLI: lk cloud billing solana {verb} --org \
-					 {organization}"
-				))
-				.class(style::MUTED),
-			);
+			card = card
+				.child(Text("Or manage it on chain from your terminal:").class(style::SECONDARY))
+				.child(
+					crate::components::CommandLine {
+						command: format!(
+							"lk cloud billing solana {verb} --org {organization}{}",
+							crate::commands::url_flag(&console.host())
+						),
+					}
+					.build(console.copied),
+				);
 		} else if subscription.payments {
 			actions.push(stripe_portal_button(&console, &organization, busy));
 		}
@@ -428,22 +620,66 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	}
 
 	if !actions.is_empty() {
-		card = card.child(View().class("flex-col gap-2").children(actions));
+		card = card.child(
+			View()
+				.class("flex-row flex-wrap items-center gap-3")
+				.children(actions),
+		);
 	}
 
+	// There before it speaks, so it's announced when it does.
+	card = card.child(notice(if billing.provider_link.is_some() {
+		"The payment provider's page is ready. It works once, for a short while."
+	} else {
+		""
+	}));
+
 	if let Some(url) = &billing.provider_link {
-		card = card
-			.child(notice(
-				"The payment provider's page is ready. It works once, for a short while.",
-			))
-			.child(focus_ring(
-				console.focus,
-				"billing-provider",
-				link_button(Kind::Primary, "Continue to payment ↗", url.clone()),
-			));
+		card = card.child(focus_ring(
+			console.focus,
+			"billing-provider",
+			link_button(Kind::Primary, "Continue to payment ↗", url.clone()),
+		));
 	}
 
 	card.children(billing.provider_problem.clone().map(problem))
+}
+
+/// For an operator, the way to give `name` (`slug`) another plan on a
+/// cloud that takes no payment: Operator's grant form, opened with this
+/// organisation in it and focus on its plan, the one thing left to choose.
+pub(crate) fn grant_link(
+	console: &Console,
+	organization: &OrganizationSummary,
+	back: (String, String),
+) -> Element {
+	let form = console.operator.grant_form;
+	let notice = console.operator.grant_notice;
+	let returning = console.operator.grant_back;
+	let plan = console.operator.fields.grant_plan;
+	let navigation = console.navigation();
+	// The form keeps who sent it, so its notice names the organisation as
+	// the link did and leads back.
+	let from = crate::console::GrantFrom {
+		slug: organization.slug.clone(),
+		name: organization.name.clone(),
+		plan: organization.plan.clone(),
+		back,
+	};
+	crate::components::link(
+		format!("Grant {} another plan in Operator →", organization.name),
+		"/operator",
+	)
+	.on_press(move || {
+		form.update(|form| {
+			form.organization.clone_from(&from.slug);
+			form.from = Some(from.clone());
+		});
+		notice.set(None);
+		returning.set(None);
+		navigation.navigate(crate::routes::Route::Operator);
+		plan.request();
+	})
 }
 
 /// Secondary button that opens the payment provider's customer portal.
@@ -510,17 +746,19 @@ fn stripe_checkout_buttons(
 						organization: organization.clone(),
 						plan: plan_slug.clone(),
 					});
-				})
-				.class("w-full"),
+				}),
 			)
-			.class("w-full")
 		})
 		.collect()
 }
 
 /// What happens when a grant nothing pays for ends, and, when the granted
 /// plan is sold, how to stay on it.
-fn grant_ends(subscription: &SubscriptionSummary, grant: &GrantedPlan) -> Option<Element> {
+fn grant_ends(
+	subscription: &SubscriptionSummary,
+	grant: &GrantedPlan,
+	free: &str,
+) -> Option<Element> {
 	let ends = grant.expires_at.as_ref()?;
 	let what = if grant.trial { "trial" } else { "grant" };
 	let sold = subscription.sold.contains(&grant.plan)
@@ -529,7 +767,7 @@ fn grant_ends(subscription: &SubscriptionSummary, grant: &GrantedPlan) -> Option
 			.iter()
 			.any(|offer| offer.plan == grant.plan);
 	let ends = format!(
-		"When the {what} ends on {}, the organisation goes back to the plan everyone starts on.",
+		"When the {what} ends on {}, the organisation goes back to {free}.",
 		date(ends)
 	);
 	let sentence = if sold {
@@ -549,22 +787,23 @@ fn grant_ends(subscription: &SubscriptionSummary, grant: &GrantedPlan) -> Option
 fn granted(grant: &GrantedPlan, pays: bool) -> Element {
 	let name = plan_name(&grant.plan);
 	let until = grant.expires_at.as_ref().map_or_else(
-		|| "Until it is taken away".to_owned(),
+		|| "Until it's revoked".to_owned(),
 		|ends| format!("Until {}", date(ends)),
 	);
 	let mut well = View()
-		.class("flex-col gap-1.5 rounded-lg bg-[var(--cloud-sunken)] p-3 w-full")
+		.class(style::WELL)
+		.class("flex-col gap-1.5 w-full")
 		.role(Role::Group)
 		.accessibility_label("Granted plan")
 		.test_id("billing-grant")
-		.child(Text("GRANTED").class(style::GROUP_LABEL).aria_hidden(true))
+		.child(Text("Granted").class(style::GROUP_LABEL).aria_hidden(true))
 		.child(
 			View()
 				.class("flex-row flex-wrap items-center gap-3")
 				.child(Text(name.clone()).class(style::BODY))
 				.children(grant.trial.then(|| {
 					Stamp {
-						words: "TRIAL".to_owned(),
+						words: "Trial".to_owned(),
 						label: "Trial".to_owned(),
 						tone: Tone::Info,
 						seed: grant.plan.clone(),
@@ -602,11 +841,36 @@ fn solana_details(solana: &leptoskit_cloud::billing::SolanaSubscriptionInfo) -> 
 	} else {
 		format!("Paid with Solana Subscriptions ({})", solana.cluster)
 	};
+	// A label in the text face beside its address in mono, as facts are
+	// set; an address breaks anywhere rather than run off a phone.
+	let fact = |label: &str, value: &str| {
+		View()
+			.role(Role::ListItem)
+			.class("flex-row items-start gap-3")
+			.test_id("pair")
+			.child(
+				Text(label.to_owned())
+					.class(style::LABEL)
+					.class("w-24 shrink-0"),
+			)
+			.child(
+				Text(value.to_owned())
+					.class(style::FIGURE)
+					.class("flex-1 min-w-0")
+					.test_id("address"),
+			)
+	};
 	View()
 		.class("flex-col gap-1 pt-2")
 		.child(Text(rail).class(style::SECONDARY))
-		.child(Text(format!("Subscriber: {}", solana.subscriber)).class(style::CODE))
-		.child(Text(format!("Delegation: {}", solana.delegation_pda)).class(style::CODE))
+		.child(
+			View()
+				.class("flex-col gap-1")
+				.role(Role::List)
+				.accessibility_label("Solana accounts")
+				.child(fact("Subscriber", &solana.subscriber))
+				.child(fact("Delegation", &solana.delegation_pda)),
+		)
 }
 
 /// Radio selector when more than one browser Solana wallet is available.
@@ -617,17 +881,37 @@ fn solana_wallet_selector(
 	busy: bool,
 ) -> Element {
 	let console = *console;
+	let names: Vec<String> = wallets.iter().map(|app| app.name.clone()).collect();
+	let current = names.iter().position(|name| name == selected);
+	let focus = console.billing.solana_wallet_focus;
 	View()
 		.class("flex-row flex-wrap gap-2")
 		.role(Role::RadioGroup)
 		.accessibility_label("Solana wallet")
+		// One Tab stop; the arrow keys move between wallets and choose.
+		.on_key({
+			let names = names.clone();
+			move |key| {
+				if !busy
+					&& let Some(next) = crate::components::radio_step(key, current, names.len())
+				{
+					console.billing.solana_wallet.set(Some(names[next].clone()));
+					focus.request();
+					return EventOutcome::Handled;
+				}
+
+				EventOutcome::Unhandled
+			}
+		})
 		.children(wallets.iter().enumerate().map(|(idx, app)| {
 			let is_selected = app.name == selected;
 			let name = app.name.clone();
 			let id = format!("billing-solana-wallet-{idx}");
-			let choice = Pressable(name.clone())
+			let mut choice = Pressable(name.clone())
 				.role(Role::Radio)
-				.enabled(!busy)
+				.tab_index(if current.unwrap_or(0) == idx { 0 } else { -1 })
+				// Busy, it keeps focus and ignores presses.
+				.aria_busy(busy)
 				.aria_checked(if is_selected {
 					Tristate::True
 				} else {
@@ -640,10 +924,18 @@ fn solana_wallet_selector(
 				})
 				.on_press({
 					let name = name.clone();
-					move || console.billing.solana_wallet.set(Some(name.clone()))
+					move || {
+						if !busy {
+							console.billing.solana_wallet.set(Some(name.clone()));
+						}
+					}
 				})
-				.children(is_selected.then(|| Text("✓").aria_hidden(true)))
+				.child(crate::components::choice_mark(is_selected))
 				.child(Text(name));
+
+			if is_selected {
+				choice = choice.focus_on(focus);
+			}
 
 			focus_ring(console.focus, &id, choice)
 		}))
@@ -695,8 +987,8 @@ fn solana_manage_controls(
 			"billing-solana-manage",
 			plain_button(kind, label, busy_label, action),
 		))
-		.children(wallet_ui.status.clone().map(notice))
-		.children(wallet_ui.done.clone().map(notice))
+		.child(notice(wallet_ui.status.clone().unwrap_or_default()))
+		.child(notice(wallet_ui.done.clone().unwrap_or_default()))
 		.children(wallet_ui.problem.clone().map(problem))
 }
 
@@ -773,8 +1065,8 @@ fn solana_offer(
 					.class("flex-row flex-wrap items-center gap-3")
 					.children(wallet_buttons),
 			)
-			.children(wallet_ui.status.clone().map(notice))
-			.children(wallet_ui.done.clone().map(notice))
+			.child(notice(wallet_ui.status.clone().unwrap_or_default()))
+			.child(notice(wallet_ui.done.clone().unwrap_or_default()))
 			.children(wallet_ui.problem.clone().map(problem));
 	}
 
@@ -786,11 +1078,14 @@ fn solana_offer(
 			.class(style::SECONDARY),
 		)
 		.child(
-			Text(format!(
-				"lk cloud billing solana prepare --plan {first} --wallet <pubkey> --org \
-				 {organization}"
-			))
-			.class(style::CODE),
+			crate::components::CommandLine {
+				command: format!(
+					"lk cloud billing solana prepare --plan {first} --wallet <pubkey> --org \
+					 {organization}{}",
+					crate::commands::url_flag(&console.host())
+				),
+			}
+			.build(console.copied),
 		)
 }
 
@@ -1046,7 +1341,7 @@ fn run_solana_manage(
 	});
 }
 
-/// "Pro · $20.00 a month", or the name alone when nothing says its price.
+/// "Pro, $20.00 a month", or the name alone when nothing says its price.
 fn plan_line(subscription: &SubscriptionSummary, plans: Option<&PlanList>) -> String {
 	let name = plan_name(&subscription.plan);
 	let Some(plans) = plans else {
@@ -1057,18 +1352,18 @@ fn plan_line(subscription: &SubscriptionSummary, plans: Option<&PlanList>) -> St
 	};
 
 	match (&plans.currency, offered.monthly) {
-		(Some(_), Some(0)) => format!("{} · free", offered.name),
+		(Some(_), Some(0)) => format!("{}, free", offered.name),
 		(Some(currency), Some(monthly)) => {
-			format!("{} · {} a month", offered.name, money(currency, monthly))
+			format!("{}, {} a month", offered.name, money(currency, monthly))
 		}
-		(_, None) => format!("{} · priced by agreement", offered.name),
+		(_, None) => format!("{}, priced by agreement", offered.name),
 		(None, Some(_)) => offered.name.clone(),
 	}
 }
 
 /// What the subscription's status means for the organisation, when it isn't
 /// simply running.
-fn standing(subscription: &SubscriptionSummary) -> Option<(Tone, String)> {
+fn standing(subscription: &SubscriptionSummary, free: &str) -> Option<(Tone, String)> {
 	let ends = subscription.period_end.as_ref().map(date);
 	match subscription.status? {
 		SubscriptionStatus::Active | SubscriptionStatus::Trialing
@@ -1108,8 +1403,7 @@ fn standing(subscription: &SubscriptionSummary) -> Option<(Tone, String)> {
 		| SubscriptionStatus::Unpaid
 		| SubscriptionStatus::Paused => Some((
 			Tone::Info,
-			"The subscription is over; the organisation is on the plan everyone starts on"
-				.to_owned(),
+			format!("The subscription is over; the organisation is on {free}"),
 		)),
 		SubscriptionStatus::Unknown => Some((
 			Tone::Warn,
@@ -1119,6 +1413,10 @@ fn standing(subscription: &SubscriptionSummary) -> Option<(Tone, String)> {
 }
 
 /// The spend cap, and the form that changes it.
+#[expect(
+	clippy::too_many_lines,
+	reason = "the cap as it stands, then the form that changes it"
+)]
 fn cap(console: &Console, billing: &Billing) -> Element {
 	let console = *console;
 	let card = View()
@@ -1126,7 +1424,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 		.role(Role::Region)
 		.accessibility_label("Spend cap")
 		.child(Heading(2, "Spend cap").class(style::CARD_TITLE));
-	let bill = match &billing.usage {
+	let (bill, period) = match &billing.usage {
 		Load::Loading => return card.child(super::loading("Loading the cap", &["h-11 w-full"])),
 		Load::Failed(error) => {
 			let query = console.billing.usage;
@@ -1145,15 +1443,32 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 		}
 		Load::Ready(UsageReport {
 			cost: UsageCost::Bill(bill),
+			period,
 			..
-		}) => bill,
+		}) => (bill, period),
 	};
-	let mut card = card.child(Text(cap_line(bill)).class(style::BODY));
+	let mut card = card.child(crate::components::figured(
+		&cap_line(bill),
+		style::BODY,
+		style::AMOUNT,
+	));
 
 	if bill.cap_reached {
-		card = card.child(status_word(
+		// The name, tone, date and way on the stopped environment's card
+		// and the server's refusal use.
+		let until = crate::data::next_month(period);
+		card = card.child(crate::components::status_said(
 			Tone::Bad,
-			"The cap is reached: new releases wait until next month or a higher cap",
+			"Spend cap reached:",
+			&format!(
+				"nothing new ships, and {}'s environments stay stopped until {until}{}. Their \
+				 data, domains and secrets are kept.",
+				billing.organization.name,
+				way_on(
+					billing,
+					matches!(console.me(), Load::Ready(me) if me.operator)
+				)
+			),
 		));
 	}
 
@@ -1164,9 +1479,10 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 	let state = console.billing;
 	let typing = console.typing;
 	let input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.value(billing.cap.clone())
-		.placeholder(major(bill.spend_cap.unwrap_or(0), &bill.currency))
 		.autocomplete("off")
+		.keyboard(leptoskit::native::Keyboard::Decimal)
 		.on_change({
 			let organization = billing.organization.slug.clone();
 			move |text: &str| {
@@ -1177,6 +1493,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 					state.owner.set(Some(organization.clone()));
 				}
 				state.cap.set(text.to_owned());
+				state.cap_tried.set(false);
 			}
 		})
 		.on(NativeEventSlot::Focus, move |_| {
@@ -1188,18 +1505,35 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			EventOutcome::Unhandled
 		});
 	let typed = parse_major(&billing.cap, &bill.currency);
-	let typed_problem = (!billing.cap.trim().is_empty() && typed.is_none()).then(|| {
-		format!(
-			"Type an amount in {}, such as 50.",
-			bill.currency.to_uppercase()
-		)
-	});
+	let empty = billing.cap.trim().is_empty();
+	// Set stays pressable: pressed with nothing typed, the field says what
+	// it needs rather than the button going grey.
+	let typed_problem = if empty {
+		state.cap_tried.get().then(|| {
+			format!(
+				"Type the cap first, in {}, such as 50.",
+				bill.currency.to_uppercase()
+			)
+		})
+	} else {
+		// Said once Set is pressed, never mid-amount ("12." on the way to
+		// "12.50").
+		(typed.is_none() && state.cap_tried.get()).then(|| {
+			format!(
+				"Type an amount in {}, such as 50.",
+				bill.currency.to_uppercase()
+			)
+		})
+	};
 	let preview = typed.map(|cap| format!("The cap will be {}.", money(&bill.currency, cap)));
 	let organization = billing.organization.slug.clone();
 	let busy = billing.setting_cap.then_some("Saving…");
-	let mut set = plain_button(Kind::Secondary, "Set cap", busy, {
+	let set_cap = {
 		let organization = organization.clone();
 		move || {
+			if typed.is_none() {
+				state.cap_tried.set(true);
+			}
 			if let Some(cap) = typed {
 				state.owner.set(Some(organization.clone()));
 				state.set_cap.mutate_with(
@@ -1211,11 +1545,20 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 				);
 			}
 		}
-	});
+	};
+	// Enter in the field sets the cap, as the keyboard's Go says.
+	let input = input.on_key({
+		let set_cap = set_cap.clone();
+		move |key| {
+			if key.is("Enter", false, false, false) {
+				set_cap();
+				return EventOutcome::Handled;
+			}
 
-	if typed.is_none() {
-		set = set.enabled(false);
-	}
+			EventOutcome::Unhandled
+		}
+	});
+	let set = plain_button(Kind::Secondary, "Set cap", busy, set_cap);
 
 	let mut actions = vec![focus_ring(console.focus, "billing-cap-set", set)];
 
@@ -1239,7 +1582,10 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 		input,
 		typed_problem.as_deref(),
 	))
-	.children(preview.map(|preview| Text(preview).class(style::SECONDARY)))
+	.children(
+		preview
+			.map(|preview| crate::components::figured(&preview, style::SECONDARY, style::AMOUNT)),
+	)
 	.child(
 		View()
 			.class("flex-row flex-wrap items-center gap-3")
@@ -1248,26 +1594,35 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 	.children(billing.cap_problem.clone().map(problem))
 }
 
-/// "$50.00 of usage a month beyond the plan, your own cap", or that there is
-/// none.
+/// "Usage beyond the plan stops at $50.00 a month, the plan's cap.", or
+/// that there is none.
 fn cap_line(bill: &UsageBill) -> String {
+	let whose = if bill.own_spend_cap {
+		"a cap you set"
+	} else {
+		"the plan's cap"
+	};
+
 	match bill.spend_cap {
 		None => "No cap: usage beyond the plan is billed as it comes.".to_owned(),
+		Some(0) => format!(
+			"Nothing is billed beyond what the plan includes: {whose} is {}.",
+			money(&bill.currency, 0)
+		),
 		Some(cap) => {
 			format!(
-				"{} of usage a month beyond the plan{}.",
+				"Usage beyond the plan stops at {} a month, {whose}.",
 				money(&bill.currency, cap),
-				if bill.own_spend_cap {
-					", a cap you set"
-				} else {
-					", the plan's cap"
-				}
 			)
 		}
 	}
 }
 
 /// This month's usage as a receipt: one line per meter, then the totals.
+#[expect(
+	clippy::too_many_lines,
+	reason = "one receipt, top to bottom: the lines, the totals, what they mean"
+)]
 fn receipt(console: &Console, billing: &Billing) -> Element {
 	let console = *console;
 	let card = View()
@@ -1277,21 +1632,25 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 	let report = match &billing.usage {
 		Load::Loading => {
 			return card
-				.child(Heading(2, "This month so far").class(style::CARD_TITLE))
+				.child(eyebrow("Usage"))
+				.child(Text("This month so far").class(style::CARD_HEADLINE))
 				.child(super::loading("Loading usage", &["h-48 w-full"]));
 		}
 		Load::Failed(error) => {
 			let query = console.billing.usage;
 			return card
-				.child(Heading(2, "This month so far").class(style::CARD_TITLE))
+				.child(eyebrow("Usage"))
+				.child(Text("This month so far").class(style::CARD_HEADLINE))
 				.child(super::load_failed("this month's usage", error, move || {
 					drop(query.refetch());
 				}));
 		}
 		Load::Ready(report) => report,
 	};
+	let heading = format!("{} so far", month(&report.period));
 	let card = card
-		.child(Heading(2, format!("{} so far", month(&report.period))).class(style::CARD_TITLE));
+		.child(eyebrow("Usage"))
+		.child(Text(heading).class(style::CARD_HEADLINE));
 
 	match &report.cost {
 		UsageCost::Unpriced { reason } => card
@@ -1301,13 +1660,12 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					.quantities
 					.iter()
 					.map(|quantity| {
-						(
-							quantity.meter.clone(),
-							count(quantity.quantity),
-							String::new(),
-						)
+						let (name, amount) = meter_words(&quantity.meter, quantity.quantity, 0);
+						(name, amount, String::new())
 					})
 					.collect(),
+				"Usage by meter",
+				None,
 			)),
 		UsageCost::Bill(bill) => {
 			let currency = &bill.currency;
@@ -1315,47 +1673,162 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 				.lines
 				.iter()
 				.map(|line| {
-					let quantity = if line.allowance > 0 {
-						format!("{} of {} free", count(line.quantity), count(line.allowance))
-					} else {
-						count(line.quantity)
-					};
-					(line.meter.clone(), quantity, money(currency, line.amount))
+					let (name, quantity) = meter_words(&line.meter, line.quantity, line.allowance);
+					(name, quantity, money(currency, line.amount))
 				})
 				.collect();
-			lines.push((
-				"Usage".to_owned(),
-				String::new(),
-				money(currency, bill.usage),
-			));
+			// With nothing used, a sentence says so rather than a row of
+			// noughts that reads like another meter.
+			let unused = bill.lines.is_empty();
+			if !unused {
+				lines.push((
+					"All usage".to_owned(),
+					String::new(),
+					money(currency, bill.usage),
+				));
+			}
 
 			if bill.included > 0 {
 				lines.push((
 					"Included in the plan".to_owned(),
 					String::new(),
-					format!("−{}", money(currency, bill.included)),
+					format!("–{}", money(currency, bill.included)),
 				));
 			}
 
-			if let Some(plan) = bill.plan_price {
-				lines.push(("Plan".to_owned(), String::new(), money(currency, plan)));
+			// What's left of what the plan includes: on a free plan, how far
+			// it is to everything stopping.
+			let included = match &billing.plans {
+				Load::Ready(plans) => plans
+					.plans
+					.iter()
+					.find(|plan| plan.id == billing.organization.plan)
+					.map_or(0, |plan| plan.included_usage),
+				_ => 0,
+			};
+			// Once it's all used, where nothing pays for more, the
+			// environments stop: the state the stopped environment's card
+			// shows, as the plan card says.
+			let free = nothing_pays(billing);
+			let used_up = free
+				&& included > 0
+				&& !bill.lines.is_empty()
+				&& included.saturating_sub(bill.included) == 0;
+			// Used up, the state leads the card, under its month, so a phone
+			// reads why before the rows; otherwise what's left follows the
+			// total.
+			let lead = used_up.then(|| {
+				crate::components::status_said(
+					Tone::Bad,
+					&format!("{} is used up:", plan_name(&billing.organization.plan)),
+					&format!(
+						"nothing new ships, and {}'s environments stay stopped until {}{}. Their \
+						 data, domains and secrets are kept.",
+						billing.organization.name,
+						crate::data::next_month(&report.period),
+						way_on(
+							billing,
+							matches!(console.me(), Load::Ready(me) if me.operator)
+						)
+					),
+				)
+			});
+			let left = (included > 0 && !bill.lines.is_empty() && !used_up).then(|| {
+				let remaining = included.saturating_sub(bill.included);
+				if remaining > 0 {
+					crate::components::figured(
+						&format!(
+							"{} of the {} included is used; {} is left this month.",
+							money(currency, bill.included.min(included)),
+							money(currency, included),
+							money(currency, remaining),
+						),
+						style::SECONDARY,
+						style::AMOUNT,
+					)
+				} else {
+					Text(
+						"All that the plan includes is used; the rest of this month's usage is billed.",
+					)
+					.class(style::SECONDARY)
+				}
+			});
+
+			// A free plan's price is no line of its own.
+			if let Some(plan) = bill.plan_price.filter(|price| *price > 0) {
+				lines.push((
+					format!("{} plan", plan_name(&billing.organization.plan)),
+					String::new(),
+					money(currency, plan),
+				));
 			}
 
-			lines.push((
-				"So far".to_owned(),
-				String::new(),
-				money(currency, bill.total),
-			));
-			let mut card = card.child(rows(lines));
+			// What was used past what's charged for (past a cap, or past
+			// what a plan nothing pays for includes) is a row of its own, so
+			// the column adds up to the total.
+			let charged = i128::from(bill.usage) - i128::from(bill.included)
+				+ i128::from(bill.plan_price.unwrap_or(0));
+			let beyond = u64::try_from(charged - i128::from(bill.total)).unwrap_or(0);
+			if beyond > 0 && !unused {
+				lines.push((
+					if free {
+						format!(
+							"Beyond what {} includes, not charged",
+							plan_name(&billing.organization.plan)
+						)
+					} else {
+						"Beyond the cap, not charged".to_owned()
+					},
+					String::new(),
+					format!("–{}", money(currency, beyond)),
+				));
+			}
+
+			// Nothing to add up, nothing to total: the sentence says it.
+			let nothing = lines.is_empty() && bill.total == 0;
+			let mut card = card
+				.children(lead)
+				.children(unused.then(|| {
+					// The card's own gap, so its lines sit level with the plan's.
+					View()
+						.class("flex-col gap-3")
+						.child(Text("Nothing used yet this month.").class(style::SECONDARY))
+						.child(
+							Text(
+								"Counted once an app runs: compute while it's up, database and \
+								 file storage, data sent out, build minutes, custom domains and \
+								 push notifications. Each is listed here with its price as it's \
+								 used.",
+							)
+							.class(style::MUTED),
+						)
+				}))
+				// "All usage" follows the meters: a subtotal, set off by
+				// an ink rule above it.
+				.children((!lines.is_empty()).then(|| {
+					rows(
+						lines,
+						"This month's charges",
+						(!unused).then_some(bill.lines.len()),
+					)
+				}))
+				.children((!nothing).then(|| total("Total so far", money(currency, bill.total))))
+				.children(left);
 
 			if !bill.unpriced.is_empty() {
-				card = card.child(
-					Text(format!(
+				card = card.child(crate::components::prose(
+					&format!(
 						"No price yet for {}: counted, and not charged.",
-						bill.unpriced.join(", ")
-					))
-					.class(style::MUTED),
-				);
+						and_list(
+							&bill
+								.unpriced
+								.iter()
+								.map(|code| lower_first(&meter_words(code, 0, 0).0))
+								.collect::<Vec<_>>()
+						)
+					),
+					style::MUTED,
+				));
 			}
 
 			card
@@ -1363,37 +1836,96 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 	}
 }
 
-/// A receipt. On phones the quantity sits under its meter so the amounts
-/// keep a common right edge even when an allowance takes a whole line.
-fn rows(lines: Vec<(String, String, String)>) -> Element {
+/// A table of label, quantity and amount, the amounts in a right-aligned
+/// column of figures. A hairline parts the rows, and a 1px ink rule sits
+/// over the `subtotal` line, so the lines it adds up end there; the last
+/// sits on the total's ink rule alone.
+fn rows(lines: Vec<(String, String, String)>, name: &str, subtotal: Option<usize>) -> Element {
+	let last = lines.len().saturating_sub(1);
+
 	View()
 		.class("flex-col w-full")
 		.role(Role::List)
-		.accessibility_label("Usage by meter")
-		.children(lines.into_iter().map(|(label, quantity, amount)| {
-			View()
-				.role(Role::ListItem)
-				.class(
-					"flex-row flex-wrap items-center gap-3 py-2 border-b \
-					 border-[var(--cloud-line)]",
-				)
-				.child(
+		.accessibility_label(name)
+		.children(
+			lines
+				.into_iter()
+				.enumerate()
+				.map(move |(index, (label, quantity, amount))| {
+					// Each line but the last has a hairline under it, a 1px view.
 					View()
-						.class(
-							"flex-1 flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3",
-						)
+						.role(Role::ListItem)
+						.class("flex-col w-full")
+						// The amount keeps its column at the right at every width: a
+						// line's words wrap beside it, never under it, and its
+						// quantity always sits on a quiet line of its own under the
+						// words, so every line's quantity starts at one edge. Words
+						// and amount share a baseline, though their faces differ
+						// (`[data-testid=receipt-row]`).
 						.child(
-							Text(label)
-								.class(style::BODY)
-								.class("sm:flex-1 sm:min-w-32"),
+							View()
+								.class("flex-row items-start gap-3 py-2")
+								.test_id("receipt-row")
+								.child(
+									View()
+										.class("flex-1 min-w-0 flex-col gap-0.5")
+										.child(
+											crate::components::prose(&label, style::BODY)
+												.class("min-w-0 shrink"),
+										)
+										// Its count in the mono figures facts use, its unit
+										// in words.
+										.children((!quantity.is_empty()).then(|| {
+											crate::components::figured(
+												&quantity,
+												style::SECONDARY,
+												style::FIGURE_INLINE,
+											)
+										})),
+								)
+								.child(match amount.strip_prefix('–') {
+									// A sum taken off: the dash is seen, "minus" is
+									// heard, as screen readers don't voice a dash.
+									Some(sum) => View()
+										.class("shrink-0 min-w-16 sm:min-w-24 flex-row justify-end")
+										.child(Text("minus ").test_id("spoken"))
+										.child(Text("–").class(style::AMOUNT).aria_hidden(true))
+										.child(Text(sum.to_owned()).class(style::AMOUNT)),
+									None => Text(amount)
+										.class(style::AMOUNT)
+										.class("shrink-0 min-w-16 sm:min-w-24 text-end"),
+								}),
 						)
-						.children(
-							(!quantity.is_empty())
-								.then(|| Text(quantity).class(style::SECONDARY).class(style::MONO)),
-						),
-				)
-				.child(Text(amount).class(style::CODE).class("min-w-20 text-end"))
-		}))
+						.children((index != last).then(|| {
+							View()
+								.class(if subtotal == Some(index + 1) {
+									style::RULE_SUBTOTAL
+								} else {
+									style::RULE_ACROSS
+								})
+								.aria_hidden(true)
+						}))
+				}),
+		)
+}
+
+/// The receipt's last line: the total, over an ink rule, larger than the
+/// lines above it.
+fn total(label: &str, amount: String) -> Element {
+	View()
+		.class("flex-col gap-3 w-full")
+		.child(View().class(style::RULE_TOTAL).aria_hidden(true))
+		.child(
+			View()
+				.class("flex-row items-center gap-3")
+				.test_id("receipt-row")
+				.child(Text(label).class(style::CARD_TITLE).class("flex-1"))
+				.child(
+					Text(amount)
+						.class(style::AMOUNT_TOTAL)
+						.class("text-end min-w-16 sm:min-w-24"),
+				),
+		)
 }
 
 /// `2026-11` as "November 2026".
@@ -1416,35 +1948,105 @@ fn month(period: &str) -> String {
 		.split_once('-')
 		.and_then(|(year, month)| {
 			let index = month.parse::<usize>().ok()?.checked_sub(1)?;
-			Some(format!("{} {year}", MONTHS.get(index)?))
+			// The month and its year stay on one line, as dates do.
+			Some(format!("{}\u{a0}{year}", MONTHS.get(index)?))
 		})
 		.unwrap_or_else(|| period.to_owned())
 }
 
 /// A whole number with thousands separated: `1,140`.
-fn count(value: u64) -> String {
-	let digits = value.to_string();
-	let mut out = String::new();
+/// A meter's name and its count in words a bill reads in, such as
+/// ("Data sent out", "12 of 100 MB free") for `egress_mb`: never the
+/// catalogue's code. Compute is counted in seconds and read in hours.
+fn meter_words(code: &str, quantity: u64, allowance: u64) -> (String, String) {
+	use leptoskit_cloud::pricing::Meter;
 
-	for (index, digit) in digits.chars().enumerate() {
-		if index > 0 && (digits.len() - index).is_multiple_of(3) {
-			out.push(',');
-		}
-		out.push(digit);
+	let Ok(meter) = code.parse::<Meter>() else {
+		return (code.to_owned(), quantity_words(quantity, allowance, ""));
+	};
+	let (name, unit) = match meter {
+		// A size is a machine word, in mono as the Scale card sets it.
+		Meter::Compute(size) => (format!("Compute `{}`", size.name()), " hours"),
+		Meter::DatabaseHours(instance) => (format!("Database `{}`", instance.name()), " hours"),
+		Meter::DatabaseStorage => ("Database storage".to_owned(), " MB-months"),
+		Meter::ObjectStorage => ("File storage".to_owned(), " MB-months"),
+		Meter::Egress => ("Data sent out".to_owned(), " MB"),
+		Meter::LinuxBuildMinutes => ("Build minutes (Linux)".to_owned(), " min"),
+		Meter::MacosBuildMinutes => ("Build minutes (macOS)".to_owned(), " min"),
+		Meter::CustomHostnames => ("Custom domains".to_owned(), " domain-months"),
+		Meter::NotificationPushes => ("Push notifications".to_owned(), " pushes"),
+	};
+
+	let words = if matches!(meter, Meter::Compute(_)) {
+		let hours = |seconds: u64| {
+			let tenths = seconds.saturating_mul(10).div_ceil(3600);
+			if tenths.is_multiple_of(10) {
+				count(tenths / 10)
+			} else {
+				format!("{}.{}", count(tenths / 10), tenths % 10)
+			}
+		};
+		within(
+			&hours(quantity),
+			quantity,
+			&hours(allowance),
+			allowance,
+			unit,
+		)
+	} else {
+		quantity_words(quantity, allowance, unit)
+	};
+
+	(name, words)
+}
+
+/// `240 min`; with an allowance, `12 MB, within 100 MB free`, or past
+/// it, `120 MB, the first 100 MB free`.
+fn quantity_words(quantity: u64, allowance: u64, unit: &str) -> String {
+	within(
+		&count(quantity),
+		quantity,
+		&count(allowance),
+		allowance,
+		unit,
+	)
+}
+
+fn within(used: &str, quantity: u64, free: &str, allowance: u64, unit: &str) -> String {
+	if allowance == 0 {
+		format!("{used}{unit}")
+	} else if quantity <= allowance {
+		format!("{used}{unit}, within {free}{unit} free")
+	} else {
+		format!("{used}{unit}, the first {free}{unit} free")
 	}
+}
 
-	out
+/// "Compute (s)" as "compute (s)", mid-sentence.
+pub(crate) fn lower_first(name: &str) -> String {
+	let mut characters = name.chars();
+	characters.next().map_or_else(String::new, |first| {
+		first.to_lowercase().chain(characters).collect()
+	})
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(names: &[String]) -> String {
+	match names {
+		[] => String::new(),
+		[one] => one.clone(),
+		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+	}
+}
+
+fn count(value: u64) -> String {
+	leptoskit_cloud::billing::grouped(value)
 }
 
 /// How many decimal places `currency`'s minor unit has, as the payment
 /// provider counts them.
 fn decimals(currency: &str) -> u32 {
-	match currency.to_ascii_lowercase().as_str() {
-		"bif" | "clp" | "djf" | "gnf" | "isk" | "jpy" | "kmf" | "krw" | "mga" | "pyg" | "rwf"
-		| "ugx" | "vnd" | "vuv" | "xaf" | "xof" | "xpf" => 0,
-		"bhd" | "iqd" | "jod" | "kwd" | "lyd" | "omr" | "tnd" => 3,
-		_ => 2,
-	}
+	leptoskit_cloud::billing::minor_places(currency)
 }
 
 /// How many minor units a major unit of `currency` has.
@@ -1452,41 +2054,11 @@ fn scale(currency: &str) -> u64 {
 	10_u64.pow(decimals(currency))
 }
 
-/// The part after the point, padded to `currency`'s decimal places.
-fn fraction(minor: u64, currency: &str) -> String {
-	let places = decimals(currency) as usize;
-	format!("{:0places$}", minor % scale(currency))
-}
-
 /// An amount in minor units, as people write it: `$20.00`, `€9.12`,
-/// `1,200 JPY`.
+/// `1,200 JPY`; the command line writes it the same way.
 #[must_use]
 pub fn money(currency: &str, minor: u64) -> String {
-	let scale = scale(currency);
-	let whole = count(minor / scale);
-	let amount = if scale == 1 {
-		whole
-	} else {
-		format!("{whole}.{}", fraction(minor, currency))
-	};
-
-	match currency.to_ascii_lowercase().as_str() {
-		"usd" => format!("${amount}"),
-		"eur" => format!("€{amount}"),
-		"gbp" => format!("£{amount}"),
-		other => format!("{amount} {}", other.to_uppercase()),
-	}
-}
-
-/// An amount in minor units, in major units with no symbol, for a field:
-/// `50` or `12.50`.
-fn major(minor: u64, currency: &str) -> String {
-	let scale = scale(currency);
-	if minor.is_multiple_of(scale) {
-		(minor / scale).to_string()
-	} else {
-		format!("{}.{}", minor / scale, fraction(minor, currency))
-	}
+	leptoskit_cloud::billing::money(currency, minor)
 }
 
 /// What was typed, in major units, as minor units: `50` is 5000 cents.
@@ -1574,14 +2146,11 @@ mod tests {
 		assert_eq!(parse_major("-5", "usd"), None);
 		assert_eq!(parse_major("", "usd"), None);
 		assert_eq!(parse_major("ten", "usd"), None);
-		assert_eq!(major(5000, "usd"), "50");
-		assert_eq!(major(1250, "usd"), "12.50");
-		assert_eq!(major(1005, "kwd"), "1.005");
 	}
 
 	#[test]
 	fn periods_and_counts_read_as_words() {
-		assert_eq!(month("2026-11"), "November 2026");
+		assert_eq!(month("2026-11"), "November\u{a0}2026");
 		assert_eq!(month("2026-13"), "2026-13");
 		assert_eq!(count(1_140), "1,140");
 		assert_eq!(count(12), "12");

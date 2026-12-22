@@ -427,6 +427,10 @@ pub struct CostLine {
 pub struct CostEstimate {
 	pub currency: String,
 	pub plan: String,
+	/// The plan's name, as the console and the price catalogue write it:
+	/// `Hobby`.
+	#[serde(default)]
+	pub plan_name: String,
 	pub plan_price: Option<u64>,
 	pub lines: Vec<CostLine>,
 	pub usage: u64,
@@ -532,6 +536,30 @@ pub struct EnvironmentStatus {
 	/// When the cluster worker last reported; `None` when it never has.
 	pub reported_at: Option<Timestamp>,
 	pub processes: Vec<ProcessStatus>,
+	/// Why the cloud stopped it, when it did: its organisation's usage ran
+	/// out, its scale is over the plan's limits, or it hibernated unused.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub suspended: Option<crate::workers::SuspendReason>,
+	/// Stopped at the cap, how it starts again before next month.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub past_the_cap: Option<crate::billing::PastTheCap>,
+	/// Stopped by the cloud, its organisation's plan, by name.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub plan: Option<String>,
+	/// Stopped at the cap or over the plan's limits, why and how it starts
+	/// again, in the words a deployment to it is refused with.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub stopped: Option<String>,
+	/// Whether the scale saved for it waits for its next deployment: it
+	/// changed after the release it runs, or is starting, was made. A scale
+	/// the cloud restarted it at, or is restarting it at, doesn't.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub scale_pending: bool,
+	/// Whether a rollback has somewhere to go: a deployment of it went live
+	/// and was replaced since, so the way back is worth offering. `rollback`
+	/// still checks the one it is given.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub can_roll_back: bool,
 }
 
 /// Starts uploading a source archive: says whether the organisation has

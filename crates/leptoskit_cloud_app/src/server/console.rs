@@ -32,9 +32,31 @@ pub const PKG_PATH: &str = "_leptoskit/pkg";
 /// The client library's name: the stem of `pkg/leptoskit_cloud_app.js`.
 pub const OUTPUT_NAME: &str = "leptoskit_cloud_app";
 
+// The faces and the mark are the website's (`docs/src/assets/`), copied
+// into the crate so it packages on its own; a test keeps the copies the
+// same as the website's.
 const MONO: &[u8] = include_bytes!("../../assets/fonts/SkribbleMonoPlayful-Latin.woff2");
-const HAND: &[u8] = include_bytes!("../../assets/fonts/SkribbleNotoSketch-Latin.woff2");
+const TEXT: &[u8] = include_bytes!("../../assets/fonts/SkribbleNoto-Latin.woff2");
+/// The full faces, for every character past the Latin cut: names such as
+/// "Zoë", the pound and euro signs, minus signs. Fetched only when a page
+/// has one (`style::fonts_css`'s `unicode-range`).
+const MONO_FULL: &[u8] = include_bytes!("../../assets/fonts/SkribbleMonoPlayful-Regular.woff2");
+const TEXT_FULL: &[u8] = include_bytes!("../../assets/fonts/SkribbleNoto-Regular.woff2");
+/// The brand's own mark.
 const FAVICON: &[u8] = include_bytes!("../../assets/favicon.svg");
+
+/// The crate's copies of the website's files, by the website's name.
+#[cfg(test)]
+const COPIES: [(&str, &[u8]); 5] = [
+	("fonts/skribble/SkribbleMonoPlayful-Latin.woff2", MONO),
+	("fonts/skribble/SkribbleNoto-Latin.woff2", TEXT),
+	(
+		"fonts/skribble/SkribbleMonoPlayful-Regular.woff2",
+		MONO_FULL,
+	),
+	("fonts/skribble/SkribbleNoto-Regular.woff2", TEXT_FULL),
+	("mark.svg", FAVICON),
+];
 
 /// The SSR shell options the console renders with.
 #[must_use]
@@ -76,8 +98,16 @@ pub fn routes(site: Option<PathBuf>) -> Router {
 			get(|| async { font(MONO) }),
 		)
 		.route(
-			&format!("{}/{}", style::FONT_PATH, style::SKETCH_FONT),
-			get(|| async { font(HAND) }),
+			&format!("{}/{}", style::FONT_PATH, style::TEXT_FONT),
+			get(|| async { font(TEXT) }),
+		)
+		.route(
+			&format!("{}/{}", style::FONT_PATH, style::MONO_FONT_FULL),
+			get(|| async { font(MONO_FULL) }),
+		)
+		.route(
+			&format!("{}/{}", style::FONT_PATH, style::TEXT_FONT_FULL),
+			get(|| async { font(TEXT_FULL) }),
 		);
 
 	if let Some(site) = site {
@@ -174,5 +204,24 @@ mod tests {
 		assert_eq!(axum_path("/sign-in/email"), "/sign-in/email");
 		assert_eq!(axum_path("/{*path}"), "/{*path}");
 		assert_eq!(axum_path("/"), "/");
+	}
+
+	/// The crate's faces and mark are the website's: a change there is
+	/// copied here. Outside the repository (a packaged crate) there's
+	/// nothing to compare with.
+	#[test]
+	fn copies_match_the_website() {
+		let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/src/assets");
+		if !docs.is_dir() {
+			return;
+		}
+
+		for (name, copy) in super::COPIES {
+			let original = std::fs::read(docs.join(name)).expect(name);
+			assert!(
+				original == copy,
+				"crates/leptoskit_cloud_app/assets differs from docs/src/assets/{name}: copy it over"
+			);
+		}
 	}
 }

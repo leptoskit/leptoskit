@@ -1,45 +1,53 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 563
 expression: desktop.semantics()
 ---
+button "Skip to the page"
 banner
   button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  status "" live=polite atomic
+  button "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
   button "Your account" [current=page]
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
+navigation "Console: ana"
   button "Projects"
   button "New project"
-  button "Billing"
-  button "Organisation settings"
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana"
 main
-  heading(1) "Account"
-  text "Manage your account info."
-  navigation "Account"
-    button "Profile" [current=page]
-    button "Security"
-  region "Profile"
+  navigation "More"
+    button "Your organisations"
+    button "Docs" description="On leptoskit.dev"
+  heading(1) "Your account"
+  text "Who you are here, and how you sign in."
+  tablist "Your account"
+    tab "Profile" [selected=true]
+    tab "Security"
+  tabpanel "Profile"
     heading(2) "Profile"
+    status "" live=polite atomic
     heading(3) "Username"
-    text "Your console's address, and the organisation commands take."
+    text "Your console address, cloud.example.test/ana, and the organisation the command line uses when you don't name\u{a0}one."
     text "ana"
     button "Edit username"
+    status "" live=polite atomic
     heading(3) "Email addresses"
     text "Codes and notices about your account go to the primary one."
     text "ana@example.com"
     text "Primary"
+    status "" live=polite atomic
     button "Add an email address"
     heading(3) "Connected accounts"
     text "Sign in with these as well as your email address."
+    status "" live=polite atomic
     status "No accounts connected yet." live=polite atomic
     button "Connect GitHub"
     button "Connect Google"
   dialog "Confirm it's you"
   button "Sign out"
 navigation "Sections"
-  button "Apps"
-  button "You" [current=page]
+  button "Projects"
+  button "Billing"
+  button "Settings for ana"
+  button "Account" [current=page]

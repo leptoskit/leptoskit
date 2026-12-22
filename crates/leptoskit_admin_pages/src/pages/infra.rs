@@ -234,7 +234,7 @@ pub(crate) fn operation(operation: &Operation, follow: Option<Follow>) -> Elemen
 							.child(Text(step.message.clone()).class(style::BODY))
 							.child(
 								Text(format!("{} · {}", step.word, step.when))
-									.class("text-xs")
+									.class("text-[13px]")
 									.class(step.tone.text()),
 							),
 					)
@@ -254,7 +254,7 @@ pub(crate) fn operation(operation: &Operation, follow: Option<Follow>) -> Elemen
 		};
 		card = card.child(
 			Status(live)
-				.class("text-sm text-[var(--admin-ink-2)]")
+				.class("text-[15px] text-[var(--admin-ink-2)]")
 				.test_id("live"),
 		);
 	} else {
@@ -278,7 +278,7 @@ pub(crate) fn operation(operation: &Operation, follow: Option<Follow>) -> Elemen
 					.class("flex-row gap-3")
 					.child(
 						Text(change.label.clone())
-							.class("w-24 shrink-0 text-sm font-semibold")
+							.class("w-24 shrink-0 text-[15px] font-semibold")
 							.class(change.tone.text()),
 					)
 					.child(

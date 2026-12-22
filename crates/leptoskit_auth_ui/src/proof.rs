@@ -22,7 +22,9 @@ use leptoskit_auth::client::sign_out_mutation;
 use leptoskit_auth::client::step_up;
 use leptoskit_auth::client::step_up_with_passkey;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Heading;
@@ -44,14 +46,23 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
 use leptoskit_reactive::provide_context;
+use leptoskit_reactive::untrack;
 use leptoskit_reactive::use_context;
 
 use crate::Element as Part;
+use crate::parts::CODE_REFUSALS;
+use crate::parts::FieldRefusal;
 use crate::parts::field;
+use crate::parts::form_problem;
 use crate::parts::on_enter;
+use crate::parts::pressed;
 use crate::parts::problem;
+use crate::parts::refuses;
 use crate::use_appearance;
 use crate::use_messages;
+
+/// The id of what went wrong with the code typed, under its field.
+const PROBLEM_ID: &str = "lk-proof-problem";
 
 /// How the app signs someone in again, when it isn't signing out here.
 #[derive(Clone)]
@@ -187,6 +198,8 @@ pub(crate) struct Proof {
 	/// organization asks of the session.
 	why: RwSignal<Option<String>>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// Moves focus back to the code field when the code is refused.
+	field_focus: FocusRequest,
 }
 
 impl Proof {
@@ -204,6 +217,7 @@ impl Proof {
 			other_method: RwSignal::new(false),
 			why: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			field_focus: FocusRequest::new(),
 		}
 	}
 
@@ -328,8 +342,10 @@ impl Proof {
 			== Factor::Passkey
 			&& !self.other_method.get();
 		let passkey_button = |primary: bool| {
+			// Pressable while it checks, so focus stays on it; a second
+			// press does nothing.
 			Button(messages.use_passkey())
-				.enabled(!checking)
+				.aria_busy(checking)
 				.on_press(move || this.with_passkey())
 				.class(appearance.class(if primary {
 					Part::PrimaryButton
@@ -337,56 +353,82 @@ impl Proof {
 					Part::SecondaryButton
 				}))
 		};
+		let cancel = Button(messages.cancel())
+			.on_press(move || this.cancel())
+			.class(appearance.class(Part::LinkButton));
 		let mut form = View().class(appearance.class(Part::Form));
+		// The buttons go in one row, the way out last.
+		let mut buttons = View().class(appearance.class(Part::RowActions));
 
 		if passkey_first {
 			let other = self.other_method;
-			form = form.child(passkey_button(true)).child(
+			let field_focus = self.field_focus;
+			buttons = buttons.child(passkey_button(true)).child(
 				Button(messages.use_another_method())
-					.on_press(move || other.set(true))
+					.aria_busy(checking)
+					.on_press(move || {
+						if untrack(|| this.checking()) {
+							return;
+						}
+						// The code's field takes the passkey's place:
+						// focus goes to it.
+						other.set(true);
+						field_focus.request();
+					})
 					.class(appearance.class(Part::LinkButton)),
 			);
 		} else {
 			if codes {
 				let code = self.code;
 				let label = messages.step_up_code_label();
-				form = form
-					.child(field(
+				let wrong =
+					FieldRefusal::of(self.problem.get().as_ref(), CODE_REFUSALS, PROBLEM_ID)
+						.saying_instead(messages.step_up_code_wrong());
+				form = form.child(
+					field(
 						label.clone(),
-						TextInput()
-							.aria_label(label)
-							.aria_required(true)
-							.keyboard(Keyboard::Text)
-							.autocomplete("one-time-code")
-							.value(code.get_untracked())
-							.on_change(move |text| code.set(text.to_owned()))
-							.on_key(on_enter(move || this.with_code()))
-							.class(appearance.class(Part::CodeInput)),
-					))
-					.child(
-						Button(if checking {
-							messages.working()
-						} else {
-							messages.confirm()
-						})
-						.enabled(!checking && !self.code.with(|code| code.trim().is_empty()))
-						.aria_busy(checking)
-						.on_press(move || this.with_code())
-						.class(appearance.class(Part::PrimaryButton)),
-					);
+						wrong.mark(
+							TextInput()
+								.aria_label(label)
+								.aria_required(true)
+								.keyboard(Keyboard::Text)
+								.autocomplete("one-time-code")
+								.value(code.get_untracked())
+								.on_change(move |text| code.set(text.to_owned()))
+								.submit_label(SubmitLabel::Go)
+								.on_key(on_enter(move || this.with_code()))
+								.focus_on(self.field_focus)
+								.class(appearance.class(Part::CodeInput)),
+							&[],
+						),
+					)
+					.children(wrong.said()),
+				);
+				buttons = buttons.child(
+					Button(if checking {
+						messages.working()
+					} else {
+						messages.confirm()
+					})
+					// Pressable while it checks: `with_code` ignores a
+					// second press, and focus stays on it.
+					.enabled(!self.code.with(|code| code.trim().is_empty()))
+					.aria_busy(checking)
+					.on_press(pressed(move || this.with_code()))
+					.class(appearance.class(Part::PrimaryButton)),
+				);
 			}
 
 			if passkey {
-				form = form.child(passkey_button(!codes));
+				buttons = buttons.child(passkey_button(!codes));
 			}
 		}
 
+		// What went wrong that isn't the code's is the form's, after its
+		// buttons.
 		panel.child(
-			form.children(problem(self.problem.get())).child(
-				Button(messages.cancel())
-					.on_press(move || this.cancel())
-					.class(appearance.class(Part::LinkButton)),
-			),
+			form.child(buttons.child(cancel))
+				.children(form_problem(self.problem.get(), &[CODE_REFUSALS])),
 		)
 	}
 
@@ -403,7 +445,7 @@ impl Proof {
 		if let Some(SignInAgain(sign_in_again)) = use_context::<SignInAgain>() {
 			return panel.child(
 				View()
-					.class(appearance.class(Part::Form))
+					.class(appearance.class(Part::RowActions))
 					.child(
 						Button(messages.sign_in_again_elsewhere())
 							.on_press(move || sign_in_again())
@@ -417,27 +459,33 @@ impl Proof {
 			View()
 				.class(appearance.class(Part::Form))
 				.child(
-					Button(messages.sign_out_to_sign_in_again())
-						.enabled(!signing_out)
-						.aria_busy(signing_out)
-						.on_press(move || {
-							let reauthenticate = this.reauthenticate;
-							this.sign_out.mutate_with(
-								(),
-								MutateCallbacks::new()
-									.on_success(move |_| reauthenticate.set(false)),
-							);
-						})
-						.class(appearance.class(Part::PrimaryButton)),
+					View()
+						.class(appearance.class(Part::RowActions))
+						.child(
+							Button(messages.sign_out_to_sign_in_again())
+								.aria_busy(signing_out)
+								.on_press(move || {
+									if untrack(|| this.sign_out.is_pending()) {
+										return;
+									}
+									let reauthenticate = this.reauthenticate;
+									this.sign_out.mutate_with(
+										(),
+										MutateCallbacks::new()
+											.on_success(move |_| reauthenticate.set(false)),
+									);
+								})
+								.class(appearance.class(Part::PrimaryButton)),
+						)
+						.child(cancel),
 				)
-				.children(problem(self.sign_out.error()))
-				.child(cancel),
+				.children(problem(self.sign_out.error())),
 		)
 	}
 
 	fn with_code(&self) {
 		let code = self.code.get_untracked().trim().to_owned();
-		if code.is_empty() || self.step_up.is_pending() {
+		if code.is_empty() || untrack(|| self.checking()) {
 			return;
 		}
 		let this = *self;
@@ -446,11 +494,26 @@ impl Proof {
 			code,
 			MutateCallbacks::new()
 				.on_success(move |_| this.proven())
-				.on_error(move |args| this.problem.set(Some(args.error))),
+				.on_error(move |args| {
+					let typed = refuses(Some(&args.error), CODE_REFUSALS);
+					this.problem.set(Some(args.error));
+					if typed {
+						this.field_focus.request();
+					}
+				}),
 		);
 	}
 
+	/// Whether a code or a passkey is being checked.
+	fn checking(&self) -> bool {
+		self.step_up.is_pending() || self.passkey.is_pending()
+	}
+
 	fn with_passkey(&self) {
+		if untrack(|| self.checking()) {
+			return;
+		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.passkey.mutate_with(

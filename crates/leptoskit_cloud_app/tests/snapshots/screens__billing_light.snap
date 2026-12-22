@@ -2,41 +2,50 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"Acme"                                       #34283f on #fdf3e4 12.57
-"Pro"                                        #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"Acme"                                       #34283f on #fdf3e4 12.57
-"Switch"                                     #584d60 on #fdf3e4  7.23
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #584d60 on #fdf3e4  7.23
-"PROJECTS"                                   #655869 on #fdf3e4  6.06
-"N"                                          #584d60 on #fffaf0  7.63
-"notes"                                      #584d60 on #fdf3e4  7.23
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #34283f on #f6e6d8 11.33
-"Organisation"                               #584d60 on #fdf3e4  7.23
-"Billing"                                    #34283f on #fffaf0 13.27
-"Plan"                                       #34283f on #fdf3e4 12.57
-"Pro · $20.00 a month"                       #34283f on #fdf3e4 12.57
-"$20.00 of usage included"                   #584d60 on #fdf3e4  7.23
-"Payment and invoices"                       #34283f on #fdf3e4 12.57
-"Spend cap"                                  #34283f on #fdf3e4 12.57
-"$50.00 of usage a month beyond the plan,"   #34283f on #fdf3e4 12.57
-"New cap, in USD"                            #584d60 on #fdf3e4  7.23
-"Set cap"                                    #34283f on #fdf3e4 12.57
-"November 2026 so far"                       #34283f on #fdf3e4 12.57
-"build_minutes_linux"                        #34283f on #fdf3e4 12.57
-"240"                                        #584d60 on #fdf3e4  7.23
-"$1.20"                                      #34283f on #fdf3e4 12.57
-"egress_gb"                                  #34283f on #fdf3e4 12.57
-"12 of 100 free"                             #584d60 on #fdf3e4  7.23
-"$0.00"                                      #34283f on #fdf3e4 12.57
-"Usage"                                      #34283f on #fdf3e4 12.57
-"$1.20"                                      #34283f on #fdf3e4 12.57
-"Included in the plan"                       #34283f on #fdf3e4 12.57
-"−$1.20"                                     #34283f on #fdf3e4 12.57
-"Plan"                                       #34283f on #fdf3e4 12.57
-"$20.00"                                     #34283f on #fdf3e4 12.57
-"So far"                                     #34283f on #fdf3e4 12.57
-"$20.00"                                     #34283f on #fdf3e4 12.57
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
+"Acme"                                       #2a1a40 on #fef0fc 14.45
+"Pro"                                        #2a1a40 on #ffddef 12.76
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
+"Acme"                                       #2a1a40 on #fef0fc 14.45
+"Your organisations"                         #4f4264 on #fef0fc  8.31
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"N"                                          #4f4264 on #fef0fc  8.31
+"notes"                                      #4f4264 on #fef0fc  8.31
+"New project"                                #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #2a1a40 on #ffddef 12.76
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"Billing"                                    #2a1a40 on #ffffff 15.91
+"Plan and usage for Acme."                   #4f4264 on #ffffff  9.15
+"Plan"                                       #4f4264 on #fef0fc  8.31
+"Pro, $20.00 a month"                        #2a1a40 on #fef0fc 14.45
+"$20.00"                                     #2a1a40 on #fef0fc 14.45
+"of usage included each month."              #4f4264 on #fef0fc  8.31
+"The organisation can have up to 10 custo"   #4f4264 on #fef0fc  8.31
+"Payment and invoices"                       #2a1a40 on #fef0fc 14.45
+"Spend cap"                                  #2a1a40 on #fef0fc 14.45
+"Usage beyond the plan stops at $50.00 a "   #2a1a40 on #fef0fc 14.45
+"New cap, in USD"                            #2a1a40 on #fef0fc 14.45
+"Set cap"                                    #2a1a40 on #fef0fc 14.45
+"Usage"                                      #4f4264 on #fef0fc  8.31
+"November\u{a0}2026 so far"                  #2a1a40 on #fef0fc 14.45
+"Build minutes\u{a0}(Linux)"                 #2a1a40 on #fef0fc 14.45
+"240 min"                                    #4f4264 on #fef0fc  8.31
+"$1.20"                                      #2a1a40 on #fef0fc 14.45
+"egress_gb"                                  #2a1a40 on #fef0fc 14.45
+"12 , within 100 free"                       #4f4264 on #fef0fc  8.31
+"$0.00"                                      #2a1a40 on #fef0fc 14.45
+"All\u{a0}usage"                             #2a1a40 on #fef0fc 14.45
+"$1.20"                                      #2a1a40 on #fef0fc 14.45
+"Included in the\u{a0}plan"                  #2a1a40 on #fef0fc 14.45
+"minus  – $1.20"                             #2a1a40 on #fef0fc 14.45
+"Pro\u{a0}plan"                              #2a1a40 on #fef0fc 14.45
+"$20.00"                                     #2a1a40 on #fef0fc 14.45
+"Total so far $20.00"                        #2a1a40 on #fef0fc 14.45
+"$1.20"                                      #2a1a40 on #fef0fc 14.45
+"of the"                                     #4f4264 on #fef0fc  8.31
+"$20.00"                                     #2a1a40 on #fef0fc 14.45
+"included is used;"                          #4f4264 on #fef0fc  8.31
+"$18.80"                                     #2a1a40 on #fef0fc 14.45
+"is left this month."                        #4f4264 on #fef0fc  8.31

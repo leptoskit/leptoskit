@@ -2,42 +2,113 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"ana"                                        #34283f on #fdf3e4 12.57
-"/"                                          #655869 on #fdf3e4  6.06
-"notes"                                      #34283f on #fdf3e4 12.57
-"staging"                                    #b2412a on #fdf3e4  5.19
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"ana"                                        #34283f on #fdf3e4 12.57
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #584d60 on #fdf3e4  7.23
-"PROJECTS"                                   #655869 on #fdf3e4  6.06
-"N"                                          #34283f on #fffaf0 13.27
-"notes"                                      #34283f on #f6e6d8 11.33
-"B"                                          #584d60 on #fffaf0  7.63
-"Blog"                                       #584d60 on #fdf3e4  7.23
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #584d60 on #fdf3e4  7.23
-"Organisation"                               #584d60 on #fdf3e4  7.23
-"notes"                                      #34283f on #fffaf0 13.27
-"ana/notes overview"                         #34283f on #fffaf0 13.27
-"production"                                 #584d60 on #fffaf0  7.63
-"staging"                                    #fffaf0 on #34283f 13.27
-"pr-81"                                      #584d60 on #fffaf0  7.63
-"pr-80"                                      #584d60 on #fffaf0  7.63
-"Overview"                                   #34283f on #f6e6d8 11.33
-"Users"                                      #584d60 on #fffaf0  7.63
-"Organisations"                              #584d60 on #fffaf0  7.63
-"Now running"                                #34283f on #fdf3e4 12.57
-"Workings"                                   #1d7468 on #e7f0e5  4.80
-"Nothing has shipped to staging yet."        #34283f on #fdf3e4 12.57
-"TERMINAL"                                   #655869 on #f6e6d8  5.46
-"Copy"                                       #34283f on #fdf3e4 12.57
-"$"                                          #655869 on #f6e6d8  5.46
-"lk cloud deploy --environment staging"      #34283f on #f6e6d8 11.33
-"Scale"                                      #34283f on #fdf3e4 12.57
-"Workings"                                   #1d7468 on #e7f0e5  4.80
-"For trying things before production."       #584d60 on #fdf3e4  7.23
-"app: s, 256 MiB · 1 copy · always on"       #34283f on #fdf3e4 12.57
-"! Changed here since the last release's "   #955800 on #fdf3e4  5.20
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"/"                                          #4f4264 on #fef0fc  8.31
+"notes"                                      #2a1a40 on #fef0fc 14.45
+"/"                                          #4f4264 on #fef0fc  8.31
+"staging"                                    #2a1a40 on #fef0fc 14.45
+"Hobby"                                      #4f4264 on #fef0fc  8.31
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"N"                                          #2a1a40 on #ffddef 12.76
+"notes"                                      #2a1a40 on #ffddef 12.76
+"B"                                          #4f4264 on #fef0fc  8.31
+"Blog"                                       #4f4264 on #fef0fc  8.31
+"New project"                                #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"staging"                                    #2a1a40 on #ffffff 15.91
+"Where you try things before production."    #4f4264 on #ffffff  9.15
+"production"                                 #2a1a40 on #ffffff 15.91
+"staging"                                    #2a1a40 on #ffddef 12.76
+"pr-81"                                      #2a1a40 on #ffffff 15.91
+"pr-80"                                      #2a1a40 on #ffffff 15.91
+"Overview"                                   #2a1a40 on #ffffff 15.91
+"App users"                                  #6c5984 on #ffffff  6.18
+"App orgs"                                   #6c5984 on #ffffff  6.18
+"Not running yet"                            #2a1a40 on #fef0fc 14.45
+"Workings"                                   #4f4264 on #fef0fc  8.31
+"Nothing has shipped to staging yet. In t"   #4f4264 on #fef0fc  8.31
+"Terminal"                                   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud login"                             #2a1a40 on #ffddef 12.76
+"--url https://cloud.example.test"           #4f4264 on #ffddef  7.34
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud link"                              #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud deploy"                            #2a1a40 on #ffddef 12.76
+"--environment staging"                      #4f4264 on #ffddef  7.34
+"Scale"                                      #2a1a40 on #fef0fc 14.45
+"Workings"                                   #4f4264 on #fef0fc  8.31
+"Size"                                       #4f4264 on #fef0fc  8.31
+"s, 256 MiB"                                 #2a1a40 on #fef0fc 14.45
+"Instances"                                  #4f4264 on #fef0fc  8.31
+"1"                                          #2a1a40 on #fef0fc 14.45
+"When idle"                                  #4f4264 on #fef0fc  8.31
+"Stays on"                                   #2a1a40 on #fef0fc 14.45
+"Scale changed:"                             #6c5984 on #fef0fc  5.61
+"the first deployment starts at it; after"   #4f4264 on #fef0fc  8.31
+"leptoskit.toml"                             #2a1a40 on #ffddef 12.76
+"sets the scale again, so set it under"      #4f4264 on #fef0fc  8.31
+"[cloud.environments.staging]"               #2a1a40 on #ffddef 12.76
+"there to keep\u{a0}it."                     #4f4264 on #fef0fc  8.31
+"From your terminal"                         #2a1a40 on #fef0fc 14.45
+"These work from any folder. Variables, s"   #4f4264 on #fef0fc  8.31
+"Set a\u{a0}variable"                        #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud var set <NAME> <value>"            #2a1a40 on #ffddef 12.76
+"--org ana --project notes --environment "   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Keep a secret, read from a variable in y"   #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud secret set <NAME> --from-env <V"   #2a1a40 on #ffddef 12.76
+"--org ana --project notes --environment "   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Add a domain: it prints the DNS records "   #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud domain add <hostname>"             #2a1a40 on #ffddef 12.76
+"--org ana --project notes --environment "   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud domain verify <hostname>"          #2a1a40 on #ffddef 12.76
+"--org ana --project notes --environment "   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Change its scale, such as to size"          #4f4264 on #fef0fc  8.31
+"xs"                                         #2a1a40 on #ffddef 12.76
+","                                          #4f4264 on #fef0fc  8.31
+"smaller than its"                           #4f4264 on #fef0fc  8.31
+"s"                                          #2a1a40 on #ffddef 12.76
+"now; sizes run from"                        #4f4264 on #fef0fc  8.31
+"xs"                                         #2a1a40 on #ffddef 12.76
+"to\u{a0}"                                   #4f4264 on #fef0fc  8.31
+"xl"                                         #2a1a40 on #ffddef 12.76
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud env update staging --size xs"      #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"The environment's first deployment start"   #6c5984 on #fef0fc  5.61
+"leptoskit.toml"                             #4f4264 on #ffddef  7.34
+"sets the scale again, so set"               #6c5984 on #fef0fc  5.61
+"size = \"xs\""                              #4f4264 on #ffddef  7.34
+"under"                                      #6c5984 on #fef0fc  5.61
+"[cloud.environments.staging]"               #4f4264 on #ffddef  7.34
+"there to keep\u{a0}it."                     #6c5984 on #fef0fc  5.61
+"Can't be undone"                            #ba3535 on #fef0fc  5.23
+"Delete staging with its database, files "   #4f4264 on #fef0fc  8.31
+"staging"                                    #2a1a40 on #ffddef 12.76
+","                                          #4f4264 on #fef0fc  8.31
+"its name, in place"                         #4f4264 on #fef0fc  8.31
+"of\u{a0}"                                   #4f4264 on #fef0fc  8.31
+"<environment>"                              #2a1a40 on #ffddef 12.76
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud env delete staging --confirm <e"   #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Day-to-day "                                #2a1a40 on #fef0fc 14.45
+"commands"                                   #2a1a40 on #fef0fc 14.45

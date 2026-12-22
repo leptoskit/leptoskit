@@ -2,8 +2,10 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: denied.semantics()
 ---
-text "LeptosKit Cloud"
-text "CONNECT A TERMINAL"
+button "LeptosKit Cloud: your projects"
+button "Switch to dark appearance"
+text "Sign in a terminal"
 img "Denied"
-heading(1) "Denied."
+heading(1) "Terminal denied"
 text "Your terminal will say so. If you didn't start this, someone may have sent you the link; you don't need to do anything else."
+button "Projects"

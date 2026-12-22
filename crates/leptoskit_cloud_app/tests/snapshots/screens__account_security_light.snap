@@ -2,52 +2,49 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"ana"                                        #34283f on #fdf3e4 12.57
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"ana"                                        #34283f on #fdf3e4 12.57
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #584d60 on #fdf3e4  7.23
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #584d60 on #fdf3e4  7.23
-"Organisation"                               #584d60 on #fdf3e4  7.23
-"Account"                                    #34283f on #fdf3e4 12.57
-"Manage your account info."                  #584d60 on #fdf3e4  7.23
-"Security"                                   #34283f on #fdf3e4 12.57
-"Passkeys"                                   #34283f on #fdf3e4 12.57
-"Sign in with your fingerprint, face, or "   #584d60 on #fdf3e4  7.23
-"iCloud Keychain"                            #34283f on #fdf3e4 12.57
-"Created 18 November 2026 · last used 20 "   #584d60 on #fdf3e4  7.23
-"Synced to your other devices"               #584d60 on #fdf3e4  7.23
-"YubiKey 5"                                  #34283f on #fdf3e4 12.57
-"Created 19 November 2026 · not used yet"    #584d60 on #fdf3e4  7.23
-"On one device"                              #584d60 on #fdf3e4  7.23
-"Two-step verification"                      #34283f on #fdf3e4 12.57
-"A second step after your email or passwo"   #584d60 on #fdf3e4  7.23
-"Authenticator app"                          #34283f on #fdf3e4 12.57
-"Codes from an app such as 1Password, Goo"   #584d60 on #fdf3e4  7.23
-"Passkey"                                    #34283f on #fdf3e4 12.57
-"Default"                                    #584d60 on #fdf3e4  7.23
-"Any of your 2 passkeys works as the seco"   #584d60 on #fdf3e4  7.23
-"Backup codes"                               #34283f on #fdf3e4 12.57
-"None left. Make new ones in case you los"   #584d60 on #fdf3e4  7.23
-"Active devices"                             #34283f on #fdf3e4 12.57
-"Where you're signed in. Sign out of any "   #584d60 on #fdf3e4  7.23
-"Firefox 133 on macOS"                       #34283f on #fdf3e4 12.57
-"This device"                                #584d60 on #fdf3e4  7.23
-"Signed in 18 November 2026 · last used 1"   #584d60 on #fdf3e4  7.23
-"lk cloud 0.9.0 on ana-mbp"                  #34283f on #fdf3e4 12.57
-"Signed in 18 November 2026 · last used 2"   #584d60 on #fdf3e4  7.23
-"Connected apps"                             #34283f on #fdf3e4 12.57
-"Apps you let use your account. Disconnec"   #584d60 on #fdf3e4  7.23
-"LeptosKit CLI"                              #34283f on #fdf3e4 12.57
-"Sign you in with your account. See your "   #584d60 on #fdf3e4  7.23
-"Last used 3 December 2026"                  #584d60 on #fdf3e4  7.23
-"Recent activity"                            #34283f on #fdf3e4 12.57
-"Sign-ins and changes to your account, ne"   #584d60 on #fdf3e4  7.23
-"Signed in"                                  #34283f on #fdf3e4 12.57
-"18 November 2026, 09:00 UTC · Firefox 13"   #584d60 on #fdf3e4  7.23
-"Delete account"                             #34283f on #fdf3e4 12.57
-"Deletes your account and everything in i"   #584d60 on #fdf3e4  7.23
-"Sign out"                                   #b8233f on #fdf3e4  5.71
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
+"LeptosKit Cloud"                            #2a1a40 on #fef0fc 14.45
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"New project"                                #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"Your account"                               #2a1a40 on #ffffff 15.91
+"Who you are here, and how you sign in."     #4f4264 on #ffffff  9.15
+"Security"                                   #2a1a40 on #ffffff 15.91
+"Passkeys"                                   #2a1a40 on #fef0fc 14.45
+"Sign in with your fingerprint, face, or "   #4f4264 on #fef0fc  8.31
+"iCloud Keychain"                            #2a1a40 on #fef0fc 14.45
+"Created\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}20\u{a0}N" #4f4264 on #fef0fc  8.31
+"YubiKey 5"                                  #2a1a40 on #fef0fc 14.45
+"Created\u{a0}19\u{a0}November\u{a0}2026, not\u{a0}used\u{a0}yet O" #4f4264 on #fef0fc  8.31
+"Two-step verification"                      #2a1a40 on #fef0fc 14.45
+"A second step after your email or passwo"   #4f4264 on #fef0fc  8.31
+"Authenticator app"                          #2a1a40 on #fef0fc 14.45
+"Codes from an app such as 1Password, Goo"   #4f4264 on #fef0fc  8.31
+"Passkey"                                    #2a1a40 on #fef0fc 14.45
+"Default"                                    #4f4264 on #fef0fc  8.31
+"Any of your 2 passkeys works as the seco"   #4f4264 on #fef0fc  8.31
+"Backup codes"                               #2a1a40 on #fef0fc 14.45
+"None left. Make new ones in case you los"   #4f4264 on #fef0fc  8.31
+"Active devices"                             #2a1a40 on #fef0fc 14.45
+"Where you're signed in. Sign out of any "   #4f4264 on #fef0fc  8.31
+"Firefox 133 on macOS"                       #2a1a40 on #fef0fc 14.45
+"This device"                                #4f4264 on #fef0fc  8.31
+"Signed\u{a0}in\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}18" #4f4264 on #fef0fc  8.31
+"lk cloud 0.9.0 on ana-mbp"                  #2a1a40 on #fef0fc 14.45
+"Signed\u{a0}in\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}20" #4f4264 on #fef0fc  8.31
+"Connected apps"                             #2a1a40 on #fef0fc 14.45
+"Apps you let use your account. Disconnec"   #4f4264 on #fef0fc  8.31
+"LeptosKit CLI"                              #2a1a40 on #fef0fc 14.45
+"Sign you in with your account. See your "   #4f4264 on #fef0fc  8.31
+"Recent activity"                            #2a1a40 on #fef0fc 14.45
+"Sign-ins and changes to your account, ne"   #4f4264 on #fef0fc  8.31
+"Signed in"                                  #2a1a40 on #fef0fc 14.45
+"18\u{a0}November\u{a0}2026,\u{a0}09:00\u{a0}UTC, in\u{a0}Firefox\u{a0}" #4f4264 on #fef0fc  8.31
+"Delete account"                             #2a1a40 on #fef0fc 14.45
+"Deletes your account and everything in i"   #4f4264 on #fef0fc  8.31
+"Sign out"                                   #2a1a40 on #fef0fc 14.45

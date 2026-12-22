@@ -8,6 +8,7 @@
 
 use leptoskit::native::Current;
 use leptoskit::native::Role;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::WhoAmI;
@@ -15,7 +16,6 @@ use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_router::Routable as _;
 
 use crate::components::CostMeter;
-use crate::components::Environment;
 use crate::components::ICON_ACCOUNT;
 use crate::components::ICON_APPS;
 use crate::components::ICON_BILLING;
@@ -26,7 +26,6 @@ use crate::components::ICON_SEARCH;
 use crate::components::ICON_SWITCH;
 use crate::components::OfflineChip;
 use crate::components::ShippingChip;
-use crate::components::env_pill;
 use crate::components::focus_ring;
 use crate::components::icon;
 use crate::components::mark;
@@ -46,13 +45,12 @@ use crate::style;
 /// window.
 pub fn desk(children: Children) -> Element {
 	ScrollView()
-		.class("h-screen w-full bg-[var(--cloud-paper)]")
-		.id("cloud-viewport")
-		.class(style::SKETCH)
+		.class("h-screen w-full")
+		.class(style::PAGE)
+		.class(style::TEXT_FACE)
 		.child(
 			View()
 				.class(style::DESK)
-				.id("cloud-desk")
 				.role(Role::Main)
 				.children(children),
 		)
@@ -62,8 +60,21 @@ pub fn desk(children: Children) -> Element {
 /// person's own on pages that belong to no organisation.
 #[must_use]
 pub fn current_organization<'a>(route: &Route, me: &'a WhoAmI) -> Option<&'a OrganizationSummary> {
+	match organization_slug(route) {
+		Some(org) => me
+			.organizations
+			.iter()
+			.find(|organization| organization.slug == org),
+		None => first_organization(me),
+	}
+}
+
+/// The organisation `route` is about, by slug, if any.
+#[must_use]
+pub fn organization_slug(route: &Route) -> Option<&str> {
 	match route {
 		Route::Org(crate::routes::Org { org })
+		| Route::OrgNew(crate::routes::OrgNew { org })
 		| Route::OrgBilling(crate::routes::OrgBilling { org })
 		| Route::OrgSettings(crate::routes::OrgSettings { org })
 		| Route::OrgProject(crate::routes::OrgProject { org, .. })
@@ -71,11 +82,8 @@ pub fn current_organization<'a>(route: &Route, me: &'a WhoAmI) -> Option<&'a Org
 		| Route::EnvUsers(crate::routes::EnvUsers { org, .. })
 		| Route::EnvUser(crate::routes::EnvUser { org, .. })
 		| Route::EnvOrganizations(crate::routes::EnvOrganizations { org, .. })
-		| Route::EnvOrganization(crate::routes::EnvOrganization { org, .. }) => me
-			.organizations
-			.iter()
-			.find(|organization| &organization.slug == org),
-		_ => first_organization(me),
+		| Route::EnvOrganization(crate::routes::EnvOrganization { org, .. }) => Some(org),
+		_ => None,
 	}
 }
 
@@ -148,8 +156,21 @@ impl Frame {
 					return Self::NotFound;
 				}
 
+				// A page of no organisation's keeps the one last on screen,
+				// so a tab away and back doesn't switch it.
 				let organization = match &me {
-					Load::Ready(me) => current_organization(route, me).cloned(),
+					Load::Ready(me) => match organization_slug(route) {
+						Some(_) => {
+							let organization = current_organization(route, me).cloned();
+							if let Some(organization) = &organization {
+								console.remember_organization(&organization.slug);
+							}
+							organization
+						}
+						None => {
+							crate::console::remembered(me, console.last_organization()).cloned()
+						}
+					},
 					_ => None,
 				};
 				Self::SignedIn(Box::new(Chrome {
@@ -210,22 +231,18 @@ pub fn build(
 fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element {
 	let console = *console;
 	let turned = console.turned;
-	let find = console.find;
 	let typing = console.typing;
 
+	// No single-character key acts from just anywhere: the rail's filter is
+	// a Tab stop like any other, and "W" turns a card only from the card's
+	// own control (WCAG 2.1.4).
 	View()
 		.class(style::SHELL)
-		.id("cloud-paper")
 		.test_id("console")
 		.on_key(move |key| {
 			// While someone types in a field, every key is the field's.
 			if typing.get_untracked() {
 				return EventOutcome::Unhandled;
-			}
-
-			if key.is("/", false, false, false) {
-				find.set(true);
-				return EventOutcome::Handled;
 			}
 
 			if key.is("w", false, false, false) || key.is("W", false, false, false) {
@@ -236,7 +253,11 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 				};
 			}
 
-			if key.is("W", false, false, true) || key.is("w", false, false, true) {
+			// Like "W", every card turns only from a card's own control, so
+			// the letter is never taken from the rest of the page.
+			if (key.is("W", false, false, true) || key.is("w", false, false, true))
+				&& turned.has_focus()
+			{
 				turned.turn_all();
 				return EventOutcome::Handled;
 			}
@@ -247,19 +268,18 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 
 			EventOutcome::Unhandled
 		})
-		.child(top_bar(&console, chrome))
-		// Keep the full connection message clear of the breadcrumb on a phone.
-		.children(
-			OfflineChip {
-				connection: console.connection.get(),
-			}
-			.build()
-			.map(|chip| {
-				View()
-					.class("items-center px-4 py-1 bg-[var(--cloud-surface)]")
-					.child(chip)
-			}),
+		// The first Tab stop, off screen until it has focus. A link to the
+		// page, so it works before the script has loaded; once it has, the
+		// press lands on the page's heading instead.
+		.child(
+			Pressable("Skip to the page")
+				.href("#page")
+				.class(style::BUTTON_SECONDARY)
+				.test_id("skip-to-page")
+				.on_press(crate::focus::skip_to_page)
+				.child(Text("Skip to the page")),
 		)
+		.child(top_bar(&console, chrome))
 		.child(View().class(style::RULE_ACROSS).aria_hidden(true))
 		.child(
 			View()
@@ -267,13 +287,17 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 				.child(rail(&console, chrome))
 				.child(
 					View()
-						.class("hidden sm:flex")
+						.class("hidden md:flex")
 						.class(style::RULE_DOWN)
 						.aria_hidden(true),
 				)
 				.child(
-					ScrollView().class("flex-1 min-w-0").child(
+					// On a short screen (or one zoomed far in) the page scrolls as a
+					// whole, the bars with it (`style::document_css`).
+					ScrollView().class("flex-1").test_id("page-scroll").child(
 						View()
+							.id("page")
+							.tab_index(-1)
 							.class(style::CONTENT)
 							.role(Role::Main)
 							.children(children),
@@ -282,13 +306,15 @@ fn signed_in(console: &Console, chrome: &Chrome, children: Children) -> Element 
 		)
 		.child(
 			View()
-				.class("flex sm:hidden")
+				.class("flex md:hidden")
 				.class(style::RULE_ACROSS)
-				.aria_hidden(true),
+				.aria_hidden(true)
+				.test_id("tab-rule"),
 		)
 		.child(tab_bar(chrome))
 }
 
+#[expect(clippy::too_many_lines, reason = "one bar, from its start to its end")]
 fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 	let organization = chrome.organization.as_ref();
 	let home = organization.map_or_else(
@@ -302,60 +328,161 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.build()
 	});
 	let cost = organization.map(|org| {
+		// On Billing it leads to the page you're on, and says so.
 		CostMeter {
 			plan: org.plan.clone(),
 			spend: crate::data::Spend::NotAvailable,
-			href: None,
+			href: Some(format!("/{}/settings/billing", org.slug)),
+			current: matches!(chrome.route, Route::OrgBilling(_)),
 		}
 		.build()
 	});
-	let project = organization
+	let offline = OfflineChip {
+		connection: console.connection.get(),
+	}
+	.build();
+	// On a project's pages, the project after the organisation, and on an
+	// environment's, its pill: each a link up. On a phone only the deepest
+	// place shows, so the bar never squeezes one name over another.
+	let in_project = organization
 		.and_then(|org| project_in(&chrome.route).filter(|(slug, _)| *slug == org.slug));
-	// On a phone the mark already leads to the organisation. Leave the
-	// available width to the project and its environment.
-	let crumb = organization.map(|org| {
-		Pressable(format!("{}: projects", org.name))
+	let in_environment = environment_in(&chrome.route).is_some();
+	// A page about the person or the whole cloud belongs to no
+	// organisation: the bar names the product, and the rail keeps the
+	// organisation last on screen to go back to.
+	let own_page = matches!(
+		chrome.route,
+		Route::Account | Route::Organizations | Route::Operator
+	);
+	// A phone has room for one crumb: the page above this one, so the bar
+	// is the way up rather than the heading again.
+	let crumb: Option<(Option<Element>, Element)> = organization.filter(|_| !own_page).map(|org| {
+		let current = in_project.is_none() && matches!(chrome.route, Route::Org(_));
+		// Billing and Settings are tabs of their own wherever the tab bar
+		// carries them, below 768px: there the organisation beside them
+		// isn't the way back, so it's named, not linked, and leads up
+		// from 768px, beside the rail.
+		let tab_page = matches!(chrome.route, Route::OrgBilling(_) | Route::OrgSettings(_));
+		// It gives way before the project's name, which on an
+		// environment's pages shows nowhere else. There, below 1280px,
+		// it leaves the bar to the project and the environment, as a
+		// phone's bar leaves it to the project, so neither name is cut;
+		// from 768px the rail names the organisation.
+		let mut crumb = Pressable(format!("{}: projects", org.name))
 			.href(home.clone())
-			.class(if project.is_some() {
-				"hidden sm:flex"
+			// From 640px to 1279px (`style::document_css`) it keeps
+			// whole, leaving the project 11rem, so the "/" after it follows
+			// its words and the project's name, the page's own, wraps
+			// instead; past that it wraps, never under its longest word.
+			// From 1280px, it gives way first.
+			.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink-3")
+			.class(style::PRESS)
+			.test_id("crumb-org")
+			.class(if in_environment {
+				"hidden xl:flex"
+			} else if tab_page {
+				"hidden md:flex"
+			} else if in_project.is_some() {
+				// Beside the rail, which names it, the project's name
+				// has the trail to itself until 1280px.
+				"flex md:hidden xl:flex"
 			} else {
 				"flex"
 			})
-			.class(style::BREADCRUMB)
-			.child(
+			.child(crumb_words(
 				Text(org.name.clone())
 					.class(style::CARD_TITLE)
-					.class("shrink truncate"),
-			)
+					.class("truncate"),
+				current,
+				// Below the rail, the way up on its own unless the
+				// project follows it.
+				in_project.is_none(),
+			));
+
+		if current {
+			crumb = crumb.aria_current(Current::Page);
+		}
+
+		let named = tab_page.then(|| {
+			Text(org.name.clone())
+				.class(style::CARD_TITLE)
+				.class("truncate min-w-0 flex md:hidden")
+				.test_id("crumb-text")
+		});
+
+		(named, crumb)
 	});
-	// On a project's pages, the project after the organisation, and on an
-	// environment's, its pill: each a link up.
-	let project_crumbs = project
+	let project = in_project
 		.map(|(org, project)| {
+			let name = match &chrome.projects {
+				Load::Ready(projects) => projects
+					.iter()
+					.find(|summary| summary.slug == project)
+					.map_or_else(|| project.to_owned(), |summary| summary.name.clone()),
+				_ => project.to_owned(),
+			};
+			// From 640px to 1279px its name takes up to three lines, in
+			// the room the organisation leaves it.
+			let mut link = Pressable(format!("{name}: overview"))
+				.href(format!("/{org}/{project}"))
+				.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex-row items-center cursor-pointer shrink").class(style::PRESS)
+				.class(if in_environment {
+					"flex"
+				} else {
+					"hidden sm:flex"
+				})
+				.child(crumb_words(
+					Text(name).class(style::CARD_TITLE).class("truncate"),
+					!in_environment,
+					false,
+				));
+
+			if !in_environment {
+				link = link.aria_current(Current::Page);
+			}
+
 			let mut crumbs = vec![
 				Text("/")
-					.class(style::MUTED)
-					.class("hidden sm:flex")
+					.class(style::SECONDARY)
+					.class(if in_environment {
+						"hidden xl:flex shrink-0 mx-1"
+					} else {
+						"hidden sm:flex md:hidden xl:flex shrink-0 mx-1"
+					})
 					.aria_hidden(true),
-				Pressable(format!("{project}: overview"))
-					.href(format!("/{org}/{project}"))
-					.class(style::BREADCRUMB)
-					.child(
-						Text(project.to_owned())
-							.class(style::CARD_TITLE)
-							.class("shrink truncate"),
-					),
+				link,
 			];
 
+			// On an environment's pages, the environment: on one such as
+			// Users the way back to its overview, and on the overview the
+			// place you are, so its three tabs share one trail. A phone
+			// shows only the project, the way up.
 			if let Some((_, _, env)) = environment_in(&chrome.route) {
+				let overview = matches!(chrome.route, Route::OrgProjectEnv(_));
+				// A crumb like the others: the pills are the switcher's.
+				crumbs.push(
+					Text("/")
+						.class(style::SECONDARY)
+						.class("hidden sm:flex shrink-0 mx-1")
+						.aria_hidden(true),
+				);
 				crumbs.push(
 					Pressable(format!("{env}: overview"))
 						.href(format!("/{org}/{project}/{env}"))
-						.class(
-							"min-h-11 min-w-11 flex-row items-center cursor-pointer \
-						 max-w-[112px] sm:max-w-[180px]",
-						)
-						.child(env_pill(&Environment::named(env)).class("shrink truncate")),
+						// The environment's name is short and the place you
+						// are: it keeps whole, and the names before it give
+						// way first.
+						.class("min-h-11 min-w-0 max-w-[9rem] xl:max-w-[16rem] px-1.5 -mx-1.5 hidden sm:flex flex-row items-center cursor-pointer shrink-0").class(style::PRESS)
+						.aria_current(if overview {
+							Current::Page
+						} else {
+							Current::Location
+						})
+						.child(crumb_words(
+							Text(env.to_owned()).class(style::CARD_TITLE).class("truncate"),
+							overview,
+							false,
+						)),
 				);
 			}
 
@@ -370,20 +497,103 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 	View()
 		.class(style::TOP_BAR)
 		.role(Role::Banner)
+		.test_id("top-bar")
 		.child(
 			Pressable("LeptosKit Cloud: your projects")
 				.href(home)
 				.class(style::TARGET)
-				.class("rounded-lg cursor-pointer hover:bg-[var(--cloud-sunken)]")
-				.child(mark(28.0)),
+				.class(style::PRESS)
+				.child(mark(30.0)),
 		)
-		.children(crumb)
-		.children(project_crumbs)
-		.child(View().class("flex-1"))
+		.child({
+			// A trail only when there's one: an empty landmark is noise.
+			// It starts where the product's name does on a page of no
+			// organisation, about 12px from the mark, inside its target.
+			let trail = View().class("flex-1 min-w-0 -ml-1.5 flex-row items-center gap-1 sm:gap-2");
+			if own_page {
+				// The page's own heading says it on a phone, where the bar
+				// leads up instead: Operator and Your organisations are
+				// listed on the account page, which the Account tab opens.
+				let up = matches!(chrome.route, Route::Operator | Route::Organizations).then(|| {
+					Pressable("Account")
+						.href("/account")
+						// Below the rail there's no avatar, so the way up
+						// stays.
+						.class("min-h-11 min-w-0 px-1.5 -mx-1.5 flex md:hidden flex-row items-center cursor-pointer shrink").class(style::PRESS)
+						.child(crumb_words(
+							Text("Account").class(style::CARD_TITLE).class("truncate"),
+							false,
+							true,
+						))
+				});
+				trail
+					// A page that belongs to no organisation has no trail: the
+					// bar carries the product's name beside its mark, as a
+					// sheet's masthead does, rather than the page's heading
+					// again. A phone's bar on Operator and Your organisations
+					// leads up instead.
+					.child(
+						// The lockup a sheet's masthead has: the name about
+						// 12px from the mark (the trail starts there).
+						Text("LeptosKit Cloud")
+							.class(style::WORDMARK)
+							.class(if up.is_some() {
+								"truncate hidden md:flex"
+							} else {
+								"truncate flex"
+							})
+							.aria_hidden(true),
+					)
+					.children(up)
+			} else if crumb.is_some() || !project.is_empty() {
+				// Below 768px, Billing and Settings only name the
+				// organisation: it stays out of the trail's landmark, which
+				// shows from 768px with the linked crumb in it, so no width
+				// lists a landmark with nothing in it.
+				let (named, crumb) = crumb.map_or((None, None), |(named, crumb)| (named, Some(crumb)));
+				if let Some(named) = named {
+					trail.child(named).child(
+						View()
+							.class("hidden md:flex flex-1 min-w-0 flex-row items-center gap-2")
+							.role(Role::Navigation)
+							.accessibility_label("Where you are")
+							.children(crumb)
+							.children(project),
+					)
+				} else {
+					trail
+						.role(Role::Navigation)
+						.accessibility_label("Where you are")
+						.children(crumb)
+						.children(project)
+				}
+			} else {
+				trail
+			}
+		})
+		.child(offline)
 		.children(shipping)
-		.children(cost.map(|cost| View().class("hidden sm:flex").child(cost)))
+		// The plan is an organisation's: pages about the person, or the
+		// whole cloud, don't show one. Below the rail the tab bar has
+		// Billing and Account's More has Docs, so the bar leaves its room
+		// to the trail, whose names then keep whole.
+		.children(
+			cost.filter(|_| !own_page)
+				.map(|cost| View().class("hidden md:flex").child(cost)),
+		)
+		.child(
+			View()
+				.class("hidden md:flex")
+				.child(crate::components::link("Docs ↗", crate::DOCS_URL)),
+		)
+		// The appearance at every width: a phone's bar has room for it
+		// beside its one crumb, so it's never a scroll away.
 		.child(theme_toggle(console))
-		.child(avatar(email.as_deref(), &chrome.route))
+		.child(
+			View()
+				.class("hidden md:flex")
+				.child(avatar(email.as_deref(), &chrome.route)),
+		)
 }
 
 /// The account's initial in a circle, to `/account`.
@@ -391,24 +601,34 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 	let initial = email
 		.and_then(|email| email.chars().next())
 		.map_or_else(|| "·".to_owned(), |c| c.to_uppercase().collect());
+	// On the account page the circle is inked in, as the current tab's
+	// mark is, so it says where the person is to the eye as well.
+	let here = *route == Route::Account;
 	let mut link = Pressable("Your account")
 		.href("/account")
 		.class(style::TARGET)
-		.class("rounded-full cursor-pointer hover:bg-[var(--cloud-sunken)]")
+		// Its focus ring is round, as the avatar is.
+		.class(style::ROUND)
+		.class(style::PRESS)
 		.child(
 			View()
-				.class(
-					"h-8 w-8 items-center justify-center rounded-full border \
-					 border-[var(--cloud-ink)] bg-[var(--cloud-ink)] text-[var(--cloud-paper)]",
-				)
+				.class(if here {
+					style::AVATAR_CURRENT
+				} else {
+					style::AVATAR
+				})
 				.child(
 					Text(initial)
-						.class("text-base leading-none")
+						.class(if here {
+							style::AVATAR_INITIAL_CURRENT
+						} else {
+							style::AVATAR_INITIAL
+						})
 						.aria_hidden(true),
 				),
 		);
 
-	if *route == Route::Account {
+	if here {
 		link = link.aria_current(Current::Page);
 	}
 
@@ -440,29 +660,34 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		rail_item(
 			console.focus,
 			"rail-switch",
-			"Switch organisation",
-			"Switch",
+			"Your organisations",
+			"Your organisations",
 			ICON_SWITCH,
 			"/organizations",
 			chrome.route == Route::Organizations,
 		)
 	});
 
-	ScrollView()
+	// The landmark says whose it is, so the name over it isn't a bare word
+	// to a screen reader.
+	View()
 		.class(style::RAIL)
 		.role(Role::Navigation)
-		.accessibility_label("Console")
+		.accessibility_label(format!("Console: {}", organization.name))
 		.child(
 			View()
-				.class("hidden lg:flex flex-row items-center gap-2 px-3 min-h-11")
+				.class("flex-row items-center gap-2 px-3 min-h-11")
+				.aria_hidden(true)
+				// Whole, over two lines if it must: beside the page from 768px,
+				// the top bar leaves the organisation's name to the rail.
 				.child(
 					Text(organization.name.clone())
 						.class(style::CARD_TITLE)
-						.class("flex-1 truncate"),
+						.class(style::RAIL_WORDS)
+						.test_id("rail-words"),
 				),
 		)
 		.children(switch)
-		.child(filter(console))
 		.child(rail_item(
 			console.focus,
 			"rail-projects",
@@ -472,52 +697,81 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			&projects_href,
 			on_projects,
 		))
-		// The group's label shows only over projects; an organisation with
-		// none has the empty state in the page instead.
+		// The filter sits over the list it filters, and only once there's
+		// a list to filter.
 		.children(
-			(!matches!(&chrome.projects, Load::Ready(projects) if projects.is_empty())).then(
-				|| {
-					View()
-						.class("hidden lg:flex px-3 pt-3")
-						.child(Text("PROJECTS").class(style::GROUP_LABEL).aria_hidden(true))
-				},
-			),
+			matches!(&chrome.projects, Load::Ready(projects) if projects.len() > 3)
+				.then(|| filter(console)),
 		)
-		.child(rail_projects(console, chrome, &organization.slug))
-		.child(rail_item(
-			console.focus,
-			"rail-new",
-			"New project",
-			"New project",
-			ICON_PLUS,
-			&format!("/{}/new", organization.slug),
-			false,
+		.children(rail_projects(console, chrome, &organization.slug))
+		// Only for those who may make one.
+		.children(
+			organization
+				.role
+				.allows(leptoskit_cloud::access::Permission::CreateProject)
+				.then(|| {
+					rail_item(
+						console.focus,
+						"rail-new",
+						"New project",
+						"New project",
+						ICON_PLUS,
+						&format!("/{}/new", organization.slug),
+						matches!(&chrome.route, Route::OrgNew(route) if route.org == organization.slug),
+					)
+				}),
+		)
+		.child(rail_group(
+			"Organisation",
+			vec![
+				rail_item(
+					console.focus,
+					"rail-billing",
+					"Billing",
+					"Billing",
+					ICON_BILLING,
+					&format!("/{}/settings/billing", organization.slug),
+					matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
+				),
+				rail_item(
+					console.focus,
+					"rail-organization",
+					// As the phone's tab names it: starting with the word shown.
+					&format!("Settings for {}", organization.name),
+					"Settings",
+					ICON_PEOPLE,
+					&format!("/{}/settings/organization", organization.slug),
+					matches!(&chrome.route, Route::OrgSettings(route) if route.org == organization.slug),
+				),
+			],
 		))
+		.children(
+			operator
+				.into_iter()
+				.map(|operator| rail_group("This cloud", vec![operator])),
+		)
+}
+
+/// A group of the rail's entries under its name, in capitals under a rule.
+/// A screen reader hears the group by its name, as the rule and the
+/// capitals show it.
+fn rail_group(name: &str, items: Vec<Element>) -> Element {
+	View()
+		.class("flex-col gap-1")
+		.role(Role::Group)
+		.accessibility_label(name)
 		.child(
 			View()
-				.class(style::RULE_ACROSS)
-				.class("my-2")
-				.aria_hidden(true),
+				.class("flex-col gap-2 pt-3")
+				.aria_hidden(true)
+				.child(View().class(style::RULE_ACROSS))
+				.child(
+					View()
+						.class("px-3 pt-1")
+						.child(Text(name.to_owned()).class(style::GROUP_LABEL)),
+				),
 		)
-		.child(rail_item(
-			console.focus,
-			"rail-billing",
-			"Billing",
-			"Billing",
-			ICON_BILLING,
-			&format!("/{}/settings/billing", organization.slug),
-			matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
-		))
-		.child(rail_item(
-			console.focus,
-			"rail-organization",
-			"Organisation settings",
-			"Organisation",
-			ICON_PEOPLE,
-			&format!("/{}/settings/organization", organization.slug),
-			matches!(&chrome.route, Route::OrgSettings(route) if route.org == organization.slug),
-		))
-		.children(operator)
+		.children(items)
 }
 
 /// Whether the person runs the cloud, so the console offers the operator
@@ -543,12 +797,11 @@ fn operator_item(console: &Console, chrome: &Chrome) -> Option<Element> {
 
 fn filter(console: &Console) -> Element {
 	let filter = console.filter;
-	let find = console.find;
 	let typing = console.typing;
 	let input = TextInput()
+		.submit_label(SubmitLabel::Search)
 		.value(filter.get())
 		.placeholder("Filter")
-		.focused(find.get())
 		.on_change(move |text: &str| filter.set(text.to_owned()))
 		.on(NativeEventSlot::Focus, move |_| {
 			typing.set(true);
@@ -556,49 +809,47 @@ fn filter(console: &Console) -> Element {
 		})
 		.on(NativeEventSlot::Blur, move |_| {
 			typing.set(false);
-			find.set(false);
 			EventOutcome::Unhandled
 		})
 		.on_key(move |key| {
 			if key.is("Escape", false, false, false) {
 				filter.set(String::new());
-				find.set(false);
 				return EventOutcome::Handled;
 			}
 
 			EventOutcome::Unhandled
 		});
 
-	View()
-		.class("hidden lg:flex flex-row items-end gap-2 px-1 mb-2")
-		.child(View().class("h-11 justify-center").child(icon(ICON_SEARCH)))
-		.child(
-			crate::components::field("rail-filter", "Filter projects", input, None).class("flex-1"),
-		)
-		.child(
-			View()
-				.class("h-11 justify-center")
-				.child(Text("/").class(style::KEY).aria_hidden(true)),
-		)
+	View().class("hidden md:flex").child(
+		View()
+			.class(style::INPUT)
+			.class(style::RAIL_FILTER)
+			.test_id("rail-filter")
+			.child(icon(ICON_SEARCH))
+			.child(
+				input
+					.id("rail-filter")
+					.aria_label("Filter projects")
+					.class(style::RAIL_FILTER_INPUT),
+			),
+	)
 }
 
-fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Element {
+fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Option<Element> {
 	// Named for screen readers, which skip the caption above it.
 	let list = View()
 		.class("flex-col gap-1")
 		.role(Role::List)
 		.accessibility_label("Projects");
 
-	match &chrome.projects {
+	Some(match &chrome.projects {
 		Load::Loading => list.child(screens::loading(
 			"Loading projects",
 			&["h-11 w-full", "h-11 w-full"],
 		)),
-		Load::Failed(error) => list.child(
-			Text(format!("✕ Projects didn't load: {error}"))
-				.class(style::FIELD_ERROR)
-				.class("hidden lg:flex px-3"),
-		),
+		Load::Failed(error) => list.child(View().class("px-3").child(crate::components::problem(
+			format!("Projects didn't load. {error}"),
+		))),
 		Load::Ready(projects) => {
 			let needle = chrome.filter.trim().to_lowercase();
 			let shown: Vec<&ProjectSummary> = projects
@@ -611,20 +862,25 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 				.collect();
 
 			// No projects at all: no empty list for a screen reader to
-			// count; the page has the empty state.
+			// count, nor a gap in the rail; the page has the empty state.
 			if projects.is_empty() {
-				return View();
+				return None;
 			}
 
-			if shown.is_empty() && !needle.is_empty() {
-				return list.child(
-					Status(format!("No projects match “{}”.", chrome.filter.trim()))
-						.class(style::MUTED)
-						.class("hidden lg:flex px-3"),
-				);
+			// Always there, so a filter that matches nothing is heard.
+			let matches = Status(if shown.is_empty() && !needle.is_empty() {
+				format!("No projects match “{}”.", chrome.filter.trim())
+			} else {
+				String::new()
+			})
+			.class(style::MUTED)
+			.class("px-3");
+
+			if shown.is_empty() {
+				return Some(View().class("flex-col gap-1").child(list).child(matches));
 			}
 
-			list.children(shown.into_iter().map(|project| {
+			let list = list.children(shown.into_iter().map(|project| {
 				let initial: String = project
 					.name
 					.chars()
@@ -644,14 +900,15 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 					})
 					.child(
 						View()
-							.class(
-								"h-[18px] w-[18px] shrink-0 items-center justify-center \
-								 rounded-[4px] bg-[var(--cloud-paper)] border border-[var(--cloud-line)]",
-							)
+							.class(style::RAIL_TILE)
 							.aria_hidden(true)
-							.child(Text(initial).class("text-[13px] leading-none")),
+							.child(Text(initial).class(style::RAIL_INITIAL)),
 					)
-					.child(Text(project.name.clone()).class(style::RAIL_WORDS));
+					.child(
+						Text(project.name.clone())
+							.class(style::RAIL_WORDS)
+							.test_id("rail-words"),
+					);
 
 				// The overview is the project's page; on one of its
 				// environments' pages the project is where the person is.
@@ -666,9 +923,11 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Elem
 				View()
 					.role(Role::ListItem)
 					.child(focus_ring(console.focus, &id, item).class("w-full"))
-			}))
+			}));
+
+			View().class("flex-col gap-1").child(list).child(matches)
 		}
-	}
+	})
 }
 
 fn rail_item(
@@ -688,7 +947,7 @@ fn rail_item(
 			style::RAIL_ITEM
 		})
 		.child(icon(path))
-		.child(Text(words).class(style::RAIL_WORDS));
+		.child(Text(words).class(style::RAIL_WORDS).test_id("rail-words"));
 
 	if current {
 		item = item.aria_current(Current::Page);
@@ -702,55 +961,139 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		|| "/organizations".to_owned(),
 		|org| format!("/{}", org.slug),
 	);
-	let on_apps = matches!(
-		chrome.route,
-		Route::Org(_)
-			| Route::OrgBilling(_)
-			| Route::OrgSettings(_)
-			| Route::OrgProject(_)
-			| Route::OrgProjectEnv(_)
-			| Route::EnvUsers(_)
-			| Route::EnvUser(_)
-			| Route::EnvOrganizations(_)
-			| Route::EnvOrganization(_)
-	);
-	let on_you = matches!(chrome.route, Route::Account | Route::Organizations);
+	// A tab is the page only on its own page; on the pages under it, it
+	// marks where they are, so the trail's current page is the one page.
+	let on_apps = match chrome.route {
+		Route::Org(_) => Some(Current::Page),
+		Route::OrgNew(_)
+		| Route::OrgProject(_)
+		| Route::OrgProjectEnv(_)
+		| Route::EnvUsers(_)
+		| Route::EnvUser(_)
+		| Route::EnvOrganizations(_)
+		| Route::EnvOrganization(_) => Some(Current::Location),
+		_ => None,
+	};
+	// Your organisations and the operator page sit under Account.
+	let on_account = match chrome.route {
+		Route::Account => Some(Current::Page),
+		Route::Organizations | Route::Operator => Some(Current::Location),
+		_ => None,
+	};
+	let page = |current: bool| current.then_some(Current::Page);
+	let organization = chrome.organization.as_ref();
 
 	View()
 		.class(style::TAB_BAR)
 		.role(Role::Navigation)
 		.accessibility_label("Sections")
-		.child(tab("Apps", ICON_APPS, &apps, on_apps))
-		.children(runs_the_cloud(chrome).then(|| {
+		.test_id("tab-bar")
+		.child(tab("Projects", "Projects", ICON_APPS, &apps, on_apps))
+		.children(organization.map(|org| {
 			tab(
-				"Operator",
-				ICON_OPERATOR,
-				"/operator",
-				chrome.route == Route::Operator,
+				"Billing",
+				"Billing",
+				ICON_BILLING,
+				&format!("/{}/settings/billing", org.slug),
+				page(matches!(&chrome.route, Route::OrgBilling(_))),
 			)
 		}))
-		.child(tab("You", ICON_ACCOUNT, "/account", on_you))
+		.children(organization.map(|org| {
+			// "Settings", as the rail's Organisation group says it: the
+			// longer word doesn't fit a 360px phone's tab. Its name says
+			// whose, so it isn't heard as the person's own, under Account.
+			tab(
+				"Settings",
+				&format!("Settings for {}", org.name),
+				ICON_PEOPLE,
+				&format!("/{}/settings/organization", org.slug),
+				page(matches!(&chrome.route, Route::OrgSettings(_))),
+			)
+		}))
+		.child(tab(
+			"Account",
+			"Account",
+			ICON_ACCOUNT,
+			"/account",
+			on_account,
+		))
 }
 
-fn tab(label: &str, path: &str, href: &str, current: bool) -> Element {
-	let mut tab = Pressable(label)
+/// A tab showing `label`, named `name`, which starts with it; `current`
+/// when it's where the person is.
+fn tab(label: &str, name: &str, path: &str, href: &str, current: Option<Current>) -> Element {
+	let marked = current.is_some();
+	let mut tab = Pressable(name)
 		.href(href)
-		.class(if current {
+		.class(if marked {
 			style::TAB_CURRENT
 		} else {
 			style::TAB
 		})
-		.child(View().class(if current {
-			style::TAB_BAR_MARK
+		.child(if marked {
+			View().class(style::TAB_BAR_MARK)
 		} else {
-			style::TAB_BAR_SPACE
-		}))
+			View().class(style::TAB_BAR_SPACE)
+		})
 		.child(icon(path))
-		.child(Text(label).aria_hidden(true));
+		// Two lines if it must, never cut, under larger text or wider
+		// spacing.
+		.child(
+			Text(label)
+				.class(style::TAB_LABEL)
+				.test_id("tab-label")
+				.aria_hidden(true),
+		);
 
-	if current {
-		tab = tab.aria_current(Current::Page);
+	if let Some(current) = current {
+		tab = tab.aria_current(current);
 	}
 
 	tab
+}
+
+/// A crumb's words, with a faint line under them at rest when they lead
+/// somewhere else, as a link's do; none under the page you're on. `alone`
+/// is a crumb that has no other after it until the rail comes at 768px.
+fn crumb_words(words: Element, current: bool, alone: bool) -> Element {
+	let words = if current {
+		words
+	} else {
+		words.class(style::LINK_HOVER)
+	};
+	let words = View()
+		.class("min-w-0 shrink flex-col gap-0.5")
+		// On a phone a long name takes up to three lines rather than an
+		// ellipsis, so the page above is named whole; in a browser it's
+		// underlined line by line, as links are (`style::document_css`).
+		.child(words.test_id("crumb-text"))
+		.children((!current).then(|| {
+			View()
+				.class(style::CRUMB_LINE)
+				.test_id("crumb-line")
+				.aria_hidden(true)
+		}));
+
+	if current {
+		return words;
+	}
+
+	// A phone shows one crumb, the page above: its back arrow says it's
+	// the way up, not the page's title. Up to the rail, a crumb with no
+	// other after it keeps its arrow, so it never reads as the page's name.
+	// The arrow keeps to the first line when a long name takes more.
+	View()
+		.class("min-w-0 shrink flex-row items-start gap-1")
+		.child(
+			View()
+				.class(if alone {
+					"flex md:hidden shrink-0 mt-1.5"
+				} else {
+					"flex sm:hidden shrink-0 mt-1.5"
+				})
+				.class(style::ICON_INK)
+				.aria_hidden(true)
+				.child(crate::components::glyph(crate::components::ICON_BACK)),
+		)
+		.child(words)
 }

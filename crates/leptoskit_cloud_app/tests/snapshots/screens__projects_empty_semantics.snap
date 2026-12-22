@@ -1,31 +1,53 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 563
 expression: desktop.semantics()
 ---
+button "Skip to the page"
 banner
   button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  navigation "Where you are"
+    button "ana: projects" [current=page]
+  status "" live=polite atomic
+  button "Hobby plan" description="Billing shows this month's spend."
+  button "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
   button "Your account"
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
+navigation "Console: ana"
   button "Projects" [current=page]
   button "New project"
-  button "Billing"
-  button "Organisation settings"
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana"
 main
-  heading(1) "Ship your first app"
-  text "Three ways in. Each ends the same way: a signed release sheet and a live URL."
-  list "Ways to ship"
+  heading(1) "No projects yet"
+  text "A project is one app here: its environments, its deployments and what they cost. Ship one from your terminal, or make an empty one now and ship to it later."
+  button "Start with an empty project"
+  text "Both steps use lk, short for the leptoskit command\u{a0}line."
+  button "Installation" description="On leptoskit.dev"
+  list "Steps"
     listitem
-      button "From your terminal"
+      heading(2) "Make an app"
+      text "Skip this if you have one."
+      group "Terminal"
+        button "Copy lk new my-app and cd my-app"
+        text "lk new my-app --cloud"
+        text "cd my-app"
+        status "" live=polite atomic
     listitem
-      button "A starter, in one press"
-    listitem
-      button "From GitHub"
+      heading(2) "Launch it"
+      text "In the app's folder, sign in once, then launch:"
+      group "Terminal"
+        button "Copy lk cloud login and lk cloud launch"
+        text "lk cloud login --url https://cloud.example.test"
+        text "lk cloud launch --url https://cloud.example.test"
+        status "" live=polite atomic
+      text "Launch makes the project, shows what it will cost each month, and ships the first deployment when you say yes."
+  heading(2) "Plan"
+  text "Hobby"
+  text "Nothing charges you for it."
+  button "Or start with an empty project"
 navigation "Sections"
-  button "Apps" [current=page]
-  button "You"
+  button "Projects" [current=page]
+  button "Billing"
+  button "Settings for ana"
+  button "Account"

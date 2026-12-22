@@ -38,6 +38,7 @@ let controllerTargets: [Target] = [
             "mobile/DevtoolsOverlay.swift",
             "desktop/MacWidgetRenderer.swift", "desktop/MacWidgetControls.swift",
             "desktop/MacTextLabel.swift", "desktop/MacScrollView.swift", "desktop/MacOverlayView.swift",
+            "desktop/MacStatusPanel.swift",
             "mobile/RenderTransaction.swift", "mobile/BinaryTransaction.swift",
             "mobile/WidgetProps.swift", "mobile/NativeFonts.swift", "mobile/WidgetMotion.swift",
             "mobile/LayerMotion.swift",

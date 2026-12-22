@@ -95,6 +95,99 @@ pub struct WhoAmI {
 	pub organizations: Vec<OrganizationSummary>,
 	/// The token, when the call came with one.
 	pub token: Option<CallerToken>,
+	/// For a person, how many unpaid organisations they may make and have
+	/// made, when the cloud limits it: New organisation says so before a
+	/// press is refused.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub organization_room: Option<OrganizationRoom>,
+}
+
+/// How many organisations one person may make without a paid subscription
+/// (on the starting plan or by grant), their personal one included, and how
+/// many they have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OrganizationRoom {
+	/// The most they may have.
+	pub limit: u64,
+	/// How many they have that count.
+	pub made: u64,
+	/// The starting plan, by name: "Hobby".
+	pub plan: String,
+	/// Whether this cloud sells subscriptions, which a paid organisation
+	/// doesn't count against.
+	pub sells: bool,
+}
+
+impl OrganizationRoom {
+	/// Whether another would be refused.
+	#[must_use]
+	pub const fn full(&self) -> bool {
+		self.made >= self.limit
+	}
+
+	/// The limit reached, as the console and a refused
+	/// `create_organization` both say it: "you've made 3 of the 3
+	/// organisations one person may make without a paid subscription"
+	/// where the cloud sells subscriptions, "… one person may make" where
+	/// it sells none.
+	#[must_use]
+	pub fn at_limit(&self) -> String {
+		let organizations = if self.limit == 1 {
+			"organisation"
+		} else {
+			"organisations"
+		};
+		// Where the cloud sells none, every one counts: a subscription isn't
+		// a way past it.
+		let unless = if self.sells {
+			" without a paid subscription"
+		} else {
+			""
+		};
+		format!(
+			"you've made {} of the {} {organizations} one person may make{unless}",
+			self.made, self.limit
+		)
+	}
+
+	/// What counts: "your personal one included, each one on the Hobby
+	/// plan or a granted plan".
+	#[must_use]
+	pub fn counted(&self) -> String {
+		format!(
+			"your personal one included, each one on the {} plan or a granted plan",
+			self.plan
+		)
+	}
+
+	/// What makes room, and where; for an `operator`, where the limit is
+	/// set too.
+	#[must_use]
+	pub fn way_on(&self, operator: bool) -> String {
+		format!(
+			"delete one you made and no longer need (the console's Organisation settings for it \
+			 has Delete, once its projects are gone), or {}",
+			self.or_else(operator)
+		)
+	}
+
+	/// The way on besides deleting one: "start a subscription for one of
+	/// them in its Billing", "raise `limits.organizations` of the Hobby
+	/// plan in this cloud's price catalogue" (for an `operator`), or "ask
+	/// this cloud's operators to raise the limit".
+	#[must_use]
+	pub fn or_else(&self, operator: bool) -> String {
+		if self.sells {
+			"start a subscription for one of them in its Billing".to_owned()
+		} else if operator {
+			format!(
+				"raise `limits.organizations` of the {} plan in this cloud's price catalogue",
+				self.plan
+			)
+		} else {
+			"ask this cloud's operators to raise the limit".to_owned()
+		}
+	}
 }
 
 /// Someone in an organisation.

@@ -345,7 +345,7 @@ pub(super) fn domain(
 			hostname,
 			confirm: confirmation,
 		} => {
-			confirm(hostname, confirmation)?;
+			confirm(hostname, confirmation, "remove the domain", "its hostname")?;
 			client.detach_domain(domains::DetachDomain {
 				organization,
 				project,
@@ -371,9 +371,168 @@ pub(super) fn deployments(
 	})?)
 }
 
+/// `lk cloud deployments` in words, a line each, the newest first: its
+/// number and state in the console's words (one that was live and was
+/// replaced "ran", and can be rolled back to), what it shipped, who sent
+/// it, and when. Every command it prints names what was asked about:
+/// `scope` and `environment` as given; the rollback only where
+/// `may_roll_back`. The `--json` result keeps every field.
+pub(super) fn deployments_text(
+	result: &Value,
+	scope: &str,
+	environment: &str,
+	offers: super::deploy::Offers,
+) -> String {
+	use leptoskit_cloud::deployment::DeploymentState;
+	use leptoskit_cloud::deployment::Source;
+	use leptoskit_cloud::deployments::DeploymentSummary;
+	use leptoskit_cloud::deployments::SignedBy;
+
+	let Ok(deployments) = serde_json::from_value::<Vec<DeploymentSummary>>(result.clone()) else {
+		return super::human(result);
+	};
+	let scoped =
+		|text: &str| super::transport::scope_environment_commands(text, scope, environment);
+	if deployments.is_empty() {
+		if !offers.deploy {
+			// As `lk cloud status` names who ships it, for someone who may not.
+			let who = leptoskit_cloud::access::who_may(leptoskit_cloud::access::Permission::Deploy);
+			let mut letters = who.chars();
+			let who: String = letters
+				.next()
+				.map(|first| first.to_uppercase().chain(letters).collect())
+				.unwrap_or_default();
+			return scoped(&format!(
+				"No deployments yet. {who} ship the first: `lk cloud org members` lists them."
+			));
+		}
+		return scoped(
+			"No deployments yet. `lk cloud deploy`, in the app's folder, ships the first.",
+		);
+	}
+	let mut lines: Vec<String> = deployments
+		.iter()
+		.zip(result.as_array().into_iter().flatten())
+		.map(|(deployment, raw)| {
+			let state = match deployment.state {
+				DeploymentState::Queued => "queued".to_owned(),
+				DeploymentState::Building => "building".to_owned(),
+				DeploymentState::Migrating => "migrating".to_owned(),
+				DeploymentState::RollingOut => "rolling out".to_owned(),
+				DeploymentState::Live => "live".to_owned(),
+				DeploymentState::Superseded => "ran".to_owned(),
+				DeploymentState::Failed { stage, .. } => format!("failed {}", stage.words()),
+				DeploymentState::Cancelled => "cancelled".to_owned(),
+			};
+			// What it shipped, where that's more than the app's folder.
+			let what = match (&deployment.source, deployment.rollback_of) {
+				(Source::Rollback { .. }, Some(of)) => Some(format!("a rollback to #{of}")),
+				(Source::Rollback { .. }, None) => Some("a rollback".to_owned()),
+				(Source::Git { commit, .. }, _) => {
+					let commit = commit.to_string();
+					Some(format!(
+						"commit {}",
+						super::printable(commit.get(..7).unwrap_or(&commit))
+					))
+				}
+				(Source::Template { name }, _) => {
+					Some(format!("the `{}` starter", super::printable(name.as_str())))
+				}
+				(Source::Upload { .. }, _) => None,
+			};
+			let who = match &deployment.signer.by {
+				SignedBy::Person {
+					email: Some(email), ..
+				} => super::printable(email),
+				SignedBy::Person { email: None, .. } => "a person".to_owned(),
+				SignedBy::Token { name, .. } => format!("the `{}` token", super::printable(name)),
+			};
+			let from = deployment
+				.signer
+				.host
+				.as_deref()
+				.map(|host| format!(" from {}", super::printable(host)))
+				.unwrap_or_default();
+			let quiet = if deployment.unknown {
+				" (its cluster went quiet: waiting to hear what it runs)"
+			} else {
+				""
+			};
+			[
+				Some(format!("#{} {state}{quiet}", deployment.number)),
+				what,
+				Some(format!("sent by {who}{from}")),
+				Some(super::deploy::when(
+					raw["created_at"].as_str().unwrap_or_default(),
+				)),
+			]
+			.into_iter()
+			.flatten()
+			.collect::<Vec<_>>()
+			.join(" · ")
+		})
+		.collect();
+	let mut ways = Vec::new();
+	// One still queued or building can be stopped, by whoever may ship;
+	// where there's one, the command names it.
+	let stoppable: Vec<_> = deployments
+		.iter()
+		.filter(|deployment| {
+			matches!(
+				deployment.state,
+				DeploymentState::Queued | DeploymentState::Building
+			)
+		})
+		.collect();
+	match stoppable.as_slice() {
+		_ if !offers.deploy => {}
+		[] => {}
+		[one] => ways.push(format!(
+			"`lk cloud cancel {}` stops #{}, which is {}.",
+			one.number,
+			one.number,
+			if one.state == DeploymentState::Queued {
+				"queued"
+			} else {
+				"building"
+			}
+		)),
+		_ => {
+			ways.push("`lk cloud cancel <number>` stops one that's queued or building.".to_owned());
+		}
+	}
+	if offers.roll_back
+		&& deployments
+			.iter()
+			.any(|deployment| deployment.state == DeploymentState::Superseded)
+	{
+		ways.push("`lk cloud rollback <number>` goes back to one that ran.".to_owned());
+	}
+	if !ways.is_empty() {
+		lines.push(String::new());
+		lines.extend(ways);
+	}
+	scoped(&lines.join("\n"))
+}
+
+/// What `lk cloud cancel` did, in words: the deployment stopped before it
+/// changed what the environment runs.
+pub(super) fn cancel_text(result: &Value) -> String {
+	use leptoskit_cloud::deployments::DeploymentSummary;
+
+	let Ok(deployment) = serde_json::from_value::<DeploymentSummary>(result.clone()) else {
+		return super::human(result);
+	};
+	format!(
+		"Deployment #{} of `{}` is cancelled: nothing it built ships.",
+		deployment.number,
+		super::printable(&deployment.environment)
+	)
+}
+
 pub(super) fn rollback(args: &CloudArgs, context: &Context, to: u64) -> Result<Value> {
 	let target = Target::of(args, context)?;
-	target.announce(args, &format!("Rolling back to deployment {to}"));
+	target.announce(args, &format!("Rolling back to #{to}"));
 	let Target {
 		organization,
 		project,
@@ -385,6 +544,26 @@ pub(super) fn rollback(args: &CloudArgs, context: &Context, to: u64) -> Result<V
 		environment,
 		to,
 	})?)
+}
+
+pub(super) fn cancel(args: &CloudArgs, context: &Context, number: u64) -> Result<Value> {
+	let target = Target::of(args, context)?;
+	target.announce(args, &format!("Cancelling #{number}"));
+	let Target {
+		organization,
+		project,
+		environment,
+	} = target;
+	value(
+		context
+			.client
+			.cancel_deployment(deployments::CancelDeployment {
+				organization,
+				project,
+				environment,
+				number,
+			})?,
+	)
 }
 
 pub(super) fn db(command: &DbCommand, args: &CloudArgs, context: &Context) -> Result<Value> {
@@ -425,7 +604,12 @@ pub(super) fn db(command: &DbCommand, args: &CloudArgs, context: &Context) -> Re
 			backup,
 			confirm: confirmation,
 		} => {
-			confirm(&format!("{project}/{environment}"), confirmation)?;
+			confirm(
+				&format!("{project}/{environment}"),
+				confirmation,
+				"replace the environment's database with the backup",
+				"its path",
+			)?;
 			value(client.restore_backup(databases::RestoreBackup {
 				organization,
 				project,
@@ -494,7 +678,7 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 		})
 		.unwrap_or_default();
 	let providers = if providers.is_empty() {
-		"none (set LEPTOSKIT_NOTIFICATIONS_* with `lk cloud secret set`)".to_owned()
+		"none (set LEPTOSKIT_NOTIFICATIONS_* with `lk cloud secret set <NAME>`)".to_owned()
 	} else {
 		providers.join(", ")
 	};
@@ -512,7 +696,7 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 	];
 
 	if let Some(reported) = summary["reported_at"].as_str() {
-		lines.push(format!("Last report: {}", super::printable(reported)));
+		lines.push(format!("Last report: {}", super::deploy::when(reported)));
 	}
 
 	if summary["pushes_paused"] == true {
@@ -540,8 +724,11 @@ pub(super) fn wake_text(result: &Value) -> String {
 	let environment = super::printable(result["environment"].as_str().unwrap_or("environment"));
 
 	if result["queued"].as_bool() == Some(true) {
-		format!("Waking {environment} (release job queued).")
+		format!("Waking {environment}: it starts again in a moment.")
 	} else {
-		format!("{environment} is already awake.")
+		format!(
+			"{environment} isn't hibernating, so there's nothing to wake: a process asleep when \
+			 idle wakes at its next request."
+		)
 	}
 }

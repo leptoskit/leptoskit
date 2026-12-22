@@ -146,15 +146,16 @@ fn row(event: &Arrival, expanded: bool, toggle: Option<Box<dyn Fn() + Send + Syn
 			View()
 				.class("flex-row items-center gap-3 px-3 py-2")
 				.child(
-					Text(at).class("w-20 shrink-0 text-xs tabular-nums text-[var(--admin-ink-3)]"),
+					Text(at)
+						.class("w-20 shrink-0 text-[13px] tabular-nums text-[var(--admin-ink-3)]"),
 				)
 				.child(title)
 				.child(
 					Text(detail)
-						.class("w-40 truncate text-xs text-[var(--admin-ink-2)] max-md:hidden"),
+						.class("w-40 truncate text-[13px] text-[var(--admin-ink-2)] max-md:hidden"),
 				)
 				.child(Text(event.distinct_id.clone()).class(
-					"w-44 truncate text-end text-xs text-[var(--admin-ink-3)] max-sm:hidden",
+					"w-44 truncate text-end text-[13px] text-[var(--admin-ink-3)] max-sm:hidden",
 				)),
 		);
 
@@ -213,7 +214,9 @@ fn rate(pulse: Option<&Pulse>) -> Element {
 				.class("flex-col")
 				.child(
 					Text(format::thousands(per_minute))
-						.class("text-2xl font-semibold tabular-nums text-[var(--admin-ink)]")
+						.class(
+							"font-[var(--admin-font-mono)] text-2xl tabular-nums text-[var(--admin-ink)]",
+						)
 						.test_id("live-minute"),
 				)
 				.child(Text("in the last minute").class(style::LABEL)),
@@ -262,8 +265,8 @@ pub(crate) fn page(live: &Live, watch: Option<Watch>) -> Element {
 		.placeholder("Filter by event name")
 		.aria_label("Filter by event name")
 		.class(
-			"min-w-0 flex-1 rounded-lg border border-[var(--admin-line-strong)] \
-			 bg-[var(--admin-surface)] px-3 py-2 text-sm text-[var(--admin-ink)]",
+			"min-w-0 flex-1 rounded-lg border-[1.5px] border-[var(--admin-control-line)] \
+			 bg-[var(--admin-surface)] px-3 py-2 text-[15px] text-[var(--admin-ink)]",
 		)
 		.test_id("live-filter");
 	let mut pause = Button(match (paused, waiting) {

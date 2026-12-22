@@ -7,6 +7,7 @@ use leptoskit_auth::Factor;
 use leptoskit_auth::client::SecondFactorPrompt;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
@@ -140,6 +141,7 @@ impl SignInState {
 						.placeholder("123456")
 						.value(code.get_untracked())
 						.on_change(move |text| code.set(text.to_owned()))
+						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter(move || this.complete()))
 						.class(appearance.class(Part::CodeInput)),
 				)
