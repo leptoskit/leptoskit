@@ -904,6 +904,22 @@ impl GtkBackend {
 	}
 }
 
+/// A text view grows with its text; the scrolled window keeps it inside the
+/// frame Yoga gives the field. Its first line keeps clear of the frame's top
+/// edge, as a `UITextView` insets its text.
+fn text_area() -> gtk::ScrolledWindow {
+	let view = gtk::TextView::builder()
+		.wrap_mode(gtk::WrapMode::WordChar)
+		.accepts_tab(false)
+		.top_margin(8)
+		.bottom_margin(8)
+		.build();
+	let scroll = gtk::ScrolledWindow::new();
+	scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+	scroll.set_child(Some(&view));
+	scroll
+}
+
 impl NativeBackend for GtkBackend {
 	fn rive_visible(&self, id: NodeId) -> bool {
 		let state = self.state.borrow();
@@ -1056,22 +1072,7 @@ impl NativeBackend for GtkBackend {
 
 				entry.upcast()
 			}
-			NativeKind::TextArea => {
-				// A text view grows with its text; the scrolled window
-				// keeps it inside the frame Yoga gives the field.
-				// Its first line keeps clear of the frame's top edge, as a
-				// `UITextView` insets its text.
-				let view = gtk::TextView::builder()
-					.wrap_mode(gtk::WrapMode::WordChar)
-					.accepts_tab(false)
-					.top_margin(8)
-					.bottom_margin(8)
-					.build();
-				let scroll = gtk::ScrolledWindow::new();
-				scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-				scroll.set_child(Some(&view));
-				scroll.upcast()
-			}
+			NativeKind::TextArea => text_area().upcast(),
 			NativeKind::Switch => gtk::Switch::new().upcast(),
 			NativeKind::Checkbox => gtk::CheckButton::new().upcast(),
 			NativeKind::Radio => crate::radio::Radio::new().upcast(),
