@@ -10,7 +10,7 @@ struct WidgetProps: Decodable {
     let placeholder: String?
     /// What the field holds, as HTML's `autocomplete`; read it through `textContent`.
     let autocomplete: String?
-    let value: String?
+    var value: String?
     let checked: Bool?
     let slider: WidgetSlider?
     let progress: WidgetProgress?

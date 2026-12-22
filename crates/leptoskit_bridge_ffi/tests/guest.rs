@@ -56,6 +56,8 @@ const GUEST: &str = r#"(module
        (call $submit (i32.wrap_i64 (call $resolve (i32.const 48) (i32.const 6))) (i32.const 1) (i32.const 0) (i32.const 0)))
      (local.set $i (i32.add (local.get $i) (i32.const 1)))
      (br_if $submit (i32.lt_u (local.get $i) (i32.const 70)))))
+ ;; Where the host writes an event's text, which this guest never reads.
+ (func (export "leptoskit_alloc") (param i32) (result i32) (i32.const 32768))
  (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32)
    (call $node)
    (i32.const 1))
@@ -252,6 +254,86 @@ fn the_guest_thread_runs_the_guest_and_posts_for_the_ui_thread() {
 	}
 }
 
+/// Sends a text edit, as typing `text` into the view does.
+unsafe fn edit(guest: *const Guest, text: &str) {
+	// SAFETY: The test lends its live guest, and the text outlives the call.
+	let sent = unsafe { lk_guest_event(guest, 0, 1, text.as_ptr(), text.len()) };
+	assert_eq!(sent, 0);
+}
+
+#[test]
+fn settled_events_have_their_answers_in_the_transactions() {
+	let app = app();
+	let (guest, _) = spawn(app);
+
+	// SAFETY: The guest is live until stopped.
+	unsafe {
+		assert_eq!(lk_guest_events_settled(guest), 1, "nothing was sent");
+		assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+		let (root, _) = wait("the first transaction", || transaction(guest));
+		let root = usize::try_from(root).unwrap();
+		while transaction(guest).is_some() {}
+
+		// The guest adds a view for each event. Typing goes on while it
+		// answers, as on a phone.
+		for round in 0..200 {
+			let sent = round % 3 + 1;
+
+			for _ in 0..sent {
+				assert_eq!(lk_guest_event(guest, root, 1, b"a".as_ptr(), 1), 0);
+			}
+
+			let mut added = 0;
+			wait("the answers", || {
+				lk_guest_ack(guest);
+				let settled = lk_guest_events_settled(guest);
+
+				while let Some((_, count)) = transaction(guest) {
+					added += count;
+				}
+
+				(settled == 1).then_some(())
+			});
+			assert!(
+				added >= sent,
+				"{added} changes hold the answers to {sent} events"
+			);
+		}
+
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
+		assert_eq!(lk_guest_events_settled(ptr::null()), -1);
+	}
+}
+
+#[test]
+fn an_edit_that_changes_nothing_still_notifies() {
+	let app = routed_app();
+	let (guest, notifications) = spawn(app);
+
+	// SAFETY: The guest is live until stopped.
+	unsafe {
+		assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+		wait("the first transaction", || transaction(guest));
+
+		// A guest that refuses an edit renders nothing, and the field still
+		// has to go back to its value.
+		for letter in ["a", "b", "c"] {
+			lk_guest_ack(guest);
+			let before = notifications.0.load(Ordering::SeqCst);
+			edit(guest, letter);
+			wait("the notification", || {
+				(notifications.0.load(Ordering::SeqCst) > before).then_some(())
+			});
+			assert_eq!(lk_guest_events_settled(guest), 1);
+			assert!(transaction(guest).is_none());
+		}
+
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
+	}
+}
+
 #[test]
 fn a_malformed_event_fails_the_guest_and_it_still_stops() {
 	let app = app();
@@ -388,6 +470,8 @@ const ROUTED_GUEST: &str = r#"(module
    (call $create (i64.const 1) (i32.const 1))
    (call $props (i64.const 1) (i32.const 64) (i32.const 18))
    (call $commit))
+ ;; Where the host writes an event's text, which this guest never reads.
+ (func (export "leptoskit_alloc") (param i32) (result i32) (i32.const 32768))
  (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32)
    (i32.const 0))
  (func (export "leptoskit_system_back") (result i32)

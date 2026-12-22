@@ -981,6 +981,11 @@ Java_dev_leptoskit_mobile_NativeApp_guestEvent(JNIEnv* env, jclass, jlong handle
         value.data(), value.size());
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_leptoskit_mobile_NativeApp_guestEventsSettled(JNIEnv*, jclass, jlong handle) {
+    return lk_guest_events_settled(guest(handle)) == 1 ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_leptoskit_mobile_NativeApp_guestFrame(JNIEnv*, jclass, jlong handle,
     jlong timestamp, jlong period) {
