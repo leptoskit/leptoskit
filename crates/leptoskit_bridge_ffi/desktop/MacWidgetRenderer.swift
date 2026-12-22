@@ -68,6 +68,11 @@ final class PressButton: NSButton {
 final class MacTextField: NSTextField {
     var onFocus: (() -> Void)?
 
+    override static var cellClass: AnyClass? {
+        get { MacTextFieldCell.self }
+        set { super.cellClass = newValue }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
 
@@ -80,6 +85,11 @@ final class MacTextField: NSTextField {
 /// The masked twin of `MacTextField`.
 final class MacSecureTextField: NSSecureTextField {
     var onFocus: (() -> Void)?
+
+    override static var cellClass: AnyClass? {
+        get { MacSecureTextFieldCell.self }
+        set { super.cellClass = newValue }
+    }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
@@ -511,6 +521,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
                 )
                 if let layer = widget.layer { MacWidgetStyle.relayoutEdgeBorders(on: layer) }
             }
+            MacWidgetStyle.fitCorners(
+                of: (widget as? MacOverlayView)?.content ?? widget, to: properties[item.id]?.cornerRadius)
         }
 
         applyTree(change)
@@ -812,9 +824,16 @@ enum MacWidgetStyle {
     private static func applyLayer(_ props: WidgetProps, to widget: NSView) {
         let layer = widget.layer
         layer?.backgroundColor = props.background.map(color)?.cgColor
-        layer?.cornerRadius = props.cornerRadius ?? 0
+        fitCorners(of: widget, to: props.cornerRadius)
         applyBorder(props, to: widget)
         layer?.masksToBounds = (props.clip ?? false) || (props.cornerRadius ?? 0) > 0
+    }
+
+    /// Rounds the widget's corners, scaled down to fit it as CSS does: `rounded-full` asks for 9999
+    /// points, and a layer whose radius exceeds half its size draws nothing once it clips.
+    static func fitCorners(of widget: NSView, to requested: CGFloat?) {
+        let size = widget.bounds.size
+        widget.layer?.cornerRadius = max(0, min(requested ?? 0, size.width / 2, size.height / 2))
     }
 
     private static func applyBorder(_ props: WidgetProps, to widget: NSView) {
@@ -983,7 +1002,7 @@ enum MacWidgetStyle {
         if let area = widget as? MacTextArea {
             area.apply(
                 props, font: font(props), color: props.color.map(color) ?? .labelColor,
-                alignment: alignment(props))
+                placeholder: placeholderColor(props), alignment: alignment(props))
         }
 
         if let label = widget as? TextLabel {
@@ -994,6 +1013,7 @@ enum MacWidgetStyle {
                 text: props.text ?? "", font: font,
                 color: props.color.map(color) ?? .labelColor, alignment: alignment(props),
                 lineHeight: props.lineHeight?.points(fontSize: font.pointSize),
+                insets: props.contentInsets ?? .zero,
                 spans: props.spans,
                 spanFont: { span in
                     resolveFont(
@@ -1028,11 +1048,12 @@ enum MacWidgetStyle {
         let value = props.value ?? props.text ?? ""
 
         if field.stringValue != value { field.stringValue = value }
-        field.placeholderString = props.placeholder
         field.contentType = contentType(props.textContent)
         field.font = font(props)
+        (field.cell as? MacFieldCell)?.insets = props.contentInsets
         field.textColor = props.color.map(color) ?? .labelColor
         field.alignment = alignment(props)
+        applyPlaceholder(props, to: field)
         field.isEnabled = props.enabled ?? true
         // A field the app paints draws none of its own chrome: no bezel, no
         // fill and no border inside the app's frame, as `MacTextArea` does.
@@ -1046,6 +1067,32 @@ enum MacWidgetStyle {
         // A read-only field refuses edits but stays selectable and copyable.
         field.isEditable = props.readOnly != true
         field.isSelectable = true
+    }
+
+    /// How strongly a placeholder shows its field's text color, as in `leptoskit_appkit`.
+    private static let placeholderOpacity: CGFloat = 0.45
+
+    /// The field's own text color, faded, so it reads on any background the app paints. Without a text
+    /// color it is the system's secondary label color, which adapts to the appearance as the text does.
+    private static func placeholderColor(_ props: WidgetProps) -> NSColor {
+        guard let text = props.color.map(color) else { return .secondaryLabelColor }
+
+        return text.withAlphaComponent(placeholderOpacity * text.alphaComponent)
+    }
+
+    private static func applyPlaceholder(_ props: WidgetProps, to field: NSTextField) {
+        guard let placeholder = props.placeholder else {
+            field.placeholderAttributedString = nil
+
+            return
+        }
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = alignment(props)
+        paragraph.lineBreakMode = .byTruncatingTail
+        field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
+            .font: font(props), .foregroundColor: placeholderColor(props), .paragraphStyle: paragraph
+        ])
     }
 
     private static func contentType(_ content: TextContent?) -> NSTextContentType? {

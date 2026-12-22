@@ -588,6 +588,15 @@ pub struct RareProps {
 	/// rather than boxing the whole widget.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub border_widths: Option<BorderWidths>,
+	/// The space between a text widget's edges and its text: the padding and
+	/// borders of the element's own layout style, in layout units.
+	///
+	/// [`NativeSurface`](crate::NativeSurface) sets it on labels and text
+	/// fields as it resolves them, since a backend is given only the border
+	/// box. Setting it on an element has no effect. Percentage padding still
+	/// takes its space in layout but is left out here.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub content_insets: Option<leptoskit_yoga::Rect<f32>>,
 	/// Per-corner border radii (`rounded-t-*`, `rounded-tl-*`, …). Unset means
 	/// every corner uses [`corner_radius`](NativeProps::corner_radius).
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -803,6 +812,7 @@ impl RareProps {
 		running: None,
 		drawing: None,
 		border_widths: None,
+		content_insets: None,
 		corner_radii: None,
 		box_shadow: None,
 		z_index: None,
@@ -956,6 +966,7 @@ impl fmt::Debug for Rare {
 			.field("running", &rare.running)
 			.field("drawing", &rare.drawing)
 			.field("border_widths", &rare.border_widths)
+			.field("content_insets", &rare.content_insets)
 			.field("corner_radii", &rare.corner_radii)
 			.field("box_shadow", &rare.box_shadow)
 			.field("z_index", &rare.z_index)

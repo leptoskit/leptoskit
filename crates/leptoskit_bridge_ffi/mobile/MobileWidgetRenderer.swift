@@ -246,7 +246,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         guard let widget = focusTarget.flatMap({ widgets[$0] }) else { return }
 
         if !widget.becomeFirstResponder() {
-            UIAccessibility.post(notification: .layoutChanged, argument: widget)
+            let focus = (widget as? MobileSwitch)?.control ?? widget
+            UIAccessibility.post(notification: .layoutChanged, argument: focus)
         }
     }
 
@@ -330,10 +331,10 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         motion.created(item.id, item.props)
     }
 
-    private func makeLabel() -> UILabel {
+    private func makeLabel() -> MobileLabel {
         if let label = recycled.labels.popLast() { return label }
 
-        let label = UILabel()
+        let label = MobileLabel()
         label.numberOfLines = 0
 
         return label

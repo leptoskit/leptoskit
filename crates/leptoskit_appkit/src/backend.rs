@@ -53,7 +53,6 @@ use objc2_app_kit::NSTextContentTypePassword;
 use objc2_app_kit::NSTextContentTypeUsername;
 use objc2_app_kit::NSTextField;
 use objc2_app_kit::NSTextFieldBezelStyle;
-use objc2_app_kit::NSTextView;
 use objc2_app_kit::NSView;
 use objc2_app_kit::NSViewBoundsDidChangeNotification;
 use objc2_app_kit::NSWindowOrderingMode;
@@ -76,6 +75,8 @@ use crate::text::font;
 use crate::text::ns_alignment;
 use crate::text::ns_color;
 use crate::text::text_color;
+use crate::text_box;
+use crate::text_box::AreaTextView;
 use crate::vector::VectorLayers;
 use crate::vector::VectorView;
 use crate::views::ActionTarget;
@@ -307,7 +308,7 @@ enum Control {
 	/// it while it is empty, and the delegate its edits go to.
 	Area {
 		scroll: Retained<NSScrollView>,
-		text: Retained<NSTextView>,
+		text: Retained<AreaTextView>,
 		placeholder: Retained<PlaceholderLabel>,
 		target: Retained<ActionTarget>,
 	},
@@ -846,6 +847,7 @@ fn pixel_aligned(x: f32, y: f32, width: f32, height: f32, measured: bool) -> NSR
 /// A non-editable, wrapping label for `Text` and `TextRun`.
 fn build_label(mtm: MainThreadMarker) -> (Retained<NSView>, Control) {
 	let label = NSTextField::wrappingLabelWithString(&NSString::new(), mtm);
+	text_box::wrap_inside_padding(&label, mtm);
 	label.setEditable(false);
 	label.setSelectable(false);
 	label.setBezeled(false);
@@ -1001,7 +1003,8 @@ fn build_input(
 	kind: NativeKind,
 	target: Retained<ActionTarget>,
 ) -> (Retained<NSView>, Control) {
-	let field = if kind == NativeKind::PasswordInput {
+	let secure = kind == NativeKind::PasswordInput;
+	let field = if secure {
 		Retained::into_super(NSSecureTextField::initWithFrame(
 			NSSecureTextField::alloc(mtm),
 			NSRect::ZERO,
@@ -1010,6 +1013,7 @@ fn build_input(
 		NSTextField::textFieldWithString(&NSString::new(), mtm)
 	};
 
+	text_box::center_inside_padding(&field, secure, mtm);
 	field.setBezelStyle(NSTextFieldBezelStyle::RoundedBezel);
 	field.setUsesSingleLineMode(true);
 	field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -1038,7 +1042,7 @@ fn build_area(
 	scroll.setHasHorizontalScroller(false);
 	scroll.setAutohidesScrollers(true);
 
-	let text = NSTextView::initWithFrame(NSTextView::alloc(mtm), NSRect::ZERO);
+	let text = AreaTextView::new(mtm);
 	text.setRichText(false);
 	text.setAllowsUndo(true);
 	text.setVerticallyResizable(true);
@@ -1204,6 +1208,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 				props.text_style(),
 				&text_color(props.color),
 			));
+			text_box::set_insets(label, props.content_insets);
 		}
 		Control::Switch { switch, target } => {
 			target.sync_props(props);
@@ -1299,6 +1304,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 				attributed_string(placeholder, props.text_style(), &placeholder_color)
 			});
 			field.setPlaceholderAttributedString(placeholder.as_deref());
+			text_box::set_insets(field, props.content_insets);
 			field.setContentType(content_type(props.text_content()));
 			// A read-only field refuses edits but stays selectable, so its
 			// value can still be selected and copied.
@@ -1341,7 +1347,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 /// placeholder label drawn over the empty view.
 fn apply_area(
 	scroll: &NSScrollView,
-	text: &NSTextView,
+	text: &AreaTextView,
 	placeholder: &PlaceholderLabel,
 	target: &ActionTarget,
 	props: &NativeProps,
@@ -1400,10 +1406,8 @@ fn apply_area(
 		&placeholder_color,
 	));
 	placeholder.sizeToFit();
-	// The text starts after the container's inset and its line
-	// fragment padding; the placeholder sits where the text would.
-	let inset = text.textContainerInset();
-	placeholder.setFrameOrigin(NSPoint::new(inset.width + 3.0, inset.height));
+	// The placeholder sits where the text would.
+	placeholder.setFrameOrigin(text.set_insets(props.content_insets));
 	placeholder.setHidden(!value.is_empty() || props.placeholder.is_none());
 }
 

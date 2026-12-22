@@ -24,6 +24,8 @@ final class TextLabel: NSView {
     /// The height of every line, or nil for the font's own.
     private(set) var lineHeight: CGFloat?
     private(set) var spans: [WidgetTextSpan]?
+    /// The padding and borders around the text, inside the label's frame.
+    private(set) var insets = WidgetInsets.zero
     private var string = NSAttributedString()
 
     override var isFlipped: Bool { true }
@@ -31,12 +33,12 @@ final class TextLabel: NSView {
     /// Updates what the label shows, redrawing only when something changed.
     func update(
         text: String, font: NSFont, color: NSColor, alignment: NSTextAlignment,
-        lineHeight: CGFloat? = nil, spans: [WidgetTextSpan]? = nil,
+        lineHeight: CGFloat? = nil, insets: WidgetInsets = .zero, spans: [WidgetTextSpan]? = nil,
         spanFont: ((WidgetTextSpan) -> NSFont)? = nil,
         spanColor: ((UInt32) -> NSColor)? = nil
     ) {
         guard text != self.text || font != self.font || color != textColor || alignment != self.alignment
-            || lineHeight != self.lineHeight || spans != self.spans
+            || lineHeight != self.lineHeight || insets != self.insets || spans != self.spans
         else { return }
 
         self.text = text
@@ -44,6 +46,7 @@ final class TextLabel: NSView {
         textColor = color
         self.alignment = alignment
         self.lineHeight = lineHeight
+        self.insets = insets
         self.spans = spans
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = alignment
@@ -94,7 +97,7 @@ final class TextLabel: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let inset = alignment == .center ? Self.inset * 2 : Self.inset
-        string.draw(with: bounds.insetBy(dx: inset, dy: 0), options: .usesLineFragmentOrigin)
+        string.draw(with: insets.inset(bounds).insetBy(dx: inset, dy: 0), options: .usesLineFragmentOrigin)
     }
 
     /// The default label color is dynamic: it resolves again in the new appearance.

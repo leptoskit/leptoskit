@@ -17,3 +17,5 @@ The combined async control routes a request through the production service-first
 Interaction controls cover native control creation, toggle proposals in both directions, checkbox and radio selection, slider range/step conversion, disabled and closed event suppression, progress/activity updates, text edits, keyboard dismissal and submit, and guest-controlled focus. These use UIKit actions and delegate calls; they complement, rather than replace, simulator touch and navigation journeys.
 
 Overlay controls present a `Modal` as a form sheet and a `Popover` from its anchor, with animations off so each presentation is in place when the transaction returns. They check the sheet's size, the popover's anchor and arrow, that a swipe, a press outside and the escape gesture ask the app without closing anything, and that closing or removing an overlay takes it down.
+
+Box controls render labels, fields, a text area and a switch into fixed frames and read the pixels back. They check that a reused label draws its whole line, that text and placeholders start inside `content_insets`, and that a switch stays inside the box layout gave it.

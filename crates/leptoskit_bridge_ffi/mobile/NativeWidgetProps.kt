@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -48,6 +49,9 @@ internal class NativeWidgetProps(
     /** The text style each label last received. */
     private val textStyles = WeakHashMap<TextView, TextStyle>()
     private val keyListeners = WeakHashMap<EditText, android.text.method.KeyListener?>()
+
+    /** The padding each field's theme gave it, kept while the app sets its own. */
+    private val themePadding = WeakHashMap<TextView, Rect>()
 
     /**
      * Apply shared visual state before control-specific text and image state.
@@ -402,6 +406,36 @@ internal class NativeWidgetProps(
             if (rest == null || rest.isNull("drawing")) null else NativeVectorDrawing.decode(rest.getJSONObject("drawing"))
     }
 
+    /**
+     * Keeps a label's or a field's text inside the app's padding: layout gives
+     * the view its border box, so the view leaves the space itself. A field
+     * without any keeps its theme's.
+     */
+    private fun applyInsets(
+        widget: TextView,
+        insets: ContentInsets?,
+    ) {
+        val current = Rect(widget.paddingLeft, widget.paddingTop, widget.paddingRight, widget.paddingBottom)
+        val padding =
+            if (insets != null) {
+                if (widget is EditText && widget !in themePadding) themePadding[widget] = current
+                val scale = density()
+                // Rounded down, so the text keeps every pixel it was measured for.
+                Rect(
+                    (insets.left * scale).toInt(),
+                    (insets.top * scale).toInt(),
+                    (insets.right * scale).toInt(),
+                    (insets.bottom * scale).toInt(),
+                )
+            } else if (widget is NativeLabel) {
+                Rect()
+            } else {
+                themePadding.remove(widget) ?: return
+            }
+
+        if (current != padding) widget.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+    }
+
     private fun applyText(
         widget: TextView,
         props: WidgetProps,
@@ -430,6 +464,7 @@ internal class NativeWidgetProps(
                 }
         }
         NativeTextLayout.apply(widget)
+        applyInsets(widget, props.contentInsets)
         val hint = props.placeholder
 
         if (widget.hint?.toString() != hint) widget.hint = hint

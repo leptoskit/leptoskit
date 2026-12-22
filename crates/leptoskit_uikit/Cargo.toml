@@ -25,6 +25,7 @@ backend = [
 	"objc2-ui-kit/UIAccessibility",
 	"objc2-ui-kit/UIAccessibilityConstants",
 	"objc2-ui-kit/NSText",
+	"objc2-ui-kit/NSTextContainer",
 	"objc2-ui-kit/NSParagraphStyle",
 	"objc2-ui-kit/NSAttributedString",
 	"objc2-ui-kit/UIGeometry",

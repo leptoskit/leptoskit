@@ -442,6 +442,44 @@ impl InheritedProps {
 	}
 }
 
+/// The padding and borders around the text of a label or a text field, or
+/// `None` for one without any and for every other kind.
+///
+/// Containers have no use for it: layout already places their children inside
+/// their padding. A button centers its title in its whole box.
+fn content_insets(kind: NativeKind, style: &Style) -> Option<leptoskit_yoga::Rect<f32>> {
+	if !matches!(
+		kind,
+		NativeKind::Text
+			| NativeKind::TextRun
+			| NativeKind::RichText
+			| NativeKind::TextInput
+			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
+			| NativeKind::TextArea
+	) {
+		return None;
+	}
+
+	let edge = |padding: leptoskit_yoga::Dimension, border: f32| {
+		let padding = match padding {
+			leptoskit_yoga::Dimension::Points(points) => points.max(0.0),
+			leptoskit_yoga::Dimension::Auto | leptoskit_yoga::Dimension::Percent(_) => 0.0,
+		};
+
+		padding + border.max(0.0)
+	};
+	let insets = leptoskit_yoga::Rect {
+		top: edge(style.padding.top, style.border.top),
+		right: edge(style.padding.right, style.border.right),
+		bottom: edge(style.padding.bottom, style.border.bottom),
+		left: edge(style.padding.left, style.border.left),
+	};
+
+	(insets.top > 0.0 || insets.right > 0.0 || insets.bottom > 0.0 || insets.left > 0.0)
+		.then_some(insets)
+}
+
 /// The resolved fields of a single element without cloning its children,
 /// handlers, bindings, or region metadata.
 pub(crate) struct ResolvedOwn {
@@ -1751,6 +1789,12 @@ impl Element {
 		{
 			let next = props.opacity.unwrap_or(1.0) * DEFAULT_PRESSED_OPACITY;
 			props.rare.get_mut().opacity = Some(next);
+		}
+
+		let insets = content_insets(kind, &style);
+
+		if props.content_insets != insets {
+			props.rare.get_mut().content_insets = insets;
 		}
 
 		ResolvedOwn { kind, style, props }

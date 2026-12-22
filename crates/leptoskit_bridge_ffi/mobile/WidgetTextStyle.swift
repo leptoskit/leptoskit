@@ -9,7 +9,11 @@ enum WidgetTextStyle {
         let font = font(props)
         let alignment = alignment(props)
 
-        if let label = widget as? UILabel {
+        if let label = widget as? MobileLabel {
+            let lineHeight = props.lineHeight?.points(fontSize: font.pointSize)
+            let spans = props.spans ?? []
+            label.insets = props.contentInsets ?? .zero
+            label.prepare(styled: lineHeight != nil || !spans.isEmpty)
             let accessibilityLabel = props.accessibilityLabel ?? props.text
 
             if label.accessibilityLabel != accessibilityLabel { label.accessibilityLabel = accessibilityLabel }
@@ -24,9 +28,7 @@ enum WidgetTextStyle {
 
             if label.textAlignment != alignment { label.textAlignment = alignment }
 
-            let lineHeight = props.lineHeight?.points(fontSize: font.pointSize)
-
-            if let spans = props.spans, !spans.isEmpty {
+            if !spans.isEmpty {
                 let rich = attributed(
                     spans: spans, props: props, baseFont: font, baseColor: color,
                     alignment: alignment, lineHeight: lineHeight)
@@ -37,15 +39,8 @@ enum WidgetTextStyle {
                                   lineHeight: lineHeight)
 
                 if label.attributedText != lined { label.attributedText = lined }
-            } else {
-                if label.attributedText != nil,
-                   let shown = label.attributedText, shown.length > 0,
-                   shown.attribute(.baselineOffset, at: 0, effectiveRange: nil) != nil
-                   || shown.attribute(.backgroundColor, at: 0, effectiveRange: nil) != nil {
-                    label.text = props.text
-                } else if label.text != props.text {
-                    label.text = props.text
-                }
+            } else if label.text != props.text {
+                label.text = props.text
             }
         }
 
@@ -115,6 +110,7 @@ enum WidgetTextStyle {
 
         area.hint.text = props.placeholder
         area.hint.font = font
+        area.hint.textColor = placeholderColor(props)
         area.hint.textAlignment = alignment
         area.hint.isHidden = !value.isEmpty
         area.setNeedsLayout()
@@ -125,6 +121,7 @@ enum WidgetTextStyle {
         // A read-only area refuses edits but stays selectable and copyable.
         area.isEditable = props.enabled != false && props.readOnly != true
         area.isSelectable = props.enabled != false
+        area.pad(props.contentInsets)
         if let keyboard = props.keyboard {
             area.keyboardType = keyboardType(keyboard)
         }
@@ -155,6 +152,17 @@ enum WidgetTextStyle {
         ])
     }
 
+    /// How strongly a placeholder shows its field's text color, as on macOS.
+    private static let placeholderOpacity: CGFloat = 0.45
+
+    /// The field's own text color, faded, so it reads on any background the app paints. Without a text
+    /// color it is the system's placeholder color, which adapts to the appearance as the text does.
+    private static func placeholderColor(_ props: WidgetProps) -> UIColor {
+        guard let text = props.color.map(WidgetStyle.color) else { return .placeholderText }
+
+        return text.withAlphaComponent(placeholderOpacity * text.cgColor.alpha)
+    }
+
     private static func applyField(
         _ props: WidgetProps, to field: UITextField, font: UIFont, alignment: NSTextAlignment
     ) {
@@ -162,7 +170,10 @@ enum WidgetTextStyle {
 
         if field.text != value { field.text = value }
 
-        field.placeholder = props.placeholder
+        (field as? MobileTextField)?.insets = props.contentInsets ?? .zero
+        field.attributedPlaceholder = props.placeholder.map {
+            NSAttributedString(string: $0, attributes: [.foregroundColor: placeholderColor(props)])
+        }
         field.textContentType = contentType(props.textContent)
         field.font = font
         field.textColor = textColor(props)

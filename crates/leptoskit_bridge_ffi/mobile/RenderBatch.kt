@@ -37,6 +37,8 @@ internal class WidgetProps(
     val checked: Boolean? = null,
     val running: Boolean? = null,
     val borderWidths: BorderWidths? = null,
+    /** The padding and borders around a label's or a field's text: its frame is the border box. */
+    val contentInsets: ContentInsets? = null,
     val spans: List<TextSpan>? = null,
     /** The `id` the app gave the element. */
     val name: String? = null,
@@ -117,6 +119,7 @@ internal class WidgetProps(
                     ?.takeIf { it.has("declared") }
                     ?.getInt("declared")
             val borderWidths = props.optJSONObject("border_widths")?.let(BorderWidths::fromJson)
+            val contentInsets = props.optJSONObject("content_insets")?.let(ContentInsets::fromJson)
             val spans =
                 props.optJSONArray("spans")?.let { array ->
                     List(array.length()) { index -> TextSpan.fromJson(array.getJSONObject(index)) }
@@ -152,6 +155,7 @@ internal class WidgetProps(
                 checked = boolean("checked"),
                 running = boolean("running"),
                 borderWidths = borderWidths,
+                contentInsets = contentInsets,
                 spans = spans,
                 name = string("id"),
                 scrollOffset = props.optJSONObject("scroll_offset")?.let(ScrollOffset::fromJson),
@@ -288,6 +292,24 @@ internal data class BorderWidths(
     companion object {
         fun fromJson(obj: JSONObject) =
             BorderWidths(
+                obj.getDouble("top"),
+                obj.getDouble("right"),
+                obj.getDouble("bottom"),
+                obj.getDouble("left"),
+            )
+    }
+}
+
+/** The space between a text widget's edges and its text, matching `NativeProps::content_insets`. */
+internal data class ContentInsets(
+    val top: Double,
+    val right: Double,
+    val bottom: Double,
+    val left: Double,
+) {
+    companion object {
+        fun fromJson(obj: JSONObject) =
+            ContentInsets(
                 obj.getDouble("top"),
                 obj.getDouble("right"),
                 obj.getDouble("bottom"),
@@ -633,6 +655,7 @@ internal class RenderBatch(
             var capitalize: String? = null
             var submitLabel: String? = null
             var aria: WidgetAria? = null
+            var contentInsets: ContentInsets? = null
 
             if (has(30)) {
                 val ext = int
@@ -651,6 +674,9 @@ internal class RenderBatch(
                 if (hasExt(9)) capitalize = CAPITALIZES[get().toInt()]
                 if (hasExt(10)) submitLabel = SUBMIT_LABELS[get().toInt()]
                 if (hasExt(11)) aria = aria(bytes)
+                if (hasExt(12)) {
+                    contentInsets = ContentInsets(float.toDouble(), float.toDouble(), float.toDouble(), float.toDouble())
+                }
             }
 
             val rest = if (has(31)) JSONObject(string(bytes)) else null
@@ -682,6 +708,7 @@ internal class RenderBatch(
                 checked = checked ?: rest?.takeUnless { it.isNull("checked") }?.getBoolean("checked"),
                 running = running ?: rest?.takeUnless { it.isNull("running") }?.getBoolean("running"),
                 borderWidths = borderWidths,
+                contentInsets = contentInsets,
                 spans = spans,
                 name = name ?: rest?.takeUnless { it.isNull("id") }?.getString("id"),
                 scrollOffset = scrollOffset ?: rest?.optJSONObject("scroll_offset")?.let(ScrollOffset::fromJson),

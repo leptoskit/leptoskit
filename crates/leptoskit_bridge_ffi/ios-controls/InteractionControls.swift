@@ -57,7 +57,7 @@ extension UIKitControls {
 
         let root = host.subviews[0]
 
-        guard let toggle = root.subviews[0] as? UISwitch,
+        guard let toggle = (root.subviews[0] as? MobileSwitch)?.control,
               let checkbox = root.subviews[1] as? UIButton,
               let radio = root.subviews[2] as? UIButton,
               let slider = root.subviews[3] as? UISlider,

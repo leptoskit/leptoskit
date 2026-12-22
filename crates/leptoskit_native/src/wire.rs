@@ -389,6 +389,7 @@ impl From<FlatWireNode> for WireNode {
 					running: flat.running,
 					drawing: flat.drawing,
 					border_widths: flat.border_widths,
+					content_insets: None,
 					corner_radii: flat.corner_radii,
 					box_shadow: flat.box_shadow,
 					z_index: flat.z_index,
@@ -676,6 +677,8 @@ fn has_rest_fields(
 		running: _,
 		drawing,
 		border_widths,
+		// The host's surface works it out from the style.
+		content_insets: _,
 		corner_radii,
 		box_shadow,
 		z_index,

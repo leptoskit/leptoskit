@@ -22,12 +22,15 @@ enum WidgetStyle {
     /// for an unchanged value, which added up across a screen of views.
     @MainActor
     static func apply(_ props: WidgetProps, to widget: UIView) throws {
-        if widget.accessibilityLabel != props.accessibilityLabel {
-            widget.accessibilityLabel = props.accessibilityLabel
+        // A scaled switch is what assistive technology reads, not the box that holds it.
+        let element = (widget as? MobileSwitch)?.control ?? widget
+
+        if element.accessibilityLabel != props.accessibilityLabel {
+            element.accessibilityLabel = props.accessibilityLabel
         }
 
-        if widget.accessibilityIdentifier != props.accessibilityLabel {
-            widget.accessibilityIdentifier = props.accessibilityLabel
+        if element.accessibilityIdentifier != props.accessibilityLabel {
+            element.accessibilityIdentifier = props.accessibilityLabel
         }
 
         if let direction = props.direction {
@@ -56,10 +59,10 @@ enum WidgetStyle {
         applyBorder(props, to: widget)
 
         applyClipping(props, to: widget)
-        applyFocusEffect(props, to: widget)
+        applyFocusEffect(props, to: element)
         WidgetTextStyle.apply(props, to: widget)
         applyControl(props, to: widget)
-        applyAria(props, to: widget)
+        applyAria(props, to: element)
         try WidgetImageStyle.apply(props, to: widget)
         (widget as? VectorView)?.apply(props)
     }
@@ -194,7 +197,8 @@ enum WidgetStyle {
         let tint = props.color.map(color) ?? .systemBlue
         (widget as? UIControl)?.isEnabled = props.enabled ?? true
 
-        if let control = widget as? UISwitch {
+        if let control = (widget as? MobileSwitch)?.control {
+            control.isEnabled = props.enabled ?? true
             control.isOn = props.checked ?? false
             control.onTintColor = tint
         }
@@ -239,7 +243,7 @@ enum WidgetStyle {
             well.selectedColor = parsed
         }
 
-        if widget is UISwitch || widget is ChoiceButton || widget is UISlider
+        if widget is MobileSwitch || widget is ChoiceButton || widget is UISlider
             || widget is LinearProgressView || widget is UIActivityIndicatorView {
             widget.accessibilityElementsHidden = props.aria?.ariaHidden ?? false
         }
@@ -447,11 +451,11 @@ struct RecycledViews {
     /// Enough for a screen of a few thousand views; beyond it, views go.
     private static let limit = 4096
     var views: [UIView] = []
-    var labels: [UILabel] = []
+    var labels: [MobileLabel] = []
 
     @MainActor
     mutating func keep(_ widget: UIView) {
-        if type(of: widget) == UILabel.self, labels.count < Self.limit, let label = widget as? UILabel {
+        if labels.count < Self.limit, let label = widget as? MobileLabel {
             label.frame = .zero
             labels.append(label)
         } else if type(of: widget) == UIView.self, views.count < Self.limit {

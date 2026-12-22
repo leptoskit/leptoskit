@@ -123,6 +123,7 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		running,
 		drawing,
 		border_widths,
+		content_insets,
 		corner_radii,
 		box_shadow,
 		z_index,
@@ -182,6 +183,7 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		&& id.is_none()
 		&& border_width.is_none()
 		&& border_widths.is_none()
+		&& content_insets.is_none()
 		&& corner_radii.is_none()
 		&& box_shadow.is_none()
 		&& z_index.is_none()

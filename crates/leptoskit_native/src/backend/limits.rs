@@ -367,6 +367,7 @@ fn rare_props_bound(rare: &crate::props::RareProps) -> Option<(usize, usize)> {
 		running,
 		drawing,
 		border_widths,
+		content_insets,
 		corner_radii,
 		box_shadow,
 		z_index,
@@ -413,6 +414,7 @@ fn rare_props_bound(rare: &crate::props::RareProps) -> Option<(usize, usize)> {
 		|| running.is_some()
 		|| drawing.is_some()
 		|| border_widths.is_some()
+		|| content_insets.is_some()
 		|| corner_radii.is_some()
 		|| box_shadow.is_some()
 		|| z_index.is_some()
