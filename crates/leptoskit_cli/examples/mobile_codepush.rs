@@ -4,6 +4,9 @@
 //! `cargo run -p leptoskit_cli --example mobile_codepush -- --platform ios
 //! --device SIMULATOR_UUID --sdk-path /path/to/leptoskit --cli
 //! /path/to/leptoskit`
+//!
+//! Add `--manual-strict` to build two debug hosts and drive their signed
+//! internal tracks from stdin. This path never installs or launches an app.
 
 use std::fs;
 use std::path::Path;
@@ -32,6 +35,9 @@ use leptoskit_codepush::signing::ReleaseSigningKey;
 use leptoskit_codepush::store::ReleaseStore;
 use semver::Version;
 
+#[path = "../fixtures/mobile_codepush/strict.rs"]
+mod strict;
+
 const APP: &str = "mobile_codepush";
 const CHANNEL: &str = "milestone";
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/mobile_codepush");
@@ -44,6 +50,12 @@ enum Platform {
 
 #[derive(Debug, Parser)]
 struct Args {
+	/// Build both internal hosts and keep the registry open for manual checks.
+	#[arg(long)]
+	manual_strict: bool,
+	/// Exercise admission and recovery on the internal 1.0.0 counter.
+	#[arg(long, requires = "manual_strict")]
+	protected_work: bool,
 	#[arg(long, value_enum)]
 	platform: Platform,
 	/// Booted simulator UUID or adb device serial.
@@ -104,6 +116,9 @@ async fn main() -> Result<()> {
 
 	scaffold(&cli, &sdk, &app, &output)?;
 	let mut config = codepush_config(&app, &server_url, &signer)?;
+	if args.manual_strict {
+		return strict::serve(&args, &cli, &output, config, signer, listener);
+	}
 	bundle_releases(&cli, &app, &output, platform, &mut config)?;
 	let package = config["native"]["package_id"]
 		.as_str()
@@ -224,8 +239,6 @@ fn bundle_releases(
 	platform: &str,
 	config: &mut toml::Value,
 ) -> Result<()> {
-	let guest_source = app.join(format!("{APP}_app/src/lib.rs"));
-	let guest = fs::read_to_string(Path::new(FIXTURES).join("guest.rs"))?;
 	for (version, title, step, trap, destination) in [
 		("0.1.0", "Counter 1", 1, false, "baseline"),
 		("0.2.0", "Counter 2", 10, false, "replacement"),
@@ -233,19 +246,7 @@ fn bundle_releases(
 		("0.4.0", "Counter 3", 100, false, "second"),
 	] {
 		write_config(app, config, version)?;
-		fs::write(
-			&guest_source,
-			guest
-				.replace("__TITLE__", title)
-				.replace(
-					"const STEP: u32 = 1;",
-					&format!("const STEP: u32 = {step};"),
-				)
-				.replace(
-					"const TRAP: bool = false;",
-					&format!("const TRAP: bool = {trap};"),
-				),
-		)?;
+		write_counter(app, title, step, trap)?;
 		let mut command = Command::new(cli);
 		command.current_dir(app).args([
 			"native",
@@ -261,7 +262,24 @@ fn bundle_releases(
 		)?;
 	}
 	write_config(app, config, "0.1.0")?;
-	fs::write(&guest_source, guest.replace("__TITLE__", "Counter 1"))?;
+	write_counter(app, "Counter 1", 1, false)
+}
+
+fn write_counter(app: &Path, title: &str, step: u32, trap: bool) -> Result<()> {
+	let guest = include_str!("../fixtures/mobile_codepush/guest.rs");
+	fs::write(
+		app.join(format!("{APP}_app/src/lib.rs")),
+		guest
+			.replace("__TITLE__", title)
+			.replace(
+				"const STEP: u32 = 1;",
+				&format!("const STEP: u32 = {step};"),
+			)
+			.replace(
+				"const TRAP: bool = false;",
+				&format!("const TRAP: bool = {trap};"),
+			),
+	)?;
 	Ok(())
 }
 

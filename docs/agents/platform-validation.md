@@ -217,6 +217,38 @@ They are interpreter and HTTP integration tests. They do not prove the AppKit, U
 
 `cargo run -p leptoskit_cli --example mobile_codepush -- --platform ios|android --device <id> --sdk-path . --cli target/debug/leptoskit` runs the full journey against a booted simulator or emulator. It runs on every push to `main` in `main-verification.yml` (pull requests do not run it). It scaffolds an app, builds four signed guests from one source, and serves them from a local registry. Then it taps a counter that steps by one, downloads and activates a replacement that steps by ten, and relaunches offline. Then it activates a guest that traps on startup and checks that the working guest is still interactive, both straight away and after a relaunch. Finally it installs a second good update after that rollback, and checks that it survives an offline relaunch.
 
+### Manual internal tracks
+
+Use a disposable simulator or emulator with no previous `com.leptoskit.mobilecodepush` installation. The manual mode builds two debug apps with the same package ID and different native pins. It neither installs them nor runs UI tests. A fresh in-memory signer serves both signed v2 indexes on one loopback port. Only the terminal accepts controls. Keep stdin open and retain its output alongside the generated logs and each build's archived `codepush.json`.
+
+```sh
+export CARGO_BUILD_JOBS=4
+devenv shell -- cargo build --locked -p leptoskit_cli --bin leptoskit
+devenv shell -- cargo run --locked -p leptoskit_cli --example mobile_codepush -- \
+  --manual-strict --platform ios --device "$SIMULATOR_UUID" --sdk-path . --cli target/debug/leptoskit
+```
+
+For Android substitute `--platform android --device emulator-5554` and add `--android-target android-x86_64` on an x86_64 emulator. Run the printed `adb reverse` command once. Use the printed artifact paths to install the first build, then replace it with the second when instructed. Use `xcrun simctl install "$SIMULATOR_UUID" "$APP"` or `adb -s emulator-5554 install -r "$APK"` for installation only.
+
+In T3 Device, use `device_list` and `device_open` for the chosen device. Use the returned bound command for `open com.leptoskit.mobilecodepush`, taps, process termination and reopening. Check its help for command options. Use `device_screenshot` to inspect each result. A cold launch means a new process. Backgrounding alone does not rerun the check. Wait for the first frame and the one background check to finish before each transition. Record the request paths, signed revision, host logs, notice and counter before and after each cold launch. A registry request alone cannot prove activation.
+
+1. Install native **1.0.0**. Guest **1.0.1** starts paused. Expect an index request only, no update buttons or notice, and increments of one. Type `mismatch` and cold launch. The fixture now answers the old index request with the genuine **2.2.0** index for native **2.0.0**. Expect rejection before payload download and the same working counter.
+2. Enter `partial` then `resume` on separate lines. Cold launch and check that the truncated download never stages. Enter `invalid` and cold launch again for a full-length corrupt response. Both modes force a full download by returning 404 for deltas. Look for a failed check and a working **1.0.0** each time.
+3. Enter `online` and cold launch. Expect the update-ready notice while **1.0.0** still increments by one. Dismiss it and tap again. Enter `offline` and cold launch. **1.0.1** now increments by ten despite the unavailable registry. Cold launch again to check persistence.
+4. Enter `online` then `broken`. Cold launch once to stage **1.0.2** and again to try it. Check the startup failure in the host log, immediate recovery to **1.0.1**, and another cold launch without retrying the broken guest. Enter `rollback` and cold launch twice. The signed **1.0.3** restores the **1.0.0** counter and title under a higher version.
+5. Replace the app with native **2.0.0**. Verify the new channel in the request log. **2.0.0** increments by one while **2.2.0** stages. Only the next process should increment by 100. Enter `quit` and, on Android, remove just this forwarding rule with `adb -s emulator-5554 reverse --remove tcp:PORT`.
+
+`pause`, `resume` and `withdraw` sign new revisions of the latest native 1 guest. They leave the selected transport fault unchanged. A host learns policy changes during its next check, after cold-start selection. A pause cannot recall an already confirmed guest or prevent a trial authorized by cached policy before that check. Use the higher-version rollback for a confirmed release. Start a fresh run to repeat the sequence.
+
+#### Protected work across cold starts
+
+Add `--protected-work` to the `--manual-strict` command above and use a fresh installation. Only the **1.0.0** counter gains controls. It uses the local SDK’s typed rollout API. The simulation has no external effects, personal data or edits. The guest never starts work or acknowledges recovery automatically.
+
+1. Open native **1.0.0** with **1.0.1** still paused. After the index check, tap **Begin protected work**. Wait for “Protected work admitted” and tap **Settle once**. Expect “Settled once. Hold remains.” Repeated taps must leave this unchanged. For a separate cancellation run, tap **Cancel work** while waiting or after admission. A late grant settles without starting work.
+2. Enter `resume` in the fixture terminal. Cold launch and wait for the download. The SDK can stage **1.0.1** but the host must show no update notice. Tap **Check hold**. Expect “Update held. Recovery required.” and increments of one.
+3. Cold launch again without confirming. Verify **1.0.0** still runs. Tap **Check hold** again, then **Confirm recovery** once. This explicitly acknowledges that the simulation has nothing left to reconcile. Expect “Recovered. Ready on next launch.” and the update notice. The running counter still increments by one.
+4. Cold launch again. Expect **1.0.1**, increments of ten and no protected-work controls. Record the status, counter and notice at each step. The offline example test exercises the installer decisions. The device run also checks guest admission, token settlement and native UI.
+
 ## Release critical path, runner availability, and trusted cache reuse
 
 Run `49197568368` (`publish.yml` for `v0.5.1` on `45e37b927d564d284fc8180c322a728c6410dde2`) exposed four concrete critical-path bottlenecks that slow full releases and starve GitHub-hosted runner slots:
