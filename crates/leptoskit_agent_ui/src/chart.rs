@@ -412,7 +412,10 @@ fn axis_labels(theme: &Theme, labels: &[String], count: usize, align: &'static s
 
 			View().class("flex-1 min-w-0").child(
 				Text(text)
-					.class("text-xs")
+					// A long name is cut to its bar's width rather than
+					// running into the next one. The chart's description
+					// says each in full.
+					.class("text-xs w-full truncate")
 					.class(theme.class("text", "muted"))
 					.class(align),
 			)

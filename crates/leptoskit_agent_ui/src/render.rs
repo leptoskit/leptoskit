@@ -285,6 +285,13 @@ impl Attribute {
 	}
 }
 
+/// One part of a label: words as written, or a formula.
+#[derive(Clone)]
+enum Piece {
+	Words(String),
+	Formula(Arc<Expr>),
+}
+
 /// A component's attributes and data children, ready to evaluate whenever
 /// the variables they read change.
 #[derive(Clone, Default)]
@@ -295,6 +302,8 @@ struct Plan {
 	/// renders again when the variable changes.
 	followed: Vec<String>,
 	class: Option<String>,
+	/// The content of a component that reads it as text.
+	label: Option<Vec<Piece>>,
 }
 
 impl Plan {
@@ -305,6 +314,10 @@ impl Plan {
 				.iter()
 				.chain(self.data.iter().flat_map(|(_, attributes)| attributes))
 				.all(|(_, attribute)| attribute.is_constant(locals))
+			&& self.label.iter().flatten().all(|piece| match piece {
+				Piece::Words(_) => true,
+				Piece::Formula(expr) => expr.is_fixed(&|name| locals.contains_key(name)),
+			})
 	}
 
 	fn evaluate(&self, ui: &Inner, locals: &Locals) -> Result<Props, String> {
@@ -349,13 +362,39 @@ impl Plan {
 					tag.clone(),
 					Props {
 						values: evaluate(attributes)?,
-						data: Vec::new(),
+						..Props::default()
 					},
 				))
 			})
 			.collect::<Result<_, String>>()?;
 
-		Ok(Props { values, data })
+		let label = self
+			.label
+			.as_ref()
+			.map(|pieces| {
+				let mut label = String::new();
+				for piece in pieces {
+					match piece {
+						Piece::Words(words) => label.push_str(words),
+						Piece::Formula(expr) => {
+							let value = expr
+								.eval(&scope, &mut ui.budget())
+								.map_err(|error| format!("label: {error}"))?;
+							label.push_str(&shorten(display(&value)));
+						}
+					}
+				}
+
+				// One line, however the document was laid out.
+				Ok::<_, String>(label.split_whitespace().collect::<Vec<_>>().join(" "))
+			})
+			.transpose()?;
+
+		Ok(Props {
+			values,
+			data,
+			label,
+		})
 	}
 }
 
@@ -995,13 +1034,23 @@ impl Pass {
 			Vec::new()
 		};
 
-		let text = content
-			.iter()
-			.map(ToString::to_string)
-			.collect::<Vec<_>>()
-			.join(" ")
-			.trim()
-			.to_owned();
+		let mut plan = plan;
+		let mut text = String::new();
+		if component.content == Content::Label {
+			let mut pieces = Vec::new();
+			if let Err((node, error)) = label_pieces(&content, &mut pieces) {
+				return Some(self.failure(Some(&node), format!("<{name}> label: {error}")));
+			}
+			plan.label = Some(pieces);
+		} else {
+			text = content
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>()
+				.join(" ")
+				.trim()
+				.to_owned();
+		}
 
 		let body = Body {
 			node: node.clone(),
@@ -1352,6 +1401,7 @@ impl Pass {
 			}
 			Content::Open if !props.get("bind.value").truthy() => Ok(Vec::new()),
 			Content::When if !props.get("when").truthy() => Ok(Vec::new()),
+			Content::Label => Ok(Vec::new()),
 			_ if component.accepts_children() => Ok(self.blocks(&body.content)),
 			_ => Ok(Vec::new()),
 		};
@@ -1366,7 +1416,7 @@ impl Pass {
 		let mut cx = Context {
 			ui: Arc::clone(&self.ui),
 			children,
-			text: body.text.clone(),
+			text: props.label.clone().unwrap_or_else(|| body.text.clone()),
 			nodes_left: before,
 			locals: Arc::clone(&self.locals),
 		};
@@ -1456,6 +1506,42 @@ fn collect_expressions(nodes: &[Node], out: &mut Vec<(String, Node)>) {
 			}
 		}
 	}
+}
+
+/// The words and formulas of a label, in order. Markup around words is left
+/// out, as a label is one plain line.
+fn label_pieces(nodes: &[Node], out: &mut Vec<Piece>) -> Result<(), (Node, String)> {
+	for node in nodes {
+		match node {
+			Node::Text(text) => out.push(Piece::Words(text.value.clone())),
+			Node::InlineCode(code) => out.push(Piece::Words(code.value.clone())),
+			Node::MdxTextExpression(mdast::MdxTextExpression { value, .. })
+			| Node::MdxFlowExpression(mdast::MdxFlowExpression { value, .. }) => {
+				match Expr::parse(value) {
+					Ok(expr) => out.push(Piece::Formula(Arc::new(expr))),
+					Err(error) => return Err((node.clone(), format!("`{{{value}}}`: {error}"))),
+				}
+			}
+			other => {
+				if let Some(children) = other.children() {
+					label_pieces(children, out)?;
+				}
+				// Blocks and line breaks stand apart from what follows.
+				if !is_inline(other) || matches!(other, Node::Break(_)) {
+					out.push(Piece::Words(" ".to_owned()));
+				}
+			}
+		}
+	}
+	Ok(())
+}
+
+/// `text`, cut to what a formula may show.
+fn shorten(text: String) -> String {
+	if text.chars().count() > MAX_SHOWN_TEXT {
+		return text.chars().take(MAX_SHOWN_TEXT).collect::<String>() + "…";
+	}
+	text
 }
 
 fn evaluate_all(
@@ -1561,12 +1647,7 @@ fn push_spans(
 			Node::MdxTextExpression(_) => {
 				let shown = match values.next() {
 					Some(Ok(value)) => {
-						let mut text = display(&value);
-						if text.chars().count() > MAX_SHOWN_TEXT {
-							text = text.chars().take(MAX_SHOWN_TEXT).collect::<String>() + "…";
-						}
-
-						styled(ui, &text, style)
+						styled(ui, &shorten(display(&value)), style)
 					}
 
 					Some(Err(_)) | None if ui.show_errors => {

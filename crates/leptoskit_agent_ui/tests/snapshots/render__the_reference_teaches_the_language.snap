@@ -95,7 +95,7 @@ A button. It can set a variable (`set` and `to`), send an action to the applicat
 - `set` (variable name): An input variable to set when pressed.
 - `to` (any): The value `set` receives.
 - `variant` (text), default `primary`: `primary` or `secondary`.
-- Content: The label.
+- Content: The label. Formulas work: `Move {money(amount)}`.
 
 ```mdx
 <Button action="apply" value={rent}>Use this rent</Button>

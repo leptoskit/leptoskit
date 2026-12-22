@@ -929,7 +929,9 @@ fn button() -> Component {
 			.one_of(["primary", "secondary"])
 			.default(crate::doc_str!("primary")),
 	)
-	.children(crate::doc_str!("The label."))
+	.label(crate::doc_str!(
+		"The label. Formulas work: `Move {money(amount)}`."
+	))
 	.example(crate::doc_str!(
 		"<Button action=\"apply\" value={rent}>Use this rent</Button>"
 	))

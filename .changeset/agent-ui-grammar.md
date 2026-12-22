@@ -15,5 +15,7 @@ An app can now declare the actions a document's buttons may send, check a docume
 - Formulas take records, `{from: account, amount: 20}`, and gain `take`, `where`, `find`, `sort_by`, `totals`, `keys`, `values`, `date`, and `days_between`.
 - Reading a field of `null` gives `null`, `<Show>` evaluates its content only while its condition holds, and `date` takes a list, so a document copes with data that has no rows yet. `sum`, `avg`, `min`, and `max` leave `null` out, and nothing is above or below it.
 - `AgentUi::currency` fixes the currency every amount shows in, `AgentUi::finish` restyles what a built-in component draws, `AgentUi::pickers` uses the platform's own picker for `Select`, and `Prop` takes `one_of`, `range`, `whole`, and `max_chars`.
+- A button's label works out the formulas in it, `Move {money(amount)}`, and follows them. `Component::label` gives an app's own component the same.
+- A long name under a chart is cut to its bar's width instead of running into the next one.
 - A document that grows when the user presses something now stays within `Limits::max_nodes` too.
 - `AgentUiViews` draws the new inputs in MCP Apps hosts.

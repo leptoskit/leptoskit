@@ -39,6 +39,9 @@ pub(crate) enum Content {
 	/// Rendered only while its `when` holds, so content can read what the
 	/// condition checks for.
 	When,
+	/// Not rendered: the component reads it as text, its formulas worked
+	/// out.
+	Label,
 }
 
 /// A component a document can use by name, such as `<Envelope>`.
@@ -154,6 +157,15 @@ impl Component {
 			self.accepts_children = true;
 		}
 		self
+	}
+
+	/// Accepts words between the tags, which the component reads with
+	/// [`Context::text`], such as a button's label. Formulas in them are
+	/// worked out, and the component renders again when one changes.
+	/// `summary` says what the words are for.
+	#[must_use]
+	pub fn label(self, summary: impl Into<String>) -> Self {
+		self.children(summary).content(Content::Label)
 	}
 
 	/// Reads child tags named `name` as data, available through
@@ -554,6 +566,8 @@ pub struct Props {
 	pub(crate) values: BTreeMap<String, Value>,
 	/// Child tags read as data, in order.
 	pub(crate) data: Vec<(String, Self)>,
+	/// The words between the tags of a component that takes a label.
+	pub(crate) label: Option<String>,
 }
 
 impl Props {
@@ -671,7 +685,9 @@ impl Context {
 	}
 
 	/// The content between the component's tags as plain text, without
-	/// markup, such as a button's label.
+	/// markup, such as a button's label. Formulas in it are worked out for a
+	/// component that takes its content with [`Component::label`], and are
+	/// left as they are written for any other.
 	pub fn text(&self) -> &str {
 		&self.text
 	}
