@@ -126,10 +126,6 @@
 	/* Ember for small text, which needs more contrast than display type. */
 	--ember-text: var(--sk-coral-text);
 	--warm: var(--sk-sun);
-	/* A wavy link's underline under a pointer: a step darker and thicker on
-	 * light paper, where sun would fade into it; sun on dark paper, where
-	 * it shines. */
-	--link-hover: var(--sk-coral-text);
 	--mint: var(--sk-mint);
 	--line: var(--sk-rule);
 	/* One leading for the page's 16px prose (notes, figures' sentences,
@@ -172,13 +168,11 @@
 }
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
-		--link-hover: var(--sk-sun);
 		--tty: var(--sk-paper);
 		--tty-ink: var(--sk-ink);
 	}
 }
 :root[data-theme="dark"] {
-	--link-hover: var(--sk-sun);
 	--tty: var(--sk-paper);
 	--tty-ink: var(--sk-ink);
 }
@@ -477,7 +471,8 @@ html {
 	content: "Drawn";
 }
 /* Plain at rest, like the buttons beside it (no transparent wavy underline,
- * which WebKit painted faintly): wavy coral arrives only on hover/focus. */
+ * which WebKit painted faintly): the wavy sky line arrives only on
+ * hover/focus. */
 #nav-github {
 	padding: 0.5rem 0;
 	text-decoration: none;
@@ -486,7 +481,7 @@ html {
 	#nav-github:hover {
 		text-decoration-line: underline;
 		text-decoration-style: wavy;
-		text-decoration-color: var(--ember);
+		text-decoration-color: var(--sk-link-line);
 		text-decoration-thickness: 2px;
 		text-underline-offset: 0.3em;
 	}
@@ -494,7 +489,7 @@ html {
 #nav-github:focus-visible {
 	text-decoration-line: underline;
 	text-decoration-style: wavy;
-	text-decoration-color: var(--ember);
+	text-decoration-color: var(--sk-link-line);
 	text-decoration-thickness: 2px;
 	text-underline-offset: 0.3em;
 }
@@ -587,7 +582,7 @@ html {
 	right: 0;
 	bottom: 0.15rem;
 	height: 6px;
-	background: var(--ember);
+	background: var(--sk-link-line);
 	-webkit-mask: url("/docs/_leptoskit/generated/bold-rule-2.svg") center / 100%
 		100% no-repeat;
 	mask: url("/docs/_leptoskit/generated/bold-rule-2.svg") center / 100% 100%
@@ -615,7 +610,7 @@ html {
 	clip-path: inset(0 0 0 0);
 }
 /* A hovered link draws its stroke in the quiet ink, so it never reads as
- * a second current section beside the coral one. */
+ * a second current section beside the blue one. */
 @media (hover: hover) {
 	#nav a:hover::after {
 		clip-path: inset(0 0 0 0);
@@ -882,21 +877,21 @@ html {
 }
 #start-source {
 	padding: 0.9rem 0;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
-/* Every wavy link answers a pointer the same way, its underline growing
- * stronger: written once here, above the links' own rules in
- * specificity. */
+/* Every link answers a pointer the same way, its underline growing
+ * stronger, in the same sky (deeper in light, brighter in dark): written
+ * once here, above the links' own rules in specificity. */
 @media (hover: hover) {
 	#site a:hover {
-		text-decoration-color: var(--link-hover);
+		text-decoration-color: var(--sk-link-line-hover);
 		text-decoration-thickness: 3px;
 	}
 }
 @media (hover: hover) {
 	#start-source:hover {
-		text-decoration-color: var(--link-hover);
+		text-decoration-color: var(--sk-link-line-hover);
 		text-decoration-thickness: 3px;
 	}
 }
@@ -1066,14 +1061,16 @@ html {
 	}
 }
 /* The links on are arrow links like every other on this page, in the
- * prose ink with the coral wave; explicit properties keep WebKit wavy
- * underlines crisp, and 0.15rem block padding guarantees >=24px targets. */
+ * prose ink with the sky wave; explicit properties keep WebKit wavy
+ * underlines crisp, and 0.15rem block padding guarantees >=24px targets.
+ * The release and source links are quieter: grey words on a straight
+ * line, which takes the wave under a pointer. */
 #hero-links > a {
 	padding-block: 0.15rem;
 	color: var(--prose);
 	text-decoration-line: underline;
 	text-decoration-style: wavy;
-	text-decoration-color: var(--ember);
+	text-decoration-color: var(--sk-link-line);
 	text-decoration-thickness: 2px;
 	text-underline-offset: 0.3em;
 }
@@ -1081,8 +1078,7 @@ html {
 #footer-source {
 	padding-block: 0.15rem;
 	color: var(--quiet);
-	text-decoration: underline solid
-		color-mix(in srgb, var(--quiet) 80%, transparent) 1.5px;
+	text-decoration: underline solid var(--sk-link-line) 1.5px;
 	text-underline-offset: 0.3em;
 }
 :root[data-lettering="plain"]
@@ -1954,14 +1950,14 @@ html {
 	align-items: center;
 	min-height: 24px;
 	font-size: 0.875rem;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 /* A platform's name answers a pointer with a wavy underline, as every
  * other link on the page does. */
 @media (hover: hover) {
 	#ticker > a[id^="ticker-"]:not(#ticker-more):hover {
-		text-decoration: underline wavy var(--link-hover) 2px;
+		text-decoration: underline wavy var(--sk-link-line-hover) 2px;
 		text-underline-offset: 0.35em;
 	}
 }
@@ -1971,7 +1967,7 @@ html {
 	right: -0.2rem;
 	bottom: -0.1rem;
 	height: 9px;
-	background: var(--ember);
+	background: var(--sk-link-line);
 	-webkit-mask: url("/docs/_leptoskit/generated/underline-3.svg") center / 100%
 		100% no-repeat;
 	mask: url("/docs/_leptoskit/generated/underline-3.svg") center / 100% 100%
@@ -2125,7 +2121,7 @@ html {
 			align-items: center;
 			min-height: 24px;
 			font-size: 0.875rem;
-			text-decoration: underline wavy var(--ember) 2px;
+			text-decoration: underline wavy var(--sk-link-line) 2px;
 			text-underline-offset: 0.3em;
 		}
 		/* The drawn rule starts half a rem inside its box: the box starts
@@ -2332,7 +2328,7 @@ html {
 	align-self: flex-start;
 	color: color-mix(in oklch, var(--quiet) 72%, var(--ink));
 	font-size: 0.95rem;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 /* The links from the code share a row at the pane's foot (wrapping on a
@@ -2639,7 +2635,7 @@ html {
 	align-self: flex-start;
 	padding-block: 0.4rem;
 	font-size: 0.95rem;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 @media (max-width: 700px) {
@@ -2722,7 +2718,7 @@ html {
 	margin-top: auto;
 	padding-top: 0.4rem;
 	font-size: 0.95rem;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 #capability-grid {
@@ -2900,7 +2896,7 @@ a#cloud-note {
 	min-height: 24px;
 	align-self: flex-start;
 	color: var(--ink);
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 /* On a touch screen every control and standalone link gets at least a 44x44px

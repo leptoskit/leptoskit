@@ -146,7 +146,7 @@
 }
 
 .play-nav a:focus-visible::after {
-	background: var(--ember);
+	background: var(--sk-link-line);
 	clip-path: inset(0 0 0 0);
 }
 
@@ -158,7 +158,7 @@
 	.play-github:hover {
 		text-decoration-line: underline;
 		text-decoration-style: wavy;
-		text-decoration-color: var(--link-hover);
+		text-decoration-color: var(--sk-link-line-hover);
 		text-decoration-thickness: 2px;
 		text-underline-offset: 0.3em;
 	}
@@ -345,7 +345,7 @@
 	color: var(--ink);
 	text-decoration-line: underline;
 	text-decoration-style: wavy;
-	text-decoration-color: var(--ember);
+	text-decoration-color: var(--sk-link-line);
 	text-decoration-thickness: 2px;
 	text-underline-offset: 0.25em;
 }

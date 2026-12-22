@@ -499,6 +499,14 @@
 	/* Mint deep enough for words on the paper (5.4:1). */
 	--sk-mint-text: #007048;
 	--sk-sky: #60ccfc;
+	/* The line that marks a link, wavy or straight: the sky, deepened in
+	 * light (oklch 0.54, its own hue) so the line alone holds 3:1 on the
+	 * paper (4.8:1) and on every fill and tint (3.8:1 on the deepest, the
+	 * sunken paper). Under a pointer it deepens again (oklch 0.44, 5.7:1
+	 * and up) and thickens. On night paper the line is the sky itself
+	 * (7.1:1 and up), brightening under a pointer. */
+	--sk-link-line: #007ab0;
+	--sk-link-line-hover: #005c90;
 	--sk-pink: #fc7eb3;
 	--sk-tangerine: #fca35a;
 	/* A big surface (a card, a scene, a callout, a band) is tinted, never
@@ -588,7 +596,9 @@
 	--lk-muted: var(--sk-quiet);
 	--lk-heading: var(--sk-ink);
 	--lk-link: var(--sk-ink);
-	--lk-link-hover: var(--sk-coral-text);
+	/* A link's words go to ink under a pointer, and its sky line deepens:
+	 * coral words over a sky line read as two signals. */
+	--lk-link-hover: var(--sk-ink);
 	--lk-mint-text: var(--sk-mint-text);
 	--lk-inline-code: var(--sk-ink);
 	--lk-inline-code-bg: var(--sk-paper-3);
@@ -665,6 +675,8 @@
 		--sk-mint: #2feda1;
 		--sk-mint-text: var(--sk-mint);
 		--sk-sky: #60ccfc;
+		--sk-link-line: var(--sk-sky);
+		--sk-link-line-hover: #a1e1ff;
 		--sk-pink: #fc7eb3;
 		--sk-rule: #474266;
 		/* Skribble's night tints: 14% of the wash in the night paper, its
@@ -710,6 +722,8 @@
 	--sk-mint: #2feda1;
 	--sk-mint-text: var(--sk-mint);
 	--sk-sky: #60ccfc;
+	--sk-link-line: var(--sk-sky);
+	--sk-link-line-hover: #a1e1ff;
 	--sk-pink: #fc7eb3;
 	--sk-rule: #474266;
 	/* Skribble's night tints: 14% of the wash in the night paper, its
@@ -851,28 +865,29 @@ body {
 }
 
 a {
-	text-decoration-color: var(--sk-coral);
+	text-decoration-color: var(--sk-link-line);
 	text-decoration-thickness: 2px;
 	text-decoration-style: wavy;
 	text-underline-offset: 0.22em;
 	text-decoration-skip-ink: none;
 }
 
+/* Under a pointer a link's line deepens (brightens in dark) and thickens,
+ * in the same sky. */
 @media (hover: hover) {
 	a:hover {
-		text-decoration-color: var(--sk-sun);
+		text-decoration-color: var(--sk-link-line-hover);
+		text-decoration-thickness: 2.5px;
 	}
 }
 
 /* In running text, where links sit among highlights and code, the line is
- * straight and finer, in the deeper coral so it still marks the link
- * plainly: a paragraph of wavy links read as a page of spell-check marks.
- * Under a hovering pointer it takes the wave, in the sun. */
+ * straight and finer, so it still marks the link plainly: a paragraph of
+ * wavy links read as a page of spell-check marks. Under a hovering pointer
+ * it takes the wave. */
 .lk-article :is(p, li, td, dd, blockquote) > a:not(:hover) {
-	/* The text shade of coral, so the line alone holds 3:1 and more. */
 	text-decoration-style: solid;
 	text-decoration-thickness: 1.5px;
-	text-decoration-color: var(--sk-coral-text);
 }
 
 /* The line sits below the text face's descenders (0.26em under the
@@ -966,7 +981,7 @@ kbd {
 @media (hover: hover) {
 	.lk-docs-home:hover {
 		color: var(--sk-ink);
-		text-decoration: underline wavy var(--sk-coral) 1.5px;
+		text-decoration: underline wavy var(--sk-link-line-hover) 2px;
 		text-underline-offset: 0.3em;
 	}
 }
@@ -1049,7 +1064,7 @@ kbd {
 		padding-top: 0.75rem;
 		border-top: 1.5px dashed var(--sk-rule);
 		color: var(--sk-ink);
-		text-decoration: underline wavy var(--sk-coral) 1.5px;
+		text-decoration: underline wavy var(--sk-link-line) 1.5px;
 		text-underline-offset: 0.3em;
 	}
 
@@ -2714,17 +2729,16 @@ kbd {
 	}
 }
 
-/* A crumb that leads somewhere is underlined at rest, faintly and straight
+/* A crumb that leads somewhere is underlined at rest, finely and straight
  * (a link among words, as in running text), so it reads apart from a
- * part's plain name beside it; on hover it takes the coral wave. */
+ * part's plain name beside it; on hover it takes the wave. */
 .lk-breadcrumb a {
 	display: inline-flex;
 	align-items: center;
 	min-height: 24px;
-	/* 3:1 against the paper, so a crumb that leads somewhere is told from
-	 * the plain crumbs beside it by more than a hint. */
-	text-decoration: underline solid
-		color-mix(in srgb, var(--sk-quiet) 80%, transparent) 1.5px;
+	/* 3:1 and more against the paper, so a crumb that leads somewhere is
+	 * told from the plain crumbs beside it by more than a hint. */
+	text-decoration: underline solid var(--sk-link-line) 1.5px;
 	text-underline-offset: 0.3em;
 }
 
@@ -2745,7 +2759,7 @@ kbd {
 @media (hover: hover) {
 	.lk-breadcrumb a:hover {
 		color: var(--sk-ink);
-		text-decoration-color: var(--sk-coral);
+		text-decoration-color: var(--sk-link-line-hover);
 		text-decoration-style: wavy;
 	}
 }
@@ -2801,8 +2815,7 @@ kbd {
 	position: relative;
 	min-height: 1.5rem;
 	color: var(--sk-quiet);
-	text-decoration: underline solid
-		color-mix(in srgb, var(--sk-quiet) 80%, transparent) 1.5px;
+	text-decoration: underline solid var(--sk-link-line) 1.5px;
 	text-underline-offset: 0.3em;
 }
 
@@ -2881,7 +2894,7 @@ kbd {
 @media (hover: hover) {
 	.lk-edit:hover::after {
 		--sk-mask: url("../_leptoskit/generated/underline-4.svg");
-		--sk-ink-tone: var(--sk-coral);
+		--sk-ink-tone: var(--sk-link-line-hover);
 		left: 0;
 		right: 0;
 		bottom: -0.35rem;
@@ -2982,7 +2995,7 @@ dialog.lk-search {
 @media (pointer: coarse) {
 	.lk-search-close {
 		color: var(--sk-ink);
-		text-decoration: underline wavy var(--sk-coral) 1.5px;
+		text-decoration: underline wavy var(--sk-link-line) 1.5px;
 		text-underline-offset: 0.3em;
 	}
 }
