@@ -116,7 +116,7 @@ A click on the item opens the panel and another puts it away. So does a click an
 - The system's popover material shows wherever your root view has no background. Give the root a background colour for a solid panel.
 - The interface starts with the first click and keeps running while the panel is away, so later openings are immediate.
 
-The table changes the stock host only. An app with its own `App.swift` uses the same class, `MacStatusPanel`, which is part of every generated macOS project:
+The table changes the stock host only, and the build warns when an app's own `App.swift` leaves it unused. An app with its own `App.swift` uses the same class, `MacStatusPanel`, which is part of every generated macOS project:
 
 ```swift
 private lazy var panel = MacStatusPanel(size: NSSize(width: 360, height: 480)) { [weak self] in

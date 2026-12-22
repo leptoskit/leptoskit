@@ -59,6 +59,9 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, registry: &Registry) -> R
 	)?;
 	let app_source = super::host_dir(root, Target::Macos).join("App.swift");
 	let app = std::fs::read_to_string(&app_source)?;
+	if let Some(warning) = unused_panel_warning(&config.native, &app, &app_source) {
+		crate::ui::warning(warning);
+	}
 	let app = resident_host(&config.native, &app).map_or(app, Cow::into_owned);
 	write(&directory.join("Sources/App.swift"), &app)?;
 	write_macos_entitlements(root, config)?;
@@ -122,6 +125,25 @@ fn resident_host(native: &leptoskit_config::NativeConfig, host: &str) -> Option<
 			)
 			.into(),
 	)
+}
+
+/// `[native.panel]` only shapes the generated host. An app with its own
+/// `App.swift` has to open the panel there, so say so when it does not.
+fn unused_panel_warning(
+	native: &leptoskit_config::NativeConfig,
+	host: &str,
+	path: &Path,
+) -> Option<String> {
+	(native.panel.is_some()
+		&& resident_host(native, host).is_none()
+		&& !host.contains("MacStatusPanel"))
+	.then(|| {
+		format!(
+			"warning: [native.panel] has no effect, because {} is not the stock host. Restore the \
+			 stock file, or open a `MacStatusPanel` from it.",
+			path.display()
+		)
+	})
 }
 
 pub fn build(

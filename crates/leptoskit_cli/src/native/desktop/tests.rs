@@ -358,6 +358,28 @@ fn a_menu_bar_panel_is_written_into_the_stock_host() {
 	assert!(sources.join("MacStatusPanel.swift").is_file());
 }
 
+#[test]
+fn a_panel_an_own_host_never_opens_is_called_out() {
+	let path = Path::new("macos/App.swift");
+	let stock = include_str!("../templates/MacApp.swift");
+	let mut native = LeptoskitConfig::default().native;
+	native.mode = leptoskit_config::application::NativeMode::MenuBar;
+	assert_eq!(unused_panel_warning(&native, "// own host", path), None);
+
+	native.panel = Some(leptoskit_config::PanelConfig {
+		width: 360,
+		height: 480,
+		symbol: None,
+	});
+	assert_eq!(unused_panel_warning(&native, stock, path), None);
+	assert_eq!(
+		unused_panel_warning(&native, "let panel = MacStatusPanel(", path),
+		None
+	);
+	let warning = unused_panel_warning(&native, "// own host", path).unwrap();
+	assert!(warning.contains("macos/App.swift"), "{warning}");
+}
+
 /// `[native.macos] aps-environment` is the push opt-in: it alone writes
 /// `.leptoskit/macos/App.entitlements` with Apple's macOS key and exact
 /// string, and dropping it removes the file again while every other
