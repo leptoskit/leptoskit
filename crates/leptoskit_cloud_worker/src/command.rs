@@ -495,12 +495,18 @@ pub(crate) enum Exit {
 /// `deployment`'s slugs, as every job was before. The two never meet: an
 /// ID's directory is `org_…` and `project_…`, and a slug's has no `_`.
 fn scoped_cache_root(base: &Path, deployment: &DeploymentRef, tenant: Option<&Tenant>) -> PathBuf {
-	let tenants = base.join("tenants");
+	let [organization, project] = cache_names(deployment, tenant);
 
+	base.join("tenants").join(organization).join(project)
+}
+
+/// The names of the two directories [`scoped_cache_root`] is made of.
+pub(crate) fn cache_names(deployment: &DeploymentRef, tenant: Option<&Tenant>) -> [String; 2] {
 	if let Some(tenant) = tenant {
-		return tenants
-			.join(format!("org_{}", tenant.organization.simple()))
-			.join(format!("project_{}", tenant.project.simple()));
+		return [
+			format!("org_{}", tenant.organization.simple()),
+			format!("project_{}", tenant.project.simple()),
+		];
 	}
 
 	let sanitize = |segment: &str| -> String {
@@ -516,9 +522,25 @@ fn scoped_cache_root(base: &Path, deployment: &DeploymentRef, tenant: Option<&Te
 			cleaned
 		}
 	};
-	tenants
-		.join(sanitize(&deployment.organization))
-		.join(sanitize(&deployment.project))
+
+	[
+		sanitize(&deployment.organization),
+		sanitize(&deployment.project),
+	]
+}
+
+/// Notes that the cache at `scoped` was used now, whatever the build does to
+/// it: a project that builds every day keeps its cache, even when its builds
+/// never write to it.
+pub(crate) fn mark_used(scoped: &Path) {
+	if let Err(error) =
+		std::fs::File::open(scoped).and_then(|directory| directory.set_modified(SystemTime::now()))
+	{
+		crate::run::note(&format!(
+			"the build cache {} couldn't be marked used: {error}",
+			scoped.display()
+		));
+	}
 }
 
 /// The directories under `directory`, when `directory` is one itself: a
@@ -611,7 +633,7 @@ fn reap(
 /// cache that has gone unused for `idle` goes, then the least recently used
 /// while more than `max_used` percent of the volume is taken. The building
 /// project's own, `own`, is never removed.
-async fn sweep_caches(root: &Path, own: &Path, idle: Duration, max_used: u64) {
+pub(crate) async fn sweep_caches(root: &Path, own: &Path, idle: Duration, max_used: u64) {
 	let (tenants, volume, own) = (root.join("tenants"), root.to_owned(), own.to_owned());
 	let idle_since = SystemTime::now()
 		.checked_sub(idle)
@@ -846,17 +868,7 @@ impl CommandBuilder {
 			{
 				return failed("the worker couldn't prepare its persistent build cache directory");
 			}
-			// Its cache was used now, whatever the build does to it: a
-			// project that builds every day keeps its cache, even when its
-			// builds never write to it.
-			if let Err(error) = std::fs::File::open(&scoped)
-				.and_then(|directory| directory.set_modified(SystemTime::now()))
-			{
-				crate::run::note(&format!(
-					"the build cache {} couldn't be marked used: {error}",
-					scoped.display()
-				));
-			}
+			mark_used(&scoped);
 			env.push(("LEPTOSKIT_BUILD_CACHE_DIR".to_owned(), scoped.into()));
 			env.push(("CARGO_HOME".to_owned(), cargo_home.into()));
 			env.push(("SCCACHE_DIR".to_owned(), sccache_dir.into()));

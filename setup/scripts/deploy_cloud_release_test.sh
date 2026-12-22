@@ -355,6 +355,13 @@ patch)
 				| .metadata.resourceVersion = (((.metadata.resourceVersion // "1") | tonumber) + 1 | tostring)
 				| .metadata.annotations = merge_annotations(.metadata.annotations; $p[0].metadata.annotations)
 				| .spec.template.metadata.annotations = merge_annotations(.spec.template.metadata.annotations; $p[0].spec.template.metadata.annotations)
+				# As the API server does, by name: one that is not there is added.
+				| (if ($p[0].spec.template.spec | has("initContainers")) then
+					.spec.template.spec.initContainers = (
+						reduce $p[0].spec.template.spec.initContainers[] as $pc (.spec.template.spec.initContainers // [];
+							if any(.[]; .name == $pc.name) then map(if .name == $pc.name then . + $pc else . end)
+							else . + [$pc] end))
+				   else . end)
 				| .spec.template.spec.containers |= (
 					. as $cs
 					| reduce ($p[0].spec.template.spec.containers // [])[] as $pc ($cs;
@@ -634,6 +641,7 @@ if [ "$rc" -eq 0 ] &&
 		and (any(.deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].env[]; .name == "LEPTOSKIT_CLOUD_SMTP_URL" and .valueFrom.secretKeyRef.name == "control-secrets"))
 		and (.deployments["kube-system/cluster-worker"].spec.template.spec.containers[0].image == "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-worker@" + $wd)
 		and (.deployments["kube-system/build-worker"].spec.template.spec.containers[0].image == "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-builder@" + $bd)
+		and (.deployments["kube-system/build-worker"].spec.template.spec | has("initContainers") | not)
 		and (.deployments["leptoskit-notifications/hub"].spec.template.spec.containers[0].image == "ghcr.io/leptoskit/leptoskit/leptoskit-cloud-notifications@" + $nd)
 	' "$case_dir/state.json" >/dev/null; then
 	# Verify strict mutation ordering: secrets -> migration job -> deployments.
@@ -1039,6 +1047,9 @@ jq '
 	| .jobs["leptoskit-cloud-control/control-migrate"].spec.template.spec.containers[0].image = "zot.registry.svc.cluster.local:5000/leptoskit/control:v0.3.0"
 	| .deployments["kube-system/cluster-worker"].spec.template.spec.containers[0].image = "registry.example.com:8443/team/worker:20261116"
 	| .deployments["kube-system/build-worker"].spec.template.spec.containers[0].image = "registry.example.com:8443/team/builder:v0.3.0"
+	| .deployments["kube-system/build-worker"].spec.template.spec.initContainers = [
+		{name: "wait", image: "registry.example.com:8443/team/busybox:1"},
+		{name: "build-daemon", image: "registry.example.com:8443/team/builder:v0.3.0", restartPolicy: "Always"}]
 	| .deployments["leptoskit-notifications/hub"].spec.template.spec.containers[0].image = "registry.example.com:8443/team/notifications:v0.3.0"
 	| .deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].env |= map(
 		if .valueFrom.secretKeyRef.name == "control-secrets" then .valueFrom.secretKeyRef.name = "custom-control-keys"
@@ -1065,6 +1076,9 @@ if [ "$rc" -ne 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
 			(.deployments["leptoskit-cloud-control/control"].spec.template.spec.containers[0].image == "zot.registry.svc.cluster.local:5000/leptoskit/control@" + $cd)
 			and (.deployments["kube-system/cluster-worker"].spec.template.spec.containers[0].image == "registry.example.com:8443/team/worker@" + $wd)
 			and (.deployments["kube-system/build-worker"].spec.template.spec.containers[0].image == "registry.example.com:8443/team/builder@" + $bd)
+			and (.deployments["kube-system/build-worker"].spec.template.spec.initContainers == [
+				{name: "wait", image: "registry.example.com:8443/team/busybox:1"},
+				{name: "build-daemon", image: ("registry.example.com:8443/team/builder@" + $bd), restartPolicy: "Always"}])
 			and (.deployments["leptoskit-notifications/hub"].spec.template.spec.containers[0].image == "registry.example.com:8443/team/notifications@" + $nd)
 		' "$case_dir/state.json" >/dev/null; then
 		pass_case "Custom registry/port + legacy tags + custom Secret resourceNames substitution"

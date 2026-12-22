@@ -103,6 +103,39 @@ LEPTOSKIT_SYSCTL
 const BUILD_SYSCTL_SNIPPET: &str = "printf 'kernel.apparmor_restrict_unprivileged_userns=0\\n' > \
                                     /etc/sysctl.d/91-leptoskit-build.conf\n";
 
+/// How many ids a pod in a user namespace of its own gets on a build node:
+/// 65,536 for itself, and as many again for the user namespace rootless
+/// `BuildKit` runs a build's steps in. The builder image's `/etc/subuid`
+/// names the second half.
+const BUILD_POD_IDS: u32 = 2 * 65536;
+
+/// Where those ids start on the node: past the 65,536 each that `useradd`
+/// gives the node's own users from 100,000 up.
+const FIRST_POD_ID: u32 = 16 * 65536;
+
+/// The kubelet's own default for how many pods a node runs.
+const MAX_PODS: u32 = 110;
+
+/// Where a build node's kubelet reads [`BUILD_POD_IDS`].
+const BUILD_KUBELET_CONFIG: &str = "/etc/rancher/k3s/kubelet.yaml";
+
+/// Sets aside the ids of the pods that run in a user namespace, under the
+/// one name the kubelet looks for:
+/// <https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/>.
+fn build_ids_snippet() -> String {
+	let count = BUILD_POD_IDS * MAX_PODS;
+
+	format!(
+		"DEBIAN_FRONTEND=noninteractive apt-get install -y uidmap\nid kubelet >/dev/null 2>&1 || \
+		 useradd --system --no-create-home --shell /usr/sbin/nologin kubelet\nsed -i \
+		 '/^kubelet:/d' /etc/subuid /etc/subgid\necho 'kubelet:{FIRST_POD_ID}:{count}' >> \
+		 /etc/subuid\necho 'kubelet:{FIRST_POD_ID}:{count}' >> /etc/subgid\ncat > \
+		 {BUILD_KUBELET_CONFIG} <<'LEPTOSKIT_KUBELET'\napiVersion: \
+		 kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nuserNamespaces:\n  \
+		 idsPerPod: {BUILD_POD_IDS}\nLEPTOSKIT_KUBELET\n"
+	)
+}
+
 /// Whether the cluster's build worker may be scheduled on `machine`, and
 /// builds with rootless `BuildKit`: no other machine is opened up for it.
 fn runs_rootless_builds(config: &PlatformConfig, cluster: &Cluster, machine: &Machine<'_>) -> bool {
@@ -224,7 +257,13 @@ fn script(
 		GvisorPlatform::Kvm => "kvm",
 	};
 
-	let settings = k3s_settings(cluster, machine, first, peers);
+	let rootless_builds = runs_rootless_builds(config, cluster, machine);
+	let mut settings = k3s_settings(cluster, machine, first, peers);
+
+	if rootless_builds {
+		settings["kubelet-arg"] = json!([format!("config={BUILD_KUBELET_CONFIG}")]);
+	}
+
 	let firewall = firewall(config, machine, peers)?;
 	let configuration = serde_json::to_string_pretty(&settings)?;
 	let runtime = "{{ template \"base\" . \
@@ -271,7 +310,7 @@ WantedBy=multi-user.target
 		script.push_str(SCALE_SYSCTL_SNIPPET);
 	}
 
-	if runs_rootless_builds(config, cluster, machine) {
+	if rootless_builds {
 		script.push_str(BUILD_SYSCTL_SNIPPET);
 	}
 
@@ -279,6 +318,11 @@ WantedBy=multi-user.target
 		"sysctl --system\nmkdir -p /etc/rancher/k3s /var/lib/rancher/k3s/agent/etc/containerd \
 		 /etc/containerd /etc/ssh/sshd_config.d\n",
 	);
+
+	if rootless_builds {
+		script.push_str(&build_ids_snippet());
+	}
+
 	// k3s loads this operator-owned file into containerd on startup:
 	// https://docs.k3s.io/installation/private-registry. Never render auth.
 	match &config.registry {

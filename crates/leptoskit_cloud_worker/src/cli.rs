@@ -38,6 +38,9 @@ pub enum Command {
 	/// Built-in OCI image builder used as the default `--build-command` when
 	/// no custom build program is specified.
 	BuildApp(Box<crate::builder::BuildAppArgs>),
+	/// Runs each build's `BuildKit` daemon, in a container apart from the
+	/// build worker that holds none of its credentials.
+	ServeBuilds(crate::daemon::ServeBuilds),
 }
 
 #[derive(Debug, clap::Args)]
@@ -553,6 +556,55 @@ fn build_args_have_sandbox_runner(args: &[String]) -> bool {
 	false
 }
 
+/// Refuses to start a build worker whose image gives `BuildKit` ids that its
+/// container doesn't have: every build would fail, and the worker would look
+/// ready. A pod in a user namespace has only the ids its node was set up to
+/// give it.
+fn validate_build_ids() -> Result<(), CommandError> {
+	let (Ok(held), Ok(wanted)) = (
+		std::fs::read_to_string("/proc/self/uid_map"),
+		std::fs::read_to_string("/etc/subuid"),
+	) else {
+		return Ok(());
+	};
+
+	match ids_not_held(&held, &wanted) {
+		None => Ok(()),
+		Some((first, last)) => Err(CommandError::Usage(format!(
+			"builds need the user ids {first} to {last}, which this container doesn't have; on \
+			 Kubernetes, run the node's bootstrap script again so that its kubelet gives a pod \
+			 131072 ids"
+		))),
+	}
+}
+
+/// The first range of `/etc/subuid` that isn't whole in one line of
+/// `/proc/self/uid_map`.
+fn ids_not_held(uid_map: &str, subuid: &str) -> Option<(u64, u64)> {
+	let held: Vec<(u64, u64)> = uid_map
+		.lines()
+		.filter_map(|line| {
+			let mut fields = line.split_ascii_whitespace();
+			let first: u64 = fields.next()?.parse().ok()?;
+			let count: u64 = fields.nth(1)?.parse().ok()?;
+
+			Some((first, first.checked_add(count)?))
+		})
+		.collect();
+
+	subuid
+		.lines()
+		.filter_map(|line| {
+			let mut fields = line.trim().split(':').skip(1);
+			let first: u64 = fields.next()?.parse().ok()?;
+			let count: u64 = fields.next()?.parse().ok()?;
+
+			Some((first, first.checked_add(count)?))
+		})
+		.find(|(first, end)| !held.iter().any(|(from, to)| from <= first && end <= to))
+		.map(|(first, end)| (first, end.saturating_sub(1)))
+}
+
 /// Enforces fail-closed build sandboxing for `WorkerRole::Build`.
 ///
 /// Build workers must configure an explicit sandbox (`--build-sandbox`,
@@ -848,6 +900,19 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 						.ok()
 						.as_deref(),
 				)?;
+
+				// With a daemon in another container, that one needs the ids.
+				if arguments.build_command.is_none()
+					&& !arguments
+						.build_arguments
+						.iter()
+						.any(|argument| argument == "--daemon" || argument.starts_with("--daemon="))
+					&& std::env::var("LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE")
+						.is_ok_and(|profile| profile.trim() == "rootless-buildkit")
+				{
+					validate_build_ids()?;
+				}
+
 				// Build workers always run strictly one job at a time for tenant
 				// isolation, regardless of --concurrency.
 				settings.concurrency = 1;
@@ -1157,6 +1222,12 @@ pub async fn execute(
 		Command::BuildApp(arguments) => crate::builder::run(*arguments)
 			.await
 			.map_err(CommandError::Usage),
+		Command::ServeBuilds(arguments) => {
+			validate_build_ids()?;
+			crate::daemon::serve(arguments, shutdown)
+				.await
+				.map_err(CommandError::Usage)
+		}
 	}
 }
 
@@ -1305,6 +1376,19 @@ mod tests {
 				.contains("--build-cache-max-used-percent"),
 			"{refused}"
 		);
+	}
+
+	#[test]
+	fn a_build_worker_without_its_builds_ids_is_told() {
+		let subuid = "buildkit:65536:65536\n";
+		assert_eq!(ids_not_held("0 0 4294967295\n", subuid), None);
+		assert_eq!(ids_not_held("  0 12320768 131072\n", subuid), None);
+		assert_eq!(
+			ids_not_held("  0 1000000 65536\n", subuid),
+			Some((65536, 131_071))
+		);
+		assert_eq!(ids_not_held("0 0 65537\n", subuid), Some((65536, 131_071)));
+		assert_eq!(ids_not_held("0 1000000 65536\n", "\n"), None);
 	}
 
 	#[test]

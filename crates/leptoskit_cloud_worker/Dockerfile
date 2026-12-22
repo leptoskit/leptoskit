@@ -66,6 +66,12 @@ ENTRYPOINT ["/usr/local/bin/leptoskit-cloud-notifications"]
 # `newuidmap` and `newgidmap` hold the one capability each needs instead of
 # being setuid root: as root they'd need CAP_SYS_ADMIN to write a user
 # namespace's maps, which a container doesn't have.
+#
+# The ids a build's steps run as follow the 65,536 the pod itself has, inside
+# the 131,072 the platform's build nodes give a pod in a user namespace.
+#
+# No `cargo`: `lk` would run it on a project's source beside the worker's
+# credentials, and a project's Cargo configuration names programs to run.
 FROM debian:trixie-slim AS builder
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates git libcap2-bin uidmap \
@@ -74,7 +80,9 @@ RUN apt-get update \
 	&& setcap cap_setgid=ep /usr/bin/newgidmap \
 	&& apt-get purge -y --auto-remove libcap2-bin \
 	&& rm -rf /var/lib/apt/lists/* \
-	&& useradd --uid 1000 --user-group --create-home --shell /bin/sh buildkit
+	&& useradd --uid 1000 --user-group --create-home --shell /bin/sh buildkit \
+	&& echo buildkit:65536:65536 > /etc/subuid \
+	&& echo buildkit:65536:65536 > /etc/subgid
 
 COPY --from=worker-builder /usr/local/bin/leptoskit-cloud-worker /usr/local/bin/leptoskit-cloud-worker
 COPY --from=cli-builder /usr/local/bin/lk /usr/local/bin/lk

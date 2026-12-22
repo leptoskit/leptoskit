@@ -91,6 +91,12 @@ pub struct BuildAppArgs {
 		default_value_t = DEFAULT_CACHE_MAX_MIB
 	)]
 	pub cache_max_mib: u64,
+	/// The socket of a `serve-builds` process, to build with a `BuildKit`
+	/// daemon of its own that runs in that process's container instead of
+	/// this one. The project's cache is then that process's to keep, and
+	/// `--cache-dir` isn't used.
+	#[arg(long, conflicts_with = "sandbox_runner")]
+	pub daemon: Option<PathBuf>,
 	/// Container builder backend to invoke.
 	#[arg(
 		long,
@@ -330,7 +336,7 @@ async fn build_and_push(
 	let resolved_dockerfile = ensure_dockerfile(args, request, source, steps).await?;
 	let has_service_binaries = resolved_dockerfile.has_service_binaries;
 	let dockerfile = resolved_dockerfile.path;
-	let resolved = resolve_backend(args.backend)?;
+	let resolved = resolve_backend(args.backend, args.daemon.is_some())?;
 
 	if matches!(resolved, ResolvedBackend::Docker) && args.insecure_registry {
 		return Err(
@@ -351,7 +357,7 @@ async fn build_and_push(
 	let cache = prepare_cache_plan(
 		args.cache_dir
 			.as_deref()
-			.filter(|_| !resolved.starts_a_daemon()),
+			.filter(|_| args.daemon.is_none() && !resolved.starts_a_daemon()),
 		request.deployment.number,
 		args.cache_max_mib.saturating_mul(1024 * 1024),
 	)
@@ -369,7 +375,7 @@ async fn build_and_push(
 		sandbox_runner: args.sandbox_runner.as_deref(),
 	};
 
-	let daemon = start_daemon(&resolved, args).await?;
+	let daemon = start_daemon(&resolved, args, request).await?;
 	let build_started = Instant::now();
 	let status = invoke_backend(&resolved, daemon.as_ref(), &ctx).await?;
 	steps.push(BuildStep {
@@ -1396,18 +1402,27 @@ const FRONTENDS: &str = "docker/dockerfile";
 /// It waits a little longer each time: 40 is about twenty seconds.
 const DAEMON_RETRIES: &str = "40";
 
-/// What `buildctl-daemonless.sh` starts its own `BuildKit` daemon with. The
-/// worker clears a build's environment, so nothing the image sets for the
-/// daemon would reach it. The directory goes with the value.
+/// What `buildctl` finds its `BuildKit` daemon with, and what goes with it.
 #[derive(Debug)]
 struct Daemon {
 	env: Vec<(&'static str, OsString)>,
-	_directory: tempfile::TempDir,
+	_held: Held,
+}
+
+/// What lasts as long as a [`Daemon`].
+#[derive(Debug)]
+enum Held {
+	/// The directory of one `buildctl-daemonless.sh` starts.
+	Directory { _own: tempfile::TempDir },
+	/// The use of one that runs in another container.
+	Lease { _own: crate::daemon::Lease },
 }
 
 impl Daemon {
 	/// The daemon `backend` starts itself, or none when it talks to one that
-	/// already runs. It keeps its state in `kept`, up to `max_mib` of it.
+	/// already runs. It keeps its state in `kept`, up to `max_mib` of it. The
+	/// worker clears a build's environment, so nothing the image sets for the
+	/// daemon would reach it.
 	fn prepare(
 		backend: &ResolvedBackend,
 		kept: Option<&Path>,
@@ -1424,13 +1439,7 @@ impl Daemon {
 			.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
 			.tempdir_in("/tmp")
 			.map_err(|error| format!("couldn't make BuildKit's directory: {error}"))?;
-		let config = directory.path().join("buildkitd.toml");
-		let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-		std::fs::write(
-			&config,
-			daemon_config(kept, max_mib, proc_is_masked(&mounts))?,
-		)
-		.map_err(|error| format!("couldn't write BuildKit's configuration: {error}"))?;
+		let config = write_daemon_config(directory.path(), kept, max_mib)?;
 
 		Ok(Some(Self {
 			env: vec![
@@ -1445,7 +1454,7 @@ impl Daemon {
 				// user it can name.
 				("USER", "buildkit".into()),
 			],
-			_directory: directory,
+			_held: Held::Directory { _own: directory },
 		}))
 	}
 
@@ -1472,7 +1481,7 @@ impl Daemon {
 /// to the next: in the project's own cache directory, which no other
 /// project's build is given. A cache mount is named by its path alone, so
 /// two projects that shared a daemon's state would share their mounts.
-fn prepare_daemon_state(cache_dir: &Path) -> Result<PathBuf, String> {
+pub(crate) fn prepare_daemon_state(cache_dir: &Path) -> Result<PathBuf, String> {
 	let kept = cache_dir.join("buildkitd");
 	crate::state::private_directory(&kept)
 		.map_err(|error| format!("couldn't make BuildKit's state directory: {error}"))?;
@@ -1485,7 +1494,18 @@ fn prepare_daemon_state(cache_dir: &Path) -> Result<PathBuf, String> {
 async fn start_daemon(
 	resolved: &ResolvedBackend,
 	args: &BuildAppArgs,
+	request: &BuildRequest,
 ) -> Result<Option<Daemon>, String> {
+	if let Some(socket) = &args.daemon {
+		let cache = crate::command::cache_names(&request.deployment, request.tenant.as_ref());
+		let lease = crate::daemon::Lease::take(socket, cache, args.cache_max_mib).await?;
+
+		return Ok(Some(Daemon {
+			env: vec![("BUILDKIT_HOST", lease.host.clone().into())],
+			_held: Held::Lease { _own: lease },
+		}));
+	}
+
 	if !resolved.starts_a_daemon() {
 		return Ok(None);
 	}
@@ -1516,6 +1536,23 @@ fn daemon_env(daemon: Option<&Daemon>) -> impl Iterator<Item = (&'static str, &O
 	daemon
 		.into_iter()
 		.flat_map(|daemon| daemon.env.iter().map(|(name, value)| (*name, value)))
+}
+
+/// Writes [`daemon_config`] for this container into `directory`.
+pub(crate) fn write_daemon_config(
+	directory: &Path,
+	kept: Option<&Path>,
+	max_mib: u64,
+) -> Result<PathBuf, String> {
+	let config = directory.join("buildkitd.toml");
+	let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+	std::fs::write(
+		&config,
+		daemon_config(kept, max_mib, proc_is_masked(&mounts))?,
+	)
+	.map_err(|error| format!("couldn't write BuildKit's configuration: {error}"))?;
+
+	Ok(config)
 }
 
 /// `buildkitd`'s configuration. A step of a build runs in a PID namespace of
@@ -1951,7 +1988,23 @@ impl ResolvedBackend {
 /// The script that runs `buildctl` against a daemon of its own.
 const DAEMONLESS_SCRIPT: &str = "buildctl-daemonless.sh";
 
-fn resolve_backend(requested: BuilderBackend) -> Result<ResolvedBackend, String> {
+/// The program that builds. One that has a daemon elsewhere never starts
+/// another here.
+fn resolve_backend(
+	requested: BuilderBackend,
+	daemon_elsewhere: bool,
+) -> Result<ResolvedBackend, String> {
+	if daemon_elsewhere {
+		return match requested {
+			BuilderBackend::Docker => {
+				Err("--daemon is for the buildctl backend, not docker".to_owned())
+			}
+			BuilderBackend::Auto | BuilderBackend::Buildctl => find_on_path("buildctl")
+				.map(ResolvedBackend::Buildctl)
+				.ok_or_else(|| "buildctl not found on PATH".to_owned()),
+		};
+	}
+
 	match requested {
 		BuilderBackend::Buildctl => find_on_path(DAEMONLESS_SCRIPT)
 			.or_else(|| find_on_path("buildctl"))
@@ -2138,6 +2191,7 @@ mod tests {
 			output: dir.join("out.json"),
 			source: Some(dir.to_path_buf()),
 			cache_dir: None,
+			daemon: None,
 			cache_max_mib: DEFAULT_CACHE_MAX_MIB,
 			backend: BuilderBackend::Auto,
 			lk_bin: PathBuf::from("lk"),
