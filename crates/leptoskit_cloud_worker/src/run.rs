@@ -81,6 +81,10 @@ pub struct Settings {
 	/// Maximum jobs a cluster worker runs concurrently (`1..=256`). Ignored
 	/// for build workers, which always run one job at a time.
 	pub concurrency: u32,
+	/// Ends every process still running under this one after a build
+	/// worker's job, so nothing a build left behind runs beside the next.
+	/// Only for a process that is nothing but the worker.
+	pub end_leftovers: bool,
 }
 
 impl Settings {
@@ -94,6 +98,7 @@ impl Settings {
 			reconcile_on_start: false,
 			status_every: Some(DEFAULT_STATUS_EVERY),
 			concurrency: 1,
+			end_leftovers: false,
 		}
 	}
 }
@@ -113,6 +118,10 @@ pub enum RunError {
 		 and then `leptoskit-cloud-worker forget` lets this worker start"
 	)]
 	Unreconciled { job: Uuid, kind: JobKind },
+	#[error(
+		"job {job} left processes running that couldn't be ended; no other build may run beside them"
+	)]
+	Leftovers { job: Uuid },
 }
 
 /// How a job the worker ran ended, for the worker.
@@ -206,7 +215,8 @@ pub(crate) fn note(text: &str) {
 }
 
 /// Deletes `path` and everything in it, even what a build made
-/// unreadable to its own user. Links are removed, never followed.
+/// unreadable to its own user, or gave to another user of a rootless
+/// `BuildKit`'s namespace. Links are removed, never followed.
 pub(crate) fn remove_all(path: &Path) -> std::io::Result<()> {
 	use std::os::unix::fs::PermissionsExt as _;
 
@@ -231,7 +241,24 @@ pub(crate) fn remove_all(path: &Path) -> std::io::Result<()> {
 	}
 
 	open_up(path);
-	std::fs::remove_dir_all(path)
+
+	let Err(error) = std::fs::remove_dir_all(path) else {
+		return Ok(());
+	};
+
+	// Only that namespace's root may delete those.
+	let removed = std::process::Command::new("rootlesskit")
+		.args(["rm", "-rf", "--"])
+		.arg(path)
+		.stdin(std::process::Stdio::null())
+		.stdout(std::process::Stdio::null())
+		.stderr(std::process::Stdio::null())
+		.status();
+
+	match removed {
+		Ok(status) if status.success() => Ok(()),
+		_ => Err(error),
+	}
 }
 
 /// How many bytes the files under `path` hold, or `None` when some of it
@@ -540,6 +567,15 @@ impl<B: Builder> Worker<B> {
 				Ended::Abandoned(format!("this worker doesn't run {kind:?} jobs"))
 			}
 		};
+
+		if self.settings.end_leftovers && self.cluster.is_none() {
+			match crate::leftovers::end().await {
+				(0, _) => {}
+				(ended, false) => note(&format!("job {job}: ended {ended} processes it left")),
+				// A worker that stops is started again with none of them.
+				(_, true) => return Err(RunError::Leftovers { job }),
+			}
+		}
 
 		Ok(Step::Ran { job, ended })
 	}

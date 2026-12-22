@@ -20,6 +20,7 @@ on:
       - ".dockerignore"
       - ".github/workflows/cloud-images.yml"
       - "setup/scripts/cloud_images_*.sh"
+      - "setup/scripts/cloud_builder_smoke.sh"
   pull_request:
     paths:
       - "crates/leptoskit_cloud_app/Dockerfile"
@@ -27,6 +28,7 @@ on:
       - ".dockerignore"
       - ".github/workflows/cloud-images.yml"
       - "setup/scripts/cloud_images_*.sh"
+      - "setup/scripts/cloud_builder_smoke.sh"
   workflow_dispatch:
     inputs:
       platforms:
@@ -369,15 +371,26 @@ jobs:
 
           docker buildx create --name leptoskit-cloud --driver docker-container --use >/dev/null
 
+          # The build worker's image has to build an image before it is
+          # published: one that can't still becomes ready in the cluster.
+          smoke_builder() {
+            [ "${IMAGE_NAME}" = "leptoskit-cloud-builder" ] || return 0
+            docker buildx build "${build_args[@]}" --load --tag cloud-builder-smoke .
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            setup/scripts/cloud_builder_smoke.sh cloud-builder-smoke
+          }
+
           # Rehearsals build exactly like a release and skip every registry write.
           if [ "${PUBLISH}" != "true" ]; then
             docker buildx build "${build_args[@]}" .
+            smoke_builder
             echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           printf '%s' "${REGISTRY_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          smoke_builder
 
           docker buildx build "${build_args[@]}" \
             --cache-to "type=registry,ref=${image}:buildcache-${ARCH},mode=max" \
