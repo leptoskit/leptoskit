@@ -1,0 +1,18 @@
+---
+"leptoskit_agent_ui": minor
+"leptoskit_mcp": patch
+---
+
+# Give agent interfaces a grammar the server understands
+
+An app can now declare the actions a document's buttons may send, check a document before showing it, and compose for the app version the user has installed. Nothing an existing app calls has changed.
+
+- `AgentUi::action(ActionSpec)` declares an action and the fields it takes. The reference teaches the agent each one, a button that names anything else is refused, and a button whose value does not fit yet waits disabled. `ActionSpec::check` checks the value again on a server.
+- `AgentUi::inspect` reads a whole document without rendering it, hidden branches included: the actions, data, functions, links, and words it uses, and what is wrong with it.
+- `AgentUi::capabilities` is a short text an app sends its server. `AgentUi::narrowed` limits the server's reference and checks to it. `AgentUi::grammar` returns the reference as data.
+- New components: `Each`, `Item`, `Tabs` with `Tab`, `Details`, `Badge`, `Gauge`, `Sparkline`, `Heatmap`, `Select`, `DateField`, `Checklist`, and `EditList`, which edits a number beside every name and sends only what changed.
+- `Chart` draws `rows`, stacks its series with `stacked`, and compares them with a `target`. `Stat` takes a `trend`, `NumberField` takes `min`, `max`, and `format`, `TextField` takes `max`, and `DataTable` takes `dates`.
+- Formulas take records, `{from: account, amount: 20}`, and gain `take`, `where`, `find`, `sort_by`, `totals`, `keys`, `values`, `date`, and `days_between`.
+- `AgentUi::currency` fixes the currency every amount shows in, `AgentUi::finish` restyles what a built-in component draws, `AgentUi::pickers` uses the platform's own picker for `Select`, and `Prop` takes `one_of`, `range`, `whole`, and `max_chars`.
+- A document that grows when the user presses something now stays within `Limits::max_nodes` too.
+- `AgentUiViews` draws the new inputs in MCP Apps hosts.
