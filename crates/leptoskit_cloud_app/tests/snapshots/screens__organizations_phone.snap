@@ -66,9 +66,9 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
         view text=None label=None value=None frame=(16.0,73.0,368.0,362.5) visible=true enabled=true
           view text=None label=None value=None frame=(16.0,73.0,368.0,93.5) visible=true enabled=true
             text text=Some("Organisations") label=None value=None frame=(16.0,73.0,222.9,37.5) visible=true enabled=true
-            view text=None label=None value=None frame=(16.0,118.5,226.6,48.0) visible=true enabled=true
-              pressable text=None label=Some("Create an organisation") value=None frame=(18.0,120.5,222.6,44.0) visible=true enabled=true
-                text text=Some("Create an organisation") label=None value=None frame=(35.0,133.9,188.6,17.1) visible=true enabled=true
+            view text=None label=None value=None frame=(16.0,118.5,227.6,48.0) visible=true enabled=true
+              pressable text=None label=Some("Create an organisation") value=None frame=(18.0,120.5,223.6,44.0) visible=true enabled=true
+                text text=Some("Create an organisation") label=None value=None frame=(35.5,133.9,188.6,17.1) visible=true enabled=true
           view text=None label=Some("Your organisations") value=None frame=(16.0,190.5,368.0,245.0) visible=true enabled=true
             view text=None label=None value=None frame=(16.0,190.5,368.0,116.5) visible=true enabled=true
               view text=None label=None value=None frame=(33.0,207.5,334.0,48.0) visible=true enabled=true

@@ -332,10 +332,10 @@ fn tile(id: &str, figure: &Figure) -> Element {
 
 		for part in &figure.parts {
 			let mut row = View()
-				.class("flex-row items-center gap-2")
+				.class("flex-row items-center gap-1.5")
 				.child(
 					Text(part.label.clone())
-						.class("min-w-0 flex-1 truncate text-sm text-[var(--admin-ink-2)]"),
+						.class("min-w-0 flex-1 truncate text-[13px] text-[var(--admin-ink-2)]"),
 				)
 				.child(
 					Text(part.value.clone())
@@ -463,7 +463,7 @@ fn empty_tab(tab: Tab) -> Element {
 fn audience(audience: &Audience) -> Element {
 	let mut row = View()
 		.class("min-w-0 flex-row flex-wrap items-center gap-1.5")
-		.child(Text(audience.words.clone()).class("text-sm text-[var(--admin-ink-2)]"));
+		.child(Text(audience.words.clone()).class("text-[15px] text-[var(--admin-ink-2)]"));
 
 	if let Some(code) = &audience.code {
 		row = row.child(components::code(code.clone()));
@@ -531,10 +531,10 @@ fn send_link(row: &SendRow) -> Element {
 	let (tone, word) = &row.status;
 	let name = if row.key {
 		Text(row.name.clone())
-			.class("min-w-0 truncate font-mono text-sm font-semibold text-[var(--admin-ink)]")
+			.class("min-w-0 truncate font-[var(--admin-font-mono)] text-[15px] font-semibold text-[var(--admin-ink)]")
 	} else {
 		Text(row.name.clone())
-			.class("min-w-0 truncate text-sm font-semibold text-[var(--admin-ink)]")
+			.class("min-w-0 truncate text-[15px] font-semibold text-[var(--admin-ink)]")
 	};
 
 	Pressable(row.name.clone())
@@ -560,13 +560,13 @@ fn send_link(row: &SendRow) -> Element {
 				)
 				.child(
 					View()
-						.class("w-48 max-sm:w-auto")
+						.class("w-40 max-sm:w-auto")
 						.child(audience(&row.audience)),
 				)
 				.child(
 					View()
 						.class(
-							"flex-row flex-wrap items-center gap-x-3 text-xs \
+							"flex-row flex-wrap items-center gap-x-3 text-[13px] \
 							 text-[var(--admin-ink-3)]",
 						)
 						.child(Text(row.when.clone()))
@@ -653,10 +653,11 @@ pub(crate) fn results(results: &Results, actions: Option<RowActions>) -> Element
 					)
 					.child(
 						Text(event.word.clone())
-							.class("w-24 text-sm font-semibold text-[var(--admin-ink)]"),
+							.class("w-24 text-[15px] font-semibold text-[var(--admin-ink)]"),
 					)
 					.child(
-						Text(format!("by {}", event.by)).class("text-sm text-[var(--admin-ink-2)]"),
+						Text(format!("by {}", event.by))
+							.class("text-[15px] text-[var(--admin-ink-2)]"),
 					)
 					.child(Text(event.when.clone()).class(style::LABEL))
 					.child(Text(event.detail.clone()).class(style::MUTED)),
@@ -725,7 +726,7 @@ fn sent_cards(sent: &Sent) -> Element {
 				.child(Text("People written or skipped").class(style::SECONDARY))
 				.child(
 					Text(sent.fanout.text.clone())
-						.class("text-sm tabular-nums text-[var(--admin-ink)]"),
+						.class("text-[15px] tabular-nums text-[var(--admin-ink)]"),
 				),
 		)
 		.child(components::bar(fraction, None))
@@ -780,7 +781,8 @@ fn sent_cards(sent: &Sent) -> Element {
 
 	for platform in &sent.devices {
 		let mut states = View().class("flex-row flex-wrap items-center gap-3").child(
-			Text(platform.name.clone()).class("w-20 text-sm font-semibold text-[var(--admin-ink)]"),
+			Text(platform.name.clone())
+				.class("w-20 text-[15px] font-semibold text-[var(--admin-ink)]"),
 		);
 
 		for (tone, word) in &platform.states {
@@ -798,12 +800,12 @@ fn sent_cards(sent: &Sent) -> Element {
 						View()
 							.class("flex-row flex-wrap items-center gap-2")
 							.child(Text(reason.count.clone()).class(
-								"text-sm font-semibold tabular-nums text-[var(--admin-ink)]",
+								"text-[15px] font-semibold tabular-nums text-[var(--admin-ink)]",
 							))
 							.child(components::code(reason.code.clone()))
 							.child(
 								Text(reason.words.clone())
-									.class("text-sm text-[var(--admin-ink-2)]"),
+									.class("text-[15px] text-[var(--admin-ink-2)]"),
 							),
 					)
 					.child(Text(reason.todo.clone()).class(style::MUTED)),
@@ -1047,7 +1049,7 @@ fn topics(
 			name = name.child(
 				Text("open to self")
 					.class(
-						"rounded-full border border-[var(--admin-line-strong)] px-1.5 text-xs \
+						"rounded-full border border-[var(--admin-line-strong)] px-1.5 text-[13px] \
 						 font-semibold text-[var(--admin-ink-2)]",
 					)
 					.aria_description("People may subscribe themselves to this topic."),
@@ -1069,7 +1071,7 @@ fn topics(
 				.test_id("topic-row")
 				.child(name)
 				.child(Text(row.subscribers.clone()).class(
-					"w-28 text-end text-sm tabular-nums text-[var(--admin-ink)] max-sm:w-20",
+					"w-28 text-end text-[15px] tabular-nums text-[var(--admin-ink)] max-sm:w-20",
 				)),
 		);
 	}
@@ -1108,7 +1110,8 @@ fn attributes(
 				.test_id("value-row")
 				.child(components::code(value.clone()))
 				.child(
-					Text(people.clone()).class("text-xs tabular-nums text-[var(--admin-ink-3)]"),
+					Text(people.clone())
+						.class("text-[13px] tabular-nums text-[var(--admin-ink-3)]"),
 				);
 
 			if let Some(Writer(actions)) = writer {
@@ -1140,7 +1143,7 @@ fn attributes(
 								.child(components::code(format!("user.{}", row.key))),
 						)
 						.child(Text(row.people.clone()).class(
-							"w-28 text-end text-sm tabular-nums text-[var(--admin-ink)] \
+							"w-28 text-end text-[15px] tabular-nums text-[var(--admin-ink)] \
 							 max-sm:w-20",
 						)),
 				)
@@ -1182,7 +1185,7 @@ fn categories(listing: &Listing<crate::model::notifications::CategoryRow>) -> El
 						.child(Text(row.last_sent.clone()).class(style::LABEL)),
 				)
 				.child(Text(row.opted_out.clone()).class(
-					"w-28 text-end text-sm tabular-nums text-[var(--admin-ink)] max-sm:w-20",
+					"w-28 text-end text-[15px] tabular-nums text-[var(--admin-ink)] max-sm:w-20",
 				)),
 		);
 	}

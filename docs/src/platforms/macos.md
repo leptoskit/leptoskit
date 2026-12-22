@@ -95,6 +95,41 @@ let lease = macos::ApplicationMenu::install(definition, &application)?;
 
 Keep the lease for as long as the menu should stay installed; dropping it restores the previous menu when nothing else replaced the slot. Duplicate accelerator chords in one tree are rejected before any native allocation; hosts can still call `DesktopMenu::set_accelerator` later to change or clear a row. Status-item / tray menus reuse the same `DesktopMenu` through `leptoskit_plugin_tray::TrayHost::set_menu` and do not take this lease. Menu is a host-owned desktop API, not a guest plugin: list it as a host dependency, not under `native.plugins`. See the [plugin inventory](plugin-inventory.md) for Windows and Linux parity.
 
+## A panel under the menu bar
+
+An app can live in the menu bar and drop its interface down under its item, with no window and nothing in the Dock:
+
+```toml
+[native]
+mode = "menu-bar"
+
+[native.panel]
+width = 360
+height = 480
+symbol = "waveform"
+```
+
+A click on the item opens the panel and another puts it away. So does a click anywhere else, Escape, Command-W, or going to another app or Space. A right click opens a menu with Quit. The panel takes the keyboard without bringing the app forward, so the person's own window stays where it was, and with Reduce Motion it fades instead of sliding.
+
+- `width` and `height` are in points. A screen too short for the panel gets a shorter one, so let the content scroll.
+- `symbol` is an [SF Symbol](https://developer.apple.com/sf-symbols/) name. Without one, the item shows the app's name.
+- The system's popover material shows wherever your root view has no background. Give the root a background colour for a solid panel.
+- The interface starts with the first click and keeps running while the panel is away, so later openings are immediate.
+
+The table changes the stock host only, and the build warns when an app's own `App.swift` leaves it unused. An app with its own `App.swift` uses the same class, `MacStatusPanel`, which is part of every generated macOS project:
+
+```swift
+private lazy var panel = MacStatusPanel(size: NSSize(width: 360, height: 480)) { [weak self] in
+    self?.makeController()
+}
+
+@objc private func click(_ button: NSStatusBarButton) {
+    panel.toggle(from: button)
+}
+```
+
+It holds any `NSViewController`, says when it opens and closes through `onOpenChange`, and lets go of its content with `discard()`. Windows and Linux have no such panel yet: `[native.panel]` is ignored there. Their tray icons come from `leptoskit_plugin_tray`.
+
 ## Desktop widgets
 
 Put a status and its main buttons on the desktop or in Notification Center, on macOS 14 and later. Describe the widget in Rust, declare it under `[[native.widgets]]`, and the build generates the WidgetKit extension inside your app. A press on one of its buttons reaches your running app, which suits an app that stays in the menu bar. [Home-screen and desktop widgets](../guide/44-widgets.md) shows how.

@@ -2,28 +2,28 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"ana"                                        #34283f on #fdf3e4 12.57
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"ana"                                        #34283f on #fdf3e4 12.57
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #584d60 on #fdf3e4  7.23
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #584d60 on #fdf3e4  7.23
-"Organisation"                               #584d60 on #fdf3e4  7.23
-"Account"                                    #34283f on #fdf3e4 12.57
-"Manage your account info."                  #584d60 on #fdf3e4  7.23
-"Profile"                                    #34283f on #fdf3e4 12.57
-"Username"                                   #34283f on #fdf3e4 12.57
-"Your console's address, and the organisa"   #584d60 on #fdf3e4  7.23
-"ana"                                        #34283f on #fdf3e4 12.57
-"Edit"                                       #27348b on #fdf3e4  9.80
-"Email addresses"                            #34283f on #fdf3e4 12.57
-"Codes and notices about your account go "   #584d60 on #fdf3e4  7.23
-"ana@example.com"                            #34283f on #fdf3e4 12.57
-"Primary"                                    #584d60 on #fdf3e4  7.23
-"Connected accounts"                         #34283f on #fdf3e4 12.57
-"Sign in with these as well as your email"   #584d60 on #fdf3e4  7.23
-"No accounts connected yet."                 #584d60 on #fdf3e4  7.23
-"Sign out"                                   #b8233f on #fdf3e4  5.71
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Hobby"                                      #4f4264 on #fef0fc  8.31
+"A"                                          #ffffff on #2a1a40 15.91
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Filter projects"                            #4f4264 on #fef0fc  8.31
+"/"                                          #6c5984 on #ffffff  6.18
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"New project"                                #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Account"                                    #2a1a40 on #fef0fc 14.45
+"Manage your account info."                  #4f4264 on #fef0fc  8.31
+"Profile"                                    #2a1a40 on #fef0fc 14.45
+"Username"                                   #2a1a40 on #fef0fc 14.45
+"Your console's address, and the organisa"   #4f4264 on #fef0fc  8.31
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Edit"                                       #27348b on #fef0fc  9.79
+"Email addresses"                            #2a1a40 on #fef0fc 14.45
+"Codes and notices about your account go "   #4f4264 on #fef0fc  8.31
+"ana@example.com"                            #2a1a40 on #fef0fc 14.45
+"Primary"                                    #4f4264 on #fef0fc  8.31
+"Connected accounts"                         #2a1a40 on #fef0fc 14.45
+"Sign in with these as well as your email"   #4f4264 on #fef0fc  8.31
+"No accounts connected yet."                 #4f4264 on #fef0fc  8.31
+"Sign out"                                   #ba3535 on #fef0fc  5.23

@@ -280,12 +280,12 @@ impl Confirm {
 		let mut panel = View()
 			.class(
 				"w-full max-w-[440px] flex-col gap-3.5 rounded-xl border \
-				 border-[var(--admin-line)] bg-[var(--admin-surface)] p-5",
+				 border-[var(--admin-line-strong)] bg-[var(--admin-surface)] p-5",
 			)
 			.child(
 				dialog
 					.title_element(2)
-					.class("text-[17px] font-semibold text-[var(--admin-ink)]"),
+					.class("text-lg text-[var(--admin-ink)]"),
 			)
 			.child(
 				components::prose(&ask.explanation)
@@ -312,15 +312,13 @@ impl Confirm {
 						.child(
 							View()
 								.class(if index == chosen {
-									"h-4 w-4 shrink-0 rounded-full border-[5px] \
-									 border-[var(--admin-ink)]"
+									style::RADIO_CHOSEN
 								} else {
-									"h-4 w-4 shrink-0 rounded-full border-2 \
-									 border-[var(--admin-line-strong)]"
+									style::RADIO
 								})
 								.aria_hidden(true),
 						)
-						.child(Text(label.clone()).class("text-sm text-[var(--admin-ink)]")),
+						.child(Text(label.clone()).class("text-[15px] text-[var(--admin-ink)]")),
 				);
 			}
 
@@ -339,7 +337,7 @@ impl Confirm {
 					.class("flex-col gap-1.5")
 					.child(
 						Text(field.label.clone())
-							.class("text-sm font-semibold text-[var(--admin-ink-2)]"),
+							.class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
 					)
 					.child(
 						TextInput()
@@ -348,9 +346,9 @@ impl Confirm {
 							.placeholder(field.placeholder.clone())
 							.aria_label(field.label.clone())
 							.enabled(enabled)
+							.class(style::CONTROL)
 							.class(
-								"rounded-lg border border-[var(--admin-line-strong)] \
-								 bg-[var(--admin-surface)] px-3 py-2 text-sm \
+								"bg-[var(--admin-surface)] px-3 py-2 text-[15px] \
 								 text-[var(--admin-ink)]",
 							)
 							.test_id("confirm-input")
@@ -407,7 +405,7 @@ impl Confirm {
 
 		dialog
 			.modal(open)
-			.class("items-center justify-center bg-[#16111f]/45 p-4")
+			.class("items-center justify-center bg-[var(--admin-underside-well)]/45 p-4")
 			.test_id("confirm-sheet")
 			.initial_focus(if ask.field.is_some() && ask.field_for(0) {
 				"confirm-input"

@@ -48,7 +48,7 @@ pub fn desk(children: Children) -> Element {
 	ScrollView()
 		.class("h-screen w-full bg-[var(--cloud-paper)]")
 		.id("cloud-viewport")
-		.class(style::SKETCH)
+		.class(style::TEXT_FACE)
 		.child(
 			View()
 				.class(style::DESK)

@@ -58,10 +58,9 @@ fn card(card: &Card) -> Element {
 				View()
 					.class("flex-col gap-0.5")
 					.child(Text(label.to_owned()).class(style::LABEL))
-					.child(
-						Text(value)
-							.class("text-2xl font-semibold tabular-nums text-[var(--admin-ink)]"),
-					)
+					.child(Text(value).class(
+						"font-[var(--admin-font-mono)] text-2xl tabular-nums text-[var(--admin-ink)]",
+					))
 			};
 			View()
 				.class("grid grid-cols-4 gap-3 max-sm:grid-cols-2")
@@ -135,17 +134,21 @@ fn actor(actor: &Actor) -> Element {
 				.class(
 					"flex-row items-center gap-3 border-b border-[var(--admin-line)] px-3 py-2.5",
 				)
-				.child(components::avatar(&actor.name, "h-8 w-8 text-xs leading-8"))
+				.child(components::avatar(
+					&actor.name,
+					"h-8 w-8 text-[13px] leading-8",
+				))
 				.child(
 					View()
 						.class("min-w-0 flex-1 flex-col")
 						.child(
-							Text(actor.name.clone())
-								.class("truncate text-sm font-semibold text-[var(--admin-ink)]"),
+							Text(actor.name.clone()).class(
+								"truncate text-[15px] font-semibold text-[var(--admin-ink)]",
+							),
 						)
 						.child(Text(actor.summary.clone()).class(style::LABEL)),
 				)
-				.child(Text("→").class("text-sm text-[var(--admin-ink-3)]")),
+				.child(Text("→").class("text-[15px] text-[var(--admin-ink-3)]")),
 		)
 }
 

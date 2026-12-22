@@ -2,24 +2,24 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"ana"                                        #34283f on #fdf3e4 12.57
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"ana"                                        #34283f on #fdf3e4 12.57
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #34283f on #f6e6d8 11.33
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #584d60 on #fdf3e4  7.23
-"Organisation"                               #584d60 on #fdf3e4  7.23
-"Ship your first app"                        #34283f on #fffaf0 13.27
-"Three ways in. Each ends the same way: a"   #584d60 on #fffaf0  7.63
-"From your terminal"                         #34283f on #fffaf0 13.27
-"For an app you already have."               #584d60 on #fffaf0  7.63
-"→"                                          #584d60 on #fffaf0  7.63
-"A starter, in one press"                    #34283f on #fffaf0 13.27
-"No code yet? Ship one of ours and change"   #584d60 on #fffaf0  7.63
-"→"                                          #584d60 on #fffaf0  7.63
-"From GitHub"                                #34283f on #fffaf0 13.27
-"Ship a repository you already have on Gi"   #584d60 on #fffaf0  7.63
-"→"                                          #584d60 on #fffaf0  7.63
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Hobby"                                      #4f4264 on #fef0fc  8.31
+"A"                                          #ffffff on #2a1a40 15.91
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Filter projects"                            #4f4264 on #fef0fc  8.31
+"/"                                          #6c5984 on #ffffff  6.18
+"Projects"                                   #2a1a40 on #ffddef 12.76
+"New project"                                #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Ship your first app"                        #2a1a40 on #ffffff 15.91
+"Three ways in. Each ends the same way: a"   #4f4264 on #ffffff  9.15
+"From your terminal"                         #2a1a40 on #ffffff 15.91
+"For an app you already have."               #4f4264 on #ffffff  9.15
+"→"                                          #4f4264 on #ffffff  9.15
+"A starter, in one press"                    #2a1a40 on #ffffff 15.91
+"No code yet? Ship one of ours and change"   #4f4264 on #ffffff  9.15
+"→"                                          #4f4264 on #ffffff  9.15
+"From GitHub"                                #2a1a40 on #ffffff 15.91
+"Ship a repository you already have on Gi"   #4f4264 on #ffffff  9.15
+"→"                                          #4f4264 on #ffffff  9.15

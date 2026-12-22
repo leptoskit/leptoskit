@@ -1780,6 +1780,10 @@ pub struct NativeConfig {
 	/// on macOS, iOS, and Android. The app needs the `home-widgets` plugin.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub widgets: Vec<widgets::WidgetConfig>,
+	/// With `mode = "menu-bar"` on macOS, show the app in a panel that drops
+	/// down from its menu-bar item instead of in a window.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub panel: Option<PanelConfig>,
 	/// The initial viewport width for the headless layout pass.
 	pub viewport_width: f32,
 	/// The initial viewport height for the headless layout pass.
@@ -1818,6 +1822,7 @@ impl Default for NativeConfig {
 			harmonyos: HarmonyosConfig::default(),
 			window: DesktopWindowConfig::default(),
 			widgets: Vec::new(),
+			panel: None,
 			viewport_width: 390.0,
 			viewport_height: 844.0,
 		}
@@ -1907,6 +1912,59 @@ impl DesktopWindowConfig {
 	)]
 	fn is_default_resizable(resizable: &bool) -> bool {
 		*resizable
+	}
+}
+
+/// The panel under a menu-bar app's item, under `[native.panel]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct PanelConfig {
+	/// The panel's width in points.
+	#[cfg_attr(feature = "schema", schemars(range(min = 120, max = 2000)))]
+	pub width: u16,
+	/// The panel's height in points. A screen too short for it gets a
+	/// shorter panel.
+	#[cfg_attr(feature = "schema", schemars(range(min = 120, max = 2000)))]
+	pub height: u16,
+	/// The SF Symbol shown in the menu bar, such as `waveform`. Unset, or
+	/// when this macOS has no such symbol, the item shows the app's name.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(
+		feature = "schema",
+		schemars(regex(pattern = r"^[a-z0-9]+(?:\.[a-z0-9]+)*$"))
+	)]
+	pub symbol: Option<String>,
+}
+
+impl Default for PanelConfig {
+	fn default() -> Self {
+		Self {
+			width: 360,
+			height: 480,
+			symbol: None,
+		}
+	}
+}
+
+impl PanelConfig {
+	const POINTS: std::ops::RangeInclusive<u16> = 120..=2000;
+
+	/// What is wrong with these settings, if anything.
+	fn problem(&self) -> Option<&'static str> {
+		if !Self::POINTS.contains(&self.width) || !Self::POINTS.contains(&self.height) {
+			return Some("width and height must be from 120 to 2000 points");
+		}
+		// The name ends up in Swift source.
+		let symbol = self.symbol.as_deref()?;
+		let part = |part: &str| {
+			!part.is_empty()
+				&& part
+					.bytes()
+					.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+		};
+		(!symbol.split('.').all(part))
+			.then_some("symbol must be an SF Symbol name, such as `waveform` or `circle.fill`")
 	}
 }
 
@@ -5073,8 +5131,8 @@ impl LeptoskitConfig {
 		Ok(())
 	}
 
-	/// Native settings: plugin options, package id, Apple team, Android
-	/// certificates.
+	/// Native settings: plugin options, the menu-bar panel, package id, Apple
+	/// team, Android certificates.
 	fn validate_native(&self) -> Result<(), ConfigError> {
 		let package_id = &self.native.package_id;
 
@@ -5086,6 +5144,18 @@ impl LeptoskitConfig {
 
 		self.native.validate_requirements()?;
 		widgets::validate(&self.native)?;
+
+		if let Some(panel) = &self.native.panel {
+			if self.native.mode != application::NativeMode::MenuBar {
+				return Err(ConfigError::InvalidPanel(
+					"it needs `mode = \"menu-bar\"` under `[native]`",
+				));
+			}
+
+			if let Some(problem) = panel.problem() {
+				return Err(ConfigError::InvalidPanel(problem));
+			}
+		}
 
 		if !package_id.is_empty()
 			&& let Some(reason) = package_id_problem(package_id)
@@ -5482,6 +5552,9 @@ pub enum ConfigError {
 		/// What is wrong with it.
 		reason: &'static str,
 	},
+	/// `[native.panel]` cannot be used as it is written.
+	#[error("invalid native.panel: {0}")]
+	InvalidPanel(&'static str),
 	/// `native.apple_team_id` is not a ten-character Apple team ID.
 	#[error("invalid native.apple_team_id `{0}`: expected 10 uppercase letters or digits")]
 	InvalidAppleTeamId(String),

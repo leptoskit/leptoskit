@@ -103,9 +103,9 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                   text text=Some("New cap, in USD") label=None value=None frame=(33.0,753.9,334.0,19.2) visible=true enabled=true
                   text_input text=None label=Some("New cap, in USD") value=Some("") frame=(33.0,779.1,334.0,44.0) visible=true enabled=true
                 view text=None label=None value=None frame=(33.0,835.1,334.0,48.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,835.1,98.0,48.0) visible=true enabled=true
-                    pressable text=None label=Some("Set cap") value=None frame=(35.0,837.1,94.0,44.0) visible=true enabled=false
-                      text text=Some("Set cap") label=None value=None frame=(52.0,850.5,60.0,17.1) visible=true enabled=false
+                  view text=None label=None value=None frame=(33.0,835.1,99.0,48.0) visible=true enabled=true
+                    pressable text=None label=Some("Set cap") value=None frame=(35.0,837.1,95.0,44.0) visible=true enabled=false
+                      text text=Some("Set cap") label=None value=None frame=(52.5,850.5,60.0,17.1) visible=true enabled=false
             view text=None label=None value=None frame=(16.0,916.1,368.0,189.2) visible=true enabled=true
               view text=None label=Some("Usage") value=None frame=(16.0,916.1,368.0,189.2) visible=true enabled=true
                 text text=Some("December 2026 so far") label=None value=None frame=(33.0,933.1,334.0,24.8) visible=true enabled=true

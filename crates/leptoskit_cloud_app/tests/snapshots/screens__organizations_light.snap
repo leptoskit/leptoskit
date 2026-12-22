@@ -2,28 +2,28 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"ana"                                        #34283f on #fdf3e4 12.57
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"ana"                                        #34283f on #fdf3e4 12.57
-"Switch"                                     #34283f on #f6e6d8 11.33
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #584d60 on #fdf3e4  7.23
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #584d60 on #fdf3e4  7.23
-"Organisation"                               #584d60 on #fdf3e4  7.23
-"Organisations"                              #34283f on #fffaf0 13.27
-"Create an organisation"                     #34283f on #fdf3e4 12.57
-"ana"                                        #34283f on #fdf3e4 12.57
-"/ana"                                       #655869 on #fdf3e4  6.06
-"Owner"                                      #584d60 on #fdf3e4  7.23
-"·"                                          #655869 on #fdf3e4  6.06
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"·"                                          #655869 on #fdf3e4  6.06
-"Personal"                                   #584d60 on #fdf3e4  7.23
-"Acme"                                       #34283f on #fdf3e4 12.57
-"/acme"                                      #655869 on #fdf3e4  6.06
-"Developer"                                  #584d60 on #fdf3e4  7.23
-"·"                                          #655869 on #fdf3e4  6.06
-"Hobby"                                      #584d60 on #fdf3e4  7.23
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Hobby"                                      #4f4264 on #fef0fc  8.31
+"A"                                          #ffffff on #2a1a40 15.91
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Switch"                                     #2a1a40 on #ffddef 12.76
+"Filter projects"                            #4f4264 on #fef0fc  8.31
+"/"                                          #6c5984 on #ffffff  6.18
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"New project"                                #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Organisations"                              #2a1a40 on #ffffff 15.91
+"Create an organisation"                     #2a1a40 on #fef0fc 14.45
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"/ana"                                       #6c5984 on #fef0fc  5.61
+"Owner"                                      #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"Hobby"                                      #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"Personal"                                   #4f4264 on #fef0fc  8.31
+"Acme"                                       #2a1a40 on #fef0fc 14.45
+"/acme"                                      #6c5984 on #fef0fc  5.61
+"Developer"                                  #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"Hobby"                                      #4f4264 on #fef0fc  8.31

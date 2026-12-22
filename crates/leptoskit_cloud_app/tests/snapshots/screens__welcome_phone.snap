@@ -29,6 +29,6 @@ scroll_view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible
           view text=None label=None value=None frame=(37.0,405.7,320.0,48.0) visible=true enabled=true
             pressable text=None label=Some("Not yet, ship a starter") value=None frame=(39.0,407.7,316.0,44.0) visible=true enabled=true
               text text=Some("Not yet, ship a starter") label=None value=None frame=(98.4,421.1,197.1,17.1) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,473.7,171.7,48.0) visible=true enabled=true
-          pressable text=None label=Some("Look around first") value=None frame=(39.0,475.7,167.7,44.0) visible=true enabled=true
-            text text=Some("Look around first") label=None value=None frame=(50.0,489.1,145.7,17.1) visible=true enabled=true
+        view text=None label=None value=None frame=(37.0,473.7,172.7,48.0) visible=true enabled=true
+          pressable text=None label=Some("Look around first") value=None frame=(39.0,475.7,168.7,44.0) visible=true enabled=true
+            text text=Some("Look around first") label=None value=None frame=(50.5,489.1,145.7,17.1) visible=true enabled=true

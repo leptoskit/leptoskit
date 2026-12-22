@@ -222,3 +222,27 @@ fn preview_pads_short_text_without_bidi_spam_marks() {
 	assert!(!html.contains('\u{200F}'));
 	assert_eq!(render_text(&preview), "");
 }
+
+#[test]
+fn links_take_an_underline_colour_and_offset_and_blocks_a_hard_shadow() {
+	let html = render_html(
+		&Html().child(Head().title("Links")).child(
+			Body().child(
+				Section()
+					.child(Link("Docs", "https://leptoskit.dev").class(
+						"underline decoration-[#fb6a50] dark:decoration-[#ff8c70] \
+							 underline-offset-[3px]",
+					))
+					.child(
+						Button("Go", "https://leptoskit.dev")
+							.class("shadow-[4px_4px_0_#2a1a40] dark:shadow-[4px_4px_0_#ffffff]"),
+					),
+			),
+		),
+	);
+	assert!(html.contains("text-decoration-color:#fb6a50"));
+	assert!(html.contains("text-underline-offset:3px"));
+	assert!(html.contains("box-shadow:4px 4px 0 #2a1a40"));
+	assert!(html.contains("text-decoration-color:#ff8c70 !important"));
+	assert!(html.contains("box-shadow:4px 4px 0 #ffffff !important"));
+}

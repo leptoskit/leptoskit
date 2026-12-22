@@ -182,8 +182,8 @@ fn letter(index: usize) -> char {
 fn badge(index: usize) -> Element {
 	Text(letter(index).to_string())
 		.class(
-			"h-6 w-6 shrink-0 items-center justify-center rounded-md text-center text-xs \
-			 font-semibold leading-6 text-white",
+			"h-6 w-6 shrink-0 items-center justify-center rounded-md text-center text-[13px] \
+			 leading-6 text-[var(--admin-on-series)]",
 		)
 		.class(draw::fill(index % 6 + 1))
 }
@@ -252,7 +252,7 @@ fn breakdown_menu(path: &str, params: &Params, definitions: &[Definition], event
 
 	View()
 		.class("flex-col gap-1.5")
-		.child(Text("Breakdown").class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+		.child(Text("Breakdown").class("text-[15px] font-semibold text-[var(--admin-ink-2)]"))
 		.child(super::menu(
 			&format!("{} ▾", breakdown_label(params, definitions, event)),
 			"breakdown",
@@ -530,15 +530,16 @@ pub fn trend_view(
 								.class(draw::fill(index % 6 + 1)),
 						)
 						.child(
-							Text(name_of(series)).class("truncate text-sm text-[var(--admin-ink)]"),
+							Text(name_of(series))
+								.class("truncate text-[15px] text-[var(--admin-ink)]"),
 						),
 				)
 				.child(Text(format::number(series.total)).class(
-					"w-24 text-end text-sm font-semibold tabular-nums text-[var(--admin-ink)]",
+					"w-24 text-end text-[15px] font-semibold tabular-nums text-[var(--admin-ink)]",
 				))
 				.child(
 					Text(format::delta(change).unwrap_or_else(|| "—".to_owned()))
-						.class("w-24 text-end text-sm tabular-nums text-[var(--admin-ink-2)]"),
+						.class("w-24 text-end text-[15px] tabular-nums text-[var(--admin-ink-2)]"),
 				)
 				.child(match last {
 					Some(href) => {
@@ -546,8 +547,9 @@ pub fn trend_view(
 							.href(href)
 							.class("w-20 cursor-pointer text-end max-sm:hidden")
 							.child(
-								Text("Latest →")
-									.class("text-sm font-semibold text-[var(--admin-mint-text)]"),
+								Text("Latest →").class(
+									"text-[15px] font-semibold text-[var(--admin-mint-text)]",
+								),
 							)
 					}
 					None => View().class("w-20 max-sm:hidden"),
@@ -930,7 +932,9 @@ pub fn trends_builder(path: &str, params: &Params, query: &Query, cx: &Builder<'
 			.child(
 				View()
 					.class("flex-col gap-1.5")
-					.child(Text("Series").class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+					.child(
+						Text("Series").class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
+					)
 					.child(series),
 			)
 			.child(breakdown_menu(path, params, definitions, &first)),
@@ -963,7 +967,7 @@ fn steps_editor(path: &str, params: &Params, steps: &[String], cx: &Builder<'_>)
 			.test_id(format!("step:{index}"))
 			.child(Text((index + 1).to_string()).class(
 				"h-6 w-6 shrink-0 rounded-md border border-[var(--admin-line-strong)] text-center \
-				 text-xs font-semibold leading-6 text-[var(--admin-ink)]",
+				 text-[13px] font-semibold leading-6 text-[var(--admin-ink)]",
 			))
 			.child(
 				View()
@@ -1052,7 +1056,9 @@ pub fn funnels_builder(path: &str, params: &Params, query: &Query, cx: &Builder<
 			.child(
 				View()
 					.class("flex-col gap-1.5")
-					.child(Text("Steps").class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+					.child(
+						Text("Steps").class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
+					)
 					.child(steps_editor(path, params, &funnels.steps, cx)),
 			)
 			.child(
@@ -1087,7 +1093,9 @@ pub fn retention_builder(path: &str, params: &Params, query: &Query, cx: &Builde
 	let pick = |label: &str, key: &str, current: &str| {
 		View()
 			.class("flex-col gap-1.5")
-			.child(Text(label.to_owned()).class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+			.child(
+				Text(label.to_owned()).class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
+			)
 			.child(
 				View()
 					.class(

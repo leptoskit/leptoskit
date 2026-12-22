@@ -99,7 +99,7 @@ fn frame(card: Element) -> Element {
 					View()
 						.class(
 							"relative w-full flex-col gap-5 rounded-2xl border \
-							 border-[var(--admin-line)] bg-[var(--admin-surface)] p-6 md:p-8",
+							 border-[var(--admin-line-strong)] bg-[var(--admin-surface)] p-6 md:p-8",
 						)
 						.child(card),
 				),
@@ -153,7 +153,7 @@ fn how_admins_are_chosen(sign_in: &SignIn, start: Option<Start>) -> Element {
 	.aria_expanded(open)
 	.aria_label("How admins are chosen")
 	.class(
-		"self-start flex-row items-center text-sm font-semibold text-[var(--admin-ink-2)] \
+		"self-start flex-row items-center text-[15px] font-semibold text-[var(--admin-ink-2)] \
 		 cursor-pointer hover:text-[var(--admin-ink)]",
 	)
 	.test_id("how-toggle");
@@ -203,7 +203,7 @@ fn problem(start: Option<Start>) -> Option<Element> {
 
 	(!problem.is_empty()).then(|| {
 		Status(problem)
-			.class("text-sm text-[var(--admin-bad)]")
+			.class("text-[15px] text-[var(--admin-bad)]")
 			.test_id("sign-in-problem")
 	})
 }
@@ -230,7 +230,7 @@ pub(crate) fn page(viewer: &Viewer, sign_in: &SignIn, start: Option<Start>) -> E
 						"Sign-in didn't finish ({code}). Nothing changed; try again, and if it \
 						 keeps happening, check that {site} lists this admin's callback."
 					))
-					.class("text-sm text-[var(--admin-bad)]")
+					.class("text-[15px] text-[var(--admin-bad)]")
 					.test_id("sign-in-error"),
 				);
 			}

@@ -78,7 +78,7 @@ pub fn mark(size: f32) -> Element {
 		.aria_hidden(true)
 		.child(
 			View()
-				.class("absolute rounded-[3px] bg-[var(--cloud-ember)]")
+				.class("absolute rounded-[3px] bg-[var(--cloud-mark-ember)]")
 				.class(format!(
 					"left-0 top-[{}] h-[{}] w-[{}]",
 					px(4.0),
@@ -88,7 +88,7 @@ pub fn mark(size: f32) -> Element {
 		)
 		.child(
 			View()
-				.class("absolute rounded-[3px] bg-[var(--cloud-ember-warm)]")
+				.class("absolute rounded-[3px] bg-[var(--cloud-mark-warm)]")
 				.class(format!(
 					"left-[{}] top-[{}] h-[{}] w-[{}]",
 					px(14.0),
@@ -99,7 +99,7 @@ pub fn mark(size: f32) -> Element {
 		)
 		.child(
 			View()
-				.class("absolute rounded-[3px] bg-[var(--cloud-mint)] -rotate-12")
+				.class("absolute rounded-[3px] bg-[var(--cloud-mark-mint)] -rotate-12")
 				.class(format!(
 					"left-[{}] top-0 h-[{}] w-[{}]",
 					px(15.0),

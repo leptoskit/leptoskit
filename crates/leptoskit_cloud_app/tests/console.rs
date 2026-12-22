@@ -820,10 +820,12 @@ async fn devices_show_the_place_the_edge_says_they_signed_in_from() {
 async fn the_faces_and_the_mark_are_served_and_kept() {
 	let _one = one_server().await;
 	let app = Console::start(false).await;
-	let font = app.get("/_leptoskit/fonts/skribble-mono.woff2", None).await;
+	let font = app
+		.get("/_leptoskit/fonts/skribble-mono-playful.woff2", None)
+		.await;
 	font.expect(200);
 	assert_eq!(font.content_type.as_deref(), Some("font/woff2"));
-	app.get("/_leptoskit/fonts/skribble-sketch.woff2", None)
+	app.get("/_leptoskit/fonts/skribble-noto.woff2", None)
 		.await
 		.expect(200);
 
@@ -978,7 +980,9 @@ async fn no_site_can_frame_a_console_page() {
 		.carries_the_page_headers(&device);
 
 	// What isn't a page keeps its own headers.
-	let font = app.get("/_leptoskit/fonts/skribble-mono.woff2", None).await;
+	let font = app
+		.get("/_leptoskit/fonts/skribble-mono-playful.woff2", None)
+		.await;
 	font.expect(200);
 	assert_eq!(
 		font.cache_control.as_deref(),

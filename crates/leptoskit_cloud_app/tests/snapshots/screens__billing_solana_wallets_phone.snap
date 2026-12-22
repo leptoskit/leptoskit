@@ -84,9 +84,9 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                       pressable text=None label=Some("Phantom") value=None frame=(35.0,232.8,112.6,44.0) visible=true enabled=true
                         text text=Some("✓") label=None value=None frame=(53.0,246.2,8.6,17.1) visible=true enabled=true
                         text text=Some("Phantom") label=None value=None frame=(69.6,246.2,60.0,17.1) visible=true enabled=true
-                    view text=None label=None value=None frame=(157.6,230.8,106.6,48.0) visible=true enabled=true
-                      pressable text=None label=Some("Solflare") value=None frame=(159.6,232.8,102.6,44.0) visible=true enabled=true
-                        text text=Some("Solflare") label=None value=None frame=(176.6,246.2,68.6,17.1) visible=true enabled=true
+                    view text=None label=None value=None frame=(157.6,230.8,107.6,48.0) visible=true enabled=true
+                      pressable text=None label=Some("Solflare") value=None frame=(159.6,232.8,103.6,44.0) visible=true enabled=true
+                        text text=Some("Solflare") label=None value=None frame=(177.1,246.2,68.6,17.1) visible=true enabled=true
                   view text=None label=None value=None frame=(33.0,286.8,334.0,48.0) visible=true enabled=true
                     view text=None label=None value=None frame=(33.0,286.8,254.3,58.3) visible=true enabled=true
                       view text=None label=None value=None frame=(35.0,288.8,173.1,54.3) visible=true enabled=true

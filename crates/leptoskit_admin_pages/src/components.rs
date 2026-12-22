@@ -53,7 +53,7 @@ impl Tone {
 /// A state word with its icon: `✓ Healthy`.
 pub fn status_word(tone: Tone, word: impl Into<String>) -> Element {
 	Text(format!("{} {}", tone.icon(), word.into()))
-		.class("text-sm font-semibold")
+		.class("text-[15px] font-semibold")
 		.class(tone.text())
 }
 
@@ -134,9 +134,11 @@ impl Card {
 	/// The finished card.
 	#[must_use]
 	pub fn build(self) -> Element {
-		let mut header = View()
-			.class(style::CARD_HEADER)
-			.child(Heading(3, self.title).class(style::CARD_TITLE));
+		let mut header = View().class(style::CARD_HEADER).child(
+			Heading(3, self.title)
+				.class(style::CARD_TITLE)
+				.class("max-w-full"),
+		);
 
 		if let Some(aside) = self.aside {
 			header = header.child(Text(aside).class(style::LABEL));
@@ -285,9 +287,9 @@ pub fn station_tab(drawer: &str, station: &str, source: &str) -> Element {
 /// What a button looks like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
-	/// Ink fill on an ember-warm offset block.
+	/// Sun in an ink frame, on an offset block of ink.
 	Primary,
-	/// Surface with a strong border.
+	/// Surface in the action pen.
 	Secondary,
 	/// Text only.
 	Quiet,
@@ -326,7 +328,7 @@ pub fn link(label: impl Into<String>, href: impl Into<String>) -> Element {
 	Pressable(label.clone())
 		.href(href)
 		.class("cursor-pointer")
-		.child(Text(label).class("text-sm font-semibold text-[var(--admin-mint-text)]"))
+		.child(Text(label).class("text-[15px] font-semibold text-[var(--admin-mint-text)]"))
 }
 
 /// Puts a control on the brand's hard offset block, the elevation that
@@ -372,12 +374,12 @@ impl Default for Notes {
 	}
 }
 
-/// A margin note in the sketch face, with "Got it".
+/// A margin note in the drawn face, with "Got it".
 pub fn margin_note(id: &str, text: impl Into<String>) -> Element {
 	let notes = Notes::current();
 	let mut dismiss = Button("Got it")
 		.class(
-			"text-xs font-semibold text-[var(--admin-mint-text)] cursor-pointer hover:opacity-70",
+			"text-[13px] font-semibold text-[var(--admin-mint-text)] cursor-pointer hover:opacity-70",
 		)
 		.test_id(format!("note-dismiss:{id}"));
 
@@ -398,16 +400,17 @@ pub fn margin_note(id: &str, text: impl Into<String>) -> Element {
 		.child(dismiss)
 }
 
-/// The environment pill: the one place ember fills outside data.
+/// The environment pill: the one place coral fills outside data.
 pub fn env_pill(environment: crate::Environment) -> Element {
 	let (label, class) = match environment {
 		crate::Environment::Production => (
 			"production",
-			"bg-[var(--admin-ember)] text-white border border-[var(--admin-ember)]",
+			"bg-[var(--admin-ember-fill)] text-[var(--admin-on-ember)] border \
+			 border-[var(--admin-ember-fill)]",
 		),
 		crate::Environment::Staging => (
 			"staging",
-			"border border-[var(--admin-ember)] text-[var(--admin-ember)]",
+			"border border-[var(--admin-ember-text)] text-[var(--admin-ember-text)]",
 		),
 		crate::Environment::Development => (
 			"development",
@@ -417,7 +420,7 @@ pub fn env_pill(environment: crate::Environment) -> Element {
 	};
 
 	Text(label)
-		.class("rounded-full px-2.5 py-0.5 text-xs font-semibold")
+		.class("rounded-full px-2.5 py-0.5 text-[13px] font-semibold max-sm:px-1.5")
 		.class(class)
 		.test_id("env-pill")
 }
@@ -428,8 +431,8 @@ pub fn env_pill(environment: crate::Environment) -> Element {
 pub fn simulated_word() -> Element {
 	Text("Simulated")
 		.class(
-			"rounded-full border border-[var(--admin-ink-3)] px-2.5 py-0.5 text-xs font-semibold \
-			 text-[var(--admin-ink-2)] max-sm:px-1.5 max-sm:text-[11px]",
+			"rounded-full border border-[var(--admin-ink-3)] px-2.5 py-0.5 text-[13px] font-semibold \
+			 text-[var(--admin-ink-2)] max-sm:px-1.5",
 		)
 		.aria_description(
 			"Plans and applies run against a stand-in cloud; no provider is contacted.",
@@ -449,9 +452,9 @@ pub fn meter(label: &str, used: f64, total: f64, used_text: &str) -> Element {
 	let over = fraction >= 0.8;
 	let value = if over {
 		Text(format!("! {used_text}"))
-			.class("text-sm font-semibold tabular-nums text-[var(--admin-warn)]")
+			.class("text-[15px] font-semibold tabular-nums text-[var(--admin-warn)]")
 	} else {
-		Text(used_text.to_owned()).class("text-sm tabular-nums text-[var(--admin-ink)]")
+		Text(used_text.to_owned()).class("text-[15px] tabular-nums text-[var(--admin-ink)]")
 	};
 
 	View()
@@ -544,14 +547,15 @@ impl Line {
 	}
 }
 
-/// The syntax colours on the ink underside, from the prototype.
-const KEY: Color = Color::rgba(0x9e, 0xc1, 0xff, 0xff);
-const STRING: Color = Color::rgba(0xf6, 0xd5, 0x8a, 0xff);
-const NUMBER: Color = Color::rgba(0xff, 0x9e, 0x7a, 0xff);
-const COMMENT: Color = Color::rgba(0x8a, 0x80, 0x96, 0xff);
-const PLAIN: Color = Color::rgba(0xf4, 0xef, 0xe8, 0xff);
-const ADDED: Color = Color::rgba(0x5f, 0xd0, 0x8a, 0xff);
-const REMOVED: Color = Color::rgba(0xff, 0x8a, 0x9e, 0xff);
+/// The syntax colours on the ink underside: the night palette's pen, sun,
+/// coral, quiet, ink, good and bad.
+const KEY: Color = Color::rgba(0xa9, 0xb4, 0xff, 0xff);
+const STRING: Color = Color::rgba(0xfa, 0xdb, 0x2c, 0xff);
+const NUMBER: Color = Color::rgba(0xff, 0x8c, 0x70, 0xff);
+const COMMENT: Color = Color::rgba(0xbc, 0xb1, 0xd3, 0xff);
+const PLAIN: Color = Color::rgba(0xff, 0xff, 0xff, 0xff);
+const ADDED: Color = Color::rgba(0x4a, 0xd4, 0x96, 0xff);
+const REMOVED: Color = Color::rgba(0xf7, 0x85, 0x7d, 0xff);
 
 /// Colours one line of TOML, JSON, or a shell command: section headers and
 /// keys, strings, numbers, and comments.
@@ -649,15 +653,15 @@ pub fn code_block(lines: &[Line], copy_as: &str) -> Element {
 		// The language, when it is one; plain text needs no label.
 		.child(
 			Text(if copy_as == "text" { "" } else { copy_as })
-				.class("font-[var(--admin-font-mono)] text-[11px] text-[#9d93a8]")
+				.class("font-[var(--admin-font-mono)] text-[12px] text-[var(--admin-on-underside-3)]")
 				.aria_hidden(true),
 		)
 		.child(copy_button(
 			Button(copied_label(&text))
 				.aria_label(format!("Copy as {copy_as}"))
 				.class(
-					"rounded-md border border-[#4a3f58] bg-[#1d1726] px-2 py-0.5 text-[11px] \
-					 font-semibold text-[#c9c0d0] cursor-pointer hover:text-white",
+					"rounded-md border-[1.5px] border-[var(--admin-on-underside-3)] \
+					 bg-[var(--admin-underside-line)] px-2 py-0.5 text-[13px] text-[var(--admin-on-underside-2)] cursor-pointer hover:text-[var(--admin-on-underside)]",
 				)
 				.test_id("copy"),
 			text,
@@ -671,10 +675,10 @@ pub fn code_block(lines: &[Line], copy_as: &str) -> Element {
 
 	for (index, line) in lines.iter().enumerate() {
 		let wash = match line.mark {
-			Mark::Added => "bg-[#5fd08a]/15",
-			Mark::Removed => "bg-[#ff8a9e]/15",
+			Mark::Added => "bg-[var(--admin-underside-good)]/15",
+			Mark::Removed => "bg-[var(--admin-underside-bad)]/15",
 
-			Mark::Plain if line.changed => "bg-[#5ef2c2]/15",
+			Mark::Plain if line.changed => "bg-[var(--admin-mint)]/15",
 			Mark::Plain => "",
 		};
 
@@ -689,7 +693,7 @@ pub fn code_block(lines: &[Line], copy_as: &str) -> Element {
 				Text((index + 1).to_string())
 					.class(
 						"w-5 shrink-0 text-end font-[var(--admin-font-mono)] text-[12px] \
-						 leading-relaxed text-[#6e6578] tabular-nums",
+						 leading-relaxed text-[var(--admin-on-underside-3)] tabular-nums",
 					)
 					.aria_hidden(true),
 			)
@@ -697,8 +701,8 @@ pub fn code_block(lines: &[Line], copy_as: &str) -> Element {
 				Text("")
 					.spans(highlight(&line.text, line.mark))
 					.class(
-						"min-w-0 flex-1 font-[var(--admin-font-mono)] text-[12.5px] \
-						 leading-relaxed text-[#f4efe8]",
+						"min-w-0 flex-1 font-[var(--admin-font-mono)] text-[13px] \
+						 leading-relaxed text-[var(--admin-on-underside)]",
 					)
 					.test_id("code-text"),
 			);
@@ -748,7 +752,7 @@ pub fn paper_code(text: &str, copy_as: &str) -> Element {
 			View().class("flex-row px-3").test_id("code-line").child(
 				Text(line.to_owned())
 					.class(
-						"min-w-0 flex-1 font-[var(--admin-font-mono)] text-[12.5px] \
+						"min-w-0 flex-1 font-[var(--admin-font-mono)] text-[13px] \
 						 leading-relaxed text-[var(--admin-ink)]",
 					)
 					.test_id("code-text"),
@@ -760,9 +764,10 @@ pub fn paper_code(text: &str, copy_as: &str) -> Element {
 		Button(copied_label(text))
 			.aria_label(format!("Copy as {copy_as}"))
 			.class(
-				"absolute right-1.5 top-1.5 rounded-md border border-[var(--admin-line-strong)] \
-				 bg-[var(--admin-surface)] px-2 py-0.5 text-[11px] font-semibold \
-				 text-[var(--admin-ink-2)] cursor-pointer hover:text-[var(--admin-ink)]",
+				"absolute right-1.5 top-1.5 rounded-md border-[1.5px] \
+				 border-[var(--admin-control-line)] bg-[var(--admin-surface)] px-2 py-0.5 \
+				 text-[13px] text-[var(--admin-ink-2)] cursor-pointer \
+				 hover:text-[var(--admin-ink)]",
 			)
 			.test_id("copy"),
 		text.to_owned(),
@@ -787,13 +792,14 @@ fn copy_button(button: Element, text: String) -> Element {
 }
 
 /// A sentence whose `backticked` commands are set apart, the way the
-/// confirm sheet shows them.
+/// confirm sheet shows them. A run of text can't name a face, so a command
+/// is bold, which `shell::stylesheet` sets in the mono face.
 pub fn prose(text: &str) -> Element {
 	Text("").spans(text.split('`').enumerate().map(|(index, part)| {
 		if index.is_multiple_of(2) {
 			TextSpan::new(part)
 		} else {
-			TextSpan::new(part).weight(leptoskit::native::FontWeight::Semibold)
+			TextSpan::new(part).weight(leptoskit::native::FontWeight::Bold)
 		}
 	}))
 }
@@ -828,14 +834,14 @@ pub fn tabs(items: &[(String, String, Option<String>)], selected: usize) -> Elem
 				"border-transparent"
 			})
 			.child(Text(label.clone()).class(if on {
-				"text-sm font-semibold text-[var(--admin-ink)]"
+				"text-[15px] font-semibold text-[var(--admin-ink)]"
 			} else {
-				"text-sm font-semibold text-[var(--admin-ink-3)]"
+				"text-[15px] font-semibold text-[var(--admin-ink-3)]"
 			}));
 
 		if let Some(badge) = badge {
 			content = content.child(Text(badge.clone()).class(
-				"rounded-full border border-[var(--admin-line-strong)] px-1.5 text-xs \
+				"rounded-full border border-[var(--admin-line-strong)] px-1.5 text-[13px] \
 				 font-semibold tabular-nums text-[var(--admin-ink-2)]",
 			));
 		}
@@ -908,7 +914,7 @@ pub fn header(title: &str, subtitle: &str, actions: Vec<Element>) -> Element {
 /// The `struct` badge on an event a Rust type sends.
 pub fn struct_badge() -> Element {
 	Text("struct").class(
-		"rounded-full border border-[var(--admin-mint)] px-1.5 text-[11px] font-semibold \
+		"rounded-full border border-[var(--admin-mint-text)] px-1.5 text-[13px] \
 		 leading-4 text-[var(--admin-mint-text)]",
 	)
 }

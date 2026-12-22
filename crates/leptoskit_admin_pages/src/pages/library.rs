@@ -23,12 +23,13 @@ fn item(item: &Item, test_id: &str) -> Element {
 					View()
 						.class("min-w-0 flex-1 flex-col gap-0.5")
 						.child(
-							Text(item.title.clone())
-								.class("truncate text-sm font-semibold text-[var(--admin-ink)]"),
+							Text(item.title.clone()).class(
+								"truncate text-[15px] font-semibold text-[var(--admin-ink)]",
+							),
 						)
 						.child(Text(item.detail.clone()).class(style::LABEL)),
 				)
-				.child(Text("→").class("text-sm text-[var(--admin-ink-3)]")),
+				.child(Text("→").class("text-[15px] text-[var(--admin-ink-3)]")),
 		)
 }
 

@@ -2,18 +2,18 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"LeptosKit Cloud"                            #f3ebdf on #241e2b 13.71
-"CONNECT A TERMINAL"                         #b9adbd on #241e2b  7.54
-"Your account is ready."                     #c3bbb5 on #262c33  7.44
-"Does your terminal show this code?"         #f3ebdf on #241e2b 13.71
-"WDJB-MJHT"                                  #f3ebdf on #241e2b 13.71
-"LeptosKit CLI asks to act as ana@example"   #f3ebdf on #241e2b 13.71
-"•"                                          #c3bbb5 on #241e2b  8.56
-"Know who you are."                          #c3bbb5 on #241e2b  8.56
-"•"                                          #c3bbb5 on #241e2b  8.56
-"See your email address."                    #c3bbb5 on #241e2b  8.56
-"•"                                          #c3bbb5 on #241e2b  8.56
-"See your organisations and projects, shi"   #c3bbb5 on #241e2b  8.56
-"Only approve a code you started yourself"   #f3ebdf on #241e2b 13.71
-"Approve this terminal"                      #1d1722 on #f2c14e 10.45
-"Not me, deny"                               #a9b4ff on #241e2b  8.23
+"LeptosKit Cloud"                            #ffffff on #211a41 16.29
+"CONNECT A TERMINAL"                         #bcb1d3 on #211a41  8.04
+"Your account is ready."                     #cacad3 on #152d52  8.44
+"Does your terminal show this code?"         #ffffff on #211a41 16.29
+"WDJB-MJHT"                                  #ffffff on #211a41 16.29
+"LeptosKit CLI asks to act as ana@example"   #ffffff on #211a41 16.29
+"•"                                          #cacad3 on #211a41 10.01
+"Know who you are."                          #cacad3 on #211a41 10.01
+"•"                                          #cacad3 on #211a41 10.01
+"See your email address."                    #cacad3 on #211a41 10.01
+"•"                                          #cacad3 on #211a41 10.01
+"See your organisations and projects, shi"   #cacad3 on #211a41 10.01
+"Only approve a code you started yourself"   #ffffff on #211a41 16.29
+"Approve this terminal"                      #181232 on #fadb2c 13.00
+"Not me, deny"                               #a9b4ff on #211a41  8.27

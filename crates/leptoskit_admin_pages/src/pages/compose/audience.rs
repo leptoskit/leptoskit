@@ -75,24 +75,19 @@ const EXCEPT: &str = "Only “unless”, with nobody added before it, is everyon
                       it names. Like everyone, sending it needs the broadcast role.";
 
 /// The class of a picker's field inside the sentence.
-const PICKER: &str = "w-[150px] rounded-lg border border-[var(--admin-line-strong)] \
-                      bg-[var(--admin-surface)] px-2 py-1 text-sm text-[var(--admin-ink)]";
+const PICKER: &str = "w-[150px] rounded-lg border-[1.5px] border-[var(--admin-control-line)] \
+                      bg-[var(--admin-surface)] px-2 py-1 text-[15px] text-[var(--admin-ink)]";
 
 /// The list a picker opens.
 const LIST: &str = "flex-col min-w-[220px] rounded-lg border border-[var(--admin-line-strong)] \
                     bg-[var(--admin-surface)] p-1";
 
 /// One option in a picker's list.
-const OPTION: &str = "flex-row justify-between gap-3 rounded-md px-2 py-1 text-sm \
+const OPTION: &str = "flex-row justify-between gap-3 rounded-md px-2 py-1 text-[15px] \
                       text-[var(--admin-ink)] cursor-pointer";
 
 /// The option the arrow keys are on.
 const ACTIVE: &str = "bg-[var(--admin-sunken)]";
-
-/// A small button inside the sentence.
-const SMALL: &str = "rounded-md border border-[var(--admin-line-strong)] \
-                     bg-[var(--admin-surface)] px-2 py-0.5 text-xs font-semibold \
-                     text-[var(--admin-ink-2)] cursor-pointer";
 
 /// Where a clause sits in a sentence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -512,14 +507,13 @@ fn kinds(writing: Writing, fields: &AudienceFields) -> Element {
 				.child(
 					View()
 						.class(if Some(index) == selected {
-							"h-4 w-4 shrink-0 rounded-full border-[5px] border-[var(--admin-ink)]"
+							style::RADIO_CHOSEN
 						} else {
-							"h-4 w-4 shrink-0 rounded-full border-2 \
-							 border-[var(--admin-line-strong)]"
+							style::RADIO
 						})
 						.aria_hidden(true),
 				)
-				.child(Text((*option).to_owned()).class("text-sm text-[var(--admin-ink)]")),
+				.child(Text((*option).to_owned()).class("text-[15px] text-[var(--admin-ink)]")),
 		);
 	}
 
@@ -530,7 +524,7 @@ fn kinds(writing: Writing, fields: &AudienceFields) -> Element {
 	View()
 		.class("flex-col gap-1")
 		.test_id("field:audience")
-		.child(Text("Who it goes to").class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+		.child(Text("Who it goes to").class("text-[15px] font-semibold text-[var(--admin-ink-2)]"))
 		.child(
 			Element::from(group)
 				.aria_label("Who it goes to")
@@ -715,12 +709,12 @@ fn topic(writing: Writing, fields: &AudienceFields) -> Element {
 		.child(
 			field
 				.label_element()
-				.class("text-sm font-semibold text-[var(--admin-ink-2)]"),
+				.class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
 		)
 		.child(combobox);
 
 	if let Some(help) = field.help_element() {
-		column = column.child(help.class("text-xs text-[var(--admin-ink-3)]"));
+		column = column.child(help.class("text-[13px] text-[var(--admin-ink-3)]"));
 	}
 
 	column
@@ -805,12 +799,12 @@ fn matching(writing: Writing, fields: &AudienceFields) -> Vec<Element> {
 			.child(
 				field
 					.label_element()
-					.class("text-sm font-semibold text-[var(--admin-ink-2)]"),
+					.class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
 			)
 			.child(field.wire(area));
 
 		if let Some(help) = field.help_element() {
-			column = column.child(help.class("text-xs text-[var(--admin-ink-3)]"));
+			column = column.child(help.class("text-[13px] text-[var(--admin-ink-3)]"));
 		}
 
 		out.push(column);
@@ -835,7 +829,7 @@ fn matching(writing: Writing, fields: &AudienceFields) -> Vec<Element> {
 	if let Some(problem) = problem {
 		out.push(
 			Text(problem.words())
-				.class("text-xs font-semibold")
+				.class("text-[13px] font-semibold")
 				.class(if problem.offset.is_some() {
 					Tone::Bad.text()
 				} else {
@@ -923,7 +917,7 @@ fn sentence(writing: Writing, sentence: &Sentence) -> Element {
 	let mut lines = View()
 		.class("flex-col gap-2")
 		.test_id("sentence")
-		.child(Text(head).class("text-sm font-semibold text-[var(--admin-ink)]"));
+		.child(Text(head).class("text-[15px] font-semibold text-[var(--admin-ink)]"));
 
 	for (index, part) in sentence.parts.iter().enumerate() {
 		let mut line = View()
@@ -938,7 +932,7 @@ fn sentence(writing: Writing, sentence: &Sentence) -> Element {
 						join.other().word(),
 						join.word()
 					))
-					.class(SMALL)
+					.class(style::BUTTON_SMALL)
 					.test_id("join")
 					.on_press(move || {
 						writing.reshape(|sentence| sentence.join = sentence.join.other());
@@ -947,7 +941,7 @@ fn sentence(writing: Writing, sentence: &Sentence) -> Element {
 		}
 
 		let mut group = View().class(if part.len() > 1 {
-			"flex-row flex-wrap items-center gap-2 rounded-lg border border-[var(--admin-line)] \
+			"flex-row flex-wrap items-center gap-2 rounded-lg border border-[var(--admin-line-strong)] \
 			 px-2 py-1"
 		} else {
 			"flex-row flex-wrap items-center gap-2"
@@ -970,7 +964,7 @@ fn sentence(writing: Writing, sentence: &Sentence) -> Element {
 					"Add another clause to this part, joined by “{}”",
 					join.other().word()
 				))
-				.class(SMALL)
+				.class(style::BUTTON_SMALL)
 				.test_id("alternative")
 				.on_press(move || {
 					writing.reshape(|sentence| {
@@ -997,7 +991,7 @@ fn sentence(writing: Writing, sentence: &Sentence) -> Element {
 		let mut line = View()
 			.class("flex-row flex-wrap items-center gap-2")
 			.test_id("unless")
-			.child(Text("unless").class("text-sm font-semibold text-[var(--admin-ink)]"));
+			.child(Text("unless").class("text-[15px] font-semibold text-[var(--admin-ink)]"));
 
 		for (at, clause) in sentence.unless.iter().enumerate() {
 			if at > 0 {
@@ -1028,15 +1022,19 @@ fn adders(writing: Writing, label: &str, unless: bool) -> Element {
 		(Subject::Attribute, "an attribute"),
 		(Subject::Device, "a device detail"),
 	] {
-		row = row.child(Button(format!("+ {words}")).class(SMALL).on_press(move || {
-			writing.reshape(|sentence| {
-				if unless {
-					sentence.unless.push(Clause::new(subject));
-				} else {
-					sentence.parts.push(vec![Clause::new(subject)]);
-				}
-			});
-		}));
+		row = row.child(
+			Button(format!("+ {words}"))
+				.class(style::BUTTON_SMALL)
+				.on_press(move || {
+					writing.reshape(|sentence| {
+						if unless {
+							sentence.unless.push(Clause::new(subject));
+						} else {
+							sentence.parts.push(vec![Clause::new(subject)]);
+						}
+					});
+				}),
+		);
 	}
 
 	row
@@ -1070,7 +1068,7 @@ fn clause_row(writing: Writing, slot: Slot, clause: &Clause) -> Element {
 	row.child(
 		Button("×")
 			.aria_label("Remove this clause")
-			.class("rounded-md px-1.5 text-sm text-[var(--admin-ink-3)] cursor-pointer")
+			.class("rounded-md px-1.5 text-[15px] text-[var(--admin-ink-3)] cursor-pointer")
 			.test_id("remove-clause")
 			.on_press(move || {
 				writing.reshape(|sentence| match slot {
@@ -1184,7 +1182,7 @@ fn predicate(writing: Writing, slot: Slot, clause: &Clause) -> Vec<Element> {
 					.child(
 						Button("×")
 							.aria_label(format!("Remove {value}"))
-							.class("text-xs text-[var(--admin-ink-3)] cursor-pointer")
+							.class("text-[13px] text-[var(--admin-ink-3)] cursor-pointer")
 							.on_press(move || {
 								writing.edit_clause(slot, |clause| {
 									if index < clause.values.len() {
@@ -1307,7 +1305,7 @@ fn well(text: &str, problem: Option<&Problem>, wash: Option<std::ops::Range<usiz
 
 	let mut well = View()
 		.class(
-			"flex-row items-start gap-3 rounded-[10px] border border-[var(--admin-line)] \
+			"flex-row items-start gap-3 rounded-[10px] border border-[var(--admin-line-strong)] \
 			 bg-[var(--admin-sunken)] px-3 py-2.5",
 		)
 		.test_id("condition")
@@ -1315,7 +1313,7 @@ fn well(text: &str, problem: Option<&Problem>, wash: Option<std::ops::Range<usiz
 			Text("")
 				.spans(spans)
 				.class(
-					"min-w-0 flex-1 font-[var(--admin-font-mono)] text-[12.5px] leading-relaxed \
+					"min-w-0 flex-1 font-[var(--admin-font-mono)] text-[13px] leading-relaxed \
 					 text-[var(--admin-ink)]",
 				)
 				.aria_label(format!("Condition: {text}"))
@@ -1336,10 +1334,7 @@ fn copy(text: &str) -> Element {
 
 	let button = Button(if copied { "Copied" } else { "Copy" })
 		.aria_label("Copy the condition")
-		.class(
-			"rounded-md border border-[var(--admin-line-strong)] bg-[var(--admin-surface)] px-2 \
-			 py-0.5 text-[11px] font-semibold text-[var(--admin-ink-2)] cursor-pointer",
-		)
+		.class(style::BUTTON_SMALL)
 		.test_id("copy");
 
 	match workings {
@@ -1381,12 +1376,12 @@ fn people(writing: Writing, draft: &Draft, fields: &AudienceFields) -> Element {
 		.child(
 			field
 				.label_element()
-				.class("text-sm font-semibold text-[var(--admin-ink-2)]"),
+				.class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
 		)
 		.child(field.wire(area));
 
 	if let Some(help) = field.help_element() {
-		column = column.child(help.class("text-xs text-[var(--admin-ink-3)]"));
+		column = column.child(help.class("text-[13px] text-[var(--admin-ink-3)]"));
 	}
 
 	match (checked, field.error_element()) {
@@ -1403,9 +1398,11 @@ fn people(writing: Writing, draft: &Draft, fields: &AudienceFields) -> Element {
 			.class(style::LABEL)
 			.test_id("people-count"),
 		),
-		(Err(_), Some(error)) => {
-			column.child(error.class("text-xs font-semibold").class(Tone::Bad.text()))
-		}
+		(Err(_), Some(error)) => column.child(
+			error
+				.class("text-[13px] font-semibold")
+				.class(Tone::Bad.text()),
+		),
 
 		(Err(_), None) => column,
 	}
@@ -1450,7 +1447,7 @@ fn meter(estimate: &Estimate) -> Element {
 				Status("")
 					.spans(parts)
 					.aria_label(words)
-					.class("text-sm tabular-nums text-[var(--admin-ink)]")
+					.class("text-[15px] tabular-nums text-[var(--admin-ink)]")
 					.test_id("reach"),
 			);
 
