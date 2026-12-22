@@ -399,15 +399,18 @@ class LeptosKitView(
         width: Int,
         height: Int,
     ) {
+        val dark =
+            resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                Configuration.UI_MODE_NIGHT_YES
+
         if (!started) {
             started = true
             checkGuest(NativeApp.guestStart(guest, width / density, height / density))
-        } else {
-            val dark =
-                resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-                    Configuration.UI_MODE_NIGHT_YES
-            checkGuest(NativeApp.guestResize(guest, width / density, height / density, dark))
+            // The guest starts light; tell it at once when the phone is dark.
+            if (!dark) return
         }
+
+        checkGuest(NativeApp.guestResize(guest, width / density, height / density, dark))
     }
 
     private fun checkStatus(status: Int) {
