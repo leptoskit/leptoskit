@@ -20,6 +20,8 @@ use crate::Event;
 use crate::MethodId;
 use crate::PluginId;
 
+pub mod rollout;
+
 #[link(wasm_import_module = "leptoskit_plugins_v1")]
 unsafe extern "C" {
 	fn version() -> i32;

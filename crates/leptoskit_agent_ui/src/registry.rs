@@ -8,16 +8,41 @@ use leptoskit_native::Element;
 use leptoskit_native::reactive::Get;
 
 use crate::Action;
+use crate::Currency;
 use crate::Inner;
 use crate::Theme;
 use crate::Widgets;
 use crate::expr::Scope;
+use crate::state::Declare;
+use crate::state::Locals;
+use crate::state::Scoped;
 use crate::state::Store;
 use crate::state::Variable;
 use crate::value::Value;
 
 /// Renders a component from its evaluated props and its rendered children.
 pub(crate) type Render = dyn Fn(&Props, &mut Context) -> Result<Element, String> + Send + Sync;
+
+/// How the content between a component's tags becomes its children.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Content {
+	/// Rendered once.
+	Once,
+	/// Rendered once for each of its `items`, which the content reads by the
+	/// name in `as`.
+	Each,
+	/// The content of one data child at a time: the one its `bind` variable
+	/// counts to.
+	Pane,
+	/// Rendered only while its `bind` variable is true.
+	Open,
+	/// Rendered only while its `when` holds, so content can read what the
+	/// condition checks for.
+	When,
+	/// Not rendered: the component reads it as text, its formulas worked
+	/// out.
+	Label,
+}
 
 /// A component a document can use by name, such as `<Envelope>`.
 ///
@@ -68,6 +93,10 @@ pub struct Component {
 	pub(crate) inert: bool,
 	/// Whether its content must be inert, as a pressable's must.
 	pub(crate) inert_content: bool,
+	/// How the content between its tags becomes its children.
+	pub(crate) content: Content,
+	/// The variable the document need not declare, and its starting value.
+	pub(crate) declares: Option<Value>,
 	pub(crate) render: Arc<Render>,
 }
 
@@ -100,6 +129,8 @@ impl Component {
 			example: None,
 			inert: false,
 			inert_content: false,
+			content: Content::Once,
+			declares: None,
 			render: Arc::new(render),
 		}
 	}
@@ -126,6 +157,15 @@ impl Component {
 			self.accepts_children = true;
 		}
 		self
+	}
+
+	/// Accepts words between the tags, which the component reads with
+	/// [`Context::text`], such as a button's label. Formulas in them are
+	/// worked out, and the component renders again when one changes.
+	/// `summary` says what the words are for.
+	#[must_use]
+	pub fn label(self, summary: impl Into<String>) -> Self {
+		self.children(summary).content(Content::Label)
 	}
 
 	/// Reads child tags named `name` as data, available through
@@ -167,6 +207,21 @@ impl Component {
 	#[must_use]
 	pub(crate) fn inert_content(mut self) -> Self {
 		self.inert_content = true;
+		self
+	}
+
+	/// Renders the content between the tags some other way than once.
+	#[must_use]
+	pub(crate) const fn content(mut self, content: Content) -> Self {
+		self.content = content;
+		self
+	}
+
+	/// Declares its own `bind` variable, starting at `value`, when the
+	/// document does not.
+	#[must_use]
+	pub(crate) fn declares(mut self, value: impl Into<Value>) -> Self {
+		self.declares = Some(value.into());
 		self
 	}
 
@@ -221,7 +276,7 @@ pub enum PropKind {
 
 #[cfg(feature = "reference")]
 impl PropKind {
-	const fn label(self) -> &'static str {
+	pub(crate) const fn label(self) -> &'static str {
 		match self {
 			Self::Number => "number",
 			Self::Text => "text",
@@ -243,6 +298,14 @@ pub struct Prop {
 	pub(crate) required: bool,
 	#[cfg(feature = "reference")]
 	pub(crate) default: Option<String>,
+	/// The values it takes, when it takes only some.
+	pub(crate) choices: Vec<String>,
+	/// The lowest and highest number it takes.
+	pub(crate) range: Option<(f64, f64)>,
+	/// Whether it takes only whole numbers.
+	pub(crate) whole: bool,
+	/// The longest text it takes, in characters.
+	pub(crate) max_chars: Option<usize>,
 	/// For a variable prop: whether the component renders again when the
 	/// variable changes.
 	pub(crate) follows: bool,
@@ -263,6 +326,10 @@ impl Prop {
 			required: false,
 			#[cfg(feature = "reference")]
 			default: None,
+			choices: Vec::new(),
+			range: None,
+			whole: false,
+			max_chars: None,
 			follows: true,
 		}
 	}
@@ -304,6 +371,114 @@ impl Prop {
 		self
 	}
 
+	/// Takes only these values, which the reference and
+	/// [`AgentUi::grammar`](crate::AgentUi::grammar) list.
+	/// [`AgentUi::inspect`](crate::AgentUi::inspect) reports any other value a
+	/// document writes, and an action refuses it.
+	#[must_use]
+	pub fn one_of<T: Into<String>>(mut self, choices: impl IntoIterator<Item = T>) -> Self {
+		self.choices = choices.into_iter().map(Into::into).collect();
+		self
+	}
+
+	/// Takes only numbers from `min` to `max`.
+	#[must_use]
+	pub const fn range(mut self, min: f64, max: f64) -> Self {
+		self.range = Some((min, max));
+		self
+	}
+
+	/// Takes only whole numbers.
+	#[must_use]
+	pub const fn whole(mut self) -> Self {
+		self.whole = true;
+		self
+	}
+
+	/// Takes text of at most `count` characters.
+	#[must_use]
+	pub const fn max_chars(mut self, count: usize) -> Self {
+		self.max_chars = Some(count);
+		self
+	}
+
+	/// The prop's name.
+	pub fn name(&self) -> &str {
+		&self.name
+	}
+
+	/// Why `value` is not one this prop takes, or `Ok`.
+	///
+	/// `null` counts as left out, which only a required prop refuses.
+	///
+	/// # Errors
+	///
+	/// A message that names the prop and what it takes.
+	pub fn check(&self, value: &Value) -> Result<(), String> {
+		let name = &self.name;
+
+		if matches!(value, Value::Null) {
+			return if self.required {
+				Err(format!("`{name}` is required"))
+			} else {
+				Ok(())
+			};
+		}
+
+		let expected = match self.kind {
+			PropKind::Any => None,
+			PropKind::Number => value.as_number().is_none().then_some("a number"),
+			PropKind::Text | PropKind::Variable => {
+				matches!(value, Value::List(_) | Value::Record(_)).then_some("text")
+			}
+			PropKind::Bool => (!matches!(value, Value::Bool(_))
+				&& !matches!(value, Value::Text(text) if text == "true" || text == "false"))
+			.then_some("true or false"),
+			PropKind::List => (!matches!(value, Value::List(_))).then_some("a list"),
+		};
+
+		if let Some(expected) = expected {
+			return Err(format!("`{name}` must be {expected}, not {}", value.kind()));
+		}
+
+		if self.kind == PropKind::Number
+			&& let Some(number) = value.as_number()
+		{
+			if !number.is_finite() {
+				return Err(format!("`{name}` must be a finite number"));
+			}
+
+			if self.whole && number.fract() != 0.0 {
+				return Err(format!("`{name}` must be a whole number, not {number}"));
+			}
+
+			if let Some((min, max)) = self.range
+				&& !(min..=max).contains(&number)
+			{
+				return Err(format!(
+					"`{name}` must be from {min} to {max}, not {number}"
+				));
+			}
+		}
+
+		let text = crate::expr::display(value);
+
+		if !self.choices.is_empty() && !self.choices.contains(&text) {
+			return Err(format!(
+				"`{name}` is {}, not {text:?}",
+				one_of(&self.choices)
+			));
+		}
+
+		if let Some(limit) = self.max_chars
+			&& text.chars().count() > limit
+		{
+			return Err(format!("`{name}` is limited to {limit} characters"));
+		}
+
+		Ok(())
+	}
+
 	/// For a variable prop: keeps the component from rendering again when
 	/// the variable changes, for one that changes it itself as the user
 	/// types, such as a text field that would lose focus.
@@ -331,6 +506,8 @@ impl Prop {
 
 	#[cfg(feature = "reference")]
 	pub(crate) fn describe(&self) -> String {
+		use std::fmt::Write as _;
+
 		let mut line = format!("`{}` ({})", self.name, self.kind.label());
 
 		if self.required {
@@ -343,10 +520,43 @@ impl Prop {
 			line.push('`');
 		}
 
-		line.push_str(": ");
+		if let Some((min, max)) = self.range {
+			let _ = write!(line, ", from {min} to {max}");
+		}
 
+		if self.whole {
+			line.push_str(", whole");
+		}
+
+		if let Some(limit) = self.max_chars {
+			let _ = write!(line, ", at most {limit} characters");
+		}
+
+		line.push_str(": ");
 		line.push_str(&self.summary);
+
+		// Most summaries say the choices in a sentence of their own.
+		if self
+			.choices
+			.iter()
+			.any(|choice| !self.summary.contains(choice.as_str()))
+		{
+			let _ = write!(line, " It is {}.", one_of(&self.choices));
+		}
+
 		line
+	}
+}
+
+/// `choices` as prose: `` `bar`, `line`, or `pie` ``.
+pub(crate) fn one_of(choices: &[String]) -> String {
+	let quoted: Vec<String> = choices.iter().map(|choice| format!("`{choice}`")).collect();
+
+	match quoted.as_slice() {
+		[] => String::new(),
+		[only] => only.clone(),
+		[first, second] => format!("{first} or {second}"),
+		[rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
 	}
 }
 
@@ -356,6 +566,8 @@ pub struct Props {
 	pub(crate) values: BTreeMap<String, Value>,
 	/// Child tags read as data, in order.
 	pub(crate) data: Vec<(String, Self)>,
+	/// The words between the tags of a component that takes a label.
+	pub(crate) label: Option<String>,
 }
 
 impl Props {
@@ -462,6 +674,8 @@ pub struct Context {
 	/// Elements the component may still create, to keep the document within
 	/// its node limit.
 	pub(crate) nodes_left: usize,
+	/// The items the component sits inside, such as an `<Each>`'s row.
+	pub(crate) locals: Locals,
 }
 
 impl Context {
@@ -471,7 +685,9 @@ impl Context {
 	}
 
 	/// The content between the component's tags as plain text, without
-	/// markup, such as a button's label.
+	/// markup, such as a button's label. Formulas in it are worked out for a
+	/// component that takes its content with [`Component::label`], and are
+	/// left as they are written for any other.
 	pub fn text(&self) -> &str {
 		&self.text
 	}
@@ -486,6 +702,11 @@ impl Context {
 	/// appearance, for a component's own styling.
 	pub fn style(&self, classes: &str) -> String {
 		self.ui.theme.expand(classes)
+	}
+
+	/// The currency the application shows amounts in, when it set one.
+	pub fn currency(&self) -> Option<&Currency> {
+		self.ui.currency.as_ref()
 	}
 
 	/// Which widgets the host draws, for a component that has a fallback.
@@ -530,6 +751,26 @@ impl Context {
 		}
 	}
 
+	/// A variable a component keeps for itself, such as whether its list is
+	/// open. `name` holds a dot, so no document can name it.
+	pub(crate) fn hidden(&self, name: &str) -> Result<Input, String> {
+		debug_assert!(name.contains('.'), "a document could name {name}");
+		let limit = self.ui.limits.max_variables;
+
+		match self
+			.ui
+			.store
+			.declare_missing(name, Value::Bool(false), limit)
+		{
+			Declare::Ok => Ok(Input {
+				name: name.to_owned(),
+				store: self.ui.store.clone(),
+				max_bytes: self.ui.limits.max_value_bytes,
+			}),
+			Declare::Refused(message) => Err(message),
+		}
+	}
+
 	/// A handler that sends `name` and `value` to the application as an
 	/// [`Action`], or `None` when the application takes no actions.
 	pub fn action(
@@ -539,12 +780,19 @@ impl Context {
 		label: &str,
 	) -> Option<impl Fn() + Send + Sync + 'static + use<>> {
 		let handler = self.ui.on_action.clone()?;
+		let ui = Arc::clone(&self.ui);
 		let store = self.ui.store.clone();
 		let limits = self.ui.limits;
 		let name = name.to_owned();
 		let label = label.to_owned();
 
 		Some(move || {
+			// The declared actions are the only ones a press can send, whatever
+			// drew the control.
+			if check_action(&ui, &name, &value).is_err() {
+				return;
+			}
+
 			handler(&Action {
 				name: name.clone(),
 				label: label.clone(),
@@ -559,11 +807,63 @@ impl Context {
 		})
 	}
 
+	/// Why the application would refuse action `name` with `value` as it
+	/// stands, or `Ok`: an action it does not take, or a value outside what
+	/// its [`ActionSpec`](crate::ActionSpec) declares.
+	///
+	/// # Errors
+	///
+	/// A message for the document's author.
+	pub fn check_action(&self, name: &str, value: &Value) -> Result<(), ActionRefusal> {
+		check_action(&self.ui, name, value)
+	}
+
 	/// Evaluates `name` as a variable, for components that show one.
 	pub fn read(&self, name: &str) -> Option<Value> {
 		let mut budget = self.ui.budget();
-		self.ui.store.variable(name, &mut budget).ok().flatten()
+		let scope = Scoped {
+			store: &self.ui.store,
+			locals: &self.locals,
+		};
+		scope.variable(name, &mut budget).ok().flatten()
 	}
+}
+
+/// Why an action a document names cannot be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionRefusal {
+	/// The application declares its actions, and this is not one of them.
+	Unknown(String),
+	/// The value is not what the action takes, as before the user has picked
+	/// something, so the control waits, disabled.
+	Value(String),
+}
+
+impl fmt::Display for ActionRefusal {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let (Self::Unknown(message) | Self::Value(message)) = self;
+		formatter.write_str(message)
+	}
+}
+
+pub(crate) fn check_action(ui: &Inner, name: &str, value: &Value) -> Result<(), ActionRefusal> {
+	if ui.actions.is_empty() {
+		return Ok(());
+	}
+
+	let Some(action) = ui.actions.get(name) else {
+		return Err(ActionRefusal::Unknown(unknown_action(ui, name)));
+	};
+
+	action.check(value).map_err(ActionRefusal::Value)
+}
+
+pub(crate) fn unknown_action(ui: &Inner, name: &str) -> String {
+	let known: Vec<String> = ui.actions.keys().cloned().collect();
+	format!(
+		"there is no action `{name}`; this application takes {}",
+		one_of(&known)
+	)
 }
 
 /// An input variable a component reads and writes, such as the one a

@@ -503,6 +503,37 @@ fn toggles_turn_variables_on_and_off() {
 }
 
 #[test]
+fn a_button_works_out_its_label_and_follows_it() {
+	let ui = AgentUi::new().data("pot", "Food");
+	let mut tester = mount(
+		&ui,
+		"<Var name=\"amount\" value={20} />\n\n<Stack>\n\n<Button action=\"move\" value={amount}>Move \
+		 {money(amount)} to **{pot}**</Button>\n<Button set=\"amount\" to={35}>More</Button>\n\n</Stack>\n\n<Each \
+		 items={[1, 2]} as=\"n\">\n<Button action=\"pick\" value={n}>\nPick {n}\n</Button>\n</Each>\n",
+	);
+	for label in ["Move $20 to Food", "Pick 1", "Pick 2"] {
+		tester
+			.find(&Finder::role(NativeKind::Button, label))
+			.unwrap_or_else(|_| panic!("{label}: {}", tester.describe()));
+	}
+	tester
+		.tap(&Finder::role(NativeKind::Button, "More"))
+		.unwrap();
+	tester
+		.find(&Finder::role(NativeKind::Button, "Move $35 to Food"))
+		.unwrap();
+
+	// A label that cannot be worked out is reported like any formula.
+	for (label, says) in [("{nope}", "nope"), ("{1 +}", "label")] {
+		let found = diagnostics(&ui, &format!("<Button action=\"a\">Go {label}</Button>\n"));
+		assert!(
+			found.iter().any(|message| message.contains(says)),
+			"{label}: {found:?}"
+		);
+	}
+}
+
+#[test]
 fn a_component_can_read_and_change_variables() {
 	let seen = Arc::new(Mutex::new(Vec::<String>::new()));
 	let ui = AgentUi::new().data("income", 4200).component(

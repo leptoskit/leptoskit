@@ -15,14 +15,7 @@
 //! ```
 //! # #[cfg(target_arch = "wasm32")]
 //! # mod example {
-//! use leptos::prelude::Get;
-//! use leptos::prelude::RwSignal;
-//! use leptos::prelude::Update;
-//! use leptoskit::prelude::Button;
-//! use leptoskit::prelude::Element;
-//! use leptoskit::prelude::Text;
-//! use leptoskit::prelude::View;
-//! use leptoskit::prelude::component;
+//! use leptoskit::prelude::*;
 //! use leptoskit_testing_library::Finder;
 //! use leptoskit_testing_library::Queries;
 //! use leptoskit_testing_library::Role;

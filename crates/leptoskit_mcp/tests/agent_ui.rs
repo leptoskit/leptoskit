@@ -182,3 +182,63 @@ fn json_round_trips_through_document_values() {
 		json!({ "list": [1.5, "a", true, null], "nested": { "x": -2.0 } })
 	);
 }
+
+#[test]
+fn the_widget_can_drive_every_input() {
+	let views = views();
+	let source = r#"<Var name="from" value={null} />
+<Var name="picked" value={["food"]} />
+<Var name="changes" value={{}} />
+<Var name="day" value="2027-03-09" />
+
+<Select bind="from" options={[1, 2]} labels={["Rent", "Food"]} label="From" />
+
+<Checklist bind="picked" options={["rent", "food"]} />
+
+<EditList items={budgets} value="planned" bind="changes" min={0} />
+
+<DateField bind="day" label="Day" />
+
+<Details title="More">
+
+Hidden words
+
+</Details>
+"#;
+	let data = json!({ "budgets": [{ "id": "b1", "name": "Rent", "planned": 800 }] });
+	let data = data.as_object().unwrap();
+	let drawn = views.render(source, data, &Map::new());
+	assert_eq!(drawn.diagnostics, Vec::<String>::new());
+
+	for expected in [
+		"<select",
+		"data-agent-kind=\"json\"",
+		"data-agent-kind=\"date\"",
+		"data-agent-key=\"b1\"",
+		"data-agent-starts=\"800\"",
+		"data-agent-min=\"0\"",
+	] {
+		assert!(drawn.html.contains(expected), "{expected}: {}", drawn.html);
+	}
+	assert!(!drawn.html.contains("Hidden words"));
+
+	// What the script sends back after the user changes each one.
+	let opened = drawn
+		.inputs
+		.keys()
+		.find(|name| name.starts_with("details_"))
+		.expect("the disclosure keeps its own variable")
+		.clone();
+	let mut inputs = json!({
+		"from": 2,
+		"picked": ["food", "rent"],
+		"changes": { "b1": 900 },
+		"day": null,
+	});
+	inputs[&opened] = json!(true);
+	let drawn = views.render(source, data, inputs.as_object().unwrap());
+	assert_eq!(drawn.inputs["from"], json!(2.0));
+	assert_eq!(drawn.inputs["changes"], json!({ "b1": 900.0 }));
+	assert!(drawn.html.contains("value=\"900\""), "{}", drawn.html);
+	assert!(drawn.html.contains("Hidden words"));
+}

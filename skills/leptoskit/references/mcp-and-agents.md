@@ -199,3 +199,7 @@ When your app lets an LLM compose live interfaces at runtime, stream Markdown th
 - Parses Markdown with typed component fences (cards, metrics, tables, charts, math formulas, interactive form controls, and named action buttons) into standard leptoskit `Element` trees that render natively on every platform and on the web.
 - Styles every generated element with your app's semantic theme colour roles (`primary`, `surface`, `muted`, `danger`, etc.) so agent-generated UI always matches light/dark mode and brand tokens.
 - Action buttons emit structured, allowlisted action payloads back to your Rust handler—an agent can never execute arbitrary code or trigger unapproved navigation.
+- Declare what buttons may send with `AgentUi::action(ActionSpec::new(name, summary).field(Prop::…))`: the reference teaches the agent each action, undeclared ones are refused, a button waits disabled until its value fits, and `ActionSpec::check` checks the value again on the server.
+- Before showing a document someone saved or shared, read it with `ui.inspect(source)`: its actions, data, functions, links, every word, and every problem, including in branches that are not showing.
+- Compose for the installed app version: send `ui.capabilities().to_string()` with the request and use `server_ui.narrowed(&capabilities)` for the reference and checks.
+- Let the user edit with `NumberField`, `DateField`, `Select`, `Checklist`, and `EditList` bound to `<Var>`s, then send the result with one `<Button action="…" value={{…}}>`. The document changes nothing by itself.

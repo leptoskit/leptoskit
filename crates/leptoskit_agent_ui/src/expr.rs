@@ -7,9 +7,12 @@
 
 use std::fmt;
 
+use crate::currency::Currency;
 use crate::value::Value;
 use crate::value::format_number;
 use crate::value::group_thousands;
+
+use crate::dates;
 
 /// The longest formula, in bytes.
 const MAX_SOURCE: usize = 2048;
@@ -22,6 +25,7 @@ pub(crate) enum Expr {
 	Literal(Value),
 	Variable(String),
 	List(Vec<Self>),
+	Record(Vec<(String, Self)>),
 	Unary(UnaryOp, Box<Self>),
 	Binary(BinaryOp, Box<Self>, Box<Self>),
 	And(Box<Self>, Box<Self>),
@@ -91,19 +95,60 @@ impl Expr {
 	}
 
 	/// Whether the formula reads no variables, so its value never changes.
+	#[cfg(test)]
 	pub(crate) fn is_constant(&self) -> bool {
+		self.is_fixed(&|_| false)
+	}
+
+	/// Whether every variable the formula reads is one `fixed` knows, such as
+	/// the item an `<Each>` is on, so its value cannot change on its own.
+	pub(crate) fn is_fixed(&self, fixed: &dyn Fn(&str) -> bool) -> bool {
+		let mut all = true;
+		self.visit(&mut |expr| {
+			if let Self::Variable(name) = expr {
+				all &= fixed(name);
+			}
+		});
+		all
+	}
+
+	/// Calls `see` with this formula and every formula inside it.
+	pub(crate) fn visit(&self, see: &mut dyn FnMut(&Self)) {
+		see(self);
+
 		match self {
-			Self::Literal(_) => true,
-			Self::Variable(_) => false,
-			Self::List(items) | Self::Call(_, items) => items.iter().all(Self::is_constant),
-			Self::Unary(_, inner) | Self::Field(inner, _) => inner.is_constant(),
+			Self::Literal(_) | Self::Variable(_) => {}
+			Self::List(items) | Self::Call(_, items) => {
+				for item in items {
+					item.visit(see);
+				}
+			}
+			Self::Record(fields) => {
+				for (_, field) in fields {
+					field.visit(see);
+				}
+			}
+			Self::Unary(_, inner) | Self::Field(inner, _) => inner.visit(see),
 			Self::Binary(_, left, right)
 			| Self::And(left, right)
 			| Self::Or(left, right)
-			| Self::Index(left, right) => left.is_constant() && right.is_constant(),
-			Self::Conditional(condition, then, otherwise) => {
-				condition.is_constant() && then.is_constant() && otherwise.is_constant()
+			| Self::Index(left, right) => {
+				left.visit(see);
+				right.visit(see);
 			}
+			Self::Conditional(condition, then, otherwise) => {
+				condition.visit(see);
+				then.visit(see);
+				otherwise.visit(see);
+			}
+		}
+	}
+
+	/// The value of a formula that is nothing but a literal.
+	pub(crate) const fn as_literal(&self) -> Option<&Value> {
+		match self {
+			Self::Literal(value) => Some(value),
+			_ => None,
 		}
 	}
 
@@ -138,9 +183,9 @@ impl fmt::Display for Token {
 }
 
 /// Symbols, longest first so `<=` wins over `<`.
-const SYMBOLS: [&str; 22] = [
+const SYMBOLS: [&str; 24] = [
 	"==", "!=", "<=", ">=", "&&", "||", "+", "-", "*", "/", "%", "<", ">", "!", "?", ":", "(", ")",
-	"[", "]", ",", ".",
+	"[", "]", "{", "}", ",", ".",
 ];
 
 fn tokenize(source: &str) -> Result<Vec<Token>, FormulaError> {
@@ -383,6 +428,7 @@ impl Parser {
 				Ok(expr)
 			}
 			Some(Token::Symbol("[")) => Ok(Expr::List(self.items("]")?)),
+			Some(Token::Symbol("{")) => self.record(),
 			Some(token) => error(format!("unexpected `{token}`")),
 			None => error("the formula ends too early"),
 		}
@@ -405,6 +451,42 @@ impl Parser {
 		}
 
 		Ok(Expr::Call(name, self.items(")")?))
+	}
+
+	/// A record's fields up to its closing brace: `{from: rent, amount: 20}`.
+	/// A field written alone, `{amount}`, takes the variable of its name.
+	fn record(&mut self) -> Result<Expr, FormulaError> {
+		let mut fields: Vec<(String, Expr)> = Vec::new();
+
+		while !self.eat("}") {
+			let (name, bare) = match self.next() {
+				Some(Token::Name(name)) => (name, true),
+				Some(Token::Text(name)) => (name, false),
+				Some(token) => return error(format!("expected a field name, found `{token}`")),
+				None => return error("expected `}` at the end"),
+			};
+
+			let value = if self.eat(":") {
+				self.expression()?
+			} else if bare {
+				Expr::Variable(name.clone())
+			} else {
+				return error(format!("the field {name:?} needs a value after `:`"));
+			};
+
+			if fields.iter().any(|(field, _)| *field == name) {
+				return error(format!("the field `{name}` is written twice"));
+			}
+
+			fields.push((name, value));
+
+			if !self.eat(",") {
+				self.expect("}")?;
+				break;
+			}
+		}
+
+		Ok(Expr::Record(fields))
 	}
 
 	/// Comma-separated expressions up to `close`, which may follow a trailing
@@ -442,6 +524,8 @@ pub(crate) struct Budget {
 	max_bytes: usize,
 	/// How many derived variables are being evaluated inside one another.
 	pub(crate) depth: u32,
+	/// How `money()` writes an amount.
+	currency: Option<Currency>,
 }
 
 impl Budget {
@@ -451,7 +535,14 @@ impl Budget {
 			max_list,
 			max_bytes,
 			depth: 0,
+			currency: None,
 		}
+	}
+
+	/// Writes `money()` amounts in the application's currency.
+	pub(crate) fn in_currency(mut self, currency: Option<&Currency>) -> Self {
+		self.currency = currency.cloned();
+		self
 	}
 
 	fn spend(&mut self, amount: usize) -> Result<(), FormulaError> {
@@ -510,6 +601,16 @@ impl Expr {
 					.collect::<Result<Vec<_>, _>>()?;
 				budget.list(values)
 			}
+			Self::Record(fields) => {
+				budget.reserve_bytes(
+					fields.iter().map(|(name, _)| name.len() + 8).sum::<usize>() + 8,
+				)?;
+				let fields = fields
+					.iter()
+					.map(|(name, field)| Ok((name.clone(), field.eval(scope, budget)?)))
+					.collect::<Result<_, _>>()?;
+				Ok(Value::Record(fields))
+			}
 			Self::Unary(op, inner) => unary(*op, &inner.eval(scope, budget)?),
 			Self::Binary(op, left, right) => {
 				let left = left.eval(scope, budget)?;
@@ -544,6 +645,10 @@ impl Expr {
 				Value::Record(mut fields) => Ok(fields.remove(field).unwrap_or_default()),
 
 				Value::List(items) if field == "length" => Ok(Value::Number(items.len() as f64)),
+
+				// Nothing has nothing in it: a list with no rows yet, or a
+				// choice nobody has made.
+				Value::Null => Ok(Value::Null),
 
 				other => error(format!("a {} has no field `{field}`", other.kind())),
 			},
@@ -652,6 +757,16 @@ fn binary(
 		return Ok(Value::Text(joined));
 	}
 
+	let compares = matches!(
+		op,
+		BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual
+	);
+
+	// Nothing is neither below nor above a number, as in `where`.
+	if compares && (matches!(left, Value::Null) || matches!(right, Value::Null)) {
+		return Ok(Value::Bool(false));
+	}
+
 	let symbol = match op {
 		BinaryOp::Add => "`+`",
 		BinaryOp::Subtract => "`-`",
@@ -703,6 +818,7 @@ fn get(container: &Value, index: &Value) -> Result<Value, FormulaError> {
 		(Value::Record(fields), Value::Text(key)) => {
 			Ok(fields.get(key).cloned().unwrap_or_default())
 		}
+		(Value::Null, _) => Ok(Value::Null),
 		(other, _) => error(format!("cannot index into {}", describe(other))),
 	}
 }
@@ -732,7 +848,7 @@ macro_rules! function {
 
 /// Every function a formula can call.
 pub(crate) const FUNCTIONS: &[Function] = &[
-	function!("sum", "sum(list)", "The total of a list of numbers."),
+	function!("sum", "sum(list)", "The total of a list of numbers. Like the next three, it leaves out `null`."),
 	function!("avg", "avg(list)", "The mean of a list of numbers."),
 	function!("min", "min(list) or min(a, b, …)", "The smallest number."),
 	function!("max", "max(list) or max(a, b, …)", "The largest number."),
@@ -824,6 +940,47 @@ pub(crate) const FUNCTIONS: &[Function] = &[
 		"slice(list, start, end)",
 		"The items from `start` up to, not including, `end`.",
 	),
+	function!("take", "take(list, count)", "The first `count` items.",),
+	function!(
+		"where",
+		"where(list of records, \"field\", value) or where(list, \"field\", \"<\", value)",
+		"The records whose field equals `value`, or compares to it with `==`, `!=`, `<`, `<=`, \
+		 `>`, or `>=`.",
+	),
+	function!(
+		"find",
+		"find(list of records, \"field\", value)",
+		"The first record whose field equals `value`, or `null`.",
+	),
+	function!(
+		"sort_by",
+		"sort_by(list of records, \"field\", descending = false)",
+		"The records in order of a field; pass `true` for largest first.",
+	),
+	function!(
+		"totals",
+		"totals(list of records, \"by\", \"amount\")",
+		"Adds up `amount` for each different `by`: a list of records with `name`, `total`, and \
+		 `count`, largest total first.",
+	),
+	function!("keys", "keys(record)", "A record's field names.",),
+	function!(
+		"values",
+		"values(record)",
+		"A record's values, in the order of `keys`.",
+	),
+	function!(
+		"date",
+		"date(\"2027-03-09\", style = \"medium\")",
+		"A date as people write it: `medium` is `9 Mar 2027`, `short` is `9 Mar`, `weekday` is \
+		 `Tue 9 Mar`, `month` is `March 2027`, and `month-short` is `Mar`. A list of dates gives a \
+		 list, for a chart's labels.",
+	),
+	function!(
+		"days_between",
+		"days_between(from, to)",
+		"Whole days from one date to another; negative when `to` is earlier.",
+	),
 ];
 
 struct Arguments {
@@ -874,8 +1031,10 @@ impl Arguments {
 			values => values.iter().collect(),
 		};
 
+		// An amount nobody knows is left out of a total, not counted as zero.
 		items
 			.into_iter()
+			.filter(|item| !matches!(item, Value::Null))
 			.map(|item| number(item, &format!("`{}`", self.name)))
 			.collect()
 	}
@@ -941,7 +1100,33 @@ fn call(name: &str, values: Vec<Value>, budget: &mut Budget) -> Result<Value, Fo
 			let index = if arguments.value(0).truthy() { 1 } else { 2 };
 			Ok(arguments.value(index).clone())
 		}
-		"money" | "percent" | "format" | "text" | "number" => formatting(&arguments),
+		"money" | "percent" | "format" | "text" | "number" => {
+			formatting(&arguments, budget.currency.as_ref())
+		}
+		"date" => {
+			arguments.count(1, 2)?;
+			let style = arguments.value(1);
+
+			match arguments.value(0) {
+				// The labels of a chart, from the dates in its rows.
+				Value::List(days) => {
+					budget.spend(days.len())?;
+					budget.reserve_bytes(days.len().saturating_mul(16))?;
+					days.iter()
+						.map(|day| dates::format(day, style))
+						.collect::<Result<_, _>>()
+						.map(Value::List)
+				}
+				day => dates::format(day, style),
+			}
+		}
+		"days_between" => {
+			arguments.count(2, 2)?;
+			dates::between(arguments.value(0), arguments.value(1))
+		}
+		"take" | "where" | "find" | "sort_by" | "totals" | "keys" | "values" => {
+			records(&arguments, budget)
+		}
 		_ => lists(&arguments, budget),
 	}
 }
@@ -1002,10 +1187,14 @@ fn math(arguments: &Arguments) -> Result<Value, FormulaError> {
 	})
 }
 
-fn formatting(arguments: &Arguments) -> Result<Value, FormulaError> {
+fn formatting(arguments: &Arguments, currency: Option<&Currency>) -> Result<Value, FormulaError> {
 	match arguments.name {
 		"money" => {
 			arguments.count(1, 2)?;
+			if let Some(currency) = currency {
+				return Ok(Value::Text(currency.format(arguments.number(0)?)));
+			}
+
 			let symbol = match arguments.value(1) {
 				Value::Null => "$".to_owned(),
 				other => other.to_string(),
@@ -1209,6 +1398,163 @@ fn more_lists(arguments: &Arguments, budget: &mut Budget) -> Result<Value, Formu
 				.clamp(start, items.len());
 			budget.reserve_bytes((end - start) * 8 + 8)?;
 			budget.list(items[start..end].to_vec())
+		}
+	}
+}
+
+/// Orders two values of a record field: numbers by size, everything else by
+/// its text, and missing values last whichever way the list runs.
+fn order(left: &Value, right: &Value, descending: bool) -> std::cmp::Ordering {
+	use std::cmp::Ordering;
+
+	let sorted = match (left, right) {
+		(Value::Null, Value::Null) => return Ordering::Equal,
+		(Value::Null, _) => return Ordering::Greater,
+		(_, Value::Null) => return Ordering::Less,
+		(Value::Number(a), Value::Number(b)) => a.total_cmp(b),
+		(a, b) => a.to_string().cmp(&b.to_string()),
+	};
+
+	if descending { sorted.reverse() } else { sorted }
+}
+
+/// Whether `value` compares to `wanted` the way `op` says.
+fn compares(value: &Value, op: &str, wanted: &Value) -> Result<bool, FormulaError> {
+	use std::cmp::Ordering;
+
+	match op {
+		"==" => return Ok(equal(value, wanted)),
+		"!=" => return Ok(!equal(value, wanted)),
+		"<" | "<=" | ">" | ">=" => {}
+		other => {
+			return error(format!(
+				"`where` compares with ==, !=, <, <=, >, or >=, not {other:?}"
+			));
+		}
+	}
+
+	if matches!(value, Value::Null) {
+		return Ok(false);
+	}
+
+	let ordering = order(value, wanted, false);
+	Ok(match op {
+		"<" => ordering == Ordering::Less,
+		"<=" => ordering != Ordering::Greater,
+		">" => ordering == Ordering::Greater,
+		_ => ordering != Ordering::Less,
+	})
+}
+
+fn field<'a>(item: &'a Value, name: &str) -> &'a Value {
+	static NULL: Value = Value::Null;
+
+	match item {
+		Value::Record(fields) => fields.get(name).unwrap_or(&NULL),
+		_ => &NULL,
+	}
+}
+
+/// The functions that pick, order, and add up records.
+fn records(arguments: &Arguments, budget: &mut Budget) -> Result<Value, FormulaError> {
+	let keep = |items: Vec<Value>, budget: &mut Budget| {
+		budget.reserve_bytes(items.iter().map(Value::weight).sum::<usize>() + 8)?;
+		budget.list(items)
+	};
+
+	match arguments.name {
+		"take" => {
+			arguments.count(2, 2)?;
+			let count = arguments.number(1)?.max(0.0) as usize;
+			keep(
+				arguments.list(0)?.iter().take(count).cloned().collect(),
+				budget,
+			)
+		}
+		"where" => {
+			arguments.count(3, 4)?;
+			let name = arguments.value(1).to_string();
+			let (op, wanted) = if arguments.values.len() == 4 {
+				(arguments.value(2).to_string(), arguments.value(3))
+			} else {
+				("==".to_owned(), arguments.value(2))
+			};
+			let rows = arguments.list(0)?;
+			budget.spend(rows.len())?;
+			let mut kept = Vec::new();
+			for row in rows {
+				if compares(field(row, &name), &op, wanted)? {
+					kept.push(row.clone());
+				}
+			}
+			keep(kept, budget)
+		}
+		"find" => {
+			arguments.count(3, 3)?;
+			let name = arguments.value(1).to_string();
+			let rows = arguments.list(0)?;
+			budget.spend(rows.len())?;
+			Ok(rows
+				.iter()
+				.find(|row| equal(field(row, &name), arguments.value(2)))
+				.cloned()
+				.unwrap_or_default())
+		}
+		"sort_by" => {
+			arguments.count(2, 3)?;
+			let name = arguments.value(1).to_string();
+			let descending = arguments.value(2).truthy();
+			let mut rows = arguments.list(0)?.to_vec();
+			budget.spend(rows.len() * 4)?;
+			rows.sort_by(|a, b| order(field(a, &name), field(b, &name), descending));
+			keep(rows, budget)
+		}
+		"totals" => {
+			arguments.count(3, 3)?;
+			let by = arguments.value(1).to_string();
+			let amount = arguments.value(2).to_string();
+			let rows = arguments.list(0)?;
+			budget.spend(rows.len())?;
+			let mut groups: std::collections::BTreeMap<String, (f64, usize)> =
+				std::collections::BTreeMap::new();
+			for row in rows {
+				let entry = groups.entry(field(row, &by).to_string()).or_default();
+				entry.0 += field(row, &amount).as_number().unwrap_or(0.0);
+				entry.1 += 1;
+			}
+			let mut groups: Vec<_> = groups.into_iter().collect();
+			groups.sort_by(|a, b| b.1.0.total_cmp(&a.1.0));
+			keep(
+				groups
+					.into_iter()
+					.map(|(name, (total, count))| {
+						Value::Record(
+							[
+								("name".to_owned(), Value::Text(name)),
+								("total".to_owned(), Value::Number(total)),
+								("count".to_owned(), Value::Number(count as f64)),
+							]
+							.into(),
+						)
+					})
+					.collect(),
+				budget,
+			)
+		}
+		name => {
+			arguments.count(1, 1)?;
+			let Value::Record(fields) = arguments.value(0) else {
+				return error(format!(
+					"`{name}` needs a record, not {}",
+					describe(arguments.value(0))
+				));
+			};
+			let items = if name == "keys" {
+				fields.keys().cloned().map(Value::Text).collect()
+			} else {
+				fields.values().cloned().collect()
+			};
+			keep(items, budget)
 		}
 	}
 }
@@ -1564,6 +1910,28 @@ mod tests {
 		assert_eq!(eval("names[0.5]").unwrap(), Value::Null);
 		assert_eq!(error("1[0]"), "cannot index into a number");
 		assert_eq!(eval("budget[\"groceries\"]").unwrap(), Value::Number(600.0));
+	}
+
+	#[test]
+	fn a_field_of_nothing_is_nothing() {
+		assert_eq!(eval("budget.missing.name").unwrap(), Value::Null);
+		assert_eq!(eval("names[9].first").unwrap(), Value::Null);
+		assert_eq!(eval("null[0]").unwrap(), Value::Null);
+		assert_eq!(
+			error("budget.missing.amount + 1"),
+			"`+` needs a number, not nothing"
+		);
+	}
+
+	#[test]
+	fn nothing_is_left_out_of_totals_and_comparisons() {
+		assert_eq!(eval("sum([1, null, 2])").unwrap(), Value::Number(3.0));
+		assert_eq!(eval("avg([1, null, 3])").unwrap(), Value::Number(2.0));
+		assert_eq!(eval("max([null, 4])").unwrap(), Value::Number(4.0));
+		assert_eq!(eval("sum([null])").unwrap(), Value::Number(0.0));
+		assert_eq!(eval("null < 1").unwrap(), Value::Bool(false));
+		assert_eq!(eval("1 >= null").unwrap(), Value::Bool(false));
+		assert_eq!(error("null + 1"), "`+` needs a number, not nothing");
 	}
 
 	#[test]

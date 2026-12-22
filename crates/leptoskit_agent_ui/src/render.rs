@@ -28,26 +28,34 @@ use crate::expr::Scope;
 use crate::expr::display;
 use crate::parse;
 use crate::registry::Component;
+use crate::registry::Content;
 use crate::registry::Context;
 use crate::registry::PropKind;
 use crate::registry::Props;
 use crate::state::Declare;
+use crate::state::Locals;
+use crate::state::Scoped;
 use crate::value::Value;
 
 /// The longest text a formula may show, in characters.
 const MAX_SHOWN_TEXT: usize = 4096;
 
-/// Where diagnostics and the node count go while a document first renders.
+/// The most items an `<Each>` shows when it does not say.
+const DEFAULT_ITEMS: f64 = 50.0;
+/// The most items an `<Each>` can show.
+const MAX_ITEMS: f64 = 200.0;
+
+/// Where diagnostics and the element count go while a document renders.
 ///
 /// Parts of a document that follow variables render again later, inside
-/// their region. Those renders find the sink closed: nobody reads their
-/// diagnostics, and each one counts its own nodes against the limit, which
-/// holds because nothing a variable changes can add more than the document
-/// itself and the chart limit allow.
+/// their region. Those renders find the sink closed, so nobody reads their
+/// diagnostics, and they keep counting against the same document: a list
+/// that grows when the user presses a button cannot grow past it.
 struct Sink {
 	open: AtomicBool,
 	diagnostics: Mutex<Vec<Diagnostic>>,
-	nodes: AtomicUsize,
+	/// Elements the document has right now, across every region.
+	live: AtomicUsize,
 	exhausted: AtomicBool,
 }
 
@@ -56,7 +64,7 @@ impl Sink {
 		Arc::new(Self {
 			open: AtomicBool::new(true),
 			diagnostics: Mutex::new(Vec::new()),
-			nodes: AtomicUsize::new(0),
+			live: AtomicUsize::new(0),
 			exhausted: AtomicBool::new(false),
 		})
 	}
@@ -75,14 +83,55 @@ impl Sink {
 	}
 }
 
+/// The elements one region of a document holds. They leave the document's
+/// count when the region renders again or goes away.
+struct Slot {
+	sink: Arc<Sink>,
+	used: AtomicUsize,
+}
+
+impl Slot {
+	fn new(sink: &Arc<Sink>) -> Arc<Self> {
+		Arc::new(Self {
+			sink: Arc::clone(sink),
+			used: AtomicUsize::new(0),
+		})
+	}
+
+	fn release(&self) {
+		let used = self.used.swap(0, Ordering::Relaxed);
+		self.sink.live.fetch_sub(used, Ordering::Relaxed);
+	}
+}
+
+impl Drop for Slot {
+	fn drop(&mut self) {
+		self.release();
+	}
+}
+
 /// One render of a document, or of one part of it.
 struct Pass {
 	ui: Arc<Inner>,
 	sink: Arc<Sink>,
+	slot: Arc<Slot>,
 	depth: usize,
-	/// Nodes this pass may still create, for a part rendering again after
-	/// the document's first render.
-	local_nodes: usize,
+	/// The items this part sits inside.
+	locals: Locals,
+	/// Which item of each enclosing `<Each>` this part is, so a component's
+	/// own variable is not shared between rows.
+	path: String,
+}
+
+/// What a component holds, ready to render again without the document.
+struct Body {
+	node: Node,
+	component: Component,
+	plan: Plan,
+	content: Vec<Node>,
+	/// The content of each data child, for a component that shows one.
+	panes: Vec<Vec<Node>>,
+	text: String,
 }
 
 /// Renders `source`.
@@ -91,8 +140,10 @@ pub(crate) fn document(ui: &Arc<Inner>, source: &str) -> Rendered {
 	let mut pass = Pass {
 		ui: Arc::clone(ui),
 		sink: Arc::clone(&sink),
+		slot: Slot::new(&sink),
 		depth: 0,
-		local_nodes: ui.limits.max_nodes,
+		locals: Locals::default(),
+		path: String::new(),
 	};
 
 	let (children, partial) = if source.len() > ui.limits.max_source_bytes {
@@ -135,20 +186,74 @@ pub(crate) fn document(ui: &Arc<Inner>, source: &str) -> Rendered {
 	}
 }
 
-fn position(node: Option<&Node>) -> (usize, usize) {
+/// The text of an attribute written in quotes.
+pub(crate) fn literal<'a>(attributes: &'a [AttributeContent], name: &str) -> Option<&'a str> {
+	attributes.iter().find_map(|attribute| match attribute {
+		AttributeContent::Property(property) if property.name == name => match &property.value {
+			Some(AttributeValue::Literal(text)) => Some(text.as_str()),
+			_ => None,
+		},
+		_ => None,
+	})
+}
+
+/// The children a component looks for its data tags among. Tags written with
+/// their content on one line, `<Tab label="A">x</Tab>`, parse as a paragraph
+/// of tags, so those count as if each stood on its own.
+fn data_level<'a>(children: &'a [Node], component: &Component) -> Vec<&'a Node> {
+	if component.data_children.is_empty() {
+		return children.iter().collect();
+	}
+
+	let mut out = Vec::with_capacity(children.len());
+
+	for child in children {
+		match child {
+			Node::Paragraph(paragraph)
+				if paragraph.children.iter().all(|child| {
+					as_tag(child).is_some()
+						|| matches!(child, Node::Text(text) if text.value.trim().is_empty())
+				}) =>
+			{
+				out.extend(&paragraph.children);
+			}
+			_ => out.push(child),
+		}
+	}
+
+	out
+}
+
+/// Whether a component that opens and closes starts open: `open`, or
+/// `open={true}`.
+fn starts_open(attributes: &[AttributeContent]) -> bool {
+	attributes.iter().any(|attribute| {
+		let AttributeContent::Property(property) = attribute else {
+			return false;
+		};
+		property.name == "open"
+			&& match &property.value {
+				None => true,
+				Some(AttributeValue::Literal(text)) => text != "false",
+				Some(AttributeValue::Expression(expression)) => expression.value.trim() == "true",
+			}
+	})
+}
+
+pub(crate) fn position(node: Option<&Node>) -> (usize, usize) {
 	node.and_then(Node::position).map_or((0, 0), |position| {
 		(position.start.line, position.start.column)
 	})
 }
 
 /// A component tag's parts, whichever of flow or text it was written as.
-struct Tag<'a> {
-	name: Option<&'a str>,
-	attributes: &'a [AttributeContent],
-	children: &'a [Node],
+pub(crate) struct Tag<'a> {
+	pub(crate) name: Option<&'a str>,
+	pub(crate) attributes: &'a [AttributeContent],
+	pub(crate) children: &'a [Node],
 }
 
-fn as_tag(node: &Node) -> Option<Tag<'_>> {
+pub(crate) fn as_tag(node: &Node) -> Option<Tag<'_>> {
 	match node {
 		Node::MdxJsxFlowElement(element) => Some(Tag {
 			name: element.name.as_deref(),
@@ -172,12 +277,19 @@ enum Attribute {
 }
 
 impl Attribute {
-	fn is_constant(&self) -> bool {
+	fn is_constant(&self, locals: &Locals) -> bool {
 		match self {
 			Self::Fixed(_) => true,
-			Self::Formula(expr) => expr.is_constant(),
+			Self::Formula(expr) => expr.is_fixed(&|name| locals.contains_key(name)),
 		}
 	}
+}
+
+/// One part of a label: words as written, or a formula.
+#[derive(Clone)]
+enum Piece {
+	Words(String),
+	Formula(Arc<Expr>),
 }
 
 /// A component's attributes and data children, ready to evaluate whenever
@@ -190,19 +302,29 @@ struct Plan {
 	/// renders again when the variable changes.
 	followed: Vec<String>,
 	class: Option<String>,
+	/// The content of a component that reads it as text.
+	label: Option<Vec<Piece>>,
 }
 
 impl Plan {
-	fn is_constant(&self) -> bool {
+	fn is_constant(&self, locals: &Locals) -> bool {
 		self.followed.is_empty()
 			&& self
 				.attributes
 				.iter()
 				.chain(self.data.iter().flat_map(|(_, attributes)| attributes))
-				.all(|(_, attribute)| attribute.is_constant())
+				.all(|(_, attribute)| attribute.is_constant(locals))
+			&& self.label.iter().flatten().all(|piece| match piece {
+				Piece::Words(_) => true,
+				Piece::Formula(expr) => expr.is_fixed(&|name| locals.contains_key(name)),
+			})
 	}
 
-	fn evaluate(&self, ui: &Inner) -> Result<Props, String> {
+	fn evaluate(&self, ui: &Inner, locals: &Locals) -> Result<Props, String> {
+		let scope = Scoped {
+			store: &ui.store,
+			locals,
+		};
 		let evaluate = |attributes: &[(String, Attribute)]| {
 			attributes
 				.iter()
@@ -210,7 +332,7 @@ impl Plan {
 					let value = match attribute {
 						Attribute::Fixed(value) => value.clone(),
 						Attribute::Formula(expr) => expr
-							.eval(&ui.store, &mut ui.budget())
+							.eval(&scope, &mut ui.budget())
 							.map_err(|error| format!("`{name}`: {error}"))?,
 					};
 
@@ -240,13 +362,39 @@ impl Plan {
 					tag.clone(),
 					Props {
 						values: evaluate(attributes)?,
-						data: Vec::new(),
+						..Props::default()
 					},
 				))
 			})
 			.collect::<Result<_, String>>()?;
 
-		Ok(Props { values, data })
+		let label = self
+			.label
+			.as_ref()
+			.map(|pieces| {
+				let mut label = String::new();
+				for piece in pieces {
+					match piece {
+						Piece::Words(words) => label.push_str(words),
+						Piece::Formula(expr) => {
+							let value = expr
+								.eval(&scope, &mut ui.budget())
+								.map_err(|error| format!("label: {error}"))?;
+							label.push_str(&shorten(display(&value)));
+						}
+					}
+				}
+
+				// One line, however the document was laid out.
+				Ok::<_, String>(label.split_whitespace().collect::<Vec<_>>().join(" "))
+			})
+			.transpose()?;
+
+		Ok(Props {
+			values,
+			data,
+			label,
+		})
 	}
 }
 
@@ -288,16 +436,11 @@ impl Pass {
 	}
 
 	fn claim_many(&mut self, node: &Node, count: usize) -> bool {
-		let limit = self.ui.limits.max_nodes;
-
-		if self.sink.open.load(Ordering::Relaxed) {
-			let used = self.sink.nodes.fetch_add(count, Ordering::Relaxed) + count;
-
-			if used <= limit {
-				return true;
-			}
-
-			if !self.sink.exhausted.swap(true, Ordering::Relaxed) {
+		if self.nodes_left() < count {
+			if self.sink.open.load(Ordering::Relaxed)
+				&& !self.sink.exhausted.swap(true, Ordering::Relaxed)
+			{
+				let limit = self.ui.limits.max_nodes;
 				self.note(
 					Some(node),
 					format!("the document is limited to {limit} elements; the rest is left out"),
@@ -307,23 +450,24 @@ impl Pass {
 			return false;
 		}
 
-		match self.local_nodes.checked_sub(count) {
-			Some(left) => {
-				self.local_nodes = left;
-				true
-			}
-			None => false,
-		}
+		self.sink.live.fetch_add(count, Ordering::Relaxed);
+		self.slot.used.fetch_add(count, Ordering::Relaxed);
+		true
 	}
 
+	/// How many more elements the document may have. While part of it renders
+	/// again, what it replaces is still on screen, so both count, against
+	/// twice the limit.
 	fn nodes_left(&self) -> usize {
-		if self.sink.open.load(Ordering::Relaxed) {
-			self.ui
-				.limits
-				.max_nodes
-				.saturating_sub(self.sink.nodes.load(Ordering::Relaxed))
+		let limit = self.ui.limits.max_nodes;
+		let live = self.sink.live.load(Ordering::Relaxed);
+
+		if !self.sink.open.load(Ordering::Relaxed) {
+			(limit * 2).saturating_sub(live)
+		} else if self.sink.exhausted.load(Ordering::Relaxed) {
+			0
 		} else {
-			self.local_nodes
+			limit.saturating_sub(live)
 		}
 	}
 
@@ -337,13 +481,51 @@ impl Pass {
 				match tag.name {
 					Some("Var") => self.declare_one(node, &tag, false),
 					Some("Let") => self.declare_one(node, &tag, true),
-					_ => {}
+					Some(name) => {
+						if let Some(component) = self.ui.components.get(name)
+							&& let Some(bind) = literal(tag.attributes, "bind")
+						{
+							self.declare_own(node, tag.attributes, component, bind);
+						}
+					}
+					None => {}
 				}
 			}
 
 			if let Some(children) = node.children() {
 				self.declare(children);
 			}
+		}
+	}
+
+	/// Declares the variable a component keeps its own state in, such as the
+	/// open tab, unless the document declared it.
+	fn declare_own(
+		&self,
+		node: &Node,
+		attributes: &[AttributeContent],
+		component: &Component,
+		name: &str,
+	) {
+		let Some(initial) = &component.declares else {
+			return;
+		};
+		let initial = if component.content == Content::Open && starts_open(attributes) {
+			&Value::Bool(true)
+		} else {
+			initial
+		};
+
+		if !is_identifier(name) {
+			return;
+		}
+
+		let limit = self.ui.limits.max_variables;
+
+		if let Declare::Refused(message) =
+			self.ui.store.declare_missing(name, initial.clone(), limit)
+		{
+			self.note(Some(node), message);
 		}
 	}
 
@@ -458,6 +640,20 @@ impl Pass {
 			.iter()
 			.all(|node| matches!(node, Node::Text(text) if text.value.trim().is_empty()));
 		let inline = std::mem::take(run);
+
+		// Components written on one line, `<Row><Button/><Button/></Row>`, are
+		// children of their own rather than words of a paragraph.
+		if inline.iter().all(|node| {
+			as_tag(node).is_some()
+				|| matches!(node, Node::Text(text) if text.value.trim().is_empty())
+		}) {
+			elements.extend(
+				inline
+					.iter()
+					.filter_map(|node| as_tag(node).and_then(|tag| self.component(node, &tag))),
+			);
+			return;
+		}
 
 		if !blank
 			&& let Some(first) = inline.first()
@@ -710,7 +906,7 @@ impl Pass {
 			})
 			.collect();
 
-		let first = evaluate_all(&self.ui, &formulas);
+		let first = evaluate_all(&self.ui, &self.locals, &formulas);
 
 		for (result, (source, node)) in first.iter().zip(&sources) {
 			if let Err(error) = result {
@@ -718,9 +914,12 @@ impl Pass {
 			}
 		}
 
-		let constant = formulas
-			.iter()
-			.all(|formula| formula.as_ref().map_or(true, |expr| expr.is_constant()));
+		let locals = Arc::clone(&self.locals);
+		let constant = formulas.iter().all(|formula| {
+			formula.as_ref().map_or(true, |expr| {
+				expr.is_fixed(&|name| locals.contains_key(name))
+			})
+		});
 		let ui = Arc::clone(&self.ui);
 		let nodes: Arc<[Node]> = children.into();
 
@@ -730,7 +929,7 @@ impl Pass {
 
 		let key_ui = Arc::clone(&ui);
 		For(
-			move || vec![evaluate_all(&key_ui, &formulas)],
+			move || vec![evaluate_all(&key_ui, &locals, &formulas)],
 			// One key for every value, so the rebuild updates the text widget
 			// in place rather than replacing it.
 			|_| (),
@@ -789,15 +988,16 @@ impl Pass {
 			Err(error) => return Some(self.failure(Some(node), error)),
 		};
 
-		let content: Vec<Node> = tag
-			.children
+		let children = data_level(tag.children, &component);
+		let is_data = |child: &Tag<'_>| {
+			child
+				.name
+				.is_some_and(|name| component.data_children.iter().any(|data| data == name))
+		};
+		let content: Vec<Node> = children
 			.iter()
-			.filter(|child| {
-				!as_tag(child)
-					.and_then(|child| child.name)
-					.is_some_and(|child| component.data_children.iter().any(|data| data == child))
-			})
-			.cloned()
+			.filter(|child| !as_tag(child).is_some_and(|child| is_data(&child)))
+			.map(|child| (*child).clone())
 			.collect();
 
 		if component.inert_content
@@ -823,69 +1023,122 @@ impl Pass {
 			);
 		}
 
-		let text = content
-			.iter()
-			.map(ToString::to_string)
-			.collect::<Vec<_>>()
-			.join(" ");
+		let panes = if component.content == Content::Pane {
+			children
+				.iter()
+				.filter_map(|child| as_tag(child))
+				.filter(is_data)
+				.map(|child| child.children.to_vec())
+				.collect()
+		} else {
+			Vec::new()
+		};
 
-		if plan.is_constant() {
-			let props = match plan.evaluate(&self.ui) {
-				Ok(props) => props,
-				Err(error) => return Some(self.failure(Some(node), format!("<{name}> {error}"))),
-			};
-			return Some(self.invoke(
-				node,
-				&component,
-				&props,
-				&content,
-				&text,
-				plan.class.as_deref(),
-			));
+		let mut plan = plan;
+		let text = if component.content == Content::Label {
+			let mut pieces = Vec::new();
+			if let Err((node, error)) = label_pieces(&content, &mut pieces) {
+				return Some(self.failure(Some(node), format!("<{name}> label: {error}")));
+			}
+			plan.label = Some(pieces);
+			String::new()
+		} else {
+			content
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>()
+				.join(" ")
+				.trim()
+				.to_owned()
+		};
+
+		let body = Body {
+			node: node.clone(),
+			component,
+			plan,
+			content,
+			panes,
+			text,
+		};
+
+		if body.plan.is_constant(&self.locals) {
+			return Some(match body.plan.evaluate(&self.ui, &self.locals) {
+				Ok(props) => self.invoke(&body, &props),
+				Err(error) => self.failure(Some(node), format!("<{name}> {error}")),
+			});
 		}
 
 		// The props read variables: render in a region keyed by their values,
 		// so the component renders again when, and only when, they change.
-		if let Err(error) = plan.evaluate(&self.ui) {
+		if let Err(error) = body.plan.evaluate(&self.ui, &self.locals) {
 			self.note(Some(node), format!("<{name}> {error}"));
 		}
 
 		let ui = Arc::clone(&self.ui);
 		let sink = Arc::clone(&self.sink);
+		let slot = Slot::new(&self.sink);
 		let depth = self.depth;
-		let node = node.clone();
+		let locals = Arc::clone(&self.locals);
+		let path = self.path.clone();
+		let body = Arc::new(body);
 		let key_ui = Arc::clone(&ui);
-		let key_plan = plan.clone();
+		let key_body = Arc::clone(&body);
+		let key_locals = Arc::clone(&locals);
 		Some(
 			For(
-				move || vec![key_plan.evaluate(&key_ui)],
+				move || vec![key_body.plan.evaluate(&key_ui, &key_locals)],
 				// The rebuild reuses the widgets in place, so a native slider
 				// keeps its drag while its value follows the variable.
 				|_| (),
 				move |props| {
+					slot.release();
 					let mut pass = Pass {
 						ui: Arc::clone(&ui),
 						sink: Arc::clone(&sink),
+						slot: Arc::clone(&slot),
 						depth,
-						local_nodes: ui.limits.max_nodes,
+						locals: Arc::clone(&locals),
+						path: path.clone(),
 					};
 					match props {
-						Ok(props) => pass.invoke(
-							&node,
-							&component,
-							&props,
-							&content,
-							&text,
-							plan.class.as_deref(),
+						Ok(props) => pass.invoke(&body, &props),
+						Err(error) => pass.failure(
+							Some(&body.node),
+							format!("<{}> {error}", body.component.name),
 						),
-						Err(error) => {
-							pass.failure(Some(&node), format!("<{}> {error}", component.name))
-						}
 					}
 				},
 			)
 			.class("min-w-0"),
 		)
+	}
+
+	/// Gives a component that keeps its own state the variable it keeps it
+	/// in: the one `bind` names, or one of its own.
+	fn own_variable(
+		&self,
+		node: &Node,
+		tag: &Tag<'_>,
+		component: &Component,
+		plan: &mut Plan,
+	) -> Result<(), String> {
+		let name = &component.name;
+		let bind = match plan.attributes.iter().find(|(name, _)| name == "bind") {
+			Some((_, Attribute::Fixed(name))) => display(name),
+			Some(_) => return Err(format!("<{name}> `bind` names a variable: bind=\"open\"")),
+			None => {
+				let (line, column) = position(Some(node));
+				let own = format!("{}_{line}_{column}{}", name.to_lowercase(), self.path);
+				plan.attributes.push((
+					"bind".to_owned(),
+					Attribute::Fixed(Value::Text(own.clone())),
+				));
+				plan.followed.push("bind".to_owned());
+				own
+			}
+		};
+		self.declare_own(node, tag.attributes, component, &bind);
+		Ok(())
 	}
 
 	/// Reads a component's attributes against its props.
@@ -982,13 +1235,17 @@ impl Pass {
 			plan.attributes.push((prop.to_owned(), value));
 		}
 
+		if component.declares.is_some() {
+			self.own_variable(node, tag, component, &mut plan)?;
+		}
+
 		if let Some(missing) = component.props.iter().find(|spec| {
 			spec.required && !plan.attributes.iter().any(|(name, _)| *name == spec.name)
 		}) {
 			return Err(format!("<{name}> needs `{}`", missing.name));
 		}
 
-		for child in tag.children {
+		for child in data_level(tag.children, component) {
 			let Some(child_tag) = as_tag(child) else {
 				continue;
 			};
@@ -1075,35 +1332,103 @@ impl Pass {
 		None
 	}
 
-	fn invoke(
-		&mut self,
-		node: &Node,
-		component: &Component,
-		props: &Props,
-		content: &[Node],
-		text: &str,
-		class: Option<&str>,
-	) -> Element {
-		self.depth += 1;
-		let children = if component.accepts_children() {
-			self.blocks(content)
-		} else {
-			Vec::new()
-		};
+	/// The content of `<Each>`: once for every item, reading it by the name in
+	/// `as`.
+	fn repeat(&mut self, body: &Body, props: &Props) -> Result<Vec<Element>, String> {
+		let items = props.list("items")?;
+		let name = props.text_or("as", "item");
+		let index = props.text_or("index", "");
 
+		for name in [Some(&name), (!index.is_empty()).then_some(&index)]
+			.into_iter()
+			.flatten()
+		{
+			if !is_identifier(name) {
+				return Err(format!(
+					"`{name}` cannot name an item: use letters, digits, and underscores"
+				));
+			}
+		}
+
+		let limit = props
+			.number_or("limit", DEFAULT_ITEMS)?
+			.clamp(0.0, MAX_ITEMS) as usize;
+		let outer = Arc::clone(&self.locals);
+		let path = self.path.clone();
+		let mut rows = Vec::new();
+
+		for (position, item) in items.iter().take(limit).enumerate() {
+			if self.nodes_left() == 0 {
+				break;
+			}
+
+			let mut locals = (*outer).clone();
+			locals.insert(name.clone(), item.clone());
+			if !index.is_empty() {
+				locals.insert(index.clone(), Value::Number(position as f64));
+			}
+
+			self.locals = Arc::new(locals);
+			self.path = format!("{path}_{position}");
+			let mut row = self.blocks(&body.content);
+			rows.push(if row.len() == 1 {
+				row.remove(0)
+			} else {
+				View().class("flex-col gap-2 min-w-0").children(row)
+			});
+		}
+
+		self.locals = outer;
+		self.path = path;
+		Ok(rows)
+	}
+
+	fn invoke(&mut self, body: &Body, props: &Props) -> Element {
+		let Body {
+			node, component, ..
+		} = body;
+		self.depth += 1;
+		let children = match component.content {
+			Content::Each => self.repeat(body, props),
+			Content::Pane => {
+				let open = props.get("bind.value").as_number().unwrap_or(0.0).max(0.0) as usize;
+				let last = body.panes.len().saturating_sub(1);
+				Ok(body
+					.panes
+					.get(open.min(last))
+					.map(|pane| self.blocks(pane))
+					.unwrap_or_default())
+			}
+			Content::Open if !props.get("bind.value").truthy() => Ok(Vec::new()),
+			Content::When if !props.get("when").truthy() => Ok(Vec::new()),
+			Content::Label => Ok(Vec::new()),
+			_ if component.accepts_children() => Ok(self.blocks(&body.content)),
+			_ => Ok(Vec::new()),
+		};
 		self.depth -= 1;
+
+		let children = match children {
+			Ok(children) => children,
+			Err(error) => return self.failure(Some(node), format!("<{}> {error}", component.name)),
+		};
 
 		let before = self.nodes_left();
 		let mut cx = Context {
 			ui: Arc::clone(&self.ui),
 			children,
-			text: text.trim().to_owned(),
+			text: props.label.clone().unwrap_or_else(|| body.text.clone()),
 			nodes_left: before,
+			locals: Arc::clone(&self.locals),
 		};
 
 		let element = match (component.render)(props, &mut cx) {
 			Ok(element) => element,
 			Err(error) => return self.failure(Some(node), format!("<{}> {error}", component.name)),
+		};
+
+		let element = match self.ui.finishes.get(&component.name) {
+			Some(finish) => finish(element, props),
+			None => element,
 		};
 
 		let used = before.saturating_sub(cx.nodes_left);
@@ -1115,7 +1440,7 @@ impl Pass {
 		// A class formula, checked once it has a value.
 		let dynamic;
 
-		let class = match (class, props.values.get("class")) {
+		let class = match (body.plan.class.as_deref(), props.values.get("class")) {
 			(Some(classes), _) => Some(classes),
 			(None, Some(value)) => {
 				let classes = display(value);
@@ -1157,7 +1482,7 @@ fn is_inline(node: &Node) -> bool {
 	)
 }
 
-fn is_identifier(name: &str) -> bool {
+pub(crate) fn is_identifier(name: &str) -> bool {
 	let mut characters = name.chars();
 	characters
 		.next()
@@ -1183,12 +1508,54 @@ fn collect_expressions(nodes: &[Node], out: &mut Vec<(String, Node)>) {
 	}
 }
 
-fn evaluate_all(ui: &Inner, formulas: &[Result<Arc<Expr>, String>]) -> Vec<Result<Value, String>> {
+/// The words and formulas of a label, in order. Markup around words is left
+/// out, as a label is one plain line.
+fn label_pieces<'a>(nodes: &'a [Node], out: &mut Vec<Piece>) -> Result<(), (&'a Node, String)> {
+	for node in nodes {
+		match node {
+			Node::Text(text) => out.push(Piece::Words(text.value.clone())),
+			Node::InlineCode(code) => out.push(Piece::Words(code.value.clone())),
+			Node::MdxTextExpression(mdast::MdxTextExpression { value, .. })
+			| Node::MdxFlowExpression(mdast::MdxFlowExpression { value, .. }) => match Expr::parse(value) {
+				Ok(expr) => out.push(Piece::Formula(Arc::new(expr))),
+				Err(error) => return Err((node, format!("`{{{value}}}`: {error}"))),
+			},
+			other => {
+				if let Some(children) = other.children() {
+					label_pieces(children, out)?;
+				}
+				// Blocks and line breaks stand apart from what follows.
+				if !is_inline(other) || matches!(other, Node::Break(_)) {
+					out.push(Piece::Words(" ".to_owned()));
+				}
+			}
+		}
+	}
+	Ok(())
+}
+
+/// `text`, cut to what a formula may show.
+fn shorten(text: String) -> String {
+	if text.chars().count() > MAX_SHOWN_TEXT {
+		return text.chars().take(MAX_SHOWN_TEXT).collect::<String>() + "…";
+	}
+	text
+}
+
+fn evaluate_all(
+	ui: &Inner,
+	locals: &Locals,
+	formulas: &[Result<Arc<Expr>, String>],
+) -> Vec<Result<Value, String>> {
+	let scope = Scoped {
+		store: &ui.store,
+		locals,
+	};
 	formulas
 		.iter()
 		.map(|formula| match formula {
 			Ok(expr) => expr
-				.eval(&ui.store, &mut ui.budget())
+				.eval(&scope, &mut ui.budget())
 				.map_err(|error| error.to_string()),
 			Err(error) => Err(error.clone()),
 		})
@@ -1277,14 +1644,7 @@ fn push_spans(
 			Node::Image(image) => out.push(styled(ui, &format!("[{}]", image.alt), style)),
 			Node::MdxTextExpression(_) => {
 				let shown = match values.next() {
-					Some(Ok(value)) => {
-						let mut text = display(&value);
-						if text.chars().count() > MAX_SHOWN_TEXT {
-							text = text.chars().take(MAX_SHOWN_TEXT).collect::<String>() + "…";
-						}
-
-						styled(ui, &text, style)
-					}
+					Some(Ok(value)) => styled(ui, &shorten(display(&value)), style),
 
 					Some(Err(_)) | None if ui.show_errors => {
 						TextSpan::new("⚠").color(ui.theme.resolve("negative"))
