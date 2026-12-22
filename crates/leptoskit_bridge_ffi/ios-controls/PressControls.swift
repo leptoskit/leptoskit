@@ -78,30 +78,36 @@ extension UIKitControls {
         }
     }
 
-    /// UIKit's own switch is the reference: VoiceOver reads its traits and value as a switch that is on or off.
+    /// VoiceOver reads the toggle trait and a value of 1 or 0 as a switch that is on or off, as it does for
+    /// UIKit's own switch. A simulator that has not started its accessibility runtime gives a `UISwitch` no
+    /// traits or value, so there it is no reference.
     private func switchAccessibility() throws {
         let native = UISwitch()
+
+        func reads(_ press: PressView, isOn: Bool) -> Bool {
+            native.isOn = isOn
+            let matches = native.accessibilityTraits.isEmpty
+                || (press.accessibilityTraits == native.accessibilityTraits
+                    && press.accessibilityValue == native.accessibilityValue)
+
+            return matches && press.accessibilityTraits == [.button, .toggleButton]
+                && press.accessibilityValue == (isOn ? "1" : "0")
+        }
 
         try pressing(
             #"{"accessibility_label":"Collect","aria":{"role":"switch","aria_checked":"true"}}"#
         ) { press, events, update in
-            native.isOn = true
             record(
-                press.isAccessibilityElement && press.accessibilityTraits == native.accessibilityTraits
-                    && press.accessibilityValue == native.accessibilityValue,
-                "a pressable with the switch role reads as UISwitch does when on: "
-                    + "\(press.accessibilityTraits.rawValue) \(press.accessibilityValue ?? "nil"), "
+                press.isAccessibilityElement && reads(press, isOn: true),
+                "a pressable with the switch role reads as a switch that is on: "
+                    + "\(press.accessibilityTraits.rawValue) \(press.accessibilityValue ?? "nil"), UISwitch "
                     + "\(native.accessibilityTraits.rawValue) \(native.accessibilityValue ?? "nil")")
             record(
                 press.accessibilityActivate() && events().map(\.kind) == [0],
                 "activating the switch role presses it")
 
             try update(#"{"accessibility_label":"Collect","aria":{"role":"switch","aria_checked":"false"}}"#)
-            native.isOn = false
-            record(
-                press.accessibilityTraits == native.accessibilityTraits
-                    && press.accessibilityValue == native.accessibilityValue,
-                "a pressable with the switch role reads as UISwitch does when off")
+            record(reads(press, isOn: false), "a pressable with the switch role reads as a switch that is off")
 
             try update(#"{"accessibility_label":"Collect","aria":{"role":"button"}}"#)
             record(
