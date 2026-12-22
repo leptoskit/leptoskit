@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::Generated;
 use crate::PlatformError;
+use crate::config::BuildSandboxProfile;
 use crate::config::Cluster;
 use crate::config::GvisorPlatform;
 use crate::config::PlatformConfig;
@@ -95,6 +96,26 @@ fs.inotify.max_user_instances=8192
 fs.inotify.max_user_watches=524288
 LEPTOSKIT_SYSCTL
 ";
+
+/// Ubuntu 24.04 refuses an unprivileged process a user namespace of its own,
+/// which rootless `BuildKit` runs in:
+/// <https://github.com/moby/buildkit/blob/master/docs/rootless.md>.
+const BUILD_SYSCTL_SNIPPET: &str = "printf 'kernel.apparmor_restrict_unprivileged_userns=0\\n' > \
+                                    /etc/sysctl.d/91-leptoskit-build.conf\n";
+
+/// Whether the cluster's build worker may be scheduled on `machine`, and
+/// builds with rootless `BuildKit`: no other machine is opened up for it.
+fn runs_rootless_builds(config: &PlatformConfig, cluster: &Cluster, machine: &Machine<'_>) -> bool {
+	let Some(workers) = &config.workers else {
+		return false;
+	};
+	let pool = crate::addons::placed_in(cluster, Pool::Build);
+
+	workers.build_image.is_some()
+		&& config.scaling.build_sandbox_profile == BuildSandboxProfile::RootlessBuildkit
+		&& (pool == Pool::Build || workers.allow_build_on_shared_node)
+		&& machine.node.pool() == pool
+}
 
 fn k3s_settings(
 	cluster: &Cluster,
@@ -248,6 +269,10 @@ WantedBy=multi-user.target
 
 	if config.scaling.sysctl_tuning {
 		script.push_str(SCALE_SYSCTL_SNIPPET);
+	}
+
+	if runs_rootless_builds(config, cluster, machine) {
+		script.push_str(BUILD_SYSCTL_SNIPPET);
 	}
 
 	script.push_str(

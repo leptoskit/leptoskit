@@ -33,8 +33,8 @@
 //! **The worker doesn't isolate the build.** The program runs as the
 //! worker's own user, with a cleared environment and nothing else between
 //! it and the machine: it can read the worker's key and reach the network,
-//! a process it leaves outside its process group outlives it, and every
-//! variable the operator passes it reaches every build.
+//! and every variable the operator passes it reaches every build. On Linux
+//! a process it leaves running is ended before the next job starts.
 //! Building other people's code safely needs the program to do the work
 //! inside a sandbox of its own, a virtual machine or a container that is
 //! thrown away afterwards and is handed only the source directory. That
@@ -59,6 +59,7 @@ pub mod builder;
 mod client;
 pub mod cluster;
 mod command;
+mod leftovers;
 mod logs;
 pub mod postgres;
 mod publish;

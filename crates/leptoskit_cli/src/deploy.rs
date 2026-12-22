@@ -122,6 +122,41 @@ const ESBUILD_ARCHIVES: [(&str, &str, &str); 2] = [
 	),
 ];
 
+/// The binaryen release [`BINARYEN_ARCHIVES`] holds the checksums of.
+const BINARYEN_ARCHIVES_VERSION: u32 = 132;
+const _: () = assert!(
+	BINARYEN_ARCHIVES_VERSION == BINARYEN_TESTED_VERSION,
+	"a new binaryen release needs its archives' checksums in BINARYEN_ARCHIVES"
+);
+
+/// The checksums that pin binaryen's archives, by the machine's
+/// architecture, as binaryen publishes them beside each archive.
+const BINARYEN_ARCHIVES: [(&str, &str); 2] = [
+	(
+		"x86_64",
+		"195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572",
+	),
+	(
+		"aarch64",
+		"c58562417836c5d0493d89bdefc434933bdc097db641b483df86bcfa557a107f",
+	),
+];
+
+/// Installs the released CLI: compiling it with `cargo install` instead takes
+/// longer than most apps' own builds. The static build runs on any
+/// distribution. Its checksum is published beside it, so it catches a damaged
+/// download and not a replaced release.
+const CLI_INSTALL: &str = "release=\"leptoskit-$(uname -m)-unknown-linux-musl-v${LEPTOSKIT_VERSION}\" \\
+ && cd /tmp \\
+ && for file in \"$release.tar.gz\" \"$release.sha256\"; do \\
+      curl --fail --silent --show-error --location --retry 5 --retry-all-errors --remote-name \\
+        \"https://github.com/leptoskit/leptoskit/releases/download/v${LEPTOSKIT_VERSION}/$file\" \\
+        || exit 1; \\
+    done \\
+ && sha256sum --check --strict \"$release.sha256\" \\
+ && tar --no-same-owner -xzf \"$release.tar.gz\" -C /usr/local/bin \\
+ && rm \"$release\".*";
+
 /// Everything the files need to know about the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
@@ -1167,6 +1202,29 @@ RUN case \"$(uname -m)\" in \\
 	)
 }
 
+/// The `ARG` and `RUN` block that installs the pinned binaryen archive.
+fn binaryen_install_block() -> String {
+	let mut archives = String::new();
+	for (machine, checksum) in BINARYEN_ARCHIVES {
+		let _ = writeln!(archives, "      {machine}) checksum={checksum} ;; \\");
+	}
+
+	format!(
+		"ARG BINARYEN_VERSION
+RUN case \"$(uname -m)\" in \\
+{archives}      *) echo \"unsupported architecture: $(uname -m)\" >&2; exit 1 ;; \\
+    esac \\
+ && curl --fail --silent --show-error --location --retry 5 --retry-all-errors \\
+      --output /tmp/binaryen.tar.gz \\
+      \"https://github.com/WebAssembly/binaryen/releases/download/version_${{BINARYEN_VERSION}}/binaryen-version_${{BINARYEN_VERSION}}-$(uname -m)-linux.tar.gz\" \\
+ && echo \"${{checksum}}  /tmp/binaryen.tar.gz\" | sha256sum --check --strict \\
+ && tar -xzf /tmp/binaryen.tar.gz -C /opt \\
+ && rm /tmp/binaryen.tar.gz \\
+ && ln -s \"/opt/binaryen-version_${{BINARYEN_VERSION}}/bin/wasm-opt\" /usr/local/bin/wasm-opt
+"
+	)
+}
+
 /// The multi-stage `Dockerfile`: build with `leptoskit build --release`,
 /// run as an unprivileged user on a read-only filesystem.
 #[allow(clippy::too_many_lines)]
@@ -1227,12 +1285,12 @@ ARG LEPTOSKIT_VERSION={version}
 	if web {
 		let _ = writeln!(
 			out,
-			"# binaryen's wasm-opt shrinks the release client.\nARG \
+			"# binaryen's wasm-opt shrinks the release client. Its checksums are below.\nARG \
 			 BINARYEN_VERSION={BINARYEN_TESTED_VERSION}"
 		);
 		let _ = writeln!(
 			out,
-			"# esbuild minifies the release client's JavaScript.\nARG \
+			"# esbuild minifies the release client's JavaScript. Its checksums are below.\nARG \
 			 ESBUILD_VERSION={ESBUILD_VERSION}"
 		);
 	}
@@ -1245,30 +1303,23 @@ ARG LEPTOSKIT_VERSION
 	);
 
 	if web {
-		out.push_str(
-			"ARG BINARYEN_VERSION
-RUN curl --fail --silent --show-error --location --retry 5 --retry-all-errors \\
-      --output /tmp/binaryen.tar.gz \\
-      \"https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-$(uname -m)-linux.tar.gz\" \\
- && tar -xzf /tmp/binaryen.tar.gz -C /opt \\
- && rm /tmp/binaryen.tar.gz \\
- && ln -s \"/opt/binaryen-version_${BINARYEN_VERSION}/bin/wasm-opt\" /usr/local/bin/wasm-opt
-",
-		);
+		out.push_str(&binaryen_install_block());
 		out.push_str(&esbuild_install_block());
 	}
 
 	if project.app_dir.is_empty() {
-		out.push_str(
-			"RUN cargo install leptoskit_cli --version \"${LEPTOSKIT_VERSION}\" --locked
-WORKDIR /src
-",
+		let _ = writeln!(
+			out,
+			"# The released CLI, checked against the checksum published with it.\nRUN \
+			 {CLI_INSTALL}\nWORKDIR /src"
 		);
 	} else {
-		out.push_str(
+		let _ = writeln!(
+			out,
 			"# Optional CLI crate path inside the workspace, for an unreleased SDK.\nARG \
-			 LEPTOSKIT_CLI_PATH=\nRUN if [ -z \"$LEPTOSKIT_CLI_PATH\" ]; then cargo install \
-			 leptoskit_cli --version \"${LEPTOSKIT_VERSION}\" --locked; fi\nWORKDIR /src\n",
+			 LEPTOSKIT_CLI_PATH=\n# Otherwise the released CLI, checked against the checksum \
+			 published with it.\nRUN if [ -n \"$LEPTOSKIT_CLI_PATH\" ]; then exit 0; fi \\\n && \
+			 {CLI_INSTALL}\nWORKDIR /src"
 		);
 	}
 

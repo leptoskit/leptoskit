@@ -200,6 +200,13 @@ mod shipping {
 	}
 
 	#[tokio::test]
+	async fn a_failed_release_puts_the_live_one_back() {
+		if let Some((_postgres, app)) = app().await {
+			shipping::a_failed_release_puts_the_live_one_back(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn the_cluster_reports_what_it_runs() {
 		if let Some((_postgres, app)) = app().await {
 			shipping::the_cluster_reports_what_it_runs(&app).await;

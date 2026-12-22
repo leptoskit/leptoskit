@@ -417,6 +417,92 @@ fn line<'v>(sheet: &'v Value, kind: &str) -> &'v Value {
 		.unwrap_or_else(|| panic!("a `{kind}` line in {sheet}"))
 }
 
+/// A release that fails is still what its cluster was last told to run, so
+/// the live one is applied again: once, before anything that follows it, and
+/// only where there is one to go back to.
+pub async fn a_failed_release_puts_the_live_one_back(app: &App) {
+	let shop = Shop::open(app).await;
+	let failed = json!({
+		"kind": "release", "result": "not_ready", "process": "app", "reason": "it crashed",
+	});
+	let fail = async |environment: &str, bytes: &[u8]| {
+		let digest = shop.upload(bytes).await;
+		let number = shop
+			.deploy(environment, &digest, json!({ "database": "sqlite" }))
+			.await
+			.expect(200)
+			.json()["number"]
+			.as_u64()
+			.expect("a number");
+		let build = shop.build.take().await;
+		shop.build
+			.finish(&build, built(&build, bytes, &[]))
+			.await
+			.expect(200);
+		let release = shop.cluster.take().await;
+		assert_eq!(release["input"]["deployment"]["number"], number);
+		shop.cluster
+			.finish(&release, failed.clone())
+			.await
+			.expect(200);
+		assert_eq!(shop.state(environment, number).await["state"], "failed");
+	};
+
+	// The first deployment of an environment has nothing before it.
+	app.call(
+		"create_environment",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"name": "staging",
+			"kind": "staging",
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	fail("staging", b"never worked").await;
+	assert!(
+		shop.cluster.claim().await.is_none(),
+		"nothing to go back to"
+	);
+
+	shop.ship("production", b"v1", &[]).await;
+	shop.ship("production", b"v2", &[]).await;
+	fail("production", b"v3 crashes").await;
+
+	// What the person does next waits its turn.
+	app.call(
+		"rollback",
+		json!({
+			"organization": shop.org,
+			"project": "notes",
+			"environment": "production",
+			"to": 1,
+		}),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let restore = shop.cluster.take().await;
+	assert_eq!(restore["input"]["kind"], "release");
+	assert_eq!(restore["input"]["deployment"]["number"], 2);
+	assert_eq!(restore["input"]["spec"]["deployment"], 2);
+	assert_eq!(restore["input"]["migration"]["kind"], "none");
+
+	// Its own failure changes nothing, and isn't tried again.
+	shop.cluster
+		.finish(&restore, failed.clone())
+		.await
+		.expect(200);
+	assert_eq!(shop.state("production", 2).await["state"], "live");
+	let rollback = shop.cluster.take().await;
+	assert_eq!(rollback["input"]["deployment"]["number"], 4);
+	shop.cluster.finish(&rollback, applied()).await.expect(200);
+	assert_eq!(shop.state("production", 4).await["state"], "live");
+	assert!(shop.cluster.claim().await.is_none(), "only the one attempt");
+}
+
 /// Upload, deploy, build, migrate, release, and go live: the whole path,
 /// with the deployment's events, sheet, and status as a client sees them,
 /// then a second release superseding the first and a rollback to it.

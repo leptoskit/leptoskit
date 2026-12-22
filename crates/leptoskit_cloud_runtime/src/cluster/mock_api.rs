@@ -50,6 +50,12 @@ pub(super) struct Script {
 	pub(super) autoscalers: bool,
 	pub(super) absent: bool,
 	pub(super) polls: usize,
+	/// How many requests answer 503 once the rollout has been looked at.
+	pub(super) outage: usize,
+	/// How many deletions answer 503.
+	pub(super) failed_deletes: usize,
+	/// How long a rollout may take, when not [`SERVER_DEADLINE`].
+	pub(super) deadline: Option<Duration>,
 	pub(super) custom_pods: Option<Vec<Value>>,
 	pub(super) node_stats: BTreeMap<String, (StatusCode, Value)>,
 	pub(super) live_deployments: Option<Vec<Value>>,
@@ -59,6 +65,7 @@ pub(super) struct Script {
 }
 
 pub(super) async fn server(script: Script) -> TestServer {
+	let deadline = script.deadline.unwrap_or(SERVER_DEADLINE);
 	let script = Arc::new(Mutex::new(script));
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let address = listener.local_addr().unwrap();
@@ -76,7 +83,7 @@ pub(super) async fn server(script: Script) -> TestServer {
 		client,
 		ClusterProfile::platform_defaults(),
 		SecretValues::new(BTreeMap::from([("token".into(), "secret-value".into())])),
-		SERVER_DEADLINE,
+		deadline,
 	)
 	.unwrap();
 	(cluster, script, task)
@@ -100,6 +107,18 @@ async fn handler(
 
 	if let Some(code) = script.code {
 		return scripted_failure(code);
+	}
+
+	if script.polls > 0 && script.outage > 0 {
+		script.outage -= 1;
+
+		return scripted_failure(StatusCode::SERVICE_UNAVAILABLE.as_u16());
+	}
+
+	if method == Method::DELETE && script.failed_deletes > 0 {
+		script.failed_deletes -= 1;
+
+		return scripted_failure(StatusCode::SERVICE_UNAVAILABLE.as_u16());
 	}
 
 	dispatch(&mut script, &method, &uri, &headers, &value)

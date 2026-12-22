@@ -1300,6 +1300,10 @@ fn traefik_replicas_and_hardened_build_sandbox_profile() {
 		bw["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"],
 		"hardened-container"
 	);
+	assert_eq!(
+		bw["spec"]["template"]["spec"]["securityContext"]["appArmorProfile"],
+		Value::Null
+	);
 }
 
 #[test]
@@ -1367,6 +1371,9 @@ fn web_assets_public_url_wires_traefik_cdn_build_worker_and_tofu_r2_domain() {
 		.iter()
 		.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "build-worker")
 		.expect("build-worker");
+	let bw_security = &bw["spec"]["template"]["spec"]["securityContext"];
+	assert_eq!(bw_security["seccompProfile"]["type"], "Unconfined");
+	assert_eq!(bw_security["appArmorProfile"]["type"], "Unconfined");
 	let bw_env = bw["spec"]["template"]["spec"]["containers"][0]["env"]
 		.as_array()
 		.unwrap();
@@ -1481,4 +1488,52 @@ fn multi_shard_postgres_wires_cluster_worker_args_env_ca_and_secret_inventory() 
 			"missing CA mount for {name}"
 		);
 	}
+}
+
+#[test]
+fn a_build_reaches_the_internet_and_the_registry_but_no_other_part_of_the_platform() {
+	let config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+	let policy = docs
+		.iter()
+		.find(|d| d["kind"] == "NetworkPolicy" && d["metadata"]["name"] == "build-worker-egress")
+		.expect("the build worker's policy");
+	let worker = docs
+		.iter()
+		.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "build-worker")
+		.unwrap();
+	assert_eq!(policy["metadata"]["namespace"], "kube-system");
+	assert_eq!(policy["spec"]["policyTypes"], serde_json::json!(["Egress"]));
+	assert_eq!(
+		policy["spec"]["podSelector"]["matchLabels"],
+		worker["spec"]["template"]["metadata"]["labels"]
+	);
+
+	let to: Vec<&Value> = policy["spec"]["egress"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|rule| &rule["to"][0])
+		.collect();
+	let internet = to
+		.iter()
+		.find(|to| to["ipBlock"]["cidr"] == "0.0.0.0/0")
+		.unwrap();
+	let blocked = internet["ipBlock"]["except"].as_array().unwrap();
+	for private in ["10.0.0.0/8", "169.254.0.0/16", "192.168.0.0/16"] {
+		assert!(blocked.contains(&Value::from(private)), "{private}");
+	}
+	let namespaces: Vec<&Value> = to
+		.iter()
+		.map(|to| &to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"])
+		.filter(|name| !name.is_null())
+		.collect();
+	assert_eq!(
+		namespaces,
+		["kube-system", "leptoskit-cloud-control", "registry"]
+	);
 }

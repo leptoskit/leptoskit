@@ -2199,6 +2199,10 @@ fn pod_security(process: &Process) -> core::PodSecurityContext {
 	}
 }
 
+/// How long a process may take to answer its liveness path after it starts,
+/// in seconds, before its container is restarted.
+const STARTUP_SECONDS: i32 = 300;
+
 fn container(process: &Process, cluster: &ClusterProfile) -> core::Container {
 	core::Container {
 		name: process.name.clone(),
@@ -2213,15 +2217,18 @@ fn container(process: &Process, cluster: &ClusterProfile) -> core::Container {
 		}]),
 		env: (!process.env.is_empty()).then(|| container_env(process)),
 		env_from: container_env_from(process),
-		// A single writer may need to restore or back up its volume before
-		// opening the listener. Allow five minutes within the worker's
-		// ten-minute rollout budget, then use the normal liveness probe.
-		startup_probe: (!process.volumes.is_empty()).then(|| core::Probe {
-			failure_threshold: Some(30),
-			..http_probe(&process.probes.live, process.port, 5, 10)
+		// A server migrates its database, or restores its volume, before it
+		// opens its listener. The startup probe holds the other two back
+		// until it answers, so a long migration isn't killed by the liveness
+		// probe halfway through, and asks every second, so a pod woken from
+		// zero takes traffic as soon as it can. Five minutes fits the
+		// worker's ten-minute rollout budget.
+		startup_probe: Some(core::Probe {
+			failure_threshold: Some(STARTUP_SECONDS),
+			..http_probe(&process.probes.live, process.port, 1)
 		}),
-		readiness_probe: Some(http_probe(&process.probes.ready, process.port, 5, 5)),
-		liveness_probe: Some(http_probe(&process.probes.live, process.port, 10, 10)),
+		readiness_probe: Some(http_probe(&process.probes.ready, process.port, 5)),
+		liveness_probe: Some(http_probe(&process.probes.live, process.port, 10)),
 		resources: Some(container_resources(process, cluster)),
 		security_context: Some(container_security()),
 		volume_mounts: Some(container_mounts(process)),
@@ -2243,7 +2250,9 @@ fn container_security() -> core::SecurityContext {
 	}
 }
 
-fn http_probe(path: &str, port: u16, delay: i32, period: i32) -> core::Probe {
+/// A `GET path` every `period` seconds, from the moment the container runs:
+/// the startup probe decides when the others begin, so none needs a delay.
+fn http_probe(path: &str, port: u16, period: i32) -> core::Probe {
 	core::Probe {
 		http_get: Some(core::HTTPGetAction {
 			path: Some(path.to_owned()),
@@ -2252,7 +2261,6 @@ fn http_probe(path: &str, port: u16, delay: i32, period: i32) -> core::Probe {
 			host: None,
 			http_headers: None,
 		}),
-		initial_delay_seconds: Some(delay),
 		period_seconds: Some(period),
 		..Default::default()
 	}

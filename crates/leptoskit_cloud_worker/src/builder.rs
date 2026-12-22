@@ -16,6 +16,7 @@
 //!    metadata file and writes [`BuildOutcome`] JSON to
 //!    `LEPTOSKIT_BUILD_OUTPUT`.
 
+use std::ffi::OsString;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
@@ -344,8 +345,13 @@ async fn build_and_push(
 		.suffix(".json")
 		.tempfile()
 		.map_err(|error| format!("couldn't create build metadata temp file: {error}"))?;
+	// A daemon that keeps its state needs no copy of its cache beside it, and
+	// an exported one leaves out the cache mounts, where a Rust build's
+	// compiled dependencies are.
 	let cache = prepare_cache_plan(
-		args.cache_dir.as_deref(),
+		args.cache_dir
+			.as_deref()
+			.filter(|_| !resolved.starts_a_daemon()),
 		request.deployment.number,
 		args.cache_max_mib.saturating_mul(1024 * 1024),
 	)
@@ -363,8 +369,9 @@ async fn build_and_push(
 		sandbox_runner: args.sandbox_runner.as_deref(),
 	};
 
+	let daemon = start_daemon(&resolved, args).await?;
 	let build_started = Instant::now();
-	let status = invoke_backend(&resolved, &ctx).await?;
+	let status = invoke_backend(&resolved, daemon.as_ref(), &ctx).await?;
 	steps.push(BuildStep {
 		name: "container build & push".to_owned(),
 		millis: elapsed_millis(build_started),
@@ -385,8 +392,14 @@ async fn build_and_push(
 	let assets_dir = if let Some(dir) = &args.web_assets_dir {
 		Some(resolve_assets_dir(source, dir)?)
 	} else if web_assets_s3.is_some() && request.targets.iter().any(|target| target == "web") {
-		extracted =
-			extract_image_assets(&resolved, &ctx, &request.image_repository, &digest).await?;
+		extracted = extract_image_assets(
+			&resolved,
+			daemon.as_ref(),
+			&ctx,
+			&request.image_repository,
+			&digest,
+		)
+		.await?;
 		Some(extracted.path().join("pkg"))
 	} else {
 		None
@@ -1373,8 +1386,188 @@ fn docker_buildx_invocation(ctx: &BuildContext<'_>) -> CommandInvocation {
 	wrap_with_sandbox_runner(ctx.sandbox_runner, Path::new("docker"), args)
 }
 
+/// The frontends a tenant's `# syntax=` line may name. A frontend is a
+/// program `BuildKit` runs with its own API at hand, so one a tenant wrote is
+/// a wider door than any step of a Dockerfile; Docker's own are the syntax
+/// everyone's Dockerfile is written in.
+const FRONTENDS: &str = "docker/dockerfile";
+
+/// How many times `buildctl-daemonless.sh` asks whether its daemon answers.
+/// It waits a little longer each time: 40 is about twenty seconds.
+const DAEMON_RETRIES: &str = "40";
+
+/// What `buildctl-daemonless.sh` starts its own `BuildKit` daemon with. The
+/// worker clears a build's environment, so nothing the image sets for the
+/// daemon would reach it. The directory goes with the value.
+#[derive(Debug)]
+struct Daemon {
+	env: Vec<(&'static str, OsString)>,
+	_directory: tempfile::TempDir,
+}
+
+impl Daemon {
+	/// The daemon `backend` starts itself, or none when it talks to one that
+	/// already runs. It keeps its state in `kept`, up to `max_mib` of it.
+	fn prepare(
+		backend: &ResolvedBackend,
+		kept: Option<&Path>,
+		max_mib: u64,
+	) -> Result<Option<Self>, String> {
+		if !backend.starts_a_daemon() {
+			return Ok(None);
+		}
+
+		// In `/tmp` and not the build's own directory: a socket's path may
+		// hold 107 bytes, and the script splits its flags at spaces.
+		let directory = tempfile::Builder::new()
+			.prefix("lk-buildkit-")
+			.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+			.tempdir_in("/tmp")
+			.map_err(|error| format!("couldn't make BuildKit's directory: {error}"))?;
+		let config = directory.path().join("buildkitd.toml");
+		let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+		std::fs::write(
+			&config,
+			daemon_config(kept, max_mib, proc_is_masked(&mounts))?,
+		)
+		.map_err(|error| format!("couldn't write BuildKit's configuration: {error}"))?;
+
+		Ok(Some(Self {
+			env: vec![
+				(
+					"BUILDKITD_FLAGS",
+					format!("--config {}", config.display()).into(),
+				),
+				("BUILDCTL_CONNECT_RETRIES_MAX", DAEMON_RETRIES.into()),
+				// Where the daemon's socket goes.
+				("XDG_RUNTIME_DIR", directory.path().into()),
+				// Rootless, `BuildKit` keeps its state under `HOME` only for a
+				// user it can name.
+				("USER", "buildkit".into()),
+			],
+			_directory: directory,
+		}))
+	}
+
+	/// Whether the daemon starts. State a worker was killed over may not
+	/// open again, and would then fail every later build of its project.
+	async fn starts(&self, backend: &ResolvedBackend) -> bool {
+		let ResolvedBackend::Buildctl(program) = backend else {
+			return true;
+		};
+
+		tokio::process::Command::new(program)
+			.args(["debug", "workers"])
+			.envs(daemon_env(Some(self)))
+			.stdin(std::process::Stdio::null())
+			.stdout(std::process::Stdio::null())
+			.kill_on_drop(true)
+			.status()
+			.await
+			.is_ok_and(|status| status.success())
+	}
+}
+
+/// Where a project's daemon keeps its layers and cache mounts from one build
+/// to the next: in the project's own cache directory, which no other
+/// project's build is given. A cache mount is named by its path alone, so
+/// two projects that shared a daemon's state would share their mounts.
+fn prepare_daemon_state(cache_dir: &Path) -> Result<PathBuf, String> {
+	let kept = cache_dir.join("buildkitd");
+	crate::state::private_directory(&kept)
+		.map_err(|error| format!("couldn't make BuildKit's state directory: {error}"))?;
+
+	Ok(kept)
+}
+
+/// The daemon `resolved` builds with, on its project's state from the
+/// builds before when there is any that still opens.
+async fn start_daemon(
+	resolved: &ResolvedBackend,
+	args: &BuildAppArgs,
+) -> Result<Option<Daemon>, String> {
+	if !resolved.starts_a_daemon() {
+		return Ok(None);
+	}
+
+	let kept = args
+		.cache_dir
+		.as_deref()
+		.map(prepare_daemon_state)
+		.transpose()?;
+	let daemon = Daemon::prepare(resolved, kept.as_deref(), args.cache_max_mib)?;
+
+	if let (Some(kept), Some(started)) = (&kept, &daemon)
+		&& !started.starts(resolved).await
+	{
+		eprintln!("the project's build cache doesn't open; building without it");
+		let stale = kept.clone();
+		tokio::task::spawn_blocking(move || crate::run::remove_all(&stale))
+			.await
+			.map_err(|error| error.to_string())?
+			.map_err(|error| format!("couldn't delete the stale build cache: {error}"))?;
+		prepare_daemon_state(kept.parent().unwrap_or(kept))?;
+	}
+
+	Ok(daemon)
+}
+
+fn daemon_env(daemon: Option<&Daemon>) -> impl Iterator<Item = (&'static str, &OsString)> {
+	daemon
+		.into_iter()
+		.flat_map(|daemon| daemon.env.iter().map(|(name, value)| (*name, value)))
+}
+
+/// `buildkitd`'s configuration. A step of a build runs in a PID namespace of
+/// its own unless this container's `/proc` is masked, when the kernel won't
+/// let the daemon mount another: the worker then ends what a build leaves.
+fn daemon_config(
+	kept: Option<&Path>,
+	max_mib: u64,
+	proc_is_masked: bool,
+) -> Result<String, String> {
+	#[derive(serde::Serialize)]
+	#[serde(rename_all = "camelCase")]
+	struct Oci {
+		no_process_sandbox: bool,
+		gc: bool,
+		reserved_space: &'static str,
+		max_used_space: String,
+	}
+
+	let oci = Oci {
+		no_process_sandbox: proc_is_masked,
+		gc: true,
+		reserved_space: "0MB",
+		max_used_space: format!("{max_mib}MB"),
+	};
+	let mut config = serde_json::json!({
+		"worker": {"oci": oci},
+		"frontend": {"gateway.v0": {"allowedRepositories": [FRONTENDS]}},
+	});
+
+	if let Some(kept) = kept {
+		config["root"] = kept
+			.to_str()
+			.ok_or("the build cache directory's path isn't UTF-8")?
+			.into();
+	}
+
+	toml::to_string(&config).map_err(|error| error.to_string())
+}
+
+/// Whether anything is mounted over a part of `/proc`, as a container
+/// runtime does to hide it, from the text of `/proc/self/mountinfo`.
+fn proc_is_masked(mountinfo: &str) -> bool {
+	mountinfo
+		.lines()
+		.filter_map(|line| line.split(' ').nth(4))
+		.any(|mounted_at| mounted_at.starts_with("/proc/"))
+}
+
 async fn invoke_backend(
 	backend: &ResolvedBackend,
+	daemon: Option<&Daemon>,
 	ctx: &BuildContext<'_>,
 ) -> Result<ExitStatus, String> {
 	let invocation = match backend {
@@ -1385,6 +1578,7 @@ async fn invoke_backend(
 	tokio::process::Command::new(&invocation.program)
 		.kill_on_drop(true)
 		.args(&invocation.args)
+		.envs(daemon_env(daemon))
 		.current_dir(ctx.source)
 		.status()
 		.await
@@ -1395,6 +1589,7 @@ async fn invoke_backend(
 /// `BuildKit`.
 async fn extract_image_assets(
 	backend: &ResolvedBackend,
+	daemon: Option<&Daemon>,
 	ctx: &BuildContext<'_>,
 	repository: &str,
 	digest: &Digest,
@@ -1459,6 +1654,7 @@ async fn extract_image_assets(
 	let status = tokio::process::Command::new(command.program)
 		.kill_on_drop(true)
 		.args(command.args)
+		.envs(daemon_env(daemon))
 		.current_dir(&context)
 		.status()
 		.await
@@ -1744,16 +1940,27 @@ enum ResolvedBackend {
 	Docker,
 }
 
+impl ResolvedBackend {
+	/// Whether it runs a `BuildKit` daemon of its own for each build.
+	fn starts_a_daemon(&self) -> bool {
+		matches!(self, Self::Buildctl(program)
+			if program.file_name().is_some_and(|name| name == DAEMONLESS_SCRIPT))
+	}
+}
+
+/// The script that runs `buildctl` against a daemon of its own.
+const DAEMONLESS_SCRIPT: &str = "buildctl-daemonless.sh";
+
 fn resolve_backend(requested: BuilderBackend) -> Result<ResolvedBackend, String> {
 	match requested {
-		BuilderBackend::Buildctl => find_on_path("buildctl-daemonless.sh")
+		BuilderBackend::Buildctl => find_on_path(DAEMONLESS_SCRIPT)
 			.or_else(|| find_on_path("buildctl"))
 			.map(ResolvedBackend::Buildctl)
 			.ok_or_else(|| "buildctl-daemonless.sh / buildctl not found on PATH".to_owned()),
 		BuilderBackend::Docker => find_on_path("docker")
 			.map(|_| ResolvedBackend::Docker)
 			.ok_or_else(|| "docker not found on PATH".to_owned()),
-		BuilderBackend::Auto => find_on_path("buildctl-daemonless.sh")
+		BuilderBackend::Auto => find_on_path(DAEMONLESS_SCRIPT)
 			.or_else(|| find_on_path("buildctl"))
 			.map(ResolvedBackend::Buildctl)
 			.or_else(|| find_on_path("docker").map(|_| ResolvedBackend::Docker))
@@ -2027,6 +2234,67 @@ mod tests {
 				services,
 				..AppFacts::default()
 			},
+		}
+	}
+
+	#[test]
+	fn a_step_gets_its_own_processes_unless_a_runtime_masked_proc() {
+		let plain = "24 1 0:22 / /proc rw - proc proc rw\n25 1 0:23 / /process rw - tmpfs t rw\n";
+		assert!(!proc_is_masked(plain));
+		assert!(proc_is_masked(&format!(
+			"{plain}31 24 0:5 /null /proc/kcore rw - tmpfs tmpfs rw\n"
+		)));
+
+		for masked in [false, true] {
+			let config: toml::Value =
+				toml::from_str(&daemon_config(Some(Path::new("/kept")), 512, masked).unwrap())
+					.unwrap();
+			assert_eq!(config["root"].as_str(), Some("/kept"));
+			let oci = &config["worker"]["oci"];
+			assert_eq!(oci["noProcessSandbox"].as_bool(), Some(masked));
+			assert_eq!(oci["maxUsedSpace"].as_str(), Some("512MB"));
+		}
+	}
+
+	#[test]
+	fn the_daemonless_script_gets_a_private_daemon_that_runs_only_dockers_frontends() {
+		let script =
+			ResolvedBackend::Buildctl(PathBuf::from("/usr/local/bin/buildctl-daemonless.sh"));
+		let daemon = Daemon::prepare(&script, None, 512)
+			.unwrap()
+			.expect("its own daemon");
+		let value = |wanted: &str| {
+			daemon_env(Some(&daemon))
+				.find(|(name, _)| *name == wanted)
+				.map(|(_, value)| value.to_str().unwrap().to_owned())
+				.unwrap()
+		};
+		let directory = PathBuf::from(value("XDG_RUNTIME_DIR"));
+		let mode = std::os::unix::fs::PermissionsExt::mode(
+			&std::fs::metadata(&directory).unwrap().permissions(),
+		);
+		assert_eq!(mode & 0o777, 0o700);
+		assert_eq!(value("USER"), "buildkit");
+		let config = value("BUILDKITD_FLAGS");
+		let config = config.strip_prefix("--config ").unwrap();
+		assert!(!config.contains(' '));
+		let config: toml::Value =
+			toml::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
+		assert_eq!(
+			config["frontend"]["gateway.v0"]["allowedRepositories"]
+				.as_array()
+				.unwrap(),
+			&[toml::Value::from("docker/dockerfile")]
+		);
+		drop(daemon);
+		assert!(!directory.exists());
+
+		// One that already runs is configured by whoever runs it.
+		for running in [
+			ResolvedBackend::Buildctl(PathBuf::from("/usr/local/bin/buildctl")),
+			ResolvedBackend::Docker,
+		] {
+			assert!(Daemon::prepare(&running, None, 512).unwrap().is_none());
 		}
 	}
 

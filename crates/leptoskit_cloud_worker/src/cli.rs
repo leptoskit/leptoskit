@@ -802,6 +802,14 @@ fn parse_shard_cas(
 	Ok(map)
 }
 
+/// Makes this process the parent of what a build leaves running, so the
+/// worker can end it before the next.
+fn adopt_leftovers() -> Result<(), CommandError> {
+	crate::leftovers::adopt().map_err(|error| {
+		CommandError::Usage(format!("couldn't adopt what builds leave running: {error}"))
+	})
+}
+
 async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), CommandError> {
 	validate_run_args(&arguments)?;
 
@@ -843,6 +851,8 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 				// Build workers always run strictly one job at a time for tenant
 				// isolation, regardless of --concurrency.
 				settings.concurrency = 1;
+				adopt_leftovers()?;
+				settings.end_leftovers = true;
 				let using_builtin = arguments.build_command.is_none();
 				let (program, args) = if let Some(program) = arguments.build_command {
 					(program, arguments.build_arguments)

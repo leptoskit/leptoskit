@@ -236,7 +236,6 @@ spec:
             path: /healthz
             port: 8080
             scheme: HTTP
-          initialDelaySeconds: 10
           periodSeconds: 10
         name: app
         ports:
@@ -247,7 +246,6 @@ spec:
             path: /readyz
             port: 8080
             scheme: HTTP
-          initialDelaySeconds: 5
           periodSeconds: 5
         resources:
           limits:
@@ -264,6 +262,13 @@ spec:
             drop:
             - ALL
           readOnlyRootFilesystem: true
+        startupProbe:
+          failureThreshold: 300
+          httpGet:
+            path: /healthz
+            port: 8080
+            scheme: HTTP
+          periodSeconds: 1
         volumeMounts:
         - mountPath: /tmp
           name: tmp

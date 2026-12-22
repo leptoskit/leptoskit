@@ -145,3 +145,34 @@ fn sysctl_tuning_emits_scale_conf_and_valid_shell() {
 			.success()
 	);
 }
+
+#[test]
+fn only_a_machine_that_runs_rootless_builds_allows_unprivileged_user_namespaces() {
+	use leptoskit_cloud_platform::config::BuildSandboxProfile;
+
+	const SYSCTL: &str = "kernel.apparmor_restrict_unprivileged_userns=0";
+	let allows = |config: &PlatformConfig| {
+		let script = &bootstrap::generate(config, None).unwrap()["eu/launch/box-0.sh"];
+		let at = script.find(SYSCTL);
+		assert!(at.is_none_or(|at| at < script.find("sysctl --system").unwrap()));
+		at.is_some()
+	};
+
+	let no_builds = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
+	assert!(!allows(&no_builds));
+
+	let builds = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	assert!(allows(&builds));
+
+	let mut hardened = builds.clone();
+	hardened.scaling.build_sandbox_profile = BuildSandboxProfile::HardenedContainer;
+	assert!(!allows(&hardened));
+
+	let mut elsewhere = builds;
+	elsewhere
+		.workers
+		.as_mut()
+		.unwrap()
+		.allow_build_on_shared_node = false;
+	assert!(!allows(&elsewhere));
+}

@@ -596,6 +596,25 @@ pub async fn a_hostname_is_held_while_the_cluster_may_route_it(app: &App) {
 		"the release failed"
 	);
 
+	// The first is put back, but that fails too: the route may still be there.
+	let restore = shop.cluster.take().await;
+	assert!(
+		routes(&restore).iter().all(|(host, _)| host != HOSTNAME),
+		"{restore}"
+	);
+	shop.cluster
+		.finish(
+			&restore,
+			json!({
+				"kind": "release",
+				"result": "not_ready",
+				"process": "app",
+				"reason": "it never answered",
+			}),
+		)
+		.await
+		.expect(200);
+
 	// Detached now, it is still held.
 	on(&shop, "detach_domain", HOSTNAME).await.expect(200);
 	assert_eq!(listed(&shop).await[0]["status"], "removing");

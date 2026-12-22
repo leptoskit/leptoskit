@@ -374,6 +374,80 @@ async fn rollout_failures_name_process_and_real_reason() {
 	}
 }
 
+/// The names a script's requests asked to delete.
+fn deletes(script: &Script) -> Vec<&str> {
+	script
+		.requests
+		.iter()
+		.filter(|request| request.0 == Method::DELETE)
+		.filter_map(|request| request.1.split('?').next())
+		.filter_map(|path| path.rsplit('/').next())
+		.collect()
+}
+
+#[tokio::test]
+async fn a_release_that_never_becomes_ready_deletes_nothing_the_last_one_serves_with() {
+	let (cluster, script, task) = server(Script {
+		prune: true,
+		reason: Some("CrashLoopBackOff".into()),
+		..Default::default()
+	})
+	.await;
+
+	cluster.apply(&fixture()).await.unwrap_err();
+	assert_eq!(deletes(&script.lock().unwrap()), Vec::<&str>::new());
+	task.abort();
+}
+
+#[tokio::test]
+async fn a_dropped_autoscaler_goes_before_the_wait_only_from_a_process_the_release_keeps() {
+	let (cluster, script, task) = server(Script {
+		autoscalers: true,
+		reason: Some("CrashLoopBackOff".into()),
+		..Default::default()
+	})
+	.await;
+	let kept = fixture();
+	cluster.apply(&kept).await.unwrap_err();
+	assert!(deletes(&script.lock().unwrap()).contains(&"app"));
+
+	script.lock().unwrap().requests.clear();
+	let mut renamed = fixture();
+	renamed.processes[0].name = "web".to_owned();
+	cluster.apply(&renamed).await.unwrap_err();
+	assert_eq!(deletes(&script.lock().unwrap()), Vec::<&str>::new());
+	task.abort();
+}
+
+#[tokio::test]
+async fn an_api_server_that_stops_answering_for_a_moment_does_not_end_the_rollout() {
+	let (cluster, script, task) = server(Script {
+		outage: 2,
+		deadline: Some(Duration::from_secs(5)),
+		..Default::default()
+	})
+	.await;
+
+	cluster.apply(&fixture()).await.unwrap();
+	assert_eq!(script.lock().unwrap().outage, 0);
+	task.abort();
+}
+
+#[tokio::test]
+async fn a_dropped_request_while_cleaning_up_does_not_fail_a_release_that_serves() {
+	let (cluster, script, task) = server(Script {
+		prune: true,
+		failed_deletes: 1,
+		deadline: Some(Duration::from_secs(5)),
+		..Default::default()
+	})
+	.await;
+
+	cluster.apply(&fixture()).await.unwrap();
+	assert_eq!(script.lock().unwrap().failed_deletes, 0);
+	task.abort();
+}
+
 #[tokio::test]
 async fn api_outage_and_forbidden_are_typed() {
 	for code in [503, 403] {

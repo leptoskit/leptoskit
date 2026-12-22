@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM moby/buildkit:v0.19.0-rootless AS buildkit
+FROM moby/buildkit:v0.35.2-rootless AS buildkit
 
 FROM rust:1.98.0-trixie AS worker-builder
 ENV CARGO_NET_RETRY=10
@@ -62,9 +62,17 @@ EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/leptoskit-cloud-notifications"]
 
 # Full image for the build worker role (includes `lk` CLI and rootless BuildKit).
+#
+# `newuidmap` and `newgidmap` hold the one capability each needs instead of
+# being setuid root: as root they'd need CAP_SYS_ADMIN to write a user
+# namespace's maps, which a container doesn't have.
 FROM debian:trixie-slim AS builder
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends ca-certificates git uidmap \
+	&& apt-get install -y --no-install-recommends ca-certificates git libcap2-bin uidmap \
+	&& chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap \
+	&& setcap cap_setuid=ep /usr/bin/newuidmap \
+	&& setcap cap_setgid=ep /usr/bin/newgidmap \
+	&& apt-get purge -y --auto-remove libcap2-bin \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& useradd --uid 1000 --user-group --create-home --shell /bin/sh buildkit
 
@@ -74,6 +82,10 @@ COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl
 COPY --from=buildkit /usr/bin/buildkitd /usr/local/bin/buildkitd
 COPY --from=buildkit /usr/bin/rootlesskit /usr/local/bin/rootlesskit
 COPY --from=buildkit /usr/bin/buildctl-daemonless.sh /usr/local/bin/buildctl-daemonless.sh
+# What `buildkitd` runs a build's steps with, and mounts their layers with
+# where the kernel refuses overlayfs.
+COPY --from=buildkit /usr/bin/buildkit-runc /usr/local/bin/buildkit-runc
+COPY --from=buildkit /usr/bin/fuse-overlayfs /usr/local/bin/fuse-overlayfs
 
 USER 1000:1000
 ENV LEPTOSKIT_CLOUD_BUILDER_BACKEND=buildctl

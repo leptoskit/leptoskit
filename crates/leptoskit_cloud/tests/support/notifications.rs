@@ -608,6 +608,16 @@ fn values_of(release: &Value) -> (String, String) {
 	)
 }
 
+/// What a worker reports of a release whose app never became ready.
+fn did_not_start() -> Value {
+	json!({
+		"kind": "release",
+		"result": "not_ready",
+		"process": "app",
+		"reason": "it didn't start",
+	})
+}
+
 /// Revoking a worker that was given a cluster's tenants' values gives each
 /// new ones to move to. The hub takes the old and the new until a release
 /// that leased the new is applied; a release that fails tells it to open
@@ -717,15 +727,7 @@ pub async fn revoking_a_worker_gives_its_tenants_new_values(app: &App) {
 		(next_token.clone(), next_address.clone())
 	);
 	shop.cluster
-		.finish(
-			&release,
-			json!({
-				"kind": "release",
-				"result": "not_ready",
-				"process": "app",
-				"reason": "it didn't start",
-			}),
-		)
+		.finish(&release, did_not_start())
 		.await
 		.expect(200);
 	assert_eq!(summary(&shop, "production").await["rotating"], true);
@@ -735,6 +737,18 @@ pub async fn revoking_a_worker_gives_its_tenants_new_values(app: &App) {
 		reopened["changed"][0]["secrets"]["next"]["token"],
 		next_token.as_str()
 	);
+
+	// The one that puts the live version back is given them too, and here
+	// it fails as well.
+	let restore = shop.cluster.take().await;
+	assert_eq!(
+		values_of(&restore),
+		(next_token.clone(), next_address.clone())
+	);
+	shop.cluster
+		.finish(&restore, did_not_start())
+		.await
+		.expect(200);
 
 	// One that is applied finishes it: the new values are the tenant's
 	// alone, given to the hub and to every release after.
