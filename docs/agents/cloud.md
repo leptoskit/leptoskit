@@ -545,13 +545,12 @@ The `deployments`, `workers` and `operator` operations are declared in `leptoski
 **Honest limits.**
 
 - **The worker doesn't isolate a build.** The build command runs as the worker's user, can read the worker's key and can reach the network. §3's rule, a fresh sandbox for each job, isn't met: the sandbox (an ephemeral virtual machine, or a gVisor pod with rootless BuildKit) isn't built, and until it is this worker must not build code from more than one organisation, or code its operator doesn't trust.
-- A process the build starts outside its process group (`setsid`, or a container a daemon started) outlives the build and is never stopped. Until builds are isolated it can read and change the next build's source and output on the same machine.
+- A process the build starts outside its process group with `setsid` is ended, on Linux, before the worker's next job; a container that another daemon started is not. While a build runs, its steps share the worker's processes wherever `/proc` is masked, as it is in a Kubernetes pod without `hostUsers: false` and `procMount: Unmasked`: a step can signal the worker, though not read its environment or files.
 - Every variable the operator passes with `--build-env` reaches every build. A registry credential passed that way lets any organisation's build push to any repository it reaches; per-job push credentials from `claim` aren't built.
 - A build's log can hold lines that look like the worker's own (`worker: …`): nothing marks the worker's lines apart.
-- No build command ships. Nothing here turns a leptoskit project into an image: the scenarios' build command is a shell script that writes an outcome. So no real project has been built by this worker.
+- The built-in `build-app` command turns a project into an image; `setup/scripts/cloud_builder_smoke.sh` builds with the worker's image before it is published. The scenarios' build command is still a shell script that writes an outcome.
 - The worker has never talked to a control plane over TLS, or through a proxy.
 - The cluster role came with Worker 2, and store publishing with Worker 3.
-- A build's cache isn't kept between builds at all, so every build is a cold one.
 - Lines dropped from a log aren't counted in the log itself.
 - A build left for another attempt holds its lease until it lapses, up to two minutes, and the worker takes nothing meanwhile.
 
@@ -1238,7 +1237,7 @@ pub trait Runtime {
 }
 ```
 
-The adapters are Kubernetes (server-side apply, then a watch until the rollout is ready or has failed), local processes for development and the end-to-end test, and a recording fake. Rollouts replace pods with `maxUnavailable: 0`, so a release that never becomes ready leaves the previous one serving.
+The adapters are Kubernetes (server-side apply, then a watch until the rollout is ready or has failed), local processes for development and the end-to-end test, and a recording fake. Rollouts replace pods with `maxUnavailable: 0`, so a release that never becomes ready leaves the previous one serving. Objects the release no longer names are deleted only once it is ready. After a failed release the control plane queues one that applies the live deployment's saved spec again (`environment.restore` in the audit log): the cluster was last told to run the failed version, so a pod that was evicted, or an app that slept and woke, would otherwise come back on it, and an app with a volume, whose pod is stopped before its replacement starts, would stay down. It is tried once, runs before any later deployment of the environment, and can't help a server that refuses to start on a schema the failed release already migrated.
 
 ## 9. The first deploy
 

@@ -117,19 +117,20 @@ fn object(api: &str, kind: &str, name: &str, namespace: Option<&str>, body: Valu
 	})
 }
 
+/// The pool whose nodes run what is meant for `desired`.
+///
+/// The launch box has only a tenant label. Hard selectors must name a pool
+/// that exists. Build nodes remain exclusive.
+pub(crate) fn placed_in(cluster: &Cluster, desired: Pool) -> Pool {
+	[desired, Pool::Platform, Pool::Tenant]
+		.into_iter()
+		.find(|pool| cluster.nodes.values().any(|n| n.pool() == *pool))
+		.unwrap_or(Pool::Ingress)
+}
+
 fn placement(cluster: &Cluster, desired: Pool) -> Value {
-	// The launch box has only a tenant label. Hard selectors must name a
-	// pool that exists. Build nodes remain exclusive.
 	let has_tenant = cluster.nodes.values().any(|n| n.pool() == Pool::Tenant);
-	let pool = if cluster.nodes.values().any(|n| n.pool() == desired) {
-		desired
-	} else if cluster.nodes.values().any(|n| n.pool() == Pool::Platform) {
-		Pool::Platform
-	} else if has_tenant {
-		Pool::Tenant
-	} else {
-		Pool::Ingress
-	};
+	let pool = placed_in(cluster, desired);
 
 	let name = match pool {
 		Pool::Platform => "platform",

@@ -658,6 +658,8 @@ pub(super) fn worker_documents(
 	{
 		let build_replicas = config.scaling.build_worker_replicas.unwrap_or(1);
 
+		documents.push(build_worker_policy(config, cluster));
+
 		if build_replicas == 1 {
 			documents.push((
 				"60-workers",
@@ -709,6 +711,12 @@ pub(super) fn worker_documents(
 			"fsGroup": 1000,
 			"seccompProfile": {"type": seccomp_type}
 		});
+
+		// Rootless `BuildKit` mounts layers inside its own user namespace,
+		// which the runtime's default `AppArmor` profile refuses.
+		if config.scaling.build_sandbox_profile == BuildSandboxProfile::RootlessBuildkit {
+			build_pod["securityContext"]["appArmorProfile"] = json!({"type": "Unconfined"});
+		}
 
 		if build_replicas == 1 {
 			build_pod["volumes"] = json!([
@@ -886,6 +894,46 @@ pub(super) fn worker_documents(
 	}
 
 	Ok((documents, required))
+}
+
+/// What a build may reach. Its steps run an organisation's own code in the
+/// build worker's network, and that pod is in a platform namespace, which the
+/// others admit: without this a step could knock on the platform's databases
+/// and operators, and on the cloud's metadata address, which the same
+/// organisation's running app can't. It gets what a running app gets, the
+/// internet outside the blocked ranges, plus the two the worker itself needs:
+/// the registry it pushes to, and a control plane in the same cluster.
+fn build_worker_policy(config: &PlatformConfig, cluster: &Cluster) -> (&'static str, Value) {
+	let namespace = |name: &str| json!({"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": name}}});
+	let mut dns = namespace("kube-system");
+	dns["podSelector"] = json!({"matchLabels": {"k8s-app": "kube-dns"}});
+	let blocked = runtime_profile(config, cluster).blocked_egress_cidrs;
+	let mut egress = vec![
+		json!({"to": [dns], "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]}),
+		json!({"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": blocked}}]}),
+		json!({"to": [namespace(CONTROL_NAMESPACE)], "ports": [{"protocol": "TCP", "port": 8080}]}),
+	];
+
+	if matches!(config.registry, Registry::Zot { .. }) {
+		egress.push(
+			json!({"to": [namespace("registry")], "ports": [{"protocol": "TCP", "port": 5000}]}),
+		);
+	}
+
+	(
+		"10-policies",
+		object(
+			"networking.k8s.io/v1",
+			"NetworkPolicy",
+			"build-worker-egress",
+			Some("kube-system"),
+			json!({"spec": {
+				"podSelector": {"matchLabels": {"app": "leptoskit-cloud-build-worker"}},
+				"policyTypes": ["Egress"],
+				"egress": egress
+			}}),
+		),
+	)
 }
 
 /// The cluster's notifications hub: its namespace (`00-namespaces`), the
