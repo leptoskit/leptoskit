@@ -1266,7 +1266,7 @@
               ],
               "hidden": false,
               "max_bump": "major",
-              "summary": "Lists the members of an organization",
+              "summary": "Lists the members of an organization, with their roles: the one named, or else the selected one (`--org`, or `[cloud].organization` in `leptoskit.toml`)",
               "parser": {
                 "flags_are_posix_noncompliant": false,
                 "options_must_precede_arguments": false,
@@ -1281,7 +1281,7 @@
                   "hidden": false,
                   "value": {
                     "kind": "string",
-                    "required": true,
+                    "required": false,
                     "repeatable": true,
                     "variadic": false
                   }
@@ -1352,7 +1352,7 @@
               ],
               "hidden": false,
               "max_bump": "major",
-              "summary": "Lists pending invitations",
+              "summary": "Lists the pending invitations of an organization: the one named, or else the selected one (`--org`, or `[cloud].organization` in `leptoskit.toml`)",
               "parser": {
                 "flags_are_posix_noncompliant": false,
                 "options_must_precede_arguments": false,
@@ -1367,7 +1367,7 @@
                   "hidden": false,
                   "value": {
                     "kind": "string",
-                    "required": true,
+                    "required": false,
                     "repeatable": true,
                     "variadic": false
                   }
@@ -1781,7 +1781,7 @@
               ],
               "hidden": false,
               "max_bump": "major",
-              "summary": "Reads the current revision and changes the app's scale",
+              "summary": "Reads the current revision and changes a process's scale: the app's, or with `--process`, a service's",
               "parser": {
                 "flags_are_posix_noncompliant": false,
                 "options_must_precede_arguments": false,
@@ -1791,6 +1791,21 @@
                 ]
               },
               "options": [
+                {
+                  "names": [
+                    "--process"
+                  ],
+                  "canonical_name": "--process",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "The process to change: `app` (the default) or a service's name, as `lk cloud status` lists them",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
                 {
                   "names": [
                     "--size"
@@ -1869,7 +1884,7 @@
               ],
               "hidden": false,
               "max_bump": "major",
-              "summary": "Wakes an idle-hibernated environment by queueing a resume release",
+              "summary": "Restarts an environment the cloud stopped: one hibernating, or one stopped over the plan's limits once every process fits",
               "parser": {
                 "flags_are_posix_noncompliant": false,
                 "options_must_precede_arguments": false,
@@ -2356,6 +2371,36 @@
           "positionals": [
             {
               "name": "to",
+              "hidden": false,
+              "summary": "The deployment's number, from `lk cloud deployments`",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cloud",
+            "cancel"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Stops a deployment that is queued or building, before it changes what the environment runs",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "positionals": [
+            {
+              "name": "number",
               "hidden": false,
               "summary": "The deployment's number, from `lk cloud deployments`",
               "value": {
