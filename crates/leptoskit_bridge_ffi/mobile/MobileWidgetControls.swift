@@ -120,6 +120,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     func makePressable(_ id: Int) -> UIView {
         let press = PressView()
         press.onHold = { [weak self] held in self?.event(id, held ? Self.pressIn : Self.pressOut) }
+        press.onActivate = { [weak self] in self?.event(id, 0) }
         press.isUserInteractionEnabled = true
         press.addGestureRecognizer(
             UITapGestureRecognizer(

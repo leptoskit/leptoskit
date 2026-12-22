@@ -100,12 +100,16 @@ final class MacSecureTextField: NSSecureTextField {
     }
 }
 
+/// A pressable reports when the mouse goes down and up as well as its click.
+///
+/// Assistive technology finds one control named by the app's label. The shared tree refuses anything
+/// interactive inside a pressable, so its content only decorates it.
 final class PressView: NSView {
     /// Whether the Tab key visits buttons, which is Keyboard Navigation in System Settings.
     static var keyboardNavigation: () -> Bool = { NSApplication.shared.isFullKeyboardAccessEnabled }
 
     var onHold: ((Bool) -> Void)?
-    /// Runs when the keyboard presses the control.
+    /// Runs when the keyboard or assistive technology presses the control.
     var onActivate: (() -> Void)?
     var onFocus: ((Bool) -> Void)?
     var isEnabled = true {
@@ -157,6 +161,13 @@ final class PressView: NSView {
     override func drawFocusRingMask() {
         let radius = min(layer?.cornerRadius ?? 0, bounds.width / 2, bounds.height / 2)
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isAccessibilityEnabled(), let onActivate else { return false }
+        onActivate()
+
+        return true
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -415,9 +426,9 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             press.onHold = { [weak self] held in self?.event(item.id, held ? Self.pressIn : Self.pressOut) }
             press.onActivate = { [weak self] in self?.event(item.id, 0) }
             press.onFocus = { [weak self] focused in self?.event(item.id, focused ? Self.focus : Self.blur) }
-            press.addGestureRecognizer(
-                NSClickGestureRecognizer(
-                    target: self, action: #selector(clicked(_:))))
+            let click = NSClickGestureRecognizer(target: self, action: #selector(clicked(_:)))
+            click.delegate = pointer
+            press.addGestureRecognizer(click)
             widget = press
         case "text_input", "TextInput", "password_input", "PasswordInput", "number_input", "NumberInput":
             let secure = ["password_input", "PasswordInput"].contains(item.kind)
@@ -756,7 +767,10 @@ enum MacWidgetStyle {
         applyText(props, to: widget)
         MacControlStyle.apply(props, to: widget)
 
-        if let press = widget as? PressView { applyPress(props, to: press) }
+        if let press = widget as? PressView {
+            applyPress(props, to: press)
+            resetAccessibility(of: press, props)
+        }
         applyAria(props, to: widget)
 
         if let image = widget as? NativeRiveImageView {
@@ -765,6 +779,20 @@ enum MacWidgetStyle {
         } else if let image = widget as? NSImageView { try applyImage(props.source, to: image) }
 
         if let vector = widget as? MacVectorView { vector.apply(props) }
+    }
+
+    /// Makes a pressable the button it is without ARIA properties, which `applyAria` then refines, so no
+    /// role or state outlives the properties that set it.
+    private static func resetAccessibility(of press: PressView, _ props: WidgetProps) {
+        press.setAccessibilityElement(true)
+        press.setAccessibilityRole(.button)
+        press.setAccessibilitySubrole(nil)
+        press.setAccessibilityRoleDescription(nil)
+        press.setAccessibilityHelp(nil)
+        press.setAccessibilityValue(nil)
+        press.setAccessibilitySelected(false)
+        press.setAccessibilityEnabled(props.enabled ?? true)
+        press.setAccessibilityChildren([])
     }
 
     private static func applyAria(_ props: WidgetProps, to widget: NSView) {
@@ -780,7 +808,14 @@ enum MacWidgetStyle {
 
         if let roleDesc = aria.ariaRoleDescription { widget.setAccessibilityRoleDescription(roleDesc) }
 
-        if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
+        if aria.role == "switch" {
+            // As `NSSwitch` reports itself: a button of the switch kind, whose value says on or off.
+            widget.setAccessibilitySubrole(.switch)
+
+            if aria.resolvedValueText == nil {
+                widget.setAccessibilityValue(NSNumber(value: aria.ariaChecked == "true" ? 1 : 0))
+            }
+        } else if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
             widget.setAccessibilitySelected(true)
         } else if aria.ariaSelected == false {
             widget.setAccessibilitySelected(false)
@@ -798,7 +833,7 @@ enum MacWidgetStyle {
 
     private static func ariaRole(_ name: String?) -> NSAccessibility.Role? {
         switch name {
-        case "button": .button
+        case "button", "switch": .button
         case "link": .link
         case "img": .image
         case "checkbox": .checkBox

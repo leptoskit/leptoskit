@@ -15,9 +15,13 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::runtime::NSObjectProtocol;
+use objc2::runtime::ProtocolObject;
 use objc2::sel;
 use objc2_app_kit::NSClickGestureRecognizer;
 use objc2_app_kit::NSEvent;
+use objc2_app_kit::NSEventModifierFlags;
+use objc2_app_kit::NSGestureRecognizer;
+use objc2_app_kit::NSGestureRecognizerDelegate;
 use objc2_app_kit::NSTrackingArea;
 use objc2_app_kit::NSTrackingAreaOptions;
 use objc2_app_kit::NSView;
@@ -26,7 +30,8 @@ use objc2_foundation::NSString;
 
 use crate::views::EventSink;
 
-/// The bit of `buttonMask` that stands for the secondary button.
+/// The bits of `buttonMask` that stand for the primary and secondary buttons.
+const PRIMARY_BUTTON: usize = 1 << 0;
 const SECONDARY_BUTTON: usize = 1 << 1;
 
 /// The node a [`PointerTarget`] speaks for and where its events go.
@@ -81,6 +86,15 @@ define_class!(
 	}
 
 	unsafe impl NSObjectProtocol for PointerTarget {}
+
+	// SAFETY: the method has the selector and types the protocol declares.
+	unsafe impl NSGestureRecognizerDelegate for PointerTarget {
+		/// Leaves the primary button to the view, except with Control held.
+		#[unsafe(method(gestureRecognizer:shouldAttemptToRecognizeWithEvent:))]
+		fn should_attempt(&self, _recognizer: &NSGestureRecognizer, event: &NSEvent) -> bool {
+			event.modifierFlags().contains(NSEventModifierFlags::Control)
+		}
+	}
 );
 
 impl PointerTarget {
@@ -102,7 +116,10 @@ impl PointerTarget {
 pub(crate) struct Pointer {
 	tooltip: Option<String>,
 	hover: Option<(Retained<NSTrackingArea>, Retained<PointerTarget>)>,
-	menu: Option<(Retained<NSClickGestureRecognizer>, Retained<PointerTarget>)>,
+	menu: Option<(
+		[Retained<NSClickGestureRecognizer>; 2],
+		Retained<PointerTarget>,
+	)>,
 }
 
 impl Pointer {
@@ -149,18 +166,29 @@ impl Pointer {
 			self.stop_menu(view);
 		} else if self.menu.is_none() {
 			let target = PointerTarget::new(mtm, node, Rc::clone(sink));
-			// SAFETY: `secondaryClick:` takes the recognizer that sends it,
-			// and `menu` keeps the target for as long as the view has it.
-			let click = unsafe {
-				NSClickGestureRecognizer::initWithTarget_action(
-					NSClickGestureRecognizer::alloc(mtm),
-					Some(&target),
-					Some(sel!(secondaryClick:)),
-				)
-			};
-			click.setButtonMask(SECONDARY_BUTTON);
-			view.addGestureRecognizer(&click);
-			self.menu = Some((click, target));
+			let clicks = [SECONDARY_BUTTON, PRIMARY_BUTTON].map(|button| {
+				// SAFETY: `secondaryClick:` takes the recognizer that sends
+				// it, and `menu` keeps the target for as long as the view has
+				// it.
+				let click = unsafe {
+					NSClickGestureRecognizer::initWithTarget_action(
+						NSClickGestureRecognizer::alloc(mtm),
+						Some(&target),
+						Some(sel!(secondaryClick:)),
+					)
+				};
+				click.setButtonMask(button);
+
+				// AppKit reports a Control-click as a click of the primary
+				// button, so it needs its own recognizer.
+				if button == PRIMARY_BUTTON {
+					click.setDelegate(Some(ProtocolObject::from_ref(&*target)));
+				}
+
+				view.addGestureRecognizer(&click);
+				click
+			});
+			self.menu = Some((clicks, target));
 		}
 	}
 
@@ -178,8 +206,10 @@ impl Pointer {
 	}
 
 	fn stop_menu(&mut self, view: &NSView) {
-		if let Some((click, _)) = self.menu.take() {
-			view.removeGestureRecognizer(&click);
+		if let Some((clicks, _)) = self.menu.take() {
+			for click in clicks {
+				view.removeGestureRecognizer(&click);
+			}
 		}
 	}
 }

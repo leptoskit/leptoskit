@@ -62,6 +62,8 @@ enum WidgetStyle {
         applyFocusEffect(props, to: element)
         WidgetTextStyle.apply(props, to: widget)
         applyControl(props, to: widget)
+
+        if let press = widget as? PressView { resetAccessibility(of: press, props) }
         applyAria(props, to: element)
         try WidgetImageStyle.apply(props, to: widget)
         (widget as? VectorView)?.apply(props)
@@ -138,6 +140,18 @@ enum WidgetStyle {
         }
     }
 
+    /// Makes a pressable the button it is without ARIA properties, which `applyAria` then refines, so no
+    /// role or state outlives the properties that set it.
+    private static func resetAccessibility(of press: PressView, _ props: WidgetProps) {
+        press.isAccessibilityElement = true
+        press.accessibilityElementsHidden = false
+        press.accessibilityHint = nil
+        press.accessibilityValue = nil
+        press.accessibilityTraits = props.aria?.role == "link" ? .link : .button
+
+        if props.enabled == false { press.accessibilityTraits.insert(.notEnabled) }
+    }
+
     /// Maps WAI-ARIA roles, states, hints, and live regions to UIAccessibility.
     private static func applyAria(_ props: WidgetProps, to widget: UIView) {
         guard let aria = props.aria else { return }
@@ -164,13 +178,17 @@ enum WidgetStyle {
         case "img": traits.insert(.image)
         case "searchbox": traits.insert(.searchField)
         case "slider": traits.insert(.adjustable)
+        case "switch": traits.formUnion([.button, .toggleButton])
         case "tablist": traits.insert(.tabBar)
         case "progressbar", "timer", "status", "marquee": traits.insert(.updatesFrequently)
         case "none", "presentation": widget.isAccessibilityElement = false
         default: break
         }
 
-        if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
+        if aria.role == "switch" {
+            // As `UISwitch` reports it: VoiceOver reads the value of a toggle as on or off.
+            if aria.resolvedValueText == nil { widget.accessibilityValue = aria.ariaChecked == "true" ? "1" : "0" }
+        } else if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
             traits.insert(.selected)
         }
 

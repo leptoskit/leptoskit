@@ -272,7 +272,7 @@ pub fn ClipRow(title: String) -> Element {
 What each platform does:
 
 - **Web:** CSS `:hover` behind `@media (hover:hover)`, so touch screens never keep it, the `title` attribute, and the browser's `contextmenu` event.
-- **macOS, Windows, and Linux:** the window restyles the element without running your app, and shows the system's own tooltip. On Windows, the menu key opens the menu as well.
+- **macOS, Windows, and Linux:** the window restyles the element without running your app, and shows the system's own tooltip. On Windows, the menu key opens the menu as well, and on a Mac so does a Control-click.
 - **iOS, Android, HarmonyOS, watches, and the terminal:** nothing. The element looks as it does at rest.
 
 To run code when the pointer arrives or leaves, use `.on_hover(|entered| …)`.

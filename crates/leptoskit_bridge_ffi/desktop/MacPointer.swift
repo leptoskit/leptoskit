@@ -9,6 +9,7 @@ import LeptosKitBridge
 final class MacPointer: NSObject {
     static let hover: UInt32 = 13
     static let contextMenu: UInt32 = 15
+    static let primaryButton = 1 << 0
     private static let secondaryButton = 1 << 1
     private static let nodeKey = "lk.node"
 
@@ -17,7 +18,7 @@ final class MacPointer: NSObject {
     /// The node a widget shows.
     private let node: (NSView) -> Int?
     private var areas: [Int: NSTrackingArea] = [:]
-    private var clicks: [Int: NSClickGestureRecognizer] = [:]
+    private var clicks: [Int: [NSClickGestureRecognizer]] = [:]
 
     init(node: @escaping (NSView) -> Int?) {
         self.node = node
@@ -39,12 +40,17 @@ final class MacPointer: NSObject {
         }
 
         if props.tracksContextMenu != true {
-            if let click = clicks.removeValue(forKey: id) { widget.removeGestureRecognizer(click) }
+            stopMenu(id, widget)
         } else if clicks[id] == nil {
-            let click = NSClickGestureRecognizer(target: self, action: #selector(secondaryClicked(_:)))
-            click.buttonMask = Self.secondaryButton
-            widget.addGestureRecognizer(click)
-            clicks[id] = click
+            // AppKit reports a Control-click as a click of the primary button, so it needs its own recognizer.
+            clicks[id] = [Self.secondaryButton, Self.primaryButton].map { button in
+                let click = NSClickGestureRecognizer(target: self, action: #selector(secondaryClicked(_:)))
+                click.buttonMask = button
+                click.delegate = self
+                widget.addGestureRecognizer(click)
+
+                return click
+            }
         }
     }
 
@@ -52,12 +58,23 @@ final class MacPointer: NSObject {
     func forget(_ id: Int, _ widget: NSView?) {
         if let area = areas.removeValue(forKey: id) { widget?.removeTrackingArea(area) }
 
-        if let click = clicks.removeValue(forKey: id) { widget?.removeGestureRecognizer(click) }
+        stopMenu(id, widget)
     }
 
     func removeAll() {
         areas.removeAll()
         clicks.removeAll()
+    }
+
+    private func stopMenu(_ id: Int, _ widget: NSView?) {
+        for click in clicks.removeValue(forKey: id) ?? [] { widget?.removeGestureRecognizer(click) }
+    }
+
+    /// Whether a secondary click on this view asks it or a widget around it for a menu.
+    private func opensMenu(_ view: NSView) -> Bool {
+        sequence(first: view, next: \.superview).contains { view in
+            node(view).map { clicks[$0] != nil } ?? false
+        }
     }
 
     @objc(mouseEntered:) func mouseEntered(with event: NSEvent) { hovered(event, true) }
@@ -77,5 +94,19 @@ final class MacPointer: NSObject {
         // The guest counts from the top left corner of the window's content.
         let top = content.isFlipped ? point.y : content.bounds.height - point.y
         onEvent?(id, Self.contextMenu, "{\"x\":\(point.x),\"y\":\(top)}")
+    }
+}
+
+extension MacPointer: NSGestureRecognizerDelegate {
+    /// Gives a Control-click to the menu it opens, and not to a pressable's own recognizer as well.
+    func gestureRecognizer(
+        _ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent
+    ) -> Bool {
+        guard let click = recognizer as? NSClickGestureRecognizer, let view = click.view,
+              click.buttonMask == Self.primaryButton
+        else { return true }
+        let control = event.modifierFlags.contains(.control)
+
+        return click.target === self ? control : !(control && opensMenu(view))
     }
 }

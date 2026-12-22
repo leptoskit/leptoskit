@@ -3,8 +3,20 @@ import UIKit
 
 /// A tappable container reporting holds from its touch's start to its end or
 /// cancellation; a recognized tap cancels the touch.
+///
+/// Assistive technology finds one control named by the app's label. The shared tree refuses anything
+/// interactive inside a pressable, so its content only decorates it.
 final class PressView: UIView {
     var onHold: ((Bool) -> Void)?
+    /// Runs when assistive technology activates the control.
+    var onActivate: (() -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        guard isUserInteractionEnabled, let onActivate else { return false }
+        onActivate()
+
+        return true
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         onHold?(true)

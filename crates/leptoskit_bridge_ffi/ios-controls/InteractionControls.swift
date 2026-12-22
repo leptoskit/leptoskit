@@ -239,7 +239,7 @@ extension UIKitControls {
     }
 }
 
-private struct InteractionEvent {
+struct InteractionEvent {
     let node: Int
     let kind: UInt32
     let text: String

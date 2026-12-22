@@ -291,6 +291,7 @@ final class UIKitControls: UIResponder, UIApplicationDelegate {
             try vectorPaintReentryControls()
             try overlayControls()
             try boxControls()
+            try pressControls()
             try await nativeRiveImage()
             try await coldCandidate()
             try await replacement()

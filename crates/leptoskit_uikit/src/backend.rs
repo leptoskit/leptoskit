@@ -1041,10 +1041,6 @@ fn apply_button_props(
 			mtm,
 		);
 	}
-
-	if kind == NativeKind::Pressable {
-		button.setIsAccessibilityElement(true, mtm);
-	}
 }
 
 /// Masks passwords and prevents keyboard correction or capitalization.
