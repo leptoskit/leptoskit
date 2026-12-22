@@ -32,15 +32,15 @@ The vector files live in [`docs/src/assets`](https://github.com/leptoskit/leptos
 	<Swatch name="Ember" color="#e5304f" />
 	<Swatch name="Mint bright" color="#5ef2c2" />
 	<Swatch name="Mint" color="#14bf9b" />
-	<Swatch name="Ink" color="#34283f" />
-	<Swatch name="Paper" color="#fffaf0" />
+	<Swatch name="Ink" color="#2a1a40" />
+	<Swatch name="Paper" color="#ffffff" />
 </Swatches>
 
 Ember boxes use a gradient from ember warm at the top to ember at the bottom. The mint piece runs from mint bright at the top left to mint at the bottom right.
 
 ## Typography
 
-The wordmark is custom monoline lettering drawn as SVG strokes, so it needs no font. The website and docs use [skribble](https://github.com/openbudgetfun/skribble) lettering: Skribble Noto Sketch for headings and body text, and Skribble Mono Playful for code. These fonts are served locally under the SIL Open Font License. The paper-and-ink theme uses seeded sketches, while the leptoskit mark keeps its ember and mint identity.
+The wordmark is custom monoline lettering drawn as SVG strokes, so it needs no font. The website and docs use [skribble](https://github.com/openbudgetfun/skribble) lettering: Skribble Noto for headings and body text, and Skribble Mono Playful for code. These fonts are served locally under the SIL Open Font License. The paper-and-ink theme uses seeded sketches, while the leptoskit mark keeps its ember and mint identity.
 
 ## Using the mark
 

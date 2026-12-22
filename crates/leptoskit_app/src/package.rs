@@ -302,7 +302,7 @@ mod tests {
 			"docs/platforms/ios.md",
 			"docs/platforms/android.md",
 			"docs/_leptoskit/search.json",
-			"docs/assets/fonts/skribble/SkribbleNotoSketch-Regular.woff2",
+			"docs/assets/fonts/skribble/SkribbleNoto-Regular.woff2",
 			"docs/theme/skribble.css",
 			"rive/rive.js",
 		] {
