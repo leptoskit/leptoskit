@@ -236,6 +236,22 @@ impl InstalledBundles {
 		Ok(Some(decision))
 	}
 
+	/// Hash of the verified staged bundle currently eligible for a cold start.
+	/// For passive host notices only. This consumes no prompt and starts no
+	/// trial. A later launch always checks its own authorization again.
+	pub fn eligible_staged_release(&self) -> Result<Option<&str>, CodePushError> {
+		let Some(Candidate::Ready { release }) = &self.state.candidate else {
+			return Ok(None);
+		};
+
+		if self.config.track.is_none() || !self.authorized_trial()? {
+			return Ok(None);
+		}
+
+		self.load(Some(release))?;
+		Ok(Some(release))
+	}
+
 	/// Defer optional interruptions until this Unix second. A signed
 	/// security deadline still takes precedence. Legacy channels are unchanged.
 	pub fn snooze_rollout_until(&mut self, until: u64) -> Result<(), CodePushError> {

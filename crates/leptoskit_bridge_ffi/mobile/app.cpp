@@ -550,6 +550,43 @@ Java_dev_leptoskit_mobile_NativeUpdates_sync(JNIEnv* env, jclass, jlong handle) 
     return array(env, metadata);
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_dev_leptoskit_mobile_NativeUpdates_observeRollout(JNIEnv* env, jclass, jlong handle,
+    jbyteArray request) {
+    BorrowedArray value(env, request);
+
+    if (!value.valid()) {
+        invalid_update_argument(env);
+        return nullptr;
+    }
+
+    lk_buffer report{};
+
+    if (lk_updates_observe_rollout(updates(handle), value.data(), value.size(), &report) != 0) {
+        update_failure(env, lk_updates_error(updates(handle)));
+        return nullptr;
+    }
+
+    return array(env, report);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_leptoskit_mobile_NativeUpdates_snoozeRolloutUntil(JNIEnv* env, jclass, jlong handle,
+    jlong until) {
+    if (until < 0) {
+        jclass failure = env->FindClass("java/lang/IllegalArgumentException");
+        if (failure) {
+            env->ThrowNew(failure, "negative rollout snooze time");
+            env->DeleteLocalRef(failure);
+        }
+        return;
+    }
+
+    if (lk_updates_snooze_rollout_until(updates(handle), static_cast<uint64_t>(until)) != 0) {
+        update_failure(env, lk_updates_error(updates(handle)));
+    }
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_dev_leptoskit_mobile_NativeUpdates_confirm(JNIEnv* env, jclass, jlong handle,
     jbyteArray receipt) {

@@ -28,8 +28,10 @@ use leptoskit_bridge_ffi::updates::lk_updates_confirm;
 use leptoskit_bridge_ffi::updates::lk_updates_destroy;
 use leptoskit_bridge_ffi::updates::lk_updates_error;
 use leptoskit_bridge_ffi::updates::lk_updates_launch;
+use leptoskit_bridge_ffi::updates::lk_updates_observe_rollout;
 use leptoskit_bridge_ffi::updates::lk_updates_open;
 use leptoskit_bridge_ffi::updates::lk_updates_reject;
+use leptoskit_bridge_ffi::updates::lk_updates_snooze_rollout_until;
 use leptoskit_bridge_ffi::updates::lk_updates_sync;
 
 fn take(buffer: Buffer) -> String {
@@ -93,6 +95,11 @@ fn disabled_updates_and_dev_reload_stubs_report_diagnostics() {
 			-1
 		);
 		assert_eq!(lk_updates_sync(ptr::null_mut(), error.as_mut_ptr()), -1);
+		assert_eq!(
+			lk_updates_observe_rollout(ptr::null_mut(), ptr::null(), 0, error.as_mut_ptr()),
+			-1
+		);
+		assert_eq!(lk_updates_snooze_rollout_until(ptr::null_mut(), 0), -1);
 		assert_eq!(lk_updates_confirm(ptr::null_mut(), ptr::null(), 0), -1);
 		assert_eq!(lk_updates_reject(ptr::null_mut(), ptr::null(), 0), -1);
 		assert!(take(lk_updates_error(ptr::null_mut())).contains("not enabled"));

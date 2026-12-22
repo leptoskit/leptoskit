@@ -19,6 +19,9 @@ use leptoskit_codepush::installed::UpdateConfiguration;
 use crate::Buffer;
 
 #[cfg(feature = "updates")]
+mod rollout;
+
+#[cfg(feature = "updates")]
 const MAX_CONFIGURATION_BYTES: usize = 1024 * 1024;
 #[cfg(feature = "updates")]
 const MAX_EMBEDDED_BYTES: usize = 32 * 1024 * 1024;
@@ -38,6 +41,8 @@ const HTTP_DISABLED_ERROR: &str = "codepush HTTP updates are not enabled in this
 pub struct Updates {
 	#[cfg(feature = "updates")]
 	bundles: InstalledBundles,
+	#[cfg(feature = "updates")]
+	work: rollout::ProtectedWork,
 	#[cfg(feature = "updates")]
 	error: String,
 	#[cfg(not(feature = "updates"))]
@@ -154,6 +159,7 @@ pub unsafe extern "C" fn lk_updates_open(
 					.map_err(|error| error.to_string())?;
 				Ok(Updates {
 					bundles,
+					work: rollout::ProtectedWork::default(),
 					error: String::new(),
 				})
 			})()
@@ -221,6 +227,7 @@ pub unsafe extern "C" fn lk_updates_launch(
 			.launch()
 			.map_err(|error| error.to_string())
 			.and_then(|launch| {
+				updates.work.launched(&launch.metadata.receipt);
 				let envelope = LaunchEnvelope {
 					metadata: &launch.metadata,
 					recovery: updates.bundles.recovery_diagnostic(),
@@ -284,6 +291,72 @@ pub unsafe extern "C" fn lk_updates_sync(updates: *mut Updates, metadata: *mut B
 				});
 			updates.record(result)
 		}
+	}
+}
+
+/// Observes a rollout or records protected work. The JSON contract is in
+/// `leptoskit_bridge.h`. A begin must return a token before any side effects.
+///
+/// # Safety
+/// Exclusively borrow the owner on its worker. `request` addresses `len` readable
+/// bytes. `report` is writable, aligned and receives an owned buffer on success.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_updates_observe_rollout(
+	updates: *mut Updates,
+	request: *const u8,
+	len: usize,
+	report: *mut Buffer,
+) -> i32 {
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (updates, request, len, report);
+		-1
+	}
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: The caller exclusively lends the owner for this operation.
+		let Some(updates) = (unsafe { updates.as_mut() }) else {
+			return -1;
+		};
+
+		if report.is_null() {
+			return updates.record(Err("rollout output is null".into()));
+		}
+
+		// SAFETY: The request is borrowed only until it has been decoded.
+		let result = unsafe { input(request, len, 4096) }
+			.and_then(|bytes| updates.work.observe(&mut updates.bundles, bytes))
+			.map(|json| {
+				// SAFETY: The caller supplied writable output storage.
+				unsafe { report.write(Buffer::new(json.into())) };
+			});
+		updates.record(result)
+	}
+}
+
+/// Defers optional interruptions until a Unix second, subject to signed deadlines.
+///
+/// # Safety
+/// Exclusively borrow the live owner on its serialized worker.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_updates_snooze_rollout_until(updates: *mut Updates, until: u64) -> i32 {
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (updates, until);
+		-1
+	}
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: The caller exclusively lends the owner for this operation.
+		let Some(updates) = (unsafe { updates.as_mut() }) else {
+			return -1;
+		};
+
+		let result = updates
+			.bundles
+			.snooze_rollout_until(until)
+			.map_err(|e| e.to_string());
+		updates.record(result)
 	}
 }
 

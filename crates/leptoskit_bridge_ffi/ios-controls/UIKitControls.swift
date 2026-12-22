@@ -296,6 +296,7 @@ final class UIKitControls: UIResponder, UIApplicationDelegate {
             try await scene()
             try await normalScene()
             try await asyncRequestDuringClose()
+            try await quietUpdateControls()
         } catch { record(false, "unexpected control error: \(error)") }
         record(failures == 0, "ALL CONTROLS COMPLETE")
     }

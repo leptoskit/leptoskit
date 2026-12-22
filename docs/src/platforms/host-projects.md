@@ -352,9 +352,71 @@ The store build carries a first copy of your app, `app.lkb`, with the trusted ke
 
 With [`codepush.provenance`](../guide/05-code-push.md#requiring-source-approvals) set, `codepush.json` carries that policy too. **Check for update** then also requires enough independent source approvals before it downloads anything, and every launch checks the stored approvals again.
 
+### Quiet updates
+
+A `codepush.json` that also carries a release `track` object turns the update bar off on iOS and Android. Updates then install only when the app starts from scratch:
+
+- Each launch picks one release and keeps it for the life of the process. Rotating the phone, switching to dark mode, reopening a scene, or returning from the background never swaps the code that is running, so nothing the user is typing, buying, signing in to, or capturing is interrupted.
+- Once that release has drawn its first screen and been confirmed, the host checks once in the background, off the UI thread. It downloads, verifies and stores an eligible release. At the next cold start the host checks the signed rollout and any outstanding work again before trying the release. If its first screen fails, the host goes back to the working release.
+- The host checks the downloaded bundle and its signed rollout before showing **Update downloaded.** It hides the card during protected work, while a snooze applies, or when it cannot verify eligibility. Returning to the app checks local eligibility again without another download or using up the app's one-time save or store prompt.
+- The card uses the system's colours and text size, never takes focus, and requests one screen reader announcement per process. **Dismiss** hides that bundle across windows and restarts. It leaves the download in place. The app never restarts itself or locks the user out.
+- Nothing is shown when a check finds nothing or fails; the reason goes to the [log](../guide/37-reading-logs.md). If the update store can't be opened, the app runs the copy it shipped with.
+
+The `track` object turns this on only when `enabled` is `true`. A configuration with `enabled` alone keeps the update bar described above.
+
+#### Protect edits and operations
+
+If a user starts a payment, a cold start must leave them on the working release until you can reconcile it. On iOS and Android a Wasm app with the `guest` feature uses `leptoskit::guest::rollout`. The generated host registers this capability before starting the guest. The app decides which work needs protection and explicitly marks each start as sensitive or ordinary.
+
+For example, ask once for admission when the user confirms a payment. Keep the token with that payment until it settles. Here `payments` is the app's own coordinator.
+
+```rust
+use leptoskit::guest::rollout::{self, Admission, Connectivity, Work};
+
+let connection = Connectivity::Online;
+match rollout::begin(Work::InFlight, true, connection).await {
+    Ok(Admission::Disabled) => payments.continue_if_requested(),
+    Ok(Admission::Granted { token, .. }) => payments.continue_if_requested_with(token),
+    Ok(Admission::Denied(decision)) => payments.show_update_options(decision),
+    Err(error) => payments.show_retry(error),
+}
+```
+
+Legacy and development configurations on these hosts answer `Disabled`. An older shell missing this capability returns `Error::Unavailable`. Treat errors as a failed check. Keep a new sensitive operation pending until the user retries. Never retry the side effect on a wake, resume or late reply.
+
+Use `Work::Unsaved` for edits. After successful persistence or settlement, call `rollout::complete(&token, connection).await` once. Call `rollout::saved_or_recovered(connection).await` separately once **all** work is durable. Cancelling a wait or unloading a guest can leave a hold even if no token reached the app. In that case, reconcile from durable records after a cold start. Dropping a future never confirms recovery.
+
+On resume, use `rollout::observe(rollout::Point::Running, connection).await` for a fresh decision. Choose `Point::SafePoint` at a natural break. `Observation::Enabled(None)` means the host has no signed offer yet. `rollout::snooze_until(unix_seconds).await` defers optional interruptions, subject to the signed deadline.
+
+#### Using the native host directly
+
+Native code can use `LeptosKitApplicationController.rollout` on iOS or `LeptosKitApplicationView.rollout` on Android after launch. Both are absent for legacy and development hosts.
+
+The same serial worker handles observations, snoozes and blocking downloads. A reply can wait behind a download. Keep the UI responsive and let the user cancel while waiting. Save local drafts independently as the user types. The host stores a hold on updates, never your draft or payment details. Start no protected side effects until a successful reply supplies a token and you have checked that the user still wants the operation. If they cancelled, reconcile the unused token without starting the operation.
+
+On iOS, wait for a token before starting the operation. In this example, cancelling the payment cancels the Swift task. Keep the token in your payment coordinator until settlement or reconciliation succeeds.
+
+```swift
+guard let rollout = controller.rollout else { return }
+let start = try await rollout.observeRollout(.inFlight(sensitive: true), connectivity: .online)
+guard let token = start.token else { return }
+if !Task.isCancelled {
+    try await settlePaymentAndSaveReceipt()
+}
+_ = try await rollout.observeRollout(.completed(token: token), connectivity: .online)
+```
+
+On Android, `rollout.observeRollout(RolloutWork.InFlight(sensitive = true), RolloutConnectivity.ONLINE) { result -> … }` delivers a `Result<RolloutObservation>` on the main thread. Wait for a successful result with a token. After settlement, send `RolloutWork.Completed(token)`. Use `Unsaved` for edits on either platform. Each start gets its own token even when several windows share the same installer.
+
+Completion settles one token. Only after **all** outstanding work has settled and you have durably saved or recovered everything, including work from previous runs, send `.savedOrRecovered` or `RolloutWork.SavedOrRecovered`. A failed save, a background transition and a new launch never count as confirmation. After a crash, the hold survives and the old tokens expire. Use your durable records to reconcile earlier payments and restore drafts before acknowledging recovery. Never replay an old token or issue a blanket acknowledgement at startup.
+
+Observe `running` for a passive check or `safePoint` at a natural break. An absent decision means no signed offer yet. A grace deadline uses Unix seconds. After the deadline, a restricted start gets no token for **new sensitive operations only**. Keep reading, saving, finishing existing work and recovery available, even on errors. Supply `offline` when disconnected and `online` when connected. Use `storeAvailable` only after confirming a suitable store build for this installation. Offer a store link on a user tap. A recovery action keeps retry available. Only show an invitation when `prompt` is true.
+
+Use `snoozeRollout` with a Unix second to defer optional interruptions, or zero to cancel. A signed security deadline takes precedence. An `activate` decision only means the release is eligible for a later cold start.
+
 Release builds only reach `https://` servers; debug builds can use a local `http://` server with `codepush.allow_http = true`. Downloads follow no redirects, are capped at 32 MiB, and time out after 15 seconds to connect, 30 seconds to respond, and 10 minutes in total. If the update store fails, the host runs the copy it shipped with and says updates are unavailable.
 
-Code push protects startup only: a release that draws its first screen and fails later is not rolled back automatically. Updates are checked only when the user taps the button, and `codepush.mandatory` isn't read yet. A release that needs a new plugin, permission, or host interface needs a store release with a new `update_contract`. The new store build rewrites its host descriptor; the next release's signed requirements are checked against it. Store review rules still apply to what a download changes.
+Code push protects startup only: a release that draws its first screen and fails later is not rolled back automatically. With the update bar, updates are checked only when the user taps the button; with quiet updates, once per launch. `codepush.mandatory` isn't read yet, and a quiet host never forces an update or asks the user to act. A release that needs a new plugin, permission, or host interface needs a store release with a new `update_contract`. The new store build rewrites its host descriptor; the next release's signed requirements are checked against it. Store review rules still apply to what a download changes.
 
 ## HarmonyOS
 

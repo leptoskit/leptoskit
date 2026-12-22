@@ -80,6 +80,8 @@ private fun guest(status: Int): LeptosKitView {
     put(view, "closingJobs", emptyList<Job>())
 
     put(view, "services", service)
+    // An unpainted renderer: the application view reads the guest's canvas on every swap.
+    put(view, "renderer", allocate(NativeWidgetRenderer::class.java))
 
     return view
 }

@@ -4,9 +4,11 @@
 #include <string.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <unistd.h>
 
 struct lk_app {
     int identifier;
+    int build;
     int rendered;
     int status;
     int requested;
@@ -22,6 +24,26 @@ static int hold;
 static int releases[owner_limit];
 static int polls[owner_limit];
 static lk_app *owners[owner_limit];
+
+/* Scenario 5 is a quiet update store. Its state outlives store handles, like
+   the store directory, so closing the process session and opening the store
+   again is a cold start. Counters record every store call; the hold switches
+   park the release worker inside sync or confirm until released. */
+enum {
+    quiet_launches, quiet_syncs, quiet_confirms, quiet_rejects, quiet_abandoned,
+    quiet_hold_sync, quiet_hold_confirm, quiet_fail_sync, quiet_fail_build,
+    quiet_confirmed, quiet_staged, quiet_trial,
+    quiet_dirty, quiet_busy, quiet_snoozed, quiet_invalid, quiet_notices, quiet_hold_notice, quiet_fields
+};
+static _Atomic int quiet[quiet_fields];
+static uint32_t quiet_run;
+
+int fixture_quiet(int field) { return atomic_load(&quiet[field]); }
+void fixture_quiet_set(int field, int value) { atomic_store(&quiet[field], value); }
+
+static void quiet_wait(int field) {
+    while (atomic_load(&quiet[field])) usleep(1000);
+}
 
 static lk_buffer bytes(const char *text) {
     char *copy = strdup(text);
@@ -39,12 +61,16 @@ void lk_log_write(uint32_t level, const uint8_t *target, size_t target_len,
 }
 
 void fixture_reset(int mode) {
+    quiet_run = arc4random();
     scenario = mode;
     next_identifier = 0;
     hold = 0;
     memset(releases, 0, sizeof(releases));
     memset(polls, 0, sizeof(polls));
     memset(owners, 0, sizeof(owners));
+
+    for (int field = 0; field < quiet_fields; field++) atomic_store(&quiet[field], 0);
+    atomic_store(&quiet[quiet_confirmed], 1);
 }
 
 int fixture_releases(int identifier) { return releases[identifier]; }
@@ -66,6 +92,8 @@ lk_app *leptoskit_app_create_with_context(const uint8_t *wasm, size_t len,
     app->identifier = ++next_identifier;
     owners[app->identifier] = app;
 
+    if (len > 8 && memcmp(wasm, "fixture-", 8) == 0) app->build = atoi((const char *)wasm + 8);
+
     return app;
 }
 
@@ -77,6 +105,8 @@ int32_t lk_app_activate_service(lk_app *app, lk_service_callbacks callbacks) {
 
 int32_t lk_app_poll_service(lk_app *app) {
     app->service_polled = 1;
+
+    if (scenario == 5) return app->build && app->build == fixture_quiet(quiet_fail_build) ? service_failure : 0;
 
     return scenario == 1 && app->identifier == 1 ? service_failure : 0;
 }
@@ -115,6 +145,17 @@ void lk_app_destroy(lk_app *app) {
 
 lk_buffer lk_app_error(lk_app *app) { return bytes("candidate service failed"); }
 lk_bridge *lk_app_plugins(lk_app *app) { return (lk_bridge *)app; }
+int64_t lk_bridge_register(lk_bridge *bridge, const uint8_t *name, size_t name_len,
+    const uint32_t *methods, size_t method_count) {
+    const char *rollout = "leptoskit.rollout";
+    if (!bridge || name_len != strlen(rollout) || memcmp(name, rollout, name_len) || method_count != 5) abort();
+    for (size_t i = 0; i < method_count; ++i) if (methods[i] != i) abort();
+    return 1;
+}
+int32_t lk_bridge_grant(lk_bridge *bridge, uint32_t plugin, uint32_t method, bool allowed) {
+    if (!bridge || plugin != 1 || method >= 5 || !allowed) abort();
+    return 0;
+}
 int32_t lk_app_start(lk_app *app, float width, float height) { return 0; }
 int32_t lk_app_resize(lk_app *app, float width, float height, bool dark) { return 0; }
 int32_t lk_app_wake(lk_app *app) { return 0; }
@@ -187,15 +228,25 @@ lk_buffer lk_app_render_binary(lk_app *app) {
         // and corner radius 11.
         put(&out, (const uint8_t[]){1}, 1);
         put_u32(&out, 1);
-        put(&out, (const uint8_t[]){4}, 1);
-        put(&out, "text", 4);
-        int painted = app->identifier == 2;
-        put_u32(&out, (1u << 0) | (1u << 4) | (painted ? (1u << 6) | (1u << 11) : 0));
         char text[32], label[32];
         snprintf(text, sizeof(text), "Guest %d", app->identifier);
-
         snprintf(label, sizeof(label), "guest-%d", app->identifier);
-        put_text(&out, text);
+
+        // Scenario 5 renders an editable field the guest leaves to the person.
+        int editable = scenario == 5;
+        int painted = !editable && app->identifier == 2;
+
+        if (editable) {
+            put(&out, (const uint8_t[]){10}, 1);
+            put(&out, "text_input", 10);
+            put_u32(&out, 1u << 4);
+        } else {
+            put(&out, (const uint8_t[]){4}, 1);
+            put(&out, "text", 4);
+            put_u32(&out, (1u << 0) | (1u << 4) | (painted ? (1u << 6) | (1u << 11) : 0));
+            put_text(&out, text);
+        }
+
         put_text(&out, label);
 
         if (painted) {
@@ -223,7 +274,35 @@ lk_updates *lk_updates_open(const uint8_t *config, size_t config_len,
     return calloc(1, sizeof(lk_updates));
 }
 void lk_updates_destroy(lk_updates *updates) { free(updates); }
+static int32_t quiet_launch(lk_buffer *wasm, lk_buffer *metadata) {
+    atomic_fetch_add(&quiet[quiet_launches], 1);
+
+    // Launching again abandons an unconfirmed trial, as the real store does.
+    if (fixture_quiet(quiet_trial)) {
+        atomic_fetch_add(&quiet[quiet_abandoned], 1);
+        fixture_quiet_set(quiet_trial, 0);
+    }
+
+    int staged = fixture_quiet(quiet_dirty) || fixture_quiet(quiet_snoozed) ? 0 : fixture_quiet(quiet_staged);
+    int build = staged ? staged : fixture_quiet(quiet_confirmed);
+
+    if (staged) {
+        fixture_quiet_set(quiet_trial, staged);
+        fixture_quiet_set(quiet_staged, 0);
+    }
+
+    char text[160];
+    snprintf(text, sizeof(text), "fixture-%d", build);
+    *wasm = bytes(text);
+    snprintf(text, sizeof(text), "{\"receipt\":\"quiet-%d\",\"version\":\"%d\",\"build\":%d,\"candidate\":%s}",
+        fixture_quiet(quiet_launches), build, build, staged ? "true" : "false");
+    *metadata = bytes(text);
+
+    return 0;
+}
+
 int32_t lk_updates_launch(lk_updates *updates, lk_buffer *wasm, lk_buffer *metadata) {
+    if (scenario == 5) return quiet_launch(wasm, metadata);
     updates->launch++;
     *wasm = bytes("fixture");
     *metadata = bytes(updates->launch == 1
@@ -233,13 +312,83 @@ int32_t lk_updates_launch(lk_updates *updates, lk_buffer *wasm, lk_buffer *metad
     return 0;
 }
 int32_t lk_updates_sync(lk_updates *updates, lk_buffer *metadata) {
+    if (scenario == 5) {
+        atomic_fetch_add(&quiet[quiet_syncs], 1);
+        quiet_wait(quiet_hold_sync);
+
+        if (fixture_quiet(quiet_fail_sync)) return -1;
+
+        if (!fixture_quiet(quiet_staged)) fixture_quiet_set(quiet_staged, fixture_quiet(quiet_confirmed) + 1);
+        char text[96];
+        int staged = fixture_quiet(quiet_staged);
+        snprintf(text, sizeof(text), "{\"status\":\"staged\",\"version\":\"%d\",\"build\":%d}", staged, staged);
+        *metadata = bytes(text);
+
+        return 0;
+    }
+
     *metadata = bytes("{\"status\":\"staged\",\"version\":\"2\",\"build\":2}");
 
     return 0;
 }
 
-int32_t lk_updates_confirm(lk_updates *updates, const uint8_t *receipt, size_t len) { return 0; }
-int32_t lk_updates_reject(lk_updates *updates, const uint8_t *receipt, size_t len) { return 0; }
+int32_t lk_updates_observe_rollout(lk_updates *updates, const uint8_t *request, size_t len, lk_buffer *report) {
+    if (scenario != 5 || !request || !len || len >= 256) return -1;
+    char input[256] = {0};
+    memcpy(input, request, len);
+    if (strstr(input, "\"notice\"")) {
+        int staged = fixture_quiet(quiet_staged);
+        bool eligible = staged && !fixture_quiet(quiet_dirty) && !fixture_quiet(quiet_snoozed);
+        atomic_fetch_add(&quiet[quiet_notices], 1);
+        quiet_wait(quiet_hold_notice);
+        if (fixture_quiet(quiet_invalid)) return -1;
+        char text[128];
+        snprintf(text, sizeof(text), "{\"eligible\":\"%056x%08x\"}", quiet_run, staged);
+        *report = bytes(eligible ? text : "{\"eligible\":null}");
+        return 0;
+    }
+    if (strstr(input, "\"in_flight\"") || strstr(input, "\"unsaved\"")) {
+        fixture_quiet_set(quiet_dirty, 1);
+        int index = atomic_fetch_add(&quiet[quiet_busy], 1);
+        *report = bytes(index ? "{\"decision\":null,\"token\":\"two\"}" : "{\"decision\":null,\"token\":\"one\"}");
+        return 0;
+    }
+    if (strstr(input, "\"completed\"")) atomic_fetch_sub(&quiet[quiet_busy], 1);
+    if (strstr(input, "\"saved_or_recovered\"")) {
+        if (fixture_quiet(quiet_busy)) return -1;
+        fixture_quiet_set(quiet_dirty, 0);
+    }
+    *report = bytes("{\"decision\":{\"action\":\"recovery\",\"urgency\":\"grace\",\"deadline_unix\":4000000000,\"prompt\":false}}");
+    return 0;
+}
+
+int32_t lk_updates_snooze_rollout_until(lk_updates *updates, uint64_t until) {
+    if (scenario != 5 || (until && until != 4000000000)) return -1;
+    fixture_quiet_set(quiet_snoozed, until != 0);
+    return 0;
+}
+
+int32_t lk_updates_confirm(lk_updates *updates, const uint8_t *receipt, size_t len) {
+    if (scenario != 5) return 0;
+    atomic_fetch_add(&quiet[quiet_confirms], 1);
+    quiet_wait(quiet_hold_confirm);
+    int trial = fixture_quiet(quiet_trial);
+
+    if (trial) {
+        fixture_quiet_set(quiet_confirmed, trial);
+        fixture_quiet_set(quiet_trial, 0);
+    }
+
+    return 0;
+}
+
+int32_t lk_updates_reject(lk_updates *updates, const uint8_t *receipt, size_t len) {
+    if (scenario != 5) return 0;
+    atomic_fetch_add(&quiet[quiet_rejects], 1);
+    fixture_quiet_set(quiet_trial, 0);
+
+    return 0;
+}
 lk_buffer lk_updates_error(lk_updates *updates) { return bytes("release fixture failure"); }
 int32_t lk_bundle_entry(const uint8_t *embedded, size_t len, lk_buffer *wasm, lk_buffer *error) {
     *wasm = bytes("fixture");

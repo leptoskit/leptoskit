@@ -824,9 +824,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ${{ runner.temp }}/ios-codepush-target
-          key: main-ios-codepush-target-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            main-ios-codepush-target-${{ runner.os }}-
+          key: main-ios-codepush-target-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'crates/**') }}
 
       - name: run iOS simulator code push and rollback journey
         shell: bash
@@ -1018,9 +1016,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/android-codepush-target
-          key: main-android-codepush-target-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            main-android-codepush-target-${{ runner.os }}-
+          key: main-android-codepush-target-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'crates/**') }}
 
       - name: run Android emulator code push journey
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
