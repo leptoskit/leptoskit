@@ -13,10 +13,10 @@
 set -euo pipefail
 
 image="${1:?usage: cloud_builder_smoke.sh <image>}"
-# From Amazon's copy of Docker's own images, which has no anonymous limit a
-# shared runner's address runs into.
-base="${CLOUD_BUILDER_SMOKE_BASE:-public.ecr.aws/docker/library/busybox:1.36}"
-registry_image="${CLOUD_BUILDER_SMOKE_REGISTRY:-public.ecr.aws/docker/library/registry:2}"
+# From GitHub's registry: Docker Hub and Amazon's public one both turn away
+# anonymous pulls from an address that has made many, as a shared runner's has.
+base="${CLOUD_BUILDER_SMOKE_BASE:-ghcr.io/containerd/busybox:1.36@sha256:7b3ccabffc97de872a30dfd234fd972a66d247c8cfc69b0550f276481852627c}"
+registry_image="${CLOUD_BUILDER_SMOKE_REGISTRY:-ghcr.io/distribution/distribution:3.0.0@sha256:4ba3adf47f5c866e9a29288c758c5328ef03396cb8f5f6454463655fa8bc83e2}"
 work="$(mktemp -d)"
 name="cloud-builder-smoke-$$"
 registry="$name-registry"
