@@ -19,7 +19,10 @@ apple-usage-descriptions = [
 	"NSHealthUpdateUsageDescription",
 	"NSMotionUsageDescription",
 ]
-apple-entitlements = ["com.apple.developer.healthkit"]
+apple-entitlements = [
+	"com.apple.developer.healthkit",
+	"com.apple.developer.healthkit.background-delivery",
+]
 android-type = "dev.leptoskit.plugins.wearable.WearablePlugin"
 android-context = true
 android-dependencies = [
@@ -30,6 +33,8 @@ android-permissions = [
 	"android.permission.ACTIVITY_RECOGNITION",
 	"android.permission.BODY_SENSORS",
 	"android.permission.BODY_SENSORS_BACKGROUND",
+	"android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND",
+	"android.permission.health.READ_HEART_RATE",
 ]
 harmonyos-type = "WearablePlugin"
 harmonyos-context = true

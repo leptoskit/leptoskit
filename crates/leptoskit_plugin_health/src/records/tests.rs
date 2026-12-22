@@ -328,3 +328,20 @@ fn requests_encode_exactly_and_reject_empty_ranges() {
 		Err(Error::InvalidArgument)
 	);
 }
+
+#[test]
+fn a_change_names_at_least_one_type() {
+	let reply = |types: u32, flags: u32| [types.to_le_bytes(), flags.to_le_bytes()].concat();
+	assert_eq!(
+		decode_changed(&reply(0b1_0001, 0)),
+		Ok(DataTypes::of(&[DataType::HeartRate, DataType::Steps]))
+	);
+	for invalid in [
+		reply(0, 0),
+		reply(1, 1),
+		reply(1 << 13, 0),
+		vec![1, 0, 0, 0],
+	] {
+		assert_eq!(decode_changed(&invalid), Err(Error::InvalidArgument));
+	}
+}

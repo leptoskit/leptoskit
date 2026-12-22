@@ -118,9 +118,14 @@ class WearablePlugin(
             override fun onNewDataPointsReceived(dataPoints: DataPointContainer) {
                 val now = System.currentTimeMillis()
                 val bootEpochMs = now - SystemClock.elapsedRealtime()
+                // The watch saves power by handing over many minutes at once, so
+                // each reading carries the time it was taken.
                 for (point in dataPoints.getData(DataType.HEART_RATE_BPM)) {
-                    val bpm = (point as? SampleDataPoint<Double>)?.value ?: continue
-                    if (bpm > 0.0) enqueue(encodeHeartRate(now, bpm, ACCURACY_HIGH))
+                    val sample = point as? SampleDataPoint<Double> ?: continue
+                    val takenMs = bootEpochMs + sample.timeDurationFromBoot.toMillis()
+                    if (sample.value > 0.0) {
+                        enqueue(encodeHeartRate(takenMs.coerceAtMost(now), sample.value, ACCURACY_HIGH))
+                    }
                 }
                 for (point in dataPoints.getData(DataType.STEPS)) {
                     val count = point.value
@@ -224,25 +229,31 @@ class WearablePlugin(
     private fun granted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
+    // Android 16 (Wear OS 6) splits the body sensor permissions into health
+    // ones for apps that target it.
+    private val healthPermissions =
+        Build.VERSION.SDK_INT >= 36 && context.applicationInfo.targetSdkVersion >= 36
+    private val heartRatePermission =
+        if (healthPermissions) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS
+    private val backgroundPermission =
+        when {
+            healthPermissions -> "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
+            Build.VERSION.SDK_INT >= 33 -> "android.permission.BODY_SENSORS_BACKGROUND"
+            else -> null
+        }
+
     private fun permissionState(): Int {
         if (!isWatch()) return 4
-        val body = granted(Manifest.permission.BODY_SENSORS)
-        if (!body) return if (requestedOnce) 3 else 0
-        val background =
-            if (Build.VERSION.SDK_INT >= 33) {
-                granted("android.permission.BODY_SENSORS_BACKGROUND")
-            } else {
-                true
-            }
-        return if (background) 2 else 1
+        if (!granted(heartRatePermission)) return if (requestedOnce) 3 else 0
+        return if (backgroundPermission == null || granted(backgroundPermission)) 2 else 1
     }
 
     private suspend fun requestPermissions(mask: Int): ByteArray {
         if (!isWatch()) return encodeU32(4)
         val host = permissionHost ?: return encodeU32(permissionState())
         val needed = mutableListOf<String>()
-        if (!granted(Manifest.permission.BODY_SENSORS)) {
-            needed += Manifest.permission.BODY_SENSORS
+        if (!granted(heartRatePermission)) {
+            needed += heartRatePermission
         }
         val wantsActivity = (mask and ((1 shl 4) or (1 shl 5) or (1 shl 6) or (1 shl 7))) != 0
         if (wantsActivity && Build.VERSION.SDK_INT >= 29 && !granted(Manifest.permission.ACTIVITY_RECOGNITION)) {
@@ -253,12 +264,9 @@ class WearablePlugin(
             host.requestNativePermissions(needed.toTypedArray())
             if (closed) throw PluginException(PluginException.CANCELLED)
         }
-        // Android 13+ requires BODY_SENSORS_BACKGROUND to be requested in a separate step after BODY_SENSORS.
-        if (Build.VERSION.SDK_INT >= 33 &&
-            granted(Manifest.permission.BODY_SENSORS) &&
-            !granted("android.permission.BODY_SENSORS_BACKGROUND")
-        ) {
-            host.requestNativePermissions(arrayOf("android.permission.BODY_SENSORS_BACKGROUND"))
+        // Background access is asked for in a step of its own, after the sensor itself.
+        if (backgroundPermission != null && granted(heartRatePermission) && !granted(backgroundPermission)) {
+            host.requestNativePermissions(arrayOf(backgroundPermission))
             if (closed) throw PluginException(PluginException.CANCELLED)
         }
         return encodeU32(permissionState())
@@ -324,6 +332,9 @@ class WearablePlugin(
             }
         }
         if (mask and (1 shl 4) != 0) {
+            // Steps between two live sessions belong to neither.
+            lastStepCounter = null
+            lastStepTimeMs = null
             sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.let {
                 sensorManager.registerListener(sensorListener, it, delayUs)
             }

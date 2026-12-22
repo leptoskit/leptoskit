@@ -13,6 +13,9 @@ import CoreMotion
 /// biometrics (heart rate, active calories, distance, SpO2, respiratory rate),
 /// `HKObserverQuery` + `enableBackgroundDelivery` for passive updates, and
 /// `CMPedometer` for live steps and floors climbed.
+///
+/// Steps, floors, calories, and distance are amounts counted since the reading
+/// before, though a workout and `CMPedometer` report running totals.
 @MainActor
 public final class WearablePlugin: NSObject, NativePlugin {
     public let name = "wearable"
@@ -24,10 +27,37 @@ public final class WearablePlugin: NSObject, NativePlugin {
     private var workoutSession: HKWorkoutSession?
     private var workoutBuilder: HKLiveWorkoutBuilder?
     private var observerQueries: [HKObserverQuery] = []
+    private var passive: Passive?
+    private var live: Live?
     private var buffer: [Data] = []
     private var dropped: UInt32 = 0
     private var waiters: [CheckedContinuation<Data, Error>] = []
     private var closed = false
+
+    private static let maxBatch = 128
+    /// Samples read at a time, so that a long gap never overflows the buffer.
+    private nonisolated static let pageSize = 64
+
+    /// One run of passive monitoring, and how far each type has been read.
+    @MainActor
+    private final class Passive {
+        let predicate = HKQuery.predicateForSamples(withStart: Date(), end: nil, options: .strictStartDate)
+        var anchors: [String: HKQueryAnchor] = [:]
+        /// Types being read, and those written again meanwhile.
+        var reading: [String: Bool] = [:]
+    }
+
+    /// One live session, and what of its totals has been passed on.
+    @MainActor
+    private final class Live {
+        let mask: UInt32
+        var totals: RunningTotals
+
+        init(mask: UInt32, startMs: Int64) {
+            self.mask = mask
+            totals = RunningTotals(startMs: startMs)
+        }
+    }
 
     public override init() {
         super.init()
@@ -124,17 +154,29 @@ public final class WearablePlugin: NSObject, NativePlugin {
             (1 << 6, .activeEnergyBurned),
             (1 << 7, .distanceWalkingRunning)
         ]
+        let run = Passive()
+        passive = run
         for (bit, identifier) in ids where mask & bit != 0 {
             guard let sampleType = HKObjectType.quantityType(forIdentifier: identifier) else { continue }
-            try await healthStore.enableBackgroundDelivery(for: sampleType, frequency: .immediate)
-            let query = HKObserverQuery(sampleType: sampleType, predicate: nil) { [weak self] _, completion, _ in
-                completion()
+            let query = HKObserverQuery(sampleType: sampleType, predicate: nil) { @Sendable [weak self] _, completion, _ in
+                let delivery = Delivery(answer: completion)
                 Task { @MainActor in
-                    await self?.fetchLatest(identifier: identifier)
+                    await self?.readNew(sampleType, run)
+                    delivery.answer()
                 }
             }
             observerQueries.append(query)
             healthStore.execute(query)
+            do {
+                try await healthStore.enableBackgroundDelivery(for: sampleType, frequency: .immediate)
+            } catch {
+                // Readings still arrive while the app runs.
+                NativeLog.warn(
+                    NativeLog.bridge,
+                    "wearable: no background updates for \(identifier.rawValue): \(error.localizedDescription)"
+                )
+            }
+            guard passive === run else { return }
         }
     }
 
@@ -143,6 +185,12 @@ public final class WearablePlugin: NSObject, NativePlugin {
             healthStore.stop(query)
         }
         observerQueries.removeAll()
+        passive = nil
+    }
+
+    /// HealthKit's completion handler may be called from any thread.
+    private struct Delivery: @unchecked Sendable {
+        let answer: HKObserverQueryCompletionHandler
     }
 
     private func startLive(data: Data) async throws {
@@ -169,23 +217,21 @@ public final class WearablePlugin: NSObject, NativePlugin {
         workoutSession = session
         workoutBuilder = builder
         let now = Date()
+        let run = Live(mask: mask, startMs: Int64(now.timeIntervalSince1970 * 1000))
+        live = run
         session.startActivity(with: now)
         try await builder.beginCollection(at: now)
+        guard live === run else { return }
 
         if (mask & ((1 << 4) | (1 << 5))) != 0, CMPedometer.isStepCountingAvailable() {
-            pedometer.startUpdates(from: now) { [weak self] data, _ in
+            pedometer.startUpdates(from: now) { @Sendable [weak self] data, _ in
                 guard let data else { return }
-                let startMs = Int64(data.startDate.timeIntervalSince1970 * 1000)
                 let endMs = Int64(data.endDate.timeIntervalSince1970 * 1000)
-                let steps = data.numberOfSteps.int64Value
-                let floors = data.floorsAscended?.doubleValue
+                let steps = data.numberOfSteps.doubleValue
+                let floors = data.floorsAscended?.doubleValue ?? 0
                 Task { @MainActor in
-                    if mask & (1 << 4) != 0 {
-                        self?.enqueue(Self.encodeSteps(startMs: startMs, endMs: endMs, count: steps))
-                    }
-                    if mask & (1 << 5) != 0, let floors, floors > 0 {
-                        self?.enqueue(Self.encodeIntervalDouble(kind: 5, startMs: startMs, endMs: endMs, value: floors))
-                    }
+                    self?.enqueueTotal(run, kind: 4, total: steps, endMs: endMs)
+                    self?.enqueueTotal(run, kind: 5, total: floors, endMs: endMs)
                 }
             }
         }
@@ -197,6 +243,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         let activeBuilder = workoutBuilder
         workoutSession = nil
         workoutBuilder = nil
+        live = nil
         activeSession?.end()
         if let activeBuilder {
             activeBuilder.endCollection(withEnd: Date()) { _, _ in
@@ -205,27 +252,71 @@ public final class WearablePlugin: NSObject, NativePlugin {
         }
     }
 
-    private func fetchLatest(identifier: HKQuantityTypeIdentifier) async {
-        guard let sampleType = HKObjectType.quantityType(forIdentifier: identifier) else { return }
-        let sort = [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
-        let encoded: Data? = await withCheckedContinuation { continuation in
-            let query = HKSampleQuery(
-                sampleType: sampleType,
-                predicate: nil,
-                limit: 1,
-                sortDescriptors: sort
-            ) { _, samples, _ in
-                let payload = (samples?.first as? HKQuantitySample).flatMap(Self.encodeQuantitySample)
-                continuation.resume(returning: payload)
-            }
-            healthStore.execute(query)
-        }
-        if let encoded {
-            enqueue(encoded)
+    /// Passes on a live session's running total as what it adds.
+    private func enqueueTotal(_ run: Live, kind: UInt32, total: Double, endMs: Int64) {
+        guard live === run, run.mask & (1 << kind) != 0,
+              let added = run.totals.added(kind: kind, total: total, endMs: endMs) else { return }
+        if kind == 4 {
+            enqueue(Self.encodeSteps(startMs: added.startMs, endMs: endMs, count: Int64(added.amount)))
+        } else {
+            enqueue(Self.encodeIntervalDouble(kind: kind, startMs: added.startMs, endMs: endMs, value: added.amount))
         }
     }
 
-    private static func encodeQuantitySample(_ sample: HKQuantitySample) -> Data? {
+    /// Passes on every sample written since the last read of this type.
+    private func readNew(_ type: HKQuantityType, _ run: Passive) async {
+        let name = type.identifier
+        guard run.reading[name] == nil else {
+            run.reading[name] = true
+            return
+        }
+        defer { run.reading[name] = nil }
+        var more = true
+        while more, passive === run {
+            run.reading[name] = false
+            // The app takes a full buffer in one batch; wait for it to.
+            guard buffer.count <= Self.maxBatch - Self.pageSize else {
+                try? await Task.sleep(for: .milliseconds(200))
+                continue
+            }
+            guard let page = await newSamples(type, run) else { return }
+            run.anchors[name] = page.anchor
+            for reading in page.readings {
+                enqueue(reading)
+            }
+            more = page.isFull || run.reading[name] == true
+        }
+    }
+
+    private struct Page: @unchecked Sendable {
+        let anchor: HKQueryAnchor?
+        let readings: [Data]
+        let isFull: Bool
+    }
+
+    private func newSamples(_ type: HKQuantityType, _ run: Passive) async -> Page? {
+        await withCheckedContinuation { continuation in
+            let query = HKAnchoredObjectQuery(
+                type: type,
+                predicate: run.predicate,
+                anchor: run.anchors[type.identifier],
+                limit: Self.pageSize
+            ) { @Sendable _, samples, _, anchor, error in
+                guard error == nil, let samples else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: Page(
+                    anchor: anchor,
+                    readings: samples.compactMap { ($0 as? HKQuantitySample).flatMap(Self.encodeQuantitySample) },
+                    isFull: samples.count == Self.pageSize
+                ))
+            }
+            healthStore.execute(query)
+        }
+    }
+
+    private nonisolated static func encodeQuantitySample(_ sample: HKQuantitySample) -> Data? {
         let startMs = Int64(sample.startDate.timeIntervalSince1970 * 1000)
         let endMs = Int64(sample.endDate.timeIntervalSince1970 * 1000)
         switch sample.quantityType.identifier {
@@ -276,7 +367,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
     }
 
     private func enqueue(_ reading: Data) {
-        if buffer.count >= 128 {
+        if buffer.count >= Self.maxBatch {
             buffer.removeFirst()
             dropped &+= 1
         }
@@ -315,7 +406,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         return mask
     }
 
-    private static func encodeHeartRate(timeMs: Int64, bpm: Double, accuracy: UInt32) -> Data {
+    private nonisolated static func encodeHeartRate(timeMs: Int64, bpm: Double, accuracy: UInt32) -> Data {
         var out = Data()
         appendU32(&out, 0)
         appendI64(&out, timeMs)
@@ -324,7 +415,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         return out
     }
 
-    private static func encodeInstantDouble(kind: UInt32, timeMs: Int64, value: Double) -> Data {
+    private nonisolated static func encodeInstantDouble(kind: UInt32, timeMs: Int64, value: Double) -> Data {
         var out = Data()
         appendU32(&out, kind)
         appendI64(&out, timeMs)
@@ -332,7 +423,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         return out
     }
 
-    private static func encodeSteps(startMs: Int64, endMs: Int64, count: Int64) -> Data {
+    private nonisolated static func encodeSteps(startMs: Int64, endMs: Int64, count: Int64) -> Data {
         var out = Data()
         appendU32(&out, 4)
         appendI64(&out, startMs)
@@ -341,7 +432,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         return out
     }
 
-    private static func encodeIntervalDouble(kind: UInt32, startMs: Int64, endMs: Int64, value: Double) -> Data {
+    private nonisolated static func encodeIntervalDouble(kind: UInt32, startMs: Int64, endMs: Int64, value: Double) -> Data {
         var out = Data()
         appendU32(&out, kind)
         appendI64(&out, startMs)
@@ -377,19 +468,25 @@ extension WearablePlugin: @preconcurrency HKLiveWorkoutBuilderDelegate {
         _ workoutBuilder: HKLiveWorkoutBuilder,
         didCollectDataOf collectedTypes: Set<HKSampleType>
     ) {
+        guard let live, workoutBuilder === self.workoutBuilder else { return }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         for sampleType in collectedTypes {
             guard let quantityType = sampleType as? HKQuantityType,
                   let stats = workoutBuilder.statistics(for: quantityType) else { continue }
-            if quantityType.identifier == HKQuantityTypeIdentifier.heartRate.rawValue,
-               let bpm = stats.mostRecentQuantity()?.doubleValue(for: HKUnit.count().unitDivided(by: .minute())) {
-                enqueue(Self.encodeHeartRate(timeMs: nowMs, bpm: bpm, accuracy: 4))
-            } else if quantityType.identifier == HKQuantityTypeIdentifier.activeEnergyBurned.rawValue,
-                      let kcal = stats.sumQuantity()?.doubleValue(for: .kilocalorie()) {
-                enqueue(Self.encodeIntervalDouble(kind: 6, startMs: nowMs - 1000, endMs: nowMs, value: kcal))
-            } else if quantityType.identifier == HKQuantityTypeIdentifier.distanceWalkingRunning.rawValue,
-                      let meters = stats.sumQuantity()?.doubleValue(for: .meter()) {
-                enqueue(Self.encodeIntervalDouble(kind: 7, startMs: nowMs - 1000, endMs: nowMs, value: meters))
+            switch quantityType.identifier {
+            case HKQuantityTypeIdentifier.heartRate.rawValue where live.mask & (1 << 0) != 0:
+                if let bpm = stats.mostRecentQuantity()?.doubleValue(for: HKUnit.count().unitDivided(by: .minute())) {
+                    enqueue(Self.encodeHeartRate(timeMs: nowMs, bpm: bpm, accuracy: 4))
+                }
+            case HKQuantityTypeIdentifier.activeEnergyBurned.rawValue:
+                if let kcal = stats.sumQuantity()?.doubleValue(for: .kilocalorie()) {
+                    enqueueTotal(live, kind: 6, total: kcal, endMs: nowMs)
+                }
+            case HKQuantityTypeIdentifier.distanceWalkingRunning.rawValue:
+                if let meters = stats.sumQuantity()?.doubleValue(for: .meter()) {
+                    enqueueTotal(live, kind: 7, total: meters, endMs: nowMs)
+                }
+            default: break
             }
         }
     }

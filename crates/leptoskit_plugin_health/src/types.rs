@@ -12,7 +12,8 @@ pub enum DataType {
 	HeartRate = 0,
 	/// Resting heart rate in beats per minute.
 	RestingHeartRate = 1,
-	/// Heart rate variability as RMSSD in milliseconds. Health Connect only.
+	/// Heart rate variability as RMSSD in milliseconds, from Health Connect and
+	/// Huawei.
 	HeartRateVariabilityRmssd = 2,
 	/// Heart rate variability as SDNN in milliseconds. `HealthKit` only. SDNN
 	/// and RMSSD are different measures and are never converted.

@@ -852,12 +852,16 @@ impl App {
 impl App {
 	/// Runs the guest's entry point once.
 	fn start(&mut self, width: f32, height: f32) -> i32 {
-		if self.started
-			|| matches!(
-				self.service,
-				Some(ServiceState::Deferred(_) | ServiceState::Failed)
-			) || !valid_viewport(width, height)
-		{
+		if matches!(
+			self.service,
+			Some(ServiceState::Deferred(_) | ServiceState::Failed)
+		) {
+			self.fail("the app's Rust service must be activated before the guest starts");
+
+			return -1;
+		}
+
+		if self.started || !valid_viewport(width, height) {
 			self.fail("invalid viewport or application already started");
 
 			return -1;

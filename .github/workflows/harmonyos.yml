@@ -111,6 +111,10 @@ jobs:
         run: |
           deno test --config crates/leptoskit_platform_harmonyos/templates/deno.json crates/leptoskit_platform_harmonyos/templates/scene_test.ts crates/leptoskit_platform_harmonyos/templates/plugins_test.ts
           deno test --config crates/leptoskit_plugin_posture/harmonyos/deno.json crates/leptoskit_plugin_posture/harmonyos/posture_test.ts
+          deno test --config crates/leptoskit_plugin_health/harmonyos/deno.json crates/leptoskit_plugin_health/harmonyos/health_test.ts
+
+      - name: test the Node-API bridge with a Rust service
+        run: setup/scripts/harmonyos_bridge_test.sh
 
       - name: test host contracts and compiled Wasm counter
         run: |

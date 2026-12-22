@@ -1,0 +1,11 @@
+{
+	"imports": {
+		"../plugins": "../../leptoskit_platform_harmonyos/templates/plugins.ts",
+		"./HealthRecords": "./HealthRecords.ts",
+		"./HealthStore": "./HealthStore.ts",
+		"./HealthWire": "./HealthWire.ts",
+		"@kit.AbilityKit": "./testing/abilitykit.ts",
+		"@kit.BasicServicesKit": "./testing/basicserviceskit.ts",
+		"@kit.HealthServiceKit": "./testing/healthservicekit.ts"
+	}
+}

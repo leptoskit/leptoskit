@@ -40,7 +40,8 @@ class HealthPlugin(
     private val context: Context,
 ) : NativePlugin {
     override val name = "health"
-    override val methods = intArrayOf(AVAILABILITY, FEATURES, GRANTED, REQUEST, READ, CHANGES_TOKEN, CHANGES)
+    override val methods =
+        intArrayOf(AVAILABILITY, FEATURES, GRANTED, REQUEST, READ, CHANGES_TOKEN, CHANGES, WAIT_FOR_CHANGE)
     private var closed = false
 
     override suspend fun invoke(
@@ -58,6 +59,8 @@ class HealthPlugin(
             REQUEST -> requestPermissions(TypesRequest(payload))
             READ -> read(ReadRequest(payload))
             CHANGES_TOKEN -> changesToken(TypesRequest(payload))
+            // Health Connect never announces a change; apps ask for them.
+            WAIT_FOR_CHANGE -> throw PluginException(PluginException.UNAVAILABLE)
             else -> changes(payload)
         }
     }
@@ -209,6 +212,7 @@ class HealthPlugin(
         const val READ = 4
         const val CHANGES_TOKEN = 5
         const val CHANGES = 6
+        const val WAIT_FOR_CHANGE = 7
 
         /** Availability codes, in wire order. */
         const val AVAILABLE = 0
