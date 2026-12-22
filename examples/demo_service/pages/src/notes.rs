@@ -583,7 +583,7 @@ fn margin_note(text: &str) -> Element {
 				       bg-[var(--admin-mint-wash)] px-3 py-2",
 		)
 		.child(Text(text.to_owned()).class(
-			"flex-1 font-[var(--admin-font-note)] text-[16px] leading-snug \
+			"flex-1 font-[var(--admin-font-text)] text-[16px] leading-snug \
 				       text-[var(--admin-ink-2)]",
 		))
 }

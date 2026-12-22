@@ -17,7 +17,7 @@ body {
 }
 
 body {
-	font-family: var(--admin-font-sans);
+	font-family: var(--admin-font-text);
 	-webkit-font-smoothing: antialiased;
 	/* No page may scroll sideways, at 400px or anywhere. */
 	overflow-x: clip;
@@ -183,7 +183,7 @@ input::placeholder {
 	padding: 12px 16px;
 	background: var(--admin-sunken);
 	color: var(--admin-ink);
-	font: 14px/1.5 var(--admin-font-sans);
+	font: 14px/1.5 var(--admin-font-text);
 }
 
 .plain-mint p {

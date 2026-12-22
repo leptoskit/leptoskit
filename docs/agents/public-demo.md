@@ -54,7 +54,7 @@ The pages are real leptoskit component trees, written as `view!` markup in `exam
 | `GET /`              | The front door. First visit, a pass from an earlier day (cleared, explained), welcome back, and signed out (`?signed_out=1`). Mint goes through a same-origin `fetch` to `POST /demo/pass`, and a plain `<noscript>` form posts the same fields. |
 | `GET /sign-in`       | Choose, or sign in as the person this pass minted (`as=ada\|grace`). Signed in already and not asking for the admin: `303` to the validated `return_to`. For `/oauth/authorize` it always shows, because that request asks for a fresh sign-in.  |
 | `GET /notes`         | The welcome and the private notebook for the account the request is really signed in as, and the door to the admin. Anyone else: `303` to sign-in, then back.                                                                                    |
-| `GET /demo/assets/*` | `sketch.woff2` and `mono.woff2`, the admin's faces. Nothing else.                                                                                                                                                                                |
+| `GET /demo/assets/*` | `skribble-noto.woff2` and `skribble-mono-playful.woff2`, the admin's faces. Nothing else.                                                                                                                                                        |
 
 Every page response is `no-store`. `return_to` is validated by `return_to.rs`, carried in the page value, and followed with `location.assign` only after a verify. Dynamic text, such as a note, is always a `Text` element's text, never markup.
 

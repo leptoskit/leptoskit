@@ -54,7 +54,7 @@ const STYLE: &str = include_str!("../assets/demo.css");
 
 /// The faces the admin uses, served from this site so no page reaches
 /// another origin for them.
-const FONT_FACES: &str = r#"@font-face{font-family:"Skribble Sketch";src:url(/demo/assets/sketch.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Mono";src:url(/demo/assets/mono.woff2) format("woff2");font-display:swap}"#;
+const FONT_FACES: &str = r#"@font-face{font-family:"Skribble Noto";src:url(/demo/assets/skribble-noto.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Mono";src:url(/demo/assets/skribble-mono-playful.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Arrows";src:url(/demo/assets/skribble-mono-playful.woff2) format("woff2");font-display:swap;unicode-range:U+2190-2199,U+25B2,U+25BC}"#;
 
 /// One file of the client, with the copies a release build compressed
 /// ahead of time.

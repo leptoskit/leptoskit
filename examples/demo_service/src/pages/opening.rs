@@ -46,7 +46,7 @@ fn render() -> String {
 						)
 						.child(
 							View()
-								.class("absolute left-[42px] top-[51px] h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-ember-warm)]")
+								.class("absolute left-[42px] top-[51px] h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-mark-warm)]")
 								.test_id("assemble-2"),
 						)
 						.child(
@@ -96,7 +96,7 @@ fn render() -> String {
 
 /// The page's own rules: the body's paper, and the mark assembling,
 /// which reduced motion turns into the finished mark.
-const OPENING_STYLE: &str = "html,body{margin:0;background:var(--admin-paper)}body{font-family:var(--admin-font-sans);\
+const OPENING_STYLE: &str = "html,body{margin:0;background:var(--admin-paper)}body{font-family:var(--admin-font-text);\
 	 -webkit-font-smoothing:antialiased}[data-testid=assemble-1]{animation:drop1 2.4s ease-out \
 	 infinite}[data-testid=assemble-2]{animation:drop2 2.4s ease-out \
 	 infinite}[data-testid=assemble-3]{animation:land 2.4s ease-out infinite}@keyframes \

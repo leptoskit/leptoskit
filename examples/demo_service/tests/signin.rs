@@ -1805,7 +1805,11 @@ async fn the_front_door_and_sign_in_render_what_the_pass_says() -> Result<()> {
 
 	// The fonts the pages ask for are served from the site.
 	let font = ada
-		.get(&built.router, SITE_ORIGIN, "/demo/assets/sketch.woff2")
+		.get(
+			&built.router,
+			SITE_ORIGIN,
+			"/demo/assets/skribble-noto.woff2",
+		)
 		.await;
 	assert_eq!(font.status(), StatusCode::OK);
 	assert_eq!(font.headers()[header::CONTENT_TYPE], "font/woff2");

@@ -56,7 +56,7 @@ pub(crate) fn mark(size: f32) -> Element {
 			px(11.0)
 		)))
 		.child(View().class(format!(
-			"absolute rounded-[3px] bg-[var(--admin-ember-warm)] left-[{}] top-[{}] h-[{}] \
+			"absolute rounded-[3px] bg-[var(--admin-mark-warm)] left-[{}] top-[{}] h-[{}] \
 			 w-[{}]",
 			px(14.0),
 			px(17.0),
@@ -107,7 +107,7 @@ pub(crate) fn raised(button: Element, full: bool) -> Element {
 			View()
 				.class(
 					"absolute inset-0 translate-x-1 translate-y-1 rounded-lg \
-					       bg-[var(--admin-ember-warm)]",
+					       bg-[var(--admin-mark-warm)]",
 				)
 				.aria_hidden(true),
 		)
