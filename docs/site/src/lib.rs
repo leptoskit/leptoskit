@@ -58,7 +58,7 @@ pub fn site(root: impl Into<PathBuf>) -> Site {
 		.external_fonts(false)
 		// The Latin subsets the first screen draws in, fetched beside the
 		// stylesheets instead of after them, so text never waits on them.
-		.preload_font("assets/fonts/skribble/SkribbleNotoSketch-Latin.woff2")
+		.preload_font("assets/fonts/skribble/SkribbleNoto-Latin.woff2")
 		.preload_font("assets/fonts/skribble/SkribbleMonoPlayful-Latin.woff2")
 		.components(components());
 

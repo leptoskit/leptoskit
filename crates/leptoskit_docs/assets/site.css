@@ -1442,8 +1442,7 @@ a > code {
 }
 
 .lk-card[data-link]:has(.lk-card-title:focus-visible) {
-	outline: var(--sk-focus-width, 2.5px) dashed
-		var(--sk-coral-text, currentColor);
+	outline: var(--sk-focus-width, 3px) dashed var(--sk-coral-text, currentColor);
 	outline-offset: 0.6rem;
 }
 
@@ -2286,17 +2285,16 @@ html:has(dialog.lk-search[open]) {
 }
 
 /* The section being read, after the title, cut short with an ellipsis. */
-/* A long section name takes a second line rather than an ellipsis: on a
- * 320px screen "Check the configuration" lost its last word. */
+/* One line, cut short with an ellipsis where it must be: a name allowed a
+ * second line grew the stuck bar by 9px each time the section changed,
+ * and the page jumped under it. The whole name is in the list. */
 .lk-toc-mobile-current {
-	display: -webkit-box;
 	overflow: hidden;
 	min-width: 0;
 	color: var(--lk-muted);
 	font-weight: 400;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
-	line-clamp: 2;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .lk-toc-mobile-current:not(:empty)::before {

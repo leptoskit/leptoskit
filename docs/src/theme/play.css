@@ -185,8 +185,13 @@
 
 /* Stage -------------------------------------------------------------------- */
 
+/* As wide as its device at every size: where a phone caps its height
+ * (below), an automatic width took the cap through the aspect ratio and
+ * left an empty band down the device's right (39px at 390 by 664, 90px on
+ * an iPhone SE); the app is laid out at the stage's height instead. */
 .lk-play-stage {
 	position: relative;
+	width: 100%;
 	overflow: hidden;
 	background: var(--lk-bg);
 }
@@ -239,7 +244,7 @@
 /* The fade's mask would hide the stage's own focus ring: the device frame
  * shows it instead, as a code block's frame does. */
 .lk-play-device:has(.lk-play-stage[data-scrolls]:focus-visible) {
-	outline: 2.5px dashed var(--sk-coral-text);
+	outline: var(--sk-focus-width, 3px) dashed var(--sk-coral-text);
 	outline-offset: 6px;
 }
 

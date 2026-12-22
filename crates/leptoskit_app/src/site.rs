@@ -72,7 +72,7 @@ pub fn router(api: Router, assets: &Path, docs: &Path, origin: &str) -> Result<R
 		"_leptoskit/site.css",
 		"_leptoskit/search.json",
 		"theme/skribble.css",
-		"assets/fonts/skribble/SkribbleNotoSketch-Regular.woff2",
+		"assets/fonts/skribble/SkribbleNoto-Regular.woff2",
 		"assets/fonts/skribble/SkribbleMonoPlayful-Regular.woff2",
 		"assets/fonts/skribble/SkribbleMonoPlayful-Bold.woff2",
 		"_leptoskit/generated/card-1.svg",
@@ -277,7 +277,7 @@ fn split_chunks(assets: &Path) -> Result<Vec<String>> {
 /// The ASCII subsets of the book's fonts that the landing page draws with;
 /// `landing.css` names the same files in its `@font-face` rules.
 pub const LANDING_FONTS: [&str; 2] = [
-	"/docs/assets/fonts/skribble/SkribbleNotoSketch-Latin.woff2",
+	"/docs/assets/fonts/skribble/SkribbleNoto-Latin.woff2",
 	"/docs/assets/fonts/skribble/SkribbleMonoPlayful-Latin.woff2",
 ];
 
