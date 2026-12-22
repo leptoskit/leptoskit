@@ -6,14 +6,14 @@
 
 /* Lettering ---------------------------------------------------------------- */
 
-/* Each face is split in two: a Latin subset (26 KB sketch, 15 KB mono) and
+/* Each face is split in two: a Latin subset (15 KB each) and
  * the rest of the full font. The unicode-range lists are the exact character
  * maps of the files (generated with fontTools; the full face lists only what
  * its subset lacks), so a page fetches a full font only when it uses a
  * character that font draws. */
 @font-face {
-	font-family: "SkribbleNotoSketch";
-	src: url("../assets/fonts/skribble/SkribbleNotoSketch-Regular.woff2")
+	font-family: "SkribbleNoto";
+	src: url("../assets/fonts/skribble/SkribbleNoto-Regular.woff2")
 		format("woff2");
 	font-weight: 400;
 	font-style: normal;
@@ -92,9 +92,8 @@
 }
 
 @font-face {
-	font-family: "SkribbleNotoSketch";
-	src: url("../assets/fonts/skribble/SkribbleNotoSketch-Latin.woff2")
-		format("woff2");
+	font-family: "SkribbleNoto";
+	src: url("../assets/fonts/skribble/SkribbleNoto-Latin.woff2") format("woff2");
 	font-weight: 400;
 	font-style: normal;
 	font-display: swap;
@@ -289,11 +288,11 @@
 	font-display: swap;
 }
 
-/* The sketch face has no arrows, triangles or comparison signs (≤ ≥ ≠), so
+/* The text face has no arrows, triangles or comparison signs (≤ ≥ ≠), so
  * its stack borrows them from the mono subset, which a docs page loads
- * anyway (from a system face they broke the drawn line they sat in). A family of its own keeps the
- * borrowing to the arrows: listing the whole mono family would also pull in
- * its 105 KB bold for any bold sketch text. */
+ * anyway (from a system face they broke the drawn line they sat in). A
+ * family of its own keeps the borrowing to the arrows: listing the whole
+ * mono family would also pull in its 105 KB bold for any bold text. */
 @font-face {
 	font-family: "SkribbleArrows";
 	src: url("../assets/fonts/skribble/SkribbleMonoPlayful-Latin.woff2")
@@ -312,10 +311,10 @@
 }
 
 /* Until the drawn face arrives, text sets in a plain sans scaled to the
- * sketch face's width and line metrics, so lines don't reflow or move when
+ * drawn face's width and line metrics, so lines don't reflow or move when
  * it swaps in. Its line metrics (hhea and typo, which it uses) are an ascent
  * of 1.069em and a descent of 0.293em, and its average character is about
- * 16% wider than Arial's; the overrides divide those metrics by the size
+ * 14% wider than Arial's; the overrides divide those metrics by the size
  * adjustment. */
 @font-face {
 	font-family: "SkribbleFallback";
@@ -326,9 +325,9 @@
 		local("Liberation Sans"),
 		local("Noto Sans"),
 		local("Roboto");
-	size-adjust: 116%;
-	ascent-override: 92.2%;
-	descent-override: 25.3%;
+	size-adjust: 114.2%;
+	ascent-override: 93.6%;
+	descent-override: 25.7%;
 	line-gap-override: 0%;
 }
 
@@ -337,9 +336,9 @@
 @font-face {
 	font-family: "SkribbleFallbackWide";
 	src: local("DejaVu Sans");
-	size-adjust: 101.6%;
-	ascent-override: 105.2%;
-	descent-override: 28.8%;
+	size-adjust: 100%;
+	ascent-override: 106.9%;
+	descent-override: 29.3%;
 	line-gap-override: 0%;
 }
 
@@ -403,58 +402,67 @@
 @media (prefers-contrast: more) {
 	:root:root {
 		--sk-paper: #ffffff;
-		--sk-paper-2: #f6f2eb;
-		--sk-paper-3: #eae3d8;
-		--sk-ink: #16101c;
-		--sk-prose: #16101c;
-		--sk-quiet: #3d3346;
-		--sk-coral-text: #8c2614;
-		--sk-mint-text: #0f564c;
-		--sk-rule: #786c82;
+		--sk-paper-2: #fbeef9;
+		--sk-paper-3: #f7dcea;
+		--sk-ink: #150b24;
+		--sk-prose: #150b24;
+		--sk-quiet: #3f3054;
+		--sk-coral-text: #8f2210;
+		--sk-mint-text: #00543a;
+		--sk-rule: #75628a;
 		--sk-dots: transparent;
+		--sk-line-surface: var(--sk-ink);
+		--sk-line-control: var(--sk-ink);
+		--sk-line-action: var(--sk-ink);
 		--sk-tok-k: #5c1f5a;
 		--sk-tok-s: #1a4b33;
 		--sk-tok-t: #184266;
 		--sk-tok-f: #7a2d12;
 		--sk-tok-n: #633b00;
-		--sk-tok-c: #43394a;
+		--sk-tok-c: #443459;
 		--sk-tok-a: #781d4c;
 	}
 
 	:root:root[data-theme="dark"] {
-		--sk-paper: #0f0c14;
-		--sk-paper-2: #191421;
-		--sk-paper-3: #282033;
+		--sk-paper: #0c0820;
+		--sk-paper-2: #17112f;
+		--sk-paper-3: #271e47;
 		--sk-ink: #ffffff;
 		--sk-prose: #ffffff;
-		--sk-quiet: #dcd3e3;
+		--sk-quiet: #ddd5ee;
 		--sk-coral: #ffad96;
 		--sk-coral-text: #ffad96;
-		--sk-mint: #7ee3d4;
-		--sk-mint-text: #7ee3d4;
-		--sk-rule: #8e8299;
+		--sk-mint: #6cf5bf;
+		--sk-mint-text: #6cf5bf;
+		--sk-rule: #9186b0;
 		--sk-dots: transparent;
-		--lk-code-bg: #08060b;
-		--sk-tok-c: #c6bcd0;
+		--sk-line-surface: var(--sk-ink);
+		--sk-line-control: var(--sk-ink);
+		--sk-line-action: var(--sk-ink);
+		--lk-code-bg: #070414;
+		--sk-tok-c: #cabfe0;
 	}
 }
 
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
 	:root:root:not([data-theme="light"]) {
-		--sk-paper: #0f0c14;
-		--sk-paper-2: #191421;
-		--sk-paper-3: #282033;
+		--sk-paper: #0c0820;
+		--sk-paper-2: #17112f;
+		--sk-paper-3: #271e47;
 		--sk-ink: #ffffff;
 		--sk-prose: #ffffff;
-		--sk-quiet: #dcd3e3;
+		--sk-quiet: #ddd5ee;
 		--sk-coral: #ffad96;
 		--sk-coral-text: #ffad96;
-		--sk-mint: #7ee3d4;
-		--sk-mint-text: #7ee3d4;
-		--sk-rule: #8e8299;
+		--sk-mint: #6cf5bf;
+		--sk-mint-text: #6cf5bf;
+		--sk-rule: #9186b0;
 		--sk-dots: transparent;
-		--lk-code-bg: #08060b;
-		--sk-tok-c: #c6bcd0;
+		--sk-line-surface: var(--sk-ink);
+		--sk-line-control: var(--sk-ink);
+		--sk-line-action: var(--sk-ink);
+		--lk-code-bg: #070414;
+		--sk-tok-c: #cabfe0;
 	}
 }
 
@@ -463,49 +471,69 @@
 :root {
 	/* Running text a reader reads (docs prose, the landing's ledes and card
 	 * text): a step lighter than ink, so headings, bold and code stand out,
-	 * and about 9:1 in both themes. Mixed in OKLab, so in dark the cream
-	 * doesn't turn pink on its way to the aubergine. */
+	 * and about 11:1 on paper in both themes. Mixed in OKLab, so the ink keeps
+	 * its hue on the way. */
 	--sk-prose: color-mix(in oklab, var(--sk-ink) 86%, var(--sk-paper));
+	/* Three pens, each a width and a strength of ink (docs/site/src/ink.rs
+	 * draws the widths): a surface's edge (1px: cards, panels, tables,
+	 * rules), a control's (1.5px: fields, idle toggles) and a secondary
+	 * action's. A primary action and a selection take the 2px pen in full
+	 * ink. So a page's strongest lines are the things to press. */
+	--sk-line-surface: color-mix(in oklab, var(--sk-ink) 46%, var(--sk-paper));
+	--sk-line-control: color-mix(in oklab, var(--sk-ink) 70%, var(--sk-paper));
+	--sk-line-action: color-mix(in oklab, var(--sk-ink) 85%, var(--sk-paper));
 	/* One focus ring for the landing page and the docs. */
 	--sk-focus-width: 3px;
 	--sk-focus-offset: 4px;
-	--sk-paper: #fffaf0;
-	--sk-paper-2: #fdf3e4;
-	--sk-paper-3: #f6e6d8;
-	--sk-ink: #34283f;
-	--sk-quiet: #655869;
-	--sk-coral: #e2674d;
+	--sk-paper: #ffffff;
+	--sk-paper-2: #fef0fc;
+	--sk-paper-3: #ffddef;
+	--sk-ink: #2a1a40;
+	--sk-quiet: #6c5984;
+	--sk-coral: #fb6a50;
 	/* Coral deep enough for small text on the paper (4.9:1 and up). */
-	--sk-coral-text: #b8432b;
-	--sk-sun: #ffcc4d;
-	--sk-lilac: #9c7bd4;
-	--sk-mint: #3fb3a4;
+	--sk-coral-text: #c0321b;
+	--sk-sun: #fadb2c;
+	--sk-lilac: #a879fa;
+	--sk-mint: #2feda1;
 	/* Mint deep enough for words on the paper (5.4:1). */
-	--sk-mint-text: #1d7468;
-	--sk-sky: #4e8fda;
-	--sk-pink: #e57aa0;
-	--sk-rule: #d9cdc1;
-	--sk-on-accent: #2a2033;
+	--sk-mint-text: #007048;
+	--sk-sky: #60ccfc;
+	--sk-pink: #fc7eb3;
+	--sk-tangerine: #fca35a;
+	/* A big surface (a card, a scene, a callout, a band) is tinted, never
+	 * greyed: a fifth of the wash in the paper. */
+	--sk-tint-sun: color-mix(in oklab, var(--sk-sun) 20%, var(--sk-paper));
+	--sk-tint-tangerine: color-mix(
+		in oklab,
+		var(--sk-tangerine) 20%,
+		var(--sk-paper)
+	);
+	--sk-tint-coral: color-mix(in oklab, var(--sk-coral) 20%, var(--sk-paper));
+	--sk-tint-pink: color-mix(in oklab, var(--sk-pink) 20%, var(--sk-paper));
+	--sk-tint-lilac: color-mix(in oklab, var(--sk-lilac) 20%, var(--sk-paper));
+	--sk-tint-sky: color-mix(in oklab, var(--sk-sky) 20%, var(--sk-paper));
+	--sk-tint-mint: color-mix(in oklab, var(--sk-mint) 20%, var(--sk-paper));
+	--sk-rule: #dfcde3;
+	--sk-on-accent: #2a1a40;
 	--sk-dots: color-mix(in srgb, var(--sk-ink) 13%, transparent);
-	--sk-frame: url("../_leptoskit/generated/frame-1-light.svg");
-	--sk-frame-2: url("../_leptoskit/generated/frame-2-light.svg");
 
-	--sk-tok-k: #784175;
-	--sk-tok-s: #35634b;
-	--sk-tok-t: #315c83;
-	--sk-tok-f: #9c482b;
+	--sk-tok-k: #8a2f86;
+	--sk-tok-s: #1d6a45;
+	--sk-tok-t: #1f5f99;
+	--sk-tok-f: #a83d1c;
 	--sk-tok-n: #86520c;
-	--sk-tok-c: #6d6170;
-	--sk-tok-a: #963567;
+	--sk-tok-c: #6c5984;
+	--sk-tok-a: #a02c74;
 
 	--sk-font:
-		"SkribbleNotoSketch", "SkribbleArrows", "SkribbleFallback",
+		"SkribbleNoto", "SkribbleArrows", "SkribbleFallback",
 		"SkribbleFallbackWide", system-ui, -apple-system, "Segoe UI", sans-serif;
 	--sk-mono:
 		"SkribbleMonoPlayful", "SkribbleMonoFallback", "SkribbleMonoFallbackNarrow",
 		"SkribbleMonoFallbackCourier", ui-monospace, "SFMono-Regular", Menlo,
 		"Cascadia Mono", Consolas, monospace;
-	/* Leading for the sketch lettering. Its ascenders reach 0.77em above the
+	/* Leading for the drawn lettering. Its ascenders reach 0.77em above the
 	 * baseline and its descenders 0.26em below, so a line needs more room
 	 * than most fonts' to keep a "g" off the capital beneath it. */
 	--sk-leading-display: 1.15; /* hero and section titles, 2.4rem and up */
@@ -520,13 +548,14 @@
 	 * These outsets put the stretched outline back on the element's edge. */
 	--sk-box-inset: -3.57% -1.72%;
 	--sk-card-inset: -2.08% -1.28%;
-	--sk-hatch-tone: var(--sk-sun);
-	--sk-marker-opacity: 0.85;
-	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 26%, var(--sk-paper));
-	/* Bold text: a highlighter stroke through the lower part of the words,
-	 * fainter in dark (amber at 35%), where a strong band of sun turns olive,
-	 * a bright bar under the words reads as a link's underline and coloured
-	 * words read as links. */
+	/* The light wash behind a hovered, pressed or selected thing: the
+	 * marker's sun by day. At night a see-through sun turns brown, so the
+	 * wash is Skribble's magenta there, the hue of its warm night tints. */
+	--sk-wash: var(--sk-sun);
+	/* Bold text: a highlighter stroke through the lower part of the words.
+	 * In dark, where a see-through band of sun turns olive and a bright bar
+	 * under the words reads as a link's underline, the words themselves take
+	 * the marker's colour. */
 	--sk-strong-ink: inherit;
 	--sk-strong-band: color-mix(in srgb, var(--sk-sun) 70%, transparent);
 	--sk-strong-from: 56%;
@@ -556,7 +585,7 @@
 	--lk-mint-text: var(--sk-mint-text);
 	--lk-inline-code: var(--sk-ink);
 	--lk-inline-code-bg: var(--sk-paper-3);
-	--lk-selection: color-mix(in srgb, var(--sk-sun) 55%, transparent);
+	--lk-selection: color-mix(in srgb, var(--sk-wash) 55%, transparent);
 	--lk-shadow: none;
 	--lk-code-bg: var(--sk-paper-2);
 	--lk-code-line: var(--sk-rule);
@@ -603,44 +632,48 @@
 }
 
 .lk-lettering[aria-pressed="true"] {
-	background: color-mix(in srgb, var(--sk-sun) 45%, transparent);
+	background: color-mix(in srgb, var(--sk-wash) 45%, transparent);
 	/* A wash alone is too faint to read as a state. */
 	box-shadow: inset 0 -3px 0 var(--sk-ink);
 }
 
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
-		--sk-paper: #1b1720;
-		--sk-paper-2: #241e2b;
-		--sk-paper-3: #32283a;
-		--sk-ink: #f3ebdf;
-		--sk-quiet: #b9adbd;
-		--sk-coral: #f08e76;
+		--sk-paper: #181232;
+		--sk-paper-2: #211a41;
+		--sk-paper-3: #342556;
+		--sk-ink: #ffffff;
+		--sk-quiet: #bcb1d3;
+		--sk-coral: #ff8c70;
 		--sk-coral-text: var(--sk-coral);
-		--sk-sun: #f2c14e;
-		--sk-lilac: #b89ce6;
-		--sk-mint: #5cc8b8;
+		--sk-sun: #fadb2c;
+		--sk-lilac: #a879fa;
+		--sk-mint: #2feda1;
 		--sk-mint-text: var(--sk-mint);
-		--sk-sky: #79aef0;
-		--sk-pink: #f09bbb;
-		--sk-rule: #463c4d;
-		--sk-on-accent: #1d1722;
+		--sk-sky: #60ccfc;
+		--sk-pink: #fc7eb3;
+		--sk-rule: #474266;
+		/* Skribble's night tints: 14% of the wash in the night paper, its
+		 * chroma lifted 1.8 times, since a plain mix greys out there. The warm
+		 * two would go olive and brown, so they are Skribble's own berries. */
+		--sk-tint-sun: #4f1d4c;
+		--sk-tint-tangerine: #541433;
+		--sk-tint-coral: #3b1547;
+		--sk-tint-pink: #3a1356;
+		--sk-tint-lilac: #2d0c64;
+		--sk-tint-sky: #1e2263;
+		--sk-tint-mint: #152d52;
+		--sk-on-accent: #181232;
 		--sk-dots: color-mix(in srgb, var(--sk-ink) 8%, transparent);
-		--sk-frame: url("../_leptoskit/generated/frame-1-dark.svg");
-		--sk-frame-2: url("../_leptoskit/generated/frame-2-dark.svg");
-		--sk-tok-k: #d7a6d3;
-		--sk-tok-s: #9fd1a8;
-		--sk-tok-t: #9cc1ea;
-		--sk-tok-f: #f0a785;
-		--sk-tok-n: #f2c14e;
-		--sk-tok-c: #8f8494;
-		--sk-tok-a: #f09bbb;
-		--lk-code-bg: #141017;
-		/* A little yellow on dark paper reads as olive; amber stays lit. */
-		--sk-amber: color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral));
-		--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
-		--sk-marker-opacity: 0.5;
-		--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
+		--sk-tok-k: #f0a6e4;
+		--sk-tok-s: #8ae6b4;
+		--sk-tok-t: #8fd0ff;
+		--sk-tok-f: #ffb08a;
+		--sk-tok-n: #fadb2c;
+		--sk-tok-c: #a094ba;
+		--sk-tok-a: #fc7eb3;
+		--lk-code-bg: #120d28;
+		--sk-wash: #fb39bb;
 		/* Butter, not full sun: full sun outshouted the headings. */
 		--sk-strong-ink: color-mix(in oklab, var(--sk-sun) 72%, var(--sk-ink));
 		--sk-strong-band: transparent;
@@ -651,37 +684,41 @@
 }
 
 :root[data-theme="dark"] {
-	--sk-paper: #1b1720;
-	--sk-paper-2: #241e2b;
-	--sk-paper-3: #32283a;
-	--sk-ink: #f3ebdf;
-	--sk-quiet: #b9adbd;
-	--sk-coral: #f08e76;
+	--sk-paper: #181232;
+	--sk-paper-2: #211a41;
+	--sk-paper-3: #342556;
+	--sk-ink: #ffffff;
+	--sk-quiet: #bcb1d3;
+	--sk-coral: #ff8c70;
 	--sk-coral-text: var(--sk-coral);
-	--sk-sun: #f2c14e;
-	--sk-lilac: #b89ce6;
-	--sk-mint: #5cc8b8;
+	--sk-sun: #fadb2c;
+	--sk-lilac: #a879fa;
+	--sk-mint: #2feda1;
 	--sk-mint-text: var(--sk-mint);
-	--sk-sky: #79aef0;
-	--sk-pink: #f09bbb;
-	--sk-rule: #463c4d;
-	--sk-on-accent: #1d1722;
+	--sk-sky: #60ccfc;
+	--sk-pink: #fc7eb3;
+	--sk-rule: #474266;
+	/* Skribble's night tints: 14% of the wash in the night paper, its
+	 * chroma lifted 1.8 times, since a plain mix greys out there. The warm
+	 * two would go olive and brown, so they are Skribble's own berries. */
+	--sk-tint-sun: #4f1d4c;
+	--sk-tint-tangerine: #541433;
+	--sk-tint-coral: #3b1547;
+	--sk-tint-pink: #3a1356;
+	--sk-tint-lilac: #2d0c64;
+	--sk-tint-sky: #1e2263;
+	--sk-tint-mint: #152d52;
+	--sk-on-accent: #181232;
 	--sk-dots: color-mix(in srgb, var(--sk-ink) 8%, transparent);
-	--sk-frame: url("../_leptoskit/generated/frame-1-dark.svg");
-	--sk-frame-2: url("../_leptoskit/generated/frame-2-dark.svg");
-	--sk-tok-k: #d7a6d3;
-	--sk-tok-s: #9fd1a8;
-	--sk-tok-t: #9cc1ea;
-	--sk-tok-f: #f0a785;
-	--sk-tok-n: #f2c14e;
-	--sk-tok-c: #8f8494;
-	--sk-tok-a: #f09bbb;
-	--lk-code-bg: #141017;
-	/* A little yellow on dark paper reads as olive; amber stays lit. */
-	--sk-amber: color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral));
-	--sk-hatch-tone: color-mix(in srgb, var(--sk-amber) 60%, transparent);
-	--sk-marker-opacity: 0.5;
-	--sk-active-wash: color-mix(in srgb, var(--sk-sun) 12%, var(--sk-paper-2));
+	--sk-tok-k: #f0a6e4;
+	--sk-tok-s: #8ae6b4;
+	--sk-tok-t: #8fd0ff;
+	--sk-tok-f: #ffb08a;
+	--sk-tok-n: #fadb2c;
+	--sk-tok-c: #a094ba;
+	--sk-tok-a: #fc7eb3;
+	--lk-code-bg: #120d28;
+	--sk-wash: #fb39bb;
 	/* Butter, not full sun: full sun outshouted the headings. */
 	--sk-strong-ink: color-mix(in oklab, var(--sk-sun) 72%, var(--sk-ink));
 	--sk-strong-band: transparent;
@@ -693,8 +730,9 @@
 /* Ink ---------------------------------------------------------------------- */
 
 /*
- * A pseudo-element painted in `--sk-ink-tone` and cut to a rough shape by a
- * mask. Set `--sk-mask` to choose the shape.
+ * A pseudo-element painted in `--sk-ink-tone` (a surface's edge, unless the
+ * rule sets another) and cut to a rough shape by a mask. Set `--sk-mask` to
+ * choose the shape.
  */
 .lk-header::after,
 .lk-site-footer::before,
@@ -720,7 +758,7 @@
 	content: "";
 	position: absolute;
 	pointer-events: none;
-	background: var(--sk-ink-tone, var(--sk-ink));
+	background: var(--sk-ink-tone, var(--sk-line-surface));
 	-webkit-mask: var(--sk-mask) center / 100% 100% no-repeat;
 	mask: var(--sk-mask) center / 100% 100% no-repeat;
 }
@@ -741,7 +779,7 @@ body {
 	font-size: 1.125rem;
 	line-height: 1.65;
 	font-synthesis: none;
-	/* The sketch face's figures are tabular by default, and its "1" stood a
+	/* The text face's figures are tabular by default, and its "1" stood a
 	 * space apart from the next figure ("1 08 ms", "1 November"): running
 	 * text takes its proportional figures. A right-aligned table column
 	 * keeps figures of one width, so its digits line up. */
@@ -823,7 +861,7 @@ a {
 	text-decoration-color: var(--sk-coral-text);
 }
 
-/* The line sits below the sketch face's descenders (0.26em under the
+/* The line sits below the text face's descenders (0.26em under the
  * baseline), so it never runs through a g, p or y, and still well clear
  * of the next line's capitals. */
 .lk-article :is(p, li, td, dd, blockquote) > a {
@@ -926,7 +964,7 @@ kbd {
 
 @media (hover: hover) {
 	.lk-icon-button:hover {
-		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 35%, transparent);
 		transform: rotate(-4deg);
 	}
 }
@@ -943,7 +981,7 @@ kbd {
  * place to type. On a phone it is an icon like its neighbours. */
 .lk-search-button::after {
 	--sk-mask: url("../_leptoskit/generated/field-2.svg");
-	--sk-ink-tone: var(--sk-quiet);
+	--sk-ink-tone: var(--sk-line-control);
 	inset: var(--sk-box-inset);
 }
 
@@ -1189,7 +1227,7 @@ kbd {
 
 @media (hover: hover) {
 	.lk-sidebar a:hover {
-		background: color-mix(in srgb, var(--sk-sun) 22%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 22%, transparent);
 		color: var(--sk-ink);
 	}
 }
@@ -1224,7 +1262,7 @@ kbd {
 	margin-inline: -0.14em;
 	background: linear-gradient(
 		transparent 56%,
-		color-mix(in srgb, var(--sk-hatch-tone) 62%, transparent) 56% 94%,
+		color-mix(in srgb, var(--sk-sun) 62%, transparent) 56% 94%,
 		transparent 94%
 	);
 	-webkit-box-decoration-break: clone;
@@ -1280,7 +1318,7 @@ button.lk-nav-part[data-open] {
 @media (hover: hover) {
 	/* Ink on the wash, so a coral (open) name keeps 4.5:1 in dark. */
 	button.lk-nav-part:hover {
-		background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 26%, transparent);
 		color: var(--sk-ink);
 	}
 }
@@ -1628,7 +1666,7 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 	max-width: none;
 }
 
-/* The sketch face has one style, so emphasis leans by synthesis rather than
+/* The text face has one style, so emphasis leans by synthesis rather than
  * vanishing. */
 .lk-article em {
 	font-synthesis: style;
@@ -1658,7 +1696,7 @@ button.lk-nav-part[data-open] + .lk-nav-list {
 	padding: 0.85rem 1.1rem 0.85rem 1.6rem;
 	border: 0;
 	border-radius: var(--sk-wobbly);
-	background: color-mix(in srgb, var(--sk-sun) 16%, transparent);
+	background: var(--sk-tint-sun);
 	color: var(--sk-ink);
 }
 
@@ -1695,8 +1733,8 @@ kbd {
 	background: var(--sk-paper-3);
 	color: var(--sk-ink);
 	/* At 0.94em the mono's lowercase (x-height 0.532em) stands as tall as
-	 * the sketch face's drawn x beside it, and its 0.6em advance is the
-	 * sketch face's average, so a chip reads the size of its sentence. */
+	 * the text face's drawn x beside it, and its 0.6em advance is the
+	 * text face's average, so a chip reads the size of its sentence. */
 	font-size: 0.94em;
 }
 
@@ -1928,7 +1966,7 @@ kbd {
 	.lk-wrap:hover,
 	.lk-copy:hover {
 		border-color: var(--sk-coral);
-		background: color-mix(in srgb, var(--sk-sun) 28%, var(--sk-paper));
+		background: color-mix(in srgb, var(--sk-wash) 28%, var(--sk-paper));
 		color: var(--sk-ink);
 	}
 }
@@ -1944,7 +1982,7 @@ kbd {
  * state, 1.2:1 against the paper in light). */
 .lk-wrap[aria-pressed="true"] {
 	border-color: var(--sk-ink);
-	background: color-mix(in srgb, var(--sk-sun) 45%, var(--sk-paper));
+	background: color-mix(in srgb, var(--sk-wash) 45%, var(--sk-paper));
 	box-shadow: inset 0 -3px 0 var(--sk-ink);
 	color: var(--sk-on-accent);
 }
@@ -2145,7 +2183,7 @@ kbd {
 
 @media (hover: hover) {
 	.lk-table tbody tr:hover {
-		background: color-mix(in srgb, var(--sk-sun) 14%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 14%, transparent);
 	}
 }
 
@@ -2189,7 +2227,7 @@ kbd {
 		position: absolute;
 		inset: -6px;
 		pointer-events: none;
-		background: var(--sk-ink-tone, var(--sk-ink));
+		background: var(--sk-ink-tone, var(--sk-line-surface));
 		-webkit-mask:
 			var(--sk-top) center top / calc(100% - 10px) 12px no-repeat,
 			var(--sk-bottom) center bottom / calc(100% - 10px) 12px no-repeat,
@@ -2236,37 +2274,43 @@ kbd {
 
 .lk-callout {
 	--lk-callout: var(--sk-sky);
+	--lk-callout-tint: var(--sk-tint-sky);
 	--sk-glyph: "i";
 	overflow: visible;
 	margin: 1.75rem 0;
 	padding: 1rem 1.2rem 1rem 3.4rem;
 	border: 0;
 	border-radius: 0;
-	background: color-mix(in oklab, var(--lk-callout) 16%, var(--sk-paper));
+	background: var(--lk-callout-tint);
 }
 
 .lk-callout[data-kind="note"] {
 	--lk-callout: var(--sk-lilac);
+	--lk-callout-tint: var(--sk-tint-lilac);
 	--sk-glyph: "✎";
 }
 
 .lk-callout[data-kind="tip"] {
 	--lk-callout: var(--sk-mint);
+	--lk-callout-tint: var(--sk-tint-mint);
 	--sk-glyph: "✓";
 }
 
 .lk-callout[data-kind="important"] {
 	--lk-callout: var(--sk-sky);
+	--lk-callout-tint: var(--sk-tint-sky);
 	--sk-glyph: "i";
 }
 
 .lk-callout[data-kind="warning"] {
 	--lk-callout: var(--sk-sun);
+	--lk-callout-tint: var(--sk-tint-sun);
 	--sk-glyph: "!";
 }
 
 .lk-callout[data-kind="caution"] {
 	--lk-callout: var(--sk-coral);
+	--lk-callout-tint: var(--sk-tint-coral);
 	--sk-glyph: "×";
 }
 
@@ -2402,28 +2446,9 @@ kbd {
 	--sk-mask: url("../_leptoskit/generated/card-4.svg");
 }
 
-/* On dark paper, frames in full cream outshine the text of a long chapter:
- * every frame in a page (code, tables, cards, callouts, the pager, the
- * contents box and players) is drawn a little softer there, all alike. */
-:root[data-theme="dark"]
-	:is(.lk-code, .lk-table, .lk-table tr, .lk-card, .lk-pager
-		a, .lk-toc-mobile, .lk-play-device)::after,
-:root[data-theme="dark"] .lk-callout::before {
-	--sk-ink-tone: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
-}
-
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"])
-		:is(.lk-code, .lk-table, .lk-table tr, .lk-card, .lk-pager
-			a, .lk-toc-mobile, .lk-play-device)::after,
-	:root:not([data-theme="light"]) .lk-callout::before {
-		--sk-ink-tone: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
-	}
-}
-
 @media (hover: hover) {
 	.lk-card[data-link]:hover {
-		background: color-mix(in srgb, var(--sk-sun) 18%, var(--sk-paper));
+		background: color-mix(in srgb, var(--sk-wash) 18%, var(--sk-paper));
 		box-shadow: none;
 		transform: rotate(-0.8deg) translateY(-3px);
 	}
@@ -2562,7 +2587,7 @@ kbd {
 
 .lk-play-bar::after {
 	--sk-mask: url("../_leptoskit/generated/rule-2.svg");
-	--sk-ink-tone: var(--sk-quiet);
+	--sk-ink-tone: var(--sk-line-surface);
 	left: 0.5rem;
 	right: 0.5rem;
 	bottom: -6px;
@@ -2590,7 +2615,7 @@ kbd {
 
 @media (hover: hover) {
 	.lk-play .lk-play-switch button:not(:disabled):hover {
-		background: color-mix(in srgb, var(--sk-sun) 22%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 22%, transparent);
 		color: var(--sk-ink);
 	}
 }
@@ -2862,6 +2887,7 @@ kbd {
 
 .lk-pager a::after {
 	--sk-mask: url("../_leptoskit/generated/box-2.svg");
+	--sk-ink-tone: var(--sk-line-control);
 	inset: var(--sk-box-inset);
 }
 
@@ -2871,7 +2897,7 @@ kbd {
 
 @media (hover: hover) {
 	.lk-pager a:hover {
-		background: color-mix(in srgb, var(--sk-sun) 20%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 20%, transparent);
 		border-color: transparent;
 		box-shadow: none;
 		transform: rotate(-0.8deg);
@@ -2918,11 +2944,12 @@ dialog.lk-search {
 /* A drawn edge inside the dialog, so it holds its shape on the dimmed page
  * in both themes (the dialog clips anything drawn outside it). */
 .lk-search::after {
-	--sk-mask: url("../_leptoskit/generated/box-2.svg");
-	/* box-2 draws its line 4 units inside a 240 by 120 box: these insets
-	 * put the line on the dialog's own edge at any size, so the drawn line
-	 * is the edge. */
-	inset: -3.57% -1.72%;
+	--sk-mask: url("../_leptoskit/generated/card-2.svg");
+	/* Full ink: a softened line melts into the dimmed page behind it. */
+	--sk-ink-tone: var(--sk-ink);
+	/* The card's outset puts the line on the dialog's own edge at any
+	 * size, so the drawn line is the edge. */
+	inset: var(--sk-card-inset);
 	z-index: 1;
 }
 
@@ -3073,7 +3100,7 @@ dialog.lk-search {
 .lk-search-field::after {
 	--sk-mask: url("../_leptoskit/generated/rule-4.svg");
 	/* The field's only outline, so it holds 3:1 even unfocused. */
-	--sk-ink-tone: var(--sk-quiet);
+	--sk-ink-tone: var(--sk-line-control);
 	left: 0.5rem;
 	right: 0.5rem;
 	bottom: -6px;
@@ -3091,14 +3118,14 @@ dialog.lk-search {
 /* The active result, chosen with the arrow keys or the pointer, reads like
  * the current chapter in the sidebar: a sun wash and an ink tick. */
 .lk-search-results a[aria-selected="true"] {
-	background: var(--sk-active-wash);
+	background: var(--sk-tint-sun);
 	box-shadow: inset 3px 0 0 var(--sk-ink);
 	color: var(--sk-ink);
 }
 
 @media (hover: hover) {
 	.lk-search-results a:hover {
-		background: var(--sk-active-wash);
+		background: var(--sk-tint-sun);
 		box-shadow: inset 3px 0 0 var(--sk-ink);
 		color: var(--sk-ink);
 	}
@@ -3113,26 +3140,18 @@ dialog.lk-search {
 	color: var(--sk-on-accent);
 }
 
-/* On the dark dialog a solid sun block glares: a soft amber wash behind
- * the lower half of the words, as bold has, and the text's own colour. */
+/* On the dark dialog a solid sun block glares and a faint one is brown:
+ * the matched letters take the marker's colour instead, as bold does. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) .lk-search-results mark {
-		background: linear-gradient(
-			transparent 50%,
-			color-mix(in srgb, var(--sk-amber) 40%, transparent) 50% 92%,
-			transparent 92%
-		);
-		color: var(--sk-ink);
+		background: none;
+		color: var(--sk-sun);
 	}
 }
 
 :root[data-theme="dark"] .lk-search-results mark {
-	background: linear-gradient(
-		transparent 50%,
-		color-mix(in srgb, var(--sk-amber) 40%, transparent) 50% 92%,
-		transparent 92%
-	);
-	color: var(--sk-ink);
+	background: none;
+	color: var(--sk-sun);
 }
 
 .lk-result-badge {
@@ -3233,7 +3252,7 @@ dialog.lk-search {
  * tick, and the highlighter wash the sidebar gives the current page. */
 .lk-toc-mobile a[aria-current="true"] {
 	box-shadow: inset 3px 0 0 var(--sk-ink);
-	background: color-mix(in srgb, var(--sk-sun) 22%, transparent);
+	background: color-mix(in srgb, var(--sk-wash) 22%, transparent);
 }
 
 .lk-toc-mobile li + li a {
@@ -3261,7 +3280,7 @@ dialog.lk-search {
 
 @media (hover: hover) {
 	.lk-nav-toggle:hover {
-		background: color-mix(in srgb, var(--sk-sun) 26%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 26%, transparent);
 		color: var(--sk-ink);
 	}
 }
@@ -3328,7 +3347,7 @@ dialog.lk-search {
 		bottom: 0;
 		left: calc(min(20rem, 86vw) - 6px);
 		width: 12px;
-		background: var(--sk-ink);
+		background: var(--sk-line-surface);
 		-webkit-mask: url("../_leptoskit/generated/tile-2.svg") top / 12px 600px
 			repeat-y;
 		mask: url("../_leptoskit/generated/tile-2.svg") top / 12px 600px repeat-y;
@@ -3458,7 +3477,7 @@ dialog.lk-search {
 	position: absolute;
 	inset: var(--sk-box-inset);
 	pointer-events: none;
-	background: var(--sk-ink);
+	background: var(--sk-line-action);
 	-webkit-mask: url("../_leptoskit/generated/box-2.svg") center / 100% 100%
 		no-repeat;
 	mask: url("../_leptoskit/generated/box-2.svg") center / 100% 100% no-repeat;
@@ -3471,8 +3490,9 @@ dialog.lk-search {
 }
 
 .lk-button-primary::after {
-	-webkit-mask-image: url("../_leptoskit/generated/box-4.svg");
-	mask-image: url("../_leptoskit/generated/box-4.svg");
+	background: var(--sk-ink);
+	-webkit-mask-image: url("../_leptoskit/generated/bold-box-4.svg");
+	mask-image: url("../_leptoskit/generated/bold-box-4.svg");
 }
 
 /* Only where a pointer hovers: after a tap the button would stay lifted. */
@@ -3505,7 +3525,7 @@ button,
 summary {
 	-webkit-tap-highlight-color: color-mix(
 		in srgb,
-		var(--sk-sun) 35%,
+		var(--sk-wash) 35%,
 		transparent
 	);
 }
@@ -3519,7 +3539,7 @@ summary {
 }
 
 .lk-sidebar a:active {
-	background-color: color-mix(in srgb, var(--sk-sun) 22%, transparent);
+	background-color: color-mix(in srgb, var(--sk-wash) 22%, transparent);
 }
 
 /* Reading ------------------------------------------------------------------- */
@@ -4050,16 +4070,16 @@ summary {
 	outline-offset: -3px;
 }
 
-/* On the dark paper a strong sun wash turns olive: hover is lighter there. */
+/* The night's magenta wash is the stronger hue: hover is lighter there. */
 @media (hover: hover) {
 	:root[data-theme="dark"] :is(.lk-icon-button, .lk-nav-toggle):hover {
-		background: color-mix(in srgb, var(--sk-sun) 16%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 16%, transparent);
 	}
 }
 
 @media (prefers-color-scheme: dark) and (hover: hover) {
 	:root:not([data-theme="light"]) :is(.lk-icon-button, .lk-nav-toggle):hover {
-		background: color-mix(in srgb, var(--sk-sun) 16%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 16%, transparent);
 	}
 }
 
@@ -4067,7 +4087,7 @@ summary {
  * than running past a 320px screen. */
 .lk-article h1 {
 	overflow-wrap: break-word;
-	/* Not hyphens: auto, whose hyphen (U+2010) only the full 406 KB face
+	/* Not hyphens: auto, whose hyphen (U+2010) only the full 387 KB face
 	 * holds, so every page would fetch it for a glyph it never draws. */
 	hyphens: manual;
 }

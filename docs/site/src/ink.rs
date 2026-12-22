@@ -1,6 +1,10 @@
 //! Seeded artwork from skribble's Rust engine, served with the book.
 //! Like kit.pina.rs, frames use non-scaling strokes in SVG masks so the
 //! same ink follows the page palette at every screen size.
+//!
+//! Skribble's Notebook look draws with three pens, so a page's heaviest
+//! lines are the things to press. How strong each pen's ink is comes from
+//! the `--sk-line-*` colours in docs/src/theme/skribble.css.
 use skribble_rough::DrawConfig;
 use skribble_rough::DrawOptions;
 use skribble_rough::FillOptions;
@@ -12,6 +16,13 @@ use skribble_rough::Point;
 use skribble_rough::RoughSvgPaths;
 use skribble_rough::Shape;
 use skribble_rough::SketchOptions;
+
+/// A surface's edge: cards, panels, tables, rules.
+const SURFACE: f64 = 1.0;
+/// A control at rest: fields and secondary buttons.
+const CONTROL: f64 = 1.5;
+/// A primary action, a selection, and the underlines that mark one.
+const STRONG: f64 = 2.0;
 
 fn generator(seed: i64, fill: FillStyle) -> Generator {
 	let options = DrawOptions {
@@ -32,11 +43,11 @@ fn generator(seed: i64, fill: FillStyle) -> Generator {
 	)
 }
 
-fn svg(paths: &RoughSvgPaths, width: f64, height: f64, color: &str) -> String {
+fn svg(paths: &RoughSvgPaths, width: f64, height: f64, pen: f64) -> String {
 	let elements = paths.to_path_elements(&PathElementOptions {
-		stroke: color,
-		fill: color,
-		stroke_width: 2.0,
+		stroke: "#000",
+		fill: "#000",
+		stroke_width: pen,
 		sketch_width: 1.5,
 		non_scaling_stroke: true,
 	});
@@ -51,17 +62,19 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 	let mut files = Vec::new();
 
 	for variant in 1..=4 {
-		for (name, width, height) in [
-			("box", 240.0, 120.0),
+		for (name, width, height, weight) in [
+			("box", 240.0, 120.0, CONTROL),
+			("bold-box", 240.0, 120.0, STRONG),
 			// A wide, short box for a field (the docs' search), whose wobble
 			// would flatten out if a box were squeezed to its height.
-			("field", 240.0, 48.0),
-			("card", 320.0, 200.0),
-			("circle", 120.0, 120.0),
-			("rule", 600.0, 12.0),
-			("edge", 12.0, 600.0),
-			("tile", 12.0, 600.0),
-			("underline", 200.0, 40.0),
+			("field", 240.0, 48.0, CONTROL),
+			("card", 320.0, 200.0, SURFACE),
+			("circle", 120.0, 120.0, STRONG),
+			("rule", 600.0, 12.0, SURFACE),
+			("bold-rule", 600.0, 12.0, STRONG),
+			("edge", 12.0, 600.0, SURFACE),
+			("tile", 12.0, 600.0, SURFACE),
+			("underline", 200.0, 40.0, STRONG),
 		] {
 			let mut pen = generator(variant * 101, FillStyle::None);
 
@@ -70,7 +83,7 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 				// Horizontal rules run the full width of their strip just like
 				// vertical edges: stretched across wide desktop boards, a 4/600
 				// inset opened ~9px corner gaps.
-				"rule" => pen.line(0.0, 6.0, 600.0, 6.0),
+				"rule" | "bold-rule" => pen.line(0.0, 6.0, 600.0, 6.0),
 				// A side edge runs the full height of its strip: stretched over a
 				// tall table, an inset of 4 of 600 grew with it and opened the
 				// corners (10px short at 2400px), while from the strip's ends
@@ -91,7 +104,7 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 			let paths = RoughSvgPaths::from_drawable(&drawing);
 			files.push((
 				format!("{name}-{variant}.svg"),
-				svg(&paths, width, height, "#000").into_bytes(),
+				svg(&paths, width, height, weight).into_bytes(),
 			));
 		}
 		let mut hatch = RoughSvgPaths::from_drawable(
@@ -100,23 +113,13 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 		hatch.outline.clear();
 		files.push((
 			format!("hatch-{variant}.svg"),
-			svg(&hatch, 240.0, 120.0, "#000").into_bytes(),
+			svg(&hatch, 240.0, 120.0, SURFACE).into_bytes(),
 		));
-		let frame = RoughSvgPaths::from_drawable(
-			&generator(variant * 101 + 7, FillStyle::None).rectangle(4.0, 4.0, 312.0, 192.0),
-		);
-
-		for (theme, color) in [("light", "#34283f"), ("dark", "#f3ebdf")] {
-			files.push((
-				format!("frame-{variant}-{theme}.svg"),
-				svg(&frame, 320.0, 200.0, color).into_bytes(),
-			));
-		}
 	}
 	for (name, width, height, color, seed) in [
-		("brand-tall", 125.0, 290.0, "#e2674d", 21),
-		("brand-square", 125.0, 125.0, "#e2674d", 22),
-		("brand-mint", 125.0, 125.0, "#3fb3a4", 23),
+		("brand-tall", 125.0, 290.0, "#fb6a50", 21),
+		("brand-square", 125.0, 125.0, "#fb6a50", 22),
+		("brand-mint", 125.0, 125.0, "#2feda1", 23),
 	] {
 		let options = SketchOptions {
 			draw: DrawOptions {
@@ -126,7 +129,7 @@ pub fn files() -> Vec<(String, Vec<u8>)> {
 			},
 			fill: Some(color.into()),
 			fill_style: Some(FillStyle::Solid),
-			stroke: "#34283f".into(),
+			stroke: "#2a1a40".into(),
 			stroke_width: 2.0,
 			..SketchOptions::default()
 		};

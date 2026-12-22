@@ -362,7 +362,7 @@ fn website(assets: &Path, docs: &Path) {
 		"_leptoskit/site.css",
 		"_leptoskit/search.json",
 		"theme/skribble.css",
-		"assets/fonts/skribble/SkribbleNotoSketch-Regular.woff2",
+		"assets/fonts/skribble/SkribbleNoto-Regular.woff2",
 		"assets/fonts/skribble/SkribbleMonoPlayful-Regular.woff2",
 		"assets/fonts/skribble/SkribbleMonoPlayful-Bold.woff2",
 		"_leptoskit/generated/card-1.svg",

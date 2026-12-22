@@ -4,8 +4,8 @@
 
 /* Lettering: Latin subsets of the book's fonts, preloaded by the page. */
 @font-face {
-	font-family: "SkribbleSketchLatin";
-	src: url("/docs/assets/fonts/skribble/SkribbleNotoSketch-Latin.woff2")
+	font-family: "SkribbleNotoLatin";
+	src: url("/docs/assets/fonts/skribble/SkribbleNoto-Latin.woff2")
 		format("woff2");
 	font-weight: 400;
 	font-style: normal;
@@ -73,7 +73,7 @@
 /* Until the drawn face arrives, text sets in a plain sans scaled to its
  * width and line metrics, as in the docs (skribble.css explains the
  * numbers), so the hero doesn't reflow when it swaps in. A step narrower
- * than the docs' 116%: at 390px the hero's lede then breaks where the drawn
+ * than the docs' 114.2%: at 390px the hero's lede then breaks where the drawn
  * face breaks it. */
 @font-face {
 	font-family: "SkribbleFallback";
@@ -84,17 +84,17 @@
 		local("Liberation Sans"),
 		local("Noto Sans"),
 		local("Roboto");
-	size-adjust: 115%;
-	ascent-override: 92.2%;
-	descent-override: 25.3%;
+	size-adjust: 113.2%;
+	ascent-override: 94.5%;
+	descent-override: 25.9%;
 	line-gap-override: 0%;
 }
 @font-face {
 	font-family: "SkribbleFallbackWide";
 	src: local("DejaVu Sans");
-	size-adjust: 101.6%;
-	ascent-override: 105.2%;
-	descent-override: 28.8%;
+	size-adjust: 100%;
+	ascent-override: 106.9%;
+	descent-override: 29.3%;
 	line-gap-override: 0%;
 }
 
@@ -105,16 +105,15 @@
 	/* Prose a visitor reads (ledes, card and step text): the docs' running
 	 * text colour, lighter than the headings. */
 	--prose: var(--sk-prose);
-	/* The drawn frames of the page's panels and cards (not its controls or
-	 * the header's rule): full ink in light, and in dark softened as the
-	 * docs soften theirs, so a frame never outshines a card's own words. */
-	--frame: var(--ink);
-	/* The mono subset draws the arrows the sketch font lacks, through a face
+	/* The drawn frames of the page's panels and cards: the docs' surface
+	 * pen, so a frame never outshines a card's own words. */
+	--frame: var(--sk-line-surface);
+	/* The mono subset draws the arrows the text face lacks, through a face
 	 * of its own that covers only them: with the whole mono family in the
-	 * stack, text would paint in mono until the sketch face arrived, then
+	 * stack, text would paint in mono until the text face arrived, then
 	 * reflow. */
 	--sk-font:
-		"SkribbleSketchLatin", "SkribbleArrowsLatin", "SkribbleFallback",
+		"SkribbleNotoLatin", "SkribbleArrowsLatin", "SkribbleFallback",
 		"SkribbleFallbackWide", system-ui, -apple-system, "Segoe UI", sans-serif;
 	--sk-mono:
 		"SkribbleMonoLatin", "SkribbleMonoFallback", "SkribbleMonoFallbackNarrow",
@@ -142,11 +141,11 @@
 	--gutter: max(5vw, calc((100vw - 1320px) / 2));
 	/* The screens drawn on the stage: crisp, like the real thing. */
 	--screen: #ffffff;
-	--screen-2: #f3f1f5;
-	--screen-ink: #1d1a22;
-	--screen-quiet: #5c5563;
-	--screen-line: #d9d4de;
-	--bezel: #2a2033;
+	--screen-2: #f5f1fb;
+	--screen-ink: #1f1433;
+	--screen-quiet: #5c4f73;
+	--screen-line: #ddd3e8;
+	--bezel: #2a1a40;
 	--system:
 		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Cantarell,
 		"Noto Sans", "HarmonyOS Sans", system-ui, sans-serif;
@@ -182,24 +181,22 @@
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
 		--link-hover: var(--sk-sun);
-		--screen: #221d28;
-		--screen-2: #2c2633;
-		--screen-ink: #f3ebdf;
-		--screen-quiet: #bfb3c2;
-		--screen-line: #463c4d;
-		--bezel: #0f0c12;
-		--frame: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
+		--screen: #1f183b;
+		--screen-2: #2b2250;
+		--screen-ink: #f7f4ff;
+		--screen-quiet: #bcb1d3;
+		--screen-line: #474266;
+		--bezel: #0d0920;
 	}
 }
 :root[data-theme="dark"] {
 	--link-hover: var(--sk-sun);
-	--screen: #221d28;
-	--screen-2: #2c2633;
-	--screen-ink: #f3ebdf;
-	--screen-quiet: #bfb3c2;
-	--screen-line: #463c4d;
-	--bezel: #0f0c12;
-	--frame: color-mix(in oklab, var(--sk-ink) 72%, var(--sk-paper));
+	--screen: #1f183b;
+	--screen-2: #2b2250;
+	--screen-ink: #f7f4ff;
+	--screen-quiet: #bcb1d3;
+	--screen-line: #474266;
+	--bezel: #0d0920;
 }
 
 * {
@@ -214,7 +211,7 @@ body {
 	margin: 0;
 	color: var(--ink);
 	font-family: var(--body);
-	/* Proportional figures, as in the docs: the sketch face's tabular "1"
+	/* Proportional figures, as in the docs: the text face's tabular "1"
 	 * stood apart from the next figure ("1 08 ms"). */
 	font-variant-numeric: proportional-nums;
 }
@@ -242,7 +239,7 @@ a {
 button, a {
 	-webkit-tap-highlight-color: color-mix(
 		in srgb,
-		var(--sk-sun) 35%,
+		var(--sk-wash) 35%,
 		transparent
 	);
 }
@@ -438,7 +435,7 @@ html {
  * and the toggle would stay tilted and washed. */
 @media (hover: hover) {
 	#nav-theme:hover {
-		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 35%, transparent);
 		transform: rotate(-4deg);
 	}
 }
@@ -472,7 +469,7 @@ html {
 }
 @media (hover: hover) {
 	#nav-lettering:hover {
-		background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+		background: color-mix(in srgb, var(--sk-wash) 35%, transparent);
 	}
 }
 /* The switch says what it does, as in the docs, at every width: a reader
@@ -488,7 +485,7 @@ html {
 	font-size: 0.85em;
 }
 #nav-lettering[aria-pressed="true"] {
-	background: color-mix(in srgb, var(--sk-sun) 35%, transparent);
+	background: color-mix(in srgb, var(--sk-wash) 35%, transparent);
 }
 /* Switched on, it is underlined in ink as well: a wash alone is too faint
  * to read as a state. */
@@ -527,7 +524,7 @@ html {
 	right: 0.5rem;
 	bottom: -6px;
 	height: 12px;
-	background: var(--ink);
+	background: var(--sk-line-surface);
 	-webkit-mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
 		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
@@ -606,9 +603,9 @@ html {
 	bottom: 0.15rem;
 	height: 6px;
 	background: var(--ember);
-	-webkit-mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
-		no-repeat;
-	mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
+	-webkit-mask: url("/docs/_leptoskit/generated/bold-rule-2.svg") center / 100%
+		100% no-repeat;
+	mask: url("/docs/_leptoskit/generated/bold-rule-2.svg") center / 100% 100%
 		no-repeat;
 	clip-path: inset(0 100% 0 0);
 	transition: clip-path 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -678,13 +675,12 @@ html {
 }
 :root[data-theme="dark"] #hero-primary,
 :root[data-theme="dark"] #start-primary {
-	box-shadow: 4px 5px 0 0 color-mix(in srgb, var(--sk-coral) 45%, var(--paper));
+	box-shadow: 4px 5px 0 0 var(--sk-line-surface);
 }
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) #hero-primary,
 	:root:not([data-theme="light"]) #start-primary {
-		box-shadow: 4px 5px 0 0
-			color-mix(in srgb, var(--sk-coral) 45%, var(--paper));
+		box-shadow: 4px 5px 0 0 var(--sk-line-surface);
 	}
 }
 /* Only where a pointer hovers: a tap on a touch screen would leave the
@@ -724,11 +720,22 @@ html {
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-box-inset);
-	background: var(--ink);
+	background: var(--sk-line-action);
 	-webkit-mask: url("/docs/_leptoskit/generated/box-4.svg") center / 100% 100%
 		no-repeat;
 	mask: url("/docs/_leptoskit/generated/box-4.svg") center / 100% 100%
 		no-repeat;
+}
+/* A primary action takes the bold pen in full ink. */
+#hero-primary::after,
+#start-primary::after,
+#demo-increment::after {
+	background: var(--ink);
+	-webkit-mask-image: url("/docs/_leptoskit/generated/bold-box-4.svg");
+	mask-image: url("/docs/_leptoskit/generated/bold-box-4.svg");
+}
+#fan-tree::after {
+	background: var(--frame);
 }
 
 /* The hero's own "Get started" is in the first screen, so the header's is
@@ -973,7 +980,7 @@ html {
 @media (hover: hover) {
 	#hero-install-copy:hover {
 		border-color: var(--sk-coral);
-		background: color-mix(in srgb, var(--sk-sun) 28%, var(--sk-paper));
+		background: color-mix(in srgb, var(--sk-wash) 28%, var(--sk-paper));
 		color: var(--sk-ink);
 	}
 }
@@ -1218,31 +1225,13 @@ html {
 /* The terminal's button is a block of its light text, as on the stage:
  * washed like the others it was ink on the terminal's ink. */
 #fan-cards [id$="-terminal-device-button"] {
-	background: #f3ebdf;
-	color: #1d1722;
+	background: #f7f4ff;
+	color: #181232;
 }
-/* The web's button is the site's own sun, as on the stage, washed the
- * same way. */
+/* The web's button is the site's own sun, as on the stage. */
 #fan-cards [id$="-web-device-button"] {
-	background: color-mix(in oklch, var(--warm) 45%, var(--sk-paper));
-}
-/* On the dark paper a washed sun turns olive: there it is the stage's
- * amber, washed less. */
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) #fan-cards [id$="-web-device-button"] {
-		background: color-mix(
-			in oklab,
-			color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
-			var(--sk-paper)
-		);
-	}
-}
-:root[data-theme="dark"] #fan-cards [id$="-web-device-button"] {
-	background: color-mix(
-		in oklab,
-		color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 70%,
-		var(--sk-paper)
-	);
+	background: var(--warm);
+	color: var(--sk-on-accent);
 }
 /* Each card's name heads it, above the screen, where the code card in
  * front never covers it. */
@@ -1279,10 +1268,8 @@ html {
 	box-shadow: 0.5rem 0.6rem 0 0
 		color-mix(in srgb, var(--warm) 70%, var(--paper));
 }
-/* On dark paper the block is the sun itself, the fill of the "Get
- * started" button beside it: a sun mixed into the dark paper read as
- * mustard (70%), and an amber of sun and coral as a second, tan sun next
- * to the real one. */
+/* On night paper the block is the sun itself, the fill of the "Get
+ * started" button beside it: mixed into the paper, sun reads as mustard. */
 :root[data-theme="dark"] #fan-tree {
 	box-shadow: 0.5rem 0.6rem 0 0 var(--sk-sun);
 }
@@ -1634,13 +1621,13 @@ html {
 	width: 30em;
 	height: 18em;
 	border-radius: 0.5em;
-	background: #1d1722;
-	color: #f3ebdf;
+	background: #181232;
+	color: #f7f4ff;
 	font-family: var(--terminal);
 	box-shadow: 0 0 0 0.12em var(--ink);
 }
 [id$="-terminal-device-chrome"] {
-	color: #7fd9c9;
+	color: #2feda1;
 	font-size: 0.85em;
 }
 [id$="-terminal-device-body"] {
@@ -1648,22 +1635,22 @@ html {
 	gap: 0.4em;
 	margin: 0 1.1em 1.1em;
 	padding: 1.1em 1.3em;
-	border: 0.1em solid #6f6273;
+	border: 0.1em solid #6f6699;
 	border-radius: 0.2em;
 }
 [id$="-terminal-device-title"] {
 	font-size: 1.35em;
 	font-weight: 700;
-	color: #f2c14e;
+	color: #fadb2c;
 }
 [id$="-terminal-device-count"] {
-	color: #d9cdc1;
+	color: #dcd3ee;
 }
 [id$="-terminal-device-button"] {
 	padding: 0.1em 0.2em;
 	border-radius: 0;
-	background: #f3ebdf;
-	color: #1d1722;
+	background: #f7f4ff;
+	color: #181232;
 	font-weight: 700;
 }
 
@@ -1878,122 +1865,34 @@ html {
 	border-radius: var(--sk-wobbly-small);
 	background:
 		radial-gradient(var(--sk-dots) 1px, transparent 1.5px) 0 0 / 24px 24px,
-		color-mix(in oklch, var(--tint) var(--tint-amount, 24%), var(--sk-paper));
-}
-/* On the dark paper a strong tint turns warm hues to mud (coral turns
- * brown, sun turns olive), so a dark scene takes its hue at 14% (warm
- * ones less, --dark-tint), plus a soft glow behind the device and the hue
- * in the dot grid. Feature cards sit on clean elevated aubergine (--sk-paper-2)
- * with a subtle top-left jewel radial glow so warm cards stay crisp and never
- * turn brown or olive. */
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) #scenes > li {
-		background:
-			radial-gradient(
-				color-mix(in oklch, var(--tint-dark, var(--tint)) 60%, transparent) 1px,
-				transparent 1.5px
-			) 0 0 / 24px 24px,
-			radial-gradient(
-			ellipse 85% 75% at 50% 45%,
-			color-mix(in oklch, var(--tint-dark, var(--tint)) 22%, transparent),
-			transparent 75%
-		),
-			color-mix(
-			in oklch,
-			var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
-			var(--sk-paper)
-		);
-	}
-	:root:not([data-theme="light"])
-		:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-		background-color: var(--sk-paper-2);
-		background-image: radial-gradient(
-			ellipse 85% 70% at 12% 0%,
-			color-mix(in oklch, oklch(0.8 0.13 var(--hue)) 9%, transparent),
-			transparent 72%
-		);
-	}
-	:root:not([data-theme="light"]) [id^="feature-"][id$="-icon"] {
-		background: color-mix(
-			in oklab,
-			oklch(0.84 0.1 var(--hue)) 14%,
-			var(--paper)
-		);
-		color: oklch(0.84 0.1 var(--hue));
-	}
-}
-:root[data-theme="dark"] #scenes > li {
-	background:
-		radial-gradient(
-			color-mix(in oklch, var(--tint-dark, var(--tint)) 60%, transparent) 1px,
-			transparent 1.5px
-		) 0 0 / 24px 24px,
-		radial-gradient(
-		ellipse 85% 75% at 50% 45%,
-		color-mix(in oklch, var(--tint-dark, var(--tint)) 22%, transparent),
-		transparent 75%
-	),
-		color-mix(
-		in oklch,
-		var(--tint-dark, var(--tint)) var(--dark-tint, 14%),
-		var(--sk-paper)
-	);
-}
-:root[data-theme="dark"]
-	:is(#feature-data, #feature-live, #feature-native, #feature-identity, #feature-motion, #feature-confidence) {
-	background-color: var(--sk-paper-2);
-	background-image: radial-gradient(
-		ellipse 85% 70% at 12% 0%,
-		color-mix(in oklch, oklch(0.8 0.13 var(--hue)) 9%, transparent),
-		transparent 72%
-	);
-}
-/* On the dark paper each card's label is set in its card's hue, light
- * enough for 8:1, on a wash of it, so each card's voice stays distinct. */
-:root[data-theme="dark"] [id^="feature-"][id$="-icon"] {
-	background: color-mix(in oklab, oklch(0.84 0.1 var(--hue)) 14%, var(--paper));
-	color: oklch(0.84 0.1 var(--hue));
+		var(--tint);
 }
 /* Each platform gets a world of its own colour. */
-/* On dark paper a little yellow reads as olive, so the web's world and the
- * sign-in card turn amber there. */
-#scene-web,
-#feature-identity {
-	--amber: color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral));
-}
 #scene-web {
-	--tint: var(--sk-sun);
-	--tint-dark: var(--amber);
-	/* A trace only: more amber on dark paper is brown. Its dots and glow
-	 * carry the hue. */
-	--dark-tint: 5%;
+	--tint: var(--sk-tint-sun);
 }
 #scene-ios {
-	--tint: var(--sk-sky);
+	--tint: var(--sk-tint-sky);
 }
 #scene-android {
-	--tint: var(--sk-mint);
+	--tint: var(--sk-tint-mint);
 }
 #scene-macos {
-	--tint: var(--sk-lilac);
+	--tint: var(--sk-tint-lilac);
 }
 #scene-windows {
-	--tint: var(--sk-coral);
-	/* Coral on dark paper is brown: a rose keeps it lit. */
-	--tint-dark: color-mix(in oklab, var(--sk-coral) 50%, var(--sk-pink));
-	--dark-tint: 11%;
+	--tint: var(--sk-tint-coral);
 }
 #scene-linux {
-	--tint: color-mix(in oklab, var(--sk-sun) 50%, var(--sk-mint));
-	--dark-tint: 10%;
+	--tint: var(--sk-tint-tangerine);
 }
 #scene-terminal {
-	--tint: var(--sk-pink);
+	--tint: var(--sk-tint-pink);
 }
 /* Aqua, a hue no other world takes (a pink and sky mix read as macOS's
  * lilac, so the last turn looked like the fourth again). */
 #scene-harmonyos {
-	--tint: color-mix(in oklab, var(--sk-sky) 50%, var(--sk-mint));
+	--tint: color-mix(in oklab, var(--sk-tint-sky) 50%, var(--sk-tint-mint));
 }
 #scenes > li::after {
 	content: "";
@@ -2021,41 +1920,7 @@ html {
 	 * lands beside a word and reads as a full stop. */
 	padding: 0.1em 0.5em;
 	border-radius: 0.4em;
-	background: color-mix(
-		in oklch,
-		var(--tint) var(--tint-amount, 24%),
-		var(--sk-paper)
-	);
-}
-/* In dark the tile glows behind its device, so a flat plate of the tile's
- * base fill read as a darker band across a phone's tile: the plate is a
- * shade nearer the glow and fades out at its ends, still clearing the dots
- * beside the words. */
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme="light"]) [id^="scene-"][id$="-caption"] {
-		padding-inline: 1.5em;
-		background: radial-gradient(
-			closest-side,
-			color-mix(
-				in oklch,
-				var(--tint-dark, var(--tint)) calc(var(--dark-tint, 14%) + 4%),
-				var(--sk-paper)
-			) 62%,
-			transparent
-		);
-	}
-}
-:root[data-theme="dark"] [id^="scene-"][id$="-caption"] {
-	padding-inline: 1.5em;
-	background: radial-gradient(
-		closest-side,
-		color-mix(
-			in oklch,
-			var(--tint-dark, var(--tint)) calc(var(--dark-tint, 14%) + 4%),
-			var(--sk-paper)
-		) 62%,
-		transparent
-	);
+	background: var(--tint);
 }
 /* The sentence naming each platform's widgets reads as prose. */
 [id^="scene-"][id$="-widgets"] {
@@ -2269,9 +2134,9 @@ html {
 			height: 8px;
 			background: var(--ink);
 			opacity: 0.55;
-			-webkit-mask: url("/docs/_leptoskit/generated/rule-4.svg") center / 100%
-				100% no-repeat;
-			mask: url("/docs/_leptoskit/generated/rule-4.svg") center / 100% 100%
+			-webkit-mask: url("/docs/_leptoskit/generated/bold-rule-4.svg") center /
+				100% 100% no-repeat;
+			mask: url("/docs/_leptoskit/generated/bold-rule-4.svg") center / 100% 100%
 				no-repeat;
 		}
 		/* The progress is drawn over a faint track of the whole rule, so its
@@ -2368,7 +2233,7 @@ html {
 	pointer-events: none;
 	inset: var(--sk-card-inset);
 	/* One strength of line for every frame on the page, the stage's and
-	 * the map's too (--frame: softer in dark, as the docs'). */
+	 * the map's too. */
 	background: var(--frame);
 	-webkit-mask: url("/docs/_leptoskit/generated/card-1.svg") center / 100% 100%
 		no-repeat;
@@ -2411,11 +2276,11 @@ html {
 	padding: var(--space-card);
 	gap: 1.5rem;
 	border-radius: 0;
-	background: var(--sk-paper-3);
+	/* The docs' code fill. */
+	background: var(--sk-paper-2);
 }
-/* On the sunken fill the quiet ink takes a step toward ink, as the
- * install line's prompt does, so small mono text keeps a wide margin over
- * 4.5:1. */
+/* On a tinted fill the quiet ink takes a step toward ink, as the install
+ * line's prompt does, so small mono text keeps a wide margin over 4.5:1. */
 #source-caption, #preview-caption {
 	color: color-mix(in oklch, var(--quiet) 72%, var(--ink));
 }
@@ -2494,7 +2359,7 @@ html {
 	position: absolute;
 	pointer-events: none;
 	inset: var(--sk-box-inset);
-	background: var(--ink);
+	background: var(--sk-line-action);
 	-webkit-mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
 		no-repeat;
 	mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
@@ -2502,7 +2367,7 @@ html {
 }
 @media (hover: hover) {
 	#preview-native:hover {
-		background: color-mix(in srgb, var(--sk-sun) 26%, var(--sk-paper));
+		background: color-mix(in srgb, var(--sk-wash) 26%, var(--sk-paper));
 		transform: translateY(-2px) rotate(-0.6deg);
 	}
 }
@@ -2699,7 +2564,7 @@ html {
 	left: 0;
 	right: 0;
 	height: 9px;
-	background: var(--ink);
+	background: var(--sk-line-surface);
 	-webkit-mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
 		no-repeat;
 	mask: url("/docs/_leptoskit/generated/rule-2.svg") center / 100% 100%
@@ -2804,9 +2669,9 @@ html {
 [id^="step-0"][id$="-rule"] {
 	height: 9px;
 	background: var(--ember);
-	-webkit-mask: url("/docs/_leptoskit/generated/rule-3.svg") center / 100% 100%
-		no-repeat;
-	mask: url("/docs/_leptoskit/generated/rule-3.svg") center / 100% 100%
+	-webkit-mask: url("/docs/_leptoskit/generated/bold-rule-3.svg") center / 100%
+		100% no-repeat;
+	mask: url("/docs/_leptoskit/generated/bold-rule-3.svg") center / 100% 100%
 		no-repeat;
 }
 [id^="step-0"][id$="-number"] {
@@ -2941,35 +2806,40 @@ html {
 	font-size: 1rem;
 	line-height: var(--leading-prose);
 }
-/* Every card has a faint tint of its own in light, and in dark takes a clean
- * elevated aubergine surface with a subtle radial glow in `--hue`. */
+/* Colour-coded cards: each takes a wash of its own, and in dark its label
+ * takes the wash itself (5:1 and up on the paper), as the light's coral
+ * would make six labels alike. */
 #feature-data {
-	--hue: 250;
-	background-color: color-mix(in oklch, var(--sk-sky) 12%, var(--paper));
+	--wash: var(--sk-sky);
+	background-color: var(--sk-tint-sky);
 }
 #feature-live {
-	--hue: 180;
-	background-color: color-mix(in oklch, var(--sk-mint) 13%, var(--paper));
+	--wash: var(--sk-mint);
+	background-color: var(--sk-tint-mint);
 }
 #feature-native {
-	--hue: 300;
-	background-color: color-mix(in oklch, var(--sk-lilac) 13%, var(--paper));
+	--wash: var(--sk-lilac);
+	background-color: var(--sk-tint-lilac);
 }
 #feature-identity {
-	--hue: 68;
-	background-color: color-mix(in oklch, var(--sk-sun) 14%, var(--paper));
+	--wash: var(--sk-sun);
+	background-color: var(--sk-tint-sun);
 }
 #feature-motion {
-	--hue: 25;
-	background-color: color-mix(
-		in oklch,
-		color-mix(in oklab, var(--sk-coral) 55%, var(--sk-sun)) 14%,
-		var(--paper)
-	);
+	--wash: var(--sk-tangerine);
+	background-color: var(--sk-tint-tangerine);
 }
 #feature-confidence {
-	--hue: 335;
-	background-color: color-mix(in oklch, var(--sk-pink) 12%, var(--paper));
+	--wash: var(--sk-pink);
+	background-color: var(--sk-tint-pink);
+}
+:root[data-theme="dark"] [id^="feature-"][id$="-icon"] {
+	color: var(--wash);
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) [id^="feature-"][id$="-icon"] {
+		color: var(--wash);
+	}
 }
 
 /* Your cloud -------------------------------------------------------------- */
@@ -2977,7 +2847,7 @@ html {
 #cloud {
 	padding: var(--space-section) var(--gutter);
 	gap: var(--space-stack);
-	background: color-mix(in oklch, var(--sk-mint) 13%, var(--paper));
+	background: var(--sk-tint-mint);
 }
 #cloud-intro {
 	max-width: 760px;
@@ -3184,7 +3054,7 @@ a#cloud-note {
 	right: 0.5rem;
 	top: -6px;
 	height: 12px;
-	background: var(--ink);
+	background: var(--sk-line-surface);
 	opacity: 0.4;
 	-webkit-mask: url("/docs/_leptoskit/generated/rule-1.svg") center / 100% 100%
 		no-repeat;
@@ -3210,7 +3080,7 @@ a#cloud-note {
 	align-items: baseline;
 	gap: 0 1.75rem;
 }
-/* A file name is code: "llms.txt" in the sketch face reads "Ilms.txt". */
+/* A file name is code: "llms.txt" in the text face reads "Ilms.txt". */
 #footer-llms {
 	font-family: var(--code);
 	font-size: 0.92em;
@@ -3945,25 +3815,6 @@ noscript {
 		color: var(--ink);
 		box-shadow: 5px 5px 0 var(--sk-sun);
 		font-size: 1rem;
-	}
-	/* In dark, the hero card's lit amber rather than full sun. */
-	:root[data-theme="dark"] #nav-menu:popover-open {
-		box-shadow: 5px 5px 0
-			color-mix(
-				in oklab,
-				color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
-				var(--paper)
-			);
-	}
-	@media (prefers-color-scheme: dark) {
-		:root:not([data-theme="light"]) #nav-menu:popover-open {
-			box-shadow: 5px 5px 0
-				color-mix(
-					in oklab,
-					color-mix(in oklab, var(--sk-sun) 55%, var(--sk-coral)) 88%,
-					var(--paper)
-				);
-		}
 	}
 	/* Each link as wide as its words, so the current section's drawn
 	 * underline is under them, as in the row. */

@@ -368,19 +368,19 @@
 		calc(100% - 10px) no-repeat;
 }
 
-/* The dark-ink wordmark always sits on warm paper so its letters remain
+/* The dark-ink wordmark always sits on day paper so its letters remain
  * readable in dark mode without blinding pure-white tiles on the standalone
  * mark and icon cards. */
 .lk-logo-tile:has(img[src*="logo-light"]) {
-	background: #fffaf0;
+	background: #ffffff;
 }
 
 .lk-logo-tile:has(img[src*="logo-light"])::after {
-	background: #c7b8ab;
+	background: #b9b0c6;
 }
 
 .lk-logo-tile:has(img[src*="logo-light"]) figcaption {
-	color: #5b4f61;
+	color: #6c5984;
 }
 
 .lk-logo-tile img {
@@ -395,15 +395,15 @@
 }
 
 .lk-on-ink {
-	background: #1b1720;
+	background: #181232;
 }
 
 .lk-on-ink::after {
-	background: #53475c;
+	background: #5a5479;
 }
 
 .lk-on-ink figcaption {
-	color: #c8bfd6;
+	color: #bcb1d3;
 }
 
 .lk-swatch {
@@ -421,7 +421,7 @@
 	height: 4.5rem;
 	margin-bottom: 0.45rem;
 	border-radius: 0.35rem;
-	border: 1px solid color-mix(in srgb, var(--sk-ink, #34283f) 18%, transparent);
+	border: 1px solid color-mix(in srgb, var(--sk-ink, #2a1a40) 18%, transparent);
 }
 
 .lk-swatch strong {

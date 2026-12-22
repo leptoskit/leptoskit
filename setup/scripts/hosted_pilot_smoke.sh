@@ -178,7 +178,7 @@ hosted_pilot_probe() {
 		"/docs/_leptoskit/search.json|GET|200|"
 		"/rive/rive.wasm|HEAD|200|"
 		"/pkg/leptoskit_app_bg.wasm|HEAD|200|"
-		"/docs/assets/fonts/skribble/SkribbleNotoSketch-Regular.woff2|HEAD|200|"
+		"/docs/assets/fonts/skribble/SkribbleNoto-Regular.woff2|HEAD|200|"
 		"/docs/_leptoskit/generated/brand-mint.svg|GET|200|<svg"
 		"/docs|GET|308|"
 		"/console|GET|308|"
