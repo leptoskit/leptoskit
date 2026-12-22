@@ -1251,6 +1251,22 @@ fn words_of(code: &str, breaks: bool) -> Vec<HtmlNode> {
 /// screen and run on after it in a narrow column, so it wraps once there.
 fn tree_lines(source: &str) -> Vec<HtmlNode> {
 	let rule = |c: char| matches!(c, '├' | '└' | '│' | '─');
+	// The rules carried down to a line under a name: a branch that has more
+	// below keeps its line, the last one ends. A note keeps its own copy in
+	// `data-prefix`, so the lines it wraps onto in a narrow column draw the
+	// rules beside them too.
+	let carry = |characters: &[char]| {
+		characters
+			.iter()
+			.map(|c| {
+				if matches!(c, '├' | '│') {
+					'│'
+				} else {
+					' '
+				}
+			})
+			.collect::<String>()
+	};
 	let mut nodes = Vec::new();
 	let mut name_column = 0;
 	let mut note: Option<HtmlElement> = None;
@@ -1296,6 +1312,7 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 					html::span()
 						.class("lk-tree-note")
 						.attr("data-column", name_column.to_string())
+						.attr("data-prefix", carry(&characters[..name_column]))
 						.text(text(prefix..characters.len())),
 				);
 				continue;
@@ -1352,18 +1369,7 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 			.rev()
 			.find(|&i| characters[i] != ' ')
 			.map_or(prefix, |i| i + 1);
-		// The rules carried down to the note's own line: a branch that has
-		// more below keeps its line, the last one ends.
-		let carried = characters[..prefix]
-			.iter()
-			.map(|c| {
-				if matches!(c, '├' | '│') {
-					'│'
-				} else {
-					' '
-				}
-			})
-			.collect::<String>();
+		let carried = carry(&characters[..prefix]);
 		nodes.push(HtmlNode::text(text(0..gap)));
 		nodes.push(
 			html::span()
@@ -1381,6 +1387,7 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 			html::span()
 				.class("lk-tree-note")
 				.attr("data-column", name_column.to_string())
+				.attr("data-prefix", carried)
 				.text(text(start..characters.len())),
 		);
 	}
@@ -1947,9 +1954,9 @@ mod tests {
 			html,
 			"water/\n├── leptoskit.toml<span class=\"lk-tree-gap\">   </span><span \
 			 class=\"lk-tree-break\">\n│   </span><span class=\"lk-tree-note\" \
-			 data-column=\"4\">app name</span>\n│   └── src/<span class=\"lk-tree-gap\">   \
+			 data-column=\"4\" data-prefix=\"│   \">app name</span>\n│   └── src/<span class=\"lk-tree-gap\">   \
 			 </span><span class=\"lk-tree-break\">\n│       </span><span \
-			 class=\"lk-tree-note\" data-column=\"8\">code<span class=\"lk-tree-cont\">\n│\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\
+			 class=\"lk-tree-note\" data-column=\"8\" data-prefix=\"│       \">code<span class=\"lk-tree-cont\">\n│\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\
 			 \u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}</span><span \
 			 class=\"lk-tree-space\"> </span>more</span>\n└── ios/"
 		);
@@ -1962,7 +1969,7 @@ mod tests {
 		assert_eq!(
 			html,
 			"├── .github/release.yml\n│   <span class=\"lk-tree-gap\">     </span><span \
-			 class=\"lk-tree-note\" data-column=\"4\">publishes<span \
+			 class=\"lk-tree-note\" data-column=\"4\" data-prefix=\"│   \">publishes<span \
 			 class=\"lk-tree-cont\">\n│\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}</span><span \
 			 class=\"lk-tree-space\"> </span>on a tag</span>\n└── ios/"
 		);

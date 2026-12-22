@@ -453,7 +453,7 @@ if (scenes) {
 			if (sceneOf(link) === scene) link.setAttribute("aria-current", "true");
 			else link.removeAttribute("aria-current");
 		}
-		// The map above names the platform in view.
+		// The map names the platform in view.
 		if (map) {
 			if (scene) map.dataset.on = scene.id.replace("scene-", "");
 			else delete map.dataset.on;

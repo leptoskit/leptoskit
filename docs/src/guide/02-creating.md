@@ -36,9 +36,9 @@ water/
 │       ├── lib.rs        entry points: browser, server, and native apps
 │       ├── routes.rs     generated from routes/; do not edit by hand
 │       ├── routes/
-│       │   ├── index.rs       `/` — the home screen
-│       │   ├── kit.rs         `/kit` — shared controls
-│       │   ├── platforms.rs   `/platforms` — where the app runs
+│       │   ├── index.rs       / — the home screen
+│       │   ├── kit.rs         /kit — shared controls
+│       │   ├── platforms.rs   /platforms — where the app runs
 │       │   ├── _layout.rs     the tab bar around every screen
 │       │   └── +not-found.rs  unmatched URLs
 │       ├── components/   reusable pieces of UI
