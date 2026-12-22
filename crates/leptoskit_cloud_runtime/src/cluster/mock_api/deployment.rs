@@ -9,6 +9,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::super::fixtures::deployment;
+use super::Scaler;
 use super::Script;
 
 const DEFAULT_REPLICAS: i64 = 1;
@@ -44,7 +45,17 @@ pub(super) fn deployment_list_items(script: &mut Script) -> Vec<Value> {
 		return items;
 	}
 
-	vec![serde_json::to_value(deployment()).expect("deployment fixture")]
+	let mut only = serde_json::to_value(deployment()).expect("deployment fixture");
+
+	match script.scaler {
+		Some(Scaler::Works) => {
+			only["spec"]["replicas"] = json!(script.minimums().last().copied().unwrap_or(0));
+		}
+		Some(Scaler::Down) => only["spec"]["replicas"] = json!(0),
+		None => {}
+	}
+
+	vec![only]
 }
 
 fn list_live_deployments(script: &Script) -> Option<Vec<Value>> {

@@ -212,6 +212,8 @@ max = 1
 sleep = "when-idle"
 ```
 
+With `sleep = "when-idle"`, your app stops when nobody uses it and the next request starts it again. Each deployment starts it once too, so a version that can't start fails the deployment instead of your first visitor, and the version before it stays live.
+
 Every key in `[cloud]` is optional. Without `[cloud.environments.production]`, new apps start with a single `xs` process. See [Configuration](03-configuration.md#cloud) for the full schema reference.
 
 ## Deploying from AI agents with `lk mcp`

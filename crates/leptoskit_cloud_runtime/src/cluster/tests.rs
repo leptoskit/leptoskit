@@ -14,6 +14,7 @@ use super::fixtures::deployment;
 use super::fixtures::fixture;
 use super::fixtures::pod;
 use super::fixtures::set;
+use super::mock_api::Scaler;
 use super::mock_api::Script;
 use super::mock_api::server;
 use super::*;
@@ -448,6 +449,86 @@ async fn a_dropped_request_while_cleaning_up_does_not_fail_a_release_that_serves
 	task.abort();
 }
 
+/// The fixture's app, on a plan where it sleeps when idle.
+fn sleeper() -> ReleaseSpec {
+	let mut spec = fixture();
+	spec.processes[0].scale = crate::Scale {
+		min: 0,
+		max: 3,
+		sleep: true,
+	};
+	spec.routes = vec![crate::Route {
+		hostname: "app.example.com".to_owned(),
+		path_prefix: "/".to_owned(),
+		process: "app".to_owned(),
+		strip_cookies: false,
+		tls: crate::Tls::Wildcard,
+	}];
+	spec.policy.quota = crate::Quota::for_processes(&spec.processes);
+	spec
+}
+
+#[tokio::test]
+async fn a_process_that_sleeps_is_started_before_its_release_is_live() {
+	let (cluster, script, task) = server(Script {
+		scaler: Some(Scaler::Works),
+		failed_sleeps: 1,
+		deadline: Some(Duration::from_secs(5)),
+		..Default::default()
+	})
+	.await;
+
+	cluster.apply(&sleeper()).await.unwrap();
+	let script = script.lock().unwrap();
+	assert!(script.polls >= 3, "it was waited for");
+	assert_eq!(
+		script.minimums(),
+		[1, 0, 0],
+		"started, then let sleep, which the API server didn't take at first"
+	);
+	let sleeps = script
+		.requests
+		.iter()
+		.rfind(|request| request.3["kind"] == "ScaledObject")
+		.unwrap();
+	assert_eq!(sleeps.3["spec"]["maxReplicaCount"], 3);
+	task.abort();
+}
+
+#[tokio::test]
+async fn a_version_that_cannot_start_fails_its_release_and_is_not_kept_awake() {
+	let (cluster, script, task) = server(Script {
+		scaler: Some(Scaler::Works),
+		reason: Some("CrashLoopBackOff".into()),
+		..Default::default()
+	})
+	.await;
+
+	assert!(matches!(
+		cluster.apply(&sleeper()).await,
+		Err(RuntimeError::NotReady { process, reason })
+			if process == "app" && reason.contains("CrashLoopBackOff")
+	));
+	assert_eq!(script.lock().unwrap().minimums(), [1, 0]);
+	task.abort();
+}
+
+#[tokio::test]
+async fn a_process_nothing_starts_is_not_called_live() {
+	let (cluster, script, task) = server(Script {
+		scaler: Some(Scaler::Down),
+		..Default::default()
+	})
+	.await;
+
+	assert!(matches!(
+		cluster.apply(&sleeper()).await,
+		Err(RuntimeError::NotReady { reason, .. }) if reason == "the cluster has not started it"
+	));
+	assert_eq!(script.lock().unwrap().minimums(), [1, 0]);
+	task.abort();
+}
+
 #[tokio::test]
 async fn api_outage_and_forbidden_are_typed() {
 	for code in [503, 403] {
@@ -776,9 +857,18 @@ async fn assert_suspended_release_wakes_from_zero(
 	Ok(())
 }
 
-/// Opt in only with an explicitly named disposable cluster. Uses a small
-/// multi-architecture public http-echo image, pinned by its manifest-list
+/// A small multi-architecture public image, pinned by its manifest-list
 /// digest.
+fn run_http_echo(app: &mut crate::Process) {
+	app.image.repository = "docker.io/hashicorp/http-echo".into();
+	// https://hub.docker.com/v2/repositories/hashicorp/http-echo/tags/1.0.0
+	app.image.digest =
+		"sha256:fcb75f691c8b0414d670ae570240cbf95502cc18a9ba57e982ecac589760a186".into();
+	app.args = vec!["-listen=:8080".into(), "-text=ready".into()];
+	app.secret_env.clear();
+}
+
+/// Opt in only with an explicitly named disposable cluster.
 #[tokio::test]
 #[ignore = "requires LEPTOSKIT_TEST_KUBECONFIG pointing at a disposable local cluster"]
 async fn real_cluster_apply_status_logs_prune_destroy() {
@@ -797,13 +887,7 @@ async fn real_cluster_apply_status_logs_prune_destroy() {
 	let mut spec = fixture();
 	spec.environment.environment.id = uuid::Uuid::now_v7();
 	let app = &mut spec.processes[0];
-
-	app.image.repository = "docker.io/hashicorp/http-echo".into();
-	// https://hub.docker.com/v2/repositories/hashicorp/http-echo/tags/1.0.0
-	app.image.digest =
-		"sha256:fcb75f691c8b0414d670ae570240cbf95502cc18a9ba57e982ecac589760a186".into();
-	app.args = vec!["-listen=:8080".into(), "-text=ready".into()];
-	app.secret_env.clear();
+	run_http_echo(app);
 	let mut service = app.clone();
 	service.name = "removed".into();
 	service.kind = crate::ProcessKind::Service;
@@ -852,4 +936,69 @@ async fn real_cluster_apply_status_logs_prune_destroy() {
 	let destroyed = cluster.destroy(&spec.environment).await;
 	outcome.unwrap();
 	destroyed.unwrap();
+}
+
+/// Opt in only with an explicitly named disposable cluster that runs KEDA
+/// and its HTTP add-on, as `leptoskit-cloud-platform` installs them.
+#[tokio::test]
+#[ignore = "requires LEPTOSKIT_TEST_KUBECONFIG pointing at a disposable local cluster with KEDA"]
+async fn real_cluster_with_keda_starts_a_sleeping_process_for_its_release() {
+	let path =
+		std::env::var_os("LEPTOSKIT_TEST_KUBECONFIG").expect("name an explicit test kubeconfig");
+	let cluster = Cluster::from_kubeconfig(
+		Path::new(&path),
+		ClusterProfile::platform_defaults(),
+		SecretValues::default(),
+		Duration::from_secs(60),
+	)
+	.await
+	.unwrap();
+	let mut spec = sleeper();
+	spec.environment.environment.id = uuid::Uuid::now_v7();
+	run_http_echo(&mut spec.processes[0]);
+
+	let outcome = async {
+		cluster.apply(&spec).await?;
+		falls_asleep(&cluster, &spec.environment).await?;
+
+		// Asleep, it is started again for the next version, which works.
+		spec.deployment += 1;
+		spec.processes[0].args[1] = "-text=again".into();
+		cluster.apply(&spec).await?;
+		falls_asleep(&cluster, &spec.environment).await?;
+
+		// And for the one after, which doesn't.
+		spec.deployment += 1;
+		spec.processes[0].args = vec!["-no-such-option".into()];
+		let failed = cluster.apply(&spec).await;
+		assert!(
+			matches!(&failed, Err(RuntimeError::NotReady { process, .. }) if process == "app"),
+			"{failed:?}"
+		);
+		falls_asleep(&cluster, &spec.environment).await
+	}
+	.await;
+	let destroyed = cluster.destroy(&spec.environment).await;
+	outcome.unwrap();
+	destroyed.unwrap();
+}
+
+/// Waits until nothing of the environment runs any more. KEDA looks every
+/// thirty seconds.
+async fn falls_asleep(cluster: &Cluster, environment: &EnvironmentRef) -> Result<(), RuntimeError> {
+	let until = Instant::now() + Duration::from_secs(90);
+
+	loop {
+		let processes = cluster.status(environment).await?.processes;
+
+		if processes
+			.iter()
+			.all(|process| process.state == ProcessState::Sleeping)
+		{
+			return Ok(());
+		}
+
+		assert!(Instant::now() < until, "still awake: {processes:?}");
+		tokio::time::sleep(TEST_POLL_INTERVAL).await;
+	}
 }
