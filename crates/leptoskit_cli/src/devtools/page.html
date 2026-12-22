@@ -5,27 +5,50 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>leptoskit devtools</title>
 <style>
-	:root { color-scheme: light dark; font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; }
+	/* The design language's paper, ink and pens (docs/agents/design-language.md),
+	   as devtools/src/style.rs has them. This page is one file, so its
+	   lettering is the system's. */
+	:root {
+		color-scheme: light dark;
+		--paper: light-dark(#ffffff, #181232);
+		--surface: light-dark(#fef0fc, #211a41);
+		--sunken: light-dark(#ffddef, #342556);
+		--line: light-dark(#dfcde3, #474266);
+		--action-line: light-dark(#45385b, #d7d7de);
+		--ink: light-dark(#2a1a40, #ffffff);
+		--quiet: light-dark(#6c5984, #bcb1d3);
+		--coral-text: light-dark(#c0321b, #ff8c70);
+		--hover: light-dark(#fef9dd, #331742);
+		--mark: light-dark(#fdf2b5, #4f1d4c);
+		font: 15px/1.5 ui-sans-serif, system-ui, sans-serif;
+		background: var(--paper);
+		color: var(--ink);
+	}
 	body { margin: 0; display: grid; grid-template-rows: auto 1fr; height: 100vh; }
-	header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #8884; }
+	header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
 	#notice { flex-basis: 100%; margin: 0; font-size: 13px; }
-	code { font: 12px ui-monospace, monospace; background: #8882; padding: 1px 4px; border-radius: 4px; }
-	h1 { font-size: 16px; margin: 0; }
-	#status { color: #888; font-size: 12px; }
+	code { font: 13px ui-monospace, monospace; background: var(--sunken); padding: 1px 4px; border-radius: 4px; }
+	h1 { font-size: 18px; margin: 0; }
+	#status { color: var(--quiet); font-size: 13px; }
 	main { display: grid; grid-template-columns: 240px 1fr 280px; min-height: 0; }
-	aside, section { overflow: auto; padding: 12px; border-right: 1px solid #8884; }
+	aside, section { overflow: auto; padding: 12px; border-right: 1px solid var(--line); }
+	aside { background: var(--surface); }
 	section:last-child { border-right: 0; }
-	h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #888; margin: 0 0 8px; }
+	h2 { font: 12px ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; color: var(--quiet); margin: 0 0 8px; }
 	ul { list-style: none; padding: 0; margin: 0; }
-	button { font: inherit; color: inherit; background: #8881; border: 1px solid #8884; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
-	button:hover { background: #8883; }
+	button { font: inherit; color: inherit; background: var(--paper); border: 1.5px solid var(--action-line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
+	button:hover { background: var(--hover); }
+	button:active { background: var(--mark); }
+	button:disabled { color: var(--quiet); background: var(--paper); border-color: var(--line); cursor: default; }
+	:focus-visible { outline: 3px dashed var(--coral-text); outline-offset: 4px; }
 	#sessions button { width: 100%; text-align: left; margin-bottom: 6px; }
 	#tree { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-	#tree button { border: 0; background: none; padding: 2px 4px; white-space: nowrap; }
-	#tree button:hover { background: #8882; }
+	#tree button { border: 0; background: none; padding: 2px 4px; font: 13px/1.5 ui-monospace, monospace; white-space: nowrap; }
+	#tree button:hover { background: var(--hover); }
+	#tree button:focus-visible, #sessions button:focus-visible { outline-offset: -3px; }
 	dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0 0 12px; }
-	dt { color: #888; }
-	dd { margin: 0; overflow-wrap: anywhere; }
+	dt { color: var(--quiet); }
+	dd { margin: 0; font: 13px/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>

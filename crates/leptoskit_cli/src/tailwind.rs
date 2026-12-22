@@ -390,7 +390,6 @@ fn resolve_ui_source_roots(
 		}
 
 		let is_workspace = workspace_ids.contains(pkg.id.as_str());
-		let is_sdk_crate = pkg.name == "leptoskit" || pkg.name.starts_with("leptoskit_");
 		let is_ui_dep = pkg.name == "leptoskit_native"
 			|| pkg
 				.dependencies
@@ -405,7 +404,7 @@ fn resolve_ui_source_roots(
 				let skip_subdir = (pkg.name == "leptoskit_native").then(|| src.join("tailwind"));
 				roots.push(SourceRoot {
 					path: src,
-					check_bailouts: is_workspace && !is_sdk_crate,
+					check_bailouts: checks_bailouts(&pkg.name, client_package, is_workspace),
 					skip_subdir,
 				});
 			}
@@ -413,6 +412,17 @@ fn resolve_ui_source_roots(
 	}
 
 	Ok(Some(roots))
+}
+
+/// Whether a dynamic class in `package` keeps runtime Tailwind in the build.
+///
+/// The framework's own crates parse classes as part of their job, so a
+/// `leptoskit_*` dependency doesn't count. The client itself always does: an app
+/// can carry that prefix too, as `leptoskit_devtools_ui` does, and its dynamic
+/// classes would otherwise vanish from release builds.
+fn checks_bailouts(package: &str, client_package: &str, is_workspace: bool) -> bool {
+	let is_sdk_crate = package == "leptoskit" || package.starts_with("leptoskit_");
+	package == client_package || (is_workspace && !is_sdk_crate)
 }
 
 /// Returns the exact `(name, version)` pairs compiled into `client_package` on
@@ -916,6 +926,21 @@ mod tests {
 			let dep_scan = scan_rust_source(sample, false);
 			assert!(!dep_scan.bailed_out);
 		}
+	}
+
+	#[test]
+	fn the_client_is_checked_for_dynamic_classes_whatever_its_name() {
+		assert!(checks_bailouts("shop_app", "shop_app", true));
+		assert!(checks_bailouts("shop_ui", "shop_app", true));
+		assert!(checks_bailouts(
+			"leptoskit_devtools_ui",
+			"leptoskit_devtools_ui",
+			true
+		));
+
+		assert!(!checks_bailouts("leptoskit_native", "shop_app", true));
+		assert!(!checks_bailouts("leptoskit", "leptoskit_devtools_ui", true));
+		assert!(!checks_bailouts("some_dependency", "shop_app", false));
 	}
 
 	#[test]

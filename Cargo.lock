@@ -11822,9 +11822,9 @@ dependencies = [
 
 [[package]]
 name = "skribble_rough"
-version = "0.2.0"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bd9f40e61977a43ea7c052f0dc6fbf55816da9bdf57a1e6a5a77806abb206d1"
+checksum = "48e5447a79eadc603c68fe069b38b7cbd5e2c65ba1011f7cf614f3b83335c9d8"
 
 [[package]]
 name = "slab"

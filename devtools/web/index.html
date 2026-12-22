@@ -13,20 +13,26 @@
       html, body { margin: 0; height: 100%; }
       html {
         color-scheme: light dark;
-        background: light-dark(#fffaf0, #1b1720);
-        color: light-dark(#34283f, #f3ebdf);
+        background: light-dark(#ffffff, #181232);
+        color: light-dark(#2a1a40, #ffffff);
       }
       body {
-        font: 15px/1.5 "Skribble Noto Sketch", ui-sans-serif, system-ui, sans-serif;
+        font: 15px/1.5 "Skribble Noto", ui-sans-serif, system-ui, sans-serif;
         font-synthesis: none;
+        /* The text face's figures are tabular by default, and its "1" stands
+           a space apart from the next figure ("1 08 ms"): words take its
+           proportional ones. Columns ask for tabular figures themselves. */
+        font-variant-numeric: proportional-nums;
         -webkit-font-smoothing: antialiased;
       }
-      /* The language's focus ring: dashed, coral text in light and coral in
-         dark, never removed. Rows and tabs sit inside scrolling strips, so
-         their ring is drawn inside them. */
+      /* The language's focus ring: 3px, dashed, coral text in light and
+         coral in dark, never removed. It sits 2.5px out, not the language's
+         4px: a strip's 28px controls have 5.5px to its rules, just the
+         ring's room. Rows and tabs sit inside scrolling strips, so their
+         ring is drawn inside them. */
       :focus-visible {
-        outline: 2.5px dashed light-dark(#b8432b, #f08e76);
-        outline-offset: 3px;
+        outline: 3px dashed light-dark(#c0321b, #ff8c70);
+        outline-offset: 2.5px;
       }
       [role="treeitem"]:focus-visible,
       [role="tab"]:focus-visible,
@@ -51,27 +57,38 @@
       :root {
         --dt-mono: "SkribbleMonoPlayful", ui-monospace, Menlo, Consolas, monospace !important;
       }
-      /* Asked for more contrast, the drawn faces give way to the system's,
+      /* Asked for more contrast, or in a forced colour theme, which mostly
+         low-vision readers use, the drawn faces give way to the system's,
          whose strokes are steadier. */
+      @media (prefers-contrast: more), (forced-colors: active) {
+        :root {
+          --dt-font: system-ui, sans-serif !important;
+          --dt-mono: ui-monospace, Menlo, Consolas, monospace !important;
+        }
+      }
       @media (prefers-contrast: more) {
         :root {
-          --dt-sketch: system-ui, sans-serif !important;
-          --dt-mono: ui-monospace, Menlo, Consolas, monospace !important;
-          /* Hairlines take the control colour, so every pane edge and row
-             rule reads. Hover keeps its light fill, where every state
-             colour still reads at 4.5:1, and gains a frame instead. */
-          --dt-line: light-dark(#8a7f96, #827591) !important;
-          /* Quiet words step toward ink, past AA to about 7:1. */
-          --dt-quiet: light-dark(#554a5b, #cfc6cf) !important;
+          /* Hairlines take a control's strength, so every pane edge and row
+             rule reads, and all three pens draw in full ink. Hover keeps its
+             light fill, where every state colour still reads at 4.5:1, and
+             gains a frame instead. */
+          --dt-line: light-dark(#75628a, #9186b0) !important;
+          --dt-surface-line: light-dark(#150b24, #ffffff) !important;
+          --dt-control-line: light-dark(#150b24, #ffffff) !important;
+          --dt-action-line: light-dark(#150b24, #ffffff) !important;
+          /* Words step past AA to at least 7:1. */
+          --dt-ink: light-dark(#150b24, #ffffff) !important;
+          --dt-quiet: light-dark(#3f3054, #ddd5ee) !important;
+          --dt-coral-text: light-dark(#8f2210, #ffad96) !important;
         }
         [role="option"]:hover, [role="treeitem"]:hover, button:hover {
-          box-shadow: inset 0 0 0 1px light-dark(#8a7f96, #827591);
+          box-shadow: inset 0 0 0 1px light-dark(#75628a, #9186b0);
         }
       }
       /* Rounded controls clip to their corners, which would hide the ring
          drawn outside them. */
       :focus-visible { clip-path: none !important; }
-      ::placeholder { color: light-dark(#6f6273, #b9adbd); opacity: 1; }
+      ::placeholder { color: light-dark(#6c5984, #bcb1d3); opacity: 1; }
       @media (prefers-reduced-motion: reduce) {
         * { transition: none !important; }
       }
