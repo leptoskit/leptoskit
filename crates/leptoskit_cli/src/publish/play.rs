@@ -230,6 +230,19 @@ impl<'a> Play<'a> {
 		)
 	}
 
+	/// Lifecycle is outside the edits API. Never follow a server-provided URL.
+	pub(super) fn production_releases(&self, page: Option<&str>) -> Result<Value> {
+		let mut url = url::Url::parse(&format!("{}/tracks/production/releases", self.app()))?;
+
+		if let Some(token) = page {
+			url.query_pairs_mut().append_pair("pageToken", token);
+		}
+
+		self.send("GET", url.as_str(), None)?
+			.ok("reading production release lifecycle")?
+			.json()
+	}
+
 	/// Opens an edit, or `None` when Google Play has no such app yet, which
 	/// happens until its first bundle is uploaded in Play Console.
 	///
@@ -259,6 +272,10 @@ impl<'a> Play<'a> {
 }
 
 impl Edit<'_, '_> {
+	pub(super) fn id(&self) -> &str {
+		&self.id
+	}
+
 	fn url(&self, path: &str) -> String {
 		format!("{}/edits/{}{path}", self.play.app(), self.id)
 	}
@@ -269,16 +286,7 @@ impl Edit<'_, '_> {
 	///
 	/// When Google Play refuses.
 	pub fn highest_version_code(&self) -> Result<Option<u64>> {
-		let tracks = self
-			.play
-			.send("GET", &self.url("/tracks"), None)?
-			.ok("reading the app's tracks")?
-			.json()?;
-		let bundles = self
-			.play
-			.send("GET", &self.url("/bundles"), None)?
-			.ok("reading the app's bundles")?
-			.json()?;
+		let (tracks, bundles) = self.inventory()?;
 		let on_tracks = tracks["tracks"]
 			.as_array()
 			.into_iter()
@@ -294,6 +302,16 @@ impl Edit<'_, '_> {
 		Ok(on_tracks.chain(uploaded).max())
 	}
 
+	pub(super) fn inventory(&self) -> Result<(Value, Value)> {
+		let read = |path: &str| {
+			self.play
+				.send("GET", &self.url(&format!("/{path}")), None)?
+				.ok(&format!("reading the app's {path}"))?
+				.json()
+		};
+		Ok((read("tracks")?, read("bundles")?))
+	}
+
 	/// Uploads the App Bundle, and returns the version code Google Play read
 	/// from it.
 	///
@@ -301,18 +319,20 @@ impl Edit<'_, '_> {
 	///
 	/// When Google Play refuses it, such as for a version code it has.
 	pub fn upload(&self, aab: Vec<u8>) -> Result<u64> {
+		self.upload_bundle(aab)?["versionCode"]
+			.as_u64()
+			.context("Google Play took the bundle without a version code")
+	}
+
+	pub(super) fn upload_bundle(&self, aab: Vec<u8>) -> Result<Value> {
 		let url = format!(
 			"{}/upload/androidpublisher/v3/applications/{}/edits/{}/bundles?uploadType=media",
 			self.play.api, self.play.package, self.id
 		);
-		let bundle = self
-			.play
+		self.play
 			.send("POST", &url, Some(Body::bytes(aab)))?
 			.ok("uploading the App Bundle to Google Play")?
-			.json()?;
-		bundle["versionCode"]
-			.as_u64()
-			.context("Google Play took the bundle without a version code")
+			.json()
 	}
 
 	/// Sets `track`'s release.
@@ -321,6 +341,10 @@ impl Edit<'_, '_> {
 	///
 	/// When Google Play refuses it.
 	pub fn release(&self, track: &str, release: &Value) -> Result<()> {
+		self.set_release(track, release).map(drop)
+	}
+
+	pub(super) fn set_release(&self, track: &str, release: &Value) -> Result<Reply> {
 		self.play
 			.send(
 				"PUT",
@@ -330,7 +354,6 @@ impl Edit<'_, '_> {
 				)),
 			)?
 			.ok(&format!("setting the {track} track's release"))
-			.map(drop)
 	}
 
 	/// Sets the store listing in `language`: the title and the short and
@@ -399,6 +422,24 @@ impl Edit<'_, '_> {
 			.send("POST", &self.url(":commit"), None)?
 			.ok("committing the edit on Google Play")
 			.map(drop)
+	}
+
+	// The default cancels a review already in progress. Never retry without this guard.
+	pub(super) fn commit_guarded(&self) -> Result<()> {
+		let reply = self
+			.play
+			.send(
+				"POST",
+				&self.url(":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"),
+				None,
+			)?
+			.ok("committing the guarded Google Play edit")?
+			.json()?;
+		anyhow::ensure!(
+			reply["id"] == self.id,
+			"Google Play did not confirm the committed edit"
+		);
+		Ok(())
 	}
 
 	/// Drops the edit's changes.

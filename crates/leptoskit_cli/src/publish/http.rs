@@ -198,16 +198,26 @@ pub struct Http {
 
 impl Default for Http {
 	fn default() -> Self {
-		let agent: ureq::Agent = ureq::Agent::config_builder()
-			.timeout_global(Some(Duration::from_mins(5)))
-			.http_status_as_error(false)
-			.build()
-			.into();
-		Self { agent }
+		Self {
+			agent: Self::config().build().into(),
+		}
 	}
 }
 
 impl Http {
+	fn config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+		ureq::Agent::config_builder()
+			.timeout_global(Some(Duration::from_mins(5)))
+			.http_status_as_error(false)
+	}
+
+	/// Send credentials only to the requested endpoint, without redirects or environment proxies.
+	pub(super) fn direct() -> Self {
+		Self {
+			agent: Self::config().proxy(None).max_redirects(0).build().into(),
+		}
+	}
+
 	/// Sends one request.
 	///
 	/// # Errors

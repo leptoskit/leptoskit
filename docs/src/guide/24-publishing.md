@@ -213,6 +213,45 @@ Google Play can't create an app through its API, and takes API uploads only afte
 - the store listing's images until `store/` has them;
 - App content: the privacy policy, and the data safety, content rating, target audience, and ads declarations, which are the account holder's.
 
+### Upload an Android bundle you already signed
+
+If a separate job signs your Android release, use `lk publish play-artifact` to check and upload those exact bytes. Keep the SHA-256 from the trusted signing job. Install the JDK's `jarsigner` and `bundletool` on your PATH, add `[publish.play]`, and check in a `build.json` such as `{"build":42}` beside `leptoskit.toml`.
+
+```sh
+lk publish play-artifact --artifact notes.aab --sha256 "$SIGNED_AAB_SHA256" \
+  --bundle-id com.example.notes --marketing-version 1.4.0 --build-number 42 \
+  --preflight
+```
+
+Build the bundle with `android` in `app.platforms` and `codepush.enabled = false`. All modes check the selected project and read the signed bundle itself. It must contain exactly one `base/assets/codepush.json` file with an explicit `"enabled": false`. If the file is missing or disagrees with the project, rebuild and sign a new bundle.
+
+Preflight checks the signature, digest and base manifest locally. The package, version name and version code must match both the command and `native.package_id`, `app.version` and `build.json`. The command never rebuilds the app or advances the counter.
+
+For a draft, set `publish.play.track` to an existing empty track. After the first Play Console upload and the account holder's App content declarations, replace `--preflight` with `--upload-draft --declarations-confirmed`. This leaves the listing alone and keeps the release in draft. New builds must exceed every existing bundle and track version code, including Wear OS.
+
+For drafts and review, supply only `LEPTOSKIT_PUBLISH_PLAY_SERVICE_ACCOUNT`. The command connects directly to Google's production OAuth and Play endpoints. It ignores endpoint and proxy environment overrides and refuses redirects. If the service account key includes `token_uri`, it must be `https://oauth2.googleapis.com/token`.
+
+If the draft commit response is lost, rerun the same draft upload. A matching draft and bundle digest count as success. Any other release on the destination track blocks the draft upload.
+
+### Submit an Android update for review and publish it manually
+
+For an app already fully available in production, you can send the signed bundle directly for Google review. Use this instead of uploading a draft. Remove `publish.play.rollout`. The explicit review track is always `production`, independent of the draft track. First releases, internal testing, existing drafts and partial or halted production rollouts are unsupported.
+
+**Before each submission, the owner must turn on [Managed publishing](https://support.google.com/googleplay/android-developer/answer/9859654) in Play Console and keep it on until manual publication.** The command submits a completed production update. It cannot verify or enable Managed publishing through the Play API. If it is off, Google can publish automatically after approval. Require fresh approval in a protected job for the exact package, version, build, signed digest and production track. Pass the confirmation flags only after the owner checks the setting and declarations.
+
+```sh
+lk publish play-artifact --artifact notes.aab --sha256 "$SIGNED_AAB_SHA256" \
+  --bundle-id com.example.notes --marketing-version 1.4.0 --build-number 42 \
+  --submit --track production --declarations-confirmed --managed-publishing-confirmed \
+  --state-dir "$PRIVATE_PLAY_STATE"
+```
+
+Use a durable, owner-only directory on a Unix runner (0700, files 0600). The default is `.leptoskit/publish/play-artifact`. Serialize submissions for the app and retain the directory across jobs and interruptions. The command refuses to cancel another review.
+
+Read `observed` in the private receipt `<state-dir>/<package>-production-<build>.json` for the last verified status of this release. The value is `IN_REVIEW`, `APPROVED_NOT_PUBLISHED` (the owner can publish in Play Console), or `PUBLISHED`. Google uses `PUBLISHED` for staged and halted rollouts too. Check Play Console for the actual audience. If a new submission immediately returns `PUBLISHED`, the command saves that observation and fails because public rollout was not requested. An exact release already fully published before submission is recorded without another upload.
+
+After an interruption, repeat the same command with `--resume` and the original state directory. It checks Play again even for older receipts without `observed`, then updates the local receipt without uploading or committing again. A draft, unsent change, rejection, missing release or ambiguous status fails the command. A failed check can leave an earlier observation in place, so check the exit status before treating it as current. If the record is missing or the upload or track change was interrupted, inspect the edit in Play Console before taking further action. Never clear the record to force another upload.
+
 ## The Solana dApp Store
 
 The Solana dApp Store distributes Android apps to Solana Mobile's Seeker and Saga phones. Publishing an update is one run of Solana Mobile's official `dapp-store` command line tool, which uploads the APK, mints the release NFT, and submits the release for review. The tool has no draft stage, so `leptoskit publish solana` without `--submit` builds the signed APK, runs every check, and stops — nothing is sent until `--submit`.

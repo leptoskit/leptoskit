@@ -16,6 +16,21 @@ use super::secrets::rs256;
 /// exchanged at.
 pub const OAUTH: &str = "https://oauth2.googleapis.com/token";
 
+/// Resolve the same inline or file credential for validation and signing.
+pub(super) fn read_account(account: &Secret, name: &str) -> Result<Value> {
+	let text = account.expose().trim();
+	let text = if text.starts_with('{') {
+		text.to_owned()
+	} else {
+		super::secrets::refuse_path(name)?;
+		std::fs::read_to_string(text)
+			.with_context(|| format!("{name} names a file that can't be read"))?
+	};
+
+	serde_json::from_str(&text)
+		.with_context(|| format!("{name} isn't a service account's JSON key"))
+}
+
 /// Exchanges a token signed with the service account's key for an access
 /// token to `scope`. `account` is the JSON key, or its path, from the
 /// credential `name`.
@@ -31,17 +46,7 @@ pub fn access_token(
 	scope: &str,
 	store: &str,
 ) -> Result<Secret> {
-	let text = account.expose().trim();
-	let text = if text.starts_with('{') {
-		text.to_owned()
-	} else {
-		super::secrets::refuse_path(name)?;
-		std::fs::read_to_string(text)
-			.with_context(|| format!("{name} names a file that can't be read"))?
-	};
-
-	let account: Value = serde_json::from_str(&text)
-		.with_context(|| format!("{name} isn't a service account's JSON key"))?;
+	let account = read_account(account, name)?;
 	let email = account["client_email"]
 		.as_str()
 		.with_context(|| format!("{name} has no client_email"))?;
