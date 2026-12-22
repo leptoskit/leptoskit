@@ -91,8 +91,63 @@ final class MacSecureTextField: NSSecureTextField {
 }
 
 final class PressView: NSView {
+    /// Whether the Tab key visits buttons, which is Keyboard Navigation in System Settings.
+    static var keyboardNavigation: () -> Bool = { NSApplication.shared.isFullKeyboardAccessEnabled }
+
     var onHold: ((Bool) -> Void)?
+    /// Runs when the keyboard presses the control.
+    var onActivate: (() -> Void)?
+    var onFocus: ((Bool) -> Void)?
+    var isEnabled = true {
+        didSet {
+            if !isEnabled, window?.firstResponder === self { window?.makeFirstResponder(nil) }
+        }
+    }
     override var isFlipped: Bool { true }
+
+    /// As a push button: the keyboard reaches it with Keyboard Navigation on, and a click leaves focus
+    /// where it was.
+    override var acceptsFirstResponder: Bool {
+        isEnabled && Self.keyboardNavigation() && NSApplication.shared.currentEvent?.type != .leftMouseDown
+    }
+
+    override var canBecomeKeyView: Bool { acceptsFirstResponder && super.canBecomeKeyView }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+
+        if became { onFocus?(true) }
+
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+
+        if resigned { onFocus?(false) }
+
+        return resigned
+    }
+
+    /// Space and Return press it, once however long they are held.
+    override func keyDown(with event: NSEvent) {
+        let chord = event.modifierFlags.intersection([.command, .control, .option])
+
+        guard chord.isEmpty, [" ", "\r", "\u{3}"].contains(event.charactersIgnoringModifiers) else {
+            super.keyDown(with: event)
+
+            return
+        }
+
+        if isEnabled, !event.isARepeat { onActivate?() }
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        let radius = min(layer?.cornerRadius ?? 0, bounds.width / 2, bounds.height / 2)
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
 
     override func mouseDown(with event: NSEvent) {
         onHold?(true)
@@ -107,6 +162,8 @@ final class PressView: NSView {
 
 @MainActor
 final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
+    private static let focus: UInt32 = 3
+    private static let blur: UInt32 = 4
     private static let pressIn: UInt32 = 8
     private static let pressOut: UInt32 = 9
     private static let dismiss: UInt32 = 10
@@ -339,6 +396,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         case "pressable", "Pressable":
             let press = PressView()
             press.onHold = { [weak self] held in self?.event(item.id, held ? Self.pressIn : Self.pressOut) }
+            press.onActivate = { [weak self] in self?.event(item.id, 0) }
+            press.onFocus = { [weak self] focused in self?.event(item.id, focused ? Self.focus : Self.blur) }
             press.addGestureRecognizer(
                 NSClickGestureRecognizer(
                     target: self, action: #selector(clicked(_:))))
@@ -674,6 +733,8 @@ enum MacWidgetStyle {
         widget.alphaValue = props.opacity ?? 1
         applyText(props, to: widget)
         MacControlStyle.apply(props, to: widget)
+
+        if let press = widget as? PressView { applyPress(props, to: press) }
         applyAria(props, to: widget)
 
         if let image = widget as? NativeRiveImageView {
@@ -933,6 +994,12 @@ enum MacWidgetStyle {
                 spanColor: { color($0) }
             )
         }
+    }
+
+    private static func applyPress(_ props: WidgetProps, to press: PressView) {
+        press.isEnabled = props.enabled ?? true
+        press.focusRingType = props.drawsOwnFocus ? .none : .default
+        press.noteFocusRingMaskChanged()
     }
 
     private static func applyButton(_ props: WidgetProps, to button: NSButton) {
