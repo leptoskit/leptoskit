@@ -59,6 +59,7 @@ pub mod builder;
 mod client;
 pub mod cluster;
 mod command;
+mod daemon;
 mod leftovers;
 mod logs;
 pub mod postgres;

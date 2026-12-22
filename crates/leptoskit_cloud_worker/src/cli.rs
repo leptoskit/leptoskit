@@ -38,6 +38,9 @@ pub enum Command {
 	/// Built-in OCI image builder used as the default `--build-command` when
 	/// no custom build program is specified.
 	BuildApp(Box<crate::builder::BuildAppArgs>),
+	/// Runs each build's `BuildKit` daemon, in a container apart from the
+	/// build worker that holds none of its credentials.
+	ServeBuilds(crate::daemon::ServeBuilds),
 }
 
 #[derive(Debug, clap::Args)]
@@ -898,7 +901,12 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 						.as_deref(),
 				)?;
 
+				// With a daemon in another container, that one needs the ids.
 				if arguments.build_command.is_none()
+					&& !arguments
+						.build_arguments
+						.iter()
+						.any(|argument| argument == "--daemon" || argument.starts_with("--daemon="))
 					&& std::env::var("LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE")
 						.is_ok_and(|profile| profile.trim() == "rootless-buildkit")
 				{
@@ -1214,6 +1222,12 @@ pub async fn execute(
 		Command::BuildApp(arguments) => crate::builder::run(*arguments)
 			.await
 			.map_err(CommandError::Usage),
+		Command::ServeBuilds(arguments) => {
+			validate_build_ids()?;
+			crate::daemon::serve(arguments, shutdown)
+				.await
+				.map_err(CommandError::Usage)
+		}
 	}
 }
 

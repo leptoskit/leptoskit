@@ -723,7 +723,9 @@ validate_workload() {
 		| if (($c.args // []) | length) == 0 or $c.args[0] != $first_arg then error("container " + $container + " must start with " + $first_arg) else . end
 		| ($c.image | strip_repo) as $repo
 		| ($repo + "@" + $digest) as $new_image
-		| {repo: $repo, old_image: $c.image, image: $new_image, up_to_date: (($c.image == $new_image) and release_annotations_match($tag; $sha; $digest))}
+		| ((.spec.template.spec.initContainers // []) | map(select((.image | strip_repo) == $repo))) as $beside
+		| {repo: $repo, old_image: $c.image, image: $new_image, beside: ($beside | map(.name)),
+			up_to_date: (($c.image == $new_image) and all($beside[]; .image == $new_image) and release_annotations_match($tag; $sha; $digest))}
 	' "$file"
 }
 
@@ -771,6 +773,7 @@ build_worker_present=no
 builder_repo=""
 builder_image=""
 builder_up_to_date=no
+builder_beside="[]"
 if [ "$builder_kind" != "none" ]; then
 	builder_info="$(validate_workload "$work/build-worker.json" "$WORKER_NAMESPACE" build-worker build-worker run "$BUILDER_DIGEST" 2>"$work/builder.err")" || {
 		cat "$work/builder.err" >&2
@@ -778,6 +781,8 @@ if [ "$builder_kind" != "none" ]; then
 	}
 	builder_repo="$(jq -r '.repo' <<<"$builder_info")"
 	builder_image="$(jq -r '.image' <<<"$builder_info")"
+	# The builds' own container runs the same image, and is moved with it.
+	builder_beside="$(jq -c '.beside' <<<"$builder_info")"
 	builder_old_image="$(jq -r '.old_image' <<<"$builder_info")"
 	builder_up_to_date="$(jq -r 'if .up_to_date then "yes" else "no" end' <<<"$builder_info")"
 	build_worker_present=yes
@@ -989,18 +994,19 @@ alert_env_csv="$(jq -r 'join(",")' <<<"$alert_env_json")"
 alert_timestamp="${pending_alert_at:-$sync_timestamp}"
 
 write_workload_patch() {
-	local dest="$1" container="$2" image="$3" digest="$4"
-	jq -nc --arg c "$container" --arg img "$image" --arg d "$digest" --arg t "$RELEASE_TAG" --arg s "$RELEASE_SHA" --arg m "$deploy_mode" '
+	local dest="$1" container="$2" image="$3" digest="$4" beside="${5:-[]}"
+	jq -nc --argjson beside "$beside" --arg c "$container" --arg img "$image" --arg d "$digest" --arg t "$RELEASE_TAG" --arg s "$RELEASE_SHA" --arg m "$deploy_mode" '
 		{metadata: {annotations: {"leptoskit.dev/release": $t, "leptoskit.dev/revision": $s, "leptoskit.dev/image-digest": $d, "leptoskit.dev/deploy-channel": $m}},
 		 spec: {template: {
 			metadata: {annotations: {"leptoskit.dev/release": $t, "leptoskit.dev/revision": $s, "leptoskit.dev/image-digest": $d, "leptoskit.dev/deploy-channel": $m}},
-			spec: {containers: [{name: $c, image: $img}]}}}}
+			spec: ({containers: [{name: $c, image: $img}]}
+				+ if ($beside | length) > 0 then {initContainers: ($beside | map({name: ., image: $img}))} else {} end)}}}
 	' >"$dest"
 	chmod 600 "$dest"
 }
 
 write_workload_patch "$work/cluster-worker.patch.json" cluster-worker "$worker_image" "$WORKER_DIGEST"
-[ "$build_worker_present" = yes ] && write_workload_patch "$work/build-worker.patch.json" build-worker "$builder_image" "$BUILDER_DIGEST"
+[ "$build_worker_present" = yes ] && write_workload_patch "$work/build-worker.patch.json" build-worker "$builder_image" "$BUILDER_DIGEST" "$builder_beside"
 [ "$notifications_configured" = yes ] && write_workload_patch "$work/hub.patch.json" hub "$notifications_image" "$NOTIFICATIONS_DIGEST"
 
 last_secret_patch_error=""

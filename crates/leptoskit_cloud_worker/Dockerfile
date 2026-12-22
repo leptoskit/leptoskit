@@ -69,6 +69,9 @@ ENTRYPOINT ["/usr/local/bin/leptoskit-cloud-notifications"]
 #
 # The ids a build's steps run as follow the 65,536 the pod itself has, inside
 # the 131,072 the platform's build nodes give a pod in a user namespace.
+#
+# No `cargo`: `lk` would run it on a project's source beside the worker's
+# credentials, and a project's Cargo configuration names programs to run.
 FROM debian:trixie-slim AS builder
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates git libcap2-bin uidmap \

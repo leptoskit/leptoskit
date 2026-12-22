@@ -97,7 +97,27 @@ What the command prints, on either stream, is the build's log. It writes one of 
 
 A command that exits with a failure and writes nothing fails the build with its exit status. When the command ends, when its deployment is cancelled, and when it runs past its time, the worker stops it and whatever it started in its own process group (`TERM`, then `KILL` ten seconds later). A worker stopped at once by a second signal kills it on its way out. A process that leaves the group, by `setsid`, is ended on Linux once the job is over and before the next starts; if one can't be, the worker stops. One that a daemon such as Docker's started isn't the worker's to stop: a command that starts one must stop it when it is asked to end.
 
-**The worker doesn't isolate the build.** The command runs as the worker's own user, so it can read the worker's key and reach the network, and every variable named with `--build-env` reaches every build: never name a credential there that one organisation must not use on another's behalf, such as one registry login for every tenant. Lines in a build's log that start `worker:` may be the build's own. To build other people's code, the command has to do the work inside a sandbox of its own, a virtual machine or a container that is thrown away afterwards and is given only the source directory. No such command ships with this crate.
+**The worker doesn't isolate a build command of your own.** It runs as the worker's user, so it can read the worker's key and reach the network, and every variable named with `--build-env` reaches every build: never name a credential there that one organisation must not use on another's behalf, such as one registry login for every tenant. Lines in a build's log that start `worker:` may be the build's own. To build other people's code, the command has to do the work inside a sandbox of its own, a virtual machine or a container that is thrown away afterwards and is given only the source directory.
+
+## Building apart from the worker
+
+`serve-builds` runs the built-in builder's `BuildKit` in another container than the worker's, so that a project's code never runs beside the worker's key and credentials:
+
+```sh
+# In a container with the projects' caches and no credentials.
+leptoskit-cloud-worker serve-builds \
+	--socket /run/leptoskit-build/builds.sock \
+	--cache-dir /var/cache/leptoskit-build
+
+# In the worker's own, which shares /run/leptoskit-build with it.
+leptoskit-cloud-worker run \
+	--state /var/lib/leptoskit-worker \
+	--build-arg --daemon --build-arg /run/leptoskit-build/builds.sock
+```
+
+A build connects, and is given a daemon started for it on its own project's cache. When the build ends, however it ends, the daemon and every process under it are ended before the next build has its turn. Both containers run as the same user. The one that builds needs a user namespace with 131,072 ids and a `/proc` that isn't masked, and `serve-builds` refuses to start without the ids; `leptoskit-cloud-platform` generates a pod with all of it. Builds still share that container, its network and the machine's kernel: it isn't a sandbox thrown away after each.
+
+`serve-builds` takes `--cache-idle-days` and `--cache-max-used-percent`, which the worker's own cache has too, below. The worker's `--build-cache-dir` isn't used for a build that runs there.
 
 ## The build cache
 

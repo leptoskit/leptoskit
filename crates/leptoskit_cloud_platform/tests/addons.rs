@@ -1305,6 +1305,10 @@ fn traefik_replicas_and_hardened_build_sandbox_profile() {
 		Value::Null
 	);
 	assert_eq!(bw["spec"]["template"]["spec"]["hostUsers"], Value::Null);
+	assert_eq!(
+		bw["spec"]["template"]["spec"]["initContainers"],
+		Value::Null
+	);
 }
 
 #[test]
@@ -1326,6 +1330,62 @@ fn external_microvm_build_sandbox_profile_is_refused_as_undelivered() {
 		"{refused}"
 	);
 	assert!(addons::generate(&config).is_err());
+}
+
+/// The container that runs an organisation's code has the caches and nothing
+/// else, and the worker beside it, which has the credentials, runs under the
+/// default profiles.
+fn builds_run_apart_from_the_worker(pod: &Value) {
+	assert_eq!(pod["hostUsers"], false);
+	assert_eq!(pod["automountServiceAccountToken"], false);
+	assert_eq!(
+		pod["securityContext"]["seccompProfile"]["type"],
+		"RuntimeDefault"
+	);
+	assert_eq!(pod["securityContext"]["appArmorProfile"], Value::Null);
+	let mounts = |container: &Value| -> Vec<String> {
+		container["volumeMounts"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|mount| mount["name"].as_str().unwrap().to_owned())
+			.collect()
+	};
+
+	let daemon = &pod["initContainers"][0];
+	assert_eq!(daemon["name"], "build-daemon");
+	assert_eq!(daemon["restartPolicy"], "Always");
+	assert_eq!(daemon["env"], Value::Null);
+	assert_eq!(mounts(daemon), ["cache", "sockets"]);
+	assert_eq!(daemon["securityContext"]["procMount"], "Unmasked");
+	assert_eq!(
+		daemon["securityContext"]["seccompProfile"]["type"],
+		"Unconfined"
+	);
+	assert_eq!(
+		daemon["securityContext"]["appArmorProfile"]["type"],
+		"Unconfined"
+	);
+
+	let worker = &pod["containers"][0];
+	assert_eq!(worker["name"], "build-worker");
+	assert_eq!(worker["image"], daemon["image"]);
+	assert_eq!(mounts(worker), ["state", "sockets"]);
+	assert_eq!(
+		worker["securityContext"],
+		serde_json::json!({
+			"allowPrivilegeEscalation": false,
+			"capabilities": {"drop": ["ALL"]}
+		})
+	);
+	let socket = daemon["args"][2].as_str().unwrap();
+	assert!(
+		worker["args"]
+			.as_array()
+			.unwrap()
+			.windows(4)
+			.any(|args| args == ["--build-arg", "--daemon", "--build-arg", socket])
+	);
 }
 
 #[test]
@@ -1372,16 +1432,7 @@ fn web_assets_public_url_wires_traefik_cdn_build_worker_and_tofu_r2_domain() {
 		.iter()
 		.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "build-worker")
 		.expect("build-worker");
-	let bw_security = &bw["spec"]["template"]["spec"]["securityContext"];
-	assert_eq!(bw_security["seccompProfile"]["type"], "Unconfined");
-	assert_eq!(bw_security["appArmorProfile"]["type"], "Unconfined");
-	// Kubernetes takes an unmasked `/proc` only from a pod that isn't among
-	// the node's own users.
-	assert_eq!(bw["spec"]["template"]["spec"]["hostUsers"], false);
-	assert_eq!(
-		bw["spec"]["template"]["spec"]["containers"][0]["securityContext"]["procMount"],
-		"Unmasked"
-	);
+	builds_run_apart_from_the_worker(&bw["spec"]["template"]["spec"]);
 	let bw_env = bw["spec"]["template"]["spec"]["containers"][0]["env"]
 		.as_array()
 		.unwrap();

@@ -695,13 +695,9 @@ pub(super) fn worker_documents(
 			));
 		}
 
-		let seccomp_type = match config.scaling.build_sandbox_profile {
-			BuildSandboxProfile::RootlessBuildkit => "Unconfined",
-			BuildSandboxProfile::HardenedContainer | BuildSandboxProfile::ExternalMicroVm => {
-				"RuntimeDefault"
-			}
-		};
-
+		// Rootless `BuildKit` runs a build's steps in a container of its own,
+		// beside the worker that holds the credentials.
+		let apart = config.scaling.build_sandbox_profile == BuildSandboxProfile::RootlessBuildkit;
 		let mut build_pod = placement(cluster, Pool::Build);
 		build_pod["automountServiceAccountToken"] = json!(false);
 		build_pod["securityContext"] = json!({
@@ -709,23 +705,15 @@ pub(super) fn worker_documents(
 			"runAsUser": 1000,
 			"runAsGroup": 1000,
 			"fsGroup": 1000,
-			"seccompProfile": {"type": seccomp_type}
+			"seccompProfile": {"type": "RuntimeDefault"}
 		});
 
-		// Rootless `BuildKit` mounts layers inside its own user namespace,
-		// which the runtime's default `AppArmor` profile refuses.
-		// The pod is in a user namespace of its own, whose ids are nobody's on
-		// the node. Only there may a container see a whole `/proc`, and only
-		// with one can `BuildKit` give each step processes of its own.
-		if config.scaling.build_sandbox_profile == BuildSandboxProfile::RootlessBuildkit {
-			build_pod["securityContext"]["appArmorProfile"] = json!({"type": "Unconfined"});
-			build_pod["hostUsers"] = json!(false);
-		}
+		let mut volumes = Vec::new();
 
 		if build_replicas == 1 {
-			build_pod["volumes"] = json!([
-				{"name": "state", "persistentVolumeClaim": {"claimName": "build-worker-state"}},
-				{"name": "cache", "persistentVolumeClaim": {"claimName": "build-worker-cache"}}
+			volumes.extend([
+				json!({"name": "state", "persistentVolumeClaim": {"claimName": "build-worker-state"}}),
+				json!({"name": "cache", "persistentVolumeClaim": {"claimName": "build-worker-cache"}}),
 			]);
 		}
 
@@ -733,28 +721,57 @@ pub(super) fn worker_documents(
 			"run".to_owned(),
 			"--state".to_owned(),
 			"/var/lib/leptoskit-worker".to_owned(),
-			"--build-cache-dir".to_owned(),
-			"/var/cache/leptoskit-build".to_owned(),
 		];
+
+		if apart {
+			build_args.extend(
+				["--build-arg", "--daemon", "--build-arg", BUILD_SOCKET].map(str::to_owned),
+			);
+		} else {
+			build_args.extend(["--build-cache-dir", BUILD_CACHE].map(str::to_owned));
+		}
 
 		if matches!(config.registry, Registry::Zot { .. }) {
 			build_args.push("--build-arg".to_owned());
 			build_args.push("--insecure-registry".to_owned());
 		}
 
+		let shared = if apart {
+			json!({"name": "sockets", "mountPath": BUILD_SOCKETS})
+		} else {
+			json!({"name": "cache", "mountPath": BUILD_CACHE})
+		};
 		let mut build_container = json!({
 			"name": "build-worker",
 			"image": build_image,
 			"args": build_args,
+			"securityContext": {
+				"allowPrivilegeEscalation": false,
+				"capabilities": {"drop": ["ALL"]}
+			},
 			"volumeMounts": [
 				{"name": "state", "mountPath": "/var/lib/leptoskit-worker"},
-				{"name": "cache", "mountPath": "/var/cache/leptoskit-build"}
+				shared
 			],
-			"resources": {
-				"requests": {"cpu": "500m", "memory": "1Gi"},
-				"limits": {"cpu": "4000m", "memory": "8Gi"}
-			}
+			"resources": build_resources()
 		});
+
+		if apart {
+			// The pod is in a user namespace of its own, whose ids are
+			// nobody's on the node.
+			build_pod["hostUsers"] = json!(false);
+			build_pod["initContainers"] = json!([build_daemon(build_image)]);
+			volumes.push(json!({"name": "sockets", "emptyDir": {"sizeLimit": "64Mi"}}));
+			build_container["resources"] = json!({
+				"requests": {"cpu": "100m", "memory": "256Mi"},
+				"limits": {"cpu": "2000m", "memory": "2Gi"}
+			});
+		}
+
+		if !volumes.is_empty() {
+			build_pod["volumes"] = Value::Array(volumes);
+		}
+
 		let mut build_env: Vec<Value> = Vec::new();
 		// A profile must configure a real mechanism, never just a label:
 		// validation refuses `external-microvm` (no runner ships with the
@@ -767,27 +784,18 @@ pub(super) fn worker_documents(
 					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
 					"value": "rootless-buildkit"
 				}));
-				build_container["securityContext"] = json!({"procMount": "Unmasked"});
 			}
 			BuildSandboxProfile::HardenedContainer => {
 				build_env.push(json!({
 					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
 					"value": "hardened-container"
 				}));
-				build_container["securityContext"] = json!({
-					"allowPrivilegeEscalation": false,
-					"capabilities": {"drop": ["ALL"]}
-				});
 			}
 			BuildSandboxProfile::ExternalMicroVm => {
 				build_env.push(json!({
 					"name": "LEPTOSKIT_CLOUD_BUILDER_SANDBOX_PROFILE",
 					"value": "external-microvm"
 				}));
-				build_container["securityContext"] = json!({
-					"allowPrivilegeEscalation": false,
-					"capabilities": {"drop": ["ALL"]}
-				});
 			}
 		}
 
@@ -899,6 +907,57 @@ pub(super) fn worker_documents(
 	}
 
 	Ok((documents, required))
+}
+
+/// The directory the build worker and its daemon share, for sockets alone.
+const BUILD_SOCKETS: &str = "/run/leptoskit-build";
+
+/// Where the daemon takes builds.
+const BUILD_SOCKET: &str = "/run/leptoskit-build/builds.sock";
+
+/// Where the projects' build caches are mounted.
+const BUILD_CACHE: &str = "/var/cache/leptoskit-build";
+
+/// What a build gets of its node.
+fn build_resources() -> Value {
+	json!({
+		"requests": {"cpu": "500m", "memory": "1Gi"},
+		"limits": {"cpu": "4000m", "memory": "8Gi"}
+	})
+}
+
+/// The container that runs the builds: the projects' caches are its only
+/// volume, and it is given no key, credential or service account token.
+///
+/// It runs without a seccomp or `AppArmor` profile, since rootless `BuildKit`
+/// mounts layers inside a user namespace, which the defaults refuse. With a
+/// whole `/proc`, which Kubernetes allows only in a pod that has a user
+/// namespace, `BuildKit` gives each step processes of its own.
+///
+/// As an init container that keeps running it starts before the worker and
+/// stops after it, so a worker that finishes the job in hand still has it.
+fn build_daemon(image: &str) -> Value {
+	json!({
+		"name": "build-daemon",
+		"image": image,
+		"restartPolicy": "Always",
+		"args": ["serve-builds", "--socket", BUILD_SOCKET, "--cache-dir", BUILD_CACHE],
+		"securityContext": {
+			"procMount": "Unmasked",
+			"seccompProfile": {"type": "Unconfined"},
+			"appArmorProfile": {"type": "Unconfined"}
+		},
+		"startupProbe": {
+			"exec": {"command": ["test", "-S", BUILD_SOCKET]},
+			"periodSeconds": 1,
+			"failureThreshold": 60
+		},
+		"volumeMounts": [
+			{"name": "cache", "mountPath": BUILD_CACHE},
+			{"name": "sockets", "mountPath": BUILD_SOCKETS}
+		],
+		"resources": build_resources()
+	})
 }
 
 /// What a build may reach. Its steps run an organisation's own code in the
