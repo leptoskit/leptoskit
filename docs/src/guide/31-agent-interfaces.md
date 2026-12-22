@@ -115,7 +115,7 @@ A document sends the fields as a record, in double braces:
 
 A declared action still does nothing by itself. Your handler decides, and for anything that matters it should show the user what is about to happen in your app's own words.
 
- A button can also change a variable on its own, with `set` and `to`, for interactions that need no reply.
+A button can also change a variable on its own, with `set` and `to`, for interactions that need no reply.
 
 When a document has problems, such as a misspelled component, a formula that reads a variable that doesn't exist, or a chart with more labels than values, the part that failed shows a short note in its place and the rest renders. `ui.check(text)` lists the problems with their line and column. Send them back to the agent so it can fix the document. Turn the notes off for people who aren't the document's author with `.show_errors(false)`.
 
