@@ -1,8 +1,8 @@
 # Skribble lettering
 
-Skribble Noto Sketch Regular and Skribble Mono Playful Regular/Bold come from [openbudgetfun/skribble](https://github.com/openbudgetfun/skribble/tree/00845d0d2a1c07a126079453de342811ee1cff64/packages), commit `00845d0d2a1c07a126079453de342811ee1cff64`.
+Skribble Noto Sketch Regular and Skribble Mono Playful Regular/Bold come from [openbudgetfun/skribble](https://github.com/openbudgetfun/skribble/tree/e3aa34766d4f0cdb447f8ed19b1f33a7315362c1/packages), commit `e3aa34766d4f0cdb447f8ed19b1f33a7315362c1` (22 December 2026).
 
-The original TTF files live in `skribble_font_noto_sketch/assets/fonts` and `skribble_font_recursive/assets/fonts`. These WOFF2 exports were made with fonttools 4.68.0 using `TTFont(source, recalcTimestamp=False)`, setting `flavor = "woff2"`, then saving the result. The original SIL Open Font Licenses are included beside the exports. `LICENSE.skribble` is the upstream MIT license for the drawing system.
+The original TTF files live in `skribble_font_noto_sketch/assets/fonts` and `skribble_font_recursive/lib/fonts`. These WOFF2 exports were made with fonttools 4.69.1 using `TTFont(source, recalcTimestamp=False)`, setting `flavor = "woff2"`, then saving the result. The original SIL Open Font Licenses are included beside the exports. `LICENSE.skribble` is the upstream MIT license for the drawing system.
 
 `SkribbleNotoSketch-Latin.woff2` and `SkribbleMonoPlayful-Latin.woff2` are the Regular exports cut down to printable ASCII and a little punctuation (with `×` for sizes such as 390×844, the units and signs `°`, `²`, `³`, `µ`, `−` and the narrow no-break space, and the mono's `▶`, `◀`, `▲` and `▼` for diagrams and sort marks, and `≤`, `≥` and `≠`, which the sketch face borrows with the arrows) for the landing page and the docs, which preload them; any other character loads the full font. They were made with fonttools 4.69.1 (the sketch subset adds `pnum,tnum` to the layout features; the mono subset keeps only these, since its full face's `pnum` would set code in proportional figures):
 

@@ -1186,6 +1186,19 @@ fn studio() -> Element {
 		)
 }
 
+/// A benchmark figure: the number at display size and its unit after it
+/// in a run of its own (`data-unit`), set smaller so the unit qualifies the
+/// number instead of competing with it. The space stays in the text, so
+/// it reads "108 ms", not "108ms".
+fn figure(id: &str, value: &str) -> Element {
+	let (number, unit) = value.split_once(' ').unwrap_or((value, ""));
+	let mut element = View().id(id).child(Text(number));
+	if !unit.is_empty() {
+		element = element.child(Text(format!(" {unit}")).data("unit", ""));
+	}
+	element
+}
+
 /// Three figures from the benchmarks page, with the frameworks they were
 /// measured against and the row where leptoskit is behind, so the proof is
 /// a measurement rather than a claim. A line breaks only after a comma,
@@ -1220,7 +1233,7 @@ fn proof() -> Element {
 				.role(Role::ListItem)
 				.id(format!("proof-{index}"))
 				.motion(arrive(Pose::new().y(32.0), index))
-				.child(text(&format!("proof-{index}-value"), value))
+				.child(figure(&format!("proof-{index}-value"), value))
 				.child(prose(label).id(format!("proof-{index}-label")))
 				.child(text(&format!("proof-{index}-against"), against)),
 		);
@@ -1234,15 +1247,16 @@ fn proof() -> Element {
 			"Benchmarks",
 			"Measured on a phone,\nnot promised.",
 			"The same app in each framework, timed from screen recordings on an \
-			 Android\u{a0}16 phone (medians of five runs, 1\u{a0}November 2026). \
-			 Stutter is how many milliseconds late the frames run per second of motion \
-			 (ms/s); over\u{a0}10, people see it stutter.",
+			 Android\u{a0}16 phone (medians of five runs, 1\u{a0}November 2026).",
 		))
 		.child(figures)
+		// How to read the figures follows them: what a stutter figure
+		// counts, then the rows that are not wins.
 		.child(
 			prose(
-				"Not every row is a win: when your code drives a scroll itself, Flutter and Lynx \
-				 run smoother.",
+				"Stutter is how many milliseconds late the frames run per second of motion \
+				 (ms/s); over\u{a0}10, people see it stutter. Not every row is a win: when \
+				 your code drives a scroll itself, Flutter and Lynx run smoother.",
 			)
 			.id("proof-caveat"),
 		)

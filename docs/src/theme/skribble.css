@@ -467,7 +467,7 @@
 	 * doesn't turn pink on its way to the aubergine. */
 	--sk-prose: color-mix(in oklab, var(--sk-ink) 86%, var(--sk-paper));
 	/* One focus ring for the landing page and the docs. */
-	--sk-focus-width: 2.5px;
+	--sk-focus-width: 3px;
 	--sk-focus-offset: 4px;
 	--sk-paper: #fffaf0;
 	--sk-paper-2: #fdf3e4;
@@ -1871,10 +1871,28 @@ kbd {
 	/* Each note wraps a character short of the column's edge: the drawn
 	 * mono's letters run a little wider than its "0", which `ch` is. */
 	.lk-code[data-tree] .lk-tree-note {
+		position: relative;
 		display: inline-block;
 		max-width: calc(100% - 5ch);
 		vertical-align: top;
 		white-space: normal;
+	}
+
+	/* The lines a note wraps onto carry the tree's rules beside them too
+	 * (the generator gives each note its line's rules as `data-prefix`),
+	 * so a wrapped note doesn't break the rules running past it. Drawn
+	 * from its second line down, as many lines as it takes. */
+	.lk-code[data-tree] .lk-tree-note[data-prefix]::before {
+		content: attr(data-prefix) "\A" attr(data-prefix) "\A" attr(data-prefix)
+			"\A" attr(data-prefix);
+		position: absolute;
+		top: 1lh;
+		right: 100%;
+		height: calc(100% - 1lh);
+		overflow: hidden;
+		color: var(--sk-ink);
+		white-space: pre;
+		pointer-events: none;
 	}
 
 	.lk-code[data-tree] .lk-tree-note[data-column="8"] {
@@ -2489,6 +2507,16 @@ kbd {
 @media (pointer: coarse) {
 	.lk-tab-button {
 		min-height: 2.75rem;
+	}
+}
+
+/* In the narrowest column the tabs wrap onto a second row rather than
+ * scrolling: at 320px the last tab was cut mid-word ("Ta|bs") with nothing
+ * to say the row went on. */
+@container lk-article (max-width: 22rem) {
+	.lk-tab-list {
+		flex-wrap: wrap;
+		overflow-x: visible;
 	}
 }
 
@@ -3857,7 +3885,7 @@ summary {
  * table that takes focus to scroll shows the ring around its frame. */
 .lk-code:has(pre:focus-visible),
 .lk-table:has(.lk-table-scroll:focus-visible) {
-	outline: 2.5px dashed var(--sk-coral-text);
+	outline: var(--sk-focus-width, 3px) dashed var(--sk-coral-text);
 	outline-offset: 6px;
 	border-radius: var(--sk-wobbly-small);
 }

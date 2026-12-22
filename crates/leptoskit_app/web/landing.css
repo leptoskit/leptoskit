@@ -257,7 +257,7 @@ select:focus-visible,
 textarea:focus-visible,
 [tabindex]:not([tabindex="-1"]):focus-visible {
 	/* The deeper coral keeps 3:1 on the paper and on every tinted card. */
-	outline: var(--sk-focus-width, 2.5px) dashed var(--ember-text);
+	outline: var(--sk-focus-width, 3px) dashed var(--ember-text);
 	outline-offset: var(--sk-focus-offset, 4px);
 }
 #site {
@@ -292,6 +292,11 @@ textarea:focus-visible,
 }
 #main > [id] {
 	scroll-margin-top: 1rem;
+}
+/* A section on a band of its own lands with its band's top under the
+ * header, not with a strip of the section before it showing above. */
+#main > #cloud {
+	scroll-margin-top: -1rem;
 }
 #skip {
 	/* Above the sticky header, so the first Tab stop is always visible. */
@@ -2285,18 +2290,44 @@ html {
 	 * rule at 600px. */
 	@media (prefers-reduced-motion: no-preference) and (min-height: 600px) and
 			(max-height: 820px) and (min-width: 1181px) {
+		/* Out of sight, not out of the page: a screen reader still reads
+		 * it before the scenes. */
 		#site #stage-intro-description {
-			display: none;
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
 		}
 		/* Unless it fits above the map, a step smaller (landing.mjs
-		 * measures it): most laptops have the room. */
+		 * measures it). */
 		#site #tree[data-intro-fits] #stage-intro-description {
-			display: block;
-			font-size: 0.95rem;
-			line-height: 1.45;
+			position: static;
+			width: auto;
+			height: auto;
+			overflow: visible;
+			clip-path: none;
+			white-space: normal;
+			font-size: 0.9rem;
+			line-height: 1.4;
 		}
 		#site #stage-intro-title {
-			font-size: clamp(2.25rem, 7.5svh, 3.5rem);
+			font-size: clamp(2.25rem, 6.5svh, 3.5rem);
+		}
+		/* The map gives up some of its air for it: tighter rows, and the
+		 * platform's name a size smaller, so 1280 by 720 and 1536 by 730
+		 * (common laptops) have the room. */
+		#widget-map {
+			gap: 0.5em 1.7em;
+			padding: 1.2em 1.8em 1.35em;
+		}
+		#widget-map > #map-head {
+			padding-bottom: 0.5rem;
+			margin-bottom: 0.1rem;
+		}
+		#map-head-swap {
+			font-size: 2em;
 		}
 	}
 	/* Where the stage doesn't pin, its scenes and the map's rows are at rest:
@@ -2675,6 +2706,7 @@ html {
 		no-repeat;
 }
 [id^="proof-"][id$="-value"] {
+	display: block;
 	font-family: var(--display);
 	/* A step under the section titles at every width (on a phone too,
 	 * where the titles are 34-45px), so the figures never outrank the
@@ -2682,6 +2714,17 @@ html {
 	font-size: clamp(1.9rem, 1rem + 2.6vw, 3rem);
 	line-height: 1;
 	letter-spacing: -0.02em;
+}
+[id^="proof-"][id$="-value"] > span {
+	display: inline;
+	white-space: normal;
+}
+/* The unit qualifies the number, so it is half its size in the quiet
+ * ink, on the same baseline. */
+[id^="proof-"][id$="-value"] > [data-unit] {
+	color: var(--quiet);
+	font-size: 0.5em;
+	letter-spacing: 0;
 }
 /* The figures it was measured against give the value its meaning, so
  * they are read in the text's own ink, nearest first. */
@@ -3434,35 +3477,36 @@ noscript {
 /* From 701px the sticky row has room for the two display switches beside
  * "Get started", so a reader can switch either anywhere on the page, as in
  * the docs' bar, and they stay together: the actions give up their own box
- * (`display: contents`), GitHub ends the top row alone, and plain lettering
- * and the theme take a column each below, before "Get started". */
+ * (`display: contents`), and GitHub, plain lettering and the theme take a
+ * column each in that row, before "Get started", in the markup's order.
+ * (GitHub alone at the end of the top row sent the keyboard up a row and
+ * back down between "Deploy" and plain lettering.) */
 @media (min-width: 701px) and (max-width: 85.37rem) {
 	#header {
-		grid-template-columns: minmax(0, 1fr) auto auto auto;
+		grid-template-columns: minmax(0, 1fr) auto auto auto auto;
 	}
 	#header-actions,
 	#header-top {
 		display: contents;
 	}
-	#nav-github {
-		grid-column: 1 / -1;
-		grid-row: 1;
-		justify-self: end;
-	}
+	#nav-github,
 	#nav-lettering,
 	#nav-theme {
 		grid-row: 2;
 		justify-self: end;
 		margin: 0;
 	}
-	#nav-lettering {
+	#nav-github {
 		grid-column: 2;
 	}
-	#nav-theme {
+	#nav-lettering {
 		grid-column: 3;
 	}
-	#nav-console, #nav-start {
+	#nav-theme {
 		grid-column: 4;
+	}
+	#nav-console, #nav-start {
+		grid-column: 5;
 	}
 }
 /* Each fade is at full width as soon as there is anything behind it, so
@@ -3828,14 +3872,14 @@ noscript {
 		justify-content: center;
 	}
 }
-/* Below 1152px the row can't hold all five sections beside the two
- * switches and "Get started", so it holds the site's pages (Docs, Examples) and then
+/* Below 1256px the row can't hold all five sections beside GitHub, the
+ * two switches and "Get started", so it holds the site's pages (Docs, Examples) and then
  * Sections, a menu of all five: one place for them, rather than a row
  * that drops one section at one width and two at another with no way to
  * reach them. On a phone a row of eight that scrolled showed three links
  * and part of a fourth, and even at 700px the sections showed half cut
  * under the fade. */
-@media (max-width: 71.99rem) {
+@media (max-width: 78.49rem) {
 	#nav > :is(#nav-tree, #nav-toolkit, #nav-proof, #nav-features, #nav-cloud) {
 		display: none;
 	}
@@ -3849,7 +3893,7 @@ noscript {
 #nav-menu {
 	display: none;
 }
-@media (max-width: 71.99rem) {
+@media (max-width: 78.49rem) {
 	#nav-sections {
 		display: flex;
 		flex-direction: row;
@@ -3972,6 +4016,16 @@ noscript {
 		padding-top: 0.35rem;
 	}
 }
+/* Where the row ends on "Sections" (701px to 78.49rem), GitHub is in
+ * that menu rather than squeezing the links. */
+@media (min-width: 701px) and (max-width: 78.49rem) {
+	#nav-github {
+		display: none;
+	}
+	#nav-menu > #menu-repository {
+		display: block;
+	}
+}
 /* From 701px both switches stay in the sticky row (above), so the menu
  * needs no copy of them. */
 @media (min-width: 701px) {
@@ -4059,8 +4113,9 @@ noscript {
 	}
 }
 /* Phone landscape (e.g. 667x375): collapse the header into one compact
- * non-sticky row so the hero gets the vertical room. */
-@media (max-height: 440px) and (min-width: 560px) {
+ * non-sticky row so the hero gets the vertical room. From 85.38rem the header
+ * is one row already. */
+@media (max-height: 440px) and (min-width: 560px) and (max-width: 85.37rem) {
 	:root {
 		--header-h: 0rem;
 	}
@@ -4099,6 +4154,12 @@ noscript {
 	#nav-github {
 		display: none;
 	}
+	/* The switches' wide-row margins pulled the theme under "Get started",
+	 * which read as crowded and hid the brand's name and Examples. */
+	#nav-lettering,
+	#nav-theme {
+		margin-inline: 0;
+	}
 	#nav-lettering::after {
 		content: none;
 	}
@@ -4117,13 +4178,17 @@ noscript {
 	}
 }
 
-/* Phones: the stage doesn't pin. Its six scenes sit in a row that swipes
+/* Phones: the stage doesn't pin. Its scenes sit in a row that swipes
  * sideways, each a little narrower than the screen so the next one shows at
- * the edge, with the platform names under the row to jump along it
+ * the edge, with the platform names above the row to jump along it
  * (landing.mjs marks the one in view). The map stacks each widget under
- * its call, so its lettering keeps the docs' phone code size. */
+ * its call, so its lettering keeps the docs' phone code size, and comes
+ * under the row: above the names it was off the screen while the row was
+ * on it, so a swipe changed a map nobody saw. It holds no links, so the
+ * order of focus is the same either way. */
 @media (max-width: 700px) {
 	#widget-map {
+		order: 1;
 		grid-template-columns: minmax(0, 1fr);
 		width: 100%;
 		gap: 0 0.6rem;
@@ -4172,8 +4237,8 @@ noscript {
 	#ticker > a[aria-current="true"] [id$="-ink"] {
 		display: block;
 	}
-	/* The map above names each widget for the platform in view, so the
-	 * scene's sentence is for screen readers only here. */
+	/* The map under the row names each widget for the platform in view,
+	 * so the scene's sentence is for screen readers only here. */
 	[id^="scene-"][id$="-widgets"] {
 		position: absolute;
 		width: 1px;
@@ -4541,19 +4606,6 @@ noscript {
 		 * not on the bottom of its box. */
 		align-items: last baseline;
 		max-width: none;
-	}
-	/* The benchmarks' description says how they were measured, longer
-	 * than the others: in the third column it ran six lines of under 40
-	 * characters, so it goes under the title instead, across the title's
-	 * two columns at a reading measure. */
-	#site #proof-intro {
-		align-items: start;
-	}
-	#site #proof-intro-description {
-		grid-column: 1 / span 2;
-		grid-row: 3;
-		max-width: 35em;
-		padding-bottom: 0;
 	}
 	#studio-intro-title,
 	#proof-intro-title,

@@ -6,8 +6,6 @@ Each screen is one Rust function that renders both the web build and real native
 
 ## App screens
 
-Switch a player to **AppKit** to see that screen drawn natively instead: real AppKit views, rendered offscreen at 2x by the [`leptoskit_appkit`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_appkit) backend crate, with layout from [`leptoskit_yoga`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_yoga). Text is an `NSTextField`, and buttons are AppKit controls. The phone screens use a 390×844 viewport. Both the backend crates and the generated macOS, iOS, Android, Linux, and Windows apps draw all built-in controls; see [platforms](platforms/readme.md#generated-apps-and-backend-crates).
-
 <Gallery>
 	<Play app="gallery" start="?screen=counter" title="Counter" description="A counter screen: a large count of 12, a progress bar at 60%, and a round minus button beside an Add one button." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/counter.png">A centred card, a progress bar from nested flex boxes, and a pill button that grows to fill the row. Press **Add one**, or the minus button.</Play>
 	<Play app="gallery" start="?screen=profile" title="Profile" description="A profile screen with a landscape header, an avatar overlapping it, Message and Follow buttons, a bio, a stats row, and three recent work thumbnails." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/profile.png">An avatar positioned over the header, wrapping bio text measured with each platform's font metrics, and a three-column stats card. Press **Follow**.</Play>
@@ -16,6 +14,8 @@ Switch a player to **AppKit** to see that screen drawn natively instead: real Ap
 	<Play app="gallery" start="?screen=chat" title="Chat" description="A chat thread with grey incoming bubbles, indigo outgoing bubbles, an image message, a read receipt, and a message composer." native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/chat.png">Bubbles capped with `max_width` so text wraps inside them, aligned left or right by `align_self`. Type in the composer.</Play>
 	<Play app="gallery" start="?screen=dashboard" title="Dashboard" description="A desktop store dashboard with a dark sidebar, four stat cards, a revenue bar chart with a 7 days, 30 days, and 12 months range picker, and a list of top products." width="1200" height="800" native="https://f002.backblazeb2.com/file/leptoskit/examples/macos/dashboard.png">A 1200×800 desktop layout: a fixed sidebar, a row of stat cards that share the width, a bar chart built from flex items, and a product list. Pick another range for the chart.</Play>
 </Gallery>
+
+Switch a player to **AppKit** to see that screen drawn natively instead: real AppKit views, rendered offscreen at 2x by the [`leptoskit_appkit`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_appkit) backend crate, with layout from [`leptoskit_yoga`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_yoga). Text is an `NSTextField`, and buttons are AppKit controls. The phone screens use a 390×844 viewport. Both the backend crates and the generated macOS, iOS, Android, Linux, and Windows apps draw all built-in controls; see [platforms](platforms/readme.md#generated-apps-and-backend-crates).
 
 ## Worked examples
 
