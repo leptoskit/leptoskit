@@ -17,5 +17,6 @@ An app can now declare the actions a document's buttons may send, check a docume
 - `AgentUi::currency` fixes the currency every amount shows in, `AgentUi::finish` restyles what a built-in component draws, `AgentUi::pickers` uses the platform's own picker for `Select`, and `Prop` takes `one_of`, `range`, `whole`, and `max_chars`.
 - A button's label works out the formulas in it, `Move {money(amount)}`, and follows them. `Component::label` gives an app's own component the same.
 - A long name under a chart is cut to its bar's width instead of running into the next one.
+- A bar below zero has its value written above the line.
 - A document that grows when the user presses something now stays within `Limits::max_nodes` too.
 - `AgentUiViews` draws the new inputs in MCP Apps hosts.

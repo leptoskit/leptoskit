@@ -679,6 +679,8 @@ fn bars(
 	let tips = series.len() == 1 && count <= MAX_VALUE_LABELS;
 	// Leaves room above the tallest bar for its value.
 	let headroom = if tips { 0.82 } else { 1.0 };
+	// A bar below the line has its value above it, where there is room.
+	let below = high / range > 0.2;
 
 	let side = |negative: bool| {
 		let groups = (0..count).map(|index| {
@@ -715,7 +717,7 @@ fn bars(
 				group = View()
 					.class("flex-1 flex-col justify-end items-center gap-0.5 min-w-0")
 					.child(
-						Text(if value >= 0.0 {
+						Text(if value >= 0.0 || below {
 							format.compact(value)
 						} else {
 							String::new()

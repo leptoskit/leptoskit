@@ -3861,6 +3861,45 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			&new_e.children,
 			styles,
 		);
+
+		if new_e.kind == Some(NativeKind::Select)
+			&& (props_changed || !same_options(&old_e.children, &new_e.children))
+		{
+			settle_select(node.dom.unchecked_ref(), &new_e.props);
+		}
+	}
+
+	/// Whether two selects list the same options in the same order.
+	fn same_options(old: &[VNode], new: &[VNode]) -> bool {
+		old.len() == new.len()
+			&& old.iter().zip(new).all(|(old, new)| match (old, new) {
+				(VNode::Element(old), VNode::Element(new)) => {
+					old.tag == new.tag
+						&& old.attrs == new.attrs
+						&& same_options(&old.children, &new.children)
+				}
+				(VNode::Text(old), VNode::Text(new)) => old == new,
+				_ => false,
+			})
+	}
+
+	/// Shows a select's value once its options are in place. A browser keeps
+	/// its own mark on the option that was picked, and a value set while the
+	/// option for it is still missing selects nothing, so setting it before
+	/// the options change leaves the wrong one showing.
+	fn settle_select(select: &web_sys::HtmlSelectElement, props: &[(Cow<'static, str>, String)]) {
+		let Some((_, value)) = props.iter().find(|(name, _)| name == "value") else {
+			return;
+		};
+		if select.multiple() || select.value() == *value {
+			return;
+		}
+		let shown = select.selected_index();
+		select.set_value(value);
+		// No option has this value. What was showing stays.
+		if select.selected_index() < 0 {
+			select.set_selected_index(shown);
+		}
 	}
 
 	fn patch_browser_region_slot(
@@ -4100,7 +4139,11 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		} else if needs_reorder {
 			let mut after: Option<web_sys::Node> = None;
 			for child in ordered.iter().rev() {
-				if child.dom.next_sibling() != after {
+				// A new last child has nothing after it either, so ask whether it
+				// is on the page at all.
+				let placed = child.dom.next_sibling() == after
+					&& (after.is_some() || child.dom.parent_node().is_some());
+				if !placed {
 					fast_dom::ib(parent_dom, &child.dom, after.as_ref());
 				}
 				after = Some(child.dom.clone());
