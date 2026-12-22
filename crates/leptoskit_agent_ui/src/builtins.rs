@@ -135,6 +135,16 @@ pub(crate) fn loud(theme: &Theme, element: Element) -> Element {
 		.class(theme.class("text", "on-accent"))
 }
 
+/// `field` set in from the sides of its box, which is `quiet` and rounded.
+///
+/// Native hosts draw a text field's words against its own edges, so the space
+/// at the sides belongs to the box around the field. `field` keeps the space
+/// above and below, which leaves the whole height of the box to tap.
+pub(crate) fn boxed_field(theme: &Theme, field: Element) -> Element {
+	quiet(theme, View().class("rounded-lg px-3 min-w-0"))
+		.child(field.class("w-full min-w-0 border-0 bg-[#00000000] py-2"))
+}
+
 pub(crate) fn round_step(value: f64) -> f64 {
 	(value * 1_000_000.0).round() / 1_000_000.0
 }
@@ -1252,12 +1262,13 @@ pub(crate) fn labelled(
 	} else {
 		field
 	};
+	let field = boxed_field(theme, named);
 	let control = match symbol {
 		Some(symbol) => View()
 			.class("flex-row gap-2 items-center min-w-0")
 			.child(label(theme, symbol.to_owned()).aria_hidden(true))
-			.child(named.class("flex-1")),
-		None => named,
+			.child(field.class("flex-1")),
+		None => field,
 	};
 
 	if !props.has("label") {
@@ -1274,20 +1285,16 @@ fn text_input(props: &Props, cx: &Context) -> Result<Element, String> {
 	let input = cx.input(props, "bind")?;
 	let theme = cx.theme().clone();
 	let limit = props.number_or("max", f64::INFINITY)?.max(0.0);
-	let field = binds(
-		quiet(&theme, TextInput().class("rounded-lg px-3 py-2 min-w-0")),
-		&input,
-		"text",
-	)
-	.value(display(&input.current()))
-	.on_change(move |text| {
-		let text = if limit.is_finite() {
-			text.chars().take(limit as usize).collect()
-		} else {
-			text.to_owned()
-		};
-		input.set(Value::Text(text));
-	});
+	let field = binds(TextInput(), &input, "text")
+		.value(display(&input.current()))
+		.on_change(move |text| {
+			let text = if limit.is_finite() {
+				text.chars().take(limit as usize).collect()
+			} else {
+				text.to_owned()
+			};
+			input.set(Value::Text(text));
+		});
 	labelled(&theme, props, field, None)
 }
 
@@ -1305,16 +1312,7 @@ fn number_input(props: &Props, cx: &Context) -> Result<Element, String> {
 		let value = min.map_or(value, |min| value.max(min));
 		max.map_or(value, |max| value.min(max))
 	};
-	let mut field = binds(
-		quiet(
-			&theme,
-			TextInput()
-				.keyboard(Keyboard::Decimal)
-				.class("rounded-lg px-3 py-2 min-w-0"),
-		),
-		&input,
-		"number",
-	);
+	let mut field = binds(TextInput().keyboard(Keyboard::Decimal), &input, "number");
 
 	for (name, bound) in [("agent-min", min), ("agent-max", max)] {
 		if let Some(bound) = bound {

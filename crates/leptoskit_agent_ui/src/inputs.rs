@@ -15,6 +15,7 @@ use leptoskit_native::reactive::For;
 
 use crate::Theme;
 use crate::builtins::binds;
+use crate::builtins::boxed_field;
 use crate::builtins::label;
 use crate::builtins::labelled;
 use crate::builtins::loud;
@@ -202,16 +203,7 @@ pub(crate) fn date_field() -> Component {
 
 			let [min, max] = bounds.clone();
 			let theme = cx.theme().clone();
-			let mut field = binds(
-				quiet(
-					&theme,
-					TextInput()
-						.keyboard(Keyboard::Date)
-						.class("rounded-lg px-3 py-2 min-w-0"),
-				),
-				&input,
-				"date",
-			);
+			let mut field = binds(TextInput().keyboard(Keyboard::Date), &input, "date");
 
 			for (name, bound) in ["agent-min", "agent-max"].into_iter().zip(bounds) {
 				if !bound.is_empty() {
@@ -656,12 +648,7 @@ fn render_edit_list(props: &Props, cx: &mut Context) -> Result<Element, String> 
 		}
 
 		let mut field = binds(
-			quiet(
-				&theme,
-				TextInput()
-					.keyboard(Keyboard::Decimal)
-					.class("w-28 rounded-lg px-3 py-2 text-end"),
-			),
+			TextInput().keyboard(Keyboard::Decimal).class("text-end"),
 			&input,
 			"number",
 		)
@@ -700,7 +687,7 @@ fn render_edit_list(props: &Props, cx: &mut Context) -> Result<Element, String> 
 					.as_ref()
 					.map(|symbol| label(&theme, symbol.clone()).aria_hidden(true)),
 			)
-			.child(field)
+			.child(boxed_field(&theme, field).class("w-28"))
 	});
 
 	Ok(View().class("flex-col gap-2 min-w-0").children(rows))

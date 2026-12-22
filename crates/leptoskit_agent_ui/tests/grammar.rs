@@ -445,6 +445,23 @@ fn an_edit_list_sends_only_what_changed() {
 }
 
 #[test]
+fn typed_words_keep_clear_of_the_sides_of_their_box() {
+	let ui = AgentUi::new().data("budgets", budgets());
+	let source = "<Var name=\"text\" value=\"\" />\n\n<Var name=\"changes\" value={{}} \
+	              />\n\n<TextField bind=\"text\" label=\"Name\" />\n\n<EditList items={budgets} \
+	              value=\"planned\" bind=\"changes\" />";
+	assert!(ui.check(source).is_empty(), "{:?}", ui.check(source));
+	let tester = mount(&ui, source);
+	let width = |label: &str| tester.find(&Finder::label(label)).unwrap().frame.width;
+
+	// A native host draws a field's words against the field's own edges, so
+	// space inside the field would show in a browser and nowhere else. The
+	// box takes 12 points at each side instead.
+	assert_eq!(width("Name"), 390.0 - 24.0);
+	assert_eq!(width("Food"), 112.0 - 24.0);
+}
+
+#[test]
 fn a_date_field_writes_only_real_days_in_range() {
 	let ui = AgentUi::new();
 	let source = "<Var name=\"day\" value=\"2027-03-09\" />\n\n<DateField bind=\"day\" \
