@@ -28,6 +28,13 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// # Errors
 ///
 /// When the kernel refuses.
+#[cfg_attr(
+	not(target_os = "linux"),
+	expect(
+		clippy::unnecessary_wraps,
+		reason = "only Linux has something to refuse"
+	)
+)]
 pub(crate) fn adopt() -> std::io::Result<()> {
 	#[cfg(target_os = "linux")]
 	rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
