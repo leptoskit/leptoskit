@@ -9,6 +9,7 @@ export const EMAIL = "ana@example.test";
 
 export const HTTP_OK = 200;
 export const HTTP_BAD_REQUEST = 400;
+export const HTTP_UNAUTHORIZED = 401;
 export const HTTP_NOT_FOUND = 404;
 
 const READY_TIMEOUT_MS = 90_000;
@@ -16,6 +17,7 @@ const READY_POLL_INTERVAL_MS = 250;
 const HTTP_TIMEOUT_MS = 1_000;
 const PAGE_TIMEOUT_MS = 30_000;
 const PAGE_POLL_INTERVAL_MS = 100;
+const QUIET_MS = 1_000;
 const EVENTUALLY_TIMEOUT_MS = 15_000;
 const EVENTUALLY_INTERVAL_MS = 150;
 
@@ -543,6 +545,29 @@ export async function waitHydrated(page) {
 		"the console's Wasm to hydrate",
 	);
 	await page.evaluate("new Promise((resolve) => setTimeout(resolve, 0))");
+}
+
+/// Waits until the page has had no request open for `QUIET_MS`, so an answer that starts another request is covered too.
+export async function waitForQuiet(page, requests) {
+	// The queries start just after hydration; give them time to.
+	await sleep(QUIET_MS);
+
+	const deadline = Date.now() + PAGE_TIMEOUT_MS;
+
+	while (Date.now() < deadline) {
+		// A round trip, so events Chrome already sent are counted.
+		await page.evaluate("0");
+
+		const quiet = Date.now() - requests.changed >= QUIET_MS;
+
+		if (quiet && requests.pending.size === 0) return;
+
+		await sleep(PAGE_POLL_INTERVAL_MS);
+	}
+
+	throw new Error(
+		`the page still had ${requests.pending.size} request(s) open after ${PAGE_TIMEOUT_MS} ms`,
+	);
 }
 
 /// Presses the visible control whose text is exactly `label`. A button that

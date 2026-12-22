@@ -54,6 +54,7 @@ import {
 	HTTP_BAD_REQUEST,
 	HTTP_NOT_FOUND,
 	HTTP_OK,
+	HTTP_UNAUTHORIZED,
 	Inbox,
 	run,
 	signInOverHttp,
@@ -64,6 +65,7 @@ import {
 	terminalSignedIn,
 	terminalWaits,
 	tlsProxy,
+	waitForQuiet,
 	waitForText,
 	waitHydrated,
 	waitInPage,
@@ -91,6 +93,11 @@ const EXPECTED_FAILURES = new Set([
 	`${HTTP_BAD_REQUEST} /auth/email/verify`,
 	`${HTTP_NOT_FOUND} /oauth/device`,
 ]);
+
+/// A signed-out visit asks who is signed in and is told no one, quietly
+/// (`Console::new`). Whether it asks at all depends on how long the page took
+/// to go live, so only this request, sent while signed out, may answer 401.
+const WHO_AM_I = "/rpc/whoami";
 
 const WRONG_CODE_STATUS = new RegExp(`(${HTTP_BAD_REQUEST}|${HTTP_NOT_FOUND})`);
 
@@ -317,7 +324,7 @@ async function projectThroughConsole(page) {
 
 /// Sign out from the account page, and the signed-out console sends
 /// `/device` back to sign-in.
-async function signOutThroughConsole(page, origin) {
+async function signOutThroughConsole(page, origin, requests) {
 	step("signing out");
 	await page.send("Page.navigate", { url: `${origin}/account` });
 	await waitInPage(
@@ -325,6 +332,10 @@ async function signOutThroughConsole(page, origin) {
 		`location.pathname === "/account" && document.querySelector('[data-testid="account"]')`,
 		"the account page",
 	);
+	// The account page asks for private details once it is live. Ending the
+	// session under one of those requests makes it answer 401.
+	await waitHydrated(page);
+	await waitForQuiet(page, requests);
 	await clickText(page, "Sign out", { last: true });
 	await waitInPage(
 		page,
@@ -341,9 +352,12 @@ async function signOutThroughConsole(page, origin) {
 
 /// A direct `/device?user_code=…` link with a fresh session still asks for
 /// approval before the terminal's token is issued.
-async function directDeviceLink(page, origin, upstream, inbox) {
+async function directDeviceLink(
+	{ page, origin, upstream, inbox, requests },
+) {
 	step("opening /device by its direct link with a fresh session");
 	await signInOverHttp(page, origin, upstream, inbox);
+	requests.signedIn = true;
 
 	const flow = await deviceAuthorization(origin, upstream);
 	await page.send("Page.navigate", {
@@ -499,6 +513,22 @@ function diagnostics(assets, failures, errors) {
 	return lines.join("\n");
 }
 
+/// Follows the browser's session through the answers that start and end it.
+function followSession(response, requests) {
+	if (response.status >= HTTP_BAD_REQUEST) return;
+
+	const path = new URL(response.url).pathname;
+
+	if (path === "/auth/email/verify") requests.signedIn = true;
+
+	if (path === "/auth/sign-out") requests.signedIn = false;
+}
+
+function signedOutWhoAmI(request, status) {
+	return status === HTTP_UNAUTHORIZED && request !== undefined &&
+		!request.signedIn && new URL(request.url).pathname === WHO_AM_I;
+}
+
 function recordResponse(response, origin, assets, failures) {
 	if (!response.url.startsWith(origin)) return;
 
@@ -523,6 +553,15 @@ function isRealLoadFailure(url, errorText, origin) {
 
 function watchConsolePage(page, origin, errors, assets, failures) {
 	const requested = new Map();
+	const requests = {
+		pending: new Set(),
+		changed: Date.now(),
+		signedIn: false,
+	};
+	const settled = (requestId) => {
+		requests.pending.delete(requestId);
+		requests.changed = Date.now();
+	};
 	page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
 		errors.push(
 			exceptionDetails.exception?.description ?? exceptionDetails.text,
@@ -536,23 +575,45 @@ function watchConsolePage(page, origin, errors, assets, failures) {
 		}
 	});
 	page.on("Log.entryAdded", ({ entry }) => {
+		const request = requested.get(entry.networkRequestId);
+		const status = Number(entry.text.match(/status of (\d+)/)?.[1]);
+
+		if (signedOutWhoAmI(request, status)) return;
+
 		if (entry.level === "error") {
 			errors.push(`${entry.text} ${entry.url ?? ""}`);
 		}
 	});
 	page.on("Network.requestWillBeSent", ({ requestId, request }) => {
-		requested.set(requestId, request.url);
+		requested.set(requestId, {
+			url: request.url,
+			signedIn: requests.signedIn,
+		});
+		requests.pending.add(requestId);
+		requests.changed = Date.now();
 	});
-	page.on("Network.responseReceived", ({ response }) => {
+	page.on("Network.responseReceived", ({ requestId, response }) => {
+		if (signedOutWhoAmI(requested.get(requestId), response.status)) return;
+
+		if (response.url.startsWith(origin)) followSession(response, requests);
+
 		recordResponse(response, origin, assets, failures);
 	});
+	page.on("Page.frameNavigated", ({ frame }) => {
+		// What the old page still had open is never reported as finished.
+		if (!frame.parentId) requests.pending.clear();
+	});
+	page.on("Network.loadingFinished", ({ requestId }) => settled(requestId));
 	page.on("Network.loadingFailed", ({ requestId, errorText, type }) => {
-		const url = requested.get(requestId) ?? "";
+		settled(requestId);
+		const url = requested.get(requestId)?.url ?? "";
 
 		if (isRealLoadFailure(url, errorText, origin)) {
 			failures.push(`failed ${type}: ${errorText} ${url}`);
 		}
 	});
+
+	return requests;
 }
 
 async function preparePage(page) {
@@ -608,18 +669,21 @@ async function openSignedInDevice(page, origin) {
 	);
 }
 
-async function driveJourneys({ page, origin, upstream, inbox, firstDevice }) {
+async function driveJourneys(
+	{ page, origin, upstream, inbox, firstDevice, requests },
+) {
 	if (SIGN_IN === "ui") {
 		await signInThroughSheet(page, inbox);
 	} else {
 		await signInOverHttp(page, origin, upstream, inbox);
+		requests.signedIn = true;
 		await openSignedInDevice(page, origin);
 	}
 
 	await deviceThroughSheet(page, firstDevice);
 	await projectThroughConsole(page);
-	await signOutThroughConsole(page, origin);
-	await directDeviceLink(page, origin, upstream, inbox);
+	await signOutThroughConsole(page, origin, requests);
+	await directDeviceLink({ page, origin, upstream, inbox, requests });
 }
 
 function assertConsoleClean(assets, failures, errors) {
@@ -723,11 +787,18 @@ async function runBrowserSession(
 	try {
 		chrome = await launch(profile, ["--ignore-certificate-errors"]);
 		page = await Page.connect(chrome.endpoint);
-		watchConsolePage(page, origin, errors, assets, failures);
+		const requests = watchConsolePage(page, origin, errors, assets, failures);
 		await preparePage(page);
 
 		await openFirstConsolePage(page, origin, errors);
-		await driveJourneys({ page, origin, upstream, inbox, firstDevice });
+		await driveJourneys({
+			page,
+			origin,
+			upstream,
+			inbox,
+			firstDevice,
+			requests,
+		});
 		assertConsoleClean(assets, failures, errors);
 	} catch (error) {
 		throw new Error(

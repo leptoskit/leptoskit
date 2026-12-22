@@ -2261,8 +2261,8 @@ jobs:
     needs: [validate, finalize-release, cloud-images]
     if: inputs.dry_run != true && needs.validate.outputs.cloud_eligible == 'true' && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-24.04
-    # The protected workflow can wait behind one live rollout (about 107
-    # minutes) and then take about 107 minutes of its own; the script stops at
+    # The protected workflow can wait behind one live rollout (about 114
+    # minutes) and then take about 114 minutes of its own; the script stops at
     # 230 minutes, before this job timeout.
     timeout-minutes: 240
     permissions:

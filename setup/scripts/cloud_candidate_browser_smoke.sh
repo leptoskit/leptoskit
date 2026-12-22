@@ -11,6 +11,10 @@
 #   `/readyz`, verifies `/_leptoskit/pkg/leptoskit_cloud_app.{js,_bg.wasm}`,
 #   and drives headless Chrome to confirm Wasm hydration and interactive
 #   controls with zero asset/page errors.
+#
+#   A rollback (`ROLLBACK=1`) always runs the lightweight smoke. The full suite
+#   describes the console on `main`, and an older image fails it for bugs that
+#   were fixed since, which would block the rollback when it is needed.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -50,7 +54,7 @@ if [ "$skip_pull" != "1" ]; then
 	"$docker_cmd" pull "$image"
 fi
 
-if [ -f "$console_test" ]; then
+if [ "${ROLLBACK:-0}" != "1" ] && [ -f "$console_test" ]; then
 	printf 'cloud candidate browser smoke: delegating to %s for %s\n' "$console_test" "$image"
 	LEPTOSKIT_CLOUD_CONTROL_IMAGE="$image" \
 		"$deno_cmd" test \

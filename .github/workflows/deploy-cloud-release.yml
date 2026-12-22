@@ -130,7 +130,9 @@ jobs:
     needs: preflight
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The journeys take a minute or two. `publish.yml` waits for two rollouts
+    # back to back, so this bound counts twice against its 230 minutes.
+    timeout-minutes: 7
     permissions:
       contents: read
       packages: read

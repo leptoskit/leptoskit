@@ -170,6 +170,7 @@ jobs:
         env:
           CONTROL_DIGEST: ${{ needs.preflight.outputs.control_digest }}
           REGISTRY_TOKEN: ${{ github.token }}
+          ROLLBACK: ${{ inputs.rollback && '1' || '0' }}
         run: |
           set -euo pipefail
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT

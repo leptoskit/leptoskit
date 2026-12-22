@@ -603,6 +603,19 @@ grep -Fq "$fallback_mjs" "$smoke_state/deno.log" ||
 	fail "browser smoke did not fall back to cloud_candidate_browser_smoke.mjs"
 pass "Browser smoke falls back cleanly to cloud_candidate_browser_smoke.mjs when console_image_browser.mjs is absent"
 
+# A rollback keeps the lightweight smoke even when the full suite is present.
+: >"$smoke_state/deno.log"
+FAKE_STATE="$smoke_state" FAKE_DENO_LOG="$smoke_state/deno.log" ROLLBACK=1 \
+	GITHUB_REPOSITORY="leptoskit/leptoskit" CONTROL_DIGEST="$d_ctrl" \
+	CLOUD_SMOKE_DOCKER="$bin/fake-docker" CLOUD_SMOKE_DENO="$bin/fake-deno" \
+	CLOUD_SMOKE_CONSOLE_TEST="$fake_console_test" \
+	bash "$browser_smoke" >/dev/null
+grep -Fq "$fallback_mjs" "$smoke_state/deno.log" ||
+	fail "a rollback did not run cloud_candidate_browser_smoke.mjs"
+grep -A 25 '^  browser-smoke:' "$candidate_wf" | grep -Fq "ROLLBACK: \${{ inputs.rollback && '1' || '0' }}" ||
+	fail "browser-smoke must tell the smoke script about a rollback"
+pass "Browser smoke keeps the lightweight check for a rollback"
+
 # --- Workflow contract & release integrity checks ---
 
 # 1. Trigger must be manual workflow_dispatch ONLY (no automatic triggers).
