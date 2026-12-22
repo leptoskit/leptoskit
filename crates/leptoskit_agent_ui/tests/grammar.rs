@@ -702,3 +702,41 @@ fn records_and_lists_reshape_data() {
 	assert_eq!(shows("days_between(\"2027-03-01\", \"2027-03-09\")"), "8");
 	let _ = BTreeMap::<String, Value>::new();
 }
+
+#[test]
+fn content_reads_what_its_condition_checks_for() {
+	let ui = AgentUi::new().data(
+		"pots",
+		Value::List(vec![record(&[
+			("id", "food".into()),
+			("name", "Food".into()),
+			("left", 40.into()),
+		])]),
+	);
+	let source = "<Var name=\"from\" value={null} />\n\n<Show when={from != \
+	              null}>\n\nFrom {find(pots, \"id\", from).name}: {money(find(pots, \"id\", \
+	              from).left)}\n\n</Show>\n\n<Button set=\"from\" to=\"food\">Food</Button>";
+	assert!(ui.check(source).is_empty(), "{:?}", ui.check(source));
+	let mut tester = mount(&ui, source);
+	assert!(tester.get_by_text("From Food: $40").is_err());
+	tester.tap(&button("Food")).unwrap();
+	tester.get_by_text("From Food: $40").unwrap();
+}
+
+#[test]
+fn dates_from_rows_label_a_chart() {
+	let ui = AgentUi::new().data(
+		"months",
+		Value::List(vec![
+			record(&[("month", "2027-01-01".into()), ("spent", 10.into())]),
+			record(&[("month", "2027-02-01".into()), ("spent", 20.into())]),
+		]),
+	);
+	let labels = "<Let name=\"labels\" value={date(pluck(months, \"month\"), \"month-short\")} />";
+	assert!(ui.check(labels).is_empty());
+	assert_eq!(
+		ui.value("labels"),
+		Some(Value::List(vec!["Jan".into(), "Feb".into()]))
+	);
+	assert_eq!(ui.check("{date([\"soon\"])}").len(), 1);
+}

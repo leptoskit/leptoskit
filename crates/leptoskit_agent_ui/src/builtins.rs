@@ -36,6 +36,7 @@ use crate::format::symbol_prop;
 use crate::inputs;
 use crate::registry::ActionRefusal;
 use crate::registry::Component;
+use crate::registry::Content;
 use crate::registry::Context;
 use crate::registry::Input;
 use crate::registry::Prop;
@@ -414,6 +415,7 @@ fn show() -> Component {
 	.example(crate::doc_str!(
 		"<Show when={left < 0}>\n\nYou are over budget.\n\n</Show>"
 	))
+	.content(Content::When)
 	.inert()
 }
 

@@ -13,6 +13,7 @@ An app can now declare the actions a document's buttons may send, check a docume
 - New components: `Each`, `Item`, `Tabs` with `Tab`, `Details`, `Badge`, `Gauge`, `Sparkline`, `Heatmap`, `Select`, `DateField`, `Checklist`, and `EditList`, which edits a number beside every name and sends only what changed.
 - `Chart` draws `rows`, stacks its series with `stacked`, and compares them with a `target`. `Stat` takes a `trend`, `NumberField` takes `min`, `max`, and `format`, `TextField` takes `max`, and `DataTable` takes `dates`.
 - Formulas take records, `{from: account, amount: 20}`, and gain `take`, `where`, `find`, `sort_by`, `totals`, `keys`, `values`, `date`, and `days_between`.
+- Reading a field of `null` gives `null`, `<Show>` evaluates its content only while its condition holds, and `date` takes a list, so a document copes with data that has no rows yet.
 - `AgentUi::currency` fixes the currency every amount shows in, `AgentUi::finish` restyles what a built-in component draws, `AgentUi::pickers` uses the platform's own picker for `Select`, and `Prop` takes `one_of`, `range`, `whole`, and `max_chars`.
 - A document that grows when the user presses something now stays within `Limits::max_nodes` too.
 - `AgentUiViews` draws the new inputs in MCP Apps hosts.

@@ -168,7 +168,8 @@ pub(crate) fn write(ui: &Inner) -> String {
 		"## Formulas\n\nFormulas are small expressions, not code. They have numbers (`1800`, \
 		 `0.05`), text (`\"May\"`), `true`, `false`, `null`, lists (`[1, 2, 3]`), records \
 		 (`{from: account, amount: 20}`), arithmetic (`+ - * / %`), comparisons (`== != < <= > >=`), `&&`, `||`, `!`, and `condition ? a : b`. \
-		 Read a record's field with `budget.rent`, and a list's item with `months[0]`. Arithmetic \
+		 Read a record's field with `budget.rent`, and a list's item with `months[0]`; \
+		 either gives `null` where there is nothing. Arithmetic \
 		 on lists works item by item: `[100, 200] * 12` is `[1200, 2400]`, and \
 		 `cumsum(repeat(saving, 12)) + balance` is a year of balances. `+` joins text. Dividing \
 		 by zero gives `null`, which shows as nothing.\n\n| Function | What it does |\n| --- | \

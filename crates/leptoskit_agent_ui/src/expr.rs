@@ -646,6 +646,10 @@ impl Expr {
 
 				Value::List(items) if field == "length" => Ok(Value::Number(items.len() as f64)),
 
+				// Nothing has nothing in it: a list with no rows yet, or a
+				// choice nobody has made.
+				Value::Null => Ok(Value::Null),
+
 				other => error(format!("a {} has no field `{field}`", other.kind())),
 			},
 
@@ -804,6 +808,7 @@ fn get(container: &Value, index: &Value) -> Result<Value, FormulaError> {
 		(Value::Record(fields), Value::Text(key)) => {
 			Ok(fields.get(key).cloned().unwrap_or_default())
 		}
+		(Value::Null, _) => Ok(Value::Null),
 		(other, _) => error(format!("cannot index into {}", describe(other))),
 	}
 }
@@ -958,7 +963,8 @@ pub(crate) const FUNCTIONS: &[Function] = &[
 		"date",
 		"date(\"2027-03-09\", style = \"medium\")",
 		"A date as people write it: `medium` is `9 Mar 2027`, `short` is `9 Mar`, `weekday` is \
-		 `Tue 9 Mar`, `month` is `March 2027`, and `month-short` is `Mar`.",
+		 `Tue 9 Mar`, `month` is `March 2027`, and `month-short` is `Mar`. A list of dates gives a \
+		 list, for a chart's labels.",
 	),
 	function!(
 		"days_between",
@@ -1087,7 +1093,20 @@ fn call(name: &str, values: Vec<Value>, budget: &mut Budget) -> Result<Value, Fo
 		}
 		"date" => {
 			arguments.count(1, 2)?;
-			dates::format(arguments.value(0), arguments.value(1))
+			let style = arguments.value(1);
+
+			match arguments.value(0) {
+				// The labels of a chart, from the dates in its rows.
+				Value::List(days) => {
+					budget.spend(days.len())?;
+					budget.reserve_bytes(days.len().saturating_mul(16))?;
+					days.iter()
+						.map(|day| dates::format(day, style))
+						.collect::<Result<_, _>>()
+						.map(Value::List)
+				}
+				day => dates::format(day, style),
+			}
 		}
 		"days_between" => {
 			arguments.count(2, 2)?;
@@ -1879,6 +1898,17 @@ mod tests {
 		assert_eq!(eval("names[0.5]").unwrap(), Value::Null);
 		assert_eq!(error("1[0]"), "cannot index into a number");
 		assert_eq!(eval("budget[\"groceries\"]").unwrap(), Value::Number(600.0));
+	}
+
+	#[test]
+	fn a_field_of_nothing_is_nothing() {
+		assert_eq!(eval("budget.missing.name").unwrap(), Value::Null);
+		assert_eq!(eval("names[9].first").unwrap(), Value::Null);
+		assert_eq!(eval("null[0]").unwrap(), Value::Null);
+		assert_eq!(
+			error("budget.missing.amount + 1"),
+			"`+` needs a number, not nothing"
+		);
 	}
 
 	#[test]

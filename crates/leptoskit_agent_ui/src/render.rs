@@ -1351,10 +1351,9 @@ impl Pass {
 					.unwrap_or_default())
 			}
 			Content::Open if !props.get("bind.value").truthy() => Ok(Vec::new()),
-			Content::Once | Content::Open if component.accepts_children() => {
-				Ok(self.blocks(&body.content))
-			}
-			Content::Once | Content::Open => Ok(Vec::new()),
+			Content::When if !props.get("when").truthy() => Ok(Vec::new()),
+			_ if component.accepts_children() => Ok(self.blocks(&body.content)),
+			_ => Ok(Vec::new()),
 		};
 		self.depth -= 1;
 

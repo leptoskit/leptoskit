@@ -36,6 +36,9 @@ pub(crate) enum Content {
 	Pane,
 	/// Rendered only while its `bind` variable is true.
 	Open,
+	/// Rendered only while its `when` holds, so content can read what the
+	/// condition checks for.
+	When,
 }
 
 /// A component a document can use by name, such as `<Envelope>`.
