@@ -54,7 +54,8 @@ impl Format {
 		}
 	}
 
-	/// A short form for axis labels: `1.2K`, `$3M`.
+	/// A short form for axis labels and the values on bars: `$255`, `1.2K`,
+	/// `$3M`.
 	pub(crate) fn compact(&self, value: f64) -> String {
 		let magnitude = value.abs();
 		let (scaled, suffix) = if magnitude >= 1e9 {
@@ -63,6 +64,8 @@ impl Format {
 			(value / 1e6, "M")
 		} else if magnitude >= 1e3 {
 			(value / 1e3, "K")
+		} else if magnitude >= 100.0 {
+			return self.shown(value.round());
 		} else {
 			return self.shown(value);
 		};
@@ -119,6 +122,9 @@ mod tests {
 	fn compacts_axis_values() {
 		assert_eq!(Format::Number.compact(950.0), "950");
 		assert_eq!(Format::Number.compact(1200.0), "1.2K");
+		assert_eq!(money("£").compact(255.2), "£255");
+		assert_eq!(money("£").compact(-145.6), "-£146");
+		assert_eq!(money("£").compact(14.6), "£14.60");
 		assert_eq!(money("$").compact(2_500_000.0), "$2.5M");
 		assert_eq!(money("$").compact(-1500.0), "-$1.5K");
 		assert_eq!(money("£").compact(2_500_000.0), "£2.5M");
