@@ -2,24 +2,49 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
+"Skip to the page"                           #ffffff on #211a41 16.29
 "ana"                                        #ffffff on #211a41 16.29
 "Hobby"                                      #cacad3 on #211a41 10.01
-"A"                                          #181232 on #ffffff 17.93
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "ana"                                        #ffffff on #211a41 16.29
-"Filter projects"                            #cacad3 on #211a41 10.01
-"/"                                          #bcb1d3 on #181232  8.85
 "Projects"                                   #ffffff on #342556 13.59
 "New project"                                #cacad3 on #211a41 10.01
-"Billing"                                    #cacad3 on #211a41 10.01
 "Organisation"                               #cacad3 on #211a41 10.01
-"Ship your first app"                        #ffffff on #211a41 16.29
-"Three ways in. Each ends the same way: a"   #cacad3 on #211a41 10.01
-"From your terminal"                         #ffffff on #211a41 16.29
-"For an app you already have."               #cacad3 on #211a41 10.01
-"→"                                          #cacad3 on #211a41 10.01
-"A starter, in one press"                    #ffffff on #211a41 16.29
-"No code yet? Ship one of ours and change"   #cacad3 on #211a41 10.01
-"→"                                          #cacad3 on #211a41 10.01
-"From GitHub"                                #ffffff on #211a41 16.29
-"Ship a repository you already have on Gi"   #cacad3 on #211a41 10.01
-"→"                                          #cacad3 on #211a41 10.01
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #cacad3 on #211a41 10.01
+"No projects yet"                            #ffffff on #211a41 16.29
+"A project is one app here: its environme"   #cacad3 on #211a41 10.01
+"Both steps use"                             #cacad3 on #211a41 10.01
+"lk"                                         #ffffff on #342556 13.59
+","                                          #cacad3 on #211a41 10.01
+"short for the"                              #cacad3 on #211a41 10.01
+"leptoskit"                                  #ffffff on #342556 13.59
+"command\u{a0}line."                         #cacad3 on #211a41 10.01
+"Installation"                               #ffffff on #211a41 16.29
+"1"                                          #cacad3 on #211a41 10.01
+"Make an app"                                #ffffff on #211a41 16.29
+"Skip this if you have one."                 #cacad3 on #211a41 10.01
+"Terminal"                                   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"$"                                          #cacad3 on #342556  8.35
+"lk new my-app --cloud"                      #ffffff on #342556 13.59
+"$"                                          #cacad3 on #342556  8.35
+"cd my-app"                                  #ffffff on #342556 13.59
+"2"                                          #cacad3 on #211a41 10.01
+"Launch it"                                  #ffffff on #211a41 16.29
+"In the app's folder, sign in once, then "   #cacad3 on #211a41 10.01
+"Terminal"                                   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud login"                             #ffffff on #342556 13.59
+"--url https://cloud.example.test"           #cacad3 on #342556  8.35
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud launch"                            #ffffff on #342556 13.59
+"--url https://cloud.example.test"           #cacad3 on #342556  8.35
+"Launch makes the project, shows what it "   #bcb1d3 on #211a41  8.04
+"Plan"                                       #cacad3 on #211a41 10.01
+"Hobby"                                      #ffffff on #211a41 16.29
+"Nothing charges you for it."                #bcb1d3 on #211a41  8.04
+"Or start with an "                          #ffffff on #211a41 16.29
+"empty\u{a0}project"                         #ffffff on #211a41 16.29

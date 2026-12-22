@@ -21,6 +21,7 @@ use super::organizations::Org;
 use super::organizations::membership_of;
 use crate::access::Permission;
 use crate::access::Role;
+use crate::access::who_may;
 use crate::account::Via;
 use crate::tables::Project;
 
@@ -45,9 +46,10 @@ impl Access {
 
 		if !self.role.allows(permission) {
 			return Err(rpc::Error::forbidden(format!(
-				"insufficient_role: a {} of `{}` can't {}",
-				self.role,
+				"insufficient_role: you're {} in `{}`, and only {} can {}",
+				self.role.in_a_sentence(),
 				self.organization.slug,
+				who_may(permission),
 				describe(permission)
 			)));
 		}
@@ -233,5 +235,25 @@ fn describe(permission: Permission) -> &'static str {
 		Permission::ManageUsers => "help an app's users outside production",
 		Permission::ManageProductionUsers => "help an app's users in production",
 		Permission::DeleteUsers => "delete an app's users or organizations",
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_roles_that_may_are_listed_from_the_rule() {
+		assert_eq!(
+			who_may(Permission::ManageEnvironments),
+			"owners, admins and developers"
+		);
+		assert_eq!(
+			who_may(Permission::ManageBilling),
+			"owners and billing members"
+		);
+		assert_eq!(who_may(Permission::ManageOwners), "owners");
+		assert_eq!(Role::in_a_sentence(Role::Admin), "an admin");
+		assert_eq!(Role::in_a_sentence(Role::Billing), "a billing member");
 	}
 }

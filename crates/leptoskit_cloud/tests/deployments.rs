@@ -821,15 +821,11 @@ async fn rollback_is_refused_once_the_spend_cap_is_reached() {
 	);
 
 	// The third minute is past a cap of zero. `deploy` is refused, and
-	// `rollback` answers exactly as it does: for the owner, a developer and
-	// a deploy token alike.
+	// `rollback` answers exactly as it does: to the owner, a developer and a
+	// deploy token, each told what they themselves can do about it.
 	shop.ship("production", b"third", &[]).await;
 	assert_eq!(cap_reached().await, true);
 	let digest = shop.upload(b"fourth").await;
-	let deployed = shop
-		.deploy("production", &digest, json!({ "database": "sqlite" }))
-		.await;
-	deployed.refused(403, "spend_cap_reached");
 	let dev = app
 		.join(shop.as_ana(), &shop.org, "dev@example.com", "developer")
 		.await;
@@ -839,6 +835,21 @@ async fn rollback_is_refused_once_the_spend_cap_is_reached() {
 		support::As::Session(&dev),
 		support::As::Bearer(&token),
 	] {
+		let deployed = app
+			.call(
+				"deploy",
+				json!({
+					"organization": shop.org,
+					"project": "notes",
+					"environment": "production",
+					"source": { "kind": "upload", "archive": digest },
+					"config": { "app": { "database": "sqlite" } },
+					"host": "ana-laptop",
+				}),
+				caller,
+			)
+			.await;
+		deployed.refused(403, "spend_cap_reached");
 		let rolled = rollback(caller).await;
 		rolled.refused(403, "spend_cap_reached");
 		assert_eq!(rolled.text, deployed.text, "the refusal `deploy` gives");

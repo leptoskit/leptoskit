@@ -14,7 +14,12 @@ use leptoskit::auth::StartProvider;
 use leptoskit::auth::client::EmailCode;
 use leptoskit::auth::client::PasskeyMode;
 use leptoskit::auth::client::SignInStep;
+use leptoskit::native::Capitalize;
+use leptoskit::native::FocusRequest;
+use leptoskit::native::Keyboard;
+use leptoskit::native::Live;
 use leptoskit::native::Role;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::query::SuccessArgs;
@@ -24,14 +29,13 @@ use super::masthead;
 use super::redirect;
 use crate::components::Connection;
 use crate::components::Kind;
-use crate::components::Tone;
 use crate::components::block_button;
 use crate::components::button;
 use crate::components::field;
+use crate::components::field_focused;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::margin_note;
-use crate::components::notice;
 use crate::components::plain_button;
 use crate::components::problem;
 use crate::components::sheet;
@@ -87,6 +91,10 @@ pub enum Busy {
 
 /// Everything the sign-in sheet shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "facts about the visit that don't depend on each other"
+)]
 pub struct SignInSheet {
 	/// Where to go after, on this site.
 	pub next: Option<String>,
@@ -94,6 +102,12 @@ pub struct SignInSheet {
 	pub methods: Option<Methods>,
 	/// Whether a terminal sent the person here.
 	pub from_terminal: bool,
+	/// Whether signing in is on the way to an invitation: to the cloud, or
+	/// to an organisation.
+	pub from_invitation: bool,
+	/// Whether they came from the invite page itself, where an invite code
+	/// lets a person in and the waitlist is.
+	pub from_invite_page: bool,
 	/// What went wrong last: a provider's answer, or the last action's error.
 	pub problem: Option<String>,
 	/// What's wrong with the address, found before anything is sent.
@@ -167,6 +181,12 @@ impl SignInSheet {
 			from_terminal: next
 				.as_deref()
 				.is_some_and(|next| next.starts_with("/device")),
+			// Only a link that carries an invitation: the invite page on its
+			// own is also where the waitlist is.
+			from_invitation: next.as_deref().is_some_and(|next| {
+				next.starts_with("/invitations?code=") || next.starts_with("/organizations/join")
+			}),
+			from_invite_page: next.as_deref() == Some("/invitations"),
 			next,
 			methods,
 			problem: action_error.or_else(|| {
@@ -228,7 +248,7 @@ pub fn outcome_problem(outcome: &ProviderOutcome, provider: &str) -> Option<Stri
 			let why = match code.as_str() {
 				"cancelled" | "access_denied" => "the request was cancelled".to_owned(),
 				"provider" => format!("{name} couldn't be reached"),
-				other => format!("it answered `{other}`"),
+				other => format!("it answered “{other}”"),
 			};
 			Some(format!(
 				"{name} didn't sign you in: {why}. Try again, or use another way."
@@ -258,8 +278,8 @@ pub fn sign_in_problem(error: &ErrorResponse) -> String {
 	match error.error.as_str() {
 		"invalid_email" => "That doesn't look like an email address.".to_owned(),
 		"invalid_code" => {
-			"That code didn't match, or it has expired. Use the newest email from LeptosKit Cloud, \
-			 or send another code."
+			"That code didn't match, or it has expired. Check it and enter it again, or send a new \
+			 one."
 				.to_owned()
 		}
 		"rate_limited" => {
@@ -269,6 +289,11 @@ pub fn sign_in_problem(error: &ErrorResponse) -> String {
 			)
 		}
 		"sign_in_expired" => "That took too long. Start again from the email.".to_owned(),
+		// A dead end without the next step: only the cloud's operators can
+		// turn an account back on.
+		"disabled" => {
+			"This account is turned off. Ask this cloud's operators to turn it back on.".to_owned()
+		}
 		"cancelled" => "The request was cancelled. Try again, or use another way.".to_owned(),
 		"passkey_failed" => {
 			"Your passkey didn't sign you in. Try again, or use another way.".to_owned()
@@ -281,7 +306,7 @@ pub fn sign_in_problem(error: &ErrorResponse) -> String {
 }
 
 /// "Try again in 12 minutes.", from the server's 720 seconds.
-fn retry_sentence(seconds: Option<u64>) -> String {
+pub(crate) fn retry_sentence(seconds: Option<u64>) -> String {
 	match seconds {
 		Some(seconds) if seconds >= 90 => format!("Try again in {} minutes.", seconds.div_ceil(60)),
 		Some(seconds) => {
@@ -295,7 +320,7 @@ fn retry_sentence(seconds: Option<u64>) -> String {
 }
 
 /// The server's message as a sentence: a capital and a full stop.
-fn sentence(message: &str) -> String {
+pub(crate) fn sentence(message: &str) -> String {
 	let mut chars = message.trim().chars();
 	let mut sentence: String = chars
 		.next()
@@ -350,9 +375,27 @@ pub fn page(route: &SignIn, navigation: &Navigation) -> Element {
 fn continuing(to: &str) -> Element {
 	sheet([
 		masthead(),
-		Heading(1, "You're signed in.").class(style::DISPLAY),
-		link("Continue →", to.to_owned()),
+		Heading(1, "You're signed in").class(style::DISPLAY),
+		link(format!("{} →", onward(to)), to.to_owned()),
 	])
+}
+
+/// Where a signed-in person goes on to, named as that page names itself,
+/// or by its address.
+fn onward(to: &str) -> String {
+	let path = to.split(['?', '#']).next().unwrap_or(to);
+	match path {
+		"/device" => "Sign in a terminal".to_owned(),
+		"/account" => "Your account".to_owned(),
+		"/organizations" => "Your organisations".to_owned(),
+		"/operator" => "Operator".to_owned(),
+		// Welcome is where a signed-in person lands with nowhere else to
+		// go, and it opens their projects once there are any: someone
+		// coming back reads where they'll be.
+		"" | "/" | "/welcome" => "Your projects".to_owned(),
+		// A page with no name of its own here: back to it, not its address.
+		_ => "Back to where you were".to_owned(),
+	}
 }
 
 /// `/sign-in/email?to=…&next=…`.
@@ -392,11 +435,11 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 		masthead(),
 		View()
 			.class("flex-col gap-2")
-			.child(Heading(1, "Sign here.").class(style::DISPLAY))
+			.child(Heading(1, "Sign in").class(style::DISPLAY))
 			.child(
 				Text(
-					"One account for your apps' servers, databases, over-the-air updates and \
-					 store releases.",
+					"One account for your apps' servers, databases and domains. New here? \
+					 Signing in makes your account.",
 				)
 				.class(style::SECONDARY),
 			),
@@ -408,17 +451,38 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 		));
 	}
 
+	if state.from_invitation {
+		lines.push(margin_note(
+			"You have an invitation. Sign in, and it's waiting for you.",
+		));
+	}
+
+	if state.from_invite_page {
+		lines.push(margin_note(
+			"Have an invite code? Sign in, then enter it. No code yet? After signing in you can \
+			 join the waitlist.",
+		));
+	}
+
 	lines.push(sheet_rule());
+	// Someone with an invitation knows why they're here: on a phone the
+	// field comes first, without the list.
+	let invited = state.from_invitation || state.from_invite_page;
 	lines.push(
 		View()
-			.class("flex-col gap-2")
+			.class(if invited {
+				"hidden sm:flex flex-col gap-2"
+			} else {
+				"flex-col gap-2"
+			})
 			.role(Role::List)
 			.accessibility_label("What you get")
 			.children(
 				[
-					"A server and database for one app, free",
-					"Every release can be rolled back",
-					"A spend cap from the first minute",
+					"Ship an app from its folder",
+					"Go back to an earlier deployment that ran",
+					// True on every cloud, whether or not it sells a plan.
+					"Start free, with no card asked for",
 				]
 				.into_iter()
 				.map(|line| {
@@ -426,16 +490,20 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 						.class("flex-row items-start gap-2")
 						.role(Role::ListItem)
 						.child(
-							Text("✓")
-								.class("text-[15px] leading-normal")
-								.class(Tone::Good.text())
-								.aria_hidden(true),
+							View()
+								.class(style::LIST_MARK)
+								.child(crate::components::glyph(crate::components::ICON_CHECK)),
 						)
 						.child(Text(line).class(style::BODY).class("flex-1"))
 				}),
 			),
 	);
-	lines.push(sheet_rule());
+	// The list's closing rule goes with it, so no two rules meet.
+	lines.push(if invited {
+		sheet_rule().class("hidden sm:flex")
+	} else {
+		sheet_rule()
+	});
 
 	if let Some(problem_text) = &state.problem {
 		lines.push(problem(problem_text.clone()));
@@ -481,14 +549,15 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 				);
 			}
 
-			lines.push(email_row(&console, state, disabled));
+			// Without GitHub the code by email is the main way in.
+			lines.push(email_row(&console, state, disabled, !methods.github));
 
 			let quiet = quiet_ways(&console, methods, state, disabled);
 
 			if !quiet.is_empty() {
 				lines.push(
 					View()
-						.class("flex-row flex-wrap items-center gap-x-1")
+						.class("flex-row flex-wrap items-center gap-x-6")
 						.role(Role::Group)
 						.accessibility_label("Other ways to sign in")
 						.children(quiet),
@@ -507,12 +576,14 @@ pub fn view(console: &Console, state: &SignInSheet) -> Element {
 
 /// Continue from the typed address: to its organisation's single sign-on
 /// when it has one, or a code emailed to it.
-fn submit(flow: SignInFlow) {
+fn submit(flow: SignInFlow, field: FocusRequest) {
 	let email = flow.email.get_untracked().trim().to_owned();
 
+	// Focus goes to the address, so its problem is read with it.
 	if !looks_like_email(&email) {
 		flow.problem
 			.set(Some("That doesn't look like an email address.".to_owned()));
+		crate::focus::again(field);
 		return;
 	}
 
@@ -545,13 +616,12 @@ fn send_code(flow: SignInFlow, email: String) {
 	flow.sent_to.set(None);
 	flow.resent.set(false);
 	let sent = email.clone();
-	let resend_in = flow.resend_in;
 	let sent_to = flow.sent_to;
 	flow.send.mutate_with(
 		email,
 		MutateCallbacks::new().on_success(move |_| {
 			sent_to.set(Some(sent));
-			countdown(resend_in, RESEND_AFTER);
+			countdown(flow, RESEND_AFTER);
 		}),
 	);
 }
@@ -578,7 +648,7 @@ fn sso_step(console: &Console, route: &SsoRoute, state: &SignInSheet) -> Element
 			send_code(flow, email);
 		},
 	);
-	let mut another = plain_button(Kind::Quiet, "Use another address", None, move || {
+	let mut another = plain_button(Kind::Quiet, "Use a different email", None, move || {
 		flow.sso_route.set(None);
 		flow.sso.reset();
 		flow.provider.reset();
@@ -633,17 +703,23 @@ fn sso_step(console: &Console, route: &SsoRoute, state: &SignInSheet) -> Element
 		)
 }
 
-/// The address field and its button, which wraps under it on phones.
-fn email_row(console: &Console, state: &SignInSheet, disabled: bool) -> Element {
+/// The address field and its button, which wraps under it on phones. As
+/// the main way in, the button is the sheet's raised one, under the field.
+fn email_row(console: &Console, state: &SignInSheet, disabled: bool, main: bool) -> Element {
 	let console = *console;
 	let flow = console.sign_in;
 	let typing = console.typing;
-	let send = move || submit(flow);
+	let field_focus = console.field_focus;
+	let send = move || submit(flow, field_focus);
 	let input = TextInput()
+		.submit_label(SubmitLabel::Send)
+		.focus_on(field_focus)
 		.value(flow.email.get())
-		.placeholder("you@example.com")
 		.autocomplete("email")
-		.enabled(!disabled)
+		.keyboard(Keyboard::Email)
+		.capitalize(Capitalize::None)
+		.autocorrect(false)
+		.read_only(disabled)
 		.on_change(move |text: &str| flow.email.set(text.to_owned()))
 		.on(NativeEventSlot::Focus, move |_| {
 			typing.set(true);
@@ -666,6 +742,31 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool) -> Element 
 		Busy::Email => Some("Sending…"),
 		_ => None,
 	};
+	let field = field_focused(
+		"sign-in-email",
+		"Email",
+		input,
+		state.email_problem.as_deref(),
+	);
+
+	if main {
+		let mut action =
+			plain_button(Kind::Primary, "Email me a code", working, send).class("w-full");
+
+		if disabled && working.is_none() {
+			action = action.enabled(false);
+		}
+
+		return View().class("flex-col gap-4 w-full").child(field).child(
+			focus_ring(
+				console.focus,
+				"sign-in-send",
+				crate::components::raised_block(action),
+			)
+			.class("w-full"),
+		);
+	}
+
 	let mut action = plain_button(Kind::Secondary, "Email me a code", working, send);
 
 	if disabled && working.is_none() {
@@ -674,12 +775,7 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool) -> Element 
 
 	View()
 		.class("flex-row flex-wrap items-end gap-2 w-full")
-		.child(View().class("flex-1 min-w-[200px]").child(field(
-			"sign-in-email",
-			"Email",
-			input,
-			state.email_problem.as_deref(),
-		)))
+		.child(View().class("flex-1 min-w-[200px]").child(field))
 		// The ring hugs its button (`self-start` in its own column); this
 		// box puts the pair on the field's baseline in the row.
 		.child(
@@ -712,7 +808,7 @@ fn quiet_ways(
 
 	if methods.passkey {
 		ways.push(quiet(
-			"Passkey",
+			"Use a passkey",
 			(busy == Busy::Passkey).then_some("Waiting for your passkey…"),
 			Box::new(move || flow.passkey.mutate(PasskeyMode::Prompt)),
 		));
@@ -721,7 +817,7 @@ fn quiet_ways(
 	if methods.google {
 		let next = state.next.clone();
 		ways.push(quiet(
-			"Google",
+			"Use Google",
 			(busy == Busy::Google).then_some("Opening Google…"),
 			Box::new(move || {
 				flow.opening.set(Some("google".to_owned()));
@@ -737,21 +833,15 @@ fn quiet_ways(
 	if let Some(wallet) = &methods.wallet {
 		let wallet = wallet.clone();
 		ways.push(quiet(
-			"Solana wallet",
+			"Use a Solana wallet",
 			(busy == Busy::Wallet).then_some("Waiting for your wallet…"),
 			Box::new(move || flow.wallet.mutate(wallet.clone())),
 		));
 	}
 
-	let count = ways.len();
-	ways.into_iter()
-		.enumerate()
-		.flat_map(|(index, way)| {
-			let separator =
-				(index + 1 < count).then(|| Text("·").class(style::MUTED).aria_hidden(true));
-			std::iter::once(way).chain(separator)
-		})
-		.collect()
+	// Set apart by space, not dots, so a wrapped row never starts or ends
+	// on one.
+	ways
 }
 
 /// The second step, for an account with two-step verification.
@@ -763,9 +853,14 @@ fn second_step(console: &Console) -> Element {
 			.mutate(flow.factor_code.get_untracked().trim().to_owned());
 	};
 	let input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.value(flow.factor_code.get())
 		.autocomplete("one-time-code")
-		.focused(true)
+		// A recovery code has letters, so the full keyboard, in capitals.
+		.capitalize(Capitalize::Characters)
+		.autocorrect(false)
+		.class(style::MONO)
+		.focus_on(console.field_focus)
 		.on_change(move |text: &str| flow.factor_code.set(text.to_owned()))
 		.on_key(move |key| {
 			if key.is("Enter", false, false, false) {
@@ -806,41 +901,148 @@ fn second_step(console: &Console) -> Element {
 }
 
 /// Counts `seconds` down to zero, a second at a time, in the browser. Off
-/// the browser it only sets the start, which the tests read.
-fn countdown(remaining: RwSignal<u32>, seconds: u32) {
-	remaining.set(seconds);
+/// the browser it only sets the start, which the tests read. Whoever
+/// pressed "Send a new code" during the wait hears when it's over.
+fn countdown(flow: SignInFlow, seconds: u32) {
+	flow.wait_pressed.set(false);
+	flow.wait_note.set(None);
+	flow.resend_in.set(seconds);
+	tick(flow, seconds);
+}
 
-	#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-	{
-		use std::cell::Cell;
-		use std::rc::Rc;
+/// A second of the wait, then the next: each a timeout of its own, held by
+/// nothing that a redraw cleans up. One that finds the time changed under
+/// it stops: a newer wait counts from there.
+fn tick(flow: SignInFlow, left: u32) {
+	leptoskit::web::set_timeout(
+		move || {
+			if left == 0 || flow.resend_in.get_untracked() != left {
+				return;
+			}
+			let left = left - 1;
+			flow.resend_in.set(left);
+			if left > 0 {
+				tick(flow, left);
+			} else if flow.wait_pressed.get_untracked() {
+				let resent = flow.resent.get_untracked();
+				say_wait(flow, move |_| said_wait_words(resent, 0));
+			}
+		},
+		std::time::Duration::from_secs(1),
+	);
+}
 
-		let handle = Rc::new(Cell::new(None::<leptoskit::web::IntervalHandle>));
-		let held = Rc::clone(&handle);
-		let started = leptoskit::web::set_interval_with_handle(
-			move || {
-				let left = remaining.get_untracked().saturating_sub(1);
-				remaining.set(left);
+/// Says `words` once through the wait's status, which nobody sees, then
+/// clears it, so reading the page back finds the time under the buttons,
+/// not a stale one. Cleared for a moment first, so a second press with
+/// the same words is said again; the words are made then, from the seconds
+/// left at that moment, so they say what the line on screen says. Only the
+/// newest call speaks: two presses close together say one thing.
+fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
+	thread_local! {
+		static NEWEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+	}
+	let call = NEWEST.with(|newest| {
+		newest.set(newest.get().wrapping_add(1));
+		newest.get()
+	});
+	let note = flow.wait_note;
+	note.set(None);
+	leptoskit::web::set_timeout(
+		move || {
+			if NEWEST.with(std::cell::Cell::get) != call {
+				return;
+			}
+			let words = words(flow.resend_in.get_untracked());
+			note.set(Some(words.clone()));
+			leptoskit::web::set_timeout(
+				move || {
+					if note.with_untracked(|said| said.as_deref() == Some(words.as_str())) {
+						note.set(None);
+					}
+				},
+				std::time::Duration::from_secs(3),
+			);
+		},
+		std::time::Duration::from_millis(150),
+	);
+}
 
-				if left == 0
-					&& let Some(handle) = held.take()
-				{
-					handle.clear();
-				}
-			},
-			std::time::Duration::from_secs(1),
-		);
-
-		if let Ok(started) = started {
-			handle.set(Some(started));
-		}
+/// What the line under the buttons says during the wait, `left` seconds
+/// from its end, and what a press in it says: after a new code went, that
+/// the newest one is the one to enter, first, then the wait in the same
+/// words as before it went (and as the drop-ins say it). "Enter the newest
+/// code" is held together, so no word of it ends a line alone.
+#[must_use]
+pub fn wait_words(resent: bool, left: u32) -> String {
+	let wait = match left {
+		0 => "You can send a new one now.".to_owned(),
+		left => format!("You can send a new one in {}.", clock(left)),
+	};
+	if resent {
+		format!("{NEWEST_CODE} {wait}")
+	} else {
+		wait
 	}
 }
+
+/// [`wait_words`] as a press says them aloud, the time in words ("24
+/// seconds"), since a reader says "0:24" as a clock time. The line on
+/// screen keeps the figure.
+#[must_use]
+pub fn said_wait_words(resent: bool, left: u32) -> String {
+	let wait = match left {
+		0 => "You can send a new one now.".to_owned(),
+		left => format!(
+			"You can send a new one in {}.",
+			leptoskit::auth_ui::seconds_in_words(left)
+		),
+	};
+	if resent {
+		format!("{} {wait}", NEWEST_CODE.replace('\u{a0}', " "))
+	} else {
+		wait
+	}
+}
+
+/// What the code field is described by once a new code went, a hidden
+/// line that holds still while the one under the buttons counts down.
+const NEWEST_CODE: &str = "Enter\u{a0}the\u{a0}newest\u{a0}code.";
 
 /// `0:24`.
 #[must_use]
 pub fn clock(seconds: u32) -> String {
 	format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// The wait's line while it counts, [`wait_words`] on one line: the time
+/// a clock figure in mono for the eye ("0:28"), hidden from reading, and
+/// beside it the same time in words for a reader ("28 seconds"), so a
+/// touch reader finds the line where it's seen and hears it whole.
+fn wait_line(resent: bool, left: u32) -> Element {
+	let before = if resent {
+		format!("{NEWEST_CODE} You can send a new one in")
+	} else {
+		"You can send a new one in".to_owned()
+	};
+	// Its runs are inline in a browser, as a sentence's are; "in 0:28."
+	// is held together, so the figure never starts a line alone.
+	View()
+		.class("max-w-[560px] flex-row flex-wrap")
+		.test_id("prose")
+		.child(Text(before).class(style::MUTED))
+		.child(Text("\u{a0}").class(style::MUTED))
+		.child(
+			Text(clock(left))
+				.class(style::FIGURE_MUTED)
+				.aria_hidden(true),
+		)
+		.child(Text(".").class(style::MUTED).aria_hidden(true))
+		.child(
+			Text(format!("{}.", leptoskit::auth_ui::seconds_in_words(left)))
+				.class(style::SR_ONLY)
+				.test_id("said"),
+		)
 }
 
 /// Everything the code sheet shows.
@@ -852,8 +1054,14 @@ pub struct EmailSheet {
 	pub next: Option<String>,
 	/// Whether the account asked for a second step.
 	pub second_step: bool,
-	/// What went wrong last.
+	/// What went wrong last with the code.
 	pub problem: Option<String>,
+	/// Why another code didn't go out: the sheet's, not the code field's,
+	/// whose code isn't wrong for it.
+	pub send_problem: Option<String>,
+	/// Whether the problem is an empty press, which put focus on the
+	/// field: the field reads it then, rather than an alert saying it too.
+	pub problem_on_focus: bool,
 	/// What the sheet is waiting for.
 	pub waiting: EmailWait,
 	/// Whether another code went out, asked for from this sheet, after the
@@ -894,14 +1102,18 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 		return continuing(&back);
 	};
 
+	let empty_press = flow.code_problem.get();
 	let state = EmailSheet {
 		second_step: matches!(flow.verify.data(), Some(SignInStep::SecondFactor(_))),
-		problem: flow
-			.verify
-			.error()
-			.or_else(|| flow.finish.error())
-			.or_else(|| flow.send.error())
-			.map(|error| sign_in_problem(&error)),
+		problem_on_focus: empty_press.is_some(),
+		// A press with no code says so before anything is sent.
+		problem: empty_press.or_else(|| {
+			flow.verify
+				.error()
+				.or_else(|| flow.finish.error())
+				.map(|error| sign_in_problem(&error))
+		}),
+		send_problem: flow.send.error().map(|error| sign_in_problem(&error)),
 		waiting: if flow.verify.is_pending() {
 			EmailWait::Checking
 		} else if flow.send.is_pending() {
@@ -919,25 +1131,57 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 }
 
 /// The code sheet.
+#[expect(clippy::too_many_lines, reason = "one sheet, top to bottom")]
 pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet) -> Element {
 	let console = *console;
 	let flow = console.sign_in;
 	let to = state.to.clone();
 	let typing = console.typing;
+	let land = console.field_focus;
 	let verify = {
 		let to = to.clone();
 		move || {
-			flow.verify.mutate(EmailCode {
-				email: to.clone(),
-				code: flow.code.get_untracked().trim().to_owned(),
-			});
+			let code = flow.code.get_untracked().trim().to_owned();
+
+			// An empty press is answered on the field, where focus goes so
+			// it's read.
+			if code.is_empty() {
+				flow.code_problem
+					.set(Some("Enter the code from the email.".to_owned()));
+				crate::focus::again(land);
+				return;
+			}
+
+			flow.code_problem.set(None);
+			flow.verify.mutate_with(
+				EmailCode {
+					email: to.clone(),
+					code,
+				},
+				// The account has a second step: its field takes focus,
+				// once, as it appears. A refused code is an alert under
+				// the field, with focus left where it was.
+				MutateCallbacks::new().on_success(
+					move |step: SuccessArgs<SignInStep, EmailCode, ()>| {
+						if matches!(step.data, SignInStep::SecondFactor(_)) {
+							land.request();
+						}
+					},
+				),
+			);
 		}
 	};
-	let input = TextInput()
+	let mut input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.value(flow.code.get())
 		.autocomplete("one-time-code")
-		.focused(!state.second_step)
-		.on_change(move |text: &str| flow.code.set(text.to_owned()))
+		.class(style::MONO)
+		.capitalize(Capitalize::Characters)
+		.autocorrect(false)
+		.on_change(move |text: &str| {
+			flow.code_problem.set(None);
+			flow.code.set(text.to_owned());
+		})
 		.on(NativeEventSlot::Focus, move |_| {
 			typing.set(true);
 			EventOutcome::Unhandled
@@ -957,12 +1201,17 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				EventOutcome::Unhandled
 			}
 		});
+	// Arriving here, focus lands in the code field, once (`app::start_live`).
+	if !state.second_step {
+		input = input.focus_on(land);
+	}
 	let different = {
 		let navigation = navigation.clone();
 		let back = super::sign_in_href(state.next.as_deref().unwrap_or("/"));
 		move || {
 			flow.send.reset();
 			flow.verify.reset();
+			flow.code_problem.set(None);
 			flow.code.set(String::new());
 			flow.resent.set(false);
 
@@ -974,52 +1223,109 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	let resend = {
 		let to = to.clone();
 		move || {
-			let resend_in = flow.resend_in;
 			let sent_to = flow.sent_to;
 			let resent = flow.resent;
 			let sent = to.clone();
 			flow.send.mutate_with(
 				to.clone(),
 				MutateCallbacks::new().on_success(move |_| {
+					// Said once, as the lede now reads.
+					let said =
+						format!("A new code is on its way to {sent}. Enter the newest code.");
 					sent_to.set(Some(sent));
 					resent.set(true);
-					countdown(resend_in, RESEND_AFTER);
+					countdown(flow, RESEND_AFTER);
+					say_wait(flow, move |_| said);
 				}),
 			);
 		}
 	};
-	let resend_label = if state.resend_in > 0 {
-		format!("Send another code in {}", clock(state.resend_in))
-	} else {
-		"Send another code".to_owned()
-	};
-	let mut resend_button = plain_button(
+	// Waiting, it keeps focus and its name, so a screen reader isn't told
+	// a new name every second; a press says the time left instead of
+	// sending, and shows it under the buttons.
+	let resend_button = plain_button(
 		Kind::Quiet,
-		resend_label,
+		"Send a new code",
 		(state.waiting == EmailWait::Sending).then_some("Sending…"),
-		resend,
+		move || {
+			let left = flow.resend_in.get_untracked();
+			if left > 0 {
+				// A press during the wait says how long is left, once, and
+				// the end of the wait is said when it comes.
+				flow.wait_pressed.set(true);
+				let again = flow.resent.get_untracked();
+				say_wait(flow, move |left| said_wait_words(again, left));
+			} else {
+				flow.wait_note.set(None);
+				resend();
+			}
+		},
 	);
+	// Nothing beside the button changes with the wait, so the row never
+	// rewraps and the button keeps its place, and focus, when it ends. As
+	// in the drop-ins, it carries no description of the wait: a press says
+	// the time left.
 
-	if state.resend_in > 0 {
-		resend_button = resend_button.enabled(false);
-	}
+	// A new code went: the line under the buttons says to enter the newest
+	// one, through the wait and after it.
+	let newest = state.resent;
 
 	let mut lines = vec![
 		masthead(),
 		View()
 			.class("flex-col gap-2")
-			.child(Heading(1, "Check your email.").class(style::DISPLAY))
-			.child(Text(format!("We sent a code to {}.", state.to)).class(style::SECONDARY)),
+			.child(Heading(1, "Check your email").class(style::DISPLAY))
+			// The same sentence whichever code is newest, so nothing under
+			// it moves as a new one goes: that's said under the buttons. "It
+			// works" is held together, so "It" never ends a line alone.
+			.child(
+				crate::components::figured(
+					&format!(
+						"A code is on its way to {}. It\u{a0}works for 10 minutes.",
+						state.to
+					),
+					style::SECONDARY,
+					style::FIGURE_INLINE,
+				)
+				.id("sign-in-sent"),
+			),
 	];
 
-	if let Some(problem_text) = &state.problem {
-		lines.push(problem(problem_text.clone()));
-	}
-
 	if state.second_step {
+		if let Some(problem_text) = &state.problem {
+			lines.push(problem(problem_text.clone()));
+		}
 		lines.push(second_step(&console));
 	} else {
-		lines.push(field("sign-in-code", "Code from the email", input, None));
+		// A wrong code is the field's: it's marked, and says so under it.
+		// Where to look when it hasn't come is the field's hint, read
+		// with it.
+		// Focus lands in it on arrival, so it's described by where the code
+		// went too, as /device's field is by its lead.
+		let field = if state.problem_on_focus {
+			crate::components::field_focused_led
+		} else {
+			crate::components::field_led
+		};
+		// After a new code went, the field is described by that too, so
+		// coming back to it says which code to enter.
+		let lead = if newest {
+			"sign-in-sent sign-in-newest"
+		} else {
+			"sign-in-sent"
+		};
+		lines.push(field(
+			"sign-in-code",
+			"Code from the email",
+			input,
+			state.problem.as_deref(),
+			crate::components::prose(
+				"Eight letters and digits, such as `K7QM-R2XD`; the dash can be left out. Not \
+				 there after a minute? Look in spam, or send a new one below.",
+				style::MUTED,
+			),
+			lead,
+		));
 		lines.push(
 			focus_ring(
 				console.focus,
@@ -1034,19 +1340,76 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		);
 	}
 
-	if state.resent && state.resend_in > 0 {
-		lines.push(notice(format!("We sent another code to {}.", state.to)));
+	// Sending another code failed: said by the sheet, by the button that
+	// asked, so the code field isn't marked wrong for it.
+	if let Some(send_problem) = &state.send_problem {
+		lines.push(problem(send_problem.clone()));
 	}
 
 	lines.push(
 		View()
-			.class("flex-row flex-wrap items-center gap-2")
+			.class("flex-row flex-wrap items-center gap-x-6 gap-y-1")
 			.child(focus_ring(
 				console.focus,
 				"sign-in-different",
 				plain_button(Kind::Quiet, "Use a different email", None, different),
 			))
 			.child(focus_ring(console.focus, "sign-in-resend", resend_button)),
+	);
+	// The wait, under the buttons, once "Send a new code" was pressed
+	// during it: the time left, counting down, then that it's over, as
+	// the drop-ins show it; nothing sits below it to move. Beside it a
+	// status nobody sees says a press's words, the end of the wait and a
+	// new code going out, once each.
+	// After a new code went it says so, and through a press's countdown it
+	// still says which code to enter. "Enter the newest code" is held
+	// together, so no word of it ends a line alone.
+	let seen = if flow.wait_pressed.get() {
+		Some(wait_words(newest, state.resend_in))
+	} else {
+		newest.then(|| "A new code is on its way. Enter\u{a0}the\u{a0}newest\u{a0}code.".to_owned())
+	};
+	// A reader reads the figure as a clock time, so while it counts the
+	// line reads the time in words instead ("24 seconds").
+	let counting = flow.wait_pressed.get() && state.resend_in > 0;
+	let hidden = style::SR_ONLY;
+	lines.push(
+		View()
+			// Close under the buttons it answers: their tap height is taken
+			// back.
+			.class(if seen.is_some() {
+				"flex-col -mt-2.5"
+			} else {
+				hidden
+			})
+			.test_id("sign-in-wait")
+			.child(
+				Status(flow.wait_note.get().unwrap_or_default())
+					.aria_live(Live::Polite)
+					.class(hidden),
+			)
+			.child(match &seen {
+				Some(_) if counting => wait_line(newest, state.resend_in).id("sign-in-wait-left"),
+				// The wait's figures in mono, as every time is.
+				Some(words) => crate::components::figured(words, style::MUTED, style::FIGURE_MUTED)
+					.id("sign-in-wait-left"),
+				None => Text(String::new()).class(hidden),
+			})
+			// What the code field is described by after a new code went:
+			// these words alone, which hold still while the line above
+			// counts down, so coming back to the field never reads out a
+			// time that has moved on. Hidden from reading, as the line
+			// above says them already.
+			.child(
+				Text(if newest {
+					NEWEST_CODE.replace('\u{a0}', " ")
+				} else {
+					String::new()
+				})
+				.class(hidden)
+				.aria_hidden(true)
+				.id("sign-in-newest"),
+			),
 	);
 
 	sheet(lines).test_id("sign-in-email")
@@ -1102,12 +1465,12 @@ mod tests {
 		};
 		assert_eq!(
 			sign_in_problem(&error("invalid_code", "that code didn't work")),
-			"That code didn't match, or it has expired. Use the newest email from LeptosKit \
-			 Cloud, or send another code."
+			"That code didn't match, or it has expired. Check it and enter it again, or send a new \
+			 one."
 		);
 		assert_eq!(
 			sign_in_problem(&error("disabled", "this account is disabled")),
-			"This account is disabled."
+			"This account is turned off. Ask this cloud's operators to turn it back on."
 		);
 	}
 

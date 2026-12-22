@@ -2,62 +2,122 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
+button "Skip to the page"
 banner
   button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  button "notes: overview"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  navigation "Where you are"
+    button "ana: projects"
+    button "notes: overview" [current=page]
+  status "" live=polite atomic
+  button "Hobby plan" description="Billing shows this month's spend."
+  button "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
   button "Your account"
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
+navigation "Console: ana"
   button "Projects"
   list "Projects"
     listitem
       button "notes" [current=page]
     listitem
       button "Blog"
+  status "" live=polite atomic
   button "New project"
-  button "Billing"
-  button "Organisation settings"
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana"
 main
   heading(1) "notes"
-  text "ana/notes"
-  text "Region eu-central · since 2 Nov 2026"
+  list
+    listitem
+      text "Address: /ana/notes"
+    listitem
+      text "Region"
+      text "eu-central"
+    listitem
+      text "Created 2\u{a0}November\u{a0}2026"
   heading(2) "Environments"
-  list "Environments"
-    listitem
-      button "Environment production"
-    listitem
-      button "Environment staging"
-    listitem
-      button "Environment pr-81"
-    listitem
-      button "Environment pr-80"
   list "Environments, with their scale"
     listitem
       button "production"
-      button "Show workings for production: projects::project"
-      text "What people use."
-      text "app: s, 256 MiB · 1–3 copies · always on"
-      text "search: m, 512 MiB · up to 2 copies · sleeps when idle"
+      button "Workings: production" description="How this card is made, and the command that shows it"
+      text "Where people use your app."
+      list
+        listitem
+          text "app:"
+          text "s, 256 MiB"
+        listitem
+          text "1–3\u{a0}instances"
+        listitem
+          text "always\u{a0}on"
+      list
+        listitem
+          text "search:"
+          text "m, 512 MiB"
+        listitem
+          text "up to 2\u{a0}instances"
+        listitem
+          text "sleeps when\u{a0}idle"
     listitem
       button "staging"
-      button "Show workings for staging: projects::project"
-      text "For trying things before production."
-      text "app: s, 256 MiB · 1 copy · always on"
-      text "! Changed here since the last release's leptoskit.toml"
+      button "Workings: staging" description="How this card is made, and the command that shows it"
+      text "Where you try things before production."
+      list
+        listitem
+          text "s, 256 MiB"
+        listitem
+          text "1\u{a0}instance"
+        listitem
+          text "always\u{a0}on"
+      text "Scale changed: the next deployment keeps it; after that leptoskit.toml sets the scale again, so set it under [cloud.environments.staging] there to keep\u{a0}it."
     listitem
       button "pr-81"
-      button "Show workings for pr-81: projects::project"
-      text "A short-lived copy, such as one for a pull request."
-      text "app: xs, 128 MiB · up to 1 copy · sleeps when idle"
+      button "Workings: pr-81" description="How this card is made, and the command that shows it"
+      text "Where you try one change, such as a pull request, then delete it."
+      list
+        listitem
+          text "xs, 128 MiB"
+        listitem
+          text "up to 1\u{a0}instance"
+        listitem
+          text "sleeps when\u{a0}idle"
     listitem
       button "pr-80"
-      button "Show workings for pr-80: projects::project"
-      text "A short-lived copy, such as one for a pull request."
-      text "app: xs, 128 MiB · up to 1 copy · sleeps when idle"
+      button "Workings: pr-80" description="How this card is made, and the command that shows it"
+      text "Where you try one change, such as a pull request, then delete it."
+      list
+        listitem
+          text "xs, 128 MiB"
+        listitem
+          text "up to 1\u{a0}instance"
+        listitem
+          text "sleeps when\u{a0}idle"
+  region "From your terminal"
+    heading(2) "From your terminal"
+    text "Link and deploy run in the app's folder; the rest work from any\u{a0}folder."
+    list "Start here"
+      listitem
+        text "Ship to production: sign in and link the app's folder once, then deploy from\u{a0}it"
+        group "Terminal"
+          button "Copy lk cloud login, lk cloud link and lk cloud deploy"
+          text "lk cloud login --url https://cloud.example.test"
+          text "lk cloud link --org ana --project notes --url https://cloud.example.test"
+          text "lk cloud deploy"
+          status "" live=polite atomic
+    list "Commands"
+      listitem
+        text "Add another environment, its name in place of <name>; for a throwaway one, such as for a pull request, use --kind preview instead of\u{a0}--kind staging"
+        text "lk cloud env create <name> --kind staging --org ana --project notes --url https://cloud.example.test"
+        button "Copy lk cloud env create"
+        status "" live=polite atomic
+    list "Can't be undone"
+      listitem
+        text "Delete the project with its environments, their databases, files and addresses: type notes, its slug, in place of\u{a0}<project>"
+        text "lk cloud project delete notes --confirm <project> --org ana --url https://cloud.example.test"
+        button "Copy lk cloud project delete notes"
+        status "" live=polite atomic
+    button "Day-to-day commands" description="On leptoskit.dev"
 navigation "Sections"
-  button "Apps" [current=page]
-  button "You"
+  button "Projects" [current=location]
+  button "Billing"
+  button "Settings for ana"
+  button "Account"

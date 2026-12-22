@@ -38,6 +38,7 @@ use leptoskit_db::Id;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
 use leptoskit_native::Role;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Heading;
 use leptoskit_native::components::TextInput;
@@ -109,6 +110,7 @@ fn search_field(
 				.placeholder(placeholder)
 				.value(typed.get_untracked())
 				.on_change(move |text| typed.set(text.to_owned()))
+				.submit_label(SubmitLabel::Search)
 				.on_key(on_enter(search.clone()))
 				.class(appearance.class(Part::Input)),
 		)

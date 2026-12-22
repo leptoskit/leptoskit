@@ -11,11 +11,11 @@ use leptoskit_auth::client::cancel_merge;
 use leptoskit_auth::client::merge_accounts;
 use leptoskit_auth::client::merge_offer;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Pressable;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -30,10 +30,13 @@ use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 
 use crate::Element as Part;
 use crate::Messages;
 use crate::parts::field;
+use crate::parts::notice;
+use crate::parts::pick_one;
 use crate::parts::problem;
 use crate::parts::section;
 use crate::proof::Proof;
@@ -59,8 +62,16 @@ pub(crate) struct MergeState {
 	cancel: MutationHandle<(), (), ErrorResponse>,
 	mode: RwSignal<Option<MergeMode>>,
 	code: RwSignal<String>,
-	merged: RwSignal<bool>,
+	/// Whether the accounts merged (`true`) or the offer was turned down,
+	/// once one of them happened.
+	merged: RwSignal<Option<bool>>,
 	problem: RwSignal<Option<Problem>>,
+	/// The notice, which takes focus as the offer goes, so what happened
+	/// is read where the offer was.
+	done_focus: FocusRequest,
+	/// The checked way to merge, which takes focus as the arrow keys check
+	/// another.
+	mode_focus: FocusRequest,
 }
 
 impl MergeState {
@@ -76,21 +87,30 @@ impl MergeState {
 			cancel: use_mutation(cancel_merge()),
 			mode: RwSignal::new(None),
 			code: RwSignal::new(String::new()),
-			merged: RwSignal::new(false),
+			merged: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			done_focus: FocusRequest::new(),
+			mode_focus: FocusRequest::new(),
 		}
 	}
 
 	/// The offer, while there is one, or that the accounts merged.
-	pub(crate) fn view(&self) -> Option<Element> {
+	pub(crate) fn view(&self) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
 
 		let Some(offer) = self.offer.data().flatten() else {
-			return self
-				.merged
-				.get()
-				.then(|| Status(messages.merged()).class(appearance.class(Part::Notice)));
+			// Always there while there's no offer, so what happened is
+			// announced; it takes focus as the offer goes.
+			return notice(self.merged.get().map(|merged| {
+				if merged {
+					messages.merged()
+				} else {
+					messages.merge_declined()
+				}
+			}))
+			.tab_index(-1)
+			.focus_on(self.done_focus);
 		};
 
 		let this = *self;
@@ -111,31 +131,40 @@ impl MergeState {
 		let mut body = Vec::new();
 
 		if offer.modes.len() > 1 {
-			body.push(
-				View()
-					.class(appearance.class(Part::Form))
-					.children(offer.modes.iter().map(|&choice| {
-						let chosen = choice == mode;
-						let label = match choice {
-							MergeMode::BringData => messages.merge_bring_data(),
-							MergeMode::MoveLogin => messages.merge_move_login(),
-						};
-						let detail = detail(messages.as_ref(), &offer, choice);
-						let pick = self.mode;
+			let choices = offer.modes.clone();
+			let checked = choices
+				.iter()
+				.position(|&choice| choice == mode)
+				.unwrap_or(0);
+			let pick = self.mode;
+			body.push(pick_one(
+				messages.merge_choice(),
+				appearance.class(Part::Form),
+				choices.len(),
+				checked,
+				self.mode_focus,
+				move |index| pick.set(choices.get(index).copied()),
+				|index, chosen| {
+					let choice = offer.modes[index];
+					let label = match choice {
+						MergeMode::BringData => messages.merge_bring_data(),
+						MergeMode::MoveLogin => messages.merge_move_login(),
+					};
+					let detail = detail(messages.as_ref(), &offer, choice);
+					let pick = self.mode;
 
-						Pressable(label.clone())
-							.aria_pressed(chosen)
-							.aria_description(detail.clone())
-							.on_press(move || pick.set(Some(choice)))
-							.class(appearance.class(if chosen {
-								Part::ChoiceSelected
-							} else {
-								Part::Choice
-							}))
-							.child(Text(label).class(appearance.class(Part::RowTitle)))
-							.child(Text(detail).class(appearance.class(Part::RowDetail)))
-					})),
-			);
+					Pressable(label.clone())
+						.aria_description(detail.clone())
+						.on_press(move || pick.set(Some(choice)))
+						.class(appearance.class(if chosen {
+							Part::ChoiceSelected
+						} else {
+							Part::Choice
+						}))
+						.child(Text(label).class(appearance.class(Part::RowTitle)))
+						.child(Text(detail).class(appearance.class(Part::RowDetail)))
+				},
+			));
 		} else {
 			body.push(
 				Text(detail(messages.as_ref(), &offer, mode)).class(appearance.class(Part::Hint)),
@@ -174,30 +203,31 @@ impl MergeState {
 					} else {
 						messages.merge_accounts()
 					})
-					.enabled(!merging)
+					// Pressable while it runs, so focus stays on it; a
+					// second press does nothing.
 					.aria_busy(merging)
 					.on_press(move || this.merge(false))
 					.class(appearance.class(Part::DangerButton)),
 				)
 				.children(needs_passkey.then(|| {
 					Button(messages.merge_use_passkey())
-						.enabled(!merging)
+						.aria_busy(merging)
 						.on_press(move || this.merge(true))
 						.class(appearance.class(Part::SecondaryButton))
 				}))
 				.child(
 					Button(messages.cancel())
-						.enabled(!merging)
+						.aria_busy(merging)
 						.on_press(move || this.drop_offer())
 						.class(appearance.class(Part::LinkButton)),
 				),
 		);
 
-		Some(section(
+		section(
 			messages.merge_title(offer.provider == "solana"),
 			messages.merge_description(&messages.date(offer.created_at), &moves),
 			body,
-		))
+		)
 	}
 
 	/// The mode the person chose, or the offer's first, which brings the
@@ -213,7 +243,7 @@ impl MergeState {
 	/// Merges the other account in, with its code or passkey when it has
 	/// two-step verification.
 	fn merge(&self, passkey: bool) {
-		if self.merge.is_pending() {
+		if untrack(|| self.merge.is_pending() || self.cancel.is_pending()) {
 			return;
 		}
 		let Some(offer) = self.offer.data().flatten() else {
@@ -234,7 +264,8 @@ impl MergeState {
 			MutateCallbacks::new()
 				.on_success(move |_| {
 					this.code.set(String::new());
-					this.merged.set(true);
+					this.merged.set(Some(true));
+					this.done_focus.request();
 				})
 				.on_error(move |args: ErrorArgs<ErrorResponse, MergeInput, ()>| {
 					let missing = args.error.error == "step_up_required"
@@ -252,10 +283,21 @@ impl MergeState {
 		);
 	}
 
+	/// Turns the offer down; the notice says so, and takes focus.
 	fn drop_offer(&self) {
+		if untrack(|| self.merge.is_pending() || self.cancel.is_pending()) {
+			return;
+		}
+		let this = *self;
 		self.code.set(String::new());
 		self.problem.set(None);
-		self.cancel.mutate(());
+		self.cancel.mutate_with(
+			(),
+			MutateCallbacks::new().on_success(move |_| {
+				this.merged.set(Some(false));
+				this.done_focus.request();
+			}),
+		);
 	}
 }
 

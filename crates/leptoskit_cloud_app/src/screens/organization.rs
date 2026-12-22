@@ -200,7 +200,10 @@ fn left(client: &QueryClient, navigation: &Navigation) {
 /// The page.
 pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> Element {
 	let console = *console;
-	let title = |name: &str| Heading(1, format!("{name} settings")).class(style::PAGE_TITLE);
+	// One name for the page wherever it's named: the rail's Organisation
+	// group and the tab bar say Settings, and the tab's title and the
+	// heading "Organisation settings".
+	let title = |_: &str| Heading(1, "Organisation settings").class(style::PAGE_TITLE);
 	let body = match page {
 		SettingsPage::Loading => vec![
 			Heading(1, "Organisation settings").class(style::PAGE_TITLE),
@@ -215,14 +218,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 				}),
 			]
 		}
-		SettingsPage::NotFound { slug } => vec![
-			Heading(1, "Not here.").class(style::PAGE_TITLE),
-			Text(format!(
-				"There's no organisation at {slug}, or you can't see it."
-			))
-			.class(style::SECONDARY),
-			crate::components::link("Your organisations →", "/organizations"),
-		],
+		SettingsPage::NotFound { slug } => vec![super::no_organization(slug)],
 		SettingsPage::Opening {
 			organization,
 			problem: None,
@@ -262,6 +258,30 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 				profile = profile.undeletable(
 					"A personal organisation goes when the account it's named for is deleted.",
 				);
+
+				// Nor can its owner leave it: it's theirs while the
+				// account is.
+				if organization.role == leptoskit_cloud::access::Role::Owner {
+					profile = profile.unleavable(
+						"It's your own organisation, named for your username: it stays yours while \
+						 your account does.",
+					);
+				}
+			} else if let Some(projects) = console
+				.projects
+				.data()
+				.filter(|projects| !projects.is_empty())
+			{
+				// The server refuses to delete one with projects: say so
+				// before anyone types its name.
+				let names: Vec<String> = projects
+					.iter()
+					.map(|project| project.name.clone())
+					.collect();
+				profile = profile.undeletable(format!(
+					"Delete its projects first: {}. Each project's page shows the command.",
+					names.join(", ")
+				));
 			}
 
 			vec![
@@ -293,6 +313,12 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 /// viewer.
 pub struct Words;
 
+/// Whether the drop-in on screen is about an app's own users and
+/// organisations, which keep the drop-in's own words.
+fn on_an_app() -> bool {
+	use_context::<Console>().is_some_and(|console| console.on_an_app())
+}
+
 /// `text` with the console's spelling of "organisation".
 fn spelled(text: &str) -> String {
 	text.replace("organization", "organisation")
@@ -300,11 +326,137 @@ fn spelled(text: &str) -> String {
 }
 
 impl Messages for Words {
+	// Short enough to stay one line on its framed button at 320px, as every
+	// other framed button does.
+	fn sign_out_others(&self) -> String {
+		"Sign out other devices".to_owned()
+	}
+	// Dates as the console writes them, the day held to its month and the
+	// time to its zone, so neither is left alone at a line's end.
+	fn date(&self, at: leptoskit::db::Timestamp) -> String {
+		super::account::date(&at)
+	}
+	fn date_time(&self, at: leptoskit::db::Timestamp) -> String {
+		format!(
+			"{}, {}\u{a0}UTC",
+			super::account::date(&at),
+			at.format("%H:%M")
+		)
+	}
+	// The server's refusals are in US spelling, as auth writes them.
+	fn error(&self, error: &leptoskit::auth::ErrorResponse) -> String {
+		// A wait in minutes, as sign-in and the terminal page say it, not
+		// a count of seconds.
+		if error.error == "rate_limited" {
+			return format!(
+				"Too many tries from this network. {}",
+				super::sign_in::retry_sentence(error.retry_after)
+			);
+		}
+		// A wrong code may be entered again until its tries run out; the
+		// server doesn't say which it was, so the words cover both.
+		if error.error == "invalid_code" {
+			// Each code form offers "Send a new code" beside it.
+			return "That code didn't match, or it has expired. Check it and enter it again, or \
+			        send a new one."
+				.to_owned();
+		}
+		spelled(&English.error(error))
+	}
+	// One name for the page wherever it's named: the top bar, the tab's
+	// title, the heading.
+	fn account_title(&self) -> String {
+		"Your account".to_owned()
+	}
+	fn account_subtitle(&self) -> String {
+		"Who you are here, and how you sign in.".to_owned()
+	}
+	// The console never speaks as an unnamed "we": a code or a link is on
+	// its way, as the sign-in sheet says it.
+	fn code_sent(&self, email: &str) -> String {
+		format!("A code is on its way to {email}. Enter it to add the address.")
+	}
+	fn new_code_sent(&self, email: &str) -> String {
+		format!("A new code is on its way to {email}. Enter the newest code.")
+	}
+	fn email_hint(&self) -> String {
+		"A code goes to this address. If you're new, this creates your account.".to_owned()
+	}
+	fn check_email(&self, email: &str) -> String {
+		format!("A code is on its way to {email}. It works for 10 minutes.")
+	}
+	fn confirm_new_device(&self, email: &str) -> String {
+		format!(
+			"This device is new to your account, so a code is on its way to {email} to confirm \
+			 it's you."
+		)
+	}
+	fn reset_code_sent(&self, email: &str) -> String {
+		format!("A code is on its way to {email}. Enter it with a new password.")
+	}
+	fn domain_code_sent(&self, email: &str) -> String {
+		format!("A code is on its way to {email}. Enter it to verify the domain.")
+	}
+	fn setup_link_email_hint(&self) -> String {
+		"An email takes them the link, and only someone with this address can open it. Without \
+		 one, whoever opens the link first may use it."
+			.to_owned()
+	}
+	fn setup_link_once(&self, emailed: Option<&str>) -> String {
+		match emailed {
+			Some(address) => format!(
+				"This link is on its way to {address} by email. You'll only see it here this once."
+			),
+			None => English.setup_link_once(None),
+		}
+	}
+	// What a wallet is for comes first.
+	fn wallets_description(&self) -> String {
+		"Link a Solana wallet to show it's yours, and to sign in with it where the sign-in page \
+		 offers wallets. Linking signs a message for this site; nothing goes to the blockchain. A \
+		 linked wallet stays private until you make it public."
+			.to_owned()
+	}
+	// The console calls an organisation's short name its slug, as the New
+	// project and New organisation forms and the command line do. An app's
+	// own organisations keep the drop-in's words.
+	fn organization_slug_label(&self) -> String {
+		if on_an_app() {
+			return English.organization_slug_label();
+		}
+
+		"Slug".to_owned()
+	}
+	fn organization_slug_hint(&self) -> String {
+		if on_an_app() {
+			return English.organization_slug_hint();
+		}
+
+		"Its address in the console and on the command line: lower-case letters, digits and \
+		 hyphens. A new slug changes both, so old links and scripts stop working."
+			.to_owned()
+	}
+	// The console's slug rule, in the words New organisation says it
+	// with, so a slug the server would refuse is said under its field.
+	fn organization_slug_problem(&self, slug: &str) -> Option<String> {
+		if on_an_app() {
+			return English.organization_slug_problem(slug);
+		}
+
+		super::organizations::slug_for("", Some(slug)).1
+	}
+	fn organization_profile_description(&self) -> String {
+		if on_an_app() {
+			return English.organization_profile_description();
+		}
+
+		"Its name, slug and logo, which everyone in it sees.".to_owned()
+	}
 	fn organization_role(&self, role: &str) -> String {
 		// The cloud keeps its viewers as auth's `member`; an app's own
 		// organizations, on an environment's pages, keep their roles as
 		// the app names them.
-		let cloud = !use_context::<Console>().is_some_and(|console| console.on_an_app());
+		let cloud = !on_an_app();
 
 		match role {
 			"member" if cloud => "Viewer".to_owned(),
@@ -368,7 +520,11 @@ impl Messages for Words {
 		spelled(&English.manage_organization())
 	}
 	fn organization_title(&self) -> String {
-		spelled(&English.organization_title())
+		if on_an_app() {
+			return spelled(&English.organization_title());
+		}
+
+		"Organisation settings".to_owned()
 	}
 	fn no_organization(&self) -> String {
 		spelled(&English.no_organization())
@@ -396,6 +552,11 @@ impl Messages for Words {
 	}
 	fn members_description(&self) -> String {
 		spelled(&English.members_description())
+	}
+	// A policy, not an action: the drop-in's "Sign in again" reads as a
+	// button's.
+	fn policy_hours_label(&self) -> String {
+		"How often members sign in again".to_owned()
 	}
 	fn domain_owned_elsewhere(&self) -> String {
 		spelled(&English.domain_owned_elsewhere())

@@ -1,6 +1,7 @@
 //! The question a row asks before doing something that can't be undone,
 //! such as removing a passkey or revoking an invite.
 
+use leptoskit::native::Role;
 use leptoskit::prelude::*;
 
 use super::Kind;
@@ -47,10 +48,14 @@ impl RowQuestion<'_> {
 		confirm: impl Fn() + Send + Sync + 'static,
 		cancel: impl Fn() + Send + Sync + 'static,
 	) -> Element {
+		// The question names the group its buttons are in, so landing on
+		// Cancel says what's being asked, and what would happen.
+		let named = self.asked.clone();
+		let described = self.consequence.to_owned();
 		let asked = View()
 			.class("flex-col w-full")
-			.child(Text(self.asked).class(style::BODY))
-			.child(Text(self.consequence).class(style::MUTED));
+			.child(Text(self.asked).class(style::BODY).aria_hidden(true))
+			.child(Text(self.consequence).class(style::MUTED).aria_hidden(true));
 		let buttons = [
 			focus_ring(
 				ring,
@@ -70,5 +75,8 @@ impl RowQuestion<'_> {
 		];
 
 		field_with_buttons(asked, buttons)
+			.role(Role::Group)
+			.accessibility_label(named)
+			.aria_description(described)
 	}
 }

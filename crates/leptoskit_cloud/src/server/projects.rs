@@ -75,6 +75,8 @@ fn environment_summary(environment: &Environment) -> EnvironmentSummary {
 		scale: environment.scale.0.clone(),
 		revision: environment.revision,
 		scale_differs: environment.scale_differs,
+		restarts: false,
+		still_over: Vec::new(),
 		created_at: environment.created_at,
 		updated_at: environment.updated_at,
 	}
@@ -128,7 +130,7 @@ fn check_slug(slug: &str, reserved: &[&str], what: &str) -> rpc::Result<()> {
 
 	if reserved.contains(&slug) {
 		return Err(rpc::Error::invalid(format!(
-			"invalid_slug: `{slug}` is reserved for the console's own pages, so it can't name \
+			"invalid_slug: `{slug}` is one of the console's own addresses, so it can't name \
 			 {what}"
 		)));
 	}
@@ -165,8 +167,14 @@ pub(crate) async fn create_project(
 		.checked()
 		.map_err(|error| rpc::Error::invalid(format!("invalid_detected: {error}")))?;
 	let organization_id = access.organization.id;
-	super::billing::refuse_another_project(cx.tx(), services.shipping(), &access.organization)
-		.await?;
+	super::billing::refuse_another_project(
+		cx.tx(),
+		services.shipping(),
+		&access.organization,
+		access.role,
+		access.caller.account(),
+	)
+	.await?;
 
 	let project = NewProject {
 		organization_id,
@@ -207,11 +215,13 @@ pub(crate) async fn create_project(
 }
 
 /// `Invalid` unless `confirm` is `expected`, typed back.
-fn confirmed(confirm: &str, expected: &str, what: &str) -> rpc::Result<()> {
+/// `Invalid` (`confirmation_mismatch`) unless `confirm` is `expected`, the
+/// `what` (`slug` or `name`) of the `thing` being deleted. The command line
+/// adds the flag that takes it.
+fn confirmed(confirm: &str, expected: &str, thing: &str, what: &str) -> rpc::Result<()> {
 	if confirm != expected {
 		return Err(rpc::Error::invalid(format!(
-			"confirmation_mismatch: type the {what}'s name, `{expected}`, as `confirm` to delete \
-			 it"
+			"confirmation_mismatch: to delete the {thing}, confirm with its {what}, `{expected}`"
 		)));
 	}
 
@@ -232,7 +242,7 @@ pub(crate) async fn delete_project(
 		Permission::DeleteProject,
 	)
 	.await?;
-	confirmed(confirm, &row.slug, "project")?;
+	confirmed(confirm, &row.slug, "project", "slug")?;
 	let organization_id = access.organization.id;
 	let project_id = row.id;
 	let removals = before_removal(cx, &access.organization, &row).await?;
@@ -386,8 +396,15 @@ pub(crate) async fn update_environment(
 	scale
 		.check()
 		.map_err(|error| rpc::Error::invalid(format!("invalid_scale: {error}")))?;
-	super::billing::refuse_scale_above_plan(services.shipping(), &access.organization, &scale)?;
+	super::billing::refuse_changed_scale_above_plan(
+		services.shipping(),
+		&access.organization,
+		Some(&row.scale.0),
+		&scale,
+		super::billing::ScaleFrom::Saved(environment_name),
+	)?;
 
+	let mut restarts = false;
 	if row.scale.0 != scale {
 		row.scale = Json(scale);
 		// The console's scale now differs from the last deployment's
@@ -400,12 +417,11 @@ pub(crate) async fn update_environment(
 				error.into()
 			}
 		})?;
-		if access.require(Permission::Deploy).is_ok() {
-			Box::pin(super::deployments::apply_live_scale(
+		restarts = access.require(Permission::Deploy).is_ok()
+			&& Box::pin(super::deployments::apply_live_scale(
 				cx, services, &access, &project, &row,
 			))
 			.await?;
-		}
 		audit::record(
 			cx.tx(),
 			&Actor::from(&access.caller),
@@ -418,7 +434,26 @@ pub(crate) async fn update_environment(
 		.await?;
 	}
 
-	Ok(environment_summary(&row))
+	// Stopped over the limits after the change, the processes still over
+	// them, so the reply names what to change next.
+	let environment_id = row.id;
+	let still_over = if crate::tables::Placement::query()
+		.filter(|placement| placement.environment_id.eq(environment_id))
+		.first(cx.tx())
+		.await?
+		.is_some_and(|placement| {
+			placement.suspended_reason.as_deref() == Some("plan_limit_exceeded")
+		}) {
+		super::billing::over_limits(services.shipping(), &access.organization, &row.scale.0)
+	} else {
+		Vec::new()
+	};
+
+	Ok(EnvironmentSummary {
+		restarts,
+		still_over,
+		..environment_summary(&row)
+	})
 }
 
 pub(crate) async fn delete_environment(
@@ -444,7 +479,7 @@ pub(crate) async fn delete_environment(
 		));
 	}
 
-	confirmed(confirm, &row.name, "environment")?;
+	confirmed(confirm, &row.name, "environment", "name")?;
 	let removal =
 		super::deployments::before_removal(cx.tx(), &access.organization, &project, &row).await?;
 	let target = format!("{} {}", row.id, row.name);

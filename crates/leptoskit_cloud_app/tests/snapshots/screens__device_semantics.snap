@@ -3,8 +3,9 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
 main
-  text "LeptosKit Cloud"
-  text "CONNECT A TERMINAL"
+  button "LeptosKit Cloud: your projects"
+  button "Switch to dark appearance"
+  text "Sign in a terminal"
   note
     text "Your account is ready."
   heading(1) "Does your terminal show this code?"

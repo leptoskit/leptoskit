@@ -18,6 +18,7 @@ mod transport;
 mod users;
 
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::io::IsTerminal as _;
 use std::path::Path;
 use std::path::PathBuf;
@@ -198,6 +199,12 @@ pub enum CloudCommand {
 		/// The deployment's number, from `lk cloud deployments`.
 		to: u64,
 	},
+	/// Stops a deployment that is queued or building, before it changes
+	/// what the environment runs.
+	Cancel {
+		/// The deployment's number, from `lk cloud deployments`.
+		number: u64,
+	},
 	/// Manages an environment's database and its backups.
 	Db {
 		#[command(subcommand)]
@@ -303,8 +310,10 @@ pub enum OrgCommand {
 		#[arg(long)]
 		name: Option<String>,
 	},
-	/// Lists the members of an organization.
-	Members { organization: String },
+	/// Lists the members of an organization, with their roles: the one
+	/// named, or else the selected one (`--org`, or `[cloud].organization`
+	/// in `leptoskit.toml`).
+	Members { organization: Option<String> },
 	/// Emails an invitation to join.
 	Invite {
 		organization: String,
@@ -312,8 +321,10 @@ pub enum OrgCommand {
 		#[arg(long, value_parser = role)]
 		role: Role,
 	},
-	/// Lists pending invitations.
-	Invitations { organization: String },
+	/// Lists the pending invitations of an organization: the one named, or
+	/// else the selected one (`--org`, or `[cloud].organization` in
+	/// `leptoskit.toml`).
+	Invitations { organization: Option<String> },
 	/// Revokes an invitation; requires its ID again as confirmation.
 	RevokeInvitation {
 		organization: String,
@@ -369,9 +380,14 @@ pub enum EnvCommand {
 		#[arg(long, default_value = "staging", value_parser = kind)]
 		kind: projects::EnvironmentKind,
 	},
-	/// Reads the current revision and changes the app's scale.
+	/// Reads the current revision and changes a process's scale: the app's,
+	/// or with `--process`, a service's.
 	Update {
 		name: String,
+		/// The process to change: `app` (the default) or a service's name,
+		/// as `lk cloud status` lists them.
+		#[arg(long)]
+		process: Option<String>,
 		#[arg(long, value_parser = size)]
 		size: Option<leptoskit_cloud::size::Size>,
 		#[arg(long)]
@@ -381,7 +397,8 @@ pub enum EnvCommand {
 		#[arg(long, value_parser = sleep)]
 		sleep: Option<leptoskit_cloud::size::Sleep>,
 	},
-	/// Wakes an idle-hibernated environment by queueing a resume release.
+	/// Restarts an environment the cloud stopped: one hibernating, or one
+	/// stopped over the plan's limits once every process fits.
 	Wake {
 		/// Environment name; defaults to `--environment` or `production`.
 		name: Option<String>,
@@ -556,10 +573,15 @@ fn check_token_origin(token: bool, explicit: Option<&str>, url: &str) -> Result<
 fn value(value: impl Serialize) -> Result<Value> {
 	Ok(serde_json::to_value(value)?)
 }
-fn confirm(actual: &impl ToString, confirmation: &str) -> Result<()> {
+/// Refuses unless `confirmation` is `actual` again, in the cloud's words
+/// for a confirmation that doesn't match ("To delete the project, confirm
+/// with its slug, `notes`"), checked here so nothing is sent first.
+fn confirm(actual: &impl ToString, confirmation: &str, doing: &str, what: &str) -> Result<()> {
+	let actual = actual.to_string();
 	ensure!(
-		actual.to_string() == confirmation,
-		"Pass the exact slug or ID with --confirm."
+		actual == confirmation,
+		"To {doing}, confirm with {what}, `{}`. `--confirm` takes it.",
+		printable(&actual)
 	);
 	Ok(())
 }
@@ -603,6 +625,54 @@ pub(crate) fn execute_json(args: &CloudArgs) -> Result<Value> {
 	execute(args, &context)
 }
 
+/// `error` with every `lk cloud` command it quotes reaching what the
+/// person typed: their `--org`, `--project`, `--environment` and `--url`
+/// carried by a command that doesn't name its own, in a refusal of the
+/// cloud's and in the command line's own failures alike, each line of
+/// the failure's chain.
+fn named_again(error: anyhow::Error, args: &CloudArgs) -> anyhow::Error {
+	let scope = scope_flags(args);
+	let environment = environment_flag(args);
+	let url = url_flag(args);
+	let error = match error.downcast::<transport::Rejected>() {
+		Ok(rejected) => {
+			return anyhow::Error::new(
+				rejected
+					.scoped(&scope)
+					.in_environment(&environment)
+					.at_url(&url)
+					.by_operator(matches!(args.command, CloudCommand::Operator { .. })),
+			);
+		}
+		Err(error) => error,
+	};
+	if error.downcast_ref::<crate::ui::Declined>().is_some() {
+		return error;
+	}
+	let said: Vec<String> = error
+		.chain()
+		.map(|cause| {
+			transport::url_commands(
+				&transport::scope_environment_commands(&cause.to_string(), &scope, &environment),
+				&url,
+			)
+		})
+		.collect();
+	if said
+		.iter()
+		.zip(error.chain())
+		.all(|(said, cause)| *said == cause.to_string())
+	{
+		return error;
+	}
+	let mut said = said.into_iter().rev();
+	let mut named = anyhow::anyhow!(said.next().unwrap_or_default());
+	for line in said {
+		named = named.context(line);
+	}
+	named
+}
+
 /// Executes one cloud command.
 ///
 /// # Errors
@@ -612,10 +682,8 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 	if let CloudCommand::External(argv) = &args.command {
 		return external::run_external(args, argv);
 	}
-
-	let context = Context::load(args)?;
-	let result = execute(args, &context)?;
-
+	let context = Context::load(args).map_err(|error| named_again(error, args))?;
+	let result = execute(args, &context).map_err(|error| named_again(error, args))?;
 	if args.json {
 		anstream::println!("{}", serde_json::to_string_pretty(&result)?);
 
@@ -633,17 +701,39 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 
 		return Ok(());
 	}
-
-	anstream::println!("{}", format_human(&args.command, &result));
+	// What ships, wakes or rolls back is offered only to someone who may
+	// do it, and a rollback only while the cloud would take it.
+	let offers = match &args.command {
+		CloudCommand::Status | CloudCommand::Deployments { .. } => deploy::offers(args, &context),
+		_ => deploy::Offers::EVERY,
+	};
+	anstream::println!("{}", format_human_with(args, &result, offers));
 	Ok(())
 }
 
-fn format_human(command: &CloudCommand, result: &Value) -> String {
-	match command {
+#[cfg(test)]
+fn format_human(args: &CloudArgs, result: &Value) -> String {
+	format_human_with(args, result, deploy::Offers::EVERY)
+}
+
+/// `result` in words; `offers` says what `lk cloud status` and
+/// `deployments` offer the caller ([`deploy::offers`]).
+fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -> String {
+	match &args.command {
 		CloudCommand::Env {
 			command: EnvCommand::Wake { .. },
 		} => ship::wake_text(result),
+		CloudCommand::Env {
+			command: EnvCommand::Update { name, process, .. },
+		} => scale_text(name, process.as_deref(), &scope_flags(args), result),
 		CloudCommand::Notifications => ship::notifications_text(result),
+		CloudCommand::Status => {
+			deploy::status_text(result, &scope_flags(args), &environment_flag(args), offers)
+		}
+		CloudCommand::Deployments { .. } => {
+			ship::deployments_text(result, &scope_flags(args), &environment_flag(args), offers)
+		}
+		CloudCommand::Logs { since_minutes, .. } => deploy::logs_text(result, *since_minutes),
 		CloudCommand::Billing {
 			command: billing::BillingCommand::Status,
 		} => billing::status_text(result),
@@ -652,11 +742,184 @@ fn format_human(command: &CloudCommand, result: &Value) -> String {
 		CloudCommand::Org {
 			command: OrgCommand::Rename { organization, .. },
 		} => rename_text(organization, result),
+		CloudCommand::Cancel { .. } => ship::cancel_text(result),
 		CloudCommand::Waitlist {
 			command: WaitlistCommand::Join,
 		} => waitlist_text(result),
 		_ => human(result),
 	}
+}
+
+/// `a`, `a and b`, `a, b and c`.
+pub(super) fn and_list(items: &[String]) -> String {
+	match items {
+		[] => String::new(),
+		[one] => one.clone(),
+		[head @ .., last] => format!("{} and {last}", head.join(", ")),
+	}
+}
+
+/// ` --environment <name>` when it was given, or named as an `env`
+/// command's argument (`lk cloud env wake staging`), for the commands
+/// printed about an environment ([`transport::scope_environment_commands`]).
+fn environment_flag(args: &CloudArgs) -> String {
+	let named = match &args.command {
+		CloudCommand::Env {
+			command:
+				EnvCommand::Create { name, .. }
+				| EnvCommand::Update { name, .. }
+				| EnvCommand::Delete { name, .. }
+				| EnvCommand::Wake { name: Some(name) },
+		} => Some(name),
+		_ => None,
+	};
+	args.environment
+		.as_ref()
+		.or(named)
+		.map(|environment| format!(" --environment {}", printable(environment)))
+		.unwrap_or_default()
+}
+
+/// The `--org`, `--project` and `--url` flags the person typed, each with
+/// a space before it, so a command the text suggests reaches the same
+/// environment.
+fn scope_flags(args: &CloudArgs) -> String {
+	let mut flags = String::new();
+	if let Some(organization) = &args.org {
+		let _ = write!(flags, " --org {}", printable(organization));
+	}
+	if let Some(project) = &args.project {
+		let _ = write!(flags, " --project {}", printable(project));
+	}
+	flags.push_str(&url_flag(args));
+	flags
+}
+
+/// The `--url` the person typed, with a space before it, so a command the
+/// text suggests reaches the same cloud from any folder, as the console's
+/// commands do on a cloud that isn't the hosted one.
+fn url_flag(args: &CloudArgs) -> String {
+	args.url
+		.as_deref()
+		.map(|url| format!(" --url {}", printable(url)))
+		.unwrap_or_default()
+}
+
+/// What `lk cloud env update` did, in words: the process's new scale, then
+/// what the cloud did with it. It restarts at it now (waking it from
+/// hibernation) only when the cloud says it queued that release
+/// (`restarts`); otherwise it waits for the first or next deployment,
+/// changed nothing, or stays stopped because another of its processes is
+/// still over the plan. `scope` is [`scope_flags`].
+fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) -> String {
+	let name = printable(name);
+	let which = process.unwrap_or("app");
+	let scale = if which == "app" {
+		&result["scale"]["app"]
+	} else {
+		&result["scale"]["services"][which]
+	};
+	let size = scale["size"].as_str().unwrap_or("?");
+	let min = scale["min"].as_u64().unwrap_or(0);
+	let max = scale["max"].as_u64().unwrap_or(1);
+	let instances = match (min, max) {
+		(_, 1) if min <= 1 => "one instance".to_owned(),
+		(min, max) if min == max => format!("{max} instances"),
+		(min, max) => format!("{min} to {max} instances"),
+	};
+	let sleeps = if scale["sleep"].as_str() == Some("when-idle") && min == 0 {
+		", sleeping when idle"
+	} else {
+		""
+	};
+	let saved = format!(
+		"Saved {name}'s scale: `{}` at `{size}`, {instances}{sleeps}.",
+		printable(which)
+	);
+	// The cloud refuses a scale edit while an environment is stopped at its
+	// cap, so a saved edit is never stopped for that.
+	let changed = result["changed"].as_bool() != Some(false);
+	let restarts = result["restarts"].as_bool() == Some(true);
+	let shipped = result["shipped"].as_bool();
+	// Still stopped over the plan's limits: the processes the cloud says
+	// are still over them, each with a scale the plan allows.
+	let still_over: Vec<projects::ProcessOver> =
+		serde_json::from_value(result["still_over"].clone()).unwrap_or_default();
+	let then = match result["suspended"].as_str() {
+		Some("plan_limit_exceeded") if still_over.is_empty() => format!(
+			"Every process fits the organization's plan now, and {name} is still stopped: `lk cloud \
+			 env wake {name}{scope}` starts it."
+		),
+		Some("plan_limit_exceeded") => {
+			let names = still_over
+				.iter()
+				.map(|over| format!("`{}`", printable(&over.process)))
+				.collect::<Vec<_>>();
+			let commands = still_over
+				.iter()
+				.map(|over| {
+					let which = if over.process == "app" {
+						String::new()
+					} else {
+						format!(" --process {}", printable(&over.process))
+					};
+					format!(
+						"`lk cloud env update {name}{which} {}{scope}`",
+						over.fits.flags()
+					)
+				})
+				.collect::<Vec<_>>();
+			let (is, it) = if names.len() == 1 {
+				("is", "it")
+			} else {
+				("are", "them")
+			};
+			format!(
+				"{name} stays stopped: {} {is} still over the organization's plan limits. Change \
+				 {it} too: {}.",
+				and_list(&names),
+				commands.join("; ")
+			)
+		}
+		// The release the edit queued ends the hibernation.
+		Some("idle_hibernation") if restarts => {
+			format!("{name} was hibernating: it restarts at that scale now, which wakes it.")
+		}
+		Some("idle_hibernation") if !changed => format!(
+			"{name} is hibernating, and that's the scale it already had: `lk cloud env wake \
+			 {name}{scope}` starts it."
+		),
+		_ if restarts => format!("{name} restarts at that scale now."),
+		_ if shipped == Some(false) => format!("It takes effect when {name} first ships."),
+		_ if shipped == Some(true) && !changed => {
+			format!("That's the scale {name} already runs at, so nothing restarts.")
+		}
+		// Saved, and not applied now: the caller may not deploy, or an
+		// operation holds the environment.
+		_ if shipped == Some(true) => {
+			format!("{name} keeps its current scale until its next deployment.")
+		}
+		_ => String::new(),
+	};
+	// A saved scale lasts one deployment, as the console's Scale card says.
+	let lasts = if changed {
+		let table = if which == "app" {
+			format!("[cloud.environments.{name}]")
+		} else {
+			format!("[cloud.environments.{name}.services.{}]", printable(which))
+		};
+		format!(
+			"The next deployment keeps this scale; after that `leptoskit.toml` sets the scale \
+			 again, so set it under `{table}` there to keep it."
+		)
+	} else {
+		String::new()
+	};
+	[saved, then, lasts]
+		.into_iter()
+		.filter(|line| !line.is_empty())
+		.collect::<Vec<_>>()
+		.join("\n")
 }
 
 fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
@@ -726,9 +989,9 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			args,
 			context,
 			*follow,
-			process.clone(),
+			process.as_deref(),
 			*since_minutes,
-			contains.clone(),
+			contains.as_deref(),
 			*limit,
 		),
 		CloudCommand::Estimate => deploy::estimate(args, context),
@@ -745,6 +1008,17 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Waitlist {
 			command: WaitlistCommand::Join,
 		} => value(client.join_waitlist(account::JoinWaitlist {})?),
+		// With no organization named, the selected one's members.
+		CloudCommand::Org {
+			command: OrgCommand::Members { organization: None },
+		} => value(client.members(account::Members {
+			organization: context.organization(args)?,
+		})?),
+		CloudCommand::Org {
+			command: OrgCommand::Invitations { organization: None },
+		} => value(client.invitations(account::Invitations {
+			organization: context.organization(args)?,
+		})?),
 		CloudCommand::Org { command } => organization(command, client),
 		CloudCommand::Project { command } => project(command, args, context),
 		CloudCommand::Env { command } => environment(command, args, context),
@@ -757,6 +1031,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Domain { command } => ship::domain(command, args, context),
 		CloudCommand::Deployments { limit } => ship::deployments(args, context, *limit),
 		CloudCommand::Rollback { to } => ship::rollback(args, context, *to),
+		CloudCommand::Cancel { number } => ship::cancel(args, context, *number),
 		CloudCommand::Db { command } => ship::db(command, args, context),
 		CloudCommand::Notifications => ship::notifications(args, context),
 		CloudCommand::Publish {
@@ -815,6 +1090,15 @@ fn invite(command: &InviteCommand, client: &Client) -> Result<Value> {
 	}
 }
 
+/// A plan by name, as the console and the server's sentences write it:
+/// `pro` is "Pro".
+pub(super) fn plan_word(slug: &str) -> String {
+	let mut letters = slug.chars();
+	letters.next().map_or_else(String::new, |first| {
+		first.to_uppercase().chain(letters).collect()
+	})
+}
+
 /// What `lk cloud waitlist join` says: in already, or waiting since when.
 fn waitlist_text(result: &Value) -> String {
 	if result["admitted"].as_bool().unwrap_or(false) {
@@ -823,9 +1107,9 @@ fn waitlist_text(result: &Value) -> String {
 
 	let since = result["joined_at"].as_str().unwrap_or("?");
 	format!(
-		"You're on the waitlist, since {}. You'll get a mail at your verified address when an \
-		 operator lets you in.",
-		printable(since)
+		"You're on the waitlist: you joined on {}. An email goes to your verified address when \
+		 you're let in.",
+		deploy::when(since)
 	)
 }
 
@@ -848,9 +1132,13 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			slug: slug.clone(),
 			name: name.clone(),
 		})?),
-		OrgCommand::Members { organization } => value(client.members(account::Members {
-			organization: organization.clone(),
-		})?),
+		OrgCommand::Members { organization } => value(
+			client.members(account::Members {
+				organization: organization
+					.clone()
+					.context("Name the organization: `lk cloud org members <org>`.")?,
+			})?,
+		),
 		OrgCommand::Invite {
 			organization,
 			email,
@@ -860,17 +1148,19 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			email: email.clone(),
 			role: *role,
 		})?),
-		OrgCommand::Invitations { organization } => {
-			value(client.invitations(account::Invitations {
-				organization: organization.clone(),
-			})?)
-		}
+		OrgCommand::Invitations { organization } => value(
+			client.invitations(account::Invitations {
+				organization: organization
+					.clone()
+					.context("Name the organization: `lk cloud org invitations <org>`.")?,
+			})?,
+		),
 		OrgCommand::RevokeInvitation {
 			organization,
 			invitation,
 			confirm: confirmation,
 		} => {
-			confirm(invitation, confirmation)?;
+			confirm(invitation, confirmation, "revoke the invitation", "its ID")?;
 			client.revoke_invitation(account::RevokeInvitation {
 				organization: organization.clone(),
 				invitation: *invitation,
@@ -894,7 +1184,7 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			account,
 			confirm: confirmation,
 		} => {
-			confirm(account, confirmation)?;
+			confirm(account, confirmation, "remove the member", "their ID")?;
 			client.remove_member(account::RemoveMember {
 				organization: organization.clone(),
 				account: *account,
@@ -927,7 +1217,7 @@ fn project(command: &ProjectCommand, args: &CloudArgs, context: &Context) -> Res
 			slug,
 			confirm: confirmation,
 		} => {
-			confirm(slug, confirmation)?;
+			confirm(slug, confirmation, "delete the project", "its slug")?;
 			client.delete_project(projects::DeleteProject {
 				organization,
 				project: slug.clone(),
@@ -958,6 +1248,7 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 		}
 		EnvCommand::Update {
 			name,
+			process,
 			size,
 			min,
 			max,
@@ -970,29 +1261,75 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				})?
 				.into_iter()
 				.find(|env| &env.name == name)
-				.context("Environment not found. Check `lk cloud env list`.")?;
+				.with_context(|| {
+					// The cloud's own words for an environment it can't find.
+					format!(
+						"`{}` has no environment `{}`. `lk cloud env list{}` lists its environments.",
+						printable(&project),
+						printable(name),
+						scope_flags(args)
+					)
+				})?;
+			let before = serde_json::to_value(&current.scale).ok();
 			let mut scale = current.scale;
+			let target = match process.as_deref() {
+				None | Some("app") => &mut scale.app,
+				Some(service) => scale.services.get_mut(service).with_context(|| {
+					format!(
+						"`{}` has no process `{}`: its processes are `app` and its services, which \
+						 `lk cloud status{}{}` lists.",
+						printable(name),
+						printable(service),
+						scope_flags(args),
+						environment_flag(args)
+					)
+				})?,
+			};
 			if let Some(size) = size {
-				scale.app.size = *size;
+				target.size = *size;
 			}
 			if let Some(min) = min {
-				scale.app.min = *min;
+				target.min = *min;
 			}
 			if let Some(max) = max {
-				scale.app.max = *max;
+				target.max = *max;
 			}
 			if let Some(sleep) = sleep {
-				scale.app.sleep = *sleep;
+				target.sleep = *sleep;
 			}
 
 			scale.check().map_err(anyhow::Error::msg)?;
-			value(client.update_environment(projects::UpdateEnvironment {
-				organization,
-				project,
+			// Whether the edit changes anything: the same scale again starts
+			// nothing, so a hibernating environment stays so.
+			let changed = before != serde_json::to_value(&scale).ok();
+			let mut updated = value(client.update_environment(projects::UpdateEnvironment {
+				organization: organization.clone(),
+				project: project.clone(),
 				environment: name.clone(),
 				revision: current.revision,
 				scale,
-			})?)
+			})?)?;
+			// What the change did: whether it runs at it now, or the cloud
+			// still has it stopped (another process over its plan's limits),
+			// so the text can say so. Best effort: the change is made either
+			// way.
+			if let Value::Object(fields) = &mut updated {
+				fields.insert("changed".to_owned(), Value::Bool(changed));
+			}
+			if let (Ok(status), Value::Object(fields)) = (
+				client.environment_status(projects::EnvironmentStatus {
+					organization,
+					project,
+					environment: name.clone(),
+				}),
+				&mut updated,
+			) {
+				fields.insert("shipped".to_owned(), Value::Bool(status.cluster.is_some()));
+				if let Some(reason) = status.suspended {
+					fields.insert("suspended".to_owned(), Value::from(reason.as_str()));
+				}
+			}
+			Ok(updated)
 		}
 		EnvCommand::Wake { name } => {
 			let environment = name.clone().unwrap_or_else(|| ship::environment(args));
@@ -1015,7 +1352,7 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 			name,
 			confirm: confirmation,
 		} => {
-			confirm(name, confirmation)?;
+			confirm(name, confirmation, "delete the environment", "its name")?;
 			client.delete_environment(projects::DeleteEnvironment {
 				organization,
 				project,
@@ -1055,7 +1392,7 @@ fn token(command: &TokenCommand, args: &CloudArgs, context: &Context) -> Result<
 			token,
 			confirm: confirmation,
 		} => {
-			confirm(token, confirmation)?;
+			confirm(token, confirmation, "revoke the token", "its ID")?;
 			client.revoke_token(tokens::RevokeToken {
 				organization,
 				token: *token,
@@ -1080,7 +1417,7 @@ fn link(args: &CloudArgs, context: &Context, force: bool) -> Result<Value> {
 	let file = context
 		.file
 		.as_ref()
-		.context("Run `lk cloud link` in a project with leptoskit.toml.")?;
+		.context("Run `lk cloud link` in the app's folder, the one with leptoskit.toml.")?;
 	write_link(file, &organization, &project, &context.url, personal, force)?;
 	Ok(json!({ "organization": organization, "project": project, "url": context.url }))
 }
@@ -1189,9 +1526,9 @@ fn rename_text(old: &str, result: &Value) -> String {
 	}
 
 	format!(
-		"Renamed `{old}` to `{slug}` ({name}).\n\nUpdate `[cloud].organization` to \"{slug}\" in \
-		 any leptoskit.toml that names \"{old}\", and use `--org {slug}` from now on: nothing \
-		 answers to `{old}` any more, and anyone may take it. Deployed environments keep their \
+		"Renamed `{old}` to `{slug}` ({name}).\n\nUpdate `[cloud].organization` to `{slug}` in \
+		 any project that names `{old}`, and use `--org {slug}` from now on: nothing answers to \
+		 `{old}` any more, and anyone may take it. Environments you've shipped keep their \
 		 addresses."
 	)
 }
@@ -1202,8 +1539,10 @@ fn human(value: &Value) -> String {
 
 		Value::Array(values) if values.is_empty() => "None.".into(),
 		Value::Array(values) => values.iter().map(human).collect::<Vec<_>>().join("\n\n"),
+		// A field with no value is left out, not printed as "Done.".
 		Value::Object(fields) => fields
 			.iter()
+			.filter(|(_, value)| !value.is_null())
 			.map(|(key, value)| format!("{}: {}", printable(key), human(value)))
 			.collect::<Vec<_>>()
 			.join("\n"),

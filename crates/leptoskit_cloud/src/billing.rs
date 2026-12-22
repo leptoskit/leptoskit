@@ -38,6 +38,180 @@ pub struct MeterQuantity {
 	pub quantity: u64,
 }
 
+/// How an environment the cloud stopped at its organisation's cap starts
+/// again before next month: the one way the server's refusals, `lk cloud`
+/// and the console all name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PastTheCap {
+	/// A plan a subscription pays for: once its cap is raised.
+	CapRaised,
+	/// A free plan, where this cloud sells plans: once it moves to a paid
+	/// one.
+	PaidPlan,
+	/// A paid plan given without payment (a trial, a grant), where this
+	/// cloud sells plans: once a subscription pays for more.
+	Subscription,
+	/// Where this cloud takes no payment: once its operators grant another
+	/// plan.
+	OperatorsGrant,
+}
+
+impl PastTheCap {
+	/// The way past the cap for a plan that's `free` or that nothing pays
+	/// for (`unpaid`: free, or a paid plan given without payment), on a
+	/// cloud that `sells` plans or not.
+	#[must_use]
+	pub const fn of(sells: bool, free: bool, unpaid: bool) -> Self {
+		if !free && !unpaid {
+			Self::CapRaised
+		} else if !sells {
+			Self::OperatorsGrant
+		} else if free {
+			Self::PaidPlan
+		} else {
+			Self::Subscription
+		}
+	}
+}
+
+/// An organisation at its plan's project limit, as the console and a
+/// refused `create_project` both say it: "Acme Inc has 3 of the 3 projects
+/// the Hobby plan allows".
+#[must_use]
+pub fn projects_at_limit(organization: &str, count: u64, limit: u64, plan: &str) -> String {
+	let projects = if limit == 1 { "project" } else { "projects" };
+	format!("{organization} has {count} of the {limit} {projects} the {plan} plan allows")
+}
+
+/// Where a sentence about making room is read: the console names its own
+/// pages; the command line, and the server's refusals it prints, name
+/// commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+	/// In the console.
+	Console,
+	/// In a terminal.
+	CommandLine,
+}
+
+/// What makes room in an organisation at its plan's project limit, for
+/// someone whose role there is `role`, as the console's New project and a
+/// refused `create_project` both say it: deleting one, which only some
+/// roles may do, or another plan, which the cloud sells (`sells`) or its
+/// operators grant (an `operator` grants it). `name` and `slug` are the
+/// organisation's, named in each step so no "it" reads as the project.
+/// "delete a project Acme no longer needs (…), or move Acme to a plan that
+/// allows more in Billing".
+#[must_use]
+pub fn project_room(
+	name: &str,
+	slug: &str,
+	role: crate::access::Role,
+	sells: bool,
+	operator: bool,
+	said: Said,
+) -> String {
+	use crate::access::Permission;
+	use crate::access::who_may;
+
+	let either = |permission| who_may(permission).replace(" and ", " or ");
+	let delete = match (role.allows(Permission::DeleteProject), said) {
+		(true, Said::Console) => {
+			format!(
+				"delete a project {name} no longer needs (each project's page shows the command)"
+			)
+		}
+		(true, Said::CommandLine) => format!(
+			"delete a project {name} no longer needs (`lk cloud project list --org {slug}` lists \
+			 them, `lk cloud project delete <project> --confirm <project> --org {slug}` deletes one)"
+		),
+		(false, _) => format!(
+			"ask one of its {} to delete a project {name} no longer needs",
+			either(Permission::DeleteProject)
+		),
+	};
+	let move_it = match (
+		sells,
+		operator,
+		role.allows(Permission::ManageBilling),
+		said,
+	) {
+		(false, true, _, Said::Console) => {
+			format!("grant {name} a plan that allows more in Operator")
+		}
+		(false, true, _, Said::CommandLine) => format!(
+			"grant {name} a plan that allows more (`lk cloud operator plan grant {slug} --plan \
+			 <plan>`)"
+		),
+		(false, false, _, _) => {
+			format!("ask this cloud's operators to grant {name} a plan that allows more")
+		}
+		(true, _, true, Said::Console) => {
+			format!("move {name} to a plan that allows more in Billing")
+		}
+		(true, _, true, Said::CommandLine) => {
+			format!("move {name} to a plan that allows more in the console's Billing")
+		}
+		(true, _, false, _) => format!(
+			"ask one of its {} to move {name} to a plan that allows more",
+			either(Permission::ManageBilling)
+		),
+	};
+	format!("{delete}, or {move_it}")
+}
+
+/// An amount in minor units, as people write it, in the console, the
+/// command line and the server's sentences alike: `$20.00`, `€9.12`,
+/// `1,200 JPY`.
+#[must_use]
+pub fn money(currency: &str, minor: u64) -> String {
+	let places = minor_places(currency);
+	let scale = 10_u64.pow(places);
+	let whole = grouped(minor / scale);
+	let amount = if scale == 1 {
+		whole
+	} else {
+		let places = places as usize;
+		format!("{whole}.{:0places$}", minor % scale)
+	};
+
+	match currency.to_ascii_lowercase().as_str() {
+		"usd" => format!("${amount}"),
+		"eur" => format!("€{amount}"),
+		"gbp" => format!("£{amount}"),
+		other => format!("{amount} {}", other.to_uppercase()),
+	}
+}
+
+/// How many decimal places `currency`'s minor unit has, as the payment
+/// provider counts them.
+#[must_use]
+pub fn minor_places(currency: &str) -> u32 {
+	match currency.to_ascii_lowercase().as_str() {
+		"bif" | "clp" | "djf" | "gnf" | "isk" | "jpy" | "kmf" | "krw" | "mga" | "pyg" | "rwf"
+		| "ugx" | "vnd" | "vuv" | "xaf" | "xof" | "xpf" => 0,
+		"bhd" | "iqd" | "jod" | "kwd" | "lyd" | "omr" | "tnd" => 3,
+		_ => 2,
+	}
+}
+
+/// `value` with its thousands grouped: `1,140`.
+#[must_use]
+pub fn grouped(value: u64) -> String {
+	let digits = value.to_string();
+	let mut out = String::new();
+
+	for (index, digit) in digits.chars().enumerate() {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
+			out.push(',');
+		}
+		out.push(digit);
+	}
+
+	out
+}
+
 /// What an organisation on a plan may have at once. `None` is no limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanLimits {
@@ -103,6 +277,11 @@ pub struct PlanList {
 	pub currency: Option<String>,
 	pub plans: Vec<PlanSummary>,
 	pub prices: Vec<MeterPrice>,
+	/// Whether this cloud takes payment for a plan, by card or on chain,
+	/// so a paid plan is one an organisation can choose; without it, only
+	/// the cloud's operators grant one.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub sells: bool,
 }
 
 /// What one project used in a month.

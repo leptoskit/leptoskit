@@ -2,38 +2,54 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
+button "Skip to the page"
 banner
   button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  navigation "Where you are"
+    button "ana: projects" [current=page]
+  status "" live=polite atomic
+  button "Hobby plan" description="Billing shows this month's spend."
+  button "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
   button "Your account"
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
+navigation "Console: ana"
   button "Projects" [current=page]
   list "Projects"
     listitem
       button "notes"
     listitem
       button "Blog"
+  status "" live=polite atomic
   button "New project"
-  button "Billing"
-  button "Organisation settings"
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana"
 main
   heading(1) "Projects"
   button "New project"
   list "Projects"
     listitem
       button "notes"
-      button "Show workings for notes: projects::projects"
-      text "ana/notes"
-      text "Region eu-central · since 2 Nov 2026"
+      button "Workings: notes" description="How this card is made, and the command that shows it"
+      text "Address: /ana/notes"
+      list
+        listitem
+          text "Region"
+          text "eu-central"
+        listitem
+          text "Created 2\u{a0}November\u{a0}2026"
     listitem
       button "Blog"
-      button "Show workings for Blog: projects::projects"
-      text "ana/blog"
-      text "Region eu-central · since 2 Nov 2026"
+      button "Workings: Blog" description="How this card is made, and the command that shows it"
+      text "Address: /ana/blog"
+      list
+        listitem
+          text "Region"
+          text "eu-central"
+        listitem
+          text "Created 2\u{a0}November\u{a0}2026"
 navigation "Sections"
-  button "Apps" [current=page]
-  button "You"
+  button "Projects" [current=page]
+  button "Billing"
+  button "Settings for ana"
+  button "Account"

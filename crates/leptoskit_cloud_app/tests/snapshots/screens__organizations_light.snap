@@ -2,28 +2,34 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
+"LeptosKit Cloud"                            #2a1a40 on #fef0fc 14.45
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"Hobby"                                      #4f4264 on #fef0fc  8.31
-"A"                                          #ffffff on #2a1a40 15.91
-"ana"                                        #2a1a40 on #fef0fc 14.45
-"Switch"                                     #2a1a40 on #ffddef 12.76
-"Filter projects"                            #4f4264 on #fef0fc  8.31
-"/"                                          #6c5984 on #ffffff  6.18
+"Your organisations"                         #2a1a40 on #ffddef 12.76
 "Projects"                                   #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
-"Billing"                                    #4f4264 on #fef0fc  8.31
 "Organisation"                               #4f4264 on #fef0fc  8.31
-"Organisations"                              #2a1a40 on #ffffff 15.91
-"Create an organisation"                     #2a1a40 on #fef0fc 14.45
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"Your organisations"                         #2a1a40 on #ffffff 15.91
+"New organisation"                           #2a1a40 on #fadb2c 11.54
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"/ana"                                       #6c5984 on #fef0fc  5.61
-"Owner"                                      #4f4264 on #fef0fc  8.31
+"Address: "                                  #2a1a40 on #fef0fc 14.45
+"/ana"                                       #4f4264 on #fef0fc  8.31
 "·"                                          #6c5984 on #fef0fc  5.61
-"Hobby"                                      #4f4264 on #fef0fc  8.31
+"Current"                                    #2a1a40 on #fef0fc 14.45
 "·"                                          #6c5984 on #fef0fc  5.61
 "Personal"                                   #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"Owner"                                      #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"Hobby plan"                                 #4f4264 on #fef0fc  8.31
 "Acme"                                       #2a1a40 on #fef0fc 14.45
-"/acme"                                      #6c5984 on #fef0fc  5.61
+"Address: "                                  #2a1a40 on #fef0fc 14.45
+"/acme"                                      #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
 "Developer"                                  #4f4264 on #fef0fc  8.31
 "·"                                          #6c5984 on #fef0fc  5.61
-"Hobby"                                      #4f4264 on #fef0fc  8.31
+"Hobby plan"                                 #4f4264 on #fef0fc  8.31

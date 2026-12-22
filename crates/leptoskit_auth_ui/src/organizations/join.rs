@@ -16,6 +16,7 @@ use leptoskit_auth::client::invitation;
 use leptoskit_auth::client::use_auth;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::IntoView;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
@@ -33,6 +34,7 @@ use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::untrack;
 
 use super::logo;
 use crate::Element as Part;
@@ -202,6 +204,8 @@ pub(crate) struct JoinState {
 	accept: MutationHandle<String, OrganizationInfo, ErrorResponse>,
 	decline: MutationHandle<Id<Invitation>, (), ErrorResponse>,
 	answered: RwSignal<Option<Answered>>,
+	/// Focus on what answering did, which takes the place of the buttons.
+	answered_focus: FocusRequest,
 }
 
 impl JoinState {
@@ -221,6 +225,7 @@ impl JoinState {
 			accept: use_mutation(accept_invitation()),
 			decline: use_mutation(decline_invitation()),
 			answered: RwSignal::new(None),
+			answered_focus: FocusRequest::new(),
 		}
 	}
 
@@ -256,6 +261,8 @@ impl JoinState {
 					}
 					Answered::Declined => messages.invitation_declined(),
 				})
+				.tab_index(-1)
+				.focus_on(self.answered_focus)
 				.class(appearance.class(Part::Notice)),
 			);
 		}
@@ -280,23 +287,27 @@ impl JoinState {
 					} else {
 						messages.join()
 					})
-					.enabled(!busy)
-					.aria_busy(joining)
+					// Pressable while busy, so focus stays on it; the press
+					// does nothing then.
+					.aria_busy(busy)
 					.on_press(move || this.join(token.clone(), joined.clone()))
 					.class(appearance.class(Part::PrimaryButton)),
 				)
 				.child(
 					Button(messages.decline())
-						.enabled(!busy)
-						.aria_busy(declining)
+						.aria_busy(busy)
 						.on_press(move || this.refuse(id))
 						.class(appearance.class(Part::SecondaryButton)),
 				),
 		)
 	}
 
+	fn is_busy(&self) -> bool {
+		self.accept.is_pending() || self.decline.is_pending()
+	}
+
 	fn join(&self, token: String, joined: Option<Joined>) {
-		if self.accept.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -312,16 +323,20 @@ impl JoinState {
 					(_, Some(need)) => {
 						this.answered
 							.set(Some(Answered::JoinedBut(args.data.name, need)));
+						this.answered_focus.request();
 					}
 					(Some(joined), None) => joined(ActiveOrganization::from(args.data)),
-					(None, None) => this.answered.set(Some(Answered::Joined(args.data.name))),
+					(None, None) => {
+						this.answered.set(Some(Answered::Joined(args.data.name)));
+						this.answered_focus.request();
+					}
 				},
 			),
 		);
 	}
 
 	fn refuse(&self, invitation: Id<Invitation>) {
-		if self.decline.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -329,7 +344,10 @@ impl JoinState {
 		self.accept.reset();
 		self.decline.mutate_with(
 			invitation,
-			MutateCallbacks::new().on_success(move |_| this.answered.set(Some(Answered::Declined))),
+			MutateCallbacks::new().on_success(move |_| {
+				this.answered.set(Some(Answered::Declined));
+				this.answered_focus.request();
+			}),
 		);
 	}
 }

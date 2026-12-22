@@ -1,0 +1,183 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: out
+---
+## never shipped
+staging: Not running yet: nothing has shipped to it. `lk cloud deploy --environment staging`, in the app's folder, ships it.
+
+## running
+production: Now running.
+Address: https://notes-ana.apps.example.test
+`app` ready: 1 of 2 instances.
+`worker` asleep: the next request wakes it (restarted once).
+Reported 2026-12-10 00:18 UTC.
+
+## a process failed
+production: Partly running.
+Address: https://notes-ana.apps.example.test
+`app` ready: 1 of 2 instances.
+`worker` failed: exited with code 1 (restarted 4 times).
+  Its last lines from the past day say why: `lk cloud logs --since-minutes 1440 --process worker`
+To go back to an earlier deployment that ran: `lk cloud deployments` finds its number, `lk cloud rollback <number>` rolls back.
+Reported 2026-12-10 00:18 UTC.
+
+## a process failed, with nothing that ran before
+production: Down: the app failed.
+notes-ana.apps.example.test isn't answering while its app is down.
+`app` failed: exited with code 1 (restarted 2 times).
+  Its last lines from the past day say why: `lk cloud logs --since-minutes 1440`
+Reported 2026-12-10 00:18 UTC.
+
+## stopped at the cap
+production: Stopped: Hobby is used up.
+`acme` has used everything the Hobby plan includes this month (December 2026). Nothing new ships, and its environments stay stopped until 1 January or until `acme` moves to a paid plan. Their data, domains and secrets are kept. You can change the plan in the console's Billing, and see the usage there (or with `lk cloud usage`).
+notes-ana.apps.example.test isn't answering while it's stopped.
+Reported 2026-12-10 00:18 UTC.
+
+## stopped at the cap, to a developer
+production: Stopped: Hobby is used up.
+`acme` has used everything the Hobby plan includes this month (December 2026). Nothing new ships, and its environments stay stopped until 1 January or until `acme` moves to a paid plan. Their data, domains and secrets are kept. The owners and billing members of `acme` change the plan in the console's Billing (`lk cloud org members acme` lists them).
+notes-ana.apps.example.test isn't answering while it's stopped.
+Reported 2026-12-10 00:18 UTC.
+
+## stopped at the cap, to an admin
+production: Stopped: Hobby is used up.
+`acme` has used everything the Hobby plan includes this month (December 2026). Nothing new ships, and its environments stay stopped until 1 January or until `acme` moves to a paid plan. Their data, domains and secrets are kept. You can see the usage in the console's Billing (or with `lk cloud usage`); the owners and billing members of `acme` change the plan there (`lk cloud org members acme` lists them).
+notes-ana.apps.example.test isn't answering while it's stopped.
+Reported 2026-12-10 00:18 UTC.
+
+## stopped at the cap, to an operator of a cloud that takes no payment
+production: Stopped: Hobby is used up.
+`acme` has used everything the Hobby plan includes this month (December 2026). Nothing new ships, and its environments stay stopped until 1 January or until you or another operator grants `acme` another plan. Their data, domains and secrets are kept. You can see the usage in the console's Billing (or with `lk cloud usage`), and grant `acme` another plan in the console's Operator or with `lk cloud operator plan grant acme --plan <plan>`.
+notes-ana.apps.example.test isn't answering while it's stopped.
+Reported 2026-12-10 00:18 UTC.
+
+## over the plan
+production: Stopped: over the plan's limits.
+`production` asks for more than the Hobby plan of `acme` allows: the `app` process is over the plan's limits; change its scale with `lk cloud env update production --size s`. It starts again once every process fits, or once `acme` moves to a plan that allows this one. Its data, domains and secrets are kept.
+notes-ana.apps.example.test isn't answering while it's stopped.
+Reported 2026-12-10 00:18 UTC.
+
+## hibernating
+production: Hibernating: it went unused for a long time, so the cloud hibernated it. A visit won't wake it; `lk cloud env wake production` does. Its data, domains and secrets are kept.
+notes-ana.apps.example.test isn't answering while it's hibernating.
+Reported 2026-12-10 00:18 UTC.
+
+## deployments
+#4 live · a rollback to #2 · sent by ana@example.com from ana-mbp · 2026-12-04 09:30 UTC
+#3 failed while rolling out · sent by the `ci` token from ana-mbp · 2026-12-03 09:30 UTC
+#2 ran · sent by ana@example.com from ana-mbp · 2026-12-02 09:30 UTC
+#1 ran · sent by ana@example.com from ana-mbp · 2026-12-01 09:30 UTC
+
+`lk cloud rollback <number>` goes back to one that ran.
+
+## deployments, to a viewer
+#4 live · a rollback to #2 · sent by ana@example.com from ana-mbp · 2026-12-04 09:30 UTC
+#3 failed while rolling out · sent by the `ci` token from ana-mbp · 2026-12-03 09:30 UTC
+#2 ran · sent by ana@example.com from ana-mbp · 2026-12-02 09:30 UTC
+#1 ran · sent by ana@example.com from ana-mbp · 2026-12-01 09:30 UTC
+
+## deployments of staging, in another organisation
+#4 live · a rollback to #2 · sent by ana@example.com from ana-mbp · 2026-12-04 09:30 UTC
+#3 failed while rolling out · sent by the `ci` token from ana-mbp · 2026-12-03 09:30 UTC
+#2 ran · sent by ana@example.com from ana-mbp · 2026-12-02 09:30 UTC
+#1 ran · sent by ana@example.com from ana-mbp · 2026-12-01 09:30 UTC
+
+`lk cloud rollback <number> --org acme --environment staging` goes back to one that ran.
+
+## deployments, one building
+#5 building · sent by ana@example.com from ana-mbp · 2026-12-05 09:30 UTC
+#4 live · sent by ana@example.com from ana-mbp · 2026-12-04 09:30 UTC
+
+`lk cloud cancel 5 --environment staging` stops #5, which is building.
+
+## cancel
+Deployment #5 of `staging` is cancelled: nothing it built ships.
+
+## no deployments
+No deployments yet. `lk cloud deploy`, in the app's folder, ships the first.
+
+## no deployments, to a viewer
+No deployments yet. Owners, admins and developers ship the first: `lk cloud org members` lists them.
+
+## launch plan
+  Server: builds from the archive the CLI uploads · `xs` × 1 · sleeps when idle
+  Migrations: the app has no database
+  Web assets: built with the server
+Expected to cost nothing on the Hobby plan: the app's $5.00 of usage a month is within what Hobby includes.
+
+## launch plan, unpriced
+  Server: builds from the archive the CLI uploads · `xs` × 1 · sleeps when idle
+  Migrations: the app has no database
+  Web assets: built with the server
+No estimate of its cost: this cloud has no price catalogue.
+
+## deploy failed: not_ready
+Deployment #4 failed while rolling out: the new instances never became ready.
+  Server: the new instances weren't ready after 10 minutes.
+The deployment that was live before it keeps serving.
+See what the app printed as it started: `lk cloud logs --since-minutes 60`
+Fix it, then deploy again: `lk cloud deploy`
+Or go back to an earlier deployment that ran: `lk cloud deployments` finds its number, `lk cloud rollback <number>` rolls back.
+
+## deploy failed: build_failed
+Deployment #4 failed while building: the build failed.
+  Server: `cargo build --release -p notes_server` exited with code 101.
+The deployment that was live before it keeps serving.
+The build's log is above. Fix what it says, then deploy again: `lk cloud deploy --environment staging`
+Or go back to an earlier deployment that ran: `lk cloud deployments --environment staging` finds its number, `lk cloud rollback <number> --environment staging` rolls back.
+
+## deploy failed: spend_cap_reached
+Deployment #4 failed before it started: the organisation's usage ran out for this month.
+Nothing ships until that changes, a rollback included.
+Why, and what lifts it: `lk cloud status --org acme`
+
+## deploy failed: payment_required
+Deployment #4 failed before it started: the organisation needs a working payment method.
+Nothing ships until it has one, a rollback included. Owners and billing members add one in the console's Billing (`lk cloud org members` lists them), then deploy again: `lk cloud deploy`
+
+## deploy failed: builder_unavailable
+Deployment #4 failed before it started: no build worker could take it.
+The deployment that was live before it keeps serving.
+Nothing was built. Deploy again in a while (`lk cloud deploy`); if it happens again, this cloud's operators need to add a build worker.
+Or go back to an earlier deployment that ran: `lk cloud deployments` finds its number, `lk cloud rollback <number>` rolls back.
+
+## deploy failed: secret_unavailable
+Deployment #4 failed while rolling out: a secret it starts with couldn't be read.
+  Server: `STRIPE_KEY` couldn't be read.
+The deployment that was live before it keeps serving.
+See the secrets it has: `lk cloud secret list`
+Set the one it needs again (`lk cloud secret set <NAME>`), then deploy again: `lk cloud deploy`
+Or go back to an earlier deployment that ran: `lk cloud deployments` finds its number, `lk cloud rollback <number>` rolls back.
+
+## deploy failed: quota_exceeded
+Deployment #4 failed before it started: it would go past what the organisation's plan allows.
+  Server: it asks for size `m`; the Hobby plan allows `xs` and `s`.
+The deployment that was live before it keeps serving.
+What the plan allows, and the way to one that allows more, are in the console's Billing.
+Ask for what the plan allows in `leptoskit.toml`, under `[cloud.environments.production]` (a service under its `services.<name>`), then deploy again: `lk cloud deploy`
+Or go back to an earlier deployment that ran: `lk cloud deployments` finds its number, `lk cloud rollback <number>` rolls back.
+
+## first deploy failed: build_failed
+Deployment #1 failed while building: the build failed.
+  Server: `cargo build --release -p notes_server` exited with code 101.
+The build's log is above. Fix what it says, then deploy again: `lk cloud deploy`
+
+## second deploy failed while the app is down: not_ready
+Deployment #2 failed while rolling out: the new instances never became ready.
+The deployment that was live before it stays in place, though it isn't serving: `lk cloud status` says why.
+See what the app printed as it started: `lk cloud logs --since-minutes 60`
+Fix it, then deploy again: `lk cloud deploy`
+
+## deploy refused at the cap, as the console names it
+Deployment #5 failed before it started: Hobby is used up.
+Nothing ships until that changes, a rollback included.
+Why, and what lifts it: `lk cloud status`
+
+## never shipped, to a viewer
+staging: Not running yet: nothing has shipped to it. Owners, admins and developers ship it: `lk cloud org members` lists them.
+
+## hibernating, to a viewer
+production: Hibernating: it went unused for a long time, so the cloud hibernated it. A visit won't wake it. Owners, admins and developers wake it: `lk cloud org members` lists them. Its data, domains and secrets are kept.
+notes-ana.apps.example.test isn't answering while it's hibernating.
+Reported 2026-12-10 00:18 UTC.

@@ -199,6 +199,17 @@ fn summary(row: &Deployment, project: &str, environment: &str) -> DeploymentSumm
 	}
 }
 
+/// `Conflict` (`deployment_in_flight`) while the cloud still carries out an
+/// earlier change to `environment` (a release, a stop or a wake, a backup or
+/// a restore) that isn't a deployment [`refuse_in_flight`] can name.
+fn still_busy(environment: &Environment) -> rpc::Error {
+	rpc::Error::conflict(format!(
+		"deployment_in_flight: the cloud is still applying an earlier change to `{}` (a release, \
+		 a backup or a restore), which takes a minute or two; try again then",
+		environment.name
+	))
+}
+
 /// `Conflict` (`deployment_in_flight`) while a deployment of `environment`
 /// is queued, building, migrating, or rolling out, naming it.
 pub(crate) async fn refuse_in_flight(
@@ -217,16 +228,77 @@ pub(crate) async fn refuse_in_flight(
 		} else {
 			""
 		};
+		// Only a queued or building one can be stopped; `deployments`
+		// shows any of them as it goes.
+		let then = if matches!(
+			row.state.0,
+			DeploymentState::Queued | DeploymentState::Building
+		) {
+			format!(
+				"wait for it (`lk cloud deployments` lists it), or stop it with `lk \
+				 cloud cancel {}`",
+				row.number
+			)
+		} else {
+			"wait for it to finish: `lk cloud deployments` lists it".to_owned()
+		};
 		return Err(rpc::Error::conflict(format!(
-			"deployment_in_flight: #{} of `{}` is {}{unknown}; wait for it, or cancel it while it \
-			 is queued or building",
+			"deployment_in_flight: deployment #{} of `{}` is {}{unknown}; {then}",
 			row.number,
 			environment.name,
-			row.state.0.name()
+			row.state.0.name().replace('_', " ")
 		)));
 	}
 
 	Ok(())
+}
+
+/// A deployment under way somewhere in an organisation, named for a
+/// refusal: its number, where it ships, and what it is doing.
+pub(crate) struct UnderWay {
+	/// Its number in its environment.
+	pub number: i64,
+	/// Its project's slug.
+	pub project: String,
+	/// Its environment's name.
+	pub environment: String,
+	/// What it is doing, in words ("building", "rolling out").
+	pub doing: String,
+}
+
+/// The first deployment of `organization` still under way, if any.
+pub(crate) async fn under_way_in(
+	db: &impl leptoskit_db::Read,
+	organization: Id<Organization>,
+) -> leptoskit_db::Result<Option<UnderWay>> {
+	let Some(row) = Deployment::query()
+		.filter(|row| {
+			row.organization_id.eq(organization) & row.in_flight_environment.is_not_null()
+		})
+		.first(db)
+		.await?
+	else {
+		return Ok(None);
+	};
+	let (project_id, environment_id) = (row.project_id, row.environment_id);
+	let project = Project::query()
+		.filter(|project| project.id.eq(project_id))
+		.first(db)
+		.await?
+		.map(|project| project.slug)
+		.unwrap_or_default();
+	let environment = Environment::query()
+		.filter(|environment| environment.id.eq(environment_id))
+		.first(db)
+		.await?
+		.map(|environment| environment.name)
+		.unwrap_or_default();
+	Ok(Some(UnderWay {
+		number: row.number,
+		project,
+		environment,
+		doing: row.state.0.name().replace('_', " "),
+	}))
 }
 
 /// The next deployment's number in `environment`.
@@ -505,8 +577,8 @@ pub(crate) async fn verified_archive(
 		.await?
 		.ok_or_else(|| {
 			rpc::Error::not_found(format!(
-				"archive_not_found: there is no uploaded archive {digest}; upload it with \
-				 `begin_upload` and `complete_upload` first"
+				"archive_not_found: there is no uploaded archive {digest}; run `lk cloud deploy` \
+				 again, which uploads it"
 			))
 		})
 }
@@ -827,7 +899,11 @@ pub(crate) async fn release_secrets(
 		Err(super::config::LeaseError::Missing(missing)) => Ok(Err(format!(
 			"`{}` no longer has {}",
 			environment.name,
-			missing.join(", ")
+			missing
+				.iter()
+				.map(|name| format!("`{name}`"))
+				.collect::<Vec<_>>()
+				.join(", ")
 		))),
 		Err(super::config::LeaseError::Unreadable) => {
 			Ok(Err("the vault couldn't open a secret this release starts \
@@ -950,6 +1026,7 @@ pub(crate) fn estimate(
 	CostEstimate {
 		currency: estimate.currency.as_str().to_owned(),
 		plan: estimate.plan.as_str().to_owned(),
+		plan_name: plan.name.clone(),
 		plan_price: estimate.plan_price,
 		lines: estimate
 			.lines
@@ -1037,6 +1114,26 @@ async fn ensure_databases(
 	Ok(())
 }
 
+/// The verified archive `source` deploys from.
+///
+/// # Errors
+///
+/// `Invalid` (`source_unavailable`) for a source that isn't an upload, with
+/// the command that does what was meant; and as for [`verified_archive`].
+async fn uploaded(tx: &Tx, organization: &Org, source: &Source) -> rpc::Result<SourceArchive> {
+	match source {
+		Source::Upload { archive } => verified_archive(tx, organization.id, archive).await,
+		Source::Git { .. } | Source::Template { .. } => Err(rpc::Error::invalid(
+			"source_unavailable: this cloud doesn't ship from Git or a starter yet; `lk cloud \
+			 deploy`, in the app's folder, uploads it",
+		)),
+		Source::Rollback { .. } => Err(rpc::Error::invalid(
+			"source_unavailable: roll back with `lk cloud rollback <number>`, which checks the \
+			 database's migrations first",
+		)),
+	}
+}
+
 pub(crate) async fn deploy(
 	cx: &rpc::MutationCx,
 	organization: &str,
@@ -1060,30 +1157,27 @@ pub(crate) async fn deploy(
 	let shipping = services.shipping();
 	let organization = access.organization.clone();
 
-	let archive = match &source {
-		Source::Upload { archive } => verified_archive(cx.tx(), organization.id, archive).await?,
-		Source::Git { .. } | Source::Template { .. } => {
-			return Err(rpc::Error::invalid(
-				"source_unavailable: deploying from Git or a template is not available yet; \
-				 upload an archive",
-			));
-		}
-		Source::Rollback { .. } => {
-			return Err(rpc::Error::invalid(
-				"source_unavailable: roll back with `rollback`, which checks the database's \
-				 migrations first",
-			));
-		}
-	};
+	let archive = uploaded(cx.tx(), &organization, &source).await?;
 
 	let signer = signer(cx.tx(), &access.caller, host).await?;
 	refuse_in_flight(cx.tx(), &environment).await?;
 	super::backups::refuse_restoring(cx.tx(), &environment).await?;
-	super::billing::refuse_over_cap(cx.tx(), shipping, &organization).await?;
+	super::billing::refuse_over_cap(cx.tx(), shipping, &access).await?;
 	check_config(&config, &organization, &project)?;
 	let resolved = resolve(&config, &environment)?;
 	let requested = requested_scale(&resolved, stored_scale(&environment));
-	super::billing::refuse_scale_above_plan(shipping, &organization, &requested)?;
+	super::billing::refuse_scale_above_plan(
+		shipping,
+		&organization,
+		&requested,
+		// A saved scale is what the deployment runs at, so it's what to
+		// change; otherwise it's `leptoskit.toml`'s.
+		if stored_scale(&environment).is_some() {
+			super::billing::ScaleFrom::Saved(&environment.name)
+		} else {
+			super::billing::ScaleFrom::Config(&environment.name)
+		},
+	)?;
 	let (cluster, placement) =
 		place(cx.tx(), shipping, &organization, &project, &environment).await?;
 	let plan = release::plan(
@@ -1244,7 +1338,7 @@ pub(crate) async fn preview_release(
 
 	if let Some(to) = rollback_to {
 		let target = by_number(cx.db(), &environment, to).await?;
-		rollback_target(&target, placement.as_ref())?;
+		rollback_target(&target, &environment.name, placement.as_ref())?;
 		let hostname = placement.as_ref().map_or_else(
 			|| wanted_hostname(shipping, organization, &project, &environment, None),
 			|placement| placement.hostname.clone(),
@@ -1339,11 +1433,16 @@ pub(crate) async fn preview_release(
 }
 
 /// `Conflict` (`rollback_unavailable`) unless `target` went live, has its
-/// build, and the database has exactly the migrations it knows.
-fn rollback_target(target: &Deployment, placement: Option<&Placement>) -> rpc::Result<()> {
+/// build, and the database has exactly the migrations it knows: said of
+/// "deployment #3 of `production`", in the words the list uses for it.
+fn rollback_target(
+	target: &Deployment,
+	environment: &str,
+	placement: Option<&Placement>,
+) -> rpc::Result<()> {
 	let unavailable = |why: String| {
 		Err(rpc::Error::conflict(format!(
-			"rollback_unavailable: #{} {why}",
+			"rollback_unavailable: deployment #{} of `{environment}` {why}",
 			target.number
 		)))
 	};
@@ -1351,10 +1450,21 @@ fn rollback_target(target: &Deployment, placement: Option<&Placement>) -> rpc::R
 	match target.state.0 {
 		DeploymentState::Superseded => {}
 		DeploymentState::Live => return unavailable("is what's live already".to_owned()),
+		DeploymentState::Failed { .. } | DeploymentState::Cancelled => {
+			let what = if matches!(target.state.0, DeploymentState::Cancelled) {
+				"was cancelled"
+			} else {
+				"failed"
+			};
+			return unavailable(format!(
+				"{what}, so it never ran and there's nothing to go back to; `lk cloud deployments` \
+				 lists the ones that ran"
+			));
+		}
 		state => {
 			return unavailable(format!(
-				"never went live (it is {}), so there is nothing to return to",
-				state.name()
+				"is {} and hasn't gone live; wait for it to finish: `lk cloud deployments` lists it",
+				state.name().replace('_', " ")
 			));
 		}
 	}
@@ -1405,17 +1515,18 @@ fn rollback_target(target: &Deployment, placement: Option<&Placement>) -> rpc::R
 /// can only be undone by a fix forward.
 async fn refuse_rollback(
 	tx: &Tx,
-	environment: Id<Environment>,
+	environment: &Environment,
 	target: &Deployment,
 	placement: Option<&Placement>,
 ) -> rpc::Result<()> {
-	rollback_target(target, placement)?;
+	rollback_target(target, &environment.name, placement)?;
 	let unavailable = |why: &str| {
 		Err(rpc::Error::conflict(format!(
-			"rollback_unavailable: #{} {why}",
-			target.number
+			"rollback_unavailable: deployment #{} of `{}` {why}",
+			target.number, environment.name
 		)))
 	};
+	let environment = environment.id;
 	let Some(live) = Deployment::query()
 		.filter(|row| row.live_environment.eq(Some(environment)))
 		.first(tx)
@@ -1466,8 +1577,8 @@ async fn rollback_database(
 
 	let unavailable = |why: &str| {
 		rpc::Error::conflict(format!(
-			"rollback_unavailable: #{} uses a Postgres database, and {why}",
-			target.number
+			"rollback_unavailable: deployment #{} of `{}` uses a Postgres database, and {why}",
+			target.number, environment.name
 		))
 	};
 	let server = Cluster::query()
@@ -1514,6 +1625,24 @@ async fn rollback_database(
 			pooler_port,
 		}),
 	)))
+}
+
+/// The secrets a release needs and an environment no longer has, as a
+/// refusal names them (`` `STRIPE_KEY` ``, "`A` and `B`"), and the command
+/// that sets them again.
+fn secrets_wanted(missing: &[String]) -> (String, String) {
+	let names: Vec<String> = missing.iter().map(|name| format!("`{name}`")).collect();
+	match names.as_slice() {
+		[one] => (
+			one.clone(),
+			format!("set it with `lk cloud secret set {}`", missing[0]),
+		),
+		[rest @ .., last] => (
+			format!("{} and {last}", rest.join(", ")),
+			"set them with `lk cloud secret set <NAME>`".to_owned(),
+		),
+		[] => (String::new(), String::new()),
+	}
 }
 
 /// The secrets a recorded `spec` starts with that `environment` no longer
@@ -1615,15 +1744,18 @@ pub(crate) async fn rollback(
 		.filter(|placement| placement.environment_id.eq(environment_id))
 		.first(cx.tx())
 		.await?;
-	refuse_rollback(cx.tx(), environment_id, &target, placement.as_ref()).await?;
+	// One under way is said as under way, whichever it is, before what
+	// the target is.
 	refuse_in_flight(cx.tx(), &environment).await?;
+	refuse_rollback(cx.tx(), &environment, &target, placement.as_ref()).await?;
 	super::backups::refuse_restoring(cx.tx(), &environment).await?;
-	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
+	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
 	let (Some(placement), Some(build), Some(spec)) =
 		(placement, target.build.0.clone(), target.spec.0.clone())
 	else {
 		return Err(rpc::Error::conflict(format!(
-			"rollback_unavailable: #{to} has no build to return to"
+			"rollback_unavailable: deployment #{to} of `{}` has no build to return to",
+			environment.name
 		)));
 	};
 	let target_scale = scale_of_plan(&target.plan.0);
@@ -1631,6 +1763,7 @@ pub(crate) async fn rollback(
 		services.shipping(),
 		&access.organization,
 		&target_scale,
+		super::billing::ScaleFrom::Release,
 	)?;
 	// A rollback applies the spec as it was recorded, variables included.
 	// Its secrets are read when the release is claimed, as they are now, so
@@ -1649,16 +1782,12 @@ pub(crate) async fn rollback(
 	.await?;
 
 	if !missing.is_empty() {
+		// In the shape of every rollback refusal: the deployment, what it
+		// needs, and the command that gives it.
+		let (names, set) = secrets_wanted(&missing);
 		return Err(rpc::Error::conflict(format!(
-			"secret_missing: #{to} starts with {} that `{environment_name}` no longer has: {}. \
-			 Set {} again, or deploy instead",
-			if missing.len() == 1 {
-				"a secret"
-			} else {
-				"secrets"
-			},
-			missing.join(", "),
-			if missing.len() == 1 { "it" } else { "them" },
+			"secret_missing: deployment #{to} of `{environment_name}` starts with {names}, which \
+			 `{environment_name}` no longer has; {set}, or deploy instead"
 		)));
 	}
 
@@ -1938,10 +2067,16 @@ fn rescale_processes(
 /// resources/replicas. When the environment has no live deployment yet (or
 /// already has a deployment or restore in flight, or an uncertain schema),
 /// this is a no-op and the saved scale will apply on the next deploy.
-/// A spend-cap or plan-limit suspension holds against a scale edit: it would
-/// queue a release that wakes the environment, and only the sweep's resume
-/// and `wake_environment`, which re-check the limits first, may end those.
-/// An idle hibernation is the one a release may end. The refusal is the one
+/// A spend-cap suspension holds against a scale edit: it would queue a
+/// release that wakes the environment, and only the sweep's resume and
+/// `wake_environment`, which re-check the cap first, may end it. A plan
+/// limit ends here once every process fits: `update_environment` held each
+/// process it changed to the plan before it saved this scale, and
+/// `apply_live_scale` queues nothing while one it left alone is still over,
+/// so the release that applies the last fix starts the environment again
+/// within the plan, as the refusals say ("change its scale to one the plan
+/// allows"); the answer is `true` then. An idle
+/// hibernation is one a release may end too. The cap's refusal is the one
 /// `wake_environment` gives, and a scale edit takes no other operation's
 /// turn.
 ///
@@ -1950,105 +2085,56 @@ fn rescale_processes(
 /// That refusal, or when the database fails.
 async fn refuse_suspended_scale(
 	tx: &Tx,
+	shipping: &Shipping,
+	access: &authorize::Access,
 	placement: &Placement,
 	environment: &Environment,
-) -> rpc::Result<()> {
+) -> rpc::Result<bool> {
+	let lifts = placement.suspended_reason.as_deref() == Some("plan_limit_exceeded");
 	match placement.suspended_reason.as_deref() {
-		None | Some("idle_hibernation") => {}
+		None | Some("idle_hibernation" | "plan_limit_exceeded") => {}
 		Some("spend_cap_reached") => {
-			return Err(rpc::Error::conflict(
-				"spend_cap_reached: raise the organisation's spend cap or wait for the next \
-				 billing month to resume this environment",
-			));
-		}
-		Some("plan_limit_exceeded") => {
-			return Err(rpc::Error::conflict(
-				"plan_limit_exceeded: upgrade the organisation's plan or deploy with a smaller \
-				 scale to resume this environment",
-			));
+			return Err(super::billing::stopped_at_cap_for(tx, shipping, access).await?);
 		}
 		Some(other) => {
 			return Err(rpc::Error::conflict(format!(
-				"environment_suspended: cannot scale environment suspended for `{other}`"
+				"environment_suspended: the cloud stopped this environment for a reason this \
+				 version doesn't know (`{other}`), so its scale can't change until that's lifted"
 			)));
 		}
 	}
 
 	if super::billing::environment_has_active_job(tx, environment.id).await? {
-		return Err(rpc::Error::conflict(
-			"deployment_in_flight: another operation is already running for this environment",
-		));
+		return Err(still_busy(environment));
 	}
-
-	Ok(())
+	Ok(lifts)
 }
 
-pub(crate) async fn apply_live_scale(
-	cx: &rpc::MutationCx,
-	services: &super::Services,
-	access: &authorize::Access,
-	project: &Project,
-	environment: &Environment,
-) -> rpc::Result<()> {
-	let environment_id = environment.id;
-	let Some(live) = Deployment::query()
-		.filter(|row| row.live_environment.eq(Some(environment_id)))
-		.first(cx.tx())
-		.await?
-	else {
-		return Ok(());
-	};
+/// Whether something holds `environment` now, so a release for its scale has
+/// to wait: a deployment in flight, or a restore.
+async fn is_held(tx: &Tx, environment: &Environment) -> rpc::Result<bool> {
+	let id = environment.id;
 	let in_flight = Deployment::query()
-		.filter(|row| row.in_flight_environment.eq(Some(environment_id)))
-		.first(cx.tx())
+		.filter(|row| row.in_flight_environment.eq(Some(id)))
+		.first(tx)
 		.await?;
 
-	if in_flight.is_some()
-		|| super::backups::refuse_restoring(cx.tx(), environment)
+	Ok(in_flight.is_some()
+		|| super::backups::refuse_restoring(tx, environment)
 			.await
-			.is_err()
-	{
-		return Ok(());
-	}
-	let Some(placement) = Placement::query()
-		.filter(|row| row.environment_id.eq(environment_id))
-		.first(cx.tx())
-		.await?
-		.filter(|row| !row.schema_uncertain)
-	else {
-		return Ok(());
-	};
-	refuse_suspended_scale(cx.tx(), &placement, environment).await?;
-	let (Some(build), Some(mut spec)) = (live.build.0.clone(), live.spec.0.clone()) else {
-		return Ok(());
-	};
+			.is_err())
+}
 
-	let cluster_id = placement.cluster_id;
-	let cluster = Cluster::query()
-		.filter(|row| row.id.eq(cluster_id))
-		.one(cx.tx())
-		.await?;
-	let previous_processes = spec.processes.clone();
-	let mut plan = live.plan.0.clone();
-
-	if !rescale_processes(&mut spec, &mut plan, &environment.scale.0, &cluster.facts.0) {
-		return Ok(());
-	}
-
-	if is_scaling_up(&previous_processes, &spec.processes) {
-		super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
-	}
-
-	let database = rollback_database(cx.tx(), &live, environment, placement.cluster_id).await?;
-	let hosted = rollback_notifications(cx.tx(), &live, environment, placement.cluster_id).await?;
-	let missing = missing_secrets(
-		cx.tx(),
-		environment_id,
-		&spec,
-		database.is_some(),
-		hosted.is_some(),
-	)
-	.await?;
+/// `Conflict` (`secret_missing`) when `spec` starts with secrets that
+/// `environment` no longer has, so it can't be started at another scale.
+async fn refuse_scale_without_secrets(
+	tx: &Tx,
+	environment: &Environment,
+	spec: &leptoskit_cloud_runtime::ReleaseSpec,
+	database: bool,
+	notifications: bool,
+) -> rpc::Result<()> {
+	let missing = missing_secrets(tx, environment.id, spec, database, notifications).await?;
 
 	if !missing.is_empty() {
 		return Err(rpc::Error::conflict(format!(
@@ -2064,6 +2150,124 @@ pub(crate) async fn apply_live_scale(
 			if missing.len() == 1 { "it" } else { "them" },
 		)));
 	}
+
+	Ok(())
+}
+
+/// `Conflict` (`secret_missing`) when `live` starts with secrets that
+/// `environment` no longer has. A resume release replays the live spec, and
+/// its secrets are read as they are now: one the environment no longer
+/// keeps would wake nothing.
+async fn refuse_wake_without_secrets(
+	tx: &Tx,
+	environment: &Environment,
+	live: &Deployment,
+) -> rpc::Result<()> {
+	if let Some(spec) = live.spec.0.as_ref() {
+		let missing = missing_secrets(
+			tx,
+			environment.id,
+			spec,
+			live.plan.0.postgres.is_some(),
+			live.plan.0.notifications.is_some(),
+		)
+		.await?;
+
+		if !missing.is_empty() {
+			// As a rollback says it: what it needs, and the command that
+			// gives it.
+			let (names, set) = secrets_wanted(&missing);
+			return Err(rpc::Error::conflict(format!(
+				"secret_missing: waking `{}` needs {names}, which it no longer has; {set}, or \
+				 deploy instead",
+				environment.name,
+			)));
+		}
+	}
+
+	Ok(())
+}
+
+/// Queues the release that applies an environment's saved scale, and
+/// answers whether it did: `false` when there's nothing live to restart, an
+/// operation holds the environment, or a stop over the plan's limits holds.
+pub(crate) async fn apply_live_scale(
+	cx: &rpc::MutationCx,
+	services: &super::Services,
+	access: &authorize::Access,
+	project: &Project,
+	environment: &Environment,
+) -> rpc::Result<bool> {
+	let environment_id = environment.id;
+	let Some(live) = Deployment::query()
+		.filter(|row| row.live_environment.eq(Some(environment_id)))
+		.first(cx.tx())
+		.await?
+	else {
+		return Ok(false);
+	};
+
+	if is_held(cx.tx(), environment).await? {
+		return Ok(false);
+	}
+	let Some(mut placement) = Placement::query()
+		.filter(|row| row.environment_id.eq(environment_id))
+		.first(cx.tx())
+		.await?
+		.filter(|row| !row.schema_uncertain)
+	else {
+		return Ok(false);
+	};
+	let lifts = refuse_suspended_scale(
+		cx.tx(),
+		services.shipping(),
+		access,
+		&placement,
+		environment,
+	)
+	.await?;
+	if let Err(over) = super::billing::refuse_scale_above_plan(
+		services.shipping(),
+		&access.organization,
+		&environment.scale.0,
+		super::billing::ScaleFrom::Saved(&environment.name),
+	) {
+		// Stopped over the plan's limits, a process the edit left alone is
+		// still over: the edit is kept, and the stop holds until the edit
+		// that brings the last one within them. A running environment
+		// takes no release with a process over its plan.
+		return if lifts { Ok(false) } else { Err(over) };
+	}
+	let (Some(build), Some(mut spec)) = (live.build.0.clone(), live.spec.0.clone()) else {
+		return Ok(false);
+	};
+
+	let cluster_id = placement.cluster_id;
+	let cluster = Cluster::query()
+		.filter(|row| row.id.eq(cluster_id))
+		.one(cx.tx())
+		.await?;
+	let previous_processes = spec.processes.clone();
+	let mut plan = live.plan.0.clone();
+
+	if !rescale_processes(&mut spec, &mut plan, &environment.scale.0, &cluster.facts.0) {
+		return Ok(false);
+	}
+
+	if is_scaling_up(&previous_processes, &spec.processes) {
+		super::billing::refuse_over_cap(cx.tx(), services.shipping(), access).await?;
+	}
+
+	let database = rollback_database(cx.tx(), &live, environment, placement.cluster_id).await?;
+	let hosted = rollback_notifications(cx.tx(), &live, environment, placement.cluster_id).await?;
+	refuse_scale_without_secrets(
+		cx.tx(),
+		environment,
+		&spec,
+		database.is_some(),
+		hosted.is_some(),
+	)
+	.await?;
 
 	let database = repoint_database(&mut spec, database);
 	let notifications = repoint(&mut spec, hosted);
@@ -2142,9 +2346,15 @@ pub(crate) async fn apply_live_scale(
 		},
 	)
 	.await?;
+	// Stopped over the plan's limits, the release that applies a scale the
+	// plan allows starts it again, as `wake_environment`'s does.
+	if lifts {
+		placement.suspended_reason = None;
+		placement.save(cx.tx()).await?;
+	}
 	let waker = services.clone();
 	cx.after_commit(async move { jobs::wake(&waker) });
-	Ok(())
+	Ok(true)
 }
 
 /// The number of the deployment live in `environment`.
@@ -2198,15 +2408,33 @@ pub(crate) async fn cancel_deployment(
 	let environment = environment(cx.tx(), &project, environment_name).await?;
 	let row = by_number(cx.tx(), &environment, number).await?;
 
-	if !matches!(
-		row.state.0,
-		DeploymentState::Queued | DeploymentState::Building
-	) {
-		return Err(rpc::Error::conflict(format!(
-			"not_cancellable: #{number} is {}; only a queued or building deployment can be \
-			 cancelled",
-			row.state.0.name()
-		)));
+	// Past its build it's changing what runs, and a finished one has
+	// nothing left to stop: the list's words for each.
+	let name = &environment.name;
+	match row.state.0 {
+		DeploymentState::Queued | DeploymentState::Building => {}
+		DeploymentState::Migrating | DeploymentState::RollingOut => {
+			return Err(rpc::Error::conflict(format!(
+				"not_cancellable: deployment #{number} of `{name}` is {}, past where it can be \
+				 stopped; wait for it to finish: `lk cloud deployments` lists it",
+				row.state.0.name().replace('_', " ")
+			)));
+		}
+		DeploymentState::Live
+		| DeploymentState::Superseded
+		| DeploymentState::Failed { .. }
+		| DeploymentState::Cancelled => {
+			let state = match row.state.0 {
+				DeploymentState::Live => "is live",
+				DeploymentState::Superseded => "already ran",
+				DeploymentState::Failed { .. } => "already failed",
+				_ => "is already cancelled",
+			};
+			return Err(rpc::Error::conflict(format!(
+				"not_cancellable: deployment #{number} of `{name}` {state}, so there's nothing to \
+				 stop; only a queued or building deployment can be"
+			)));
+		}
 	}
 
 	stop_jobs(cx.tx(), row.id).await?;
@@ -2459,11 +2687,11 @@ pub(crate) async fn before_removal(
 			stop_jobs(tx, row.id).await?;
 		} else {
 			return Err(rpc::Error::conflict(format!(
-				"deployment_in_flight: #{} of `{}` is {}; wait for it to finish before deleting \
-				 the environment",
+				"deployment_in_flight: deployment #{} of `{}` is {}; wait for it to finish before \
+				 deleting the environment (`lk cloud deployments` lists it)",
 				row.number,
 				environment.name,
-				row.state.0.name()
+				row.state.0.name().replace('_', " ")
 			)));
 		}
 	}
@@ -2479,7 +2707,7 @@ pub(crate) async fn before_removal(
 
 	if unsettled {
 		return Err(rpc::Error::conflict(format!(
-			"deployment_in_flight: `{}`'s cluster is still applying or removing a release, or \
+			"deployment_in_flight: the cluster of `{}` is still applying or removing a release, or \
 			 backing up or restoring its database, or it is publishing to a store, or an operator \
 			 hasn't reconciled one; wait for it before deleting the environment",
 			environment.name
@@ -2642,26 +2870,53 @@ pub(crate) async fn release_claimed(tx: &Tx, job: &Job, attempt: u32) -> rpc::Re
 }
 
 /// Why a finished build may not release: the sweep suspended its placement
-/// for a spend cap or a plan limit while it ran. Queueing its release would
-/// wake the environment, and only the sweep's resume and
-/// `wake_environment`, which re-check the limits first, may end those
-/// suspensions. An idle hibernation is the one a release may end.
+/// for a spend cap, or for a plan limit its own scale still passes, while it
+/// ran or before. Queueing its release would wake the environment, and only
+/// the sweep's resume and `wake_environment`, which re-check the limits
+/// first, may end those suspensions. An idle hibernation is the one a
+/// release may end; a plan limit ends here too when the new deployment's
+/// scale fits the plan as it is now (`deploy` refused it otherwise), as
+/// the refusals say ("change its scale to one the plan allows"): its
+/// release starts the environment again, as `wake_environment`'s does.
 async fn suspended_build_blocker(
 	tx: &Tx,
-	environment: Id<Environment>,
-) -> leptoskit_db::Result<Option<(String, Blocker)>> {
-	let placement = Placement::query()
-		.filter(|placement| placement.environment_id.eq(environment))
+	shipping: &Shipping,
+	deployment: &Deployment,
+) -> rpc::Result<Option<(String, Blocker)>> {
+	let environment_id = deployment.environment_id;
+	let mut placement = Placement::query()
+		.filter(|placement| placement.environment_id.eq(environment_id))
 		.one(tx)
 		.await?;
-	Ok(placement
-		.suspended_reason
-		.as_deref()
-		.and_then(|reason| match reason {
-			"spend_cap_reached" => Some((reason.to_owned(), Blocker::SpendCapReached)),
-			"plan_limit_exceeded" => Some((reason.to_owned(), Blocker::QuotaExceeded)),
-			_ => None,
-		}))
+	match placement.suspended_reason.as_deref() {
+		Some(reason @ "spend_cap_reached") => {
+			Ok(Some((reason.to_owned(), Blocker::SpendCapReached)))
+		}
+		Some(reason @ "plan_limit_exceeded") => {
+			let organization = Org::one(tx, deployment.organization_id).await?;
+			let environment = Environment::query()
+				.filter(|environment| environment.id.eq(environment_id))
+				.one(tx)
+				.await?;
+			let fits = super::billing::refuse_plan_limits_for_live(
+				tx,
+				shipping,
+				&organization,
+				&environment,
+				&placement,
+				deployment,
+			)
+			.await
+			.is_ok();
+			if !fits {
+				return Ok(Some((reason.to_owned(), Blocker::QuotaExceeded)));
+			}
+			placement.suspended_reason = None;
+			placement.save(tx).await?;
+			Ok(None)
+		}
+		_ => Ok(None),
+	}
 }
 
 /// What a build's outcome does to its deployment. A deployment that was
@@ -2675,6 +2930,7 @@ pub(crate) async fn build_finished(
 	job: &Job,
 	outcome: &BuildOutcome,
 	issuer: &str,
+	shipping: &Shipping,
 ) -> rpc::Result<()> {
 	let Some(mut changing) = changing_for(tx, job).await? else {
 		return Ok(());
@@ -2703,7 +2959,7 @@ pub(crate) async fn build_finished(
 			// refuses with, instead of queueing a release past the
 			// suspension.
 			if let Some((reason, blocker)) =
-				suspended_build_blocker(tx, changing.row.environment_id).await?
+				suspended_build_blocker(tx, shipping, &changing.row).await?
 			{
 				changing.stamp(
 					&LineKind::Server,
@@ -3125,9 +3381,11 @@ pub(crate) async fn queue_resume_release(
 /// # Errors
 ///
 /// `NotFound` when the project or environment doesn't exist; `Conflict` when
-/// the environment isn't deployed, is suspended for billing or plan limits,
-/// exceeds current billing/plan limits, or has a deployment or cluster job
-/// already in flight.
+/// the environment isn't deployed, is stopped at the spend cap or with a
+/// process still over its plan's limits, exceeds current billing/plan
+/// limits, or has a deployment or cluster job already in flight. Stopped
+/// over the limits with every process fitting now, it applies the saved
+/// scale (`apply_live_scale`), which ends the stop.
 pub(crate) async fn wake_environment(
 	cx: &rpc::MutationCx,
 	organization: &str,
@@ -3151,9 +3409,10 @@ pub(crate) async fn wake_environment(
 		.first(cx.tx())
 		.await?
 	else {
-		return Err(rpc::Error::conflict(
-			"not_deployed: this environment has not been deployed yet",
-		));
+		return Err(rpc::Error::conflict(format!(
+			"not_deployed: nothing has shipped to `{environment_name}` yet, so there's nothing to \
+			 wake: `lk cloud deploy`, in the app's folder, ships it"
+		)));
 	};
 
 	match placement.suspended_reason.as_deref() {
@@ -3164,26 +3423,74 @@ pub(crate) async fn wake_environment(
 			});
 		}
 		Some("spend_cap_reached") => {
-			return Err(rpc::Error::conflict(
-				"spend_cap_reached: raise the organisation's spend cap or wait for the next \
-				 billing month to resume this environment",
-			));
+			return Err(
+				super::billing::stopped_at_cap_for(cx.tx(), services.shipping(), &access).await?,
+			);
 		}
 		Some("plan_limit_exceeded") => {
-			return Err(rpc::Error::conflict(
-				"plan_limit_exceeded: upgrade the organisation's plan or deploy with a smaller \
-				 scale to resume this environment",
-			));
+			// A process still over the plan keeps the stop: its refusal names
+			// the change that fits.
+			if super::billing::refuse_scale_above_plan(
+				services.shipping(),
+				&access.organization,
+				&environment.scale.0,
+				super::billing::ScaleFrom::Release,
+			)
+			.is_err()
+			{
+				return Err(super::billing::stopped_over_limits(
+					services.shipping(),
+					&access.organization,
+					&environment,
+				));
+			}
+			// Every process fits now, but the edit that brought the last one
+			// within the plan couldn't start it (a deployment or a restore
+			// held the environment then): waking applies the saved scale, as
+			// that edit would have, and ends the stop. When the live release
+			// already runs this scale, the plan changed under it instead, and
+			// the resume below replays it.
+			refuse_in_flight(cx.tx(), &environment).await?;
+			super::backups::refuse_restoring(cx.tx(), &environment).await?;
+			if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
+				return Err(still_busy(&environment));
+			}
+			super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
+			if Box::pin(apply_live_scale(
+				cx,
+				services,
+				&access,
+				&project,
+				&environment,
+			))
+			.await?
+			{
+				audit::record(
+					cx.tx(),
+					&Actor::from(&access.caller),
+					"environment.wake",
+					Some(access.organization.id),
+					Some(project.id),
+					Some(environment.name.clone()),
+					&client(cx.context()),
+				)
+				.await?;
+				return Ok(crate::deployments::WakeResult {
+					queued: true,
+					environment: environment.name,
+				});
+			}
 		}
 		Some("idle_hibernation") => {}
 		Some(other) => {
 			return Err(rpc::Error::conflict(format!(
-				"environment_suspended: cannot wake environment suspended for `{other}`"
+				"environment_suspended: the cloud stopped this environment for a reason this \
+				 version doesn't know (`{other}`), so a wake can't start it"
 			)));
 		}
 	}
 
-	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access.organization).await?;
+	super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
 	let Some(live) = Deployment::query()
 		.filter(|row| row.live_environment.eq(Some(environment_id)))
 		.first(cx.tx())
@@ -3202,40 +3509,11 @@ pub(crate) async fn wake_environment(
 		&live,
 	)
 	.await?;
-	// A resume release replays the live spec, and its secrets are read as
-	// they are now: one the environment no longer keeps would wake nothing.
-	if let Some(spec) = live.spec.0.as_ref() {
-		let missing = missing_secrets(
-			cx.tx(),
-			environment_id,
-			spec,
-			live.plan.0.postgres.is_some(),
-			live.plan.0.notifications.is_some(),
-		)
-		.await?;
-
-		if !missing.is_empty() {
-			return Err(rpc::Error::conflict(format!(
-				"secret_missing: waking `{}` requires {} that it no longer has: {}. Set {} again, \
-				 or deploy instead",
-				environment.name,
-				if missing.len() == 1 {
-					"a secret"
-				} else {
-					"secrets"
-				},
-				missing.join(", "),
-				if missing.len() == 1 { "it" } else { "them" },
-			)));
-		}
-	}
-
+	refuse_wake_without_secrets(cx.tx(), &environment, &live).await?;
 	refuse_in_flight(cx.tx(), &environment).await?;
 
 	if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
-		return Err(rpc::Error::conflict(
-			"deployment_in_flight: another operation is already running for this environment",
-		));
+		return Err(still_busy(&environment));
 	}
 
 	if !queue_resume_release(
@@ -3346,7 +3624,9 @@ fn migrations_pending(changing: &Changing) -> bool {
 
 /// Clears a placement's suspension only when it was an idle hibernation.
 /// Spend-cap and plan-limit suspensions belong to the sweep's resume and
-/// `wake_environment`, which re-check the limits before queueing a resume.
+/// `wake_environment`, which re-check the limits before queueing a resume;
+/// a plan limit ends too when a scale edit or a build that fits the plan
+/// queues its release (`apply_live_scale`, `suspended_build_blocker`).
 fn wake_if_idle_hibernation(placement: &mut Placement) {
 	if placement
 		.suspended_reason

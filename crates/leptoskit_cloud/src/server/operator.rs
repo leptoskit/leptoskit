@@ -427,7 +427,7 @@ pub(crate) async fn set_cluster_facts(
 
 	if facts.postgres.is_none() && super::databases::on_cluster(cx.tx(), cluster.id).await? {
 		return Err(rpc::Error::conflict(format!(
-			"cluster_has_databases: environments keep a database on `{name}`'s Postgres server, \
+			"cluster_has_databases: environments keep a database on the Postgres server of `{name}`, \
 			 so its facts must say where it is"
 		)));
 	}
@@ -436,8 +436,8 @@ pub(crate) async fn set_cluster_facts(
 		for shard in super::databases::in_use_shards_on_cluster(cx.tx(), cluster.id).await? {
 			if postgres.resolve_shard(Some(&shard)).is_none() {
 				return Err(rpc::Error::conflict(format!(
-					"cluster_has_databases: environments keep a database on `{name}`'s Postgres \
-					 shard `{shard}`, so its facts must keep that shard"
+					"cluster_has_databases: environments keep a database on shard `{shard}` of \
+					 the Postgres server of `{name}`, so its facts must keep that shard"
 				)));
 			}
 		}
@@ -454,8 +454,8 @@ pub(crate) async fn set_cluster_facts(
 
 	if facts.postgres.is_none() && super::notifications::on_cluster(cx.tx(), cluster.id).await? {
 		return Err(rpc::Error::conflict(format!(
-			"cluster_has_databases: environments keep a notifications database on `{name}`'s \
-			 Postgres server, so its facts must say where it is"
+			"cluster_has_databases: environments keep a notifications database on the \
+			 Postgres server of `{name}`, so its facts must say where it is"
 		)));
 	}
 
@@ -660,7 +660,8 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 	let organization = match &args.organization {
 		Some(slug) => Some(Org::by_slug(cx.tx(), slug.as_str()).await?.ok_or_else(|| {
 			rpc::Error::not_found(format!(
-				"organization_not_found: there is no organisation `{slug}`"
+				"organization_not_found: no organisation has the slug `{}`",
+				super::shown(slug)
 			))
 		})?),
 		None => None,
@@ -1050,7 +1051,7 @@ async fn issue_invite(
 
 		None if args.plan_days.is_some() => {
 			return Err(rpc::Error::invalid(
-				"invalid_days: plan_days needs a plan to grant",
+				"invalid_days: a grant's length needs a plan to grant",
 			));
 		}
 
@@ -1063,8 +1064,8 @@ async fn issue_invite(
 
 	if !(1..=crate::operator::MAX_INVITE_USES).contains(&max_uses) {
 		return Err(rpc::Error::invalid(format!(
-			"invalid_max_uses: max_uses must be between 1 and {}",
-			crate::operator::MAX_INVITE_USES
+			"invalid_max_uses: an invite is used from 1 to {} times",
+			crate::billing::grouped(u64::from(crate::operator::MAX_INVITE_USES))
 		)));
 	}
 
@@ -1074,8 +1075,8 @@ async fn issue_invite(
 		Some(days) => {
 			if !(1..=crate::operator::MAX_INVITE_DAYS).contains(&days) {
 				return Err(rpc::Error::invalid(format!(
-					"invalid_expiry: expires_in_days must be between 1 and {}",
-					crate::operator::MAX_INVITE_DAYS
+					"invalid_expiry: an invite lasts from 1 to {} days",
+					crate::billing::grouped(u64::from(crate::operator::MAX_INVITE_DAYS))
 				)));
 			}
 
@@ -1238,7 +1239,7 @@ async fn load_collectible_candidates(
 		Collectible::Slug(slug) => {
 			let org = Org::by_slug(cx.db(), slug.as_str()).await?.ok_or_else(|| {
 				rpc::Error::not_found(format!(
-					"organization_not_found: there is no organisation `{}`",
+					"organization_not_found: no organisation has the slug `{}`",
 					super::shown(slug)
 				))
 			})?;
@@ -1246,9 +1247,9 @@ async fn load_collectible_candidates(
 		}
 		Collectible::Id(id) => {
 			let id = Id::<Organization>::from_uuid(*id);
-			let org = Org::find(cx.db(), id)
-				.await?
-				.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+			let org = Org::find(cx.db(), id).await?.ok_or_else(|| {
+				rpc::Error::not_found("organization_not_found: no organisation has that id")
+			})?;
 			Some(org)
 		}
 	};
@@ -1578,7 +1579,12 @@ pub(crate) async fn reconcile_collections(
 			.filter(|r| r.slug.eq(slug.as_str()))
 			.first(db)
 			.await?
-			.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+			.ok_or_else(|| {
+				rpc::Error::not_found(format!(
+					"organization_not_found: no organisation has the slug `{}`",
+					super::shown(&slug)
+				))
+			})?;
 		query = query.filter(|r| r.organization_id.eq(org.id));
 	}
 
@@ -1792,9 +1798,9 @@ async fn record_solana_collection_tx(
 	}
 
 	let org_id = Id::<Organization>::from_uuid(args.organization);
-	let org = Org::find(cx.tx(), org_id)
-		.await?
-		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+	let org = Org::find(cx.tx(), org_id).await?.ok_or_else(|| {
+		rpc::Error::not_found("organization_not_found: no organisation has that id")
+	})?;
 	// Serialize allocations against this billing account before comparing
 	// outstanding usage. On SQLite the mutation already owns the write
 	// transaction.
@@ -1906,9 +1912,9 @@ pub(crate) async fn record_solana_collection(
 	let signature =
 		super::subscriptions::validate_tx_signature(Some(tx_signature))?.ok_or_else(invalid)?;
 	let org_id = Id::<Organization>::from_uuid(organization);
-	let org = Org::find(services.db(), org_id)
-		.await?
-		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+	let org = Org::find(services.db(), org_id).await?.ok_or_else(|| {
+		rpc::Error::not_found("organization_not_found: no organisation has that id")
+	})?;
 	let pending = crate::tables::CollectionAttempt::query()
 		.filter(|r| r.organization_id.eq(org.id))
 		.first(services.db())

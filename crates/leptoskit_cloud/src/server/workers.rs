@@ -1095,6 +1095,7 @@ pub(crate) async fn finish(
 				&row,
 				outcome,
 				services.origin(),
+				services.shipping(),
 			))
 			.await?;
 		}

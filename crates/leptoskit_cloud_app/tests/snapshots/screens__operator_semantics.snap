@@ -1,121 +1,186 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 668
 expression: desktop.semantics()
 ---
+button "Skip to the page"
 banner
   button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  button "Account"
+  status "" live=polite atomic
+  button "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
   button "Your account"
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
+navigation "Console: ana"
   button "Projects"
   button "New project"
-  button "Billing"
-  button "Organisation settings"
-  button "Operator" [current=page]
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana"
+  group "This cloud"
+    button "Operator" [current=page]
 main
   heading(1) "Operator"
-  button "Refresh operator settings"
-  text "Manage access, plans, prices and individual limits for this cloud."
+  button "Refresh the lists, limits and prices"
+  status "" live=polite atomic
+  text "While this cloud is invite-only, invites and the waitlist decide who gets in. Plan grants, limits and prices decide what each organisation may use."
+  button "Waitlist"
+  button "Plan grants"
+  button "Limits"
+  button "Plans and prices"
   region "Invites"
     heading(2) "Invites"
+    text "A code lets someone in while this cloud is invite-only."
     group "Issue an invite"
-      textbox "What it's for"
-      textbox "Only for this email (optional)"
-      textbox "Uses"
-      textbox "Days until it expires (optional)"
-      radiogroup "Plan it grants (optional)"
-        radio "No plan" [checked=true]
+      text "Note (optional)"
+      textbox "Note (optional)" description="Who it's for, such as Beta group. Only operators see it, in this list."
+      text "Who it's for, such as Beta group. Only operators see it, in this list."
+      text "Only for this email (optional)"
+      textbox "Only for this email (optional)" description="Left empty, anyone with the code can use it."
+      text "Left empty, anyone with the code can use it."
+      text "Uses"
+      textbox "Uses" [required=true]
+      text "Days until it expires (optional)"
+      textbox "Days until it expires (optional)" description="Left empty, it never expires."
+      text "Left empty, it never expires."
+      radiogroup "Plan it grants"
+        radio "Usual plan" [checked=true] description="The usual plan is the one anyone signing up gets: this cloud's trial, if it has one, then its free plan."
         radio "Hobby" [checked=false]
         radio "Pro" [checked=false]
         radio "Staff" [checked=false]
+      text "The usual plan is the one anyone signing up gets: this cloud's trial, if it has one, then its free plan."
       button "Issue invite"
+      text ""
+    status "" live=polite atomic
     list "Invites"
       listitem
         text "lki_9f2c41d0…"
         text "Beta group"
-        text "3 of 25 used · grants Pro for 30 days · expires 31 Jan 2099"
+        list
+          listitem
+            text "3 of 25\u{a0}used"
+          listitem
+            text "grants Pro for 30\u{a0}days"
+          listitem
+            text "expires 31\u{a0}January\u{a0}2099"
         button "Revoke the invite for Beta group"
       listitem
         text "lki_5b7e0a13…"
         text "Mara at Fjord"
         text "mara@fjord.example"
-        text "0 of 1 used · grants Staff · never expires"
+        list
+          listitem
+            text "0 of 1\u{a0}used"
+          listitem
+            text "grants\u{a0}Staff"
+          listitem
+            text "never\u{a0}expires"
         button "Revoke the invite for Mara at Fjord"
       listitem
         text "lki_0d44e9aa…"
         img "Used up"
         text "Conference"
-        text "50 of 50 used · never expires"
+        list
+          listitem
+            text "50 of 50\u{a0}used"
+          listitem
+            text "never\u{a0}expires"
       listitem
         text "lki_77a1b2c3…"
         img "Expired"
         text "Old link"
-        text "0 of 1 used · expired 25 Nov 2026"
+        list
+          listitem
+            text "0 of 1\u{a0}used"
+          listitem
+            text "expired 25\u{a0}November\u{a0}2026"
       listitem
         text "lki_c0ffee12…"
         img "Revoked"
         text "Leaked on a forum"
-        text "1 of 10 used · never expires"
+        list
+          listitem
+            text "1 of 10\u{a0}used"
+          listitem
+            text "never\u{a0}expires"
   region "Waitlist"
     heading(2) "Waitlist"
+    text "People who asked to get in, the longest waiting first."
+    status "" live=polite atomic
     list "Waiting"
       listitem
         text "early@example.com"
-        text "Joined 28 Nov 2026"
+        text "Joined 28\u{a0}November\u{a0}2026"
         button "Let early@example.com in"
       listitem
         text "noor@example.com"
-        text "Joined 30 Nov 2026"
+        text "Joined 30\u{a0}November\u{a0}2026"
         button "Let noor@example.com in"
     heading(3) "Let in"
     list "Let in"
       listitem
         text "lee@example.com"
-        text "Let in 29 Nov 2026"
+        text "Let in 29\u{a0}November\u{a0}2026"
   region "Plan grants"
     heading(2) "Plan grants"
+    text "A plan for an organisation without payment, for as long as you say."
     group "Grant a plan"
-      textbox "Organisation"
-      radiogroup "Plan"
+      text "Organisation"
+      textbox "Organisation" [required=true] description="The slug in its address, such as acme ."
+      text "The slug in its address, such as\u{a0}acme."
+      radiogroup "Plan" [required=true]
         radio "Hobby" [checked=false]
         radio "Pro" [checked=false]
         radio "Staff" [checked=false]
-      textbox "Note (optional)"
+      text "Days the plan lasts (optional)"
+      textbox "Days the plan lasts (optional)" description="Left empty, it lasts until it's revoked."
+      text "Left empty, it lasts until it's revoked."
+      text "Note (optional)"
+      textbox "Note (optional)" description="Why they have it, for the other operators."
+      text "Why they have it, for the other operators."
       button "Grant plan"
+      text ""
+    status "" live=polite atomic
     list "Plan grants"
       listitem
         text "fjord"
         text "Pro"
         img "Trial"
-        text "Until 3 Jan 2099 · from an invite"
+        list
+          listitem
+            text "Until 3\u{a0}January\u{a0}2099"
+          listitem
+            text "from an\u{a0}invite"
         text "Beta trial"
-        button "Take away fjord's Pro plan"
+        button "Revoke the Pro plan granted to fjord"
       listitem
         text "zest"
         text "Pro"
-        text "Until 1 Jun 2099"
-        button "Take away zest's Pro plan"
+        list
+          listitem
+            text "Until 1\u{a0}June\u{a0}2099"
+        button "Revoke the Pro plan granted to zest"
       listitem
         text "acme"
         text "Staff"
-        text "Until it's taken away"
+        list
+          listitem
+            text "Until it's\u{a0}revoked"
         text "Our own team"
-        button "Take away acme's Staff plan"
+        button "Revoke the Staff plan granted to acme"
   region "Organisation limits"
     heading(2) "Organisation limits"
-    text "Use a personal organisation’s slug to change one account. Its plan and billing stay the same."
-    textbox "Organisation slug"
+    text "Raise or lower what one organisation may use. Its plan and billing stay the same."
+    text "Organisation slug"
+    textbox "Organisation slug" [required=true] description="The slug in its address, such as acme . For one person's account, use their personal\u{a0}organisation's."
+    text "The slug in its address, such as acme. For one person's account, use their personal\u{a0}organisation's."
     button "Look up limits"
   region "Plans and prices"
     heading(2) "Plans and prices"
-    text "This cloud uses the deployment catalogue. Saving changes here replaces it for everyone."
+    text "What every plan costs and includes, for everyone on this cloud."
+    text "This cloud uses its deployment's catalogue. Saving one here replaces it for everyone."
     button "Edit catalogue"
 navigation "Sections"
-  button "Apps"
-  button "Operator" [current=page]
-  button "You"
+  button "Projects"
+  button "Billing"
+  button "Settings for ana"
+  button "Account" [current=location]

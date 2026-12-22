@@ -36,7 +36,6 @@ use super::organizations::membership_of;
 use super::organizations::writing;
 use crate::access::Role;
 use crate::tables::ApiToken;
-use crate::tables::Deployment;
 
 /// Where the audit log says these changes came from.
 const CLIENT: &str = "auth";
@@ -55,7 +54,7 @@ impl OnOrganization for Changes {
 		if let OrganizationChange::Create { .. } = change {
 			return Err(AuthError::organization_refused(
 				"make an organisation from the console's Organisations page, or with `lk cloud \
-				 org create`",
+				 org create <name>`",
 			));
 		}
 
@@ -157,18 +156,18 @@ async fn rename(
 	if slug != org.slug {
 		super::account::check_organization_slug(slug)
 			.map_err(|error| AuthError::organization_refused(error.to_string()))?;
-		let organization_id = org.id;
-
-		if let Some(row) = Deployment::query()
-			.filter(|row| {
-				row.organization_id.eq(organization_id) & row.in_flight_environment.is_not_null()
-			})
-			.first(tx)
-			.await?
-		{
+		if let Some(under_way) = super::deployments::under_way_in(tx, org.id).await? {
+			let super::deployments::UnderWay {
+				number,
+				project,
+				environment,
+				doing,
+			} = under_way;
 			return Err(AuthError::organization_refused(format!(
-				"deployment #{} is under way: wait for it, or cancel it, before changing the slug",
-				row.number
+				// The drop-in says it as plain words, so the path is in
+				// quotation marks here, as the username form says it.
+				"Deployment #{number} of \u{201c}{project}/{environment}\u{201d} is {doing}, and its \
+				 build carries the slug. Change the slug once that's done."
 			)));
 		}
 	}

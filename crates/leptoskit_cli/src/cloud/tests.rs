@@ -843,7 +843,15 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 			if operation == "update_environment" && path == "/rpc/environments" {
 				return json_response(json!([environment]));
 			}
-
+			if operation == "update_environment" && path == "/rpc/environment_status" {
+				return json_response(json!({
+					"environment": "staging",
+					"cluster": null,
+					"hostname": null,
+					"reported_at": null,
+					"processes": [],
+				}));
+			}
 			assert_eq!(path, format!("/rpc/{operation}"));
 			assert_eq!(serde_json::from_str::<Value>(body).unwrap(), expected);
 			*count.lock().unwrap() += 1;
@@ -872,12 +880,26 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 			file: None,
 		};
 		let output = execute(&args, &context).unwrap();
+		// A scale change also says whether it changed anything and whether
+		// the environment has shipped, from its status.
+		let response = if operation == "update_environment" {
+			let mut response = response;
+			response["changed"] = Value::Bool(true);
+			response["shipped"] = Value::Bool(false);
+			response
+		} else {
+			response
+		};
 		assert_eq!(output, response);
 		assert_eq!(*seen.lock().unwrap(), 1);
-		insta::assert_snapshot!(format!("cloud_output_{operation}"), human(&output));
-
+		// What the person reads: each command's own words where it has
+		// them (`status`, `deployments`, a scale change), else every field.
+		insta::assert_snapshot!(
+			format!("cloud_output_{operation}"),
+			format_human(&args, &output)
+		);
 		for secret in ["known-access", "known-refresh", "known-device"] {
-			assert!(!human(&output).contains(secret));
+			assert!(!format_human(&args, &output).contains(secret));
 			assert!(!format!("{output:?}").contains(secret));
 		}
 	}
@@ -1740,7 +1762,7 @@ fn cloud_billing_status_and_solana_autonomous_flow_with_api_token() {
 	let status = execute(&parsed(&["billing", "status", "--org", "acme"]), &context).unwrap();
 	assert_eq!(status["plan"], "hobby");
 	let rendered = billing::status_text(&status);
-	assert!(rendered.contains("Plan: hobby"), "{rendered}");
+	assert!(rendered.contains("Plan: Hobby"), "{rendered}");
 	assert!(rendered.contains("Solana plans:"), "{rendered}");
 
 	// 2. Autonomous prepare + Ed25519 sign + RPC submit + control-plane verify.
@@ -2104,15 +2126,16 @@ fn cloud_operator_grants_plans_and_issues_invites_that_carry_one() {
 	let granted = execute(&grant_args, &ctx).unwrap();
 	assert_eq!(
 		text(&grant_args, &granted),
-		"Granted `acme` the pro plan until 2026-12-31T00:00:00Z."
+		"Granted `acme` the Pro plan until 2026-12-31 00:00 UTC. Environments the plan allows start \
+		 again."
 	);
 
 	let list_args = parsed(&["operator", "plan", "list"]);
 	let listed = execute(&list_args, &ctx).unwrap();
 	assert_eq!(
 		text(&list_args, &listed),
-		"ORGANIZATION\tPLAN\tKIND\tENDS\tNOTE\nacme\tpro\tgrant\tnever\tdesign \
-		 partner\ndan\tpro\ttrial\t2026-12-31T00:00:00Z\t"
+		"ORGANIZATION\tPLAN\tKIND\tENDS\tNOTE\nacme\tPro\tgrant\tnever\tdesign \
+		 partner\ndan\tPro\ttrial\t2026-12-31 00:00 UTC\t"
 	);
 	assert_eq!(text(&list_args, &json!([])), "No plan grants.");
 
@@ -2120,7 +2143,7 @@ fn cloud_operator_grants_plans_and_issues_invites_that_carry_one() {
 	let revoked = execute(&revoke_args, &ctx).unwrap();
 	assert_eq!(
 		text(&revoke_args, &revoked),
-		"Revoked `acme`'s grant of the pro plan."
+		"Revoked the Pro plan granted to `acme`."
 	);
 
 	let issue_args = parsed(&[
@@ -2134,7 +2157,7 @@ fn cloud_operator_grants_plans_and_issues_invites_that_carry_one() {
 	]);
 	let issued = execute(&issue_args, &ctx).unwrap();
 	assert!(
-		text(&issue_args, &issued).ends_with("\nGrants: team for 30 days"),
+		text(&issue_args, &issued).ends_with("\nGrants: Team for 30 days"),
 		"{}",
 		text(&issue_args, &issued)
 	);
@@ -2206,15 +2229,12 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 	let join_args = parsed(&["waitlist", "join"]);
 	let joined = execute(&join_args, &ctx).unwrap();
 	assert_eq!(
-		format_human(&join_args.command, &joined),
-		"You're on the waitlist, since 2026-12-01T00:00:00Z. You'll get a mail at your verified \
-		 address when an operator lets you in."
+		format_human(&join_args, &joined),
+		"You're on the waitlist: you joined on 2026-12-01 00:00 UTC. An email goes to your \
+		 verified address when you're let in."
 	);
 	assert_eq!(
-		format_human(
-			&join_args.command,
-			&json!({ "admitted": true, "joined_at": null })
-		),
+		format_human(&join_args, &json!({ "admitted": true, "joined_at": null })),
 		"You're in already: there is nothing to wait for."
 	);
 
@@ -2224,15 +2244,15 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 	let row = [
 		entry_arg.as_str(),
 		"dave@example.com",
-		"2026-12-01T00:00:00Z",
+		"2026-12-01 00:00 UTC",
 		"waiting",
 	];
 	assert_eq!(
-		format_human(&list_args.command, &listed),
+		format_human(&list_args, &listed),
 		format!("ID\tEMAIL\tJOINED\tADMITTED\n{}", row.join("\t"))
 	);
 	assert_eq!(
-		format_human(&list_args.command, &json!([])),
+		format_human(&list_args, &json!([])),
 		"Nobody is on the waitlist."
 	);
 
@@ -2241,19 +2261,19 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 	]);
 	let admitted = execute(&admit_args, &ctx).unwrap();
 	assert_eq!(
-		format_human(&admit_args.command, &admitted),
-		"Let dave@example.com in on pro for 30 days, and mailed them."
+		format_human(&admit_args, &admitted),
+		"Let dave@example.com in on Pro for 30 days, and mailed them."
 	);
 	let plain_args = parsed(&["operator", "waitlist", "admit", &entry_arg]);
 	assert_eq!(
-		format_human(&plain_args.command, &admitted),
+		format_human(&plain_args, &admitted),
 		"Let dave@example.com in, and mailed them."
 	);
 	// What admitting left undone is said instead.
 	let mut already_in = admitted.clone();
 	already_in["skipped"] = json!({ "reason": "already_in" });
 	assert_eq!(
-		format_human(&admit_args.command, &already_in),
+		format_human(&admit_args, &already_in),
 		"dave@example.com was in already, another way: marked their entry, granted nothing, and \
 		 mailed nobody."
 	);
@@ -2261,7 +2281,7 @@ fn cloud_waitlist_is_joined_and_operators_let_people_in() {
 	let mut plan_kept = admitted.clone();
 	plan_kept["skipped"] = json!({ "reason": "plan_kept", "current_plan": "team" });
 	assert_eq!(
-		format_human(&admit_args.command, &plan_kept),
+		format_human(&admit_args, &plan_kept),
 		"Let dave@example.com in, and mailed them. Their organisation keeps its team plan, so pro \
 		 wasn't granted."
 	);
@@ -2766,7 +2786,7 @@ fn cloud_env_wake_defaults_to_environment_and_formats_output() {
 	assert_eq!(prod, json!({ "queued": true, "environment": "production" }));
 	assert_eq!(
 		ship::wake_text(&prod),
-		"Waking production (release job queued)."
+		"Waking production: it starts again in a moment."
 	);
 
 	// Respects `-e / --environment` when positional name is omitted.
@@ -2775,14 +2795,18 @@ fn cloud_env_wake_defaults_to_environment_and_formats_output() {
 		staging,
 		json!({ "queued": false, "environment": "staging" })
 	);
-	assert_eq!(ship::wake_text(&staging), "staging is already awake.");
+	assert_eq!(
+		ship::wake_text(&staging),
+		"staging isn't hibernating, so there's nothing to wake: a process asleep when idle wakes \
+		 at its next request."
+	);
 
 	// Positional environment overrides `-e`.
 	let preview = execute(&parsed(&["env", "wake", "preview", "-e", "staging"]), &ctx).unwrap();
 	assert_eq!(preview, json!({ "queued": true, "environment": "preview" }));
 	assert_eq!(
 		ship::wake_text(&preview),
-		"Waking preview (release job queued)."
+		"Waking preview: it starts again in a moment."
 	);
 
 	// Terminal escapes in server output are neutralized.
@@ -3033,9 +3057,9 @@ fn a_rename_says_where_the_old_slug_is_still_written() {
 	let moved = rename_text("team", &json!({ "slug": "crew", "name": "Crew" }));
 	assert_eq!(
 		moved,
-		"Renamed `team` to `crew` (Crew).\n\nUpdate `[cloud].organization` to \"crew\" in any \
-		 leptoskit.toml that names \"team\", and use `--org crew` from now on: nothing answers to \
-		 `team` any more, and anyone may take it. Deployed environments keep their addresses."
+		"Renamed `team` to `crew` (Crew).\n\nUpdate `[cloud].organization` to `crew` in any \
+		 project that names `team`, and use `--org crew` from now on: nothing answers to `team` \
+		 any more, and anyone may take it. Environments you've shipped keep their addresses."
 	);
 	assert_eq!(
 		rename_text("team", &json!({ "slug": "team", "name": "Crew" })),
@@ -3286,7 +3310,7 @@ fn cloud_users_commands_reach_the_environments_app() {
 		assert_eq!(result, answer, "{name}");
 		insta::assert_snapshot!(
 			format!("cloud_users_output_{name}"),
-			format_human(&args.command, &result)
+			format_human(&args, &result)
 		);
 	}
 }
@@ -3302,15 +3326,13 @@ fn cloud_users_say_what_to_do_when_the_cloud_refuses() {
 		),
 		(
 			"not_shipped",
-			"Nothing has shipped to this environment yet, so its app has no users. Run `lk \
-			 deploy` first.",
+			"The app's own words. `lk cloud deploy`, in the app's folder, ships it.",
 		),
 		(
 			"reason_required",
-			"In production, say why with --reason. The app's activity and the cloud's audit log \
-			 keep it.",
+			"The app's own words. `--reason` gives it.",
 		),
-		("operator_refused", "the app's own words"),
+		("operator_refused", "The app's own words."),
 	];
 
 	for (code, said) in cases {
@@ -3352,7 +3374,10 @@ fn cloud_users_say_what_to_do_when_the_cloud_refuses() {
 	.unwrap_err();
 	assert_eq!(
 		error.to_string(),
-		"Pass the exact slug or ID with --confirm."
+		format!(
+			"To delete the user, confirm with the same address or ID, `{APP_USER}`. `--confirm` \
+			 takes it."
+		)
 	);
 
 	// An API token reads, with the `users` scope, and a change is a
@@ -3558,7 +3583,7 @@ fn cloud_users_orgs_reach_the_environments_app() {
 		assert_eq!(result, answer, "{name}");
 		insta::assert_snapshot!(
 			format!("cloud_users_orgs_output_{name}"),
-			format_human(&args.command, &result)
+			format_human(&args, &result)
 		);
 	}
 }
@@ -3603,7 +3628,7 @@ fn cloud_users_orgs_say_what_is_wrong() {
 	.unwrap_err();
 	assert_eq!(
 		error.to_string(),
-		"No member of acme has the address cy@acme.com. Check `lk cloud users orgs show`."
+		"No member of acme has the address cy@acme.com. `lk cloud users orgs show acme` lists them."
 	);
 
 	// Removing a member and deleting want them again.
@@ -3634,7 +3659,8 @@ fn cloud_users_orgs_say_what_is_wrong() {
 	.unwrap_err();
 	assert_eq!(
 		error.to_string(),
-		"Pass the exact slug or ID with --confirm."
+		"To delete the organisation, confirm with the same slug or ID, `acme`. `--confirm` takes \
+		 it."
 	);
 
 	// An app with nothing to set up.
@@ -3655,5 +3681,864 @@ fn cloud_users_orgs_say_what_is_wrong() {
 	assert_eq!(
 		error.to_string(),
 		"This app has nothing a setup link sets up: no domains, single sign-on or directory sync."
+	);
+}
+
+#[test]
+fn a_scale_change_says_what_it_did() {
+	let result = |extra: Value| {
+		let mut result = json!({
+			"name": "production",
+			"scale": {
+				"app": {"size": "s", "min": 0, "max": 1, "sleep": "when-idle"},
+				"services": {"worker": {"size": "xs", "min": 2, "max": 3, "sleep": "never"}},
+			},
+		});
+		for (key, value) in extra.as_object().unwrap() {
+			result[key] = value.clone();
+		}
+		result
+	};
+	let app = "Saved production's scale: `app` at `s`, one instance, sleeping when idle.";
+	for (extra, then) in [
+		(
+			json!({"changed": true, "shipped": true, "restarts": true}),
+			"production restarts at that scale now.",
+		),
+		(
+			json!({"changed": true, "shipped": true}),
+			"production keeps its current scale until its next deployment.",
+		),
+		(
+			json!({"changed": false, "shipped": true}),
+			"That's the scale production already runs at, so nothing restarts.",
+		),
+		(
+			json!({"changed": true, "shipped": false}),
+			"It takes effect when production first ships.",
+		),
+		(
+			json!({"changed": true, "shipped": true, "restarts": true, "suspended": "idle_hibernation"}),
+			"production was hibernating: it restarts at that scale now, which wakes it.",
+		),
+		(
+			json!({"changed": false, "shipped": true, "suspended": "idle_hibernation"}),
+			"production is hibernating, and that's the scale it already had: `lk cloud env wake \
+			 production --org acme` starts it.",
+		),
+		(
+			json!({
+				"changed": true,
+				"shipped": true,
+				"suspended": "plan_limit_exceeded",
+				"still_over": [{
+					"process": "worker",
+					"fits": {"size": "xs", "min": 0, "max": 1, "sleep": "when-idle"},
+				}],
+			}),
+			"production stays stopped: `worker` is still over the organization's plan limits. \
+			 Change it too: \
+			 `lk cloud env update production --process worker --size xs --min 0 --max 1 --sleep \
+			 when-idle --org acme`.",
+		),
+		(
+			json!({"changed": true, "shipped": true, "suspended": "plan_limit_exceeded"}),
+			"Every process fits the organization's plan now, and production is still stopped: `lk \
+			 cloud env wake production --org acme` starts it.",
+		),
+	] {
+		// A saved change lasts one deployment.
+		let lasts = if extra["changed"] == json!(true) {
+			"\nThe next deployment keeps this scale; after that `leptoskit.toml` sets the scale \
+			 again, so set it under `[cloud.environments.production]` there to keep it."
+		} else {
+			""
+		};
+		assert_eq!(
+			scale_text("production", None, " --org acme", &result(extra)),
+			format!("{app}\n{then}{lasts}")
+		);
+	}
+	// A service's scale, and nothing to add when the cloud didn't say.
+	assert_eq!(
+		scale_text("production", Some("worker"), "", &result(json!({}))),
+		"Saved production's scale: `worker` at `xs`, 2 to 3 instances.\nThe next deployment keeps \
+		 this scale; after that `leptoskit.toml` sets the scale again, so set it under \
+		 `[cloud.environments.production.services.worker]` there to keep it."
+	);
+	// The scope flags typed are the ones the text repeats.
+	assert_eq!(
+		scope_flags(&parsed(&["env", "update", "production"])),
+		" --org team --project notes"
+	);
+}
+
+/// `lk cloud status` and `lk cloud deployments` say an environment's state
+/// and its deployments in the console's words: "Now running", "Stopped:",
+/// a deployment that was live and was replaced "ran", and nothing empty
+/// is printed as "Done.".
+#[test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "table of an environment's states and the words for each"
+)]
+fn status_and_deployments_read_as_the_console_says() {
+	let process = |name: &str, state: Value, restarts: u64| {
+		json!({
+			"name": name, "ready": 1, "desired": 2, "image": "registry/app@sha256:1",
+			"restarts": restarts, "last_oom_kill_at": null, "state": state,
+		})
+	};
+	let status = |extra: Value| {
+		let mut status = json!({
+			"environment": "production",
+			"cluster": "eu-1",
+			"hostname": "notes-ana.apps.example.test",
+			"reported_at": "2026-12-10T00:18:42Z",
+			"processes": [
+				process("app", json!({"state": "ready"}), 0),
+				process("worker", json!({"state": "sleeping"}), 1),
+			],
+		});
+		for (key, value) in extra.as_object().unwrap() {
+			status[key] = value.clone();
+		}
+		status
+	};
+	let mut out = String::new();
+	for (name, result) in [
+		(
+			"never shipped",
+			json!({
+				"environment": "staging", "cluster": null, "hostname": null,
+				"reported_at": null, "processes": [],
+			}),
+		),
+		("running", status(json!({}))),
+		(
+			"a process failed",
+			status(json!({"can_roll_back": true, "processes": [
+				process("app", json!({"state": "ready"}), 0),
+				process("worker", json!({"state": "failed", "reason": "Exited with code 1."}), 4),
+			]})),
+		),
+		(
+			"a process failed, with nothing that ran before",
+			status(json!({"processes": [
+				process("app", json!({"state": "failed", "reason": "Exited with code 1."}), 2),
+			]})),
+		),
+		(
+			"stopped at the cap",
+			status(json!({
+				"suspended": "spend_cap_reached",
+				"past_the_cap": "paid_plan",
+				"plan": "Hobby",
+				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
+							2026). Nothing new ships, and its environments stay stopped until 1 \
+							January or until `acme` moves to a paid plan. Their data, domains and \
+							secrets are kept. You can change the plan in the console's Billing, and see \
+							the usage there (or with `lk cloud usage`).",
+			})),
+		),
+		(
+			// The server says it to the caller's role: a developer is told
+			// who changes the plan, and how to find them.
+			"stopped at the cap, to a developer",
+			status(json!({
+				"suspended": "spend_cap_reached",
+				"past_the_cap": "paid_plan",
+				"plan": "Hobby",
+				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
+							2026). Nothing new ships, and its environments stay stopped until 1 \
+							January or until `acme` moves to a paid plan. Their data, domains and \
+							secrets are kept. The owners and billing members of `acme` change the plan \
+							in the console's Billing (`lk cloud org members acme` lists them).",
+			})),
+		),
+		(
+			// An admin sees the usage but doesn't change the plan.
+			"stopped at the cap, to an admin",
+			status(json!({
+				"suspended": "spend_cap_reached",
+				"past_the_cap": "paid_plan",
+				"plan": "Hobby",
+				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
+							2026). Nothing new ships, and its environments stay stopped until 1 \
+							January or until `acme` moves to a paid plan. Their data, domains and \
+							secrets are kept. You can see the usage in the console's Billing (or with \
+							`lk cloud usage`); the owners and billing members of `acme` change the plan \
+							there (`lk cloud org members acme` lists them).",
+			})),
+		),
+		(
+			// A cloud that takes no payment: its operators grant the plan,
+			// and one of them is given the command that does.
+			"stopped at the cap, to an operator of a cloud that takes no payment",
+			status(json!({
+				"suspended": "spend_cap_reached",
+				"past_the_cap": "operators_grant",
+				"plan": "Hobby",
+				"stopped": "`acme` has used everything the Hobby plan includes this month (December \
+							2026). Nothing new ships, and its environments stay stopped until 1 \
+							January or until you or another operator grants `acme` another plan. \
+							Their data, domains and secrets are kept. You can see the usage in the \
+							console's Billing (or with `lk cloud usage`), and grant `acme` another \
+							plan in the console's Operator or with `lk cloud operator plan grant \
+							acme --plan <plan>`.",
+			})),
+		),
+		(
+			"over the plan",
+			status(json!({
+				"suspended": "plan_limit_exceeded",
+				"scale_pending": true,
+				"plan": "Hobby",
+				"stopped": "`production` asks for more than the Hobby plan of `acme` allows: the `app` \
+							process is over the plan's limits; change its scale with `lk cloud env update \
+							production --size s`. It starts again once every process fits, or once `acme` \
+							moves to a plan that allows this one. Its data, domains and secrets are kept",
+			})),
+		),
+		(
+			"hibernating",
+			status(json!({"suspended": "idle_hibernation"})),
+		),
+	] {
+		// Commands printed about staging name it; the rest are production.
+		let environment = if result["environment"] == "staging" {
+			" --environment staging"
+		} else {
+			""
+		};
+		writeln!(
+			out,
+			"## {name}\n{}\n",
+			deploy::status_text(&result, "", environment, deploy::Offers::EVERY)
+		)
+		.unwrap();
+	}
+
+	let deployment = |number: u64, state: Value, source: Value, rollback_of: Value, by: Value| {
+		json!({
+			"id": "00000000-0000-0000-0000-000000000001",
+			"project": "notes", "environment": "production",
+			"number": number, "state": state, "source": source, "rollback_of": rollback_of,
+			"signer": {"by": by, "via": "cli", "host": "ana-mbp"},
+			"unknown": false,
+			"created_at": format!("2026-12-0{number}T09:30:00Z"),
+			"updated_at": "2026-12-09T09:30:00Z",
+		})
+	};
+	let ana = json!({"kind": "person", "account": "00000000-0000-0000-0000-000000000001", "email": "ana@example.com"});
+	let token = json!({
+		"kind": "token", "token": "00000000-0000-0000-0000-000000000002", "name": "ci",
+		"prefix": "lkc_", "created_by": "00000000-0000-0000-0000-000000000001",
+	});
+	let upload = json!({"kind": "upload", "archive": format!("sha256:{}", "a".repeat(64))});
+	let (upload_again, ana_again) = (upload.clone(), ana.clone());
+	let deployments = json!([
+		deployment(
+			4,
+			json!({"state": "live"}),
+			json!({"kind": "rollback", "deployment": "00000000-0000-0000-0000-000000000001"}),
+			json!(2),
+			ana.clone()
+		),
+		deployment(
+			3,
+			json!({"state": "failed", "stage": "rolling_out", "blocker": "not_ready"}),
+			upload.clone(),
+			Value::Null,
+			token
+		),
+		deployment(
+			2,
+			json!({"state": "superseded"}),
+			upload.clone(),
+			Value::Null,
+			ana.clone()
+		),
+		deployment(1, json!({"state": "superseded"}), upload, Value::Null, ana),
+	]);
+	writeln!(
+		out,
+		"## deployments\n{}\n",
+		ship::deployments_text(&deployments, "", "", deploy::Offers::EVERY)
+	)
+	.unwrap();
+	// A viewer, or anyone while it's stopped at the spend cap, isn't offered
+	// a rollback the cloud would refuse them.
+	writeln!(
+		out,
+		"## deployments, to a viewer\n{}\n",
+		ship::deployments_text(
+			&deployments,
+			"",
+			"",
+			deploy::Offers {
+				deploy: false,
+				roll_back: false,
+			}
+		)
+	)
+	.unwrap();
+	writeln!(
+		out,
+		"## deployments of staging, in another organisation\n{}\n",
+		ship::deployments_text(
+			&deployments,
+			" --org acme",
+			" --environment staging",
+			deploy::Offers::EVERY,
+		)
+	)
+	.unwrap();
+	// One still building can be stopped, and `lk cloud cancel` says what
+	// it did.
+	let building = json!([
+		deployment(
+			5,
+			json!({"state": "building"}),
+			upload_again.clone(),
+			Value::Null,
+			ana_again.clone()
+		),
+		deployment(
+			4,
+			json!({"state": "live"}),
+			upload_again.clone(),
+			Value::Null,
+			ana_again.clone()
+		),
+	]);
+	writeln!(
+		out,
+		"## deployments, one building\n{}\n",
+		ship::deployments_text(
+			&building,
+			"",
+			" --environment staging",
+			deploy::Offers::EVERY
+		)
+	)
+	.unwrap();
+	let mut cancelled = deployment(
+		5,
+		json!({"state": "cancelled"}),
+		upload_again,
+		Value::Null,
+		ana_again,
+	);
+	cancelled["environment"] = json!("staging");
+	writeln!(out, "## cancel\n{}\n", ship::cancel_text(&cancelled)).unwrap();
+	writeln!(
+		out,
+		"## no deployments\n{}\n",
+		ship::deployments_text(&json!([]), "", "", deploy::Offers::EVERY)
+	)
+	.unwrap();
+	writeln!(
+		out,
+		"## no deployments, to a viewer\n{}\n",
+		ship::deployments_text(
+			&json!([]),
+			"",
+			"",
+			deploy::Offers {
+				deploy: false,
+				roll_back: false,
+			}
+		)
+	)
+	.unwrap();
+
+	// What `lk cloud launch` asks about, and what a deploy that failed says.
+	use leptoskit_cloud::deployments::Line;
+	use leptoskit_cloud::deployments::LineKind;
+	use leptoskit_cloud::deployments::Stamp;
+	let line = |kind: LineKind, title: &str, detail: &str, stamp: Stamp| Line {
+		kind,
+		title: title.to_owned(),
+		detail: detail.to_owned(),
+		stamp,
+		stamped_at: None,
+		steps: Vec::new(),
+	};
+	let lines = vec![
+		line(
+			LineKind::Server,
+			"Server",
+			"builds from the archive the CLI uploads · `xs` × 1 · sleeps when idle",
+			Stamp::Pending,
+		),
+		line(
+			LineKind::Migrations,
+			"Migrations",
+			"the app has no database",
+			Stamp::Skipped,
+		),
+		line(
+			LineKind::WebAssets,
+			"Web assets",
+			"built with the server",
+			Stamp::Pending,
+		),
+	];
+	let preview = |cost: leptoskit_cloud::deployments::PreviewCost| {
+		leptoskit_cloud::deployments::ReleasePreview {
+			environment: "production".to_owned(),
+			number: 1,
+			lines: lines.clone(),
+			cost,
+			fine_print: Vec::new(),
+			hostname: "notes-ana.apps.example.test".to_owned(),
+		}
+	};
+	let estimate = leptoskit_cloud::deployments::CostEstimate {
+		currency: "usd".to_owned(),
+		plan: "hobby".to_owned(),
+		plan_name: "Hobby".to_owned(),
+		plan_price: Some(0),
+		lines: Vec::new(),
+		usage: 500,
+		included: 500,
+		total: 0,
+		assumptions: Vec::new(),
+	};
+	writeln!(
+		out,
+		"## launch plan\n{}",
+		deploy::launch_plan_text(&preview(
+			leptoskit_cloud::deployments::PreviewCost::Estimate(estimate)
+		))
+	)
+	.unwrap();
+	writeln!(
+		out,
+		"## launch plan, unpriced\n{}",
+		deploy::launch_plan_text(&preview(
+			leptoskit_cloud::deployments::PreviewCost::Unpriced {
+				reason: "this cloud has no price catalogue".to_owned(),
+			}
+		))
+	)
+	.unwrap();
+	use leptoskit_cloud::deployment::Blocker;
+	use leptoskit_cloud::deployment::Stage;
+	let failed = |detail: &str| vec![line(LineKind::Server, "Server", detail, Stamp::Failed)];
+	for (stage, blocker, lines, environment, flags) in [
+		(
+			Stage::RollingOut,
+			Blocker::NotReady,
+			failed("the new instances weren't ready after 10 minutes"),
+			"production",
+			"",
+		),
+		(
+			Stage::Building,
+			Blocker::BuildFailed,
+			failed("`cargo build --release -p notes_server` exited with code 101"),
+			"staging",
+			" --environment staging",
+		),
+		(
+			Stage::Queued,
+			Blocker::SpendCapReached,
+			Vec::new(),
+			"production",
+			" --org acme",
+		),
+		(
+			Stage::Queued,
+			Blocker::PaymentRequired,
+			Vec::new(),
+			"production",
+			"",
+		),
+		(
+			Stage::Queued,
+			Blocker::BuilderUnavailable,
+			Vec::new(),
+			"production",
+			"",
+		),
+		(
+			Stage::RollingOut,
+			Blocker::SecretUnavailable,
+			failed("`STRIPE_KEY` couldn't be read"),
+			"production",
+			"",
+		),
+		(
+			Stage::Queued,
+			Blocker::QuotaExceeded,
+			failed("it asks for size `m`; the Hobby plan allows `xs` and `s`"),
+			"production",
+			"",
+		),
+	] {
+		writeln!(
+			out,
+			"## deploy failed: {blocker}\n{}\n",
+			deploy::failed_text(
+				4,
+				stage,
+				blocker,
+				&lines,
+				environment,
+				flags,
+				&deploy::Standing {
+					serving: Some(true),
+					roll_back: true,
+					at_cap: None,
+				},
+			)
+		)
+		.unwrap();
+	}
+	// The first deployment: nothing ran before it, so nothing keeps serving
+	// and there's nothing to go back to.
+	writeln!(
+		out,
+		"## first deploy failed: build_failed\n{}\n",
+		deploy::failed_text(
+			1,
+			Stage::Building,
+			Blocker::BuildFailed,
+			&failed("`cargo build --release -p notes_server` exited with code 101"),
+			"production",
+			"",
+			&deploy::Standing::default(),
+		)
+	)
+	.unwrap();
+	// A second deployment failed while the first is live but its app is
+	// down: it stays in place, and with nothing replaced there's no
+	// rollback.
+	writeln!(
+		out,
+		"## second deploy failed while the app is down: not_ready\n{}\n",
+		deploy::failed_text(
+			2,
+			Stage::RollingOut,
+			Blocker::NotReady,
+			&failed("the new instances never became ready"),
+			"production",
+			"",
+			&deploy::Standing {
+				serving: Some(false),
+				roll_back: false,
+				at_cap: None,
+			},
+		)
+	)
+	.unwrap();
+	// Refused at the cap, in the console's words for the state.
+	writeln!(
+		out,
+		"## deploy refused at the cap, as the console names it\n{}\n",
+		deploy::failed_text(
+			5,
+			Stage::Queued,
+			Blocker::SpendCapReached,
+			&[],
+			"production",
+			"",
+			&deploy::Standing {
+				serving: Some(false),
+				roll_back: false,
+				at_cap: Some("Hobby is used up".to_owned()),
+			},
+		)
+	)
+	.unwrap();
+	// A viewer reads the states without the commands they can't run.
+	let viewer = deploy::Offers {
+		deploy: false,
+		roll_back: false,
+	};
+	for (name, result) in [
+		(
+			"never shipped, to a viewer",
+			json!({
+				"environment": "staging", "cluster": null, "hostname": null,
+				"reported_at": null, "processes": [],
+			}),
+		),
+		(
+			"hibernating, to a viewer",
+			json!({
+				"environment": "production", "cluster": "eu-1",
+				"hostname": "notes-ana.apps.example.test", "reported_at": "2026-12-10T00:18:42Z",
+				"processes": [], "suspended": "idle_hibernation",
+			}),
+		),
+	] {
+		writeln!(
+			out,
+			"## {name}\n{}\n",
+			deploy::status_text(&result, "", "", viewer)
+		)
+		.unwrap();
+	}
+	assert!(!out.contains("Done."));
+	insta::assert_snapshot!(out);
+}
+
+/// Every `lk …` command quoted in a string, the command line's, the
+/// cloud's and the console's alike, parses as it's printed: a
+/// placeholder (`<NAME>`) and a format argument after a space stand for a
+/// word (`1`, which a number takes too), one glued to a word
+/// (`status{flags}`) or after another placeholder for flags, and a
+/// command cut short with `…` is skipped.
+#[test]
+fn every_quoted_command_parses() {
+	fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+		for entry in std::fs::read_dir(dir).unwrap().flatten() {
+			let path = entry.path();
+			if path.is_dir() {
+				if path.file_name().is_some_and(|name| name != "snapshots") {
+					sources(&path, out);
+				}
+			} else if path.extension().is_some_and(|extension| extension == "rs")
+				&& path.file_name().is_some_and(|name| name != "tests.rs")
+			{
+				out.push(path);
+			}
+		}
+	}
+
+	let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+	let mut files = Vec::new();
+	for dir in [
+		"leptoskit_cli/src/cloud",
+		"leptoskit_cloud/src/server",
+		"leptoskit_cloud_app/src",
+	] {
+		sources(&crates.join(dir), &mut files);
+	}
+
+	let mut wrong = Vec::new();
+	let mut seen = 0;
+	for file in files {
+		let source = std::fs::read_to_string(&file).unwrap();
+		for literal in string_literals(&source) {
+			// Each quoted run, between a backtick and the next.
+			let runs: Vec<&str> = literal.split('`').collect();
+			for quoted in runs.iter().take(runs.len() - 1).skip(1).step_by(2) {
+				let Some(command) = quoted.strip_prefix("lk ") else {
+					continue;
+				};
+				// `lk cloud` alone names the family of commands.
+				if command.contains('…')
+					|| command.contains('\n')
+					|| command.contains('"')
+					|| command.split_whitespace().count() < 2
+				{
+					continue;
+				}
+				seen += 1;
+				if let Err(kind) = quoted_command_parses(command) {
+					wrong.push(format!("{}: `lk {command}`: {kind}", file.display()));
+				}
+			}
+		}
+	}
+	assert!(seen > 100, "only {seen} commands were read");
+	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+	// A command the line can't take is caught.
+	assert!(quoted_command_parses("cloud org set-role acme").is_err());
+	assert!(quoted_command_parses("cloud org set-role <org> <account> --role <role>").is_ok());
+}
+
+/// The text of each string literal in Rust `source`, as the compiler reads
+/// it (a `\` line continuation joins its lines); comments, characters and
+/// lifetimes are passed over.
+fn string_literals(source: &str) -> Vec<String> {
+	let chars: Vec<char> = source.chars().collect();
+	let mut literals = Vec::new();
+	let mut at = 0;
+	while at < chars.len() {
+		match chars[at] {
+			'/' if chars.get(at + 1) == Some(&'/') => {
+				while at < chars.len() && chars[at] != '\n' {
+					at += 1;
+				}
+			}
+			'/' if chars.get(at + 1) == Some(&'*') => {
+				at += 2;
+				while at + 1 < chars.len() && !(chars[at] == '*' && chars[at + 1] == '/') {
+					at += 1;
+				}
+				at += 2;
+			}
+			'\'' => {
+				// A character (`'x'`, `'\''`), or a lifetime (`'a`).
+				if chars.get(at + 1) == Some(&'\\') {
+					at += 3;
+					while at < chars.len() && chars[at] != '\'' {
+						at += 1;
+					}
+					at += 1;
+				} else if chars.get(at + 2) == Some(&'\'') {
+					at += 3;
+				} else {
+					at += 1;
+				}
+			}
+			'r' if matches!(chars.get(at + 1), Some('"' | '#'))
+				&& (at == 0 || !(chars[at - 1].is_alphanumeric() || chars[at - 1] == '_')) =>
+			{
+				let mut hashes = 0;
+				at += 1;
+				while chars.get(at) == Some(&'#') {
+					hashes += 1;
+					at += 1;
+				}
+				if chars.get(at) != Some(&'"') {
+					continue;
+				}
+				at += 1;
+				let mut literal = String::new();
+				while at < chars.len() {
+					if chars[at] == '"'
+						&& (1..=hashes).all(|offset| chars.get(at + offset) == Some(&'#'))
+					{
+						at += 1 + hashes;
+						break;
+					}
+					literal.push(chars[at]);
+					at += 1;
+				}
+				literals.push(literal);
+			}
+			'"' => {
+				at += 1;
+				let mut literal = String::new();
+				while at < chars.len() && chars[at] != '"' {
+					if chars[at] == '\\' {
+						at += 1;
+						match chars.get(at) {
+							// A continued line: its indent isn't part of the text.
+							Some('\n') => {
+								at += chars[at + 1..]
+									.iter()
+									.take_while(|c| c.is_whitespace())
+									.count();
+							}
+							Some('n') => literal.push('\n'),
+							Some(&other) => literal.push(other),
+							None => {}
+						}
+					} else {
+						literal.push(chars[at]);
+					}
+					at += 1;
+				}
+				at += 1;
+				literals.push(literal);
+			}
+			_ => at += 1,
+		}
+	}
+	literals
+}
+
+/// Whether `lk {command}` parses, each `<placeholder>` or lone `{}` filled
+/// with a word of its kind (an ID for an account, an invitation or an
+/// `id`, a role for a role, a number otherwise); a `{}` glued to a word or
+/// after a placeholder stands for flags and is left out.
+fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
+	use clap::Parser as _;
+	const ID: &str = "00000000-0000-0000-0000-000000000001";
+	let parses = |unnamed: &str| {
+		let mut words = String::new();
+		let mut after_placeholder = false;
+		let mut chars = command.chars();
+		while let Some(c) = chars.next() {
+			match c {
+				'{' | '<' => {
+					let close = if c == '{' { '}' } else { '>' };
+					let mut name = String::new();
+					for inner in chars.by_ref() {
+						if inner == close {
+							break;
+						}
+						name.push(inner);
+					}
+					let alone = words.is_empty() || words.ends_with(' ');
+					if alone && !(c == '{' && after_placeholder) {
+						let name = name.to_ascii_lowercase();
+						words.push_str(if name.contains("role") {
+							"developer"
+						} else if name.contains("account")
+							|| name.contains("invitation")
+							|| name == "id"
+						{
+							ID
+						} else if name.is_empty() {
+							unnamed
+						} else {
+							"1"
+						});
+					}
+					after_placeholder = true;
+				}
+				' ' => words.push(' '),
+				other => {
+					after_placeholder = false;
+					words.push(other);
+				}
+			}
+		}
+		let argv =
+			std::iter::once("lk".to_owned()).chain(words.split_whitespace().map(str::to_owned));
+		crate::cli::Cli::try_parse_from(argv)
+			.map(|_| ())
+			.or_else(|error| match error.kind() {
+				clap::error::ErrorKind::DisplayHelp => Ok(()),
+				_ => Err(error.kind()),
+			})
+	};
+	parses("1").or_else(|_| parses(ID))
+}
+
+/// The command line's own failures name what was typed as the cloud's
+/// refusals do: a cloud named with `--url`, the environment, and an
+/// organisation, but sign-in only the cloud.
+#[test]
+fn the_command_line_s_own_failures_name_the_cloud_typed() {
+	use clap::Parser as _;
+	let crate::cli::Command::Cloud(args) = crate::cli::Cli::try_parse_from([
+		"lk",
+		"cloud",
+		"--url",
+		"https://cloud.example.com",
+		"--org",
+		"acme",
+		"users",
+		"list",
+		"--environment",
+		"staging",
+	])
+	.unwrap()
+	.command
+	else {
+		panic!("cloud command")
+	};
+	let failure = anyhow::anyhow!(
+		"No user here has the address sam@example.com. Check `lk cloud users list`."
+	)
+	.context("You're not signed in. Run `lk cloud login`.");
+	let named = named_again(failure, &args);
+	let lines: Vec<String> = named.chain().map(ToString::to_string).collect();
+	assert_eq!(
+		lines,
+		[
+			"You're not signed in. Run `lk cloud login --url https://cloud.example.com`.",
+			"No user here has the address sam@example.com. Check `lk cloud users list --org acme \
+			 --url https://cloud.example.com --environment staging`.",
+		]
 	);
 }

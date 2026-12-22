@@ -3,10 +3,44 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
 "LeptosKit Cloud"                            #ffffff on #211a41 16.29
-"Hello, ana."                                #ffffff on #211a41 16.29
-"Your projects live at cloud.example.test"   #cacad3 on #211a41 10.01
-"You're on Hobby, and nothing here can ch"   #cacad3 on #211a41 10.01
-"Do you have a leptoskit app already?"       #ffffff on #211a41 16.29
-"Yes, ship it from my terminal"              #181232 on #fadb2c 13.00
-"Not yet, ship a starter"                    #ffffff on #211a41 16.29
-"Look around first"                          #a9b4ff on #211a41  8.27
+"Ship your first app"                        #ffffff on #211a41 16.29
+"Hello, ana. Your projects live at"          #ffffff on #211a41 16.29
+"cloud.example.test/ana"                     #ffffff on #342556 13.59
+"."                                          #ffffff on #211a41 16.29
+"Projects "                                  #ffffff on #211a41 16.29
+"in\u{a0}ana"                                #ffffff on #211a41 16.29
+"Change "                                    #ffffff on #211a41 16.29
+"your\u{a0}username"                         #ffffff on #211a41 16.29
+"Both steps use"                             #cacad3 on #211a41 10.01
+"lk"                                         #ffffff on #342556 13.59
+","                                          #cacad3 on #211a41 10.01
+"short for the"                              #cacad3 on #211a41 10.01
+"leptoskit"                                  #ffffff on #342556 13.59
+"command\u{a0}line."                         #cacad3 on #211a41 10.01
+"Installation"                               #ffffff on #211a41 16.29
+"1"                                          #cacad3 on #211a41 10.01
+"Make an app"                                #ffffff on #211a41 16.29
+"Skip this if you have one."                 #cacad3 on #211a41 10.01
+"Terminal"                                   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"$"                                          #cacad3 on #342556  8.35
+"lk new my-app --cloud"                      #ffffff on #342556 13.59
+"$"                                          #cacad3 on #342556  8.35
+"cd my-app"                                  #ffffff on #342556 13.59
+"2"                                          #cacad3 on #211a41 10.01
+"Launch it"                                  #ffffff on #211a41 16.29
+"In the app's folder, sign in once, then "   #cacad3 on #211a41 10.01
+"Terminal"                                   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud login"                             #ffffff on #342556 13.59
+"--url https://cloud.example.test"           #cacad3 on #342556  8.35
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud launch"                            #ffffff on #342556 13.59
+"--url https://cloud.example.test"           #cacad3 on #342556  8.35
+"Launch makes the project, shows what it "   #bcb1d3 on #211a41  8.04
+"Plan"                                       #cacad3 on #211a41 10.01
+"Hobby"                                      #ffffff on #211a41 16.29
+"Nothing charges you for it."                #bcb1d3 on #211a41  8.04
+"Or start with an "                          #ffffff on #211a41 16.29
+"empty\u{a0}project"                         #ffffff on #211a41 16.29

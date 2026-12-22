@@ -2,28 +2,38 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
+"Skip to the page"                           #ffffff on #211a41 16.29
 "ana"                                        #ffffff on #211a41 16.29
 "Hobby"                                      #cacad3 on #211a41 10.01
-"A"                                          #181232 on #ffffff 17.93
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "ana"                                        #ffffff on #211a41 16.29
-"Filter projects"                            #cacad3 on #211a41 10.01
-"/"                                          #bcb1d3 on #181232  8.85
 "Projects"                                   #ffffff on #342556 13.59
-"PROJECTS"                                   #bcb1d3 on #211a41  8.04
-"N"                                          #cacad3 on #181232 11.01
+"N"                                          #cacad3 on #211a41 10.01
 "notes"                                      #cacad3 on #211a41 10.01
-"B"                                          #cacad3 on #181232 11.01
+"B"                                          #cacad3 on #211a41 10.01
 "Blog"                                       #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
-"Billing"                                    #cacad3 on #211a41 10.01
 "Organisation"                               #cacad3 on #211a41 10.01
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #cacad3 on #211a41 10.01
 "Projects"                                   #ffffff on #181232 17.93
 "New project"                                #181232 on #fadb2c 13.00
 "notes"                                      #ffffff on #211a41 16.29
-"Workings"                                   #2feda1 on #152d52  8.99
-"ana/notes"                                  #cacad3 on #211a41 10.01
-"Region eu-central · since 2 Nov 2026"       #bcb1d3 on #211a41  8.04
+"Workings"                                   #cacad3 on #211a41 10.01
+"Address: "                                  #ffffff on #211a41 16.29
+"/ana/notes"                                 #cacad3 on #211a41 10.01
+"·"                                          #bcb1d3 on #211a41  8.04
+"Region"                                     #bcb1d3 on #211a41  8.04
+"eu-central"                                 #cacad3 on #211a41 10.01
+"·"                                          #bcb1d3 on #211a41  8.04
+"Created 2\u{a0}November\u{a0}2026"          #bcb1d3 on #211a41  8.04
 "Blog"                                       #ffffff on #211a41 16.29
-"Workings"                                   #2feda1 on #152d52  8.99
-"ana/blog"                                   #cacad3 on #211a41 10.01
-"Region eu-central · since 2 Nov 2026"       #bcb1d3 on #211a41  8.04
+"Workings"                                   #cacad3 on #211a41 10.01
+"Address: "                                  #ffffff on #211a41 16.29
+"/ana/blog"                                  #cacad3 on #211a41 10.01
+"·"                                          #bcb1d3 on #211a41  8.04
+"Region"                                     #bcb1d3 on #211a41  8.04
+"eu-central"                                 #cacad3 on #211a41 10.01
+"·"                                          #bcb1d3 on #211a41  8.04
+"Created 2\u{a0}November\u{a0}2026"          #bcb1d3 on #211a41  8.04

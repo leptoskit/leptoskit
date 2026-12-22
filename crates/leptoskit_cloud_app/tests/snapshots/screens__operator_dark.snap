@@ -1,87 +1,130 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 680
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
+"Skip to the page"                           #ffffff on #211a41 16.29
+"LeptosKit Cloud"                            #ffffff on #211a41 16.29
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "ana"                                        #ffffff on #211a41 16.29
-"Hobby"                                      #cacad3 on #211a41 10.01
-"A"                                          #181232 on #ffffff 17.93
-"ana"                                        #ffffff on #211a41 16.29
-"Filter projects"                            #cacad3 on #211a41 10.01
-"/"                                          #bcb1d3 on #181232  8.85
 "Projects"                                   #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
-"Billing"                                    #cacad3 on #211a41 10.01
 "Organisation"                               #cacad3 on #211a41 10.01
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #cacad3 on #211a41 10.01
+"This cloud"                                 #cacad3 on #211a41 10.01
 "Operator"                                   #ffffff on #342556 13.59
 "Operator"                                   #ffffff on #181232 17.93
-"Refresh"                                    #a9b4ff on #181232  9.10
-"Manage access, plans, prices and individ"   #cacad3 on #181232 11.01
+"Refresh"                                    #ffffff on #181232 17.93
+"While this cloud is invite-only, invites"   #cacad3 on #181232 11.01
+"Waitlist"                                   #ffffff on #181232 17.93
+"Plan grants"                                #ffffff on #181232 17.93
+"Limits"                                     #ffffff on #181232 17.93
+"Plans and prices"                           #ffffff on #181232 17.93
 "Invites"                                    #ffffff on #211a41 16.29
-"What it's for"                              #cacad3 on #211a41 10.01
-"Only for this email (optional)"             #cacad3 on #211a41 10.01
-"Uses"                                       #cacad3 on #211a41 10.01
-"Days until it expires (optional)"           #cacad3 on #211a41 10.01
-"Plan it grants (optional)"                  #cacad3 on #211a41 10.01
-"✓"                                          #ffffff on #211a41 16.29
-"No plan"                                    #ffffff on #211a41 16.29
+"A code lets someone in while this cloud "   #cacad3 on #211a41 10.01
+"Note (optional)"                            #ffffff on #211a41 16.29
+"Who it's for, such as Beta group. Only o"   #bcb1d3 on #211a41  8.04
+"Only for this email (optional)"             #ffffff on #211a41 16.29
+"Left empty, anyone with the code can use"   #bcb1d3 on #211a41  8.04
+"Uses"                                       #ffffff on #211a41 16.29
+"Days until it expires (optional)"           #ffffff on #211a41 16.29
+"Left empty, it never expires."              #bcb1d3 on #211a41  8.04
+"Plan it grants"                             #ffffff on #211a41 16.29
+"Usual plan"                                 #ffffff on #342556 13.59
 "Hobby"                                      #cacad3 on #211a41 10.01
 "Pro"                                        #cacad3 on #211a41 10.01
 "Staff"                                      #cacad3 on #211a41 10.01
+"The usual plan is the one anyone signing"   #bcb1d3 on #211a41  8.04
 "Issue invite"                               #181232 on #fadb2c 13.00
 "lki_9f2c41d0…"                              #ffffff on #211a41 16.29
 "Beta group"                                 #ffffff on #211a41 16.29
-"3 of 25 used · grants Pro for 30 days · "   #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"3 of 25 used"                               #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"grants Pro for 30 days"                     #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"expires 31\u{a0}January\u{a0}2099"          #bcb1d3 on #211a41  8.04
 "lki_5b7e0a13…"                              #ffffff on #211a41 16.29
 "Mara at Fjord"                              #ffffff on #211a41 16.29
 "mara@fjord.example"                         #bcb1d3 on #211a41  8.04
-"0 of 1 used · grants Staff · never expir"   #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"0 of 1 used"                                #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"grants Staff"                               #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"never expires"                              #bcb1d3 on #211a41  8.04
 "lki_0d44e9aa…"                              #ffffff on #211a41 16.29
-"USED UP"                                    #bcb1d3 on #211a41  8.04
+"Used up"                                    #bcb1d3 on #211a41  8.04
 "Conference"                                 #ffffff on #211a41 16.29
-"50 of 50 used · never expires"              #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"50 of 50 used"                              #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"never expires"                              #bcb1d3 on #211a41  8.04
 "lki_77a1b2c3…"                              #ffffff on #211a41 16.29
-"EXPIRED"                                    #bcb1d3 on #211a41  8.04
+"Expired"                                    #bcb1d3 on #211a41  8.04
 "Old link"                                   #ffffff on #211a41 16.29
-"0 of 1 used · expired 25 Nov 2026"          #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"0 of 1 used"                                #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"expired 25\u{a0}November\u{a0}2026"         #bcb1d3 on #211a41  8.04
 "lki_c0ffee12…"                              #ffffff on #211a41 16.29
-"REVOKED"                                    #bcb1d3 on #211a41  8.04
+"Revoked"                                    #bcb1d3 on #211a41  8.04
 "Leaked on a forum"                          #ffffff on #211a41 16.29
-"1 of 10 used · never expires"               #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"1 of 10 used"                               #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"never expires"                              #bcb1d3 on #211a41  8.04
 "Waitlist"                                   #ffffff on #211a41 16.29
+"People who asked to get in, the longest "   #cacad3 on #211a41 10.01
 "early@example.com"                          #ffffff on #211a41 16.29
-"Joined 28 Nov 2026"                         #bcb1d3 on #211a41  8.04
+"Joined 28\u{a0}November\u{a0}2026"          #bcb1d3 on #211a41  8.04
 "Let in"                                     #ffffff on #211a41 16.29
 "noor@example.com"                           #ffffff on #211a41 16.29
-"Joined 30 Nov 2026"                         #bcb1d3 on #211a41  8.04
+"Joined 30\u{a0}November\u{a0}2026"          #bcb1d3 on #211a41  8.04
 "Let in"                                     #ffffff on #211a41 16.29
 "Let in"                                     #cacad3 on #211a41 10.01
 "lee@example.com"                            #cacad3 on #211a41 10.01
-"Let in 29 Nov 2026"                         #bcb1d3 on #211a41  8.04
+"Let in 29\u{a0}November\u{a0}2026"          #bcb1d3 on #211a41  8.04
 "Plan grants"                                #ffffff on #211a41 16.29
-"Organisation"                               #cacad3 on #211a41 10.01
-"Plan"                                       #cacad3 on #211a41 10.01
+"A plan for an organisation without payme"   #cacad3 on #211a41 10.01
+"Organisation"                               #ffffff on #211a41 16.29
+"The slug in its address, such"              #bcb1d3 on #211a41  8.04
+"as\u{a0}"                                   #bcb1d3 on #211a41  8.04
+"acme"                                       #ffffff on #342556 13.59
+"."                                          #bcb1d3 on #211a41  8.04
+"Plan"                                       #ffffff on #211a41 16.29
 "Hobby"                                      #cacad3 on #211a41 10.01
 "Pro"                                        #cacad3 on #211a41 10.01
 "Staff"                                      #cacad3 on #211a41 10.01
-"Note (optional)"                            #cacad3 on #211a41 10.01
-"Grant plan"                                 #181232 on #fadb2c 13.00
-"fjord"                                      #ffffff on #211a41 16.29
-"Pro"                                        #ffffff on #211a41 16.29
-"TRIAL"                                      #bcb1d3 on #211a41  8.04
-"Until 3 Jan 2099 · from an invite"          #bcb1d3 on #211a41  8.04
+"Days the plan lasts (optional)"             #ffffff on #211a41 16.29
+"Left empty, it lasts until it's revoked."   #bcb1d3 on #211a41  8.04
+"Note (optional)"                            #ffffff on #211a41 16.29
+"Why they have it, for the other operator"   #bcb1d3 on #211a41  8.04
+"Grant plan"                                 #ffffff on #211a41 16.29
+"fjord Pro"                                  #ffffff on #211a41 16.29
+"Trial"                                      #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"Until 3\u{a0}January\u{a0}2099"             #bcb1d3 on #211a41  8.04
+"·"                                          #bcb1d3 on #211a41  8.04
+"from an invite"                             #bcb1d3 on #211a41  8.04
 "Beta trial"                                 #bcb1d3 on #211a41  8.04
-"zest"                                       #ffffff on #211a41 16.29
-"Pro"                                        #ffffff on #211a41 16.29
-"Until 1 Jun 2099"                           #bcb1d3 on #211a41  8.04
-"acme"                                       #ffffff on #211a41 16.29
-"Staff"                                      #ffffff on #211a41 16.29
-"Until it's taken away"                      #bcb1d3 on #211a41  8.04
+"zest Pro"                                   #ffffff on #211a41 16.29
+"·"                                          #bcb1d3 on #211a41  8.04
+"Until 1\u{a0}June\u{a0}2099"                #bcb1d3 on #211a41  8.04
+"acme Staff"                                 #ffffff on #211a41 16.29
+"·"                                          #bcb1d3 on #211a41  8.04
+"Until it's revoked"                         #bcb1d3 on #211a41  8.04
 "Our own team"                               #bcb1d3 on #211a41  8.04
 "Organisation limits"                        #ffffff on #211a41 16.29
-"Use a personal organisation’s slug to ch"   #cacad3 on #211a41 10.01
-"Organisation slug"                          #cacad3 on #211a41 10.01
+"Raise or lower what one organisation may"   #cacad3 on #211a41 10.01
+"Organisation slug"                          #ffffff on #211a41 16.29
+"The slug in its address, such as"           #bcb1d3 on #211a41  8.04
+"acme"                                       #ffffff on #342556 13.59
+"."                                          #bcb1d3 on #211a41  8.04
+"For one person's account, use their pers"   #bcb1d3 on #211a41  8.04
 "Look up limits"                             #ffffff on #211a41 16.29
 "Plans and prices"                           #ffffff on #211a41 16.29
-"This cloud uses the deployment catalogue"   #cacad3 on #211a41 10.01
+"What every plan costs and includes, for "   #cacad3 on #211a41 10.01
+"This cloud uses its deployment's catalog"   #cacad3 on #211a41 10.01
 "Edit catalogue"                             #ffffff on #211a41 16.29

@@ -4,31 +4,141 @@ expression: phone.tree()
 ---
 scroll_view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
-    view text=None label=None value=None frame=(16.0,32.0,368.0,520.7) visible=true enabled=true
-      view text=None label=None value=None frame=(22.0,38.0,362.0,514.7) visible=true enabled=true
-      view text=None label=None value=None frame=(16.0,32.0,362.0,514.7) visible=true enabled=true
-        view text=None label=None value=None frame=(25.0,33.0,1.0,512.7) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,57.0,320.0,20.0) visible=true enabled=true
-          view text=None label=None value=None frame=(37.0,57.0,20.0,20.0) visible=true enabled=true
-            view text=None label=None value=None frame=(37.0,59.9,7.9,17.1) visible=true enabled=true
-            view text=None label=None value=None frame=(47.0,69.1,7.9,7.9) visible=true enabled=true
-            view text=None label=None value=None frame=(47.7,57.0,7.9,7.9) visible=true enabled=true
-          text text=Some("LeptosKit Cloud") label=None value=None frame=(65.0,58.0,154.3,18.0) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,97.0,320.0,138.2) visible=true enabled=true
-          text text=Some("Hello, ana.") label=None value=None frame=(37.0,97.0,320.0,32.2) visible=true enabled=true
-          text text=Some("Your projects live at cloud.example.test/ana.") label=None value=None frame=(37.0,137.2,320.0,45.0) visible=true enabled=true
-          text text=Some("You're on Hobby, and nothing here can charge you until you add a card.") label=None value=None frame=(37.0,190.2,320.0,45.0) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,255.2,320.0,1.0) visible=true enabled=true
-        text text=Some("Do you have a leptoskit app already?") label=None value=None frame=(37.0,276.2,320.0,49.5) visible=true enabled=true
-        view text=None label=Some("Do you have a leptoskit app already?") value=None frame=(37.0,345.7,320.0,108.0) visible=true enabled=true
-          view text=None label=None value=None frame=(37.0,345.7,320.0,48.0) visible=true enabled=true
-            view text=None label=None value=None frame=(39.0,347.7,316.0,44.0) visible=true enabled=true
-              view text=None label=None value=None frame=(39.0,347.7,316.0,44.0) visible=true enabled=true
-              pressable text=None label=Some("Yes, ship it from my terminal") value=None frame=(39.0,347.7,316.0,44.0) visible=true enabled=true
-                text text=Some("Yes, ship it from my terminal") label=None value=None frame=(72.7,361.1,248.6,17.1) visible=true enabled=true
-          view text=None label=None value=None frame=(37.0,405.7,320.0,48.0) visible=true enabled=true
-            pressable text=None label=Some("Not yet, ship a starter") value=None frame=(39.0,407.7,316.0,44.0) visible=true enabled=true
-              text text=Some("Not yet, ship a starter") label=None value=None frame=(98.4,421.1,197.1,17.1) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,473.7,172.7,48.0) visible=true enabled=true
-          pressable text=None label=Some("Look around first") value=None frame=(39.0,475.7,168.7,44.0) visible=true enabled=true
-            text text=Some("Look around first") label=None value=None frame=(50.5,489.1,145.7,17.1) visible=true enabled=true
+    view text=None label=None value=None frame=(12.0,32.0,376.0,1216.8) visible=true enabled=true
+      view text=None label=None value=None frame=(12.0,32.0,376.0,1216.8) visible=true enabled=true
+      view text=None label=None value=None frame=(12.0,32.0,376.0,1216.8) visible=true enabled=true
+        view text=None label=None value=None frame=(29.0,57.0,342.0,28.0) visible=true enabled=true
+          pressable text=None label=Some("LeptosKit Cloud: your projects") value=None frame=(29.0,49.0,198.3,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(29.0,56.0,198.3,30.0) visible=true enabled=true
+              image text=None label=None value=None frame=(29.0,56.0,30.0,30.0) visible=true enabled=true
+              text text=Some("LeptosKit Cloud") label=None value=None frame=(73.0,62.0,154.3,18.0) visible=true enabled=true
+          view text=None label=None value=None frame=(235.3,71.0,91.7,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(335.0,49.0,44.0,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(335.0,49.0,44.0,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(335.0,49.0,44.0,44.0) visible=true enabled=true
+                pressable text=None label=Some("Switch to dark appearance") value=None frame=(335.0,49.0,44.0,44.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(348.0,62.0,18.0,18.0) visible=true enabled=true
+                    vector text=None label=None value=None frame=(348.0,62.0,18.0,18.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(335.0,49.0,0.0,0.0) visible=false enabled=true
+                    vector text=None label=None value=None frame=(335.0,49.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(29.0,105.0,342.0,274.6) visible=true enabled=true
+          text text=Some("Ship your first app") label=None value=None frame=(29.0,105.0,342.0,73.6) visible=true enabled=true
+          view text=None label=None value=None frame=(29.0,186.6,342.0,45.0) visible=true enabled=true
+            text text=Some("Hello, ana. Your projects live at ") label=None value=None frame=(29.0,186.6,280.0,22.5) visible=true enabled=true
+            view text=None label=None value=None frame=(29.0,209.1,190.6,22.5) visible=true enabled=true
+              text text=Some("cloud.example.test/ana.") label=None value=None frame=(29.0,209.1,190.6,22.5) visible=true enabled=true
+          view text=None label=None value=None frame=(29.0,239.6,342.0,140.0) visible=true enabled=true
+            pressable text=None label=Some("Projects in ana") value=None frame=(29.0,239.6,152.6,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(29.0,251.5,152.6,20.1) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,251.5,77.1,20.1) visible=true enabled=true
+                  text text=Some("Projects ") label=None value=None frame=(29.0,251.5,77.1,17.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,269.7,77.1,2.0) visible=true enabled=true
+                view text=None label=None value=None frame=(110.1,251.5,71.4,20.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(110.1,251.5,51.4,20.1) visible=true enabled=true
+                    text text=Some("in\u{a0}ana") label=None value=None frame=(110.1,251.5,51.4,17.1) visible=true enabled=true
+                    view text=None label=None value=None frame=(110.1,269.7,51.4,2.0) visible=true enabled=true
+                  vector text=None label=None value=None frame=(165.6,253.6,16.0,16.0) visible=true enabled=true
+            view text=None label=None value=None frame=(29.0,287.6,342.0,44.0) visible=true enabled=true
+              pressable text=None label=Some("Start with an empty project") value=None frame=(29.0,287.6,255.4,44.0) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,299.5,255.4,20.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,299.5,120.0,37.3) visible=true enabled=true
+                    text text=Some("Start with an ") label=None value=None frame=(29.0,299.5,120.0,34.3) visible=true enabled=true
+                    view text=None label=None value=None frame=(29.0,334.8,120.0,2.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(153.0,308.1,131.4,20.1) visible=true enabled=true
+                    view text=None label=None value=None frame=(153.0,308.1,111.4,20.1) visible=true enabled=true
+                      text text=Some("empty\u{a0}project") label=None value=None frame=(153.0,308.1,111.4,17.1) visible=true enabled=true
+                      view text=None label=None value=None frame=(153.0,326.2,111.4,2.0) visible=true enabled=true
+                    vector text=None label=None value=None frame=(268.4,310.2,16.0,16.0) visible=true enabled=true
+            view text=None label=None value=None frame=(29.0,335.6,195.4,44.0) visible=true enabled=true
+              pressable text=None label=Some("Change your username") value=None frame=(29.0,335.6,195.4,44.0) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,339.0,195.4,37.3) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,339.0,60.0,37.3) visible=true enabled=true
+                    text text=Some("Change ") label=None value=None frame=(29.0,339.0,60.0,34.3) visible=true enabled=true
+                    view text=None label=None value=None frame=(29.0,374.2,60.0,2.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(93.0,347.5,131.4,20.1) visible=true enabled=true
+                    view text=None label=None value=None frame=(93.0,347.5,111.4,20.1) visible=true enabled=true
+                      text text=Some("your\u{a0}username") label=None value=None frame=(93.0,347.5,111.4,17.1) visible=true enabled=true
+                      view text=None label=None value=None frame=(93.0,365.7,111.4,2.0) visible=true enabled=true
+                    vector text=None label=None value=None frame=(208.4,349.6,16.0,16.0) visible=true enabled=true
+        view text=None label=None value=None frame=(29.0,399.6,342.0,1.0) visible=true enabled=true
+        view text=None label=None value=None frame=(29.0,420.6,342.0,659.8) visible=true enabled=true
+          view text=None label=None value=None frame=(29.0,420.6,342.0,83.0) visible=true enabled=true
+            view text=None label=None value=None frame=(29.0,420.6,279.7,45.0) visible=true enabled=true
+              text text=Some("Both steps use ") label=None value=None frame=(29.0,420.6,118.8,22.5) visible=true enabled=true
+              view text=None label=None value=None frame=(155.9,420.6,30.6,22.5) visible=true enabled=true
+                text text=Some("lk,") label=None value=None frame=(155.9,420.6,30.6,22.5) visible=true enabled=true
+              text text=Some(" short for the leptoskit command\u{a0}line.") label=None value=None frame=(29.0,420.6,275.7,45.0) visible=true enabled=true
+            pressable text=None label=Some("Installation") value=None frame=(29.0,469.6,122.9,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(29.0,481.5,122.9,20.1) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,481.5,122.9,20.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,481.5,102.9,20.1) visible=true enabled=true
+                    text text=Some("Installation") label=None value=None frame=(29.0,481.5,102.9,17.1) visible=true enabled=true
+                    view text=None label=None value=None frame=(29.0,499.7,102.9,2.0) visible=true enabled=true
+                  vector text=None label=None value=None frame=(135.9,483.6,16.0,16.0) visible=true enabled=true
+          view text=None label=Some("Steps") value=None frame=(29.0,527.6,342.0,552.8) visible=true enabled=true
+            view text=None label=None value=None frame=(29.0,527.6,342.0,196.1) visible=true enabled=true
+              view text=None label=None value=None frame=(29.0,527.6,342.0,46.2) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,527.6,342.0,24.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,527.6,24.0,24.0) visible=true enabled=true
+                    text text=Some("1") label=None value=None frame=(37.6,533.6,6.9,12.0) visible=true enabled=true
+                  text text=Some("Make an app") label=None value=None frame=(63.0,529.8,94.3,19.5) visible=true enabled=true
+                text text=Some("Skip this if you have one.") label=None value=None frame=(29.0,555.6,342.0,18.2) visible=true enabled=true
+              view text=None label=Some("Terminal") value=None frame=(29.0,581.8,342.0,141.9) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,589.8,342.0,28.0) visible=true enabled=true
+                  text text=Some("Terminal") label=None value=None frame=(41.0,594.7,230.0,18.2) visible=true enabled=true
+                  pressable text=None label=Some("Copy lk new my-app and cd my-app") value=None frame=(279.0,581.8,92.0,44.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(291.0,592.9,68.0,21.9) visible=true enabled=true
+                      text text=Some("Copy") label=None value=None frame=(310.1,596.4,29.7,14.9) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,625.8,342.0,1.0) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,634.8,342.0,46.9) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,634.8,342.0,21.4) visible=true enabled=true
+                    text text=Some("$") label=None value=None frame=(41.0,634.8,7.4,21.4) visible=true enabled=true
+                    view text=None label=None value=None frame=(56.4,634.8,302.6,21.4) visible=true enabled=true
+                      text text=Some("lk new my-app --cloud") label=None value=None frame=(56.4,634.8,173.2,21.4) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,660.2,342.0,21.4) visible=true enabled=true
+                    text text=Some("$") label=None value=None frame=(41.0,660.2,7.4,21.4) visible=true enabled=true
+                    view text=None label=None value=None frame=(56.4,660.2,302.6,21.4) visible=true enabled=true
+                      text text=Some("cd my-app") label=None value=None frame=(56.4,660.2,75.5,21.4) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,689.7,342.0,24.0) visible=true enabled=true
+                  text text=Some("") label=None value=None frame=(29.0,689.7,342.0,16.0) visible=true enabled=true
+            view text=None label=None value=None frame=(29.0,747.7,342.0,332.7) visible=true enabled=true
+              view text=None label=None value=None frame=(29.0,747.7,342.0,64.4) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,747.7,342.0,24.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,747.7,24.0,24.0) visible=true enabled=true
+                    text text=Some("2") label=None value=None frame=(37.6,753.7,6.9,12.0) visible=true enabled=true
+                  text text=Some("Launch it") label=None value=None frame=(63.0,749.9,77.1,19.5) visible=true enabled=true
+                text text=Some("In the app's folder, sign in once, then launch:") label=None value=None frame=(29.0,775.7,342.0,36.4) visible=true enabled=true
+              view text=None label=Some("Terminal") value=None frame=(29.0,820.1,342.0,184.8) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,828.1,342.0,28.0) visible=true enabled=true
+                  text text=Some("Terminal") label=None value=None frame=(41.0,833.0,230.0,18.2) visible=true enabled=true
+                  pressable text=None label=Some("Copy lk cloud login and lk cloud launch") value=None frame=(279.0,820.1,92.0,44.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(291.0,831.2,68.0,21.9) visible=true enabled=true
+                      text text=Some("Copy") label=None value=None frame=(310.1,834.7,29.7,14.9) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,864.1,342.0,1.0) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,873.1,342.0,89.8) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,873.1,342.0,42.9) visible=true enabled=true
+                    text text=Some("$") label=None value=None frame=(41.0,873.1,7.4,42.9) visible=true enabled=true
+                    view text=None label=None value=None frame=(56.4,873.1,302.6,42.9) visible=true enabled=true
+                      text text=Some("lk cloud login --url https://cloud.example.test") label=None value=None frame=(56.4,873.1,237.7,42.8) visible=true enabled=true
+                  view text=None label=None value=None frame=(29.0,920.0,342.0,42.9) visible=true enabled=true
+                    text text=Some("$") label=None value=None frame=(41.0,920.0,7.4,42.9) visible=true enabled=true
+                    view text=None label=None value=None frame=(56.4,920.0,302.6,42.9) visible=true enabled=true
+                      text text=Some("lk cloud launch --url https://cloud.example.test") label=None value=None frame=(56.4,920.0,237.7,42.8) visible=true enabled=true
+                view text=None label=None value=None frame=(29.0,970.9,342.0,24.0) visible=true enabled=true
+                  text text=Some("") label=None value=None frame=(29.0,970.9,342.0,16.0) visible=true enabled=true
+              text text=Some("Launch makes the project, shows what it will cost each month, and ships the first deployment when you say yes.") label=None value=None frame=(29.0,1012.9,342.0,67.5) visible=true enabled=true
+        view text=None label=None value=None frame=(29.0,1100.4,342.0,123.4) visible=true enabled=true
+          text text=Some("Plan") label=None value=None frame=(46.0,1117.4,308.0,16.9) visible=true enabled=true
+          text text=Some("Hobby") label=None value=None frame=(46.0,1146.3,308.0,26.0) visible=true enabled=true
+          text text=Some("Nothing charges you for it.") label=None value=None frame=(46.0,1184.3,308.0,22.5) visible=true enabled=true
+        view text=None label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+          pressable text=None label=Some("Or start with an empty project") value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+            view text=None label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+              view text=None label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+                text text=Some("Or start with an ") label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+                view text=None label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+              view text=None label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+                view text=None label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+                  text text=Some("empty\u{a0}project") label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true
+                vector text=None label=None value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true

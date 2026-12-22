@@ -2,7 +2,7 @@
 source: crates/leptoskit_cli/src/cloud/tests.rs
 expression: help
 ---
-Reads the current revision and changes the app's scale
+Reads the current revision and changes a process's scale: the app's, or with `--process`, a service's
 
 Usage: update [OPTIONS] <NAME>
 
@@ -11,8 +11,8 @@ Arguments:
           
 
 Options:
-      --size <SIZE>
-          
+      --process <PROCESS>
+          The process to change: `app` (the default) or a service's name, as `lk cloud status` lists them
 
       --url <URL>
           Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
@@ -20,23 +20,26 @@ Options:
       --json
           Prints the documented JSON result
 
-      --min <MIN>
+      --size <SIZE>
           
 
-      --max <MAX>
+      --min <MIN>
           
 
       --org <ORG>
           Organization slug; defaults to [cloud].organization or your personal one
 
+      --max <MAX>
+          
+
       --project <PROJECT>
           Project slug; defaults to [cloud].project
 
-      --sleep <SLEEP>
-          
-
   -e, --environment <ENVIRONMENT>
           Environment name, for the commands about one; defaults to production
+
+      --sleep <SLEEP>
+          
 
   -h, --help
           Print help

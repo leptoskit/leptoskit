@@ -71,7 +71,6 @@ use leptoskit_cloud_app::style;
 use leptoskit_cloud_app::style::Appearance;
 use leptoskit_router::Routable as _;
 use leptoskit_testing::Finder;
-use leptoskit_testing::Queries as _;
 use leptoskit_testing::WidgetTester;
 use serde_json::json;
 
@@ -562,11 +561,29 @@ impl Screen {
 	}
 
 	fn tree(&self) -> String {
-		self.tester.tree()
+		joined_frames(&self.tester.tree())
 	}
 
+	/// What a screen reader hears, a sentence of several runs on one line.
 	fn semantics(&self) -> String {
-		self.tester.semantics()
+		joined_runs(&self.tester.semantics())
+	}
+
+	/// Whether the page says `words`, whatever runs it sets them in: code
+	/// on chips, figures in mono, the last two words held together.
+	fn says(&self, words: &str) -> bool {
+		let page = self
+			.semantics()
+			.lines()
+			.map(|line| plain_spaces(line.trim()))
+			.collect::<Vec<_>>()
+			.join("\n");
+		page.contains(&plain_spaces(words))
+	}
+
+	/// Asserts the page says `words`: see [`Screen::says`].
+	fn shows(&self, words: &str) {
+		assert!(self.says(words), "{words:?} in\n{}", self.semantics());
 	}
 
 	/// Every visible piece of text with its colour, what it sits on, and the
@@ -576,14 +593,17 @@ impl Screen {
 		self.tester.pump();
 		let surface = self.tester.surface();
 		let paper = Color::hex(style::TOKENS[0].value(appearance)).expect("paper is a colour");
-		let mut output = String::new();
+		// Each text with the turn its parent was reached in.
+		let mut found: Vec<(usize, String, Color, Color)> = Vec::new();
+		let mut turn = 0;
 		let mut pending = surface
 			.root()
-			.map(|id| (id, paper))
+			.map(|id| (id, 0, paper))
 			.into_iter()
 			.collect::<Vec<_>>();
 
-		while let Some((id, behind)) = pending.pop() {
+		while let Some((id, parent, behind)) = pending.pop() {
+			turn += 1;
 			let props = surface.props(id);
 
 			if props.hidden == Some(true) {
@@ -599,14 +619,16 @@ impl Screen {
 				&& let (Some(text), Some(color)) = (props.text.as_deref(), props.color)
 				&& !text.trim().is_empty()
 			{
-				let ratio = contrast(color, behind);
-				let _ = writeln!(
-					output,
-					"{:<44} {} on {} {ratio:>5.2}",
-					truncate(text),
-					hex(color),
-					hex(behind)
-				);
+				match found.last_mut() {
+					// A sentence's runs, in one colour, on one line.
+					Some((of, words, in_color, on))
+						if *of == parent && (*in_color, *on) == (color, behind) =>
+					{
+						words.push(' ');
+						words.push_str(text);
+					}
+					_ => found.push((parent, text.to_owned(), color, behind)),
+				}
 			}
 
 			pending.extend(
@@ -614,13 +636,163 @@ impl Screen {
 					.children(id)
 					.iter()
 					.rev()
-					.map(|&child| (child, behind)),
+					.map(|&child| (child, turn, behind)),
 			);
 		}
 
 		style::install(Appearance::Light);
+		let mut output = String::new();
+
+		for (_, words, color, behind) in found {
+			let _ = writeln!(
+				output,
+				"{:<44} {} on {} {:>5.2}",
+				truncate(&words),
+				hex(color),
+				hex(behind),
+				contrast(color, behind)
+			);
+		}
+
 		output
 	}
+}
+
+/// `text` with its no-break spaces, written out or as `semantics` escapes
+/// them, as ordinary ones.
+fn plain_spaces(text: &str) -> String {
+	text.replace("\\u{a0}", " ").replace('\u{a0}', " ")
+}
+
+/// The words of a line of `semantics` that is only a run of text, and its
+/// indent.
+fn run_of(line: &str) -> Option<(usize, String)> {
+	let indent = line.len() - line.trim_start().len();
+	let words = line[indent..].strip_prefix("text \"")?.strip_suffix('"')?;
+	Some((indent, words.to_owned()))
+}
+
+/// `semantics` with each sentence on one line: `components::prose` and
+/// `components::figured` set every word and every space of theirs as a run
+/// of its own.
+fn joined_runs(semantics: &str) -> String {
+	let mut output: Vec<String> = Vec::new();
+	let mut sentence: Option<(usize, String)> = None;
+	let mut open = false;
+
+	for line in semantics.lines() {
+		let run = run_of(line);
+		let space = run
+			.as_ref()
+			.is_some_and(|(_, words)| plain_spaces(words).trim().is_empty() && !words.is_empty());
+		// "…, such as " before its code: the sentence goes on.
+		let unfinished = run
+			.as_ref()
+			.is_some_and(|(_, words)| plain_spaces(words).ends_with(' '));
+
+		if let (Some((indent, words)), Some((at, so_far))) = (&run, &mut sentence)
+			&& indent == at
+			&& (open || space || words.starts_with([';', ',', '.', ':', ')', '?']))
+		{
+			so_far.push_str(words);
+			open = unfinished;
+			continue;
+		}
+
+		if let Some((indent, words)) = sentence.take() {
+			output.push(format!("{}text \"{words}\"", " ".repeat(indent)));
+		}
+
+		open = unfinished;
+
+		match run {
+			Some(run) => sentence = Some(run),
+			None => output.push(line.to_owned()),
+		}
+	}
+
+	if let Some((indent, words)) = sentence {
+		output.push(format!("{}text \"{words}\"", " ".repeat(indent)));
+	}
+
+	output.join("\n")
+}
+
+/// The words, indent and frame (left, top, right, bottom) of a line of
+/// `tree` that is a run of text.
+fn framed_run(line: &str) -> Option<(usize, String, [f32; 4])> {
+	let indent = line.len() - line.trim_start().len();
+	let (words, rest) = line[indent..]
+		.strip_prefix("text text=Some(\"")?
+		.split_once("\") label=None value=None frame=(")?;
+	// Only the space where a line wraps isn't visible.
+	let (frame, shown) = rest.split_once(") visible=")?;
+
+	if shown != "true enabled=true" && !plain_spaces(words).trim().is_empty() {
+		return None;
+	}
+
+	let mut sides = frame.split(',');
+	let mut side = || sides.next()?.parse::<f32>().ok();
+	let (x, y, width, height) = (side()?, side()?, side()?, side()?);
+	Some((indent, words.to_owned(), [x, y, x + width, y + height]))
+}
+
+/// `tree` with each sentence on one line, in the frame all its runs take,
+/// as [`joined_runs`] does.
+fn joined_frames(tree: &str) -> String {
+	let written = |(indent, words, [left, top, right, bottom]): (usize, String, [f32; 4])| {
+		format!(
+			"{}text text=Some(\"{words}\") label=None value=None \
+			 frame=({left:.1},{top:.1},{:.1},{:.1}) visible=true enabled=true",
+			" ".repeat(indent),
+			right - left,
+			bottom - top
+		)
+	};
+	let mut output: Vec<String> = Vec::new();
+	let mut sentence: Option<(usize, String, [f32; 4])> = None;
+	let mut open = false;
+
+	for line in tree.lines() {
+		let run = framed_run(line);
+		let space = run.as_ref().is_some_and(|(_, words, _)| {
+			plain_spaces(words).trim().is_empty() && !words.is_empty()
+		});
+		let unfinished = run
+			.as_ref()
+			.is_some_and(|(_, words, _)| plain_spaces(words).ends_with(' '));
+
+		if let (Some((indent, words, frame)), Some((at, so_far, whole))) = (&run, &mut sentence)
+			&& indent == at
+			&& (open || space || words.starts_with([';', ',', '.', ':', ')', '?']))
+		{
+			so_far.push_str(words);
+
+			if !space {
+				*whole = [
+					whole[0].min(frame[0]),
+					whole[1].min(frame[1]),
+					whole[2].max(frame[2]),
+					whole[3].max(frame[3]),
+				];
+			}
+
+			open = unfinished;
+			continue;
+		}
+
+		output.extend(sentence.take().map(written));
+		open = unfinished;
+
+		match run {
+			Some(run) => sentence = Some(run),
+			None => output.push(line.to_owned()),
+		}
+	}
+
+	output.extend(sentence.map(written));
+	output.join("\n")
 }
 
 fn truncate(text: &str) -> String {
@@ -747,17 +919,11 @@ fn sign_in_from_a_terminal_says_the_terminal_is_waiting_and_names_a_failed_provi
 	};
 	let screen = Screen::open(route, &World::signed_out(), PHONE);
 	assert_snapshot!("sign_in_from_terminal_semantics", screen.semantics());
-	screen
-		.tester
-		.get_by_text("Your terminal is waiting. Sign in, then approve it.")
-		.expect("the note");
-	screen
-		.tester
-		.get_by_text(
-			"✕ GitHub didn't sign you in: the request was cancelled. Try again, or use another \
+	screen.shows("Your terminal is waiting. Sign in, then approve it.");
+	screen.shows(
+		"GitHub didn't sign you in: the request was cancelled. Try again, or use another \
 			 way.",
-		)
-		.expect("the problem");
+	);
 }
 
 #[test]
@@ -783,7 +949,7 @@ fn an_address_with_single_sign_on_continues_with_its_organisation() {
 
 	screen
 		.tester
-		.tap(&Finder::label("Use another address"))
+		.tap(&Finder::label("Use a different email"))
 		.expect("pressing");
 	screen.tester.pump();
 	assert_eq!(flow.sso_route.get_untracked(), None);
@@ -808,7 +974,7 @@ fn an_organisation_that_asks_for_its_sign_on_offers_no_code() {
 	let semantics = screen.semantics();
 
 	assert!(semantics.contains("Continue with Okta"), "{semantics}");
-	assert!(semantics.contains("Use another address"), "{semantics}");
+	assert!(semantics.contains("Use a different email"), "{semantics}");
 	assert!(!semantics.contains("Email me a code"), "{semantics}");
 }
 
@@ -822,13 +988,10 @@ fn a_failed_single_sign_on_is_named_as_such() {
 		auth_factors: None,
 	};
 	let screen = Screen::open(route, &World::signed_out(), DESKTOP);
-	screen
-		.tester
-		.get_by_text(
-			"✕ Single sign-on didn't sign you in: the request was cancelled. Try again, or use \
+	screen.shows(
+		"Single sign-on didn't sign you in: the request was cancelled. Try again, or use \
 			 another way.",
-		)
-		.expect("the problem");
+	);
 }
 
 #[test]
@@ -842,10 +1005,7 @@ fn an_address_is_checked_before_a_code_is_sent() {
 		.tester
 		.tap(&Finder::label("Email me a code"))
 		.expect("pressing");
-	screen
-		.tester
-		.get_by_text("✕ That doesn't look like an email address.")
-		.expect("the problem");
+	screen.shows("That doesn't look like an email address.");
 	assert!(!screen.console.sign_in.send.is_pending());
 }
 
@@ -900,10 +1060,7 @@ fn device_asks_whether_the_terminal_shows_the_code() {
 		code.props.accessibility_label.as_deref(),
 		Some("W D J B, M J H T")
 	);
-	screen
-		.tester
-		.get_by_text("Your account is ready.")
-		.expect("a new account is told so");
+	screen.shows("Your account is ready.");
 }
 
 #[test]
@@ -965,34 +1122,29 @@ fn projects_are_cards_with_workings() {
 	assert!(
 		screen
 			.tester
-			.find(&Finder::label(
-				"Show workings for notes: projects::projects"
-			))
+			.find(&Finder::label("Workings: notes"))
 			.is_ok(),
 		"each card has its own mint tab"
 	);
 	screen
 		.tester
-		.tap(&Finder::label("Show workings for Blog: projects::projects"))
+		.tap(&Finder::label("Workings: Blog"))
 		.expect("the mint tab turns its card");
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("Workings: Blog")
-		.expect("the card shows its back");
-	screen
-		.tester
-		.get_by_text("Workings: notes")
-		.expect_err("the other card stays on its front");
+	screen.shows("heading(2) \"Workings: Blog\"");
+	assert!(
+		!screen.says("heading(2) \"Workings: notes\""),
+		"the other card stays on its front"
+	);
 	screen
 		.tester
 		.tap(&Finder::label("Turn back: Blog"))
 		.expect("the card turns back");
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("Workings: Blog")
-		.expect_err("the card is on its front again");
+	assert!(
+		!screen.says("heading(2) \"Workings: Blog\""),
+		"the card is on its front again"
+	);
 }
 
 #[test]
@@ -1017,10 +1169,7 @@ fn an_organisation_you_cannot_see_is_not_there() {
 		&World::ana(Vec::new()),
 		DESKTOP,
 	);
-	screen
-		.tester
-		.get_by_text("There's no organisation at acme, or you can't see it.")
-		.expect("not found");
+	screen.shows("There's no organisation at /acme, or you can't see it.");
 }
 
 #[test]
@@ -1048,7 +1197,7 @@ fn the_organisation_switch_shows_only_with_more_than_one() {
 		&World::ana(Vec::new()),
 		DESKTOP,
 	);
-	assert!(!one.semantics().contains("Switch organisation"));
+	assert!(!one.semantics().contains("Your organisations"));
 
 	let world = World {
 		me: Some(me(&[
@@ -1064,7 +1213,7 @@ fn the_organisation_switch_shows_only_with_more_than_one() {
 		&world,
 		DESKTOP,
 	);
-	assert!(two.semantics().contains("Switch organisation"));
+	assert!(two.semantics().contains("Your organisations"));
 }
 
 #[test]
@@ -1076,27 +1225,18 @@ fn a_new_organisations_slug_is_checked_as_it_is_typed() {
 	let mut screen = Screen::open(Route::Organizations, &world, DESKTOP);
 	screen
 		.tester
-		.tap(&Finder::label("Create an organisation"))
+		.tap(&Finder::label("New organisation"))
 		.expect("opening the form");
 	screen
 		.tester
 		.enter_text(&Finder::label("Name"), "Acme Labs")
 		.expect("naming it");
+	screen.shows("its address is then /acme-labs.");
 	screen
 		.tester
-		.get_by_text("Its projects will be at /acme-labs.")
-		.expect("the slug follows the name");
-	screen
-		.tester
-		.enter_text(
-			&Finder::label("Slug: the address of its projects"),
-			"device",
-		)
+		.enter_text(&Finder::label("Slug"), "device")
 		.expect("typing a slug");
-	screen
-		.tester
-		.get_by_text("✕ “device” is one of the console's own addresses; choose another.")
-		.expect("the problem");
+	screen.shows("That slug is one of the console's own addresses");
 }
 
 /// What the account panel lists for Ana: one address, GitHub to connect,
@@ -1279,8 +1419,16 @@ fn the_passkey_rename_action_has_a_44px_touch_target_on_phones() {
 		.expect("the passkey rename button")
 		.frame;
 
+	// The words are one line on the coral rule, and the browser's target
+	// reaches 13px past them above and below (`style::document_css`).
 	assert!(
-		frame.width >= 44.0 && frame.height >= 44.0,
+		style::document_css().contains(
+			r#"[class~="border-b-2"]::after{content:"";position:absolute;left:0;right:0;top:-13px;bottom:-13px}"#
+		),
+		"a drop-in's link reaches past its words"
+	);
+	assert!(
+		frame.width >= 44.0 && frame.height + 26.0 >= 44.0,
 		"the passkey rename target is at least 44px on each side: {frame:?}"
 	);
 }
@@ -1313,26 +1461,20 @@ fn send(screen: &mut Screen, name: &str, event: &NativeEvent) {
 fn keys_pressed_in_the_account_panel_stay_in_it() {
 	let mut screen = Screen::open(Route::Account, &ana_s_account(), DESKTOP);
 
-	// Focus in the panel: "/" is the panel's, not the filter's.
+	// Focus in the panel: "W" is the panel's, not the cards'.
 	send(&mut screen, "Security", &NativeEvent::Focus);
 	assert!(screen.console.typing.get_untracked());
 	assert!(
 		screen
 			.tester
-			.press_key(&Finder::text("Security"), KeyPress::new("/"))
+			.press_key(&Finder::text("Security"), KeyPress::new("W"))
 			.is_err(),
 		"nothing takes the key"
 	);
-	assert!(!screen.console.find.get_untracked());
 
 	// Focus gone: the console's keys are back.
 	send(&mut screen, "Security", &NativeEvent::Blur);
 	assert!(!screen.console.typing.get_untracked());
-	screen
-		.tester
-		.press_key(&Finder::text("Security"), KeyPress::new("/"))
-		.expect("the filter takes it");
-	assert!(screen.console.find.get_untracked());
 }
 
 #[test]
@@ -1341,7 +1483,7 @@ fn the_username_is_changed_in_place_and_says_what_moves() {
 	assert!(
 		screen
 			.semantics()
-			.contains("heading(3) \"Username\"\n    text \"Your console's address, and the organisation commands take.\"\n    text \"ana\"\n    button \"Edit username\""),
+			.contains("text \"ana\"\n    button \"Edit username\""),
 		"{}",
 		screen.semantics()
 	);
@@ -1355,33 +1497,21 @@ fn the_username_is_changed_in_place_and_says_what_moves() {
 		.tester
 		.enter_text(&Finder::label("Username"), "device")
 		.expect("typing a username");
-	screen
-		.tester
-		.get_by_text("✕ “device” is one of the console's own addresses; choose another.")
-		.expect("the slug rules, as it's typed");
+	screen.shows("That slug is one of the console's own addresses");
 
 	screen
 		.tester
 		.enter_text(&Finder::label("Username"), "bob")
 		.expect("typing another");
 	screen
-		.tester
-		.get_by_text(
-			"Your console address becomes cloud.example.test/bob, and commands take --org bob; \
-			 update [cloud].organization in any project that names ana. Environments you've \
-			 deployed keep their addresses. Anyone may take ana once it's free.",
-		)
-		.expect("what changes and what doesn't");
+		.shows("Your console address becomes cloud.example.test/bob, and commands take --org bob");
 	// The server's answer to saving a username in use.
 	screen.console.username.problem.set(Some(refusal(
 		"bob",
 		"slug_taken: `bob` is taken; choose another",
 	)));
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("✕ “bob” is taken; choose another.")
-		.expect("a taken username, by the field");
+	screen.shows("bob is taken; choose another.");
 
 	screen
 		.tester
@@ -1475,6 +1605,7 @@ fn chips_say_only_what_the_console_knows() {
 					plan: "hobby".to_owned(),
 					spend: Spend::NotAvailable,
 					href: None,
+					current: false,
 				}
 				.build(),
 			)
@@ -1487,10 +1618,11 @@ fn chips_say_only_what_the_console_knows() {
 						forecast_cents: 2400,
 					},
 					href: Some("/acme/settings/billing".to_owned()),
+					current: false,
 				}
 				.build(),
 			)
-			.children(
+			.child(
 				OfflineChip {
 					connection: Connection::Reconnecting {
 						next_in: std::time::Duration::from_secs(8),
@@ -1498,7 +1630,7 @@ fn chips_say_only_what_the_console_knows() {
 				}
 				.build(),
 			)
-			.children(
+			.child(
 				OfflineChip {
 					connection: Connection::Fine,
 				}
@@ -1548,12 +1680,9 @@ fn copying_a_command_says_so_and_is_announced() {
 	});
 	screen
 		.tester
-		.tap(&Finder::label("Copy lk cloud login, lk cloud launch"))
+		.tap(&Finder::label("Copy lk cloud login and lk cloud launch"))
 		.expect("copying");
-	screen
-		.tester
-		.get_by_text("Copied")
-		.expect("the button says so");
+	screen.shows("Copied");
 	assert!(screen.semantics().contains("Copied to the clipboard."));
 }
 
@@ -1570,10 +1699,7 @@ fn a_qr_code_is_drawn_from_its_link_and_shows_the_link() {
 		.tester
 		.find(&Finder::label("QR code to approve on your phone"))
 		.expect("the code");
-	screen
-		.tester
-		.get_by_text("https://cloud.example.test/device?user_code=WDJB-MJHT")
-		.expect("the link");
+	screen.shows("https://cloud.example.test/device?user_code=WDJB-MJHT");
 }
 
 #[test]
@@ -1653,26 +1779,11 @@ fn billing_shows_the_plan_the_cap_and_this_months_receipt() {
 		Screen::open(billing_route(), &world, width)
 	});
 	let screen = Screen::open(billing_route(), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Pro · $20.00 a month")
-		.expect("the plan and its price");
-	screen
-		.tester
-		.get_by_text("$20.00 of usage included")
-		.expect("what it includes");
-	screen
-		.tester
-		.get_by_text("$50.00 of usage a month beyond the plan, the plan's cap.")
-		.expect("the cap");
-	screen
-		.tester
-		.get_by_text("November 2026 so far")
-		.expect("the receipt's month");
-	screen
-		.tester
-		.get_by_text("Payment and invoices")
-		.expect("the portal");
+	screen.shows("Pro, $20.00 a month");
+	screen.shows("of usage included each month");
+	screen.shows("Usage beyond the plan stops at $50.00 a month, the plan's cap.");
+	screen.shows("November 2026 so far");
+	screen.shows("Payment and invoices");
 }
 
 #[test]
@@ -1688,18 +1799,9 @@ fn billing_without_prices_says_usage_is_not_priced() {
 		}),
 	);
 	let screen = Screen::open(billing_route(), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Usage isn't priced here: this cloud has no price catalogue.")
-		.expect("why nothing is priced");
-	screen
-		.tester
-		.get_by_text("1,140")
-		.expect("the quantity still shows");
-	screen
-		.tester
-		.get_by_text("This cloud has no prices for the plan, so a cap would limit nothing.")
-		.expect("no cap without prices");
+	screen.shows("Usage isn't priced here: this cloud has no price catalogue.");
+	screen.shows("1,140");
+	screen.shows("This cloud has no prices for the plan, so a cap would limit nothing.");
 }
 
 #[test]
@@ -1710,18 +1812,14 @@ fn billing_is_for_owners_and_billing_members() {
 		..world
 	};
 	let screen = Screen::open(billing_route(), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Billing is for owners and billing members.")
-		.expect("a developer sees why there is nothing more");
-	screen
-		.tester
-		.get_by_text("Payment and invoices")
-		.expect_err("and nothing that changes billing");
-	screen
-		.tester
-		.get_by_text("Spend cap")
-		.expect_err("or reads it");
+	screen.shows(
+		"Owners, admins and billing members see the usage; owners and billing members change the plan.",
+	);
+	assert!(
+		!screen.says("Payment and invoices"),
+		"and nothing that changes billing"
+	);
+	assert!(!screen.says("Spend cap"), "or reads it");
 }
 
 #[test]
@@ -1783,26 +1881,15 @@ fn billing_shows_solana_subscription_without_stripe_portal() {
 		..World::default()
 	};
 	let screen = Screen::open(billing_route(), &active_world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Paid with Solana Subscriptions (devnet)")
-		.expect("shows Solana provider and cluster");
-	screen
-		.tester
-		.get_by_text("Subscriber: 11111111111111111111111111111111")
-		.expect("shows subscriber pubkey");
-	screen
-		.tester
-		.get_by_text("Delegation: 7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV")
-		.expect("shows delegation PDA");
-	screen
-		.tester
-		.get_by_text("Manage on chain with the CLI: lk cloud billing solana cancel --org acme")
-		.expect("shows Solana CLI cancel command");
-	screen
-		.tester
-		.get_by_text("Payment and invoices")
-		.expect_err("never shows Stripe portal for a Solana subscription");
+	screen.shows("Paid with Solana Subscriptions (devnet)");
+	screen.shows("Subscriber");
+	screen.shows("11111111111111111111111111111111");
+	screen.shows("7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV");
+	screen.shows("lk cloud billing solana cancel --org acme");
+	assert!(
+		!screen.says("Payment and invoices"),
+		"never shows Stripe portal for a Solana subscription"
+	);
 
 	// A Hobby org on a Solana-enabled cloud sees the CLI onboarding hint.
 	let hobby_world = World {
@@ -1838,18 +1925,12 @@ fn billing_shows_solana_subscription_without_stripe_portal() {
 		..World::default()
 	};
 	let hobby = Screen::open(billing_route(), &hobby_world, DESKTOP);
-	hobby
-		.tester
-		.get_by_text("Or pay on chain with Solana Subscriptions: Pro (720h)")
-		.expect("lists available Solana plan");
-	hobby
-		.tester
-		.get_by_text("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme")
-		.expect("shows prepare command");
-	hobby
-		.tester
-		.get_by_text("Pay with Phantom (Solana)")
-		.expect_err("no 1-click wallet button when no browser wallets are detected");
+	hobby.shows("Or pay on chain with Solana Subscriptions: Pro (720h)");
+	hobby.shows("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme");
+	assert!(
+		!hobby.says("Pay with Phantom (Solana)"),
+		"no 1-click wallet button when no browser wallets are detected"
+	);
 }
 
 #[test]
@@ -1865,28 +1946,16 @@ fn invite_redemption_screen_renders_at_phone_and_desktop_in_both_appearances() {
 	});
 
 	let mut screen = Screen::open(Invitations { code: None }, &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Enter your invite code.")
-		.expect("invite heading");
-	screen
-		.tester
-		.get_by_text("lk cloud invite redeem <code>")
-		.expect("CLI hint");
-	screen
-		.tester
-		.get_by_text("Sign out")
-		.expect("sign out escape hatch");
+	screen.shows("heading(1) \"Enter your invite code\"");
+	screen.shows("lk cloud invite redeem <code>");
+	screen.shows("Sign out");
 
 	// Submitting without a code shows an accessible inline error.
 	screen
 		.tester
 		.tap(&Finder::label("Redeem invite"))
 		.expect("tap redeem");
-	screen
-		.tester
-		.get_by_text("✕ Enter your invite code.")
-		.expect("inline validation error");
+	screen.shows("Enter your invite code.");
 }
 
 #[test]
@@ -1900,14 +1969,8 @@ fn unadmitted_account_is_gated_to_invite_screen_on_console_and_welcome_routes() 
 
 	for route in [Route::Organizations, Route::Welcome, Route::Account] {
 		let screen = Screen::open(route, &world, DESKTOP);
-		screen
-			.tester
-			.get_by_text("Enter your invite code.")
-			.expect("gated to invite redemption screen");
-		screen
-			.tester
-			.get_by_text("Sign out")
-			.expect("can still sign out");
+		screen.shows("heading(1) \"Enter your invite code\"");
+		screen.shows("Sign out");
 	}
 }
 
@@ -1979,24 +2042,15 @@ fn billing_offers_one_click_solana_wallet_subscribe_when_wallets_detected() {
 	});
 
 	let mut screen = Screen::open(billing_route(), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Pay with Phantom (Solana)")
-		.expect("shows 1-click button for selected wallet");
-	screen
-		.tester
-		.get_by_text("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme")
-		.expect("keeps CLI fallback visible");
+	screen.shows("Pay with Phantom (Solana)");
+	screen.shows("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme");
 
 	// Selecting another detected wallet switches the 1-click button label.
 	screen
 		.tester
 		.tap(&Finder::label("Solflare"))
 		.expect("select Solflare");
-	screen
-		.tester
-		.get_by_text("Pay with Solflare (Solana)")
-		.expect("updates 1-click button to Solflare");
+	screen.shows("Pay with Solflare (Solana)");
 }
 
 #[test]
@@ -2067,24 +2121,12 @@ fn billing_offers_one_click_solana_cancel_and_resume_when_wallets_detected() {
 	};
 
 	let active = Screen::open(billing_route(), &make_world(false), DESKTOP);
-	active
-		.tester
-		.get_by_text("Cancel on Solana")
-		.expect("shows 1-click Cancel on Solana button");
-	active
-		.tester
-		.get_by_text("Manage on chain with the CLI: lk cloud billing solana cancel --org acme")
-		.expect("keeps CLI cancel fallback");
+	active.shows("Cancel on Solana");
+	active.shows("lk cloud billing solana cancel --org acme --url https://cloud.example.test");
 
 	let cancelling = Screen::open(billing_route(), &make_world(true), DESKTOP);
-	cancelling
-		.tester
-		.get_by_text("Resume on Solana")
-		.expect("shows 1-click Resume on Solana button");
-	cancelling
-		.tester
-		.get_by_text("Manage on chain with the CLI: lk cloud billing solana resume --org acme")
-		.expect("keeps CLI resume fallback");
+	cancelling.shows("Resume on Solana");
+	cancelling.shows("lk cloud billing solana resume --org acme --url https://cloud.example.test");
 }
 
 /// Asserts a field being edited takes its row's full width, with `save` and
@@ -2141,12 +2183,9 @@ fn joined() -> leptoskit::db::Timestamp {
 fn the_invite_sheet_offers_the_waitlist_under_the_code() {
 	let world = unadmitted();
 	let mut screen = Screen::open(Invitations { code: None }, &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text(
-			"No code? Join the waitlist, and we'll write to ana@example.com when you're in.",
-		)
-		.expect("the quieter path names where the mail goes");
+	screen.shows(
+		"No code? Join the waitlist, and an email goes to ana@example.com when you're let in.",
+	);
 	let field = screen
 		.tester
 		.find(&Finder::label("Invite code"))
@@ -2202,14 +2241,10 @@ fn someone_on_the_waitlist_sees_since_when_and_can_still_use_a_code() {
 	snapshot_screen("invite_waitlisted", waiting);
 
 	let screen = waiting(PHONE);
-	screen
-		.tester
-		.get_by_text("You're on the waitlist.")
-		.expect("the heading");
-	screen
-		.tester
-		.get_by_text("You joined on 1 Dec 2026. We'll write to ana@example.com when you're in.")
-		.expect("since when, and where the mail goes");
+	screen.shows("You're on the waitlist");
+	screen.shows(
+		"You joined on 1 December 2026. An email goes to ana@example.com when you're let in.",
+	);
 	screen
 		.tester
 		.find(&Finder::label("Invite code"))
@@ -2221,14 +2256,8 @@ fn someone_on_the_waitlist_sees_since_when_and_can_still_use_a_code() {
 
 	// Straight from `whoami`, before the page knows the date.
 	let screen = Screen::open(Invitations { code: None }, &world, PHONE);
-	screen
-		.tester
-		.get_by_text("We'll write to ana@example.com when you're in.")
-		.expect("the page says they wait before it knows since when");
-	screen
-		.tester
-		.get_by_text("Redeem invite")
-		.expect("the code's button");
+	screen.shows("An email goes to ana@example.com when you're let in.");
+	screen.shows("Redeem invite");
 }
 
 #[test]
@@ -2256,13 +2285,10 @@ fn an_invite_whose_plan_was_not_applied_is_a_note_not_an_error() {
 	assert_snapshot!("invite_plan_not_applied_semantics", screen.semantics());
 	readable(screen.palette(Appearance::Light));
 	readable(screen.palette(Appearance::Dark));
-	screen
-		.tester
-		.get_by_text(
-			"Your organisation is already on the Pro plan, so this invite's Staff plan wasn't \
+	screen.shows(
+		"Your organisation is already on the Pro plan, so this invite's Staff plan wasn't \
 			 applied. The code wasn't used up.",
-		)
-		.expect("the note under the field");
+	);
 	assert!(
 		!screen.semantics().contains('✕'),
 		"nothing says it went wrong"
@@ -2307,20 +2333,19 @@ fn billing_on_a_trial_names_it_and_offers_to_subscribe_before_it_ends() {
 	let mut screen = Screen::open(billing_route(), &world, PHONE);
 	for text in [
 		"Pro",
-		"Until 3 Jan 2027",
+		"Until 3 January 2027",
 		"Usage stops at what Pro includes, and nothing is charged.",
-		"When the trial ends on 3 Jan 2027, the organisation goes back to the plan everyone \
-		 starts on. To stay on Pro, subscribe now; the subscription is charged from today.",
+		"When the trial ends on 3 January 2027, the organisation goes back to Hobby. To stay on Pro, subscribe now; the subscription is charged from today.",
 		"Subscribe to Pro",
 		"Move to Scale",
 	] {
-		screen.tester.get_by_text(text).expect(text);
+		screen.shows(text);
 	}
 	assert!(screen.semantics().contains("Trial"), "the stamp is read");
-	screen
-		.tester
-		.get_by_text("Pro · $20.00 a month")
-		.expect_err("a granted plan's price doesn't read as a charge");
+	assert!(
+		!screen.says("Pro, $20.00 a month"),
+		"a granted plan's price doesn't read as a charge"
+	);
 	let subscribe = screen
 		.tester
 		.find(&Finder::label("Subscribe to Pro"))
@@ -2365,18 +2390,12 @@ fn billing_on_a_grant_without_an_end_says_so() {
 	}));
 	let screen = Screen::open(billing_route(), &world, DESKTOP);
 	assert_snapshot!("billing_grant_without_end_semantics", screen.semantics());
-	screen
-		.tester
-		.get_by_text("Until it is taken away")
-		.expect("no end");
-	screen
-		.tester
-		.get_by_text("Usage stops at what Staff includes, and nothing is charged.")
-		.expect_err("an agreement plan keeps its own cap");
-	screen
-		.tester
-		.get_by_text("Move to Pro")
-		.expect("the plans that are sold stay on offer");
+	screen.shows("Until it's revoked");
+	assert!(
+		!screen.says("Usage stops at what Staff includes, and nothing is charged."),
+		"an agreement plan keeps its own cap"
+	);
+	screen.shows("Move to Pro");
 }
 
 #[test]
@@ -2397,17 +2416,17 @@ fn billing_on_a_grant_with_a_subscription_says_the_subscription_is_still_charged
 	);
 	for text in [
 		"Staff",
-		"Until 1 Feb 2027",
+		"Until 1 February 2027",
 		"The subscription is still charged its price each month. No usage beyond the plan is \
 		 billed for a month with a grant in it.",
 		"Payment and invoices",
 	] {
-		screen.tester.get_by_text(text).expect(text);
+		screen.shows(text);
 	}
-	screen
-		.tester
-		.get_by_text("Subscribe to Staff")
-		.expect_err("a running subscription isn't offered again");
+	assert!(
+		!screen.says("Subscribe to Staff"),
+		"a running subscription isn't offered again"
+	);
 	readable(screen.palette(Appearance::Light));
 	readable(screen.palette(Appearance::Dark));
 }
@@ -2515,7 +2534,7 @@ fn operator_world() -> World {
 }
 
 /// Long enough for the whole operator page at a phone's width.
-const OPERATOR_HEIGHT: f32 = 4000.0;
+const OPERATOR_HEIGHT: f32 = 6000.0;
 
 fn operator_screen(world: &World, width: f32) -> Screen {
 	Screen::open_sized(Route::Operator, world, width, OPERATOR_HEIGHT)
@@ -2523,20 +2542,26 @@ fn operator_screen(world: &World, width: f32) -> Screen {
 
 /// Asserts `labels` come in this order down the page.
 fn in_order(screen: &Screen, labels: &[&str]) {
-	let ys: Vec<f32> = labels
+	let finders: Vec<Finder> = labels.iter().map(|label| Finder::text(*label)).collect();
+	in_order_by(screen, &finders);
+}
+
+/// Asserts what `finders` find comes in this order down the page.
+fn in_order_by(screen: &Screen, finders: &[Finder]) {
+	let ys: Vec<f32> = finders
 		.iter()
-		.map(|label| {
+		.map(|finder| {
 			screen
 				.tester
-				.find(&Finder::text(*label))
-				.unwrap_or_else(|error| panic!("{label}: {error}"))
+				.find(finder)
+				.unwrap_or_else(|error| panic!("{finder:?}: {error}"))
 				.frame
 				.y
 		})
 		.collect();
 	assert!(
 		ys.is_sorted_by(|above, below| above < below),
-		"{labels:?} in order, at {ys:?}"
+		"{finders:?} in order, at {ys:?}"
 	);
 }
 
@@ -2581,14 +2606,8 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 		for stamp in ["Used up", "Expired", "Revoked"] {
 			assert!(semantics.contains(stamp), "{stamp}");
 		}
-		screen
-			.tester
-			.get_by_text("3 of 25 used · grants Pro for 30 days · expires 31 Jan 2099")
-			.expect("an invite's details");
-		screen
-			.tester
-			.get_by_text("lki_9f2c41d0…")
-			.expect("the code's start, never the code");
+		screen.shows("expires 31 January 2099");
+		screen.shows("lki_9f2c41d0…");
 		assert!(semantics.contains("Revoke the invite for Beta group"));
 		assert!(semantics.contains("Revoke the invite for Mara at Fjord"));
 		assert!(!semantics.contains("Revoke the invite for Conference"));
@@ -2599,24 +2618,23 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 			&screen,
 			&["early@example.com", "noor@example.com", "lee@example.com"],
 		);
-		screen
-			.tester
-			.get_by_text("Let in 29 Nov 2026")
-			.expect("when they were let in");
+		screen.shows("Let in 29 November 2026");
 		assert!(semantics.contains("Let early@example.com in"));
 		assert!(!semantics.contains("Let lee@example.com in"));
 
 		// The soonest to end first; one that doesn't end last.
-		in_order(&screen, &["fjord", "zest", "acme"]);
-		screen
-			.tester
-			.get_by_text("Until 3 Jan 2099 · from an invite")
-			.expect("a grant's end");
-		screen
-			.tester
-			.get_by_text("Until it's taken away")
-			.expect("a grant without an end");
-		assert!(semantics.contains("Take away fjord's Pro plan"));
+		in_order_by(
+			&screen,
+			&[
+				Finder::label("Revoke the Pro plan granted to fjord"),
+				Finder::label("Revoke the Pro plan granted to zest"),
+				Finder::label("Revoke the Staff plan granted to acme"),
+			],
+		);
+		screen.shows("Until 3 January 2099");
+		screen.shows("from an invite");
+		screen.shows("Until it's revoked");
+		assert!(semantics.contains("Revoke the Pro plan granted to fjord"));
 
 		reachable(
 			&screen,
@@ -2625,9 +2643,9 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 				"Issue invite",
 				"Revoke the invite for Beta group",
 				"Let early@example.com in",
-				"Take away fjord's Pro plan",
+				"Revoke the Pro plan granted to fjord",
 				"Grant plan",
-				"No plan",
+				"Usual plan",
 				"Pro",
 			],
 		);
@@ -2642,14 +2660,15 @@ fn the_rail_offers_the_operator_screen_only_to_operators() {
 		})
 	};
 
-	for width in [PHONE, DESKTOP] {
-		let operator = Screen::open(route(), &operator_world(), width);
+	// A phone has no rail: its way there is on Your account.
+	for (route, width) in [(route(), DESKTOP), (Route::Account, PHONE)] {
+		let operator = Screen::open(route.clone(), &operator_world(), width);
 		operator
 			.tester
 			.find(&Finder::label("Operator"))
-			.expect("an operator's rail");
+			.expect("an operator's way there");
 
-		let someone = Screen::open(route(), &World::ana(Vec::new()), width);
+		let someone = Screen::open(route, &World::ana(Vec::new()), width);
 		someone
 			.tester
 			.find(&Finder::label("Operator"))
@@ -2664,7 +2683,7 @@ fn someone_who_isnt_an_operator_gets_the_not_found_page_and_asks_for_nothing() {
 		..World::ana(Vec::new())
 	};
 	let screen = operator_screen(&world, DESKTOP);
-	screen.tester.get_by_text("Not here.").expect("not found");
+	screen.shows("Page not found");
 	screen
 		.tester
 		.find(&Finder::text("Invites"))
@@ -2725,11 +2744,11 @@ fn the_operator_screen_says_when_a_list_is_empty() {
 	let screen = operator_screen(&world, PHONE);
 	assert_snapshot!("operator_empty_semantics", screen.semantics());
 	for text in [
-		"No invites yet. Issue one above, or from the CLI:",
+		"No invites yet. Issue one above, or from the command line:",
 		"Nobody has joined the waitlist yet.",
-		"No organisation has a granted plan.",
+		"No plan grants yet. Grant one above, or from the command line:",
 	] {
-		screen.tester.get_by_text(text).expect(text);
+		screen.shows(text);
 	}
 
 	// Everyone let in: nobody's waiting.
@@ -2743,14 +2762,8 @@ fn the_operator_screen_says_when_a_list_is_empty() {
 		..world
 	};
 	let screen = operator_screen(&world, PHONE);
-	screen
-		.tester
-		.get_by_text("Nobody's waiting.")
-		.expect("nobody waiting");
-	screen
-		.tester
-		.get_by_text("lee@example.com")
-		.expect("who was let in");
+	screen.shows("Nobody's waiting.");
+	screen.shows("lee@example.com");
 }
 
 #[test]
@@ -2762,15 +2775,12 @@ fn issuing_an_invite_checks_the_form_then_asks_the_server() {
 		.tester
 		.tap(&Finder::label("Issue invite"))
 		.expect("issuing");
-	screen
-		.tester
-		.get_by_text("✕ Say what it's for, such as who it's for.")
-		.expect("a note first, by its field");
+	screen.shows("Say who it's for.");
 	assert!(screen.console.operator.issue.variables().is_none());
 
 	screen
 		.tester
-		.enter_text(&Finder::label("What it's for"), "Beta group")
+		.enter_text(&Finder::test_id("operator-invite-note"), "Beta group")
 		.expect("typing");
 	screen
 		.tester
@@ -2778,16 +2788,16 @@ fn issuing_an_invite_checks_the_form_then_asks_the_server() {
 		.expect("choosing Pro");
 	screen
 		.tester
-		.find(&Finder::label("Days the plan lasts (optional)"))
+		.find(&Finder::test_id("operator-invite-days"))
 		.expect("days appear once a plan is chosen");
 	screen
 		.tester
-		.enter_text(&Finder::label("Days the plan lasts (optional)"), "30")
+		.enter_text(&Finder::test_id("operator-invite-days"), "30")
 		.expect("typing days");
 	screen
 		.tester
 		.press_key(
-			&Finder::label("Days the plan lasts (optional)"),
+			&Finder::test_id("operator-invite-days"),
 			KeyPress::new("Enter"),
 		)
 		.expect("Enter submits");
@@ -2842,10 +2852,7 @@ fn a_new_invite_code_is_shown_once_with_a_copy_button() {
 
 	for width in [PHONE, DESKTOP] {
 		let mut screen = open(width);
-		screen
-			.tester
-			.get_by_text("Copy it now. It won't be shown again; the cloud keeps only a hash of it.")
-			.expect("said once");
+		screen.shows("Copy it now. It won't be shown again; the cloud keeps only a hash of it.");
 		reachable(
 			&screen,
 			width,
@@ -2872,14 +2879,8 @@ fn revoking_an_invite_asks_in_its_row() {
 		.tap(&Finder::label("Revoke the invite for Beta group"))
 		.expect("the bin");
 	assert_snapshot!("operator_revoking_invite_semantics", screen.semantics());
-	screen
-		.tester
-		.get_by_text("Revoke the invite for Beta group?")
-		.expect("the question");
-	screen
-		.tester
-		.get_by_text("Its code stops working now.")
-		.expect("what happens");
+	screen.shows("Revoke the invite for Beta group?");
+	screen.shows("Its code stops working now.");
 	assert!(
 		screen.console.operator.revoke_invite.variables().is_none(),
 		"nothing's revoked by asking"
@@ -2906,10 +2907,7 @@ fn revoking_an_invite_asks_in_its_row() {
 		.row_problem
 		.set(Some("That invite is gone.".to_owned()));
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("✕ That invite is gone.")
-		.expect("the problem, in the row");
+	screen.shows("That invite is gone.");
 	screen
 		.tester
 		.tap(&Finder::label("Revoke"))
@@ -2947,21 +2945,24 @@ fn letting_someone_in_chooses_their_plan_in_their_row() {
 			.expect("choosing Pro");
 		screen
 			.tester
-			.enter_text(&Finder::label("Days the plan lasts (optional)"), "14")
+			.enter_text(
+				&Finder::test_id(format!("operator-admit-{early}-days")),
+				"14",
+			)
 			.expect("typing days");
 
 		// Let in and Cancel sit under the choice, on one line.
-		let find = |label: &str| {
+		let find = |finder: Finder| {
 			screen
 				.tester
-				.find(&Finder::label(label))
-				.unwrap_or_else(|error| panic!("{label}: {error}"))
+				.find(&finder)
+				.unwrap_or_else(|error| panic!("{finder:?}: {error}"))
 				.frame
 		};
 		let (days, confirm, cancel) = (
-			find("Days the plan lasts (optional)"),
-			find("Let early@example.com in"),
-			find("Cancel"),
+			find(Finder::test_id(format!("operator-admit-{early}-days"))),
+			find(Finder::label("Let early@example.com in")),
+			find(Finder::label("Cancel")),
 		);
 		assert!(
 			confirm.y > days.y + days.height,
@@ -3058,10 +3059,7 @@ fn letting_someone_in_says_what_happened_even_when_nothing_did() {
 		None,
 	)));
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("early@example.com was already in, so nothing changed.")
-		.expect("in the waitlist's card");
+	screen.shows("early@example.com was already in, so nothing changed.");
 }
 
 #[test]
@@ -3073,20 +3071,15 @@ fn taking_a_grant_away_asks_in_its_row() {
 	let mut screen = operator_screen(&operator_world(), PHONE);
 	screen
 		.tester
-		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.tap(&Finder::label("Revoke the Pro plan granted to fjord"))
 		.expect("the bin");
 	assert_snapshot!("operator_revoking_grant_semantics", screen.semantics());
-	screen
-		.tester
-		.get_by_text(
-			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
-		)
-		.expect("what happens");
-	reachable(&screen, PHONE, &["Take it away", "Cancel"]);
+	screen.shows("They go back to the plan a subscription pays for, or to Hobby.");
+	reachable(&screen, PHONE, &["Revoke", "Cancel"]);
 
 	screen
 		.tester
-		.press_key(&Finder::label("Take it away"), KeyPress::new("Escape"))
+		.press_key(&Finder::label("Revoke"), KeyPress::new("Escape"))
 		.expect("Escape");
 	let state = screen.console.operator;
 	assert_eq!(state.edit.get_untracked(), OperatorEdit::Idle);
@@ -3097,11 +3090,11 @@ fn taking_a_grant_away_asks_in_its_row() {
 
 	screen
 		.tester
-		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.tap(&Finder::label("Revoke the Pro plan granted to fjord"))
 		.expect("the bin");
 	screen
 		.tester
-		.tap(&Finder::label("Take it away"))
+		.tap(&Finder::label("Revoke"))
 		.expect("taking it away");
 	assert_eq!(
 		state
@@ -3123,14 +3116,11 @@ fn granting_a_plan_says_why_the_server_refused() {
 		.tester
 		.tap(&Finder::label("Grant plan"))
 		.expect("granting");
-	screen
-		.tester
-		.get_by_text("✕ Name the organisation by its slug, such as acme.")
-		.expect("an organisation first");
+	screen.shows("Name the organisation by its slug, such as acme.");
 
 	screen
 		.tester
-		.enter_text(&Finder::label("Organisation"), "acme")
+		.enter_text(&Finder::test_id("operator-grant-organization"), "acme")
 		.expect("typing");
 	screen
 		.tester
@@ -3154,20 +3144,19 @@ fn granting_a_plan_says_why_the_server_refused() {
 
 	// The server's answers, as the form shows them once it has answered.
 	screen.console.operator.grant.reset();
-	let plans = vec![("pro".to_owned(), "Pro".to_owned())];
 	let refusals = [
 		(
-			"organization_not_found: there is no `acme` organisation",
-			"✕ There's no organisation called acme.",
+			"organization_not_found: there is no organisation `acme`",
+			"No organisation has the slug acme.",
 		),
 		(
 			"plan_not_found: this cloud has no `gold` plan",
-			"✕ This cloud has no gold plan.",
+			"This cloud has no gold plan.",
 		),
 		(
-			"subscribed: `acme` already pays for the `pro` plan, and a plan is granted only to an \
+			"subscribed: `acme` already pays for the Pro plan, and a plan is granted only to an \
 			 organisation nothing pays for",
-			"✕ They pay for Pro; a grant is not given to an organisation that pays.",
+			"They pay for the Pro plan; a grant is not given to an organisation that pays.",
 		),
 	];
 	for (said, shown) in refusals {
@@ -3175,12 +3164,9 @@ fn granting_a_plan_says_why_the_server_refused() {
 			.console
 			.operator
 			.grant_problem
-			.set(Some(operator::refusal(
-				&FnError::Server(said.to_owned()),
-				&plans,
-			)));
+			.set(Some(operator::refusal(&FnError::Server(said.to_owned()))));
 		screen.tester.pump();
-		screen.tester.get_by_text(shown).expect(shown);
+		screen.shows(shown);
 	}
 	assert_snapshot!("operator_grant_refused_semantics", screen.semantics());
 }
@@ -3243,14 +3229,14 @@ fn the_operator_s_questions_span_their_rows_with_their_buttons_under_them_at_eve
 
 		screen
 			.tester
-			.tap(&Finder::label("Take away fjord's Pro plan"))
+			.tap(&Finder::label("Revoke the Pro plan granted to fjord"))
 			.expect("the grant's bin");
 		screen.tester.pump();
 		question_over_its_buttons(
 			&screen,
-			"Take away fjord's Pro plan?",
-			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
-			"Take it away",
+			"Revoke the Pro plan granted to fjord?",
+			"They go back to the plan a subscription pays for, or to Hobby.",
+			"Revoke",
 		);
 	}
 }
@@ -3267,12 +3253,9 @@ fn the_code_sheet_says_another_code_only_after_a_resend() {
 	flow.sent_to.set(Some("ana@example.com".to_owned()));
 	flow.resend_in.set(30);
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("We sent a code to ana@example.com.")
-		.expect("where the first code went");
+	screen.shows("A code is on its way to ana@example.com.");
 	assert!(
-		!screen.semantics().contains("another code to"),
+		!screen.says("A new code"),
 		"one code, not another: {}",
 		screen.semantics()
 	);
@@ -3280,10 +3263,7 @@ fn the_code_sheet_says_another_code_only_after_a_resend() {
 	// Another, from this sheet.
 	flow.resent.set(true);
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("We sent another code to ana@example.com.")
-		.expect("another code, once one was asked for");
+	screen.shows("A new code is on its way. Enter the newest code.");
 }
 
 #[test]
@@ -3320,10 +3300,10 @@ fn the_operator_screen_asks_again_for_its_lists_when_refreshed() {
 			]
 		};
 		assert_eq!(asked_again(), [false; 3]);
-		reachable(&screen, width, &["Refresh operator settings"]);
+		reachable(&screen, width, &["Refresh the lists, limits and prices"]);
 		screen
 			.tester
-			.tap(&Finder::label("Refresh operator settings"))
+			.tap(&Finder::label("Refresh the lists, limits and prices"))
 			.expect("refreshing");
 		assert_eq!(asked_again(), [true; 3], "every list is asked for again");
 	}
@@ -3635,12 +3615,12 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	for shown in [
-		"button \"Organisation settings\" [current=page]",
+		"button \"Settings for ana\" [current=page]",
 		"heading(3) \"Single sign-on\"",
 		"heading(3) \"Sign-in policy\"",
 		"heading(3) \"Directory sync\"",
 		"heading(3) \"IT admin setup\"",
-		"heading(1) \"Organisation\"",
+		"heading(1) \"Organisation settings\"",
 		"heading(3) \"Delete organisation\"",
 	] {
 		assert!(semantics.contains(shown), "{shown} in {semantics}");
@@ -3691,7 +3671,7 @@ fn organisation_settings_for_someone_else_s_organisation_are_not_there() {
 	let semantics = screen.semantics();
 
 	assert!(
-		semantics.contains("There's no organisation at globex"),
+		semantics.contains("There's no organisation at /globex"),
 		"{semantics}"
 	);
 	assert_eq!(screen.console.settings.asked.get_untracked(), None);
@@ -3752,7 +3732,7 @@ fn signed_out_the_join_sheet_goes_through_sign_in() {
 	let screen = Screen::open(join(Some(INVITATION)), &world, DESKTOP);
 	let semantics = screen.semantics();
 
-	assert!(semantics.contains("You've been signed out."), "{semantics}");
+	assert!(semantics.contains("You've been signed out"), "{semantics}");
 	assert!(!semantics.contains("button \"Join\""), "{semantics}");
 }
 
@@ -3797,6 +3777,8 @@ fn environment(
 		scale: serde_json::from_value(scale).expect("a scale"),
 		revision: 3,
 		scale_differs: kind == EnvironmentKind::Staging,
+		restarts: false,
+		still_over: Vec::new(),
 		created_at: serde_json::from_value(json!(created)).expect("a time"),
 		updated_at: serde_json::from_value(json!("2026-11-20T09:30:00Z")).expect("a time"),
 	}
@@ -3936,7 +3918,7 @@ fn a_project_lists_its_environments_production_first() {
 	let semantics = screen.semantics();
 	let order = ["production", "staging", "pr-81", "pr-80"].map(|name| {
 		semantics
-			.find(&format!("Show workings for {name}:"))
+			.find(&format!("button \"Workings: {name}\""))
 			.expect(name)
 	});
 	assert!(
@@ -3945,11 +3927,6 @@ fn a_project_lists_its_environments_production_first() {
 	);
 
 	for name in ["production", "staging", "pr-81", "pr-80"] {
-		assert_eq!(
-			href(&screen, &format!("Environment {name}")),
-			format!("/ana/notes/{name}"),
-			"the switch's pill"
-		);
 		assert_eq!(
 			href(&screen, name),
 			format!("/ana/notes/{name}"),
@@ -3962,18 +3939,17 @@ fn a_project_lists_its_environments_production_first() {
 		"/ana/notes",
 		"the top bar names the project"
 	);
-	screen
-		.tester
-		.get_by_text("app: s, 256 MiB · 1–3 copies · always on")
-		.expect("production's app");
-	screen
-		.tester
-		.get_by_text("search: m, 512 MiB · up to 2 copies · sleeps when idle")
-		.expect("production's service");
-	screen
-		.tester
-		.get_by_text("! Changed here since the last release's leptoskit.toml")
-		.expect("staging's scale was changed here");
+	for words in [
+		"s, 256 MiB",
+		"1–3 instances",
+		"always on",
+		"m, 512 MiB",
+		"up to 2 instances",
+		"sleeps when idle",
+		"Scale changed: the next deployment keeps it; after that leptoskit.toml sets the scale again",
+	] {
+		screen.shows(words);
+	}
 }
 
 #[test]
@@ -4003,20 +3979,14 @@ fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
 	});
 
 	let screen = Screen::open(notes_in("production"), &world, DESKTOP);
-	assert_eq!(href(&screen, "Environment staging"), "/ana/notes/staging");
-	assert_eq!(href(&screen, "Environment pr-81"), "/ana/notes/pr-81");
+	assert_eq!(href(&screen, "staging"), "/ana/notes/staging");
+	assert_eq!(href(&screen, "pr-81"), "/ana/notes/pr-81");
 	assert_eq!(
-		href(&screen, "notes-ana.apps.example.test ↗"),
+		href(&screen, "notes-ana.apps.example.test"),
 		"https://notes-ana.apps.example.test"
 	);
-	screen
-		.tester
-		.get_by_text("✓ app: 2 of 2 ready · restarted once")
-		.expect("the app");
-	screen
-		.tester
-		.get_by_text("• search: asleep; the next request wakes it")
-		.expect("the service");
+	screen.shows("ready: 2 of 2 instances (restarted once).");
+	screen.shows("asleep: the next request wakes it.");
 }
 
 #[test]
@@ -4032,12 +4002,12 @@ fn an_environment_sums_up_its_app_s_users_for_those_who_see_them() {
 		"People sign in with emailed codes, passkeys and Google.",
 		"People whose role is admin need a second step; for everyone else it's up to them.",
 	] {
-		screen.tester.get_by_text(words).expect(words);
+		screen.shows(words);
 	}
 	assert_eq!(href(&screen, "App users"), "/ana/notes/production/users");
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"Show workings for App users: auth operator summary\""),
+		semantics.contains("button \"Workings: App users\""),
 		"{semantics}"
 	);
 
@@ -4078,14 +4048,8 @@ fn an_environment_with_nothing_shipped_says_how_to_ship_to_it() {
 	});
 
 	let screen = Screen::open(notes_in("staging"), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Nothing has shipped to staging yet.")
-		.expect("nothing yet");
-	screen
-		.tester
-		.get_by_text("lk cloud deploy --environment staging")
-		.expect("how to ship");
+	screen.shows("Nothing has shipped to staging yet.");
+	screen.shows("lk cloud deploy --environment staging");
 }
 
 #[test]
@@ -4106,11 +4070,8 @@ fn an_environment_waits_for_its_project_and_its_cluster() {
 #[test]
 fn a_project_or_environment_that_is_not_there_says_so() {
 	let screen = Screen::open(notes_in("nope"), &ana_s_notes(None), DESKTOP);
-	screen
-		.tester
-		.get_by_text("notes has no environment nope.")
-		.expect("no such environment");
-	assert_eq!(href(&screen, "notes overview →"), "/ana/notes");
+	screen.shows("notes has no environment nope.");
+	assert_eq!(href(&screen, "Go to notes"), "/ana/notes");
 
 	let screen = Screen::open(
 		OrgProject {
@@ -4120,10 +4081,7 @@ fn a_project_or_environment_that_is_not_there_says_so() {
 		&ana_s_notes(None),
 		DESKTOP,
 	);
-	screen
-		.tester
-		.get_by_text("There's no organisation at acme, or you can't see it.")
-		.expect("no such organisation");
+	screen.shows("There's no organisation at /acme, or you can't see it.");
 }
 
 /// Bo, one of the notes app's users.
@@ -4226,15 +4184,15 @@ fn an_environment_s_users_are_the_app_s_own() {
 	let mut screen = Screen::open(notes_users_in("production"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"Users\" [current=page]"),
+		semantics.contains("button \"App users\" [current=page]"),
 		"{semantics}"
 	);
 	assert_eq!(
-		href(&screen, "Organisations"),
+		href(&screen, "App orgs"),
 		"/ana/notes/production/organizations"
 	);
 	assert_eq!(
-		href(&screen, "Environment staging"),
+		href(&screen, "staging"),
 		"/ana/notes/staging/users",
 		"the switch keeps the section"
 	);
@@ -4266,15 +4224,12 @@ fn signing_in_as_a_production_user_waits_for_a_reason() {
 	let mut screen = Screen::open(route.clone(), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"Users\" [current=page]"),
+		semantics.contains("button \"App users\" [current=page]"),
 		"{semantics}"
 	);
-	screen
-		.tester
-		.get_by_text("Member")
-		.expect("the app's own role, not the cloud's name for it");
+	screen.shows("Member");
 	assert_eq!(
-		href(&screen, "Environment staging"),
+		href(&screen, "staging"),
 		"/ana/notes/staging/users",
 		"another environment's app has its own users"
 	);
@@ -4284,10 +4239,7 @@ fn signing_in_as_a_production_user_waits_for_a_reason() {
 		.tap(&Finder::role(NativeKind::Button, "Sign in as them"))
 		.expect("ask to sign in as them");
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("Their activity and the audit log keep what you write.")
-		.expect("production asks why");
+	screen.shows("Their activity and the audit log keep what you write.");
 	let go = screen
 		.tester
 		.find(&Finder::role(NativeKind::Button, "Sign in as them"))
@@ -4332,10 +4284,7 @@ fn signing_in_as_a_staging_user_asks_why_and_goes_on_without() {
 		.tap(&Finder::role(NativeKind::Button, "Sign in as them"))
 		.expect("ask to sign in as them");
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("Optional. Their activity and the audit log keep what you write.")
-		.expect("staging asks");
+	screen.shows("Optional. Their activity and the audit log keep what you write.");
 	let go = screen
 		.tester
 		.find(&Finder::role(NativeKind::Button, "Sign in as them"))
@@ -4350,12 +4299,9 @@ fn a_developer_sees_production_s_users_and_who_changes_them() {
 		&notes_users("developer"),
 		DESKTOP,
 	);
-	screen
-		.tester
-		.get_by_text(
-			"As a developer, you can see production's users. An owner or an admin can change them.",
-		)
-		.expect("who changes them");
+	screen.shows(
+		"As a developer, you can see production's users; the organisation's owners and admins change them.",
+	);
 }
 
 #[test]
@@ -4366,12 +4312,7 @@ fn a_viewer_does_not_see_the_app_s_users() {
 		DESKTOP,
 	);
 	let semantics = screen.semantics();
-	screen
-		.tester
-		.get_by_text(
-			"As a viewer of ana, you don't see the app's users. Owners, admins and developers do.",
-		)
-		.expect("says who does");
+	screen.shows("As a viewer in ana, you don't see the app's users.");
 	assert!(!semantics.contains("button \"Users\""), "{semantics}");
 	assert!(!semantics.contains("bo@example.com"), "{semantics}");
 }
@@ -4394,16 +4335,9 @@ fn an_environment_with_nothing_shipped_has_no_users_to_show() {
 		..notes_users("owner")
 	};
 	let screen = Screen::open(notes_users_in("staging"), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text(
-			"Nothing has shipped to staging yet, so its app has no users or organisations to show.",
-		)
-		.expect("nothing to show");
-	screen
-		.tester
-		.get_by_text("lk cloud deploy --environment staging")
-		.expect("how to ship");
+	screen.shows("No app users yet");
+	screen.shows("Once a deployment runs in staging, the people who sign in to its app show here");
+	screen.shows("lk cloud deploy --environment staging");
 }
 
 #[test]
@@ -4420,7 +4354,7 @@ fn an_environment_s_organisations_are_the_app_s_own() {
 	let screen = Screen::open(route, &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"Organisations\" [current=page]"),
+		semantics.contains("button \"App orgs\" [current=page]"),
 		"{semantics}"
 	);
 	assert!(semantics.contains("Bo's Bakery"), "{semantics}");
@@ -4475,7 +4409,7 @@ fn operator_edits_the_deployment_catalogue() {
 		.expect("edit");
 	screen
 		.tester
-		.enter_text(&Finder::label("Project limit"), "7")
+		.enter_text(&Finder::label("Project limit (optional)"), "7")
 		.expect("projects");
 	screen
 		.tester

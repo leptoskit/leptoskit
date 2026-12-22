@@ -2,37 +2,36 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
+"Skip to the page"                           #ffffff on #211a41 16.29
 "ana"                                        #ffffff on #211a41 16.29
-"/"                                          #bcb1d3 on #211a41  8.04
+"/"                                          #cacad3 on #211a41 10.01
 "notes"                                      #ffffff on #211a41 16.29
-"production"                                 #181232 on #ff8c70  7.89
+"/"                                          #cacad3 on #211a41 10.01
+"production"                                 #ffffff on #211a41 16.29
 "Hobby"                                      #cacad3 on #211a41 10.01
-"A"                                          #181232 on #ffffff 17.93
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "ana"                                        #ffffff on #211a41 16.29
-"Filter projects"                            #cacad3 on #211a41 10.01
-"/"                                          #bcb1d3 on #181232  8.85
 "Projects"                                   #cacad3 on #211a41 10.01
-"PROJECTS"                                   #bcb1d3 on #211a41  8.04
-"N"                                          #ffffff on #181232 17.93
+"N"                                          #ffffff on #342556 13.59
 "notes"                                      #ffffff on #342556 13.59
-"B"                                          #cacad3 on #181232 11.01
+"B"                                          #cacad3 on #211a41 10.01
 "Blog"                                       #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
-"Billing"                                    #cacad3 on #211a41 10.01
 "Organisation"                               #cacad3 on #211a41 10.01
-"notes"                                      #ffffff on #181232 17.93
-"ana/notes overview"                         #ffffff on #181232 17.93
-"production"                                 #181232 on #ffffff 17.93
-"staging"                                    #cacad3 on #181232 11.01
-"pr-81"                                      #cacad3 on #181232 11.01
-"pr-80"                                      #cacad3 on #181232 11.01
-"Overview"                                   #cacad3 on #181232 11.01
-"Users"                                      #cacad3 on #181232 11.01
-"Organisations"                              #ffffff on #342556 13.59
-"Organisations"                              #ffffff on #211a41 16.29
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #cacad3 on #211a41 10.01
+"production"                                 #ffffff on #181232 17.93
+"Where people use your app."                 #cacad3 on #181232 11.01
+"production"                                 #ffffff on #342556 13.59
+"staging"                                    #ffffff on #181232 17.93
+"pr-81"                                      #ffffff on #181232 17.93
+"pr-80"                                      #ffffff on #181232 17.93
+"Overview"                                   #bcb1d3 on #181232  8.85
+"App users"                                  #bcb1d3 on #181232  8.85
+"App orgs"                                   #ffffff on #181232 17.93
+"Organisations"                              #ffffff on #181232 17.93
 "All organisations"                          #ffffff on #211a41 16.29
 "The newest organisations first, 50 at a "   #cacad3 on #211a41 10.01
 "Bo's Bakery"                                #ffffff on #211a41 16.29
-"bakery"                                     #cacad3 on #211a41 10.01
-"3 members"                                  #cacad3 on #211a41 10.01
-"Made 22 November 2026"                      #cacad3 on #211a41 10.01
+"bakery 3 members Made 22\u{a0}November\u{a0}2026" #cacad3 on #211a41 10.01

@@ -322,7 +322,11 @@ pub async fn a_grant_outlasts_the_subscriptions_events(app: &App, till: &Till) {
 		let refused = grant(json!({ "organization": org, "plan": plan })).await;
 		refused.refused(409, "subscribed");
 
-		assert!(refused.message().contains("`pro` plan"), "{}", refused.text);
+		assert!(
+			refused.message().contains("the Pro plan"),
+			"{}",
+			refused.text
+		);
 	}
 
 	// A change of the subscription's plan doesn't move it either.
@@ -509,7 +513,11 @@ pub async fn granted_usage_stops_at_what_the_plan_includes(app: &App, till: &Til
 		.await;
 
 	refused.refused(403, "spend_cap_reached");
-	assert!(refused.message().contains("by grant"), "{}", refused.text);
+	assert!(
+		refused.message().contains("while the plan is granted"),
+		"{}",
+		refused.text
+	);
 	app.call(
 		"set_spend_cap",
 		json!({ "organization": shop.org, "cap": 100 }),
@@ -841,7 +849,7 @@ pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App, til
 		.await;
 	refused_grant.refused(409, "plan_not_applied");
 	assert!(
-		refused_grant.message().contains("team"),
+		refused_grant.message().contains("on the Team plan"),
 		"{}",
 		refused_grant.text
 	);
@@ -893,7 +901,7 @@ pub async fn an_invite_gives_its_plan_once_and_never_over_another(app: &App, til
 	refused_sub.refused(409, "plan_not_applied");
 
 	assert!(
-		refused_sub.message().contains("pro"),
+		refused_sub.message().contains("on the Pro plan"),
 		"{}",
 		refused_sub.text
 	);
@@ -1040,7 +1048,8 @@ pub async fn a_removed_or_demoted_personal_owner_cannot_redeem_an_invite(app: &A
 			.await;
 		replay.refused(403, refused_with);
 		assert!(
-			!replay.message().contains(org.as_str()) && !replay.message().contains("hobby"),
+			!replay.message().contains(org.as_str())
+				&& !replay.message().to_lowercase().contains("hobby"),
 			"the refusal disclosed the organisation: {}",
 			replay.text
 		);
@@ -1705,7 +1714,11 @@ pub async fn redeeming_without_admission_or_plan_consumes_no_use(app: &App) {
 		)
 		.await;
 	refused.refused(409, "plan_not_applied");
-	assert!(refused.message().contains("staff"), "{}", refused.text);
+	assert!(
+		refused.message().contains("on the Staff plan"),
+		"{}",
+		refused.text
+	);
 	assert_eq!(uses(app, &team_id).await, 0);
 }
 
@@ -1812,6 +1825,7 @@ pub async fn an_expired_unswept_grant_is_not_reported_live_and_settle_clears_it(
 /// environment to sleep when the grant ends and wakes it when a grant begins.
 #[expect(
 	clippy::cognitive_complexity,
+	clippy::too_many_lines,
 	reason = "a scenario is one story, read top to bottom; its asserts are what count"
 )]
 pub async fn a_grant_wakes_and_sleeps_an_oversized_environment(app: &App) {
@@ -1941,6 +1955,277 @@ pub async fn a_grant_wakes_and_sleeps_an_oversized_environment(app: &App) {
 		)
 		.await
 		.expect(200);
+
+	// 4. A scale the plan allows starts it again, as the refusals say: the
+	// scale edit's release lifts the plan limit.
+	let revision = app
+		.call(
+			"environments",
+			json!({ "organization": org, "project": "notes" }),
+			ana,
+		)
+		.await
+		.expect(200)
+		.json()[0]["revision"]
+		.as_i64()
+		.expect("a revision");
+	app.call(
+		"update_environment",
+		json!({
+			"organization": org,
+			"project": "notes",
+			"environment": "production",
+			"revision": revision,
+			"scale": {
+				"app": { "size": "xs", "min": 0, "max": 1, "sleep": "when-idle" },
+				"services": {},
+			},
+		}),
+		ana,
+	)
+	.await
+	.expect(200);
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+	let scaled = shop.cluster.take().await;
+	assert_eq!(scaled["input"]["kind"], "release");
+	shop.cluster
+		.finish(&scaled, shipping::applied())
+		.await
+		.expect(200);
+	let placement = Placement::query()
+		.first(&app.system())
+		.await
+		.expect("placement")
+		.expect("placement exists");
+	assert_eq!(placement.suspended_reason, None);
+}
+
+/// Deploys `bytes` to `shop`'s production with `scale` as its
+/// `leptoskit.toml` asks, and finishes its build; the release is left for
+/// the caller to take.
+async fn deploy_scaled(shop: &Shop<'_>, bytes: &[u8], scale: Value) -> Value {
+	let digest = shop.upload(bytes).await;
+	shop.app
+		.call(
+			"deploy",
+			json!({
+				"organization": shop.org,
+				"project": "notes",
+				"environment": "production",
+				"source": { "kind": "upload", "archive": digest },
+				"config": {
+					"app": { "database": "sqlite" },
+					"cloud": { "environments": { "production": scale } },
+				},
+				"host": "ana-laptop",
+			}),
+			shop.as_ana(),
+		)
+		.await
+		.expect(200);
+	let build = shop.build.take().await;
+	shop.build
+		.finish(&build, shipping::built(&build, bytes, &[]))
+		.await
+		.expect(200);
+	shop.cluster.take().await
+}
+
+/// An environment stopped over its plan's limits starts again with a
+/// deployment whose own scale fits the plan, as the refusals say: its
+/// build lifts the stop as it finishes, and its release starts it.
+pub async fn a_deploy_that_fits_starts_an_oversized_environment(app: &App) {
+	let shop = Shop::open(app).await;
+	let (org, ops) = (shop.org.as_str(), shop.as_ops());
+	let placement = || async {
+		Placement::query()
+			.first(&app.system())
+			.await
+			.expect("placement")
+			.expect("placement exists")
+	};
+
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "days": 1 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	// SQLite runs one replica, so the size is what Hobby doesn't allow.
+	let oversized = json!({ "size": "m", "min": 1, "max": 1, "sleep": "never" });
+	let release = deploy_scaled(&shop, b"oversized-config", oversized).await;
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+
+	// The grant ends: the sweep stops it over Hobby's limits.
+	ends_now(app, org).await;
+	app.control.sweep().await.expect("sweep");
+	assert_eq!(
+		placement().await.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	let suspend = shop.cluster.take().await;
+	assert_eq!(suspend["input"]["kind"], "suspend_environment");
+	shop.cluster
+		.finish(
+			&suspend,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// A deployment whose scale Hobby allows ships, and starts it again.
+	let fits = json!({ "size": "xs", "min": 0, "max": 1, "sleep": "when-idle" });
+	let release = deploy_scaled(&shop, b"fits-config", fits).await;
+	assert_eq!(release["input"]["kind"], "release");
+	assert_eq!(placement().await.suspended_reason, None);
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+	assert_eq!(placement().await.suspended_reason, None);
+}
+
+/// An environment stopped with two processes over its plan's limits is
+/// brought within them one process at a time, as the console's card offers
+/// a command for each: an edit is held to the plan only for the process it
+/// changes, the stop holds while one is still over, and the edit that
+/// brings the last one within the plan starts it again.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn each_process_is_brought_within_the_plan_in_turn(app: &App) {
+	let shop = Shop::open(app).await;
+	let (org, ana, ops) = (shop.org.as_str(), shop.as_ana(), shop.as_ops());
+	let placement = || async {
+		Placement::query()
+			.first(&app.system())
+			.await
+			.expect("placement")
+			.expect("placement exists")
+	};
+	let scale = |app_size: &str, worker_size: &str| {
+		let process = |size: &str| {
+			if size == "xs" {
+				json!({ "size": "xs", "min": 0, "max": 1, "sleep": "when-idle" })
+			} else {
+				json!({ "size": size, "min": 1, "max": 1, "sleep": "never" })
+			}
+		};
+		json!({ "app": process(app_size), "services": { "worker": process(worker_size) } })
+	};
+	let update = |scale: Value| async move {
+		let revision = app
+			.call(
+				"environments",
+				json!({ "organization": org, "project": "notes" }),
+				ana,
+			)
+			.await
+			.expect(200)
+			.json()[0]["revision"]
+			.as_i64()
+			.expect("a revision");
+		app.call(
+			"update_environment",
+			json!({
+				"organization": org,
+				"project": "notes",
+				"environment": "production",
+				"revision": revision,
+				"scale": scale,
+			}),
+			ana,
+		)
+		.await
+	};
+
+	app.call(
+		"grant_plan",
+		json!({ "organization": org, "plan": "pro", "days": 1 }),
+		ops,
+	)
+	.await
+	.expect(200);
+	update(scale("m", "m")).await.expect(200);
+	// An app with a `worker` service, so both are processes it runs.
+	let digest = shop.upload(b"two-over").await;
+	shop.deploy(
+		"production",
+		&digest,
+		json!({ "database": "sqlite", "services": { "worker": {} } }),
+	)
+	.await
+	.expect(200);
+	let build = shop.build.take().await;
+	let mut output = shipping::built(&build, b"two-over", &[]);
+	output["processes"]
+		.as_array_mut()
+		.expect("processes")
+		.push(json!({
+			"name": "worker",
+			"command": ["/app/server", "worker"],
+			"port": 8081,
+			"ready_path": "/readyz",
+			"live_path": "/healthz",
+		}));
+	shop.build.finish(&build, output).await.expect(200);
+	let release = shop.cluster.take().await;
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+
+	// The grant ends: the sweep stops it over Hobby's limits.
+	ends_now(app, org).await;
+	app.control.sweep().await.expect("sweep");
+	assert_eq!(
+		placement().await.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	let suspend = shop.cluster.take().await;
+	assert_eq!(suspend["input"]["kind"], "suspend_environment");
+	shop.cluster
+		.finish(
+			&suspend,
+			json!({ "kind": "suspend_environment", "result": "suspended" }),
+		)
+		.await
+		.expect(200);
+
+	// The app's command: kept, though the worker is still over, and the
+	// environment stays stopped.
+	update(scale("xs", "m")).await.expect(200);
+	assert_eq!(
+		placement().await.suspended_reason.as_deref(),
+		Some("plan_limit_exceeded")
+	);
+	assert!(shop.cluster.claim().await.is_none());
+
+	// A change that keeps the worker over is still refused.
+	update(scale("xs", "l"))
+		.await
+		.refused(403, "quota_exceeded");
+
+	// The worker's command: nothing is over now, and it starts again.
+	update(scale("xs", "xs")).await.expect(200);
+	assert_eq!(placement().await.suspended_reason, None);
+	let release = shop.cluster.take().await;
+	assert_eq!(release["input"]["kind"], "release");
+	shop.cluster
+		.finish(&release, shipping::applied())
+		.await
+		.expect(200);
+	assert_eq!(placement().await.suspended_reason, None);
 }
 
 /// Concurrent check-then-insert mutations on unique keys retry against the
@@ -2460,7 +2745,11 @@ pub async fn an_ended_grant_decides_nothing_before_it_is_swept(app: &App) {
 	assert_eq!(super::billing::usage(&shop).await["plan"], "hobby");
 	let refused = deploy_oversized(shop.upload(b"oversized-again").await).await;
 	refused.refused(403, "quota_exceeded");
-	assert!(refused.message().contains("`hobby`"), "{}", refused.text);
+	assert!(
+		refused.message().contains("the Hobby plan"),
+		"{}",
+		refused.text
+	);
 
 	assert_eq!(grants(app).await, 1, "a refused deploy keeps nothing");
 	assert_eq!(app.control.sweep().await.expect("a sweep").plan_grants, 1);

@@ -2,23 +2,26 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
+"LeptosKit Cloud"                            #2a1a40 on #fef0fc 14.45
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"Hobby"                                      #4f4264 on #fef0fc  8.31
-"A"                                          #ffffff on #2a1a40 15.91
-"ana"                                        #2a1a40 on #fef0fc 14.45
-"Filter projects"                            #4f4264 on #fef0fc  8.31
-"/"                                          #6c5984 on #ffffff  6.18
 "Projects"                                   #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
-"Billing"                                    #4f4264 on #fef0fc  8.31
 "Organisation"                               #4f4264 on #fef0fc  8.31
-"Account"                                    #2a1a40 on #fef0fc 14.45
-"Manage your account info."                  #4f4264 on #fef0fc  8.31
-"Profile"                                    #2a1a40 on #fef0fc 14.45
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"Your account"                               #2a1a40 on #ffffff 15.91
+"Who you are here, and how you sign in."     #4f4264 on #ffffff  9.15
+"Profile"                                    #2a1a40 on #ffffff 15.91
 "Username"                                   #2a1a40 on #fef0fc 14.45
-"Your console's address, and the organisa"   #4f4264 on #fef0fc  8.31
+"Your console address,"                      #4f4264 on #fef0fc  8.31
+"cloud.example.test/ana"                     #2a1a40 on #ffddef 12.76
+","                                          #4f4264 on #fef0fc  8.31
+"and the organisation the command line us"   #4f4264 on #fef0fc  8.31
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"Edit"                                       #27348b on #fef0fc  9.79
+"Edit"                                       #2a1a40 on #fef0fc 14.45
 "Email addresses"                            #2a1a40 on #fef0fc 14.45
 "Codes and notices about your account go "   #4f4264 on #fef0fc  8.31
 "ana@example.com"                            #2a1a40 on #fef0fc 14.45
@@ -26,4 +29,4 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Connected accounts"                         #2a1a40 on #fef0fc 14.45
 "Sign in with these as well as your email"   #4f4264 on #fef0fc  8.31
 "No accounts connected yet."                 #4f4264 on #fef0fc  8.31
-"Sign out"                                   #ba3535 on #fef0fc  5.23
+"Sign out"                                   #2a1a40 on #fef0fc 14.45

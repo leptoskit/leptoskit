@@ -8,10 +8,10 @@ use leptoskit_auth::client::password_settings;
 use leptoskit_auth::client::remove_password;
 use leptoskit_auth::client::set_password;
 use leptoskit_native::Element;
-use leptoskit_native::components::Alert;
+use leptoskit_native::FocusRequest;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::PasswordInput;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_query::MutateCallbacks;
@@ -27,9 +27,15 @@ use leptoskit_reactive::Set;
 
 use crate::Element as Part;
 use crate::Messages;
+use crate::parts::FieldRefusal;
+use crate::parts::PASSWORD_REFUSALS;
 use crate::parts::field;
+use crate::parts::form_problem;
+use crate::parts::notice;
 use crate::parts::on_enter;
+use crate::parts::pressed;
 use crate::parts::problem;
+use crate::parts::refuses;
 use crate::parts::row;
 use crate::parts::section;
 use crate::proof::Proof;
@@ -58,6 +64,11 @@ enum Done {
 	Removed,
 }
 
+/// The id of what went wrong with the password typed, under its field.
+const PROBLEM_ID: &str = "lk-password-problem";
+/// The id of the rules a password follows, under its field.
+const RULES_ID: &str = "lk-password-rules";
+
 /// The password section's state.
 #[derive(Clone, Copy)]
 pub(crate) struct PasswordState {
@@ -70,6 +81,11 @@ pub(crate) struct PasswordState {
 	typed: RwSignal<String>,
 	done: RwSignal<Option<Done>>,
 	problem: RwSignal<Option<Problem>>,
+	/// Moves focus to the password field as it opens and when what was
+	/// typed is refused.
+	field_focus: FocusRequest,
+	/// Moves focus back to the button that opens the form, as it closes.
+	opener_focus: FocusRequest,
 }
 
 impl PasswordState {
@@ -92,6 +108,8 @@ impl PasswordState {
 			typed: RwSignal::new(String::new()),
 			done: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			field_focus: FocusRequest::new(),
+			opener_focus: FocusRequest::new(),
 		}
 	}
 
@@ -110,6 +128,7 @@ impl PasswordState {
 			let label = messages.password_label(has);
 			let rules = messages.password_rules(settings.min_length);
 			let saving = self.set.is_pending();
+			let wrong = self.wrong(messages.as_ref());
 
 			body.push(
 				View()
@@ -117,19 +136,27 @@ impl PasswordState {
 					.child(
 						field(
 							label.clone(),
-							PasswordInput()
-								.aria_label(label)
-								.aria_required(true)
-								.aria_description(rules.clone())
-								.autocomplete("new-password")
-								.value(typed.get_untracked())
-								.on_change(move |text| typed.set(text.to_owned()))
-								.on_key(on_enter(move || this.save(settings)))
-								.class(appearance.class(Part::Input)),
+							// The rules are its description, so they're
+							// heard with a refusal too.
+							wrong.mark(
+								PasswordInput()
+									.aria_label(label)
+									.aria_required(true)
+									.autocomplete("new-password")
+									.value(typed.get_untracked())
+									.on_change(move |text| typed.set(text.to_owned()))
+									.submit_label(SubmitLabel::Go)
+									.on_key(on_enter(move || this.save(settings)))
+									.focus_on(self.field_focus)
+									.class(appearance.class(Part::Input)),
+								&[RULES_ID],
+							),
 						)
-						.child(Text(rules).class(appearance.class(Part::Hint))),
+						// What went wrong right under the field, above the
+						// rules: read in the order the description gives.
+						.children(wrong.said())
+						.child(Text(rules).id(RULES_ID).class(appearance.class(Part::Hint))),
 					)
-					.children(self.problem(messages.as_ref()))
 					.child(
 						View()
 							.class(appearance.class(Part::RowActions))
@@ -139,9 +166,11 @@ impl PasswordState {
 								} else {
 									messages.save()
 								})
-								.enabled(!busy)
+								// Pressable while it saves: `save` ignores a
+								// second press, and focus stays on it.
+								.enabled(!self.remove.is_pending())
 								.aria_busy(saving)
-								.on_press(move || this.save(settings))
+								.on_press(pressed(move || this.save(settings)))
 								.class(appearance.class(Part::PrimaryButton)),
 							)
 							.child(
@@ -149,7 +178,13 @@ impl PasswordState {
 									.on_press(move || this.close())
 									.class(appearance.class(Part::LinkButton)),
 							),
-					),
+					)
+					.children(match self.problem.get() {
+						Some(Problem::Refused(error)) => {
+							form_problem(Some(error), &[PASSWORD_REFUSALS])
+						}
+						_ => None,
+					}),
 			);
 		} else if has {
 			body.push(row(
@@ -159,6 +194,7 @@ impl PasswordState {
 				[
 					Button(messages.change_password())
 						.enabled(!busy)
+						.focus_on(self.opener_focus)
 						.on_press(move || this.open())
 						.class(appearance.class(Part::LinkButton)),
 					Button(messages.remove_password())
@@ -173,19 +209,21 @@ impl PasswordState {
 			body.push(
 				Button(messages.set_password())
 					.enabled(!busy)
+					.focus_on(self.opener_focus)
 					.on_press(move || this.open())
 					.class(appearance.class(Part::SecondaryButton)),
 			);
 			body.extend(self.problem(messages.as_ref()));
 		}
 
-		body.extend(self.done.get().map(|done| {
-			Status(match done {
+		// Always there, so what was done is announced as it's said.
+		body.insert(
+			0,
+			notice(self.done.get().map(|done| match done {
 				Done::Saved { changed } => messages.password_saved(changed),
 				Done::Removed => messages.password_removed(),
-			})
-			.class(appearance.class(Part::Notice))
-		}));
+			})),
+		);
 
 		Some(section(
 			messages.password_title(),
@@ -194,16 +232,28 @@ impl PasswordState {
 		))
 	}
 
+	/// What went wrong outside the form: removing the password.
 	fn problem(&self, messages: &dyn Messages) -> Option<Element> {
-		let appearance = use_appearance();
-		let wrong = match self.problem.get()? {
-			Problem::Refused(error) => return problem(Some(error)),
-			Problem::Missing => messages.password_missing(),
-			Problem::TooShort(min) => messages.password_too_short(min),
-			Problem::TooLong(max) => messages.password_too_long(max),
+		match self.problem.get()? {
+			Problem::Refused(error) => problem(Some(error)),
+			_ => self.wrong(messages).said(),
+		}
+	}
+
+	/// What went wrong with the password typed, for under its field: what
+	/// the rules here refuse before sending it, or what the server refused.
+	fn wrong(&self, messages: &dyn Messages) -> FieldRefusal {
+		let words = match self.problem.get() {
+			Some(Problem::Refused(error)) => {
+				return FieldRefusal::of(Some(&error), PASSWORD_REFUSALS, PROBLEM_ID);
+			}
+			Some(Problem::Missing) => Some(messages.password_missing()),
+			Some(Problem::TooShort(min)) => Some(messages.password_too_short(min)),
+			Some(Problem::TooLong(max)) => Some(messages.password_too_long(max)),
+			None => None,
 		};
 
-		Some(Alert(wrong).class(appearance.class(Part::FieldError)))
+		FieldRefusal::saying(words, PROBLEM_ID)
 	}
 
 	fn open(&self) {
@@ -211,12 +261,14 @@ impl PasswordState {
 		self.done.set(None);
 		self.problem.set(None);
 		self.editing.set(true);
+		self.field_focus.request();
 	}
 
 	fn close(&self) {
 		self.typed.set(String::new());
 		self.problem.set(None);
 		self.editing.set(false);
+		self.opener_focus.request();
 	}
 
 	/// Sets the password typed, or changes to it, which signs out every
@@ -228,6 +280,7 @@ impl PasswordState {
 		let password = self.typed.get_untracked();
 		if let Some(problem) = check(&password, settings) {
 			self.problem.set(Some(problem));
+			self.field_focus.request();
 			return;
 		}
 		let this = *self;
@@ -251,14 +304,21 @@ impl PasswordState {
 		self.remove.mutate_with(
 			(),
 			MutateCallbacks::new()
-				.on_success(move |_| this.done.set(Some(Done::Removed)))
+				.on_success(move |_| {
+					this.done.set(Some(Done::Removed));
+					this.opener_focus.request();
+				})
 				.on_error(move |args| this.failed(args.error, move || this.unset())),
 		);
 	}
 
 	fn failed(&self, error: ErrorResponse, retry: impl Fn() + Send + Sync + 'static) {
 		if !self.proof.refused(&error, retry) {
+			let typed = self.editing.get_untracked() && refuses(Some(&error), PASSWORD_REFUSALS);
 			self.problem.set(Some(Problem::Refused(error)));
+			if typed {
+				self.field_focus.request();
+			}
 		}
 	}
 }
